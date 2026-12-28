@@ -48,7 +48,7 @@ def observations(rows, tick):
         yield dict(stream=row["stream"], tick=tick, kind=row["kind"], value=value)
 
 
-def execute_adapter(binary, app, commands, start=0, prior=None, observe=None):
+def execute_adapter(binary, app, commands, start=0, prior=None, observe=None, cwd=None):
     if type(commands) is not list or not 1 <= len(commands) <= 100_000:
         raise ValueError("expected 1..100000 commands")
     previous = {"lo": 0, "hi": 0}
@@ -69,7 +69,7 @@ def execute_adapter(binary, app, commands, start=0, prior=None, observe=None):
     with tempfile.TemporaryFile() as request_file:
         request_file.write(payload)
         request_file.seek(0)
-        with subprocess.Popen([binary.resolve(strict=True)], stdin=request_file,
+        with subprocess.Popen([binary.resolve(strict=True)], stdin=request_file, cwd=cwd,
                               stdout=subprocess.PIPE) as proc:
             try:
                 result = read_trace(proc.stdout, app, commands, start, prior, snapshot, observe)
