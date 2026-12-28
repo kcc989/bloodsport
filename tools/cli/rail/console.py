@@ -15,7 +15,7 @@ from PIL import Image
 from playwright.sync_api import Error as BrowserError, sync_playwright
 
 HERE = Path(__file__).resolve().parent
-CLI = HERE.parent / "bloodsport"
+CLI = HERE.parent / "commands.py"
 sys.path.insert(0, str(HERE.parent))
 import projects
 from recording import actions, surfaces, timelines

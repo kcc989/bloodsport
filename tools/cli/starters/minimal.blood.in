@@ -1,0 +1,15 @@
+namespace starter
+
+pub fn ticks(elapsed: u32) -> u64 {
+    if bs_clock.advance(16, 0, elapsed, 4) is .Some(batch) { return batch.ticks }
+    0
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("ticks=${ticks(32)}\n")?
+}
+
+test "application chooses its catch-up limit" {
+    assert ticks(32) == 2
+    assert ticks(1000) == 4
+}
