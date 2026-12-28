@@ -50,7 +50,7 @@ def error(err):
         return
     if isinstance(err, subprocess.CalledProcessError):
         tool = Path(err.cmd[0]).name
-        if tool in ("blood", "cargo"):
+        if tool == "blood":
             note("compiler_failed", "See original compiler output on stdout/stderr.",
                  tool=tool, operation=err.cmd[1], tool_exit=err.returncode)
         else:
@@ -171,9 +171,6 @@ def recovery(args, result):
         yield [CLI, "doctor", *local]
         yield [CLI, "test" if info["operation"] == "test" else "check", *local]
     elif code in ("missing_file", "probe_failed", "process_failed"):
-        if "target" in info.get("tools", {}):
-            from portable_build import RUST, WASM
-            yield ["rustup", "target", "add", "--toolchain", RUST, WASM]
         yield [CLI, "doctor", *local]
     elif code == "invalid_json" and info.get("path"):
         yield [sys.executable, "-I", "-m", "json.tool", info["path"]]

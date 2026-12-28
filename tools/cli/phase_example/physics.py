@@ -13,42 +13,36 @@ pub fn frame(ids: [u32], mut output: [gfx.Triangle], width: u32, height: u32,
              ticks: u32, jump: u32) -> i32 {
     if ids.len() < 2 || output.len() == 0 || ticks > 8 || jump > 1 { return -1 }
     if width == 0 || height == 0 { return 0 }
-    provide { physics.Solver } {
-        mark(0)
-        let w = ids[0]
-        let body = ids[1]
-        let y = physics.Solver.component(w, body, 1)
-        if jump == 1 && y < 0.30 {
-            if physics.Solver.velocity(w, body, 0.0, 6.8, 0.0) == 0 { return -3 }
-        }
-        mark(1)
-        mark(2)
-        for _ in 0..ticks {
-            if physics.Solver.step(w, 1.0 / 60.0, 1) == 0 { return -3 }
-        }
-        mark(3)
-        mark(4)
-        let position = physics.Solver.component(w, body, 1)
-        let scans: u32 = 1
-        for _ in 0..scans {
-            let ground = physics.Solver.ray(w, 0.0, position, 0.0, 0.0, -1.0, 0.0,
-                                            8.0, 0xffffffff, 0xffffffff, 0, body)
-            if ground == 0 { return -4 }
-        }
-        mark(5)
-        mark(6)
-        let x = width.to_f32() * 0.5
-        let scale = std.num.min<f32>(width.to_f32(), height.to_f32())
-        let center = height.to_f32() * 0.9 - position * scale * 0.28
-        let r = scale * 0.07
-        let count = gfx.submit(mut output, width, height, gfx.Triangle {
-            xy: [x, center - r, x - r, center + r, x + r, center + r]
-            ink: [0.86, 1.0, 0.48, 1.0, 0.12, 0.90, 0.80, 1.0, 0.32, 0.51, 1.0, 1.0]
-        })
-        mark(7)
-        if count != 1 { return -3 }
-        return 1
+    let .Some(w) = world(ids) else { return -1 }
+    mark(0)
+    let .Some(ball) = w.body_at(1) else { return -1 }
+    let .Some(before) = w.position(ball) else { return -1 }
+    if jump == 1 && before.y < 0.30 && !w.set_velocity(ball, physics.Vector { y: 6.8 }) { return -3 }
+    mark(1)
+    mark(2)
+    for _ in 0..ticks { if !w.step(1.0 / 60.0, 1) { return -3 } }
+    mark(3)
+    mark(4)
+    let .Some(after) = w.position(ball) else { return -1 }
+    let position = after.y
+    let scans: u32 = 1
+    for _ in 0..scans {
+        let ground = w.filtered_ray(after, physics.Vector { y: -1.0 }, 8.0, physics.Filter { exclude: .Some(ball) })
+        if ground is .None { return -4 }
     }
+    mark(5)
+    mark(6)
+    let x = width.to_f32() * 0.5
+    let scale = std.num.min<f32>(width.to_f32(), height.to_f32())
+    let center = height.to_f32() * 0.9 - position * scale * 0.28
+    let r = scale * 0.07
+    let count = gfx.submit(mut output, width, height, gfx.Triangle {
+        xy: [x, center - r, x - r, center + r, x + r, center + r]
+        ink: [0.86, 1.0, 0.48, 1.0, 0.12, 0.90, 0.80, 1.0, 0.32, 0.51, 1.0, 1.0]
+    })
+    mark(7)
+    if count != 1 { return -3 }
+    return 1
 }
 """
 
@@ -61,7 +55,9 @@ def create(root, archive):
     app = old / "app"
     for filename in ("package.blood", "package.native"):
         path = app / filename
-        path.write_text(path.read_text().replace('symbols: ["launch_*"]',
+        # The page gives the clock of the markers.
+        link = 'common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }\n        ' if filename == "package.blood" else ""
+        path.write_text(path.read_text().replace('symbols: ["launch_*"]', link +
             'linux: Link { lib_dirs: ["native"], libs: ["bs_markers"] }\n'
             '        symbols: ["launch_*", "bs_profile_*"]'))
     (app / "markers.blood").write_text((HERE / "markers.blood.in").read_text().replace("namespace draw", "namespace launch"))
@@ -73,10 +69,14 @@ def create(root, archive):
     plain = plain.replace('"launch_frame"', '"launch_plain"').replace("fn frame(", "fn plain(")
     path.write_text(before + FRAME + "\n" + plain + "\n" + after)
     web = old / "web/index.html"
-    web.write_text(web.read_text().replace("{env:solver}", """{env:{...solver,
+    page = web.read_text()
+    load = 'load("./scene.wasm")'
+    if page.count(load) != 1:
+        raise ValueError("the physics page changed")
+    web.write_text(page.replace(load, """load("./scene.wasm", {env:{
     bs_profile_mark: slot => window.bloodsportMark?.(slot) ?? 0,
     bs_profile_sample: () => 0n
-  }}"""))
+  }})"""))
     path = old / "bloodsport.json"
     config = json.loads(path.read_bytes())
     config["audit"].update(inputs={"fall": {"steps": 8}, "launch": {"steps": 8, "key": "Space"}},

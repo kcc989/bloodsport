@@ -1,7 +1,6 @@
 """Exercise the public paired CLI on an external kit and retain all comparison evidence."""
 import argparse
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -52,8 +51,6 @@ def main():
     root = args.output.resolve()
     physics.create(root, args.kit.resolve())
     shutil.copytree(root / "reference", root / "repaired")
-    # Reuse Rust dependency objects within this one trusted experiment only.
-    os.environ["CARGO_BUILD_BUILD_DIR"] = str(root / "dependencies")
     native = root / "native-library"
     subprocess.run([sys.executable, root / "reference/build.py", "--target", "native",
                     "--test", "--output", native], check=True, stdout=sys.stderr, timeout=900)

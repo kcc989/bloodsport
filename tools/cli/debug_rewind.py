@@ -39,7 +39,7 @@ def exercise(cli, folder, kit=None):
             "missing checkpoint registration")
     scene = original / "app/scene.blood"
     source = scene.read_text()
-    training = source.replace("0.0, 6.8, 0.0", "0.0, 7.25, 0.0")
+    training = source.replace("Vector { y: 6.8 }", "Vector { y: 7.25 }")
     require(source != training, "unexpected launch scene")
     scene.write_text(training)
     project = ("--project", original.name)
@@ -61,10 +61,6 @@ def exercise(cli, folder, kit=None):
             artifact = receipt["application"]
             require(hashlib.sha256((folder / backend / artifact["name"]).read_bytes()).hexdigest()
                     == artifact["sha256"], "application digest mismatch")
-            solver = receipt["solver"]
-            require(solver["name"] == ("solver.wasm" if backend == "web" else "libbloodsport_rapier.a")
-                    and hashlib.sha256((folder / backend / solver["name"]).read_bytes()).hexdigest()
-                    == solver["sha256"], "solver digest mismatch")
         else:
             call("build", *project, "--target", backend, "--output", backend)
         save = backend + "-save"

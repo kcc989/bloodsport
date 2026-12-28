@@ -45,7 +45,6 @@ class Terrain(unittest.TestCase):
                     self.assertEqual(hashes[file.name], hashlib.sha256(file.read_bytes()).hexdigest())
                 if web:
                     self.assertTrue(trace["provenance"]["chromium"])
-                    self.assertIn("solver.wasm", hashes)
                 failed = root / (name + "-failure")
                 error = invoke(*args, suite, "--assertions", "strict.json", "--on-failure", failed, code=1)
                 self.assertIn("contact.separation mismatch at tick 2", error)

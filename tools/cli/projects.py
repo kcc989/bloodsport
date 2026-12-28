@@ -106,7 +106,6 @@ def isolate(folder, tmp):
         dest = target / relative
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, dest)
-    os.environ["CARGO_TARGET_DIR"] = str(tmp / "cargo")
     return target
 
 

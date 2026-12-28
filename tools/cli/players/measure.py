@@ -53,7 +53,7 @@ def observation(frame, count, values, full):
 def provenance(chromium=None):
     files = [WEB / "terrain.bpsc", HERE / "measure.py", HERE / "transport.py"]
     if chromium:
-        files.extend([WEB / "drop.wasm", WEB / "solver.wasm", WEB / "sandbox.html", HERE / "browser.py"])
+        files.extend([WEB / "drop.wasm", WEB / "sandbox.html", HERE / "browser.py"])
     else:
         files.append(BUILD / "drop.so")
     return dict(backend="chromium-wasm" if chromium else "native", chromium=chromium,

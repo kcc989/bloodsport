@@ -121,8 +121,6 @@ def run(args, tmp, folders, configs, commands):
     tolerances = allowances(args.tolerance, selected, configs)
     tools = {k: diagnose.tool(v)[1] for k, v in
              [("blood", "blood"), ("cc", os.getenv("BLOOD_CC", "clang")), ("linker", "wasm-ld")]}
-    if configs[0]["solver"]:
-        tools.update({name: diagnose.tool(name)[1] for name in ("rustc", "cargo")})
     site, linux = tmp / "web", tmp / "linux"
     builds = {}
     for label, folder, config, target in zip(("baseline", "candidate"), folders, configs, (site, linux)):

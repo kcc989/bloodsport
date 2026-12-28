@@ -69,7 +69,7 @@ class Guide(unittest.TestCase):
             cfg = self.cli(*create, "all")
             self.cli(*create, "all", error="new project directory")
             self.assertTrue(all(path.startswith("sdk/") or path.startswith(("app/", "web/"))
-                                or path in ("workspace.blood", "content.json", "build.py", "rust-toolchain.toml") for path in cfg["isolated_sources"]))
+                                or path in ("workspace.blood", "content.json", "build.py") for path in cfg["isolated_sources"]))
             lock = json.loads((project / "sdk/sdk.lock.json").read_bytes())
             self.assertEqual(cfg["kit"]["requested"], lock["requested"])
             self.assertEqual(cfg["kit"]["archive_sha256"], lock["archive_sha256"])
@@ -79,11 +79,11 @@ class Guide(unittest.TestCase):
         self.assertFalse((project / "solver").exists())
         command = [sys.executable, SDK, "all", "--audit", project / "sdk",
                    "--gfx-adapter", "triangle", *(a for k in lock["requested"] for a in ("--package", k))]
-        bridge = project / "sdk/backends/physics-rapier/src/checkpoint.rs"
-        bridge.rename(self.root / "saved.rs")
+        engine = project / "sdk/packages/bbox3d/lib.blood"
+        engine.rename(self.root / "saved.blood")
         audit = subprocess.run(command, cwd=self.root, capture_output=True, text=True)
         self.assertNotEqual(audit.returncode, 0)
-        self.assertIn("checkpoint.rs", audit.stderr)
+        self.assertIn("bbox3d/lib.blood", audit.stderr)
         # The standalone rebuild must reject damage before invoking a compiler.
         direct = subprocess.run([sys.executable, "-I", project / "build.py", "--target", "native",
                                  "--output", "bad"], cwd=self.root, capture_output=True, text=True)
@@ -92,7 +92,7 @@ class Guide(unittest.TestCase):
         self.cli("build", "--project", project, "--target", "native", "--output", "bad",
                  error="missing SDK source")
         self.assertFalse((self.root / "bad").exists())
-        (self.root / "saved.rs").rename(bridge)
+        (self.root / "saved.blood").rename(engine)
         subprocess.run(command, cwd=self.root, check=True, stdout=subprocess.DEVNULL)
         api = self.cli("api", "--guide", "--workspace", "rail", "--package", "bs_clock")
         self.assertEqual(api["packages"][0]["path"], "sdk/extras/clock")
