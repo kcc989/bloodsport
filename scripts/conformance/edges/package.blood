@@ -1,0 +1,5 @@
+Package {
+    name: "edges"
+    deps: [Dep { name: "input" }, Dep { name: "gfx" }]
+    ffi: Ffi { symbols: ["trace_abi", "trace_run", "trace_pointer"] }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "edges",
+  "pointer": true,
+  "packages": ["input", "gfx"],
+  "frames": 90,
+  "scenarios": [
+    {"label": "Hold and release", "capture": 50,
+     "expect": [[0,0,100,100], [10,0,104,104], [49,0,260,260], [50,0,260,260], [50,1,244,244]]},
+    {"label": "Tap between steps", "capture": 30,
+     "expect": [[0,0,100,100], [10,0,100,100], [10,1,244,244], [89,0,100,100]]},
+    {"label": "Focus lost", "capture": 25,
+     "expect": [[24,0,160,160], [25,0,160,160], [25,1,244,244], [89,0,160,160]]}
+  ]
+}

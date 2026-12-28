@@ -66,6 +66,31 @@ def compare(a, b, frames, checks, indexed):
     return maximum
 
 
+def check_pointer(page, lib):
+    require((lib.trace_abi() & 65535) >= 1, "pointer preview requires ABI 1.1")
+    lib.trace_pointer.argtypes = [c.c_void_p, c.c_size_t, c.c_int32, c.c_int32, c.c_int32]
+    lib.trace_pointer.restype = c.c_uint32
+    data = (c.c_ubyte * 80)()
+    c.memset(data, 165, 80)
+    require(lib.trace_pointer(data, 0, 3, 90, 50) == 0 and
+            lib.trace_pointer(data, 1, 4, 90, 50) == 0 and all(x == 165 for x in data),
+            "invalid input accepted")
+    canvas = page.locator("canvas")
+    tested = []
+    for x, y, tip in [(323, 130, (323, 130)), (4, 387, (43, 325)), (629, 12, (597, 12))]:
+        require(lib.trace_pointer(data, 1, 3, x, y) == 1 and all(v == 165 for v in data[64:]),
+                "native preview extent")
+        require(struct.unpack_from("<ff", bytes(data)) == tip, "unexpected pointer response")
+        canvas.hover(position={"x": x, "y": y})
+        page.wait_for_function("v => document.querySelector('output').value === v",
+                               arg=f"{x} × {y}", timeout=3000)
+        require(page.evaluate("trace.pointer") == list(data[:64]), "preview packet mismatch")
+        visible = Image.open(BytesIO(canvas.screenshot())).convert("RGB")
+        require(max(visible.getpixel((tip[0], tip[1]+35))) > 90, "missing preview triangle")
+        tested.append(tip)
+    return tested
+
+
 def check(project):
     web = project / "web"
     config = json.loads((web / "conformance.json").read_text())
@@ -143,6 +168,8 @@ def check(project):
             report["scenarios"].append(dict(label=case["label"], tick=tick, max_rgb=rgb,
                 **({"max_float": delta, "recreated": True} if indexed else {"max_xy": delta}),
                 native=hashlib.sha256(native).hexdigest(), wasm=hashlib.sha256(wasm).hexdigest()))
+        if config.get("pointer"):
+            report["pointer_tips"] = check_pointer(page, lib)
         page.locator("select").select_option("0")
         page.get_by_role("button", name="Play").click()
         page.wait_for_function("() => document.querySelector('button').textContent === 'Play'",
