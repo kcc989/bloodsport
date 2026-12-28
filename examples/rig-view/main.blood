@@ -25,18 +25,23 @@ priv fn vec(v: [f32; 3]) -> bloodshot.V3 { bloodshot.v3(v[0], v[1], v[2]) }
 @export("rig_load")
 pub fn load(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
     mut indices: [u32], mut counts: [u32]) -> u32 {
+    load_batch(data, node, mut bind, mut poses, mut indices, mut counts, false, 2.0)
+}
+
+priv fn load_batch(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
+    mut indices: [u32], mut counts: [u32], textured: bool, duration: f32) -> u32 {
     let asset = try { assets.load_skin(data, node.to_u64(), 0, .Some(0))? }
         catch { bloodshot.Error { .. } => return 0 }
     let nv = asset.mesh.positions.len()
     let ni = asset.mesh.indices.len()
     let nj = asset.joints.len()
-    let frames = if node == 0 { 240u64 } else { 120u64 }
+    let frames = if node == 0 && !textured { 240u64 } else { 120u64 }
     if nv > 10280 || nv > bind.len || nj == 0 || nj > 64 || asset.nodes.len() > 128 ||
         poses.len < frames * nj || indices.len < ni + 6 || counts.len < 3 { return 0 }
     let world = [bloodshot.Transform3D {}; 128]
     let palette = [bloodshot.Transform3D {}; 64]
     for frame in 0..frames {
-        try { animation.sample_skin(asset, frame.to_f32()/60.0, mut world, mut palette)? }
+        try { animation.sample_skin(asset, if textured { frame.to_f32()*duration/120.0 } else { frame.to_f32()/60.0 }, mut world, mut palette)? }
             catch { _ => return 0 }
         for j in 0..nj {
             let t = palette[j]
@@ -48,7 +53,7 @@ pub fn load(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
         let ids = [0u32; 4]
         for j in 0..4 { ids[j] = row.joints[j].to_u32() }
         let u = asset.mesh.uvs[i].u
-        let rgb = if u < 0.2 { 0x253453u32 } else if u < 0.4 { 0xff9c42u32 }
+        let rgb = if textured { gfx.atlas_uv(u,1.0-asset.mesh.uvs[i].v) } else if u < 0.2 { 0x253453u32 } else if u < 0.4 { 0xff9c42u32 }
             else if u < 0.6 { 0xfaf6e4u32 } else if u < 0.8 { 0x54d9c3u32 } else { 0x17304du32 }
         bind[i] = Bind { p: pack(asset.mesh.positions[i]), joints: ids, weights: row.weights, rgb }
     }

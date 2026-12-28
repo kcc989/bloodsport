@@ -4,7 +4,7 @@ from PIL import Image, ImageChops
 import sys
 
 base = Path(__file__).resolve().parents[2] / "target/rig-view"
-mesh = "preview" if "--preview" in sys.argv else "shell" if "--shell" in sys.argv else "robot"
+mesh = "knight" if "--knight" in sys.argv else "preview" if "--preview" in sys.argv else "shell" if "--shell" in sys.argv else "robot"
 shadow = 512 if "--low" in sys.argv else 1024
 cpu, gpu = [base / f"{mesh}-{skin}-{shadow}" for skin in ["cpu", "gpu"]]
 

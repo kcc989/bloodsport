@@ -20,5 +20,14 @@
   "reduced_asset": "examples/rig-view/batch.blood, 1300 vertices, 2560 triangles",
   "benchmark": "evidence/shell.json",
   "previous_robot_baseline": "evidence/timings.json",
+  "character": {
+    "asset": "KayKit Adventurers 1.0 by Kay Lousberg, Knight.glb, Running_A",
+    "license": "CC0-1.0",
+    "source": "https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0",
+    "revision": "672074b73ba276876a19e8816ecdc5241817ab47",
+    "sha256": "60428e3abc09ba83e595d256e3af8c5c976b46cdae599f0802fc82b4a3445168",
+    "offline_tools": "NumPy 2.3.5, Pillow 13.0.0, meshoptimizer 0.2.30a0 (MIT)",
+    "benchmark": "evidence/character.json"
+  },
   "limits": ["software Vulkan", "no isolated GPU timestamp measurements", "no physical display", "no allocation counters"]
 }

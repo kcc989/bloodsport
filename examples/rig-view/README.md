@@ -1,5 +1,7 @@
 # Survey crew
 
+See the [CC0 humanoid, material API and stage profile](CHARACTER.md) for the textured path.
+
 A two-second GLB animation with 11 joints, 10 rotation tracks, inverse binds,
 a blended waist and a shared index buffer. The application samples 120 poses
 at load through `assets.load_skin` and `animation.sample_skin`. Each frame

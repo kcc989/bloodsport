@@ -1,8 +1,8 @@
-import {litTarget} from "./lit.js";
+import {litTarget, litCache} from "./lit.js";
 
 const canvas = document.querySelector("canvas"), label = document.querySelector("footer");
 const events = new AbortController(), options = {signal: events.signal};
-let device, app, target, request;
+let device, app, target, request, cache;
 const blocks = [];
 function alloc(n) {
   const p = app.blood_alloc(n, 16) >>> 0;
@@ -15,6 +15,7 @@ function close(error) {
   events.abort();
   cancelAnimationFrame(request);
   target?.close();
+  cache?.evict("scene");
   for (const [p, n] of blocks) app.blood_free(p, n);
   device?.destroy();
   if (error) label.textContent = error.message;
@@ -28,14 +29,20 @@ async function start() {
   app.__wasm_call_ctors?.();
   const params = new URLSearchParams(location.search);
   const shell = params.get("mesh") === "shell", gpu = params.get("skin") !== "cpu";
+  const knight = ["knight","knight-low"].includes(params.get("mesh"));
   const shadowSize = Number(params.get("shadow") ?? 1024);
-  const frames = shell ? 240 : 120, limit = shell ? 10280 : 2048;
+  const frames = shell ? 240 : 120, limit = shell || knight ? 10280 : 2048;
   if (shell) document.querySelector("header").lastChild.textContent = "Flex study";
-  const glb = new Uint8Array(await (await fetch(shell ? "./shell.glb" : "./robot.glb")).arrayBuffer());
+  if (knight) document.querySelector("header").lastChild.textContent = "KayKit / Run";
+  const name = knight ? params.get("mesh") : shell ? "shell" : "robot";
+  const glb = new Uint8Array(await (await fetch("./"+name+".glb")).arrayBuffer());
+  const atlas = knight ? {width: 1024, height: 1024,
+    rgba: new Uint8Array(await (await fetch("./knight.rgba")).arrayBuffer())} : undefined;
   const src = alloc(glb.length), bind = alloc(limit*48), poses = alloc(frames*64*48);
   const indices = alloc(65536*4), counts = alloc(12), view = alloc(112);
   new Uint8Array(app.memory.buffer, src, glb.length).set(glb);
-  if (!app.rig_load(src, glb.length, shell ? 0 : 11, bind, limit, poses, frames*64, indices, 65536, counts, 3))
+  const args = [src, glb.length, knight ? 50 : shell ? 0 : 11, bind, limit, poses, frames*64, indices, 65536, counts, 3];
+  if (!(knight ? app.rig_textured(...args, 0.8) : app.rig_load(...args)))
     throw Error("Rig load failed");
   if (shell && params.get("lod") === "1") {
     if (!app.rig_preview(bind, limit, indices, 65536, counts, 3)) throw Error("LOD rejected");
@@ -43,10 +50,20 @@ async function start() {
   }
   const [nv, ni, nj] = new Uint32Array(app.memory.buffer, counts, 3);
   const vertices = alloc(((gpu ? 0 : nv*50)+4)*16), joints = alloc(gpu ? 50*nj*48 : 48);
-  target = await litTarget(canvas, device, await (await fetch("./lit.wgsl")).text(),
+  cache = litCache(device, 1);
+  const shader = await (await fetch("./lit.wgsl")).text();
+  const open = initialLimit => litTarget(canvas, device, shader,
     new Uint32Array(app.memory.buffer, indices, ni+6), nv, 50, ni, 4, {
-      shadowSize, joints: gpu ? nj : 0, bind: new Uint8Array(app.memory.buffer, bind, nv*48),
+      shadowSize, atlas, cache, revision: "scene", initialLimit, frameLimit: 9<<20,
+      joints: gpu ? nj : 0, bind: new Uint8Array(app.memory.buffer, bind, nv*48),
     });
+  target = await open(6<<20);
+  if (params.has("probe")) {
+    if (!target.initialBytes || cache.evict("scene")) throw Error("Cache ownership");
+    target.close();
+    target = await open(0);
+    if (target.initialBytes) throw Error("Repeated mesh transfer");
+  }
   device.addEventListener("uncapturederror", e => close(e.error));
   device.lost.then(close);
   window.addEventListener("pagehide", () => close(), {once:true});

@@ -11,7 +11,9 @@ static uint32_t indices[MaxIndices];
 
 static gfx_Joint joints[MaxInstances*64];
 static uint32_t nv, ni, nj, frames, shadow_size;
-static bool gpu, shell;
+static bool gpu, shell, knight;
+static const LitBudget limits = {6<<20, 9<<20, W*H*4};
+static unsigned char pixels[1024*1024*4];
 static char prefix[64];
 
 static bool enabled(const char *key) {
@@ -20,31 +22,39 @@ static bool enabled(const char *key) {
 }
 
 static void load_rig(void) {
-  shell = enabled("RIG_SHELL");
-  bool preview = shell && enabled("RIG_LOD");
+  knight = enabled("RIG_KNIGHT");
+  shell = !knight && enabled("RIG_SHELL");
+  bool preview = (shell || knight) && enabled("RIG_LOD");
   gpu = !enabled("RIG_CPU");
   frames = shell ? 240 : 120;
   shadow_size = enabled("RIG_LOW") ? 512 : 1024;
-  snprintf(prefix, sizeof prefix, "%s-%s-%u", preview ? "preview" : shell ? "shell" : "robot",
+  snprintf(prefix, sizeof prefix, "%s-%s-%u", knight ? (preview ? "knight-low" : "knight") : preview ? "preview" : shell ? "shell" : "robot",
            gpu ? "gpu" : "cpu", shadow_size);
-  FILE *f = fopen(shell ? "web/shell.glb" : "web/robot.glb", "rb");
+  FILE *f = fopen(knight ? (preview ? "web/knight-low.glb" : "web/knight.glb") : shell ? "web/shell.glb" : "web/robot.glb", "rb");
   CHECK(f);
   static unsigned char bytes[1<<20];
   size_t size = fread(bytes, 1, sizeof bytes, f);
   CHECK(feof(f) && !ferror(f) && fclose(f) == 0);
   uint32_t counts[3];
-  CHECK(rig_load(bytes, size, shell ? 0 : 11, bind_rows, Rows, poses, Samples,
+  if (knight) {
+    f = fopen("web/knight.rgba", "rb");
+    CHECK(f && fread(pixels, 1, sizeof pixels, f) == sizeof pixels && fclose(f) == 0);
+    CHECK(rig_textured(bytes, size, 50, bind_rows, Rows, poses, Samples,
+                       indices, MaxIndices, counts, 3, 0.8f));
+  } else CHECK(rig_load(bytes, size, shell ? 0 : 11, bind_rows, Rows, poses, Samples,
                  indices, MaxIndices, counts, 3));
-  if (preview) CHECK(rig_preview(bind_rows, Rows, indices, MaxIndices, counts, 3));
+  if (preview && shell) CHECK(rig_preview(bind_rows, Rows, indices, MaxIndices, counts, 3));
   nv = counts[0];
   ni = counts[1];
   nj = counts[2];
-  CHECK(preview ? (nv == 1300 && ni == 7680 && nj == 17) : shell ? (nv == 10280 && ni == 61440 && nj == 17) : (nv == 224 && ni == 1008 && nj == 11));
+  CHECK(knight ? (nj == 41 && (preview || (nv == 3716 && ni == 12444))) : preview ? (nv == 1300 && ni == 7680 && nj == 17) : shell ? (nv == 10280 && ni == 61440 && nj == 17) : (nv == 224 && ni == 1008 && nj == 11));
 }
 
 static LitPass pass_open(Capture c, WGPUTextureFormat format, uint32_t w, uint32_t h) {
-  return lit_open(c.device, c.queue, format, w, h, indices, ni, 6, nv, MaxInstances, 4,
-                  shadow_size, bind_rows, 48ull*nv, gpu ? nj : 0);
+  unsigned white = UINT32_MAX;
+  LitAtlas atlas = knight ? (LitAtlas){pixels,1024,1024,sizeof pixels} : (LitAtlas){&white,1,1,4};
+  return lit_material_open(c.device, c.queue, format, w, h, indices, ni, 6, nv, MaxInstances, 4,
+                  shadow_size, bind_rows, 48ull*nv, gpu ? nj : 0, atlas, limits);
 }
 
 static bool prepare(gfx_LitView *view, uint32_t tick, uint32_t n, uint32_t w, uint32_t h,
