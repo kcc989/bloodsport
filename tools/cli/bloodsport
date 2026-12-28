@@ -69,18 +69,20 @@ def execute(directory, app, commands):
     return dict(format=FORMAT, example=app, inputs=commands, ticks=ticks)
 
 
-def launch(directory, app, commands, adapter, start=0, prior=None):
+def launch(directory, app, commands, adapter, start=0, prior=None, observe=None):
     if app in APPS or app == "dispatch":
         if adapter:
             raise ValueError("choose a distinct name for an external adapter")
         stage(directory, [app])
         if app in APPS:
+            if observe:
+                raise ValueError("live inspection requires a v2 adapter")
             return execute(directory, app, commands)
         blood(directory, "build", "bs_dispatch.main", "-o", "dispatch")
         adapter = directory / "dispatch"
     elif not adapter:
         raise ValueError("external example requires an explicit --adapter executable")
-    return adapters.execute_adapter(adapter, app, commands, start, prior)
+    return adapters.execute_adapter(adapter, app, commands, start, prior, observe)
 
 
 def main():
@@ -92,6 +94,7 @@ def main():
     run.add_argument("--example", required=True)
     run.add_argument("--inputs", type=Path, help="JSON array of per-tick commands")
     run.add_argument("--record", type=Path, help="create a new headless trace")
+    run.add_argument("--live", metavar="STREAM", help="emit selected observations immediately as JSON lines")
     replay = subs.add_parser("replay")
     replay.add_argument("trace", type=Path)
     replay.add_argument("--from-tick", type=int, default=0, help="first tick to execute")
@@ -134,11 +137,20 @@ def main():
                 commands = adapters.DEMO
             else:
                 raise ValueError("external example requires --inputs")
-            result = launch(directory, app, commands, args.adapter)
+            def observe(row):
+                if args.live == row["stream"]:
+                    print(json.dumps(row), flush=True)
+
+            result = launch(directory, app, commands, args.adapter,
+                            observe=observe if args.live else None)
+            if args.live and not any(row["stream"] == args.live for tick in result["ticks"]
+                                     for row in tick["streams"]):
+                raise ValueError("no observations in requested live stream")
             if args.record:
                 with args.record.open("x") as file:
                     json.dump(result, file)
-            print(json.dumps(result["ticks"][-1]))
+            if not args.live:
+                print(json.dumps(result["ticks"][-1]))
             return
         trace = json.loads(args.trace.read_text())
         app = trace["example"]

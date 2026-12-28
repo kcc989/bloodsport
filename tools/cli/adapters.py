@@ -1,6 +1,7 @@
 """Snapshot adapter transport. Only the caller can register an executable."""
 import json
 import subprocess
+import tempfile
 
 
 FORMAT = "bloodsport.headless.v2"
@@ -47,7 +48,7 @@ def observations(rows, tick):
         yield dict(stream=row["stream"], tick=tick, kind=row["kind"], value=value)
 
 
-def execute_adapter(binary, app, commands, start=0, prior=None):
+def execute_adapter(binary, app, commands, start=0, prior=None, observe=None):
     if type(commands) is not list or not 1 <= len(commands) <= 100_000:
         raise ValueError("expected 1..100000 commands")
     previous = {"lo": 0, "hi": 0}
@@ -64,16 +65,34 @@ def execute_adapter(binary, app, commands, start=0, prior=None):
     payload = canonical(request).encode()
     if len(payload) > 16 * 1024 * 1024:
         raise ValueError("adapter request exceeds 16 MiB")
-    output = subprocess.check_output([binary.resolve(strict=True)], input=payload)
-    lines = output.splitlines()
-    if len(lines) != 1 + len(commands) - start:
-        raise ValueError("adapter rejected request or returned an incomplete trace")
-    initial = json.loads(lines[0])
+    # File-backed stdin avoids a deadlock if the app emits before reading all commands.
+    with tempfile.TemporaryFile() as request_file:
+        request_file.write(payload)
+        request_file.seek(0)
+        with subprocess.Popen([binary.resolve(strict=True)], stdin=request_file,
+                              stdout=subprocess.PIPE) as proc:
+            try:
+                result = read_trace(proc.stdout, app, commands, start, prior, snapshot, observe)
+                if proc.wait():
+                    raise subprocess.CalledProcessError(proc.returncode, proc.args)
+                return result
+            except BaseException:
+                proc.kill()
+                raise
+
+
+def read_trace(lines, app, commands, start, prior, snapshot, observe):
+    first = lines.readline()
+    if not first:
+        raise ValueError("adapter rejected request")
+    initial = json.loads(first)
     if not valid_hash(initial) or (start and initial != prior["state_hash"]):
         raise ValueError("restored state hash mismatch")
     ticks = []
     schema = snapshot["schema"] if start else None
-    for i, line in enumerate(lines[1:], start):
+    for i, line in enumerate(lines, start):
+        if i >= len(commands):
+            raise ValueError("too many adapter ticks")
         step = json.loads(line)
         checkpoint = step["checkpoint"]
         if (type(checkpoint["tick"]) is not int or checkpoint["tick"] != i
@@ -86,4 +105,9 @@ def execute_adapter(binary, app, commands, start=0, prior=None):
         schema = snapshot["schema"]
         ticks.append(dict(checkpoint, snapshot=snapshot,
                           streams=list(observations(step["streams"], i))))
+        if observe:
+            for row in ticks[-1]["streams"]:
+                observe(row)
+    if len(ticks) != len(commands) - start:
+        raise ValueError("incomplete adapter trace")
     return dict(format=FORMAT, example=app, inputs=commands, ticks=ticks, initial=initial)
