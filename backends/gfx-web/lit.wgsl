@@ -290,6 +290,37 @@ fn encode_color(c:vec3f)->vec3f {
 @group(0) @binding(11) var metallicRoughness: texture_2d<f32>;
 @group(0) @binding(12) var emissive: texture_2d<f32>;
 
+// Bloodshot src/linux/trace/gpu/air.wgsl.inc analyticFog, specialized
+// to one eye-to-surface segment with constant linear in-scattering.
+fn height_opacity(p:vec3f,profile:vec4f,maxOp:f32)->f32 {
+    let origin=view.eye.xyz;
+    let ray=p-origin;
+    let tHit=length(ray);
+    let density=profile.x;
+    let falloff=profile.y;
+    let baseY=profile.z;
+    let t0=profile.w;
+    if (density<=0. || maxOp<=0. || tHit<=t0) { return 0.; }
+    let dir=ray/tHit;
+    let len=tHit-t0;
+    var tau=density*len;
+    if(falloff>0.) {
+        let u0=-falloff*(origin.y+t0*dir.y-baseY);
+        let u1=-falloff*(origin.y+tHit*dir.y-baseY);
+        let um=max(u0,u1);
+        if(um<-80.) {return 0.;}
+        let du=abs(u0-u1);
+        let phi=select((1.-exp(-min(du,80.)))/max(du,1.e-4),1.-.5*du+du*du*(1./6.),du<1.e-4);
+        if (um>80.) { return maxOp; }
+        tau=min(density*len,1.e30)*phi;
+        // Saturate opaque segments before an exponential can overflow.
+        if (um>0. && tau>80.*exp(-um)) { return maxOp; }
+        tau*=exp(um);
+    }
+    let raw=select(1.-exp(-max(0.,tau)),1.,tau>80.);
+    return min(maxOp,raw);
+}
+
 @fragment fn paint(in: Surface) -> @location(0) vec4f {
     let l=normalize(view.sun.xyz);
     var n=normalize(cross(dpdy(in.world),dpdx(in.world)));
@@ -332,6 +363,13 @@ fn encode_color(c:vec3f)->vec3f {
         direct=base*value/3.14159265;
     }
     let radiance=direct*visibilityFactor*view.directional.rgb+view.radiance*base+emission;
+    if (view.focus.w==4.) {
+        let fog=view.strips[8];
+        let alpha=height_opacity(in.world,fog.a,fog.b.w);
+        let scene=mix(radiance,fog.b.rgb,alpha);
+        let exposed=max(vec3f(0),scene*view.directional.w);
+        return vec4f(encode_color(exposed/(1.+exposed)),1);
+    }
     let x=max(vec3f(0),radiance*view.directional.w);
     // Linear equivalent of the existing sRGB clear color.
     let haze=vec3f(0.003936,0.007851,0.019607);

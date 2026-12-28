@@ -60,6 +60,7 @@ typedef struct { uint32_t instances, strips; bool shadows; uint32_t parts, ends[
   uint32_t fine_indices, fine_instances;
   // When nonzero, instances counts local poses and placed counts actors.
   uint32_t placed;
+  float sky[4]; // opaque clear if alpha is one
   bool fine_shadows; // optionally keep the complete fine prefix for all casters
 } LitDraw;
 
@@ -442,7 +443,17 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
   LitDraw pending={0};
   if (p->normal) {
     const unsigned char *src=constants;
-    if (mode!=3 || bytes<160) return false;
+    if ((mode!=3 && mode!=4) || bytes<160) return false;
+    if (mode==4) {
+      if (bytes!=592) return false;
+      float fog[12];
+      memcpy(fog,src+544,sizeof fog);
+      for (unsigned i=0;i<12;i++)
+        if (!isfinite(fog[i]) || fog[i]<(i==2 ? -65504.f : 0.f) ||
+            fog[i]>(i>=7 ? 1.f : 65504.f)) return false;
+      if (fog[11]!=1.f) return false;
+      memcpy(pending.sky,fog+8,sizeof pending.sky);
+    }
     float axis[4],light[11];
     memcpy(axis,src+64,sizeof axis);
     memcpy(light,src+112,sizeof light);
@@ -451,7 +462,7 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
         !light[3] || light[3]>64 || light[4]>8 || light[5]>8) return false;
     for (unsigned i=0;i<11;i++) if (!(light[i]>=0 && light[i]<=65504)) return false;
     memcpy(&pending.parts,src+156,4);
-    if (!pending.parts || pending.parts>8 || bytes!=160+48*pending.parts) return false;
+    if (!pending.parts || pending.parts>8 || (mode==3 && bytes!=160+48*pending.parts)) return false;
     uint32_t start=0;
     for (unsigned i=0;i<pending.parts;i++) {
       float row[12];
@@ -577,6 +588,8 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
   color.loadOp = WGPULoadOp_Clear;
   color.storeOp = WGPUStoreOp_Store;
   color.clearValue = p->coverage ? (WGPUColor){0,0,0,0} : (WGPUColor){0.05,0.085,0.15,1};
+  if (!p->coverage && draw.sky[3]==1)
+    color.clearValue=(WGPUColor){draw.sky[0],draw.sky[1],draw.sky[2],1};
   WGPURenderPassDescriptor rp = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
   rp.depthStencilAttachment = &depth;
   WGPUPassTimestampWrites ts = WGPU_PASS_TIMESTAMP_WRITES_INIT;

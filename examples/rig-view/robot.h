@@ -14,6 +14,8 @@ static uint32_t nv, ni, nj, frames, shadow_size;
 static bool linear=true;
 static bool morph, directions, paint;
 static gfx_MaterialFrame surface_packet;
+static gfx_FogFrame fog_packet;
+static unsigned paint_bytes;
 static uint32_t finish_flags;
 static unsigned char detail[64*64*4], rough_map[256*256*4], emission_map[256*256*4];
 static float offsets[25*Rows], curves[240], weights[2*MaxInstances];
@@ -141,7 +143,15 @@ static bool prepare(gfx_LitView *view, uint32_t tick, uint32_t n, uint32_t w, ui
   if (morph) {
     if (!rig_morph_batch(bind_rows,nv,poses,frames*nj,vertices,4,view,1,joints,
       MaxInstances*64,tick,n,w,h,orbit,shadows,gpu,pan,curves,240,weights,MaxInstances*2)) return false;
-    if (paint) return rig_finish(view,1,&surface_packet,1,finish_flags)==448;
+    if (paint) {
+      paint_bytes=rig_finish(view,1,&surface_packet,1,finish_flags);
+      if (paint_bytes!=448) return false;
+      if (finish_flags&192) {
+        paint_bytes=rig_fog(&surface_packet,1,&fog_packet,1,finish_flags);
+        if (paint_bytes!=sizeof fog_packet) return false;
+      }
+      return true;
+    }
     if (directions) view->focus[3]=2;
     return true;
   }
@@ -159,7 +169,8 @@ static bool encode(LitPass *pass, Capture c, WGPUCommandEncoder enc, WGPUTexture
   size_t records = gpu ? 4 : view->instances*nv+4;
   if (morph) {
     LitDraw draw;
-    return lit_upload_morph(pass,c.queue,&draw,paint ? (void *)&surface_packet : (const void *)view,paint ? 448 : sizeof(*view),vertices,64,joints,
+    const void *packet=paint_bytes==sizeof fog_packet ? (void *)&fog_packet : (void *)&surface_packet;
+    return lit_upload_morph(pass,c.queue,&draw,paint ? packet : (const void *)view,paint ? paint_bytes : sizeof(*view),vertices,64,joints,
              view->instances*nj*48ull,weights,view->instances*2) &&
            lit_record(pass,enc,draw,output);
   }

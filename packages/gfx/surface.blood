@@ -121,3 +121,68 @@ test "material partition rejection preserves the previous packet" {
     assert material_frame(mut out,view,light,4,[MaterialRange {indices:4,material:SurfaceMaterial {}}])==0
     assert out[0].count==2 && out[0].rows[1][11]==6.0 && out[0].view.focus[3]==3.0
 }
+
+/// Bloodshot exponential height profile for one camera ray segment.
+/// In-scattering is scene-linear RGB. Distances use application world units.
+@derive(Copy)
+pub struct HeightFog {
+    pub density:f32
+    pub falloff:f32 = 0.0
+    pub base_y:f32 = 0.0
+    pub start:f32 = 0.0
+    pub color:[f32;3]
+    pub max_opacity:f32 = 1.0
+}
+
+/// Fixed packet in the existing View binding. The final float4 is an
+/// opaque, tone-mapped sRGB clear color for a linear UNORM target.
+@repr(C)
+@derive(Copy)
+pub struct FogFrame {
+    pub materials:MaterialFrame
+    pub profile:[f32;4]
+    pub scatter:[f32;4]
+    pub clear:[f32;4]
+}
+
+/// Wrap a material_frame packet. Unused material slots are cleared so
+/// uploading a fixed-size packet never exposes previous material data.
+pub fn fog_frame(mut out:[FogFrame],source:[MaterialFrame],fog:HeightFog) -> u32 {
+    if out.len==0 || source.len==0 || source[0].view.focus[3]!=3.0 ||
+        source[0].count==0 || source[0].count>8 || !valid_rgb(fog.color) ||
+        !valid_rgb([fog.density,fog.falloff,fog.start]) || !(fog.base_y.abs()<=65504.0) ||
+        !(fog.max_opacity>=0.0 && fog.max_opacity<=1.0) { return 0 }
+    let exposure=source[0].sun[3]
+    if !(exposure>0.0 && exposure<=64.0) { return 0 }
+    let clear=[1.0f32;4]
+    for i in 0..3 {
+        let x=fog.color[i]*exposure
+        let c=x/(1.0+x)
+        clear[i]=if c<=0.0031308 { 12.92*c } else { 1.055*std.f32.pow(c,1.0f32/2.4)-0.055 }
+    }
+    out[0].materials=source[0]
+    for i in source[0].count.to_u64()..8 { out[0].materials.rows[i]=[0.0f32;12] }
+    out[0].materials.view.focus[3]=4.0
+    out[0].profile=[fog.density,fog.falloff,fog.base_y,fog.start]
+    out[0].scatter=[fog.color[0],fog.color[1],fog.color[2],fog.max_opacity]
+    out[0].clear=clear
+    592
+}
+
+test "fog profile validation, linear sky transfer and cleared rows" {
+    assert std.mem.size_of<FogFrame>()==592
+    let z=[0.0f32;4]
+    let v=LitView {camera:Camera {right:z,up:z,forward:z,eye:z},sun:z,
+        focus:[0.0,0.0,0.0,3.0],stride:3,instances:1,shadows:1,joints:1}
+    let m=MaterialFrame {view:v,sun:[1.0;4],shadow:z,ambient:[0.0;3],count:1,rows:[[1.0f32;12];8]}
+    let out=[FogFrame {materials:m,profile:z,scatter:z,clear:z}]
+    let fog=HeightFog {density:0.3,base_y: -1.0,color:[1.0,0.0,0.001]}
+    assert fog_frame(mut out,[m],fog)==592
+    assert (out[0].clear[0]-0.735357).abs()<0.00001 && out[0].clear[1]==0.0
+    assert out[0].materials.rows[0][0]==1.0 && out[0].materials.rows[1][0]==0.0
+    fog.falloff=std.f32.NAN
+    assert fog_frame(mut out,[m],fog)==0
+    fog.falloff=0.0
+    fog.max_opacity=1.1
+    assert fog_frame(mut out,[m],fog)==0 && out[0].profile[0]==0.3
+}

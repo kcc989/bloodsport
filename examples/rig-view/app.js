@@ -96,7 +96,8 @@ function session() {
     const [nv, ni, nj] = new Uint32Array(app.memory.buffer, counts, 3);
     const vertices = alloc(((gpu ? 0 : nv*50)+4)*16), joints = alloc(gpu ? 50*nj*48 : 48);
     const lighting = studio ? alloc(3232) : paint ? alloc(544) : 0;
-    let flags = paint ? 0 : 7;
+    const air=paint ? alloc(592) : 0;
+    let flags = paint ? (params.has("fog") ? 64 : 0) : 7;
     cache = litCache(device, 1);
     const shader = await litShader();
     const open = initialLimit => litTarget(canvas, device, shader,
@@ -129,7 +130,7 @@ function session() {
     }, options);
     const status = () => {
       label.textContent = (playing ? "Move to orbit · Click to scrub" : "Move to scrub · Click to play") +
-        (paint ? " · N M G E B maps · R rebuild" : "") + (gpu ? " · GPU skin" : " · CPU skin") + " · S shadows " + (shadows ? "on" : "off") + " · " + (adapter.info.architecture || adapter.info.vendor);
+        (paint ? " · N M G E B maps · F mist · H haze · R rebuild" : "") + (gpu ? " · GPU skin" : " · CPU skin") + " · S shadows " + (shadows ? "on" : "off") + " · " + (adapter.info.architecture || adapter.info.vendor);
     };
     canvas.addEventListener("click", () => { playing = !playing; status(); }, options);
     canvas.addEventListener("pointermove", e => {
@@ -146,6 +147,8 @@ function session() {
         session();
         return;
       }
+      if (paint && !e.repeat && e.code==="KeyF") flags=(flags&~128)^64;
+      if (paint && !e.repeat && e.code==="KeyH") flags=(flags&~64)^128;
       if (paint && !e.repeat) flags ^= ({KeyN:1,KeyM:2,KeyG:4,KeyE:8,KeyB:16,KeyQ:32}[e.code] ?? 0);
       if (e.code === "Home") pan = 0;
       if (e.code === "KeyS" && !e.repeat) { shadows = !shadows; status(); }
@@ -181,11 +184,15 @@ function session() {
         pausedFrame=null;
         const args = [bind, nv, poses, frames*nj, vertices, n, view, 1, joints, gpu ? 50*nj : 1, tick, count, w, h, x, shadows, gpu, pan];
         if (morph ? app.rig_morph_batch(...args,curves,240,weights,100) : app.rig_batch(...args)) {
-          const bytes = paint ? app.rig_finish(view,1,lighting,1,flags) : studio ? app.rig_lights(view,1,lighting,1,tick,flags) : 112;
+          let bytes = paint ? app.rig_finish(view,1,lighting,1,flags) : studio ? app.rig_lights(view,1,lighting,1,tick,flags) : 112;
+          const fog=paint && (flags&192);
+          if (fog) {
+            if (!bytes || !(bytes=app.rig_fog(lighting,1,air,1,flags))) throw Error("Invalid atmosphere");
+          }
           const mem = app.memory.buffer;
           if (directions && !paint) new Float32Array(mem,view+92,1)[0]=2;
           const visible = new Uint32Array(mem, view + 100, 1)[0];
-          target.submit(w, h, new Uint8Array(mem, studio || paint ? lighting : view, bytes),
+          target.submit(w, h, new Uint8Array(mem, fog ? air : studio || paint ? lighting : view, bytes),
             new Uint8Array(mem, vertices, ((gpu ? 0 : visible*nv)+4)*16),
             gpu ? new Uint8Array(mem, joints, visible*nj*48) : null,
             morph ? new Float32Array(mem,weights,visible*2) : null);
