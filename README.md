@@ -5,12 +5,12 @@ clock and update loop. Each package should work without a required renderer,
 ECS or host framework.
 
 This is an early feasibility build. The [specification](docs/SPEC.md) describes
-the intended SDK. The [reuse ledger](docs/REUSE.md) records what works today.
+the intended SDK. See the [integration contract](docs/INTEGRATION.md) for package paths, host ABI rules and independent checks. The [reuse ledger](docs/REUSE.md) records upstream sources.
 
 ## Run the first example
 
 Use Linux x86-64 with Git, Bash, curl, tar, shasum, patch, Clang 19, LLD
-and Node.js 22 or newer. From the repository root run
+plus Node.js 22 or newer, Python 3.10+, ar and a C++17 compiler. From the repository root run
 
 ```sh
 scripts/bootstrap.sh
@@ -19,7 +19,7 @@ scripts/check.sh
 
 Bootstrap downloads Blood 0.0.25 and verifies its release checksum before
 extracting it under `.tools/blood`. The check verifies source hashes and the
-adapter patch, checks and tests the workspace and runs the native example.
+adapter patch, fetches pinned Detour v1.6.0 on first use, checks the entire workspace and runs the default tests. Physics runtime tests require the separate Cargo build described in the integration contract.
 It also sends five frame numbers through a C caller and a Node WebAssembly
 caller. Both hosts expect normalized phases of `[0, 0, 0.25, 1, 1]`.
 
@@ -33,7 +33,7 @@ For a single native run after bootstrap use
 
 - Add each independent library at `packages/<name>/package.blood`, each
   implementation at `backends/<name>/package.blood` and each application
-  at `examples/<name>/package.blood`. Register each path in `workspace.blood`.
+  at `examples/<name>/package.blood`. Regenerate the registry with `python3 scripts/workspace.py > workspace.blood`.
 - Declare only required dependencies and capabilities. Keep host handles,
   ABI declarations and cleanup in the adapter. Report unsupported features
   explicitly. Document units, coordinate conventions and ownership at boundaries.

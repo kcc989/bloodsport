@@ -1,11 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-blood=${BLOOD:-.tools/blood/blood}
+blood=$(realpath "${BLOOD:-.tools/blood/blood}")
+export PATH="$(dirname "$blood"):$PATH"
 scripts/vendor.sh
+python3 backends/bloodshot-core/verify.py
+(cd vendor/blood/pkg/audio/core && shasum -a 256 -c ../../../../../packages/audio/core.sha256)
+packages/audio/extract.sh | cmp - packages/audio/region.blood
+packages/nav/build.sh
 mkdir -p target
 "$blood" check
-"$blood" test
+# Keep Cargo and display servers optional. Typecheck the whole registry above.
+"$blood" test backends/{bloodshot-core,headless,platform-web} \
+    examples/{animation,audio,custom-world,draw,hello,nav,platformer} extras \
+    packages/{animation,assets,audio,gfx,input,nav,platform} tools/cli/dispatch tools/inspector vendor/blood/pkg/audio
+"$blood" run nav_demo.main
+"$blood" run demo.main
+"$blood" build audio_demo.main -o target/mix
+(cd target && ./mix && python3 ../examples/audio/check.py output.wav)
 "$blood" build hello.main -o target/hello
 target/hello
 "$blood" build hello.main --emit staticlib -o target/libphase.a
@@ -13,3 +25,5 @@ clang examples/hello/check.c target/libphase.a -lm -lpthread -o target/check
 target/check
 "$blood" build hello.main --target wasm32-unknown-unknown --emit cdylib -o target/phase.wasm
 node examples/hello/check.mjs target/phase.wasm
+# Each CLI run stages only the selected application's dependencies.
+python3 tools/cli/test_cli.py

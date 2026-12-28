@@ -1,9 +1,13 @@
+#include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
 
+extern uint32_t bs_phase_abi(void);
 extern void bs_phase(float *frames, size_t length);
 
 int main(void) {
+    if ((bs_phase_abi() >> 16) != 1) return 1;
+    bs_phase(NULL, 0);
     float frames[] = {-10, 0, 15, 60, 80};
     const float expected[] = {0, 0, 0.25f, 1, 1};
     const size_t length = sizeof frames / sizeof *frames;
