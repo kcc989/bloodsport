@@ -1,4 +1,4 @@
-"""Compare selected observable behavior of two trusted native Blood workspaces."""
+"""Compare selected observations from trusted projects or public JSON records."""
 import hashlib
 from html import escape
 import json
@@ -17,8 +17,10 @@ import parity
 import projects
 import scenarios
 from timeline import HEADER
+from players.transport import fingerprint
 
 FORMAT = "bloodsport.diagnosis.1"
+RECORDED = "bloodsport.observations.1"
 LIMIT = 4096
 
 
@@ -112,8 +114,10 @@ def display(value):
 
 def timeline(report, inputs, rows):
     first = report["first_divergence"]
+    note = ("Recorded values only. No replay or restore performed." if report.get("backend") == "recorded"
+            else "Each build replays its own state.")
     parts = [HEADER, "<h1>Selected observations</h1>",
-             "<p>Each build replays its own state. Absolute tolerances (otherwise exact) · "
+             "<p>" + note + " Absolute tolerances (otherwise exact) · "
              + display(report.get("tolerances", {})) + "</p>"]
     if "pixels" in report:
         changed = report["pixels"]["metrics"]["exact_changes"]
@@ -142,6 +146,74 @@ def write(path, data):
     path.write_text(canonical(data) + "\n")
 
 
+def observation_trace(name_of_app, schema, commands, values, protocol, snapshot, replay):
+    initial = previous = fingerprint(protocol)
+    ticks = []
+    for i, (command, row) in enumerate(zip(commands, values, strict=True)):
+        streams = []
+        for name, rule in schema["streams"].items():
+            value = row[name]
+            if protocol != RECORDED and rule["type"] == "number" and type(value) in (int, float):
+                value = float(value)
+            streams.append(dict(tick=i, stream=name, kind="event", value=value))
+        previous = fingerprint(canonical(previous) + canonical(command))
+        payload = canonical(row)
+        tick = dict(tick=i, streams=streams, input_hash=previous, state_hash=fingerprint(payload),
+                    snapshot=dict(schema=snapshot, payload=payload))
+        scenarios.validate_tick(schema, tick)
+        ticks.append(tick)
+    return dict(format=adapters.FORMAT, example=name_of_app, inputs=commands, ticks=ticks,
+                initial=initial, trace_schema=schema, replay=replay)
+
+
+def recorded(args, tmp, inputs):
+    if args.pixels or args.tolerance:
+        raise ValueError("recorded comparison uses exact public observations only")
+    records = []
+    receipts = {}
+    for label, path in (("baseline", args.baseline), ("candidate", args.candidate)):
+        with path.open("rb") as file:
+            data = file.read(16 * 1024 * 1024 + 1)
+        if len(data) > 16 * 1024 * 1024:
+            raise ValueError("observation record exceeds 16 MiB")
+        item = json.loads(data)
+        canonical(item)  # Reject non-finite numbers, including unselected values.
+        if (type(item) is not dict or item.get("format") != RECORDED
+                or canonical(item.get("inputs")) != canonical(inputs)
+                or type(item.get("rows")) is not list or len(item["rows"]) != len(inputs)):
+            raise ValueError("expected a public record with the same inputs and one row per input")
+        schema = item["trace_schema"]
+        scenarios.validate_schema(schema)
+        if any(rule["kind"] != "event" or not rule.get("per_tick") for rule in schema["streams"].values()):
+            raise ValueError("records require one event per stream per input")
+        for i, row in enumerate(item["rows"]):
+            if type(row) is not dict or row.keys() != schema["streams"].keys():
+                raise ValueError(f"incorrect observation keys at tick {i}")
+            scenarios.validate_tick(schema, dict(tick=i, streams=[
+                dict(stream=k, kind="event", value=v) for k, v in row.items()]))
+        records.append(item)
+        receipts[label] = dict(record_sha256=hashlib.sha256(data).hexdigest())
+    if records[0]["trace_schema"]["id"] != records[1]["trace_schema"]["id"]:
+        raise diagnostics.failure("stale_schema", "recorded schema IDs differ")
+    selected = contracts(records, args.select)
+    schema = dict(id=records[0]["trace_schema"]["id"], streams={
+        name: dict(kind="event", type=rule["type"], per_tick=True) for name, rule in selected.items()})
+    traces = [observation_trace("recorded", schema, inputs,
+              [{name: row[name] for name in selected} for row in record["rows"]],
+              RECORDED, RECORDED, "observations-only") for record in records]
+    first, rows = compare(traces, selected)
+    report = dict(format=FORMAT, backend="recorded", match=first is None, first_divergence=first,
+                  ticks=len(inputs), inputs_sha256=parity.sha(inputs), streams=schema["streams"],
+                  resume_from=None, builds=receipts)
+    out = tmp / "result"
+    out.mkdir()
+    for name, value in zip(("baseline", "candidate", "observations", "inputs", "report"),
+                           [*traces, rows, inputs, report]):
+        write(out / (name + ".json"), value)
+    (out / "timeline.html").write_text(timeline(report, inputs, rows))
+    return publish(args.output, out, report, rows)
+
+
 def run(args, reserved):
     if args.output.exists() or args.output.is_symlink():
         raise ValueError("choose a new diagnosis directory")
@@ -150,6 +222,8 @@ def run(args, reserved):
         raise ValueError(f"expected 1..{LIMIT} inputs")
     adapters.request_bytes(inputs)
     with tempfile.TemporaryDirectory() as tmp:
+        if args.recorded:
+            return recorded(args, Path(tmp), inputs)
         folders = []
         for label, path in zip(("baseline", "candidate"), (args.baseline, args.candidate)):
             stage = Path(tmp) / label
