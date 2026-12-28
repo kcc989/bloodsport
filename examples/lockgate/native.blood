@@ -471,3 +471,11 @@ pub fn chunk_query(slot:[bloodsport.nav.Mesh],upper:u32,mut path:[f32]) -> i32 n
     }
     code
 }
+
+@export("lockgate_heights")
+pub fn heights(slot:[bloodsport.nav.Mesh],bytes:[u8],budget:u32,mut result:[bloodsport.nav.Mesh]) -> i32 needs {bloodsport.nav.Detour} {
+    if slot.len()!=1 || result.len()!=1 {return -1}
+    let .Some(next)=slot[0].replace_heights(bytes,budget) else {return -1}
+    result[0]=next
+    next.rasterized()
+}

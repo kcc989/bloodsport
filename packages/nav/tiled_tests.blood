@@ -148,3 +148,33 @@ test "explicit windows shed cells, bound changes and preserve the live route on 
         assert restored.snapshot() is .Some(_) && restored.close()
     }
 }
+
+test "height patch rejects incompatible seams and retires corridors only on commit" {
+    provide { Detour } {
+        let xyz:Vec<f32>=[0.0,0.0,0.0, 0.0,0.0,8.0, 16.0,1.0,8.0, 16.0,1.0,0.0]
+        let links:Vec<Link>=[]
+        let tags=Vec.filled(2,Surface {area:1,flags:1})
+        let .Some(mesh)=bake_surfaces(Bake {},xyz,[0,1,2,0,2,3],links,tags) else {assert false; return}
+        let .Some(bytes)=mesh.snapshot() else {assert false; return}
+        let a=Position {x:2.0,y:0.25,z:4.0}
+        let b=Position {x:14.0,y:1.0,z:4.0}
+        let empty:Vec<Position>=[]
+        let out=Vec.filled(8,a)
+        let costs:Vec<f32>=[]
+        let .Some(c)=mesh.plan(Filter {radius:0.5},a,b,costs) else {assert false; return}
+        bytes[120]=2
+        assert mesh.replace_heights(bytes,64) is .None
+        bytes[120]=1
+        bytes[44]=2
+        assert mesh.replace_heights(bytes,64) is .None
+        bytes[44]=1
+        std.bytes.store_u32_le_slice(mut bytes,52,0x3f000000u32)
+        assert mesh.replace_heights(bytes,1) is .None
+        assert c.follow(empty,mut out) is .Found(2)
+        let .Some(next)=mesh.replace_heights(bytes,2) else {assert false; return}
+        assert next.rasterized()==2 && c.follow(empty,mut out) is .Closed
+        assert mesh.replace_heights(bytes,2) is .None
+        let .Some(same)=next.replace_heights(bytes,0) else {assert false; return}
+        assert same.rasterized()==0 && same.close()
+    }
+}

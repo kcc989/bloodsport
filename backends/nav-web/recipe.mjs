@@ -25,7 +25,7 @@ export function recipeCache() {
     // Build against a scratch cache. Publish bytes and mesh together.
     // One caller-owned cache per stream. A failed update keeps both live.
     stream(host, key, bytes, cells, changes) {
-      if (live ? live.host!==host || live.key!==key : key!==0 || state.prefix) return 0;
+      if (live ? live.heights || live.host!==host || live.key!==key : key!==0 || state.prefix) return 0;
       requireValid(Array.isArray(cells) && cells.length>0 && cells.length<=64);
       const active=new Set();
       for (const pair of cells) {
@@ -48,6 +48,20 @@ export function recipeCache() {
       live={host,key:fresh};
       return fresh;
     },
+    // First call starts a fully resident series. Subsequent calls require
+    // the exact published handle. Never mix a partial stream into this cache.
+    heights(host,key,bytes,budget) {
+      if (live ? !live.heights || live.host!==host || live.key!==key : key!==0 || state.prefix) return 0;
+      const candidate={...state};
+      const mesh=bake(bytes,candidate,budget,null,true);
+      let fresh;
+      try { fresh=key ? host.replace(key,mesh) : host.adopt(mesh); }
+      finally { if (!fresh) mesh.destroy(); }
+      if (!fresh) return 0;
+      Object.assign(state,candidate);
+      live={host,key:fresh,heights:true};
+      return fresh;
+    },
     shared(previous,next) {
       const a=lineage.get(previous), b=lineage.get(next);
       if (!a || !b) return [];
@@ -68,7 +82,40 @@ export function recipeCache() {
   });
 }
 
-function bake(bytes, state, budget = 64, active = null) {
+// Recast uses an XZ chunky mesh. Keep triangle ordering and footprints
+// identical, then invalidate all columns touching any edited triangle.
+function dirtyHeights(before,after,xyz,indices,low,high,side,pad,width,depth,budget) {
+  const end=48+4*xyz.length;
+  requireValid(before.length===after.length && before.every((v,i)=>
+    (i>=48 && i<end && i%12>=4 && i%12<8) || v===after[i]));
+  const view=new DataView(before.buffer,before.byteOffset,before.byteLength);
+  const changed=new Uint8Array(xyz.length/3);
+  let bottom=Infinity,top=-Infinity;
+  for(let i=0;i<xyz.length;i+=3){
+    const y=view.getFloat32(52+4*i,true);
+    changed[i/3]=!Object.is(y,xyz[i+1]);
+    bottom=Math.min(bottom,y);
+    top=Math.max(top,y);
+  }
+  requireValid(bottom===low[1] && top===high[1]);
+  const dirty=new Set();
+  for(let i=0;i<indices.length;i+=3){
+    const a=indices[i],b=indices[i+1],c=indices[i+2];
+    if(!changed[a] && !changed[b] && !changed[c])continue;
+    function overlaps(axis,cell){
+      const u=xyz[3*a+axis],v=xyz[3*b+axis],t=xyz[3*c+axis];
+      return Math.max(u,v,t)>=low[axis]+cell*side-pad &&
+        Math.min(u,v,t)<=low[axis]+(cell+1)*side+pad;
+    }
+    for(let z=0;z<depth;z++)for(let x=0;x<width;x++){
+      if(overlaps(0,x) && overlaps(2,z))dirty.add(x+","+z);
+      if(dirty.size>budget)throw new RangeError("Tile rasterization budget exceeded");
+    }
+  }
+  return dirty;
+}
+
+function bake(bytes, state, budget = 64, active = null, heights = false) {
   requireValid(Number.isInteger(budget) && budget >= 0 && budget <= 64);
   requireValid(bytes instanceof Uint8Array && bytes.length >= 48);
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -87,6 +134,7 @@ function bake(bytes, state, budget = 64, active = null) {
   requireValid(n >= 9 && n <= 49152 && n%3 === 0 && ni >= 3 && ni <= 49152 &&
     ni%3 === 0 && links <= 256 && boxes <= 256 &&
     bytes.length === 48 + 4*(n+ni) + 40*links + 24*boxes + (tagged ? 4*(ni/3) : 0));
+  if (heights) requireValid(tagged && !links && !boxes);
   const cs = scalar(), ch = scalar(), walkableSlopeAngle = scalar();
   const tileSize = word(), walkableHeight = word(), walkableClimb = word(), walkableRadius = word();
   requireValid(cs >= 1/32 && cs <= 8 && ch >= 1/32 && ch <= 8 &&
@@ -144,6 +192,9 @@ function bake(bytes, state, budget = 64, active = null) {
   }
   const reuse = state && state.prefix?.length === prefix.length && prefix.every((v,i) => v === state.prefix[i]);
   if (active && state.prefix) requireValid(reuse);
+  const dirty = heights && state.prefix && !reuse
+    ? dirtyHeights(state.prefix,prefix,xyz,indices,low,high,tileSize*cs,
+                   (walkableRadius+5)*cs,tiles(0),tiles(2),budget) : null;
   const next = new Map();
   let rasterized = 0;
   function buildTile(tile, build) {
@@ -156,7 +207,7 @@ function bake(bytes, state, budget = 64, active = null) {
     const key = tile.x + "," + tile.y;
     if (active && !active.has(key))
       return {success:true,intermediates:{x:tile.x,y:tile.y}};
-    const cached = reuse && state.tiles.get(key);
+    const cached = (reuse || (dirty && !dirty.has(key))) && state.tiles.get(key);
     if (cached && cached.mask === mask) {
       next.set(key, cached);
       const data = cached.data && new UnsignedCharArray();
