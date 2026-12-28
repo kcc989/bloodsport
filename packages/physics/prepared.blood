@@ -84,6 +84,13 @@ pub fn World.cast_hull(w: World, hull: Hull, path: Path, filter: Filter) -> Opti
 
 /// Flat, ordered by ray index, then distance, body and collider. One entry per struck collider.
 pub fn World.ray_hits(w: World, rays: [Ray], filter: Filter) -> Option<Vec<RayHit>> needs { Solver } {
+    // Nonempty packets validate these handles in the backend.
+    if rays.len()==0 {
+        if World.from_host_token(w.id) is .None { return .None }
+        if filter.exclude is .Some(body) {
+            if w.position(body) is .None { return .None }
+        }
+    }
     let results = Vec.with_capacity<RayHit>(rays.len())
     let i = 0u64
     while i < rays.len() {

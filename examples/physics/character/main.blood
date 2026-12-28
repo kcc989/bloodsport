@@ -41,7 +41,12 @@ pub fn root_trace() -> f32 {
         try {
             let w = physics.World.create(physics.Vector {}).get()?
             let x = try { simulate(w)? } catch { _ => -1.0f32 }
+            // A frame without active feet must still detect a stale world.
+            let soles:Vec<physics.Vector> = []
+            let live = character.sample_feet(w,soles,character.FootProbe {})
             if !w.close() { return -1.0 }
+            if live.get()?.len()!=0 { return -1.0 }
+            if character.sample_feet(w,soles,character.FootProbe {}) is .Some(_) { return -1.0 }
             x
         } catch { std.NotFound {} => -1.0f32 }
     }

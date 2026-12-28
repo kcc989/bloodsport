@@ -181,7 +181,8 @@ Set `up` for another orientation, `max_angle` in radians for the slope
 cutoff and `filter` for collision groups or an excluded body. The query
 always skips sensors. Use at most 256 positions. The outer option
 indicates request success. The vector keeps the original order and
-contains one optional sample per position.
+contains one optional sample per position. An empty list still checks
+the world and any excluded body. A stale handle fails the request.
 
 * A missing slot is a miss. For hits, positive height means the ground
   lies above the nominal sole along normalized up. The sample includes

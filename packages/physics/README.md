@@ -366,6 +366,8 @@ distance in meters, world point and world normal. Each ray is solid and
 reports the first hit per collider. An inside start can have distance zero
 and no useful normal. Misses contribute no rows. A malformed ray fails the
 entire batch. Two rays share a call, then five scalar reads copy each hit.
+An empty batch returns an empty vector for a live world and valid filter.
+Closed worlds and stale excluded bodies return None even with no rays.
 Use ray_bodies when closest body alone suffices.
 
 Both APIs sort by input index where applicable, then by fraction or distance,
