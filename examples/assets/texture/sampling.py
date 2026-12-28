@@ -5,6 +5,7 @@ from hashlib import sha256
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import sys
+import asset_gpu
 from card import check_card
 from levels import selected_levels
 from variants import variants
@@ -53,9 +54,7 @@ def reduce_level(a,mode):
 
 
 shader = Path("web/sampling.wgsl").read_bytes()
-sample = c.CDLL("./sample.so").read_taps
-sample.argtypes = [c.c_void_p,c.c_void_p,c.c_uint,c.c_char_p,c.c_void_p,c.c_uint]
-sample.restype = None
+device = asset_gpu.Device()
 cook = c.CDLL("./libreader.so").sample_tile
 cook.argtypes = [c.c_void_p,c.c_size_t]*4
 cases = []
@@ -93,7 +92,7 @@ def check(name,data,mode,rect=None,pad=0):
     print(name,"levels",count,"worst channel difference",worst)
     Path("web",name+".bin").write_bytes(data.tobytes())
     native = np.empty(count*20,dtype=np.float32)
-    sample(ops.ctypes.data,buf.ctypes.data,buf.size,shader,native.ctypes.data,count)
+    device.run(ops,buf,[shader],buffer=1,taps=native)
     assert np.isfinite(native).all()
     cases.append(dict(native=native.tolist(),name=name,info=desc,count=count,size=buf.size,digest=sha256(buf).hexdigest()))
 
@@ -118,8 +117,9 @@ atlas[:,5:] = [0,127,127,255]
 check("vectors",atlas,2,(0,0,5,3),1)
 check("opposing",np.array([[[255,128,128,0],[0,127,127,255]]],np.uint8),2)
 variants()
-selected = selected_levels(sample,next(r["native"] for r in cases if r["name"]=="color"))
-Path("web/cards.json").write_text(json.dumps(check_card(sample)))
+selected = selected_levels(device,next(r["native"] for r in cases if r["name"]=="color"))
+Path("web/cards.json").write_text(json.dumps(check_card(device)))
+device.close()
 Path("web/cases.json").write_text(json.dumps(cases))
 Path("web/index.html").write_text('<input hidden type="file" multiple><link rel="icon" href="data:,"><script type="module" src="sampling.js"></script>')
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:

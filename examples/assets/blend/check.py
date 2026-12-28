@@ -12,6 +12,8 @@ import numpy as np
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
+import asset_gpu
+
 from filtering import cook_tiles, sample
 
 lod = int(sys.argv[-1]) if "--lod" in sys.argv else 0
@@ -63,9 +65,6 @@ json_data = json.dumps(doc).encode()
 (web/"cards.rgba").write_bytes(atlas.tobytes())
 plan = c.CDLL("./libreader.so").blend_plan
 plan.argtypes = [c.c_void_p,c.c_size_t]*3+[c.c_uint]*2+[c.c_void_p,c.c_size_t]*2
-host = c.CDLL("./sample.so")
-host.draw_blend.argtypes = [c.c_void_p,c.c_void_p,c.c_uint,c.c_char_p,c.c_char_p,c.c_void_p]
-host.draw_blend.restype = host.end_colors.restype = None
 ops = np.zeros((26,8),np.uint32)
 data = np.zeros(320+atlas.size,np.uint8)
 data[320:] = atlas.ravel()
@@ -180,13 +179,13 @@ elif lit:
         dst[key] = src[key]
         assert not prepare([2,3],0,json.dumps(bad).encode())
 print("lit",lit)
-host.begin_colors(0)
+device = asset_gpu.Device()
 frames = []
 for i in range(4):
     order = [2,3] if i%2==0 else [3,2]
     assert prepare(order,i//2)==26
     image = np.empty((256,256,4),np.uint8)
-    host.draw_blend(ops.ctypes.data,data.ctypes.data,data.size,*shaders,image.ctypes.data)
+    device.run(ops,data,shaders,color=1,pixels=image)
     expected = reference(order)
     error = abs(image.astype(int)-expected)
     print("blend",i,"mean/max RGBA error",error.mean(),error.max())
@@ -202,7 +201,7 @@ for i in range(4):
     else:
         alpha.write_bytes(image[:,:,3].tobytes())
     frames.append(image)
-host.end_colors()
+device.close()
 change = np.any(frames[0][:,:,:3]!=frames[1][:,:,:3],axis=2)
 print("order-sensitive pixels",change.sum())
 assert change.sum()>(1000 if lod==4 else 5000)

@@ -1,0 +1,139 @@
+/// Draws one packet from the standard input: `packet triangle|indexed WIDTH HEIGHT SHADER OUTPUT`.
+///
+/// It writes the RGBA pixels to OUTPUT. It prints the adapter, its type, and the nanoseconds to encode and to draw and read back.
+namespace packet
+
+/// A `gfx.Triangle`.
+priv const TRIANGLE: u64 = 64
+/// A pass, three draws, three colors, 18 coordinates and 24 indices, in this order.
+priv const INDEXED: u64 = 504
+
+priv struct Failed { what: str }
+
+priv fn expect(is_right: bool, what: str) fails { Failed } { if !is_right { fail Failed { what: what.clone() } } }
+
+/// An image and its two times.
+priv struct Drawn { pixels: Vec<u8>, encode: u64, readback: u64 }
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
+        try {
+            run()?
+            0
+        } catch {
+            Failed { what } => {
+                std.sys.Stdio.eprintln("Failed: $what")
+                1
+            }
+            bgpu.Error { message, .. } => {
+                std.sys.Stdio.eprintln("Failed: $message")
+                1
+            }
+            std.sys.IoError { .. } | std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("Failed: cannot read the shader or the packet, or cannot write the output")
+                1
+            }
+        }
+    } }
+}
+
+priv fn run() needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed, bgpu.Error, std.sys.IoError, std.Malformed } {
+    let mode = std.sys.Env.arg(0) ?? ""
+    let width = side(std.sys.Env.arg(1) ?? "")?
+    let height = side(std.sys.Env.arg(2) ?? "")?
+    let shader = std.sys.Fs.read_text(std.sys.Env.arg(3) ?? "")?
+    let .Some(output) = std.sys.Env.arg(4) else { fail Failed { what: "expected MODE WIDTH HEIGHT SHADER OUTPUT" } }
+    expect(mode == "triangle" || mode == "indexed", "the mode is triangle or indexed")?
+    let bytes = std.sys.Stdio.read_all_bytes(INDEXED + 1)?
+    let packet = bytes.view_of()
+    let is_indexed = mode == "indexed"
+    expect(packet.len == (if is_indexed { INDEXED } else { TRIANGLE }), "the packet has the wrong size")?
+    let drawn = draw(packet, is_indexed, width, height, shader, true)?
+    if is_indexed {
+        // A new device must give the same image from the same packet.
+        let again = draw(packet, true, width, height, shader, false)?
+        expect(again.pixels == drawn.pixels, "a new device gave another image")?
+    }
+    std.sys.Fs.write(output, drawn.pixels)?
+    std.sys.Stdio.write_out("${drawn.encode} ${drawn.readback}\n")?
+}
+
+priv fn side(text: str) -> u32 fails { Failed } {
+    let n = try { std.num.parse_u32(text)? } catch { _ => 0u32 }
+    expect(n != 0 && n <= 2048, "a side has 1 to 2048 pixels")?
+    n
+}
+
+priv fn draw(packet: [u8], is_indexed: bool, width: u32, height: u32, shader: str, says_adapter: bool) -> Drawn needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Stdio } fails { Failed, bgpu.Error } {
+    let c = gfx_native.Capture.open(width, height)?
+    let done = try {
+        if says_adapter { say_adapter(c)? }
+        if is_indexed { draw_indexed(c, packet, width, height, shader)? } else { draw_triangle(c, packet, shader)? }
+    }
+    c.close()
+    done?
+}
+
+priv fn say_adapter(c: gfx_native.Capture) needs { bgpu.Gpu, std.sys.Stdio } fails { Failed } {
+    let info = c.adapter.get_info()
+    let kind = match info.device_type {
+        .Cpu => "cpu"
+        .DiscreteGpu => "discrete"
+        .IntegratedGpu => "integrated"
+        _ => "unknown"
+    }
+    try { std.sys.Stdio.write_out("Adapter ${info.name}\nType $kind\n")? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot write the output" } }
+}
+
+priv fn draw_triangle(c: gfx_native.Capture, packet: [u8], shader: str) -> Drawn needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let words = [0u32; 16]
+    for i in 0..16 { words[i] = word(packet, 4 * i) }
+    let pass = gfx_native.TrianglePass.open(c.device, .Rgba8Unorm, shader)
+    let start = std.perf.now_ns()
+    let e = c.device.create_command_encoder()
+    pass.encode(c.device, mut e, c.view(), gfx.Triangle.from_words(words))
+    let drawn = try { finish(c, move e, start)? }
+    pass.close(c.device)
+    drawn?
+}
+
+priv fn draw_indexed(c: gfx_native.Capture, packet: [u8], width: u32, height: u32, shader: str) -> Drawn needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let list = gfx_native.DrawList.open(c.device, .Rgba8Unorm, 3, shader)
+    let drawn = try {
+        expect(list.resize(c.device, width, height), "the size was refused")?
+        let xyz = [0.0f32; 18]
+        for i in 0..18 { xyz[i] = float(packet, 336 + 4 * i) }
+        let indices = [0u32; 24]
+        for i in 0..24 { indices[i] = word(packet, 408 + 4 * i) }
+        expect(list.add_mesh(c.device, xyz, indices) is .Some(0), "the mesh was refused")?
+        for i in 0..3u32 { expect(list.add_material(c.device, gfx.Solid { color: lane(packet, 288 + 16 * i.to_u64()) }) is .Some(n) && n == i, "a color was refused")? }
+        let camera = gfx.Camera { right: lane(packet, 0), up: lane(packet, 16), forward: lane(packet, 32), eye: lane(packet, 48) }
+        let pass = gfx.DrawPass { camera, clear: lane(packet, 64), illumination: lane(packet, 80) }
+        let draws: Vec<gfx.Draw> = []
+        for i in 0..3 {
+            let at = 96 + 64 * i
+            draws.push(gfx.Draw { mesh: word(packet, at), material: word(packet, at + 4), first: word(packet, at + 8), count: word(packet, at + 12), x: lane(packet, at + 16), y: lane(packet, at + 32), z: lane(packet, at + 48) })
+        }
+        let start = std.perf.now_ns()
+        let e = c.device.create_command_encoder()
+        let is_recorded = list.encode(c.device, mut e, c.view(), pass, draws)
+        let image = finish(c, move e, start)?
+        expect(is_recorded, "the list was refused")?
+        move image
+    }
+    list.close(c.device)
+    drawn?
+}
+
+priv fn finish(c: gfx_native.Capture, move e: bgpu.CommandEncoder, start: u64) -> Drawn needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let encoded = std.perf.now_ns()
+    let _ = c.device.submit([e.finish()])
+    let pixels = try { c.read_rgba8(c.texture(), 16 << 20)? } catch { e => fail Failed { what: e.text() } }
+    Drawn { pixels: move pixels, encode: encoded - start, readback: std.perf.now_ns() - encoded }
+}
+
+priv fn word(bytes: [u8], at: u64) -> u32 { bytes[at].to_u32() | bytes[at + 1].to_u32() << 8 | bytes[at + 2].to_u32() << 16 | bytes[at + 3].to_u32() << 24 }
+
+priv fn float(bytes: [u8], at: u64) -> f32 { std.f32.from_bits(word(bytes, at)) }
+
+priv fn lane(bytes: [u8], at: u64) -> [f32; 4] { [float(bytes, at), float(bytes, at + 4), float(bytes, at + 8), float(bytes, at + 12)] }

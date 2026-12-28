@@ -51,25 +51,21 @@ def render(tmp, folder, record, size):
     version = "bgpu " + (home / "bgpu-revision").read_text().strip()
     if version != "bgpu b8861d39cbf95a7ef74e9306b3cf249878486115":
         raise ValueError("expected bgpu v0.1.4 from scripts/bgpu.sh")
-    gpu = ROOT / "backends/gfx-wgpu"
-    vendor = ROOT / "vendor/bloodshot/src/linux"
     shader = folder / "web/geometry.wgsl.inc"
-    lib = home / "lib/libwgpu_native.so"
     exe = tmp / "readback"
-    subprocess.run(["clang", "-std=c23", "--embed-dir=" + str(shader.parent),
-                    "-I", gpu, "-I", vendor, "-I", home / "include", HERE / "failure.c",
-                    lib, "-o", exe], check=True, cwd=tmp)
-    env = os.environ.copy()
-    env["LD_LIBRARY_PATH"] = str(home / "lib") + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-    output = subprocess.check_output([exe, *map(str, size)], input=record,
-                                     env=env, cwd=tmp, timeout=30).decode().splitlines()
+    build = ROOT / "backends/gfx-native/build.sh"
+    program = ROOT / "scripts/conformance/packet"
+    subprocess.run(["bash", build, exe, "packet.main", ROOT / "packages/gfx", program],
+                   check=True, cwd=tmp, env=dict(os.environ, WGPU_HOME=str(home)))
+    output = subprocess.check_output([exe, "triangle", *map(str, size), shader, "failure.rgba"],
+                                     input=record, cwd=tmp, timeout=30).decode().splitlines()
     if len(output) != 3 or not output[0].startswith("Adapter ") or not output[1].startswith("Type "):
         raise ValueError("invalid renderer response")
     encode, read = map(int, output[-1].split())
     raw = (tmp / "failure.rgba").read_bytes()
     if len(raw) != 4*size[0]*size[1]:
         raise ValueError("incomplete native readback")
-    files = [exe, lib, shader, gpu/"triangle.h", gpu/"capture.h", vendor/"compute_instance.h", HERE/"failure.c"]
+    files = [exe, shader, program/"main.blood", *build.parent.glob("*.blood")]
     return raw, dict(renderer=output[0][8:], adapter_type=output[1][5:], wgpu=version,
                      files={p.name:sha(p.read_bytes()) for p in files}, record_sha256=sha(record),
                      phases_ns=dict(encode=encode, submit_and_readback=read), rgba_sha256=sha(raw))

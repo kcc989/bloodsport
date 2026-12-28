@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image
 from playwright.sync_api import sync_playwright
 from cook_texture import cook
-from gpu import capture
+import asset_gpu
 from maps import fixture,deliver
 from export import export,originals,invoke
 
@@ -202,7 +202,7 @@ def scene(name,nodes,clip,times,order=None):
     if name=="alien":
         job["reference"]=[v.ravel().tolist() for v in frames]
     if not material["maps"] and not order:
-        diffuse=capture(job,frames,ids,rgba)
+        diffuse=[Image.fromarray(i).convert("RGB") for i in asset_gpu.draw_mesh(frames,ids,job["camera"],job["tint"],rgba)]
     if lit:
         maps=deliver(lib,material,first,scene_dir,cook,inputs,textures,images if exported else {})
         captures=frames.copy()

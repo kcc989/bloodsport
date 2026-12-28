@@ -15,6 +15,7 @@ python3 "$sdk" "$tmp/sdk.tar.gz" --with-hosts
 mkdir "$tmp/consumer"
 cd "$tmp/consumer"
 args=(--package assets --package animation --package gfx)
+if [[ ${1:-} == --native ]]; then args+=(--gfx-adapter lit --gfx-adapter native); fi
 python3 "$sdk" ../sdk.tar.gz --install sdk "${args[@]}" > members.json
 python3 "$sdk" ../sdk.tar.gz --audit sdk "${args[@]}"
 mkdir app web
@@ -32,4 +33,9 @@ PY
 "$blood" test
 "$blood" build rig_view --emit cdylib -o rig.so
 "$blood" build rig_view --target wasm32-unknown-unknown --emit cdylib -o web/rig.wasm
+if [[ ${1:-} == --native ]]; then
+    export WGPU_HOME=${WGPU_HOME:-$root/.tools/bgpu-v0.1.4} BLOOD=$blood
+    bash "$root/examples/assets/native/build.sh" "$PWD/gpu.so" sdk/packages/gfx sdk/backends/gfx-native
+    export PYTHONPATH="$root/examples/assets/native${PYTHONPATH:+:$PYTHONPATH}"
+fi
 python3 "$src/run.py" "$root/target/playback.png" "$@"

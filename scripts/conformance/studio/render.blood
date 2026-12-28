@@ -1,13 +1,11 @@
 namespace studio
 
-@export("studio_validate")
 pub fn validate(mut slots:[gfx.Command],ops:[gfx.Command],payload:[u8],shaders:u32) -> u32 {
     if gfx.validate_stream(mut slots,ops,payload,shaders) {1} else {0}
 }
 
 // Retain one model, two uniforms, HDR + depth, an outlined HDR intermediate,
 // and three pipeline/group pairs. No resources are created per frame.
-@export("studio_open")
 pub fn create(mut ops:[gfx.Command]) -> u32 {
     if ops.len<14 { return 0 }
     ops[0]=gfx.buffer(1,gfx.BufferDesc {bytes:2903664})
@@ -27,7 +25,6 @@ pub fn create(mut ops:[gfx.Command]) -> u32 {
     14
 }
 
-@export("studio_draw")
 pub fn frame(mut ops:[gfx.Command],mut data:[u32],rows:[f32],tick:u32,ink:u32,exposure:u32) -> u32 {
     if ops.len<10 || data.len<20 || rows.len!=1440 || tick>=120 || ink>4 || exposure<25 || exposure>300 { return 0 }
     let j=tick.to_u64()*12
@@ -48,7 +45,6 @@ pub fn frame(mut ops:[gfx.Command],mut data:[u32],rows:[f32],tick:u32,ink:u32,ex
     10
 }
 
-@export("studio_close")
 pub fn close(mut ops:[gfx.Command]) -> u32 {
     if ops.len<13 { return 0 }
     for i in 0..12 { ops[i]=gfx.dispose((12-i).to_u32()) }

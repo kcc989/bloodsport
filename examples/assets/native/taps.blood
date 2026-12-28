@@ -1,0 +1,153 @@
+/// Runs the command plans of the texture tests.
+namespace asset_gpu
+
+struct Failed { what: str }
+
+fn expect(is_good: bool, what: str) fails { Failed } { if !is_good { fail Failed { what: what.clone() } } }
+
+/// 0 if the work is done. If not, `why` gets the reason, and the result is its length.
+///
+/// A library has no output of its own, so asset_gpu.py shows it.
+fn finish(done: Result<(), Failed>, mut why: [u8]) -> u32 {
+    let .Err(e) = done else { return 0 }
+    std.slice.copy_bytes(mut why, std.bytes.of_str(e.what)).to_u32()
+}
+
+/// Opens an offscreen device. `is_lenient` also allows adapters that do not pass Vulkan's conformance tests.
+fn open_capture(width: u32, height: u32, is_lenient: bool, wanted: bgpu_types.Features) -> gfx_native.Capture needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let desc = bgpu_types.InstanceDescriptor {}
+    if is_lenient { desc.flags = desc.flags | bgpu_types.InstanceFlags.ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER }
+    match move try { gfx_native.Capture.open_with(bgpu.Instance.new(desc), bgpu.RequestAdapterOptions {}, width, height, wanted)? } {
+        .Ok(c) => move c
+        .Err(e) => fail Failed { what: e.text() }
+    }
+}
+
+/// Fills `out` with an RGBA8 texture, which must have exactly this size.
+fn read_pixels(c: gfx_native.Capture, source: Option<bgpu.Texture>, mut out: [u8]) needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let .Some(texture) = source else { fail Failed { what: "no such texture" } }
+    let pitch = (texture.width().to_u64() * 4 + 255) / 256 * 256
+    let pixels = try { c.read_rgba8(texture, pitch * texture.height().to_u64())? } catch { e => fail Failed { what: e.text() } }
+    expect(pixels.len() == out.len(), "the texture has another size")?
+    let _ = std.slice.copy_bytes(mut out, pixels)
+}
+
+linear struct Session {
+    capture: gfx_native.Capture
+    /// The table of the last run that was kept.
+    kept: Option<gfx_native.Commands> = .None
+}
+
+@export("asset_open")
+pub fn open(is_lenient: u32, wants_compression: u32) -> u64 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
+        let wanted = if wants_compression != 0 { bgpu_types.Features.TEXTURE_COMPRESSION_BC } else { bgpu_types.Features {} }
+        match move try { open_capture(64, 32, is_lenient != 0, wanted)? } {
+            .Ok(capture) => match move std.hot.try_box_new<Session>(move Session { capture: move capture }) {
+                .Ok(key) => key
+                .Err(s) => {
+                    s.close()
+                    0
+                }
+            }
+            .Err(_) => 0
+        }
+    } }
+}
+
+fn Session.close(move s: Session) needs { bgpu.Gpu, std.Log } {
+    let Session { capture, kept } = move s
+    if kept is .Some(last) {
+        let table = last
+        table.close(capture.device)
+    }
+    capture.close()
+}
+
+@export("asset_close")
+pub fn close(key: u64) -> u32 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
+        match move std.hot.try_box_into_inner<Session>(key) {
+            .Some(s) => {
+                s.close()
+                1
+            }
+            .None => 0
+        }
+    } }
+}
+
+@export("asset_has_compression")
+pub fn has_compression(key: u64) -> u32 {
+    if (std.hot.try_with_box<Session, bool>(key, |s: Session| s.capture.device.features().contains(bgpu_types.Features.TEXTURE_COMPRESSION_BC)) ?? false) { 1 } else { 0 }
+}
+
+/// Puts the session back after a call.
+priv fn put(key: u64, move s: Session) needs { bgpu.Gpu, std.Log } {
+    if move std.hot.try_box_put<Session>(key, move s) is .Some(lost) { lost.close() }
+}
+
+priv const NO_DEVICE: Failed = Failed { what: "no such device" }
+
+/// Runs a plan in a new table. `ends` are the ends of the shaders in `code`. An ID of 0 reads nothing.
+@export("asset_run")
+pub fn run(key: u64, ops: [gfx.Command], data: [u8], code: [u8], ends: [u32], color: u32, mut pixels: [u8], buffer: u32, mut taps: [u8], keep: u32, mut why: [u8]) -> u32 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
+        match move std.hot.try_box_take<Session>(key) {
+            .Some(s) => {
+                let done = try { s.run(ops, data, split(code, ends)?, color, mut pixels, buffer, mut taps, keep != 0)? }
+                put(key, move s)
+                finish(done, mut why)
+            }
+            .None => finish(.Err(NO_DEVICE), mut why)
+        }
+    } }
+}
+
+priv fn split(code: [u8], ends: [u32]) -> Vec<str> fails { Failed } {
+    let shaders: Vec<str> = []
+    let start = 0u64
+    for end in ends {
+        shaders.push(try { std.text.from_utf8_slice(code[start..end.to_u64()])? } catch { _ => fail Failed { what: "a shader is not text" } })
+        start = end.to_u64()
+    }
+    shaders
+}
+
+priv fn Session.run(mut s: Session, ops: [gfx.Command], data: [u8], shaders: Vec<str>, color: u32, mut pixels: [u8], buffer: u32, mut taps: [u8], keep: bool) needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let table = gfx_native.Commands.new(.Rgba8Unorm, 64, 32)
+    expect(table.issue(s.capture.device, ops, data, shaders), "the plan was refused")?
+    if color != 0 { read_pixels(s.capture, table.color_source(color), mut pixels)? }
+    if buffer != 0 {
+        let .Some(source) = table.buffer_source(buffer) else { fail Failed { what: "no such buffer" } }
+        let bytes = try { s.capture.read_buffer(source, 0, taps.len(), taps.len())? } catch { e => fail Failed { what: e.text() } }
+        let _ = std.slice.copy_bytes(mut taps, bytes)
+    }
+    if !keep {
+        table.close(s.capture.device)
+        return
+    }
+    if s.kept is .Some(kept) {
+        let old = kept
+        old.close(s.capture.device)
+    }
+    s.kept = .Some(table)
+}
+
+/// Reads a texture of the last run that was kept.
+@export("asset_again")
+pub fn again(key: u64, color: u32, mut pixels: [u8], mut why: [u8]) -> u32 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
+        match move std.hot.try_box_take<Session>(key) {
+            .Some(s) => {
+                let done = try {
+                    let .Some(table) = s.kept else { fail Failed { what: "nothing was kept" } }
+                    read_pixels(s.capture, table.color_source(color), mut pixels)?
+                }
+                put(key, move s)
+                finish(done, mut why)
+            }
+            .None => finish(.Err(NO_DEVICE), mut why)
+        }
+    } }
+}

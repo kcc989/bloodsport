@@ -1,47 +1,20 @@
-"""Optional native wgpu compute parity with the installed lit shader."""
-from pathlib import Path
+"""Optional native compute parity with the installed lit shader."""
 import struct
+
 import numpy as np
-import wgpu
+
+import asset_gpu
 
 
-def native_compute(bind, offsets):
+def compare(bind, offsets, count, joints, weights, cpu):
     n = 3716
-    adapter = wgpu.gpu.request_adapter_sync()
-    print("native compute",adapter.info["device"],flush=True)
-    device = adapter.request_device_sync()
-    module = device.create_shader_module(code=Path("web/lit.wgsl").read_text())
-    pipeline = device.create_compute_pipeline(layout="auto",compute=dict(module=module,entry_point="morph_skin"))
-    flags = wgpu.BufferUsage
-    def storage(data):
-        return device.create_buffer_with_data(data=bytes(data),usage=flags.STORAGE)
-    rows, deltas = storage(bind), storage(offsets)
-    def check(count,joints,weights,cpu):
-        view = bytearray(3232)
-        struct.pack_into("<f4I",view,92,2.0,n,count,0,41)
-        buffers = {
-            0: device.create_buffer_with_data(data=view,usage=flags.UNIFORM),
-            3: rows, 4: storage(joints),
-            5: device.create_buffer(size=count*n*48,usage=flags.STORAGE|flags.COPY_SRC),
-            8: deltas, 9: storage(weights)
-        }
-        group = device.create_bind_group(layout=pipeline.get_bind_group_layout(0),
-            entries=[dict(binding=i,resource=dict(buffer=b)) for i,b in buffers.items()])
-        encoder = device.create_command_encoder()
-        compute = encoder.begin_compute_pass()
-        compute.set_pipeline(pipeline)
-        compute.set_bind_group(0,group)
-        compute.dispatch_workgroups((count*n+63)//64)
-        compute.end()
-        device.queue.submit([encoder.finish()])
-        out = np.frombuffer(device.queue.read_buffer(buffers[5]),dtype="<f4")
-        expected = np.ctypeslib.as_array(cpu)
-        split = count*n*4
-        assert np.array_equal(out[3:split:4].view("u4"),expected[3:split:4].view("u4"))
-        assert np.array_equal(out[split+7::8],expected[split+7::8])
-        peak = np.abs(out-expected).max()
-        assert peak < 1e-4,peak
-        print("native compute peak",count,peak,flush=True)
-        for i in (0,4,5,9):
-            buffers[i].destroy()
-    return check,device.destroy
+    view = bytearray(3232)
+    struct.pack_into("<f4I", view, 92, 2.0, n, count, 0, 41)
+    out = asset_gpu.morph_skin(view, bind, joints, weights, offsets, count*n)
+    expected = np.ctypeslib.as_array(cpu)
+    split = count*n*4
+    assert np.array_equal(out[3:split:4].view("u4"), expected[3:split:4].view("u4"))
+    assert np.array_equal(out[split+7::8], expected[split+7::8])
+    peak = np.abs(out-expected).max()
+    assert peak < 1e-4, peak
+    print("native compute peak", count, peak, flush=True)

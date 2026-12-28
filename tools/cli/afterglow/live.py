@@ -100,8 +100,7 @@ def capture(app, dest, host, mapping):
     require(not dest.exists() and not dest.is_symlink(), "choose a new result directory")
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
-        gpu = Path(os.environ["WGPU_HOME"]).resolve()
-        build = tape.stage(app, tmp, gpu)
+        build = tape.stage(app, tmp)
         take, raw = native(tmp, mapping) if host == "native" else web(tmp, mapping)
         write(tmp / "live.json", project(mapping, take.record()))
         result = tmp / "result"

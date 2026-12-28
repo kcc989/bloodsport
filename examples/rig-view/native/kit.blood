@@ -1,4 +1,4 @@
-/// What the offscreen program and the window share.
+/// What the offscreen program, the window and scripts/conformance/steps share.
 namespace rig_view
 
 struct Failed { what: str }
@@ -84,4 +84,20 @@ fn changed(packet: Vec<u8>, at: u64, value: f32) -> Vec<u8> {
     let out = packet.clone()
     out.put_u32_le(at, value.to_bits())
     out
+}
+
+impl gfx.Row for Bind {
+    fn put(row: Bind, mut out: Vec<u8>) {
+        for x in row.p { out.push_u32_le(x.to_bits()) }
+        for id in row.joints { out.push_u32_le(id) }
+        for w in row.weights { out.push_u32_le(w.to_bits()) }
+        out.push_u32_le(row.rgb)
+    }
+}
+
+fn no_joint() -> gfx.Joint { gfx.Joint { x: [0.0; 4], y: [0.0; 4], z: [0.0; 4] } }
+
+fn no_view() -> gfx.LitView {
+    let zero = [0.0f32; 4]
+    gfx.LitView { camera: gfx.Camera { right: zero, up: zero, forward: zero, eye: zero }, sun: zero, focus: zero, stride: 0, instances: 0, shadows: 0 }
 }

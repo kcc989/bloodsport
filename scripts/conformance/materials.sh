@@ -67,8 +67,7 @@ printf '#!/usr/bin/env bash\nfixture=%q\ncache=%q\n' "$fixture" "$cache" >build.
 cat >>build.sh <<'BUILD'
 set -euo pipefail
 cd "$(dirname "$0")"
-: "${WGPU_HOME:?Set WGPU_HOME to the the prefix from scripts/bgpu.sh}"
-export LD_LIBRARY_PATH="$WGPU_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+: "${WGPU_HOME:?Set WGPU_HOME to the prefix from scripts/bgpu.sh}"
 if [[ -z ${VK_ICD_FILENAMES:-} && -z ${VK_DRIVER_FILES:-} && -f /usr/lib/chromium/vk_swiftshader_icd.json ]]; then
     export VK_ICD_FILENAMES=/usr/lib/chromium/vk_swiftshader_icd.json
 fi
@@ -78,7 +77,7 @@ blood build texture_bridge --emit cdylib --emit-header reader.h -o libreader.so
 blood build texture_bridge --target wasm32-unknown-unknown --emit cdylib -o web/reader.wasm
 # Retry transient HTTP failures while retaining the upstream size and hash checks.
 curl() { command curl --retry 3 --retry-max-time 45 "$@"; }
-(source "examples/assets/$fixture/run.sh" "$PWD" "$WGPU_HOME")
+(source "examples/assets/$fixture/run.sh" "$PWD")
 # Cache only files that passed the sample hash checks for later offline edits.
 while read -r digest file; do
     cp -- "$file" "target/assets/$cache/"

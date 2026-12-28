@@ -37,12 +37,12 @@ install use the [package matrix](#select-packages).
 | Goal | Start here | Extra requirements |
 | --- | --- | --- |
 | Learn one API without graphics | Run the platform client above, then [select a package](#select-packages) | Blood, Python and Linux build tools |
-| Check imported textures and ambient occlusion | [Materials](QUICKSTART.md#imported-materials) | Clang 19, wgpu-native, Chromium, NumPy, Playwright and Pillow |
-| Compare a native and web app after a rule change | [Glider](../examples/glider) | Rust with WASM, wgpu-native and Chromium |
+| Check imported textures and ambient occlusion | [Materials](QUICKSTART.md#imported-materials) | Clang 19, bgpu, Chromium, NumPy, Playwright and Pillow |
+| Compare a native and web app after a rule change | [Glider](../examples/glider) | Rust with WASM, bgpu and Chromium |
 | Test a graphics-only project | [Sweep](../examples/glider#compare-a-second-application) | Same graphics tools, no Rust |
 | Explore a physics-only app | [CLI starter](../tools/cli#portable-application-starters) | Rust with WASM and a browser |
 | Build a lit, animated character with a physical jump and sound | [Afterglow](../scripts/conformance/studio) | Glider prerequisites plus NumPy |
-| Compare clip changes and planted boots | [Footwork](../scripts/conformance/steps) | Rust with WASM, wgpu-native, NumPy and Chromium |
+| Compare clip changes and planted boots | [Footwork](../scripts/conformance/steps) | Rust with WASM, bgpu, NumPy and Chromium |
 | Play a route with sound | [Relay](../scripts/conformance/relay) | Rust with WASM, Node and Chromium |
 
 The [platform matrix](VALIDATION.md#platform-compatibility) links to the
@@ -188,9 +188,7 @@ the same Blood code and a renderer you supply.
 
 The [catalog script](../scripts/conformance/catalog.sh) creates two editable
 projects outside the repository. Use the [Linux prerequisites](VALIDATION.md#reproduce-the-manual-suite)
-for Blood, Clang, Node, Chromium, Playwright and Pillow. With the pinned
-wgpu-native headers in `$WGPU_HOME/include` it also checks C23 shader
-embeds using Clang 19. This last check is optional.
+for Blood, Clang, Node, Chromium, Playwright and Pillow.
 
 ```sh
 scripts/bootstrap.sh
@@ -213,8 +211,8 @@ cat "$work/catalog/art/audit.json"
   asset reader needs no Python interpreter.
 
 Host kits include browser mesh and post-processing sources under
-`sdk/backends/gfx-web`, native lighting and post headers under
-`sdk/backends/gfx-wgpu` and shared shaders under `sdk/packages/gfx`.
+`sdk/backends/gfx-web`, native Blood renderers under
+`sdk/backends/gfx-native` and shared shaders under `sdk/packages/gfx`.
 For [Orbit](../examples/draw/field/ORBIT.md#integrating-a-different-scene),
 select `commands` and `bloom`. Assemble each stage by prepending
 `bloom.wgsl` to the extract, reduce, expand and grade files. Put
@@ -305,7 +303,7 @@ Build the solver from `sdk/backends/physics-rapier/Cargo.toml` using
 for Linux. For browsers add `--target wasm32-unknown-unknown` and import
 the resulting solver WASM exports into the application's `env` namespace.
 Each module owns separate memory. The source archive bundles neither
-Rust crates nor wgpu-native binaries. The host zip, compiler, system
+Rust crates nor bgpu sources. The host zip, compiler, system
 libraries and browser remain [external prerequisites](VALIDATION.md).
 
 ## Use installed SDL sources

@@ -1,0 +1,18 @@
+/// The native check. rebuild.py stages it with the sources of the rig_view package.
+Package {
+    name: "rig_view"
+    entry: "rig_view.main"
+    deps: [
+        Dep { name: "input" }
+        Dep { name: "animation" }
+        Dep { name: "assets" }
+        Dep { name: "physics", allow_ffi: true }
+        Dep { name: "gfx" }
+        Dep { name: "bloodshot" }
+        Dep { name: "gfx_native", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Env, .Fs, .Stdio]
+    ffi: Ffi {}
+}

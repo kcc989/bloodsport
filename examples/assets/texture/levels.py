@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 
-def selected_levels(sample,full):
+def selected_levels(device,full):
     folder = Path("box")
     # Pin generated metadata before the delivery phase. Production callers
     # keep this digest separately in trusted application build metadata.
@@ -24,7 +24,7 @@ def selected_levels(sample,full):
     expected = sha256(metadata).hexdigest()
     del packed
     pin = json.dumps(expected).encode()
-    platform = c.CDLL("./sample.so")
+    platform = c.CDLL("./files.so")
     platform.bs_files_root.argtypes = [c.c_char_p,c.c_size_t]
     platform.bs_files_root.restype = c.c_int64
     platform.bs_files_read.argtypes = [c.c_uint,c.c_char_p,c.c_size_t,c.c_void_p,c.c_size_t]
@@ -62,7 +62,7 @@ def selected_levels(sample,full):
             assert not prepare(data,index.replace(b"srgb-straight",b"linear-straight"))
             assert prepare(data)==1
             native = np.empty(20,np.float32)
-            sample(ops.ctypes.data,data,len(data),shader,native.ctypes.data,1)
+            device.run(ops,data,[shader],buffer=1,taps=native)
             assert np.array_equal(native,np.array(full[20*level:20*(level+1)],np.float32))
             records.append(dict(level=level,bytes=size,native=native.tolist()))
     finally:

@@ -177,15 +177,13 @@ scene = stage / "scene"
 assert not (scene / "packages/physics/rig").exists()
 assert not (scene / "packages/physics/character").exists()
 assert (scene / "backends/physics-rapier/Cargo.lock").is_file()
-assert (scene / "backends/gfx-wgpu/triangle.h").is_file()
+assert (scene / "backends/gfx-web/triangle.js").is_file()
 assert not (scene / "packages/audio").exists()
 assert not (scene / "packages/nav").exists()
-assert (scene / "backends/gfx-wgpu/list.h").is_file()
-assert (scene / "backends/gfx-wgpu/commands.h").is_file()
+assert (scene / "backends/gfx-web/list.js").is_file()
 assert (scene / "backends/gfx-web/commands.js").is_file()
 assert (scene / "backends/gfx-web/readback.js").is_file()
-for path in ("backends/gfx-wgpu/lit.h", "backends/gfx-wgpu/post.h",
-             "backends/gfx-web/post.js", "backends/gfx-web/mesh.wgsl", "packages/gfx/shadow.wgsl"):
+for path in ("backends/gfx-web/lit.js", "backends/gfx-web/post.js", "backends/gfx-web/mesh.wgsl", "packages/gfx/shadow.wgsl"):
     assert (scene / path).is_file()
 for path in [*EFFECTS, EFFECT_RECORD]:
     assert (scene / path).is_file()
@@ -302,13 +300,6 @@ for suffix in ("js", "wgsl"):
         raise AssertionError("incomplete lit adapter accepted")
 # Retain archives from before the lit adapter was an option.
 partial.pop("backends/gfx-web/lit.js")
-try:
-    hosts(partial)
-except ValueError as error:
-    assert "lit.wgsl" in str(error)
-else:
-    raise AssertionError("missing embedded lit shader accepted")
-partial.pop("backends/gfx-wgpu/lit.h")
 assert "backends/gfx-web/lit.js" not in hosts(partial)["gfx"]
 # Adding a new shader to a complete archive and recomputing only the outer
 # checksum must fail against the original source lock.

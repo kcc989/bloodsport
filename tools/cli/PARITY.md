@@ -61,7 +61,7 @@ input, type, integer, array ordering or object membership checks.
 ## Rendered rigs
 
 Use the [rig prerequisites](../../examples/rig-view/README.md). Export
-`WGPU_HOME` as an absolute prefix. Native capture uses wgpu-native 29.0.1.1.
+`WGPU_HOME` as an absolute prefix. Native capture uses bgpu 0.1.4.
 The optional native SwiftShader selection below matches Chromium's driver
 on the tested Linux installation. Omit those two environment assignments
 to test the installed native default instead.

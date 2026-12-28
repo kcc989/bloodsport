@@ -56,8 +56,7 @@ if not serve:
     assert key and not lib.live_open(raw, 42)
     native = sys.argv[2:]==["--native"]
     if native:
-        from compute import native_compute
-        compare, close = native_compute(bind,offsets)
+        from compute import compare
     for count in (1, 10, 50):
         times = (c.c_float*count)()
         slots = (c.c_uint*count)(*range(count))
@@ -114,11 +113,10 @@ if not serve:
                     costs.append((perf_counter_ns()-start)/1e6)
             print("native ms", count, rows, full, median(costs), sorted(costs)[18], flush=True)
             if full:
-                if native: compare(count,joints,weights,cpu)
+                if native: compare(bind,offsets,count,joints,weights,cpu)
                 (web/f"{count}.ref").write_bytes(bytes(cpu))
             elif rows == 1:
                 assert list(weights) == list(weights[:2])*count
-    if native: close()
     lib.live_close(key)
     assert not sample(1, False)
 

@@ -96,7 +96,7 @@ on the environment.
 ### Native device smoke
 
 Use the [desktop probe](../DESKTOP.md) separately on a logged-in desktop.
-On Linux or Apple Silicon, set the documented SDL and wgpu-native paths
+On Linux or Apple Silicon, set the documented SDL and bgpu paths
 and run `examples/platform-only/check-desktop.sh --interactive`. On Windows
 use [the local PowerShell probe](../DESKTOP.md#windows). Resize the blue
 window, press and release Space and confirm it brightens. Require the

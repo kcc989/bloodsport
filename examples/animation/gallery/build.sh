@@ -22,4 +22,10 @@ cp sdk/backends/gfx-web/mesh.{js,wgsl} "$project"/{index.html,gallery.js} web/
 "$blood" build gallery --emit cdylib -o gallery.so
 sed -i 's/Ffi {symbols/Ffi {common: Link {ld_flags:["--export-memory"]},symbols/' app/package.blood
 "$blood" build gallery --target wasm32-unknown-unknown --emit cdylib -o web/gallery.wasm
+if [[ ${1:-} == --native ]]; then
+    : "${WGPU_HOME:?Set WGPU_HOME to the prefix from scripts/bgpu.sh in the SDK checkout}"
+    export BLOOD=$blood
+    bash "$project/gpu/build.sh" "$PWD/gpu.so" sdk/packages/gfx sdk/backends/gfx-native
+    export PYTHONPATH="$project/gpu${PYTHONPATH:+:$PYTHONPATH}"
+fi
 python3 "$project/run.py" "$project/gallery.png" "$@"

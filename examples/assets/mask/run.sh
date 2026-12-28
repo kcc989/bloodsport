@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$1
-wgpu=$2
 demo=$root/examples/assets/mask
 files=(CompareAlphaCoverage.gltf CompareAlphaCoverage.bin FurBaseColorAlpha.png)
-if [[ ${3:-} == --blend ]]; then files+=(FurNormal.png FurEmissive.jpg FurORM.jpg); fi
+if [[ ${2:-} == --blend ]]; then files+=(FurNormal.png FurEmissive.jpg FurORM.jpg); fi
 for file in "${files[@]}"; do
     if [[ -f "$root/target/assets/mask/$file" ]]; then
         cp "$root/target/assets/mask/$file" .
@@ -13,7 +12,7 @@ for file in "${files[@]}"; do
     fi
 done
 sha256sum -c "$demo/samples.sha256"
-if [[ ${3:-} == --blend ]]; then
+if [[ ${2:-} == --blend ]]; then
     demo=$root/examples/assets/blend
     sha256sum -c "$demo/textures.sha256"
     cp CompareAlphaCoverage.bin "$demo"/{blend.js,card.wgsl,solid.wgsl,over.wgsl} web/
@@ -27,9 +26,6 @@ if [[ ${3:-} == --blend ]]; then
     done
     exit
 fi
-clang -std=c23 -O2 -fPIC -shared --embed-dir="$root/backends/gfx-web" \
-    -I"$root/vendor/bloodshot/src/linux" -I"$wgpu/include" -I"$root/backends/gfx-wgpu" \
-    "$demo/draw.c" -L"$wgpu/lib" -lwgpu_native -o mask.so
 cp CompareAlphaCoverage.bin "$root"/backends/gfx-web/lit.{js,wgsl} "$demo/mask.js" web/
 mkdir -p "$root/target"
 python3 -u "$demo/check.py" "$root/target/cutout.png"

@@ -11,7 +11,7 @@ if [[ -n ${RIG_SDK:-} ]]; then
   # The extraction script and complete upstream snapshot live in the checkout.
   test -f "$sdk/sdk.lock.json"
   (cd "$sdk" && shasum -a 256 -c SHA256SUMS >/dev/null)
-  for file in backends/gfx-web/lit.{js,wgsl} backends/gfx-wgpu/{lit,resources,capture}.h backends/gfx-native/lit.blood; do
+  for file in backends/gfx-web/lit.{js,wgsl} backends/gfx-native/lit.blood; do
     test -f "$sdk/$file" || { echo "Missing $file. Install the lit and native gfx adapters." >&2; exit 1; }
   done
 else

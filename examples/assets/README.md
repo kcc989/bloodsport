@@ -292,7 +292,7 @@ The runner reads metadata only for this sample and does not render the logo.
    [material frame](../../packages/gfx/surface.blood) of 208 or 256
    bytes. The public frame path uses one identity joint and a zero
    morph target to draw this static mesh.
-3. [Native](paint/draw.c) and [browser](paint/paint.js) use the existing
+3. [Native](native/lit.blood) and [browser](paint/paint.js) use the existing
    [lit renderer](../rig-view/MATERIALS.md) and its shared GGX shader.
    The base and emission maps use sRGB decoding. Metallic uses B and
    roughness G of the linear packed texture. Normal detail is linear.

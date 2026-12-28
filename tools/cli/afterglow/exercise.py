@@ -23,9 +23,9 @@ def exercise(source, root):
     root.mkdir(parents=True)
     app = root / "working"
     app.mkdir()
-    for name in ("workspace.blood", "check.py", "rebuild.py", "sources.sha256", "capture.c"):
+    for name in ("workspace.blood", "check.py", "rebuild.py", "sources.sha256"):
         shutil.copyfile(source / name, app / name)
-    for name in ("app", "web", "sdk"):
+    for name in ("app", "native", "web", "sdk"):
         shutil.copytree(source / name, app / name)
     scene = app / "app/motion.blood"
     original = scene.read_text()

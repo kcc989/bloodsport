@@ -62,7 +62,7 @@ def build(app, project, archive):
         run(*installer, archive, "--with-hosts")
     choices = [arg for pkg in config["packages"] for arg in ("--package", pkg)]
     if not steering:
-        choices.extend(["--gfx-adapter", profile])
+        choices.extend(["--gfx-adapter", profile, "--gfx-adapter", "native"])
     members = json.loads(subprocess.check_output([*installer, archive, "--install", sdk, *choices]))
     lock = json.loads((sdk / "sdk.lock.json").read_text())
     required_hosts = {"physics", "gfx"}.intersection(config["packages"])
@@ -79,7 +79,7 @@ def build(app, project, archive):
     if not steering:
         for script in ("check.py", "rebuild.py"):
             shutil.copy(here / script, project)
-        shutil.copy(here / ("indexed.c" if indexed else "capture.c"), project / "capture.c")
+        shutil.copytree(here / "packet", project / "native")
     compile_targets(project, config, verify_graph)
     if steering:
         shutil.copy(app / "index.html", web)

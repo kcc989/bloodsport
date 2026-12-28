@@ -17,10 +17,10 @@ examples/animation/gallery.sh --native # also capture target/gallery-native.png
 examples/animation/gallery.sh --serve  # interact at http://127.0.0.1:8028/
 ```
 
-For optional [native rendering](native.py) install Python wgpu 0.31.1
-and provide a Vulkan device. For the software run here, Chromium supplied
-`VK_ICD_FILENAMES=/usr/lib/chromium/vk_swiftshader_icd.json`
-with `WGPU_BACKEND_TYPE=Vulkan`.
+For optional [native rendering](native.py) install NumPy, run
+`scripts/bgpu.sh` and provide a Vulkan device. For the software run here,
+Chromium supplied
+`VK_ICD_FILENAMES=/usr/lib/chromium/vk_swiftshader_icd.json`.
 
 The [runner](../gallery.sh) packages committed sources with host files,
 installs and audits only assets, animation, gfx and their dependencies,
@@ -50,7 +50,7 @@ cd "$project"
 
 Visit [the local player](http://127.0.0.1:8028/) and use Ctrl+C to stop.
 For native and browser checks together use `./build.sh --native` with
-the wgpu and Vulkan setup above. Edit `app/app.blood` or `gallery.js`
+`WGPU_HOME` set to the prefix from `scripts/bgpu.sh`. Edit `app/app.blood` or `gallery.js`
 inside the retained project. Each rebuild checks the samples and SDK,
 compiles a fresh native library and WASM module in temporary storage,
 and keeps the resulting captures beside the application. The live player
@@ -58,7 +58,8 @@ serves the cooked web files from a loopback address. The source GLBs
 and the local kit archive remain outside the web root.
 
 The lock in `audit.json` must contain exactly four Blood packages and
-only `mesh.js` and `mesh.wgsl` for graphics. No physics, window loop,
+only `mesh.js` and `mesh.wgsl` for browser graphics,
+and the native Blood renderer that `--native` uses. No physics, window loop,
 or optional world storage is installed. `CREDITS.md` travels with the
 project. The local kit has no project-wide redistribution license.
 
@@ -106,7 +107,7 @@ reference frames. Interactive draws always evaluate the requested phase.
 The runner compares every vertex component and index at 11 phases.
 The largest native vs WASM difference was zero. It checks stale handles,
 invalid phases, weights and buffer sizes, playback, rapid seeks and
-independent skeletal hold/resume. Chromium and native wgpu both used
+independent skeletal hold/resume. Chromium and the native check both used
 SwiftShader and the installed mesh shader. Native offscreen readback
 checks all five draws change from phase 0.0371 to 0.5643 and return
 pixel-exactly to the first phase.
