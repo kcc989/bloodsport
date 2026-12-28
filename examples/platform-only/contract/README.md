@@ -8,6 +8,60 @@ outside the repository workspace. Use Blood 0.0.25 with native and WASM
 toolchains, SDL2 headers, Xvfb, xauth, xwininfo, libXtst, Python Playwright
 and Chromium. Set CHROMIUM to override /usr/bin/chromium.
 
+## Installed suite
+
+From a clean checkout on Linux x86-64, run the contract above, the
+[embedding checks and lifecycle soak](../../platform-runner/embed/README.md)
+with one command. Add Git, Bash, a C compiler and Chromium with SwiftShader
+WebGPU and AudioWorklet support to the prerequisites above. Use a disposable
+development environment. The probes create private X servers and temporary
+workspaces, serve local fixtures on loopback and enable experimental GPU
+flags only in the test browser.
+
+```sh
+examples/platform-runner/embed/run.sh --installed-all
+```
+
+Set `SOAK_CYCLES=4` for a short pass. The default is 256. Each stage
+builds and audits its own kit from Git HEAD and uses examples from the
+working tree. Keep the checkout fixed. Require exit zero and the final
+revision line. The launchers clear PYTHONOPTIMIZE so Python checks run.
+
+| Capability | Linux SDL2 | Chromium WASM |
+| --- | --- | --- |
+| Input | XTest keys on Xvfb, injected text and pointer events, virtual controller hotplug | Playwright keys, text, pointer and wheel, simulated controller |
+| Windows and audio | Independent window IDs, dummy audio queue and explicit resume | Independent canvases, listener teardown and AudioWorklet handoff |
+| Local data | Rooted reads, revoke, conflict and replacement cases in private directories | Selected File snapshots, gesture refusal and simulated permission or commit errors |
+| Reload | Delayed reads, stale ticket rejection and SDL surface pixels | Delayed reads, adapter refusal, explicit WebGPU retry and canvas pixels |
+
+Applications own the loop, focus policy, device retry and publication.
+The suite provides no evidence about physical peripherals, audible output,
+a real GPU fault or presentation latency.
+
+### Reference run
+
+[3133974](https://github.com/kcc989/bloodsport/commit/313397416bdbdd7faff914ece67a1362be5a9cf1)
+passed with PYTHONOPTIMIZE=1 inherited, Blood 0.0.25, SDL 2.32.4,
+Playwright 1.62.0 and Chromium 156.0.8078.79. The contract ran 70 Blood
+tests and each Pulse stage ran 66 overlapping tests. The soak alone took
+174.3 seconds. Each host ran 6,144 paired frames and rejected 512 stale
+results. Linux drained to nine descriptors and one thread. Chromium
+released 513 of 513 devices and returned to 26 listeners. Compare
+within-run baselines because absolute counts depend on the environment.
+
+### Native device smoke
+
+Use the [desktop probe](../DESKTOP.md) separately on a logged-in desktop.
+On Linux or Apple Silicon, set the documented SDL and wgpu-native paths
+and run `examples/platform-only/check-desktop.sh --interactive`. On Windows
+use [the local PowerShell probe](../DESKTOP.md#windows). Resize the blue
+window, press and release Space and confirm it brightens. Require the
+completion line after at least 120 presents and teardown.
+
+Windows x64 and macOS arm64 have separate cross-link evidence only.
+DLL loading, NTFS behavior, Cocoa events, Retina scaling, Metal and actual
+presentation on those targets remain unverified by this Linux suite.
+
 ## Select physical keys
 
 ```js

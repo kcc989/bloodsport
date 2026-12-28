@@ -130,6 +130,9 @@ This does not exercise OS background throttling or mobile suspension.
 
 ## Mixed lifecycle soak
 
+For the contract, embedding check and soak in one command, use the
+[installed suite](../../platform-only/contract/README.md#installed-suite).
+
 Run from the repository root with the installed-check prerequisites
 above, Linux procfs, Xvfb and xauth. These commands use a freshly
 installed, audited SDK and disposable read-only files. They require no
@@ -172,9 +175,9 @@ The [soak bridge](reload/reload.blood) reuses the standalone
 and platform.ReloadState. Its ticket source and two accepted bytes
 belong to the application and outlive every disposable view.
 
-Each cycle rejects a malformed color file. The app delivers a valid result
-after cancellation and resize (plus device recreation in Chromium), while a newer request is
-pending. Only the newer ticket can change the blue channel. A second
+Each cycle rejects a malformed color file. The app delivers a valid
+result after cancellation and resize (plus device recreation in Chromium)
+while a newer request is pending. Only the newer ticket can change the blue channel. A second
 cancelled result is delivered after the next mount or during final
 drain. The tests intentionally delay delivery at fixed frame boundaries,
 independent of disk speed. They read actual SDL surface and WebGPU canvas

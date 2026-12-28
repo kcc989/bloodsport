@@ -1,5 +1,7 @@
 # Platform
 
+[Check platform capabilities and reproduce the installed suite](../../examples/platform-only/contract/README.md#installed-suite).
+
 See [recoverable configuration](../../examples/platform-runner/settings/README.md) for caller-owned staging, validation and selected-file publication.
 
 [Build an independent reader and connect a live host](EXTERNAL.md).
