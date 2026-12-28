@@ -9,6 +9,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
         scaling(50)?
         scaling(200)?
         replan()?
+        retained()?
         let grid = bloodsport.nav.Grid { width: 3, height: 2 }
         let start = bloodsport.nav.Point { x: 0.5, z: 0.5 }
         let goal = bloodsport.nav.Point { x: 2.5, z: 0.5 }
@@ -153,4 +154,31 @@ priv fn steering() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sy
     let mean = (std.perf.now_ns() - t) / 100
     assert left.position.x > 1.0 && right.position.x < -1.0
     std.sys.Stdio.write_out("Two-disc avoidance and integration, mean step ${mean} ns\n")?
+}
+
+priv fn retained() needs { bloodsport.nav.Detour,std.sys.Stdio } fails { std.sys.IoError } {
+    let xyz: Vec<f32> = [0.0,0.0,0.0,0.0,0.0,12.0,16.0,0.0,12.0,16.0,0.0,0.0]
+    let links: Vec<bloodsport.nav.Link> = []
+    let .Some(m)=bloodsport.nav.bake(bloodsport.nav.Bake {},xyz,[0,1,2,0,2,3],links) else { assert false; return }
+    let a=bloodsport.nav.Position {x:2.0,y:0.125,z:4.0}
+    let b=bloodsport.nav.Position {x:14.0,y:0.125,z:4.0}
+    let out=Vec.filled(16,a)
+    let costs: Vec<f32> = []
+    let filter=bloodsport.nav.Filter { radius:0.5 }
+    let .Some(c)=m.plan(filter,a,b,costs) else { assert false; return }
+    let proposal=Vec.filled(1,a)
+    let measured=Vec.filled(2,0u64)
+    for mode in 0..2 {
+        let t=std.perf.now_ns()
+        for i in 0..1000 {
+            proposal[0].x=if i%2==0 { 7.75 } else { 8.25 }
+            let result=if mode==0 { c.follow(proposal,mut out) } else { m.route(filter,proposal[0],b,mut out) }
+            assert result is .Found(2) && out[0].x==proposal[0].x && out[1].x==14.0
+        }
+        measured[mode]=(std.perf.now_ns()-t)/1000
+    }
+    let .Some(progress)=bloodsport.nav.progress(out[0..2],0.5) else { assert false; return }
+    assert progress.remaining==5.75 && progress.aim.x==8.75
+    assert c.close() && m.close()
+    std.sys.Stdio.write_out("Tile seam, retained ${measured[0]} ns, replan ${measured[1]} ns per move\n")?
 }

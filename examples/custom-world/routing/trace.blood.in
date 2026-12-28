@@ -1,0 +1,63 @@
+namespace routing
+
+priv const SCHEMA: str = "routing.state.v1"
+
+@derive(std.Json)
+priv struct Command {
+    request: Request
+    policy: Policy
+}
+
+@derive(std.Json)
+priv struct State {
+    processed: u64
+    latest: Option<Decision>
+}
+
+@derive(std.Json)
+priv struct Step {
+    checkpoint: bs_replay.Checkpoint
+    snapshot: bs_replay.Snapshot
+    streams: Vec<bs_inspector.Observation>
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let run = std.json.decode<bs_replay.Request>(std.sys.Stdio.read_all_bytes(16777216)?.to_str()?)?
+    let state = State { processed: 0, latest: .None }
+    let mode = Mode.Waiting
+    if run.snapshot is .Some(snapshot) {
+        let saved = bs_replay.restore<State>(snapshot, SCHEMA)? ?? return
+        if saved.processed != run.start || run.start == 0 { return }
+        let last = saved.latest ?? return
+        if (last.station is .Some(_)) != (last.score is .Some(_)) { return }
+        if last.station is .Some(_) { mode = .Routing }
+        state = State { processed: saved.processed, latest: .Some(last) }
+    } else if run.start != 0 { return }
+    let initial = bs_replay.state_hash(bs_replay.save(SCHEMA, state))
+    std.sys.Stdio.write_out("${std.json.encode(initial)}\n")?
+    let previous = run.previous
+    for i in 0..run.commands.len() {
+        let command = std.json.decode<Command>(run.commands[i])?
+        // Each product of a bounded weight and a u32 fits signed 64-bit arithmetic.
+        if command.policy.capacity_weight > 1000000 || command.policy.delay_weight > 1000000 ||
+            command.request.readings.len() > 256 { return }
+        let tick = run.start + i
+        let audit: Vec<Evaluation> = []
+        let decision = decide(mut mode, command.request, command.policy, mut audit)
+        let eligible = 0i64
+        for row in audit { if row.utility is .Some(_) { eligible += 1 } }
+        let streams = [
+            bs_inspector.event("routing.policy", tick, command.policy),
+            bs_inspector.event("routing.evaluations", tick, audit),
+            bs_inspector.counter("routing.eligible", tick, eligible),
+            bs_inspector.counter("routing.rejected", tick, audit.len().to_i64() - eligible),
+            bs_inspector.event("routing.choice", tick, decision)
+        ].to_vec()
+        state = State { processed: tick + 1, latest: .Some(decision) }
+        let snapshot = bs_replay.save(SCHEMA, state)
+        let checkpoint = bs_replay.record_json(previous, tick, run.commands[i], snapshot)
+        previous = checkpoint.input_hash
+        let row = Step { checkpoint, snapshot, streams }
+        std.sys.Stdio.write_out("${std.json.encode(row)}\n")?
+    }
+}

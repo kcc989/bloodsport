@@ -30,7 +30,8 @@ existing kit packaging process and verify its checksums when using a kit.
 ## Make the app own its loop
 
 Choose an existing consumer or create a new sibling workspace in a fresh
-directory. Use minimal for the clock, observable for snapshots, graphics for
+directory. Use minimal for the clock, observable for snapshots, decisions
+for policy audits, graphics for
 WebGPU and physics for a Rapier scene. The following path works without a
 browser.
 

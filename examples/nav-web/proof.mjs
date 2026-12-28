@@ -185,8 +185,9 @@ async function tiled(host, api, input, out, recipes) {
       check(cache.stats().rasterized === 2, "retained link tile");
       verify(reopened, false);
       check(api.bs_web_nav_close(reopened), "portable close");
-      layers(host, api, input, out, cache, layered);
-      recipeMs = performance.now() - started;
+      const timing=layers(host, api, input, out, cache, layered);
+      recipeMs = { timing, total: performance.now()-started };
+
     }
     return { bakeMs, meanUs, replaceMs, bytes: saved.byteLength, recipes: recipes.length, recipeMs };
   } finally {
@@ -266,7 +267,28 @@ function layers(host, api, input, out, cache, bytes) {
     data[0] = 99;
     check(detail(2,1,0,3) === -2 && data[0] === 99, "short metadata");
     check(detail(1,20) >= 3 && dst[5] >= 8, "weighted detour");
+    const plan=()=>api.bs_web_nav_plan_query(key,65535,0,.5,input,6,costs,2);
+    const weighted=plan();
+    const follow=(id,n=3,cap=96)=>api.bs_web_nav_follow_query(key,id,input,n,out,cap);
+    check(weighted>0 && follow(weighted,0)>2 && dst[5]>=8,"retain weighted path");
     check(simple() === 2, "legacy clears costs");
+    check(follow(weighted,0)>2 && dst[5]>=8,"independent funnel");
+    check(api.bs_web_nav_forget_query(key,weighted) && follow(weighted)===-4,"retired route");
+    new Float32Array(api.memory.buffer,costs,2).set([1,1]);
+    const id=plan();
+    src[0]=9;
+    check(follow(id,3,3)===-2 && follow(id,0)===2 && dst[0]===2,"short output rollback");
+    check(follow(id)===2 && dst[0]===9,"move through tile");
+    const bench=fn=>{
+      const start=performance.now();
+      for(let i=0;i<1000;i++){
+        src[0]=i%2?8.25:7.75;
+        check(fn()===2 && dst[0]===src[0] && dst[3]===14,"seam crossing");
+      }
+      return performance.now()-start;
+    };
+    const timing={retainedUs:bench(()=>follow(id)),replannedUs:bench(simple)};
+    src[0]=2;
     check(detail(0,1,2) >= 3 && dst[5] >= 8, "flag exclusion");
     src.set([2,5.5,4, 14,8.5,4]);
     check(detail(2) >= 2 && data[1] === 2 && dst[1] > 5 && dst[4] > 6, "ramp");
@@ -288,6 +310,9 @@ function layers(host, api, input, out, cache, bytes) {
     for (const offset of [6, 2]) changed[changed.length-offset] = 8;
     cache.bake(changed).destroy();
     check(cache.stats().rasterized === cache.stats().tiles, "retag invalidates tiles");
+    const replacement=host.replace(key,cache.bake(bytes));
+    check(follow(id)===-4 && api.bs_web_nav_close(replacement),"generation invalidation");
+    return timing;
   } finally {
     api.bs_web_nav_close(key);
     api.blood_free(meta, 384);

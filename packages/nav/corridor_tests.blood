@@ -1,0 +1,28 @@
+namespace bloodsport.nav
+
+test "corridor advances atomically and retires with topology" {
+    provide { Detour } {
+        let links: Vec<Link> = []
+        let xyz: Vec<f32> = [0.0,0.0,0.0,0.0,0.0,12.0,24.0,0.0,12.0,24.0,0.0,0.0]
+        let .Some(mesh) = bake(Bake {},xyz,[0,1,2,0,2,3],links) else { assert false; return }
+        let a=Position {x:2.0,y:0.125,z:3.0}
+        let b=Position {x:22.0,y:0.125,z:3.0}
+        let p=Position {x:9.0,y:0.125,z:3.0}
+        let out=Vec.filled(16,a)
+        let empty: Vec<Position> = []
+        let costs: Vec<f32> = []
+        let .Some(c)=mesh.plan(Filter {},a,b,costs) else { assert false; return }
+        assert c.follow([p],mut out[0..1]) is .BufferTooSmall
+        assert c.follow(empty,mut out) is .Found(2) && out[0].x==2.0
+        assert c.follow([p],mut out) is .Found(2) && out[0].x==9.0
+        let .Some(step)=progress(out[0..2],0.5) else { assert false; return }
+        assert step.remaining==13.0 && step.aim.x==9.5
+        let box=Blocker { low:Position{x:11.0,y:-1.0,z:0.0}, high:Position{x:13.0,y:1.0,z:8.0} }
+        let .Some(next)=mesh.obstacles([box]) else { assert false; return }
+        assert c.follow(empty,mut out) is .Closed && !c.close()
+        let .Some(replanned)=next.plan(Filter {},p,b,costs) else { assert false; return }
+        let .Found(n)=replanned.follow(empty,mut out) else { assert false; return }
+        assert n>2 && out[1].z>=8.0
+        assert replanned.close() && !replanned.close() && next.close()
+    }
+}

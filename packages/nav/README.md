@@ -264,3 +264,31 @@ Long moves can stop short and travel around obstacles within Detour's
 search neighborhood. Use route queries to choose destinations and physics
 for continuous collision. Replan when an obstacle retires a handle.
 A stale mesh returns Closed without touching the output buffer.
+
+### Persistent ground corridors
+
+Use `mesh.plan(filter,start,goal,costs)` for a complete ground path.
+The result keeps a polygon corridor and the accepted starting point.
+Call `corridor.follow(empty,mut corners)` to inspect it. Pass a one-element
+position slice instead to propose a local move. On Found(n), corners
+starts with the constrained position and ends at the goal. A short output
+leaves both the previous corridor and the output intact. Call
+`progress(corners[0..n],ahead)` for remaining XYZ polyline length and
+a lookahead point. A distant lookahead can cut a turn. The caller chooses
+how to steer and whether to shorten it.
+
+Each mesh owns up to 256 retained corridors of 1,024 polygons each. The
+plan returns None for invalid inputs, unavailable capacity, disconnection,
+or a route requiring off-mesh traversal. Use detail for those transitions.
+Call corridor.close when done. Closing or replacing the mesh releases all
+its corridors, and old aliases return Closed. Replan on the new mesh from
+the last accepted position. Changes in area preferences, goals or masks
+also require a new plan. The application decides when to refresh a route
+after local deviations, which can make the retained path suboptimal.
+
+The native adapter uses Recast 1.6.0 DetourCrowd/Source/DetourPathCorridor.cpp
+for dtMergeCorridorStartMoved. Local moves visit up to 64 polygons and
+recompute funnel corners without another global search. A Linux release
+run of examples/nav/run.sh alternated 1,000 times across one seam on a
+16×12 floor. Retained moves averaged 409 ns and fresh routes 1,235 ns.
+These measurements depend on geometry, workload and target.

@@ -18,7 +18,7 @@ import sessions
 import scenarios
 
 ROOT = Path(__file__).resolve().parents[2]
-TEMPLATES = ("minimal", "observable", *portable.HOSTS)
+TEMPLATES = ("minimal", "observable", "decisions", *portable.HOSTS)
 CONFIG = "bloodsport.json"
 MINIMAL = """namespace starter
 
@@ -44,6 +44,16 @@ def create(folder, template):
     app.mkdir()
     if template in portable.HOSTS:
         dependencies, config = portable.create(folder, template)
+    elif template == "decisions":
+        dependencies = ["extras/action", "extras/replay", "tools/inspector"]
+        source = ROOT / "examples/custom-world/routing"
+        for name in ("policy", "trace"):
+            shutil.copyfile(source / (name + ".blood.in"), app / (name + ".blood"))
+        (app / "package.blood").write_text(
+            'Package { name: "routing", entry: "routing.main", caps: [.Stdio], '
+            'deps: [Dep { name: "bs_action" }, Dep { name: "bs_replay" }, Dep { name: "bs_inspector" }] }\n')
+        config = json.loads((source / "decisions.json").read_text())
+        config["inputs"] = config["scenarios"]["weights"]["inputs"]
     elif template == "minimal":
         dependencies = ["extras/clock"]
         (app / "main.blood").write_text(MINIMAL)
@@ -249,9 +259,7 @@ def prepare(args, tmp):
             return sessions.session(args, config, binary)
         return sessions.fuzz(args, config, binary)
     if args.command == "test":
-        result = adapters.execute_adapter(binary, name, inputs, cwd=folder, schema=config["trace_schema"])
-        print(json.dumps(scenarios.check(config, case, result)))
-        return
+        return scenarios.run_case(config, case, binary, args.record, args.on_failure, cwd=folder)
     if args.command == "bench":
         if not case:
             inputs = json.loads(args.inputs.read_text()) if args.inputs else config["inputs"]

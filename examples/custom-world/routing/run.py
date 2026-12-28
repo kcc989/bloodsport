@@ -16,6 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
     app = root / "app"
     app.mkdir()
     shutil.copyfile(HERE / "main.blood.in", app / "main.blood")
+    shutil.copyfile(HERE / "policy.blood.in", app / "policy.blood")
     (app / "package.blood").write_text('''Package {
         name: "routing"
         entry: "routing.main"
