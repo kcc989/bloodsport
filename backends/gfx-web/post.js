@@ -1,3 +1,4 @@
+import {readRGBA8} from "./readback.js";
 // Single-sample RGBA8 scene color shared by a caller's full-screen passes.
 // The caller supplies WGSL, owns the device, and submits rendering commands.
 export async function postTarget(device,format,code,entries) {
@@ -45,22 +46,9 @@ export async function postTarget(device,format,code,entries) {
     // Call after submission. Budget covers padded GPU staging, result is tight.
     async read(limit) {
       if (closed || !texture || reading) throw Error("Inactive or busy");
-      const {width,height}=texture;
-      const row=width*4, pitch=Math.ceil(row/256)*256, size=pitch*height;
-      if (!Number.isSafeInteger(limit) || size>limit || size>device.limits.maxBufferSize)
-        throw RangeError("Readback budget");
-      const buffer=device.createBuffer({size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
       reading=true;
-      try {
-        const encoder=device.createCommandEncoder();
-        encoder.copyTextureToBuffer({texture},{buffer,bytesPerRow:pitch},[width,height]);
-        device.queue.submit([encoder.finish()]);
-        await buffer.mapAsync(GPUMapMode.READ);
-        const src=new Uint8Array(buffer.getMappedRange()), rgba=new Uint8Array(row*height);
-        for (let y=0;y<height;y++) rgba.set(src.subarray(y*pitch,y*pitch+row),row*y);
-        buffer.unmap();
-        return {width,height,rgba};
-      } finally {reading=false; buffer.destroy();}
+      try {return await readRGBA8(device,texture,limit);}
+      finally {reading=false;}
     },
     close() {
       if (closed) return;

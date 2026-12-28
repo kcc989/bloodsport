@@ -41,7 +41,9 @@
     "fixture": "Original integer grid, sampler palette and two WGSL modules, shared Bloodshot compute_instance.h setup on Linux",
     "proof": "examples/draw/field/check.py matched four 640x384 Chromium canvas frames with Linux native SwiftShader",
     "benchmark": "node examples/draw/field/bench.mjs, Node 24.22.3, AMD EPYC 9V74 guest, Blood 0.0.25 WASM planning and preflight only, 10 warmup and 100 measured batches of 1000 frames",
-    "batch_mean_ns_per_frame": {"p50":128.884,"p95":185.980,"p99":239.341}
+    "batch_mean_ns_per_frame": {"p50":206.221,"p95":946.377,"p99":2668.154},
+    "indexed_batch_mean_ns_per_frame": {"p50":199.451,"p95":902.421,"p99":1235.514},
+    "indexed": "Original two-quad scene and WGSL. Three visible 640x384 SwiftShader frames and 127x64 storage texture matched native RGBA8. Timings cover only WASM planning and validation on the same shared guest."
   },
   "benchmark": {
     "command": "node examples/draw/bench.mjs",

@@ -69,6 +69,7 @@ static inline bool post_resize(PostTarget *p, uint32_t w, uint32_t h) {
   if (!p->device || !w || !h || w>8192 || h>8192) return false;
   if (w==p->width && h==p->height) return true;
   WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;
+  td.dimension=WGPUTextureDimension_2D;
   td.size=(WGPUExtent3D){w,h,1};
   td.format=WGPUTextureFormat_RGBA8Unorm;
   td.usage=WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;

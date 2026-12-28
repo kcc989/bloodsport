@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Depth tiles</title>
+<link rel="icon" href="data:,">
+<style>
+body {background:#0d1628;color:#fff4cd;margin:0;font:15px system-ui}
+main {width:min(640px,94vw);margin:auto}
+header,footer {display:flex;align-items:center;justify-content:space-between;margin:16px 0}
+canvas {display:block;width:100%;cursor:crosshair;outline:1px solid #2b6294}
+button {color:inherit;font:inherit;background:none;border:1px solid #4ce1c4;padding:6px 14px;border-radius:8px}
+output {color:#4ce1c4;font:14px monospace}
+</style>
+<main><header><strong>Depth tiles</strong><div><button id="depth">Toggle depth</button> <button id="save">Save texture</button></div></header>
+<canvas width="640" height="384"></canvas>
+<footer>Click to shift the pattern<output>Loading</output></footer></main>
+<script type="module" src="tiles.js"></script>

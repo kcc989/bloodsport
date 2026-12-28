@@ -10,16 +10,30 @@ function run(phase,x) {
   const n=w.field_plan(ops,9,data,4,phase,0,x,100);
   if (!w.field_validate(table,64,ops,n,16,2)) throw Error("Invalid command list");
 }
-run(0,0);
-const ns=[];
-for (let i=0;i<110;i++) {
-  const start=performance.now();
-  for (let j=0;j<1000;j++) run(1,j%640);
-  if (i>=10) ns.push((performance.now()-start)*1000);
+function measure(label,frame) {
+  frame(0,0);
+  const ns=[];
+  for (let i=0;i<110;i++) {
+    const start=performance.now();
+    for (let j=0;j<1000;j++) frame(1,j%640);
+    if (i>=10) ns.push((performance.now()-start)*1000);
+  }
+  ns.sort((a,b)=>a-b);
+  console.log(process.version,label,"batch mean ns/frame",{p50:ns[49],p95:ns[94],p99:ns[98]});
+  frame(2,0);
 }
-ns.sort((a,b)=>a-b);
-console.log(process.version,"batch mean ns/frame", {p50:ns[49],p95:ns[94],p99:ns[98]});
-run(2,0);
+measure("field",run);
 w.blood_free(data,16);
 w.blood_free(ops,288);
 w.blood_free(table,2048);
+
+const slots=w.blood_alloc(2048,16),commands=w.blood_alloc(544,16),payload=w.blood_alloc(224,16);
+new Uint8Array(w.memory.buffer,slots,2048).fill(0);
+function tiles(phase,shift) {
+  const n=w.tile_plan(commands,17,payload,56,phase,1,shift);
+  if (!w.tile_validate(slots,64,commands,n,payload,224,2)) throw Error("Invalid indexed batch");
+}
+measure("tiles",tiles);
+w.blood_free(payload,224);
+w.blood_free(commands,544);
+w.blood_free(slots,2048);
