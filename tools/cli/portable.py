@@ -32,7 +32,8 @@ def create(folder, template):
         shutil.copy(ROOT / "backends/platform-web/host.js", web)
         solver = ROOT / "backends/physics-rapier"
         shutil.copy(solver / "reuse.json", web / "solver-reuse.json")
-        shutil.copytree(solver / "src", folder / "solver/src")
+        # Fresh mtimes prevent a shared Cargo target from reusing an older local bridge.
+        shutil.copytree(solver / "src", folder / "solver/src", copy_function=shutil.copyfile)
         for file in ("Cargo.toml", "Cargo.lock", "reuse.json"):
             shutil.copy(solver / file, folder / "solver")
     else:

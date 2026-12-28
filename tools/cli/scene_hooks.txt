@@ -1,0 +1,30 @@
+namespace launch
+
+/// Native QA can read the same solver coordinate as the browser host.
+@export("launch_height")
+pub fn height(ids: [u32]) -> f32 {
+    if ids.len() < 2 { return -1.0 }
+    provide { physics.Solver } {
+        return physics.Solver.component(ids[0], ids[1], 1)
+    }
+}
+
+@export("launch_resume")
+pub fn resume(ids: [u32], mut output: [u32]) -> i32 {
+    if ids.len() < 2 || output.len() < 2 { return -1 }
+    provide { physics.Solver } {
+        let save = physics.Solver.save(ids[0], physics.CHECKPOINT_VERSION)
+        if save == 0 { return -2 }
+        let world = physics.Solver.restore(save, physics.CHECKPOINT_VERSION)
+        let released = physics.Solver.release(save)
+        if world == 0 { return -3 }
+        let body = physics.Solver.rebind(world, ids[1])
+        if body == 0 || released == 0 {
+            let closed = physics.Solver.close(world)
+            return -4
+        }
+        output[0] = world
+        output[1] = body
+        return 1
+    }
+}

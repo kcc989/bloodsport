@@ -147,6 +147,11 @@ def prepare(args, tmp):
     if args.command == "doctor":
         return portable.doctor(config)
     web = config["protocol"] == portable.PROTOCOL
+    if args.command == "reproduce":
+        if not web or "explorer" not in config:
+            raise ValueError("project requires a browser explorer registration")
+        import reproduce
+        raise SystemExit(reproduce.run(args, folder, config, tmp))
     if args.command == "explore":
         if not web or "explorer" not in config:
             raise ValueError("project requires a browser explorer registration")

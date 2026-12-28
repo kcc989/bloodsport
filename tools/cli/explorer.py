@@ -29,6 +29,12 @@ def validate(config, args):
     if args.on_failure and args.on_failure.exists():
         raise ValueError("failure output already exists")
     corpus = json.loads(args.inputs.read_text()) if args.inputs else contract["corpus"]
+    validate_commands(corpus)
+    return [corpus] if args.inputs else [
+        list(sessions.generate(args.seed, i, args.steps, corpus)) for i in range(args.cases)]
+
+
+def validate_commands(corpus):
     if (not isinstance(corpus, list) or not 1 <= len(corpus) <= 128
             or len(adapters.canonical(corpus)) > 65536):
         raise ValueError("expected 1..128 commands up to 64 KiB")
@@ -42,8 +48,6 @@ def validate(config, args):
             x, y = cmd["move"]
             if type(x) is not int or type(y) is not int or not 0 <= x < 640 or not 0 <= y < 400:
                 raise ValueError("pointer outside 640x400 viewport")
-    return [corpus] if args.inputs else [
-        list(sessions.generate(args.seed, i, args.steps, corpus)) for i in range(args.cases)]
 
 
 def check(contract, row, frame, tick):
@@ -158,7 +162,8 @@ async def explore(args, config, batches, site, url):
             if result["failure"]:
                 reduced, proof, attempts = await shrink(commands, result, args.shrink, run)
                 report.update(failure=result["failure"], index=result.get("index"),
-                              attempts=attempts, reduced_length=len(reduced))
+                              attempts=attempts, reduced_length=len(reduced),
+                              reduced_sha256=digest(reduced), proof_sha256=digest(proof))
                 if args.on_failure:
                     args.on_failure.mkdir(parents=True)
                     for key, value in (("report", report), ("inputs", commands), ("trace", result),

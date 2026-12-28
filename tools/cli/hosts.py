@@ -16,6 +16,7 @@ def install(source, web, physics):
     anchor = '<script type="module">'
     replace(anchor, anchor + '\nimport {register} from "./controls.js";')
     if physics:
+        shutil.copy(Path(__file__).with_name("scene_hooks.txt"), web.parent / "app/inspection.blood")
         anchor = "    const events = [];"
         replace(anchor, "    const control = register({app,adapter,target,canvas,solver,ptr});\n" + anchor)
         replace("Math.min(8, Math.floor(debt))", "control.steps(Math.min(8, Math.floor(debt)))")
@@ -39,5 +40,7 @@ def install(source, web, physics):
     return dict(reload=dict(schema=content["schema"], snapshot=snapshot, fields=dict(scale="number"),
                        bounds=dict(scale=[.25, 1.25])),
                 explorer=dict(protocol="bloodsport.browser.1", corpus=corpus,
+                              native="launch.v1" if physics else "pointer.v1",
+                              coordinates=["x", "y", "radius", "error"],
                               ranges=dict(error=[0, .01], radius=[1, 200], x=[0,640], y=[0,400]),
                               tick="tick", frame="frame"))
