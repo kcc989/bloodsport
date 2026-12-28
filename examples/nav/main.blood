@@ -3,6 +3,7 @@ namespace nav_demo
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     provide { bloodsport.nav.Detour } {
         authored()?
+        tiled()?
         let grid = bloodsport.nav.Grid { width: 3, height: 2 }
         let start = bloodsport.nav.Point { x: 0.5, z: 0.5 }
         let goal = bloodsport.nav.Point { x: 2.5, z: 0.5 }
@@ -54,4 +55,41 @@ priv fn authored() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sy
     let mean_ns = (std.perf.now_ns() - begin) / 10000
     assert mesh.close()
     std.sys.Stdio.write_out("Inclined mesh build ${build_ns} ns, mean route ${mean_ns} ns\n")?
+}
+
+priv fn tiled() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.IoError } {
+    let positions: Vec<f32> = [
+        0.0,0.0,0.0, 0.0,0.0,4.0, 14.0,0.0,4.0, 14.0,0.0,0.0,
+        18.0,0.0,0.0, 18.0,0.0,4.0, 24.0,0.0,4.0, 24.0,0.0,0.0,
+    ]
+    let triangles: Vec<u32> = [0,1,2, 0,2,3, 4,5,6, 4,6,7]
+    let links: Vec<bloodsport.nav.Link> = [bloodsport.nav.Link {
+        entry: bloodsport.nav.Position { x: 13.0, y: 0.125, z: 2.0 }
+        exit: bloodsport.nav.Position { x: 19.0, y: 0.125, z: 2.0 }
+        id: 42
+    }]
+    let t = std.perf.now_ns()
+    let .Some(mesh) = bloodsport.nav.bake(bloodsport.nav.Bake {}, positions, triangles, links) else {
+        assert false
+        return
+    }
+    let ns = std.perf.now_ns() - t
+    assert mesh.tiles() == 3
+    let a = bloodsport.nav.Position { x: 2.0, y: 0.0, z: 2.0 }
+    let b = bloodsport.nav.Position { x: 22.0, y: 0.0, z: 2.0 }
+    let path = Vec.filled(4, a)
+    let marks: Vec<u32> = Vec.filled(4, 0)
+    let expected: Vec<f32> = [2.0, 13.0, 19.0, 22.0]
+    let filter = bloodsport.nav.Filter { radius: 0.25 }
+    let start = std.perf.now_ns()
+    for _ in 0..10000 {
+        assert mesh.marked_route(filter, a, b, mut path, mut marks) is .Found(4)
+        for i in 0..4 {
+            assert path[i].x == expected[i] && path[i].y == 0.125 && path[i].z == 2.0
+            assert marks[i] == if i == 1 { 42 } else { 0 }
+        }
+    }
+    let mean = (std.perf.now_ns() - start) / 10000
+    assert mesh.close()
+    std.sys.Stdio.write_out("Baked 3 tiles in ${ns} ns, mean marked route ${mean} ns\n")?
 }

@@ -47,3 +47,36 @@ node pool, corridor and output scratch space. The example times one build
 and 10,000 verified paths around a notch in a sloping surface.
 
 Detour is zlib licensed. Keep the upstream License.txt when redistributing.
+
+## Tiled Recast bake
+
+Use `bake(config, xyz, indices, links)` with packed f32 XYZ positions and
+u32 index triples, walkable faces pointing up. Transform asset vertices to
+navigation space first. Baking is synchronous and copies inputs. The result
+uses the same query and close calls as build. tiles() returns the populated
+tile count, or zero for a closed generation.
+
+Bake.cell and height specify horizontal and vertical voxel sizes in world
+units (0.03125–8). Slope is in degrees (strictly between 0 and 90). Tile side
+is 16–128 horizontal cells. Radius is 0–16 horizontal cells, clearance is
+3–255 vertical cells and climb must be less than clearance. Recast rasterizes
+and filters ledges, erodes by the agent radius and generates contours and
+detail surfaces. Endpoints can move due to voxelization. Use an appropriate
+Filter.radius when projecting input.
+
+The adapter accepts at most 16384 vertices and 16384 nondegenerate triangles,
+coordinates within ±8192, 4096 vertical cells of elevation, 64 grid tiles,
+65535 walkable spans per tile and 4096 total polygons including connections.
+Invalid input, exhaustion, failed construction or unattached connections
+yield None. The baker processes all input triangles per tile. It does not
+stream or modify individual tiles.
+
+Ground uses flag 1. Supply up to 256 links with unique positive IDs, nonzero
+16-bit flags (default 2), a positive world-space snap radius up to one tile
+width and bidirectional set to 0 or 1. Endpoints must attach to surfaces
+in the same or neighboring tiles. The route filter applies to both ground
+and links. Use marked_route to receive a parallel u32 array. Zero indicates
+ordinary travel. A nonzero ID identifies the link at its departure corner.
+The caller chooses how to reach the following corner. No movement or actor
+state is managed. The native demo crosses three tiles and checks every
+corner and link marker on 10000 routes.

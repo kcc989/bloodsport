@@ -1,0 +1,181 @@
+// Recast's tiled heightfield pipeline, with bounded inputs and RAII ownership.
+#include <Recast.h>
+#include <set>
+
+namespace {
+struct Bake {
+    float cell, height, slope;
+    uint32_t tile, clearance, climb, radius;
+};
+struct Link {
+    Position from, to;
+    float radius;
+    uint32_t flags, both, id;
+};
+struct Connections {
+    std::vector<float> positions, radii;
+    std::vector<unsigned short> flags;
+    std::vector<unsigned char> directions, areas;
+    std::vector<unsigned int> ids;
+};
+
+bool add_tile(Mesh& owner, const Bake& cfg, const float* positions, int vertexCount,
+              const std::vector<int>& indices, const Connections& links, int x, int z,
+              const float* low, const float* high, int& polygons) {
+    rcContext ctx(false);
+    const int border = int(cfg.radius) + 3;
+    const int side = int(cfg.tile) + 2*border;
+    const float width = cfg.tile * cfg.cell;
+    float from[] = {low[0] + x*width - border*cfg.cell, low[1], low[2] + z*width - border*cfg.cell};
+    float to[] = {from[0]+side*cfg.cell, high[1]+cfg.height, from[2]+side*cfg.cell};
+    rcHeightfield solid;
+    if (!rcCreateHeightfield(&ctx, solid, side, side, from, to, cfg.cell, cfg.height)) return false;
+    const int count = int(indices.size()/3);
+    std::vector<unsigned char> area(count, RC_NULL_AREA);
+    rcMarkWalkableTriangles(&ctx, cfg.slope, positions, vertexCount, indices.data(), count, area.data());
+    if (!rcRasterizeTriangles(&ctx, positions, vertexCount, indices.data(), area.data(), count,
+                              solid, int(cfg.climb))) return false;
+    rcFilterLowHangingWalkableObstacles(&ctx, cfg.climb, solid);
+    rcFilterLedgeSpans(&ctx, cfg.clearance, cfg.climb, solid);
+    rcFilterWalkableLowHeightSpans(&ctx, cfg.clearance, solid);
+    const int spans = rcGetHeightFieldSpanCount(&ctx, solid);
+    if (!spans) return true;
+    if (spans > 65535) return false;
+    rcCompactHeightfield compact;
+    if (!rcBuildCompactHeightfield(&ctx, cfg.clearance, cfg.climb, solid, compact) ||
+        !rcErodeWalkableArea(&ctx, cfg.radius, compact) ||
+        !rcBuildDistanceField(&ctx, compact) ||
+        !rcBuildRegions(&ctx, compact, border, 0, 0)) return false;
+    rcContourSet contours;
+    if (!rcBuildContours(&ctx, compact, 0.1f, 12, contours)) return false;
+    if (!contours.nconts) return true;
+    rcPolyMesh poly;
+    if (!rcBuildPolyMesh(&ctx, contours, DT_VERTS_PER_POLYGON, poly)) return false;
+    if (!poly.npolys) return true;
+    if (poly.npolys + polygons + links.ids.size() > 4096 || poly.nverts >= 65535) return false;
+    std::unique_ptr<rcPolyMeshDetail, decltype(&rcFreePolyMeshDetail)>
+        detail(rcAllocPolyMeshDetail(), rcFreePolyMeshDetail);
+    if (!detail || !rcBuildPolyMeshDetail(&ctx, poly, compact, 6*cfg.cell, cfg.height, *detail))
+        return false;
+    std::fill_n(poly.flags, poly.npolys, 1);
+    std::fill_n(poly.areas, poly.npolys, 0);
+    dtNavMeshCreateParams p{};
+    p.verts = poly.verts;
+    p.vertCount = poly.nverts;
+    p.polys = poly.polys;
+    p.polyFlags = poly.flags;
+    p.polyAreas = poly.areas;
+    p.polyCount = poly.npolys;
+    p.nvp = poly.nvp;
+    p.detailMeshes = detail->meshes;
+    p.detailVerts = detail->verts;
+    p.detailVertsCount = detail->nverts;
+    p.detailTris = detail->tris;
+    p.detailTriCount = detail->ntris;
+    p.offMeshConVerts = links.positions.data();
+    p.offMeshConRad = links.radii.data();
+    p.offMeshConDir = links.directions.data();
+    p.offMeshConAreas = links.areas.data();
+    p.offMeshConFlags = links.flags.data();
+    p.offMeshConUserID = links.ids.data();
+    p.offMeshConCount = int(links.ids.size());
+    p.walkableHeight = cfg.clearance * cfg.height;
+    p.walkableRadius = cfg.radius * cfg.cell;
+    p.walkableClimb = cfg.climb * cfg.height;
+    p.tileX = x;
+    p.tileY = z;
+    p.cs = cfg.cell;
+    p.ch = cfg.height;
+    rcVcopy(p.bmin, poly.bmin);
+    rcVcopy(p.bmax, poly.bmax);
+    unsigned char* data = nullptr;
+    int bytes = 0;
+    if (!dtCreateNavMeshData(&p, &data, &bytes)) return false;
+    if (dtStatusFailed(owner.mesh.addTile(data, bytes, DT_TILE_FREE_DATA, 0, nullptr))) {
+        dtFree(data);
+        return false;
+    }
+    polygons += poly.npolys;
+    ++owner.tiles;
+    return true;
+}
+
+// Detour can silently omit connections that miss a surface. Require both
+// outgoing links on each authored connection, including one-way connections.
+bool connected(const dtNavMesh& mesh, std::set<uint32_t>& pending) {
+    for (int i = 0; i < mesh.getMaxTiles(); ++i) {
+        const auto tile = mesh.getTile(i);
+        if (!tile->header) continue;
+        for (int j = 0; j < tile->header->offMeshConCount; ++j) {
+            const auto& link = tile->offMeshCons[j];
+            if (!pending.erase(link.userId)) return false;
+            unsigned endpoints = 0;
+            for (auto k = tile->polys[link.poly].firstLink; k != DT_NULL_LINK; k = tile->links[k].next)
+                if (tile->links[k].edge < 2) endpoints |= 1u << tile->links[k].edge;
+            if (endpoints != 3) return false;
+        }
+    }
+    return pending.empty();
+}
+}
+
+extern "C" uint64_t bs_detour_bake(const Bake* cfg, const float* xyz, size_t n,
+    const uint32_t* indices, size_t ni, const Link* links, size_t count) noexcept try {
+    if (!cfg || !xyz || !indices || n < 9 || n > 49152 || n%3 || ni < 3 || ni > 49152 ||
+        ni%3 || count > 256 || (count && !links)) return 0;
+    if (!(cfg->cell >= 0.03125f && cfg->cell <= 8) || !(cfg->height >= 0.03125f && cfg->height <= 8) ||
+        !(cfg->slope > 0 && cfg->slope < 90) || cfg->tile < 16 || cfg->tile > 128 ||
+        cfg->clearance < 3 || cfg->clearance > 255 || cfg->climb >= cfg->clearance ||
+        cfg->radius > 16) return 0;
+    for (size_t i = 0; i < n; ++i) if (!(std::abs(xyz[i]) <= 8192)) return 0;
+    for (size_t i = 0; i < ni; ++i) if (indices[i] >= n/3) return 0;
+    // Reject degenerate faces before Recast normalizes them.
+    for (size_t i = 0; i < ni; i += 3) {
+        const float* a = xyz + 3*indices[i];
+        const float* b = xyz + 3*indices[i+1];
+        const float* c = xyz + 3*indices[i+2];
+        float ab[3], ac[3], normal[3];
+        rcVsub(ab, b, a);
+        rcVsub(ac, c, a);
+        rcVcross(normal, ab, ac);
+        if (!(rcVdot(normal, normal) > 1e-20f)) return 0;
+    }
+    std::vector<int> tris(indices, indices + ni);
+    float low[3], high[3];
+    rcCalcBounds(xyz, int(n/3), low, high);
+    const float side = cfg->cell * cfg->tile;
+    const int w = int(std::ceil((high[0]-low[0])/side));
+    const int h = int(std::ceil((high[2]-low[2])/side));
+    if (w < 1 || h < 1 || w > 64 || h > 64 || w*h > 64 ||
+        (high[1]-low[1])/cfg->height > 4096) return 0;
+    Connections c;
+    std::set<uint32_t> ids;
+    for (size_t i = 0; i < count; ++i) {
+        const auto& l = links[i];
+        if (!l.id || !ids.insert(l.id).second || !l.flags || l.flags > 65535 ||
+            l.both > 1 || !(l.radius > 0 && l.radius <= side)) return 0;
+        for (const Position p : {l.from, l.to}) {
+            if (!(std::abs(p.x) <= 8192 && std::abs(p.y) <= 8192 && std::abs(p.z) <= 8192)) return 0;
+            c.positions.insert(c.positions.end(), {p.x,p.y,p.z});
+        }
+        c.radii.push_back(l.radius);
+        c.flags.push_back(uint16_t(l.flags));
+        c.directions.push_back(l.both ? DT_OFFMESH_CON_BIDIR : 0);
+        c.areas.push_back(0);
+        c.ids.push_back(l.id);
+    }
+    auto owner = std::make_unique<Mesh>();
+    owner->tiles = 0;
+    dtNavMeshParams params{};
+    rcVcopy(params.orig, low);
+    params.tileWidth = params.tileHeight = side;
+    params.maxTiles = w*h;
+    params.maxPolys = 4096;
+    if (dtStatusFailed(owner->mesh.init(&params))) return 0;
+    int polygons = 0;
+    for (int z = 0; z < h; ++z)
+        for (int x = 0; x < w; ++x)
+            if (!add_tile(*owner, *cfg, xyz, int(n/3), tris, c, x, z, low, high, polygons)) return 0;
+    if (!polygons || !connected(owner->mesh, ids) || !owner->prepare(polygons+int(count))) return 0;
+    return retain(std::move(owner));
+} catch (...) { return 0; }
