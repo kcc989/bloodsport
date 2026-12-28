@@ -35,6 +35,11 @@ Rotate the box and inspect where the pointer ray enters and exits.
 
 ## Compare Linux and browser builds
 
+[Mobile](scripts/conformance/README.md#indexed-draw-lists-and-recovery)
+installs only math, scene transforms and graphics. It rebuilds a rotating
+indexed mesh after WebGPU device loss and compares the result with native
+offscreen readback.
+
 [Glider](examples/glider/README.md) installs physics, animation and graphics
 from a local source archive. Its conformance check compares simulation
 draw records and GPU pixels, then lets you inspect the frames in a browser.

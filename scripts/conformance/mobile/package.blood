@@ -1,0 +1,5 @@
+Package {
+    name: "mobile"
+    deps: [Dep { name: "bs_scene" }, Dep { name: "bs_math" }, Dep { name: "gfx" }]
+    ffi: Ffi { symbols: ["trace_abi", "trace_size", "trace_run"] }
+}

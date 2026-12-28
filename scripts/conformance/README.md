@@ -1,4 +1,4 @@
-# Native and browser triangle conformance
+# Native and browser graphics conformance
 
 [Build and run both consumers](../../examples/glider/README.md) from one
 local source kit. To test another trusted app, supply its directory as
@@ -14,7 +14,7 @@ the SDK packages. The list of selected public packages must include
 needed. Its manifest must allow FFI. The builder checks both target
 graphs against the installed lock with the Blood CLI.
 
-## Application adapter
+## Triangle adapter
 
 - Export `trace_abi() -> u32`. The upper 16 bits must be 1. The low
   16 bits are the minor revision, currently 0.
@@ -41,7 +41,7 @@ The checker rejects short-buffer writes, invalid scenarios, unexpected
 counts, nonfinite coordinates, changed guard bytes and nonrepeatable draws.
 It compares every native and WASM coordinate to 0.001 pixels, checks
 color and reserved bytes exactly, then compares one actual render per
-scenario to one RGB level. A capture must have more than 16 distinct
+scenario to one RGB level. A triangle capture must have more than 16 distinct
 colors. The provided fixtures use interpolated colors. Native rendering
 uses the installed wgpu-native pass and the browser uses WebGPU. The
 check also drives playback and verifies its final frame.
@@ -49,7 +49,62 @@ check also drives playback and verifies its final frame.
 A passing run writes `report.json` with SDK revision, archive digest,
 artifact hashes, adapters, packet hashes and errors plus per-scenario PNGs.
 Use a fresh output directory for each build. The checks validate this
-triangle ABI. They do not establish parity for arbitrary shaders, multi-pass
-scenes, frame timing, device recovery, audio or cross-platform solver saves.
+selected ABI. They do not establish parity for arbitrary shaders, multi-pass
+scenes, frame timing, physical driver faults, audio or cross-platform solver saves.
 The host invokes trusted local binaries. Source hashes identify inputs
 and detect changes but provide no publisher authentication.
+
+## Indexed draw lists and recovery
+
+Follow the [Linux host prerequisites](../../docs/VALIDATION.md) for Blood,
+Clang, wgpu-native, Chromium, Playwright and Pillow. Set `WGPU_HOME` to the
+wgpu-native prefix and put Blood on PATH. This profile needs no Rust build.
+
+```sh
+dest=$(mktemp -d)
+python3 scripts/conformance/build.py scripts/conformance/mobile "$dest/app"
+python3 scripts/conformance/check.py "$dest/app"
+python3 -m http.server 8000 --bind 127.0.0.1 --directory "$dest/app/web"
+```
+
+Open http://127.0.0.1:8000 in a WebGPU browser. Scrub or play a rotating
+three-part mobile, then choose **Recreate device**. The app deliberately
+destroys its device. A loss callback pauses playback and reconstructs the
+draw list, depth target, mesh and materials on a fresh device. It redraws
+the selected packet without rerunning the simulation. The native checker
+reopens the entire offscreen device and compares two RGBA readbacks. The
+browser checker compares canvas pixels before and after each recreation,
+then checks the native result within one RGB level. Indexed captures need
+at least four colors. Recovery assumes another device can be acquired.
+
+The [mobile fixture](mobile) needs only `bs_scene`, `bs_math` and `gfx`.
+Its application owns the clock, parent links, winding, poses and materials.
+It uses the installed draw-list adapters and shader. Its original geometry
+consists of six axis points shared by three instances of one octahedron.
+
+To use another application set `"profile": "indexed"` in the JSON. Keep
+the triangle scenario and capacity rules. Export `trace_abi` with major 2,
+`trace_size() -> u32` returning 504 and `trace_run` accepting a mutable
+slice of your package's C-layout `Frame`. The native compiler verifies
+field offsets against the generated header. All words are little-endian.
+
+| Byte | Field | Type |
+| --- | --- | --- |
+| 0 | pass | gfx.DrawPass |
+| 96 | draws | [gfx.Draw; 3] |
+| 288 | colors | [gfx.Solid; 3] |
+| 336 | xyz | [f32; 18] |
+| 408 | indices | [u32; 24] |
+
+Each expected coordinate indexes the 48 words starting at draws. Within
+each 16-word draw, indices 4–15 hold three affine rows. The checker compares
+all float words within 0.001, checks draw and index integers exactly, and
+rejects out-of-range geometry. This is a fixed conformance fixture, not
+an instance limit on the renderer.
+
+The [indexed report](mobile/report.json) records the complete artifact
+hashes from commit `fab6a8138c965442c1d85882f8b51fb48232d3f5` on the
+[Debian software-rendering setup](../../docs/VALIDATION.md). Both 120-frame
+scenarios matched byte for byte across Linux and WASM. The two 640×400
+captures matched exactly, including after device recreation at ticks 12
+and 47. The captures used SwiftShader on both sides.

@@ -63,10 +63,12 @@ or binary compatibility. Kits predating format 1 need repacking.
 ## Opt into graphics and physics hosts
 
 Follow the [Glider walkthrough](../examples/glider/README.md) to build
-and compare two independent applications from one archive.
+and compare two independent applications from one archive. The
+[indexed conformance example](../scripts/conformance/README.md#indexed-draw-lists-and-recovery)
+tests recreating the device with a retained transform hierarchy packet.
 
 To build an external client that uses the Rapier solver and WebGPU
-triangle pass, add `--with-hosts` at pack time. This produces a format 2
+triangle or indexed passes, add `--with-hosts` at pack time. This produces a format 2
 source archive. It requires explicit package selection on install.
 
 ```sh
@@ -74,8 +76,18 @@ external=$(mktemp -d)
 python3 scripts/sdk.py "$external/hosts.tar.gz" --with-hosts
 python3 scripts/sdk.py "$external/hosts.tar.gz" --install "$external/sdk" \
   --package physics --package animation --package gfx
-(cd "$external/sdk" && sha256sum --quiet -c SHA256SUMS)
+python3 scripts/sdk.py "$external/hosts.tar.gz" --audit "$external/sdk" \
+  --package physics --package animation --package gfx
 ```
+
+Run the audit before building into the installation. Use the original trusted
+archive and repeat the requested packages. The command re-reads the archived
+manifests with Blood, repeats dependency resolution in temporary storage,
+and compares source, adapter, notice and lock bytes. It reports the lock
+as JSON on success. Missing, extra or changed files and symlinks fail the
+check. Build outputs also count as extra files. This checks source integrity
+and package grants. It cannot authenticate the archive or verify system
+libraries. For ABI and execution checks run the conformance examples.
 
 This selects four Blood members including the internal `bloodshot`
 dependency. The installed lock also names every selected adapter source

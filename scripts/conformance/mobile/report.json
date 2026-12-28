@@ -1,0 +1,46 @@
+{
+  "app": "mobile",
+  "revision": "fab6a8138c965442c1d85882f8b51fb48232d3f5",
+  "archive": "272c15efd9ce50538aa96734f7535d1b04583d6b700957d4a8ac155600ad09c9",
+  "frames": 120,
+  "scenarios": [
+    {
+      "label": "Upright",
+      "tick": 12,
+      "max_rgb": 0,
+      "max_float": 0,
+      "recreated": true,
+      "native": "83192881eb36394dc3c14a266f3e6fff9352429b281aa9fc68aa5abaf9e10dd1",
+      "wasm": "83192881eb36394dc3c14a266f3e6fff9352429b281aa9fc68aa5abaf9e10dd1"
+    },
+    {
+      "label": "Tilted",
+      "tick": 47,
+      "max_rgb": 0,
+      "max_float": 0,
+      "recreated": true,
+      "native": "3ef3326e4dcf5040cfe2b92f3b63d64fa768dc416594dd1762d6d405b70f0b5f",
+      "wasm": "3ef3326e4dcf5040cfe2b92f3b63d64fa768dc416594dd1762d6d405b70f0b5f"
+    }
+  ],
+  "sha256": {
+    "libtrace.so": "fe6b1fa380d2172a9a612058a4827f65aa68a42f66db4378c9eb09e92eb32573",
+    "web/app.wasm": "e14bc9baa029481ff53b81f9475d6898a118923acc292d802d9c4f871137bde0",
+    "web/conformance.json": "af38da49558a1f56fe30cba370fd506e83b0be6a64af3ba846ff66e635b1f142",
+    "sdk/sdk.lock.json": "354f0c4b98ff0e75e4e23323574acad7156159a1f61353ed9855682a7fa09167",
+    "capture": "6916e991e3dc89b5f1da0f5a55339dc12bebc5ebb970cfed81a3d0704f1da457",
+    "web/index.html": "128acdcf3a47e49b367f0b1de7ebb786829f7ef3d2717496d130acec9685520c",
+    "trace.h": "efe96ddb6d2a295a73a56a80005e4b920b4e8e7513310189e4a37d325aa82508",
+    "web/indexed.js": "b5dec98f706e7b4f5c79d78c6b764de8b1cece04015fa81ff36c20409ce5f6fb",
+    "web/list.js": "59a7af4c3e55b84d0fb9d0f143a8a1c944286db4963fadf2a24cc47030c3af80",
+    "web/list.wgsl": "df52cd84cdb7fb5c0f160e8b91b6a714600a696d653951e89397b0247be9f61e"
+  },
+  "browser": "156.0.8078.79",
+  "adapter": "swiftshader",
+  "native_adapter": [
+    "Adapter SwiftShader Device (Subzero)",
+    "Type cpu",
+    "Adapter SwiftShader Device (Subzero)",
+    "Type cpu"
+  ]
+}
