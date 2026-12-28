@@ -339,6 +339,11 @@ with synchronized physics and debug frames. Check `sequence.json` for
 decoded uniqueness and actual deadlines, then compare poses and contacts
 with `manifolds --pose-atol 0 --atol 0`.
 
+[Pipeline canvas readback](players/README.md#pipeline-terrain-canvas-readback)
+with `record --pipeline 3` for supported players. Use `--require-cadence`
+for a live timing gate or `--offline` for unpaced reproducibility checks.
+`export-session` creates a metadata-only manifest by default.
+
 See [MCP recording inspection](MCP.md) for optional read-only client access.
 
 ## Register observations and input scenarios

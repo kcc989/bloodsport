@@ -14,6 +14,7 @@
     "contact.normal_y":{"kind":"event","type":"number"},
     "contact.separation":{"kind":"event","type":"number"}
   }},
+  "record_pipeline":["terrain-web"],
   "record_players":["terrain-native","terrain-web"],
   "record_sequence":{"60":["push-step","step"],"30":["push-pair","pair"]},
   "record_actions":{
