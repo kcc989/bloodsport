@@ -208,6 +208,7 @@ priv fn finish_bullets_with_threads<H: StepHooks + std.Portable + std.Storable>(
     let bullets = std.mem.take(mut w.step.bullets)
     sweep_with_threads(mut w, mut hooks, bullets, dt)
     w.step.bullets = move bullets
+    follow_stopped(mut w, dt)
     grow_bullets(mut w)
 }
 

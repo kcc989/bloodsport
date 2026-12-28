@@ -68,7 +68,10 @@ priv fn impact_fraction<H: StepHooks>(w: World, mut hooks: H, mut found: Swept, 
     if either & SHAPE_CUSTOM_FILTERING != 0 && !hooks.should_collide(w.shape_id(other), w.shape_id(fast)) { return fraction }
 
     let solids: Solids = w.solids
-    let sweep_a = relative_sweep(w.sim_at(shape_a.body), base)
+    // What it meets does not move, or has come to its place.
+    let place = w.sim_at(shape_a.body)
+    let at = place.center.sub(base)
+    let sweep_a = Sweep { local_center: place.local_center, c1: at, c2: at, q1: place.transform.q, q2: place.transform.q }
     if !is_sensor && shape_a.geometry is .Hull { hull } && shape_b.geometry is .Sphere { sphere } &&
         sphere_clears_hull(solids.hulls.items[hull.to_u64()], sweep_a, fast_sweep, sphere) { return fraction }
     let output = if shape_a.geometry is .Compound { compound } {
@@ -144,6 +147,22 @@ priv fn sweep_body<H: StepHooks>(w: World, mut hooks: H, mut found: Swept, index
     fraction
 }
 
+/// Puts a body at `fraction` of its way in this step, which takes `time` from it.
+priv fn put_on_way(mut w: World, index: u64, fraction: f32, time: f32) {
+    let awake = AWAKE_SET.to_u64()
+    let sim = w.sets[awake].sims[index]
+    let base = sim.center0
+    let q = sim.rotation0.nlerp(sim.transform.q, fraction)
+    let c = Vec3.ZERO.lerp(sim.center.sub(base), fraction)
+    let transform = WorldTransform { p: base.offset(c.sub(q.rotate(sim.local_center))), q: q }
+    w.sets[awake].sims[index].transform = transform
+    w.sets[awake].sims[index].center = base.offset(c)
+    // It fell for less time than was added to its velocity.
+    let v = w.sets[awake].states[index].linear_velocity().add(w.gravity.scale(-time * sim.gravity_scale))
+    w.sets[awake].states[index].set_linear_velocity(v)
+    w.body_events[index].transform = transform
+}
+
 /// Puts a body that was swept where it came to, and updates the boxes of its shapes.
 priv fn stop_body(mut w: World, index: u64, fraction: f32, found: Swept, dt: f32) {
     let awake = AWAKE_SET.to_u64()
@@ -153,25 +172,10 @@ priv fn stop_body(mut w: World, index: u64, fraction: f32, found: Swept, dt: f32
     let xf2 = Transform { p: c2.sub(sim.transform.q.rotate(sim.local_center)), q: sim.transform.q }
     let stopped = fraction < 1.0
     if stopped {
-        let q = sim.rotation0.nlerp(sim.transform.q, fraction)
-        let c = sim.center0.sub(base).lerp(c2, fraction)
-        let origin = c.sub(q.rotate(sim.local_center))
-        let transform = WorldTransform { p: base.offset(origin), q: q }
-        let center = base.offset(c)
-        w.sets[awake].sims[index].transform = transform
-        w.sets[awake].sims[index].center = center
-        w.sets[awake].sims[index].rotation0 = q
-        w.sets[awake].sims[index].center0 = center
+        put_on_way(mut w, index, fraction, (1.0 - fraction) * dt)
         w.sets[awake].sims[index].flags = sim.flags | BODY_HAD_TIME_OF_IMPACT
         if sim.flags & BODY_IS_BULLET == 0 { turn_inertia(mut w.sets[awake].sims[index]) }
-        // It fell for less time than was added to its velocity.
-        let time_loss = (1.0 - fraction) * dt
-        let v = w.sets[awake].states[index].linear_velocity().add(w.gravity.scale(-time_loss * sim.gravity_scale))
-        w.sets[awake].states[index].set_linear_velocity(v)
-        w.body_events[index].transform = transform
-    } else {
-        w.sets[awake].sims[index].rotation0 = sim.transform.q
-        w.sets[awake].sims[index].center0 = sim.center
+        if w.bodies[sim.body.to_u64()].joint_count > 0 { w.step.stopped.push(StoppedBody { index: index.to_i32(), fraction: fraction }) }
     }
 
     // Boxes that no longer fit in the tree. Bullets come after the trees were updated, and theirs are done at the end.

@@ -32,6 +32,8 @@ Know these rules when you come from Rapier:
 - `BodyDef.locks` and `set_locks` lock axes of the world.
 - A round shape that moves fast rolls over the inner edges of a floor made of
   boxes. This does not cover the children of a compound.
+- When a wall stops a fast body in the middle of a step, the bodies on its joints wait
+  with it. A joint can open by 5 mm for this.
 - Contacts are soft, so a tall stack sinks a little. More substeps and a higher
   `contact_hertz` make it stiffer.
 
