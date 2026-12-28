@@ -164,7 +164,7 @@ pub fn RevoluteJoint.angular_impulse(j: RevoluteJoint) -> Vec3 {
     j.perp_x.scale(j.perp_impulse.x).add(j.perp_y.scale(j.perp_impulse.y)).mul_add(axial, j.axis)
 }
 
-pub fn RevoluteSolver.new(base: JointBase, joint: RevoluteJoint, step: JointStep) -> RevoluteSolver {
+pub fn RevoluteSolver.new(base: JointBase, sim: JointSim, joint: RevoluteJoint, step: JointStep) -> RevoluteSolver {
     let j = joint
     let q_a = base.frame_a.q
     j.axis = q_a.rotate(Vec3.AXIS_Z)
@@ -173,6 +173,8 @@ pub fn RevoluteSolver.new(base: JointBase, joint: RevoluteJoint, step: JointStep
     j.perp_x = perp_x
     j.perp_y = perp_y
     if !step.warm_starting { j.linear_impulse = Vec3.ZERO }
+    let base = base
+    base.stiffen(sim, j.linear_impulse, step)
     if !step.warm_starting || base.fixed_rotation {
         j.perp_impulse = Vec2 {}
         j.motor_impulse = 0.0

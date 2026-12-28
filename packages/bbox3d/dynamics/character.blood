@@ -1,0 +1,538 @@
+/// Moves a character: a capsule that walks, climbs steps and slopes, stays on the ground that goes down, slides along walls, and pushes bodies.
+///
+/// It is no body, and nothing here knows its velocity. The game asks where a step of its own takes it, and puts it there. See `solve_planes` for what
+/// is under this, for a character that is to move in another way.
+namespace bbox3d
+
+/// The capsule is from an `origin` that the game keeps. All lengths are in meters.
+@derive(Copy)
+pub struct Character {
+    pub capsule: Capsule = Capsule { center1: Vec3 { x: 0.0, y: -0.5, z: 0.0 }, center2: Vec3 { x: 0.0, y: 0.5, z: 0.0 }, radius: 0.3 },
+    /// A unit vector.
+    pub up: Vec3 = Vec3.AXIS_Y,
+    /// How far it stays from everything. Not less than `LINEAR_SLOP`.
+    pub gap: f32 = 0.01,
+    /// How high an edge can be for it to step on. 0 takes no steps.
+    pub step_height: f32 = 0.3,
+    /// How much room it needs behind the edge.
+    pub step_width: f32 = 0.1,
+    /// Whether it steps on dynamic bodies too.
+    pub step_on_dynamic: bool = false,
+    /// How far below the ground can be for it to stay on it when it walks down. 0 lets it fly.
+    pub snap: f32 = 0.2,
+    /// The steepest slope that it walks up, and from which one on it slides down, in radians.
+    pub climb_angle: f32 = 0.785398,
+    pub slide_angle: f32 = 0.785398,
+    /// What is in its way.
+    pub places: PlaceOptions = PlaceOptions {},
+}
+
+/// Something that was in the way.
+@derive(Copy)
+pub struct CharacterHit {
+    pub shape: ShapeId = ShapeId {},
+    pub point: Pos = Pos {},
+    /// It goes to the character.
+    pub normal: Vec3 = Vec3.ZERO,
+}
+
+pub struct CharacterMove {
+    /// Where it comes to, from where it was.
+    pub delta: Vec3 = Vec3.ZERO,
+    /// It stands on something that is not too steep.
+    pub is_grounded: bool = false,
+    /// It slides down something steep.
+    pub is_sliding: bool = false,
+    pub ground: Option<ShapeId> = .None,
+    pub ground_normal: Vec3 = Vec3.ZERO,
+    /// Each shape once for each direction in which it stopped the character.
+    pub hits: Vec<CharacterHit> = [],
+}
+
+/// A plane beside the character, at a place where it is or was.
+@derive(Copy)
+priv struct NearPlane {
+    shape: ShapeId
+    normal: Vec3
+    /// From the origin of the walk.
+    point: Vec3
+    /// From the capsule to the plane. Below zero they overlap.
+    distance: f32
+    /// It can stand here.
+    holds: bool
+    /// It is the edge of something that is low enough to step on.
+    is_ledge: bool
+}
+
+@derive(Copy)
+priv struct WalkHit { shape: ShapeId, point: Vec3, normal: Vec3, fraction: f32 }
+
+priv struct Walk {
+    c: Character
+    origin: Pos
+    skip: i32
+    climb_cosine: f32
+    slide_cosine: f32
+    /// Where it is now, from the origin.
+    at: Vec3
+    near: Vec<NearPlane>
+    out: CharacterMove
+}
+
+/// How many times it turns in one move.
+priv const WALK_TURNS: i32 = 8
+/// Less than this is no movement.
+priv const LEAST_WALK: f32 = 0.00001
+/// At least so much of an edge has to be below the character for it to stand there.
+priv const LEDGE_COSINE: f32 = 0.5
+
+pub fn Character.is_valid(c: Character) -> bool {
+    let angles = c.climb_angle >= 0.0 && c.climb_angle <= c.slide_angle && c.slide_angle <= 0.5 * PI + 0.0001
+    c.capsule.center1.is_valid() && c.capsule.center2.is_valid() && c.capsule.radius.is_finite() && c.up.is_normalized() && c.gap.is_finite() && c.gap >= LINEAR_SLOP &&
+        c.capsule.radius > c.gap && c.step_height.is_finite() && c.step_height >= 0.0 && c.step_width.is_finite() && c.step_width >= 0.0 && c.snap.is_finite() &&
+        c.snap >= 0.0 && angles
+}
+
+pub fn World.begin_walk(w: World, c: Character, origin: Pos) -> Walk fails { WorldError } {
+    if !c.is_valid() || !origin.is_valid() { fail .InvalidInput }
+    Walk {
+        c: c, origin: origin, skip: w.skipped_body(c.places)?, climb_cosine: c.climb_angle.cos() - 0.0001, slide_cosine: c.slide_angle.cos() - 0.0001,
+        at: Vec3.ZERO, near: [], out: CharacterMove {},
+    }
+}
+
+/// Where a character comes to that wants to go along `translation`, which has all that moves it in this step: its steps, its fall, its jump.
+///
+/// Along the ground a slope takes nothing but what goes into it. A fall does not become a slide on ground that holds it. Nothing changes in the world:
+/// see `World.push_with_character`. If something came into the character since its last move, as a lift does, it is moved out first.
+pub fn World.move_character(w: World, c: Character, origin: Pos, translation: Vec3) -> CharacterMove fails { WorldError } {
+    if !translation.is_valid() { fail .InvalidInput }
+    let walk = w.begin_walk(c, origin)?
+    let _ = settle(w, mut walk, 0.5 * c.capsule.radius, 1)
+    look_around(w, mut walk)
+    let rise = translation.dot(c.up)
+    let flat = translation.mul_sub(rise, c.up)
+    let was_grounded = is_held(walk) || on_ledge(walk)
+    let can_step = c.step_height > 0.0 && was_grounded
+    let left_flat = flat
+    let left_rise = rise
+    // In the air it goes straight until it meets something.
+    if rise > 0.0 || !was_grounded {
+        let part = fly(w, mut walk, translation)
+        left_flat = flat.scale(1.0 - part)
+        left_rise = rise * (1.0 - part)
+    }
+    let has_stepped = go_along(w, mut walk, left_flat, can_step && rise <= 0.0)
+    if left_rise > 0.0 { go_up(w, mut walk, left_rise) }
+    if rise <= 0.0 && !has_stepped {
+        go_down(w, mut walk, -left_rise)
+        if was_grounded && !walk.out.is_grounded && !walk.out.is_sliding { snap_down(w, mut walk) }
+    }
+    if has_stepped { stand(mut walk) }
+    walk.out.delta = walk.at
+    let CharacterMove { delta, is_grounded, is_sliding, ground, ground_normal, hits } = walk.out
+    CharacterMove { delta: delta, is_grounded: is_grounded, is_sliding: is_sliding, ground: ground, ground_normal: ground_normal, hits: hits.clone() }
+}
+
+/// Moves a character as `move_character` does, and pushes the dynamic bodies in its way as a body of `mass` kilograms would that comes with the velocity
+/// of the move. `dt` is the time that it takes.
+pub fn World.push_with_character(mut w: World, c: Character, origin: Pos, translation: Vec3, mass: f32, dt: f32) -> CharacterMove fails { WorldError } {
+    if !(mass > 0.0) || !mass.is_finite() || !(dt > 0.0) || !dt.is_finite() { fail .InvalidInput }
+    let out = w.move_character(c, origin, translation)?
+    let velocity = translation.scale(1.0 / dt)
+    for i in 0..out.hits.len() {
+        let hit = out.hits[i]
+        let body = w.shape_body(hit.shape)?
+        if w.body_type(body)? != .Dynamic { continue }
+        let way = hit.normal.neg()
+        let approach = velocity.sub(w.world_point_velocity(body, hit.point)?).dot(way)
+        if !(approach > 0.0) { continue }
+        let sim = w.sim_at(w.body_index(body)?)
+        let arm = hit.point.sub(sim.center)
+        let lever = arm.cross(way)
+        // Nothing gives way less than both together.
+        let gives = 1.0 / mass + sim.inv_mass + sim.inv_inertia_world.mul_vec(lever).dot(lever)
+        w.apply_linear_impulse(body, way.scale(approach / gives), hit.point, true)?
+    }
+    out
+}
+
+/// The way out of what a character overlaps, not longer than `distance`: zero if it is free, and `.None` if there is no such way. Call it before the first
+/// move of a character that is put somewhere. A character whose middle is in something solid is not seen.
+pub fn World.free_character(w: World, c: Character, origin: Pos, distance: f32) -> Option<Vec3> fails { WorldError } {
+    if !distance.is_finite() || distance < 0.0 { fail .InvalidInput }
+    let walk = w.begin_walk(c, origin)?
+    if settle(w, mut walk, distance, 16) { .Some(walk.at) } else { .None }
+}
+
+/// Moves the character out of what it overlaps, if that is not farther than `most`. Says whether it is out.
+priv fn settle(w: World, mut walk: Walk, most: f32, tries: i32) -> bool {
+    let start = walk.at
+    for _i in 0..tries + 1 {
+        look_around(w, mut walk)
+        let planes: Vec<CollisionPlane> = []
+        let deepest: f32 = 0.0
+        for p in walk.near {
+            deepest = max_f32(deepest, walk.c.gap - p.distance)
+            // What `solve_planes` leaves inside is taken off before.
+            planes.push(CollisionPlane { plane: Plane { normal: p.normal, offset: walk.c.gap - p.distance + LINEAR_SLOP } })
+        }
+        if deepest <= 0.3 * walk.c.gap { return true }
+        let next = walk.at.add(solve_planes(mut planes, Vec3.ZERO).delta)
+        if !(next.sub(start).length() <= most) { break }
+        walk.at = next
+    }
+    walk.at = start
+    false
+}
+
+/// Finds the planes that are as near as the gap, or a little farther.
+priv fn look_around(w: World, mut walk: Walk) {
+    let c = walk.c
+    let reach = 1.5 * c.gap
+    let mover = Capsule { center1: c.capsule.center1.add(walk.at), center2: c.capsule.center2.add(walk.at), radius: c.capsule.radius + reach }
+    let found: Vec<NearPlane> = []
+    let none = true
+    let result = try {
+        w.collide_mover(walk.origin, mover, c.places.filter, { shape, planes =>
+            if w.is_in_place(w.shapes[(shape.index1 - 1).to_u64()], walk.skip, c.places) {
+                for p in planes {
+                    found.push(NearPlane { shape: shape, normal: p.plane.normal, point: p.point, distance: reach - p.plane.offset, holds: false, is_ledge: false })
+                }
+            }
+            true
+        })?
+    }
+    none = result.is_err()
+    walk.near.clear()
+    if none { return }
+    for i in 0..found.len() {
+        if is_inner_edge(found[..], i) { continue }
+        let p = found[i]
+        let slope = p.normal.dot(c.up)
+        p.is_ledge = slope > 0.0 && slope < walk.climb_cosine && is_low_edge(w, walk, p)
+        p.holds = slope >= walk.climb_cosine || slope > walk.slide_cosine || (p.is_ledge && slope >= LEDGE_COSINE)
+        walk.near.push(p)
+    }
+}
+
+/// Whether a plane is of an edge between triangles that is part of a face which is nearer. Its normal would be a bump in what is flat.
+priv fn is_inner_edge(planes: [NearPlane], i: u64) -> bool {
+    let p = planes[i]
+    for k in 0..planes.len {
+        let q = planes[k]
+        if k == i || q.distance > p.distance || (q.distance == p.distance && k > i) { continue }
+        if abs_f32(p.point.sub(q.point).dot(q.normal)) < 0.1 * LINEAR_SLOP && p.normal.dot(q.normal) > 0.7 { return true }
+    }
+    false
+}
+
+/// Whether what is behind an edge is flat enough to stand on, and not too high.
+priv fn is_low_edge(w: World, walk: Walk, p: NearPlane) -> bool {
+    let c = walk.c
+    if c.step_height == 0.0 || p.point.dot(c.up) - feet(walk) > c.step_height + 2.0 * c.gap { return false }
+    if !c.step_on_dynamic && is_dynamic(w, p.shape) { return false }
+    let (length, inward) = p.normal.mul_sub(p.normal.dot(c.up), c.up).neg().length_and_normal()
+    if length == 0.0 { return false }
+    let depth = 0.1 * c.capsule.radius
+    // From above any slope that it could climb.
+    let height = depth * (c.climb_angle.tan().min(10.0)) + LINEAR_SLOP
+    let from = walk.origin.offset(p.point.mul_add(depth, inward).mul_add(height, c.up))
+    let holds = false
+    let least: f32 = 1.0
+    let _ = try {
+        w.cast_ray(from, c.up.scale(-2.0 * height), c.places.filter, { hit =>
+            if !w.is_in_place(w.shapes[(hit.shape.index1 - 1).to_u64()], walk.skip, c.places) { return -1.0 }
+            if hit.fraction <= least {
+                least = hit.fraction
+                holds = hit.fraction > 0.0 && hit.normal.dot(c.up) >= walk.climb_cosine
+            }
+            least
+        })?
+    }
+    holds
+}
+
+/// How high the lowest point of the character is.
+priv fn feet(walk: Walk) -> f32 {
+    let c = walk.c
+    min_f32(c.capsule.center1.dot(c.up), c.capsule.center2.dot(c.up)) - c.capsule.radius + walk.at.dot(c.up)
+}
+
+priv fn is_dynamic(w: World, shape: ShapeId) -> bool { w.bodies[w.shapes[(shape.index1 - 1).to_u64()].body.to_u64()].body_type == .Dynamic }
+
+priv fn is_held(walk: Walk) -> bool {
+    for p in walk.near { if p.holds { return true } }
+    false
+}
+
+priv fn on_ledge(walk: Walk) -> bool {
+    for p in walk.near { if p.is_ledge { return true } }
+    false
+}
+
+/// Notes what stopped the character.
+priv fn note_walk_hit(mut walk: Walk, shape: ShapeId, point: Vec3, normal: Vec3) {
+    for h in walk.out.hits { if h.shape == shape && h.normal.dot(normal) > 0.99 { return } }
+    walk.out.hits.push(CharacterHit { shape: shape, point: walk.origin.offset(point), normal: normal })
+}
+
+/// Moves along `way` until something is as near as the gap. Gives how much of the way that was, and what stopped it.
+priv fn sweep(w: World, mut walk: Walk, way: Vec3) -> (f32, Option<WalkHit>) {
+    let (length, direction) = way.length_and_normal()
+    if length < LEAST_WALK { return (1.0, .None) }
+    let hit = first_hit(w, walk, walk.at, direction, length)
+    let .Some(h) = hit else {
+        walk.at = walk.at.add(way)
+        return (1.0, .None)
+    }
+    if h.fraction >= length {
+        walk.at = walk.at.add(way)
+        return (1.0, .None)
+    }
+    walk.at = walk.at.mul_add(h.fraction, direction)
+    (h.fraction / length, hit)
+}
+
+/// How far the character can go from `at` along a direction before something is as near as the gap, which is the fraction of the hit in meters. It can be
+/// a little more than `length`.
+priv fn first_hit(w: World, walk: Walk, at: Vec3, direction: Vec3, length: f32) -> Option<WalkHit> {
+    let c = walk.c
+    let centers: [Vec3; 2] = [c.capsule.center1, c.capsule.center2]
+    // The gap is part of it. A cast ends a slop inside.
+    let radius = c.capsule.radius + c.gap + LINEAR_SLOP
+    let origin = walk.origin.offset(at)
+    let reach = length + 2.0 * c.gap
+    let way = direction.scale(reach)
+    let input = BoxCastInput { box: AABB.from_points(centers, radius).offset(origin), translation: way, max_fraction: 1.0 }
+    let best: Option<WalkHit> = .None
+    let least: f32 = 1.0
+    for kind in 0..3u64 {
+        let _ = w.broad_phase.trees[kind].box_cast(input, c.places.filter.mask_bits, false, { cast, _proxy, user =>
+            let index = user.to_i32()
+            let shape = w.shapes[index.to_u64()]
+            if w.is_in_place(shape, walk.skip, c.places) {
+                // What is nearer than the gap now does not hold it, or it could not leave.
+                let local = ShapeCastInput { proxy: ShapeProxy.new(centers, radius), translation: way, max_fraction: cast.max_fraction, can_encroach: true }
+                let out = shape.geometry.shape_cast(w.solids, w.sim_at(shape.body).transform.relative_to(origin), local)
+                if out.hit && out.normal.dot(direction) < 0.0 && out.fraction < least {
+                    least = out.fraction
+                    best = .Some(WalkHit { shape: w.shape_id(index), point: out.point.add(at), normal: out.normal, fraction: out.fraction * reach })
+                }
+            }
+            least
+        })
+        if least == 0.0 { break }
+        input.max_fraction = least
+    }
+    best
+}
+
+/// Takes from a way what goes into the planes. `along` treats what is too steep as a wall. Zero if there is no way on.
+priv fn clip_way(mut walk: Walk, way: Vec3, along: bool) -> Vec3 {
+    let up = walk.c.up
+    let normals: Vec<Vec3> = []
+    for i in 0..walk.near.len() {
+        let p = walk.near[i]
+        let normal = p.normal
+        let slope = normal.dot(up)
+        if along && slope > 0.0 && slope < walk.climb_cosine {
+            let (length, flat) = normal.mul_sub(slope, up).length_and_normal()
+            if length > 0.0 { normal = flat }
+        }
+        if way.dot(p.normal) < -LEAST_WALK { note_walk_hit(mut walk, p.shape, p.point, p.normal) }
+        normals.push(normal)
+    }
+    let into = -0.0001 * way.length()
+    if !goes_into(normals[..], way, into, NONE, NONE) { return way }
+    let best = Vec3.ZERO
+    let most: f32 = 0.0
+    // Along one plane, or along the edge between two: the farthest that goes into no other.
+    for i in 0..normals.len() {
+        if way.dot(normals[i]) >= into { continue }
+        let one = way.mul_sub(way.dot(normals[i]), normals[i])
+        if one.dot(way) > most && !goes_into(normals[..], one, into, i.to_i32(), NONE) {
+            most = one.dot(way)
+            best = one
+        }
+        for k in 0..normals.len() {
+            if k == i { continue }
+            let (length, edge) = normals[i].cross(normals[k]).length_and_normal()
+            if length < 0.001 { continue }
+            let two = edge.scale(way.dot(edge))
+            if two.dot(way) > most && !goes_into(normals[..], two, into, i.to_i32(), k.to_i32()) {
+                most = two.dot(way)
+                best = two
+            }
+        }
+    }
+    best
+}
+
+priv fn goes_into(normals: [Vec3], way: Vec3, into: f32, but: i32, nor: i32) -> bool {
+    for i in 0..normals.len { if i.to_i32() != but && i.to_i32() != nor && way.dot(normals[i]) < into { return true } }
+    false
+}
+
+/// Goes straight, if nothing beside the character is in the way. Gives how much of the way it was.
+priv fn fly(w: World, mut walk: Walk, way: Vec3) -> f32 {
+    for p in walk.near { if way.dot(p.normal) < 0.0 { return 0.0 } }
+    let (part, hit) = sweep(w, mut walk, way)
+    if hit is .Some(h) { note_walk_hit(mut walk, h.shape, h.point, h.normal) }
+    look_around(w, mut walk)
+    part
+}
+
+/// Goes along the ground and along walls, and up steps. Says whether it is on a step.
+priv fn go_along(w: World, mut walk: Walk, way: Vec3, can_step: bool) -> bool {
+    let left = way
+    let has_stepped = false
+    for _i in 0..WALK_TURNS {
+        if left.length() < LEAST_WALK { break }
+        if can_step && meets_wall(walk, left) {
+            let part = step_up(w, mut walk, left)
+            if part > 0.0 {
+                has_stepped = true
+                left = left.scale(1.0 - part)
+                look_around(w, mut walk)
+                continue
+            }
+        }
+        let next = clip_way(mut walk, left, true)
+        // Never back, or it would tremble in a corner.
+        if next.length() < LEAST_WALK || next.dot(way) <= 0.0 { break }
+        let (part, hit) = sweep(w, mut walk, next)
+        if hit is .Some(h) { note_walk_hit(mut walk, h.shape, h.point, h.normal) }
+        left = left.scale(1.0 - part)
+        look_around(w, mut walk)
+    }
+    has_stepped
+}
+
+/// Whether something that it cannot walk up stops it.
+priv fn meets_wall(walk: Walk, way: Vec3) -> bool {
+    let into = -0.01 * way.length()
+    for p in walk.near {
+        let slope = p.normal.dot(walk.c.up)
+        if slope < walk.climb_cosine && slope > -0.1 && way.dot(p.normal) < into { return true }
+    }
+    false
+}
+
+/// Goes up, on, and down again, if there is something to stand on. Gives how much of the way it was, and 0 if there is no step.
+priv fn step_up(w: World, mut walk: Walk, way: Vec3) -> f32 {
+    let c = walk.c
+    let (length, direction) = way.length_and_normal()
+    let before = walk.at
+    let height = c.step_height + c.gap
+    if first_hit(w, walk, before, c.up, height) is .Some(h) { height = min_f32(height, h.fraction) }
+    if height < c.gap { return 0.0 }
+    let raised = before.mul_add(height, c.up)
+    // Is there room, and ground behind the edge?
+    let room = c.step_width + 2.0 * c.gap
+    if first_hit(w, walk, raised, direction, room) is .Some(h) { if h.fraction < room { return 0.0 } }
+    let .Some(top) = first_hit(w, walk, raised.mul_add(room, direction), c.up.neg(), height) else { return 0.0 }
+    if height - top.fraction < c.gap || height - top.fraction > c.step_height + 0.5 * c.gap || (!c.step_on_dynamic && is_dynamic(w, top.shape)) { return 0.0 }
+    if top.normal.dot(c.up) < walk.climb_cosine {
+        let edge = NearPlane { shape: top.shape, normal: top.normal, point: top.point, distance: c.gap, holds: false, is_ledge: false }
+        if !is_low_edge(w, walk, edge) { return 0.0 }
+    }
+    let far = length
+    if first_hit(w, walk, raised, direction, length) is .Some(h) { far = min_f32(far, h.fraction) }
+    if far < LEAST_WALK { return 0.0 }
+    let over = raised.mul_add(far, direction)
+    let .Some(below) = first_hit(w, walk, over, c.up.neg(), height) else { return 0.0 }
+    if below.fraction > height { return 0.0 }
+    walk.at = over.mul_add(-below.fraction, c.up)
+    far / length
+}
+
+priv fn go_up(w: World, mut walk: Walk, rise: f32) {
+    let left = walk.c.up.scale(rise)
+    for _i in 0..WALK_TURNS {
+        if left.length() < LEAST_WALK { break }
+        let next = clip_way(mut walk, left, false)
+        if next.length() < LEAST_WALK { break }
+        let (part, hit) = sweep(w, mut walk, next)
+        if hit is .Some(h) { note_walk_hit(mut walk, h.shape, h.point, h.normal) }
+        left = left.scale(1.0 - part)
+        look_around(w, mut walk)
+    }
+}
+
+/// Falls until the ground holds it, and slides down what is too steep.
+priv fn go_down(w: World, mut walk: Walk, fall: f32) {
+    let left = walk.c.up.scale(-fall)
+    for _i in 0..WALK_TURNS {
+        if is_held(walk) { return land(mut walk) }
+        if left.length() < LEAST_WALK { return }
+        let next = clip_way(mut walk, left, false)
+        // Between two slopes there is no way down.
+        if next.length() < LEAST_WALK || next.dot(walk.c.up) >= 0.0 {
+            stand(mut walk)
+            return
+        }
+        walk.out.is_sliding = next != left
+        let (part, hit) = sweep(w, mut walk, next)
+        if hit is .Some(h) { note_walk_hit(mut walk, h.shape, h.point, h.normal) }
+        left = left.scale(1.0 - part)
+        look_around(w, mut walk)
+    }
+    if is_held(walk) { land(mut walk) }
+}
+
+/// Goes down to ground that is near, if it holds.
+priv fn snap_down(w: World, mut walk: Walk) {
+    let c = walk.c
+    if c.snap == 0.0 { return }
+    let before = walk.at
+    let (_part, hit) = sweep(w, mut walk, c.up.scale(-c.snap))
+    if hit is .Some(_) {
+        look_around(w, mut walk)
+        if is_held(walk) { return land(mut walk) }
+    }
+    // On the way over an edge, with ground below it, the edge carries what it no longer holds, so that stairs go down smoothly.
+    let on_way = false
+    if on_ledge(walk) {
+        let edge = walk.at
+        let hits = walk.out.hits.len()
+        go_down(w, mut walk, c.snap)
+        on_way = is_held(walk)
+        walk.out.hits.truncate(hits)
+        if on_way { before = edge }
+    }
+    walk.out.is_grounded = false
+    walk.out.is_sliding = false
+    walk.at = before
+    look_around(w, mut walk)
+    if on_way { stand(mut walk) }
+}
+
+/// Puts the character on the ground that holds it, at the gap.
+priv fn land(mut walk: Walk) {
+    let c = walk.c
+    let highest = -std.f32.MAX
+    for p in walk.near {
+        if p.holds { highest = max_f32(highest, (c.gap - p.distance) / p.normal.dot(c.up)) }
+    }
+    // A little is left as it is, so that one that stands does not move.
+    if abs_f32(highest) > 0.01 * c.gap && abs_f32(highest) < c.gap { walk.at = walk.at.mul_add(highest, c.up) }
+    stand(mut walk)
+}
+
+/// Says that the character stands, and on what.
+priv fn stand(mut walk: Walk) {
+    let up = walk.c.up
+    let best: f32 = 0.0
+    walk.out.is_grounded = true
+    walk.out.is_sliding = false
+    for i in 0..walk.near.len() {
+        let p = walk.near[i]
+        if p.normal.dot(up) > best {
+            best = p.normal.dot(up)
+            walk.out.ground = .Some(p.shape)
+            walk.out.ground_normal = p.normal
+            note_walk_hit(mut walk, p.shape, p.point, p.normal)
+        }
+    }
+}

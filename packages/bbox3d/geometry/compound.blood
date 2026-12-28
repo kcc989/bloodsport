@@ -1,7 +1,7 @@
 /// Compounds: many spheres, capsules, hulls and meshes baked into one shape for what does not move, like a village. The broad phase sees one shape, and
 /// the compound has a tree of its own over its children.
 ///
-/// For something that moves, put several shapes on its body instead.
+/// For something that moves, `World.create_compound_parts` puts each child on the body as a shape.
 namespace bbox3d
 
 /// The materials of the children are places in `Compound.materials`.

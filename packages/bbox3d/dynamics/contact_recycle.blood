@@ -78,7 +78,7 @@ pub fn round_lanes(w: World, ids: [i32; 8], lanes: u32) -> u32 {
         let lane = bits.trailing_zeros()
         bits = bits & (bits - 1)
         let flags = w.contact_sims[ids[lane.to_u64()].to_u64()].flags
-        round = round | (if flags & (CONTACT_ROUND | SIM_ENABLE_PRE_SOLVE) == CONTACT_ROUND { 1u32 << lane } else { 0 })
+        round = round | (if flags & (CONTACT_ROUND | SIM_ENABLE_PRE_SOLVE | SIM_RULED | SIM_GHOST) == CONTACT_ROUND { 1u32 << lane } else { 0 })
     }
     round
 }
@@ -88,7 +88,7 @@ pub fn round_lanes(w: World, ids: [i32; 8], lanes: u32) -> u32 {
 priv fn renew_round_contact<H: StepHooks>(mut w: World, mut hooks: H, id: i32, rounds: RoundLanes, found: SortedOut, lane: u64) {
     let at = id.to_u64()
     w.step.outdated.set_grow(id)
-    let views = ShapeViews { shapes: w.shapes[..], solids: w.solids, materials: w.shape_materials[..], world_id: w.world_id }
+    let views = ShapeViews { shapes: w.shapes[..], solids: w.solids, materials: w.shape_materials[..], pairs: w.pair_settings, world_id: w.world_id }
     let changed = finish_round_contact(views, mut hooks, mut w.contact_sims[at], mut w.contact_surfaces[at], mut w.contact_gaps[at], mut w.manifolds,
         rounds, found, lane)
     if changed { w.step.changed.set(id) }

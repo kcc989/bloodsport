@@ -127,7 +127,7 @@ pub fn solve_constraints<H: StepHooks>(mut w: World, mut hooks: H, t: StepTimes)
     if w.step.blocks.in_use { leave_threads(mut w) }
     lay_out_colors(mut w)
     prepare_joints(mut w, joint_step)
-    prepare_bodies(mut w.step.solver_bodies, mut w.step.motions, mut w.step.gyroscopes, w.sets[awake].sims, w.gravity, t.h)
+    prepare_bodies(mut w.step.solver_bodies, mut w.step.motions, mut w.step.gyroscopes, mut w.step.held, w.sets[awake].sims, w.gravity, t.h)
     let any_restitution = prepare_colors(mut w, warm)
     if prepare_overflow(mut w.step.overflow, mut w.step.overflow_manifolds, w.graph.colors[overflow].others, w.contact_surfaces, mut w.contact_sims, mut w.manifolds,
         w.sets[awake].sims, w.sets[fixed].sims, w.sets[awake].states, k, warm) { any_restitution = true }
@@ -157,8 +157,15 @@ pub fn solve_constraints<H: StepHooks>(mut w: World, mut hooks: H, t: StepTimes)
             push_wide(mut w.sets[awake].states[..], [], mut w.step.wide[c.start..c.end], k)
             push_runs(mut w.sets[awake].states[..], [], mut w.step.runs, c.contact_runs, k)
         }
+        // Joints a second time: a chain needs more rounds than contacts do.
+        solve_joints(mut w.step.joints, mut w.sets[awake].states[..], [], w.step.joints.overflow, joint_step, true, false)
+        for c in w.step.colors {
+            solve_joints(mut w.step.joints, mut w.sets[awake].states[..], [], c, joint_step, true, false)
+            note_loud_joints(w.step.joints, mut w.step.joints.loud, w.joints.sims, c, t.inv_h)
+        }
 
         hooks.phase(.IntegratePositions)
+        hold_bodies(mut w.sets[awake].states[..], [], w.step.held)
         integrate_positions(mut w.sets[awake].states[..], t.h, w.max_linear_speed, t.inv_dt)
 
         hooks.phase(.Relax)
@@ -171,6 +178,8 @@ pub fn solve_constraints<H: StepHooks>(mut w: World, mut hooks: H, t: StepTimes)
                 mut w.step.warm_starts[c.start..c.end], k, last)
             solve_runs(mut w.sets[awake].states[..], [], mut w.step.runs, c.contact_runs, k, last)
         }
+        solve_joints(mut w.step.joints, mut w.sets[awake].states[..], [], w.step.joints.overflow, joint_step, false, last)
+        for c in w.step.colors { solve_joints(mut w.step.joints, mut w.sets[awake].states[..], [], c, joint_step, false, last) }
     }
 
     hooks.phase(.Restitution)
@@ -184,6 +193,7 @@ pub fn solve_constraints<H: StepHooks>(mut w: World, mut hooks: H, t: StepTimes)
         }
     }
 
+    hold_bodies(mut w.sets[awake].states[..], [], w.step.held)
     hooks.phase(.StoreImpulses)
     store_joints(mut w.joints, w.step.joints)
     w.step.hits.reset(w.contact_ids.capacity().to_u64())

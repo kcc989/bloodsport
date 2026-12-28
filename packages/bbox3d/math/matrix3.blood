@@ -114,6 +114,28 @@ pub fn Matrix3.invert_transposed(m: Matrix3) -> Matrix3 {
     Matrix3.ZERO
 }
 
+/// The inverse of how two bodies resist turning, where none of them turns about some axes of the world: their rows and columns are zero, and stay so.
+@inline
+pub fn Matrix3.invert_free(m: Matrix3) -> Matrix3 {
+    let hold = Vec3.new(if m.cx.x == 0.0 { 1.0 } else { 0.0 }, if m.cy.y == 0.0 { 1.0 } else { 0.0 }, if m.cz.z == 0.0 { 1.0 } else { 0.0 })
+    if hold.x + hold.y + hold.z == 0.0 { return m.invert() }
+    let out = m.add_diagonal(hold).invert()
+    if out.cx.x == 0.0 { out } else { out.add_diagonal(hold.neg()) }
+}
+
+@inline(always)
+pub fn Matrix3.add_diagonal(m: Matrix3, a: Vec3) -> Matrix3 {
+    Matrix3 { cx: Vec3.new(m.cx.x + a.x, m.cx.y, m.cx.z), cy: Vec3.new(m.cy.x, m.cy.y + a.y, m.cy.z), cz: Vec3.new(m.cz.x, m.cz.y, m.cz.z + a.z) }
+}
+
+/// Whether two bodies whose resistance to turning adds up to this cannot turn at all.
+@inline
+pub fn Matrix3.is_fixed(m: Matrix3) -> bool {
+    let hold = Vec3.new(if m.cx.x == 0.0 { 1.0 } else { 0.0 }, if m.cy.y == 0.0 { 1.0 } else { 0.0 }, if m.cz.z == 0.0 { 1.0 } else { 0.0 })
+    let count = hold.x + hold.y + hold.z
+    count == 3.0 || (if count == 0.0 { m.det() } else { m.add_diagonal(hold).det() }) < TINY
+}
+
 /// `inv(m) * a`, or zero when there is no inverse.
 @inline(always)
 pub fn Matrix3.solve(m: Matrix3, a: Vec3) -> Vec3 {

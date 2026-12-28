@@ -230,7 +230,7 @@ priv fn look_again<H: StepHooks>(w: World, mut hooks: H, mut found: NarrowFindin
     let has_patch = sim.flags & SIM_MESH != 0
     if has_patch { found.own_patches.load(w.patches, id) }
 
-    let views = ShapeViews { shapes: w.shapes[..], solids: w.solids, materials: w.shape_materials[..], world_id: w.world_id }
+    let views = ShapeViews { shapes: w.shapes[..], solids: w.solids, materials: w.shape_materials[..], pairs: w.pair_settings, world_id: w.world_id }
     let pose_a = pose_of(w, sim.sim_code_a, at, 0)
     let pose_b = pose_of(w, sim.sim_code_b, at, 1)
     let changed = collide_again(views, mut hooks, mut contact, mut sim, mut surface, mut gap, mut found.own_manifolds[0], mut found.own_patches, 0,

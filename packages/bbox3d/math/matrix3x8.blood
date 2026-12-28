@@ -68,3 +68,36 @@ pub fn Matrix3x8.invert(m: Matrix3x8) -> Matrix3x8 {
         cz: keep3_x8(m.cx.cross(m.cy).scale(inv_det), has_one),
     }.transpose()
 }
+
+/// Ones where a number of the diagonal is zero.
+@inline(always)
+priv fn free_diagonal(m: Matrix3x8) -> Vec3x8 {
+    let zero = std.simd.f32x8.splat(0.0)
+    let one = std.simd.f32x8.splat(1.0)
+    Vec3x8 { x: keep_x8(one, m.cx.x == zero), y: keep_x8(one, m.cy.y == zero), z: keep_x8(one, m.cz.z == zero) }
+}
+
+@inline(always)
+pub fn Matrix3x8.add_diagonal(m: Matrix3x8, a: Vec3x8) -> Matrix3x8 {
+    Matrix3x8 {
+        cx: Vec3x8 { x: m.cx.x + a.x, y: m.cx.y, z: m.cx.z }, cy: Vec3x8 { x: m.cy.x, y: m.cy.y + a.y, z: m.cy.z },
+        cz: Vec3x8 { x: m.cz.x, y: m.cz.y, z: m.cz.z + a.z },
+    }
+}
+
+/// As `Matrix3.invert_free`.
+@inline(always)
+pub fn Matrix3x8.invert_free(m: Matrix3x8) -> Matrix3x8 {
+    let hold = free_diagonal(m)
+    let out = m.add_diagonal(hold).invert()
+    let zero = std.simd.f32x8.splat(0.0)
+    let has_one = out.cx.x != zero
+    out.add_diagonal(keep3_x8(hold.neg(), has_one))
+}
+
+/// As `Matrix3.is_fixed`.
+@inline(always)
+pub fn Matrix3x8.is_fixed(m: Matrix3x8) -> simd<bool, 8> {
+    let hold = free_diagonal(m)
+    (hold.x + hold.y + hold.z == std.simd.f32x8.splat(3.0)) | (m.add_diagonal(hold).det() < std.simd.f32x8.splat(TINY))
+}

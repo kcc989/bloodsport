@@ -120,11 +120,18 @@ pub fn write_capsule_contact(mut m: LocalManifold, a: Capsule, b: Capsule, xf: T
         m.normal = offset.normalize()
         return
     }
-    if distance_sq < min_distance * min_distance { return }
     let (length_a, edge_a) = a.center2.sub(a.center1).length_and_normal()
     if length_a < MIN_CAPSULE_LENGTH { return }
     let (length_b, edge_b) = b2.sub(b1).length_and_normal()
     if length_b < MIN_CAPSULE_LENGTH { return }
+    if distance_sq < min_distance * min_distance {
+        // The segments cross, and the shortest way out is across both. There is none for two on one line.
+        let (sine, across) = edge_a.cross(edge_b).length_and_normal()
+        if sine < 0.05 { return }
+        let point = nearest.point1.mul_add(a.radius, across).add(nearest.point2).mul_sub(b.radius, across).scale(0.5)
+        m.write_one_point(across, point, -radius, FeaturePair {})
+        return
+    }
 
     if edge_a.cross(edge_b).length_squared() < 0.05 * 0.05 {
         // Nearly parallel: a point at each end of where they are side by side.

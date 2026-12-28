@@ -1,0 +1,86 @@
+/// `World.cast_ray_first`, and what the walk through a tree must not get wrong.
+namespace bbox3d
+
+priv fn first(w: World, from: Vec3, to: Vec3, options: RayOptions) -> Option<RayHit> fails { WorldError } {
+    w.cast_ray_first(Pos.from_vec3(from), to.sub(from), QueryFilter {}, options)?
+}
+
+/// A number from -10 to 10.
+priv fn scattered(n: u64, k: u64) -> f32 { (std.rand.splitmix_word(n, k) & 0xffffu64).to_f32() / 65535.0 * 20.0 - 10.0 }
+
+test "a ray that begins in a solid shape meets it at once, if asked to" {
+    let w = World.new(WorldDef {})?
+    let body = w.create_body(BodyDef {})?
+    let ball = w.create_sphere(body, ShapeDef {}, Sphere { radius: 1.0 })?
+    let floor = w.create_hull(w.create_body(BodyDef { position: Pos.new(0.0, -4.0, 0.0) })?, ShapeDef {}, Hull.from_cube(1.0))?
+    let (from, to) = (Vec3.ZERO, Vec3.new(0.0, -6.0, 0.0))
+    let .Some(at_once) = first(w, from, to, RayOptions {})? else { assert false; return }
+    assert at_once.shape == ball && at_once.fraction == 0.0 && at_once.normal == Vec3.ZERO
+    let .Some(after) = first(w, from, to, RayOptions { inside: false })? else { assert false; return }
+    assert after.shape == floor && near(after.fraction, 0.5, 1.0e-6)
+}
+
+test "a mesh and a height field are met from behind, with the normal to the ray, if asked to" {
+    for terrain in [false, true] {
+        let w = World.new(WorldDef {})?
+        let body = w.create_body(BodyDef {})?
+        let _ = if terrain { w.create_height_field(body, ShapeDef {}, HeightField.from_grid(4, 4, Vec3.ONE, false).get()?)? } else {
+            w.create_mesh(body, ShapeDef {}, Mesh.from_grid(4, 4, 1.0, 1, true).get()?, Vec3.ONE)?
+        }
+        let (above, below) = (Vec3.new(0.3, 2.0, 0.6), Vec3.new(0.3, -2.0, 0.6))
+        let .Some(front) = first(w, above, below, RayOptions {})? else { assert false; return }
+        let .Some(back) = first(w, below, above, RayOptions {})? else { assert false; return }
+        // Heights are kept in steps, so that of the field is not quite 0. Both rays find the same place.
+        assert near(front.fraction, 0.5, 1.0e-2) && near(front.fraction + back.fraction, 1.0, 1.0e-5)
+        assert front.normal.y > 0.99 && back.normal.y < -0.99
+        assert first(w, below, above, RayOptions { both_sides: false })? is .None
+    }
+}
+
+test "a ray along the axes, through faces of boxes and past a tree with one leaf, is not lost" {
+    let w = World.new(WorldDef {})?
+    let one = w.create_hull(w.create_body(BodyDef {})?, ShapeDef {}, Hull.from_cube(1.0))?
+    for axis in 0..3u64 {
+        for sign in [-1.0f32, 1.0] {
+            let along: [f32; 3] = [0.0; 3]
+            along[axis] = sign * 5.0
+            let from = Vec3.new(along[0], along[1], along[2])
+            let .Some(hit) = first(w, from, from.neg(), RayOptions {})? else { assert false; return }
+            assert hit.shape == one && near(hit.fraction, 0.4, 1.0e-6)
+            // Away from it.
+            assert first(w, from, from.scale(2.0), RayOptions {})? is .None
+        }
+    }
+    // Along a face of the box, and just beside it.
+    assert first(w, Vec3.new(1.0, 5.0, 0.0), Vec3.new(1.0, -5.0, 0.0), RayOptions {})? is .Some(_)
+    assert first(w, Vec3.new(1.2, 5.0, 0.0), Vec3.new(1.2, -5.0, 0.0), RayOptions {})? is .None
+    // Nowhere: only what it is in.
+    assert first(w, Vec3.ZERO, Vec3.ZERO, RayOptions {})? is .Some(_)
+    assert first(w, Vec3.new(0.0, 3.0, 0.0), Vec3.new(0.0, 3.0, 0.0), RayOptions {})? is .None
+}
+
+test "rays find the same as a look at every shape" {
+    let w = World.new(WorldDef {})?
+    let shapes: Vec<ShapeId> = []
+    for i in 0..300u64 {
+        let kind: BodyType = if i % 2 == 0 { .Dynamic } else { .Static }
+        let body = w.create_body(BodyDef { body_type: kind, position: Pos.new(scattered(i, 0), scattered(i, 1), scattered(i, 2)) })?
+        shapes.push(if i % 3 == 0 { w.create_sphere(body, ShapeDef {}, Sphere { radius: 0.6 })? } else {
+            w.create_hull(body, ShapeDef {}, Hull.from_box(0.7, 0.3, 0.5))?
+        })
+    }
+    let hits: u64 = 0
+    for i in 1000..1500u64 {
+        let from = Vec3.new(scattered(i, 0), scattered(i, 1), scattered(i, 2))
+        // Some are along an axis or in a plane.
+        let way = Vec3.new(scattered(i, 3), if i % 4 == 0 { 0.0 } else { scattered(i, 4) }, if i % 8 == 0 { 0.0 } else { scattered(i, 5) })
+        let least: f32 = 2.0
+        for s in shapes {
+            if w.ray_cast_shape(s, Pos.from_vec3(from), way)? is .Some(hit) { least = min_f32(least, hit.fraction) }
+        }
+        let found = match first(w, from, from.add(way), RayOptions {})? { .Some(hit) => hit.fraction, .None => 2.0 }
+        assert near(found, least, 1.0e-6)
+        if found < 2.0 { hits += 1 }
+    }
+    assert hits > 100
+}

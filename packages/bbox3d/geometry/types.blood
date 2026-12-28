@@ -24,7 +24,11 @@ pub fn ShapeProxy.new(points: [Vec3], radius: f32) -> ShapeProxy from { points }
 
 /// A ray from `origin` to `origin + max_fraction * translation`.
 @derive(Copy, Eq)
-pub struct RayCastInput { pub origin: Vec3 = Vec3 {}, pub translation: Vec3 = Vec3 {}, pub max_fraction: f32 = 1.0 }
+pub struct RayCastInput {
+    pub origin: Vec3 = Vec3 {}, pub translation: Vec3 = Vec3 {}, pub max_fraction: f32 = 1.0
+    /// Meets the triangles of a mesh or of a height field from behind too. The normal then points to where the ray came from.
+    pub both_sides: bool = false
+}
 
 /// No NaN, no infinity, and a fraction between zero and `HUGE`.
 pub fn RayCastInput.is_valid(input: RayCastInput) -> bool {
@@ -40,6 +44,8 @@ pub struct ShapeCastInput {
     pub max_fraction: f32 = 1.0
     /// Lets a shape that touches from the start go on a little. Only for shapes with a radius.
     pub can_encroach: bool = false
+    /// As in `RayCastInput`. Only for a point, which is a ray.
+    pub both_sides: bool = false
 }
 
 /// A box that moves through a tree of boxes.

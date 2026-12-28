@@ -52,7 +52,7 @@ priv fn impact_fraction<H: StepHooks>(w: World, mut hooks: H, mut found: Swept, 
     if is_sensor && !sensor_wants(shape_a, shape_b) { return fraction }
     if shape_a.body == shape_b.body || !shape_b.filter.should_collide(shape_a.filter) { return fraction }
     if w.bodies[shape_a.body.to_u64()].flags & BODY_IS_BULLET != 0 { return fraction }
-    if !should_bodies_collide(w, shape_b.body, shape_a.body) { return fraction }
+    if !should_bodies_collide(w, shape_b.body, shape_a.body) || (!is_sensor && !w.pair_settings.should_push(other, fast)) { return fraction }
     let either = shape_a.flags | shape_b.flags
     if either & SHAPE_CUSTOM_FILTERING != 0 && !hooks.should_collide(w.shape_id(other), w.shape_id(fast)) { return fraction }
 
@@ -80,6 +80,7 @@ priv fn impact_fraction<H: StepHooks>(w: World, mut hooks: H, mut found: Swept, 
         return fraction
     }
     if !(0.0 < output.fraction && output.fraction < fraction) { return fraction }
+    if !w.pair_settings.stops_sweep(other, fast, output.normal) { return fraction }
     if either & SHAPE_PRE_SOLVE_EVENTS != 0 && !hooks.pre_solve(w.shape_id(other), w.shape_id(fast), base.offset(output.point), output.normal) {
         return fraction
     }

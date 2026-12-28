@@ -66,7 +66,7 @@ pub fn solve_with_threads<H: StepHooks>(mut w: World, mut hooks: H, t: StepTimes
         joints: std.mem.replace(mut w.step.joints, JointBuffers.new()),
     }
     let any_restitution = std.sync.Atomic.new<bool>(prepare_slow(mut w, mut slow, k, joint_step, warm))
-    plan_stages(mut b.stages, b, t.sub_steps, w.restitution_iterations, slow.has_work)
+    plan_stages(mut b.stages, b, t.sub_steps, w.restitution_iterations, slow.has_work, !w.graph.colors[OVERFLOW_COLOR.to_u64()].joints.is_empty())
 
     hooks.phase(.Solve)
     let locks = LockedBlocks {

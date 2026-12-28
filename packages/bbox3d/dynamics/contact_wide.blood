@@ -199,6 +199,17 @@ pub fn SymMatrix3x8.invert(m: SymMatrix3x8) -> SymMatrix3x8 {
     SymMatrix3x8 { cxx: inv_det * cxx, cxy: inv_det * cxy, cxz: inv_det * cxz, cyy: inv_det * cyy, cyz: inv_det * cyz, czz: inv_det * czz }
 }
 
+/// As `Matrix3.invert_free`.
+@inline(always)
+pub fn SymMatrix3x8.invert_free(m: SymMatrix3x8) -> SymMatrix3x8 {
+    let one = splat_x8(1.0)
+    let zero = splat_x8(0.0)
+    let (x, y, z) = (keep_x8(one, m.cxx == zero), keep_x8(one, m.cyy == zero), keep_x8(one, m.czz == zero))
+    let out = SymMatrix3x8 { cxx: m.cxx + x, cyy: m.cyy + y, czz: m.czz + z, ..m }.invert()
+    let has_one = out.cxx != zero
+    SymMatrix3x8 { cxx: out.cxx - keep_x8(x, has_one), cyy: out.cyy - keep_x8(y, has_one), czz: out.czz - keep_x8(z, has_one), ..out }
+}
+
 /// Turns `a` back by a quaternion.
 @inline(always)
 pub fn inv_rotate_x8(q_v: Vec3x8, q_s: simd<f32, 8>, a: Vec3x8) -> Vec3x8 {

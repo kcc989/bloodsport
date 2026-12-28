@@ -15,7 +15,7 @@ pub fn World.new(def: WorldDef) -> World fails { WorldError } {
     let body_count = at_least(16, c.static_body_count.wrapping_add(c.dynamic_body_count))
     let shape_count = at_least(16, c.static_shape_count.wrapping_add(c.dynamic_shape_count))
     let w = World {
-        capacity: c, spare_islands: [], spare_sets: [],
+        capacity: c, pair_settings: PairSettings.new(), spare_islands: [], spare_sets: [],
         broad_phase: BroadPhase.new(c),
         graph: ConstraintGraph.new(16),
         bodies: Vec.with_capacity<Body>(body_count), body_ids: IdPool.new(), body_names: [],
@@ -95,6 +95,7 @@ pub fn World.create_body(mut w: World, def: BodyDef) -> BodyId fails { WorldErro
     let id = w.body_ids.alloc()
     let flags: u32 = 0
     if def.fixed_rotation { flags = flags | BODY_FIXED_ROTATION }
+    flags = flags | def.locks.bits()
     if def.is_bullet { flags = flags | BODY_IS_BULLET }
     if def.allow_fast_rotation { flags = flags | BODY_ALLOW_FAST_ROTATION }
     if def.body_type == .Dynamic { flags = flags | BODY_DYNAMIC }
@@ -108,7 +109,7 @@ pub fn World.create_body(mut w: World, def: BodyDef) -> BodyId fails { WorldErro
         flags: flags, body: id,
     })
     if set_index == AWAKE_SET {
-        w.sets[set].states.push(BodyState.new(def.linear_velocity, if def.fixed_rotation { Vec3.ZERO } else { def.angular_velocity }, flags))
+        w.sets[set].states.push(BodyState.new(free_velocity(flags, def.linear_velocity), free_turn(flags, def.angular_velocity), flags))
     }
 
     let at = id.to_u64()
@@ -127,6 +128,8 @@ pub fn World.create_body(mut w: World, def: BodyDef) -> BodyId fails { WorldErro
         push_body_def(mut out, def)
         out.push_u64_le(made.to_u64())
     })
+    // A definition has no place for them in a recording.
+    if def.locks.bits() != 0 { w.note(OP_BODY_SET_LOCKS, made.to_u64(), { mut out => out.push_u32_le(def.locks.bits()) }) }
     made
 }
 
@@ -362,6 +365,7 @@ pub fn World.destroy_shape(mut w: World, shape: ShapeId, update_body_mass: bool)
 /// Gives back the place of a shape, and what it is made of. Its links stay, for who is walking through them.
 priv fn release_shape(mut w: World, id: i32) {
     release_geometry(mut w, id)
+    w.pair_settings.forget(id)
     w.shapes[id.to_u64()].id = NONE
     w.shape_ids.release(id)
 }

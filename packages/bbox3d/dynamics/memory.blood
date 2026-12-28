@@ -128,7 +128,7 @@ pub fn World.memory_use(w: World) -> MemoryUse {
 priv fn StepBuffers.byte_count(s: StepBuffers) -> u64 {
     let marks = s.grown.byte_count() + s.awake.byte_count() + s.changed.byte_count() + s.hits.byte_count() + s.awake_islands.byte_count() + s.outdated.byte_count()
     let solver = bytes_of(s.wide) + bytes_of(s.wide_rest) + bytes_of(s.warm_starts) + bytes_of(s.colors) + bytes_of(s.places) + s.runs.byte_count() + bytes_of(s.run_ranges) + bytes_of(s.overflow) +
-        bytes_of(s.overflow_manifolds) + bytes_of(s.solver_bodies) + bytes_of(s.motions) + bytes_of(s.gyroscopes) + bytes_of(s.velocities)
+        bytes_of(s.overflow_manifolds) + bytes_of(s.solver_bodies) + bytes_of(s.motions) + bytes_of(s.held) + bytes_of(s.gyroscopes) + bytes_of(s.velocities)
     let pairs = bytes_of(s.pairs.keys) + bytes_of(s.pairs.meetings) + bytes_of(s.pairs.candidates)
     let split = bytes_of(s.split.parents) + bytes_of(s.split.ranks) + bytes_of(s.split.root_map) + bytes_of(s.split.contact_places) + bytes_of(s.split.joint_places) + bytes_of(s.split.body_totals) +
         bytes_of(s.split.contact_totals) + bytes_of(s.split.islands)

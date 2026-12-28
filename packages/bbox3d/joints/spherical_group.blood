@@ -55,6 +55,7 @@ pub fn add_sphericals(mut groups: Vec<SphericalGroup>, mut turns: Vec<SphericalT
             let c = transpose_x8(rows)
             points.linear_impulse = Vec3x8 { x: c[0], y: c[1], z: c[2] }
         }
+        points.stiffen(step)
         let given = Vec3x8.zero()
         if turn != NONE {
             turns.push(SphericalTurn.new(w.joints.sphericals.items[..], points, frames, step))
@@ -110,7 +111,7 @@ priv fn SphericalTurn.new(joints: [SphericalJoint], g: JointGroup, frames: Joint
         swing_axis: swing_axis, twist_axis: twist_axis, max_motor_torque: c[1], motor_velocity: Vec3x8 { x: c[2], y: c[3], z: c[4] },
         lower_twist_angle: c[5], upper_twist_angle: c[6], cone_angle: c[7],
         target_rotation: Quatx8 { v: Vec3x8 { x: d[0], y: d[1], z: d[2] }, s: d[3] },
-        rotation_mass: inv_inertia.invert(),
+        rotation_mass: inv_inertia.invert_free(),
         swing_mass: inverse_or_zero_x8(swing_axis.dot(inv_inertia.mul_vec(swing_axis))),
         twist_mass: inverse_or_zero_x8(twist_axis.dot(inv_inertia.mul_vec(twist_axis))),
         spring: Softnessx8.new(b[7], c[0], step.h), q_a: frames.q_a, q_b: frames.q_b,

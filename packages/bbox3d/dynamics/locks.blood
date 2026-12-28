@@ -1,0 +1,130 @@
+/// Bodies that do not move along some axes of the world, or do not turn about some. A game in a plane locks z, and turning about x and y.
+///
+/// A body that cannot turn about an axis has no inverse inertia about it, so contacts and joints know. One that cannot move along an axis is put
+/// right after each round of the solver, and before it moves.
+namespace bbox3d
+
+@derive(Copy, Eq)
+pub struct Locks {
+    pub linear_x: bool = false, pub linear_y: bool = false, pub linear_z: bool = false,
+    pub angular_x: bool = false, pub angular_y: bool = false, pub angular_z: bool = false,
+}
+
+pub fn Locks.bits(l: Locks) -> u32 {
+    let bits: u32 = 0
+    let bit = BODY_LOCK_X
+    for on in [l.linear_x, l.linear_y, l.linear_z, l.angular_x, l.angular_y, l.angular_z] {
+        if on { bits = bits | bit }
+        bit = bit << 1
+    }
+    if bits & BODY_ANGULAR_LOCKS == BODY_ANGULAR_LOCKS { bits | BODY_FIXED_ROTATION } else { bits }
+}
+
+pub fn locks_of(flags: u32) -> Locks {
+    let bits = if flags & BODY_FIXED_ROTATION != 0 { flags | BODY_ANGULAR_LOCKS } else { flags }
+    let x = BODY_LOCK_X
+    let turn = BODY_LOCK_TURN_X
+    Locks {
+        linear_x: bits & x != 0, linear_y: bits & x << 1 != 0, linear_z: bits & x << 2 != 0,
+        angular_x: bits & turn != 0, angular_y: bits & turn << 1 != 0, angular_z: bits & turn << 2 != 0,
+    }
+}
+
+/// 1 for what is free in a velocity laid out as `BodyState.velocity`, and 0 for what is locked.
+@inline
+pub fn free_lanes(flags: u32) -> simd<f32, 8> {
+    let out: [f32; 8] = [1.0; 8]
+    if flags & BODY_DYNAMIC == 0 { return std.simd.f32x8.from_array(out) }
+    for axis in 0..3u32 {
+        if flags & BODY_LOCK_X << axis != 0 { out[axis.to_u64()] = 0.0 }
+        if flags & BODY_LOCK_TURN_X << axis != 0 { out[(axis + 4).to_u64()] = 0.0 }
+    }
+    std.simd.f32x8.from_array(out)
+}
+
+/// A velocity without what the locks of a body forbid.
+@inline
+pub fn free_velocity(flags: u32, v: Vec3) -> Vec3 {
+    if flags & BODY_LINEAR_LOCKS == 0 { return v }
+    let free: [f32; 8] = std.simd.f32x8.to_array(free_lanes(flags))
+    Vec3.new(v.x * free[0], v.y * free[1], v.z * free[2])
+}
+
+/// The same for turning.
+@inline
+pub fn free_turn(flags: u32, v: Vec3) -> Vec3 {
+    if flags & BODY_FIXED_ROTATION != 0 { return Vec3.ZERO }
+    if flags & BODY_ANGULAR_LOCKS == 0 { return v }
+    let free: [f32; 8] = std.simd.f32x8.to_array(free_lanes(flags))
+    Vec3.new(v.x * free[4], v.y * free[5], v.z * free[6])
+}
+
+/// The inverse inertia, in the world, of a body that something keeps from turning about the axes that are locked. What it would turn about them is
+/// taken away together with what that does about the others.
+@inline
+pub fn free_inertia(flags: u32, m: Matrix3) -> Matrix3 {
+    if flags & BODY_ANGULAR_LOCKS == 0 { return m }
+    let c = [m.cx, m.cy, m.cz]
+    for axis in 0..3u64 {
+        if flags & BODY_LOCK_TURN_X << axis.to_u32() == 0 { continue }
+        let row = c[axis]
+        let own = [row.x, row.y, row.z]
+        if own[axis] > 0.0 { for k in 0..3u64 { c[k] = c[k].mul_sub(own[k] / own[axis], row) } }
+        c[axis] = Vec3.ZERO
+        for k in 0..3u64 {
+            let v = c[k]
+            c[k] = Vec3.new(if axis == 0 { 0.0 } else { v.x }, if axis == 1 { 0.0 } else { v.y }, if axis == 2 { 0.0 } else { v.z })
+        }
+    }
+    Matrix3 { cx: c[0], cy: c[1], cz: c[2] }
+}
+
+/// The inverse mass for the solver: none, if a body cannot move at all.
+@inline
+pub fn free_inverse_mass(flags: u32, mass: f32) -> f32 { if mass > 0.0 && flags & BODY_LINEAR_LOCKS != BODY_LINEAR_LOCKS { 1.0 / mass } else { 0.0 } }
+
+/// An awake body that cannot move along some axes.
+@derive(Copy)
+pub struct HeldBody { pub index: u64, pub free: simd<f32, 8> }
+
+/// Notes the body at `i`, if it is one.
+@inline(always)
+pub fn note_held(mut held: Vec<HeldBody>, flags: u32, i: u64) {
+    if flags & BODY_LINEAR_LOCKS != 0 { held.push(HeldBody { index: i, free: free_lanes(flags) }) }
+}
+
+/// Takes away the velocity that contacts and joints gave along the locked axes.
+@inline
+pub fn hold_bodies<B: MovingBodies>(mut states: B, shared: [SharedState], held: [HeldBody]) {
+    for h in held { states.set_velocity(shared, h.index, h.free * states.velocity(shared, h.index)) }
+}
+
+/// Which movement of a body is locked. It counts while the body is dynamic.
+pub fn World.locks(w: World, id: BodyId) -> Locks fails { WorldError } { locks_of(w.bodies[w.body_index(id)?.to_u64()].flags) }
+
+/// Locks and frees movement along the axes of the world and turning about them. The body stops along those that are locked. All three axes of
+/// turning are the same as `set_fixed_rotation`.
+pub fn World.set_locks(mut w: World, id: BodyId, locks: Locks) fails { WorldError } {
+    let body = w.body_index(id)?
+    let bits = locks.bits()
+    w.note(OP_BODY_SET_LOCKS, id.to_u64(), { mut out => out.push_u32_le(bits) })
+    let at = body.to_u64()
+    let old = w.bodies[at].flags
+    let all = BODY_LINEAR_LOCKS | BODY_ANGULAR_LOCKS | BODY_FIXED_ROTATION
+    if old & all == bits { return }
+    let _ = wake_body(mut w, body)
+    w.bodies[at].flags = (old & ~all) | bits
+    sync_body_flags(mut w, body)
+    let b = w.bodies[at]
+    let set = b.set_index.to_u64()
+    let i = b.local_index.to_u64()
+    if b.set_index == AWAKE_SET {
+        let state = w.sets[set].states[i]
+        w.sets[set].states[i].set_velocities(free_velocity(b.flags, state.linear_velocity()), free_turn(b.flags, state.angular_velocity()))
+    }
+    w.sets[set].sims[i].inv_mass = free_inverse_mass(bits, b.mass)
+    update_inverse_inertia(mut w.sets[set].sims[i])
+    update_isotropic_inertia(mut w, body)
+}
+
+pub fn World.set_lock_bits(mut w: World, id: BodyId, bits: u32) fails { WorldError } { w.set_locks(id, locks_of(bits))? }
