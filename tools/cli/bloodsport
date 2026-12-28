@@ -214,6 +214,8 @@ def main():
     play.add_argument("--adapter", type=Path, required=True)
     play.add_argument("--suite", type=Path, required=True)
     play.add_argument("--scenario", required=True)
+    play.add_argument("--evidence", type=Path, help="new timeline, trace and adapter screenshots")
+    play.add_argument("--assertions", type=Path, help="app-authored JSON list of additional checks")
     play.add_argument("--record", type=Path)
     play.add_argument("--on-failure", type=Path, help="new folder for a failed assertion bundle")
     args = parser.parse_args()
