@@ -1,0 +1,54 @@
+namespace probe
+
+@export("probe_abi")
+pub fn abi() -> u32 { 65536 }
+
+/// App contract: eight projected XY pairs, then entry and exit in view depth units.
+/// 0 = invalid request, 1 = miss, 2 = hit. Coordinates in a 640 x 480 view.
+@export("probe_frame")
+pub fn frame(mut out: [f32], tag: i32, x: i32, y: i32, yaw: f32) -> u32 {
+    if out.len < 18 || !std.f32.is_finite(yaw) { return 0 }
+    if input.decode(tag, x, y, 0u64, 0u64) is .Some(event) {
+        if !(event.kind is .Motion) { return 0 }
+        let model = bs_math.Transform3D.at(bs_math.v3(0.0, 0.0, -4.0)).yaw(yaw).pitch(-0.35)
+        if bs_math.perspective(std.f32.PI/3.0, 4.0/3.0, 0.1, 20.0) is .Some(proj) {
+            let mvp = proj.mul(model.matrix())
+            for i in 0..8 {
+                let v = bs_math.v3(if i%2 == 0 { -1.0 } else { 1.0 },
+                    if (i/2)%2 == 0 { -0.75 } else { 0.75 },
+                    if i < 4 { -0.6 } else { 0.6 })
+                if mvp.project(v) is .Some(p) {
+                    out[i*2] = 320.0 * (1.0 + p.x)
+                    out[i*2+1] = 240.0 * (1.0 - p.y)
+                } else { return 0 }
+            }
+            let view = bs_math.v3((event.a.to_f32()/320.0 - 1.0)/proj.m[0],
+                (1.0 - event.b.to_f32()/240.0)/proj.m[5], -1.0)
+            if model.inverse() is .Some(inv) {
+                let ray = bs_math.Ray { origin: inv.origin, direction: inv.vector(view) }
+                let box = bs_math.Aabb { min: bs_math.v3(-1.0, -0.75, -0.6), max: bs_math.v3(1.0, 0.75, 0.6) }
+                if ray.intersect(box, 20.0) is .Some(hit) {
+                    out[16] = hit.enter
+                    out[17] = hit.exit
+                    return 2
+                }
+                out[16] = 0.0
+                out[17] = 0.0
+                return 1
+            }
+        }
+    }
+    0
+}
+
+test "caller owns output, drag pose and event type" {
+    let packet = [9.0f32; 18]
+    assert frame(mut packet[0..17], 3, 320, 240, 0.0) == 0
+    assert frame(mut packet, 4, 320, 240, 0.0) == 0
+    assert frame(mut packet, 3, 320, 240, std.f32.NAN) == 0
+    assert packet[0] == 9.0
+    assert frame(mut packet, 3, 320, 240, 0.5) == 2
+    assert packet[16] < 4.0 && packet[17] > 4.0
+    assert frame(mut packet, 3, 1, 1, 0.5) == 1
+    assert packet[16] == 0.0 && packet[17] == 0.0
+}

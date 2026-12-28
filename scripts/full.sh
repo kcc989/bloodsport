@@ -15,6 +15,8 @@ python3 scripts/check-reuse.py
 scripts/check.sh
 python3 scripts/check-independent.py
 scripts/check-sdk.sh
+examples/probe/build.sh
+python3 examples/probe/check.py
 python3 tools/cli/test_adapter.py
 python3 tools/cli/test_projects.py
 examples/audio-sdl/run.sh
