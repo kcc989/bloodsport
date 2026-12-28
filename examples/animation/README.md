@@ -115,7 +115,11 @@ and checks that sampling and skinning allocate nothing.
 
 The importer accepts arbitrary node order, validates single-parent acyclic
 forests and preserves file indices. It requires one embedded GLB buffer,
-dense triangles and tightly packed uint8/uint16 JOINTS_0 and float32 WEIGHTS_0.
+dense triangles, uint8/uint16 JOINTS_0 and either float32 or normalized
+uint8/uint16 WEIGHTS_0. Encoded integer weights must sum to exactly 255
+or 65535 per vertex. Joints, weights and float32 tangents may be interleaved
+using four-byte-aligned offsets and strides up to 252 bytes. Inverse binds
+and clip channels use tightly packed streams.
 It accepts optional float32 MAT4 inverse binds and a selected LINEAR, STEP or CUBICSPLINE translation,
 rotation or scale clip with increasing nonnegative float32 times. Matrix nodes cannot
 be animated. Additional weight

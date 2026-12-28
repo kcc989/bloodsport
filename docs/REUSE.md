@@ -32,16 +32,50 @@ iteration and 952 KiB peak RSS. This includes cycling frames and counting
 threshold crossings. Compiler optimizations can simplify the computation.
 This microbenchmark says nothing about whole-frame cost.
 
-## Integrated adapters
+## Scope and licensing
 
-The [rig and mesh fixture](../examples/animation/README.md) checks extracted Bloodshot sources with `backends/bloodshot-core/verify.py`. The [audio ledger](../packages/audio/reuse.json) records the Bloodshot region mixer and the three MIT Blood audio files copied unchanged from [Blood 427981f](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/audio/core) into `vendor/blood/pkg/audio/core`. Only the local package manifest is new. The root check verifies the file hashes, mixer extraction and emitted PCM. See [license](../vendor/blood/LICENSE) and [notices](../vendor/blood/THIRD-PARTY-NOTICES.md).
+Bloodsport currently has no project-wide license file. A public checkout
+and the local evaluation kit do not supply a general redistribution grant.
+The upstream licenses below apply to their respective sources. Preserve
+copyright, license and applicable notice files when reusing those sources.
+Resolve the license for new project code with its owners before publishing
+a package. Recheck obligations for each linked binary, shader and web bundle.
 
-## Next candidates to evaluate
+[Locked dependency declarations](DEPENDENCIES.md) cover Cargo and npm
+including transitive packages. These are metadata checks, not a legal
+clearance or a complete inventory of the host operating system. In particular
+`unicode-ident` also declares Unicode-3.0. Compilers, browser, GPU driver,
+Playwright and Pillow are external development tools. See the
+[verified versions](VALIDATION.md). The kit excludes compiled code and npm
+and Cargo artifacts.
 
-Inspect `src/geometry/mesh/mesh3d.blood`, `src/character/rig/bones.blood`
-and `src/character/mesh/skin.blood` for an application-driven mesh and pose
-fixture. Check `src/audio/mix.blood` for ownership and allocation behavior
-before adapting it for real-time playback. None are linked by hello.
+## Source and adapter inventory
+
+| Consumer or area | Upstream use and license | Source record and evidence |
+| --- | --- | --- |
+| Animation, assets, skin and mesh | Bloodshot MIT excerpts for bones, puppet, camera, transforms, GLB, rigid math and Hermite basis. Local adapters expose caller-owned storage. | [Source hashes](../backends/bloodshot-core/sources.sha256), [line ranges](../backends/bloodshot-core/verify.py), [mesh](../examples/mesh/reuse.json), [skin profiles](../examples/skin/README.md) |
+| Graphics and draw | Bloodshot MIT WGSL and Linux compute setup. Native wgpu-native 29.0.1.1 (MIT OR Apache-2.0) is external. Browser uses WebGPU. | [Shader paths and hashes](../examples/draw/reuse.json), [native release checksum](../examples/draw/README.md#native-offscreen-check), [rig scenes](../examples/rig-view/reuse.json) |
+| Audio | Bloodshot MIT mixer and Blood MIT core, ring and automation extracts. SDL2 2.32.4 (Zlib) via the system library or browser Web Audio. | [Extraction paths and timings](../packages/audio/reuse.json), [SDL](../backends/audio-sdl/reuse.json) |
+| Platform, input and headless | Bloodshot viewer conventions informed the event boundary. No viewer runtime. Native SDL2 2.32.4 (Zlib), browser DOM or scripted host. | [Inspected paths, ABI and timing](../examples/platform-only/reuse.json) |
+| Navigation | Recast, Detour and DetourCrowd 1.6.0 (Zlib) fetched for C++ and steering. Web queries use recast-navigation 0.44.0 (MIT) with a separate Recast fork (Zlib). | [Native paths](../packages/nav/reuse.json), [web revisions and measurements](../backends/nav-web/reuse.json) |
+| Physics | Reviewed Bloodshot rigid simulation. Rapier 3D 0.22.0 (Apache-2.0) supplies missing queries and body management through local bindings. | [Source review and timings](../backends/physics-rapier/reuse.json), [lock](../backends/physics-rapier/Cargo.lock) |
+| Replay, CLI and inspector | Replay hash adapted from Bloodshot `src/host/capture/frame_hash.blood` (MIT). New local tracing, template and inspection code. | [License copy](../extras/replay/LICENSE.bloodshot), [source digest and CLI measurements](../tools/cli/README.md) |
+| Applications and helpers | Local clock, world and action helpers are optional. Fixtures use generated geometry, procedural sound and captures of local tests. Relay combines the adapters above. | [Relay](../examples/relay/README.md), [interactive platform](../examples/interactive-platform/reuse.json), [application checks](VALIDATION.md) |
+
+The default check verifies the vendored tree, rig excerpts, three
+[Blood core files](../packages/audio/core.sha256) and the region mixer.
+[Blood 427981f](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/audio)
+also supplies the adjusted ring namespace and automation functions.
+See its [license](../vendor/blood/LICENSE) and [notices](../vendor/blood/THIRD-PARTY-NOTICES.md).
+To verify the latter two against hashed upstream downloads, and to check
+locked dependency declarations using Cargo, run from the root in Bash
+
+```sh
+set -eo pipefail
+packages/audio/extract-ring.sh | cmp - packages/audio/ring.blood
+packages/audio/extract-curve.sh | cmp - packages/audio/curve.blood
+python3 scripts/licenses.py | cmp - docs/DEPENDENCIES.md
+```
 
 ## Reproduction
 

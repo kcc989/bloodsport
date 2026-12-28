@@ -6,12 +6,25 @@
 #include "window.h"
 #include <webgpu/wgpu.h>
 
+#if defined(SDL_VIDEO_DRIVER_COCOA)
+void *bs_window_metal_layer(uint32_t id);
+#endif
+
 static inline WGPUSurface bs_window_surface(WGPUInstance instance, uint32_t id) {
     SDL_Window *window = bs_window_borrow(id);
     SDL_SysWMinfo info;
     SDL_VERSION(&info.version);
     if (!instance || !window || !SDL_GetWindowWMInfo(window, &info)) return NULL;
     WGPUSurfaceDescriptor desc = WGPU_SURFACE_DESCRIPTOR_INIT;
+#if defined(SDL_VIDEO_DRIVER_COCOA)
+    if (info.subsystem == SDL_SYSWM_COCOA) {
+        WGPUSurfaceSourceMetalLayer src = WGPU_SURFACE_SOURCE_METAL_LAYER_INIT;
+        src.layer = bs_window_metal_layer(id);
+        if (!src.layer) return NULL;
+        desc.nextInChain = &src.chain;
+        return wgpuInstanceCreateSurface(instance, &desc);
+    }
+#endif
 #if defined(SDL_VIDEO_DRIVER_X11)
     if (info.subsystem == SDL_SYSWM_X11) {
         WGPUSurfaceSourceXlibWindow src = WGPU_SURFACE_SOURCE_XLIB_WINDOW_INIT;

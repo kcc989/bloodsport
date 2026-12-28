@@ -1,0 +1,56 @@
+namespace physics
+
+/// PositionKinematic target for the next successful World.step.
+pub fn World.set_target(w: World, body: Body, p: Vector, q: Rotation) -> bool needs { Solver } {
+    Solver.target(w.id, body.id, p.x, p.y, p.z, q.x, q.y, q.z, q.w) != 0
+}
+
+pub fn World.set_ccd(w: World, body: Body, enabled: bool) -> bool needs { Solver } {
+    Solver.ccd(w.id, body.id, if enabled { 2u32 } else { 1u32 }) != 0
+}
+
+pub fn World.ccd_enabled(w: World, body: Body) -> Option<bool> needs { Solver } {
+    let value = Solver.ccd(w.id, body.id, 0)
+    if value == 0 { return .None }
+    .Some(value == 2)
+}
+
+pub struct MassProperties {
+    pub mass: f32
+    pub center: Vector
+    pub principal: Vector
+    pub frame: Rotation
+}
+
+pub fn World.mass_properties(w: World, body: Body) -> Option<MassProperties> needs { Solver } {
+    try {
+        .Some(MassProperties {
+            mass: w.mass(body).get()?
+            center: read_vector(w, body, 14).get()?
+            principal: read_vector(w, body, 17).get()?
+            frame: Rotation {
+                x: Solver.component(w.id, body.id, 20)
+                y: Solver.component(w.id, body.id, 21)
+                z: Solver.component(w.id, body.id, 22)
+                w: Solver.component(w.id, body.id, 23)
+            }
+        })
+    } catch { std.NotFound {} => .None }
+}
+
+/// Replace the extra mass contribution. Its inertia axes align with the local frame.
+pub fn World.set_extra_mass(w: World, body: Body, kg: f32, center: Vector, inertia: Vector) -> bool needs { Solver } {
+    Solver.mass_props(w.id, body.id, kg, center.x, center.y, center.z, inertia.x, inertia.y, inertia.z, 0) != 0
+}
+
+pub fn World.clear_extra_mass(w: World, body: Body) -> bool needs { Solver } {
+    Solver.mass_props(w.id, body.id, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1) != 0
+}
+
+pub fn World.apply_torque_impulse(w: World, body: Body, impulse: Vector) -> bool needs { Solver } {
+    Solver.push(w.id, body.id, 3, impulse.x, impulse.y, impulse.z) != 0
+}
+
+pub fn World.impulse_at(w: World, body: Body, impulse: Vector, point: Vector) -> bool needs { Solver } {
+    Solver.impulse_at(w.id, body.id, impulse.x, impulse.y, impulse.z, point.x, point.y, point.z) != 0
+}

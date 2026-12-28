@@ -576,3 +576,88 @@ test "hull casts include displacement of an off-center query hull" {
         assert w.close()
     }
 }
+
+test "kinematic targets interpolate, survive saves and are canceled by teleport" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let k = w.add(Description { motion: .PositionKinematic, shape: .Ball { radius: 0.25 } }).get()?
+        assert !w.set_velocity(k, Vector { y: 1.0 })
+        let quarter_turn = Rotation { x: 0.0, y: 0.0, z: 1.0, w: 1.0 }
+        assert w.set_target(k, Vector { x: 2.0 }, quarter_turn)
+        assert !w.step(1.0, 0)
+        let bytes = w.save_bytes().get()?
+        let loaded = World.load_bytes(bytes).get()?
+        let other = loaded.body_at(0).get()?
+        assert w.step(1.0, 60) && loaded.step(1.0, 60)
+        assert std.f32.abs(w.velocity(k).get()?.x - 2.0) < 0.005
+        assert std.f32.abs(loaded.velocity(other).get()?.x - 2.0) < 0.005
+        assert std.f32.abs(loaded.angular_velocity(other).get()?.z - 1.570796) < 0.005
+        assert w.step(0.1, 6) && std.f32.abs(w.velocity(k).get()?.x) < 0.0001
+        assert w.set_target(k, Vector { x: 4.0 }, quarter_turn)
+        assert w.set_state(k, BodyState { position: Vector {}, rotation: quarter_turn, linear: Vector {}, angular: Vector {} })
+        assert w.step(0.1, 6) && w.position(k).get()?.x == 0.0
+        assert w.close() && loaded.close()
+    }
+}
+
+test "extra inertia and off-center impulses use a local center and world lever" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let b = w.add(Description { motion: .Dynamic, shape: .Box { half: Vector { x: 0.5, y: 0.5, z: 0.5 } } }).get()?
+        assert !w.set_extra_mass(b, 1.0, Vector {}, Vector { x: 1.0, y: 1.0, z: 4.0 })
+        assert w.set_extra_mass(b, 1.0, Vector { x: 2.0 }, Vector { x: 1.0, y: 1.0, z: 1.0 })
+        let props = w.mass_properties(b).get()?
+        assert props.mass == 2.0 && std.f32.abs(props.center.x - 1.0) < 0.001
+        assert w.impulse_at(b, Vector { y: 1.0 }, Vector { x: 2.0 })
+        assert w.angular_velocity(b).get()?.z > 0.0
+        assert w.apply_torque_impulse(b, Vector { z: -1.0 })
+        assert std.f32.abs(w.angular_velocity(b).get()?.z) < 0.001
+        assert w.clear_extra_mass(b) && w.mass(b).get()? == 1.0
+        assert w.close()
+    }
+}
+
+test "packet tails, repeated keys and stale entries preserve order" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let desc = Description { motion: .Dynamic, shape: .Ball { radius: 0.5 } }
+        let gone = w.add(desc).get()?
+        assert w.remove(gone)
+        let live = w.add(desc).get()?
+        let commands: Vec<Command> = [
+            Command { body: live, value: Vector { x: 1.0 } },
+            Command { body: gone, value: Vector { x: 2.0 } },
+            Command { body: live, value: Vector { x: 3.0 } },
+            Command { body: live, value: Vector { x: std.f32.NAN } },
+            Command { body: live, value: Vector { x: 5.0 } }
+        ]
+        let result = w.commands(.SetVelocity, commands)
+        assert result.len() == 5 && result[0] && !result[1] && result[2] && !result[3] && result[4]
+        assert w.velocity(live).get()?.x == 5.0
+        let requests: Vec<Ray> = [
+            Ray { origin: Vector {}, direction: Vector {}, limit: 5.0 },
+            Ray { origin: Vector { x: 2.0 }, direction: Vector { x: -1.0 }, limit: 5.0 }
+        ]
+        let hits = w.ray_bodies(requests, Filter {})
+        assert hits[0] == .None && hits[1] == .Some(live)
+        let hidden = w.ray_bodies(requests, Filter { exclude: .Some(live) })
+        assert hidden[0] == .None && hidden[1] == .None
+        assert w.close()
+    }
+}
+
+test "CCD ignores a filtered thin obstacle but stops at the next one" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let thin = Shape.Box { half: Vector { x: 0.005, y: 5.0, z: 5.0 } }
+        let skipped = w.add(Description { motion: .Fixed, shape: thin.clone(), membership: 1 }).get()?
+        let wall = w.add(Description { motion: .Fixed, shape: thin, position: Vector { x: 1.0 }, membership: 2 }).get()?
+        let ball = w.add(Description { motion: .Dynamic, shape: .Ball { radius: 0.05 }, position: Vector { x: -1.0 }, mask: 2 }).get()?
+        assert w.set_ccd(ball, true) && !w.set_ccd(skipped, true)
+        assert w.set_velocity(ball, Vector { x: 300.0 }) && w.step(0.02, 1)
+        let x = w.position(ball).get()?.x
+        assert x > 0.5 && x < 1.0
+        assert w.set_ccd(ball, false) && !w.ccd_enabled(ball).get()?
+        assert w.remove(wall) && w.close()
+    }
+}

@@ -85,3 +85,27 @@ creation. Its timing is separate from the native sustained mix benchmark.
 
 Verify the upstream automation curves with
 `packages/audio/extract-curve.sh | cmp - packages/audio/curve.blood`.
+
+### Moving voices and processing buses
+
+Call `mixer.place(voice, .Some(emitter))` to update one source and
+`mixer.listen(listener)` to update all positioned voices, including scheduled
+ones. Changes apply from the next block. Use dual mono clips for point sources.
+Each stereo channel gets its own gain without crossfeed, so hard panning a
+stereo clip can silence one channel. Pass `.None` to remove positioning.
+Gain automation multiplies these gains independently.
+
+`mixer.route(voice, index)` selects one of up to 64 caller-owned destinations.
+`mix_buses(at, mut buses)` accumulates one block into equal-size stereo buffers
+at the mixer rate. Clear them before reuse if needed. A missing active route,
+format mismatch or timestamp error leaves the clock and samples untouched.
+Ordinary `mix` supplies bus zero only. Reused slots start unpositioned on bus zero.
+
+Apply `saturate(mut bus, drive, wet)` before sending to a master. The fixed-cost
+per-sample effect uses Blood's vendored `pkg/audio/core/fast_math.blood` tanh7
+with drive 0–16. Fully wet output is bounded to ±1. Partial wet blends the
+unclipped input, so check headroom after mixing. A release run of
+`examples/audio/run.sh` measured 24,605 ns per 128-frame block of 32 ramping
+voices (1,000 blocks, spatial balance at unity, no saturation). The separate
+four-frame stereo fixture tests two emitters, listener rotation, distance
+changes and saturation through both native Blood and Chromium AudioWorklet.

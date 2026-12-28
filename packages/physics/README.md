@@ -29,7 +29,7 @@ Distances use meters, time uses seconds. Choose gravity and up axis.
 Every body starts with one primary collider.
 Use radii and half extents in [0.001, 10000]. Coordinates, gravity, velocities
 and ray inputs must have magnitude at most 1e6 per component. Use 1–256
-substeps, each lasting 1e-6 to 1 second. Kinematics are velocity driven.
+substeps, each lasting 1e-6 to 1 second. Use Kinematic for velocity control or PositionKinematic for pose targets.
 Read rotation as quaternion xyzw. Both bodies must accept the other's
 membership through their masks. Pair reports the final narrow-phase state
 from stepping, so transient substep contacts may be missed. Sensors report
@@ -248,6 +248,40 @@ the web build with Python Playwright installed. Omit CHROMIUM for
 Playwright-managed Chromium. These checks do not compare binary trajectories
 between platforms. Native package tests also cover sensor, teardown and CCD.
 
+## Motion, inertia and packet operations
+
+See [trajectory.blood](../../examples/physics/trajectory.blood) for a moving
+wall, a fast projectile and filtered queries. Call `set_target(body, p, q)`
+on a PositionKinematic before stepping. The last accepted target wins.
+Each substep advances translation linearly and orientation by spherical
+interpolation. Rapier derives velocity for contacts. A rejected step leaves
+the target pending. Without a new target the body holds its pose. Teleporting
+cancels the target. Portable BodyState carries the pose only for this mode,
+since velocity is derived. Checkpoints and disk saves retain pending targets.
+
+For dynamics, `set_ccd` toggles continuous collision detection. Read the
+flag with `ccd_enabled`. The thin-wall test exercises a filtered obstacle
+and a second solid obstacle. Extreme speed, rotation and repeated impacts
+still warrant testing the chosen timestep and CCD subdivision cap.
+
+`mass_properties` reports total mass in kg, local center in m, principal
+moments in kg·m² and their local frame. On dynamic bodies, `set_extra_mass`
+replaces the extra contribution while keeping all collider contributions.
+Supply a local center and diagonal inertia about that center along body axes.
+Mass and moments must each lie in [1e-6, 1e6], and each moment must be at
+most the sum of the other two. Undo with `clear_extra_mass`. Use
+`impulse_at` for a world-space impulse at a world-space point, or
+`apply_torque_impulse` for angular impulse in N·m·s.
+
+`commands(operation, items)` sends four commands per foreign call. Choose
+SetVelocity, Impulse, AddForce or TorqueImpulse for the entire slice. Results
+are in input order. A rejected command returns false and processing continues,
+including duplicate bodies. There is no rollback. `ray_bodies(rays, filter)`
+sends two rays per call with a common filter and returns closest body handles
+in input order. Misses and invalid rays both yield None. Use individual ray
+queries for collider identity, distance or normal. Both packet APIs use
+scalar arguments and copy results without exposing pointers.
+
 ## Saving and replaying a simulation
 
 **Portable recreation.** Keep the original Description and your own stable
@@ -278,7 +312,7 @@ determinism, schema 1). Record `physics.BACKEND` and
 is an in-memory handle scoped to this solver instance. Use the separate byte API below for disk saves. Linux and Chromium each test
 restoring twice, rejecting foreign handles and comparing 240 subsequent
 steps against an active contact simulation by vertical position and
-velocity bits and pair state. Batched queries remain open.
+velocity bits and pair state.
 
 
 ## Durable local saves
@@ -323,3 +357,19 @@ The same run measured 5.98 ms for a cold step starting 1,024 floor contacts,
 and 26.87 ms for 30 substeps recording 1,024 sensor enters and 1,024 exits.
 These whole-step figures include collision detection and solving.
 Measurements vary with workload and machine.
+
+## Dynamic packet benchmark
+
+Run `cargo test --release --locked --manifest-path backends/physics-rapier/Cargo.toml packet_scene -- --nocapture`.
+Each frame alternates the sign of a 0.01 N·s horizontal impulse per ball,
+steps 1/60 s against a shared floor, then checks a filtered downward ray
+per ball. The adapter timing covers the Rust packet entry points, simulation
+and hit checks. Blood FFI, browser and graphics costs are outside the timer.
+After 10 warmup frames, 60 samples on Linux x86-64, Xeon Platinum 8573C,
+rustc 1.90.0 release and Rapier 0.22.0 gave these per-frame times.
+
+| Dynamic bodies | Median (ms) | p95 (ms) |
+| ---: | ---: | ---: |
+| 50 | 0.072 | 0.095 |
+| 500 | 0.740 | 0.860 |
+| 4,096 | 7.545 | 13.977 |
