@@ -62,7 +62,7 @@ def fixture():
 def deliver(lib,material,first,folder,cook,inputs):
     if not material["maps"]:
         return {}
-    assert material["schema"]==2
+    assert material["schema"] in (2,3)
     expected={"normal":1,"orm":1} if folder.name=="alien" else {"normal":.8,"orm":.7,"emissive":1}
     assert len(material["maps"])==len(expected)
     for m in material["maps"]:

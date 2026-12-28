@@ -29,6 +29,7 @@ export async function show(job) {
       const input=await Promise.all(["manifest.json","material.json","mesh.bmas","clip.bmas"]
         .map(f=>load(part.node+"/"+f)));
       const info=JSON.parse(new TextDecoder().decode(bytes(input[1])));
+      input.push(info.morph_bytes ? await load(part.node+"/morph.bmas") : empty);
       const keys=["schema","base","image_sha256","has_uv0","material","metallic","roughness",
                   "emissive","double_sided","maps"];
       if(shared && keys.some(k=>JSON.stringify(shared[k])!==JSON.stringify(info[k])))
@@ -63,10 +64,10 @@ export async function show(job) {
       extras.push({key,width,height,dst,data,send});
     }
     const vertices=new Float32Array(count*8), indices=new Uint32Array(indexCount);
-    function pose(time) {
+    function pose(time,gain=1) {
       let start=0,at=0;
       for(const {input,part,v,idx} of records) {
-        if(app.draw_skin(...input.flat(),time,v,part.n*8,idx,part.count)!==1) throw Error("Pose");
+        if(app.draw_skin(...input.flat(),time,gain,v,part.n*8,idx,part.count)!==1) throw Error("Pose");
         vertices.set(new Float32Array(app.memory.buffer,v,part.n*8),start*8);
         for(const id of new Uint32Array(app.memory.buffer,idx,part.count)) indices[at++]=start+id;
         start+=part.n;
@@ -109,12 +110,12 @@ export async function show(job) {
           throw Error("Lit submit rejected");
       };
     }
-    async function draw(row) {
-      pose(job.times[row]);
+    async function draw(row,gain=1) {
+      pose(job.times[row],gain);
       const offset=Math.floor(count/3)*8;
-      if(job.samples[row].some((x,i)=>Math.abs(x-vertices[offset+i])>1e-5))
+      if(gain===1 && job.samples[row].some((x,i)=>Math.abs(x-vertices[offset+i])>1e-5))
         throw Error("Position, normal or UV mismatch");
-      if(job.reference && vertices.some((x,i)=>!(Math.abs(x-job.reference[row][i])<=1e-5)))
+      if(gain===1 && job.reference && vertices.some((x,i)=>!(Math.abs(x-job.reference[row][i])<=1e-5)))
         throw Error("Full pose mismatch");
       if(lit) await drawLit();
       else {
@@ -124,6 +125,17 @@ export async function show(job) {
       await device.queue.onSubmittedWorkDone();
     }
     function reject() {
+      for(const {input,part,v,idx} of records) {
+        const [ptr,size]=input[4];
+        if(!size) continue;
+        const before=bytes([v,part.n*32]).slice();
+        bytes(input[4])[size-1]^=1;
+        for(const bad of [empty,[ptr,size-1],input[4]]) {
+          if(app.draw_skin(...input.slice(0,4).flat(),...bad,job.times[0],1,v,part.n*8,idx,part.count)!==0 ||
+             !bytes([v,part.n*32]).every((x,i)=>x===before[i])) throw Error("Morph rollback");
+        }
+        bytes(input[4])[size-1]^=1;
+      }
       for(const {dst,data,send} of extras) {
         const committed=bytes(dst).slice();
         bytes(data)[data[1]-1]^=1;

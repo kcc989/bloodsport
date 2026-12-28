@@ -314,3 +314,74 @@ the draw after rejected uploads. Both 384×384 captures matched native
 SwiftShader byte for byte. Across poses, 884 pixels changed by more
 than 12 levels. Neutralizing normals or ORM alone changed 14,515 or
 29,985 first-pose pixels by more than two levels respectively.
+
+## Full eight-mesh rig and facial animation
+
+Run `examples/assets/import/render.sh --full-rig` with the same pinned
+Alien file and dependencies as the garment test. The runner selects
+all eight skinned nodes, all four skins, the single shared material and
+clip 0. The three images below are adaptations of **Alien by Babylon.js
+Assets** under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+with [source and license information above](#authored-normal-and-orm-maps-on-a-skinned-garment).
+They use the SDK camera, lighting, tangent reconstruction and explicit
+vertex tint approximation described below. The middle image sets facial
+weights to zero for comparison.
+
+| 3.94 s | 5.13 s, zero facial weights | 5.13 s, authored weights |
+| --- | --- | --- |
+| ![Turned head](render/import-full-lit-alien-0.png) | ![Same joints without facial deformation](render/import-full-lit-alien-neutral.png) | ![Authored smile](render/import-full-lit-alien-1.png) |
+
+### Cook and restore one part
+
+For the head, place this request alongside the unmodified `source.glb`.
+
+```json
+{"node":0,"part":0,"clip":0,"budget":16777216,"bundle":true,"morph":true,"white_limit":0}
+```
+
+For nodes 1 through 7, set `morph` to false. Use `white_limit` 0.008
+for the eyes, shirt plate and teeth if the approximation is acceptable.
+The exact default of zero rejects those four selections. The textured
+lit path has no additional vertex tint input. The cooker checks every
+linear RGB multiplier before treating it as white. It stores the
+largest absolute channel difference as `white_error`, at most 2/255
+here. This bound applies to the multiplier, not the final pixels.
+OPAQUE ignores alpha. The schema 2 sampler, map and UV constraints
+continue to apply.
+
+1. Call `assets.cook_skin_bundle(source, key, budget, morph, white_limit)`
+   once per primitive. Store its skin manifest, BMAS mesh and CLP1 clip
+   separately from the schema 3 material JSON and optional MRP1 record.
+   Preserve every part's manifest even when all maps can be shared.
+   The head has a 604,036-byte morph record. A selection that requests
+   missing targets or omits existing targets fails.
+2. Authenticate both manifests. Read the material with
+   `assets.read_skin_surface(json, manifest, white_limit)` and use its
+   `morph_bytes` and `morph_sha256` to plan delivery. Restore using
+   `assets.load_skin_bundle(manifest_json, material_json, mesh, clip, record, white_limit)`.
+   Supply an empty record only for parts without morphs. The loader
+   checks payload sizes, hashes and the MRP1 link to the clip. The
+   skin-only reader cannot check a separate morph dependency. The old
+   material readers reject schema 3.
+3. Sample the joint palette and morph weights at the same caller time.
+   [The viewer](render/draw.blood) applies position and normal deltas
+   before skinning. It rebuilds tangent frames from the deformed geometry
+   and UVs instead of using authored tangent deltas. It batches only
+   compatible material bindings. General multi-material scene import
+   and persistent GPU playback are outside this test.
+
+The [independent reference](render/authored.py) evaluates the two LINEAR
+facial channels, cubic joint rotations, inverse binds and blended normal
+transforms for 13,429 vertices. At 5.13 s the first weight is about
+1.00018 and remains unclamped. Across both authored samples, maximum
+component differences were below 9×10⁻⁸ model units for positions and
+2×10⁻⁷ for normals. The browser compares the complete frame streams
+with native, rejects missing, truncated and corrupt morph replacements,
+then redraws the committed pose. Native checks also exercise stale
+material links and stricter color limits. Switching facial weights off
+at fixed time changed 3,837 pixels by more than 12 levels in at least one
+RGB channel. Restoring the weights reproduced the original image.
+
+The two authored captures and the zero-weight control matched byte for
+byte between native and Chromium on SwiftShader. Hardware performance
+and agreement on other GPU drivers remain unverified.
