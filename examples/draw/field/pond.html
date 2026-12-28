@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>Pond · Visible object outlines</title>
+<link rel="icon" href="data:,">
+<style>
+body {background:#061e29;color:#f2eedf;font:14px system-ui;margin:0}
+main {width:640px;margin:18px auto}
+header,section,label {display:flex;align-items:center;justify-content:space-between}
+strong {letter-spacing:.28em}
+canvas {display:block;margin:14px auto;cursor:crosshair}
+output {color:#acd3d0;font:12px monospace}
+label {gap:8px}
+input {accent-color:#ffca80;width:96px;margin:0}
+button,a,select {background:#153d46;color:inherit;border:0;border-radius:6px;padding:9px 12px;cursor:pointer;text-decoration:none}
+button[aria-pressed=true] {color:#ffca80}
+</style>
+<main>
+<header><strong>POND</strong><output>Preparing water…</output></header>
+<canvas width="640" height="384" aria-label="Select a fish or lily pad. Click water to clear."></canvas>
+<section>
+<label>Width <input id="radius" type="range" min="1" max="4" value="3"></label>
+<select id="theme" aria-label="Line color"><option value="0">Gold</option><option value="1">Navy</option></select>
+<button id="cross" aria-pressed="false">Overlap</button><button id="clear">Clear</button>
+<a href="?small">320 px</a><button id="reset">Reset</button>
+</section>
+</main>
+<script type="module" src="pond.js"></script>
+</html>

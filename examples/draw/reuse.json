@@ -5,6 +5,18 @@
   "notices": ["vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
   "components": [
     {
+      "path": "src/mac/pathtrace_exec_mac.m",
+      "sha256": "347d52a9d49d9c80783d3efbe48a5db02fada2c9d8ab3866b4551c3610176e12",
+      "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
+      "method": "Reference viewer_outline_paint for visible-ID boundary classification. Use inward-only depth-gated rays in packages/gfx/selection.wgsl. Compare against the upstream four-neighbor rule in field/POND.md."
+    },
+    {
+      "path": "src/host/viewer/viewer_selection.blood",
+      "sha256": "226b2b54db3791112538ca446ec58a7a3b7ae66f8ce9e086519f576d38bc0f0f",
+      "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
+      "method": "Reuse viewer_refresh_selection's separation of unmarked frame and selection updates. The Pond application owns the textures and its 24-bit ID mapping."
+    },
+    {
       "path": "src/mac/shaders/bloom.metal.inc",
       "sha256": "2fe10cc730a10eb3afadccf8e962b9278c033cf61ddd005c1e4d049b6708b43a",
       "targets": ["linux-x86_64", "wasm32-unknown-unknown"],

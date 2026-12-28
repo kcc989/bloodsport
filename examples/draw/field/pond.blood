@@ -1,0 +1,57 @@
+namespace field
+
+/// Application chooses resolution, fish positions, mask ID and style.
+/// Phase 1 draws new geometry. Phase 2 only changes the selection.
+@export("pond_plan")
+pub fn pond(mut ops:[gfx.Command],mut data:[u32],phase:u32,scale:u32,pose:u32,selected:u32,radius:u32,theme:u32) -> u32 {
+    if ops.len<20 || data.len<16 || phase>3 || scale<1 || scale>2 || pose>1 ||
+        selected>0xffffff || radius<1 || radius>4 || theme>1 { return 0 }
+    let w=320*scale
+    let h=192*scale
+    if phase==0 {
+        ops[0]=gfx.color_texture(1,w,h)
+        ops[1]=gfx.depth_texture(2,w,h)
+        ops[2]=gfx.color_texture(3,w,h)
+        ops[3]=gfx.hdr_texture(4,w,h)
+        ops[4]=gfx.buffer(5,gfx.BufferDesc {bytes:16,uniform:true})
+        ops[5]=gfx.buffer(6,gfx.BufferDesc {bytes:48,uniform:true})
+        ops[6]=gfx.pass_pipeline(7,gfx.PassPipeline {shader:0,depth:true,offscreen:true,dual:true})
+        ops[7]=gfx.typed_group(8,gfx.BindDesc {pipeline:7,resources:[5,0,0,0]},[.Uniform,.Empty,.Empty,.Empty])
+        ops[8]=gfx.pass_pipeline(9,gfx.PassPipeline {shader:1,offscreen:true,hdr:true})
+        ops[9]=gfx.selection_group(10,gfx.OutlineInputs {pipeline:9,color:1,depth:2,uniform:6},3)
+        ops[10]=gfx.render_pipeline(11,2)
+        ops[11]=gfx.typed_group(12,gfx.BindDesc {pipeline:11,resources:[4,0,0,0]},[.HDR2D,.Empty,.Empty,.Empty])
+        ops[12]=gfx.finish()
+        return 13
+    }
+    if phase==3 {
+        for i in 0..12 { ops[i]=gfx.dispose(12-i.to_u32()) }
+        ops[12]=gfx.finish()
+        return 13
+    }
+    let style=gfx.OutlineStyle {ink:[1.0,0.81,0.16],radius,threshold:0.01,feather:0.02}
+    if theme==1 {
+        style.ink=[0.0,0.012,0.051]
+        style.opacity=0.86
+    }
+    ops[0]=gfx.selection_style(mut data,6,16,style,selected)
+    let n=1u64
+    if phase==1 {
+        data[0]=w
+        data[1]=h
+        data[2]=pose
+        data[3]=0
+        ops[1]=gfx.upload(5,0,0,16)
+        ops[2]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:1},
+            second:gfx.ColorAttachment {target:3},depth:gfx.DepthAttachment {target:2}})
+        ops[3]=gfx.render(gfx.Render {group:8,vertices:6,instances:10})
+        ops[4]=gfx.end_pass()
+        n=5
+    }
+    ops[n]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:4}})
+    ops[n+1]=gfx.selection_draw(10,w,h)
+    ops[n+2]=gfx.end_pass()
+    ops[n+3]=gfx.render_matched(gfx.Render {group:12,vertices:3},w,h)
+    ops[n+4]=gfx.finish_at(w,h)
+    n.to_u32()+5
+}

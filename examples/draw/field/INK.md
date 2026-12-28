@@ -57,7 +57,8 @@ Threshold and feather are in device-depth units. Feather zero selects a
 strict hard cutoff. Otherwise a smooth transition covers threshold through
 threshold plus feather. Style alpha scales that coverage. The output
 preserves source alpha. Composite transparency separately if its surfaces
-do not write depth. The filter has no object IDs, surface normals or
+do not write depth. See [Pond](POND.md) for the opt-in object ID variant. The depth-only
+filter has no object IDs, surface normals or
 temporal history. It can mark sharp creases and miss small depth gaps at
 a distance under perspective projection. Adjust threshold for the camera.
 The radius is a sampling limit, with no guarantee of constant line width.
