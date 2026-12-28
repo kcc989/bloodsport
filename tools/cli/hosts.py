@@ -40,6 +40,14 @@ def install(source, web, physics):
     (web / "content.json").write_text(json.dumps(content, indent=2) + "\n")
     corpus.append(dict(steps=1, content=dict(content, fields=dict(scale=.5))))
     capabilities = dict(rewind=dict(protocol="bloodsport.rewind.1", max_bytes=1048576)) if physics else {}
+    if physics:
+        capabilities["search"] = dict(protocol="bloodsport.search.1", checkpoint=snapshot,
+            actions={"wait": dict(steps=8), "short": dict(steps=4), "jump": dict(steps=8, key="Space")},
+            initial=["wait"], legal="controls.legal", observe=["tick", "body.y", "body.vy"],
+            choices=[dict(when=dict(stream="body.y", within=[0, .299]), names=["wait", "short", "jump"]),
+                     dict(when=dict(stream="body.vy", within=[.1, 10]), names=["short", "wait"])],
+            objectives=dict(ascent=[dict(stream="body.y", within=[1.5, 2.5]),
+                                    dict(stream="body.vy", within=[1, 5])]))
     return dict(**capabilities, diagnosis=dict(protocol="bloodsport.host-diagnosis.1", snapshot=snapshot,
                                streams={name: "integer" if name in ("tick", "frame", "generation") else "number"
                                         for name in ("tick", "frame", "generation", "x", "y", "radius", "error")}),

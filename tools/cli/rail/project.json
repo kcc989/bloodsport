@@ -24,6 +24,7 @@
   },
   "search":{
     "protocol":"bloodsport.search.1",
+    "checkpoint":"rail.v1",
     "initial":["creep","approach"],
     "legal":"controls.legal",
     "observe":["train.block","train.returning","signal.waits"],

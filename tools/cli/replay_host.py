@@ -62,20 +62,24 @@ def sample(request):
             raise ValueError("invalid native pointer checkpoint")
         pointer, generation, scale = saved["pointer"], saved["generation"], saved["scale"]
         tick = saved["frames"]
+
+    def save(i):
+        buffer = c.create_string_buffer(1048576)
+        scene.launch_save.argtypes = [Ids, Size, c.c_void_p, Size]
+        length = scene.launch_save(ids, 2, buffer, len(buffer))
+        if not 0 < length <= len(buffer):
+            raise ValueError("solver rejected save")
+        return dict(snapshot="launch.1.rapier.00160001", frames=i, generation=generation,
+                    scale=scale, tick=tick, held=held,
+                    data=base64.b64encode(buffer.raw[:length]).decode())
+
     try:
         for i, (cmd, surface) in enumerate(zip(request["commands"], request["surfaces"], strict=True)):
             w, h = surface
             if saved and i < request["restore_at"]:
                 continue
             if launch and i == request.get("save_at"):
-                buffer = c.create_string_buffer(1048576)
-                scene.launch_save.argtypes = [Ids, Size, c.c_void_p, Size]
-                length = scene.launch_save(ids, 2, buffer, len(buffer))
-                if not 0 < length <= len(buffer):
-                    raise ValueError("solver rejected save")
-                checkpoint = dict(snapshot="launch.1.rapier.00160001", frames=i, generation=generation,
-                                  scale=scale, tick=tick, held=held,
-                                  data=base64.b64encode(buffer.raw[:length]).decode())
+                checkpoint = save(i)
             if launch and not saved and i == request.get("restore_at"):
                 ids = restore(scene, ids)
             if "input" in cmd:
@@ -127,11 +131,16 @@ def sample(request):
                 scene.launch_component.argtypes = [Ids, Size, U32]
                 scene.launch_component.restype = F32
                 for axis, name in enumerate(CHANNELS):
-                    row["body." + name] = scene.launch_component(ids, 2, axis)
+                    if "observe" not in request or "body." + name in request["observe"]:
+                        row["body." + name] = scene.launch_component(ids, 2, axis)
             if request.get("save_pointer"):
                 checkpoints.append(dict(snapshot="pointer.1", frames=i+1, generation=generation, scale=scale,
                                         pointer=pointer))
+            if "observe" in request:
+                row = {k: row[k] for k in request["observe"]}
             rows.append({k: exact_number(v) for k, v in row.items()})
+        if launch and request.get("save_at") == len(request["commands"]):
+            checkpoint = save(len(request["commands"]))
     finally:
         if launch and scene.launch_close(ids, 2) != 1:
             raise ValueError("cannot close world")
@@ -141,4 +150,8 @@ def sample(request):
 
 
 if __name__ == "__main__":
-    print(json.dumps(sample(json.load(sys.stdin)), allow_nan=False))
+    if sys.argv[1:] == ["--local-batch"]:
+        for line in sys.stdin.buffer:
+            print(json.dumps(sample(json.loads(line)), allow_nan=False), flush=True)
+    else:
+        print(json.dumps(sample(json.load(sys.stdin)), allow_nan=False))
