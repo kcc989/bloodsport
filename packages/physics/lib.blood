@@ -67,6 +67,7 @@ pub extern service Solver {
     fn pair(w: u32, a: u32, b: u32) -> u32 = "bsp_pair"
     fn velocity(w: u32, key: u32, x: f32, y: f32, z: f32) -> u32 = "bsp_velocity"
     fn component(w: u32, key: u32, axis: u32) -> f32 = "bsp_component"
+    fn vectors(w: u32, a: u32, b: u32, mode: u32) -> u64 = "bsp_vectors"
     fn ray(w: u32, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, limit: f32, mask: u32, membership: u32, sensors: u32, exclude: u32) -> u64 = "bsp_filtered_ray"
     fn normal(w: u32, axis: u32) -> f32 = "bsp_normal"
     fn event(w: u32, index: u32, field: u32) -> u32 = "bsp_event"

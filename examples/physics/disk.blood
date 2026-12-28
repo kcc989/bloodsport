@@ -9,16 +9,21 @@ priv fn trace_after_save(w: physics.World, mut trace: [u32]) -> bool needs { phy
     let loads = w.loads(rotor).get()?
     let d = w.dynamics(rotor).get()?
     if loads.force.x!=4.0 || loads.torque.z!= -3.0 || d.gravity_scale!=0.0 || d.angular_damping!=0.125 || d.linear_damping!=0.25 { return false }
+    let bodies = [scene.floor,scene.ball,rotor]
+    let positions = [physics.Vector {},physics.Vector {},physics.Vector {}]
+    let velocities = [physics.Vector {},physics.Vector {},physics.Vector {}]
     for i in 0u32..240u32 {
         if i==60 && !w.clear_forces(rotor) { return false }
         if i==120 && !w.clear_torques(rotor) { return false }
         if !advance(scene, 80 + i) { return false }
+        if !w.positions_into(bodies,mut positions) || !w.velocities_into(bodies,mut velocities) { return false }
+        if positions[1].y.to_bits()!=w.position(scene.ball).get()?.y.to_bits() || velocities[2].x.to_bits()!=w.velocity(rotor).get()?.x.to_bits() { return false }
         let base = i.to_u64() * 5
-        trace[base] = w.position(scene.ball).get()?.y.to_bits()
-        trace[base + 1] = w.velocity(scene.ball).get()?.y.to_bits()
+        trace[base] = positions[1].y.to_bits()
+        trace[base + 1] = velocities[1].y.to_bits()
         let events = w.events()
         trace[base + 2] = events.len().to_u32()
-        let x = w.velocity(rotor).get()?.x
+        let x = velocities[2].x
         let spin = w.angular_velocity(rotor).get()?.z
         if i==59 && !(x>1.7 && x<1.9 && spin< -12.0 && spin> -14.0) { return false }
         trace[base + 3] = x.to_bits()
