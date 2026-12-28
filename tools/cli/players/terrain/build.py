@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as directory:
     deps: [Dep { name: "physics", allow_ffi: true }]
     ffi: Ffi {
         ''' + link + '''
-        symbols: ["sandbox_open", "sandbox_control", "sandbox_lines", "terrain_read"]
+        symbols: ["sandbox_open", "sandbox_control", "sandbox_lines", "sandbox_joint", "sandbox_loads", "terrain_read"]
     }
 }
 ''')

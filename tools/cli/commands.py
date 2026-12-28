@@ -213,20 +213,8 @@ def main():
     diff.add_argument("baseline", type=Path)
     diff.add_argument("candidate", type=Path)
     diff.add_argument("--atol", type=float, default=0.0)
-    contacts = subs.add_parser("manifolds", help="compare grouped solver points from matching play inputs")
-    contacts.add_argument("baseline", type=Path)
-    contacts.add_argument("candidate", type=Path)
-    contacts.add_argument("--graph", required=True, help="graph digest key in trace provenance")
-    contacts.add_argument("--output", type=Path, required=True, help="new comparison timeline directory")
-    contacts.add_argument("--pose-atol", type=float, help="also compare seven pose components")
-    contacts.add_argument("--atol", type=float, default=0.0, help="absolute per-field tolerance")
     summary = subs.add_parser("summarize", help="group benchmark and sampling reports by configuration")
     summary.add_argument("reports", type=Path, nargs="+")
-    export = subs.add_parser("export-session", help="export verified session metadata with optional reviewed data")
-    export.add_argument("--session", type=Path, required=True)
-    export.add_argument("--output", type=Path, required=True)
-    export.add_argument("--inputs-from", type=Path, help="include named actions validated against this suite")
-    export.add_argument("--include-frames", action="store_true", help="include rebuilt application PNGs")
     record_cmd = subs.add_parser("record", help="drive a trusted interactive player over local JSON lines")
     record_cmd.add_argument("--adapter", type=Path, required=True)
     record_cmd.add_argument("--suite", type=Path, required=True)
@@ -299,9 +287,6 @@ def dispatch(args, parser):
         import discovery
         print(json.dumps(discovery.guide(args)))
         return
-    if args.command == "export-session":
-        import session_export
-        return session_export.export(args)
     if args.command == "record":
         if args.sweep:
             import sweep
@@ -317,9 +302,6 @@ def dispatch(args, parser):
             import sweep_reduce
             return sweep_reduce.run(args)
         raise ValueError("start this command through tools/cli/bloodsport")
-    if args.command == "manifolds":
-        import manifolds
-        sys.exit(manifolds.compare(args))
     if args.command == "rewind":
         import rewind
         return rewind.run(args)

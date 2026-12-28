@@ -202,6 +202,32 @@ priv enum Verb {
         @cli.Command(help: "Name of the new scenario", default: "session")
         name: str,
     },
+    /// Export the metadata of a recording, and its actions and pictures on request
+    ExportSession {
+        @cli.Command(help: "Folder of a recording", value_name: "DIR")
+        session: str,
+        @cli.Command(help: "New folder for the export", value_name: "NEW")
+        output: str,
+        @cli.Command(help: "Include the actions if this suite names all of them", value_name: "SUITE.json")
+        inputs_from: Option<str>,
+        @cli.Command(help: "Include new copies of the visible pictures")
+        include_frames: bool,
+    },
+    /// Compare the solver contacts of two recordings with the same inputs
+    Manifolds {
+        @cli.Command(positional: true, help: "Saved trace")
+        baseline: str,
+        @cli.Command(positional: true, help: "Saved trace to compare with it")
+        candidate: str,
+        @cli.Command(help: "File name of the physics scene in the provenance of the traces")
+        graph: str,
+        @cli.Command(help: "New folder for the report and the page", value_name: "NEW")
+        output: str,
+        @cli.Command(help: "Absolute tolerance for each number of a point", default: "0", allow_hyphen_values: true)
+        atol: str,
+        @cli.Command(help: "Compare the pose too, with this absolute tolerance", allow_hyphen_values: true)
+        pose_atol: Option<str>,
+    },
     /// Save a picture for each input of a renderer
     Capture {
         @cli.Command(help: "Trusted program that draws the pictures. By default the native draw example")
@@ -456,7 +482,7 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
         .Describe { project } => project.is_some(),
         .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
         .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
-        .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => true,
+        .ExportSession { .. } | .Manifolds { .. } | .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => true,
         .Record { sweep, .. } => sweep.is_none(),
         .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
         .Doctor { .. } | .Build { .. } | .Bench { .. } | .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
@@ -489,6 +515,8 @@ priv fn name(verb: Verb) -> str {
         .Schema { .. } => "schema",
         .Sample { .. } => "sample",
         .Record { .. } => "record",
+        .ExportSession { .. } => "export-session",
+        .Manifolds { .. } => "manifolds",
         .Capture { .. } => "capture",
         .Compare { .. } => "compare",
         .Fuzz { .. } => "fuzz",
@@ -515,7 +543,7 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Audit { project, .. } => .Some(project.clone()),
         .Api { .. } | .New { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. } | .Scenario { .. }
             | .Play { .. } | .Diagnose { .. } | .Reduce { .. } | .Sample { .. }
-            | .Record { .. } | .Capture { .. } | .Compare { .. } => .None,
+            | .Record { .. } | .ExportSession { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => .None,
     }
 }
 
@@ -532,7 +560,7 @@ priv fn is_isolated(verb: Verb) -> bool {
         .Seek { isolated, .. } => isolated,
         .Api { .. } | .New { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. }
             | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } | .Reduce { .. }
-            | .Schema { .. } | .Sample { .. } | .Record { .. } | .Capture { .. } | .Compare { .. } => false,
+            | .Schema { .. } | .Sample { .. } | .Record { .. } | .ExportSession { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => false,
     }
 }
 
@@ -590,7 +618,7 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
         },
         .Api { .. } | .New { .. } | .Check { .. } | .Describe { .. } | .Doctor { .. } | .Bench { .. } | .Inspect { .. }
             | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. } | .Seek { .. }
-            | .Schema { .. } | .Sample { .. } | .Record { .. } | .Capture { .. } | .Compare { .. } => {},
+            | .Schema { .. } | .Sample { .. } | .Record { .. } | .ExportSession { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => {},
     }
     if is_isolated(verb) { out.push("--isolated") }
     add_path(mut out, "--project", project_of(verb))?
@@ -698,6 +726,18 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             record_session(RecordOptions {
                 adapter: adapter.clone(), suite: suite.clone(), output: output.clone(), name: label.clone(),
                 breakpoint: breakpoint.clone(), fps, frames, require_cadence, pipeline, offline, inputs: inputs.clone(), allow_tuning,
+            })?
+            .None
+        },
+        .ExportSession { session, output, inputs_from, include_frames } => .Some(export_session(ExportOptions {
+            session: session.clone(), output: output.clone(), inputs_from: inputs_from.clone(), include_frames,
+        })?),
+        .Manifolds { baseline, candidate, graph, output, atol, pose_atol } => {
+            let pose_tolerance: Option<f64> = .None
+            if pose_atol is .Some(given) { pose_tolerance = .Some(parse_tolerance(given)?) }
+            compare_manifolds(ManifoldOptions {
+                baseline: baseline.clone(), candidate: candidate.clone(), graph: graph.clone(), output: output.clone(),
+                tolerance: parse_tolerance(atol)?, pose_tolerance,
             })?
             .None
         },
