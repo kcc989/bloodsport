@@ -6,6 +6,9 @@ owns all three decisions. Only `physics` and `character` are required.
 
 [Open the interactive workshop guide](LAB.md) to change braking, steer the
 capsule and scrub through the two-link mechanism on Linux or Chromium.
+The [impulse and recovery lab](TUNING.md) compares mass, inertia, slope
+support and air control at 30, 60 and 120 Hz. [Save two presets](PRESETS.md)
+and export their aligned trajectories to CSV.
 
 [![Workshop in Chromium with the capsule stopped at a streamed barrier](evidence/chromium-barrier.png)](LAB.md)
 
@@ -29,7 +32,8 @@ CHROMIUM=/usr/bin/chromium examples/physics/quickstart/run.sh --web
 [run.sh](run.sh) packs the committed SDK, installs the two packages in a
 temporary workspace, builds the locked Rapier adapter and runs the Blood
 consumer. To start your own project, copy [the manifest](package.blood.in)
-and [the loop](demo.blood.in) into an app directory, dropping the `.in`
+with [the loop](demo.blood.in) and [the tuning export](tune.blood.in)
+into an app directory, dropping the `.in`
 suffixes. Keep the relative SDK paths and workspace members shown in the
 script. [replay.py](replay.py) shows native and browser hosts.
 

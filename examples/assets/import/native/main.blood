@@ -1,7 +1,8 @@
 namespace importer
 
 @derive(std.Json)
-priv struct Request { node:u64,part:u64,clip:Option<u64>,channels:bool=false,budget:u64=8388608 }
+priv struct Request { node:u64,part:u64,clip:Option<u64>,channels:bool=false,budget:u64=8388608,
+    bundle:bool=false,morph:bool=false,white_limit:f32=0.0 }
 
 priv fn export_files() needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,bloodshot.Error} {
     let glb=std.sys.Fs.read("source.glb")?
@@ -9,17 +10,30 @@ priv fn export_files() needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,b
     let key=try { std.json.decode_bytes<Request>(request.view_of())? }
         catch { _=>fail bloodshot.Error {kind:.Verify,detail:"invalid request"} }
     let pick=bloodshot.SkinSelection {node:key.node,part:key.part,clip:key.clip}
-    let pair=assets.cook_skin(glb.view_of(),pick)?
-    let m=assets.skin_manifest(glb.view_of(),pick,pair)
-    let surface=if key.channels { assets.cook_skin_channels(glb.view_of(),m,key.budget)? }
-        else { assets.cook_skin_material(glb.view_of(),m,key.budget)? }
+    let bundle=if key.bundle {
+        assets.cook_skin_bundle(glb.view_of(),pick,key.budget,key.morph,key.white_limit)?
+    } else {
+        if key.morph || key.white_limit!=0.0 {
+            fail bloodshot.Error {kind:.Verify,detail:"morph and tint options require bundle"}
+        }
+        let raw=assets.cook_skin(glb.view_of(),pick)?
+        let meta=assets.skin_manifest(glb.view_of(),pick,raw)
+        let mat=if key.channels { assets.cook_skin_channels(glb.view_of(),meta,key.budget)? }
+            else { assets.cook_skin_material(glb.view_of(),meta,key.budget)? }
+        assets.SkinBundle {pair:move raw,manifest:move meta,material:move mat,morph:[]}
+    }
+    let m=move bundle.manifest
+    let pair=move bundle.pair
+    let surface=move bundle.material
     let a=std.bytes.Bytes.new()
     let b=std.bytes.Bytes.new()
     a.push_str(std.json.encode(m))
     b.push_str(std.json.encode(surface.info))
-    if key.channels {
-        let info=assets.read_skin_channels(b.view_of(),m)?
-        let _=assets.load_manifest_skin(a.view_of(),pair.mesh.view_of(),pair.clip.view_of())?
+    if key.channels || key.bundle {
+        let info=assets.read_skin_surface(b.view_of(),m,key.white_limit)?
+        let _=assets.load_skin_bundle(a.view_of(),b.view_of(),pair.mesh.view_of(),pair.clip.view_of(),
+            bundle.morph.view_of(),key.white_limit)?
+        if bundle.morph.len()!=0 { std.sys.Fs.write_atomic("morph.bmas",bundle.morph.view_of())? }
         for i in 0..info.maps.len() {
             let slot=info.maps[i].slot
             std.sys.Fs.write_atomic("$slot.image",surface.maps[i].bytes.view_of())?

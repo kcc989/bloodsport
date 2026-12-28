@@ -2,9 +2,25 @@
 
 ## First run
 
-Try the same one-key action on Linux or in Chromium. Pulse reads a local
-two-byte file, counts presses and releases, and pauses its beat on blur.
-The application owns the binding, beat rate, loop and choice to export.
+**Already have the page open?** Choose **Use K4**. Press and release K
+twice or tap the strip twice on a touchscreen. **2/2** means two presses
+and two releases. The moving bars show time, so you can play at any pace.
+A mouse click only focuses the strip. A touch also triggers the action.
+You can use the preset without selecting a file or granting save access.
+
+| To do this | Linux window | Chromium |
+| --- | --- | --- |
+| Pause until you choose to continue | Space changes the title to Suspended | Choose **Pause** |
+| Continue after an explicit pause | Press Space again | Choose **Resume** |
+| Continue after ordinary focus loss | Focus the window | Focus the strip |
+| Finish | Escape closes live mode or commits a recording in record mode | Export first if desired. **Stop** discards the session. Reload to restart. |
+
+Both pauses reset the beat to zero. Counts continue across pauses, with
+one release added if the action was held. Use explicit pause before
+switching apps if you need to stay paused. Some environments mask
+focus changes.
+
+### Developer setup
 
 From a Bloodsport checkout with Bash and Blood 0.0.25 on PATH, choose a
 new destination. Staging copies local sources into a self-contained
@@ -19,20 +35,66 @@ blood check
 | Choose one | Requirements | First command |
 | --- | --- | --- |
 | Linux desktop | Clang, SDL2 development files, a display and keyboard | `./run.sh live` |
-| Chromium | WASM toolchain, Python 3, Canvas 2D and FileReader | `./run.sh web` |
+| Chromium | WASM toolchain, Python 3, Canvas 2D | `./run.sh web` |
 | No display | Native compiler and an existing recording | [Run headless replay](#run-without-a-display-or-native-sdk) |
 
-In Chromium, open http://127.0.0.1:8080 and select the staged `pulse.cfg`.
-Linux loads it directly. With the window or strip focused, tap **K** twice.
-Look for **2/2** in the title or strip. Escape closes Linux live mode
-without writing a recording. **Stop** discards the browser session.
+On Linux, `live` reads the staged `pulse.cfg`. The title shows your counts.
+For the web, leave the server running and open http://127.0.0.1:8080 on
+the same machine. If the port is busy use `PORT=8123 ./run.sh web` and
+open http://127.0.0.1:8123. Ctrl+C stops the server. Opening the HTML
+directly bypasses the build and HTTP server required to load the WASM.
 
 To remap the action, run `printf J6 > second.cfg` in the staged directory.
 Run `./run.sh live second.cfg` or reload the page and select that file.
-Only J counts, at six beats per second. The default `K4` maps K at four.
-Do not add a trailing newline. Use the browser route if SDL cannot open
-a window. If the browser lacks local reads, use Linux. Neither route needs
-save permission for a live session.
+J triggers the action. The beat moves six times per second. Use exactly
+two bytes without a trailing newline. If SDL cannot open a display, use
+the web route. The browser file selectors require FileReader.
+
+### Touch and controller controls
+
+- Tap the strip on a touchscreen, press the configured key, or press
+  the south button on a standard controller. In Chromium the controller
+  may need an initial button press before it appears. Access denial
+  leaves touch and keyboard available.
+- The first input owns a press until release, cancellation, disconnect
+  or blur. Overlapping presses are ignored. Press again after release.
+  The browser ignores pad buttons already down on its first focused poll.
+- The strip fits its CSS container and samples display scale up to 3×.
+  To reproduce the mobile check, open Chromium DevTools, turn on the
+  device toolbar and choose a touch-enabled viewport at 360 × 740 with
+  device scale 2. Reload, start K4, tap the strip and rotate to landscape.
+  Check that the counts survive rotation and controls fit without sideways
+  scrolling. The loopback URL only works on the machine running the server.
+- Verified on Linux x86-64 with Xvfb, SDL virtual devices and Chromium
+  emulation. Physical touchscreens and controllers, Android, iOS, Safari,
+  native macOS and Windows have no runtime verification here.
+
+## Start from a host archive
+
+For a handoff, package a trusted committed revision and stage a new app
+against that archive. Run these commands in the checkout. The application
+sources still come from this example. Choose an unused app directory.
+
+```sh
+work=$(mktemp -d)
+python3 scripts/sdk.py "$work/hosts.tar.gz" --with-hosts
+examples/platform-runner/external/stage.sh "$work/Pulse app" --kit "$work/hosts.tar.gz"
+cd "$work/Pulse app"
+./run.sh live
+```
+
+You can substitute an existing trusted host archive and use `./run.sh web`
+instead. The installer selects headless, platform_native and platform_web
+plus dependencies. It retains the SDK lock and notices in `sdk/` and copies
+the browser adapter to `public/host.js`. Keep source edits outside `sdk/`.
+The audit compares installed bytes against the supplied archive. Verify
+the archive source independently. A kit missing either host fails staging
+without falling back to checkout packages.
+
+To test a fresh disposable installation from the checkout, use
+`examples/platform-runner/external/check-installed.sh` with the integration
+test prerequisites below. It sets the developer config to J6 and checks
+that neither the test nor the build modified it or the installed SDK.
 
 ## Record on Linux
 
@@ -61,14 +123,21 @@ failure the session is lost. Use a fresh name for the next run.
 ./run.sh web
 ```
 
-Visit http://127.0.0.1:8080 and select the staged pulse.cfg. Only public/
-is served. Focus the strip and press K. **Download** requests a new file.
+Open the local page and choose **Use K4** or select the staged `pulse.cfg`.
+Only `public/` is served. Focus the strip and press K. **Download**
+requests a new file.
 **Save as…** requires a supported secure-context picker and user activation.
 The browser may offer to replace an existing file. **Replay** checks a
 selected file in scratch storage without changing the live counts. **Stop**
 discards live input and releases the host, file requests and WASM allocation.
-Reload to start over. Move a download under the staged directory to use
-the native replay command. The app never uploads selected files.
+The app never uploads selected files. After downloading, put the file
+in the staged directory as `pulse.bsic`. For a K4 session either command
+below should print the same press and release counts.
+
+```sh
+./run.sh replay pulse.cfg pulse.bsic
+./run.sh headless K4 exact < pulse.bsic
+```
 
 ## Adapt the app
 
@@ -86,11 +155,13 @@ the native replay command. The app never uploads selected files.
   asset and create-only output capabilities. [public/app.js](public/app.js)
   checks local reads, download and picker routes. A capability check does
   not guarantee that a later request will succeed.
-- Only the selected key and focus changes enter the log. The app uses the
-  key's scancode as its source ID. It accepts those four event tags and
+- [model/action.blood](model/action.blood) maps input to the configured
+  key's edges before recording. The log contains only these edges and
+  focus changes. Touch coordinates and device IDs stay out of exports.
+  The app uses the configured key's scancode as its source ID. It accepts those four event tags and
   validates every payload before replay. Up to 256 events fit in 8,208
-  bytes. At capacity native closes, saving only in record mode. The browser freezes the log
-  for export. A snapshot ending mid-press can have unequal counts.
+  bytes. At capacity native closes, saving only in record mode. The browser freezes
+  the log for export. A snapshot ending mid-press can have unequal counts.
 - The browser copies the used prefix before calling `input.finish_checked`.
   The native loop finalizes after closing. Both rebase to zero and append
   a 12-byte BSIC trailer. `input.checked_prefix` checks CRC-32, framing and
@@ -100,8 +171,11 @@ the native replay command. The app never uploads selected files.
 
 ## Repeat the integration test
 
-Use Linux with Xvfb, xauth, xwininfo, libXtst, Python Playwright and
-Chromium installed. Set CHROMIUM to the browser executable if needed.
+For a full staged workspace use Linux with both build toolchains above,
+Xvfb, xauth, xwininfo, libXtst, Python Playwright and Chromium. The test
+exercises record mode, so its working directory needs the filesystem
+support described under [Record on Linux](#record-on-linux). Set CHROMIUM
+to the browser executable if needed.
 
 ```sh
 CHROMIUM=/usr/bin/chromium ./run.sh check
@@ -112,7 +186,12 @@ changes to your pulse.cfg survive the test. A private Xvfb receives XTest key an
 events. Headless Chromium exercises the file input and downloads. The test
 controls picker callbacks and writes to a real disposable origin file.
 It compares exports and replays each host's file on the other. Native OS
-picker dialogs, physical keyboard timing, macOS and Windows are unverified.
+picker dialogs, physical peripherals, macOS and Windows are unverified.
+The mobile test uses Chromium touch emulation at scale 2, scripted
+Gamepad snapshots and a simulated permission denial. Its two-press
+download must replay on native and headless hosts. The separate
+`check-installed.sh` also checks injected SDL touch and a virtual pad
+under the dummy video driver with SDL 2.0.18 or later.
 
 ## Run without a display or native SDK
 

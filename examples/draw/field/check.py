@@ -1,4 +1,5 @@
 """Compare the visible WebGPU canvas with native capture and a CPU oracle."""
+import argparse
 from functools import partial
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
@@ -6,6 +7,9 @@ from threading import Thread
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--helios",action="store_true",help="Only compare Helios after native.sh --helios")
+args=parser.parse_args()
 out=Path(__file__).resolve().parents[3]/"target/field"
 server=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(out/"web")))
 Thread(target=server.serve_forever,daemon=True).start()
@@ -28,6 +32,13 @@ with sync_playwright() as p:
         };
       }
     }""")
+    if args.helios:
+        import helios_test
+        helios_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
+        assert not errors,errors
+        browser.close()
+        server.shutdown()
+        raise SystemExit(0)
     page.goto(f"http://127.0.0.1:{server.server_port}/")
     canvas=page.locator("canvas")
     for name,g,x,y in [("first",0,140,100),("moved",0,240,250),("rebuilt",1,240,250),("again",2,240,250)]:

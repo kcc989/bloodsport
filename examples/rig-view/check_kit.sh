@@ -16,10 +16,26 @@ python3 scripts/sdk.py "$kit" --audit "$RIG_SDK" "${selection[@]}" >"$stage/befo
 mkdir -p "$stage/project/examples/skin"
 cp -R examples/rig-view "$stage/project/examples/"
 cp examples/skin/fixture.py "$stage/project/examples/skin/"
+if [[ ${1:-} == --crowd && -f target/Knight.glb ]]; then
+    mkdir -p "$stage/project/target"
+    cp target/Knight.glb "$stage/project/target/"
+fi
 (
     cd "$stage/project"
     unset RIG_SHELL RIG_KNIGHT RIG_STUDIO RIG_MORPH RIG_PAINT RIG_LOD RIG_FRAMES RIG_COOKED
+    if [[ ${1:-} == --crowd ]]; then
+        examples/rig-view/crowd.sh --allow-software
+        python3 examples/rig-view/check_report.py target/rig-view/crowd.log
+        python3 examples/rig-view/check_dense.py --crowd
+        mkdir -p "$root/target/rig-view"
+        cp target/rig-view/crowd.{log,json} target/rig-view/crowd-web.json "$root/target/rig-view/"
+        exit 0
+    fi
     examples/rig-view/build.sh
+    if [[ ${1:-} == --reuse ]]; then
+        RIG_CPU=0 RIG_LOW=0 examples/rig-view/native.sh --reuse | tee target/rig-view/reuse.log
+        python3 examples/rig-view/check_reuse.py
+    fi
     RIG_CPU=0 RIG_LOW=0 examples/rig-view/native.sh
     python3 examples/rig-view/check_web.py --compare
     RIG_CPU=1 RIG_LOW=1 examples/rig-view/native.sh

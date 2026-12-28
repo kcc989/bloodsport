@@ -4,7 +4,7 @@ namespace reader
 /// missing, truncated, stale, corrupt or incompatible replacements.
 priv fn publish(slot:u32,manifest:[u8],material:[u8],texture:[u8],candidate:[u8],mut rgba:[u8])
     -> u32 fails { bloodshot.Error,assets.CatalogError } {
-    let info=assets.read_skin_channels(material,assets.read_manifest(manifest)?)?
+    let info=assets.read_skin_surface(material,assets.read_manifest(manifest)?,white_limit())?
     if slot==0 && info.image_format=="none" {
         if texture.len!=0 || candidate.len!=0 || rgba.len!=4 { return 0 }
         for i in 0..4 { rgba[i]=255 }
@@ -47,10 +47,11 @@ pub fn publish_map(slot:u32,manifest:[u8],material:[u8],texture:[u8],candidate:[
     try { publish(slot,manifest,material,texture,candidate,mut rgba)? } catch { _=>0u32 }
 }
 
-priv fn frame(manifest:[u8],material:[u8],mesh:[u8],clip:[u8],seconds:f32,
+priv fn frame(manifest:[u8],material:[u8],mesh:[u8],clip:[u8],record:[u8],seconds:f32,gain:f32,
     mut vertices:[f32],mut indices:[u32]) -> u32 fails { bloodshot.Error,animation.SkinError } {
-    let info=assets.read_skin_channels(material,assets.read_manifest(manifest)?)?
-    let rig=assets.load_manifest_skin(manifest,mesh,clip)?
+    let info=assets.read_skin_surface(material,assets.read_manifest(manifest)?,white_limit())?
+    let bundle=assets.load_skin_bundle(manifest,material,mesh,clip,record,white_limit())?
+    let rig=move bundle.rig
     let n=rig.mesh.positions.len()
     let joints=rig.joints.len()
     let nodes=rig.nodes.len()
@@ -60,6 +61,22 @@ priv fn frame(manifest:[u8],material:[u8],mesh:[u8],clip:[u8],seconds:f32,
     for i in 0..nodes { world.push(bloodshot.Transform3D {}) }
     for i in 0..joints { palette.push(bloodshot.Transform3D {}) }
     animation.sample_skin(rig,seconds,mut world.items.slice_mut(0,nodes),mut palette.items.slice_mut(0,joints))?
+    if bundle.morph is .Some(m) {
+        let weights:Vec<f32> = []
+        for i in 0..m.targets.len() { weights.push(0.0) }
+        animation.morph_weights(m,seconds,mut weights.items.slice_mut(0,m.targets.len()))?
+        for target in 0..weights.len() { weights[target]*=gain }
+        let positions:Vec<bloodshot.V3> = Vec.with_capacity(n)
+        let normals:Vec<bloodshot.V3> = Vec.with_capacity(n)
+        for i in 0..n {
+            positions.push(bloodshot.v3(0.0,0.0,0.0))
+            normals.push(bloodshot.v3(0.0,0.0,0.0))
+        }
+        animation.morph_vectors(m,.Position,weights.view_of(),rig.mesh.positions.view_of(),mut positions.items.slice_mut(0,n))?
+        animation.morph_vectors(m,.Normal,weights.view_of(),rig.mesh.normals.view_of(),mut normals.items.slice_mut(0,n))?
+        rig.mesh.positions=move positions
+        rig.mesh.normals=move normals
+    }
     for i in 0..n {
         let map=animation.surface_map(rig.influences[i],palette.view_of())?
         let p=map.model.point(rig.mesh.positions[i])
@@ -74,7 +91,7 @@ priv fn frame(manifest:[u8],material:[u8],mesh:[u8],clip:[u8],seconds:f32,
 }
 
 @export("draw_skin")
-pub fn draw_skin(manifest:[u8],material:[u8],mesh:[u8],clip:[u8],seconds:f32,
+pub fn draw_skin(manifest:[u8],material:[u8],mesh:[u8],clip:[u8],record:[u8],seconds:f32,gain:f32,
     mut vertices:[f32],mut indices:[u32]) -> u32 {
-    try { frame(manifest,material,mesh,clip,seconds,mut vertices,mut indices)? } catch { _=>0u32 }
+    try { frame(manifest,material,mesh,clip,record,seconds,gain,mut vertices,mut indices)? } catch { _=>0u32 }
 }

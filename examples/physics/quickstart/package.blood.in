@@ -4,5 +4,5 @@ Package {
         Dep { name:"physics", source:.Path { path:"../sdk/packages/physics" }, allow_ffi:true }
         Dep { name:"character", source:.Path { path:"../sdk/packages/physics/character" }, allow_ffi:true }
     ]
-    ffi: Ffi { symbols:["workshop_replay","workshop_lab"] }
+    ffi: Ffi { symbols:["workshop_replay","workshop_lab","workshop_tune","workshop_cadence"] }
 }

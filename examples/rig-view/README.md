@@ -1,5 +1,11 @@
 # Survey crew
 
+See the [graphics gallery](../draw/GALLERY.md) for visual previews of the mesh and command examples.
+
+See [profiling 50 and 200 animated characters](CROWD.md) for headless Linux and Apple Silicon commands and optional pass timestamps.
+
+See [incremental rig updates](REUSE.md) for the installed SDK comparison of moving poses and camera orbits.
+
 See [all-source lighting](FULL.md) for optional opaque shading with up to 256 local lights.
 
 See [light budgets](MANY.md) and [material range lists](RECEIVERS.md) for selecting sources from larger scenes.
@@ -334,3 +340,31 @@ pass dominated at every count on this shared CPU.
 | 1 | 50.05 | 0.56 | 4.11 | 48.53 |
 | 10 | 71.65 | 1.20 | 3.48 | 69.66 |
 | 50 | 203.17 | 5.40 | 21.86 | 177.08 |
+
+## Software timestamp check
+
+The lit-only host installation at `33ec5fd` exposed timestamp queries on
+both tested Linux CPU adapters. Both reported 1 ns per tick. That value
+converts counters to elapsed time and does not establish timer precision.
+The [SwiftShader log](evidence/timer-swiftshader.txt) and
+[llvmpipe log](evidence/timer-llvmpipe.txt) come from the same installed
+build and the `--timer` command above. Regenerate each summary with
+`python3 examples/rig-view/report.py examples/rig-view/evidence/timer-llvmpipe.txt`
+or substitute the other log.
+
+| CPU adapter | Robots | Completion | Skin | Shadow | Camera |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SwiftShader | 1 | 192.51 | 2.42 | 10.18 | 91.48 |
+| SwiftShader | 10 | 133.35 | 2.40 | 5.94 | 95.15 |
+| SwiftShader | 50 | 160.99 | 7.81 | 18.92 | 145.43 |
+| llvmpipe | 1 | 145.08 | 2.32 | 22.35 | 30.17 |
+| llvmpipe | 10 | 53.03 | 1.81 | 13.22 | 31.49 |
+| llvmpipe | 50 | 134.01 | 3.23 | 19.82 | 56.27 |
+
+Units are p95 milliseconds over 20 frames after five warmups, at 960×540
+with a 1024² shadow map. Completion includes Blood preparation, recording,
+submission and queue drain. The last three columns use independent pass
+timestamps. Timing excludes mapped reads and presentation. The shared CPU
+had large scheduling variations, including slower single-robot completion
+than ten-robot completion. These runs verify query support and reporting.
+Use the [hardware profile](CROWD.md) for a device-specific measurement.

@@ -1,6 +1,10 @@
 # Native Detour path query
 
-Run `examples/nav/run.sh` from the repo with Linux, Blood 0.0.25, Clang 19,
+Start with [one mesh and two goals](../../examples/nav/README.md)
+using `examples/nav/run.sh --first`. Set BLOOD to an absolute compiler
+path or use `scripts/bootstrap.sh`.
+
+Run the full `examples/nav/run.sh` from the repo with Linux, Blood 0.0.25, Clang 19,
 Git, ar and g++ (C++17). The first run fetches Recast Navigation v1.6.0.
 Set RECAST_SOURCE to an absolute path to a clean pinned checkout for offline use.
 The script builds the static library, checks an isolated two-package workspace,

@@ -37,6 +37,7 @@ static void profile(Capture c, LitPass *pass, unsigned n) {
 }
 
 #include "timer.h"
+#include "reuse.h"
 #include "compact.h"
 #include "dense.h"
 #include "spot.h"
@@ -44,13 +45,18 @@ static void profile(Capture c, LitPass *pass, unsigned n) {
 #include "full.h"
 
 int main(int argc, char **argv) {
+  if (argc==2 && !strcmp(argv[1],"--reuse")) { load_rig(); return reuse_bench(); }
   if (argc==2 && !strcmp(argv[1],"--full")) { load_rig(); return full_bench(); }
   if (argc==2 && !strcmp(argv[1],"--many")) { load_rig(); return many_bench(); }
   if (argc==2 && !strcmp(argv[1],"--spot")) { load_rig(); return spot_bench(); }
   if (argc==2 && !strcmp(argv[1],"--compact")) { load_rig(); return compact_bench(); }
+  if (argc==2 && !strcmp(argv[1],"--crowd")) {
+    load_rig();
+    return dense_bench(true,false,true);
+  }
   if (argc==2 && (!strcmp(argv[1],"--dense") || !strcmp(argv[1],"--moving") || !strcmp(argv[1],"--pixels"))) {
     load_rig();
-    return dense_bench(strcmp(argv[1],"--dense")!=0,!strcmp(argv[1],"--pixels"));
+    return dense_bench(strcmp(argv[1],"--dense")!=0,!strcmp(argv[1],"--pixels"),false);
   }
   if (argc==2 && !strcmp(argv[1],"--dynamic")) { load_rig(); return dynamic_bench(); }
   bool bench = argc == 2 && !strcmp(argv[1], "--bench");

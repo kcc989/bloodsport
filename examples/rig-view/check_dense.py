@@ -7,7 +7,8 @@ import json
 import sys
 
 pixels="--pixels" in sys.argv
-moving=pixels or "--moving" in sys.argv
+crowd="--crowd" in sys.argv
+moving=crowd or pixels or "--moving" in sys.argv
 mode="pixels" if pixels else "moving" if moving else "dense"
 
 from PIL import Image, ImageChops
@@ -26,10 +27,32 @@ with sync_playwright() as runner:
     errors=[]
     page.on("pageerror",lambda error:errors.append(str(error)))
     base=f"http://127.0.0.1:{server.server_port}/compact.html?{mode}"
+    if crowd:
+        mode="crowd"
+        page.add_init_script("""{
+          const live=new Map();
+          for(const [type,method,resource] of [
+            [GPUAdapter,"requestDevice",GPUDevice],[GPUDevice,"createBuffer",GPUBuffer],
+            [GPUDevice,"createTexture",GPUTexture],[GPUDevice,"createQuerySet",GPUQuerySet]]) {
+            const create=type.prototype[method],destroy=resource.prototype.destroy;
+            type.prototype[method]=function(...args){
+              const result=create.apply(this,args);
+              if(method==="requestDevice") result.then(x=>live.set(x,method));
+              else live.set(result,method);
+              return result;
+            };
+            resource.prototype.destroy=function(...args){
+              live.delete(this);
+              return destroy.apply(this,args);
+            };
+          }
+          window.resources=()=>[...live.values()].sort();
+        }""")
     page.goto(base+"&probe")
     page.wait_for_function("window.failure || typeof window.frame==='function'")
     assert not page.evaluate("window.failure"),page.locator("output").inner_text()
-    for count in [50,200,1000]:
+    lifetime=None
+    for count in ([50,200] if crowd else [50,200,1000]):
         for nearby in ([count] if moving else [count,count//2]):
             n=nearby+int(nearby<count)
             for sample in range(4):
@@ -38,6 +61,13 @@ with sync_playwright() as runner:
                 for side in range(2):
                     reuse=side^(sample%2)
                     result=page.evaluate("args=>frame(...args)",[count,nearby,sample*.08,reuse])
+                    if crowd:
+                        current=page.evaluate("resources()")
+                        if lifetime is None:
+                            lifetime=current
+                            assert current.count("requestDevice")==1 and "createTexture" in current
+                            assert "createBuffer" in current and current.count("createQuerySet")==int(len(result)==8)
+                        assert current==lifetime
                     fine=result.pop(0) if pixels else nearby
                     if pixels:
                         assert fine==(count if not reuse else {50:[50]*4,200:[80,60,0,60],1000:[0]*4}[count][sample])
@@ -71,6 +101,11 @@ with sync_playwright() as runner:
                     assert image.tobytes()!=previous.tobytes()
                 previous=image
             print(tag,"passed",flush=True)
+    if crowd:
+        assert not errors and not page.evaluate("window.failure"),errors
+        remaining=page.evaluate("()=>{dispatchEvent(new PageTransitionEvent('pagehide'));return resources()}")
+        assert not remaining,remaining
+        print("crowd resources",lifetime,"after close",remaining)
     page.goto(base)
     if pixels:
         page.get_by_text("LOD · 50 fine",exact=False).wait_for()

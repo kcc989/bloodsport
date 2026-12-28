@@ -234,11 +234,18 @@ priv fn terrain_exceptions(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.n
 priv fn terrain_us() -> u64 needs {Player} {Player.elapsed().to_u64()}
 
 priv fn terrain_line(mut r:Routes,i:u64,mut line:[f32]) -> bool needs {nav_web.Browser} {
+    terrain_path(mut r,i,mut line)==2
+}
+
+priv fn terrain_path(mut r:Routes,i:u64,mut line:[f32]) -> u64 needs {nav_web.Browser} {
     let empty:Vec<f32>=[]
-    nav_web.Browser.follow(r.key,r.paths[i],empty,mut line)==2
+    let n=nav_web.Browser.follow(r.key,r.paths[i],empty,mut line)
+    if n<=0 {0} else {n.to_u64()}
 }
 
 priv fn retire_grade(mut r:Routes) -> bool needs {nav_web.Browser} {
     r.previous=r.key
-    nav_web.Browser.release(r.key)!=0 && (r.paths.len()==0 || inspect(mut r,0,true))
+    if nav_web.Browser.release(r.key)==0 {return false}
+    for i in 0..r.paths.len() {if !inspect(mut r,i,true) {return false}}
+    true
 }

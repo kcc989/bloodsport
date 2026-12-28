@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 CLI = HERE.parent / "bloodsport"
 sys.path.insert(0, str(HERE.parent))
 import projects
-from recording import actions, surfaces
+from recording import actions, surfaces, timelines
 from recording.actions import require
 from recording.observations import Observer
 
@@ -56,13 +56,15 @@ def check_capture(replay):
     data = MAP.read(replay/"actions.json")
     _, marks = project(data)
     saved = read(replay/"receipt.json")
-    require(type(saved) is dict and saved.get("format") in ("rail.capture.1","rail.capture.2")
+    require(type(saved) is dict and saved.get("format") in ("rail.capture.1","rail.capture.2","rail.capture.3")
             and saved.get("ticks") == MAP.ticks and json.dumps(saved.get("marks")) == json.dumps(marks),
             "stale receipt")
     names = {"actions.json","inputs.json","trace.json",*(f"{tick}.png" for tick in marks)}
-    if saved["format"] == "rail.capture.2":
+    if saved["format"] != "rail.capture.1":
         require(saved.get("origin") in ("native","browser"),"unknown recorded host")
         names.add("observations.json")
+        if saved["format"]=="rail.capture.3":
+            names.add("timeline.json")
     require(saved.get("files") == {name: sha(replay/name) for name in names}, "corrupt capture")
     return data, saved
 
@@ -175,7 +177,7 @@ def run(app, output, host, replay, observe=False):
         tmp = Path(folder)
         if replay:
             data, saved = check_capture(replay)
-            if saved["format"]=="rail.capture.2":
+            if saved["format"]!="rail.capture.1":
                 host = saved["origin"]
                 report = read(replay/"observations.json")
         # Freeze one source set for the CLI and both view builds.
@@ -232,17 +234,23 @@ def run(app, output, host, replay, observe=False):
         if report is not None:
             digest = sha(out/"actions.json")
             rebuilt.verify(report,digest)
-            write(out/"observations.json",rebuilt.report(digest))
+            if not replay or saved["format"]=="rail.capture.3":
+                for name, raw in timelines.encode(rebuilt.report(digest), host, identity["sources_sha256"],
+                                                  identity["compiler"]).items():
+                    (out/name).write_bytes(raw)
+            else:
+                write(out/"observations.json",rebuilt.report(digest))
         receipt = dict(format="rail.capture.1", marks=marks, ticks=len(rows), build=identity,
                        files={p.name: sha(p) for p in out.iterdir()})
         if report is not None:
-            receipt.update(format="rail.capture.2",origin=host)
+            receipt.update(format="rail.capture.3" if "timeline.json" in receipt["files"] else "rail.capture.2",origin=host)
         if replay:
             require(json.dumps(receipt, sort_keys=True) == json.dumps(saved, sort_keys=True),
                     "replay differs from saved capture")
         write(out/"receipt.json", receipt)
         shutil.copytree(out, output)
-        return dict(ticks=len(rows), observed=len(rebuilt), marks=marks, verified_replay=bool(replay), trace=receipt["files"]["trace.json"])
+        return dict(ticks=len(rows), observed=len(rebuilt), marks=marks, verified_replay=bool(replay),
+                    timeline_sha256=receipt["files"].get("timeline.json"), trace=receipt["files"]["trace.json"])
 
 
 def sha(path):

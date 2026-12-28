@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "rate": 60,
+  "reference": {"push": 4, "kg": 2, "inertia": 0.25, "ground": 12, "air": 1, "brake": 6, "grade": 10},
+  "current": {"push": 4, "kg": 4, "inertia": 1, "ground": 12, "air": 5, "brake": 12, "grade": 10}
+}

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from recording import surfaces
+from recording import surfaces, timelines
 from recording.observations import Observer
 
 ROOT = Path(__file__).resolve().parent
@@ -56,6 +56,19 @@ def native(tmp, surface=None):
 
 def meter():
     return Observer("meter.live.1",{"level":"integer"},rate=20,ticks=40,rgb=(136,32))
+
+
+def render(tmp, inputs):
+    """Replay the full tape offscreen. The same independent checks gate publication."""
+    step = native(tmp)
+    public = meter()
+    observed = []
+    level = 0
+    for tick,mask in enumerate(inputs):
+        level,rgb = step(level,mask,tick)
+        public.sample(tick,{"level":level},capture=lambda:rgb)
+        observed.append((mask,level,rgb))
+    return observed,public
 
 
 def capture(mapping, host, tmp, masks):
@@ -114,7 +127,16 @@ def capture(mapping, host, tmp, masks):
         raise RuntimeError("browser_unavailable") from None
 
 
-def compare(inputs, levels, digest, host, observed, dest, saved):
+def provenance():
+    files = ["workspace.blood","app/main.blood","app/driver.blood","app/package.blood","view.blood",
+             "controls.py","meter_host.py","panel.c","panel.html","recorder/recorder.json"]
+    files.extend(p.relative_to(ROOT).as_posix() for p in sorted((ROOT/"sdk/extras/clock").glob("*.blood")))
+    sources = [[name,timelines.digest((ROOT/name).read_bytes())] for name in files]
+    return (timelines.digest(json.dumps(sources).encode()),
+            subprocess.check_output(["blood","--version"],cwd=ROOT,text=True,timeout=10).strip())
+
+
+def compare(inputs, levels, digest, host, observed, dest, saved, build, *, offline=False):
     if saved:
         path = saved/"frames.json"
         if saved.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_size > 16384:
@@ -125,7 +147,12 @@ def compare(inputs, levels, digest, host, observed, dest, saved):
         host = lock.get("host")
         if host not in ("native","browser") or lock.get("actions_sha256") != digest:
             raise Divergence("invalid_receipt")
+        offline = lock.get("source") == "offline-native-rgb"
+        if offline and (host != "native" or len(lock["frames"]) != len(inputs)):
+            raise Divergence("invalid_receipt")
         expected_files = {"frames.json",*(f"{i}.ppm" for i in range(len(lock["frames"])))}
+        if "timeline_sha256" in lock:
+            expected_files.update(("timeline.json","observations.json"))
         for entry in saved.iterdir():
             if entry.name not in expected_files:
                 raise Divergence("invalid_receipt")
@@ -144,7 +171,7 @@ def compare(inputs, levels, digest, host, observed, dest, saved):
     else:
         observed,public = observed
     report = dict(format="meter.frames.1",host=host,actions_sha256=digest,frames=[],
-                  rate_hz=20,source="app-rgb",width=136,height=32)
+                  rate_hz=20,source="offline-native-rgb" if offline else "app-rgb",width=136,height=32)
     with tempfile.TemporaryDirectory() as folder:
         step = native(Path(folder))
         prior = 0
@@ -156,6 +183,15 @@ def compare(inputs, levels, digest, host, observed, dest, saved):
     for row in public.report(digest)["rows"]:
         report["frames"].append(dict(tick=row["tick"],level=row["values"]["level"],
                                      rgb_sha256=row["rgb_sha256"]))
+    if build != provenance():
+        raise Divergence("invalid_receipt")
+    if dest or (saved and "timeline_sha256" in lock):
+        files = timelines.encode(public.report(digest),host,*build)
+        report["timeline_sha256"] = timelines.digest(files["timeline.json"])
+        if saved:
+            for name,data in files.items():
+                if timelines.read(saved,name,len(data))!=data:
+                    raise Divergence("invalid_receipt")
     if saved and json.dumps(lock,sort_keys=True) != json.dumps(report,sort_keys=True):
         raise Divergence("invalid_receipt")
     if dest:
@@ -165,4 +201,7 @@ def compare(inputs, levels, digest, host, observed, dest, saved):
             for i,(_,_,rgb) in enumerate(observed):
                 (out/f"{i}.ppm").write_bytes(HEADER+rgb)
             (out/"frames.json").write_text(json.dumps(report,indent=2)+"\n")
+            for name,data in files.items():
+                (out/name).write_bytes(data)
             out.rename(dest)
+    return report.get("timeline_sha256")

@@ -59,10 +59,10 @@ def fixture():
     Path("MappedKnight.glb").write_bytes(encode(doc))
 
 
-def deliver(lib,material,first,folder,cook,inputs):
+def deliver(lib,material,first,folder,cook,inputs,textures,images):
     if not material["maps"]:
         return {}
-    assert material["schema"]==2
+    assert material["schema"] in (2,3)
     expected={"normal":1,"orm":1} if folder.name=="alien" else {"normal":.8,"orm":.7,"emissive":1}
     assert len(material["maps"])==len(expected)
     for m in material["maps"]:
@@ -70,11 +70,16 @@ def deliver(lib,material,first,folder,cook,inputs):
     result={}
     for m in material["maps"]:
         slot=m["slot"]
-        image=Path(slot+".image").read_bytes()
-        assert sha256(image).hexdigest()==m["image_sha256"]
-        artifact,meta=cook(image)
-        (folder/(slot+".bmas")).write_bytes(artifact)
-        (folder/(slot+".json")).write_bytes(meta)
+        if textures:
+            image=images[m["image_sha256"]]
+            stem=folder/textures[slot]
+            artifact,meta=stem.with_suffix(".bmas").read_bytes(),stem.with_suffix(".json").read_bytes()
+        else:
+            image=Path(slot+".image").read_bytes()
+            assert sha256(image).hexdigest()==m["image_sha256"]
+            artifact,meta=cook(image)
+            (folder/(slot+".bmas")).write_bytes(artifact)
+            (folder/(slot+".json")).write_bytes(meta)
         original=Image.open(BytesIO(image)).convert("RGBA")
         rgba=np.zeros((original.height,original.width,4),np.uint8)
         def publish(index,payload):

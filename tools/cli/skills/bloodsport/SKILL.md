@@ -46,6 +46,10 @@ on explicit request in the focused app. Discard cancelled recordings.
 The starter updates its meter while recording. With explicit app frame
 capture use `--evidence NEW` on the live take, then `--verify NEW` during
 replay. Report the observed prefix separately from the full input count.
+To create [a second timeline from the same tape](../../recording/README.md#compare-a-live-take-with-a-replay),
+run `python3 controls.py --replay take.json --evidence rebuilt` with a fresh
+destination. Label the result offline native, even for browser input.
+For two saved timelines use [read-only comparison](../../MCP.md#compare-two-recorded-windows). Verify both pins, select only approved fields and distinguish an incompatible tape or incomplete window from a measured change.
 
 When the app has its own conformance host, use
 [recorded diagnosis](../../DIAGNOSE.md#compare-recorded-observations).

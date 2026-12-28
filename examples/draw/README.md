@@ -1,5 +1,7 @@
 # One Bloodshot triangle
 
+See the [graphics gallery](GALLERY.md) for playable examples, selective installations and measurement limits.
+
 See [Signal field](field/README.md) for Blood command batches, caller-authored WGSL compute and render passes, and resource lifetimes.
 
 Run from the repository root after `scripts/bootstrap.sh`. The build checks and tests

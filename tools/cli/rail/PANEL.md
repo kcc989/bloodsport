@@ -79,11 +79,13 @@ python3 "$rail/check_panel.py" "$lab/app" "$lab/proof"
 
 ## Check what rendered during the take
 
-Use `--observe` for a version 2 receipt. The original mode and older
+[Inspect the recorded public timeline](../MCP.md#read-a-pinned-live-timeline) using the CLI or MCP.
+
+Use `--observe` for a version 3 receipt. The original mode and older
 receipts still work. With the variables from above:
 
 ```sh
-python3 "$rail/console.py" "$lab/app" "$lab/live" --host browser --observe
+python3 "$rail/console.py" "$lab/app" "$lab/live" --host browser --observe > "$lab/live.json"
 python3 "$rail/console.py" "$lab/app" "$lab/check" --replay "$lab/live"
 cmp "$lab/live/observations.json" "$lab/check/observations.json"
 ```

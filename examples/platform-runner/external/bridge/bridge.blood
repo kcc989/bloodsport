@@ -24,3 +24,8 @@ pub fn web_finish(mut snapshot:[u8],used:u32) -> u32 { pulse.finish(mut snapshot
 
 @export("pulse_timing")
 pub fn timing(data:[u8],mode:i32,mut dst:[u8]) -> u32 { pulse.timing(data,mode,mut dst) }
+
+@export("pulse_action")
+pub fn route(mut owner:[u64],key:i32,tag:i32,code:i32,device:u64) -> i32 {
+    pulse.action(mut owner,key,tag,code,device)
+}

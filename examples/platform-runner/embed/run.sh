@@ -12,13 +12,14 @@ case ${1:-} in
     --installed-all)
         revision=$(git -C "$root" rev-parse HEAD)
         "$root/examples/platform-only/contract/run.sh"
+        "$base/../external/check-installed.sh"
         "$base/run.sh" --installed-check
         "$base/run.sh" --installed-soak
         if [[ $(git -C "$root" rev-parse HEAD) != "$revision" ]]; then
             echo "Checkout changed during platform validation" >&2
             exit 1
         fi
-        echo "Installed platform contract, embedding and soak passed at $revision"
+        echo "Installed platform contract, starter, embedding and soak passed at $revision"
         exit 0 ;;
     ""|--web|--installed-check|--installed-soak) ;;
     *) echo "Usage: $0 [--web|--installed-check|--installed-soak|--installed-all]" >&2; exit 2 ;;

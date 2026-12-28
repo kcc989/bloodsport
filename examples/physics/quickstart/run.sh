@@ -8,8 +8,9 @@ python3 scripts/sdk.py --with-hosts "$work/source.tar.gz"
 python3 scripts/sdk.py --install "$work/sdk" --package physics --package character "$work/source.tar.gz"
 mkdir "$work/app"
 cp examples/physics/quickstart/demo.blood.in "$work/app/demo.blood"
+cp examples/physics/quickstart/tune.blood.in "$work/app/tune.blood"
 cp examples/physics/quickstart/package.blood.in "$work/app/package.blood"
-cp examples/physics/quickstart/{replay.py,lab.py,render.py,index.html,lab.mjs} "$work/"
+cp examples/physics/quickstart/{cadence.py,pair.json,tune.html,tune.mjs,tune.py,replay.py,lab.py,render.py,index.html,lab.mjs} "$work/"
 cd "$work"
 echo 'Workspace { members: ["app","sdk/packages/physics","sdk/packages/physics/character"] }' >workspace.blood
 export CARGO_TARGET_DIR="$work/target"
@@ -37,5 +38,19 @@ if [[ " $* " == *" --lab "* ]]; then
         cp chromium-*.png "$out/"
         cp index.html lab.mjs solver.wasm workshop.wasm "$out/web/"
         echo "Web lab ready in $out/web"
+    fi
+fi
+if [[ " $* " == *" --tune "* ]]; then
+    flags=()
+    if [[ -f workshop.wasm ]]; then flags+=(--web); fi
+    python3 tune.py "${flags[@]}"
+    python3 cadence.py "${flags[@]}"
+    mkdir -p "$out"
+    cp cadence.py tune.py pair.json workshop.so "$out/"
+    if [[ -f workshop.wasm ]]; then
+        mkdir -p "$out/web"
+        cp pair.png tuning.png "$out/"
+        cp tune.html tune.mjs solver.wasm workshop.wasm "$out/web/"
+        echo "Tuning lab ready in $out/web/tune.html"
     fi
 fi

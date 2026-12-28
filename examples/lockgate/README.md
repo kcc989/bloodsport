@@ -1723,6 +1723,111 @@ rollback. The occupancy test uses one capsule moving forward on this strip.
 The example assumes matching authored inputs and does not validate arbitrary
 geometry, evacuate occupied panels or establish continuous support.
 
+### Repeated edits with occupied panels
+
+Run `python3 examples/lockgate/shuttle.py` after building Lockgate. One
+simulation thread owns three dynamic capsules, their corridors and all
+panels for up to 2,400 steps of 20 ms. Each capsule follows a straight
+lane at a nominal 3, 2.5 or 2 m/s with the same support, traction and
+gravity controller as the single-capsule example. The three bodies remain
+in the same world throughout the run.
+
+At each group arrival the app requests one grade change and retargets all
+three corridors back toward x = 3. At each poll it defers while any capsule
+extends to x = 8 or beyond. This conservative test covers all three upright
+capsules on this strip. The first vacant poll deliberately submits a duplicate
+replacement handle. Both old colliders and the return routes must stay
+usable. The app retries with a separate candidate at the next poll. It
+stages a new outbound corridor for every measured pose before publishing
+either change (+12.5% to +25%, then −12.5%). Each successful swap checks
+all three retired corridors for closure before the next movement command.
+
+The caller sets the poll cadence, request lifetime and corner lookahead.
+Expiry wins over a simultaneous poll and ends the trial without publishing.
+Chromium stages four distinct meshes up front, including a disposable one
+for the failed batch. Linux builds each candidate on demand. The driver
+checks remaining browser mesh handles at teardown. Exclusive ownership
+must span the whole swap. A post-commit invariant failure stops simulation
+without cross-system rollback.
+
+| Poll interval in steps | First edit wait including retry | Second edit wait | Final arrival step | Supported samples per capsule |
+| ---: | ---: | ---: | ---: | --- |
+| 1 | 261 | 263 | 1,552 | 1,500 / 1,509 / 1,529 |
+| 10 | 270 | 270 | 1,584 | 1,530 / 1,542 / 1,561 |
+| 50 | 350 | 300 | 1,800 | 1,747 / 1,747 / 1,773 |
+
+Waits are simulated steps. Samples include the initial pose. All three
+runs observed one, two and three occupants during deferral. The separate
+lanes produced zero sampled capsule pair contacts. These runs measure
+occupancy and floor support, with no crowd avoidance challenge.
+
+On this unobstructed strip, a 0.75 m lookahead keeps the longitudinal
+drive aimed at the destination when an intermediate corner is near or
+behind the capsule. This shortcut assumes clear straight lanes and would
+be unsafe around obstacles. With lookahead disabled, one capsule settled
+near x = 8 and the request expired after 800 steps. A 100-step deadline
+expired with all three still on the ramp. A 270-step deadline at cadence
+10 expired exactly when a rejected batch was due for retry. Native and
+Chromium matched on every trace field in all six cases (test tolerance
+below 0.001). The test checks support at arrival and counts contact
+samples, without assuming continuous support.
+
+### Turning between walls under gravity
+
+Run `python3 examples/lockgate/slalom.py` after the Lockgate build.
+The same dynamic upright capsule now weaves above, below and above
+three alternating wall footprints in XZ. Recast omits the blocked strips
+and erodes walkable space by two 0.25 m cells. Rapier has three actual
+fixed boxes. The capsule starts at (2, 4) in XZ and aims for (18, 4).
+Arrival requires support, less than 6 cm of XZ error and less than
+0.25 m/s horizontal speed.
+
+The caller selects the corner acceptance radius, approach speed, drive
+acceleration and number of extra plans. The app records up to 32 Detour
+corners per plan. It advances the cursor only within the selected XZ radius,
+aims at that corner and caps speed using remaining distance. It requests
+zero speed at the final corner. Contact normals constrain the change in
+velocity to the support plane. The app caps yaw commands at 5 rad/s and
+reads back the body's rotated +X axis. It issues no new drive or turn
+command without support.
+
+* Budget 0 keeps the +12.5% terrain throughout. Budget 1 reserves one
+  plan for a change beyond x = 8 after the capsule reaches x = 6.25.
+  This uses the same exclusive two-panel publication and retirement
+  checks as above. The new path starts at the measured foot position.
+* Budget 2 also allows one retarget when the XZ distance between the body
+  and its live Detour projection exceeds 0.40 m. The app then limits the
+  acceptance radius to 0.25 m and approach speed to 1 m/s. In this run
+  it retargeted at step 66 and published the new slope at step 139.
+  The trigger sample retains the pre-retarget projection. A failed plan
+  stops the trial. The budget counts plans, without a wall-clock deadline.
+
+The table reports pre-step samples including the initial pose. Path error
+is maximum XZ distance to the closest segment of the active corner snapshot.
+Projection error measures distance to the live corridor position returned
+by following the body each step. Heading error compares facing with actual
+XZ velocity at speeds of at least 0.5 m/s. Both movement and orientation
+come from Rapier. The 20 ms step uses two substeps.
+
+| Grade after edit | Radius m / approach m/s / drive m/s² | Plans after initial | Arrival step | Supported / wall contacts | Max path / projection error m | Mean / peak heading error ° |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Unchanged | 0.25 / 1 / 10 | 0 | 377 | 367 / 0 | 0.058 / 0.319 | 1.1 / 18.7 |
+| −12.5% | 0.25 / 1 / 10 | 1 | 371 | 353 / 0 | 0.072 / 0.319 | 1.2 / 18.7 |
+| +25% | 0.25 / 1 / 10 | 1 | 379 | 366 / 0 | 0.060 / 0.319 | 1.3 / 18.7 |
+| −12.5% | 0.25 / 1 / 4 | 1 | 634 | 632 / 0 | 0.102 / 0.196 | 2.0 / 17.2 |
+| −12.5% | 0.25 / 3 / 10 | 1 | 360 | 344 / 0 | 0.121 / 0.078 | 1.7 / 18.7 |
+| −12.5% | 1.5 / 3 / 10 | 1 | 336 | 319 / 23 | 0.559 / 9.453 | 5.2 / 45.0 |
+| −12.5% | 1.5 / 3 / 10 | 2 | 415 | 393 / 0 | 0.379 / 0.537 | 4.3 / 75.5 |
+
+The aggressive one-plan run reached the goal despite wall contacts and a
+large projection lag. Recovery reduced both at the cost of a larger peak
+heading error and 79 more steps. A zero-radius, zero-approach control stayed
+at the first corner until the 1,000-step limit. Linux and Chromium matched
+on all eight traces and path snapshots (test tolerance below 0.001).
+This example measures one capsule on an authored course. Contact counts
+sample solver pairs. They cannot establish continuous clearance or crowd
+avoidance.
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.

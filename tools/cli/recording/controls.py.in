@@ -34,10 +34,10 @@ def run(args):
     mapping = Map("meter.1", {"charge":"Space", "boost":"ArrowUp"}, rate=20, ticks=40)
     if args.status:
         return dict(info, schema=mapping.schema, actions=mapping.names)
-    if (args.evidence and not args.host) or (args.verify and not args.replay):
-        raise ValueError("use --evidence with --host or --verify with --replay")
-    if args.evidence and args.save and (args.evidence.exists() or args.evidence.is_symlink()
-                          or args.evidence.resolve() == args.save.resolve()):
+    if (args.evidence and args.sample) or (args.verify and not args.replay):
+        raise ValueError("use --evidence with --host or --replay, --verify with --replay")
+    if args.evidence and (args.evidence.exists() or args.evidence.is_symlink()
+                          or (args.save and args.evidence.resolve() == args.save.resolve())):
         raise FileExistsError
     if args.host and not args.save:
         raise ValueError("recording requires a fresh --save file")
@@ -50,9 +50,10 @@ def run(args):
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
         observed = None
-        if args.host or args.verify:
+        if args.host or args.verify or args.evidence:
             sys.path.insert(0,str(ROOT))
             import meter_host
+            build = meter_host.provenance()
         if args.host:
             tape, observed = meter_host.capture(mapping, args.host, tmp, masks)
         elif args.sample:
@@ -69,12 +70,21 @@ def run(args):
             raise ValueError("missing meter samples")
         levels = [int(row) for row in rows]
         digest = hashlib.sha256(payload).hexdigest()
-        if observed or args.verify:
-            meter_host.compare(masks(mapping,tape),levels,digest,args.host,observed,args.evidence,args.verify)
+        result = dict(schema=mapping.schema, levels=levels, actions_sha256=digest)
+        if observed or args.verify or args.evidence:
+            inputs = masks(mapping,tape)
+            host = args.host
+            if args.replay and args.evidence:
+                host = "native"
+                observed = meter_host.render(tmp,inputs)
+            pin = meter_host.compare(inputs,levels,digest,host,observed,
+                                     args.evidence,args.verify,build,offline=bool(args.replay and args.evidence))
+            if pin:
+                result["timeline_sha256"] = pin
         if args.save:
             with open(args.save,"xb",opener=lambda p,f:os.open(p,f,0o600)) as out:
                 out.write(payload)
-        return dict(schema=mapping.schema, levels=levels, actions_sha256=digest)
+        return result
 
 
 if __name__ == "__main__":
@@ -85,8 +95,9 @@ if __name__ == "__main__":
     mode.add_argument("--sample",action="store_true")
     mode.add_argument("--replay",type=Path)
     parser.add_argument("--save",type=Path)
-    parser.add_argument("--evidence",type=Path,help="new directory of observed app frames during --host")
-    parser.add_argument("--verify",type=Path,help="check saved app frames during --replay")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--evidence",type=Path,help="new directory for live frames or a full offline native replay")
+    output.add_argument("--verify",type=Path,help="check saved app frames during --replay")
     args = parser.parse_args()
     try:
         print(json.dumps(run(args)))

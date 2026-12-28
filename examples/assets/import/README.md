@@ -1,5 +1,7 @@
 # From GLB to independently loaded skin, material and animation
 
+For your own model, start with the [offline importer quickstart](MODELS.md).
+
 Run from the checkout after bootstrap with Blood 0.0.25, Python 3,
 Playwright, Chromium at `/usr/bin/chromium` and sha256sum.
 
@@ -89,6 +91,9 @@ a per-vertex bound.
 [at the pinned revision](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models)
 are RiggedSimple and CesiumMan, © 2017 Cesium,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The logo in CesiumMan is © 2015 Cesium and subject to its
+[separate trademark notice](https://github.com/KhronosGroup/glTF-Sample-Assets/blob/6927e3f720516e33929f0361d564a2c075f4b3d2/LICENSES/LicenseRef-LegalMark-Cesium.txt).
+The model license grants no independent right to reuse that mark.
 The test generates cooked derivatives and changes material JSON locally
 for rejection checks. No fixture binaries ship in the source kit.
 
@@ -100,7 +105,8 @@ cooker, then audits the installed tree before and after the run. Supply
 `target/assets/RiggedSimple.glb` from the pinned Khronos
 [GLB](https://github.com/KhronosGroup/glTF-Sample-Assets/raw/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/RiggedSimple/glTF-Binary/RiggedSimple.glb)
 and `target/Knight.glb` from [KayKit Adventurers 1.0](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/blob/672074b73ba276876a19e8816ecdc5241817ab47/addons/kaykit_character_pack_adventures/Characters/gltf/Knight.glb).
-The latter model, animations and texture are by Kay Lousberg, CC0.
+The latter model, animations and texture are by Kay Lousberg,
+[CC0 1.0](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/blob/672074b73ba276876a19e8816ecdc5241817ab47/LICENSE.txt).
 The runner checks both hashes. Install NumPy, Pillow and Python wgpu
 0.31.1 in addition to the prerequisites above.
 
@@ -314,3 +320,128 @@ the draw after rejected uploads. Both 384×384 captures matched native
 SwiftShader byte for byte. Across poses, 884 pixels changed by more
 than 12 levels. Neutralizing normals or ORM alone changed 14,515 or
 29,985 first-pose pixels by more than two levels respectively.
+
+## Full eight-mesh rig and facial animation
+
+Run `examples/assets/import/render.sh --full-rig` with the same pinned
+Alien file and dependencies as the garment test. The runner selects
+all eight skinned nodes, all four skins, the single shared material and
+clip 0. The three images below are adaptations of **Alien by Babylon.js
+Assets** under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+with [source and license information above](#authored-normal-and-orm-maps-on-a-skinned-garment).
+They use the SDK camera, lighting, tangent reconstruction and explicit
+vertex tint approximation described below. The middle image sets facial
+weights to zero for comparison.
+
+| 3.94 s | 5.13 s, zero facial weights | 5.13 s, authored weights |
+| --- | --- | --- |
+| ![Turned head](render/import-full-lit-alien-0.png) | ![Same joints without facial deformation](render/import-full-lit-alien-neutral.png) | ![Authored smile](render/import-full-lit-alien-1.png) |
+
+### Cook and restore one part
+
+For the head, place this request alongside the unmodified `source.glb`.
+
+```json
+{"node":0,"part":0,"clip":0,"budget":16777216,"bundle":true,"morph":true,"white_limit":0}
+```
+
+For nodes 1 through 7, set `morph` to false. Use `white_limit` 0.008
+for the eyes, shirt plate and teeth if the approximation is acceptable.
+The exact default of zero rejects those four selections. The textured
+lit path has no additional vertex tint input. The cooker checks every
+linear RGB multiplier before treating it as white. It stores the
+largest absolute channel difference as `white_error`, at most 2/255
+here. This bound applies to the multiplier, not the final pixels.
+OPAQUE ignores alpha. The schema 2 sampler, map and UV constraints
+continue to apply.
+
+1. Call `assets.cook_skin_bundle(source, key, budget, morph, white_limit)`
+   once per primitive. Store its skin manifest, BMAS mesh and CLP1 clip
+   separately from the schema 3 material JSON and optional MRP1 record.
+   Preserve every part's manifest even when all maps can be shared.
+   The head has a 604,036-byte morph record. A selection that requests
+   missing targets or omits existing targets fails.
+2. Authenticate both manifests. Read the material with
+   `assets.read_skin_surface(json, manifest, white_limit)` and use its
+   `morph_bytes` and `morph_sha256` to plan delivery. Restore using
+   `assets.load_skin_bundle(manifest_json, material_json, mesh, clip, record, white_limit)`.
+   Supply an empty record only for parts without morphs. The loader
+   checks payload sizes, hashes and the MRP1 link to the clip. The
+   skin-only reader cannot check a separate morph dependency. The old
+   material readers reject schema 3.
+3. Sample the joint palette and morph weights at the same caller time.
+   [The viewer](render/draw.blood) applies position and normal deltas
+   before skinning. It rebuilds tangent frames from the deformed geometry
+   and UVs instead of using authored tangent deltas. It batches only
+   compatible material bindings. The next example demonstrates opaque
+   material ranges without textures. This viewer rebuilds each pose.
+
+The [independent reference](render/authored.py) evaluates the two LINEAR
+facial channels, cubic joint rotations, inverse binds and blended normal
+transforms for 13,429 vertices. At 5.13 s the first weight is about
+1.00018 and remains unclamped. Across both authored samples, maximum
+component differences were below 9×10⁻⁸ model units for positions and
+2×10⁻⁷ for normals. The browser compares the complete frame streams
+with native, rejects missing, truncated and corrupt morph replacements,
+then redraws the committed pose. Native checks also exercise stale
+material links and stricter color limits. Switching facial weights off
+at fixed time changed 3,837 pixels by more than 12 levels in at least one
+RGB channel. Restoring the weights reproduced the original image.
+
+The two authored captures and the zero-weight control matched byte for
+byte between native and Chromium on SwiftShader. Hardware performance
+and agreement on other GPU drivers remain unverified.
+
+## Caller-ordered opaque materials
+
+The installed lit viewer accepts up to eight opaque material ranges with
+independent base color, metallic, roughness, emission and sidedness.
+Use the same lit build dependencies as above. For a three-material
+example, download the following pinned test rig once.
+
+```sh
+mkdir -p target/assets
+curl -fL https://raw.githubusercontent.com/godotengine/godot-demo-projects/64e8cd6dd1495acf1dfa1461d632b9b18abeab0e/3d/ragdoll_physics/characters/mannequiny.glb -o target/assets/mannequiny.glb
+examples/assets/import/render.sh --groups 2,0,1
+```
+
+The optional order argument must be a permutation of this rig's three
+primitive indices. The default is `2,0,1`. The runner checks the file
+digest, installs a fresh source kit and calls the [model CLI](MODELS.md)
+for node 45, clip 5. It supplies each selected part's own manifests,
+mesh, clip and index count in caller order. [Blood](render/light.blood)
+expands each range's back faces immediately after its front faces, then
+submits the partition with `gfx.material_frame`. Native and browser hosts
+use the returned packet length and the same public shader.
+
+| Run at 0.07 seconds | Run at 0.33 seconds |
+| --- | --- |
+| ![Mannequin running](render/import-lit-mannequiny-0.png) | ![Mannequin in the next stride](render/import-lit-mannequiny-1.png) |
+
+**Attribution.** Mannequiny © 2020 GDQuest and contributors
+([source and notice](https://github.com/godotengine/godot-demo-projects/blob/64e8cd6dd1495acf1dfa1461d632b9b18abeab0e/3d/ragdoll_physics/characters/mannequiny.LICENSE.md)).
+The captures use [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+They show the supplied animation with SDK camera, lighting and the
+following tint approximation. The GLB itself stays outside the kit.
+
+**Limits.** This multi-range path rejects texture maps. The single
+shared textured path retains its identity UV0 and linear repeat rules.
+The mannequin has no material textures. UV1 and COLOR_1 do not drive
+these materials. The test projects COLOR_0 to white using a 0.009
+linear channel tolerance for this fixture only. The third primitive's
+maximum error is about 0.008898 and the test verifies rejection at
+0.008. Material names are labels, not color overrides. The three
+authored materials differ in metallic and roughness factors.
+
+The test checks per-material packet factors and end offsets, verifies
+each corner's source position, and rejects incomplete, misaligned and
+oversized range lists. It changes one material's tint at a time in
+native control renders to confirm each group is visible.
+
+The default order expanded 12,597 vertices into 23,484, 59,148 and 360
+index entries across the three ranges. In first-pose controls, changing
+each tint to red affected 463, 10,281 and 28 pixels respectively by more
+than two channel levels. Both poses matched byte for byte between native
+and Chromium SwiftShader. A second run with `--groups 1,2,0` moved the
+range boundaries and reproduced both complete images exactly. These
+results cover this opaque fixture on software rendering.

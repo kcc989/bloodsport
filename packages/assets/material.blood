@@ -18,6 +18,9 @@ pub struct SkinMaterial {
     pub image_bytes:u64
     pub image_sha256:str
     pub maps:Vec<SkinMap> = []
+    pub morph_bytes:u64 = 0
+    pub morph_sha256:str = ""
+    pub white_error:f32 = 0.0
 }
 
 pub struct CookedMaterial { pub info:SkinMaterial, pub image:Vec<u8>, pub maps:Vec<SkinPayload> = [] }
@@ -28,20 +31,28 @@ priv fn surface_error(detail:str) -> bloodshot.Error {
 
 /// Use the same source and selection as cook_skin. No file access or decoding.
 pub fn cook_skin_material(source:[u8],m:SkinManifest,budget:u64) -> CookedMaterial fails { bloodshot.Error } {
-    cook_surface(source,m,budget,false)?
+    cook_surface(source,m,budget,false,.None,[])?
 }
 
 /// Strict linear-repeat skin profile with independently verified channel images.
 pub fn cook_skin_channels(source:[u8],m:SkinManifest,budget:u64) -> CookedMaterial fails { bloodshot.Error } {
-    cook_surface(source,m,budget,true)?
+    cook_surface(source,m,budget,true,.None,[])?
 }
 
-priv fn cook_surface(source:[u8],m:SkinManifest,budget:u64,maps:bool) -> CookedMaterial fails { bloodshot.Error } {
+priv fn cook_surface(source:[u8],m:SkinManifest,budget:u64,maps:bool,limit:Option<f32>,morph:[u8]) -> CookedMaterial fails { bloodshot.Error } {
     let key=bloodshot.SkinSelection {node:m.node,part:m.part,clip:m.clip}
     if !current_skin(m,source,key) { fail surface_error("skin material: stale source") }
     let file=prepare_glb(source,budget)?
     let part=file.material(m.node,m.part)?
-    let uv=file.skin_layout(part.mesh,m.part,maps)?
+    let uv=file.surface_layout(part.mesh,m.part,maps,morph.len!=0,limit is .Some(_))?
+    let error=0.0f32
+    if limit is .Some(bound) {
+        let colors=bloodshot.vertex_colors(source,part.mesh,m.part)?
+        for rgba in colors.view_of() {
+            for i in 0..3 { error=std.f32.max(error,1.0-rgba[i]) }
+        }
+        if !(bound>=error && bound<=1.0) { fail surface_error("skin: vertex tint exceeds white tolerance") }
+    }
     let f=file.core_factors(part.mesh,m.part)?
     if f.alpha!=.Opaque { fail surface_error("skin material: only OPAQUE supported") }
     if part.external is .Some(_) { fail surface_error("skin material: embedded images only") }
@@ -65,6 +76,12 @@ priv fn cook_surface(source:[u8],m:SkinManifest,budget:u64,maps:bool) -> CookedM
         result.info.schema=2
         collect_maps(file,part,mut result)?
     }
+    if limit is .Some(_) {
+        result.info.schema=3
+        result.info.white_error=error
+        result.info.morph_bytes=morph.len
+        if morph.len!=0 { result.info.morph_sha256=digest(morph) }
+    }
     move result
 }
 
@@ -77,10 +94,22 @@ pub fn read_skin_material(json:[u8],m:SkinManifest) -> SkinMaterial fails { bloo
 }
 
 pub fn read_skin_channels(json:[u8],m:SkinManifest) -> SkinMaterial fails { bloodshot.Error } {
+    let info=read_skin_surface(json,m,0.0)?
+    if info.schema==3 { fail surface_error("skin material: use surface reader") }
+    move info
+}
+
+pub fn read_skin_surface(json:[u8],m:SkinManifest,white_limit:f32) -> SkinMaterial fails { bloodshot.Error } {
     if json.len>4096 { fail surface_error("skin material: oversized manifest") }
     let info=try { std.json.decode_bytes<SkinMaterial>(json)? }
         catch { _=>fail surface_error("skin material: invalid JSON") }
     check_maps(info)?
+    if !(info.white_error>=0.0 && info.white_error<=white_limit && white_limit<=1.0) ||
+        (info.schema!=3 && (info.morph_bytes!=0 || info.white_error!=0.0)) ||
+        (info.morph_bytes==0 && info.morph_sha256!="") ||
+        (info.morph_bytes!=0 && (info.morph_bytes<120 || info.morph_bytes>1073741824 || !digest_text(info.morph_sha256))) {
+        fail surface_error("skin: invalid morph or tint policy")
+    }
     if info.dependency_sha256!=m.dependency_sha256 || info.mesh_sha256!=m.mesh_sha256 ||
         info.base.len()!=4 || info.emissive.len()!=3 || !digest_text(info.image_sha256) {
         fail surface_error("skin material: invalid schema or selection")

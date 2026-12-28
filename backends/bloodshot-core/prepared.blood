@@ -233,15 +233,20 @@ pub fn PreparedGltf.skin_uv0(file:PreparedGltf,mesh:u64,part:u64) -> bool fails 
 }
 
 pub fn PreparedGltf.skin_layout(file:PreparedGltf,mesh:u64,part:u64,maps:bool) -> bool fails { Error } {
+    file.surface_layout(mesh,part,maps,false,false)?
+}
+
+pub fn PreparedGltf.surface_layout(file:PreparedGltf,mesh:u64,part:u64,maps:bool,morph:bool,
+    checked_color:bool) -> bool fails { Error } {
     if mesh>=file.doc.meshes.len() || part>=file.doc.meshes[mesh].primitives.len() {
         fail invalid("skin material: missing primitive")
     }
     let prim=file.doc.meshes[mesh].primitives[part]
-    if prim.attributes.COLOR_0 is .Some(_) { fail invalid("skin material: vertex colors require a separate stream") }
+    if !checked_color && prim.attributes.COLOR_0 is .Some(_) { fail invalid("skin material: vertex colors require a separate stream") }
     let meta=try { std.json.decode_bytes<MorphDocument>(file.json.view_of())? }
         catch { _=>fail invalid("skin material: invalid source metadata") }
     if meta.extensionsRequired.len()!=0 { fail invalid("skin material: required extensions unsupported") }
-    if meta.meshes[mesh].primitives[part].targets.len()!=0 { fail invalid("skin material: use the morph cooker") }
+    if (meta.meshes[mesh].primitives[part].targets.len()!=0)!=morph { fail invalid("skin material: morph selection mismatch") }
     if prim.material is .Some(id) {
         if id>=file.doc.materials.len() { fail invalid("skin material: missing material") }
         let m=file.doc.materials[id]

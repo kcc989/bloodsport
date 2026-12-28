@@ -27,20 +27,24 @@ export async function show(job) {
     let count=0,indexCount=0,shared;
     for(const part of job.parts) {
       const input=await Promise.all(["manifest.json","material.json","mesh.bmas","clip.bmas"]
-        .map(f=>load(part.node+"/"+f)));
+        .map(f=>load(part.folder+"/"+f)));
       const info=JSON.parse(new TextDecoder().decode(bytes(input[1])));
+      input.push(info.morph_bytes ? await load(part.folder+"/morph.bmas") : empty);
       const keys=["schema","base","image_sha256","has_uv0","material","metallic","roughness",
                   "emissive","double_sided","maps"];
-      if(shared && keys.some(k=>JSON.stringify(shared[k])!==JSON.stringify(info[k])))
+      if(job.grouped && (!job.lit || info.image_bytes || info.maps.length))
+        throw Error("Factor-only material groups required");
+      if(!job.grouped && shared && keys.some(k=>JSON.stringify(shared[k])!==JSON.stringify(info[k])))
         throw Error("Batch mismatch");
       shared=info;
-      records.push({input,part,v:allocate(part.n*32)[0],idx:allocate(part.count*4)[0]});
+      records.push({input,part,info,v:allocate(part.n*32)[0],idx:allocate(part.count*4)[0]});
       count+=part.n;
       indexCount+=part.count;
     }
     const pixels=allocate(job.width*job.height*4);
-    const meta=shared.image_bytes ? await load("texture.json") : empty;
-    const blob=shared.image_bytes ? await load("texture.bmas") : empty;
+    const base=job.textures.base??"texture";
+    const meta=shared.image_bytes ? await load(base+".json") : empty;
+    const blob=shared.image_bytes ? await load(base+".bmas") : empty;
     function publish(data) {
       const [m,s]=records[0].input;
       return app.publish_base(...m,...s,...meta,...data,...pixels);
@@ -51,7 +55,8 @@ export async function show(job) {
     for(const desc of shared.maps??[]) {
       const index=["base","normal","orm","emissive"].indexOf(desc.slot);
       if(!job.lit || index<1) throw Error("Unsupported channel");
-      const header=await load(desc.slot+".json"), data=await load(desc.slot+".bmas");
+      const stem=job.textures[desc.slot]??desc.slot;
+      const header=await load(stem+".json"), data=await load(stem+".bmas");
       const {width,height}=JSON.parse(new TextDecoder().decode(bytes(header)));
       if(!Number.isInteger(width)||!Number.isInteger(height)||width<=0||height<=0||
          width*height>4194304) throw Error("Map budget");
@@ -63,10 +68,10 @@ export async function show(job) {
       extras.push({key,width,height,dst,data,send});
     }
     const vertices=new Float32Array(count*8), indices=new Uint32Array(indexCount);
-    function pose(time) {
+    function pose(time,gain=1) {
       let start=0,at=0;
       for(const {input,part,v,idx} of records) {
-        if(app.draw_skin(...input.flat(),time,v,part.n*8,idx,part.count)!==1) throw Error("Pose");
+        if(app.draw_skin(...input.flat(),time,gain,v,part.n*8,idx,part.count)!==1) throw Error("Pose");
         vertices.set(new Float32Array(app.memory.buffer,v,part.n*8),start*8);
         for(const id of new Uint32Array(app.memory.buffer,idx,part.count)) indices[at++]=start+id;
         start+=part.n;
@@ -83,7 +88,20 @@ export async function show(job) {
       {vertices,indices,material,rgba:bytes(pixels)});
     const drawLit=lit && makeLit();
     function makeLit() {
-      const n=indices.length*(shared.double_sided?2:1);
+      const groups=job.grouped ? records : [records[0]];
+      const n=records.reduce((total,r)=>total+r.part.count*(r.info.double_sided?2:1),0);
+      function join(slot) {
+        const result=allocate(groups.reduce((total,r)=>total+r.input[slot][1],0));
+        let at=0;
+        for(const r of groups) {
+          bytes(result).set(bytes(r.input[slot]),at);
+          at+=r.input[slot][1];
+        }
+        return result;
+      }
+      const m=join(0), s=join(1), ranges=allocate(groups.length*12);
+      new Uint32Array(app.memory.buffer,ranges[0],groups.length*3).set(groups.flatMap(
+        r=>[r.input[0][1],r.input[1][1],job.grouped?r.part.count:indices.length]));
       const positions=allocate(vertices.byteLength), ids=allocate(indices.byteLength);
       const camera=allocate(64), rows=allocate(48*n), frames=allocate(64*n), packet=allocate(544);
       const sequential=Uint32Array.from({length:n},(_,i)=>i);
@@ -92,10 +110,9 @@ export async function show(job) {
       return async ()=>{
         bytes(positions).set(new Uint8Array(vertices.buffer));
         bytes(ids).set(new Uint8Array(indices.buffer));
-        const [m,s]=records[0].input;
-        const length=app.lit_skin(...m,...s,positions[0],vertices.length,ids[0],indices.length,
+        const length=app.lit_skin(...m,...s,ranges[0],groups.length*3,positions[0],vertices.length,ids[0],indices.length,
           camera[0],1,rows[0],12*n,frames[0],16*n,packet[0],1);
-        if(length!==208) throw Error("Invalid material packet");
+        if(length!==160+48*groups.length) throw Error("Invalid material packet");
         target?.close();
         target=await lit.litTarget(canvas,device,code,sequential,n,1,n,0,{
           bind:bytes(rows),frames:true,joints:1,morph:new Float32Array(app.memory.buffer,frames[0],16*n),
@@ -109,12 +126,12 @@ export async function show(job) {
           throw Error("Lit submit rejected");
       };
     }
-    async function draw(row) {
-      pose(job.times[row]);
+    async function draw(row,gain=1) {
+      pose(job.times[row],gain);
       const offset=Math.floor(count/3)*8;
-      if(job.samples[row].some((x,i)=>Math.abs(x-vertices[offset+i])>1e-5))
+      if(gain===1 && job.samples[row].some((x,i)=>Math.abs(x-vertices[offset+i])>1e-5))
         throw Error("Position, normal or UV mismatch");
-      if(job.reference && vertices.some((x,i)=>!(Math.abs(x-job.reference[row][i])<=1e-5)))
+      if(gain===1 && job.reference && vertices.some((x,i)=>!(Math.abs(x-job.reference[row][i])<=1e-5)))
         throw Error("Full pose mismatch");
       if(lit) await drawLit();
       else {
@@ -124,6 +141,17 @@ export async function show(job) {
       await device.queue.onSubmittedWorkDone();
     }
     function reject() {
+      for(const {input,part,v,idx} of records) {
+        const [ptr,size]=input[4];
+        if(!size) continue;
+        const before=bytes([v,part.n*32]).slice();
+        bytes(input[4])[size-1]^=1;
+        for(const bad of [empty,[ptr,size-1],input[4]]) {
+          if(app.draw_skin(...input.slice(0,4).flat(),...bad,job.times[0],1,v,part.n*8,idx,part.count)!==0 ||
+             !bytes([v,part.n*32]).every((x,i)=>x===before[i])) throw Error("Morph rollback");
+        }
+        bytes(input[4])[size-1]^=1;
+      }
       for(const {dst,data,send} of extras) {
         const committed=bytes(dst).slice();
         bytes(data)[data[1]-1]^=1;
