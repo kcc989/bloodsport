@@ -147,8 +147,10 @@ See [reuse.json](reuse.json) for upstream paths, license and benchmark scope.
 ## Display controls
 
 With the canvas or SDL window focused, press F to toggle fullscreen or H
-to hide/show the cursor. Pointer lock also hides the cursor. Closing the
-host restores its prior cursor setting. Browser fullscreen requests require
+to hide/show the cursor. Pointer lock also hides the cursor. Use
+`platform_native.restore_cursor(handle)` or `host.restoreCursor()` to drop
+a visibility override. Closing the host preserves later external changes.
+See [cursor ownership](pointer/README.md#visibility-and-external-owners). Browser fullscreen requests require
 user activation and may be denied. SDL requests desktop fullscreen without
 changing monitor resolution.
 

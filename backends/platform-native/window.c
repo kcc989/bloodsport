@@ -33,7 +33,7 @@ typedef struct {
 #endif
     uint32_t id, sdl_id;
     int hidden, event_width, event_height;
-    bool minimized, obscured, owns_fullscreen;
+    bool minimized, obscured, owns_fullscreen, cursor_requested;
     size_t head, count, peak;
     uint64_t stalls;
     Record queue[QUEUE_SIZE];
@@ -87,7 +87,8 @@ static uint64_t sample_ms(void) {
     return last_now;
 }
 static int controllers;
-static int initial_cursor;
+static uint32_t cursor_owner;
+static int cursor_previous, cursor_written;
 static SDL_GameController *pads[8];
 
 static uint32_t motor_owner[8];
@@ -135,7 +136,6 @@ uint32_t bs_window_create(int32_t width, int32_t height, uint32_t flags) {
     }
     if (!live) {
         last_ms = last_now = 0;
-        initial_cursor = SDL_ShowCursor(SDL_QUERY);
         controllers = SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) == 0;
     }
     Slot *s = slots;
@@ -145,7 +145,6 @@ uint32_t bs_window_create(int32_t width, int32_t height, uint32_t flags) {
     SDL_GetWindowSize(window, &s->event_width, &s->event_height);
     s->sdl_id = SDL_GetWindowID(window);
     s->id = next_id++;
-    s->hidden = initial_cursor == SDL_DISABLE;
     ++live;
     return s->id;
 }
@@ -194,10 +193,17 @@ uint32_t bs_window_suspended(uint32_t id) {
     return !s || suspended(s);
 }
 
+static int cursor_hidden(const Slot *s) {
+    if (s->cursor_requested) return s->hidden;
+    int current = SDL_ShowCursor(SDL_QUERY);
+    if (cursor_owner && current==cursor_written) current = cursor_previous;
+    return current==SDL_DISABLE;
+}
+
 int32_t bs_window_pointer_state(uint32_t id) {
     Slot *s = lookup(id);
     if (!s) return -1;
-    return (s->hidden ? 1 : 0) | (capture_owner == id ? 2 : 0) |
+    return (cursor_hidden(s) ? 1 : 0) | (capture_owner == id ? 2 : 0) |
         (confine_owner == id && SDL_GetWindowMouseGrab(s->window) ? 8 : 0);
 }
 
@@ -238,6 +244,7 @@ int32_t bs_window_confine(uint32_t id, uint32_t enabled) {
 uint32_t bs_window_capture(uint32_t id, uint32_t enabled) {
     SDL_Window *window = bs_window_borrow(id);
     if (!window || enabled > 1 || confine_owner || (capture_owner && capture_owner != id)) return 0;
+    if (!capture_owner && SDL_GetRelativeMouseMode()) return 0;
     if (enabled && (bs_window_suspended(id) || SDL_GetKeyboardFocus() != window)) return 0;
     if (SDL_SetRelativeMouseMode(enabled ? SDL_TRUE : SDL_FALSE)) return 0;
     capture_owner = enabled ? id : 0;
@@ -325,9 +332,35 @@ uint32_t bs_window_text(uint32_t id, uint32_t enable) {
     return 1;
 }
 
+// SDL cursor visibility is process-wide. Save the value at each acquisition,
+// and never restore over a different value written by an external caller.
+static int release_cursor(uint32_t id) {
+    if (!cursor_owner || cursor_owner!=id) return 1;
+    cursor_owner = 0;
+    int current = SDL_ShowCursor(SDL_QUERY);
+    if (current<0) return 0;
+    return current!=cursor_written || current==cursor_previous ||
+           SDL_ShowCursor(cursor_previous)>=0;
+}
+
+static int apply_cursor(Slot *s) {
+    if (suspended(s) || SDL_GetKeyboardFocus()!=s->window) return 1;
+    if (cursor_owner!=s->id && !release_cursor(cursor_owner)) return 0;
+    if (!s->cursor_requested) return 1;
+    int current = SDL_ShowCursor(SDL_QUERY);
+    if (current<0) return 0;
+    int next = s->hidden ? SDL_DISABLE : SDL_ENABLE;
+    if (current!=next && SDL_ShowCursor(next)<0) return 0;
+    if (!cursor_owner || current!=cursor_written) cursor_previous = current;
+    cursor_written = next;
+    cursor_owner = s->id;
+    return 1;
+}
+
 // Even a failed driver unlock must not strand ownership on a closed window.
 static void release_input(uint32_t id) {
     stop_motors(id);
+    release_cursor(id);
     if (confine_owner == id) unconfine(lookup(id));
     if (text_owner == id) bs_window_text(id, 0);
     if (capture_owner == id) {
@@ -349,8 +382,7 @@ void bs_window_close(uint32_t id) {
     memset(s, 0, sizeof *s);
     if (--live) return;
     background = false;
-    if (initial_cursor >= 0) SDL_ShowCursor(initial_cursor);
-    SDL_SetRelativeMouseMode(SDL_FALSE);
+    release_cursor(cursor_owner);
     for (size_t i = 0; i < 8; ++i) {
         motor_owner[i] = 0;
         if (pads[i]) SDL_GameControllerClose(pads[i]);
@@ -430,6 +462,7 @@ static int pump(void) {
         case SDL_APP_TERMINATING:
         case SDL_QUIT:
             stop_motors(0);
+            release_cursor(cursor_owner);
             if (confine_owner) unconfine(lookup(confine_owner));
             if (text_owner) release_input(text_owner);
             if (capture_owner) release_input(capture_owner);
@@ -441,10 +474,10 @@ static int pump(void) {
             if (background) continue;
             background = true;
             stop_motors(0);
+            release_cursor(cursor_owner);
             if (confine_owner) unconfine(lookup(confine_owner));
             if (text_owner) release_input(text_owner);
             if (capture_owner) release_input(capture_owner);
-            SDL_ShowCursor(initial_cursor);
             broadcast = true;
             kind = 4;
             break;
@@ -454,7 +487,7 @@ static int pump(void) {
             SDL_Window *focused = SDL_GetKeyboardFocus();
             target = focused ? by_sdl(SDL_GetWindowID(focused)) : NULL;
             if (!target || suspended(target)) continue;
-            SDL_ShowCursor(target->hidden ? SDL_DISABLE : SDL_ENABLE);
+            apply_cursor(target);
             kind = 5;
             break;
         }
@@ -550,7 +583,6 @@ static int pump(void) {
                 else target->minimized = true;
                 if (paused) continue;
                 release_input(target->id);
-                if (SDL_GetKeyboardFocus() == target->window) SDL_ShowCursor(initial_cursor);
                 kind = 4;
                 break;
             }
@@ -562,7 +594,7 @@ static int pump(void) {
                 else target->minimized = false;
                 if (!paused || suspended(target)) continue;
                 if (SDL_GetKeyboardFocus() == target->window) {
-                    SDL_ShowCursor(target->hidden ? SDL_DISABLE : SDL_ENABLE);
+                    apply_cursor(target);
                     kind = 5;
                 } else {
                     kind = 6;
@@ -573,12 +605,11 @@ static int pump(void) {
             case SDL_WINDOWEVENT_FOCUS_LOST:
                 if (suspended(target)) continue;
                 release_input(target->id);
-                if (!SDL_GetKeyboardFocus()) SDL_ShowCursor(initial_cursor);
                 kind = 4;
                 break;
             case SDL_WINDOWEVENT_FOCUS_GAINED:
                 if (suspended(target)) continue;
-                SDL_ShowCursor(target->hidden ? SDL_DISABLE : SDL_ENABLE);
+                apply_cursor(target);
                 kind = 5;
                 break;
             case SDL_WINDOWEVENT_SIZE_CHANGED:
@@ -743,7 +774,7 @@ uint32_t bs_window_metrics(uint32_t id, int32_t *words, size_t count) {
     const int32_t snapshot[] = {
         index, displays, mode.w, mode.h, mode.refresh_rate, w, h, pw, ph,
         !paused && !!(flags & SDL_WINDOW_INPUT_FOCUS), !!(flags & SDL_WINDOW_FULLSCREEN),
-        capture_owner == id || lookup(id)->hidden
+        capture_owner == id || cursor_hidden(lookup(id))
     };
     memcpy(words, snapshot, sizeof snapshot);
     return 1;
@@ -782,10 +813,21 @@ uint32_t bs_window_fullscreen(uint32_t id, uint32_t enabled) {
 uint32_t bs_window_hide_cursor(uint32_t id, uint32_t hidden) {
     Slot *s = lookup(id);
     if (!s || hidden > 1) return 0;
-    if (!suspended(s) && (live == 1 || SDL_GetKeyboardFocus() == s->window) &&
-        SDL_ShowCursor(hidden ? SDL_DISABLE : SDL_ENABLE) < 0) return 0;
+    int old = s->hidden;
+    bool requested = s->cursor_requested;
     s->hidden = hidden;
-    return 1;
+    s->cursor_requested = true;
+    if (apply_cursor(s)) return 1;
+    s->hidden = old;
+    s->cursor_requested = requested;
+    return 0;
+}
+
+uint32_t bs_window_restore_cursor(uint32_t id) {
+    Slot *s = lookup(id);
+    if (!s) return 0;
+    s->cursor_requested = false;
+    return release_cursor(id);
 }
 
 // Query a fresh snapshot. Display indices may change between calls.

@@ -26,6 +26,7 @@ priv fn run(w:platform_native.Handle) -> bool needs {platform_native.Host,std.sy
                    !platform_native.set_title(w,"Relative") { return false }
             }
             if e.a==16 {
+                if !(platform_native.restore_cursor(w) is .Applied) { return false }
                 let .Some(state) = platform_native.pointer_state(w) else { return false }
                 if state.confined && !(platform_native.confine(w,false) is .Applied) { return false }
                 if state.captured && !platform_native.capture(w,false) { return false }

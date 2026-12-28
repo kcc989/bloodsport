@@ -25,10 +25,14 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
         # Keep the exit acknowledgement pending past the menu switch.
         page.evaluate("""async () => {
           const canvas=document.querySelector("canvas");
-          let owner=canvas;
+          let owner=null;
           Object.defineProperty(document,"pointerLockElement",{get:()=>owner,configurable:true});
           document.exitPointerLock=()=>{};
-          document.dispatchEvent(new Event("pointerlockchange"));
+          canvas.requestPointerLock=async()=>{
+            owner=canvas;
+            document.dispatchEvent(new Event("pointerlockchange"));
+          };
+          if(!await host.capture()) throw Error("simulated acquisition");
           host.release();
           if(host.pointerState()!==4 || await host.capture()) throw Error("reacquired during exit");
           const n=events.length;
@@ -40,9 +44,60 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
           if(events.at(-1)[0]!==3 || host.pointerState()!==0) throw Error("menu motion");
           delete document.pointerLockElement;
           delete document.exitPointerLock;
+          delete canvas.requestPointerLock;
           host();
           if(host.confine(true)!==-4) throw Error("detached");
         }""")
+        page.evaluate("""async () => {
+          const {attach}=await import("./host.js");
+          const check=(ok,label)=>{if(!ok) throw Error(label)};
+          const a=document.querySelector("canvas");
+          const b=document.createElement("canvas");
+          b.id="peer"; b.tabIndex=0;
+          document.body.appendChild(b);
+          const first=attach(a,()=>{},{width:230,height:200,high_dpi:true});
+          const peer=window.peer=attach(b,()=>{});
+          a.style.setProperty("cursor","crosshair","important");
+          b.style.cursor="wait";
+          check(first.hideCursor(true)===1 && peer.hideCursor(false)===1,"visibility");
+          b.focus();
+          a.style.width="190px";
+          const dpr=Object.getOwnPropertyDescriptor(window,"devicePixelRatio");
+          Object.defineProperty(window,"devicePixelRatio",{configurable:true,value:2});
+          check(first.refreshScale() && first.metrics()[7]===380,"new scale");
+          if(dpr) Object.defineProperty(window,"devicePixelRatio",dpr);
+          else delete window.devicePixelRatio;
+          check(first.refreshScale() && first.metrics()[7]===190,"restored scale");
+          check(first.metrics()[11]===1 && peer.metrics()[11]===0,"isolation");
+          check(first.restoreCursor()===1 && a.style.cursor==="crosshair" &&
+            a.style.getPropertyPriority("cursor")==="important","priority restore");
+          first.hideCursor(true);
+          a.style.cursor="move";
+          first();
+          check(a.style.cursor==="move" && first.restoreCursor()===-1,"external override");
+          b.style.cursor="text";
+          peer.hideCursor(true);
+          check(peer.restoreCursor()===1 && b.style.cursor==="text","new baseline");
+          const sheet=document.createElement("style");
+          sheet.textContent="#peer{cursor:crosshair!important}";
+          document.head.appendChild(sheet);
+          check(peer.hideCursor(true)===-1 && b.style.cursor==="text","CSS refusal");
+          sheet.remove();
+          check(!await peer.capture(new Event("click")),"untrusted gesture");
+          b.addEventListener("click",()=>b.requestPointerLock(),{once:true});
+        }""")
+        page.click("#peer")
+        page.wait_for_function("document.pointerLockElement===document.querySelector('#peer')",timeout=5000)
+        page.evaluate("""async () => {
+          if(await peer.capture() || (peer.pointerState()&2)) throw Error("foreign capture");
+          peer.release();
+          peer();
+          await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+          if(document.pointerLockElement!==document.querySelector("#peer")) throw Error("foreign release");
+          document.exitPointerLock();
+        }""")
+        page.wait_for_function("!document.pointerLockElement")
+        print("Chromium two canvases, priority, CSS refusal, external lock and detach passed")
         print("Chromium pointer lock, relative motion, resize, WASM menu release and delayed exit passed")
         browser.close()
     server.shutdown()
