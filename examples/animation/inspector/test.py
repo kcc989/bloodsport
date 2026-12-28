@@ -17,7 +17,12 @@ native.restype = c.c_float
 external = c.CDLL("./view.so").sample_external
 external.argtypes = [c.c_void_p,c.c_size_t]+native.argtypes
 external.restype = c.c_float
+authored = c.CDLL("./view.so").sample_program
+authored.argtypes = [c.c_void_p,c.c_size_t]+external.argtypes
+authored.restype = c.c_float
+ease = Path("web/ease.json").read_bytes()
 expected = {}
+eased = {}
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
     Thread(target=server.serve_forever,daemon=True).start()
     browser = p.chromium.launch(executable_path="/usr/bin/chromium")
@@ -56,6 +61,25 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
         assert duration>0 and rows[:stride]!=rows[16*stride:17*stride]
         browser_rows = page.evaluate("async () => Array.from((await import('./view.js')).snapshot())")
         assert max(abs(x-y) for x,y in zip(rows,browser_rows,strict=True)) < 1e-5
+        def evaluate(program):
+            return authored(program,len(program),data,len(data),None,0,i,.5,other,len(other))
+        assert evaluate(ease)==duration
+        eased[name]=other[:]
+        assert native(data,len(data),i,.5,other,len(other))==duration
+        assert max(abs(x-y) for x,y in zip(other,eased[name],strict=True))>1e-4
+        for bad in [b"",b"x"*4097,ease.replace(b'"schema": 1',b'"schema": 2'),
+                    ease.replace(b'"layer": 2',b'"layer": 3'),
+                    ease.replace(b'"mask": null',b'"mask": 0'),
+                    ease.replace(b'"parameter": 0',b'"parameter": 4'),
+                    json.dumps({"schema":1,"ops":json.loads(ease)["ops"]*9}).encode()]:
+            assert evaluate(bad)==0
+        page.select_option("#graph","Ease in")
+        slider("weight",50,"change")
+        def current():
+            return page.evaluate("async () => Array.from((await import('./view.js')).snapshot())")
+        assert max(abs(x-y) for x,y in zip(current(),eased[name],strict=True))<1e-5
+        page.select_option("#graph","Blend")
+        slider("weight",100,"change")
         assert page.locator("#time").text_content().endswith(f"/ {duration:.3f} s")
         assert page.locator("#count").text_content().startswith("0 /")
         slider("frame",16,"input")
@@ -112,6 +136,18 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
         page.select_option("#model",name)
         sampled = page.evaluate("async () => Array.from((await import('./view.js')).snapshot())")
         assert max(abs(x-y) for x,y in zip(values,sampled,strict=True)) < 1e-5
+    slider("weight",50,"change")
+    def upload(data):
+        page.set_input_files("#file",dict(name="example.json",mimeType="application/json",buffer=data))
+    upload(ease)
+    page.get_by_text("Loaded local graph").wait_for()
+    before=current()
+    assert max(abs(x-y) for x,y in zip(before,eased["Run"],strict=True))<1e-5
+    upload(ease.replace(b'"layer": 2',b'"layer": 4'))
+    page.get_by_text("Invalid graph",exact=False).wait_for()
+    assert page.locator("#graph").input_value()=="Custom" and current()==before
+    page.select_option("#model","CesiumMan")
+    assert max(abs(x-y) for x,y in zip(current(),eased["CesiumMan"],strict=True))<1e-5
     print("Verified external skin parity", list(expected))
     assert not errors,errors
     browser.close()

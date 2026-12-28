@@ -1,5 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
+<link rel="icon" href="data:,">
 <title>Bloodsport · Pose inspector</title>
 <style>
 *{box-sizing:border-box} body{background:#09141c;color:#e6f1f4;font:16px system-ui;margin:28px auto;max-width:1040px}
@@ -13,7 +14,7 @@ input,select,button{border:0;border-radius:6px;color:white;font:inherit;padding:
 input[type=range]{flex:1;min-width:0;padding:0}button{cursor:pointer}button:hover{background:#416279}
 #add{background:#55dbbb;color:#041c21;font-weight:650}#id{width:135px}
 article{padding:0;justify-content:space-between}b,output{color:#66e1c6;font-variant-numeric:tabular-nums}
-hr{width:100%;border:0;border-top:1px solid #325162;margin:18px 0}
+hr{width:100%;border:0;border-top:1px solid #325162;margin:12px 0}
 #list{overflow:auto;flex:1;margin-top:10px}#list article{padding:3px}#list button{font-size:14px}
 #status{color:#ffbe68}footer{font-size:13px;margin-top:16px}#time{width:175px}
 </style>
@@ -21,8 +22,10 @@ hr{width:100%;border:0;border-top:1px solid #325162;margin:18px 0}
 <main>
 <canvas width="600" height="500"></canvas>
 <aside>
-<h2>Local pose graph</h2>
-<article><span>0 · First pose</span><span>1 · Clip sample</span><b>→ 2 · Blend</b></article>
+<article><select id="graph" aria-label="Local pose graph"><option>Blend</option><option>Ease in</option></select>
+<button id="load">Load graph</button><input hidden type="file" id="file" accept=".json"></article>
+<small id="message" role="status"></small>
+<article><span>0 · First pose</span><span>1 · Clip sample</span><b id="result"></b></article>
 <p id="summary">22 nodes · 19 joints · 61 samples</p>
 <article>Weight <input id="weight" aria-label="Blend weight" type="range" value="100"><output id="mix"></output></article>
 <hr>

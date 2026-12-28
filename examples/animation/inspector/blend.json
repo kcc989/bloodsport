@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "ops": [
+    {"base": 0, "layer": 1, "reference": null, "parameter": 0, "mask": null}
+  ]
+}

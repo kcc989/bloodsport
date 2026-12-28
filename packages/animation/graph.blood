@@ -3,13 +3,45 @@ namespace animation
 /// Slots start with the sampled sources, followed by one result per operation.
 /// Supply a reference slot to add a delta instead of crossfading.
 /// The mask index selects a complete row in the caller's flat mask bank.
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct PoseOp {
     pub base:u64
     pub layer:u64
     pub reference:Option<u64> = .None
     pub mask:Option<u64> = .None
     pub parameter:u64
+}
+
+/// Minimum workspace sizes for a caller-authored operation list. Scratch
+/// counts LocalPose elements. Each mask row contains one float per node.
+@derive(Copy)
+pub struct PoseLayout {
+    pub scratch:u64
+    pub parameters:u64
+    pub mask_rows:u64
+}
+
+/// Check source and operation references in authored order before allocating
+/// any storage. Enforce application budgets on the returned counts.
+@budget(max_heap_allocs: 0)
+pub fn pose_layout(ops:[PoseOp], sources:u64) -> PoseLayout fails { SkinError } {
+    let max = 0xffffffffffffffffu64
+    if sources == 0 || ops.len == 0 || sources > max-ops.len { fail SkinError.Output }
+    let parameters = 0u64
+    let masks = 0u64
+    for i in 0..ops.len {
+        let op = ops[i]
+        let slot = sources+i
+        if op.base >= slot || op.layer >= slot { fail SkinError.Hierarchy }
+        if op.reference is .Some(r) { if r >= slot { fail SkinError.Hierarchy } }
+        if op.parameter == max { fail SkinError.Output }
+        if op.parameter >= parameters { parameters = op.parameter+1 }
+        if op.mask is .Some(m) {
+            if m == max { fail SkinError.Output }
+            if m >= masks { masks = m+1 }
+        }
+    }
+    PoseLayout { scratch:sources+ops.len,parameters,mask_rows:masks }
 }
 
 /// Evaluate in authored order. Each source has out.len nodes in matching
@@ -25,19 +57,16 @@ pub fn pose_graph(ops:[PoseOp], sources:[LocalPose], parameters:[f32], masks:[f3
         fail SkinError.Output
     }
     let count = sources.len/n
-    if count > scratch.len || ops.len > scratch.len-count { fail SkinError.Output }
-    for i in 0..ops.len {
-        let op = ops[i]
-        let slot = count+i
-        if op.base >= slot || op.layer >= slot { fail SkinError.Hierarchy }
-        if op.reference is .Some(r) { if r >= slot { fail SkinError.Hierarchy } }
+    let layout = pose_layout(ops,count)?
+    if scratch.len < layout.scratch || parameters.len < layout.parameters || masks.len/n < layout.mask_rows {
+        fail SkinError.Output
+    }
+    for op in ops {
         if op.mask is .Some(m) {
-            if m >= masks.len/n { fail SkinError.Output }
             for factor in masks[m*n..(m+1)*n] {
                 if !(factor >= 0.0 && factor <= 1.0) { fail SkinError.Influence }
             }
         }
-        if op.parameter >= parameters.len { fail SkinError.Output }
         let weight = parameters[op.parameter]
         if !(weight >= 0.0 && weight <= 1.0) { fail SkinError.Influence }
     }
@@ -94,4 +123,17 @@ test "late invalid mask leaves destination and scratch intact" {
     assert invalid && out[0].translation.x == 0.0 && scratch[1].translation.x == 0.0
     pose_graph(ops,[a,a,b,b],[1.0],[1.0,0.0,nan,nan],mut scratch,mut out)?
     assert out[0].translation.x == 2.0 && out[1].translation.x == 0.0
+}
+
+test "graph layout covers sparse parameter and mask indices and rejects count overflow" {
+    let ops = [PoseOp { base:0,layer:1,parameter:3 },
+        PoseOp { base:2,layer:0,reference:.Some(1),parameter:1,mask:.Some(7) }]
+    let layout = pose_layout(ops,2)?
+    assert layout.scratch == 4 && layout.parameters == 4 && layout.mask_rows == 8
+    let max = 0xffffffffffffffffu64
+    let overflow = try { let _ = pose_layout(ops,max)?; false } catch { SkinError.Output => true, _ => false }
+    assert overflow
+    ops[1].mask = .Some(max)
+    let invalid = try { let _ = pose_layout(ops,2)?; false } catch { SkinError.Output => true, _ => false }
+    assert invalid
 }
