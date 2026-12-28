@@ -33,6 +33,7 @@ NOTICES += ["vendor/bloodshot.lock", "packages/audio/LICENSE", "packages/audio/r
 
 NATIVE_PACKAGES = {"physics": "packages/physics", "bloodsport.nav": "packages/nav"}
 HOST_PACKAGES = {**NATIVE_PACKAGES, "character": "packages/physics/character"}
+COMBINED = {"sensing": "packages/physics/sensing"}
 NAV = ["packages/nav/" + name for name in ("detour.cpp", "avoidance.cpp", "build.sh",
        "reuse.json", "bake.hpp", "snapshot.hpp", "package.web")]
 NAV += ["backends/nav-web/build-steering.sh", "backends/nav-web/steering.mjs"]
@@ -163,6 +164,9 @@ def install(archive, dest, names):
                 continue
             if name == "physics" or path + "/package.blood" in files:
                 packages[name] = path
+        for name, path in COMBINED.items():
+            if path + "/package.blood" in files:
+                packages[name] = path
         if lock.get("hosts") != hosts(files):
             raise ValueError("host source lock mismatch")
     if (lock.get("toolchain") != VERSION
@@ -177,9 +181,9 @@ def install(archive, dest, names):
     if set(roots) - graph.keys():
         missing = sorted(set(roots) - graph.keys())
         options = []
-        if EXTRAS.keys() & set(missing):
+        if (EXTRAS.keys() | COMBINED.keys()).intersection(missing):
             options.append("--with-extras")
-        if HOST_PACKAGES.keys() & set(missing):
+        if (HOST_PACKAGES.keys() | COMBINED.keys()).intersection(missing):
             options.append("--with-hosts")
         raise ValueError(f"package unavailable in this kit: {missing}. Repack with {' '.join(options)}")
     chosen = resolve(graph, roots)
@@ -236,6 +240,8 @@ def pack(output, with_hosts=False, with_extras=False):
         adapters.append(REPLAY_LICENSE)
     if with_hosts:
         packages.update(HOST_PACKAGES)
+        if with_extras:
+            packages.update(COMBINED)
         adapters += [*AUDIO_WEB, *NAV, *TRIANGLE, *INDEXED, *COMMANDS, *LIT, READBACK, *RUST, SOLVER + "/src"]
     members = list(packages.values())
     snapshot = git("archive", "--format=tar", revision, *members, *NOTICES, *adapters)
@@ -278,7 +284,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--audit", type=Path, help="verify installed sources against archive and selection")
     mode.add_argument("--install", type=Path, help="install from archive into new directory")
-    parser.add_argument("--package", action="append", choices=sorted(PUBLIC | set(HOST_PACKAGES) | set(EXTRAS)))
+    parser.add_argument("--package", action="append", choices=sorted(PUBLIC | set(HOST_PACKAGES) | set(EXTRAS) | set(COMBINED)))
     parser.add_argument("--with-hosts", action="store_true", help="include Rapier, Detour, Web Audio and graphics adapter sources")
     parser.add_argument("--with-extras", action="store_true", help="include independently selectable clock, action, replay and world helpers")
     args = parser.parse_args()

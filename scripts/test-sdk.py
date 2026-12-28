@@ -51,6 +51,19 @@ subprocess.run([sys.executable, sdk, extras, "--install", stage / "ordinary"], c
 assert not (stage / "ordinary/extras").exists()
 combined = stage / "combined.tar.gz"
 subprocess.run([sys.executable, sdk, combined, "--with-hosts", "--with-extras"], check=True)
+graph["sensing"] = dict(path="packages/physics/sensing", version="0.1.0",
+                        deps=["bs_action", "physics"], caps=[], allow_ffi=False)
+check(graph)
+try:
+    check({**graph, "input": {**graph["input"], "deps": ["sensing"]}})
+except ValueError as error:
+    assert "optional component" in str(error)
+else:
+    raise AssertionError("transitive optional dependency allowed")
+install(combined, "sensors", ["sensing"])
+install(combined, "body", ["physics"])
+assert not (stage / "body/extras").exists()
+install(extras, "no-solver", ["sensing"], "--with-hosts")
 install(combined, "timed", ["bs_clock", "gfx"])
 assert not (stage / "timed/extras/world").exists()
 extended = stage / "hosts.tar.gz"
@@ -58,6 +71,7 @@ repeat = stage / "repeat-hosts.tar.gz"
 for path in (extended, repeat):
     subprocess.run([sys.executable, sdk, path, "--with-hosts"], check=True)
 assert extended.read_bytes() == repeat.read_bytes()
+install(extended, "no-actions", ["sensing"], "--with-extras")
 install(extended, "implicit", [], "require explicit")
 install(extended, "only-input", ["input"])
 assert not (stage / "only-input/backends").exists()
