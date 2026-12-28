@@ -292,6 +292,60 @@ worlds start with empty resource maps. Keep original shape descriptions for
 portable graphs. The Shared variant is runtime-only. Applications matching
 every Shape variant must include it.
 
+### Replace an attached shape
+
+```blood
+let c = world.collider_at(body,0).get()?
+let small = world.store_shape(.Ball { radius:0.1 }).get()?
+let changed = world.replace_shape(c,small)
+let released = world.release_shape(small)
+```
+
+Call between steps on the world's owning thread. Pass a live primary or
+child collider and a stored geometry handle from the same world. Stale
+and foreign handles fail before mutation. Triangle meshes and heightfields
+require fixed owners. The caller chooses when the replacement is safe.
+Growth can introduce penetration. The edit is instantaneous and does
+not sweep an expanding or shrinking volume.
+
+- The collider retains its identity, ordinal, body-local pose, material,
+  groups, contact rules and sensor setting. Other instances sharing the
+  old geometry are untouched. The attached reference keeps the replacement
+  alive after release.
+- Bounds and spatial queries see the replacement immediately. Contact
+  manifolds, pair status and events describe the last solved step until
+  the next successful step. An uninterrupted overlap keeps the same pair
+  key. A separation caused by the new geometry ends the pair without a
+  removal flag. Several edits before a step can hide intermediate overlaps.
+- The owner wakes. Mass and inertia are recomputed immediately. Density
+  follows the new volume. Explicit kilograms stay fixed. Velocities are
+  retained, so momentum and kinetic energy may change. Handle any desired
+  compensation in the application.
+- Save and restore preserve the attached geometry. Reacquire the body
+  and collider in the new world and store new resources for future edits.
+
+Rapier 0.22 records minimum CCD thickness and maximum angular reach in
+`RigidBodyColliders::attach_collider`. Calling `Collider::set_shape`
+alone left a downsized sphere with the old activation threshold in
+[the regression fixture](../../examples/physics/reshape.blood). A
+10 m radius became 0.01 m at x = −0.1 m before the first step. Moving at
+10 m/s over 20 ms carried the sphere to +0.1 m across a 2 mm wall.
+For a thinner or farther-reaching shape on a moving body, the adapter
+refreshes these bounds by reattaching through a temporary Rapier parent
+within the call. It restores the original slot order before returning.
+This works when CCD is enabled later too. The extrema can remain more
+conservative than a fresh build, increasing CCD work. The fixture checks
+the sphere stays on the approach side with CCD, including on checkpoint
+restore. Other speeds, rotations and timesteps need their own validation.
+
+The [ballast driver](../../examples/physics/ballast.py) also swaps an
+offset child between 1 m and 6 m depth at unit density. The xy section
+stays constant so the same analytical z-axis impulse check applies.
+For 256 alternating geometry edits and steps, medians were 0.90 ms in
+place versus 1.10 ms rebuilding the child on x86-64 Linux and 1.10 ms
+versus 1.50 ms in Chromium. Both use stored geometry. See the mass
+comparison below for timing methodology and commands.
+
 ## Spatial queries and application-defined geometry
 
 `world.collider_poses(filter)` copies filtered collider transforms and bounds

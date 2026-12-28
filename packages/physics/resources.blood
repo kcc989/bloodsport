@@ -50,3 +50,8 @@ pub fn World.from_host_token(id: u32) -> Option<World> needs { Solver } {
 
 /// Opaque body key for host-side gather binding. Binding validates world and lifetime.
 pub fn Body.host_token(body: Body) -> u32 { body.id }
+
+/// Replace geometry between steps using a live resource from this world.
+pub fn World.replace_shape(w:World,c:Collider,resource:ShapeResource) -> bool needs { Solver } {
+    Solver.replace_shape(w.id,c.body.id,c.token,resource.id)!=0
+}

@@ -1,0 +1,57 @@
+namespace drop_demo
+
+// A direct set_shape with stale CCD thickness lets this ball pass the wall.
+priv fn resize_ccd(w:physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let _ = w.add(physics.Description { motion:.Fixed,shape:.Box { half:physics.Vector { x:0.001,y:1.0,z:1.0 } } }).get()?
+    let b = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { x:-0.1 },
+        shape:.Ball { radius:10.0 },material:physics.Material { mass:.Kilograms { value:1.0 } } }).get()?
+    let c = w.collider_at(b,0).get()?
+    let small = w.store_shape(.Ball { radius:0.01 }).get()?
+    if !w.replace_shape(c,small) || !w.release_shape(small) || w.replace_shape(c,small) { return false }
+    if !w.set_ccd(b,true) || !w.set_velocity(b,physics.Vector { x:10.0 }) { return false }
+    let saved = w.checkpoint().get()?
+    let copy = saved.restore().get()?
+    let ok = try {
+        let other = copy.restored_body(b).get()?
+        w.step(0.02,1) && copy.step(0.02,1) && w.position(b).get()?.x<0.0
+            && w.position(b).get()?.x==copy.position(other).get()?.x && copy.collider_mass(c) is .None
+    } catch { _ => false }
+    copy.close() && saved.release() && ok
+}
+
+priv fn resize_pair(w:physics.World,sensor:bool) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let small = w.store_shape(.Ball { radius:0.1 }).get()?
+    let large = w.store_shape(.Box { half:physics.Vector { x:0.55,y:0.55,z:0.55 } }).get()?
+    let round = w.store_shape(.Ball { radius:0.56 }).get()?
+    let a = w.add(physics.Description { motion:.Fixed,shape:.Shared { resource:small },sensor,
+        position:physics.Vector { x:0.6 } }).get()?
+    let b = w.add(physics.Description { motion:.Dynamic,shape:.Shared { resource:small } }).get()?
+    let c = w.collider_at(b,0).get()?
+    let origin = physics.Vector { x:0.4,y:1.0 }
+    if !w.step(0.001,1) || w.ray(origin.clone(),physics.Vector { y:-1.0 },2.0,0xffffffff) is .Some(_) { return false }
+    if !w.replace_shape(c,large) || w.events().len()!=0 || w.collider_info(c).get()?.kind!=.Box { return false }
+    let hit = w.ray(origin.clone(),physics.Vector { y:-1.0 },2.0,0xffffffff).get()?
+    if hit.collider!=c || (hit.distance-0.45).abs()>0.00001 || !w.step(0.001,1) { return false }
+    let first = w.events()
+    if first.len()!=1 || !first[0].began || first[0].sensor!=sensor { return false }
+    if !w.replace_shape(c,round) || !w.step(0.001,1) || w.events().len()!=0 { return false }
+    if !w.replace_shape(c,small) || w.ray(origin,physics.Vector { y:-1.0 },2.0,0xffffffff) is .Some(_) { return false }
+    if !w.step(0.001,1) { return false }
+    let end = w.events()
+    end.len()==1 && !end[0].began && !end[0].removed && first[0].key()==end[0].key()
+        && w.collider(a).get()?.kind==.Ball && w.collider_at(b,0).get()?==c
+}
+
+@export("shape_check")
+pub fn shape_check(mode:u32) -> u32 {
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let ok = try {
+                if mode==2 { resize_ccd(w)? } else { mode<2 && resize_pair(w,mode==1)? }
+            } catch { _ => false }
+            if !w.close() || !ok { return 0 }
+            1u32
+        } catch { _ => 0u32 }
+    }
+}

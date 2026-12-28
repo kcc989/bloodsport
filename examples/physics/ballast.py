@@ -21,15 +21,19 @@ def check(rows):
         assert math.dist(updated[:len(expected)], expected) < 1e-5
 
 
-def native(lib):
-    fn = c.CDLL(str(Path(lib).resolve())).ballast_run
+def native(lib, base):
+    app = c.CDLL(str(Path(lib).resolve()))
+    if base:
+        for scenario in range(3):
+            assert app.shape_check(scenario) == 1, scenario
+    fn = app.ballast_run
     fn.argtypes = [c.c_uint32, c.c_uint32, c.c_void_p, c.c_size_t]
     fn.restype = c.c_uint32
     buf = (c.c_float*12)()
     assert not fn(0, 4097, buf, 12) and not fn(1, 1, buf, 11)
 
     def run(mode, count):
-        assert fn(mode, count, buf, 12) == count
+        assert fn(base+mode, count, buf, 12) == count
         return list(buf)
 
     rows = [run(mode, count) for count in (1, 256) for mode in (0, 1)]
@@ -43,21 +47,24 @@ def native(lib):
             assert data == rows[2+mode]
             if i >= 2:
                 samples[mode].append(elapsed)
-    print("Ballast native 256 updates + steps median ms (in place, rebuilt)", list(map(median, samples)))
+    print("Geometry" if base else "Mass", "native 256 updates + steps median ms (in place, rebuilt)", list(map(median, samples)))
     return rows
 
 
-def browser(page, lib):
-    reference = native(lib)
-    rows, samples = page.evaluate("""async () => {
+def compare(page, lib, base):
+    reference = native(lib, base)
+    rows, samples = page.evaluate("""async base => {
         async function load(name,env={}) {
             const {instance} = await WebAssembly.instantiate(await (await fetch(name+'.wasm')).arrayBuffer(),{env})
             instance.exports.__wasm_call_ctors?.()
             return instance.exports
         }
         const app=await load('drop',await load('solver')), ptr=app.blood_alloc(48,16)
+        if(base) for(const scenario of [0,1,2]){
+            if(app.shape_check(scenario)!==1) throw Error('shape check '+scenario)
+        }
         function run(mode,count) {
-            if(!ptr || app.ballast_run(mode,count,ptr,12)!==count) throw Error('ballast failed')
+            if(!ptr || app.ballast_run(base+mode,count,ptr,12)!==count) throw Error('ballast failed')
             return Array.from(new Float32Array(app.memory.buffer,ptr,12))
         }
         const rows=[run(0,1), run(1,1), run(0,256), run(1,256)], samples=[[],[]]
@@ -67,11 +74,17 @@ def browser(page, lib):
             if(i>=2) samples[mode].push(elapsed)
         }
         return [rows,samples]
-    }""")
+    }""", base)
     check(rows)
     assert all(math.dist(a,b) < 1e-5 for a,b in zip(reference,rows))
-    print("Ballast browser 256 updates + steps median ms (in place, rebuilt)", list(map(median, samples)))
+    print("Geometry" if base else "Mass", "browser 256 updates + steps median ms (in place, rebuilt)", list(map(median, samples)))
+
+
+def browser(page, lib):
+    for base in (0, 2):
+        compare(page, lib, base)
 
 
 if __name__ == "__main__":
-    native(sys.argv[1])
+    for base in (0, 2):
+        native(sys.argv[1], base)

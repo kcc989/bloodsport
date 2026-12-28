@@ -9,6 +9,7 @@ pub extern service Solver {
     fn modify(w: u32, first: u32, left: u64, second: u32, right: u64, clear: u32, friction: f32, restitution: f32, x: f32, y: f32, z: f32) -> u32 = "bsp_override"
     fn locks(w: u32, key: u32, mask: u32) -> u32 = "bsp_locks"
     fn at_point(w: u32, key: u32, x: f32, y: f32, z: f32, axis: u32) -> f32 = "bsp_at_point"
+    fn replace_shape(w:u32,key:u32,token:u64,resource:u32) -> u32 = "bsp_replace_shape"
     fn store_shape(w: u32, shape: u32, a: f32, b: f32, c: f32, rows: u32, cols: u32) -> u32 = "bsp_store_shape"
     fn resource(w: u32, key: u32, op: u32) -> u32 = "bsp_resource"
     fn spatial(w: u32, all: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32, mask: u32, membership: u32, sensors: u32, exclude: u32) -> i32 = "bsp_spatial"
