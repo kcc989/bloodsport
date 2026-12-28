@@ -97,6 +97,12 @@
       }
     }
   },
+  "dynamic_bounds": {
+    "source": "CC0 KayKit Knight and signed position morph fixture from MORPH.md. meshoptimizer 0.2.30a0 (MIT) produces a reduced index stream over the original vertices.",
+    "method": "animation.sample_locals, blend_locals, pose_skin and joint_rows use pinned Bloodshot rigid quaternion interpolation, transforms and glTF inverse binds. Transform per-joint morph intervals with the resulting affine rows.",
+    "benchmark": "evidence/blended.json",
+    "scope": "Software-only timings with mixed index detail, two shared pose groups and a moving camera. See DYNAMIC.md."
+  },
   "visibility": {
     "source": "CC0 KayKit Knight position morph fixture and Bloodshot-backed animation.sample_skin and animation.skin_positions",
     "method": "Enclose each discrete deformed pose. Stable palette compaction before upload retains the camera and shadow volumes.",
