@@ -328,6 +328,7 @@ def main():
     selection = reduce.add_mutually_exclusive_group()
     selection.add_argument("--seed", type=int)
     selection.add_argument("--batch-limit", type=int, help="diagnose up to 1..4 seed pairs for one visual preset")
+    reduce.add_argument("--group-budget", type=int, help="share 0..40 additional trial pairs across batch groups")
     reduce.add_argument("--preset")
     reduce.add_argument("--allow-tuning", action="store_true")
     reduce.add_argument("--visual-only", action="store_true", help="diagnose matching public trials, add --attempts to minimize")
@@ -384,6 +385,8 @@ def dispatch(args, parser):
         import record
         sys.exit(record.run(args, (*APPS, "dispatch")))
     if args.command == "reduce":
+        if args.group_budget is not None and args.batch_limit is None:
+            raise ValueError("--group-budget requires --batch-limit")
         if args.sweeps:
             if args.batch_limit is not None:
                 import sweep_batch

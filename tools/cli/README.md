@@ -886,6 +886,7 @@ Locate the [first changed public observation](object_example/README.md#find-the-
 [Diagnose a render-only change](object_example/README.md#diagnose-a-render-only-change) with matching observations and renderer identity.
 [Shorten a render-only reproduction](object_example/README.md#shorten-a-render-only-reproduction) with an explicit deletion budget.
 [Group visual signatures across seeds](object_example/README.md#group-render-only-failures-across-seeds) with `--batch-limit`.
+[Reduce group representatives](object_example/README.md#reduce-one-representative-per-group) with a shared `--group-budget`.
 
 Run a trusted, newly generated graphics or physics application in a fresh
 headless Chromium instance through Playwright. Use the same Chromium and
