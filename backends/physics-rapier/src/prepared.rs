@@ -24,7 +24,7 @@ fn order(hits: &mut [Detail]) {
             .then(a.collider.cmp(&b.collider))
     });
 }
-fn filter(
+pub(super) fn filter(
     s: &World,
     mask: u32,
     membership: u32,

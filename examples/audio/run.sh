@@ -28,3 +28,4 @@ echo 'Workspace { toolchain: "0.0.25", members: ["pkg/audio", "adapter", "demo"]
 ./demo-bin
 python3 "$root/examples/audio/check.py" output.wav
 cp output.wav "$root/target/audio.wav"
+cp spatial.wav "$root/target/spatial.wav"

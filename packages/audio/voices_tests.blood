@@ -80,3 +80,40 @@ test "routed block preflight, listener rejection and slot reset" {
     assert m.mix(2, mut buses[0])
     assert buses[0].samples[0] == 0.25 && buses[0].samples[1] == -0.125
 }
+
+test "strict priority, age tie break and protected reservations" {
+    let .Some(m) = mixer(1, 0, 3, clip_bank()) else { assert false; return }
+    let .Some(future) = m.play(0, 12, 1.0) else { assert false; return }
+    let .Some(first) = m.play_priority(0, 1.0, 8) else { assert false; return }
+    let block = audio.Buffer.silent(48000, 2)
+    assert m.mix(0, mut block)
+    let .Some(second) = m.play_priority(0, 1.0, 8) else { assert false; return }
+    assert m.play_priority(0, 0.5, 8) is .None
+    assert m.play_priority(99, 0.5, 255) is .None
+    assert m.play_priority(0, 99.0, 255) is .None
+    assert m.live(first) && m.live(second) && m.live(future)
+    let .Some(newer) = m.play_priority(0, 0.5, 9) else { assert false; return }
+    assert !m.live(first) && m.live(second) && m.live(future)
+    assert !m.stop(first, 2) && m.live(newer)
+    assert m.play(0, 2, 0.5) is .None
+    assert m.play_priority(0, 0.5, 9) is .Some(_)
+    assert !m.live(second) && m.live(newer) && m.live(future)
+}
+
+test "delay rejects invalid controls and preserves state across blocks" {
+    assert delay(10.0, 0.2) is .None && delay(50.0, 0.9) is .None
+    let .Some(fx) = delay(20.0, 0.5) else { assert false; return }
+    let pulse = audio.Buffer.silent(48000, 960)
+    pulse.samples[0] = 1.0
+    assert fx.process(mut pulse, 1.0)
+    assert pulse.samples[0] == 0.0 && pulse.samples[1918] == 0.0
+    let out = audio.Buffer.silent(44100, 8)
+    assert !fx.process(mut out, 1.0)
+    out.sample_rate = 48000
+    assert !fx.process(mut out, 2.0)
+    assert fx.process(mut out, 1.0)
+    assert out.samples[0] > 0.02 && out.samples[1] == 0.0
+    fx.reset()
+    assert fx.process(mut out, 1.0)
+    assert out.samples[0] == 0.0 && out.samples[1] == 0.0
+}

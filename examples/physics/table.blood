@@ -1,0 +1,91 @@
+namespace drop_demo
+
+priv fn table_scene() -> physics.Scene {
+    physics.Scene {
+        gravity: physics.Vector { y: -9.81 }
+        bodies: [
+            physics.SceneBody { key: 10, motion: .PositionKinematic, primitive: .Box, dimensions: physics.Vector { x: 4.0, y: 0.1, z: 1.0 } },
+            physics.SceneBody { key: 20, motion: .Dynamic, primitive: .Ball, dimensions: physics.Vector { x: 0.26 }, position: physics.Vector { y: 1.4 }, restitution: 0.4 }
+        ]
+    }
+}
+
+@export("table_bytes")
+pub fn table_bytes(mut out: [u8]) -> u32 {
+    try {
+        let data = table_scene().encode().get()?
+        if data.len() > out.len() { return 0 }
+        for i in 0u64..data.len() { out[i] = data[i] }
+        data.len().to_u32()
+    } catch { std.NotFound {} => 0u32 }
+}
+
+@export("scene_valid")
+pub fn scene_valid(data: [u8]) -> u32 {
+    try {
+        let scene = physics.Scene.decode(data).get()?
+        let copy = scene.encode().get()?
+        if copy.len() != data.len() { return 0 }
+        for i in 0u64..data.len() { if copy[i] != data[i] { return 0 } }
+        1u32
+    } catch { std.NotFound {} => 0u32 }
+}
+
+priv fn table_samples(w: physics.World, tilt: f32, mut out: [f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let table = w.body_at(0).get()?
+    if !w.set_target(table, physics.Vector {}, physics.Rotation { x: 0.0, y: 0.0, z: tilt, w: 1.0 }) { return 0 }
+    for i in 0u64..120u64 {
+        if !w.step(1.0 / 60.0, 2) { return 0 }
+        let poses = w.collider_poses(physics.Filter {}).get()?
+        if poses.len() != 2 { return 0 }
+        let j = i*8
+        out[j] = poses[0].rotation.z
+        out[j+1] = poses[0].rotation.w
+        out[j+2] = poses[1].position.x
+        out[j+3] = poses[1].position.y
+        out[j+4] = poses[0].bounds.minimum.x
+        out[j+5] = poses[0].bounds.minimum.y
+        out[j+6] = poses[0].bounds.maximum.x
+        out[j+7] = poses[0].bounds.maximum.y
+    }
+    120
+}
+
+@export("table_run")
+pub fn table_run(tilt: f32, mut out: [f32]) -> u32 {
+    if out.len() < 960 || !(std.f32.abs(tilt) <= 0.12) { return 0 }
+    provide { physics.Solver } {
+        try {
+            let data = table_scene().encode().get()?
+            let scene = physics.Scene.decode(data).get()?
+            let w = scene.instantiate().get()?
+            let n = try { table_samples(w, tilt, mut out)? } catch { std.NotFound {} => 0u32 }
+            if !w.close() { return 0 }
+            n
+        } catch { std.NotFound {} => 0u32 }
+    }
+}
+
+// An application-defined octahedron uses a conservative unit-box sensor.
+// Only the Blood predicate knows the shape's exact interior.
+priv fn in_octahedron(point: physics.Vector, row: physics.SpatialSample) -> bool {
+    let p = row.position
+    std.f32.abs(point.x-p.x) + std.f32.abs(point.y-p.y) + std.f32.abs(point.z-p.z) <= 1.0
+}
+
+priv fn custom_query(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let proxy = w.add(physics.Description {
+        motion: .Fixed, sensor: true, membership: 8
+        shape: .Box { half: physics.Vector { x: 1.0, y: 1.0, z: 1.0 } }
+    }).get()?
+    for i in 0u32..2u32 {
+        let p = physics.Vector { x: 0.6, y: if i == 0 { 0.2 } else { 0.9 } }
+        let area = physics.Bounds { minimum: p.clone(), maximum: p.clone() }
+        let f = physics.Filter { mask: 8 }
+        if w.candidates(area.clone(), f.clone()).get()?.len() != 1 { return false }
+        let hits = w.select(area, f, p, in_octahedron).get()?
+        if i == 0 && (hits.len() != 1 || hits[0].owner() != proxy) { return false }
+        if i == 1 && hits.len() != 0 { return false }
+    }
+    w.remove(proxy)
+}

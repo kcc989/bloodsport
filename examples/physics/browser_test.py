@@ -15,7 +15,8 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=os.getenv("CHROMIUM"))
             page = browser.new_page()
-            page.on("pageerror", lambda error: print(error))
+            errors = []
+            page.on("pageerror", lambda error: errors.append(error))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.wait_for_function("!document.querySelector('output').textContent.startsWith('Loading')")
             result = page.inner_text("output")
@@ -30,6 +31,21 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             page.get_by_role("button", name="Play").click()
             page.wait_for_function("document.querySelector('input').value === '179'")
             assert page.inner_text("button") == "Play"
+            page.get_by_role("link", name="Open the tilt table").click()
+            page.wait_for_function("document.querySelector('output').textContent.startsWith('2.00 s')")
+            assert "x -" in page.inner_text("output")
+            initial = page.locator("canvas").screenshot()
+            page.get_by_role("checkbox").check()
+            assert initial != page.locator("canvas").screenshot()
+            page.get_by_role("slider").fill("-7")
+            page.wait_for_function("document.querySelector('output').textContent.startsWith('2.00 s')")
+            assert "x -" not in page.inner_text("output")
+            page.get_by_role("button", name="Replay").click()
+            assert "2.00 s" not in page.inner_text("output")
+            script = pathlib.Path(__file__).with_name("scene_browser.js").read_text()
+            assert page.evaluate(script) == 1408
+            print("Tilt table, 32 rebuilds and 1408 native/browser mutation verdicts passed")
+            assert not errors, errors
             browser.close()
             if not result.startswith("PASS") or "10000 paired replay steps" not in result:
                 raise SystemExit(1)
