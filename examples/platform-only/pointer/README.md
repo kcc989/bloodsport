@@ -37,3 +37,33 @@ Chromium exercises actual pointer lock, relative events, resize and menu
 release. An additional simulated delayed exit checks the race deterministically.
 Relative deltas use host units. No unaccelerated input, physical latency or
 other window-system behavior is asserted.
+
+## Visibility and external owners
+
+`platform_native.hide_cursor(window,true)` sets a window's hidden preference.
+False requests a visible cursor. SDL has one process-wide visibility switch,
+so the host applies only the focused window's preference. Unfocused requests
+are deferred, including when only one SDK window exists. Call
+`platform_native.restore_cursor(window)` to drop that preference. A future
+focus gain then leaves the ambient visibility alone. On blur, suspension
+or close the host restores the value seen when it acquired the cursor
+unless another caller has since changed it. Read the pointer snapshot for
+the window's preference. Relative capture may temporarily hide the cursor.
+
+For a browser attachment use `host.hideCursor(true)` for none,
+`host.hideCursor(false)` for auto and `host.restoreCursor()` to release
+the inline override. The host preserves the prior inline value and priority
+at the time of the first write. A conflicting stylesheet that prevents
+the requested visibility returns −1 and rolls back the override. Detach
+does not replace a later external inline cursor. Neither host adopts a
+relative lock that was already held externally.
+
+Visibility comparisons cannot distinguish another caller writing the same
+value, or a change and reversal between observations. Use one attachment
+per canvas and coordinate simultaneous ownership changes in the app.
+
+The same check exercises two SDK windows and an external SDL client in
+Xvfb. It also tests two canvas preferences, a simulated scale change,
+CSS priority, an untrusted gesture and an externally acquired browser
+pointer lock. These tests observe SDL and browser state, not the physical
+cursor's appearance.

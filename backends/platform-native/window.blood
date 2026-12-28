@@ -12,6 +12,7 @@ pub extern service Host {
     fn metrics(id: u32, mut words: [i32]) -> u32 = "bs_window_metrics"
     fn request_fullscreen(id:u32,enabled:u32) -> i32 = "bs_window_request_fullscreen"
     fn fullscreen(id: u32, enabled: u32) -> u32 = "bs_window_fullscreen"
+    fn restore_cursor(id:u32) -> u32 = "bs_window_restore_cursor"
     fn hide_cursor(id: u32, hidden: u32) -> u32 = "bs_window_hide_cursor"
     fn suspended(id: u32) -> u32 = "bs_window_suspended"
     fn pointer_state(id:u32) -> i32 = "bs_window_pointer_state"
@@ -119,6 +120,13 @@ pub fn fullscreen(handle: Handle, enabled: bool) -> platform.Control needs { Hos
     if Host.fullscreen(handle.id, if enabled { 1u32 } else { 0u32 }) == 1u32 {
         return .Applied
     }
+    .Failed
+}
+
+/// Drop this window's override, including any deferred focus preference.
+pub fn restore_cursor(handle:Handle) -> platform.Control needs { Host } {
+    if !devices(handle).cursor { return .Unsupported }
+    if Host.restore_cursor(handle.id)==1 { return .Applied }
     .Failed
 }
 

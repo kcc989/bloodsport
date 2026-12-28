@@ -137,8 +137,17 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
     canvas.style.height = config.height + "px";
   }
   const lifetime = new AbortController();
-  const initialCursor = canvas.style.cursor;
-  let cursorChanged = false, ownsFullscreen = false;
+  let cursorOverride = null, ownsFullscreen = false;
+  const cursorOwned = () => cursorOverride && canvas.style.cursor===cursorOverride.written &&
+    canvas.style.getPropertyPriority("cursor")==="";
+  const restoreCursor = () => {
+    if (cursorOwned()) {
+      const {value,priority} = cursorOverride;
+      if (value) canvas.style.setProperty("cursor",value,priority);
+      else canvas.style.removeProperty("cursor");
+    }
+    cursorOverride = null;
+  };
   const options = { signal: lifetime.signal };
   document.addEventListener("fullscreenchange", () => {
     if (document.fullscreenElement !== canvas) ownsFullscreen = false;
@@ -245,7 +254,7 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
   };
   const unlock = () => {
     if (request) request.cancelled = true;
-    if (document.pointerLockElement === canvas && !releasing) {
+    if ((request || locked) && document.pointerLockElement === canvas && !releasing) {
       releasing = true;
       document.exitPointerLock();
     }
@@ -283,9 +292,14 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
   document.addEventListener("pointerlockchange", () => {
     const next = document.pointerLockElement === canvas;
     if (next) {
-      const cancelled = request?.cancelled || !focused;
+      // A lock obtained outside this attachment is never ours to release.
+      if (!request) return;
+      if (request.cancelled || !focused) {
+        unlock();
+        request = null;
+        return;
+      }
       request = null;
-      if (cancelled) { unlock(); return; }
     }
     if (!next) releasing = false;
     if (locked === next) return;
@@ -381,7 +395,7 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
   focus();
   function detach() {
     if (options.signal.aborted) return;
-    if (cursorChanged) canvas.style.cursor = initialCursor;
+    restoreCursor();
     if (ownsFullscreen && !fullscreenBusy) {
       fullscreenBusy = true;
       leaveFullscreen().catch(() => {}).finally(() => { fullscreenBusy = false; });
@@ -424,8 +438,20 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
   detach.hideCursor = hidden => {
     if (options.signal.aborted) return -1;
     if (!capabilities(canvas).cursor) return 0;
-    canvas.style.cursor = hidden ? "none" : "auto";
-    cursorChanged = true;
+    if (!cursorOwned()) cursorOverride = {
+      value:canvas.style.cursor,priority:canvas.style.getPropertyPriority("cursor")
+    };
+    cursorOverride.written = hidden ? "none" : "auto";
+    canvas.style.setProperty("cursor",cursorOverride.written);
+    if ((getComputedStyle(canvas).cursor==="none")!==Boolean(hidden)) {
+      restoreCursor();
+      return -1;
+    }
+    return 1;
+  };
+  detach.restoreCursor = () => {
+    if (options.signal.aborted) return -1;
+    restoreCursor();
     return 1;
   };
   // Baseline Screen does not enumerate monitors or request extra permissions.
@@ -463,6 +489,7 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
     if (gesture !== null && (!gesture.isTrusted || gesture.currentTarget !== canvas)) return false;
     if (!focused || suspended() || releasing || request || !capabilities(canvas).capture) return false;
     if (locked) return true;
+    if (document.pointerLockElement) return false;
     const token = request = {cancelled:false};
     try {
       await canvas.requestPointerLock();
