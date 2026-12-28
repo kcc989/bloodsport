@@ -1,0 +1,9 @@
+namespace audio_demo
+
+@export("bs_import_pcm")
+pub fn decode(bytes: [u8], mut out: [f32]) -> u64 {
+    let .Some(clip) = bloodsport.audio.import_wav(bytes, 48000) else { return 0 }
+    if out.len() < clip.samples.len() { return 0 }
+    for i in 0..clip.samples.len() { out[i] = clip.samples[i] }
+    clip.frames()
+}

@@ -129,3 +129,31 @@ sets a 128 MiB address-space cap. Node uses a 64 MiB old-space limit.
 One local run took 878 ms native (3,188 KiB peak including launcher) and
 4,379 ms JS (41,532 KiB peak RSS, +9,456 live heap bytes, unchanged array
 buffer total from warmup to close). These are virtual-sink results.
+
+### Importing short clips
+
+Pass a byte slice to `bloodsport.audio.import_wav(bytes, mixer_rate)` during
+loading. The vendored MIT Blood 0.0.25 decoder accepts mono or stereo RIFF
+WAV (PCM 8/16/24/32, float32 or supported extensible variants) and doubles
+mono into both channels. Source samples must be finite within ±1. The Blood
+polyphase resampler converts once and clamps overshoot. Success returns a
+stereo audio.Buffer ready to move into a bank. Unsupported data, files over
+8 MiB, rates outside 8–192 kHz, empty output and output over 2,880,000 frames
+return None. Decoding allocates before the output-frame check, so never call
+this in the audio callback.
+
+For trusted local FLAC, Ogg Vorbis, Ogg Opus, MP3 or WAV files use
+`python3 packages/audio/prepare.py input.flac output.wav`. This optional
+offline tool runs an installed FFmpeg with one demuxer and pipe-only access.
+It creates a new 48 kHz stereo PCM16 file (up to 32 MiB input and 40 seconds
+of decoded output). FFmpeg applies channel conversion. Lossy codec delay or
+padding may change length, so author loop points against the resulting WAV.
+No FFmpeg binaries or codecs are distributed. Check the licenses in the
+installed build with `ffmpeg -L`.
+
+`python3 examples/audio/formats.py` requires FFmpeg with FLAC, libvorbis,
+libopus and libmp3lame encoders. It generates a short pulse locally, converts
+each format via the CLI, then compares each sample from native Blood with
+the resulting PCM16 bytes. FFmpeg 7.1.5 on Debian yielded 12,000 frames
+for FLAC, 12,992 Vorbis, 12,000 Opus and 12,719 MP3. The native FLAC-derived
+WAV decode and copy took 73 µs in one run, excluding the offline conversion.

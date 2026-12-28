@@ -47,6 +47,32 @@ with sync_playwright() as runner:
         const audio = await import("./output.mjs");
         const ctx = new OfflineAudioContext(2, 18000, 48000);
         const buffer = await ctx.decodeAudioData(new Uint8Array(bytes).buffer);
+        const { instance } = await WebAssembly.instantiateStreaming(fetch("./voices.wasm"));
+        const api = instance.exports;
+        api.__wasm_call_ctors?.();
+        const ptr = api.blood_alloc(bytes.length, 16);
+        const out = api.blood_alloc(buffer.length * 8, 16);
+        if (!ptr || !out) throw Error("allocation");
+        try {
+            new Uint8Array(api.memory.buffer, ptr, bytes.length).set(bytes);
+            const frames = api.bs_import_pcm(ptr, bytes.length, out, buffer.length * 2);
+            if (Number(frames) !== buffer.length) throw Error("frame count");
+            const decoded = new Float32Array(api.memory.buffer, out, buffer.length * 2);
+            const pcm = new DataView(new Uint8Array(bytes).buffer);
+            for (let ch = 0; ch < 2; ++ch) {
+                const ref = buffer.getChannelData(ch);
+                for (let i = 0; i < buffer.length; ++i) {
+                    const v = decoded[2*i+ch];
+                    const expected = pcm.getInt16(44 + 4*i + 2*ch, true) / 32768;
+                    // Chromium uses 32767 for positive PCM16. Blood uses 32768.
+                    if (v !== expected || Math.abs(v-ref[i]) > 1/32768)
+                        throw Error("PCM16 import at " + i);
+                }
+            }
+        } finally {
+            api.blood_free(out, buffer.length * 8);
+            api.blood_free(ptr, bytes.length);
+        }
         const caps = audio.capabilities(ctx);
         if (!caps.streaming || !caps.scheduledGain || !caps.scheduledStop) throw Error("caps");
         let refused = false;

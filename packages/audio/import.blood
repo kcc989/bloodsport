@@ -1,0 +1,20 @@
+namespace bloodsport.audio
+
+/// Offline clip preparation. Decode to stereo, resample once and bound peaks
+/// to the mixer domain. Large assets should use streaming instead.
+pub fn import_wav(bytes: [u8], rate: u32) -> Option<audio.Buffer> {
+    if bytes.len() > 8388608 || rate < 8000 || rate > 192000 { return .None }
+    let clip = try { audio.decode_wav(bytes)? } catch { audio.Error { .. } => { return .None } }
+    if clip.sample_rate < 8000 || clip.sample_rate > 192000 || clip.frames() == 0 { return .None }
+    let n = audio.resampled_frames(clip.frames(), clip.sample_rate, rate)
+    if n == 0 || n > 2880000 { return .None }
+    for v in clip.samples { if !(v.abs() <= 1.0) { return .None } }
+    if rate == clip.sample_rate { return .Some(move clip) }
+    let result = audio.Buffer.silent(rate, n)
+    audio.mix_resampled(mut result.samples, rate, clip, 0, 0, clip.frames(), 0.0, 0.0, 0.0)
+    if !result.all_finite() { return .None }
+    for i in 0..result.samples.len() {
+        result.samples[i] = audio.clamp_f32(result.samples[i], -1.0, 1.0)
+    }
+    .Some(move result)
+}
