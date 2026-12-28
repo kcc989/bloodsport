@@ -35,6 +35,7 @@ pub fn main() needs { std.sys.Clock, std.sys.Stdio }
     check_sockets()?
     check_blend()?
     check_graph()?
+    check_retarget()?
     check_contact()?
     for count in [1u64, 10u64, 50u64] { measure_skin(count)? }
     let data = triangle()

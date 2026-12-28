@@ -1,0 +1,67 @@
+namespace animation
+
+/// Caller-authored mapping between local TRS slots. Both axis rotations
+/// convert source coordinates to destination coordinates. Translation is
+/// measured in parent space and rotation delta in the joint's rest space.
+@derive(Copy)
+pub struct RetargetLink {
+    pub source: u64
+    pub target: u64
+    pub joint_axes: bloodshot.RigidQuat = bloodshot.RigidQuat {}
+    pub parent_axes: bloodshot.RigidQuat = bloodshot.RigidQuat {}
+    pub travel: f32 = 0.0
+}
+
+priv fn unit_rotation(q: bloodshot.RigidQuat) -> bool {
+    (q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w-1.0).abs() <= 0.001
+}
+
+/// Links must be strictly increasing by target ID. Unmapped slots and all
+/// scales keep target rest values. Discard the output on failure.
+@budget(max_heap_allocs: 0)
+pub fn retarget(source_rest: [LocalPose], source: [LocalPose], target_rest: [LocalPose],
+    links: [RetargetLink], mut out: [LocalPose]) fails { SkinError } {
+    if source.len != source_rest.len || out.len < target_rest.len { fail SkinError.Output }
+    for i in 0..target_rest.len {
+        let p = target_rest[i]
+        if !finite(p.translation) || !finite(p.scale) || !unit_rotation(p.rotation) { fail SkinError.Geometry }
+        out[i] = p
+    }
+    for i in 0..links.len {
+        let link = links[i]
+        if link.source >= source.len || link.target >= target_rest.len ||
+            (i > 0 && links[i-1].target >= link.target) { fail SkinError.Hierarchy }
+        let a = source_rest[link.source]
+        let b = source[link.source]
+        let t = target_rest[link.target]
+        let axes = link.joint_axes
+        if !unit_rotation(axes) || !unit_rotation(link.parent_axes) ||
+            !unit_rotation(a.rotation) || !unit_rotation(b.rotation) ||
+            !std.f32.is_finite(link.travel) || link.travel < 0.0 { fail SkinError.Geometry }
+        let delta = a.rotation.conjugate().mul(b.rotation)
+        let rotation = t.rotation.mul(axes.mul(delta).mul(axes.conjugate())).normalized()
+        let offset = b.translation.sub(a.translation).mul(link.travel)
+        let translation = t.translation.add(link.parent_axes.to_transform(t.translation).vector(offset))
+        if !finite(translation) { fail SkinError.Geometry }
+        out[link.target] = LocalPose { translation, rotation, scale:t.scale }
+    }
+}
+
+test "reference correction, retained length and invalid mappings" {
+    let p = LocalPose { translation:bloodshot.v3(1.0,0.0,0.0) }
+    let a = LocalPose { translation:p.translation, rotation:bloodshot.RigidQuat { y:1.0,w:0.0 } }
+    let link = RetargetLink { source:0,target:0 }
+    let out = [p]
+    retarget([a],[a],[p],[link],mut out)?
+    assert out[0].rotation.w == 1.0 && out[0].translation.x == 1.0
+    let duplicate = try { retarget([a],[a],[p],[link,link],mut out)?; false }
+        catch { SkinError.Hierarchy => true, _ => false }
+    link.source = 1
+    let missing = try { retarget([a],[a],[p],[link],mut out)?; false }
+        catch { SkinError.Hierarchy => true, _ => false }
+    link.source = 0
+    link.joint_axes.w = 0.0
+    let invalid = try { retarget([a],[a],[p],[link],mut out)?; false }
+        catch { SkinError.Geometry => true, _ => false }
+    assert duplicate && missing && invalid
+}

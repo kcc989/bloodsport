@@ -268,3 +268,24 @@ the hinge axis and root position against analytic values at every step,
 and checks zero Blood heap allocations after loading. At 1.5 seconds the
 transition produces one unit of root travel and the child layer adds
 22.5 degrees to the 90-degree hinge without changing root travel.
+
+### Retargeting local motion
+
+[retarget.blood](retarget.blood) maps a child-first GLB hinge onto a
+separate parent-first rig with 1.5 and 0.75 unit links and a tip socket.
+Run `examples/animation/run.sh`. It checks 91 timestamps, compares the
+socket and a deformed vertex to an analytic arc and resolves the same
+endpoint with a different IK pole. The loop checks zero heap allocations.
+
+`animation.retarget` takes exact source rest and sampled local slices,
+target rest locals, caller-defined links sorted by increasing target ID
+and separate output storage. Supply rest poses explicitly. Time zero
+may already contain animation. Map TRS slots only. The operation keeps
+target scales and unmapped local transforms.
+
+Each link rotates the source rest-relative quaternion into target joint
+axes by conjugation, then applies that delta after the target rest rotation.
+A separate parent-axis rotation converts translation deltas. Travel defaults
+to zero to preserve bone lengths. Set a nonnegative ratio for root or
+sliding motion. The application chooses correspondences, rest axes and
+transition weights. No name matching or inferred proportions are used.
