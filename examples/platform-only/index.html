@@ -17,8 +17,11 @@
 <button id="record" hidden>Record input</button> <span id="note"></span>
 <p><label>Inspect local recording <input type="file" accept=".bsir" id="file"></label></p>
 <p id="summary" aria-live="polite"></p>
+<p><button id="copySample">Copy BS ✓</button>
+<button id="inspectPaste">Check for sample in clipboard</button></p>
+<p id="clipStatus" role="status">Paste checks at most 1024 UTF-8 bytes. Text stays local.</p>
 <script type="module">
-import { attach, Kind, readSelected } from "./host.js";
+import { attach, Kind, readSelected, attachClipboard } from "./host.js";
 const canvas = document.querySelector("canvas");
 const context = canvas.getContext("2d");
 const output = document.querySelector("output");
@@ -27,6 +30,37 @@ const queue = [];
 const queueLimit = 256;
 let earlyDrains = 0;
 const app = instance.exports;
+const clipboard = attachClipboard();
+const clipStatus = document.querySelector("#clipStatus");
+const copySample = document.querySelector("#copySample");
+const inspectPaste = document.querySelector("#inspectPaste");
+async function inspectClipboard(event) {
+  const read = event.currentTarget === inspectPaste;
+  const result = read ? await clipboard.read(event,1024) : await clipboard.write(event,"BS ✓");
+  if (result.status === -5) return;
+  if (result.status < 0) {
+    clipStatus.textContent = result.status === -4 ? "Clipboard permission denied" :
+      result.status === -6 ? "Clipboard unsupported" :
+      result.status === -7 ? "Clipboard busy" :
+      result.status === -9 || result.status < -16 ? "Paste too large" : "Clipboard unavailable";
+    return;
+  }
+  if (!read) { clipStatus.textContent = "Sample copied"; return; }
+  const ptr = app.blood_alloc(1024,16) >>> 0;
+  if (!ptr) { clipStatus.textContent = "Buffer unavailable"; return; }
+  try {
+    new Uint8Array(app.memory.buffer,ptr,result.status).set(result.bytes);
+    const valid = app.bs_web_clip_text(ptr,result.status) === result.status;
+    const sample = new TextEncoder().encode("BS ✓");
+    clipStatus.textContent = valid && sample.length === result.status &&
+      sample.every((v,i)=>v === result.bytes[i]) ? "Sample matched" : "Different text";
+  } finally {
+    result.bytes.fill(0);
+    new Uint8Array(app.memory.buffer,ptr,1024).fill(0);
+    app.blood_free(ptr,1024);
+  }
+}
+copySample.onclick = inspectPaste.onclick = inspectClipboard;
 const bins = 251;
 const delays = app.blood_alloc(bins * 8, 4) >>> 0;
 if (!delays) throw Error("Histogram allocation failed");
@@ -171,6 +205,8 @@ function frame() {
   else {
     canvas.removeEventListener("keydown", control);
     detach();
+    clipboard.close();
+    copySample.disabled = inspectPaste.disabled = true;
     app.blood_free(delays, bins * 8);
     finish("Stopped");
     record.disabled = file.disabled = true;

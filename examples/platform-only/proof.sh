@@ -15,7 +15,7 @@ Workspace {
     members: [
         "packages/platform", "packages/input", "backends/headless",
         "backends/platform-native", "backends/platform-web", "examples/platform-only",
-        "examples/platform-only/replay"
+        "examples/platform-only/replay", "examples/platform-only/services"
     ]
 }
 WORKSPACE
@@ -23,6 +23,10 @@ case "${1:-test}" in
     test)
         blood check
         blood test
+        ;;
+    services)
+        blood build platform_services.main -o "$work/services"
+        "$work/services"
         ;;
     replay)
         blood build input_playback.main -o "$work/replay" >&2
@@ -38,5 +42,5 @@ case "${1:-test}" in
         blood build platform_web --emit cdylib --target wasm32-unknown-unknown -o public/button.wasm
         python3 -m http.server "${PORT:-8080}" --directory public --bind 127.0.0.1
         ;;
-    *) echo "Usage: $0 [test|native|web|replay]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [test|native|web|replay|services]" >&2; exit 2 ;;
 esac

@@ -585,3 +585,45 @@ int32_t bs_window_monitor(uint32_t id, int32_t index, int32_t *words, size_t cou
     memcpy(words, snapshot, sizeof snapshot);
     return 1;
 }
+
+static int clipboard_access(uint32_t id) {
+    Slot *slot = lookup(id);
+    if (!slot) return -5;
+    if (suspended(slot) || SDL_GetKeyboardFocus() != slot->window) return -4;
+    return 0;
+}
+
+int64_t bs_window_clip_read(uint32_t id, uint8_t *dst, size_t capacity) {
+    int access = clipboard_access(id);
+    if (access) return access;
+    if (!dst && capacity) return -2;
+    SDL_ClearError();
+    char *text = SDL_GetClipboardText();
+    if (!text) return -1;
+    size_t n = 0;
+    while (n <= 65536 && text[n]) ++n;
+    int64_t result;
+    if (!n && *SDL_GetError()) result = -1;
+    else if (n > 65536) result = -9;
+    else if (n > capacity) result = -16 - (int64_t)n;
+    else {
+        if (n) memcpy(dst, text, n);
+        result = (int64_t)n;
+    }
+    SDL_free(text);
+    return result;
+}
+
+int64_t bs_window_clip_write(uint32_t id, const uint8_t *bytes, size_t len) {
+    int access = clipboard_access(id);
+    if (access) return access;
+    if (len > 65536) return -9;
+    if (len && (!bytes || memchr(bytes, 0, len))) return -2;
+    char *text = SDL_malloc(len + 1);
+    if (!text) return -1;
+    if (len) memcpy(text, bytes, len);
+    text[len] = 0;
+    int status = SDL_SetClipboardText(text);
+    SDL_free(text);
+    return status == 0 ? (int64_t)len : -1;
+}

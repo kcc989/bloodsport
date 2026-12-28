@@ -1,5 +1,7 @@
 # Platform and input proof
 
+See the [platform service matrix and clipboard example](SERVICES.md).
+
 Run from the repo root with Blood 0.0.25. The script stages the platform packages and a nested input playback fixture in
 a temporary workspace. The foundation registry uses `packages/input`,
 `packages/platform`, `backends/headless`, `backends/platform-native`,

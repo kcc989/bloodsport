@@ -1,0 +1,9 @@
+namespace platform_web
+
+/// Validate a completed paste in application-owned WASM memory.
+@export("bs_web_clip_text")
+pub fn clipboard_text(bytes:[u8]) -> i32 {
+    if bytes.len()>65536 { return -9 }
+    if platform.clip_text(bytes) is .Ready(n) { return n.to_i32() }
+    -2
+}

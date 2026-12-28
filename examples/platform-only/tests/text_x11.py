@@ -91,6 +91,17 @@ try:
     assert "Display 1024x768" in output, output
     print(output)
     assert app.returncode == 0 and "Closed at 620x320" in output, output
+    app = subprocess.Popen([proof, "services"], stdout=subprocess.PIPE, text=True,
+                           env={**os.environ,"SDL_VIDEODRIVER":"x11"})
+    window = wait("C copy sample | P inspect paste | Esc exit")
+    x.XSetInputFocus(display, window, 2, 0)
+    x.XSync(display, 0)
+    key(ord("c"))
+    wait("Sample copied")
+    key(ord("p"))
+    wait("Sample matched")
+    key(0xff1b)
+    assert app.wait(timeout=10) == 0
 finally:
     if app.poll() is None:
         app.terminate()

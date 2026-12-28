@@ -1,0 +1,26 @@
+namespace headless
+
+/// Caller-owned fake, with no host reads, implicit storage or retained slices.
+pub fn copy_text(mut storage:[u8],mut used:u64,bytes:[u8]) -> platform.ClipResult {
+    let check = platform.clip_text(bytes)
+    if check is .Rejected(error) { return .Rejected { reason:error } }
+    if bytes.len()>storage.len() { return .NeedBytes { size:bytes.len() } }
+    used = std.slice.copy_from(mut storage,bytes)
+    .Ready { used }
+}
+
+pub fn paste_text(storage:[u8],used:u64,mut dst:[u8]) -> platform.ClipResult {
+    if used>storage.len() { return .Rejected { reason:.Invalid } }
+    let n = 0u64
+    copy_text(mut dst,mut n,storage[0..used])
+}
+
+test "fake clipboard keeps old content on a failed write and never partially pastes" {
+    let storage = [0u8;8]
+    let used = 0u64
+    let dst = [42u8;8]
+    assert copy_text(mut storage,mut used,[0xc3u8,0xa9]) is .Ready && used==2
+    assert copy_text(mut storage,mut used,[0u8]) is .Rejected
+    assert paste_text(storage,used,mut dst[0..1]) is .NeedBytes && dst[0]==42
+    assert paste_text(storage,used,mut dst) is .Ready && dst[1]==0xa9
+}
