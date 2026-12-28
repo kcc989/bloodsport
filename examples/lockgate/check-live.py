@@ -63,6 +63,21 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     assert result["peakQueuedMs"]<=160 and result["longestGapMs"]>0
     assert result["stopped"] and result["opens"]<100 and result["ticks"]<1000
     assert page.evaluate("contacts===0 && furthest>11")
+    assert result["consumed"]+result["discarded"]==960*result["ticks"] and not result["pending"]
+    assert result["lastDiscardFrames"]==result["discarded"]
+    if result["discarded"]:
+        assert result["lastDiscardAt"]==result["consumed"]
+    assert result["gaps"]==result["resumed"]+result["cancelled"]
+    # A new session must not inherit any queued tail or prior counters.
+    page.evaluate("live.observe(null)")
+    page.click("#start")
+    page.wait_for_function("live.last.ticks>8")
+    page.click("#stop")
+    page.wait_for_function("live.last.closed")
+    restarted=page.evaluate("live.last")
+    assert restarted["stopped"] and restarted["consumed"]>0
+    assert restarted["consumed"]+restarted["discarded"]==960*restarted["ticks"]
+    assert not restarted["pending"] and restarted["discarded"]<=restarted["peak"]
     assert not errors,errors
     browser.close()
     server.shutdown()
