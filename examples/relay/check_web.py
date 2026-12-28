@@ -63,6 +63,22 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         page.set_viewport_size({"width":390, "height":780})
         page.wait_for_timeout(300)
         page.screenshot(path=out / "mobile.png")
+        # Move to other display scales, then start again on a dense display.
+        session = page.context.new_cdp_session(page)
+        for scale, ratio in ((2, 2), (4, 3), (1, 1), (2, 2)):
+            session.send("Emulation.setDeviceMetricsOverride",
+                         {"width": 390, "height": 780, "deviceScaleFactor": scale, "mobile": False})
+            if scale == 2:
+                page.reload()
+                page.wait_for_function("document.querySelector('output').textContent !== 'Preparing route…'")
+            page.wait_for_timeout(500)
+            size, expected = page.evaluate("""ratio => {
+                const c = document.querySelector("canvas");
+                return [[c.width, c.height], [c.clientWidth, c.clientHeight].map(x => Math.round(x*ratio))];
+            }""", ratio)
+            assert size == expected, (scale, size, expected)
+            assert page.text_content("output") == "Ready", (page.text_content("output"), errors)
+        page.screenshot(path=out / "dense.png")
         page.evaluate("window.dispatchEvent(new Event('pagehide'))")
         assert page.text_content("output") == "Closed"
         assert not errors, errors
