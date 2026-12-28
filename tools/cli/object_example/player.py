@@ -17,11 +17,13 @@ SIZE = (640, 400)
 
 
 def command(action):
+    if action == "near":
+        return dict(steps=1, move=[140, 200])
     if action == "clear":
         return dict(steps=1, move=[320, 200])
     if action in ("left", "right"):
         return dict(steps=1, move=[180 if action == "left" else 460, 200])
-    scale = {"compact": .5, "full": 1}[action]
+    scale = {"compact": .5, "medium": .75, "full": 1}[action]
     return dict(steps=1, content=dict(schema="triangle.content.1", snapshot="pointer.1", fields=dict(scale=scale)))
 
 
@@ -32,6 +34,11 @@ def values(row):
 def publish(request, step, provenance):
     if not request.get("selection"):
         return emit("pointer.lab.1", request, step, provenance)
+    if request["sweep"]:
+        sources = [Path(__file__), Path(replay_host.__file__), Path(__file__).resolve().parents[1]/"players/transport.py"]
+        if provenance["host"] != "native":
+            sources.extend(Path("web-build")/name for name in ("controls.js", "index.html", "triangle.js"))
+        provenance["source"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}
     # The application owns the selection lifetime independently of the triangle.
     selection = None
     serial = frame = 0
@@ -40,7 +47,7 @@ def publish(request, step, provenance):
         nonlocal selection, serial, frame
         if action == "clear":
             selection = None
-        elif action in ("left", "right") and selection is None:
+        elif action in ("left", "right", "near") and selection is None:
             serial += 1
             selection = {"id": serial}
         elif selection is None:
@@ -48,9 +55,12 @@ def publish(request, step, provenance):
         fields, capture = step(action)
         frame += 1
         fields.update({"selection.id": selection["id"] if selection else 0, "host.frame": frame})
+        if request["sweep"]:
+            gap = min(fields["cursor.x"], SIZE[0] - fields["cursor.x"]) - fields["shape.radius"]
+            fields["layout.error"] = abs(gap - 50)
         return fields, capture
 
-    emit("pointer.selection.1", request, select, provenance)
+    emit("pointer.layout.1" if request["sweep"] else "pointer.selection.1", request, select, provenance)
 
 
 def native(request):
@@ -101,9 +111,9 @@ def web(request):
         browser.close()
 
 
-def main(host, selection=False):
+def main(host, selection=False, sweep=False):
     request = dict(commands=(line.strip() for line in sys.stdin)) if sys.argv[1:] == ["--interactive"] else json.load(sys.stdin)
     if request.get("start") or request.get("snapshot"):
         raise ValueError("replay from tick zero")
-    request["selection"] = selection
+    request.update(selection=selection, sweep=sweep)
     (native if host == "native" else web)(request)

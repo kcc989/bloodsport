@@ -314,6 +314,8 @@ def main():
     record_cmd.add_argument("--offline", action="store_true", help="run a fixed sequence without pacing")
     record_cmd.add_argument("--inputs", type=Path, help="JSON array of registered action names")
     record_cmd.add_argument("--allow-tuning", action="store_true", help="allow registered interactive presets")
+    record_cmd.add_argument("--sweep", type=Path, help="compare a bounded preset plan or recheck its receipt")
+    record_cmd.add_argument("--private-traces", action="store_true", help="retain full local sweep replay traces")
     record_cmd.add_argument("--name", default="session")
     reduce = subs.add_parser("reduce", help="reduce an exactly reproducible native assertion failure")
     reduce.add_argument("--bundle", type=Path, required=True)
@@ -357,6 +359,11 @@ def dispatch(args, parser):
         import session_export
         return session_export.export(args)
     if args.command == "record":
+        if args.sweep:
+            import sweep
+            return sweep.run(args)
+        if args.private_traces:
+            raise ValueError("--private-traces requires --sweep")
         import record
         sys.exit(record.run(args, (*APPS, "dispatch")))
     if args.command == "reduce":
@@ -412,7 +419,8 @@ def dispatch(args, parser):
                                                 line_bytes=lifecycle.LINE),
                               project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
                               play_profile="bloodsport.play-profile.1",
-                              record_protocol="bloodsport.record.1", public_objects=dict(limit=16, fields=16, presets=32,
+                              record_protocol="bloodsport.record.1", sweep_protocol="bloodsport.sweep.1",
+                              public_objects=dict(limit=16, fields=16, presets=32,
                                   components=16, diff=True), sequence_protocol="bloodsport.sequence.1",
                               pipeline_players=sorted(pipelined), session_export="bloodsport.session-export.1",
                               record_players=sorted(registrations), record_suites=registrations,
