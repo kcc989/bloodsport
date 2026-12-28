@@ -105,3 +105,74 @@ compare all nine levels (349,524 bytes) between native and Node WASM
 and check each reduction against an independent JS reference within
 one byte value per color channel. These checks stop at the upload
 command and do not measure GPU sampling.
+
+## Isolated tiles and tangent-space normals
+
+`assets.tile_mips` extracts a single rectangle from a tightly packed
+top-first RGBA8 image. Select `.Linear`, `.SRGB` or `.Normal` explicitly.
+Select the whole image and zero padding to filter a standalone normal
+map. Use a separate destination for each tile.
+
+```blood
+let tile = assets.MipTile { x:32,y:0,width:32,height:32,padding:2 }
+let plan = assets.tile_layout(tile)?
+if out.len < plan.bytes { return }
+let result = assets.tile_mips(64,32,atlas,tile,.Normal,mut out)?
+```
+
+The example produces a 36×36 base, then 18×18, 9×9, 4×4, 2×2 and 1×1.
+The builder extrudes the nearest edge and corner texels before filtering.
+Map normalized tile UVs into the padded texture using
+`(padding + uv * tileSize) / (tileSize + 2 * padding)` componentwise,
+and use clamp-to-edge. Each plane stays isolated down to its final mip.
+This changes the UV layout. Repacking the outputs into one unguarded
+atlas can reintroduce bleeding. Check both original and padded dimensions
+against the same budgets as `mip_layout`. Pass the original image size to
+`tile_mips` and the padded size to `gfx.MipChain`. Include the rectangle,
+padding, filter and source digest in application cache keys.
+
+* Both color modes expect straight-alpha bytes. Filtering premultiplies
+  in linear light, then converts back to straight alpha. Convert already
+  premultiplied inputs first to avoid weighting alpha twice. GPU bilinear
+  filtering of this straight output still interpolates RGB and alpha
+  separately. Use `.SRGB8` for sRGB and `.RGBA8` for linear.
+* Normal mode expects linear RGB XYZ in [0,255] mapped to [−1,1].
+  It preserves the original base and green-channel convention. Each
+  reduction normalizes inputs, averages with fractional area weights and
+  normalizes the result. RGB triples consisting entirely of 127 or 128
+  and mean vectors of length at most 1e-8 fall back to +Z. Alpha is
+  averaged independently, so zero alpha never discards a normal. Upload
+  as `.RGBA8`. Renormalize again after texture sampling in the shader.
+* Output is uncompressed. Decode compressed inputs first. There is no
+  BC5/ASTC encoder, two-channel Z reconstruction, roughness adjustment,
+  cutout coverage preservation or tangent generation. These are CPU
+  cooking operations and do not change `gfx.generate_mips` or BMAS.
+
+### Reproduce the sampling check
+
+Use the existing [BoxTextured sample](../../examples/assets/README.md)
+(© 2017 Cesium, CC BY 4.0, logo trademark terms apply) and the
+[Normal-Tangent Test](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/NormalTangentTest)
+by Ed Mackey, © 2018 Analytical Graphics, Inc., CC0. Place the pinned
+[normal PNG](https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/NormalTangentTest/glTF/NormalTangentTest_Normal.png)
+in `target/assets/NormalTangentTest_Normal.png` beside `BoxTextured.glb`.
+The test validates both SHA-256 digests and only reads local files.
+
+Run `examples/assets/texture.sh --sample` on Linux with the texture test
+dependencies, NumPy, Python Playwright, Chromium at `/usr/bin/chromium`,
+Clang and [wgpu-native 29.0.1.1](../../scripts/wgpu.sh) at `WGPU_HOME`
+or the script's default install location. The runner uses the same
+Blood command plan and [WGSL](../../examples/assets/texture/sampling.wgsl)
+through both public graphics backends. Five bilinear taps per integer
+level include clamped corners and interior UVs. The numerical checks
+cover each CPU reduction within one channel code, exact native/WASM
+payload hashes and readback versus a bilinear reference within 2/255.
+
+The Linux validation run used SwiftShader for both paths, with
+`VK_ICD_FILENAMES=/usr/lib/chromium/vk_swiftshader_icd.json` for native.
+All 175 sampled RGBA values matched between wgpu-native and Chromium.
+Maximum absolute channel error versus the reference was 0.00000736.
+The NumPy reduction check used the previous quantized level as input.
+Its worst difference was one code on the 2048×2048 normal texture and
+zero on BoxTextured and the synthetic fixtures. These are software
+Vulkan results. No physical GPU performance was measured.
