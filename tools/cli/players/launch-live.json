@@ -1,0 +1,32 @@
+{
+  "name": "launch-checkpoints",
+  "record_players": ["launch-live", "launch-live-web"],
+  "trace_schema": {
+    "id": "launch.checkpoints.v1",
+    "streams": {
+      "action.name": {"kind":"event","type":"string","per_tick":true},
+      "scene.status": {"kind":"event","type":"string","per_tick":true},
+      "scene.position": {"kind":"event","type":"string","per_tick":true}
+    }
+  },
+  "record_actions": {
+    "settle":[{"stream":"scene.position","values":["ground"]}],
+    "space":[{"stream":"scene.position","values":["air"]}],
+    "pause":[{"stream":"scene.status","values":["Paused"]}],
+    "resume":[{"stream":"scene.status","values":["Running"]},{"stream":"scene.position","values":["ground"]}],
+    "click":[{"stream":"scene.position","values":["air"]}]
+  },
+  "scenarios": {
+    "jump": {
+      "inputs":["settle","space","pause","resume","click","settle"],
+      "expect":[
+        {"tick":0,"stream":"scene.position","values":["ground"]},
+        {"tick":1,"stream":"scene.position","values":["air"]},
+        {"tick":2,"stream":"scene.status","values":["Paused"]},
+        {"tick":3,"stream":"scene.position","values":["ground"]},
+        {"tick":4,"stream":"scene.position","values":["air"]},
+        {"tick":5,"stream":"scene.position","values":["ground"]}
+      ]
+    }
+  }
+}

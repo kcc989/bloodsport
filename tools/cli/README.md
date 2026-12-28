@@ -402,6 +402,12 @@ player one input at a time with `bloodsport record`. Inspect each sample and
 screenshot before deciding the next input, then reuse the exported suite with
 `play`. Run `describe` for registered interactive players.
 
+[Replay Launch across SDL and Chromium](players/README.md#replay-a-native-recording-in-a-browser)
+with a shared suite. Use `inspect TRACE --timeline` for an action log or
+`inspect TRACE --breakpoint '{"stream":"scene.position","values":["air"]}'`
+to locate the first airborne snapshot. The same predicate can end a
+`record` session at that checkpoint.
+
 See the [player guide](players/README.md) for private Linux window input,
 browser screenshots, HTML failure timelines and additional app assertions.
 

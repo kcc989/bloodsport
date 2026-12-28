@@ -1,8 +1,8 @@
 # Test a playable application
 
 From the checkout, use `tools/cli/bloodsport describe` to list players.
-Each executable has a sibling JSON suite with commands, named scenarios and
-expected observations. A suite cannot select an executable.
+Players use JSON suites with commands, named scenarios and expected
+observations. See `record_suites` for the filename mapped to each live player. A suite cannot select an executable.
 
 ## Exercise a native window on Linux
 
@@ -278,3 +278,82 @@ the session and can leave partial output. Discard incomplete directories.
    before sampling. Scripts can discover bundled registrations via
    `describe` under `record_players`. External projects pass their own
    paths directly. Recording is a local CLI operation outside read-only MCP.
+
+## Replay a native recording in a browser
+
+Use the Linux window and web prerequisites above. Launch exposes the same
+`launch.checkpoints.v1` streams on both hosts through [one shared
+suite](launch-live.json). Each host runs the existing application and uses
+its own window system. Start with fresh output paths.
+
+```sh
+examples/interactive-platform/native.sh --build
+examples/interactive-platform/build.sh
+cli=tools/cli/bloodsport
+native=tools/cli/players/launch-live
+web=tools/cli/players/launch-live-web
+
+cat > target/jumps.jsonl <<'JSON'
+{"input":"settle"}
+{"input":"space"}
+{"input":"pause"}
+{"op":"snapshot","tick":1}
+{"input":"resume"}
+{"input":"click"}
+{"input":"settle"}
+JSON
+
+"$cli" record --adapter "$native" --suite "$native.json" --output target/sdl < target/jumps.jsonl
+"$cli" replay target/sdl/trace.json --adapter "$web"
+"$cli" record --adapter "$web" --suite "$native.json" --output target/browser < target/jumps.jsonl
+"$cli" replay target/browser/trace.json --adapter "$native"
+python3 tools/cli/test_live_window.py
+```
+
+The native player directs XTest key, focus and button events only to a
+private authenticated Xvfb display. It reads the SDL title and samples
+the window pixels. The browser player uses Space, blur, Tab and a canvas
+click, then reads the page status and canvas pixels. After pause, use
+resume before sending another action. Finish or close stdin to shut down.
+The hosts own their running clocks. Use settle before a second launch to
+wait for landing. Inputs sent mid-jump can depend on operator delay.
+
+Open either `timeline.html` to see the actual frames. The players store
+the same pixels used to classify ground and air. A paused frame is marked
+inactive because its pose depends on when focus changed. Each trace
+records host and build hashes separately. Replay checks action, status,
+position, streams, hashes and semantic snapshots from the beginning.
+The window size, exact trajectory, pixels and elapsed times can differ.
+These snapshots describe the visible scene and cannot resume the solver.
+
+### Stop and inspect a checkpoint
+
+Live snapshot requests read any already recorded zero-based action without
+advancing the trace. To end automatically after the first match, use a
+single JSON play assertion without a tick. This works for any registered
+stream. Use `values` for an ordered exact match or `within` for a closed
+interval on one numeric value. No expressions or application code run
+during offline inspection.
+
+```sh
+air='{"stream":"scene.position","values":["air"]}'
+"$cli" record --adapter "$native" --suite "$native.json" --output target/air \
+  --breakpoint "$air" < target/jumps.jsonl
+"$cli" inspect target/sdl/trace.json --timeline --ticks 1:4
+"$cli" inspect target/sdl/trace.json --breakpoint "$air" --ticks 2:5
+"$cli" inspect target/sdl/trace.json --snapshot 4
+```
+
+Recording ends after Space at input 1. Any remaining requests are ignored.
+Each sample reports a boolean `breakpoint` when enabled. Read the final
+`breakpoint_tick` and `breakpoint.json`. A null tick means no match before
+the session ended. A breakpoint controls capture length and never replaces
+a required test assertion. Check the count of recorded actions before
+using the exported scenario.
+
+Offline `--timeline` prints a JSON line per action for v2 traces. Offline
+`--breakpoint` searches the inclusive interval, returns the first matching
+row with its post-action snapshot, and exits nonzero on no match. The
+example skips the first jump and finds the mouse launch at input 4. Use
+the corresponding `0004.png` to check the frame and `checks.json` for its
+digest. All recording operations are local. MCP remains read-only.

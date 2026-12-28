@@ -27,7 +27,9 @@ def play(directory, schema, setup, step, size, entry="index.html", provenance=No
     handler = partial(SimpleHTTPRequestHandler, directory=str(web))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as p:
         Thread(target=server.serve_forever, daemon=True).start()
-        browser = p.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"), args=[
+        # A stale desktop DISPLAY can block headless WebGPU initialization.
+        env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "XAUTHORITY")}
+        browser = p.chromium.launch(env=env, executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"), args=[
             "--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader",
             "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         try:
@@ -40,6 +42,8 @@ def play(directory, schema, setup, step, size, entry="index.html", provenance=No
                 values = step(page, command)
                 if errors:
                     sys.exit(str(errors))
+                if isinstance(values, tuple):
+                    return values  # Player captured the same frame used for the observation.
                 return values, lambda path: page.screenshot(path=path, timeout=5000)
 
             emit(schema, request, observe, provenance(browser.version) if provenance else None)

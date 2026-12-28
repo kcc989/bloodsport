@@ -129,6 +129,15 @@ exit code. Use `play --suite NEW_DIR/case.json --scenario session --adapter PLAY
 to repeat the checks. Report the first failing action and application tick
 separately. Keep incomplete captures out of regression baselines.
 
+For a window-to-browser regression, record Launch with `launch-live`,
+then replay with `launch-live-web`. Both use `launch-live.json`. Inspect
+saved streams first with `inspect TRACE --timeline --ticks 0:5`. Find a
+snapshot with `--breakpoint '{"stream":"scene.position","values":["air"]}'`.
+During recording, `{"op":"snapshot","tick":1}` reads an earlier checkpoint.
+A live breakpoint ends recording. Check `breakpoint_tick` for a match
+and the number of executed inputs before reporting coverage. Compare
+the matching PNGs separately from semantic state.
+
 ## Turn a verified decision trace into a focused regression
 
 Use a fresh directory and a known-good policy. For a generated router,
