@@ -169,6 +169,8 @@ their pass order, palette and scene shaders. The kit provides the reusable
 shadow, particle, decal and [scene-linear bloom](../../examples/draw/field/ORBIT.md)
 WGSL. Orbit loads five bloom files and the shared shadow shader from the
 installation, checks the scene and compares the glow to a NumPy calibration.
+[Glow](../../examples/draw/field/GLOW.md) loads the linear composition
+shader and checks one, two and three levels against an HDR reference.
 The application scripts compile Blood
 to Linux and WASM using the installed command adapters. They compare native
 and browser output after movement and two resource rebuilds, check samples
