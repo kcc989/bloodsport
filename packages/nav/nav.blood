@@ -413,3 +413,66 @@ pub fn Corridor.retarget(c: Corridor, f: Filter, start: Position, goal: Position
         _ => .BackendError,
     }
 }
+
+/// World-space dimensions including any caller-selected safety margins.
+/// Height is total headroom, climb is the largest permitted step.
+@derive(Copy)
+pub struct AgentSize {
+    pub radius: f32
+    pub height: f32
+    pub climb: f32
+}
+
+/// Preserve the voxel grid, tile size and slope. Round the occupied
+/// dimensions up and step height down. Do not shrink oversized agents.
+pub fn Bake.for_agent(grid: Bake, agent: AgentSize) -> Option<Bake> {
+    if !(grid.cell>=0.03125 && grid.cell<=8.0 && grid.height>=0.03125 && grid.height<=8.0 &&
+         grid.tile>=16 && grid.tile<=128 && grid.slope>0.0 && grid.slope<90.0 &&
+         agent.radius>=0.0 && agent.height>0.0 && agent.climb>=0.0 && agent.climb<agent.height) {
+        return .None
+    }
+    // Multiplying an f32 step by a bounded cell count in f64 preserves
+    // exact boundaries, even when f32 division would round to an integer.
+    let cell=grid.cell.to_f64()
+    let step=grid.height.to_f64()
+    if agent.radius.to_f64()>16.0*cell || agent.height.to_f64()>255.0*step { return .None }
+    let radius=0u32
+    let clearance=3u32
+    let climb=0u32
+    while radius.to_f64()*cell<agent.radius.to_f64() { radius+=1 }
+    while clearance.to_f64()*step<agent.height.to_f64() { clearance+=1 }
+    while (climb+1).to_f64()*step<=agent.climb.to_f64() { climb+=1 }
+    .Some(Bake {cell:grid.cell,height:grid.height,tile:grid.tile,slope:grid.slope,radius,clearance,climb})
+}
+
+/// Edit only the agent dimensions in a caller-owned BSN1/BSN2 recipe.
+/// Header and section extents are checked before writing. restore or
+/// bakeRecipe still validates the geometry and may reject the new bake.
+pub fn set_recipe_agent(mut data:[u8], agent:AgentSize) -> bool {
+    if data.len()<48 { return false }
+    let version=std.bytes.load_u32_le(data,0)
+    let tagged=version==0x324e5342u32
+    if !tagged && version!=0x314e5342u32 { return false }
+    let n=std.bytes.load_u32_le(data,4).to_u64()
+    let indices=std.bytes.load_u32_le(data,8).to_u64()
+    let links=std.bytes.load_u32_le(data,12).to_u64()
+    let boxes=std.bytes.load_u32_le(data,16).to_u64()
+    let extra=if tagged {4*(indices/3)} else {0u64}
+    if n<9 || n>49152 || n%3!=0 || indices<3 || indices>49152 || indices%3!=0 ||
+        links>256 || boxes>256 || data.len()!=48+4*(n+indices)+40*links+24*boxes+extra { return false }
+    let grid=Bake {
+        cell:std.f32.from_bits(std.bytes.load_u32_le(data,20))
+        height:std.f32.from_bits(std.bytes.load_u32_le(data,24))
+        slope:std.f32.from_bits(std.bytes.load_u32_le(data,28))
+        tile:std.bytes.load_u32_le(data,32)
+        clearance:std.bytes.load_u32_le(data,36)
+        climb:std.bytes.load_u32_le(data,40)
+        radius:std.bytes.load_u32_le(data,44)
+    }
+    if grid.clearance<3 || grid.clearance>255 || grid.climb>=grid.clearance || grid.radius>16 { return false }
+    let .Some(cfg)=grid.for_agent(agent) else { return false }
+    std.bytes.store_u32_le_slice(mut data,36,cfg.clearance)
+    std.bytes.store_u32_le_slice(mut data,40,cfg.climb)
+    std.bytes.store_u32_le_slice(mut data,44,cfg.radius)
+    true
+}

@@ -168,3 +168,15 @@ priv fn perform(key:u32,count:u32,stride:u32,mut budget:[u32],options:[u32],mut 
     for i in 0..18 {stats[i]=stage[i]}
     true
 }
+
+@export("lockgate_profile_route")
+pub fn profile_route(key:u32,repeat:u32,mut out:[f32]) -> i32 needs { nav_web.Browser } {
+    if repeat<1 || repeat>10000 || out.len()!=96 {return -1}
+    let endpoints:Vec<f32>=[2.0,0.125,4.0,16.0,0.125,4.0]
+    let count=0i32
+    for _ in 0..repeat.to_u64() {
+        count=nav_web.Browser.search(key,65535,0,0.25,endpoints,mut out)
+        if count<1 {return -1}
+    }
+    count
+}

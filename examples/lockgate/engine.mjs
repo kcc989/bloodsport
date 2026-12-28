@@ -46,6 +46,7 @@ export async function create(callbacks={},works=false){
     const alloc=n=>api.blood_alloc(n*4,16)>>>0;
     const replacement=async()=>nav.adopt(bakeRecipe(new Uint8Array(await bytes("next.bsn"))));
     const memoryBytes=()=>[api.memory.buffer.byteLength,solver.memory.buffer.byteLength,Raw.Module.HEAPU8.byteLength];
-    return {api,get key(){return current},memoryBytes,replacement,alloc,data:alloc(20000),stats:alloc(10),close};
+    const adoptRecipe=bytes=>nav.adopt(bakeRecipe(bytes));
+    return {api,adoptRecipe,get key(){return current},memoryBytes,replacement,alloc,data:alloc(20000),stats:alloc(10),close};
   }catch(error){close();throw error}
 }

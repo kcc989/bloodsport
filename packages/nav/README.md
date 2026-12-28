@@ -503,3 +503,46 @@ No candidates survive serialization. The grid demo compares carried points
 with fresh full builds across 40 changes and removes an entire tile to
 check renumbering. The island demo checks a pending link separately.
 See [Lockgate](../../examples/lockgate/README.md) for a physical crowd.
+
+## Agent sizes in world units
+
+Use `Bake.for_agent` to build a distinct clearance profile on a shared
+grid. For an upright capsule, height includes both hemispheres. Add any
+safety margin in your application before calling the helper.
+
+```blood
+let grid = bloodsport.nav.Bake { cell:0.125, height:0.0625, tile:64 }
+let agent = bloodsport.nav.AgentSize { radius:0.66, height:1.43, climb:0.125 }
+let .Some(cfg) = grid.for_agent(agent) else { return false }
+// cfg.radius == 6, cfg.clearance == 23, cfg.climb == 2
+```
+
+The helper keeps the grid's cell size, vertical resolution, slope and
+tile size. It replaces the three agent fields. Radius and clearance
+round up with a minimum clearance of three cells. Step height rounds
+down. Nonfinite or unsupported sizes, negative radius or climb, zero
+height and climb at least as high as the body fail. Radius may be zero
+for an uninflated bake. Dimensions that would require over 16 radius
+or 255 clearance cells fail without silently reducing the agent.
+Comparisons use the represented f32 inputs, promoted before multiplying
+by cell counts. For example, the f32 value 0.3 slightly exceeds three
+f32 cells of 0.1 and therefore consumes four. Binary fractions give
+predictable exact boundaries.
+
+Call `bloodsport.nav.set_recipe_agent(mut data, agent)` on a private copy
+of a BSN1 or BSN2 snapshot to prepare another size on either host. It
+checks header bounds and section lengths before editing the three words
+at offsets 36–47. Failure leaves the buffer untouched. Triangle data,
+permissions, blockers and off-mesh links stay unchanged. The geometry
+still requires validation by `restore` or the browser's `bakeRecipe`.
+A changed profile requires a fresh bake and may leave no valid path
+or disconnect a link. The edit never modifies an existing mesh or
+corridor. Keep the old handle until the new bake and queries succeed.
+Use a separate cache for each profile when alternating sizes.
+
+Projection tolerance in `Filter.radius` only limits endpoint snapping.
+Obstacle avoidance radius affects local steering. Neither overrides
+the baked clearance or tests that a body fits through an authored link.
+Check contacts in the application's own physics integration, especially
+near voxel boundaries. The [Lockgate clearance test](../../examples/lockgate/README.md#capsule-clearance-profiles)
+compares four size choices against real Rapier bodies.

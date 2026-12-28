@@ -1044,6 +1044,41 @@ native disk run matched all 960,000 frames. These are individual runs
 under variable host load. Repeat with the commands above to assess local
 scheduling. None of these times measure acoustic latency.
 
+## Capsule clearance profiles
+
+Run `sh examples/lockgate/build.sh` then `python3 examples/lockgate/clearance.py`.
+The same 18 × 14 floor has three openings through a partition at X 8–10.
+The direct gap is one unit wide. A second opening has a lintel at Y 1.75.
+The far opening has unrestricted headroom. The app picks an upright capsule,
+adds 0.06 to its radius and 0.03 to its full height for baking, and allows
+0.125 climb. The voxel grid uses 0.125 horizontally and 0.0625 vertically
+with 64-cell tiles. Change these choices in `clearance.blood` for other scales.
+
+Blood edits a copy of one BSN1 recipe for each size before building a separate
+mesh. The test compares recipe bytes against independent native cooking and
+checks exact native/Chromium corner parity. Cost sums 3D corner distances
+with uniform weights from (2, 4) to (16, 4) in XZ. Each body follows those
+corners at up to two units/s with Rapier gravity and locked rotation, using
+20 ms ticks and two substeps.
+
+| Radius | Full height | Crossing Z | Cost | Ticks | Native ms | Chromium ms |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0.2 | 1.4 | 4.00 | 14.000 | 350 | 15.45 | 30.5 |
+| 0.2 | 2.1 | 4.00 | 14.000 | 350 | 12.85 | 28.8 |
+| 0.6 | 1.4 | 6.87 | 15.344 | 383 | 16.25 | 38.0 |
+| 0.6 | 2.1 | 10.87 | 20.431 | 510 | 13.30 | 31.0 |
+
+These Linux timings are medians of five trials per size, one fresh bake plus
+1,000 path queries per trial, excluding loading and physics. Native closes the
+mesh each trial. Chromium releases the five meshes together after measurement.
+The harness compares physical metrics within 0.001. All four arrived without
+wall or lintel contacts and had floor support on all but one tick. Forcing
+either wide body straight through the first gap produced 1,318 wall contact
+pairs summed over 800 ticks. Sending the tall wide body along the short wide
+route produced 649 ticks of lintel contact. None of those three controls
+arrived. Validate physical fit, margins and any off-mesh links for your own
+geometry and controller before sharing routes between bodies.
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.
