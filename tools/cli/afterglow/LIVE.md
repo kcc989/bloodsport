@@ -79,12 +79,16 @@ hashes and the projection into the simulation and capture tape before
 running both hosts. For recordings made before `afterglow.live.2`, use
 `tape.py --replay` to verify the original tape and artifacts directly.
 
-The browser binds only to its canvas. At start the X11 guard checks
+The browser binds only to its canvas. Playwright can emulate document
+focus during a real window switch. This recorder disables that emulation
+after navigation and calls the platform binding's `refreshFocus()` at
+each poll to reconcile missed DOM changes. At start the X11 guard checks
 the active window against the unique class assigned to the recorder
 browser. It then watches only that window for focus changes and checks
 activation until stop. An unverified window, focus loss or canvas blur
 cancels recording. The guard selects no X11 keyboard events and saves no
-window identifiers. The SDL host uses its own window event queue.
+window identifiers. The SDL host drains window events and checks focus and suspension
+through the platform metrics snapshot.
 Refocus before pressing Enter to start a new take.
 
 ## Use the recorder in another adapter

@@ -74,14 +74,14 @@ class Recorder:
         self.mapping.validate(self.mapping.record(self.events))
 
     def event(self, kind, code, stamp):
-        if self.stop is not None:
-            return
         if kind == 7 or (kind == 1 and code == 41):
             raise ValueError("cancelled")
         if kind == 4:
             require(self.start is None, "cancelled on focus loss")
             self.enter = False
             self.state = dict.fromkeys(self.mapping.names, False)
+            return
+        if self.stop is not None:
             return
         if kind not in (1, 2) or (code != 40 and code not in self.mapping.codes):
             return

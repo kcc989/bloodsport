@@ -50,6 +50,12 @@ class Timing(unittest.TestCase):
                 sample.event(kind, code, stamp)
 
 
+    def test_missed_focus_and_cancel_at_stop(self):
+        messages = [(1,40,100), (2,40,101), (1,40,200)]
+        for batch, focused in ((messages, False), (messages + [(4,0,201)], True)):
+            with self.assertRaisesRegex(ValueError, "focus"):
+                live.drive(live.controls(live.DEFAULT), lambda: (batch, 201, focused), None)
+
     def test_other_contract(self):
         mapping = live.actions.Map("editor.2", {"select": "ArrowLeft", "drag": "ArrowUp"}, 30, 90)
         take = live.actions.Recorder(mapping)

@@ -50,11 +50,13 @@ def drive(mapping, poll, draw, verify=None):
     deadline = time.monotonic()+120
     previous = None
     while time.monotonic() < deadline:
-        messages, now = poll()
+        messages, now, focused = poll()
         for event in messages:
             take.event(*event)
-        if verify and take.start is not None:
-            verify()
+        if take.start is not None:
+            require(focused, "cancelled on uncertain focus")
+            if verify:
+                verify()
         position = take.tick(take.stop if take.stop is not None else now)
         title = READY if take.start is None else FULL if position >= 120 else active
         current = (title, position, len(take.events))
@@ -80,6 +82,7 @@ def native(tmp, mapping):
     window = host.bs_window_create(600, 180, 0)
     require(window, "SDL window creation failed")
     words = (c.c_int32 * 5)()
+    metrics = (c.c_int32 * 12)()
 
     def poll():
         messages = []
@@ -91,7 +94,8 @@ def native(tmp, mapping):
                 messages.append((words[0], words[1], stamp-1))
         else:
             raise ValueError("input overflow")
-        return messages, host.bs_window_now_ns()
+        focused = host.bs_window_metrics(window, metrics, 12) and metrics[9] and not host.bs_window_suspended(window)
+        return messages, host.bs_window_now_ns(), focused
 
     def draw(title, tick, keys):
         status = host.preview(window, bytes(keys) if keys is not None else None, tick, int(keys is not None))
@@ -126,6 +130,9 @@ def web(tmp, mapping):
             page.add_init_script("window.heldKeys=Array(120).fill(0)")
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.wait_for_function("!!window.studio")
+            # Attach after navigation so real X11 transfers can reach Chromium.
+            session = page.context.new_cdp_session(page)
+            session.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
             page.evaluate("""async keyCodes => {
               const {attach,Kind}=await import('./host.js');
               document.querySelectorAll('nav,section,footer').forEach(e=>e.style.display='none');
@@ -148,7 +155,10 @@ def web(tmp, mapping):
                 if (queue.length===128) { overflow=true; return; }
                 queue.push([m.kind,m.a,m.kind===Kind.Blur ? Number(m.t_ns) : keyNs]);
               },null,{manageSize:false,keyCodes});
-              window.pollTake=()=>overflow ? null : [queue.splice(0),Number(detach.nowNs())];
+              window.pollTake=()=>{
+                const focused=detach.refreshFocus();
+                return overflow ? null : [queue.splice(0),Number(detach.nowNs()),focused];
+              };
               canvas.focus();
             }""", mapping.keys)
 
