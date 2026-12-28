@@ -25,6 +25,12 @@ how to handle missed periods.
 
 ## Select packages
 
+After bootstrap, query the current checkout from the root with
+`tools/cli/bloodsport api --package input --symbol input.decode`.
+The [CLI](../tools/cli/README.md) reports the public signature, file,
+capability grants and dependencies as JSON. Use `--workspace` for a
+different project.
+
 These are experimental APIs. Click a package to inspect source, types and
 tests. The first six directories are in the local kit. The last two require
 separately built implementations from the checkout.
