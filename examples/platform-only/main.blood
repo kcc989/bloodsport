@@ -13,7 +13,7 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut del
     let toggle_h = input.Button { code: 11 }
     let clock = platform.Clock {}
     let frames = platform.FrameClock {}
-    let pacer = platform.pacer(std.sys.Clock.now(), 120)
+    let slot = platform.frame_slot(120)
     if !platform_native.set_title(handle, "Action up") { window.closed = true }
     while !window.closed {
         let was_typing = typing
@@ -69,6 +69,7 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut del
             if event.kind is .Focus { window.focused = true }
             if event.kind is .Blur {
                 frames.active = false
+                slot = platform.frame_slot(120)
                 typing = false
                 window.focused = false
                 captured = false
@@ -80,7 +81,10 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut del
         if !platform.advance(mut clock, platform_native.Host.now_ns()) { window.closed = true }
         if platform_native.metrics(handle) is .Some(surface) {
             full = surface.fullscreen
-            if !captured { hidden = surface.cursor_hidden }
+        }
+        if platform_native.pointer_state(handle) is .Some(pointer) {
+            hidden = pointer.hidden
+            captured = pointer.captured
         }
         if typing != was_typing || total != before || was_full != full || was_hidden != hidden || button.presses + button.releases > 0u64 || captured != was_captured || window.focused != was_focused {
             let title = if !window.focused { "Paused" }
@@ -95,9 +99,9 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut del
             }
         }
         let now = std.sys.Clock.now()
-        if window.focused && !frames.active { pacer = platform.pacer(now,120) }
+        if window.closed { break }
         if !platform.observe_frame(mut frames,mut intervals,now,window.focused) { window.closed = true }
-        if platform.pace(mut pacer, now) is .Some(deadline) {
+        if platform.schedule(mut slot,now,window.focused,50000000u64) is .Some(deadline) {
             std.sys.Clock.sleep(std.time.nanos(deadline.wait_ns))
         } else { window.closed = true }
     }

@@ -10,6 +10,7 @@ pub extern service Host {
     fn fullscreen(id: u32, enabled: u32) -> u32 = "bs_window_fullscreen"
     fn hide_cursor(id: u32, hidden: u32) -> u32 = "bs_window_hide_cursor"
     fn suspended(id: u32) -> u32 = "bs_window_suspended"
+    fn pointer_state(id:u32) -> i32 = "bs_window_pointer_state"
     fn capture(id: u32, enabled: u32) -> u32 = "bs_window_capture"
     fn devices(id: u32) -> u32 = "bs_window_devices"
     fn now_ns() -> u64 = "bs_window_now_ns"
@@ -50,6 +51,10 @@ pub fn devices(handle: Handle) -> platform.Capabilities needs { Host } {
 /// Unavailable for presentation after suspend, hide, minimize or close.
 pub fn suspended(handle: Handle) -> bool needs { Host } {
     Host.suspended(handle.id) != 0u32
+}
+
+pub fn pointer_state(handle:Handle) -> Option<platform.PointerState> needs { Host } {
+    platform.pointer_state(Host.pointer_state(handle.id))
 }
 
 pub fn capture(handle: Handle, enabled: bool) -> bool needs { Host } {

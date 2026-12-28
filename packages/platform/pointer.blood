@@ -1,0 +1,24 @@
+namespace platform
+
+/// Window-local intent remains separate from the active relative pointer grab.
+/// During acquisition pending is true. A cancelled request may still be settling.
+@derive(Copy)
+pub struct PointerState {
+    hidden: bool
+    captured: bool
+    pending: bool
+}
+
+/// Shared bridge bits. Invalid or detached snapshots have no state.
+pub fn pointer_state(bits:i32) -> Option<PointerState> {
+    if bits<0 || bits>7 || (bits & 6)==6 { return .None }
+    .Some(PointerState {hidden:(bits & 1)!=0,captured:(bits & 2)!=0,pending:(bits & 4)!=0})
+}
+
+test "cursor preference survives a temporary grab and invalid snapshots fail" {
+    let .Some(view) = pointer_state(3) else { assert false; return }
+    assert view.hidden && view.captured && !view.pending
+    let .Some(wait) = pointer_state(4) else { assert false; return }
+    assert !wait.hidden && !wait.captured && wait.pending
+    assert pointer_state(-1) is .None && pointer_state(6) is .None && pointer_state(8) is .None
+}
