@@ -2,7 +2,7 @@ namespace workshop
 
 // Same horizontal pulse, two independent objects. Only the capsule has gravity.
 priv fn pulse(w:physics.World,hz:u64,kg:f32,inertia:f32,push:f32,ground:f32,air:f32,
-    brake:f32,degrees:f32,times:[u32],mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    brake:f32,degrees:f32,times:[u32],mut rows:[f32]) -> bool fails { std.NotFound } {
     let angle=degrees*0.01745329252
     let deck=w.add(physics.Description { motion:.Fixed,
         shape:.Box { half:physics.Vector { x:12.0,y:0.2,z:2.0 } } }).get()?
@@ -72,9 +72,7 @@ priv fn pulse(w:physics.World,hz:u64,kg:f32,inertia:f32,push:f32,ground:f32,air:
 @export("workshop_tune")
 pub fn tune(rate:u32,kg:f32,inertia:f32,push:f32,ground:f32,air:f32,brake:f32,degrees:f32,mut rows:[f32]) -> u32 {
     if rows.len()!=36*rate.to_u64() { return 0 }
-    provide { physics.Solver } {
-        run(rate,kg,inertia,push,ground,air,brake,degrees,[0u32,36000,144000,216000],mut rows)
-    }
+    run(rate,kg,inertia,push,ground,air,brake,degrees,[0u32,36000,144000,216000],mut rows)
 }
 
 // First three times are drive, pulse and brake. Remaining times are frame ends.
@@ -82,13 +80,11 @@ pub fn tune(rate:u32,kg:f32,inertia:f32,push:f32,ground:f32,air:f32,brake:f32,de
 pub fn cadence(rate:u32,kg:f32,inertia:f32,push:f32,ground:f32,air:f32,brake:f32,degrees:f32,
     times:[u32],mut rows:[f32]) -> u32 {
     if rows.len()!=39*rate.to_u64() || times.len()<4 { return 0 }
-    provide { physics.Solver } {
-        run(rate,kg,inertia,push,ground,air,brake,degrees,times,mut rows)
-    }
+    run(rate,kg,inertia,push,ground,air,brake,degrees,times,mut rows)
 }
 
 priv fn run(rate:u32,kg:f32,inertia:f32,push:f32,ground:f32,air:f32,brake:f32,degrees:f32,
-    times:[u32],mut rows:[f32]) -> u32 needs { physics.Solver } {
+    times:[u32],mut rows:[f32]) -> u32 {
     let hz=rate.to_u64()
     if rate!=30 && rate!=60 && rate!=120 { return 0 }
     let .Some(w)=physics.World.create(physics.Vector {}) else { return 0 }

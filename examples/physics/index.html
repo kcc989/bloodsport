@@ -172,8 +172,7 @@
     return instance.exports;
   }
   try {
-    const solver = await load("solver.wasm");
-    const app = await load("drop.wasm", { env: solver });
+    const app = await load("drop.wasm");
     await rig(app);
     const y = app.drop_test();
     if (!(y > 0.48 && y < 0.51)) throw new Error("unexpected center height " + y);
@@ -188,7 +187,7 @@
     const expected = new Uint32Array(app.memory.buffer, trace, 1200).slice();
     app.blood_free(bytes, 1048576);
     app.blood_free(trace, 4800);
-    const restored = await load("drop.wasm", {env: await load("solver.wasm")});
+    const restored = await load("drop.wasm");
     const data = restored.blood_alloc(size, 16);
     const output = restored.blood_alloc(4800, 16);
     if (!data || !output) throw new Error("allocation failed");

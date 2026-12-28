@@ -613,7 +613,7 @@ pub fn terrain_spans(base:[u8],change:[u8],mode:u32,shared:u32,spans:[f32],mut t
 
 /// Fifty lower-deck bodies share one exit. The caller retires arrivals.
 /// Contacts are sampled after each step, once per unordered pair.
-priv fn converge(world:physics.World,bodies:[physics.Body],shared:u32,mut trace:[f32],mut profile:[f32]) -> bool needs {physics.Solver} {
+priv fn converge(world:physics.World,bodies:[physics.Body],shared:u32,mut trace:[f32],mut profile:[f32]) -> bool {
     let done=Vec.filled(50,false)
     let poses=Vec.filled(50,physics.Vector {})
     let stride:u64=if shared%2==1 {0} else {2}

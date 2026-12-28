@@ -2,13 +2,13 @@
 /// Shared intake benchmark. Exit sensors retire bodies before the link.
 /// Caller selects population and the mix between route and avoidance velocities.
 @export("lockgate_crowd")
-pub fn crowd(count:u32,substeps:u32,blend:f32,mut stats:[f32]) -> bool needs { physics.Solver } {
+pub fn crowd(count:u32,substeps:u32,blend:f32,mut stats:[f32]) -> bool {
     simulate_crowd(count,substeps,blend,0,.None,0,mut stats)
 }
 
 /// Interval between waves of four, in 40 ms simulation steps.
 @export("lockgate_bridge")
-pub fn bridge_run(count:u32,substeps:u32,blend:f32,interval:u32,mut stats:[f32]) -> bool needs { physics.Solver } {
+pub fn bridge_run(count:u32,substeps:u32,blend:f32,interval:u32,mut stats:[f32]) -> bool {
     if interval<4 || interval>40 { return false }
     simulate_crowd(count,substeps,blend,interval.to_u64(),.None,0,mut stats)
 }
@@ -16,19 +16,19 @@ pub fn bridge_run(count:u32,substeps:u32,blend:f32,interval:u32,mut stats:[f32])
 /// Stop admissions at step 200. Drain all previously admitted crossings,
 /// retire the old mesh at step 340, then replan against link 72.
 @export("lockgate_recover")
-pub fn recover(count:u32,bonus:u32,mut stats:[f32]) -> bool needs { physics.Solver } {
+pub fn recover(count:u32,bonus:u32,mut stats:[f32]) -> bool {
     if bonus>100 || stats.len()!=33 { return false }
     simulate_crowd(count,8,0.45,4,.Some(bonus.to_u64()),0,mut stats)
 }
 
 /// Same scenario as recovery. Policy changes only after the mesh swap.
 @export("lockgate_dispatch")
-pub fn dispatch(count:u32,bonus:u32,mode:u32,mut stats:[f32]) -> bool needs { physics.Solver } {
+pub fn dispatch(count:u32,bonus:u32,mode:u32,mut stats:[f32]) -> bool {
     if bonus>100 || mode>1 || stats.len()!=33 { return false }
     simulate_crowd(count,8,0.45,4,.Some(bonus.to_u64()),mode,mut stats)
 }
 
-priv fn simulate_crowd(count:u32,substeps:u32,blend:f32,interval:u64,recovery:Option<u64>,mode:u32,mut stats:[f32]) -> bool needs { physics.Solver } {
+priv fn simulate_crowd(count:u32,substeps:u32,blend:f32,interval:u64,recovery:Option<u64>,mode:u32,mut stats:[f32]) -> bool {
     let recovering=recovery is .Some
     let bonus=recovery ?? 0
     let crossing=interval!=0

@@ -374,6 +374,8 @@ fn Sim.step(mut s: Sim, seconds: f32, count: u32) -> bool {
     if !(dt >= 0.000001 && dt <= 1.0) { return false }
 
     s.events = std.mem.take(mut s.ended)
+    // However they were removed.
+    s.events.sort_by({ a, b => compare_keys(a.key(), b.key()) })
     // Those without a new target stop.
     for id in std.mem.take(mut s.followed) {
         if s.aimed.contains(id) { continue }

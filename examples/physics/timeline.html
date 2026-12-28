@@ -42,7 +42,7 @@ async function load(name,env={}){
   instance.exports.__wasm_call_ctors?.()
   return instance.exports
 }
-const app=await load('drop',await load('solver')),ptr=app.blood_alloc(396*4,16)
+const app=await load('drop'),ptr=app.blood_alloc(396*4,16)
 const cost=mode=>app.timeline_run(mode,ptr,396)
 function read(mode){
   const n=cost(mode)

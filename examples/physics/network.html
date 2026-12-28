@@ -46,7 +46,7 @@ async function load(name,env={}){
   instance.exports.__wasm_call_ctors?.()
   return instance.exports
 }
-const app=await load('drop',await load('solver')),world=app.network_open(),ptr=app.blood_alloc(12000*4,16)
+const app=await load('drop'),world=app.network_open(),ptr=app.blood_alloc(12000*4,16)
 const $=id=>document.getElementById(id),canvas=document.querySelector('canvas'),g=canvas.getContext('2d')
 const X=x=>36+98*x,Y=y=>824-98*y
 function dump(limit,sensors,focus){

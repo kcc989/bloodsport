@@ -43,7 +43,10 @@ def inspect(data, case):
 def native(lib):
     app=c.CDLL(str(Path(lib).resolve()))
     f=app.network_dump
-    f.argtypes=[c.c_uint32]*4+[c.c_void_p,c.c_size_t]
+    f.argtypes=[c.c_uint64]+[c.c_uint32]*3+[c.c_void_p,c.c_size_t]
+    app.network_open.restype=c.c_uint64
+    app.network_close.argtypes=[c.c_uint64]
+    app.network_scan.argtypes=[c.c_uint64,c.c_uint32]
     w=app.network_open()
     buf=(c.c_float*12000)()
     assert w and not f(w,128,1,0,buf,1) and not f(w,128,1,100,buf,len(buf))

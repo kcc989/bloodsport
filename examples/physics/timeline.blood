@@ -105,7 +105,7 @@ pub fn timeline_run(mode:u32,mut out:[u32]) -> u32 {
 
 // Freeze frame four outside the timing loop. Close with network_close.
 @export("timeline_open")
-pub fn timeline_open() -> u32 {
+pub fn timeline_open() -> u64 {
     try {
         let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
         let ok = try { lanes(w)? } catch { _ => false }
@@ -115,11 +115,11 @@ pub fn timeline_open() -> u32 {
             return 0
         }
         w.host_token()
-    } catch { _ => 0u32 }
+    } catch { _ => 0u64 }
 }
 
 @export("timeline_sample")
-pub fn timeline_sample(id:u32) -> u32 {
+pub fn timeline_sample(id:u64) -> u32 {
     try {
         let w = physics.World.from_host_token(id).get()?
         for _ in 0u32..100u32 {

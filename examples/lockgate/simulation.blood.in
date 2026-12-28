@@ -10,7 +10,7 @@ priv struct Waypoint {
     corners:u64
 }
 
-priv fn solid(world:physics.World,x:f32,y:f32,z:f32,hx:f32,hy:f32,hz:f32) -> Option<physics.Body> needs { physics.Solver } {
+priv fn solid(world:physics.World,x:f32,y:f32,z:f32,hx:f32,hy:f32,hz:f32) -> Option<physics.Body> {
     world.add(physics.Description {
         motion:.Fixed, position:physics.Vector {x,y,z},
         shape:.Box {half:physics.Vector {x:hx,y:hy,z:hz}},

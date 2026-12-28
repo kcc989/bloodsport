@@ -1,12 +1,12 @@
 namespace skin_demo
 
-priv fn probe(w:physics.World, point:bloodshot.V3) -> Option<physics.Hit> needs { physics.Solver } {
+priv fn probe(w:physics.World, point:bloodshot.V3) -> Option<physics.Hit> {
     w.filtered_ray(physics.Vector { x:point.x,y:point.y+0.6,z:point.z },
         physics.Vector { y:-1.0 },1.2,physics.Filter { sensors:false })
 }
 
 priv fn terrain(w:physics.World, rig:bloodshot.SkinAsset, hip:u64, transfer:bool, split:bool, runs:[animation.SkinRun],
-    mut trace:[f32], mut vertices:[gfx.Vertex]) needs { physics.Solver }
+    mut trace:[f32], mut vertices:[gfx.Vertex]) 
     fails { std.NotFound,animation.SkinError,bloodshot.RigError } {
     let deck = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { y:-0.2 },
         shape:.Box { half:physics.Vector { x:5.0,y:0.2,z:3.0 } } }).get()?

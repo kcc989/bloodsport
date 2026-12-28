@@ -43,7 +43,7 @@ async function load(name,env={}){
   instance.exports.__wasm_call_ctors?.()
   return instance.exports
 }
-const app=await load('drop',await load('solver')), ptr=app.blood_alloc(40,16)
+const app=await load('drop'), ptr=app.blood_alloc(40,16)
 const data=()=>new Float32Array(app.memory.buffer,ptr,10)
 let world,mode,frame,dir,handle,time
 function pause(){

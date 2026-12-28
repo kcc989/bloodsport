@@ -5,7 +5,7 @@
 /// grade, 2 defers, 3 rejects a duplicate, 4 commits, 5 expires, 6 finishes.
 @export("lockgate_shuttle")
 pub fn shuttle(original:[u8],up:[u8],down:[u8],
-               cadence:u32,expiry:u32,look:f32,mut trace:[f32]) -> i32 needs {physics.Solver} {
+               cadence:u32,expiry:u32,look:f32,mut trace:[f32]) -> i32 {
     if !(look>=0.0 && look<=1.0) || cadence<1 || cadence>50 || expiry<1 || expiry>800 || trace.len()!=48000 {return 0}
     let .Some(r)=terrain_routes(original) else {return 0}
     defer {close(r)}

@@ -1,6 +1,6 @@
 Package {
     name: "drop_demo"
-    caps: [.Scheduler]
+    caps: [.Scheduler, .Stdio]
     test_caps: [.Scheduler]
     entry: "drop_demo.main"
     deps: [Dep { name: "physics", source: .Path { path: "../../packages/physics" }, caps: [.Scheduler] }]

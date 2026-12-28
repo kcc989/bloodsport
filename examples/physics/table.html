@@ -39,7 +39,7 @@ async function load(file, env = {}) {
   return instance.exports;
 }
 try {
-  const app = await load("drop.wasm", await load("solver.wasm"));
+  const app = await load("drop.wasm");
   const ptr = app.blood_alloc(3840, 16);
   if (!ptr) throw Error("Allocation failed");
   let samples, frame, animation;

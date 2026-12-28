@@ -23,23 +23,23 @@ priv fn stacks(w:physics.World) -> bool fails { std.NotFound } {
 }
 
 @export("network_open")
-pub fn network_open() -> u32 {
+pub fn network_open() -> u64 {
     try {
         let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
         let ok = try { stacks(w)? } catch { _ => false }
         if !ok { let _ = w.close()
             return 0 }
         w.host_token()
-    } catch { _ => 0u32 }
+    } catch { _ => 0u64 }
 }
 
 @export("network_close")
-pub fn network_close(id:u32) -> u32 {
+pub fn network_close(id:u64) -> u32 {
     try { if physics.World.from_host_token(id).get()?.close() { 1u32 } else { 0u32 } } catch { _ => 0u32 }
 }
 
 @export("network_dump")
-pub fn network_dump(id:u32,limit:u32,sensors:u32,focus:u32,mut out:[f32]) -> u32 {
+pub fn network_dump(id:u64,limit:u32,sensors:u32,focus:u32,mut out:[f32]) -> u32 {
     try {
         let w = physics.World.from_host_token(id).get()?
         let incident:Option<physics.Collider> = if focus==0 { .None } else { .Some(w.collider_at(w.body_at(focus-1).get()?,0).get()?) }
@@ -93,7 +93,7 @@ pub fn network_dump(id:u32,limit:u32,sensors:u32,focus:u32,mut out:[f32]) -> u32
 }
 
 @export("network_scan")
-pub fn network_scan(id:u32,mode:u32) -> u32 {
+pub fn network_scan(id:u64,mode:u32) -> u32 {
     try {
         let w = physics.World.from_host_token(id).get()?
         if mode==0 {

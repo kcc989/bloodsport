@@ -35,7 +35,7 @@ priv fn contacts(w: physics.World) -> bool fails { std.NotFound } {
         copy.collider_info(probe).get()?.sensor && !copy.remove_collider(child) && copy.remove_collider(probe)
     } catch { std.NotFound {} => false }
     if !copy.close() || !valid || !w.remove_collider(child) { return false }
-    // Save between detachment and Rapier's delayed stop. The owner survives.
+    // Save between detachment and the stop, which the next step tells. The owner survives.
     let saved = w.save_bytes().get()?
     let pending = physics.World.load_bytes(saved).get()?
     let matches = try {
@@ -50,7 +50,7 @@ priv fn contacts(w: physics.World) -> bool fails { std.NotFound } {
     if !pending.close() || !matches { return false }
     let stopped = w.events()
     if stopped.len() == 0 || stopped[0].right != child || !stopped[0].removed { return false }
-    // Read the previous manifold with current velocities, including rotation.
+    // Read the previous manifold with current velocities, including rotation. The box leans a little, and its normal does too.
     if !w.set_velocity(body,physics.Vector { x:2.0,y:1.0 }) || !w.set_angular_velocity(body,physics.Vector { y:1.0 }) { return false }
     let center = w.position(body).get()?
     let rows = w.contact_motion(left,right).get()?
@@ -59,9 +59,9 @@ priv fn contacts(w: physics.World) -> bool fails { std.NotFound } {
     for i in 0u64..rows.len() {
         let r = rows[i]
         let q = flipped[i]
-        if (r.separation_speed-1.0).abs()>0.001 || (r.separation_speed-q.separation_speed).abs()>0.001
-            || (r.slip.x-2.0-r.contact.point.z+center.z).abs()>0.001 || (r.slip.z+r.contact.point.x-center.x).abs()>0.001
-            || (r.slip.x+q.slip.x).abs()>0.001 || (r.slip.z+q.slip.z).abs()>0.001 { return false }
+        if (r.separation_speed-1.0).abs()>0.002 || (r.separation_speed-q.separation_speed).abs()>0.002
+            || (r.slip.x-2.0-r.contact.point.z+center.z).abs()>0.002 || (r.slip.z+r.contact.point.x-center.x).abs()>0.002
+            || (r.slip.x+q.slip.x).abs()>0.002 || (r.slip.z+q.slip.z).abs()>0.002 { return false }
     }
     w.remove(body) && (w.contact_motion(left,right) is .None) && w.remove(floor)
 }

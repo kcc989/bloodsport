@@ -19,7 +19,7 @@ from stream import browser as verify_stream
 from network import browser as verify_network
 from timeline import browser as verify_timeline
 
-web = pathlib.Path(__file__).resolve().parents[2] / "backends/physics-rapier/target/web"
+web = pathlib.Path(__file__).resolve().parents[2] / "target/physics/web"
 handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(web))
 with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -43,7 +43,6 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             verify_radial(page, web.parent / "sandbox" / "drop.so")
             verify_recipe(page, web.parent / "sandbox" / "drop.so")
             verify_stream(page, web.parent / "sandbox" / "drop.so")
-            print(page.evaluate(pathlib.Path(__file__).with_name("gather.js").read_text()))
             scrub = page.get_by_role("slider")
             scrub.fill("44")
             assert float(page.inner_text("#angle").split()[0]) > 0.60
