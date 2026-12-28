@@ -128,7 +128,9 @@ scripts/conformance/materials.sh "$lab/paint"
 Inspect `$lab/paint/target/materials.png`. The launcher stages the
 [paint application](../examples/assets/README.md#shading-imported-material-ranges),
 builds native and WASM Blood libraries and checks the installed lit
-adapter against hash-verified Khronos samples. The only additional
+adapter against hash-verified Khronos samples. The bottom row tests
+[packing occlusion, roughness and metallic channels](../packages/assets/TEXTURES.md#packed-ambient-occlusion).
+The only additional
 package is `bloodshot`. To rerun after editing the staged application,
 use the installed native library prefix and the same Python environment.
 
