@@ -62,7 +62,8 @@ class VisualOnly(SweepCLI, unittest.TestCase):
                 self.assertIn("outside the selected policy", diagnose("bad", "--mask", mask,
                               "--attempts", "2", code=1).stderr)
                 reduced = new/(host+"-short")
-                options = ["--attempts","2","--channel-tolerance","1","--edge-tolerance","2"]
+                policy = ["--channel-tolerance","1","--edge-tolerance","2"]
+                options = ["--attempts","2", *policy]
                 result = diagnose(reduced, *options)
                 short = json.loads(result.stdout)
                 self.assertTrue(short["shortest_verified"])
@@ -77,7 +78,7 @@ class VisualOnly(SweepCLI, unittest.TestCase):
                 verify = [*options, "--verify", reduced/"reduction.json"]
                 self.assertEqual(diagnose(host+"-short-repeat", *verify).stdout, result.stdout)
                 self.assertIn("settings changed", diagnose("bad", *verify, "--mask", mask, code=1).stderr)
-                self.assertIn("settings changed", diagnose("bad", *verify, "--attempts", "1", code=1).stderr)
+                self.assertIn("settings changed", diagnose("bad", "--attempts", "1", *policy, *verify[-2:], code=1).stderr)
                 self.assertFalse((new/"bad").exists())
                 path.write_text((old/"app/app/lib.blood").read_text())
                 (new/(host+"-build")).rename(new/(host+"-changed"))

@@ -66,7 +66,7 @@ class Batch(SweepCLI, unittest.TestCase):
                 for key in [tmp,"cursor.x","snapshot","payload","host.frame"]:
                     self.assertNotIn(key, result.stdout)
                 verify = [*options, "--verify",out/"batch.json"]
-                self.assertIn("budget", run("bad", *verify, "--group-budget", "6", code=1).stderr)
+                self.assertIn("budget", run("bad", "--group-budget", "6", *verify[-2:], code=1).stderr)
                 self.assertEqual(run(host+"-repeat", *verify).stdout, result.stdout)
                 self.assertIn("budget", run("bad", *verify, limit=1, code=1).stderr)
                 partial = json.loads(run(host+"-partial", "--group-budget", "0", limit=1).stdout)
