@@ -17,6 +17,17 @@ static int drain(uint32_t id, int tag, int a, int b) {
 int main(void) {
     uint32_t id = bs_window_open(320, 240);
     assert(id && (bs_window_devices(id) & 1));
+    int32_t snapshot[12] = {0};
+    assert(!bs_window_metrics(id, snapshot, 11));
+    assert(!bs_window_metrics(id, NULL, 12));
+    assert(bs_window_metrics(id, snapshot, 12));
+    assert(snapshot[0] >= 0 && snapshot[0] < snapshot[1]);
+    assert(snapshot[5] == 320 && snapshot[6] == 240);
+    assert(bs_window_hide_cursor(id, 1));
+    assert(bs_window_metrics(id, snapshot, 12) && snapshot[11] == 1);
+    assert(bs_window_hide_cursor(id, 0));
+    assert(bs_window_metrics(id, snapshot, 12) && snapshot[11] == 0);
+    assert(!bs_window_fullscreen(id, 2));
     int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 15, 0);
     assert(index >= 0);
     SDL_Joystick *stick = SDL_JoystickOpen(index);
@@ -35,6 +46,9 @@ int main(void) {
     assert(drain(id, 18, 0, 0) == 1);
     bs_window_close(id);
     assert(!bs_window_devices(id));
+    assert(!bs_window_metrics(id, snapshot, 12));
+    assert(!bs_window_hide_cursor(id, 1));
+    assert(!bs_window_fullscreen(id, 1));
     bs_window_close(id);
     return 0;
 }

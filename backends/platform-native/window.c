@@ -6,6 +6,7 @@
 static SDL_Window *window;
 static uint64_t last_ms;
 static int controllers;
+static int initial_cursor;
 static SDL_GameController *pads[8];
 
 static void remove_pad(SDL_JoystickID id) {
@@ -33,6 +34,7 @@ uint32_t bs_window_open(int32_t width, int32_t height) {
         return 0;
     }
     last_ms = 0;
+    initial_cursor = SDL_ShowCursor(SDL_QUERY);
     controllers = SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) == 0;
     return SDL_GetWindowID(window);
 }
@@ -45,11 +47,14 @@ uint32_t bs_window_capture(uint32_t id, uint32_t enabled) {
 
 uint32_t bs_window_devices(uint32_t id) {
     if (!valid(id)) return 0;
-    return (controllers ? 1u : 0u) | (SDL_GetNumTouchDevices() > 0 ? 2u : 0u);
+    return (controllers ? 1u : 0u) | (SDL_GetNumTouchDevices() > 0 ? 2u : 0u) |
+           (SDL_GetWindowDisplayIndex(window) >= 0 ? 4u : 0u) |
+           (SDL_ShowCursor(SDL_QUERY) >= 0 ? 8u : 0u);
 }
 
 void bs_window_close(uint32_t id) {
     if (!valid(id)) return;
+    if (initial_cursor >= 0) SDL_ShowCursor(initial_cursor);
     SDL_SetRelativeMouseMode(SDL_FALSE);
     for (size_t i = 0; i < 8; ++i) {
         if (pads[i]) SDL_GameControllerClose(pads[i]);
@@ -177,4 +182,39 @@ uint64_t bs_window_poll(uint32_t id, int32_t *words, size_t count) {
         return last_ms * 1000000ULL + 1;
     }
     return 0;
+}
+
+uint32_t bs_window_metrics(uint32_t id, int32_t *words, size_t count) {
+    if (!valid(id) || !words || count != 12) return 0;
+    int index = SDL_GetWindowDisplayIndex(window);
+    int displays = SDL_GetNumVideoDisplays();
+    SDL_DisplayMode mode;
+    if (index < 0 || index >= displays || SDL_GetCurrentDisplayMode(index, &mode)) return 0;
+    uint32_t flags = SDL_GetWindowFlags(window);
+    int w, h, pw, ph;
+    SDL_GetWindowSize(window, &w, &h);
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+    SDL_GetWindowSizeInPixels(window, &pw, &ph);
+#else
+    // Earlier SDL cannot query the framebuffer of a generic window.
+    pw = ph = 0;
+#endif
+    if (flags & SDL_WINDOW_MINIMIZED) pw = ph = 0;
+    const int32_t snapshot[] = {
+        index, displays, mode.w, mode.h, mode.refresh_rate, w, h, pw, ph,
+        !!(flags & SDL_WINDOW_INPUT_FOCUS), !!(flags & SDL_WINDOW_FULLSCREEN),
+        SDL_GetRelativeMouseMode() || SDL_ShowCursor(SDL_QUERY) == SDL_DISABLE
+    };
+    memcpy(words, snapshot, sizeof snapshot);
+    return 1;
+}
+
+uint32_t bs_window_fullscreen(uint32_t id, uint32_t enabled) {
+    if (!valid(id) || enabled > 1) return 0;
+    return SDL_SetWindowFullscreen(window, enabled ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) == 0;
+}
+
+uint32_t bs_window_hide_cursor(uint32_t id, uint32_t hidden) {
+    if (!valid(id) || hidden > 1) return 0;
+    return SDL_ShowCursor(hidden ? SDL_DISABLE : SDL_ENABLE) >= 0;
 }

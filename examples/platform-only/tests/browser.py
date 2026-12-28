@@ -32,6 +32,14 @@ with sync_playwright() as playwright:
         print(page.locator("#status").inner_text())
 
     status("Active")
+    page.keyboard.press("h")
+    status("Hidden")
+    page.keyboard.press("h")
+    status("Visible")
+    page.keyboard.press("f")
+    status("Fullscreen")
+    page.keyboard.press("f")
+    status("Windowed")
     page.keyboard.press("l")
     status("Locked")
     page.mouse.move(50, 50)
@@ -49,12 +57,30 @@ with sync_playwright() as playwright:
     status("Active")
     page.keyboard.press("l")
     status("Locked")
+    page.keyboard.press("h")
     page.keyboard.press("Escape")
     expect("Stopped")
     page.wait_for_function("() => !document.pointerLockElement")
     page.keyboard.press("l")
     page.keyboard.press("Space")
     assert page.evaluate("!document.pointerLockElement")
+    assert page.locator("canvas").evaluate("el => el.style.cursor") == ""
     expect("Stopped")
+    page.evaluate("""async () => {
+        const {attach, capabilities} = await import("./host.js");
+        const el = document.querySelector("canvas");
+        el.style.cursor = "crosshair";
+        const host = attach(el, () => {});
+        const words = host.metrics();
+        if (!capabilities(el).display || words.length !== 12 || words[0] !== -1 ||
+            words[2] !== screen.width || words[5] !== el.clientWidth ||
+            words[7] !== el.width || words[10]) throw Error("Bad display metrics");
+        if (host.hideCursor(true) !== 1 || !host.metrics()[11]) throw Error("Cursor");
+        host();
+        host();
+        if (el.style.cursor !== "crosshair" || host.metrics() !== null ||
+            host.hideCursor(false) !== -1 || await host.fullscreen(true) !== -1)
+            throw Error("Detached display controls");
+    }""")
     assert not errors, errors
     browser.close()

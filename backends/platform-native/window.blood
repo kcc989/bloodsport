@@ -1,6 +1,9 @@
 namespace platform_native
 
 pub extern service Host {
+    fn metrics(id: u32, mut words: [i32]) -> u32 = "bs_window_metrics"
+    fn fullscreen(id: u32, enabled: u32) -> u32 = "bs_window_fullscreen"
+    fn hide_cursor(id: u32, hidden: u32) -> u32 = "bs_window_hide_cursor"
     fn capture(id: u32, enabled: u32) -> u32 = "bs_window_capture"
     fn devices(id: u32) -> u32 = "bs_window_devices"
     fn now_ns() -> u64 = "bs_window_now_ns"
@@ -30,7 +33,9 @@ pub fn close(move handle: Handle) needs { Host } {
 
 pub fn devices(handle: Handle) -> platform.Capabilities needs { Host } {
     let bits = Host.devices(handle.id)
+    let display = (bits & 4u32) != 0u32
     platform.Capabilities { window: true, keyboard: true, pointer: true, capture: true,
+        display: display, fullscreen: display, cursor: (bits & 8u32) != 0u32,
         gamepad: (bits & 1u32) != 0u32, touch: (bits & 2u32) != 0u32 }
 }
 
@@ -50,4 +55,26 @@ pub fn set_title(handle: Handle, title: str) -> bool needs { Host } {
     let bytes = std.bytes.Bytes.with_capacity(title.len)
     bytes.push_str(title)
     Host.title(handle.id, bytes.view_of()) == 1u32
+}
+
+pub fn metrics(handle: Handle) -> Option<platform.Surface> needs { Host } {
+    let words: [i32; 12] = [0; 12]
+    if Host.metrics(handle.id, mut words) == 0u32 { return .None }
+    platform.surface(words)
+}
+
+pub fn fullscreen(handle: Handle, enabled: bool) -> platform.Control needs { Host } {
+    if !devices(handle).fullscreen { return .Unsupported }
+    if Host.fullscreen(handle.id, if enabled { 1u32 } else { 0u32 }) == 1u32 {
+        return .Applied
+    }
+    .Failed
+}
+
+pub fn hide_cursor(handle: Handle, hidden: bool) -> platform.Control needs { Host } {
+    if !devices(handle).cursor { return .Unsupported }
+    if Host.hide_cursor(handle.id, if hidden { 1u32 } else { 0u32 }) == 1u32 {
+        return .Applied
+    }
+    .Failed
 }

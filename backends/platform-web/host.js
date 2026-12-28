@@ -11,6 +11,9 @@ for (let i = 0; i < 26; i++) keys.set("Key" + String.fromCharCode(65 + i), 4 + i
 
 export function capabilities(canvas) {
   return {
+    display: !!window.screen,
+    cursor: !!canvas.style,
+    fullscreen: !!document.fullscreenEnabled && !!canvas.requestFullscreen && !!document.exitFullscreen,
     capture: !!canvas.requestPointerLock && !!document.exitPointerLock,
     gamepad: !!navigator.getGamepads,
     touch: !!window.PointerEvent && navigator.maxTouchPoints > 0,
@@ -46,6 +49,14 @@ export function samplePads(previous, devices, send) {
 
 export function attach(canvas, emit) {
   const lifetime = new AbortController();
+  const initialCursor = canvas.style.cursor;
+  let cursorChanged = false, ownsFullscreen = false;
+  const leaveFullscreen = async () => {
+    if (ownsFullscreen && document.fullscreenElement === canvas) {
+      await document.exitFullscreen();
+    }
+    ownsFullscreen = false;
+  };
   const options = { signal: lifetime.signal };
   const pads = new Map();
   const contacts = new Set();
@@ -124,12 +135,46 @@ export function attach(canvas, emit) {
   resize.observe(canvas);
   focus();
   function detach() {
+    if (options.signal.aborted) return;
+    if (cursorChanged) canvas.style.cursor = initialCursor;
+    leaveFullscreen().catch(() => {});
     lifetime.abort();
     resize.disconnect();
     unlock();
     pads.clear();
     contacts.clear();
   }
+  // 1 applied, 0 unsupported, -1 failed. All changes require a live attachment.
+  detach.fullscreen = async enabled => {
+    if (options.signal.aborted) return -1;
+    if (!capabilities(canvas).fullscreen) return 0;
+    try {
+      if (enabled) {
+        if (document.fullscreenElement === canvas) return 1;
+        await canvas.requestFullscreen();
+        ownsFullscreen = true;
+        if (options.signal.aborted) { await leaveFullscreen(); return -1; }
+      } else {
+        if (!ownsFullscreen && document.fullscreenElement === canvas) return -1;
+        await leaveFullscreen();
+      }
+      return (document.fullscreenElement === canvas) === enabled ? 1 : -1;
+    } catch { return -1; }
+  };
+  detach.hideCursor = hidden => {
+    if (options.signal.aborted) return -1;
+    if (!capabilities(canvas).cursor) return 0;
+    canvas.style.cursor = hidden ? "none" : "auto";
+    cursorChanged = true;
+    return 1;
+  };
+  detach.metrics = () => {
+    if (options.signal.aborted || !capabilities(canvas).display) return null;
+    return Int32Array.of(-1, 0, screen.width, screen.height, 0, canvas.clientWidth,
+      canvas.clientHeight, canvas.width, canvas.height, Number(focused),
+      Number(document.fullscreenElement === canvas),
+      Number(locked || getComputedStyle(canvas).cursor === "none"));
+  };
   detach.capture = async () => {
     if (!focused || options.signal.aborted || !capabilities(canvas).capture) return false;
     try {
