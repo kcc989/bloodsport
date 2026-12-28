@@ -52,18 +52,31 @@ pub(super) fn filter(
     }
     Some(f)
 }
+pub(super) const MAX_HULLS: usize = 4096;
+
+pub(super) fn retain_hull(s: &mut World, shape: SharedShape) -> Option<u32> {
+    if s.hulls.len() >= MAX_HULLS {
+        return None;
+    }
+    shape.as_support_map()?;
+    let key = id()?;
+    s.hulls.insert(key, shape);
+    Some(key)
+}
+
 #[no_mangle]
 pub extern "C" fn bsp_hull(w: u32, key: u32) -> u32 {
     with(w, |s| {
         if key != 0 {
             return s.hulls.remove(&key).map(|_| 1);
         }
+        if s.hulls.len() >= MAX_HULLS {
+            return None;
+        }
         let shape = std::mem::take(&mut s.geometry)
             .build(3, 1, 0., 0., 0., 0, 0)?
             .build();
-        let k = id()?;
-        s.hulls.insert(k, shape.shared_shape().clone());
-        Some(k)
+        retain_hull(s, shape.shared_shape().clone())
     })
 }
 

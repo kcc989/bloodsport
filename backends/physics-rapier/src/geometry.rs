@@ -225,6 +225,11 @@ pub extern "C" fn bsp_resource(w: u32, key: u32, op: u32) -> u32 {
             )
         }
         8 => s.resources.get(&key).map(|_| 1),
+        9 => {
+            let shape = s.resources.get(&key)?.shape.clone();
+            super::prepared::retain_hull(s, shape)
+        }
+        10 => Some(s.hulls.len() as u32 + 1),
         _ => None,
     })
 }

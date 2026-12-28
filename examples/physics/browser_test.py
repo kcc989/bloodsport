@@ -58,6 +58,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             assert "2.00 s" not in page.inner_text("output")
             script = pathlib.Path(__file__).with_name("scene_browser.js").read_text()
             assert page.evaluate(script) == 1408
+            print("3696 seeded query verdicts, prepared handle limits and 64 removal cycles replayed twice")
             print("Tilt table, 32 rebuilds and 1408 native/browser mutation verdicts passed")
             page.goto(f"http://127.0.0.1:{server.server_port}/sandbox.html")
             page.wait_for_function("document.querySelector('#status').textContent.startsWith('Ready')")

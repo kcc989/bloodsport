@@ -1248,3 +1248,32 @@ test "sweep status distinguishes initial penetration, co-motion and converged tr
         assert w.close()
     }
 }
+
+test "stored convex shapes provide independent prepared casts with world-scoped lifetime" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let other = World.create(Vector {}).get()?
+        let target = w.add(Description { motion:.Fixed,shape:.Ball { radius:0.5 } }).get()?
+        let shapes:Vec<Shape> = [
+            Shape.Ball { radius:0.1 },
+            Shape.Box { half:Vector { x:0.2,y:0.2,z:0.2 } },
+            Shape.CapsuleY { radius:0.1,half_segment:0.3 },
+            Shape.Convex { points:[Vector { x:-0.2 },Vector { y:0.2 },Vector { z:0.2 },Vector { x:0.2,y:-0.2,z:-0.2 }] }
+        ]
+        let path = Path { origin:Vector { x:-2.0 },delta:Vector { x:4.0 } }
+        let filter = Filter {}
+        for i in 0u64..shapes.len() {
+            let shape = w.store_shape(shapes[i]).get()?
+            assert other.prepare_cast(shape) is .None
+            let h = w.prepare_cast(shape).get()?
+            assert w.prepared_casts().get()?==1 && w.release_shape(shape)
+            assert w.prepare_cast(shape) is .None && other.cast_hull(h,path,filter) is .None
+            let hits = w.cast_hull(h,path,filter).get()?
+            assert hits.len()==1 && hits[0].collider.owner()==target && hits[0].fraction<0.5
+            assert w.release_hull(h) && w.cast_hull(h,path,filter) is .None
+        }
+        let compound = w.store_shape(Shape.Compound { parts:[Part.Ball { center:Vector {},radius:0.1 }] }).get()?
+        assert w.prepare_cast(compound) is .None && w.prepared_casts().get()?==0
+        assert w.close() && w.prepared_casts() is .None && other.close()
+    }
+}

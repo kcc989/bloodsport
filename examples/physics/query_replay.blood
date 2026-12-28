@@ -1,0 +1,96 @@
+namespace drop_demo
+
+// One axis at a time. A successful empty query counts as accepted.
+priv fn accepts(w:physics.World,b:physics.Body,h:physics.Hull,op:u32,x:f32) -> bool needs { physics.Solver } {
+    let p = physics.Vector { x:-2.0 }
+    let d = physics.Vector { x:4.0 }
+    let v = physics.Vector { x }
+    let f = physics.Filter {}
+    let q = physics.QueryShape.Ball { radius:0.125 }
+    let good = physics.Ray { origin:p.clone(),direction:d.clone(),limit:5.0 }
+    match op {
+        0 => w.ray_hits([good,physics.Ray { origin:p,direction:d,limit:x }],f) is .Some(_)
+        1 => w.ray_hits([good,physics.Ray { origin:p,direction:v,limit:5.0 }],f) is .Some(_)
+        2 => w.sweep(p,q,v,f) is .Some(_)
+        3 => w.overlap(p,physics.QueryShape.Ball { radius:x },f) is .Some(_)
+        4 => w.overlap_colliders(p,physics.QueryShape.Box { half:physics.Vector { x,y:1.0,z:0.5 } },f) is .Some(_)
+        5 => w.sweep_capsule(physics.Capsule { radius:0.125,half_segment:0.25,up:v },p,d) is .Some(_)
+        6 => w.sweep_moving(p,q,physics.Vector {},[physics.Translation { body:b,delta:v }],f) is .Some(_)
+        7 => w.candidates(physics.Bounds { minimum:physics.Vector {},maximum:v },f) is .Some(_)
+        8 => w.cast_hull(h,physics.Path { origin:p,delta:v },f) is .Some(_)
+        9 => w.cast_hull(h,physics.Path { origin:p,delta:d,spin:v },f) is .Some(_)
+        10 => w.sweep(v,q,d,f) is .Some(_)
+        11 => w.sweep(p,physics.QueryShape.CapsuleY { radius:0.1,half_segment:x },d,f) is .Some(_)
+        _ => false
+    }
+}
+
+priv fn query_rows(w:physics.World,commands:[u32],mut verdicts:[u32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let b = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.5 } }).get()?
+    let resource = w.store_shape(physics.Shape.Ball { radius:0.125 }).get()?
+    let h = w.prepare_cast(resource).get()?
+    if !w.release_shape(resource) || w.prepare_cast(resource) is .Some(_) { return false }
+    for i in 0u64..verdicts.len() {
+        if commands[2*i]>=12 { return false }
+        let valid = accepts(w,b,h,commands[2*i],std.f32.from_bits(commands[2*i+1]))
+        verdicts[i]=if valid { 1u32 } else { 0u32 }
+        // A rejecting query must not poison the next call.
+        let hit = w.cast_hull(h,physics.Path { origin:physics.Vector { x:-2.0 },delta:physics.Vector { x:4.0 } },physics.Filter {}).get()?
+        if hit.len()!=1 || hit[0].fraction!=0.34375 || hit[0].collider.owner()!=b { return false }
+    }
+    if !w.release_hull(h) || w.release_hull(h) || w.frame()!=0 || !w.remove(b) { return false }
+    let box = w.store_shape(physics.Shape.Box { half:physics.Vector { x:0.1,y:0.1,z:0.1 } }).get()?
+    let handles = Vec.with_capacity<physics.Hull>(4096)
+    for i in 0u64..4096u64 { handles.push(w.prepare_cast(box).get()?) }
+    if w.prepared_casts().get()?!=4096 || w.prepare_cast(box) is .Some(_) { return false }
+    if !w.release_hull(handles[0]) { return false }
+    let last = w.prepare_cast(box).get()?
+    if last==handles[0] || !w.release_shape(box) || !w.release_hull(last) { return false }
+    for i in 1u64..4096u64 { if !w.release_hull(handles[i]) { return false } }
+    w.prepared_casts().get()?==0 && recycle(w,commands)?
+}
+
+@export("query_replay")
+pub fn query_replay(commands:[u32],mut verdicts:[u32]) -> u32 {
+    if verdicts.len()==0 || verdicts.len()>65536 || commands.len()!=2*verdicts.len() { return 0 }
+    provide { physics.Solver } {
+        let .Some(w) = physics.World.create(physics.Vector {}) else { return 0 }
+        let ok = try { query_rows(w,commands,mut verdicts)? } catch { _ => false }
+        if w.close() && ok { 1u32 } else { 0u32 }
+    }
+}
+
+// Forces collider slot reuse while stopped events still refer to the old generation.
+priv fn recycle(w:physics.World,words:[u32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let probe = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.2 } }).get()?
+    let desc = physics.Description { motion:.Fixed,sensor:true,shape:.Ball { radius:0.5 } }
+    let sensors = Vec.with_capacity<physics.Body>(8)
+    for i in 0u64..8u64 { sensors.push(w.add(desc).get()?) }
+    if !w.step(0.01,2) { return false }
+    let started = w.events()
+    if started.len()!=8 { return false }
+    for i in 0u64..8u64 {
+        if started[i].first!=probe || started[i].second!=sensors[i] || !started[i].began || !started[i].sensor { return false }
+    }
+    for tick in 0u64..64u64 {
+        let offset = words[(tick*2+1)%words.len()].to_u64()%8
+        for i in 0u64..8u64 {
+            let old = sensors[(i+offset)%8]
+            if !w.remove(old) || w.remove(old) { return false }
+        }
+        for i in 0u64..8u64 { sensors[i]=w.add(desc).get()? }
+        if !w.step(0.01,2) { return false }
+        let changes = w.events()
+        if changes.len()!=16 { return false }
+        for i in 0u64..8u64 {
+            let stop = changes[i]
+            let begin = changes[i+8]
+            if stop.substep!=0 || stop.began || !stop.removed || stop.key()!=started[i].key() { return false }
+            if begin.substep!=0 || !begin.began || !begin.sensor || begin.first!=probe || begin.second!=sensors[i] { return false }
+            if w.collider_info(stop.right) is .Some(_) || w.contacts(stop.left,stop.right) is .Some(_) { return false }
+            started[i]=begin.clone()
+        }
+        if w.step(0.0,1) || w.events().len()!=16 { return false }
+    }
+    true
+}
