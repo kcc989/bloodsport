@@ -15,5 +15,6 @@ cd .build
     -I"$src/Detour/Include" -I"$src/Recast/Include" -I"$src/DetourCrowd/Include" \
     -c "$root/detour.cpp" "$root/avoidance.cpp" \
     "$src/DetourCrowd/Source/DetourObstacleAvoidance.cpp" \
+    "$src/DetourCrowd/Source/DetourPathCorridor.cpp" \
     "$src"/Detour/Source/*.cpp "$src"/Recast/Source/*.cpp
 ar rcs ../lib/libbs_detour.a detour.o avoidance.o Detour*.o Recast*.o

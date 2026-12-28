@@ -3,7 +3,7 @@
   "revision": "6dc1667f580357e8a2154c28b7867bea7e8ad3a7",
   "version": "1.6.0",
   "license": "Zlib",
-  "paths": ["Recast/Include", "Recast/Source", "Detour/Include", "Detour/Source", "DetourCrowd/Include/DetourObstacleAvoidance.h", "DetourCrowd/Source/DetourObstacleAvoidance.cpp", "DetourCrowd/Source/DetourCrowd.cpp", "License.txt"],
+  "paths": ["Recast/Include", "Recast/Source", "Detour/Include", "Detour/Source", "DetourCrowd/Include/DetourObstacleAvoidance.h", "DetourCrowd/Source/DetourObstacleAvoidance.cpp", "DetourCrowd/Source/DetourCrowd.cpp", "DetourCrowd/Include/DetourPathCorridor.h", "DetourCrowd/Source/DetourPathCorridor.cpp", "License.txt"],
   "binding": "C++17 static archive via Blood extern service",
   "target": "linux-x86_64",
   "benchmark": "examples/nav/run.sh",

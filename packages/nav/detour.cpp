@@ -20,7 +20,16 @@ struct TileBake {
 };
 using TileSet = std::vector<std::shared_ptr<const TileBake>>;
 
+struct Lane {
+    dtQueryFilter filter;
+    float pos[3], end[3];
+    dtPolyRef path[1024];
+    int count;
+};
+
 struct Mesh {
+    std::map<int,Lane> routes;
+    int lastRoute = 0;
     TileSet cache;
     int rasterized = 0;
     dtNavMesh mesh;
@@ -400,4 +409,83 @@ extern "C" int32_t bs_detour_slide(uint64_t key, uint16_t include, uint16_t excl
     if (dtStatusFailed(mesh.query.closestPointOnPoly(visited[count-1],result,surface,nullptr))) return -3;
     out[0] = {surface[0],surface[1],surface[2]};
     return 1;
+}
+
+#include <DetourPathCorridor.h>
+
+// Ground corridors belong to the exact mesh generation that issued the ID.
+// Stage moves separately so short output and failed queries cannot advance it.
+extern "C" int bs_detour_plan(uint64_t key, uint16_t include, uint16_t exclude, float radius,
+    const Position* a, const Position* b, const float* costs, size_t length) noexcept try {
+    std::lock_guard<std::mutex> lock(gate);
+    auto slot = lookup(key);
+    if (!slot) return -4;
+    auto& m = *slot->mesh;
+    if (!a || !b || length>64 || (length && !costs)) return -1;
+    if (m.routes.size()>=256 || m.lastRoute==INT32_MAX) return -3;
+    Lane lane{};
+    lane.filter.setIncludeFlags(include);
+    lane.filter.setExcludeFlags(exclude);
+    for (size_t i=0;i<length;++i) {
+        if (!(costs[i]>=1 && costs[i]<=10000)) return -1;
+        lane.filter.setAreaCost(int(i),costs[i]);
+    }
+    dtPolyRef start, end;
+    int hit = project(m,lane.filter,*a,radius,start,lane.pos);
+    if (hit!=1) return hit;
+    hit = project(m,lane.filter,*b,radius,end,lane.end);
+    if (hit!=1) return hit;
+    auto status = m.query.findPath(start,end,lane.pos,lane.end,&lane.filter,lane.path,&lane.count,1024);
+    if (dtStatusFailed(status) || status & (DT_BUFFER_TOO_SMALL|DT_OUT_OF_NODES)) return -3;
+    if (!lane.count || lane.path[lane.count-1]!=end || status & DT_PARTIAL_RESULT) return 0;
+    for (int i=0;i<lane.count;++i)
+        if (m.mesh.getOffMeshConnectionByRef(lane.path[i])) return 0;
+    m.routes.emplace(++m.lastRoute,lane);
+    return m.lastRoute;
+} catch (...) { return -3; }
+
+extern "C" int bs_detour_follow(uint64_t key, int id, const Position* next, size_t n,
+                               Position* out, size_t capacity) {
+    std::lock_guard<std::mutex> lock(gate);
+    auto slot = lookup(key);
+    if (!slot) return -4;
+    auto& m = *slot->mesh;
+    auto it = m.routes.find(id);
+    if (it==m.routes.end()) return -4;
+    if (n>1 || (n && !next) || (capacity && !out)) return -1;
+    auto& lane = it->second;
+    dtPolyRef path[1088];
+    int count = lane.count;
+    std::copy_n(lane.path,count,path);
+    float pos[3];
+    std::copy_n(lane.pos,3,pos);
+    if (n) {
+        dtPolyRef visited[64];
+        int seen = 0;
+        float result[3], dest[] = {next->x,next->y,next->z};
+        for (float x : dest) if (!(std::abs(x)<=131070)) return -1;
+        auto status = m.query.moveAlongSurface(path[0],pos,dest,&lane.filter,result,visited,&seen,64);
+        if (dtStatusFailed(status) || status & DT_STATUS_DETAIL_MASK || !seen) return -3;
+        count = dtMergeCorridorStartMoved(path,count,1088,visited,seen);
+        if (count>1024 || path[0]!=visited[seen-1]) return -3;
+        if (dtStatusFailed(m.query.closestPointOnPoly(path[0],result,pos,nullptr))) return -3;
+    }
+    int corners=0;
+    float xyz[1027*3];
+    auto status=m.query.findStraightPath(pos,lane.end,path,count,xyz,nullptr,nullptr,&corners,1027);
+    if (dtStatusFailed(status) || status & DT_STATUS_DETAIL_MASK || !corners) return -3;
+    if (size_t(corners)>capacity) return -2;
+    for (int i=0;i<corners;++i) out[i]={xyz[3*i],xyz[3*i+1],xyz[3*i+2]};
+    if (n) {
+        std::copy_n(pos,3,lane.pos);
+        std::copy_n(path,count,lane.path);
+        lane.count=count;
+    }
+    return corners;
+}
+
+extern "C" int bs_detour_forget(uint64_t key, int id) {
+    std::lock_guard<std::mutex> lock(gate);
+    auto slot=lookup(key);
+    return slot && slot->mesh->routes.erase(id);
 }

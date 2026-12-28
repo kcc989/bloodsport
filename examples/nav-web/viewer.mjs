@@ -27,7 +27,13 @@ const floats=(address,count)=>new Float32Array(nav.memory.buffer,address,count);
 const words=(address,count)=>new Uint32Array(nav.memory.buffer,address,count);
 let arrivals=0, key=0, count=0, mask=3, focus=0, paused=false, frame=0;
 const goals=[], previous=new Float32Array(42);
+const corridors=new Int32Array(6);
+function drop(i){
+  if(corridors[i]>0)nav.bs_web_nav_forget_query(key,corridors[i]);
+  corridors[i]=0;
+}
 function restart(){
+  for(let i=0;i<6;i++)drop(i);
   mask=Number($("layer").value);
   count=nav.bs_web_nav_lines(key,mask,0,edges,1024);
   if(count<=0)throw Error("Could not extract lines");
@@ -51,6 +57,7 @@ function rebuild(){
     [6,-1,0,10,1,9.5].forEach((v,i)=>view.setFloat32(at+i*4,v,true));
   }
   const mesh=cache.bake(recipe);
+  corridors.fill(0); // Replacement retires every ID of the old generation.
   key=key?host.replace(key,mesh):host.adopt(mesh);
   restart();
 }
@@ -78,7 +85,12 @@ function tick(advance){
   for(let i=0;i<6;i++){
     const j=7*i, x=state[j],z=state[j+1], [gx,gz]=goals[i];
     floats(input,6).set([x,height(x),z,gx,height(gx),gz]);
-    const n=nav.bs_web_nav_detail_query(key,mask,0,.9,input,6,path,96,meta,96,0,costs,2);
+    let n;
+    if($("retain").checked){
+      if(corridors[i]<=0) corridors[i]=nav.bs_web_nav_plan_query(key,mask,0,.9,input,6,costs,2);
+      n=corridors[i]>0?nav.bs_web_nav_follow_query(key,corridors[i],input,3,path,96):0;
+      if(n<=0)drop(i);
+    }else n=nav.bs_web_nav_detail_query(key,mask,0,.9,input,6,path,96,meta,96,0,costs,2);
     const color=i===focus?"#f1f872":"#bfede6";
     state[j+4]=state[j+5]=0;
     if(n>0){
@@ -91,7 +103,7 @@ function tick(advance){
       const dx=n>1?route[3]-x:gx-x, dz=n>1?route[5]+offset-z:gz-z;
       const length=Math.max(.15,Math.hypot(dx,dz));
       state[j+4]=dx/length;state[j+5]=dz/length;
-      if(Math.hypot(x-gx,z-gz)<.1 && advance){arrivals++;goals[i]=[16-gx,gz]}
+      if(Math.hypot(x-gx,z-gz)<.1 && advance){drop(i);arrivals++;goals[i]=[16-gx,gz]}
     }else unreachable++;
     ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,z,.22,0,Math.PI*2);ctx.fill();
   }
@@ -114,7 +126,11 @@ rebuild();
 $("layer").onchange=()=>{restart();tick(false)};
 $("barrier").onchange=()=>{rebuild();tick(false)};
 $("reset").onclick=()=>{restart();tick(false)};
-$("portals").onchange=$("cost").onchange=()=>tick(false);
+$("portals").onchange=()=>tick(false);
+$("retain").onchange=$("cost").onchange=()=>{
+  for(let i=0;i<6;i++)drop(i);
+  tick(false);
+};
 $("pause").onclick=()=>{paused=!paused;$("pause").textContent=paused?"Resume":"Pause"};
 canvas.onclick=e=>{
   const d=canvas.getBoundingClientRect(),state=actors();

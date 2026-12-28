@@ -37,7 +37,14 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
         assert stats["missing"]==0 and stats["arrivals"]>=6
         if layer=="4":
             assert "0 turns" in status.inner_text()
+    page.check("#retain")
+    page.select_option("#layer","3")
+    stats=page.evaluate("async ()=> (await import('./viewer.mjs')).simulate(960)")
+    print("retained",stats)
+    assert stats["missing"]==0 and stats["arrivals"]>=6
     page.uncheck("#barrier")
+    page.select_option("#cost","1")
+    assert "· 0 turns" in status.inner_text()
     assert "Mesh 3" in status.inner_text()
     page.get_by_text("Resume").click()
     page.wait_for_function("document.querySelector('output').textContent.includes('frame 2')",timeout=5000)

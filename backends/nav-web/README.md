@@ -234,3 +234,30 @@ It shares native slide semantics and the 64-polygon visited budget. The
 Crossings viewer submits the old and proposed positions after steering,
 then accepts the result on the final reachable polygon. The browser
 binding allocates temporary WebIDL storage for the visited list.
+
+### Retaining ground corridors
+
+Enable **Retain routes** in Crossings to keep one corridor per agent.
+Changing costs or goals explicitly drops the corresponding plans. Replacing
+the topology retires the whole set. The application plans again on demand.
+The Chromium check also runs 960 steps with retained paths, a closed
+barrier and cost 20. It recorded 10 arrivals and zero missing routes.
+
+Call bs_web_nav_plan_query with the mesh key, masks, projection radius,
+two XYZ triples and optional dense costs. Keep a positive ID with its key.
+Zero means no complete ground path. Call bs_web_nav_follow_query with
+key, ID, either zero or three proposed coordinates and the XYZ output.
+It returns a corner count. A short buffer returns -2 without committing
+a move. An expired mesh or ID returns -4. Use bs_web_nav_forget_query
+to release a plan. Limits match the native 256 plans per mesh and 1,024
+polygons per plan.
+
+The WebIDL module exposes polygon refs, moveAlongSurface and the funnel.
+The host merges the visited prefix with the retained suffix following
+Detour 1.6.0 dtMergeCorridorStartMoved. The portable.sh short seam
+benchmark in Chromium 156 measured 17.4 µs retained versus 14.2 µs
+replanned over 1,000 moves. JS arrays and WebIDL transfers add overhead.
+Choose based on measurements on your own paths.
+A repeat in the shared environment measured 17.0 µs retained and 43.5 µs
+replanned. The reversal in timing order makes a general speedup claim
+inappropriate for this small case.
