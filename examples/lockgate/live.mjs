@@ -7,6 +7,15 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const blockFrames=960;
 const quantaPerSecond=48000/128;
 let stopped=false,early=false;
+const profiles={low:[2,false],balanced:[4,true],reliable:[8,false]};
+$("profile").onchange=()=>{
+  const preset=profiles[$("profile").value];
+  if(preset){
+    $("depth").value=String(preset[0]);
+    $("adaptive").checked=preset[1];
+  }
+};
+$("depth").onchange=$("adaptive").onchange=()=>{$("profile").value="custom"};
 for(const id of ["ear","flip","shade"])$(id).oninput=()=>{$("auto").checked=false};
 $("stop").onclick=()=>{stopped=true};
 $("gate").onclick=()=>{early=true};
@@ -16,7 +25,7 @@ async function play(){
   const ceiling=$("adaptive").checked?8:initial;
   const capacity=ceiling*blockFrames;
   let target=initial,stable=0,missed=0,sum=0;
-  $("depth").disabled=$("adaptive").disabled=true;
+  $("profile").disabled=$("depth").disabled=$("adaptive").disabled=true;
   stopped=early=false;
   $("start").disabled=true;
   $("stop").disabled=false;
@@ -109,7 +118,7 @@ async function play(){
     stream?.close();
     if(context)await context.close();
     last.closed=true;
-    $("depth").disabled=$("adaptive").disabled=false;
+    $("profile").disabled=$("depth").disabled=$("adaptive").disabled=false;
     $("start").disabled=false;
     $("stop").disabled=$("gate").disabled=true;
   }
