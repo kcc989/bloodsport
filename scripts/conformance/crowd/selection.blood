@@ -1,0 +1,67 @@
+namespace rig_view
+
+// This fixture owns an immutable 60 Hz visual sample table. Physics and
+// gameplay never consume interpolated matrices.
+@export("crowd_bake")
+pub fn bake(data:[u8]) -> u64 {
+    let skin = try { assets.load_skin(data,50,0,.Some(0))? } catch { _ => return 0 }
+    if skin.joints.len()!=41 || skin.nodes.len()>128 { return 0 }
+    let world = [bloodshot.Transform3D {};128]
+    let table = try { animation.bake_palettes(skin,0.8,48,49*41,mut world)? } catch { _ => return 0 }
+    match std.hot.try_box_new_shared<animation.PaletteSamples>(move table) {
+        .Ok(key) => key, .Err(_) => 0
+    }
+}
+
+@export("crowd_release")
+pub fn release(key:u64) { let _ = std.hot.try_box_drop<animation.PaletteSamples>(key) }
+
+priv fn root_at(runners:[Runner], i:u64) -> bloodshot.V3 {
+    let k = slot(i,200)%50
+    let d = runners[i].delta
+    bloodshot.v3(lane(k)+d[0],d[1],row_z(k)+d[2]).mul(0.21)
+}
+
+@export("crowd_select")
+pub fn select_runners(runners:[Runner], mut view:[gfx.LitView], mut ids:[u32], cull:u32) -> u32 {
+    if runners.len!=200 || runners[0].world==0 || view.len!=1 || ids.len!=200 || cull>1 { return 0 }
+    let n = 200u32
+    if cull==0 {
+        for i in 0..200 { ids[i]=i.to_u32() }
+    } else {
+        // Conservative bound for this one fixed clip, including arm swing.
+        let spheres = [gfx.Sphere {center:[0.0;3],radius:4.5*0.21};200]
+        for i in 0..200 { spheres[i].center=pack(root_at(runners,i)) }
+        let .Some(count) = gfx.compact_visible(view[0],spheres,mut ids) else { return 0 }
+        n=count
+    }
+    view[0].instances=n
+    n
+}
+
+@export("crowd_pose")
+pub fn pose_runners(key:u64, runners:[Runner], ids:[u32], mut joints:[gfx.Joint], tick:u32, tiered:u32) -> u32 {
+    if runners.len!=200 || runners[0].world==0 || ids.len==0 || ids.len>200 ||
+        joints.len!=ids.len*41 || tiered>1 || tick>1200 { return 0 }
+    for k in 0..ids.len { if ids[k]>=200 || (k>0 && ids[k]<=ids[k-1]) { return 0 } }
+    let .Some(table) = std.hot.try_box_take<animation.PaletteSamples>(key) else { return 0 }
+    defer { std.hot.box_put<animation.PaletteSamples>(key,move table) }
+    let palette = [bloodshot.Transform3D {};41]
+    for k in 0..ids.len {
+        let i=ids[k].to_u64()
+        let offset=root_at(runners,i)
+        let tick48=(tick.to_u64()+i*17)%48
+        let stride=if tiered==1 && slot(i,200)%50<20 { 4u64 } else { 1u64 }
+        try { animation.palette_at(table,tick48.to_f32()/60.0,stride,mut palette)? } catch { _ => return 0 }
+        for j in 0..41 {
+            let p=palette[j]
+            let t=p.origin.mul(0.21).add(offset)
+            joints[k*41+j]=gfx.Joint {
+                x:[p.x.x*0.21,p.y.x*0.21,p.z.x*0.21,t.x],
+                y:[p.x.y*0.21,p.y.y*0.21,p.z.y*0.21,t.y],
+                z:[p.x.z*0.21,p.y.z*0.21,p.z.z*0.21,t.z]
+            }
+        }
+    }
+    1
+}

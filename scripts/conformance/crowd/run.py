@@ -32,12 +32,16 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def summarize(report, frames, apple, quality="reference", mode="scalar"):
+def summarize(report, frames, apple, quality="reference", mode="scalar", scene="original"):
     rows = report["samples"]
     require(report["count"] == len(rows) == frames, "incomplete run")
     require(report.get("quality", "reference") == quality
             and all(report[k] == v for k, v in PROFILES[quality].items()), "wrong quality")
     require(report.get("mode", "scalar") == mode, "wrong solver mode")
+    scaled = scene != "original"
+    require(report.get("scene", "original") == scene and report.get("bodies", 50) == (200 if scaled else 50)
+            and (not scaled or (mode == "bulk" and scene in ("all", "compact", "tiered"))), "wrong scene")
+    active = 200 if scene == "all" else 50
     adapter = report["adapter"]
     if apple:
         require(adapter["vendor"].lower() == "apple" and not adapter.get("isFallbackAdapter"),
@@ -46,7 +50,11 @@ def summarize(report, frames, apple, quality="reference", mode="scalar"):
         require(adapter["architecture"] == "swiftshader", "software backend not verified")
     for row in rows:
         require(all(math.isfinite(x) and x >= 0 for x in row.values()), "invalid measurement")
-        require(row["solver_calls"] == CALLS[mode] and row["writes"] == 3 and row["bytes"] == 98576,
+        if scaled:
+            require(row["active"] == active and abs(row["selection_ms"] + row["palette_ms"] - row["pose_ms"]) < 1e-6,
+                    "wrong submission count or pose time")
+        require(row["solver_calls"] == (202 if scaled else CALLS[mode]) and row["writes"] == 3
+                and row["bytes"] == 176 + active * 41 * 48,
                 "unexpected bridge or upload count")
     summary = {}
     for name in rows[0]:
@@ -58,7 +66,7 @@ def summarize(report, frames, apple, quality="reference", mode="scalar"):
     return summary
 
 
-def run(folder, frames, apple, output, quality, mode):
+def run(folder, frames, apple, output, quality, mode, scene="original"):
     require(3 <= frames <= 1100, "frames must be 3–1100")
     if apple:
         require((platform.system(), platform.machine()) == ("Darwin", "arm64"),
@@ -81,7 +89,7 @@ def run(folder, frames, apple, output, quality, mode):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-        url = f"http://127.0.0.1:{server.server_port}/?frames={frames}&quality={quality}&mode={mode}"
+        url = f"http://127.0.0.1:{server.server_port}/?frames={frames}&quality={quality}&mode={mode}&scene={scene}"
         page.goto(url + ("&apple" if apple else ""))
         page.evaluate("""() => { window.done.then(
             result => { window.result = result; }, error => { window.error = String(error); }); }""")
@@ -94,7 +102,7 @@ def run(folder, frames, apple, output, quality, mode):
         report.update(browser=browser.version, system=platform.platform(), build=build)
         browser.close()
         server.shutdown()
-    report["summary"] = summarize(report, frames, apple, quality, mode)
+    report["summary"] = summarize(report, frames, apple, quality, mode, scene)
     state = base64.b64decode(result["save"], validate=True)
     require(state.startswith(b"BSPORT\0"), "missing Rapier save")
     (output / "state.bin").write_bytes(state)
@@ -137,6 +145,35 @@ def compare(folder, frames, apple, output, quality):
     print("Identical initial and final RGBA captures and final solver bytes", result["state_sha256"])
 
 
+def selection(folder, frames, apple, output, quality):
+    output.mkdir()
+    scenes = ("all", "compact", "tiered")
+    reports = {s: run(folder, frames, apple, output / s, quality, "bulk", s) for s in scenes}
+    baseline = reports["all"]
+    result = {k: baseline[k] for k in ("build", "adapter", "browser", "system", "quality",
+              "count", "warmup", "state_sha256", "bodies", "vertices", "triangles", "joints")}
+    for scene, report in reports.items():
+        for key, value in result.items():
+            require(value == report[key], "inconsistent " + key)
+        require((output / "all/state.bin").read_bytes() == (output / scene / "state.bin").read_bytes(),
+                "different solver save")
+    for scene, report in reports.items():
+        delta = {}
+        for name in ("start.png", "end.png"):
+            with Image.open(output / "all" / name) as a, Image.open(output / scene / name) as b:
+                diff = ImageChops.difference(a.convert("RGB"), b.convert("RGB"))
+                high = ImageChops.lighter(ImageChops.lighter(diff.getchannel(0), diff.getchannel(1)),
+                                          diff.getchannel(2))
+                changed = sum(high.histogram()[1:])
+                require((changed > 0) == (scene == "tiered"), "unexpected image comparison")
+                delta[name] = changed
+        totals = {k: sum(row[k] for row in report["samples"]) for k in
+                  ("blood_allocs", "rust_requests", "buffers", "textures", "bytes", "wasm_growth")}
+        result[scene] = dict(summary=report["summary"], totals=totals, changed_pixels=delta)
+    (output / "selection.json").write_text(json.dumps(result, indent=2) + "\n")
+    print("200 bodies, identical solver state and full-rate captures", result["state_sha256"])
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
@@ -145,9 +182,14 @@ if __name__ == "__main__":
     parser.add_argument("--apple", action="store_true")
     parser.add_argument("--quality", choices=PROFILES, default="reference")
     parser.add_argument("--mode", choices=[*CALLS, "compare"], default="scalar")
+    parser.add_argument("--selection", action="store_true", help="compare 200-body submission policies using bulk reads")
     args = parser.parse_args()
     params = (args.folder.resolve(), args.frames, args.apple, args.output.resolve(), args.quality)
-    if args.mode == "compare":
+    if args.selection:
+        if args.mode != "bulk":
+            parser.error("--selection requires --mode bulk")
+        selection(*params)
+    elif args.mode == "compare":
         compare(*params)
     else:
         run(*params, args.mode)

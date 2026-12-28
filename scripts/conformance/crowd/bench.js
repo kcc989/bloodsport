@@ -77,11 +77,15 @@ function meter(device) {
 async function main() {
   requireValue(Number.isInteger(count) && count >= 3 && count <= 1100, "frames must be 3–1100");
   const quality = params.get("quality") ?? "reference", mode = params.get("mode") ?? "scalar";
+  const scene = params.get("scene") ?? "original", scaled = scene !== "original";
+  requireValue(!scaled || (["all","compact","tiered"].includes(scene) && mode === "bulk"),
+    "200-body scenes require bulk mode");
+  const n = scaled ? 200 : 50;
   const profiles = JSON.parse(new TextDecoder().decode(await load("profiles.json")));
   requireValue(Object.hasOwn(profiles,quality) && modes.includes(mode), "unsupported preset");
   const {width,height,shadow} = profiles[quality];
-  document.querySelector("p").textContent = "50 dynamic bodies · 41 joints each · 60 Hz simulation · "+
-    width+" × "+height+" · "+shadow+"² shadows · "+mode;
+  document.querySelector("p").textContent = n+" dynamic bodies · 41 joints each · 60 Hz simulation · "+
+    width+" × "+height+" · "+shadow+"² shadows · "+mode+" · "+scene;
   const adapter = await navigator.gpu?.requestAdapter();
   requireValue(adapter?.features.has("timestamp-query"), "WebGPU timestamp-query required");
   const {vendor, architecture, description, device:gpuName, isFallbackAdapter} = adapter.info;
@@ -102,26 +106,36 @@ async function main() {
     return p;
   }
   const block = (p,n) => new Uint8Array(app.memory.buffer,p,n);
-  const size = app.crowd_size(), state = alloc(size), travel = alloc(800);
+  const size = app.crowd_size()*(n/50), state = alloc(size), travel = alloc(n*16);
+  const ids = scaled ? alloc(n*4) : 0;
+  let key = 0n;
   block(state,size).fill(0);
   try {
-    started = !!app.crowd_open(state,50);
+    started = !!app.crowd_open(state,n);
     requireValue(started && solver.crowd_requests() > 0, "solver setup");
     const mesh = await load("knight.glb"), source = alloc(mesh.length);
     const bind = alloc(10280*48), poses = alloc(120*64*48), indices = alloc(65536*4), counts = alloc(16);
-    const view = alloc(112), vertices = alloc(64), joints = alloc(50*41*48);
+    const view = alloc(112), vertices = alloc(64), joints = alloc(n*41*48);
     block(source,mesh.length).set(mesh);
     requireValue(app.rig_textured(source,mesh.length,50,bind,10280,poses,120*64,
       indices,65536,counts,4,0.8), "rig rejected");
     requireValue(app.crowd_allocs() > 0n, "Blood allocation counter inactive");
     const [nv,ni,nj] = new Uint32Array(app.memory.buffer,counts,3);
     requireValue(nv === 3716 && ni === 4148*3 && nj === 41, "unexpected geometry");
+    if (scaled) {
+      // Prepare the existing camera and ground once. The scaled scene
+      // builds visual poses from the clip table each tick.
+      requireValue(app.rig_batch(bind,nv,poses,120*nj,vertices,4,view,1,joints,50*nj,
+        0,50,width,height,0.24,1,1,0), "camera setup");
+      key = app.crowd_bake(source,mesh.length);
+      requireValue(key, "palette bake");
+    }
     const code = new TextDecoder().decode(await load("lit.wgsl"));
     target = await litTarget(canvas,device,code,new Uint32Array(app.memory.buffer,indices,ni+6),
-      nv,50,ni,4,{joints:nj,bind:block(bind,nv*48),shadowSize:shadow,
+      nv,n,ni,4,{joints:nj,bind:block(bind,nv*48),shadowSize:shadow,
         atlas:{width:1024,height:1024,rgba:await load("knight.rgba")}});
     meterData = meter(device);
-    const sample = reader(host,app,state,travel,modes.indexOf(mode));
+    const sample = reader(host,app,state,travel,modes.indexOf(mode),n);
     const samples = [];
     const captures = [];
     for (let tick = 0; tick < warmup + count + 1; tick++) {
@@ -131,29 +145,39 @@ async function main() {
       host.reset();
       meterData.reset();
       const start = now();
-      requireValue(app.crowd_advance(state,50), "solver failure");
+      requireValue(app.crowd_advance(state,n), "solver failure");
       const advanced = now();
       requireValue(sample(tick), "contact or gather failure");
       const stepped = now();
-      // Sample 120 cached poses at the authored 0.8 s period.
-      requireValue(app.rig_batch(bind,nv,poses,120*nj,vertices,4,view,1,joints,50*nj,
-        Math.floor(tick*2.5)%120,50,width,height,0.24,1,1,0), "pose batch");
-      requireValue(app.crowd_place(state,50,joints,50*nj), "root placement");
+      let active = 50, selected = stepped;
+      if (scaled) {
+        active = app.crowd_select(state,n,view,1,ids,n,Number(scene!=="all"));
+        selected = now();
+        requireValue(active === (scene==="all" ? 200 : 50), "visibility count");
+        requireValue(app.crowd_pose(key,state,n,ids,active,joints,active*nj,tick,
+          Number(scene==="tiered")), "sampled pose");
+      } else {
+        requireValue(app.rig_batch(bind,nv,poses,120*nj,vertices,4,view,1,joints,50*nj,
+          Math.floor(tick*2.5)%120,50,width,height,0.24,1,1,0), "pose batch");
+        requireValue(app.crowd_place(state,50,joints,50*nj), "root placement");
+      }
       const posed = now();
-      requireValue(new Uint32Array(app.memory.buffer,view+100,1)[0] === 50, "unexpected culling");
-      target.submit(width,height,block(view,112),block(vertices,64),block(joints,50*nj*48));
+      requireValue(new Uint32Array(app.memory.buffer,view+100,1)[0] === active, "unexpected culling");
+      target.submit(width,height,block(view,112),block(vertices,64),block(joints,active*nj*48));
       const submitted = now();
       if (capture) captures.push(canvas.toDataURL());
       const gpu = await meterData.read();
       const end = now();
       if (failure) throw failure;
-      const progress = new Float32Array(app.memory.buffer,travel,50);
-      for (let i=0; i<50; i++) {
-        const expected = (2+(i%10-4.5)*0.022)*(tick+1)/60;
+      const progress = new Float32Array(app.memory.buffer,travel,n);
+      for (let i=0; i<n; i++) {
+        const slot = scaled ? (i*37)%200 : i;
+        const expected = (2+(slot%10-4.5)*0.022)*(tick+1)/60;
         requireValue(Math.abs(progress[i]-expected)<0.02, "unexpected body travel");
       }
       if (tick >= warmup && !capture) {
-        samples.push({...gpu, step_ms:advanced-start, read_ms:stepped-advanced,
+        samples.push({...gpu, ...(scaled ? {active, selection_ms:selected-stepped,
+          palette_ms:posed-selected} : {}), step_ms:advanced-start, read_ms:stepped-advanced,
           physics_ms:stepped-start, pose_ms:posed-stepped,
           simulation_ms:posed-start, encode_submit_ms:submitted-posed, synchronized_ms:end-start,
           solver_calls:host.calls, blood_allocs:Number(app.crowd_allocs()-before),
@@ -163,18 +187,19 @@ async function main() {
       if (tick%10 === 0) status.textContent = "Step "+(tick+1)+" / "+(warmup+count+1);
     }
     const report = {adapter:{vendor,architecture,description,gpuName,isFallbackAdapter},
-      count,warmup,width,height,shadow,mode,quality,vertices:nv,triangles:ni/3,joints:nj,
+      count,warmup,width,height,shadow,mode,quality,scene,bodies:n,vertices:nv,triangles:ni/3,joints:nj,
       initial_bytes:target.initialBytes, samples};
     status.textContent = "Completed "+count+" timed frames";
     document.querySelector("pre").textContent = JSON.stringify(samples.at(-1),null,2);
-    const bytes = host.save(app,state);
+    const bytes = host.save(app,state,n);
     let binary = "";
     for (let i=0; i<bytes.length; i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192));
     return {report,captures,save:btoa(binary)};
   } finally {
     meterData?.close();
     target?.close();
-    const closed = !started || app.crowd_close(state,50);
+    if (key) app.crowd_release(key);
+    const closed = !started || app.crowd_close(state,n);
     for (const [p,n] of blocks) app.blood_free(p,n);
     device.destroy();
     requireValue(closed, "solver close failed");

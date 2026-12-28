@@ -12,6 +12,7 @@ Package {
         symbols: [
             "rig_load", "rig_frame", "rig_batch", "rig_preview", "rig_textured",
             "rig_smooth", "rig_lights", "rig_cooked", "crowd_size", "crowd_open",
+            "crowd_bake", "crowd_release", "crowd_select", "crowd_pose",
             "crowd_ids", "crowd_advance", "crowd_read", "crowd_encode", "crowd_step", "crowd_place", "crowd_close", "crowd_allocs"
         ]
     }

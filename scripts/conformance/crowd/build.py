@@ -1,4 +1,4 @@
-"""Build an independent 50-body workload from the committed source kit."""
+"""Build an independent 50- or 200-body workload from the committed source kit."""
 import argparse
 from hashlib import sha256
 import json
@@ -28,6 +28,7 @@ def build(out):
     run(sys.executable, sdk, archive, "--with-hosts")
     names = ["physics", "animation", "assets", "gfx"]
     args = [arg for name in names for arg in ("--package", name)]
+    args.extend(["--gfx-adapter", "lit"])
     run(sys.executable, sdk, archive, "--install", kit, *args)
     run(sys.executable, sdk, archive, "--audit", kit, *args)
     lock = json.loads((kit / "sdk.lock.json").read_text())
@@ -38,7 +39,7 @@ def build(out):
         'Workspace { toolchain: "0.0.25", members: ' + json.dumps(members) + ' }\n')
     for name in ("main.blood", "batch.blood"):
         shutil.copy(rig / name, app)
-    for name in ("crowd.blood", "package.blood"):
+    for name in ("crowd.blood", "selection.blood", "package.blood"):
         shutil.copy(here / name, app)
     for name in ("lit.js", "lit.wgsl"):
         shutil.copy(kit / "backends/gfx-web" / name, web)

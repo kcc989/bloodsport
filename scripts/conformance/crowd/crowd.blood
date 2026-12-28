@@ -18,22 +18,27 @@ pub fn crowd_allocs() -> u64 { std.perf.heap_allocs() }
 priv fn lane(k: u64) -> f32 { ((k%10).to_f32()-4.5)*2.2 }
 priv fn row_z(k: u64) -> f32 { ((k/10).to_f32()-2.0)*2.6 }
 
+// Interleave four spatial groups rather than putting visible bodies first.
+priv fn slot(i:u64, n:u64) -> u64 { if n == 50 { i } else { i*37%200 } }
+priv fn valid_size(n:u64) -> bool { n == 50 || n == 200 }
+
 // Use the same scalar solver interface as Relay. The application owns
-// one fixed floor and 50 frictionless dynamic balls with gravity.
+// one fixed floor and 50 or 200 frictionless dynamic balls with gravity.
 @export("crowd_open")
 pub fn crowd_open(mut runners: [Runner]) -> u32 {
-    if runners.len != 50 || runners[0].world != 0 { return 0 }
+    if !valid_size(runners.len) || runners[0].world != 0 { return 0 }
     provide { physics.Solver } {
         let w = physics.Solver.create(0.0,-9.81,0.0)
         if w == 0 { return 0 }
-        let floor = physics.Solver.insert(w,0,1,0.0,-0.5,0.0,20.0,0.5,80.0,
+        let floor = physics.Solver.insert(w,0,1,0.0,-0.5,0.0,if runners.len==50 { 20.0 } else { 400.0 },0.5,80.0,
             0,0,1,1,0,0,0.0,0.0,1.0,0)
-        for i in 0..50 {
-            let body = physics.Solver.insert(w,1,0,lane(i),0.3,row_z(i),0.3,0.0,0.0,
+        for i in 0..runners.len {
+            let k = slot(i,runners.len)
+            let body = physics.Solver.insert(w,1,0,lane(k)+(k/50).to_f32()*100.0,0.3,row_z(k%50),0.3,0.0,0.0,
                 0,0,1,1,0,0,0.0,0.0,1.0,0)
             // Equal speeds within each lane keep the rows separated.
             if floor == 0 || body == 0 ||
-                physics.Solver.velocity(w,body,0.0,0.0,2.0+lane(i)*0.01) == 0 {
+                physics.Solver.velocity(w,body,0.0,0.0,2.0+lane(k)*0.01) == 0 {
                 let closed = physics.Solver.close(w)
                 runners[0].world = 0
                 return 0
@@ -53,7 +58,7 @@ pub fn crowd_step(mut runners: [Runner], tick: u32, mut travel: [f32]) -> u32 {
 
 @export("crowd_advance")
 pub fn crowd_advance(runners: [Runner]) -> u32 {
-    if runners.len != 50 || runners[0].world == 0 { return 0 }
+    if !valid_size(runners.len) || runners[0].world == 0 { return 0 }
     provide { physics.Solver } {
         physics.Solver.step(runners[0].world,1.0/60.0,1)
     }
@@ -61,7 +66,7 @@ pub fn crowd_advance(runners: [Runner]) -> u32 {
 
 @export("crowd_encode")
 pub fn crowd_encode(runners: [Runner]) -> u32 {
-    if runners.len != 50 || runners[0].world == 0 { return 0 }
+    if !valid_size(runners.len) || runners[0].world == 0 { return 0 }
     provide { physics.Solver } {
         physics.Solver.encode(runners[0].world)
     }
@@ -70,14 +75,16 @@ pub fn crowd_encode(runners: [Runner]) -> u32 {
 // Export IDs explicitly. The host does not depend on Runner layout.
 @export("crowd_ids")
 pub fn crowd_ids(runners: [Runner], mut ids: [u32]) -> u32 {
-    if runners.len != 50 || ids.len != 50 || runners[0].world == 0 { return 0 }
-    for i in 0..50 { ids[i] = runners[i].body }
+    if !valid_size(runners.len) || ids.len != runners.len || runners[0].world == 0 { return 0 }
+    for i in 0..runners.len { ids[i] = runners[i].body }
     runners[0].world
 }
 
 @export("crowd_read")
 pub fn crowd_read(mut runners: [Runner], tick: u32, mut travel: [f32], mode: u32) -> u32 {
-    if runners.len != 50 || travel.len < 50 || tick > 1200 || mode > 3 || (mode == 2 && travel.len != 200) { return 0 }
+    let n = runners.len
+    if !valid_size(n) || travel.len < n || tick > 1200 || mode > 3 ||
+        (n == 200 && mode != 2) || (mode == 2 && travel.len != 4*n) { return 0 }
     provide { physics.Solver } {
         let w = runners[0].world
         if w == 0 { return 0 }
@@ -86,7 +93,8 @@ pub fn crowd_read(mut runners: [Runner], tick: u32, mut travel: [f32], mode: u32
         if mode == 1 && physics.Solver.spatial(w,1,0.0,0.0,0.0,0.0,0.0,0.0,
             1,1,0,runners[0].floor) != 50 { return 0 }
         let next_z = 0.0f32
-        for i in 0..50 {
+        for i in 0..n {
+            let k = slot(i,n)%50
             let body = runners[i].body
             if physics.Solver.pair(w,body,runners[i].floor) != 2 { return 0 }
             let x = 0.0f32
@@ -104,11 +112,11 @@ pub fn crowd_read(mut runners: [Runner], tick: u32, mut travel: [f32], mode: u32
                     next_z = std.f32.from_bits((zz >> 32u64).to_u32())
                 } else { z = next_z }
             } else if mode == 2 {
-                // The first 50 floats return travel. The remaining 150 are
+                // The first n floats return travel. The remaining 3n are
                 // a synchronous host copy of body positions in runner order.
-                x = travel[50+3*i]
-                y = travel[51+3*i]
-                z = travel[52+3*i]
+                x = travel[n+3*i]
+                y = travel[n+1+3*i]
+                z = travel[n+2+3*i]
             } else if mode == 1 {
                 let p = physics.Solver.sample(w,i.to_u32(),1)
                 let yz = physics.Solver.sample(w,i.to_u32(),2)
@@ -122,9 +130,9 @@ pub fn crowd_read(mut runners: [Runner], tick: u32, mut travel: [f32], mode: u32
                 z = physics.Solver.component(w,body,2)
             }
             if !std.f32.is_finite(x+y+z) { return 0 }
-            travel[i] = z-row_z(i)
+            travel[i] = z-row_z(k)
             // Subtract camera travel and the starting grid in rig_batch.
-            runners[i].delta = [x-lane(i),y-0.3,travel[i]-(tick+1).to_f32()/30.0]
+            runners[i].delta = [x-lane(k),y-0.3,travel[i]-(tick+1).to_f32()/30.0]
         }
         1
     }
@@ -146,7 +154,7 @@ pub fn crowd_place(runners: [Runner], mut joints: [gfx.Joint]) -> u32 {
 
 @export("crowd_close")
 pub fn crowd_close(mut runners: [Runner]) -> u32 {
-    if runners.len != 50 { return 0 }
+    if !valid_size(runners.len) { return 0 }
     provide { physics.Solver } {
         let result = physics.Solver.close(runners[0].world)
         runners[0].world = 0
