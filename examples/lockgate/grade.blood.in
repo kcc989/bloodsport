@@ -1,0 +1,162 @@
+
+/// Lockgate owns the three physical panels. Their endpoints match the
+/// original navigation recipe. Removing a panel does not change Detour.
+priv fn panel(w:physics.World,slope:f32,x:f32,end:f32) -> Option<physics.Body> needs {physics.Solver} {
+    let vertices:Vec<physics.Vector>=[
+        physics.Vector {x,y:x*slope},physics.Vector {x,y:x*slope,z:8.0},
+        physics.Vector {x:end,y:end*slope,z:8.0},physics.Vector {x:end,y:end*slope}
+    ]
+    let triangles:Vec<physics.Triangle>=[physics.Triangle {a:0,b:1,c:2},physics.Triangle {a:0,b:2,c:3}]
+    w.add(physics.Description {motion:.Fixed,shape:.Mesh {vertices,triangles},
+        membership:1,material:physics.Material {friction:0.0}})
+}
+
+/// A controller choice. Only a solver contact from a walkable panel can
+/// supply traction. A nearby surface without contact cannot accelerate us.
+priv fn support_normal(w:physics.World,floors:[physics.Body],missing:bool,body:physics.Body,
+                       actor:physics.Collider,mut normal:physics.Vector) -> bool needs {physics.Solver} {
+    normal=physics.Vector {}
+    for i in 0..3 {
+        if missing && i==1 {continue}
+        if w.pair(floors[i],body)!=.Contact {continue}
+        let .Some(floor)=w.collider_at(floors[i],0) else {return false}
+        let .Some(points)=w.contacts(floor,actor) else {return false}
+        for point in points {
+            if point.normal.y>0.85 && point.normal.y>normal.y && point.separation<=0.01 {
+                normal=point.normal.clone()
+            }
+        }
+    }
+    true
+}
+
+/// Return 1 on arrival, 2 below the ramp, 3 at the step limit, 0 on error.
+/// Zero traction selects the zero-gravity baseline. Positive traction enables
+/// the gravity run. Lookahead is an optional app policy in metres.
+@export("lockgate_grade")
+pub fn grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,scenario:u32,
+             mut trace:[f32]) -> i32 needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+    if trace.len()!=7200 || !(slope.abs()<=0.25 && speed>=1.0 && speed<=5.0 &&
+        traction>=0.0 && traction<=20.0 && lookahead>=0.0 && lookahead<=2.0) || scenario>4 {return 0}
+    let .Some(r)=terrain_routes(key,bytes) else {return 0}
+    defer {close(r)}
+    let a=bloodsport.nav.Position {x:2.0,y:slope*2.0,z:4.0}
+    let b=bloodsport.nav.Position {x:18.0,y:slope*18.0,z:4.0}
+    if !ground(mut r,0,a,b) {return 0}
+    let baseline=traction==0.0
+    let .Some(w)=physics.World.create(physics.Vector {y:if baseline {0.0} else {-9.81}}) else {return 0}
+    defer {let _=w.close()}
+    let floors:Vec<physics.Body>=[]
+    for i in 0..3 {
+        let left:f32=if i==0 {0.0} else if i==1 {8.0} else {12.0}
+        let right:f32=if i==0 {8.0} else if i==1 {12.0} else {20.0}
+        let .Some(id)=panel(w,slope,left,right) else {return 0}
+        floors.push(id)
+    }
+    let .Some(gate)=w.add(physics.Description {
+        motion:.Kinematic,position:physics.Vector {x:9.25,y:slope*9.25+0.75,z:8.0},
+        shape:.Box {half:physics.Vector {x:0.2,y:1.0,z:0.9}},membership:2,
+        material:physics.Material {friction:0.0}
+    }) else {return 0}
+    let offset=0.5+0.2*std.f32.sqrt(1.0+slope*slope)
+    let .Some(body)=w.add(physics.Description {
+        motion:.Dynamic,position:physics.Vector {x:a.x,y:a.y+offset+0.01,z:a.z},
+        shape:.CapsuleY {radius:0.2,half_segment:0.5},membership:4,
+        material:physics.Material {friction:0.0}
+    }) else {return 0}
+    if !w.set_locks(body,physics.AxisLocks {rotation_x:true,rotation_y:true,rotation_z:true}) {return 0}
+    let .Some(actor)=w.collider_at(body,0) else {return 0}
+    let limits=bloodsport.nav.SpeedLimits {speed,acceleration:traction}
+    let normal=physics.Vector {}
+    let missing=false
+    for tick in 0..600 {
+        if scenario==1 {
+            let dz:f32=if tick>=30 && tick<80 {-4.0} else if tick>=210 && tick<260 {4.0} else {0.0}
+            if !w.set_velocity(gate,physics.Vector {z:dz}) {return 0}
+        }
+        if (scenario==2 || scenario==4) && tick==30 {
+            if !w.remove(floors[1]) {return 0}
+            missing=true
+        }
+        if scenario==2 && tick==210 {
+            let .Some(floor)=panel(w,slope,8.0,12.0) else {return 0}
+            floors[1]=floor
+            missing=false
+        }
+        let .Some(p)=w.position(body) else {return 0}
+        let .Some(v)=w.velocity(body) else {return 0}
+        let foot=bloodsport.nav.Position {x:p.x,y:p.y-offset,z:p.z}
+        let .Some(route)=aim(mut r,0,foot) else {return 0}
+        let wait=0.0f32
+        if lookahead>0.0 {
+            let .Some(hits)=w.sweep(p.clone(),.CapsuleY {radius:0.2,half_segment:0.5},
+                physics.Vector {x:lookahead},physics.Filter {mask:2}) else {return 0}
+            if hits.len()>0 {wait=1.0}
+            let origin=physics.Vector {x:p.x+lookahead,y:p.y+0.5,z:p.z}
+            if w.ray(origin,physics.Vector {y: -1.0},2.5,1) is .None {wait=2.0}
+        }
+        let distance=route.target.x-p.x
+        let requested=if wait>0.0 {0.0} else {std.num.min(speed,distance*50.0)}
+        let delta_speed=0.0f32
+        if baseline {
+            if !w.set_velocity(body,physics.Vector {x:requested}) {return 0}
+        } else if normal.y>0.0 {
+            let norm=std.f32.sqrt(normal.y*normal.y+normal.x*normal.x)
+            let tx=normal.y/norm
+            let ty= -normal.x/norm
+            let dx=0.0f32
+            let dy=0.0f32
+            let dz=0.0f32
+            if scenario==3 {
+                let current=tx*v.x+ty*v.y
+                let .Some(next)=limits.advance(current,requested,0.02) else {return 0}
+                delta_speed=next-current
+                dx=tx*delta_speed
+                dy=ty*delta_speed
+            } else {
+                // Request a stopping envelope with gravity reserve on the
+                // descent. Bound the whole tangential change, including Z.
+                let reserve=std.num.max(0.25f32,traction-3.0)
+                let cap=std.num.min(speed,std.f32.sqrt(2.0*reserve*distance.abs()))
+                let goal=if wait>0.0 {0.0} else {std.num.max(-cap,std.num.min(cap,distance*5.0))}
+                let lateral=std.num.max(-1.0f32,std.num.min(1.0f32,(route.target.z-p.z)*5.0))
+                dx=tx*goal-v.x
+                dy=ty*goal-v.y
+                dz=lateral-v.z
+                let dot=dx*normal.x+dy*normal.y+dz*normal.z
+                dx-=dot*normal.x
+                dy-=dot*normal.y
+                dz-=dot*normal.z
+                let change=std.f32.sqrt(dx*dx+dy*dy+dz*dz)
+                let .Some(amount)=limits.advance(0.0,change,0.02) else {return 0}
+                let factor=amount/std.num.max(change,0.000001f32)
+                dx*=factor
+                dy*=factor
+                dz*=factor
+                delta_speed=amount
+            }
+            if !w.set_velocity(body,physics.Vector {x:v.x+dx,y:v.y+dy,z:v.z+dz}) {return 0}
+        }
+        if !w.step(0.02,2) || !support_normal(w,floors,missing,body,actor,mut normal) {return 0}
+        let .Some(q)=w.position(body) else {return 0}
+        let j=tick*12
+        trace[j]=(tick+1).to_f32()
+        trace[j+1]=q.x
+        trace[j+2]=q.y
+        trace[j+3]=q.z
+        trace[j+4]=normal.x
+        trace[j+5]=normal.y
+        trace[j+6]=if w.pair(body,gate)==.Contact {1.0} else {0.0}
+        trace[j+7]=wait
+        trace[j+8]=delta_speed
+        trace[j+9]=route.pos.x
+        trace[j+10]=route.target.x
+        trace[j+11]=if inspect(mut r,0,false) {1.0} else {0.0}
+        if q.y<q.x*slope-0.5 {return 2}
+        if (q.x-b.x).abs()<0.04 && (q.z-b.z).abs()<0.1 && (baseline || normal.y>0.0) {
+            let .Some(stop)=w.velocity(body) else {return 0}
+            if baseline || stop.x.abs()<0.25 {return 1}
+        }
+    }
+    3
+}
