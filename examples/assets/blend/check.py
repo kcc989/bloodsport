@@ -12,8 +12,11 @@ import numpy as np
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
-mapped = "--mapped" in sys.argv
-lit = 2 if mapped else int("--lit" in sys.argv)
+from filtering import cook_tiles, sample
+
+lod = int(sys.argv[-1]) if "--lod" in sys.argv else 0
+mapped = "--mapped" in sys.argv or lod>0
+lit = (lod or 2) if mapped else int("--lit" in sys.argv)
 web = Path("web")
 doc = json.loads(Path("CompareAlphaCoverage.gltf").read_bytes())
 bin_data = Path("CompareAlphaCoverage.bin").read_bytes()
@@ -36,6 +39,8 @@ if mapped:
     atlas[:1024,1024:] = orm
     atlas[1024:,:1024] = normal
     atlas[1024:1536,1024:1536] = glow
+    if lod:
+        atlas,tiles = cook_tiles(atlas)
     # Preserve the authored channels and vary factors on the duplicate.
     duplicate = doc["materials"][4]
     duplicate["pbrMetallicRoughness"].update(metallicFactor=.9,roughnessFactor=.9)
@@ -83,13 +88,19 @@ def shade(rgb,material,u,v):
     if mapped:
         # Sample original images independently of the GPU atlas layout.
         x,y = (u*1024).astype(int),(v*1024).astype(int)
-        packed = orm[y,x,:3]/255
+        if lod:
+            packed = sample(tiles[1][lod],u,v,False)[:,:3]
+            g = sample(tiles[3][lod-1],u,v,True)[:,:3]
+            n = sample(tiles[2][lod],u,v,False)[:,:3]*2-1
+        else:
+            packed = orm[y,x,:3]/255
+            g = glow[(v*512).astype(int),(u*512).astype(int),:3]/255
+            g = np.where(g<=.04045,g/12.92,((g+.055)/1.055)**2.4)
+            n = normal[y,x,:3]/127.5-1
         metal *= packed[:,2:3]
         rough *= packed[:,1:2]
         ao = 1+(packed[:,0:1]-1)*material["occlusionTexture"].get("strength",1)
-        g = glow[(v*512).astype(int),(u*512).astype(int),:3]/255
-        emission = emission*np.where(g<=.04045,g/12.92,((g+.055)/1.055)**2.4)
-        n = normal[y,x,:3]/127.5-1
+        emission = emission*g
         n[:,:2] *= np.array([1,-1])*material["normalTexture"].get("scale",1)
         n /= np.linalg.norm(n,axis=1,keepdims=True)
         nl = np.maximum(0,n@np.array([[.48],[.36],[.8]]))
@@ -117,15 +128,25 @@ def reference(order):
                                    (16,16,192,192,.7),(48,48,192,192,.4)][index]
         material = doc["materials"][[0,2,3,4][index]]
         factor = material["pbrMetallicRoughness"]["baseColorFactor"]
-        u,v = (x-left-.0625)/width,(y-top-.0625)/height
+        if lod==4:
+            left,top,width,height = left/2+64,top/2+64,width/2,height/2
+        shift = .4375 if lod else .0625
+        u,v = (x-left-shift)/width,(y-top-shift)/height
         hit = (u>=0)&(v>=0)&(u<1)&(v<1)&(z<depth)
-        pixel = tex[(v[hit]*1024).astype(int),(u[hit]*1024).astype(int)]/255
-        rgb = pixel[:,:3]
-        pixel[:,:3] = np.where(rgb<=.04045,rgb/12.92,((rgb+.055)/1.055)**2.4)
+        if lod:
+            pixel = sample(tiles[0][lod],u[hit],v[hit],True)
+        else:
+            pixel = tex[(v[hit]*1024).astype(int),(u[hit]*1024).astype(int)]/255
+            rgb = pixel[:,:3]
+            pixel[:,:3] = np.where(rgb<=.04045,rgb/12.92,((rgb+.055)/1.055)**2.4)
         pixel *= factor
         if lit:
             pixel[:,:3] = shade(pixel[:,:3],material,u[hit],v[hit])
         mode = material.get("alphaMode","OPAQUE")
+        if lod and mode=="MASK":
+            margin = abs(pixel[:,3]-material["alphaCutoff"]).min()
+            print("minimum cutoff margin",margin)
+            assert margin>1e-7
         if mode=="BLEND":
             a = pixel[:,3:]
             pixel[:,:3] *= a
@@ -174,7 +195,9 @@ for i in range(4):
     (web/f"{i}.expected").write_bytes(expected.tobytes())
     # The runner exercises unlit first. Lighting must never change coverage.
     alpha = Path(f"{i}.alpha")
-    if lit:
+    if lod:
+        assert error[:,:,3].max()<=1
+    elif lit:
         assert image[:,:,3].tobytes()==alpha.read_bytes()
     else:
         alpha.write_bytes(image[:,:,3].tobytes())
@@ -182,12 +205,12 @@ for i in range(4):
 host.end_colors()
 change = np.any(frames[0][:,:,:3]!=frames[1][:,:,:3],axis=2)
 print("order-sensitive pixels",change.sum())
-assert change.sum()>5000
-assert np.count_nonzero((frames[0][:,:,3]>0)&(frames[0][:,:,3]<255))>1000
+assert change.sum()>(1000 if lod==4 else 5000)
+assert np.count_nonzero((frames[0][:,:,3]>0)&(frames[0][:,:,3]<255))>(250 if lod==4 else 1000)
 for a,b in zip(frames[:2],frames[2:]):
     assert abs(a.astype(int)-b).max()<=2
 
-(web/"index.html").write_text(f'<body data-lit="{int(lit)}"><canvas width="512" height="512"></canvas><link rel="icon" href="data:,"><script type="module" src="blend.js"></script>')
+(web/"index.html").write_text(f'<link rel="icon" href="data:,"><body data-lit="{int(lit)}"><canvas width="512" height="512"></canvas><script type="module" src="blend.js"></script>')
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
     Thread(target=server.serve_forever,daemon=True).start()
     browser = p.chromium.launch(executable_path="/usr/bin/chromium",args=[
