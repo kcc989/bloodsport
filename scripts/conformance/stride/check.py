@@ -52,7 +52,8 @@ def native():
 def summarize(traces):
     raw, solved, fixed = traces
     assert len(raw) == len(solved) == len(fixed) == 9600 and all(map(math.isfinite, raw+solved+fixed))
-    assert [t for t in range(240) if not solved[t*40+17]] == list(range(150, 177))
+    # The jump begins at tick 150. Contacts are those from the start of a tick.
+    assert [t for t in range(240) if not solved[t*40+17]] == list(range(151, 178))
     assert raw[16::20] == solved[16::20] and raw[18::20] == solved[18::20]
     assert raw[19::20] == solved[19::20] and raw[12::20] == solved[12::20]
     assert max(solved[16::40]) > 0.95 and solved[-4] < 0

@@ -23,12 +23,9 @@ input{flex:1;accent-color:#68e4c6}p{line-height:1.6;color:#b8cddd}b{color:#ffb26
 <p>White rings mark full-weight anchors. Red lines show remaining error.
 The camera follows the hips. Grid marks move with the deck.</p>
 <script type="module">
-const load = async (name, imports={}) => {
-  const {instance} = await WebAssembly.instantiateStreaming(fetch(name+".wasm"),imports);
-  instance.exports.__wasm_call_ctors?.();
-  return instance.exports;
-};
-const solver = await load("solver"), app = await load("app",{env:solver});
+const {instance} = await WebAssembly.instantiateStreaming(fetch("app.wasm"));
+const app = instance.exports;
+app.__wasm_call_ctors?.();
 if (app.stride_abi()!==65536) throw Error("ABI mismatch");
 function run(repeats) {
   const ptr = app.blood_alloc(44160,16)>>>0, out = ptr+5760;

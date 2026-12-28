@@ -27,12 +27,9 @@ input{flex:1;accent-color:#68e4c6}p{line-height:1.55;color:#b8cddd}b{color:#ffb2
 <p>Each foot casts a ray from above its uncorrected position. White rings mark fully planted targets.
 The root sphere alone collides with the deck. Drag the slider to inspect the soles.</p>
 <script type="module">
-const load = async (name, imports={}) => {
-  const {instance} = await WebAssembly.instantiateStreaming(fetch(name+".wasm"),imports);
-  instance.exports.__wasm_call_ctors?.();
-  return instance.exports;
-};
-const solver = await load("solver"), app = await load("app",{env:solver});
+const {instance} = await WebAssembly.instantiateStreaming(fetch("app.wasm"));
+const app = instance.exports;
+app.__wasm_call_ctors?.();
 if (app.stride_abi()!==65536) throw Error("ABI mismatch");
 function run() {
   const size=(2880+9600+115200)*4;
@@ -133,6 +130,6 @@ slider.oninput=()=>{pause();show(+slider.value);};
 menu.onchange=()=>{pause();show(tickList[menu.selectedIndex]);};
 window.addEventListener("pagehide",pause);
 show(+slider.value);
-window.turn={data,run,show,heap:()=>[app.memory.buffer.byteLength,solver.memory.buffer.byteLength]};
+window.turn={data,run,show,heap:()=>[app.memory.buffer.byteLength]};
 </script>
 </html>
