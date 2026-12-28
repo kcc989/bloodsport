@@ -131,6 +131,15 @@ else:
     assert max(math.hypot(r[16],r[17]) for r in deck)<1e-5
     assert max(abs(math.hypot(r[0],r[2])-1.5) for r in deck)<1e-4
     assert all(abs(r[32]-math.cos(math.radians(20)))<1e-5 for r in gentle)
+    # Read orientation from each solved socket and verify both rigid links.
+    assert all(abs(r[k]+math.tan(math.radians(20)))<1e-5 for r in gentle for k in (36,37))
+    assert all(abs(r[k])<1e-5 for r in steep for k in (36,37))
+    for case in cases:
+        for r in case["frames"]:
+            for i in (21,25):
+                x,y,u,v = r[i:i+4]
+                assert abs(math.hypot(x,y-r[20])-.52)<1e-5
+                assert abs(math.hypot(u-x,v-y)-.52)<1e-5
     assert max(abs(r[30]-r[31]) for r in gentle)>.24
     assert all(2 in r[34:36] and 1 not in r[34:36] for r in steep)
     assert any(set(r[34:36])=={0,1} for r in edge) and edge[-1][34:36]==[0,0]

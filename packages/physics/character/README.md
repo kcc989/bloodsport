@@ -232,8 +232,16 @@ lanes. It shortens the stride as measured clearance falls from 67 to
 31 cm. Live collider bounds drive the obstacle display. The wall can
 move independently. The two downward samples use 40 cm above and 50 cm
 below the nominal sole. Leg goals adjust only on walkable surfaces
-during support or an approved step. The animation package solves both
-leg chains with reach3d. These changes leave the physical center alone.
+during support or an approved step. The lab uses animation.reach_drop on both
+targets and takes the larger required descent. It leaves 0.1 mm of reach
+in reserve for the two 52 cm links. animation.plant_surface solves each
+chain and aligns its tip to the selected normal. The displayed sole angle
+comes from the solved socket. The physical center stays unchanged.
+
+This example resolves a fresh goal each tick. For a persistent stance,
+see the [animation contact lab](../../../examples/animation/lock/README.md).
+The host owns anchor lifetime and fade timing. Physics only reports support
+motion and surface samples.
 
 The host caps goal corrections at ±25 cm and pelvis descent at 23 cm.
 On the 40 cm drop the low target can therefore remain 15 cm above the
