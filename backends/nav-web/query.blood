@@ -2,6 +2,7 @@ namespace nav_web
 
 pub extern service Browser {
     fn search(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32]) -> i32 = "bs_web_nav_search"
+    fn marked(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32], mut marks: [u32]) -> i32 = "bs_web_nav_marked"
     fn release(key: u32) -> i32 = "bs_web_nav_release"
 }
 
@@ -17,14 +18,19 @@ pub struct Filter {
     pub radius: f32 = 1.0
 }
 
+priv fn valid(filter: Filter, endpoints: [f32], size: u64) -> bool {
+    if endpoints.len() != 3 && endpoints.len() != 6 { return false }
+    if size % 3 != 0 || filter.include_flags > 65535 || filter.exclude_flags > 65535 { return false }
+    if !std.f32.is_finite(filter.radius) || filter.radius < 0.0 || filter.radius > 65535.0 { return false }
+    for v in endpoints {
+        if !std.f32.is_finite(v) || v.abs() > 131070.0 { return false }
+    }
+    true
+}
+
 /// One XYZ triple requests projection, two request a complete path.
 pub fn Mesh.search(m: Mesh, filter: Filter, endpoints: [f32], mut out: [f32]) -> i32 needs { Browser } {
-    if endpoints.len() != 3 && endpoints.len() != 6 { return -1 }
-    if out.len() % 3 != 0 || filter.include_flags > 65535 || filter.exclude_flags > 65535 { return -1 }
-    if !std.f32.is_finite(filter.radius) || filter.radius < 0.0 || filter.radius > 65535.0 { return -1 }
-    for v in endpoints {
-        if !std.f32.is_finite(v) || v.abs() > 131070.0 { return -1 }
-    }
+    if !valid(filter, endpoints, out.len()) { return -1 }
     Browser.search(m.key, filter.include_flags, filter.exclude_flags, filter.radius, endpoints, mut out)
 }
 
@@ -43,4 +49,18 @@ pub fn query(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoi
 pub fn close(key: u32) -> i32 needs { Browser } {
     let mesh = Mesh { key }
     if mesh.close() { 1 } else { 0 }
+}
+
+/// Return an authored ID at each off-mesh departure, zero elsewhere.
+pub fn Mesh.marked(m: Mesh, filter: Filter, endpoints: [f32], mut out: [f32], mut marks: [u32]) -> i32 needs { Browser } {
+    if endpoints.len() != 6 || !valid(filter, endpoints, out.len()) { return -1 }
+    if marks.len() == 0 { return -2 }
+    Browser.marked(m.key, filter.include_flags, filter.exclude_flags, filter.radius, endpoints, mut out, mut marks)
+}
+
+@export("bs_web_nav_marked_query")
+pub fn marked_query(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32], mut marks: [u32]) -> i32 needs { Browser } {
+    let mesh = Mesh { key }
+    let filter = Filter { include_flags: include_mask, exclude_flags: exclude_mask, radius }
+    mesh.marked(filter, endpoints, mut out, mut marks)
 }
