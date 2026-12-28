@@ -1,5 +1,4 @@
 """Legacy native draw capture registration."""
-import os
 import subprocess
 from pathlib import Path
 
@@ -16,15 +15,8 @@ def render(tmp, inputs):
         raise ValueError("expected 1..256 [x,y] integer pairs inside 640x400")
     if not (DRAW / "capture").is_file():
         raise ValueError("build examples/draw/build.sh with WGPU_HOME first")
-    env = os.environ.copy()
-    libs = [str(DRAW)]
-    if env.get("WGPU_HOME"):
-        libs.append(str(Path(env["WGPU_HOME"]).resolve() / "lib"))
-    if env.get("LD_LIBRARY_PATH"):
-        libs.append(env["LD_LIBRARY_PATH"])
-    env["LD_LIBRARY_PATH"] = os.pathsep.join(libs)
     payload = str(len(inputs)) + "\n" + "".join(f"{x} {y}\n" for x, y in inputs)
-    lines = subprocess.check_output([DRAW / "capture", "--stream"], env=env,
+    lines = subprocess.check_output([DRAW / "capture", DRAW / "web/geometry.wgsl.inc", "--stream"],
                                     cwd=tmp, input=payload, text=True).splitlines()
     if (len(lines) != len(inputs) + 2 or not lines[0].startswith("Adapter ")
             or not lines[1].startswith("Type ")):
