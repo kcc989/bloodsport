@@ -32,6 +32,10 @@ iteration and 952 KiB peak RSS. This includes cycling frames and counting
 threshold crossings. Compiler optimizations can simplify the computation.
 This microbenchmark says nothing about whole-frame cost.
 
+## Integrated adapters
+
+The [rig and mesh fixture](../examples/animation/README.md) checks extracted Bloodshot sources with `backends/bloodshot-core/verify.py`. The [audio ledger](../packages/audio/reuse.json) records the Bloodshot region mixer and the three MIT Blood audio files copied unchanged from [Blood 427981f](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/audio/core) into `vendor/blood/pkg/audio/core`. Only the local package manifest is new. The root check verifies the file hashes, mixer extraction and emitted PCM. See [license](../vendor/blood/LICENSE) and [notices](../vendor/blood/THIRD-PARTY-NOTICES.md).
+
 ## Next candidates to evaluate
 
 Inspect `src/geometry/mesh/mesh3d.blood`, `src/character/rig/bones.blood`

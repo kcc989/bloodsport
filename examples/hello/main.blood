@@ -27,3 +27,7 @@ pub fn phases(mut frames: [f32]) {
         i += 1
     }
 }
+
+/// Upper 16 bits are the major version. Lower 16 bits are the minor version.
+@export("bs_phase_abi")
+pub fn phase_abi() -> u32 { 65536 }

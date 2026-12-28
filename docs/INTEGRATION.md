@@ -1,0 +1,72 @@
+# Integration contract
+
+The application owns storage, update order, clocks and rules. No package
+starts a loop on import. A headless consumer can select only its capabilities.
+
+## Registry
+
+`workspace.blood` lists development members. Add a first-level directory
+with a unique package name and an explicit `package.blood`, then run
+`python3 scripts/workspace.py > workspace.blood` from the repository root.
+Regenerate after merging concurrent additions. Declare dependencies and
+minimum grants in each manifest. Add an independent consumer check and
+include portable tests in `scripts/check.sh`.
+
+| Path | Role |
+| --- | --- |
+| packages/{animation,assets,audio,input,nav,physics,platform} | Public interfaces and typed services |
+| backends/{bloodshot-core,headless,platform-native,platform-web} | Blood implementations and host glue |
+| backends/physics-rapier | Locked Rust implementation built separately |
+| extras/{action,clock,replay,world} | Opt-in helpers |
+| tools/{cli,inspector} | Headless runner and trace inspection |
+| examples/{animation,audio,custom-world,hello,nav,physics,platform-only,platformer} | Application-owned entry points |
+| vendor/blood/pkg/audio | Pinned upstream dependency of the audio adapter |
+
+## Host boundaries
+
+These rules apply to new public host ABIs. Existing experimental entry
+points need individual review before stabilization.
+
+1. Scope symbols to an adapter. Export a no-argument unsigned 32-bit
+   version probe. Major occupies the upper 16 bits, minor the lower 16.
+   Reject missing probes, different majors or insufficient minors before
+   accessing memory. Additive changes raise minor. Layout, ownership and
+   semantic breaks raise major. Negotiate optional features separately.
+2. Document scalar widths, units, alignment and endianness. Use fixed-width
+   fields for shared records. Native slice lengths use C `size_t` and wasm32
+   uses unsigned 32-bit element counts. Validate length against capacity,
+   check multiplication and ranges before access. A null pointer requires
+   zero length. Raw native pointers must point to valid caller-owned storage.
+3. Borrow buffers for one synchronous call. Mutable ranges must be exclusive.
+   Recreate JS views after calls that may grow memory. Release allocations
+   through the allocator that created them. Persistent objects need explicit
+   destruction and stale-handle rejection. Keep exceptions behind the ABI.
+4. Distinguish unsupported operations, invalid input, insufficient capacity
+   and backend failure. Define whether an error can write output. Exercise
+   empty, normal and boundary inputs in actual host callers.
+
+The [hello fixture](../examples/hello) demonstrates version 1.0 negotiation
+and synchronous in-place transformation of one finite float32 slice.
+The host owns the count and capacity. It is a trusted-buffer example with
+no external record parser. The C and WASM callers cover empty and populated
+buffers. Do not pass untrusted native addresses.
+
+## Verification
+
+Run `scripts/bootstrap.sh` then `scripts/check.sh` on Linux x86-64.
+The root check typechecks all members, tests the default set, runs the
+rig, navigation, audio, C and WASM fixtures and tests isolated CLI consumers.
+For independent checks after bootstrap, put the pinned binary on PATH.
+
+```sh
+export PATH="$PWD/.tools/blood:$PATH"
+examples/platform-only/proof.sh test
+examples/animation/run.sh
+examples/nav/run.sh
+BLOOD_SOURCE="$PWD/vendor/blood" examples/audio/run.sh
+examples/physics/verify.sh
+```
+
+Physics requires Rust and Cargo and builds Rapier separately. The native
+platform example additionally needs SDL2 and a display for its native mode.
+Node WASM checks do not verify browser behavior.

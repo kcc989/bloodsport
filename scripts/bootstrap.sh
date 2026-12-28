@@ -13,7 +13,7 @@ mkdir -p .tools/blood
 cd .tools/blood
 if [[ ! -f $archive ]]; then
     url=https://github.com/anomalyco/blood/releases/download/v$version/$archive
-    curl -fsSL --retry 2 "$url" -o "$archive.part" ||
+    curl -fsSL --connect-timeout 15 --max-time 120 --retry 1 "$url" -o "$archive.part" ||
         gh release download "v$version" -R anomalyco/blood -p "$archive" -O "$archive.part" --clobber
     mv "$archive.part" "$archive"
 fi
