@@ -6,6 +6,7 @@ pub extern service Host {
     fn discard_text(id: u32) -> u32 = "bs_window_discard_text"
     fn text_region(id:u32,x:i32,y:i32,w:i32,h:i32) -> u32 = "bs_window_text_region"
     fn text(id: u32, enabled: u32) -> u32 = "bs_window_text"
+    fn located(mut words:[i32], mut bytes:[u8], include_text:u32) -> u64 = "bs_window_poll_located"
     fn poll_entry(mut words: [i32], mut bytes: [u8]) -> u64 = "bs_window_poll_entry"
     fn metrics(id: u32, mut words: [i32]) -> u32 = "bs_window_metrics"
     fn fullscreen(id: u32, enabled: u32) -> u32 = "bs_window_fullscreen"
@@ -129,17 +130,19 @@ pub fn create(config: platform.WindowConfig) -> Option<Handle> needs { Host } {
 pub struct Routed {
     priv owner: u32
     event: input.Event
+    position: Option<platform.PointerSample> = .None
 }
 
 pub fn belongs(item: Routed, handle: Handle) -> bool { item.owner == handle.id }
 
 pub fn poll_any() -> Option<Routed> needs { Host } {
-    let words: [i32; 6] = [0; 6]
-    let stamp = Host.poll_any(mut words)
+    let words = [0i32;11]
+    let ignored = [0u8;1]
+    let stamp = Host.located(mut words,mut ignored,0u32)
     if stamp == 0u64 { return .None }
     let device = words[3].to_u32().to_u64() | (words[4].to_u32().to_u64() << 32u64)
     if input.decode(words[0], words[1], words[2], device, stamp - 1u64) is .Some(event) {
-        return .Some { value: Routed { owner: words[5].to_u32(), event: event } }
+        return .Some { value: Routed { owner: words[5].to_u32(), event: event, position:platform.pointer_sample(words[7..11]) } }
     }
     .None
 }
@@ -178,8 +181,8 @@ pub fn addressed_to(message: Message, handle: Handle) -> bool { message.owner ==
 /// Drain this instead of poll_any if any window accepts text. NeedBytes leaves
 /// the same event at the head of the queue. The caller supplies UTF-8 storage.
 pub fn poll_entry(mut bytes: [u8]) -> Option<Message> needs { Host } {
-    let words: [i32; 7] = [0; 7]
-    let stamp = Host.poll_entry(mut words, mut bytes)
+    let words = [0i32;11]
+    let stamp = Host.located(mut words,mut bytes,1u32)
     if stamp == 0u64 { return .None }
     let owner = words[5].to_u32()
     let device = words[3].to_u32().to_u64() | (words[4].to_u32().to_u64() << 32u64)
@@ -189,7 +192,7 @@ pub fn poll_entry(mut bytes: [u8]) -> Option<Message> needs { Host } {
         22 => .Unavailable
         23 => .NeedBytes { size: words[6] }
         _ => match input.decode(words[0], words[1], words[2], device, stamp - 1u64) {
-            .Some(event) => .Physical { item: Routed { owner: owner, event: event } }
+            .Some(event) => .Physical { item: Routed { owner: owner, event: event, position:platform.pointer_sample(words[7..11]) } }
             .None => return .None
         }
     }

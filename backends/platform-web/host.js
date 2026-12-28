@@ -120,7 +120,7 @@ export function logicalPointer(canvas, event) {
   return {x:Math.floor(event.offsetX / zoom), y:Math.floor(event.offsetY / zoom)};
 }
 
-export function attach(canvas, emit, config = null, {coalesced = false} = {}) {
+export function attach(canvas, emit, config = null, {coalesced = false, positions = false} = {}) {
   const original = [canvas.style.width, canvas.style.height, canvas.width, canvas.height];
   if (config) {
     for (const size of [config.width, config.height]) {
@@ -165,10 +165,12 @@ export function attach(canvas, emit, config = null, {coalesced = false} = {}) {
     else last = time;
     return last;
   };
-  const send = (kind, a = 0, b = 0, device = 0) => {
+  const send = (kind, a = 0, b = 0, device = 0, position = null) => {
     if (options.signal.aborted) return;
     nowNs();
-    emit({ kind, a, b, device, t_ns: last, sequence: sequence++ });
+    const message = { kind, a, b, device, t_ns: last, sequence: sequence++ };
+    if (positions) message.position = position;
+    emit(message);
   };
   const unlock = () => {
     if (request) request.cancelled = true;
@@ -242,20 +244,26 @@ export function attach(canvas, emit, config = null, {coalesced = false} = {}) {
   }, { ...options, passive: true });
   for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
     canvas.addEventListener(type, event => {
+      if (!focused && type !== "pointerdown") return;
+      // Capture before focus or emit callbacks can change CSS or canvas size.
+      const zoom = canvas.currentCSSZoom || 1;
+      const x = Math.floor(event.offsetX / zoom), y = Math.floor(event.offsetY / zoom);
+      const width = positions ? canvas.clientWidth : 0;
+      const height = positions ? canvas.clientHeight : 0;
+      const position = width && height ? {x,y,width,height} : null;
       if (type === "pointerdown") canvas.focus();
       if (!focused) return;
-      const {x,y} = logicalPointer(canvas,event);
       if (event.pointerType === "touch") {
         const id = event.pointerId;
         if (type === "pointerdown") {
           contacts.add(id);
           grab(id);
-          send(Kind.TouchDown, x, y, id);
+          send(Kind.TouchDown, x, y, id, position);
         } else if (contacts.has(id)) {
-          if (type === "pointermove") send(Kind.TouchMove, x, y, id);
+          if (type === "pointermove") send(Kind.TouchMove, x, y, id, position);
           else {
             contacts.delete(id);
-            send(type === "pointercancel" ? Kind.TouchCancel : Kind.TouchUp, x, y, id);
+            send(type === "pointercancel" ? Kind.TouchCancel : Kind.TouchUp, x, y, id, position);
           }
         }
       } else if (type === "pointermove") {
@@ -266,15 +274,15 @@ export function attach(canvas, emit, config = null, {coalesced = false} = {}) {
             if (!focused || options.signal.aborted) break;
             if (locked) send(Kind.Relative, point.movementX, point.movementY);
             else {
-              const sample = logicalPointer(canvas,point);
-              send(Kind.Motion, sample.x, sample.y);
+              const sx = Math.floor(point.offsetX / zoom), sy = Math.floor(point.offsetY / zoom);
+              send(Kind.Motion, sx, sy, 0, position && {x:sx,y:sy,width,height});
             }
           }
         } else if (locked) send(Kind.Relative, event.movementX, event.movementY);
-        else send(Kind.Motion, x, y);
+        else send(Kind.Motion, x, y, 0, position);
       } else if (type === "pointerdown" || type === "pointerup") {
         if (!locked && type === "pointerdown") grab(event.pointerId);
-        send(type === "pointerdown" ? Kind.MouseDown : Kind.MouseUp, event.button + 1);
+        send(type === "pointerdown" ? Kind.MouseDown : Kind.MouseUp, event.button + 1, 0, 0, locked ? null : position);
       }
     }, options);
   }

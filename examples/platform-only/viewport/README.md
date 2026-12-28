@@ -44,8 +44,8 @@ the first caret disappear. Escape exits the native sample.
 
 The shared Blood model projects a fixed grid into framebuffer and logical
 rectangles. The SDL app submits the logical caret to SDL, retains only slot
-counts and accepts one printable ASCII byte per commit. It samples the
-current mouse position on press. The browser leaves text in visible,
+counts and accepts one printable ASCII byte per commit. Both apps use the
+queued press coordinates and reject changed logical extents. The browser leaves text in visible,
 application-owned fields, observes selection on the focused control and
 moves focus into a field only on a trusted ruler press. Each slot corresponds
 to one UTF-16 unit in this browser example. Use ASCII to compare the examples.
@@ -60,3 +60,20 @@ dummy lifecycle test in `../check-native.sh` records submitted rectangles and
 rejects invalid, unfocused and stale owners. Physical keyboard, IME candidate
 placement and monitor changes were not tested. The Weston check covers only
 the original single-window view.
+
+## Delayed input proof
+
+`./run.sh check` also compares 514 ordered pointer rows from SDL dummy and
+Chromium. A stalled peer fills SDL's 512-slot window FIFO. The browser uses
+a 512-entry ring and retries two full offers after draining a slot. Synthetic
+mouse and touch events cross a 400 × 300 to 800 × 600 transition. Chromium
+also changes CSS zoom during focus, restores it, then changes it again at
+resize. The test drains the old and new samples after these layout changes.
+
+The same Blood export maps each row into a later 800 × 600 viewport under
+all three remap policies. The original press at (160,150) maps to design
+column 64 when keeping its logical cell or 128 when scaling. Strict extent
+matching rejects it. The fixture compares raw positions, event tags and
+resolved columns in FIFO order. Its temporary rows omit timestamps and
+never contain text. The separate [burst test](../BURSTS.md) exercises timed
+BSIR replay, coalesced moves, relative capture and simulated controller axes.

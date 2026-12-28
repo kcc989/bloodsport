@@ -33,13 +33,16 @@ async ({budget,native}) => {
     }
   }
   const host=attach(el,e=>{
+    if(e.kind===Kind.Motion) {
+      if(e.position?.x!==e.a || e.position?.y!==e.b) throw Error("Stale motion");
+    } else if(e.position!==null) throw Error("Unexpected absolute pointer");
     if(e.sequence!==sequence++) throw Error("Sequence gap");
     if(!recording || e.kind===Kind.Capture) return;
     if(e.kind===Kind.PadAdded || e.kind===Kind.PadRemoved) { devices.push(e.kind); return; }
     let status=q.offer(e);
     if(status==="full"){ drain(budget); status=q.offer(e); }
     if(status!=="accepted") throw Error("Lost event");
-  },null,{coalesced:true});
+  },null,{coalesced:true,positions:true});
   try {
     document.dispatchEvent(new Event("pointerlockchange"));
     const before=host.nowNs();

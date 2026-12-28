@@ -1,6 +1,7 @@
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
+from pathlib import Path
 from threading import Thread
 
 from playwright.sync_api import sync_playwright
@@ -109,5 +110,14 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
             verify(tab, scale)
             regions(tab, scale)
             tab.close()
+        tab = browser.new_page()
+        tab.goto(url)
+        rows = tab.evaluate(Path(__file__).with_name("delay.js").read_text())
+        native = [list(map(int,row.split())) for row in Path("delayed.txt").read_text().splitlines()]
+        assert rows == native and len(rows) == 514
+        assert rows[0] == [9,160,150,400,300,64,128,-1]
+        assert rows[-2] == [13,400,300,800,600,160,160,160]
+        print("514 delayed pointer samples agreed across SDL and Chromium")
+        tab.close()
         browser.close()
     server.shutdown()

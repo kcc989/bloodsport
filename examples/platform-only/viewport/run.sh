@@ -15,6 +15,10 @@ case ${1:-check} in
         blood build view_demo --emit staticlib -o libview.a --emit-header view.h
         host="$root/backends/platform-native"
         "${CC:-cc}" -I. -I"$host" "$base/native.c" "$host/window.c" libview.a -lSDL2 -lm -lpthread -ldl -o view
+        if [[ ${1:-check} == check ]]; then
+            "${CC:-cc}" -I. -I"$host" "$base/delay.c" "$host/window.c" libview.a -lSDL2 -lm -lpthread -ldl -o delay
+            SDL_VIDEODRIVER=dummy ./delay > delayed.txt
+        fi
         if [[ ${1:-check} == regions || ${1:-check} == check ]]; then
             "${CC:-cc}" -I. -I"$host" "$base/regions.c" "$host/window.c" libview.a -lSDL2 -lm -lpthread -ldl -o regions
             if [[ ${1:-check} == regions ]]; then ./regions; fi

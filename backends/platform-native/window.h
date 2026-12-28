@@ -30,3 +30,6 @@ int32_t bs_window_monitor(uint32_t id, int32_t index, int32_t *words, size_t cou
 // Main thread, live focused window and explicit clipboard effect only.
 int64_t bs_window_clip_read(uint32_t id, uint8_t *dst, size_t capacity);
 int64_t bs_window_clip_write(uint32_t id, const uint8_t *bytes, size_t len);
+
+// poll_entry prefix plus absolute x,y and FIFO logical width,height (zero when absent).
+uint64_t bs_window_poll_located(int32_t *words, size_t count, uint8_t *bytes, size_t capacity, uint32_t include_text);

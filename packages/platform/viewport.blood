@@ -132,3 +132,43 @@ test "projected logical cells invert hit testing through fractional scale and ba
     let .Some(tiny) = fit_viewport(s,100,100) else { assert false; return }
     assert project_region(tiny,Region {x:0,y:0,width:1,height:1}) is .None
 }
+
+/// Absolute logical cell plus the logical extent observed for that event.
+@derive(Copy, Eq)
+pub struct PointerSample { x:i32, y:i32, width:i32, height:i32 }
+
+pub fn pointer_sample(words:[i32]) -> Option<PointerSample> {
+    if words.len()!=4 || words[2]<=0 || words[3]<=0 { return .None }
+    .Some(PointerSample {x:words[0],y:words[1],width:words[2],height:words[3]})
+}
+
+@derive(Copy, Eq)
+pub enum Remap { KeepCell, ScaleToWindow, RequireExtent }
+
+/// The caller supplies either a retained viewport or a current one.
+pub fn map_sample(view:Viewport, sample:PointerSample, policy:Remap) -> Option<PointerHit> {
+    if sample.width<=0 || sample.height<=0 { return .None }
+    let w = view.source.width
+    let h = view.source.height
+    if policy is .RequireExtent && (w!=sample.width || h!=sample.height) { return .None }
+    if policy is .ScaleToWindow {
+        if sample.x<0 || sample.y<0 || sample.x>=sample.width || sample.y>=sample.height {
+            return .Some(PointerHit.Outside)
+        }
+        return .Some(map_pointer(view,cell_center(sample.x,sample.width,w),
+            cell_center(sample.y,sample.height,h)))
+    }
+    .Some(map_pointer(view,sample.x,sample.y))
+}
+
+test "delayed pointer policy is explicit and captured drags can stay outside" {
+    let .Some(s) = surface([-1,0,0,0,0,800,600,800,600,1,0,0]) else { assert false; return }
+    let .Some(v) = fit_viewport(s,800,600) else { assert false; return }
+    let .Some(p) = pointer_sample([120,90,400,300]) else { assert false; return }
+    assert map_sample(v,p,.RequireExtent) is .None
+    assert map_sample(v,p,.KeepCell) is .Some(PointerHit.Content {x:120,y:90,..})
+    assert map_sample(v,p,.ScaleToWindow) is .Some(PointerHit.Content {x:241,y:181,..})
+    p.x = 400
+    assert map_sample(v,p,.ScaleToWindow) is .Some(PointerHit.Outside)
+    assert pointer_sample([1,2,0,3]) is .None
+}

@@ -12,7 +12,7 @@
 <p>Click a ruler to place the caret. Shift-click to extend. Type in the focused field.</p>
 <main></main>
 <script type="module">
-import {attach, attachText, logicalPointer} from "./host.js";
+import {attach, attachText, Kind} from "./host.js";
 const {instance:{exports:api}} = await WebAssembly.instantiateStreaming(fetch("./view.wasm"));
 
 function editor(name) {
@@ -31,7 +31,11 @@ function editor(name) {
   section.append(canvas,field);
   document.querySelector("main").append(section);
   const ctx = canvas.getContext("2d");
-  const host = attach(canvas,()=>{},{width:400,height:300,high_dpi:true});
+  let press = null;
+  const host = attach(canvas,event=>{
+    if (event.kind === Kind.MouseDown || event.kind === Kind.TouchDown) press = event.position;
+    if (event.kind === Kind.Blur) press = null;
+  },{width:400,height:300,high_dpi:true},{positions:true});
   const text = attachText(field,()=>{});
   let frame;
   const snapshot = () => {
@@ -39,10 +43,12 @@ function editor(name) {
     new Int32Array(api.memory.buffer,addr,12).set(host.metrics());
   };
   function place(event) {
-    if (!event.isTrusted || event.button !== 0) return;
+    const point = press;
+    press = null;
+    if (!event.isTrusted || event.button !== 0 || !point) return;
     snapshot();
-    const {x,y} = logicalPointer(canvas,event);
-    const slot = api.bs_view_cell(addr,12,x,y);
+    if (canvas.clientWidth !== point.width || canvas.clientHeight !== point.height) return;
+    const slot = api.bs_view_cell(addr,12,point.x,point.y);
     if (slot < 0) return;
     event.preventDefault();
     field.focus({preventScroll:true});

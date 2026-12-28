@@ -31,7 +31,7 @@ int main(void) {
     assert(a && b);
     focused=bs_window_borrow(b);
     target=SDL_GetWindowID(focused);
-    int32_t words[6];
+    int32_t words[11];
     while (bs_window_poll_any(words,6)) {}
     assert(bs_window_capture(b,1));
     uint64_t start=SDL_GetPerformanceCounter();
@@ -62,7 +62,12 @@ int main(void) {
     uint64_t q[5];
     assert(bs_window_pressure(b,q,5) && q[0]==512 && q[3]==1);
     for (int i=0;i<COUNT;i++) {
-        uint64_t stamp=bs_window_poll_any(words,6);
+        uint64_t stamp=bs_window_poll_located(words,11,NULL,0,0);
+        if (words[0]==3) {
+            assert(words[7]==words[1] && words[8]==words[2] && words[9]==320 && words[10]==240);
+        } else {
+            assert(!words[7] && !words[8] && !words[9] && !words[10]);
+        }
         assert(stamp && (uint32_t)words[5]==b);
         uint64_t now=bs_window_now_ns();
         assert(now>=stamp-1);
