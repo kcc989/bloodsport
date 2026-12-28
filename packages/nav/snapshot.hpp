@@ -91,7 +91,7 @@ extern "C" uint64_t bs_detour_restore(const uint8_t* bytes, size_t size) noexcep
 extern "C" uint32_t bs_detour_snapshot(uint64_t key, uint8_t* bytes, size_t capacity) {
     std::lock_guard<std::mutex> lock(gate);
     const auto slot = lookup(key);
-    if (!slot || slot->mesh->recipe.empty()) return 0;
+    if (!slot || slot->mesh->closed || slot->mesh->recipe.empty()) return 0;
     const auto& data = slot->mesh->recipe;
     if (bytes && capacity >= data.size()) std::memcpy(bytes, data.data(), data.size());
     return uint32_t(data.size());
@@ -103,7 +103,7 @@ static uint64_t update(uint64_t key, const Blocker* boxes, size_t count, uint32_
     {
         std::lock_guard<std::mutex> lock(gate);
         const auto slot = lookup(key);
-        if (!slot || slot->mesh->recipe.empty()) return 0;
+        if (!slot || slot->mesh->closed || slot->mesh->recipe.empty()) return 0;
         data = slot->mesh->recipe;
     }
     return rebuild(data.data(), data.size(), key, boxes, count, int(budget), selective);

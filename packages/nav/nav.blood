@@ -18,6 +18,7 @@ pub struct Grid {
 pub const MAX_SIDE: u32 = 64
 
 pub extern service Detour {
+    fn areas(key:u64,closed:[u32]) -> u64 = "bs_detour_areas"
     fn passage(key: u64, id: i32, mut out: [Passage]) -> i32 = "bs_detour_passage"
     fn ack(key: u64, id: i32, link: u32, tolerance: f32) -> i32 = "bs_detour_ack"
     fn retarget(key: u64, id: i32, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, costs: [f32]) -> i32 = "bs_detour_retarget"
@@ -571,4 +572,12 @@ pub fn RestLeg.velocity(leg:RestLeg,tick:u32) -> Option<f32> {
     if tick>=2*leg.ramp {return .None}
     let weight=if tick<leg.ramp {tick+1} else {2*leg.ramp-tick-1}
     .Some(leg.increment*weight.to_f32())
+}
+
+/// Replace the temporary closure set for ground areas 0..62. Submit an
+/// empty list to restore authored flags. Success retires all old handles.
+pub fn Mesh.closed_areas(m:Mesh,closed:[u32]) -> Option<Mesh> needs {Detour} {
+    let key=Detour.areas(m.key,closed)
+    if key==0 {return .None}
+    .Some(Mesh {key})
 }

@@ -351,3 +351,16 @@ The [native eligibility rules](../../packages/nav/README.md#keeping-direct-corri
 also apply here. Use `host.replace` for full invalidation. Never share IDs
 across hosts. Candidate validation is synchronous and adds work to the
 replacement even if no candidates are claimed.
+
+### Live area closures
+
+`nav_web.Mesh.closed_areas(ids)` accepts the same complete ground area
+list and has the same [generation rules](../../packages/nav/README.md#temporarily-closing-ground-areas)
+as native Blood. The WASM export `bs_web_nav_areas_query(key,ptr,count)`
+takes u32 IDs in Blood memory. Keep the returned unsigned key on success.
+Zero means rejection. The host captures the original Detour ground flags
+and restores them when reopening. No tiles are regenerated.
+
+While any area is closed, host.snapshot returns null and host.replace
+and host.replaceSelective return zero. A refused candidate remains owned
+by its caller. Reopen with an empty list before attempting replacement.

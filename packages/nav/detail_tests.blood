@@ -59,6 +59,27 @@ test "stacked ramp, area preferences, crossings, partial paths and recipe preser
         let tiny = Vec.filled(1, Corner { point:a, kind: 99 })
         assert m.detail(f, a, b, .All, defaults, mut tiny) is .BufferTooSmall
         assert tiny[0].kind == 99
+        let .Some(prior)=m.plan(f,a,b,defaults) else {assert false; return}
+        assert m.closed_areas([1,1]) is .None && m.closed_areas([63]) is .None
+        assert m.closed_areas([62]) is .None && m.route(f,a,b,mut simple) is .Found(2)
+        let .Some(blocked)=m.closed_areas([1]) else {assert false; return}
+        let none:Vec<u32>=[]
+        let boxes:Vec<Blocker>=[]
+        assert m.closed_areas(none) is .None && !m.close() && !prior.close()
+        assert blocked.rasterized()==0 && blocked.snapshot() is .None
+        assert blocked.obstacles_selective(boxes,0) is .None
+        assert blocked.route(f,a,b,mut simple) is .Found(_) && simple[1].z>=8.0
+        assert blocked.route(f,top,far,mut simple) is .Found(_)
+        let .Some(upperClosed)=blocked.closed_areas([2]) else {assert false; return}
+        assert upperClosed.route(f,top,far,mut simple) is .Unreachable
+        assert upperClosed.route(f,a,b,mut simple) is .Found(2)
+        let .Some(both)=upperClosed.closed_areas([1,2]) else {assert false; return}
+        assert both.route(f,top,far,mut simple) is .Unreachable
+        assert both.route(f,a,b,mut simple) is .Found(_) && simple[1].z>=8.0
+        assert both.closed_areas([63]) is .None && both.snapshot() is .None
+        let .Some(open)=both.closed_areas(none) else {assert false; return}
+        m=open
+        assert m.route(Filter {include_flags:4,radius:0.5},top,far,mut simple) is .Found(_)
         let .Some(bytes) = m.snapshot() else { assert false; return }
         assert bytes[3] == 50 && m.close()
         let .Some(copy) = restore(bytes) else { assert false; return }
