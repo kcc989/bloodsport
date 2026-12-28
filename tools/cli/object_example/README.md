@@ -7,10 +7,15 @@ and captures only the canvas. Neither starts a listening server. Follow
 the [graphics prerequisites](../README.md) including Clang 19, Pillow,
 bgpu v0.1.4 and Playwright Chromium.
 
+Build the native image program first. The build takes a minute or more, and
+the players have a shorter time limit. The program stays in `target/packet`
+until its sources change.
+
 Run from the SDK root. The adapters expect these project and build names
 relative to the current directory.
 
 ```sh
+python3 tools/cli/failure_pixels.py
 cli="$PWD/tools/cli/bloodsport"
 demo="$PWD/tools/cli/object_example"
 cd "$(mktemp -d)"

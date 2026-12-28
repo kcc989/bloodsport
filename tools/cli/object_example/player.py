@@ -66,6 +66,7 @@ def publish(request, step, provenance):
 def native(request):
     from PIL import Image
     library = Path("native-build/libdraw.so").resolve(strict=True)
+    failure_pixels.program(build=False)
     history, state = [], None
     provenance = dict(host="native", binary=hashlib.sha256(library.read_bytes()).hexdigest())
 
@@ -81,7 +82,7 @@ def native(request):
             data = path.read_bytes()
         def capture(dest):
             with tempfile.TemporaryDirectory() as tmp:
-                raw, info = failure_pixels.render(Path(tmp), Path.cwd() / "app", data, SIZE)
+                raw, info = failure_pixels.render(Path(tmp), Path.cwd() / "app", data, SIZE, build=False)
                 if request["pin_renderer"]:
                     renderer = dict(api="bgpu", adapter=info["renderer"], kind=info["adapter_type"],
                                     runtime=info["files"]["readback"])

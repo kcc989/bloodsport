@@ -8,7 +8,7 @@ import unittest
 from PIL import Image
 
 import sweep_pixels
-from test_sweep import APP
+from test_sweep import APP, setUpModule
 from test_sweep_compare import SweepCLI
 
 

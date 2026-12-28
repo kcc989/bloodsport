@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from test_sweep import APP
+from test_sweep import APP, setUpModule
 from test_sweep_compare import SweepCLI
 import sweep_batch
 

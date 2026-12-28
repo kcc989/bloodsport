@@ -7,7 +7,7 @@ import unittest
 import sweep
 from sweep_compare import divergence
 from test_sweep_compare import SweepCLI
-from test_sweep import APP
+from test_sweep import APP, setUpModule
 
 
 class Timeline(SweepCLI, unittest.TestCase):
