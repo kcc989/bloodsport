@@ -78,6 +78,16 @@ pub fn root_motion(asset: bloodshot.SkinAsset, root: u64, start: f32, end: f32)
     -> RootMotion fails { SkinError } {
     if !std.f32.is_finite(start) || !std.f32.is_finite(end) { fail SkinError.Time }
     if root >= asset.nodes.len() || asset.nodes[root].parent is .Some(_) { fail SkinError.Hierarchy }
+    node_motion(asset,root,start,end)?
+}
+
+/// Parent-local delta of a selected TRS node. Useful for skeleton roots
+/// below coordinate conversion nodes. Ancestor motion is excluded.
+@budget(max_heap_allocs: 0)
+pub fn node_motion(asset:bloodshot.SkinAsset, root:u64, start:f32, end:f32)
+    -> RootMotion fails { SkinError } {
+    if !std.f32.is_finite(start) || !std.f32.is_finite(end) { fail SkinError.Time }
+    if root >= asset.nodes.len() { fail SkinError.Hierarchy }
     let a = local_at(asset,root,start)?
     let b = local_at(asset,root,end)?
     RootMotion {
