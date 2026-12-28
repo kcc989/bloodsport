@@ -29,6 +29,22 @@ notices and modifications. Run `scripts/vendor.sh` and
 `python3 scripts/licenses.py | cmp - docs/DEPENDENCIES.md` also checks
 the locked package metadata against the documented declarations.
 
+## Check an installation
+
+Start with the [SDK package matrix](SDK.md#select-packages) and the
+[Linux setup](#reproduce-the-manual-suite). Each command below makes its
+own external installation from committed sources. Only the first runs
+in `scripts/full.sh`. The rest are independent manual checks.
+
+| Command from the checkout | Native Linux | Chromium | Extra requirements and limits |
+| --- | --- | --- | --- |
+| `scripts/check-sdk.sh` | Platform-only consumer, clock and action windows | Node runs the WASM test | Python, Blood and Node. Checks archive inventory, dependencies and rejection cases. |
+| `examples/glider/run.sh ../my-glider` | Input, Rapier, triangle readback | Same scene and replay | [Glider prerequisites](../examples/glider). Keeps the project. |
+| `scripts/conformance/sdl.sh` | SDL disk queue, dummy lifecycle, headless input replay | No browser run | SDL2 development files. No physical output, focus or pointer lock. |
+| `scripts/conformance/pose.sh` | Analytic retarget test and articulated bodies | Physical handoff and controller traces | Cargo with WASM target, Playwright. Builds Rapier from locked source. No renderer. |
+| `examples/animation/inspector.sh --mapping` | Rig mapping and twist reference | Mapping, masks, twist, arm deformation | NumPy and [four pinned assets](../examples/animation/README.md#cross-rig-masks-and-rest-frame-transfer). Unmapped joints remain an application decision. |
+| `examples/rig-view/morph.sh --spot` or `--many` | Lit readback | Lit readback and device rebuild | NumPy, wgpu-native, [CC0 Knight](../examples/rig-view/CHARACTER.md). Separate [shadow](../examples/rig-view/SPOT.md) and [light selection](../examples/rig-view/MANY.md) comparisons. |
+
 ## Recorded runs
 
 The manual checks below ran on Debian 13 x86-64 with the versions listed
@@ -38,6 +54,11 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 
 | Revision | Command | Observed result |
 | --- | --- | --- |
+| [6a736b4](https://github.com/kcc989/bloodsport/commit/6a736b415d1f1f9b0cfb6190774f4b1aca8bbf38) | `scripts/check-sdk.sh` and Glider launcher | Combined inventory covers 23 selectable roots and two support packages. Reproducibility, missing adapter and damaged archive tests passed. Glider bootstrapped from a checksum-verified local compiler archive and cached Rust crates. Both tests passed, 240 packets and two image pairs matched exactly. |
+| [1e916b4](https://github.com/kcc989/bloodsport/commit/1e916b4b636d85153a6b8282aa987630f3853c31) | `examples/rig-view/morph.sh --many` | 125 tests passed. Eight native and browser captures differed by at most one RGB8 level. Against the full 256-light reference, four selected lights gave mean absolute errors of 2.863 and 2.814 levels across the two poses. Sixteen gave 1.646 and 1.721. The worst individual channel still differed by 133 with sixteen lights. |
+| [1e916b4](https://github.com/kcc989/bloodsport/commit/1e916b4b636d85153a6b8282aa987630f3853c31) | `scripts/conformance/sdl.sh` and `examples/animation/inspector.sh --mapping` | SDL passed 21 audio and 68 platform tests, 32 stereo blocks, two replayed edges and dummy lifecycle checks. Mapping passed 74 tests. Skipped-joint and arm comparisons at 0 and 1.4 radians reported zero native/WASM difference. This measures agreement, independent of the error from imposing joint limits. |
+| [dff5407](https://github.com/kcc989/bloodsport/commit/dff54070d2ecb14d638e6b85d45ae3aa1af568db) | [External pose script](../scripts/conformance/pose.sh) against this kit | 141 animation workspace, 21 controller and three physical pose tests passed. Six handoffs at 30, 60 and 120 Hz and 81 corner cases reported zero native/browser difference. Collision limited 3 m of authored travel to 1.640169 m on both targets. |
+| [dff5407](https://github.com/kcc989/bloodsport/commit/dff54070d2ecb14d638e6b85d45ae3aa1af568db) | `examples/rig-view/morph.sh --spot` | 121 tests passed. Nine paired RGB8 captures matched exactly, three visibility masks exceeded 0.982 intersection over union against 8,580 reference rays each, and the browser reported zero live buffers, textures and devices on teardown. |
 | [633da33](https://github.com/kcc989/bloodsport/commit/633da33cdb9a1587a7619cc2bc7d938d9062b3d4) | [Stride release](../scripts/conformance/stride/RELEASE.md) | A fresh external install passed the SDK audit, original translation case and five rotating pose modes. All 626,880 native and browser values matched byte for byte. The caller limited peak visual tip travel from 484.3 to 125.0 mm per tick on the same physical replay. |
 | [de38b38](https://github.com/kcc989/bloodsport/commit/de38b38850674797e6e327c3a9733ba6a60db796) | `BLOODSPORT_FULL_TIMEOUT=1500s scripts/full.sh` | Uninterrupted pass in 641.426 s. All 273 core and 344 final workspace tests executed with zero skips or refusals. Physics passed 15 Rust and 69 isolated Blood tests, 10,000 paired steps per platform, 240 restored steps and 271 matching controller frames. External builds ran concurrently and the compiler pruned inactive cache entries during this run. |
 | [8ce9a81](https://github.com/kcc989/bloodsport/commit/8ce9a81d89abe23e96806d63051166e5b6f1473e) | [Stride](../scripts/conformance/stride) | The clean external install passed its post-build audit. Native and Chromium matched 28,800 pose values, with five pairs of projected skeleton captures. Deliberate overreach left 384 mm of peak horizontal drift. |
@@ -238,7 +259,7 @@ Each browser test uses a disposable local fixture.
 
 | Area | Reproduce from the root | Scope and limits |
 | --- | --- | --- |
-| Composition | `scripts/check.sh`, then `python3 scripts/check-independent.py` | Native courier loop in an eight-member workspace. All public packages typecheck together without extras, tools, examples or a global world. The separate `scripts/check-sdk.sh` extracts a local source archive and runs a one-package client. |
+| Composition | `scripts/check.sh`, then `python3 scripts/check-independent.py` | Native courier loop in an eight-member workspace. The top-level packages typecheck together without extras, tools, examples or a global world. Nested physics adapters have separate checks. The separate `scripts/check-sdk.sh` extracts a local source archive and runs a one-package client. |
 | External source kits | [Run the standalone matrix](../scripts/conformance/README.md#run-the-selection-matrix) | Four external Linux and WASM applications with distinct dependency sets and selected graphics adapters. Indexed recovery after explicit device destruction. Separate from `scripts/full.sh`. |
 | Navigation and animation | `blood run nav_demo.main` and `blood run demo.main` after default checks | Detour obstacle routing, disc avoidance, replanning, Bloodshot poses, deformation and caller-owned draw records. |
 | Browser navigation | `examples/nav-web/run.sh` | Locked npm dependencies, local Recast bake and Detour WASM corner queries under Chromium. |

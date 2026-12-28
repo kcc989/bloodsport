@@ -11,11 +11,15 @@ with a unique package name and an explicit `package.blood`, then run
 Regenerate after merging concurrent additions. Include each new directory
 in [the reuse index](reuse.json) and run `python3 scripts/check-reuse.py`. Declare dependencies and
 minimum grants in each manifest. Add an independent consumer check and
-include portable tests in `scripts/check.sh`.
+include portable tests in `scripts/check.sh`. Register new kit packages and
+their host source files in `scripts/sdk.py`. Run `scripts/check-sdk.sh`
+after committing. The combined archive is compared against the tracked
+capability manifests, including nested packages outside the root workspace.
 
 | Path | Role |
 | --- | --- |
 | packages/{animation,assets,audio,gfx,input,math,nav,physics,platform,scene} | Public interfaces and typed services |
+| packages/physics/{character,rig,sensing} | Nested optional adapters registered in selected projects |
 | backends/{audio-sdl,bloodshot-core,headless,nav-web,platform-native,platform-web} | Blood implementations and host glue |
 | backends/physics-rapier | Locked Rust implementation built separately |
 | extras/{action,clock,replay,world} | Opt-in helpers |
@@ -35,7 +39,7 @@ system libraries and generated browser glue.
 
 The check rejects a dependency from a core package, adapter or vendored
 library to an example, optional extra or tool, including through another
-package. The [local installer](SDK.md) narrows this further to eight portable
+package. The [local installer](SDK.md) narrows this further to nine portable
 public roots. The consumer grants the capabilities it uses and remains
 responsible for the host, world and loop.
 
@@ -140,6 +144,12 @@ dependencies as in the [motion consumer](../examples/physics/character/package.b
 The character package is optional and stays out of the default checkout
 registry. The host archive includes the helper source. The installer
 selects it only by an explicit request or dependency.
+
+Select `physical_pose` for [body and skeleton conversion](../packages/physics/rig).
+It adds animation and the Bloodshot bridge to physics. Selecting both
+`physical_pose` and `character` shares one Rapier host. The
+[external motion check](../scripts/conformance/pose.sh) builds this
+combination without a renderer, then compares native and Chromium results.
 
 The [sensing integration](../packages/physics/sensing) also stays outside
 the development registry. The combined host and extras kit checks its

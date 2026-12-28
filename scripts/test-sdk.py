@@ -15,6 +15,10 @@ archive = stage / "kit.tar.gz"
 sdk = Path(__file__).with_name("sdk.py").resolve()
 
 
+def inventory(path):
+    return json.loads(subprocess.check_output([sys.executable, sdk, path, "--inventory"]))
+
+
 def install(source, folder, names, error=None):
     args = [sys.executable, sdk, source, "--install", stage / folder]
     for name in names:
@@ -36,6 +40,7 @@ def install(source, folder, names, error=None):
 
 install(archive, "consumer/sdk", ["input"], "already exists")
 install(archive, "rig", ["assets", "animation", "assets"])
+install(archive, "headless", ["headless"])
 install(archive, "math", ["bs_math"])
 install(archive, "hierarchy", ["bs_scene"])
 install(archive, "sound", ["bloodsport.audio"])
@@ -54,6 +59,20 @@ subprocess.run([sys.executable, sdk, extras, "--install", stage / "ordinary"], c
 assert not (stage / "ordinary/extras").exists()
 combined = stage / "combined.tar.gz"
 subprocess.run([sys.executable, sdk, combined, "--with-hosts", "--with-extras"], check=True)
+# Every committed capability manifest, including nested optional adapters,
+# must be independently selectable from a combined kit.
+portable = inventory(archive)
+assert portable["hosts"] == [] and portable["gfx_adapters"] == []
+assert "headless" in portable["selectable"] and "physics" not in portable["selectable"]
+report = inventory(combined)
+packages = report["packages"]
+assert set(report["selectable"]) == packages.keys() - {"audio", "bloodshot"}
+assert set(report["gfx_adapters"]) == GFX_ADAPTERS.keys()
+assert {"platform_native", "audio_sdl", "physics"} <= set(report["hosts"])
+tracked = subprocess.check_output(["git", "ls-files", "packages", "backends", "extras", "tools/inspector"],
+                                  cwd=sdk.parents[1], text=True).splitlines()
+assert {path for path in tracked if path.endswith("/package.blood")} == {
+    item["path"] + "/package.blood" for item in packages.values() if not item["path"].startswith("vendor/")}
 graph["sensing"] = dict(path="packages/physics/sensing", version="0.1.0",
                         deps=["bs_action", "physics"], caps=[], allow_ffi=False)
 check(graph)
@@ -117,6 +136,16 @@ assert set(dict(sources(nested, ["root/other"]))) == {"root/other/package.blood"
 # The optional child is deliberately outside the checkout's development registry.
 graph["character"] = dict(path="packages/physics/character", version="0.1.0",
                           deps=["physics"], caps=[], allow_ffi=False)
+graph["physical_pose"] = dict(path="packages/physics/rig", version="0.1.0",
+                              deps=["animation", "bloodshot", "physics"], caps=[], allow_ffi=False)
+install(extended, "pose", ["physical_pose"])
+assert not (stage / "pose/packages/physics/character").exists()
+for name in ("platform_native", "audio_sdl"):
+    install(extended, name, [name])
+    lock = json.loads((stage / name / "sdk.lock.json").read_text())
+    assert set(lock["hosts"]) == {name}
+    assert set(lock["hosts"][name]) == {path for path in tracked
+        if path.startswith(graph[name]["path"] + "/") and path.endswith((".c", ".h", "reuse.json", "LICENSE"))}
 install(extended, "controller", ["character"])
 assert (stage / "controller/packages/physics/character/lib.blood").is_file()
 assert set(json.loads((stage / "controller/sdk.lock.json").read_text())["hosts"]) == {"physics"}
@@ -148,6 +177,7 @@ for source, options in [(extended, ["--audit", mixed, *flags[:-2]]),
     assert failure.returncode and "error:" in failure.stderr, failure
 install(extended, "scene", ["physics", "animation", "gfx"])
 scene = stage / "scene"
+assert not (scene / "packages/physics/rig").exists()
 assert not (scene / "packages/physics/character").exists()
 assert (scene / "backends/physics-rapier/Cargo.lock").is_file()
 assert (scene / "backends/gfx-wgpu/triangle.h").is_file()
@@ -207,6 +237,8 @@ queries = {k: v for k, v in changed.items() if k not in NAV_RECIPES}
 assert set(hosts(queries)["nav_web"]) == set(hosts(changed)["nav_web"]) - set(NAV_RECIPES)
 for adapter, path in [*(("nav_web", path) for path in NAV_RECIPES),
                       ("nav_web", "backends/nav-web/package-lock.json"),
+                      ("platform_native", "backends/platform-native/files_windows.h"),
+                      ("audio_sdl", "backends/audio-sdl/queue.c"),
                       ("platform_web", "backends/platform-web/host.js")]:
     partial = changed.copy()
     partial.pop(path)
@@ -255,7 +287,7 @@ with tarfile.open(archive) as tar:
     files = {entry.name.removeprefix("bloodsport/"): tar.extractfile(entry).read() for entry in tar}
 files.pop("SHA256SUMS")
 assert json.loads(files["sdk.lock.json"])["packages"] == resolve(
-    graph, ["bs_scene", "bs_math", "platform", "input", "gfx", "assets", "animation", "bloodsport.audio"])
+    graph, ["headless", "bs_scene", "bs_math", "platform", "input", "gfx", "assets", "animation", "bloodsport.audio"])
 for problem, message in [("toolchain", "incompatible"), ("graph", "differs"),
                          ("digest", "checksum"), ("../escape", "invalid kit member")]:
     broken = files.copy()
@@ -277,6 +309,8 @@ for problem, message in [("toolchain", "incompatible"), ("graph", "differs"),
             item.size = len(data)
             tar.addfile(item, io.BytesIO(data))
     install(bad, "bad", ["platform"], message)
+    rejected = subprocess.run([sys.executable, sdk, bad, "--inventory"], capture_output=True, text=True)
+    assert rejected.returncode and message in rejected.stderr and not rejected.stdout
     assert not (stage / "bad").exists()
 graph["input"]["deps"].append("bs_world")
 try:

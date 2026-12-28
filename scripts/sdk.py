@@ -20,7 +20,8 @@ PACKAGES = {"animation": "packages/animation", "assets": "packages/assets",
             "bloodsport.audio": "packages/audio", "gfx": "packages/gfx",
             "input": "packages/input", "platform": "packages/platform",
             "bloodshot": "backends/bloodshot-core", "audio": "vendor/blood/pkg/audio",
-            "bs_math": "packages/math", "bs_scene": "packages/scene"}
+            "bs_math": "packages/math", "bs_scene": "packages/scene",
+            "headless": "backends/headless"}
 EXTRAS = {"bs_" + name: "extras/" + name for name in ("clock", "action", "replay", "world")}
 EXTRAS["bs_inspector"] = "tools/inspector"
 REPLAY_LICENSE = "extras/replay/LICENSE.bloodshot"
@@ -33,15 +34,23 @@ NOTICES += ["vendor/bloodshot.lock", "packages/audio/LICENSE", "packages/audio/r
 
 
 NAV_RECIPES = ["backends/nav-web/recipe.mjs", "backends/nav-web/prepare-generator.py"]
-WEB_ADAPTERS = {
+PACKAGE_ADAPTERS = {
+    "platform_native": ["backends/platform-native/" + name for name in
+                        ("window.c", "window.h", "files.c", "files.h", "files_windows.h",
+                         "windows_path.h", "project_read.h", "replace_posix.h",
+                         "adapter.h", "surface.h", "BLOODSHOT-LICENSE")],
+    "audio_sdl": ["backends/audio-sdl/queue.c", "backends/audio-sdl/reuse.json"],
     "nav_web": ["backends/nav-web/" + name for name in
                 ("host.mjs", "package.json", "package-lock.json", "reuse.json")] + NAV_RECIPES,
     "platform_web": ["backends/platform-web/host.js"],
 }
-FFI_PACKAGES = {"physics": "packages/physics", "bloodsport.nav": "packages/nav",
+FFI_PACKAGES = {"platform_native": "backends/platform-native", "audio_sdl": "backends/audio-sdl",
+                "physics": "packages/physics", "bloodsport.nav": "packages/nav",
                 "nav_web": "backends/nav-web", "platform_web": "backends/platform-web"}
-HOST_PACKAGES = {**FFI_PACKAGES, "character": "packages/physics/character"}
+HOST_PACKAGES = {**FFI_PACKAGES, "character": "packages/physics/character",
+                 "physical_pose": "packages/physics/rig"}
 COMBINED = {"sensing": "packages/physics/sensing"}
+SELECTABLE = PUBLIC | HOST_PACKAGES.keys() | EXTRAS.keys() | COMBINED.keys()
 NAV = ["packages/nav/" + name for name in ("detour.cpp", "avoidance.cpp", "build.sh",
        "reuse.json", "bake.hpp", "snapshot.hpp", "package.web")]
 NAV += ["backends/nav-web/build-steering.sh", "backends/nav-web/steering.mjs"]
@@ -110,7 +119,7 @@ def hosts(files):
             raise ValueError("effects provenance mismatch")
         graphics.extend([*EFFECTS, EFFECT_RECORD])
     groups = {"gfx": graphics, "physics": rust}
-    for key, paths in WEB_ADAPTERS.items():
+    for key, paths in PACKAGE_ADAPTERS.items():
         # Older host kits include steering.mjs without the query adapter.
         if FFI_PACKAGES[key] + "/package.blood" in files:
             # Format 2 originally supported browser queries without recipe baking.
@@ -193,10 +202,8 @@ def sources(files, members):
                 break
 
 
-def install(archive, dest, names, gfx_adapters=None):
-    """Install into a new directory only. Never rewrite the caller's workspace."""
-    if dest.exists() or dest.is_symlink():
-        raise ValueError(f"destination already exists: {dest}")
+def read_kit(archive):
+    """Validate the archive, host source lock and compiler-derived package graph."""
     files = {}
     total = 0
     with tarfile.open(archive, "r:gz") as source:
@@ -212,9 +219,9 @@ def install(archive, dest, names, gfx_adapters=None):
     if files.pop("SHA256SUMS") != hashes(files):
         raise ValueError("kit checksum mismatch")
     lock = json.loads(files["sdk.lock.json"])
-    # Early kits predate optional math and scene packages.
+    # Early kits predate math, scene and headless packages.
     packages = {key: path for key, path in PACKAGES.items()
-                if key not in ("bs_math", "bs_scene") or path + "/package.blood" in files}
+                if key not in ("bs_math", "bs_scene", "headless") or path + "/package.blood" in files}
     if not isinstance(lock, dict) or lock.get("format") not in (1, 2):
         raise ValueError("incompatible kit format")
     if any(path + "/package.blood" in files for path in EXTRAS.values()):
@@ -224,11 +231,9 @@ def install(archive, dest, names, gfx_adapters=None):
         packages.update({key: path for key, path in EXTRAS.items()
                          if key != "bs_inspector" or path + "/package.blood" in files})
     if lock["format"] == 2:
-        if not names:
-            raise ValueError("host kits require explicit --package selection")
         for name, path in HOST_PACKAGES.items():
             # Early archives could contain an unregistered nested manifest.
-            if name == "character" and name not in lock.get("packages", {}):
+            if name in ("character", "physical_pose") and name not in lock.get("packages", {}):
                 continue
             if name == "physics" or path + "/package.blood" in files:
                 packages[name] = path
@@ -245,6 +250,30 @@ def install(archive, dest, names, gfx_adapters=None):
     graph = describe(files, packages)
     if graph != lock["packages"]:
         raise ValueError("kit graph differs from compiler metadata")
+    return files, lock
+
+
+def inventory(archive):
+    """Describe the supplied revision without installing any packages."""
+    _, lock = read_kit(archive)
+    graph = lock["packages"]
+    hosts_present = lock.get("hosts", {}) if lock["format"] == 2 else {}
+    gfx_files = hosts_present.get("gfx", {}).keys()
+    return dict(format=lock["format"], revision=lock["revision"], toolchain=lock["toolchain"],
+                packages=graph, selectable=sorted(SELECTABLE.intersection(graph)),
+                hosts=sorted(hosts_present),
+                gfx_adapters=sorted(name for name, paths in GFX_ADAPTERS.items()
+                                    if set(paths) <= gfx_files))
+
+
+def install(archive, dest, names, gfx_adapters=None):
+    """Install into a new directory only. Never rewrite the caller's workspace."""
+    if dest.exists() or dest.is_symlink():
+        raise ValueError(f"destination already exists: {dest}")
+    files, lock = read_kit(archive)
+    graph = lock["packages"]
+    if lock["format"] == 2 and not names:
+        raise ValueError("host kits require explicit --package selection")
     roots = sorted(set(names or PUBLIC.intersection(graph)))
     if set(roots) - graph.keys():
         missing = sorted(set(roots) - graph.keys())
@@ -253,7 +282,8 @@ def install(archive, dest, names, gfx_adapters=None):
             options.append("--with-extras")
         if (HOST_PACKAGES.keys() | COMBINED.keys()).intersection(missing):
             options.append("--with-hosts")
-        raise ValueError(f"package unavailable in this kit: {missing}. Repack with {' '.join(options)}")
+        advice = "with " + " ".join(options) if options else "from a newer checkout"
+        raise ValueError(f"package unavailable in this kit: {missing}. Repack {advice}")
     chosen = resolve(graph, roots)
     members = [info["path"] for info in chosen.values()]
     selected = {name: files[name] for name in NOTICES + ["SOURCE.txt"]
@@ -321,7 +351,7 @@ def pack(output, with_hosts=False, with_extras=False):
         if with_extras:
             packages.update(COMBINED)
         adapters += [*AUDIO_WEB, *NAV, *EFFECTS, *TRIANGLE, READBACK, TEXTURE, *RUST, SOLVER + "/src"]
-        for family in WEB_ADAPTERS.values():
+        for family in PACKAGE_ADAPTERS.values():
             adapters.extend(family)
         for family in GRAPHICS:
             adapters.extend(family)
@@ -372,22 +402,25 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="local .tar.gz file")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--inventory", action="store_true", help="verify and list packaged capabilities as JSON")
     mode.add_argument("--audit", type=Path, help="verify installed sources against archive and selection")
     mode.add_argument("--install", type=Path, help="install from archive into new directory")
     parser.add_argument("--gfx-adapter", action="append", choices=sorted(GFX_ADAPTERS),
                         help="select a graphics host family with --package gfx (repeatable)")
-    parser.add_argument("--package", action="append", choices=sorted(PUBLIC | set(HOST_PACKAGES) | set(EXTRAS) | set(COMBINED)))
+    parser.add_argument("--package", action="append", choices=sorted(SELECTABLE))
     parser.add_argument("--with-hosts", action="store_true", help="include Rapier, Detour, browser navigation, platform, audio and graphics adapter sources")
     parser.add_argument("--with-extras", action="store_true", help="include independently selectable clock, action, replay, inspector and world helpers")
     args = parser.parse_args()
-    if (args.with_hosts or args.with_extras) and (args.install or args.audit):
+    if (args.with_hosts or args.with_extras) and (args.install or args.audit or args.inventory):
         parser.error("--with-hosts and --with-extras are packing options")
     if args.gfx_adapter and not (args.install or args.audit):
         parser.error("--gfx-adapter requires --install or --audit")
     if args.package and not (args.install or args.audit):
         parser.error("--package requires --install or --audit")
     try:
-        if args.install:
+        if args.inventory:
+            print(json.dumps(inventory(args.archive), indent=2, sort_keys=True))
+        elif args.install:
             print(json.dumps(install(args.archive, args.install, args.package, args.gfx_adapter)))
         elif args.audit:
             audit(args.archive, args.audit, args.package, args.gfx_adapter)
