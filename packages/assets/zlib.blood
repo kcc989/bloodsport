@@ -42,3 +42,16 @@ test "bounded inflate checks exact stream, size and hash" {
     z.push(0u8)
     assert rejected(z.view_of(),1024,hash,1024)
 }
+
+/// Bound the combined raw mesh and clip before either allocation. Transport,
+/// compressed input sizes, inflate scratch and decoded tables need separate budgets.
+pub fn load_compressed_skin(manifest:[u8], mesh:[u8], clip:[u8], limit:u64)
+    -> bloodshot.SkinAsset fails { bloodshot.Error } {
+    let m = read_manifest(manifest)?
+    if m.mesh_bytes+m.clip_bytes > limit {
+        fail bloodshot.Error { kind:.Verify,detail:"compressed skin exceeds raw budget" }
+    }
+    let a = inflate_record(mesh,Resource { bytes:m.mesh_bytes,sha256:m.mesh_sha256.clone() },limit)?
+    let b = inflate_record(clip,Resource { bytes:m.clip_bytes,sha256:m.clip_sha256.clone() },limit)?
+    load_cooked_skin(a.view_of(),b.view_of())?
+}

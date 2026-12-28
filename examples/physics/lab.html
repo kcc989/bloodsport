@@ -127,6 +127,18 @@ if(location.search==='?replay'){
     if(frame!==test.trace.length)throw Error('Incomplete replay')
   }
   reset()
+  const reference=new Float32Array(await(await fetch('slide.bin')).arrayBuffer())
+  const output=app.blood_alloc(reference.byteLength,16)
+  if(reference.length!==26880||app.slide_trace(output,reference.length)!==8960)throw Error('Incomplete slide trace')
+  const trace=new Float32Array(app.memory.buffer,output,reference.length)
+  let maximum=0
+  for(let i=0;i<trace.length;i++){
+    const sample=Math.floor(i/3), actor=sample%128, frame=Math.floor(sample/128)
+    const exact=[actor%16-8+.03*(frame+1),1.01,2*Math.floor(actor/16)][i%3]
+    if(!(Math.abs(trace[i]-exact)<.00005&&Math.abs(trace[i]-reference[i])<.00001))throw Error('Slide error at '+sample)
+    maximum=Math.max(maximum,Math.abs(trace[i]-exact))
+  }
+  document.body.dataset.slide=maximum
   document.body.dataset.replayed=total
 }
 </script>

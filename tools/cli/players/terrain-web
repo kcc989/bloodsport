@@ -5,7 +5,7 @@ import sys
 
 sys.dont_write_bytecode = True
 from browser import play
-from measure import BUILD, SCHEMA, decode, observation, provenance
+from measure import BUILD, schema, decode, observation, provenance
 
 
 def setup(page):
@@ -19,7 +19,7 @@ def step(page, action):
     stats = page.locator("#stats").text_content()
     frame = int(re.match(r"Frame (\d+)", stats)[1])
     count, *values = page.evaluate("indices => window.terrainRead(indices)", [body, surface])
-    return observation(frame, count, values)
+    return observation(frame, count, values, action.get("full", False))
 
 
-play(BUILD, SCHEMA, setup, step, (1240, 920), "sandbox.html", provenance)
+play(BUILD, schema, setup, step, (1240, 920), "sandbox.html", provenance)
