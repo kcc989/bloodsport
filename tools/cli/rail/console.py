@@ -20,6 +20,7 @@ sys.path.insert(0, str(HERE.parent))
 import projects
 from recording import actions, surfaces
 from recording.actions import require
+from recording.observations import Observer
 
 MAP = actions.Map("rail.panel.1", {"clear":"ArrowUp", "brake":"ArrowDown", "mark":"Space"}, 10, 40)
 TITLES = ("Night Rail | Enter to record | Escape to cancel",
@@ -55,10 +56,13 @@ def check_capture(replay):
     data = MAP.read(replay/"actions.json")
     _, marks = project(data)
     saved = read(replay/"receipt.json")
-    require(type(saved) is dict and saved.get("format") == "rail.capture.1"
+    require(type(saved) is dict and saved.get("format") in ("rail.capture.1","rail.capture.2")
             and saved.get("ticks") == MAP.ticks and json.dumps(saved.get("marks")) == json.dumps(marks),
             "stale receipt")
     names = {"actions.json","inputs.json","trace.json",*(f"{tick}.png" for tick in marks)}
+    if saved["format"] == "rail.capture.2":
+        require(saved.get("origin") in ("native","browser"),"unknown recorded host")
+        names.add("observations.json")
     require(saved.get("files") == {name: sha(replay/name) for name in names}, "corrupt capture")
     return data, saved
 
@@ -98,40 +102,82 @@ def browser_rows(page, keys):
     return [base64.b64decode(s, validate=True) for s in page.evaluate("railRows", list(keys))]
 
 
-def run_window(poll, render, verify=None):
+def observer():
+    return Observer("rail.live.1", {"train.block":"integer","signal.waits":"integer",
+                    "train.returning":"boolean","signal.green":"boolean"},
+                    rate=MAP.rate,ticks=MAP.ticks,rgb=(108,54))
+
+
+def sample(session, state, capture):
+    session.sample(len(session), {"train.block":state[0],"signal.waits":state[1],
+                   "train.returning":bool(state[2]),"signal.green":bool(state[3])}, capture=capture)
+
+
+def run_window(poll, render, session, verify=None):
     keys = bytearray(MAP.ticks)
+
+    def progress(completed, record):
+        if session is None:
+            return
+        end = completed if completed == MAP.ticks else max(0, completed-1)
+        require(end-len(session) <= 6, "preview overrun, retry with less host load")
+        inputs, _ = project(record)
+        for tick in range(len(session),end):
+            state, pixels = render(TITLES[1],inputs[:tick+1],True)
+            sample(session,state,lambda: pixels)
 
     def draw(title, tick, record):
         nonlocal keys
         if record is not None:
             keys, _ = project(record)
-        render(title, keys[:tick+1])
+        if session is not None and title!=TITLES[0]:
+            render(title,None,False)
+        else:
+            render(title,keys[:tick+1],False)
 
-    return surfaces.drive(MAP, poll, draw, TITLES, verify).record()
+    return surfaces.drive(MAP,poll,draw,TITLES,verify,on_progress=progress).record()
 
 
-def interact(tmp, lib, palette, host):
+def interact(tmp, lib, palette, host, session):
     if host == "native":
         with surfaces.sdl(tmp, MAP, HERE/"panel.c", (648,324)) as (window, ident, poll, title):
-            def draw(label, keys):
+            def draw(label, keys, observe):
+                if keys is None:
+                    return title(label)
                 row = simulate(lib, keys)
-                require(window.panel(ident, row[4:], palette), "SDL presentation failed")
+                frame = (c.c_uint8 * (108*54*3))() if observe else None
+                require(window.panel(ident, row[4:], palette,frame), "SDL presentation failed")
                 title(label)
-            return run_window(poll, draw), None
+                if observe:
+                    return row[:4],bytes(frame)
+            return run_window(poll, draw, session), None
     site = tmp/"web"
     site.mkdir()
     shutil.copyfile(HERE/"panel.html", site/"index.html")
     with surfaces.chromium(site, MAP, lambda p,u: prepare(p,u,tmp,palette)) as (page, poll, verify):
-        record = run_window(poll, lambda title, keys: page.evaluate("drawRail", [title,list(keys)]), verify)
+        def draw(label, keys, observe):
+            if keys is None:
+                return page.evaluate('t=>document.title=document.querySelector("#status").value=t',label)
+            result = page.evaluate("drawRail", [label,list(keys),observe])
+            if observe:
+                state, pixels = result
+                return state,base64.b64decode(pixels,validate=True)
+        record = run_window(poll,draw,session,verify)
         return record, browser_rows(page, project(record)[0])
 
 
-def run(app, output, host, replay):
+def run(app, output, host, replay, observe=False):
     require(not output.exists() and not output.is_symlink(), "choose a new output directory")
+    require(not (observe and replay),"--observe requires a live host")
+    live = observer() if observe else None
+    report = None
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
         if replay:
             data, saved = check_capture(replay)
+            if saved["format"]=="rail.capture.2":
+                host = saved["origin"]
+                report = read(replay/"observations.json")
         # Freeze one source set for the CLI and both view builds.
         (tmp/"source").mkdir()
         app = projects.isolate(app, tmp/"source")
@@ -142,7 +188,10 @@ def run(app, output, host, replay):
         lib = c.CDLL(str(tmp/"rail.so"))
         rows = None
         if not replay:
-            data, rows = interact(tmp, lib, palette, host)
+            data, rows = interact(tmp, lib, palette, host, live)
+            if live is not None:
+                require(len(live)>0,"record at least two completed steps")
+                report = live.report(hashlib.sha256(MAP.encode(data)).hexdigest())
         keys, marks = project(data)
         if rows is None:
             with sync_playwright() as pw:
@@ -162,23 +211,38 @@ def run(app, output, host, replay):
                            stdout=sys.stderr, timeout=120, check=True)
         trace = json.loads((out/"trace.json").read_bytes())
         require(trace["inputs"] == inputs, "CLI inputs changed")
+        rebuilt = observer()
+        if report is not None:
+            require(type(report) is dict and type(report.get("rows")) is list
+                    and 1 <= len(report["rows"]) <= MAP.ticks,"invalid observation count")
         for tick, (row, item) in enumerate(zip(rows, trace["ticks"], strict=True)):
             values = {e["stream"]: e["value"] for e in item["streams"]}
             expected = bytes([values["train.block"],values["signal.waits"],values["train.returning"],
                               inputs[tick]["green"],*values["display.pixels"]])
             require(row == expected == simulate(lib, keys[:tick+1]), f"host mismatch at tick {tick}")
-            if tick in marks:
+            logged = report is not None and tick < len(report["rows"])
+            if logged or tick in marks:
                 image = Image.frombytes("P", (108,54), row[4:])
                 image.putpalette(palette)
-                image.convert("RGB").resize((648,324),Image.Resampling.NEAREST).save(out/f"{tick}.png")
+                image = image.convert("RGB")
+                if logged:
+                    sample(rebuilt,expected,image.tobytes)
+            if tick in marks:
+                image.resize((648,324),Image.Resampling.NEAREST).save(out/f"{tick}.png")
+        if report is not None:
+            digest = sha(out/"actions.json")
+            rebuilt.verify(report,digest)
+            write(out/"observations.json",rebuilt.report(digest))
         receipt = dict(format="rail.capture.1", marks=marks, ticks=len(rows), build=identity,
                        files={p.name: sha(p) for p in out.iterdir()})
+        if report is not None:
+            receipt.update(format="rail.capture.2",origin=host)
         if replay:
             require(json.dumps(receipt, sort_keys=True) == json.dumps(saved, sort_keys=True),
                     "replay differs from saved capture")
         write(out/"receipt.json", receipt)
         shutil.copytree(out, output)
-        return dict(ticks=len(rows), marks=marks, verified_replay=bool(replay), trace=receipt["files"]["trace.json"])
+        return dict(ticks=len(rows), observed=len(rebuilt), marks=marks, verified_replay=bool(replay), trace=receipt["files"]["trace.json"])
 
 
 def sha(path):
@@ -202,8 +266,9 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--host", choices=("native","browser"))
     mode.add_argument("--replay", type=Path)
+    parser.add_argument("--observe",action="store_true",help="record approved live fields and app RGB digests")
     args = parser.parse_args()
     try:
-        print(json.dumps(run(args.project.resolve(), args.output.absolute(), args.host, args.replay)))
+        print(json.dumps(run(args.project.resolve(), args.output.absolute(), args.host, args.replay, args.observe)))
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, BrowserError) as error:
         parser.exit(1, str(error)+"\n")

@@ -1,7 +1,6 @@
 """The meter's own fixed-step preview and bounded RGB evidence."""
 import base64
 import ctypes as c
-import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -10,6 +9,7 @@ import sys
 import tempfile
 
 from recording import surfaces
+from recording.observations import Observer
 
 ROOT = Path(__file__).resolve().parent
 Pixels = c.c_ubyte * (136*32*3)
@@ -54,10 +54,15 @@ def native(tmp, surface=None):
     return step
 
 
+def meter():
+    return Observer("meter.live.1",{"level":"integer"},rate=20,ticks=40,rgb=(136,32))
+
+
 def capture(mapping, host, tmp, masks):
     titles = ("Meter | Enter to record", "Meter | Space to charge | Up to boost | Enter to stop",
               "Meter | Full | Enter to save")
     observed = []
+    public = meter()
 
     def drive(poll, display, step, verify=None):
         # Initialize the backing surface before arming. SDL may recreate its window.
@@ -71,6 +76,7 @@ def capture(mapping, host, tmp, masks):
             for tick in range(len(observed),end):
                 prior = observed[-1][1] if observed else 0
                 level, rgb = step(prior,inputs[tick],tick)
+                public.sample(tick,{"level":level},capture=lambda:rgb)
                 observed.append((inputs[tick],level,rgb))
 
         def draw(title,tick,record):
@@ -80,7 +86,7 @@ def capture(mapping, host, tmp, masks):
         take = surfaces.drive(mapping,poll,draw,titles,verify,on_progress=progress)
         if not observed:
             raise Divergence("short_take")
-        return take.record(),observed
+        return take.record(),(observed,public)
 
     if host == "native":
         with surfaces.sdl(tmp,mapping,ROOT/"panel.c",(816,192)) as (window,ident,poll,title):
@@ -124,6 +130,7 @@ def compare(inputs, levels, digest, host, observed, dest, saved):
             if entry.name not in expected_files:
                 raise Divergence("invalid_receipt")
         observed = []
+        public = meter()
         for tick in range(len(lock["frames"])):
             image = saved/f"{tick}.ppm"
             if image.is_symlink() or not image.is_file() or image.stat().st_size != len(HEADER)+c.sizeof(Pixels):
@@ -131,7 +138,11 @@ def compare(inputs, levels, digest, host, observed, dest, saved):
             data = image.read_bytes()
             if not data.startswith(HEADER):
                 raise Divergence("invalid_frame")
-            observed.append((inputs[tick],levels[tick],data[len(HEADER):]))
+            rgb = data[len(HEADER):]
+            public.sample(tick,{"level":levels[tick]},capture=lambda:rgb)
+            observed.append((inputs[tick],levels[tick],rgb))
+    else:
+        observed,public = observed
     report = dict(format="meter.frames.1",host=host,actions_sha256=digest,frames=[],
                   rate_hz=20,source="app-rgb",width=136,height=32)
     with tempfile.TemporaryDirectory() as folder:
@@ -141,7 +152,10 @@ def compare(inputs, levels, digest, host, observed, dest, saved):
             prior, expected = step(prior,inputs[i],i)
             if (mask,level,rgb) != (inputs[i],levels[i],expected) or prior != level:
                 raise Divergence(f"diverged:{i}")
-            report["frames"].append(dict(tick=i,level=level,rgb_sha256=hashlib.sha256(rgb).hexdigest()))
+    # Preserve the original meter.frames.1 wire format.
+    for row in public.report(digest)["rows"]:
+        report["frames"].append(dict(tick=row["tick"],level=row["values"]["level"],
+                                     rgb_sha256=row["rgb_sha256"]))
     if saved and json.dumps(lock,sort_keys=True) != json.dumps(report,sort_keys=True):
         raise Divergence("invalid_receipt")
     if dest:
