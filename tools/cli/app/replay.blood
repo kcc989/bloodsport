@@ -1,0 +1,341 @@
+/// `bloodsport run`, `replay` and `test --scenario` for programs with the trace protocol.
+namespace bs_cli
+
+/// Where a trace comes from: a registered project, the built-in queue, or a program of the caller.
+priv struct Source {
+    name: str,
+    folder: str,
+    /// The Blood entry to build, or `.None` for a program that exists.
+    entry: Option<str>,
+    /// The program that exists, or the workspace of the entry.
+    path: str,
+    config: Option<std.json.Value>,
+}
+
+priv struct Recording {
+    initial: std.json.Value,
+    ticks: Vec<std.json.Value> = [],
+    provenance: Option<std.json.Value> = .None,
+    /// The SHA-256 of the program, when the trial asks for it.
+    digest: str = "",
+}
+
+/// What to run: all inputs from tick `start`, after the saved tick `prior`.
+priv struct Trial {
+    inputs: std.json.Value,
+    start: u64 = 0,
+    prior: Option<std.json.Value> = .None,
+    schema: Option<std.json.Value>,
+    live: Option<str> = .None,
+    timeout_ms: u64,
+    digest: bool = false,
+}
+
+priv const QUEUE: str = "dispatch"
+priv const QUEUE_INPUTS: str =
+    r#"[{"advance":1,"delays":[2,12,1]},{"advance":3,"delays":[]},{"advance":0,"delays":[0,6]},{"advance":8,"delays":[]}]"#
+
+/// The built-in examples whose traces have the older format. Python still runs them.
+priv fn is_older_example(name: str) -> bool { name == "custom-world" || name == "platformer" }
+
+priv fn find_source(root: str, project: Option<str>, example: str, adapter: Option<str>) -> Source needs { std.sys.Fs } fails { Problem } {
+    if project is .Some(path) {
+        if adapter.is_some() { fail problem("project supplies its own entry point") }
+        let found = open_project(path)?
+        if found.name == QUEUE || is_older_example(found.name) { fail problem("project name collides with a built-in") }
+        return Source {
+            name: found.name.clone(), folder: found.folder.clone(), entry: .Some(found.entry.clone()),
+            path: found.folder.clone(), config: .Some(found.config.clone()),
+        }
+    }
+    if example == QUEUE {
+        if adapter.is_some() { fail problem("choose a distinct name for an external adapter") }
+        return Source { name: example.clone(), folder: "", entry: .Some("bs_dispatch.main"), path: root.clone(), config: .None }
+    }
+    let .Some(program) = adapter else { fail problem("external example requires an explicit --adapter executable") }
+    Source { name: example.clone(), folder: "", entry: .None, path: resolve(program)?, config: .None }
+}
+
+/// Builds the program of `source` if it has an entry, runs it, and removes the build.
+priv fn launch(root: str, source: Source, trial: Trial) -> Recording needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let .Some(entry) = source.entry else { return execute(source.path, source, trial, watcher)? }
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let workspace = source.path.clone()
+    if source.config is .None {
+        workspace = "${scratch.path()}/source"
+        stage_members(root, workspace, ["extras/replay", "tools/cli/dispatch", "tools/inspector"])?
+    }
+    let program = "${scratch.path()}/program"
+    run_compiler_aside(workspace, ["build", entry.clone(), "-o", program.clone()])?
+    let found = execute(program, source, trial, watcher)?
+    if trial.digest { found.digest = file_digest(program)? }
+    found
+}
+
+priv fn execute(program: str, source: Source, trial: Trial, watcher: std.sys.SignalWatcher) -> Recording needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let message = request(trial.inputs, trial.start, trial.prior)?
+    let environment: Vec<str> = []
+    for (key, value) in std.sys.Env.vars() {
+        if key != "BLOODSPORT_PLAY_FRAMES" { environment.push("$key=$value") }
+    }
+    let state = progress(message, trial.timeout_ms)
+    let child = start_trial(program, source.folder, environment)?
+    let outcome = try collect(mut child, mut state, trial, watcher)
+    child.abort()
+    outcome?
+}
+
+priv fn collect(mut child: std.sys.IoChild, mut state: Progress, trial: Trial, watcher: std.sys.SignalWatcher) -> Recording needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let .Some(first) = next_line(mut child, mut state, watcher)? else { fail malformed(state, "adapter rejected request") }
+    let initial = parse(first) ?? .Null
+    let expected: Option<std.json.Value> = .None
+    let schema: Option<str> = .None
+    if trial.prior is .Some(saved) {
+        expected = .Some(member(saved, "state_hash")?.to_owned())
+        schema = .Some(text(member(saved, "snapshot")?, "schema"))
+    }
+    let restored = if expected is .Some(hash) { same(hash, initial) } else { true }
+    if !is_hash(initial) || !restored { fail malformed(state, "restored state hash mismatch") }
+    let found = Recording { initial }
+    let tick = trial.start
+    let total = list_of(trial.inputs)?.len()
+    while true {
+        let .Some(line) = next_line(mut child, mut state, watcher)? else { break }
+        if tick >= total { fail malformed(state, "too many adapter ticks") }
+        let sample = try { accept(line, tick, trial, schema, mut found)? } catch {
+            _ => fail malformed(state, "invalid stream from application"),
+        }
+        schema = .Some(text(member(sample, "snapshot")?, "schema"))
+        state.last = .Some(tick)
+        if trial.live is .Some(stream) { show_live(sample, stream)? }
+        found.ticks.push(move sample)
+        tick += 1
+    }
+    if tick != total { fail malformed(state, "incomplete adapter trace") }
+    found
+}
+
+/// Reads one step. The first one can carry facts about the build.
+priv fn accept(line: str, tick: u64, trial: Trial, schema: Option<str>, mut found: Recording) -> std.json.Value fails { Problem } {
+    let step = parse(line)?
+    if step.get_view("provenance") is .Some(facts) {
+        if tick != trial.start || !facts.is_object() || canonical(facts).len() > 16384 {
+            fail problem("expected bounded build metadata on the first step only")
+        }
+        found.provenance = .Some(facts.to_owned())
+    }
+    read_step(step, tick, schema, trial.schema)?
+}
+
+priv fn show_live(sample: std.json.Value, stream: str) needs { std.sys.Stdio } fails { Problem } {
+    let rows = list_of(member(sample, "streams")?)?
+    for i in 0..rows.len() {
+        if text(rows[i], "stream") == stream { say(rows[i].encode())? }
+    }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { Problem } {
+    try { std.sys.Stdio.write_out("$line\n")? } catch { e => fail unusable(e) }
+}
+
+/// The saved form of a run. `more` comes last.
+priv fn document(source: Source, trial: Trial, found: Recording, move more: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let rows: Vec<(str, std.json.Value)> = [
+        ("format", word(TRACE_FORMAT)), ("example", word(source.name)), ("inputs", trial.inputs.clone()),
+        ("ticks", array(found.ticks)), ("initial", found.initial.clone()),
+    ]
+    if found.provenance is .Some(value) { rows.push(("provenance", value.clone())) }
+    if trial.schema is .Some(value) { rows.push(("trace_schema", value.clone())) }
+    rows.append_move(move more)
+    if source.config is .Some(config) {
+        if config.get_view("indexed_frame") is .Some(value) { rows.push(("indexed_frame", value.to_owned())) }
+    }
+    facts(rows)
+}
+
+/// Saves a trace in a new file.
+priv fn save_trace(path: str, trace: std.json.Value) needs { std.sys.Fs } fails { Problem } {
+    try {
+        let fd = std.sys.Fs.open(path, .CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, std.bytes.of_str(trace.encode()))?
+    } catch { e => fail unusable(e) }
+}
+
+priv fn schema_of(source: Source) -> Option<std.json.Value> {
+    if source.config is .Some(config) {
+        if config.get_view("trace_schema") is .Some(schema) { return .Some(schema.to_owned()) }
+    }
+    .None
+}
+
+priv fn check_count(source: Source, inputs: std.json.Value) fails { Problem } {
+    let limit = MAX_TICKS
+    if source.config is .Some(config) { limit = whole(config, "max_inputs") ?? MAX_TICKS }
+    let size = list_of(inputs)?.len()
+    if size < 1 || size > limit { fail problem("expected 1..$limit inputs") }
+}
+
+priv fn check_timeout(timeout_ms: Option<u64>) -> u64 fails { Problem } {
+    let limit = timeout_ms ?? DEFAULT_MS
+    if limit < 100 || limit > 120_000 { fail problem("expected --timeout-ms in 100..120000") }
+    limit
+}
+
+priv struct RunOptions {
+    inputs: Option<str>,
+    record: Option<str>,
+    live: Option<str>,
+    timeout_ms: Option<u64>,
+}
+
+/// Runs the program and returns its last tick, or nothing when `--live` showed its observations.
+priv fn run_traced(root: str, source: Source, options: RunOptions) -> Option<str> needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let timeout_ms = check_timeout(options.timeout_ms)?
+    let inputs: std.json.Value = .Null
+    if options.inputs is .Some(path) { inputs = read_json(resolve(path)?)? }
+    else if source.config is .Some(config) { inputs = member(config, "inputs")?.to_owned() }
+    else if source.name == QUEUE { inputs = parse(QUEUE_INPUTS)? }
+    else { fail problem("external example requires --inputs") }
+    check_count(source, inputs)?
+    let trial = Trial { inputs, schema: schema_of(source), live: options.live.clone(), timeout_ms }
+    let found = launch(root, source, trial)?
+    if options.live is .Some(stream) {
+        let seen = false
+        for sample in found.ticks { if list_of(values_of(sample, stream)?)?.len() > 0 { seen = true } }
+        if !seen { fail problem("no observations in requested live stream") }
+    }
+    if options.record is .Some(path) { save_trace(path, document(source, trial, found, []))? }
+    if options.live.is_some() { return .None }
+    let last = found.ticks[found.ticks.len() - 1].clone()
+    if source.config is .Some(config) {
+        if config.get_view("indexed_frame") is .Some(frame) { last = without_frame(last, text(frame, "stream"))? }
+    }
+    .Some(last.encode())
+}
+
+/// A tick without the large stream that holds its image.
+priv fn without_frame(sample: std.json.Value, stream: str) -> std.json.Value fails { Problem } {
+    let kept: Vec<std.json.Value> = []
+    let rows = list_of(member(sample, "streams")?)?
+    for i in 0..rows.len() { if text(rows[i], "stream") != stream { kept.push(rows[i].clone()) } }
+    let out: Vec<(str, std.json.Value)> = []
+    for key in ["tick", "input_hash", "state_hash", "snapshot"] { out.push((key.clone(), member(sample, key)?.to_owned())) }
+    out.push(("streams", array(kept)))
+    out.push(("captured_stream", word(stream)))
+    facts(out)
+}
+
+/// Runs one registered scenario, saves its trace, then checks its assertions.
+priv fn run_scenario(root: str, source: Source, name: str, record: Option<str>) -> str needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let .Some(config) = source.config else { fail problem("a named scenario requires --project") }
+    let .Some(schema) = schema_of(source) else { fail problem("expected a registered scenario with assertions") }
+    let (inputs, expect) = scenario_named(config, name)?
+    let rows = list_of(expect)?
+    for i in 0..rows.len() { check_assertion(rows[i], list_of(inputs)?.len(), schema)? }
+    check_count(source, inputs)?
+    if record is .Some(path) { if exists(path)? { fail problem("choose new, disjoint output paths") } }
+    let trial = Trial { inputs, schema: .Some(schema), timeout_ms: DEFAULT_MS, digest: true }
+    let found = launch(root, source, trial)?
+    if record is .Some(path) {
+        save_trace(path, document(source, trial, found, [("scenario", word(name)), ("adapter_sha256", word(found.digest))]))?
+    }
+    for finding in evaluate(expect, found.ticks)? {
+        if !finding.pass {
+            fail Problem {
+                message: "$name: ${finding.stream} mismatch at tick ${finding.tick}", code: "scenario_failed",
+                details: facts([
+                    ("scenario", word(name)), ("stream", word(finding.stream)), ("tick", count(finding.tick)),
+                    ("rule", word(finding.rule)),
+                ]),
+            }
+        }
+    }
+    let last = found.ticks[found.ticks.len() - 1]
+    facts([
+        ("scenario", word(name)), ("ticks", count(found.ticks.len())), ("assertions", count(rows.len())),
+        ("final_state", member(last, "state_hash")?.to_owned()),
+    ]).encode()
+}
+
+priv fn file_digest(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let content = try { std.sys.Fs.read(path)? } catch { e => fail unusable(e) }
+    let out = std.bytes.Bytes.new()
+    for byte in std.crypto.sha256(content) { out.push_hex(byte.to_u64(), 2, .Lower) }
+    try { out.to_str()? } catch { std.Malformed { .. } => fail problem("cannot name the program digest") }
+}
+
+priv fn diverged(message: str, tick: std.json.Value, component: str, streams: Vec<std.json.Value>) -> Problem {
+    Problem {
+        message: message.clone(), code: "replay_diverged",
+        details: facts([("tick", tick.clone()), ("component", word(component)), ("streams", array(streams))]),
+    }
+}
+
+/// Repeats a saved trace from tick `start` and compares each tick.
+priv fn replay(root: str, source: Source, trace: std.json.Value, start: i64, timeout_ms: Option<u64>) -> str needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let limit = check_timeout(timeout_ms)?
+    let ticks = saved_ticks(trace)?
+    let inputs = member(trace, "inputs")?
+    let schema = schema_of(source)
+    let saved: Option<std.json.Value> = .None
+    if trace.get_view("trace_schema") is .Some(found) { saved = .Some(found.to_owned()) }
+    if source.config is .Some(config) {
+        let current = if schema is .Some(rules) { canonical(rules) } else { "" }
+        let recorded = if saved is .Some(rules) { canonical(rules) } else { "" }
+        if current != recorded {
+            fail Problem { message: "trace schema differs from project registration", code: "stale_schema", details: facts([]) }
+        }
+        check_count(source, inputs)?
+        if frame_of(trace) != frame_of(config) { fail problem("indexed_frame differs from project registration") }
+    } else if source.entry is .None {
+        if saved is .Some(rules) { check_schema(rules)? }
+        schema = saved
+    }
+    if start < 0 || start.to_u64() >= ticks.len() { fail problem("no resume checkpoint for requested tick") }
+    let first = start.to_u64()
+    let prior: Option<std.json.Value> = if first > 0 { .Some(ticks[first - 1].clone()) } else { .None }
+    let trial = Trial { inputs: inputs.to_owned(), start: first, prior, schema, timeout_ms: limit }
+    let found = launch(root, source, trial)?
+    if first == 0 && !same(member(trace, "initial")?, found.initial) {
+        fail diverged("initial state hash mismatch", .Null, "initial", [])
+    }
+    for i in 0..found.ticks.len() {
+        compare_tick(ticks[first + i], found.ticks[i], first + i, trial.schema)?
+    }
+    "verified ${found.ticks.len()} ticks starting at $first"
+}
+
+priv fn frame_of(value: std.json.Value) -> str {
+    if value.get_view("indexed_frame") is .Some(frame) { canonical(frame) } else { "" }
+}
+
+priv fn compare_tick(expected: std.json.Value, actual: std.json.Value, tick: u64, schema: Option<std.json.Value>) fails { Problem } {
+    for key in ["tick", "input_hash", "state_hash", "snapshot", "streams"] {
+        if same(member(expected, key)?, member(actual, key)?) { continue }
+        let changed: Vec<std.json.Value> = []
+        if schema is .Some(rules) {
+            if member(rules, "streams")? is .Object { keys: names, .. } {
+                for i in 0..names.len() {
+                    if !same(values_of(expected, names[i])?, values_of(actual, names[i])?) { changed.push(word(names[i])) }
+                }
+            }
+        }
+        fail diverged("$key mismatch at tick $tick", count(tick), key, changed)
+    }
+}

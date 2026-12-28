@@ -4,22 +4,36 @@ namespace bs_cli
 priv struct Problem {
     message: str,
     code: str,
-    details: Details,
+    details: std.json.Value,
+    /// The signal that asked this command to stop. The command ends with it.
+    signal: Option<std.sys.Signal> = .None,
+    exit: u8 = 1,
 }
 
-/// The facts a report can carry. Absent ones are left out.
-@derive(std.Json)
-priv struct Details {
-    @std.Json(omit_empty) path: Option<str> = .None,
-    @std.Json(omit_empty) protocol: Option<str> = .None,
-    @std.Json(omit_empty) tool: Option<str> = .None,
-    @std.Json(omit_empty) operation: Option<str> = .None,
-    @std.Json(omit_empty) tool_exit: Option<i64> = .None,
+/// The facts of a report.
+priv fn facts(rows: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let object = std.json.object()
+    for (key, value) in rows { object.push(key, value) }
+    std.json.ObjectBuilder.finish(move object)
 }
+
+priv fn word(content: str) -> std.json.Value { .Str { value: content.clone() } }
+
+priv fn count(number: u64) -> std.json.Value { std.json.Value.from_u64(number) }
 
 /// A request that the caller has to change.
 priv fn problem(move message: str) -> Problem {
-    Problem { message, code: "invalid_request", details: Details {} }
+    Problem { message, code: "invalid_request", details: facts([]) }
+}
+
+/// Options that do not fit together.
+priv fn misuse(move message: str) -> Problem {
+    Problem { message, code: "command_failed", details: facts([]), exit: 2 }
+}
+
+/// The person or a supervisor stopped the command.
+priv fn interrupted(signal: std.sys.Signal) -> Problem {
+    Problem { message: "command interrupted", code: "interrupted", details: facts([]), signal: .Some(signal), exit: 130 }
 }
 
 /// A file or program that could not be used.
@@ -27,7 +41,7 @@ priv fn unusable(error: std.sys.IoError) -> Problem {
     Problem {
         message: "${error.path}: ${error.kind.message()}",
         code: if error.kind is .NotFound { "missing_file" } else { "invalid_request" },
-        details: Details { path: .Some(error.path.clone()) },
+        details: facts([("path", word(error.path))]),
     }
 }
 
@@ -37,7 +51,7 @@ priv struct Report {
     format: str = "bloodsport.diagnostics.1",
     command: str,
     @std.Json(omit_empty) project: Option<str>,
-    details: Details,
+    details: std.json.Value,
     code: str,
     @std.Json(omit_empty) message: Option<str> = .None,
     exit: u64,
@@ -45,23 +59,28 @@ priv struct Report {
 }
 
 priv fn success_report(command: str, project: Option<str>) -> Report {
-    Report { command: command.clone(), project: project.clone(), details: Details {}, code: "ok", exit: 0 }
+    Report { command: command.clone(), project: project.clone(), details: facts([]), code: "ok", exit: 0 }
 }
 
-priv fn failure_report(command: str, project: Option<str>, why: Problem, cli: str) -> Report {
+/// `again` is the same command with full paths.
+priv fn failure_report(command: str, project: Option<str>, why: Problem, cli: str, again: Vec<str>) -> Report {
     Report {
         command: command.clone(), project: project.clone(), details: why.details.clone(),
-        code: why.code.clone(), message: .Some(why.message.clone()), exit: 1,
-        recovery: if project is .Some(folder) { recovery(cli, command, folder, why) } else { [] },
+        code: why.code.clone(), message: .Some(why.message.clone()), exit: why.exit.to_u64(),
+        recovery: recovery(cli, command, project, why, again),
     }
 }
 
-/// Commands that can repair or explain a failure in `project`.
-priv fn recovery(cli: str, command: str, project: str, why: Problem) -> Vec<Vec<str>> {
+/// Commands that can repair or explain a failure.
+priv fn recovery(cli: str, command: str, project: Option<str>, why: Problem, again: Vec<str>) -> Vec<Vec<str>> {
+    let repeats: Vec<str> = ["application_crash", "application_exit", "application_timeout", "output_limit", "malformed_stream"]
+    if repeats.contains(why.code) { return [again.clone()] }
+    let .Some(folder) = project else { return [] }
     match why.code {
-        "compiler_failed" => [step(cli, "doctor", project), step(cli, if command == "test" { "test" } else { "check" }, project)],
-        "missing_file" | "process_failed" => [step(cli, "doctor", project)],
-        _ => [step(cli, "describe", project)],
+        "scenario_failed" | "replay_diverged" => [again.clone()],
+        "compiler_failed" => [step(cli, "doctor", folder), step(cli, if command == "test" { "test" } else { "check" }, folder)],
+        "missing_file" | "process_failed" => [step(cli, "doctor", folder)],
+        _ => [step(cli, "describe", folder)],
     }
 }
 

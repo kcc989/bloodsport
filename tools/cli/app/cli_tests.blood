@@ -58,7 +58,7 @@ test "a report is new and complete" {
         create_report("report.json")?
         let again = try create_report("report.json")
         assert again.is_err()
-        save_report("report.json", failure_report("api", .None, problem("bad request"), ""))?
+        save_report("report.json", failure_report("api", .None, problem("bad request"), "", []))?
         let saved = std.json.Value.parse(std.sys.Fs.read_text("report.json")?)?
         assert text(saved, "format") == "bloodsport.diagnostics.1"
         assert text(saved, "code") == "invalid_request"
@@ -103,10 +103,10 @@ test "a trace schema needs typed streams" {
 
 test "a failed command suggests the next ones for its project" {
     let why = refused("blood test failed", "test", 1)
-    assert failure_report("test", .Some("/app"), why, "cli").recovery == [
+    assert failure_report("test", .Some("/app"), why, "cli", []).recovery == [
         ["cli", "doctor", "--project", "/app"], ["cli", "test", "--project", "/app"],
     ]
-    assert failure_report("new", .None, why, "cli").recovery.is_empty()
+    assert failure_report("new", .None, why, "cli", []).recovery.is_empty()
 }
 
 test "Python keeps the forms that did not move" {
@@ -114,14 +114,99 @@ test "Python keeps the forms that did not move" {
         write_text("/web/bloodsport.json", r#"{"protocol":"webgpu.v1"}"#)?
         write_text("/native/bloodsport.json", r#"{"protocol":"native"}"#)?
         write_text("/traced/bloodsport.json", r#"{"protocol":"bloodsport.headless.v2"}"#)?
+        write_text("/old.json", r#"{"format":"bloodsport.headless.v1"}"#)?
+        write_text("/tuned.json", r#"{"format":"bloodsport.headless.v2","trace_schema":{"presets":{}}}"#)?
+        write_text("/new.json", r#"{"format":"bloodsport.headless.v2"}"#)?
         for line in [
             "api", "new app", "new app --template rail", "check", "check --project /web", "test --project /traced",
-            "run --project /native", "run --project /missing", "new", "run --unknown",
+            "test --project /traced --scenario s --record r", "run --project /native", "run --project /missing", "new",
+            "run --unknown", "run", "run --project /traced --timeout-ms 500", "run --example dispatch --live s",
+            "run --example app --adapter ./app", "replay /new.json --from-tick -1", "replay /missing",
+            "inspect /old.json --list", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
             "api --guide", "new app --kit k", "new app --template physics", "check --isolated --project /native",
-            "test --project /web", "test --project /traced --scenario s", "run --project /web",
-            "run --project /traced", "run --example dispatch", "run --project /native --timeout-ms 500", "run",
+            "test --project /web", "test --project /traced --scenario s --evidence e", "run --project /web",
+            "run --example platformer", "run --project /native --timeout-ms 500", "replay /old.json",
+            "replay /tuned.json", "replay /new.json --isolated", "inspect /new.json --object o", "inspect /web --timeline",
         ] { assert route(line.split(" ")) == PYTHON }
     }
+}
+
+test "canonical text matches the saved traces" {
+    for (source, expected) in [
+        ("1.0", "1.0"), ("1", "1"), ("-0", "0"), ("-0.0", "-0.0"), ("0.0", "0.0"), ("1e5", "100000.0"),
+        ("1e15", "1000000000000000.0"), ("1e16", "1e+16"), ("123456789012345678.0", "1.2345678901234568e+17"),
+        ("0.0001", "0.0001"), ("0.00001", "1e-05"), ("1.5e-7", "1.5e-07"), ("5e-324", "5e-324"),
+        ("1.7976931348623157e308", "1.7976931348623157e+308"), ("-123.4560", "-123.456"), ("100.0", "100.0"),
+        ("18446744073709551616", "18446744073709551616"),
+        (" { \"b\" : 1, \"a\" : [ null, true ], \"b\" : 2 } ", "{\"a\":[null,true],\"b\":2}"),
+        ("\"\\u00e9\\u0001/\\\"\\\\\\n\\u007f\\ud83d\\ude00\"", "\"\\u00e9\\u0001/\\\"\\\\\\n\\u007f\\ud83d\\ude00\""),
+    ] { assert canonical(std.json.Value.parse(source)?) == expected }
+}
+
+priv const SCHEMA_TEXT: str = r#"{"id":"s","streams":{"n":{"kind":"counter","type":"integer","per_tick":true},"e":{"kind":"event","type":"array"}}}"#
+
+priv fn step_line(tick: u64, value: str, more: str) -> str {
+    let hash = r#"{"lo":1,"hi":18446744073709551615}"#
+    let start = "{\"checkpoint\":{\"tick\":$tick,\"input_hash\":$hash,\"state_hash\":$hash},"
+    let state = r#""snapshot":{"schema":"q","payload":"{\"b\":1}"},"#
+    "$start$state\"streams\":[{\"stream\":\"n\",\"tick\":$tick,\"kind\":\"counter\",\"payload\":\"$value\"}$more]}"
+}
+
+priv fn stepped(line: str, tick: u64) -> str {
+    try { canonical(read_step(parse(line)?, tick, .Some("q"), .Some(parse(SCHEMA_TEXT)?))?) } catch { why => why.message.clone() }
+}
+
+test "a step needs its tick, its hashes and its registered streams" {
+    assert stepped(step_line(3, "7", ""), 3).contains(r#""streams":[{"kind":"counter","stream":"n","tick":3,"value":7}]"#)
+    assert stepped(step_line(2, "7", ""), 3) == "invalid checkpoint at tick 3"
+    assert stepped(step_line(3, "7.0", ""), 3) == "invalid counter"
+    assert stepped(step_line(3, "7", r#",{"stream":"x","tick":3,"kind":"event","payload":"[]"}"#), 3) == "invalid stream x at tick 3"
+    assert stepped(step_line(3, "7", r#",{"stream":"e","tick":3,"kind":"event","payload":"1"}"#), 3) == "invalid stream e at tick 3"
+    assert stepped(step_line(3, "7", r#",{"stream":"e","tick":3,"kind":"span","payload":"{\"start\":2,\"end\":1}"}"#), 3)
+        == "invalid interval"
+}
+
+priv fn saved_trace(values: Vec<str>) -> std.json.Value fails { Problem } {
+    let ticks: Vec<std.json.Value> = []
+    for i in 0..values.len() { ticks.push(read_step(parse(step_line(i, values[i], ""))?, i, .None, .None)?) }
+    let inputs: Vec<std.json.Value> = [count(0) for _ in values]
+    facts([
+        ("format", word(TRACE_FORMAT)), ("example", word("app")), ("inputs", array(inputs)), ("ticks", array(ticks)),
+        ("trace_schema", parse(SCHEMA_TEXT)?),
+    ])
+}
+
+priv fn shown(trace: std.json.Value, view: View) -> str {
+    try { std.text.join(inspect(trace, view)?, "|") } catch { why => why.message.clone() }
+}
+
+test "a breakpoint shows the first tick that satisfies it" {
+    let trace = saved_trace(["1", "5", "9"])?
+    let view = View {
+        stream: .None, schema: false, list: false, timeline: false, snapshot: .None, select: [], ticks: "0:99999",
+        breakpoint: .Some(r#"{"stream":"n","within":[4,20]}"#),
+    }
+    assert shown(trace, view).contains("\"tick\":1,") || shown(trace, view).contains("\"tick\":1}")
+    view.ticks = "2:2"
+    assert shown(trace, view).contains("\"value\":9")
+    view.breakpoint = .Some(r#"{"stream":"n","values":[4]}"#)
+    assert shown(trace, view) == "no matching breakpoint in requested interval"
+    view.breakpoint = .Some(r#"{"stream":"n","tick":1,"values":[4]}"#)
+    assert shown(trace, view) == "expected a JSON assertion without tick"
+    view.breakpoint = .None
+    view.list = true
+    assert shown(trace, view) == "[\"n\"]"
+    view.ticks = "2:1"
+    assert shown(trace, view) == "invalid tick interval"
+}
+
+test "a comparison names the streams that changed" {
+    let left = list_of(member(saved_trace(["1"])?, "ticks")?)?[0].clone()
+    let right = list_of(member(saved_trace(["2"])?, "ticks")?)?[0].clone()
+    let schema: Option<std.json.Value> = .Some(parse(SCHEMA_TEXT)?)
+    compare_tick(left, left, 0, schema)?
+    let message = try { compare_tick(left, right, 0, schema)?; "" } catch { why => "${why.message} ${why.details.encode()}" }
+    assert message == r#"streams mismatch at tick 0 {"tick":0,"component":"streams","streams":["n"]}"#
 }
