@@ -13,3 +13,19 @@ pub fn travel_substeps(seconds:f32,speed_bound:f32,max_travel:f32) -> Option<u32
     }
     .None
 }
+
+pub struct ImpactSplit {
+    pub before:f32
+    pub after:f32
+}
+
+/// Split a single step at a converged shape cast. Reject endpoints,
+/// uncertain geometry and durations that cannot be stepped directly.
+/// Does not change world state or choose a collision response.
+pub fn impact_split(seconds:f32,fraction:f32,status:CastStatus) -> Option<ImpactSplit> {
+    if status!=.Converged || !(seconds>0.0 && seconds<=1.0 && fraction>0.0 && fraction<1.0) { return .None }
+    let before = seconds*fraction
+    let after = seconds-before
+    if before<0.000001 || after<0.000001 { return .None }
+    .Some(ImpactSplit { before,after })
+}

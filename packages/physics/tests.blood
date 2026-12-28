@@ -1492,3 +1492,17 @@ test "travel budget respects rounded solver durations and rejects impossible cou
     assert travel_substeps(std.f32.from_bits(0x7fc00000),1.0,1.0) is .None
     assert travel_substeps(1.0,std.f32.from_bits(0x7f800000),1.0) is .None
 }
+
+test "impact split rejects uncertain hits and unsteppable endpoints" {
+    let t = impact_split(0.25,0.25,.Converged).get()?
+    assert t.before==0.0625 && t.after==0.1875
+    assert impact_split(0.1,0.5,.InitialOverlap) is .None
+    assert impact_split(0.1,0.5,.OutOfIterations) is .None
+    assert impact_split(0.1,0.5,.Failed) is .None
+    assert impact_split(0.1,0.0,.Converged) is .None
+    assert impact_split(0.1,1.0,.Converged) is .None
+    assert impact_split(0.001,0.0001,.Converged) is .None
+    assert impact_split(0.001,0.9999,.Converged) is .None
+    assert impact_split(0.2,std.f32.from_bits(0x7fc00000),.Converged) is .None
+    assert impact_split(1.1,0.5,.Converged) is .None
+}
