@@ -35,6 +35,12 @@
       "method": "Reuse viewer_refresh_selection's separation of unmarked frame and selection updates. The Pond application owns the textures and its 24-bit ID mapping."
     },
     {
+      "path": "src/linux/trace/gpu/light.wgsl.inc",
+      "sha256": "7b2153f810d8d44e97cfd13f356080c59223c8b954b6ebe0c4592085c05764eb",
+      "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
+      "method": "Helios uses the softened inverse-square pointFlux from the existing lit.wgsl adaptation without cone or IES profiles. Its sphere shading and orbital engraving are original."
+    },
+    {
       "path": "src/mac/shaders/bloom.metal.inc",
       "sha256": "2fe10cc730a10eb3afadccf8e962b9278c033cf61ddd005c1e4d049b6708b43a",
       "targets": ["linux-x86_64", "wasm32-unknown-unknown"],

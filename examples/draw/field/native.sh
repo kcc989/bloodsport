@@ -5,7 +5,8 @@ root=$PWD
 wgpu=$(realpath "${WGPU_HOME:?Use wgpu-native 29 release prefix}")
 cd target/field
 export LD_LIBRARY_PATH="$PWD:$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-apps=(native tiles graph press canopy aperture silk orbit glow ink pond span transit vesper)
+apps=(native tiles graph press canopy aperture silk orbit glow ink pond span transit vesper helios)
+if [[ ${1:-} == --helios ]]; then apps=(helios); fi
 if [[ ${1:-} == --vesper ]]; then apps=(vesper); fi
 if [[ ${1:-} == --transit ]]; then apps=(transit); fi
 if [[ ${1:-} == --span ]]; then apps=(span); fi

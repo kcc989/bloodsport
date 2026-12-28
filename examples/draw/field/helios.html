@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Helios · A study in light</title>
+<style>
+* {box-sizing:border-box}
+body {background:#080d1b;color:#c5cde2;font:13px system-ui;margin:0}
+main {width:min(640px,100%);margin:12px auto}
+header,section,label {display:flex;align-items:center;gap:9px}
+header,section {flex-wrap:wrap;padding:0 4px}
+h1 {margin:0 9px 0 0;font:21px Georgia,serif;letter-spacing:.19em;color:#ffe6a0}
+output {margin-left:auto;color:#7ee9ee;font-variant-numeric:tabular-nums}
+canvas {display:block;width:100%;height:auto;margin:10px 0;cursor:crosshair}
+button,select {font:inherit;color:inherit;background:#121d32;border:1px solid #344561;padding:5px 9px;border-radius:5px}
+input {width:100px;accent-color:#edbc78}
+button,select,input {cursor:pointer}
+section+section {margin-top:10px;justify-content:space-between}
+#time {flex:1}
+</style>
+<main inert>
+<header><h1>HELIOS</h1> Select a planet or click the sky <output>Loading</output></header>
+<canvas width="640" height="384" aria-label="Three planets around a glowing sun with a rising cloud of particles"></canvas>
+<section>
+<button id="play">Play</button><button id="step">Step</button><button id="reset">Reset</button>
+<input id="time" type="range" min="0" max="24" value="8" aria-label="Simulation tick">
+<select id="mode" aria-label="Particles">
+<option value="2">Depth sorted</option><option value="1">Source order</option><option value="0">No particles</option>
+</select>
+</section>
+<section>
+<label>Point light <input id="light" type="range" min="0" max="200" value="100"></label>
+<label>Bloom <input id="gain" type="range" min="0" max="200" value="65"></label>
+<select id="pick" aria-label="Outline"><option value="0">No outline</option><option value="1">Ocean</option><option selected value="2">Amber</option><option value="3">Iris</option></select>
+</section>
+</main>
+<script type="module" src="helios.js"></script>

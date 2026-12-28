@@ -29,8 +29,8 @@ application-provided object map. It allocates no scene data.
    through [selection_group](../../../packages/gfx/outline.blood).
    Use `OutlineInputs` for color, depth, uniform and pipeline. The separate
    ID argument is mandatory. Linear color may be RGBA8 or RGBA16Float.
-   The portable dual-target path uses two RGBA8 outputs. Applications
-   using HDR color can supply a matching ID pass separately.
+   Pond uses two RGBA8 outputs. [Helios](HELIOS.md) sets both `dual` and
+   `hdr` for an RGBA16Float first output and a linear RGBA8 ID output.
 3. Use an offscreen HDR pipeline with `selection.wgsl`. Allocate a
    48-byte uniform. Upload `selection_style` before starting passes.
    It packs the existing `OutlineStyle` followed by the selected ID

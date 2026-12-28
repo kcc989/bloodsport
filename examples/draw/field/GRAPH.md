@@ -37,7 +37,9 @@ also work outside explicit passes with their original clear behavior.
 
 * Use `color_texture` for reusable render targets with sampling and
   copy-source usage. A zero first color handle means the caller's view.
-  A second color requires two distinct owned color textures. All active
+  A second color requires two distinct owned color textures. With `dual`,
+  the second attachment is RGBA8. Set `hdr` to use RGBA16Float on the
+  first attachment as in [Helios](HELIOS.md). All active
   attachments must have the same dimensions. Use `finish_at` and supply
   the actual surface extent to the host if presenting. Offscreen-only
   batches may omit the surface.

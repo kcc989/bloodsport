@@ -1,0 +1,115 @@
+namespace field
+
+// Phase 0 creates, 1 submits a frame, 2 meters the two linear targets,
+// 3 releases. For phases 0 and 3 reset=1 includes test-only metering.
+// The app selects light strength, bloom, pick ID and sorting.
+@export("helios_plan")
+pub fn helios(mut ops:[gfx.Command],mut data:[u32],phase:u32,reset:u32,steps:u32,
+    selected:u32,light:u32,gain:u32,mode:u32) -> u32 {
+    if ops.len<80 || data.len<8256 || phase>3 || reset>1 || steps>24 ||
+        selected>3 || light>200 || gain>200 || mode>2 { return 0 }
+    let bloom=gfx.Bloom {first:28,source:4,width:640,height:384,shader:6}
+    if phase==0 {
+        ops[0]=gfx.hdr_texture(1,640,384)
+        ops[1]=gfx.depth_texture(2,640,384)
+        ops[2]=gfx.color_texture(3,640,384)
+        ops[3]=gfx.hdr_texture(4,640,384)
+        let sizes=[80u32,48,32,32,32,16]
+        for i in 0..6 { ops[4+i]=gfx.buffer(5+i.to_u32(),gfx.BufferDesc {bytes:sizes[i],uniform:true}) }
+        for i in 0..3 { ops[10+i]=gfx.buffer(11+i.to_u32(),gfx.BufferDesc {bytes:32000}) }
+        ops[13]=gfx.indirect_buffer(14,gfx.particle_order_bytes(500))
+        ops[14]=gfx.pass_pipeline(15,gfx.PassPipeline {shader:0,offscreen:true,hdr:true,dual:true,depth:true})
+        ops[15]=gfx.typed_group(16,gfx.BindDesc {pipeline:15,resources:[5,10,0,0]},[.Uniform,.Uniform,.Empty,.Empty])
+        ops[16]=gfx.pass_pipeline(17,gfx.PassPipeline {shader:1,offscreen:true,hdr:true})
+        ops[17]=gfx.selection_group(18,gfx.OutlineInputs {pipeline:17,color:1,depth:2,uniform:6},3)
+        ops[18]=gfx.compute_pipeline(19,2)
+        ops[19]=gfx.typed_group(20,gfx.BindDesc {pipeline:19,resources:[8,11,0,0]},[.Uniform,.Storage,.Empty,.Empty])
+        ops[20]=gfx.compute_pipeline(21,3)
+        ops[21]=gfx.typed_group(22,gfx.BindDesc {pipeline:21,resources:[5,11,12,0]},[.Uniform,.Storage,.Storage,.Empty])
+        ops[22]=gfx.compute_pipeline(23,4)
+        ops[23]=gfx.typed_group(24,gfx.BindDesc {pipeline:23,resources:[9,12,13,14]},[.Uniform,.Storage,.Storage,.Indirect])
+        ops[24]=gfx.pass_pipeline(25,gfx.PassPipeline {shader:5,offscreen:true,hdr:true,premultiplied:true})
+        for i in 0..2 {
+            ops[25+i]=gfx.typed_group(26+i.to_u32(),gfx.BindDesc {pipeline:25,resources:[2,12+i.to_u32(),7,0]},
+                [.Depth,.Storage,.Uniform,.Empty])
+        }
+        if gfx.bloom_setup(mut ops[27..80],bloom,1260000)!=17 { return 0 }
+        if reset==0 {
+            ops[44]=gfx.finish()
+            return 45
+        }
+        ops[44]=gfx.compute_pipeline(45,10)
+        ops[45]=gfx.buffer(46,gfx.BufferDesc {bytes:3932160})
+        ops[46]=gfx.typed_group(47,gfx.BindDesc {pipeline:45,resources:[1,4,46,0]},[.HDR2D,.HDR2D,.Storage,.Empty])
+        ops[47]=gfx.finish()
+        return 48
+    }
+    if phase==3 {
+        let count=if reset==1 {47u32} else {44u32}
+        for i in 0..count.to_u64() { ops[i]=gfx.dispose(count-i.to_u32()) }
+        ops[count.to_u64()]=gfx.finish()
+        return count+1
+    }
+    if phase==2 {
+        ops[0]=gfx.dispatch(gfx.Dispatch {group:47,x:80,y:48})
+        ops[1]=gfx.finish()
+        return 2
+    }
+
+    let view=gfx.BillboardView {width:640,height:384,near_fade:0.25,camera:gfx.Camera {
+        right:[1.0,0.0,0.0,1.2],up:[0.0,1.0,0.0,2.0],
+        forward:[0.0,0.0,1.0,1.0],eye:[0.0,0.0,0.0,9.0]}}
+    let style=gfx.OutlineStyle {ink:[0.12,3.7,4.3],radius:2,threshold:0.001,feather:0.002}
+    ops[0]=gfx.selection_style(mut data,6,176,style,selected)
+    ops[1]=gfx.bloom_grade(mut data,bloom,224,gfx.Grade {intensity:gain.to_f32()/100.0})
+    data[60]=(light.to_f32()/100.0).to_bits()
+    for j in 61..64 { data[j]=0 }
+    ops[2]=gfx.upload(10,0,240,16)
+    ops[3]=gfx.soft_particle_style(mut data,32,7,gfx.SoftParticles {near:1.0,far:9.0,perspective:true,
+        distance:0.38,feather:0.96,fade_in_s:0.2,fade_out_s:0.65})
+    let sort=gfx.ParticleOrder {width:640,height:384,count:500,budget:500,back_to_front:true}
+    if gfx.project_particles(mut data,mut ops[4..6],64,5,22,500,500,view)!=2 { return 0 }
+    let project=ops[5]
+    if gfx.order_particles(mut data,mut ops[5..7],144,9,24,500,sort)!=2 { return 0 }
+    let order=ops[6]
+    let n=6u64
+    if reset==1 {
+        if !layers(mut data[20..8256],500) { return 0 }
+        for i in 0..500 {
+            let b=64+16*i
+            let size=if i<384 {0.52f32} else {0.77f32}
+            let power=if i<384 {0.52f32} else {5.0f32}
+            data[b+3]=(std.f32.from_bits(data[b+3])*size).to_bits()
+            for j in 8..11 { data[b+j]=(std.f32.from_bits(data[b+j])*power).to_bits() }
+        }
+        ops[n]=gfx.upload(11,0,256,32000)
+        n+=1
+    }
+    if steps>0 {
+        let s=gfx.ParticleStep {seconds:0.125,drag:0.62,acceleration:[0.23,-0.85,0.11]}
+        if gfx.particle_step(mut data,mut ops[n..80],0,8,20,500,500,s)!=2 { return 0 }
+        n+=2
+        for i in 1..steps.to_u64() { ops[n]=ops[n-1]; n+=1 }
+    }
+    if mode>0 { ops[n]=project; n+=1 }
+    if mode==2 { ops[n]=order; n+=1 }
+    ops[n]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:1},
+        second:gfx.ColorAttachment {target:3},depth:gfx.DepthAttachment {target:2}})
+    ops[n+1]=gfx.render(gfx.Render {group:16,vertices:3})
+    ops[n+2]=gfx.end_pass()
+    ops[n+3]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:4}})
+    ops[n+4]=gfx.selection_draw(18,640,384)
+    ops[n+5]=gfx.end_pass()
+    n+=6
+    if mode>0 {
+        ops[n]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:4,load:true}})
+        ops[n+1]=if mode==2 {gfx.draw_indirect(27,gfx.Indirect {buffer:14})}
+            else {gfx.soft_particle_draw(26,500,500,640,384)}
+        ops[n+2]=gfx.end_pass()
+        n+=3
+    }
+    if gfx.bloom_filter(mut ops[n..80],bloom)!=15 { return 0 }
+    ops[n+15]=gfx.bloom_present(bloom)
+    ops[n+16]=gfx.finish_at(640,384)
+    n.to_u32()+17
+}

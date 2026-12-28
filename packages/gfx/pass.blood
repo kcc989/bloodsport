@@ -33,6 +33,7 @@ pub struct PassPipeline {
     pub two_groups:bool = false
     pub offscreen:bool = false
     pub hdr:bool = false
+    /// A second RGBA8 target, including when the first is HDR.
     pub dual:bool = false
     pub dynamic:bool = false
     pub four_samples:bool = false
@@ -97,7 +98,7 @@ priv fn transition(mut slots:[Command],pass:Command,w:u32,h:u32,enter:bool) -> b
             let k=(id%64).to_u64()
             let slot=slots[k]
             let kind=if i==2 {if stencil {5u32} else {2u32}} else if i==0 && resolve {4u32} else {3u32}
-            if kind==3 && slot.args[4]==6 && a[0]!=0 { return false }
+            if kind==3 && slot.args[4]==6 && i==1 { return false }
             if kind==5 && slot.args[2]!=(if resolve {4u32} else {1u32}) { return false }
             if slot.id!=id || slot.code!=2 || slot.args[3]!=kind || slot.args[0]!=w || slot.args[1]!=h ||
                 (enter && (flags&1)!=0 && slot.args[5]==0) { return false }
@@ -169,4 +170,22 @@ test "default dynamic uniform requires an aligned and in-bounds vec4" {
     assert !validate_stream(mut slots,[start,uniform_offset(512),draw,end,done],[],0)
     assert !validate_stream(mut slots,[start,uniform_offset(16),draw,end,done],[],0)
     assert !validate_stream(mut slots,[uniform_offset(0),draw,done],[],0)
+}
+
+test "mixed HDR color and RGBA8 auxiliary attachments require the matching pipeline" {
+    let slots=[Command {};64]
+    let done=finish()
+    let end=end_pass()
+    let p=PassPipeline {shader:0,offscreen:true,hdr:true,dual:true}
+    assert validate_stream(mut slots,[hdr_texture(1,4,3),color_texture(2,4,3),hdr_texture(3,4,3),
+        pass_pipeline(4,p),buffer(5,BufferDesc {bytes:16,uniform:true}),
+        bind_group(6,BindDesc {pipeline:4,resources:[5,0,0,0]}),done],[],1)
+    let draw=render(Render {group:6,vertices:3})
+    let a=ColorAttachment {target:1}
+    let b=ColorAttachment {target:2}
+    let c=ColorAttachment {target:3}
+    assert !validate_stream(mut slots,[begin_pass(Attachments {color:a}),draw,end,done],[],0)
+    assert !validate_stream(mut slots,[begin_pass(Attachments {color:a,second:c}),draw,end,done],[],0)
+    assert !validate_stream(mut slots,[begin_pass(Attachments {color:b,second:a}),draw,end,done],[],0)
+    assert validate_stream(mut slots,[begin_pass(Attachments {color:a,second:b}),draw,end,done],[],0)
 }
