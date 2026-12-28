@@ -1,11 +1,15 @@
 import {startSelected} from "./host.js";
 
-// One disposable instance per request. Only selected Files enter this path.
-export async function decodeFiles(module,files,compressed,verify,phase) {
-  if (files.length !== 5) throw Error("expected five records");
+export async function instantiate(module) {
   const instance = await WebAssembly.instantiate(module);
+  instance.exports.__wasm_call_ctors?.();
+  return instance;
+}
+
+// Call serially and discard the entire instance on failure.
+export async function decodeFiles(instance,files,compressed,verify,phase) {
+  if (files.length !== 5) throw Error("expected five records");
   const wasm = instance.exports;
-  wasm.__wasm_call_ctors?.();
   const alloc = size => {
     const ptr = wasm.blood_alloc(size,16) >>> 0;
     if (!ptr) throw Error("WASM allocation failed");
@@ -48,7 +52,6 @@ export async function decodeFiles(module,files,compressed,verify,phase) {
   }
   if (!decode()) throw Error("decode failed");
   inputs.forEach(free);
-
 
   // Copy only the initialized outputs. Never transfer the module's memory.
   const copy = ([ptr,size]) => wasm.memory.buffer.slice(ptr,ptr+size);

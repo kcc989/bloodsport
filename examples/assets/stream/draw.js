@@ -1,7 +1,7 @@
 import {startSelected} from "./host.js";
 import {meshTarget} from "./mesh.js";
 
-import {decodeFiles} from "./decode.js";
+import {decodeFiles,instantiate} from "./decode.js";
 import {decodeQueue} from "./queue.js";
 
 export async function prepare(files, canvas, verify, mode) {
@@ -17,8 +17,9 @@ export async function prepare(files, canvas, verify, mode) {
   const adapter = await navigator.gpu.requestAdapter();
   const device = await adapter.requestDevice();
   const code = await (await fetch("mesh.wgsl")).text();
-  const start = performance.now();
   const queue = decodeQueue(module);
+  if (mode === "warm") await queue.load(files).result;
+  const start = performance.now();
   const frames = [];
   const tick = () => {
     frames.push(performance.now());
@@ -27,13 +28,14 @@ export async function prepare(files, canvas, verify, mode) {
   let timer = requestAnimationFrame(tick);
   let result;
   try {
-    result = mode === "worker" ? await queue.load(files).result :
-        await decodeFiles(module,files,compressed,verify,() => {});
+    result = (mode === "worker" || mode === "warm") ? await queue.load(files).result :
+        await decodeFiles(await instantiate(module),files,compressed,verify,() => {});
   } finally {
     cancelAnimationFrame(timer);
     queue.close();
   }
   const ready = performance.now();
+  if (mode === "warm" && result.run !== 2) throw Error("warm worker was recycled");
   const stamps = [start,...frames,ready];
   let maxGap = 0;
   for (let i=1;i<stamps.length;i++) maxGap = Math.max(maxGap,stamps[i]-stamps[i-1]);
