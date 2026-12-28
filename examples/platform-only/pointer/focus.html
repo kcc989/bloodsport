@@ -1,0 +1,46 @@
+<!doctype html>
+<title>FocusContract</title>
+<link rel="icon" href="data:,">
+<canvas tabindex="0"></canvas>
+<button>Cancel</button>
+<script type="module">
+import {attach,Kind} from "./host.js";
+const canvas=document.querySelector("canvas");
+const cancelButton=document.querySelector("button");
+let armed=false, generation=0, blurs=0, finish;
+function cancel(){
+  armed=false;
+  generation++;
+  host.release();
+}
+const host=attach(canvas,event=>{
+  if(event.kind===Kind.Blur){ blurs++; cancel(); }
+});
+cancelButton.onclick=cancel;
+function start(){
+  canvas.focus();
+  if(!host.refreshFocus()) throw Error("Inactive");
+  armed=true;
+  const ticket=++generation;
+  finish=()=>host.refreshFocus() && armed && ticket===generation;
+}
+window.testView={
+  start,cancel,armed:()=>armed,eligible:host.refreshFocus,finish:()=>finish(),
+  missed(){
+    start();
+    const stale=finish;
+    const count=blurs;
+    // Suppress just the SDK listener to model a missed element notification.
+    canvas.addEventListener("blur",e=>e.stopImmediatePropagation(),{capture:true,once:true});
+    cancelButton.focus();
+    if(!armed || host.refreshFocus() || armed || blurs!==count+1) throw Error("Missed blur");
+    if(host.refreshFocus() || blurs!==count+1) throw Error("Duplicate blur");
+    start();
+    if(stale() || !finish()) throw Error("Old take accepted");
+    cancelButton.click();
+    if(armed || finish()) throw Error("Explicit cancel");
+    host();
+    if(host.refreshFocus()) throw Error("Closed host");
+  }
+};
+</script>

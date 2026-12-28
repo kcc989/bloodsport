@@ -20,8 +20,15 @@ blood test
 blood build pointer_probe.main -o probe
 host=platform-native
 "${CC:-cc}" -Wall -Wextra -Werror -I"$host" "$base/cursor.c" "$host/window.c" -lSDL2 -o cursor
-xvfb-run -a -n "$((200 + $$ % 10000))" -s "-screen 0 1024x768x24 -noreset" sh -c 'export PLATFORM_XVFB=$DISPLAY SDL_VIDEODRIVER=x11; xwininfo -root >/dev/null && ./cursor && python3 "$1"' sh "$base/x11.py"
+"${CC:-cc}" -Wall -Wextra -Werror -I"$host" "$base/focus.c" "$host/window.c" -lSDL2 -o focus
+xvfb-run -a -n "$((200 + $$ % 10000))" -s "-screen 0 1024x768x24 -noreset" sh -c 'export PLATFORM_XVFB=$DISPLAY SDL_VIDEODRIVER=x11; xwininfo -root >/dev/null && ./cursor && ./focus && python3 "$1"' sh "$base/x11.py"
+if [[ ${WESTON_CHECK:-0} == 1 ]]; then
+    mkdir nested
+    cp focus nested/probe
+    (cd nested && xvfb-run -a -s "-screen 0 1024x768x24 -noreset" bash "$base/../fullscreen/weston.sh")
+fi
 mkdir public
-cp platform-web/host.js "$base/index.html" public/
+cp platform-web/host.js "$base"/{index.html,focus.html} public/
 blood build platform_web --target wasm32-unknown-unknown --emit cdylib -o public/host.wasm
 python3 "$base/check.py"
+xvfb-run -a -n "$((200 + $$ % 10000))" -s "-screen 0 1024x768x24 -noreset" sh -c 'PLATFORM_XVFB=$DISPLAY python3 "$1"' sh "$base/focus.py"
