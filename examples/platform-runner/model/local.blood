@@ -1,0 +1,72 @@
+namespace runner
+
+/// One window, two independent contexts. Start requests seat one, Back seat two.
+/// Rebuild the short session from raw input, then seek each seat independently.
+@export("bs_runner_local")
+pub fn local(raw:[u8],mut summary:[u32]) -> bool {
+    if summary.len()!=6 || raw.len()>4112 { return false }
+    let .Some(n) = input.recording_count(raw) else { return false }
+    let .Some(one) = input.pad_slot(1) else { return false }
+    let .Some(two) = input.pad_slot(2) else { return false }
+    let slots = [one,two]
+    let rows = [
+        input.ControlRow {action:1,context:1,first:.Pad {slot:1,button:0}},
+        input.ControlRow {action:1,context:2,first:.Pad {slot:2,button:1}}
+    ]
+    let .Some(a) = input.control_mapping(rows[0]) else { return false }
+    let .Some(b) = input.control_mapping(rows[1]) else { return false }
+    let mappings = [a,b]
+    let actions = [input.Action {id:1};2]
+    // Each raw event can produce up to two releases.
+    let log = [0u8;8208]
+    if !input.begin_recording(mut log) { return false }
+    let used = 16u64
+    let through = 0u64
+    for i in 0u32..n {
+        let .Some(item) = input.recorded(raw,i) else { return false }
+        let e = item.event
+        through = e.t_ns
+        if e.kind is .PadDown && (e.a==9 || e.a==8) {
+            let seat = if e.a==9 { 1u32 } else { 2u32 }
+            let accepted = input.claim_pad(mut slots,seat,e.device)
+            continue
+        }
+        for j in 0..2 {
+            let routed:Option<input.Event> = if e.kind is .Blur || e.kind is .Close {
+                .Some(input.assign_pad(mut slots[j],.None,e.t_ns))
+            } else { input.route_pad(mut slots[j],e) }
+            let .Some(event) = routed else { continue }
+            let source = j.to_u32()+1
+            used = input.record(mut log,source,event)
+            if used==0 || !input.map_action(mut actions[j],mut mappings[j..j+1],source,event) { return false }
+        }
+    }
+    for j in 0..2 {
+        let seat = j.to_u32()+1
+        let .Some(replay) = input.replay_action(log[0..used],seat,through,1,seat,mut mappings[j..j+1]) else { return false }
+        let action = replay.action
+        if action.held!=actions[j].held || action.presses!=actions[j].presses ||
+            action.releases!=actions[j].releases || action.changed_ns!=actions[j].changed_ns { return false }
+        summary[j*3] = action.presses.to_u32()
+        summary[j*3+1] = action.releases.to_u32()
+        summary[j*3+2] = if action.held { 1u32 } else { 0u32 }
+    }
+    true
+}
+
+test "tied events, full session, close releases, no silent rollover" {
+    let data = [0u8;4112]
+    let summary = [0u32;6]
+    assert begin(mut data)
+    for i in 0..64 {
+        let e = input.Event {kind:.PadDown,a:9,device:0u64,t_ns:1u64}
+        assert input.record(mut data,1,e)>0
+        e.a = 0
+        if i==63 { e.kind = .Close }
+        assert input.record(mut data,1,e)>0
+    }
+    assert input.record(mut data,1,input.Event {kind:.Blur,t_ns:2u64})==0
+    assert local(data,mut summary)
+    assert summary[0]==1 && summary[1]==1 && summary[2]==0 && summary[3]==0
+    assert !local(data[0..4111],mut summary)
+}
