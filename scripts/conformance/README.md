@@ -134,3 +134,19 @@ separately from the [float tolerances](#evidence-and-limits). Inspect each
 application's `report.json` and PNG files for the individual comparisons.
 Run `python3 scripts/conformance/test_matrix.py` for the graph and evidence
 rejection tests without building any applications.
+
+## Compute and rendering commands
+
+Run `scripts/conformance/field.sh` with the Linux graphics prerequisites
+and Chromium at `/usr/bin/chromium`. It packs and audits a fresh graphics-only
+installation and copies [Signal Field](../../examples/draw/field) into it.
+The example owns its shaders and palette. Its existing scripts compile Blood
+to Linux and WASM using the installed command adapters. They compare native
+and browser output after movement and two resource rebuilds, check samples
+against a CPU reference and count browser buffer and texture destruction.
+The script removes its temporary files at exit. It does not run in default CI.
+
+At commit `4a96c1c61a161604c438e7bad276d2f6b919feef`, all four captures matched
+on SwiftShader. The browser created and destroyed six buffers and three
+textures over four submissions. This exercises explicit resource release
+within one device. The indexed profile tests device recreation separately.
