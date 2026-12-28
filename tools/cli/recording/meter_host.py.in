@@ -1,0 +1,154 @@
+"""The meter's own fixed-step preview and bounded RGB evidence."""
+import base64
+import ctypes as c
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from recording import surfaces
+
+ROOT = Path(__file__).resolve().parent
+Pixels = c.c_ubyte * (136*32*3)
+HEADER = b"P6\n136 32\n255\n"
+
+
+class Divergence(ValueError):
+    pass
+
+
+def compile_view(tmp, web):
+    work = tmp/("web-build" if web else "native-build")
+    app = work/"app"
+    app.mkdir(parents=True)
+    shutil.copyfile(ROOT/"workspace.blood",work/"workspace.blood")
+    shutil.copytree(ROOT/"sdk/extras/clock",work/"sdk/extras/clock")
+    shutil.copyfile(ROOT/"app/main.blood",app/"main.blood")
+    shutil.copyfile(ROOT/"view.blood",app/"view.blood")
+    (app/"package.blood").write_text(
+        'Package {name:"starter",caps:[],deps:[Dep{name:"bs_clock"}],ffi:Ffi{symbols:["meter_step"]}}\n')
+    target = ["--target","wasm32-unknown-unknown"] if web else []
+    output = work/("meter.wasm" if web else "meter.so")
+    subprocess.run(["blood","build","starter","--emit","cdylib",*target,"-o",output],
+                   cwd=work,stdout=sys.stderr,check=True,timeout=120)
+    return output
+
+
+def native(tmp, surface=None):
+    lib = c.CDLL(str(compile_view(tmp,False)))
+    lib.meter_step.restype = c.c_uint32
+
+    def step(level,mask,tick):
+        frame = Pixels()
+        level = lib.meter_step(level,mask,tick,frame,len(frame))
+        if surface:
+            window, ident = surface
+            readback = Pixels()
+            if not window.present(ident,frame,readback):
+                raise RuntimeError("SDL presentation failed")
+            frame = readback
+        return level, bytes(frame)
+    return step
+
+
+def capture(mapping, host, tmp, masks):
+    titles = ("Meter | Enter to record", "Meter | Space to charge | Up to boost | Enter to stop",
+              "Meter | Full | Enter to save")
+    observed = []
+
+    def drive(poll, display, step, verify=None):
+        # Initialize the backing surface before arming. SDL may recreate its window.
+        step(0,0,0)
+        def progress(completed, record):
+            # Leave one tick open for delivery. Never rewrite an observed frame.
+            end = completed if completed == mapping.ticks else max(0,completed-1)
+            inputs = masks(mapping,record)
+            if end-len(observed) > 8:
+                raise Divergence("overrun")
+            for tick in range(len(observed),end):
+                prior = observed[-1][1] if observed else 0
+                level, rgb = step(prior,inputs[tick],tick)
+                observed.append((inputs[tick],level,rgb))
+
+        def draw(title,tick,record):
+            level = observed[-1][1] if observed else 0
+            display(f"{title} | {len(observed)}/{mapping.ticks} | Level {level}")
+
+        take = surfaces.drive(mapping,poll,draw,titles,verify,on_progress=progress)
+        if not observed:
+            raise Divergence("short_take")
+        return take.record(),observed
+
+    if host == "native":
+        with surfaces.sdl(tmp,mapping,ROOT/"panel.c",(816,192)) as (window,ident,poll,title):
+            return drive(poll,title,native(tmp,(window,ident)))
+    from playwright.sync_api import Error as BrowserError
+    site = tmp/"site"
+    site.mkdir()
+    shutil.copyfile(compile_view(tmp,True),site/"meter.wasm")
+    shutil.copyfile(ROOT/"panel.html",site/"index.html")
+
+    def setup(page,url):
+        page.goto(url)
+        page.evaluate("prepare()")
+
+    try:
+        with surfaces.chromium(site,mapping,setup) as (page,poll,verify):
+            def step(level,mask,tick):
+                value,encoded = page.evaluate("stepMeter",[level,mask,tick])
+                return value,base64.b64decode(encoded,validate=True)
+
+            def display(title):
+                page.evaluate('t=>document.title=document.querySelector("output").value=t',title)
+            return drive(poll,display,step,verify)
+    except BrowserError:
+        raise RuntimeError("browser_unavailable") from None
+
+
+def compare(inputs, levels, digest, host, observed, dest, saved):
+    if saved:
+        path = saved/"frames.json"
+        if saved.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_size > 16384:
+            raise Divergence("invalid_receipt")
+        lock = json.loads(path.read_bytes())
+        if type(lock) is not dict or type(lock.get("frames")) is not list or not 1 <= len(lock["frames"]) <= 40:
+            raise Divergence("invalid_receipt")
+        host = lock.get("host")
+        if host not in ("native","browser") or lock.get("actions_sha256") != digest:
+            raise Divergence("invalid_receipt")
+        expected_files = {"frames.json",*(f"{i}.ppm" for i in range(len(lock["frames"])))}
+        for entry in saved.iterdir():
+            if entry.name not in expected_files:
+                raise Divergence("invalid_receipt")
+        observed = []
+        for tick in range(len(lock["frames"])):
+            image = saved/f"{tick}.ppm"
+            if image.is_symlink() or not image.is_file() or image.stat().st_size != len(HEADER)+c.sizeof(Pixels):
+                raise Divergence("invalid_frame")
+            data = image.read_bytes()
+            if not data.startswith(HEADER):
+                raise Divergence("invalid_frame")
+            observed.append((inputs[tick],levels[tick],data[len(HEADER):]))
+    report = dict(format="meter.frames.1",host=host,actions_sha256=digest,frames=[],
+                  rate_hz=20,source="app-rgb",width=136,height=32)
+    with tempfile.TemporaryDirectory() as folder:
+        step = native(Path(folder))
+        prior = 0
+        for i,(mask,level,rgb) in enumerate(observed):
+            prior, expected = step(prior,inputs[i],i)
+            if (mask,level,rgb) != (inputs[i],levels[i],expected) or prior != level:
+                raise Divergence(f"diverged:{i}")
+            report["frames"].append(dict(tick=i,level=level,rgb_sha256=hashlib.sha256(rgb).hexdigest()))
+    if saved and json.dumps(lock,sort_keys=True) != json.dumps(report,sort_keys=True):
+        raise Divergence("invalid_receipt")
+    if dest:
+        with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
+            out = Path(folder)/"frames"
+            out.mkdir(mode=0o700)
+            for i,(_,_,rgb) in enumerate(observed):
+                (out/f"{i}.ppm").write_bytes(HEADER+rgb)
+            (out/"frames.json").write_text(json.dumps(report,indent=2)+"\n")
+            out.rename(dest)

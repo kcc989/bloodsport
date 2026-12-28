@@ -24,10 +24,11 @@ cmp expected.json actual.json
 
 The project can move away from the checkout. The sample reaches level 20.
 Change the two action bindings in `controls.py` or the effect of boost in
-`app/main.blood`. Blood reads a 40-byte mask sequence on stdin and emits
-one measurement per tick. Use `controls.py` to supply that sequence.
-It records first, then runs the Blood loop. The live window title shows
-recording progress. The app needs no display for sample or replay.
+`app/main.blood`. The Blood app updates the level every 50 ms. Boost triples the charge
+only while Space is held. The optional preview draws the meter, two
+action lamps and a progress strip in `view.blood`. The command line
+driver in `app/driver.blood` uses the same `advance` function. The app
+needs no display for sample or replay.
 
 On Linux X11 with Clang C23 and SDL2 development headers, try the native
 window. For Chromium use `--host browser` with Playwright and system
@@ -35,9 +36,33 @@ Chromium. Focus the window, press Enter, hold Space to charge and hold
 Up simultaneously to boost. Release both, then press Enter to save.
 
 ```sh
-python3 controls.py --host native --save take.json
-python3 controls.py --replay take.json
+python3 controls.py --host native --save take.json --evidence frames > live.json
+python3 controls.py --replay take.json --verify frames > replay.json
+cmp live.json replay.json
 ```
+
+### What the meter verifies
+
+Each focused session runs application code during recording. SDL uses a
+native Blood library and Chromium runs Blood WebAssembly. Only completed
+steps are applied. The preview leaves one tick for input delivery, catches
+up at most eight steps per poll and completes at 40 ticks. A shorter take
+must include at least two complete ticks. Late changes to displayed input,
+loss of focus and overruns discard the take. Restart with Enter in a fresh
+session. No window or input is needed for later verification.
+
+The CLI computes all 40 levels with the stdio driver and compares the
+observed prefix against a freshly built native view. Only the prefix
+rendered before Stop can have live evidence. Omit `--evidence` to keep
+frame data in memory only. With that option, `frames/frames.json` lists
+the host, action digest and each observed level and RGB digest. The
+numbered PPM files contain the corresponding 136×32 app pixels read from
+the SDL rendering surface or canvas. They exclude the desktop and window
+chrome. Multiple steps can be drawn during a single poll, so the files
+do not measure display cadence. For independent replay use the same app
+and `--verify`. A changed frame reports `diverged` and the first mismatched
+tick. Restore the original files or record a new baseline. Receipts are
+local drift checks and can be edited.
 
 The status check reads prerequisite hints without opening a window or
 authorizing input. `unverified` means the preliminary checks passed.
@@ -46,6 +71,12 @@ An error returns nonzero with JSON `error` and `recovery`. A missing host
 package during creation leaves no project. Review `create.json` recovery
 arguments to repack and retry. To check a moved installation, run
 `python3 recorder/tools/cli/recording/verify.py`.
+
+Test this workflow from the checkout using Xvfb, xwininfo, libX11 and libXtst.
+
+```sh
+METER_WINDOWS=1 python3 tools/cli/recording/test_starter.py
+```
 
 ## Add to an existing project
 

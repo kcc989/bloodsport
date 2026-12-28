@@ -1,0 +1,36 @@
+namespace starter
+
+/// The meter, two action lamps and a fixed-step progress strip, painted in RGB.
+priv fn pixel(x: u64, y: u64, level: u64, mask: u32, tick: u32) -> u32 {
+    if y >= 8 && y < 24 && x >= 8 && x < 128 {
+        let column = x - 8
+        if column % 6 == 5 { return 0x101729 }
+        if column >= level { return 0x283653 }
+        if mask == 3 { return 0xffb74f }
+        if y == 8 { return 0xc0fff4 }
+        return 0x3dddbb
+    }
+    if y >= 27 && y < 30 && x >= 8 && x < 128 {
+        if (x-8)/3 <= tick.to_u64() { return 0x859cfb }
+        return 0x283653
+    }
+    if y >= 3 && y < 5 {
+        if x >= 8 && x < 19 && (mask == 1 || mask == 3) { return 0x3dddbb }
+        if x >= 21 && x < 32 && mask >= 2 { return 0xffb74f }
+    }
+    0x101729
+}
+
+/// Take one application step, then draw the result. Zero tick origin.
+@export("meter_step")
+pub fn step(level: u32, mask: u32, tick: u32, mut rgb: [u8]) -> u32 {
+    if mask > 3 || tick >= 40 || rgb.len() != 13056 { return 4294967295 }
+    let next = advance(level.to_u64(), mask.to_u8())
+    for i in 0..4352 {
+        let color = pixel(i%136, i/136, next, mask, tick)
+        rgb[3*i] = (color / 65536).to_u8()
+        rgb[3*i+1] = ((color / 256) % 256).to_u8()
+        rgb[3*i+2] = (color % 256).to_u8()
+    }
+    next.to_u32()
+}

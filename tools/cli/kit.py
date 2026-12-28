@@ -54,6 +54,10 @@ def create(folder, template, archive, recorder=False):
             source = Path(__file__).with_name("recording")
             shutil.copyfile(source/"controls.py.in", stage/"controls.py")
             shutil.copyfile(source/"meter.blood.in", stage/"app/main.blood")
+            shutil.copyfile(source/"driver.blood.in", stage/"app/driver.blood")
+            config["isolated_sources"].append("app/driver.blood")
+            for name in ("meter_host.py", "view.blood", "panel.c", "panel.html"):
+                shutil.copyfile(source/(name+".in"), stage/name)
             config["recorder"] = dict(format=inventory()["format"], entry="controls.py",
                                       schema="meter.1", actions=["boost","charge"])
             (stage/projects.CONFIG).write_text(json.dumps(config, indent=2)+"\n")

@@ -43,6 +43,9 @@ host metadata is separate from compiler symbols. Use `new APP --kit KIT
 for a display-free check. Compare all levels and the semantic action digest.
 A prerequisite hint never grants input permission. Only start live takes
 on explicit request in the focused app. Discard cancelled recordings.
+The starter updates its meter while recording. With explicit app frame
+capture use `--evidence NEW` on the live take, then `--verify NEW` during
+replay. Report the observed prefix separately from the full input count.
 
 When the app has its own conformance host, use
 [recorded diagnosis](../../DIAGNOSE.md#compare-recorded-observations).
