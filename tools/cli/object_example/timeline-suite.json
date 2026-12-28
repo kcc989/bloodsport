@@ -1,0 +1,33 @@
+{
+  "name": "pointer-layout",
+  "trace_schema": {
+    "id": "pointer.layout.1",
+    "objects": {"selection": ["selection.id", "shape.scale", "layout.error"]},
+    "identities": {"selection": "selection.id"},
+    "presets": {
+      "compact": {"object":"selection","stream":"shape.scale","value":0.5},
+      "medium": {"object":"selection","stream":"shape.scale","value":0.75},
+      "full": {"object":"selection","stream":"shape.scale","value":1}
+    },
+    "streams": {
+      "selection.id": {"kind":"event","type":"integer","per_tick":true},
+      "cursor.x": {"kind":"event","type":"integer","per_tick":true},
+      "shape.scale": {"kind":"event","type":"number","per_tick":true},
+      "shape.radius": {"kind":"event","type":"integer","per_tick":true},
+      "layout.error": {"kind":"event","type":"integer","per_tick":true},
+      "host.frame": {"kind":"event","type":"integer","per_tick":true}
+    }
+  },
+  "record_actions": {
+    "left": [{"stream":"cursor.x","values":[180]}],
+    "near": [{"stream":"cursor.x","values":[140]}],
+    "compact": [{"stream":"shape.radius","values":[72]}],
+    "medium": [{"stream":"shape.radius","values":[108]}],
+    "full": [{"stream":"shape.radius","values":[144]}]
+  },
+  "record_sweep": {
+    "revision":"layout.timeline.v1", "object":"selection", "field":"shape.scale", "baseline":1,
+    "timeline":["layout.error","shape.scale"],
+    "metrics":["layout.error","shape.scale"], "setup":"left", "corpus":["near","left"]
+  }
+}

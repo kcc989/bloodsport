@@ -237,3 +237,50 @@ radius only when x is below 160. Three of six trials change on each
 host. Mean error changes by −8 px for compact, +20 px for full and
 +15 px for medium. The fixture also changes registration and metric
 type independently of the geometry test.
+
+## Find the first public difference
+
+Opt in by adding `timeline` to `record_sweep` in the application suite.
+List 1–4 distinct numeric fields on the registered public object, including
+the chosen metric. This authorizes recording those values at every action
+and naming the action in a divergence report. Use public action names.
+Each trial has at most eight samples including setup and preset, with
+up to 16 trials. The [example suite](timeline-suite.json) exposes only
+`shape.scale` and `layout.error`.
+
+With separate builds in `old` and `new`, run these commands from their
+parent directory. The CLI and example paths must be absolute.
+
+```sh
+suite="$demo/timeline-suite.json"
+for side in old new; do
+  (cd "$side" && "$cli" record --suite "$suite" --adapter "$demo/sweep-native" \
+    --sweep "$demo/timeline.json" --allow-tuning --output timeline)
+done
+"$cli" compare old/timeline new/timeline --sweeps "$suite" "$suite"
+```
+
+Each paired trial now includes two entries.
+
+* `first_public` gives the earliest unequal sample across the listed
+  fields. It identifies the zero-based tick, regenerated action and
+  changed fields with both values and their numeric differences.
+* `first_metric` gives the earliest change in the score field, even
+  when the final scores agree. Look up the same tick in `frames` for
+  selected visual evidence. A null entry means the corresponding values
+  matched throughout the sampled actions. Other state hashes or pixels
+  may still differ. Both entries are omitted for suites without a timeline.
+
+The report binds the timeline to the build provenance, registration,
+object generation and receipt. Comparison verifies sample counts,
+types, final score and input sequence. It never opens private traces.
+The first sampled difference identifies an observation boundary. Assigning
+a cause requires inspecting the application.
+
+Run `python3 tools/cli/test_sweep_timeline.py` to exercise both hosts.
+The second app enlarges the triangle when x is below 160. At preset
+medium, `near` changes margin error from 18 to 72 px. Seed 0 first
+differs at tick 2 and returns to the original score after `left`.
+Seed 5 first differs at tick 3, the final action. The mean increases
+by 27 px. Compact's public values match on both seeds because the
+absolute margin error is unchanged, even as its pixels change.

@@ -1216,6 +1216,42 @@ Older builds cannot read this pending state. Original schema 1
 files load with the original defaults. Scratch and prior event outputs
 are excluded as with in-memory checkpoints.
 
+### Inspecting compatibility
+
+`physics.inspect_save(data)` checks the envelope and CRC without constructing
+a world. `SaveInfo.version` is the disk schema, independent of the in-memory
+checkpoint API. Compare `target` against `reader_target` (1 wasm32, 2 x86-64,
+3 aarch64, 0 unknown). Only interpret metadata after checking the status.
+`stores_settings`, `stores_rules` and `pending_refresh` describe recognized
+schemas for Ok or Target. Schema 4 includes the rules section even when empty.
+
+Use `physics.World.load_checked(data)` for a single validation and load.
+Its `SaveLoad.world` is Some only on Ok. Close that world when finished.
+`load_bytes` retains its existing Option interface. Rebuild the Blood client
+and native or WASM adapter together when adopting these APIs.
+
+| SaveStatus | Meaning |
+| --- | --- |
+| Ok | Inspection accepted the envelope, or a checked load created a world |
+| Size / Length | Outside the buffer limits or inconsistent declared length |
+| Signature / Backend | Missing BSPORT prefix or different backend tag |
+| Checksum | CRC mismatch |
+| Schema / Target | Unknown disk version or incompatible architecture |
+| Payload | Invalid solver data, settings, references or failed handle rebinding |
+| Exhausted | No world ID available after rebinding |
+
+A successful inspection alone cannot establish payload validity or identify
+the exact application build. Keep your build ID alongside the save if required.
+The reader rejects incompatible records without conversion. A portable
+SceneGraph must come from separately retained descriptions. Restore creates
+new body and joint handles. Shape resources and clearance revisions belong to
+the original world. Reacquire colliders, store fresh resources and plan again
+after a load. Never persist runtime handles as application IDs.
+
+See [the recovery fixture](../../examples/physics/recovery/) for a measured
+comparison of previous and current readers, pending edits and cold scene
+reconstruction.
+
 The verification script needs Python 3 and, for web builds, Node. It writes
 a contacting world in one process and loads it in another for each target.
 It compares all 240 subsequent samples of height bits, vertical velocity

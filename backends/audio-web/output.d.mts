@@ -88,6 +88,7 @@ export interface WorkerProducer extends Omit<Stream, "timeline" | "refill" | "st
   refill(target: number, block: number): ReturnType<Stream["refill"]>;
 }
 export interface TransientRequest {
+  clock?: "source" | "context";
   id: number;
   generation: number;
   frame: number;
@@ -95,6 +96,8 @@ export interface TransientRequest {
   samples: Float32Array;
 }
 export interface TransientReceipt {
+  clock: "source" | "context";
+  renderFrame: number | null;
   id: number;
   status: "exact" | "late" | "dropped" | "stale" | "cancelled" | "ended" | "unconfirmed";
   received: number | null;

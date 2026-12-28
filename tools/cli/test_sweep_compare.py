@@ -9,20 +9,22 @@ from test_sweep import APP, HERE, PLAN, SUITE
 from parity import sha
 
 
-class Comparison(unittest.TestCase):
+class SweepCLI:
+    suite = SUITE
+
     def cli(self, *args, code=0):
         run = subprocess.run([HERE/"bloodsport", *args], cwd=self.root, text=True,
                              capture_output=True, timeout=240)
         self.assertEqual(run.returncode, code, run.stderr)
         return run
 
-    def record(self, name, host, plan, suite=SUITE):
+    def record(self, name, host, plan, suite=None):
         Path(self.root, "plan.json").write_text(json.dumps(plan))
-        self.cli("record", "--suite", suite, "--sweep", "plan.json", "--allow-tuning",
+        self.cli("record", "--suite", suite or self.suite, "--sweep", "plan.json", "--allow-tuning",
                  "--adapter", APP/("sweep-"+host), "--output", name)
 
-    def compare(self, baseline, candidate, suite=SUITE, code=1, extra=()):
-        data = self.cli("compare", baseline, candidate, "--sweeps", SUITE, suite, *extra, code=code)
+    def compare(self, baseline, candidate, suite=None, code=1, extra=()):
+        data = self.cli("compare", baseline, candidate, "--sweeps", self.suite, suite or self.suite, *extra, code=code)
         self.assertNotIn("private-marker", data.stdout)
         self.assertNotIn(str(self.root), data.stdout)
         result = json.loads(data.stdout)
@@ -30,6 +32,8 @@ class Comparison(unittest.TestCase):
         self.assertEqual(digest, sha(result))
         return result
 
+
+class Comparison(SweepCLI, unittest.TestCase):
     def test_builds(self):
         with tempfile.TemporaryDirectory(prefix="cross build ") as tmp:
             old, new = Path(tmp)/"old", Path(tmp)/"new"

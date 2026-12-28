@@ -9,7 +9,7 @@ root=$PWD
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 kit=$stage/hosts.tar.gz
-selection=(--package gfx --gfx-adapter commands --gfx-adapter effects --gfx-adapter bloom)
+selection=(--package gfx --gfx-adapter commands --gfx-adapter shaders)
 timeout 60s python3 scripts/sdk.py "$kit" --with-hosts
 timeout 60s python3 scripts/sdk.py "$kit" --install "$stage/sdk" "${selection[@]}"
 timeout 60s python3 scripts/sdk.py "$kit" --audit "$stage/sdk" "${selection[@]}" > "$stage/lock.json"
@@ -19,7 +19,7 @@ from pathlib import Path
 lock = json.loads(Path(sys.argv[1]).read_text())
 if set(lock["packages"]) != {"gfx"} or set(lock["hosts"]) != {"gfx"}:
     raise SystemExit("unexpected graphics dependency")
-if lock["gfx_adapters"] != ["bloom","commands","effects"] or "backends/gfx-web/lit.js" in lock["hosts"]["gfx"]:
+if lock["gfx_adapters"] != ["commands","shaders"] or "backends/gfx-web/lit.js" in lock["hosts"]["gfx"]:
     raise SystemExit("unexpected graphics adapters")
 PY
 # The field scripts locate the SDK relative to their own example directory.

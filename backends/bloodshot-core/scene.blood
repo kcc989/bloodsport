@@ -19,12 +19,14 @@ pub struct ScenePart {
     pub node: u64, pub mesh: u64, pub part: u64, pub world: Transform3D
     pub material: Option<u64>, pub base: [f32;4] = [1.0;4]
     pub metallic: f32 = 1.0, pub roughness: f32 = 1.0
+    pub base_uv: BaseUV = BaseUV {}
     pub image: Option<ImageRange> = .None
     pub external: Option<ImageRef> = .None
 }
 
-priv fn base_map(doc: GlbRoot, bin: [u8], start: u64, info: GlbTextureInfo, mut out:ScenePart) fails { Error } {
-    if info.texCoord != 0 || info.index >= doc.textures.len() { fail invalid("scene: invalid base texture") }
+priv fn texture_source(doc:GlbRoot,bin:[u8],start:u64,info:GlbTextureInfo)
+    -> (Option<ImageRange>,Option<ImageRef>) fails { Error } {
+    if info.index >= doc.textures.len() { fail invalid("scene: invalid base texture") }
     let texture = doc.textures[info.index]
     let source = texture.source
     if source >= doc.images.len() { fail invalid("scene: invalid image index") }
@@ -36,8 +38,7 @@ priv fn base_map(doc: GlbRoot, bin: [u8], start: u64, info: GlbTextureInfo, mut 
     let image = doc.images[source]
     if image.uri is .Some(_) {
         let _ = image_name(image)?
-        out.external = .Some(ImageRef { source,wrap_u:glb_wrap(sampler.wrapS)?,wrap_v:glb_wrap(sampler.wrapT)? })
-        return
+        return (.None,.Some(ImageRef { source,wrap_u:glb_wrap(sampler.wrapS)?,wrap_v:glb_wrap(sampler.wrapT)? }))
     }
     let view_id = if image.bufferView is .Some(id) { id } else { fail invalid("scene: missing image source") }
     if image.uri is .Some(_) || view_id >= doc.bufferViews.len() {
@@ -53,8 +54,8 @@ priv fn base_map(doc: GlbRoot, bin: [u8], start: u64, info: GlbTextureInfo, mut 
               std.bytes.load_u32_le(data,4) == 0x0a1a0a0du32
     let jpeg = image.mimeType == "image/jpeg" && data[0] == 255u8 && data[1] == 216u8 && data[2] == 255u8
     if !png && !jpeg { fail err(ErrorKind.Io,"glTF: expected embedded PNG or JPEG with matching MIME type") }
-    out.image = .Some(ImageRange { start:start+v.byteOffset, length:v.byteLength, png,
-        wrap_u:glb_wrap(sampler.wrapS)?, wrap_v:glb_wrap(sampler.wrapT)? })
+    (.Some(ImageRange { start:start+v.byteOffset, length:v.byteLength, png,
+        wrap_u:glb_wrap(sampler.wrapS)?, wrap_v:glb_wrap(sampler.wrapT)? }),.None)
 }
 
 priv fn describe(doc: GlbRoot, bin: [u8], start: u64, node: u64, mesh: u64, part: u64,
@@ -74,7 +75,10 @@ priv fn describe(doc: GlbRoot, bin: [u8], start: u64, node: u64, mesh: u64, part
             out.roughness = p.roughnessFactor
             if p.baseColorTexture is .Some(info) {
                 if prim.attributes.TEXCOORD_0 is .None { fail invalid("scene: missing UVs") }
-                base_map(doc,bin,start,info,mut out)?
+                out.base_uv = base_transform(info)?
+                let (image,external) = texture_source(doc,bin,start,info)?
+                out.image = image
+                out.external = external
             }
         }
     }

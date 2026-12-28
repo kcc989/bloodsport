@@ -54,6 +54,12 @@ pub fn render_matched(d:Render,width:u32,height:u32) -> Command {
     op.args[4]=height
     op
 }
+/// As render_matched, also requiring a second full-size texture at binding one.
+pub fn render_matched_pair(d:Render,width:u32,height:u32) -> Command {
+    let op=render_matched(d,width,height)
+    op.args[5]=1
+    op
+}
 pub fn dispose(id:u32) -> Command { Command { code:10,id } }
 pub fn finish() -> Command { Command { code:11 } }
 
@@ -210,9 +216,11 @@ priv fn preflight(mut table:[Command],ops:[Command],bytes:u32,shaders:u32,payloa
                 } else {
                     if pipeline.code!=5 || (c==9 && pipeline.args[1]!=0) { return false }
                     if op.code==9 && (a[3]!=0 || a[4]!=0) {
-                        let image=next[(old.args[1]%64).to_u64()]
-                        if image.code!=2 || image.args[0]!=a[3] || image.args[1]!=a[4] ||
-                            extent.args[0]!=a[3] || extent.args[1]!=a[4] { return false }
+                        if a[5]>1 || extent.args[0]!=a[3] || extent.args[1]!=a[4] { return false }
+                        for j in 0..1+a[5].to_u64() {
+                            let image=next[(old.args[1+j]%64).to_u64()]
+                            if image.code!=2 || image.args[0]!=a[3] || image.args[1]!=a[4] { return false }
+                        }
                     }
                     let state=pipeline.args[4]
                     if pass.code==0 {

@@ -47,7 +47,8 @@ before parsing.
 | Input or operation | Checked path | Limits |
 | --- | --- | --- |
 | Indexed and unindexed triangles | GLB, external JSON + one BIN | Float32 positions, optional normals, UV0, generated normals |
-| Static scene | Selected scene, hierarchy, matrix or TRS, multiple instances and materials | Base RGBA, metallic, roughness, texture on UV0 and wrap modes |
+| Static scene | Selected scene, hierarchy, matrix or TRS, multiple instances and materials | Base RGBA, metallic, roughness, texture on UV0, optional base-color KHR_texture_transform and wrap modes |
+| Prepared texture channels | UV0 and UV1, optional per-slot transform and factors | Five core texture slots, no PBR shading |
 | Vertex colors | GLB, float32 RGB and normalized uint8/uint16 RGBA | Dense COLOR_0 only |
 | Sparse positions | GLB and external JSON, dense and implicit zero bases | Static float32 VEC3 only |
 | Base texture | Embedded PNG, external PNG, generated JPEG, RGBA8 cook | PNG/JPEG signatures, optional offline Pillow host |
@@ -56,6 +57,104 @@ before parsing.
 | [Morphs](../animation/morph/README.md) | GLB, dense position, normal and tangent deltas plus weights | One node and primitive, optional skeletal pose |
 | Prepared input | Sparse morphs, sparse JOINTS_0 and WEIGHTS_0, two external buffers | Explicit budget, dense expansion at preparation |
 | Unsupported | Compression extensions, sparse matrices | No general glTF validation or extension fallback |
+
+## Base-color UV transforms
+
+For a textured placement returned by `assets.load_scene`,
+`assets.load_external_scene` or `PreparedGltf.material`, read the two
+affine rows in `part.base_uv`. They map **glTF** UVs into top-first image
+coordinates. To bake directly from the matching Bloodshot mesh, call
+`assets.cook_base_uv(part,mesh)?`. This returns a new stream in vertex
+order and leaves indices and other channels unchanged. Cache by primitive
+and material transform when sharing geometry. Alternatively call
+`bloodshot.base_texel_uv(part.base_uv,mesh.uvs[i])?` per vertex. Both
+helpers undo the mesh reader's V flip before scale, counterclockwise
+rotation in UV space and offset. Let the sampler wrap after interpolation.
+
+The ScenePart [KHR_texture_transform](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_transform)
+path covers static `pbrMetallicRoughness.baseColorTexture` only.
+The extension's `texCoord` overrides the texture's selection. Only effective
+set zero is supported. Missing transforms are identity. Malformed pairs
+and unsupported sets fail scene import. Required extensions remain rejected
+because the importer does not support every use of the extension. No animation, tangent adjustment or new disk format is implied.
+The pinned Bloodshot JSON schema substitution is checked by
+[verify.py](../../backends/bloodshot-core/verify.py). The transform math
+lives in the [adapter](../../backends/bloodshot-core/base_uv.blood).
+
+Run `examples/assets/texture.sh --transform` with the Linux
+[sampling dependencies](../../packages/assets/TEXTURES.md#reproduce-the-sampling-check).
+This option uses [pinned inputs](transform/samples.sha256) from MultiUVTest
+(credited below) and Khronos [TextureTransformTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/TextureTransformTest),
+© 2018 Microsoft, [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
+The example uses local copies in `target/assets/uv` or downloads those
+fixed paths and verifies their hashes. Pillow decodes the two source PNGs
+once offline. The native and WASM [client](transform/quad.blood) independently
+imports each quad, checks the material and image reference and expands the
+indices into a uniform buffer. Both render through the same
+[shader](transform/quad.wgsl). The capture in `target/transform.png`
+shows the six base quads in isolation, omitting the sample's marker overlays.
+
+On native wgpu and Chromium WebGPU with SwiftShader, the six 128×128
+linear RGBA8 outputs matched each other exactly and differed from the
+[independent reference](transform/check.py) by at most one byte per channel.
+The test allows two bytes and checks expanded geometry within 0.000002.
+The separate `examples/assets/run.sh` check uses temporary BoxTextured
+GLB variants with shared geometry, identity and mirrored material mappings
+and prepared material lookup.
+
+## Prepared texture channels
+
+After `assets.prepare_glb` or `assets.prepare_gltf`, use
+[`file.texture_channel(mesh,part,kind)`](../../backends/bloodshot-core/channels.blood)
+to resolve one primitive and channel. A missing texture returns `.None`.
+Invalid selections, missing requested coordinates and malformed bindings fail.
+This query takes a **mesh index**, unlike the node-based material lookup.
+
+```blood
+if file.texture_channel(0,0,.Emissive)? is .Some(map) {
+    let mesh = file.mesh(0,0)?
+    assert map.uvs.len()==mesh.positions.len()
+    // Use map.uvs with mesh.indices. The transform is already applied.
+}
+```
+
+Each result records the material and texture indices, image range or
+external reference, wrap modes, effective `coord_set`, affine `transform`
+and a new UV stream in top-first coordinates. Read embedded pixels from
+`file.image_bytes(range)?` and decode the encoded file separately.
+The caller owns URI authorization, filtering and shading. Use only the
+factors associated with the requested slot.
+
+| Slot | Interpretation | Factors |
+| --- | --- | --- |
+| BaseColor | sRGB RGB and linear alpha | `base`, linear RGBA |
+| Emissive | sRGB RGB | `emissive`, linear RGB, default black |
+| MetallicRoughness | linear G roughness and B metallic | `roughness`, `metallic` |
+| Normal | linear tangent-space XYZ | `normal_scale` on XY before normalization |
+| Occlusion | linear R | `strength` interpolates from one to sampled R |
+
+UV0 and UV1 support float32 and normalized unsigned byte or short VEC2
+accessors. Optional KHR_texture_transform selects its own set when present
+and overrides the slot's `texCoord`. UV2 and above and required extensions
+are rejected. UV baking does not modify the source mesh, skin, morph or
+tangent streams. No tangent basis is regenerated. A normal mapped draw
+needs a basis appropriate to its actual UVs, especially with rotation,
+mirroring or an alternate set. The channel query does not implement
+extension shading, material animation, blending or a PBR renderer.
+
+The `--transform` check also draws the first indexed face of
+[MultiUVTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/MultiUVTest)
+as separate base-color UV0 and emissive UV1 contributions. Model © 2017
+Hilo 3D, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The glTF logo is subject to the
+[Khronos trademark terms](https://github.com/KhronosGroup/glTF-Sample-Assets/blob/6927e3f720516e33929f0361d564a2c075f4b3d2/LICENSES/LicenseRef-LegalMark-Khronos.txt).
+Both offscreen 128×128 readbacks matched across native and Chromium
+SwiftShader. Maximum error against CPU triangle interpolation and
+bilinear sRGB decoding was one byte per channel. The saved six-quad
+capture remains limited to TextureTransformTest. The separate `run.sh`
+check uses synthetic channel bindings on BoxTextured for normalized
+UV1, mirrored and overridden mappings, scalar factors, missing textures
+and malformed slots. It does not shade the data textures.
 
 ## Sources and validation
 

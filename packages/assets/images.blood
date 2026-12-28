@@ -11,3 +11,16 @@ pub fn check_image(document:[u8], image:bloodshot.ImageRef, uri:str, encoded:[u8
     -> bloodshot.ImageRange fails { bloodshot.Error } {
     bloodshot.external_image(document,image,uri,encoded)?
 }
+
+/// Bake a material-specific UV stream for a top-first base-color image.
+/// Keep the original mesh UVs for other material channels and instances.
+pub fn cook_base_uv(part:bloodshot.ScenePart,mesh:bloodshot.Mesh3D)
+    -> Vec<bloodshot.UV3D> fails { bloodshot.Error } {
+    if (part.image is .None && part.external is .None) || mesh.uvs.len()==0 ||
+        mesh.uvs.len()!=mesh.positions.len() {
+        fail bloodshot.Error { kind:.Verify,detail:"base UV: missing image or coordinates" }
+    }
+    let out:Vec<bloodshot.UV3D> = Vec.with_capacity(mesh.uvs.len())
+    for uv in mesh.uvs.view_of() { out.push(bloodshot.base_texel_uv(part.base_uv,uv)?) }
+    out
+}

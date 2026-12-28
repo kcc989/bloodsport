@@ -63,20 +63,76 @@ fn encode(s: &World) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn decode(bytes: &[u8]) -> Option<World> {
-    if !(HEADER..=LIMIT).contains(&bytes.len()) || !bytes.starts_with(MAGIC) || target() == 0 {
-        return None;
+// Stable status codes shared with packages/physics/persistence.blood.
+#[repr(u32)]
+#[derive(Debug, PartialEq)]
+enum Rejection {
+    Size = 1,
+    Signature = 2,
+    Backend = 3,
+    Length = 4,
+    Checksum = 5,
+    Schema = 6,
+    Target = 7,
+    Payload = 8,
+    Exhausted = 9,
+}
+
+fn word(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+}
+
+// Validate the envelope only. Never deserialize or allocate world IDs here.
+fn inspect(bytes: &[u8]) -> Result<u32, Rejection> {
+    if !(HEADER..=LIMIT).contains(&bytes.len()) {
+        return Err(Rejection::Size);
     }
-    let word = |offset: usize| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+    if !bytes.starts_with(b"BSPORT\0") {
+        return Err(Rejection::Signature);
+    }
+    if !bytes.starts_with(MAGIC) {
+        return Err(Rejection::Backend);
+    }
+    if word(bytes, MAGIC.len() + 8) as usize != bytes.len() {
+        return Err(Rejection::Length);
+    }
     let end = bytes.len() - 4;
-    if word(MAGIC.len() + 4) != target()
-        || word(MAGIC.len() + 8) as usize != bytes.len()
-        || word(end) != crc32fast::hash(&bytes[..end])
-    {
-        return None;
+    if word(bytes, end) != crc32fast::hash(&bytes[..end]) {
+        return Err(Rejection::Checksum);
     }
-    let payload = &bytes[HEADER - 4..end];
-    let mut s: World = match word(MAGIC.len()) {
+    let version = word(bytes, MAGIC.len());
+    if !matches!(version, VERSION | DISK_VERSION | WITH_RULES | WITH_REFRESH) {
+        return Err(Rejection::Schema);
+    }
+    if target() == 0 || word(bytes, MAGIC.len() + 4) != target() {
+        return Err(Rejection::Target);
+    }
+    Ok(version)
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_save_info(field: u32) -> u32 {
+    DATA.with(|d| {
+        let bytes = d.borrow();
+        match field {
+            0 => inspect(&bytes).err().map_or(0, |e| e as u32),
+            1 | 2 if bytes.len() >= HEADER && bytes.starts_with(MAGIC) => {
+                word(&bytes, MAGIC.len() + 4 * (field as usize - 1))
+            }
+            3 => target(),
+            _ => 0,
+        }
+    })
+}
+
+#[cfg(test)]
+fn decode(bytes: &[u8]) -> Option<World> {
+    decode_payload(bytes, inspect(bytes).ok()?)
+}
+
+fn decode_payload(bytes: &[u8], version: u32) -> Option<World> {
+    let payload = &bytes[HEADER - 4..bytes.len() - 4];
+    let mut s: World = match version {
         VERSION => codec().deserialize(payload).ok()?,
         WITH_REFRESH => {
             let (settings, rules, refresh, mut s): (
@@ -210,13 +266,22 @@ pub extern "C" fn bsp_write_word(index: u32, word: u32) {
 
 #[no_mangle]
 pub extern "C" fn bsp_decode() -> u32 {
+    bsp_decode_checked() as u32
+}
+
+// On success return the new world key. Otherwise return an error in the
+// high word, leaving the low word zero for existing bsp_decode callers.
+#[no_mangle]
+pub extern "C" fn bsp_decode_checked() -> u64 {
     DATA.with(|d| {
-        let s = decode(&d.borrow())?;
-        let w = id()?;
+        let bytes = d.borrow();
+        let version = inspect(&bytes)?;
+        let s = decode_payload(&bytes, version).ok_or(Rejection::Payload)?;
+        let w = id().ok_or(Rejection::Exhausted)?;
         WORLDS.with(|all| all.borrow_mut().insert(w, s));
-        Some(w)
+        Ok(u64::from(w))
     })
-    .unwrap_or(0)
+    .unwrap_or_else(|e: Rejection| (e as u64) << 32)
 }
 
 #[no_mangle]

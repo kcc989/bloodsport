@@ -308,7 +308,7 @@ Control changes sent from a blocked page also arrive late.
 For short stereo cues, reserve 1–16 slots with the fourth argument to
 `openWorkerStream`. Zero disables the lane and preserves the existing
 worker path. The caller chooses the destination bus, stereo gains, clip
-data, source-frame target and late policy. This page-side method adds
+data, clock, frame target and late policy. This page-side method adds
 PCM in the worklet after the buffered worker mix and before the selected
 destination. It does not revise the worker's spatial sends or effects.
 
@@ -342,18 +342,44 @@ if (receipt === "disabled" || receipt === "full") {
   tell the page when the reset is acknowledged. Messages on the cue and
   producer ports can arrive in either order. Wrong generations resolve
   as `stale`. Reset terminates queued and active cues as `cancelled`.
-- Frame numbers are zero-based source positions. Silence inserted by
-  an underrun delays cues with the source. `late: "next"` starts an
-  overdue cue at the next source frame. `"drop"` skips it. The worklet
+- `clock: "source"` is the default. Frame numbers start at zero for
+  each generation and advance only with consumed PCM. A gap pauses
+  these cues, including clips that were already playing.
+- `clock: "context"` uses absolute Web Audio sample frames. It works
+  before the source starts, during underruns and after final drain as
+  long as the graph is rendering. Suspending the context stops this
+  clock. Reset cancels both kinds of cue without rewinding context time.
+- Both clocks share slots and IDs. `late: "next"` starts an overdue cue
+  at the next writable frame on its clock. `"drop"` skips it. The worklet
   adds overlapping cues in submission order using Float32 accumulation,
   then clamps each mixed channel to [-1,1] once. Reserve headroom to
   avoid hard clipping. Downstream gain or mixing can still exceed unity.
-- A receipt reports `received` (source cursor on arrival), `applied`
-  (first mixed source frame or null) and `played` (frames mixed).
+- A receipt reports `clock`, `received` (cursor on arrival) and `applied`
+  (first mixed frame or null) in the chosen timeline. `renderFrame`
+  always gives the absolute context frame of the first mixed sample,
+  or null if none. `played` counts frames mixed.
   Completed cues report `exact` or `late`. Other outcomes include
-  `dropped`, `ended` for a truncated or unreachable cue at final drain,
-  and `unconfirmed` with null counters if teardown wins. Silence on
-  an unfinished stream does not finish a cue. Reset or close it explicitly.
+  `dropped`, `ended` for a truncated or unreachable source cue at final
+  drain, and `unconfirmed` with null counters if teardown wins. Keep the
+  producer open until all desired context cues finish. Unfinished source
+  cues can wait indefinitely during starvation. Reset or close explicitly.
+
+For example, schedule a separate notification 50 ms ahead even if
+streaming PCM runs out. The caller chooses the lead time and policy.
+
+```js
+const ticket = owner.transient({
+  id: 42, generation: 1, clock: "context", late: "next",
+  frame: Math.ceil((context.currentTime + 0.05) * context.sampleRate),
+  samples: notification
+});
+```
+
+A context cue can fill an otherwise silent output interval. The queue
+still reports the missing source frames as underruns. A context target
+must reach the worklet before its deadline. Observe `renderFrame` for
+software timing. No output device delay is included.
 
 For measured behavior and the native comparison, see
-[Lockgate](../../examples/lockgate/README.md#comparing-transient-routes).
+[Lockgate's routing](../../examples/lockgate/README.md#comparing-transient-routes)
+and [clock tests](../../examples/lockgate/README.md#cue-clocks-during-source-starvation).

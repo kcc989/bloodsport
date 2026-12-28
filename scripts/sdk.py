@@ -89,16 +89,48 @@ GFX_ADAPTERS = {
     "mesh": MESH,
     "post": [*POST, READBACK, *CAPTURE],
     "bloom": [*BLOOM, LINEAR, *SHADOW],
+    "outline": ["packages/gfx/outline.wgsl", *SHADOW],
     "effects": [*EFFECTS, EFFECT_RECORD, *SHADOW],
 }
 RUST = [f"{SOLVER}/{name}" for name in ("Cargo.toml", "Cargo.lock", "reuse.json", "src/lib.rs")]
 
 
+def public_shaders(paths):
+    """Only flat, portable names under the SDK's public shader directory."""
+    names = sorted(p for p in paths if p.startswith("packages/gfx/") and p.endswith(".wgsl"))
+    for path in names:
+        if not re.fullmatch(r"packages/gfx/[a-z][a-z0-9_-]*[.]wgsl", path):
+            raise ValueError(f"invalid public shader path: {path}")
+    return names
+
+
+def shader_sources(tree):
+    """Inspect NUL-delimited git ls-tree records from the pinned revision."""
+    paths = []
+    for entry in tree.split(b"\0"):
+        if not entry:
+            continue
+        header, raw = entry.split(b"\t", 1)
+        if not raw.endswith(b".wgsl"):
+            continue
+        if not header.startswith(b"100644 blob "):
+            raise ValueError(f"expected a regular shader source: {raw!r}")
+        paths.append(raw.decode())
+    return public_shaders(paths)
+
+
 def adapters_for(available):
+    registry = GFX_ADAPTERS.copy()
     # Original format 2 bloom kits only had the graded output.
     if LINEAR not in available:
-        return {**GFX_ADAPTERS, "bloom": [*BLOOM, *SHADOW]}
-    return GFX_ADAPTERS
+        registry["bloom"] = [*BLOOM, *SHADOW]
+    # Derive from the validated archive, never the installing checkout.
+    shaders = public_shaders(available)
+    if shaders:
+        if EFFECT_RECORD in available:
+            shaders = sorted(set(shaders).union(registry["effects"]))
+        registry["shaders"] = shaders
+    return registry
 
 
 def hosts(files):
@@ -137,6 +169,10 @@ def hosts(files):
                 or expected != {path: hashlib.sha256(files[path]).hexdigest() for path in EFFECT_INPUTS}):
             raise ValueError("effects provenance mismatch")
         graphics.extend([*EFFECTS, EFFECT_RECORD])
+    if "packages/gfx/outline.blood" in files or "packages/gfx/outline.wgsl" in files:
+        if set(GFX_ADAPTERS["outline"]).difference(files):
+            raise ValueError("incomplete outline host: missing outline or shadow shader")
+    graphics.extend(sorted(set(public_shaders(files)).difference(graphics)))
     groups = {"gfx": graphics, "physics": rust}
     for key, paths in PACKAGE_ADAPTERS.items():
         # Older host kits include steering.mjs without the query adapter.
@@ -317,6 +353,8 @@ def install(archive, dest, names, gfx_adapters=None):
         lock["gfx_adapters"] = sorted(set(gfx_adapters))
         available = lock["hosts"]["gfx"]
         registry = adapters_for(available)
+        if set(gfx_adapters).difference(registry):
+            raise ValueError("graphics shaders unavailable in this kit")
         paths = {path for name in gfx_adapters for path in registry[name]}
         if paths - available.keys():
             raise ValueError(f"graphics sources unavailable in this kit: {sorted(paths - available.keys())}")
@@ -375,12 +413,14 @@ def pack(output, with_hosts=False, with_extras=False):
             adapters.extend(family)
         for family in GRAPHICS:
             adapters.extend(family)
-        public = git("ls-tree", "-r", "--name-only", revision, "packages/gfx", "backends/gfx-web").decode().splitlines()
-        shaders = {p for p in public if p.endswith(".wgsl")}
+        shader_paths = shader_sources(git("ls-tree", "-rz", revision, "packages/gfx"))
+        adapters.extend(shader_paths)
+        # Browser backends still require explicit JS and WGSL pairs.
+        web = git("ls-tree", "-r", "--name-only", revision, "backends/gfx-web").decode().splitlines()
         registered = {p for paths in GFX_ADAPTERS.values() for p in paths}
-        missing = shaders - (registered & set(adapters))
+        missing = {p for p in web if p.endswith(".wgsl")} - (registered & set(adapters))
         if missing:
-            raise ValueError(f"register public shaders in the host archive and a graphics adapter: {sorted(missing)}")
+            raise ValueError(f"register browser shaders with their adapters: {sorted(missing)}")
     members = list(packages.values())
     snapshot = git("archive", "--format=tar", revision, *members, *NOTICES, *adapters)
     files = {}
@@ -399,6 +439,8 @@ def pack(output, with_hosts=False, with_extras=False):
              if not name.endswith(".blood") or name in EFFECT_INPUTS}
     files.update(blood)
     if with_hosts:
+        if public_shaders(files) != shader_paths:
+            raise ValueError("public shaders missing from source snapshot")
         record = json.loads(git("show", f"{revision}:examples/draw/reuse.json"))
         selected = {key: record[key] for key in ("upstream", "revision", "license", "notices")}
         selected["components"] = [item for item in record["components"]
@@ -431,7 +473,7 @@ if __name__ == "__main__":
     mode.add_argument("--inventory", action="store_true", help="verify and list packaged capabilities as JSON")
     mode.add_argument("--audit", type=Path, help="verify installed sources against archive and selection")
     mode.add_argument("--install", type=Path, help="install from archive into new directory")
-    parser.add_argument("--gfx-adapter", action="append", choices=sorted(GFX_ADAPTERS),
+    parser.add_argument("--gfx-adapter", action="append", choices=sorted([*GFX_ADAPTERS, "shaders"]),
                         help="select a graphics host family with --package gfx (repeatable)")
     parser.add_argument("--package", action="append", choices=sorted(SELECTABLE))
     parser.add_argument("--with-hosts", action="store_true", help="include Rapier, Detour, browser navigation, platform, audio and graphics adapter sources")

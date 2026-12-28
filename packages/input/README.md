@@ -137,3 +137,22 @@ the sampler. Contextual touch bindings release on cancellation.
 caller-owned contact scratch space. Discard scratch after failure. Read the
 [example and host limits](../../examples/platform-only/GESTURES.md) before
 exchanging recordings.
+
+## Sharing one window between controllers
+
+Build a roster with `pad_slot` for each logical ID (1–8). Keep the full
+roster in one stream. `claim_pad(mut slots,logical,device)` accepts a free
+seat and an unassigned session ID, including zero. Missing seats, repeated
+joins, duplicate IDs, occupied seats and malformed rosters return false
+without changing ownership. The caller chooses which event means join.
+
+Feed controller events to `route_pad` on every slot in order. Removal or a
+fresh add for an assigned device clears that slot. Deliver the resulting
+logical event to its bindings. To forget a controller on blur, queue loss
+or explicit transfer, deliver the release from `assign_pad(mut slot,.None,t)`
+before accepting another join. Direct assignment remains available for
+intentional sharing. Never use an index or model name as persistent identity.
+Hosts cannot detect an identical swap if every lifecycle edge was missed.
+
+[Two-seat replay](../../examples/platform-runner/local/README.md) shows
+distinct controls and contexts under one application's event stream.

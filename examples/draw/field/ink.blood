@@ -1,0 +1,142 @@
+namespace field
+
+/// Eight words per box. Keep the scene in a caller-owned storage upload.
+priv fn brick(mut data:[u32],pos:[f32;3],size:[f32;3],paint:u32) {
+    let start=16+8*data[3].to_u64()
+    for i in 0..3 {
+        data[start+i]=pos[i].to_bits()
+        data[start+4+i]=size[i].to_bits()
+    }
+    data[start+3]=paint
+    data[start+7]=0
+    data[3]=data[3]+1
+}
+
+priv fn pine(mut data:[u32],x:f32,z:f32,h:f32) {
+    brick(mut data,[x,1.5,z],[0.19,1.1,0.19],6)
+    for i in 0..3 {
+        let k=i.to_f32()
+        let w=h*(0.55-0.12*k)
+        brick(mut data,[x,1.62+k*h*0.31,z],[w,h*0.4,w],if i==2 {5} else {4})
+    }
+}
+
+priv fn beacon(mut data:[u32]) {
+    data[3]=0
+    brick(mut data,[0.0,-0.34,0.0],[14.0,0.67,10.0],0)
+    brick(mut data,[0.0,0.33,0.0],[8.0,0.84,5.0],1)
+    brick(mut data,[0.0,0.91,0.0],[7.6,0.34,4.6],5)
+    // Lantern gallery and stepped roof.
+    for i in 0..4 {
+        let a=i.to_f32()
+        let w=2.1-0.16*a
+        brick(mut data,[-0.8,1.7+a*1.15,-0.3],[w,1.16,w],if i%2==0 {2} else {3})
+        brick(mut data,[-0.8,1.63+a*1.15,0.76-0.08*a],[0.32,0.56,0.08],6)
+    }
+    brick(mut data,[-0.8,5.89,-0.3],[2.46,0.32,2.46],6)
+    brick(mut data,[-0.8,6.52,-0.3],[1.23,1.0,1.23],7)
+    for i in 0..4 {
+        let x=if i%2==0 {-1.45f32} else {-0.15f32}
+        let z=if i<2 {-0.95f32} else {0.35f32}
+        brick(mut data,[x,6.5,z],[0.12,1.0,0.12],6)
+        let w=2.0-0.46*i.to_f32()
+        brick(mut data,[-0.8,7.12+0.21*i.to_f32(),-0.3],[w,0.22,w],3)
+    }
+    brick(mut data,[-0.8,8.23,-0.3],[0.09,0.92,0.09],6)
+    brick(mut data,[-0.25,8.42,-0.3],[1.05,0.47,0.06],3)
+    // Boathouse, jetty and stairs.
+    brick(mut data,[1.67,1.9,0.5],[1.93,1.7,1.8],2)
+    brick(mut data,[1.67,1.72,1.43],[0.6,1.28,0.09],6)
+    brick(mut data,[2.67,1.94,0.45],[0.09,0.67,0.76],7)
+    for i in 0..5 {
+        let k=i.to_f32()
+        brick(mut data,[1.67,2.84+k*0.19,0.5],[2.48-0.5*k,0.21,2.19],3)
+        brick(mut data,[1.67,0.99-k*0.2,1.83+0.38*k],[1.18,0.22,0.39],8)
+    }
+    brick(mut data,[3.46,0.18,3.89],[4.8,0.3,1.06],8)
+    for i in 0..4 {
+        let x=1.27+1.44*i.to_f32()
+        brick(mut data,[x,0.28,4.37],[0.21,0.76,0.21],6)
+    }
+    pine(mut data,-2.94,-1.4,3.28)
+    pine(mut data,-3.18,0.58,2.05)
+    pine(mut data,-2.35,1.65,1.22)
+    pine(mut data,2.94,-1.20,2.71)
+    pine(mut data,1.33,-1.51,1.90)
+    for i in 0..9 {
+        let k=i.to_f32()
+        let z=if i%2==0 {-3.1f32} else {3.51f32}
+        brick(mut data,[-5.73+1.18*k,0.065,z-0.13*k],[0.86,0.28,0.62],1)
+    }
+}
+
+@export("ink_plan")
+pub fn ink_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,angle:u32,radius:u32,mode:u32,inspect:u32) -> u32 {
+    if ops.len<24 || data.len<1040 || angle>90 || radius<1 || radius>4 || mode>3 || phase>4 || inspect>1 { return 0 }
+    if phase==0 {
+        beacon(mut data)
+        ops[0]=gfx.buffer(1,gfx.BufferDesc {bytes:4096})
+        ops[1]=gfx.buffer(2,gfx.BufferDesc {bytes:16,uniform:true})
+        ops[2]=gfx.buffer(3,gfx.BufferDesc {bytes:32,uniform:true})
+        ops[3]=gfx.hdr_texture(4,640,384)
+        ops[4]=gfx.depth_texture(5,640,384)
+        ops[5]=gfx.hdr_texture(6,640,384)
+        ops[6]=gfx.pass_pipeline(7,gfx.PassPipeline {shader:0,depth:true,offscreen:true,hdr:true})
+        ops[7]=gfx.typed_group(8,gfx.BindDesc {pipeline:7,resources:[1,2,0,0]},[.Storage,.Uniform,.Empty,.Empty])
+        ops[8]=gfx.pass_pipeline(9,gfx.PassPipeline {shader:1,offscreen:true,hdr:true})
+        ops[9]=gfx.outline_group(10,gfx.OutlineInputs {pipeline:9,color:4,depth:5,uniform:3})
+        ops[10]=gfx.render_pipeline(11,2)
+        ops[11]=gfx.typed_group(12,gfx.BindDesc {pipeline:11,resources:[6,0,0,0]},[.HDR2D,.Empty,.Empty,.Empty])
+        if inspect==1 {
+            ops[12]=gfx.buffer(13,gfx.BufferDesc {bytes:3932160})
+            ops[13]=gfx.compute_pipeline(14,3)
+            ops[14]=gfx.typed_group(15,gfx.BindDesc {pipeline:14,resources:[4,5,13,0]},[.HDR2D,.Depth,.Storage,.Empty])
+        }
+        let n=12+3*inspect.to_u64()
+        ops[n]=gfx.upload(1,0,64,32*data[3])
+        ops[n+1]=gfx.finish()
+        return n.to_u32()+2
+    }
+    if phase==4 {
+        let n=12+3*inspect.to_u64()
+        for i in 0..n { ops[i]=gfx.dispose((n-i).to_u32()) }
+        ops[n]=gfx.finish()
+        return n.to_u32()+1
+    }
+    if phase==3 {
+        if inspect==0 { return 0 }
+        ops[0]=gfx.dispatch(gfx.Dispatch {group:15,x:80,y:48})
+        ops[1]=gfx.finish()
+        return 2
+    }
+    let style=gfx.OutlineStyle {ink:[0.008,0.014,0.039],radius,threshold:0.006,feather:0.012}
+    if mode==0 { style.opacity=0.0 }
+    if mode==2 {
+        style.ink=[1.0,0.82,0.42]
+        style.opacity=0.8
+    }
+    if mode==3 {
+        style.reversed=true
+        style.feather=0.0
+    }
+    ops[0]=gfx.outline_style(mut data,3,16,style)
+    let n=1u64
+    if phase==1 {
+        let a=angle.to_f32()*0.0174532925
+        data[0]=std.f32.cos(a).to_bits()
+        data[1]=std.f32.sin(a).to_bits()
+        data[2]=0
+        ops[1]=gfx.upload(2,0,0,16)
+        ops[2]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:4,clear:0xaad9edff},
+            depth:gfx.DepthAttachment {target:5}})
+        ops[3]=gfx.render(gfx.Render {group:8,vertices:36,instances:data[3]})
+        ops[4]=gfx.end_pass()
+        n=5
+    }
+    ops[n]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:6}})
+    ops[n+1]=gfx.outline_draw(10,640,384)
+    ops[n+2]=gfx.end_pass()
+    ops[n+3]=gfx.render_matched(gfx.Render {group:12,vertices:3},640,384)
+    ops[n+4]=gfx.finish_at(640,384)
+    n.to_u32()+5
+}

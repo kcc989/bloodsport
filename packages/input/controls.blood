@@ -197,6 +197,52 @@ pub fn assign_pad(mut slot:PadSlot,device:Option<u64>,stamp:u64) -> Event {
     Event {kind:.PadRemoved,device:slot.logical.to_u64(),t_ns:stamp}
 }
 
+/// Opt-in exclusive join for one local stream. Pass the entire roster.
+/// A failed join never replaces an owner or releases a held action.
+/// Use assign_pad(None) and deliver its release before reassigning.
+pub fn claim_pad(mut slots:[PadSlot],logical:u32,device:u64) -> bool {
+    if slots.len()>8 { return false }
+    let target = slots.len()
+    for i in 0..slots.len() {
+        if slots[i].logical==logical {
+            if slots[i].current is .Some(_) { return false }
+            target = i
+        }
+        if slots[i].current is .Some(id) {
+            if id==device { return false }
+        }
+        for j in 0..i {
+            if slots[i].logical==slots[j].logical { return false }
+            if slots[i].current is .Some(a) {
+                if slots[j].current is .Some(b) {
+                    if a==b { return false }
+                }
+            }
+        }
+    }
+    if target==slots.len() { return false }
+    slots[target].current = .Some(device)
+    true
+}
+
+test "exclusive roster rejects duplicates and reassignment until unplug or release" {
+    let slots = [PadSlot {logical:5},PadSlot {logical:2}]
+    assert !claim_pad(mut slots,1,0u64)
+    assert claim_pad(mut slots,2,0u64)
+    assert !claim_pad(mut slots,5,0u64)
+    assert !claim_pad(mut slots,2,33u64)
+    assert claim_pad(mut slots,5,33u64)
+    let e = Event {kind:.PadAdded,device:0u64,t_ns:4u64}
+    assert route_pad(mut slots[1],e) is .Some(_)
+    e.kind = .PadDown
+    assert route_pad(mut slots[1],e) is .None
+    assert claim_pad(mut slots,2,0u64)
+    let release = assign_pad(mut slots[0],.None,5u64)
+    assert release.device==5 && !claim_pad(mut slots,5,0u64)
+    slots[1] = slots[0]
+    assert !claim_pad(mut slots,5,4u64)
+}
+
 /// Filter a raw pad stream. Call once per slot for controller events only.
 /// Removal and index reuse invalidate the old assignment.
 pub fn route_pad(mut slot:PadSlot,event:Event) -> Option<Event> {

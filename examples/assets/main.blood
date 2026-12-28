@@ -2,6 +2,7 @@ namespace asset_demo
 
 pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, bloodshot.Error } {
     check_sparse()?
+    check_channels()?
     check_uri()?
     let box = std.sys.Fs.read("BoxTextured.glb")?
     let scene = assets.load_scene(box.view_of(),.None)?
@@ -26,6 +27,17 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, blood
     let short = try { let _ = assets.load_external_mesh(json.view_of(),uri,bin[0..bin.len()-1],assets.Primitive {})?; false }
         catch { bloodshot.Error { .. } => true }
     assert mismatch && short
+    let mapped = std.sys.Fs.read("mapped.glb")?
+    let placed = assets.load_scene(mapped.view_of(),.None)?
+    let original = assets.cook_base_uv(placed[0],mesh)?
+    let baked = assets.cook_base_uv(placed[1],mesh)?
+    let prepared = assets.prepare_glb(mapped.view_of(),1048576)?
+    let other = assets.cook_base_uv(prepared.material(2,1)?,mesh)?
+    for i in 0..24 {
+        assert original[i].u==mesh.uvs[i].u && original[i].v==1.0-mesh.uvs[i].v
+        assert baked[i].u==1.0-original[i].u && baked[i].v==0.5*original[i].v+0.25
+        assert other[i].u==baked[i].u && other[i].v==baked[i].v
+    }
     let multiple = std.sys.Fs.read("multiple.glb")?
     let parts = assets.load_scene(multiple.view_of(),.Some(0))?
     assert parts.len() == 4 && parts[3].node == 2 && parts[3].part == 1
@@ -138,4 +150,37 @@ priv fn check_uri() needs { std.sys.Fs } fails { std.sys.IoError,bloodshot.Error
     } else { assert false }
     let mesh = assets.load_external_mesh(doc.view_of(),"BoxTextured0.bin",bin.view_of(),assets.Primitive {})?
     assert mesh.positions.len() == 24 && mesh.indices.len() == 36
+}
+
+priv fn check_channels() needs { std.sys.Fs } fails { std.sys.IoError,bloodshot.Error } {
+    let bytes = std.sys.Fs.read("channels.glb")?
+    let file = assets.prepare_glb(bytes.view_of(),1048576)?
+    let mesh = file.mesh(0,0)?
+    assert file.texture_channel(0,0,.Emissive)? is .None
+    if file.texture_channel(0,0,.BaseColor)? is .Some(b) {
+        assert b.srgb && b.coord_set==1 && b.uvs.len()==24
+        assert b.uvs[0].u==0.75 && b.uvs[0].v==0.125
+    } else { assert false }
+    if file.texture_channel(0,0,.Normal)? is .Some(n) {
+        assert !n.srgb && n.normal_scale==0.4 && n.coord_set==1
+        assert n.uvs[0].u==1.0 && n.uvs[0].v==0.0
+    } else { assert false }
+    if file.texture_channel(0,0,.Occlusion)? is .Some(o) {
+        assert !o.srgb && o.strength==0.25 && o.coord_set==0
+    } else { assert false }
+    if file.texture_channel(0,0,.MetallicRoughness)? is .Some(p) {
+        assert !p.srgb && p.metallic==0.75 && p.roughness==0.5 && p.coord_set==0
+        for i in 0..24 {
+            assert p.uvs[i].u==mesh.uvs[i].u && p.uvs[i].v==1.5-mesh.uvs[i].v
+        }
+    } else { assert false }
+    let legacy = try { let _ = file.material(1,0)?; false } catch { bloodshot.Error { .. }=>true }
+    assert legacy
+    for i in 0..6 {
+        let bad = std.sys.Fs.read("badSlot$i.glb")?
+        let invalid = assets.prepare_glb(bad.view_of(),1048576)?
+        let refused = try { let _ = invalid.texture_channel(0,0,.Occlusion)?; false }
+            catch { bloodshot.Error { .. }=>true }
+        assert refused
+    }
 }

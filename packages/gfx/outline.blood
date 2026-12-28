@@ -1,0 +1,76 @@
+namespace gfx
+
+/// Color and depth must be stored, single-sample and the same dimensions.
+/// Use an offscreen HDR pipeline with outline.wgsl and a 32-byte uniform.
+pub struct OutlineInputs {
+    pub pipeline:u32
+    pub color:u32
+    pub depth:u32
+    pub uniform:u32
+}
+
+pub struct OutlineStyle {
+    pub ink:[f32;3]
+    pub opacity:f32 = 1.0
+    pub radius:u32 = 1
+    /// Positive second difference in device depth. A zero feather is a hard edge.
+    pub threshold:f32 = 0.01
+    pub feather:f32 = 0.01
+    pub reversed:bool = false
+}
+
+pub fn outline_group(id:u32,d:OutlineInputs) -> Command {
+    typed_group(id,BindDesc {pipeline:d.pipeline,resources:[d.color,d.depth,d.uniform,0]},
+        [.HDR2D,.Depth,.Uniform,.Empty])
+}
+
+/// Pack only after validating the complete style. Source offset is in bytes.
+pub fn outline_style(mut data:[u32],uniform:u32,offset:u32,s:OutlineStyle) -> Command {
+    let i=(offset/4).to_u64()
+    if uniform%64==0 || i+8>data.len || offset%4!=0 || s.radius<1 || s.radius>4 ||
+        !(s.opacity>=0.0 && s.opacity<=1.0 && s.threshold>=0.0 && s.threshold<=2.0 &&
+          s.feather>=0.0 && s.feather<=2.0) { return Command {} }
+    for v in s.ink { if !(v>=0.0 && v<=65504.0) { return Command {} } }
+    for j in 0..3 { data[i+j]=s.ink[j].to_bits() }
+    data[i+3]=s.opacity.to_bits()
+    data[i+4]=s.threshold.to_bits()
+    data[i+5]=s.feather.to_bits()
+    data[i+6]=s.radius
+    data[i+7]=if s.reversed {1} else {0}
+    upload(uniform,0,offset,32)
+}
+
+/// Issue inside a pass on a distinct linear HDR attachment.
+pub fn outline_draw(group:u32,width:u32,height:u32) -> Command {
+    render_matched_pair(Render {group,vertices:3},width,height)
+}
+
+test "outline validates style atomically and checks both attachments" {
+    let data=[42u32;9]
+    let style=OutlineStyle {ink:[0.0,1.0,2.0]}
+    assert outline_style(mut data,4,2,style).code==0
+    style.radius=5
+    assert outline_style(mut data,4,4,style).code==0
+    style.radius=1
+    style.ink[2]=std.f32.NAN
+    assert outline_style(mut data,4,4,style).code==0
+    for v in data { assert v==42 }
+    style.ink[2]=65504.0
+    assert outline_style(mut data,4,4,style).code==7
+    assert data[0]==42 && data[7]==1 && data[8]==0
+    let slots=[Command {};64]
+    let done=finish()
+    let end=end_pass()
+    let inputs=OutlineInputs {pipeline:5,color:1,depth:2,uniform:4}
+    let clear=begin_pass(Attachments {color:ColorAttachment {target:1}})
+    let out=begin_pass(Attachments {color:ColorAttachment {target:3}})
+    assert validate_stream(mut slots,[hdr_texture(1,4,3),depth_texture(2,4,2),hdr_texture(3,4,3),
+        buffer(4,BufferDesc {bytes:32,uniform:true}),pass_pipeline(5,PassPipeline {shader:0,offscreen:true,hdr:true}),
+        outline_group(6,inputs),clear,end,begin_depth(DepthAttachment {target:2}),end,done],[],1)
+    assert !validate_stream(mut slots,[out,outline_draw(6,4,3),end,done],[],0)
+    inputs.depth=7
+    assert validate_stream(mut slots,[depth_texture(7,4,3),outline_group(8,inputs),done],[],0)
+    assert !validate_stream(mut slots,[out,outline_draw(8,4,3),end,done],[],0)
+    assert validate_stream(mut slots,[begin_depth(DepthAttachment {target:7}),end,out,outline_draw(8,4,3),end,done],[],0)
+    assert !validate_stream(mut slots,[clear,outline_draw(8,4,3),end,done],[],0)
+}
