@@ -26,8 +26,8 @@ def sha(path):
 def artifacts(app, report):
     # Use fixed paths and directories, never filenames supplied by the report.
     paths = [app / p for p in ("report.json", "workspace.blood", "libtrace.so", "trace.h",
-                                "capture", "capture.c", "rebuild.py", "check.py")]
-    for sub in ("app", "sdk", "web"):
+                                "capture", "rebuild.py", "check.py")]
+    for sub in ("app", "native", "sdk", "web"):
         paths.extend(p for p in (app / sub).rglob("*") if p.is_file())
     for i in range(len(report["scenarios"])):
         paths.extend(app / f"{host}-{i}.png" for host in ("browser", "native"))
@@ -53,7 +53,7 @@ def verify(folder, digest, revision):
                        for k, p in lock["packages"].items())):
             raise ValueError(f"{name}: dependency or grant mismatch")
         adapter = "indexed" if name == "mobile" else "triangle"
-        if lock.get("gfx_adapters") != [adapter]:
+        if lock.get("gfx_adapters") != sorted([adapter, "native"]):
             raise ValueError(f"{name}: unexpected graphics adapter")
         cases = report["scenarios"]
         config = json.loads((app / "web/conformance.json").read_text())
@@ -105,7 +105,7 @@ def main(folder):
     summary["platform"] = dict(system=platform.system(), architecture=platform.machine(),
                                blood=subprocess.check_output(["blood", "--version"], text=True).strip(),
                                rust=subprocess.check_output(["rustc", "-V"], text=True).strip(),
-                               wgpu_native=sha(Path(os.environ["WGPU_HOME"]) / "lib/libwgpu_native.so"))
+                               bgpu=(Path(os.environ["WGPU_HOME"]) / "bgpu-revision").read_text().strip())
     summary["elapsed_seconds"] = round(time.monotonic()-start, 1)
     output = json.dumps(summary, indent=2)
     (folder / "matrix.json").write_text(output + "\n")

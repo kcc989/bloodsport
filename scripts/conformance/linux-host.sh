@@ -19,7 +19,7 @@ if [[ -z ${WGPU_HOME:-} ]]; then
     WGPU_HOME="$root/.tools/bgpu-v0.1.4"
     if [[ ! -d $WGPU_HOME ]]; then "$root/scripts/bgpu.sh"; fi
 fi
-[[ -f "$WGPU_HOME/lib/libwgpu_native.so" && -d "$WGPU_HOME/include/webgpu" ]] ||
+[[ -d "$WGPU_HOME/packages/bgpu" ]] ||
     fail 'Set WGPU_HOME to the prefix from scripts/bgpu.sh.'
 WGPU_HOME=$(realpath "$WGPU_HOME")
 export WGPU_HOME

@@ -1,0 +1,131 @@
+/// Replays the tape in all six modes and draws the given ticks: `capture TICK...`. It uses the same packets as steps.js.
+namespace rig_view
+
+priv const SIDE: u32 = 512
+priv const FRAMES: u64 = 120
+priv const VERTICES: u64 = 3716
+priv const INDICES: u64 = 12444
+priv const JOINTS: u64 = 41
+/// Floats of one trace row.
+priv const ROW: u64 = 40
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, physics.Solver, std.Log.Null } {
+        try {
+            run()?
+            0
+        } catch { Failed { what } => {
+            std.sys.Stdio.eprintln("Failed: $what")
+            1
+        } }
+    } }
+}
+
+priv struct Replay {
+    glb: Vec<u8>
+    keys: Vec<u8>
+    bind: Vec<Bind>
+    indices: Vec<u32>
+    trace: Vec<f32>
+    poses: Vec<Pose>
+}
+
+priv fn Replay.play(mut r: Replay, mode: u32) needs { physics.Solver } fails { Failed } {
+    expect(steps(r.glb, r.keys, mode, mut r.trace, mut r.poses) == 120, "the replay was refused")?
+}
+
+priv fn run() needs { bgpu.Gpu, physics.Solver, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    let ticks: Vec<u32> = []
+    while std.sys.Env.arg(ticks.len()) is .Some(text) {
+        let tick = try { std.num.parse_u32(text)? } catch { _ => fail Failed { what: "$text is not a tick" } }
+        expect(tick < 120, "a tick is after the tape")?
+        ticks.push(tick)
+    }
+    let r = load_replay()?
+    check_refusals(mut r)?
+    check_edits(mut r)?
+    say("All 120 native jump edits passed")?
+    let atlas = read_file("web/knight.rgba")?
+    let shader = try { std.sys.Fs.read_text("web/lit.wgsl")? } catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Failed { what: "cannot read web/lit.wgsl" } }
+    let c = open_capture(SIDE, SIDE)?
+    let done = try {
+        let mesh = gfx_native.LitMesh { indices: r.indices.clone(), tail: 6, stride: 3716, capacity: 1, receivers: 4, bind: gfx.row_bytes(r.bind), joints: 41, offsets: [] }
+        let style = gfx_native.LitStyle { atlas: gfx_native.LitMap { width: 1024, height: 1024, texels: move atlas } }
+        let .Some(pass) = gfx_native.LitPass.open(c.device, .Rgba8Unorm, SIDE, SIDE, 512, mesh, style, shader) else { fail Failed { what: "the pass was refused" } }
+        for mode in 0..6u32 {
+            let start = std.perf.now_ns()
+            r.play(mode)?
+            say("replay $mode ${ms(std.perf.now_ns() - start)}")?
+            save("trace-$mode.bin", std.slice.to_vec(bgpu.bytes_of(r.trace)))?
+            save("palette-$mode.bin", pose_bytes(r.poses))?
+            for tick in ticks { draw_tick(r, mut pass, c, mode, tick)? }
+        }
+        pass.close(c.device)
+    }
+    c.close()
+    done?
+}
+
+priv fn load_replay() -> Replay needs { std.sys.Fs } fails { Failed } {
+    let zero = [0.0f32; 3]
+    let r = Replay {
+        glb: read_file("web/steps.glb")?
+        keys: read_file("web/keys.bin")?
+        bind: Vec.filled(VERTICES, Bind { p: zero, joints: [0; 4], weights: [0.0; 4], rgb: 0 })
+        indices: Vec.filled(INDICES + 6, 0)
+        trace: Vec.filled(FRAMES * ROW, 0.0)
+        poses: Vec.filled(FRAMES * JOINTS, Pose { x: zero, y: zero, z: zero, origin: zero })
+    }
+    expect(r.keys.len() == FRAMES, "the tape has the wrong size")?
+    let counts = [0u32; 4]
+    expect(textured(r.glb, 50, mut r.bind, mut r.poses, mut r.indices, mut counts, 0.8) != 0, "the character was refused")?
+    expect(counts[0..3] == [3716, 12444, 41], "the character has other counts than expected")?
+    move r
+}
+
+priv fn check_refusals(mut r: Replay) needs { physics.Solver } fails { Failed } {
+    expect(steps(r.glb, r.keys[0..FRAMES - 1], 0, mut r.trace, mut r.poses) == 0, "a short tape was taken")?
+    expect(steps(r.glb, r.keys, 1, mut r.trace[0..FRAMES * ROW - 1], mut r.poses) == 0, "a short trace was taken")?
+}
+
+/// Tries a jump at each tick. A marker may change only after its last anchor released fully.
+priv fn check_edits(mut r: Replay) needs { physics.Solver } fails { Failed } {
+    for edit in 0..FRAMES {
+        let original = r.keys[edit]
+        r.keys[edit] = 3
+        r.play(5)?
+        for t in 0..FRAMES {
+            let row = r.trace[t * ROW..(t + 1) * ROW]
+            for x in row { expect(std.f32.is_finite(x), "a trace value is not finite")? }
+            expect(row[23] == r.keys[t].to_f32(), "the trace has another key")?
+            if t == 0 { continue }
+            let prior = r.trace[(t - 1) * ROW..t * ROW]
+            for leg in 0..2 {
+                let j = 8 + 16 * leg
+                expect(prior[j] == 0.0 || prior[j + 2] == row[j + 2], "a marker changed too early")?
+            }
+        }
+        r.keys[edit] = original
+    }
+}
+
+priv fn draw_tick(r: Replay, mut pass: gfx_native.LitPass, c: gfx_native.Capture, mode: u32, tick: u32) needs { bgpu.Gpu, std.Log, std.sys.Fs } fails { Failed } {
+    let vertices = Vec.filled(VERTICES + 4, gfx.LitVertex { position: [0.0; 3], rgb: 0 })
+    let view = [no_view()]
+    let joints = Vec.filled(JOINTS, no_joint())
+    expect(batch(r.bind, r.poses, mut vertices[0..4], mut view, mut joints, tick, 1, SIDE, SIDE, 0.86, 1, 1, 0.0) != 0, "no frame")?
+    let e = c.device.create_command_encoder()
+    let is_recorded = pass.encode(c.device, mut e, c.view(), gfx.row_bytes(view), gfx.row_bytes(vertices[0..4]), gfx.row_bytes(joints))
+    submit(c, move e)
+    expect(is_recorded, "the frame was refused")?
+    save("frame-$mode-$tick.rgba", read_image(c)?)?
+    save("gpu-$mode-$tick.bin", read_buffer(c, pass.vertices(), 0, 16 * VERTICES)?)?
+    expect(batch(r.bind, r.poses, mut vertices, mut view, mut joints, tick, 1, SIDE, SIDE, 0.86, 1, 0, 0.0) != 0, "no frame")?
+    save("cpu-$mode-$tick.bin", gfx.row_bytes(vertices[0..VERTICES]))?
+}
+
+priv fn pose_bytes(poses: [Pose]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in poses { for part in [p.x, p.y, p.z, p.origin] { for x in part { out.push_u32_le(x.to_bits()) } } }
+    out
+}

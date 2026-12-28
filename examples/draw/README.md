@@ -21,11 +21,9 @@ lost device stops the demo with a message. Reload to recreate the device.
 ## Native offscreen check
 
 The native library is [bgpu 0.1.4](https://github.com/Joseluk/bgpu/tree/v0.1.4)
-(MIT), a Blood port of wgpu. It has the C interface and library name of
-wgpu-native 29.0.1.1. `scripts/bgpu.sh` compiles it from commit
-`b8861d39cbf95a7ef74e9306b3cf249878486115` with the bootstrapped Blood, on
-Linux x86-64 or a Mac with Apple silicon. This external dependency is not
-redistributed.
+(MIT), a Blood port of wgpu. `scripts/bgpu.sh` gets its sources at commit
+`b8861d39cbf95a7ef74e9306b3cf249878486115`, and each native program compiles
+them into itself. The SDK does not redistribute them.
 
 ```sh
 scripts/bgpu.sh

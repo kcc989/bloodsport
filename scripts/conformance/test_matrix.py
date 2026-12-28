@@ -18,11 +18,11 @@ class SelectionTests(unittest.TestCase):
             lock = dict(revision="test", archive_sha256="kit",
                         hosts={p: {} for p in expected & {"gfx", "physics"}},
                         packages={p: dict(caps=[], allow_ffi=p == "physics") for p in expected})
-            lock["gfx_adapters"] = ["indexed" if name == "mobile" else "triangle"]
+            lock["gfx_adapters"] = ["indexed", "native"] if name == "mobile" else ["native", "triangle"]
             (sdk / "sdk.lock.json").write_text(json.dumps(lock))
             app = sdk.parent
             (app / "web").mkdir()
-            for path in ("libtrace.so", "web/app.wasm", "capture", "trace.h", "capture.c",
+            for path in ("libtrace.so", "web/app.wasm", "capture", "trace.h",
                          "workspace.blood", "rebuild.py", "check.py", "native-0.png", "browser-0.png"):
                 (app / path).write_bytes(b"fixture")
             (app / "web/conformance.json").write_text(json.dumps(dict(

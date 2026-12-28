@@ -7,7 +7,7 @@ observations. See `record_suites` for the filename mapped to each live player. A
 ## Exercise a native window on Linux
 
 Build [Launch](../../../examples/interactive-platform/README.md) with its
-native toolchain, including SDL2 and wgpu-native. Install Xvfb, xwininfo,
+native toolchain, including SDL2 and bgpu. Install Xvfb, xwininfo,
 libX11, libXtst and Python Pillow with XCB support.
 
 ```sh

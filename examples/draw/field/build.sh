@@ -6,7 +6,7 @@ sdk=$(cd "${FIELD_SDK:-$root}" && pwd)
 if [[ -n ${FIELD_SDK:-} ]]; then
   test -f "$sdk/sdk.lock.json"
   (cd "$sdk" && shasum -a 256 -c SHA256SUMS >/dev/null)
-  for file in packages/gfx/extract_particles.py backends/gfx-web/{commands,readback}.js backends/gfx-wgpu/{commands,capture}.h; do
+  for file in packages/gfx/extract_particles.py backends/gfx-web/{commands,readback}.js; do
     test -f "$sdk/$file" || { echo "Missing $file. Install gfx with the commands and shaders adapters." >&2; exit 1; }
   done
 fi

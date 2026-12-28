@@ -54,15 +54,11 @@ SELECTABLE = PUBLIC | HOST_PACKAGES.keys() | EXTRAS.keys() | COMBINED.keys()
 AUDIO_WEB = ["backends/audio-web/" + name for name in
              ("output.mjs", "output.d.mts", "pcm16.mjs", "pcm16.d.mts", "queue-processor.mjs")]
 SOLVER = "backends/physics-rapier"
-TRIANGLE = ["backends/gfx-web/triangle.js", "backends/gfx-wgpu/triangle.h",
-            "backends/gfx-wgpu/capture.h", "vendor/bloodshot/src/linux/compute_instance.h",
-            "vendor/bloodshot/src/linux/geometry.wgsl.inc"]
-INDEXED = ["backends/gfx-web/list.js", "backends/gfx-web/list.wgsl",
-           "backends/gfx-wgpu/list.h", "backends/gfx-wgpu/resources.h"]
+TRIANGLE = ["backends/gfx-web/triangle.js", "vendor/bloodshot/src/linux/geometry.wgsl.inc"]
+INDEXED = ["backends/gfx-web/list.js", "backends/gfx-web/list.wgsl"]
 LIT = ["backends/gfx-web/lit.js", "backends/gfx-web/lit.wgsl"]
 MESH = ["backends/gfx-web/mesh.js", "backends/gfx-web/mesh.wgsl"]
-POST = ["backends/gfx-web/post.js", "backends/gfx-wgpu/post.h"]
-LIT_NATIVE = ["backends/gfx-wgpu/lit.h"]
+POST = ["backends/gfx-web/post.js"]
 SHADOW = ["packages/gfx/shadow.wgsl"]
 BLOOM = ["packages/gfx/bloom" + suffix + ".wgsl"
          for suffix in ("", "_extract", "_reduce", "_expand", "_grade")]
@@ -74,7 +70,7 @@ EFFECT_RECORD = "packages/gfx/effects.sources.json"
 EFFECTS = ["packages/gfx/particles.wgsl", "packages/gfx/decal.wgsl",
            "packages/gfx/extract_particles.py", *EFFECT_INPUTS]
 TEXTURE = "packages/assets/cook_texture.py"
-COMMANDS = ["backends/gfx-web/commands.js", "backends/gfx-wgpu/commands.h"]
+COMMANDS = ["backends/gfx-web/commands.js"]
 # A Blood package that needs bgpu's packages beside it. It is not a workspace member here,
 # and an install gets it only when it names the adapter.
 NATIVE = ["backends/gfx-native/" + name for name in (
@@ -82,18 +78,17 @@ NATIVE = ["backends/gfx-native/" + name for name in (
     "triangle.blood", "build.sh")]
 # The same for programs with a window. It also needs the platform_native package.
 WINDOW = ["backends/gfx-window/package.blood", "backends/gfx-window/screen.blood"]
-GRAPHICS = (INDEXED, COMMANDS, LIT, MESH, POST, LIT_NATIVE, NATIVE, WINDOW, SHADOW, BLOOM)
+GRAPHICS = (INDEXED, COMMANDS, LIT, MESH, POST, NATIVE, WINDOW, SHADOW, BLOOM)
 READBACK = "backends/gfx-web/readback.js"
-CAPTURE = ["backends/gfx-wgpu/capture.h", "vendor/bloodshot/src/linux/compute_instance.h"]
 GFX_ADAPTERS = {
     "triangle": TRIANGLE,
-    "commands": [*COMMANDS, READBACK, *CAPTURE],
+    "commands": [*COMMANDS, READBACK],
     "native": NATIVE,
     "window": [*NATIVE, *WINDOW],
-    "indexed": [*INDEXED, *CAPTURE],
-    "lit": [*LIT, *LIT_NATIVE, "backends/gfx-wgpu/resources.h", *CAPTURE],
+    "indexed": INDEXED,
+    "lit": LIT,
     "mesh": MESH,
-    "post": [*POST, READBACK, *CAPTURE],
+    "post": [*POST, READBACK],
     "bloom": [*BLOOM, LINEAR, *SHADOW],
     "outline": ["packages/gfx/outline.wgsl", *SHADOW],
     "effects": [*EFFECTS, EFFECT_RECORD, *SHADOW],
@@ -200,12 +195,7 @@ def hosts(files):
 def check_graphics(files, graphics):
     # Check sibling ES imports against the explicit source list, including
     # archives made before command readback was a separate module.
-    filenames = {Path(path).name for path in graphics}
     for path in graphics:
-        if path.endswith(".h"):
-            for source in re.findall(r'^\s*#(?:include|embed)\s+"([^"]+)"', files[path].decode(), re.M):
-                if source not in filenames:
-                    raise ValueError(f"unpackaged graphics header dependency: {path} requires {source}")
         if path.endswith(".js"):
             for source in re.findall(r"""(?:from|import)\s*["']\./([^"']+)["']""", files[path].decode()):
                 if "backends/gfx-web/" + source not in graphics:

@@ -1,0 +1,124 @@
+/// Draws one image with the lit pass, for the material tests.
+namespace asset_gpu
+
+fn map(texels: [u8], width: u32, height: u32) -> gfx_native.LitMap {
+    if texels.is_empty() { gfx_native.LitMap {} } else { gfx_native.LitMap { width, height, texels: std.slice.to_vec(texels) } }
+}
+/// The maps of a surface need a normal map. One white texel has no effect with a scale of 0.
+priv fn white() -> gfx_native.LitMap { gfx_native.LitMap { width: 1, height: 1, texels: [255, 255, 255, 255] } }
+
+priv fn word(bytes: [u8], at: u64) -> u32 { bytes[at].to_u32() | (bytes[at + 1].to_u32() << 8) | (bytes[at + 2].to_u32() << 16) | (bytes[at + 3].to_u32() << 24) }
+
+/// One joint at rest, and one morph target without weight.
+const REST: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+priv fn upload(mut p: gfx_native.LitPass, d: bgpu.Device, packet: [u8]) -> Option<gfx_native.LitDraw> needs { bgpu.Gpu, std.Log } {
+    p.upload(d, packet, [], bgpu.bytes_of(REST), [0.0])
+}
+
+priv fn draw(mut p: gfx_native.LitPass, c: gfx_native.Capture, packet: [u8], mut out: [u8]) needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let .Some(d) = upload(mut p, c.device, packet) else { fail Failed { what: "the packet was refused" } }
+    let encoder = c.device.create_command_encoder()
+    let is_recorded = p.record(mut encoder, d, c.view())
+    let _ = c.device.submit([encoder.finish()])
+    expect(is_recorded, "the draw was refused")?
+    read_pixels(c, .Some(c.texture()), mut out)?
+}
+
+fn text(code: [u8]) -> str fails { Failed } { try { std.text.from_utf8_slice(code)? } catch { _ => fail Failed { what: "the shader is not text" } } }
+
+/// Draws a card in front of a wall. `spots` can have three packets with a moving spot light, and then `sequence` gets their images.
+@export("asset_draw_mask")
+pub fn draw_mask(is_lenient: u32, shader: [u8], bind: [u8], frames: [f32], packet: [u8], color: [u8], side: u32, mut out: [u8], spots: [u8], mut sequence: [u8], mut why: [u8]) -> u32 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
+        finish(try {
+            let c = open_capture(512, 256, is_lenient != 0, bgpu_types.Features {})?
+            let done = try { mask(c, text(shader)?, bind, frames, packet, map(color, side, side), mut out, spots, mut sequence)? }
+            c.close()
+            done?
+        }, mut why)
+    } }
+}
+
+priv fn open_mask(c: gfx_native.Capture, shader: str, bind: [u8], frames: [f32], color: gfx_native.LitMap, has_spot_shadow: bool) -> gfx_native.LitPass needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let mesh = gfx_native.LitMesh { indices: [0, 1, 2, 2, 3, 0, 4, 5, 6, 6, 7, 4], stride: 8, capacity: 1, bind: std.slice.to_vec(bind), joints: 1, offsets: std.slice.to_vec(frames) }
+    let surface = gfx_native.LitSurface { normal: white(), has_spot_shadow, has_cutouts: true }
+    let style = gfx_native.LitStyle { atlas: color.clone(), format: .Srgb8, has_frames: true, surface: .Some(surface) }
+    let budget = gfx_native.LitBudget { initial: 16 << 20, frame: 2048 }
+    let .Some(p) = gfx_native.LitPass.open(c.device, .Rgba8Unorm, 512, 256, 1024, mesh, style, shader, budget) else { fail Failed { what: "the pass did not open" } }
+    p
+}
+
+/// Whether the pass refuses the packet with a negative number at this byte.
+priv fn refuses_negative(mut p: gfx_native.LitPass, c: gfx_native.Capture, packet: [u8], at: u64) -> bool needs { bgpu.Gpu, std.Log } {
+    let bad = std.slice.to_vec(packet)
+    let _ = std.slice.copy_bytes(mut bad[at..at + 4], bgpu.bytes_of([-1.0f32]))
+    upload(mut p, c.device, bad) is .None
+}
+
+priv fn mask(c: gfx_native.Capture, shader: str, bind: [u8], frames: [f32], packet: [u8], color: gfx_native.LitMap, mut out: [u8], spots: [u8], mut sequence: [u8]) needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let p = open_mask(c, shader, bind, frames, color, false)?
+    draw(mut p, c, packet, mut out)?
+    expect(refuses_negative(mut p, c, packet, 576), "a negative cutoff was accepted")?
+    expect(upload(mut p, c.device, packet[0..604]) is .None, "a short packet was accepted")?
+    if spots.is_empty() {
+        p.close(c.device)
+        return
+    }
+    expect(upload(mut p, c.device, spots[0..1440]) is .None, "a pass without a spot shadow took a spot light")?
+    p.close(c.device)
+    p = open_mask(c, shader, bind, frames, color, true)?
+    let size = out.len()
+    for k in 0..3 {
+        let row = spots[k * 1440..(k + 1) * 1440]
+        draw(mut p, c, row, mut sequence[k * size..(k + 1) * size])?
+        if k == 0 {
+            expect(refuses_negative(mut p, c, row, 1408), "a negative bias was accepted")?
+            expect(upload(mut p, c.device, row[0..1376]) is .None, "a short spot packet was accepted")?
+        }
+    }
+    // The first light and the packet without a spot light give the same images again.
+    let image = Vec.filled(size, 0u8)
+    draw(mut p, c, spots[0..1440], mut image)?
+    expect(image == sequence[0..size], "the first spot light gave another image")?
+    draw(mut p, c, packet, mut image)?
+    expect(image == out, "the packet without a spot light gave another image")?
+    p.close(c.device)
+}
+
+/// Draws a mesh of `gfx` with its base color and up to three maps. A map without texels has no effect.
+@export("asset_draw_surface")
+pub fn draw_surface(is_lenient: u32, shader: [u8], bind: [u8], frames: [f32], packet: [u8], shadow_size: u32, color: [u8], width: u32, height: u32, normal: [u8], normal_width: u32, normal_height: u32, orm: [u8], orm_width: u32, orm_height: u32, glow: [u8], glow_width: u32, glow_height: u32, mut out: [u8], mut why: [u8]) -> u32 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
+        finish(try {
+            let style = gfx_native.LitStyle {
+                atlas: map(color, width, height)
+                format: .Srgb8
+                filter: .Linear
+                address: .Repeat
+                cull: .Some(.Back)
+                has_frames: true
+                surface: .Some(gfx_native.LitSurface {
+                    normal: if normal.is_empty() { white() } else { map(normal, normal_width, normal_height) }
+                    metallic_roughness: map(orm, orm_width, orm_height)
+                    emissive: map(glow, glow_width, glow_height)
+                })
+            }
+            let c = open_capture(384, 384, is_lenient != 0, bgpu_types.Features {})?
+            let done = try { surface(c, text(shader)?, bind, frames, packet, shadow_size, style, mut out)? }
+            c.close()
+            done?
+        }, mut why)
+    } }
+}
+
+priv fn surface(c: gfx_native.Capture, shader: str, bind: [u8], frames: [f32], packet: [u8], shadow_size: u32, style: gfx_native.LitStyle, mut out: [u8]) needs { bgpu.Gpu, std.Log } fails { Failed } {
+    expect(packet.len() >= 160, "the packet is too short")?
+    let stride = word(packet, 96)
+    let n = stride.to_u64()
+    expect(n > 0 && n <= 1048576 && bind.len() >= 48 * n && frames.len() >= 16 * n, "the mesh is too short")?
+    let mesh = gfx_native.LitMesh { indices: [i for i in 0..stride], stride, capacity: 1, bind: std.slice.to_vec(bind[0..48 * n]), joints: 1, offsets: std.slice.to_vec(frames[0..16 * n]) }
+    let budget = gfx_native.LitBudget { initial: 96 << 20, frame: 2048 }
+    let .Some(p) = gfx_native.LitPass.open(c.device, .Rgba8Unorm, 384, 384, shadow_size, mesh, style, shader, budget) else { fail Failed { what: "the pass did not open" } }
+    draw(mut p, c, packet, mut out)?
+    p.close(c.device)
+}

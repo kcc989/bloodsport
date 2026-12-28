@@ -83,8 +83,8 @@ def native(request):
             with tempfile.TemporaryDirectory() as tmp:
                 raw, info = failure_pixels.render(Path(tmp), Path.cwd() / "app", data, SIZE)
                 if request["pin_renderer"]:
-                    renderer = dict(api="wgpu-native", adapter=info["renderer"], kind=info["adapter_type"],
-                                    runtime=info["files"]["libwgpu_native.so"])
+                    renderer = dict(api="bgpu", adapter=info["renderer"], kind=info["adapter_type"],
+                                    runtime=info["files"]["readback"])
                     if provenance.setdefault("renderer", renderer) != renderer:
                         raise ValueError("native renderer changed during recording")
                     provenance["source"]["shader"] = info["files"]["geometry.wgsl.inc"]
