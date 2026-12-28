@@ -126,3 +126,65 @@ predating per-tick PNG receipts need a fresh capture for this comparison.
 
 Run `python3 tools/cli/test_object_diff.py` from the checkout to exercise
 both hosts, MCP, stale identities, hidden properties and corrupted PNGs.
+
+## Sweep registered presets
+
+Keep the two builds and shell variables from the first example. Compare
+three scale presets using the same two seeded cursor movements on both
+hosts. Recheck the native receipt, then replay a single Chromium trial
+on native.
+
+```sh
+for host in native web; do
+  "$cli" record --suite "$demo/sweep.json" --adapter "$demo/sweep-$host" \
+    --sweep "$demo/plan.json" --allow-tuning --private-traces --output "grid-$host"
+done
+"$cli" record --suite "$demo/sweep.json" --adapter "$demo/sweep-native" \
+  --sweep grid-native/receipt.json --allow-tuning --output verified
+"$cli" replay grid-web/01.trace.json --adapter "$demo/sweep-native" --allow-tuning
+```
+
+The [application](player.py) measures the absolute error in the gap
+between the triangle and the nearest left or right viewport edge,
+`abs(min(x, 640-x) - radius - 50)`. The target is a 50-pixel margin.
+Seeds 2 and 3 exercise x positions 140 and 180. The mean errors in
+ascending order are medium 20 px, full 34 px and compact 38 px. This
+ranking describes only the selected metric.
+
+1. In [the suite](sweep.json), declare a `record_sweep` revision, tracked
+   object, numeric preset field and initial value, eligible public metrics,
+   setup action and 1–32 ordinary actions in the corpus. Supply stable
+   adapter provenance including build identity. Bump the revision when
+   changing the contract.
+2. In [the plan](plan.json), pin that revision and the expected object
+   generation. Choose 2–8 distinct registered presets for the field and
+   1–4 distinct unsigned 64-bit seeds, up to 16 trials. The audit generator
+   hashes each seed and step index to choose from the sorted corpus. Seeds
+   control the input sequence only. The app owns all internal randomness.
+3. Tick 0 runs setup. Tick 1 applies one preset through the normal tuning
+   permission and readback checks. The next 1–6 actions run in order.
+   Pick up to three increasing capture indices, or use `"frames":[]`.
+   Ranking averages the final numeric observation over seeds, using exact
+   decimal fractions before displaying means. Choose `min` or `max`.
+   Ties retain candidate order.
+
+Each trial starts a fresh process and replays in another. The CLI checks
+the initial setup of each trial against the baseline and probes again after the
+last trial. Use only trusted, session-local changes. Process restart cannot
+undo external writes. Each record and replay command has a 60-second
+limit. Results appear in a new directory only after all trials pass.
+
+* `report.json` contains the plan, ranking, individual scores, input and
+  result hashes and selected PNG references. Trial numbers start at zero
+  in seed order, then candidate order. PNGs are re-encoded without metadata.
+  Review visible app pixels before sharing.
+* `receipt.json` binds the plan to the suite, adapter, declared provenance,
+  baseline and semantic results. Pass it to `--sweep` on the same host
+  to detect drift. These checksums exclude rendered pixels and provide
+  no authentication.
+* Omit `--private-traces` to discard raw inputs, snapshots and unselected
+  telemetry. Enable it for direct replay of numbered local traces.
+  Keep those files private. MCP remains read-only.
+
+Run `python3 tools/cli/test_sweep.py` from the SDK checkout for the
+external build, capture, replay, stale receipt and privacy checks.
