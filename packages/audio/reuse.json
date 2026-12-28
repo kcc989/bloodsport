@@ -10,13 +10,13 @@
     {
       "url": "https://github.com/anomalyco/blood",
       "revision": "427981f4d5a53da52eaa1f70b75170bd23c2de46",
-      "paths": ["pkg/audio/core/buffer.blood", "pkg/audio/core/fast_math.blood", "pkg/audio/core/resample.blood"],
-      "integration": "unmodified source files checked against core.sha256, standalone package manifest",
+      "paths": ["pkg/audio/core/buffer.blood", "pkg/audio/core/fast_math.blood", "pkg/audio/core/resample.blood", "pkg/audio/core/ring.blood"],
+      "integration": "unmodified source files checked against core.sha256, standalone package manifest, ring via extract-ring.sh with namespace adjustment",
       "license": "MIT"
     }
   ],
   "target": "linux-x86_64",
   "benchmark": "examples/audio/run.sh",
   "baseline": "1633970 ns single cold 2400-frame 24 to 48 kHz stereo mix, Blood 0.0.25 release, Xeon Platinum 8573C",
-  "limitations": "offline only, no real-time callback or device test"
+  "limitations": "single-threaded streaming, no real-time callback guarantee"
 }

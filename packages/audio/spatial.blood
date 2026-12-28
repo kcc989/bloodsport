@@ -1,0 +1,106 @@
+namespace bloodsport.audio
+
+@derive(Copy)
+pub struct Position {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct Listener {
+    pub position: Position = Position {}
+    pub right: Position = Position { x: 1.0 }
+}
+
+@derive(Copy)
+pub struct Emitter {
+    pub position: Position = Position {}
+    pub reference_distance: f32 = 1.0
+    pub gain_db: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct StereoGain {
+    pub left: f32
+    pub right: f32
+}
+
+/// Inverse distance beyond the reference radius. Upstream panning has unity center gain.
+pub fn gain_at(listener: Listener, emitter: Emitter) -> Option<StereoGain> {
+    let x = emitter.position.x - listener.position.x
+    let y = emitter.position.y - listener.position.y
+    let z = emitter.position.z - listener.position.z
+    let r = listener.right
+    let axis = std.f32.sqrt(r.x*r.x + r.y*r.y + r.z*r.z)
+    let distance = std.f32.sqrt(x*x + y*y + z*z)
+    let near = emitter.reference_distance
+    if !std.f32.is_finite(axis) || axis <= 0.0 || !std.f32.is_finite(distance) { return .None }
+    if !std.f32.is_finite(near) || near <= 0.0 || !(emitter.gain_db >= -120.0 && emitter.gain_db <= 24.0) {
+        return .None
+    }
+    let pan = if distance == 0.0 { 0.0 } else {
+        (x/distance)*(r.x/axis) + (y/distance)*(r.y/axis) + (z/distance)*(r.z/axis)
+    }
+    let (left, right) = audio.equal_power_pan(pan)
+    let scale = audio.db_to_lin(emitter.gain_db) * (near / std.num.max(near, distance))
+    .Some(StereoGain { left: left*scale, right: right*scale })
+}
+
+/// Mono PCM FIFO. Single application thread. No callbacks or implicit resampling.
+pub struct Stream {
+    priv ring: bloodsport.audio.pcm.Ring
+    priv scratch: Vec<f32>
+    priv rate: u32
+}
+
+pub fn stream(rate: u32, capacity: u64) -> Option<Stream> {
+    if rate == 0 || rate > 768000 || capacity == 0 || capacity > 1048576 { return .None }
+    .Some(Stream {
+        ring: bloodsport.audio.pcm.Ring.new(capacity)
+        scratch: Vec.filled(512, 0.0)
+        rate
+    })
+}
+
+pub fn Stream.pending(s: Stream) -> u64 { s.ring.len() }
+pub fn Stream.available(s: Stream) -> u64 { s.ring.available() }
+
+/// All-or-nothing submission. Rejected data can be retried by the caller.
+pub fn Stream.push(mut s: Stream, mono: [f32]) -> bool {
+    if mono.len() > s.available() { return false }
+    for v in mono {
+        if !(v >= -1.0 && v <= 1.0) { return false }
+    }
+    s.ring.push_bounded(mono) == mono.len()
+}
+
+/// Adds as many frames as available. Unwritten frames retain their previous mix.
+pub fn Stream.render(mut s: Stream, mut bus: audio.Buffer, offset: u64, gain: StereoGain) -> Option<u64> {
+    if bus.sample_rate != s.rate || bus.samples.len() % 2 != 0 || offset > bus.frames() { return .None }
+    if !(gain.left.abs() <= 32.0 && gain.right.abs() <= 32.0) { return .None }
+    let count = std.num.min(bus.frames() - offset, s.pending())
+    let i: u64 = 0
+    while i < count {
+        let n = std.num.min(count - i, s.scratch.len())
+        let taken = s.ring.drain_into(mut s.scratch[0..n])
+        assert taken == n
+        for j in 0..n {
+            let pos = (offset+i+j)*2
+            bus.samples[pos] += s.scratch[j] * gain.left
+            bus.samples[pos+1] += s.scratch[j] * gain.right
+        }
+        i += n
+    }
+    .Some(count)
+}
+
+/// Add a full stereo bus at a frame-aligned offset via Blood's mixer.
+pub fn send(mut master: audio.Buffer, bus: audio.Buffer, offset: u64, gain_db: f32) -> bool {
+    if master.sample_rate == 0 || master.sample_rate > 768000 || master.sample_rate != bus.sample_rate { return false }
+    if offset > master.frames() || bus.frames() > master.frames()-offset { return false }
+    if master.samples.len()%2 != 0 || bus.samples.len()%2 != 0 || !(gain_db >= -120.0 && gain_db <= 24.0) { return false }
+    let ns = audio.frame_to_ns(offset, master.sample_rate)
+    audio.mix_resampled(mut master.samples, master.sample_rate, bus, ns, 0, bus.frames(), gain_db, 0.0, 0.0)
+    true
+}

@@ -5,10 +5,12 @@ blood=${BLOOD:-$PWD/.tools/blood/blood}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp -r backends/audio-sdl "$work/adapter"
-mkdir "$work/demo"
+mkdir "$work/demo" "$work/spatial"
+cp -r vendor/blood/pkg/audio "$work/audio"
+cp packages/audio/*.blood "$work/spatial/"
 cp examples/audio-sdl/*.blood "$work/demo/"
 cd "$work"
-echo 'Workspace { toolchain: "0.0.25", members: ["adapter", "demo"] }' > workspace.blood
+echo 'Workspace { toolchain: "0.0.25", members: ["adapter", "demo", "audio", "spatial"] }' > workspace.blood
 "$blood" check
 SDL_AUDIODRIVER=dummy "$blood" test
 "$blood" build queue_demo.main --release -o demo-bin
@@ -18,6 +20,11 @@ import struct
 with open("capture.raw", "rb") as stream:
     frames = list(struct.iter_unpack("=ff", stream.read()))
 assert len(frames) >= 2048
-assert [pair for pair in frames if pair != (0, 0)] == [(0.25, -0.5)]
+peaks = [(i, pair) for i, pair in enumerate(frames) if max(map(abs, pair)) > 0.0001]
+assert len(peaks) == 4
+for index, (frame, pair) in enumerate(peaks):
+    assert frame == peaks[0][0] + 512 * index
+    assert abs(pair[index % 2]) < 0.0001
+    assert abs(pair[1 - index % 2] - 0.1772) < 0.0001
 print("SDL2 disk driver verified stereo float output")
 PY

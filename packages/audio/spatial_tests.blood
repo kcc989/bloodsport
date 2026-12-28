@@ -1,0 +1,42 @@
+namespace bloodsport.audio
+
+test "mono queue wraps, retries overflow and preserves an underrun tail" {
+    assert stream(0, 4) is .None
+    assert stream(48000, 1048577) is .None
+    let .Some(s) = stream(48000, 4) else { assert false; return }
+    assert !s.push([0.25, -1.5])
+    assert s.push([0.25, 0.5, 0.75])
+    assert !s.push([1.0, 0.5])
+    assert s.pending() == 3 && s.available() == 1
+    let gain = StereoGain { left: 1.0, right: 0.5 }
+    let wrong = audio.Buffer.silent(44100, 3)
+    assert s.render(mut wrong, 0, gain) is .None
+    assert s.pending() == 3
+    let bus = audio.Buffer.silent(48000, 4)
+    assert s.render(mut bus, 2, gain) is .Some(2)
+    assert bus.samples[4] == 0.25 && bus.samples[7] == 0.25
+    assert s.push([1.0, 0.5])
+    assert s.render(mut bus, 0, gain) is .Some(3)
+    assert bus.samples[0] == 0.75 && bus.samples[2] == 1.0
+    assert bus.samples[4] == 0.75 && bus.samples[6] == 0.5
+    assert s.render(mut bus, 0, gain) is .Some(0)
+    let master = audio.Buffer.silent(48000, 6)
+    assert !send(mut master, bus, 3, 0.0)
+    assert send(mut master, bus, 1, 0.0)
+    assert master.samples[0] == 0.0 && master.samples[2] == 0.75
+    assert master.samples[4] == 1.0 && master.samples[10] == 0.0
+}
+
+test "listener orientation, distance and invalid inputs" {
+    assert gain_at(Listener { right: Position {} }, Emitter {}) is .None
+    assert gain_at(Listener {}, Emitter { reference_distance: 0.0 }) is .None
+    let .Some(center) = gain_at(Listener {}, Emitter {}) else { assert false; return }
+    assert (center.left - 1.0).abs() < 0.001
+    assert (center.right - 1.0).abs() < 0.001
+    let emitter = Emitter { position: Position { x: 2.0 } }
+    let .Some(gain) = gain_at(Listener {}, emitter) else { assert false; return }
+    assert gain.left.abs() < 0.001 && (gain.right - 0.7071).abs() < 0.001
+    let reversed = Listener { right: Position { x: -3.0 } }
+    let .Some(other) = gain_at(reversed, emitter) else { assert false; return }
+    assert other.right.abs() < 0.001 && other.left == gain.right
+}
