@@ -17,11 +17,34 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 
 | Revision | Command | Observed result |
 | --- | --- | --- |
+| [140fa44](https://github.com/kcc989/bloodsport/commit/140fa44ee2eba5aaac41e504f0ebf6f0ce0a4bf5) | [Three-client matrix](../scripts/conformance/README.md#run-the-selection-matrix) | Passed in 80.9 s. All 540 Linux and WASM packets were byte-identical. All five SwiftShader captures matched exactly. Both indexed captures also matched after device recreation. |
+| [3bf044e](https://github.com/kcc989/bloodsport/commit/3bf044eaaf17fc273395a0a871fa8d9b50c62a17) | [Foundation CI](https://github.com/kcc989/bloodsport/actions/runs/52227636927) | Passed in 51 s. |
+| [aea57a4](https://github.com/kcc989/bloodsport/commit/aea57a42fddccc2677bd7efb1cc04afb1cb376c4) | `scripts/full.sh` | Passed in 509 s. Default Blood checks passed 128 tests (67 executed, 61 cached). Final workspace pass reported 171 passes (61 executed, 110 cached), no skips or refusals. All 11 Rust tests passed. |
 | [70575fc](https://github.com/kcc989/bloodsport/commit/70575fcac07a577996f6c041e94664b6e34c2ae8) | `scripts/full.sh` | Passed in 481 s. All 92 default Blood tests executed. The final workspace pass reported 124 passes (47 executed, 77 cached), zero skips or refusals. Eight Rust tests passed. |
 | [770269f](https://github.com/kcc989/bloodsport/commit/770269f5f52cdaa9706a986d18b856348495da4b) | [Default CI job](https://github.com/kcc989/bloodsport/actions/runs/52223321151) | Passed in 59 s. |
 | [6c149b6](https://github.com/kcc989/bloodsport/commit/6c149b6c5b01c59ec37b8ae3f902ecb94f7bedf6) | `scripts/full.sh` | Passed in 265 s on a clean Git tree with warm caches. The final Blood pass reported 94 passes (31 executed and 63 cached), no skips or refusals. The Relay gate and delivery, standalone templates, native and browser rig comparisons, and 240-step checkpoint continuation in separate processes passed. |
 | [19c19c9](https://github.com/kcc989/bloodsport/commit/19c19c96fea766568df6b0e086edcc5885771973) | `scripts/full.sh` | Passed in 400 s. Final Blood pass reported 83 passes, including 55 cached results. Six rig scenes matched native readback within one RGB level. Browser physics passed 10,000 paired replay steps and 240 restored steps. |
 | [8cb45dd](https://github.com/kcc989/bloodsport/commit/8cb45dd3ea61a9dd57b108c5cb1d176ea1a8a40c) | [Pull request job](https://github.com/kcc989/bloodsport/actions/runs/52220104627) | Default checks passed in 73 s. Heavy host checks remain manual. |
+
+The [selection report](../scripts/conformance/evidence/matrix.json) uses
+the runner introduced with this report. The SDK, application fixtures and
+graphics hosts were from 140fa44. All three projects used one archive
+with SHA-256 `d61b015839f2629ab8aee6175ce5947693a86ae45ccd20ef71df2342fd0ce158`.
+The individual [Sweep](../scripts/conformance/evidence/sweep.json),
+[Mobile](../scripts/conformance/evidence/mobile.json) and
+[Glider](../scripts/conformance/evidence/glider.json) reports include
+artifact hashes. Cargo and Blood used warm caches.
+
+The aea57a4 run used a clean detached worktree with warm caches and
+previous build directories. Both portable source archives reproduced
+digest `9f72d27700da9072d63550fd64e2f1b4351f74e20a5ed00460ae3e7b2d2d91b8`.
+The run checked navigation and replanning, six native/browser rig
+comparisons within one RGB level, SDL disk output and Web Audio. Native
+and WASM physics each passed 10,000 paired replay steps and 240 restored
+steps. The browser agreed on 1,408 scene mutation verdicts. Relay passed
+route, jump, pause, sound, arrival, reset and cleanup. Rust reported a
+deprecated `AtomicU32::fetch_update` call. This run predates bs_scene
+and the indexed conformance profile.
 
 The 70575fc run used a clean worktree, fresh native and WASM build outputs
 and the verified Linux wgpu-native zip. Bootstrap and a hello smoke run
@@ -95,7 +118,8 @@ Each browser test uses a disposable local fixture.
 | Area | Reproduce from the root | Scope and limits |
 | --- | --- | --- |
 | Composition | `scripts/check.sh`, then `python3 scripts/check-independent.py` | Native courier loop in an eight-member workspace. All public packages typecheck together without extras, tools, examples or a global world. The separate `scripts/check-sdk.sh` extracts a local source archive and runs a one-package client. |
-| Navigation and animation | `blood run nav_demo.main` and `blood run demo.main` after default checks | Detour obstacle route, Bloodshot poses, deformation and caller-owned draw records. No crowd simulation. |
+| External source kits | [Run the standalone matrix](../scripts/conformance/README.md#run-the-selection-matrix) | Three independent Linux and WASM applications with different dependency sets. Indexed recovery after explicit device destruction. Separate from `scripts/full.sh`. |
+| Navigation and animation | `blood run nav_demo.main` and `blood run demo.main` after default checks | Detour obstacle routing, disc avoidance, replanning, Bloodshot poses, deformation and caller-owned draw records. |
 | Browser navigation | `examples/nav-web/run.sh` | Locked npm dependencies, local Recast bake and Detour WASM corner queries under Chromium. |
 | Combined scene | `examples/interactive-platform/build.sh`, `node examples/interactive-platform/test.mjs`, then `python3 examples/interactive-platform/check_web.py` | Rapier with keyboard, pause, resize, touch and WebGPU canvas checks. No physical controller or display. |
 | Relay | `examples/relay/build.sh` and `python3 examples/relay/check_web.py` | U-shaped Detour route, physical jump, application gate, skinned rendering, optional Web Audio source scheduling and reset. |
@@ -114,3 +138,22 @@ The manual suite also builds the indexed GLB example and runs
 `python3 examples/mesh/check_web.py`. Its native path validates decoded
 packets. The indexed renderer runs in WebGPU. macOS, Windows, Safari and
 Firefox are outside this matrix.
+
+## Open acceptance checks
+
+Prioritize the following [specification targets](SPEC.md#12-acceptance-criteria-and-performance-targets)
+when validating a release candidate.
+
+1. Measure the same integrated 50-character, 50-body workload at 1440p
+   on a physical GPU. Report CPU and GPU timing, allocation counts and
+   host calls separately. The current rig and solver runs use different
+   scenes. SwiftShader timings cannot establish the Apple M4 Pro target.
+2. Exercise repeated create, resize, destroy and recovery over a 30-minute
+   soak with memory and live resource counts. The indexed check deliberately
+   destroys the browser device. Native teardown is orderly. Neither run
+   measures behavior during a physical driver failure.
+3. Instrument input through presentation under load and count distinct
+   captured frames. Event queue times and packet replay do not measure
+   visible feedback latency or sustained capture rate.
+4. Exercise the source kits on additional platforms and audit native
+   dependencies before distribution. Original SDK licensing is undecided.

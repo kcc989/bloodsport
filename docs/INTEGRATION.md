@@ -39,10 +39,11 @@ package. The [local installer](SDK.md) narrows this further to eight portable
 public roots. The consumer grants the capabilities it uses and remains
 responsible for the host, world and loop.
 
-The [triangle conformance harness](../scripts/conformance/README.md) compares
-two independent applications against installed packages on Linux and
+The [graphics conformance harness](../scripts/conformance/README.md) compares
+three independent applications against installed packages on Linux and
 Chromium. It checks the requested roots and transitive metadata on both
-targets, including the physics FFI boundary. Run it separately from CI.
+targets, including the physics FFI boundary. It compares indexed draws after
+device recreation. Run it separately from CI.
 
 ## Host boundaries
 
