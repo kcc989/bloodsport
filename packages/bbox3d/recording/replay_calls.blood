@@ -84,6 +84,20 @@ priv fn replay_call(mut w: World, mut shapes: GeometryTable, op: u8, mut r: Byte
             let material = next_material(mut r)?
             w.set_mesh_material(shape, r.i32()?, material)?
         }
+        OP_SHAPE_SET_CONTACT_RULE => {
+            let surface = next_shape_id(mut r, world)?
+            w.set_contact_rule(surface, next_shape_id(mut r, world)?, next_rule(mut r)?)?
+        }
+        OP_SHAPE_CLEAR_CONTACT_RULE => {
+            let first = next_shape_id(mut r, world)?
+            let _ = w.clear_contact_rule(first, next_shape_id(mut r, world)?)?
+        }
+        OP_SHAPE_SET_PUSH_FILTER => w.set_push_filter(next_shape_id(mut r, world)?, next_filter(mut r)?)?,
+        OP_PAIR_SETTINGS => {
+            let _ = r.u64()?
+            w.pair_settings = read_pair_settings(w, mut r)?
+            note_pair_settings(mut w)
+        }
         OP_SHAPE_SET_FILTER => w.set_filter(next_shape_id(mut r, world)?, next_filter(mut r)?, next_bool(mut r)?)?,
         OP_SHAPE_APPLY_WIND => w.apply_wind(next_shape_id(mut r, world)?, next_vec3(mut r)?, next_f32(mut r)?, next_f32(mut r)?, next_bool(mut r)?)?,
         OP_SHAPE_APPLY_BUOYANCY => {

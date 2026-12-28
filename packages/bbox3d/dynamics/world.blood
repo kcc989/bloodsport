@@ -21,6 +21,7 @@ pub struct World {
     /// What contacts between round shapes read of them.
     priv round_shapes: Vec<RoundShape>
     priv solids: Solids
+    priv pair_settings: PairSettings
     /// Of the shapes that are sensors.
     priv sensors: Vec<Sensor>
     /// Always empty: what `World.sensor_overlaps` gives of a shape that is no sensor.

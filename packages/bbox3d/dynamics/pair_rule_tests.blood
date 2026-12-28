@@ -1,0 +1,235 @@
+/// Rules for the contacts of two shapes, and shapes that touch without pushing.
+namespace bbox3d
+
+/// A floor whose top is at 0, thick enough to stop what falls.
+priv fn rule_floor(mut w: World, thickness: f32) -> ShapeId fails { WorldError } {
+    let half = 0.5 * thickness
+    w.create_hull(w.create_body(BodyDef { position: Pos.new(0.0, -half, 0.0) })?, ShapeDef { enable_contact_events: true }, Hull.from_box(20.0, half, 20.0))?
+}
+
+priv fn rule_box(mut w: World, position: Pos, velocity: Vec3) -> ShapeId fails { WorldError } {
+    let body = w.create_body(BodyDef { body_type: .Dynamic, position: position, linear_velocity: velocity })?
+    w.create_hull(body, ShapeDef { enable_contact_events: true }, Hull.from_box(0.5, 0.5, 0.5))?
+}
+
+priv fn rule_place_of(w: World, shape: ShapeId) -> Vec3 fails { WorldError } { w.body_position(w.shape_body(shape)?)?.to_vec3() }
+
+priv fn sound_steps(mut w: World, count: i32) fails { WorldError } {
+    for _i in 0..count {
+        w.step(1.0 / 60.0, 4)?
+        assert w.find_fault() is .None
+    }
+}
+
+test "a rule is for one pair only, and goes with its shapes" {
+    let w = World.new(WorldDef {})?
+    let floor = rule_floor(mut w, 1.0)?
+    let icy = rule_box(mut w, Pos.new(0.0, 0.5, 0.0), Vec3.new(4.0, 0.0, 0.0))?
+    let rough = rule_box(mut w, Pos.new(0.0, 0.5, 5.0), Vec3.new(4.0, 0.0, 0.0))?
+    w.set_contact_rule(icy, floor, ContactRule { friction: .Some(0.0) })?
+    sound_steps(mut w, 60)?
+    assert rule_place_of(w, icy)?.x > 3.9
+    assert rule_place_of(w, rough)?.x < 2.0
+
+    let .Some((first, rule)) = w.contact_rule(floor, icy)? else { return assert(false) }
+    assert first == icy && rule.friction is .Some(_) && rule.restitution is .None
+    assert w.clear_contact_rule(floor, icy)? && !w.clear_contact_rule(floor, icy)?
+    let before = rule_place_of(w, icy)?.x
+    sound_steps(mut w, 120)?
+    assert rule_place_of(w, icy)?.x < before + 2.0
+
+    w.set_contact_rule(floor, rough, ContactRule { restitution: .Some(1.0) })?
+    w.destroy_body(w.shape_body(rough)?)?
+    let next = rule_box(mut w, Pos.new(0.0, 0.5, 5.0), Vec3.ZERO)?
+    assert w.contact_rule(floor, next)? is .None
+}
+
+test "wrong rules are refused" {
+    let w = World.new(WorldDef {})?
+    let floor = rule_floor(mut w, 1.0)?
+    let box = rule_box(mut w, Pos.new(0.0, 0.5, 0.0), Vec3.ZERO)?
+    let twin = w.create_sphere(w.shape_body(box)?, ShapeDef {}, Sphere { radius: 0.1 })?
+    assert (try { w.set_contact_rule(floor, box, ContactRule { friction: .Some(-1.0) })? }).is_err()
+    assert (try { w.set_contact_rule(floor, box, ContactRule { solid_side: Vec3.new(std.f32.INFINITY, 0.0, 0.0) })? }).is_err()
+    assert (try { w.set_contact_rule(twin, box, ContactRule {})? }).is_err()
+}
+
+test "a belt carries what is on it, wakes it, and stops with its rule" {
+    let w = World.new(WorldDef {})?
+    let floor = rule_floor(mut w, 1.0)?
+    let box = rule_box(mut w, Pos.new(0.0, 0.5, 0.0), Vec3.ZERO)?
+    sound_steps(mut w, 120)?
+    assert !w.is_body_awake(w.shape_body(box)?)?
+    // Either shape can be the one whose surface moves.
+    w.set_contact_rule(box, floor, ContactRule { surface_velocity: Vec3.new(-2.0, 0.0, 0.0) })?
+    assert w.is_body_awake(w.shape_body(box)?)?
+    sound_steps(mut w, 60)?
+    let v = w.body_linear_velocity(w.shape_body(box)?)?
+    assert abs_f32(v.x - 2.0) < 0.05
+    w.set_contact_rule(floor, box, ContactRule { surface_velocity: Vec3.new(-2.0, 0.0, 0.0) })?
+    sound_steps(mut w, 120)?
+    assert abs_f32(w.body_linear_velocity(w.shape_body(box)?)?.x + 2.0) < 0.05
+    let _ = w.clear_contact_rule(floor, box)?
+    sound_steps(mut w, 120)?
+    assert w.body_linear_velocity(w.shape_body(box)?)?.length() < 0.01
+}
+
+test "a rule bounces, also for round shapes and on a mesh" {
+    for k in 0..3 {
+        let w = World.new(WorldDef {})?
+        let ground = w.create_body(BodyDef {})?
+        let floor = if k == 2 { w.create_mesh(ground, ShapeDef {}, made(Mesh.from_grid(20, 20, 1.0, 1, true)), Vec3.ONE)? } else {
+            w.create_hull(ground, ShapeDef {}, Hull.from_box(20.0, 0.01, 20.0))?
+        }
+        let ball = w.create_body(BodyDef { body_type: .Dynamic, position: Pos.new(0.2, 3.0, 0.3) })?
+        let shape = if k == 1 { w.create_hull(ball, ShapeDef {}, Hull.from_box(0.5, 0.5, 0.5))? } else { w.create_sphere(ball, ShapeDef {}, Sphere { radius: 0.5 })? }
+        w.set_contact_rule(floor, shape, ContactRule { restitution: .Some(0.9) })?
+        let highest: f32 = 0.0
+        for i in 0..120 {
+            sound_steps(mut w, 1)?
+            if i > 50 { highest = max_f32(highest, w.body_position(ball)?.to_vec3().y) }
+        }
+        assert highest > 2.0
+    }
+}
+
+test "a platform lets a body through from below and then carries it" {
+    for thickness in [0.2f32, 1.0] {
+        for speed in [9.0f32, 14.0, 30.0] {
+            let w = World.new(WorldDef {})?
+            let floor = rule_floor(mut w, thickness)?
+            let box = rule_box(mut w, Pos.new(0.0, -3.0, 0.0), Vec3.new(0.0, speed, 0.0))?
+            w.set_contact_rule(floor, box, ContactRule { solid_side: Vec3.new(0.0, 1.0, 0.0) })?
+            sound_steps(mut w, 20)?
+            // Nothing slowed it but its weight.
+            let v = w.body_linear_velocity(w.shape_body(box)?)?
+            assert abs_f32(v.y - (speed - 10.0 / 3.0)) < 0.2 && abs_f32(v.x) < 0.001
+            sound_steps(mut w, 600)?
+            let y = rule_place_of(w, box)?.y
+            assert abs_f32(y - 0.5) < 0.02
+            assert !w.is_body_awake(w.shape_body(box)?)?
+        }
+    }
+}
+
+test "a body that does not get out of a platform falls back" {
+    let w = World.new(WorldDef {})?
+    let floor = rule_floor(mut w, 0.4)?
+    // At the top its middle is above the platform, and its lowest point is not.
+    let box = rule_box(mut w, Pos.new(0.0, -3.0, 0.0), Vec3.new(0.0, 8.0, 0.0))?
+    w.set_contact_rule(floor, box, ContactRule { solid_side: Vec3.new(0.0, 1.0, 0.0) })?
+    let highest: f32 = -10.0
+    for _i in 0..180 {
+        sound_steps(mut w, 1)?
+        highest = max_f32(highest, rule_place_of(w, box)?.y)
+    }
+    assert highest > 0.0 && highest < 0.45
+    assert rule_place_of(w, box)?.y < -5.0
+}
+
+test "a fast body passes a thin platform from below only" {
+    for up in [true, false] {
+        let w = World.new(WorldDef { gravity: Vec3.ZERO })?
+        let floor = rule_floor(mut w, 0.02)?
+        let box = rule_box(mut w, Pos.new(0.0, if up { -20.0 } else { 20.0 }, 0.0), Vec3.new(0.0, if up { 200.0 } else { -200.0 }, 0.0))?
+        w.set_contact_rule(box, floor, ContactRule { solid_side: Vec3.new(0.0, -1.0, 0.0) })?
+        sound_steps(mut w, 30)?
+        let y = rule_place_of(w, box)?.y
+        assert if up { y > 50.0 } else { y > 0.4 }
+    }
+}
+
+test "shapes that do not push go through each other and tell it" {
+    let w = World.new(WorldDef { gravity: Vec3.ZERO })?
+    let still = rule_box(mut w, Pos.new(0.0, 0.0, 0.0), Vec3.ZERO)?
+    let other = rule_box(mut w, Pos.new(-3.0, 0.2, 0.0), Vec3.new(3.0, 0.0, 0.0))?
+    w.set_push_filter(other, Filter { mask_bits: 0 })?
+    assert w.push_filter(other)?.mask_bits == 0
+    let begun: u64 = 0
+    let ended: u64 = 0
+    let seen = false
+    for _i in 0..120 {
+        sound_steps(mut w, 1)?
+        begun += w.contact_begin_events().len
+        ended += w.contact_end_events().len
+        if w.shape_contacts(still)?.len() == 1 { seen = true }
+    }
+    assert begun == 1 && ended == 1 && seen
+    assert w.body_linear_velocity(w.shape_body(still)?)? == Vec3.ZERO
+    assert w.body_linear_velocity(w.shape_body(other)?)? == Vec3.new(3.0, 0.0, 0.0)
+
+    // Then they push, from the moment on that they are told to.
+    w.set_push_filter(other, Filter {})?
+    w.set_linear_velocity(w.shape_body(other)?, Vec3.new(-3.0, 0.0, 0.0))?
+    sound_steps(mut w, 120)?
+    assert w.body_linear_velocity(w.shape_body(still)?)?.x < -1.0
+}
+
+test "a ghost that is destroyed in another shape ends its contact" {
+    let w = World.new(WorldDef { gravity: Vec3.ZERO })?
+    let still = rule_box(mut w, Pos.new(0.0, 0.0, 0.0), Vec3.ZERO)?
+    let other = rule_box(mut w, Pos.new(0.1, 0.2, 0.0), Vec3.ZERO)?
+    w.set_push_filter(still, Filter { category_bits: 2, mask_bits: 2 })?
+    sound_steps(mut w, 2)?
+    assert w.shape_contacts(still)?.len() == 1
+    w.destroy_body(w.shape_body(other)?)?
+    sound_steps(mut w, 1)?
+    assert w.contact_end_events().len == 1
+    assert w.shape_contacts(still)?.len() == 0
+}
+
+/// Rain on platforms, belts and ghosts.
+priv fn ruled_world() -> World fails { WorldError } {
+    let w = World.new(WorldDef {})?
+    let floor = rule_floor(mut w, 1.0)?
+    let platform = w.create_hull(w.create_body(BodyDef { position: Pos.new(0.0, 4.0, 0.0) })?, ShapeDef {}, Hull.from_box(6.0, 0.1, 6.0))?
+    for i in 0..60 {
+        let at = Pos.new((i % 5).to_f32() * 1.7 - 3.0, 1.0 + (i / 25).to_f32() * 3.7, ((i / 5) % 5).to_f32() * 1.7 - 3.0)
+        let body = w.create_body(BodyDef { body_type: .Dynamic, position: at, linear_velocity: Vec3.new(0.0, if i % 4 == 0 { 9.0 } else { 0.0 }, 0.3) })?
+        let def = ShapeDef { enable_contact_events: true }
+        let shape = if i % 3 == 0 { w.create_sphere(body, def, Sphere { radius: 0.5 })? } else if i % 3 == 1 {
+            w.create_capsule(body, def, Capsule { center1: Vec3.new(-0.3, 0.0, 0.0), center2: Vec3.new(0.3, 0.0, 0.0), radius: 0.3 })?
+        } else { w.create_hull(body, def, Hull.from_box(0.4, 0.4, 0.4))? }
+        w.set_contact_rule(platform, shape, ContactRule { friction: .Some(0.9), solid_side: Vec3.new(0.0, 1.0, 0.0) })?
+        if i % 2 == 0 { w.set_contact_rule(floor, shape, ContactRule { surface_velocity: Vec3.new(1.0, 0.0, 0.5) })? }
+        if i % 7 == 0 { w.set_push_filter(shape, Filter { mask_bits: 2, category_bits: 1 })? }
+        if i == 0 { w.set_push_filter(floor, Filter { category_bits: 3 })? }
+    }
+    move w
+}
+
+test "rules give the same with threads, and from a snapshot" {
+    provide { std.tasks.PoolTasks } {
+        let one = ruled_world()?
+        let many = ruled_world()?
+        for i in 0..200 {
+            one.step(1.0 / 60.0, 4)?
+            many.step_threads(4, 1.0 / 60.0, 4)?
+            assert hash_world(one) == hash_world(many) && one.find_fault() is .None
+            if i == 40 {
+                let shapes = GeometryTable.new()
+                let out = std.bytes.Bytes.new()
+                one.save_state(mut shapes, mut out)
+                let other = World.new(WorldDef {})?
+                other.load_state(mut shapes, out.view_of())?
+                many = move other
+            }
+        }
+    }
+}
+
+test "rules are in a recording, also those from before it" {
+    let w = ruled_world()?
+    run_steps(mut w, 20)?
+    w.start_recording()
+    run_steps(mut w, 30)?
+    let ids: Vec<ShapeId> = []
+    for i in 0..10i32 { ids.push(w.shape_id(i)) }
+    w.set_contact_rule(ids[0], ids[3], ContactRule { friction: .Some(0.0), restitution: .Some(0.5) })?
+    let _ = w.clear_contact_rule(ids[1], ids[4])?
+    w.set_push_filter(ids[5], Filter { mask_bits: 0 })?
+    w.set_push_filter(ids[2], Filter {})?
+    run_steps(mut w, 30)?
+    let .Some(data) = w.stop_recording() else { return assert(false) }
+    assert is_good(data)?
+}

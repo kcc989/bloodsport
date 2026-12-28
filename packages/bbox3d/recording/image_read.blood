@@ -509,5 +509,6 @@ priv fn read_extra(mut w: World, mut r: ByteReader) fails { RecordingError } {
         let b: [u8] = r.take(16)?
         w.sensor_end_events[k].push(SensorEndEvent { sensor: own_shape_id(w, u64_at(b, 0)), visitor: own_shape_id(w, u64_at(b, 8)) })
     }
+    w.pair_settings = read_pair_settings(w, mut r)?
     if r.left() != 0 { fail .Broken }
 }

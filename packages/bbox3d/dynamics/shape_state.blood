@@ -311,7 +311,7 @@ priv fn touching_contacts(w: World, body: i32, shape: i32) -> Vec<ContactInfo> {
         let index = key >> 1
         let c = w.contact_sims[index.to_u64()]
         let concerns = shape == NONE || c.shape_a == shape || c.shape_b == shape
-        if concerns && c.flags & CONTACT_TOUCHING != 0 { out.push(contact_info(w, index)) }
+        if concerns && c.flags & (CONTACT_TOUCHING | SIM_GHOST_TOUCHING) != 0 { out.push(contact_info(w, index)) }
         key = w.contacts[index.to_u64()].edges[(key & 1).to_u64()].next_key
     }
     out

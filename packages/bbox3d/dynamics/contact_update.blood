@@ -8,6 +8,7 @@ pub struct ShapeViews {
     pub solids: view Solids
     /// As `World.shape_materials`.
     pub materials: view [Vec<SurfaceMaterial>]
+    pub pairs: view PairSettings
     world_id: u16
 }
 
@@ -41,7 +42,7 @@ pub fn renew_contact<H: StepHooks>(mut w: World, mut hooks: H, id: i32, between:
     let pose_a = pose_of(w, w.contact_sims[at].sim_code_a, at, 0)
     let pose_b = pose_of(w, w.contact_sims[at].sim_code_b, at, 1)
     w.step.outdated.set_grow(id)
-    let views = ShapeViews { shapes: w.shapes[..], solids: w.solids, materials: w.shape_materials[..], world_id: w.world_id }
+    let views = ShapeViews { shapes: w.shapes[..], solids: w.solids, materials: w.shape_materials[..], pairs: w.pair_settings, world_id: w.world_id }
     let changed = collide_again(views, mut hooks, mut w.contacts[at], mut w.contact_sims[at], mut w.contact_surfaces[at], mut w.contact_gaps[at], mut w.manifolds,
         mut w.patches, id, mut w.step.narrow[0], pose_a, pose_b, between)
     if changed { w.step.changed.set(id) }
@@ -85,9 +86,17 @@ pub fn collide_again<H: StepHooks>(
         collide_shapes(w, mut contact, mut s, sim.shape_a.to_u64(), sim.shape_b.to_u64(), xf)
         update_convex_contact(w, mut hooks, mut sim, mut surface, mut manifolds, s.local, sides)
     }
+    let ghost_changed = false
+    let is_apart = !touching
+    if before & (SIM_RULED | SIM_GHOST) != 0 {
+        let settled = settle_pair(w.pairs, mut sim, mut surface, mut manifolds, touching)
+        touching = settled.is_solid
+        ghost_changed = settled.has_changed
+    }
     let flags = sim.flags & ~(SIM_TOUCHING | SIM_ANY_GAP)
-    sim.flags = flags | (if touching { SIM_TOUCHING } else { remember_gap(w, contact, sim, s.local.normal, mut gap) })
-    if touching == was_touching { return false }
+    // Shapes that touch and are not solid have no gap.
+    sim.flags = flags | (if touching { SIM_TOUCHING } else if !is_apart { 0 } else { remember_gap(w, contact, sim, s.local.normal, mut gap) })
+    if touching == was_touching { return ghost_changed }
     sim.flags = sim.flags | (if touching { SIM_STARTED_TOUCHING } else { SIM_STOPPED_TOUCHING })
     true
 }

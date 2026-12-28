@@ -57,6 +57,14 @@ pub fn World.start_recording(mut w: World) {
     r.out.put_u64_le(at + 24, size)
     w.recorder.push(move r)
     note_hash(mut w)
+    if !w.pair_settings.is_empty() { note_pair_settings(mut w) }
+}
+
+/// The snapshot of a recording is one of Box3D, which has no place for these.
+priv fn note_pair_settings(mut w: World) {
+    let bytes = std.bytes.Bytes.new()
+    write_pair_settings(w.pair_settings, mut bytes)
+    w.note(OP_PAIR_SETTINGS, 0, { mut out => for b in bytes.view_of() { out.push_byte(b) } })
 }
 
 /// Ends the recording and gives its bytes. `.None` if there was none, or if something could not be written: a record has less than 16 MB.

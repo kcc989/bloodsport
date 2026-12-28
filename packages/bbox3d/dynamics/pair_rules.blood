@@ -1,0 +1,287 @@
+/// What goes for the contacts of two shapes and of no others, and shapes that tell what they touch without pushing it.
+///
+/// Both are kept apart from the shapes, since few have them. A contact that they concern has a flag, and all others cost nothing.
+namespace bbox3d
+
+/// How two shapes meet, whatever their materials say. Vectors are in the world.
+@derive(Copy)
+pub struct ContactRule {
+    /// Without a number the materials decide.
+    pub friction: Option<f32> = .None,
+    pub restitution: Option<f32> = .None,
+    /// How the surface of the first shape moves, as the belt of a conveyor does. It goes before what the materials say, if it is not zero.
+    pub surface_velocity: Vec3 = Vec3.ZERO,
+    /// The side of the first shape that is solid, if it is not zero. What comes from another side goes through, and is let go once it is out.
+    pub solid_side: Vec3 = Vec3.ZERO,
+}
+
+@derive(Copy)
+priv struct PairRule { key: u64, surface: i32, rule: ContactRule }
+
+@derive(Copy)
+priv struct PushFilter { shape: i32, filter: Filter }
+
+/// Both lists are in order, the first by its keys and the second by its shapes.
+pub struct PairSettings { priv rules: Vec<PairRule>, priv push: Vec<PushFilter> }
+
+pub fn PairSettings.new() -> PairSettings { PairSettings { rules: [], push: [] } }
+
+pub fn PairSettings.is_empty(s: PairSettings) -> bool { s.rules.is_empty() && s.push.is_empty() }
+
+/// How much the normal of a contact has to agree with the solid side: the cosine of 60 degrees.
+priv const SOLID_SIDE_COSINE: f32 = 0.5
+
+/// Puts something at a place of a list, before what is there.
+priv fn put_in_order<T: std.Copy>(mut list: Vec<T>, at: u64, move item: T) {
+    list.push(move item)
+    let i = list.len() - 1
+    while i > at {
+        list.swap(i, i - 1)
+        i -= 1
+    }
+}
+
+/// The same for both orders.
+@inline
+priv fn rule_key(a: i32, b: i32) -> u64 { (std.num.min(a, b).to_u64() << 32) | std.num.max(a, b).to_u64() }
+
+/// Where the rule with a key is, or belongs.
+priv fn rule_place(rules: [PairRule], key: u64) -> u64 {
+    let low: u64 = 0
+    let high = rules.len
+    while low < high {
+        let middle = (low + high) / 2
+        if rules[middle].key < key { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+priv fn PairSettings.rule_of(s: PairSettings, a: i32, b: i32) -> Option<PairRule> {
+    let key = rule_key(a, b)
+    let at = rule_place(s.rules[..], key)
+    if at < s.rules.len() && s.rules[at].key == key { .Some(s.rules[at]) } else { .None }
+}
+
+priv fn PairSettings.push_place(s: PairSettings, shape: i32) -> u64 {
+    let low: u64 = 0
+    let high = s.push.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if s.push[middle].shape < shape { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+priv fn PairSettings.push_filter_of(s: PairSettings, shape: i32) -> Filter {
+    let at = s.push_place(shape)
+    if at < s.push.len() && s.push[at].shape == shape { s.push[at].filter } else { Filter {} }
+}
+
+/// Whether two shapes push each other when they touch.
+pub fn PairSettings.should_push(s: PairSettings, a: i32, b: i32) -> bool { s.push.is_empty() || s.push_filter_of(a).should_collide(s.push_filter_of(b)) }
+
+/// The flags of a contact between two shapes that come from here.
+pub fn PairSettings.contact_flags(s: PairSettings, a: i32, b: i32) -> u32 {
+    let flags: u32 = 0
+    if !s.rules.is_empty() && s.rule_of(a, b) is .Some(_) { flags = flags | SIM_RULED }
+    if !s.should_push(a, b) { flags = flags | SIM_GHOST }
+    flags
+}
+
+/// Forgets a shape that goes.
+pub fn PairSettings.forget(mut s: PairSettings, shape: i32) {
+    if !s.rules.is_empty() { s.rules.retain({ r => (r.key >> 32).to_i32() != shape && (r.key & 0xffffffff).to_i32() != shape }) }
+    if !s.push.is_empty() { s.push.retain({ p => p.shape != shape }) }
+}
+
+/// Whether what meets the solid side with this normal, which goes away from the first shape of the rule, is stopped.
+@inline
+priv fn ContactRule.stops(rule: ContactRule, normal: Vec3) -> bool {
+    rule.solid_side == Vec3.ZERO || rule.solid_side.dot(normal) >= SOLID_SIDE_COSINE * rule.solid_side.length()
+}
+
+/// Whether a sweep of `fast` stops at `other`, which it meets with a normal that goes from `other` to `fast`.
+pub fn PairSettings.stops_sweep(s: PairSettings, other: i32, fast: i32, normal: Vec3) -> bool {
+    if s.rules.is_empty() { return true }
+    let .Some(r) = s.rule_of(other, fast) else { return true }
+    r.rule.stops(if r.surface == other { normal } else { normal.neg() })
+}
+
+/// Gives the contact of two shapes that touch what their rule says. Says whether it is solid now.
+priv fn follow_rule(s: PairSettings, mut sim: ContactSim, mut surface: ContactSurface, manifolds: ManifoldPool) -> bool {
+    let .Some(r) = s.rule_of(sim.shape_a, sim.shape_b) else { return true }
+    let is_first = r.surface == sim.shape_a
+    if r.rule.friction is .Some(friction) { surface.friction = friction }
+    if r.rule.restitution is .Some(restitution) { surface.restitution = restitution }
+    if r.rule.surface_velocity != Vec3.ZERO { surface.tangent_velocity = if is_first { r.rule.surface_velocity } else { r.rule.surface_velocity.neg() } }
+    if r.rule.solid_side == Vec3.ZERO { return true }
+
+    let agrees = false
+    let is_out = true
+    for m in manifolds.run(surface.manifold_start, surface.manifold_count) {
+        if r.rule.stops(if is_first { m.normal } else { m.normal.neg() }) { agrees = true }
+        for i in 0..m.point_count.to_u64() { if m.points[i].separation < -2.0 * LINEAR_SLOP { is_out = false } }
+    }
+    // One that is on its way through is not stopped in the middle, where the nearest way out can be the solid side.
+    let stops = agrees && (is_out || sim.flags & SIM_THROUGH == 0)
+    sim.flags = if stops { sim.flags & ~SIM_THROUGH } else { sim.flags | SIM_THROUGH }
+    stops
+}
+
+/// Whether the solver is to know of a contact, and whether a ghost began or stopped to touch.
+@derive(Copy)
+priv struct SettledPair { is_solid: bool, has_changed: bool }
+
+/// What `collide_again` does more for a contact with one of the flags from here. `touching` says whether the shapes touch.
+priv fn settle_pair(s: PairSettings, mut sim: ContactSim, mut surface: ContactSurface, mut manifolds: ManifoldPool, touching: bool) -> SettledPair {
+    if !touching { sim.flags = sim.flags & ~SIM_THROUGH }
+    let is_ghost = sim.flags & SIM_GHOST != 0
+    let is_met = touching && (sim.flags & SIM_RULED == 0 || follow_rule(s, mut sim, mut surface, manifolds))
+    let is_solid = is_met && !is_ghost
+    if touching && !is_solid {
+        drop_manifold(mut manifolds, mut surface)
+        sim.flags = sim.flags & ~SIM_RELATIVE_TRANSFORM_VALID
+    }
+    let has_changed = is_ghost && is_met != (sim.flags & SIM_GHOST_TOUCHING != 0)
+    if has_changed { sim.flags = (sim.flags ^ SIM_GHOST_TOUCHING) | (if is_met { SIM_STARTED_TOUCHING } else { SIM_STOPPED_TOUCHING }) }
+    SettledPair { is_solid: is_solid, has_changed: has_changed }
+}
+
+pub fn ContactRule.is_valid(r: ContactRule) -> bool {
+    let friction = r.friction ?? 0.0
+    let restitution = r.restitution ?? 0.0
+    friction.is_finite() && friction >= 0.0 && restitution.is_finite() && restitution >= 0.0 && r.surface_velocity.is_valid() && r.solid_side.is_valid()
+}
+
+/// Sets how two shapes meet from now on, in place of what was set for them before. It goes when one of them is destroyed. The bodies wake up if they
+/// touch.
+pub fn World.set_contact_rule(mut w: World, surface: ShapeId, other: ShapeId, rule: ContactRule) fails { WorldError } {
+    let a = w.shape_index(surface)?
+    let b = w.shape_index(other)?
+    if !rule.is_valid() || w.shapes[a.to_u64()].body == w.shapes[b.to_u64()].body { fail .InvalidInput }
+    w.note(OP_SHAPE_SET_CONTACT_RULE, surface.to_u64(), { mut out =>
+        out.push_u64_le(other.to_u64())
+        push_rule(mut out, rule)
+    })
+    let key = rule_key(a, b)
+    let at = rule_place(w.pair_settings.rules[..], key)
+    let entry = PairRule { key: key, surface: a, rule: rule }
+    if at < w.pair_settings.rules.len() && w.pair_settings.rules[at].key == key { w.pair_settings.rules[at] = entry } else { put_in_order(mut w.pair_settings.rules, at, entry) }
+    refresh_pair(mut w, a, b)
+}
+
+/// Lets the materials of two shapes decide again. Says whether there was a rule.
+pub fn World.clear_contact_rule(mut w: World, a: ShapeId, b: ShapeId) -> bool fails { WorldError } {
+    let first = w.shape_index(a)?
+    let second = w.shape_index(b)?
+    if !(w.pair_settings.rule_of(first, second) is .Some(_)) { return false }
+    w.note(OP_SHAPE_CLEAR_CONTACT_RULE, a.to_u64(), { mut out => out.push_u64_le(b.to_u64()) })
+    let key = rule_key(first, second)
+    w.pair_settings.rules.retain({ r => r.key != key })
+    refresh_pair(mut w, first, second)
+    true
+}
+
+/// The rule for two shapes, if there is one, and which of them goes first in it.
+pub fn World.contact_rule(w: World, a: ShapeId, b: ShapeId) -> Option<(ShapeId, ContactRule)> fails { WorldError } {
+    let first = w.shape_index(a)?
+    let second = w.shape_index(b)?
+    let .Some(r) = w.pair_settings.rule_of(first, second) else { return .None }
+    .Some((if r.surface == first { a } else { b }, r.rule))
+}
+
+/// Gives the contacts of two shapes the flags they have to have, and has them looked at again.
+priv fn refresh_pair(mut w: World, a: i32, b: i32) {
+    let flags = w.pair_settings.contact_flags(a, b)
+    let body = w.shapes[a.to_u64()].body
+    let other = w.shapes[b.to_u64()].body
+    let found = false
+    let key = w.bodies[body.to_u64()].head_contact_key
+    while key != NONE {
+        let at = (key >> 1).to_u64()
+        let c = w.contact_sims[at]
+        if (c.shape_a == a && c.shape_b == b) || (c.shape_a == b && c.shape_b == a) {
+            w.contact_sims[at].flags = (c.flags & ~(SIM_RULED | SIM_THROUGH | SIM_RELATIVE_TRANSFORM_VALID | SIM_ANY_GAP)) | flags
+            found = true
+        }
+        key = w.contacts[at].edges[(key & 1).to_u64()].next_key
+    }
+    if found {
+        let _ = wake_body(mut w, body)
+        let _ = wake_body(mut w, other)
+    }
+}
+
+/// Which shapes this one pushes, of those that its filter lets it touch. It pushes all if nothing was set.
+pub fn World.push_filter(w: World, id: ShapeId) -> Filter fails { WorldError } { w.pair_settings.push_filter_of(w.shape_index(id)?) }
+
+/// Sets which shapes this one pushes, of those that its filter lets it touch. Two shapes that touch and do not push go through each other, and still
+/// have contact events: both filters are asked, as for touching. What it touches now ends and begins again.
+pub fn World.set_push_filter(mut w: World, id: ShapeId, filter: Filter) fails { WorldError } {
+    let shape = w.shape_index(id)?
+    w.note(OP_SHAPE_SET_PUSH_FILTER, id.to_u64(), { mut out => push_filter(mut out, filter) })
+    if w.pair_settings.push_filter_of(shape) == filter { return }
+    let at = w.pair_settings.push_place(shape)
+    let is_there = at < w.pair_settings.push.len() && w.pair_settings.push[at].shape == shape
+    let is_plain = filter == Filter {}
+    if is_plain { w.pair_settings.push.retain({ p => p.shape != shape }) } else if is_there { w.pair_settings.push[at].filter = filter } else {
+        put_in_order(mut w.pair_settings.push, at, PushFilter { shape: shape, filter: filter })
+    }
+    reset_proxy(mut w, shape)
+}
+
+priv fn push_choice(mut out: std.bytes.Bytes, x: Option<f32>) {
+    push_bool(mut out, x is .Some(_))
+    push_f32(mut out, x ?? 0.0)
+}
+
+priv fn next_choice(mut r: ByteReader) -> Option<f32> fails { RecordingError } {
+    let is_there = next_bool(mut r)?
+    let x = next_f32(mut r)?
+    if is_there { Option.Some(x) } else { .None }
+}
+
+priv fn push_rule(mut out: std.bytes.Bytes, r: ContactRule) {
+    push_choice(mut out, r.friction)
+    push_choice(mut out, r.restitution)
+    push_vec3(mut out, r.surface_velocity)
+    push_vec3(mut out, r.solid_side)
+}
+
+priv fn next_rule(mut r: ByteReader) -> ContactRule fails { RecordingError } {
+    ContactRule { friction: next_choice(mut r)?, restitution: next_choice(mut r)?, surface_velocity: next_vec3(mut r)?, solid_side: next_vec3(mut r)? }
+}
+
+/// Appends both lists.
+priv fn write_pair_settings(s: PairSettings, mut out: std.bytes.Bytes) {
+    out.push_u32_le(s.rules.len().to_u32())
+    for r in s.rules {
+        out.push_u64_le(r.key)
+        push_i32(mut out, r.surface)
+        push_rule(mut out, r.rule)
+    }
+    out.push_u32_le(s.push.len().to_u32())
+    for p in s.push {
+        push_i32(mut out, p.shape)
+        push_filter(mut out, p.filter)
+    }
+}
+
+/// Reads both lists, for the shapes of `w`.
+priv fn read_pair_settings(w: World, mut r: ByteReader) -> PairSettings fails { RecordingError } {
+    let out = PairSettings.new()
+    for i in 0..r.count(46)? {
+        let entry = PairRule { key: r.u64()?, surface: r.i32()?, rule: next_rule(mut r)? }
+        let (low, high) = ((entry.key >> 32).to_i32(), (entry.key & 0xffffffff).to_i32())
+        let in_order = i == 0 || out.rules[i - 1].key < entry.key
+        if !in_order || !is_live_shape(w, low) || !is_live_shape(w, high) || low >= high || (entry.surface != low && entry.surface != high) { fail .Broken }
+        if !entry.rule.is_valid() { fail .Broken }
+        out.rules.push(entry)
+    }
+    for i in 0..r.count(24)? {
+        let entry = PushFilter { shape: r.i32()?, filter: next_filter(mut r)? }
+        if (i > 0 && out.push[i - 1].shape >= entry.shape) || !is_live_shape(w, entry.shape) { fail .Broken }
+        out.push.push(entry)
+    }
+    move out
+}

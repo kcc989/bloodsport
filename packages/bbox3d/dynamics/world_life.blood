@@ -15,7 +15,7 @@ pub fn World.new(def: WorldDef) -> World fails { WorldError } {
     let body_count = at_least(16, c.static_body_count.wrapping_add(c.dynamic_body_count))
     let shape_count = at_least(16, c.static_shape_count.wrapping_add(c.dynamic_shape_count))
     let w = World {
-        capacity: c, spare_islands: [], spare_sets: [],
+        capacity: c, pair_settings: PairSettings.new(), spare_islands: [], spare_sets: [],
         broad_phase: BroadPhase.new(c),
         graph: ConstraintGraph.new(16),
         bodies: Vec.with_capacity<Body>(body_count), body_ids: IdPool.new(), body_names: [],
@@ -365,6 +365,7 @@ pub fn World.destroy_shape(mut w: World, shape: ShapeId, update_body_mass: bool)
 /// Gives back the place of a shape, and what it is made of. Its links stay, for who is walking through them.
 priv fn release_shape(mut w: World, id: i32) {
     release_geometry(mut w, id)
+    w.pair_settings.forget(id)
     w.shapes[id.to_u64()].id = NONE
     w.shape_ids.release(id)
 }
