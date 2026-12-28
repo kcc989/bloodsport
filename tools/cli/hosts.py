@@ -18,7 +18,9 @@ def install(source, web, physics):
     if physics:
         shutil.copy(Path(__file__).with_name("scene_hooks.txt"), web.parent / "app/inspection.blood")
         anchor = "    const events = [];"
-        replace(anchor, "    const control = register({app,adapter,target,canvas,solver,ptr});\n" + anchor)
+        replace(anchor, """    const control = register({app,adapter,target,canvas,solver,ptr,
+      clock:()=>({tick,held}), setClock:s=>{tick=s.tick; held=s.held;}});
+""" + anchor)
         replace("Math.min(8, Math.floor(debt))", "control.steps(Math.min(8, Math.floor(debt)))")
         replace("requestAnimationFrame(frame)", "control.schedule(frame)", 3)
         snapshot = "launch.1.rapier.00160001"
@@ -37,7 +39,8 @@ def install(source, web, physics):
     content = dict(schema="triangle.content.1", snapshot=snapshot, fields=dict(scale=1))
     (web / "content.json").write_text(json.dumps(content, indent=2) + "\n")
     corpus.append(dict(steps=1, content=dict(content, fields=dict(scale=.5))))
-    return dict(diagnosis=dict(protocol="bloodsport.host-diagnosis.1", snapshot=snapshot,
+    capabilities = dict(rewind=dict(protocol="bloodsport.rewind.1", max_bytes=1048576)) if physics else {}
+    return dict(**capabilities, diagnosis=dict(protocol="bloodsport.host-diagnosis.1", snapshot=snapshot,
                                streams={name: "integer" if name in ("tick", "frame", "generation") else "number"
                                         for name in ("tick", "frame", "generation", "x", "y", "radius", "error")}),
                 inspector=dict(protocol="bloodsport.inspector.1", tunables=["scale"],

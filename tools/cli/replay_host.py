@@ -1,9 +1,11 @@
 """Local Linux adapter for the generated triangle host ABI. Run as a subprocess."""
+import base64
 import ctypes as c
 import json
 import math
 import sys
 
+CHANNELS = ("x", "y", "z", "vx", "vy", "vz", "qx", "qy", "qz", "qw", "mass", "wx", "wy", "wz")
 U32, Size, F32 = c.c_uint32, c.c_size_t, c.c_float
 Ids = U32 * 2
 Triangle = F32 * 16
@@ -46,9 +48,17 @@ def sample(request):
     scale = 1
     pointer = [320, 200]
     rows, checkpoints = [], []
+    checkpoint = None
     saved = request.get("saved")
-    if saved:
-        if launch or saved["snapshot"] != "pointer.1" or saved["frames"] != request["restore_at"]:
+    if launch and saved:
+        data = base64.b64decode(saved["data"], validate=True)
+        scene.launch_load.argtypes = [Ids, Size, c.c_char_p, Size]
+        if scene.launch_load(ids, 2, data, len(data)) != 1:
+            raise ValueError("solver rejected saved world")
+        tick, held = saved["tick"], saved["held"]
+        generation, scale = saved["generation"], saved["scale"]
+    elif saved:
+        if saved["snapshot"] != "pointer.1" or saved["frames"] != request["restore_at"]:
             raise ValueError("invalid native pointer checkpoint")
         pointer, generation, scale = saved["pointer"], saved["generation"], saved["scale"]
         tick = saved["frames"]
@@ -57,7 +67,16 @@ def sample(request):
             w, h = surface
             if saved and i < request["restore_at"]:
                 continue
-            if launch and i == request.get("restore_at"):
+            if launch and i == request.get("save_at"):
+                buffer = c.create_string_buffer(1048576)
+                scene.launch_save.argtypes = [Ids, Size, c.c_void_p, Size]
+                length = scene.launch_save(ids, 2, buffer, len(buffer))
+                if not 0 < length <= len(buffer):
+                    raise ValueError("solver rejected save")
+                checkpoint = dict(snapshot="launch.1.rapier.00160001", frames=i, generation=generation,
+                                  scale=scale, tick=tick, held=held,
+                                  data=base64.b64encode(buffer.raw[:length]).decode())
+            if launch and not saved and i == request.get("restore_at"):
                 ids = restore(scene, ids)
             if "input" in cmd:
                 raise ValueError("use a custom adapter for custom commands")
@@ -104,6 +123,11 @@ def sample(request):
             error = max(abs(x - expected_x), abs(y - expected_y))
             row = dict(frame=i+1, tick=tick, width=w, height=h, x=x, y=y, radius=radius,
                        error=error, generation=generation, scale=scale)
+            if request.get("motion"):
+                scene.launch_component.argtypes = [Ids, Size, U32]
+                scene.launch_component.restype = F32
+                for axis, name in enumerate(CHANNELS):
+                    row["body." + name] = scene.launch_component(ids, 2, axis)
             if request.get("save_pointer"):
                 checkpoints.append(dict(snapshot="pointer.1", frames=i+1, generation=generation, scale=scale,
                                         pointer=pointer))
@@ -111,6 +135,8 @@ def sample(request):
     finally:
         if launch and scene.launch_close(ids, 2) != 1:
             raise ValueError("cannot close world")
+    if checkpoint:
+        return dict(rows=rows, checkpoint=checkpoint)
     return dict(rows=rows, checkpoints=checkpoints) if request.get("save_pointer") else rows
 
 

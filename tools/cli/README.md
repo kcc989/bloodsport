@@ -17,6 +17,9 @@ across a snapshot migration and resume each build from its own checkpoint.
 [Reproduce a browser versus Linux regression](DIAGNOSE.md#compare-a-browser-host-with-linux)
 with one command, filtered observations and optional checkpoint images.
 
+[Rewind a physics save](REWIND.md) in a fresh Linux process or browser
+and try a different sequence of inputs from the same checkpoint.
+
 ## Discover packages and contracts
 
 ```sh

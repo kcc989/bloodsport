@@ -28,3 +28,46 @@ pub fn resume(ids: [u32], mut output: [u32]) -> i32 {
         return 1
     }
 }
+
+/// The application owns a two-body scene. Disk saves never contain host tokens.
+@export("launch_save")
+pub fn save_world(ids: [u32], mut output: [u8]) -> u32 {
+    if ids.len() != 2 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let world = physics.World.from_host_token(ids[0]).get()?
+            if world.body_at(1).get()?.host_token() != ids[1] { return 0 }
+            let data = world.save_bytes().get()?
+            if output.len() < data.len() { return 0 }
+            for i in 0u64..data.len() { output[i] = data[i] }
+            data.len().to_u32()
+        } catch { std.NotFound {} => 0u32 }
+    }
+}
+
+/// Replace the world only after the save and application body layout validate.
+@export("launch_load")
+pub fn load_world(mut ids: [u32], input: [u8]) -> i32 {
+    if ids.len() != 2 || input.len() == 0 || input.len() > 1048576 { return -1 }
+    provide { physics.Solver } {
+        if physics.World.load_bytes(input) is .Some(world) {
+            if world.body_at(1) is .Some(body) {
+                if world.body_at(2) is .None && physics.Solver.close(ids[0]) == 1 {
+                    ids[0] = world.host_token()
+                    ids[1] = body.host_token()
+                    return 1
+                }
+            }
+            let discarded = world.close()
+        }
+        return -2
+    }
+}
+
+@export("launch_component")
+pub fn component(ids: [u32], axis: u32) -> f32 {
+    if ids.len() != 2 || axis >= 14 { return 0.0 }
+    provide { physics.Solver } {
+        return physics.Solver.component(ids[0], ids[1], axis)
+    }
+}
