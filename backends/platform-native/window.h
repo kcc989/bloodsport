@@ -20,6 +20,7 @@ uint64_t bs_window_poll(uint32_t id, int32_t *words, size_t count);
 uint32_t bs_window_metrics(uint32_t id, int32_t *words, size_t count);
 uint32_t bs_window_fullscreen(uint32_t id, uint32_t enabled);
 uint32_t bs_window_hide_cursor(uint32_t id, uint32_t hidden);
+uint32_t bs_window_text_region(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h);
 uint32_t bs_window_text(uint32_t id, uint32_t enable);
 uint64_t bs_window_poll_entry(int32_t *words, size_t count, uint8_t *bytes, size_t capacity);
 uint32_t bs_window_discard_text(uint32_t id);

@@ -1,0 +1,91 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Selection rulers</title>
+<style>
+  body { background:#172338;color:white;font:16px system-ui }
+  main { display:flex; flex-wrap:wrap; gap:16px }
+  section { position:relative }
+  canvas { display:block; max-width:94vw }
+  input { position:absolute; box-sizing:border-box; font:16px monospace }
+</style>
+<p>Click a ruler to place the caret. Shift-click to extend. Type in the focused field.</p>
+<main></main>
+<script type="module">
+import {attach, attachText, logicalPointer} from "./host.js";
+const {instance:{exports:api}} = await WebAssembly.instantiateStreaming(fetch("./view.wasm"));
+
+function editor(name) {
+  const addr = api.blood_alloc(128,16) >>> 0;
+  if (!addr) throw Error("Allocation failed");
+  const section = document.createElement("section");
+  const canvas = document.createElement("canvas");
+  const field = document.createElement("input");
+  canvas.tabIndex = 0;
+  canvas.setAttribute("aria-label",name+" ruler");
+  field.setAttribute("aria-label",name);
+  field.autocomplete = "off";
+  field.spellcheck = false;
+  field.maxLength = 16;
+  field.value = "0123456789ABCDEF";
+  section.append(canvas,field);
+  document.querySelector("main").append(section);
+  const ctx = canvas.getContext("2d");
+  const host = attach(canvas,()=>{},{width:400,height:300,high_dpi:true});
+  const text = attachText(field,()=>{});
+  let frame;
+  const snapshot = () => {
+    host.refreshScale();
+    new Int32Array(api.memory.buffer,addr,12).set(host.metrics());
+  };
+  function place(event) {
+    if (!event.isTrusted || event.button !== 0) return;
+    snapshot();
+    const {x,y} = logicalPointer(canvas,event);
+    const slot = api.bs_view_cell(addr,12,x,y);
+    if (slot < 0) return;
+    event.preventDefault();
+    field.focus({preventScroll:true});
+    const selection = text.selection();
+    if (!selection || selection.composing) return;
+    const caret = slot; // The control clamps offsets to its own length.
+    const anchor = event.shiftKey ? selection.anchor : caret;
+    field.setSelectionRange(Math.min(anchor,caret), Math.max(anchor,caret),
+                            anchor > caret ? "backward" : "forward");
+  }
+  canvas.addEventListener("pointerdown",place);
+  function draw() {
+    frame = requestAnimationFrame(draw);
+    snapshot();
+    const range = text.selection();
+    const state = api.bs_view_selection(addr,12,range?.anchor ?? 0,range?.caret ?? 0,addr+48,20);
+    const rect = new Int32Array(api.memory.buffer,addr+48,20);
+    ctx.fillStyle = "#101725";
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    field.hidden = state < 0;
+    if (field.hidden) return;
+    field.style.left = rect[16]+"px";
+    field.style.top = (rect[17]+rect[19]+8)+"px";
+    field.style.width = rect[18]+"px";
+    ctx.fillStyle = "#445470";
+    ctx.fillRect(...rect.slice(0,4));
+    if (!range) return;
+    if (state === 1) {
+      ctx.fillStyle = "#48aea0";
+      ctx.fillRect(...rect.slice(12,16));
+    }
+    ctx.fillStyle = "#ffe483";
+    ctx.fillRect(...rect.slice(4,8));
+  }
+  draw();
+  return () => {
+    cancelAnimationFrame(frame);
+    canvas.removeEventListener("pointerdown",place);
+    text();
+    host();
+    api.blood_free(addr,128);
+  };
+}
+const stop = [editor("First"),editor("Second")];
+addEventListener("pagehide",event=>{if (!event.persisted) for (const close of stop) close()});
+</script>

@@ -11,10 +11,14 @@ case ${1:-check} in
     headless|check) blood check; blood test ;;
 esac
 case ${1:-check} in
-    native|check|wayland)
+    native|regions|check|wayland)
         blood build view_demo --emit staticlib -o libview.a --emit-header view.h
         host="$root/backends/platform-native"
         "${CC:-cc}" -I. -I"$host" "$base/native.c" "$host/window.c" libview.a -lSDL2 -lm -lpthread -ldl -o view
+        if [[ ${1:-check} == regions || ${1:-check} == check ]]; then
+            "${CC:-cc}" -I. -I"$host" "$base/regions.c" "$host/window.c" libview.a -lSDL2 -lm -lpthread -ldl -o regions
+            if [[ ${1:-check} == regions ]]; then ./regions; fi
+        fi
         if [[ ${1:-check} == native ]]; then ./view; fi
         ;;
 esac
@@ -32,6 +36,6 @@ case ${1:-check} in
         else
             python3 "$base/browser.py"
         fi ;;
-    native|headless|wayland) ;;
-    *) echo "usage: $0 [check|headless|native|web|wayland]" >&2; exit 2 ;;
+    native|regions|headless|wayland) ;;
+    *) echo "usage: $0 [check|headless|native|regions|web|wayland]" >&2; exit 2 ;;
 esac

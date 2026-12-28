@@ -13,6 +13,9 @@ static int test_display_mode(int index, SDL_DisplayMode *out) {
 }
 static uint64_t fake_time;
 static uint64_t ticks(void) { return fake_time ? fake_time : SDL_GetTicks64(); }
+static SDL_Rect submitted;
+static void record_region(const SDL_Rect *rect) { submitted = *rect; }
+#define SDL_SetTextInputRect record_region
 #define SDL_GetTicks64 ticks
 #define SDL_GetCurrentDisplayMode test_display_mode
 #define SDL_GetKeyboardFocus focus
@@ -107,7 +110,31 @@ int main(void) {
         assert(bs_window_hide_cursor(a,1));
         assert(bs_window_pointer_state(a)==3 && !(bs_window_pointer_state(b)&2));
         assert(!bs_window_capture(b,0));
+        assert(!bs_window_text_region(a,1,2,3,4));
         assert(bs_window_text(a, 1));
+        assert(bs_window_text_region(a,95,94,5,6));
+        assert(!bs_window_text_region(b,1,2,3,4));
+        assert(!bs_window_text_region(a,-1,2,3,4));
+        assert(!bs_window_text_region(a,1,2,0,4));
+        assert(!bs_window_text_region(a,1,2,INT32_MAX,4));
+        assert(!bs_window_text_region(a,1,99,3,2));
+        assert(submitted.x==95 && submitted.y==94 && submitted.w==5 && submitted.h==6);
+        focused = bs_window_borrow(b);
+        assert(!bs_window_text_region(a,0,0,1,1));
+        window(a, SDL_WINDOWEVENT_FOCUS_LOST);
+        window(b, SDL_WINDOWEVENT_FOCUS_GAINED);
+        expect(a,4);
+        expect(b,5);
+        empty();
+        assert(!submitted.w && !text_owner && !capture_owner);
+        assert(bs_window_text(b,1) && bs_window_text_region(b,120,1,5,5));
+        focused = bs_window_borrow(a);
+        window(b, SDL_WINDOWEVENT_FOCUS_LOST);
+        window(a, SDL_WINDOWEVENT_FOCUS_GAINED);
+        expect(b,4);
+        expect(a,5);
+        empty();
+        assert(bs_window_text(a,1) && bs_window_capture(a,1));
         app(SDL_APP_WILLENTERBACKGROUND);
         app(SDL_APP_DIDENTERBACKGROUND);
         window(a, SDL_WINDOWEVENT_FOCUS_GAINED);
@@ -145,6 +172,8 @@ int main(void) {
         while (bs_window_poll_any(words, 6)) {}
         focused = bs_window_borrow(b);
         assert(bs_window_suspended(a) && bs_window_capture(b, 1));
+        assert(bs_window_text(b,1) && bs_window_text_region(b,20,20,1,16));
+        assert(!bs_window_text_region(a,0,0,1,1) && submitted.x==20);
         fail_unlock = 0;
         app(SDL_APP_DIDENTERBACKGROUND);
         expect(b, 4);

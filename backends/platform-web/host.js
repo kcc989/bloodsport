@@ -113,6 +113,13 @@ export function eventQueue(capacity) {
   };
 }
 
+// Absolute pointer offsets include ancestor CSS zoom in Chromium. The
+// canvas logical dimensions already exclude it. DPR is a separate scale.
+export function logicalPointer(canvas, event) {
+  const zoom = canvas.currentCSSZoom || 1;
+  return {x:Math.floor(event.offsetX / zoom), y:Math.floor(event.offsetY / zoom)};
+}
+
 export function attach(canvas, emit, config = null, {coalesced = false} = {}) {
   const original = [canvas.style.width, canvas.style.height, canvas.width, canvas.height];
   if (config) {
@@ -223,8 +230,10 @@ export function attach(canvas, emit, config = null, {coalesced = false} = {}) {
   }
   canvas.addEventListener("lostpointercapture", event => {
     pointers.delete(event.pointerId);
-    if (contacts.delete(event.pointerId) && focused)
-      send(Kind.TouchCancel, Math.floor(event.offsetX), Math.floor(event.offsetY), event.pointerId);
+    if (contacts.delete(event.pointerId) && focused) {
+      const {x,y} = logicalPointer(canvas,event);
+      send(Kind.TouchCancel, x, y, event.pointerId);
+    }
   }, options);
   canvas.addEventListener("wheel", event => {
     if (!focused || suspended() || event.ctrlKey) return;
@@ -235,7 +244,7 @@ export function attach(canvas, emit, config = null, {coalesced = false} = {}) {
     canvas.addEventListener(type, event => {
       if (type === "pointerdown") canvas.focus();
       if (!focused) return;
-      const x = Math.floor(event.offsetX), y = Math.floor(event.offsetY);
+      const {x,y} = logicalPointer(canvas,event);
       if (event.pointerType === "touch") {
         const id = event.pointerId;
         if (type === "pointerdown") {
@@ -256,7 +265,10 @@ export function attach(canvas, emit, config = null, {coalesced = false} = {}) {
           for (const point of samples) {
             if (!focused || options.signal.aborted) break;
             if (locked) send(Kind.Relative, point.movementX, point.movementY);
-            else send(Kind.Motion, Math.floor(point.offsetX), Math.floor(point.offsetY));
+            else {
+              const sample = logicalPointer(canvas,point);
+              send(Kind.Motion, sample.x, sample.y);
+            }
           }
         } else if (locked) send(Kind.Relative, event.movementX, event.movementY);
         else send(Kind.Motion, x, y);
