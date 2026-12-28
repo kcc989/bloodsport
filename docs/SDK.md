@@ -60,7 +60,7 @@ upgrade, install into a sibling directory, compare locks, change the member
 paths and run your app tests. Package versions alone do not guarantee API
 or binary compatibility. Kits predating format 1 need repacking.
 
-## Opt into graphics and physics hosts
+## Opt into graphics, physics and navigation hosts
 
 Follow the [Glider walkthrough](../examples/glider/README.md) to build
 and compare two independent applications from one archive. The
@@ -94,8 +94,10 @@ dependency. The installed lock also names every selected adapter source
 and records its SHA-256. Selecting only `input` installs neither host.
 New graphics kits include the [command adapters](../scripts/conformance/README.md#compute-and-rendering-commands).
 Older format 2 kits retain their original adapter sets. Check the locked
-paths before using a new host API. Only `physics` may require FFI in the kit. Declare
-`Dep { name: "physics", allow_ffi: true }` in the application.
+paths before using a new host API. Both `physics` and `bloodsport.nav`
+require an explicit `allow_ffi: true` on their dependency. See the
+[Pilot application](../scripts/conformance/pilot/README.md) for a minimal
+pair of native and browser manifests. The other kit libraries use no FFI.
 
 Build the solver from `sdk/backends/physics-rapier/Cargo.toml` using
 `cargo build --locked --release` in that directory. Copy
@@ -115,8 +117,8 @@ capability grants and dependencies as JSON. Use `--workspace` for a
 different project.
 
 These are experimental APIs. Click a package to inspect source, types and
-tests. The first eight directories are in the default kit. Navigation needs
-the checkout. Physics also supports the optional host kit.
+tests. The first eight directories are in the default kit. Physics and navigation
+are available through the optional host kit.
 
 | Package name | Selected calls | Dependencies and host obligations |
 | --- | --- | --- |
@@ -128,7 +130,7 @@ the checkout. Physics also supports the optional host kit.
 | [assets](../packages/assets) | `load_glb`, `load_scene`, `load_skins` | Register `backends/bloodshot-core` as `bloodshot`. Supply GLB bytes. |
 | [animation](../packages/animation) | `sample_locals`, `pack_palette`, `reach` | Also uses `bloodshot`. Supply pose storage and time. |
 | [bloodsport.audio](../packages/audio) | `mix_region`, `Ring.new` | Register `vendor/blood/pkg/audio` as `audio` and grant `.Fs` per manifest. Output devices are separate. |
-| [bloodsport.nav](../packages/nav) | `path`, `build`, `avoid` | Detour service. Run `packages/nav/build.sh` for native use. |
+| [bloodsport.nav](../packages/nav) | `path`, `build`, `avoid` | Detour service. Run `sh packages/nav/build.sh` from the installed SDK for Linux. The kit includes browser steering only. |
 | [physics](../packages/physics) | `move_capsule`, `checkpoint`, `restore` | Rapier solver. Run `examples/physics/verify.sh` for native use. |
 
 The kit uses committed HEAD, even with local edits. It records the exact
