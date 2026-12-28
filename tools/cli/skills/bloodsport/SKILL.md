@@ -92,3 +92,18 @@ observation and revision before issuing another edit.
 Report the tested project, target, command, seed, assertions, artifacts,
 limitations and any unavailable host. For performance claims use measured
 reports with the build identity and scope.
+
+## Prepare a minimal reproduction
+
+Use `--isolated` with `run`, `test` or `replay` to stage the application's
+declared `isolated_sources`. For exact images add `--capture-failure` to
+`explore`, then `--pixels NEW_DIR` to `reproduce`. Inspect the failure
+tick, adapter IDs and visual metrics independently of state equality.
+Use `--profile-frames N` for up to 128 first-attempt samples.
+
+For an eligible public starter case use
+`export-repro --template graphics --bundle DIR --output NEW.zip` or the
+physics variant. Inspect the reduced commands and numeric evidence for
+sensitive values. Verify a trusted extraction with
+`python3 -I run.py result.json` in a fresh directory. Report any missing
+dependency or changed behavior. Keep private projects and captures local.
