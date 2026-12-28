@@ -50,6 +50,10 @@ def build(app, project, archive):
     src.mkdir()
     for source in app.glob("*.blood"):
         shutil.copyfile(source, src / source.name)
+    # Blood follows transitive tests in the root workspace. Keep native
+    # solver tests local to the installed app where the archive is linked.
+    if (app / "host_tests.blood.in").is_file():
+        shutil.copyfile(app / "host_tests.blood.in", src / "host_tests.blood")
     web = project / "web"
     web.mkdir()
     shutil.copyfile(app / "conformance.json", web / "conformance.json")

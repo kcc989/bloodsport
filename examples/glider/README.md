@@ -64,7 +64,8 @@ PYTHON
 ```
 
 The [application](main.blood) chooses a 60 Hz step and changes velocity
-only on contact at tick 60. Its tests check the trajectory before and after
+only on contact at tick 60. The [host tests](host_tests.blood.in) are installed as `app/host_tests.blood`
+when the solver is available. They check the trajectory before and after
 the branch and reject invalid scenarios and short buffers. The checker
 runs both scenarios twice per host, compares all 240 packets and saves
 `native-0.png` and `browser-0.png` for Land and the `-1.png` pair for
