@@ -58,7 +58,7 @@ pub fn part_flags(flags: u32) -> u32 { (flags | SIM_DISJOINT) & ~SIM_TOUCHING }
 /// thread has for itself. `patch` is the place of the contact in `patches`, and `between` as for `renew_contact`.
 pub fn collide_again<H: StepHooks>(
     w: ShapeViews, mut hooks: H, mut contact: Contact, mut sim: ContactSim, mut surface: ContactSurface, mut gap: ContactGap, mut manifolds: ManifoldPool,
-    mut patches: PatchPool, patch: i32, mut s: NarrowScratch, pose_a: BodyPose, pose_b: BodyPose, drift: Vec3,
+    mut patches: PatchPool, patch: i32, mut s: NarrowScratch, pose_a: BodyPose, pose_b: BodyPose, drift: Drift,
     between: Option<Transform>,
 ) -> bool {
     let before = sim.flags
@@ -84,8 +84,8 @@ pub fn collide_again<H: StepHooks>(
         }
     } else {
         collide_shapes(w, mut contact, mut s, sim.shape_a.to_u64(), sim.shape_b.to_u64(), xf)
-        if drift != Vec3.ZERO && s.local.point_count > 0 && w.shapes[sim.shape_a.to_u64()].geometry is .Hull { hull } {
-            let way = xf_a.q.inv_rotate(drift)
+        if drift.is_known && s.local.point_count > 0 && w.shapes[sim.shape_a.to_u64()].geometry is .Hull { hull } {
+            let way = Drift { way: xf_a.q.inv_rotate(drift.way), ..drift }
             if is_on_edge(w.solids.hulls.items[hull.to_u64()], s.local.normal) {
                 // The normal turns too fast to use it again in the next step.
                 sim.flags = sim.flags & ~SIM_RELATIVE_TRANSFORM_VALID
@@ -109,14 +109,30 @@ pub fn collide_again<H: StepHooks>(
     true
 }
 
-/// How far the second body of a contact goes during this step, seen from the first, if nothing stops it. It is zero if that is too little to matter,
-/// and for all but something round on a hull.
+/// How fast something round has to go at least for the turning normal of an edge to matter, in meters per second.
+priv const EDGE_SPEED: f32 = 0.3
+/// The speed away from an edge that is too low to be seen. It throws something up by about a tenth of a millimeter.
+priv const EDGE_SLACK: f32 = 0.05
+/// How deep something round may go into an edge that it passes, before the next step pushes it out.
+pub const EDGE_DEPTH: f32 = 2.0 * LINEAR_SLOP
+
+/// How far the second body of a contact goes during a step, seen from the first, if nothing stops it.
+@derive(Copy)
+pub struct Drift {
+    pub way: Vec3 = Vec3 {}
+    pub dt: f32 = 0.0
+    /// Not for what is slow, and only for something round on a hull.
+    pub is_known: bool = false
+}
+
 @inline(always)
-pub fn step_drift(w: World, sim: ContactSim) -> Vec3 {
+pub fn step_drift(w: World, sim: ContactSim) -> Drift {
     let round = w.round_shapes[sim.shape_b.to_u64()].row.lane(3) > 0.0
-    if !round || sim.flags & (CONTACT_ROUND | SIM_MESH | SIM_COMPOUND) != 0 || !(w.inv_dt > 0.0) { return Vec3.ZERO }
-    let drift = awake_velocity(w, sim.sim_code_b).sub(awake_velocity(w, sim.sim_code_a)).scale(1.0 / w.inv_dt)
-    if drift.dot(drift) > LINEAR_SLOP * LINEAR_SLOP { drift } else { Vec3.ZERO }
+    if !round || sim.flags & (CONTACT_ROUND | SIM_MESH | SIM_COMPOUND) != 0 || !(w.inv_dt > 0.0) { return Drift {} }
+    let v = awake_velocity(w, sim.sim_code_b).sub(awake_velocity(w, sim.sim_code_a))
+    if v.dot(v) <= EDGE_SPEED * EDGE_SPEED { return Drift {} }
+    let dt = 1.0 / w.inv_dt
+    Drift { way: v.scale(dt), dt: dt, is_known: true }
 }
 
 @inline
@@ -125,7 +141,7 @@ priv fn awake_velocity(w: World, code: i32) -> Vec3 {
 }
 
 /// Whether the normal of a contact with something round is of an edge or a corner of the hull, and not of a face.
-priv fn is_on_edge(hull: Hull, normal: Vec3) -> bool {
+pub fn is_on_edge(hull: Hull, normal: Vec3) -> bool {
     for plane in hull.planes { if plane.normal.dot(normal) > 0.99999 { return false } }
     true
 }
@@ -135,24 +151,23 @@ priv fn is_on_edge(hull: Hull, normal: Vec3) -> bool {
 /// The solver keeps the normal of a contact during a step, as if the edge were a slope. So a ball that rolls fast to the next of two boxes with the
 /// same height would be thrown up by the edge of that one. Such a contact is left out: the next step finds what is there then. `drift` is the way of
 /// this step, in the frame of the hull.
-priv fn passes_over_edge(hull: Hull, shape: Geometry, m: LocalManifold, xf: Transform, drift: Vec3) -> bool {
+priv fn passes_over_edge(hull: Hull, shape: Geometry, m: LocalManifold, xf: Transform, drift: Drift) -> bool {
     let nearest = m.points[0].separation
     for i in 1..m.point_count.to_u64() { nearest = min_f32(nearest, m.points[i].separation) }
-    let along = m.normal.dot(drift)
+    let along = m.normal.dot(drift.way)
     let seen = nearest + along
     // The solver looks ahead by a part of a step from there, which is at most all of it.
     if seen + along >= 0.0 { return false }
     let radius = shape.radius()
-    // On so short a way, something round stays near its tangent, and the solver is right.
-    if drift.dot(drift) - along * along < 0.5 * LINEAR_SLOP * radius { return false }
     let ends = shape.core_points()
-    let deepest = min_f32(nearest, 0.0) - LINEAR_SLOP
-    let at_end = gap_after(hull, ends, radius, xf, drift)
+    let deepest = min_f32(nearest, 0.0) - EDGE_DEPTH
+    let at_end = gap_after(hull, ends, radius, xf, drift.way)
     // At the half of the way too, for it could go through something thin.
-    at_end >= deepest && at_end - seen > 0.25 * LINEAR_SLOP && gap_after(hull, ends, radius, xf, drift.scale(0.5)) >= deepest
+    at_end >= deepest && at_end - seen > EDGE_SLACK * drift.dt && gap_after(hull, ends, radius, xf, drift.way.scale(0.5)) >= deepest
 }
 
-priv fn gap_after(hull: Hull, ends: [Vec3; 2], radius: f32, xf: Transform, way: Vec3) -> f32 {
+/// How far something round is from a hull, after it went `way` from `xf`. `ends` is what `core_points` gave.
+pub fn gap_after(hull: Hull, ends: [Vec3; 2], radius: f32, xf: Transform, way: Vec3) -> f32 {
     let points: [Vec3; 2] = [xf.point(ends[0]).add(way), xf.point(ends[1]).add(way)]
     let cache = SimplexCache {}
     shape_distance(ShapeProxy.new(hull.points, 0.0), ShapeProxy.new(points, 0.0), Transform.IDENTITY, false, mut cache).distance - radius

@@ -95,3 +95,25 @@ test "a ball rests on an edge that is under its center" {
     assert abs_f32(p.x - 0.05) < 0.005
     assert abs_f32(p.y - (0.0625f32 - 0.0025).sqrt()) < 0.01
 }
+
+test "a fast ball that lies a little low is not stopped by the next box" {
+    // It spins by the friction. The solver turns the contact point with it, so with one sub-step it lies about a centimeter low.
+    for sub_steps in [1i32, 4] {
+        for k in 0..12 {
+            let w = World.new(WorldDef {})?
+            for i in 0..2i32 { let _ = put_box(mut w, Pos.new(8.0 * i.to_f32(), -0.5, 0.0), Vec3.new(4.0, 0.5, 4.0), Quat {})? }
+            let body = w.create_body(BodyDef { body_type: .Dynamic, position: Pos.new(-1.0 - 0.008 * k.to_f32(), 0.25, 0.0) })?
+            let _ = w.create_sphere(body, ShapeDef {}, Sphere { center: Vec3.ZERO, radius: 0.25 })?
+            let last = w.body_position(body)?.to_vec3()
+            for _i in 0..80 {
+                let v = w.body_linear_velocity(body)?
+                w.set_linear_velocity(body, Vec3.new(6.0, v.y, 0.0))?
+                w.step(ROAD_DT, sub_steps)?
+                let p = w.body_position(body)?.to_vec3()
+                assert p.x - last.x > 0.09
+                assert abs_f32(p.y - 0.25) < 3.0 * LINEAR_SLOP
+                last = p
+            }
+        }
+    }
+}
