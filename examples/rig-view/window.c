@@ -43,7 +43,18 @@ int main(void) {
         shadows = !shadows;
         shadow_key = true;
       }
-      if (paint && tag==1 && code==SDL_SCANCODE_L) finish_flags=(finish_flags+256)%1536;
+      if (paint && tag==1) {
+        if (code==SDL_SCANCODE_T) finish_flags=(finish_flags&255)|(finish_flags>=2048 ? 0 : 2816);
+        if (finish_flags>=2048) {
+          if (code==SDL_SCANCODE_Y) finish_flags^=4096;
+          if (code==SDL_SCANCODE_D) finish_flags^=8192;
+          if (code==SDL_SCANCODE_U) finish_flags^=16384;
+          if (code==SDL_SCANCODE_L) {
+            unsigned preset=(finish_flags>>8)&7;
+            finish_flags=(finish_flags&~1792u)|((preset==2 ? 3 : preset==3 ? 5 : 2)<<8);
+          }
+        } else if (code==SDL_SCANCODE_L) finish_flags=(finish_flags+256)%1536;
+      }
       if (paint && tag==1 && code==SDL_SCANCODE_F) finish_flags=(finish_flags&~128u)^64;
       if (paint && tag==1 && code==SDL_SCANCODE_H) finish_flags=(finish_flags&~64u)^128;
       if (paint && tag==1 && code==SDL_SCANCODE_M) finish_flags^=2;

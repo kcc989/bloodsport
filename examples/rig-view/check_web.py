@@ -377,7 +377,17 @@ with sync_playwright() as playwright:
           await reject(()=>fallback.submit(8,8,lamps,new Uint8Array()),"Invalid lamp count");
           block.setFloat32(136,1,true);
           await reject(()=>fallback.submit(8,8,lamps,new Uint8Array()),"Invalid lamp row");
+          const shadow=new Uint8Array(1376);
+          const config=new DataView(shadow.buffer);
+          config.setFloat32(92,7,true);
+          config.setFloat32(136,1,true);
+          await reject(()=>fallback.submit(8,8,shadow,new Uint8Array()),"Invalid spot slot");
           fallback.close();
+          const dual=await open({spotShadow:true});
+          await reject(()=>dual.submit(8,8,shadow,new Uint8Array()),"Invalid spot projection");
+          config.setFloat32(140,1,true);
+          await reject(()=>dual.submit(8,8,shadow,new Uint8Array()),"Invalid spot slot");
+          dual.close();
           try {
             await litTarget(document.createElement("canvas"),device,"@vertex fn broken() {\nlet x = ; }",
               new Uint32Array([0,1,2]),3,1,3,0);

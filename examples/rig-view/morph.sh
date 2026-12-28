@@ -13,7 +13,7 @@ python3 scripts/sdk.py "$project/kit.tar.gz" --audit "$project/sdk" "${args[@]}"
 demo=examples/rig-view
 out=target/rig-view
 mkdir -p "$project/$demo" "$project/$out/web"
-cp "$demo"/*.{blood,c,h} "$demo"/{app.js,index.html,compact.js,compact.html,dense.js,check_compact.py,check_dense.py,lamp_reference.py,knight.py,native.sh,check_web.py} "$project/$demo/"
+cp "$demo"/*.{blood,c,h} "$demo"/{app.js,index.html,compact.js,compact.html,dense.js,check_compact.py,check_dense.py,lamp_reference.py,check_spot.py,knight.py,native.sh,check_web.py} "$project/$demo/"
 if [[ -f target/Knight.glb ]]; then cp target/Knight.glb "$project/target/"; fi
 cd "$project"
 python3 - <<'PY'
@@ -34,6 +34,15 @@ cp "$demo"/{index.html,app.js,compact.html,compact.js,dense.js} backends/gfx-web
 mode=morph
 if [[ ${1:-} == --frames ]]; then mode=frames; export RIG_FRAMES=1; fi
 if [[ ${1:-} == --paint ]]; then mode=paint; export RIG_PAINT=1; fi
+if [[ ${1:-} == --spot ]]; then
+  python3 "$demo/knight.py" --paint
+  mkdir -p "$out/spot"
+  RIG_PAINT=1 RIG_LOW=1 "$demo/native.sh" --spot | tee "$out/spot/native.txt"
+  python3 -u "$demo/check_spot.py"
+  mkdir -p "$root/$out"
+  cp -R "$out/spot" "$root/$out/"
+  exit
+fi
 if [[ ${1:-} == --dynamic ]]; then
   python3 "$demo/knight.py" --morph --mixed
   RIG_MORPH=1 "$demo/native.sh" --dynamic | tee "$out/dynamic-native.txt"

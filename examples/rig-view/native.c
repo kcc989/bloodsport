@@ -39,8 +39,10 @@ static void profile(Capture c, LitPass *pass, unsigned n) {
 #include "timer.h"
 #include "compact.h"
 #include "dense.h"
+#include "spot.h"
 
 int main(int argc, char **argv) {
+  if (argc==2 && !strcmp(argv[1],"--spot")) { load_rig(); return spot_bench(); }
   if (argc==2 && !strcmp(argv[1],"--compact")) { load_rig(); return compact_bench(); }
   if (argc==2 && (!strcmp(argv[1],"--dense") || !strcmp(argv[1],"--moving") || !strcmp(argv[1],"--pixels"))) {
     load_rig();

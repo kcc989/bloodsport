@@ -15,6 +15,7 @@ pub fn finish(view:[gfx.LitView],mut out:[gfx.MaterialFrame],flags:u32) -> u32 {
         emission:[0.24,0.09,0.025],normal_scale:scale,normal_repeat:6.0 } }
     let light=gfx.SunLight {irradiance:[4.5,4.18,3.8],ambient:[0.24,0.31,0.45],exposure:1.2}
     if flags>=256 { light=gfx.SunLight {irradiance:[0.0;3],ambient:[0.035,0.055,0.095],exposure:1.2} }
+    if flags>=2048 { light=gfx.SunLight {irradiance:[0.72,0.85,1.2],ambient:[0.04,0.06,0.09],exposure:1.2} }
     // Isolate the sRGB emission transfer for a quantitative pixel check.
     if flags&32!=0 {
         light=gfx.SunLight {irradiance:[0.0;3],ambient:[0.0;3]}
@@ -44,12 +45,17 @@ priv fn profile(flags:u32) -> gfx.HeightFog {
 /// only the active prefix. No scene traversal or time dependency.
 @export("rig_lamps")
 pub fn lamps(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32) -> u32 {
-    let preset=flags>>8
+    let preset=(flags>>8)&7
     if preset==0 || preset>5 { return 0 }
     let counts=[0u64,1,4,8,16]
     let n=counts[preset-1]
     let key=gfx.LocalLight {position:[-1.4,2.8,1.5],direction:[0.3,-1.0,-0.5],
         intensity:[29.0,9.5,2.2],softening2:0.16,inner_cos:0.90,outer_cos:0.76}
+    if flags>=2048 {
+        let side=if flags&4096!=0 { 1.6f32 } else { -1.6f32 }
+        key=gfx.LocalLight {position:[side,3.5,-0.8],direction:[-side,-3.5,0.8],
+            intensity:[66.0,30.0,9.0],softening2:0.16,inner_cos:0.82,outer_cos:0.62}
+    }
     let list=[key;16]
     list[1]=gfx.LocalLight {position:[1.55,1.6,0.4],intensity:[0.6,5.2,13.0],softening2:0.25}
     list[2]=gfx.LocalLight {position:[0.3,2.4,-1.2],intensity:[8.0,1.0,3.0],softening2:0.25}
@@ -62,4 +68,9 @@ pub fn lamps(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32) -> u3
     }
     let air:Option<gfx.HeightFog> = if flags&192!=0 { .Some(profile(flags)) } else { .None }
     gfx.local_frame(mut out,frame,list[0..n],air)
+}
+
+@export("rig_spot")
+pub fn spot(frame:[gfx.LocalFrame],mut out:[gfx.SpotFrame],flags:u32) -> u32 {
+    gfx.spot_frame(mut out,frame,gfx.SpotShadow {lamp:0,near:0.25,far:12.0,bias:0.023,debug:flags&8192!=0})
 }
