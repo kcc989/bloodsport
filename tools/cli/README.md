@@ -11,6 +11,9 @@ input schedule, deterministic CPU pixel capture and replay from a checkpoint.
 [Debug an inbound train](rail/DEBUG.md) with a failing scenario, filtered
 breakpoint, checkpoint replay and a verified application patch.
 
+[Compare two application builds](DIAGNOSE.md) to find an event regression
+across a snapshot migration and resume each build from its own checkpoint.
+
 ## Discover packages and contracts
 
 ```sh
