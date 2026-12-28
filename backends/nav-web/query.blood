@@ -2,6 +2,9 @@ namespace nav_web
 
 pub extern service Browser {
     fn plan(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], costs: [f32]) -> i32 = "bs_web_nav_plan"
+    fn journey(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], costs: [f32]) -> i32 = "bs_web_nav_journey"
+    fn passage(key: u32, id: i32, mut out: [Passage]) -> i32 = "bs_web_nav_passage"
+    fn ack(key: u32, id: i32, link: u32, tolerance: f32) -> i32 = "bs_web_nav_ack"
     fn follow(key: u32, id: i32, proposed: [f32], mut out: [f32]) -> i32 = "bs_web_nav_follow"
     fn forget(key: u32, id: i32) -> i32 = "bs_web_nav_forget"
     fn slide(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32]) -> i32 = "bs_web_nav_slide"
@@ -144,4 +147,46 @@ pub fn follow(key: u32, id: i32, proposed: [f32], mut out: [f32]) -> i32 needs {
 @export("bs_web_nav_forget_query")
 pub fn forget(key: u32, id: i32) -> i32 needs { Browser } {
     Browser.forget(key,id)
+}
+
+@export("bs_web_nav_journey_query")
+pub fn journey(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], costs: [f32]) -> i32 needs { Browser } {
+    let f=Filter { include_flags:include_mask,exclude_flags:exclude_mask,radius }
+    if endpoints.len()!=6 || !valid(f,endpoints,0) || costs.len()>64 { return -1 }
+    for v in costs { if !(v>=1.0 && v<=10000.0) { return -1 } }
+    Browser.journey(key,include_mask,exclude_mask,radius,endpoints,costs)
+}
+
+@repr(C) @derive(Copy)
+pub struct Passage {
+    pub ax: f32
+    pub ay: f32
+    pub az: f32
+    pub bx: f32
+    pub by: f32
+    pub bz: f32
+    pub id: u32
+    pub polygons: u32
+}
+
+@export("bs_web_nav_passage_query")
+pub fn passage(key: u32, id: i32, mut out: [Passage]) -> i32 needs { Browser } {
+    if out.len()==0 { return -2 }
+    Browser.passage(key,id,mut out)
+}
+
+@export("bs_web_nav_ack_query")
+pub fn acknowledge(key: u32, id: i32, link: u32, tolerance: f32) -> i32 needs { Browser } {
+    if !(tolerance>=0.0 && tolerance<=65535.0) { return -1 }
+    Browser.ack(key,id,link,tolerance)
+}
+
+@export("bs_web_nav_recover_query")
+pub fn recover(old_key: u32, old_id: i32, key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], costs: [f32]) -> i32 needs { Browser } {
+    let f=Filter {include_flags:include_mask,exclude_flags:exclude_mask,radius}
+    if endpoints.len()!=6 || !valid(f,endpoints,0) || costs.len()>64 { return -1 }
+    for v in costs { if !(v>=1.0 && v<=10000.0) { return -1 } }
+    let id=Browser.journey(key,include_mask,exclude_mask,radius,endpoints,costs)
+    if id>0 { let _=Browser.forget(old_key,old_id) }
+    id
 }

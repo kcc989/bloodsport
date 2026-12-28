@@ -261,3 +261,25 @@ Choose based on measurements on your own paths.
 A repeat in the shared environment measured 17.0 µs retained and 43.5 µs
 replanned. The reversal in timing order makes a general speedup claim
 inappropriate for this small case.
+
+### Explicit link crossings
+
+Use bs_web_nav_journey_query with the same arguments as plan_query.
+Follow stops at the next departure. Pass one 32-byte record to
+bs_web_nav_passage_query for six f32 entry and exit coordinates followed
+by the u32 link ID (zero on the final leg) and remaining ground polygon
+count. The endpoints come from Detour getOffMeshConnectionPolyEndPoints
+and follow the planned direction.
+
+After the app completes the crossing, pass key, route ID, link ID and XYZ
+tolerance to bs_web_nav_ack_query. Success is 1. A mismatched or premature
+acknowledgement returns 0 and stale handles return -4. For displacement
+or a new mesh, call bs_web_nav_recover_query with the old key and ID
+followed by the new journey arguments. A positive result is the new ID.
+A failed request preserves an existing live plan.
+
+portable.sh also tests one-way restrictions, reverse boarding, premature,
+duplicate and stale acknowledgements, a blocked recovery and reopening.
+The Chromium 156 queue run completed 12 opposing riders in 17.9 ms with a
+peak of 10 waiting. Timing excludes planning and includes test assertions.
+The browser binding creates temporary arrays and wrappers during movement.

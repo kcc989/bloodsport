@@ -1,0 +1,67 @@
+namespace nav_demo
+
+/// This application owns the waiting list, service time and acknowledgements.
+priv fn crossing_queue() needs { bloodsport.nav.Detour,std.sys.Stdio } fails { std.sys.IoError } {
+    let xyz: Vec<f32> = [
+        0.0,0.0,0.0,0.0,0.0,4.0,14.0,0.0,4.0,14.0,0.0,0.0,
+        18.0,0.0,0.0,18.0,0.0,4.0,24.0,0.0,4.0,24.0,0.0,0.0,
+    ]
+    let a=bloodsport.nav.Position {x:2.0,y:0.125,z:2.0}
+    let b=bloodsport.nav.Position {x:22.0,y:0.125,z:2.0}
+    let entry=bloodsport.nav.Position {x:13.0,y:0.125,z:2.0}
+    let exit=bloodsport.nav.Position {x:19.0,y:0.125,z:2.0}
+    let link=bloodsport.nav.Link {entry,exit,id:42,bidirectional:1}
+    let .Some(m)=bloodsport.nav.bake(bloodsport.nav.Bake {},xyz,[0,1,2,0,2,3,4,5,6,4,6,7],[link]) else { assert false; return }
+    let f=bloodsport.nav.Filter {radius:0.25}
+    let costs: Vec<f32> = []
+    let routes: Vec<bloodsport.nav.Corridor> = []
+    let locations=Vec.filled(12,a)
+    let goals=Vec.filled(12,b)
+    let info=Vec.filled(12,bloodsport.nav.Passage {entry:a,exit:a})
+    let out=Vec.filled(8,a)
+    let waiting=Vec.filled(12,0u64)
+    let phase=Vec.filled(12,0u32)
+    for i in 0..12 {
+        if i%2==1 { locations[i]=b; goals[i]=a }
+        let .Some(c)=m.journey(f,locations[i],goals[i],costs) else { assert false; return }
+        routes.push(c)
+        assert c.passage(mut info[i..i+1]) is .Found(1) && info[i].id==42
+    }
+    let head: u64=0
+    let tail: u64=0
+    let peak: u64=0
+    let arrived: u64=0
+    let until: u64=0
+    let before=std.perf.heap_allocs()
+    let start=std.perf.now_ns()
+    for tick in 0..500 {
+        if arrived==12 { break }
+        for i in 0..12 {
+            if phase[i]==1 || phase[i]==3 { continue }
+            let target=if phase[i]==0 { info[i].entry.x } else { goals[i].x }
+            locations[i].x+=std.num.max(-0.25f32,std.num.min(0.25f32,target-locations[i].x))
+            let .Found(n)=routes[i].follow(locations[i..i+1],mut out) else { assert false; return }
+            assert out[0].x==locations[i].x && out[n-1].x==target
+            if locations[i].x==target {
+                if phase[i]==0 { waiting[tail]=i; tail+=1 } else { arrived+=1 }
+                phase[i]+=1
+            }
+        }
+        peak=std.num.max(peak,tail-head)
+        if head<tail && until==0 { until=tick+15 }
+        if until!=0 && tick==until {
+            let i=waiting[head]
+            assert routes[i].acknowledge(info[i].id,0.05) is .Found(1)
+            locations[i]=info[i].exit
+            phase[i]=2
+            head+=1
+            until=0
+        }
+    }
+    let elapsed=std.perf.now_ns()-start
+    let allocations=std.perf.heap_allocs()-before
+    assert arrived==12 && allocations==0 && peak>=6
+    for c in routes { assert c.close() }
+    assert m.close()
+    std.sys.Stdio.write_out("12 crossing arrivals, peak including cabin ${peak}, ${elapsed} ns, ${allocations} Blood heap allocations\n")?
+}

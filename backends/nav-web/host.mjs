@@ -146,13 +146,15 @@ export function navigationHost(memory) {
       if (!polys.size) return 0;
       const last = polys.get(polys.size - 1);
       const partial = !!(status & Detour.DT_PARTIAL_RESULT) || last !== b.nearestRef;
-      if (crossings === "plan") {
+      if (crossings === "plan" || crossings === "journey") {
         if (partial) return 0;
         if (polys.size>1024 || entry.routes.size>=256 || lastRoute===0x7fffffff) return -3;
         const path = [...polys.getHeapView()];
-        if (path.some(ref=>!Raw.isNull(entry.mesh.getOffMeshConnectionByRef(ref).raw))) return 0;
+        const leg = split(entry.mesh,path,b.nearestPoint);
+        if (!leg) return -3;
+        if (leg.link && crossings === "plan") return 0;
         const id = ++lastRoute;
-        entry.routes.set(id,{path,pos:a.nearestPoint,end:b.nearestPoint,include,exclude});
+        entry.routes.set(id,{...leg,pos:a.nearestPoint,goal:b.nearestPoint,include,exclude});
         return id;
       }
       let end = b.nearestPoint;
@@ -198,6 +200,40 @@ export function navigationHost(memory) {
     return search(key,include,exclude,radius,ptr,length,0,0,0,0,"plan",costPtr,costCount);
   }
 
+  function split(mesh,refs,goal) {
+    for (let i=0;i<refs.length;i++) {
+      const edge=mesh.getOffMeshConnectionByRef(refs[i]);
+      if (Raw.isNull(edge.raw)) continue;
+      if (!i || i+1>=refs.length || !edge.userId()) return null;
+      const endpoints=mesh.getOffMeshConnectionPolyEndPoints(refs[i-1],refs[i]);
+      if (!endpoints.success) return null;
+      return {path:refs.slice(0,i),end:endpoints.start,arrival:endpoints.end,
+        link:edge.userId()>>>0,tail:refs.slice(i+1)};
+    }
+    return {path:refs,end:goal,arrival:goal,link:0,tail:[]};
+  }
+
+  function passage(key,id,ptr) {
+    const lane=meshes.get(key>>>0)?.routes.get(id);
+    if (!lane) return -4;
+    const {end:a,arrival:b}=lane;
+    new Float32Array(memory().buffer,ptr>>>0,6).set([a.x,a.y,a.z,b.x,b.y,b.z]);
+    new Uint32Array(memory().buffer,(ptr>>>0)+24,2).set([lane.link,lane.path.length]);
+    return 1;
+  }
+
+  function ack(key,id,link,tolerance) {
+    const entry=meshes.get(key>>>0), lane=entry?.routes.get(id);
+    if (!lane) return -4;
+    if (!link || lane.link!==(link>>>0) || lane.path.length!==1) return 0;
+    const {pos:a,end:b}=lane;
+    if (Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)>tolerance) return 0;
+    const leg=split(entry.mesh,lane.tail,lane.goal);
+    if (!leg) return -3;
+    Object.assign(lane,{pos:lane.arrival},leg);
+    return 1;
+  }
+
   function follow(key,id,ptr,length,dest,capacity) {
     const entry = meshes.get(key >>> 0);
     const lane = entry?.routes.get(id);
@@ -216,7 +252,7 @@ export function navigationHost(memory) {
       const shared = path.findLastIndex(ref => seen.includes(ref));
       if (shared < 0) return -3;
       path = seen.slice(seen.indexOf(path[shared])).reverse().concat(path.slice(shared+1));
-      if (path.length>1024) return -3;
+      if (path.length+lane.tail.length+(lane.link?1:0)>1024) return -3;
       const hit = query.closestPointOnPoly(path[0],move.resultPosition);
       if (!hit.success) return -3;
       pos = hit.closestPoint;
@@ -252,6 +288,8 @@ export function navigationHost(memory) {
       return entry ? exportNavMesh(entry.mesh) : null;
     },
     imports: {
+      bs_web_nav_passage: passage, bs_web_nav_ack: ack,
+      bs_web_nav_journey: (key,inc,exc,r,p,n,c,k)=>search(key,inc,exc,r,p,n,0,0,0,0,"journey",c,k),
       bs_web_nav_plan: plan, bs_web_nav_follow: follow,
       bs_web_nav_forget: (key,id)=>meshes.get(key >>> 0)?.routes.delete(id) ? 1 : 0,
       bs_web_nav_debug: debug, bs_web_nav_search: search, bs_web_nav_marked: search,

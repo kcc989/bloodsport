@@ -26,3 +26,48 @@ test "corridor advances atomically and retires with topology" {
         assert replanned.close() && !replanned.close() && next.close()
     }
 }
+
+test "linked journey stops for application acknowledgement and recovers atomically" {
+    provide { Detour } {
+        let xyz: Vec<f32> = [
+            0.0,0.0,0.0,0.0,0.0,4.0,14.0,0.0,4.0,14.0,0.0,0.0,
+            18.0,0.0,0.0,18.0,0.0,4.0,24.0,0.0,4.0,24.0,0.0,0.0,
+        ]
+        let a=Position {x:2.0,y:0.125,z:2.0}
+        let b=Position {x:22.0,y:0.125,z:2.0}
+        let entry=Position {x:13.0,y:0.125,z:2.0}
+        let exit=Position {x:19.0,y:0.125,z:2.0}
+        let link=Link {entry,exit,id:42,bidirectional:1}
+        let .Some(m)=bake(Bake {},xyz,[0,1,2,0,2,3,4,5,6,4,6,7],[link]) else { assert false; return }
+        let f=Filter {radius:0.25}
+        let costs: Vec<f32> = []
+        let empty: Vec<Position> = []
+        let path=Vec.filled(8,a)
+        let info=Vec.filled(1,Passage {entry:a,exit:a})
+        assert m.plan(f,a,b,costs) is .None
+        let .Some(c)=m.journey(f,a,b,costs) else { assert false; return }
+        assert c.passage(mut info) is .Found(1) && info[0].id==42 && info[0].polygons>=2
+        assert c.acknowledge(42,0.25) is .Unreachable
+        assert c.follow(empty,mut path) is .Found(2) && path[1].x==13.0
+        assert c.follow([entry],mut path) is .Found(1)
+        assert c.acknowledge(41,0.25) is .Unreachable
+        assert c.acknowledge(42,0.25) is .Found(1)
+        assert c.acknowledge(42,0.25) is .Unreachable
+        assert c.passage(mut info) is .Found(1) && info[0].id==0
+        assert c.follow(empty,mut path) is .Found(2) && path[0].x==19.0 && path[1].x==22.0
+        assert c.recover_journey(m,Filter {include_flags:1},b,a,costs) is .None
+        assert c.follow(empty,mut path) is .Found(2)
+        let .Some(reverse)=c.recover_journey(m,f,b,a,costs) else { assert false; return }
+        assert c.follow(empty,mut path) is .Closed
+        assert reverse.passage(mut info) is .Found(1) && info[0].entry.x==19.0 && info[0].exit.x==13.0
+        let box=Blocker {low:Position{x:7.0,y:-1.0,z:-1.0},high:Position{x:9.0,y:1.0,z:5.0}}
+        let .Some(closed)=m.obstacles([box]) else { assert false; return }
+        assert reverse.acknowledge(42,0.25) is .Closed && reverse.passage(mut info) is .Closed
+        assert reverse.recover_journey(closed,f,b,a,costs) is .None
+        let clear: Vec<Blocker> = []
+        let .Some(open)=closed.obstacles(clear) else { assert false; return }
+        let .Some(retry)=reverse.recover_journey(open,f,b,a,costs) else { assert false; return }
+        assert retry.follow([exit],mut path) is .Found(1) && retry.acknowledge(42,0.1) is .Found(1)
+        assert retry.close() && open.close()
+    }
+}
