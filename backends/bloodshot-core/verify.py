@@ -30,7 +30,8 @@ extract("skin_glb", (6, 228))
 extract("skin", (8, 8), (259, 280))
 extract("transform3d", (3, 17), (64, 72), (108, 143))
 extract("mesh3d", (3, 3), (28, 37), (202, 206))
-extract("gltf3d", (7, 7), (11, 30), (39, 127), (314, 412), (451, 478), (538, 569))
+extract("gltf3d", (7, 7), (11, 30), (39, 140), (314, 425), (451, 478), (538, 606))
+extract("scene3d", (4, 7))
 extract("puppet", (1, len(sources["puppet"])))
 extract("puppet_graph", (1, len(sources["puppet_graph"])))
 extract("viewfinder", (4, 6))
@@ -42,3 +43,10 @@ hermite = (here / "hermite.blood").read_text()
 for start, end in [(15,16), (82,86)]:
     if "".join(sources["curve"][start-1:end]) not in hermite:
         sys.exit("Source excerpt changed: cubic Hermite interpolation")
+
+# Preserve Bloodshot's image checks while returning a byte range to the caller.
+scene = (here / "scene.blood").read_text()
+if "".join(sources["gltf3d"][165:179]) not in scene:
+    sys.exit("Source excerpt changed: embedded image validation")
+if "".join(sources["gltf3d"][623:629]) not in scene:
+    sys.exit("Source excerpt changed: external glTF buffer matching")

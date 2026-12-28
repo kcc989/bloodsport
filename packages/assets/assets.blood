@@ -34,3 +34,23 @@ pub fn skin_metadata(asset: bloodshot.SkinAsset) -> SkinMetadata {
         tangents: asset.tangents.len() > 0
     }
 }
+
+/// Static instances and material metadata. None selects the declared default or the first scene.
+pub fn load_scene(bytes: [u8], scene: Option<u64>) -> Vec<bloodshot.ScenePart> fails { bloodshot.Error } {
+    bloodshot.scene_parts(bytes,scene)?
+}
+
+pub fn load_colors(bytes: [u8], key: Primitive) -> Vec<[f32;4]> fails { bloodshot.Error } {
+    bloodshot.vertex_colors(bytes,key.mesh,key.part)?
+}
+
+/// Caller-supplied .gltf JSON and one external buffer. No implicit I/O.
+pub fn load_external_scene(json: [u8], uri: str, bin: [u8], scene: Option<u64>)
+    -> Vec<bloodshot.ScenePart> fails { bloodshot.Error } {
+    bloodshot.external_scene(json,uri,bin,scene)?
+}
+
+pub fn load_external_mesh(json: [u8], uri: str, bin: [u8], key: Primitive)
+    -> bloodshot.Mesh3D fails { bloodshot.Error } {
+    bloodshot.external_primitive(json,uri,bin,key.mesh,key.part)?
+}

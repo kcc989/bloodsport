@@ -111,6 +111,19 @@ priv struct GlbRoot {
     accessors: Vec<GlbAccessor>, meshes: Vec<GlbMesh>, materials: Vec<GlbMaterial> = []
 }
 
+priv fn glb_unit(x: f32) -> bool { x >= 0.0 && x <= 1.0 }
+priv fn glb_rgb(a: [f32], n: u64) -> V3 fails { Error } {
+    if a.len != n { fail err(ErrorKind.Io,"glTF: wrong number of colour components") }
+    for x in a { if !glb_unit(x) { fail err(ErrorKind.Io,"glTF: colour outside [0,1]") } }
+    v3(a[0],a[1],a[2])
+}
+priv fn glb_wrap(mode: u64) -> Wrap3D fails { Error } {
+    if mode == 10497 { return .Repeat }
+    if mode == 33071 { return .Clamp }
+    if mode == 33648 { return .Mirror }
+    fail err(ErrorKind.Io,"glTF: invalid sampler wrap mode")
+}
+
 @derive(Copy)
 priv struct GlbStream { start: u64, step: u64, count: u64, bytes: u64, channels: u64 }
 priv fn glb_stream(doc: GlbRoot, id: u64, shape: str, size: u64) -> GlbStream fails { Error } {
@@ -211,6 +224,19 @@ priv fn glb_triangles(doc: GlbRoot, data: [u8], prim: GlbPrimitive) -> Mesh3D fa
     mesh
 }
 
+// Normalized COLOR_0 bytes and shorts are *not* sRGB. Validate alpha
+// even though the opaque material model discards its value.
+priv fn glb_tint(data:[u8],a:GlbStream,i:u64) -> V3 fails { Error } {
+    let p=a.start+i*a.step
+    let v=[1.0f32,1.0f32,1.0f32,1.0f32]
+    for j in 0..a.channels {
+        let channel=glb_float(data,p+j*a.bytes,a.bytes)?
+        if !glb_unit(channel) { fail err(ErrorKind.Io,"glTF: COLOR_0 outside [0,1]") }
+        v[j]=channel
+    }
+    v3(v[0],v[1],v[2])
+}
+
 priv fn gltf_json(data: [u8]) -> GlbRoot fails { Error } {
     let doc = try { std.json.decode_bytes<GlbRoot>(data)? } catch {
         std.json.Bad { at, .. } => fail err(ErrorKind.Io,"glTF: invalid JSON at byte $at")
@@ -271,4 +297,41 @@ priv fn glb_local(node: GlbNode) -> Transform3D fails { Error } {
         local.origin = glb_column(t,0)
     }
     local
+}
+
+@derive(Copy)
+priv struct GlbVisit { node: u64, parent: Transform3D }
+@derive(Copy)
+priv struct GlbPlace { node: u64, index: u64, world: Transform3D }
+
+// Traverse iteratively. Validate the entire placement list before loading
+// geometry, so a bad parent cannot leave any meshes or images in the bank.
+priv fn glb_placements(doc: GlbRoot) -> Vec<GlbPlace> fails { Error } {
+    let scene = doc.scene ?? 0u64
+    if scene>=doc.scenes.len() { fail err(ErrorKind.Io,"glTF: no default scene") }
+    let visits: Vec<GlbVisit> = []
+    for node in doc.scenes[scene].nodes { visits.push(GlbVisit { node,parent: Transform3D {} }) }
+    let seen: Set<u64> = Set.new()
+    let result: Vec<GlbPlace> = []
+    let at = 0u64
+    while at<visits.len() {
+        let step = visits[at]
+        at += 1
+        if step.node>=doc.nodes.len() || !seen.insert(step.node) {
+            fail err(ErrorKind.Io,"glTF: invalid node reference or repeated parent")
+        }
+        let n = doc.nodes[step.node]
+        let world = step.parent.compose(glb_local(n)?)
+        let determinant = world.x.cross(world.y).dot(world.z)
+        if !std.f32.is_finite(determinant) || std.f32.abs(determinant)<1.0e-12 ||
+            !std.f32.is_finite(world.origin.x) || !std.f32.is_finite(world.origin.y) || !std.f32.is_finite(world.origin.z) {
+            fail err(ErrorKind.Io,"glTF: unusable world transform")
+        }
+        if n.mesh is .Some(index) {
+            if index>=doc.meshes.len() { fail err(ErrorKind.Io,"glTF: mesh index out of range") }
+            result.push(GlbPlace { node: step.node,index,world })
+        }
+        for child in n.children { visits.push(GlbVisit { node:child,parent:world }) }
+    }
+    result
 }

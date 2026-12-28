@@ -1,0 +1,4 @@
+namespace bloodshot
+
+@derive(Copy)
+pub enum Wrap3D { Repeat, Clamp, Mirror }
