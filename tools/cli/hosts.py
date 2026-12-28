@@ -37,7 +37,10 @@ def install(source, web, physics):
     content = dict(schema="triangle.content.1", snapshot=snapshot, fields=dict(scale=1))
     (web / "content.json").write_text(json.dumps(content, indent=2) + "\n")
     corpus.append(dict(steps=1, content=dict(content, fields=dict(scale=.5))))
-    return dict(inspector=dict(protocol="bloodsport.inspector.1", tunables=["scale"],
+    return dict(diagnosis=dict(protocol="bloodsport.host-diagnosis.1", snapshot=snapshot,
+                               streams={name: "integer" if name in ("tick", "frame", "generation") else "number"
+                                        for name in ("tick", "frame", "generation", "x", "y", "radius", "error")}),
+                inspector=dict(protocol="bloodsport.inspector.1", tunables=["scale"],
                                observations=["frame", "radius", "x", "y"], reload=True),
                 reload=dict(schema=content["schema"], snapshot=snapshot, fields=dict(scale="number"),
                        bounds=dict(scale=[.25, 1.25])),

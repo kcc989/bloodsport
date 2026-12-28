@@ -16,6 +16,15 @@ def exact_number(value):
     return int(value) if value == int(value) else value
 
 
+def restore(scene, ids):
+    new = Ids()
+    if scene.launch_resume(ids, 2, new, 2) != 1:
+        raise ValueError("cannot restore checkpoint")
+    if scene.launch_close(ids, 2) != 1:
+        raise ValueError("cannot close previous world")
+    return new
+
+
 def sample(request):
     scene = c.CDLL(request["library"])
     launch = request["abi"] == "launch.v1"
@@ -36,10 +45,20 @@ def sample(request):
     held = generation = tick = 0
     scale = 1
     pointer = [320, 200]
-    rows = []
+    rows, checkpoints = [], []
+    saved = request.get("saved")
+    if saved:
+        if launch or saved["snapshot"] != "pointer.1" or saved["frames"] != request["restore_at"]:
+            raise ValueError("invalid native pointer checkpoint")
+        pointer, generation, scale = saved["pointer"], saved["generation"], saved["scale"]
+        tick = saved["frames"]
     try:
         for i, (cmd, surface) in enumerate(zip(request["commands"], request["surfaces"], strict=True)):
             w, h = surface
+            if saved and i < request["restore_at"]:
+                continue
+            if launch and i == request.get("restore_at"):
+                ids = restore(scene, ids)
             if "input" in cmd:
                 raise ValueError("use a custom adapter for custom commands")
             if "move" in cmd:
@@ -55,12 +74,7 @@ def sample(request):
                         or not .25 <= scale <= 1.25):
                     raise ValueError("invalid registered content")
                 if launch:
-                    new = Ids()
-                    if scene.launch_resume(ids, 2, new, 2) != 1:
-                        raise ValueError("cannot restore checkpoint")
-                    if scene.launch_close(ids, 2) != 1:
-                        raise ValueError("cannot close previous world")
-                    ids = new
+                    ids = restore(scene, ids)
                 generation += 1
             if launch:
                 jump = int(cmd.get("click", False))
@@ -81,7 +95,7 @@ def sample(request):
                 tick += 1
             x, y = record[0], (record[1] + record[3]) / 2
             radius = y - F32(y + (record[1] - y) * scale).value
-            if request.get("capture") and i == len(request["commands"])-1:
+            if request.get("capture") and i == request.get("capture_at", len(request["commands"])-1):
                 for offset in range(0, 6, 2):
                     record[offset] = x + (record[offset] - x) * scale
                     record[offset+1] = y + (record[offset+1] - y) * scale
@@ -90,11 +104,14 @@ def sample(request):
             error = max(abs(x - expected_x), abs(y - expected_y))
             row = dict(frame=i+1, tick=tick, width=w, height=h, x=x, y=y, radius=radius,
                        error=error, generation=generation, scale=scale)
+            if request.get("save_pointer"):
+                checkpoints.append(dict(snapshot="pointer.1", frames=i+1, generation=generation, scale=scale,
+                                        pointer=pointer))
             rows.append({k: exact_number(v) for k, v in row.items()})
     finally:
         if launch and scene.launch_close(ids, 2) != 1:
             raise ValueError("cannot close world")
-    return rows
+    return dict(rows=rows, checkpoints=checkpoints) if request.get("save_pointer") else rows
 
 
 if __name__ == "__main__":

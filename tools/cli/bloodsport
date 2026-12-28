@@ -215,11 +215,14 @@ def main():
     sample.add_argument("--backend", required=True)
     sample.add_argument("--inputs", type=Path, required=True)
     sample.add_argument("--output", type=Path, required=True)
-    diagnosis = subs.add_parser("diagnose", help="build two trusted projects and compare exact observations")
+    diagnosis = subs.add_parser("diagnose", help="build two trusted projects and compare selected observations")
     diagnosis.add_argument("baseline", type=Path)
     diagnosis.add_argument("candidate", type=Path)
     diagnosis.add_argument("--select", required=True, action="append", metavar="STREAM",
                            help="registered stream to compare (repeatable)")
+    diagnosis.add_argument("--tolerance", action="append", default=[], metavar="STREAM=ABS",
+                           help="absolute allowance for a registered host coordinate, at most 0.01")
+    diagnosis.add_argument("--pixels", action="store_true", help="render and compare both host checkpoint frames")
     diagnosis.add_argument("--inputs", type=Path, required=True, help="shared JSON array")
     diagnosis.add_argument("--output", type=Path, required=True, help="new report and checkpoint directory")
     diff = subs.add_parser("diff", help="compare sampled inputs and state at every tick")
@@ -340,7 +343,9 @@ def main():
                                              if path.is_file() and not path.suffix),
                               diagnose=dict(format=diagnose.FORMAT, project_protocol=adapters.FORMAT,
                                             backend="native-stdio", max_inputs=diagnose.LIMIT,
-                                            comparison="exact per selected stream"),
+                                            comparison="exact per selected stream",
+                                            hosts=dict(protocol="bloodsport.host-diagnosis.1", max_inputs=128,
+                                                       pairs=["pointer.v1", "launch.v1"], coordinate_atol_max=.01)),
                               sample_protocol=parity.FORMAT, samplers=sorted(
                                   path.name for path in Path(__file__).with_name("samplers").iterdir()
                                   if path.is_file() and not path.suffix),
