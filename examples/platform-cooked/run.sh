@@ -22,7 +22,7 @@ export BLOOD=$(realpath "$blood")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 sdk=$root
-if [[ $mode == installed-check ]]; then
+if [[ $mode == installed-check || $mode == render-check ]]; then
     sdk=$work/sdk
     selection=(--package assets --package platform_native --package platform_web --package gfx --gfx-adapter indexed --package animation)
     python3 scripts/sdk.py "$work/hosts.tar.gz" --with-hosts
@@ -39,7 +39,7 @@ sed "/common:Link/d" "$root/examples/platform-cooked/web/package.blood" >web/pac
 if [[ $mode == *check ]]; then "$BLOOD" test; fi
 if [[ $mode == window || $mode == render-check ]]; then
     "$BLOOD" build stream_web --emit staticlib --emit-header preview.h -o libpreview.a
-    "$root/examples/platform-cooked/native/link.sh"
+    "$root/examples/platform-cooked/native/link.sh" "$sdk"
     if [[ $mode == window ]]; then
         (cd "$directory"; "$work/viewer" ${3:+"$3"})
         exit
@@ -64,6 +64,8 @@ else
     python3 "$root/examples/assets/cook.py" input.glb cooked --node 0 --clip 0
     if [[ $mode == render-check ]]; then
         export COOKED_RENDER=1
+        python3 "$root/examples/platform-cooked/variant.py"
+        python3 "$root/examples/assets/cook.py" variant.glb variant --node 0 --clip 0
         xvfb-run -a -s "-screen 0 1024x768x24" sh -c 'COOKED_XVFB=$DISPLAY python3 "$1"' sh "$root/examples/platform-cooked/check_window.py"
     fi
     python3 "$root/examples/platform-cooked/check.py" "$work" "$work/cooked"

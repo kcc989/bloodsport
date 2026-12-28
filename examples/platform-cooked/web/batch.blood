@@ -1,0 +1,56 @@
+namespace stream_web
+
+// The render owner keeps the accepted manifest and ticket state. Each
+// candidate has already passed catalog hashes, both EOFs and skin preparation.
+@export("bs_local_batch_size")
+pub fn batch_size() -> u32 { std.mem.size_of<platform.ReloadState>().to_u32() }
+
+@export("bs_local_begin")
+pub fn begin(mut state:[platform.ReloadState]) -> u64 {
+    if state.len()!=1 { return 0 }
+    let .Some(ticket) = platform.begin_reload(mut state[0]) else { return 0 }
+    ticket
+}
+
+@export("bs_local_cancel")
+pub fn cancel(mut state:[platform.ReloadState],ticket:u64) -> i32 {
+    if state.len()==1 && platform.cancel_reload(mut state[0],ticket) { 1 } else { 0 }
+}
+
+@export("bs_local_revision")
+pub fn revision(state:[platform.ReloadState]) -> u64 {
+    if state.len()!=1 { return 0 }
+    platform.reload_generation(state[0])
+}
+
+priv fn bounded(data:[u8]) -> bool { data.len()>0 && data.len()<=4096 }
+
+@export("bs_local_commit")
+pub fn commit(mut state:[platform.ReloadState],ticket:u64,first:[u8],last:[u8],mut live:[u8]) -> i32 {
+    if state.len()!=1 { return -15 }
+    if !std.bytes.eq(first,last) {
+        if cancel(mut state,ticket)==0 { return -15 }
+        return -13
+    }
+    match platform.finish_reload(mut state[0],ticket,platform.ReadResult.Ready {used:first.len()},
+        first,mut live,bounded) {
+        .Applied(_) => 1
+        .Unchanged => 0
+        .Stale => -15
+        _ => -13
+    }
+}
+
+test "batch rejects manifest drift and superseded completions without advancing" {
+    let state = [platform.reload_state()]
+    let live = [0u8;8]
+    let first = begin(mut state)
+    assert commit(mut state,first,b"A",b"A",mut live)==1
+    let old = begin(mut state)
+    let current = begin(mut state)
+    assert commit(mut state,old,b"B",b"B",mut live)== -15
+    assert commit(mut state,current,b"B",b"C",mut live)== -13
+    let retry = begin(mut state)
+    assert commit(mut state,retry,b"A",b"A",mut live)==0
+    assert live[0]==65 && revision(state)==1
+}

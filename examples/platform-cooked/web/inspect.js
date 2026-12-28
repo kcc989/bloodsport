@@ -2,6 +2,9 @@ import {startSelectedAt, readSelected} from "./host.js";
 
 import {preview} from "./preview.js";
 
+const folder = document.querySelector("#folder");
+const source = document.querySelector("#source");
+const names = ["manifest.json","mesh.bmas","clip.bmas"];
 const field = document.querySelector("#files");
 const reuse = document.querySelector("#reuse");
 const cached = document.querySelector("#cached");
@@ -17,7 +20,7 @@ const errors = new Map([[-1,"Read failed"],[-2,"Invalid manifest or budget excee
 
 // A fresh instance per inspection keeps suspended calls isolated. No WASM
 // memory view, catalog reference or OS path crosses an asynchronous boundary.
-async function inspect(module, manifest, pair, signal, renderer, expected, cache) {
+async function inspect(module, manifest, pair, signal, renderer, expected, cache, ticket, reopen) {
   if (expected && !/^[0-9a-f]{64}$/.test(expected)) return "Invalid manifest digest";
   const meta = await readSelected(manifest, 4096, signal);
   if (signal.aborted) return "Cancelled";
@@ -81,10 +84,14 @@ async function inspect(module, manifest, pair, signal, renderer, expected, cache
       await WebAssembly.promising(app.bs_local_load)(...args);
     if (signal.aborted) return "Cancelled";
     if (result !== 1) return errors.get(result) ?? "Load failed";
+    const latest = await readSelected(await reopen(),4096,signal);
+    if (signal.aborted) return "Cancelled";
+    if (latest.status !== meta.status || !latest.bytes.every((b,i) => b === meta.bytes[i]))
+      return "Source changed";
     const memory = app.memory.buffer;
     const [vertices,joints,tracks,count,ticks] = new Uint32Array(memory,ptr,5);
-    if (renderer?.active) {
-      renderer.publish({
+    if (renderer) {
+      const accepted = renderer.publish({
         ticks,
         sample(tick) {
           if (tick < 0 || tick >= ticks || !app.bs_local_deform(bind,vertices,
@@ -92,7 +99,9 @@ async function inspect(module, manifest, pair, signal, renderer, expected, cache
           return new Float32Array(app.memory.buffer,xyz,vertices*3);
         },
         close() { app.blood_free(ptr,size); }
-      },new Uint32Array(memory,indices,count));
+      },new Uint32Array(memory,indices,count),ticket,meta.bytes,latest.bytes);
+      if (accepted === 0) return "Unchanged";
+      if (accepted !== 1) return errors.get(accepted) ?? "Load failed";
       transferred = true;
     }
     return vertices + " vertices · " + joints + " joints · " + tracks + " tracks";
@@ -113,20 +122,46 @@ async function setup() {
   const module = await WebAssembly.compileStreaming(fetch("./reader.wasm"));
   const renderer = await preview(module).catch(() => null);
   if (!renderer) document.querySelector("#preview").textContent = "WebGPU unavailable · Metadata only";
-  let active, files, saved = null;
+  let active, files, directory, saved = null;
+  async function current(dir,name) {
+    // Never prompt during a refresh. Resolve each leaf again after replacement.
+    if (await dir.queryPermission({mode:"read"}) !== "granted") throw new DOMException("Access unavailable","NotAllowedError");
+    return (await dir.getFileHandle(name)).getFile();
+  }
   function clearCache() {
     saved = null;
     cached.textContent = "";
   }
   pin.oninput = reuse.onchange = clearCache;
+  folder.disabled = typeof window.showDirectoryPicker !== "function";
+  if (folder.disabled) source.textContent = "Folder refresh unavailable. Select snapshots above.";
+  folder.onclick = async () => {
+    let chosen;
+    try { chosen = await window.showDirectoryPicker({mode:"read"}); }
+    catch (error) {
+      if (error.name !== "AbortError") source.textContent = "Folder unavailable";
+      return;
+    }
+    field.value = "";
+    field.onchange();
+    directory = chosen;
+    source.textContent = "Folder selected · Reads only the three named files";
+    reuse.checked = false;
+    reuse.disabled = true;
+    load.disabled = false;
+    load.textContent = "Poll folder";
+    status.textContent = "Ready";
+  };
   field.onchange = () => {
+    directory = null;
+    if (!folder.disabled) source.textContent = "";
     active?.abort();
     active = null;
     cancel.disabled = true;
     pin.disabled = reuse.disabled = false;
     clearCache();
     progress.value = 0;
-    files = ["manifest.json","mesh.bmas","clip.bmas"].map(name =>
+    files = names.map(name =>
       Array.from(field.files).find(f => f.name === name));
     load.disabled = field.files.length !== 3 || !files.every(Boolean);
     load.textContent = "Load";
@@ -138,18 +173,31 @@ async function setup() {
       status.textContent = "Enter a manifest digest to enable reuse";
       return;
     }
+    active?.abort();
     const request = active = new AbortController();
+    const dir = directory;
+    const target = renderer?.active ? renderer : null;
+    const ticket = target?.begin();
     load.disabled = pin.disabled = reuse.disabled = true;
     const cache = reuse.checked && pin.value ?
       {bytes:saved?.file === files[1] && saved.pin === pin.value ? saved.bytes : null} : null;
     clearCache();
     cancel.disabled = false;
-    progress.max = files[1].size + files[2].size || 1;
+    progress.max = 1;
     progress.value = 0;
     status.textContent = "Reading…";
     let message;
-    try { message = await inspect(module, files[0], files.slice(1), request.signal, renderer?.active ? renderer : null, pin.value, cache); }
-    catch (error) { console.error(error); message = "Load failed"; }
+    try {
+      const inputs = dir ? await Promise.all(names.map(name => current(dir,name))) : files;
+      if (active !== request) return;
+      progress.max = inputs[1].size + inputs[2].size || 1;
+      const reopen = () => dir ? current(dir,names[0]) : inputs[0];
+      message = await inspect(module,inputs[0],inputs.slice(1),request.signal,target,pin.value,cache,ticket,reopen);
+    } catch (error) {
+      message = request.signal.aborted ? "Cancelled" :
+        dir && error.name === "NotAllowedError" ? "Folder access unavailable. Choose the folder again." :
+        dir ? "Folder or file unavailable" : "Load failed";
+    } finally { target?.cancel(ticket); }
     if (active !== request) return;
     active = null;
     cancel.disabled = true;
@@ -159,8 +207,9 @@ async function setup() {
     }
     if (cache) cache.bytes = null;
     status.textContent = message;
-    load.textContent = "Restart";
-    load.disabled = pin.disabled = reuse.disabled = false;
+    load.textContent = dir ? "Poll folder" : "Restart";
+    load.disabled = pin.disabled = false;
+    reuse.disabled = !!dir;
   };
   addEventListener("pagehide", () => {
     clearCache();

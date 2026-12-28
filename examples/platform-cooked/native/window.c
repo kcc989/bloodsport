@@ -21,6 +21,8 @@ static bool sample(Clip *clip, uint32_t tick) {
 }
 
 typedef struct {
+    platform_ReloadState batch;
+    uint8_t accepted[4096];
     Clip *clip;
     const char *pin;
     bool paused, report, pause_key;
@@ -157,15 +159,17 @@ int64_t bs_local_pull(uint32_t slot,uint64_t limit,uint8_t *dst,size_t capacity)
 }
 
 static void load(Viewer *v) {
+    uint64_t ticket=bs_local_begin(&v->batch,1);
+    CHECK(ticket);
     Clip *pending=malloc(sizeof *pending);
     CHECK(pending);
     static uint32_t indices[196608];
     uint32_t out[5]={0};
     uint8_t manifest[4096];
     SDL_Window *window=bs_window_borrow(v->window);
-    SDL_SetWindowTitle(window,"Loading | C cancel");
     uint64_t before=v->frames;
     int64_t size=bs_files_read(v->root,(const uint8_t *)"manifest.json",13,manifest,sizeof manifest);
+    SDL_SetWindowTitle(window,"Loading | C cancel");
     v->cancel=v->reload=false;
     loading=v;
     int result = -2;
@@ -180,13 +184,23 @@ static void load(Viewer *v) {
         CHECK(bs_files_release(v->request)==1);
         v->request=0;
     }
+    DrawMesh next={0};
     if (result==1) {
-        DrawMesh next={0};
         pending->vertices=out[0];
         pending->joints=out[1];
         pending->ticks=out[4];
-        CHECK(sample(pending,0));
-        CHECK(dl_mesh(&v->list,&next,pending->xyz,out[0]*3,indices,out[3]));
+        if (!sample(pending,0) || !dl_mesh(&v->list,&next,pending->xyz,out[0]*3,indices,out[3])) result=-11;
+    }
+    if (result==1) {
+        // Drain late cancel/restart before the last check, then swap without pumping.
+        pump(v);
+        uint8_t latest[4096];
+        int64_t n=bs_files_read(v->root,(const uint8_t *)"manifest.json",13,latest,sizeof latest);
+        if (v->quit || v->cancel || v->reload) result=-8;
+        else if (n<=0) result=-13;
+        else result=bs_local_commit(&v->batch,1,ticket,manifest,size,latest,n,v->accepted,sizeof v->accepted);
+    }
+    if (result==1) {
         dl_mesh_close(&v->mesh);
         v->mesh=next;
         free(v->clip);
@@ -194,8 +208,13 @@ static void load(Viewer *v) {
         v->last_tick=0;
         v->elapsed=v->previous=0;
         v->paused=v->report=false;
-    } else free(pending);
-    const char *state=result==1 ? "Ready" : result==-8 ? "Cancelled" : "Rejected";
+    } else {
+        bs_local_cancel(&v->batch,1,ticket);
+        dl_mesh_close(&next);
+        free(pending);
+    }
+    printf("Revision %llu\n",(unsigned long long)bs_local_revision(&v->batch,1));
+    const char *state=result==0 ? "Unchanged" : result==1 ? "Ready" : result==-8 ? "Cancelled" : "Rejected";
     char title[96];
     snprintf(title,sizeof title,"%s | R reload | P pause | 1-4 seek | Space replay | Esc close",state);
     SDL_SetWindowTitle(window,title);
