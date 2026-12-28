@@ -173,13 +173,11 @@ def main():
     inspect.add_argument("--ticks", default="0:99999", help="inclusive start:end")
 
     capture = subs.add_parser("capture")
-    capture.add_argument("--backend", help="backend identifier for a registered renderer")
     capture.add_argument("--output", type=Path, required=True)
     capture.add_argument("--inputs", type=Path, help="JSON frame inputs or prior manifest.json")
-    capture.add_argument("--renderer", type=Path, help="trusted RGBA8 sequence adapter executable")
     capture.add_argument("--min-unique", type=int, default=1, help="require distinct decoded frames")
     compare = subs.add_parser("compare")
-    compare.add_argument("--sweeps", nargs=2, type=Path, metavar=("OLD_SUITE", "NEW_SUITE"),
+    compare.add_argument("--sweeps", nargs=2, type=Path, required=True, metavar=("OLD_SUITE", "NEW_SUITE"),
                          help="verify two saved sweep directories against their registrations")
     compare.add_argument("--channel-tolerance", type=int, default=0)
     compare.add_argument("--edge-tolerance", type=int, default=0, help="bounded RGB edge allowance, 1..8")
@@ -420,14 +418,11 @@ def dispatch(args, parser):
                                   if path.is_file() and not path.suffix))))
         return
     if args.command == "capture":
-        frames.capture(args.output, args.inputs, args.renderer, args.min_unique, args.backend)
+        frames.capture(args.output, args.inputs, args.min_unique)
         return
     if args.command == "compare":
-        if args.sweeps:
-            import sweep_compare
-            sys.exit(sweep_compare.run(args))
-        sys.exit(frames.compare(args.baseline, args.candidate, args.channel_tolerance,
-                                args.edge_tolerance, args.mask, args.output))
+        import sweep_compare
+        sys.exit(sweep_compare.run(args))
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         cwd = getattr(args, "project", None)
