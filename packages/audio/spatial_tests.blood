@@ -40,3 +40,18 @@ test "listener orientation, distance and invalid inputs" {
     let .Some(other) = gain_at(reversed, emitter) else { assert false; return }
     assert other.right.abs() < 0.001 && other.left == gain.right
 }
+
+test "underrun leaves the bus untouched and refill recovers next block" {
+    let .Some(s) = stream(48000, 512) else { assert false; return }
+    let gain = StereoGain { left: 1.0, right: 0.5 }
+    let block = audio.Buffer.silent(48000, 1024)
+    assert s.push([0.5, 0.25])
+    assert s.render(mut block, 0, gain) is .Some(2)
+    assert s.render(mut block, 2, gain) is .Some(0)
+    for i in 4..2048 { assert block.samples[i] == 0.0 }
+    let refill: Vec<f32> = Vec.filled(512, -0.5)
+    assert s.push(refill)
+    assert s.render(mut block, 512, gain) is .Some(512)
+    assert block.samples[1023] == 0.0 && block.samples[1024] == -0.5
+    assert block.samples[2047] == -0.25
+}

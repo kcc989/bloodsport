@@ -3,20 +3,34 @@
     {
       "url": "https://github.com/anomalyco/bloodshot",
       "revision": "9cd73ba4589f3d5d78c5d4eebfe2b875b3bdcc96",
-      "paths": ["src/audio/audio_analysis.blood", "src/audio/mix.blood"],
+      "paths": [
+        "src/audio/audio_analysis.blood",
+        "src/audio/mix.blood"
+      ],
       "integration": "extract.sh selects rate helpers, RegionSpan, region_frames and mix_region",
       "license": "MIT"
     },
     {
       "url": "https://github.com/anomalyco/blood",
       "revision": "427981f4d5a53da52eaa1f70b75170bd23c2de46",
-      "paths": ["pkg/audio/core/buffer.blood", "pkg/audio/core/fast_math.blood", "pkg/audio/core/resample.blood", "pkg/audio/core/ring.blood"],
-      "integration": "unmodified source files checked against core.sha256, standalone package manifest, ring via extract-ring.sh with namespace adjustment",
+      "paths": [
+        "pkg/audio/core/buffer.blood",
+        "pkg/audio/core/fast_math.blood",
+        "pkg/audio/core/resample.blood",
+        "pkg/audio/core/ring.blood",
+        "pkg/audio/dsp/automation.blood"
+      ],
+      "integration": "unmodified source files checked against core.sha256, standalone package manifest, ring via extract-ring.sh with namespace adjustment, AutoCurve and auto_shape via extract-curve.sh with qualified math calls",
       "license": "MIT"
     }
   ],
   "target": "linux-x86_64",
   "benchmark": "examples/audio/run.sh",
   "baseline": "1633970 ns single cold 2400-frame 24 to 48 kHz stereo mix, Blood 0.0.25 release, Xeon Platinum 8573C",
-  "limitations": "single-threaded streaming, no real-time callback guarantee"
+  "limitations": "single-threaded streaming, no real-time callback guarantee",
+  "voice_measurements": {
+    "native": "22852 ns mean per 128-frame block, 32 simultaneous ramps, 1000 blocks including clear, Blood 0.0.25 release on Xeon Platinum 8573C",
+    "web": "7.2 us mean per two-voice eight-frame fixture including creation, 1000 iterations, Chromium 156.0.8078.79, Blood 0.0.25 default WASM build on same host",
+    "browser_entry": "python3 examples/audio/browser.py"
+  }
 }

@@ -1,17 +1,23 @@
 """Run after examples/audio/run.sh. Uses an isolated offline browser context."""
 from pathlib import Path
 import shutil
+import os
+import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[2]
+subprocess.run([os.environ.get("BLOOD", root / ".tools/blood/blood"), "build",
+                "audio_demo", "--target", "wasm32-unknown-unknown", "--emit",
+                "cdylib", "-o", "target/voices.wasm"], cwd=root, check=True)
 with sync_playwright() as runner:
     browser = runner.chromium.launch(executable_path=shutil.which("chromium"))
     page = browser.new_page()
     modules = {
         "output.mjs": root / "backends/audio-web/output.mjs",
         "queue-processor.mjs": root / "backends/audio-web/queue-processor.mjs",
+        "voices.wasm": root / "target/voices.wasm",
         "stream.mjs": root / "examples/audio/stream.mjs",
     }
 
@@ -24,6 +30,8 @@ with sync_playwright() as runner:
             else:
                 self.send_error(404)
                 return
+            if self.path == "/voices.wasm":
+                mime = "application/wasm"
             self.send_response(200)
             self.send_header("Content-Type", mime)
             self.end_headers()

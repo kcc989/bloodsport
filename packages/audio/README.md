@@ -53,3 +53,35 @@ See examples/audio-sdl/main.blood for the full application loop.
 The ring is Blood v0.0.25 pkg/audio/core/ring.blood with a namespace change.
 Verify extraction with `packages/audio/extract-ring.sh | cmp - packages/audio/ring.blood`.
 The extractor checks the upstream SHA-256 before emitting source.
+
+## Timestamped voice pool
+
+Create a mixer with a distinct nonzero application-assigned owner ID, the
+first absolute frame number, a budget from 1 to 1024 voices, and an owned
+bank of stereo audio.Buffer clips at a common sample rate. Supply normalized
+PCM and resample other rates before registration. Never reuse an owner ID
+while older voice handles could still exist.
+
+- play reserves a slot immediately, even for a future start. A full pool
+  rejects requests and leaves existing voices playing. available includes
+  only free slots. Voices expire at their natural end or exclusive stop frame.
+- automate accepts linear amplitude in [0,16], an absolute start frame and
+  duration in frames. Schedule up to eight non-overlapping changes per voice
+  in chronological order. Step or zero duration applies at the first frame.
+  Other curves reach the target at start plus duration. Each processed
+  change releases its queue slot. stop can truncate a ramp.
+- mix adds into a caller-owned stereo block at the exact current frame.
+  It advances by the block length only on success. Clear reused buffers
+  explicitly and reserve headroom for simultaneous voices. A stale voice or
+  a handle from another owner cannot change a reused slot.
+
+The native example checks every sample of two overlapping voices and times
+32 simultaneous gain ramps. The Chromium fixture builds the same overlap
+function as Blood WASM and verifies its PCM through an AudioWorklet, including
+silence after stop. Run `examples/audio/run.sh` then
+`python3 examples/audio/browser.py` with wasm-ld, Chromium and Playwright.
+The browser test measures the whole short overlap fixture including pool
+creation. Its timing is separate from the native sustained mix benchmark.
+
+Verify the upstream automation curves with
+`packages/audio/extract-curve.sh | cmp - packages/audio/curve.blood`.

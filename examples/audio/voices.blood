@@ -1,0 +1,50 @@
+namespace audio_demo
+
+priv fn bank(frames: u64) -> Vec<audio.Buffer> {
+    let clip = audio.Buffer.silent(48000, frames)
+    for i in 0..frames {
+        clip.samples[2*i] = 0.25
+        clip.samples[2*i+1] = -0.125
+    }
+    [move clip]
+}
+
+@export("bs_voice_overlap")
+pub fn export_overlap(mut out: [f32]) -> bool { overlap(mut out) }
+
+priv fn overlap(mut out: [f32]) -> bool {
+    if out.len() != 16 { return false }
+    let .Some(mixer) = bloodsport.audio.mixer(1, 100, 2, bank(16)) else { return false }
+    let .Some(a) = mixer.play(0, 100, 1.0) else { return false }
+    let .Some(b) = mixer.play(0, 102, 1.0) else { return false }
+    if !mixer.automate(a, 102, 4, 0.0, .Linear) || !mixer.automate(a, 106, 0, 0.5, .Step) { return false }
+    if !mixer.stop(a, 107) || !mixer.stop(b, 105) { return false }
+    let block = audio.Buffer.silent(48000, 8)
+    if !mixer.mix(100, mut block) { return false }
+    for i in 0..16 { out[i] = block.samples[i] }
+    mixer.available() == 2
+}
+
+priv fn verify_voices() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let samples: Vec<f32> = Vec.filled(16, 0.0)
+    assert overlap(mut samples)
+    let expected: Vec<f32> = [0.25, 0.25, 0.5, 0.4375, 0.375, 0.0625, 0.125, 0.0]
+    for i in 0..8 {
+        assert samples[2*i] == expected[i] && samples[2*i+1] == -0.5 * expected[i]
+    }
+    let .Some(mixer) = bloodsport.audio.mixer(2, 0, 32, bank(128000)) else { assert false; return }
+    for _ in 0..32 {
+        let .Some(v) = mixer.play(0, 0, 0.0625) else { assert false; return }
+        assert mixer.automate(v, 0, 128000, 0.0, .Linear)
+    }
+    let block = audio.Buffer.silent(48000, 128)
+    let t = std.perf.now_ns()
+    for i in 0..1000 {
+        for j in 0..256 { block.samples[j] = 0.0 }
+        assert mixer.mix(i*128, mut block)
+        assert block.samples[0] > 0.0
+    }
+    let mean_ns = (std.perf.now_ns() - t) / 1000
+    assert mixer.available() == 32
+    std.sys.Stdio.write_out("32 ramping voices, mean 128-frame mix ${mean_ns} ns\n")?
+}
