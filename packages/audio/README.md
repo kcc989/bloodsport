@@ -378,3 +378,36 @@ requires known source data. It increases the delay before later controls
 can affect playback. Do not advance a simulation or its input clock just
 to meet an audio target. See [Lockgate](../../examples/lockgate/README.md)
 for a comparison with a reactive producer.
+
+### Measuring when to yield
+
+Use `CheckpointPolicy.advise` in a producer that can yield between complete
+units of work. Inputs are completed steps, elapsed microseconds in the
+current batch, and the acknowledged queue depth **at batch start**.
+Passing the current depth instead would charge playback twice. Read the
+clock and queue in the application. No threads, timing calls or submission
+occur inside the helper.
+
+```blood
+let p=bloodsport.audio.CheckpointPolicy {
+    minimum_steps:2,maximum_steps:16,budget_us:22000,
+    rate:48000,capacity:7680,reserve:1920
+}
+let .Some(a)=p.advise(4,8000,2400) else {return false}
+assert a.window_us==10000 && a.reserve_limited && a.due
+```
+
+Above the 1,920-frame reserve the producer has 480 frames, or 10 ms.
+After four steps averaging 2 ms each, a fifth is predicted to reach that
+limit. Yield and refill, then reset the step count and elapsed clock and
+sample the new depth. The usable time is the smaller of the explicit
+budget and the duration of queued frames above reserve, rounded down
+to whole microseconds. The minimum step count takes precedence even at
+zero headroom. The maximum forces a checkpoint even if the clock has
+not advanced. Set both counts equal for fixed batches.
+
+Use positive ordered step limits, a positive budget and sample rate,
+and a reserve below capacity. Invalid parameters or depth above capacity
+return None. The helper cannot preempt a slow step, detect stale queue
+reports or anticipate a sudden cost increase. Check the actual sink and
+record the chosen ticks separately if the application requires replay.
