@@ -35,7 +35,8 @@ done
 "$zig" dlltool -m i386:x86-64 -d "$sync" -l sync.lib
 flags=(-target x86_64-windows-gnu -O2 -std=c23 -Wall -Werror -I"$sdl/include" -Iplatform-native)
 "$zig" cc "${flags[@]}" -c platform-native/window.c -o window.obj
-"$zig" cc -target x86_64-windows-gnu ir/*.ll.obj window.obj "$sdl/lib/libSDL2.dll.a" \
+"$zig" cc "${flags[@]}" -c platform-native/files.c -o files.obj
+"$zig" cc -target x86_64-windows-gnu ir/*.ll.obj window.obj files.obj "$sdl/lib/libSDL2.dll.a" \
     -lws2_32 sync.lib -o "$out/probe.exe"
 "$zig" cc "${flags[@]}" -I"$gpu/include" -I"$root/backends/gfx-wgpu" \
     -I"$root/vendor/bloodshot/src/linux" platform-only/tests/present.c window.obj \

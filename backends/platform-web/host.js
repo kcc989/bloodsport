@@ -318,3 +318,18 @@ export function attachText(field, emit) {
   }, options);
   return () => lifetime.abort();
 }
+
+// Read only an explicitly selected File. No path resolution or ambient directory.
+export async function readSelected(file, capacity) {
+  if (typeof File !== "function" || typeof File.prototype.arrayBuffer !== "function")
+    return {status:-6};
+  if (!(file instanceof File) || !Number.isSafeInteger(capacity) || capacity < 0)
+    return {status:-2};
+  if (file.size > capacity) return {status:-16-file.size};
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return bytes.length === file.size ? {status:bytes.length, bytes} : {status:-1};
+  } catch (error) {
+    return {status:error.name === "NotAllowedError" ? -4 : error.name === "NotFoundError" ? -3 : -1};
+  }
+}

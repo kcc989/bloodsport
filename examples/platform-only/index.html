@@ -15,8 +15,10 @@
 <p id="status"></p>
 <output>Loading Blood WASM…</output>
 <button id="record" hidden>Record input</button> <span id="note"></span>
+<p><label>Inspect local recording <input type="file" accept=".bsir" id="file"></label></p>
+<p id="summary" aria-live="polite"></p>
 <script type="module">
-import { attach, Kind } from "./host.js";
+import { attach, Kind, readSelected } from "./host.js";
 const canvas = document.querySelector("canvas");
 const context = canvas.getContext("2d");
 const output = document.querySelector("output");
@@ -30,6 +32,35 @@ new Uint32Array(app.memory.buffer, delays, bins).fill(0);
 const record = document.querySelector("#record");
 const note = document.querySelector("#note");
 const capacity = 16 + 32 * 65536;
+const file = document.querySelector("#file");
+const summary = document.querySelector("#summary");
+let selection = 0;
+file.onchange = async () => {
+  const ticket = ++selection;
+  const chosen = file.files[0];
+  if (!chosen) { summary.textContent = ""; return; }
+  summary.textContent = "Reading…";
+  const result = await readSelected(chosen, capacity);
+  if (ticket !== selection) return;
+  if (result.status < 0) {
+    summary.textContent = result.status <= -16 ? "Recording too large" :
+      result.status === -6 ? "File access unavailable" : "Read failed";
+    return;
+  }
+  // Copy only after the await. A previous memory view might have been detached.
+  const size = result.bytes.length;
+  const buffer = app.blood_alloc(size + 12, 8) >>> 0;
+  if (!buffer) { summary.textContent = "Allocation failed"; return; }
+  try {
+    new Uint8Array(app.memory.buffer, buffer + 12, size).set(result.bytes);
+    const ok = app.bs_web_record_keys(buffer + 12, size, 1, 44, 13, 14, buffer, 3);
+    if (ok !== 1) { summary.textContent = "Invalid recording"; return; }
+    const [count, down, up] = new Uint32Array(app.memory.buffer, buffer, 3);
+    summary.textContent = `Loaded ${count} events · Presses ${down} · Releases ${up}`;
+  } finally {
+    app.blood_free(buffer, size + 12);
+  }
+};
 let ptr = 0, used = 0, origin = 0n;
 function finish(message) {
   if (!ptr) return;
@@ -121,7 +152,9 @@ function frame() {
     detach();
     app.blood_free(delays, bins * 4);
     finish("Stopped");
-    record.disabled = true;
+    record.disabled = file.disabled = true;
+    ++selection;
+    file.onchange = null;
   }
 }
 requestAnimationFrame(frame);

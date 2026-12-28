@@ -1,0 +1,40 @@
+namespace platform
+
+@derive(Copy, Eq)
+pub enum FileError { InvalidPath, Missing, Denied, Closed, Unsupported, Failed }
+
+pub enum ReadResult {
+    Ready { used: u64 }
+    NeedBytes { size: u64 }
+    Rejected { reason: FileError }
+}
+
+pub fn file_error(status: i64) -> FileError {
+    match status {
+        -2 => .InvalidPath
+        -3 => .Missing
+        -4 => .Denied
+        -5 => .Closed
+        -6 => .Unsupported
+        _ => .Failed
+    }
+}
+
+/// Nonnegative byte counts include successful empty reads. Values below
+/// -15 encode a short buffer. Never negate INT64_MIN directly.
+pub fn read_result(status: i64, capacity: u64) -> ReadResult {
+    if status >= 0 && status.to_u64() <= capacity { return .Ready { used: status.to_u64() } }
+    if status <= -16 {
+        let size = (-(status + 16i64)).to_u64()
+        if size > capacity { return .NeedBytes { size: size } }
+    }
+    .Rejected { reason: file_error(status) }
+}
+
+test "reject impossible read counts and preserve empty and unsupported outcomes" {
+    assert read_result(0, 0u64) is .Ready
+    assert read_result(1, 0u64) is .Rejected
+    assert read_result(-17, 1u64) is .Rejected
+    if read_result(-273, 0u64) is .NeedBytes(n) { assert n == 257u64 } else { assert false }
+    assert file_error(-6) is .Unsupported
+}

@@ -9,6 +9,16 @@
     "src/mac/viewer_mouse_mac.m"
   ],
   "integration": "Convention only. Follow va_poll's slice-based extern service, timestamped event fields and ordered draining. No upstream implementation linked in the input probe.",
+  "asset_read": {
+    "path": "src/project_posix.h",
+    "sha256": "39a346396e68b51c7a738c4780387d3c21fe9208d833253902194d190e47116d",
+    "lines_inclusive": [[29,71],[79,83],[95,103],[143,155],[234,243]],
+    "integration": "Unmodified helpers in backends/platform-native/project_read.h for errno, byte paths and no-follow openat. The caller always passes create_excl=0. Wrapped with root ownership, component validation and bounded reads.",
+    "license": "backends/platform-native/BLOODSHOT-LICENSE",
+    "verify": "python3 examples/platform-only/tests/verify_files.py",
+    "benchmark": "examples/platform-only/check-native.sh, Linux x86-64 cloud guest, Clang 19.1.7 default flags, warm nested path. Mean 6666 ns per pair of a four-byte read and missing sibling over 2000 pairs. Includes validation, openat, stat, read, close and assertions.",
+    "limits": "Linux x86-64 tested. macOS arm64 compile only. Windows unsupported. This measures tiny cached reads, not storage throughput."
+  },
   "gap": "Viewer input is tied to camera, IPC and retained ui.Window. Blood v0.0.25 pkg/ui/package.blood links text, UI and GPU hosts. No independent browser or standalone window implementation in these paths.",
   "blood": "0.0.25",
   "targets_tested": ["Linux x86_64 Xvfb 21.1.16", "wasm32-unknown-unknown Chromium 156.0.8078.79"],
