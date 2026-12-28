@@ -20,7 +20,9 @@ priv fn ask(root: str, args: Vec<str>) -> std.json.Value needs { std.sys.Process
 priv fn refused(move message: str, operation: str, exit: i64) -> Problem {
     Problem {
         message, code: "compiler_failed",
-        details: Details { tool: .Some("blood"), operation: .Some(operation.clone()), tool_exit: .Some(exit) },
+        details: facts([
+            ("tool", word("blood")), ("operation", word(operation)), ("tool_exit", std.json.Value.from_i64(exit)),
+        ]),
     }
 }
 

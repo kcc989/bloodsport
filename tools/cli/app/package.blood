@@ -1,5 +1,5 @@
 Package {
     name: "bs_cli"
     entry: "bs_cli.main"
-    caps: [.Env, .Fs, .Process, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
 }

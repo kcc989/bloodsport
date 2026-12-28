@@ -1,0 +1,189 @@
+/// One bounded run of a trusted program that writes JSON lines. The program gets its request on
+/// standard input. Its output, its errors and its time all have limits.
+namespace bs_cli
+
+priv const DEFAULT_MS: u64 = 30_000
+priv const OUTPUT_LIMIT: u64 = 64 << 20
+priv const LINE_LIMIT: u64 = 16 << 20
+priv const ERROR_LIMIT: u64 = 1 << 20
+
+/// What a program did until now. `last` is the last tick that this command accepted.
+priv struct Progress {
+    timeout_ms: u64,
+    deadline: u64,
+    last: Option<u64> = .None,
+    stdout: u64 = 0,
+    stderr: u64 = 0,
+    request: std.bytes.Bytes,
+    sent: u64 = 0,
+    writes: bool = true,
+    reads: bool = true,
+    /// Program output. `next_line` gave the first `taken` bytes, and no line ends before `searched`.
+    pending: std.bytes.Bytes = std.bytes.Bytes.new(),
+    taken: u64 = 0,
+    searched: u64 = 0,
+    ended: Option<std.sys.Exit> = .None,
+}
+
+priv fn progress(message: str, timeout_ms: u64) -> Progress needs { std.sys.Clock } {
+    let request = std.bytes.Bytes.new()
+    request.push_str(message)
+    Progress { timeout_ms, deadline: std.sys.Clock.now() + timeout_ms * 1_000_000, request }
+}
+
+/// A fault of the program. The report has counters and fixed words only, never program output.
+priv fn fault(progress: Progress, code: str, move extra: Vec<(str, std.json.Value)>) -> Problem {
+    let last: std.json.Value = if progress.last is .Some(tick) { count(tick) } else { .Null }
+    let rows: Vec<(str, std.json.Value)> = [
+        ("backend", word("native")), ("timeout_ms", count(progress.timeout_ms)), ("last_confirmed_tick", last),
+        ("stdout_bytes", count(progress.stdout)), ("stderr_bytes", count(progress.stderr)),
+    ]
+    rows.append_move(move extra)
+    let tick = if progress.last is .Some(tick) { "$tick" } else { "none" }
+    Problem { message: "$code (last confirmed tick: $tick)", code: code.clone(), details: facts(rows) }
+}
+
+/// Output that breaks the protocol. `why` must not repeat words of the program.
+priv fn malformed(progress: Progress, why: str) -> Problem {
+    let found = fault(progress, "malformed_stream", [])
+    found.message = why.clone()
+    found
+}
+
+priv fn over(progress: Progress, channel: str, limit: u64) -> Problem {
+    fault(progress, "output_limit", [("channel", word(channel)), ("limit", count(limit))])
+}
+
+/// Starts `program` in its own process group. The caller must `abort` it, which stops all its
+/// descendants too.
+priv fn start_trial(program: str, folder: str, environment: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails { Problem } {
+    let command = std.sys.command(program)
+    command.env = .Some(environment.clone())
+    if folder != "" { std.sys.in_dir(mut command, folder) }
+    let options = std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true, detached: true,
+    }
+    try { std.sys.spawn_io(command, options)? } catch { e => fail unusable(e) }
+}
+
+/// The next output line, or `.None` when the program ended well and wrote no more.
+priv fn next_line(mut child: std.sys.IoChild, mut progress: Progress, watcher: std.sys.SignalWatcher) -> Option<str> needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    while true {
+        let start = progress.taken
+        let size = progress.pending.len()
+        let bytes = progress.pending.view_of()
+        let end = progress.searched
+        while end < size && bytes[end] != '\n' { end += 1 }
+        let next = if end < size { end + 1 } else { end }
+        if next - start > LINE_LIMIT { fail over(progress, "line", LINE_LIMIT) }
+        if end == size {
+            let .Some(status) = progress.ended else {
+                // Move the rest to the front once for each read, not once for each line.
+                progress.pending.consume(start)
+                progress.taken = 0
+                progress.searched = size - start
+                exchange(mut child, mut progress, watcher)?
+                continue
+            }
+            judge(progress, status)?
+            if start == size { return .None }
+        }
+        let line = try { progress.pending.to_str_range(start, end)? } catch {
+            std.Malformed { .. } => fail malformed(progress, "invalid stream from application"),
+        }
+        progress.taken = next
+        progress.searched = next
+        return .Some(line)
+    }
+    .None
+}
+
+/// Moves some data in each direction, or notices the end of the program.
+priv fn exchange(mut child: std.sys.IoChild, mut progress: Progress, watcher: std.sys.SignalWatcher) needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    if std.sys.Clock.now() >= progress.deadline { fail fault(progress, "application_timeout", []) }
+    let stop = try { std.sys.Signals.try_recv(watcher)? } catch { e => fail unusable(e) }
+    if stop is .Some(signal) { fail interrupted(signal) }
+    send_request(mut child, mut progress)?
+    let left = progress.deadline - std.num.min(progress.deadline, std.sys.Clock.now())
+    let pause = std.num.min(left, if progress.writes { 1_000_000 } else { 25_000_000 })
+    let moved = false
+    if progress.reads {
+        let read: Option<u64> = try { .Some(child.read_stdout_within(mut progress.pending, pause)?) } catch { e => no_data(e)? }
+        if read is .Some(size) {
+            moved = size > 0
+            progress.stdout += size
+            progress.reads = size > 0
+            if progress.stdout > OUTPUT_LIMIT { fail over(progress, "stdout", OUTPUT_LIMIT) }
+        }
+    }
+    if read_errors(mut child, mut progress)? { moved = true }
+    if moved { return }
+    // A descendant can hold the pipes open, so the end of the program counts, not the end of the output.
+    let wait = if progress.reads { 0 } else { pause }
+    let exit = try { child.wait_within(wait)? } catch { e => fail unusable(e) }
+    if exit is .Some(status) {
+        drain(mut child, mut progress)?
+        progress.ended = .Some(status)
+    }
+}
+
+/// `.None` when a read only ran out of time.
+priv fn no_data(error: std.sys.IoError) -> Option<u64> fails { Problem } {
+    if error.kind is .TimedOut { return .None }
+    fail unusable(error)
+}
+
+priv fn send_request(mut child: std.sys.IoChild, mut progress: Progress) needs { std.sys.Process } fails { Problem } {
+    while progress.writes {
+        let rest = progress.request.view_range(progress.sent, progress.request.len())
+        if rest.len == 0 {
+            child.close_stdin()
+            progress.writes = false
+            return
+        }
+        let sent: u64 = try { child.write_some(rest)? } catch {
+            e => match e.kind {
+                .WouldBlock => return,
+                // A program can end, or close its input, before it reads the full request.
+                .BrokenPipe => rest.len,
+                _ => fail unusable(e),
+            },
+        }
+        progress.sent += sent
+    }
+}
+
+/// Counts and drops error output, which can hold private data.
+priv fn read_errors(mut child: std.sys.IoChild, mut progress: Progress) -> bool fails { Problem } {
+    let dropped = std.bytes.Bytes.new()
+    let read: Option<u64> = try { .Some(child.read_stderr_within(mut dropped, 0)?) } catch { e => no_data(e)? }
+    let size = read ?? 0
+    progress.stderr += size
+    if progress.stderr > ERROR_LIMIT { fail over(progress, "stderr", ERROR_LIMIT) }
+    size > 0
+}
+
+/// Takes the output that is still in the pipes.
+priv fn drain(mut child: std.sys.IoChild, mut progress: Progress) fails { Problem } {
+    while progress.reads {
+        let read: Option<u64> = try { .Some(child.read_stdout_within(mut progress.pending, 0)?) } catch { e => no_data(e)? }
+        let size = read ?? 0
+        progress.stdout += size
+        if progress.stdout > OUTPUT_LIMIT { fail over(progress, "stdout", OUTPUT_LIMIT) }
+        if size == 0 { break }
+    }
+    while read_errors(mut child, mut progress)? {}
+}
+
+priv fn judge(progress: Progress, status: std.sys.Exit) fails { Problem } {
+    match status {
+        .Code(0) => {},
+        .Code(code) => fail fault(progress, "application_exit", [("exit_code", count(code.to_u64()))]),
+        .Signal(number) => fail fault(progress, "application_crash", [("signal", count(number.to_u64()))]),
+        .Unknown => fail fault(progress, "application_crash", []),
+    }
+}

@@ -55,9 +55,9 @@ priv enum Verb {
         project: Option<str>,
         @cli.Command(help: "Stage declared project sources (Python)")
         isolated: bool,
-        @cli.Command(help: "Check one registered scenario (Python)")
+        @cli.Command(help: "Check one registered scenario")
         scenario: Option<str>,
-        @cli.Command(help: "Save a scenario trace before checking assertions (Python)")
+        @cli.Command(help: "Save a scenario trace before checking assertions")
         record: Option<str>,
         @cli.Command(help: "New project scenario timeline and optional frames (Python)")
         evidence: Option<str>,
@@ -68,22 +68,76 @@ priv enum Verb {
     Run {
         @cli.Command(help: "Project directory", value_name: "DIR")
         project: Option<str>,
-        @cli.Command(help: "Built-in headless example (Python)")
+        @cli.Command(help: "Built-in headless example, or the name of an --adapter program")
         example: Option<str>,
-        @cli.Command(help: "JSON array of commands, one for each tick (Python)")
+        @cli.Command(help: "JSON array of commands, one for each tick")
         inputs: Option<str>,
-        @cli.Command(help: "Create a new headless trace (Python)")
+        @cli.Command(help: "Create a new headless trace")
         record: Option<str>,
-        @cli.Command(help: "Emit selected observations immediately as JSON lines (Python)", value_name: "STREAM")
+        @cli.Command(help: "Emit selected observations immediately as JSON lines", value_name: "STREAM")
         live: Option<str>,
-        @cli.Command(help: "Limit for each application trial, 100..120000 ms (Python)")
+        @cli.Command(help: "Limit for each application trial, 100..120000 ms")
         timeout_ms: Option<u64>,
-        @cli.Command(help: "Trusted external v2 program (Python)")
+        @cli.Command(help: "Trusted external v2 program")
         adapter: Option<str>,
         @cli.Command(help: "Web loopback port, by default any free port (Python)", default: "0")
         port: u64,
         @cli.Command(help: "Stage declared project sources (Python)")
         isolated: bool,
+    },
+    /// Repeat a saved trace and compare each tick
+    Replay {
+        @cli.Command(positional: true, help: "Saved trace")
+        trace: str,
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: Option<str>,
+        @cli.Command(help: "First tick to run, from the snapshot before it", default: "0", allow_hyphen_values: true)
+        from_tick: i64,
+        @cli.Command(help: "Replay recorded preset actions (Python)")
+        allow_tuning: bool,
+        @cli.Command(help: "Limit for each application trial, 100..120000 ms")
+        timeout_ms: Option<u64>,
+        @cli.Command(help: "Trusted external v2 program")
+        adapter: Option<str>,
+        @cli.Command(help: "Stage declared project sources (Python)")
+        isolated: bool,
+    },
+    /// Read a saved trace
+    Inspect {
+        @cli.Command(positional: true, help: "Saved trace, or a recorder directory (Python)")
+        trace: str,
+        @cli.Command(help: "Show the observations of one stream")
+        stream: Option<str>,
+        @cli.Command(help: "Show one registered public object at each selected tick (Python)")
+        object: Option<str>,
+        @cli.Command(help: "Show the registered streams")
+        schema: bool,
+        @cli.Command(help: "List the stream names")
+        list: bool,
+        @cli.Command(help: "Show one compact record for each tick")
+        timeline: bool,
+        @cli.Command(help: "Show the first tick that satisfies a JSON assertion without tick", value_name: "JSON")
+        breakpoint: Option<str>,
+        @cli.Command(help: "Show the snapshot after a tick", value_name: "TICK", allow_hyphen_values: true)
+        snapshot: Option<i64>,
+        @cli.Command(help: "Show only this stream in timeline or breakpoint output, repeatable", value_name: "STREAM")
+        select: Vec<str>,
+        @cli.Command(help: "Inclusive START:END", default: "0:99999")
+        ticks: str,
+        @cli.Command(help: "Compare --object at the two --ticks (Python)")
+        diff: bool,
+        @cli.Command(help: "Restrict --diff to this component (Python)")
+        component: Option<str>,
+        @cli.Command(help: "Require the same live generation in --diff (Python)", allow_hyphen_values: true)
+        generation: Option<i64>,
+        @cli.Command(help: "Compare a second recorder directory (Python)")
+        against: Option<str>,
+        @cli.Command(help: "Trusted SHA-256 of the second timeline receipt (Python)")
+        against_receipt: Option<str>,
+        @cli.Command(help: "Compare recorded RGB digests too (Python)")
+        compare_frames: bool,
+        @cli.Command(help: "Trusted SHA-256 of a recorder directory (Python)")
+        receipt: Option<str>,
     },
 }
 
@@ -92,6 +146,16 @@ priv fn peek(project: Option<str>) -> Option<Protocol> needs { std.sys.Fs } {
     let .Some(folder) = project else { return .None }
     let config = try { read_json(std.path.join(folder, "bloodsport.json"))? } catch { Problem { .. } => return .None }
     protocol_of(config)
+}
+
+/// Whether Python has the trace: it has the older format, or presets and objects of an application.
+priv fn is_python_trace(path: str) -> bool needs { std.sys.Fs } {
+    let source = try { read_text(path)? } catch { Problem { .. } => return false }
+    source.contains("\"bloodsport.headless.v1\"") || source.contains("\"object_schema_sha256\"") || source.contains("\"presets\"")
+}
+
+priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind is .Dir } catch { std.sys.IoError { .. } => false }
 }
 
 /// Whether this program answers `verb`. Python still has the other forms.
@@ -103,15 +167,23 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
             kit.is_none() && !recorder && !web
         },
         .Check { isolated, .. } => !isolated,
-        .Test { project, isolated, scenario, record, evidence, on_failure } => {
-            let plain = scenario.is_none() && record.is_none() && evidence.is_none() && on_failure.is_none()
+        .Test { project, isolated, evidence, on_failure, .. } => {
             let web = peek(project) is .Some(.Browser)
-            plain && !isolated && !web
+            evidence.is_none() && on_failure.is_none() && !isolated && !web
         },
         .Run { project, example, timeout_ms, isolated, .. } => {
-            let plain = project.is_some() && example.is_none() && timeout_ms.is_none() && !isolated
-            let traced = peek(project) is .Some(.Browser | .Headless)
-            plain && !traced
+            let kind = peek(project)
+            let web = kind is .Some(.Browser)
+            // Python still limits programs that own the terminal.
+            let limited = kind is .Some(.Native) && timeout_ms.is_some()
+            let older = if example is .Some(name) { is_older_example(name) } else { false }
+            !isolated && !web && !limited && !older
+        },
+        .Replay { trace, allow_tuning, isolated, .. } => !allow_tuning && !isolated && !is_python_trace(trace),
+        .Inspect { trace, object, diff, component, generation, against, against_receipt, compare_frames, receipt, .. } => {
+            let objects = object.is_some() || diff || component.is_some() || generation.is_some()
+            let recorder = against.is_some() || against_receipt.is_some() || compare_frames || receipt.is_some()
+            !objects && !recorder && !is_folder(trace)
         },
     }
 }
@@ -123,6 +195,8 @@ priv fn name(verb: Verb) -> str {
         .Check { .. } => "check",
         .Test { .. } => "test",
         .Run { .. } => "run",
+        .Replay { .. } => "replay",
+        .Inspect { .. } => "inspect",
     }
 }
 
@@ -131,12 +205,41 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Check { project, .. } => project.clone(),
         .Test { project, .. } => project.clone(),
         .Run { project, .. } => project.clone(),
-        .Api { .. } | .New { .. } => .None,
+        .Replay { project, .. } => project.clone(),
+        .Api { .. } | .New { .. } | .Inspect { .. } => .None,
     }
 }
 
-/// Runs one command and returns the JSON document for standard output, if it has one.
-priv fn answer(root: str, verb: Verb) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Problem } {
+/// The arguments that repeat `verb` from any folder, for a report.
+priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = [cli.clone(), name(verb)]
+    match verb {
+        .Test { scenario, .. } => if scenario is .Some(chosen) { out.push("--scenario=$chosen") },
+        .Run { example, inputs, adapter, timeout_ms, .. } => {
+            if example is .Some(chosen) { out.push("--example=$chosen") }
+            add_path(mut out, "--inputs", inputs)?
+            add_path(mut out, "--adapter", adapter)?
+            if timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
+        },
+        .Replay { trace, from_tick, adapter, timeout_ms, .. } => {
+            out.append_move([absolute(trace)?, "--from-tick", "$from_tick"])
+            add_path(mut out, "--adapter", adapter)?
+            if timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
+        },
+        .Api { .. } | .New { .. } | .Check { .. } | .Inspect { .. } => {},
+    }
+    add_path(mut out, "--project", project_of(verb))?
+    out
+}
+
+priv fn add_path(mut out: Vec<str>, option: str, path: Option<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if path is .Some(given) { out.append_move([option.clone(), absolute(given)?]) }
+}
+
+/// Runs one command and returns the text for standard output, if it has one.
+priv fn answer(root: str, verb: Verb) -> Option<str> needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
     match verb {
         .Api { workspace, package, symbol, search, examples, limit, .. } => {
             let chosen = open_workspace(workspace.clone() ?? root.clone())?
@@ -152,15 +255,39 @@ priv fn answer(root: str, verb: Verb) -> Option<str> needs { std.sys.Env, std.sy
             verify(root, "check", project)?
             .None
         },
-        .Test { project, .. } => {
+        .Test { project, scenario, record, .. } => {
+            if scenario is .Some(chosen) {
+                if project.is_none() || chosen == "" { fail misuse("a named scenario requires --project") }
+                return .Some(run_scenario(root, find_source(root, project, "", .None)?, chosen, record)?)
+            }
+            if record.is_some() { fail misuse("scenario recording requires --scenario") }
             verify(root, "test", project)?
             .None
         },
-        .Run { project, inputs, record, live, adapter, .. } => {
-            let .Some(folder) = project else { fail problem("expected --project") }
-            if adapter.is_some() { fail problem("project supplies its own entry point") }
-            run_native(folder, inputs.is_some() || record.is_some() || live.is_some())?
-            .None
+        .Run { project, example, inputs, record, live, adapter, timeout_ms, .. } => {
+            if project.is_some() == example.is_some() { fail misuse("use one of --project and --example") }
+            if project is .Some(folder) && peek(project) is .Some(.Native) {
+                if adapter.is_some() { fail problem("project supplies its own entry point") }
+                run_native(folder, inputs.is_some() || record.is_some() || live.is_some())?
+                return .None
+            }
+            let source = find_source(root, project, example ?? "", adapter)?
+            let options = RunOptions { inputs: inputs.clone(), record: record.clone(), live: live.clone(), timeout_ms }
+            run_traced(root, source, options)?
+        },
+        .Replay { trace, project, from_tick, timeout_ms, adapter, .. } => {
+            let saved = read_json(resolve(trace)?)?
+            let source = find_source(root, project, text(saved, "example"), adapter)?
+            let observable = project.is_none() || peek(project) is .Some(.Headless)
+            if !observable || source.name != text(saved, "example") || text(saved, "format") != TRACE_FORMAT { fail problem("trace does not match project registration") }
+            .Some(replay(root, source, saved, from_tick, timeout_ms)?)
+        },
+        .Inspect { trace, stream, schema, list, timeline, breakpoint, snapshot, select, ticks, .. } => {
+            let view = View {
+                stream: stream.clone(), schema, list, timeline, breakpoint: breakpoint.clone(), snapshot,
+                select: select.clone(), ticks: ticks.clone(),
+            }
+            .Some(std.text.join(inspect(read_json(resolve(trace)?)?, view)?, "\n"))
         },
     }
 }
@@ -169,7 +296,7 @@ priv fn absolute(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError 
     if std.path.is_abs(path) { path.clone() } else { std.path.join(std.sys.Fs.resolve(".")?, path) }
 }
 
-priv fn run(options: Options) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn run(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
     // The launcher names this checkout.
     let root = std.sys.Env.var("BLOODSPORT_ROOT") ?? "."
     let command = name(options.command)
@@ -178,17 +305,22 @@ priv fn run(options: Options) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     if options.diagnostics is .Some(path) { create_report(path)? }
     let outcome = try answer(root, options.command)
     let status: u8 = 0
+    let stopped: Option<std.sys.Signal> = .None
     let saved = success_report(command, project)
     match outcome {
         .Ok(.Some(text)) => std.sys.Stdio.write_out("$text\n")?,
         .Ok(.None) => {},
         .Err(why) => {
-            status = 1
-            saved = failure_report(command, project, why, "$root/tools/cli/bloodsport")
+            status = why.exit
+            stopped = why.signal
+            let cli = "$root/tools/cli/bloodsport"
+            saved = failure_report(command, project, why, cli, repeated(cli, options.command)?)
             std.sys.Stdio.eprintln("bloodsport: ${why.message}")
         },
     }
     if options.diagnostics is .Some(path) { save_report(path, saved)? }
+    // A shell or a supervisor sees the same signal that it sent.
+    if stopped is .Some(signal) { try { send(std.sys.Process.pid(), signal)? } catch { Problem { .. } => return status } }
     status
 }
 

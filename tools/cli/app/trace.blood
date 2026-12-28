@@ -1,0 +1,176 @@
+/// Traces of observable programs: the messages of the `bloodsport.headless.v2` protocol and the
+/// checks on saved ones.
+namespace bs_cli
+
+priv const TRACE_FORMAT: str = "bloodsport.headless.v2"
+priv const MAX_TICKS: u64 = 100_000
+
+priv fn member(value: std.json.Value, key: str) -> view std.json.Value from { value } fails { Problem } {
+    let .Some(found) = value.get_view(key) else { fail problem("missing \"$key\"") }
+    found
+}
+
+priv fn parse(source: str) -> std.json.Value fails { Problem } {
+    try { std.json.Value.parse(source)? } catch { std.json.Bad { .. } => fail problem("invalid JSON") }
+}
+
+/// The whole number under `key`, or `.None` when it is absent, negative or not whole.
+priv fn whole(value: std.json.Value, key: str) -> Option<u64> {
+    if value.get_view(key) is .Some(found) { found.as_u64() } else { .None }
+}
+
+priv fn is_integer(value: std.json.Value) -> bool {
+    match value {
+        .Number { value: number } => is_integer_text(number.text),
+        _ => false,
+    }
+}
+
+priv fn is_hash(value: std.json.Value) -> bool {
+    value.is_object() && value.len() == 2 && whole(value, "hi").is_some() && whole(value, "lo").is_some()
+}
+
+priv fn same(left: std.json.Value, right: std.json.Value) -> bool { canonical(left) == canonical(right) }
+
+priv fn array(values: Vec<std.json.Value>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for value in values { items.push(value.clone()) }
+    std.json.Value.List { items }
+}
+
+/// A named state schema and a payload that is JSON text.
+priv fn check_snapshot(snapshot: std.json.Value) fails { Problem } {
+    let .Some(payload) = optional(snapshot, "payload") else { fail problem("invalid snapshot") }
+    if text(snapshot, "schema") == "" { fail problem("invalid snapshot") }
+    let _ = parse(payload)?
+}
+
+/// The observations of one step, with their payloads as JSON values.
+priv fn observations(rows: std.json.Value, tick: u64) -> std.json.Value fails { Problem } {
+    let .List { items: found } = rows else { fail problem("expected observation array") }
+    let out: Vec<std.json.Value> = []
+    for i in 0..found.len() {
+        let row = found[i]
+        let kind = text(row, "kind")
+        let known = kind == "counter" || kind == "span" || kind == "event"
+        if whole(row, "tick") != Option.Some(tick) || text(row, "stream") == "" || !known {
+            fail problem("invalid observation at tick $tick")
+        }
+        let value = parse(optional(row, "payload") ?? "")?
+        if kind == "counter" && !is_integer(value) { fail problem("invalid counter") }
+        if kind == "span" {
+            let start = whole(value, "start")
+            let end = whole(value, "end")
+            if start is .None || end is .None || (start ?? 0) > (end ?? 0) { fail problem("invalid interval") }
+        }
+        out.push(facts([
+            ("stream", member(row, "stream")?.to_owned()), ("tick", count(tick)), ("kind", word(kind)), ("value", value),
+        ]))
+    }
+    array(out)
+}
+
+priv fn fits(value: std.json.Value, kind: str) -> bool {
+    match kind {
+        "integer" => is_integer(value),
+        "number" => value.is_number(),
+        "boolean" => value.is_bool(),
+        "string" => value.is_str(),
+        "array" => value.is_array(),
+        "object" => value.is_object(),
+        "null" => value.is_null(),
+        _ => false,
+    }
+}
+
+/// Checks the observations of one tick against the streams that the project registered.
+priv fn check_tick(schema: std.json.Value, sample: std.json.Value, tick: u64) fails { Problem } {
+    let streams = member(schema, "streams")?
+    let .List { items: rows } = member(sample, "streams")? else { fail problem("expected observation array") }
+    let seen: Set<str> = Set.new()
+    for i in 0..rows.len() {
+        let row = rows[i]
+        let name = text(row, "stream")
+        let .Some(rule) = streams.get_view(name) else { fail problem("invalid stream $name at tick $tick") }
+        let repeated = is_per_tick(rule) && seen.contains(name)
+        if text(rule, "kind") != text(row, "kind") || !fits(member(row, "value")?, text(rule, "type")) || repeated {
+            fail problem("invalid stream $name at tick $tick")
+        }
+        seen.insert(name)
+    }
+    if streams is .Object { keys: names, values: rules } {
+        for i in 0..names.len() {
+            if is_per_tick(rules[i]) && !seen.contains(names[i]) {
+                fail problem("missing stream ${names[i]} at tick $tick")
+            }
+        }
+    }
+}
+
+priv fn is_per_tick(rule: std.json.Value) -> bool {
+    if rule.get_view("per_tick") is .Some(flag) { flag.as_bool() ?? false } else { false }
+}
+
+/// The message that starts a program at tick `start`. `prior` is the saved tick before it.
+priv fn request(inputs: std.json.Value, start: u64, prior: Option<std.json.Value>) -> str fails { Problem } {
+    let commands = list_of(inputs)?
+    if commands.len() < 1 || commands.len() > MAX_TICKS { fail problem("expected 1..$MAX_TICKS commands") }
+    let previous = facts([("lo", count(0)), ("hi", count(0))])
+    let snapshot: std.json.Value = .Null
+    if prior is .Some(saved) {
+        snapshot = member(saved, "snapshot")?.to_owned()
+        check_snapshot(snapshot)?
+        previous = member(saved, "input_hash")?.to_owned()
+        if whole(saved, "tick") != Option.Some(start - 1) || !is_hash(previous) || !is_hash(member(saved, "state_hash")?) {
+            fail problem("invalid resume checkpoint")
+        }
+    }
+    let texts: Vec<std.json.Value> = [word(canonical(commands[i])) for i in start..commands.len()]
+    let message = canonical(facts([
+        ("start", count(start)), ("previous", previous), ("snapshot", snapshot),
+        ("commands", array(texts)),
+    ]))
+    if message.len() > 16 << 20 { fail problem("adapter request exceeds 16 MiB") }
+    message
+}
+
+priv fn list_of(value: std.json.Value) -> view buf<std.json.Value> from { value } fails { Problem } {
+    let .List { items: found } = value else { fail problem("expected a JSON array") }
+    found
+}
+
+/// Checks a program's line for tick `tick` and returns the form that a trace saves.
+priv fn read_step(step: std.json.Value, tick: u64, state: Option<str>, schema: Option<std.json.Value>) -> std.json.Value fails { Problem } {
+    let checkpoint = member(step, "checkpoint")?
+    let hashes = is_hash(member(checkpoint, "input_hash")?) && is_hash(member(checkpoint, "state_hash")?)
+    if whole(checkpoint, "tick") != Option.Some(tick) || !hashes {
+        fail problem("invalid checkpoint at tick $tick")
+    }
+    let snapshot = member(step, "snapshot")?
+    check_snapshot(snapshot)?
+    if state is .Some(name) {
+        if name != text(snapshot, "schema") { fail problem("schema changed at tick $tick") }
+    }
+    let sample = facts([
+        ("tick", count(tick)), ("input_hash", member(checkpoint, "input_hash")?.to_owned()),
+        ("state_hash", member(checkpoint, "state_hash")?.to_owned()), ("snapshot", snapshot.to_owned()),
+        ("streams", observations(member(step, "streams")?, tick)?),
+    ])
+    if schema is .Some(rules) { check_tick(rules, sample, tick)? }
+    sample
+}
+
+/// The ticks of a saved trace, in order and one for each input.
+priv fn saved_ticks(trace: std.json.Value) -> view buf<std.json.Value> from { trace } fails { Problem } {
+    let format = text(trace, "format")
+    let rows = list_of(member(trace, "ticks")?)?
+    let inputs = list_of(member(trace, "inputs")?)?
+    let known = format == TRACE_FORMAT || format == "bloodsport.headless.v1"
+    if !known || rows.len() < 1 || rows.len() > MAX_TICKS || rows.len() != inputs.len() {
+        fail problem("incomplete or unsupported trace")
+    }
+    for i in 0..rows.len() {
+        if whole(rows[i], "tick") != Option.Some(i) { fail problem("unexpected tick order") }
+    }
+    rows
+}
