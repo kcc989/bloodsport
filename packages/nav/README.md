@@ -101,3 +101,25 @@ application state. See backends/nav-web for the optional WASM build.
 The example queries two approaching discs from the same snapshot, advances
 both positions in Blood with a 50 ms step, and verifies separation and
 progress over 100 iterations. Timing includes the application-side update.
+
+### Rebuilding a tiled mesh
+
+On Linux, `mesh.obstacles(boxes)` replaces the entire set of up to 256
+axis-aligned world-space boxes. Recast marks floor spans inside each volume
+before applying agent radius. Include the floor height in the box. Pass an
+empty list to clear. Each update synchronously rebuilds all tiles off-lock.
+Success returns a fresh generation and invalidates every copy of the old
+handle. Discard cached routes then. Failure (including total coverage, a
+detached link or a concurrent close) never publishes a partial mesh.
+
+`mesh.snapshot()` returns a BSN1 bake recipe for meshes created with `bake`.
+`restore(bytes)` validates and bakes a new independent handle. Direct polygon
+meshes do not retain recipes. This is a rebuild format, with no native pointers
+or opaque tile cache. Little-endian 32-bit words encode ASCII BSN1, coordinate
+scalar count, index count, link count, blocker count, the seven Bake fields
+in declaration order, xyz floats, triangle indices, links and boxes in field
+order. Coordinates and radii use IEEE binary32. Counts and flags use u32.
+Keep recipes from trusted sources since restore incurs the full bake cost.
+
+`examples/nav/run.sh` restores a three-tile mesh with a directed link, closes
+and reopens a crossing 50 times, and checks reachability and link identity.

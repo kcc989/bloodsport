@@ -19,6 +19,7 @@ struct Mesh {
     std::vector<unsigned char> kinds;
     std::vector<dtPolyRef> refs;
     int tiles = 1;
+    std::vector<uint8_t> recipe;
 
     bool prepare(int count) {
         corridor.resize(count);
