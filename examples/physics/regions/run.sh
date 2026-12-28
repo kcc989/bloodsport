@@ -24,7 +24,7 @@ configure() {
         members=',"sdk/packages/nav"'
         dep='Dep {name:"bloodsport.nav",source:.Path {path:"../sdk/packages/nav"},allow_ffi:true},'
     fi
-    sed "s/NAV_SERVICES/$services/g" main.blood.in >app/main.blood
+    sed "s/NAV_SERVICES/$services/g" main.blood.in live.blood.in >app/main.blood
     cp "$1.blood.in" app/navigation.blood
     echo "Workspace { members: [\"app\",\"sdk/packages/physics\",\"sdk/$2\"$members] }" >workspace.blood
     cat >app/package.blood <<PKG

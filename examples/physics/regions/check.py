@@ -1,5 +1,6 @@
 """Feed one native BSN1 recipe to both isolated builds."""
 import ctypes as c
+import delivery
 import os
 from pathlib import Path
 import sys
@@ -54,7 +55,7 @@ def native(manifest):
     assert key and app.region_steps(key)
     end = perf_counter()
     assert app.region_close(key) and not app.region_steps(key)
-    return list(buf[:n]), original, (list(trace), (ready-start)*1000, (end-ready)*1000)
+    return list(buf[:n]), original, (list(trace), (ready-start)*1000, (end-ready)*1000), delivery.native(app, buf, n, crcs)
 
 
 def browser(recipe, manifest):
@@ -74,9 +75,15 @@ def browser(recipe, manifest):
       "@recast-navigation/generators":"/generators","@recast-navigation/wasm":"/wasm"
     }}</script>"""
 
+    pending = {}
+
     def serve(route):
         key = route.request.url.removeprefix("https://regions.test/")
-        if not key:
+        if "?hold=" in key:
+            file, ticket = key.split("?hold=")
+            assert file in ("1.bsc", "2.bsc") and int(ticket) not in pending
+            pending[int(ticket)] = route, Path(file)
+        elif not key:
             route.fulfill(body=html, content_type="text/html")
         elif key in files:
             mime = "application/wasm" if key.endswith(".wasm") else "text/javascript"
@@ -91,7 +98,8 @@ def browser(recipe, manifest):
         page = host.new_page()
         page.route("**/*", serve)
         page.goto("https://regions.test/")
-        return page.evaluate("async b => (await import('./regions.mjs')).run(...b)", [recipe, manifest])
+        runs = page.evaluate("async b => (await import('./regions.mjs')).run(...b)", [recipe, manifest])
+        return runs[0], runs[1], delivery.browser(page, pending)
 
 
 def report(label, trace, cycle, steps):
@@ -102,13 +110,15 @@ def report(label, trace, cycle, steps):
 
 
 manifest = author()
-recipe, result, chunks = native(manifest)
+recipe, result, chunks, scheduled = native(manifest)
 report("native", *result)
 report("native chunks", *chunks)
 assert result[0] == chunks[0]
 if "--web" in sys.argv:
-    web, web_chunks = browser(recipe, manifest)
+    web, web_chunks, web_scheduled = browser(recipe, manifest)
     report("Chromium", *web)
     report("Chromium chunks", *web_chunks)
     assert result[0] == web[0] == web_chunks[0]
+    assert scheduled == web_scheduled
+    print("64 matched asynchronous ticks, 16 deliveries, four publications per host")
     print("64 matching heights, 192 original and 512 chunk rejections per host")

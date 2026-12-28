@@ -1,7 +1,7 @@
 namespace regions
 
 @derive(Copy)
-priv struct Nav { mesh:bloodsport.nav.Mesh }
+priv struct Nav { key:u64 }
 
 @export("floor_recipe")
 pub fn floor_recipe(mut bytes:[u8]) -> u32 {
@@ -18,17 +18,17 @@ pub fn floor_recipe(mut bytes:[u8]) -> u32 {
 
 priv fn stage(bytes:[u8],cell:u32,budget:u32) -> Option<Nav> needs { bloodsport.nav.Detour } {
     let cells = [bloodsport.nav.TileCoord { x:0,z:0 },bloodsport.nav.TileCoord { x:cell,z:0 }]
-    let .Some(mesh) = bloodsport.nav.restore_tiles(bytes,cells,budget) else { return .None }
-    .Some(Nav { mesh })
+    let key = bloodsport.nav.Detour.window(0,bytes,cells,budget)
+    if key==0 { return .None }
+    .Some(Nav { key })
 }
 
-priv fn retire(n:Nav) -> bool needs { bloodsport.nav.Detour } { n.mesh.close() }
+priv fn retire(n:Nav) -> bool needs { bloodsport.nav.Detour } { bloodsport.nav.Detour.destroy(n.key)==1 }
 
 priv fn route(n:Nav,start:f32,goal:f32) -> i32 needs { bloodsport.nav.Detour } {
     let a = bloodsport.nav.Position { x:start,y:0.0,z:2.0 }
     let b = bloodsport.nav.Position { x:goal,y:0.0,z:2.0 }
     let out = Vec.filled(16,a)
-    match n.mesh.route(bloodsport.nav.Filter { radius:0.5 },a,b,mut out) {
-        .Found(_) => 1, .Unreachable => 0, .Closed => -1, _ => -2
-    }
+    let result=bloodsport.nav.Detour.search(n.key,65535,0,0.5,a,b,1,mut out)
+    if result>0 { 1 } else if result==0 { 0 } else if result== -4 { -1 } else { -2 }
 }

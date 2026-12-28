@@ -52,17 +52,62 @@ export async function run(bytes, manifest) {
     return [Array.from(new Float32Array(app.memory.buffer, q, 64)), ready-start, end-ready];
   }
   if (!p || !q || !crc || bytes.length > 700) throw Error("allocation");
+  let results;
   try {
     new Uint8Array(app.memory.buffer, p, bytes.length).set(bytes);
     const original = measure(() => app.region_run(p, bytes.length, q, 64));
     new Uint32Array(app.memory.buffer, crc, 5).set(manifest);
     for (const [i, data] of arrivals) new Uint8Array(app.memory.buffer, p + 140*i, 140).set(data);
     if (app.region_chunks(crc, 5, p, 699, q, 64)) throw Error("short payload");
-    return [original, measure(() => app.region_chunks(crc, 5, p, 700, q, 64))];
+    results = [original, measure(() => app.region_chunks(crc, 5, p, 700, q, 64))];
   } finally {
     host.closeAll();
     app.blood_free(p, 700);
     app.blood_free(crc, 20);
     app.blood_free(q, 256);
   }
+  installDelivery(app, live, bytes, manifest);
+  return results;
+}
+
+// Playwright holds each second response until the driver releases it.
+// Only this main-thread dispatcher touches the session or solver.
+function installDelivery(app, live, bytes, manifest) {
+  const size = app.region_size();
+  const state = app.blood_alloc(size, 16), p = app.blood_alloc(512, 16), crc = app.blood_alloc(12, 16);
+  if (!state || !p || !crc || bytes.length > 512) throw Error("session allocation");
+  new Uint8Array(app.memory.buffer, state, size).fill(0);
+  new Uint8Array(app.memory.buffer, p, bytes.length).set(bytes);
+  new Uint32Array(app.memory.buffer, crc, 3).set(manifest.slice(0, 3));
+  if (!app.region_open(state, 1, p, bytes.length)) throw Error("session open");
+  const jobs = new Map();
+  let length = 0;
+  async function read(name) {
+    const result = await fetch(name, {cache: "no-store"});
+    if (!result.ok) throw Error("chunk fetch");
+    return new Uint8Array(await result.arrayBuffer());
+  }
+  window.delivery = async (name, id, cell) => {
+    if (name === "start") {
+      jobs.set(id, Promise.all([read("0.bsc"), read(cell+".bsc?hold="+id)]));
+    } else if (name === "complete") {
+      const [first, second] = await jobs.get(id);
+      jobs.delete(id);
+      length = first.length + second.length;
+      if (length > 512) throw Error("delivery overflow");
+      const data = new Uint8Array(app.memory.buffer, p, length);
+      data.set(first);
+      data.set(second, first.length);
+    } else if (name === "finish") {
+      return app.region_finish(state, 1, id, crc, 3, p, length);
+    } else if (name === "free") {
+      if (jobs.size || live.size) throw Error("undrained session");
+      app.blood_free(state, size);
+      app.blood_free(p, 512);
+      app.blood_free(crc, 12);
+      delete window.delivery;
+    } else {
+      return app["region_"+name](state, 1, id);
+    }
+  };
 }
