@@ -96,6 +96,35 @@ Native and browser traces and geometry matched exactly.
 | CesiumMan | 352.29 | 0.178 | 6.43e-7 | 143.30 | 16.90 | 47.75 | 17986 |
 | RiggedFigure | 53.67 | 0.122 | 3.75e-7 | 14.06 | 22.94 | 23.75 | 4805 |
 
+## Support loss and bounded reacquisition
+
+![CesiumMan after changing decks](CesiumMan-transfer.png)
+
+![RiggedFigure after changing decks](RiggedFigure-transfer.png)
+
+The last pair of runs keeps both signals on for zero-based ticks 0–15.
+At tick 5 the application removes the rotating deck. The filtered rays
+miss on ticks 5 and 6. A new flat deck at −140 mm moving at (−0.22, 0,
+−0.25) m/s appears at tick 7. The app supplies distinct generation tokens
+to `support_fade`. The old target stays frozen through release. Weight
+reaches zero on tick 8 and acquisition from the newly sampled sockets
+starts on tick 9. Both feet reach full weight on tick 12 and start
+releasing again on tick 16. Bars show the common weight and root drop.
+Only one support is active at a time in this trial.
+
+The actor stays at its original elevation. `limited_drop` caps the visual
+offset at 40 mm with a speed limit of 0.6 m/s. The browser checks every
+weight and root step. The lower surface is intentionally unreachable.
+For each fully weighted leg the Blood fixture checks the solved socket
+error against the distance beyond the sum of the two link lengths within
+10 µm. Applications can use this residual to reject an implausible
+contact or request a change to the actor's motion.
+
+| Rig | Raw peak mm | Remaining mm | Max axis difference | Changed pixels |
+| --- | ---: | ---: | ---: | ---: |
+| CesiumMan | 477.27 | 196.92 | 2.80e-7 | 13407 |
+| RiggedFigure | 157.24 | 99.66 | 3.02e-7 | 8107 |
+
 ## Attribution
 
 [CesiumMan](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/CesiumMan)

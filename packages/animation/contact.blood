@@ -71,3 +71,48 @@ test "contact loss and reversal retain the original anchor until fully released"
     let up = bloodshot.v3(0.0,1.0,0.0)
     assert reach_drop(up.mul(5.0),bloodshot.v3(3.0,0.0,0.0),up,5.0)? == 1.0
 }
+
+/// Retain an old anchor through release. A different support can only acquire
+/// after reaching zero. Supply stable application tokens including generation.
+@derive(Copy)
+pub struct SupportFade {
+    pub owner:Option<u64> = .None
+    pub fade:ContactFade = ContactFade {}
+}
+
+pub fn support_fade(previous:SupportFade, signal:bool, candidate:Option<u64>,
+    elapsed:f32, duration:f32) -> SupportFade fails { SkinError } {
+    let valid = false
+    if candidate is .Some(id) {
+        valid = previous.fade.phase == 0.0
+        if previous.owner is .Some(old) { valid = old == id || valid }
+    }
+    let fade = contact_fade(previous.fade.phase,signal,valid,elapsed,duration)?
+    let owner = previous.owner
+    if fade.acquire { owner = candidate }
+    if fade.phase == 0.0 { owner = .None }
+    SupportFade { owner,fade }
+}
+
+/// Clamp downward visual correction and its speed in both directions.
+/// The cap takes precedence if the caller lowers it during a transition.
+pub fn limited_drop(previous:f32, requested:f32, cap:f32, speed:f32, elapsed:f32)
+    -> f32 fails { SkinError } {
+    for v in [previous,requested,cap,speed,elapsed] {
+        if !(v >= 0.0 && std.f32.is_finite(v)) { fail SkinError.Geometry }
+    }
+    let step = speed*elapsed
+    std.f32.min(cap,std.f32.max(previous-step,std.f32.min(previous+step,requested)))
+}
+
+test "recycled supports must fade before acquiring and root travel is bounded" {
+    let a = support_fade(SupportFade {},true,.Some(4),1.0,1.0)?
+    let b = support_fade(a,true,.Some(5),0.5,1.0)?
+    assert b.fade.weight == 0.5 && !b.fade.acquire
+    let c = support_fade(b,true,.None,0.5,1.0)?
+    assert c.fade.weight == 0.0
+    assert support_fade(c,true,.Some(5),0.5,1.0)?.fade.acquire
+    assert limited_drop(0.0,2.0,0.5,1.0,0.25)? == 0.25
+    assert limited_drop(0.25,2.0,0.5,1.0,1.0)? == 0.5
+    assert limited_drop(0.5,0.0,0.5,1.0,0.25)? == 0.25
+}
