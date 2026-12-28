@@ -1,0 +1,22 @@
+namespace bloodsport.audio
+
+test "prepare mono PCM16, PCM24 and float WAV for a fixed-rate bank" {
+    let samples: Vec<f32> = Vec.filled(64, 0.25)
+    let a = try { audio.encode_wav_mono_i16(samples, 24000)? } catch { audio.Error { .. } => { assert false; return } }
+    let b = try { audio.encode_wav_mono_i24(samples, 24000)? } catch { audio.Error { .. } => { assert false; return } }
+    let c = try { audio.encode_wav_mono_f32(samples, 24000)? } catch { audio.Error { .. } => { assert false; return } }
+    assert import_wav(a, 0) is .None
+    assert import_wav(a[0..45], 48000) is .None
+    assert import_wav([1,2,3], 48000) is .None
+    let .Some(mono) = import_wav(a, 48000) else { assert false; return }
+    let .Some(wide) = import_wav(b, 48000) else { assert false; return }
+    let .Some(float_clip) = import_wav(c, 48000) else { assert false; return }
+    assert mono.frames() == 128 && wide.frames() == 128 && float_clip.frames() == 128
+    for i in 0..256 {
+        assert (mono.samples[i]-0.25).abs() < 0.0001
+        assert (wide.samples[i]-0.25).abs() < 0.0001
+        assert (float_clip.samples[i]-0.25).abs() < 0.0001
+    }
+    let bank: Vec<audio.Buffer> = [move mono, move wide, move float_clip]
+    assert mixer(1, 0, 3, move bank) is .Some(_)
+}
