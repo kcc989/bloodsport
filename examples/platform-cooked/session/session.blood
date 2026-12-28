@@ -62,6 +62,7 @@ pub fn Session.end(mut s:Session, q:assets.Request, state:platform.Transfer) -> 
     assert s.catalog.release(h)
     if state is .Cancelled { return -8 }
     if state is .TooLarge { return -9 }
+    if state is .Rejected(platform.FileError.InvalidOffset) { return -3 }
     if state is .Rejected(platform.FileError.Changed) { return -13 }
     if !(state is .Complete) { return -1 }
     if status==.Corrupt { return -10 }

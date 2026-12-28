@@ -1,8 +1,10 @@
-import {startSelected, readSelected} from "./host.js";
+import {startSelectedAt, readSelected} from "./host.js";
 
 import {preview} from "./preview.js";
 
 const field = document.querySelector("#files");
+const reuse = document.querySelector("#reuse");
+const cached = document.querySelector("#cached");
 const pin = document.querySelector("#pin");
 const load = document.querySelector("#load");
 const cancel = document.querySelector("#cancel");
@@ -15,7 +17,7 @@ const errors = new Map([[-1,"Read failed"],[-2,"Invalid manifest or budget excee
 
 // A fresh instance per inspection keeps suspended calls isolated. No WASM
 // memory view, catalog reference or OS path crosses an asynchronous boundary.
-async function inspect(module, manifest, pair, signal, renderer, expected) {
+async function inspect(module, manifest, pair, signal, renderer, expected, cache) {
   if (expected && !/^[0-9a-f]{64}$/.test(expected)) return "Invalid manifest digest";
   const meta = await readSelected(manifest, 4096, signal);
   if (signal.aborted) return "Cancelled";
@@ -31,12 +33,22 @@ async function inspect(module, manifest, pair, signal, renderer, expected) {
     // Yield between pulls so the last verified clip keeps drawing.
     if (renderer) await new Promise(resolve => requestAnimationFrame(() => resolve()));
     if (signal.aborted) return -8n;
-    const request = requests[slot] ??= startSelected(pair[slot], Number(limit));
-    const {status, bytes} = await request.next();
+    const size = Number(limit);
+    const first = slot === 0 && !requests[slot];
+    // The cache belongs to this selection and digest only. Re-submit it
+    // through the new catalog request, then read only the suffix from File.
+    const prefix = first && cache?.bytes && pair[0].size === size &&
+      cache.bytes.length < size ? cache.bytes : null;
+    const request = requests[slot] ??= startSelectedAt(pair[slot], size, prefix?.length ?? 0);
+    const {status, bytes} = prefix ? {status:prefix.length,bytes:prefix} : await request.next();
     if (signal.aborted) return -8n;
     if (status > 0) {
       if (status > Number(capacity)) return -1n;
       new Uint8Array(app.memory.buffer, ptr >>> 0, status).set(bytes);
+      if (first && cache && status < size) {
+        cache.bytes = bytes;
+        if (prefix) cached.textContent = "Reused " + status + " prefix bytes";
+      }
       progress.value += status;
     }
     return BigInt(status);
@@ -93,7 +105,7 @@ async function inspect(module, manifest, pair, signal, renderer, expected) {
 
 async function setup() {
   if (!WebAssembly.Suspending || !WebAssembly.promising) {
-    field.disabled = pin.disabled = true;
+    field.disabled = pin.disabled = reuse.disabled = true;
     status.textContent = "This example needs WebAssembly JS Promise Integration.";
     return;
   }
@@ -101,12 +113,18 @@ async function setup() {
   const module = await WebAssembly.compileStreaming(fetch("./reader.wasm"));
   const renderer = await preview(module).catch(() => null);
   if (!renderer) document.querySelector("#preview").textContent = "WebGPU unavailable · Metadata only";
-  let active, files;
+  let active, files, saved = null;
+  function clearCache() {
+    saved = null;
+    cached.textContent = "";
+  }
+  pin.oninput = reuse.onchange = clearCache;
   field.onchange = () => {
     active?.abort();
     active = null;
     cancel.disabled = true;
-    pin.disabled = false;
+    pin.disabled = reuse.disabled = false;
+    clearCache();
     progress.value = 0;
     files = ["manifest.json","mesh.bmas","clip.bmas"].map(name =>
       Array.from(field.files).find(f => f.name === name));
@@ -116,23 +134,38 @@ async function setup() {
   };
   cancel.onclick = () => active?.abort();
   load.onclick = async () => {
+    if (reuse.checked && !pin.value) {
+      status.textContent = "Enter a manifest digest to enable reuse";
+      return;
+    }
     const request = active = new AbortController();
-    load.disabled = pin.disabled = true;
+    load.disabled = pin.disabled = reuse.disabled = true;
+    const cache = reuse.checked && pin.value ?
+      {bytes:saved?.file === files[1] && saved.pin === pin.value ? saved.bytes : null} : null;
+    clearCache();
     cancel.disabled = false;
     progress.max = files[1].size + files[2].size || 1;
     progress.value = 0;
     status.textContent = "Reading…";
     let message;
-    try { message = await inspect(module, files[0], files.slice(1), request.signal, renderer?.active ? renderer : null, pin.value); }
+    try { message = await inspect(module, files[0], files.slice(1), request.signal, renderer?.active ? renderer : null, pin.value, cache); }
     catch (error) { console.error(error); message = "Load failed"; }
     if (active !== request) return;
     active = null;
     cancel.disabled = true;
+    if (request.signal.aborted && cache?.bytes && request.signal.reason !== "pagehide") {
+      saved = {bytes:cache.bytes, file:files[1], pin:pin.value};
+      cached.textContent = "Retained " + saved.bytes.length + " unverified prefix bytes";
+    }
+    if (cache) cache.bytes = null;
     status.textContent = message;
     load.textContent = "Restart";
-    load.disabled = pin.disabled = false;
+    load.disabled = pin.disabled = reuse.disabled = false;
   };
-  addEventListener("pagehide", () => active?.abort());
+  addEventListener("pagehide", () => {
+    clearCache();
+    active?.abort("pagehide");
+  });
   if (field.files.length) field.onchange();
 }
 setup().catch(error => { console.error(error); status.textContent = "Module unavailable"; });

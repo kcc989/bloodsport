@@ -11,6 +11,8 @@ int32_t bs_files_close(uint32_t id);
 // Main-thread control. Worker copies the key and owns its directory reference.
 // Positive token from begin must be released exactly once, even after cancel.
 int64_t bs_files_begin(uint32_t id, const uint8_t *name, size_t len, uint64_t limit);
+// Start at an absolute offset. Limit applies to the whole file. Past EOF returns -14.
+int64_t bs_files_begin_at(uint32_t id, const uint8_t *name, size_t len, uint64_t limit, uint64_t start);
 int64_t bs_files_poll(uint32_t token, uint8_t *out, size_t capacity);
 int32_t bs_files_cancel(uint32_t token);
 int32_t bs_files_release(uint32_t token);
