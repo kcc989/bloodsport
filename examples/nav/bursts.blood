@@ -1,0 +1,51 @@
+namespace nav_demo
+
+/// Measure route request batches, without imposing a motion or queue model.
+priv fn bursts() needs {bloodsport.nav.Detour,std.sys.Stdio} fails {std.sys.IoError} {
+    let bytes=Vec.filled(512,0u8)
+    let size=recipe(2,mut bytes)
+    let .Some(mesh)=bloodsport.nav.restore(bytes[0..size.to_u64()]) else {assert false; return}
+    defer {let _=mesh.close()}
+    let a=bloodsport.nav.Position {x:2.0,y:0.0,z:4.0}
+    let b=bloodsport.nav.Position {x:14.0,y:0.0,z:4.0}
+    let f=bloodsport.nav.Filter {radius:0.5}
+    let costs: Vec<f32> = [1.0,1.0]
+    let routes: Vec<bloodsport.nav.Corridor> = []
+    let out=Vec.filled(32,a)
+    let empty: Vec<bloodsport.nav.Position> = []
+    for i in 0..256 {
+        let .Ready(c)=mesh.try_plan(f,a,b,costs) else {assert false; return}
+        routes.push(c)
+    }
+    let batches: Vec<u64> = [1,8,200]
+    for width in batches {
+        let worst:u64=0
+        let begin=std.perf.now_ns()
+        let start=begin
+        for i in 0..200 {
+            if i%width==0 { start=std.perf.now_ns() }
+            let upper=i%2==1
+            let z=2.0+(i%17).to_f32()*0.25
+            let from=bloodsport.nav.Position {x:2.0,y:if upper {5.5} else {0.0},z}
+            let to=bloodsport.nav.Position {x:14.0,y:if upper {8.5} else {0.0},z}
+            costs[1]=if i%4==0 {20.0} else {1.0}
+            let alias=routes[i]
+            assert routes[i].retarget(f,from,to,costs) is .Updated
+            let .Found(n)=alias.follow(empty,mut out) else {assert false; return}
+            assert n>=2 && out[0].z==z && out[n-1].x==14.0
+            if upper {assert out[n-1].y>8.0}
+            else if costs[1]>1.0 {assert n>2 && out[1].z>=8.0}
+            else {assert n==2}
+            if (i+1)%width==0 {worst=std.num.max(worst,std.perf.now_ns()-start)}
+        }
+        let elapsed=std.perf.now_ns()-begin
+        std.sys.Stdio.write_out("200 ground updates, batch ${width}, peak ${worst} ns, total ${elapsed} ns\n")?
+    }
+    assert mesh.try_plan(f,a,b,costs) is .Full
+    assert routes[0].retarget(f,a,b,[0.0]) is .Invalid
+    assert routes[0].retarget(bloodsport.nav.Filter {include_flags:0},a,b,costs) is .Unreachable
+    let .Found(n)=routes[0].follow(empty,mut out) else {assert false; return}
+    assert n>2 && out[0].z==2.0 && out[1].z>=8.0
+    assert routes[200].follow(empty,mut out) is .Found(2) && out[0].z==4.0
+    assert routes[0].close() && routes[0].retarget(f,a,b,costs) is .Closed
+}

@@ -20,6 +20,7 @@ pub const MAX_SIDE: u32 = 64
 pub extern service Detour {
     fn passage(key: u64, id: i32, mut out: [Passage]) -> i32 = "bs_detour_passage"
     fn ack(key: u64, id: i32, link: u32, tolerance: f32) -> i32 = "bs_detour_ack"
+    fn retarget(key: u64, id: i32, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, costs: [f32]) -> i32 = "bs_detour_retarget"
     fn plan(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, costs: [f32]) -> i32 = "bs_detour_plan"
     fn journey(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, costs: [f32]) -> i32 = "bs_detour_journey"
     fn follow(key: u64, id: i32, proposed: [Position], mut out: [Position]) -> i32 = "bs_detour_follow"
@@ -366,4 +367,27 @@ pub fn Corridor.recover_journey(c: Corridor, mesh: Mesh, f: Filter, start: Posit
     let .Some(next)=mesh.journey(f,start,goal,costs) else { return .None }
     let _=c.close()
     .Some(next)
+}
+
+pub enum Retarget {
+    Updated,
+    PendingPassage,
+    Unreachable,
+    Invalid,
+    Closed,
+    BackendError,
+}
+
+/// Replace the ground path in this slot from a caller-confirmed pose.
+/// All aliases see the new path on success. Failure preserves the old path.
+pub fn Corridor.retarget(c: Corridor, f: Filter, start: Position, goal: Position, costs: [f32]) -> Retarget needs { Detour } {
+    let id=Detour.retarget(c.mesh.key,c.id,f.include_flags,f.exclude_flags,f.radius,start,goal,costs)
+    if id>0 { return .Updated }
+    match id {
+        0 => .Unreachable,
+        -1 => .Invalid,
+        -4 => .Closed,
+        -6 => .PendingPassage,
+        _ => .BackendError,
+    }
 }

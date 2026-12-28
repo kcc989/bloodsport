@@ -182,6 +182,8 @@ async function tiled(host, api, input, out, recipes) {
       endpoints.set([2,0,2,22,0,2]);
       const pending=api.bs_web_nav_journey_query(source,65535,0,.25,input,6,input,0);
       check(pending>0 && api.bs_web_nav_plan_query(source,65535,0,.25,input,6,input,0)===0,"opt-in links");
+      check(api.bs_web_nav_retarget_query(source,pending,65535,0,.25,input,6,input,0)===-6,
+            "pending passage cannot be skipped");
       const updated = host.replace(source, cache.bake(closed));
       check(api.bs_web_nav_ack_query(source,pending,42,.1)===-4,"stale acknowledgement");
       const recover=k=>api.bs_web_nav_recover_query(source,pending,k,65535,0,.25,input,6,input,0);
@@ -293,8 +295,32 @@ function layers(host, api, input, out, cache, bytes) {
     check(pool.every(slot=>slot>0) && new Set(pool).size===255,"shared journey budget");
     check(plan()===-5 && api.bs_web_nav_recover_query(key,id,key,65535,0,.5,input,6,costs,2)===-5,
           "saturation preserves current route");
+    const retarget=(slot,mask=65535)=>api.bs_web_nav_retarget_query(key,slot,mask,0,.5,input,6,costs,2);
+    const bursts=[];
+    for(const width of [1,8,200]){
+      let worst=0,start;
+      const begin=performance.now();
+      for(let i=0;i<200;i++){
+        if(i%width===0)start=performance.now();
+        const upper=i%2===1,z=2+(i%17)/4;
+        src.set([2,upper?5.5:0,z,14,upper?8.5:0,z]);
+        new Float32Array(api.memory.buffer,costs,2).set([1,i%4===0?20:1]);
+        check(retarget(pool[i])===pool[i],"retarget in place");
+        const n=follow(pool[i],0);
+        check(n>=2 && dst[2]===z && dst[3*n-3]===14,"updated endpoints");
+        check(upper?dst[3*n-2]>8:i%4===0?n>2&&dst[5]>=8:n===2,"updated path");
+        if((i+1)%width===0)worst=Math.max(worst,performance.now()-start);
+      }
+      bursts.push({width,worstMs:worst,totalMs:performance.now()-begin});
+    }
+    src.set([2,0,4,14,0,4]);
+    check(plan()===-5 && retarget(pool[0],0)===0,"reject excluded surface at capacity");
+    new Float32Array(api.memory.buffer,costs,2).set([1,0]);
+    check(retarget(pool[0])===-1 && follow(pool[0],0)>2 && dst[2]===2 && dst[5]>=8,"rollback");
+    new Float32Array(api.memory.buffer,costs,2).set([1,1]);
+    check(follow(pool[200],0)===2 && dst[2]===4,"unrelated path");
     const forget=slot=>api.bs_web_nav_forget_query(key,slot);
-    check(forget(pool[0]),"release a slot");
+    check(forget(pool[0]) && retarget(pool[0])===-4,"release a slot");
     const fresh=plan();
     check(fresh>0 && !forget(pool[0]) && forget(fresh) && pool.slice(1).every(forget),"reuse without alias");
     src[0]=9;
@@ -308,7 +334,7 @@ function layers(host, api, input, out, cache, bytes) {
       }
       return performance.now()-start;
     };
-    const timing={retainedUs:bench(()=>follow(id)),replannedUs:bench(simple)};
+    const timing={bursts,retainedUs:bench(()=>follow(id)),replannedUs:bench(simple)};
     src[0]=2;
     check(detail(0,1,2) >= 3 && dst[5] >= 8, "flag exclusion");
     src.set([2,5.5,4, 14,8.5,4]);

@@ -1,6 +1,7 @@
 namespace nav_web
 
 pub extern service Browser {
+    fn retarget(key: u32, id: i32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], costs: [f32]) -> i32 = "bs_web_nav_retarget"
     fn plan(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], costs: [f32]) -> i32 = "bs_web_nav_plan"
     fn journey(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], costs: [f32]) -> i32 = "bs_web_nav_journey"
     fn passage(key: u32, id: i32, mut out: [Passage]) -> i32 = "bs_web_nav_passage"
@@ -189,4 +190,12 @@ pub fn recover(old_key: u32, old_id: i32, key: u32, include_mask: u32, exclude_m
     let id=Browser.journey(key,include_mask,exclude_mask,radius,endpoints,costs)
     if id>0 { let _=Browser.forget(old_key,old_id) }
     id
+}
+
+@export("bs_web_nav_retarget_query")
+pub fn retarget(key: u32, id: i32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], costs: [f32]) -> i32 needs { Browser } {
+    let f=Filter { include_flags:include_mask,exclude_flags:exclude_mask,radius }
+    if endpoints.len()!=6 || !valid(f,endpoints,0) || costs.len()>64 { return -1 }
+    for v in costs { if !(v>=1.0 && v<=10000.0) { return -1 } }
+    Browser.retarget(key,id,include_mask,exclude_mask,radius,endpoints,costs)
 }

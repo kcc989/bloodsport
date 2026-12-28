@@ -270,6 +270,13 @@ The -3 status still covers backend and search limits. A full pool
 preserves all live handles. Release one before retrying or keep a
 spare for replacement. A failed recovery never frees its source.
 
+To change a ground goal at capacity call `bs_web_nav_retarget_query` with
+the key, existing positive route ID and remaining plan arguments. Pass
+the current pose and new goal as the two XYZ triples. Success returns the
+same ID. All aliases see the change. Failure preserves the old route.
+Pending links return -6. No complete ground route returns zero. Other
+errors follow plan_query. See the [burst measurements](../../packages/nav/README.md#changing-a-ground-destination-at-capacity).
+
 The WebIDL module exposes polygon refs, moveAlongSurface and the funnel.
 The host merges the visited prefix with the retained suffix following
 Detour 1.6.0 dtMergeCorridorStartMoved. The portable.sh short seam
