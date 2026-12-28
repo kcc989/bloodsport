@@ -73,3 +73,9 @@ The checker verifies guard bytes, repeated runs, exact contact flags,
 positive steered clearance and cross-target error at most 0.001 per float.
 The experiment compares observations under this workload. It does not
 promise identical solver state or checkpoints on other platforms.
+
+The [recorded run](report.json) used the SDK and consumer from
+`10376ee999386d33fd777a4ad5272961b45ff722` on Linux x86-64 and Chromium
+156.0.8078.79 with WASI SDK 25. The direct path had 45 contact steps.
+Steering finished with no contact and 0.101 m minimum surface separation.
+All positions and flags matched between targets in those two traces.
