@@ -1,0 +1,144 @@
+namespace gfx
+
+/// One portable command or one retained resource descriptor. Zeroed records
+/// form an empty table. Handles use a six-bit slot and a generation above it.
+@repr(C)
+@derive(Copy)
+pub struct Command {
+    pub code:u32 = 0
+    pub id:u32 = 0
+    pub args:[u32;6] = [0;6]
+}
+
+pub struct BufferDesc { pub bytes:u32, pub uniform:bool = false }
+pub struct TextureDesc { pub width:u32, pub height:u32, pub source:u32 = 0 }
+pub struct SamplerDesc { pub linear:bool = false, pub repeat:bool = false }
+pub struct BindDesc { pub pipeline:u32, pub resources:[u32;4] }
+pub struct Dispatch { pub group:u32, pub x:u32, pub y:u32 = 1, pub z:u32 = 1 }
+pub struct Render { pub group:u32, pub vertices:u32, pub instances:u32 = 1, pub clear:u32 = 0x000000ff }
+
+pub fn buffer(id:u32,d:BufferDesc) -> Command {
+    Command { code:1,id,args:[d.bytes,if d.uniform {1} else {0},0,0,0,0] }
+}
+pub fn texture(id:u32,d:TextureDesc) -> Command {
+    Command { code:2,id,args:[d.width,d.height,d.source,0,0,0] }
+}
+pub fn sampler(id:u32,d:SamplerDesc) -> Command {
+    Command { code:3,id,args:[if d.linear {1} else {0},if d.repeat {1} else {0},0,0,0,0] }
+}
+pub fn compute_pipeline(id:u32,shader:u32) -> Command {
+    Command { code:4,id,args:[shader,0,0,0,0,0] }
+}
+pub fn render_pipeline(id:u32,shader:u32) -> Command {
+    Command { code:5,id,args:[shader,0,0,0,0,0] }
+}
+pub fn bind_group(id:u32,d:BindDesc) -> Command {
+    let r=d.resources
+    Command { code:6,id,args:[d.pipeline,r[0],r[1],r[2],r[3],0] }
+}
+pub fn upload(id:u32,destination:u32,source:u32,bytes:u32) -> Command {
+    Command { code:7,id,args:[destination,source,bytes,0,0,0] }
+}
+pub fn dispatch(d:Dispatch) -> Command {
+    Command { code:8,id:d.group,args:[d.x,d.y,d.z,0,0,0] }
+}
+pub fn render(d:Render) -> Command {
+    Command { code:9,id:d.group,args:[d.vertices,d.instances,d.clear,0,0,0] }
+}
+pub fn dispose(id:u32) -> Command { Command { code:10,id } }
+pub fn finish() -> Command { Command { code:11 } }
+
+priv fn fits(start:u32,n:u32,limit:u32) -> bool {
+    start <= limit && n <= limit-start
+}
+priv fn live(table:[Command],id:u32) -> u32 {
+    let slot=table[(id%64).to_u64()]
+    if slot.id == id { slot.code } else { 0 }
+}
+
+/// Preflight a whole batch before issuing any device calls. The table belongs
+/// to one host context. A failed check publishes no changes. On driver failure
+/// discard both the table and its matching device resources.
+pub fn validate_commands(mut table:[Command],ops:[Command],bytes:u32,shaders:u32) -> bool {
+    if table.len != 64 || ops.len == 0 || ops.len > 4096 || ops[ops.len-1].code != 11 { return false }
+    let next=[Command {};64]
+    for i in 0..64 { next[i]=table[i] }
+    let begun=false
+    for i in 0..ops.len-1 {
+        let op=ops[i]
+        let c=op.code
+        let id=op.id
+        let a=op.args
+        let k=(id%64).to_u64()
+        let old=next[k]
+        if k==0 || c==0 || c>10 || (begun && c!=8 && c!=9) { return false }
+        if c<=6 {
+            if old.code!=0 || id/64!=old.id { return false }
+            if c==1 && (a[0]==0 || a[0]%4!=0 || a[0]>134217728 || a[1]>1 ||
+                (a[1]==1 && a[0]>65536)) { return false }
+            if c==2 && (a[0]==0 || a[1]==0 || a[0]>8192 || a[1]>8192 ||
+                !fits(a[2],a[0]*a[1]*4,bytes)) { return false }
+            if c==3 && (a[0]>1 || a[1]>1) { return false }
+            if (c==4 || c==5) && a[0]>=shaders { return false }
+            if c==6 {
+                let kind=live(next,a[0])
+                if (kind!=4 && kind!=5) || a[1]==0 { return false }
+                for j in 1..5 {
+                    if a[j]!=0 {
+                        let t=live(next,a[j])
+                        if t==0 || t>3 || a[j-1]==0 { return false }
+                    }
+                }
+            }
+            next[k]=op
+        } else {
+            if old.code==0 || old.id!=id { return false }
+            if c==7 {
+                if old.code!=1 || a[2]==0 || (a[0]|a[1]|a[2])%4!=0 ||
+                    !fits(a[0],a[2],old.args[0]) || !fits(a[1],a[2],bytes) { return false }
+            } else if c==10 {
+                for j in 0..64 {
+                    if next[j].code==6 {
+                        for b in 0..5 { if next[j].args[b]==id { return false } }
+                    }
+                }
+                next[k]=Command { id:id/64+1 }
+            } else {
+                begun=true
+                if old.code!=6 || live(next,old.args[0])!=c-4 || a[0]==0 || a[1]==0 { return false }
+                if c==8 && (a[0]>65535 || a[1]>65535 || a[2]==0 || a[2]>65535) { return false }
+            }
+        }
+    }
+    for i in 0..64 { table[i]=next[i] }
+    true
+}
+
+test "commands validate atomically and stale handles stay invalid" {
+    assert std.mem.size_of<Command>()==32
+    let slots=[Command {};64]
+    let b=buffer(1,BufferDesc { bytes:16 })
+    assert !validate_commands(mut slots,[b,upload(1,4,0,16),finish()],16,0)
+    assert !validate_commands(mut slots,[b,upload(1,0,1,4),finish()],16,0)
+    assert validate_commands(mut slots,[b,compute_pipeline(2,0),
+        bind_group(3,BindDesc { pipeline:2,resources:[1,0,0,0] }),finish()],0,1)
+    assert !validate_commands(mut slots,[dispose(1),finish()],0,1)
+    assert !validate_commands(mut slots,[render(Render { group:3,vertices:3 }),finish()],0,1)
+    assert !validate_commands(mut slots,[dispatch(Dispatch { group:3,x:1 }),dispose(3),finish()],0,1)
+    assert validate_commands(mut slots,[dispose(3),dispose(1),dispose(2),finish()],0,1)
+    assert !validate_commands(mut slots,[b,finish()],0,1)
+    assert validate_commands(mut slots,[buffer(65,BufferDesc { bytes:16 }),finish()],0,1)
+    assert !validate_commands(mut slots,[dispose(1),finish()],0,1)
+}
+
+test "commands require complete, bounded texture and pipeline inputs" {
+    let slots=[Command {};64]
+    let sample=texture(1,TextureDesc {width:4,height:2,source:4})
+    assert !validate_commands(mut slots,[sample],36,0)
+    assert !validate_commands(mut slots,[sample,finish()],35,0)
+    assert !validate_commands(mut slots,[sample,render_pipeline(2,1),finish()],36,1)
+    assert validate_commands(mut slots,[sample,render_pipeline(2,0),finish()],36,1)
+    assert !validate_commands(mut slots,[bind_group(3,BindDesc {pipeline:2,resources:[1,0,1,0]}),finish()],0,0)
+    assert !validate_commands(mut slots,[dispose(2),dispose(2),finish()],0,0)
+    assert validate_commands(mut slots,[dispose(2),dispose(1),finish()],0,0)
+}

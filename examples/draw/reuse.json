@@ -37,6 +37,12 @@
     "result": "Native and browser RGBA8 matched at 640x400 for two input positions.",
     "missing": ["hardware GPU timing", "native presentation", "textured meshes", "general resource lifetimes"]
   },
+  "field": {
+    "fixture": "Original integer grid, sampler palette and two WGSL modules, shared Bloodshot compute_instance.h setup on Linux",
+    "proof": "examples/draw/field/check.py matched four 640x384 Chromium canvas frames with Linux native SwiftShader",
+    "benchmark": "node examples/draw/field/bench.mjs, Node 24.22.3, AMD EPYC 9V74 guest, Blood 0.0.25 WASM planning and preflight only, 10 warmup and 100 measured batches of 1000 frames",
+    "batch_mean_ns_per_frame": {"p50":128.884,"p95":185.980,"p99":239.341}
+  },
   "benchmark": {
     "command": "node examples/draw/bench.mjs",
     "runtime": "Node 24.22.3, AMD EPYC 9V74 cloud guest",

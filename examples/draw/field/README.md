@@ -1,0 +1,73 @@
+# Signal field
+
+![Chromium after a pointer click](evidence/moved.png)
+
+Click to move the paired sources. The [Blood app](main.blood) owns a
+four-color palette, two buffers, two pipelines, two bind groups and a
+sampler. It uploads the pointer position, dispatches the [grid](field.wgsl)
+and draws a triangle with the [palette shader](palette.wgsl). One queue
+submission covers both passes. **Release** frees the eight objects.
+**Rebuild resources** recreates them with new generations.
+
+Use the [triangle prerequisites](../README.md) with WGPU_HOME pointing to
+wgpu-native 29.0.1.1. Build from the repository root with Blood 0.0.25,
+Clang/LLD 19 and Linux x86-64. For the optional browser test install Python
+Playwright, Pillow and Chromium at /usr/bin/chromium.
+
+```sh
+examples/draw/field/build.sh
+examples/draw/field/native.sh
+python3 examples/draw/field/check.py
+node examples/draw/field/bench.mjs
+python3 -m http.server 8765 --bind 127.0.0.1 --directory target/field/web
+```
+
+Open http://127.0.0.1:8765 in a WebGPU browser. The native test captures
+offscreen frames. On Linux SwiftShader, all four visible 640×384 canvas
+screenshots matched native RGBA bytes. The test also checks 5,060 texels
+per frame against independent integer calculations. Two rebuilds and final
+release produced six buffer and three texture destructions, matching all
+allocations. Pipeline, sampler and group references are dropped explicitly.
+WebGPU controls the timing of underlying memory reclamation.
+
+## Using the portable command API
+
+Use [gfx.Command](../../../packages/gfx/commands.blood) records in a
+caller-owned array and supply contiguous payload bytes separately. Export
+a thin forwarder to `gfx.validate_commands` as in this example. Pass the
+forwarder to [commandDevice](../../../backends/gfx-web/commands.js) or
+initialize a zeroed [GfxCommands](../../../backends/gfx-wgpu/commands.h)
+with a borrowed device, queue, color format and validation callback. The
+application owns shader strings, output attachment and presentation.
+
+* A handle is generation × 64 + slot. Use slots 1 through 63. Start at
+  generation zero and advance that slot once per disposal. Each session
+  owns its own table. A slot retires after the largest generation.
+* Use `buffer` for uniform or storage buffers with copy-destination usage,
+  `texture` for tightly packed RGBA8 source bytes, and `sampler` for
+  nearest/linear and clamp/repeat. Upload byte ranges are four-byte aligned.
+* Pipeline arguments index application WGSL sources. Entry points are
+  `cs` for compute and `vs` and `fs` for graphics. The automatic layout
+  accepts group zero with one to four consecutive bindings. Supply whole
+  buffers, texture views or samplers, with trailing zero IDs for unused
+  slots. Match shader declarations to resources and respect device limits.
+* Record setup, writes or disposal before passes. Follow with zero or more
+  `dispatch` or `render` commands and one final `finish`. Each pass uses
+  one group and dispatch or draw. Render clears the supplied single-sample
+  output using packed RRGGBBAA and draws a triangle list by vertex ID.
+  Use storage buffers for vertex pulling. Depth, indexed geometry and
+  multiple render targets are outside this first command set.
+* The host validates up to 4,096 commands before device work. A rejected
+  batch leaves the resource table unchanged. Dispose groups before their
+  dependencies. Pending queue work retains resources through completion.
+  Submission does not wait. For CPU readback wait on a mapped staging
+  buffer, as in [native.c](native.c), or use browser queue completion.
+* Use a trusted forwarder and module. Keep command storage, table and
+  payload disjoint. Serialize calls per context. WebGPU validates WGSL,
+  layout and capabilities. Successful submission means the structural
+  checks passed. Handle device errors separately. On loss or driver error,
+  close the context and rebuild with a new device and fresh handles.
+  The browser example requires reload on loss.
+
+The [benchmark](../reuse.json) covers Blood command planning and validation
+only. It excludes GPU and driver execution. No physical GPU was measured.
