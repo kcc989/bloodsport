@@ -9,6 +9,10 @@ priv fn hinge_variant(scaled: bool, cycle: bool) -> Vec<u8> {
 }
 
 priv fn hinge_data(scaled: bool, cycle: bool, cubic: bool, bad_count: bool) -> Vec<u8> {
+    hinge_document(scaled,cycle,cubic,bad_count,false)
+}
+
+priv fn hinge_document(scaled: bool, cycle: bool, cubic: bool, bad_count: bool, dual: bool) -> Vec<u8> {
     let size = if cubic { 400u64 } else { 288u64 }
     let count = if cubic { 6u64 } else { 2u64 }
     let vector_count = if bad_count { 5u64 } else { count }
@@ -17,8 +21,14 @@ priv fn hinge_data(scaled: bool, cycle: bool, cubic: bool, bad_count: bool) -> V
     // Child comes before its parent. Preserve the original joint IDs.
     json.push_str("\"nodes\":[{\"translation\":[1,0,0],\"scale\":[1,1,1]")
     if cycle { json.push_str(",\"children\":[1]") }
-    json.push_str("},{\"children\":[0]},{\"mesh\":0,\"skin\":0}],")
-    json.push_str("\"skins\":[{\"joints\":[1,0],\"inverseBindMatrices\":3}],")
+    json.push_str("},{\"children\":[0]},{\"mesh\":0,\"skin\":0}")
+    if dual {
+        json.push_str(",{\"children\":[4],\"translation\":[4,0,0],\"scale\":[2,1,1],")
+        json.push_str("\"rotation\":[0,0,0.70710678,0.70710678]},{\"translation\":[1,0,0]},{\"mesh\":0,\"skin\":1}")
+    }
+    json.push_str("],\"skins\":[{\"joints\":[1,0],\"inverseBindMatrices\":3}")
+    if dual { json.push_str(",{\"joints\":[3,4],\"inverseBindMatrices\":3}") }
+    json.push_str("],")
     json.push_str("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"JOINTS_0\":1,\"WEIGHTS_0\":2}}]}],")
     json.push_str("\"animations\":[{\"samplers\":[{\"input\":4,\"output\":5")
     if cubic { json.push_str(",\"interpolation\":\"CUBICSPLINE\"") }

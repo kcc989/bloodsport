@@ -1,0 +1,37 @@
+namespace animation
+
+/// A local frame on a source node, independent of the skin's joint order.
+@derive(Copy)
+pub struct Socket { pub node: u64, pub offset: bloodshot.Transform3D = bloodshot.Transform3D {} }
+
+/// Supply the node world transforms, never the inverse-bind palette.
+pub fn socket_world(socket: Socket, world: [bloodshot.Transform3D])
+    -> bloodshot.Transform3D fails { SkinError } {
+    if socket.node >= world.len { fail SkinError.Hierarchy }
+    let result = world[socket.node].compose(socket.offset)
+    if !valid(result) { fail SkinError.Geometry }
+    result
+}
+
+/// Translate one TRS node so its socket moves toward the world-space goal.
+/// Supply world computed from the same locals. Re-solve after each change.
+/// This may change a link's length. Use reach3d for fixed lengths.
+@budget(max_heap_allocs: 0)
+pub fn pin_socket(asset: bloodshot.SkinAsset, socket: Socket, goal: bloodshot.V3, weight: f32,
+    world: [bloodshot.Transform3D], mut locals: [LocalPose]) fails { SkinError } {
+    let id = socket.node
+    if id >= asset.nodes.len() || asset.nodes[id].matrix { fail SkinError.Hierarchy }
+    if world.len < asset.nodes.len() || locals.len < asset.nodes.len() { fail SkinError.Output }
+    if !(weight >= 0.0 && weight <= 1.0) { fail SkinError.Influence }
+    if !finite(goal) { fail SkinError.Geometry }
+    let current = socket_world(socket,world)?
+    let delta = goal.sub(current.origin).mul(weight)
+    if asset.nodes[id].parent is .Some(p) {
+        if p >= asset.nodes.len() { fail SkinError.Hierarchy }
+        if bloodshot.local_delta(world[p],delta) is .Some(local) { delta = local }
+        else { fail SkinError.Geometry }
+    }
+    let translation = locals[id].translation.add(delta)
+    if !finite(translation) { fail SkinError.Geometry }
+    locals[id].translation = translation
+}

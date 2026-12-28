@@ -212,3 +212,28 @@ Quaternion channels interpolate the four signed components before
 normalization. An undefined rotation fails with `SkinError.Track`. The hinge
 fixture tests a two-second segment, quaternion normalization, a malformed
 triple count and a non-finite derivative.
+
+### Multiple skins and socket constraints
+
+`assets.load_skins(bytes, selections)` accepts ordered `bloodshot.SkinSelection`
+values. Each identifies the mesh node, primitive and optional clip. The two
+JSON schemas are decoded once per batch. Results own their node, track, mesh
+and influence arrays separately, even when two requests share a mesh. A bad
+request fails the entire batch. Keep the input trusted and bound the number
+of selections to the application's memory budget.
+
+An `animation.Socket` is a node ID and a local affine offset.
+`animation.socket_world` composes that offset with the evaluated node world
+frame. Use the node array, as an inverse-bind palette would offset the socket
+twice. `animation.pin_socket` adjusts a TRS node's local translation to move
+the socket toward a world goal. It preserves orientation and scale, so it can
+change bone length. Supply matching world and local poses, then call
+`animation.pose_skin` after each adjustment. Keep parent-first ordering when
+applying several pins. Matrix nodes cannot be edited. Singular parent transforms
+are rejected using the verified `src/host/viewer/viewer_pick.blood` inverse
+and vector helpers, whose absolute determinant cutoff is 1e-12.
+
+[check_sockets](attachments.blood) checks full and partial weighting on
+independent hierarchies for 121 poses, plus singular and missing-primitive
+failure tests. The [large-mesh check](../skin/profile/pair.blood) exercises
+two independent clips against the same 10,280-vertex bind mesh.

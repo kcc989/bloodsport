@@ -98,3 +98,16 @@ regressed in this run, and 50 instances still exceed 16.67 ms at p99. The
 graphics host can consume `animation.sample_palettes` using the existing
 [palette contract](../animation/README.md#pose-and-draw-contract). No shader
 or instancing backend is added here.
+
+### Two-skin attachment check
+
+Before profiling, `profile.sh` also generates a second GLB with
+`fixture.py pair.glb --pair`. Two mesh nodes reference the same bind mesh
+using different skins and independently sampled clips. The second hierarchy
+has a rotated parent with unequal scale. [pair.blood](profile/pair.blood)
+drives one clip forward and the other backward across 121 poses. A world
+constraint joins the first chain's final ring to the second chain's initial
+ring. At every pose, one skinned vertex on each ring must match the common
+socket position within 1e-5 units. Both complete position arrays are evaluated
+with reused output storage. The check asserts zero Blood heap allocations
+during this loop. This CPU correctness test is outside the timing window.

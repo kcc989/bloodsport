@@ -10,3 +10,4 @@ b6e1fae798c2fe9791c0debfe8bd76f3e84d1befef41022a8f0aba834bd3c67b  src/geometry/m
 132877f84c4dd5157c27d8d7a7915c5d187468762b71da910ea22463cb2d8c40  src/scene/camera/viewfinder.blood
 3e9d013e3d79a730b591ad7f405f564e84644a2723ad40ce9b45a0f79c5bc132  src/sim/rigid/math.blood
 0c4d07ed0fe2d6b6bdd26f6fdce773b3fc3079bcdd2bf68dff88922dcbe0dc76  src/core/color/curve.blood
+119cc3022eae5d07fa6cb464f733e31a8ed37a3665de8f931eded53dc51947c0  src/host/viewer/viewer_pick.blood
