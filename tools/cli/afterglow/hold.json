@@ -1,0 +1,5 @@
+{
+  "format": "afterglow.tape.1",
+  "events": [{"tick": 35, "space": true}, {"tick": 39, "space": false}],
+  "frames": [34, 51, 67, 96]
+}

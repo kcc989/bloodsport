@@ -10,6 +10,9 @@ import subprocess
 import sys
 
 
+NATIVE_HOST = "6bbcf963fa4ae2b3ed07702d4780ef16c94145104f2e978f37b75f417d40c97e"
+
+
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -18,10 +21,25 @@ def write(path, value):
     path.write_text(json.dumps(value, allow_nan=False, indent=2) + "\n")
 
 
+def observe(dest, tape, landing, schema_id):
+    pcm = sha(dest / "impact.f32")
+    rows = [dict(x=r[0], height=r[1], grounded=bool(r[3]), ring=r[7],
+                 impact_sha256=pcm if landing and i == landing else "")
+            for i, r in enumerate(struct.iter_unpack("<12f", (dest / "motion.bin").read_bytes()))]
+    if len(rows) != len(tape) or (landing and rows[landing]["ring"] != 1):
+        raise ValueError("incomplete studio motion")
+    fields = dict(x="number", height="number", grounded="boolean", ring="number", impact_sha256="string")
+    schema = dict(id=schema_id, streams={
+        k: dict(kind="event", type=v, per_tick=True) for k, v in fields.items()})
+    write(dest / "inputs.json", tape)
+    write(dest / "record.json", dict(format="bloodsport.observations.1", trace_schema=schema,
+                                     inputs=tape, rows=rows))
+
+
 def record(app, dest):
     # This host initializes 120 zero bytes and presses Space only at 12.
     # Refuse a modified tape instead of labeling it as the early preset.
-    if sha(app / "capture.c") != "6bbcf963fa4ae2b3ed07702d4780ef16c94145104f2e978f37b75f417d40c97e":
+    if sha(app / "capture.c") != NATIVE_HOST:
         raise ValueError("unrecognized Afterglow input host")
     dest.mkdir(parents=True)
     # check.py asserts the browser arrays equal native motion and PCM and
@@ -40,18 +58,7 @@ def record(app, dest):
                  "native-1.png", "browser-1.png", "native-2.png", "browser-2.png"):
         shutil.copyfile(app / name, dest / name)
     tape = [dict(space=i == 12) for i in range(120)]
-    pcm = sha(dest / "impact.f32")
-    rows = [dict(x=r[0], height=r[1], grounded=bool(r[3]), ring=r[7],
-                 impact_sha256=pcm if i == report["landing_ticks"][0] else "")
-            for i, r in enumerate(struct.iter_unpack("<12f", (dest / "motion.bin").read_bytes()))]
-    if len(rows) != len(tape) or rows[44]["ring"] != 1:
-        raise ValueError("incomplete early jump")
-    fields = dict(x="number", height="number", grounded="boolean", ring="number", impact_sha256="string")
-    schema = dict(id="afterglow.early.1", streams={
-        k: dict(kind="event", type=v, per_tick=True) for k, v in fields.items()})
-    write(dest / "inputs.json", tape)
-    write(dest / "record.json", dict(format="bloodsport.observations.1", trace_schema=schema,
-                                     inputs=tape, rows=rows))
+    observe(dest, tape, 44, "afterglow.early.1")
     receipt = dict(build_sha256={f: sha(app / f) for f in (
         "app/motion.blood", "capture.c", "check.py", "web/studio.js", "libtrace.so",
         "web/app.wasm", "web/solver.wasm", "sdk/sdk.lock.json")},
