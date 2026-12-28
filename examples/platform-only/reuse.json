@@ -8,11 +8,30 @@
     "src/host/viewer/viewer_app_input.blood",
     "src/mac/viewer_mouse_mac.m"
   ],
-  "integration": "Convention only. Follow va_poll's slice-based extern service, timestamped event fields and ordered draining. No upstream implementation linked.",
+  "integration": "Convention only. Follow va_poll's slice-based extern service, timestamped event fields and ordered draining. No upstream implementation linked in the input probe.",
   "gap": "Viewer input is tied to camera, IPC and retained ui.Window. Blood v0.0.25 pkg/ui/package.blood links text, UI and GPU hosts. No independent browser or standalone window implementation in these paths.",
   "blood": "0.0.25",
   "targets_tested": ["Linux x86_64 Xvfb 21.1.16", "wasm32-unknown-unknown Chromium 156.0.8078.79"],
   "native_dependency": { "source": "https://github.com/libsdl-org/SDL", "license": "Zlib", "system_package": "libsdl2-dev 2.32.4+dfsg-1" },
+  "presentation_smoke": {
+    "helper": "src/linux/compute_instance.h via backends/gfx-wgpu/capture.h",
+    "license": "MIT",
+    "verified": "120 frames on Linux X11 with SDL 2.32.4, llvmpipe 25.0.7 and wgpu-native v29.0.1.1"
+  },
+  "experimental_windows_cross_link": {
+    "tools": "Blood 0.0.25 Windows x64 IR, Clang 19.1.7 MinGW code generation, Zig 0.14.1",
+    "limits": "PE and import checks only, no Windows execution or MSVC SDK link",
+    "SDL2-devel-2.32.4-mingw.tar.gz": {
+      "source": "https://github.com/libsdl-org/SDL/releases/tag/release-2.32.4",
+      "license": "Zlib",
+      "sha256": "c2ec09788ab99b23b8e8e472775e5f728da549ae27898280cedbb15da87f47c1"
+    },
+    "wgpu-windows-x86_64-gnu-release.zip": {
+      "source": "https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1",
+      "license": "MIT OR Apache-2.0",
+      "sha256": "d471e3614733c1d4ddd61bfd19868356477d0d37bf531bf8c6cb64a7f579bd2a"
+    }
+  },
   "benchmark": {
     "command": "node examples/platform-only/tests/bench.mjs",
     "runtime": "Node v24.22.3 Linux x86_64",

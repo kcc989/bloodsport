@@ -1,5 +1,8 @@
 // One SDL event pump on the application main thread. Drain every live window.
 #include <stdbool.h>
+#if defined(_WIN32)
+#define SDL_MAIN_HANDLED
+#endif
 #include <SDL2/SDL.h>
 #include "window.h"
 #if defined(SDL_VIDEO_DRIVER_COCOA)
@@ -85,6 +88,10 @@ static void remove_pad(SDL_JoystickID id) {
 
 uint32_t bs_window_create(int32_t width, int32_t height, uint32_t flags) {
     if (live == MAX_WINDOWS || !next_id || width <= 0 || height <= 0 || flags > 3) return 0;
+#if defined(_WIN32)
+    // Blood supplies the process entry point, without SDL2main.
+    if (!live) SDL_SetMainReady();
+#endif
     if (!live && SDL_InitSubSystem(SDL_INIT_VIDEO)) return 0;
     uint32_t options = (flags & 1 ? SDL_WINDOW_RESIZABLE : 0) |
                        (flags & 2 ? SDL_WINDOW_ALLOW_HIGHDPI : 0);

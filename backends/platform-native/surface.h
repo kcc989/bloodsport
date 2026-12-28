@@ -25,6 +25,16 @@ static inline WGPUSurface bs_window_surface(WGPUInstance instance, uint32_t id) 
         return wgpuInstanceCreateSurface(instance, &desc);
     }
 #endif
+#if defined(SDL_VIDEO_DRIVER_WINDOWS)
+    if (info.subsystem == SDL_SYSWM_WINDOWS) {
+        WGPUSurfaceSourceWindowsHWND src = WGPU_SURFACE_SOURCE_WINDOWS_HWND_INIT;
+        src.hinstance = info.info.win.hinstance;
+        src.hwnd = info.info.win.window;
+        if (!src.hinstance || !src.hwnd) return NULL;
+        desc.nextInChain = &src.chain;
+        return wgpuInstanceCreateSurface(instance, &desc);
+    }
+#endif
 #if defined(SDL_VIDEO_DRIVER_X11)
     if (info.subsystem == SDL_SYSWM_X11) {
         WGPUSurfaceSourceXlibWindow src = WGPU_SURFACE_SOURCE_XLIB_WINDOW_INIT;
