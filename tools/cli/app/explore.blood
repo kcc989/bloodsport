@@ -289,7 +289,10 @@ priv fn converse(path: str, content: str, record: Option<str>) needs {
             },
         }
     }
-    if session.inputs.is_empty() { fail negative() }
+    if session.inputs.is_empty() {
+        // Each refused command already has an answer that says why.
+        fail if refused { negative() } else { problem("expected one JSON command on each line of standard input") }
+    }
     if record is .Some(file) {
         let trial = Trial { inputs: array(session.inputs), schema: schema_of(source), timeout_ms: DEFAULT_MS }
         save_trace(file, document(source, trial, session.found, []))?

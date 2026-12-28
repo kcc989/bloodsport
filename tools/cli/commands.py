@@ -299,7 +299,7 @@ def main():
 
 
 def dispatch(args, parser):
-    if args.command in ("diff", "summarize", "scenario", "fuzz", "session"):
+    if args.command in ("diff", "summarize", "scenario", "fuzz", "session", "play"):
         raise ValueError("start this command through tools/cli/bloodsport")
     if (args.command in ("run", "replay", "audit") and args.timeout_ms is not None
             and not 100 <= args.timeout_ms <= 120000):
@@ -344,8 +344,6 @@ def dispatch(args, parser):
             return reduce_case.command(args)
         except subprocess.TimeoutExpired:
             raise ValueError("reduction trial timed out without proof") from None
-    if args.command == "play":
-        return scenarios.play(args, BUILTINS)
     if args.command == "manifolds":
         import manifolds
         sys.exit(manifolds.compare(args))

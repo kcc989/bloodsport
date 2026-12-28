@@ -1,0 +1,94 @@
+/// Pictures from an application that puts its palette indices in one trace stream.
+namespace bs_cli
+
+/// The checked `indexed_frame` registration.
+priv struct Frame { stream: str, width: u64, height: u64, scale: u64, palette: Vec<u8> }
+
+priv const MAX_PIXELS: u64 = 4_194_304
+
+priv fn frame_from(config: std.json.Value) -> Frame fails { Problem } {
+    let wrong = "invalid indexed_frame size, scale or RGB palette"
+    let stream = text(config, "stream")
+    let size = list_of(member(config, "size")?)?
+    let colors = list_of(member(config, "palette")?)?
+    let scale = whole(config, "scale") ?? 0
+    if stream == "" || size.len() != 2 || scale < 1 || scale > 16 || colors.len() < 1 || colors.len() > 256 {
+        fail problem(wrong)
+    }
+    let width = size[0].as_u64() ?? 0
+    let height = size[1].as_u64() ?? 0
+    if width < 1 || width > 1024 || height < 1 || height > 1024 || width * height * scale * scale > MAX_PIXELS {
+        fail problem(wrong)
+    }
+    let palette = std.bytes.Bytes.new()
+    for i in 0..colors.len() {
+        let .Some(color) = colors[i].as_str() else { fail problem(wrong) }
+        if color.len() != 6 { fail problem(wrong) }
+        try { palette.push_hex_decoded(color)? } catch { std.Malformed { .. } => fail problem(wrong) }
+    }
+    Frame { stream, width, height, scale, palette: palette.view_of().to_vec() }
+}
+
+/// Saves a PNG file for each tick of `trace`.
+priv fn draw_frames(folder: str, trace: std.json.Value, config: std.json.Value) needs { std.sys.Fs } fails { Problem } {
+    let ticks = list_of(member(trace, "ticks")?)?
+    if ticks.len() > MAX_FRAMES { fail problem("indexed evidence is bounded to $MAX_FRAMES input actions") }
+    let frame = frame_from(config)?
+    for i in 0..ticks.len() {
+        let .Some(indices) = indices_of(frame, ticks[i])? else {
+            fail problem("${frame.stream} at input $i requires ${frame.width * frame.height} valid palette indices")
+        }
+        save_new_bytes(std.path.join(folder, picture_name(i)), png(frame, indices).view_of())?
+    }
+}
+
+/// The palette index of each pixel, or `.None` if the tick does not have exactly one valid image.
+priv fn indices_of(frame: Frame, tick: std.json.Value) -> Option<Vec<u8>> fails { Problem } {
+    let found = values_of(tick, frame.stream)?
+    let rows = list_of(found)?
+    if rows.len() != 1 || !rows[0].is_array() || rows[0].len() != frame.width * frame.height { return .None }
+    let colors = frame.palette.len() / 3
+    let out: Vec<u8> = []
+    let values = list_of(rows[0])?
+    for i in 0..values.len() {
+        let index = values[i].as_u64() ?? colors
+        if index >= colors { return .None }
+        out.push(index.to_u8())
+    }
+    .Some(out)
+}
+
+/// An RGB image file. Each index becomes a square of `scale` pixels.
+priv fn png(frame: Frame, indices: Vec<u8>) -> std.bytes.Bytes {
+    let pixels = std.bytes.Bytes.new()
+    for y in 0..frame.height {
+        // Each line starts with its filter: none.
+        let line: Vec<u8> = [0]
+        for x in 0..frame.width {
+            let color = indices[y * frame.width + x].to_u64() * 3
+            for _ in 0..frame.scale { for channel in 0..3 { line.push(frame.palette[color + channel]) } }
+        }
+        for _ in 0..frame.scale { pixels.push_bytes(line) }
+    }
+    let header = std.bytes.Bytes.new()
+    header.push_u32_be((frame.width * frame.scale).to_u32())
+    header.push_u32_be((frame.height * frame.scale).to_u32())
+    // Eight bits for each channel, RGB, and the only compression, filter and line order without interlace.
+    header.push_bytes([8, 2, 0, 0, 0])
+    let out = std.bytes.Bytes.new()
+    out.push_bytes([0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'])
+    push_chunk(mut out, "IHDR", header.view_of())
+    push_chunk(mut out, "IDAT", std.compress.deflate.deflate_zlib(pixels.view_of()))
+    push_chunk(mut out, "IEND", [])
+    out
+}
+
+/// A PNG chunk: length, name, content, and the checksum of name and content.
+priv fn push_chunk(mut out: std.bytes.Bytes, name: str, content: [u8]) {
+    let body = std.bytes.Bytes.new()
+    body.push_str(name)
+    body.push_bytes(content)
+    out.push_u32_be(content.len().to_u32())
+    out.push_bytes(body.view_of())
+    out.push_u32_be(std.hash.crc32(body.view_of()))
+}
