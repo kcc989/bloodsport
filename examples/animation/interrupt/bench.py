@@ -30,18 +30,26 @@ sequence += [0,1,2]*32+[0]*50
 (web/"sequence.json").write_text(json.dumps(sequence))
 
 def trace(mode, flags=3, repeat=False):
-    key = (lib.open_human if mode>=10 else lib.open_player)(raw,len(raw))
+    key = (lib.open_human if mode in (10,11,14,17) else lib.open_player)(raw,len(raw))
     assert key
-    width = [82,82,82,89,91,91,91,91,94,94,265,265][mode]
-    solver = [0,1,2,2,3,4,3,4,5,5,4,5][mode]
+    width = [82,82,82,89,91,91,91,91,94,94,265,265,100,100,271,100,100,271][mode]
+    solver = [0,1,2,2,3,4,3,4,5,5,4,5,6,6,6,6,6,6][mode]
     rows = np.empty((len(sequence),width),np.float32)
     mesh = np.empty((1728,3),np.float32)
+    if mode>=3:
+        current = supports.reshape(len(sequence),10)
+        if mode>=15:
+            # Offline schedule test only. Applications may supply known future
+            # platform samples or their own forecast.
+            future = current[np.minimum(t+19,len(sequence)-1)]
+            current = np.column_stack((current,future))
+            current.tofile(web/f"forecast{mode}.bin")
     costs = []
     switches = []
     for tick, (clip,row) in enumerate(zip(sequence,rows),1):
-        draw = tick==132 and mode<10
+        draw = tick==132 and mode not in (10,11,14,17)
         args = (row.ctypes.data,row.size,mesh.ctypes.data,mesh.size if draw else 0)
-        args = ((supports[tick-1].ctypes.data,10) if mode>=3 else (None,0))+args
+        args = ((current[tick-1].ctypes.data,current.shape[1]) if mode>=3 else (None,0))+args
         if tick==142:
             assert not lib.step_player(key,tick+1,clip,solver,flags,*args)
             assert not lib.step_player(key,tick,3,solver,flags,*args)
@@ -159,8 +167,8 @@ for i in range(510):
     assert not lib.step_player(*args)
 lib.close_player(key)
 
-extra = [10,11] if (web/"Knight.glb").exists() else []
-for mode in [4,5,8,6,7,9]+extra:
+extra = [10,11,14,17] if (web/"Knight.glb").exists() else []
+for mode in [4,5,8,12,15,6,7,9,13,16]+extra:
     if mode==10:
         raw = (web/"Knight.glb").read_bytes()
         end = 20+struct.unpack_from("<I",raw,12)[0]
@@ -207,18 +215,88 @@ for mode in [4,5,8,6,7,9]+extra:
         assert np.allclose(replay[i,79:82],half_ticks[clip][phase:phase+stride].sum(axis=0),atol=.00002)
         assert replay[i,78]==int(phase==0)+2*int(phase<30<=phase+stride)
         age+=1
-    joints = replay[:,94:].reshape(-1,57,3) if mode>=10 else replay[:,:78].reshape(-1,26,3)
-    diff = joints[:,[23,27] if mode>=10 else [21,25]]-goals
+    joints = replay[:,94:265].reshape(-1,57,3) if mode in (10,11,14,17) else replay[:,:78].reshape(-1,26,3)
+    diff = joints[:,[23,27] if mode in (10,11,14,17) else [21,25]]-goals
     residual = norm(diff)[held]
     missed = (replay[:,[85,88]][held]>=.001).sum()
     assert np.allclose(residual,replay[:,[84,87]][held],atol=.0001)
     speeds = norm(np.diff(diff,axis=0))[held[1:]&held[:-1]]*120
     jumps = norm(np.diff(joints,axis=0))[switch-1].max(axis=1)
+    if mode>=12:
+        tests = np.flatnonzero(replay[:,91])
+        meta = replay[tests,-6:]
+        solved = replay[tests,91]>0
+        assert np.isin(tests,switch).all()
+        assert np.all((meta[:,0]>=1)&(meta[:,0]<=4)&(meta[:,1]<=meta[:,0]))
+        assert np.all(meta[~solved,0]==4)
+        measured = norm(joints[tests]-joints[tests-1]).max(axis=1)
+        predicted = replay[tests,92]
+        assert np.max(abs(predicted-measured))<.00001
+        assert np.array_equal(meta[:,2],replay[tests,82])
+        full = np.where(held,replay[:,[85,88]],0).max(axis=1)
+        assert np.array_equal(replay[tests,93],full[tests])
+        assert (measured[solved]<=(.03001 if mode in (14,17) else 3.00001)).all()
+        assert (full[tests[solved]]<=.001).all() and (meta[solved,4]<=.001).all()
+        print("projected",mode,"accepted/fallback",solved.sum(),(~solved).sum(),
+              "first/later",meta[:,0].sum(),meta[:,1].sum(),"peak error",abs(predicted-measured).max())
+        # Compare a held-frame approximation only when this exact clip survives.
+        stable = [i for i in tests if i+19<len(sequence) and replay[i,-3]>=0 and
+                  len(set(sequence[i:i+20]))==1]
+        start = np.asarray(stable,dtype=int)
+        if len(start):
+            actual = norm(joints[start+19]-joints[start-1]).max(axis=1)
+            if mode>=15:
+                assert np.max(abs(actual-replay[start,-3]))<.00001
+                assert np.max(abs(replay[start+19,82]-replay[start,-1]))<.00001
+            print("20th tick",start.tolist(),"travel mean/peak error",
+                  abs(actual-replay[start,-3]).mean(),abs(actual-replay[start,-3]).max(),
+                  "drop peak error",abs(replay[start+19,82]-replay[start,-1]).max())
     if mode<8: assert missed=={4:127,5:127,6:32,7:24}[mode]
     print("held",held.sum())
     print("phase",mode,"selected",np.count_nonzero(shifted[switch]),"unreachable",missed)
     for label,v in zip(["raw","after","speed","drop","jump"],[replay[:,[83,86]][held],residual,speeds,replay[:,82],jumps]):
         print(label,v.mean(),np.percentile(v,[95,100]))
+
+# Fixed 80-tick lead-in, then 30 ticks on a lowering platform. Test
+# the full height sweep, including impossible requests and fallback.
+def descent(source,h,clip,height,project):
+    k=(lib.open_human if h else lib.open_player)(source,len(source))
+    assert k
+    out=np.zeros((110,271 if h else 100),'f')
+    frames=np.tile(np.array([.07,.045,0,0,1,-.07,.045,0,0,1] if h else [0,0,0,0,1]*2,'f'),2)
+    for i,row in enumerate(out):
+        for j in [0,1]:
+            frames[[1+j*10,6+j*10]]=(.045 if h else 0)-min(1,max(0,(i-80+19*j)/19))*height*(.01 if h else 1)
+        assert lib.step_player(k,i+1,clip if i>=80 else 0,6 if project else 4,3,frames.ctypes.data,20 if project else 10,row.ctypes.data,len(row) if project else (265 if h else 91),None,0)
+    lib.close_player(k)
+    return out
+for h in range(2 if extra else 1):
+    rig = (web/("Knight.glb" if h else "Fox.glb")).read_bytes()
+    for clip in [1,2]:
+        for project in [0,1]:
+            trials=np.array([descent(rig,h,clip,height,project) for height in range(0,18,2)])
+            trials.tofile(web/f"descent{h}{clip}{project}.bin")
+            misses = (trials[:,80:,[85,88]]>=.001).sum()
+            end_misses = (trials[:,99,[85,88]]>=.001).sum()
+            print("descent",h,clip,project,"misses",misses,"at20",end_misses,
+                  "offsets",trials[:,80,90],"status",trials[:,80,91])
+            if not project:
+                baseline = trials
+            else:
+                poses = trials[:,:,94:265] if h else trials[:,:,:78]
+                first = norm((poses[:,80]-poses[:,79]).reshape(9,-1,3)).max(axis=1)
+                assert np.allclose(first,trials[:,80,92],atol=.00001)
+                actual = norm((poses[:,99]-poses[:,79]).reshape(9,-1,3)).max(axis=1)
+                err = abs(actual-trials[:,80,-3])
+                root_error = abs(trials[:,99,82]-trials[:,80,-1])
+                false_accept = (trials[:,80,91]>0)&(trials[:,99,[85,88]].max(axis=1)>.001)
+                print("descent projection peak travel/drop errors and false accepts",err.max(),root_error.max(),false_accept.sum())
+                bad = trials[:,80,91]<0
+                assert np.array_equal(trials[bad,80,90],baseline[bad,80,90])
+                assert (trials[bad,80,-6]==4).all()
+                if not h and clip==2:
+                    assert np.any((trials[:,80,-6]>1)&~bad)
+                    assert misses<(baseline[:,80:,[85,88]]>=.001).sum()
 
 class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
@@ -276,6 +354,13 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(Handler,directory=web)) as serv
     page.wait_for_timeout(215)
     page.click("#pause")
     page.screenshot(path="limits.png")
+    page.goto(f"http://127.0.0.1:{server.server_port}/?project")
+    page.wait_for_function("document.querySelector('output').textContent.length>0")
+    page.click("text=Run")
+    page.wait_for_function("document.querySelector('aside').textContent.includes('Accepted')")
+    page.wait_for_timeout(175)
+    page.click("#pause")
+    page.screenshot(path="project.png")
     if extra:
         page.goto(f"http://127.0.0.1:{server.server_port}/?human")
         page.wait_for_function("document.querySelector('output').textContent.length>0")
