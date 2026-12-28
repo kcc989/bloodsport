@@ -102,6 +102,24 @@ priv fn take_link(data: [u8], mut i: u64) -> Link fails { std.NotFound } {
     .Axis { joint: AxisJoint { kind: if tag == 2 { .Hinge } else { .Slider }, axis, left_anchor: left, right_anchor: right, contacts: contacts == 1 }, limits, motor }
 }
 
+priv fn take_child(data: [u8], mut i: u64) -> GraphChild fails { std.NotFound } {
+    if i + 64 > data.len() { fail std.NotFound {} }
+    let key = word_at(data,i)
+    let flags = word_at(data,i+4)
+    if (flags & 0xfffffffa) != 0 { fail std.NotFound {} }
+    let membership = word_at(data,i+8)
+    let mask = word_at(data,i+12)
+    let solver = Groups { membership: word_at(data,i+16), mask: word_at(data,i+20) }
+    let value = scalar_at(data,i+32)
+    let mass: Mass = if (flags & 4) != 0 { .Kilograms { value } } else { .Density { value } }
+    let material = Material { friction: scalar_at(data,i+24), restitution: scalar_at(data,i+28), mass }
+    let offset = vec_at(data,i+36)
+    i = i + 48
+    let rotation = take_q(data,mut i)?
+    let shape = take_shape(data,mut i)?
+    GraphChild { key, solver, attachment: Attachment { shape: move shape, offset, rotation, material, sensor: (flags & 1) != 0, membership, mask } }
+}
+
 pub fn SceneGraph.decode(data: [u8]) -> Option<SceneGraph> {
     if data.len() < 48 || data.len() > 5242880 || word_at(data,0) != 0x43535042 || word_at(data,4) != 2 { return .None }
     let n = word_at(data,8).to_u64()
@@ -115,12 +133,13 @@ pub fn SceneGraph.decode(data: [u8]) -> Option<SceneGraph> {
         let bodies = Vec.with_capacity<GraphBody>(n)
         let joints = Vec.with_capacity<GraphJoint>(m)
         let i = 48u64
+        let total = 0u64
         for _ in 0u64..n {
             if i + 68 > data.len() { return .None }
             let key = word_at(data,i)
             let motion: Motion = match word_at(data,i+4) { 0 => .Fixed, 1 => .Dynamic, 2 => .Kinematic, 3 => .PositionKinematic, _ => return .None }
             let flags = word_at(data,i+8)
-            if flags > 7 { return .None }
+            if flags > 15 { return .None }
             let membership = word_at(data,i+12)
             let mask = word_at(data,i+16)
             let solver = Groups { membership: word_at(data,i+20), mask: word_at(data,i+24) }
@@ -132,7 +151,12 @@ pub fn SceneGraph.decode(data: [u8]) -> Option<SceneGraph> {
             let rotation = take_q(data,mut i)?
             let shape = take_shape(data,mut i)?
             let description = Description { motion, shape: move shape, position, material, membership, mask, sensor: (flags & 1) != 0, ccd: (flags & 2) != 0 }
-            bodies.push(GraphBody { key, solver, rotation, description: move description })
+            let count = if (flags & 8) != 0 { take_word(data,mut i)?.to_u64() } else { 0u64 }
+            if count > 4096-total || count*72 > data.len()-i || ((flags & 8) != 0 && count == 0) { return .None }
+            total = total + count
+            let children = Vec.with_capacity<GraphChild>(count)
+            for _ in 0u64..count { children.push(take_child(data,mut i)?) }
+            bodies.push(GraphBody { key, solver, rotation, description: move description, children: move children })
         }
         for _ in 0u64..m {
             let key = take_word(data,mut i)?

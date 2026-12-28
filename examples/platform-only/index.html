@@ -24,6 +24,8 @@ const context = canvas.getContext("2d");
 const output = document.querySelector("output");
 const { instance } = await WebAssembly.instantiateStreaming(fetch("./button.wasm"));
 const queue = [];
+const queueLimit = 256;
+let earlyDrains = 0;
 const app = instance.exports;
 const bins = 251;
 const delays = app.blood_alloc(bins * 4, 4) >>> 0;
@@ -91,6 +93,10 @@ if (app.bs_web_record_version?.() === 65536) {
   };
 }
 const detach = attach(canvas, event => {
+  if (queue.length === queueLimit) {
+    earlyDrains++;
+    drain();
+  }
   queue.push(event);
   if (!ptr) return;
   const {kind, a, b, device, t_ns} = event;
@@ -110,10 +116,10 @@ function control(event) {
 canvas.addEventListener("keydown", control);
 canvas.focus();
 let state = 0, held = 0, presses = 0, releases = 0, running = true;
-function frame() {
-  detach.pollPads();
+function drain() {
   const now = BigInt(Math.round(performance.now() * 1e6));
   for (const { kind, a, b, t_ns, sequence } of queue) {
+    if (!running) break;
     if (!app.bs_web_delay(delays, bins, t_ns, now)) throw Error("Invalid event clock");
     if (t_ns < last || sequence !== next++) throw new Error("Out of order");
     last = t_ns;
@@ -132,6 +138,10 @@ function frame() {
     releases += (result >> 5) & 1;
   }
   queue.length = 0;
+}
+function frame() {
+  detach.pollPads();
+  drain();
   context.fillStyle = held ? "#97fdd4" : "#26354c";
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.fillStyle = held ? "#101725" : "#f5f7fb";
@@ -146,7 +156,7 @@ function frame() {
   const delay = p95 < 0 ? "No samples" : "Queue p95 bin " + p95 + (p95 === 250 ? "+" : "") + " ms";
   status.textContent = [active ? "Active" : "Paused", locked ? "Locked" : "Free",
     "Travel " + relative, "Touches " + taps, canvas.width + "×" + canvas.height,
-    metrics?.[10] ? "Fullscreen" : "Windowed", metrics?.[11] ? "Hidden" : "Visible", delay, screenSize].join(" · ");
+    metrics?.[10] ? "Fullscreen" : "Windowed", metrics?.[11] ? "Hidden" : "Visible", delay, screenSize, "Early drains " + earlyDrains].join(" · ");
   output.textContent = running ? `Presses ${presses} · Releases ${releases}` : "Stopped";
   if (running) requestAnimationFrame(frame);
   else {

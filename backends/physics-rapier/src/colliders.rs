@@ -57,7 +57,7 @@ pub extern "C" fn bsp_child(
         }
         let rotation = UnitQuaternion::try_new(Quaternion::new(qw, qx, qy, qz), 1e-8)?;
         let kind = if s.bodies[h].is_fixed() { 0 } else { 1 };
-        let builder = data.build(shape, kind, a, b, c, rows, cols)?;
+        let builder = data.resolve(s, shape, kind, a, b, c, rows, cols)?;
         let collider = if fixed_mass == 0 {
             builder.density(amount)
         } else {

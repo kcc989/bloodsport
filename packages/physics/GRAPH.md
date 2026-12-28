@@ -31,7 +31,11 @@ motors and reverses them at frames 45 and 135. Change the hinge limit,
 scrub the results and use **Save mechanism** or **Open mechanism**.
 The viewer accepts its own three-body preset layout with a symmetric limit
 of 0.2–0.7 rad. This preserves the wireframe layout and calibration checks.
-The SDK accepts the full graph format below.
+Use **Live sandbox** to open a different graph, step it and apply impulses
+or motor changes. The SDK accepts the full graph format below. Run
+`python3 examples/physics/scenes.py /tmp/physics-scenes` to generate
+standalone terrain and double-pendulum files. The independent writer shows
+how to attach a massless sensor to the fixed pivot.
 
 ## Canonical representation
 
@@ -71,7 +75,7 @@ Bodies follow the 48-byte header. Each has a 68-byte prefix and one shape.
 | ---: | --- |
 | 0 | Body key |
 | 4 | Motion, 0 fixed, 1 dynamic, 2 velocity kinematic, 3 position kinematic |
-| 8 | Flags, bit 0 sensor, bit 1 CCD, bit 2 explicit kilograms. Other bits zero |
+| 8 | Flags, bit 0 sensor, bit 1 CCD, bit 2 explicit kilograms, bit 3 child list. Other bits zero |
 | 12, 16 | Collision membership and mask |
 | 20, 24 | Solver membership and mask |
 | 28, 32 | Friction [0,100] and restitution [0,1], both floats |
@@ -91,7 +95,33 @@ Bodies follow the 48-byte header. Each has a 68-byte prefix and one shape.
 Each part starts with its own tag and a local center vector. Tag 0 adds a
 ball radius, 1 adds box half extents, 2 adds box half extents and rotation,
 and 3 adds capsule radius, half segment and rotation. Parts share material
-and filters. Separate child colliders are outside version 2.
+and filters. For independent child sensors, materials and groups use GraphBody.children.
+
+### Optional child list
+
+When body flag bit 3 is set, append a positive u32 child count **after**
+the primary shape, followed by that many child records. Otherwise omit
+both count and records. Graphs without children retain their original BPSC
+2 bytes. Early BPSC 2 readers reject the new flag. The total child count
+across the graph is at most 4096. Keys are nonzero and strictly increasing
+within each parent. On initial creation, collider index 0 is the primary,
+and index i + 1 corresponds to child i. Keep live handles after lookup.
+
+| Child offset | Value |
+| ---: | --- |
+| 0 | Child key |
+| 4 | Flags, bit 0 sensor and bit 2 explicit kilograms. Other bits zero |
+| 8, 12 | Collision membership and mask |
+| 16, 20 | Solver membership and mask |
+| 24, 28 | Friction and restitution |
+| 32 | Density or kilograms. Density may also be zero |
+| 36, 48 | Local offset vector and rotation quaternion |
+| 64 | Shape tag followed by shape payload |
+
+Children use the same shape limits and material rules as primary colliders,
+including fixed-only terrain. Their shapes count toward the graph's shape
+budget. There is no nesting. Shared runtime resources must be expanded to
+their authored shape before encoding.
 
 After all bodies write each joint key, first and second body keys, joint tag
 and two local anchor vectors. Endpoints must exist and differ, and at least
@@ -107,7 +137,7 @@ one must be dynamic. Fixed (0) and spherical (1) records end here. Hinge
    and position targets must lie in [−π,π].
 
 The native [verification script](../../examples/physics/graph_test.py)
-includes an independent Python writer for a mesh and a heightfield with
+uses an [independent Python writer](../../examples/physics/scenes.py) for a mesh and a heightfield with
 two falling bodies. The browser and native readers re-encode those bytes
 and verify the resulting contacts. The separate mechanism test compares
 all single-bit mutation verdicts between the two targets.

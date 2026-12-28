@@ -1,0 +1,49 @@
+namespace physics
+
+@derive(Eq, Copy)
+pub struct ShapeResource { priv id: u32 }
+
+/// Build once. Each Shape.Shared instance retains a reference to the immutable geometry.
+pub fn World.store_shape(w: World, shape: Shape) -> Option<ShapeResource> needs { Solver } {
+    let data = prepare(w,shape)
+    if data.kind > 6 { return .None }
+    let d = data.dims
+    let id = Solver.store_shape(w.id,data.kind,d.x,d.y,d.z,data.rows,data.cols)
+    if id == 0 { return .None }
+    .Some(ShapeResource { id })
+}
+
+pub fn World.release_shape(w: World, resource: ShapeResource) -> bool needs { Solver } {
+    Solver.resource(w.id,resource.id,1) != 0
+}
+
+pub fn World.stored_shapes(w: World) -> Option<u32> needs { Solver } {
+    let n = Solver.resource(w.id,0,0)
+    if n == 0 { return .None }
+    .Some(n-1)
+}
+
+pub fn World.local_bounds(w: World, resource: ShapeResource) -> Option<Bounds> needs { Solver } {
+    let k = resource.id
+    if Solver.resource(w.id,k,8) == 0 { return .None }
+    .Some(Bounds {
+        minimum: Vector {
+            x: std.f32.from_bits(Solver.resource(w.id,k,2))
+            y: std.f32.from_bits(Solver.resource(w.id,k,3))
+            z: std.f32.from_bits(Solver.resource(w.id,k,4))
+        }
+        maximum: Vector {
+            x: std.f32.from_bits(Solver.resource(w.id,k,5))
+            y: std.f32.from_bits(Solver.resource(w.id,k,6))
+            z: std.f32.from_bits(Solver.resource(w.id,k,7))
+        }
+    })
+}
+
+/// For a native or WASM host that owns the solver instance and calls on one thread.
+pub fn World.host_token(w: World) -> u32 { w.id }
+
+pub fn World.from_host_token(id: u32) -> Option<World> needs { Solver } {
+    if Solver.resource(id,0,0) == 0 { return .None }
+    .Some(World { id })
+}

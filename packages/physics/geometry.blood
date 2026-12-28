@@ -18,6 +18,7 @@ priv fn upload(w: World, points: Vec<Vector>) -> bool needs { Solver } {
 priv fn prepare(w: World, shape: Shape) -> Input needs { Solver } {
     if Solver.geometry(w.id, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) == 0 { return Input {} }
     match shape {
+        .Shared { resource } => Input { kind: 7, rows: resource.id }
         .Ball { radius } => Input { kind: 0, dims: Vector { x: radius } }
         .Box { half } => Input { kind: 1, dims: Vector { x: half.x, y: half.y, z: half.z } }
         .CapsuleY { radius, half_segment } => Input { kind: 2, dims: Vector { x: radius, y: half_segment } }

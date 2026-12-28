@@ -12,6 +12,7 @@ pub struct Queue {
 @derive(Copy, Eq)
 pub enum Push { Accepted, Full, OutOfOrder, InvalidStorage }
 
+pub fn queue() -> Queue { Queue {} }
 pub fn pending(queue: Queue) -> u64 { queue.used }
 pub fn high_water(queue: Queue) -> u64 { queue.peak }
 
@@ -60,4 +61,45 @@ test "wrap, backpressure, tied delivery, clock order and changed capacity" {
     assert pop_due(mut queue, slots, 7u64) is .Some
     assert enqueue(mut queue, mut slots, Event { kind: .Blur, t_ns: 1u64 }) is .OutOfOrder
     assert pending(queue) == 0u64 && high_water(queue) == 2u64
+}
+
+pub enum LivePush {
+    Accepted
+    Dispatch { oldest: Event }
+    Full
+    InvalidStorage
+    OutOfOrder
+}
+
+/// For live sources that cannot pause. When full, transfer the oldest due
+/// event to the caller for immediate processing and queue the new arrival.
+/// Future events remain protected. Dispatch means the new event was accepted.
+pub fn enqueue_live(mut queue: Queue, mut slots: [Event], event: Event, now_ns: u64) -> LivePush {
+    match enqueue(mut queue, mut slots, event) {
+        .Accepted => return .Accepted
+        .InvalidStorage => return .InvalidStorage
+        .OutOfOrder => return .OutOfOrder
+        .Full => {}
+    }
+    let oldest = slots[queue.head]
+    if oldest.t_ns > now_ns { return .Full }
+    slots[queue.head] = event
+    queue.head = (queue.head + 1u64) % queue.capacity
+    queue.latest = event.t_ns
+    .Dispatch { oldest: oldest }
+}
+
+test "live pressure preserves releases, tied order and future events" {
+    let q = Queue {}
+    let press = Event { kind: .Down, a: 44, t_ns: 4u64 }
+    let release = Event { kind: .Up, a: 44, t_ns: 4u64 }
+    let slots: [Event; 1] = [press]
+    assert enqueue_live(mut q, mut slots, press, 3u64) is .Accepted
+    assert enqueue_live(mut q, mut slots, release, 3u64) is .Full
+    assert enqueue_live(mut q, mut slots, Event { kind: .Blur, t_ns: 3u64 }, 4u64) is .OutOfOrder
+    if enqueue_live(mut q, mut slots, release, 4u64) is .Dispatch(e) {
+        assert e.kind is .Down
+    } else { assert false }
+    if pop_due(mut q, slots, 4u64) is .Some(e) { assert e.kind is .Up } else { assert false }
+    assert pending(q) == 0u64 && high_water(q) == 1u64
 }

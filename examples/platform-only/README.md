@@ -504,3 +504,33 @@ For a single chunk, `platform.transfer_result(status, capacity)` maps
 positive counts to Chunk, zero to Complete, −7 to Pending, −8 to Cancelled,
 −9 to TooLarge and other negative codes to Rejected. Browser pulls have a
 65,536-byte capacity. The whole-file helper retains the read_result ABI.
+
+### Bounded step scheduling and live input
+
+Use a separate `platform.pacer(epoch_ns, hz)` per clocked task. For a fixed
+simulation rate, call `platform.plan_steps(mut timer, now_ns, budget)` once
+per frame with a positive maximum step count. This advances the timer, so
+avoid calling `pace` on that same timer in the frame. The application can
+sleep for `wait_ns`, render with interpolation fraction `phase / 1e9`, or
+defer to a host callback. Replace the timer on resume to ignore paused time.
+
+The batch keeps the most recent deadlines and reports how many earlier
+periods it skipped. For each index in `0..batch.count`, use
+`platform.step_ns(batch, index)` as the inclusive cutoff for
+`input.pop_due` before the update. The first retained step receives overdue
+events, including any from skipped periods. Choose a different policy for
+simulations that must run every tick. See [the headless chord and disconnect
+test](../../backends/headless/replay.blood) for a 400 ms stall at 10 Hz.
+
+Create a FIFO with `input.queue()` and supply the same nonempty array for
+each call. Use `enqueue` for strict backpressure. If live input cannot pause,
+`enqueue_live` accepts a timestamp for the latest event safe to dispatch.
+On Dispatch, process the returned oldest event immediately. The new event
+is already queued. Full means the oldest event is still in the future and
+the caller retains the new event. InvalidStorage and OutOfOrder also leave
+the queue unchanged. Do not silently drop a release or disconnect.
+
+The browser probe drains its 256-event batch early when full, keeping
+presentation on requestAnimationFrame. The early drain count appears next
+to the delivery delay. The Chromium test dispatches 513 press/release pairs
+within one task and checks four early drains, all edges and the next press.

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Bloodsport · Live sandbox</title>
+<style>
+*{box-sizing:border-box}
+body{background:#10191f;color:#eff6f5;margin:0;font:16px/1.5 system-ui}
+main{width:min(96%,1080px);margin:4vh auto}
+header,section,footer{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+header,footer{justify-content:space-between}
+a,small{color:#7fe1ce;font:14px monospace}
+h1{font-size:clamp(34px,5vw,52px);margin:10px 0;letter-spacing:-.05em}
+canvas{width:100%;display:block;background:#15232d;border:1px solid #355060;border-radius:12px;margin:16px 0}
+label,footer,output{color:#b9cbd4;font:14px monospace}
+select,button,input{background:#1e3540;border:1px solid #476575;color:white;border-radius:7px;font:15px system-ui;padding:9px}
+button,select{cursor:pointer}
+button:hover{border-color:#6ee7c7}
+#play{background:#7ae8cf;color:#111c21;font-weight:bold;width:90px}
+#open{width:254px}
+input[type=number]{width:76px}
+section{margin:12px 0}
+footer{padding-top:12px;border-top:1px solid #314650}
+#status{color:#ffbc77}
+</style>
+<main>
+<header><small>BLOODSPORT / PHYSICS</small><a href="./">Joint presets ↗</a></header>
+<header><h1>Live sandbox</h1><output id="summary">Loading…</output></header>
+<section>
+<label>Scene <select id="scene"><option value="pendulum">Double pendulum</option><option value="terrain">Terrain</option><option value="mechanism">Motorized rig</option></select></label>
+<label>Open BPSC 2 <input id="open" type="file" accept=".bpsc"></label>
+<button id="reset">Reset</button><button id="fit">Fit view</button>
+</section>
+<canvas width="1200" height="540" aria-label="Live collider wireframes"></canvas>
+<section>
+<button id="play">Run</button><button id="step">Step</button>
+<label>Action <select id="action"><option value="2">Impulse X</option><option value="3">Motor speed</option><option value="4">Motor off</option></select></label>
+<label><span id="target">Body</span> <input id="index" type="number" value="2" min="0" max="255"></label>
+<label>Value <input id="value" type="number" value="0.05" step="0.05"></label>
+<button id="apply">Apply</button>
+</section>
+<footer><span id="stats">Fixed step · 60 Hz</span><span id="status" role="status"></span></footer>
+</main>
+<script type="module">
+const $ = id => document.getElementById(id);
+const ctx = document.querySelector("canvas").getContext("2d");
+async function load(path,env={}) {
+  const response = await fetch(path);
+  if (!response.ok) throw Error("Could not load "+path);
+  const {instance}=await WebAssembly.instantiate(await response.arrayBuffer(),{env});
+  instance.exports.__wasm_call_ctors?.();
+  return instance.exports;
+}
+const app=await load("drop.wasm",await load("solver.wasm"));
+const capacity=8192*6, out=app.blood_alloc(capacity*4,16);
+if (!out) throw Error("Allocation failed");
+let world=0, source, frame=0, view, clock, revision=0;
+const control=(op,i=0,x=0,y=0,z=0)=>app.sandbox_control(world,op,i,x,y,z);
+function pause() {
+  cancelAnimationFrame(clock);
+  clock=undefined;
+  $("play").textContent="Run";
+}
+function points(w) {
+  const n=app.sandbox_lines(w,out,capacity);
+  if(n<=0) throw Error(n===-2?"More than 8192 lines":"No visible geometry");
+  const xyz=new Float32Array(app.memory.buffer,out,n*6);
+  const p=[];
+  for (let i=0;i<xyz.length;i+=3) {
+    const x=xyz[i]+.32*xyz[i+2], y=xyz[i+1]+.18*xyz[i+2];
+    if(!Number.isFinite(x+y)) throw Error("Invalid pose");
+    p.push([x,y]);
+  }
+  return p;
+}
+function draw(fit=false) {
+  const p=points(world);
+  if(fit||!view) {
+    const xs=p.map(v=>v[0]),ys=p.map(v=>v[1]);
+    const a=Math.min(...xs),b=Math.max(...xs),c=Math.min(...ys),d=Math.max(...ys);
+    view=[(a+b)/2,(c+d)/2,Math.min(900/(b-a),390/(d-c),400)];
+  }
+  const [cx,cy,s]=view;
+  ctx.clearRect(0,0,1200,540);
+  ctx.beginPath();ctx.strokeStyle="#253d48";ctx.lineWidth=1;
+  for(let j=0;j<=1200;j+=60){ctx.moveTo(j,0);ctx.lineTo(j,540);ctx.moveTo(0,j);ctx.lineTo(1200,j);}
+  ctx.stroke();
+  ctx.beginPath();ctx.strokeStyle="#80e4ca";ctx.lineWidth=2;
+  for(let i=0;i<p.length;i++) {
+    const x=600+(p[i][0]-cx)*s,y=270-(p[i][1]-cy)*s;
+    if(i%2)ctx.lineTo(x,y);else ctx.moveTo(x,y);
+  }
+  ctx.stroke();
+  $("stats").textContent="Frame "+frame+" · "+(frame/60).toFixed(2)+" s · "+p.length/2+" lines";
+}
+function install(bytes) {
+  if(!bytes.length||bytes.length>1048576)throw Error("Use a graph up to 1 MiB");
+  const src=app.blood_alloc(bytes.length,16);
+  if(!src)throw Error("Allocation failed");
+  let next;
+  try {
+    new Uint8Array(app.memory.buffer,src,bytes.length).set(bytes);
+    next=app.sandbox_open(src,bytes.length);
+  } finally {app.blood_free(src,bytes.length);}
+  if(!next)throw Error("Invalid graph or sandbox limits exceeded");
+  try {points(next);} catch(e){app.sandbox_control(next,0,0,0,0,0);throw e;}
+  pause();
+  if(world)control(0);
+  world=next;source=bytes;frame=0;
+  const header=new DataView(bytes.buffer,bytes.byteOffset);
+  $("summary").textContent=header.getUint32(8,true)+" bodies · "+header.getUint32(24,true)+" joints";
+  $("status").textContent="Ready · indices start at 0";
+  draw(true);
+}
+function report(e){pause();$("status").textContent=e.message;}
+async function choose(file) {
+  const id=++revision;
+  try{
+    if(file && file.size>1048576)throw Error("Use a graph up to 1 MiB");
+    const data=await (file||await fetch($("scene").value+".bpsc")).arrayBuffer();
+    if(id===revision)install(new Uint8Array(data));
+  }catch(e){if(id===revision)report(e);}
+}
+function advance() {
+  if(!control(1))throw Error("Step failed");
+  frame++;
+}
+$("scene").onchange=()=>choose();
+$("open").onchange=()=>{const f=$("open").files[0];$("open").value="";if(f)choose(f);};
+$("reset").onclick=()=>{revision++;if(source)install(source);};
+$("fit").onclick=()=>{try{draw(true);}catch(e){report(e);}};
+$("step").onclick=()=>{pause();try{advance();draw();}catch(e){report(e);}};
+$("play").onclick=()=>{
+  if(clock!==undefined)return pause();
+  $("play").textContent="Pause";
+  let last=performance.now(), debt=0;
+  function tick(now){
+    try{
+      debt+=Math.max(0,Math.min(4,(now-last)*.06));last=now;
+      while(debt>=1){advance();debt--;}
+      draw();clock=requestAnimationFrame(tick);
+    }catch(e){report(e);}
+  }
+  clock=requestAnimationFrame(tick);
+};
+$("action").onchange=()=>{
+  $("target").textContent=$("action").value==="2"?"Body":"Joint";
+  $("index").value=$("action").value==="2"?2:0;
+  $("value").disabled=$("action").value==="4";
+};
+$("apply").onclick=()=>{
+  const op=+$("action").value,i=$("index").valueAsNumber,x=$("value").valueAsNumber;
+  const ok=Number.isInteger(i)&&i>=0&&i<256&&Number.isFinite(x)&&control(op,i,x,op===3?60:0,op===3?20:0);
+  $("status").textContent=ok?"Applied · step or run to advance":"Check target type, index and value";
+};
+await choose();
+</script>
+</html>
