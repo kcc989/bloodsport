@@ -35,6 +35,7 @@ TRIANGLE = ["backends/gfx-web/triangle.js", "backends/gfx-wgpu/triangle.h",
             "vendor/bloodshot/src/linux/geometry.wgsl.inc"]
 INDEXED = ["backends/gfx-web/list.js", "backends/gfx-web/list.wgsl",
            "backends/gfx-wgpu/list.h", "backends/gfx-wgpu/resources.h"]
+COMMANDS = ["backends/gfx-web/commands.js", "backends/gfx-wgpu/commands.h"]
 RUST = [f"{SOLVER}/{name}" for name in ("Cargo.toml", "Cargo.lock", "reuse.json", "src/lib.rs")]
 
 
@@ -42,7 +43,12 @@ def hosts(files):
     """Describe only the explicit native/WASM source adapters in format 2."""
     rust = sorted(set(RUST) | {name for name in files if name.startswith(SOLVER + "/src/")
                               and name.endswith(".rs")})
-    graphics = TRIANGLE + (INDEXED if any(p in files for p in INDEXED) else [])
+    # Earlier format 2 archives shipped only the triangle adapter. Each
+    # later family is optional as a unit, so partial source lists fail.
+    graphics = TRIANGLE.copy()
+    for family in (INDEXED, COMMANDS):
+        if any(p in files for p in family):
+            graphics.extend(family)
     return {key: {path: hashlib.sha256(files[path]).hexdigest() for path in paths}
             for key, paths in (("gfx", graphics), ("physics", rust))}
 
@@ -171,7 +177,7 @@ def pack(output, with_hosts=False):
     adapters = []
     if with_hosts:
         packages["physics"] = "packages/physics"
-        adapters = [*TRIANGLE, *INDEXED, *RUST, SOLVER + "/src"]
+        adapters = [*TRIANGLE, *INDEXED, *COMMANDS, *RUST, SOLVER + "/src"]
     members = list(packages.values())
     snapshot = git("archive", "--format=tar", revision, *members, *NOTICES, *adapters)
     files = {}
