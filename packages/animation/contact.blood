@@ -1,0 +1,73 @@
+namespace animation
+
+/// Feed the returned phase back on the next update, including during reversals.
+@derive(Copy)
+pub struct ContactFade {
+    pub phase:f32 = 0.0
+    pub weight:f32 = 0.0
+    pub acquire:bool = false
+}
+
+pub fn contact_fade(phase:f32, signal:bool, supported:bool, elapsed:f32, duration:f32)
+    -> ContactFade fails { SkinError } {
+    if !(phase >= 0.0 && phase <= 1.0) { fail SkinError.Influence }
+    if !(elapsed >= 0.0 && duration > 0.0 && std.f32.is_finite(elapsed) &&
+        std.f32.is_finite(duration)) { fail SkinError.Time }
+    let step = elapsed/duration
+    let t = if signal && supported { std.f32.min(1.0,phase+step) } else { std.f32.max(0.0,phase-step) }
+    ContactFade { phase:t,weight:t*t*(3.0-2.0*t),acquire:phase == 0.0 && t > 0.0 }
+}
+
+/// Minimum downward root translation to fit within outer reach. Horizontal
+/// overreach remains clamped by plant. Caller combines and limits corrections.
+pub fn reach_drop(root:bloodshot.V3, joint_goal:bloodshot.V3, up:bloodshot.V3, reach:f32)
+    -> f32 fails { SkinError } {
+    let d = root.sub(joint_goal)
+    let h = d.dot(up)
+    let r = reach*reach
+    let lateral = d.dot(d)-h*h
+    if !((up.dot(up)-1.0).abs() < 0.0001 && reach > 0.0 && std.f32.is_finite(r) &&
+        std.f32.is_finite(lateral)) { fail SkinError.Geometry }
+    std.f32.max(0.0,h-std.f32.sqrt(std.f32.max(0.0,r-lateral)))
+}
+
+/// Align a tip-local direction with a model-space surface normal, then
+/// plant the offset socket. Fade the three local rotations from this frame's
+/// animation. Supply fresh pose_skin output as for plant.
+@budget(max_heap_allocs: 0)
+pub fn plant_surface(asset:bloodshot.SkinAsset, chain:Limb, target:bloodshot.V3, pole:bloodshot.V3,
+    axis:bloodshot.V3, normal:bloodshot.V3, weight:f32,
+    mut pose:[LocalPose], mut world:[bloodshot.Transform3D], mut palette:[bloodshot.Transform3D])
+    fails { SkinError,bloodshot.RigError } {
+    if !(weight >= 0.0 && weight <= 1.0) { fail SkinError.Influence }
+    if weight == 0.0 { return }
+    let ids = [chain.upper,chain.lower,chain.tip.node]
+    let raw = [bloodshot.RigidQuat {};3]
+    for i in 0..3 {
+        if ids[i] >= pose.len || ids[i] >= world.len || ids[i] >= asset.nodes.len() { fail SkinError.Output }
+        raw[i] = pose[ids[i]].rotation
+    }
+    let tip = ids[2]
+    let .Some(direction) = bloodshot.local_delta(world[ids[1]],normal) else { fail SkinError.Geometry }
+    let current = local_transform(pose[tip])?.vector(axis)
+    pose[tip].rotation = aligned(current,direction)?.mul(raw[2]).normalized()
+    pose_skin(asset,pose,mut world,mut palette)?
+    let _ = plant(asset,chain,target,pole,mut pose,mut world,mut palette)?
+    if weight < 1.0 {
+        for i in 0..3 {
+            pose[ids[i]].rotation = raw[i].slerp(pose[ids[i]].rotation,weight)
+        }
+        pose_skin(asset,pose,mut world,mut palette)?
+    }
+}
+
+test "contact loss and reversal retain the original anchor until fully released" {
+    let a = contact_fade(0.0,true,true,0.25,1.0)?
+    assert a.acquire && a.weight == 0.15625
+    let b = contact_fade(a.phase,true,false,0.125,1.0)?
+    let c = contact_fade(b.phase,true,true,0.125,1.0)?
+    assert !c.acquire && c.weight == a.weight && b.weight < c.weight
+    assert contact_fade(c.phase,false,true,2.0,1.0)?.weight == 0.0
+    let up = bloodshot.v3(0.0,1.0,0.0)
+    assert reach_drop(up.mul(5.0),bloodshot.v3(3.0,0.0,0.0),up,5.0)? == 1.0
+}
