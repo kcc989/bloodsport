@@ -9,7 +9,10 @@ pub struct Live {
     priv revision:u32
     priv left:u32
     priv right:u32
+    priv previous:u32
     priv cell:u32
+    priv moving:u32
+    priv keep:u32
     priv serial:u32
     priv active:u32
     priv first:u32
@@ -30,9 +33,11 @@ pub fn open(mut state:[Live],bytes:[u8]) -> u32 {
             defer { let _=w.release_shape(shape) }
             let probe=w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.25 },
                 position:physics.Vector { x:2.0,y:1.0,z:2.0 },membership:2 }).get()?
+            let moving=w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.25 },
+                position:physics.Vector { x:1.0,y:0.25,z:2.0 },membership:2 }).get()?
             let window=publish(w,bytes,shape,.None,0,1,2)?.get()?
             state[0]=Live { world:w.host_token(),nav:window.nav.key,probe:probe.host_token(),
-                revision:1,left:window.left.body.host_token(),right:window.right.body.host_token(),cell:1,serial:0,active:0,first:0,second:0,token:0 }
+                moving:moving.host_token(),previous:0,keep:0,revision:1,left:window.left.body.host_token(),right:window.right.body.host_token(),cell:1,serial:0,active:0,first:0,second:0,token:0 }
             1u32
         } catch { _ => { let _=w.close(); 0u32 } }
     }
@@ -93,16 +98,18 @@ pub fn finish(mut state:[Live],token:u32,crcs:[u32],data:[u8]) -> i32 {
             let old=restore_window(w,s)?
             let shape=w.store_shape(.Box { half:physics.Vector { x:2.0,y:0.25,z:2.0 } }).get()?
             defer { let _=w.release_shape(shape) }
-            let .Some(next)=publish(w,candidate,shape,.Some(old),old.revision,cell,2)? else { return -1 }
+            let .Some(next)=publish_selected(w,candidate,shape,.Some(old),old.revision,cell,2,s.keep==1)? else { return -1 }
             state[0].nav=next.nav.key
             state[0].revision=next.revision
+            state[0].previous=s.left
             state[0].left=next.left.body.host_token()
             state[0].right=next.right.body.host_token()
             state[0].cell=next.right.cell
             if !retire(old.nav) || route(old.nav,2.0,6.0)!= -1 || !valid(w,next) { return -2 }
-            for tile in [old.left,old.right] {
-                if w.position(tile.body) is .Some || w.collider_mass(tile.collider) is .Some { return -2 }
-            }
+            if w.position(old.right.body) is .Some || w.collider_mass(old.right.collider) is .Some { return -2 }
+            if s.keep==0 {
+                if w.position(old.left.body) is .Some || w.collider_mass(old.left.collider) is .Some { return -2 }
+            } else if !matches(w,old.left) { return -2 }
             1
         } catch { _ => -2 }
     }
@@ -116,6 +123,9 @@ pub fn tick(state:[Live],revision:u32) -> f32 {
         let .Some(w)=physics.World.from_host_token(s.world) else { return -1.0 }
         let .Some(window)=try { .Some(restore_window(w,s)?) } catch { _ => .None } else { return -1.0 }
         let .Some(probe)=w.body_at(0) else { return -1.0 }
+        let .Some(moving)=w.body_at(1) else { return -1.0 }
+        if moving.host_token()!=s.moving || w.body_at(4) is .Some || !(w.stored_shapes() is .Some(0)) { return -1.0 }
+        if w.frame()%64==0 && !w.set_velocity(moving,physics.Vector { y:3.0 }) { return -1.0 }
         if probe.host_token()!=s.probe || !valid(w,window) || !w.step(1.0/60.0,1) || !valid(w,window) { return -1.0 }
         let .Some(p)=w.position(probe) else { return -1.0 }
         if p.x!=2.0 || p.z!=2.0 { return -1.0 }
@@ -132,17 +142,83 @@ pub fn shutdown(mut state:[Live]) -> u32 {
     provide { physics.Solver,NAV_SERVICES } {
         let .Some(w)=physics.World.from_host_token(s.world) else { return 0 }
         let ok=retire(Nav { key:s.nav })
-        if w.close() && ok { 1u32 } else { 0u32 }
+        if w.close() && ok && physics.World.from_host_token(s.world) is .None && route(Nav { key:s.nav },2.0,6.0)== -1 { 1u32 } else { 0u32 }
     }
 }
 
-// This fixture creates the probe first and replaces both tiles together.
+// Both probes precede the ordered floor pair, even when retaining the left tile.
 // Validate body identity before using these creation-order ordinals.
 priv fn restore_window(w:physics.World,s:Live) -> Window needs { physics.Solver } fails { std.NotFound } {
-    let a=w.body_at(1).get()?
-    let b=w.body_at(2).get()?
+    let a=w.body_at(2).get()?
+    let b=w.body_at(3).get()?
     if a.host_token()!=s.left || b.host_token()!=s.right { fail std.NotFound {} }
     Window { revision:s.revision,nav:Nav { key:s.nav },
         left:Tile { cell:0,body:a,collider:w.collider_at(a,0).get()? },
         right:Tile { cell:s.cell,body:b,collider:w.collider_at(b,0).get()? } }
+}
+
+@export("region_policy")
+pub fn policy(mut state:[Live],keep:u32) -> u32 {
+    if state.len()!=1 || state[0].revision!=1 || state[0].serial!=0 || keep>1 { return 0 }
+    state[0].keep=keep
+    1
+}
+
+// Generation values stay local. The host compares the normalized tick data.
+@export("region_sample")
+pub fn sample(state:[Live],mut row:[u32]) -> u32 {
+    if state.len()!=1 || row.len()!=12 || state[0].revision==0 || state[0].token!=0 { return 0 }
+    let s=state[0]
+    provide { physics.Solver,NAV_SERVICES } {
+        try {
+            let w=physics.World.from_host_token(s.world).get()?
+            let window=restore_window(w,s)?
+            let probe=w.body_at(0).get()?
+            let moving=w.body_at(1).get()?
+            let p=w.position(moving).get()?
+            if p.x!=1.0 || p.z!=2.0 || p.y<0.20 || p.y>0.75 { return 0 }
+            for body in [probe,moving,window.left.body,window.right.body] {
+                if w.collider_at(body,1) is .Some { return 0 }
+            }
+            let graph=w.contact_graph(physics.GraphQuery {}).get()?
+            let mask=0u32
+            for edge in graph.edges {
+                let other=if edge.left==window.left.collider { edge.right } else { edge.left }
+                if edge.right!=window.left.collider && edge.left!=window.left.collider { return 0 }
+                if other==w.collider_at(probe,0).get()? { mask=mask|1 }
+                else if other==w.collider_at(moving,0).get()? { mask=mask|2 }
+                else { return 0 }
+            }
+            let starts=0u32
+            let stops=0u32
+            let removed=0u32
+            for e in w.events() {
+                let a=e.first==probe || e.first==moving
+                let b=e.second==probe || e.second==moving
+                if a==b || e.sensor { return 0 }
+                let floor=if a { e.second } else { e.first }
+                let expected=if e.removed { s.previous } else { s.left }
+                if floor.host_token()!=expected { return 0 }
+                let bit=if e.first==probe || e.second==probe { 1u32 } else { 2u32 }
+                // This one-substep fixture allows one begin and one end
+                // per probe, including transient and replaced contacts.
+                if (e.began && (starts&bit)!=0) || (!e.began && (stops&bit)!=0) { return 0 }
+                if e.began { starts=starts|bit } else { stops=stops|bit }
+                if e.removed { removed=removed|bit }
+            }
+            row[0]=w.frame().to_u32()
+            row[1]=s.revision
+            row[2]=p.y.to_bits()
+            row[3]=mask
+            row[4]=starts
+            row[5]=stops
+            row[6]=removed
+            row[7]=graph.total
+            row[8]=s.left
+            row[9]=s.right
+            row[10]=(s.nav&0xffffffffu64).to_u32()
+            row[11]=(s.nav>>32u64).to_u32()
+            1u32
+        } catch { _ => 0u32 }
+    }
 }

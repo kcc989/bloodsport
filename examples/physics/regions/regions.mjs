@@ -100,12 +100,17 @@ function installDelivery(app, live, bytes, manifest) {
       data.set(second, first.length);
     } else if (name === "finish") {
       return app.region_finish(state, 1, id, crc, 3, p, length);
-    } else if (name === "free") {
+    } else if (name === "sample") {
+      if (!app.region_sample(state, 1, p, 12)) return [];
+      if (live.size !== 1 || jobs.size > 2) throw Error("resident resources");
+      return Array.from(new Uint32Array(app.memory.buffer, p, 12));
+    } else if (name === "free" || name === "again") {
       if (jobs.size || live.size) throw Error("undrained session");
       app.blood_free(state, size);
       app.blood_free(p, 512);
       app.blood_free(crc, 12);
       delete window.delivery;
+      if (name === "again") installDelivery(app, live, bytes, manifest);
     } else {
       return app["region_"+name](state, 1, id);
     }

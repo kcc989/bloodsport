@@ -55,7 +55,7 @@ def native(manifest):
     assert key and app.region_steps(key)
     end = perf_counter()
     assert app.region_close(key) and not app.region_steps(key)
-    return list(buf[:n]), original, (list(trace), (ready-start)*1000, (end-ready)*1000), delivery.native(app, buf, n, crcs)
+    return list(buf[:n]), original, (list(trace), (ready-start)*1000, (end-ready)*1000), [delivery.native(app, buf, n, crcs, keep) for keep in (0, 1)]
 
 
 def browser(recipe, manifest):
@@ -120,5 +120,5 @@ if "--web" in sys.argv:
     report("Chromium chunks", *web_chunks)
     assert result[0] == web[0] == web_chunks[0]
     assert scheduled == web_scheduled
-    print("64 matched asynchronous ticks, 16 deliveries, four publications per host")
+    print("Matched asynchronous ticks per host", sum(map(len, scheduled)))
     print("64 matching heights, 192 original and 512 chunk rejections per host")
