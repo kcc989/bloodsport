@@ -2,7 +2,7 @@
 
 Run `examples/assets/run.sh` after bootstrap with Blood 0.0.25, Python 3,
 curl and sha256sum. This optional native check stages just the assets
-package and Bloodshot. It downloads two public GLBs to temporary storage,
+package and Bloodshot. It downloads three public samples to temporary storage,
 or uses hash-matching copies in `target/assets`. No sample assets ship in
 this repository. The ordinary animation test includes an offline scene.
 
@@ -25,7 +25,7 @@ Retain the original bytes until done. Inspecting placement metadata does
 not validate all mesh data or decode pixels.
 
 Scope is static TRIANGLES with one buffer and optional embedded base
-texture on TEXCOORD_0. No external images, sparse streams, required
+texture on TEXCOORD_0. No external images, required
 extensions, full material shading, filter settings or alpha mode handling.
 Use the separate skin loader for animated nodes. Budget trusted inputs
 before parsing.
@@ -46,3 +46,21 @@ The Cesium logo is subject to the linked sample's trademark terms.
 by Marco Hutter, 2023, [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
 [variants.py](variants.py) locally changes placement, material, color,
 buffer and error cases for testing. No pixels are displayed or modified.
+
+## Sparse positions
+
+`load_glb` and `load_external_mesh` accept sparse POSITION overrides on
+a valid dense float32 VEC3 accessor. Indices are tightly packed unsigned
+8-, 16- or 32-bit integers in strictly increasing order. The reader checks
+bounds, alignment and finite values and reconstructs missing normals after
+patching, using the pinned Bloodshot normal loop. Only decoded positions
+are modified. Source bytes and other accessors remain unchanged. Base-less
+sparse accessors, sparse normals, sparse skin data and other sparse
+attributes remain unsupported.
+
+[SimpleSparseAccessor](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/SimpleSparseAccessor)
+by Marco Hutter, 2017, from the same pinned collection. Its legal section
+lists [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The test checks the three displaced positions in the original JSON and
+binary, generates GLBs with each index width and rejects ten malformed
+patches. All conversions stay in the temporary directory.

@@ -96,10 +96,7 @@ pub fn external_scene(json: [u8], uri: str, bin: [u8], selected: Option<u64>) ->
 
 pub fn external_primitive(json: [u8], uri: str, bin: [u8], mesh: u64, part: u64) -> Mesh3D fails { Error } {
     let doc = external_doc(json,uri,bin)?
-    if mesh >= doc.meshes.len() || part >= doc.meshes[mesh].primitives.len() { fail invalid("scene: missing part") }
-    let prim = doc.meshes[mesh].primitives[part]
-    if prim.mode != 4 { fail invalid("scene: expected triangles") }
-    glb_triangles(doc,bin[0..doc.buffers[0].byteLength],prim)?
+    static_mesh(mut doc,json,bin[0..doc.buffers[0].byteLength],mesh,part)?
 }
 
 priv fn placements(doc: GlbRoot, json: [u8], bin: [u8], start: u64) -> Vec<ScenePart> fails { Error } {

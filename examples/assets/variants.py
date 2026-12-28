@@ -64,3 +64,33 @@ doc, chunk = read("BoxVertexColors")
 bad = bytearray(chunk)
 struct.pack_into("<f", bad, 8 + doc["bufferViews"][1]["byteOffset"] + doc["accessors"][3]["byteOffset"], 1.25)
 write("badColor", doc, bad)
+
+source = Path("SimpleSparseAccessor.gltf").read_text()
+bin_data = Path("SimpleSparseAccessor.bin").read_bytes()
+for size, fmt, component in [(1, "B", 5121), (2, "H", 5123), (4, "I", 5125)]:
+    doc = json.loads(source)
+    del doc["buffers"][0]["uri"]
+    doc["accessors"][1]["sparse"]["indices"]["componentType"] = component
+    doc["bufferViews"][2]["byteLength"] = 3*size
+    buf = bin_data[:240] + struct.pack("<3"+fmt, 8, 10, 12)
+    buf += bytes(-len(buf) % 4)
+    doc["bufferViews"][3]["byteOffset"] = len(buf)
+    buf += bin_data[248:]
+    doc["buffers"][0]["byteLength"] = len(buf)
+    write(f"sparse{size}", doc, struct.pack("<I4s", len(buf), b"BIN")+buf)
+for i in range(6):
+    doc = json.loads(source)
+    patch = doc["accessors"][1]["sparse"]
+    if i == 0:
+        patch["count"] = 0
+    elif i == 1:
+        patch["count"] = 15
+    elif i == 2:
+        patch["indices"]["byteOffset"] = 1
+    elif i == 3:
+        patch["values"]["byteOffset"] = 4
+    elif i == 4:
+        doc["bufferViews"][2]["byteStride"] = 4
+    else:
+        patch["indices"]["componentType"] = 5126
+    Path(f"badPatch{i}.gltf").write_text(json.dumps(doc))

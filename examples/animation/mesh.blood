@@ -1,11 +1,21 @@
 namespace demo
 
 /// Independent, unindexed triangle fixture. No filesystem or network access.
-priv fn triangle() -> Vec<u8> {
+priv fn triangle() -> Vec<u8> { triangle_data(false) }
+
+priv fn triangle_data(patch: bool) -> Vec<u8> {
+    let size = if patch { 52u64 } else { 36u64 }
     let json = std.bytes.Bytes.new()
-    json.push_str("{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":36}],")
-    json.push_str("\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],")
-    json.push_str("\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"type\":\"VEC3\",\"count\":3,\"min\":[0,0,0],\"max\":[1,1,0]}],")
+    json.push_str("{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":$size}],")
+    json.push_str("\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}")
+    if patch {
+        json.push_str(",{\"buffer\":0,\"byteOffset\":36,\"byteLength\":1},{\"buffer\":0,\"byteOffset\":40,\"byteLength\":12}")
+    }
+    json.push_str("],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"type\":\"VEC3\",\"count\":3,\"min\":[0,0,0]")
+    if patch {
+        json.push_str(",\"max\":[1,0,1],\"sparse\":{\"count\":1,\"indices\":{\"bufferView\":1,\"componentType\":5121},\"values\":{\"bufferView\":2}}")
+    } else { json.push_str(",\"max\":[1,1,0]") }
+    json.push_str("}],")
     json.push_str("\"nodes\":[{\"children\":[1],\"scale\":[2,1,1]},{\"mesh\":0,\"translation\":[3,0,0]}],")
     json.push_str("\"scenes\":[{\"nodes\":[0]}],")
     json.push_str("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]}")
@@ -13,14 +23,17 @@ priv fn triangle() -> Vec<u8> {
     let bytes = std.bytes.Bytes.new()
     bytes.push_str("glTF")
     bytes.push_u32_le(2u32)
-    bytes.push_u32_le((json.len() + 64).to_u32())
+    bytes.push_u32_le((json.len() + 28 + size).to_u32())
     bytes.push_u32_le(json.len().to_u32())
     bytes.push_str("JSON")
     bytes.push_bytes(json.view_of())
-    bytes.push_u32_le(36u32)
+    bytes.push_u32_le(size.to_u32())
     bytes.push_u32_le(0x004e4942u32)
     for i in 0..9 {
         bytes.push_u32_le(if i == 3 || i == 7 { 0x3f800000u32 } else { 0u32 })
+    }
+    if patch {
+        for value in [2u32,0,0,0x3f800000] { bytes.push_u32_le(value) }
     }
     std.bytes.Bytes.into_vec(move bytes)
 }
@@ -49,4 +62,15 @@ test "scene metadata preserves hierarchy and the caller can share a mesh" {
     let invalid = try { let _ = assets.load_scene(data.view_of(),.Some(1))?; false }
         catch { bloodshot.Error { .. } => true }
     assert invalid
+}
+
+test "sparse position overrides change generated normals and preserve source bytes" {
+    let data = triangle_data(true)
+    let mesh = assets.load_glb(data.view_of(),assets.Primitive {})?
+    assert mesh.positions[2].z == 1.0 && mesh.normals[0].y == -1.0 && mesh.normals[2].z == 0.0
+    assert std.bytes.load_u32_le(data.view_of(),data.len()-24) == 0x3f800000u32
+    data[data.len()-16] = 3u8
+    let rejected = try { let _ = assets.load_glb(data.view_of(),assets.Primitive {})?; false }
+        catch { bloodshot.Error { .. } => true }
+    assert rejected
 }

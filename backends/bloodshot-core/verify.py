@@ -50,3 +50,5 @@ if "".join(sources["gltf3d"][165:179]) not in scene:
     sys.exit("Source excerpt changed: embedded image validation")
 if "".join(sources["gltf3d"][623:629]) not in scene:
     sys.exit("Source excerpt changed: external glTF buffer matching")
+if "".join(sources["gltf3d"][398:412]) not in (here / "sparse.blood").read_text():
+    sys.exit("Source excerpt changed: normal reconstruction after sparse positions")
