@@ -12,10 +12,12 @@ Application sources come from the supplied directory, including local edits.
 The [minimal fixture](minimal) shows the input format. Provide top-level
 Blood files with a package manifest, an optional `package.web` for WASM
 linker flags, and `conformance.json`. Use a package name distinct from
-the SDK packages. The list of selected public packages must include
-`gfx` and be declared directly by the app. Only select `physics` when
-needed. Its manifest must allow FFI. The builder checks both target
-graphs against the installed lock with the Blood CLI.
+the SDK packages. Declare each selected package
+directly in the app. Both graphics profiles require `gfx`. The separate
+[steering profile](pilot/README.md) takes only `bloodsport.nav` and
+`physics` and needs no graphics host. Allow FFI when linking physics.
+The builder checks both target graphs against the installed lock with
+the Blood CLI.
 
 ## Triangle adapter
 
@@ -153,3 +155,9 @@ At commit `4a96c1c61a161604c438e7bad276d2f6b919feef`, all four captures matched
 on SwiftShader. The browser created and destroyed six buffers and three
 textures over four submissions. This exercises explicit resource release
 within one device. The indexed profile tests device recreation separately.
+
+## Repeated teardown
+
+The [lifetime checks](LIFETIME.md) run Signal Field repeatedly in one Linux
+process and in Chromium. They report resident memory and JavaScript heap
+samples separately, check resource counts and compare actual readbacks.
