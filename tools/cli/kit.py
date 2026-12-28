@@ -22,9 +22,7 @@ finally:
 def options(name):
     if name in sdk.PUBLIC:
         return []
-    if name in sdk.COMBINED:
-        return ["--with-hosts", "--with-extras"]
-    if name in sdk.HOST_PACKAGES:
+    if name in sdk.FFI_PACKAGES:
         return ["--with-hosts"]
     if name in sdk.EXTRAS:
         return ["--with-extras"]
@@ -66,7 +64,7 @@ def create(folder, template, archive, recorder=False):
 
 
 def install(folder, archive, dependencies, graphics):
-    names = {path: name for name, path in {**sdk.PACKAGES, **sdk.EXTRAS, **sdk.HOST_PACKAGES}.items()}
+    names = {path: name for name, path in {**sdk.PACKAGES, **sdk.EXTRAS, **sdk.FFI_PACKAGES}.items()}
     selection = [part for dep in dependencies for part in ("--package", names[dep])]
     if graphics:
         selection.extend(["--gfx-adapter", "triangle"])

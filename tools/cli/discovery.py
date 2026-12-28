@@ -115,8 +115,7 @@ def guide(args):
         from recording.capabilities import inventory as recorder_inventory
         result["recorder"] = recorder_inventory()
         result["kit_only"] = [dict(package=name, pack_flags=kit.options(name))
-                              for name in sorted((kit.sdk.HOST_PACKAGES.keys() | kit.sdk.COMBINED.keys())
-                                                 - grouped.keys())]
+                              for name in sorted(kit.sdk.FFI_PACKAGES.keys() - grouped.keys())]
     return result
 
 

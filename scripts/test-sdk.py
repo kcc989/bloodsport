@@ -48,7 +48,7 @@ install(archive, "bodies", ["bbox3d"])
 assert (stage / "bodies/packages/bbox3d/THIRD-PARTY-NOTICES.md").is_file()
 assert not (stage / "math/packages/bbox3d").exists()
 install(archive, "sound", ["bloodsport.audio"])
-install(archive, "bad", ["physics"], "package unavailable")
+install(archive, "bad", ["platform_native"], "package unavailable")
 install(archive, "unavailable", ["bs_clock"], "--with-extras")
 extras = stage / "extras.tar.gz"
 subprocess.run([sys.executable, sdk, extras, "--with-extras"], check=True)
@@ -67,12 +67,12 @@ subprocess.run([sys.executable, sdk, combined, "--with-hosts", "--with-extras"],
 # must be independently selectable from a combined kit.
 portable = inventory(archive)
 assert portable["hosts"] == [] and portable["gfx_adapters"] == []
-assert "headless" in portable["selectable"] and "physics" not in portable["selectable"]
+assert {"headless", "physics", "character"} <= set(portable["selectable"])
 report = inventory(combined)
 packages = report["packages"]
 assert set(report["selectable"]) == packages.keys() - {"audio", "bloodshot", "bnav"}
 assert set(report["gfx_adapters"]) == {*GFX_ADAPTERS, "shaders"}
-assert {"platform_native", "audio_sdl", "physics"} <= set(report["hosts"])
+assert {"platform_native", "audio_sdl"} <= set(report["hosts"])
 tracked = subprocess.check_output(["git", "ls-files", "packages", "backends", "extras", "tools/inspector"],
                                   cwd=sdk.parents[1], text=True).splitlines()
 # gfx-native is an adapter of gfx: it needs bgpu, so it is not a package of this workspace.
@@ -90,7 +90,8 @@ else:
 install(combined, "sensors", ["sensing"])
 install(combined, "body", ["physics"])
 assert not (stage / "body/extras").exists()
-install(extras, "no-solver", ["sensing"], "--with-hosts")
+install(extras, "scanner", ["sensing"])
+install(archive, "no-extras", ["sensing"], "--with-extras")
 install(combined, "timed", ["bs_clock", "gfx"])
 assert not (stage / "timed/extras/world").exists()
 extended = stage / "hosts.tar.gz"
@@ -129,11 +130,6 @@ nested = {"root/package.blood": b"", "root/core/x.blood": b"", "root/other/packa
           "root/other/deep/x.blood": b""}
 assert set(dict(sources(nested, ["root"]))) == {"root/package.blood", "root/core/x.blood"}
 assert set(dict(sources(nested, ["root/other"]))) == {"root/other/package.blood", "root/other/deep/x.blood"}
-# The optional child is deliberately outside the checkout's development registry.
-graph["character"] = dict(path="packages/physics/character", version="0.1.0",
-                          deps=["physics"], caps=[], allow_ffi=False)
-graph["physical_pose"] = dict(path="packages/physics/rig", version="0.1.0",
-                              deps=["animation", "bloodshot", "physics"], caps=[], allow_ffi=False)
 install(extended, "pose", ["physical_pose"])
 assert not (stage / "pose/packages/physics/character").exists()
 for name in ("platform_native", "audio_sdl"):
@@ -144,7 +140,7 @@ for name in ("platform_native", "audio_sdl"):
         if path.startswith(graph[name]["path"] + "/") and path.endswith((".c", ".h", "reuse.json", "LICENSE"))}
 install(extended, "controller", ["character"])
 assert (stage / "controller/packages/physics/character/lib.blood").is_file()
-assert set(json.loads((stage / "controller/sdk.lock.json").read_text())["hosts"]) == {"physics"}
+assert set(json.loads((stage / "controller/sdk.lock.json").read_text())["hosts"]) == set()
 # Adapter requests are repeatable, order-independent and audited as part
 # of the selection. Keep the plain --package gfx path backward compatible.
 expected = set(public_shaders(tracked)).union(GFX_ADAPTERS["effects"])
@@ -176,7 +172,7 @@ install(extended, "scene", ["physics", "animation", "gfx"])
 scene = stage / "scene"
 assert not (scene / "packages/physics/rig").exists()
 assert not (scene / "packages/physics/character").exists()
-assert (scene / "backends/physics-rapier/Cargo.lock").is_file()
+assert (scene / "packages/bbox3d/LICENSE").is_file()
 assert (scene / "backends/gfx-wgpu/triangle.h").is_file()
 assert not (scene / "packages/audio").exists()
 assert not (scene / "packages/nav").exists()
@@ -314,7 +310,7 @@ assert "backends/gfx-web/lit.js" not in hosts(partial)["gfx"]
 # checksum must fail against the original source lock.
 for folder, root, name, extra in [
         ("unlocked", "gfx", new, b"// unexpected shader"),
-        ("drift", "physics", "backends/physics-rapier/Cargo.lock", b"# drift")]:
+        ("drift", "audio_sdl", "backends/audio-sdl/queue.c", b"// drift")]:
     modified = {**changed, name: changed.get(name, b"") + extra}
     modified["SHA256SUMS"] = hashes(modified)
     with tarfile.open(repeat, "w:gz") as tar:
@@ -328,7 +324,7 @@ with tarfile.open(archive) as tar:
 files.pop("SHA256SUMS")
 assert json.loads(files["sdk.lock.json"])["packages"] == resolve(
     graph, ["headless", "bs_scene", "bs_math", "platform", "input", "gfx", "assets", "animation", "bloodsport.audio",
-            "bbox3d", "bloodsport.nav"])
+            "bbox3d", "bloodsport.nav", "physics", "character", "physical_pose"])
 for problem, message in [("toolchain", "incompatible"), ("graph", "differs"),
                          ("digest", "checksum"), ("../escape", "invalid kit member")]:
     broken = files.copy()

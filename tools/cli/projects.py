@@ -40,8 +40,8 @@ def populate(folder, template, archive=None):
         import kit
         deps = [kit.sdk.PACKAGES["gfx"]]
         if template == "physics":
-            deps.extend([kit.sdk.PACKAGES["input"], kit.sdk.HOST_PACKAGES["physics"],
-                         kit.sdk.HOST_PACKAGES["platform_web"]])
+            deps.extend([kit.sdk.PACKAGES["input"], kit.sdk.PACKAGES["physics"],
+                         kit.sdk.FFI_PACKAGES["platform_web"]])
         members, provenance = kit.install(folder, archive, deps, True)
     dependencies, config = portable.create(folder, template, folder / "sdk" if archive else ROOT)
     if archive:
