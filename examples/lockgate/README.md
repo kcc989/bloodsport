@@ -1114,6 +1114,63 @@ journey setup, one Rapier world, 5,000 sweeps and one crossing. Native also
 bakes the mesh while the browser reuses an adopted recipe. Collider count
 affects query cost. Use one repetition for normal operation.
 
+## Moving gate
+
+Run `python3 examples/lockgate/moving.py` after the Lockgate build.
+An upright dynamic capsule with radius 0.25 and height 1.5 crosses link 71
+from X 13 to 17 at two units/s. Gravity is −9.81 and the controller preserves
+vertical velocity. A kinematic box crosses X 15 along Z at 4, 8 or 16 units/s.
+All three reach the centerline at one second. The caller supplies the actual
+speed, predicted speed, forecast horizon and update interval independently.
+
+The app checks the gate at its initial pose before stepping. Each scheduled
+update then calls `World.sweep_moving` from the measured capsule center with
+the gate as the only target. If advancing would hit, a second cast checks
+holding still. A clear hold sets horizontal velocity to zero until the next
+check. If neither option is clear, this experiment ends without acknowledging
+the link. The app also withholds acknowledgement after any gate contact or
+incorrect exit pose. The SDK imposes no response. The app caps each run at
+180 ticks of 20 ms with four Rapier substeps each and at most 361 casts.
+
+| Policy | Forecast | Check interval | Gate contact ticks at 4 / 8 / 16 | Completed |
+|---|---:|---:|---:|---:|
+| Initial static check only | full path | once | 13 / 9 / 7 | 0/3 |
+| Treat gate as stationary | 400 ms | 20 ms | 1 / 1 / 1 | 0/3 |
+| Short prediction | 60 ms | 20 ms | 0 / 0 / 0 | 0/3 |
+| Sparse prediction | 400 ms | 500 ms | 0 / 3 / 2 | 1/3 |
+| Periodic prediction | 400 ms | 100 ms | 0 / 0 / 0 | 3/3 |
+| Every tick | 400 ms | 20 ms | 0 / 0 / 0 | 3/3 |
+
+With a 60 ms horizon the controller discovered that even holding still
+would become unsafe. Those runs stop before the predicted impact. A longer
+horizon gave enough lead time to wait earlier. Every-tick checks waited
+14, 12 and 11 ticks, using 129, 125 and 123 casts respectively. Periodic
+checks waited 15 ticks and took 27 casts at each speed. Floor contact was
+present every tick. The minimum sampled horizontal gap was 0.0275 units
+for every-tick checks and 0.064–0.177 for periodic checks.
+
+Each sweep tests continuous linear relative translation over its forecast.
+Sampling capsule and gate positions after a tick measures the gap only at
+that instant. Gaps between forecasts, incorrect predictions, acceleration,
+rotation, other colliders and limited braking can invalidate the result.
+The sample can change horizontal velocity immediately and assumes a level
+floor. These timings and choices apply only to this fixture.
+
+Median full-run times from seven Linux trials per case, shown as ranges
+across gate speeds, were as follows.
+
+| Policy | Native ms | Chromium ms |
+|---|---:|---:|
+| Initial static check only | 5.25–9.48 | 2.5–6.6 |
+| Periodic prediction | 6.49–9.86 | 2.3–2.9 |
+| Every tick | 6.15–8.03 | 2.5–3.2 |
+
+The test requires exact repeats of all twelve metrics on each backend and
+cross-backend agreement within 0.001. Costs include route setup, physics
+and all casts. Native bakes each mesh and Chromium reuses one adopted mesh.
+Tick and collision counts differ by case, so these timings cannot isolate
+the marginal cost of a sweep.
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.

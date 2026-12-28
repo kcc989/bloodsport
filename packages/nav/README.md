@@ -392,6 +392,13 @@ Repeat as needed when obstacles, body poses or topology change. Use a fresh
 passage after replanning. See [Lockgate](../../examples/lockgate/README.md#off-mesh-capsule-sweeps)
 for an explicit cancel and retry policy using Rapier.
 
+For a translating obstacle, supply a predicted displacement for the same
+time span as the mover to `physics.World.sweep_moving`. Rebase the query on
+the current physical center. Include every relevant target in the shortlist.
+If the proposed motion is blocked, check any proposed stop as well. A target
+can collide with a stationary body. The [moving gate example](../../examples/lockgate/README.md#moving-gate)
+compares different update intervals and prediction horizons on one link.
+
 The native release demo in examples/nav/ferry.blood runs 12 riders in
 opposing directions across a single-cabin link. The app queues arrivals
 and waits 15 ticks per crossing. One run measured 355 µs for all riders

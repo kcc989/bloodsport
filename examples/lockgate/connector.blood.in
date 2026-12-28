@@ -93,3 +93,89 @@ pub fn connector(key:u32,radius:f32,height:f32,via:[f32],force:u32,repeats:u32,m
     stats[11]=1.0
     true
 }
+
+/// One caller-predicted obstacle translation and one upright mover. A
+/// forecast covers the same time interval for both. Zero speed allows a
+/// stationary-target control, or checking a proposed hold in place.
+priv fn forecast(w:physics.World,gate:physics.Body,p:physics.Vector,s:bloodsport.nav.CapsuleSweep,
+                 dx:f32,dz:f32) -> Option<f32> needs {physics.Solver} {
+    let target=physics.Translation {body:gate,delta:physics.Vector {z:dz}}
+    let .Some(hits)=w.sweep_moving(p,.CapsuleY {radius:s.radius,half_segment:s.half_segment},
+        physics.Vector {x:dx},[target],physics.Filter {}) else {return .None}
+    if hits.len()==0 {return .Some(2.0)} // strictly outside [0,1]
+    if hits[0].hit.status!=.Converged {return .Some(0.0)}
+    .Some(hits[0].fraction)
+}
+
+@export("lockgate_moving")
+pub fn moving(key:u32,speed:f32,predicted:f32,horizon:u32,interval:u32,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+    if !(speed>=2.0 && speed<=20.0 && predicted>=0.0 && predicted<=20.0) ||
+        horizon==0 || horizon>25 || interval>50 || stats.len()!=12 {return false}
+    for i in 0..stats.len() {stats[i]=0.0}
+    let .Some(r)=paths(key) else {return false}
+    defer {close(r)}
+    if !plan(mut r,at(12.0,5.0),at(20.0,5.0)) {return false}
+    let link=passage(r)
+    let .Some(start)=aim(mut r,0,link.entry) else {return false}
+    if start.corners!=1 {return false}
+    let empty:Vec<bloodsport.nav.Position>=[]
+    let out=Vec.filled(1,bloodsport.nav.CapsuleSweep {origin:link.entry,delta:link.exit,radius:0.0,half_segment:0.0})
+    if !(link.capsule_sweeps(0.25,1.5,empty,mut out) is .Some(1)) {return false}
+    let s=out[0]
+    let .Some(w)=physics.World.create(physics.Vector {y:-9.81}) else {return false}
+    defer {let _=w.close()}
+    let .Some(floor)=solid(w,15.0,link.entry.y-0.5,5.0,4.0,0.5,3.0) else {return false}
+    let .Some(body)=w.add(physics.Description {
+        motion:.Dynamic,position:physics.Vector {x:s.origin.x,y:s.origin.y,z:s.origin.z},
+        shape:.CapsuleY {radius:s.radius,half_segment:s.half_segment},
+        material:physics.Material {friction:0.0},ccd:true
+    }) else {return false}
+    if !w.set_locks(body,physics.AxisLocks {rotation_x:true,rotation_y:true,rotation_z:true}) {return false}
+    let .Some(gate)=w.add(physics.Description {
+        motion:.Kinematic,position:physics.Vector {x:15.0,y:1.0,z:5.0-speed},
+        shape:.Box {half:physics.Vector {x:0.15,y:1.0,z:0.2}},
+        material:physics.Material {friction:0.0}
+    }) else {return false}
+    let .Some(p0)=w.position(body) else {return false}
+    let .Some(clear)=forecast(w,gate,p0,s,s.delta.x,0.0) else {return false}
+    if clear<=1.0 || !w.set_velocity(gate,physics.Vector {z:speed}) {return false}
+    stats[0]=link.id.to_f32()
+    stats[1]=1.0
+    stats[9]=100.0
+    let hold=false
+    for tick in 0u32..180 {
+        let .Some(p)=w.position(body) else {return false}
+        let .Some(v)=w.velocity(body) else {return false}
+        let remain=link.exit.x-p.x
+        if remain<0.002 {
+            if stats[6]==0.0 && remain.abs()<0.005 && (p.z-link.exit.z).abs()<0.005 &&
+                (p.y-s.origin.y).abs()<0.01 && ack(r,0) {stats[7]=1.0}
+            break
+        }
+        if interval!=0 && tick%interval==0 {
+            let time=std.num.min(horizon.to_f32()*0.02,remain/2.0)
+            let .Some(f)=forecast(w,gate,p,s,time*2.0,time*predicted) else {return false}
+            stats[1]+=1.0
+            hold=f<=1.0
+            if hold {
+                if stats[2]==0.0 {stats[2]=tick.to_f32()+1.0; stats[3]=f*time}
+                let .Some(rest)=forecast(w,gate,p,s,0.0,time*predicted) else {return false}
+                stats[1]+=1.0
+                if rest<=1.0 {stats[11]=1.0; break}
+            }
+        }
+        if hold {stats[4]+=1.0}
+        let vx=if hold {0.0f32} else {std.num.min(2.0f32,remain*50.0)}
+        if !w.set_velocity(body,physics.Vector {x:vx,y:v.y}) || !w.step(0.02,4) {return false}
+        stats[5]+=1.0
+        if w.pair(body,gate)==.Contact {stats[6]+=1.0}
+        if w.pair(body,floor)==.Contact {stats[8]+=1.0}
+        let .Some(q)=w.position(body) else {return false}
+        let .Some(g)=w.position(gate) else {return false}
+        let dx=std.num.max(0.0f32,(q.x-g.x).abs()-0.15)
+        let dz=std.num.max(0.0f32,(q.z-g.z).abs()-0.2)
+        stats[9]=std.num.min(stats[9],std.f32.sqrt(dx*dx+dz*dz)-s.radius)
+        stats[10]=q.x
+    }
+    true
+}
