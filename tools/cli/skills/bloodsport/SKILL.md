@@ -75,9 +75,19 @@ For a browser project, build into a new output directory, run with
 `run --project DIR` and test the actual input path. Use
 `explore --project DIR --seed 8 --on-failure NEW_DIR` when registered.
 Re-run a failing assertion with `--inputs NEW_DIR/reduced.json --shrink 0`.
-Check both the renderer and the reported frame or tick. Distinguish software
+For a browser range or progress failure, use
+`reproduce --project DIR --bundle NEW_DIR --output REPORT` on Linux.
+Exit zero means the failure reproduced. Start exact and record any
+coordinate tolerance explicitly. Check the renderer and frame or tick. Distinguish software
 rendering from hardware measurements. Use `tools/cli/MCP.md` for read-only
 inspection of selected recordings. Keep execution local and explicit.
+
+For local browser state, start `live --project DIR` only on a trusted
+registered workspace. Read its ready message. Send `{"op":"get"}`.
+When editing is requested, choose only the required session flag,
+`--allow-tuning` or `--allow-reload`. Consult `schema inspector --project DIR`
+for valid requests. Use the current revision. Confirm the resulting
+observation and revision before issuing another edit.
 
 Report the tested project, target, command, seed, assertions, artifacts,
 limitations and any unavailable host. For performance claims use measured

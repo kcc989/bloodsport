@@ -147,6 +147,11 @@ def prepare(args, tmp):
     if args.command == "doctor":
         return portable.doctor(config)
     web = config["protocol"] == portable.PROTOCOL
+    if args.command == "live":
+        if not web or "inspector" not in config or "reload" not in config:
+            raise ValueError("expected inspector and reload registrations")
+        import live
+        return live.run(args, folder, config, tmp)
     if args.command == "reproduce":
         if not web or "explorer" not in config:
             raise ValueError("project requires a browser explorer registration")

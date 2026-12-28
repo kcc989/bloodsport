@@ -105,6 +105,16 @@ def schema(args):
             schemas["content"] = obj(schema=dict(const=rule["schema"]),
                                      snapshot=dict(const=rule["snapshot"]),
                                      fields=dict(obj(**props), additionalProperties=False))
+            if "inspector" in config:
+                revision = number(0, 2**53 - 1)
+                patch = dict(type="object", minProperties=1, additionalProperties=False,
+                             properties={k: props[k] for k in config["inspector"]["tunables"]})
+                operations = [obj(op=dict(const="get")),
+                              obj(op=dict(const="set"), revision=revision, fields=patch)]
+                if config["inspector"].get("reload") is True:
+                    operations.append(obj(op=dict(const="reload"), revision=revision))
+                schemas["inspector"] = dict(oneOf=[dict(op, additionalProperties=False)
+                                                    for op in operations])
         if "input_schema" in config:
             schemas["inputs"] = array(config["input_schema"], 100000, 1)
         if "explorer" in config:

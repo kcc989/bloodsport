@@ -1,6 +1,7 @@
 // Generated app code. The ordinary loop and controlled mode share one frame function.
 export function register({app, adapter, target, canvas, solver, ptr, pointer, resetPointer}) {
   const controlled = new URLSearchParams(location.search).has("controlled");
+  const inspector = !controlled && window.__bloodsportLocalInspector;
   const snapshot = solver ? "launch.1.rapier.00160001" : "pointer.1";
   const version = 0x00160001;
   let closed = false, scale = 1, generation = 0, frames = 0, next, last, forced = 0;
@@ -62,12 +63,12 @@ export function register({app, adapter, target, canvas, solver, ptr, pointer, re
     } finally { loading = false; }
   }
   const key = e => { if (e.code === "KeyR" && !e.repeat) reload(); };
-  if (!controlled) window.addEventListener("keydown", key);
+  if (!controlled && !inspector) window.addEventListener("keydown", key);
   const close = target.close.bind(target);
   target.close = () => { closed = true; window.removeEventListener("keydown", key); close(); };
   const submit = target.submit.bind(target);
   target.submit = (w, h, bytes) => {
-    if (!controlled && scale === 1) return submit(w, h, bytes);
+    if (!controlled && !inspector && scale === 1) return submit(w, h, bytes);
     const copy = bytes.slice();
     const xy = new Float32Array(copy.buffer, 0, 6);
     const x = xy[0], y = (xy[1] + xy[3]) / 2;
@@ -85,6 +86,19 @@ export function register({app, adapter, target, canvas, solver, ptr, pointer, re
     last = {frame:++frames, width:w, height:h, x, y, radius:y-xy[1], error:Math.max(Math.abs(x-expectedX),
             Math.abs(y-expectedY)), scale, generation};
   };
+  if (inspector) {
+    const read = () => {
+      if (closed || !last || last.generation !== generation) return null;
+      return {schema:"triangle.content.1", snapshot, revision:generation, fields:{scale},
+              observations:{frame:last.frame, radius:last.radius, x:last.x, y:last.y}};
+    };
+    const commit = (revision, data) => {
+      if (closed || generation !== revision) return false;
+      apply(data);
+      return true;
+    };
+    window.bloodsportInspector = inspector.write ? {read, commit} : {read};
+  }
   if (controlled) window.bloodsport = {
     renderer: adapter.info.description || adapter.info.architecture || adapter.info.vendor || "unknown",
     step(command) {
