@@ -1,5 +1,7 @@
 # Surface materials
 
+See [height fog](FOG.md) for an optional camera-relative atmosphere.
+
 ![A paused pose in Chromium with directional shadows and tangent-space detail](evidence/material-web.png)
 
 [Head override at the same pose](evidence/material-override.png) · [50 instances in SDL](evidence/material-window.png)
