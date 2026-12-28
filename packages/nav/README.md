@@ -374,6 +374,24 @@ owns the following sequence.
    Decide where to resume before requesting recovery. A blocked destination
    can return None. No automatic retry occurs.
 
+For a physical clearance check, call
+`info[0].capsule_sweeps(radius,height,via,mut out)` with intermediate XYZ
+foot positions in traversal order. Entry and exit come from the directed
+passage. Use empty `via` for straight motion. Allocate at least `via.len()+1`
+CapsuleSweep slots. The return value is the number of translations or None
+for missing links, insufficient output, nonfinite data, zero-length segments
+or invalid dimensions (positive radius and full height > twice the radius).
+Failure leaves output untouched. The helper takes linear time and constant
+scratch space. It neither reads the mesh nor advances the corridor.
+
+For each translation, sweep an upright capsule with the returned radius and
+half_segment from origin by delta, excluding the body itself. Check the
+actual pose at entry and at exit. Treat failed casts as unresolved. A clear
+cast covers only the given piecewise-linear motion against that snapshot.
+Repeat as needed when obstacles, body poses or topology change. Use a fresh
+passage after replanning. See [Lockgate](../../examples/lockgate/README.md#off-mesh-capsule-sweeps)
+for an explicit cancel and retry policy using Rapier.
+
 The native release demo in examples/nav/ferry.blood runs 12 riders in
 opposing directions across a single-cabin link. The app queues arrivals
 and waits 15 ticks per crossing. One run measured 355 µs for all riders

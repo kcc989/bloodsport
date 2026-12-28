@@ -476,3 +476,39 @@ pub fn set_recipe_agent(mut data:[u8], agent:AgentSize) -> bool {
     std.bytes.store_u32_le_slice(mut data,44,cfg.radius)
     true
 }
+
+/// A translation of an upright capsule, expressed at its center.
+@derive(Copy)
+pub struct CapsuleSweep {
+    pub origin:Position
+    pub delta:Position
+    pub radius:f32
+    pub half_segment:f32
+}
+
+priv fn finite_point(p:Position) -> bool {
+    std.f32.is_finite(p.x) && std.f32.is_finite(p.y) && std.f32.is_finite(p.z)
+}
+
+/// Expand a directed link and caller-supplied intermediate foot positions.
+/// The output slice is the segment budget. Validate before publishing.
+/// The caller must cast every segment and check passage lifetime separately.
+pub fn Passage.capsule_sweeps(link:Passage,radius:f32,height:f32,via:[Position],mut out:[CapsuleSweep]) -> Option<u64> {
+    let half=height*0.5
+    if link.id==0 || !(radius>0.0 && half>radius && std.f32.is_finite(height)) ||
+        via.len()>=out.len() {return .None}
+    for pass in 0..2 {
+        let a=link.entry
+        a.y+=half
+        for i in 0..via.len()+1 {
+            let b=if i<via.len() {via[i]} else {link.exit}
+            b.y+=half
+            let delta=Position {x:b.x-a.x,y:b.y-a.y,z:b.z-a.z}
+            if !finite_point(a) || !finite_point(b) || !finite_point(delta) ||
+                (delta.x==0.0 && delta.y==0.0 && delta.z==0.0) {return .None}
+            if pass==1 {out[i]=CapsuleSweep {origin:a,delta,radius,half_segment:half-radius}}
+            a=b
+        }
+    }
+    .Some(via.len()+1)
+}
