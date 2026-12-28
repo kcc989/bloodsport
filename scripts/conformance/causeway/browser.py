@@ -65,7 +65,7 @@ class Server(BaseHTTPRequestHandler):
             self.send_error(404)
 
 
-def probe(page, count):
+def probe(page, count, concurrent):
     page.evaluate("async()=>{ window.trip=await (await import('/trip.mjs')).create() }")
     cdp = page.context.new_cdp_session(page)
 
@@ -78,6 +78,13 @@ def probe(page, count):
         heap = cdp.send("Runtime.getHeapUsage")
         return dict(completed=trips, wasm_bytes=page.evaluate("trip.memory()"),
                     js_bytes=heap["usedSize"], backing_bytes=heap.get("backingStorageSize"))
+
+    if concurrent:
+        try:
+            return paired(page, run, measure, concurrent)
+        finally:
+            page.evaluate("trip.close()")
+            cdp.detach()
 
     first, second = [(ROOT/name).read_bytes() for name in ("normal.txt", "express.txt")]
     reports = {}
@@ -135,19 +142,53 @@ def probe(page, count):
         cdp.detach()
 
 
+def paired(page, run, measure, count):
+    from overlap import MODES, benchmark, check_marks, inspect_overlap
+
+    reference = benchmark(count)
+    cases = {}
+    for mode in MODES:
+        outcome = run(overlap=True, pace=mode)
+        data = bytes(page.evaluate("n=>trip.trace(n)", outcome["ticks"]))
+        case = inspect_overlap(mode, outcome["ticks"], data, outcome["marks"])
+        assert case["trace_sha256"] == reference["cases"][mode]["trace_sha256"] == outcome["digest"]
+        cases[mode] = case
+    samples = [measure(0)]
+    durations, yields = [], []
+    for i in range(1, count+1):
+        mode = MODES[(i-1)%len(MODES)]
+        outcome = run(overlap=True, pace=mode)
+        assert outcome["digest"] == cases[mode]["trace_sha256"]
+        assert outcome["tiles"] == 8
+        check_marks(mode, outcome["marks"])
+        yields.append(outcome["yieldMs"])
+        durations.append(outcome["tripMs"])
+        if i%25 == 0 or i == count:
+            samples.append(measure(i))
+    assert all(m["wasm_bytes"] == samples[0]["wasm_bytes"] for m in samples)
+    return dict(browser=page.context.browser.version, native=reference,
+                chromium=dict(cases=cases, memory=samples, trips=count,
+                              yield_p95_ms=sorted(yields)[(95*count-1)//100],
+                              trip_p95_ms=sorted(durations)[(95*count-1)//100]))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--soak", type=int, default=0, help="additional trips in one browser instance")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--overlap", type=int, help="paired nonblocking trips per host")
+    group.add_argument("--soak", type=int, default=0, help="additional trips in one browser instance")
     args = parser.parse_args()
     if not __debug__ or not 0 <= args.soak <= 1000:
         parser.error("enable assertions and choose 0–1000 additional trips")
+    if args.overlap is not None and not 1 <= args.overlap <= 1000:
+        parser.error("choose 1–1000 overlapping trips")
     with ThreadingHTTPServer(("127.0.0.1",0),Server) as server, sync_playwright() as pw:
         Thread(target=server.serve_forever,daemon=True).start()
         try:
             browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM","/usr/bin/chromium"))
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            print(json.dumps(probe(page, args.soak), indent=2))
+            print(json.dumps(probe(page, args.soak, args.overlap), indent=2))
             browser.close()
         finally:
             server.shutdown()

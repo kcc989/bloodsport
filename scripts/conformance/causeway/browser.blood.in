@@ -4,6 +4,7 @@ namespace causeway
 priv const REPLACEMENT_BYTES:u64=0
 
 priv extern service Transport {
+    fn poll(tick:u32,mut packet:[u8]) -> i32 = "trip_poll"
     fn receive(generation:u64,tick:u32,offset:u32,mut out:[u8]) -> u32 = "trip_receive"
     fn stream(key:u32,recipe:[u8],left:u32,changes:u32) -> u32 = "trip_stream"
     fn tiles(key:u32) -> i32 = "trip_tiles"
@@ -58,4 +59,8 @@ priv fn supply_range(mut catalog:assets.Catalog,r:assets.Request,next:[u8],tick:
         return catalog.missing(r)
     }
     catalog.supply(r,bytes)
+}
+
+priv fn poll(fd:i32,tick:u32,mut packet:[u8]) -> i32 needs {Transport} {
+    Transport.poll(tick,mut packet)
 }

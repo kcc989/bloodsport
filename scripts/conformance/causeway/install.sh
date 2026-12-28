@@ -24,7 +24,7 @@ audit() { python3 "$root/scripts/sdk.py" "$kit" --audit "$out/sdk" "${selection[
 audit > "$out/before.json"
 mkdir "$out/app"
 cp scripts/conformance/causeway/*.blood "$out/app/"
-cp scripts/conformance/causeway/{build.sh,check_hosts.py,run.py,normal.txt,express.txt} "$out/"
+cp scripts/conformance/causeway/{build.sh,check_hosts.py,overlap.py,run.py,normal.txt,express.txt} "$out/"
 cd "$out"
 python3 - "${2:-}" <<'PY'
 from pathlib import Path
@@ -41,9 +41,11 @@ Path("workspace.blood").write_text('Workspace {toolchain:"'+lock["toolchain"]+'"
 PY
 timeout 600s ./build.sh
 timeout 60s python3 run.py --check
+timeout 60s python3 overlap.py
 if [[ ${2:-} == --web ]]; then
     timeout 600s ./build-web.sh
     timeout 120s python3 browser.py
+    timeout 120s python3 browser.py --overlap 4
 fi
 audit > after.json
 cmp before.json after.json

@@ -25,7 +25,7 @@ export async function create() {
   const solver = await load("solver.wasm");
   const nav = navigationHost(() => app.memory);
   const cache = recipeCache();
-  let mesh=0, world=0, epoch=0, active=false, stats, mode;
+  let mesh=0, world=0, epoch=0, active=false, stats, mode, inbox;
   const view = (p,n) => new Uint8Array(app.memory.buffer,p,n);
   const app = await load("trip.wasm", {
     ...solver, ...nav.imports,
@@ -62,6 +62,56 @@ export async function create() {
     },
     trip_tiles:key=>key===mesh ? cache.stats().tiles : -1,
     trip_rasterized:key=>key===mesh ? cache.stats().rasterized : -1,
+    trip_poll:new WebAssembly.Suspending(async (tick,p,n)=>{
+      check(n===9 && inbox,"unexpected poll");
+      const job=inbox;
+      if (tick===40) {
+        // Each continuation owns only a private receipt, never a WASM view.
+        async function read(name) {
+          try {
+            const response=await fetch("pace/"+name,{cache:"no-store",
+              headers:{Range:"bytes=0-7"},signal:job.controller.signal});
+            if (response.status!==206 || response.headers.get("Content-Range")!=="bytes 0-7/8"
+                || response.headers.get("Content-Length")!=="8") return null;
+            const data=new Uint8Array(await response.arrayBuffer());
+            return data.length===8 ? data : null;
+          } catch (error) {
+            if (error instanceof TypeError || error.name==="AbortError") return null;
+            throw error;
+          }
+        }
+        job.work=Promise.all([read("ok"),read(mode==="late"?"ok":mode)]).then(([old,current])=>{
+          job.old=old;
+          job.current=current;
+        });
+      }
+      // Yield on a fixed cadence, never await network completion here.
+      if (tick<320 && tick%8===0) {
+        const before=performance.now();
+        await new Promise(resolve=>setTimeout(resolve,1));
+        job.yieldMs+=performance.now()-before;
+      }
+      if (tick<160 || !job.old) return 0;
+      let tag, data;
+      if (!job.sentOld) {
+        job.sentOld=true;
+        tag=1;
+        data=job.old;
+      } else if (!job.sent && mode!=="late" && job.current) {
+        job.sent=true;
+        tag=2;
+        data=job.current;
+      } else if (!job.replayed && tick>=260) {
+        job.replayed=true;
+        tag=2;
+        data=mode==="late" ? job.current : job.old;
+      } else return 0;
+      if (!data) return 0;
+      const out=view(p,n);
+      out[0]=tag;
+      out.set(data,1);
+      return 1;
+    }),
     trip_receive:new WebAssembly.Suspending(async (generation,tick,offset,p,n)=>{
       const end=offset+n-1;
       let status=0, payload;
@@ -91,12 +141,12 @@ export async function create() {
     allocations.push([p,n]);
     return p;
   }
-  const files=alloc(700), crc=alloc(20), first=alloc(8), trace=alloc(9600*4);
+  const files=alloc(700), crc=alloc(20), first=alloc(8), trace=alloc(9604*4);
   const manifest=await (await fetch("manifest.json")).json();
   new Uint32Array(app.memory.buffer,crc,5).set(manifest);
   view(first,8).set(await bytes("normal.txt",8));
 
-  async function run({pace="ok",chunk=2,changes=2,steps=2,stale=false,damage=false}={}) {
+  async function run({pace="ok",chunk=2,changes=2,steps=2,overlap=false,stale=false,damage=false}={}) {
     check(!active,"overlapping trips");
     active=true;
     try {
@@ -109,15 +159,26 @@ export async function create() {
       if (stale) ++epoch;
       (await incoming).forEach((data,i)=>view(files+140*ids[i],140).set(data));
       if (damage) view(files,700)[60]^=1;
-      // The browser adapter obtains replacement bytes only through trip_receive.
+      inbox=overlap ? {yieldMs:0,controller:new AbortController()} : null;
+      const start=performance.now();
       const ticks=await crossing(epoch,delivery,files,700,crc,5,448,first,8,first,0,
-                                8,chunk,changes,4,steps,trace,9600);
+                                8,overlap?8:chunk,changes,4,steps,overlap?0:-1,trace,9604);
+      if (overlap) {
+        stats.tripMs=performance.now()-start;
+        stats.yieldMs=inbox.yieldMs;
+        stats.marks=Array.from(new Float32Array(app.memory.buffer,trace+9600*4,4));
+      }
       check(!world && !mesh && cache.stats().bytes===0,"leaked world, mesh or tile cache");
       const raw=view(trace,Math.max(0,ticks)*32);
       const hash=await crypto.subtle.digest("SHA-256",raw);
       const digest=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
       return {...stats,ticks,digest};
     } finally {
+      if (inbox) {
+        inbox.controller.abort();
+        await inbox.work;
+        inbox=null;
+      }
       active=false;
     }
   }
