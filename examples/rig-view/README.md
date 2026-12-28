@@ -2,9 +2,10 @@
 
 A two-second GLB animation with 11 joints, 10 rotation tracks, inverse binds,
 a blended waist and a shared index buffer. The application samples 120 poses
-at load through `assets.load_skin` and `animation.sample_skin`. Every frame
-it calls `animation.skin_positions` for each robot and writes a contiguous
-block of world-space vertices. Instances use different clip phases. Both
+at load through `assets.load_skin` and `animation.sample_skin`. Each frame
+it packs world-space joint transforms and uploads only visible palettes.
+A compute pass skins the vertices. The optional CPU route uses
+`animation.skin_positions`. Instances use different clip phases. Both
 renderers execute the same [WGSL](../../backends/gfx-web/lit.wgsl), including
 a 1024² light-space depth map, nine shadow comparisons and camera depth.
 
@@ -29,7 +30,7 @@ world-space derivatives for a faceted appearance.
 
 For native rendering set `WGPU_HOME` to the absolute
 [wgpu-native prefix used by draw](../draw/README.md). An offscreen run
-produces 12 frames under `target/rig-view` in tightly packed 960×540 RGBA8.
+produces 12 frames under `target/rig-view/robot-gpu-1024` in tightly packed 960×540 RGBA8.
 The following optional comparison needs Linux Chromium, Playwright and Pillow.
 
 ```sh
@@ -72,48 +73,121 @@ The check exercises play, a stable paused image, pose changes, shadows,
 25.0.7, SDL 2.32.4 and Xvfb 21.1.16. Wayland and physical GPU displays
 remain unverified.
 
-## Measurement
+## Skinning and scene selection
+
+The default is the original 224-vertex robot with compute skinning. Choose
+the [animated shell](../skin/fixture.py) to exercise a denser indexed mesh
+with 17 joints and blended weights. The shell is a synthetic geometry load.
+Its material, hierarchy and shading costs differ from those of a detailed
+character.
+
+| Option | Browser query | Native environment |
+| --- | --- | --- |
+| Full shell, 10,280 vertices and 20,480 triangles | `?mesh=shell` | `RIG_SHELL=1` |
+| Reduced shell, 1,300 vertices and 2,560 triangles | `?mesh=shell&lod=1` | `RIG_SHELL=1 RIG_LOD=1` |
+| CPU reference path | `?skin=cpu` | `RIG_CPU=1` |
+| 512² shadows | `?shadow=512` | `RIG_LOW=1` |
+
+Options compose. For example, open
+http://127.0.0.1:8765/?mesh=shell&skin=cpu&shadow=512 or run
+`RIG_SHELL=1 RIG_CPU=1 RIG_LOW=1 examples/rig-view/native.sh --window`.
+Use Left and Right to pan and Home to recenter. The application tests
+conservative spheres including shadow reach against the camera planes,
+then compacts surviving poses into one batch. The 4.5-unit radius before
+instance scaling is specific to the authored clips. Other callers must
+provide bounds appropriate to their geometry and light.
+
+The optional reduced topology selects every fourth ring and every second
+radial sample from the shell. It preserves selected bind positions and joint
+weights. This is a load-time option for this grid only. No automatic mesh
+simplification, runtime LOD transitions or reduced CPU baseline are used.
+
+![50 full-density shells in WebGPU](evidence/shell-browser.png)
+
+The [SDL window capture](evidence/shell-window.png) uses the same
+full-density asset. For the isolated window test above, set `RIG_SHELL=1`
+and `RIG_LOW=1` before running `xvfb-run`.
+
+## Matched measurements
 
 ```sh
-examples/rig-view/native.sh --bench > target/rig-view/native.log
-python3 examples/rig-view/check_web.py --bench
-python3 examples/rig-view/timings.py
+examples/rig-view/compare.sh
 ```
 
-Each row includes 100 samples after warmup at 960×540. Native timings
-include skinning, packing, uploads, both passes and waiting for completion,
-without readback. Browser timings measure the frame callback interval and
-the time from callback entry through queue completion, including backlog and
-JS dispatch. GPU timestamp queries and physical hardware were unavailable.
+This command rebuilds the example, checks both full-density routes and
+the optional reduced GPU route, and writes `target/rig-view/timings.json`.
+It requires the native and browser prerequisites above. To reproduce the
+recorded software driver use the Chromium SwiftShader Vulkan ICD for native
+wgpu as well. The comparison checks 12 complete native CPU/GPU frame pairs,
+six browser CPU/GPU pairs and 12 native/browser pairs. It excludes page
+labels from the latter two comparisons. A channel difference above one
+fails the test. Different drivers may round or rasterize edges differently.
 
-| Robots | Native Blood p95 ms | Native completed p95 ms | Browser interval p95 ms | Browser completion p95 ms |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 | 0.040 | 36.4 | 43.1 | 94.6 |
-| 10 | 0.069 | 57.8 | 60.6 | 156.3 |
-| 50 | 0.194 | 62.4 | 77.5 | 200.5 |
+Each cell is p95 milliseconds from 40 measured frames at 960×540 after
+warmup, with camera depth and 512² shadows enabled. Native completion
+includes the Blood call, encoding, submission and blocking device poll.
+Browser interval is elapsed time between animation callbacks. Browser
+completion includes queue backlog and JavaScript callback scheduling.
+Neither timing isolates GPU execution. These software measurements vary
+with scheduling and driver load. Full-density runs draw all instances.
 
-These software runs missed the 60 Hz budget. See the [percentiles](evidence/timings.json)
-and [source ledger](reuse.json). This fixture is much smaller than the
-[10,280-vertex skin study](../skin/README.md).
+| Geometry / skinning | Instances | Native Blood | Native completed | Web interval | Web completed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full / CPU | 1 | 0.352 | 71.1 | 80.1 | 171.2 |
+| Full / CPU | 10 | 6.776 | 163.3 | 135.9 | 467.6 |
+| Full / CPU | 50 | 20.307 | 732.7 | 627.0 | 1653.0 |
+| Full / GPU | 1 | 0.037 | 141.4 | 85.1 | 244.1 |
+| Full / GPU | 10 | 0.138 | 221.2 | 164.3 | 522.3 |
+| Full / GPU | 50 | 0.400 | 885.6 | 661.3 | 2213.5 |
+| Reduced / GPU | 1 | 0.008 | 54.9 | 63.1 | 129.3 |
+| Reduced / GPU | 10 | 0.013 | 77.7 | 64.0 | 179.0 |
+| Reduced / GPU | 50 | 0.057 | 96.3 | 99.5 | 248.8 |
+
+On SwiftShader the compute route reduced Blood frame time, while native
+completion and browser frame interval both increased in this run. Even
+the reduced geometry exceeded the 16.7 ms budget for 60 Hz. No physical
+GPU was available for comparison.
+
+At 50 full-density shells, each pass draws 1,024,000 triangles. The
+per-frame character upload falls from 8,224,000 bytes to 40,800 bytes
+(50 × 17 × 48). Both paths also write a 112-byte view and 64 bytes of
+ground vertices. The CPU reference skins positions in 256-vertex chunks.
+The compute route dispatches once per batch and shares its output between
+the light and camera. Both issue one indexed instanced draw per pass plus
+the floor draw. The material uses face derivatives, so this comparison
+excludes skinned tangents and normals from the standalone skin profile.
+
+See [full percentiles](evidence/shell.json) and the [source ledger](reuse.json).
+The earlier [robot results](evidence/timings.json) were CPU-only with a
+different shadow size and mesh. They are not the baseline in this table.
 
 ## Interfaces
 
 `target/rig-view/rig.h` declares the native ABI. The freestanding module
 uses the same records with pointer and element-count pairs. Supply disjoint
 caller-owned storage. A zero result rejects the call and invalidates all
-outputs. The fixture expects mesh node 11, clip 0 and a two-second loop.
-The loader supports at most 2,048 vertices, 64 joints and 128 nodes.
+outputs. The robot uses mesh node 11 and a two-second loop.
+The shell uses node 0 and a four-second loop. Both use clip 0.
+The loader supports up to 10,280 vertices, 64 joints and 128 nodes.
 
 * `rig_load` writes vertex, caster-index and joint counts. Each 48-byte Bind
   stores XYZ, four u32 joints, four f32 weights and RGB. Each 48-byte Pose
   stores the X, Y, Z and origin columns of Bloodshot Transform3D without
   homogeneous padding, in frame-major then skin.joints order.
-* `rig_frame` takes the caller's tick, count, viewport and camera input.
+* `rig_batch` writes the same 112-byte LitView on both paths. Its last four
+  words are the vertex stride per instance, visible count, shadow flag and
+  joints per instance (zero for the CPU route). In compute mode it writes
+  three 16-byte f32 rows per joint, including placement, and four receiver
+  vertices. Use the compacted count to determine transfer lengths.
+  Keep the 48-byte bind rows and u32 index stream resident on the device.
+  `lit_open` and `litTarget` accept explicit capacity and shadow dimensions.
+  The compute output buffer is shared across passes and owned by the target.
+* The compatible CPU export `rig_frame` takes the caller's tick, count, viewport and camera input.
   Output is a 112-byte LitView plus 16-byte LitVertex records. Position is
   three f32 values. Albedo is one 0x00RRGGBB word. Four receiver vertices
   follow all instance blocks. Six extra indices address that receiver relative
   to the end of the first instance. Only the camera pass draws it.
-* The GPU passes know only the index ranges, vertex records, view and light.
+* The GPU passes have no dependency on the world, animation or asset loader.
   They borrow the device and copy uploads. The browser target submits directly.
   Native `lit_encode` records into the caller's encoder. Submit before
   overwriting the slot. Close each owning pass in place. Close is idempotent.

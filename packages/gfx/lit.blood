@@ -19,10 +19,56 @@ pub struct LitView {
     pub stride: u32
     pub instances: u32
     pub shadows: u32
-    pub reserved: u32 = 0
+    pub joints: u32 = 0
 }
 
 test "lit pass storage and uniform ABI" {
     assert std.mem.size_of<LitVertex>() == 16
     assert std.mem.size_of<LitView>() == 112
+}
+
+/// Three affine rows. Each instance has a contiguous palette in skin.joints order.
+@repr(C)
+@derive(Copy)
+pub struct Joint {
+    pub x: [f32; 4]
+    pub y: [f32; 4]
+    pub z: [f32; 4]
+}
+
+priv fn project(row: [f32; 4], x: f32, y: f32, z: f32) -> f32 {
+    row[0]*x + row[1]*y + row[2]*z
+}
+
+/// Conservative world-space sphere against six perspective planes. Camera
+/// basis must be orthonormal. Include shadow reach in caster bounds.
+pub fn visible(camera: Camera, center: [f32; 3], radius: f32) -> bool {
+    if radius < 0.0 || !std.f32.is_finite(radius) { return false }
+    let x = center[0] - camera.eye[0]
+    let y = center[1] - camera.eye[1]
+    let z = center[2] - camera.eye[2]
+    let d = project(camera.forward, x, y, z)
+    if !std.f32.is_finite(d) || d+radius < camera.forward[3] || d-radius > camera.eye[3] { return false }
+    for row in [camera.right, camera.up] {
+        let s = row[3]
+        if (s*project(row,x,y,z)).abs() > d + radius*std.f32.sqrt(1.0+s*s) { return false }
+    }
+    true
+}
+
+test "sphere culling keeps tangent and intersecting bounds" {
+    assert std.mem.size_of<Joint>() == 48
+    let c = Camera {
+        right: [1.0,0.0,0.0,1.0], up: [0.0,1.0,0.0,2.0]
+        forward: [0.0,0.0,-1.0,1.0], eye: [1.0,0.0,0.0,10.0]
+    }
+    assert visible(c, [1.0,0.0,-0.5], 0.5)
+    assert !visible(c, [1.0,0.0,-0.49], 0.5)
+    assert visible(c, [1.0,0.0,-10.5], 0.5)
+    assert !visible(c, [1.0,0.0,-10.6], 0.5)
+    assert visible(c, [6.6,0.0,-5.0], 0.5)
+    assert !visible(c, [6.8,0.0,-5.0], 0.5)
+    assert !visible(c, [-5.0,0.0,-5.0], 0.5)
+    assert !visible(c, [1.0,-3.1,-5.0], 0.5)
+    assert visible(c, [1.0,3.0,-5.0], 0.5)
 }

@@ -21,8 +21,7 @@ pub struct Pose {
 priv fn pack(v: bloodshot.V3) -> [f32; 3] { [v.x, v.y, v.z] }
 priv fn vec(v: [f32; 3]) -> bloodshot.V3 { bloodshot.v3(v[0], v[1], v[2]) }
 
-/// Sample the two-second LINEAR clip once at 60 Hz. The caller retains
-/// the bind rows and poses. Every invocation of rig_frame skins anew.
+/// Sample once at 60 Hz. The robot has a two-second clip and the shell four.
 @export("rig_load")
 pub fn load(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
     mut indices: [u32], mut counts: [u32]) -> u32 {
@@ -31,11 +30,12 @@ pub fn load(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
     let nv = asset.mesh.positions.len()
     let ni = asset.mesh.indices.len()
     let nj = asset.joints.len()
-    if nv > 2048 || nv > bind.len || nj == 0 || nj > 64 || asset.nodes.len() > 128 ||
-        poses.len < 120 * nj || indices.len < ni + 6 || counts.len < 3 { return 0 }
+    let frames = if node == 0 { 240u64 } else { 120u64 }
+    if nv > 10280 || nv > bind.len || nj == 0 || nj > 64 || asset.nodes.len() > 128 ||
+        poses.len < frames * nj || indices.len < ni + 6 || counts.len < 3 { return 0 }
     let world = [bloodshot.Transform3D {}; 128]
     let palette = [bloodshot.Transform3D {}; 64]
-    for frame in 0..120 {
+    for frame in 0..frames {
         try { animation.sample_skin(asset, frame.to_f32()/60.0, mut world, mut palette)? }
             catch { _ => return 0 }
         for j in 0..nj {
@@ -64,43 +64,30 @@ pub fn load(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
 @export("rig_frame")
 pub fn frame(bind: [Bind], poses: [Pose], mut vertices: [gfx.LitVertex], mut view: [gfx.LitView],
     tick: u32, count: u32, width: u32, height: u32, x: f32, shadows: u32) -> u32 {
+    let scratch = [gfx.Joint { x: [0.0; 4], y: [0.0; 4], z: [0.0; 4] }]
+    batch_frame(bind, poses, mut vertices, mut view, mut scratch, tick, count, width, height, x, shadows, 0, 0.0)
+}
+
+/// GPU mode writes only compacted palettes and receiver vertices. CPU mode
+/// supplies the identical transforms to animation.skin_positions.
+priv fn batch_frame(bind: [Bind], poses: [Pose], mut vertices: [gfx.LitVertex], mut view: [gfx.LitView],
+    mut joints: [gfx.Joint], tick: u32, count: u32, width: u32, height: u32, x: f32,
+    shadows: u32, gpu: u32, pan: f32) -> u32 {
     let nv = bind.len
-    let nj = poses.len / 120
+    let shell = nv == 10280 || nv == 1300
+    let frames = if shell { 240u64 } else { 120u64 }
+    let nj = poses.len / frames
     let n = count.to_u64()
-    if nv == 0 || nv > 2048 || poses.len % 120 != 0 || nj == 0 || nj > 64 ||
-        n == 0 || n > 50 || vertices.len < nv*n+4 || view.len == 0 ||
-        width == 0 || height == 0 || !std.f32.is_finite(x) { return 0 }
-    let zero = bloodshot.v3(0.0,0.0,0.0)
-    let points = [zero; 2048]
-    let out = [zero; 2048]
-    let rows = [bloodshot.Influence { joints: [0u64; 4], weights: [0.0; 4] }; 2048]
-    for i in 0..nv {
-        points[i] = vec(bind[i].p)
-        for k in 0..4 { rows[i].joints[k] = bind[i].joints[k].to_u64() }
-        rows[i].weights = bind[i].weights
-    }
+    if nv == 0 || nv > 10280 || poses.len % frames != 0 || nj == 0 || nj > 64 ||
+        n == 0 || n > 50 || vertices.len < 4 || view.len == 0 || gpu > 1 ||
+        (gpu == 0 && vertices.len < nv*n+4) || (gpu == 1 && joints.len < nj*n) ||
+        width == 0 || height == 0 || !std.f32.is_finite(x) || !std.f32.is_finite(pan) { return 0 }
     let columns = if n == 1 { 1u64 } else if n <= 10 { 5u64 } else { 10u64 }
     let bands = (n + columns - 1)/columns
-    let size = if n == 1 { 1.0f32 } else if n <= 10 { 0.42f32 } else { 0.21f32 }
-    let palette = [bloodshot.Transform3D {}; 64]
-    for k in 0..n {
-        let phase = (tick.to_u64()+k*17)%120
-        for j in 0..nj {
-            let p = poses[phase*nj+j]
-            palette[j] = bloodshot.Transform3D { x: vec(p.x), y: vec(p.y), z: vec(p.z), origin: vec(p.origin) }
-        }
-        try {
-            animation.skin_positions(points[0..nv], rows[0..nv], palette[0..nj], mut out[0..nv])?
-        } catch { _ => return 0 }
-        let offset = bloodshot.v3(((k%columns).to_f32()-(columns-1).to_f32()*0.5)*2.2,
-            0.0, ((k/columns).to_f32()-(bands-1).to_f32()*0.5)*2.6)
-        for i in 0..nv {
-            vertices[k*nv+i] = gfx.LitVertex { position: pack(out[i].add(offset).mul(size)), rgb: bind[i].rgb }
-        }
-    }
-    let corners = [[-9.0f32,0.0,9.0],[9.0,0.0,9.0],[9.0,0.0,-9.0],[-9.0,0.0,-9.0]]
-    for i in 0..4 { vertices[n*nv+i] = gfx.LitVertex { position: corners[i], rgb: 0x657ca0u32 } }
-    let center = bloodshot.v3(0.0, 1.15*size, 0.0)
+    let size = if shell {
+        if n == 1 { 1.0f32 } else if n <= 10 { 0.25f32 } else { 0.13f32 }
+    } else if n == 1 { 1.0f32 } else if n <= 10 { 0.42f32 } else { 0.21f32 }
+    let center = bloodshot.v3(std.f32.clamp(pan,-12.0,12.0), 1.15*size, 0.0)
     let eye = center.add(bloodshot.v3(std.f32.clamp(x,-1.0,1.0)*3.6, if n == 1 { 1.35 } else { 3.6 }, 4.5))
     let forward = center.sub(eye).unit()
     let right = forward.cross(bloodshot.v3(0.0,1.0,0.0)).unit()
@@ -112,9 +99,63 @@ pub fn frame(bind: [Bind], poses: [Pose], mut vertices: [gfx.LitVertex], mut vie
         forward: [forward.x,forward.y,forward.z,0.1]
         eye: [eye.x,eye.y,eye.z,30.0]
     }
+    let visible = 0u64
+    let palette = [bloodshot.Transform3D {}; 64]
+    for k in 0..n {
+        let phase = (tick.to_u64()+k*17)%frames
+        let spacing = if shell { 4.6f32 } else { 2.2f32 }
+        let offset = bloodshot.v3(((k%columns).to_f32()-(columns-1).to_f32()*0.5)*spacing,
+            if shell { 1.2 } else { 0.0 }, ((k/columns).to_f32()-(bands-1).to_f32()*0.5)*2.6)
+        // Bounds include the longest authored pose and its floor shadow.
+        if !gfx.visible(camera, pack(offset.mul(size)), 4.5*size) { continue }
+        for j in 0..nj {
+            let p = poses[phase*nj+j]
+            let t = bloodshot.Transform3D {
+                x: vec(p.x).mul(size), y: vec(p.y).mul(size), z: vec(p.z).mul(size)
+                origin: vec(p.origin).add(offset).mul(size)
+            }
+            palette[j] = t
+            if gpu == 1 {
+                joints[visible*nj+j] = gfx.Joint {
+                    x: [t.x.x,t.y.x,t.z.x,t.origin.x]
+                    y: [t.x.y,t.y.y,t.z.y,t.origin.y]
+                    z: [t.x.z,t.y.z,t.z.z,t.origin.z]
+                }
+            }
+        }
+        if gpu == 0 && !skin_cpu(bind, palette[0..nj], mut vertices[visible*nv..(visible+1)*nv]) { return 0 }
+        visible += 1
+    }
+    let tail = if gpu == 1 { 0u64 } else { visible*nv }
+    let corners = [[-9.0f32,0.0,9.0],[9.0,0.0,9.0],[9.0,0.0,-9.0],[-9.0,0.0,-9.0]]
+    for i in 0..4 { vertices[tail+i] = gfx.LitVertex { position: corners[i], rgb: 0x657ca0u32 } }
     view[0] = gfx.LitView { camera, sun: [-0.6,1.0,0.55,4.0], focus: [0.0,center.y,0.0,0.0],
-        stride: nv.to_u32(), instances: count, shadows }
+        stride: nv.to_u32(), instances: visible.to_u32(), shadows, joints: gpu*nj.to_u32() }
     1
+}
+
+priv fn skin_cpu(bind: [Bind], palette: [bloodshot.Transform3D], mut vertices: [gfx.LitVertex]) -> bool {
+    let zero = bloodshot.v3(0.0,0.0,0.0)
+    let points = [zero; 256]
+    let out = [zero; 256]
+    let rows = [bloodshot.Influence { joints: [0u64; 4], weights: [0.0; 4] }; 256]
+    let base = 0u64
+    while base < bind.len {
+        let len = std.num.min<u64>(256,bind.len-base)
+        for i in 0..len {
+            points[i] = vec(bind[base+i].p)
+            for k in 0..4 { rows[i].joints[k] = bind[base+i].joints[k].to_u64() }
+            rows[i].weights = bind[base+i].weights
+        }
+        try {
+            animation.skin_positions(points[0..len], rows[0..len], palette, mut out[0..len])?
+        } catch { _ => return false }
+        for i in 0..len {
+            vertices[base+i] = gfx.LitVertex { position: pack(out[i]), rgb: bind[base+i].rgb }
+        }
+        base += len
+    }
+    true
 }
 
 test "packed skin ABI" {

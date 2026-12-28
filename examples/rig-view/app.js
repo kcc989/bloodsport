@@ -26,20 +26,31 @@ async function start() {
   const {instance} = await WebAssembly.instantiateStreaming(fetch("./rig.wasm"));
   app = instance.exports;
   app.__wasm_call_ctors?.();
-  const glb = new Uint8Array(await (await fetch("./robot.glb")).arrayBuffer());
-  const src = alloc(glb.length), bind = alloc(2048*48), poses = alloc(120*64*48);
-  const indices = alloc(16384*4), counts = alloc(12), view = alloc(112);
+  const params = new URLSearchParams(location.search);
+  const shell = params.get("mesh") === "shell", gpu = params.get("skin") !== "cpu";
+  const shadowSize = Number(params.get("shadow") ?? 1024);
+  const frames = shell ? 240 : 120, limit = shell ? 10280 : 2048;
+  if (shell) document.querySelector("header").lastChild.textContent = "Flex study";
+  const glb = new Uint8Array(await (await fetch(shell ? "./shell.glb" : "./robot.glb")).arrayBuffer());
+  const src = alloc(glb.length), bind = alloc(limit*48), poses = alloc(frames*64*48);
+  const indices = alloc(65536*4), counts = alloc(12), view = alloc(112);
   new Uint8Array(app.memory.buffer, src, glb.length).set(glb);
-  if (!app.rig_load(src, glb.length, 11, bind, 2048, poses, 120*64, indices, 16384, counts, 3))
+  if (!app.rig_load(src, glb.length, shell ? 0 : 11, bind, limit, poses, frames*64, indices, 65536, counts, 3))
     throw Error("Rig load failed");
+  if (shell && params.get("lod") === "1") {
+    if (!app.rig_preview(bind, limit, indices, 65536, counts, 3)) throw Error("LOD rejected");
+    document.querySelector("header").lastChild.textContent = "Flex study / LOD 1";
+  }
   const [nv, ni, nj] = new Uint32Array(app.memory.buffer, counts, 3);
-  const vertices = alloc((nv*50+4)*16);
+  const vertices = alloc(((gpu ? 0 : nv*50)+4)*16), joints = alloc(gpu ? 50*nj*48 : 48);
   target = await litTarget(canvas, device, await (await fetch("./lit.wgsl")).text(),
-    new Uint32Array(app.memory.buffer, indices, ni+6), nv, 50, ni, 4);
+    new Uint32Array(app.memory.buffer, indices, ni+6), nv, 50, ni, 4, {
+      shadowSize, joints: gpu ? nj : 0, bind: new Uint8Array(app.memory.buffer, bind, nv*48),
+    });
   device.addEventListener("uncapturederror", e => close(e.error));
   device.lost.then(close);
   window.addEventListener("pagehide", () => close(), {once:true});
-  let count = 1, x = 0.36, tick = 0, playing = true, shadows = true;
+  let count = 1, pan = 0, x = 0.36, tick = 0, playing = true, shadows = true;
   const buttons = document.querySelectorAll("button");
   for (const button of buttons) button.addEventListener("click", () => {
     count = Number(button.textContent);
@@ -47,24 +58,30 @@ async function start() {
   }, options);
   const status = () => {
     label.textContent = (playing ? "Move to orbit · Click to scrub" : "Move to scrub · Click to play") +
-      " · S shadows " + (shadows ? "on" : "off") + " · " + (adapter.info.architecture || adapter.info.vendor);
+      (gpu ? " · GPU skin" : " · CPU skin") + " · S shadows " + (shadows ? "on" : "off") + " · " + (adapter.info.architecture || adapter.info.vendor);
   };
   canvas.addEventListener("click", () => { playing = !playing; status(); }, options);
   canvas.addEventListener("pointermove", e => {
     if (playing) x = 2 * e.clientX / canvas.clientWidth - 1;
-    else tick = Math.floor(120 * e.clientX / canvas.clientWidth);
+    else tick = Math.floor(frames * e.clientX / canvas.clientWidth);
   }, options);
   window.addEventListener("keydown", e => {
+    if (e.code === "ArrowLeft") pan = Math.max(-12, pan-1);
+    if (e.code === "ArrowRight") pan = Math.min(12, pan+1);
+    if (e.code === "Home") pan = 0;
     if (e.code === "KeyS" && !e.repeat) { shadows = !shadows; status(); }
   }, options);
   status();
   function pump(ms) {
     try {
-      if (playing) tick = Math.floor(ms * 0.06) % 120;
-      const w = canvas.clientWidth, h = canvas.clientHeight, n = nv * count + 4;
-      if (app.rig_frame(bind, nv, poses, 120*nj, vertices, n, view, 1, tick, count, w, h, x, shadows)) {
+      if (playing) tick = Math.floor(ms * 0.06) % frames;
+      const w = canvas.clientWidth, h = canvas.clientHeight, n = (gpu ? 0 : nv * count) + 4;
+      if (app.rig_batch(bind, nv, poses, frames*nj, vertices, n, view, 1, joints, gpu ? 50*nj : 1, tick, count, w, h, x, shadows, gpu, pan)) {
         const mem = app.memory.buffer;
-        target.submit(w, h, new Uint8Array(mem, view, 112), new Uint8Array(mem, vertices, n*16));
+        const visible = new Uint32Array(mem, view + 100, 1)[0];
+        target.submit(w, h, new Uint8Array(mem, view, 112),
+          new Uint8Array(mem, vertices, ((gpu ? 0 : visible*nv)+4)*16),
+          gpu ? new Uint8Array(mem, joints, visible*nj*48) : null);
       } else if (w && h) throw Error("Skinning failed");
       request = requestAnimationFrame(pump);
     } catch (error) { close(error); }

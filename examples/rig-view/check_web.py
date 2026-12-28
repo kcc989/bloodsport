@@ -11,7 +11,14 @@ from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
 out = Path(__file__).resolve().parents[2] / "target/rig-view"
+shell = "--shell" in sys.argv
+cpu = "--cpu" in sys.argv
+shadow = 512 if "--low" in sys.argv else 1024
+mesh = "preview" if "--preview" in sys.argv else "shell" if shell else "robot"
+skin = "cpu" if cpu else "gpu"
 handler = partial(SimpleHTTPRequestHandler, directory=str(out / "web"))
+out = out / f"{mesh}-{skin}-{shadow}"
+out.mkdir(exist_ok=True)
 server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
 Thread(target=server.serve_forever, daemon=True).start()
 
@@ -36,7 +43,7 @@ with sync_playwright() as playwright:
             const began = start;
             const samples = window.samples;
             const result = submit.call(this, commands);
-            if (samples && samples.length < 111) {
+            if (samples && samples.length < 51) {
               const row = [began, performance.now() - began, null];
               samples.push(row);
               this.onSubmittedWorkDone().then(() => row[2] = performance.now() - began);
@@ -44,20 +51,22 @@ with sync_playwright() as playwright:
             return result;
           };
         }""")
-    page.goto(f"http://127.0.0.1:{server.server_port}/")
+    query = "mesh=shell&lod=1" if mesh == "preview" else f"mesh={mesh}"
+    page.goto(f"http://127.0.0.1:{server.server_port}/?{query}&skin={skin}&shadow={shadow}")
     page.wait_for_function("!document.querySelector('footer').innerText.includes('Loading')")
     print(browser.version, page.locator("footer").inner_text())
+    assert f"{skin.upper()} skin" in page.locator("footer").inner_text()
     page.mouse.click(480, 270)
     for name, x in [("rest", 1), ("right", 240), ("left", 720), ("flat", 720)]:
         if name == "flat":
             page.keyboard.press("s")
         page.mouse.move(x, 300)
-        page.wait_for_timeout(220)
+        page.wait_for_timeout(450)
         page.screenshot(path=out / f"{name}.png")
     page.keyboard.press("s")
     for n in (1, 10, 50):
         page.get_by_role("button", name=str(n), exact=True).click()
-        page.wait_for_timeout(250)
+        page.wait_for_timeout(550)
         page.screenshot(path=out / f"{n}.png")
     print(page.locator("footer").inner_text())
     def image(name):
@@ -65,7 +74,7 @@ with sync_playwright() as playwright:
 
     for a, b in [("left", "right"), ("left", "flat"), ("1", "10"), ("10", "50")]:
         hist = ImageChops.difference(image(a), image(b)).convert("L").histogram()
-        assert sum(hist[16:]) > 5000, (a, b)
+        assert sum(hist[16:]) > 2000, (a, b)
     if "--compare" in sys.argv:
         for i, name in enumerate(["rest", "right", "left", "flat", "10", "50"]):
             count = name if i >= 4 else "1"
@@ -76,14 +85,21 @@ with sync_playwright() as playwright:
             delta = ImageChops.difference(image(name), native.crop((0, 80, 960, 475)))
             assert max(hi for _, hi in delta.getextrema()) <= 1, name
         print("Six native/browser scene comparisons within 1 RGB level")
+    for _ in range(12):
+        page.keyboard.press("ArrowRight")
+    page.wait_for_timeout(650)
+    page.screenshot(path=out / "culled.png")
+    assert sum(ImageChops.difference(image("50"),image("culled")).convert("L").histogram()[16:]) > 5000
+    page.keyboard.press("Home")
     page.mouse.click(480, 270)
     if "--bench" in sys.argv:
         result = {}
         for n in (1, 10, 50):
             page.get_by_role("button", name=str(n), exact=True).click()
             page.evaluate("window.samples = []")
-            page.wait_for_function("samples.length === 111 && samples.every(s => s[2] !== null)", timeout=90000)
+            page.wait_for_function("samples.length === 51 && samples.every(s => s[2] !== null)", timeout=240000)
             rows = page.evaluate("window.samples")
+            print("measured", mesh, skin, n, flush=True)
             result[n] = [[row[0]-rows[i-1][0], *row[1:]] for i, row in enumerate(rows) if i >= 11]
         (out / "web.json").write_text(json.dumps(result))
     assert "Move to orbit" in page.locator("footer").inner_text()

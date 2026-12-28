@@ -5,7 +5,7 @@
 #include "surface.h"
 
 int main(void) {
-  load_robot();
+  load_rig();
   uint32_t id = bs_window_open(W, H);
   CHECK(id);
   SDL_Window *window = bs_window_borrow(id);
@@ -28,7 +28,7 @@ int main(void) {
   LitPass pass = {0};
   bool playing = true, shadows = true, quit = false, configure = true, dirty = true;
   bool shadow_key = false;
-  float orbit = 0.36f;
+  float orbit = 0.36f, pan = 0;
   unsigned count = 1, tick = 0;
   uint64_t previous = bs_window_now_ns(), debt = 0;
   while (!quit) {
@@ -46,10 +46,13 @@ int main(void) {
       if (tag == 1 && code == SDL_SCANCODE_1) count = 1;
       if (tag == 1 && code == SDL_SCANCODE_2) count = 10;
       if (tag == 1 && code == SDL_SCANCODE_3) count = 50;
+      if (tag == 1 && code == SDL_SCANCODE_LEFT) pan = SDL_max(-12, pan-1);
+      if (tag == 1 && code == SDL_SCANCODE_RIGHT) pan = SDL_min(12, pan+1);
+      if (tag == 1 && code == SDL_SCANCODE_HOME) pan = 0;
       if (tag == 3 && logical > 0) {
         float u = SDL_clamp(code / (float)logical, 0.0f, 1.0f);
         if (playing) orbit = 2*u-1;
-        else tick = (unsigned)(120.0f*u) % 120;
+        else tick = (unsigned)(frames*u) % frames;
       }
       dirty = true;
     }
@@ -61,7 +64,7 @@ int main(void) {
     previous = now;
     if (!visible) { SDL_Delay(10); continue; }
     if (debt >= 1000000000ull) {
-      tick = (tick+debt/1000000000ull)%120;
+      tick = (tick+debt/1000000000ull)%frames;
       debt %= 1000000000ull;
       dirty = true;
     }
@@ -71,7 +74,7 @@ int main(void) {
       config.height = h;
       wgpuSurfaceConfigure(surface, &config);
       if (!pass.surface) {
-        pass = lit_open(c.device, c.queue, config.format, w, h, indices, ni, 6, nv, MaxInstances, 4);
+        pass = pass_open(c, config.format, w, h);
         CHECK(pass.surface);
       } else {
         wgpuTextureViewRelease(pass.depth);
@@ -84,14 +87,11 @@ int main(void) {
     wgpuSurfaceGetCurrentTexture(surface, &frame);
     if (frame.status == WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal ||
         frame.status == WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
-      size_t len = nv*count+4;
       gfx_LitView constants;
-      CHECK(rig_frame(bind_rows, nv, poses, 120*nj, vertices, len, &constants, 1,
-                      tick, count, w, h, orbit, shadows));
+      CHECK(prepare(&constants, tick, count, w, h, orbit, shadows, pan));
       WGPUTextureView output = wgpuTextureCreateView(frame.texture, NULL);
       WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(c.device, NULL);
-      CHECK(lit_encode(&pass, c.queue, enc, output, &constants, sizeof constants,
-                       vertices, sizeof(*vertices)*len));
+      CHECK(encode(&pass, c, enc, output, &constants));
       WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, NULL);
       wgpuQueueSubmit(c.queue, 1, &cmd);
       wgpuCommandBufferRelease(cmd);

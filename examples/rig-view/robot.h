@@ -3,25 +3,59 @@
 #include "capture.h"
 #include "lit.h"
 
-enum { W=960, H=540, Rows=2048, Samples=120*64, MaxIndices=16384, MaxInstances=50 };
+enum { W=960, H=540, Rows=10280, Samples=240*64, MaxIndices=65536, MaxInstances=50 };
 static rig_view_Bind bind_rows[Rows];
 static rig_view_Pose poses[Samples];
 static gfx_LitVertex vertices[Rows*MaxInstances+4];
 static uint32_t indices[MaxIndices];
 
-static uint32_t nv, ni, nj;
+static gfx_Joint joints[MaxInstances*64];
+static uint32_t nv, ni, nj, frames, shadow_size;
+static bool gpu, shell;
+static char prefix[64];
 
-static void load_robot(void) {
-  FILE *f = fopen("web/robot.glb", "rb");
+static bool enabled(const char *key) {
+  const char *value = getenv(key);
+  return value && !strcmp(value, "1");
+}
+
+static void load_rig(void) {
+  shell = enabled("RIG_SHELL");
+  bool preview = shell && enabled("RIG_LOD");
+  gpu = !enabled("RIG_CPU");
+  frames = shell ? 240 : 120;
+  shadow_size = enabled("RIG_LOW") ? 512 : 1024;
+  snprintf(prefix, sizeof prefix, "%s-%s-%u", preview ? "preview" : shell ? "shell" : "robot",
+           gpu ? "gpu" : "cpu", shadow_size);
+  FILE *f = fopen(shell ? "web/shell.glb" : "web/robot.glb", "rb");
   CHECK(f);
   static unsigned char bytes[1<<20];
   size_t size = fread(bytes, 1, sizeof bytes, f);
   CHECK(feof(f) && !ferror(f) && fclose(f) == 0);
   uint32_t counts[3];
-  CHECK(rig_load(bytes, size, 11, bind_rows, Rows, poses, Samples,
+  CHECK(rig_load(bytes, size, shell ? 0 : 11, bind_rows, Rows, poses, Samples,
                  indices, MaxIndices, counts, 3));
+  if (preview) CHECK(rig_preview(bind_rows, Rows, indices, MaxIndices, counts, 3));
   nv = counts[0];
   ni = counts[1];
   nj = counts[2];
-  CHECK(nv == 224 && ni == 1008 && nj == 11);
+  CHECK(preview ? (nv == 1300 && ni == 7680 && nj == 17) : shell ? (nv == 10280 && ni == 61440 && nj == 17) : (nv == 224 && ni == 1008 && nj == 11));
+}
+
+static LitPass pass_open(Capture c, WGPUTextureFormat format, uint32_t w, uint32_t h) {
+  return lit_open(c.device, c.queue, format, w, h, indices, ni, 6, nv, MaxInstances, 4,
+                  shadow_size, bind_rows, 48ull*nv, gpu ? nj : 0);
+}
+
+static bool prepare(gfx_LitView *view, uint32_t tick, uint32_t n, uint32_t w, uint32_t h,
+                    float orbit, bool shadows, float pan) {
+  return rig_batch(bind_rows, nv, poses, frames*nj, vertices, (gpu ? 0 : n*nv)+4,
+      view, 1, joints, MaxInstances*64, tick, n, w, h, orbit, shadows, gpu, pan) == 1;
+}
+
+static bool encode(LitPass *pass, Capture c, WGPUCommandEncoder enc, WGPUTextureView output,
+                   const gfx_LitView *view) {
+  size_t records = gpu ? 4 : view->instances*nv+4;
+  return lit_encode(pass, c.queue, enc, output, view, sizeof(*view), vertices,
+      records*sizeof(*vertices), joints, view->instances*nj*sizeof(*joints));
 }
