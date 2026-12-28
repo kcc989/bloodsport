@@ -415,3 +415,42 @@ on the inclusive boundary. Clear is linear in capacity. A query visits
 nine chains and inserts candidates into the bounded output. Dense clusters
 can still require all-pairs work. See [Lockgate](../../examples/lockgate/README.md)
 for a physical crossing and measured candidate counts.
+
+### Optional route request queue
+
+Use `route_queue(capacity)` when a burst of destination changes would
+exceed one tick's budget. Choose 1 to 65,536 caller slots. The queue
+stores only slot numbers and opaque revisions. Keep poses, destinations,
+filters, corridors and any physics handles in your own storage.
+
+```blood
+let .Some(q)=bloodsport.nav.route_queue(200) else {return false}
+let work=Vec.filled(4,bloodsport.nav.RouteRequest {})
+let old=bloodsport.nav.RouteRequest {slot:7,revision:23}
+assert q.submit(old) is .Added
+assert q.submit(bloodsport.nav.RouteRequest {slot:7,revision:24}) is .Replaced
+assert !q.cancel(old)
+let count=q.take(mut work)
+assert count==1 && work[0].revision==24
+```
+
+Keep the queue and work buffer across ticks. Submit after recording the
+latest destination. Repeated submissions keep the first queue position.
+The last submission wins even if its revision is numerically lower.
+An out-of-range slot returns Invalid. Cancel with both slot and revision.
+Use a fresh revision whenever a slot is recycled. A cancellation only
+affects pending work. Recheck revisions before using already taken items.
+
+Pass a shorter slice to take fewer items. Only the returned prefix is
+written. For a time budget, take one item and check your clock between
+queries. A count limit cannot bound an individual Detour call. For each
+request, read the current authoritative pose and use `try_plan` for a
+new path or `retarget` on the same mesh. A failed retarget preserves
+the existing path. The caller chooses when to retry or abandon it.
+Taking a request removes it regardless of the later query result.
+
+The queue is single-owner and preallocates one entry per slot. Submit
+and cancel take constant work. Taking k requests takes O(k) work without
+a full scan. See [Junction](../../examples/lockgate/README.md#four-way-junction)
+for a Linux and browser application that defers creating bodies until
+their route requests are served.

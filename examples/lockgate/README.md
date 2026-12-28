@@ -352,6 +352,59 @@ requires fewer contacts and lower worst and mean waits, minimum sampled
 spacing above 275 mm and at most 5 mm regression. The 300 mm bodies still
 overlap at times. These are observations for two finite arrival schedules.
 
+## Four-way junction
+
+Run `python3 examples/lockgate/junction.py` after building. This separate
+scenario uses the left bank, with no gate or bridge crossing. Two opposing
+flows move around the central wall and meet two perpendicular flows in the
+same space. The application chooses eight requests per wave, alternating
+start offsets and diagonal destinations. A plan must succeed before a
+dynamic Rapier ball enters the simulation. Arrival requires a measured
+distance below 0.30 m from its destination. The application removes the
+body there and releases all corridors at the end of the run.
+
+The [optional route queue](../../packages/nav/README.md#optional-route-request-queue)
+limits new searches to the caller's batch size. The script checks wait
+against an independent FIFO calculation. Each active body still updates
+one retained corridor per 40 ms tick and considers up to 12 neighbors
+within 1.2 m. The blend interpolates from target velocity toward Detour's
+suggestion. Rapier handles contacts with other balls and the fixed wall
+using eight substeps and zero gravity. The test fails if the neighbor cap
+could hide a pair closer than 0.4 m. Hash bucket scans and solver work
+still depend on local density.
+
+The export `lockgate_junction(key,count,interval,limit,blend,stats)` takes
+8–200 requests, 6–20 ticks between waves, 1–8 new plans per tick, a blend
+in [0,1] and 18 output floats in the order listed in junction.py. Native
+uses key zero and builds a new mesh. The browser uses the adopted key.
+The export returns false for invalid inputs or simulation errors. Check
+the arrival count as well because the simulation stops after 1,000 ticks.
+
+In a Linux x86-64 / Chromium 156 run, all bodies arrived. Each pair
+below gives native / browser. Wait is maximum request-to-admission delay
+in ticks. Last is the final arrival tick. Peak counts bodies inside the
+four-meter square centered at X 10, Z 5. Contact samples can count an
+ongoing contact on successive ticks.
+
+| Bodies | Wave interval | Batch | Blend | Wait | Last | Peak | Pair samples | Min spacing mm |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 8 | 4 | 0.45 | 1 | 219 / 222 | 37 / 37 | 1,549 / 1,565 | 283 / 283 |
+| 200 | 8 | 8 | 0 | 0 | 412 / 412 | 108 / 108 | 23,977 / 23,977 | 280 / 280 |
+| 200 | 8 | 8 | 0.45 | 0 | 430 / 452 | 85 / 92 | 21,177 / 20,839 | 286 / 282 |
+| 200 | 8 | 4 | 0.45 | 1 | 519 / 625 | 90 / 100 | 22,665 / 32,340 | 287 / 286 |
+| 200 | 12 | 2 | 0.45 | 3 | 550 / 510 | 50 / 52 | 10,041 / 9,137 | 287 / 286 |
+| 200 | 6 | 8 | 0.45 | 0 | 536 / 448 | 151 / 149 | 57,756 / 37,170 | 286 / 286 |
+| 200 | 6 | 1 | 0.45 | 55 | 424 / 479 | 101 / 101 | 21,427 / 24,163 | 286 / 283 |
+
+With eight requests every eight ticks and batch eight, adding avoidance
+reduced perpendicular contact samples from 7,612 on both hosts to
+6,059 / 5,799. The final arrival took longer. In the fastest arrival
+schedule, serving one plan per tick added up to 2.2 s of waiting and
+reduced pair samples but increased wall contacts. Both hosts reached
+196 simultaneously active bodies with batch eight. Spacing is sampled
+at tick boundaries among active bodies. The 300 mm balls can overlap.
+Count limits bound new planning work, not wall-clock time or congestion.
+
 ## Congested approach benchmark
 
 After the build run `python3 examples/lockgate/crowd.py`. It calls the

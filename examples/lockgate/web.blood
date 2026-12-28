@@ -64,3 +64,11 @@ priv fn renew(mut r:Routes,key:u32) -> bool needs { nav_web.Browser } {
     r.paths.clear()
     nav_web.Browser.passage(old,id,mut r.info)==-4
 }
+
+priv fn ground(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> bool needs { nav_web.Browser } {
+    let costs:Vec<f32> = []
+    let id=nav_web.Browser.plan(r.key,65535,0,0.5,[a.x,a.y,a.z,b.x,b.y,b.z],costs)
+    if id<=0 {return false}
+    r.paths.push(id)
+    true
+}

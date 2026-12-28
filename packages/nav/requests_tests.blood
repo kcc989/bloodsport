@@ -1,0 +1,26 @@
+namespace bloodsport.nav
+
+test "route queue coalesces revisions and preserves order across cancellation and reuse" {
+    assert route_queue(0) is .None && route_queue(65537) is .None
+    let .Some(q)=route_queue(4) else {assert false; return}
+    let a=RouteRequest {slot:2}
+    let b=RouteRequest {slot:0}
+    let c=RouteRequest {slot:3}
+    let d=RouteRequest {slot:1}
+    let newer=RouteRequest {slot:2,revision:90}
+    let out=Vec.filled(3,RouteRequest {slot:99})
+    assert q.submit(RouteRequest {slot:4}) is .Invalid
+    assert q.submit(a) is .Added && q.submit(b) is .Added
+    assert q.submit(c) is .Added && q.submit(d) is .Added
+    assert q.submit(newer) is .Replaced && q.pending()==4 && !q.cancel(a)
+    assert q.cancel(c) && !q.cancel(c) && q.cancel(d)
+    assert q.submit(c) is .Added && q.take(mut out[0..0])==0
+    assert q.take(mut out[0..1])==1 && out[0].slot==2 && out[0].revision==90
+    assert q.cancel(b) && q.submit(a) is .Added
+    assert q.take(mut out)==2 && out[0].slot==3 && out[1].slot==2 && out[2].slot==99
+    assert q.pending()==0 && q.take(mut out)==0
+    for i in 0..1000 {
+        assert q.submit(RouteRequest {slot:i%4,revision:i}) is .Added
+        assert q.take(mut out)==1 && out[0].slot==i%4 && out[0].revision==i
+    }
+}

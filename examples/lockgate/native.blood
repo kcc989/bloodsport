@@ -106,3 +106,10 @@ priv fn renew(mut r:Routes,key:u32) -> bool needs { bloodsport.nav.Detour } {
     r.paths.clear()
     retired && old.passage(mut r.info) is .Closed
 }
+
+priv fn ground(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> bool needs { bloodsport.nav.Detour } {
+    let costs:Vec<f32> = []
+    let .Ready(c)=r.mesh.try_plan(bloodsport.nav.Filter {radius:0.5},a,b,costs) else {return false}
+    r.paths.push(c)
+    true
+}
