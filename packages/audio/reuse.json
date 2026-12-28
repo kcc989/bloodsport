@@ -18,9 +18,12 @@
         "pkg/audio/core/fast_math.blood",
         "pkg/audio/core/resample.blood",
         "pkg/audio/core/ring.blood",
-        "pkg/audio/dsp/automation.blood"
+        "pkg/audio/dsp/automation.blood",
+        "pkg/audio/dsp/voice_pick.blood",
+        "pkg/audio/dsp/filters.blood",
+        "pkg/audio/dsp/fx/space.blood"
       ],
-      "integration": "unmodified source files checked against core.sha256, standalone package manifest, ring via extract-ring.sh with namespace adjustment, AutoCurve and auto_shape via extract-curve.sh with qualified math calls",
+      "integration": "unmodified source files checked against core.sha256, standalone package manifest, ring via extract-ring.sh with namespace adjustment, AutoCurve and auto_shape via extract-curve.sh with qualified math calls, extract-effects.sh selects the picker, SVF and delay with qualified public core helpers under bloodsport.audio.dsp",
       "license": "MIT"
     }
   ],

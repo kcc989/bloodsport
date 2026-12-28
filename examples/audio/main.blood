@@ -2,6 +2,15 @@ namespace audio_demo
 
 pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { audio.Error, std.sys.IoError } {
     verify_voices()?
+    let playback = audio.Buffer.silent(48000, 4096)
+    let start = std.perf.now_ns()
+    assert render_app(mut playback.samples)
+    let cost = std.perf.now_ns() - start
+    assert playback.samples[0] > 0.17 && playback.samples[1] > 0.08
+    assert playback.samples[1024] < 0.05 && playback.samples[1920] > 0.001
+    let floats = audio.encode_wav_f32(playback)?
+    std.sys.Fs.write("spatial.wav", floats)?
+    std.sys.Stdio.write_out("4096 spatial frames with delay and priority cue ${cost} ns\n")?
     let src = audio.Buffer.silent(24000, 2400)
     src.samples[1200] = 0.5
     src.samples[1201] = -0.25

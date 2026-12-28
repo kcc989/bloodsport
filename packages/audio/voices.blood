@@ -21,6 +21,7 @@ priv struct Change {
 @derive(Copy)
 priv struct Slot {
     generation: u64 = 0
+    priority: u8 = 0
     clip: u64 = 0
     bus: u64 = 0
     emitter: Option<Emitter> = .None
@@ -223,4 +224,28 @@ pub fn saturate(mut bus: audio.Buffer, drive: f32, wet: f32) -> bool {
         bus.samples[i] = v * (1.0 - wet) + fx * wet
     }
     true
+}
+
+/// Immediate admission only. Scheduled future reservations are protected.
+/// Strictly higher priority may replace one lower-priority playing voice.
+pub fn Mixer.play_priority(mut m: Mixer, clip: u64, gain: f32, priority: u8) -> Option<Voice> {
+    let now = m.cursor
+    if clip >= m.clips.len() || !(gain >= 0.0 && gain <= 16.0) { return .None }
+    let frames = m.clips[clip].frames()
+    if frames > std.u64.MAX - now { return .None }
+    if m.play(clip, now, gain) is .Some(v) {
+        m.slots[v.index].priority = priority
+        return .Some(v)
+    }
+    let i = bloodsport.audio.dsp.pick_voice_slot(m.slots.view_of(), { s => true }, { s =>
+        if s.priority >= priority || s.start > now || s.generation == std.u64.MAX { 0u32 } else {
+            let age = std.num.min(now - s.start, 16777215u64)
+            (255u32 - s.priority.to_u32()) * 16777216u32 + age.to_u32()
+        }
+    })
+    let victim = m.slots[i]
+    if victim.priority >= priority || victim.start > now || victim.generation == std.u64.MAX { return .None }
+    let generation = victim.generation + 1
+    m.slots[i] = Slot { generation, clip, start: now, end: now + frames, gain, priority }
+    .Some(Voice { owner: m.owner, index: i, generation })
 }

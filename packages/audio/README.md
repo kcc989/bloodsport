@@ -157,3 +157,31 @@ each format via the CLI, then compares each sample from native Blood with
 the resulting PCM16 bytes. FFmpeg 7.1.5 on Debian yielded 12,000 frames
 for FLAC, 12,992 Vorbis, 12,000 Opus and 12,719 MP3. The native FLAC-derived
 WAV decode and copy took 73 µs in one run, excluding the offline conversion.
+
+### Priority cues and delay sends
+
+`Mixer.play` continues to reject full pools. `Mixer.play_priority(clip, gain,
+priority)` requests immediate playback. A free slot always wins. Otherwise
+only a strictly lower priority playing voice can be stolen. Ordinary voices
+have priority zero and future reservations stay protected. Lowest priority
+loses first, then greatest age (saturating at 16,777,215 frames), then lowest
+slot index. A successful steal invalidates the victim immediately and resets
+automation, placement and routing. This is a hard cut. Schedule your own fade
+before releasing a voice if discontinuities are undesirable.
+
+`delay(ms, feedback)` prepares Blood's 48 kHz PingPongDelay with 20–1300 ms
+delay, feedback 0–0.82 and two fixed 65,536-sample lines. Call
+`delay.process(mut bus, wet)` on successive blocks, including silent ones to
+render the tail. Wet ranges from 0 to 1. Invalid controls or samples outside
+±32 reject a block. Reset clears filter and delay state. Check headroom before
+submission. The implementation reuses the pinned MIT Blood voice picker,
+Cytomic filters and tape delay. Regenerate effect_core.blood with
+`packages/audio/extract-effects.sh` using a full Blood checkout in BLOOD_SOURCE
+or the pinned downloads.
+
+The audio app routes a moving emitter through a delay bus, rotates the
+listener and replaces a low-priority cue while another source keeps playing.
+One native run rendered 4,096 frames in 543 µs including setup. The release
+app produces target/spatial.wav. The Chromium fixture renders the same app
+as Blood WASM through an AudioWorklet and compares every output sample
+against that native float WAV. The measured maximum difference was zero.
