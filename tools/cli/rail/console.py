@@ -52,7 +52,7 @@ def provenance(app):
 
 
 def check_capture(replay):
-    data = read(replay/"actions.json")
+    data = MAP.read(replay/"actions.json")
     _, marks = project(data)
     saved = read(replay/"receipt.json")
     require(type(saved) is dict and saved.get("format") == "rail.capture.1"
@@ -154,11 +154,11 @@ def run(app, output, host, replay):
         out = tmp/"result"
         out.mkdir()
         inputs = [dict(elapsed_ms=0 if k & 2 else 100, green=bool(k & 1)) for k in keys]
-        write(out/"actions.json", data)
+        (out/"actions.json").write_bytes(MAP.encode(data))
         write(out/"inputs.json", inputs)
         for command in (["run","--inputs","inputs.json","--record","trace.json"],
                         ["replay","trace.json","--from-tick","20"]):
-            subprocess.run([CLI, *command, "--project", app, "--isolated"], cwd=out,
+            subprocess.run([sys.executable, CLI, *command, "--project", app, "--isolated"], cwd=out,
                            stdout=sys.stderr, timeout=120, check=True)
         trace = json.loads((out/"trace.json").read_bytes())
         require(trace["inputs"] == inputs, "CLI inputs changed")

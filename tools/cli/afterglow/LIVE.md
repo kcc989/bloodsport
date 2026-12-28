@@ -1,5 +1,7 @@
 # Record a live Afterglow jump
 
+[Install this adapter outside the checkout](../recording/README.md#run-both-optional-examples) with the shared recorder.
+
 Start with the [installed studio and tool paths](README.md#reproduce-a-motion-and-audio-regression)
 on Linux. Use a trusted build, a local graphical session and a new output
 directory. The native preview also requires SDL2 development headers and

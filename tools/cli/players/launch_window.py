@@ -1,47 +1,23 @@
 #!/usr/bin/env python3
 """Drive only a private Xvfb display and sample the SDL launch window."""
-from contextlib import contextmanager
 import ctypes as c
 import json
 import os
 from pathlib import Path
 import re
-import select
-import struct
 import subprocess
 import sys
-import tempfile
 import time
 
 from PIL import ImageGrab
 
 import launch_shared
+from private_display import private_display
 from transport import emit
 
 ROOT = Path(__file__).resolve().parents[3]
 NATIVE = ROOT / "target/interactive-platform/native"
 GPU = Path(os.environ.get("WGPU_HOME", ROOT / ".tools/wgpu-v29.0.1.1"))
-
-
-@contextmanager
-def private_display():
-    # FamilyWild matches the display number allocated by -displayfd.
-    with tempfile.TemporaryDirectory() as tmp:
-        auth = Path(tmp) / "auth"
-        cookie = os.urandom(16)
-        auth.write_bytes(struct.pack(">HHHH", 65535, 0, 0, 18) + b"MIT-MAGIC-COOKIE-1"
-                         + struct.pack(">H", 16) + cookie)
-        with subprocess.Popen(["Xvfb", "-displayfd", "1", "-auth", auth, "-nolisten", "tcp",
-                               "-screen", "0", "1024x768x24", "-noreset"], stdout=subprocess.PIPE) as host:
-            try:
-                if not select.select([host.stdout], [], [], 10)[0]:
-                    raise RuntimeError("Xvfb startup timeout")
-                display = ":" + str(int(host.stdout.readline()))
-                os.environ.update(DISPLAY=display, XAUTHORITY=str(auth), SDL_VIDEODRIVER="x11")
-                yield display
-            finally:
-                host.terminate()
-                host.wait(timeout=5)
 
 
 def run(display, proc, request, shared):
