@@ -1,0 +1,27 @@
+namespace gfx
+
+/// Unnormalized world direction for a top-left-origin pointer. The origin is
+/// camera.eye.xyz. The caller chooses the query API, filter and distance.
+pub fn screen_direction(c: Camera, w: u32, h: u32, x: f32, y: f32) -> Option<[f32; 3]> {
+    if w == 0 || h == 0 || !(x >= 0.0 && x < w.to_f32() && y >= 0.0 && y < h.to_f32()) ||
+        !(c.right[3] > 0.0 && c.up[3] > 0.0) { return .None }
+    let dx = (2.0*x/w.to_f32()-1.0)/c.right[3]
+    let dy = (1.0-2.0*y/h.to_f32())/c.up[3]
+    let d = [0.0f32; 3]
+    for i in 0..3 {
+        d[i] = c.forward[i] + dx*c.right[i] + dy*c.up[i]
+        if !std.f32.is_finite(d[i]) { return .None }
+    }
+    .Some(d)
+}
+
+test "inverse projection uses top left origin and projection scales" {
+    let c = Camera { right:[1.0,0.0,0.0,1.0], up:[0.0,1.0,0.0,2.0]
+        forward:[0.0,0.0,-1.0,0.1], eye:[0.0,0.0,3.0,10.0] }
+    let .Some(a) = screen_direction(c,640,320,0.0,0.0) else { assert false
+        return }
+    assert a[0] == -1.0 && a[1] == 0.5 && a[2] == -1.0
+    assert screen_direction(c,640,320,640.0,1.0) is .None
+    assert screen_direction(c,0,320,0.0,0.0) is .None
+    assert screen_direction(c,640,320,std.f32.NAN,1.0) is .None
+}

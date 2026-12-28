@@ -1,0 +1,8 @@
+Package {
+    name: "mesh_demo"
+    deps: [Dep { name: "bloodshot" }, Dep { name: "assets" }, Dep { name: "gfx" },
+           Dep { name: "physics", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["mesh_decode","mesh_material","mesh_camera","map_setup","lab_*"]
+    }
+}

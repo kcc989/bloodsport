@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Collider lab · Bloodsport</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090f1b;color:#eff9ff;font:14px system-ui}
+canvas{display:block;width:100vw;height:100vh;touch-action:none;cursor:crosshair}
+header,footer{position:fixed;left:3vw;right:3vw;display:flex;align-items:center;justify-content:space-between;pointer-events:none}
+header{top:4vh}footer{bottom:4vh;color:#b5cce1}
+strong{font-size:22px;letter-spacing:-.6px}
+button{pointer-events:auto;background:#162940;color:#def1ff;border:1px solid #416280;padding:8px 12px;border-radius:6px;font:inherit;cursor:pointer}
+button[aria-pressed=true]{color:#63edd1;border-color:#63edd1}
+output{font:13px monospace;color:#63edd1}
+@media(max-width:700px){footer span,header strong{display:none} button{padding:6px 7px}}
+</style>
+<canvas aria-label="Select a moving box to launch it"></canvas>
+<header><strong>Collider lab</strong><div>
+<button id="play">Play</button>
+<button id="step">Step</button>
+<button id="wire" aria-pressed="true">Wireframe</button>
+<button id="fx" aria-pressed="true">Contour</button>
+<button id="save">Save raw</button>
+<button id="reset">Reset</button>
+</div></header>
+<footer><output>Loading</output><span>Click a box to launch · ← → orbit</span></footer>
+<script type="module" src="app.js"></script>
