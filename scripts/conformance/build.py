@@ -1,19 +1,16 @@
 """Build a trusted external trace application using only a local kit and app files."""
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 
+from rebuild import compile_targets, run
+
 here = Path(__file__).resolve().parent
 root = here.parents[1]
-
-
-def run(*args, **options):
-    subprocess.run(args, check=True, **options)
 
 
 def verify_graph(project, config):
@@ -75,47 +72,16 @@ def build(app, project, archive):
     (project / "workspace.blood").write_text(
         'Workspace { toolchain: "0.0.25", members: ' + json.dumps(["app", *members]) + ' }\n')
     verify_graph(project, config)
-    run("blood", "check", cwd=project)
-    wasm = "wasm32-unknown-unknown"
-    if steering:
-        if not os.getenv("WASI_SDK_PATH"):
-            raise ValueError("set WASI_SDK_PATH to the absolute WASI SDK 25 prefix")
-        run("sh", "packages/nav/build.sh", cwd=sdk)
-        run("sh", "backends/nav-web/build-steering.sh", cwd=sdk)
-        shutil.copy(sdk / "target/avoid.wasm", web)
-        shutil.copy(sdk / "backends/nav-web/steering.mjs", web)
-    if "physics" in config["packages"]:
-        solver = sdk / "backends/physics-rapier"
-        target = Path(os.environ.get("CARGO_TARGET_DIR", project / "cargo")).resolve()
-        cargo = ["cargo", "build", "--locked", "--release", "--target-dir", target]
-        run(*cargo, cwd=solver)
-        native = sdk / "packages/physics/native"
-        native.mkdir()
-        shutil.copy(target / "release/libbloodsport_rapier.a", native)
-        run(*cargo, "--target", wasm, cwd=solver)
-        shutil.copyfile(target / wasm / "release/bloodsport_rapier.wasm", web / "solver.wasm")
-    run("blood", "build", name, "--emit", "cdylib", "--emit-header", "trace.h",
-        "-o", "libtrace.so", cwd=project)
-    manifest = src / "package.blood"
-    manifests = [manifest]
-    if steering:
-        manifests.append(sdk / "packages/nav/package.blood")
-    original = {path: path.read_bytes() for path in manifests}
-    try:
-        if (app / "package.web").exists():
-            shutil.copyfile(app / "package.web", manifest)
-        if steering:
-            shutil.copyfile(sdk / "packages/nav/package.web", manifests[1])
-        verify_graph(project, config)
-        run("blood", "build", name, "--target", wasm, "--emit", "cdylib",
-            "-o", "web/app.wasm", cwd=project)
-    finally:
-        for path, data in original.items():
-            path.write_bytes(data)
+    if (app / "package.web").is_file():
+        shutil.copyfile(app / "package.web", src / "package.web")
+    if not steering:
+        for script in ("check.py", "rebuild.py"):
+            shutil.copy(here / script, project)
+        shutil.copy(here / ("indexed.c" if indexed else "capture.c"), project / "capture.c")
+    compile_targets(project, config, verify_graph)
     if steering:
         shutil.copy(app / "index.html", web)
         return
-    wgpu = Path(os.environ["WGPU_HOME"]).resolve()
     shader = sdk / "vendor/bloodshot/src/linux"
     js = sdk / "backends/gfx-web"
     resources = ([here / "indexed.js", js / "list.js", js / "list.wgsl"] if indexed else
@@ -123,11 +89,6 @@ def build(app, project, archive):
     for path in (here / "index.html", *resources, sdk / "vendor/bloodshot/LICENSE",
                  sdk / "vendor/bloodshot/THIRD-PARTY-NOTICES.md"):
         shutil.copy(path, web)
-    shutil.copy(here / ("indexed.c" if indexed else "capture.c"), project / "capture.c")
-    run("clang", "-std=c23", "-I" + str(wgpu / "include"), "-Isdk/backends/gfx-wgpu",
-        "-I" + str(shader), "--embed-dir=" + str(shader), "--embed-dir=" + str(js),
-        "-DFRAME=" + name + "_Frame", "capture.c", "-L" + str(wgpu / "lib"),
-        "-lwgpu_native", "-o", "capture", cwd=project)
 
 
 if __name__ == "__main__":

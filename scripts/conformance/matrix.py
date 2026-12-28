@@ -26,7 +26,7 @@ def sha(path):
 def artifacts(app, report):
     # Use fixed paths and directories, never filenames supplied by the report.
     paths = [app / p for p in ("report.json", "workspace.blood", "libtrace.so", "trace.h",
-                                "capture", "capture.c")]
+                                "capture", "capture.c", "rebuild.py", "check.py")]
     for sub in ("app", "sdk", "web"):
         paths.extend(p for p in (app / sub).rglob("*") if p.is_file())
     for i in range(len(report["scenarios"])):
@@ -98,7 +98,9 @@ def main(folder):
         client = folder / name
         subprocess.run([sys.executable, here / "build.py", application, client, "--archive", archive],
                        check=True, timeout=420 if name == "glider" else 120)
-        subprocess.run([sys.executable, here / "check.py", client], check=True, timeout=120)
+        if name == "glider":
+            subprocess.run(["blood", "test", "app"], cwd=client, check=True, timeout=120)
+        subprocess.run([sys.executable, client / "check.py", client], check=True, timeout=120)
     summary = verify(folder, digest, revision)
     summary["platform"] = dict(system=platform.system(), architecture=platform.machine(),
                                blood=subprocess.check_output(["blood", "--version"], text=True).strip(),

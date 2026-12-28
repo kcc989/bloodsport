@@ -23,7 +23,7 @@ class SelectionTests(unittest.TestCase):
             app = sdk.parent
             (app / "web").mkdir()
             for path in ("libtrace.so", "web/app.wasm", "capture", "trace.h", "capture.c",
-                         "workspace.blood", "native-0.png", "browser-0.png"):
+                         "workspace.blood", "rebuild.py", "check.py", "native-0.png", "browser-0.png"):
                 (app / path).write_bytes(b"fixture")
             (app / "web/conformance.json").write_text(json.dumps(dict(
                 name=name, frames=1, scenarios=[dict(label="case", capture=0)])))
