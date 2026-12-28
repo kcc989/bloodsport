@@ -38,7 +38,7 @@
       "path": "src/core/luma.blood",
       "sha256": "7c8a8bbcd49216eb848d99e4fa1c2c5b53af3cf29deaa0afddcc1217dee0df66",
       "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
-      "method": "Extract linear-light mix_color with the independent ParticleColor record."
+      "method": "Extract linear-light mix_color with the independent ParticleColor record. Port the Rec.709 weights of luma709_f32 to packages/gfx/edge_aa.wgsl for spatial edge detection. See field/SPAN.md for comparisons."
     },
     {
       "path": "src/mac/shaders/particle.metal.inc",

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>Span · Spatial anti-aliasing</title>
+<link rel="icon" href="data:,">
+<style>
+body {background:#101325;color:#f5e7da;font:14px system-ui;margin:0}
+main {width:640px;margin:10px auto}
+header,section,label {display:flex;align-items:center;justify-content:space-between}
+strong {letter-spacing:.28em}
+canvas {display:block;margin:10px auto}
+output {color:#f4be9a;font:12px monospace}
+label {gap:6px}
+input {accent-color:#ffa371;width:100px;margin:0}
+button,select {background:#30273d;color:inherit;border:0;border-radius:6px;padding:7px 10px;cursor:pointer}
+section {margin-top:10px}
+</style>
+<main>
+<header><strong>SPAN</strong><output>Preparing bridge…</output></header>
+<canvas width="640" height="384" aria-label="Cable-stayed bridge at sunset or a high-contrast test chart"></canvas>
+<section>
+<label>Scene <select id="scene"><option value="0">Bridge</option><option value="1">Line chart</option></select></label>
+<label>View <select id="mode"><option value="0">Untreated</option><option value="1" selected>Edge filter</option><option value="2">4 × 4 reference</option></select></label>
+<button id="reset">Reset</button>
+</section>
+<section>
+<label>Strength <input id="strength" type="range" min="0" max="100" value="100"></label>
+<label>Threshold <input id="threshold" type="range" min="0" max="100" value="3"></label>
+<label>Preserve thin lines <input id="preserve" type="range" min="0" max="100" value="50"></label>
+</section>
+</main>
+<script type="module" src="span.js"></script>
+</html>
