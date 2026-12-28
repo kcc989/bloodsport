@@ -4,6 +4,7 @@ mod capsule;
 mod checkpoint;
 mod geometry;
 mod interaction;
+mod persistence;
 use interaction::{Events, Sweep, Transition};
 use std::{
     cell::RefCell,
@@ -11,11 +12,14 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
 };
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct World {
     gravity: Vector<Real>,
+    #[serde(skip)]
     geometry: geometry::Geometry,
+    #[serde(skip)]
     previous: BTreeMap<u32, u32>,
+    #[serde(skip)]
     pipeline: PhysicsPipeline,
     islands: IslandManager,
     broad: BroadPhaseMultiSap,
@@ -25,13 +29,19 @@ struct World {
     joints: ImpulseJointSet,
     links: BTreeMap<u32, ImpulseJointHandle>,
     removed: BTreeMap<(u32, u32), u32>,
+    #[serde(skip)]
     transitions: Vec<Transition>,
+    #[serde(skip)]
     hits: Vec<Sweep>,
+    #[serde(skip)]
     motion: capsule::Motion,
     multibody: MultibodyJointSet,
     ccd: CCDSolver,
+    #[serde(skip)]
     query: QueryPipeline,
+    #[serde(skip)]
     normal: Vector<Real>,
+    #[serde(skip)]
     dirty: bool,
     ids: BTreeMap<u32, (RigidBodyHandle, ColliderHandle)>,
 }

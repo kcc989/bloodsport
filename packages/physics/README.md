@@ -171,8 +171,34 @@ stream, step duration and substep schedule alongside any replay.
 The adapter checks version 0x00160001 (Rapier 0.22.0 with enhanced
 determinism, schema 1). Record `physics.BACKEND` and
 `physics.CHECKPOINT_VERSION` with the application replay. The checkpoint
-is an in-memory handle scoped to this solver instance. There is no disk
-format, migration or cross-backend restore. Linux and Chromium each test
+is an in-memory handle scoped to this solver instance. Use the separate byte API below for disk saves. Linux and Chromium each test
 restoring twice, rejecting foreign handles and comparing 240 subsequent
 steps against an active contact simulation by vertical position and
 velocity bits and pair state. Batched queries remain open.
+
+
+## Durable local saves
+
+Call `world.save_bytes()` and write the returned bytes with your host's
+binary file API. `physics.World.load_bytes(data)` returns a fresh world or
+None. The SDK never opens files. Store application data and the mapping
+between your stable keys and zero-based live creation order alongside it.
+Use `body_at` and `joint_at` immediately after loading to reconstruct the
+mapping. Removing objects changes those ordinals. In-memory checkpoint
+rebind handles are deliberately unavailable after loading bytes.
+
+Use **trusted local files only**. The 16 MiB envelope carries a BSPORT
+signature, rapier3d/0.22.0+enhanced-determinism, version 0x00160001,
+architecture, total length, bounded fixed-width little-endian bincode data
+and CRC32. CRC detects accidental corruption. It provides no authentication.
+Rapier deserialization assumes valid internal structures. Do not accept
+arbitrary downloads or network payloads. Keep the same locked build and
+architecture. There is no schema migration. Scratch and prior event outputs
+are excluded as with in-memory checkpoints.
+
+The verification script needs Python 3 and, for web builds, Node. It writes
+a contacting world in one process and loads it in another for each target.
+It compares all 240 subsequent samples of height bits, vertical velocity
+bits and event count with uninterrupted execution. It also checks damaged,
+truncated and extended files. Chromium independently tests a second pair
+of WASM instances. See [the host fixture](../../examples/physics/disk.blood).

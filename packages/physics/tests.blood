@@ -374,3 +374,21 @@ test "pushing is opt-in and transfers momentum without stepping" {
         assert w.close()
     }
 }
+
+test "saved bytes reject corruption and restore independent joints and handles" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let desc = Description { motion: .Dynamic, shape: .Ball { radius: 0.5 } }
+        let a = w.add(desc).get()?
+        let b = w.add(desc).get()?
+        let link = w.attach(a, b, .Spherical, Vector { x: 1.0 }, Vector {}).get()?
+        let data = w.save_bytes().get()?
+        let copy = World.load_bytes(data).get()?
+        assert !copy.remove(a) && !copy.detach(link)
+        assert copy.detach(copy.joint_at(0).get()?)
+        assert copy.remove(copy.body_at(1).get()?)
+        assert w.close() && copy.close()
+        data[0] = 0
+        match World.load_bytes(data) { .None => {}, .Some(_) => { assert false } }
+    }
+}
