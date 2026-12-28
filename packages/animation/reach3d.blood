@@ -1,0 +1,84 @@
+namespace animation
+
+/// A planar two-link solve placed in 3D. Frames are world-space, with local
+/// +X along each link and +Z normal to the bend plane. Their axes are unit
+/// vectors even when stretch is enabled. The end is the achieved position.
+@derive(Copy)
+pub struct Reach3D {
+    pub upper: bloodshot.Transform3D
+    pub lower: bloodshot.Transform3D
+    pub end: bloodshot.V3
+}
+
+priv fn link_frame(origin: bloodshot.V3, ray: bloodshot.V3, across: bloodshot.V3,
+    normal: bloodshot.V3, angle: f64) -> bloodshot.Transform3D {
+    let x = ray.mul(std.f64.cos(angle).to_f32()).add(across.mul(std.f64.sin(angle).to_f32()))
+    bloodshot.Transform3D { origin, x, y: normal.cross(x), z: normal }
+}
+
+/// Pole is an absolute point on the preferred side for Positive bend.
+/// A coincident goal or collinear pole has no unique plane. In those cases
+/// return Geometry and let the caller choose an alternative direction.
+@budget(max_heap_allocs: 0)
+pub fn reach3d(root: bloodshot.V3, goal: bloodshot.V3, pole: bloodshot.V3,
+    upper: f32, lower: f32, options: bloodshot.TwoBoneOptions)
+    -> Reach3D fails { bloodshot.RigError } {
+    let line = goal.sub(root)
+    let ray = line.unit()
+    let perpendicular = pole.sub(root).unit().cross(ray)
+    if perpendicular.length() < 0.00001 { fail bloodshot.RigError { kind: bloodshot.RigErrorKind.Geometry } }
+    let normal = perpendicular.unit()
+    if !finite(ray) || !finite(normal) || ray.dot(ray) < 0.99 || normal.dot(normal) < 0.99 {
+        fail bloodshot.RigError { kind: bloodshot.RigErrorKind.Geometry }
+    }
+    // The upstream positive bend places the elbow on the negative Y side.
+    let across = normal.cross(ray)
+    let (a,b) = bloodshot.ik_two_bone(bloodshot.RigPoint {},
+        bloodshot.RigPoint { x: line.length().to_f64() },upper.to_f64(),lower.to_f64(),options)?
+    let mid = root.add(ray.mul(a.tip.x.to_f32())).add(across.mul(a.tip.y.to_f32()))
+    let end = root.add(ray.mul(b.tip.x.to_f32())).add(across.mul(b.tip.y.to_f32()))
+    Reach3D {
+        upper: link_frame(root,ray,across,normal,a.world_rad)
+        lower: link_frame(mid,ray,across,normal,b.world_rad)
+        end
+    }
+}
+
+test "moving roots keep a caller-supplied 3D contact with fixed link lengths" {
+    let goal = bloodshot.v3(0.5,0.0,-1.0)
+    let pole = bloodshot.v3(0.5,0.0,2.0)
+    let before = std.perf.heap_allocs()
+    for i in 0..60 {
+        let root = bloodshot.v3(i.to_f32()/60.0,1.5,-1.0)
+        let result = reach3d(root,goal,pole,1.0,1.0,bloodshot.TwoBoneOptions {})?
+        assert result.lower.origin.z > -1.0
+        assert result.upper.point(bloodshot.v3(1.0,0.0,0.0)).sub(result.lower.origin).length() < 0.00001
+        assert result.lower.point(bloodshot.v3(1.0,0.0,0.0)).sub(goal).length() < 0.00001
+        assert result.end.sub(goal).length() < 0.00001
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+test "unreachable 3D goals, stretch and undefined planes" {
+    let root = bloodshot.v3(1.0,2.0,3.0)
+    let goal = bloodshot.v3(1.0,2.0,8.0)
+    let pole = bloodshot.v3(0.0,2.0,3.0)
+    let fixed = reach3d(root,goal,pole,1.0,2.0,bloodshot.TwoBoneOptions {})?
+    let stretched = reach3d(root,goal,pole,1.0,2.0,bloodshot.TwoBoneOptions { stretch: true })?
+    assert fixed.end.z == 6.0 && stretched.end.z == 8.0
+    for target in [root,goal] {
+        let rejected = try { let _ = reach3d(root,target,goal,1.0,2.0,bloodshot.TwoBoneOptions {})?; false }
+            catch { bloodshot.RigError { kind, .. } => kind == bloodshot.RigErrorKind.Geometry }
+        assert rejected
+    }
+}
+
+test "opposite bend switches the elbow across a non-axis-aligned plane" {
+    let root = bloodshot.v3(0.0,0.0,0.0)
+    let goal = bloodshot.v3(1.0,1.0,1.0)
+    let pole = bloodshot.v3(0.0,1.0,0.0)
+    let a = reach3d(root,goal,pole,1.0,1.0,bloodshot.TwoBoneOptions {})?
+    let b = reach3d(root,goal,pole,1.0,1.0,bloodshot.TwoBoneOptions { bend: bloodshot.IkBend.Negative })?
+    assert a.lower.origin.y > b.lower.origin.y
+    assert a.lower.origin.add(b.lower.origin).sub(goal).length() < 0.00001
+}

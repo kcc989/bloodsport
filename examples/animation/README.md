@@ -175,3 +175,23 @@ pose. No clock, collision response or contact state is implicit.
 
 The [indexed skin example](../skin/README.md) exercises the same palette
 evaluation on a 17-joint GLB in native code and browser WASM.
+
+### Optional 3D reach
+
+[check_contact](contact.blood) supplies 61 hip positions and an explicit
+stationary contact. It verifies the skinned toe, knee and hip at each frame.
+The application chooses the goal and pole. No terrain probe, gait detection
+or automatic foot locking occurs.
+
+`animation.reach3d` places the verified `bones.blood` two-link solver in a
+3D plane. A positive bend points toward the supplied pole. The returned
+world frames point along local +X. +Z is the plane normal. The frames are
+unit length even when stretch is requested, so use the achieved joint
+positions to recover stretched lengths. Unreachable goals follow Bloodshot's
+clamp, softness and stretch rules. If the goal coincides with the root or
+the normalized ray/pole cross product has length below 1e-5, choose another
+reference plane. The API returns a geometry error for those cases.
+
+Upstream `src/character/solve/ground_leg.blood` uses fixed rig indices and
+temporal filters over an entire take. This adapter uses the independent
+analytic kernel directly for single poses.

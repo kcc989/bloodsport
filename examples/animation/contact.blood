@@ -1,0 +1,24 @@
+namespace demo
+
+/// The application selects a stationary contact and supplies hip motion.
+/// Bind links are unit length along +X. Verify the actual skinned toe.
+priv fn check_contact() fails { bloodshot.RigError, animation.SkinError } {
+    let planted = bloodshot.v3(0.0,0.0,0.0)
+    let pole = bloodshot.v3(0.0,0.0,1.0)
+    let bind = [bloodshot.v3(0.0,0.0,0.0),bloodshot.v3(1.0,0.0,0.0),bloodshot.v3(2.0,0.0,0.0)]
+    let first = bloodshot.Influence { joints: [0u64;4], weights: [1.0f32,0.0,0.0,0.0] }
+    let second = bloodshot.Influence { joints: [1u64;4], weights: [1.0f32,0.0,0.0,0.0] }
+    let rows = [first,first,second]
+    let inverse = bloodshot.Transform3D.at(bloodshot.v3(-1.0,0.0,0.0))
+    let out = [bloodshot.v3(0.0,0.0,0.0);3]
+    for frame in 0u64..61u64 {
+        let seconds = frame.to_f32()/60.0
+        let hip = bloodshot.v3(seconds-0.5,1.25,0.0)
+        let pose = animation.reach3d(hip,planted,pole,1.0,1.0,bloodshot.TwoBoneOptions {})?
+        let palette = [pose.upper,pose.lower.compose(inverse)]
+        animation.skin_positions(bind,rows,palette,mut out)?
+        assert out[0].sub(hip).length() < 0.00001
+        assert out[1].sub(pose.lower.origin).length() < 0.00001
+        assert out[2].sub(planted).length() < 0.00001
+    }
+}
