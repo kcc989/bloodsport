@@ -49,6 +49,7 @@ before parsing.
 | Indexed and unindexed triangles | GLB, external JSON + one BIN | Float32 positions, optional normals, UV0, generated normals |
 | Static scene | Selected scene, hierarchy, matrix or TRS, multiple instances and materials | Base RGBA, metallic, roughness, texture on UV0, optional base-color KHR_texture_transform and wrap modes |
 | Prepared texture channels | UV0 and UV1, optional per-slot transform and factors | Five core texture slots, no PBR shading |
+| [Normal-map tangents](#regenerating-normal-map-tangents) | Per-corner frames from transformed UVs | Triangle meshes, explicit handling of singular UVs |
 | Vertex colors | GLB, float32 RGB and normalized uint8/uint16 RGBA | Dense COLOR_0 only |
 | Sparse positions | GLB and external JSON, dense and implicit zero bases | Static float32 VEC3 only |
 | Base texture | Embedded PNG, external PNG, generated JPEG, RGBA8 cook | PNG/JPEG signatures, optional offline Pillow host |
@@ -137,7 +138,7 @@ UV0 and UV1 support float32 and normalized unsigned byte or short VEC2
 accessors. Optional KHR_texture_transform selects its own set when present
 and overrides the slot's `texCoord`. UV2 and above and required extensions
 are rejected. UV baking does not modify the source mesh, skin, morph or
-tangent streams. No tangent basis is regenerated. A normal mapped draw
+tangent streams. Regeneration is a separate opt-in step. A normal mapped draw
 needs a basis appropriate to its actual UVs, especially with rotation,
 mirroring or an alternate set. The channel query does not implement
 extension shading, material animation, blending or a PBR renderer.
@@ -155,6 +156,79 @@ capture remains limited to TextureTransformTest. The separate `run.sh`
 check uses synthetic channel bindings on BoxTextured for normalized
 UV1, mirrored and overridden mappings, scalar factors, missing textures
 and malformed slots. It does not shade the data textures.
+
+## Regenerating normal-map tangents
+
+Use the [Blood cooker](../../packages/assets/tangents.blood) when a
+primitive lacks authored tangents or a changed UV mapping needs a new
+basis. Supply the **final normal texture** coordinates, in glTF's top-first
+convention. The prepared channel has already applied the UV selection and
+transform. Do not flip V again.
+
+```blood
+let mesh = file.mesh(0,0)?
+if file.texture_channel(0,0,.Normal)? is .Some(map) {
+    let frames = assets.corner_tangents(mesh,map.uvs.view_of(),.Reject)?
+    assert frames.values.len()==mesh.indices.len()
+}
+```
+
+Each result is a float4 per triangle corner. Reconstruct the bitangent as
+`cross(normal,tangent.xyz)*tangent.w` after orthonormalization. Source
+index `mesh.indices[i]` still addresses positions, normals, skin influences
+and morph deltas for corner `i`. Keep this correspondence when expanding
+vertices or splitting seams. The function leaves all input streams intact.
+It does not retarget authored tangent deltas to a new basis or run skinning.
+For changing surfaces, regenerate using the corresponding deformed geometry
+or supply a consistent transformed tangent stream.
+
+The cooker uses Bloodshot V3 operations to project each face's increasing-U
+direction onto the vertex tangent plane. Projected corner angles weight
+these unit vectors separately for each source index and handedness.
+Opposite orientations can share an input vertex without canceling each
+other. Split disconnected fans and hard seams in the input. This indexed
+algorithm does not perform general welding, topology grouping or quad
+processing. Budget two V3 accumulators per source vertex, a float4 per
+corner and optional face IDs. Vertices and corners are each limited to
+16,777,216. This is an allocating cook step.
+
+* `.Reject` fails on singular or numerically collapsed UV triangles.
+* `.Axis` chooses a deterministic perpendicular tangent with positive
+  handedness for those corners and lists their zero-based triangle IDs in
+  `fallback_faces`. This makes the missing direction explicit. A fallback
+  cannot recover normal-map detail on a collapsed parameterization.
+* Invalid indices, unusable normals, collapsed geometry, nonfinite input
+  at referenced corners and undefined tangent directions fail both policies.
+
+### Reference and render check
+
+Run `examples/assets/texture.sh --tangent` with the Linux
+[sampling dependencies](../../packages/assets/TEXTURES.md#reproduce-the-sampling-check).
+The [runner](tangent/run.sh) uses local files in `target/assets/tangent`
+or downloads the five [hash-pinned inputs](tangent/samples.sha256).
+It also accepts the existing normal PNG in `target/assets`. The C
+[reference adapter](tangent/reference.c) compiles unmodified
+[MikkTSpace](https://github.com/mmikk/MikkTSpace/tree/3e895b49d05ea07e4c2133156cfa94369e19e409)
+by Morten S. Mikkelsen, © 2011, zlib license, for the test only.
+The SDK and WASM client require no C reference dependency.
+
+The [Khronos NormalTangentTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/NormalTangentTest)
+by Ed Mackey, © 2018 Analytical Graphics, Inc., [CC0](https://creativecommons.org/publicdomain/zero/1.0/),
+has 3,983 vertices and 7,774 triangles without an authored TANGENT.
+The test compares all 23,322 corners with MikkTSpace for the original
+and a temporary U reflection followed by a 0.35-radian rotation and offset.
+Every sign matched. The maximum tangent vector distance was below 2.3e-7.
+This fixture does not establish general MikkTSpace equivalence.
+
+![Object normals with original UVs on the left and transformed UVs on the right](tangent/frames.png)
+
+The [shader](tangent/frames.wgsl) shows object-space normals from the
+linear normal texture with repeat sampling at level zero. It uses no
+lighting. On SwiftShader, native wgpu and Chromium WebGPU produced
+identical 384×384 RGBA8 results for each mapping. Native frames using
+the reference tangents matched exactly too. The check allows 1e-5
+vector error and two byte values per channel. The combined capture is
+written to `target/tangents.png`. Hardware GPU behavior is unverified.
 
 ## Sources and validation
 

@@ -1,0 +1,46 @@
+namespace texture_bridge
+
+priv fn pack_frames(json:[u8],bin:[u8],mut data:[f32]) -> u32 fails { bloodshot.Error } {
+    let input = bloodshot.BufferRange {uri:"NormalTangentTest0.bin",start:0,length:bin.len}
+    let file = assets.prepare_gltf(json,[input],bin,1048576)?
+    let mesh = file.mesh(0,0)?
+    let .Some(channel) = file.texture_channel(0,0,.Normal)? else { return 0 }
+    let .Some(image) = channel.external else { return 0 }
+    if channel.srgb || channel.normal_scale!=1.0 || assets.image_uri(json,image)?!="NormalTangentTest_Normal.png" ||
+        mesh.indices.len()!=23322 || mesh.positions.len()!=3983 { return 0 }
+    let frames = assets.corner_tangents(mesh,channel.uvs.view_of(),.Reject)?
+    for i in 0..mesh.indices.len() {
+        let k = mesh.indices[i].to_u64()
+        let p = mesh.positions[k]
+        let n = mesh.normals[k]
+        let uv = channel.uvs[k]
+        let at = 12*i
+        data[at] = p.x; data[at+1] = p.y; data[at+2] = p.z; data[at+3] = uv.u
+        data[at+4] = n.x; data[at+5] = n.y; data[at+6] = n.z; data[at+7] = uv.v
+        for j in 0..4 { data[at+8+j] = frames.values[i][j] }
+    }
+    mesh.indices.len().to_u32()
+}
+
+@export("frame_plan")
+pub fn frame_plan(json:[u8],bin:[u8],mut data:[f32],mut ops:[gfx.Command]) -> u32 {
+    if ops.len!=12 || data.len!=23322*12 { return 0 }
+    let count = try { pack_frames(json,bin,mut data)? } catch { _=>return 0 }
+    if count==0 { return 0 }
+    let size = count*48
+    ops[0] = gfx.color_texture(1,384,384)
+    ops[1] = gfx.sampled_texture(2,gfx.MipChain {width:2048,height:2048,source:size,levels:1,format:.RGBA8})
+    ops[2] = gfx.sampler(3,gfx.SamplerDesc {linear:true,repeat:true})
+    ops[3] = gfx.buffer(6,gfx.BufferDesc {bytes:size})
+    ops[4] = gfx.upload(6,0,0,size)
+    ops[5] = gfx.depth_texture(7,384,384)
+    ops[6] = gfx.pass_pipeline(4,gfx.PassPipeline {shader:0,offscreen:true,depth:true})
+    ops[7] = gfx.typed_group(5,gfx.BindDesc {pipeline:4,resources:[2,3,6,0]},
+        [.Sample2D,.Sampler,.Storage,.Empty])
+    ops[8] = gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:1,clear:0x101924ff},
+        depth:gfx.DepthAttachment {target:7}})
+    ops[9] = gfx.render(gfx.Render {group:5,vertices:count})
+    ops[10] = gfx.end_pass()
+    ops[11] = gfx.finish()
+    count
+}

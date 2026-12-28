@@ -1,0 +1,132 @@
+namespace assets
+
+@derive(Copy,Eq)
+pub enum DegenerateUV { Reject, Axis }
+
+/// One tangent per index occurrence. mesh.indices[i] remains the source
+/// for positions, normals, skin influences and morph data at corner i.
+pub struct CornerTangents {
+    pub values:Vec<[f32;4]>
+    pub fallback_faces:Vec<u32>
+}
+
+priv fn direction(a:bloodshot.V3) -> bloodshot.V3 fails { bloodshot.Error } {
+    let d = a.length()
+    if !std.f32.is_finite(d) || d<1.0e-18 {
+        fail bloodshot.Error { kind:.Verify,detail:"tangent: invalid or collapsed direction" }
+    }
+    a.mul(1.0/d)
+}
+
+priv fn planar(a:bloodshot.V3,n:bloodshot.V3) -> bloodshot.V3 fails { bloodshot.Error } {
+    direction(a.sub(n.mul(a.dot(n))))?
+}
+
+/// Bake using final normal-map coordinates, including any UV transform.
+/// Average projected unit derivatives by corner angle within each source
+/// index and orientation. No position welding across source indices.
+pub fn corner_tangents(mesh:bloodshot.Mesh3D,uv:[bloodshot.UV3D],policy:DegenerateUV)
+    -> CornerTangents fails { bloodshot.Error } {
+    let count = mesh.positions.len()
+    let ix = mesh.indices.view_of()
+    if count==0 || count>16777216 || mesh.normals.len()!=count || uv.len!=count ||
+        ix.len==0 || ix.len%3!=0 || ix.len>16777216 {
+        fail bloodshot.Error { kind:.Verify,detail:"tangent: inconsistent streams" }
+    }
+    let sums:Vec<bloodshot.V3> = Vec.with_capacity(count*2)
+    for i in 0..count*2 { sums.push(bloodshot.v3(0.0,0.0,0.0)) }
+    let result = CornerTangents {values:Vec.with_capacity(ix.len),fallback_faces:[]}
+    for f in 0..ix.len/3 {
+        let k = [ix[3*f].to_u64(),ix[3*f+1].to_u64(),ix[3*f+2].to_u64()]
+        for j in k {
+            if j>=count || !std.f32.is_finite(uv[j].u) || !std.f32.is_finite(uv[j].v) {
+                fail bloodshot.Error { kind:.Verify,detail:"tangent: invalid index or UV" }
+            }
+        }
+        let e = mesh.positions[k[1]].sub(mesh.positions[k[0]])
+        let h = mesh.positions[k[2]].sub(mesh.positions[k[0]])
+        let face = direction(e.cross(h))?
+        let du = uv[k[1]].u-uv[k[0]].u
+        let dv = uv[k[1]].v-uv[k[0]].v
+        let su = uv[k[2]].u-uv[k[0]].u
+        let sv = uv[k[2]].v-uv[k[0]].v
+        let det = du*sv-dv*su
+        if !std.f32.is_finite(det) { fail bloodshot.Error { kind:.Verify,detail:"tangent: UV overflow" } }
+        let flat = det.abs()<=1.0e-7*((du*sv).abs()+(dv*su).abs())
+        if flat {
+            if policy==.Reject { fail bloodshot.Error { kind:.Verify,detail:"tangent: degenerate UV" } }
+            result.fallback_faces.push(f.to_u32())
+        }
+        let derivative = e.mul(sv).sub(h.mul(dv)).mul(if det<0.0 { -1.0 } else { 1.0 })
+        for j in 0..3 {
+            let vertex = k[j]
+            let n = direction(mesh.normals[vertex])?
+            if flat {
+                let axis = if n.x.abs()<0.8 { bloodshot.v3(1.0,0.0,0.0) } else { bloodshot.v3(0.0,1.0,0.0) }
+                let t = planar(axis,n)?
+                result.values.push([t.x,t.y,t.z,0.0])
+                continue
+            }
+            let a = planar(mesh.positions[k[(j+1)%3]].sub(mesh.positions[vertex]),n)?
+            let b = planar(mesh.positions[k[(j+2)%3]].sub(mesh.positions[vertex]),n)?
+            let angle = std.f32.atan2(a.cross(b).length(),a.dot(b))
+            let t = planar(derivative,n)?
+            let facing = n.dot(face)
+            if facing.abs()<1.0e-7 { fail bloodshot.Error { kind:.Verify,detail:"tangent: undefined orientation" } }
+            let negative = (det<0.0)!=(facing<0.0)
+            let slot = 2*vertex+if negative { 1u64 } else { 0u64 }
+            sums[slot] = sums[slot].add(t.mul(angle))
+            result.values.push([0.0,0.0,0.0,if negative { -1.0 } else { 1.0 }])
+        }
+    }
+    for i in 0..ix.len {
+        let sign = result.values[i][3]
+        if sign==0.0 { result.values[i][3] = 1.0; continue }
+        let slot = 2*ix[i].to_u64()+if sign<0.0 { 1u64 } else { 0u64 }
+        let t = direction(sums[slot])?
+        result.values[i] = [t.x,t.y,t.z,sign]
+    }
+    move result
+}
+
+test "mirrored seam retains two frames for the same source vertex" {
+    let mesh = bloodshot.Mesh3D {indices:[0,1,2,0,2,3]}
+    let n = bloodshot.v3(0.0,0.0,1.0)
+    for p in [bloodshot.v3(0.0,0.0,0.0),bloodshot.v3(1.0,0.0,0.0),
+        bloodshot.v3(0.0,1.0,0.0),bloodshot.v3(-1.0,0.0,0.0)] {
+        mesh.vertex(p,n,0.0,0.0)
+    }
+    let uv = [bloodshot.UV3D {u:0.0,v:0.0},bloodshot.UV3D {u:1.0,v:0.0},
+        bloodshot.UV3D {u:0.0,v:1.0},bloodshot.UV3D {u:1.0,v:0.0}]
+    let r = corner_tangents(mesh,uv,.Reject)?
+    assert r.values[0][0]==1.0 && r.values[0][3]==1.0
+    assert r.values[3][0]==-1.0 && r.values[3][3]==-1.0
+    uv[3] = uv[2]
+    let rejected = try { let _ = corner_tangents(mesh,uv,.Reject)?; false } catch { _=>true }
+    assert rejected
+    let fixed = corner_tangents(mesh,uv,.Axis)?
+    assert fixed.fallback_faces.len()==1 && fixed.fallback_faces[0]==1 && fixed.values[3][3]==1.0
+    mesh.indices[3] = 4
+    let invalid = try { let _ = corner_tangents(mesh,uv,.Axis)?; false } catch { _=>true }
+    assert invalid
+}
+
+test "rotated UV frame respects vertex normals and keeps corner source correspondence" {
+    let mesh = bloodshot.Mesh3D {indices:[2,0,1]}
+    let n = bloodshot.v3(0.0,0.0,-2.0)
+    for p in [bloodshot.v3(0.0,0.0,0.0),bloodshot.v3(1.0,0.0,0.0),bloodshot.v3(0.0,1.0,0.0)] {
+        mesh.vertex(p,n,0.4,0.6)
+    }
+    let uv = [bloodshot.UV3D {u:0.0,v:0.0},bloodshot.UV3D {u:0.0,v:2.0},
+        bloodshot.UV3D {u:-3.0,v:0.0}]
+    let r = corner_tangents(mesh,uv,.Reject)?
+    assert r.fallback_faces.len()==0 && mesh.indices[0]==2 && mesh.uvs[0].u==0.4
+    for t in r.values.view_of() { assert t[1]==-1.0 && t[3]==-1.0 }
+    mesh.normals[0] = bloodshot.v3(0.0,0.0,0.0)
+    let invalid = try { let _ = corner_tangents(mesh,uv,.Axis)?; false } catch { _=>true }
+    assert invalid
+    mesh.normals[0] = n
+    mesh.positions[1] = mesh.positions[0]
+    let collapsed = try { let _ = corner_tangents(mesh,uv,.Axis)?; false } catch { _=>true }
+    assert collapsed
+}
