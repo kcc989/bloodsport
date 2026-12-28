@@ -26,7 +26,7 @@ struct Connections {
 bool add_tile(Mesh& owner, const Bake& cfg, const float* positions, int vertexCount,
               const std::vector<int>& indices, const Connections& links, int x, int z,
               const float* low, const float* high, int& polygons,
-              const Blocker* boxes, size_t boxCount, const TileSet& prior, const Surface* surfaces, const Permissions& permissions) {
+              const Blocker* boxes, size_t boxCount, const TileSet& prior, const Surface* surfaces, const Permissions& permissions, int budget) {
     rcContext ctx(false);
     const int border = int(cfg.radius) + 3;
     const int side = int(cfg.tile) + 2*border;
@@ -66,6 +66,7 @@ bool add_tile(Mesh& owner, const Bake& cfg, const float* positions, int vertexCo
         ++owner.tiles;
         return true;
     }
+    if (owner.rasterized >= budget) return false;
     owner.cache.push_back(tile);
     ++owner.rasterized;
     rcHeightfield solid;
@@ -182,7 +183,7 @@ std::vector<uint8_t> encode(const Bake&, const float*, size_t, const uint32_t*, 
 
 uint64_t construct(const Bake* cfg, const float* xyz, size_t n,
     const uint32_t* indices, size_t ni, const Link* links, size_t count,
-    const Blocker* boxes, size_t boxCount, uint64_t old, const Surface* surfaces = nullptr) noexcept try {
+    const Blocker* boxes, size_t boxCount, uint64_t old, const Surface* surfaces = nullptr, int budget = 64) noexcept try {
     if (boxCount > 256 || (boxCount && !boxes)) return 0;
     for (size_t i = 0; i < boxCount; ++i) {
         auto lo = boxes[i].low, hi = boxes[i].high;
@@ -259,7 +260,7 @@ uint64_t construct(const Bake* cfg, const float* xyz, size_t n,
     int polygons = 0;
     for (int z = 0; z < h; ++z)
         for (int x = 0; x < w; ++x)
-            if (!add_tile(*owner, *cfg, xyz, int(n/3), tris, c, x, z, low, high, polygons, boxes, boxCount, prior, surfaces, permissions)) return 0;
+            if (!add_tile(*owner, *cfg, xyz, int(n/3), tris, c, x, z, low, high, polygons, boxes, boxCount, prior, surfaces, permissions, budget)) return 0;
     if (!polygons || !connected(owner->mesh, ids) || !owner->prepare(polygons+int(count))) return 0;
     owner->recipe = encode(*cfg, xyz, n, indices, ni, links, count, boxes, boxCount, surfaces);
     if (!old) return retain(std::move(owner));
