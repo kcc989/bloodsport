@@ -118,6 +118,9 @@ print("native max error",peak,flush=True)
 assert peak<2e-6
 (web/"case.json").write_text(json.dumps(dict(samples=sample,reference=reference,streams=packed,indices=read(9))))
 
+from sparse import test_prepared
+test_prepared(bound,binary,encode,sample,reference,web)
+
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
     Thread(target=server.serve_forever,daemon=True).start()
     browser = p.chromium.launch(executable_path="/usr/bin/chromium",args=[

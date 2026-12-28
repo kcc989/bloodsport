@@ -26,7 +26,7 @@ The adapter reuses the pinned Bloodshot GLB parser and finite vector reads,
 the skin adapter's bounds checks, and the existing Hermite evaluator.
 The loader accepts dense float32 VEC3 target attributes and float32 scalar
 weights. Missing channels add zero. It limits each primitive to 256 targets
-and 4,194,304 vertex-target pairs. Bound input sizes separately. The morph
+and 4,194,304 vertex-target pairs. Bound input sizes separately. The direct morph
 path excludes sparse accessors, multiple buffers, other nodes' weight tracks
 in a combined skin clip and required extensions. The standalone loader
 reads the selected weights and does not evaluate unrelated channels.
@@ -65,3 +65,28 @@ image shows the original cube in mesh space scaled by 100 with a test
 material. It uses GPU readback followed by the existing indexed WebGPU
 mesh target. This is a conformance example, with no hardware GPU timing
 or production GPU morph pipeline claim.
+
+## Owned sparse and multi-buffer path
+
+Use [asset preparation](../../assets/README.md#preparing-sparse-and-multi-buffer-inputs)
+for sparse or split inputs. The [fixture adapter](sparse.py) takes the
+temporary one-joint cube and derives a sparse GLB and a two-buffer glTF
+from the same vertex values. It patches both skin attributes, three
+target channels and the weight animation. Buffers are supplied in reverse
+lookup order with a non-aligned first length. Both prepared outputs must
+match the original base color and 72 sets of skinned positions. Native
+tests also reject missing names, short data, insufficient budget, views
+that run outside one buffer, duplicate, descending or out-of-range
+indices and an oversized patch count.
+
+The benchmark measures one preparation, mesh, material and paired track
+selection plus 72 pose evaluations. Values are the median across 11
+batches of 25 complete calls. Timing excludes file I/O, WASM input copies,
+GPU work and presentation. Pose evaluation after import checks the Blood
+heap allocation counter. No new network asset is needed.
+
+| Input | Native µs | Chromium WASM µs | Maximum difference |
+| --- | ---: | ---: | ---: |
+| Dense GLB | 49.28 | 88 | 0 |
+| Sparse GLB | 67.42 | 108 | 0 |
+| Two-buffer sparse glTF | 69.25 | 108 | 0 |

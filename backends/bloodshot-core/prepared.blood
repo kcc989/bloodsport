@@ -1,0 +1,227 @@
+namespace bloodshot
+
+/// Each range names a caller-authorized slice in a shared input array.
+pub struct BufferRange { pub uri:str, pub start:u64, pub length:u64 }
+
+/// Own the parsed layout, original metadata and aligned, resolved bytes.
+/// Embedded image offsets are relative to binary, never the source file.
+pub struct PreparedGltf {
+    priv doc:GlbRoot
+    priv json:Vec<u8>
+    priv binary:Vec<u8>
+}
+
+priv fn aligned_append(size:u64, length:u64, limit:u64) -> u64 fails { Error } {
+    let offset = (size+3)/4*4
+    if offset > limit || length > limit-offset { fail invalid("prepare: binary budget") }
+    offset
+}
+
+priv fn layout_check(doc:GlbRoot, json:[u8]) fails { Error } {
+    let requirements = try { std.json.decode_bytes<SceneRequirements>(json)? }
+        catch { std.json.Bad { .. } => fail invalid("prepare: extension metadata") }
+    if doc.asset.version != "2.0" || requirements.extensionsRequired.len() != 0 ||
+        doc.buffers.len() == 0 || doc.buffers.len() > 256 { fail invalid("prepare: format or buffers") }
+    for v in doc.bufferViews {
+        if v.buffer >= doc.buffers.len() { fail invalid("prepare: buffer index") }
+        let size = doc.buffers[v.buffer].byteLength
+        if v.byteLength == 0 || v.byteOffset > size || v.byteLength > size-v.byteOffset {
+            fail invalid("prepare: view crosses source buffer")
+        }
+    }
+    for image in doc.images {
+        if image.bufferView is .Some(i) && i >= doc.bufferViews.len() { fail invalid("prepare: image view") }
+    }
+    for a in doc.accessors {
+        if a.bufferView >= doc.bufferViews.len() && a.bufferView != 18446744073709551615u64 {
+            fail invalid("prepare: accessor view")
+        }
+    }
+}
+
+priv fn copy_bytes(bytes:[u8]) -> Vec<u8> {
+    let output = std.bytes.Bytes.new()
+    output.push_bytes(bytes)
+    std.bytes.Bytes.into_vec(move output)
+}
+
+pub fn prepare_glb(data:[u8], limit:u64) -> PreparedGltf fails { Error } {
+    let (doc,start) = glb_document(data)?
+    let json = data[20..start-8]
+    layout_check(doc,json)?
+    let size = doc.buffers[0].byteLength
+    if size > limit || limit > 1073741824 { fail invalid("prepare: binary budget") }
+    let file = PreparedGltf { json:copy_bytes(json),binary:copy_bytes(data[start..start+size]),doc:move doc }
+    expand_sparse(mut file,limit)?
+    move file
+}
+
+pub fn prepare_external(json:[u8], ranges:[BufferRange], bytes:[u8], limit:u64)
+    -> PreparedGltf fails { Error } {
+    let doc = try { std.json.decode_bytes<GlbRoot>(json)? }
+        catch { std.json.Bad { .. } => fail invalid("prepare: malformed document") }
+    layout_check(doc,json)?
+    if ranges.len > 256 || limit > 1073741824 { fail invalid("prepare: budget") }
+    let bases = [0u64;256]
+    let binary = std.bytes.Bytes.new()
+    for i in 0..doc.buffers.len() {
+        let name = doc.buffers[i].uri ?? ""
+        let size = doc.buffers[i].byteLength
+        if name.len == 0 || size == 0 { fail invalid("prepare: empty URI or buffer") }
+        let found = false
+        for r in ranges {
+            if r.uri != name { continue }
+            if found || r.start > bytes.len || r.length > bytes.len-r.start || r.length < size {
+                fail invalid("prepare: duplicate or invalid source")
+            }
+            found = true
+            bases[i] = aligned_append(binary.len(),size,limit)?
+            while binary.len() < bases[i] { binary.push_bytes([0u8]) }
+            binary.push_bytes(bytes[r.start..r.start+size])
+        }
+        if !found { fail invalid("prepare: unresolved URI") }
+    }
+    for i in 0..doc.bufferViews.len() {
+        let source = doc.bufferViews[i].buffer
+        doc.bufferViews[i].byteOffset += bases[source]
+        doc.bufferViews[i].buffer = 0
+    }
+    let file = PreparedGltf { doc:move doc,json:copy_bytes(json),binary:std.bytes.Bytes.into_vec(move binary) }
+    expand_sparse(mut file,limit)?
+    move file
+}
+
+pub fn PreparedGltf.skin(file:PreparedGltf, node:u64, part:u64, clip:Option<u64>) -> SkinAsset fails { Error } {
+    let meta = binding_root(file.json.view_of())?
+    selected_skin(file.doc,meta,file.binary.view_of(),node,part,clip,.None)?
+}
+
+pub fn PreparedGltf.morph(file:PreparedGltf, node:u64, part:u64, clip:Option<u64>) -> MorphAsset fails { Error } {
+    selected_morph(file.doc,file.json.view_of(),file.binary.view_of(),node,part,clip)?
+}
+
+pub fn PreparedGltf.morph_skin(file:PreparedGltf, node:u64, part:u64, clip:Option<u64>)
+    -> (SkinAsset,MorphAsset) fails { Error } {
+    let morph = file.morph(node,part,clip)?
+    let meta = binding_root(file.json.view_of())?
+    let skin = selected_skin(file.doc,meta,file.binary.view_of(),node,part,clip,.Some(node))?
+    (move skin,move morph)
+}
+
+pub fn PreparedGltf.mesh(file:PreparedGltf, mesh:u64, part:u64) -> Mesh3D fails { Error } {
+    if mesh >= file.doc.meshes.len() || part >= file.doc.meshes[mesh].primitives.len() {
+        fail invalid("prepare: missing primitive")
+    }
+    let prim = file.doc.meshes[mesh].primitives[part]
+    if prim.mode != 4 { fail invalid("prepare: expected triangles") }
+    glb_triangles(file.doc,file.binary.view_of(),prim)?
+}
+
+/// Material and source IDs for a primitive, with identity placement.
+pub fn PreparedGltf.material(file:PreparedGltf, node:u64, part:u64) -> ScenePart fails { Error } {
+    if node >= file.doc.nodes.len() { fail invalid("prepare: missing node") }
+    let .Some(mesh) = file.doc.nodes[node].mesh else { fail invalid("prepare: missing mesh") }
+    if mesh >= file.doc.meshes.len() || part >= file.doc.meshes[mesh].primitives.len() {
+        fail invalid("prepare: missing primitive")
+    }
+    describe(file.doc,file.binary.view_of(),0,node,mesh,part,Transform3D {})?
+}
+
+pub fn PreparedGltf.image_bytes(file:PreparedGltf, range:ImageRange) -> Vec<u8> fails { Error } {
+    let n = file.binary.len()
+    if range.start > n || range.length > n-range.start { fail invalid("prepare: invalid image range") }
+    copy_bytes(file.binary[range.start..range.start+range.length])
+}
+
+/// Materialize into a fresh view per accessor. Never patch an aliased base.
+priv fn expand_sparse(mut file:PreparedGltf, limit:u64) fails { Error } {
+    let any = false
+    for a in file.doc.accessors { if a.sparse is .Some(_) { any = true } }
+    if !any { return }
+    let meta = try { std.json.decode_bytes<PatchDocument>(file.json.view_of())? }
+        catch { std.json.Bad { .. } => fail invalid("prepare: malformed sparse accessor") }
+    let views = file.doc.bufferViews.len()
+    let size = file.binary.len()
+    for i in 0..meta.accessors.len() {
+        let .Some(patch) = meta.accessors[i].sparse else { continue }
+        let a = file.doc.accessors[i]
+        let n = a.count
+        if n == 0 || n > 1048576 || patch.count == 0 || patch.count > n ||
+            patch.indices.bufferView >= views || patch.values.bufferView >= views {
+            fail invalid("prepare: sparse count or view")
+        }
+        let width = if a.componentType == 5126 { 4u64 }
+            else if a.componentType == 5123 { 2u64 }
+            else if a.componentType == 5121 { 1u64 }
+            else { fail invalid("prepare: sparse component type") }
+        let lanes = if a.type == "VEC4" { 4u64 }
+            else if a.type == "VEC3" && width == 4 { 3u64 }
+            else if a.type == "SCALAR" && width == 4 { 1u64 }
+            else { fail invalid("prepare: sparse shape") }
+        let packed = lanes*width
+        let ids = patch.indices
+        let key_size = if ids.componentType == 5121 { 1u64 } else if ids.componentType == 5123 { 2u64 }
+            else if ids.componentType == 5125 { 4u64 } else { fail invalid("prepare: sparse index width") }
+        let keys = patch_start(file.doc,ids.bufferView,ids.byteOffset,patch.count,key_size,key_size,size)?
+        let v = patch.values
+        let values = patch_start(file.doc,v.bufferView,v.byteOffset,patch.count,packed,width,size)?
+        let offset = aligned_append(file.binary.len(),n*packed,limit)?
+        let base = 0u64
+        let stride = packed
+        if meta.accessors[i].bufferView is .Some(id) {
+            if id >= views { fail invalid("prepare: base view") }
+            let b = file.doc.bufferViews[id]
+            if a.byteOffset > b.byteLength { fail invalid("prepare: sparse offset") }
+            base = b.byteOffset+a.byteOffset
+            if b.byteStride != 0 { stride = b.byteStride }
+            if stride < packed || stride%4 != 0 || stride > 252 ||
+                (n-1)*stride+packed > b.byteLength-a.byteOffset || base%4 != 0 || a.byteOffset%4 != 0 {
+                fail invalid("prepare: sparse base bounds")
+            }
+        } else if a.byteOffset != 0 { fail invalid("prepare: implicit base offset") }
+        while file.binary.len() < offset { file.binary.push(0) }
+        for j in 0..n {
+            for k in 0..packed {
+                let byte = if meta.accessors[i].bufferView is .Some(_) { file.binary[base+j*stride+k] } else { 0u8 }
+                file.binary.push(byte)
+            }
+        }
+        let next = 0u64
+        for j in 0..patch.count {
+            let index = glb_uint(file.binary.view_of(),keys+j*key_size,key_size)
+            if index < next || index >= n { fail invalid("prepare: sparse index order or range") }
+            next = index+1
+            for k in 0..packed {
+                let value = file.binary[values+j*packed+k]
+                file.binary[offset+index*packed+k] = value
+            }
+        }
+        let view = file.doc.bufferViews.len()
+        file.doc.bufferViews.push(GlbView { buffer:0,byteOffset:offset,byteLength:n*packed })
+        file.doc.accessors[i].bufferView = view
+        file.doc.accessors[i].byteOffset = 0
+        file.doc.accessors[i].sparse = .None
+    }
+}
+
+test "preparation budget includes alignment and rejects out-of-range source views" {
+    assert aligned_append(3,4,8)? == 4
+    let rejected = try { let _ = aligned_append(3,4,7)?; false }
+        catch { _ => true }
+    assert rejected
+    let json = std.bytes.Bytes.new()
+    json.push_str("{\"asset\":{\"version\":\"2.0\"},\"meshes\":[],\"accessors\":[],\"buffers\":[{\"byteLength\":3,\"uri\":\"a\"},{\"byteLength\":4,\"uri\":\"b\"}],\"bufferViews\":[{\"buffer\":1,\"byteLength\":4}]}")
+    let a = BufferRange { uri:"a",start:4,length:3 }
+    let b = BufferRange { uri:"b",start:0,length:4 }
+    let data = [1u8,2,3,4,5,6,7]
+    let file = prepare_external(json.view_of(),[b.clone(),a.clone()],data,8)?
+    assert file.doc.bufferViews[0].byteOffset == 4 && file.binary.len() == 8
+    assert file.binary[0] == 5 && file.binary[3] == 0 && file.binary[4] == 1
+    let short = BufferRange { uri:"b",start:5,length:4 }
+    let missing = try { let _ = prepare_external(json.view_of(),[short,a.clone()],data,8)?; false }
+        catch { _ => true }
+    assert missing
+    let duplicate = try { let _ = prepare_external(json.view_of(),[b.clone(),a,b],data,8)?; false }
+        catch { _ => true }
+    assert duplicate
+}

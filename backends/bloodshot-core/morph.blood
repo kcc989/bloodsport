@@ -32,7 +32,7 @@ pub struct MorphAsset {
 
 priv fn morph_stream(doc:GlbRoot, meta:MorphDocument, id:u64, scalar:bool, size:u64)
     -> GlbStream fails { Error } {
-    if id >= meta.accessors.len() || meta.accessors[id].bufferView is .None {
+    if id >= meta.accessors.len() {
         fail invalid("morph: missing dense buffer")
     }
     if scalar { return binding_stream(doc,id,"SCALAR",1,BindingRole.Data,size)? }
@@ -55,7 +55,12 @@ priv fn morph_vectors(doc:GlbRoot, meta:MorphDocument, bin:[u8], id:Option<u64>,
 /// The mesh and pose can be shared by instances with independent weights.
 pub fn read_morph(data:[u8], node:u64, part:u64, clip:Option<u64>) -> MorphAsset fails { Error } {
     let (doc,start) = glb_document(data)?
-    let meta = try { std.json.decode_bytes<MorphDocument>(data[20..start-8])? }
+    selected_morph(doc,data[20..start-8],data[start..start+doc.buffers[0].byteLength],node,part,clip)?
+}
+
+priv fn selected_morph(doc:GlbRoot, json:[u8], bin:[u8], node:u64, part:u64, clip:Option<u64>)
+    -> MorphAsset fails { Error } {
+    let meta = try { std.json.decode_bytes<MorphDocument>(json)? }
         catch { std.json.Bad { .. } => fail invalid("morph: invalid document") }
     if node >= doc.nodes.len() || meta.extensionsRequired.len() != 0 { fail invalid("morph: node or extension") }
     let .Some(id) = doc.nodes[node].mesh else { fail invalid("morph: no mesh") }
@@ -63,7 +68,6 @@ pub fn read_morph(data:[u8], node:u64, part:u64, clip:Option<u64>) -> MorphAsset
     let mesh = meta.meshes[id]
     let prim = mesh.primitives[part]
     let count = prim.targets.len()
-    let bin = data[start..start+doc.buffers[0].byteLength]
     let .Some(position) = prim.attributes.POSITION else { fail invalid("morph: missing positions") }
     let vertices = morph_stream(doc,meta,position,false,bin.len)?.count
     if count == 0 || count > 256 || count*vertices > 4194304 { fail invalid("morph: target budget") }

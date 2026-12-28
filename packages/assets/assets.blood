@@ -94,3 +94,14 @@ pub fn load_morph_skin(data:[u8], node:u64, part:u64, clip:Option<u64>)
     -> (bloodshot.SkinAsset,bloodshot.MorphAsset) fails { bloodshot.Error } {
     bloodshot.read_morph_skin(data,node,part,clip)?
 }
+
+/// Optional owned representation for sparse or repeatedly selected assets.
+pub fn prepare_glb(data:[u8], binary_budget:u64) -> bloodshot.PreparedGltf fails { bloodshot.Error } {
+    bloodshot.prepare_glb(data,binary_budget)?
+}
+
+/// Resolve named ranges from caller memory. No host I/O or implicit lookup.
+pub fn prepare_gltf(json:[u8], ranges:[bloodshot.BufferRange], bytes:[u8], binary_budget:u64)
+    -> bloodshot.PreparedGltf fails { bloodshot.Error } {
+    bloodshot.prepare_external(json,ranges,bytes,binary_budget)?
+}

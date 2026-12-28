@@ -49,3 +49,45 @@ priv fn evaluate(data:[u8], mode:u32, time:f32, mut out:[f32]) -> u32
 pub fn deform(data:[u8], mode:u32, time:f32, mut out:[f32]) -> u32 {
     try { evaluate(data,mode,time,mut out)? } catch { _ => 0u32 }
 }
+
+priv fn batch(file:bloodshot.PreparedGltf, times:[f32], mut out:[f32])
+    -> u32 fails { bloodshot.Error,animation.SkinError } {
+    let (skin,morph) = file.morph_skin(0,0,.Some(0))?
+    let mesh = file.mesh(0,0)?
+    let material = file.material(0,0)?
+    if mesh.positions.len() != 24 || skin.joints.len() != 1 || morph.targets.len() != 2 ||
+        out.len != times.len*72+4 { return 0 }
+    for i in 0..4 { out[i] = material.base[i] }
+    let world = [bloodshot.Transform3D {};2]
+    let palette = [bloodshot.Transform3D {};1]
+    let pos = [bloodshot.v3(0.0,0.0,0.0);24]
+    let result = pos
+    let weights = [0.0f32;2]
+    let before = std.perf.heap_allocs()
+    for i in 0..times.len {
+        animation.sample_skin(skin,times[i],mut world,mut palette)?
+        animation.morph_weights(morph,times[i],mut weights)?
+        animation.morph_vectors(morph,.Position,weights,mesh.positions.view_of(),mut pos)?
+        animation.skin_positions(pos,skin.influences.view_of(),palette,mut result)?
+        for j in 0..24 {
+            let k = 4+i*72+j*3
+            out[k] = result[j].x
+            out[k+1] = result[j].y
+            out[k+2] = result[j].z
+        }
+    }
+    assert std.perf.heap_allocs() == before
+    1
+}
+
+@export("prepared")
+pub fn prepared(data:[u8], payload:[u8], split:u64, limit:u64, times:[f32], mut out:[f32]) -> u32 {
+    if split > payload.len { return 0 }
+    try {
+        let ranges = [bloodshot.BufferRange { uri:"patch.bin",start:split,length:payload.len-split },
+            bloodshot.BufferRange { uri:"base.bin",start:0,length:split }]
+        let file = if payload.len == 0 { assets.prepare_glb(data,limit)? }
+            else { assets.prepare_gltf(data,ranges,payload,limit)? }
+        batch(file,times,mut out)?
+    } catch { _ => 0u32 }
+}
