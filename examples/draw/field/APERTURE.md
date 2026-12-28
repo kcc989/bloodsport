@@ -69,6 +69,12 @@ SwiftShader on native and Chromium matched the fragment reference but a
 compute-only BC1 probe produced incorrect pixels. Native llvmpipe passed
 that probe. Use the verified RGBA variant for compute on untested devices
 or after a failed stage-specific probe. The host does no device-name filtering.
+Use [assets.choose_color_for](../../../packages/assets/variants.blood)
+with caller-owned `BC1Support` for this device, transfer function and
+`SamplingUse` (.Fragment, .Compute or .Both). Clear evidence after device
+replacement. [The ordered probe](https://github.com/kcc989/bloodsport/pull/389)
+tests compute before drawing. A later successful fragment draw cannot
+establish support for earlier compute work.
 
 ## Error handling and timing
 
