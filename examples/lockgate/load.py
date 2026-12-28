@@ -1,6 +1,6 @@
 """Compare reactive and predictive buffering with concurrent Rapier/Detour work."""
 from argparse import ArgumentParser
-from array import array
+from load_pcm import prepare
 import ctypes as c
 from functools import partial
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
@@ -64,15 +64,7 @@ if args.slices is not None and not (1<=args.slices<=32 and 50<=args.bodies<=200)
 if args.repeat<1:
     parser.error("repeat must be positive")
 
-# Spatial gravel from the native Blood demo, single-frame clicks around
-# the jobs and a unique nonzero sequence number on the second channel.
-pcm=array("f",(folder/"scripted.pcm").read_bytes()[:144000*8])
-assert len(pcm)==288000 and any(pcm[::2])
-for i in range(144000):
-    pcm[2*i+1]=(i+1)/1048576
-    if i%28800 in (16*960-1,17*960,20*960):
-        pcm[2*i]=.875
-(folder/"load.pcm").write_bytes(pcm.tobytes())
+pcm=prepare(folder)
 cases=[False,True]*args.repeat
 if args.slices:
     cases=[mode for i in range(args.repeat) for mode in ([0,args.slices] if i%2==0 else [args.slices,0])]
@@ -246,6 +238,7 @@ def web():
                 (await import('./check-jobs.mjs')).checkJobs(count,spike)""",[args.bodies,args.isolate])
             print("Browser lifecycle",lifecycle["stats"],flush=True)
             oracle=lifecycle["summary"]
+            page.evaluate("async ()=>{window.producer=await (await import('./load.mjs')).createProducer()}")
         trials=cases
         if args.reuse:
             page.evaluate("async ()=>{window.session=(await import('./jobs.mjs')).createJobs()}")
@@ -260,6 +253,7 @@ def web():
                 batch=dict(isolated=True,count=args.bodies,spike=args.isolate)
             report=page.evaluate("""async ([g,b,reuse])=>{
                 if(reuse)b.session=window.session;
+                if(b?.isolated)return producer.play(b);
                 return (await import('./load.mjs')).trial(g,b);
             }""",[guard==0 if batch else guard,batch,guard=="reuse"])
             if batch:
@@ -270,6 +264,8 @@ def web():
                         reused+=1
                     assert report["id"]==(reused if guard=="reuse" else 1)
             print(browser.version,guard,report,flush=True)
+        if args.isolate:
+            page.evaluate("producer.close()")
         if args.reuse:
             stats=page.evaluate("()=>{session.close();return session.stats()}")
             assert reused==args.repeat and stats==dict(closed=True,launches=1,retired=1,stale=0,pending=None)

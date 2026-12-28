@@ -17,7 +17,7 @@ export async function create(callbacks={},works=false){
   const avoid=await steeringHost(await bytes("avoid.wasm"),()=>api.memory);
   const solver=await load("solver.wasm");
   const cache=recipeCache();
-  let open,blocked;
+  let open,blocked,current;
   function patch(key,closed,budget,selective,ptr,n){
     if(!blocked||n!==2)throw Error("Missing incremental recipe or metrics");
     const output=new Float32Array(api.memory.buffer,ptr,2);
@@ -25,6 +25,7 @@ export async function create(callbacks={},works=false){
     try {
       const mesh=cache.bake(closed?blocked:open,budget);
       const next=selective?nav.replaceSelective(key,mesh,cache):nav.replace(key,mesh);
+      if(next)current=next;
       output[0]=(performance.now()-start)*1000;
       output[1]=cache.stats().rasterized;
       return next;
@@ -41,10 +42,10 @@ export async function create(callbacks={},works=false){
       lockgate_elapsed:()=>0,lockgate_checkpoint:()=>0,lockgate_topup:()=>0,lockgate_patch:patch,lockgate_submit:()=>0,lockgate_prepare:()=>0,...callbacks,
       ...solver,...nav.imports,...avoid.imports
     });
-    const key=nav.adopt(works?cache.bake(open):bakeRecipe(open));
+    current=nav.adopt(works?cache.bake(open):bakeRecipe(open));
     const alloc=n=>api.blood_alloc(n*4,16)>>>0;
     const replacement=async()=>nav.adopt(bakeRecipe(new Uint8Array(await bytes("next.bsn"))));
     const memoryBytes=()=>[api.memory.buffer.byteLength,solver.memory.buffer.byteLength,Raw.Module.HEAPU8.byteLength];
-    return {api,key,memoryBytes,replacement,alloc,data:alloc(20000),stats:alloc(10),close};
+    return {api,get key(){return current},memoryBytes,replacement,alloc,data:alloc(20000),stats:alloc(10),close};
   }catch(error){close();throw error}
 }
