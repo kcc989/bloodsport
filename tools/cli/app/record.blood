@@ -28,6 +28,8 @@ priv struct RecordOptions {
     offline: bool,
     inputs: Option<str>,
     allow_tuning: bool,
+    /// The requests of a trial. Empty: they come from standard input. A trial prints nothing.
+    requests: Vec<std.json.Value> = [],
 }
 
 /// The registration of an application and what this session does with it.
@@ -42,6 +44,8 @@ priv struct Recorder {
     rule: Option<std.json.Value>,
     /// The actions of a fixed sequence. Empty: the caller sends them.
     sequence: Vec<str>,
+    /// The requests of a trial.
+    requests: Vec<std.json.Value>,
     fps: u64,
     /// Most actions that the player can have at the same time.
     depth: u64,
@@ -82,7 +86,13 @@ priv struct Order {
 priv fn record_session(options: RecordOptions) needs {
     std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
-    let config = read_json(resolve(options.suite)?)?
+    record_suite(read_json(resolve(options.suite)?)?, options)?
+}
+
+/// The same for the registration `config`.
+priv fn record_suite(config: std.json.Value, options: RecordOptions) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
     let session = open_session(config, options)?
     let program = resolve(options.adapter)?
     if options.pipeline.is_some() && !lists_name(config, "record_pipeline", std.path.file_name(program) ?? "") {
@@ -134,7 +144,7 @@ priv fn record_session(options: RecordOptions) needs {
         if report.get_view("all_slots_met") is .Some(flag) { met = flag.as_bool() ?? false }
         summary.push(("sequence", report))
     }
-    say(canonical(facts(summary)))?
+    tell(session, canonical(facts(summary)))?
     if failures > 0 || (options.require_cadence && !met) { fail negative() }
 }
 
@@ -170,7 +180,7 @@ priv fn open_session(config: std.json.Value, options: RecordOptions) -> Recorder
     }
     Recorder {
         app, schema: schema.to_owned(), actions: actions.to_owned(), has_objects: !members_of(schema, "objects")?.is_empty(),
-        presets: facts(presets), allow_tuning: options.allow_tuning, rule, sequence, fps: options.fps ?? 0,
+        presets: facts(presets), allow_tuning: options.allow_tuning, rule, sequence, requests: options.requests.clone(), fps: options.fps ?? 0,
         depth: options.pipeline ?? 1, offline: options.offline, folder: "",
     }
 }
@@ -241,6 +251,11 @@ priv fn without(object: std.json.Value, key: str) -> std.json.Value {
     facts(rows)
 }
 
+/// Prints one line for the caller of an interactive session.
+priv fn tell(session: Recorder, line: str) needs { std.sys.Stdio } fails { Problem } {
+    if session.requests.is_empty() { say(line)? }
+}
+
 priv fn save_line(session: Recorder, name: str, value: std.json.Value) needs { std.sys.Fs } fails { Problem } {
     save_new(std.path.join(session.folder, name), "${canonical(value)}\n")?
 }
@@ -291,9 +306,16 @@ priv fn drive(mut child: std.sys.IoChild, mut link: Link, session: Recorder, mut
         ready.push(("objects", member(session.schema, "objects")?.to_owned()))
         ready.push(("presets", if session.allow_tuning { session.presets.clone() } else { facts([]) }))
     }
-    say(canonical(facts(ready)))?
+    tell(session, canonical(facts(ready)))?
     link.queue = [canonical(word(action)) for action in session.sequence]
     link.origin = std.sys.Clock.now()
+    if !session.requests.is_empty() {
+        for request in session.requests {
+            let order = if request.get_view("op").is_some() { tuning(session, take, request)? } else { order_of(session, request)? }
+            if play_action(mut child, mut link, session, mut take, order, watcher)? { break }
+        }
+        return
+    }
     if session.sequence.is_empty() { return obey(mut child, mut link, session, mut take, watcher)? }
     for action in session.sequence {
         if play_action(mut child, mut link, session, mut take, Order { action: action.clone() }, watcher)? { break }
@@ -321,7 +343,7 @@ priv fn obey(mut child: std.sys.IoChild, mut link: Link, session: Recorder, mut 
             if queries > MAX_QUERIES { fail problem("session command limit exceeded") }
             if operation == "tune" { order = .Some(tuning(session, take, request)?) }
             else {
-                say(canonical(answer_query(session, take, request)?))?
+                tell(session, canonical(answer_query(session, take, request)?))?
                 continue
             }
         }
@@ -463,7 +485,7 @@ priv fn play_action(mut child: std.sys.IoChild, mut link: Link, session: Recorde
         last.push(("breakpoint", .Bool { value: ends }))
     }
     take.last = facts(last)
-    say(canonical(facts([("event", word("sample")), ("sample", take.last.clone())])))?
+    tell(session, canonical(facts([("event", word("sample")), ("sample", take.last.clone())])))?
     // A preset that did not work is evidence, so no action follows it.
     for i in (checks.len() - order.confirm)..checks.len() { if !checks[i].pass { ends = true } }
     ends

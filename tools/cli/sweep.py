@@ -1,19 +1,16 @@
-"""Bounded preset comparisons via the existing local record and replay contracts."""
+"""Trials of preset sweeps for reduce --sweeps. app/sweeps.blood records and ranks whole sweeps."""
 from fractions import Fraction
 from pathlib import Path
 import re
-import shutil
-import tempfile
 
 import adapters
 import audit
 from adapters import canonical
-import film
 import lifecycle
 from parity import sha
 import public_objects
 import scenarios
-from film import read, visible_pixels, sha as file_sha
+from film import read
 
 FORMAT = "bloodsport.sweep.1"
 CLI = Path(__file__).with_name("bloodsport")
@@ -150,70 +147,3 @@ def trial_run(adapter, registration, folder, spec, plan, name, actions, baseline
     if trace["inputs"] != [spec["setup"], name, *actions]:
         raise ValueError("unexpected trial inputs")
     return trace, views, score
-
-
-def run(args):
-    if (not args.allow_tuning or args.name != "session" or args.frames is not None or args.fps
-            or args.inputs or args.require_cadence or args.offline or args.pipeline or args.breakpoint is not None):
-        raise ValueError("use --sweep with --allow-tuning and no other recording mode")
-    if args.output.exists() or args.output.is_symlink():
-        raise ValueError("choose a new sweep output")
-    suite = read(args.suite, 1 << 20)
-    plan = read(args.sweep, 65536)
-    pin = None
-    if isinstance(plan, dict) and "binding" in plan:
-        pin = receipt(plan)
-        plan = pin["plan"]
-    spec = validate(plan, suite)
-    adapter = args.adapter.resolve(strict=True)
-    binding = dict(plan=plan, suite_sha256=sha(suite), adapter_sha256=file_sha(adapter.read_bytes()))
-    if pin is not None and any(pin.get(k) != v for k, v in binding.items()):
-        raise ValueError("stale sweep receipt, suite or player changed")
-    baseline, provenance = probe(adapter, suite, spec, plan)
-    if pin is not None and (pin.get("baseline_sha256") != baseline or pin.get("provenance_sha256") != provenance):
-        raise ValueError("sweep setup or provenance differs from receipt")
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
-        stage = Path(tmp)
-        out = stage / "report"
-        out.mkdir(mode=0o700)
-        registration = stage / "suite.json"
-        registration.write_text(canonical(suite))
-        rows = []
-        for seed in plan["seeds"]:
-            actions = audit.generate({"inputs": spec["corpus"]}, seed, plan["steps"])
-            for name in plan["candidates"]:
-                index = len(rows)
-                with tempfile.TemporaryDirectory(dir=stage) as trial:
-                    folder = Path(trial) / "record"
-                    trace, views, score = trial_run(adapter, registration, folder, spec, plan, name, actions,
-                                                    baseline, provenance, binding, index)
-                    path = folder / "trace.json"
-                    frames = []
-                    for tick in plan["frames"]:
-                        image = visible_pixels(film.decode(folder / f"{tick:04d}.png", views[tick]["frame_sha256"]))
-                        target = out / f"{index:02d}-{tick:02d}.png"
-                        image.save(target)
-                        frames.append(dict(tick=tick, file=target.name, rgba_sha256=file_sha(image.tobytes()), size=image.size))
-                    if args.private_traces:
-                        shutil.copyfile(path, out / f"{index:02d}.trace.json")
-                    rows.append(dict(seed=seed, preset=name, value=score, frames=frames,
-                                     inputs_sha256=sha(trace["inputs"]), result_sha256=observation_digest(views)))
-                    if "timeline" in spec:
-                        samples = [{k: view["fields"][k] for k in spec["timeline"]} for view in views]
-                        check_timeline(samples, plan, suite, score)
-                        rows[-1]["timeline"] = samples
-        # A fresh final process must also return the exact initial observation.
-        if (probe(adapter, suite, spec, plan) != (baseline, provenance)
-                or file_sha(adapter.read_bytes()) != binding["adapter_sha256"]):
-            raise ValueError("fresh baseline differs after sweep")
-        binding.update(provenance_sha256=provenance, baseline_sha256=baseline,
-                       results_sha256=results_digest(rows))
-        if pin is not None and pin != binding:
-            raise ValueError("sweep observations differ from pinned run")
-        report = dict(format=FORMAT, plan=plan, ranking=rank(plan, rows), trials=rows, fresh_baseline=True)
-        (out / "report.json").write_text(canonical(report)+"\n")
-        (out / "receipt.json").write_text(canonical(dict(binding=binding, sha256=sha(binding),
-            evidence_sha256=sha([binding, report])))+"\n")
-        out.rename(args.output)
-    print(canonical(report))

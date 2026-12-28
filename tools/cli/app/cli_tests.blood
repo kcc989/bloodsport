@@ -131,14 +131,14 @@ test "Python keeps the forms that did not move" {
             "diagnose /traced /hosts --select s --inputs i --output o",
             "audit --project /traced --output o --seed 1 --seed 2", "audit --project /traced --output o --backend web",
             "reduce --bundle f --adapter a --output o", "schema inputs --project /web", "sample --adapter a --backend b --inputs i --output o",
-            "compare a b --edge-tolerance 5", "capture --renderer r --inputs i --output o", "record --adapter a --suite s --output o",
+            "compare a b --edge-tolerance 5", "compare --sweeps a b c d", "record --adapter a --suite s --output o --allow-tuning --sweep p", "capture --renderer r --inputs i --output o", "record --adapter a --suite s --output o",
             "export-session --session s --output o", "manifolds a b --graph g --output o", "capture --backend b --output o", "capture --output o",
             "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /web --timeline --receipt r --select s", "inspect /new.json --object o", "replay /tuned.json --allow-tuning", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
             "api --guide", "new app --kit k", "new app --template physics", "describe",
             "test --project /web", "test --isolated --project /web", "doctor --project /web", "seek --project /web --objective o --output r", "diagnose /hosts /hosts --select s --inputs i --output o", "bench --project /web", "run --project /web",
-            "reduce --sweeps a b --adapter x --output o", "compare --sweeps a b c d", "record --adapter a --suite s --output o --allow-tuning --sweep p", "audit --project /web --output o", "audit --project /traced --output o --runtime",
+            "reduce --sweeps a b --adapter x --output o", "audit --project /web --output o", "audit --project /traced --output o --runtime",
             "build --project /web --output o",
         ] { assert route(line.split(" ")) == PYTHON }
     }
@@ -792,4 +792,89 @@ test "a recorder folder needs its receipt, and two folders show their first diff
         assert (try { show_timeline(view)? } catch { why => why.message.clone() }) == "invalid timeline, receipt or provenance"
     }
     assert repeats_key(parse(r#"[{"a":1,"b":{"c":1,"c":1}}]"#)?) && !repeats_key(parse(r#"[{"a":1},{"a":1}]"#)?)
+}
+
+priv fn mean_of(numbers: Vec<str>) -> str fails { Problem } {
+    let sum = Exact { digits: std.bigint.BigInt.zero() }
+    for number in numbers { sum = exact_sum(sum, exact(parse(number)?)?) }
+    canonical(rounded(sum, numbers.len())?)
+}
+
+test "sums and means have no rounding errors before the last step" {
+    assert mean_of(["0.1", "0.2", "0.3"])? == "0.2" && mean_of(["1e+16", "1", "-1e+16"])? == "0.3333333333333333"
+    assert mean_of(["-4", "4.0"])? == "0.0" && mean_of(["5e-324"])? == "5e-324" && mean_of(["20"])? == "20.0"
+    assert canonical(change_of(parse("0.3")?, parse("0.1")?)?) == "-0.2"
+}
+
+priv fn sweep_suite() -> std.json.Value fails { Problem } {
+    parse(r#"{"name":"layout","trace_schema":{"id":"layout.1","objects":{"box":["box.id","box.scale","box.error"]},"identities":{"box":"box.id"},
+        "presets":{"small":{"object":"box","stream":"box.scale","value":0.5},"large":{"object":"box","stream":"box.scale","value":2}},
+        "streams":{"box.id":{"kind":"event","type":"integer","per_tick":true},"box.scale":{"kind":"event","type":"number","per_tick":true},
+            "box.error":{"kind":"event","type":"integer","per_tick":true}}},
+        "record_actions":{"left":[],"right":[],"small":[],"large":[]},
+        "record_sweep":{"revision":"v1","object":"box","field":"box.scale","baseline":1,"metrics":["box.error"],"setup":"left","corpus":["right","left"],"timeline":["box.error"]}}"#)?
+}
+
+priv const SWEEP_PLAN: str = r#"{"format":"bloodsport.sweep.1","revision":"v1","generation":1,"seeds":[3],"candidates":["small","large"],"metric":"box.error","direction":"min","steps":1,"frames":[]}"#
+
+/// Saves a sweep without pictures. `errors` has the metric of each preset at each of its three ticks.
+priv fn saved_sweep(folder: str, plan: std.json.Value, errors: Vec<Vec<u64>>) needs { std.sys.Fs } fails { Problem } {
+    let sweep = open_sweep(plan, sweep_suite()?)?
+    let trials: Vec<std.json.Value> = []
+    for i in 0..errors.len() {
+        let inputs: Vec<str> = [sweep.setup.clone(), sweep.presets[i].clone()]
+        inputs.append_move(sweep_inputs(sweep, 3))
+        let samples = array([facts([("box.error", count(error))]) for error in errors[i]])
+        trials.push(facts([
+            ("seed", count(3)), ("preset", word(sweep.presets[i])), ("value", count(errors[i][2])), ("frames", array([])),
+            ("inputs_sha256", word(digest_value(words(inputs))?)), ("result_sha256", word(digest_value(samples)?)), ("timeline", samples),
+        ]))
+    }
+    let some = word(digest_value(plan)?)
+    let binding = facts([
+        ("plan", plan.clone()), ("suite_sha256", word(digest_value(sweep.suite)?)), ("adapter_sha256", some.clone()),
+        ("baseline_sha256", some.clone()), ("provenance_sha256", some), ("results_sha256", word(results_digest(trials)?)),
+    ])
+    let report = facts([
+        ("format", word(SWEEP_FORMAT)), ("plan", plan.clone()), ("ranking", ranking(sweep, trials)?), ("trials", array(trials)),
+        ("fresh_baseline", .Bool { value: true }),
+    ])
+    save_new_in(folder, "report.json", canonical(report))?
+    save_new_in(folder, "receipt.json", canonical(facts([
+        ("binding", binding.clone()), ("sha256", word(digest_value(binding)?)), ("evidence_sha256", word(digest_value(array([binding, report]))?)),
+    ])))?
+}
+
+test "a sweep comparison finds the first public change and refuses changed evidence" {
+    provide { std.sys.MemFs } {
+        let plan = parse(SWEEP_PLAN)?
+        save_new_in("/", "suite.json", canonical(sweep_suite()?))?
+        saved_sweep("/old", plan, [[4, 4, 2], [4, 9, 8]])?
+        saved_sweep("/new", plan, [[4, 5, 2], [4, 9, 5]])?
+        let old = load_sweep("/old", "/suite.json")?
+        let same_result = compare_sweeps(old, old)?
+        assert text(same_result, "status") == "equal"
+        let result = compare_sweeps(old, load_sweep("/new", "/suite.json")?)?
+        assert text(result, "status") == "metric_changed" && whole(result, "changed_scores") == Option.Some(1)
+        let trials = list_of(member(result, "trials")?)?
+        assert text(trials[0], "preset") == "large" && canonical(member(trials[0], "delta")?) == "-3.0"
+        assert whole(member(trials[1], "first_metric")?, "tick") == Option.Some(1) && text(member(trials[1], "first_metric")?, "action") == "small"
+        write_text("/new/report.json", std.text.replace(read_text("/new/report.json")?, "\"value\":5", "\"value\":4"))?
+        let message = try { let _ = load_sweep("/new", "/suite.json")?; "" } catch { why => why.message.clone() }
+        assert message.starts_with("missing or altered sweep evidence")
+    }
+}
+
+test "a sweep plan must agree with its registration" {
+    let suite = sweep_suite()?
+    let plan = parse(SWEEP_PLAN)?
+    let sweep = open_sweep(plan, suite)?
+    assert sweep.presets == ["small", "large"] && sweep.ascending
+    for (key, value) in [
+        ("revision", "\"v2\""), ("seeds", "[1,1]"), ("seeds", "[1.0]"), ("steps", "7"), ("frames", "[3]"), ("frames", "[1,0]"), ("metric", "\"box.id\""),
+        ("candidates", "[\"small\",\"left\"]"), ("generation", "0"), ("direction", "\"up\""), ("other", "1"),
+    ] {
+        let changed = with_member(plan, key, parse(value)?)
+        assert try { let _ = open_sweep(changed, suite)?; false } catch { Problem { .. } => true }
+    }
 }

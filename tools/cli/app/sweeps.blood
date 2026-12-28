@@ -1,0 +1,413 @@
+/// `bloodsport record --sweep`: records each preset of a plan with the same seeded inputs, replays
+/// each recording, and ranks the presets by one public metric.
+namespace bs_cli
+
+priv const SWEEP_FORMAT: str = "bloodsport.sweep.1"
+/// Two actions come before the seeded inputs of a trial: the setup and the preset.
+priv const SWEEP_LEAD: u64 = 2
+
+priv struct SweepOptions { adapter: str, suite: str, plan: str, output: str, private_traces: bool }
+
+/// A plan that agrees with the registration in its suite.
+priv struct Sweep {
+    plan: std.json.Value,
+    suite: std.json.Value,
+    schema: std.json.Value,
+    app: str,
+    object: str,
+    field: str,
+    baseline: std.json.Value,
+    setup: str,
+    corpus: Vec<str>,
+    /// The public fields to keep for each tick. None when the suite does not ask for them.
+    timeline: Vec<str>,
+    presets: Vec<str>,
+    seeds: Vec<u64>,
+    frames: Vec<u64>,
+    steps: u64,
+    metric: str,
+    generation: u64,
+    ascending: bool,
+}
+
+/// Distinct texts, or `.None`.
+priv fn distinct_words(value: std.json.Value, most: u64) -> Option<Vec<str>> {
+    let .List { items } = value else { return .None }
+    if items.len() < 1 || items.len() > most { return .None }
+    let out: Vec<str> = []
+    for i in 0..items.len() {
+        let .Some(found) = items[i].as_str() else { return .None }
+        if out.contains(found) { return .None }
+        out.push(found)
+    }
+    .Some(out)
+}
+
+/// Whole numbers, or `.None`.
+priv fn whole_numbers(value: std.json.Value) -> Option<Vec<u64>> {
+    let .List { items } = value else { return .None }
+    let out: Vec<u64> = []
+    for i in 0..items.len() {
+        if !is_integer(items[i]) { return .None }
+        let .Some(found) = items[i].as_u64() else { return .None }
+        out.push(found)
+    }
+    .Some(out)
+}
+
+/// The whole number under `key` in the written form of an integer.
+priv fn integer_at(value: std.json.Value, key: str) -> Option<u64> {
+    if value.get_view(key) is .Some(found) { if is_integer(found) { return found.as_u64() } }
+    .None
+}
+
+/// Whether both are the same number, also when one is written as `1` and the other as `1.0`.
+priv fn same_number(left: std.json.Value, right: std.json.Value) -> bool {
+    let .Some(a) = left.as_f64() else { return false }
+    let .Some(b) = right.as_f64() else { return false }
+    a == b
+}
+
+/// Whether a number keeps all its digits in a browser.
+priv fn is_small(value: std.json.Value) -> bool {
+    let .Some(found) = value.as_f64() else { return false }
+    found >= 0.0 - MAX_EXACT.to_f64() && found <= MAX_EXACT.to_f64()
+}
+
+/// Checks a plan against the registration in `suite`.
+priv fn open_sweep(plan: std.json.Value, suite: std.json.Value) -> Sweep fails { Problem } {
+    let schema = member(suite, "trace_schema")?
+    let actions = member(suite, "record_actions")?
+    let spec = member(suite, "record_sweep")?
+    check_schema(schema)?
+    check_objects(schema)?
+    let presets = members_of(schema, "presets")?
+    for (action, _) in presets {
+        if actions.get_view(action).is_none() { fail problem("presets must bind registered actions to public object fields") }
+    }
+    let keys: Vec<str> = ["format", "revision", "candidates", "seeds", "metric", "direction", "steps", "frames", "generation"]
+    let revision = text(plan, "revision")
+    if !has_shape(plan, keys, []) || text(plan, "format") != SWEEP_FORMAT || !is_public_name(revision) || revision != text(spec, "revision") {
+        fail problem("invalid sweep plan or stale registration revision")
+    }
+    let names = distinct_words(member(plan, "candidates")?, 8) ?? []
+    let seeds = whole_numbers(member(plan, "seeds")?) ?? []
+    let steps = integer_at(plan, "steps") ?? 0
+    let frames = whole_numbers(member(plan, "frames")?)
+    let ordered = true
+    let previous: Option<u64> = .None
+    for tick in frames ?? [] {
+        if previous is .Some(before) { ordered = ordered && tick > before }
+        ordered = ordered && tick < steps + SWEEP_LEAD
+        previous = .Some(tick)
+    }
+    for i in 0..seeds.len() { for k in 0..i { ordered = ordered && seeds[i] != seeds[k] } }
+    let sized = names.len() >= 2 && seeds.len() >= 1 && seeds.len() <= 4 && names.len() * seeds.len() <= 16 && steps >= 1 && steps <= 6
+    if !sized || !ordered || (frames ?? [0, 0, 0, 0]).len() > 3 {
+        fail problem("expected 2..8 distinct presets, 1..4 seeds, <=16 trials, 1..6 steps and <=3 ordered frames")
+    }
+    let object = text(spec, "object")
+    let field = text(spec, "field")
+    let metric = text(plan, "metric")
+    let direction = text(plan, "direction")
+    let generation = integer_at(plan, "generation") ?? 0
+    let baseline = member(spec, "baseline")?
+    let fields = object_fields(schema, object)
+    let metrics = member(spec, "metrics")?
+    let listed = false
+    if metrics is .List { items } { for i in 0..items.len() { listed = listed || items[i].as_str() == Option.Some(metric.clone()) } }
+    let fit = listed && fields.contains(metric) && identity_of(schema, object).is_some() && is_small(baseline)
+        && generation >= 1 && generation <= MAX_EXACT && (direction == "min" || direction == "max")
+    if fit { fit = is_numeric(schema, metric)? }
+    for name in names {
+        let found = false
+        for (known, preset) in presets { if known == name { found = text(preset, "object") == object && text(preset, "stream") == field } }
+        fit = fit && found
+    }
+    if !fit { fail problem("expected registered metrics and presets for the same tracked object") }
+    let setup = text(spec, "setup")
+    let corpus = distinct_words(member(spec, "corpus")?, 32) ?? []
+    let used = corpus.clone()
+    used.push(setup.clone())
+    let known = !corpus.is_empty()
+    for action in used { known = known && actions.get_view(action).is_some() && (try { member(schema, "presets")?.get_view(action).is_none() } catch { Problem { .. } => true }) }
+    if !known { fail problem("invalid registered sweep inputs") }
+    let timeline: Vec<str> = []
+    if spec.get_view("timeline") is .Some(chosen) {
+        timeline = distinct_words(chosen, 4) ?? []
+        let valid = timeline.contains(metric)
+        for action in used { valid = valid && is_public_name(action) }
+        for key in timeline { valid = valid && fields.contains(key) && is_numeric(schema, key)? }
+        if !valid { fail problem("timeline requires named inputs and 1..4 public numeric fields including the metric") }
+    }
+    Sweep {
+        plan: plan.clone(), suite: suite.clone(), schema: schema.to_owned(), app: text(suite, "name"), object, field,
+        baseline: baseline.to_owned(), setup, corpus, timeline, presets: names, seeds, frames: frames ?? [], steps, metric, generation,
+        ascending: direction == "min",
+    }
+}
+
+priv fn is_numeric(schema: std.json.Value, stream: str) -> bool fails { Problem } {
+    let kind = stream_type(schema, stream)?
+    kind == "integer" || kind == "number"
+}
+
+/// The seeded inputs of a trial, without the setup and the preset.
+priv fn sweep_inputs(sweep: Sweep, seed: u64) -> Vec<str> {
+    let names = sweep.corpus.clone()
+    names.sort()
+    seeded(names, seed, sweep.steps)
+}
+
+/// Checks the public fields of each tick. The last tick must show the score.
+priv fn check_public_timeline(samples: std.json.Value, sweep: Sweep, score: std.json.Value) fails { Problem } {
+    let wrong = "invalid public sweep timeline or final score"
+    let .List { items: rows } = samples else { fail problem(wrong) }
+    let valid = rows.len() == sweep.steps + SWEEP_LEAD
+    for i in 0..rows.len() {
+        valid = valid && has_shape(rows[i], sweep.timeline, [])
+        if !valid { break }
+        for key in sweep.timeline {
+            let value = member(rows[i], key)?
+            valid = valid && fits(value, stream_type(sweep.schema, key)?) && is_small(value)
+        }
+    }
+    if valid { valid = same(member(rows[rows.len() - 1], sweep.metric)?, score) }
+    if !valid { fail problem(wrong) }
+}
+
+/// The binding in a saved receipt, after a check of its digest.
+priv fn sweep_binding(receipt: std.json.Value) -> std.json.Value fails { Problem } {
+    let binding: std.json.Value = if receipt.get_view("binding") is .Some(found) { found.to_owned() } else { .Null }
+    let valid = has_shape(receipt, ["binding", "sha256"], ["evidence_sha256"])
+    if receipt.get_view("evidence_sha256") is .Some(digest) { valid = valid && is_digest(digest.as_str() ?? "") }
+    let digests: Vec<str> = ["suite_sha256", "adapter_sha256", "baseline_sha256", "provenance_sha256", "results_sha256"]
+    let keys = digests.clone()
+    keys.push("plan")
+    valid = valid && has_shape(binding, keys, [])
+    for key in digests { valid = valid && is_digest(text(binding, key)) }
+    if valid { valid = text(receipt, "sha256") == digest_value(binding)? }
+    if !valid { fail problem("invalid sweep receipt") }
+    binding
+}
+
+/// The presets from best to worst. Equal means keep the order of the plan.
+priv fn ranking(sweep: Sweep, trials: Vec<std.json.Value>) -> std.json.Value fails { Problem } {
+    let scores: Vec<(str, Exact)> = []
+    for name in sweep.presets {
+        let sum = exact_of(trials, name, "value")?
+        let at = scores.len()
+        while at > 0 {
+            let (_, before) = scores[at - 1]
+            let gap = if sweep.ascending { exact_difference(before, sum) } else { exact_difference(sum, before) }
+            if !gap.digits.is_pos() { break }
+            at -= 1
+        }
+        try { scores.insert(at, (name.clone(), sum))? } catch { std.NotFound { .. } => fail problem("expected one or more numbers") }
+    }
+    let rows: Vec<std.json.Value> = []
+    for (name, sum) in scores { rows.push(facts([("preset", word(name)), ("mean", rounded(sum, sweep.seeds.len())?)])) }
+    array(rows)
+}
+
+/// The sum of the numbers under `key` in the trials of one preset.
+priv fn exact_of(trials: Vec<std.json.Value>, preset: str, key: str) -> Exact fails { Problem } {
+    let sum = Exact { digits: std.bigint.BigInt.zero() }
+    for row in trials { if text(row, "preset") == preset { sum = exact_sum(sum, exact(member(row, key)?)?) } }
+    sum
+}
+
+/// The digest of all results without their pictures.
+priv fn results_digest(trials: Vec<std.json.Value>) -> str fails { Problem } {
+    digest_value(array([without(row, "frames") for row in trials]))?
+}
+
+/// Runs the setup in a new process. Returns the digest of its first tick and of the build of the player.
+priv fn first_tick(sweep: Sweep, adapter: str) -> (str, str) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let source = Source { name: sweep.app.clone(), folder: "", entry: .None, path: adapter.clone(), config: .None }
+    let trial = Trial { inputs: array([word(sweep.setup)]), schema: .Some(sweep.schema.clone()), timeout_ms: DEFAULT_MS }
+    let found = launch("", source, trial)?
+    if found.ticks.len() != 1 { fail problem("expected one tick for the setup") }
+    let generation = only_value(found.ticks[0], identity_of(sweep.schema, sweep.object) ?? "")?
+    if !same(generation, count(sweep.generation)) || !same_number(only_value(found.ticks[0], sweep.field)?, sweep.baseline) {
+        fail problem("stale object generation or unexpected initial tunable")
+    }
+    let build = found.provenance ?? .Null
+    if !build.is_object() || build.len() == 0 { fail problem("sweep requires registered player provenance") }
+    (start_digest(found.initial, found.ticks[0])?, digest_value(build)?)
+}
+
+/// The digest of the state after the setup.
+priv fn start_digest(initial: std.json.Value, tick: std.json.Value) -> str fails { Problem } {
+    digest_value(array([initial.clone(), member(tick, "state_hash")?.to_owned(), member(tick, "streams")?.to_owned()]))?
+}
+
+/// One recorded trial. `folder` has the recording.
+priv struct SweepTrial { trace: std.json.Value, rows: Vec<ObjectRow>, score: std.json.Value }
+
+/// Records the setup, one preset and `actions`, repeats the recording, and checks what it shows.
+priv fn sweep_trial(sweep: Sweep, adapter: str, start: (str, str), identity: str, folder: str, preset: str, actions: Vec<str>, index: u64) -> SweepTrial needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let requests: Vec<std.json.Value> = [
+        facts([("input", word(sweep.setup))]),
+        facts([("op", word("tune")), ("preset", word(preset)), ("after", count(0)), ("generation", count(sweep.generation))]),
+    ]
+    let expected: Vec<str> = [sweep.setup.clone(), preset.clone()]
+    for action in actions {
+        requests.push(facts([("input", word(action))]))
+        expected.push(action.clone())
+    }
+    let trace = try { record_requests(sweep.suite, adapter, folder, requests)? } catch {
+        why => {
+            if why.signal.is_some() { fail why }
+            let reason = if why.message == "" { "a registered check failed" } else { why.message.clone() }
+            fail Problem { message: "trial $index failed recording or exact replay ($reason)", code: why.code.clone(), details: why.details.clone() }
+        },
+    }
+    let rows = object_history(trace, sweep.object)?.rows
+    let steady = rows.len() == expected.len()
+    for row in rows { steady = steady && row.generation == Option.Some(sweep.generation) }
+    if steady { steady = same_number(member(rows[0].fields, sweep.field)?, sweep.baseline) }
+    if !steady { fail problem("sweep target changed or baseline was not restored") }
+    let first = list_of(member(trace, "ticks")?)?[0]
+    let build: std.json.Value = if trace.get_view("provenance") is .Some(found) { found.to_owned() } else { .Null }
+    let (baseline, provenance) = start
+    if start_digest(member(trace, "initial")?, first)? != baseline || digest_value(build)? != provenance || text(trace, "adapter_sha256") != identity {
+        fail problem("sweep baseline or player provenance changed")
+    }
+    let score = member(rows[rows.len() - 1].fields, sweep.metric)?.to_owned()
+    if !is_small(score) { fail problem("metric outside supported range") }
+    if !same(member(trace, "inputs")?, words(expected)) { fail problem("unexpected trial inputs") }
+    SweepTrial { trace, rows, score }
+}
+
+/// Records `requests` in the new folder `folder` without output, and replays the saved trace.
+priv fn record_requests(suite: std.json.Value, adapter: str, folder: str, move requests: Vec<std.json.Value>) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let options = RecordOptions {
+        adapter: adapter.clone(), suite: "", output: folder.clone(), name: "session", breakpoint: .None, fps: .None, frames: .None,
+        require_cadence: false, pipeline: .None, offline: false, inputs: .None, allow_tuning: true, requests,
+    }
+    record_suite(suite, options)?
+    let trace = read_session_file(std.path.join(folder, "trace.json"), 16 << 20)?
+    let source = find_source("", .None, text(trace, "example"), .Some(adapter.clone()))?
+    let _ = replay("", source, trace, ReplayOptions { start: 0, allow_tuning: true, timeout_ms: .None })?
+    trace
+}
+
+/// Writes the report folder, complete or not at all, and returns the report.
+priv fn record_sweep(options: SweepOptions) -> str needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    if exists(options.output)? { fail problem("choose a new sweep output") }
+    let suite = read_session_file(options.suite, 1 << 20)?
+    let plan = read_session_file(options.plan, 65536)?
+    let pin: Option<std.json.Value> = .None
+    if plan.get_view("binding").is_some() {
+        let saved = sweep_binding(plan)?
+        plan = member(saved, "plan")?.to_owned()
+        pin = .Some(saved)
+    }
+    let sweep = open_sweep(plan, suite)?
+    let adapter = resolve(options.adapter)?
+    let identity = file_digest(adapter)?
+    let suite_digest = digest_value(suite)?
+    if pin is .Some(saved) {
+        if text(saved, "suite_sha256") != suite_digest || text(saved, "adapter_sha256") != identity {
+            fail problem("stale sweep receipt, suite or player changed")
+        }
+    }
+    let start = first_tick(sweep, adapter)?
+    let (baseline, provenance) = start
+    if pin is .Some(saved) {
+        if text(saved, "baseline_sha256") != baseline || text(saved, "provenance_sha256") != provenance {
+            fail problem("sweep setup or provenance differs from receipt")
+        }
+    }
+    let target = settled(options.output)?
+    let scratch = open_stage(target)?
+    defer scratch.close_quiet()
+    let out = "${scratch.path()}/report"
+    make_private_folder(out)?
+    let trials: Vec<std.json.Value> = []
+    for seed in sweep.seeds {
+        let actions = sweep_inputs(sweep, seed)
+        for preset in sweep.presets {
+            let index = trials.len()
+            let folder = "${scratch.path()}/$index"
+            let found = sweep_trial(sweep, adapter, start, identity, folder, preset, actions, index)?
+            let frames: Vec<std.json.Value> = []
+            for tick in sweep.frames {
+                let picture = read_picture(std.path.join(folder, picture_name(tick)), text(found.rows[tick].tick, "frame_sha256"))?
+                clear_hidden(mut picture.rgba)
+                let name = "${two_digits(index)}-${two_digits(tick)}.png"
+                save_new_bytes(std.path.join(out, name), encode_png(picture.width, picture.height, true, picture.rgba).view_of())?
+                frames.push(frame_facts(picture, tick, name)?)
+            }
+            if options.private_traces { copy_text(std.path.join(folder, "trace.json"), "$out/${two_digits(index)}.trace.json")? }
+            let row: Vec<(str, std.json.Value)> = [
+                ("seed", count(seed)), ("preset", word(preset)), ("value", found.score.clone()), ("frames", array(frames)),
+                ("inputs_sha256", word(digest_value(member(found.trace, "inputs")?)?)), ("result_sha256", word(observation_digest(found.rows)?)),
+            ]
+            if !sweep.timeline.is_empty() {
+                let samples = public_samples(sweep, found.rows)?
+                check_public_timeline(samples, sweep, found.score)?
+                row.push(("timeline", samples))
+            }
+            trials.push(facts(row))
+        }
+    }
+    // A new process at the end must also show the same first tick.
+    let (again, build) = first_tick(sweep, adapter)?
+    if again != baseline || build != provenance || file_digest(adapter)? != identity { fail problem("fresh baseline differs after sweep") }
+    let binding = facts([
+        ("plan", plan.clone()), ("suite_sha256", word(suite_digest)), ("adapter_sha256", word(identity)),
+        ("provenance_sha256", word(provenance)), ("baseline_sha256", word(baseline)), ("results_sha256", word(results_digest(trials)?)),
+    ])
+    if pin is .Some(saved) { if !same(saved, binding) { fail problem("sweep observations differ from pinned run") } }
+    let report = facts([
+        ("format", word(SWEEP_FORMAT)), ("plan", plan), ("ranking", ranking(sweep, trials)?), ("trials", array(trials)),
+        ("fresh_baseline", .Bool { value: true }),
+    ])
+    save_new("$out/report.json", "${canonical(report)}\n")?
+    save_new("$out/receipt.json", "${canonical(facts([
+        ("binding", binding.clone()), ("sha256", word(digest_value(binding)?)),
+        ("evidence_sha256", word(digest_value(array([binding.clone(), report.clone()]))?)),
+    ]))}\n")?
+    publish(out, target)?
+    canonical(report)
+}
+
+/// The digest of the public object and of the hashes at each tick.
+priv fn observation_digest(rows: Vec<ObjectRow>) -> str fails { Problem } {
+    let out: Vec<std.json.Value> = []
+    for row in rows {
+        out.push(array([member(row.tick, "input_hash")?.to_owned(), member(row.tick, "state_hash")?.to_owned(), row.fields.clone()]))
+    }
+    digest_value(array(out))?
+}
+
+/// The fields of the public timeline at each tick.
+priv fn public_samples(sweep: Sweep, rows: Vec<ObjectRow>) -> std.json.Value fails { Problem } {
+    let out: Vec<std.json.Value> = []
+    for row in rows {
+        let found: Vec<(str, std.json.Value)> = []
+        for key in sweep.timeline { found.push((key.clone(), member(row.fields, key)?.to_owned())) }
+        out.push(facts(found))
+    }
+    array(out)
+}
+
+/// The report of one saved picture.
+priv fn frame_facts(picture: Picture, tick: u64, name: str) -> std.json.Value fails { Problem } {
+    facts([
+        ("tick", count(tick)), ("file", word(name)), ("rgba_sha256", word(digest_of(picture.rgba)?)),
+        ("size", array([count(picture.width), count(picture.height)])),
+    ])
+}
+
+priv fn two_digits(number: u64) -> str { if number < 10 { "0$number" } else { "$number" } }
