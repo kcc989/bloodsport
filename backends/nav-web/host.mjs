@@ -5,7 +5,7 @@ const adopted = new WeakSet();
 // Each host owns its mesh keys. The app initializes Recast before adoption.
 export function navigationHost(memory) {
   const meshes = new Map();
-  let next = 1;
+  let next = 1, lastRoute = 0;
 
   function adopt(mesh) {
     if (adopted.has(mesh)) throw new Error("Mesh already transferred");
@@ -13,7 +13,7 @@ export function navigationHost(memory) {
     const query = new NavMeshQuery(mesh, { maxNodes: 16384 });
     const key = next++;
     adopted.add(mesh);
-    meshes.set(key, { mesh, query, costs: 0 });
+    meshes.set(key, { mesh, query, costs: 0, routes: new Map() });
     return key;
   }
 
@@ -146,6 +146,15 @@ export function navigationHost(memory) {
       if (!polys.size) return 0;
       const last = polys.get(polys.size - 1);
       const partial = !!(status & Detour.DT_PARTIAL_RESULT) || last !== b.nearestRef;
+      if (crossings === "plan") {
+        if (partial) return 0;
+        if (polys.size>1024 || entry.routes.size>=256 || lastRoute===0x7fffffff) return -3;
+        const path = [...polys.getHeapView()];
+        if (path.some(ref=>!Raw.isNull(entry.mesh.getOffMeshConnectionByRef(ref).raw))) return 0;
+        const id = ++lastRoute;
+        entry.routes.set(id,{path,pos:a.nearestPoint,end:b.nearestPoint,include,exclude});
+        return id;
+      }
       let end = b.nearestPoint;
       if (partial) {
         if (!detailed) return 0;
@@ -185,6 +194,49 @@ export function navigationHost(memory) {
     }
   }
 
+  function plan(key, include, exclude, radius, ptr, length, costPtr, costCount) {
+    return search(key,include,exclude,radius,ptr,length,0,0,0,0,"plan",costPtr,costCount);
+  }
+
+  function follow(key,id,ptr,length,dest,capacity) {
+    const entry = meshes.get(key >>> 0);
+    const lane = entry?.routes.get(id);
+    if (!lane) return -4;
+    const query = entry.query;
+    let {pos,path} = lane;
+    if (length) {
+      query.defaultFilter.includeFlags = lane.include;
+      query.defaultFilter.excludeFlags = lane.exclude;
+      const [x,y,z] = new Float32Array(memory().buffer,ptr >>> 0,3);
+      const move = query.moveAlongSurface(path[0],pos,{x,y,z},{maxVisitedSize:64});
+      const seen = move.visited;
+      if (!move.success || move.status & Detour.DT_BUFFER_TOO_SMALL || !seen.length) return -3;
+      // Detour 1.6 dtMergeCorridorStartMoved semantics. Keep the suffix
+      // after the furthest common polygon and prepend the return path.
+      const shared = path.findLastIndex(ref => seen.includes(ref));
+      if (shared < 0) return -3;
+      path = seen.slice(seen.indexOf(path[shared])).reverse().concat(path.slice(shared+1));
+      if (path.length>1024) return -3;
+      const hit = query.closestPointOnPoly(path[0],move.resultPosition);
+      if (!hit.success) return -3;
+      pos = hit.closestPoint;
+    }
+    const result = query.findStraightPath(pos,lane.end,path,{maxStraightPathPoints:path.length+3});
+    try {
+      const count = result.straightPathCount;
+      if (!result.success || !count || result.status & (Detour.DT_BUFFER_TOO_SMALL | Detour.DT_PARTIAL_RESULT)) return -3;
+      if (count*3 > capacity) return -2;
+      new Float32Array(memory().buffer,dest >>> 0,count*3).set(result.straightPath.getHeapView().subarray(0,count*3));
+      lane.pos = pos;
+      lane.path = path;
+      return count;
+    } finally {
+      result.straightPath.destroy();
+      result.straightPathRefs.destroy();
+      result.straightPathFlags.destroy();
+    }
+  }
+
   return {
     adopt,
     // Public JS calls require the unsigned key returned by adopt, without
@@ -200,6 +252,8 @@ export function navigationHost(memory) {
       return entry ? exportNavMesh(entry.mesh) : null;
     },
     imports: {
+      bs_web_nav_plan: plan, bs_web_nav_follow: follow,
+      bs_web_nav_forget: (key,id)=>meshes.get(key >>> 0)?.routes.delete(id) ? 1 : 0,
       bs_web_nav_debug: debug, bs_web_nav_search: search, bs_web_nav_marked: search,
       bs_web_nav_slide: (...args) => search(...args,0,0,"slide"),
       bs_web_nav_detail: search, bs_web_nav_release: release,

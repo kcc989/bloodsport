@@ -1,6 +1,9 @@
 namespace nav_web
 
 pub extern service Browser {
+    fn plan(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], costs: [f32]) -> i32 = "bs_web_nav_plan"
+    fn follow(key: u32, id: i32, proposed: [f32], mut out: [f32]) -> i32 = "bs_web_nav_follow"
+    fn forget(key: u32, id: i32) -> i32 = "bs_web_nav_forget"
     fn slide(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32]) -> i32 = "bs_web_nav_slide"
     fn debug(key: u32, include_mask: u32, exclude_mask: u32, mut out: [DebugLine]) -> i32 = "bs_web_nav_debug"
     fn search(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32]) -> i32 = "bs_web_nav_search"
@@ -121,4 +124,24 @@ pub fn Mesh.slide(m: Mesh, filter: Filter, endpoints: [f32], mut out: [f32]) -> 
 pub fn slide_query(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32]) -> i32 needs { Browser } {
     let mesh = Mesh { key }
     mesh.slide(Filter {include_flags:include_mask, exclude_flags:exclude_mask, radius},endpoints,mut out)
+}
+
+@export("bs_web_nav_plan_query")
+pub fn plan(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], costs: [f32]) -> i32 needs { Browser } {
+    let f=Filter { include_flags:include_mask,exclude_flags:exclude_mask,radius }
+    if endpoints.len()!=6 || !valid(f,endpoints,0) || costs.len()>64 { return -1 }
+    for v in costs { if !(v>=1.0 && v<=10000.0) { return -1 } }
+    Browser.plan(key,include_mask,exclude_mask,radius,endpoints,costs)
+}
+
+@export("bs_web_nav_follow_query")
+pub fn follow(key: u32, id: i32, proposed: [f32], mut out: [f32]) -> i32 needs { Browser } {
+    if out.len()%3!=0 || (proposed.len()!=0 && proposed.len()!=3) { return -1 }
+    for v in proposed { if !(v.abs()<=131070.0) { return -1 } }
+    Browser.follow(key,id,proposed,mut out)
+}
+
+@export("bs_web_nav_forget_query")
+pub fn forget(key: u32, id: i32) -> i32 needs { Browser } {
+    Browser.forget(key,id)
 }

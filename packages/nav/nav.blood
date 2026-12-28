@@ -18,6 +18,9 @@ pub struct Grid {
 pub const MAX_SIDE: u32 = 64
 
 pub extern service Detour {
+    fn plan(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, costs: [f32]) -> i32 = "bs_detour_plan"
+    fn follow(key: u64, id: i32, proposed: [Position], mut out: [Position]) -> i32 = "bs_detour_follow"
+    fn forget(key: u64, id: i32) -> i32 = "bs_detour_forget"
     fn slide(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, mut out: [Position]) -> i32 = "bs_detour_slide"
     fn debug(key: u64, include_mask: u16, exclude_mask: u16, mut out: [DebugLine]) -> i32 = "bs_detour_debug"
     fn surfaces(config: Bake, xyz: [f32], indices: [u32], links: [Link], surfaces: [Surface]) -> u64 = "bs_detour_surfaces"
@@ -248,4 +251,58 @@ pub fn debug_route(points: [Position], tag: u32, mut out: [DebugLine]) -> Path {
 /// on the final polygon. Radius controls start projection only.
 pub fn Mesh.slide(m: Mesh, f: Filter, start: Position, goal: Position, mut out: [Position]) -> Path needs { Detour } {
     result_of(Detour.slide(m.key,f.include_flags,f.exclude_flags,f.radius,start,goal,mut out))
+}
+
+/// A retained ground path tied to exactly one mesh generation.
+@derive(Copy)
+pub struct Corridor {
+    priv mesh: Mesh
+    priv id: i32
+}
+
+pub fn Mesh.plan(m: Mesh, f: Filter, start: Position, goal: Position, costs: [f32]) -> Option<Corridor> needs { Detour } {
+    let id = Detour.plan(m.key,f.include_flags,f.exclude_flags,f.radius,start,goal,costs)
+    if id <= 0 { return .None }
+    .Some(Corridor { mesh:m, id })
+}
+
+/// Empty input inspects the current funnel. One XYZ requests a local move.
+pub fn Corridor.follow(c: Corridor, proposed: [Position], mut out: [Position]) -> Path needs { Detour } {
+    result_of(Detour.follow(c.mesh.key,c.id,proposed,mut out))
+}
+
+pub fn Corridor.close(c: Corridor) -> bool needs { Detour } {
+    Detour.forget(c.mesh.key,c.id) == 1
+}
+
+@derive(Copy)
+pub struct Progress {
+    pub remaining: f32
+    pub aim: Position
+}
+
+/// Walk a caller-selected distance along the remaining XYZ polyline.
+pub fn progress(points: [Position], ahead: f32) -> Option<Progress> {
+    if points.len()==0 || !std.f32.is_finite(ahead) || ahead<0.0 { return .None }
+    let remaining: f32 = 0.0
+    let aim = points[points.len()-1]
+    let found = false
+    for i in 0..points.len() {
+        let p = points[i]
+        if !(p.x.abs()<=131070.0 && p.y.abs()<=131070.0 && p.z.abs()<=131070.0) { return .None }
+        if i>0 {
+            let a = points[i-1]
+            let x=p.x-a.x
+            let y=p.y-a.y
+            let z=p.z-a.z
+            let d=std.f32.sqrt(x*x+y*y+z*z)
+            if !found && d>0.0 && remaining+d>=ahead {
+                let t=(ahead-remaining)/d
+                aim=Position { x:a.x+x*t,y:a.y+y*t,z:a.z+z*t }
+                found=true
+            }
+            remaining+=d
+        }
+    }
+    .Some(Progress { remaining,aim })
 }
