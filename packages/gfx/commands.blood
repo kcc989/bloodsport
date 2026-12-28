@@ -74,6 +74,10 @@ priv fn preflight(mut table:[Command],ops:[Command],bytes:u32,shaders:u32,payloa
     let next=[Command {};64]
     for i in 0..64 { next[i]=table[i] }
     let begun=false
+    let pass=Command {}
+    let extent=ops[ops.len-1]
+    let surface=false
+    let offset=0u32
     for i in 0..ops.len-1 {
         let op=ops[i]
         let c=op.code
@@ -81,13 +85,39 @@ priv fn preflight(mut table:[Command],ops:[Command],bytes:u32,shaders:u32,payloa
         let a=op.args
         let k=(id%64).to_u64()
         let old=next[k]
+        if c==13 {
+            if pass.code!=0 || (id==0 && (a[2]&1)!=0 && !surface) { return false }
+            extent=if id==0 {ops[ops.len-1]} else {old}
+            if !transition(mut next,op,extent.args[0],extent.args[1],true) { return false }
+            begun=true
+            pass=op
+            offset=0
+            continue
+        }
+        if c==14 {
+            if pass.code==0 || !transition(mut next,pass,extent.args[0],extent.args[1],false) { return false }
+            if pass.id==0 { surface=(pass.args[2]&2)==0 }
+            pass=Command {}
+            extent=ops[ops.len-1]
+            continue
+        }
+        if c==15 || c==16 {
+            if pass.code==0 || a[2]==0 || a[3]==0 || !fits(a[0],a[2],extent.args[0]) ||
+                !fits(a[1],a[3],extent.args[1]) { return false }
+            continue
+        }
+        if c==17 {
+            if pass.code==0 || id%256!=0 { return false }
+            offset=id
+            continue
+        }
         if k==0 || c==0 || c==11 || c>12 || (begun && c!=8 && c!=9 && c!=12) { return false }
         if c<=6 {
             if old.code!=0 || id/64!=old.id { return false }
             if c==1 && (a[0]==0 || a[0]%4!=0 || a[0]>134217728 || a[1]>3 || a[5]!=0 ||
                 (a[1]==1 && a[0]>65536)) { return false }
             if c==2 && (a[0]==0 || a[1]==0 || a[0]>8192 || a[1]>8192 ||
-                a[3]>2 || a[5]!=0 || (a[3]==0 && !fits(a[2],a[0]*a[1]*4,bytes))) { return false }
+                a[3]>3 || a[5]!=0 || (a[3]==0 && !fits(a[2],a[0]*a[1]*4,bytes))) { return false }
             if c==3 && (a[0]>1 || a[1]>1) { return false }
             if (c==4 || c==5) && a[0]>=shaders { return false }
             if c==5 && !layout_ok(op) { return false }
@@ -95,6 +125,10 @@ priv fn preflight(mut table:[Command],ops:[Command],bytes:u32,shaders:u32,payloa
                 let kind=live(next,a[0])
                 if (kind!=4 && kind!=5) || a[1]==0 || a[5]>1 ||
                     (a[5]==1 && (kind!=5 || next[(a[0]%64).to_u64()].args[5]!=1)) { return false }
+                if kind==5 && (next[(a[0]%64).to_u64()].args[4]&32)!=0 {
+                    let uniform=next[(a[1]%64).to_u64()]
+                    if a[2]!=0 || uniform.code!=1 || uniform.args[1]!=1 || uniform.args[0]<16 { return false }
+                }
                 for j in 1..5 {
                     if a[j]!=0 {
                         let t=live(next,a[j])
@@ -134,11 +168,21 @@ priv fn preflight(mut table:[Command],ops:[Command],bytes:u32,shaders:u32,payloa
                 if old.code!=6 || old.args[5]!=0 || a[0]==0 || a[1]==0 { return false }
                 let pipeline=next[(old.args[0]%64).to_u64()]
                 if c==8 {
-                    if pipeline.code!=4 || a[0]>65535 || a[1]>65535 || a[2]==0 || a[2]>65535 { return false }
+                    if pass.code!=0 || pipeline.code!=4 || a[0]>65535 || a[1]>65535 || a[2]==0 || a[2]>65535 { return false }
                 } else {
                     if pipeline.code!=5 || (c==9 && pipeline.args[1]!=0) { return false }
+                    let state=pipeline.args[4]
+                    if pass.code==0 {
+                        if state>=8 || (c==9 && (state&1)!=0) { return false }
+                        surface=true
+                    } else {
+                        if ((state&8)!=0)!=(pass.id!=0) || ((state&16)!=0)!=(pass.args[0]!=0) ||
+                            ((state&1)!=0)!=(pass.args[1]!=0) || (c==12 && a[2]!=pass.args[1]) { return false }
+                        if (state&32)!=0 && !fits(offset,16,next[(old.args[1]%64).to_u64()].args[0]) { return false }
+                    }
                     if c==12 {
-                        if !check_indexed(next,op,pipeline,ops[ops.len-1]) { return false }
+                        if !check_indexed(next,op,pipeline,extent) { return false }
+                        if pass.code==0 && a[2]!=0 { next[(a[2]%64).to_u64()].args[5]=0 }
                         if pipeline.args[5]==1 {
                             let other=next[(a[3]%64).to_u64()]
                             if other.code!=6 || other.id!=a[3] || other.args[5]!=1 ||
@@ -150,6 +194,7 @@ priv fn preflight(mut table:[Command],ops:[Command],bytes:u32,shaders:u32,payloa
             }
         }
     }
+    if pass.code!=0 { return false }
     for i in 0..64 { table[i]=next[i] }
     true
 }

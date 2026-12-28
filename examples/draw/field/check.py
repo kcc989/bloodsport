@@ -123,6 +123,8 @@ with sync_playwright() as p:
       target.destroy();
       device.destroy();
     }""")
+    from graph_test import verify
+    verify(page,out,f"http://127.0.0.1:{server.server_port}/")
     assert not errors,errors
     browser.close()
 server.shutdown()

@@ -36,7 +36,7 @@ The legacy validator cannot inspect payload bytes and refuses index uploads.
 * The pipeline selects optional back-face culling (CCW front), straight
   alpha blending and depth writes with a less comparison. A depth-enabled
   pass requires a same-size Depth32Float texture and `finish_at(w,h)`.
-  The host must report the actual color extent. Each draw starts a fresh
+  The host must report the actual color extent. In this example each draw starts a fresh
   pass, clears color to opaque black and clears depth to 1. The depth
   attachment is discarded at the end. Both quads share one indexed draw.
 * A second group requires `two_groups:true` and a bind descriptor with

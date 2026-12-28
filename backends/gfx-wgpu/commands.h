@@ -3,6 +3,7 @@
 #include <webgpu/wgpu.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 
 typedef uint32_t (*GfxStream)(gfx_Command *,size_t,const gfx_Command *,size_t,const uint8_t *,size_t,uint32_t);
 typedef uint32_t (*GfxValidate)(gfx_Command *,size_t,const gfx_Command *,size_t,uint32_t,uint32_t);
@@ -14,6 +15,7 @@ typedef struct {
   WGPUComputePipeline compute;
   WGPURenderPipeline render;
   WGPUBindGroup group;
+  bool dynamic;
 } GfxObject;
 typedef struct {
   WGPUDevice device;
@@ -43,6 +45,53 @@ static inline void gfx_commands_close(GfxCommands *ctx) {
   *ctx=(GfxCommands){0};
 }
 
+// The dynamic profile has one vec4 uniform at binding zero.
+static inline WGPUPipelineLayout gfx_uniform_layout(WGPUDevice device) {
+  WGPUBindGroupLayoutEntry entry=WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+  entry.visibility=WGPUShaderStage_Vertex|WGPUShaderStage_Fragment;
+  entry.buffer=WGPU_BUFFER_BINDING_LAYOUT_INIT;
+  entry.buffer.type=WGPUBufferBindingType_Uniform;
+  entry.buffer.hasDynamicOffset=true;
+  entry.buffer.minBindingSize=16;
+  WGPUBindGroupLayoutDescriptor group=WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+  group.entryCount=1;
+  group.entries=&entry;
+  WGPUBindGroupLayout layout=wgpuDeviceCreateBindGroupLayout(device,&group);
+  if (!layout) return NULL;
+  WGPUPipelineLayoutDescriptor desc=WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+  desc.bindGroupLayoutCount=1;
+  desc.bindGroupLayouts=&layout;
+  WGPUPipelineLayout result=wgpuDeviceCreatePipelineLayout(device,&desc);
+  wgpuBindGroupLayoutRelease(layout);
+  return result;
+}
+
+static inline WGPURenderPassEncoder gfx_begin_render(GfxCommands *ctx,WGPUCommandEncoder enc,
+    WGPUTextureView output,const gfx_Command *op) {
+  const uint32_t *a=op->args;
+  WGPURenderPassColorAttachment colors[2];
+  WGPURenderPassDescriptor d=WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+  d.colorAttachmentCount=a[0]?2:1;
+  d.colorAttachments=colors;
+  for (unsigned i=0;i<d.colorAttachmentCount;i++) {
+    uint32_t id=i?a[0]:op->id, flags=a[2]>>(2*i),c=a[3+i];
+    colors[i]=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+    colors[i].view=id?ctx->objects[id%64].view:output;
+    colors[i].loadOp=flags&1?WGPULoadOp_Load:WGPULoadOp_Clear;
+    colors[i].storeOp=flags&2?WGPUStoreOp_Discard:WGPUStoreOp_Store;
+    colors[i].clearValue=(WGPUColor){(c>>24)/255.,((c>>16)&255)/255.,((c>>8)&255)/255.,(c&255)/255.};
+  }
+  WGPURenderPassDepthStencilAttachment depth=WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
+  if (a[1]) {
+    depth.view=ctx->objects[a[1]%64].view;
+    depth.depthLoadOp=a[2]&16?WGPULoadOp_Load:WGPULoadOp_Clear;
+    depth.depthStoreOp=a[2]&32?WGPUStoreOp_Discard:WGPUStoreOp_Store;
+    memcpy(&depth.depthClearValue,&a[5],sizeof(float));
+    d.depthStencilAttachment=&depth;
+  }
+  return wgpuCommandEncoderBeginRenderPass(enc,&d);
+}
+
 static inline bool gfx_make_pipeline(GfxCommands *ctx,GfxObject *obj,WGPUStringView code,bool compute,const uint32_t *a) {
   WGPUShaderSourceWGSL source=WGPU_SHADER_SOURCE_WGSL_INIT;
   source.code=code;
@@ -57,12 +106,11 @@ static inline bool gfx_make_pipeline(GfxCommands *ctx,GfxObject *obj,WGPUStringV
     obj->compute=wgpuDeviceCreateComputePipeline(ctx->device,&d);
   } else {
     WGPUColorTargetState color=WGPU_COLOR_TARGET_STATE_INIT;
-    color.format=ctx->format;
+    color.format=(a[4]&8)?WGPUTextureFormat_RGBA8Unorm:ctx->format;
     WGPUFragmentState frag=WGPU_FRAGMENT_STATE_INIT;
     frag.module=module;
     frag.entryPoint=(WGPUStringView){"fs",2};
-    frag.targetCount=1;
-    frag.targets=&color;
+    frag.targetCount=(a[4]&16)?2:1;
     WGPURenderPipelineDescriptor d=WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
     d.vertex.module=module;
     d.vertex.entryPoint=(WGPUStringView){"vs",2};
@@ -92,8 +140,16 @@ static inline bool gfx_make_pipeline(GfxCommands *ctx,GfxObject *obj,WGPUStringV
     blend.alpha.srcFactor=WGPUBlendFactor_One;
     blend.color.dstFactor=blend.alpha.dstFactor=WGPUBlendFactor_OneMinusSrcAlpha;
     if (a[4]&4) color.blend=&blend;
+    WGPUColorTargetState targets[]={color,color};
+    frag.targets=targets;
+    obj->dynamic=(a[4]&32)!=0;
+    if (obj->dynamic) {
+      d.layout=gfx_uniform_layout(ctx->device);
+      if (!d.layout) {wgpuShaderModuleRelease(module); return false;}
+    }
     d.fragment=&frag;
     obj->render=wgpuDeviceCreateRenderPipeline(ctx->device,&d);
+    if (d.layout) wgpuPipelineLayoutRelease(d.layout);
   }
   wgpuShaderModuleRelease(module);
   return obj->compute || obj->render;
@@ -111,6 +167,7 @@ static inline bool gfx_make_group(GfxCommands *ctx,GfxObject *obj,const uint32_t
     entries[j]=WGPU_BIND_GROUP_ENTRY_INIT;
     entries[j].binding=j;
     entries[j].buffer=r->buffer;
+    if (p->dynamic) entries[j].size=16;
     entries[j].textureView=r->view;
     entries[j].sampler=r->sampler;
     d.entryCount++;
@@ -127,7 +184,13 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
     const void *payload,uint32_t length,const WGPUStringView *shaders,uint32_t n,WGPUTextureView output) {
   if (!ctx->device || !ctx->queue || (!ctx->validate && !ctx->stream) || !ops || !count || count>4096 ||
       (!payload && length) || (!shaders && n)) return false;
-  for (size_t i=0;i<count;i++) if (!output && (ops[i].code==9 || ops[i].code==12)) return false;
+  bool offscreen=false;
+  for (size_t i=0;!output && i<count;i++) {
+    unsigned code=ops[i].code;
+    if (code==13) offscreen=ops[i].id!=0;
+    if (code==14) offscreen=false;
+    if (!offscreen && (code==9 || code==12 || code==13)) return false;
+  }
   const uint32_t *end=ops[count-1].args;
   if ((end[0]||end[1]) && (end[0]!=ctx->width || end[1]!=ctx->height)) return false;
   if (ctx->stream) {
@@ -135,6 +198,8 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
   } else if (!ctx->validate(ctx->slots,64,ops,count,length,n)) return false;
   WGPUDevice device=ctx->device;
   WGPUCommandEncoder enc=NULL;
+  WGPURenderPassEncoder active=NULL;
+  uint32_t offset=0;
   const uint8_t *bytes=payload;
   for (size_t i=0;i<count-1;i++) {
     unsigned code=ops[i].code,k=ops[i].id%64;
@@ -157,7 +222,8 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
         d.format=a[3]==2?WGPUTextureFormat_Depth32Float:WGPUTextureFormat_RGBA8Unorm;
         d.size=(WGPUExtent3D){a[0],a[1],1};
         d.usage=a[3]==2?WGPUTextureUsage_RenderAttachment:WGPUTextureUsage_TextureBinding|
-          (a[3]==1?WGPUTextureUsage_StorageBinding|WGPUTextureUsage_CopySrc:WGPUTextureUsage_CopyDst);
+          (a[3]==3?WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopySrc:
+           a[3]==1?WGPUTextureUsage_StorageBinding|WGPUTextureUsage_CopySrc:WGPUTextureUsage_CopyDst);
         obj->texture=wgpuDeviceCreateTexture(device,&d);
         if (!obj->texture) goto fail;
         obj->view=wgpuTextureCreateView(obj->texture,NULL);
@@ -187,6 +253,25 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
       case 7:
         wgpuQueueWriteBuffer(ctx->queue,obj->buffer,a[0],bytes+a[1],a[2]);
         continue;
+      case 13:
+        if (!enc) enc=wgpuDeviceCreateCommandEncoder(device,NULL);
+        if (!enc || !(active=gfx_begin_render(ctx,enc,output,&ops[i]))) goto fail;
+        offset=0;
+        continue;
+      case 14:
+        wgpuRenderPassEncoderEnd(active);
+        wgpuRenderPassEncoderRelease(active);
+        active=NULL;
+        continue;
+      case 15:
+        wgpuRenderPassEncoderSetViewport(active,a[0],a[1],a[2],a[3],0,1);
+        continue;
+      case 16:
+        wgpuRenderPassEncoderSetScissorRect(active,a[0],a[1],a[2],a[3]);
+        continue;
+      case 17:
+        offset=ops[i].id;
+        continue;
       case 8: case 9: case 12: {
         if (!enc) enc=wgpuDeviceCreateCommandEncoder(device,NULL);
         if (!enc) goto fail;
@@ -201,37 +286,21 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
           wgpuComputePassEncoderEnd(pass);
           wgpuComputePassEncoderRelease(pass);
         } else {
-          WGPURenderPassColorAttachment color=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
-          color.view=output;
-          color.loadOp=WGPULoadOp_Clear;
-          color.storeOp=WGPUStoreOp_Store;
-          color.clearValue=(WGPUColor){(a[2]>>24)/255.,((a[2]>>16)&255)/255.,((a[2]>>8)&255)/255.,(a[2]&255)/255.};
-          WGPURenderPassDescriptor d=WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-          WGPURenderPassDepthStencilAttachment depth=WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
-          if (code==12) {
-            color.clearValue=(WGPUColor){0,0,0,1};
-            if (a[2]) {
-              depth.view=ctx->objects[a[2]%64].view;
-              depth.depthLoadOp=WGPULoadOp_Clear;
-              depth.depthClearValue=1;
-              depth.depthStoreOp=WGPUStoreOp_Discard;
-              d.depthStencilAttachment=&depth;
-            }
-          }
-          d.colorAttachmentCount=1;
-          d.colorAttachments=&color;
-          WGPURenderPassEncoder pass=wgpuCommandEncoderBeginRenderPass(enc,&d);
+          gfx_Command implicit={.args={0,code==12?a[2]:0,32,code==12?255:a[2],0,0x3f800000}};
+          WGPURenderPassEncoder pass=active?active:gfx_begin_render(ctx,enc,output,&implicit);
           if (!pass) goto fail;
           wgpuRenderPassEncoderSetPipeline(pass,p->render);
-          wgpuRenderPassEncoderSetBindGroup(pass,0,obj->group,0,NULL);
+          wgpuRenderPassEncoderSetBindGroup(pass,0,obj->group,p->dynamic?1:0,p->dynamic?&offset:NULL);
           if (code==12) {
             if (a[3]) wgpuRenderPassEncoderSetBindGroup(pass,1,ctx->objects[a[3]%64].group,0,NULL);
             wgpuRenderPassEncoderSetVertexBuffer(pass,0,ctx->objects[a[0]%64].buffer,0,WGPU_WHOLE_SIZE);
             wgpuRenderPassEncoderSetIndexBuffer(pass,ctx->objects[a[1]%64].buffer,WGPUIndexFormat_Uint32,0,WGPU_WHOLE_SIZE);
             wgpuRenderPassEncoderDrawIndexed(pass,a[4],a[5],0,0,0);
           } else wgpuRenderPassEncoderDraw(pass,a[0],a[1],0,0);
-          wgpuRenderPassEncoderEnd(pass);
-          wgpuRenderPassEncoderRelease(pass);
+          if (!active) {
+            wgpuRenderPassEncoderEnd(pass);
+            wgpuRenderPassEncoderRelease(pass);
+          }
         }
         continue;
       }
@@ -252,9 +321,17 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
   }
   return true;
 fail:
+  if (active) wgpuRenderPassEncoderRelease(active);
   if (enc) wgpuCommandEncoderRelease(enc);
   gfx_commands_close(ctx);
   return false;
+}
+
+// Borrow only through the next mutation. Requires a stored render result.
+static inline WGPUTexture gfx_color_source(const GfxCommands *ctx,uint32_t id) {
+  const gfx_Command *slot=&ctx->slots[id%64];
+  if (slot->id!=id || slot->code!=2 || slot->args[3]!=3 || !slot->args[5]) return NULL;
+  return ctx->objects[id%64].texture;
 }
 
 // Borrow only through the next mutation. Requires a prior compute write.

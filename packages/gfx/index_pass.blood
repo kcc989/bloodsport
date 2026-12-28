@@ -50,9 +50,10 @@ pub fn finish_at(width:u32,height:u32) -> Command {
 
 priv fn layout_ok(p:Command) -> bool {
     let a=p.args
-    if a[1]==0 { return a[2]==0 && a[3]==0 && a[4]==0 && a[5]==0 }
+    if a[4]>=64 || ((a[4]&16)!=0 && (a[4]&8)==0) || ((a[4]&32)!=0 && a[5]!=0) { return false }
+    if a[1]==0 { return a[2]==0 && a[3]==0 && a[5]==0 }
     a[1]<=2048 && a[1]%4==0 && a[2]>=1 && a[2]<=4 && a[3]<=4 &&
-        4*(a[2]+a[3])<=a[1] && a[4]<8 && a[5]<=1
+        4*(a[2]+a[3])<=a[1] && a[5]<=1
 }
 
 priv fn check_indexed(table:[Command],op:Command,p:Command,end:Command) -> bool {
@@ -74,6 +75,7 @@ priv fn check_indexed(table:[Command],op:Command,p:Command,end:Command) -> bool 
 priv fn texture_order(mut table:[Command],g:Command,write:bool) -> bool {
     for j in 1..5 {
         let k=(g.args[j]%64).to_u64()
+        if table[k].code==2 && table[k].args[3]==3 && table[k].args[5]==0 { return false }
         if table[k].code==2 && table[k].args[3]==1 {
             if write { table[k].args[5]=1 }
             else if table[k].args[5]==0 { return false }
