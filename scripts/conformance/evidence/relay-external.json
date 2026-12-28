@@ -1,0 +1,10 @@
+{
+  "revision": "b18be6e5a9a230548c3b8945f4b9e8fda75be4c0",
+  "archive": "95e3ffd96cb6781278b5fcaf2e8a53b6c2ceda06891b2a8db0746ce510dbb7b1",
+  "relayAbi": 65536,
+  "sha256": {
+    "solver": "d4b28802732a7c51aadfe2f0a59eb6beb07265d1cb8da70dd57cc6f40c5d5cc5",
+    "mission": "217277d78ab9a40a110d53b82985defe697caa3eb3622313f08762a8b5249fb5",
+    "nav": "ec1c466b90499ee1036d1f443d826ce52b4ea05c0be16da9c175bff818d750f2"
+  }
+}

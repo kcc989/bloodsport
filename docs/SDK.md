@@ -21,6 +21,14 @@ For a complete example, [Probe](../examples/probe/README.md) builds
 an independent application from a selected installation and compares
 native and browser results.
 
+## Start with an interactive project
+
+[Install Relay in a new directory](../scripts/conformance/relay) for a
+runnable browser project with skinned motion, physics, keyboard and touch
+controls, navigation and optional sound. Rebuild it independently with
+`./build.sh` in that directory. The installer checks the source lock,
+links the compiled WebAssembly interfaces and runs the browser test.
+
 ## Choose an independent application
 
 The [service examples](../scripts/conformance/SERVICES.md) build outside
@@ -182,7 +190,7 @@ and the WebGPU lit renderer with its WGSL shader. The [Crossing benchmark](../sc
 adds `assets` to the selection above and loads a CC0 animated mesh. The
 benchmark, character, compiler and application rules stay outside the kit.
 Older format 2 kits retain their original adapter sets. Check the locked
-paths before using a new host API. Both `physics` and `bloodsport.nav`
+paths before using a new host API. The `physics`, `bloodsport.nav`, `nav_web` and `platform_web` packages
 require an explicit `allow_ffi: true` on their dependency. See the
 [Pilot application](../scripts/conformance/pilot/README.md) for a minimal
 pair of native and browser manifests. The other kit libraries use no FFI.
@@ -218,7 +226,9 @@ are available through the optional host kit.
 | [assets](../packages/assets) | `load_glb`, `load_scene`, `load_skins` | Register `backends/bloodshot-core` as `bloodshot`. Supply GLB bytes. |
 | [animation](../packages/animation) | `sample_locals`, `pack_palette`, `reach` | Also uses `bloodshot`. Supply pose storage and time. |
 | [bloodsport.audio](../packages/audio) | `mix_region`, `Ring.new` | Register `vendor/blood/pkg/audio` as `audio` and grant `.Fs` per manifest. Output devices are separate. |
-| [bloodsport.nav](../packages/nav) | `path`, `build`, `avoid` | Detour service. Run `sh packages/nav/build.sh` from the installed SDK for Linux. The kit includes browser steering only. |
+| [bloodsport.nav](../packages/nav) | `path`, `build`, `avoid` | Detour service. Run `sh packages/nav/build.sh` from the installed SDK for Linux. Browser steering uses a separate build. |
+| [nav_web](../backends/nav-web) | `bs_web_nav_query`, `navigationHost` | Browser route queries. Install the included npm lock with `npm ci --ignore-scripts` in a build directory. No native Detour package. |
+| [platform_web](../backends/platform-web) | `attach`, `Kind` | Browser events. Includes `platform` and `input`. Selecting those two alone omits the web adapter. |
 | [physics](../packages/physics) | `move_capsule`, `checkpoint`, `restore` | Rapier solver. Run `examples/physics/verify.sh` for native use. |
 
 The kit uses committed HEAD, even with local edits. It records the exact
