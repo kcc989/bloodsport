@@ -141,3 +141,26 @@ repeat, move to seam and removal (1, 0, 2, 2 rasterizations). It compares eight
 routes per update with a fresh BSN1 restore. All 320 paths matched exactly.
 One run averaged 0.776 ms per local update versus 29.625 ms per restore,
 excluding recipe export and route checks. Work depends on scene geometry.
+
+### Caller-owned crowd scaling
+
+`examples/nav/run.sh` also runs 50 and 200 discs across a 32-tile surface.
+The application groups five agents per lane, computes an individual path
+around each lane's obstacle, closes the mesh and follows the copied paths
+for 260 fixed 50 ms steps. Each moving disc sees four neighbors and four
+wall segments. The demo computes every suggestion before integrating any
+position. It asserts lane containment, inter-disc and box clearance at each
+sample and arrival for every participant. No collision solver is involved.
+A game must provide its own neighbor selection, movement constraints and
+physics response. Sampled separation in this fixture does not guarantee
+continuous collision avoidance.
+
+| Discs | Bake, obstacle update and routes | Suggestions | Mean step |
+| ---: | ---: | ---: | ---: |
+| 50 | 72.48 ms | 9,920 | 45.46 µs |
+| 200 | 144.77 ms | 38,216 | 194.38 µs |
+
+One Linux Blood 0.0.25 release run. Step timing includes integration and
+assertions. Agents at their targets remain stationary and stop sampling.
+Independent lanes bound neighborhood size, so these numbers do not describe
+a dense unpartitioned crowd.
