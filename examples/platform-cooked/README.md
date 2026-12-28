@@ -70,3 +70,80 @@ same-length corrupted clip. The mutations use a disposable copy.
 The Linux x86-64 run with Chromium 156 used 574,784 mesh bytes and 497,468
 clip bytes. Browser and native results matched. This is a correctness check.
 Other browsers and macOS were not exercised. Windows file access is unsupported.
+
+## Render a verified pose
+
+Use the same three files and the same web command above. With WebGPU,
+the page uploads a shaded, indexed mesh after the catalog verifies both
+entries. Click Restart, then Cancel to leave the old mesh drawing. Click
+Replay orbit to return to the start of the camera motion.
+
+For a native SDL window on Linux, install SDL2 development files, Clang 19
+with C23 embed support and the extracted [wgpu-native v29.0.1.1 release](../draw/README.md).
+Point WGPU_HOME at the directory containing include and lib.
+
+```sh
+export WGPU_HOME=/path/to/wgpu-native
+examples/platform-cooked/run.sh window "$demo/cooked"
+```
+
+Press **R** to reload, **C** to cancel a pending read, **Space** to replay
+the orbit and **Escape** to quit. The window title shows the transport
+state. A cancelled or rejected replacement keeps the last verified mesh.
+The console reports how many frames were presented during each attempt.
+
+### Application loop and ownership
+
+The [Blood frame function](web/preview.blood) and the [catalog receiver](web/web.blood)
+compile into both the native static library and the WASM module. The window
+supplies the pull import in C. The page supplies it through JS Promise
+Integration. Neither renderer opens an asset by path.
+
+1. The application chooses the epoch and passes elapsed nanoseconds and the
+   current viewport to the frame function. A 60 Hz platform pacer maps
+   time to 360 orbit ticks. Replaying the same elapsed timestamp produces
+   the same transform after skipped frames. Replay resets the epoch. This
+   clock describes presentation, separate from the [input recording format](../platform-only/README.md).
+2. The [SDL loop](native/window.c) polls events, handles resize and presents
+   through a window surface while the worker reads. The synchronous Blood
+   pull calls back into this pump, consuming at most one chunk per iteration.
+   The [browser loop](web/preview.js) uses requestAnimationFrame and a
+   separate WASM instance for rendering. The loader yields between chunks.
+   Background tabs may throttle the animation callbacks and delay loading.
+3. After validation, the animation package samples one pose at one second.
+   The preview rotates that fixed pose. It accepts at most 65,536 vertices,
+   196,608 indices, 256 nodes and 128 joints. The framing fits the generated
+   shell. Hashing, sampling, decoding and upload are synchronous and may
+   briefly stall presentation. Cancel applies to the read stage.
+4. Each host creates the next mesh before releasing the previous one.
+   Both reuse the SDK [WebGPU draw list](../../backends/gfx-web/list.js),
+   [native draw list](../../backends/gfx-wgpu/list.h) and shared
+   [shader](../../backends/gfx-web/list.wgsl). The application owns
+   submission and shutdown. No GPU code or fixtures are vendored here.
+
+### Portability and verification
+
+| Environment | Behavior |
+| --- | --- |
+| Linux x86-64, SDL2, wgpu-native | Window and CLI tested on Xvfb with Vulkan llvmpipe |
+| Chromium 156 with JSPI and WebGPU | File picker, reload, cancel and WebGPU output tested with SwiftShader |
+| JSPI available, WebGPU unavailable | Metadata inspection remains available |
+| No WebAssembly.Suspending or promising | File selection disabled with an explicit compatibility message |
+| Device or surface loss | Browser stops preview and requests reload. Native exits on unrecoverable surface errors |
+| Windows and macOS | Window build script targets Linux. Windows transport is unsupported. No Mac runtime test |
+
+Run `examples/platform-cooked/run.sh render-check` with the dependencies
+above plus Xvfb, xauth, xwininfo, XTest, Pillow and a Vulkan driver. The
+isolated test drives SDL input and resize on its own virtual display and
+checks changed pixels before and after cancellation. Chromium uses software
+WebGPU test flags, checks canvas motion and cancels a reload after multiple
+frames. The ordinary `check` command disables browser GPU access to exercise
+the metadata path. Both commands test missing JSPI. Software checks make
+no hardware performance claim.
+
+The [Chromium capture](evidence/chromium.png) shows the complete page. This
+640 × 300 native window capture shows the previous 61,440-index mesh after
+a cancelled reload. SDL presented five frames during that attempt and 19
+during the next successful reload. The counts vary with host scheduling.
+
+![Native shell after cancelling a replacement](evidence/after-cancel.png)

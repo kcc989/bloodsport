@@ -23,24 +23,16 @@ static void reset(State *s) {
 
 // A single explicit capture. Never map the presentation image.
 static bool snapshot(Capture c,PostTarget *p) {
-  uint32_t pitch=(4*p->width+255u)&~255u;
-  WGPUBufferDescriptor desc=WGPU_BUFFER_DESCRIPTOR_INIT;
-  desc.size=(uint64_t)pitch*p->height;
-  if (desc.size>(32u<<20)) return false;
-  desc.usage=WGPUBufferUsage_CopyDst|WGPUBufferUsage_MapRead;
-  c.readback=wgpuDeviceCreateBuffer(c.device,&desc);
-  CHECK(c.readback);
-  c.width=p->width;
-  c.height=p->height;
-  c.texture=p->texture;
-  const unsigned char *pixels=capture_read_padded(c,wgpuDeviceCreateCommandEncoder(c.device,NULL),pitch);
-  FILE *file=fopen("snapshot.rgba","wb");
-  bool ok=file!=NULL;
-  for (unsigned y=0;y<p->height && ok;y++)
-    ok=fwrite(pixels+y*pitch,4,p->width,file)==p->width;
-  if (file && fclose(file)) ok=false;
-  wgpuBufferUnmap(c.readback);
-  wgpuBufferRelease(c.readback);
+  size_t size=4ull*p->width*p->height;
+  if (size>(32u<<20)) return false;
+  unsigned char *pixels=malloc(size);
+  bool ok=capture_rgba8(c,p->texture,pixels,size,32u<<20);
+  if (ok) {
+    FILE *file=fopen("snapshot.rgba","wb");
+    ok=file && fwrite(pixels,1,size,file)==size;
+    if (file && fclose(file)) ok=false;
+  }
+  free(pixels);
   return ok;
 }
 

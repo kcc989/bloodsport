@@ -25,4 +25,4 @@ cp "$CARGO_TARGET_DIR"/release/libbloodsport_rapier.a "$stage/physics/native/"
 cp "$demo/package.blood" "$stage/demo/package.blood"
 (cd "$stage" && blood build mesh_demo --emit cdylib --emit-header "$out/lab.h" -o "$out/liblab.so")
 python3 examples/mesh/cube.py > "$out/web/cube.glb"
-cp backends/gfx-web/{list.wgsl,list.js,post.js} "$demo"/{app.js,index.html,edges.wgsl} vendor/bloodshot/{LICENSE,THIRD-PARTY-NOTICES.md} "$out/web/"
+cp backends/gfx-web/{list.wgsl,list.js,post.js,readback.js} "$demo"/{app.js,index.html,edges.wgsl} vendor/bloodshot/{LICENSE,THIRD-PARTY-NOTICES.md} "$out/web/"

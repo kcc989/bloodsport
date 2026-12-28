@@ -1,10 +1,10 @@
-# BPSC 2 scene graphs
+# BPSC 2 and 3 scene graphs
 
 Use `SceneGraph` for authored mechanisms and terrain. Keep
 [Scene](SCENE.md) for compact version 1 primitive scenes. Both encoders
-and decoders are pure Blood. Each decoder accepts its own version only.
+and decoders are pure Blood. Scene accepts version 1. SceneGraph accepts versions 2 and 3.
 Choose by the little-endian word at byte 4 after checking length and magic.
-Version 2 does not embed a backend checkpoint or require a particular solver
+Neither graph version embeds a backend checkpoint or require a particular solver
 build. Compatible engines may still simulate the same scene differently.
 
 ## Build, inspect and simulate
@@ -59,7 +59,7 @@ checksum or authentication.
 | Header offset | Value |
 | ---: | --- |
 | 0 | ASCII BPSC |
-| 4 | Version 2 |
+| 4 | Version 2 without contact rules, 3 with rules |
 | 8 | Body count, 0–4096 |
 | 12 | Gravity vector |
 | 24 | Joint count, 0–4096 |
@@ -141,3 +141,30 @@ uses an [independent Python writer](../../examples/physics/scenes.py) for a mesh
 two falling bodies. The browser and native readers re-encode those bytes
 and verify the resulting contacts. The separate mechanism test compares
 all single-bit mutation verdicts between the two targets.
+
+## Version 3 contact rules
+
+Graphs with an empty `contacts` array continue to encode byte-for-byte as
+BPSC 2. A graph with declared `GraphContact` entries uses version 3.
+Version 2 readers reject this version. Body and joint encodings are
+unchanged. After the last joint, append a u32 count (1–4096) and exactly
+that many 36-byte records.
+
+| Offset | Field |
+| ---: | --- |
+| 0, 4 | first and second body keys, first strictly smaller |
+| 8, 12 | left and right child keys on those bodies, zero for primary |
+| 16, 20 | friction [0,100] and restitution [0,1], floats |
+| 24 | first surface velocity relative to second, world XYZ in m/s |
+
+Order records strictly by (first, second, left, right). Both endpoints
+must exist and be solid. Negate the velocity when reversing the authored
+pair to meet the ordering requirement. Instantiation installs rules after
+all joints and fails if a rule cannot be installed. Consumers lacking
+support for this response should reject version 3. Actual response
+depends on masks, contact geometry and solver implementation.
+
+The format describes initial configuration. Updating a running world's
+rules leaves the source graph unchanged. Edit the graph to persist a new
+policy. Axis locks and dynamic state remain outside the graph. See
+[the consumer](../../examples/physics/stress.blood) for a conveyor example.

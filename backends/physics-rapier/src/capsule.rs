@@ -245,3 +245,35 @@ pub extern "C" fn bsp_recover(
         None
     })
 }
+
+// Finite motion of a material point, including angular travel around an offset body origin.
+#[no_mangle]
+pub extern "C" fn bsp_point_delta(
+    w: u32,
+    key: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    qx: f32,
+    qy: f32,
+    qz: f32,
+    qw: f32,
+    px: f32,
+    py: f32,
+    pz: f32,
+) -> u32 {
+    with(w, |s| {
+        if !bounded(&[x, y, z, qx, qy, qz, qw, px, py, pz]) {
+            return None;
+        }
+        let rot = rapier3d::na::UnitQuaternion::try_new(
+            rapier3d::na::Quaternion::new(qw, qx, qy, qz),
+            1e-8,
+        )?;
+        let from = Isometry::from_parts(vector![x, y, z].into(), rot);
+        let to = s.bodies[s.ids.get(&key)?.0].position();
+        let p = point![px, py, pz];
+        s.motion.delta = to.transform_point(&from.inverse_transform_point(&p)) - p;
+        Some(1)
+    })
+}

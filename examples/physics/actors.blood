@@ -1,0 +1,30 @@
+namespace drop_demo
+
+priv fn make_actors(w: physics.World) -> Vec<physics.Vector> needs { physics.Solver } fails { std.NotFound } {
+    let tile = w.store_shape(.Box { half: physics.Vector { x: 12.0,y: 0.2,z: 1.0 } }).get()?
+    let positions = Vec.with_capacity<physics.Vector>(128)
+    for row in 0u64..8u64 {
+        let z = row.to_f32()*2.0
+        let _ = w.add(physics.Description { motion: .Fixed,position: physics.Vector { y: -0.2,z },shape: .Shared { resource: tile } }).get()?
+        for i in 0u64..16u64 {
+            positions.push(physics.Vector { x: i.to_f32()-8.0, y: 1.01, z })
+        }
+    }
+    assert w.release_shape(tile)
+    move positions
+}
+
+priv fn actors_frame(w: physics.World, mut positions: [physics.Vector], frame: u64) needs { physics.Solver } fails { std.NotFound } {
+    assert w.step(1.0/60.0,1)
+    let shape = physics.Capsule { radius: 0.25,half_segment: 0.75,snap: 0.2,step_height: 0.3 }
+    for i in 0u64..positions.len() {
+        let p = positions[i]
+        let motion = w.move_capsule(shape.clone(),p.clone(),physics.Vector { x: 0.03 },1.0/60.0).get()?
+        let d = motion.displacement
+        let next = physics.Vector { x: p.x+d.x,y: p.y+d.y,z: p.z+d.z }
+        let ground = w.ground(shape.clone(),next.clone(),0.1).get()?
+        assert ground.walkable && ground.hit.normal.y > 0.99 && ground.hit.distance < 0.02
+        assert std.f32.abs(next.x-((i%16).to_f32()-8.0+(frame+1).to_f32()*0.03)) < 0.02
+        positions[i] = next
+    }
+}

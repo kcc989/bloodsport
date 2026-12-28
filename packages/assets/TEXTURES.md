@@ -9,12 +9,22 @@ archive includes the reader and encoder. No URL resolution or implicit
 network access is performed.
 
 From the repository root with Pillow installed, supply a local file and
-a new directory. The second command needs Blood 0.0.25 and Node.js (tested with 24.22.3).
+a new directory. The test script needs Blood 0.0.25 and Node.js (tested with 24.22.3).
 
 ```sh
 python3 packages/assets/cook_texture.py input.png cooked
+python3 packages/assets/cook_texture.py input.png next --reuse cooked
 examples/assets/texture.sh
 ```
+
+The optional `--reuse` directory must be a trusted previous texture or
+combined skin output. A hit requires an exact canonical manifest match,
+including the source, decoder versions, dependency key, dimensions and
+artifact SHA-256. The cooker also checks the embedded pixel digest and
+all BMAS header fields. On a hit Pillow still inspects the encoded image
+but skips conversion to RGBA. Missing, stale, noncanonical or damaged
+records are rebuilt. Cache files stay unchanged. Limit reads to regular
+local files from a trusted producer. Digests do not authenticate a cache.
 
 For an application service, import `cook_texture` from `packages/assets`
 and call `artifact, manifest = cook_texture.cook(encoded_bytes)`. The input

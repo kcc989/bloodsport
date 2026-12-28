@@ -96,6 +96,7 @@ static inline void capture_resize(Capture *owner, uint32_t width, uint32_t heigh
   if (c.width == width && c.height == height) return;
   WGPUDevice device = c.device;
   WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+  td.dimension=WGPUTextureDimension_2D;
   td.size = (WGPUExtent3D){width, height, 1};
   td.format = WGPUTextureFormat_RGBA8Unorm;
   td.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
@@ -168,4 +169,27 @@ static void capture_close(Capture c) {
   wgpuDeviceRelease(c.device);
   wgpuAdapterRelease(c.adapter);
   wgpuInstanceRelease(c.instance);
+}
+
+// Explicit blocking readback. The caller owns both source and tight destination.
+static inline bool capture_rgba8(Capture c,WGPUTexture source,void *dst,size_t length,size_t budget) {
+  if (!source || !dst || wgpuTextureGetFormat(source)!=WGPUTextureFormat_RGBA8Unorm ||
+      !(wgpuTextureGetUsage(source)&WGPUTextureUsage_CopySrc) ||
+      wgpuTextureGetSampleCount(source)!=1 || wgpuTextureGetDimension(source)!=WGPUTextureDimension_2D)
+    return false;
+  c.width=wgpuTextureGetWidth(source);
+  c.height=wgpuTextureGetHeight(source);
+  uint32_t row=4*c.width,pitch=(row+255u)&~255u;
+  if ((uint64_t)pitch*c.height>budget || (uint64_t)row*c.height>length) return false;
+  WGPUBufferDescriptor d=WGPU_BUFFER_DESCRIPTOR_INIT;
+  d.size=(uint64_t)pitch*c.height;
+  d.usage=WGPUBufferUsage_CopyDst|WGPUBufferUsage_MapRead;
+  c.texture=source;
+  c.readback=wgpuDeviceCreateBuffer(c.device,&d);
+  if (!c.readback) return false;
+  const uint8_t *pixels=capture_read_padded(c,wgpuDeviceCreateCommandEncoder(c.device,NULL),pitch);
+  for (unsigned i=0;i<c.height;i++) memcpy((uint8_t *)dst+(size_t)i*row,pixels+(size_t)i*pitch,row);
+  wgpuBufferUnmap(c.readback);
+  wgpuBufferRelease(c.readback);
+  return true;
 }

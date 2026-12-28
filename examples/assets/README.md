@@ -100,8 +100,10 @@ native positions and normals with the two [WebGPU compute paths](../skin/parity.
 This option uses the Chromium and Python setup from the [skin example](../skin/README.md).
 The test checks sample hashes before parsing and deletes temporary pose records
 on exit. The browser receives only records and shader code through intercepted
-routes. It does not render any sample artwork. Use the same offline cache
-directory as the static checks.
+routes. It draws the retargeted RiggedFigure with a solid test color, compares
+screenshots and releases the targets. Supply pinned GLBs in `target/assets`
+or pass `--fetch` to allow missing test files to be downloaded into the
+temporary workspace for this run only.
 
 | Pinned GLB | Selected nodes | Mesh vertices | Nodes / joints per selected skin | Checked motion |
 | --- | --- | ---: | ---: | --- |
@@ -115,6 +117,12 @@ checks for actual vertex motion and zero heap allocations during sampling,
 retargeting and solves. Loading and preparing comparison records allocate.
 The biped transfer uses separate unanimated rest loads, 19 explicit node
 correspondences, verified matrix-root axes and a synchronized crossfade.
+It queries application markers at zero and half duration, accumulates the
+source torso displacement below its static parent, and checks the mapped
+translation in the destination parent frame. The first and last sampled
+poses changed 22,867 pixels at 512 × 512 with exact replay in Chromium
+156 SwiftShader. This draw uses native CPU-skinned vertices. Separate
+compute checks exercise both GPU palette layouts.
 The IK check reconstructs a sampled ankle from measured link lengths and
 a supplied pole. It checks reach, without replacing the clip's joint pose.
 This tests pose arithmetic, without establishing visual quality or automatic

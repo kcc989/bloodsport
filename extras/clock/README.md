@@ -15,3 +15,15 @@ The implementation uses 64-bit integer intermediates for 32-bit inputs.
 
 The [conveyor example](../../examples/custom-world/conveyor) uses 60 Hz
 and caps each host frame at four updates.
+
+## Coalesce periodic work
+
+Use `periodic(first, interval)` for work that can skip overdue updates,
+such as the [lamp audit reader](../../examples/custom-world/lamp).
+A zero interval returns `.None`. The application calls
+`take_due(mut schedule, now)` at its chosen point in the update order.
+It returns the latest due tick and the number of earlier intervals skipped,
+or `.None` before the next deadline. Deadlines remain anchored to `first`.
+With first tick 3 and interval 4, a first poll at tick 12 yields tick 11,
+two skipped deadlines and a next deadline of 15. Polling again at 12 adds
+no work. A schedule ends when its next deadline would exceed u64.

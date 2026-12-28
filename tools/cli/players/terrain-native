@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Measure the native sandbox without advancing it during readback."""
+import ctypes as c
+import json
+import sys
+
+sys.dont_write_bytecode = True
+from measure import BUILD, WEB, SCHEMA, decode, observation, provenance
+from transport import emit
+
+request = json.load(sys.stdin)
+if request["start"] or request["snapshot"] is not None:
+    sys.exit("terrain replay starts from initialization")
+lib = c.CDLL(str(BUILD / "drop.so"))
+lib.sandbox_open.argtypes = [c.c_void_p, c.c_size_t]
+lib.sandbox_open.restype = c.c_uint32
+lib.sandbox_control.argtypes = [c.c_uint32] * 3 + [c.c_float] * 3
+lib.terrain_read.argtypes = [c.c_uint32] * 3 + [c.c_void_p, c.c_size_t]
+graph = (WEB / "terrain.bpsc").read_bytes()
+world = lib.sandbox_open(graph, len(graph))
+if not world:
+    sys.exit("invalid terrain graph")
+frame = 0
+
+
+def step(action):
+    global frame
+    body, surface, steps = decode(action)
+    for _ in range(steps):
+        if not lib.sandbox_control(world, 1, 0, 0, 0, 0):
+            raise ValueError("sandbox step failed")
+        frame += 1
+    buffer = (c.c_float * 9)()
+    count = lib.terrain_read(world, body, surface, buffer, len(buffer))
+    return observation(frame, count, buffer[:9 if count else 7]), None
+
+
+try:
+    emit(SCHEMA, request, step, provenance())
+finally:
+    lib.sandbox_control(world, 0, 0, 0, 0, 0)

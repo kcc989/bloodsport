@@ -27,7 +27,16 @@ pub struct GraphJoint {
     pub second: u32
     pub link: Link
 }
+/// BPSC 3. Body keys in ascending order, child key 0 means primary.
+pub struct GraphContact {
+    pub first: u32
+    pub second: u32
+    pub left: u32 = 0
+    pub right: u32 = 0
+    pub rule: ContactRule
+}
 pub struct SceneGraph {
+    pub contacts: Vec<GraphContact> = []
     pub gravity: Vector
     pub settings: SolverSettings = SolverSettings {}
     pub bodies: Vec<GraphBody>
@@ -44,6 +53,29 @@ priv fn graph_index(s: SceneGraph, key: u32) -> Option<u64> {
         if k < key { lo = mid + 1 } else { hi = mid }
     }
     .None
+}
+
+priv fn solid_index(b: GraphBody, key: u32) -> Option<u32> {
+    if key == 0 { return if b.description.sensor { .None } else { .Some(0) } }
+    let lo = 0u64
+    let hi = b.children.len()
+    while lo < hi {
+        let mid = (lo+hi)/2
+        let child = b.children[mid]
+        if child.key == key {
+            if child.attachment.sensor { return .None }
+            return .Some(mid.to_u32()+1)
+        }
+        if child.key < key { lo = mid+1 } else { hi = mid }
+    }
+    .None
+}
+
+priv fn contact_before(a: GraphContact, b: GraphContact) -> bool {
+    if a.first != b.first { return a.first < b.first }
+    if a.second != b.second { return a.second < b.second }
+    if a.left != b.left { return a.left < b.left }
+    a.right < b.right
 }
 
 priv fn populate(s: SceneGraph, w: World) -> bool needs { Solver } fails { std.NotFound } {
@@ -80,6 +112,14 @@ priv fn populate(s: SceneGraph, w: World) -> bool needs { Solver } fails { std.N
                 if !w.set_motor(handle,motor) { return false }
             }
         }
+    }
+    for i in 0u64..s.contacts.len() {
+        let c = s.contacts[i]
+        let a = graph_index(s,c.first).get()?
+        let b = graph_index(s,c.second).get()?
+        let left = w.collider_at(ids[a],solid_index(s.bodies[a],c.left).get()?).get()?
+        let right = w.collider_at(ids[b],solid_index(s.bodies[b],c.right).get()?).get()?
+        if !w.set_contact_rule(left,right,c.rule) { return false }
     }
     true
 }
@@ -226,6 +266,16 @@ priv fn valid_graph(s: SceneGraph) -> bool {
         let a = match graph_index(s,j.first) { .Some(k) => k, .None => return false }
         let b = match graph_index(s,j.second) { .Some(k) => k, .None => return false }
         if !(s.bodies[a].description.motion is .Dynamic || s.bodies[b].description.motion is .Dynamic) { return false }
+    }
+    if s.contacts.len() > 4096 { return false }
+    for i in 0u64..s.contacts.len() {
+        let c = s.contacts[i]
+        if c.first >= c.second || (i > 0 && !contact_before(s.contacts[i-1],c)) { return false }
+        let a = match graph_index(s,c.first) { .Some(k) => k, .None => return false }
+        let b = match graph_index(s,c.second) { .Some(k) => k, .None => return false }
+        if solid_index(s.bodies[a],c.left) == .None || solid_index(s.bodies[b],c.right) == .None { return false }
+        let r = c.rule
+        if !(r.friction >= 0.0 && r.friction <= 100.0 && r.restitution >= 0.0 && r.restitution <= 1.0 && finite_position(r.surface_velocity)) { return false }
     }
     true
 }

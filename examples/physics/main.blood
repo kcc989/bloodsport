@@ -9,7 +9,7 @@ priv fn simulate(w: physics.World) -> f32 needs { physics.Solver } fails { std.N
     if !branch_test(w)? { return -1.0 }
     if !prepared(w)? || !chain(w)? { return -1.0 }
     if !handoff(w)? { return -1.0 }
-    if !stress(w)? { return -1.0 }
+    if !portable_surface()? || !stress(w)? { return -1.0 }
     if !trajectory(w)? { return -1.0 }
     let floor = w.add(physics.Description {
         motion: .Fixed

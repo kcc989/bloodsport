@@ -2,6 +2,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
+fetch=0
+web=0
+for arg in "$@"; do
+    case "$arg" in
+        --fetch) fetch=1 ;;
+        --web) web=1 ;;
+        *) echo "Usage: rigs.sh [--fetch] [--web]" >&2; exit 2 ;;
+    esac
+done
 blood=${BLOOD:-$root/.tools/blood/blood}
 if [[ ! -x $blood ]]; then blood=$(command -v blood); fi
 blood=$(realpath "$blood")
@@ -22,11 +31,14 @@ for model in CesiumMan RiggedFigure Fox RecursiveSkeletons; do
     path=$model/glTF-Binary/$name
     if [[ -f "$root/target/assets/$name" ]]; then
         cp "$root/target/assets/$name" .
-    else
+    elif (( fetch )); then
         curl --fail --silent --show-error --location --max-filesize 1048576 \
           "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/$path" -o "$name"
+    else
+        echo "Missing target/assets/$name. Supply the pinned file or opt in with --fetch." >&2
+        exit 1
     fi
 done
 sha256sum -c "$root/examples/assets/rigs/samples.sha256"
 ./inspect
-if [[ ${1:-} == --web ]]; then python3 "$root/examples/assets/rigs/check.py"; fi
+if (( web )); then python3 "$root/examples/assets/rigs/check.py"; fi

@@ -16,6 +16,21 @@ Both builds must find the ball by ray and confirm its floor contact. Each
 WASM module owns its memory. Only scalar values cross between instances.
 The web example manifest enables linker imports only for the WASM build.
 
+## Support lab
+
+Open [/lab.html](http://127.0.0.1:7314/lab.html) in the same build.
+Run the stairs at 10, 25 and 40 cm step limits. Crouch to enter the low
+passage, then try standing under the beam. Select the dynamic turntable
+for a top view of a capsule riding a rotating body. Use Step for single
+ticks. The terminal host runs with `python3 examples/physics/lab.py`
+after a native build. Enter course 0 then `87 0.08 0.75 0.4`,
+`14 0.08 0.3 0.4`, `1 0 0.75 0.4` and `quit` to reproduce blocked
+standing. The four numbers specify ticks, travel per tick, requested
+half segment and step limit in meters. Course 1 starts two meters from
+the rotation axis. Try `60 0 0.75 0.4`. The host owns the ten-float
+state buffer, input sequence and timing. The [Blood consumer](../../examples/physics/lab.blood)
+uses the same solver calls on each host.
+
 ## Live sandbox
 
 After the web build open /sandbox.html or follow **Live sandbox** from the
@@ -257,8 +272,7 @@ Change rules between steps. Up to 4,096 unordered pairs can have rules
 per world. Setting an existing pair replaces its rule. Setting or clearing
 wakes both bodies. `w.clear_contact_rule(a,b)` accepts either order and
 returns false for an absent rule. Removing either collider drops the rule.
-Runtime rules and locks survive local checkpoints. Reapply them after
-recreating a portable BPSC graph.
+Runtime rules and locks survive local checkpoints. Use [BPSC 3](GRAPH.md) to declare initial pair rules. Reapply locks after graph creation.
 
 ### Axis constraints and rendering
 
@@ -412,6 +426,31 @@ budget (0 < limit ≤ 1e6 m) or unresolved penetration after 1–32 passes
 returns None. Recovery does not sweep the corrective path. Reject an
 invalid spawn if trapped between obstacles.
 
+**Support sampling.** From a clear pose call `w.ground(shape, center, reach)`.
+The first hit along negative up wins, including a steep obstacle above a
+walkable floor. A miss or invalid input returns None. `hit.point` is the
+world-space obstacle witness and `velocity` samples that material point.
+Normals and witness points are approximate, particularly for initial
+overlap or mesh edges. A positive up component and an angle within
+`climb_angle` mark a walkable surface. `correction` suggests downward
+travel to leave normal clearance equal to offset, or zero for steep or
+already close surfaces. The caller chooses reach and whether to apply
+the correction. Skip snapping during deliberate upward movement.
+
+For dynamic supports capture the body before stepping. After stepping,
+`w.point_delta(body, previous, point)` gives the world displacement of
+the old world point from the rigid pose change. Supply the old center
+for rigid carry or the witness for contact motion. Feed displacement
+through collision resolution. This measures a chord. Substep long turns
+to approximate the arc and sample the support again. Rapier already
+transfers kinematic platform motion in move_capsule. Avoid adding it twice.
+
+`w.resize_capsule(shape, center, new_half_segment)` returns a candidate
+center preserving the bottom along normalized up. Update both height
+and center only on success. A solid overlap at the requested height
+rejects the change. Sensors are ignored and the original mask is used.
+Only the hard capsule must fit. Radius and up remain unchanged.
+
 **Explicit obstacle response.** Call `push_capsule` in place of
 `move_capsule` with a final mass argument in [1e-6, 1e6] kg to apply
 Rapier's approximate collision impulses to nearby dynamic bodies. This
@@ -483,7 +522,7 @@ scalar arguments and copy results without exposing pointers.
 
 ## Saving and replaying a simulation
 
-For mechanisms, terrain and solver settings see [BPSC 2 scene graphs](GRAPH.md).
+For mechanisms, terrain and solver settings see [BPSC 2 and 3 scene graphs](GRAPH.md).
 For portable primitive authoring data see [the BPSC format](SCENE.md).
 It is independent of the backend-specific checkpoints described below.
 
@@ -610,7 +649,7 @@ both native and WASM profiles. Timers include application command and ray
 extraction, stepping, filtered queries and checked results. Setup, the
 separate CCD reads and rendering are outside the frame timer. The browser
 time includes the host timing marker boundary. The harness permits only
-the three listed sizes and the mixed fixture below, with 10 warmup frames and 60 measured frames each.
+the three listed sizes and the mixed and controller fixtures below, with 10 warmup frames and 60 measured frames each.
 
 | Bodies | Native median / p95 (ms) | Headless Chromium 156.0.8078.79 median / p95 (ms) |
 | ---: | ---: | ---: |
@@ -625,6 +664,17 @@ arms, 32 spherical loads and 32 boxes. Each timed frame updates 32 limited
 hinge motors, steps all 64 joints and 32 conveyor pairs twice at 1/120 s,
 extracts collider poses, and checks angles, contacts and identities.
 The last frame checks travel. There are no ray queries in this workload.
+
+[128 virtual controllers](../../examples/physics/actors.blood) took
+**0.462 / 0.547 ms** native and **0.745 / 1.640 ms** Chromium (median /
+p95). Each frame steps the world and advances each center horizontally
+by 3 cm, samples support and checks travel. Eight static strips share
+one stored box. There is no actor-to-actor collision, rendering or path
+planning. Repeatedly requesting 4 cm of additional downward travel per
+tick on these 24 × 0.4 × 2 m strips produced up to 9 cm horizontal drift
+in the first 44 frames in a separate Linux diagnostic. Avoid forcing a
+large downward displacement on already supported capsules when precise
+travel matters. Recheck clearance and normals on the actual geometry.
 
 [Stress checks](../../examples/physics/stress.blood) run through the same
 external Blood consumer on native and WASM. They launch 32 CCD spheres

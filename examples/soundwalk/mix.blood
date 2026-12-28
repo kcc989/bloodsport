@@ -10,45 +10,87 @@ priv fn span(a: bloodsport.audio.Position, b: bloodsport.audio.Position) -> f32 
     std.f32.sqrt(dx*dx+dz*dz)
 }
 
-/// Stereo dry clip at 48 kHz. The app supplies the listener and source polyline.
-priv fn mix(samples: [f32], cfg: [f32], meta: [f32], mut pcm: [f32]) -> u64 {
-    if cfg.len() != 8 || meta.len() < 5 || samples.len()%2 != 0 || samples.len() > pcm.len() { return 0 }
+priv struct Playback {
+    delay: bloodsport.audio.Delay
+    filter: bloodsport.audio.BusFilter
+    bus: audio.Buffer
+}
+
+priv fn prepare() -> Option<Playback> {
+    let .Some(delay) = bloodsport.audio.delay(145.0,0.3) else { return .None }
+    let .Some(filter) = bloodsport.audio.bus_filter(48000,.LowPass,8000.0,0.707) else { return .None }
+    let bus = audio.Buffer.silent(48000,128)
+    .Some(Playback { delay:move delay, filter:move filter, bus:move bus })
+}
+
+priv fn quantum(mut state: Playback, samples: [f32], cfg: [f32], meta: [f32], at: u64, mut pcm: [f32]) -> u64 {
+    if cfg.len() != 8 || meta.len() < 5 || samples.len()%2 != 0 || !(cfg[7] >= 0.0 && cfg[7] <= 1.0) { return 0 }
+    let frames = samples.len()/2
+    if at >= frames { return 0 }
+    let count = std.num.min(128u64,frames-at)
+    if count*2 > pcm.len() { return 0 }
     if !std.f32.is_finite(meta[0]) || meta[0] < 2.0 || meta[0] > 32.0 { return 0 }
     let n = meta[0].to_u64()
     if n.to_f32() != meta[0] || 1+2*n > meta.len() { return 0 }
-    let frames = samples.len()/2
     let length: f32 = 0.0
     for i in 1..n { length += span(point(meta,i-1),point(meta,i)) }
     if !std.f32.is_finite(length) || length <= 0.0 { return 0 }
     let ear = bloodsport.audio.Listener { position: bloodsport.audio.Position { x: cfg[4], z: cfg[5] } }
-    let .Some(delay) = bloodsport.audio.delay(145.0,0.3) else { return 0 }
-    let .Some(filter) = bloodsport.audio.bus_filter(48000,.LowPass,8000.0,0.707) else { return 0 }
-    let bus = audio.Buffer.silent(48000,128)
-    let at: u64 = 0
     let segment: u64 = 1
     let start: f32 = 0.0
-    while at < frames {
-        let along = length*at.to_f32()/frames.to_f32()
-        while segment+1 < n && along > start + span(point(meta,segment-1),point(meta,segment)) {
-            start += span(point(meta,segment-1),point(meta,segment))
-            segment += 1
-        }
-        let p = point(meta,segment-1)
-        let q = point(meta,segment)
-        let phase = (along-start)/std.num.max(0.00001,span(p,q))
-        let pos = bloodsport.audio.Position { x: p.x+phase*(q.x-p.x), z: p.z+phase*(q.z-p.z) }
-        let emitter = bloodsport.audio.Emitter { position:pos, reference_distance:2.0 }
-        let .Some(gain) = bloodsport.audio.gain_at(ear,emitter) else { return 0 }
-        let count = std.num.min(128u64,frames-at)
-        for j in 0..128 {
-            let sample: f32 = if j < count { (samples[2*(at+j)]+samples[2*(at+j)+1])*0.25 } else { 0.0 }
-            bus.samples[2*j] = sample*gain.left
-            bus.samples[2*j+1] = sample*gain.right
-        }
-        let hz = 1800.0 + 4000.0*(gain.left+gain.right)
-        if !filter.tune(hz,0.707) || !filter.process(mut bus,1.0) || !delay.process(mut bus,cfg[7]) { return 0 }
-        for j in 0..count*2 { pcm[at*2+j] = audio.clamp_f32(bus.samples[j],-1.0,1.0) }
+    let along = length*at.to_f32()/frames.to_f32()
+    while segment+1 < n && along > start + span(point(meta,segment-1),point(meta,segment)) {
+        start += span(point(meta,segment-1),point(meta,segment))
+        segment += 1
+    }
+    let p = point(meta,segment-1)
+    let q = point(meta,segment)
+    let phase = (along-start)/std.num.max(0.00001,span(p,q))
+    let pos = bloodsport.audio.Position { x: p.x+phase*(q.x-p.x), z: p.z+phase*(q.z-p.z) }
+    let emitter = bloodsport.audio.Emitter { position:pos, reference_distance:2.0 }
+    let .Some(gain) = bloodsport.audio.gain_at(ear,emitter) else { return 0 }
+    for j in 0..128 {
+        let sample: f32 = if j < count { (samples[2*(at+j)]+samples[2*(at+j)+1])*0.25 } else { 0.0 }
+        state.bus.samples[2*j] = sample*gain.left
+        state.bus.samples[2*j+1] = sample*gain.right
+    }
+    let hz = 1800.0 + 4000.0*(gain.left+gain.right)
+    if !state.filter.tune(hz,0.707) || !state.filter.process(mut state.bus,1.0) || !state.delay.process(mut state.bus,cfg[7]) { return 0 }
+    for j in 0..count*2 { pcm[j] = audio.clamp_f32(state.bus.samples[j],-1.0,1.0) }
+    count
+}
+
+/// Stereo dry clip at 48 kHz. Offline renders use the same quantum as playback.
+priv fn mix(samples: [f32], cfg: [f32], meta: [f32], mut pcm: [f32]) -> u64 {
+    if samples.len() > pcm.len() { return 0 }
+    let .Some(state) = prepare() else { return 0 }
+    let at: u64 = 0
+    let size = pcm.len()
+    while at < samples.len()/2 {
+        let count = quantum(mut state,samples,cfg,meta,at,mut pcm[2*at..size])
+        if count == 0 { return 0 }
         at += count
     }
-    frames
+    at
+}
+
+@export("bs_walk_open")
+pub fn open_walk() -> u64 {
+    let .Some(state) = prepare() else { return 0 }
+    match std.hot.try_box_new_shared<Playback>(move state) {
+        .Ok(handle) => handle,
+        .Err(_) => 0,
+    }
+}
+
+@export("bs_walk_step")
+pub fn walk_step(handle: u64, samples: [f32], cfg: [f32], meta: [f32], at: u32, mut pcm: [f32]) -> u32 {
+    let .Some(state) = std.hot.try_box_take<Playback>(handle) else { return 0 }
+    defer { std.hot.box_put<Playback>(handle,move state) }
+    quantum(mut state,samples,cfg,meta,at.to_u64(),mut pcm).to_u32()
+}
+
+@export("bs_walk_close")
+pub fn close_walk(handle: u64) {
+    let _ = std.hot.try_box_drop<Playback>(handle)
 }

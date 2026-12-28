@@ -5,11 +5,12 @@
 <title>Local skin inspector · Bloodsport</title>
 <link rel="icon" href="data:,">
 <style>
-body{margin:auto;max-width:38rem;padding:10vh 1rem;background:#101827;color:#f4f6fc;font:1rem/1.6 system-ui}
+body{margin:auto;max-width:38rem;padding:3vh 1rem;background:#101827;color:#f4f6fc;font:1rem/1.6 system-ui}
 small{letter-spacing:.16em;color:#82e3cc}h1{font-size:2.3rem;line-height:1.1}
 input,button{font:inherit}button,input::file-selector-button{background:#82e3cc;color:#101827;border:0;border-radius:.4rem;padding:.5rem 1rem;margin-right:.5rem;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}#cancel{background:#f1e7cf}
 output,progress{display:block;width:100%;margin-top:1.5rem;accent-color:#82e3cc}
+canvas{width:100%;height:auto;border-radius:.6rem}#preview{color:#a7becd;margin:.5rem 0}#replay{background:#d6e3fa}
 </style>
 <small>BLOODSPORT / LOCAL FILES</small>
 <h1>Inspect a cooked skin</h1>
@@ -18,5 +19,7 @@ output,progress{display:block;width:100%;margin-top:1.5rem;accent-color:#82e3cc}
 <progress value="0" max="1" aria-label="Bytes read"></progress>
 <output>Waiting for files</output>
 <p><button disabled id="load">Load</button><button disabled id="cancel">Cancel</button></p>
+<canvas width="640" height="300" hidden aria-label="Cooked pose"></canvas>
+<p id="preview"></p><button id="replay" hidden>Replay orbit</button>
 <script type="module" src="./inspect.js"></script>
 </html>

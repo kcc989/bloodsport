@@ -20,7 +20,7 @@ def main():
     parser.add_argument("--clip", type=int, help="animation index, omit for the rest pose")
     parser.add_argument("--texture", type=Path, help="optional caller-selected PNG or JPEG base color")
     parser.add_argument("--filter", choices=("nearest", "linear"), help="atlas sampler (default nearest)")
-    parser.add_argument("--reuse", type=Path, help="trusted previous output to check for a current skin")
+    parser.add_argument("--reuse", type=Path, help="trusted previous output to check for current skin and texture")
     args = parser.parse_args()
     if args.filter and not args.texture:
         parser.error("--filter requires --texture")
@@ -56,8 +56,11 @@ def main():
                         [stage / "cook"]):
             subprocess.run(command, cwd=stage, check=True)
         if args.texture:
-            subprocess.run([sys.executable, stage / "assets/cook_texture.py", args.texture,
-                            stage / "base-color"], check=True)
+            command = [sys.executable, stage / "assets/cook_texture.py", args.texture,
+                       stage / "base-color"]
+            if args.reuse:
+                command += ["--reuse", args.reuse]
+            subprocess.run(command, check=True)
         args.output.mkdir()
         if args.texture:
             color = stage / "base-color"
