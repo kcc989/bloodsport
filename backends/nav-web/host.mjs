@@ -1,4 +1,4 @@
-import { Detour, NavMeshQuery, Raw } from "recast-navigation";
+import { exportNavMesh, Detour, NavMeshQuery, Raw } from "recast-navigation";
 
 const adopted = new WeakSet();
 // Pass a function so callers can instantiate their own Blood WASM module.
@@ -92,6 +92,18 @@ export function navigationHost(memory) {
 
   return {
     adopt,
+    // Public JS calls require the unsigned key returned by adopt, without
+    // truncating arbitrary numbers to valid WASM i32 values.
+    replace(key, mesh) {
+      if (!meshes.has(key)) return 0;
+      const fresh = adopt(mesh);
+      release(key);
+      return fresh;
+    },
+    snapshot(key) {
+      const entry = meshes.get(key);
+      return entry ? exportNavMesh(entry.mesh) : null;
+    },
     imports: { bs_web_nav_search: search, bs_web_nav_marked: search, bs_web_nav_release: release },
     closeAll() { for (const key of meshes.keys()) release(key); },
   };

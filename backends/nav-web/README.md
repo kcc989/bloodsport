@@ -71,3 +71,24 @@ Call close() after the last query. The bridge reserves one scratch block in
 the separate kernel memory, copies snapshots per call and transfers only
 the resulting velocity back to Blood. This WASM package supports avoidance
 only. Use nav_web separately for mesh queries. No WASI host imports are needed.
+
+### Updating topology
+
+Build the replacement with the pinned Recast generator first. For example,
+remove the triangles under a closed door from the input geometry. Then call
+`host.replace(unsignedKey, replacementMesh)`. A stale key returns zero and
+the caller keeps ownership. Duplicate adoption throws before removing the old
+mesh. Success transfers ownership, destroys the old query and mesh, and returns
+a new key. Update the application's mesh handle and invalidate cached paths.
+Queries through the old key report Closed. The caller chooses when to rebuild.
+
+`host.snapshot(unsignedKey)` returns a copied Uint8Array from the upstream
+exporter, or null for stale keys. Only load trusted, intact snapshots with
+the matching recast-navigation version using `importNavMesh(bytes).navMesh`.
+The upstream importer reads native layout and does not validate arbitrary
+data. This browser cache is separate from the Linux BSN1 source recipe.
+Keep original geometry for changes and cross-version rebuilds.
+
+A Chromium 156 run of `examples/nav-web/run.sh` measured 3.7 ms for export,
+rebake with a crossing removed, replacement, import and restoration including
+route and ownership checks. The three-tile snapshot was 1,872 bytes.
