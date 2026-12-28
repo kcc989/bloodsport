@@ -130,12 +130,19 @@ def play(args, reserved):
     run_case(config, args.scenario, args.adapter, args.record, args.on_failure, args.evidence)
 
 
+def validate_count(config, commands):
+    limit = config.get("max_inputs", 100000)
+    if type(commands) is not list or not 1 <= len(commands) <= limit:
+        raise ValueError(f"expected 1..{limit} inputs")
+
+
 def run_case(config, scenario, binary, record, on_failure, evidence=None, cwd=None):
     name = config["name"]
     contract = config["trace_schema"]
     case = select(config, scenario)
     for row in case["expect"]:
         validate_assertion(row, case, contract)
+    validate_count(config, case["inputs"])
     paths = [p.resolve() for p in (record, on_failure, evidence) if p]
     if any(p.exists() or any(q in p.parents for q in paths) for p in paths) or len(set(paths)) != len(paths):
         raise ValueError("choose new, disjoint output paths")
@@ -148,9 +155,19 @@ def run_case(config, scenario, binary, record, on_failure, evidence=None, cwd=No
     trace["scenario"] = scenario
     trace["adapter_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
     suite = dict(name=name, trace_schema=contract, scenarios={scenario: case})
+    if "indexed_frame" in config:
+        trace["indexed_frame"] = config["indexed_frame"]
     checks = evaluate(case, contract, trace)
+    def write_evidence(folder):
+        image_stream = None
+        if "indexed_frame" in config:
+            import indexed
+            image_stream = indexed.capture(folder, trace, config["indexed_frame"])
+            suite["indexed_frame"] = config["indexed_frame"]
+        timeline.write(folder, trace, suite, checks, image_stream=image_stream)
+
     if evidence:
-        timeline.write(evidence, trace, suite, checks)
+        write_evidence(evidence)
     if record:
         with record.open("x") as f:
             json.dump(trace, f)
@@ -163,7 +180,7 @@ def run_case(config, scenario, binary, record, on_failure, evidence=None, cwd=No
             with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
                 folder = Path(tmp) / "failure"
                 folder.mkdir()
-                timeline.write(folder, trace, suite, checks)
+                write_evidence(folder)
                 (folder / "failure.json").write_text(adapters.canonical(
                     dict(scenario=scenario, error=str(error), adapter_sha256=trace["adapter_sha256"])))
                 folder.rename(target)

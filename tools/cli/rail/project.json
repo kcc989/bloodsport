@@ -1,0 +1,46 @@
+{
+  "name": "night-rail",
+  "entry": "rail.main",
+  "protocol": "bloodsport.headless.v2",
+  "max_inputs": 64,
+  "input_schema": {
+    "type":"object","required":["green","elapsed_ms"],"additionalProperties":false,
+    "properties":{"green":{"type":"boolean"},"elapsed_ms":{"type":"integer","minimum":0,"maximum":1000}}
+  },
+  "trace_schema": {
+    "id":"rail.observations.v1",
+    "streams":{
+      "train.block":{"kind":"counter","type":"integer","per_tick":true},
+      "signal.waits":{"kind":"counter","type":"integer","per_tick":true},
+      "clock.dropped":{"kind":"counter","type":"integer","per_tick":true},
+      "train.returning":{"kind":"event","type":"boolean","per_tick":true},
+      "display.pixels":{"kind":"event","type":"array","per_tick":true}
+    }
+  },
+  "indexed_frame":{
+    "stream":"display.pixels","size":[108,54],"scale":6,
+    "palette":["11162d","1c2a49","3e416d","796697","e8c6ac","fdf0ce","ee6d4b","4beab0","ff475d","ffce65","dc916b"]
+  },
+  "scenarios":{
+    "crossing":{
+      "inputs":[
+        {"elapsed_ms":50,"green":false},
+        {"elapsed_ms":250,"green":false},
+        {"elapsed_ms":400,"green":false},
+        {"elapsed_ms":100,"green":true},
+        {"elapsed_ms":600,"green":true},
+        {"elapsed_ms":300,"green":true}
+      ],
+      "expect":[
+        {"tick":0,"stream":"train.block","values":[0]},
+        {"tick":1,"stream":"train.block","values":[3]},
+        {"tick":2,"stream":"train.block","values":[5]},
+        {"tick":2,"stream":"signal.waits","values":[2]},
+        {"tick":3,"stream":"train.block","values":[6]},
+        {"tick":4,"stream":"clock.dropped","values":[2]},
+        {"tick":5,"stream":"train.returning","values":[true]},
+        {"tick":5,"stream":"train.block","values":[11]}
+      ]
+    }
+  }
+}

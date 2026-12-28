@@ -5,11 +5,16 @@ from API discovery to replay, and the [SDK guide](../../docs/SDK.md) for
 the source kit and its host requirements. The CLI lives in the checkout
 and can target a separate workspace.
 
+[Build Night Rail](rail/README.md) for an independent world, a variable
+input schedule, deterministic CPU pixel capture and replay from a checkpoint.
+
 ## Discover packages and contracts
 
 ```sh
 cli=tools/cli/bloodsport
 $cli api
+$cli api --search bs_clock.advance --limit 1
+$cli api --examples --package bs_clock
 $cli api --package input --symbol input.decode
 $cli api --package physics
 $cli new ../queue --template observable
