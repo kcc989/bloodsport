@@ -62,6 +62,40 @@ and 20 world creations, each amortized across its ticks. The timed path
 skips vertex packing, drawing, screenshots and display. No hardware GPU
 or end-to-end frame rate estimate follows from this test.
 
+## Overlapping contacts on a rotating slope
+
+![CesiumMan double support](CesiumMan-terrain.png)
+
+![RiggedFigure double support](RiggedFigure-terrain.png)
+
+The [second trial](terrain.blood.in) uses a 0.15 radian incline rotating at
+0.7 rad/s around world Y and translating at 0.15 m/s. The application probes
+each socket with a filtered Rapier ray and transports each acquired point
+by its own rigid displacement. It rechecks the surface height and normal
+every tick. Contact signals are explicit test windows on ticks 0–11 and
+4–15, with four-tick smoothstep ramps and five ticks of full overlap.
+The image shows tick 10. Rings mark the probed targets.
+
+The caller calibrates each sole axis from world up at clip time zero,
+uses a 60 mm ankle offset, and selects the larger weighted root drop
+for outer reach with 3 mm headroom and a 300 mm cap. This moves the
+visual root only. The release blends three local rotations back toward
+each freshly sampled pose. The test checks every weight and exact socket
+return at zero weight. Surface alignment constrains tilt, leaving twist
+free. The test assumes continuous support under both probes. It does
+not infer gait from motion, validate sole mesh clearance or model a
+physical character balancing on the platform. The long double stance
+deliberately conflicts with CesiumMan's swing and forces a large crouch.
+
+Peak distances and unit-vector differences use full contact ticks only.
+Drop covers the whole sequence. The same batch timing method applies.
+Native and browser traces and geometry matched exactly.
+
+| Rig | Raw mm | Solved µm | Axis difference | Root drop mm | Native µs | Browser µs | Changed pixels |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CesiumMan | 352.29 | 0.178 | 6.43e-7 | 143.30 | 16.90 | 47.75 | 17986 |
+| RiggedFigure | 53.67 | 0.122 | 3.75e-7 | 14.06 | 22.94 | 23.75 | 4805 |
+
 ## Attribution
 
 [CesiumMan](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/CesiumMan)

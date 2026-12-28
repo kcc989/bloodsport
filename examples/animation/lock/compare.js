@@ -7,9 +7,10 @@ async function load(path, env={}) {
 }
 
 export async function compare(name,n,index) {
+  const terrain = index >= 2, size = terrain ? 240 : 200, bytes = size*4;
   const app = await load("lock.wasm",await load("solver.wasm"));
   const data = new Uint8Array(await (await fetch(name+".glb")).arrayBuffer());
-  const expected = await (await fetch(name+".ref")).arrayBuffer();
+  const expected = await (await fetch(name+(terrain ? "-terrain.ref" : ".ref"))).arrayBuffer();
   const owned = [];
   function alloc(size) {
     const ptr = app.blood_alloc(size,16) >>> 0;
@@ -17,11 +18,11 @@ export async function compare(name,n,index) {
     owned.push([ptr,size]);
     return ptr;
   }
-  const input = alloc(data.length), trace = alloc(800), draw = alloc(n*64), ids = alloc(65536*4);
+  const input = alloc(data.length), trace = alloc(bytes), draw = alloc(n*64), ids = alloc(65536*4);
   new Uint8Array(app.memory.buffer,input,data.length).set(data);
-  const run = (cycles,output) => app.lock_trace(input,data.length,index,cycles,trace,200,draw,output,ids,65536);
+  const run = (cycles,output) => app.lock_trace(input,data.length,index,cycles,trace,size,draw,output,ids,65536);
   const count = run(1,2*n);
-  if (!count || expected.byteLength !== 800+n*64+count*4) throw Error("record layout mismatch");
+  if (!count || expected.byteLength !== bytes+n*64+count*4) throw Error("record layout mismatch");
   const times = [];
   for (let i=0;i<7;i++) {
     const start = performance.now();
@@ -29,17 +30,17 @@ export async function compare(name,n,index) {
     times.push((performance.now()-start)*1000/400);
   }
   const us = times.sort((a,b)=>a-b)[3];
-  const results = new Float32Array(app.memory.buffer,trace,200);
+  const results = new Float32Array(app.memory.buffer,trace,size);
   const geometry = new Float32Array(app.memory.buffer,draw,n*16);
   const indices = new Uint32Array(app.memory.buffer,ids,count);
-  if (!new Uint32Array(expected,800+n*64).every((x,i)=>x===indices[i])) throw Error("indices differ");
+  if (!new Uint32Array(expected,bytes+n*64).every((x,i)=>x===indices[i])) throw Error("indices differ");
   let maxError = 0;
-  for (const [offset,values] of [[0,results],[800,geometry]]) {
+  for (const [offset,values] of [[0,results],[bytes,geometry]]) {
     new Float32Array(expected,offset,values.length).forEach((v,i)=>{
       maxError = Math.max(maxError,Math.abs(v-values[i]));
     });
   }
-  const maximum = j => Math.max(...results.filter((_,i)=>i%10===j));
+  const maximum = j => Math.max(...results.subarray(0,200).filter((_,i)=>i%10===j));
   const unlocked = maximum(0), drift = maximum(1), length = maximum(2), socket = maximum(3);
   const adapter = await navigator.gpu.requestAdapter();
   const device = await adapter.requestDevice();
@@ -53,10 +54,27 @@ export async function compare(name,n,index) {
       rgba:new Uint8Array([76,223,189,255])});
     targets.push(target);
     if (!target.submit(512,512,camera)) throw Error("draw rejected");
-    const x = results[194], z = results[195], depth = 2.4-0.6*x-0.8*z;
-    const marker = canvas.parentElement.querySelector("i");
-    marker.style.left = (256+512*(0.8*x-0.6*z)/depth)+"px";
-    marker.style.top = (256+512*0.75/depth)+"px";
+    const frame = terrain ? 10 : 19;
+    for (let j=0;j<(terrain?2:1);j++) {
+      const offset = 10*frame+4+2*j;
+      const x = results[offset], z = results[offset+1], depth = 2.4-0.6*x-0.8*z;
+      const y = terrain ? results[200+frame*2+j] : 0;
+      const original = canvas.parentElement.querySelector("i");
+      const marker = j ? canvas.parentElement.appendChild(original.cloneNode()) : original;
+      marker.style.left = (256+512*(0.8*x-0.6*z)/depth)+"px";
+      marker.style.top = (256+512*(0.75-y)/depth)+"px";
+    }
+  }
+  if (terrain) {
+    document.querySelector("header span").textContent = "Rotating slope · Frame 11 of 20 · Peak error during full contact";
+    document.querySelector("section").firstChild.textContent = "Sampled pose ";
+    document.querySelectorAll("section")[1].firstChild.textContent = "Root adjustment and two-foot IK ";
+    for (let j=0;j<2;j++) {
+      const expectedWeights = [0.15625,0.5,0.84375,...Array(9).fill(1),0.84375,0.5,0.15625];
+      for (let k=0;k<20;k++) {
+        if (results[10*k+8+j] !== (expectedWeights[k-j*4] ?? 0)) throw Error("fade mismatch");
+      }
+    }
   }
   await device.queue.onSubmittedWorkDone();
   owned.forEach(([p,size])=>app.blood_free(p,size));
@@ -64,5 +82,5 @@ export async function compare(name,n,index) {
   document.querySelector("#before").textContent = (unlocked*1000).toFixed(1)+" mm";
   document.querySelector("#after").textContent = (drift*1000000).toFixed(2)+" µm";
   window.release = () => {targets.forEach(t=>t.close());device.destroy();};
-  return {us,maxError,unlocked,drift,length,socket,adapter:adapter.info.architecture};
+  return {us,maxError,unlocked,drift,...(terrain ? {axis:length,drop:socket} : {length,socket}),adapter:adapter.info.architecture};
 }

@@ -1,0 +1,97 @@
+namespace skin_demo
+
+priv fn probe(w:physics.World, point:bloodshot.V3) -> Option<physics.Hit> needs { physics.Solver } {
+    w.filtered_ray(physics.Vector { x:point.x,y:point.y+0.6,z:point.z },
+        physics.Vector { y:-1.0 },1.2,physics.Filter { sensors:false })
+}
+
+priv fn terrain(w:physics.World, rig:bloodshot.SkinAsset, hip:u64, runs:[animation.SkinRun],
+    mut trace:[f32], mut vertices:[gfx.Vertex]) needs { physics.Solver }
+    fails { std.NotFound,animation.SkinError,bloodshot.RigError } {
+    let deck = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { y:-0.2 },
+        shape:.Box { half:physics.Vector { x:5.0,y:0.2,z:3.0 } } }).get()?
+    assert w.set_state(deck,physics.BodyState { position:physics.Vector { y:-0.2 },
+        rotation:physics.Rotation { x:0.0,y:0.0,z:std.f32.sin(0.075),w:std.f32.cos(0.075) },
+        angular:physics.Vector { y:0.7 },linear:physics.Vector { z:0.15 } })
+    let dt = 1.0f32/60.0
+    let zero = bloodshot.v3(0.0,0.0,0.0)
+    let up = bloodshot.v3(0.0,1.0,0.0)
+    let pose = [animation.LocalPose { translation:zero };22]
+    let world = [bloodshot.Transform3D {};22]
+    let palette = [bloodshot.Transform3D {};19]
+    let axes = [zero;2]
+    let offsets = [zero;2]
+    let anchors = [zero;2]
+    let normals = [zero;2]
+    let fades = [animation.ContactFade {};2]
+    let n = rig.mesh.positions.len()
+    let elevation = 0.0f32
+    for i in 0u64..20u64 {
+        let previous = w.capture(deck).get()?
+        assert w.step(dt,1)
+        let before = std.perf.heap_allocs()
+        animation.sample_locals(rig,i.to_f32()*dt,mut pose)?
+        animation.pose_skin(rig,pose,mut world,mut palette)?
+        if i == 0 { elevation = 0.07-world[hip+3].origin.y }
+        let shift = bloodshot.v3(i.to_f32()*0.003,elevation,0.0)
+        let display = i == 10 && vertices.len >= 2*n
+        if display { pack(rig,runs,palette,shift,mut vertices[0..n])? }
+        let row = i*10
+        for k in 0..10 { trace[row+k] = 0.0 }
+        let drop = 0.0f32
+        for j in 0u64..2u64 {
+            let c = hip+3+j*4
+            if i == 0 {
+                axes[j] = bloodshot.local_delta(world[c],up).get()?.unit()
+                offsets[j] = bloodshot.local_delta(world[c],up.mul(-0.06)).get()?
+            }
+            let raw = world[c].point(offsets[j]).add(shift)
+            let point = raw
+            if fades[j].phase > 0.0 {
+                let a = anchors[j]
+                let d = w.point_delta(deck,previous.clone(),physics.Vector { x:a.x,y:a.y,z:a.z }).get()?
+                point = a.add(bloodshot.v3(d.x,d.y,d.z))
+            }
+            let hit = probe(w,point).get()?
+            let signal = i >= j*4 && i < 12+j*4
+            fades[j] = animation.contact_fade(fades[j].phase,signal,hit.body == deck,dt,dt*4.0)?
+            if fades[j].acquire { point.y += 0.6-hit.distance }
+            anchors[j] = point
+            normals[j] = bloodshot.v3(hit.normal.x,hit.normal.y,hit.normal.z)
+            trace[row+8+j] = fades[j].weight
+            if fades[j].weight > 0.0 {
+                assert hit.body == deck && ((0.6-hit.distance).abs() < 0.0001 || fades[j].acquire)
+                let root = world[c-2].origin
+                let knee = world[c-1].origin
+                let length = knee.sub(root).length()+world[c].origin.sub(knee).length()
+                let goal = point.add(normals[j].mul(0.06))
+                let need = animation.reach_drop(root.add(shift),goal,up,length-0.003)?
+                drop = std.f32.max(drop,need*fades[j].weight)
+                if fades[j].weight == 1.0 { trace[row] = std.f32.max(trace[row],raw.sub(point).length()) }
+            }
+        }
+        trace[row+3] = std.f32.min(0.3,drop)
+        shift.y -= trace[row+3]
+        for j in 0u64..2u64 {
+            let c = hip+3+j*4
+            let socket = animation.Socket { node:c,offset:bloodshot.Transform3D.at(offsets[j]) }
+            let chain = animation.Limb { upper:c-2,lower:c-1,tip:socket }
+            let pole = world[c-1].origin.add(bloodshot.v3(0.03,0.0,0.01))
+            let raw = world[c].point(offsets[j])
+            animation.plant_surface(rig,chain,anchors[j].sub(shift),pole,axes[j],normals[j],fades[j].weight,
+                mut pose,mut world,mut palette)?
+            if fades[j].weight == 0.0 { assert world[c].point(offsets[j]).sub(raw).length() == 0.0 }
+            if fades[j].weight == 1.0 {
+                let drift = world[c].point(offsets[j]).add(shift).sub(anchors[j]).length()
+                let alignment = world[c].vector(axes[j]).unit().sub(normals[j]).length()
+                trace[row+1] = std.f32.max(trace[row+1],drift)
+                trace[row+2] = std.f32.max(trace[row+2],alignment)
+            }
+            trace[row+4+j*2] = anchors[j].x
+            trace[row+5+j*2] = anchors[j].z
+            trace[200+i*2+j] = anchors[j].y
+        }
+        if display { pack(rig,runs,palette,shift,mut vertices[n..2*n])? }
+        assert std.perf.heap_allocs() == before
+    }
+}
