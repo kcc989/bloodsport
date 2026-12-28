@@ -34,7 +34,7 @@ previous read. The expected fixture output is
 Use a trusted cooked directory or trusted build manifest. The digest checks
 consistency with that manifest. It does not authenticate the publisher.
 The native adapter uses fixed relative keys below the selected directory
-and refuses symlinked files. The browser receives explicit File grants and
+and refuses symlinked files. The browser receives explicit file or folder grants and
 never fetches asset URLs, uploads the inputs or uses paths from metadata.
 
 ## Pin a build
@@ -176,6 +176,35 @@ the clip and **Escape** to quit. Press **P** to pause or resume. Keys
 state. A cancelled or rejected replacement keeps the last verified mesh.
 The console reports how many frames were presented during each attempt.
 
+### Replace the mesh and clip together
+
+For a trusted development directory, run the unpinned window and press
+**R** once per poll. In a supporting browser click **Choose reload folder**,
+select that directory and click **Poll folder** after editing. The browser
+reopens just the three named files. A read requires an existing grant.
+If access expires, the app leaves the old preview running and asks you to
+choose again. There is no timer or automatic permission request. Folder
+polls disable prefix reuse. With only file input support, select three
+new snapshots to pick up edits. Restarting a snapshot cannot follow a path.
+
+The [batch check](web/batch.blood) uses one caller-owned
+[reload state](../../packages/platform/reload.blood) per preview. A ticket
+covers the exact manifest, both catalog entries and the prepared clip.
+After validating both hashes and EOFs and preparing the animation, the
+host reads the manifest again. Changed bytes, superseded tickets, failed
+reads and cancelled batches leave the previous generation intact.
+The render owner stages a new GPU mesh before committing the revision and
+swaps the pair without yielding to another frame. Revalidating an identical
+manifest reports Unchanged and preserves playback. A published new revision
+starts at tick zero. Metadata-only inspection has no live preview generation.
+
+This is a single publication point in the application. The filesystem
+does not provide a multi-file transaction. Publish payloads first and the
+manifest last. A poll can miss intermediate edits, a change followed by
+a revert or a write after the last check. A validated set can therefore
+lag the newest files. Pins still apply on every poll. Change a pin only
+from a trusted source. GPU device loss can still stop presentation.
+
 ### Application loop and ownership
 
 The [Blood frame function](web/preview.blood) and the [catalog receiver](web/web.blood)
@@ -216,7 +245,7 @@ Integration. Neither renderer opens an asset by path.
 | Environment | Behavior |
 | --- | --- |
 | Linux x86-64, SDL2, wgpu-native | Window and CLI tested on Xvfb with Vulkan llvmpipe |
-| Chromium 156 with JSPI and WebGPU | File picker, reload, cancel and WebGPU output tested with SwiftShader |
+| Chromium 156 with JSPI and WebGPU | File inputs, origin-private directory reload, cancel and WebGPU output with SwiftShader |
 | JSPI available, WebGPU unavailable | Metadata inspection remains available |
 | No WebAssembly.Suspending or promising | File selection disabled with an explicit compatibility message |
 | Device or surface loss | Browser stops preview and requests reload. Native exits on unrecoverable surface errors |
@@ -238,6 +267,17 @@ pixels at the repeated tick. The [Chromium capture](evidence/chromium.png)
 and this native capture show the first quarter of the clip.
 
 ![Shell at tick 60 in the SDL window](evidence/native-quarter.png)
+
+The render check uses an audited SDK install for both hosts, including the
+native graphics headers and SDL adapter. It cooks a [second local fixture](variant.py)
+with half the radius and reversed joint rotations. At tick 60 the tests
+compare pixels through an unchanged poll, a mid-read manifest replacement,
+a mixed mesh and clip, cancellation and a complete replacement. Both hosts
+reported revisions `1 1 1 1 1 2`. Only the last attempt changed the image.
+The browser test uses real origin-private files with a simulated directory
+picker and a simulated permission lapse. It does not verify system dialogs.
+
+![Replacement at tick 60 in the SDL window](evidence/native-reloaded.png)
 
 ### Adapter discovery and lifetime
 

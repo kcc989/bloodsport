@@ -62,7 +62,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
         page.add_init_script("Object.defineProperty(navigator,'gpu',{value:undefined})")
     if render:
         page.add_init_script("""window.picks=0; window.showDirectoryPicker=async () => {
-          picks++; return navigator.storage.getDirectory();
+          picks++; return window.dir;
         };""")
     page.goto(origin)
     field = page.locator("#files")
