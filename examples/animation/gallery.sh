@@ -23,7 +23,7 @@ python3 "$sdk" sdk.tar.gz --install sdk "${args[@]}" > members.json
 python3 "$sdk" sdk.tar.gz --audit sdk "${args[@]}" > audit.json
 mkdir app
 cp "$src/app.blood.in" app/app.blood
-cp "$src"/{index.html,gallery.js,run.py,build.sh} .
+cp "$src"/{index.html,gallery.js,run.py,native.py,build.sh} .
 sed -n '/^## Image credits/,$p' "$src/README.md" > CREDITS.md
 cp "$root"/target/assets/{CesiumMan,Fox,AnimatedMorphCube,MorphPrimitivesTest}.glb .
 grep -E '  (CesiumMan|Fox)\.glb$' "$root/examples/assets/rigs/samples.sha256" > samples.sha256
@@ -44,3 +44,4 @@ echo 'Package {name:"gallery",ffi:Ffi {symbols:["cook","sample","retain_clip","r
 ./build.sh "$@"
 python3 "$sdk" sdk.tar.gz --audit sdk "${args[@]}" | cmp - audit.json
 cp gallery.png "$root/target/gallery.png"
+if [[ ${1:-} == --native ]]; then cp gallery-native.png "$root/target/gallery-native.png"; fi

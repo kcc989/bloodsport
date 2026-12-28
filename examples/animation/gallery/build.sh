@@ -2,8 +2,8 @@
 # Run from the installed project. Only build products go in the temporary tree.
 set -euo pipefail
 cd "$(dirname "$0")"
-if [[ $# -ne 0 && ( $# -ne 1 || $1 != --serve ) ]]; then
-    echo 'Usage: ./build.sh [--serve]' >&2
+if [[ $# -ne 0 && ( $# -ne 1 || ( $1 != --serve && $1 != --native ) ) ]]; then
+    echo 'Usage: ./build.sh [--serve | --native]' >&2
     exit 2
 fi
 blood=$(command -v "${BLOOD:-blood}")
