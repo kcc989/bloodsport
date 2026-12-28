@@ -1,0 +1,161 @@
+namespace animation
+
+/// Angles in radians, axis in the joint's local rest frame.
+@derive(Copy)
+pub struct JointLimit {
+    pub axis:bloodshot.V3
+    pub swing:f32 = 3.1415927
+    pub low:f32 = -3.1415927
+    pub high:f32 = 3.1415927
+}
+
+@derive(Copy)
+pub struct SwingTwist {
+    pub swing:bloodshot.RigidQuat
+    pub angle:f32
+    pub twist:f32
+    pub singular:bool
+}
+
+@derive(Copy)
+pub struct TwistShare {
+    pub node:u64
+    pub weight:f32
+}
+
+priv fn turn_about(axis:bloodshot.V3, radians:f32) -> bloodshot.RigidQuat {
+    let v = axis.mul(std.f32.sin(radians*0.5))
+    bloodshot.RigidQuat { x:v.x,y:v.y,z:v.z,w:std.f32.cos(radians*0.5) }.normalized()
+}
+
+/// Shortest signed twist. At a perpendicular half turn twist is undefined.
+/// Keep the entire rotation as swing in that neighborhood and flag it.
+@budget(max_heap_allocs: 0)
+pub fn swing_twist(rest:bloodshot.RigidQuat, current:bloodshot.RigidQuat,
+    axis:bloodshot.V3) -> SwingTwist fails { SkinError } {
+    if !unit_rotation(rest) || !unit_rotation(current) || !((axis.dot(axis)-1.0).abs()<=0.0001) {
+        fail SkinError.Geometry
+    }
+    let u = axis.unit()
+    let q = rest.conjugate().mul(current).normalized()
+    let d = bloodshot.v3(q.x,q.y,q.z).dot(u)
+    // Canonicalize q and -q, including exact half turns.
+    let negative = q.x<0.0 || (q.x==0.0 && (q.y<0.0 || (q.y==0.0 && q.z<0.0)))
+    if q.w<0.0 || (q.w==0.0 && (d<0.0 || (d==0.0 && negative))) {
+        q = bloodshot.RigidQuat { x:-q.x,y:-q.y,z:-q.z,w:-q.w }
+        d = -d
+    }
+    let singular = q.w*q.w+d*d<=1.0e-12
+    let twist = 0.0f32
+    let swing = q
+    if !singular {
+        let v = u.mul(d)
+        let t = bloodshot.RigidQuat { x:v.x,y:v.y,z:v.z,w:q.w }.normalized()
+        swing = q.mul(t.conjugate()).normalized()
+        twist = 2.0*std.f32.atan2(d,q.w)
+    }
+    let angle = 2.0*std.f32.atan2(bloodshot.v3(swing.x,swing.y,swing.z).length(),swing.w.abs())
+    SwingTwist { swing,angle,twist,singular }
+}
+
+/// Clamp to a circular swing cone and a signed twist interval containing rest.
+@budget(max_heap_allocs: 0)
+pub fn limit_joint(rest:bloodshot.RigidQuat, current:bloodshot.RigidQuat,
+    limit:JointLimit) -> bloodshot.RigidQuat fails { SkinError } {
+    if !(limit.swing>=0.0 && limit.swing<=3.1415927 && limit.low>=-3.1415927 &&
+        limit.low<=0.0 && limit.high>=0.0 && limit.high<=3.1415927) { fail SkinError.Influence }
+    let parts = swing_twist(rest,current,limit.axis)?
+    let swing = parts.swing
+    if parts.angle>limit.swing {
+        let v = bloodshot.v3(swing.x,swing.y,swing.z)
+        swing = turn_about(v.unit(),limit.swing)
+    }
+    let t = std.f32.max(limit.low,std.f32.min(limit.high,parts.twist))
+    rest.mul(swing).mul(turn_about(limit.axis.unit(),t)).normalized()
+}
+
+/// Redistribute the first node's rest-relative twist over a contiguous
+/// parent-to-child chain. Preserve existing downstream rotations by carrying
+/// the axis into each original local frame. Apply once to a fresh pose.
+@budget(max_heap_allocs: 0)
+pub fn spread_twist(asset:bloodshot.SkinAsset, chain:[TwistShare], axis:bloodshot.V3,
+    mut pose:[LocalPose]) -> SwingTwist fails { SkinError } {
+    if chain.len==0 || chain.len>asset.nodes.len() { fail SkinError.Hierarchy }
+    if pose.len<asset.nodes.len() { fail SkinError.Output }
+    let sum = 0.0f32
+    for i in 0..chain.len {
+        let id = chain[i].node
+        if id>=asset.nodes.len() || asset.nodes[id].matrix { fail SkinError.Hierarchy }
+        if i>0 {
+            let .Some(p) = asset.nodes[id].parent else { fail SkinError.Hierarchy }
+            if p!=chain[i-1].node || id==chain[0].node { fail SkinError.Hierarchy }
+        }
+        let s = pose[id].scale
+        if !unit_rotation(pose[id].rotation) || !finite(s) || s.x<=0.0 ||
+            (s.y-s.x).abs()>s.x*0.0001 || (s.z-s.x).abs()>s.x*0.0001 { fail SkinError.Geometry }
+        if !(chain[i].weight>=0.0 && chain[i].weight<=1.0) { fail SkinError.Influence }
+        sum += chain[i].weight
+    }
+    if (sum-1.0).abs()>0.00001 { fail SkinError.Influence }
+    let first = chain[0].node
+    let rest = asset.nodes[first].rotation
+    let parts = swing_twist(rest,pose[first].rotation,axis)?
+    if parts.twist==0.0 { return parts }
+    let u = axis.unit()
+    for i in 0..chain.len {
+        let node = chain[i].node
+        let base = pose[node].rotation
+        if i==0 { base = rest.mul(parts.swing) }
+        else { u = base.normalized().conjugate().to_transform(pose[node].translation).vector(u).unit() }
+        pose[node].rotation = base.mul(turn_about(u,parts.twist*(chain[i].weight/sum))).normalized()
+    }
+    parts
+}
+
+test "swing cone and signed twist limits handle rest, antipodes and singular half turns" {
+    let x = bloodshot.v3(1.0,0.0,0.0)
+    let y = bloodshot.v3(0.0,1.0,0.0)
+    let id = bloodshot.RigidQuat {}
+    let rest = turn_about(y,0.6)
+    let cap = JointLimit { axis:x,swing:0.5,low:-0.2,high:0.3 }
+    let q = rest.mul(turn_about(y,1.0)).mul(turn_about(x,-0.7))
+    let clamped = limit_joint(rest,q,cap)?
+    let p = swing_twist(rest,clamped,x)?
+    assert (p.angle-0.5).abs()<0.00001 && (p.twist+0.2).abs()<0.00001
+    assert swing_twist(rest,limit_joint(rest,rest,cap)?,x)?.angle<0.00001
+    for sign in [-1.0f32,1.0f32] {
+        let half = bloodshot.RigidQuat { y:sign,w:0.0 }
+        let s = swing_twist(id,half,x)?
+        assert s.singular && s.twist==0.0 && s.swing.y>0.99
+        let near = swing_twist(id,bloodshot.RigidQuat { x:0.0000001,y:sign,w:0.0000001 },x)?
+        assert near.singular && near.twist==0.0
+        let t = swing_twist(id,bloodshot.RigidQuat { x:sign,w:0.0 },x)?
+        assert !t.singular && t.twist>3.14
+    }
+    let bad = try { let _ = swing_twist(id,q,x.mul(0.5))?; false } catch { SkinError.Geometry=>true,_=>false }
+    assert bad
+}
+
+test "weighted twist through bent three-node chain preserves tip rotation" {
+    let x = bloodshot.v3(1.0,0.0,0.0)
+    let y = bloodshot.v3(0.0,1.0,0.0)
+    let rig = bloodshot.SkinAsset { mesh:bloodshot.Mesh3D {},order:[0,1,2],tangents:[],influences:[],tracks:[]
+        joints:[bloodshot.SkinJoint { node:2 }],nodes:[
+            bloodshot.SkinNode { local:bloodshot.Transform3D {} },
+            bloodshot.SkinNode { local:bloodshot.Transform3D.at(x),parent:.Some(0) },
+            bloodshot.SkinNode { local:bloodshot.Transform3D.at(x),parent:.Some(1) }] }
+    let pose = [LocalPose { translation:x };3]
+    pose[0].rotation = turn_about(y,0.4).mul(turn_about(x,1.5))
+    pose[1].rotation = turn_about(y,0.25)
+    pose[2].rotation = turn_about(y,-0.15)
+    let tip = pose[0].rotation.mul(pose[1].rotation).mul(pose[2].rotation)
+    let chain = [TwistShare { node:0,weight:0.2 },TwistShare { node:1,weight:0.3 },TwistShare { node:2,weight:0.5 }]
+    let p = spread_twist(rig,chain,x,mut pose)?
+    assert (p.twist-1.5).abs()<0.00001
+    assert (swing_twist(rig.nodes[0].rotation,pose[0].rotation,x)?.twist-0.3).abs()<0.00001
+    let delta = tip.conjugate().mul(pose[0].rotation.mul(pose[1].rotation).mul(pose[2].rotation))
+    assert bloodshot.v3(delta.x,delta.y,delta.z).length()<0.00001
+    chain[1].weight = 0.9
+    let bad = try { let _ = spread_twist(rig,chain,x,mut pose)?; false } catch { SkinError.Influence=>true,_=>false }
+    assert bad
+}
