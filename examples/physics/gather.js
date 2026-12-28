@@ -35,7 +35,16 @@ async () => {
   verify(data.slice(0,7),next);
   verify(data.slice(7),next);
   check(s.bsp_gather_release(w,u) && !read(u,2,7));
-  const v = s.bsp_gather_begin(w,1,3);
-  check(v && s.bsp_close(w) && !read(v,1,3) && !s.bsp_gather_status(w,v));
-  return "50 ordered positions, stale slot rollback and duplicate quaternion poses passed";
+  const v = s.bsp_gather_begin(w,1,13);
+  check(s.bsp_state(w,next,1,2,3,1,2,3,4,-1.5,2.5,3.5,4.5,-5.5,6.5));
+  check(s.bsp_gather_bind(w,v,0,next) && s.bsp_step(w,.01,1));
+  const full = read(v,1,13);
+  check(full);
+  const row = Array.from(new Float32Array(s.memory.buffer,full,13));
+  [0,1,2,6,7,8,9,3,4,5,11,12,13].forEach((axis,i)=>
+    check(Object.is(row[i],s.bsp_component(w,next,axis))));
+  check(s.bsp_gather_status(w,v) === 1);
+  check(!read(v,1,7) && s.bsp_gather_status(w,v) === 2);
+  check(v && s.bsp_close(w) && !read(v,1,13) && !s.bsp_gather_status(w,v));
+  return "50 ordered positions, stale slot rollback duplicate quaternion poses and motion rows passed";
 }

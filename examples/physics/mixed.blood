@@ -35,9 +35,8 @@ priv fn make_mixed(w: physics.World) -> Mixed needs { physics.Solver } fails { s
 
 priv fn mixed_frame(w: physics.World, scene: Mixed, frame: u64) needs { physics.Solver } fails { std.NotFound } {
     let speed = if (frame/20)%2 == 0 { 1.4f32 } else { -1.4f32 }
-    for i in 0u64..32u64 {
-        assert w.set_motor(scene.motors[i],.Velocity { speed, gain: 40.0, maximum: 10.0 })
-    }
+    let accepted = [false;32]
+    assert w.set_motors(scene.motors,.Velocity { speed, gain:40.0, maximum:10.0 },mut accepted)
     assert w.step(1.0/60.0,2)
     let poses = w.collider_poses(physics.Filter {}).get()?
     assert poses.len() == 97

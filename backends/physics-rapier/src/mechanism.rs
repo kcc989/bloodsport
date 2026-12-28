@@ -131,46 +131,72 @@ pub extern "C" fn bsp_axis_joint(
 
 #[no_mangle]
 pub extern "C" fn bsp_drive(w: u32, key: u32, op: u32, a: f32, b: f32, c: f32, d: f32) -> u32 {
+    with(w, |s| drive(s, key, op, a, b, c, d))
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_drive4(
+    w: u32,
+    k0: u32,
+    k1: u32,
+    k2: u32,
+    k3: u32,
+    op: u32,
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+) -> u32 {
     with(w, |s| {
-        if !bounded(&[a, b, c, d]) {
-            return None;
+        let mut accepted = 0;
+        for (slot, key) in [k0, k1, k2, k3].into_iter().enumerate() {
+            if key != 0 && drive(s, key, op, a, b, c, d).is_some() {
+                accepted |= 1 << slot;
+            }
         }
-        let joint = s.joints.get_mut(*s.links.get(&key)?)?;
-        let data = &mut joint.data;
-        let axis = if data.as_revolute().is_some() {
-            JointAxis::AngX
-        } else if data.as_prismatic().is_some() {
-            JointAxis::LinX
-        } else {
-            return None;
-        };
-        let flag: JointAxesMask = axis.into();
-        match op {
-            0 => data.limit_axes.remove(flag),
-            1 if a <= b
-                && (axis == JointAxis::LinX || a.abs().max(b.abs()) <= std::f32::consts::PI) =>
-            {
-                data.set_limits(axis, [a, b]);
-            }
-            2 => data.motor_axes.remove(flag),
-            3 if b > 0. && d > 0. => {
-                data.set_motor_velocity(axis, a, b)
-                    .set_motor_max_force(axis, d);
-            }
-            4 if b > 0.
-                && c >= 0.
-                && d > 0.
-                && (axis == JointAxis::LinX || a.abs() <= std::f32::consts::PI) =>
-            {
-                data.set_motor_position(axis, a, b, c)
-                    .set_motor_max_force(axis, d);
-            }
-            _ => return None,
-        }
-        s.bodies[joint.body1].wake_up(true);
-        s.bodies[joint.body2].wake_up(true);
-        Some(1)
+        Some(accepted)
     })
+}
+
+fn drive(s: &mut super::World, key: u32, op: u32, a: f32, b: f32, c: f32, d: f32) -> Option<u32> {
+    if !bounded(&[a, b, c, d]) {
+        return None;
+    }
+    let joint = s.joints.get_mut(*s.links.get(&key)?)?;
+    let data = &mut joint.data;
+    let axis = if data.as_revolute().is_some() {
+        JointAxis::AngX
+    } else if data.as_prismatic().is_some() {
+        JointAxis::LinX
+    } else {
+        return None;
+    };
+    let flag: JointAxesMask = axis.into();
+    match op {
+        0 => data.limit_axes.remove(flag),
+        1 if a <= b
+            && (axis == JointAxis::LinX || a.abs().max(b.abs()) <= std::f32::consts::PI) =>
+        {
+            data.set_limits(axis, [a, b]);
+        }
+        2 => data.motor_axes.remove(flag),
+        3 if b > 0. && d > 0. => {
+            data.set_motor_velocity(axis, a, b)
+                .set_motor_max_force(axis, d);
+        }
+        4 if b > 0.
+            && c >= 0.
+            && d > 0.
+            && (axis == JointAxis::LinX || a.abs() <= std::f32::consts::PI) =>
+        {
+            data.set_motor_position(axis, a, b, c)
+                .set_motor_max_force(axis, d);
+        }
+        _ => return None,
+    }
+    s.bodies[joint.body1].wake_up(true);
+    s.bodies[joint.body2].wake_up(true);
+    Some(1)
 }
 
 #[no_mangle]

@@ -2,6 +2,7 @@ namespace drop_demo
 
 priv fn simulate(w: physics.World) -> f32 needs { physics.Solver } fails { std.NotFound } {
     if !contacts(w)? { return -1.0 }
+    if !flywheels(w)? { return -1.0 }
     if !custom_query(w)? { return -1.0 }
     if !shared_shape(w)? { return -1.0 }
     if !geometry(w)? { return -1.0 }

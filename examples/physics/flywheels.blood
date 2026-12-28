@@ -1,0 +1,45 @@
+namespace drop_demo
+
+/// Two pinned spheres with Izz = 0.2 and 1 kg m². The same torque must
+/// give a fivefold difference in angular acceleration.
+priv fn flywheels(w:physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let anchor = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.1 } }).get()?
+    let wheels = Vec.with_capacity<physics.Body>(2)
+    let hinges = Vec.with_capacity<physics.Joint>(2)
+    let loads = Vec.with_capacity<physics.Command>(2)
+    for i in 0u64..2u64 {
+        let position = physics.Vector { x:2.0+i.to_f32()*2.0 }
+        let b = w.add(physics.Description { motion:.Dynamic,position:position.clone(),shape:.Ball { radius:0.5 },
+            material:physics.Material { mass:.Kilograms { value:2.0 } } }).get()?
+        if i==1 && !w.set_extra_mass(b,1.0,physics.Vector {},physics.Vector { x:0.8,y:0.8,z:0.8 }) { return false }
+        let mass = w.mass_properties(b).get()?
+        if (mass.mass-(2.0+i.to_f32())).abs()>0.0001 || (mass.principal.z-(0.2+0.8*i.to_f32())).abs()>0.0001 { return false }
+        let j = w.attach_axis(anchor,b,physics.AxisJoint { kind:.Hinge,axis:physics.Vector { z:1.0 },left_anchor:position }).get()?
+        wheels.push(b)
+        hinges.push(j)
+        loads.push(physics.Command { body:b,value:physics.Vector { z:2.0 } })
+    }
+    let applied = w.commands(.AddTorque,loads)
+    if !applied[0] || !applied[1] || !w.step(0.1,10) { return false }
+    for i in 0u64..2u64 {
+        let expected = if i==0 { 1.0f32 } else { 0.2f32 }
+        if (w.angular_velocity(wheels[i]).get()?.z-expected).abs()>0.0001 || !w.clear_torques(wheels[i]) { return false }
+    }
+    let flags = [false;2]
+    if !w.set_motors(hinges,.Velocity { speed:0.0,gain:100.0,maximum:0.5 },mut flags) { return false }
+    let save = w.checkpoint().get()?
+    let copy = save.restore().get()?
+    let ok = try {
+        let same = w.step(0.1,10) && copy.step(0.1,10)
+        for i in 0u64..2u64 {
+            let expected = if i==0 { 0.75f32 } else { 0.15f32 }
+            let speed = w.angular_velocity(wheels[i]).get()?.z
+            let b = copy.restored_body(wheels[i]).get()?
+            let j = copy.restored_joint(hinges[i]).get()?
+            same = same && (speed-expected).abs()<0.0002 && speed.to_bits()==copy.angular_velocity(b).get()?.z.to_bits()
+                && w.coordinate(hinges[i]).get()?.to_bits()==copy.coordinate(j).get()?.to_bits()
+        }
+        same && !copy.set_motors(hinges,.Off,mut flags) && !flags[0] && !flags[1]
+    } catch { std.NotFound {} => false }
+    copy.close() && save.release() && ok && w.remove(anchor) && w.remove(wheels[0]) && w.remove(wheels[1])
+}

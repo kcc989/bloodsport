@@ -84,13 +84,52 @@ pub fn World.clear_limits(w: World, joint: Joint) -> bool needs { Solver } {
     Solver.drive(w.id, joint.id, 0, 0.0, 0.0, 0.0, 0.0) != 0
 }
 
-pub fn World.set_motor(w: World, joint: Joint, motor: Motor) -> bool needs { Solver } {
-    let ok = match motor {
-        .Off => Solver.drive(w.id, joint.id, 2, 0.0, 0.0, 0.0, 0.0)
-        .Velocity { speed, gain, maximum } => Solver.drive(w.id, joint.id, 3, speed, gain, 0.0, maximum)
-        .Position { target, stiffness, damping, maximum } => Solver.drive(w.id, joint.id, 4, target, stiffness, damping, maximum)
+priv struct Drive {
+    op:u32
+    a:f32 = 0.0
+    b:f32 = 0.0
+    c:f32 = 0.0
+    d:f32 = 0.0
+}
+
+priv fn encode_motor(motor:Motor) -> Drive {
+    match motor {
+        .Off => Drive { op:2 }
+        .Velocity { speed, gain, maximum } => Drive { op:3, a:speed, b:gain, d:maximum }
+        .Position { target, stiffness, damping, maximum } => Drive { op:4, a:target, b:stiffness, c:damping, d:maximum }
     }
-    ok != 0
+}
+
+pub fn World.set_motor(w: World, joint: Joint, motor: Motor) -> bool needs { Solver } {
+    let m = encode_motor(motor)
+    Solver.drive(w.id,joint.id,m.op,m.a,m.b,m.c,m.d) != 0
+}
+
+/// Broadcast one motor setting in input order. False if any entry failed.
+/// Short output rejects the whole call. Otherwise successful edits remain applied.
+pub fn World.set_motors(w:World, joints:[Joint], motor:Motor, mut accepted:[bool]) -> bool needs { Solver } {
+    let n = joints.len()
+    if accepted.len()<n { return false }
+    if n==0 { return World.from_host_token(w.id) is .Some(_) }
+    let m = encode_motor(motor)
+    let ok = true
+    let i = 0u64
+    while i<n {
+        let a = joints[i].id
+        let b = if i+1<n { joints[i+1].id } else { 0u32 }
+        let c = if i+2<n { joints[i+2].id } else { 0u32 }
+        let d = if i+3<n { joints[i+3].id } else { 0u32 }
+        let flags = Solver.drive4(w.id,a,b,c,d,m.op,m.a,m.b,m.c,m.d)
+        for j in 0u64..4u64 {
+            if i+j<n {
+                let applied = (flags & (1u32 << j.to_u32()))!=0
+                accepted[i+j] = applied
+                if !applied { ok=false }
+            }
+        }
+        i += 4
+    }
+    ok
 }
 
 /// Hinge angle in radians or signed slider displacement in meters.

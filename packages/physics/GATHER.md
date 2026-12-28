@@ -13,7 +13,7 @@ solver IDs from a host. Never persist tokens. Rebuild bindings after restore.
 | Call | Result |
 | --- | --- |
 | `bsp_gather_abi()` | 65536 for version 1.0 |
-| `bsp_gather_begin(world,count,width)` | New nonzero token invalidates any previous list and pointer. Count 1–4096, width 3 or 7. Failure returns zero and preserves the previous list. |
+| `bsp_gather_begin(world,count,width)` | New nonzero token invalidates any previous list and pointer. Count 1–4096, width 3, 7 or 13. Failure returns zero and preserves the previous list. |
 | `bsp_gather_bind(world,token,slot,body)` | 1 on success. Slots start at zero. A bad body clears that slot and returns zero. |
 | `bsp_gather_read(world,token,count,width)` | Borrowed read-only `const float *` on native or byte offset in solver memory on WASM. Zero on failure. Both sizes must match begin. |
 | `bsp_gather_status(world,token)` | 0 invalid world or token, 1 success, 2 size mismatch, 3 slot out of range, 4 unbound or stale body, 5 nonfinite output. Reports the last bind or read for the current list, initialized to 1. |
@@ -21,7 +21,12 @@ solver IDs from a host. Never persist tokens. Rebuild bindings after restore.
 
 Rows are tightly packed f32 values in slot order, including duplicates.
 Width 3 gives body origin XYZ in world meters. Width 7 appends quaternion
-XYZW, exactly as returned by component indices 6 through 9. The solver
+XYZW, exactly as returned by component indices 6 through 9. Width 13
+appends world linear velocity XYZ (m/s at the center of mass) and angular
+velocity XYZ (rad/s). The 52-byte row follows the field order of
+`World.capture`. This is an explicit wire layout, independent of Blood
+struct padding. Older ABI 1.0 builds reject width 13 at begin. Check the
+returned token before using this optional layout. The solver
 checks each body's generation every read. A failed read leaves previously
 published bytes unchanged. Always check the return value. Reads allocate
 nothing. The list and buffers are absent from saves.
