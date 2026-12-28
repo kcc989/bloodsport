@@ -12,6 +12,8 @@ to 64. Move to orbit, click to scrub, pan with the arrows and press D to
 inspect the selected key's shadow. At four slots the two large layouts
 select the same sources. Use sixteen slots to see the added bank of lights.
 
+Use [all-source lighting](FULL.md) if the omitted highlights matter.
+
 Press **I** to test [separate lists per material range](RECEIVERS.md) on one actor.
 
 ## Use the selector

@@ -1,5 +1,7 @@
 # Survey crew
 
+See [all-source lighting](FULL.md) for optional opaque shading with up to 256 local lights.
+
 See [light budgets](MANY.md) and [material range lists](RECEIVERS.md) for selecting sources from larger scenes.
 
 See [local lights](LAMPS.md) and [spotlight shadows](SPOT.md) for caller-selected lighting.
