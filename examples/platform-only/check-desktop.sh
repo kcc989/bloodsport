@@ -65,7 +65,7 @@ if [[ $mode == --xvfb ]]; then
     grep -q 'SDL window creation failed' "$work/failure"
     echo 'Missing driver rejected'
     SDL_VIDEODRIVER=x11 xvfb-run -a -n "$((300 + $$ % 10000))" -s "-screen 0 1024x768x24 -noreset" sh -c \
-        'PLATFORM_XVFB=$DISPLAY SDL_VIDEODRIVER=x11 python3 "$1" --present "$2"' sh "$tests/text_x11.py" "$work/present"
+        'PLATFORM_XVFB=$DISPLAY python3 "$1" --present "$2"' sh "$tests/text_x11.py" "$work/present"
 else
     "$work/present" --interactive
 fi

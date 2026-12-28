@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import select
 import subprocess
+import time
 from threading import Thread
 
 from playwright.sync_api import sync_playwright
@@ -15,6 +16,23 @@ from playwright.sync_api import sync_playwright
 
 path = Path("selected.bin").resolve()
 old = b"A" * 131072
+
+
+def response(pipe):
+    # A readable pipe can contain a partial line from a stalled worker.
+    deadline = time.monotonic() + 10
+    line = bytearray()
+    while len(line) < 128:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([pipe], [], [], remaining)[0]:
+            raise TimeoutError(f"Incomplete native response: {line!r}")
+        byte = os.read(pipe.fileno(), 1)
+        if not byte:
+            raise EOFError(f"Native probe closed mid-response: {line!r}")
+        if byte == b"\n":
+            return bytes(line)
+        line.extend(byte)
+    raise ValueError("Oversized native response")
 
 
 def rewrite(payload):
@@ -29,8 +47,8 @@ def native(mode, initial, replacement):
     with subprocess.Popen(["./read"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as reader:
         try:
-            assert select.select([reader.stderr], [], [], 10)[0], "no staging barrier"
-            assert reader.stderr.readline() == b"staged\n"
+            if response(reader.stderr) != b"staged":
+                raise RuntimeError("Missing staging barrier")
             if mode == "rename":
                 new = path.with_suffix(".new")
                 new.write_bytes(replacement)
@@ -70,8 +88,7 @@ with subprocess.Popen(["./poller-cli"], stdin=subprocess.PIPE, stderr=subprocess
                 if output != tuning:
                     output.replace(tuning)
             app.stdin.write(b".")
-            assert select.select([app.stderr], [], [], 10)[0], "no native poll result"
-            result = list(map(int,app.stderr.readline().split()))
+            result = list(map(int, response(app.stderr).split()))
             assert result == expected[i], (i, result)
         app.stdin.close()
         if app.wait(timeout=5) != 0:

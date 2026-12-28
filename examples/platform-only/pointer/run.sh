@@ -36,4 +36,4 @@ mkdir public
 cp platform-web/host.js "$base"/{index.html,focus.html} public/
 blood build platform_web --target wasm32-unknown-unknown --emit cdylib -o public/host.wasm
 python3 "$base/check.py"
-xvfb-run -a -n "$((200 + $$ % 10000))" -s "-screen 0 1024x768x24 -noreset" sh -c 'PLATFORM_XVFB=$DISPLAY SDL_VIDEODRIVER=x11 python3 "$1"' sh "$base/focus.py"
+xvfb-run -a -n "$((200 + $$ % 10000))" -s "-screen 0 1024x768x24 -noreset" sh -c 'PLATFORM_XVFB=$DISPLAY python3 "$1"' sh "$base/focus.py"

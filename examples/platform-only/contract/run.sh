@@ -22,7 +22,7 @@ blood build contract_probe.main -o probe
 "${CC:-cc}" -std=c11 -pthread -Wall -Wextra -Werror -Iplatform-native "$base/../tests/export.c" platform-native/files.c -o export-probe
 mkdir scratch
 (cd scratch && ../export-probe)
-xvfb-run -a -n "$((300 + $$ % 10000))" -s "-screen 0 1024x768x24 -noreset" -n "$((300 + $$ % 10000))" sh -c 'export PLATFORM_XVFB=$DISPLAY SDL_VIDEODRIVER=x11; xwininfo -root >/dev/null && ./events && python3 "$1"' sh "$base/x11.py"
+xvfb-run -a -s "-screen 0 1024x768x24 -noreset" -n "$((300 + $$ % 10000))" sh -c 'export PLATFORM_XVFB=$DISPLAY SDL_VIDEODRIVER=x11; xwininfo -root >/dev/null && ./events && python3 "$1"' sh "$base/x11.py"
 mkdir public
 cp platform-web/host.js "$base"/{index.html,events.js,grants.js} public/
 blood build platform_web --target wasm32-unknown-unknown --emit cdylib -o public/host.wasm
