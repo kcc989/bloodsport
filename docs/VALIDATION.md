@@ -38,6 +38,9 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 
 | Revision | Command | Observed result |
 | --- | --- | --- |
+| [6c9bcb9](https://github.com/kcc989/bloodsport/commit/6c9bcb983ba3eda47bc6859b0123623b447a8b47) | [200-body Crossing](../scripts/conformance/crowd#measurements-for-200-bodies) | Three 60-frame 1440p software runs produced identical final saves. Selecting 50 of 200 runners preserved both endpoint images and reduced uploads by 295,200 bytes per frame. Lower-rate visual sampling changed both images. |
+| [2375b31](https://github.com/kcc989/bloodsport/commit/2375b31186f71779b17c6e4d3567918a821f7b79) | `BLOODSPORT_FULL_TIMEOUT=1500s scripts/full.sh` | One uninterrupted pass in 633.747 s. All 245 core Blood tests ran. The final workspace pass reported 311 passes (93 executed, 218 cached), with no skips or refusals. |
+| [da2813b](https://github.com/kcc989/bloodsport/commit/da2813bfe642a4ccaedd7750e1819b977db7b823) | [Glider launcher](../examples/glider#build-test-and-capture-in-one-command) | A new external project in a directory with spaces passed both Blood tests and matched 240 packet records and two capture pairs exactly. Cargo ran offline with cached dependencies and the local pinned compiler and wgpu-native installed. |
 | [1e921c7](https://github.com/kcc989/bloodsport/commit/1e921c7efffb1c7e4f6673f324aa5889b3d51c7c) | `scripts/full.sh` in two segments | Every command passed after a cache retry. All 233 default and 299 final Blood tests executed with no skips. See the run conditions below. |
 | [ba88a4e](https://github.com/kcc989/bloodsport/commit/ba88a4ea634afd9f4388e8a8d5c36b96a93a119a) | [Four selective projects](../scripts/conformance/evidence/platform.json) and [Pilot](../scripts/conformance/pilot) | 810 native/WASM packets matched byte for byte. All eight RGB capture pairs matched. Three pointer positions and two device recreations passed. Rechecking the saved output passed. Pilot used the same archive with WASI SDK 25. Steering reduced contacts from 45 to zero with matching native and browser trajectories. |
 | [19e6ebe](https://github.com/kcc989/bloodsport/commit/19e6ebe87e3faa2d1212b6dd612ceff5c866a83b) | [Material overrides](../examples/rig-view/MATERIALS.md) | `examples/rig-view/morph.sh --paint` passed 102 Blood tests and six native/browser comparisons within one RGB level. Detail and finish switches changed 11,463 and 25,569 pixels. This run predates the extra material maps. |
@@ -70,6 +73,19 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 | [6c149b6](https://github.com/kcc989/bloodsport/commit/6c149b6c5b01c59ec37b8ae3f902ecb94f7bedf6) | `scripts/full.sh` | Passed in 265 s on a clean Git tree with warm caches. The final Blood pass reported 94 passes (31 executed and 63 cached), no skips or refusals. The Relay gate and delivery, standalone templates, native and browser rig comparisons, and 240-step checkpoint continuation in separate processes passed. |
 | [19c19c9](https://github.com/kcc989/bloodsport/commit/19c19c96fea766568df6b0e086edcc5885771973) | `scripts/full.sh` | Passed in 400 s. Final Blood pass reported 83 passes, including 55 cached results. Six rig scenes matched native readback within one RGB level. Browser physics passed 10,000 paired replay steps and 240 restored steps. |
 | [8cb45dd](https://github.com/kcc989/bloodsport/commit/8cb45dd3ea61a9dd57b108c5cb1d176ea1a8a40c) | [Pull request job](https://github.com/kcc989/bloodsport/actions/runs/52220104627) | Default checks passed in 73 s. Heavy host checks remain manual. |
+
+The uninterrupted run at 2375b31 began and ended with the same clean Git
+tree. Compiler caches and build directories were warm. Some steps overlapped
+other local builds. The manual npm cache fallback worked without an override.
+Portable and host source kits each reproduced byte for byte, with SHA-256
+`5236ed179fc06da8f8b32ffbd52889a2371bbfe981ea960c645a60b4482fa900`
+and `5b43bafd903113bfc59978426aa7ec32c39e95fc16d732f90cd8d8f40b40e214`
+respectively. The run included packet and evidence rejection tests, six rig
+comparisons, SDL and browser audio, browser navigation, CLI projects and
+Relay. Physics passed 15 Rust tests, 64 isolated Blood tests, 10,000 paired
+steps on both targets, 240 restored steps and native/browser controller,
+query and mutation checks. Cargo warned about deprecated
+`AtomicU32::fetch_update`. The 200-body measurements were run separately.
 
 At 1e921c7 the initial manual run stopped at browser navigation after
 687.4 s because npm could not create its cache under the read-only home
@@ -273,4 +289,4 @@ x86-64. Original SDK licensing remains undecided.
 | Capture | Sampled image parity and [distinct-image and deadline checks](../tools/cli/players/README.md#pipeline-terrain-canvas-readback) | Verify sustained 30 and 60 distinct frames per second on the reference workload. |
 | Resource lifetime | [1,800.406 s browser soak](../scripts/conformance/LIFETIME.md), 1,603 releases, separate 200 native cycles and indexed device recreation | Combine resize and loss with a hardware soak. Track driver memory and process residency. |
 | Iteration | [Warm tuning](#measure-iteration) stayed below 3 s across 20 changes. Cold and incremental CLI builds measured separately. | Check representative larger projects. |
-| Merge checks | [Core job](https://github.com/kcc989/bloodsport/actions/runs/52234535907) passed in 75 s. The full suite and soak run manually. | Monitor the two-minute budget as packages grow. |
+| Merge checks | [Core job](https://github.com/kcc989/bloodsport/actions/runs/52234535907) passed in 75 s. The [launcher change](https://github.com/kcc989/bloodsport/actions/runs/52245338732) passed in 55 s. Full integration and soak checks run manually. | Monitor the two-minute budget as packages grow. |
