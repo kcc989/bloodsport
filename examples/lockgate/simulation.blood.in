@@ -1,0 +1,137 @@
+namespace lockgate
+
+priv fn at(x:f32,z:f32) -> bloodsport.nav.Position {
+    bloodsport.nav.Position {x,y:0.125,z}
+}
+
+priv struct Waypoint {
+    pos:bloodsport.nav.Position
+    target:bloodsport.nav.Position
+    corners:u64
+}
+
+priv fn solid(world:physics.World,x:f32,y:f32,z:f32,hx:f32,hy:f32,hz:f32) -> Option<physics.Body> needs { physics.Solver } {
+    world.add(physics.Description {
+        motion:.Fixed, position:physics.Vector {x,y,z},
+        shape:.Box {half:physics.Vector {x:hx,y:hy,z:hz}},
+        material:physics.Material {friction:0.0}
+    })
+}
+
+@export("lockgate_run")
+pub fn run(key:u32,mut trace:[f32],mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour EXTRA } {
+    if trace.len()!=1000*4*5 || stats.len()!=10 { return false }
+    let .Some(world)=physics.World.create(physics.Vector {y:-9.81}) else { return false }
+    defer { let _=world.close() }
+    let .Some(routes)=paths(key) else { return false }
+    defer { close(routes) }
+    let .Some(west)=solid(world,7.0,-0.5,5.0,7.0,0.5,5.0) else { return false }
+    let .Some(east)=solid(world,20.0,-0.5,5.0,4.0,0.5,5.0) else { return false }
+    let .Some(span)=solid(world,15.0,-0.5,5.0,1.0,0.5,0.9) else { return false }
+    let .Some(wall)=solid(world,6.0,0.5,5.0,1.0,0.5,2.0) else { return false }
+    let .Some(gate)=solid(world,11.0,0.5,5.0,0.1,0.5,5.0) else { return false }
+    let bodies: Vec<physics.Body> = []
+    let phase=Vec.filled(4,0u32)
+    let zero=bloodsport.nav.Point {x:0.0,z:0.0}
+    let actors=Vec.filled(4,bloodsport.nav.Motion {position:zero,velocity:zero,desired:zero,radius:0.26})
+    let neighbors=Vec.filled(3,actors[0])
+    let segments: Vec<bloodsport.nav.Segment> = []
+    for i in 0..4 {
+        let z=3.2+i.to_f32()*1.2
+        let .Some(body)=world.add(physics.Description {
+            motion:.Dynamic, position:physics.Vector {x:1.5,y:0.27,z},
+            shape:.Ball {radius:0.25},material:physics.Material {friction:0.0}
+        }) else { return false }
+        bodies.push(body)
+        if !plan(mut routes,at(1.5,z),at(22.0,z)) { return false }
+    }
+    let nav_calls:u64=0
+    let turns:u64=0
+    let avoidance:u64=0
+    let gate_hits:u64=0
+    let pairs:u64=0
+    let bridge:u64=0
+    let acknowledged:u64=0
+    let arrived:u64=0
+    let error:f32=0.0
+    let min_y:f32=1.0
+    let settings=bloodsport.nav.Avoidance {speed:2.5,horizon:1.0}
+    for tick in 0..1000 {
+        if tick==285 && !world.remove(gate) { return false }
+        // Read a complete physical snapshot before proposing any velocity.
+        for i in 0..4 {
+            let .Some(p)=world.position(bodies[i]) else { return false }
+            let .Some(v)=world.velocity(bodies[i]) else { return false }
+            actors[i].position=bloodsport.nav.Point {x:p.x,z:p.z}
+            actors[i].velocity=bloodsport.nav.Point {x:v.x,z:v.z}
+            min_y=std.num.min(min_y,p.y)
+            if phase[i]==1 && (p.x-17.0).abs()<0.12 && (p.z-5.0).abs()<0.12 {
+                if !ack(routes,i) { return false }
+                phase[i]=2
+                acknowledged+=1
+            }
+            let target=at(17.0,5.0)
+            if phase[i]!=1 && phase[i]!=3 {
+                let .Some(waypoint)=aim(mut routes,i,at(p.x,p.z)) else { return false }
+                nav_calls+=1
+                if waypoint.corners>2 { turns+=1 }
+                let dx=p.x-waypoint.pos.x
+                let dz=p.z-waypoint.pos.z
+                error=std.num.max(error,std.f32.sqrt(dx*dx+dz*dz))
+                target=waypoint.target
+                // The app reserves the narrow bridge for one body at a time.
+                if phase[i]==0 && i!=acknowledged && p.x>8.0 {
+                    target=at(9.5,3.2+i.to_f32()*1.2)
+                }
+                if phase[i]==0 && i==acknowledged && (p.x-13.0).abs()<0.12 && (p.z-5.0).abs()<0.12 {
+                    phase[i]=1
+                    target=at(17.0,5.0)
+                }
+                if phase[i]==2 && (p.x-22.0).abs()<0.12 && (p.z-3.2-i.to_f32()*1.2).abs()<0.12 {
+                    phase[i]=3
+                    arrived+=1
+                }
+            }
+            let dx=target.x-p.x
+            let dz=target.z-p.z
+            let speed=2.5/std.num.max(0.2,std.f32.sqrt(dx*dx+dz*dz))
+            actors[i].desired=if phase[i]==3 { zero } else { bloodsport.nav.Point {x:dx*speed,z:dz*speed} }
+        }
+        for i in 0..4 {
+            let k:u64=0
+            for j in 0..4 { if i!=j { neighbors[k]=actors[j]; k+=1 } }
+            let .Some(s)=bloodsport.nav.avoid(actors[i],neighbors,segments,settings) else { return false }
+            let d=actors[i].desired
+            if (s.x-d.x).abs()+(s.z-d.z).abs()>0.2 { avoidance+=1 }
+            let weight:f32=if phase[i]==3 { 0.0 } else { 0.55 }
+            let .Some(v)=world.velocity(bodies[i]) else { return false }
+            if !world.set_velocity(bodies[i],physics.Vector {x:d.x+(s.x-d.x)*weight,y:v.y,z:d.z+(s.z-d.z)*weight}) { return false }
+        }
+        if !world.step(0.02,2) { return false }
+        for i in 0..4 {
+            let body=bodies[i]
+            let .Some(p)=world.position(body) else { return false }
+            let blocked=tick<285 && world.pair(body,gate)==.Contact
+            if blocked { gate_hits+=1 }
+            if world.pair(body,span)==.Contact { bridge+=1 }
+            for j in 0..i { if world.pair(body,bodies[j])==.Contact { pairs+=1 } }
+            let j=(4*tick+i)*5
+            trace[j]=p.x
+            trace[j+1]=p.y
+            trace[j+2]=p.z
+            trace[j+3]=phase[i].to_f32()
+            trace[j+4]=if blocked { 1.0 } else { 0.0 }
+        }
+    }
+    stats[0]=nav_calls.to_f32()
+    stats[1]=turns.to_f32()
+    stats[2]=avoidance.to_f32()
+    stats[3]=gate_hits.to_f32()
+    stats[4]=pairs.to_f32()
+    stats[5]=bridge.to_f32()
+    stats[6]=acknowledged.to_f32()
+    stats[7]=arrived.to_f32()
+    stats[8]=error
+    stats[9]=min_y
+    true
+}

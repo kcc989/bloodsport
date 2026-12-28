@@ -1,0 +1,41 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+blood=${BLOOD:-$PWD/.tools/blood/blood}
+backend=backends/physics-rapier
+out=$PWD/target/lockgate
+manifest=$backend/Cargo.toml
+packages/nav/build.sh
+backends/nav-web/build-steering.sh
+cargo build --release --locked --manifest-path "$manifest" --target-dir "$backend/target"
+cargo build --release --locked --target wasm32-unknown-unknown --manifest-path "$manifest" --target-dir "$backend/target/lockgate"
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+mkdir -p "$out" "$stage/physics/native" "$stage/nav/lib" "$stage/audio_sdk" "$stage/demo" "$stage/nav_web"
+cp "$backend/target/release/libbloodsport_rapier.a" "$stage/physics/native/"
+cp "$backend/target/lockgate/wasm32-unknown-unknown/release/bloodsport_rapier.wasm" "$out/solver.wasm"
+cp target/avoid.wasm "$out/"
+cp backends/nav-web/*.mjs backends/nav-web/*.json backends/nav-web/prepare-generator.py "$out/"
+cp backends/nav-web/*.blood "$stage/nav_web/"
+cp packages/physics/*.blood "$stage/physics/"
+cp packages/nav/*.blood "$stage/nav/"
+cp packages/nav/lib/libbs_detour.a "$stage/nav/lib/"
+cp packages/audio/*.blood "$stage/audio_sdk/"
+cp -r vendor/blood/pkg/audio "$stage/audio"
+cp examples/lockgate/package.native "$stage/demo/package.blood"
+cp examples/lockgate/native.blood "$stage/demo/backend.blood"
+cp examples/lockgate/sound.blood "$stage/demo/"
+sed 's/ EXTRA//' examples/lockgate/simulation.blood.in > "$stage/demo/simulation.blood"
+echo 'Workspace {toolchain:"0.0.25",members:["physics","nav","audio","audio_sdk","demo"]}' > "$stage/workspace.blood"
+(cd "$stage" && "$blood" check && "$blood" build lockgate --emit cdylib --release -o "$out/run.so")
+python3 examples/lockgate/native.py
+cp packages/nav/package.web "$stage/nav/package.blood"
+cp examples/lockgate/package.web "$stage/demo/package.blood"
+cp examples/lockgate/web.blood "$stage/demo/backend.blood"
+sed 's/ EXTRA/,nav_web.Browser/' examples/lockgate/simulation.blood.in > "$stage/demo/simulation.blood"
+echo 'Workspace {toolchain:"0.0.25",members:["physics","nav","audio","audio_sdk","demo","nav_web"]}' > "$stage/workspace.blood"
+(cd "$stage" && "$blood" check && "$blood" build lockgate --target wasm32-unknown-unknown --emit cdylib --release -o "$out/run.wasm")
+cp examples/lockgate/index.html examples/lockgate/app.mjs "$out/"
+cd "$out"
+npm ci --ignore-scripts --no-audit --no-fund
+python3 prepare-generator.py

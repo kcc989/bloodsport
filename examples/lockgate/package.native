@@ -1,0 +1,10 @@
+Package {
+    name:"lockgate"
+    caps:[.Fs]
+    ffi:Ffi { symbols:["lockgate_*"] }
+    deps:[
+        Dep { name:"physics",allow_ffi:true }
+        Dep { name:"bloodsport.nav",allow_ffi:true }
+        Dep { name:"bloodsport.audio",caps:[.Fs] }
+    ]
+}
