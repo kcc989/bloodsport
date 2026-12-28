@@ -10,6 +10,7 @@ mod contact_graph;
 mod debug;
 mod gather;
 mod geometry;
+mod instances;
 mod interaction;
 mod mechanism;
 mod motion;
@@ -37,6 +38,8 @@ struct World {
     recipe: Vec<compound::Entry>,
     #[serde(skip)]
     removals: (u32, Vec<u32>),
+    #[serde(skip)]
+    placements: Vec<(u32, Vector<Real>)>,
     #[serde(skip)]
     compound_mass: BTreeMap<(u32, u32), compound::Policy>,
     #[serde(skip)]
@@ -110,9 +113,14 @@ thread_local! {
     static WORLDS: RefCell<BTreeMap<u32, World>> = RefCell::default();
 }
 fn id() -> Option<u32> {
+    reserve_ids(1)
+}
+fn reserve_ids(count: u32) -> Option<u32> {
     static NEXT: AtomicU32 = AtomicU32::new(1);
-    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-        .ok()
+    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+        n.checked_add(count)
+    })
+    .ok()
 }
 fn with<T: Default>(w: u32, f: impl FnOnce(&mut World) -> Option<T>) -> T {
     WORLDS.with(|all| all.borrow_mut().get_mut(&w).and_then(f).unwrap_or_default())
@@ -190,58 +198,24 @@ pub extern "C" fn bsp_insert(
 ) -> u32 {
     with(w, |s| {
         let data = std::mem::take(&mut s.geometry);
-        if !bounded(&[x, y, z, a, b, c])
-            || !(0.0..=100.).contains(&friction)
-            || !(0.0..=1.).contains(&restitution)
-            || !(1e-6..=1e6).contains(&amount)
-        {
+        if !bounded(&[x, y, z, a, b, c]) {
             return None;
         }
-        let builder = match kind {
-            0 => RigidBodyBuilder::fixed(),
-            1 => RigidBodyBuilder::dynamic(),
-            2 => RigidBodyBuilder::kinematic_velocity_based(),
-            3 => RigidBodyBuilder::kinematic_position_based(),
-            _ => return None,
-        };
-        let collider = data
-            .resolve(s, shape, kind, a, b, c, rows, cols)?
-            .friction(friction)
-            .restitution(restitution);
-        let mass =
-            compound::Update::new(&*collider.shape, compound::Policy::new(amount, fixed_mass))?;
-        let collider = if fixed_mass == 0 {
-            collider.density(amount)
-        } else {
-            collider.mass(amount)
-        };
+        let collider = data.resolve(s, shape, kind, a, b, c, rows, cols)?;
+        let template = instances::Template::new(
+            collider,
+            kind,
+            sensor,
+            ccd,
+            membership,
+            mask,
+            friction,
+            restitution,
+            amount,
+            fixed_mass,
+        )?;
         let key = id()?;
-        let h = s.bodies.insert(
-            builder
-                .translation(vector![x, y, z])
-                .ccd_enabled(ccd != 0)
-                .build(),
-        );
-        let groups = InteractionGroups::new(
-            Group::from_bits_retain(membership),
-            Group::from_bits_retain(mask),
-        );
-        let co = s.shapes.insert_with_parent(
-            collider
-                .user_data(key.into())
-                .sensor(sensor != 0)
-                .active_events(ActiveEvents::COLLISION_EVENTS)
-                .collision_groups(groups)
-                .build(),
-            h,
-            &mut s.bodies,
-        );
-        if s.shapes[co].shape().as_compound().is_some() {
-            mass.apply(s, co);
-            s.bodies[h].recompute_mass_properties_from_colliders(&s.shapes);
-        }
-        s.ids.insert(key, (h, co));
-        s.dirty = true;
+        template.insert(s, key, vector![x, y, z]);
         Some(key)
     })
 }

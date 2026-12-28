@@ -90,6 +90,7 @@ fn combine(items: Vec<MassProperties>, policy: Policy) -> Option<(MassProperties
 
 // Compute before mutating live geometry. An explicit mass tensor replaces
 // Rapier's density/kg parameter, so keep the original policy for later edits.
+#[derive(Clone, Copy)]
 pub(super) struct Update(Policy, Option<MassProperties>);
 impl Update {
     pub(super) fn new(shape: &dyn Shape, p: Policy) -> Option<Self> {

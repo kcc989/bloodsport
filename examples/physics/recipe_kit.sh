@@ -17,7 +17,7 @@ cat >app/package.blood <<'PKG'
 Package {
     name: "drop_demo"
     deps: [Dep { name: "physics", source: .Path { path: "../sdk/packages/physics" }, allow_ffi: true }]
-    ffi: Ffi { symbols: ["stream_trace","stream_cycle","recipe_write","recipe_load"] }
+    ffi: Ffi { symbols: ["chunk_trace","chunk_setup","chunk_steps","chunk_close","stream_trace","stream_cycle","recipe_write","recipe_load"] }
 }
 PKG
 export CARGO_TARGET_DIR="$stage/target"
