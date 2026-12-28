@@ -24,36 +24,31 @@ pub fn description(mut bytes: [u8]) -> u32 {
     data.len().to_u32()
 }
 
-/// Host storage contains the solver world, four body handles and current pick.
+/// Host storage contains the two halves of the world token and, last, the current pick.
+/// The world keeps its bodies in the order of the scene.
 /// Accept the authored scene only. Draw dimensions agree with that fixture.
 pub fn open(data: [u8], mut ids: [u32]) -> u32 {
-    if ids.len < 6 || ids[0] != 0 { return 0 }
+    if ids.len < 6 || world(ids) is .Some { return 0 }
     let canonical = [0u8;328]
     if description(mut canonical) != 328 || data.len != 328 { return 0 }
     for i in 0..328 { if data[i] != canonical[i] { return 0 } }
     let .Some(scene) = physics.Scene.decode(data) else { return 0 }
-    let w = physics.Solver.create(0.0,scene.gravity.y,0.0)
-    if w == 0 { return 0 }
-    for i in 0..4 {
-        let b = scene.bodies[i]
-        let p = b.position
-        let d = b.dimensions
-        let id = physics.Solver.insert(w,if i==0 {0} else {1},1,p.x,p.y,p.z,d.x,d.y,d.z,
-            0,0,b.groups.membership,b.groups.mask,0,0,b.friction,b.restitution,b.density,0)
-        if id == 0 {
-            let _ = physics.Solver.close(w)
-            return 0
-        }
-        ids[1+i] = id
-    }
-    ids[0] = w
+    let .Some(w) = scene.instantiate() else { return 0 }
+    let token = w.host_token()
+    ids[0] = (token & 0xffffffff).to_u32()
+    ids[1] = (token >> 32).to_u32()
     ids[5] = 0
     1
 }
 
+priv fn world(ids: [u32]) -> Option<physics.World> {
+    physics.World.from_host_token(ids[0].to_u64() | ids[1].to_u64() << 32)
+}
+
 pub fn close(mut ids: [u32]) -> u32 {
-    if ids.len < 6 || ids[0] == 0 { return 0 }
-    if physics.Solver.close(ids[0]) == 0 { return 0 }
+    if ids.len < 6 { return 0 }
+    let .Some(w) = world(ids) else { return 0 }
+    if !w.close() { return 0 }
     for i in 0..6 { ids[i] = 0 }
     1
 }
@@ -77,36 +72,35 @@ priv fn camera_at(w: u32,h: u32, orbit: f32) -> gfx.Camera {
 
 pub fn frame(mut ids: [u32], mut pass: [gfx.DrawPass], mut draws: [gfx.Draw], mut lines: [f32],
     w: u32,h: u32,orbit: f32,ticks: u32,click: u32,x: f32,y: f32,wire: u32) -> u32 {
-    if ids.len < 6 || ids[0] == 0 || pass.len == 0 || draws.len < 8 || lines.len < 288 ||
+    if ids.len < 6 || pass.len == 0 || draws.len < 8 || lines.len < 288 ||
         w == 0 || h == 0 || ticks > 8 || !(orbit.abs() <= 1.0) { return 0 }
     let c = camera_at(w,h,orbit)
     pass[0] = gfx.DrawPass { camera:c, clear:[0.035,0.06,0.11,1.0], illumination:[-0.45,1.0,0.55,0.36] }
-    let world = ids[0]
+    let .Some(scene) = world(ids) else { return 0 }
     if click != 0 {
         let .Some(d) = gfx.screen_direction(c,w,h,x,y) else { return 0 }
-        let hit = physics.Solver.ray(world,c.eye[0],c.eye[1],c.eye[2],d[0],d[1],d[2],c.eye[3],2,0xffffffff,0,0)
-        let body = (hit >> 32u64).to_u32()
         ids[5] = 0
-        for i in 2..5 {
-            if body == ids[i] {
-                ids[5] = i.to_u32()
-                if physics.Solver.velocity(world,body,0.0,5.6,0.0) == 0 { return 0 }
-                if physics.Solver.push(world,body,3,0.45,0.8,0.26) == 0 { return 0 }
+        let hit = scene.ray(physics.Vector { x:c.eye[0],y:c.eye[1],z:c.eye[2] },physics.Vector { x:d[0],y:d[1],z:d[2] },c.eye[3],2)
+        if hit is .Some(h) {
+            for i in 2u32..5 {
+                if scene.body_at(i-1) == .Some(h.body) {
+                    ids[5] = i
+                    if !scene.set_velocity(h.body,physics.Vector { y:5.6 }) ||
+                        !scene.apply_torque_impulse(h.body,physics.Vector { x:0.45,y:0.8,z:0.26 }) { return 0 }
+                }
             }
         }
     }
     for _ in 0u32..ticks {
-        if physics.Solver.step(world,1.0/60.0,2) == 0 { return 0 }
+        if !scene.step(1.0/60.0,2) { return 0 }
     }
     let palette = [0u32,2,3,1]
     for i in 0..4 {
-        let v = [0.0f32;10]
-        for k in 0..10 {
-            v[k] = physics.Solver.component(world,ids[i+1],k.to_u32())
-            if !std.f32.is_finite(v[k]) { return 0 }
-        }
-        let rotation = bloodshot.Transform3D.quaternion(bloodshot.v3(v[6],v[7],v[8]),v[9])
-        let root = bloodshot.Transform3D.at(bloodshot.v3(v[0],v[1],v[2])).compose(rotation)
+        let .Some(body) = scene.body_at(i.to_u32()) else { return 0 }
+        let .Some(p) = scene.position(body) else { return 0 }
+        let .Some(q) = scene.rotation(body) else { return 0 }
+        let rotation = bloodshot.Transform3D.quaternion(bloodshot.v3(q.x,q.y,q.z),q.w)
+        let root = bloodshot.Transform3D.at(bloodshot.v3(p.x,p.y,p.z)).compose(rotation)
         let model = if i==0 { root.scaled(3.6,0.16,2.4) } else { root.scaled(0.52,0.52,0.52) }
         draws[i] = draw(model,0,palette[i])
         if i>0 {
@@ -115,15 +109,9 @@ pub fn frame(mut ids: [u32], mut pass: [gfx.DrawPass], mut draws: [gfx.Draw], mu
         }
     }
     if wire == 0 { return 7 }
-    let code = physics.Solver.lines(world,2,48)
-    if code == 0 || (code & 1) == 0 { return 0 }
-    let segments = (code-1)/2
-    for i in 0u32..segments {
-        for k in 0u32..6u32 {
-            lines[(i*6+k).to_u64()] = std.f32.from_bits(physics.Solver.line(world,i,k+1))
-        }
-    }
-    let .Some(count) = gfx.debug_count(lines[0..segments.to_u64()*6]) else { return 0 }
+    let .Some(batch) = scene.debug_vertices(2,mut lines[0..288]) else { return 0 }
+    if batch.truncated || batch.segments == 0 { return 0 }
+    let .Some(count) = gfx.debug_count(lines[0..batch.segments.to_u64()*6]) else { return 0 }
     draws[7] = gfx.Draw { mesh:2, material:5, count }
     8
 }

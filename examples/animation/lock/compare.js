@@ -1,14 +1,14 @@
 import {meshTarget} from "./mesh.js";
 
-async function load(path, env={}) {
-  const {instance} = await WebAssembly.instantiateStreaming(fetch(path),{env});
+async function load(path) {
+  const {instance} = await WebAssembly.instantiateStreaming(fetch(path));
   instance.exports.__wasm_call_ctors?.();
   return instance.exports;
 }
 
 export async function compare(name,n,index) {
   const split = index >= 6, transfer = index >= 4, terrain = index >= 2, size = terrain ? 240 : 200, bytes = size*4;
-  const app = await load("lock.wasm",await load("solver.wasm"));
+  const app = await load("lock.wasm");
   const data = new Uint8Array(await (await fetch(name+".glb")).arrayBuffer());
   const expected = await (await fetch(name+(split ? "-split.ref" : transfer ? "-transfer.ref" : terrain ? "-terrain.ref" : ".ref"))).arrayBuffer();
   const owned = [];

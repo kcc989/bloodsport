@@ -4,7 +4,6 @@ cd "$(dirname "$0")/../../.."
 root=$PWD
 wgpu=$(realpath "${WGPU_HOME:?Use the prefix from scripts/bgpu.sh}")
 demo=$root/examples/mesh/probe
-cargo=$(realpath "${CARGO_TARGET_DIR:-target/probe/cargo}")
 cd target/probe
 if [[ ${1:-} == --window ]]; then
   # The window is still a C program.
@@ -17,12 +16,11 @@ if [[ ${1:-} == --window ]]; then
 fi
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-mkdir -p "$stage/probe" "$stage/physics/native"
+mkdir -p "$stage/probe" "$stage/physics"
 cp "$root/examples/mesh/main.blood" "$stage/probe/mesh.blood"
 cp "$root/examples/mesh/route/shapes.blood" "$demo/probe.blood" "$demo"/native/*.blood "$stage/probe/"
 cp "$root"/packages/physics/*.blood "$stage/physics/"
-cp "$cargo/release/libbloodsport_rapier.a" "$stage/physics/native/"
 export PATH="$root/.tools/blood:$PATH"
 bash "$root/backends/gfx-native/build.sh" "$PWD/native" mesh_demo.main \
-  "$root"/packages/{assets,gfx} "$root/backends/bloodshot-core" "$stage/physics" "$stage/probe"
+  "$root"/packages/{assets,gfx,bbox3d} "$root/backends/bloodshot-core" "$stage/physics" "$stage/probe"
 ./native
