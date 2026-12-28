@@ -16,6 +16,7 @@ from playwright.sync_api import sync_playwright
 from cook_texture import cook
 from gpu import capture
 from maps import fixture,deliver
+from export import export,originals
 
 lit=os.environ.get("LIT_BASE_LEVEL")=="1"
 full=os.environ.get("FULL_RIG")=="1"
@@ -42,33 +43,40 @@ def scene(name,nodes,clip,times):
         check_rejections(source,doc)
     Path("source.glb").write_bytes(source)
     scene_dir=web/name
-    scene_dir.mkdir()
+    exported=full or name=="RiggedSimple"
+    if exported:
+        catalog=export(name,doc,source,scene_dir,nodes)
+        images=originals(doc,source)
+    else:
+        scene_dir.mkdir()
+    textures={}
     parts=[]
     frames=[[] for _ in times]
     topology=[]
     controls=[]
     start=0
     for node in nodes:
-        request=dict(node=node,part=0,clip=clip,channels=name in ("MappedKnight","alien"),
-                     budget=16777216 if name=="alien" else 8388608)
-        if full:
-            request.update(bundle=True,morph=node==0,white_limit=.008)
-            if node==3:
-                Path("request.json").write_text(json.dumps(request|{"white_limit":0}))
-                rejected=run(["./cook"],capture_output=True)
-                assert rejected.returncode and b"white tolerance" in rejected.stdout
-        Path("request.json").write_text(json.dumps(request))
-        run(["./cook"],check=True,stdout=-1)
+        if exported:
+            row=catalog[node]
+            folder=row["folder"]
+            textures=row["textures"]
+        else:
+            folder=str(node)
+            request=dict(node=node,part=0,clip=clip,channels=name in ("MappedKnight","alien"),
+                         budget=16777216 if name=="alien" else 8388608)
+            Path("request.json").write_text(json.dumps(request))
+            run(["./cook"],check=True,stdout=-1)
         prim=doc["meshes"][doc["nodes"][node]["mesh"]]["primitives"][0]
         n=doc["accessors"][prim["attributes"]["POSITION"]]["count"]
         count=doc["accessors"][prim["indices"]]["count"]
-        part=scene_dir/str(node)
-        part.mkdir()
+        part=scene_dir/folder
         files=["manifest.json","material.json","mesh.bmas","clip.bmas"]
-        if request.get("morph"):
+        if exported and row["morph_bytes"]:
             files.append("morph.bmas")
-        for path in files:
-            Path(path).rename(part/path)
+        if not exported:
+            part.mkdir()
+            for path in files:
+                Path(path).rename(part/path)
         blobs=[(part/f).read_bytes() for f in files]
         if len(blobs)==4:
             blobs.append(b"")
@@ -87,14 +95,20 @@ def scene(name,nodes,clip,times):
         else:
             shared=identity
             first=blobs[:2]
-        parts.append(dict(node=node,n=n,count=count))
+        parts.append(dict(node=node,n=n,count=count,folder=folder))
         if material["image_bytes"]:
-            image=Path("base.image").read_bytes()
-            Path("base.image").unlink()
+            if not exported:
+                image=Path("base.image").read_bytes()
+                Path("base.image").unlink()
             if len(parts)==1:
-                artifact,meta=cook(image)
-                (scene_dir/"texture.bmas").write_bytes(artifact)
-                (scene_dir/"texture.json").write_bytes(meta)
+                if exported:
+                    image=images[material["image_sha256"]]
+                    stem=scene_dir/textures["base"]
+                    artifact,meta=stem.with_suffix(".bmas").read_bytes(),stem.with_suffix(".json").read_bytes()
+                else:
+                    artifact,meta=cook(image)
+                    (scene_dir/"texture.bmas").write_bytes(artifact)
+                    (scene_dir/"texture.json").write_bytes(meta)
                 original=Image.open(BytesIO(image)).convert("RGBA")
                 width,height=original.size
         else:
@@ -162,7 +176,7 @@ def scene(name,nodes,clip,times):
     # Shared camera and neutral clear from the SDK indexed mesh example.
     x,z=(1.,0.) if full else (.87,-.49305)
     camera=[x,0,z,3.7,z*.2,.9798,-x*.2,3.7,z*.9798,-.2,-x*.9798,.1,-z*4.899,1,x*4.899,20]
-    job=dict(name=name,parts=parts,times=times,width=width,height=height,
+    job=dict(name=name,textures=textures,parts=parts,times=times,width=width,height=height,
              center=center.tolist(),scale=scale,camera=camera,tint=shared[0],samples=samples)
     print(name, "vertices",start,"image",width,height,"bounds",low,high,flush=True)
     ids=np.concatenate(topology)
@@ -171,7 +185,7 @@ def scene(name,nodes,clip,times):
     if not material["maps"]:
         diffuse=capture(job,frames,ids,rgba)
     if lit:
-        maps=deliver(lib,material,first,scene_dir,cook,inputs)
+        maps=deliver(lib,material,first,scene_dir,cook,inputs,textures,images if exported else {})
         captures=frames.copy()
         if full:
             neutral=np.concatenate(controls)
