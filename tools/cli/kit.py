@@ -1,0 +1,55 @@
+"""Connect public CLI starters with the checkout's source installer and lock."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS = ROOT / "scripts"
+# Only import trusted checkout code, never scripts from a queried workspace.
+sys.path.insert(0, str(SCRIPTS))
+try:
+    import sdk
+finally:
+    sys.path.pop(0)
+
+
+def options(name):
+    if name in sdk.PUBLIC:
+        return []
+    if name in sdk.COMBINED:
+        return ["--with-hosts", "--with-extras"]
+    if name in sdk.HOST_PACKAGES:
+        return ["--with-hosts"]
+    if name in sdk.EXTRAS:
+        return ["--with-extras"]
+    return None
+
+
+def create(folder, template, archive):
+    import projects
+    if template == "physics":
+        raise ValueError("the physics starter requires the checkout's solver build layout")
+    if folder.exists() or folder.is_symlink():
+        raise ValueError("choose a new project directory")
+    archive = archive.resolve(strict=True)
+    folder.parent.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+        stage = Path(tmp) / "project"
+        stage.mkdir()
+        config = projects.populate(stage, template, archive)
+        stage.rename(folder)
+        print(json.dumps(config))
+
+
+def install(folder, archive, dependencies, graphics):
+    names = {path: name for name, path in {**sdk.PACKAGES, **sdk.EXTRAS}.items()}
+    selection = [part for dep in dependencies for part in ("--package", names[dep])]
+    if graphics:
+        selection.extend(["--gfx-adapter", "triangle"])
+    dest = folder / "sdk"
+    command = [sys.executable, SCRIPTS / "sdk.py", archive]
+    members = json.loads(subprocess.check_output([*command, "--install", dest, *selection]))
+    lock = json.loads(subprocess.check_output([*command, "--audit", dest, *selection]))
+    return members, {k: lock[k] for k in ("revision", "archive_sha256", "requested")}

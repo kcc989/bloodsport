@@ -96,8 +96,10 @@ def main():
     subs = parser.add_subparsers(dest="command", required=True)
     new = subs.add_parser("new", help="create an independent Blood workspace")
     new.add_argument("directory", type=Path)
+    new.add_argument("--kit", type=Path, help="install and audit selected dependencies from a trusted kit")
     new.add_argument("--template", choices=projects.TEMPLATES, default="minimal")
     api = subs.add_parser("api", help="query Blood packages and public symbols")
+    api.add_argument("--guide", action="store_true", help="show package capabilities, checks and documented hosts")
     api.add_argument("--workspace", type=Path, default=ROOT)
     api.add_argument("--package")
     api.add_argument("--symbol")
@@ -357,6 +359,9 @@ def main():
     if getattr(args, "scenario", None) is not None and (not args.scenario or not args.project):
         parser.error("a named scenario requires --project")
     if args.command == "new":
+        if args.kit:
+            import kit
+            return kit.create(args.directory, args.template, args.kit)
         return projects.create(args.directory, args.template)
     if args.command == "describe" and not args.project:
         registrations = {}
@@ -369,7 +374,7 @@ def main():
                     if name in registrations:
                         raise ValueError("duplicate recording player")
                     registrations[name] = path.name
-        print(json.dumps(dict(discovery=["api", "schema"], api_filters=["search", "examples", "package", "symbol"],
+        print(json.dumps(dict(discovery=["api", "schema"], api_filters=["guide", "search", "examples", "package", "symbol"],
                               browser_protocol="bloodsport.browser.1",
                               inspector_protocol="bloodsport.inspector.1",
                               pixel_protocol="bloodsport.failure-pixels.1",
