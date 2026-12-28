@@ -19,7 +19,7 @@ case "$mode" in
     clang -std=c23 -O2 -Wall --embed-dir="$sdk/packages/gfx" --embed-dir="$demo" -I. -I"$wgpu/include" \
       -I"$sdk/vendor/bloodshot/src/linux" -I"$sdk/backends/gfx-wgpu" -I"$platform" \
       "$demo/window.c" "$platform/window.c" -lSDL2 -L. -lfield -L"$wgpu/lib" -lwgpu_native -o window
-    exec ./window "${args[@]}" ;;
+    exec ./window ${args[@]+"${args[@]}"} ;;
 esac
 apps=(native tiles graph press canopy aperture silk orbit glow ink pond span transit flight vesper helios)
 case "$mode" in
@@ -41,4 +41,4 @@ cp -R "$demo/native" "$stage/field/native"
 mv "$stage/field/native/package.blood" "$stage/field/"
 bash "$sdk/backends/gfx-native/build.sh" "$out/field-native" field.main "$sdk/packages/gfx" "$stage/field"
 cd "$out"
-for app in "${apps[@]}"; do ./field-native "$app" "$demo" "$sdk/packages/gfx"; done
+for app in ${apps[@]+"${apps[@]}"}; do ./field-native "$app" "$demo" "$sdk/packages/gfx"; done
