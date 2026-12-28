@@ -32,6 +32,40 @@ priv fn load_batch(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
     mut indices: [u32], mut counts: [u32], textured: bool, duration: f32, smooth: bool) -> u32 {
     let asset = try { assets.load_skin(data, node.to_u64(), 0, .Some(0))? }
         catch { bloodshot.Error { .. } => return 0 }
+    prepare(asset,node,mut bind,mut poses,mut indices,mut counts,textured,duration,smooth)
+}
+
+@derive(std.Json)
+pub struct AtlasMaterial {
+    schema:u32
+    mesh_sha256:str
+    texture_sha256:str
+    filter:str
+}
+
+// The example's cooked material is a single 1024-square base color atlas.
+// Return its verified byte offset. The caller retains the BMAS storage.
+@export("rig_cooked")
+pub fn cooked(manifest:[u8], mesh:[u8], clip:[u8], texture:[u8], material:[u8],
+    mut bind:[Bind], mut poses:[Pose], mut indices:[u32], mut counts:[u32]) -> u32 {
+    if material.len > 4096 || texture.len != 4194368 || counts.len < 4 { return 0 }
+    let m = try { std.json.decode_bytes<AtlasMaterial>(material)? }
+        catch { std.json.Bad { .. } => return 0 }
+    if m.schema != 1 || (m.filter != "linear" && m.filter != "nearest") ||
+        m.mesh_sha256 != std.enc.hex_32(std.crypto.sha256(mesh)) ||
+        m.texture_sha256 != std.enc.hex_32(std.crypto.sha256(texture)) { return 0 }
+    let asset = try { assets.load_manifest_skin(manifest,mesh,clip)? }
+        catch { bloodshot.Error { .. } => return 0 }
+    let view = try { assets.load_texture(texture)? }
+        catch { bloodshot.Error { .. } => return 0 }
+    if view.width != 1024 || view.height != 1024 || view.length != 4194304 { return 0 }
+    if prepare(asset,50,mut bind,mut poses,mut indices,mut counts,true,0.8,true) == 0 { return 0 }
+    counts[3] = if m.filter == "linear" {1} else {0}
+    view.offset.to_u32()
+}
+
+priv fn prepare(asset:bloodshot.SkinAsset, node:u32, mut bind:[Bind], mut poses:[Pose],
+    mut indices:[u32], mut counts:[u32], textured:bool, duration:f32, smooth:bool) -> u32 {
     let nv = asset.mesh.positions.len()
     let ni = asset.mesh.indices.len()
     let nj = asset.joints.len()

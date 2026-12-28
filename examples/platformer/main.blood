@@ -1,5 +1,6 @@
 namespace bs_platformer
 
+@derive(Copy)
 priv struct Body {
     height: i64
     speed: i64
@@ -18,16 +19,20 @@ priv fn resting() -> Body {
     Body { height: 0, speed: 0, jump: bs_action.Window { start: 0, duration: 0 } }
 }
 
+priv fn advance(mut bodies: bs_world.Store<Body>, id: bs_world.Id, tick: u64, press: bool) -> Option<Body> {
+    let body = bs_world.lookup(bodies, id) ?? return .None
+    step(mut body, tick, press)
+    if !bs_world.replace(mut bodies, id, body) { return .None }
+    .Some(body)
+}
+
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let commands = std.json.decode<Vec<u64>>(std.sys.Stdio.read_all_bytes(1048576)?.to_str()?)?
-    let ids = bs_world.empty()
-    let player = bs_world.allocate(mut ids)
-    let bodies: Vec<Body> = [resting()]
+    let bodies = bs_world.store<Body>()
+    let player = bs_world.spawn(mut bodies, resting())
     let history = bs_replay.seed()
     for tick in 0..commands.len() {
-        if !bs_world.alive(ids, player) { break }
-        step(mut bodies[player.slot], tick, commands[tick] == 1)
-        let body = bodies[player.slot]
+        let body = advance(mut bodies, player, tick, commands[tick] == 1) ?? break
         let motion = bs_replay.fold(bs_replay.seed(), body.height.to_u64(), (body.speed + 8).to_u64())
         let state = bs_replay.fold(motion, body.jump.start, body.jump.duration)
         let checkpoint = bs_replay.record(history, tick, commands[tick], state)
@@ -44,4 +49,21 @@ test "late jump fires on the first grounded tick" {
     assert body.height == 0
     step(mut body, 9, false)
     assert body.height == 4
+}
+
+test "respawn discards buffered jumps and ignores delayed input for the old player" {
+    let bodies = bs_world.store<Body>()
+    let old = bs_world.spawn(mut bodies, resting())
+    assert advance(mut bodies, old, 0, true) is .Some(_)
+    let jumping = advance(mut bodies, old, 1, true) ?? resting()
+    assert bs_action.active(jumping.jump, 2)
+    assert bs_world.remove(mut bodies, old)
+    let player = bs_world.spawn(mut bodies, resting())
+    assert old.slot == player.slot && old != player
+    assert advance(mut bodies, old, 2, true) is .None
+    if advance(mut bodies, player, 2, false) is .Some(body) {
+        assert body.height == 0 && !bs_action.active(body.jump, 2)
+    } else {
+        assert false
+    }
 }

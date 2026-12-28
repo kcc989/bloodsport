@@ -60,17 +60,45 @@ def select(config, name):
     return case
 
 
+def validate_assertion(row, case, contract):
+    if (not isinstance(row, dict) or set(row) not in ({"tick", "stream", "values"}, {"tick", "stream", "within"})
+            or type(row["tick"]) is not int or not 0 <= row["tick"] < len(case["inputs"])
+            or row["stream"] not in contract["streams"]):
+        raise ValueError("invalid scenario assertion")
+    if "within" in row:
+        bounds = row["within"]
+        if (not isinstance(bounds, list) or len(bounds) != 2
+                or not all(type(x) in (int, float) for x in bounds)
+                or bounds[0] > bounds[1]):
+            raise ValueError("invalid assertion range")
+    elif not isinstance(row["values"], list):
+        raise ValueError("expected ordered assertion values")
+    adapters.canonical(row)
+
+
+def evaluate(case, contract, trace):
+    checks = []
+    for row in case["expect"]:
+        validate_assertion(row, case, contract)
+        i, stream = row["tick"], row["stream"]
+        actual = [obs["value"] for obs in trace["ticks"][i]["streams"] if obs["stream"] == stream]
+        rule = "within" if "within" in row else "values"
+        expected = row[rule]
+        if rule == "within":
+            ok = (len(actual) == 1 and type(actual[0]) in (int, float)
+                  and expected[0] <= actual[0] <= expected[1])
+        else:
+            ok = adapters.canonical(actual) == adapters.canonical(expected)
+        checks.append({"tick":i, "stream":stream, "rule":rule,
+                       "expected":expected, "actual":actual, "pass":ok})
+    return checks
+
+
 def check(config, name, trace):
     case = select(config, name)
-    for expected in case["expect"]:
-        i, stream = expected["tick"], expected["stream"]
-        if type(i) is not int or not 0 <= i < len(trace["ticks"]):
-            raise ValueError("assertion tick out of range")
-        if stream not in config["trace_schema"]["streams"]:
-            raise ValueError("assertion references an unregistered stream")
-        actual = [row["value"] for row in trace["ticks"][i]["streams"] if row["stream"] == stream]
-        if adapters.canonical(actual) != adapters.canonical(expected["values"]):
-            raise ValueError(f"{name}: {stream} mismatch at tick {i}")
+    for row in evaluate(case, config["trace_schema"], trace):
+        if not row["pass"]:
+            raise ValueError(f"{name}: {row['stream']} mismatch at tick {row['tick']}")
     return dict(scenario=name, ticks=len(trace["ticks"]), assertions=len(case["expect"]),
                 final_state=trace["ticks"][-1]["state_hash"])
 
@@ -89,17 +117,29 @@ def play(args, reserved):
     contract = config["trace_schema"]
     validate_schema(contract)
     case = select(config, args.scenario)
+    import timeline
+    if args.assertions:
+        extra = json.loads(args.assertions.read_bytes())
+        if not isinstance(extra, list) or not extra:
+            raise ValueError("expected an additional assertion list")
+        case["expect"].extend(extra)
     for row in case["expect"]:
-        if (type(row["tick"]) is not int or not 0 <= row["tick"] < len(case["inputs"])
-                or row["stream"] not in contract["streams"] or type(row["values"]) is not list):
-            raise ValueError("invalid scenario assertion")
-    if args.record and args.on_failure and args.record.resolve() == args.on_failure.resolve():
-        raise ValueError("recording and failure directory must be distinct")
-    if any(path and path.exists() for path in (args.record, args.on_failure)):
-        raise ValueError("choose new recording and failure paths")
-    trace = adapters.execute_adapter(args.adapter, name, case["inputs"], schema=contract)
+        validate_assertion(row, case, contract)
+    paths = [p.resolve() for p in (args.record, args.on_failure, args.evidence) if p]
+    if any(p.exists() or any(q in p.parents for q in paths) for p in paths) or len(set(paths)) != len(paths):
+        raise ValueError("choose new, disjoint output paths")
+    if args.evidence:
+        if len(case["inputs"]) > 64:
+            raise ValueError("play evidence is bounded to 64 input actions")
+        args.evidence.mkdir(parents=True)
+    trace = adapters.execute_adapter(args.adapter, name, case["inputs"], schema=contract,
+                                     evidence=args.evidence)
     trace["scenario"] = args.scenario
     trace["adapter_sha256"] = hashlib.sha256(args.adapter.read_bytes()).hexdigest()
+    suite = dict(name=name, trace_schema=contract, scenarios={args.scenario: case})
+    checks = evaluate(case, contract, trace)
+    if args.evidence:
+        timeline.write(args.evidence, trace, suite, checks)
     if args.record:
         with args.record.open("x") as f:
             json.dump(trace, f)
@@ -112,9 +152,7 @@ def play(args, reserved):
             with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
                 folder = Path(tmp) / "failure"
                 folder.mkdir()
-                (folder / "trace.json").write_text(adapters.canonical(trace))
-                (folder / "case.json").write_text(adapters.canonical(
-                    dict(name=name, trace_schema=contract, scenarios={args.scenario: case})))
+                timeline.write(folder, trace, suite, checks)
                 (folder / "failure.json").write_text(adapters.canonical(
                     dict(scenario=args.scenario, error=str(error), adapter_sha256=trace["adapter_sha256"])))
                 folder.rename(target)

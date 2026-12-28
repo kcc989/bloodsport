@@ -26,6 +26,18 @@ class Discovery(unittest.TestCase):
         Draft202012Validator.check_schema(schema)
         return Draft202012Validator(schema)
 
+    def test_assertions(self):
+        schema = self.command("schema", "play-assertions")
+        Draft202012Validator.check_schema(schema)
+        validator = Draft202012Validator(schema)
+        for path in (CLI.parent / "players").glob("*.json"):
+            for case in json.loads(path.read_text())["scenarios"].values():
+                validator.validate(case["expect"])
+        row = dict(tick=0, stream="width", within=[1, 10])
+        validator.validate([row])
+        with self.assertRaises(ValidationError):
+            validator.validate([dict(row, values=[10])])
+
     def test_kit(self):
         archive = self.root / "kit.tar.gz"
         subprocess.run([sys.executable, ROOT / "scripts/sdk.py", archive], check=True)

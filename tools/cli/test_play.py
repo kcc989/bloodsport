@@ -23,7 +23,12 @@ class Play(unittest.TestCase):
                 trace = name + ".json"
                 output = run("play", "--adapter", adapter, "--scenario", scenario,
                              "--suite", adapter.with_suffix(".json"), "--record", trace,
-                             "--on-failure", "unused")
+                             "--on-failure", "unused", "--evidence", name + "-shots")
+                evidence = Path(tmp) / (name + "-shots")
+                self.assertTrue((evidence / "0000.png").is_file())
+                self.assertEqual(json.loads((evidence / "trace.json").read_text()),
+                                 json.loads((Path(tmp) / trace).read_text()))
+                self.assertIn("0 failures", (evidence / "timeline.html").read_text())
                 self.assertEqual(json.loads(output)["assertions"], count)
                 self.assertFalse((Path(tmp) / "unused").exists())
                 self.assertIn("verified", run("replay", trace, "--adapter", adapter))
@@ -38,6 +43,8 @@ class Play(unittest.TestCase):
             saved = Path(tmp) / "failed"
             self.assertEqual(json.loads((saved / "case.json").read_text()), config)
             self.assertIn("tick 1", (saved / "failure.json").read_text())
+            self.assertIn("First failure at input 1", (saved / "timeline.html").read_text())
+            self.assertIn("Fail · scene.position", (saved / "timeline.html").read_text())
             row = run("inspect", saved / "trace.json", "--stream", "scene.position", "--ticks", "1:1")
             self.assertEqual(json.loads(row)["value"], "ground")
             self.assertIn("verified 7", run("replay", saved / "trace.json", "--adapter", PLAYERS / "launch"))

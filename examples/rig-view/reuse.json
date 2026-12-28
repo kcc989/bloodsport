@@ -4,6 +4,7 @@
   "license": "MIT",
   "notices": ["vendor/bloodshot/LICENSE","vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
   "components": {
+    "src/host/io/asset_cache.blood": "assets.load_manifest_skin and load_texture through the verified BMAS adapters, see examples/assets/COOKING.md and packages/assets/TEXTURES.md",
     "src/geometry/io/gltf3d.blood": "assets.load_skin through bloodshot-core verified GLB streams",
     "src/geometry/mesh/transform3d.blood": "Transform3D palette, application camera and placement",
     "src/sim/rigid/math.blood": "quaternion interpolation through animation.sample_skin",
