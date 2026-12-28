@@ -17,6 +17,15 @@ flags = """    if (polyMesh.areas(i) === 0) {
   navMeshCreateParams.setPolyMeshDetailCreateParams(polyMeshDetail);
   navMeshCreateParams.setWalkableHeight(tileConfig.walkableHeight * tileConfig.ch);"""
 edits = [
+    # A blocker can remove the last walkable span of a populated tile.
+    # Follow the generator's existing empty-tile cleanup path in that case.
+    ("    return failTileMesh('Failed to triangulate contours');\n  }",
+     """    return failTileMesh('Failed to triangulate contours');
+  }
+  if (!polyMesh.npolys()) {
+    cleanup();
+    return { success: true, intermediates: tileIntermediate };
+  }"""),
     (raster, """    if (options.areas) {
       for (let t = 0; t < nNodeTris; ++t) {
         const j = t * 3;

@@ -21,16 +21,29 @@ priv fn updates() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys
     }
     let local: u64 = 0
     let full: u64 = 0
+    let plain: Vec<f32> = []
+    let inspect: Vec<bloodsport.nav.Position> = []
+    let a = bloodsport.nav.Position { x:2.0,y:0.0,z:4.0 }
+    let b = bloodsport.nav.Position { x:62.0,y:0.0,z:4.0 }
+    let .Some(original)=mesh.plan(f,a,b,plain) else {assert false; return}
+    let clean=original
     for i in 0..40 {
+        start.z=28.0
+        goal.z=28.0
+        let .Some(dirty)=mesh.plan(f,start,goal,plain) else {assert false; return}
+        let .Some(weighted)=mesh.plan(f,a,b,[2.0]) else {assert false; return}
+        let .Some(cancelled)=mesh.plan(f,a,b,plain) else {assert false; return}
+        assert cancelled.close()
         let phase = i%4
         box.low.x = if phase == 2 { 31.0 } else { 27.0 }
         box.high.x = box.low.x + 2.0
         if phase==2 {
-            assert mesh.obstacles_bounded([box],1) is .None
+            assert mesh.obstacles_selective([box],1) is .None
+            assert clean.follow(inspect,mut actual) is .Found(2)
             assert mesh.tiles()==64 && mesh.route(f,start,goal,mut actual) is .Found(_)
         }
         let before = std.perf.now_ns()
-        let change = if phase == 3 { mesh.obstacles_bounded(clear,2) } else { mesh.obstacles_bounded([box],if phase==1 {0} else {2}) }
+        let change = if phase == 3 { mesh.obstacles_selective(clear,2) } else { mesh.obstacles_selective([box],if phase==1 {0} else {2}) }
         let .Some(next) = change else { assert false; return }
         local += std.perf.now_ns() - before
         assert mesh.route(f, start, goal, mut actual) is .Closed
@@ -42,6 +55,17 @@ priv fn updates() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys
         let .Some(fresh) = bloodsport.nav.restore(bytes) else { assert false; return }
         full += std.perf.now_ns() - t
         assert fresh.rasterized() == 64
+        assert clean.follow(inspect,mut actual) is .Closed
+        assert fresh.carry(clean) is .None && next.carry(cancelled) is .None
+        assert next.carry(weighted) is .None && next.carry(dirty) is .None
+        let .Some(saved)=next.carry(clean) else {assert false; return}
+        assert !clean.close() && next.carry(clean) is .None && next.carry(original) is .None
+        assert saved.follow(inspect,mut actual) is .Found(2)
+        assert fresh.route(f,a,b,mut expected) is .Found(2)
+        for j in 0..2 {
+            assert actual[j].x==expected[j].x && actual[j].y==expected[j].y && actual[j].z==expected[j].z
+        }
+        clean=saved
         for row in 0..8 {
             start.z = row.to_f32()*8.0 + 4.0
             goal.z = start.z
@@ -55,7 +79,18 @@ priv fn updates() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys
         assert fresh.close()
         mesh = next
     }
-    assert mesh.close()
+    // Removing tile zero shifts the raw references even in a distant clean row.
+    a.z=52.0
+    b.z=52.0
+    let .Some(distant)=mesh.plan(f,a,b,plain) else {assert false; return}
+    box.low.x=0.0
+    box.low.z=0.0
+    box.high.x=8.0
+    box.high.z=8.0
+    let .Some(shifted)=mesh.obstacles_selective([box],4) else {assert false; return}
+    assert shifted.tiles()==63 && shifted.carry(distant) is .None
+    assert shifted.route(f,a,b,mut actual) is .Found(2)
+    assert shifted.close()
     let incremental = local / 40
     let restore = full / 40
     std.sys.Stdio.write_out("64 tiles, mean local ${incremental} ns vs full restore ${restore} ns, 320 matching routes\n")?

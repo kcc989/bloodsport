@@ -65,7 +65,7 @@ export async function test(recipes = [],reference = [],profiles = []) {
     const second = build();
     check(api.bs_web_nav_close(key) === 0 && search(key, endpoints) === -4, "stale");
     check(search(second, endpoints) === count, "replacement");
-    return { meanUs, corners, local: await localized(host, api, search, out), tiled: await tiled(host, api, input, out, recipes) };
+    return { meanUs, corners, local: await localized(host, api, search, input, out), tiled: await tiled(host, api, input, out, recipes) };
   } finally {
     host.closeAll();
     api.blood_free(input, 24);
@@ -184,7 +184,12 @@ async function tiled(host, api, input, out, recipes) {
       check(pending>0 && api.bs_web_nav_plan_query(source,65535,0,.25,input,6,input,0)===0,"opt-in links");
       check(api.bs_web_nav_retarget_query(source,pending,65535,0,.25,input,6,input,0)===-6,
             "pending passage cannot be skipped");
-      const updated = host.replace(source, cache.bake(closed));
+      endpoints.set([20,0,2,22,0,2]);
+      const local=api.bs_web_nav_plan_query(source,65535,0,.25,input,6,input,0);
+      const updated = host.replaceSelective(source, cache.bake(closed),cache);
+      check(api.bs_web_nav_carry_query(updated,source,pending)===0,"never transfer passage");
+      check(api.bs_web_nav_carry_query(updated,source,local)>0,"disjoint island");
+      endpoints.set([2,0,2,22,0,2]);
       check(api.bs_web_nav_ack_query(source,pending,42,.1)===-4,"stale acknowledgement");
       const recover=k=>api.bs_web_nav_recover_query(source,pending,k,65535,0,.25,input,6,input,0);
       check(recover(updated)===0,"blocked recovery");
@@ -211,7 +216,7 @@ async function tiled(host, api, input, out, recipes) {
 }
 
 // Same flat 8 by 8 tile grid and obstacle sequence as nav_demo.updates.
-async function localized(host, api, search, out) {
+async function localized(host, api, search, input, out) {
   const { bakeRecipe, recipeCache } = await import("./recipe.mjs");
   function fixture(x) {
     const bytes = new Uint8Array(x ? 144 : 120);
@@ -235,20 +240,38 @@ async function localized(host, api, search, out) {
     const phase = step%4;
     const encoded = fixture([27,27,31,0][phase]);
     const old = key;
+    const plan=(z,costs=0)=>{
+      new Float32Array(api.memory.buffer,input,6).set([2,0,z,62,0,z]);
+      const id=api.bs_web_nav_plan_query(old,65535,0,.25,input,6,input,costs);
+      check(id>0,"old plan");
+      return id;
+    };
+    const clean=plan(4), dirty=plan(28), weighted=plan(4,1), cancelled=plan(4);
+    check(api.bs_web_nav_forget_query(old,cancelled),"cancelled");
+    const follow=(k,id)=>api.bs_web_nav_follow_query(k,id,input,0,out,96);
     if(phase===2){
       let refused=false;
       try { cache.bake(encoded,1).destroy(); }
       catch(error){ refused=error.message==="Tile rasterization budget exceeded"; }
-      check(refused && cache.stats().rasterized===0 && search(old,[2,0,28,62,0,28])>2,"budget rollback");
+      check(refused && follow(old,clean)===2 && cache.stats().rasterized===0 && search(old,[2,0,28,62,0,28])>2,"budget rollback");
     }
     let t = performance.now();
-    key = host.replace(old, cache.bake(encoded,phase===1?0:2));
+    key = host.replaceSelective(old, cache.bake(encoded,phase===1?0:2),cache);
     localMs += performance.now()-t;
     check(cache.stats().rasterized === [1,0,2,2][phase], "dirty tiles");
     check(search(old, [2,0,28]) === -4, "stale patch");
     t = performance.now();
     const reference = host.adopt(bakeRecipe(encoded));
     fullMs += performance.now()-t;
+    const carry=id=>api.bs_web_nav_carry_query(key,old,id);
+    check(api.bs_web_nav_carry_query(reference,old,clean)===-4,"unrelated generation");
+    check(!carry(dirty) && !carry(weighted) && !carry(cancelled),"unsafe carry");
+    const saved=carry(clean);
+    check(saved>0 && !carry(clean) && follow(old,clean)===-4 && follow(key,clean)===-4,"one-shot transfer");
+    check(follow(key,saved)===2,"direct");
+    const kept=new Float32Array(api.memory.buffer,out,6).slice();
+    check(search(reference,[2,0,4,62,0,4])===2 &&
+      kept.every((v,i)=>new Float32Array(api.memory.buffer,out,6)[i]===v),"fresh direct oracle");
     for (let z = 4; z < 64; z+=8) {
       const endpoints = [2,0,z, 62,0,z];
       const n = search(key, endpoints);
@@ -261,6 +284,14 @@ async function localized(host, api, search, out) {
     check(api.bs_web_nav_close(reference), "reference close");
   }
   const { bytes } = cache.stats();
+  const hole=fixture(27);
+  new Float32Array(hole.buffer,120,6).set([0,-1,0,8,1,8]);
+  new Float32Array(api.memory.buffer,input,6).set([2,0,52,62,0,52]);
+  const distant=api.bs_web_nav_plan_query(key,65535,0,.25,input,6,input,0);
+  const shifted=host.replaceSelective(key,cache.bake(hole,4),cache);
+  check(distant>0 && !api.bs_web_nav_carry_query(shifted,key,distant) &&
+    search(shifted,[2,0,52,62,0,52])===2,"renumbered tile rejected");
+  key=shifted;
   cache.clear();
   check(!cache.stats().bytes && search(key, [2,0,28,62,0,28]) === 2, "independent lifetime");
   check(api.bs_web_nav_close(key), "last close");
@@ -363,7 +394,8 @@ function layers(host, api, input, out, cache, bytes) {
     for (const offset of [6, 2]) changed[changed.length-offset] = 8;
     cache.bake(changed).destroy();
     check(cache.stats().rasterized === cache.stats().tiles, "retag invalidates tiles");
-    const replacement=host.replace(key,cache.bake(bytes));
+    const replacement=host.replaceSelective(key,cache.bake(bytes),cache);
+    check(!api.bs_web_nav_carry_query(replacement,key,id),"retagged route");
     check(follow(id)===-4 && api.bs_web_nav_close(replacement),"generation invalidation");
     return timing;
   } finally {

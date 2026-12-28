@@ -159,7 +159,7 @@ export function navigationHost(memory) {
         if (!leg) return -3;
         if (leg.link && crossings === "plan") return 0;
         const id = replace || ++lastRoute;
-        entry.routes.set(id,{...leg,pos:a.nearestPoint,goal:b.nearestPoint,include,exclude});
+        entry.routes.set(id,{...leg,transferable:crossings==="plan" && !costCount,pos:a.nearestPoint,goal:b.nearestPoint,include,exclude});
         return id;
       }
       let end = b.nearestPoint;
@@ -278,8 +278,64 @@ export function navigationHost(memory) {
     }
   }
 
+  function direct(entry,lane,tiles) {
+    if (!lane.transferable || lane.link) return false;
+    for (let i=0; i<lane.path.length; i++) {
+      const {tileIndex,tilePolygonIndex}=entry.mesh.decodePolyId(lane.path[i]);
+      const tile=tiles.get(tileIndex);
+      if (!tile) return false;
+      const p=tile.polys(tilePolygonIndex);
+      if (p.getType() || !(p.flags() & lane.include) || p.flags() & lane.exclude) return false;
+      if (i+1<lane.path.length) {
+        let k=p.firstLink()>>>0;
+        while (k!==0xffffffff && tile.links(k).ref()!==lane.path[i+1]) k=tile.links(k).next()>>>0;
+        if (k===0xffffffff) return false;
+      }
+    }
+    const result=entry.query.findStraightPath(lane.pos,lane.end,lane.path,{maxStraightPathPoints:3});
+    try {
+      return result.success && !(result.status & (Detour.DT_BUFFER_TOO_SMALL | Detour.DT_PARTIAL_RESULT)) &&
+        result.straightPathCount>0 && result.straightPathCount<=2;
+    } finally {
+      result.straightPath.destroy();
+      result.straightPathRefs.destroy();
+      result.straightPathFlags.destroy();
+    }
+  }
+
+  function carry(key,parent,id) {
+    const entry=meshes.get(key>>>0);
+    if (!entry || entry.parent!==(parent>>>0)) return -4;
+    const lane=entry.candidates.get(id);
+    if (!lane) return 0;
+    if (entry.routes.size>=256) return -5;
+    if (lastRoute===0x7fffffff) return -3;
+    entry.routes.set(++lastRoute,lane);
+    entry.candidates.delete(id);
+    return lastRoute;
+  }
+
   return {
     adopt,
+    replaceSelective(key,mesh,cache) {
+      const old=meshes.get(key);
+      if (!old) return 0;
+      const tiles=new Map();
+      for (const [x,y] of cache.shared(old.mesh,mesh)) {
+        const ref=mesh.getTileRefAt(x,y,0);
+        if (ref && ref===old.mesh.getTileRefAt(x,y,0))
+          tiles.set(mesh.decodePolyId(ref).tileIndex,mesh.getTileAt(x,y,0));
+      }
+      const fresh=adopt(mesh), entry=meshes.get(fresh);
+      try {
+        entry.parent=key;
+        entry.candidates=new Map();
+        for (const [id,lane] of old.routes)
+          if (direct(entry,lane,tiles)) entry.candidates.set(id,lane);
+      } catch (error) { release(fresh); throw error; }
+      release(key);
+      return fresh;
+    },
     // Public JS calls require the unsigned key returned by adopt, without
     // truncating arbitrary numbers to valid WASM i32 values.
     replace(key, mesh) {
@@ -293,7 +349,7 @@ export function navigationHost(memory) {
       return entry ? exportNavMesh(entry.mesh) : null;
     },
     imports: {
-      bs_web_nav_passage: passage, bs_web_nav_ack: ack,
+      bs_web_nav_carry: carry, bs_web_nav_passage: passage, bs_web_nav_ack: ack,
       bs_web_nav_journey: (key,inc,exc,r,p,n,c,k)=>search(key,inc,exc,r,p,n,0,0,0,0,"journey",c,k),
       bs_web_nav_retarget: (key,id,inc,exc,r,p,n,c,k)=>id>0?search(key,inc,exc,r,p,n,0,0,0,0,"plan",c,k,id):-4,
       bs_web_nav_plan: plan, bs_web_nav_follow: follow,

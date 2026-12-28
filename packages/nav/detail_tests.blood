@@ -63,7 +63,12 @@ test "stacked ramp, area preferences, crossings, partial paths and recipe preser
         assert bytes[3] == 50 && m.close()
         let .Some(copy) = restore(bytes) else { assert false; return }
         let empty: Vec<Blocker> = []
-        let .Some(patch) = copy.obstacles(empty) else { assert false; return }
+        let .Some(expensive)=copy.plan(f,a,b,[1.0,20.0]) else {assert false; return}
+        let .Some(patch) = copy.obstacles_selective(empty,0) else { assert false; return }
+        assert patch.carry(expensive) is .None
+        let .Some(cheap)=patch.plan(f,a,b,defaults) else {assert false; return}
+        let observe:Vec<Position> = []
+        assert cheap.follow(observe,mut simple) is .Found(2)
         assert patch.detail(f, a, b, .Areas, defaults, mut path) is .Complete(4)
         assert path[1].area == 1 && patch.close()
     }

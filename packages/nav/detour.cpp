@@ -21,6 +21,7 @@ struct TileBake {
 using TileSet = std::vector<std::shared_ptr<const TileBake>>;
 
 struct Lane {
+    bool transferable;
     int leg;
     unsigned link;
     float departure[3], arrival[3];
@@ -33,6 +34,8 @@ struct Lane {
 
 struct Mesh {
     std::map<int,Lane> routes;
+    uint64_t parent = 0;
+    std::map<int,Lane> candidates;
     int lastRoute = 0;
     TileSet cache;
     int rasterized = 0;
@@ -301,6 +304,50 @@ extern "C" int32_t bs_detour_rasterized(uint64_t key) {
     return slot ? slot->mesh->rasterized : 0;
 }
 
+// A fresh dtNavMesh may recycle every raw polygon number, even for a
+// different tile. Require identical pristine geometry at the same index,
+// and verify the ground portals after Detour reconnects the tiles.
+static bool direct(const Mesh& previous, Mesh& next, const Lane& lane, int width) {
+    if (!lane.transferable || lane.link || lane.leg != lane.count) return false;
+    for (int i=0; i<lane.count; ++i) {
+        const dtMeshTile* tile;
+        const dtPoly* poly;
+        if (dtStatusFailed(next.mesh.getTileAndPolyByRef(lane.path[i],&tile,&poly)) ||
+            poly->getType()!=DT_POLYTYPE_GROUND ||
+            !(poly->flags & lane.filter.getIncludeFlags()) ||
+            (poly->flags & lane.filter.getExcludeFlags())) return false;
+        const int x=tile->header->x, z=tile->header->y;
+        const size_t index=z*width+x;
+        if (index>=previous.cache.size() || index>=next.cache.size() ||
+            previous.cache[index]!=next.cache[index] ||
+            previous.mesh.getTileRefAt(x,z,0)!=next.mesh.getTileRefAt(x,z,0)) return false;
+        if (i+1<lane.count) {
+            unsigned j=poly->firstLink;
+            while (j!=DT_NULL_LINK && tile->links[j].ref!=lane.path[i+1]) j=tile->links[j].next;
+            if (j==DT_NULL_LINK) return false;
+        }
+    }
+    float xyz[9];
+    int points=0;
+    auto status=next.query.findStraightPath(lane.pos,lane.end,lane.path,lane.count,xyz,nullptr,nullptr,&points,3);
+    return dtStatusSucceed(status) && !(status & DT_STATUS_DETAIL_MASK) && points>0 && points<=2;
+}
+
+extern "C" int bs_detour_carry(uint64_t key, uint64_t parent, int id) {
+    std::lock_guard<std::mutex> lock(gate);
+    auto slot=lookup(key);
+    if (!slot || !parent || slot->mesh->parent!=parent) return -4;
+    auto& m=*slot->mesh;
+    auto it=m.candidates.find(id);
+    if (it==m.candidates.end()) return 0;
+    if (m.routes.size()>=256) return -5;
+    if (m.lastRoute==INT32_MAX) return -3;
+    auto node=m.candidates.extract(it);
+    node.key()=++m.lastRoute;
+    m.routes.insert(std::move(node));
+    return m.lastRoute;
+}
+
 #include "bake.hpp"
 
 struct Corner { Position point; uint32_t kind, area, link; };
@@ -450,6 +497,7 @@ static int plan(bool allowLinks, int replace, uint64_t key, uint16_t include, ui
         if (m.lastRoute==INT32_MAX) return -3;
     }
     Lane lane{};
+    lane.transferable = !allowLinks && !length;
     lane.filter.setIncludeFlags(include);
     lane.filter.setExcludeFlags(exclude);
     for (size_t i=0;i<length;++i) {

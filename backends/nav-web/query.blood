@@ -2,6 +2,7 @@ namespace nav_web
 
 pub extern service Browser {
     fn retarget(key: u32, id: i32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], costs: [f32]) -> i32 = "bs_web_nav_retarget"
+    fn carry(key:u32,parent:u32,id:i32) -> i32 = "bs_web_nav_carry"
     fn plan(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], costs: [f32]) -> i32 = "bs_web_nav_plan"
     fn journey(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], costs: [f32]) -> i32 = "bs_web_nav_journey"
     fn passage(key: u32, id: i32, mut out: [Passage]) -> i32 = "bs_web_nav_passage"
@@ -128,6 +129,11 @@ pub fn Mesh.slide(m: Mesh, filter: Filter, endpoints: [f32], mut out: [f32]) -> 
 pub fn slide_query(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32]) -> i32 needs { Browser } {
     let mesh = Mesh { key }
     mesh.slide(Filter {include_flags:include_mask, exclude_flags:exclude_mask, radius},endpoints,mut out)
+}
+
+@export("bs_web_nav_carry_query")
+pub fn carry(key:u32,parent:u32,id:i32) -> i32 needs { Browser } {
+    Browser.carry(key,parent,id)
 }
 
 @export("bs_web_nav_plan_query")

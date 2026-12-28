@@ -183,7 +183,7 @@ std::vector<uint8_t> encode(const Bake&, const float*, size_t, const uint32_t*, 
 
 uint64_t construct(const Bake* cfg, const float* xyz, size_t n,
     const uint32_t* indices, size_t ni, const Link* links, size_t count,
-    const Blocker* boxes, size_t boxCount, uint64_t old, const Surface* surfaces = nullptr, int budget = 64) noexcept try {
+    const Blocker* boxes, size_t boxCount, uint64_t old, const Surface* surfaces = nullptr, int budget = 64, bool selective = false) noexcept try {
     if (boxCount > 256 || (boxCount && !boxes)) return 0;
     for (size_t i = 0; i < boxCount; ++i) {
         auto lo = boxes[i].low, hi = boxes[i].high;
@@ -269,6 +269,12 @@ uint64_t construct(const Bake* cfg, const float* xyz, size_t n,
     std::lock_guard<std::mutex> lock(gate);
     auto slot = lookup(old);
     if (!slot || slot->generation >= UINT64_MAX / slots.size()) return 0;
+    if (selective) {
+        owner->parent=old;
+        owner->lastRoute=slot->mesh->lastRoute;
+        for (const auto& route : slot->mesh->routes)
+            if (direct(*slot->mesh,*owner,route.second,w)) owner->candidates.insert(route);
+    }
     slot->mesh.swap(owner);
     return ++slot->generation * slots.size() + old % slots.size();
 } catch (...) { return 0; }

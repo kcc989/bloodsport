@@ -31,6 +31,8 @@ pub extern service Detour {
     fn detail(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, crossings: i32, costs: [f32], mut out: [Corner]) -> i32 = "bs_detour_detail"
     fn snapshot(key: u64, mut bytes: [u8]) -> u32 = "bs_detour_snapshot"
     fn restore(bytes: [u8]) -> u64 = "bs_detour_restore"
+    fn carry(key: u64, parent: u64, id: i32) -> i32 = "bs_detour_carry"
+    fn selective(key: u64, boxes: [Blocker], budget: u32) -> u64 = "bs_detour_selective"
     fn limited(key: u64, boxes: [Blocker], budget: u32) -> u64 = "bs_detour_limited"
     fn obstacles(key: u64, boxes: [Blocker]) -> u64 = "bs_detour_obstacles"
     fn avoid(subject: Motion, neighbors: [Motion], walls: [Segment], settings: Avoidance, mut result: Point) -> i32 = "bs_detour_avoid"
@@ -165,6 +167,18 @@ pub fn Mesh.obstacles(m: Mesh, boxes: [Blocker]) -> Option<Mesh> needs { Detour 
 pub fn Mesh.obstacles_bounded(m: Mesh, boxes: [Blocker], budget: u32) -> Option<Mesh> needs { Detour } {
     let key = Detour.limited(m.key, boxes, budget)
     if key == 0 { .None } else { .Some(Mesh { key }) }
+}
+
+/// Close the old generation but retain verified direct ground candidates for carry().
+pub fn Mesh.obstacles_selective(m: Mesh, boxes: [Blocker], budget: u32) -> Option<Mesh> needs { Detour } {
+    let key = Detour.selective(m.key, boxes, budget)
+    if key == 0 { .None } else { .Some(Mesh { key }) }
+}
+
+/// Consume a verified candidate once. None requires a fresh plan.
+pub fn Mesh.carry(m: Mesh, old: Corridor) -> Option<Corridor> needs { Detour } {
+    let id = Detour.carry(m.key,old.mesh.key,old.id)
+    if id>0 { .Some(Corridor {mesh:m,id}) } else { .None }
 }
 
 /// Serialize a tiled bake recipe, including links and active obstacles.
