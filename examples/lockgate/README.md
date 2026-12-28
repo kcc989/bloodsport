@@ -1334,6 +1334,53 @@ for a complete 20 ms cadence trial with the original 400 ms forecast and
 braking limit 5 was 13.66 ms native and 21.2 ms Chromium, including scene
 setup and physics. Native bakes a mesh and the browser reuses one.
 
+## Geometry windows
+
+After building Lockgate, run `python3 examples/lockgate/chunks.py` with
+Playwright and Chromium. It generates eight adjacent four-metre strips,
+each containing a floor at y = 0 and a ramp at y = 5 + x/8. The two
+levels have different area and flag pairs. It also generates an alternate
+third strip raised two metres and an independent all-eight BSN2 oracle.
+See [the chunk format](../../packages/nav/README.md#independently-delivered-geometry).
+
+The application reads in parallel with asyncio or fetch and supplies the
+complete desired selection to Blood in ID order. It deliberately holds a
+superseded result until a later request, rejecting it under both cancelled
+and newer generations. Old revisions and damage to the final byte also
+leave the output sentinel and both live routes intact. Cancellation here
+discards results and does not abort transport. The application serializes
+the bake and swap, closes the previous handle and checks for a stale query.
+
+* With only strips 1 and 2, neither destination at x = 16 projects.
+* With strips 1, 2, 4 and 5, both paths end partially at x = 7.5. Inserting
+  the raised strip gives the same frontier. The allowed climb is 0.25 m.
+* Filling the gap with the matching strip restores the two full-bake
+  routes exactly, including upper corner heights of 5.3393 and 7.125 m.
+  Every complete lower route drives the same dynamic Rapier capsule for
+  350 steps with 349 ground contacts and zero wall or roof contacts.
+  The application keeps its physical doorway and floor loaded throughout.
+  The upper route tests navigation only. Physics assets never stream.
+
+The window accepts five 220-byte files per request plus a single delayed
+220-byte response. Allow for delivery buffers, 1,100 bytes of concatenated
+input, 60 bytes of descriptors, 848 bytes of output and any copies during
+baking. At most two test meshes coexist during publication. This excludes
+the host's independent demo mesh, renderer, physics and backend storage.
+Blood, Rapier and Recast WASM capacities were 1,179,648, 1,245,184 and
+67,108,864 bytes respectively at the first join, last join and final full
+bake. These are linear memory capacities, not live allocation counts.
+
+Median milliseconds over 12 swaps of each kind in one Linux run with
+Blood 0.0.25 and Chromium 156. Timings include assembly where applicable,
+bake, swap, retirement and a stale query. They exclude file delivery,
+physical simulation and the subsequent path comparison.
+
+| Selection | Native | Chromium |
+| --- | ---: | ---: |
+| Four strips with gap | 1.83 | 3.85 |
+| Five connected strips | 2.30 | 4.85 |
+| Full eight-strip recipe | 3.53 | 6.20 |
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.

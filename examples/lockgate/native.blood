@@ -436,3 +436,38 @@ priv fn cancel_first(r:Routes) -> bool needs {bloodsport.nav.Detour} {
 priv fn retire(r:Routes,i:u64) -> bool needs {bloodsport.nav.Detour} {
     r.paths[i].close()
 }
+
+@export("lockgate_chunk_open")
+pub fn chunk_open(bytes:[u8],mut slot:[bloodsport.nav.Mesh]) -> bool needs {bloodsport.nav.Detour} {
+    if slot.len()!=1 {return false}
+    let .Some(mesh)=bloodsport.nav.restore(bytes) else {return false}
+    slot[0]=mesh
+    true
+}
+
+@export("lockgate_chunk_close")
+pub fn chunk_close(slot:[bloodsport.nav.Mesh]) -> bool needs {bloodsport.nav.Detour} {
+    slot.len()==1 && slot[0].close()
+}
+
+@export("lockgate_chunk_query")
+pub fn chunk_query(slot:[bloodsport.nav.Mesh],upper:u32,mut path:[f32]) -> i32 needs {bloodsport.nav.Detour} {
+    if path.len()!=96 || slot.len()!=1 {return -1}
+    let p=bloodsport.nav.Position {x:2.0,y:if upper==1 {5.25} else {0.0},z:4.0}
+    let q=bloodsport.nav.Position {x:16.0,y:if upper==1 {7.0} else {0.0},z:4.0}
+    let costs:Vec<f32>=[]
+    let corners=Vec.filled(32,bloodsport.nav.Corner {point:p})
+    let status=slot[0].detail(bloodsport.nav.Filter {radius:0.4},p,q,.Turns,costs,mut corners)
+    let code=match status {
+        .Complete(n)=>n.to_i32(), .Partial(n)=> -10000-n.to_i32(), .Unreachable=>0, .Closed=> -4, _=> -1,
+    }
+    let count=if code< -10000 {-10000-code} else {code}
+    if count>0 {
+        for i in 0..count.to_u64() {
+            path[3*i]=corners[i].point.x
+            path[3*i+1]=corners[i].point.y
+            path[3*i+2]=corners[i].point.z
+        }
+    }
+    code
+}
