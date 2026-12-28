@@ -26,6 +26,10 @@ priv fn overlap(mut out: [f32]) -> bool {
 }
 
 priv fn verify_voices() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let spatial: Vec<f32> = Vec.filled(8, 0.0)
+    assert positioned(mut spatial)
+    let reference: Vec<f32> = [0.35355, -0.17496, 0.33952, -0.17678, 0.33952, -0.04419, 0.46212, -0.28911]
+    for j in 0..8 { assert (spatial[j] - reference[j]).abs() < 0.0001 }
     let samples: Vec<f32> = Vec.filled(16, 0.0)
     assert overlap(mut samples)
     let expected: Vec<f32> = [0.25, 0.25, 0.5, 0.4375, 0.375, 0.0625, 0.125, 0.0]
@@ -47,4 +51,33 @@ priv fn verify_voices() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let mean_ns = (std.perf.now_ns() - t) / 1000
     assert mixer.available() == 32
     std.sys.Stdio.write_out("32 ramping voices, mean 128-frame mix ${mean_ns} ns\n")?
+}
+
+@export("bs_voice_spatial")
+pub fn export_spatial(mut out: [f32]) -> bool { positioned(mut out) }
+
+priv fn positioned(mut out: [f32]) -> bool {
+    if out.len() != 8 { return false }
+    let .Some(m) = bloodsport.audio.mixer(3, 0, 2, bank(4)) else { return false }
+    let .Some(a) = m.play(0, 0, 1.0) else { return false }
+    let .Some(b) = m.play(0, 0, 1.0) else { return false }
+    let left = bloodsport.audio.Emitter { position: bloodsport.audio.Position { x: -1.0 } }
+    let right = bloodsport.audio.Emitter { position: bloodsport.audio.Position { x: 2.0 } }
+    if !m.place(a, .Some(left)) || !m.place(b, .Some(right)) || !m.route(b, 1) { return false }
+    let buses: Vec<audio.Buffer> = [audio.Buffer.silent(48000, 1), audio.Buffer.silent(48000, 1)]
+    for i in 0..4 {
+        if i == 1 && !m.listen(bloodsport.audio.Listener { right: bloodsport.audio.Position { x: -1.0 } }) { return false }
+        if i == 2 {
+            left.position.x = -4.0
+            if !m.place(a, .Some(left)) { return false }
+        }
+        if i == 3 && !m.place(b, .None) { return false }
+        for j in 0..2 {
+            buses[j].samples[0] = 0.0
+            buses[j].samples[1] = 0.0
+        }
+        if !m.mix_buses(i, mut buses) || !bloodsport.audio.saturate(mut buses[1], 2.0, 1.0) { return false }
+        for j in 0..2 { out[2*i+j] = buses[0].samples[j] + buses[1].samples[j] }
+    }
+    true
 }

@@ -22,6 +22,9 @@ priv struct Change {
 priv struct Slot {
     generation: u64 = 0
     clip: u64 = 0
+    bus: u64 = 0
+    emitter: Option<Emitter> = .None
+    spatial: StereoGain = StereoGain { left: 1.0, right: 1.0 }
     start: u64 = 0
     end: u64 = 0
     gain: f32 = 0.0
@@ -37,6 +40,7 @@ pub struct Mixer {
     priv cursor: u64
     priv rate: u32
     priv clips: Vec<audio.Buffer>
+    priv listener: Listener = Listener {}
     priv slots: Vec<Slot>
 }
 
@@ -118,24 +122,105 @@ priv fn amplitude(mut s: Slot, frame: u64) -> f32 {
     s.gain
 }
 
-/// Accumulate into an existing bus. Reject clock discontinuities before writing.
-pub fn Mixer.mix(mut m: Mixer, at: u64, mut bus: audio.Buffer) -> bool {
-    if at != m.cursor || bus.sample_rate != m.rate || bus.samples.len()%2 != 0 { return false }
-    if bus.frames() > std.u64.MAX - at { return false }
-    let end = at + bus.frames()
-    for i in 0..m.slots.len() {
-        let first = std.num.max(m.slots[i].start, at)
-        let last = std.num.min(m.slots[i].end, end)
-        if first >= last { continue }
-        let clip = m.slots[i].clip
-        for frame in first..last {
-            let gain = amplitude(mut m.slots[i], frame)
-            let src = (frame - m.slots[i].start) * 2
-            let dst = (frame - at) * 2
-            bus.samples[dst] += m.clips[clip].samples[src] * gain
-            bus.samples[dst+1] += m.clips[clip].samples[src+1] * gain
+pub const MAX_BUSES: u64 = 64
+
+/// Choose a zero-based destination for the next and subsequent blocks.
+pub fn Mixer.route(mut m: Mixer, v: Voice, bus: u64) -> bool {
+    if !m.live(v) || bus >= MAX_BUSES { return false }
+    m.slots[v.index].bus = bus
+    true
+}
+
+/// Position a stereo balance control. Dual mono clips act as point sources.
+pub fn Mixer.place(mut m: Mixer, v: Voice, emitter: Option<Emitter>) -> bool {
+    if !m.live(v) { return false }
+    let gain = StereoGain { left: 1.0, right: 1.0 }
+    if emitter is .Some(source) {
+        let .Some(g) = gain_at(m.listener, source) else { return false }
+        gain = g
+    }
+    m.slots[v.index].emitter = emitter
+    m.slots[v.index].spatial = gain
+    true
+}
+
+/// Validate the complete update before changing any scheduled or playing voice.
+pub fn Mixer.listen(mut m: Mixer, listener: Listener) -> bool {
+    if gain_at(listener, Emitter { position: listener.position }) is .None { return false }
+    for slot in m.slots {
+        if slot.end <= m.cursor { continue }
+        if slot.emitter is .Some(source) {
+            if gain_at(listener, source) is .None { return false }
         }
     }
-    m.cursor = end
+    for i in 0..m.slots.len() {
+        if m.slots[i].end <= m.cursor { continue }
+        if m.slots[i].emitter is .Some(source) {
+            let .Some(g) = gain_at(listener, source) else { return false }
+            m.slots[i].spatial = g
+        }
+    }
+    m.listener = listener
+    true
+}
+
+priv fn ready(m: Mixer, at: u64, frames: u64, buses: u64) -> bool {
+    if at != m.cursor || frames > std.u64.MAX - at { return false }
+    for slot in m.slots {
+        if slot.end > at && slot.start < at+frames && slot.bus >= buses { return false }
+    }
+    true
+}
+
+priv fn render_slot(mut m: Mixer, i: u64, mut bus: audio.Buffer) {
+    let at = m.cursor
+    let first = std.num.max(m.slots[i].start, at)
+    let last = std.num.min(m.slots[i].end, at + bus.frames())
+    if first >= last { return }
+    let clip = m.slots[i].clip
+    let spatial = m.slots[i].spatial
+    for frame in first..last {
+        let gain = amplitude(mut m.slots[i], frame)
+        let src = (frame - m.slots[i].start) * 2
+        let dst = (frame - at) * 2
+        bus.samples[dst] += m.clips[clip].samples[src] * gain * spatial.left
+        bus.samples[dst+1] += m.clips[clip].samples[src+1] * gain * spatial.right
+    }
+}
+
+/// Accumulate into bus zero. Reject missing destinations before writing.
+pub fn Mixer.mix(mut m: Mixer, at: u64, mut bus: audio.Buffer) -> bool {
+    if bus.sample_rate != m.rate || bus.samples.len()%2 != 0 || !ready(m, at, bus.frames(), 1) { return false }
+    for i in 0..m.slots.len() { render_slot(mut m, i, mut bus) }
+    m.cursor += bus.frames()
+    true
+}
+
+pub fn Mixer.mix_buses(mut m: Mixer, at: u64, mut buses: [audio.Buffer]) -> bool {
+    if buses.len() == 0 || buses.len() > MAX_BUSES { return false }
+    let frames = buses[0].frames()
+    if !ready(m, at, frames, buses.len()) { return false }
+    for bus in buses {
+        if bus.sample_rate != m.rate || bus.samples.len() != frames*2 { return false }
+    }
+    for i in 0..m.slots.len() {
+        let dest = m.slots[i].bus
+        if dest < buses.len() { render_slot(mut m, i, mut buses[dest]) }
+    }
+    m.cursor += frames
+    true
+}
+
+/// In-place Blood soft saturation. Wet is a linear dry/wet crossfade.
+pub fn saturate(mut bus: audio.Buffer, drive: f32, wet: f32) -> bool {
+    if !(drive >= 0.0 && drive <= 16.0 && wet >= 0.0 && wet <= 1.0) || bus.samples.len()%2 != 0 {
+        return false
+    }
+    for v in bus.samples { if !std.f32.is_finite(v) { return false } }
+    for i in 0..bus.samples.len() {
+        let v = bus.samples[i]
+        let fx = audio.clamp_f32(audio.tanh7(v * drive), -1.0, 1.0)
+        bus.samples[i] = v * (1.0 - wet) + fx * wet
+    }
     true
 }

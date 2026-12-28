@@ -11,17 +11,26 @@ async function voices() {
   const ptr = api.blood_alloc(64, 16) >>> 0;
   check(ptr, "voice buffer");
   const ctx = new OfflineAudioContext(2, 128, 48000);
-  const stream = await openStream(ctx, 8);
+  const stream = await openStream(ctx, 12);
   try {
     const begin = performance.now();
     for (let i = 0; i < 1000; ++i)
       check(api.bs_voice_overlap(ptr, 16), "overlap");
     const meanUs = performance.now() - begin;
     check(stream.push(new Float32Array(api.memory.buffer, ptr, 16)), "voice submission");
+    check(api.bs_voice_spatial(ptr, 8), "spatial balance");
+    check(stream.push(new Float32Array(api.memory.buffer, ptr, 8)), "spatial submission");
     check(stream.start(0) && await stream.sync(), "voice start");
     const output = await ctx.startRendering();
     const expected = [0.25, 0.25, 0.5, 0.4375, 0.375, 0.0625, 0.125, 0];
     for (let i = 0; i < 128; ++i) {
+      if (i >= 8 && i < 12) {
+        const reference = [0.35355, -0.17496, 0.33952, -0.17678, 0.33952, -0.04419, 0.46212, -0.28911];
+        for (let ch = 0; ch < 2; ++ch)
+          check(Math.abs(output.getChannelData(ch)[i] - reference[2*(i-8)+ch]) < 0.0001,
+                "routed spatial frame " + i);
+        continue;
+      }
       const value = expected[i] ?? 0;
       check(output.getChannelData(0)[i] === value && output.getChannelData(1)[i] === -0.5 * value,
             "voice output frame " + i);
