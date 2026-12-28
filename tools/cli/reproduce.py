@@ -74,6 +74,10 @@ def run(args, folder, config, tmp):
     driver = args.adapter.resolve(strict=True) if args.adapter else Path(__file__).with_name("replay_host.py")
     command = [driver] if args.adapter else [sys.executable, "-I", driver]
     payload = dict(abi=abi, library=str(library), commands=commands, surfaces=surfaces)
+    if args.pixels:
+        if args.adapter or args.pixels.exists() or "capture" not in report:
+            raise ValueError("pixels require a built-in driver, captured assertion and new directory")
+        payload["capture"] = str(tmp / "failure.bin")
     result = dict(project=config["name"], contract=contract, inputs=commands,
                   browser=dict(version=report["browser"], renderer=proof["renderer"],
                                files=report["files"], failure=expected, rows=browser),
@@ -99,8 +103,13 @@ def run(args, folder, config, tmp):
         result["native"]["failure"] = dict(kind="exit", code=error.returncode)
     except (ValueError, TypeError, KeyError) as error:
         result["native"]["failure"] = dict(kind="protocol", message=str(error))
+    if args.pixels and "rows" in result["native"]:
+        import failure_pixels
+        result["pixels"] = failure_pixels.compare(args, folder, tmp, report, expected, result)
+        result["reproduced"] &= result["pixels"]["exact"]
     with args.output.open("x") as file:
         file.write(adapters.canonical(result) + "\n")
     print(adapters.canonical(dict(reproduced=result["reproduced"], difference=result.get("difference"),
-                                  assertion=result["native"]["failure"], output=str(args.output))))
+                                  assertion=result["native"]["failure"],
+                                  pixel_match=result.get("pixels", {}).get("exact"), output=str(args.output))))
     return int(not result["reproduced"])

@@ -756,3 +756,55 @@ mechanism. Keep secrets out of browser code and observations.
 
 Run `python3 tools/cli/test_live.py` for the external project proofs.
 The [recording MCP server](MCP.md) has no live command or tunable access.
+
+## Capture the exact failing frame
+
+Use the graphics or physics starters, Pillow, Chromium/Playwright and
+Linux x86-64 with Clang 19. Install the verified wgpu-native v29.0.1.1
+prefix using `scripts/wgpu.sh` or set `WGPU_HOME`.
+After preparing the pointer fixture from the preceding section, run
+
+```sh
+$cli explore --project "$tmp/app" --inputs tools/cli/evidence/reproduce/graphics/inputs.json \
+  --profile-frames 4 --capture-failure --on-failure "$tmp/case"
+# The assertion above intentionally exits 1. Its native reproduction should return 0 here.
+$cli reproduce --project "$tmp/app" --bundle "$tmp/case" --output "$tmp/comparison.json" \
+  --pixels "$tmp/pixels"
+```
+
+The optional profile samples up to 128 frames total across the first
+attempt of each case. Input dispatch, host step round trip and observation
+validation use monotonic host nanoseconds. Retries and reductions stay out of
+the samples. These are synchronous durations that include automation overhead.
+
+Capture repeats only the reduced range or progress failure. It reads one
+WebGPU canvas synchronously with the final step and verifies all observations
+against the reduction before accepting the PNG. Inspect `capture_error`
+if replay changes or the canvas is empty. Surfaces must be at most 2048×2048
+with width divisible by 64 for native row alignment. The built-in Linux
+driver preserves the exact 64-byte draw record from that command, including
+content scale. The native runner uses the existing wgpu triangle pass and
+Bloodshot shader on an offscreen RGBA8 attachment. It does not capture a
+desktop compositor or use an external adapter.
+
+`--pixels` additionally requires identical decoded RGBA8 bytes for success.
+No mask, numeric coordinate tolerance or edge allowance changes this check.
+Inspect `browser.png`, `native.png`, `diff.png` and `manifest.json` in the new
+diagnostic directory. Red marks interior changes, orange marks shared edges.
+The manifest includes build hashes, adapters, command index, application
+tick and timing scopes. Browser step and blocking PNG readback use browser
+milliseconds. Native encoder setup and blocking submission/readback use
+monotonic host nanoseconds. These are individual samples and imply no FPS.
+
+Recorded on Chromium SwiftShader and native CPU llvmpipe:
+
+| Evidence | Tick | Draw records | Strict RGBA result |
+| --- | ---: | --- | --- |
+| [Pointer](evidence/pixels/graphics/manifest.json) | 1 | Identical | All 256000 pixels match |
+| [Launch](evidence/pixels/physics/manifest.json) | 77 | Identical | [22 changed pixels](evidence/pixels/physics/diff.png) out of 126720, maximum channel delta 1 |
+
+The launch mismatch returns nonzero even though the same application
+assertion fired. Reproduce either saved frame using the corresponding
+`evidence/pixels/NAME` as the bundle with the registered ranges from
+`test_reproduce.py`. Run `python3 tools/cli/test_failure_pixels.py` to check
+reduction, the bounded profile, deliberate color drift and PNG tampering.
