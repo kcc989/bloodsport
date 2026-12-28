@@ -70,7 +70,8 @@ pub fn current_skin(m:SkinManifest, source:[u8], key:bloodshot.SkinSelection) ->
 
 pub fn load_manifest_skin(manifest:[u8], mesh:[u8], clip:[u8]) -> bloodshot.SkinAsset fails { bloodshot.Error } {
     let m = read_manifest(manifest)?
-    if mesh.len != m.mesh_bytes || clip.len != m.clip_bytes || digest(mesh) != m.mesh_sha256 ||
-        digest(clip) != m.clip_sha256 { fail bloodshot.Error { kind:.Verify,detail:"skin artifact mismatch" } }
-    load_cooked_skin(mesh,clip)?
+    if mesh.len != m.mesh_bytes || clip.len != m.clip_bytes || digest(clip) != m.clip_sha256 {
+        fail bloodshot.Error { kind:.Verify,detail:"skin artifact mismatch" }
+    }
+    bloodshot.decode_manifest_pair(mesh,clip,m.mesh_sha256)?
 }

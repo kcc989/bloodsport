@@ -107,7 +107,8 @@ priv fn read_channels(data:[u8], mut at:u64, count:u64, mut rig:SkinAsset) fails
         if node >= rig.nodes.len() || rig.nodes[node].matrix || kind > 2 || interpolation > 2 ||
             n == 0 || (interpolation == 2 && n < 2) { fail invalid("clip: invalid track") }
         codec_need(data,at,n*(if interpolation == 2 { 52u64 } else { 20u64 }),"keyframes")?
-        let track = SkinTrack { node, rotation:kind==1, scale:kind==2, step:interpolation==1, keys:[] }
+        let track = SkinTrack { node, rotation:kind==1, scale:kind==2, step:interpolation==1,
+            keys:Vec.with_capacity<SkinKey>(n) }
         if kind == 0 {
             if rig.nodes[node].translation_track is .Some(_) { fail invalid("clip: duplicate translation") }
             rig.nodes[node].translation_track = .Some(i)
@@ -129,6 +130,7 @@ priv fn read_channels(data:[u8], mut at:u64, count:u64, mut rig:SkinAsset) fails
             rig.duration = std.f32.max(time,rig.duration)
         }
         if interpolation == 2 {
+            track.slopes = Vec.with_capacity<SkinSlopes>(n)
             for k in 0..n {
                 let incoming = four(data,mut at)?
                 let outgoing = four(data,mut at)?
@@ -142,9 +144,22 @@ priv fn read_channels(data:[u8], mut at:u64, count:u64, mut rig:SkinAsset) fails
 /// Restore the same typed rig used by the GLB importer. Reject corrupt counts
 /// before allocating, and do not trust the payload digest to imply valid data.
 pub fn decode_pair(mesh_bytes:[u8], clip:[u8]) -> SkinAsset fails { Error } {
+    decode_linked(mesh_bytes,clip,.None)?
+}
+
+/// Check both the external manifest and embedded clip link in one mesh hash pass.
+pub fn decode_manifest_pair(mesh_bytes:[u8], clip:[u8], mesh_sha256:str) -> SkinAsset fails { Error } {
+    decode_linked(mesh_bytes,clip,.Some(mesh_sha256.clone()))?
+}
+
+priv fn decode_linked(mesh_bytes:[u8], clip:[u8], expected:Option<str>) -> SkinAsset fails { Error } {
     let hdr = if bmas_verify(clip,.Blob) is .Some(h) { h } else { fail invalid("clip: corrupt BMAS") }
+    let hash = std.crypto.sha256(mesh_bytes)
+    if expected is .Some(hex) {
+        if hex != std.enc.hex_32(hash) { fail invalid("clip: manifest mesh mismatch") }
+    }
     if hdr.dim0 != 0 || hdr.dim1 != 0 || hdr.dim2 != 0 || hdr.format != 0 || hdr.payload_len < 56 ||
-        !std.bytes.eq(clip[64..68],b"CLP1") || !std.bytes.eq(clip[68..100],std.crypto.sha256(mesh_bytes)) {
+        !std.bytes.eq(clip[64..68],b"CLP1") || !std.bytes.eq(clip[68..100],hash) {
         fail invalid("clip: version or mesh mismatch")
     }
     let at = 100u64
@@ -158,8 +173,11 @@ pub fn decode_pair(mesh_bytes:[u8], clip:[u8]) -> SkinAsset fails { Error } {
     codec_need(clip,at,52*n+52*joints+32*vertices+16*tangents+36*tracks,"clip tables")?
     let mesh = if decode_mesh(mesh_bytes) is .Some(m) { m } else { fail invalid("clip: bad mesh") }
     if mesh.positions.len() != vertices { fail invalid("clip: vertex count") }
-    let rig = SkinAsset { mesh:move mesh, nodes:[], order:[], joints:[], influences:[], tangents:[], tracks:[] }
-    let seen:Vec<bool> = []
+    let rig = SkinAsset { mesh:move mesh, nodes:Vec.with_capacity<SkinNode>(n),
+        order:Vec.with_capacity<u64>(n), joints:Vec.with_capacity<SkinJoint>(joints),
+        influences:Vec.with_capacity<Influence>(vertices), tangents:Vec.with_capacity<[f32;4]>(tangents),
+        tracks:Vec.with_capacity<SkinTrack>(tracks) }
+    let seen = Vec.with_capacity<bool>(n)
     for i in 0..n {
         rig.nodes.push(SkinNode { local:Transform3D {} })
         seen.push(false)

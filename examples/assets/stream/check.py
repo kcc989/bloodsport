@@ -1,16 +1,19 @@
 """Run the native stream consumer, then draw its decoded output on loopback."""
 from pathlib import Path
 import os
+import subprocess
+from statistics import median
+
+trials = int(os.environ.get("STREAM_TRIALS","0"))
+if not 0 <= trials <= 100:
+    raise ValueError("STREAM_TRIALS must be between 0 and 100")
 
 mesh = Path("mesh.bmas").read_bytes()
 Path("truncated").write_bytes(mesh[:-1])
 Path("oversize").write_bytes(mesh+b"x")
 Path("damaged").write_bytes(mesh[:-1]+bytes([mesh[-1]^1]))
-# Spawn without a forked Python heap and measure only this Linux child.
-pid = os.posix_spawn("../sample", ["../sample"], os.environ)
-_, status, usage = os.wait4(pid, 0)
-assert os.waitstatus_to_exitcode(status) == 0, status
-print("native child peak RSS KiB", usage.ru_maxrss)
+for _ in range(max(1,trials)):
+    subprocess.run(["../sample"],check=True)
 
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -25,12 +28,24 @@ with ThreadingHTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler) as http, sy
         "--enable-unsafe-webgpu", "--enable-features=Vulkan",
         "--use-vulkan=swiftshader", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
     ])
-    page = browser.new_page()
-    page.goto(f"http://127.0.0.1:{http.server_port}/")
-    page.locator("input").set_input_files(["manifest.json","mesh.bmas","clip.bmas",
-                                          "material.json","texture.bmas"])
-    print(browser.version,page.evaluate("""async () => (await import('./draw.js')).prepare(
-        document.querySelector('input').files,document.querySelector('canvas'))"""))
+    samples = []
+    for i in range(trials+1):
+        page = browser.new_page()
+        page.goto(f"http://127.0.0.1:{http.server_port}/")
+        page.locator("input").set_input_files(["manifest.json","mesh.bmas","clip.bmas",
+                                              "material.json","texture.bmas"])
+        result = page.evaluate("""async verify => (await import('./draw.js')).prepare(
+            document.querySelector('input').files,document.querySelector('canvas'),verify)""", i == trials)
+        if i == trials:
+            del result["metrics"]  # Includes deliberate corruption
+            print(browser.version,result)
+            break
+        print("browser",result["metrics"])
+        samples.append(result["metrics"])
+        page.evaluate("release()")
+        page.close()
+    if samples:
+        print("median", {k:median(x[k] for x in samples) for k in samples[0]})
     shots = []
     for pose in (0,1,0):
         page.evaluate("i => draw(i)",pose)
