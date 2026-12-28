@@ -1,0 +1,63 @@
+namespace demo
+
+/// A separate rig has a longer upper link, shorter lower link, an extra
+/// tip socket, and parent-first node order. The source GLB is child-first.
+priv fn check_retarget() fails { bloodshot.Error, animation.SkinError, bloodshot.RigError } {
+    let bytes = hinge()
+    let source = assets.load_skin(bytes.view_of(),2,0,.Some(0))?
+    let zero = bloodshot.v3(0.0,0.0,0.0)
+    let elbow = bloodshot.v3(1.5,0.0,0.0)
+    let lower = bloodshot.v3(0.75,0.0,0.0)
+    let inverse = bloodshot.Transform3D.at(elbow.mul(-1.0))
+    let target = bloodshot.SkinAsset {
+        mesh:bloodshot.Mesh3D {}, order:[0,1,2], tangents:[], influences:[], tracks:[]
+        nodes:[
+            bloodshot.SkinNode { local:bloodshot.Transform3D {} },
+            bloodshot.SkinNode { parent:.Some(0), local:bloodshot.Transform3D.at(elbow) },
+            bloodshot.SkinNode { parent:.Some(1), local:bloodshot.Transform3D.at(lower) }
+        ]
+        joints:[bloodshot.SkinJoint { node:0 },bloodshot.SkinJoint { node:1,inverse_bind:inverse }]
+    }
+    let axes = bloodshot.RigidQuat { x:0.70710678,w:0.70710678 }
+    let links = [
+        animation.RetargetLink { source:1,target:0,parent_axes:axes,travel:0.5 },
+        animation.RetargetLink { source:0,target:1,joint_axes:axes }
+    ]
+    let empty = animation.LocalPose { translation:zero }
+    let rest = [empty;3]
+    let neutral = [empty;3]
+    let sample = [empty;3]
+    let mapped = [empty;3]
+    let blended = [empty;3]
+    let world = [bloodshot.Transform3D {};3]
+    let palette = [bloodshot.Transform3D {};2]
+    let position = [zero]
+    let rows = [bloodshot.Influence { joints:[1u64;4],weights:[1.0f32,0.0,0.0,0.0] }]
+    let edge = animation.Transition { source:0,destination:1,start:0.0,duration:1.0 }
+    animation.sample_locals(source,0.0,mut rest)?
+    animation.sample_locals(target,0.0,mut neutral)?
+    let before = std.perf.heap_allocs()
+    for i in 0u64..91u64 {
+        let time = i.to_f32()/60.0
+        animation.sample_locals(source,time,mut sample)?
+        animation.retarget(rest,sample,neutral,links,mut mapped)?
+        animation.blend_locals(neutral,mapped,animation.transition(edge,time)?.weight,[],mut blended)?
+        animation.pose_skin(target,blended,mut world,mut palette)?
+        let s = if time < 1.0 { time*time } else { time }
+        let angle = s*std.f32.PI*0.5
+        let tip = bloodshot.v3(1.5+0.75*std.f32.cos(angle),-0.5*s,0.75*std.f32.sin(angle))
+        assert world[2].origin.sub(tip).length() < 0.00001
+        animation.skin_positions([elbow.add(lower)],rows,palette,mut position)?
+        assert position[0].sub(tip).length() < 0.00001
+        // Resolve the same target with a different, caller-chosen bend plane.
+        let ik = animation.reach3d(world[0].origin,tip,bloodshot.v3(0.0,1.0,0.0),
+            1.5,0.75,bloodshot.TwoBoneOptions {})?
+        animation.skin_positions([elbow.add(lower)],rows,[ik.upper,ik.lower.compose(inverse)],mut position)?
+        assert position[0].sub(tip).length() < 0.00001
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+test "independent retargeted and IK palettes reach the analytic socket" {
+    check_retarget()?
+}
