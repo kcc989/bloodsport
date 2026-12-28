@@ -571,6 +571,13 @@ function mount(canvas, emit, config, {coalesced=false, positions=false, manageSi
     return {status:1, words:Int32Array.of(-1, 0, screen.width, screen.height, 0,
                                          screen.availWidth, screen.availHeight)};
   };
+  // Reconcile missed notifications at an application boundary. This samples
+  // DOM focus only. It cannot detect an OS switch hidden by focus emulation.
+  detach.refreshFocus = () => {
+    if (options.signal.aborted) return false;
+    focus();
+    return !options.signal.aborted && focused;
+  };
   detach.suspended = suspended;
   detach.nowNs = nowNs;
   detach.clockCorrections = () => backward;
