@@ -33,7 +33,7 @@ PROFILE = """async () => {
         return instance.exports;
     }
     const rows = [];
-    for (const count of [50, 500, 4096, 97]) {
+    for (const count of [50, 500, 4096, 97, 128]) {
         const times = [];
         const solver = await load("solver");
         const app = await load("profile", {...solver, profile_mark(phase) {
@@ -63,7 +63,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             page.goto(f"http://127.0.0.1:{server.server_port}/profile")
             print("Chromium", browser.version)
             for n, median, p95 in page.evaluate(PROFILE):
-                print(f"{n} bodies: frame ms p50={median:.3f} p95={p95:.3f}")
+                print(f"{n} {'controllers' if n == 128 else 'bodies'}: frame ms p50={median:.3f} p95={p95:.3f}")
             browser.close()
     finally:
         server.shutdown()

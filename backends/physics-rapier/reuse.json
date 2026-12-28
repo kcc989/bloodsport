@@ -50,6 +50,14 @@
         "4096": {"p50": 7544921, "p95": 13976718}
       }
     },
+    "controller_frames": {
+      "fixture": "examples/physics/actors.blood",
+      "host": "Linux x86_64 Intel Xeon Platinum 8573C",
+      "controllers": 128, "shared_boxes": 8,
+      "warmup": 10, "samples": 60,
+      "native_ns": {"p50": 461626, "p95": 547286},
+      "chromium_156.0.8078.79_wasm_ms": {"p50": 0.745, "p95": 1.640}
+    },
     "mixed_blood_frames": {
       "fixture": "examples/physics/mixed.blood",
       "host": "Linux x86_64 Intel Xeon Platinum 8573C",

@@ -1,0 +1,80 @@
+namespace drop_demo
+
+// The host owns the capsule center, half-segment and input. Only the support is simulated.
+priv fn build_course(w: physics.World, mode: u32) -> bool needs { physics.Solver } fails { std.NotFound } {
+    if mode == 1 {
+        let deck = w.add(physics.Description { motion: .Dynamic, shape: .Box { half: physics.Vector { x: 3.0,y: 0.2,z: 3.0 } } }).get()?
+        return w.set_locks(deck,physics.AxisLocks { x: true,y: true,z: true,rotation_x: true,rotation_z: true }) &&
+            w.set_state(deck,physics.BodyState { position: physics.Vector { y: -0.2 },
+                rotation: physics.Rotation { x: 0.0,y: 0.0,z: 0.0,w: 1.0 },linear: physics.Vector {},angular: physics.Vector { y: 1.5 } })
+    }
+    let floor = w.add(physics.Description { motion: .Fixed, position: physics.Vector { x: 4.0,y: -0.2 },
+        shape: .Box { half: physics.Vector { x: 6.0,y: 0.2,z: 2.0 } } }).get()?
+    let _ = w.add_collider(floor,physics.Attachment { offset: physics.Vector { x: -2.0,y: 0.3 },
+        shape: .Box { half: physics.Vector { x: 1.0,y: 0.1,z: 2.0 } } }).get()?
+    let _ = w.add_collider(floor,physics.Attachment { offset: physics.Vector { x: 0.0,y: 0.45 },
+        shape: .Box { half: physics.Vector { x: 1.0,y: 0.25,z: 2.0 } } }).get()?
+    let _ = w.add_collider(floor,physics.Attachment { offset: physics.Vector { x: 3.5,y: 1.65 },
+        shape: .Box { half: physics.Vector { x: 1.0,y: 0.1,z: 2.0 } } }).get()?
+    true
+}
+
+@export("lab_open")
+pub fn lab_open(mode: u32) -> u32 {
+    if mode > 1 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let ok = try { build_course(w,mode)? } catch { std.NotFound {} => false }
+            if !ok { let _ = w.close(); return 0 }
+            w.host_token()
+        } catch { std.NotFound {} => 0u32 }
+    }
+}
+
+@export("lab_tick")
+pub fn lab_tick(id: u32, dx: f32, half: f32, step: f32, mut out: [f32]) -> u32 {
+    if out.len() != 10 || !(std.f32.abs(dx) <= 0.25 && half >= 0.25 && half <= 0.75 && step >= 0.0 && step <= 0.6) { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.from_host_token(id).get()?
+            let p = physics.Vector { x: out[0], y: out[1], z: out[2] }
+            let cap = physics.Capsule { radius: 0.25,half_segment: out[3],step_height: step,snap: 0.55 }
+            let blocked = 0.0f32
+            if half != out[3] {
+                match w.resize_capsule(cap.clone(),p.clone(),half) {
+                    .Some(next) => { p = next; cap.half_segment = half }
+                    .None => { blocked = 1.0 }
+                }
+            }
+            let body = w.body_at(0).get()?
+            let before = w.capture(body).get()?
+            let support = w.ground(cap.clone(),p.clone(),0.04)
+            if !w.step(1.0/60.0,2) { return 0 }
+            let carry = match support {
+                .Some(g) => if g.walkable && g.hit.body == body { w.point_delta(body,before,p.clone()).get()? } else { physics.Vector {} }
+                .None => physics.Vector {}
+            }
+            let m = w.move_capsule(cap.clone(),p.clone(),physics.Vector { x: dx+carry.x,y: -0.04,z: carry.z },1.0/60.0).get()?
+            p.x = p.x+m.displacement.x
+            p.y = p.y+m.displacement.y
+            p.z = p.z+m.displacement.z
+            out[0] = p.x
+            out[1] = p.y
+            out[2] = p.z
+            out[3] = cap.half_segment
+            out[4] = blocked
+            out[5] = w.rotation(body).get()?.y
+            match w.ground(cap,p,0.1) {
+                .Some(g) => {
+                    out[6] = g.hit.normal.x
+                    out[7] = g.hit.normal.y
+                    out[8] = g.hit.normal.z
+                    out[9] = g.hit.distance
+                }
+                .None => { out[6] = 0.0; out[7] = 0.0; out[8] = 0.0; out[9] = -1.0 }
+            }
+            1u32
+        } catch { std.NotFound {} => 0u32 }
+    }
+}

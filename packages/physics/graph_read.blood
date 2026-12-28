@@ -121,7 +121,7 @@ priv fn take_child(data: [u8], mut i: u64) -> GraphChild fails { std.NotFound } 
 }
 
 pub fn SceneGraph.decode(data: [u8]) -> Option<SceneGraph> {
-    if data.len() < 48 || data.len() > 5242880 || word_at(data,0) != 0x43535042 || word_at(data,4) != 2 { return .None }
+    if data.len() < 48 || data.len() > 5242880 || word_at(data,0) != 0x43535042 || (word_at(data,4) != 2 && word_at(data,4) != 3) { return .None }
     let n = word_at(data,8).to_u64()
     let m = word_at(data,24).to_u64()
     if n > 4096 || m > 4096 || 48 + 76*n + 40*m > data.len() { return .None }
@@ -165,8 +165,23 @@ pub fn SceneGraph.decode(data: [u8]) -> Option<SceneGraph> {
             let link = take_link(data,mut i)?
             joints.push(GraphJoint { key, first, second, link: move link })
         }
+        let contacts = Vec.with_capacity<GraphContact>(0)
+        if word_at(data,4) == 3 {
+            let count = take_word(data,mut i)?.to_u64()
+            if count == 0 || count > 4096 || i+36*count != data.len() { return .None }
+            for _ in 0u64..count {
+                let first = take_word(data,mut i)?
+                let second = take_word(data,mut i)?
+                let left = take_word(data,mut i)?
+                let right = take_word(data,mut i)?
+                let friction = take_float(data,mut i)?
+                let restitution = take_float(data,mut i)?
+                let surface_velocity = take_vec(data,mut i)?
+                contacts.push(GraphContact { first,second,left,right,rule: ContactRule { friction,restitution,surface_velocity } })
+            }
+        }
         if i != data.len() { return .None }
-        let s = SceneGraph { gravity: vec_at(data,12), settings, bodies: move bodies, joints: move joints }
+        let s = SceneGraph { gravity: vec_at(data,12), settings, contacts: move contacts, bodies: move bodies, joints: move joints }
         if !valid_graph(s) { return .None }
         .Some(move s)
     } catch { std.NotFound {} => .None }

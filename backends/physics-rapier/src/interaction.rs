@@ -157,6 +157,7 @@ pub extern "C" fn bsp_detach(w: u32, key: u32) -> u32 {
 }
 
 pub(super) struct Sweep {
+    point: Vector<Real>,
     token: u64,
     body: u32,
     distance: f32,
@@ -394,6 +395,7 @@ fn query_shape(
             if overlap != 0 {
                 match intersection_test(&pos, shape, co.position(), co.shape()) {
                     Ok(true) => s.hits.push(Sweep {
+                        point: Vector::zeros(),
                         token: super::colliders::token(h),
                         body,
                         distance: 0.,
@@ -413,6 +415,7 @@ fn query_shape(
                     ShapeCastOptions::with_max_time_of_impact(1.),
                 ) {
                     Ok(Some(hit)) => s.hits.push(Sweep {
+                        point: (co.position() * hit.witness1).coords,
                         token: super::colliders::token(h),
                         body,
                         distance: hit.time_of_impact * length,
@@ -442,6 +445,7 @@ pub extern "C" fn bsp_hit(w: u32, index: u32, field: u32) -> u32 {
             0 => hit.body,
             1 => hit.distance.to_bits(),
             2..=4 => hit.normal[(field - 2) as usize].to_bits(),
+            5..=7 => hit.point[(field - 5) as usize].to_bits(),
             _ => return None,
         })
     })
