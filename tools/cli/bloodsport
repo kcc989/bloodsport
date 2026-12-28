@@ -184,6 +184,8 @@ def main():
     mode.add_argument("--stream")
     mode.add_argument("--schema", action="store_true")
     mode.add_argument("--list", action="store_true")
+    mode.add_argument("--timeline", action="store_true", help="one compact record per action")
+    mode.add_argument("--breakpoint", help="first matching JSON assertion without tick, including snapshot")
     mode.add_argument("--snapshot", type=int, help="show post-tick snapshot")
     inspect.add_argument("--ticks", default="0:99999", help="inclusive start:end")
 
@@ -222,6 +224,7 @@ def main():
     record_cmd.add_argument("--adapter", type=Path, required=True)
     record_cmd.add_argument("--suite", type=Path, required=True)
     record_cmd.add_argument("--output", type=Path, required=True)
+    record_cmd.add_argument("--breakpoint", help="end after the first matching JSON assertion without tick")
     record_cmd.add_argument("--name", default="session")
     reduce = subs.add_parser("reduce", help="reduce an exactly reproducible native assertion failure")
     reduce.add_argument("--bundle", type=Path, required=True)
@@ -280,6 +283,14 @@ def main():
     if args.command == "new":
         return projects.create(args.directory, args.template)
     if args.command == "describe" and not args.project:
+        registrations = {}
+        for path in Path(__file__).with_name("players").glob("*.json"):
+            suite = json.loads(path.read_bytes())
+            if "record_actions" in suite:
+                for name in suite.get("record_players", [path.stem]):
+                    if name in registrations:
+                        raise ValueError("duplicate recording player")
+                    registrations[name] = path.name
         print(json.dumps(dict(discovery=["api", "schema"], browser_protocol="bloodsport.browser.1",
                               inspector_protocol="bloodsport.inspector.1",
                               pixel_protocol="bloodsport.failure-pixels.1",
@@ -287,9 +298,7 @@ def main():
                               project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
                               play_profile="bloodsport.play-profile.1",
                               record_protocol="bloodsport.record.1",
-                              record_players=sorted(path.stem for path in
-                                  Path(__file__).with_name("players").glob("*.json")
-                                  if "record_actions" in json.loads(path.read_bytes())),
+                              record_players=sorted(registrations), record_suites=registrations,
                               players=sorted(path.name for path in
                                              Path(__file__).with_name("players").iterdir()
                                              if path.is_file() and not path.suffix),
@@ -375,6 +384,10 @@ def main():
                 print(json.dumps(ticks[args.snapshot]["snapshot"]))
                 return
             lo, hi = map(int, args.ticks.split(":"))
+            if args.timeline or args.breakpoint is not None:
+                for row in recordings.timeline(trace, lo, hi, args.breakpoint):
+                    print(adapters.canonical(row))
+                return
             samples = list(recordings.samples(trace, lo, hi, args.stream))
             if not samples:
                 raise ValueError("no samples in requested stream and range")

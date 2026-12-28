@@ -69,7 +69,7 @@ also work outside explicit passes with their original clear behavior.
 A stored single-sample `depth_texture` binds as `texture_depth_2d` for
 `textureLoad`. Binding a depth view before the first write is fine. Reading
 an unstored, discarded or currently attached depth view fails preflight.
-This does not expose stencil sampling or comparison samplers.
+[Canopy](CANOPY.md) adds comparison sampling for depth. Stencil sampling remains unsupported.
 
 ## Native keyboard controls
 

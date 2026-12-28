@@ -10,6 +10,7 @@ import time
 
 import adapters
 import scenarios
+import recordings
 import timeline
 
 
@@ -47,7 +48,7 @@ def frame_hash(image):
     return hashlib.sha256(data).hexdigest()
 
 
-def capture(proc, app, schema, actions, folder):
+def capture(proc, app, schema, actions, folder, condition):
     frames = {}
     wire = receive(proc)
     if not adapters.valid_hash(json.loads(wire)):
@@ -66,6 +67,12 @@ def capture(proc, app, schema, actions, folder):
             break
         if request == {"op": "get"}:
             send(event="latest", sample=last)
+            continue
+        if type(request) is dict and set(request) == {"op", "tick"} and request["op"] == "snapshot":
+            index = request["tick"]
+            if type(index) is not int or not 0 <= index < len(inputs):
+                raise ValueError("expected an already recorded tick")
+            send(event="snapshot", tick=index, snapshot=trace["ticks"][index]["snapshot"])
             continue
         if (type(request) is not dict or set(request) - {"expect"} != {"input"}
                 or type(request["input"]) is not str or request["input"] not in actions
@@ -93,7 +100,11 @@ def capture(proc, app, schema, actions, folder):
         last = dict(tick=i, action=action, observations=sample["streams"], checks=checks,
                     state_hash=sample["state_hash"], frame=image.name,
                     frame_sha256=frames[image])
+        if condition is not None:
+            last["breakpoint"] = recordings.matches(trace, i, condition)
         send(event="sample", sample=last)
+        if last.get("breakpoint"):
+            break
     if trace is None:
         raise ValueError("session ended without inputs")
     return trace, dict(inputs=inputs, expect=expected), frames
@@ -113,6 +124,7 @@ def run(args, reserved):
             if type(rule) is not dict or "tick" in rule:
                 raise ValueError("session assigns assertion ticks")
             scenarios.validate_assertion(dict(rule, tick=0), {"inputs": [name]}, schema)
+    rule = recordings.condition(args.breakpoint, schema)
     binary = args.adapter.resolve(strict=True)
     identity = hashlib.sha256(binary.read_bytes()).hexdigest()
     args.output.mkdir(parents=True)
@@ -120,7 +132,7 @@ def run(args, reserved):
     with subprocess.Popen([binary, "--interactive"], env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
-            trace, case, frames = capture(proc, app, schema, actions, args.output)
+            trace, case, frames = capture(proc, app, schema, actions, args.output, rule)
         finally:
             proc.stdin.close()
             try:
@@ -145,5 +157,11 @@ def run(args, reserved):
         error = f"{args.name}: {row['stream']} mismatch at tick {row['tick']}"
         details = dict(scenario=args.name, error=error, adapter_sha256=identity)
         (args.output / "failure.json").write_text(adapters.canonical(details) + "\n")
-    send(event="finished", inputs=len(case["inputs"]), assertions=len(checks), failures=len(failed))
+    summary = dict(inputs=len(case["inputs"]), assertions=len(checks), failures=len(failed))
+    if rule is not None:
+        final = len(trace["ticks"]) - 1
+        hit = final if recordings.matches(trace, final, rule) else None
+        summary["breakpoint_tick"] = hit
+        (args.output / "breakpoint.json").write_text(adapters.canonical(dict(rule=rule, tick=hit)) + "\n")
+    send(event="finished", **summary)
     return int(bool(failed))
