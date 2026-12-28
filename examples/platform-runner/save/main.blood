@@ -1,0 +1,37 @@
+namespace runner_save
+
+pub enum Error { DestinationRequired,InvalidRecording,Unavailable,InvalidPath,Exists,Denied,Failed }
+
+priv fn reject(reason:platform.SaveError) fails { Error } {
+    match reason {
+        .Unsupported => fail Error.Unavailable
+        .Exists => fail Error.Exists
+        .Invalid => fail Error.InvalidPath
+        .Denied => fail Error.Denied
+        _ => fail Error.Failed
+    }
+}
+
+/// No raw Fs capability. Only this entry point chooses a destination.
+pub fn main() needs { std.sys.Stdio,std.sys.Env } fails { std.sys.IoError,Error } {
+    let args = std.os.args_bytes()
+    if args.len()!=1 { fail Error.DestinationRequired }
+    let input_bytes = std.sys.Stdio.read_all_bytes(16401)?
+    let n = input_bytes.view_of().len()
+    if n>16400 || input.rebase_recording(mut input_bytes.slice_mut(0u64,n),0u64) is .None {
+        fail Error.InvalidRecording
+    }
+    provide { platform_native.SavePicker,platform_native.SaveOutput } {
+        if !platform_native.export_routes().create_new { fail Error.Unavailable }
+        match platform_native.select_new(args[0].view_of()) {
+            .Selected { target } => {
+                match platform_native.save_new(move target,input_bytes.view_of()) {
+                    .Saved {used} => std.sys.Stdio.write_out("Saved $used bytes\n")?
+                    .Rejected {reason} => reject(reason)?
+                    .DownloadRequested => fail Error.Failed
+                }
+            }
+            .Rejected {reason} => reject(reason)?
+        }
+    }
+}

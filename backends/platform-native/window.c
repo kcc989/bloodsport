@@ -120,7 +120,22 @@ uint32_t bs_window_open(int32_t width, int32_t height) {
     return bs_window_create(width, height, 1);
 }
 
-uint64_t bs_window_now_ns(void) { return SDL_GetTicks64() * 1000000ULL; }
+// Reserve zero in the poll ABI for "no event". The high endpoint leaves
+// room for the sentinel offset even when a synthetic clock saturates.
+static uint64_t tick_ns(uint64_t ms) {
+    if (ms>(UINT64_MAX-1)/1000000ULL) return UINT64_MAX-1;
+    return ms*1000000ULL;
+}
+
+uint64_t bs_window_now_ns(void) { return tick_ns(SDL_GetTicks64()); }
+
+// SDL2 event stamps wrap every 2^32 ms. Use the nearest past half-cycle.
+// Future or ambiguous samples use arrival time, preserving queue order.
+static uint64_t event_ms(uint64_t now, uint32_t raw, uint64_t previous) {
+    uint32_t age = (uint32_t)now - raw;
+    uint64_t stamp = age<=INT32_MAX && age<=now ? now-age : now;
+    return stamp>previous ? stamp : previous;
+}
 
 static bool suspended(const Slot *s) {
     return background || s->minimized || s->obscured;
@@ -437,11 +452,8 @@ static int pump(void) {
         words[2] = b;
         words[3] = (int32_t)device;
         words[4] = (int32_t)(device >> 32);
-        uint64_t now = SDL_GetTicks64();
-        uint32_t age = (uint32_t)now - e.common.timestamp;
-        uint64_t stamp = age <= now ? now - age : now;
-        if (stamp > last_ms) last_ms = stamp;
-        record.stamp = last_ms * 1000000ULL + 1;
+        last_ms = event_ms(SDL_GetTicks64(), e.common.timestamp, last_ms);
+        record.stamp = tick_ns(last_ms) + 1;
         for (size_t i = 0; i < MAX_WINDOWS; ++i) {
             Slot *s = &slots[i];
             if (!s->window || (!broadcast && s != target)) continue;

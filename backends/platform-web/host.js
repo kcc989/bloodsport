@@ -487,3 +487,90 @@ export function attachClipboard() {
     close(){ closed = true; lifetime.abort(); }
   };
 }
+
+// Explicit exports only. No ambient directory, retained handles or silent
+// fallback from a dismissed picker to a download. See platform.save_result.
+export function attachExports() {
+  let closed = false, busy = false, generation = 0;
+  const lifetime = new AbortController();
+  const invalidate = () => { generation++; };
+  window.addEventListener("pagehide", invalidate, {signal:lifetime.signal});
+  const urls = new Set();
+  function release(url) {
+    if (urls.delete(url)) URL.revokeObjectURL(url);
+  }
+  function routes() {
+    return {
+      save_picker: !closed && window.isSecureContext && typeof window.showSaveFilePicker === "function",
+      download: !closed && "download" in document.createElement("a") &&
+        typeof URL.createObjectURL === "function" && typeof URL.revokeObjectURL === "function"
+    };
+  }
+  function validate(event,name,bytes) {
+    if (closed) return -5;
+    if (busy) return -7;
+    if (!(event instanceof Event) || !event.isTrusted || !event.eventPhase ||
+        !(event.type === "click" || (event.type === "keydown" && !event.repeat)) ||
+        !navigator.userActivation?.isActive || document.hidden || !document.hasFocus()) return -4;
+    if (!(bytes instanceof Uint8Array) || typeof name !== "string" || !name ||
+        name.length > 255 || /[\\/:*?"<>|\x00-\x1f\uD800-\uDFFF]|[. ]$/u.test(name)) return -2;
+    if (bytes.byteLength > 16777216) return -9;
+    return 0;
+  }
+  function failure(error) {
+    if (error?.name === "AbortError") return -8;
+    if (["SecurityError","NotAllowedError"].includes(error?.name)) return -4;
+    if (error?.name === "NoModificationAllowedError") return -7;
+    return -1;
+  }
+  function download(event,name,bytes) {
+    const error = validate(event,name,bytes);
+    if (error) return error;
+    if (!routes().download) return -6;
+    let url;
+    try {
+      const link = document.createElement("a");
+      url = URL.createObjectURL(new Blob([bytes],{type:"application/octet-stream"}));
+      urls.add(url);
+      link.href = url;
+      link.download = name;
+      link.click();
+      setTimeout(()=>release(url),1000);
+      return -10; // Browser accepts a request. Completion is not observable.
+    } catch (error) { release(url); return failure(error); }
+  }
+  async function saveAs(event,name,bytes) {
+    const error = validate(event,name,bytes);
+    if (error) return error;
+    if (!routes().save_picker) return -6;
+    busy = true;
+    const ticket = generation;
+    const stopped = () => closed ? -5 : ticket !== generation ? -8 : 0;
+    let writer;
+    try {
+      // Snapshot before any await, including possible WASM memory growth.
+      const payload = new Blob([bytes],{type:"application/octet-stream"});
+      const handle = await window.showSaveFilePicker({suggestedName:name});
+      if (stopped()) return stopped();
+      writer = await handle.createWritable({keepExistingData:false,mode:"exclusive"});
+      if (stopped()) return stopped();
+      await writer.write(payload);
+      if (stopped()) return stopped();
+      await writer.close(); // Commit has started. Report its outcome even on later teardown.
+      writer = null;
+      return payload.size;
+    } catch (error) { return stopped() || failure(error); }
+    finally {
+      if (writer) { try { await writer.abort(); } catch { /* already closed */ } }
+      busy = false;
+    }
+  }
+  return {
+    routes, download, saveAs, cancel:invalidate,
+    close() {
+      closed = true;
+      lifetime.abort();
+      for (const url of urls) release(url);
+    }
+  };
+}

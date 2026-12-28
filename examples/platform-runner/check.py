@@ -99,6 +99,70 @@ def native(mixed=False):
         x.XCloseDisplay(d)
 
 
+def verify_exports(page,recording,raw):
+    # Browser download and native CLI normalize only timestamps, never event order.
+    assert struct.unpack_from("<Q",recording,16)[0]==0
+    target=Path.cwd()/"saved.bsir"
+    sp.run(["./save",target],input=raw,check=True)
+    saved=target.read_bytes()
+    assert len(saved)==len(raw) and replay(saved)==replay(raw)
+    first=struct.unpack_from("<Q",raw,16)[0]
+    for i in range(16,len(raw),32):
+        assert struct.unpack_from("<Q",saved,i)[0]==struct.unpack_from("<Q",raw,i)[0]-first
+        assert saved[i+8:i+32]==raw[i+8:i+32]
+    for path,data in [(target,recording),("relative.bsir",raw),(target.with_name("bad"),raw[:-1])]:
+        assert sp.run(["./save",path],input=data,capture_output=True).returncode!=0
+    assert target.read_bytes()==saved and not Path("relative.bsir").exists() and not Path("bad").exists()
+    duplicate=target.with_name("again.bsir")
+    sp.run(["./save",duplicate],input=recording,check=True)
+    assert duplicate.read_bytes()==recording
+
+    # A test-only picker supplies a real file handle from the disposable Chromium
+    # context. The production adapter never chooses a directory on its own.
+    page.evaluate("""async()=>{
+      const root=await navigator.storage.getDirectory();
+      window.fixture=await root.getFileHandle("test.bsir",{create:true});
+      window.picks=0;
+      Object.defineProperty(window,"showSaveFilePicker",{configurable:true,writable:true,
+          value:async()=>{picks++; return fixture}});
+      document.querySelector("#picker").disabled=false;
+    }""")
+    page.evaluate("document.querySelector('#picker').click()")
+    page.get_by_text("Permission denied",exact=True).wait_for()
+    assert page.evaluate("picks")==0
+    page.click("#picker")
+    page.wait_for_function("document.querySelector('#exportStatus').textContent.startsWith('Saved ')")
+    contents=page.evaluate("async()=>Array.from(new Uint8Array(await (await fixture.getFile()).arrayBuffer()))")
+    assert bytes(contents)==recording
+    page.evaluate("""()=>{window.showSaveFilePicker=async()=>{throw new DOMException('Denied','NotAllowedError')}}""")
+    page.click("#picker")
+    page.get_by_text("Permission denied",exact=True).wait_for()
+    page.evaluate("""()=>{window.showSaveFilePicker=()=>new Promise(r=>window.completePick=r)}""")
+    page.click("#picker")
+    page.click("#cancelSave")
+    page.evaluate("completePick(fixture)")
+    page.get_by_text("Save cancelled",exact=True).wait_for()
+    page.evaluate("""async()=>{
+      const {attachExports}=await import("./host.js");
+      const adapter=attachExports();
+      window.results=[];
+      window.showSaveFilePicker=async()=>({createWritable:async()=>({
+        write:async()=>{adapter.close()},close:async()=>results.push("commit"),
+        abort:async()=>results.push("abort")
+      })});
+      document.querySelector("#picker").onclick=async e=>{
+        results.push(adapter.download(e,"../bad",new Uint8Array()));
+        results.push(adapter.download(e,"too-big",new Uint8Array(16777217)));
+        const task=adapter.saveAs(e,"data",new Uint8Array([1]));
+        results.push(adapter.download(e,"busy",new Uint8Array()));
+        results.push(await task);
+      };
+    }""")
+    page.click("#picker")
+    page.wait_for_function("results.join(',')==='-2,-9,-7,abort,-5'")
+    print("Save: real download, browser file stream, permissions, cancellation, cleanup and native parity passed")
+
+
 server=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="public"))
 Thread(target=server.serve_forever,daemon=True).start()
 with sync_playwright() as pw:
@@ -115,7 +179,9 @@ with sync_playwright() as pw:
     assert profile==sp.check_output(["./replay"],input=b"ABC")
     page.reload()
     page.wait_for_selector("canvas[data-score='0']")
-    page.set_input_files("#load","keys.bsip")
+    with page.expect_file_chooser() as selection:
+        page.click("#load")
+    selection.value.set_files("keys.bsip")
     page.wait_for_function("document.querySelector('select').value==='4'")
     Path("large").write_bytes(profile+b"x")
     page.set_input_files("#load","large")
@@ -224,6 +290,7 @@ with sync_playwright() as pw:
     page.set_input_files("#inspect","native-pad.bsir")
     page.get_by_text("North 2 South 1",exact=True).wait_for()
     print("SDL virtual pads and Chromium Gamepad fixture: claim, cutoff, chord, reconnect, replay passed")
+    verify_exports(page,padlog,pointer)
     assert not errors,errors
     browser.close()
 server.shutdown()
