@@ -1,0 +1,55 @@
+namespace pilot
+
+@export("pilot_abi")
+pub fn abi() -> u32 { 65536 }
+
+priv fn fly(world: physics.World, mut output: [f32], steer: bool) -> u32
+    needs { physics.Solver, bloodsport.nav.Detour } fails { std.NotFound } {
+    let zero = bloodsport.nav.Point { x: 0.0, z: 0.0 }
+    let post = bloodsport.nav.Point { x: 0.0, z: 0.15 }
+    let obstacle = world.add(physics.Description {
+        motion: .Fixed, shape: .Ball { radius: 0.45 }
+        position: physics.Vector { x: post.x, z: post.z }
+    }).get()?
+    let body = world.add(physics.Description {
+        motion: .Dynamic, shape: .Ball { radius: 0.2 }
+        position: physics.Vector { x: -2.5 }
+    }).get()?
+    let stopped = bloodsport.nav.Motion {
+        position: post, desired: zero, velocity: zero, radius: 0.5 }
+    let walls = [bloodsport.nav.Segment { a: zero, b: zero }]
+    for tick in 0..180 {
+        let p = world.position(body).get()?
+        let v = world.velocity(body).get()?
+        let desired = bloodsport.nav.Point { x: 2.0, z: 0.0 }
+        let self_motion = bloodsport.nav.Motion {
+            position: bloodsport.nav.Point { x: p.x, z: p.z }
+            velocity: bloodsport.nav.Point { x: v.x, z: v.z }
+            desired, radius: 0.25 }
+        let speed = if steer {
+            bloodsport.nav.avoid(self_motion, [stopped], walls[0..0],
+                bloodsport.nav.Avoidance { speed: 2.0 }).get()?
+        } else { desired }
+        if !world.set_velocity(body, physics.Vector { x: speed.x, z: speed.z }) ||
+           !world.step(1.0/60.0, 1) { return 0 }
+        let next = world.position(body).get()?
+        output[tick*3] = next.x
+        output[tick*3+1] = next.z
+        output[tick*3+2] = if world.pair(obstacle, body) == .Contact { 1.0 } else { 0.0 }
+    }
+    180
+}
+
+/// The caller selects direct movement or Detour steering. Each run owns its solver.
+@export("pilot_run")
+pub fn run(mut output: [f32], mode: u32) -> u32 {
+    if output.len < 540 || mode > 1 { return 0 }
+    provide { physics.Solver, bloodsport.nav.Detour } {
+        if physics.World.create(physics.Vector {}) is .Some(w) {
+            let count = try { fly(w, mut output, mode == 1)? } catch { _ => 0u32 }
+            if !w.close() { return 0 }
+            return count
+        }
+        0
+    }
+}
