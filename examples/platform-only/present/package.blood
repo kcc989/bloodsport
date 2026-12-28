@@ -1,0 +1,16 @@
+/// The surface test, as a native program. check-desktop.sh and check-windows.sh build it.
+Package {
+    name: "present"
+    entry: "present.main"
+    deps: [
+        Dep { name: "input" }
+        Dep { name: "platform" }
+        Dep { name: "platform_native", allow_ffi: true }
+        Dep { name: "gfx_native", caps: [.Env], allow_ffi: true }
+        Dep { name: "gfx_window", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Env, .Stdio, .Clock]
+    ffi: Ffi {}
+}

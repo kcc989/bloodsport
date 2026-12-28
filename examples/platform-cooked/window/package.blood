@@ -1,0 +1,21 @@
+/// The cooked character in a window, as a native program. run.sh stages it with batch.blood and preview.blood of the web package.
+Package {
+    name: "viewer"
+    entry: "viewer.main"
+    deps: [
+        Dep { name: "skin_stream" }
+        Dep { name: "gfx" }
+        Dep { name: "input" }
+        Dep { name: "platform" }
+        Dep { name: "animation" }
+        Dep { name: "assets" }
+        Dep { name: "bloodshot" }
+        Dep { name: "platform_native", allow_ffi: true }
+        Dep { name: "gfx_native", caps: [.Env], allow_ffi: true }
+        Dep { name: "gfx_window", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Env, .Fs, .Stdio, .Clock]
+    ffi: Ffi {}
+}

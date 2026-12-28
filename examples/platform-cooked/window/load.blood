@@ -1,0 +1,212 @@
+namespace viewer
+
+/// Where the time of a load went, in nanoseconds.
+@derive(Copy)
+priv struct Timing {
+    /// Draws at the first of this many reads, and while a read waits for the disk.
+    budget: u64
+    pulls: u64 = 0
+    /// All time in the reads, with the frames.
+    transport: u64 = 0
+    /// The time in the frames.
+    yielding: u64 = 0
+    /// When the last file ended.
+    eof: Option<u64> = .None
+}
+
+// The results of a load. The other negative ones come from the session and the package of the page.
+const READY: i32 = 1
+const UNCHANGED: i32 = 0
+const NO_MANIFEST: i32 = -2
+const CANCELLED: i32 = -8
+const INVALID: i32 = -11
+const CHANGED: i32 = -13
+const NOT_PINNED: i32 = -14
+const EXPIRED: i32 = -16
+
+priv fn read_manifest(root: platform_native.AssetRoot) -> Option<Vec<u8>> needs { platform_native.AssetFiles } {
+    let bytes = Vec.filled(4096, 0u8)
+    let .Ready(size) = platform_native.read_asset(root, b"manifest.json", mut bytes) else { return .None }
+    if size == 0 { return .None }
+    bytes.truncate(size)
+    .Some(bytes)
+}
+
+priv fn Viewer.is_stopped(v: Viewer) -> bool { v.is_closing || v.is_cancelled || v.wants_reload }
+
+/// Reads the folder again. The clip on the screen changes only if the whole new one is good.
+fn Viewer.load(mut v: Viewer, root: platform_native.AssetRoot, pin: Option<str>) needs { Windowed } fails { Failed } {
+    let start = std.perf.now_ns()
+    let t = Timing { budget: if v.wants_burst { 4 } else { 1 } }
+    let ticket = begin(mut v.batch)
+    expect(ticket != 0, "the load did not start")?
+    let frames = v.frames
+    let manifest = read_manifest(root) ?? []
+    let _ = platform_native.set_title(v.window, "Loading | C cancel")
+    v.is_cancelled = false
+    v.wants_reload = false
+    let begun = std.perf.now_ns()
+    let is_pinned = if pin is .Some(digest) { skin_stream.matches_manifest(manifest, std.bytes.of_str(digest)) } else { true }
+    let is_reused = is_pinned && t.budget > 1 && !v.clip.is_empty() && same(v.batch, v.accepted, manifest) == 1
+    let clip = Clip {}
+    let result = NOT_PINNED
+    if manifest.is_empty() { result = NO_MANIFEST } else if is_pinned { result = v.receive(root, manifest, mut t, is_reused, mut clip)? }
+    let ended = std.perf.now_ns()
+    let is_held = result == READY && v.wants_hold && !v.clip.is_empty()
+    if is_held {
+        result = v.await_approval()?
+        // An old candidate gets no mesh. The commit checks this again, because the upload takes time.
+        if result == READY && (read_manifest(root) ?? []) != manifest { result = CHANGED }
+    }
+    let mesh: Option<u32> = .None
+    let upload = 0u64
+    if result == READY && !is_reused {
+        let stamp = std.perf.now_ns()
+        if clip.pose(0) { mesh = v.list.add_mesh(v.screen.gpu.device, clip.xyz, clip.indices) }
+        if mesh is .None { result = INVALID }
+        upload = std.perf.now_ns() - stamp
+    }
+    if result == READY { result = v.finish(root, ticket, manifest, is_held, is_reused)? }
+    if result == READY && mesh is .Some(id) {
+        if !v.clip.is_empty() { v.list.remove_mesh(v.screen.gpu.device, v.clip.mesh) }
+        clip.mesh = id
+        v.show(move clip, start)
+    } else {
+        let _ = cancel(mut v.batch, ticket)
+        if mesh is .Some(id) { v.list.remove_mesh(v.screen.gpu.device, id) }
+    }
+    let split = t.eof ?? ended
+    let flag = if is_reused { 1u32 } else { 0 }
+    say("Timing start=$start budget=${t.budget} pulls=${t.pulls} reuse=$flag yield=${ms(t.yielding)} read=${ms(t.transport - t.yielding)} verify=${ms(split - begun - t.transport)} finish=${ms(ended - split)} upload=${ms(upload)} total=${ms(std.perf.now_ns() - start)}")
+    say("Revision ${revision(v.batch)}")
+    let state = match result {
+        UNCHANGED => "Unchanged"
+        READY => "Ready"
+        CANCELLED => "Cancelled"
+        EXPIRED => "Expired"
+        _ => "Rejected"
+    }
+    let _ = platform_native.set_title(v.window, "$state | R reload | P pause | 1-4 seek | Space replay | Esc close")
+    say("$state ($result) ${v.clip.indices.len()} indices, ${v.frames - frames} frames during load")
+}
+
+/// Starts the new clip.
+priv fn Viewer.show(mut v: Viewer, move clip: Clip, start: u64) {
+    v.clip = clip
+    v.unseen = .Some(start)
+    v.last_tick = 0
+    v.elapsed = 0
+    v.previous = .None
+    v.is_paused = false
+    v.wants_report = false
+}
+
+/// Accepts the candidate if nothing changed while it was made.
+priv fn Viewer.finish(mut v: Viewer, root: platform_native.AssetRoot, ticket: u64, first: [u8], is_held: bool, is_reused: bool) -> i32 needs { Windowed } fails { Failed } {
+    // The wait for the approval already drew a frame.
+    if !is_held { v.pump()? }
+    let latest = read_manifest(root)
+    if v.is_stopped() { return CANCELLED }
+    let .Some(last) = latest else { return CHANGED }
+    if is_reused { retain(mut v.batch, ticket, first, last, v.accepted) } else { commit(mut v.batch, ticket, first, last, mut v.accepted) }
+}
+
+/// Reads and checks both files. Makes a clip from them, unless the one on the screen is the same.
+priv fn Viewer.receive(mut v: Viewer, root: platform_native.AssetRoot, manifest: [u8], mut t: Timing, is_reused: bool, mut clip: Clip) -> i32 needs { Windowed } fails { Failed } {
+    let session = try { skin_stream.open(manifest)? } catch { _ => return NO_MANIFEST }
+    let result = v.receive_file(root, b"mesh.bmas", 0, mut session, mut t)?
+    if result == READY { result = v.receive_file(root, b"clip.bmas", 1, mut session, mut t)? }
+    if result == READY && !is_reused { result = stage(session, mut clip) }
+    session.close()
+    result
+}
+
+priv fn Viewer.receive_file(mut v: Viewer, root: platform_native.AssetRoot, key: [u8], slot: u64, mut session: skin_stream.Session, mut t: Timing) -> i32 needs { Windowed } fails { Failed } {
+    let .Some(first) = session.next(slot) else { return -15 }
+    let request = match move platform_native.begin_read(root, key, session.size(slot)) {
+        .Started(r) => move r
+        .Rejected(reason) => return session.end(first, .Rejected { reason })
+    }
+    let done = try {
+        let chunk: Vec<u8> = Vec.filled(65536, 0)
+        let result: Option<i32> = .None
+        while result is .None {
+            let .Some(wanted) = session.next(slot) else {
+                result = .Some(-15)
+                continue
+            }
+            let state = v.pull(request, mut chunk, mut t)?
+            if state is .Chunk(used) {
+                if !session.chunk(wanted, chunk[0..used]) { result = .Some(-1) }
+                continue
+            }
+            if slot == 1 && state is .Complete { t.eof = .Some(std.perf.now_ns()) }
+            result = .Some(session.end(wanted, state))
+        }
+        result ?? -1
+    }
+    let is_closed = platform_native.close_read(move request)
+    let result = done?
+    expect(is_closed, "the read did not close")?
+    result
+}
+
+/// Gives the next part of a file. It draws while it waits.
+priv fn Viewer.pull(mut v: Viewer, request: platform_native.AssetRead, mut chunk: [u8], mut t: Timing) -> platform.Transfer needs { Windowed } fails { Failed } {
+    let start = std.perf.now_ns()
+    let draws = t.pulls % t.budget == 0
+    t.pulls += 1
+    let state: platform.Transfer = .Pending
+    while state is .Pending {
+        if draws {
+            let stamp = std.perf.now_ns()
+            v.pump()?
+            t.yielding += std.perf.now_ns() - stamp
+        }
+        if v.is_stopped() {
+            expect(platform_native.cancel_read(request), "the read did not stop")?
+            state = .Cancelled
+            break
+        }
+        state = platform_native.poll_read(request, mut chunk)
+        if state is .Pending && !draws {
+            // One more try inside this budget, and then it draws.
+            std.time.sleep(std.time.millis(1))
+            state = platform_native.poll_read(request, mut chunk)
+            draws = true
+        }
+    }
+    t.transport += std.perf.now_ns() - start
+    state
+}
+
+priv fn stage(session: skin_stream.Session, mut clip: Clip) -> i32 {
+    let sizes = [0u32; 5]
+    let bind = Vec.filled(65536, animation.BindVertex { position: [0.0; 4], normal: [0.0; 4], joints: [0; 4], weights: [0.0; 4] })
+    let poses = Vec.filled(32768, animation.JointMatrix { columns: [0.0; 16] })
+    let indices = Vec.filled(196608, 0u32)
+    let result = prepare(session, mut sizes, mut bind, mut poses, mut indices)
+    if result != READY { return result }
+    let (vertices, joints, ticks) = (sizes[0].to_u64(), sizes[1].to_u64(), sizes[4].to_u64())
+    bind.truncate(vertices)
+    poses.truncate(joints * ticks)
+    indices.truncate(sizes[3].to_u64())
+    clip = Clip { bind, poses, indices, xyz: Vec.filled(3 * vertices, 0.0), joints, ticks }
+    READY
+}
+
+/// Shows the old clip until a key accepts the new one. That needs a frame after the key.
+priv fn Viewer.await_approval(mut v: Viewer) -> i32 needs { Windowed } fails { Failed } {
+    v.is_approved = false
+    let _ = platform_native.set_title(v.window, "Staged | Enter apply | C cancel")
+    let start = std.perf.now_ns()
+    let first = v.frames
+    let result = 0i32
+    while result == 0 {
+        let prior = v.frames
+        v.pump()?
+        result = if v.is_stopped() { CANCELLED } else { gate(v.frames - first, std.perf.now_ns() - start, if v.is_approved && v.frames > prior { 1 } else { 0 }) }
+    }
+    say("Hold frames=${v.frames - first} ms=${ms(std.perf.now_ns() - start)} result=$result")
+    result
+}

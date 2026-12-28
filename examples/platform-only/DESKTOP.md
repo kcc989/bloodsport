@@ -9,7 +9,7 @@ or global input automation are required. Use trusted local dependencies.
 | --- | --- | --- |
 | Linux x86-64 | Xvfb, SDL 2.32.4, synthetic X11 input, Mesa llvmpipe, 120 presents, 620×320 after resize, rooted file suite | Physical display and device behavior |
 | Windows 10/11 x64 | PE32+ links, import checks for seeking, pixel size, HWND handoff and presentation | DLL loading, NTFS restrictions, native events and display |
-| macOS 15 arm64 | Mach-O executable links, references to SDL Metal view creation, pixel size and wgpu surface calls | dyld, filesystem behavior, Cocoa input, Retina scaling and Metal presentation |
+| macOS 15 arm64 | Mach-O link of the file probe | dyld, filesystem behavior, Cocoa input, Retina scaling and Metal presentation |
 
 The file probes reject traversal and link fixtures, cancel and restart a
 bounded request, verify suffix bytes and exercise stale tokens. POSIX tests
@@ -23,25 +23,23 @@ After file checks, a blue window opens. Resize it away from its initial
 size, then press and release Space with the window focused. Keep it visible.
 The program requires both input edges, a resize event, a successful present
 with changed logical and pixel dimensions after input, and at least 120
-presents. It closes the window after releasing the GPU resources and
-checks that the old ID no longer resolves. Check visually that the window
+presents. It closes the window after releasing the GPU resources. Check visually that the window
 brightens. A successful present alone cannot prove a visible image.
 
 Escape or closing early fails the check. The 30-second deadline starts after
 device setup and cannot interrupt a blocked driver. A nonzero result or
 missing final success line means the check is incomplete. Report the stage,
-SDL driver/version, adapter and exit code. The C probe reports 2 for usage
-or version, 3 for window creation, 4 for surface handoff, 5 for an incomplete
-run and 1 for a failed GPU check. The shell or PowerShell wrapper may map
-these to its own failure status. A loader failure before the SDL version
+adapter and exit code. The surface test reports 2 for usage, 3 for window creation, 4 for surface handoff, and 5 for an incomplete
+run. The shell or PowerShell wrapper may map
+these to its own failure status. A loader failure before the first
 line warrants checking library architecture, version and location.
 
 ## Windows
 
 Follow the [cross-link recipe](README.md#experimental-windows-x64-cross-link).
 In a trusted local NTFS directory place `files.exe`, `present.exe`,
-`check-windows-files.ps1` and the matching x64 `SDL2.dll` and
-`wgpu_native.dll` from the pinned [GNU distribution](reuse.json).
+`check-windows-files.ps1` and the matching x64 `SDL2.dll`
+from the pinned [GNU distribution](reuse.json).
 Run in PowerShell with the normal local execution policy.
 
 ```powershell
@@ -55,23 +53,21 @@ or change system policy to get a pass. The optional Blood application
 
 ## Apple Silicon
 
-Use Apple Clang with C2x support, macOS development headers, SDL2.framework
-2.32.4 from the [Metal build inputs](../rig-view/reuse.json) and the
-library that `scripts/bgpu.sh` builds. The script links against their local paths.
+Use Apple Clang with C2x support, macOS development headers, Homebrew's
+`sdl2` and the packages that `scripts/bgpu.sh` installs. Set SDL_PREFIX for
+another SDL2 prefix.
 
 ```sh
-export SDL_FRAMEWORKS=/path/to/frameworks  # contains SDL2.framework
 scripts/bgpu.sh
 export WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
 examples/platform-only/check-desktop.sh --interactive
 ```
 
-To check only the two executable links from Linux, use the same variables,
-Clang 19 and ld64.lld on PATH and run
+To check only the link of the file probe from Linux, put Clang 19 and
+ld64.lld on PATH and run
 `ZIG_LIB_DIR=/path/to/zig-0.14.1/lib examples/platform-only/check-desktop.sh --cross-apple`.
-This uses Zig's Darwin headers and libSystem stubs. It removes both temporary
-binaries without executing them. The separate [Blood app](README.md) uses
-an SDL library prefix instead of the framework.
+This uses Zig's Darwin headers and libSystem stubs. It removes the temporary
+binary without running it. The surface test has no link check for Apple from Linux.
 
 ## Linux and Chromium
 

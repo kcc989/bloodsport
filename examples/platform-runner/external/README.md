@@ -230,11 +230,9 @@ after it. No sleep, display or wall clock drives the replay.
 Pulse does not initialize GPU or audio devices. The following source paths
 refer to the Bloodsport checkout. Add only the adapters your host needs.
 
-- For SDL and wgpu-native, follow `examples/interactive-platform/native.c`.
-  That C host owns a window ID and uses `bs_window_surface` from
-  `backends/platform-native/surface.h`. Use that ownership path if you need
-  the C bridge. Do not extract private IDs from Blood handles. Select a
-  compatible adapter and format, then configure from pixel dimensions.
+- For SDL and bgpu, follow `examples/interactive-platform/window`.
+  `gfx_window.Screen.open` takes the `platform_native` window, and selects
+  a compatible adapter and format. Give `Screen.next` the pixel dimensions.
   In a Blood loop use `platform.plan_surface` to skip missing or suspended
   snapshots. Resize only after draining events. Handle acquisition loss and
   present failures separately. Release views, unconfigure and release the
