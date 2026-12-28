@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Viewport</title>
+<style>
+  body { background:#0c101b; color:#fff; font:16px system-ui; margin:16px }
+  canvas { display:block; touch-action:none; max-width:95vw; margin-bottom:16px }
+  canvas:focus { outline:2px solid #ffe483 }
+</style>
+<canvas tabindex="0" aria-label="Click to focus, then move or touch to inspect the 320 by 180 view"></canvas>
+<button>Pause</button> <output>Loading…</output>
+<script type="module">
+import {attach, Kind} from "./host.js";
+const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d");
+const status = document.querySelector("output");
+const {instance:{exports:api}} = await WebAssembly.instantiateStreaming(fetch("./view.wasm"));
+const addr = api.blood_alloc(80, 16) >>> 0;
+if (!addr) throw Error("Layout allocation failed");
+let x = -1, y = -1, frame;
+const detach = attach(canvas, e => {
+  switch (e.kind) {
+    case Kind.Motion: case Kind.TouchDown: case Kind.TouchMove:
+      x = e.a; y = e.b; break;
+    case Kind.Resize: case Kind.Blur: case Kind.Capture: case Kind.Relative:
+    case Kind.TouchCancel: case Kind.TouchUp:
+      x = y = -1; break;
+  }
+}, {width:640, height:480, high_dpi:true});
+function draw() {
+  frame = requestAnimationFrame(draw);
+  detach.refreshScale();
+  new Int32Array(api.memory.buffer, addr, 12).set(detach.metrics());
+  const state = api.bs_view_layout(addr, 12, x, y, addr+48, 8);
+  const [l,t,w,h,px,py,dx,dy] = new Int32Array(api.memory.buffer, addr+48, 8);
+  ctx.fillStyle = "#101725";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (state < 0) return;
+  ctx.fillStyle = state ? "#48aea0" : "#445470";
+  ctx.fillRect(l,t,w,h);
+  if (state === 2) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(l,t,w,h);
+    ctx.clip();
+    ctx.fillStyle = "#ffe483";
+    ctx.fillRect(px-7,py-7,15,15);
+    ctx.restore();
+  }
+  const text = state === 2 ? dx + ", " + dy : state ? "Move inside the green view" : "Click to focus";
+  if (status.value !== text) status.value = text;
+}
+draw();
+addEventListener("pagehide", event => {
+  if (!event.persisted) { cancelAnimationFrame(frame); detach(); api.blood_free(addr,80); }
+});
+</script>

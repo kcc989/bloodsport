@@ -1,5 +1,7 @@
 # Platform and input proof
 
+See [viewport mapping](viewport/) for aspect fitting, display scaling and pointer hit tests.
+
 See [input pressure, drain policies and replay measurements](BURSTS.md).
 
 See [recording preflight](../../packages/input/COMPATIBILITY.md) and the [external application guide](../../packages/platform/EXTERNAL.md).

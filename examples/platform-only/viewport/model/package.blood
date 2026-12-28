@@ -1,0 +1,5 @@
+Package {
+    name:"view_demo"
+    deps:[Dep {name:"platform"}]
+    ffi:Ffi {symbols:["bs_view_*"]}
+}

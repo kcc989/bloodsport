@@ -1,0 +1,76 @@
+namespace platform
+
+/// Centered framebuffer rectangle for one immutable snapshot of the window.
+@derive(Copy)
+pub struct Viewport {
+    x:i32
+    y:i32
+    width:i32
+    height:i32
+    priv source:Surface
+    priv design_width:i32
+    priv design_height:i32
+}
+
+@derive(Copy, Eq)
+pub enum PointerHit {
+    Outside
+    Margin
+    Content { pixel_x:i32, pixel_y:i32, x:i32, y:i32 }
+}
+
+/// Fit without cropping. Any odd spare pixel goes to the right or bottom.
+pub fn fit_viewport(s:Surface, width:i32, height:i32) -> Option<Viewport> {
+    if s.width<=0 || s.height<=0 || s.pixel_width<=0 || s.pixel_height<=0 ||
+        width<=0 || height<=0 { return .None }
+    let pw = s.pixel_width.to_u64()
+    let ph = s.pixel_height.to_u64()
+    let dw = width.to_u64()
+    let dh = height.to_u64()
+    let wide = pw*dh > ph*dw
+    let w = if wide { (ph*dw/dh).to_i32() } else { s.pixel_width }
+    let h = if wide { s.pixel_height } else { (pw*dh/dw).to_i32() }
+    if w==0 || h==0 { return .None }
+    .Some(Viewport { x:(s.pixel_width-w)/2, y:(s.pixel_height-h)/2, width:w, height:h,
+        source:s, design_width:width, design_height:height })
+}
+
+// Both operands are positive i32 extents. The largest numerator fits in u64.
+priv fn cell_center(i:i32, src:i32, dst:i32) -> i32 {
+    ((2u64*i.to_u64()+1u64)*dst.to_u64()/(2u64*src.to_u64())).to_i32()
+}
+
+/// Absolute logical input only. Pixel coordinates are global, design cells local.
+pub fn map_pointer(v:Viewport, x:i32, y:i32) -> PointerHit {
+    let s = v.source
+    if x<0 || y<0 || x>=s.width || y>=s.height { return .Outside }
+    let px = cell_center(x,s.width,s.pixel_width)
+    let py = cell_center(y,s.height,s.pixel_height)
+    if v.x<0 || v.y<0 || px<v.x || py<v.y || px-v.x>=v.width || py-v.y>=v.height {
+        return .Margin
+    }
+    .Content { pixel_x:px, pixel_y:py, x:cell_center(px-v.x,v.width,v.design_width),
+        y:cell_center(py-v.y,v.height,v.design_height) }
+}
+
+test "viewport maps cell centers across odd bars and nonuniform display scale" {
+    let .Some(s) = surface([-1,0,0,0,0,4,4,8,5,1,0,0]) else { assert false; return }
+    let .Some(v) = fit_viewport(s,5,5) else { assert false; return }
+    assert v.x==1 && v.y==0 && v.width==5 && v.height==5
+    assert map_pointer(v,-1,0) is .Outside
+    assert map_pointer(v,4,0) is .Outside
+    assert map_pointer(v,3,0) is .Margin
+    assert map_pointer(v,0,0)==PointerHit.Content {pixel_x:1,pixel_y:0,x:0,y:0}
+    assert map_pointer(v,2,3)==PointerHit.Content {pixel_x:5,pixel_y:4,x:4,y:4}
+    assert fit_viewport(s,0,1) is .None
+    assert fit_viewport(s,100,1) is .None
+    s.pixel_height = 0
+    assert fit_viewport(s,1,1) is .None
+}
+
+test "viewport does not overflow at large extents" {
+    let m = 2147483647
+    let .Some(s) = surface([-1,0,0,0,0,m,m,m,m,0,0,0]) else { assert false; return }
+    let .Some(v) = fit_viewport(s,m,m) else { assert false; return }
+    assert map_pointer(v,m-1,m-1)==PointerHit.Content {pixel_x:m-1,pixel_y:m-1,x:m-1,y:m-1}
+}
