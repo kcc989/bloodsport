@@ -319,3 +319,25 @@ the candidate and throws an Error with message
 the last successful bake. Pass a successful candidate to host.replace
 to retire the old generation. The limit covers rasterizations only.
 Cache comparisons, copying and linking still scale with mesh size.
+
+### Selective replacement
+
+For direct unweighted ground routes use the same trusted `recipeCache()`
+for both generations. Bake with `const mesh = cache.bake(bytes, budget)`,
+then call `const next = host.replaceSelective(key, mesh, cache)`. Use
+freshly baked, unmodified meshes. A bad key returns zero without adopting
+the mesh. On successful replacement every old ID is closed. For unchanged
+goals and filters call `nav_web.Browser.carry(next,key,id)` in Blood or
+`api.bs_web_nav_carry_query(next,key,id)` from JS. Store only a positive
+result. Zero means no candidate, -4 a stale or unrelated generation,
+-5 live pool full and -3 ID exhaustion. Only a successful call consumes
+the candidate. All unclaimed candidates expire on replacement or close.
+
+The cache associates mesh objects with immutable per-tile tokens through
+weak keys. Clearing it, changing the source prefix (including links or
+tags), or using a different cache prevents transfer. Empty tiles created by
+blockers skip Detour data creation and still participate in cache checks.
+The [native eligibility rules](../../packages/nav/README.md#keeping-direct-corridors-across-a-blocker-edit)
+also apply here. Use `host.replace` for full invalidation. Never share IDs
+across hosts. Candidate validation is synchronous and adds work to the
+replacement even if no candidates are claimed.

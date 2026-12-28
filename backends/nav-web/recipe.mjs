@@ -12,14 +12,26 @@ export function bakeRecipe(bytes) { return bake(bytes, null); }
 // pre-link bytes for each tile. The caller owns all returned Detour meshes.
 export function recipeCache() {
   const state = { prefix: null, tiles: new Map(), rasterized: 0 };
+  let lineage = new WeakMap();
   return Object.freeze({
-    bake(bytes, budget = 64) { return bake(bytes, state, budget); },
+    bake(bytes, budget = 64) {
+      const mesh = bake(bytes, state, budget);
+      // Keep provenance without retaining previous generations of tile data.
+      lineage.set(mesh,new Map([...state.tiles].map(([k,v]) => [k,v.token])));
+      return mesh;
+    },
+    shared(previous,next) {
+      const a=lineage.get(previous), b=lineage.get(next);
+      if (!a || !b) return [];
+      return [...a.keys()].filter(k => a.get(k) === b.get(k)).map(k => k.split(",").map(Number));
+    },
     stats() {
       let bytes = state.prefix?.length ?? 0;
       for (const tile of state.tiles.values()) bytes += tile.data?.length ?? 0;
       return { rasterized: state.rasterized, tiles: state.tiles.size, bytes };
     },
     clear() {
+      lineage = new WeakMap();
       state.prefix = null;
       state.tiles.clear();
       state.rasterized = 0;
@@ -123,7 +135,7 @@ function bake(bytes, state, budget = 64) {
       return { success:false, error:"Tile rasterization budget exceeded", intermediates:{x:tile.x,y:tile.y} };
     ++rasterized;
     const result = build();
-    if (result.success) next.set(key, { mask, data: result.data?.toTypedArray() });
+    if (result.success) next.set(key, { token: {}, mask, data: result.data?.toTypedArray() });
     return result;
   }
   const result = generateTiledNavMesh(xyz, indices, {

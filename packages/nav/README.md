@@ -471,3 +471,35 @@ conservative than native voxel masks. Set the limit for your backend.
 This bounds rasterization, excluding work to compare masks, copy clean
 tiles and link the complete mesh. A rejected build can still spend the
 full budget. Repeating it does not accumulate partial progress.
+
+### Keeping direct corridors across a blocker edit
+
+Use `old.obstacles_selective(boxes,budget)` to opt in. Failure leaves the
+old generation usable. After success update your mesh handle and, for each
+unchanged target and filter, call `next.carry(old_corridor)` once. Store
+the returned fresh corridor or queue a new plan from the current pose on
+`.None`. Every old handle is closed, including copies and successfully
+transferred routes. Keep the normal bounded update for full invalidation.
+
+A candidate must be a ground plan with an empty cost table and at most two
+funnel points. Every polygon must still occupy the same immutable cached
+tile with the same reference base. Detour reconnects the tiles, then the
+adapter checks the filter, every directed portal and the new funnel without
+an A* search. An empty tile can shift the numbering of untouched tiles.
+Even a matching polygon number alone proves nothing. A change to any tile
+along a route, including the rasterization border, can force replanning.
+
+The guarantee is continued traversal of the stored projected route.
+Replan for changed targets, moved actors requiring reprojection, new costs,
+links, changed permissions or a requirement to select the globally preferred
+route again. All journey plans, explicit weights and bent paths fall back
+to the caller. A new route could otherwise benefit from a distant shortcut.
+
+The update scans up to 256 live paths of up to 1024 polygons each, under
+the native publication lock. The tile budget limits rasterization only.
+At most 256 candidates live alongside the usual 256 active slots. Claim
+them before the next edit or close, which discards all unclaimed candidates.
+No candidates survive serialization. The grid demo compares carried points
+with fresh full builds across 40 changes and removes an entire tile to
+check renumbering. The island demo checks a pending link separately.
+See [Lockgate](../../examples/lockgate/README.md) for a physical crowd.

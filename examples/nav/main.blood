@@ -106,6 +106,19 @@ priv fn tiled() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.I
     }
     let clear: Vec<bloodsport.nav.Blocker> = []
     let .Some(current) = bloodsport.nav.restore(recipe) else { assert false; return }
+    let island=bloodsport.nav.Position {x:20.0,y:0.0,z:2.0}
+    let plain:Vec<f32> = []
+    let .Some(ferry)=current.journey(filter,a,b,plain) else {assert false; return}
+    let .Some(local)=current.plan(filter,island,b,plain) else {assert false; return}
+    let .Some(divided)=current.obstacles_selective([wall],2) else {assert false; return}
+    assert divided.carry(ferry) is .None
+    let .Some(saved)=divided.carry(local) else {assert false; return}
+    let inspect:Vec<bloodsport.nav.Position> = []
+    assert saved.follow(inspect,mut path) is .Found(2)
+    assert path[0].x==20.0 && path[1].x==22.0
+    let .Some(resume)=divided.obstacles(clear) else {assert false; return}
+    assert resume.carry(saved) is .None
+    current=resume
     let before = std.perf.now_ns()
     for _ in 0..50 {
         let .Some(split) = current.obstacles([wall]) else { assert false; return }
