@@ -69,6 +69,7 @@ LIT_NATIVE = ["backends/gfx-wgpu/lit.h"]
 SHADOW = ["packages/gfx/shadow.wgsl"]
 BLOOM = ["packages/gfx/bloom" + suffix + ".wgsl"
          for suffix in ("", "_extract", "_reduce", "_expand", "_grade")]
+LINEAR = "packages/gfx/bloom_linear.wgsl"
 EFFECT_INPUTS = ["vendor/bloodshot/src/" + path for path in
                  ("sim/particles/system.blood", "sim/particles/particles_tests.blood",
                   "core/luma.blood", "mac/shaders/particle.metal.inc")]
@@ -87,10 +88,17 @@ GFX_ADAPTERS = {
     "lit": [*LIT, *LIT_NATIVE, "backends/gfx-wgpu/resources.h", *CAPTURE],
     "mesh": MESH,
     "post": [*POST, READBACK, *CAPTURE],
-    "bloom": [*BLOOM, *SHADOW],
+    "bloom": [*BLOOM, LINEAR, *SHADOW],
     "effects": [*EFFECTS, EFFECT_RECORD, *SHADOW],
 }
 RUST = [f"{SOLVER}/{name}" for name in ("Cargo.toml", "Cargo.lock", "reuse.json", "src/lib.rs")]
+
+
+def adapters_for(available):
+    # Original format 2 bloom kits only had the graded output.
+    if LINEAR not in available:
+        return {**GFX_ADAPTERS, "bloom": [*BLOOM, *SHADOW]}
+    return GFX_ADAPTERS
 
 
 def hosts(files):
@@ -108,6 +116,12 @@ def hosts(files):
             graphics.extend(family)
     if BLOOM[0] in files and SHADOW[0] not in files:
         raise ValueError("incomplete bloom host: missing shared shadow shader")
+    if LINEAR in files:
+        if BLOOM[0] not in files:
+            raise ValueError("incomplete linear bloom host: missing filter shaders")
+        graphics.append(LINEAR)
+    elif b"pub fn bloom_compose(" in files.get("packages/gfx/bloom.blood", b""):
+        raise ValueError("incomplete linear bloom host: missing composition shader")
     if any(path in files for path in [*EFFECTS, EFFECT_RECORD]):
         missing = {*EFFECTS, EFFECT_RECORD, *SHADOW}.difference(files)
         if missing:
@@ -267,7 +281,7 @@ def inventory(archive):
     return dict(format=lock["format"], revision=lock["revision"], toolchain=lock["toolchain"],
                 packages=graph, selectable=sorted(SELECTABLE.intersection(graph)),
                 hosts=sorted(hosts_present),
-                gfx_adapters=sorted(name for name, paths in GFX_ADAPTERS.items()
+                gfx_adapters=sorted(name for name, paths in adapters_for(gfx_files).items()
                                     if set(paths) <= gfx_files))
 
 
@@ -301,8 +315,9 @@ def install(archive, dest, names, gfx_adapters=None):
         if "gfx" not in roots or "gfx" not in lock.get("hosts", {}) or lock["format"] != 2:
             raise ValueError("--gfx-adapter requires --package gfx and a --with-hosts archive")
         lock["gfx_adapters"] = sorted(set(gfx_adapters))
-        paths = {path for name in gfx_adapters for path in GFX_ADAPTERS[name]}
         available = lock["hosts"]["gfx"]
+        registry = adapters_for(available)
+        paths = {path for name in gfx_adapters for path in registry[name]}
         if paths - available.keys():
             raise ValueError(f"graphics sources unavailable in this kit: {sorted(paths - available.keys())}")
         check_graphics(files, paths)
@@ -355,11 +370,17 @@ def pack(output, with_hosts=False, with_extras=False):
         packages.update(HOST_PACKAGES)
         if with_extras:
             packages.update(COMBINED)
-        adapters += [*AUDIO_WEB, *NAV, *EFFECTS, *TRIANGLE, READBACK, TEXTURE, *RUST, SOLVER + "/src"]
+        adapters += [*AUDIO_WEB, *NAV, *EFFECTS, *TRIANGLE, LINEAR, READBACK, TEXTURE, *RUST, SOLVER + "/src"]
         for family in PACKAGE_ADAPTERS.values():
             adapters.extend(family)
         for family in GRAPHICS:
             adapters.extend(family)
+        public = git("ls-tree", "-r", "--name-only", revision, "packages/gfx", "backends/gfx-web").decode().splitlines()
+        shaders = {p for p in public if p.endswith(".wgsl")}
+        registered = {p for paths in GFX_ADAPTERS.values() for p in paths}
+        missing = shaders - (registered & set(adapters))
+        if missing:
+            raise ValueError(f"register public shaders in the host archive and a graphics adapter: {sorted(missing)}")
     members = list(packages.values())
     snapshot = git("archive", "--format=tar", revision, *members, *NOTICES, *adapters)
     files = {}

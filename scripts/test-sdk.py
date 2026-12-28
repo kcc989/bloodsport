@@ -7,7 +7,7 @@ import sys
 import tarfile
 
 from package_graph import check, resolve
-from sdk import BLOOM, GFX_ADAPTERS, NAV_RECIPES, EFFECT_INPUTS, EFFECT_RECORD, EFFECTS, hashes, hosts, sources
+from sdk import BLOOM, LINEAR, adapters_for, GFX_ADAPTERS, NAV_RECIPES, EFFECT_INPUTS, EFFECT_RECORD, EFFECTS, hashes, hosts, sources
 
 stage = Path(sys.argv[1])
 graph = json.loads((stage / "graph.json").read_text())
@@ -216,9 +216,14 @@ with tarfile.open(extended) as tar:
 changed.pop("SHA256SUMS")
 # A previous format 2 kit with no bloom sources is still usable. Partial
 # chains cannot be assembled, including a missing shared grade dependency.
-assert set(BLOOM) == {path for path in tracked
+assert {*BLOOM, LINEAR} == {path for path in tracked
                       if path.startswith("packages/gfx/bloom") and path.endswith(".wgsl")}
-before_bloom = {key: value for key, value in changed.items() if key not in BLOOM}
+graded = changed.copy()
+graded.pop(LINEAR)
+graded["packages/gfx/bloom.blood"] = b""
+old = hosts(graded)["gfx"]
+assert set(adapters_for(old)["bloom"]) == {*BLOOM, "packages/gfx/shadow.wgsl"}
+before_bloom = {key: value for key, value in graded.items() if key not in BLOOM}
 assert not set(BLOOM).intersection(hosts(before_bloom)["gfx"])
 for path in GFX_ADAPTERS["bloom"]:
     partial = changed.copy()
