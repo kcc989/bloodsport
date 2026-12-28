@@ -6,6 +6,10 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 python3 scripts/sdk.py "$stage/kit.tar.gz"
 python3 scripts/sdk.py "$stage/repeat.tar.gz"
+python3 scripts/package_graph.py > "$stage/graph.json"
+mkdir -p "$stage/consumer/app"
+python3 scripts/sdk.py "$stage/kit.tar.gz" --install "$stage/consumer/sdk" --package platform
+python3 scripts/test-sdk.py "$stage"
 cd "$stage"
 cmp kit.tar.gz repeat.tar.gz
 tar xzf kit.tar.gz
@@ -13,10 +17,8 @@ cd bloodsport
 sha256sum --quiet -c SHA256SUMS
 blood check
 # A client can install one package without bringing the kit workspace along.
-mkdir -p ../consumer/app
-cp -R packages/platform ../consumer/platform
 cd ../consumer
-echo 'Workspace { toolchain: "0.0.25", members: ["app", "platform"] }' > workspace.blood
+echo 'Workspace { toolchain: "0.0.25", members: ["app", "sdk/packages/platform"] }' > workspace.blood
 echo 'Package { name: "client", entry: "client.main", caps: [.Stdio], deps: [Dep { name: "platform" }] }' > app/package.blood
 cat > app/main.blood <<'BLOOD'
 namespace client

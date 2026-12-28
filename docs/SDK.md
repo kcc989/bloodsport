@@ -13,15 +13,48 @@ tar xzf "$dest/kit.tar.gz" -C "$dest"
 scripts/check-sdk.sh
 ```
 
-The last command repeats packaging, checks byte equality, extracts both
-the manifest and sources, then installs only `platform` in a new application
-workspace. It builds and runs a native client and checks its output for
-a 45 ms poll at 50 Hz. Copy [that client and its two manifests](../scripts/check-sdk.sh)
-to start a project. To add another dependency, copy its directory and
-the dependencies below, register each path in `workspace.blood`, then add
-a `Dep` by package name to the consuming package. Keep the upstream notices
-with the corresponding sources. The application decides when to poll and
-how to handle missed periods.
+The last command tests archive reproducibility, selection, invalid kits
+and a [standalone client](../scripts/check-sdk.sh). Its only dependency
+is `platform`. A 45 ms poll at 50 Hz reports two periods and a 15 ms wait.
+
+## Install selected packages
+
+From the SDK checkout, use the archive above and a fresh destination
+directly under the application workspace. For an existing project set
+`project` to its root and skip the directory creation step.
+
+```sh
+project=$(mktemp -d)
+python3 scripts/sdk.py "$dest/kit.tar.gz" --install "$project/sdk" \
+  --package animation --package assets
+(cd "$project/sdk" && sha256sum -c SHA256SUMS)
+```
+
+The command prints paths for the application's `workspace.blood` members.
+This pair shares one dependency. For an application in `app/`, include
+these members alongside any existing ones.
+
+```blood
+Workspace {
+    toolchain: "0.0.25"
+    members: ["app", "sdk/packages/animation", "sdk/packages/assets",
+              "sdk/backends/bloodshot-core"]
+}
+```
+
+Declare the packages you call directly in `app/package.blood`, for example
+`deps: [Dep { name: "animation" }, Dep { name: "assets" }]`. Run
+`blood check` from the application workspace. The installer never edits
+application files. Omit `--package` to install all six public libraries
+with their internal dependencies. Keep the notices in the installed tree.
+
+The archive includes `sdk.lock.json` format 1 with the Git revision, Blood
+version and package graph. The installed lock adds the archive digest and
+requested roots. The installer compares manifests to the lock using Blood
+0.0.25, rejects FFI packages and refuses existing destinations. For an
+upgrade, install into a sibling directory, compare locks, change the member
+paths and run your app tests. Package versions alone do not guarantee API
+or binary compatibility. Kits predating format 1 need repacking.
 
 ## Select packages
 
