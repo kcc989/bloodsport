@@ -1,0 +1,76 @@
+<!doctype html>
+<title>Controller feedback check</title>
+<link rel="icon" href="data:,">
+<canvas tabindex="0">Select virtual pad</canvas>
+<script type="module">
+import {attach} from "./host.js";
+const {instance:{exports:api}}=await WebAssembly.instantiateStreaming(fetch("./host.wasm"));
+const canvas=document.querySelector("canvas");
+const host=attach(canvas,()=>{});
+function check(ok,label) { if (!ok) throw Error(label); }
+window.run=async () => {
+  // Only enumerate the real browser API. Never send output to its devices.
+  check(host.pollPads() && host.controllers(new Uint32Array(8))===0,"expected isolated browser");
+  check(host.rumbleSupport(0)===-5,"empty controller list");
+  const calls=[],pending=[];
+  let resets=0;
+  const actuator={
+    effects:["dual-rumble"],
+    playEffect(type,effect) {
+      calls.push({type,...effect});
+      return new Promise(resolve=>pending.push(resolve));
+    },
+    async reset() { ++resets;return "complete"; }
+  };
+  const pad=(index,motor)=>({index,id:"Fixture",mapping:"standard",connected:true,
+    buttons:[],axes:[],vibrationActuator:motor});
+  const pads=[pad(0),null,pad(2,actuator)];
+  Object.defineProperty(navigator,"getGamepads",{configurable:true,value:()=>pads});
+  host.pollPads();
+  check(host.rumbleSupport(0)===-2 && host.rumbleSupport(2)===1,"per-device probe");
+  check(!api.bs_web_valid_pulse(65536,1,1) && api.bs_web_valid_pulse(42000,777,3000),"WASM limits");
+  for (const args of [[0,0,1],[65536,1,1],[1,-1,1],[1,0,5001],[1,0,0],[0.5,0,1]])
+    check(await host.rumble(2,...args)===-6,"invalid pulse");
+  check(!calls.length,"unexpected output");
+  Object.defineProperty(pads[0],"vibrationActuator",{get(){
+    throw new DOMException("","SecurityError");
+  }});
+  check(host.pollPads() && host.rumbleSupport(0)===-3,"output denial preserves input");
+  const start=()=>host.rumble(2,42000,777,3000);
+  const first=start();
+  const effect=calls[0];
+  check(effect.type==="dual-rumble" && effect.duration===3000 && effect.startDelay===0 &&
+        effect.strongMagnitude===42000/65535 && effect.weakMagnitude===777/65535,"conversion");
+  pending.shift()("complete");
+  check(await first===1,"completion");
+  const old=start(), next=start();
+  check(await old===-7,"preempted");
+  pending.shift()("complete");
+  check(await host.stopRumble(2)===1 && await next===-7 && resets===1,"explicit stop");
+  pending.shift()("complete");
+  const removed=start();
+  pads[2]=pad(2,{...actuator,playEffect:async()=>{throw new DOMException("","NotAllowedError")}});
+  check(await start()===-5,"stale index");
+  host.pollPads();
+  check(await removed===-7 && resets===2 && await start()===-3,"replacement and denial");
+  pending.shift()("complete");
+  pads[2]=pad(2,actuator);
+  host.pollPads();
+  const unplug=start();
+  pads[2]=null;
+  host.pollPads();
+  check(await unplug===-7 && resets===3,"unplug");
+  pads[2]=pad(2,actuator);
+  host.pollPads();
+  const blur=start();
+  canvas.blur();
+  check(await blur===-7 && resets===4 && await start()===-3,"blur");
+  canvas.focus();
+  host.pollPads();
+  const closing=start();
+  host();
+  check(await closing===-7 && resets===5 && await start()===-4,"detach");
+  for (const finish of pending) finish("complete");
+  return {calls:calls.length,resets};
+};
+</script>

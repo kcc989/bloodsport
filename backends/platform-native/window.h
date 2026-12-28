@@ -16,6 +16,7 @@ int32_t bs_window_pointer_state(uint32_t id);
 uint32_t bs_window_capture(uint32_t id, uint32_t enabled);
 uint32_t bs_window_devices(uint32_t id);
 int32_t bs_window_controllers(uint32_t id, uint32_t *ids, size_t capacity);
+int32_t bs_window_rumble(uint32_t id, uint32_t device, uint32_t op, uint32_t strong, uint32_t weak, uint32_t ms);
 uint64_t bs_window_poll(uint32_t id, int32_t *words, size_t count);
 uint32_t bs_window_metrics(uint32_t id, int32_t *words, size_t count);
 uint32_t bs_window_fullscreen(uint32_t id, uint32_t enabled);

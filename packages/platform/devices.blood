@@ -32,3 +32,57 @@ test "controller snapshots distinguish lost access from zero connections" {
     assert controller_result(-3,8) is .Denied
     assert controller_result(-4,8) is .Closed
 }
+
+/// A bounded dual-motor pulse. Strengths are unsigned 16-bit magnitudes.
+/// Only cancellation uses the all-zero wire command.
+@derive(Copy)
+pub struct Pulse {
+    strong:u32
+    weak:u32
+    milliseconds:u32
+}
+
+pub fn valid_pulse(p:Pulse) -> bool {
+    p.strong<=65535 && p.weak<=65535 && (p.strong!=0 || p.weak!=0) &&
+        p.milliseconds>=1 && p.milliseconds<=5000
+}
+
+pub enum Feedback {
+    Ready
+    Failed
+    Unsupported
+    Denied
+    Closed
+    Missing
+    Invalid
+    Interrupted
+}
+
+pub fn feedback_result(status:i32) -> Feedback {
+    match status {
+        1 => .Ready
+        -2 => .Unsupported
+        -3 => .Denied
+        -4 => .Closed
+        -5 => .Missing
+        -6 => .Invalid
+        -7 => .Interrupted
+        _ => .Failed
+    }
+}
+
+test "controller feedback keeps cancellation distinct from a bounded pulse" {
+    let p = Pulse {strong:65535,weak:0,milliseconds:5000}
+    assert valid_pulse(p)
+    p.strong = 65536
+    assert !valid_pulse(p)
+    p.strong = 0
+    assert !valid_pulse(p)
+    p.weak = 1
+    p.milliseconds = 0
+    assert !valid_pulse(p)
+    p.milliseconds = 5001
+    assert !valid_pulse(p)
+    assert feedback_result(-5) is .Missing && feedback_result(-7) is .Interrupted
+    assert feedback_result(0) is .Failed
+}

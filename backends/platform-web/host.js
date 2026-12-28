@@ -49,8 +49,11 @@ export function samplePads(previous, devices, send) {
     if (!pad || !pad.connected || pad.mapping !== "standard") continue;
     const id = pad.index;
     seen.add(id);
+    // Reading optional output capabilities must not block input delivery.
+    let motor;
+    try { motor = pad.vibrationActuator; } catch { motor = undefined; }
     let old = previous.get(id);
-    if (old && (old.name !== pad.id || old.axes.length !== Math.min(pad.axes.length, 4) ||
+    if (old && (old.name !== pad.id || old.motor !== motor || old.axes.length !== Math.min(pad.axes.length, 4) ||
                 old.buttons.length !== pad.buttons.length)) {
       previous.delete(id);
       send(Kind.PadRemoved, 0, 0, id);
@@ -65,7 +68,7 @@ export function samplePads(previous, devices, send) {
     buttons.forEach((v, i) => {
       if (v !== (old?.buttons[i] ?? false)) send(v ? Kind.PadDown : Kind.PadUp, i, 0, id);
     });
-    previous.set(id, { name: pad.id, axes, buttons });
+    previous.set(id, { name: pad.id, axes, buttons, motor });
   }
   for (const id of previous.keys()) {
     if (!seen.has(id)) {
@@ -165,9 +168,73 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
     else last = time;
     return last;
   };
+  // No fallback to navigator.vibrate. Only the selected controller may respond.
+  const pulses = new Map();
+  const failure = error => ["SecurityError","NotAllowedError"].includes(error?.name) ? -3 :
+    error?.name === "NotSupportedError" ? -2 : -1;
+  function selected(id) {
+    if (options.signal.aborted) return -4;
+    if (!Number.isInteger(id) || id<0 || id>0xffffffff) return -6;
+    if (!focused || suspended()) return -3;
+    if (typeof navigator.getGamepads !== "function") return -2;
+    try {
+      const snapshot = pads.get(id);
+      const pad = navigator.getGamepads()[id];
+      if (!snapshot || !pad?.connected || pad.index!==id || pad.mapping!=="standard" ||
+          pad.id!==snapshot.name || pad.vibrationActuator!==snapshot.motor) return -5;
+      const motor = snapshot.motor;
+      if (typeof motor?.playEffect!=="function" || typeof motor.reset!=="function" ||
+          (motor.effects ? !motor.effects.includes("dual-rumble") : motor.type!=="dual-rumble")) return -2;
+      return motor;
+    } catch (error) { return failure(error); }
+  }
+  async function stopPulse(id) {
+    const pulse = pulses.get(id);
+    if (!pulse) return 1;
+    pulses.delete(id);
+    pulse.cancel(-7);
+    try {
+      const result = await pulse.motor.reset();
+      return result==="complete" ? 1 : result==="preempted" ? -7 : -1;
+    } catch (error) { return failure(error); }
+  }
+  detach.rumbleSupport = id => {
+    const motor = selected(id);
+    return typeof motor==="number" ? motor : 1;
+  };
+  detach.stopRumble = async id => {
+    if (options.signal.aborted) return -4;
+    if (pulses.has(id)) return stopPulse(id);
+    return detach.rumbleSupport(id);
+  };
+  detach.rumble = async (id,strong,weak,ms) => {
+    if (![strong,weak,ms].every(Number.isInteger) || strong<0 || weak<0 ||
+        strong>65535 || weak>65535 || !(strong || weak) || ms<1 || ms>5000) return -6;
+    const motor = selected(id);
+    if (typeof motor==="number") return motor;
+    const previous = pulses.get(id);
+    const pulse = {motor};
+    const cancelled = new Promise(resolve => { pulse.cancel=resolve; });
+    try {
+      const pending = motor.playEffect("dual-rumble", {
+        duration:ms, startDelay:0, strongMagnitude:strong/65535, weakMagnitude:weak/65535
+      });
+      previous?.cancel(-7);
+      pulses.set(id,pulse);
+      const result = await Promise.race([pending,cancelled]);
+      if (pulses.get(id)!==pulse || result==="preempted") return -7;
+      return result==="complete" ? 1 : -1;
+    } catch (error) {
+      // A rejected replacement may leave the old pulse running.
+      if (previous && pulses.get(id)===pulse) void stopPulse(id);
+      return failure(error);
+    }
+    finally { if (pulses.get(id)===pulse) pulses.delete(id); }
+  };
   const send = (kind, a = 0, b = 0, device = 0, position = null) => {
     if (options.signal.aborted) return;
     nowNs();
+    if (kind===Kind.PadRemoved) void stopPulse(device);
     const message = { kind, a, b, device, t_ns: last, sequence: sequence++ };
     if (positions) message.position = position;
     emit(message);
@@ -312,6 +379,7 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
       [canvas.style.width, canvas.style.height, canvas.width, canvas.height] = original;
     }
     unlock();
+    for (const id of pulses.keys()) void stopPulse(id);
     pads.clear();
     releasePointers();
   }
