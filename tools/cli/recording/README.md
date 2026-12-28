@@ -216,3 +216,30 @@ catch-up work. Discard all measurements if cancelled or if replay disagrees.
 The Night Rail panel adds `--observe` to live runs.
 The meter preserves its existing frame files and adapts this public record
 to its original receipt format.
+
+## Inspect a saved observation window
+
+Keep `timeline_sha256` from the capture's JSON output separately from the
+artifact. From the meter app directory, with `cli` set to the checkout's
+absolute `tools/cli/bloodsport` path, run:
+
+```sh
+pin=$(python3 -c 'import json; print(json.load(open("live.json"))["timeline_sha256"])')
+"$cli" inspect frames --timeline --receipt "$pin" --select level --ticks 0:1
+```
+
+Select 1–32 observed ticks, inclusive. The reader needs only
+`timeline.json` and `observations.json`. It verifies the trusted pin and
+returns the recorded source and compiler-version hashes. It performs no
+rebuild. The source set covers the meter application, view, host files,
+clock sources and recorder installation receipt. Rail uses the isolated
+project sources and its Blood view. Neither digest identifies the entire
+machine or graphics driver. For read-only MCP registration see
+`tools/cli/MCP.md` in the checkout.
+
+To publish another app's verified report, pass its exact source-set
+SHA-256 and Blood version string to `recording.timelines.encode(report,
+host, source_sha256, compiler)`. Use `native` or `browser` as the host.
+Write the two returned byte strings under their fixed names in a fresh
+directory. Retain the SHA-256 of the returned `timeline.json` bytes as
+the trusted pin. Publish only after validating replay.

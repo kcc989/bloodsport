@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from recording import surfaces
+from recording import surfaces, timelines
 from recording.observations import Observer
 
 ROOT = Path(__file__).resolve().parent
@@ -114,7 +114,16 @@ def capture(mapping, host, tmp, masks):
         raise RuntimeError("browser_unavailable") from None
 
 
-def compare(inputs, levels, digest, host, observed, dest, saved):
+def provenance():
+    files = ["workspace.blood","app/main.blood","app/driver.blood","app/package.blood","view.blood",
+             "controls.py","meter_host.py","panel.c","panel.html","recorder/recorder.json"]
+    files.extend(p.relative_to(ROOT).as_posix() for p in sorted((ROOT/"sdk/extras/clock").glob("*.blood")))
+    sources = [[name,timelines.digest((ROOT/name).read_bytes())] for name in files]
+    return (timelines.digest(json.dumps(sources).encode()),
+            subprocess.check_output(["blood","--version"],cwd=ROOT,text=True,timeout=10).strip())
+
+
+def compare(inputs, levels, digest, host, observed, dest, saved, build):
     if saved:
         path = saved/"frames.json"
         if saved.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_size > 16384:
@@ -126,6 +135,8 @@ def compare(inputs, levels, digest, host, observed, dest, saved):
         if host not in ("native","browser") or lock.get("actions_sha256") != digest:
             raise Divergence("invalid_receipt")
         expected_files = {"frames.json",*(f"{i}.ppm" for i in range(len(lock["frames"])))}
+        if "timeline_sha256" in lock:
+            expected_files.update(("timeline.json","observations.json"))
         for entry in saved.iterdir():
             if entry.name not in expected_files:
                 raise Divergence("invalid_receipt")
@@ -156,6 +167,15 @@ def compare(inputs, levels, digest, host, observed, dest, saved):
     for row in public.report(digest)["rows"]:
         report["frames"].append(dict(tick=row["tick"],level=row["values"]["level"],
                                      rgb_sha256=row["rgb_sha256"]))
+    if build != provenance():
+        raise Divergence("invalid_receipt")
+    if dest or (saved and "timeline_sha256" in lock):
+        files = timelines.encode(public.report(digest),host,*build)
+        report["timeline_sha256"] = timelines.digest(files["timeline.json"])
+        if saved:
+            for name,data in files.items():
+                if timelines.read(saved,name,len(data))!=data:
+                    raise Divergence("invalid_receipt")
     if saved and json.dumps(lock,sort_keys=True) != json.dumps(report,sort_keys=True):
         raise Divergence("invalid_receipt")
     if dest:
@@ -165,4 +185,7 @@ def compare(inputs, levels, digest, host, observed, dest, saved):
             for i,(_,_,rgb) in enumerate(observed):
                 (out/f"{i}.ppm").write_bytes(HEADER+rgb)
             (out/"frames.json").write_text(json.dumps(report,indent=2)+"\n")
+            for name,data in files.items():
+                (out/name).write_bytes(data)
             out.rename(dest)
+    return report.get("timeline_sha256")

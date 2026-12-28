@@ -11,7 +11,7 @@ inspects it and verifies the repair against recorded inputs.
 | Goal | Start here |
 | --- | --- |
 | Install tools and choose packages | [SDK prerequisites](../../docs/SDK.md) · [Source kit and API discovery](walkthrough/README.md) |
-| Give an agent a task | [Agent guide](skills/bloodsport/SKILL.md) · [Failure reports](#report-failures-to-an-agent) · [Read-only MCP](MCP.md) |
+| Give an agent a task | [Agent guide](skills/bloodsport/SKILL.md) · [Failure reports](#report-failures-to-an-agent) · [Read-only MCP](MCP.md) · [Pinned timelines](MCP.md#read-a-pinned-live-timeline) |
 | Build an independent app | [Night Rail](rail/README.md) · [Record and replay controls](rail/PANEL.md) · [Standalone physics](walkthrough/PHYSICS.md) · [Afterglow motion and audio](afterglow/README.md) |
 | Record and inspect gameplay | [Standalone input recorder](recording/README.md) · [Playable scenarios](#drive-playable-scenarios) · [Local inspector](#local-live-inspection) · [Capture a frame](#capture-the-exact-failing-frame) |
 | Reproduce a regression | [Train breakpoint exercise](rail/DEBUG.md) · [Compare builds](DIAGNOSE.md) · [Compare browser and Linux](DIAGNOSE.md#compare-a-browser-host-with-linux) |

@@ -18,6 +18,7 @@ import frames
 import film
 import recordings
 import public_objects
+from recording import timelines
 
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False,
                        idempotentHint=True, openWorldHint=False)
@@ -150,9 +151,14 @@ def server(args):
     files = selected(args.trace)
     folders = selected(args.capture)
     sessions = selected(args.session)
+    logs = selected(args.timeline)
+    pins = selected(args.receipt)
+    if (logs.keys()!=pins.keys() or len(logs)>16 or
+            logs.keys() & (files.keys() | folders.keys() | sessions.keys())):
+        raise ValueError("register up to 16 unique timeline aliases and matching receipt pins")
     if sessions.keys() & (files.keys() | folders.keys()):
         raise ValueError("session aliases must be unique")
-    allowed = {name: set() for name in files.keys() | sessions.keys()}
+    allowed = {name: set() for name in files.keys() | sessions.keys() | logs.keys()}
     objects = {name: set() for name in sessions}
     for entry in args.object:
         alias, sep, label = entry.partition("=")
@@ -166,6 +172,7 @@ def server(args):
         view(allowed, name).add(stream)
     if not set(args.preview) <= folders.keys() | sessions.keys():
         raise ValueError("unknown preview alias")
+    windows = {key:timelines.load(path,str(pins[key]),allowed[key]) for key,path in logs.items()}
     traces = {name: trace_view(path, allowed[name]) for name, path in files.items()}
     captures = {name: capture_view(path, name in args.preview) for name, path in folders.items()}
     for name, folder in sessions.items():
@@ -176,6 +183,8 @@ def server(args):
     def capabilities() -> dict[str, Any]:
         """List SDK CLI registrations and the recording aliases exposed in this session."""
         return dict(cli=registry,
+                    timelines={k:dict(ticks=v["total"],fields=v["fields"],rate_hz=v["rate_hz"])
+                               for k,v in windows.items()},
                     sessions={k: dict(failed_ticks=captures[k][0]["failed_ticks"],
                                       unique=captures[k][0]["unique"], objects=sorted(objects[k])) for k in sessions},
                     traces={k: dict(ticks=len(v[0]), streams=sorted(v[1])) for k, v in traces.items()},
@@ -184,7 +193,11 @@ def server(args):
 
     @mcp.tool(annotations=READ)
     def observations(trace: str, stream: str, start: int = 0, count: int = 20) -> dict[str, Any]:
-        """Read up to 100 registered observations by zero-based row offset."""
+        """Read registered fields by offset. Up to 32 timeline rows or 100 trace samples."""
+        if trace in windows:
+            if not stream:
+                raise ValueError("missing field")
+            return timelines.window(windows[trace],start,count,stream)
         if start < 0 or not 1 <= count <= 100:
             raise ValueError("invalid page")
         rows = view(view(traces, trace)[1], stream)
@@ -247,6 +260,6 @@ def server(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for flag in ("trace", "capture", "stream", "preview", "session", "object"):
+    for flag in ("trace", "capture", "stream", "preview", "session", "object", "timeline", "receipt"):
         parser.add_argument("--" + flag, action="append", default=[])
     server(parser.parse_args()).run(transport="stdio")

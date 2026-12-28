@@ -36,6 +36,9 @@ class Observer:
 
     def sample(self, tick, values, *, capture=None):
         """Call after a completed app tick. Retain only approved scalars and a frame digest."""
+        self._append(tick,values,None,capture)
+
+    def _append(self, tick, values, rgb_digest, capture=None):
         require(type(tick) is int and tick==len(self) and tick < self._limit, "unexpected observation tick")
         require(type(values) is dict and values.keys()==self._fields.keys(), "unregistered or missing field")
         for name,kind in self._fields.items():
@@ -45,12 +48,16 @@ class Observer:
                     (type(value) is not float or math.isfinite(value)), f"invalid value for {name}")
         row = dict(tick=tick,end_ns=((tick+1)*1_000_000_000+self._rate-1)//self._rate,values=values.copy())
         if self._rgb:
-            require(callable(capture), "missing app frame callback")
-            frame = capture()
-            require(type(frame) is bytes and len(frame)==3*self._rgb[0]*self._rgb[1], "invalid RGB frame")
-            row["rgb_sha256"] = hashlib.sha256(frame).hexdigest()
+            if capture is not None:
+                require(callable(capture), "invalid app frame callback")
+                frame = capture()
+                require(type(frame) is bytes and len(frame)==3*self._rgb[0]*self._rgb[1], "invalid RGB frame")
+                rgb_digest = hashlib.sha256(frame).hexdigest()
+            require(type(rgb_digest) is str and re.fullmatch("[a-f0-9]{64}",rgb_digest),
+                    "missing or invalid RGB digest")
+            row["rgb_sha256"] = rgb_digest
         else:
-            require(capture is None, "RGB capture not registered")
+            require(capture is None and rgb_digest is None, "RGB capture not registered")
         self._rows.append(row)
 
     def report(self, actions_sha256):
