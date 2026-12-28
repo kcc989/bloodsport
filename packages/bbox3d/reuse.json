@@ -3,7 +3,10 @@
   "revision": "d5625b17a3e9a03cb5968ef7525e9c872b1d2e57",
   "version": "0.2.3 and two later commits for speed",
   "license": "MIT",
-  "notices": ["LICENSE", "THIRD-PARTY-NOTICES.md"],
+  "notices": [
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.md"
+  ],
   "derived_from": {
     "Box3D": "https://github.com/erincatto/box3d, MIT",
     "rapidhash": "https://github.com/Nicoshev/rapidhash, MIT"
@@ -11,7 +14,9 @@
   "integration": "source copied without its examples, benchmarks and documents",
   "local_changes": [
     "A tree walk for rays that skips boxes behind the nearest hit",
-    "World.cast_ray_first, with hits from inside a shape and from behind a triangle"
+    "World.cast_ray_first, with hits from inside a shape and from behind a triangle",
+    "Ball joints and hinges are stiffer while they carry little, and all joints are solved twice in a substep",
+    "Capsules whose middle lines cross exactly have a contact, so limbs do not stay stuck in each other"
   ],
   "tests": "blood test packages/bbox3d"
 }

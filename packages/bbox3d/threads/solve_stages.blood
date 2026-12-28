@@ -11,10 +11,18 @@ priv struct SolverStage {
     units: UnitRange
     /// Of the last sub-step.
     is_last: bool = false
+    /// Without the contacts of the overflow.
+    only_joints: bool = false
+}
+
+/// Adds a second round for the joints.
+priv fn plan_joints(mut stages: Vec<SolverStage>, joints: [UnitRange], kind: SolverStageKind, is_last: bool, has_slow: bool) {
+    if has_slow { stages.push(SolverStage { kind: kind, units: UnitRange { start: 0, end: 1 }, is_last: is_last, only_joints: true }) }
+    for units in joints { stages.push(SolverStage { kind: kind, units: units, is_last: is_last }) }
 }
 
 /// Lists the stages of a step.
-priv fn plan_stages(mut stages: Vec<SolverStage>, b: SolverBlocks, sub_steps: i32, rounds: u32, has_slow: bool) {
+priv fn plan_stages(mut stages: Vec<SolverStage>, b: SolverBlocks, sub_steps: i32, rounds: u32, has_slow: bool, has_slow_joints: bool) {
     let slow = UnitRange { start: 0, end: 1 }
     stages.clear()
     stages.push(SolverStage { kind: .Prepare, units: UnitRange { start: 1, end: b.units.len() } })
@@ -24,9 +32,11 @@ priv fn plan_stages(mut stages: Vec<SolverStage>, b: SolverBlocks, sub_steps: i3
             if has_slow { stages.push(SolverStage { kind: kind, units: slow }) }
             for units in b.color_units { stages.push(SolverStage { kind: kind, units: units }) }
         }
+        plan_joints(mut stages, b.joint_units[..], .Push, false, has_slow_joints)
         stages.push(SolverStage { kind: .IntegratePositions, units: b.body_units })
         if has_slow { stages.push(SolverStage { kind: .Relax, units: slow }) }
         for units in b.color_units { stages.push(SolverStage { kind: .Relax, units: units, is_last: i == sub_steps - 1 }) }
+        plan_joints(mut stages, b.joint_units[..], .Relax, i == sub_steps - 1, has_slow_joints)
     }
     for _ in 0..rounds {
         if has_slow { stages.push(SolverStage { kind: .Bounce, units: slow }) }
@@ -123,11 +133,11 @@ priv fn run_slow(work: SolverWork, mut b: SlowBlock, s: SolverStage) {
         }
         .Push => {
             solve_joints(mut b.joints, mut bodies, work.shared, b.joints.overflow, work.joint_step, true, false)
-            push_overflow(mut bodies, work.shared, b.contacts, mut b.manifolds, work.contact_step)
+            if !s.only_joints { push_overflow(mut bodies, work.shared, b.contacts, mut b.manifolds, work.contact_step) }
         }
         .Relax => {
             solve_joints(mut b.joints, mut bodies, work.shared, b.joints.overflow, work.joint_step, false, s.is_last)
-            solve_overflow(mut bodies, work.shared, b.contacts, mut b.manifolds, work.contact_step)
+            if !s.only_joints { solve_overflow(mut bodies, work.shared, b.contacts, mut b.manifolds, work.contact_step) }
         }
         .Bounce => restitution_overflow(mut bodies, work.shared, b.contacts, mut b.manifolds, work.contact_step)
         .Prepare | .IntegrateVelocities | .IntegratePositions => ()

@@ -1,0 +1,44 @@
+/// How well spherical joints hold, with what is light and with a load.
+namespace bbox3d
+
+/// The widest gap and the mean one in a chain of ten capsules that swings down from its first one, with a ball of `radius` on its end, over ten seconds.
+priv fn chain_gaps(radius: f32) -> (f32, f32) fails { WorldError } {
+    let w = World.new(WorldDef {})?
+    let before = w.create_body(BodyDef { position: Pos.new(0.0, 20.0, 0.0) })?
+    let end = Vec3.ZERO
+    let joints: Vec<JointId> = []
+    for i in 0..=10u64 {
+        let ball = i == 10
+        let half = if ball { radius } else { 0.2 }
+        let x = 0.4 * i.to_f32() + half
+        let body = w.create_body(BodyDef { body_type: .Dynamic, position: Pos.new(x, 20.0, 0.0), enable_sleep: false })?
+        let _ = if ball { w.create_sphere(body, ShapeDef {}, Sphere { radius: radius })? } else {
+            w.create_capsule(body, ShapeDef {}, Capsule { center1: Vec3.new(-0.15, 0.0, 0.0), center2: Vec3.new(0.15, 0.0, 0.0), radius: 0.05 })?
+        }
+        joints.push(w.create_spherical_joint(SphericalJointDef { base: JointDef {
+            body_a: before, body_b: body, local_frame_a: Transform { p: end, q: Quat.IDENTITY },
+            local_frame_b: Transform { p: Vec3.new(-half, 0.0, 0.0), q: Quat.IDENTITY },
+        } })?)
+        before = body
+        end = Vec3.new(half, 0.0, 0.0)
+    }
+    let (worst, sum) = (0.0f32, 0.0f32)
+    for _ in 0..600u64 {
+        w.step(DT, 4)?
+        for j in joints {
+            let gap = w.joint_linear_separation(j)?
+            worst = max_f32(worst, gap)
+            sum += gap
+        }
+    }
+    (worst, sum / (600 * joints.len()).to_f32())
+}
+
+test "a chain holds together while it swings, also with a ball of forty times the mass on its end" {
+    let (worst, mean) = chain_gaps(0.05)?
+    assert worst < 0.1
+    assert mean < 0.001
+    let (worst, mean) = chain_gaps(0.3)?
+    assert worst < 0.1
+    assert mean < 0.005
+}

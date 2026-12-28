@@ -145,15 +145,15 @@ pub fn RoundLanes.of(w: World, ids: [i32; 8], wanted: u32, s: SortedOut) -> Roun
     let radius = a.radius + b.radius
     let most = radius + splat_x8(SPECULATIVE_DISTANCE)
     let is_apart = distance_squared > most * most
-    // Where the segments of two capsules cross there is no normal.
+    // Where the segments of two capsules cross `write_capsule_contact` has to find a normal.
     let least = splat_x8(0.01 * LINEAR_SLOP)
     let crossing = b.is_capsule & (distance_squared < least * least)
     let distance = sqrt_x8(distance_squared)
     let normal = blend3_x8(Vec3x8.splat(Vec3.AXIS_Y), offset.scale(one / distance), distance * distance > splat_x8(TINY))
 
-    let done = wanted & (!too_short & (is_apart | !side_by_side)).bitmask()
+    let done = wanted & (!too_short & !crossing & (is_apart | !side_by_side)).bitmask()
     let parted = done & is_apart.bitmask()
-    let touching = done & ~(parted | crossing.bitmask())
+    let touching = done & ~parted
     let out = RoundLanes.none()
     out.done = done
     out.touching = touching

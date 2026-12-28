@@ -103,6 +103,8 @@ pub struct SolverBlocks {
     /// Of all bodies, and of each color that has any.
     body_units: UnitRange = UnitRange {}
     color_units: Vec<UnitRange> = []
+    /// Of each color that has joints, only those.
+    joint_units: Vec<UnitRange> = []
     /// The contacts with surfaces of a color, in the order in which they are solved.
     sorted: Vec<i32> = []
     stages: Vec<SolverStage> = []
@@ -114,6 +116,7 @@ pub struct SolverBlocks {
 priv fn lay_out_blocks(mut b: SolverBlocks, colors: [GraphColor], surfaces: [ContactSurface], body_count: u64) {
     b.units.clear()
     b.color_units.clear()
+    b.joint_units.clear()
     b.units.push(Unit { kind: .Slow, index: 0 })
 
     let count = (body_count + b.sizes.bodies - 1) / b.sizes.bodies
@@ -143,6 +146,7 @@ priv fn lay_out_blocks(mut b: SolverBlocks, colors: [GraphColor], surfaces: [Con
             joint_blocks += 1
             from = end
         }
+        if b.units.len() > start { b.joint_units.push(UnitRange { start: start, end: b.units.len() }) }
         lay_out_contacts(mut b, color, colors[color].convex.len())
         lay_out_surfaces(mut b, color, colors[color].others, surfaces)
         if b.units.len() > start { b.color_units.push(UnitRange { start: start, end: b.units.len() }) }

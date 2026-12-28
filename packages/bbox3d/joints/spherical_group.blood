@@ -55,6 +55,7 @@ pub fn add_sphericals(mut groups: Vec<SphericalGroup>, mut turns: Vec<SphericalT
             let c = transpose_x8(rows)
             points.linear_impulse = Vec3x8 { x: c[0], y: c[1], z: c[2] }
         }
+        points.stiffen(step)
         let given = Vec3x8.zero()
         if turn != NONE {
             turns.push(SphericalTurn.new(w.joints.sphericals.items[..], points, frames, step))
