@@ -1,5 +1,7 @@
 # Signal field
 
+See [Depth tiles](TILES.md) for an indexed draw sampling a compute-written texture. The commands below build and verify both pages.
+
 ![Chromium after a pointer click](evidence/moved.png)
 
 Click to move the paired sources. The [Blood app](main.blood) owns a
@@ -55,8 +57,8 @@ application owns shader strings, output attachment and presentation.
   `dispatch` or `render` commands and one final `finish`. Each pass uses
   one group and dispatch or draw. Render clears the supplied single-sample
   output using packed RRGGBBAA and draws a triangle list by vertex ID.
-  Use storage buffers for vertex pulling. Depth, indexed geometry and
-  multiple render targets are outside this first command set.
+  Use storage buffers for vertex pulling. See [Depth tiles](TILES.md)
+  for indexed draws, a second bind group and depth attachments.
 * The host validates up to 4,096 commands before device work. A rejected
   batch leaves the resource table unchanged. Dispose groups before their
   dependencies. Pending queue work retains resources through completion.

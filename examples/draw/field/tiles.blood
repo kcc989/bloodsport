@@ -1,0 +1,69 @@
+namespace field
+
+@export("tile_validate")
+pub fn check_stream(mut slots:[gfx.Command],ops:[gfx.Command],payload:[u8],shaders:u32) -> u32 {
+    if gfx.validate_stream(mut slots,ops,payload,shaders) {1} else {0}
+}
+
+@export("tile_support")
+pub fn support(groups:u32,storage:u32,side:u32,invocations:u32) -> u32 {
+    if groups>=2 && storage>=1 && side>=640 && invocations>=64 {1} else {0}
+}
+
+priv fn quad(mut data:[u32],size:f32,z:f32) {
+    let x=[-1.0f32,1.0,1.0,-1.0]
+    let y=[-1.0f32,-1.0,1.0,1.0]
+    for i in 0..4 {
+        data[5*i]=(x[i]*size).to_bits()
+        data[5*i+1]=(y[i]*size).to_bits()
+        data[5*i+2]=z.to_bits()
+        data[5*i+3]=(x[i]*0.5+0.5).to_bits()
+        data[5*i+4]=(0.5-y[i]*0.5).to_bits()
+    }
+}
+
+// Front geometry comes first. With depth disabled the second quad covers it.
+@export("tile_plan")
+pub fn tiles(mut ops:[gfx.Command],mut data:[u32],phase:u32,depth:u32,shift:u32) -> u32 {
+    if ops.len<17 || data.len<56 { return 0 }
+    if phase==0 {
+        quad(mut data[0..20],0.5,0.25)
+        quad(mut data[20..40],1.0,0.75)
+        let ix=[0u32,1,2,0,2,3,4,5,6,4,6,7]
+        for i in 0..12 { data[40+i]=ix[i] }
+        let layout=gfx.VertexLayout {stride:20,first:3,second:2}
+        ops[0]=gfx.vertex_buffer(1,160)
+        ops[1]=gfx.index_buffer(2,48)
+        ops[2]=gfx.storage_texture(3,127,64)
+        ops[3]=gfx.depth_texture(4,640,384)
+        ops[4]=gfx.sampler(5,gfx.SamplerDesc {})
+        ops[5]=gfx.buffer(6,gfx.BufferDesc {bytes:16,uniform:true})
+        ops[6]=gfx.compute_pipeline(7,0)
+        ops[7]=gfx.bind_group(8,gfx.BindDesc {pipeline:7,resources:[6,3,0,0]})
+        for j in 0..2 {
+            let k=9u32+3*j.to_u32()
+            ops[8+j*3]=gfx.indexed_pipeline(k,gfx.IndexedPipeline {
+                shader:1,layout,depth:j==0,two_groups:true,cull_back:true,alpha:true })
+            ops[9+j*3]=gfx.bind_group(k+1,gfx.BindDesc {pipeline:k,resources:[6,0,0,0]})
+            ops[10+j*3]=gfx.bind_group(k+2,gfx.BindDesc {pipeline:k,index:1,resources:[3,5,0,0]})
+        }
+        ops[14]=gfx.upload(1,0,0,160)
+        ops[15]=gfx.upload(2,0,160,48)
+        ops[16]=gfx.finish()
+        return 17
+    }
+    if phase==2 {
+        for i in 0..14 { ops[i]=gfx.dispose(14-i.to_u32()) }
+        ops[14]=gfx.finish()
+        return 15
+    }
+    let g=if depth!=0 {10u32} else {13u32}
+    data[52]=shift%128
+    for i in 53..56 { data[i]=0 }
+    ops[0]=gfx.upload(6,0,208,16)
+    ops[1]=gfx.dispatch(gfx.Dispatch {group:8,x:16,y:8})
+    ops[2]=gfx.draw_indexed(gfx.IndexedPass {group:g,second:g+1,vertices:1,indices:2,
+        depth:if depth!=0 {4} else {0},count:12})
+    ops[3]=gfx.finish_at(640,384)
+    4
+}
