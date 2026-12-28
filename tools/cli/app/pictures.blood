@@ -5,7 +5,13 @@ priv const MAX_PICTURE_BYTES: u64 = 8 << 20
 priv const MAX_PICTURE_PIXELS: u64 = 16_777_216
 
 /// Four bytes for each pixel, line after line.
-priv struct Picture { width: u64, height: u64, rgba: Vec<u8> }
+priv struct Picture {
+    width: u64,
+    height: u64,
+    /// The channels in the file: 1 or 2 for gray, 3 or 4 for RGB. An even number has alpha.
+    channels: u64,
+    rgba: Vec<u8>,
+}
 
 /// The picture in a file with the SHA-256 `receipt`.
 priv fn read_picture(path: str, receipt: str) -> Picture needs { std.sys.Fs } fails { Problem } {
@@ -17,7 +23,7 @@ priv fn read_picture(path: str, receipt: str) -> Picture needs { std.sys.Fs } fa
     decode_png(content.view_of())?
 }
 
-/// Decodes a still picture with eight bits for each channel and no interlace. The players save these.
+/// Decodes a still picture without interlace: eight bits for each channel, or gray with fewer bits.
 priv fn decode_png(source: [u8]) -> Picture fails { Problem } {
     let broken = "damaged PNG picture"
     let mark: Vec<u8> = [0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n']
@@ -26,6 +32,7 @@ priv fn decode_png(source: [u8]) -> Picture fails { Problem } {
     let width: u64 = 0
     let height: u64 = 0
     let channels: u64 = 0
+    let bits: u64 = 8
     let packed: Vec<u8> = []
     let ended = false
     while !ended {
@@ -43,7 +50,9 @@ priv fn decode_png(source: [u8]) -> Picture fails { Problem } {
                 width = std.bytes.load_u32_be(content, 0).to_u64()
                 height = std.bytes.load_u32_be(content, 4).to_u64()
                 channels = match content[9] { 0 => 1, 2 => 3, 4 => 2, 6 => 4, _ => 0 }
-                if content[8] != 8 || channels == 0 || content[10] != 0 || content[11] != 0 || content[12] != 0 {
+                bits = content[8].to_u64()
+                let known = bits == 8 || (channels == 1 && (bits == 1 || bits == 2 || bits == 4))
+                if !known || channels == 0 || content[10] != 0 || content[11] != 0 || content[12] != 0 {
                     fail problem("expected a gray or RGB PNG with 8 bits for each channel and no interlace")
                 }
                 if width < 1 || height < 1 || width > MAX_PICTURE_PIXELS || width * height > MAX_PICTURE_PIXELS {
@@ -58,12 +67,14 @@ priv fn decode_png(source: [u8]) -> Picture fails { Problem } {
         }
         at += size + 12
     }
-    let stride = width * channels
+    let stride = (width * channels * bits + 7) / 8
     let lines = try {
         std.compress.deflate.inflate_zlib(packed, std.compress.deflate.Options { max_out: (stride + 1) * height })?
     } catch { _ => fail problem(broken) }
     if lines.len() != (stride + 1) * height { fail problem(broken) }
-    Picture { width, height, rgba: to_rgba(unfilter(lines, stride, channels)?, channels) }
+    let pixels = unfilter(lines, stride, channels)?
+    if bits < 8 { pixels = unpack(pixels, stride, width, bits) }
+    Picture { width, height, channels, rgba: to_rgba(move pixels, channels) }
 }
 
 /// Undoes the filter of each line: the bytes are differences from the pixels on the left and above.
@@ -94,8 +105,20 @@ priv fn nearest(left: i32, above: i32, corner: i32) -> i32 {
     if a <= b && a <= c { left } else if b <= c { above } else { corner }
 }
 
-priv fn to_rgba(pixels: Vec<u8>, channels: u64) -> Vec<u8> {
-    if channels == 4 { return pixels.clone() }
+/// Gives each gray pixel of less than eight bits its own byte.
+priv fn unpack(packed: Vec<u8>, stride: u64, width: u64, bits: u64) -> Vec<u8> {
+    let most: u64 = (1 << bits) - 1
+    let out: Vec<u8> = []
+    for at in 0..(packed.len() / stride * width) {
+        let bit = at % width * bits
+        let level = (packed[at / width * stride + bit / 8].to_u64() >> (8 - bits - bit % 8)) & most
+        out.push((level * 255 / most).to_u8())
+    }
+    out
+}
+
+priv fn to_rgba(move pixels: Vec<u8>, channels: u64) -> Vec<u8> {
+    if channels == 4 { return pixels }
     let out: Vec<u8> = Vec.with_capacity(pixels.len() / channels * 4)
     for i in 0..(pixels.len() / channels) {
         let at = i * channels

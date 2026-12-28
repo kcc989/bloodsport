@@ -171,6 +171,36 @@ priv enum Verb {
         @cli.Command(help: "New file for the samples", value_name: "NEW.json")
         output: str,
     },
+    /// Save a picture for each input of a renderer
+    Capture {
+        @cli.Command(help: "Trusted program that draws the pictures. By default the native draw example (Python)")
+        renderer: Option<str>,
+        @cli.Command(help: "Backend that the renderer must use")
+        backend: Option<str>,
+        @cli.Command(help: "JSON array of inputs, or the manifest.json of a capture")
+        inputs: Option<str>,
+        @cli.Command(help: "New folder for the pictures", value_name: "NEW")
+        output: str,
+        @cli.Command(help: "Fail if fewer pictures are different", default: "1", allow_hyphen_values: true)
+        min_unique: i64,
+    },
+    /// Compare the pixels of two captures
+    Compare {
+        @cli.Command(positional: true, help: "Folder of a capture")
+        baseline: str,
+        @cli.Command(positional: true, help: "Folder of the capture to compare with it")
+        candidate: str,
+        @cli.Command(help: "Largest difference of a channel to ignore, 0..8", default: "0", allow_hyphen_values: true)
+        channel_tolerance: i64,
+        @cli.Command(help: "The same at the edges of shapes, for at most 1 of 200 pixels", default: "0", allow_hyphen_values: true)
+        edge_tolerance: i64,
+        @cli.Command(help: "Black and white PNG. White includes a pixel")
+        mask: Option<str>,
+        @cli.Command(help: "New folder for the report and the pictures of the differences", value_name: "NEW")
+        output: Option<str>,
+        @cli.Command(help: "Verify and compare two saved sweeps instead (Python)", value_name: "OLD NEW")
+        sweeps: Option<str>,
+    },
     /// Compare sampled inputs and state at every tick
     Diff {
         @cli.Command(positional: true, help: "Saved samples")
@@ -401,7 +431,8 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
         .Describe { project } => project.is_some(),
         .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
         .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
-        .Schema { .. } | .Sample { .. } => true,
+        .Schema { .. } | .Sample { .. } | .Compare { .. } => true,
+        .Capture { renderer, backend, .. } => renderer.is_some() || backend.is_some(),
         .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
         .Doctor { .. } | .Build { .. } | .Bench { .. } | .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
         .Inspect { trace, against, against_receipt, compare_frames, receipt, .. } => {
@@ -432,6 +463,8 @@ priv fn name(verb: Verb) -> str {
         .Reduce { .. } => "reduce",
         .Schema { .. } => "schema",
         .Sample { .. } => "sample",
+        .Capture { .. } => "capture",
+        .Compare { .. } => "compare",
         .Fuzz { .. } => "fuzz",
         .Session { .. } => "session",
         .Play { .. } => "play",
@@ -455,7 +488,8 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Seek { project, .. } => .Some(project.clone()),
         .Audit { project, .. } => .Some(project.clone()),
         .Api { .. } | .New { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. } | .Scenario { .. }
-            | .Play { .. } | .Diagnose { .. } | .Reduce { .. } | .Sample { .. } => .None,
+            | .Play { .. } | .Diagnose { .. } | .Reduce { .. } | .Sample { .. }
+            | .Capture { .. } | .Compare { .. } => .None,
     }
 }
 
@@ -472,7 +506,7 @@ priv fn is_isolated(verb: Verb) -> bool {
         .Seek { isolated, .. } => isolated,
         .Api { .. } | .New { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. }
             | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } | .Reduce { .. }
-            | .Schema { .. } | .Sample { .. } => false,
+            | .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => false,
     }
 }
 
@@ -530,7 +564,7 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
         },
         .Api { .. } | .New { .. } | .Check { .. } | .Describe { .. } | .Doctor { .. } | .Bench { .. } | .Inspect { .. }
             | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. } | .Seek { .. }
-            | .Schema { .. } | .Sample { .. } => {},
+            | .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => {},
     }
     if is_isolated(verb) { out.push("--isolated") }
     add_path(mut out, "--project", project_of(verb))?
@@ -628,6 +662,21 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
         .Sample { adapter, backend, inputs, output } => .Some(take_samples(SampleOptions {
             adapter: adapter.clone(), backend: backend.clone(), inputs: inputs.clone(), output: output.clone(),
         })?),
+        .Capture { renderer, backend, inputs, output, min_unique } => {
+            let .Some(program) = renderer else { fail problem("select a renderer for --backend") }
+            let .Some(source) = inputs else { fail problem("registered renderer requires --inputs") }
+            let wanted: Option<str> = if (backend ?? "") == "" { .None } else { backend.clone() }
+            .Some(capture(CaptureOptions {
+                renderer: program.clone(), backend: wanted, inputs: source.clone(), output: output.clone(), least: min_unique,
+            })?)
+        },
+        .Compare { baseline, candidate, channel_tolerance, edge_tolerance, mask, output, .. } => {
+            compare_captures(CompareOptions {
+                baseline: baseline.clone(), candidate: candidate.clone(), tolerance: channel_tolerance, edge: edge_tolerance,
+                mask: mask.clone(), output: output.clone(),
+            })?
+            .None
+        },
         .Diff { baseline, candidate, atol } => {
             diff(baseline, candidate, atol)?
             .None
@@ -752,7 +801,7 @@ priv const PYTHON: u8 = 3
 /// then prints the usage.
 priv fn route(args: Vec<str>) -> u8 needs { std.sys.Fs } {
     // This option takes two values, which the command line of this program cannot describe.
-    if args.contains("reduce") && args.contains("--sweeps") { return PYTHON }
+    if (args.contains("reduce") || args.contains("compare")) && args.contains("--sweeps") { return PYTHON }
     let options = try { cli.parse<Options>(args)? } catch { cli.Usage { .. } => return 0 }
     if is_moved(options.command) { 0 } else { PYTHON }
 }

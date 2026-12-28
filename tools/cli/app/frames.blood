@@ -62,23 +62,34 @@ priv fn indices_of(frame: Frame, tick: std.json.Value) -> Option<Vec<u8>> fails 
 priv fn png(frame: Frame, indices: Vec<u8>) -> std.bytes.Bytes {
     let pixels = std.bytes.Bytes.new()
     for y in 0..frame.height {
-        // Each line starts with its filter: none.
-        let line: Vec<u8> = [0]
+        let line: Vec<u8> = []
         for x in 0..frame.width {
             let color = indices[y * frame.width + x].to_u64() * 3
             for _ in 0..frame.scale { for channel in 0..3 { line.push(frame.palette[color + channel]) } }
         }
         for _ in 0..frame.scale { pixels.push_bytes(line) }
     }
+    encode_png(frame.width * frame.scale, frame.height * frame.scale, false, pixels.view_of())
+}
+
+/// An image file with eight bits for each channel: RGBA with `alpha`, else RGB.
+priv fn encode_png(width: u64, height: u64, alpha: bool, pixels: [u8]) -> std.bytes.Bytes {
+    let stride = width * if alpha { 4 } else { 3 }
+    let lines = std.bytes.Bytes.with_capacity((stride + 1) * height)
+    for y in 0..height {
+        // Each line starts with its filter: none.
+        lines.push_byte(0)
+        lines.push_bytes(pixels[(y * stride)..((y + 1) * stride)])
+    }
     let header = std.bytes.Bytes.new()
-    header.push_u32_be((frame.width * frame.scale).to_u32())
-    header.push_u32_be((frame.height * frame.scale).to_u32())
-    // Eight bits for each channel, RGB, and the only compression, filter and line order without interlace.
-    header.push_bytes([8, 2, 0, 0, 0])
+    header.push_u32_be(width.to_u32())
+    header.push_u32_be(height.to_u32())
+    // Eight bits for each channel, the colors, and the only compression, filter and line order without interlace.
+    header.push_bytes([8, if alpha { 6 } else { 2 }, 0, 0, 0])
     let out = std.bytes.Bytes.new()
     out.push_bytes([0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'])
     push_chunk(mut out, "IHDR", header.view_of())
-    push_chunk(mut out, "IDAT", std.compress.deflate.deflate_zlib(pixels.view_of()))
+    push_chunk(mut out, "IDAT", std.compress.deflate.deflate_zlib(lines.view_of()))
     push_chunk(mut out, "IEND", [])
     out
 }

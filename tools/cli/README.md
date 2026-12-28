@@ -37,6 +37,8 @@ with its linker:
 | `seek` | Native and observable projects | Browser projects |
 | `audit` | Observable projects | Browser projects, `--runtime` with its options |
 | `diagnose` | Observable projects, `--recorded` | Two projects with browser and native hosts |
+| `capture` | `--renderer` | The native draw example |
+| `compare` | Captures | `--sweeps` with its options |
 | `reduce` | `--bundle` | `--sweeps` with its options |
 | `replay`, `fuzz`, `session`, `play` | All | None |
 | `diff`, `summarize`, `scenario`, `sample`, `schema` | All | None |
