@@ -3,8 +3,19 @@
 /// perpendicular flows. Routes start at admission, not at request time.
 @export("lockgate_junction")
 pub fn junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
+    simulate_junction(key,count,interval,limit,blend,false,mut stats)
+}
+
+/// Reuse the same solver loop with a temporary east exit closure.
+@export("lockgate_exits")
+pub fn exits(key:u32,count:u32,limit:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
+    if limit<2 {return false}
+    simulate_junction(key,count,6,limit,0.45,true,mut stats)
+}
+
+priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,changing:bool,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
     if count<8 || count>200 || interval<6 || interval>20 || limit<1 || limit>8 ||
-       !(blend>=0.0 && blend<=1.0) || stats.len()!=18 {return false}
+       !(blend>=0.0 && blend<=1.0) || stats.len()!=(if changing {31u64} else {18u64}) {return false}
     let n=count.to_u64()
     let .Some(world)=physics.World.create(physics.Vector {}) else {return false}
     defer {let _=world.close()}
@@ -41,7 +52,37 @@ pub fn junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,mut stats:[f3
     let first:u64=0
     let last:u64=0
     let longest:u64=0
+    let gate=wall
+    let gate_hits:u64=0
+    let rejected:u64=0
+    let redirected:u64=0
+    let resumed:u64=0
+    let alternate:u64=0
+    let east:u64=0
+    let delay:u64=0
+    let sum_delay:u64=0
+    let first_east:u64=0
+    let last_east:u64=0
+    let peak_update:u64=0
+    let waiting=Vec.filled(n,false)
+    let original=Vec.filled(n,at(0.0,0.0))
     for tick in 0..1000 {
+        let closed=changing && tick>=40 && tick<265
+        if changing && tick==40 {
+            let .Some(barrier)=solid(world,12.5,0.5,5.0,0.1,0.5,2.5) else {return false}
+            gate=barrier
+        }
+        if changing && (tick==195 || tick==265) {
+            // The final wave arrived by tick 144. Admission and destination
+            // updates share one queue and one per-tick search budget.
+            if bodies.len()!=n || queue.pending()!=0 {return false}
+            if tick==265 && !world.remove(gate) {return false}
+            for i in 0..n {
+                if i%4!=0 || done[i] {continue}
+                waiting[i]=true
+                if !(queue.submit(bloodsport.nav.RouteRequest {slot:i,revision:tick}) is .Added) {return false}
+            }
+        }
         if tick%interval.to_u64()==0 {
             let end=std.num.min(n,requested+8)
             for i in requested..end {
@@ -53,6 +94,33 @@ pub fn junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,mut stats:[f3
         peak=std.num.max(peak,ready)
         for k in 0..ready {
             let i=batch[k].slot
+            if i<bodies.len() {
+                if done[i] || !waiting[i] {return false}
+                let .Some(p)=world.position(bodies[i]) else {return false}
+                let pose=at(p.x,p.z)
+                let revision=batch[k].revision
+                peak_update=std.num.max(peak_update,ready)
+                if revision==195 {
+                    // An inaccessible fallback in the canal must keep the
+                    // current route. Defer a second search to a later batch.
+                    if !change_exit(mut routes,i,pose,at(15.0,5.0),goals[i],true) {return false}
+                    if !(queue.submit(bloodsport.nav.RouteRequest {slot:i,revision:196}) is .Added) {return false}
+                    rejected+=1
+                    continue
+                }
+                let changed=revision==196
+                let target=if !changed {original[i]}
+                    else if i%8==0 {at(11.5,if original[i].z<5.0 {1.4} else {8.6})}
+                    else {at(11.8,3.0+(i/8%9).to_f32()*0.5)}
+                if !change_exit(mut routes,i,pose,target,target,false) {return false}
+                let elapsed=tick-(if changed {195u64} else {265u64})
+                delay=std.num.max(delay,elapsed)
+                sum_delay+=elapsed
+                if changed {redirected+=1} else {resumed+=1}
+                goals[i]=target
+                waiting[i]=false
+                continue
+            }
             if i!=bodies.len() {return false}
             wait=std.num.max(wait,tick-batch[k].revision)
             let offset=if i%8<4 {-0.8f32} else {0.8f32}
@@ -61,6 +129,11 @@ pub fn junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,mut stats:[f3
                 else if i%4==2 {at(10.0+side,1.0)} else {at(10.0-side,9.0)}
             let b=if i%4==0 {at(12.0,5.0-side)} else if i%4==1 {at(2.0,5.0+side)}
                 else if i%4==2 {at(10.0-side,8.0)} else {at(10.0+side,2.0)}
+            if changing {
+                if i%4==0 {b.x=13.2}
+                if i%4==1 {a=at(13.2,if side<0.0 {1.2} else {8.8})}
+                original[i]=b
+            }
             if !ground(mut routes,a,b) {return false}
             let .Some(body)=world.add(physics.Description {
                 motion:.Dynamic,position:physics.Vector {x:a.x,y:0.5,z:a.z},
@@ -78,7 +151,20 @@ pub fn junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,mut stats:[f3
             if !(p.x>0.0 && p.x<14.0 && p.z>0.0 && p.z<10.0 && (p.y-0.5).abs()<0.001) {return false}
             let dx=goals[i].x-p.x
             let dz=goals[i].z-p.z
-            if dx*dx+dz*dz<0.09 {
+            if closed {
+                if i%4==0 && p.x>12.35 {return false}
+                if world.pair(bodies[i],gate)==.Contact {gate_hits+=1}
+            }
+            let holding=closed && i%8==4
+            if !holding && !waiting[i] && dx*dx+dz*dz<0.09 {
+                if changing && i%4==0 {
+                    if closed {alternate+=1} else {
+                        if tick<265 {return false}
+                        if east==0 {first_east=tick}
+                        east+=1
+                        last_east=tick
+                    }
+                }
                 if !world.remove(bodies[i]) {return false}
                 if arrived==0 {first=tick}
                 arrived+=1
@@ -152,5 +238,20 @@ pub fn junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,mut stats:[f3
     stats[15]=crossing.to_f32()
     stats[16]=detours.to_f32()
     stats[17]=routes.paths.len().to_f32()
+    if changing {
+        stats[18]=gate_hits.to_f32()
+        stats[19]=rejected.to_f32()
+        stats[20]=redirected.to_f32()
+        stats[21]=resumed.to_f32()
+        stats[22]=alternate.to_f32()
+        stats[23]=east.to_f32()
+        stats[24]=delay.to_f32()
+        stats[25]=sum_delay.to_f32()
+        stats[26]=first_east.to_f32()
+        stats[27]=last_east.to_f32()
+        stats[28]=peak_update.to_f32()
+        stats[29]=queue.pending().to_f32()
+        stats[30]=(rejected+redirected+resumed).to_f32()
+    }
     true
 }

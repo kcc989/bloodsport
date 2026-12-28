@@ -113,3 +113,13 @@ priv fn ground(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position)
     r.paths.push(c)
     true
 }
+
+priv fn change_exit(mut r:Routes,i:u64,a:bloodsport.nav.Position,b:bloodsport.nav.Position,expected:bloodsport.nav.Position,reject:bool) -> bool needs { bloodsport.nav.Detour } {
+    let costs:Vec<f32> = []
+    let result=r.paths[i].retarget(bloodsport.nav.Filter {radius:0.7},a,b,costs)
+    if reject {
+        if !(result is .Unreachable) {return false}
+    } else if !(result is .Updated) {return false}
+    r.paths[i].passage(mut r.info) is .Found(1) && r.info[0].id==0 &&
+        (r.info[0].exit.x-expected.x).abs()<0.01 && (r.info[0].exit.z-expected.z).abs()<0.01
+}
