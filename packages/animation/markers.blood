@@ -1,0 +1,67 @@
+namespace animation
+
+/// An application ID at a local clip timestamp. Equal timestamps are allowed.
+@derive(Copy)
+pub struct Marker { pub time:f32, pub id:u64 }
+
+/// Indices into the original marker slice. Visit [first,end) in reverse
+/// order when reverse is true, including ties in reverse authoring order.
+@derive(Copy)
+pub struct MarkerSpan { pub first:u64, pub end:u64, pub reverse:bool }
+
+/// Query one monotone segment, including its destination. Split loops at
+/// clip boundaries. Set include_start for an initial or restarted segment.
+@budget(max_heap_allocs: 0)
+pub fn marker_span(markers:[Marker], duration:f32, start:f32, finish:f32,
+    include_start:bool) -> MarkerSpan fails { SkinError } {
+    if !std.f32.is_finite(duration) || !(duration >= 0.0 && start >= 0.0 && start <= duration &&
+        finish >= 0.0 && finish <= duration) { fail SkinError.Time }
+    let reverse = finish < start
+    let first = 0u64
+    let end = 0u64
+    for i in 0..markers.len {
+        let t = markers[i].time
+        if !(t >= 0.0 && t <= duration) || (i > 0 && t < markers[i-1].time) {
+            fail SkinError.Track
+        }
+        if reverse {
+            if t < finish { first += 1 }
+            if t < start || (include_start && t == start) { end += 1 }
+        } else {
+            if t < start || (!include_start && t == start) { first += 1 }
+            if t <= finish { end += 1 }
+        }
+    }
+    MarkerSpan { first,end,reverse }
+}
+
+test "segment endpoints, ties, loops, paused and reversed playback" {
+    let marks = [Marker { time:0.0,id:0 },Marker { time:0.5,id:1 },
+        Marker { time:0.5,id:2 },Marker { time:1.0,id:3 }]
+    let a = marker_span(marks,1.0,0.0,0.5,true)?
+    let b = marker_span(marks,1.0,0.5,1.0,false)?
+    let c = marker_span(marks,1.0,0.0,0.1,true)?
+    assert !a.reverse && a.first == 0 && a.end == 3
+    assert b.first == a.end && b.end == 4 && c.first == 0 && c.end == 1
+    let back = marker_span(marks,1.0,1.0,0.5,false)?
+    let more = marker_span(marks,1.0,0.5,0.0,false)?
+    assert back.reverse && back.first == 1 && back.end == 3 && marks[back.end-1].id == 2
+    assert more.reverse && more.first == 0 && more.end == back.first
+    let paused = marker_span(marks,1.0,0.5,0.5,false)?
+    assert paused.first == paused.end
+    let instant = marker_span(marks[0..1],0.0,0.0,0.0,true)?
+    assert instant.first == 0 && instant.end == 1
+}
+
+test "reject invalid clip segments and malformed marker order even outside the query" {
+    let marks = [Marker { time:0.8,id:1 },Marker { time:0.7,id:2 }]
+    let invalid = try { let _ = marker_span(marks,1.0,0.0,0.2,true)?; false }
+        catch { SkinError.Track => true, _ => false }
+    assert invalid
+    let invalid_time = try { let _ = marker_span([],1.0,1.1,0.0,true)?; false }
+        catch { SkinError.Time => true, _ => false }
+    assert invalid_time
+    let outside = try { let _ = marker_span(marks[0..1],0.5,0.0,0.1,true)?; false }
+        catch { SkinError.Track => true, _ => false }
+    assert outside
+}

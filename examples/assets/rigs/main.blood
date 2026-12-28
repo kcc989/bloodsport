@@ -74,6 +74,11 @@ priv fn emit(name:str, asset:bloodshot.SkinAsset, matrices:[bloodshot.Transform3
             for x in [p.x,p.y,p.z,a.x,a.y,a.z,0.0f32,0.0] { out.push_u32_le(x.to_bits()) }
         }
     }
+    if name == "transfer" {
+        let topology = std.bytes.Bytes.new()
+        for i in asset.mesh.indices.view_of() { topology.push_u32_le(i) }
+        std.sys.Fs.write_atomic("indices.bin",topology.view_of())?
+    }
     assert moved
     std.sys.Fs.write_atomic("$name.bin",out.view_of())?
     std.sys.Stdio.write_out("$name nodes=${asset.nodes.len()} joints=$joints vertices=$n samples=$count\n")?
@@ -107,6 +112,10 @@ priv fn transfer(source:bloodshot.SkinAsset, target:bloodshot.SkinAsset,
         links[i] = animation.RetargetLink { source:i+3,target:i+2,
             joint_axes:to[i+2].conjugate().mul(from[i+3]).normalized() }
     }
+    // Map skeleton-root travel through the static parent bases. Child
+    // translations still preserve the target's proportions.
+    links[0].parent_axes = to[21].conjugate().mul(from[1]).normalized()
+    links[0].travel = 1.0
     let empty = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
     let rest = [empty;22]
     let neutral = [empty;22]
@@ -118,17 +127,36 @@ priv fn transfer(source:bloodshot.SkinAsset, target:bloodshot.SkinAsset,
     let palette = [bloodshot.Transform3D {};152]
     animation.sample_locals(a,0.0,mut rest)?
     animation.sample_locals(b,0.0,mut neutral)?
+    let edge = animation.Transition { source:0,destination:1,start:0.0,duration:source.duration*0.875 }
+    let markers = [animation.Marker { time:0.0,id:1 },
+        animation.Marker { time:source.duration*0.5,id:2 }]
+    let previous = 0.0f32
+    let events = 0u64
+    let total = bloodshot.v3(0.0,0.0,0.0)
+    let distance = 0.0f32
     let before = std.perf.heap_allocs()
     for i in 0u64..8u64 {
         let t = i.to_f32()*source.duration/8.0
+        let hits = animation.marker_span(markers,source.duration,previous,t,i==0)?
+        for k in hits.first..hits.end { events = events*10+markers[k].id }
+        let delta = animation.node_motion(source,3,previous,t)?
+        total = total.add(delta.displacement)
+        distance += delta.displacement.length()
+        previous = t
         animation.sample_locals(source,t,mut pose)?
         animation.retarget(rest,pose,neutral,links,mut mapped)?
         animation.sample_locals(target,animation.synchronize(t,source.duration,target.duration)?,mut other)?
-        animation.blend_locals(other,mapped,i.to_f32()/7.0,[],mut mixed)?
+        let fade = animation.transition(edge,t)?
+        animation.blend_locals(other,mapped,fade.weight,[],mut mixed)?
         animation.pose_skin(target,mixed,mut world,mut palette[i*19..(i+1)*19])?
         solve(world,3)?
     }
     assert std.perf.heap_allocs() == before
+    let whole = animation.node_motion(source,3,0.0,previous)?
+    assert distance > 0.001 && total.sub(whole.displacement).length() < 0.00001 && events == 12
+    assert mapped[2].translation.sub(neutral[2].translation).sub(
+        links[0].parent_axes.to_transform(neutral[2].translation).vector(
+            pose[3].translation.sub(rest[3].translation))).length() < 0.00001
     emit("transfer",target,palette)?
 }
 

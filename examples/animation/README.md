@@ -177,6 +177,25 @@ Split looping intervals at the wrap and combine the deltas in order. The
 application decides whether to apply motion and how to compensate its local
 pose. No clock, collision response or contact state is implicit.
 
+Use `animation.node_motion` for an animated skeleton root below an
+imported axis conversion. It measures the same local delta and excludes
+ancestor movement. Convert parent axes explicitly before applying it to
+another skeleton.
+
+`animation.marker_span(markers, duration, start, finish, include_start)`
+returns the half-open index range `[first,end)` of application-defined
+markers crossed by one local segment. Supply sorted `Marker { time,id }`
+values in seconds in the closed clip range. The destination is included.
+Pass false for ordinary updates to avoid repeating a marker at the prior
+endpoint. Pass true on initial entry or restart to include that timestamp.
+An unchanged time with false produces an empty span. For `reverse`, walk
+from end toward first, decrementing before each read. Equal timestamps
+follow authored order forward and the opposite order backward. Split
+wraps explicitly and decide how to handle distinct markers at both ends.
+The function validates the full slice without allocating or invoking
+callbacks. The [two-rig sample](../assets/rigs/main.blood) combines this
+query with root deltas, retargeting and an application-selected transition.
+
 The [indexed skin example](../skin/README.md) exercises the same palette
 evaluation on a 17-joint GLB in native code and browser WASM.
 
