@@ -6,6 +6,7 @@ pub extern service AssetFiles {
     fn read(id: u32, name: [u8], mut dst: [u8]) -> i64 = "bs_files_read"
     fn close(id: u32) -> i32 = "bs_files_close"
     fn begin(id: u32, name: [u8], limit: u64) -> i64 = "bs_files_begin"
+    fn begin_at(id:u32, name:[u8], limit:u64, start:u64) -> i64 = "bs_files_begin_at"
     fn poll(token: u32, mut dst: [u8]) -> i64 = "bs_files_poll"
     fn cancel(token: u32) -> i32 = "bs_files_cancel"
     fn release(token: u32) -> i32 = "bs_files_release"
@@ -52,7 +53,13 @@ pub enum StartRead {
 
 /// The worker owns its own reference to the directory and a copy of the key.
 pub fn begin_read(root: AssetRoot, key: [u8], limit: u64) -> StartRead needs { AssetFiles } {
-    let token = AssetFiles.begin(root.id, key, limit)
+    begin_read_at(root,key,limit,0u64)
+}
+
+/// Resume a sequential read at a byte offset. Limit still covers the entire file.
+pub fn begin_read_at(root:AssetRoot,key:[u8],limit:u64,start:u64) -> StartRead needs { AssetFiles } {
+    let token = if start==0 { AssetFiles.begin(root.id,key,limit) }
+        else { AssetFiles.begin_at(root.id,key,limit,start) }
     if token > 0 && token <= 0xffffffffi64 {
         return .Started { request: AssetRead { token: token.to_u32() } }
     }

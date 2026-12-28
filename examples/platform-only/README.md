@@ -561,6 +561,27 @@ positive counts to Chunk, zero to Complete, −7 to Pending, −8 to Cancelled,
 −9 to TooLarge and other negative codes to Rejected. Browser pulls have a
 65,536-byte capacity. The whole-file helper retains the read_result ABI.
 
+### Resume at an absolute byte offset
+
+Use `platform_native.begin_read_at(root,key,limit,start)` on POSIX or
+`startSelectedAt(file,limit,start)` in the browser. Zero starts an ordinary
+stream. Other offsets start a fresh request for the suffix from that byte
+through EOF. The limit covers the **whole file**, including any skipped
+bytes. The same 64 KiB staging cap, cancellation and cleanup rules apply.
+The experimental Windows adapter returns Unsupported for a nonzero offset.
+
+An offset exactly at EOF completes without any chunks. An offset past
+EOF returns Rejected with FileError.InvalidOffset (−14), as do negative,
+fractional or unsafe integer browser offsets. Check the first poll or
+pull for the result. TooLarge wins when the entire file exceeds the budget.
+
+The adapters store no cache and cannot verify skipped data. Keep any
+prefix in caller-owned memory, bound it separately and submit it under a
+fresh catalog generation before the suffix. Verify the combined length,
+digest and EOF before publishing. A valid digest attests to the assembled
+bytes, not to the unexamined prefix of the current file. For an example
+see [interrupted mesh loads](../platform-cooked/README.md#resume-an-interrupted-mesh).
+
 ### Changed files and retries
 
 A POSIX read checks the open descriptor's size and modification time before

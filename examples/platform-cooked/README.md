@@ -79,6 +79,35 @@ inside the same catalog. Requests never cross session boundaries.
 | −14 | Manifest digest mismatch. Check the build and selection. Malformed pin syntax is rejected before loading by the UI or shell. |
 | −15 | Stale terminal request. Ignore it without mutating the active load. A stale chunk returns false. |
 
+## Resume an interrupted mesh
+
+Use `examples/platform-cooked/run.sh resume "$demo/cooked" "$pin"` to
+exercise a cancelled read followed by one retry. This CLI mode deliberately
+stops after the first mesh chunk and reports how many bytes it reused. It
+leaves files untouched. Ordinary restart still reads from zero.
+
+In the browser, supply the manifest digest and check **Retain up to 64 KiB**
+before Load. Cancel after progress starts, then click Restart. Reuse is
+off by default. The page keeps at most the first incomplete mesh prefix in
+memory for the same selected File and digest. A changed selection or pin,
+disabling reuse or leaving the page clears it. Cancellation before any
+mesh bytes or a mesh fitting entirely in the first chunk leaves no prefix.
+
+The application supplies the prefix to a fresh catalog load, then starts a
+new local read at that offset. The limit still applies to the whole file.
+Neither host skips full payload SHA-256 or successful EOF. Only the assembled
+bytes are checked. A valid cached prefix can replace bytes that have changed
+on disk. If the goal is to audit the entire current file, disable reuse.
+Progress counts bytes supplied to the catalog, including reused bytes.
+A digest mismatch rejects the load and drops the prefix. The next attempt
+starts at zero. An already published clip continues playing.
+
+The test cancels with an intentionally corrupt first chunk, checks the
+resumed digest failure, then verifies that Chromium reads from zero on
+the next attempt. It also tracks actual File slice offsets and switches
+selections with a pending cache. The cache writes nothing
+on disk. It is outside the catalog's 16 MiB budget.
+
 ## How the adapters work
 
 - [Shared Blood code](session/session.blood) reads a manifest of up to 4096

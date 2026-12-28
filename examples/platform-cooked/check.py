@@ -33,13 +33,15 @@ def native(restart=False, error=None, pin="", directory=assets):
         assert run.returncode and run.stdout.strip() == f"Load failed ({error})", run
     else:
         assert run.returncode == 0, run
-        assert run.stdout.strip() == ("Cancelled and restarted\n" if restart else "") + expected
+        prefix = "Cancelled and restarted\n" if restart else "Reused 65536 prefix bytes\n" if pin.startswith("resume:") else ""
+        assert run.stdout.strip() == prefix + expected
     print("Native", run.stdout.strip())
 
 
 native()
 native(restart=True)
 native(pin=digest)
+native(pin="resume:"+digest)
 native(pin="0"*64, error=-14)
 native(pin="malformed", error=-14)
 handler = partial(SimpleHTTPRequestHandler, directory=str(work / "public"))
@@ -78,23 +80,42 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
         expect(message)
         assert page.locator("progress").evaluate("p=>p.value===0")
     pin.fill(digest)
-    # React to the first progress update in the same task. No mock reader.
     page.evaluate("""() => {
-        const progress = document.querySelector("progress");
-        const observer = new MutationObserver(() => {
-            if (progress.value > 0) {
-                observer.disconnect();
-                document.querySelector("#cancel").click();
-            }
-        });
-        observer.observe(progress, {attributes:true});
+        const slice = File.prototype.slice;
+        window.starts = [];
+        File.prototype.slice = function(...args) {
+            if (this.name === "mesh.bmas") starts.push(args[0]);
+            return slice.apply(this,args);
+        };
     }""")
-    page.locator("#load").click()
-    expect("Cancelled")
-    assert page.locator("progress").evaluate("p => p.value === 65536 && p.value < p.max")
+    def interrupt():
+        # React to the first progress update in the same task. No mock reader.
+        page.evaluate("""() => {
+            const progress = document.querySelector("progress");
+            const observer = new MutationObserver(() => {
+                if (progress.value > 0) {
+                    observer.disconnect();
+                    document.querySelector("#cancel").click();
+                }
+            });
+            observer.observe(progress, {attributes:true});
+        }""")
+        page.locator("#load").click()
+        expect("Cancelled")
+        assert page.locator("progress").evaluate("p => p.value === 65536 && p.value < p.max")
+        page.evaluate("starts.length=0")
+
+    interrupt()
+    assert not page.locator("#cached").text_content()
+    page.locator("#reuse").check()
+    interrupt()
+    expect("Retained 65536 unverified prefix bytes")
     page.get_by_role("button", name="Restart").click()
     expect(expected)
     assert page.locator("progress").evaluate("p => p.value === p.max")
+    expect("Reused 65536 prefix bytes")
+    assert page.evaluate("starts[0]") == 65536
+    page.locator("#reuse").uncheck()
     if render:
         from base64 import b64decode
         from io import BytesIO
@@ -172,7 +193,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
     unavailable.close()
     data = files[2].read_bytes()
     manifest = files[0].read_bytes()
+    mesh = files[1].read_bytes()
     variants = [
+        (1, bytes([mesh[0]^1])+mesh[1:], -10, "Content mismatch"),
         (0, manifest + b" ", -14, "Manifest mismatch"),
         (2, data[:-1], -3, "Incomplete file"),
         (2, data + b"x", -9, "File exceeds declared size"),
@@ -194,8 +217,23 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
             native(directory=directory)  # Valid JSON and payload hashes, different manifest bytes.
         native(error=code,pin=digest,directory=directory)
         select(paths)
+        if index==1:
+            native(error=code,pin="resume:"+digest,directory=directory)
+            page.locator("#reuse").check()
+            interrupt()
+            expect("Retained 65536 unverified prefix bytes")
         page.locator("#load").click()
         expect(message)
+        if index==1:
+            assert page.evaluate("starts[0]") == 65536
+            page.evaluate("starts.length=0")
+            page.locator("#load").click()
+            expect(message)
+            assert page.evaluate("starts[0]") == 0
+            interrupt()
+            select()
+            assert not page.locator("#cached").text_content()
+            page.locator("#reuse").uncheck()
         if code == -14:
             assert page.locator("progress").evaluate("p=>p.value===0")
     select()

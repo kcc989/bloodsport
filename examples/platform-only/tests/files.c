@@ -61,6 +61,20 @@ static void streams(uint32_t id) {
     expect_terminal(BEGIN("large", size), -9);
     assert(!truncate("moved/large", size));
 
+    #define AT(limit, off) bs_files_begin_at(id, (const uint8_t *)"large", 5, limit, off)
+    expect_terminal(AT(size, size), 0);
+    expect_terminal(AT(size, size+1), -14);
+    expect_terminal(AT(size, UINT64_MAX), -14);
+    expect_terminal(AT(size-1, size), -9);
+    int64_t tail = AT(size, size-7);
+    assert(tail>0 && poll_chunk(tail,dst,sizeof dst)==7);
+    for (int i=0;i<7;i++) assert(dst[i]==(uint8_t)(size-7+i));
+    expect_terminal(tail,0);
+    tail = AT(size, 3);
+    assert(tail>0 && poll_chunk(tail,dst,1)==1 && dst[0]==3);
+    assert(bs_files_cancel(tail)==1);
+    expect_terminal(tail,-8);
+
     uint32_t jobs[8];
     for (int i = 0; i < 8; ++i) {
         int64_t token = BEGIN("large", size);
