@@ -2,8 +2,11 @@
 
 Stack slabs with one button. A crane moves a slab from side to side. Press
 Space, click, tap or press the first gamepad button to drop it. A centered
-slab gives one more point. The round ends when a slab falls to the ground,
-or when the tower has 40 slabs above its base.
+slab gives one more point. When the top slab is off center, the crane moves
+between it and the middle of the tower, which has an orange mark on the rail.
+Drop the slab nearer to the mark to move the tower back. The round
+ends when a slab falls to the ground or stops below the top of the tower, or
+when the tower has 40 slabs above its base.
 
 ![A tower of slabs](evidence/tower.png)
 

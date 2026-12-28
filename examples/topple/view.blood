@@ -2,8 +2,8 @@ namespace topple
 
 /// Each box has eight corners. The renderer finds flat normals itself.
 pub const CORNERS: u64 = 8
-/// All slabs, the held slab, the cable and the rail.
-pub const BOXES: u64 = SLABS + 3
+/// All slabs, the held slab, the cable, the rail and the center mark.
+pub const BOXES: u64 = SLABS + 4
 pub const GROUND: u64 = 4
 
 priv fn channel(h: f32, shift: f32) -> u32 {
@@ -73,9 +73,19 @@ pub fn Game.draw(g: Game, alpha: f32, width: u32, height: u32, mut out: [gfx.Lit
         put_box(mut out[n*CORNERS..(n+1)*CORNERS], upright(hook.x, hook.y + THICK + long, hook.z),
             bs_math.V3 { x: 0.018, y: long, z: 0.018 }, 0xc9d6e6)
         n += 1
-        let size = if k % 2 == 1 { bs_math.V3 { x: 2.0, y: 0.04, z: 0.06 } } else { bs_math.V3 { x: 0.06, y: 0.04, z: 2.0 } }
-        put_box(mut out[n*CORNERS..(n+1)*CORNERS], upright(0.0, rail, 0.0), size, 0x6f86a3)
+        let beam = bs_math.Transform3D {
+            x: g.line
+            z: bs_math.v3(-g.line.z, 0.0, g.line.x)
+            origin: bs_math.v3(g.pivot.x, rail, g.pivot.z)
+        }
+        put_box(mut out[n*CORNERS..(n+1)*CORNERS], beam, bs_math.v3(2.0, 0.04, 0.06), 0x6f86a3)
         n += 1
+        // Show where the middle of the tower is when the top slab is not there.
+        if g.lean > 0.0 {
+            beam.origin = bs_math.v3(0.0, rail, 0.0)
+            put_box(mut out[n*CORNERS..(n+1)*CORNERS], beam, bs_math.v3(0.05, 0.13, 0.09), 0xffb25e)
+            n += 1
+        }
     }
     let used = n * CORNERS
     let corners = [[-9.0f32, 0.0, 9.0], [9.0, 0.0, 9.0], [9.0, 0.0, -9.0], [-9.0, 0.0, -9.0]]

@@ -1,15 +1,11 @@
 namespace topple
 
-/// A simple player. It drops when the crane is within `aim` of the slab below.
+/// A simple player. It drops when the crane is within `aim` of a good drop.
 priv fn play(seed: u64, aim: f32, limit: u32) -> Option<Game> needs { physics.Solver } {
     let .Some(g) = Game.open(seed) else { return .None }
     for _ in 0u32..limit {
         if g.phase == .Over || g.phase == .Won { break }
-        let k = g.count - 1
-        let at = g.crane(g.angle)
-        let .Some(p) = g.world.position(g.slabs[k].body) else { return .None }
-        let gap = if k % 2 == 0 { at.x - p.x } else { at.z - p.z }
-        if g.step(gap.abs() < aim) is .None { return .None }
+        if g.step(g.gap().abs() < aim) is .None { return .None }
     }
     .Some(g)
 }
@@ -25,7 +21,6 @@ test "a careful player completes the tower" {
 test "a drop at the end of the swing ends the round" {
     provide { physics.Solver } {
         let .Some(g) = Game.open(1) else { assert false; return }
-        g.angle = 1.5
         let seen = 0u32
         for i in 0u32..300u32 {
             let .Some(e) = g.step(i == 0) else { assert false; return }
@@ -44,5 +39,52 @@ test "the same seed and input give the same tower" {
         assert a.ticks == b.ticks && a.count == b.count && a.score() == b.score()
         assert a.top.to_bits() == b.top.to_bits()
         assert a.world.close() && b.world.close()
+    }
+}
+
+test "the player can move the tower back after a bad drop" {
+    provide { physics.Solver } {
+        for seed in 1u64..9u64 {
+            let .Some(g) = Game.open(seed) else { assert false; return }
+            let bad = 0.0f32
+            for _ in 0u32..4000u32 {
+                if g.count == 7 && g.phase == .Swing { break }
+                if g.count == 5 && g.phase == .Swing { bad = g.lean }
+                // Slab 4 lands far from the middle. The next two are good drops.
+                let goal = if g.count == 4 { 0.42 } else { 0.0 }
+                if g.step((g.gap() - goal).abs() < 0.05) is .None { assert false; return }
+            }
+            assert g.count == 7 && g.phase == .Swing
+            assert bad > 0.35
+            assert g.lean < 0.1
+            assert g.world.close()
+        }
+    }
+}
+
+test "repeated presses do not build a tower" {
+    provide { physics.Solver } {
+        let .Some(g) = Game.open(3) else { assert false; return }
+        for _ in 0u32..600u32 { if g.step(true) is .None { assert false; return } }
+        assert g.phase == .Over && g.built == 0
+        assert g.world.close()
+    }
+}
+
+test "a slab that slides onto a lower slab ends the round" {
+    provide { physics.Solver } {
+        let .Some(g) = Game.open(2) else { assert false; return }
+        for _ in 0u32..3000u32 {
+            if g.phase == .Over || g.count > 5 { break }
+            // Slab 3 lands far from the middle. Slab 4 lands on its inner edge.
+            let far = REACH * std.f32.sin(g.angle)
+            let miss = if g.count == 3 { far - 0.4 } else if g.count == 4 { far - 0.68 } else { g.gap() }
+            if g.step(miss.abs() < 0.04) is .None { assert false; return }
+        }
+        assert g.phase == .Over && g.count == 5
+        // It ended because the slab stopped on slab 2, not because it reached the ground.
+        assert g.slabs[4].position.y > 2.0 * THICK
+        assert g.built == 3
+        assert g.world.close()
     }
 }
