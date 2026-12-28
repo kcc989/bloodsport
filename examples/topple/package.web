@@ -1,13 +1,15 @@
 Package {
     name: "topple"
     deps: [
-        Dep { name: "physics", allow_ffi: true }
+        Dep { name: "bbox3d", caps: [.Scheduler] }
         Dep { name: "gfx" }
         Dep { name: "input" }
         Dep { name: "bs_math" }
     ]
+    caps: [.Scheduler]
+    test_caps: [.Scheduler]
     ffi: Ffi {
-        common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
+        common: Link { ld_flags: ["--export-memory"] }
         symbols: ["topple_*"]
     }
 }

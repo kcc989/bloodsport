@@ -1,0 +1,30 @@
+# bbox3d
+
+A 3D rigid body physics engine in Blood, with no Rust and no C. It is our copy
+of [bbox3d](https://github.com/Joseluk/bbox3d), a rework of
+[Box3D](https://github.com/erincatto/box3d). [reuse.json](reuse.json) records
+the source revision and our changes. Keep [LICENSE](LICENSE) and
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) with every copy.
+
+It will replace Rapier in [physics](../physics). Until then, use it directly:
+
+```blood
+let world = bbox3d.World.new(bbox3d.WorldDef {})?
+let ball = world.create_body(bbox3d.BodyDef { body_type: .Dynamic, position: bbox3d.Pos.new(0.0, 4.0, 0.0) })?
+let _ = world.create_sphere(ball, bbox3d.ShapeDef {}, bbox3d.Sphere { radius: 0.5 })?
+world.step(1.0 / 60.0, 4)?
+```
+
+The application owns the `World` value. To keep one between browser calls, put
+it in `std.hot`, as [Topple](../../examples/topple/lib.blood) does.
+
+Know these rules when you come from Rapier:
+
+- A force acts for one step only.
+- A ray does not hit a shape that it starts in, or the back of a mesh triangle.
+- A ray hits sensors.
+- Triangle meshes have no mass. Height fields and compounds are only for static bodies.
+- Contacts are soft, so a tall stack sinks a little. More substeps and a higher
+  `contact_hertz` make it stiffer.
+
+Run `blood test packages/bbox3d` to test it.
