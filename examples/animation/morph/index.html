@@ -3,11 +3,15 @@
 <style>
 body{background:#071320;color:#e2eef5;font:16px system-ui;margin:30px}
 header,main,footer{display:flex;align-items:center;justify-content:space-between}
-h1{font-size:26px;margin:0}header{margin-bottom:24px}
+h1{font-size:26px;margin:0}header{margin-bottom:16px}main+header{margin-top:18px}
 figure{margin:0}figcaption{text-align:center;margin:12px;color:#63dcbc}
 footer{margin-top:18px;color:#88aac0;font-size:14px}
 </style>
 <header><h1>AnimatedMorphCube</h1><span>Mesh space · GPU deformation</span></header>
+<main><figure><canvas></canvas><figcaption>0.00 s · Base</figcaption></figure>
+<figure><canvas></canvas><figcaption>1.50 s · Thin</figcaption></figure>
+<figure><canvas></canvas><figcaption>3.50 s · Ramp</figcaption></figure></main>
+<header><h1>Cooked snapshots</h1><span>World space · Morph, skin, native BMAS, WASM restore</span></header>
 <main><figure><canvas></canvas><figcaption>0.00 s · Base</figcaption></figure>
 <figure><canvas></canvas><figcaption>1.50 s · Thin</figcaption></figure>
 <figure><canvas></canvas><figcaption>3.50 s · Ramp</figcaption></figure></main>

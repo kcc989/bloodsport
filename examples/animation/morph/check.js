@@ -60,13 +60,37 @@ export async function check() {
   const targets = [];
   for(const [i,canvas] of Array.from(document.querySelectorAll("canvas")).entries()) {
     const vertices = new Float32Array(24*8);
-    for(let j=0;j<24;j++) {
-      const p = 216*i+9*j;
-      vertices.set(gpu.subarray(p,p+6),8*j);
-      for(let k=0;k<3;k++) vertices[j*8+k]*=100;
+    const triangles = new Uint32Array(indices);
+    if(i<3) {
+      for(let j=0;j<24;j++) {
+        const p = 216*i+9*j;
+        vertices.set(gpu.subarray(p,p+6),8*j);
+      }
+    } else {
+      const bytes = new Uint8Array(await (await fetch((i-3)+".bmas")).arrayBuffer());
+      const src = app.blood_alloc(bytes.length,16);
+      const v = app.blood_alloc(vertices.byteLength,16), ix = app.blood_alloc(triangles.byteLength,16);
+      if(!src || !v || !ix) throw Error("Snapshot allocation failed");
+      try {
+        new Uint8Array(app.memory.buffer,src,bytes.length).set(bytes);
+        if(!app.restore(src,bytes.length,v,vertices.length,ix,triangles.length)) throw Error("Restore failed");
+        vertices.set(new Float32Array(app.memory.buffer,v,vertices.length));
+        triangles.set(new Uint32Array(app.memory.buffer,ix,triangles.length));
+        if(!triangles.every((x,k)=>x===indices[k])) throw Error("Topology mismatch");
+        for(let j=0;j<24;j++) {
+          const start = (samples.length+i-3)*218+2+j*9;
+          for(let k=0;k<3;k++) if(Math.abs(vertices[8*j+k]-reference[start+k])>1e-6)
+            throw Error("Skinned position mismatch");
+        }
+      } finally {
+        app.blood_free(src,bytes.length);
+        app.blood_free(v,vertices.byteLength);
+        app.blood_free(ix,triangles.byteLength);
+      }
     }
-    const target = await meshTarget(canvas,device,shader,{vertices,indices:new Uint32Array(indices),
-      material:{width:1,height:1,tint:new Float32Array([1,1,1,1])},rgba:new Uint8Array([76,223,189,255])});
+    for(let j=0;j<24;j++) for(let k=0;k<3;k++) vertices[j*8+k]*=100;
+    const target = await meshTarget(canvas,device,shader,{vertices,indices:triangles,
+      material:{width:1,height:1,tint:new Float32Array([1,1,1,1])},rgba:new Uint8Array(i<3?[76,223,189,255]:[255,174,92,255])});
     targets.push(target);
     const camera = new Float32Array([.8,0,-.6,2.1,-.24,.9165,-.32,2.1,-.55,-.4,-.7332,.1,2.75,2,3.666,20]);
     if (!target.submit(340,340,camera)) throw Error("Draw rejected");
