@@ -482,3 +482,65 @@ pub fn job(key:u32,count:u32,spike:u32,mut stats:[f32]) -> bool needs { physics.
     for i in 0..18 {stats[i]=stage[i]}
     true
 }
+
+/// Four independent groups of fifty, two per deck. The application holds
+/// bodies whose route is interrupted and drives the others in zero gravity.
+@export("lockgate_terrain")
+pub fn terrain(key:u32,base:[u8],change:[u8],selective:bool,mut trace:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE PATCH} {
+    if trace.len()!=1802 {return false}
+    let .Some(r)=terrain_routes(key,base) else {return false}
+    defer {close(r)}
+    let .Some(world)=physics.World.create(physics.Vector {}) else {return false}
+    defer {let _=world.close()}
+    let bodies:Vec<physics.Body>=[]
+    let starts:Vec<bloodsport.nav.Position>=[]
+    let ends:Vec<bloodsport.nav.Position>=[]
+    for i in 0..200 {
+        let x:f32=if i<100 {2.0} else {18.0}
+        let z=1.06+(i%50).to_f32()*0.12
+        let a=at(x,z)
+        let b=at(x+12.0,z)
+        if i%100>=50 {a.y=5.0+x*0.125; b.y=a.y+1.5}
+        if !ground(mut r,i,a,b) {return false}
+        starts.push(a)
+        ends.push(b)
+        let .Some(body)=world.add(physics.Description {
+            motion:.Dynamic,position:physics.Vector {x:a.x,y:a.y,z:a.z},shape:.Ball {radius:0.04}
+        }) else {return false}
+        bodies.push(body)
+    }
+    if !terrain_exceptions(mut r,starts[100],ends[100]) || !terrain_update(mut r,change,selective) {return false}
+    for i in 200..202 {
+        if !inspect(mut r,i,true) || carry(mut r,i) {return false}
+    }
+    let kept=0u32
+    let moving=0u32
+    for i in 0..200 {
+        if !inspect(mut r,i,true) {return false}
+        if selective && i>=100 {
+            if !terrain_claim(mut r,i) {return false}
+            kept+=1
+        } else {
+            if carry(mut r,i) {return false}
+            if !ground(mut r,i,starts[i],ends[i]) {
+                for j in 0..6 {trace[9*i+j]=0.0}
+                continue
+            }
+        }
+        let offset=9*i
+        if !terrain_line(mut r,i,mut trace[offset..offset+6]) {return false}
+        let v=physics.Vector {x:trace[offset+3]-starts[i].x,y:trace[offset+4]-starts[i].y,z:trace[offset+5]-starts[i].z}
+        if !world.set_velocity(bodies[i],v) {return false}
+        moving+=1
+    }
+    for _ in 0..50 {if !world.step(0.02,2) {return false}}
+    for i in 0..200 {
+        let .Some(p)=world.position(bodies[i]) else {return false}
+        trace[9*i+6]=p.x
+        trace[9*i+7]=p.y
+        trace[9*i+8]=p.z
+    }
+    trace[1800]=kept.to_f32()
+    trace[1801]=moving.to_f32()
+    true
+}

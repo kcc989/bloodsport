@@ -48,7 +48,7 @@ export async function create(callbacks={},works=false){
     const memoryBytes=()=>[api.memory.buffer.byteLength,solver.memory.buffer.byteLength,Raw.Module.HEAPU8.byteLength];
     const adoptRecipe=bytes=>nav.adopt(bakeRecipe(bytes));
     const streamRecipe=(source,key,bytes,cells,changes)=>source.stream(nav,key,bytes,cells,changes);
-    const updateHeights=(source,key,bytes,budget)=>source.heights(nav,key,bytes,budget);
+    const updateHeights=(source,key,bytes,budget,selective=false)=>source.heights(nav,key,bytes,budget,selective);
     return {api,adoptRecipe,streamRecipe,updateHeights,get key(){return current},memoryBytes,replacement,alloc,data:alloc(20000),stats:alloc(10),close};
   }catch(error){close();throw error}
 }

@@ -596,10 +596,37 @@ if(next)key=next;
   and still retires the previous generation on success.
 * Native failure returns None. Browser stale keys return zero, incompatible
   data and budget overflow can throw. Keep the previous key on either
-  failure. Success retires all old corridors, including ones on reused
-  columns. Replan from measured poses. Release the last browser key and
+  failure. The default update retires every corridor and requires fresh
+  plans from measured poses. Release the last browser key and
   clear its cache when finished. The SDK does not adjust physics bodies
   or colliders. See [the replay](../../examples/lockgate/README.md#height-edits-at-chunk-boundaries).
+
+### Claiming routes after a height change
+
+For a fixed destination and filter, use
+`mesh.replace_heights_selective(updated,budget)` on native or pass
+`true` as the fifth argument to `cache.heights(host,key,updated,budget,true)`
+in the browser. Hold the old route IDs and mesh key until claims finish.
+All old handles close on publication, including routes eligible for transfer.
+
+* Call `next.carry(old_corridor)` on native or
+  `nav_web.carry(next_key,previous_key,old_id)` in Blood WASM. A new
+  corridor or positive ID is a single-use transfer. Replan on None or a
+  nonpositive result. The next successful edit drops unclaimed candidates.
+* The same [ground verification](#keeping-direct-corridors-across-a-blocker-edit)
+  as for blocker edits applies. Cached column identity and Detour reference
+  bases must match along the entire remaining path. Every directed edge
+  must still exist in the newly linked mesh, with permitted polygons and
+  a direct funnel. A new matching numeric ID alone is insufficient.
+  Editing either deck invalidates both decks in every rebuilt column.
+* A successful transfer verifies continued validity of a projected path.
+  It does not establish optimality. Ask for a fresh plan if opening a
+  shortcut should change the route or the actor needs a new projection.
+  Routes with explicit area costs and journey plans are never candidates.
+  Height edits reject recipes containing off-mesh connections.
+
+[The two-deck replay](../../examples/lockgate/README.md#transferring-routes-on-two-decks)
+checks these conditions and compares all 200 bodies to a full rebuild.
 
 ### Streaming individual tiles
 

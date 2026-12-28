@@ -1412,6 +1412,40 @@ include mesh construction. Updates include retirement of the live mesh.
 Assembly, path checks, oracle destruction and physics are outside the
 timed intervals. See [the API limits](../../packages/nav/README.md#replacing-heights-across-seams).
 
+## Transferring routes on two decks
+
+After the build, run `python3 examples/lockgate/terrain.py`. Two groups
+on each deck move across the stacked strips. Each group has 50 Rapier
+balls. The application schedules a one-metre step on one deck after
+planning, before movement. It compares a new bake and all 200 fresh plans
+with a six-column update and optional corridor claims.
+
+| Result per edit | Bodies |
+| --- | ---: |
+| Unchanged distant columns, transferred once | 100 |
+| Other deck within updated columns, replanned successfully | 50 |
+| Interrupted deck, no complete route, held in place | 50 |
+
+The test changes each deck separately. It requires the old routes to be
+closed and rejects duplicate and skipped-generation claims. A weighted
+plan and a journey on the distant deck require replanning as well. A
+separate off-mesh input must fail without disturbing pending routes.
+
+The replay compares both XYZ funnel points and final XYZ positions for
+every body against the full rebuild. Missing routes have zeroed points.
+The application drives each moving body to the projected endpoint over
+50 zero-gravity steps with two substeps each. The balls move in separated
+lanes. This checks physical integration of the chosen velocities. The decks
+are navigation geometry only. This fixture measures neither crowd
+avoidance nor supported movement on a ramp.
+
+Across eight timed runs per mode after warmup, median full versus selective
+times were 21.64 versus 23.04 ms on Linux and 40.80 versus 34.65 ms in Chromium 156. Each run
+includes initial mesh construction, planning, replacement, stale handle
+checks, path inspection and physical stepping. Browser module loading
+and result transfer are outside the interval. Mode order alternates.
+These totals do not isolate the cost of a claim or guarantee a speedup.
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.
