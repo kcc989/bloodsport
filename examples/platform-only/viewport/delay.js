@@ -29,7 +29,9 @@ async () => {
   },{width:400,height:300},{positions:true});
   function point(type,x,y,touch=false) {
     canvas.dispatchEvent(new PointerEvent("pointer"+type,{
-      clientX:x,clientY:y,button:0,pointerType:touch?"touch":"mouse",pointerId:touch?7:1
+      // Motion changes no button. Keep primary held until pointerup.
+      clientX:x,clientY:y,button:type==="move"?-1:0,buttons:type==="up"?0:1,
+      pointerType:touch?"touch":"mouse",pointerId:touch?7:1
     }));
   }
   try {
@@ -44,7 +46,7 @@ async () => {
     canvas.blur();
     const p = queue.pressure();
     if (!blurred || p.highWater!==512 || p.fullAttempts!==2 || p.pending!==512)
-      throw Error("Unexpected pressure or missing blur");
+      throw Error(`Unexpected pressure ${JSON.stringify(p)}, blurred=${blurred}`);
     while (queue.pressure().pending) take();
     return rows;
   } finally {

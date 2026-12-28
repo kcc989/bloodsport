@@ -67,7 +67,7 @@ else
         export COOKED_RENDER=1
         python3 "$root/examples/platform-cooked/variant.py"
         python3 "$root/examples/assets/cook.py" variant.glb variant --node 0 --clip 0
-        xvfb-run -a -s "-screen 0 1024x768x24" sh -c 'COOKED_XVFB=$DISPLAY python3 "$1"' sh "$root/examples/platform-cooked/check_window.py"
+        xvfb-run -a -n "$((300 + $$ % 10000))" -s "-screen 0 1024x768x24 -noreset" sh -c 'COOKED_XVFB=$DISPLAY SDL_VIDEODRIVER=x11 python3 "$1"' sh "$root/examples/platform-cooked/check_window.py"
     fi
     python3 "$root/examples/platform-cooked/check.py" "$work" "$work/cooked"
 fi
