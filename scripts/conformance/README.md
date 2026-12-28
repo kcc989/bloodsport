@@ -188,6 +188,11 @@ within one device. The indexed profile tests device recreation separately.
 
 ## Simulation and graphics together
 
+[Footwork](steps) runs a single animated character through two reversals,
+a jump and a fast landing. Compare four policies against the same Rapier
+trace and inspect each boot in the browser. [Installed host checks](../../docs/SDK.md#use-installed-sdl-sources)
+exercise SDL with the existing Pulse and Lockgate clients.
+
 [Crossing](crowd) installs animation, assets, graphics and physics from a
 single host archive. It checks ground contacts, root motion, two canvas
 captures and timestamp queries at 2560 × 1440.

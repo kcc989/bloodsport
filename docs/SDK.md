@@ -36,6 +36,7 @@ install use the [package matrix](#select-packages).
 | Compare a native and web app after a rule change | [Glider](../examples/glider) | Rust with WASM, wgpu-native and Chromium |
 | Test a graphics-only project | [Sweep](../examples/glider#compare-a-second-application) | Same graphics tools, no Rust |
 | Explore a physics-only app | [CLI starter](../tools/cli#portable-application-starters) | Rust with WASM and a browser |
+| Compare clip changes and planted boots | [Footwork](../scripts/conformance/steps) | Rust with WASM, wgpu-native, NumPy and Chromium |
 | Play a route with sound | [Relay](../scripts/conformance/relay) | Rust with WASM, Node, npm and Chromium |
 
 The [platform matrix](VALIDATION.md#platform-compatibility) links to the
@@ -272,6 +273,29 @@ the resulting solver WASM exports into the application's `env` namespace.
 Each module owns separate memory. The source archive bundles neither
 Rust crates nor wgpu-native binaries. The host zip, compiler, system
 libraries and browser remain [external prerequisites](VALIDATION.md).
+
+## Use installed SDL sources
+
+Select `--package platform_native` and `--package audio_sdl` independently
+from a host archive. For the same controls without a window,
+`--package headless` only needs a portable kit. Two manual Linux checks
+exercise existing applications with no checkout copies of their adapters.
+
+```sh
+scripts/conformance/hosts.sh pulse
+scripts/conformance/hosts.sh lockgate
+```
+
+* [Pulse](../examples/platform-runner/external) selects `headless`,
+  `platform_native` and `platform_web`. It gets `input` and `platform`
+  through those dependencies. Its native and browser applications exchange
+  recordings with the CLI. Install Xvfb, xauth and libXtst in addition to
+  the [Linux prerequisites](VALIDATION.md#reproduce-the-manual-suite).
+* [Lockgate](../examples/lockgate) selects `bloodsport.audio`, `audio_sdl`,
+  `bloodsport.nav`, `nav_web` and `physics`. Set `WASI_SDK_PATH` to WASI SDK
+  25 and put Chromium on PATH. The check uses a disposable build copy for
+  generated solver files, runs the native reference and two Chromium worker
+  cycles, then audits the installed files again. Physical output is separate.
 
 ## Select packages
 
