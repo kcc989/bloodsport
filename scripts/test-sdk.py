@@ -7,7 +7,7 @@ import sys
 import tarfile
 
 from package_graph import check, resolve
-from sdk import GFX_ADAPTERS, EFFECT_INPUTS, EFFECT_RECORD, EFFECTS, hashes, hosts, sources
+from sdk import GFX_ADAPTERS, NAV_RECIPES, EFFECT_INPUTS, EFFECT_RECORD, EFFECTS, hashes, hosts, sources
 
 stage = Path(sys.argv[1])
 graph = json.loads((stage / "graph.json").read_text())
@@ -88,6 +88,10 @@ install(extended, "browser-nav", ["nav_web"])
 webnav = stage / "browser-nav/backends/nav-web"
 assert (webnav / "host.mjs").is_file()
 assert (webnav / "package-lock.json").is_file()
+for path in NAV_RECIPES:
+    assert (stage / "browser-nav" / path).is_file()
+    assert not (stage / "ordinary" / path).exists()
+assert not (webnav / "recipe-generator.mjs").exists()
 assert not (webnav / "steering.mjs").exists()
 assert not (stage / "browser-nav/packages").exists()
 install(extended, "browser-events", ["platform_web"])
@@ -104,6 +108,7 @@ nav = stage / "detour"
 assert (nav / "packages/nav/detour.cpp").is_file()
 assert (nav / "backends/nav-web/steering.mjs").is_file()
 assert not (nav / "backends/physics-rapier").exists()
+assert not any((nav / path).exists() for path in NAV_RECIPES)
 assert set(json.loads((nav / "sdk.lock.json").read_text())["hosts"]) == {"bloodsport.nav"}
 nested = {"root/package.blood": b"", "root/core/x.blood": b"", "root/other/package.blood": b"",
           "root/other/deep/x.blood": b""}
@@ -198,7 +203,10 @@ for path in EFFECT_INPUTS:
         assert "effects provenance mismatch" in str(error)
     else:
         raise AssertionError(f"changed input {path} accepted")
-for adapter, path in [("nav_web", "backends/nav-web/package-lock.json"),
+queries = {k: v for k, v in changed.items() if k not in NAV_RECIPES}
+assert set(hosts(queries)["nav_web"]) == set(hosts(changed)["nav_web"]) - set(NAV_RECIPES)
+for adapter, path in [*(("nav_web", path) for path in NAV_RECIPES),
+                      ("nav_web", "backends/nav-web/package-lock.json"),
                       ("platform_web", "backends/platform-web/host.js")]:
     partial = changed.copy()
     partial.pop(path)

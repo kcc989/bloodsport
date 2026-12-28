@@ -77,6 +77,40 @@ Inspect either visual client locally with
 or substitute `"$work/pilot/web"`. Open http://127.0.0.1:8000 in Chromium.
 Only serve the web subdirectory.
 
+## Rebuild navigation recipes in Chromium
+
+Use `scripts/conformance/nav-recipes.sh` from the repository root with
+the Linux prerequisites above, Git, a C++17 compiler, wasm-ld and npm.
+The check has a six-minute timeout. It installs and audits two separate
+projects from one host kit. The first selects only `bloodsport.nav`,
+builds Detour and exports five recipes using the native Blood demo.
+The second selects only `nav_web`, builds the WASM adapter and loads
+those recipes in Chromium. Only demo inputs and the test harness come
+from the examples directory. No Rust solver or WASI SDK is needed.
+
+To use the adapter in an existing app, pack with `--with-hosts` and
+install with `--package nav_web`. Audit before adding build products.
+Copy the installed `sdk/backends/nav-web` directory into your build tree
+and run the following inside the copy.
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+python3 prepare-generator.py
+```
+
+The preparation script checks the pinned Recast generator hash and
+writes `recipe-generator.mjs` beside `recipe.mjs`. Keep the npm license
+notices. Follow the [adapter instructions](../../backends/nav-web/README.md#rebuilding-linux-bsn1-recipes-in-the-browser)
+for the import map, baking and mesh ownership. Older format 2 archives
+with neither recipe file still support route queries. Repack if you
+need baking. The installer rejects a partial pair.
+
+On [4db501a](https://github.com/kcc989/bloodsport/commit/4db501a568558fc3ad402bc749029a5bcbd1bf46)
+both independent builds passed, including all five recipes, 96 local route
+checks and 12 queued arrivals in Chromium 156 on Linux x86-64. The
+browser used local Playwright routes. This check is separate from the
+four-client run below.
+
 ## Verify all four installations
 
 With all the prerequisites above, the following command packs committed
