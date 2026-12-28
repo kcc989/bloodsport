@@ -363,7 +363,8 @@ inflated the rail-axis moment from about 0.153 to 11.26 kg·m² in this
 fixture. The adapter supplies the corrected tensor to Rapier on creation
 and edits, including existing primitive compounds. This correction does
 not change how Rapier subsequently combines separate colliders or extra
-mass contributions. Those offsets can still exhibit the upstream error.
+mass contributions. Those offsets can still exhibit the upstream error. For independently
+authored colliders see [baking inertia](#baking-inertia).
 
 [The two-rail fixture](../../examples/physics/compound.blood) uses the same
 six-point prism twice. A centered downward sweep misses a ball in the
@@ -1032,6 +1033,48 @@ Mass and moments must each lie in [1e-6, 1e6], and each moment must be at
 most the sum of the other two. Undo with `clear_extra_mass`. Use
 `impulse_at` for a world-space impulse at a world-space point, or
 `apply_torque_impulse` for angular impulse in N·m·s.
+
+### Baking inertia
+
+For separate colliders on a dynamic body, optionally call
+`w.bake_inertia(body)` after assembling the body and before applying loads.
+The default Rapier 0.22.0 path adds the outer product in the parallel-axis
+shift. Two 1 kg unit cubes 2 m apart on X have a combined axial moment
+of 1/3 kg·m². The default reports 13/3 kg·m². A unit X torque impulse
+then yields 0.231 rad/s. Baking gives 3.000 rad/s.
+
+Baking sums the current local tensors with each collider’s rotation,
+center and effective mass (including any positive-mass sensors). It
+subtracts the outer product as in the compound calculation above. It
+wakes the body and stores the full result in the extra mass slot. All
+collider densities become zero. Handles, materials other than mass,
+filters and geometry stay intact. The operation leaves velocities alone,
+so changing inertia in motion can change angular momentum and energy.
+
+The call returns false without consuming mass settings for stale handles,
+non-dynamics, disabled colliders, existing extra mass, missing positive
+mass or unusable inertia. Rapier may diagonalize again when adding the
+body tensor to transformed zero-density colliders. Before committing,
+the adapter simulates this combination in body space and rejects any
+nonfinite or greater than 0.005 absolute entry in
+`I_requested × inverse(I_realized) − Identity`. This local numerical
+check gives no guarantee for later edits, world rotations or integration.
+
+- Shape changes and collider removal leave the baked contribution fixed.
+  Adding positive mass later uses the upstream combination again.
+- `set_extra_mass` replaces the baked tensor. `clear_extra_mass` removes
+  it and can leave the body massless. Keep the source settings to rebuild.
+- Exact checkpoints and same-build disk saves use existing Rapier fields.
+  Portable scene authors must retain the source collider masses and
+  explicitly repeat the bake after reconstruction.
+
+The [Blood fixture](../../examples/physics/inertia.blood) compares both
+paths for the cubes and a 45° rotated box offset on all three axes with
+independent kilograms or density. The [oracle](../../examples/physics/inertia.py)
+checks all three unit impulses using reduced mass and the analytic box
+moments. It checks the upstream sign separately to flag dependency changes.
+Each run saves after one step and compares orientation bits for 60 further
+steps on its own host.
 
 ### Change one collider's mass
 

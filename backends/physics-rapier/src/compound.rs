@@ -43,15 +43,24 @@ impl Policy {
 }
 
 fn properties(shape: &dyn Shape, policy: Policy) -> Option<MassProperties> {
-    let parts = shape.as_compound()?.shapes();
+    let (props, _) = combine(
+        shape
+            .as_compound()?
+            .shapes()
+            .iter()
+            .map(|(pose, child)| child.mass_properties(1.).transform_by(pose))
+            .collect(),
+        policy,
+    )?;
+    Some(props)
+}
+
+fn combine(items: Vec<MassProperties>, policy: Policy) -> Option<(MassProperties, Matrix3<f32>)> {
     let mut mass = 0.;
     let mut weighted = Vector::zeros();
-    let mut items = Vec::with_capacity(parts.len());
-    for (pose, child) in parts {
-        let local = child.mass_properties(1.).transform_by(pose);
+    for local in &items {
         mass += local.mass();
         weighted += local.local_com.coords * local.mass();
-        items.push(local);
     }
     if !(mass > 0. && mass.is_finite()) {
         return None;
@@ -76,7 +85,7 @@ fn properties(shape: &dyn Shape, policy: Policy) -> Option<MassProperties> {
         .inv_principal_inertia_sqrt
         .iter()
         .all(|x| x.is_finite())
-        .then_some(props)
+        .then_some((props, inertia))
 }
 
 // Compute before mutating live geometry. An explicit mass tensor replaces
@@ -119,4 +128,58 @@ impl Update {
             }
         }
     }
+}
+
+// Freeze independently authored collider contributions into one full body
+// tensor. Keep the original collision geometry and all identities intact.
+#[no_mangle]
+pub extern "C" fn bsp_bake_inertia(w: u32, key: u32) -> u32 {
+    super::with(w, |s| {
+        let h = s.ids.get(&key)?.0;
+        let body = &s.bodies[h];
+        if !body.is_dynamic()
+            || body
+                .mass_properties()
+                .additional_local_mprops
+                .as_deref()
+                .is_some_and(|m| *m != RigidBodyAdditionalMassProps::default())
+        {
+            return None;
+        }
+        let mut empty = MassProperties::default();
+        let mut parts = Vec::with_capacity(body.colliders().len());
+        for &handle in body.colliders() {
+            let co = &s.shapes[handle];
+            if !co.is_enabled() {
+                return None;
+            }
+            let pose = co.position_wrt_parent()?;
+            empty += MassProperties::default().transform_by(pose);
+            let local = co.mass_properties();
+            if local.mass() != 0. {
+                parts.push(local.transform_by(pose));
+            }
+        }
+        let (props, tensor) = combine(parts, Policy::Density(1.))?;
+        if !props.local_com.iter().all(|x| x.is_finite())
+            || !props.inv_principal_inertia_sqrt.iter().all(|x| *x > 0.)
+        {
+            return None;
+        }
+        // Mirror Rapier 0.22 recomputation. Even zero-density shapes carry
+        // local poses, so adding extra mass can diagonalize a second time.
+        // Reject ill-conditioned results before consuming any settings.
+        let realized = empty + props;
+        let residual = tensor * realized.reconstruct_inverse_inertia_matrix() - Matrix3::identity();
+        if !residual.iter().all(|v| v.abs() <= 0.005) {
+            return None;
+        }
+        for &handle in body.colliders() {
+            s.shapes[handle].set_density(0.);
+            s.compound_mass.remove(&handle.into_raw_parts());
+        }
+        s.bodies[h].set_additional_mass_properties(props, true);
+        s.bodies[h].recompute_mass_properties_from_colliders(&s.shapes);
+        Some(1)
+    })
 }

@@ -2059,3 +2059,51 @@ test "compound inertia follows the parallel axis theorem and retains mass policy
         assert inspect_save(plain).version==0x00160002 && w.close()
     }
 }
+
+test "baking refuses existing ballast and keeps massless probes and collider handles" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let fixed = w.add(Description { motion:.Fixed,shape:.Ball { radius:1.0 } }).get()?
+        assert !w.bake_inertia(fixed)
+        let b = w.add(Description { motion:.Dynamic,shape:.Box { half:Vector { x:0.5,y:0.5,z:0.5 } } }).get()?
+        let c = w.collider_at(b,0).get()?
+        let probe = w.add_collider(b,Attachment { shape:.Ball { radius:0.5 },offset:Vector { x:3.0 },
+            sensor:true,material:Material { mass:.Density { value:0.0 } } }).get()?
+        let snap = w.checkpoint().get()?
+        let other = snap.restore().get()?
+        assert snap.release()
+        assert w.set_extra_mass(b,2.0,Vector {},Vector { x:1.0,y:1.0,z:1.0 })
+        assert !w.bake_inertia(b) && w.collider_mass(c)==.Some(1.0) && w.mass(b)==.Some(3.0)
+        assert w.clear_extra_mass(b) && w.bake_inertia(b) && w.collider_at(b,1).get()?==probe
+        let copy = other.restored_body(b).get()?
+        assert other.bake_inertia(copy) && other.mass(copy)==.Some(1.0)
+        assert other.collider_mass(other.collider_at(copy,0).get()?)==.Some(0.0)
+        assert other.mass_properties(copy).get()?.center.x==0.0
+        assert w.collider_mass(probe)==.Some(0.0)
+        assert w.close() && other.close()
+    }
+}
+
+test "inertia bake drops old compound density and refuses unresolved principal moments" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let b = w.add(Description { motion:.Dynamic,shape:.Compound { parts:[
+            Part.Box { center:Vector {},half:Vector { x:0.5,y:0.5,z:0.5 } }
+        ] } }).get()?
+        let c = w.collider_at(b,0).get()?
+        let distant = w.add_collider(b,Attachment { shape:.Box { half:Vector { x:0.5,y:0.5,z:0.5 } },
+            offset:Vector { x:100000.0,y:100000.0 } }).get()?
+        // f32 loses the small axial moment between widely separated masses.
+        assert !w.bake_inertia(b)
+        assert w.collider_mass(c)==.Some(1.0) && w.collider_mass(distant)==.Some(1.0)
+        assert w.remove_collider(distant) && w.bake_inertia(b)
+        let data = w.save_bytes().get()?
+        let copy = World.load_bytes(data).get()?
+        let restored = copy.body_at(0).get()?
+        let primary = copy.collider_at(restored,0).get()?
+        let ball = copy.store_shape(.Ball { radius:2.0 }).get()?
+        assert copy.replace_shape(primary,ball)
+        assert copy.collider_mass(primary)==.Some(0.0) && copy.mass(restored)==.Some(1.0)
+        assert copy.close() && w.close()
+    }
+}
