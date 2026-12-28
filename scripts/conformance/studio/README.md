@@ -11,7 +11,7 @@ The sample owns every input, movement decision and render pass.
 
 Install the [Linux build tools](../../../docs/VALIDATION.md#reproduce-the-manual-suite),
 including Clang and LLD 19, Rust with the `wasm32-unknown-unknown` target,
-the Vulkan loader and Chromium. Use a Python environment with Pillow,
+the Vulkan loader and Chromium. Use Python 3.11+ with Pillow,
 NumPy and Playwright. SDL, npm and the full manual suite are optional.
 From a checkout, choose a **new directory outside it**.
 

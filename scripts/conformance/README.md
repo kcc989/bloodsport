@@ -1,5 +1,12 @@
 # Native and browser graphics conformance
 
+For a persistent project with only `assets`, `gfx`, the `lit` adapter and
+the shared `bloodshot` dependency, run
+[`scripts/conformance/materials.sh ../my-paint`](../../docs/QUICKSTART.md#imported-materials).
+This opt-in check imports Khronos material ranges and compares shader results
+on Linux and Chromium. [Afterglow](studio) adds animated skinned geometry,
+input, physics and audio using its own shader passes.
+
 For [cooked animation, audio, input and steering clients](SERVICES.md),
 see the separate four-application service matrix.
 [Stride](stride) compares native and browser foot placement on moving supports with a standalone physics and animation install.
@@ -173,6 +180,9 @@ installation, checks the scene and compares the glow to a NumPy calibration.
 shader and checks one, two and three levels against an HDR reference.
 [Beacon](../../examples/draw/field/INK.md) uses the installed outline
 shader and shadow transfer function for depth contours.
+[Pond](../../examples/draw/field/POND.md) adds picking and selection outlines.
+[Span](../../examples/draw/field/SPAN.md) checks spatial anti-aliasing and
+[Transit](../../examples/draw/field/TRANSIT.md) exercises temporal history and cuts.
 The application scripts compile Blood
 to Linux and WASM using the installed command adapters. They compare native
 and browser output after movement and two resource rebuilds, check samples

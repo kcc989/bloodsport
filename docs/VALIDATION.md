@@ -57,6 +57,8 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 
 | Revision | Command | Observed result |
 | --- | --- | --- |
+| [5ab61c5](https://github.com/kcc989/bloodsport/commit/5ab61c5fb0d42a6c4b365bbcc57ff90307c1d473) | [Materials](QUICKSTART.md#imported-materials) | The installed `assets` and `gfx` roots with only the `lit` adapter passed ambient occlusion and emission checks. Native and Chromium pixels matched exactly. Interior CPU probes differed by at most two byte values. Rebuilding from cached samples reproduced the PNG and the source audit. |
+| [00012a8](https://github.com/kcc989/bloodsport/commit/00012a861d2d192a328d4220e642977a15c95d35) | [Independent quickstart](QUICKSTART.md) | Fresh compiler and wgpu downloads. Clock printed 2 then 3 ticks. Queue replay isolated the two affected streams at tick 2, then verified three ticks after repair. Afterglow with a new Cargo target directory took 313 s including setup on a shared host. Motion and PCM matched exactly, six captures differed by at most one RGB level, and the sunlight edit changed 15,556 pixels per host at tick 28. |
 | [05abe24](https://github.com/kcc989/bloodsport/commit/05abe24444511d2eaf3805bfd66ba51dec58d7d6) | [Afterglow](../scripts/conformance/studio) and [Glider](../examples/glider) launchers | New Blood and wgpu-native downloads. Both projects passed using the same archive. Afterglow compared 1,440 motion values and 9,600 PCM samples exactly, matched six RGB pairs within one level and released its command resources and audio context. |
 | [dbb101a](https://github.com/kcc989/bloodsport/commit/dbb101a72eeea16bf481aaa6ee90d6476e012ae6) | `--package gfx --gfx-adapter commands --gfx-adapter shaders` | The installed kit contains all 11 public WGSL files. The new selection shader matched the checkout byte for byte and passed the lock audit without changes to the registry. |
 | [52cefe5](https://github.com/kcc989/bloodsport/commit/52cefe594da4dfc5a62217973e9feb58b02ad231) | Fresh Footwork installation after #405 | All 343 capture and trace files matched the earlier run at 69e856c byte for byte. The [additional native test](https://github.com/kcc989/bloodsport/commit/a8ab8bbb81afa6aff55d52e99e91f442c946323d) passed all 120 jump edits against this install and reproduced all six traces, palettes and tick 105 captures. |
@@ -240,7 +242,8 @@ loader needs an ICD. The tested software path used Chromium's SwiftShader.
 For a Debian 13 development host, install the following system packages
 with your package manager. Ensure Node 22+ with npm and rustup are on PATH
 separately. The Rust commands below set the version for this shell. The
-Python environment lives outside the checkout.
+Python environment lives outside the checkout. Use Python 3.11+ for
+the pinned Pillow wheel.
 
 ```sh
 sudo apt-get install build-essential git curl ca-certificates patch libdigest-sha-perl \
