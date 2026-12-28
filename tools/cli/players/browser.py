@@ -12,13 +12,13 @@ from playwright.sync_api import sync_playwright
 from transport import emit
 
 
-def play(directory, schema, setup, step, size):
+def play(directory, schema, setup, step, size, entry="index.html"):
     web = Path(__file__).resolve().parents[3] / "target" / directory / "web"
     request = json.load(sys.stdin)
     if request["start"] or request["snapshot"] is not None:
         sys.exit("browser fixtures support replay from the beginning only")
-    if not (web / "index.html").is_file():
-        sys.exit(f"build examples/{directory}/build.sh first")
+    if not (web / entry).is_file():
+        sys.exit(f"missing {entry}, see tools/cli/players/README.md for build instructions")
     handler = partial(SimpleHTTPRequestHandler, directory=str(web))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as p:
         Thread(target=server.serve_forever, daemon=True).start()
@@ -29,7 +29,7 @@ def play(directory, schema, setup, step, size):
             page = browser.new_page(viewport={"width": size[0], "height": size[1]}, has_touch=True)
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
-            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.goto(f"http://127.0.0.1:{server.server_port}/{entry}")
             setup(page)
             def observe(command):
                 values = step(page, command)

@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Use the native terminal host's graph loader, live solver and wireframe readback."""
+import json
+from pathlib import Path
+import sys
+
+sys.dont_write_bytecode = True
+from transport import emit
+from sandbox_actions import SCHEMA, decode, observation
+
+request = json.load(sys.stdin)
+if request["start"] or request["snapshot"] is not None:
+    sys.exit("sandbox replay starts from initialization")
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "examples/physics"))
+import sandbox
+
+scene = sandbox.root / "pendulum.bpsc"
+world = sandbox.load(scene)
+frame = 0
+
+
+def geometry():
+    lines = sandbox.lib.sandbox_lines(world, sandbox.vertices, len(sandbox.vertices))
+    if lines <= 0:
+        raise ValueError("no geometry or segment budget exceeded")
+    return sandbox.vertices[:lines * 6]
+
+
+def step(action):
+    global world, frame
+    op, index, value = decode(action)
+    accepted = True
+    if op == "reset":
+        new = sandbox.load(scene)
+        sandbox.command(world, 0)
+        world, frame = new, 0
+    elif op == "step":
+        for _ in range(index):
+            if not sandbox.command(world, 1):
+                raise ValueError("simulation step failed")
+            frame += 1
+    elif op == "push":
+        accepted = bool(sandbox.command(world, 2, index, value))
+    current = geometry()
+    return observation(frame, len(current) // 6, current != initial, accepted), None
+
+
+try:
+    initial = geometry()
+    emit(SCHEMA, request, step)
+finally:
+    sandbox.command(world, 0)
