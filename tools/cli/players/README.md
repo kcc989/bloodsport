@@ -113,3 +113,50 @@ input in the timeline. Each `action_ns` measures host elapsed time through
 observation, including input dispatch, waits and readback. `screenshot_ns`
 measures the separate capture callback or is null. These samples are outside
 replay hashes and cannot establish solver throughput or GPU execution time.
+
+## Check numeric poses and contacts
+
+After `examples/physics/verify.sh --web`, build the isolated
+[terrain probe](terrain/build.py). It compiles the existing sandbox Blood
+exports with a read-only [measurement function](terrain/read.blood.in).
+The generated HTML copy selects the terrain graph and registers the reader
+in the sandbox module. Browser steps use the page's Step button. Native
+steps use the same sandbox control operation. Both read the live world.
+
+```sh
+python3 tools/cli/players/terrain/build.py
+cli=tools/cli/bloodsport
+p=tools/cli/players
+"$cli" play --adapter "$p/terrain-web" --suite "$p/terrain-web.json" \
+  --scenario landing --evidence target/landing
+"$cli" inspect target/landing/trace.json --stream contact.separation
+"$cli" replay target/landing/trace.json --adapter "$p/terrain-native"
+python3 tools/cli/test_terrain.py
+```
+
+Each input selects body 2 or 3 and surface 0 or 1 by graph index. Advance
+0–60 steps before observing. Zero steps samples another pair at the same
+frame. `pose.*` contains world position and quaternion components.
+`contact.count` counts solver contact points between the primary colliders.
+The first point supplies signed separation and the surface-to-body normal's
+Y component. Both streams are absent for an empty contact patch.
+
+Use `values` for exact checks and `within` for one inclusive absolute interval.
+Tolerance applies only to that assertion. Replay checks exact observations.
+To reproduce a deliberately too-tight penetration bound, use fresh paths.
+
+```sh
+echo '[{"tick":2,"stream":"contact.separation","within":[-0.0001,0]}]' > target/strict.json
+"$cli" play --adapter "$p/terrain-web" --suite "$p/terrain-web.json" \
+  --scenario landing --assertions target/strict.json --on-failure target/failure
+"$cli" play --adapter "$p/terrain-native" --suite target/failure/case.json \
+  --scenario landing --on-failure target/native-failure
+```
+
+Both commands should report the same mismatch at input 2. Review
+`checks.json` for actual values. Compare `adapter_sha256` and `provenance`
+in each `trace.json` to identify the graph, native library or Wasm binaries,
+shared adapter code, generated HTML and runtime versions. Provenance describes
+the run and does not prevent replay on a different build. A custom adapter
+may supply a JSON object named `provenance` on its first step, up to 16 KiB
+in canonical JSON. Use public build metadata and file digests only.

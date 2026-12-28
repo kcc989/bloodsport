@@ -100,11 +100,16 @@ def read_trace(lines, app, commands, start, prior, snapshot, observe, contract=N
     if not valid_hash(initial) or (start and initial != prior["state_hash"]):
         raise ValueError("restored state hash mismatch")
     ticks = []
+    provenance = None
     schema = snapshot["schema"] if start else None
     for i, line in enumerate(lines, start):
         if i >= len(commands):
             raise ValueError("too many adapter ticks")
         step = json.loads(line)
+        if "provenance" in step:
+            provenance = step["provenance"]
+            if i != start or type(provenance) is not dict or len(canonical(provenance)) > 16384:
+                raise ValueError("expected bounded build metadata on the first step only")
         checkpoint = step["checkpoint"]
         if (type(checkpoint["tick"]) is not int or checkpoint["tick"] != i
                 or not all(valid_hash(checkpoint[k]) for k in ("input_hash", "state_hash"))):
@@ -125,6 +130,8 @@ def read_trace(lines, app, commands, start, prior, snapshot, observe, contract=N
     if len(ticks) != len(commands) - start:
         raise ValueError("incomplete adapter trace")
     result = dict(format=FORMAT, example=app, inputs=commands, ticks=ticks, initial=initial)
+    if provenance is not None:
+        result["provenance"] = provenance
     if contract:
         result["trace_schema"] = contract
     return result

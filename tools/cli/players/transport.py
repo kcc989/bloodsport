@@ -11,7 +11,7 @@ def fingerprint(text):
     return dict(lo=int.from_bytes(raw[:8], "little"), hi=int.from_bytes(raw[8:16], "little"))
 
 
-def emit(schema, request, step):
+def emit(schema, request, step, provenance=None):
     destination = os.getenv("BLOODSPORT_PLAY_FRAMES")
     samples = []
     previous = fingerprint(schema)
@@ -31,7 +31,9 @@ def emit(schema, request, step):
                    checkpoint=dict(tick=index, input_hash=previous, state_hash=fingerprint(payload)),
                    streams=[dict(stream=key, kind="event", tick=index, payload=json.dumps(value))
                             for key, value in values.items()])
-        print(json.dumps(row), flush=True)
+        if index == 0 and provenance is not None:
+            row["provenance"] = provenance
+        print(json.dumps(row, allow_nan=False), flush=True)
     if destination and samples:
         slowest = max(samples, key=lambda sample: sample["action_ns"])
         profile = dict(format="bloodsport.play-profile.1",

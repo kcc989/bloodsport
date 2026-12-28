@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Observe numeric state in the sandbox after clicking the actual step button."""
+import re
+import sys
+
+sys.dont_write_bytecode = True
+from browser import play
+from measure import BUILD, SCHEMA, decode, observation, provenance
+
+
+def setup(page):
+    page.wait_for_function("typeof window.terrainRead === 'function'")
+
+
+def step(page, action):
+    body, surface, steps = decode(action)
+    for _ in range(steps):
+        page.locator("#step").click()
+    stats = page.locator("#stats").text_content()
+    frame = int(re.match(r"Frame (\d+)", stats)[1])
+    count, *values = page.evaluate("indices => window.terrainRead(indices)", [body, surface])
+    return observation(frame, count, values)
+
+
+play(BUILD, SCHEMA, setup, step, (1240, 920), "sandbox.html", provenance)

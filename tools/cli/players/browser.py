@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 from transport import emit
 
 
-def play(directory, schema, setup, step, size, entry="index.html"):
+def play(directory, schema, setup, step, size, entry="index.html", provenance=None):
     web = Path(__file__).resolve().parents[3] / "target" / directory / "web"
     request = json.load(sys.stdin)
     if request["start"] or request["snapshot"] is not None:
@@ -37,7 +37,7 @@ def play(directory, schema, setup, step, size, entry="index.html"):
                     sys.exit(str(errors))
                 return values, lambda path: page.screenshot(path=path, timeout=5000)
 
-            emit(schema, request, observe)
+            emit(schema, request, observe, provenance(browser.version) if provenance else None)
         finally:
             browser.close()
             server.shutdown()

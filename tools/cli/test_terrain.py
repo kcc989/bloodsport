@@ -1,0 +1,55 @@
+"""Opt-in sandbox probes, exact replay and replayable numeric assertion failures."""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+CLI = Path(__file__).resolve().with_name("bloodsport")
+PLAYERS = CLI.parent / "players"
+BUILD = CLI.parents[2] / "target/terrain-probe"
+
+
+class Terrain(unittest.TestCase):
+    def test_measurements(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            def invoke(*args, code=0):
+                p = subprocess.run([CLI, *args], cwd=root, text=True, capture_output=True, timeout=60)
+                self.assertEqual(p.returncode, code, p.stderr)
+                return p.stderr if code else p.stdout
+
+            extra = [{"tick": 2, "stream": "contact.separation", "within": [-0.0001, 0.0]}]
+            (root / "strict.json").write_text(json.dumps(extra))
+            suite = PLAYERS / "terrain-web.json"
+            observed = []
+            for name in ["terrain-native", "terrain-web"]:
+                adapter = PLAYERS / name
+                args = ["play", "--scenario", "landing", "--adapter", adapter, "--suite"]
+                report = invoke(*args, suite, "--evidence", name)
+                self.assertEqual(json.loads(report)["assertions"], 16)
+                trace = json.loads((root / name / "trace.json").read_text())
+                observed.append(trace["ticks"])
+                self.assertEqual(trace["adapter_sha256"], hashlib.sha256(adapter.read_bytes()).hexdigest())
+                web = name == "terrain-web"
+                binary = BUILD / ("web/drop.wasm" if web else "drop.so")
+                hashes = trace["provenance"]["sha256"]
+                for file in [binary, BUILD / "web/terrain.bpsc"]:
+                    self.assertEqual(hashes[file.name], hashlib.sha256(file.read_bytes()).hexdigest())
+                if web:
+                    self.assertTrue(trace["provenance"]["chromium"])
+                    self.assertIn("solver.wasm", hashes)
+                failed = root / (name + "-failure")
+                error = invoke(*args, suite, "--assertions", "strict.json", "--on-failure", failed, code=1)
+                self.assertIn("contact.separation mismatch at tick 2", error)
+                self.assertEqual(json.loads((failed / "trace.json").read_text()), trace)
+                self.assertIn("verified 5", invoke("replay", failed / "trace.json", "--adapter", adapter))
+                self.assertIn("mismatch at tick 2", invoke(*args, failed / "case.json", code=1))
+            self.assertEqual(*observed)
+            self.assertIn("verified 5", invoke("replay", "terrain-web/trace.json", "--adapter",
+                                               PLAYERS / "terrain-native"))
+
+
+if __name__ == "__main__":
+    unittest.main()
