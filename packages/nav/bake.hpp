@@ -1,6 +1,7 @@
 // Recast's tiled heightfield pipeline, with bounded inputs and RAII ownership.
 #include <Recast.h>
 #include <set>
+#include <cstring>
 
 namespace {
 struct Bake {
@@ -12,6 +13,7 @@ struct Link {
     float radius;
     uint32_t flags, both, id;
 };
+struct Blocker { Position low, high; };
 struct Connections {
     std::vector<float> positions, radii;
     std::vector<unsigned short> flags;
@@ -21,7 +23,8 @@ struct Connections {
 
 bool add_tile(Mesh& owner, const Bake& cfg, const float* positions, int vertexCount,
               const std::vector<int>& indices, const Connections& links, int x, int z,
-              const float* low, const float* high, int& polygons) {
+              const float* low, const float* high, int& polygons,
+              const Blocker* boxes, size_t boxCount) {
     rcContext ctx(false);
     const int border = int(cfg.radius) + 3;
     const int side = int(cfg.tile) + 2*border;
@@ -42,8 +45,15 @@ bool add_tile(Mesh& owner, const Bake& cfg, const float* positions, int vertexCo
     if (!spans) return true;
     if (spans > 65535) return false;
     rcCompactHeightfield compact;
-    if (!rcBuildCompactHeightfield(&ctx, cfg.clearance, cfg.climb, solid, compact) ||
-        !rcErodeWalkableArea(&ctx, cfg.radius, compact) ||
+    if (!rcBuildCompactHeightfield(&ctx, cfg.clearance, cfg.climb, solid, compact)) return false;
+    // Mark before erosion so the same agent radius applies around obstacles.
+    for (size_t i = 0; i < boxCount; ++i) {
+        auto& box = boxes[i];
+        const float lo[] = {box.low.x, box.low.y, box.low.z};
+        const float hi[] = {box.high.x, box.high.y, box.high.z};
+        rcMarkBoxArea(&ctx, lo, hi, RC_NULL_AREA, compact);
+    }
+    if (!rcErodeWalkableArea(&ctx, cfg.radius, compact) ||
         !rcBuildDistanceField(&ctx, compact) ||
         !rcBuildRegions(&ctx, compact, border, 0, 0)) return false;
     rcContourSet contours;
@@ -119,8 +129,20 @@ bool connected(const dtNavMesh& mesh, std::set<uint32_t>& pending) {
 }
 }
 
-extern "C" uint64_t bs_detour_bake(const Bake* cfg, const float* xyz, size_t n,
-    const uint32_t* indices, size_t ni, const Link* links, size_t count) noexcept try {
+namespace {
+std::vector<uint8_t> encode(const Bake&, const float*, size_t, const uint32_t*, size_t,
+                            const Link*, size_t, const Blocker*, size_t);
+
+uint64_t construct(const Bake* cfg, const float* xyz, size_t n,
+    const uint32_t* indices, size_t ni, const Link* links, size_t count,
+    const Blocker* boxes, size_t boxCount, uint64_t old) noexcept try {
+    if (boxCount > 256 || (boxCount && !boxes)) return 0;
+    for (size_t i = 0; i < boxCount; ++i) {
+        auto lo = boxes[i].low, hi = boxes[i].high;
+        if (!(lo.x < hi.x && lo.y < hi.y && lo.z < hi.z &&
+              lo.x >= -8192 && lo.y >= -8192 && lo.z >= -8192 &&
+              hi.x <= 8192 && hi.y <= 8192 && hi.z <= 8192)) return 0;
+    }
     if (!cfg || !xyz || !indices || n < 9 || n > 49152 || n%3 || ni < 3 || ni > 49152 ||
         ni%3 || count > 256 || (count && !links)) return 0;
     if (!(cfg->cell >= 0.03125f && cfg->cell <= 8) || !(cfg->height >= 0.03125f && cfg->height <= 8) ||
@@ -175,7 +197,18 @@ extern "C" uint64_t bs_detour_bake(const Bake* cfg, const float* xyz, size_t n,
     int polygons = 0;
     for (int z = 0; z < h; ++z)
         for (int x = 0; x < w; ++x)
-            if (!add_tile(*owner, *cfg, xyz, int(n/3), tris, c, x, z, low, high, polygons)) return 0;
+            if (!add_tile(*owner, *cfg, xyz, int(n/3), tris, c, x, z, low, high, polygons, boxes, boxCount)) return 0;
     if (!polygons || !connected(owner->mesh, ids) || !owner->prepare(polygons+int(count))) return 0;
-    return retain(std::move(owner));
+    owner->recipe = encode(*cfg, xyz, n, indices, ni, links, count, boxes, boxCount);
+    if (!old) return retain(std::move(owner));
+    // Recheck the generation after the off-lock bake. Close or another update
+    // may have won. The old mesh is destroyed after releasing the mutex.
+    std::lock_guard<std::mutex> lock(gate);
+    auto slot = lookup(old);
+    if (!slot || slot->generation >= UINT64_MAX / slots.size()) return 0;
+    slot->mesh.swap(owner);
+    return ++slot->generation * slots.size() + old % slots.size();
 } catch (...) { return 0; }
+}
+
+#include "snapshot.hpp"

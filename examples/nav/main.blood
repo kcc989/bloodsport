@@ -91,7 +91,27 @@ priv fn tiled() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.I
         }
     }
     let mean = (std.perf.now_ns() - start) / 10000
+    let .Some(recipe) = mesh.snapshot() else { assert false; return }
     assert mesh.close()
+    let wall = bloodsport.nav.Blocker {
+        low: bloodsport.nav.Position { x: 7.0, y: -1.0, z: -1.0 }
+        high: bloodsport.nav.Position { x: 9.0, y: 1.0, z: 5.0 }
+    }
+    let clear: Vec<bloodsport.nav.Blocker> = []
+    let .Some(current) = bloodsport.nav.restore(recipe) else { assert false; return }
+    let before = std.perf.now_ns()
+    for _ in 0..50 {
+        let .Some(split) = current.obstacles([wall]) else { assert false; return }
+        assert !current.close()
+        assert split.route(filter, a, b, mut path) is .Unreachable
+        let .Some(opened) = split.obstacles(clear) else { assert false; return }
+        assert opened.marked_route(filter, a, b, mut path, mut marks) is .Found(4)
+        assert marks[1] == 42
+        current = opened
+    }
+    let update = (std.perf.now_ns() - before) / 100
+    assert current.close()
+    std.sys.Stdio.write_out("Mean obstacle replacement plus route ${update} ns\n")?
     std.sys.Stdio.write_out("Baked 3 tiles in ${ns} ns, mean marked route ${mean} ns\n")?
 }
 

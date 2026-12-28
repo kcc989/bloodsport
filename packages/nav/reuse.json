@@ -10,5 +10,6 @@
   "baseline": "24443 ns build, 1405 ns mean of 10000 ten-triangle routes, 1546 ns mean of 1000 six-cell grid builds + queries, Xeon Platinum 8573C, Blood 0.0.25 release, g++ -O2",
   "tiled_baseline": "727396 ns Recast bake of four triangles into three tiles, 1456 ns mean of 10000 marked routes with one link, same host and flags",
   "avoidance_baseline": "3256 ns mean of 100 two-disc steps including both queries and integration, same host and flags",
-  "limitations": "bounded synchronous bake, static tiles, serialized searches"
+  "rebuild_baseline": "488571 ns mean of 100 full three-tile updates plus route check, same host and flags",
+  "limitations": "bounded synchronous full rebuild, serialized searches, native recipes only"
 }

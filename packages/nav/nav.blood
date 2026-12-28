@@ -18,6 +18,9 @@ pub struct Grid {
 pub const MAX_SIDE: u32 = 64
 
 pub extern service Detour {
+    fn snapshot(key: u64, mut bytes: [u8]) -> u32 = "bs_detour_snapshot"
+    fn restore(bytes: [u8]) -> u64 = "bs_detour_restore"
+    fn obstacles(key: u64, boxes: [Blocker]) -> u64 = "bs_detour_obstacles"
     fn avoid(subject: Motion, neighbors: [Motion], walls: [Segment], settings: Avoidance, mut result: Point) -> i32 = "bs_detour_avoid"
     fn bake(config: Bake, xyz: [f32], indices: [u32], links: [Link]) -> u64 = "bs_detour_bake"
     fn tiles(key: u64) -> i32 = "bs_detour_tiles"
@@ -126,4 +129,31 @@ pub fn Mesh.tiles(m: Mesh) -> i32 needs { Detour } { Detour.tiles(m.key) }
 pub fn Mesh.marked_route(m: Mesh, f: Filter, start: Position, goal: Position, mut out: [Position], mut marks: [u32]) -> Path needs { Detour } {
     if marks.len() == 0 { return .BufferTooSmall }
     result_of(Detour.marked(m.key, f.include_flags, f.exclude_flags, f.radius, start, goal, 1, mut out, mut marks))
+}
+
+@repr(C) @derive(Copy)
+pub struct Blocker {
+    pub low: Position
+    pub high: Position
+}
+
+/// Replace all blockers. Only success retires this mesh and all aliases.
+pub fn Mesh.obstacles(m: Mesh, boxes: [Blocker]) -> Option<Mesh> needs { Detour } {
+    let key = Detour.obstacles(m.key, boxes)
+    if key == 0 { .None } else { .Some(Mesh { key }) }
+}
+
+/// Serialize a tiled bake recipe, including links and active obstacles.
+pub fn Mesh.snapshot(m: Mesh) -> Option<Vec<u8>> needs { Detour } {
+    let empty: Vec<u8> = []
+    let size = Detour.snapshot(m.key, mut empty)
+    if size == 0 { return .None }
+    let bytes: Vec<u8> = Vec.filled(size.to_u64(), 0)
+    if Detour.snapshot(m.key, mut bytes) != size { return .None }
+    .Some(move bytes)
+}
+
+pub fn restore(bytes: [u8]) -> Option<Mesh> needs { Detour } {
+    let key = Detour.restore(bytes)
+    if key == 0 { .None } else { .Some(Mesh { key }) }
 }
