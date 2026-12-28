@@ -32,6 +32,8 @@ def run(args):
         raise ValueError("paired reduction requires --allow-tuning --roots --suite --preset --seed")
     if not 0 <= budget <= 8 or not 1 <= timeout <= 60000:
         raise ValueError("expected 0..8 attempts and 1..60000 ms per command")
+    if not 0 <= args.edge_tolerance <= 8 or (args.edge_tolerance and not args.pixels):
+        raise ValueError("expected --pixels with edge tolerance in 0..8")
     if args.output.exists() or args.output.is_symlink():
         raise ValueError("choose a new reduction output")
     expected = read(args.verify, 1 << 20) if args.verify else None
@@ -46,6 +48,17 @@ def run(args):
     plan = sides[0][0]
     if key not in sides[0][1]:
         raise ValueError("trial absent from sweep")
+    if args.pixels:
+        import sweep_pixels
+        if not plan["frames"]:
+            raise ValueError("select sweep frames before requesting reduced pixels")
+    if args.verify:
+        if args.pixels != ("pixels" in expected):
+            raise ValueError("reduction pixel settings differ")
+        if args.pixels:
+            sweep_pixels.verify(args.verify.parent, expected["pixels"], expected["kept"], plan)
+            if args.edge_tolerance != expected["pixels"]["edge_tolerance"]:
+                raise ValueError("reduction edge tolerance differs")
     source = [s[1][key] for s in sides]
     original = outcome(source, plan["metric"])
     if not original["first_public"]:
@@ -74,7 +87,7 @@ def run(args):
                     or sweep.probe(adapter, suite, spec, plan, root, timeout) != expected_build):
                 raise ValueError("stale build or setup for paired reduction")
 
-    def run_pair(indices):
+    def run_pair(indices, stage=None):
         actions = [inputs[i] for i in indices]
         rows = []
         with TemporaryDirectory() as tmp:
@@ -86,7 +99,11 @@ def run(args):
                 samples = [{k: v["fields"][k] for k in spec["timeline"]} for v in views]
                 sweep.check_timeline(samples, dict(plan, steps=len(actions)), suite, value)
                 rows.append(dict(actions=trace["inputs"], timeline=samples, value=value,
+                                 captures=[v["frame_sha256"] for v in views],
                                  result_sha256=sweep.observation_digest(views)))
+            if args.pixels and stage is not None:
+                report["pixels"] = sweep_pixels.capture(stage, Path(tmp), rows, source, indices, plan,
+                                                        args.edge_tolerance)
         return outcome(rows, plan["metric"])
 
     check_builds()
@@ -106,16 +123,19 @@ def run(args):
         return match
 
     kept, attempts, complete = audit.minimize(len(inputs), budget, accepts)
-    if canonical(run_pair(kept)) != canonical(accepted):
-        raise ValueError("reduced pair failed fresh confirmation")
-    check_builds()
-    report.update(kept=kept, reduced=accepted, attempts=attempts, trials=trials, shortest_verified=complete,
-                  scope="nonempty ordered subsequences after fixed setup and preset",
-                  reduced_inputs_sha256=sha([spec["setup"], args.preset, *[inputs[i] for i in kept]]))
-    if args.verify and canonical(report) != canonical(expected):
-        raise ValueError("reduction replay differs from receipt")
-    report["sha256"] = sha(report)
-    text = canonical(report)
-    args.output.mkdir(mode=0o700)
-    (args.output/"reduction.json").write_text(text+"\n")
+    with TemporaryDirectory(dir=args.output.parent) as tmp:
+        stage = Path(tmp)/"proof"
+        stage.mkdir(mode=0o700)
+        if canonical(run_pair(kept, stage)) != canonical(accepted):
+            raise ValueError("reduced pair failed fresh confirmation")
+        check_builds()
+        report.update(kept=kept, reduced=accepted, attempts=attempts, trials=trials, shortest_verified=complete,
+                      scope="nonempty ordered subsequences after fixed setup and preset",
+                      reduced_inputs_sha256=sha([spec["setup"], args.preset, *[inputs[i] for i in kept]]))
+        if args.verify and canonical(report) != canonical(expected):
+            raise ValueError("reduction replay differs from receipt")
+        report["sha256"] = sha(report)
+        text = canonical(report)
+        (stage/"reduction.json").write_text(text+"\n")
+        stage.rename(args.output)
     print(text)

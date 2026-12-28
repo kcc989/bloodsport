@@ -2,6 +2,7 @@ namespace platform_native
 
 pub extern service Host {
     fn controllers(id:u32, mut ids:[u32]) -> i32 = "bs_window_controllers"
+    fn rumble(id:u32,device:u32,op:u32,strong:u32,weak:u32,ms:u32) -> i32 = "bs_window_rumble"
     fn monitor(id: u32, index: i32, mut words: [i32]) -> i32 = "bs_window_monitor"
     fn discard_text(id: u32) -> u32 = "bs_window_discard_text"
     fn text_region(id:u32,x:i32,y:i32,w:i32,h:i32) -> u32 = "bs_window_text_region"
@@ -210,4 +211,19 @@ pub fn monitor(handle: Handle, index: i32) -> platform.MonitorResult needs { Hos
 pub fn controllers(handle:Handle, mut ids:[u32]) -> platform.Controllers needs { Host } {
     let status = Host.controllers(handle.id, mut ids)
     platform.controller_result(status,ids.len())
+}
+
+/// Probe a polled controller instance without starting either motor.
+pub fn rumble_support(handle:Handle,device:u32) -> platform.Feedback needs { Host } {
+    platform.feedback_result(Host.rumble(handle.id,device,0,0,0,0))
+}
+
+/// Ready means SDL accepted the pulse, not that the device completed it.
+pub fn rumble(handle:Handle,device:u32,pulse:platform.Pulse) -> platform.Feedback needs { Host } {
+    if !platform.valid_pulse(pulse) { return .Invalid }
+    platform.feedback_result(Host.rumble(handle.id,device,1,pulse.strong,pulse.weak,pulse.milliseconds))
+}
+
+pub fn stop_rumble(handle:Handle,device:u32) -> platform.Feedback needs { Host } {
+    platform.feedback_result(Host.rumble(handle.id,device,2,0,0,0))
 }

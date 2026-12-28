@@ -39,6 +39,11 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, blood
         assert other[i].u==baked[i].u && other[i].v==baked[i].v
     }
     let multiple = std.sys.Fs.read("multiple.glb")?
+    let constant = assets.prepare_glb(multiple.view_of(),1048576)?
+    let factors = constant.core_factors(0,1)?
+    assert factors.alpha==.Opaque && factors.base[0]==0.25 && factors.base[3]==0.5
+    assert factors.metallic==1.0 && factors.roughness==1.0 && !factors.occlusion
+    assert constant.texture_channel(0,1,.BaseColor)? is .None
     let parts = assets.load_scene(multiple.view_of(),.Some(0))?
     assert parts.len() == 4 && parts[3].node == 2 && parts[3].part == 1
     assert parts[3].base[0] == 0.25 && parts[3].base[3] == 0.5 && parts[3].world.origin.z == -2.0

@@ -1,0 +1,6 @@
+Package {
+    name:"feedback_probe"
+    entry:"feedback_probe.main"
+    deps:[Dep {name:"platform_native",allow_ffi:true}, Dep {name:"platform"}, Dep {name:"input"}]
+    ffi:Ffi { symbols:["probe_*"], linux:Link { c_sources:["pads.c"], libs:["SDL2"] } }
+}

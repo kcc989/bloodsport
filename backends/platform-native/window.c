@@ -90,11 +90,28 @@ static int controllers;
 static int initial_cursor;
 static SDL_GameController *pads[8];
 
+static uint32_t motor_owner[8];
+
+static int stop_motor(size_t i) {
+    if (!motor_owner[i]) return 1;
+    if (SDL_GameControllerRumble(pads[i],0,0,0)<0) return -1;
+    motor_owner[i] = 0;
+    return 1;
+}
+
+static void stop_motors(uint32_t owner) {
+    for (size_t i=0;i<8;++i) {
+        if (!owner || owner==motor_owner[i]) stop_motor(i);
+    }
+}
+
 static void remove_pad(SDL_JoystickID id) {
     for (size_t i = 0; i < 8; ++i) {
         if (!pads[i]) continue;
         SDL_Joystick *stick = SDL_GameControllerGetJoystick(pads[i]);
         if (SDL_JoystickInstanceID(stick) != id) continue;
+        stop_motor(i);
+        motor_owner[i] = 0;
         SDL_GameControllerClose(pads[i]);
         pads[i] = NULL;
         break;
@@ -217,6 +234,30 @@ int32_t bs_window_controllers(uint32_t id, uint32_t *ids, size_t capacity) {
     return (int32_t)count;
 }
 
+// 0 probes, 1 submits, 2 stops. Only a focused owner can start a pulse.
+int32_t bs_window_rumble(uint32_t id, uint32_t device, uint32_t op,
+                         uint32_t strong, uint32_t weak, uint32_t ms) {
+    Slot *s = lookup(id);
+    if (!s) return -4;
+    if (op>2 || (op!=1 && (strong || weak || ms)) ||
+        (op==1 && (strong>65535 || weak>65535 || !(strong || weak) || !ms || ms>5000)))
+        return -6;
+    if (!controllers) return -2;
+    for (size_t i=0;i<8;++i) {
+        SDL_GameController *pad = pads[i];
+        if (!pad || !SDL_GameControllerGetAttached(pad) ||
+            (uint32_t)SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad))!=device) continue;
+        if (!SDL_GameControllerHasRumble(pad)) return -2;
+        if (!op) return 1;
+        if (op==2) return motor_owner[i] && motor_owner[i]!=id ? -3 : stop_motor(i);
+        if (suspended(s) || SDL_GetKeyboardFocus()!=s->window) return -3;
+        if (SDL_GameControllerRumble(pad,(Uint16)strong,(Uint16)weak,ms)<0) return -1;
+        motor_owner[i] = id;
+        return 1;
+    }
+    return -5;
+}
+
 // SDL gives no acknowledgement of candidate placement. Success only means
 // we submitted a logical rectangle for the current focused text owner.
 uint32_t bs_window_text_region(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h) {
@@ -251,6 +292,7 @@ uint32_t bs_window_text(uint32_t id, uint32_t enable) {
 
 // Even a failed driver unlock must not strand ownership on a closed window.
 static void release_input(uint32_t id) {
+    stop_motors(id);
     if (text_owner == id) bs_window_text(id, 0);
     if (capture_owner == id) {
         SDL_SetRelativeMouseMode(SDL_FALSE);
@@ -274,6 +316,7 @@ void bs_window_close(uint32_t id) {
     if (initial_cursor >= 0) SDL_ShowCursor(initial_cursor);
     SDL_SetRelativeMouseMode(SDL_FALSE);
     for (size_t i = 0; i < 8; ++i) {
+        motor_owner[i] = 0;
         if (pads[i]) SDL_GameControllerClose(pads[i]);
         pads[i] = NULL;
     }
@@ -350,6 +393,7 @@ static int pump(void) {
 #endif
         case SDL_APP_TERMINATING:
         case SDL_QUIT:
+            stop_motors(0);
             if (text_owner) release_input(text_owner);
             if (capture_owner) release_input(capture_owner);
             broadcast = true;
@@ -359,6 +403,7 @@ static int pump(void) {
         case SDL_APP_DIDENTERBACKGROUND:
             if (background) continue;
             background = true;
+            stop_motors(0);
             if (text_owner) release_input(text_owner);
             if (capture_owner) release_input(capture_owner);
             SDL_ShowCursor(initial_cursor);

@@ -1,0 +1,46 @@
+namespace feedback_probe
+
+priv extern service Fixture {
+    fn attach(mut devices:[u32]) -> u32 = "probe_attach"
+    fn verify(stage:u32) -> u32 = "probe_verify"
+}
+
+priv fn drain(window:platform_native.Handle) needs {platform_native.Host} {
+    while platform_native.poll(window) is .Some(_) {}
+}
+
+priv fn run(window:platform_native.Handle) -> bool needs {platform_native.Host,Fixture} {
+    let devices = [0u32;2]
+    if Fixture.attach(mut devices)!=1 { return false }
+    drain(window)
+    let ids = [0u32;8]
+    let .Ready(count) = platform_native.controllers(window,mut ids) else { return false }
+    if count!=2 || ids[0]!=devices[0] || ids[1]!=devices[1] { return false }
+    let pad = devices[1]
+    if !(platform_native.rumble_support(window,devices[0]) is .Unsupported) ||
+       !(platform_native.rumble_support(window,pad) is .Ready) { return false }
+    let pulse = platform.Pulse {strong:42000,weak:777,milliseconds:3000}
+    if !(platform_native.rumble(window,pad,pulse) is .Ready) || Fixture.verify(1)!=1 { return false }
+    if !(platform_native.stop_rumble(window,pad) is .Ready) || Fixture.verify(2)!=1 { return false }
+    if !(platform_native.rumble(window,pad,pulse) is .Ready) || Fixture.verify(3)!=1 { return false }
+    drain(window)
+    if Fixture.verify(4)!=1 || !(platform_native.rumble(window,pad,pulse) is .Denied) { return false }
+    drain(window)
+    if !(platform_native.rumble(window,pad,pulse) is .Ready) || Fixture.verify(5)!=1 { return false }
+    drain(window)
+    if !(platform_native.rumble_support(window,pad) is .Missing) { return false }
+    if Fixture.attach(mut devices)!=1 || devices[1]==pad { return false }
+    drain(window)
+    platform_native.rumble(window,devices[1],pulse) is .Ready
+}
+
+enum Failure { Open, Test, Stop }
+pub fn main() fails { Failure } {
+    provide {platform_native.Host,Fixture} {
+        let .Some(window) = platform_native.open(platform.Window {width:300,height:200}) else { fail Failure.Open }
+        let ok = run(window)
+        platform_native.close(move window)
+        if !ok { fail Failure.Test }
+        if Fixture.verify(6)!=1 { fail Failure.Stop }
+    }
+}

@@ -141,6 +141,8 @@ with sync_playwright() as p:
     ink_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
     import pond_test
     pond_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
+    import span_test
+    span_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
     assert not errors,errors
     browser.close()
 server.shutdown()

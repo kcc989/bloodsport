@@ -129,3 +129,9 @@ pub fn percentile_ms(bins: [u32], rank: u32) -> i32 {
     if platform.delay_ms(bins, rank) is .Some(ms) { return ms.to_i32() }
     -1
 }
+
+/// Validate caller-selected values in WASM before passing them to the DOM host.
+@export("bs_web_valid_pulse")
+pub fn valid_pulse(strong:u32,weak:u32,ms:u32) -> bool {
+    platform.valid_pulse(platform.Pulse {strong,weak,milliseconds:ms})
+}

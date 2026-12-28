@@ -1,0 +1,127 @@
+"""Reference the public lit renderer with a fixed camera and no shadows."""
+from copy import deepcopy
+import ctypes as c
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import sys
+from threading import Thread
+
+import numpy as np
+from PIL import Image
+from reference import verify
+from playwright.sync_api import sync_playwright
+
+web = Path("web")
+doc = json.loads(Path("NormalTangentTest.gltf").read_bytes())
+binary = Path("NormalTangentTest0.bin").read_bytes()
+plan = c.CDLL("./libreader.so").paint_plan
+plan.argtypes = [c.c_void_p,c.c_size_t]*2+[c.c_uint]*2+[c.c_void_p,c.c_size_t]*3
+draw = c.CDLL("./paint.so").draw_paint
+draw.argtypes = [c.c_void_p]*3+[c.c_uint]+[c.c_void_p]*4
+draw.restype = None
+bind = np.zeros((23322,12),np.uint32)
+frames = np.zeros(23322*16,np.float32)
+packet = np.zeros(544,np.uint8)
+maps = []
+for slot in ("BaseColor","Normal","OcclusionRoughnessMetallic"):
+    rgba = np.array(Image.open(f"NormalTangentTest_{slot}.png").convert("RGBA"))
+    assert rgba.shape==(2048,2048,4)
+    (web/f"{slot}.rgba").write_bytes(rgba.tobytes())
+    maps.append(rgba)
+
+
+def split():
+    # Two primitives share vertex accessors. Reorder triangle indices by side.
+    scene = deepcopy(doc)
+    positions = np.frombuffer(binary,"<f4",3983*3,47796).reshape(-1,3)
+    tri = np.frombuffer(binary,"<u2",23322,127456).reshape(-1,3)
+    left = positions[tri,0].mean(axis=1)<0
+    data = binary[:127456]+tri[left].tobytes()+tri[~left].tobytes()
+    end = int(left.sum()*3)
+    assert 0<end<23322
+    for i,indices in enumerate((tri[left],tri[~left])):
+        a = dict(scene["accessors"][0],count=indices.size,byteOffset=0 if i==0 else end*2,
+                 min=[int(indices.min())],max=[int(indices.max())])
+        if i==0:
+            scene["accessors"][0] = a
+        else:
+            scene["accessors"].append(a)
+    parts = scene["meshes"][0]["primitives"]
+    parts.append(dict(parts[0],indices=4,material=1))
+    second = deepcopy(scene["materials"][0])
+    scene["materials"].append(second)
+    second["pbrMetallicRoughness"].update(baseColorFactor=[.5,.7,1,1],metallicFactor=.35,roughnessFactor=.72)
+    second.update(emissiveTexture={"index":0},emissiveFactor=[.3,.04,.1])
+    second["normalTexture"].update(scale=.55,extensions={"KHR_texture_transform":{"scale":[2,2]}})
+    scene["extensionsUsed"] = ["KHR_texture_transform"]
+    return scene,data
+
+
+def cook(scene,data,allow):
+    source = json.dumps(scene).encode()
+    return plan(source,len(source),data,len(data),len(scene["meshes"][0]["primitives"]),allow,
+                bind.ctypes.data,bind.size,frames.ctypes.data,frames.size,packet.ctypes.data,1)
+
+
+def render(n):
+    img = np.empty((384,384,4),np.uint8)
+    draw(bind.ctypes.data,frames.ctypes.data,packet.ctypes.data,n,*(m.ctypes.data for m in maps),img.ctypes.data)
+    return img
+
+
+def check(i,scene,data):
+    assert not cook(scene,data,0)
+    n = cook(scene,data,1)
+    assert n==208+i*48,n
+    (web/f"{i}.json").write_text(json.dumps(scene))
+    (web/f"{i}.bin").write_bytes(data)
+    (web/f"{i}.frame").write_bytes(packet[:n].tobytes())
+    image = render(n)
+    assert np.unique(image[:,:,0]).size>100
+    print("material",i,n,"bytes",image.mean((0,1)))
+    verify(scene,data,frames,maps,image)
+    return image
+
+
+original = check(0,doc,binary)
+scene,data = split()
+changed = check(1,scene,data)
+assert np.count_nonzero(original!=changed)>10000
+
+# None of the public lit inputs should read the omitted red channel.
+maps[2][:,:,0] ^= 255
+assert np.array_equal(render(256),changed)
+maps[2][:,:,0] ^= 255
+for change in [dict(emissiveFactor=[-1,0,0]),dict(occlusionTexture=dict(index=1,strength=2))]:
+    bad = deepcopy(scene)
+    bad["materials"][1].update(change)
+    assert not cook(bad,data,1)
+for edit in [dict(rotation=.2),dict(scale=[1,2]),dict(offset=[.25,0])]:
+    bad = deepcopy(scene)
+    bad["materials"][1]["normalTexture"]["extensions"]["KHR_texture_transform"] = edit
+    assert not cook(bad,data,1)
+for mode in ["MASK","BLEND","invalid"]:
+    bad = deepcopy(scene)
+    bad["materials"][0]["alphaMode"] = mode
+    assert not cook(bad,data,1)
+(web/"index.html").write_text('<canvas width="768" height="384"></canvas><link rel="icon" href="data:,"><script type="module" src="paint.js"></script>')
+with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
+    Thread(target=server.serve_forever,daemon=True).start()
+    browser = p.chromium.launch(executable_path="/usr/bin/chromium",args=[
+        "--enable-unsafe-webgpu","--enable-features=Vulkan","--use-vulkan=swiftshader",
+        "--use-angle=vulkan","--enable-unsafe-swiftshader"])
+    page = browser.new_page()
+    page.on("console",lambda msg: print(msg.text))
+    page.goto(f"http://127.0.0.1:{server.server_port}/")
+    page.wait_for_function("window.result!==undefined",timeout=60000)
+    result = page.evaluate("window.result")
+    assert result=="ok",result
+    page.locator("canvas").screenshot(path=sys.argv[1])
+    browser.close()
+
+capture = np.array(Image.open(sys.argv[1]).convert("RGB"))
+delta = abs(capture.astype(int)-np.concatenate((original,changed),axis=1)[:,:,:3])
+print("Chromium vs native mean/max byte error",delta.mean(),delta.max())
+assert delta.max()<=2

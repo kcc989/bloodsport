@@ -328,6 +328,8 @@ def main():
     reduce.add_argument("--seed", type=int)
     reduce.add_argument("--preset")
     reduce.add_argument("--allow-tuning", action="store_true")
+    reduce.add_argument("--pixels", action="store_true", help="retain selected reduced sweep frames and diffs")
+    reduce.add_argument("--edge-tolerance", type=int, default=0, help="diagnose shared edges only (0..8)")
     reduce.add_argument("--verify", type=Path, help="repeat and verify a saved paired reduction")
     reduce.add_argument("--adapter", type=Path, required=True, help="trusted matching local executable")
     reduce.add_argument("--output", type=Path, required=True)
@@ -380,7 +382,8 @@ def dispatch(args, parser):
         if args.sweeps:
             import sweep_reduce
             return sweep_reduce.run(args)
-        if any(x is not None for x in (args.roots, args.suite, args.seed, args.preset, args.verify)) or args.allow_tuning:
+        if any(x is not None for x in (args.roots, args.suite, args.seed, args.preset, args.verify)) or (
+                args.allow_tuning or args.pixels or args.edge_tolerance):
             raise ValueError("paired options require --sweeps")
         args.attempts = 24 if args.attempts is None else args.attempts
         args.timeout_ms = 2000 if args.timeout_ms is None else args.timeout_ms

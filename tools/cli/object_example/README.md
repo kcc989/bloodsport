@@ -337,3 +337,51 @@ Run `python3 tools/cli/test_sweep_reduce.py` for the external two-host
 fixture. Seed 5 keeps only `near` and moves the divergence from tick 3
 to tick 2. Seed 0 needs both `near` and `left` to preserve its temporary
 difference and equal final scores.
+
+## Inspect reduced frame differences
+
+Use the same two build roots and timeline recordings as above. Add
+`--pixels` to keep visual evidence from the final confirmation.
+
+```sh
+set -- --sweeps old/timeline new/timeline --roots old new \
+  --suite "$demo/timeline-suite.json" --adapter "$demo/sweep-native" \
+  --allow-tuning --preset medium --seed 5 --pixels
+"$cli" reduce "$@" --output visual
+"$cli" reduce "$@" --verify visual/reduction.json --output repeat-visual
+```
+
+The search still compares public observations and final scores. A
+pixel-only trial without a public divergence cannot start reduction.
+Use `compare --sweeps` to examine such trials. Within a reduction a
+frame can show `equal`, `pixels_only`, `public_only` or `public_and_pixels`.
+Public changes refer to the application's selected timeline fields at
+that tick. Pixel classification always uses exact visible RGBA values.
+
+The original sweep plan controls capture selection. Only selected actions
+that survive deletion get PNGs. Seed 5 keeps the action from source tick
+3 at reduced tick 2, so look for `02-baseline.png`, `02-candidate.png`
+and `02-diff.png`. If no selected action survives, the frame list is empty.
+The reduced images come from the fresh shortened run. Original image
+receipts are linked separately by source tick because prior actions
+may affect rendering. The example uses offscreen native readback and a
+Chromium canvas. Review visible pixels before sharing.
+
+The receipt checks the original selected frames, reduced file hashes,
+decoded RGBA hashes and diagnostic map. Verification repeats the full
+search and requires an exact report, including reproduced images.
+Keep the three PNGs per selected tick beside `reduction.json`.
+The diff shows interior changes in pink, shared edges in orange and
+accepted edge changes in teal.
+
+Default comparison is strict. For small software raster differences,
+`--edge-tolerance 1` allows a one-level RGB change only near a shared
+high-contrast edge. Values 1–8 are supported. No alpha allowance
+applies, and the entire allowance is rejected above 0.5% of the frame.
+`within_tolerance` and `metrics.changed_pixels` reflect this diagnostic
+policy. The exact count, public signature and replay checks remain strict.
+A tolerance result alone cannot identify a driver as the cause.
+
+Run `python3 tools/cli/test_sweep_reduce.py` to test both hosts, a
+color-only recovery frame, a changed metric with identical pixels,
+receipt tampering, bounded edge tolerance and a repaired rebuild.
