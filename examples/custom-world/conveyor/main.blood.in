@@ -1,0 +1,102 @@
+namespace conveyor
+
+@derive(Copy)
+priv struct Parcel {
+    serial: u64
+    distance: u64
+}
+
+@derive(std.Json)
+priv struct Frame {
+    tick: u64
+    dropped: u64
+    delivered: Vec<u64>
+}
+
+priv struct Belt {
+    pool: bs_world.Slots
+    parcels: bs_world.Column<Parcel>
+    strides: bs_world.Column<u64>
+    edits: bs_world.Pending
+    next: u64
+}
+
+priv fn load(mut belt: Belt, id: bs_world.Id, stride: u64) {
+    let parcel = Parcel { serial: belt.next, distance: 0 }
+    let stored = bs_world.attach(belt.pool, mut belt.parcels, id, parcel)
+    assert stored
+    if stride > 0 {
+        let assigned = bs_world.attach(belt.pool, mut belt.strides, id, stride)
+        assert assigned
+    }
+    belt.next += 1
+}
+
+priv fn start() -> Belt {
+    let belt = Belt {
+        pool: bs_world.empty(), parcels: bs_world.column<Parcel>(),
+        strides: bs_world.column<u64>(), edits: bs_world.pending(), next: 1
+    }
+    // The third parcel stays in storage without a belt assignment.
+    let speeds: Vec<u64> = [1, 2, 0]
+    for speed in speeds {
+        let id = bs_world.allocate(mut belt.pool)
+        load(mut belt, id, speed)
+    }
+    belt
+}
+
+priv fn step(mut belt: Belt, mut delivered: Vec<u64>) {
+    let next_speeds: Vec<u64> = []
+    let moving = bs_world.join(belt.pool, belt.parcels, belt.strides)
+    for id in moving {
+        let parcel = bs_world.component(belt.pool, belt.parcels, id) ?? continue
+        let speed = bs_world.component(belt.pool, belt.strides, id) ?? continue
+        parcel.distance += speed
+        if parcel.distance >= 4 {
+            delivered.push(parcel.serial)
+            bs_world.defer_release(mut belt.edits, id)
+            let ticket = bs_world.defer_spawn(mut belt.edits)
+            assert ticket == next_speeds.len()
+            next_speeds.push(speed)
+        } else {
+            let stored = bs_world.attach(belt.pool, mut belt.parcels, id, parcel)
+            assert stored
+        }
+    }
+    let changes = bs_world.commit(mut belt.pool, mut belt.edits)
+    assert changes.rejected == 0
+    for i in 0..changes.created.len() {
+        load(mut belt, changes.created[i], next_speeds[i])
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let elapsed = std.json.decode<Vec<u32>>(std.sys.Stdio.read_all_bytes(65536)?.to_str()?)?
+    let belt = start()
+    let carry = 0u32
+    let tick = 0u64
+    for ms in elapsed {
+        let batch = bs_clock.advance_hz(60, 1000, carry, ms, 4) ?? return
+        carry = batch.remainder.to_u32()
+        let delivered: Vec<u64> = []
+        for _ in 0..batch.ticks { step(mut belt, mut delivered) }
+        tick += batch.ticks
+        let row = Frame { tick, dropped: batch.dropped, delivered }
+        std.sys.Stdio.write_out("${std.json.encode(row)}\n")?
+    }
+}
+
+test "simultaneous arrivals are ordered and replacements move on the next tick" {
+    let belt = start()
+    let delivered: Vec<u64> = []
+    for _ in 0..4 { step(mut belt, mut delivered) }
+    assert delivered.len() == 3 && delivered[0] == 2 && delivered[1] == 1 && delivered[2] == 4
+    assert bs_world.members(belt.pool, belt.parcels).len() == 3
+    assert bs_world.members(belt.pool, belt.strides).len() == 2
+    for id in bs_world.members(belt.pool, belt.parcels) {
+        if bs_world.component(belt.pool, belt.parcels, id) is .Some(parcel) {
+            assert parcel.distance == 0
+        } else { assert false }
+    }
+}
