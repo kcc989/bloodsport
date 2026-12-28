@@ -5,6 +5,7 @@ use std::cell::RefCell;
 
 const MAGIC: &[u8] = b"BSPORT\0rapier3d/0.22.0+enhanced-determinism\0";
 const DISK_VERSION: u32 = 0x0016_0002;
+const WITH_RULES: u32 = 0x0016_0003;
 const LIMIT: usize = 16 * 1024 * 1024;
 const HEADER: usize = MAGIC.len() + 16;
 thread_local! { static DATA:RefCell<Vec<u8>>=const {RefCell::new(Vec::new())}; }
@@ -34,10 +35,21 @@ fn encode(s: &World) -> Option<Vec<u8>> {
         return None;
     }
     let mut bytes = MAGIC.to_vec();
-    bytes.extend(DISK_VERSION.to_le_bytes());
+    let version = if s.rules.empty() {
+        DISK_VERSION
+    } else {
+        WITH_RULES
+    };
+    bytes.extend(version.to_le_bytes());
     bytes.extend(target().to_le_bytes());
     bytes.extend(0u32.to_le_bytes());
-    codec().serialize_into(&mut bytes, &(s.settings, s)).ok()?;
+    if version == WITH_RULES {
+        codec()
+            .serialize_into(&mut bytes, &(s.settings, &s.rules, s))
+            .ok()?;
+    } else {
+        codec().serialize_into(&mut bytes, &(s.settings, s)).ok()?;
+    }
     let len = u32::try_from(bytes.len() + 4).ok()?;
     bytes[HEADER - 8..HEADER - 4].copy_from_slice(&len.to_le_bytes());
     bytes.extend(crc32fast::hash(&bytes).to_le_bytes());
@@ -59,6 +71,19 @@ fn decode(bytes: &[u8]) -> Option<World> {
     let payload = &bytes[HEADER - 4..end];
     let mut s: World = match word(MAGIC.len()) {
         VERSION => codec().deserialize(payload).ok()?,
+        WITH_RULES => {
+            let (settings, rules, mut s): (
+                super::mechanism::Settings,
+                super::surface::Rules,
+                World,
+            ) = codec().deserialize(payload).ok()?;
+            if !settings.valid() || !rules.valid(&s.shapes) {
+                return None;
+            }
+            s.settings = settings;
+            s.rules = rules;
+            s
+        }
         DISK_VERSION => {
             let (settings, mut s): (super::mechanism::Settings, World) =
                 codec().deserialize(payload).ok()?;

@@ -1,0 +1,50 @@
+namespace drop_demo
+
+priv struct Mixed {
+    motors: Vec<physics.Joint>
+    boxes: Vec<physics.Body>
+    floor: physics.Body
+}
+
+/// Thirty-two driven capsule and ball pairs above thirty-two conveyor loads.
+priv fn make_mixed(w: physics.World) -> Mixed needs { physics.Solver } fails { std.NotFound } {
+    let floor = w.add(physics.Description { motion: .Fixed, position: physics.Vector { y: -0.5 },
+        shape: .Box { half: physics.Vector { x: 80.0, y: 0.5, z: 8.0 } } }).get()?
+    let surface = w.collider_at(floor,0).get()?
+    let motors = Vec.with_capacity<physics.Joint>(32)
+    let boxes = Vec.with_capacity<physics.Body>(32)
+    for i in 0u64..32u64 {
+        let x = i.to_f32()*4.0-62.0
+        let arm = w.add(physics.Description { motion: .Dynamic, position: physics.Vector { x, y: 3.0 },
+            shape: .CapsuleY { radius: 0.1, half_segment: 0.35 } }).get()?
+        let end = w.add(physics.Description { motion: .Dynamic, position: physics.Vector { x, y: 2.2 },
+            shape: .Ball { radius: 0.22 } }).get()?
+        let hinge = w.attach_axis(floor,arm,physics.AxisJoint { kind: .Hinge, axis: physics.Vector { z: 1.0 },
+            left_anchor: physics.Vector { x, y: 4.0 }, right_anchor: physics.Vector { y: 0.5 } }).get()?
+        assert w.set_limits(hinge,-0.65,0.65)
+        motors.push(hinge)
+        let _ = w.attach(arm,end,.Spherical,physics.Vector { y: -0.5 },physics.Vector { y: 0.3 }).get()?
+        let load = w.add(physics.Description { motion: .Dynamic, position: physics.Vector { x, y: 0.24 },
+            shape: .Box { half: physics.Vector { x: 0.3, y: 0.25, z: 0.3 } } }).get()?
+        let c = w.collider_at(load,0).get()?
+        assert w.set_contact_rule(surface,c,physics.ContactRule { friction: 0.9, restitution: 0.0, surface_velocity: physics.Vector { z: 0.75 } })
+        boxes.push(load)
+    }
+    Mixed { motors: move motors, boxes: move boxes, floor }
+}
+
+priv fn mixed_frame(w: physics.World, scene: Mixed, frame: u64) needs { physics.Solver } fails { std.NotFound } {
+    let speed = if (frame/20)%2 == 0 { 1.4f32 } else { -1.4f32 }
+    for i in 0u64..32u64 {
+        assert w.set_motor(scene.motors[i],.Velocity { speed, gain: 40.0, maximum: 10.0 })
+    }
+    assert w.step(1.0/60.0,2)
+    let poses = w.collider_poses(physics.Filter {}).get()?
+    assert poses.len() == 97
+    for i in 0u64..32u64 {
+        assert std.f32.abs(w.coordinate(scene.motors[i]).get()?) < 0.8
+        assert w.pair(scene.floor,scene.boxes[i]) == .Contact
+        assert poses[3*i+3].collider.owner() == scene.boxes[i]
+        if frame == 69 { assert poses[3*i+3].position.z > 0.6 }
+    }
+}

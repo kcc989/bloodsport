@@ -121,6 +121,10 @@ pub fn World.filtered_sweep_ball(w: World, p: Vector, radius: f32, delta: Vector
 
 pub fn World.sweep(w: World, p: Vector, shape: QueryShape, delta: Vector, filter: Filter) -> Option<Vec<SweepHit>> needs { Solver } {
     let n = query(w, p, shape, delta, filter, 0)
+    read_sweep(w,n)
+}
+
+priv fn read_sweep(w: World, n: i32) -> Option<Vec<SweepHit>> needs { Solver } {
     if n < 0 { return .None }
     let hits = Vec.with_capacity<SweepHit>(n.to_u64())
     for i in 0u32..n.to_u32() {

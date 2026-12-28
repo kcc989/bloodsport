@@ -240,6 +240,43 @@ are unwanted. This API does not add custom collision response to Rapier.
   an empty vector. Use ray_hits or a sweep when ties matter. Single-hit
   ray ties follow Rapier traversal order.
 
+### Pair-specific surface response
+
+Use `w.set_contact_rule(surface, other, ContactRule { friction: 1.1,
+restitution: 0.0, surface_velocity: Vector { x: 1.0 } })` to convey an
+object along +X. Both arguments are live solid colliders on distinct
+bodies. This replaces the combined friction (0–100) and restitution
+(0–1) of their solver contacts. The first collider supplies a world-space
+surface velocity (m/s, each component within ±1e6), projected onto each
+contact plane. Swapping arguments reverses relative motion. Friction,
+load and available time determine how closely the other body follows.
+Collision and solver masks still apply.
+
+Rapier runs a declarative hook with no foreign callback during the step.
+Change rules between steps. Up to 4,096 unordered pairs can have rules
+per world. Setting an existing pair replaces its rule. Setting or clearing
+wakes both bodies. `w.clear_contact_rule(a,b)` accepts either order and
+returns false for an absent rule. Removing either collider drops the rule.
+Runtime rules and locks survive local checkpoints. Reapply them after
+recreating a portable BPSC graph.
+
+### Axis constraints and rendering
+
+`w.set_locks(body, AxisLocks { z: true, rotation_x: true, rotation_y: true })`
+constrains a dynamic body to planar motion under solver forces. Setting
+locks zeros the selected world velocity components. Explicit pose or
+velocity writes can override motion. Read back with `w.locks(body)` or
+release with `AxisLocks {}`. For rotating supports, `w.velocity_at(body,
+world_point)` combines linear velocity with angular velocity about the
+current center of mass.
+
+Capture `previous = w.capture(body).get()?` before stepping. Use
+`w.interpolate(body, previous, alpha)` for a render pose from previous
+(0) to current (1). The caller pairs samples with bodies and supplies the
+fraction. Only position and rotation participate, using linear and
+spherical interpolation. This neither advances physics nor checks the
+intermediate path for collisions.
+
 ### Collision response and event callbacks
 
 Obtain a collider with `w.collider_at(body, 0)` or `add_collider`. Use
@@ -362,6 +399,19 @@ the capsule above the surface. Include downward motion when appropriate
 to settle onto it. See the curb test in [tests.blood](tests.blood) and the
 landing fixture in [replay.blood](../../examples/physics/replay.blood).
 
+**Sweep and initial penetration.** `w.sweep_capsule(shape, center, delta)`
+returns ordered hard-shape hits along a translation at fixed orientation.
+It uses the normalized up axis and mask, skips sensors and omits controller
+offset, sliding, step and snap. For an already embedded capsule,
+`w.recover_capsule(shape, center, limit, iterations)` returns a suggested
+displacement without moving bodies. Apply it before requesting motion.
+Each pass resolves the deepest penetration plus offset, breaking ties by
+collider token. Contact depths are approximate. A clear capsule returns
+zero. Unsupported geometry, invalid input, exhausted total correction
+budget (0 < limit ≤ 1e6 m) or unresolved penetration after 1–32 passes
+returns None. Recovery does not sweep the corrective path. Reject an
+invalid spawn if trapped between obstacles.
+
 **Explicit obstacle response.** Call `push_capsule` in place of
 `move_capsule` with a final mass argument in [1e-6, 1e6] kg to apply
 Rapier's approximate collision impulses to nearby dynamic bodies. This
@@ -479,12 +529,12 @@ mapping. Removing objects changes those ordinals. In-memory checkpoint
 rebind handles are deliberately unavailable after loading bytes.
 
 Use **trusted local files only**. The 16 MiB envelope carries a BSPORT
-signature, rapier3d/0.22.0+enhanced-determinism, disk version 0x00160002,
+signature, rapier3d/0.22.0+enhanced-determinism, disk version 0x00160002 (0x00160003 with contact rules),
 architecture, total length, bounded fixed-width little-endian bincode data
 and CRC32. CRC detects accidental corruption. It provides no authentication.
 Rapier deserialization assumes valid internal structures. Do not accept
 arbitrary downloads or network payloads. Keep the same locked build and
-architecture. Disk schema 2 includes solver settings. Original schema 1
+architecture. Disk schema 2 includes solver settings. Schema 3 additionally stores and validates contact rules. Original schema 1
 files load with the original defaults. Scratch and prior event outputs
 are excluded as with in-memory checkpoints.
 
@@ -560,13 +610,28 @@ both native and WASM profiles. Timers include application command and ray
 extraction, stepping, filtered queries and checked results. Setup, the
 separate CCD reads and rendering are outside the frame timer. The browser
 time includes the host timing marker boundary. The harness permits only
-the three listed sizes, with 10 warmup frames and 60 measured frames each.
+the three listed sizes and the mixed fixture below, with 10 warmup frames and 60 measured frames each.
 
 | Bodies | Native median / p95 (ms) | Headless Chromium 156.0.8078.79 median / p95 (ms) |
 | ---: | ---: | ---: |
 | 50 | 0.072 / 0.181 | 0.270 / 3.680 |
 | 500 | 0.780 / 1.329 | 1.300 / 1.965 |
 | 4,096 | 8.000 / 8.924 | 12.135 / 14.375 |
+
+The separate [mixed fixture](../../examples/physics/mixed.blood) measured
+**0.493 / 0.556 ms** native and **0.675 / 0.900 ms** Chromium (median /
+p95, same sampling and host). Its 97 bodies include a floor, 32 capsule
+arms, 32 spherical loads and 32 boxes. Each timed frame updates 32 limited
+hinge motors, steps all 64 joints and 32 conveyor pairs twice at 1/120 s,
+extracts collider poses, and checks angles, contacts and identities.
+The last frame checks travel. There are no ray queries in this workload.
+
+[Stress checks](../../examples/physics/stress.blood) run through the same
+external Blood consumer on native and WASM. They launch 32 CCD spheres
+at 300–1,075 m/s against a 1 cm wall from both directions in a 20 ms step,
+replay a moving surface from a local save, and check 480 consecutive
+resting frames after 120 settling frames. These checks cover this geometry
+and time step only.
 
 This paired run used Linux x86-64. Short browser samples can include JIT
 compilation and scheduling outliers. Treat these as observations for the

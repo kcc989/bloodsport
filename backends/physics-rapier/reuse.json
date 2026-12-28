@@ -50,6 +50,14 @@
         "4096": {"p50": 7544921, "p95": 13976718}
       }
     },
+    "mixed_blood_frames": {
+      "fixture": "examples/physics/mixed.blood",
+      "host": "Linux x86_64 Intel Xeon Platinum 8573C",
+      "bodies": 97, "joints": 64, "conveyors": 32,
+      "warmup": 10, "samples": 60, "substeps": 2,
+      "native_ns": {"p50": 492844, "p95": 556338},
+      "chromium_156.0.8078.79_wasm_ms": {"p50": 0.675, "p95": 0.900}
+    },
     "benchmark": {
       "fixture": "tests::physics50",
       "target": "x86_64-unknown-linux-gnu",
