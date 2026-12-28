@@ -13,6 +13,7 @@ uint64_t bs_window_now_ns(void);
 uint32_t bs_window_pressure(uint32_t id, uint64_t *words, size_t count);
 uint32_t bs_window_title(uint32_t id, const uint8_t *bytes, size_t n);
 int32_t bs_window_pointer_state(uint32_t id);
+int32_t bs_window_confine(uint32_t id, uint32_t enabled);
 uint32_t bs_window_capture(uint32_t id, uint32_t enabled);
 uint32_t bs_window_devices(uint32_t id);
 int32_t bs_window_controllers(uint32_t id, uint32_t *ids, size_t capacity);

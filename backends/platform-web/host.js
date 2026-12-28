@@ -160,7 +160,7 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
   };
   let parked = false, frozen = false, request = null;
   const suspended = () => options.signal.aborted || parked || frozen || document.hidden;
-  let sequence = 0, last = 0n, focused = false, locked = false;
+  let sequence = 0, last = 0n, focused = false, locked = false, releasing = false;
   let backward = 0;
   const nowNs = () => {
     const time = BigInt(Math.round(performance.now() * 1e6));
@@ -241,7 +241,10 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
   };
   const unlock = () => {
     if (request) request.cancelled = true;
-    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    if (document.pointerLockElement === canvas && !releasing) {
+      releasing = true;
+      document.exitPointerLock();
+    }
   };
   const focus = () => {
     const next = document.activeElement === canvas && document.hasFocus() && !suspended();
@@ -280,6 +283,7 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
       request = null;
       if (cancelled) { unlock(); return; }
     }
+    if (!next) releasing = false;
     if (locked === next) return;
     locked = next;
     send(Kind.Capture, Number(locked));
@@ -334,11 +338,13 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
           }
         }
       } else if (type === "pointermove") {
+        // Between exitPointerLock and its acknowledgement deltas belong to the old mode.
+        if (releasing) return;
         // Use either the underlying samples or the parent event, never both.
         const samples = coalesced ? event.getCoalescedEvents?.() : null;
         if (samples?.length) {
           for (const point of samples) {
-            if (!focused || options.signal.aborted) break;
+            if (!focused || releasing || options.signal.aborted) break;
             if (locked) send(Kind.Relative, point.movementX, point.movementY);
             else {
               const sx = Math.floor(point.offsetX / zoom), sy = Math.floor(point.offsetY / zoom);
@@ -434,11 +440,13 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
       Number(locked || getComputedStyle(canvas).cursor === "none"));
   };
   // Shared platform.pointer_state bits. The CSS preference survives pointer lock.
+  // Pointer capture tracks drags outside the canvas. It cannot confine a cursor.
+  detach.confine = enabled => options.signal.aborted ? -4 : enabled ? -2 : 1;
   detach.pointerState = () => options.signal.aborted ? -1 :
-    Number(getComputedStyle(canvas).cursor === "none") | (locked ? 2 : request ? 4 : 0);
+    Number(getComputedStyle(canvas).cursor === "none") | (releasing ? 4 : locked ? 2 : request ? 4 : 0);
   detach.capture = async (gesture = null) => {
     if (gesture !== null && (!gesture.isTrusted || gesture.currentTarget !== canvas)) return false;
-    if (!focused || suspended() || request || !capabilities(canvas).capture) return false;
+    if (!focused || suspended() || releasing || request || !capabilities(canvas).capture) return false;
     if (locked) return true;
     const token = request = {cancelled:false};
     try {

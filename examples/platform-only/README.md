@@ -116,7 +116,10 @@ API presence does not guarantee permission or a connected device.
 Read `platform_native.pointer_state(handle)` after draining events. In a web
 app pass the integer from `host.pointerState()` to `platform.pointer_state`.
 Bit 0 is the cursor hiding preference, bit 1 is an active relative grab,
-and bit 2 is a pending browser request. A detached host returns −1, which
+bit 2 is a pending browser acquisition or release, and bit 3 indicates
+absolute window confinement. The last three modes are mutually exclusive.
+See [pointer modes](pointer/README.md) for SDL mouse-only confinement,
+browser fallback and menu transitions. A detached host returns −1, which
 decodes to None. Capture can hide a normally visible cursor temporarily.
 Use the snapshot to recover the preference after release.
 

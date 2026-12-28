@@ -14,6 +14,7 @@ pub extern service Host {
     fn hide_cursor(id: u32, hidden: u32) -> u32 = "bs_window_hide_cursor"
     fn suspended(id: u32) -> u32 = "bs_window_suspended"
     fn pointer_state(id:u32) -> i32 = "bs_window_pointer_state"
+    fn confine(id:u32, enabled:u32) -> i32 = "bs_window_confine"
     fn capture(id: u32, enabled: u32) -> u32 = "bs_window_capture"
     fn devices(id: u32) -> u32 = "bs_window_devices"
     fn pressure(id:u32,mut words:[u64]) -> u32 = "bs_window_pressure"
@@ -76,6 +77,11 @@ pub fn suspended(handle: Handle) -> bool needs { Host } {
 
 pub fn pointer_state(handle:Handle) -> Option<platform.PointerState> needs { Host } {
     platform.pointer_state(Host.pointer_state(handle.id))
+}
+
+/// Caller releases relative capture first. This requests only a mouse grab.
+pub fn confine(handle:Handle, enabled:bool) -> platform.Confinement needs { Host } {
+    platform.confinement_result(Host.confine(handle.id,if enabled { 1u32 } else { 0u32 }))
 }
 
 pub fn capture(handle: Handle, enabled: bool) -> bool needs { Host } {

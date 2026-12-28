@@ -7,12 +7,14 @@ pub struct PointerState {
     hidden: bool
     captured: bool
     pending: bool
+    confined: bool = false
 }
 
 /// Shared bridge bits. Invalid or detached snapshots have no state.
 pub fn pointer_state(bits:i32) -> Option<PointerState> {
-    if bits<0 || bits>7 || (bits & 6)==6 { return .None }
-    .Some(PointerState {hidden:(bits & 1)!=0,captured:(bits & 2)!=0,pending:(bits & 4)!=0})
+    if bits<0 || bits>9 || (bits & 6)==6 { return .None }
+    .Some(PointerState {hidden:(bits & 1)!=0,captured:(bits & 2)!=0,pending:(bits & 4)!=0,
+        confined:(bits & 8)!=0})
 }
 
 test "cursor preference survives a temporary grab and invalid snapshots fail" {
@@ -20,5 +22,27 @@ test "cursor preference survives a temporary grab and invalid snapshots fail" {
     assert view.hidden && view.captured && !view.pending
     let .Some(wait) = pointer_state(4) else { assert false; return }
     assert !wait.hidden && !wait.captured && wait.pending
-    assert pointer_state(-1) is .None && pointer_state(6) is .None && pointer_state(8) is .None
+    assert pointer_state(-1) is .None && pointer_state(6) is .None && pointer_state(10) is .None
+    let .Some(grab) = pointer_state(8) else { assert false; return }
+    assert grab.confined && !grab.hidden && !grab.captured && !grab.pending
+}
+
+/// Absolute window confinement leaves the keyboard and cursor preference alone.
+pub enum Confinement { Applied, Unsupported, Denied, Closed, Busy, Failed }
+
+pub fn confinement_result(status:i32) -> Confinement {
+    match status {
+        1 => .Applied
+        -2 => .Unsupported
+        -3 => .Denied
+        -4 => .Closed
+        -5 => .Busy
+        _ => .Failed
+    }
+}
+
+test "a competing pointer owner differs from unavailable confinement" {
+    assert confinement_result(-5) is .Busy && confinement_result(-2) is .Unsupported
+    assert confinement_result(-3) is .Denied && confinement_result(-4) is .Closed
+    assert confinement_result(1) is .Applied && confinement_result(0) is .Failed
 }

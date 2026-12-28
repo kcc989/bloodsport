@@ -42,7 +42,7 @@ typedef struct {
 static Slot slots[MAX_WINDOWS];
 static unsigned live;
 static bool background;
-static uint32_t next_id = 1, capture_owner, text_owner;
+static uint32_t next_id = 1, capture_owner, confine_owner, text_owner;
 static uint64_t serial;
 
 static Slot *lookup(uint32_t id) {
@@ -197,12 +197,47 @@ uint32_t bs_window_suspended(uint32_t id) {
 int32_t bs_window_pointer_state(uint32_t id) {
     Slot *s = lookup(id);
     if (!s) return -1;
-    return (s->hidden ? 1 : 0) | (capture_owner == id ? 2 : 0);
+    return (s->hidden ? 1 : 0) | (capture_owner == id ? 2 : 0) |
+        (confine_owner == id && SDL_GetWindowMouseGrab(s->window) ? 8 : 0);
+}
+
+static void unconfine(Slot *s) {
+    SDL_SetWindowMouseGrab(s->window, SDL_FALSE);
+    confine_owner = 0;
+}
+
+// Unlike relative capture this preserves absolute motion and cursor visibility.
+// SDL has a single grab owner. Never take another window's grab implicitly.
+int32_t bs_window_confine(uint32_t id, uint32_t enabled) {
+    Slot *s = lookup(id);
+    if (!s) return -4;
+    if (enabled>1) return -1;
+    if (confine_owner && confine_owner!=id) return -5;
+    if (!enabled) {
+        if (!confine_owner) return 1;
+        unconfine(s);
+        if (!SDL_GetWindowMouseGrab(s->window)) return 1;
+        confine_owner = id;
+        return -1;
+    }
+    if (capture_owner || SDL_GetRelativeMouseMode()) return -5;
+    if (suspended(s) || SDL_GetKeyboardFocus()!=s->window) return -3;
+    SDL_Window *other = SDL_GetGrabbedWindow();
+    if (other && other!=s->window) return -5;
+    const char *driver = SDL_GetCurrentVideoDriver();
+    if (!driver || !strcmp(driver,"dummy") || !strcmp(driver,"offscreen")) return -2;
+    SDL_SetWindowMouseGrab(s->window,SDL_TRUE);
+    if (!SDL_GetWindowMouseGrab(s->window)) {
+        unconfine(s);
+        return -1;
+    }
+    confine_owner = id;
+    return 1;
 }
 
 uint32_t bs_window_capture(uint32_t id, uint32_t enabled) {
     SDL_Window *window = bs_window_borrow(id);
-    if (!window || enabled > 1 || (capture_owner && capture_owner != id)) return 0;
+    if (!window || enabled > 1 || confine_owner || (capture_owner && capture_owner != id)) return 0;
     if (enabled && (bs_window_suspended(id) || SDL_GetKeyboardFocus() != window)) return 0;
     if (SDL_SetRelativeMouseMode(enabled ? SDL_TRUE : SDL_FALSE)) return 0;
     capture_owner = enabled ? id : 0;
@@ -293,6 +328,7 @@ uint32_t bs_window_text(uint32_t id, uint32_t enable) {
 // Even a failed driver unlock must not strand ownership on a closed window.
 static void release_input(uint32_t id) {
     stop_motors(id);
+    if (confine_owner == id) unconfine(lookup(id));
     if (text_owner == id) bs_window_text(id, 0);
     if (capture_owner == id) {
         SDL_SetRelativeMouseMode(SDL_FALSE);
@@ -394,6 +430,7 @@ static int pump(void) {
         case SDL_APP_TERMINATING:
         case SDL_QUIT:
             stop_motors(0);
+            if (confine_owner) unconfine(lookup(confine_owner));
             if (text_owner) release_input(text_owner);
             if (capture_owner) release_input(capture_owner);
             broadcast = true;
@@ -404,6 +441,7 @@ static int pump(void) {
             if (background) continue;
             background = true;
             stop_motors(0);
+            if (confine_owner) unconfine(lookup(confine_owner));
             if (text_owner) release_input(text_owner);
             if (capture_owner) release_input(capture_owner);
             SDL_ShowCursor(initial_cursor);

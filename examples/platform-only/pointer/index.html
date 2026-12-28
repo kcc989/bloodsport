@@ -1,0 +1,23 @@
+<!doctype html>
+<title>Pointer modes</title>
+<link rel="icon" href="data:,">
+<canvas style="width:320px;height:200px;background:#249" tabindex="0"></canvas>
+<p>Click to enter relative mode. M releases it for a menu.</p>
+<script type="module">
+import {attach,Kind} from "./host.js";
+const {instance:{exports:api}}=await WebAssembly.instantiateStreaming(fetch("./host.wasm"));
+const canvas=document.querySelector("canvas");
+let held=0;
+window.events=[];
+const host=window.host=attach(canvas,e=>{
+  events.push([e.kind,e.a,e.b]);
+  const bits=api.bs_web_button(16,held,e.kind,e.a,e.t_ns);
+  if(bits<0) return;
+  held=bits & 1;
+  if(bits & 2) {
+    host.release();
+    window.transition=host.pointerState();
+  }
+});
+canvas.addEventListener("click",e=>host.capture(e));
+</script>

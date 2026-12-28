@@ -1,0 +1,48 @@
+namespace pointer_probe
+
+priv fn run(w:platform_native.Handle) -> bool needs {platform_native.Host,std.sys.Clock} {
+    if !platform_native.set_title(w,"Free") { return false }
+    while true {
+        while platform_native.poll(w) is .Some(e) {
+            if e.kind is .Close { return true }
+            if e.kind is .Blur {
+                let .Some(state) = platform_native.pointer_state(w) else { return false }
+                if state.confined || state.captured || !platform_native.set_title(w,"Blur") { return false }
+            }
+            if e.kind is .Resize {
+                let .Some(state) = platform_native.pointer_state(w) else { return false }
+                if e.a==230 && state.confined && !platform_native.set_title(w,"Resized") { return false }
+            }
+            if !(e.kind is .Down) { continue }
+            if e.a==41 { return true }
+            if e.a==6 {
+                if !(platform_native.confine(w,true) is .Applied) { return false }
+                let .Some(state) = platform_native.pointer_state(w) else { return false }
+                if !state.confined || state.captured || state.hidden || platform_native.capture(w,true) ||
+                    !platform_native.set_title(w,"Confined") { return false }
+            }
+            if e.a==21 {
+                if !platform_native.capture(w,true) || !(platform_native.confine(w,true) is .Busy) ||
+                   !platform_native.set_title(w,"Relative") { return false }
+            }
+            if e.a==16 {
+                let .Some(state) = platform_native.pointer_state(w) else { return false }
+                if state.confined && !(platform_native.confine(w,false) is .Applied) { return false }
+                if state.captured && !platform_native.capture(w,false) { return false }
+                if !platform_native.set_title(w,"Menu") { return false }
+            }
+        }
+        std.sys.Clock.sleep(std.time.nanos(1000000))
+    }
+    false
+}
+
+pub enum Failure { Open, Test }
+pub fn main() needs {std.sys.Clock} fails {Failure} {
+    provide {platform_native.Host} {
+        let .Some(w) = platform_native.open(platform.Window {width:320,height:200}) else { fail Failure.Open }
+        let ok = run(w)
+        platform_native.close(move w)
+        if !ok { fail Failure.Test }
+    }
+}
