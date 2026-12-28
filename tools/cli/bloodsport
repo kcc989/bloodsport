@@ -14,6 +14,7 @@ import adapters
 import diagnose
 import diagnostics
 import frames
+import lifecycle
 import projects
 import parity
 import recordings
@@ -52,7 +53,7 @@ def blood(directory, *args):
     subprocess.run(["blood", *args], cwd=directory, stdout=sys.stderr, check=True)
 
 
-def execute(directory, app, commands):
+def execute(directory, app, commands, timeout_ms):
     if (type(commands) is not list or not 1 <= len(commands) <= 100_000
             or any(type(c) is not int or not 0 <= c <= APPS[app][1] for c in commands)):
         raise ValueError(f"expected 1..100000 commands in 0..{APPS[app][1]}")
@@ -60,7 +61,8 @@ def execute(directory, app, commands):
     blood(directory, "build", entry, "-o", "demo")
     payload = json.dumps(commands).encode()
     start = time.perf_counter_ns()
-    output = subprocess.check_output([directory / "demo"], input=payload, cwd=directory)
+    with lifecycle.trial([directory / "demo"], payload, directory, lifecycle.Progress(timeout_ms)) as lines:
+        output = b"".join(lines)
     elapsed = time.perf_counter_ns() - start
     rows = output.splitlines()
     if len(rows) != 2 * len(commands):
@@ -76,7 +78,7 @@ def execute(directory, app, commands):
     return dict(format=FORMAT, example=app, inputs=commands, ticks=ticks)
 
 
-def launch(directory, app, commands, adapter, start=0, prior=None, observe=None, cwd=None, schema=None):
+def launch(directory, app, commands, adapter, start=0, prior=None, observe=None, cwd=None, schema=None, timeout_ms=lifecycle.DEFAULT_MS):
     if app in APPS or app == "dispatch":
         if adapter:
             raise ValueError("choose a distinct name for an external adapter")
@@ -84,12 +86,12 @@ def launch(directory, app, commands, adapter, start=0, prior=None, observe=None,
         if app in APPS:
             if observe:
                 raise ValueError("live inspection requires a v2 adapter")
-            return execute(directory, app, commands)
+            return execute(directory, app, commands, timeout_ms)
         blood(directory, "build", "bs_dispatch.main", "-o", "dispatch")
         adapter = directory / "dispatch"
     elif not adapter:
         raise ValueError("external example requires an explicit --adapter executable")
-    return adapters.execute_adapter(adapter, app, commands, start, prior, observe, cwd, schema)
+    return adapters.execute_adapter(adapter, app, commands, start, prior, observe, cwd, schema, timeout_ms=timeout_ms)
 
 
 def main():
@@ -211,6 +213,8 @@ def main():
     for command in (describe, replay):
         command.add_argument("--project", type=Path)
     replay.add_argument("--from-tick", type=int, default=0, help="first tick to execute")
+    for command in (run, replay, audit):
+        command.add_argument("--timeout-ms", type=int, help="per application trial, 100..120000 ms excluding build")
     for command in (run, replay):
         command.add_argument("--adapter", type=Path, help="trusted external v2 program")
     for command in (run, replay, build, bench, fuzz, explore, repro):
@@ -324,6 +328,9 @@ def main():
 
 
 def dispatch(args, parser):
+    if (args.command in ("run", "replay", "audit") and args.timeout_ms is not None
+            and not 100 <= args.timeout_ms <= 120000):
+        raise ValueError("expected --timeout-ms in 100..120000")
     if args.command == "test" and (args.record or args.on_failure or args.evidence) and not args.scenario:
         parser.error("scenario recording requires --scenario")
     if args.command == "export-repro":
@@ -387,6 +394,9 @@ def dispatch(args, parser):
                               pixel_protocol="bloodsport.failure-pixels.1",
                               repro_protocol="bloodsport.repro-kit.1", profile_limit=128, templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
                               kit_templates=projects.TEMPLATES, diagnostics=diagnostics.FORMAT,
+                              trial_limits=dict(timeout_ms=[100, 120000], default_adapter_ms=lifecycle.DEFAULT_MS,
+                                                stdout_bytes=lifecycle.OUTPUT, stderr_bytes=lifecycle.ERROR,
+                                                line_bytes=lifecycle.LINE),
                               project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
                               play_profile="bloodsport.play-profile.1",
                               record_protocol="bloodsport.record.1", sequence_protocol="bloodsport.sequence.1",
@@ -465,7 +475,8 @@ def dispatch(args, parser):
                     print(json.dumps(row), flush=True)
 
             result = launch(directory, app, commands, args.adapter,
-                            observe=observe if args.live else None, cwd=cwd, schema=schema)
+                            observe=observe if args.live else None, cwd=cwd, schema=schema,
+                            timeout_ms=args.timeout_ms or lifecycle.DEFAULT_MS)
             if args.live and not any(row["stream"] == args.live for tick in result["ticks"]
                                      for row in tick["streams"]):
                 raise ValueError("no observations in requested live stream")
@@ -538,7 +549,8 @@ def dispatch(args, parser):
         if not 0 <= start < len(ticks) or (legacy and start):
             raise ValueError("no resume checkpoint for requested tick")
         result = launch(directory, app, trace["inputs"], args.adapter, start,
-                        ticks[start - 1] if start else None, cwd=cwd, schema=schema)
+                        ticks[start - 1] if start else None, cwd=cwd, schema=schema,
+                        timeout_ms=args.timeout_ms or lifecycle.DEFAULT_MS)
         if not legacy and not start and adapters.canonical(trace["initial"]) != adapters.canonical(result["initial"]):
             raise diagnostics.failure("replay_diverged", "initial state hash mismatch",
                                       component="initial", tick=None, streams=[])

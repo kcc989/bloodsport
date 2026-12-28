@@ -27,7 +27,7 @@ def restore(scene, ids):
     return new
 
 
-def sample(request):
+def sample(request, emit=None):
     scene = c.CDLL(request["library"])
     launch = request["abi"] == "launch.v1"
     ids, record = Ids(), Triangle()
@@ -138,7 +138,11 @@ def sample(request):
                                         pointer=pointer))
             if "observe" in request:
                 row = {k: row[k] for k in request["observe"]}
-            rows.append({k: exact_number(v) for k, v in row.items()})
+            observation = {k: exact_number(v) for k, v in row.items()}
+            if emit:
+                emit(observation)
+            else:
+                rows.append(observation)
         if launch and request.get("save_at") == len(request["commands"]):
             checkpoint = save(len(request["commands"]))
     finally:
@@ -150,7 +154,9 @@ def sample(request):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--local-batch"]:
+    if sys.argv[1:] == ["--audit"]:
+        sample(json.load(sys.stdin), lambda row: print(json.dumps(row, allow_nan=False), flush=True))
+    elif sys.argv[1:] == ["--local-batch"]:
         for line in sys.stdin.buffer:
             print(json.dumps(sample(json.loads(line)), allow_nan=False), flush=True)
     else:

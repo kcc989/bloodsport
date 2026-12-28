@@ -4,11 +4,9 @@ from html import escape
 import json
 import hashlib
 import time
-import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 
@@ -88,22 +86,9 @@ def play(binary, config, folder, rule, goals, actions, prior=None, save=False):
     return [project(config, rule, goals, tick) for tick in trace["ticks"]], trace, saved
 
 
-def stdio(binary, config, folder, commands, start=0, prior=None):
-    env = os.environ.copy()
-    env.pop("BLOODSPORT_PLAY_FRAMES", None)
-    with tempfile.TemporaryFile() as file:
-        try:
-            subprocess.run([binary], input=adapters.request_bytes(commands, start, prior), stdout=file,
-                           stderr=subprocess.DEVNULL, env=env, cwd=folder, timeout=3, check=True)
-        except subprocess.TimeoutExpired:
-            raise ValueError("action trial timed out") from None
-        if file.tell() > 16 * 1024**2:
-            raise ValueError("trial output exceeds 16 MiB")
-        file.seek(0)
-        trace = adapters.read_trace(file, config["name"], commands, start, prior,
-                                    prior["snapshot"] if prior else None, None,
-                                    config["trace_schema"])
-    return trace
+def stdio(binary, config, folder, commands, start=0, prior=None, timeout_ms=3000):
+    return adapters.execute_adapter(binary, config["name"], commands, start, prior, cwd=folder,
+                                    schema=config["trace_schema"], timeout_ms=timeout_ms, limit=16 << 20)
 
 
 class Trials:

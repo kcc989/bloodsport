@@ -3,7 +3,7 @@ import hashlib
 import json
 import subprocess
 import sys
-import tempfile
+import lifecycle
 
 import adapters
 import scenarios
@@ -114,24 +114,22 @@ def fuzz(args, config, binary):
         digest.update(payload)
         trace = None
         try:
-            with tempfile.TemporaryFile() as out:
-                subprocess.run([binary], input=payload, cwd=args.project, check=True,
-                               stdout=out, timeout=args.timeout_ms / 1000)
-                if out.tell() > 64 * 1024 * 1024:
-                    raise ValueError("trace exceeds 64 MiB")
-                out.seek(0)
-                trace = adapters.read_trace(out, config["name"], commands, 0, None,
-                                            None, None, schema)
+            trace = adapters.execute_adapter(binary, config["name"], commands, cwd=args.project,
+                                             schema=schema, timeout_ms=args.timeout_ms)
             tick = stalled(trace, stream, window) if progress is not None else None
             if tick is None:
                 continue
             failure = dict(kind="stalled", tick=tick, stream=stream)
-        except subprocess.TimeoutExpired:
-            failure = dict(kind="timeout")
-        except subprocess.CalledProcessError as error:
-            failure = dict(kind="crash" if error.returncode < 0 else "exit", code=error.returncode)
-        except (KeyError, TypeError, ValueError) as error:
-            failure = dict(kind="protocol", error=str(error))
+        except lifecycle.Failure as error:
+            kind = {"application_timeout": "timeout", "application_crash": "crash",
+                    "application_exit": "exit"}.get(error.reason, "protocol")
+            failure = dict(kind=kind, last_confirmed_tick=error.details["last_confirmed_tick"])
+            if kind == "crash":
+                failure["code"] = -error.details["signal"]
+            elif kind == "exit":
+                failure["code"] = error.details["exit_code"]
+            elif kind == "protocol":
+                failure["error"] = str(error)
         report.update(case=case, failure=failure, inputs_sha256=digest.hexdigest())
         if args.on_failure:
             dest = args.on_failure

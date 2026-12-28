@@ -1,8 +1,6 @@
 """Bounded whole-command deletion for reproducible native assertion failures."""
 import hashlib
 import json
-import os
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -79,17 +77,10 @@ def command(args):
     case = scenarios.select(config, scenario)
     if len(case["inputs"]) > 256 or len(case["expect"]) > 4096:
         raise ValueError("expected up to 256 commands and 4096 assertions")
-    env = os.environ.copy()
-    env.pop("BLOODSPORT_PLAY_FRAMES", None)
 
     def execute(inputs):
-        with tempfile.TemporaryFile() as output:
-            subprocess.run([binary], input=adapters.request_bytes(inputs), stdout=output, env=env,
-                           check=True, timeout=args.timeout_ms / 1000)
-            if output.tell() > LIMIT:
-                raise ValueError("adapter response exceeds 32 MiB")
-            output.seek(0)
-            result = adapters.read_trace(output, name, inputs, 0, None, None, None, schema)
+        result = adapters.execute_adapter(binary, name, inputs, schema=schema, limit=LIMIT,
+                                          timeout_ms=args.timeout_ms)
         result.update(scenario=scenario, adapter_sha256=identity)
         return result
 

@@ -99,7 +99,7 @@ def load(folder, expected):
     return state, commands, rows
 
 
-async def web(url, contract, commands, at, saved):
+async def web(url, contract, commands, at, saved, monitor=None):
     from playwright.async_api import async_playwright
     async with async_playwright() as engine:
         browser = await engine.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
@@ -107,7 +107,7 @@ async def web(url, contract, commands, at, saved):
                   "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         try:
             result = await explorer.trial(browser, url, commands, contract,
-                save_at=None if saved else at, restore_at=at if saved else None, saved=saved)
+                save_at=None if saved else at, restore_at=at if saved else None, saved=saved, monitor=monitor)
             if result["failure"] or (saved and result.get("restored") !=
                                      dict(frames=at, snapshot=saved["snapshot"])):
                 raise ValueError(f"browser rewind failed: {result['failure']}")
@@ -131,12 +131,12 @@ def execute(backend, build, config, commands, at, saved=None):
     return dict(rows=result) if saved else result
 
 
-def serve(build, config, commands, at, saved):
+def serve(build, config, commands, at, saved, monitor=None):
     with portable.server(build, 0) as server:
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             return asyncio.run(web(f"http://127.0.0.1:{server.server_port}/", config["explorer"],
-                                   commands, at, saved))
+                                   commands, at, saved, monitor))
         finally:
             server.shutdown()
 

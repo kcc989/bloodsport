@@ -13,6 +13,7 @@ import diagnostics
 from adapters import canonical
 from diagnose import digest, write
 import host_diagnosis
+import lifecycle
 import parity
 import portable
 import projects
@@ -67,8 +68,29 @@ def generate(spec, seed, steps):
     return [names[int(parity.sha([FORMAT, seed, i]), 16) % len(names)] for i in range(steps)]
 
 
+class Observations(lifecycle.Progress):
+    def __init__(self, app, commands):
+        super().__init__(app.timeout_ms, app.backend)
+        host = app.config["explorer"]
+        self.frame, self.tick = host["frame"], host["tick"]
+        self.fields = {k: app.schema["streams"][k]["type"] for k in app.selected}
+        self.fields[self.frame] = self.fields[self.tick] = "integer"
+        self.commands = commands
+        self.elapsed = 0
+
+    def confirm(self, index, row):
+        if (index >= len(self.commands) or type(row) is not dict or row.keys() != self.fields.keys()
+                or any(type(row[k]) not in scenarios.TYPES[t] for k, t in self.fields.items())):
+            self.fail("malformed_stream")
+        self.elapsed += self.commands[index]["steps"]
+        if row[self.frame] != index + 1 or row[self.tick] != self.elapsed:
+            self.fail("malformed_stream")
+        self.last = index
+
+
 class App:
-    def __init__(self, source, tmp, backend):
+    def __init__(self, source, tmp, backend, timeout_ms=None):
+        self.timeout_ms = timeout_ms or (20000 if backend == "web" else 3000)
         tmp.mkdir()
         self.folder = projects.isolate(source, tmp)
         self.config = projects.registration(self.folder)
@@ -98,16 +120,17 @@ class App:
 
     def sample(self, commands):
         if not self.portable:
-            trace = seek.stdio(self.build / "program", self.config, self.folder, commands)
+            trace = seek.stdio(self.build / "program", self.config, self.folder, commands, timeout_ms=self.timeout_ms)
             return [dict(tick=row["tick"], streams=[s for s in row["streams"] if s["stream"] in self.selected])
                     for row in trace["ticks"]]
+        monitor = Observations(self, commands)
         if self.backend == "web":
             import rewind
             # Apply the registered suite's bounds here. Keep host progress and browser errors fatal.
             config = dict(self.config, explorer=dict(self.config["explorer"], ranges={}))
             from playwright.async_api import Error
             try:
-                data = rewind.serve(self.build, config, commands, None, None)
+                data = rewind.serve(self.build, config, commands, None, None, monitor)
             except Error as err:
                 raise ValueError("controlled browser unavailable") from err
             self.info.update(browser=data["browser"], renderer=data.get("renderer"))
@@ -116,9 +139,16 @@ class App:
             size = [576, 220] if self.config["solver"] else [640, 400]
             req = dict(library=str(self.build / ("lib" + self.config["module"] + ".so")),
                        abi=self.config["explorer"]["native"], commands=commands,
-                       observe=self.selected, surfaces=[size]*len(commands))
-            rows = json.loads(subprocess.check_output([sys.executable, "-I", host_diagnosis.DRIVER],
-                              input=canonical(req).encode(), timeout=3, cwd=self.build))
+                       observe=list(monitor.fields), surfaces=[size]*len(commands))
+            rows = []
+            driver = [sys.executable, "-I", host_diagnosis.DRIVER, "--audit"]
+            with lifecycle.trial(driver, canonical(req).encode(), self.build, monitor, limit=262144) as lines:
+                for i, line in enumerate(lines):
+                    row = json.loads(line)
+                    monitor.confirm(i, row)
+                    rows.append(row)
+                if len(rows) != len(commands):
+                    monitor.fail("malformed_stream")
         return [dict(tick=i, streams=[dict(stream=k, value=row[k], tick=i, kind="event")
                                      for k in self.selected]) for i, row in enumerate(rows)]
 
@@ -128,7 +158,11 @@ class App:
         commands = [self.spec["inputs"][key] for key in names]
         if "seed_field" in self.spec:
             commands = [{**c, self.spec["seed_field"]: seed} for c in commands]
-        ticks = self.sample(commands)
+        try:
+            ticks = self.sample(commands)
+        except lifecycle.Failure as err:
+            diagnostics.note(err.reason, "Audit trial failed.", **err.details, seed=seed, input_count=len(names))
+            raise
         schema = dict(streams={k: self.schema["streams"][k] for k in self.selected})
         if len(ticks) != len(names) or len(canonical(ticks)) > 262144:
             raise ValueError("incomplete or oversized public observations")
@@ -246,8 +280,8 @@ def run(args, tmp):
     if (not 1 <= steps <= 32 or not 0 <= budget <= 64 or len(set(seeds)) != len(seeds)
             or len(seeds) > 8 or len(seeds)*budget > (16 if args.backend == "web" else 128)):
         raise ValueError("invalid suite limits or duplicate seed")
-    app = App(args.project, tmp / "candidate", args.backend)
-    ref = App(args.against, tmp / "reference", args.backend) if args.against else None
+    app = App(args.project, tmp / "candidate", args.backend, args.timeout_ms)
+    ref = App(args.against, tmp / "reference", args.backend, args.timeout_ms) if args.against else None
     if ref and ref.key != app.key:
         raise ValueError("incompatible reference contract")
     saved = load(replay, app) if replay else None

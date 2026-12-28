@@ -1,8 +1,7 @@
 """Snapshot adapter transport. Only the caller can register an executable."""
 import json
 import os
-import subprocess
-import tempfile
+import lifecycle
 
 
 FORMAT = "bloodsport.headless.v2"
@@ -69,27 +68,17 @@ def request_bytes(commands, start=0, prior=None):
     return payload
 
 
-def execute_adapter(binary, app, commands, start=0, prior=None, observe=None, cwd=None, schema=None, evidence=None):
+def execute_adapter(binary, app, commands, start=0, prior=None, observe=None, cwd=None, schema=None, evidence=None,
+                    timeout_ms=lifecycle.DEFAULT_MS, limit=lifecycle.OUTPUT):
     env = os.environ.copy()
     env.pop("BLOODSPORT_PLAY_FRAMES", None)
     if evidence:
         env["BLOODSPORT_PLAY_FRAMES"] = str(evidence.resolve())
     payload = request_bytes(commands, start, prior)
     snapshot = prior["snapshot"] if start else None
-    # File-backed stdin avoids a deadlock if the app emits before reading all commands.
-    with tempfile.TemporaryFile() as request_file:
-        request_file.write(payload)
-        request_file.seek(0)
-        with subprocess.Popen([binary.resolve(strict=True)], stdin=request_file, cwd=cwd, env=env,
-                              stdout=subprocess.PIPE) as proc:
-            try:
-                result = read_trace(proc.stdout, app, commands, start, prior, snapshot, observe, schema)
-                if proc.wait():
-                    raise subprocess.CalledProcessError(proc.returncode, proc.args)
-                return result
-            except BaseException:
-                proc.kill()
-                raise
+    progress = lifecycle.Progress(timeout_ms)
+    with lifecycle.trial([binary.resolve(strict=True)], payload, cwd, progress, env, limit) as lines:
+        return read_trace(lines, app, commands, start, prior, snapshot, observe, schema, progress)
 
 
 def read_step(step, i, schema, contract):
@@ -108,8 +97,9 @@ def read_step(step, i, schema, contract):
     return sample
 
 
-def read_trace(lines, app, commands, start, prior, snapshot, observe, contract=None):
-    first = lines.readline()
+def read_trace(lines, app, commands, start, prior, snapshot, observe, contract=None, progress=None):
+    lines = iter(lines)
+    first = next(lines, None)
     if not first:
         raise ValueError("adapter rejected request")
     initial = json.loads(first)
@@ -128,6 +118,8 @@ def read_trace(lines, app, commands, start, prior, snapshot, observe, contract=N
                 raise ValueError("expected bounded build metadata on the first step only")
         sample = read_step(step, i, schema, contract)
         ticks.append(sample)
+        if progress:
+            progress.last = i
         schema = sample["snapshot"]["schema"]
         if observe:
             for row in ticks[-1]["streams"]:

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import adapters
 import diagnostics
+import lifecycle
 import portable
 import sessions
 import scenarios
@@ -298,6 +299,8 @@ def prepare(args, tmp):
             return portable.build(folder, config, tmp / "tests", native=True, tests=True)
         if args.command != "run" or args.inputs or args.live or args.record:
             raise unsupported("web host supports check, test, build and interactive run")
+        if args.timeout_ms:
+            raise unsupported("use audit --backend web for bounded browser trials")
         portable.build(folder, config, tmp / "web")
         return portable.serve(tmp / "web", args.port, folder / "web/content.json" if "reload" in config else None)
     case = getattr(args, "scenario", None)
@@ -320,7 +323,12 @@ def prepare(args, tmp):
             return benchmark(binary, config, None, args.repeat, folder)
         if args.command != "run" or args.record or args.live or args.inputs:
             raise unsupported("this program exposes no replay or inspection hooks")
-        subprocess.run([binary], cwd=folder, check=True)
+        if args.timeout_ms:
+            with lifecycle.trial([binary], b"", folder, lifecycle.Progress(args.timeout_ms)) as lines:
+                for line in lines:
+                    sys.stdout.buffer.write(line)
+        else:
+            subprocess.run([binary], cwd=folder, check=True)
         return
     if args.command == "seek":
         import seek
