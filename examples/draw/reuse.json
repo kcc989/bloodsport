@@ -43,6 +43,8 @@
     "benchmark": "node examples/draw/field/bench.mjs, Node 24.22.3, AMD EPYC 9V74 guest, Blood 0.0.25 WASM planning and preflight only, 10 warmup and 100 measured batches of 1000 frames",
     "batch_mean_ns_per_frame": {"p50":206.221,"p95":946.377,"p99":2668.154},
     "indexed_batch_mean_ns_per_frame": {"p50":199.451,"p95":902.421,"p99":1235.514},
+    "graph_batch_mean_ns_per_frame": {"p50":479.593,"p95":3457.581,"p99":5505.627},
+    "graph": "Original Blood pass order and WGSL. Three 512x320 canvas frames and three 256x160 intermediate images matched native SwiftShader and CPU references. Same benchmark procedure, 22 commands per measured frame.",
     "indexed": "Original two-quad scene and WGSL. Three visible 640x384 SwiftShader frames and 127x64 storage texture matched native RGBA8. Timings cover only WASM planning and validation on the same shared guest."
   },
   "benchmark": {

@@ -1,0 +1,80 @@
+namespace field
+
+priv fn swatch(mut data:[u32],i:u64,rgba:u32,z:f32) {
+    data[i]=rgba
+    data[i+1]=z.to_bits()
+    data[i+2]=0
+    data[i+3]=0
+}
+
+@export("graph_plan")
+pub fn graph(mut ops:[gfx.Command],mut data:[u32],phase:u32,load:u32,swap:u32) -> u32 {
+    if ops.len<24 || data.len<272 { return 0 }
+    if phase==0 {
+        let xy=[-1.0f32,-1.0, 1.0,-1.0, 1.0,1.0, -1.0,1.0]
+        for i in 0..8 { data[i]=xy[i].to_bits() }
+        let ix=[0u32,1,2,0,2,3]
+        for i in 0..6 { data[8+i]=ix[i] }
+        swatch(mut data,16,0xf17b58ff,0.25)
+        swatch(mut data,80,0x22bba4ff,0.5)
+        swatch(mut data,144,0x284569ff,0.75)
+        swatch(mut data,208,0xffd982ff,0.4)
+        ops[0]=gfx.vertex_buffer(1,32)
+        ops[1]=gfx.index_buffer(2,24)
+        ops[2]=gfx.buffer(3,gfx.BufferDesc {bytes:1024,uniform:true})
+        ops[3]=gfx.color_texture(4,256,160)
+        ops[4]=gfx.color_texture(5,256,160)
+        ops[5]=gfx.depth_texture(6,256,160)
+        ops[6]=gfx.storage_texture(7,256,160)
+        ops[7]=gfx.pass_pipeline(8,gfx.PassPipeline {shader:0,depth:true,offscreen:true,dual:true,
+            dynamic:true,layout:gfx.VertexLayout {stride:8,first:2}})
+        ops[8]=gfx.bind_group(9,gfx.BindDesc {pipeline:8,resources:[3,0,0,0]})
+        ops[9]=gfx.pass_pipeline(10,gfx.PassPipeline {shader:1,depth:true,offscreen:true,dual:true,dynamic:true})
+        ops[10]=gfx.bind_group(11,gfx.BindDesc {pipeline:10,resources:[3,0,0,0]})
+        ops[11]=gfx.compute_pipeline(12,2)
+        ops[12]=gfx.bind_group(13,gfx.BindDesc {pipeline:12,resources:[4,5,7,0]})
+        ops[13]=gfx.render_pipeline(14,3)
+        ops[14]=gfx.bind_group(15,gfx.BindDesc {pipeline:14,resources:[7,0,0,0]})
+        ops[15]=gfx.upload(1,0,0,32)
+        ops[16]=gfx.upload(2,0,32,24)
+        ops[17]=gfx.upload(3,0,64,1024)
+        ops[18]=gfx.finish()
+        return 19
+    }
+    if phase==2 {
+        for i in 0..15 { ops[i]=gfx.dispose(15-i.to_u32()) }
+        ops[15]=gfx.finish()
+        return 16
+    }
+    let indexed=gfx.draw_indexed(gfx.IndexedPass {group:9,vertices:1,indices:2,count:6,depth:6})
+    let triangle=gfx.render(gfx.Render {group:11,vertices:3})
+    ops[0]=gfx.begin_pass(gfx.Attachments {
+        color:gfx.ColorAttachment {target:4,clear:0x0c172aff}
+        second:gfx.ColorAttachment {target:5,clear:0x182340ff}
+        depth:gfx.DepthAttachment {target:6} })
+    ops[1]=gfx.viewport(gfx.Rect {x:16,y:16,width:128,height:112})
+    ops[2]=gfx.uniform_offset(if swap==0 {0} else {256})
+    ops[3]=indexed
+    ops[4]=gfx.viewport(gfx.Rect {x:112,y:32,width:128,height:112})
+    ops[5]=gfx.uniform_offset(if swap==0 {256} else {0})
+    ops[6]=indexed
+    ops[7]=gfx.viewport(gfx.Rect {x:0,y:0,width:256,height:160})
+    ops[8]=gfx.scissor(gfx.Rect {x:8,y:8,width:240,height:144})
+    ops[9]=gfx.uniform_offset(512)
+    ops[10]=triangle
+    ops[11]=gfx.end_pass()
+    ops[12]=gfx.begin_pass(gfx.Attachments {
+        color:gfx.ColorAttachment {target:4,load:true}
+        second:gfx.ColorAttachment {target:5,load:true}
+        depth:gfx.DepthAttachment {target:6,load:load!=0,discard:true} })
+    ops[13]=gfx.scissor(gfx.Rect {x:80,y:48,width:96,height:64})
+    ops[14]=gfx.uniform_offset(768)
+    ops[15]=triangle
+    ops[16]=gfx.end_pass()
+    ops[17]=gfx.dispatch(gfx.Dispatch {group:13,x:32,y:20})
+    ops[18]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {}})
+    ops[19]=gfx.render(gfx.Render {group:15,vertices:3})
+    ops[20]=gfx.end_pass()
+    ops[21]=gfx.finish_at(512,320)
+    22
+}
