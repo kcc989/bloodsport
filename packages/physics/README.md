@@ -63,14 +63,18 @@ reinstantiates the original bytes. Use **Fit view** to reframe moving bodies.
 The host offers X impulses and velocity motor commands by zero-based body
 or joint ordinal. Gain is 60 and maximum force or torque is 20. Fixed bodies
 reject impulses. Only hinge and slider joints accept motors.
+Select **Motor speed** or **Motor off** and enter a joint ordinal to see
+its type, endpoint bodies and live drive state. On the motorized rig,
+joint 0 is a hinge and joint 1 is a slider. The displayed coordinate
+changes as the world advances. The target changes when you apply a drive.
 
 The native build also stages a terminal host with the same Blood entry
 points. Run `python3 examples/physics/sandbox.py` for the pendulum, or
 pass a .bpsc path. Try `step 15`, `push 2 0.05 0 0`, `step 15`, `reset`,
 then `quit`. For the rig, pass
 `backends/physics-rapier/target/sandbox/mechanism.bpsc` and use
-`motor 0 -1.2`, `step 30` and `off 0`. The terminal renders the projected
-line list after each command. The browser canvas uses the same
+`inspect 1`, `motor 0 -1.2`, `step 30`, `inspect 0` and `off 0`. The terminal
+renders the projected line list after each change. The browser canvas uses the same
 `World.debug_vertices` stream, with no renderer dependency in physics.
 
 These examples cap input at 1 MiB, 256 bodies, 256 joints, 512 total
@@ -150,6 +154,16 @@ rad/s or m/s and position targets use the coordinate units. Rapier's
 default acceleration-based motor model applies. Inputs must be finite
 and bounded by 1e6 in magnitude. Valid changes wake both endpoints.
 Fixed and spherical joints reject these single-axis operations.
+
+`w.joint_info(joint)` returns an owned JointInfo with first and second
+body handles in attachment order and a Link using the same variants as
+SceneGraph. Fixed and spherical links carry both local anchors. Axis links
+also report the normalized axis, contact setting, optional limits and
+current motor parameters. Read `coordinate` separately for actual travel.
+After restoring a checkpoint, remap the joint before querying. The
+returned bodies belong to the restored world. Foreign or detached joints
+return None. A Link contains configuration only. It excludes warm-start
+impulses and application keys.
 
 [The rig example](../../examples/physics/rig.blood) drives a hinge and linear
 stage through two reversals, saves both and checks the resumed coordinates.

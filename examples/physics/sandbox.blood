@@ -47,3 +47,44 @@ pub fn sandbox_lines(id: u32, mut out: [f32]) -> i32 {
         } catch { std.NotFound {} => -1 }
     }
 }
+
+/// Host packet: first and second body ordinals, coordinate, limits flag,
+/// lower and upper, motor mode (off, velocity, position), target.
+@export("sandbox_joint")
+pub fn sandbox_joint(id:u32,index:u32,mut out:[f32]) -> u32 {
+    if out.len()!=8 || index>=256 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.from_host_token(id).get()?
+            let j = w.joint_at(index).get()?
+            let info = w.joint_info(j).get()?
+            for i in 0u64..8u64 { out[i]=0.0 }
+            out[0]= -1.0
+            out[1]= -1.0
+            for i in 0u32..256u32 {
+                let .Some(b) = w.body_at(i) else { break }
+                if b==info.first { out[0]=i.to_f32() }
+                if b==info.second { out[1]=i.to_f32() }
+                if out[0]>=0.0 && out[1]>=0.0 { break }
+            }
+            match info.link {
+                .Fixed { .. } => 1u32
+                .Spherical { .. } => 2u32
+                .Axis { joint,limits,motor } => {
+                    out[2]=w.coordinate(j).get()?
+                    if limits is .Some(l) {
+                        out[3]=1.0
+                        out[4]=l.minimum
+                        out[5]=l.maximum
+                    }
+                    match motor {
+                        .Off => {}
+                        .Velocity { speed,.. } => { out[6]=1.0; out[7]=speed }
+                        .Position { target,.. } => { out[6]=2.0; out[7]=target }
+                    }
+                    match joint.kind { .Hinge=>3u32,.Slider=>4u32 }
+                }
+            }
+        } catch { _=>0u32 }
+    }
+}
