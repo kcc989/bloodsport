@@ -84,3 +84,45 @@ pub fn replay_test() -> u32 {
         }
     }
 }
+
+priv fn verify_branch(original: Scene, copy: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let a = original.world
+    let ball = copy.restored_body(original.ball).get()?
+    let floor = copy.restored_body(original.floor).get()?
+    if copy.remove(original.ball) || copy.pair(ball, floor) != .Contact { return false }
+    let branch = Scene { world: copy, floor, ball }
+    for i in 80u32..320u32 {
+        if !advance(original, i) || !advance(branch, i) { return false }
+        let x = a.capture(original.ball).get()?
+        let y = copy.capture(ball).get()?
+        if x.position.y.to_bits() != y.position.y.to_bits() || x.linear.y.to_bits() != y.linear.y.to_bits() { return false }
+        if a.pair(original.ball, original.floor) != copy.pair(ball, floor) { return false }
+    }
+    true
+}
+
+priv fn branch_test(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let scene = setup(w)?.get()?
+    for i in 0u32..80u32 {
+        if !advance(scene, i) { return false }
+    }
+    let checkpoint = w.checkpoint().get()?
+    let restored = checkpoint.restore()
+    let repeat = checkpoint.restore()
+    let released = checkpoint.release()
+    let first = restored.get()?
+    let second = repeat.get()?
+    let a = first.restored_body(scene.ball)
+    let b = second.restored_body(scene.ball)
+    let independent = a != b && a != .None && b != .None
+    let ok = try { verify_branch(scene, first)? } catch { std.NotFound {} => false }
+    let closed = first.close()
+    let repeat_ok = try {
+        let other = second.restored_body(scene.ball).get()?
+        let state = second.capture(other).get()?
+        let desc = physics.Description { motion: .Dynamic, shape: .Ball { radius: 0.5 } }
+        let recreated = second.recreate(desc, state).get()?
+        second.position(recreated).get()?.y.to_bits() == state.position.y.to_bits()
+    } catch { std.NotFound {} => false }
+    second.close() && w.remove(scene.ball) && w.remove(scene.floor) && released && closed && independent && ok && repeat_ok
+}

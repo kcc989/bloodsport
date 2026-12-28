@@ -266,3 +266,53 @@ test "elastic rebound and bidirectional query filters" {
         assert w.close()
     }
 }
+
+test "checkpoints restore joints, forces, identity and resource lifetimes" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let anchor = w.add(Description { motion: .Fixed, shape: .Ball { radius: 0.25 } }).get()?
+        let ball = w.add(Description { motion: .Dynamic, position: Vector { y: 2.0 }, shape: .Ball { radius: 0.25 } }).get()?
+        let joint = w.attach(anchor, ball, .Spherical, Vector { y: 2.0 }, Vector {}).get()?
+        assert w.add_force(ball, Vector { x: 1.0 })
+        assert w.step(0.1, 6)
+        let save = w.checkpoint().get()?
+        assert save.version == CHECKPOINT_VERSION
+        assert Solver.restore(save.id, 123) == 0
+        assert w.close()
+        let copy = save.restore().get()?
+        let mapped = copy.restored_body(ball).get()?
+        let link = copy.restored_joint(joint).get()?
+        assert !copy.remove(ball) && !copy.detach(joint)
+        assert copy.step(0.1, 6)
+        assert std.f32.abs(copy.position(mapped).get()?.x) < 0.001
+        assert copy.detach(link)
+        assert copy.step(0.1, 6)
+        assert copy.velocity(mapped).get()?.x > 1.0
+        assert copy.remove(mapped)
+        assert copy.restored_body(ball) == .None && copy.restored_joint(joint) == .None
+        assert save.release() && !save.release()
+        assert Solver.restore(save.id, CHECKPOINT_VERSION) == 0
+        assert copy.close()
+    }
+}
+
+test "portable state restores motion but no force accumulator" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let desc = Description { motion: .Dynamic, shape: .Box { half: Vector { x: 0.5, y: 0.5, z: 0.5 } } }
+        let first = w.add(desc).get()?
+        assert w.set_state(first, BodyState {
+            position: Vector { y: 5.0 }, rotation: Rotation { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+            linear: Vector { x: 2.0 }, angular: Vector { z: 1.0 }
+        })
+        assert w.add_force(first, Vector { x: 10.0 })
+        let state = w.capture(first).get()?
+        assert w.remove(first)
+        let second = w.recreate(desc, state).get()?
+        assert w.ray(Vector { y: 10.0 }, Vector { y: -1.0 }, 9.0, 1).get()?.body == second
+        assert w.step(0.5, 30)
+        assert std.f32.abs(w.velocity(second).get()?.x - 2.0) < 0.001
+        assert w.rotation(second).get()?.z > 0.2
+        assert w.close()
+    }
+}

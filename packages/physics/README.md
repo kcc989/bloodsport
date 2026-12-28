@@ -129,4 +129,35 @@ the web build with Python Playwright installed. Omit CHROMIUM for
 Playwright-managed Chromium. These checks do not compare binary trajectories
 between platforms. Native package tests also cover sensor, teardown and CCD.
 
-Batched queries and snapshots remain open.
+## Saving and replaying a simulation
+
+**Portable recreation.** Keep the original Description and your own stable
+identifier for each body. `world.capture(body)` returns BodyState with
+position, quaternion, linear velocity and angular velocity. Supply that state
+and description to `target.recreate(desc, state)` for a fresh handle, or
+use `target.set_state(body, state)` to teleport an existing body. State
+components follow the 1e6 bound, rotations must be nonzero and are normalized,
+and fixed bodies require zero velocity. Recreating starts with fresh contacts,
+forces, joints and sleep state. Setting state wakes a dynamic body while
+retaining existing forces and constraints. Scene queries see the new pose
+immediately. Pair state reflects the last solver step.
+
+**Rapier checkpoint.** `world.checkpoint()` saves an independent, thread-local
+copy of the pinned solver state including gravity, bodies, broad and narrow
+phase, joints, sleep state, forces, CCD and pending collider removals.
+`save.restore()` makes a new world every time, even after the original closes.
+Use `copy.restored_body(source_body)` and `copy.restored_joint(source_joint)`
+to obtain fresh handles. Old handles fail directly in the new world.
+Release the checkpoint with `save.release()` and close each world separately.
+The checkpoint does not retain previous event output, query scratch or
+application data. Rebuild the application's body mapping and keep the input
+stream, step duration and substep schedule alongside any replay.
+
+The adapter checks version 0x00160001 (Rapier 0.22.0 with enhanced
+determinism, schema 1). Record `physics.BACKEND` and
+`physics.CHECKPOINT_VERSION` with the application replay. The checkpoint
+is an in-memory handle scoped to this solver instance. There is no disk
+format, migration or cross-backend restore. Linux and Chromium each test
+restoring twice, rejecting foreign handles and comparing 240 subsequent
+steps against an active contact simulation by vertical position and
+velocity bits and pair state. Batched queries remain open.
