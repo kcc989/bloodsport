@@ -9,19 +9,20 @@ import shutil
 from playwright.sync_api import sync_playwright
 
 folder=Path(__file__).resolve().parents[2]/"target/lockgate"
-crowd=c.CDLL(str(folder/"run.so")).lockgate_recover
-crowd.argtypes=[c.c_uint32,c.c_uint32,c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t]
+crowd=c.CDLL(str(folder/"run.so")).lockgate_dispatch
+crowd.argtypes=[c.c_uint32,c.c_uint32,c.c_uint32,c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t]
 crowd.restype=c.c_bool
 output=(c.c_float*33)()
-cases=[(50,0),(50,25),(200,25)]
+cases=[(50,0,0),(50,25,0),(50,25,1),(200,25,0),(200,25,1)]
 fields=("arrived steps first last separation gate pairs wall queries steers clipped stalled "
         "departures acknowledgements support crossing active tested exhaustive min_y "
         "requested draining drained_at revoked replanned resumed max_wait total_wait "
         "priority regular link expired overrides").split()
 native={}
+baselines={}
 
 def report(host,case,ms,values):
-    count,bonus=case
+    count,bonus,mode=case
     m=dict(zip(fields,values,strict=True))
     print(host,case,round(ms,2),"ms",m,flush=True)
     assert m["requested"]==m["arrived"]==m["departures"]==m["acknowledgements"]==count
@@ -37,10 +38,20 @@ def report(host,case,ms,values):
         assert m["overrides"]==0
     else:
         assert m["overrides"]>0
+    if mode==0:
+        baselines[host,count,bonus]=m
+    else:
+        ref=baselines[host,count,bonus]
+        for key in ("gate","draining","drained_at","revoked","replanned","first"):
+            assert m[key]==ref[key]
+        assert m["max_wait"]<ref["max_wait"] and m["total_wait"]<ref["total_wait"]
+        assert m["pairs"]<ref["pairs"]
+        assert m["separation"]>.275 and m["separation"]>=ref["separation"]-.005
     return m
 
-assert not crowd(0,0,50,25,output,33)
-assert not crowd(0,1,50,101,output,33)
+assert not crowd(0,0,50,25,0,output,33)
+assert not crowd(0,1,50,101,0,output,33)
+assert not crowd(0,1,50,25,2,output,33)
 for case in cases:
     start=perf_counter()
     assert crowd(0,1,*case,output,33)
@@ -52,14 +63,14 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     page=browser.new_page()
     page.goto(f"http://127.0.0.1:{server.server_port}/live.html")
     for case in cases:
-        result=page.evaluate("""async ([n,bonus])=>{
+        result=page.evaluate("""async ([n,bonus,mode])=>{
             const {create}=await import('./engine.mjs');
             const {api,key,alloc,close,replacement}=await create();
             try{
                 const ptr=alloc(33);
                 const next=await replacement();
                 const t=performance.now();
-                if(!api.lockgate_recover(key,next,n,bonus,ptr,33))throw Error('Crowd failed');
+                if(!api.lockgate_dispatch(key,next,n,bonus,mode,ptr,33))throw Error('Crowd failed');
                 return [performance.now()-t,...new Float32Array(api.memory.buffer,ptr,33)];
             }finally{close()}
         }""",list(case))
