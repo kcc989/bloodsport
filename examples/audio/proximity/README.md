@@ -55,3 +55,14 @@ OfflineAudioContext. The test compares every output sample against
 native Blood at 35% wet with a 1e-6 tolerance. On Linux and Chromium
 156 all 64 masks matched and maximum absolute sample difference was
 zero. This is an offline correctness check, excluding device timing.
+
+The WASM call renders the whole mix. Submission is incremental. The
+producer reserves four 128-frame blocks at a time, verifies that a fifth
+is refused and waits for each drain before refilling. The 512-frame
+peak is 10.67 ms of queued PCM at 48 kHz. This measures queue depth
+only. Offline suspension controls the refill times.
+
+One pass refills on time. A second pass delays the first refill by
+128 frames (2.67 ms). Checks require exactly one gap and one recovery,
+silent missing frames, uninterrupted source order and silence after
+the last block. Maximum sample difference was zero in both passes.

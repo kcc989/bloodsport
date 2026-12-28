@@ -43,6 +43,7 @@ export async function meshTarget(canvas, device, code, {vertices, indices, mater
     for (const resource of owned) resource.destroy();
   }
   try {
+    const vertexLength = vertices.length;
     const vertex = buffer(GPUBufferUsage.VERTEX, vertices);
     const index = buffer(GPUBufferUsage.INDEX, indices);
     const count = indices.length;
@@ -58,6 +59,15 @@ export async function meshTarget(canvas, device, code, {vertices, indices, mater
     ]});
     return {
       close,
+      // Queue a full vertex replacement before the next submit. Topology stays fixed.
+      update(data) {
+        if (closed) throw Error("Target closed");
+        if (!(data instanceof Float32Array) || data.length !== vertexLength)
+          throw RangeError("Invalid vertex count");
+        for (let i = 0; i < vertexLength; i++)
+          if (!Number.isFinite(data[i])) throw RangeError("Invalid vertex");
+        device.queue.writeBuffer(vertex, 0, data);
+      },
       submit(w, h, view) {
         if (closed) throw Error("Target closed");
         if (w === 0 || h === 0) return false;

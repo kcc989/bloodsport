@@ -15,7 +15,8 @@
 <p id="status"></p>
 <output>Loading Blood WASM…</output>
 <button id="record" hidden>Record input</button> <span id="note"></span>
-<p><label>Inspect local recording <input type="file" accept=".bsir" id="file"></label></p>
+<p><label><input type="checkbox" id="checked"> Use checked files for recording and inspection (CRC-32, source 1)</label></p>
+<p><label>Inspect local recording <input type="file" accept=".bsir,.bsic" id="file"></label></p>
 <label><input type="checkbox" id="legacy"> Check compatibility with tag set 1 when opening a recording</label>
 <p id="summary" aria-live="polite"></p>
 <p id="gestures"></p>
@@ -74,6 +75,12 @@ const note = document.querySelector("#note");
 const capacity = 16 + 32 * 65536;
 const file = document.querySelector("#file");
 const summary = document.querySelector("#summary");
+const checked = document.querySelector("#checked");
+// Application policy after WASM preflight. Never pass raw bytes to a live input handler.
+function accepts(row) {
+  return row.source === 1 && (row.kind !== Kind.PadAxis ||
+    (row.a >= 0 && row.a <= 3 && row.b >= -32767 && row.b <= 32767));
+}
 let selection;
 file.onchange = async () => {
   const gestures = document.querySelector("#gestures");
@@ -83,7 +90,9 @@ file.onchange = async () => {
   const chosen = file.files[0];
   if (!chosen) { summary.textContent = ""; return; }
   summary.textContent = "Reading…";
-  const result = await readSelected(chosen, capacity, ticket.signal);
+  const strict = checked.checked;
+  const revision = document.querySelector("#legacy").checked ? 1 : 2;
+  const result = await readSelected(chosen, capacity + (strict ? 12 : 0), ticket.signal);
   if (ticket.signal.aborted) return;
   selection = null;
   if (result.status < 0) {
@@ -92,12 +101,16 @@ file.onchange = async () => {
     return;
   }
   // Copy only after the await. A previous memory view might have been detached.
-  const size = result.bytes.length;
-  const buffer = app.blood_alloc(size + 48, 8) >>> 0;
+  const size = result.bytes.length - (strict ? 12 : 0);
+  const buffer = app.blood_alloc(result.bytes.length + 48, 8) >>> 0;
   if (!buffer) { summary.textContent = "Allocation failed"; return; }
   try {
-    new Uint8Array(app.memory.buffer, buffer + 48, size).set(result.bytes);
-    const tags = app.bs_web_record_tags(document.querySelector("#legacy").checked ? 1 : 2);
+    new Uint8Array(app.memory.buffer, buffer + 48, result.bytes.length).set(result.bytes);
+    if (strict && app.bs_web_record_verify(buffer + 48, result.bytes.length) !== 1) {
+      summary.textContent = "Recording integrity check failed";
+      return;
+    }
+    const tags = app.bs_web_record_tags(revision);
     const check = app.bs_web_record_preflight(buffer + 48, size, tags, buffer, 5);
     if (check !== 1) {
       const [version,,,index,code] = new Uint32Array(app.memory.buffer, buffer, 5);
@@ -106,6 +119,16 @@ file.onchange = async () => {
         check === -4 ? "Unknown tag " + code + " at event " + index :
         check === -5 ? "Unsupported tag " + code + " at event " + index : "Invalid recording";
       return;
+    }
+    if (strict) {
+      const view = new DataView(app.memory.buffer, buffer + 48, size);
+      for (let off = 16; off < size; off += 32) {
+        if (!accepts({source:view.getUint32(off+16,true), kind:view.getUint32(off+20,true),
+                      a:view.getInt32(off+24,true), b:view.getInt32(off+28,true)})) {
+          summary.textContent = "Rejected payload at event " + ((off-16)/32);
+          return;
+        }
+      }
     }
     const ok = app.bs_web_record_keys(buffer + 48, size, 1, 44, 13, 14, buffer, 3);
     if (ok !== 1) { summary.textContent = "Invalid recording"; return; }
@@ -121,29 +144,35 @@ file.onchange = async () => {
     gestures.textContent = "Wheel (x, y) " + wheel.join(" · ") + " · Touch downs, ups, cancels " +
       totals.slice(8).join(", ");
   } finally {
-    app.blood_free(buffer, size + 48);
+    app.blood_free(buffer, result.bytes.length + 48);
   }
 };
-let ptr = 0, used = 0, origin = 0n;
+let ptr = 0, used = 0, origin = 0n, protect = false;
 function finish(message) {
   if (!ptr) return;
-  const data = new Blob([new Uint8Array(app.memory.buffer, ptr, used)], {type:"application/octet-stream"});
-  app.blood_free(ptr, capacity);
+  const valid = !protect || app.bs_web_record_checksum(ptr, used, ptr + used, 12) === 1;
+  const data = valid ? new Blob([new Uint8Array(app.memory.buffer, ptr, used + (protect ? 12 : 0))],
+    {type:"application/octet-stream"}) : null;
+  app.blood_free(ptr, capacity + 12);
   ptr = 0;
+  checked.disabled = false;
+  record.textContent = "Record input";
+  if (!data) { note.textContent = "Recording checksum failed"; return; }
   const link = document.createElement("a");
   link.href = URL.createObjectURL(data);
-  link.download = "input.bsir";
+  link.download = protect ? "input.bsic" : "input.bsir";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  record.textContent = "Record input";
   note.textContent = message + " · " + ((used - 16) / 32) + " events";
 }
 if (app.bs_web_record_version?.() === 65536) {
   record.hidden = false;
   record.onclick = () => {
     if (ptr) { finish("Saved"); return; }
-    ptr = app.blood_alloc(capacity, 8) >>> 0;
+    ptr = app.blood_alloc(capacity + 12, 8) >>> 0;
     if (!ptr) { note.textContent = "Allocation failed"; return; }
+    protect = checked.checked;
+    checked.disabled = true;
     used = app.bs_web_record_begin(ptr, capacity);
     origin = BigInt(Math.round(performance.now() * 1e6));
     record.textContent = "Save recording";
@@ -167,7 +196,7 @@ const status = document.querySelector("#status");
 let active = false, relative = 0, taps = 0, locked = false, last = 0n, next = 0;
 function control(event) {
   if (event.repeat) return;
-  if (event.code === "KeyL") detach.capture();
+  if (event.code === "KeyL") detach.capture(event);
   if (event.code === "KeyU") detach.release();
   if (event.code === "KeyF") detach.fullscreen(document.fullscreenElement !== canvas);
   if (event.code === "KeyH") detach.hideCursor(canvas.style.cursor !== "none");
@@ -208,6 +237,7 @@ function frame() {
   context.textAlign = "center";
   context.fillText(held ? "Action down" : "Action up", canvas.width / 2, canvas.height / 2);
   const metrics = detach.metrics();
+  const pointer = detach.pointerState();
   const monitor = detach.monitor();
   const screenSize = monitor.status === 1 ? "Display " + monitor.words[2] + "×" + monitor.words[3] :
     "Display information unavailable";
@@ -225,7 +255,7 @@ function frame() {
     Math.round(view.width) + "×" + Math.round(view.height) + " · " +
     (caps.touch ? "Touch capacity " + caps.maxTouchPoints : "Touch unreported") +
     (caps.wheel ? " · Wheel supported" : " · Wheel unreported");
-  status.textContent = [active ? "Active" : "Paused", locked ? "Locked" : "Free",
+  status.textContent = [active ? "Active" : "Paused", locked ? "Locked" : (pointer & 4) ? "Requesting" : "Free",
     "Travel " + relative, "Touches " + taps, canvas.width + "×" + canvas.height,
     metrics?.[10] ? "Fullscreen" : "Windowed", metrics?.[11] ? "Hidden" : "Visible", delay, cadence, pads >= 0 ? "Controllers " + pads : "Controllers unavailable", screenSize, "Early drains " + earlyDrains, diagnostics].join(" · ");
   output.textContent = running ? `Presses ${presses} · Releases ${releases}` : "Stopped";

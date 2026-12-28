@@ -105,6 +105,23 @@ provides capture, release and pollPads methods. Call it to detach. Pass
 the JS capabilities to `platform_web.devices` to refine the portable baseline.
 API presence does not guarantee permission or a connected device.
 
+Read `platform_native.pointer_state(handle)` after draining events. In a web
+app pass the integer from `host.pointerState()` to `platform.pointer_state`.
+Bit 0 is the cursor hiding preference, bit 1 is an active relative grab,
+and bit 2 is a pending browser request. A detached host returns −1, which
+decodes to None. Capture can hide a normally visible cursor temporarily.
+Use the snapshot to recover the preference after release.
+
+Call `host.capture(event)` directly inside a trusted canvas handler. An
+omitted event retains the original browser permission checks. Observe
+tag 19 to confirm the result. Duplicate pending requests are refused.
+Release or blur cancels pending intent, even across refocus. A late grant
+is released without reporting an active grab. Detach also handles late
+promise resolution. On older void-returning implementations, wait for
+grant or error before detaching if a request is still pending. Browser
+lock is document-wide. Use one attachment per canvas and serialize requests
+across canvases. Touch pointer capture for drags is separate.
+
 ```sh
 node examples/platform-only/tests/pads.mjs
 clang examples/platform-only/tests/controller.c -lSDL2 -o /tmp/test-controller
@@ -192,11 +209,13 @@ cross-linked Metal path alongside X11 and Wayland.
 
 ## Pacing and transferable input
 
-The native probe calls `platform.pacer(epoch_ns, 120)`, polls the window and
-then calls `platform.pace(mut pacer, now_ns)`. Use the same monotonic clock
-for both values. The returned wait targets the next strictly future deadline
-with integer nanosecond rounding. The period count includes missed deadlines.
-The host decides whether to sleep, skip work, or replace the pacer on resume.
+The native probe owns a `platform.frame_slot(120)` and calls
+`platform.schedule(mut slot, now_ns, focused, 50000000u64)` after draining
+input. Active waits target the next strictly future deadline. Inactive
+windows use the application's 50 ms poll budget. The demo starts a fresh
+epoch on blur even if it regains focus during the same drain. The period
+count includes missed active deadlines. The host chooses when to sleep.
+The browser example uses requestAnimationFrame and skips suspended input.
 Rates outside 1–1000 Hz or backward samples return None. This helper leaves
 simulation policy to the application.
 

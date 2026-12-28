@@ -170,6 +170,55 @@ with sync_playwright() as playwright:
     count = page.evaluate("editLog.length")
     page.keyboard.type("x")
     assert page.evaluate("editLog.length") == count
+    # Delay grants deterministically. The earlier L/U sequence uses Chromium pointer lock.
+    page.evaluate("""async () => {
+        const {attach,Kind} = await import("./host.js");
+        const el = document.querySelector("canvas");
+        el.focus();
+        let owner = null, grant, exits = 0;
+        const reports = [];
+        Object.defineProperty(document,"pointerLockElement",{configurable:true,get:()=>owner});
+        el.requestPointerLock = () => new Promise(resolve => grant = () => {
+            owner = el;
+            document.dispatchEvent(new Event("pointerlockchange"));
+            resolve();
+        });
+        document.exitPointerLock = () => {
+            owner = null;
+            exits++;
+            document.dispatchEvent(new Event("pointerlockchange"));
+        };
+        const host = attach(el,e=>{if(e.kind===Kind.Capture) reports.push(e.a)});
+        try {
+            if (await host.capture(new Event("click"))) throw Error("Synthetic capture");
+            host.hideCursor(true);
+            const pending = host.capture();
+            if (host.pointerState()!==5 || await host.capture()) throw Error("Duplicate");
+            host.release();
+            grant();
+            if (await pending || owner || exits!==1 || reports.length) throw Error("Late grant");
+            const blurred = host.capture();
+            el.blur();
+            el.focus();
+            grant();
+            if (await blurred || owner || exits!==2 || reports.length) throw Error("Late refocus");
+            const fresh = host.capture();
+            grant();
+            if (!await fresh || host.pointerState()!==3) throw Error("Grant");
+            host.release();
+            if (host.pointerState()!==1 || reports.join()!=="1,0") throw Error("Release");
+            const closing = host.capture();
+            host();
+            grant();
+            if (await closing || owner || exits!==4 || host.pointerState()!==-1 ||
+                reports.join()!=="1,0") throw Error("Late detach");
+        } finally {
+            host();
+            delete document.pointerLockElement;
+            delete document.exitPointerLock;
+            delete el.requestPointerLock;
+        }
+    }""")
     # Re-run on the same canvas. No stale document listeners or pointer capture.
     page.evaluate("""async () => {
         const {attach, capabilities, Kind} = await import("./host.js");

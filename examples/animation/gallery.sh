@@ -39,7 +39,7 @@ if (set(lock["packages"]) != {"gfx","assets","animation","bloodshot"}
 members = ["app"]+json.load(open("members.json"))
 open("workspace.blood","w").write('Workspace {toolchain:"0.0.25",members:'+json.dumps(members)+'}')
 PY
-echo 'Package {name:"gallery",ffi:Ffi {symbols:["cook","sample"]},
+echo 'Package {name:"gallery",ffi:Ffi {symbols:["cook","sample","retain_clip","release_clip"]},
  deps:[Dep {name:"animation"},Dep {name:"assets"},Dep {name:"bloodshot"},Dep {name:"gfx"}]}' >app/package.blood
 ./build.sh "$@"
 python3 "$sdk" sdk.tar.gz --audit sdk "${args[@]}" | cmp - audit.json

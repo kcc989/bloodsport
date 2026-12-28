@@ -47,21 +47,50 @@ pub fn cook(data:[u8], job:u32, mut output:[u8], mut sizes:[u32], mut tint:[f32]
     try { prepare(data,job,mut output,mut sizes,mut tint)?; 1u32 } catch { _ => 0u32 }
 }
 
-priv fn topology(mesh:bloodshot.Mesh3D, count:u64, mut vertices:[gfx.Vertex], mut indices:[u32])
-    fails { animation.SkinError } {
-    if mesh.positions.len()*count != vertices.len || mesh.indices.len() != indices.len {
-        fail animation.SkinError.Output
-    }
+priv struct Shape { base:bloodshot.Mesh3D, morph:bloodshot.MorphAsset }
+priv enum Clip { Skeletal(bloodshot.SkinAsset), Shape(Shape) }
+
+priv fn topology(mesh:bloodshot.Mesh3D, mut indices:[u32]) fails { animation.SkinError } {
+    if mesh.indices.len() != indices.len { fail animation.SkinError.Output }
     for i in 0..indices.len { indices[i] = mesh.indices[i] }
 }
 
-priv fn evaluate(mesh:[u8], motion:[u8], job:u32, phases:[f32], weight:f32,
-    mut vertices:[gfx.Vertex], mut indices:[u32]) fails { bloodshot.Error,animation.SkinError } {
-    if phases.len == 0 || phases.len > 32 || job > 4 { fail animation.SkinError.Output }
-    for f in phases { if !(f >= 0.0 && f <= 1.0) { fail animation.SkinError.Time } }
+priv fn restore(mesh:[u8], motion:[u8], job:u32, mut indices:[u32]) -> Clip
+    fails { bloodshot.Error,animation.SkinError } {
+    if job > 4 { fail animation.SkinError.Output }
     if job < 2 {
         let rig = assets.load_cooked_skin(mesh,motion)?
-        topology(rig.mesh,phases.len,mut vertices,mut indices)?
+        topology(rig.mesh,mut indices)?
+        return .Skeletal(move rig)
+    }
+    let (base,morph) = assets.load_cooked_morph(mesh,motion)?
+    topology(base,mut indices)?
+    .Shape(Shape { base:move base,morph:move morph })
+}
+
+@export("retain_clip")
+pub fn retain_clip(mesh:[u8], motion:[u8], job:u32, mut indices:[u32]) -> u64 {
+    try {
+        let clip = restore(mesh,motion,job,mut indices)?
+        match std.hot.try_box_new_shared<Clip>(move clip) {
+            .Ok(key)=>key,
+            .Err(_)=>0,
+        }
+    } catch { _ => 0u64 }
+}
+
+@export("release_clip")
+pub fn release_clip(key:u64) {
+    let _ = std.hot.try_box_drop<Clip>(key)
+}
+
+priv fn evaluate(clip:Clip, phases:[f32], weight:f32, mut vertices:[gfx.Vertex])
+    fails { animation.SkinError } {
+    if phases.len == 0 || phases.len > 50 || !(weight >= 0.0 && weight <= 1.0) { fail animation.SkinError.Output }
+    for f in phases { if !(f >= 0.0 && f <= 1.0) { fail animation.SkinError.Time } }
+    match clip {
+      .Skeletal(rig) => {
+        if vertices.len != rig.mesh.positions.len()*phases.len { fail animation.SkinError.Output }
         let n = rig.nodes.len()
         let size = rig.mesh.positions.len()
         if n > 26 || rig.joints.len() > 24 { fail animation.SkinError.Output }
@@ -72,7 +101,6 @@ priv fn evaluate(mesh:[u8], motion:[u8], job:u32, phases:[f32], weight:f32,
         let world = [bloodshot.Transform3D {};26]
         let palette = [bloodshot.Transform3D {};24]
         let graph = [animation.PoseOp { base:0,layer:1,parameter:0 }]
-        let before = std.perf.heap_allocs()
         animation.sample_locals(rig,0.0,mut bank[0..n])?
         for k in 0..phases.len {
             animation.sample_locals(rig,phases[k]*rig.duration,mut bank[n..2*n])?
@@ -86,17 +114,17 @@ priv fn evaluate(mesh:[u8], motion:[u8], job:u32, phases:[f32], weight:f32,
                 vertices[k*size+i] = gfx.Vertex { position:[p.x,p.y,p.z],normal:[a.x,a.y,a.z],uv:[uv.u,1.0-uv.v] }
             }
         }
-        assert before == std.perf.heap_allocs()
-    } else {
-        let (base,morph) = assets.load_cooked_morph(mesh,motion)?
-        topology(base,phases.len,mut vertices,mut indices)?
+      },
+      .Shape(shape) => {
+        let base = shape.base
+        let morph = shape.morph
+        if vertices.len != base.positions.len()*phases.len { fail animation.SkinError.Output }
         let size = base.positions.len()
         let count = morph.targets.len()
         if size > 24 || count > 2 { fail animation.SkinError.Output }
         let weights = [0.0f32;2]
         let pos = [bloodshot.v3(0.0,0.0,0.0);24]
         let normals = pos
-        let before = std.perf.heap_allocs()
         for k in 0..phases.len {
             if morph.times.len() == 0 { weights[0] = phases[k] }
             else { animation.morph_weights(morph,phases[k]*morph.times[morph.times.len()-1],mut weights)? }
@@ -109,12 +137,15 @@ priv fn evaluate(mesh:[u8], motion:[u8], job:u32, phases:[f32], weight:f32,
                 vertices[k*size+i] = gfx.Vertex { position:[p.x,p.y,p.z],normal:[a.x,a.y,a.z],uv:[uv.u,1.0-uv.v] }
             }
         }
-        assert before == std.perf.heap_allocs()
+      }
     }
 }
 
 @export("sample")
-pub fn sample(mesh:[u8], motion:[u8], job:u32, phases:[f32], weight:f32,
-    mut vertices:[gfx.Vertex], mut indices:[u32]) -> u32 {
-    try { evaluate(mesh,motion,job,phases,weight,mut vertices,mut indices)?; 1u32 } catch { _ => 0u32 }
+pub fn sample(key:u64, phases:[f32], weight:f32, mut vertices:[gfx.Vertex]) -> u32 {
+    let allocations = std.perf.heap_allocs()
+    defer { assert allocations == std.perf.heap_allocs() }
+    let .Some(clip) = std.hot.try_box_take<Clip>(key) else { return 0 }
+    defer { std.hot.box_put<Clip>(key,move clip) }
+    try { evaluate(clip,phases,weight,mut vertices)?; 1u32 } catch { _ => 0u32 }
 }
