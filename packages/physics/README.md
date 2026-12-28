@@ -18,6 +18,8 @@ The web example manifest enables linker imports only for the WASM build.
 
 ## Support lab
 
+For a caller-owned velocity and animation example see the [optional character package](character/README.md).
+
 Open [/lab.html](http://127.0.0.1:7314/lab.html) in the same build.
 Run the stairs at 10, 25 and 40 cm step limits. Crouch to enter the low
 passage, then try standing under the beam. Select the dynamic turntable

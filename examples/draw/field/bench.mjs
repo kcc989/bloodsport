@@ -37,3 +37,15 @@ measure("tiles",tiles);
 w.blood_free(payload,224);
 w.blood_free(commands,544);
 w.blood_free(slots,2048);
+
+const resources=w.blood_alloc(2048,16),passes=w.blood_alloc(768,16),colors=w.blood_alloc(1088,16);
+new Uint8Array(w.memory.buffer,resources,2048).fill(0);
+new Uint8Array(w.memory.buffer,colors,1088).fill(0);
+function graph(phase,index) {
+  const n=w.graph_plan(passes,24,colors,272,phase,index&1,(index>>1)&1);
+  if (!w.tile_validate(resources,64,passes,n,colors,phase===0?1088:0,4)) throw Error("Invalid graph");
+}
+measure("graph",graph);
+w.blood_free(colors,1088);
+w.blood_free(passes,768);
+w.blood_free(resources,2048);

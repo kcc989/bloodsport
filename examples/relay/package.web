@@ -10,6 +10,6 @@ Package {
     ]
     ffi: Ffi {
         common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
-        symbols: ["rig_load", "rig_frame", "relay_*"]
+        symbols: ["rig_load", "rig_cooked", "rig_frame", "relay_*"]
     }
 }

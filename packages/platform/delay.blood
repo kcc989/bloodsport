@@ -39,3 +39,42 @@ test "delay distinguishes an invalid clock from zero, and reports a bounded tail
     assert !observe_delay(mut bins, 0u64, 0u64)
     assert delay_ms(bins, 101) is .None
 }
+
+/// Caller-owned callback clock. Record intervals only between consecutive
+/// active callbacks. Reset sampling when a lifecycle event interrupts a frame.
+@derive(Copy)
+pub struct FrameClock {
+    last_ns:u64 = 0
+    active:bool = false
+    elapsed_ns:u64 = 0
+    samples:u64 = 0
+}
+
+pub fn observe_frame(mut clock:FrameClock, mut bins:[u32], now_ns:u64, active:bool) -> bool {
+    if now_ns < clock.last_ns { return false }
+    if active && clock.active {
+        let delta = now_ns-clock.last_ns
+        if delta > 0xffffffffffffffffu64-clock.elapsed_ns || clock.samples == 0xffffffffffffffffu64 {
+            return false
+        }
+        if !observe_delay(mut bins,clock.last_ns,now_ns) { return false }
+        clock.elapsed_ns += delta
+        clock.samples += 1u64
+    }
+    clock.active = active
+    clock.last_ns = now_ns
+    true
+}
+
+test "callback timing excludes paused time and leaves bad samples uncommitted" {
+    let t = FrameClock {}
+    let bins = [0u32;32]
+    assert observe_frame(mut t,mut bins,0,true)
+    assert observe_frame(mut t,mut bins,16000000,true)
+    assert observe_frame(mut t,mut bins,20000000,false)
+    assert observe_frame(mut t,mut bins,9000000000,true)
+    assert !observe_frame(mut t,mut bins,1,true)
+    assert observe_frame(mut t,mut bins,9018000000,true)
+    assert t.samples == 2 && t.elapsed_ns == 34000000
+    assert bins[16] == 1 && bins[18] == 1 && bins[31] == 0
+}

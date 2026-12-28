@@ -1,6 +1,6 @@
 # Signal field
 
-See [Depth tiles](TILES.md) for an indexed draw sampling a compute-written texture. The commands below build and verify both pages.
+See [Depth tiles](TILES.md) for indexed draws and [Print layers](GRAPH.md) for multiple draws in one pass, offscreen targets and dynamic uniforms. The commands below build and verify all three pages.
 
 ![Chromium after a pointer click](evidence/moved.png)
 
@@ -53,7 +53,7 @@ application owns shader strings, output attachment and presentation.
   accepts group zero with one to four consecutive bindings. Supply whole
   buffers, texture views or samplers, with trailing zero IDs for unused
   slots. Match shader declarations to resources and respect device limits.
-* Record setup, writes or disposal before passes. Follow with zero or more
+* For individual draws, record setup, writes or disposal before passes. Follow with zero or more
   `dispatch` or `render` commands and one final `finish`. Each pass uses
   one group and dispatch or draw. Render clears the supplied single-sample
   output using packed RRGGBBAA and draws a triangle list by vertex ID.

@@ -139,3 +139,55 @@ test "all wire tags survive a round trip and malformed framing fails" {
     std.bytes.store_u32_le_slice(mut bytes, 8, 0xffffffffu32)
     assert recording_count(bytes) is .None
 }
+
+/// Result of replaying one logical source through a caller's control map.
+pub struct Replay {
+    action:Action
+    events:u32
+}
+
+/// Seek from the beginning through an inclusive timestamp. This resets only
+/// the chosen action's physical latches, and only after validating the file.
+/// For incremental playback use recorded() with a caller-owned cursor.
+pub fn replay_action(data:[u8], source:u32, through:u64, id:u32, context:u32,
+    mut bindings:[Binding]) -> Option<Replay> {
+    let .Some(count) = recording_count(data) else { return .None }
+    let action = Action { id }
+    for i in 0..bindings.len() {
+        if bindings[i].action != id { continue }
+        bindings[i].first_down = false
+        bindings[i].second_down = false
+    }
+    let events = 0u32
+    for i in 0u32..count {
+        let .Some(row) = recorded(data,i) else { return .None }
+        if row.event.t_ns > through { break }
+        if row.source != source { continue }
+        if !map_action(mut action,mut bindings,context,row.event) { return .None }
+        events += 1u32
+    }
+    .Some(Replay { action,events })
+}
+
+test "seek tied pad and key events across unplug, repeat and a second channel" {
+    let data = [0u8;176]
+    assert begin_recording(mut data)
+    let down = Event {kind:.PadDown,device:8,a:0,t_ns:10}
+    assert record(mut data,1,down) == 48
+    assert record(mut data,2,Event {kind:.Blur,t_ns:10}) == 80
+    assert record(mut data,1,Event {kind:.Down,a:44,t_ns:10}) == 112
+    assert record(mut data,1,Event {kind:.PadRemoved,device:8,t_ns:11}) == 144
+    assert record(mut data,1,Event {kind:.Up,a:44,t_ns:12}) == 176
+    let bindings = [key_binding(5,44),Binding {action:5,first:.Pad {device:8,button:0}}]
+    for time in [12u64,10,11,9,12] {
+        if replay_action(data,1,time,5,0,mut bindings) is .Some(result) {
+            assert result.action.held == (time == 10 || time == 11)
+            if time == 12 {
+                assert result.events == 4 && result.action.presses == 1 && result.action.releases == 1
+            }
+        } else { assert false }
+    }
+    bindings[0].first_down = true
+    assert replay_action(data[0..175],1,12,5,0,mut bindings) is .None
+    assert bindings[0].first_down
+}

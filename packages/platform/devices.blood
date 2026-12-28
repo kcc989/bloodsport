@@ -1,0 +1,34 @@
+namespace platform
+
+/// IDs are meaningful only for one attachment and may be reused after removal.
+pub enum Controllers {
+    Ready { count:u64 }
+    NeedSlots { count:u64 }
+    Unsupported
+    Denied
+    Closed
+    Failed
+}
+
+/// A short buffer reports the required size and writes no IDs. Retry against
+/// the current host snapshot, which may have changed in the meantime.
+pub fn controller_result(status:i32, capacity:u64) -> Controllers {
+    if status >= 0 {
+        let count = status.to_u64()
+        if count > capacity { return .NeedSlots { count } }
+        return .Ready { count }
+    }
+    match status {
+        -2 => .Unsupported
+        -3 => .Denied
+        -4 => .Closed
+        _ => .Failed
+    }
+}
+
+test "controller snapshots distinguish lost access from zero connections" {
+    assert controller_result(0,0) is .Ready
+    assert controller_result(2,1) is .NeedSlots
+    assert controller_result(-3,8) is .Denied
+    assert controller_result(-4,8) is .Closed
+}

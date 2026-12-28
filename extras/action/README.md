@@ -43,3 +43,37 @@ tools/cli/bloodsport api --package bs_action
 tools/cli/bloodsport test
 echo '[1,0,1,0,1,1,2,0]' | python3 examples/custom-world/lamp/run.py
 ```
+
+## Build a utility-based decision
+
+The optional [decision helpers](decision.blood) use only values supplied by
+the application. The [routing example](../../examples/custom-world/routing)
+selects a station from a batch of capacity observations.
+
+1. Put a stable source key, application tick and typed payload in
+   `Observation<T>`. Call `fresh(sample, now, max_age)` to reject future
+   samples and observations older than the inclusive age limit. Keep the
+   timestamps in the same clock domain.
+2. Apply your own eligibility rules and compute one signed integer
+   `Score` per available choice. Use unique, stable keys. `choose` scans
+   the supplied slice without allocating. It returns the highest utility
+   and prefers the smallest key on ties, even when all scores are negative.
+   An empty slice produces `.None`. The caller decides whether to impose
+   a minimum acceptable score.
+3. For an application with discrete modes, pass the current state, one
+   event and a slice of `Rule<State, Event>` to `react`. It checks the
+   rules in order and applies the first matching source and event. A
+   self-loop consumes that match. The return value reports whether state
+   changed. No match leaves state unchanged.
+
+For a clock-driven consumer, poll `bs_clock.take_due` when evaluation is
+appropriate. Use the returned tick for the schedule and your observation
+time for freshness. If other systems need transitions, publish the selected
+key and tick to an application-owned journal after changing state. For
+event-driven evaluation a caller can simply run the decision when input
+arrives. No clock or journal dependency is required.
+
+```sh
+tools/cli/bloodsport api --package bs_action --symbol bs_action.choose
+tools/cli/bloodsport api --package bs_action --symbol bs_action.react
+```

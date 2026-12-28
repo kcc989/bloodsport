@@ -148,6 +148,23 @@ uint32_t bs_window_devices(uint32_t id) {
            (SDL_ShowCursor(SDL_QUERY) >= 0 ? 8u : 0u);
 }
 
+// Borrow the event pump's existing controller handles. Snapshot once and
+// never expose a partial list or OS pointers to the application.
+int32_t bs_window_controllers(uint32_t id, uint32_t *ids, size_t capacity) {
+    if (!lookup(id)) return -4;
+    if (!controllers) return -2;
+    if (capacity && !ids) return -1;
+    uint32_t found[8];
+    size_t count = 0;
+    for (size_t i = 0; i < 8; ++i) {
+        if (!pads[i] || !SDL_GameControllerGetAttached(pads[i])) continue;
+        SDL_JoystickID instance = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pads[i]));
+        if (instance >= 0) found[count++] = (uint32_t)instance;
+    }
+    if (capacity >= count && count) memcpy(ids, found, count * sizeof *ids);
+    return (int32_t)count;
+}
+
 // SDL text input is process-wide. Only the focused window may opt in.
 uint32_t bs_window_text(uint32_t id, uint32_t enable) {
     Slot *s = lookup(id);

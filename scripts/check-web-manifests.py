@@ -28,4 +28,8 @@ with tempfile.TemporaryDirectory() as tmp:
         shutil.copyfile(source / manifest, target / "package.blood")
     (stage / "workspace.blood").write_text(
         'Workspace { toolchain: "0.0.25", members: ' + json.dumps(members) + ' }\n')
-    raise SystemExit(subprocess.run(["blood", "check"], cwd=stage).returncode)
+    subprocess.run(["blood", "check"], cwd=stage, check=True)
+    # Blood checks the export allowlist during emission. Relay imports the
+    # rig-view sources, whose exported surface can grow independently.
+    subprocess.run(["blood", "build", "rig_view", "--target", "wasm32-unknown-unknown",
+                    "--emit", "cdylib", "-o", "mission.wasm"], cwd=stage, check=True)
