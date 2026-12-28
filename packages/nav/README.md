@@ -164,3 +164,34 @@ One Linux Blood 0.0.25 release run. Step timing includes integration and
 assertions. Agents at their targets remain stationary and stop sampling.
 Independent lanes bound neighborhood size, so these numbers do not describe
 a dense unpartitioned crowd.
+
+### Traversal policy and path detail on native Detour
+
+Use `bake_surfaces` for triangle soup with one Surface per triangle. Area IDs
+range from 0 to 62. Assign the same nonzero u16 flag mask to every triangle
+in an area. Recast still applies slope, clearance and climb tests. Triangles
+can overlap in XZ at different heights, including ramps. Supply the correct
+world Y and a projection radius smaller than the floor separation. The
+query projects within a 3D radius. This is walking-surface navigation.
+
+`mesh.detail(filter, start, goal, crossings, costs, mut corners)` uses a
+query-local list of cost multipliers indexed by area. Missing entries cost
+one. Values must be finite in [1, 10000] to retain Detour's lower bound.
+Use flag exclusions for prohibitions. A high cost only discourages travel.
+Off-mesh links use area zero and keep their authored flags.
+
+Choose Turns for funnel corners, Areas to add changes of area or All to
+include polygon crossings. Corner.kind carries Detour bits 1 start, 2 end
+and 4 off-mesh departure. Corner.area identifies the entered polygon (the
+last reached polygon at the end). Corner.link is the authored departure ID
+or zero. Complete(n) and Partial(n) alone write the first n corners.
+A disconnected but projectable destination can yield Partial, clamped to
+the last polygon reached by search. This is not a promise of a globally
+nearest point. Unprojectable endpoints yield Unreachable. Existing route
+and marked_route continue to reject partial results.
+
+Surface bakes use BSN2. The BSN1 body is followed by one little-endian u32
+per triangle with area in the low 16 bits and flags in the high 16 bits.
+Native restore and obstacle changes preserve this data. Browser recipe
+loading currently accepts BSN1 only. The stacked surface regression in
+detail_tests.blood exercises both floors, area costs and all crossing modes.

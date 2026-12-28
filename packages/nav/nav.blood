@@ -18,6 +18,8 @@ pub struct Grid {
 pub const MAX_SIDE: u32 = 64
 
 pub extern service Detour {
+    fn surfaces(config: Bake, xyz: [f32], indices: [u32], links: [Link], surfaces: [Surface]) -> u64 = "bs_detour_surfaces"
+    fn detail(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, crossings: i32, costs: [f32], mut out: [Corner]) -> i32 = "bs_detour_detail"
     fn snapshot(key: u64, mut bytes: [u8]) -> u32 = "bs_detour_snapshot"
     fn restore(bytes: [u8]) -> u64 = "bs_detour_restore"
     fn obstacles(key: u64, boxes: [Blocker]) -> u64 = "bs_detour_obstacles"
@@ -160,4 +162,55 @@ pub fn Mesh.snapshot(m: Mesh) -> Option<Vec<u8>> needs { Detour } {
 pub fn restore(bytes: [u8]) -> Option<Mesh> needs { Detour } {
     let key = Detour.restore(bytes)
     if key == 0 { .None } else { .Some(Mesh { key }) }
+}
+
+/// One surface per triangle. Every occurrence of an area must share its flags.
+@repr(C) @derive(Copy)
+pub struct Surface {
+    pub area: u16 = 0
+    pub flags: u16 = 1
+}
+
+pub fn bake_surfaces(config: Bake, xyz: [f32], indices: [u32], links: [Link], surfaces: [Surface]) -> Option<Mesh> needs { Detour } {
+    let key = Detour.surfaces(config, xyz, indices, links, surfaces)
+    if key == 0 { .None } else { .Some(Mesh { key }) }
+}
+
+@derive(Copy)
+pub enum Crossings { Turns, Areas, All }
+
+@repr(C) @derive(Copy)
+pub struct Corner {
+    pub point: Position
+    pub kind: u32 = 0
+    pub area: u32 = 0
+    pub link: u32 = 0
+}
+
+pub enum Route {
+    Complete(u64),
+    Partial(u64),
+    Invalid,
+    Unreachable,
+    BufferTooSmall,
+    BackendError,
+    Closed,
+}
+
+/// A partial route ends on the final polygon reached by Detour.
+/// Costs are indexed by area. Unspecified entries default to one.
+pub fn Mesh.detail(m: Mesh, filter: Filter, start: Position, goal: Position,
+    crossings: Crossings, costs: [f32], mut out: [Corner]) -> Route needs { Detour } {
+    let mode: i32 = match crossings { .Turns => 0, .Areas => 1, .All => 2 }
+    let n = Detour.detail(m.key, filter.include_flags, filter.exclude_flags, filter.radius,
+        start, goal, mode, costs, mut out)
+    if n > 0 { return .Complete(n.to_u64()) }
+    if n < -10000 { return .Partial((-10000-n).to_u64()) }
+    match n {
+        0 => .Unreachable,
+        -1 => .Invalid,
+        -2 => .BufferTooSmall,
+        -4 => .Closed,
+        _ => .BackendError,
+    }
 }

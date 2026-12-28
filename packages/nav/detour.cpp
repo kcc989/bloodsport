@@ -52,15 +52,23 @@ struct Mesh {
     }
 
     int route(dtPolyRef first, dtPolyRef last, const float* a, const float* b,
-              const dtQueryFilter& filter) {
+              const dtQueryFilter& filter, int detail = 0, dtPolyRef* reached = nullptr) {
         if (!query.isValidPolyRef(first, &filter) || !query.isValidPolyRef(last, &filter)) return 0;
         int length = 0;
         auto status = query.findPath(first, last, a, b, &filter, corridor.data(), &length, int(corridor.size()));
         if (dtStatusFailed(status) || (status & (DT_BUFFER_TOO_SMALL | DT_OUT_OF_NODES))) return -3;
-        if (!length || (status & DT_PARTIAL_RESULT) || corridor[length-1] != last) return 0;
+        if (!length) return 0;
+        const auto tail = corridor[length-1];
+        float closest[3];
+        if ((status & DT_PARTIAL_RESULT) || tail != last) {
+            if (!reached) return 0;
+            if (dtStatusFailed(query.closestPointOnPoly(tail, b, closest, nullptr))) return -3;
+            b = closest;
+        }
+        if (reached) *reached = tail;
         int n = 0;
         status = query.findStraightPath(a, b, corridor.data(), length, corners.data(),
-                                        kinds.data(), refs.data(), &n, length+3);
+                                        kinds.data(), refs.data(), &n, length+3, detail);
         if (dtStatusFailed(status) || (status & DT_STATUS_DETAIL_MASK) || !n) return -3;
         return n;
     }
@@ -277,3 +285,42 @@ extern "C" int32_t bs_detour_rasterized(uint64_t key) {
 }
 
 #include "bake.hpp"
+
+struct Corner { Position point; uint32_t kind, area, link; };
+
+extern "C" int32_t bs_detour_detail(uint64_t key, uint16_t include, uint16_t exclude,
+    float radius, const Position* start, const Position* goal, int32_t crossings,
+    const float* costs, size_t count, Corner* out, size_t capacity) {
+    std::lock_guard<std::mutex> lock(gate);
+    auto slot = lookup(key);
+    if (!slot) return -4;
+    if (!start || !goal || (capacity && !out) || (count && !costs) ||
+        count > DT_MAX_AREAS || crossings < 0 || crossings > 2) return -1;
+    dtQueryFilter filter;
+    filter.setIncludeFlags(include);
+    filter.setExcludeFlags(exclude);
+    for (size_t i = 0; i < count; ++i) {
+        if (!(costs[i] >= 1 && costs[i] <= 10000)) return -1;
+        filter.setAreaCost(int(i), costs[i]);
+    }
+    auto& m = *slot->mesh;
+    dtPolyRef first = 0, last = 0, reached = 0;
+    float a[3], b[3];
+    int status = project(m, filter, *start, radius, first, a);
+    if (status <= 0) return status;
+    status = project(m, filter, *goal, radius, last, b);
+    if (status <= 0) return status;
+    const int n = m.route(first, last, a, b, filter, crossings, &reached);
+    if (n <= 0) return n;
+    if (size_t(n) > capacity) return -2;
+    for (int i = 0; i < n; ++i) {
+        const auto v = m.corners.data() + 3*i;
+        const auto ref = m.refs[i] ? m.refs[i] : reached;
+        unsigned char area = 0;
+        m.mesh.getPolyArea(ref, &area);
+        const auto link = (m.kinds[i] & DT_STRAIGHTPATH_OFFMESH_CONNECTION)
+            ? m.mesh.getOffMeshConnectionByRef(ref) : nullptr;
+        out[i] = {{v[0],v[1],v[2]}, m.kinds[i], area, link ? link->userId : 0};
+    }
+    return reached == last ? n : -10000-n;
+}

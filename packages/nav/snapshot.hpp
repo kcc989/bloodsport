@@ -1,12 +1,13 @@
 // Versioned little-endian recipe. No Detour pointers, padding or native tile bytes.
 namespace {
 constexpr uint32_t version = 0x314e5342; // BSN1
+constexpr uint32_t tagged = 0x324e5342; // BSN2 adds a surface word per triangle
 constexpr size_t header = 48;
-constexpr size_t limit = header + 2*49152*4 + 256*40 + 256*24;
+constexpr size_t limit = header + 2*49152*4 + 16384*4 + 256*40 + 256*24;
 
 std::vector<uint8_t> encode(const Bake& cfg, const float* xyz, size_t n,
     const uint32_t* indices, size_t ni, const Link* links, size_t count,
-    const Blocker* boxes, size_t boxCount) {
+    const Blocker* boxes, size_t boxCount, const Surface* surfaces) {
     std::vector<uint8_t> bytes;
     bytes.reserve(header + (n+ni)*4 + count*40 + boxCount*24);
     auto word = [&](uint32_t v) {
@@ -19,7 +20,7 @@ std::vector<uint8_t> encode(const Bake& cfg, const float* xyz, size_t n,
         word(bits);
     };
     auto point = [&](Position p) { scalar(p.x); scalar(p.y); scalar(p.z); };
-    word(version);
+    word(surfaces ? tagged : version);
     word(uint32_t(n)); word(uint32_t(ni)); word(uint32_t(count)); word(uint32_t(boxCount));
     scalar(cfg.cell); scalar(cfg.height); scalar(cfg.slope);
     word(cfg.tile); word(cfg.clearance); word(cfg.climb); word(cfg.radius);
@@ -33,6 +34,8 @@ std::vector<uint8_t> encode(const Bake& cfg, const float* xyz, size_t n,
     for (size_t i = 0; i < boxCount; ++i) {
         point(boxes[i].low); point(boxes[i].high);
     }
+    if (surfaces) for (size_t i = 0; i < ni/3; ++i)
+        word(uint32_t(surfaces[i].area) | (uint32_t(surfaces[i].flags) << 16));
     return bytes;
 }
 
@@ -52,10 +55,11 @@ uint64_t rebuild(const uint8_t* bytes, size_t size, uint64_t old,
         return value;
     };
     auto point = [&]() { return Position{scalar(), scalar(), scalar()}; };
-    if (word() != version) return 0;
+    const auto kind = word();
+    if (kind != version && kind != tagged) return 0;
     const size_t n = word(), ni = word(), count = word(), boxCount = word();
     if (n > 49152 || ni > 49152 || count > 256 || boxCount > 256 ||
-        size != header + (n+ni)*4 + count*40 + boxCount*24) return 0;
+        size != header + (kind == tagged ? (ni/3)*4 : 0) + (n+ni)*4 + count*40 + boxCount*24) return 0;
     const Bake cfg{scalar(), scalar(), scalar(), word(), word(), word(), word()};
     std::vector<float> xyz(n);
     std::vector<uint32_t> indices(ni);
@@ -65,8 +69,13 @@ uint64_t rebuild(const uint8_t* bytes, size_t size, uint64_t old,
     for (auto& i : indices) i = word();
     for (auto& link : links) link = {point(), point(), scalar(), word(), word(), word()};
     for (auto& box : boxes) box = {point(), point()};
+    std::vector<Surface> surfaces(kind == tagged ? ni/3 : 0);
+    for (auto& v : surfaces) {
+        auto packed = word();
+        v = {uint16_t(packed), uint16_t(packed >> 16)};
+    }
     return construct(&cfg, xyz.data(), n, indices.data(), ni, links.data(), count,
-                     old ? replacement : boxes.data(), old ? replacementCount : boxCount, old);
+                     old ? replacement : boxes.data(), old ? replacementCount : boxCount, old, surfaces.empty() ? nullptr : surfaces.data());
 }
 }
 
@@ -98,3 +107,10 @@ extern "C" uint64_t bs_detour_obstacles(uint64_t key, const Blocker* boxes, size
     }
     return rebuild(data.data(), data.size(), key, boxes, count);
 } catch (...) { return 0; }
+
+extern "C" uint64_t bs_detour_surfaces(const Bake* cfg, const float* xyz, size_t n,
+    const uint32_t* indices, size_t ni, const Link* links, size_t count,
+    const Surface* surfaces, size_t length) {
+    if (!surfaces || length != ni/3) return 0;
+    return construct(cfg, xyz, n, indices, ni, links, count, nullptr, 0, 0, surfaces);
+}
