@@ -148,7 +148,13 @@ The synchronous function does not schedule or monitor a job.
   running. A progress message indicates entry into the decode phase, not
   instruction-level cancellation. The test covers replacement, cancellation
   at that signal, a damaged clip, recovery, stale cancellation and close.
-  Resources are released on completion, error or close.
+  Success returns the worker and its instance to a single idle slot.
+  Request IDs and job identity guard callbacks. Failure, cancellation and
+  close retire the worker. Pass `{retainBytes, maxJobs}` to `decodeQueue`
+  to customize retirement after a success. Defaults are 8 MiB of retained
+  linear memory and 32 completed jobs per instance. Set maxJobs to 1 for
+  disposable workers. This bounds idle retention, not peak decode memory.
+  Call close when finished. Callers own each returned set of buffers.
 
 ### Load to draw measurements
 
@@ -163,7 +169,24 @@ packs two poses, creates the first pipeline and uploads, and stops when the
 GPU queue completes the first indexed draw. Reference comparisons and
 screenshots follow. Disk caches may be warm. This excludes display latency.
 
-The following seven-trial medians used Linux, Chromium 156 and SwiftShader.
+The current harness rotates mode order across trials. The warm path completes
+one untimed decode before loading the same five files again on that instance.
+It repeats reads and verification from scratch. It does not reuse a pose or
+GPU upload. Eight-trial medians with `STREAM_TRIALS=8` on Linux, Chromium
+156 and SwiftShader were as follows.
+
+| Compressed input | Ready ms | First draw ms | Max callback gap ms | WASM KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Page | 54.75 | 150.45 | 43.20 | 4,416 |
+| New worker | 79.55 | 173.00 | 17.25 | 4,416 |
+| Reused worker | 28.85 | 114.05 | 16.60 | 4,416 |
+
+The separate reuse check found identical vertex bytes and 4,521,984 bytes
+of linear memory on each of 12 consecutive reloads. It also verified forced
+retirement by job count and memory limit. All four modes reproduced both
+poses exactly. Browser process memory and GPU allocations are excluded.
+
+The earlier seven-trial medians used Linux, Chromium 156 and SwiftShader.
 Ready includes output copying and worker delivery before GPU upload.
 Max gap is the largest interval between requestAnimationFrame callbacks,
 clipped to the load-to-ready window, including both boundary fragments.

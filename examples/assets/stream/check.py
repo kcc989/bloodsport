@@ -32,11 +32,12 @@ with ThreadingHTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler) as http, sy
         "--enable-unsafe-webgpu", "--enable-features=Vulkan",
         "--use-vulkan=swiftshader", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
     ])
-    modes = ("raw","zlib","worker")
+    modes = ("raw","zlib","worker","warm")
     samples = {mode:[] for mode in modes}
     reference = None
     for i in range(trials+1):
-        for mode in modes:
+        start = i % len(modes) if i < trials else 0
+        for mode in modes[start:] + modes[:start]:
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{http.server_port}/")
             suffix = "" if mode == "raw" else ".zlib"
@@ -64,7 +65,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler) as http, sy
                 assert all(ImageChops.difference(a,b).getbbox() is None for a,b in zip(reference,shots))
                 print(mode,"changed pixels",changed,"exact replay")
                 if mode == "worker":
-                    page.evaluate("""async () => {
+                    sizes = page.evaluate("""async () => {
                       const {decodeQueue} = await import("./queue.js");
                       const module = await WebAssembly.compileStreaming(fetch("scene.wasm"));
                       const jobs = decodeQueue(module);
@@ -88,13 +89,30 @@ with ThreadingHTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler) as http, sy
                       b.cancel();
                       const {buffers} = await replacement.result;
                       if (buffers[0].byteLength !== 10280*64) throw Error("replacement failed");
+                      const firstBytes = new Uint8Array(buffers[0]);
+                      const sizes = [];
+                      for (let i=2;i<=13;i++) {
+                        const next = await jobs.load(files).result;
+                        const bytes = new Uint8Array(next.buffers[0]);
+                        if (next.run !== i || !bytes.every((x,k) => firstBytes[k] === x))
+                          throw Error("warm mismatch");
+                        sizes.push(next.wasmBytes);
+                      }
+                      if (Math.max(...sizes) > 8388608) throw Error("retained memory");
                       const last = jobs.load(files);
                       const pending = abort(last);
                       jobs.close();
                       await pending;
-                      try { jobs.load(files); } catch { return; }
+                      for (const limits of [{maxJobs:1},{retainBytes:1}]) {
+                        const limited = decodeQueue(module,limits);
+                        for (let i=0;i<2;i++)
+                          if ((await limited.load(files).result).run !== 1) throw Error("retirement failed");
+                        limited.close();
+                      }
+                      try { jobs.load(files); } catch { return sizes; }
                       throw Error("accepted load after close");
                     }""")
+                    print("warm linear bytes",sizes)
             page.evaluate("release()")
             page.close()
     for mode,rows in samples.items():
