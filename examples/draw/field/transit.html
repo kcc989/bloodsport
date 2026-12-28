@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>Transit · Temporal sampling</title>
+<link rel="icon" href="data:,">
+<style>
+body {background:#101325;color:#f5e7da;font:14px system-ui;margin:0}
+main {width:640px;margin:14px auto}
+header,section {display:flex;align-items:center;justify-content:space-between}
+strong {letter-spacing:.28em}
+canvas {display:block;margin:12px auto}
+output {color:#f4be9a;font:12px monospace}
+button,select {background:#30273d;color:inherit;border:0;border-radius:6px;padding:8px 10px;cursor:pointer}
+p {color:#dcc8ca;font-size:13px}
+</style>
+<main>
+<header><strong>TRANSIT</strong><output>Preparing tram…</output></header>
+<canvas width="640" height="384" aria-label="Turquoise tram crossing the sunset bridge"></canvas>
+<section>
+<select id="mode" aria-label="History policy">
+<option value="1">Guarded history</option><option value="2">Unchecked history</option>
+<option value="0">Jittered sample</option><option value="4">Pixel center</option><option value="3">4 × 4 reference</option>
+</select>
+<button id="play">Play</button><button id="step">Step</button><button id="restart">Restart</button>
+<button id="reset">Clear history</button><button id="size">320 px</button>
+</section>
+<p>Frames 0–7 move one pixel per frame. Frame 8 cuts to a half-pixel pan. Watch the trailing edge of the tram.</p>
+</main>
+<script type="module" src="transit.js"></script>
+</html>

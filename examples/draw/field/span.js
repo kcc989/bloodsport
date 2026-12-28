@@ -4,8 +4,8 @@ async function run() {
   const {instance}=await WebAssembly.instantiateStreaming(fetch("field.wasm"));
   const app=instance.exports;
   app.__wasm_call_ctors?.();
-  const [scene,filter,transfer,encode]=await Promise.all(
-    ["span","edge_aa","shadow","encode"].map(async name=>(await fetch(name+".wgsl")).text()));
+  const [city,scene,filter,transfer,encode]=await Promise.all(
+    ["city","span","edge_aa","shadow","encode"].map(async name=>(await fetch(name+".wgsl")).text()));
   const adapter=await navigator.gpu.requestAdapter(),device=await adapter.requestDevice();
   const l=device.limits;
   if(l.maxTextureDimension2D<640 || !l.maxSampledTexturesPerShaderStage ||
@@ -16,7 +16,7 @@ async function run() {
   const context=document.querySelector("canvas").getContext("webgpu");
   const format=navigator.gpu.getPreferredCanvasFormat();
   context.configure({device,format});
-  const commands=commandDevice(device,format,app,app.tile_validate,[scene,filter,transfer+encode],true);
+  const commands=commandDevice(device,format,app,app.tile_validate,[city+scene,filter,transfer+encode],true);
   const ops=app.blood_alloc(512,16)>>>0,data=app.blood_alloc(32,16)>>>0;
   const [chart,mode]=document.querySelectorAll("select");
   const [strength,threshold,preserve]=document.querySelectorAll("input");

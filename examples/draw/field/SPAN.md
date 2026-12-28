@@ -61,7 +61,7 @@ Span also filters contrast created inside a fragment shader.
 
 ## Measurements
 
-The [scene shader](span.wgsl) renders hard boundaries at the pixel center
+The [scene shader](span.wgsl) with [shared geometry](city.wgsl) renders hard boundaries at the pixel center
 or averages 16 regular samples per pixel before display encoding. The
 [test](span_test.py) decodes the presented RGB images back to linear
 light. It also calculates an independent chart reference by integrating

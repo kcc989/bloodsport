@@ -1,0 +1,94 @@
+namespace gfx
+
+/// Current and history store linear RGB and positive linear depth in A.
+/// Motion is previous minus current pixel coordinates, predicted previous
+/// depth, and confidence. Use unjittered coordinates for resolved history.
+pub struct TemporalInputs {
+    pub pipeline:u32
+    pub current:u32
+    pub previous:u32
+    pub motion:u32
+    pub uniform:u32
+}
+
+pub struct TemporalSettings {
+    pub weight:f32 = 0.8
+    pub absolute_depth:f32 = 0.01
+    pub relative_depth:f32 = 0.01
+    pub clip:bool = true
+}
+
+pub fn temporal_group(id:u32,d:TemporalInputs) -> Command {
+    if d.current==0 || d.previous==0 || d.motion==0 || d.uniform==0 ||
+        d.current==d.previous || d.previous==d.motion || d.motion==d.current { return Command {} }
+    typed_group(id,BindDesc {pipeline:d.pipeline,resources:[d.current,d.previous,d.motion,d.uniform]},
+        [.HDR2D,.HDR2D,.HDR2D,.Uniform])
+}
+
+/// A cut copies the current sample into history, without consulting motion.
+/// Use temporal_clear before the first resolve with a new previous target.
+pub fn temporal_style(mut data:[u32],uniform:u32,offset:u32,s:TemporalSettings,cut:bool) -> Command {
+    let i=(offset/4).to_u64()
+    if uniform%64==0 || offset%4!=0 || i+4>data.len ||
+        !(s.weight>=0.0 && s.weight<1.0 && s.absolute_depth>=0.0 && s.absolute_depth<=65504.0 &&
+          s.relative_depth>=0.0 && s.relative_depth<=1.0) { return Command {} }
+    data[i]=if cut {0} else {s.weight.to_bits()}
+    data[i+1]=s.absolute_depth.to_bits()
+    data[i+2]=s.relative_depth.to_bits()
+    data[i+3]=if s.clip {1} else {0}
+    upload(uniform,0,offset,16)
+}
+
+/// Explicit invalidation. Zero alpha marks all history samples invalid.
+pub fn temporal_clear(mut ops:[Command],previous:u32) -> u32 {
+    if ops.len<2 || previous%64==0 { return 0 }
+    ops[0]=begin_pass(Attachments {color:ColorAttachment {target:previous,clear:0}})
+    ops[1]=end_pass()
+    2
+}
+
+/// The caller chooses the destination and swaps after successful submission.
+pub fn temporal_resolve(mut ops:[Command],group:u32,target:u32,width:u32,height:u32) -> u32 {
+    if ops.len<3 || group%64==0 || target%64==0 || width==0 || height==0 ||
+        width>8192 || height>8192 { return 0 }
+    ops[0]=begin_pass(Attachments {color:ColorAttachment {target}})
+    ops[1]=render_matched_triple(Render {group,vertices:3},width,height)
+    ops[2]=end_pass()
+    3
+}
+
+test "temporal history requires explicit initialization, three matching planes and distinct output" {
+    let table=[Command {};64]
+    let data=[31u32;4]
+    assert temporal_style(mut data,5,0,TemporalSettings {weight:1.0},false).code==0
+    assert temporal_style(mut data,5,0,TemporalSettings {absolute_depth:std.f32.NAN},false).code==0
+    assert temporal_style(mut data,5,4,TemporalSettings {},false).code==0
+    for v in data { assert v==31 }
+    assert temporal_style(mut data,5,0,TemporalSettings {},true).code==7
+    assert data[0]==0 && data[3]==1
+    let d=TemporalInputs {pipeline:6,current:1,previous:2,motion:3,uniform:5}
+    let done=finish()
+    let clear=[Command {};3]
+    clear[2]=done
+    assert temporal_clear(mut clear,2)==2 && clear[0].args[3]==0
+    assert validate_stream(mut table,[hdr_texture(1,8,4),hdr_texture(2,8,4),hdr_texture(3,8,4),
+        hdr_texture(4,8,4),buffer(5,BufferDesc {bytes:16,uniform:true}),
+        pass_pipeline(6,PassPipeline {shader:0,offscreen:true,hdr:true}),temporal_group(7,d),
+        begin_pass(Attachments {color:ColorAttachment {target:1}}),end_pass(),
+        begin_pass(Attachments {color:ColorAttachment {target:3}}),end_pass(),done],[],1)
+    let ops=[Command {};4]
+    ops[3]=done
+    assert temporal_resolve(mut ops,7,4,8,4)==3
+    assert !validate_stream(mut table,ops,[],0)
+    assert validate_stream(mut table,clear,[],0)
+    assert validate_stream(mut table,ops,[],0)
+    assert temporal_resolve(mut ops,7,2,8,4)==3
+    assert !validate_stream(mut table,ops,[],0)
+    d.motion=2
+    assert temporal_group(8,d).code==0
+    d.motion=9
+    assert validate_stream(mut table,[hdr_texture(9,8,5),temporal_group(8,d),
+        begin_pass(Attachments {color:ColorAttachment {target:9}}),end_pass(),done],[],0)
+    assert temporal_resolve(mut ops,8,4,8,4)==3
+    assert !validate_stream(mut table,ops,[],0)
+}
