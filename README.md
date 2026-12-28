@@ -29,6 +29,10 @@ For a single native run after bootstrap use
 .tools/blood/blood run hello.main
 ```
 
+## Play Relay
+
+[Relay](examples/relay/README.md) combines keyboard and touch controls, a Detour route, Rapier contact and jumping, a skinned robot, WebGPU shadows and optional sound. The application owns the rules and clock.
+
 ## Compose a small application
 
 After the default check, run `.tools/blood/blood run courier.main`.

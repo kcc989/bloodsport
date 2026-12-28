@@ -1,0 +1,104 @@
+namespace rig_view
+
+/// Host-owned slots: Rapier world, body, target corner, gait ticks, launch count.
+@export("relay_abi")
+pub fn relay_abi() -> u32 { 65536 }
+
+@export("relay_open")
+pub fn relay_open(mut state: [u32], path: [f32]) -> i32 {
+    if state.len != 5 || state[0] != 0 || path.len < 4 || path.len % 2 != 0 { return -1 }
+    provide { physics.Solver } {
+        let w = physics.Solver.create(0.0, -9.81, 0.0)
+        if w == 0 { return -2 }
+        let floor = physics.Solver.insert(w, 0, 1, 0.0,-0.5,0.0, 6.0,0.5,6.0,
+            0,0,1,1,0,0,0.0,0.0,1.0,0)
+        let body = physics.Solver.insert(w, 1, 0, path[0],0.25,path[1], 0.25,0.0,0.0,
+            0,1,1,1,0,0,0.0,0.0,1.0,0)
+        if floor == 0 || body == 0 {
+            let closed = physics.Solver.close(w)
+            return -2
+        }
+        state[0] = w
+        state[1] = body
+        state[2] = 1
+        state[3] = 0
+        state[4] = 0
+        return 1
+    }
+}
+
+@export("relay_close")
+pub fn relay_close(mut state: [u32]) -> i32 {
+    if state.len != 5 || state[0] == 0 { return -1 }
+    provide { physics.Solver } {
+        if physics.Solver.close(state[0]) == 0 { return -2 }
+        state[0] = 0
+        return 1
+    }
+}
+
+/// The app chooses the control, the host supplies the ordered event stream.
+@export("relay_key")
+pub fn relay_key(code: i32, held: u32, tag: i32, key: i32, stamp: u64) -> u32 {
+    let b = input.Button { code, held: held == 1 }
+    if input.decode(tag,key,0,0u64,stamp) is .Some(event) { input.sample(mut b,event) }
+    if b.presses > 0 { 3 } else if b.held { 1 } else { 0 }
+}
+
+/// Advance one fixed tick. Return 3 at the red gate, 2 on delivery, 1 in transit.
+@export("relay_step")
+pub fn relay_step(mut state: [u32], path: [f32], jump: u32) -> i32 {
+    if state.len != 5 || state[0] == 0 || path.len < 4 || path.len % 2 != 0 { return -1 }
+    let i = state[2].to_u64()*2
+    if i >= path.len { return 2 }
+    provide { physics.Solver } {
+        let w = state[0]
+        let b = state[1]
+        let x = physics.Solver.component(w,b,0)
+        let dx = path[i] - x
+        let dz = path[i+1] - physics.Solver.component(w,b,2)
+        let dist = std.f32.sqrt(dx*dx + dz*dz)
+        if dist < 0.025 {
+            state[2] += 1
+            if i+2 == path.len { return 2 }
+            return 1
+        }
+        let vy = physics.Solver.component(w,b,4)
+        if jump == 1 && physics.Solver.component(w,b,1) < 0.26 && vy.abs() < 0.2 {
+            vy = 3.0
+            state[4] += 1
+        }
+        // The route crosses a red strip at x=0. Hold short until airborne.
+        if x > -0.30 && x < -0.10 && physics.Solver.component(w,b,1) < 0.27 && vy.abs() < 0.2 {
+            return 3
+        }
+        let speed = 1.1 / dist
+        if physics.Solver.velocity(w,b,dx*speed,vy,dz*speed) == 0 ||
+            physics.Solver.step(w,1.0/60.0,1) == 0 { return -2 }
+        state[3] += 1
+        return 1
+    }
+}
+
+/// Transform the freshly skinned vertices. Ground and route geometry stay fixed.
+@export("relay_place")
+pub fn relay_place(state: [u32], mut vertices: [gfx.LitVertex]) -> i32 {
+    if state.len != 5 || state[0] == 0 || vertices.len == 0 { return -1 }
+    provide { physics.Solver } {
+        let w = state[0]
+        let b = state[1]
+        let x = physics.Solver.component(w,b,0)
+        let y = physics.Solver.component(w,b,1)-0.25
+        let z = physics.Solver.component(w,b,2)
+        let vx = physics.Solver.component(w,b,3)
+        let vz = physics.Solver.component(w,b,5)
+        let length = std.f32.sqrt(vx*vx+vz*vz)
+        let c = if length > 0.01 { vz/length } else { 1.0 }
+        let s = if length > 0.01 { vx/length } else { 0.0 }
+        for i in 0..vertices.len {
+            let p = vertices[i].position
+            vertices[i].position = [x+0.53*(c*p[0]+s*p[2]),y+0.53*p[1],z+0.53*(c*p[2]-s*p[0])]
+        }
+        return 1
+    }
+}

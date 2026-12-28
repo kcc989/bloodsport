@@ -4,6 +4,7 @@ The normal Linux pull request job runs `scripts/bootstrap.sh` and
 `scripts/check.sh`. The manual suite runs those default checks after
 bootstrap, then adds native libraries and a headless browser. It does not
 publish a site or require a display.
+The full script defaults to a 900-second GNU timeout. Override it with `BLOODSPORT_FULL_TIMEOUT` for slower machines.
 The default job also typechecks the alternate browser manifests in isolation
 so renamed physics services are caught without a Rust build.
 
@@ -39,6 +40,7 @@ Each browser test uses a disposable local fixture.
 | Navigation and animation | `blood run nav_demo.main` and `blood run demo.main` after default checks | Detour obstacle route, Bloodshot poses, deformation and caller-owned draw records. No crowd simulation. |
 | Browser navigation | `examples/nav-web/run.sh` | Locked npm dependencies, local Recast bake and Detour WASM corner queries under Chromium. |
 | Combined scene | `examples/interactive-platform/build.sh`, `node examples/interactive-platform/test.mjs`, then `python3 examples/interactive-platform/check_web.py` | Rapier with keyboard, pause, resize, touch and WebGPU canvas checks. No physical controller or display. |
+| Relay | `examples/relay/build.sh` and `python3 examples/relay/check_web.py` | U-shaped Detour route, physical jump, application gate, skinned rendering, optional Web Audio source scheduling and reset. |
 | Replay | `python3 tools/cli/test_cli.py` and `python3 tools/cli/test_adapter.py` | Native record, restore, inspection and mismatch handling. |
 | Native graphics | `examples/draw/build.sh`, then `python3 tools/cli/test_capture.py` | wgpu-native offscreen readback and comparison on software Vulkan. No physical GPU timing or window presentation. |
 | Browser graphics | `python3 examples/draw/check_web.py` after draw build | WebGPU canvas pixel checks and pointer movement in Chromium. |
