@@ -1,0 +1,84 @@
+namespace input
+
+/// Distinct from the BSIR layout version. A checked file ends with 12 bytes:
+/// BSIC, little-endian 1.0, IEEE CRC-32 over exactly the preceding BSIR bytes.
+pub fn checksum_version() -> u32 { 0x10000u32 }
+
+pub fn write_checksum(data:[u8],mut trailer:[u8]) -> bool {
+    if trailer.len()!=12 || recording_count(data) is .None { return false }
+    let crc = std.hash.crc32(data)
+    std.bytes.store_u32_le_slice(mut trailer,0,0x43495342u32)
+    std.bytes.store_u32_le_slice(mut trailer,4,checksum_version())
+    std.bytes.store_u32_le_slice(mut trailer,8,crc)
+    true
+}
+
+@derive(Copy, Eq)
+pub enum Integrity { Valid, Missing, Version, Corrupt }
+
+/// Check transport integrity only. Preflight the unwrapped bytes before use.
+pub fn verify_checksum(file:[u8]) -> Integrity {
+    if file.len()<28 { return .Missing }
+    let n = file.len()-12
+    if std.bytes.load_u32_le(file,n)!=0x43495342u32 { return .Missing }
+    if std.bytes.load_u32_le(file,n+4)!=checksum_version() { return .Version }
+    if std.bytes.load_u32_le(file,n+8)!=std.hash.crc32(file[0..n]) { return .Corrupt }
+    .Valid
+}
+
+@derive(Copy)
+pub enum Validation {
+    Ready { count:u32 }
+    Incompatible { report:Preflight }
+    Rejected { index:u32 }
+}
+
+/// Pure caller predicate. No callbacks run if any part of the file fails preflight.
+pub fn validate_payloads<T>(data:[u8],allowed:u32,policy:T,
+    accept:fn(T,Recorded)->bool) -> Validation {
+    let report = preflight(data,allowed)
+    if !(report.status is .Ready) { return .Incompatible {report} }
+    for i in 0u32..report.count {
+        let .Some(row) = recorded(data,i) else { return .Rejected {index:i} }
+        if !accept(policy,row) { return .Rejected {index:i} }
+    }
+    .Ready {count:report.count}
+}
+
+priv fn accepts_source(limit:u32,row:Recorded) -> bool { row.source<=limit }
+
+test "payload callback runs after structural validation and checks all sources" {
+    let data = [0u8;80]
+    assert begin_recording(mut data)
+    assert record(mut data,1,Event {kind:.Down,t_ns:0})==48
+    assert record(mut data,3,Event {kind:.Up,t_ns:1})==80
+    assert validate_payloads(data,recording_tags(),3u32,accepts_source) is .Ready(_)
+    if validate_payloads(data,recording_tags(),1u32,accepts_source) is .Rejected(i) {
+        assert i==1
+    } else { assert false }
+    data[68] = 255
+    assert validate_payloads(data,recording_tags(),0u32,accepts_source) is .Incompatible(_)
+    let out = [77u8;12]
+    assert !write_checksum(data,mut out)
+    for i in 0..12 { assert out[i]==77 }
+}
+
+test "truncations and every single-bit change to a checked recording fail" {
+    let file = [0u8;60]
+    assert begin_recording(mut file)
+    assert record(mut file,1,Event {kind:.Down,a:44,t_ns:7})==48
+    let trailer = [0u8;12]
+    assert write_checksum(file[0..48],mut trailer)
+    for i in 0..12 { file[48+i] = trailer[i] }
+    assert verify_checksum(file) is .Valid
+    for i in 0..60 {
+        assert !(verify_checksum(file[0..i]) is .Valid)
+        for bit in 0..8 {
+            let old = file[i]
+            file[i] = old ^ (1u8 << bit.to_u8())
+            assert !(verify_checksum(file) is .Valid)
+            file[i] = old
+        }
+    }
+    assert verify_checksum(file) is .Valid
+}
