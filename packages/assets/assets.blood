@@ -54,3 +54,26 @@ pub fn load_external_mesh(json: [u8], uri: str, bin: [u8], key: Primitive)
     -> bloodshot.Mesh3D fails { bloodshot.Error } {
     bloodshot.external_primitive(json,uri,bin,key.mesh,key.part)?
 }
+
+/// Cook tightly packed, top-first, straight-alpha RGBA8 rows without I/O.
+pub fn cook_rgba(width:u32, height:u32, rgba:[u8]) -> Vec<u8> fails { bloodshot.Error } {
+    bloodshot.encode_texture(width,height,rgba)?
+}
+
+/// Verify BMAS layout and payload hash. Retain the original bytes during use.
+pub fn load_texture(bytes:[u8]) -> bloodshot.TextureView fails { bloodshot.Error } {
+    bloodshot.verify_texture(bytes)?
+}
+
+test "BMAS RGBA8 checks payload, size and format" {
+    let bytes = cook_rgba(1,1,[1u8,2,3,4])?
+    let view = load_texture(bytes.view_of())?
+    assert view.offset == 64 && view.length == 4 && bytes[view.offset+3] == 4u8
+    for i in [0u64,4,6,8,12,16,20,24,32,64] {
+        bytes[i] = bytes[i]^1u8
+        let invalid = try { let _ = load_texture(bytes.view_of())?; false }
+            catch { bloodshot.Error { .. } => true }
+        assert invalid
+        bytes[i] = bytes[i]^1u8
+    }
+}

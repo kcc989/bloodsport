@@ -1,0 +1,11 @@
+namespace texture_bridge
+
+@export("verify_bmas")
+pub fn verify(source:[u8], manifest:[u8], bytes:[u8], mut out:[u32]) -> u32 {
+    if out.len < 2 { return 0 }
+    let info = try { assets.verify_cook(source,manifest,bytes)? }
+        catch { bloodshot.Error { .. } => return 0 }
+    out[0] = info.width
+    out[1] = info.height
+    1
+}
