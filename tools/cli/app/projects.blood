@@ -7,8 +7,10 @@ priv enum Protocol { Native, Headless, Browser }
 /// A project folder and the parts of its `bloodsport.json` that these commands use.
 priv struct Project {
     folder: str,
+    name: str,
     entry: str,
     protocol: Protocol,
+    config: std.json.Value,
 }
 
 priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
@@ -44,7 +46,7 @@ priv fn protocol_of(config: std.json.Value) -> Option<Protocol> {
 }
 
 priv fn invalid_schema(move message: str) -> Problem {
-    Problem { message, code: "invalid_schema", details: Details {} }
+    Problem { message, code: "invalid_schema", details: facts([]) }
 }
 
 /// Checks the stream names, kinds and types that a project registers.
@@ -102,8 +104,9 @@ priv fn registration(config: std.json.Value) -> (str, Protocol) fails { Problem 
 
 priv fn open_project(path: str) -> Project needs { std.sys.Fs } fails { Problem } {
     let folder = resolve(path)?
-    let (entry, protocol) = registration(read_json(std.path.join(folder, "bloodsport.json"))?)?
-    Project { folder, entry, protocol }
+    let config = read_json(std.path.join(folder, "bloodsport.json"))?
+    let (entry, protocol) = registration(config)?
+    Project { folder, name: text(config, "name"), entry, protocol, config }
 }
 
 /// Copies the headless examples and their packages into `folder`, away from the other members.
@@ -112,7 +115,11 @@ priv fn stage_examples(root: str, folder: str) needs { std.sys.Fs } fails { Prob
         "examples/custom-world", "examples/platformer", "extras/action", "extras/clock",
         "extras/replay", "extras/world", "tools/cli/dispatch", "tools/inspector",
     ]
-    for member in members { let _ = copy_sources("$root/$member", "$folder/$member")? }
+    stage_members(root, folder, members)?
+}
+
+priv fn stage_members(root: str, folder: str, members: Vec<str>) needs { std.sys.Fs } fails { Problem } {
+    for path in members { let _ = copy_sources("$root/$path", "$folder/$path")? }
     write_text("$folder/workspace.blood", workspace_manifest(members))?
 }
 
@@ -155,20 +162,18 @@ priv fn run_native(path: str, observed: bool) needs {
         fail Problem {
             message: "this program exposes no replay or inspection hooks",
             code: "unsupported_capability",
-            details: Details { protocol: .Some("native") },
+            details: facts([("protocol", word("native"))]),
         }
     }
     let ending = build_and_run(project)?
     let status = ending.status
     if status != 0 {
         // The caller asked for the stop, so end in the same way as the program.
-        if ending.signal is .Some(signal) {
-            send(std.sys.Process.pid(), signal)?
-        }
+        if ending.signal is .Some(signal) { fail interrupted(signal) }
         fail Problem {
             message: "the program ended with exit $status",
             code: "process_failed",
-            details: Details { tool: .Some("program"), tool_exit: .Some(status) },
+            details: facts([("tool", word("program")), ("tool_exit", std.json.Value.from_i64(status))]),
         }
     }
 }

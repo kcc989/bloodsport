@@ -1,0 +1,73 @@
+/// Assertions on the observations of a tick, for scenarios and breakpoints.
+namespace bs_cli
+
+/// One `expect` row and its result.
+priv struct Finding { tick: u64, stream: str, rule: str, pass: bool }
+
+/// Checks a row: a tick below `ticks`, a registered stream, and either `values` or `within`.
+priv fn check_assertion(row: std.json.Value, ticks: u64, schema: std.json.Value) fails { Problem } {
+    let tick = whole(row, "tick") ?? ticks
+    let known = member(schema, "streams")?.get_view(text(row, "stream")).is_some()
+    if !row.is_object() || row.len() != 3 || tick >= ticks || !known { fail problem("invalid scenario assertion") }
+    if row.get_view("within") is .Some(bounds) {
+        if !bounds.is_array() || bounds.len() != 2 { fail problem("invalid assertion range") }
+        let (low, high) = range_of(bounds)?
+        if !(low <= high) { fail problem("invalid assertion range") }
+    } else if row.get_view("values") is .Some(values) {
+        if !values.is_array() { fail problem("expected ordered assertion values") }
+    } else {
+        fail problem("invalid scenario assertion")
+    }
+}
+
+priv fn range_of(bounds: std.json.Value) -> (f64, f64) fails { Problem } {
+    let found = list_of(bounds)?
+    let .Some(low) = found[0].as_f64() else { fail problem("invalid assertion range") }
+    let .Some(high) = found[1].as_f64() else { fail problem("invalid assertion range") }
+    (low, high)
+}
+
+/// The values of `stream` in a tick, in order.
+priv fn values_of(sample: std.json.Value, stream: str) -> std.json.Value fails { Problem } {
+    let out: Vec<std.json.Value> = []
+    let rows = list_of(member(sample, "streams")?)?
+    for i in 0..rows.len() {
+        if text(rows[i], "stream") == stream { out.push(member(rows[i], "value")?.to_owned()) }
+    }
+    array(out)
+}
+
+priv fn holds(row: std.json.Value, sample: std.json.Value) -> bool fails { Problem } {
+    let actual = values_of(sample, text(row, "stream"))?
+    if row.get_view("within") is .Some(bounds) {
+        let (low, high) = range_of(bounds)?
+        let found = list_of(actual)?
+        if found.len() != 1 { return false }
+        return if found[0].as_f64() is .Some(value) { low <= value && value <= high } else { false }
+    }
+    same(actual, member(row, "values")?)
+}
+
+/// A registered scenario: its inputs and its assertions.
+priv fn scenario_named(config: std.json.Value, name: str) -> (std.json.Value, std.json.Value) fails { Problem } {
+    let missing = "expected a registered scenario with assertions"
+    let .Some(all) = config.get_view("scenarios") else { fail problem(missing) }
+    let .Some(case) = all.get_view(name) else { fail problem(missing) }
+    let inputs = member(case, "inputs")?
+    let expect = member(case, "expect")?
+    if list_of(expect)?.len() == 0 { fail problem(missing) }
+    let ticks = list_of(inputs)?.len()
+    if ticks < 1 || ticks > MAX_TICKS { fail problem("invalid scenario commands") }
+    (inputs.to_owned(), expect.to_owned())
+}
+
+priv fn evaluate(expect: std.json.Value, ticks: Vec<std.json.Value>) -> Vec<Finding> fails { Problem } {
+    let rows = list_of(expect)?
+    let out: Vec<Finding> = []
+    for i in 0..rows.len() {
+        let tick = whole(rows[i], "tick") ?? 0
+        let rule = if rows[i].get_view("within").is_some() { "within" } else { "values" }
+        out.push(Finding { tick, stream: text(rows[i], "stream"), rule, pass: holds(rows[i], ticks[tick])? })
+    }
+    out
+}
