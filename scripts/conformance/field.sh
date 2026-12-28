@@ -30,7 +30,8 @@ for directory in packages backends vendor; do
 done
 cd "$stage/project"
 timeout 120s examples/draw/field/build.sh
-timeout 60s examples/draw/field/native.sh
-timeout 90s python3 examples/draw/field/check.py
+# Bound the enlarged gallery separately from compiler and archive time.
+timeout 120s examples/draw/field/native.sh
+timeout 180s python3 examples/draw/field/check.py
 timeout 60s python3 "$root/scripts/sdk.py" "$kit" --audit "$stage/sdk" "${selection[@]}" > "$stage/after.json"
 cmp "$stage/lock.json" "$stage/after.json"

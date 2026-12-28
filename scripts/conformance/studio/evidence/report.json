@@ -1,0 +1,45 @@
+{
+  "native_prepare_ns": 23699588,
+  "native_timeline_ns": 641704,
+  "native_draw_ns": [
+    143470846,
+    109112111,
+    218776157,
+    187822339,
+    47628055,
+    266652290
+  ],
+  "browser_prepare_ms": 149.90000000223517,
+  "browser_timeline_ms": 18.400000002235174,
+  "browser_draw_ms": [
+    124.2,
+    139.6,
+    833.9,
+    230.3,
+    93.7,
+    191.1
+  ],
+  "rgb8_max": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    0
+  ],
+  "changed_pixels": [
+    59288,
+    0,
+    59890,
+    87163,
+    2589,
+    390971
+  ],
+  "landing_ticks": [
+    44,
+    84
+  ],
+  "chromium": "156.0.8078.79",
+  "revision": "05abe24444511d2eaf3805bfd66ba51dec58d7d6",
+  "archive_sha256": "1d3ada03f2581977a4ec1e6c8889d7c68e0abb3f8bdaa69f770933395adbd37f"
+}

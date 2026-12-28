@@ -1,0 +1,57 @@
+namespace studio
+
+@export("studio_validate")
+pub fn validate(mut slots:[gfx.Command],ops:[gfx.Command],payload:[u8],shaders:u32) -> u32 {
+    if gfx.validate_stream(mut slots,ops,payload,shaders) {1} else {0}
+}
+
+// Retain one model, two uniforms, HDR + depth, an outlined HDR intermediate,
+// and three pipeline/group pairs. No resources are created per frame.
+@export("studio_open")
+pub fn create(mut ops:[gfx.Command]) -> u32 {
+    if ops.len<14 { return 0 }
+    ops[0]=gfx.buffer(1,gfx.BufferDesc {bytes:2903664})
+    ops[1]=gfx.buffer(2,gfx.BufferDesc {bytes:48,uniform:true})
+    ops[2]=gfx.buffer(3,gfx.BufferDesc {bytes:32,uniform:true})
+    ops[3]=gfx.hdr_texture(4,768,512)
+    ops[4]=gfx.depth_texture(5,768,512)
+    ops[5]=gfx.hdr_texture(6,768,512)
+    ops[6]=gfx.pass_pipeline(7,gfx.PassPipeline {shader:0,depth:true,offscreen:true,hdr:true})
+    ops[7]=gfx.typed_group(8,gfx.BindDesc {pipeline:7,resources:[1,2,0,0]},[.Storage,.Uniform,.Empty,.Empty])
+    ops[8]=gfx.pass_pipeline(9,gfx.PassPipeline {shader:1,offscreen:true,hdr:true})
+    ops[9]=gfx.outline_group(10,gfx.OutlineInputs {pipeline:9,color:4,depth:5,uniform:3})
+    ops[10]=gfx.render_pipeline(11,2)
+    ops[11]=gfx.typed_group(12,gfx.BindDesc {pipeline:11,resources:[6,0,0,0]},[.HDR2D,.Empty,.Empty,.Empty])
+    ops[12]=gfx.upload(1,0,0,2903664)
+    ops[13]=gfx.finish()
+    14
+}
+
+@export("studio_draw")
+pub fn frame(mut ops:[gfx.Command],mut data:[u32],rows:[f32],tick:u32,ink:u32,exposure:u32) -> u32 {
+    if ops.len<10 || data.len<20 || rows.len!=1440 || tick>=120 || ink>4 || exposure<25 || exposure>300 { return 0 }
+    let j=tick.to_u64()*12
+    for i in 0..11 { data[i]=rows[j+i].to_bits() }
+    data[11]=(exposure.to_f32()/100.0).to_bits()
+    ops[0]=gfx.upload(2,0,0,48)
+    ops[1]=gfx.outline_style(mut data,3,48,gfx.OutlineStyle {ink:[0.006,0.009,0.026],
+        radius:if ink==0 {1} else {ink},opacity:if ink==0 {0.0} else {1.0},threshold:0.014,feather:0.018})
+    ops[2]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:4},
+        depth:gfx.DepthAttachment {target:5}})
+    ops[3]=gfx.render(gfx.Render {group:8,vertices:12447})
+    ops[4]=gfx.end_pass()
+    ops[5]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:6}})
+    ops[6]=gfx.outline_draw(10,768,512)
+    ops[7]=gfx.end_pass()
+    ops[8]=gfx.render_matched(gfx.Render {group:12,vertices:3},768,512)
+    ops[9]=gfx.finish_at(768,512)
+    10
+}
+
+@export("studio_close")
+pub fn close(mut ops:[gfx.Command]) -> u32 {
+    if ops.len<13 { return 0 }
+    for i in 0..12 { ops[i]=gfx.dispose((12-i).to_u32()) }
+    ops[12]=gfx.finish()
+    13
+}

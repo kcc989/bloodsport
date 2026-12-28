@@ -1,0 +1,81 @@
+namespace studio
+
+// A short filtered noise impact. The caller owns the PCM and playback clock.
+priv fn impact(x:f32, mut pcm:[f32]) -> bool {
+    let source=bloodsport.audio.Emitter { position:bloodsport.audio.Position {x,z:0.85} }
+    let .Some(gain)=bloodsport.audio.gain_at(bloodsport.audio.Listener {},source) else { return false }
+    let seed=17u32
+    let low=0.0f32
+    for i in 0..4800 {
+        seed=(seed*251+17)%65521
+        low=0.94*low+0.06*(seed.to_f32()/32768.0-1.0)
+        let env=1.0-i.to_f32()/4800.0
+        let sample=low*env*env
+        pcm[2*i]=sample*gain.left
+        pcm[2*i+1]=sample*gain.right
+    }
+    true
+}
+
+// 120 fixed steps on one input tape. The caller decides when to run it.
+priv fn run(w:physics.World,keys:[u8],mut rows:[f32],mut pcm:[f32]) -> u32
+    needs { physics.Solver } fails { std.NotFound } {
+    let floor=w.add(physics.Description {motion:.Fixed,shape:.Box {half:physics.Vector {x:4.0,y:0.2,z:2.0}},
+        position:physics.Vector {y:-0.2}}).get()?
+    let body=w.add(physics.Description {motion:.Dynamic,shape:.Ball {radius:0.2},
+        position:physics.Vector {x:-0.80,y:0.2},material:physics.Material {friction:0.0}}).get()?
+    let lights=[
+        gfx.LocalLight {position:[-1.6,1.9,0.8],intensity:[6.0,1.85,0.52]},
+        gfx.LocalLight {position:[1.6,1.9,0.8],intensity:[0.35,3.5,6.0]}
+    ]
+    let picked=[gfx.LightSelection {}]
+    let button=input.Button {code:44}
+    let air=false
+    let landed=0u32
+    for i in 0..pcm.len { pcm[i]=0.0 }
+    for t in 0..120 {
+        if keys[t]>1 { return 0 }
+        input.reset_edges(mut button)
+        input.sample(mut button,input.Event {kind:if keys[t]==1 { .Down } else { .Up },a:44,t_ns:t*16666667})
+        let jump=button.presses>0 && w.pair(body,floor)==.Contact
+        let vy=w.velocity(body).get()?.y
+        if !w.set_velocity(body,physics.Vector {x:0.8,y:if jump {2.7} else {vy}}) ||
+           !w.step(1.0/60.0,1) { return 0 }
+        let p=w.position(body).get()?
+        let grounded=w.pair(body,floor)==.Contact && !jump
+        if jump { air=true }
+        if air && grounded {
+            if landed!=0 || !impact(p.x,mut pcm) { return 0 }
+            landed=t.to_u32()
+            air=false
+        }
+        let h=p.y-0.2
+        if !gfx.select_lights(mut picked,lights,gfx.LightBudget {
+            low:[p.x-0.4,h,-0.3],high:[p.x+0.4,h+2.0,0.3],capacity:1
+        }) || picked[0].count!=1 { return 0 }
+        let lamp=lights[picked[0].indices[0]]
+        let j=12*t
+        rows[j]=p.x
+        rows[j+1]=h
+        rows[j+2]=(t%48).to_f32()
+        rows[j+3]=if grounded {1.0} else {0.0}
+        for i in 0..3 {
+            rows[j+4+i]=lamp.position[i]
+            rows[j+8+i]=lamp.intensity[i]
+        }
+        rows[j+7]=if landed>0 { std.f32.max(0.0,1.0-(t.to_f32()-landed.to_f32())/12.0) } else {0.0}
+        rows[j+11]=p.y
+    }
+    landed+1
+}
+
+@export("studio_motion")
+pub fn motion(keys:[u8],mut rows:[f32],mut pcm:[f32]) -> u32 {
+    if keys.len!=120 || rows.len!=1440 || pcm.len!=9600 { return 0 }
+    provide { physics.Solver } {
+        let .Some(w)=physics.World.create(physics.Vector {y:-9.81}) else { return 0 }
+        let n=try { run(w,keys,mut rows,mut pcm)? } catch { _=>0u32 }
+        if !w.close() { return 0 }
+        n
+    }
+}
