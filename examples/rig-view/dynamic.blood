@@ -1,0 +1,133 @@
+namespace rig_view
+
+priv struct CrowdRig {
+    skin:bloodshot.SkinAsset
+    boxes:[gfx.JointBox;41]
+}
+
+/// Keep the same immutable mesh and pose data for the life of the application.
+@export("rig_dynamic_open")
+pub fn dynamic_open(data:[u8]) -> u64 {
+    let (skin,shape)=try { assets.load_morph_skin(data,50,0,.Some(0))? } catch { _ => return 0 }
+    if shape.vertices!=3716 || skin.mesh.positions.len()!=3716 || skin.influences.len()!=3716 ||
+        shape.targets.len()!=2 || skin.joints.len()!=41 || skin.nodes.len()>128 { return 0 }
+    let boxes=[gfx.JointBox {};41]
+    for i in 0..3716 {
+        let row=skin.influences[i]
+        let ids=[0u32;4]
+        for k in 0..4 { ids[k]=row.joints[k].to_u32() }
+        let margin=[0.0f32;3]
+        for j in 0..2 {
+            if shape.targets[j].positions.len()!=3716 { return 0 }
+            let d=pack(shape.targets[j].positions[i])
+            for a in 0..3 { margin[a]+=d[a].abs()*2.0 }
+        }
+        if !gfx.include_skin(mut boxes,pack(skin.mesh.positions[i]),margin,ids,row.weights) { return 0 }
+    }
+    let rig=CrowdRig {skin:move skin,boxes}
+    match std.hot.try_box_new_shared<CrowdRig>(move rig) {
+        .Ok(key) => key,
+        .Err(_) => 0,
+    }
+}
+
+@export("rig_dynamic_close")
+pub fn dynamic_close(key:u64) { let _=std.hot.try_box_drop<CrowdRig>(key) }
+
+/// Two shared poses for two distance bands. Evaluate at the caller's continuous
+/// blend fraction, then construct support from the exact rendered palette.
+priv fn live_palette(skin:bloodshot.SkinAsset,t:f32,mut out:[gfx.Joint]) fails { animation.SkinError } {
+    let start=[animation.LocalPose {translation:bloodshot.v3(0.0,0.0,0.0)};128]
+    let end=start
+    let blended=start
+    let n=skin.nodes.len()
+    animation.sample_locals(skin,0.04+t*0.32,mut start)?
+    animation.sample_locals(skin,0.51+t*0.27,mut end)?
+    animation.blend_locals(start[0..n],end[0..n],t,[],mut blended)?
+    let world=[bloodshot.Transform3D {};128]
+    let palette=[bloodshot.Transform3D {};41]
+    animation.pose_skin(skin,blended,mut world,mut palette)?
+    for j in 0..41 {
+        let rows=animation.joint_rows(palette[j])?
+        let a=rows[0]
+        let b=rows[1]
+        let c=rows[2]
+        for k in 0..4 {
+            a[k]*=0.21
+            b[k]*=0.18+0.12*t
+            c[k]*=0.21
+        }
+        out[j]=gfx.Joint {x:a,y:b,z:c}
+    }
+}
+
+/// Mode 0 is the full reference, 1 selects both volumes, 2 deliberately
+/// ignores casters for the negative control. Mode 3 uses previous visibility.
+@export("rig_dynamic")
+pub fn dynamic(key:u64,mut spheres:[gfx.Sphere],mut ids:[u32],mut joints:[gfx.Joint],
+    mut weights:[f32],mut view:[gfx.LitView],mut stats:[u32],count:u32,nearby:u32,
+    t:f32,mode:u32,previous:u32,probe:u32) -> u32 {
+    let .Some(rig)=std.hot.try_box_take<CrowdRig>(key) else { return 0 }
+    defer { std.hot.box_put<CrowdRig>(key,move rig) }
+    let n=count.to_u64()
+    if (count!=50 && count!=200) || (nearby!=20 && nearby!=50) || nearby>count || mode>3 ||
+        !(t>=0.0 && t<=1.0) || spheres.len<n || ids.len<n || joints.len<n*41 ||
+        weights.len<n*2 || view.len==0 || stats.len<2 { return 0 }
+    let pan=t*1.8
+    let center=bloodshot.v3(pan,0.21,0.0)
+    let eye=center.add(bloodshot.v3(0.0,3.6,4.5))
+    let f=center.sub(eye).unit()
+    let up=bloodshot.v3(1.0,0.0,0.0).cross(f)
+    let camera=gfx.Camera {right:[1.0,0.0,0.0,1.378125],up:[up.x,up.y,up.z,2.45],
+        forward:[f.x,f.y,f.z,0.1],eye:[eye.x,eye.y,eye.z,30.0]}
+    view[0]=gfx.LitView {camera,sun:[-0.6,1.0,0.55,4.0],focus:[0.0,0.21,0.0,0.0],
+        stride:3716,instances:count,shadows:1,joints:41}
+    let zero=[0.0f32;4]
+    let bank=[gfx.Joint {x:zero,y:zero,z:zero};82]
+    let support=[gfx.Sphere {center:[0.0;3],radius:-1.0};2]
+    let times=[t,1.0-t]
+    let filter=mode==1 || mode==2 || (mode==3 && gfx.probe_visibility(count,previous,90,probe!=0))
+    for b in 0..2 {
+        try { live_palette(rig.skin,times[b],mut bank[b*41..b*41+41])? } catch { _ => return 0 }
+        if mode!=3 || filter {
+            if gfx.pose_sphere(rig.boxes,bank[b*41..b*41+41],0.001) is .Some(s) { support[b]=s }
+            else { return 0 }
+        }
+    }
+    let origins=[[0.0f32;3];200]
+    for i in 0..n {
+        let b=i/(n/2)
+        let slot=(i%(n/2))*2+b
+        let offset=if slot<nearby.to_u64() {
+            bloodshot.v3(((slot%10).to_f32()-4.5)*0.46,0.0,
+                ((slot/10).to_f32()-2.0)*0.35+if b==0 { 0.55 } else { -0.55 })
+        } else if slot==nearby.to_u64() { bloodshot.v3(-1.5,3.1,0.5) }
+        else if slot==nearby.to_u64()+1 { bloodshot.v3(10.4-t*2.2,0.0,-7.3) }
+        else { bloodshot.v3(15.0+slot.to_f32()*0.12,0.0,0.0) }
+        origins[i]=pack(offset)
+        spheres[i]=gfx.Sphere {center:pack(offset.add(vec(support[b].center))),radius:support[b].radius}
+    }
+    if filter {
+        let selection=view[0]
+        if mode==2 { selection.shadows=0 }
+        if gfx.compact_visible(selection,spheres[0..n],mut ids) is .Some(k) { view[0].instances=k }
+        else { return 0 }
+    } else { for i in 0..n { ids[i]=i.to_u32() } }
+    stats[0]=0
+    stats[1]=if filter { 1u32 } else { 0u32 }
+    for k in 0..view[0].instances.to_u64() {
+        let i=ids[k].to_u64()
+        let b=i/(n/2)
+        if b==0 { stats[0]+=1 }
+        for j in 0..41 {
+            let row=bank[b*41+j]
+            row.x[3]+=origins[i][0]
+            row.y[3]+=origins[i][1]
+            row.z[3]+=origins[i][2]
+            joints[k*41+j]=row
+        }
+        weights[2*k]=times[b]*4.0-2.0
+        weights[2*k+1]=2.0-times[b]*4.0
+    }
+    1
+}

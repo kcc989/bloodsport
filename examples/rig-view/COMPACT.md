@@ -1,5 +1,7 @@
 # Visible instance submission
 
+See [continuous pose bounds](DYNAMIC.md) for blended animation, moving cameras, mixed geometry detail and adaptive selection.
+
 ![50 visible characters in a 1,000-instance scene](evidence/compact.png)
 
 Each instance uses the [CC0 KayKit mesh](CHARACTER.md) with 3,716 vertices,

@@ -1,0 +1,105 @@
+namespace gfx
+
+/// Bind-space support of one joint. Start with a zeroed array per mesh.
+@derive(Copy)
+pub struct JointBox {
+    pub low:[f32;3]=[0.0;3]
+    pub high:[f32;3]=[0.0;3]
+    pub used:bool=false
+}
+
+/// Include the entire morph interval in every positive-weight joint.
+/// A safe margin per axis is sum(abs(target_delta)*max_abs_weight).
+pub fn include_skin(mut boxes:[JointBox],position:[f32;3],margin:[f32;3],
+    ids:[u32;4],weights:[f32;4]) -> bool {
+    let sum=0.0f32
+    for j in 0..4 {
+        if ids[j].to_u64()>=boxes.len || !(weights[j]>=0.0 && weights[j]<=1.0) { return false }
+        sum+=weights[j]
+    }
+    if (sum-1.0).abs()>0.0001 { return false }
+    for a in 0..3 {
+        if !(margin[a]>=0.0) || !std.f32.is_finite(position[a].abs()+margin[a]) { return false }
+    }
+    for j in 0..4 {
+        if weights[j]==0.0 { continue }
+        let i=ids[j].to_u64()
+        for a in 0..3 {
+            let lo=position[a]-margin[a]
+            let hi=position[a]+margin[a]
+            if !boxes[i].used || lo<boxes[i].low[a] { boxes[i].low[a]=lo }
+            if !boxes[i].used || hi>boxes[i].high[a] { boxes[i].high[a]=hi }
+        }
+        boxes[i].used=true
+    }
+    true
+}
+
+/// Supply the final palette used by the shader, after blending and IK.
+/// Each normalized skin position lies in the convex hull of these boxes.
+/// Padding is in output space and must cover numerical and application error.
+pub fn pose_sphere(boxes:[JointBox],palette:[Joint],padding:f32) -> Option<Sphere> {
+    if boxes.len!=palette.len || !(padding>=0.0) { return .None }
+    let result=JointBox {}
+    for i in 0..boxes.len {
+        let b=boxes[i]
+        if !b.used { continue }
+        let rows=[palette[i].x,palette[i].y,palette[i].z]
+        for axis in 0..3 {
+            let row=rows[axis]
+            let lo=row[3]
+            let hi=lo
+            for a in 0..3 {
+                if !(b.low[a]<=b.high[a]) { return .None }
+                let x=b.low[a]*row[a]
+                let y=b.high[a]*row[a]
+                if !std.f32.is_finite(x) || !std.f32.is_finite(y) { return .None }
+                lo+=std.num.min<f32>(x,y)
+                hi+=std.num.max<f32>(x,y)
+            }
+            if !std.f32.is_finite(lo) || !std.f32.is_finite(hi) { return .None }
+            if !result.used || lo<result.low[axis] { result.low[axis]=lo }
+            if !result.used || hi>result.high[axis] { result.high[axis]=hi }
+        }
+        result.used=true
+    }
+    if !result.used { return .None }
+    let center=[0.0f32;3]
+    let extent=center
+    for a in 0..3 {
+        center[a]=result.low[a]*0.5+result.high[a]*0.5
+        extent[a]=std.num.max<f32>(center[a]-result.low[a],result.high[a]-center[a])
+    }
+    if enclose_xyz([0.0;3],extent,padding) is .Some(s) {
+        return .Some(Sphere {center,radius:s.radius})
+    }
+    .None
+}
+
+/// Optional caller-owned policy. A dense previous frame can skip selection
+/// entirely. Periodic probes let a changing scene re-enable compaction.
+pub fn probe_visibility(total:u32,previous:u32,threshold_percent:u32,probe:bool) -> bool {
+    probe || previous>total || threshold_percent>100 ||
+        previous.to_u64()*100<total.to_u64()*threshold_percent.to_u64()
+}
+
+test "joint envelopes handle opposite shear, signed morph extents and invalid rows" {
+    let b=[JointBox {};2]
+    let ids=[0u32,1,0,0]
+    assert !include_skin(mut b,[1.0;3],[-0.1;3],ids,[0.5,0.5,0.0,0.0])
+    assert !include_skin(mut b,[1.0;3],[1.0;3],ids,[1.0,-0.1,0.1,0.0])
+    assert !b[0].used
+    assert include_skin(mut b,[1.0,0.0,0.0],[2.0,1.0,0.0],ids,[0.5,0.5,0.0,0.0])
+    let t=Joint {x:[-2.0,1.0,0.0,3.0],y:[0.0,0.0,0.0,0.0],z:[0.0;4]}
+    let u=t
+    u.x=[2.0,-1.0,0.0,3.0]
+    if pose_sphere(b,[t,u],0.25) is .Some(s) {
+        assert s.center[0]==3.0 && s.radius==7.25
+    } else { assert false }
+    u.x[1]=std.f32.NAN
+    assert pose_sphere(b,[t,u],0.25) is .None
+    assert pose_sphere(b,[t],0.0) is .None
+    assert !probe_visibility(100,95,90,false)
+    assert probe_visibility(100,95,90,true)
+    assert probe_visibility(100,40,90,false)
+}
