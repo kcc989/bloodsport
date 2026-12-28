@@ -1,0 +1,20 @@
+{
+  "source": "https://github.com/anomalyco/bloodshot",
+  "revision": "9cd73ba4589f3d5d78c5d4eebfe2b875b3bdcc96",
+  "license": "MIT",
+  "path": "src/linux/geometry.wgsl.inc",
+  "integration": "Unmodified triangle and triangle_color via backends/gfx-web/triangle.js, binding 4 populated by gfx.submit",
+  "notices": ["vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
+  "solver": "Rapier 3D 0.22.0, Apache-2.0, backends/physics-rapier/Cargo.lock",
+  "target": "wasm32-unknown-unknown",
+  "toolchain": "Blood 0.0.25, LLVM 19.1.7, Rust 1.101.0",
+  "verified": "Chromium 156.0.8078.79 software WebGPU on Linux x86_64",
+  "benchmark": {
+    "command": "node examples/interactive-platform/test.mjs",
+    "runtime": "Node v24.22.3",
+    "scope": "One 60 Hz physics step and triangle record per WASM call, one warm-up batch and 30 measured batches of 300 calls. Percentiles of batch means. Excludes presentation and input.",
+    "median_us": 4.92,
+    "p95_us": 10.32
+  },
+  "missing": "Hardware GPU measurements, native scene presentation and mesh rendering"
+}
