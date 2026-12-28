@@ -1,0 +1,133 @@
+
+/// App policy for one upright capsule. Limit the velocity change in the
+/// support plane, turn the body around Y and leave airborne motion alone.
+priv fn corner_drive(w:physics.World,body:physics.Body,v:physics.Vector,n:physics.Vector,
+                     dx:f32,dz:f32,d:f32,approach:f32,limits:bloodsport.nav.SpeedLimits,
+                     fx:f32,fz:f32) -> Option<f32> needs {physics.Solver} {
+    if n.y==0.0 {return .Some(0.0)}
+    let reserve=std.num.max(0.25f32,limits.acceleration-3.0)
+    let cap=std.f32.sqrt(approach*approach+2.0*reserve*d)
+    let scale=std.num.min(cap,limits.speed)/std.num.max(d,0.0001f32)
+    let x=scale*dx-v.x
+    let z=scale*dz-v.z
+    let y= -scale*(dx*n.x+dz*n.z)/n.y-v.y
+    let dot=x*n.x+y*n.y+z*n.z
+    x-=dot*n.x
+    y-=dot*n.y
+    z-=dot*n.z
+    let change=std.f32.sqrt(x*x+y*y+z*z)
+    let .Some(delta)=limits.advance(0.0,change,0.02) else {return .None}
+    let k=delta/std.num.max(change,0.000001f32)
+    let turn=if d<0.06 {0.0f32} else {std.f32.atan2(fz*dx-fx*dz,fx*dx+fz*dz)}
+    let yaw=std.num.max(-5.0f32,std.num.min(5.0f32,turn*12.0))
+    if !w.set_angular_velocity(body,physics.Vector {y:yaw}) ||
+       !w.set_velocity(body,physics.Vector {x:v.x+k*x,y:v.y+k*y,z:v.z+k*z}) {return .None}
+    .Some(delta)
+}
+
+/// A snapshot of up to 32 corners per revision drives the cursor. Keep
+/// following the measured pose on the live corridor as a separate check.
+@export("lockgate_slalom")
+pub fn slalom(key:u32,bytes:[u8],next_key:u32,data:[u8],after:f32,radius:f32,approach:f32,
+              acceleration:f32,budget:u32,mut trace:[f32],mut lines:[f32])
+              -> i32 needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+    if trace.len()!=16000 || lines.len()!=384 || budget>2 || !(after.abs()<=0.25 &&
+       radius>=0.0 && radius<=2.0 && approach>=0.0 && approach<=3.0 &&
+       acceleration>=1.0 && acceleration<=20.0) {return 0}
+    let .Some(r)=terrain_routes(key,bytes) else {return 0}
+    defer {close(r)}
+    let a=bloodsport.nav.Position {x:2.0,y:0.25,z:4.0}
+    let goal=bloodsport.nav.Position {x:18.0,y:2.25,z:4.0}
+    if !ground(mut r,0,a,goal) {return 0}
+    let count=terrain_path(mut r,0,mut lines[0..96])
+    if count<4 {return 0}
+    let .Some(w)=physics.World.create(physics.Vector {y: -9.81}) else {return 0}
+    defer {let _=w.close()}
+    let walls:Vec<physics.Body>=[]
+    let floors:Vec<physics.Body>=[]
+    let edges=[0.0f32,8.0f32,12.0f32,20.0f32]
+    let xs=[5.5f32,9.5f32,14.5f32]
+    for i in 0..3 {
+        let .Some(floor)=panel(w,0.125,edges[i],edges[i+1]) else {return 0}
+        floors.push(floor)
+        let .Some(wall)=w.add(physics.Description {motion:.Fixed,
+            position:physics.Vector {x:xs[i],y:2.0,z:if i==1 {5.5} else {2.5}},
+            shape:.Box {half:physics.Vector {x:0.5,y:6.0,z:2.5}},membership:2,
+            material:physics.Material {friction:0.0}}) else {return 0}
+        walls.push(wall)
+    }
+    let .Some(body)=w.add(physics.Description {motion:.Dynamic,position:physics.Vector {x:2.0,y:0.97,z:4.0},
+        shape:.CapsuleY {radius:0.2,half_segment:0.5},membership:4,
+        material:physics.Material {friction:0.0}}) else {return 0}
+    if !w.set_locks(body,physics.AxisLocks {rotation_x:true,rotation_z:true}) {return 0}
+    let .Some(actor)=w.collider_at(body,0) else {return 0}
+    let normal=physics.Vector {}
+    let limits=bloodsport.nav.SpeedLimits {speed:3.0,acceleration}
+    let cursor=1u64
+    let offset=0u64
+    let swapped=false
+    let recovered=false
+    for t in 0..1000 {
+        let .Some(p)=w.position(body) else {return 0}
+        let .Some(v)=w.velocity(body) else {return 0}
+        let .Some(q)=w.rotation(body) else {return 0}
+        let fx=1.0-2.0*(q.y*q.y+q.z*q.z)
+        let fz=2.0*(q.x*q.z-q.w*q.y)
+        let foot=bloodsport.nav.Position {x:p.x,y:p.y-0.7,z:p.z}
+        if !swapped && budget>=1 && p.x>=6.25 {
+            if exchange(w,mut floors,mut r,[foot],0.125,after,next_key,data,1)!=1 {return 0}
+            swapped=true
+            offset+=96
+            count=terrain_path(mut r,0,mut lines[offset..offset+96])
+            if count<3 {return 0}
+            cursor=1
+        }
+        let .Some(route)=aim(mut r,0,foot) else {return 0}
+        // Reserve the first plan for publication. One optional extra
+        // retarget is allowed when surface projection falls behind.
+        let ex=route.pos.x-p.x
+        let ez=route.pos.z-p.z
+        if budget==2 && !recovered && ex*ex+ez*ez>0.16 {
+            let end=bloodsport.nav.Position {x:18.0,y:if swapped {1.0+after*10.0} else {2.25},z:4.0}
+            if !change_exit(mut r,0,foot,end,end,false) {return 0}
+            recovered=true
+            offset+=192
+            count=terrain_path(mut r,0,mut lines[offset..offset+96])
+            if count<2 {return 0}
+            cursor=1
+        }
+        let threshold=if recovered {std.num.min(radius,0.25f32)} else {radius}
+        let speed=if recovered {std.num.min(approach,1.0f32)} else {approach}
+        let dx=lines[offset+3*cursor]-p.x
+        let dz=lines[offset+3*cursor+2]-p.z
+        let d=std.f32.sqrt(dx*dx+dz*dz)
+        while cursor+1<count && d<=threshold {
+            cursor+=1
+            dx=lines[offset+3*cursor]-p.x
+            dz=lines[offset+3*cursor+2]-p.z
+            d=std.f32.sqrt(dx*dx+dz*dz)
+        }
+        let j=t*16
+        trace[j]=p.x
+        trace[j+1]=p.y
+        trace[j+2]=p.z
+        trace[j+3]=v.x
+        trace[j+4]=v.z
+        trace[j+5]=fx
+        trace[j+6]=fz
+        trace[j+7]=normal.y
+        for wall in walls {if w.pair(body,wall)==.Contact {trace[j+8]+=1.0}}
+        trace[j+9]=offset.to_f32()
+        trace[j+10]=count.to_f32()
+        trace[j+11]=cursor.to_f32()
+        trace[j+12]=route.pos.x
+        trace[j+13]=route.pos.z
+        trace[j+14]=d
+        let last=cursor+1==count
+        if last && d<0.06 && normal.y>0.0 && v.x*v.x+v.z*v.z<0.0625 {return 1}
+        let .Some(delta)=corner_drive(w,body,v,normal,dx,dz,d,if last {0.0} else {speed},limits,fx,fz) else {return 0}
+        trace[j+15]=delta
+        if !w.step(0.02,2) || !support_normal(w,floors,false,body,actor,mut normal) {return 0}
+    }
+    2
+}

@@ -1772,6 +1772,62 @@ Chromium matched on every trace field in all six cases (test tolerance
 below 0.001). The test checks support at arrival and counts contact
 samples, without assuming continuous support.
 
+### Turning between walls under gravity
+
+Run `python3 examples/lockgate/slalom.py` after the Lockgate build.
+The same dynamic upright capsule now weaves above, below and above
+three alternating wall footprints in XZ. Recast omits the blocked strips
+and erodes walkable space by two 0.25 m cells. Rapier has three actual
+fixed boxes. The capsule starts at (2, 4) in XZ and aims for (18, 4).
+Arrival requires support, less than 6 cm of XZ error and less than
+0.25 m/s horizontal speed.
+
+The caller selects the corner acceptance radius, approach speed, drive
+acceleration and number of extra plans. The app records up to 32 Detour
+corners per plan. It advances the cursor only within the selected XZ radius,
+aims at that corner and caps speed using remaining distance. It requests
+zero speed at the final corner. Contact normals constrain the change in
+velocity to the support plane. The app caps yaw commands at 5 rad/s and
+reads back the body's rotated +X axis. It issues no new drive or turn
+command without support.
+
+* Budget 0 keeps the +12.5% terrain throughout. Budget 1 reserves one
+  plan for a change beyond x = 8 after the capsule reaches x = 6.25.
+  This uses the same exclusive two-panel publication and retirement
+  checks as above. The new path starts at the measured foot position.
+* Budget 2 also allows one retarget when the XZ distance between the body
+  and its live Detour projection exceeds 0.40 m. The app then limits the
+  acceptance radius to 0.25 m and approach speed to 1 m/s. In this run
+  it retargeted at step 66 and published the new slope at step 139.
+  The trigger sample retains the pre-retarget projection. A failed plan
+  stops the trial. The budget counts plans, without a wall-clock deadline.
+
+The table reports pre-step samples including the initial pose. Path error
+is maximum XZ distance to the closest segment of the active corner snapshot.
+Projection error measures distance to the live corridor position returned
+by following the body each step. Heading error compares facing with actual
+XZ velocity at speeds of at least 0.5 m/s. Both movement and orientation
+come from Rapier. The 20 ms step uses two substeps.
+
+| Grade after edit | Radius m / approach m/s / drive m/s² | Plans after initial | Arrival step | Supported / wall contacts | Max path / projection error m | Mean / peak heading error ° |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Unchanged | 0.25 / 1 / 10 | 0 | 377 | 367 / 0 | 0.058 / 0.319 | 1.1 / 18.7 |
+| −12.5% | 0.25 / 1 / 10 | 1 | 371 | 353 / 0 | 0.072 / 0.319 | 1.2 / 18.7 |
+| +25% | 0.25 / 1 / 10 | 1 | 379 | 366 / 0 | 0.060 / 0.319 | 1.3 / 18.7 |
+| −12.5% | 0.25 / 1 / 4 | 1 | 634 | 632 / 0 | 0.102 / 0.196 | 2.0 / 17.2 |
+| −12.5% | 0.25 / 3 / 10 | 1 | 360 | 344 / 0 | 0.121 / 0.078 | 1.7 / 18.7 |
+| −12.5% | 1.5 / 3 / 10 | 1 | 336 | 319 / 23 | 0.559 / 9.453 | 5.2 / 45.0 |
+| −12.5% | 1.5 / 3 / 10 | 2 | 415 | 393 / 0 | 0.379 / 0.537 | 4.3 / 75.5 |
+
+The aggressive one-plan run reached the goal despite wall contacts and a
+large projection lag. Recovery reduced both at the cost of a larger peak
+heading error and 79 more steps. A zero-radius, zero-approach control stayed
+at the first corner until the 1,000-step limit. Linux and Chromium matched
+on all eight traces and path snapshots (test tolerance below 0.001).
+This example measures one capsule on an authored course. Contact counts
+sample solver pairs. They cannot establish continuous clearance or crowd
+avoidance.
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.
