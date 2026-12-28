@@ -1,0 +1,251 @@
+/// The pictures of `bloodsport reduce --sweeps`: what differs in the frames of a pair of trials, and
+/// the evidence for it.
+namespace bs_cli
+
+/// What to compare in the pictures when the public observations are equal.
+priv struct Policy {
+    /// 255 to include a pixel, 0 to ignore it. `.None` includes all.
+    mask: Option<Vec<u8>>,
+    facts: std.json.Value,
+}
+
+/// How to compare the pictures of a pair.
+priv struct FramePlan {
+    /// The ticks to keep, as places in the full trial.
+    frames: Vec<u64>,
+    tolerance: u8,
+    edge: u8,
+    policy: Option<Policy>,
+}
+
+/// One trial of a pair.
+priv struct PairRow {
+    /// The recording. Empty for a trial of a saved sweep.
+    folder: str = "",
+    actions: Vec<str>,
+    timeline: std.json.Value,
+    value: std.json.Value,
+    /// The digest of the picture of each tick, or nothing for a trial of a saved sweep.
+    captures: Vec<str> = [],
+    /// The saved pictures of a trial of a sweep.
+    frames: std.json.Value = .Null,
+    renderer: std.json.Value = .Null,
+    result: str,
+}
+
+/// The ticks of a shorter trial that show a selected frame, each with its place in the full trial.
+priv fn kept_frames(kept: Vec<u64>, frames: Vec<u64>) -> Vec<(u64, u64)> {
+    let places: Vec<u64> = [0, 1]
+    for i in kept { places.push(i + SWEEP_LEAD) }
+    let out: Vec<(u64, u64)> = []
+    for tick in 0..places.len() { if frames.contains(places[tick]) { out.push((tick, places[tick])) } }
+    out
+}
+
+/// The facts about a saved picture, from its file.
+priv fn picture_facts(folder: str, name: str) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
+    let path = std.path.join(folder, name)
+    if !is_regular(path) || size_of(path)? > MAX_PICTURE_BYTES { fail problem("missing or oversized reduction PNG") }
+    let digest = file_digest(path)?
+    let picture = read_picture(path, digest)?
+    facts([
+        ("file", word(name)), ("png_sha256", word(digest)), ("rgba_sha256", word(digest_of(picture.rgba)?)),
+        ("size", array([count(picture.width), count(picture.height)])),
+    ])
+}
+
+priv fn role_name(tick: u64, role: str) -> str { "${two_digits(tick)}-$role.png" }
+
+/// Checks that the pictures of a saved reduction still agree with its report.
+priv fn check_saved_frames(folder: str, evidence: std.json.Value, kept: std.json.Value, sweep: Sweep) needs { std.sys.Fs } fails { Problem } {
+    let places = whole_numbers(kept) ?? []
+    let ordered = !places.is_empty()
+    for i in 0..places.len() { ordered = ordered && places[i] < sweep.steps && (i == 0 || places[i] > places[i - 1]) }
+    if !ordered || !evidence.is_object() { fail problem("invalid reduced capture selection") }
+    let rows = member(evidence, "frames")?
+    let expected = kept_frames(places, sweep.frames)
+    if !rows.is_array() || rows.len() != expected.len() { fail problem("invalid reduced frame count") }
+    for i in 0..expected.len() {
+        let (tick, source) = expected[i]
+        let row = list_of(rows)?[i]
+        if integer_at(row, "tick") != Option.Some(tick) || integer_at(row, "source_tick") != Option.Some(source) {
+            fail problem("invalid reduced frame linkage")
+        }
+        for role in ["baseline", "candidate", "diff"] {
+            if !same(member(row, role)?, picture_facts(folder, role_name(tick, role))?) { fail problem("reduced PNG digest mismatch") }
+        }
+    }
+}
+
+/// The policy for a pair with equal observations.
+priv fn visual_policy(source: Vec<PairRow>, mask: Option<str>, tolerance: i64, edge: i64) -> Policy needs { std.sys.Fs } fails { Problem } {
+    if tolerance < 0 || tolerance > 8 || (edge != 0 && edge <= tolerance) {
+        fail problem("visual-only runs require 0..8 channel tolerance below any edge allowance")
+    }
+    if source[0].result != source[1].result { fail problem("visual-only diagnosis requires matching observation hashes") }
+    let size: Option<std.json.Value> = .None
+    for row in source {
+        for frame in items_of(row.frames) {
+            let found = member(frame, "size")?.to_owned()
+            if size is .Some(first) { if !same(first, found) { fail problem("visual-only diagnosis requires one capture size") } }
+            size = .Some(found)
+        }
+    }
+    let (width, height) = picture_size(size ?? .Null)?
+    let covered: Vec<u8> = Vec.filled(width * height, 255u8)
+    let digest: std.json.Value = .Null
+    let chosen: Option<Vec<u8>> = .None
+    if mask is .Some(path) {
+        if !is_regular(path) || size_of(path)? > MAX_PICTURE_BYTES { fail problem("expected a bounded local comparison mask") }
+        digest = word(file_digest(path)?)
+        covered = read_mask(path, width, height)?
+        chosen = .Some(covered.clone())
+    }
+    let rows: Vec<(str, std.json.Value)> = [
+        ("channel_tolerance", count(tolerance.to_u64())), ("edge_tolerance", count(edge.to_u64())), ("mask_sha256", digest),
+        ("coverage_sha256", word(digest_of(covered)?)),
+    ]
+    Policy { mask: chosen, facts: facts(rows) }
+}
+
+priv fn items_of(value: std.json.Value) -> Vec<std.json.Value> {
+    if value is .List { items } { return [items[i].clone() for i in 0..items.len()] }
+    []
+}
+
+/// The digest of the renderer, which both players must declare in the same way.
+priv fn renderer_digest(rows: Vec<PairRow>) -> str fails { Problem } {
+    let pins: Vec<str> = []
+    for row in rows {
+        let known = row.renderer.is_object()
+        for key in ["api", "runtime", "adapter"] { known = known && row.renderer.get_view(key).is_some() }
+        for (_, value) in rows_of(row.renderer) {
+            let name = (value.as_str() ?? "").trim().lower()
+            known = known && name != "" && name.len() <= 512 && name != "unknown"
+        }
+        if !known { fail problem("visual-only requires declared API, runtime and observed renderer adapter") }
+        pins.push(digest_value(row.renderer)?)
+    }
+    if pins[0] != pins[1] { fail problem("different renderer identities in paired captures") }
+    pins[0].clone()
+}
+
+/// The first frame with any difference, and the first one with a difference that the policy does not allow.
+priv fn frame_diagnosis(frames: Vec<std.json.Value>, actions: Vec<str>) -> std.json.Value fails { Problem } {
+    let exact = first_frame(frames, actions, "exact_changes")?
+    let failure = first_frame(frames, actions, "changed_pixels")?
+    let masked = false
+    for frame in frames { masked = masked || (integer_at(member(frame, "metrics")?, "masked_changes") ?? 0) > 0 }
+    let status = if !failure.is_null() { "different" } else if !exact.is_null() { "within_tolerance" } else if masked { "masked_only" } else { "equal" }
+    facts([("status", word(status)), ("first_exact", exact), ("first_outside_policy", failure)])
+}
+
+priv fn first_frame(frames: Vec<std.json.Value>, actions: Vec<str>, key: str) -> std.json.Value fails { Problem } {
+    for frame in frames {
+        let metrics = member(frame, "metrics")?
+        let pixels = integer_at(metrics, key) ?? 0
+        if pixels == 0 { continue }
+        let tick = integer_at(frame, "tick") ?? 0
+        let out: Vec<(str, std.json.Value)> = [("tick", count(tick)), ("action", word(actions[tick])), ("pixels", count(pixels))]
+        if key == "changed_pixels" { out.push(("first_pixel", member(metrics, "first_pixel")?.to_owned())) }
+        return facts(out)
+    }
+    .Null
+}
+
+/// What identifies the first difference that the policy does not allow: its action and its exact
+/// pixels on both sides. Null when there is none.
+priv fn pixel_signature(frames: Vec<std.json.Value>, actions: Vec<str>, renderer: str, policy: std.json.Value) -> std.json.Value fails { Problem } {
+    for frame in frames {
+        if is_true(frame, "within_tolerance") { continue }
+        let out: Vec<(str, std.json.Value)> = [
+            ("source_tick", member(frame, "source_tick")?.to_owned()), ("action", word(actions[integer_at(frame, "tick") ?? 0])),
+            ("renderer_sha256", word(renderer)), ("policy_sha256", word(digest_value(policy)?)),
+            ("size", member(member(frame, "baseline")?, "size")?.to_owned()),
+            ("changed_pixels", member(member(frame, "metrics")?, "changed_pixels")?.to_owned()),
+        ]
+        for role in ["baseline", "candidate", "diff"] {
+            out.push(("${role}_rgba_sha256", member(member(frame, role)?, "rgba_sha256")?.to_owned()))
+        }
+        return facts(out)
+    }
+    .Null
+}
+
+/// Whether both trials show equal observations, and the same values as the full trials at the ticks that are left.
+priv fn keeps_observations(rows: Vec<PairRow>, source: Vec<PairRow>, kept: Vec<u64>) -> bool {
+    if rows[0].result != rows[1].result { return false }
+    for side in 0..rows.len() {
+        let full = items_of(source[side].timeline)
+        let expected: Vec<std.json.Value> = [full[0].clone(), full[1].clone()]
+        for i in kept { expected.push(full[i + SWEEP_LEAD].clone()) }
+        if !same(rows[side].timeline, array(expected)) { return false }
+    }
+    true
+}
+
+/// Compares the selected frames of a pair and saves both pictures and their differences in `out`.
+/// `whole` says that no action is deleted, so the pictures must equal the ones of the sweep.
+priv fn save_frames(out: str, rows: Vec<PairRow>, source: Vec<PairRow>, kept: Vec<u64>, plan: FramePlan, whole: bool) -> std.json.Value needs {
+    std.sys.Fs
+} fails { Problem } {
+    let frames: Vec<std.json.Value> = []
+    let mask: Option<Vec<u8>> = .None
+    if plan.policy is .Some(policy) { mask = policy.mask.clone() }
+    for (tick, place) in kept_frames(kept, plan.frames) {
+        let item: Vec<(str, std.json.Value)> = [("tick", count(tick)), ("source_tick", count(place))]
+        let pictures: Vec<Picture> = []
+        for side in 0..2 {
+            let role = if side == 0 { "baseline" } else { "candidate" }
+            let picture = read_picture(std.path.join(rows[side].folder, picture_name(tick)), rows[side].captures[tick])?
+            clear_hidden(mut picture.rgba)
+            let original: std.json.Value = .Null
+            for frame in items_of(source[side].frames) { if integer_at(frame, "tick") == Option.Some(place) { original = frame.clone() } }
+            if original.is_null() { fail problem("the sweep has no frame at tick $place") }
+            if plan.policy.is_some() {
+                let size = array([count(picture.width), count(picture.height)])
+                let changed = whole && digest_of(picture.rgba)? != text(original, "rgba_sha256")
+                if changed || !same(size, member(original, "size")?) { fail problem("fresh visual capture differs from recorded pixels") }
+            }
+            let shown = picture.rgba.clone()
+            if mask is .Some(included) { hide(mut shown, included, 4) }
+            let name = role_name(tick, role)
+            save_new_bytes(std.path.join(out, name), encode_png(picture.width, picture.height, true, shown).view_of())?
+            item.push((role.clone(), picture_facts(out, name)?))
+            item.push(("source_$role", original))
+            pictures.push(picture)
+        }
+        let width = pictures[0].width
+        let height = pictures[0].height
+        if pictures[1].width != width || pictures[1].height != height { fail problem("reduced frame dimensions differ") }
+        let found = contrast_of(pictures[0].rgba, pictures[1].rgba, Scope {
+            width, height, mask: mask.clone(), tolerance: plan.tolerance, edge: plan.edge, draw: true,
+        })
+        let heat = found.heat.clone()
+        if mask is .Some(included) { hide(mut heat, included, 3) }
+        let name = role_name(tick, "diff")
+        save_new_bytes(std.path.join(out, name), encode_png(width, height, false, heat).view_of())?
+        let changes: Vec<str> = []
+        let after = items_of(rows[1].timeline)[tick].clone()
+        for (key, value) in rows_of(items_of(rows[0].timeline)[tick]) { if !same_number(value, member(after, key)?) { changes.push(key.clone()) } }
+        changes.sort()
+        let metrics = facts(found.metrics)
+        let moved = (integer_at(metrics, "exact_changes") ?? 0) > 0
+        let kind = if changes.is_empty() { if moved { "pixels_only" } else { "equal" } } else if moved { "public_and_pixels" } else { "public_only" }
+        item.append_move([
+            ("diff", picture_facts(out, name)?), ("metrics", metrics), ("public_changes", words(changes)), ("kind", word(kind)),
+            ("within_tolerance", std.json.Value.Bool { value: found.changed == 0 }),
+        ])
+        frames.push(facts(item))
+    }
+    facts([
+        ("format", word("bloodsport.reduced-frames.1")), ("frames", array(frames)), ("edge_tolerance", count(plan.edge.to_u64())),
+        ("channel_tolerance", count(plan.tolerance.to_u64())), ("edge_contrast", count(EDGE_CONTRAST.to_u64())),
+        ("edge_fraction", std.json.Value.from_f64(1.0 / EDGE_SHARE.to_f64())),
+    ])
+}
+
+/// Clears each pixel that the mask does not include.
+priv fn hide(mut pixels: Vec<u8>, mask: Vec<u8>, channels: u64) {
+    for i in 0..mask.len() { if mask[i] == 0 { for k in 0..channels { pixels[i * channels + k] = 0 } } }
+}

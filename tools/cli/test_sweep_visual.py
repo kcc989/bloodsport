@@ -2,62 +2,16 @@
 import json
 from pathlib import Path
 import tempfile
-from types import SimpleNamespace
 import unittest
 
 from PIL import Image
 
-import sweep_pixels
 from test_sweep import APP, setUpModule
 from test_sweep_compare import SweepCLI
 
 
 class VisualOnly(SweepCLI, unittest.TestCase):
     suite = APP/"timeline-suite.json"
-
-    def test_renderer(self):
-        identity = dict(api="wgpu", adapter="software", runtime="v1")
-        for different in (None, {}, dict(identity, adapter="unknown"), dict(identity, runtime="v2")):
-            with self.assertRaisesRegex(ValueError, "renderer"):
-                sweep_pixels.renderer_pin([dict(renderer=identity), dict(renderer=different)])
-
-    def test_policy(self):
-        args = SimpleNamespace(attempts=None, mask=None, channel_tolerance=1, edge_tolerance=0)
-        sample = dict(result_sha256="source", frames=[dict(size=[4, 4])])
-        with self.assertRaisesRegex(ValueError, "matching observation"):
-            sweep_pixels.visual_policy(args, [sample, dict(sample, result_sha256="other")])
-        args.edge_tolerance = 1
-        with self.assertRaisesRegex(ValueError, "tolerance"):
-            sweep_pixels.visual_policy(args, [sample, sample])
-        slight = dict(tick=2, metrics=dict(exact_changes=4, changed_pixels=0, masked_changes=0))
-        large = dict(tick=3, metrics=dict(exact_changes=6, changed_pixels=2, first_pixel=[0,1]))
-        actions = ["setup", "scale", "left", "near"]
-        self.assertEqual(sweep_pixels.diagnosis([slight], actions)["status"], "within_tolerance")
-        result = sweep_pixels.diagnosis([slight, large], actions)
-        self.assertEqual(result["first_exact"]["action"], "left")
-        self.assertEqual(result["first_outside_policy"]["action"], "near")
-
-    def test_retained(self):
-        source = [dict(timeline=[0,1,2,3])]*2
-        row = dict(timeline=[0,1,3], result_sha256="same")
-        self.assertTrue(sweep_pixels.retained_observations([row,row], source, [1]))
-        self.assertFalse(sweep_pixels.retained_observations([row,row], source, [0]))
-        self.assertFalse(sweep_pixels.retained_observations([row,dict(row, result_sha256="drift")], source, [1]))
-        self.assertFalse(sweep_pixels.retained_observations([row,dict(row, timeline=[0,1,2])], source, [1]))
-
-    def test_signature(self):
-        image = dict(rgba_sha256="aaa", size=[64,64])
-        frame = dict(within_tolerance=False, source_tick=3, tick=2,
-                     baseline=image, candidate=image, diff=image, metrics=dict(changed_pixels=10))
-        def signature(item, renderer="host", policy=1):
-            return sweep_pixels.pixel_signature([item], ["setup","preset","near","near"], renderer, policy)
-        target = signature(frame)
-        self.assertEqual(signature(dict(frame, tick=3)), target)
-        self.assertIsNone(signature(dict(frame, within_tolerance=True)))
-        self.assertNotEqual(signature(dict(frame, candidate=dict(image, rgba_sha256="bbb"))), target)
-        self.assertNotEqual(signature(dict(frame, source_tick=2)), target)
-        self.assertNotEqual(signature(frame, renderer="different"), target)
-        self.assertNotEqual(signature(frame, policy=2), target)
 
     def test_external(self):
         with tempfile.TemporaryDirectory(prefix="render change ") as tmp:

@@ -7,46 +7,12 @@ import unittest
 
 from PIL import Image
 
-import sweep_pixels
 from test_sweep import APP, setUpModule
 from test_sweep_compare import SweepCLI
 
 
 class Reduction(SweepCLI, unittest.TestCase):
     suite = APP/"timeline-suite.json"
-
-    def test_diagnostics(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            a = Image.new("RGBA", (64, 64), "black")
-            a.paste("white", (32, 0, 64, 64))
-            b = a.copy()
-            b.putpixel((32, 20), (254, 255, 255, 255))
-            rows, source = [], []
-            for i, image in enumerate((a, b)):
-                (root/str(i)).mkdir()
-                png = root/str(i)/"0002.png"
-                image.save(png)
-                rows.append(dict(captures=[None, None, hashlib.sha256(png.read_bytes()).hexdigest()],
-                                 timeline=[{}, {}, {"metric": 1}]))
-                source.append(dict(frames=[dict(tick=3)]))
-            plan = dict(frames=[3], steps=2)
-            def capture(edge):
-                return sweep_pixels.capture(root, root, rows, source, [1], plan, edge)["frames"][0]
-            strict = capture(0)
-            self.assertFalse(strict["within_tolerance"])
-            relaxed = capture(1)
-            self.assertTrue(relaxed["within_tolerance"])
-            self.assertEqual(relaxed["kind"], "pixels_only")
-            self.assertEqual(relaxed["metrics"]["exact_changes"], 1)
-            self.assertEqual(relaxed["metrics"]["accepted_edges"], 1)
-            rows[1]["captures"] = rows[0]["captures"]
-            with self.assertRaisesRegex(ValueError, "digest"):
-                capture(0)
-            rows[1]["timeline"][2]["metric"] = 2
-            (root/"1/0002.png").write_bytes((root/"0/0002.png").read_bytes())
-            self.assertEqual(capture(0)["kind"], "public_only")
-            self.assertEqual(sweep_pixels.selected([0], [3]), [])
 
     def test_external(self):
         with tempfile.TemporaryDirectory(prefix="paired reduction ") as tmp:

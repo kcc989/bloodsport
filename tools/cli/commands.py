@@ -129,28 +129,6 @@ def main():
     diagnosis.add_argument("--pixels", action="store_true", help="render and compare both host checkpoint frames")
     diagnosis.add_argument("--inputs", type=Path, required=True, help="shared JSON array")
     diagnosis.add_argument("--output", type=Path, required=True, help="new report and checkpoint directory")
-    reduce = subs.add_parser("reduce", help="reduce a native assertion or paired public sweep divergence")
-    source = reduce.add_mutually_exclusive_group(required=True)
-    source.add_argument("--bundle", type=Path)
-    source.add_argument("--sweeps", nargs=2, type=Path, metavar=("OLD", "NEW"), help="paired sweep folders")
-    reduce.add_argument("--roots", nargs=2, type=Path, metavar=("OLD_BUILD", "NEW_BUILD"))
-    reduce.add_argument("--suite", type=Path)
-    selection = reduce.add_mutually_exclusive_group()
-    selection.add_argument("--seed", type=int)
-    selection.add_argument("--batch-limit", type=int, help="diagnose up to 1..4 seed pairs for one visual preset")
-    reduce.add_argument("--group-budget", type=int, help="share 0..40 additional trial pairs across batch groups")
-    reduce.add_argument("--preset")
-    reduce.add_argument("--allow-tuning", action="store_true")
-    reduce.add_argument("--visual-only", action="store_true", help="diagnose matching public trials, add --attempts to minimize")
-    reduce.add_argument("--mask", type=Path, help="visual-only binary PNG, white includes")
-    reduce.add_argument("--channel-tolerance", type=int, default=0, help="visual-only channel tolerance (0..8)")
-    reduce.add_argument("--pixels", action="store_true", help="retain selected reduced sweep frames and diffs")
-    reduce.add_argument("--edge-tolerance", type=int, default=0, help="diagnose shared edges only (0..8)")
-    reduce.add_argument("--verify", type=Path, help="repeat and verify a saved paired reduction")
-    reduce.add_argument("--adapter", type=Path, required=True, help="trusted matching local executable")
-    reduce.add_argument("--output", type=Path, required=True)
-    reduce.add_argument("--attempts", type=int, help="deletion budget (0..8 for sweeps)")
-    reduce.add_argument("--timeout-ms", type=int)
     args = parser.parse_args()
     with diagnostics.report(args):
         return dispatch(args)
@@ -167,16 +145,6 @@ def dispatch(args):
         import discovery
         print(json.dumps(discovery.guide(args)))
         return
-    if args.command == "reduce":
-        if args.group_budget is not None and args.batch_limit is None:
-            raise ValueError("--group-budget requires --batch-limit")
-        if args.sweeps:
-            if args.batch_limit is not None:
-                import sweep_batch
-                return sweep_batch.run(args)
-            import sweep_reduce
-            return sweep_reduce.run(args)
-        raise ValueError("start this command through tools/cli/bloodsport")
     if args.command == "rewind":
         import rewind
         return rewind.run(args)

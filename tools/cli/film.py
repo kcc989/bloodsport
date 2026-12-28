@@ -28,10 +28,3 @@ def decode(path, digest):
         pixels = image.convert("RGBA")
         pixels.info.clear()
         return pixels
-
-
-def visible_pixels(image):
-    from PIL import Image
-    clean = Image.new("RGBA", image.size)
-    clean.alpha_composite(image)
-    return clean

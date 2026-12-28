@@ -30,6 +30,10 @@ priv struct RecordOptions {
     allow_tuning: bool,
     /// The requests of a trial. Empty: they come from standard input. A trial prints nothing.
     requests: Vec<std.json.Value> = [],
+    /// The folder in which the player starts. Empty: the current one.
+    start: str = "",
+    /// Most time for the whole recording.
+    limit_ms: Option<u64> = .None,
 }
 
 /// The registration of an application and what this session does with it.
@@ -52,6 +56,8 @@ priv struct Recorder {
     offline: bool,
     /// The folder of the pictures.
     folder: str,
+    start: str,
+    limit_ms: Option<u64>,
 }
 
 /// The ticks until now.
@@ -70,6 +76,8 @@ priv struct Take {
 priv struct Link {
     pending: std.bytes.Bytes = std.bytes.Bytes.new(),
     origin: u64 = 0,
+    /// When the recording must be complete.
+    ends: Option<u64> = .None,
     queue: Vec<str> = [],
     sent: Vec<u64> = [],
 }
@@ -181,7 +189,7 @@ priv fn open_session(config: std.json.Value, options: RecordOptions) -> Recorder
     Recorder {
         app, schema: schema.to_owned(), actions: actions.to_owned(), has_objects: !members_of(schema, "objects")?.is_empty(),
         presets: facts(presets), allow_tuning: options.allow_tuning, rule, sequence, requests: options.requests.clone(), fps: options.fps ?? 0,
-        depth: options.pipeline ?? 1, offline: options.offline, folder: "",
+        depth: options.pipeline ?? 1, offline: options.offline, folder: "", start: options.start.clone(), limit_ms: options.limit_ms,
     }
 }
 
@@ -273,9 +281,11 @@ priv fn run_player(program: str, session: Recorder, mut take: Take) needs {
         std.sys.arg(mut command, "${session.depth}")
     } else { std.sys.arg(mut command, "--interactive") }
     command.env = .Some(trial_environment(.Some(session.folder.clone())))
+    if session.start != "" { std.sys.in_dir(mut command, session.start) }
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Inherit, own_group: false, reset_sigpipe: true }
     let child = try { std.sys.spawn_io(command, options)? } catch { e => fail unusable(e) }
     let link = Link {}
+    if session.limit_ms is .Some(limit) { link.ends = .Some(std.sys.Clock.now() + limit * 1_000_000) }
     let outcome = try drive(mut child, mut link, session, mut take, watcher)
     child.close_stdin()
     let ended = try child.wait_within(END_TIME)
@@ -501,6 +511,7 @@ priv fn first_reply(mut child: std.sys.IoChild, mut link: Link, watcher: std.sys
     std.sys.Clock, std.sys.Signals
 } fails { Problem } {
     let deadline = std.sys.Clock.now() + REPLY_TIME
+    if link.ends is .Some(ends) { deadline = std.num.min(deadline, ends) }
     while true {
         if take_reply(mut link)? is .Some(line) {
             if link.pending.len() > 0 { fail problem("unexpected player response") }
@@ -531,6 +542,10 @@ priv fn next_reply(mut child: std.sys.IoChild, mut link: Link, session: Recorder
             let age = now - link.sent[index]
             if age >= REPLY_TIME { fail problem("player response timed out") }
             left = REPLY_TIME - age
+        }
+        if link.ends is .Some(ends) {
+            if now + link.origin >= ends { fail problem("player response timed out") }
+            left = std.num.min(left, ends - now - link.origin)
         }
         let next = link.sent.len()
         if next < last {

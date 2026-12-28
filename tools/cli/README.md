@@ -33,9 +33,8 @@ with its linker:
 | `seek` | Native and observable projects | Browser projects |
 | `audit` | Observable projects | Browser projects, `--runtime` with its options |
 | `diagnose` | Observable projects, `--recorded` | Two projects with browser and native hosts |
-| `reduce` | `--bundle` | `--sweeps` with its options |
 | `check`, `test`, `run`, `doctor`, `build`, `bench`, `replay`, `inspect`, `fuzz`, `session`, `play` | All | None |
-| `diff`, `summarize`, `scenario`, `sample`, `schema`, `record`, `compare`, `capture`, `export-session`, `manifolds` | All | None |
+| `diff`, `summarize`, `scenario`, `sample`, `schema`, `record`, `compare`, `reduce`, `capture`, `export-session`, `manifolds` | All | None |
 
 All other commands are in [`commands.py`](commands.py). Both programs use the
 same command line, exit codes and `--diagnostics` report. The launcher asks the

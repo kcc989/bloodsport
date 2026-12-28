@@ -357,20 +357,46 @@ priv enum Verb {
         @cli.Command(help: "New folder for the report and the checkpoints", value_name: "NEW")
         output: str,
     },
-    /// Delete commands that the first failure of a saved scenario does not need
+    /// Delete commands that the first failure of a saved scenario, or the difference of two sweeps, does not need
     Reduce {
         @cli.Command(help: "Failure folder from --on-failure", value_name: "DIR")
         bundle: Option<str>,
-        @cli.Command(help: "The program that failed")
+        @cli.Command(help: "Reduce two sweeps of the same plan instead", value_name: "OLD NEW")
+        sweeps: Vec<str>,
+        @cli.Command(help: "The program that failed, or the player of both sweeps")
         adapter: str,
         @cli.Command(help: "New folder for the reduced failure", value_name: "NEW")
         output: str,
-        @cli.Command(help: "Most deletions to try, 1..64", default: "24", allow_hyphen_values: true)
-        attempts: i64,
-        @cli.Command(help: "Limit for each application trial, 1..10000 ms", default: "2000", allow_hyphen_values: true)
-        timeout_ms: i64,
-        @cli.Command(help: "Reduce two paired sweeps instead. Add --help for its options (Python)", value_name: "OLD NEW")
-        sweeps: Option<str>,
+        @cli.Command(help: "Most deletions to try: 1..64, default 24. For sweeps: 0..8, default 4", allow_hyphen_values: true)
+        attempts: Option<i64>,
+        @cli.Command(help: "Limit for each run: 1..10000 ms, default 2000. For sweeps: 1..60000 ms, default 30000", allow_hyphen_values: true)
+        timeout_ms: Option<i64>,
+        @cli.Command(help: "Sweeps: the folders with the two builds", value_name: "OLD_BUILD NEW_BUILD")
+        roots: Vec<str>,
+        @cli.Command(help: "Sweeps: the registration of the player")
+        suite: Option<str>,
+        @cli.Command(help: "Sweeps: the seed of the trial")
+        seed: Option<u64>,
+        @cli.Command(help: "Sweeps: the preset of the trial")
+        preset: Option<str>,
+        @cli.Command(help: "Sweeps: let the presets change public fields")
+        allow_tuning: bool,
+        @cli.Command(help: "Sweeps: keep the selected frames and their differences")
+        pixels: bool,
+        @cli.Command(help: "Sweeps: allowance for the edges of shapes, 0..8", default: "0", allow_hyphen_values: true)
+        edge_tolerance: i64,
+        @cli.Command(help: "Sweeps: compare the frames of trials with equal observations. Add --attempts to reduce them")
+        visual_only: bool,
+        @cli.Command(help: "Visual only: a black and white PNG, white includes a pixel")
+        mask: Option<str>,
+        @cli.Command(help: "Visual only: allowance for each channel, 0..8", default: "0", allow_hyphen_values: true)
+        channel_tolerance: i64,
+        @cli.Command(help: "Visual only: compare 1..4 seeds instead of one", allow_hyphen_values: true)
+        batch_limit: Option<i64>,
+        @cli.Command(help: "Batch: reduce each group of equal differences with 0..40 more trial pairs", allow_hyphen_values: true)
+        group_budget: Option<i64>,
+        @cli.Command(help: "Sweeps: repeat a saved report and compare the result")
+        verify: Option<str>,
     },
     /// Draft exact assertions from selected trace streams
     Scenario {
@@ -598,10 +624,32 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             if pixels { out.push("--pixels") }
             out.append_move(["--output", "${absolute(output)?}.repeat"])
         },
-        .Reduce { bundle, adapter, output, attempts, timeout_ms, .. } => {
-            out.append_move(["--adapter", absolute(adapter)?, "--timeout-ms", "$timeout_ms"])
+        .Reduce {
+            bundle, sweeps, adapter, output, attempts, timeout_ms, roots, suite, seed, preset, allow_tuning, pixels, edge_tolerance,
+            visual_only, mask, channel_tolerance, batch_limit, group_budget, verify,
+        } => {
+            out.append_move(["--adapter", absolute(adapter)?])
+            if timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
+            if attempts is .Some(most) { out.append_move(["--attempts", "$most"]) }
             add_path(mut out, "--bundle", bundle)?
-            out.append_move(["--attempts", "$attempts", "--output", "${absolute(output)?}.retry"])
+            for (option, folders) in [("--sweeps", sweeps.clone()), ("--roots", roots.clone())] {
+                if folders.is_empty() { continue }
+                out.push(option.clone())
+                for folder in folders { out.push(absolute(folder)?) }
+            }
+            add_path(mut out, "--suite", suite)?
+            if seed is .Some(number) { out.append_move(["--seed", "$number"]) }
+            if preset is .Some(label) { out.push("--preset=$label") }
+            if allow_tuning { out.push("--allow-tuning") }
+            if pixels { out.push("--pixels") }
+            if edge_tolerance != 0 { out.push("--edge-tolerance=$edge_tolerance") }
+            if visual_only { out.push("--visual-only") }
+            add_path(mut out, "--mask", mask)?
+            if channel_tolerance != 0 { out.push("--channel-tolerance=$channel_tolerance") }
+            if batch_limit is .Some(most) { out.push("--batch-limit=$most") }
+            if group_budget is .Some(most) { out.push("--group-budget=$most") }
+            add_path(mut out, "--verify", verify)?
+            out.append_move(["--output", "${absolute(output)?}.retry"])
         },
         .Play { adapter, suite, scenario, assertions, .. } => {
             out.append_move(["--adapter", absolute(adapter)?, "--suite", absolute(suite)?, "--scenario=$scenario"])
@@ -822,11 +870,26 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             if stream.is_empty() { fail misuse("select one or more streams with --stream") }
             .Some(draft(trace, DraftOptions { name: label.clone(), streams: stream.clone(), through, output: output.clone() })?)
         },
-        .Reduce { bundle, adapter, output, attempts, timeout_ms, .. } => {
-            let .Some(folder) = bundle else { fail misuse("name a failure folder with --bundle") }
-            .Some(reduce_failure(ReduceOptions {
-                bundle: folder.clone(), adapter: adapter.clone(), output: output.clone(), attempts, timeout_ms,
-            })?)
+        .Reduce {
+            bundle, sweeps, adapter, output, attempts, timeout_ms, roots, suite, seed, preset, allow_tuning, pixels, edge_tolerance,
+            visual_only, mask, channel_tolerance, batch_limit, group_budget, verify,
+        } => {
+            if group_budget.is_some() && batch_limit.is_none() { fail problem("--group-budget requires --batch-limit") }
+            if bundle is .Some(folder) {
+                if !sweeps.is_empty() { fail misuse("use --bundle or --sweeps, not both") }
+                return .Some(reduce_failure(ReduceOptions {
+                    bundle: folder.clone(), adapter: adapter.clone(), output: output.clone(), attempts: attempts ?? 24, timeout_ms: timeout_ms ?? 2000,
+                })?)
+            }
+            if sweeps.len() != 2 { fail misuse("name a failure folder with --bundle, or two sweeps with --sweeps OLD NEW") }
+            if !roots.is_empty() && roots.len() != 2 { fail misuse("use --roots OLD_BUILD NEW_BUILD") }
+            if batch_limit.is_some() && seed.is_some() { fail misuse("use --seed or --batch-limit, not both") }
+            let pair = PairOptions {
+                sweeps: (sweeps[0].clone(), sweeps[1].clone()), roots: if roots.is_empty() { ("", "") } else { (roots[0].clone(), roots[1].clone()) },
+                suite: (suite ?? "").clone(), adapter: adapter.clone(), output: output.clone(), preset: (preset ?? "").clone(), seed, allow_tuning, visual_only,
+                mask: mask.clone(), channel_tolerance, edge_tolerance, pixels, verify: verify.clone(), attempts, timeout_ms,
+            }
+            .Some(canonical(if batch_limit is .Some(limit) { reduce_batch(pair, limit, group_budget)? } else { reduce_pair(pair, .None)? }))
         },
         .Fuzz { seed, cases, steps, timeout_ms, on_failure, .. } => {
             fuzz(project ?? "", FuzzOptions { seed: seed.clone(), cases, steps, timeout_ms, on_failure: on_failure.clone() })?
@@ -912,19 +975,22 @@ priv const PYTHON: u8 = 3
 /// Tells the launcher which program has a command. A refused line belongs here: this program
 /// then prints the usage.
 priv fn route(args: Vec<str>) -> u8 needs { std.sys.Fs } {
-    if args.contains("reduce") && args.contains("--sweeps") { return PYTHON }
     let options = try { cli.parse<Options>(paired(args))? } catch { cli.Usage { .. } => return 0 }
     if is_moved(options.command) { 0 } else { PYTHON }
 }
 
-/// `--sweeps` takes two values. The parser takes one for each option, so each value gets its own.
+/// `--sweeps` and `--roots` take two values. The parser takes one for each option, so each value gets its own.
 priv fn paired(args: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     let since: Option<u64> = .None
+    let option = ""
     for i in 0..args.len() {
-        if since == Option.Some(1) { out.push("--sweeps") }
+        if since == Option.Some(1) { out.push(option.clone()) }
         out.push(args[i].clone())
-        since = if args[i] == "--sweeps" { .Some(0) } else if since is .Some(passed) { .Some(passed + 1) } else { .None }
+        if args[i] == "--sweeps" || args[i] == "--roots" {
+            option = args[i].clone()
+            since = .Some(0)
+        } else { since = if since is .Some(passed) { .Some(passed + 1) } else { .None } }
     }
     out
 }
