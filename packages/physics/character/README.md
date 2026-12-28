@@ -462,3 +462,70 @@ tests bound it to 1 mm. The high-speed fixture checks a single stationary
 barrier. It offers no general guarantee for arbitrary thin or moving
 geometry. Some extreme slider combinations can remain in motion at the
 end of the displayed interval.
+
+## Simultaneous contacts
+
+Use `project_velocity(incident, planes)` for a frictionless, inelastic
+response to several surfaces at once. Supply world velocities in m/s.
+For each `VelocityPlane`, point the normal toward the mover and use the
+obstacle velocity at the contact point. A stationary surface defaults
+to zero velocity. For example, given two selected capsule trace samples
+and a proposed next velocity, a caller can evaluate
+
+```blood
+let next = character.project_velocity(proposed, [
+    character.VelocityPlane { normal:a.normal.clone(),surface:a.surface_velocity.clone() },
+    character.VelocityPlane { normal:b.normal.clone(),surface:b.surface_velocity.clone() }
+])
+```
+
+For a rigid pair from `contact_motion(left, right)`, the supplied normal
+points toward the right body. Use the left velocity as the surface for
+that direction. Rapier still solves the two-body dynamics. This helper
+only computes a candidate translational velocity. It applies no reaction
+impulse, position correction, bounce, tangential drag or time step.
+The caller selects active constraints, handles infeasibility and decides
+when to update velocity. A stair riser can be clear after climbing it.
+
+The objective is the smallest Euclidean change satisfying
+`dot(normal, velocity - surface) >= 0` on every plane. The helper
+normalizes and sorts up to 16 planes and checks projections onto faces,
+edges and vertices in f64. Empty input preserves velocity. The worst
+case checks 696 candidates against all planes. It skips near-dependent
+directions (cross magnitude or absolute determinant at most 1e-10).
+Feasibility allows 1e-8 m/s inward during the search. Check
+`max_inward` after f32 rounding against your own tolerance. None means
+invalid input, too many planes, incompatible constraints such as closing
+opposing walls, or no numerically resolved bounded answer. Vector
+components must be finite and within ±1e6, including the result. Normal
+length must exceed 1e-8.
+
+### Reproduce the corner study
+
+Run `examples/physics/character/verify.sh --web`. Serve the printed web
+directory and open `corner.html`. For the same native inspection run
+`python3 backends/physics-rapier/target/locomotion/corner.py 1 1` with
+wall speed (0–2 m/s) and proposal scale (0–1).
+[The consumer](../../../examples/physics/character/corner.blood)
+sweeps a capsule through (−1, −1, −2) m at the current body poses.
+It travels about (−0.5, −0.5, −1) m. From 20 callbacks including repeats,
+the app selects one converged hit per known planar obstacle within
+5 mm per axis of final travel. This is a fixture-specific selection.
+The sweep and next-velocity proposal are separate. The experiment
+does not integrate moving geometry or test continuous collision detection.
+
+For wall speed s, the ideal bounds are X ≥ s, Z ≥ 0.75 X and Y ≥ s/4.
+With stationary surfaces and proposal (−4, −4, −8) m/s, applying
+`impact` once per face with zero restitution and tangent loss leaves
+(−3.84, 0, −2.88) in ABC order and about (0, 0, −4.80) in reverse.
+Both retain about 11.52 J/kg and violate a different wall. Joint projection
+stops the mover. Static constraints admit zero so projection cannot
+increase speed in exact arithmetic. Moving surfaces can supply energy.
+At s = 2, a stationary proposal becomes approximately (2, 0.5, 1.5) m/s,
+or 3.25 J/kg.
+
+Across 81 cases, all six input orders gave bit-identical projected
+velocities within each build. Reprojection changed velocity by less than
+1e-5 m/s. Maximum measured inward speed was below 4e-8 m/s. Native Linux
+and Chromium matched on the recorded fields in this run. These checks
+measure repeated evaluation at one pose, not long-term solver stability.

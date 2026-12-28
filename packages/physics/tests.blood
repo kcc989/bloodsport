@@ -212,6 +212,10 @@ test "capsule step height is opt-in and mask excludes obstacles" {
         let blocked = w.move_capsule(Capsule { radius: 0.25, half_segment: 0.75 }, start, travel, 0.1).get()?
         assert blocked.displacement.x < 1.0 && blocked.contacts[0].body == curb
         let climb = w.move_capsule(Capsule { radius: 0.25, half_segment: 0.75, step_height: 0.4 }, start, travel, 0.1).get()?
+        let trace = w.trace_capsule(Capsule { radius:0.25,half_segment:0.75,step_height:0.4 },start,travel,0.1).get()?
+        assert trace.movement.displacement.x == climb.displacement.x && trace.samples.len()==climb.contacts.len()
+        assert trace.samples[0].collider.owner()==curb && trace.samples[0].applied.x<1.0
+        assert trace.samples[0].normal.x < -0.9 && (trace.samples[0].point.x-1.0).abs()<0.005
         // The full capsule must clear the edge. Rapier consumes travel on the rise.
         assert climb.displacement.x > 1.25 && climb.displacement.x <= travel.x
         assert climb.displacement.y >= 0.29 && climb.displacement.y <= 0.41
@@ -1453,5 +1457,26 @@ test "motor broadcasts report stale and unsupported joints without suppressing l
         assert !w.set_motors([active],.Velocity { speed:1.0,gain:0.0,maximum:1.0 },mut status)
         assert !status[0] && status[1] && w.set_motors([active],.Off,mut status)
         assert w.close() && !w.set_motors([active],.Off,mut status) && !status[0]
+    }
+}
+
+test "flat trace retains child identity and point velocity across removal" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let body = w.add(Description { motion:.Dynamic,position:Vector { x:-5.0,y:-0.2 },shape:.Ball { radius:0.1 } }).get()?
+        let deck = w.add_collider(body,Attachment {
+            shape:.Box { half:Vector { x:4.0,y:0.2,z:4.0 } },offset:Vector { x:5.0 }
+            material:Material { mass:.Density { value:0.0 } }
+        }).get()?
+        assert w.set_angular_velocity(body,Vector { y:1.0 })
+        let trace = w.trace_capsule(Capsule { radius:0.25,half_segment:0.75 },Vector { x:1.0,y:1.01 },
+            Vector { x:0.1,y:-0.01 },0.1).get()?
+        assert trace.samples.len()==1 && trace.samples[0].status is .None
+        assert w.remove(body)
+        let hit = trace.samples[0]
+        assert hit.collider==deck && hit.applied.x==0.1
+        assert (hit.point.x-1.1).abs()<0.0001 && hit.point.y.abs()<0.0001
+        assert (hit.surface_velocity.z+6.1).abs()<0.0001
+        assert w.close()
     }
 }

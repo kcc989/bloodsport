@@ -319,3 +319,45 @@ test "impact uses a moving surface frame and leaves separating velocities unchan
     assert impact(v,surface,physics.Vector {},0.0,0.0) is .None
     assert impact(v,surface,n,-0.01,0.0) is .None && impact(v,surface,n,0.0,1.01) is .None
 }
+
+test "projection finds the closest corner velocity independent of order and duplicates" {
+    let x = VelocityPlane { normal:physics.Vector { x:2.0 } }
+    let slope = VelocityPlane { normal:physics.Vector { x:-3.0,z:4.0 } }
+    let floor = VelocityPlane { normal:physics.Vector { y:1.0 },surface:physics.Vector { y:0.5 } }
+    let v = physics.Vector { x:-1.0,y:-2.0,z:-2.0 }
+    let p = project_velocity(v,[x.clone(),slope.clone()]).get()?
+    assert p.velocity.x.abs()<0.00001 && p.velocity.y== -2.0 && p.velocity.z.abs()<0.00001
+    let a = project_velocity(v,[x.clone(),slope.clone(),floor.clone()]).get()?
+    let b = project_velocity(v,[floor.clone(),slope.clone(),x.clone(),slope.clone()]).get()?
+    assert a.velocity.x==b.velocity.x && a.velocity.z==b.velocity.z && a.velocity.y==0.5 && b.velocity.y==0.5
+    assert a.max_inward<0.00001 && a.velocity.x.abs()<0.00001 && a.velocity.z.abs()<0.00001
+    let no:Vec<VelocityPlane> = []
+    assert project_velocity(v,no).get()?.velocity.z== -2.0
+    let pinch = VelocityPlane { normal:physics.Vector { y:-1.0 } }
+    assert project_velocity(v,[floor,pinch]) is .None
+    assert project_velocity(v,[VelocityPlane { normal:physics.Vector {} }]) is .None
+    let many = Vec.with_capacity<VelocityPlane>(17)
+    for _ in 0..17 { many.push(x.clone()) }
+    assert project_velocity(v,many) is .None
+}
+
+test "projection follows a translating reference frame and keeps free components" {
+    let shift = physics.Vector { x:3.0,y:4.0,z:5.0 }
+    let wall = VelocityPlane { normal:physics.Vector { x:1.0 },surface:shift.clone() }
+    let weaker = VelocityPlane { normal:physics.Vector { x:1.0 },surface:physics.Vector { x:1.0 } }
+    let ramp = VelocityPlane { normal:physics.Vector { x:-3.0,z:4.0 },surface:shift.clone() }
+    for i in 0u64..9u64 {
+        for j in 0u64..9u64 {
+            let x = i.to_f32()-4.0
+            let z = j.to_f32()-4.0
+            let r = project_velocity(physics.Vector { x:x+3.0,y:7.0,z:z+5.0 },[weaker.clone(),ramp.clone(),wall.clone()]).get()?
+            let a = r.velocity.x-3.0
+            let b = r.velocity.z-5.0
+            assert a>= -0.00001 && b>=0.75*a-0.00001 && r.velocity.y==7.0
+            assert a*a+b*b<=x*x+z*z+0.00001
+            // For a cone the correction is perpendicular to the closest feasible velocity.
+            assert (a*(x-a)+b*(z-b)).abs()<0.00001
+            if x>=0.0 && z>=0.75*x { assert a==x && b==z }
+        }
+    }
+}

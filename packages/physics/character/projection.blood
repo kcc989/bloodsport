@@ -1,0 +1,107 @@
+namespace character
+
+/// An outward normal toward the mover and the obstacle's world velocity at contact.
+pub struct VelocityPlane {
+    pub normal:physics.Vector
+    pub surface:physics.Vector = physics.Vector {}
+}
+
+pub struct Projection {
+    pub velocity:physics.Vector
+    /// Worst remaining inward speed after conversion back to f32, in m/s.
+    pub max_inward:f32
+}
+
+@derive(Copy)
+priv struct Triple { x:f64,y:f64,z:f64 }
+@derive(Copy)
+priv struct Plane { n:Triple,b:f64 }
+priv struct Best { v:Triple, cost:f64 }
+
+priv fn wide(v:physics.Vector) -> Triple { Triple { x:v.x.to_f64(),y:v.y.to_f64(),z:v.z.to_f64() } }
+priv fn inner(a:Triple,b:Triple) -> f64 { a.x*b.x+a.y*b.y+a.z*b.z }
+priv fn add_scaled(a:Triple,b:Triple,s:f64) -> Triple { Triple { x:a.x+b.x*s,y:a.y+b.y*s,z:a.z+b.z*s } }
+priv fn outer(a:Triple,b:Triple) -> Triple { Triple { x:a.y*b.z-a.z*b.y,y:a.z*b.x-a.x*b.z,z:a.x*b.y-a.y*b.x } }
+
+priv fn earlier(a:Plane,b:Plane) -> bool {
+    if a.n.x!=b.n.x { return a.n.x<b.n.x }
+    if a.n.y!=b.n.y { return a.n.y<b.n.y }
+    if a.n.z!=b.n.z { return a.n.z<b.n.z }
+    a.b<b.b
+}
+
+priv fn violation(planes:[Plane],v:Triple) -> f64 {
+    let worst = 0.0f64
+    for i in 0u64..planes.len() {
+        let inward = planes[i].b-inner(planes[i].n,v)
+        if inward>worst { worst=inward }
+    }
+    worst
+}
+
+priv fn consider(planes:[Plane],v:Triple,source:Triple,mut best:Best) {
+    let d = add_scaled(v,source,-1.0)
+    let cost = inner(d,d)
+    if cost<best.cost && violation(planes,v)<=0.00000001 {
+        best.cost=cost
+        best.v=v
+    }
+}
+
+/// Least velocity change satisfying n · (v - surface) >= 0 for each selected
+/// plane. No scheduling, position edits, friction, bounce or obstacle impulses.
+pub fn project_velocity(incident:physics.Vector,contacts:[VelocityPlane]) -> Option<Projection> {
+    let count = contacts.len()
+    if count>16 || !bounded(incident) { return .None }
+    let zero = Triple { x:0.0,y:0.0,z:0.0 }
+    let planes = [Plane { n:zero,b:0.0 };16]
+    for i in 0u64..count {
+        let c = contacts[i]
+        if !bounded(c.normal) || !bounded(c.surface) { return .None }
+        let raw = wide(c.normal)
+        let length = std.f64.sqrt(inner(raw,raw))
+        if length<=0.00000001 { return .None }
+        let n = add_scaled(zero,raw,1.0/length)
+        let row = Plane { n,b:inner(n,wide(c.surface)) }
+        let j = i
+        while j>0 && earlier(row,planes[j-1]) {
+            planes[j]=planes[j-1]
+            j-=1
+        }
+        planes[j]=row
+    }
+    // Zero-filled unused rows are tautologies. Canonical ordering fixes
+    // the arithmetic order even with duplicate and nearly parallel planes.
+    let v = wide(incident)
+    let initial = violation(planes,v)
+    if initial==0.0 { return .Some(Projection { velocity:incident.clone(),max_inward:0.0 }) }
+    let best = Best { v,cost:1.0e30 }
+    // The closest feasible point in 3D lies on a face, edge or vertex.
+    for i in 0u64..count {
+        let a = planes[i]
+        let da = a.b-inner(a.n,v)
+        consider(planes,add_scaled(v,a.n,da),v,mut best)
+        for j in 0u64..i {
+            let b = planes[j]
+            let t = outer(a.n,b.n)
+            let t2 = inner(t,t)
+            if t2<=1.0e-20 { continue }
+            let x = add_scaled(v,outer(b.n,t),da/t2)
+            let y = add_scaled(x,outer(t,a.n),(b.b-inner(b.n,v))/t2)
+            consider(planes,y,v,mut best)
+            for k in 0u64..j {
+                let c = planes[k]
+                let det = inner(t,c.n)
+                if det.abs()<=1.0e-10 { continue }
+                let p = add_scaled(zero,outer(b.n,c.n),a.b/det)
+                let q = add_scaled(p,outer(c.n,a.n),b.b/det)
+                consider(planes,add_scaled(q,t,c.b/det),v,mut best)
+            }
+        }
+    }
+    if best.cost==1.0e30 { return .None }
+    let velocity = physics.Vector { x:best.v.x.to_f32(),y:best.v.y.to_f32(),z:best.v.z.to_f32() }
+    if !bounded(velocity) { return .None }
+    let max_inward = violation(planes,wide(velocity)).to_f32()
+    .Some(Projection { velocity,max_inward })
+}

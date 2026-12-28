@@ -232,6 +232,15 @@ newly teleported pose. A sensor or a separated pair returns an empty
 vector. An invalid handle returns None. See
 [the shared fixture](../../examples/physics/contacts.blood).
 
+`w.contact_motion(left, right)` adds both bodies’ **current** rigid
+velocities at each of those points, including angular motion. For
+`relative = second_velocity - first_velocity`, separation speed is
+`dot(relative, normal)` (positive apart) and slip is the remaining
+tangential vector. Reversing the pair reverses slip and preserves the
+scalar speed. These velocities exclude conveyor policy. Read immediately
+after stepping for consistent timing. Editing velocities changes the
+readback while the manifold remains from the last step.
+
 ## Reusing collider geometry
 
 `world.store_shape(shape)` builds one immutable Rapier shape and returns
@@ -474,6 +483,17 @@ add the returned displacement to the center. Gravity, input, acceleration,
 turning and drag belong to the caller. The query creates no rigid body,
 applies no impulses and advances no time. Start clear of obstacles. Sensors
 are ignored. The mask selects obstacle memberships.
+
+`World.trace_capsule` accepts the same arguments and returns the same
+non-pushing movement plus owned samples in callback order. Each sample
+records the obstacle collider, outward normal toward the capsule, world
+witness on the obstacle, current rigid velocity there, cumulative travel
+`applied` at the hit and optional cast status. Check for `.Some(.Converged)`
+before relying on cast geometry. On the isolated flat support path the
+status is None and the point is on the support at the tangent endpoint.
+The trace can revisit a face or hit a curb that the capsule then climbs.
+It does not enumerate all persistent contacts. Choose which samples still
+constrain the mover. See [the corner study](character/README.md#simultaneous-contacts).
 
 The capsule is aligned to the normalized up vector. Its height is twice
 the sum of radius and half_segment. Both lengths must be in [0.001, 10000].
