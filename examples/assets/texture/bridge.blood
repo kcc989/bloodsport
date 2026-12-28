@@ -47,3 +47,26 @@ pub fn sample_tile(info:[u32],base:[u8],mut out:[u8],mut ops:[gfx.Command]) -> u
     ops[6] = gfx.finish()
     layout.levels
 }
+
+/// Fixed 128-square foliage test card and an eight-level readback.
+@export("card_plan")
+pub fn card_plan(base:[u8],correct:u32,mut out:[u8],mut ops:[gfx.Command],mut stats:[u32]) -> u32 {
+    if stats.len<24 || correct>1 { return 0 }
+    let levels = sample_tile([128u32,128,0,0,128,128,0,0],base,mut out,mut ops)
+    if levels!=8 { return 0 }
+    if correct==1 {
+        let report = [assets.CutoutLevel {};8]
+        let before = std.perf.heap_allocs()
+        let _ = try { assets.preserve_cutout(128,128,assets.CutoutPolicy { threshold:128,alpha:.Straight },
+            mut out,mut report)? } catch { bloodshot.Error { .. }=>return 0 }
+        assert std.perf.heap_allocs()==before
+        for i in 0..8 {
+            stats[i*3] = report[i].before
+            stats[i*3+1] = report[i].after
+            stats[i*3+2] = report[i].gain
+        }
+    }
+    ops[0] = gfx.buffer(1,gfx.BufferDesc { bytes:128*128*4*8 })
+    ops[5] = gfx.dispatch(gfx.Dispatch { group:5,x:16,y:16,z:8 })
+    levels
+}

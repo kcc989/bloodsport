@@ -69,6 +69,72 @@ async function run() {
       for(const pair of resources.reverse()) app.blood_free(...pair);
     }
   }
+  await foliage(device,app);
   device.destroy();
 }
 run().then(()=>window.result="ok",err=>window.result=String(err));
+
+async function foliage(device,app) {
+  const shader=await (await fetch("card.wgsl")).text();
+  const reference=await (await fetch("cards.json")).json();
+  const source=new Uint8Array(await (await fetch("card.bin")).arrayBuffer());
+  const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),
+    x=>x.toString(16).padStart(2,"0")).join("");
+  const canvas=document.createElement("canvas");
+  canvas.width=1240;canvas.height=580;
+  document.body.style="margin:0";
+  document.body.append(canvas);
+  const ctx=canvas.getContext("2d");
+  ctx.fillStyle="#091721";ctx.fillRect(0,0,1240,580);
+  const label=(s,x,y,font="15px system-ui",color="#b0c6ce")=>{
+    ctx.fillStyle=color;ctx.font=font;ctx.fillText(s,x,y);
+  };
+  label("Foliage coverage",32,50,"600 28px system-ui","#f0faf9");
+  label("Bilinear sampling   /   Alpha ≥ 128 ÷ 255   /   128 × 128 projected pixels",32,82);
+
+  for(const correct of [0,1]) {
+    const commands=commandDevice(device,"rgba8unorm",app,app.validate_mips,[shader]);
+    const allocated=[];
+    function block(n) {
+      const p=app.blood_alloc(n,16)>>>0;
+      if(!p) throw Error("Allocation failed");
+      allocated.push([p,n]);
+      return p;
+    }
+    try {
+      const p=block(source.length),ops=block(224),out=block(87380),stats=block(96);
+      new Uint8Array(app.memory.buffer,p,source.length).set(source);
+      if(app.card_plan(p,source.length,correct,out,87380,ops,7,stats,24)!==8) throw Error("Card plan");
+      if(await hash(new Uint8Array(app.memory.buffer,out,87380).slice())!==reference[correct].digest)
+        throw Error("Card bytes differ");
+      device.pushErrorScope("validation");
+      if(!commands.submit(ops,7,out,87380,null)) throw Error("Card submit");
+      const bytes=await commands.readBuffer(1,0,524288,524288);
+      const err=await device.popErrorScope();
+      if(err) throw Error(err.message);
+      if(await hash(bytes)!==reference[correct].pixels) throw Error("Native/WebGPU card readback mismatch");
+      const y=160+correct*210;
+      label(correct?"Adjusted":"Raw",22,y+65,"600 16px system-ui",correct?"#67dab2":"#ffd18f");
+      for(let level=0;level<8;level++) {
+        const x=122+level*138;
+        const side=128>>level;
+        if(!correct) label(side+" × "+side,x,135);
+        const mask=ctx.createImageData(128,128);
+        let count=0;
+        for(let i=0;i<128*128;i++) {
+          const hit=bytes[level*65536+4*i+3]>0;
+          count+=Number(hit);
+          mask.data.set(hit?(correct?[103,218,178,255]:[255,209,143,255]):[21,45,59,255],4*i);
+        }
+        if(!level&&!correct) label("Base  "+(count*100/16384).toFixed(2)+"%",1056,52,"600 18px system-ui","#67dab2");
+        ctx.putImageData(mask,x,y);
+        label((count*100/16384).toFixed(2)+"%",x,y+153);
+      }
+    } finally {
+      commands.close();
+      for(const pair of allocated.reverse()) app.blood_free(...pair);
+    }
+  }
+  label("Pass masks from WebGPU readback. At 1 × 1 the whole card must pass or fail.",32,561);
+  console.log("Native and browser card bytes and projected pixels matched");
+}
