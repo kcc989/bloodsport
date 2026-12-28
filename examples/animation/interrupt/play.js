@@ -4,7 +4,7 @@ app.__wasm_call_ctors?.();
 const read = async name => (await fetch(name)).arrayBuffer();
 const raw = await read("Fox.glb");
 const data = app.blood_alloc(raw.byteLength,16)>>>0;
-const result = app.blood_alloc(89*4,16)>>>0;
+const result = app.blood_alloc(91*4,16)>>>0;
 const mesh = app.blood_alloc(5184*4,16)>>>0;
 const input = app.blood_alloc(40,16)>>>0;
 check(data && result && mesh && input);
@@ -16,15 +16,17 @@ function open() {
 }
 function step(key,tick,clip,mode,draw,frames) {
   if (frames) new Float32Array(app.memory.buffer,input,10).set(frames);
-  check(app.step_player(key,tick,clip,Math.min(mode,2),3,input,frames?10:0,result,frames?89:82,mesh,draw?5184:0));
+  check(app.step_player(key,tick,clip,mode>=4?3+mode%2:Math.min(mode,2),3,input,frames?10:0,result,mode>=4?91:frames?89:82,mesh,draw?5184:0));
 }
 const points = () => new Float32Array(app.memory.buffer,mesh,5184);
 window.verify = async () => {
   const sequence = await (await fetch("sequence.json")).json();
   const report = [];
   const supports = new Float32Array(await read("supports.bin"));
-  for (const mode of [0,1,2,3]) {
-    const width = mode===3?89:82;
+  const alternating = new Float32Array(await read("alternating.bin"));
+  for (const mode of [0,1,2,3,4,5,6,7]) {
+    const frames=mode>=6?alternating:supports;
+    const width = mode>=4?91:mode===3?89:82;
     const rows = new Float32Array(await read("trace"+mode+".bin"));
     const ref = new Float32Array(await read("mesh"+mode+".bin"));
     const key = open();
@@ -38,7 +40,7 @@ window.verify = async () => {
       const player = run===0?key:open();
       const start = performance.now();
       for (let i=0;i<sequence.length;i++) {
-        step(player,i+1,sequence[i],mode,run===0 && i===131,mode===3?supports.subarray(i*10,i*10+10):null);
+        step(player,i+1,sequence[i],mode,run===0 && i===131,mode>=3?frames.subarray(i*10,i*10+10):null);
         if (run===0) {
           compare(new Float32Array(app.memory.buffer,result,width),rows.subarray(i*width,i*width+width));
           if (i===131) compare(points(),ref);
@@ -102,7 +104,8 @@ gl.bufferData(gl.ARRAY_BUFFER,5184*4,gl.DYNAMIC_DRAW);
 gl.enableVertexAttribArray(0);
 gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
 const players=[open(),open()];
-const feet=new URLSearchParams(location.search).has("feet");
+const match=new URLSearchParams(location.search).has("phase");
+const feet=match || new URLSearchParams(location.search).has("feet");
 const inputs=document.querySelectorAll("input");
 const status=document.querySelector("aside");
 let phase=0;
@@ -112,6 +115,12 @@ if (feet) {
   document.querySelector("fieldset").hidden=false;
   document.querySelector("a").href="./";
   document.querySelector("a").textContent="Compare against cuts";
+}
+if (match) {
+  document.querySelector("h1").textContent="Choose the incoming phase";
+  document.querySelector("section").innerHTML="<b>Restart at zero</b><b>Match support windows</b>";
+  document.querySelector("p").textContent="Walk at half speed. Run at full speed. Both sides use the same moving supports and fade duration.";
+  document.querySelectorAll("a")[1].hidden=true;
 }
 function support(t) {
   phase=Math.max(0,Math.min(12,phase+(inputs[0].checked?1:-1)));
@@ -140,10 +149,17 @@ function animate(now) {
     tick++;
     const draw=due<1;
     if (draw) gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    const pair=feet?support(tick):null;
+    let metrics="";
     for (let j=0;j<2;j++) {
-      const frames=feet && j===1?support(tick):null;
-      step(players[j],tick,clip,feet?2:j*2,draw,frames);
-      if (frames && draw) {
+      const frames=match || j===1?pair:null;
+      step(players[j],tick,clip,match?4+j:feet?2:j*2,draw,frames);
+      if (match && draw) {
+        const row=new Float32Array(app.memory.buffer,result,91);
+        metrics+=(j?"   |   ":"")+"Start "+row[90]+"/120 s  ·  Drop "+row[82].toFixed(1)+
+          "  ·  Errors "+row[84].toFixed(2)+" / "+row[87].toFixed(2);
+        if (j) status.textContent=metrics;
+      } else if (frames && draw) {
         const row=new Float32Array(app.memory.buffer,result,89);
         status.textContent="Weight "+frames[4].toFixed(2)+"   ·   Drop "+row[82].toFixed(2)+
           "   ·   Foot errors "+row[84].toFixed(3)+" / "+row[87].toFixed(3)+

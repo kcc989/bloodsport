@@ -33,4 +33,4 @@ sed -i 's/Ffi {symbols/Ffi {common: Link {ld_flags:["--export-memory"]},symbols/
 "$blood" build fades --emit cdylib --target wasm32-unknown-unknown -o web/fades.wasm
 python3 "$src/bench.py"
 mkdir -p "$root/target/interrupt"
-cp web/{index.html,play.js,Fox.glb,fades.wasm} comparison.png contacts.png "$root/target/interrupt/"
+cp web/{index.html,play.js,Fox.glb,fades.wasm} comparison.png contacts.png phase.png "$root/target/interrupt/"
