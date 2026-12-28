@@ -26,14 +26,14 @@ cp -r backends/audio-sdl "$stage/sdl"
 cp examples/lockgate/package.native "$stage/demo/package.blood"
 cp examples/lockgate/native.blood "$stage/demo/backend.blood"
 cp examples/lockgate/sound.blood "$stage/demo/"
-sed 's/ EXTRA/,audio_sdl.Host,Timer/;s/ ROUTE//' examples/lockgate/simulation.blood.in examples/lockgate/crowd.blood.in examples/lockgate/junction.blood.in > "$stage/demo/simulation.blood"
+sed 's/ EXTRA/,audio_sdl.Host,Timer/;s/ ROUTE//;s/ PATCH//' examples/lockgate/simulation.blood.in examples/lockgate/crowd.blood.in examples/lockgate/junction.blood.in > "$stage/demo/simulation.blood"
 echo 'Workspace {toolchain:"0.0.25",members:["physics","nav","audio","audio_sdk","demo","sdl"]}' > "$stage/workspace.blood"
 (cd "$stage" && "$blood" check && "$blood" build lockgate --emit cdylib --release -o "$out/run.so")
 python3 examples/lockgate/native.py
 cp packages/nav/package.web "$stage/nav/package.blood"
 cp examples/lockgate/package.web "$stage/demo/package.blood"
 cp examples/lockgate/web.blood "$stage/demo/backend.blood"
-sed 's/ EXTRA/,nav_web.Browser,Player/;s/ ROUTE/,nav_web.Browser/' examples/lockgate/simulation.blood.in examples/lockgate/crowd.blood.in examples/lockgate/junction.blood.in > "$stage/demo/simulation.blood"
+sed 's/ EXTRA/,nav_web.Browser,Player/;s/ ROUTE/,nav_web.Browser/;s/ PATCH/,Player/' examples/lockgate/simulation.blood.in examples/lockgate/crowd.blood.in examples/lockgate/junction.blood.in > "$stage/demo/simulation.blood"
 echo 'Workspace {toolchain:"0.0.25",members:["physics","nav","audio","audio_sdk","demo","nav_web"]}' > "$stage/workspace.blood"
 (cd "$stage" && "$blood" check && "$blood" build lockgate --target wasm32-unknown-unknown --emit cdylib --release -o "$out/run.wasm")
 cp backends/audio-web/output.mjs backends/audio-web/queue-processor.mjs "$out/"

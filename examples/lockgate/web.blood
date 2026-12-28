@@ -3,6 +3,7 @@ namespace lockgate
 priv struct Routes {
     link:u32=71
     key:u32
+    previous:u32=0
     paths:Vec<i32>
     input:Vec<f32>
     out:Vec<f32>
@@ -41,6 +42,7 @@ priv fn close(r:Routes) needs { nav_web.Browser } {
 }
 
 pub extern service Player {
+    fn patch(key:u32,blocked:u32,budget:u32,mut metrics:[f32]) -> u32 = "lockgate_patch"
     fn prepare(tick:u32,mut control:[f32]) -> i32 = "lockgate_prepare"
     fn submit(tick:u32,block:[f32]) -> i32 = "lockgate_submit"
 }
@@ -65,11 +67,11 @@ priv fn renew(mut r:Routes,key:u32) -> bool needs { nav_web.Browser } {
     nav_web.Browser.passage(old,id,mut r.info)==-4
 }
 
-priv fn ground(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> bool needs { nav_web.Browser } {
+priv fn ground(mut r:Routes,i:u64,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> bool needs { nav_web.Browser } {
     let costs:Vec<f32> = []
-    let id=nav_web.Browser.plan(r.key,65535,0,0.5,[a.x,a.y,a.z,b.x,b.y,b.z],costs)
+    let id=nav_web.Browser.plan(r.key,65535,0,if i==r.paths.len() {0.5} else {0.85},[a.x,a.y,a.z,b.x,b.y,b.z],costs)
     if id<=0 {return false}
-    r.paths.push(id)
+    if i==r.paths.len() {r.paths.push(id)} else {r.paths[i]=id}
     true
 }
 
@@ -80,4 +82,22 @@ priv fn change_exit(mut r:Routes,i:u64,a:bloodsport.nav.Position,b:bloodsport.na
     if result!=(if reject {0} else {id}) {return false}
     nav_web.Browser.passage(r.key,id,mut r.info)==1 && r.info[0].id==0 &&
         (r.info[0].bx-expected.x).abs()<0.01 && (r.info[0].bz-expected.z).abs()<0.01
+}
+
+priv fn patch(mut r:Routes,blocked:bool,budget:u32,mut metrics:[f32]) -> bool needs {Player} {
+    let next=Player.patch(r.key,if blocked {1} else {0},budget,mut metrics)
+    if next==0 {return budget==0}
+    r.previous=r.key
+    r.key=next
+    budget==1 && metrics[1]==1.0
+}
+
+priv fn inspect(mut r:Routes,i:u64,stale:bool) -> bool needs {nav_web.Browser} {
+    let state=nav_web.Browser.passage(if stale {r.previous} else {r.key},r.paths[i],mut r.info)
+    if stale {state == -4} else {state==1}
+}
+
+priv fn probe(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> u64 needs {nav_web.Browser} {
+    let n=nav_web.Browser.search(r.key,65535,0,0.5,[a.x,a.y,a.z,b.x,b.y,b.z],mut r.out)
+    if n<=0 {0} else {n.to_u64()}
 }

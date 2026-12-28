@@ -2,20 +2,27 @@
 /// Intersect bidirectional east-west traffic around the wall with two
 /// perpendicular flows. Routes start at admission, not at request time.
 @export("lockgate_junction")
-pub fn junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
-    simulate_junction(key,count,interval,limit,blend,false,mut stats)
+pub fn junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE PATCH } {
+    simulate_junction(key,count,interval,limit,blend,false,0,mut stats)
 }
 
 /// Reuse the same solver loop with a temporary east exit closure.
 @export("lockgate_exits")
-pub fn exits(key:u32,count:u32,limit:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
+pub fn exits(key:u32,count:u32,limit:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE PATCH } {
     if limit<2 {return false}
-    simulate_junction(key,count,6,limit,0.45,true,mut stats)
+    simulate_junction(key,count,6,limit,0.45,true,0,mut stats)
 }
 
-priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,changing:bool,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
+/// Compare the same obstruction with and without incremental tile changes.
+@export("lockgate_works")
+pub fn works_run(key:u32,count:u32,limit:u32,mode:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE PATCH } {
+    if count<50 || limit<4 || mode<1 || mode>2 {return false}
+    simulate_junction(key,count,6,limit,0.45,false,mode,mut stats)
+}
+
+priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,changing:bool,works:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE PATCH } {
     if count<8 || count>200 || interval<6 || interval>20 || limit<1 || limit>8 ||
-       !(blend>=0.0 && blend<=1.0) || stats.len()!=(if changing {31u64} else {18u64}) {return false}
+       !(blend>=0.0 && blend<=1.0) || stats.len()!=(if changing {31u64} else if works>0 {40u64} else {18u64}) {return false}
     let n=count.to_u64()
     let .Some(world)=physics.World.create(physics.Vector {}) else {return false}
     defer {let _=world.close()}
@@ -26,6 +33,7 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
     let batch=Vec.filled(limit.to_u64(),bloodsport.nav.RouteRequest {})
     let bodies:Vec<physics.Body> = []
     let goals=Vec.filled(n,at(0.0,0.0))
+    let submitted=Vec.filled(n,0u64)
     let done=Vec.filled(n,false)
     let zero=bloodsport.nav.Point {x:0.0,z:0.0}
     let actors=Vec.filled(n,bloodsport.nav.Motion {position:zero,velocity:zero,desired:zero,radius:0.16})
@@ -66,7 +74,59 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
     let peak_update:u64=0
     let waiting=Vec.filled(n,false)
     let original=Vec.filled(n,at(0.0,0.0))
+    let rebuilding=Vec.filled(n,false)
+    let compare=Vec.filled(n,false)
+    let previous=Vec.filled(n,at(0.0,0.0))
+    let different:u64=0
+    let same:u64=0
+    let stale:u64=0
+    let restored:u64=0
+    let max_pause:u64=0
+    let paused:u64=0
+    let horizontal:u64=0
+    let vertical:u64=0
+    let horizontal_pause:u64=0
+    let vertical_pause:u64=0
+    let barrier_contacts:u64=0
+    let events:u64=0
+    let release=at(3.0,1.5)
+    let beyond=at(9.0,1.5)
+    let across=at(10.0,1.0)
+    let far=at(10.0,9.0)
+    if works>0 {
+        stats[18]=probe(mut routes,release,beyond).to_f32()
+        stats[19]=probe(mut routes,across,far).to_f32()
+    }
     for tick in 0..1000 {
+        if works>0 && (tick==30 || tick==195) {
+            let block=tick==30
+            if queue.pending()!=0 {return false}
+            if block {
+                let .Some(barrier)=solid(world,5.5,0.5,1.5,0.5,0.5,1.5) else {return false}
+                gate=barrier
+            } else if !world.remove(gate) {return false}
+            let base=if block {20u64} else {24u64}
+            stats[base]=0.0
+            stats[base+1]=0.0
+            if works==2 {
+                // Failed zero-budget candidate must leave every live path usable.
+                if !patch(mut routes,block,0,mut stats[base..base+2]) {return false}
+                for i in 0..bodies.len() {
+                    if !done[i] && !inspect(mut routes,i,false) {return false}
+                }
+                if !patch(mut routes,block,1,mut stats[base..base+2]) {return false}
+                for i in 0..bodies.len() {
+                    if done[i] {continue}
+                    if !inspect(mut routes,i,true) {return false}
+                    stale+=1
+                    rebuilding[i]=true
+                    if !(queue.submit(bloodsport.nav.RouteRequest {slot:i,revision:tick}) is .Added) {return false}
+                }
+            }
+            stats[base+2]=probe(mut routes,release,beyond).to_f32()
+            stats[base+3]=probe(mut routes,across,far).to_f32()
+            events+=1
+        }
         let closed=changing && tick>=40 && tick<265
         if changing && tick==40 {
             let .Some(barrier)=solid(world,12.5,0.5,5.0,0.1,0.5,2.5) else {return false}
@@ -83,7 +143,10 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
                 if !(queue.submit(bloodsport.nav.RouteRequest {slot:i,revision:tick}) is .Added) {return false}
             }
         }
-        if tick%interval.to_u64()==0 {
+        // Match arrival times across trials. Leave room for the first wave
+        // of replacements even at four plans per tick.
+        let wave=works==0 || tick<30 || tick>=48
+        if wave && tick%interval.to_u64()==0 {
             let end=std.num.min(n,requested+8)
             for i in requested..end {
                 if !(queue.submit(bloodsport.nav.RouteRequest {slot:i,revision:tick}) is .Added) {return false}
@@ -94,6 +157,18 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
         peak=std.num.max(peak,ready)
         for k in 0..ready {
             let i=batch[k].slot
+            if rebuilding[i] {
+                let .Some(p)=world.position(bodies[i]) else {return false}
+                if !ground(mut routes,i,at(p.x,p.z),goals[i]) {return false}
+                let lag=tick-batch[k].revision
+                max_pause=std.num.max(max_pause,lag)
+                if i%4<2 {horizontal+=1; horizontal_pause+=lag}
+                else {vertical+=1; vertical_pause+=lag}
+                compare[i]=true
+                restored+=1
+                rebuilding[i]=false
+                continue
+            }
             if i<bodies.len() {
                 if done[i] || !waiting[i] {return false}
                 let .Some(p)=world.position(bodies[i]) else {return false}
@@ -123,6 +198,7 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
             }
             if i!=bodies.len() {return false}
             wait=std.num.max(wait,tick-batch[k].revision)
+            submitted[i]=batch[k].revision
             let offset=if i%8<4 {-0.8f32} else {0.8f32}
             let side=if (i/8)%2==0 {offset} else {-offset}
             let a=if i%4==0 {at(1.0,5.0+side)} else if i%4==1 {at(13.0,5.0-side)}
@@ -134,7 +210,7 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
                 if i%4==1 {a=at(13.2,if side<0.0 {1.2} else {8.8})}
                 original[i]=b
             }
-            if !ground(mut routes,a,b) {return false}
+            if !ground(mut routes,i,a,b) {return false}
             let .Some(body)=world.add(physics.Description {
                 motion:.Dynamic,position:physics.Vector {x:a.x,y:0.5,z:a.z},
                 shape:.Ball {radius:0.15},material:physics.Material {friction:0.0}
@@ -149,6 +225,16 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
             if done[i] {continue}
             let .Some(p)=world.position(bodies[i]) else {return false}
             if !(p.x>0.0 && p.x<14.0 && p.z>0.0 && p.z<10.0 && (p.y-0.5).abs()<0.001) {return false}
+            if works>0 && tick>=30 && tick<195 && world.pair(bodies[i],gate)==.Contact {barrier_contacts+=1}
+            if rebuilding[i] {
+                // Continue physical integration, never follow a stale corridor.
+                actors[i].position=bloodsport.nav.Point {x:p.x,z:p.z}
+                actors[i].velocity=zero
+                actors[i].desired=zero
+                if !index.insert(i,actors[i].position) {return false}
+                paused+=1
+                continue
+            }
             let dx=goals[i].x-p.x
             let dz=goals[i].z-p.z
             if closed {
@@ -156,7 +242,7 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
                 if world.pair(bodies[i],gate)==.Contact {gate_hits+=1}
             }
             let holding=closed && i%8==4
-            if !holding && !waiting[i] && dx*dx+dz*dz<0.09 {
+            if !compare[i] && !holding && !waiting[i] && dx*dx+dz*dz<0.09 {
                 if changing && i%4==0 {
                     if closed {alternate+=1} else {
                         if tick<265 {return false}
@@ -169,7 +255,7 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
                 if arrived==0 {first=tick}
                 arrived+=1
                 last=tick
-                longest=std.num.max(longest,tick-(i/8)*interval.to_u64())
+                longest=std.num.max(longest,tick-submitted[i])
                 done[i]=true
                 continue
             }
@@ -177,6 +263,13 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
             if world.pair(bodies[i],wall)==.Contact {walls+=1}
             let .Some(v)=world.velocity(bodies[i]) else {return false}
             let .Some(waypoint)=aim(mut routes,i,at(p.x,p.z)) else {return false}
+            if compare[i] {
+                let x=previous[i].x-waypoint.target.x
+                let z=previous[i].z-waypoint.target.z
+                if x*x+z*z>0.01 {different+=1} else {same+=1}
+                compare[i]=false
+            }
+            if works==2 {previous[i]=waypoint.target}
             queries+=1
             if waypoint.corners>2 {detours+=1}
             let x=waypoint.target.x-p.x
@@ -188,7 +281,7 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
             if !index.insert(i,actors[i].position) {return false}
         }
         crossing=std.num.max(crossing,inside)
-        if arrived==n {break}
+        if arrived==n && (works==0 || tick>=195) {break}
         for i in 0..bodies.len() {
             if done[i] {continue}
             let .Some(result)=index.nearest(i,mut found) else {return false}
@@ -210,7 +303,7 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
             }
             let desired=actors[i].desired
             let v=desired
-            if blend>0.0 && result.written>0 {
+            if !rebuilding[i] && blend>0.0 && result.written>0 {
                 let .Some(s)=bloodsport.nav.avoid(actors[i],near[0..result.written],segments,settings) else {return false}
                 steers+=1
                 v.x+=(s.x-desired.x)*blend
@@ -238,6 +331,21 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
     stats[15]=crossing.to_f32()
     stats[16]=detours.to_f32()
     stats[17]=routes.paths.len().to_f32()
+    if works>0 {
+        stats[28]=stale.to_f32()
+        stats[29]=restored.to_f32()
+        stats[30]=max_pause.to_f32()
+        stats[31]=paused.to_f32()
+        stats[32]=horizontal.to_f32()
+        stats[33]=vertical.to_f32()
+        stats[34]=barrier_contacts.to_f32()
+        stats[35]=events.to_f32()
+        stats[36]=different.to_f32()
+        stats[37]=same.to_f32()
+        stats[38]=horizontal_pause.to_f32()
+        stats[39]=vertical_pause.to_f32()
+        if queue.pending()!=0 || paused!=horizontal_pause+vertical_pause {return false}
+    }
     if changing {
         stats[18]=gate_hits.to_f32()
         stats[19]=rejected.to_f32()
