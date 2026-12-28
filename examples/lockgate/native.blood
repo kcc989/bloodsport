@@ -28,7 +28,7 @@ pub fn replacement(mut bytes:[u8]) -> u32 needs { bloodsport.nav.Detour } {
 priv fn snapshot(id:u32,blocked:bool,mut bytes:[u8]) -> u32 needs { bloodsport.nav.Detour } {
     let .Some(mesh)=make(id) else { return 0 }
     if blocked {
-        let .Some(updated)=edit(mesh,true,1) else {let _=mesh.close(); return 0}
+        let .Some(updated)=edit(mesh,true,1,false) else {let _=mesh.close(); return 0}
         mesh=updated
     }
     defer { let _=mesh.close() }
@@ -133,25 +133,31 @@ pub fn works_recipe(mut bytes:[u8]) -> u32 needs {bloodsport.nav.Detour} {
     snapshot(71,true,mut bytes)
 }
 
-priv fn edit(mesh:bloodsport.nav.Mesh,blocked:bool,budget:u32) -> Option<bloodsport.nav.Mesh> needs {bloodsport.nav.Detour} {
+priv fn edit(mesh:bloodsport.nav.Mesh,blocked:bool,budget:u32,selective:bool) -> Option<bloodsport.nav.Mesh> needs {bloodsport.nav.Detour} {
     let wall=bloodsport.nav.Blocker {low:at(5.0,3.0),high:at(7.0,7.0)}
     wall.low.y = -1.0
     wall.high.y = 1.0
-    if !blocked { return mesh.obstacles_bounded([wall],budget) }
+    if !blocked { return if selective {mesh.obstacles_selective([wall],budget)} else {mesh.obstacles_bounded([wall],budget)} }
     let barrier=bloodsport.nav.Blocker {low:at(5.0,0.0),high:at(6.0,3.0)}
     barrier.low.y = -1.0
     barrier.high.y = 1.0
-    mesh.obstacles_bounded([wall,barrier],budget)
+    if selective {mesh.obstacles_selective([wall,barrier],budget)} else {mesh.obstacles_bounded([wall,barrier],budget)}
 }
 
-priv fn patch(mut r:Routes,blocked:bool,budget:u32,mut metrics:[f32]) -> bool needs {bloodsport.nav.Detour} {
+priv fn patch(mut r:Routes,blocked:bool,budget:u32,selective:bool,mut metrics:[f32]) -> bool needs {bloodsport.nav.Detour} {
     let start=std.perf.now_ns()
-    let result=edit(r.mesh,blocked,budget)
+    let result=edit(r.mesh,blocked,budget,selective)
     metrics[0]=(std.perf.now_ns()-start).to_f32()/1000.0
     let .Some(next)=result else {return budget==0}
     r.mesh=next
     metrics[1]=next.rasterized().to_f32()
     budget==1 && next.rasterized()==1
+}
+
+priv fn carry(mut r:Routes,i:u64) -> bool needs {bloodsport.nav.Detour} {
+    let .Some(c)=r.mesh.carry(r.paths[i]) else {return false}
+    r.paths[i]=c
+    true
 }
 
 priv fn inspect(mut r:Routes,i:u64,stale:bool) -> bool needs {bloodsport.nav.Detour} {

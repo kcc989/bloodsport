@@ -465,13 +465,14 @@ guaranteeing a wait bound under continued arrivals.
 
 Run `python3 examples/lockgate/works.py` after building. Use the exported
 `lockgate_works(key,count,limit,mode,stats)` with 50–200 bodies, 4–8
-searches per tick and 40 output floats listed in works.py. Native takes
+searches per tick and 40 output floats for modes 1–2 or 42 for mode 3. Native takes
 key zero. In the browser call `create({},true)` to load both blocker
 recipes and create one persistent tile cache. Mode 1 changes only the
-Rapier world. Mode 2 also updates the mesh during simulation.
+Rapier world. Mode 2 updates the mesh and replans every live route.
+Mode 3 requests selective transfers before submitting the remaining routes.
 
 At tick 30 add a fixed barrier extending the wall across the northern
-passage from X 5–6, Z 0–3. At tick 195 remove it. Both modes use waves of
+passage from X 5–6, Z 0–3. At tick 195 remove it. All modes use waves of
 eight every six ticks and skip ticks 30, 36 and 42 to separate the first
 update from new admissions. The caller chooses this schedule and the
 0.45 avoidance blend. The physical simulation keeps stepping at 40 ms.
@@ -480,15 +481,18 @@ On each topology change the application does the following.
 
 1. Submit the new blocker set with zero rasterization budget. Require
    failure and inspect every live corridor on the current generation.
-2. Retry with a one-tile budget. Native applies obstacles_bounded. The
+2. Retry with a one-tile budget. Native applies obstacles_bounded
+   or obstacles_selective. The
    browser rebuilds from the cached recipe and replaces the host key.
    Both rerasterize exactly one tile. Check that every active old corridor
    now reports Closed. Even a route on a clean tile needs a fresh handle.
-3. Queue active bodies in slot order. While waiting, command zero velocity
+3. In mode 3 attempt one carry for each stale handle. The scenario keeps
+   goals, filters and costs fixed. Verify each replacement is live. Queue
+   only bodies without a replacement, in slot order. While waiting, command zero velocity
    and include the body in collisions and neighbor queries. Use the
    current Rapier pose at service time with 0.85 m projection tolerance.
    Admission still uses 0.5 m. No body is teleported to its projection.
-4. Compare the last pre-change waypoint to the first on the new route.
+4. For queued bodies compare the last pre-change waypoint to the first on the new route.
    A shift over 0.1 m counts as changed. This measures steering impact,
    including physical drift, and cannot prove polygon-level equivalence.
 
@@ -533,6 +537,36 @@ was approximately 0.283 m for 0.30 m balls.
 With 200 bodies and budget eight, physical-only runs sampled 1,159 /
 1,176 barrier contacts. Updating the mesh directed more traffic through
 the other passage. Faster replanning did not ensure faster completion.
+
+#### Selective transfer under the same barrier schedule
+
+Mode 3 writes accepted transfers at closure and reopening to slots 40
+and 41. The benchmark checks every old handle is closed, every accepted
+transfer is live, all replan waits match the FIFO budget, and 20 of the
+first 40 active paths transfer on both hosts. The two populations can
+diverge before reopening because queued bodies slow down. Each row below
+uses 200 Rapier bodies. Numbers are Linux / Chromium 156 from one run.
+
+| Plans/tick | Mode | Replans | Carried | Worst pause in ticks | Total paused body-ticks | Last tick |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 4 | Full | 211 / 218 | 0 / 0 | 42 / 44 | 3,750 / 4,052 | 491 / 470 |
+| 4 | Selective | 103 / 104 | 114 / 117 | 20 / 20 | 860 / 880 | 467 / 459 |
+| 8 | Full | 209 / 207 | 0 / 0 | 21 / 20 | 1,781 / 1,740 | 516 / 672 |
+| 8 | Selective | 105 / 103 | 104 / 103 | 10 / 10 | 426 / 406 | 490 / 538 |
+
+At budget four the selective close took 0.59 / 3.20 ms and reopening
+2.98 / 4.10 ms, including synchronous validation but excluding the
+subsequent carry calls. The full update took 0.64 / 0.90 and 2.07 / 1.40
+ms respectively. Prefer full invalidation when the update spike matters
+more than queue delay or routing policy has changed.
+
+All 200 bodies finished without contacting the temporary barrier. At
+budget four the selective runs recorded 37,160 / 36,908 pair contact
+samples, up from 32,500 / 28,611 with full invalidation. At budget eight
+the counts fell from 39,601 / 33,184 to 28,599 / 29,580. Minimum selective
+center spacing ranged from 0.282 to 0.286 m. Carrying a corridor does
+not guarantee clearance from other moving bodies. The application still
+chooses the velocity, admission schedule and contact response.
 
 ## Congested approach benchmark
 
