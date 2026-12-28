@@ -193,6 +193,15 @@ selects Rapier's default thresholds or disables automatic sleep. Check
 `activation(body)` for both flags. Fixed, kinematic and stale handles
 return None for this query and false for the operations.
 
+Use `w.activations_into(bodies,mut out)` with an output slice of
+`Option<Activation>` for repeated reads. It writes in input order, including
+duplicates. Dead, foreign and non-dynamic bodies yield None in their own
+slots. A short buffer or dead world returns false without writing. A longer
+buffer retains its unused tail. Both read APIs leave sleeping state and
+modification tracking untouched. The packet reads up to eight statuses
+per call after a world check. See [wake latency](../../examples/physics/endurance/#wake-latency)
+for measurements. The caller still decides when to issue sleep and wake.
+
 ## Hinges and sliders
 
 `w.attach_axis(a, b, AxisJoint { ... })` joins two distinct live bodies,
@@ -339,6 +348,16 @@ not sweep an expanding or shrinking volume.
   compensation in the application.
 - Save and restore preserve the attached geometry. Reacquire the body
   and collider in the new world and store new resources for future edits.
+
+On the next successful step, the adapter rebuilds cached solid contact
+pairs incident to edited geometry. Rapier 0.22 clears the workspace but
+Parry 0.17.6 can still reuse points from the previous box. The adapter
+uses Rapier's public graph change handler to transfer pairs to the
+intersection graph and back before solving. Sensor state is restored
+before any query or step. This discards warm starts on affected pairs.
+An internal stop followed by the matching first start is suppressed.
+A real separation still produces an end. Existing sensor intersections
+and unrelated solid contacts retain their history.
 
 Rapier 0.22 records minimum CCD thickness and maximum angular reach in
 `RigidBodyColliders::attach_collider`. Calling `Collider::set_shape`
@@ -1184,12 +1203,16 @@ mapping. Removing objects changes those ordinals. In-memory checkpoint
 rebind handles are deliberately unavailable after loading bytes.
 
 Use **trusted local files only**. The 16 MiB envelope carries a BSPORT
-signature, rapier3d/0.22.0+enhanced-determinism, disk version 0x00160002 (0x00160003 with contact rules),
+signature, rapier3d/0.22.0+enhanced-determinism, disk version 0x00160002
+(0x00160003 with contact rules, 0x00160004 with pending contact refresh),
 architecture, total length, bounded fixed-width little-endian bincode data
 and CRC32. CRC detects accidental corruption. It provides no authentication.
 Rapier deserialization assumes valid internal structures. Do not accept
 arbitrary downloads or network payloads. Keep the same locked build and
-architecture. Disk schema 2 includes solver settings. Schema 3 additionally stores and validates contact rules. Original schema 1
+architecture. Disk schema 2 includes solver settings. Schema 3 additionally
+stores and validates contact rules. Schema 4 also records the generation
+and slot of solid colliders awaiting a contact refresh after replacement.
+Older builds cannot read this pending state. Original schema 1
 files load with the original defaults. Scratch and prior event outputs
 are excluded as with in-memory checkpoints.
 

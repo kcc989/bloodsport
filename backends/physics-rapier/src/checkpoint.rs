@@ -21,6 +21,7 @@ impl World {
             gravity: self.gravity,
             settings: self.settings,
             rules: self.rules.clone(),
+            refresh: self.refresh.clone(),
             islands: self.islands.clone(),
             broad: self.broad.clone(),
             narrow: self.narrow.clone(),

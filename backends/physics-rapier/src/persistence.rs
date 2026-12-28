@@ -6,6 +6,7 @@ use std::cell::RefCell;
 const MAGIC: &[u8] = b"BSPORT\0rapier3d/0.22.0+enhanced-determinism\0";
 const DISK_VERSION: u32 = 0x0016_0002;
 const WITH_RULES: u32 = 0x0016_0003;
+const WITH_REFRESH: u32 = 0x0016_0004;
 const LIMIT: usize = 16 * 1024 * 1024;
 const HEADER: usize = MAGIC.len() + 16;
 thread_local! { static DATA:RefCell<Vec<u8>>=const {RefCell::new(Vec::new())}; }
@@ -35,7 +36,9 @@ fn encode(s: &World) -> Option<Vec<u8>> {
         return None;
     }
     let mut bytes = MAGIC.to_vec();
-    let version = if s.rules.empty() {
+    let version = if !s.refresh.is_empty() {
+        WITH_REFRESH
+    } else if s.rules.empty() {
         DISK_VERSION
     } else {
         WITH_RULES
@@ -43,7 +46,11 @@ fn encode(s: &World) -> Option<Vec<u8>> {
     bytes.extend(version.to_le_bytes());
     bytes.extend(target().to_le_bytes());
     bytes.extend(0u32.to_le_bytes());
-    if version == WITH_RULES {
+    if version == WITH_REFRESH {
+        codec()
+            .serialize_into(&mut bytes, &(s.settings, &s.rules, &s.refresh, s))
+            .ok()?;
+    } else if version == WITH_RULES {
         codec()
             .serialize_into(&mut bytes, &(s.settings, &s.rules, s))
             .ok()?;
@@ -71,6 +78,29 @@ fn decode(bytes: &[u8]) -> Option<World> {
     let payload = &bytes[HEADER - 4..end];
     let mut s: World = match word(MAGIC.len()) {
         VERSION => codec().deserialize(payload).ok()?,
+        WITH_REFRESH => {
+            let (settings, rules, refresh, mut s): (
+                super::mechanism::Settings,
+                super::surface::Rules,
+                std::collections::BTreeSet<(u32, u32)>,
+                World,
+            ) = codec().deserialize(payload).ok()?;
+            if !settings.valid() || !rules.valid(&s.shapes) || refresh.is_empty() {
+                return None;
+            }
+            for &(i, g) in &refresh {
+                if s.shapes
+                    .get(rapier3d::prelude::ColliderHandle::from_raw_parts(i, g))?
+                    .is_sensor()
+                {
+                    return None;
+                }
+            }
+            s.settings = settings;
+            s.rules = rules;
+            s.refresh = refresh;
+            s
+        }
         WITH_RULES => {
             let (settings, rules, mut s): (
                 super::mechanism::Settings,

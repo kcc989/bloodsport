@@ -76,3 +76,42 @@ Two iterations reduced cost and nearly doubled the peak stack overlap. Raising f
 During ticks 201–240, median single-substep time with sleeping enabled was 124 / 155 µs, versus 1393 / 1295 µs with sleeping disabled. The full-run median includes the approach to sleep and subsequent motion. Filtering removed all sensor pairs and 450 transitions with little observed step-time change. Choose masks based on the evidence the application needs.
 
 All eight profiles reproduced same-host body and contact samples across replay and restore. Across hosts, integer telemetry matched and the largest sampled hinge-angle difference was 2.98e-8 rad. Sampled height, depth and anchor errors agreed exactly.
+
+## Wake latency
+
+```sh
+examples/physics/endurance/build.sh --web
+CHROMIUM=/usr/bin/chromium python3 examples/physics/endurance/activation.py --web
+```
+
+[The activation trial](activation.blood) lets the 268-body rig settle for 320 single steps at 120 Hz without driving the platforms or motors. At rest it replaces the comparison world with a checkpoint copy. The next 64 ticks combine four disturbances in separate groups of six lanes each.
+
+| Caller action | Awake before solving | Awake after one step |
+| --- | ---: | ---: |
+| Raise six supports 3 mm per step | 0 boxes | 54 boxes |
+| Apply +0.9 N·s vertically to each top box | 6 boxes | 54 boxes |
+| Grow each bottom box from 1.00 to 1.04 m high | 6 boxes | 54 boxes |
+| Start six hinge velocity motors | 6 arms | 6 arms |
+| Leave remaining bodies alone | 0 | 0 |
+
+All 168 activated bodies stayed awake for the observation window. The 72 controls stayed asleep. The trial checks state immediately after commands and after the next solver call. The 8.33 ms sampling interval limits timing precision. The counts describe this contact graph. They do not prescribe when an application should wake or sleep a body.
+
+The original box replacement woke the owner but left old contact points in use. On both hosts the platform and the enlarged box overlapped by 21.87 mm while the contact separation still indicated 1.87 mm of penetration after 64 steps. See Rapier 0.22.0 `src/geometry/narrow_phase.rs` (shape workspace reset) and Parry 0.17.6 `src/query/contact_manifolds/contact_manifolds_cuboid_cuboid.rs` (reuse via `try_update_contacts`). The regression compares measured world bounds and contact separation every step on an axis-aligned pair. The default run now measured 18.94 mm after one step and 1.90 mm after 64. This test intentionally allows initial penetration.
+
+### Step costs on wake
+
+One Linux x86-64 / Chromium 156 run, µs per step. Idle is the median over the last 40 resting ticks. First is one observation including the contact refresh. Active is the median over the following 63 ticks. Timings exclude setup, replay, inspection and caller commands.
+
+| Profile | Idle | First | Active |
+| --- | ---: | ---: | ---: |
+| default | 52 / 90 | 1379 / 1695 | 954 / 1040 |
+| two | 51 / 85 | 639 / 1350 | 542 / 625 |
+| eight | 52 / 90 | 1785 / 3525 | 1666 / 1795 |
+| arms | 52 / 85 | 1150 / 2010 | 942 / 980 |
+| stacks | 56 / 85 | 2245 / 3125 | 2097 / 1685 |
+
+The default idle scan of 240 dynamic bodies took 10.19 / 12.50 µs with scalar activation and 3.93 / 6.88 µs with the batch API. The harness times eight scans per tick including counting awake bodies and reuses output storage. There is no mass wake or sleep operation in this workload.
+
+Targeted arm samples matched the eight-iteration hinge angle and default stack samples. The stack override matched the eight-iteration stack measurements, but the unmodified hinge angle differed from default by up to 0.000214 rad over the 64 active ticks on each host. Rapier may combine small components into islands during activation. A body's local setting cannot guarantee isolation. The previous continuously driven fixture did not exhibit this difference.
+
+Within each profile, the observable same-host replay checks above passed. Across hosts, counts agreed and maximum sampled position, angle or separation difference was below 3e-8 in the respective units.
