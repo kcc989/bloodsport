@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+rev=6dc1667f580357e8a2154c28b7867bea7e8ad3a7
+src=${RECAST_SOURCE:-"$PWD/.build/recast"}
+mkdir -p .build lib
+if [ ! -d "$src" ]; then
+    git clone --depth 1 --branch v1.6.0 https://github.com/recastnavigation/recastnavigation.git "$src"
+fi
+test "$(git -C "$src" rev-parse HEAD)" = "$rev"
+test -z "$(git -C "$src" status --porcelain -- Detour)"
+root=$PWD
+cd .build
+"${CXX:-c++}" -std=c++17 -O2 -fPIC -I"$src/Detour/Include" -c "$root/detour.cpp" "$src"/Detour/Source/*.cpp
+ar rcs ../lib/libbs_detour.a detour.o Detour*.o

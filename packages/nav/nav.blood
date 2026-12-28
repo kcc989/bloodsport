@@ -1,0 +1,42 @@
+namespace bloodsport.nav
+
+@repr(C) @derive(Copy)
+pub struct Point {
+    pub x: f32
+    pub z: f32
+}
+
+@derive(Copy)
+pub struct Grid {
+    pub width: u32
+    pub height: u32
+    pub include_flags: u16 = 65535
+    pub exclude_flags: u16 = 0
+}
+
+/// Supported input is one flat tile of unit squares, up to 64 by 64.
+pub const MAX_SIDE: u32 = 64
+
+pub extern service Detour {
+    fn query(w: u32, h: u32, flags: [u16], include_mask: u16, exclude_mask: u16, start: Point, goal: Point, mut corners: [Point]) -> i32 = "bs_detour_path"
+}
+
+pub enum Path {
+    Found(u64),
+    Invalid,
+    Unreachable,
+    BufferTooSmall,
+    BackendError,
+}
+
+/// Row-major unit cells. Only Found writes to corners. No native state survives this call.
+pub fn path(grid: Grid, flags: [u16], start: Point, goal: Point, mut corners: [Point]) -> Path needs { Detour } {
+    let n = Detour.query(grid.width, grid.height, flags, grid.include_flags, grid.exclude_flags, start, goal, mut corners)
+    if n > 0 { return .Found(n.to_u64()) }
+    match n {
+        0 => .Unreachable,
+        -1 => .Invalid,
+        -2 => .BufferTooSmall,
+        _ => .BackendError,
+    }
+}

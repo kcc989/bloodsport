@@ -1,0 +1,12 @@
+{
+  "url": "https://github.com/recastnavigation/recastnavigation",
+  "revision": "6dc1667f580357e8a2154c28b7867bea7e8ad3a7",
+  "version": "1.6.0",
+  "license": "Zlib",
+  "paths": ["Detour/Include", "Detour/Source", "License.txt"],
+  "binding": "C++17 static archive via Blood extern service",
+  "target": "linux-x86_64",
+  "benchmark": "examples/nav/run.sh",
+  "baseline": "1752 ns mean, 1000 six-cell builds + queries, Xeon Platinum 8573C, Blood 0.0.25 release, g++ -O2",
+  "limitations": "single flat tile, rebuilt per query, no WASM"
+}
