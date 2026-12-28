@@ -4,6 +4,8 @@ cd "$(dirname "$0")/../.."
 blood=${BLOOD:-$PWD/.tools/blood/blood}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+${CC:-cc} -std=c11 -Wall -Wextra -Werror examples/audio-sdl/events.c -lSDL2 -o "$work/events"
+SDL_AUDIODRIVER=dummy "$work/events"
 cp -r backends/audio-sdl "$work/adapter"
 mkdir "$work/demo" "$work/spatial"
 cp -r vendor/blood/pkg/audio "$work/audio"

@@ -22,5 +22,25 @@ is rejected. SDL copies successful submissions. Resume starts consumption,
 pause preserves queued data and close discards any remainder. Frames reports
 queued frames or -1 for stale IDs. Zero does not guarantee the hardware has
 finished playback. Feed data before underrun and recover from device changes
-by closing and reopening. No automatic scheduling, selection or hotplug
-notification. This adapter does not expose real-time callback code.
+by closing and reopening. No automatic scheduling, selection or device
+replacement. This adapter does not expose real-time callback code.
+
+## Device changes
+
+Poll `device.state()` for Paused, Playing, Lost or Closed. On Lost,
+submissions report Lost. Close the handle and decide when to reopen the
+default output. A successful clear removes queued samples without changing
+pause state. Samples already in the hardware pipeline may still play.
+
+`device.outputs_changed()` consumes a coalesced flag for playback-device
+additions or removals since the previous call. A closed or stale handle yields
+None. SDL event watches can run on other threads. The callback updates only
+atomic flags and never calls Blood, retains application pointers or removes
+events from the queue. The application still owns event pumping and filters.
+Disabled or filtered SDL events may prevent topology notifications, so check
+state as well. Closing unregisters the watch before releasing the device.
+
+The native fixture also compiles examples/audio-sdl/events.c with a C11
+compiler. It injects SDL events, including removal on a worker thread, checks
+that the event remains queued and verifies detachment, loss and reopening.
+This tests the SDL event path without physically disconnecting a device.
