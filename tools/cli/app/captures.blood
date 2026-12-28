@@ -1,4 +1,4 @@
-/// `bloodsport capture --renderer` and `bloodsport compare`: the pictures that a renderer drew for a
+/// `bloodsport capture` and `bloodsport compare`: the pictures that a renderer drew for a
 /// list of inputs. A capture folder has a manifest and one PNG file for each different picture.
 namespace bs_cli
 
@@ -9,7 +9,15 @@ priv const MAX_CAPTURE_FRAMES: u64 = 256
 /// Room for the largest picture without compression.
 priv const MAX_CAPTURE_BYTES: u64 = 80 << 20
 
-priv struct CaptureOptions { renderer: str, backend: Option<str>, inputs: str, output: str, least: i64 }
+priv struct CaptureOptions {
+    /// `.None` for the native draw example of this checkout.
+    renderer: Option<str>,
+    backend: Option<str>,
+    /// `.None` for two inputs of the draw example.
+    inputs: Option<str>,
+    output: str,
+    least: i64,
+}
 
 priv struct CompareOptions {
     baseline: str,
@@ -43,11 +51,49 @@ priv fn picture_size(size: std.json.Value) -> (u64, u64) fails { Problem } {
     fail problem("invalid RGBA8 dimensions")
 }
 
-/// Asks a trusted renderer for a picture of each input and saves them. Returns the manifest.
-priv fn capture(options: CaptureOptions) -> str needs {
+/// Runs the built draw example in `folder` and gives its answer the form of other renderers. An input is
+/// the position of the pointer.
+priv fn draw_native(root: str, folder: str, inputs: std.json.Value, digest: str, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
     std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals
 } fails { Problem } {
-    let inputs = read_json(resolve(options.inputs)?)?
+    let total = inputs.len()
+    let lines: Vec<str> = ["$total"]
+    for i in 0..total {
+        let point = list_of(inputs)?[i]
+        let x: u64 = 640
+        let y: u64 = 400
+        if point is .List { items } { if items.len() == 2 { x = items[0].as_u64() ?? x; y = items[1].as_u64() ?? y } }
+        if x >= 640 || y >= 400 { fail problem("expected 1..$MAX_CAPTURE_FRAMES [x,y] integer pairs inside 640x400") }
+        lines.push("$x $y")
+    }
+    let draw = resolve(root)?
+    draw = "$draw/target/draw"
+    if !exists("$draw/capture")? { fail problem("build examples/draw/build.sh with WGPU_HOME first") }
+    let message = "${std.text.join(lines, "\n")}\n"
+    let answer = consult("$draw/capture", ["$draw/web/geometry.wgsl.inc", "--stream"], message, .Some(folder.clone()), watcher)?
+    let rows = answer.trim_end().split("\n")
+    if rows.len() != total + 2 || !rows[0].starts_with("Adapter ") || !rows[1].starts_with("Type ") {
+        fail problem("unexpected capture response, rebuild examples/draw")
+    }
+    let times: Vec<std.json.Value> = []
+    for i in 0..total {
+        let start = "Frame $i ${lines[i + 1]} "
+        let known = rows[i + 2].starts_with(start)
+        let .Some(elapsed) = (if known { digits(rows[i + 2][start.len()..].trim()) } else { Option<u64>.None }) else { fail problem("invalid readback timing or input at frame $i") }
+        times.push(count(elapsed))
+    }
+    facts([
+        ("format", word(CAPTURE_FORMAT)), ("inputs_sha256", word(digest)), ("size", array([count(640), count(400)])),
+        ("renderer", word(rows[0][8..].clone())), ("adapter_type", word(rows[1][5..].clone())),
+        ("timing", word("native draw through blocking readback")), ("durations_ns", array(times)),
+    ])
+}
+
+/// Asks a trusted renderer for a picture of each input and saves them. Returns the manifest.
+priv fn capture(root: str, options: CaptureOptions) -> str needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let inputs = if options.inputs is .Some(path) { read_json(resolve(path)?)? } else { parse("[[320,200],[160,200]]")? }
     let saved = text(inputs, "format")
     if saved == CAPTURE_FORMAT || saved == OLDER_CAPTURE {
         let listed = member(inputs, "inputs")?.to_owned()
@@ -59,7 +105,8 @@ priv fn capture(options: CaptureOptions) -> str needs {
     let total = inputs.len()
     if options.least < 1 || options.least.to_u64() > total { fail problem("invalid minimum unique frame count") }
     let target = settled(options.output)?
-    let program = resolve(options.renderer)?
+    let program: Option<str> = .None
+    if options.renderer is .Some(path) { program = .Some(resolve(path)?) }
     let asked: Vec<(str, std.json.Value)> = [
         ("format", word(CAPTURE_FORMAT)), ("inputs", inputs.clone()), ("inputs_sha256", word(digest)),
     ]
@@ -69,7 +116,8 @@ priv fn capture(options: CaptureOptions) -> str needs {
     let stage = open_stage(target)?
     defer stage.close_quiet()
     // The renderer writes its raw pictures to the folder in which it starts.
-    let answer = parse(consult(program, canonical(facts(asked)), .Some(stage.path()), watcher)?)?
+    let answer = if program is .Some(path) { parse(consult(path, [], canonical(facts(asked)), .Some(stage.path()), watcher)?)? }
+        else { draw_native(root, stage.path(), inputs, digest, watcher)? }
     if text(answer, "format") != CAPTURE_FORMAT || text(answer, "inputs_sha256") != digest {
         fail problem("renderer response does not match input sequence")
     }
@@ -108,7 +156,7 @@ priv fn capture(options: CaptureOptions) -> str needs {
         for key in ["build", "driver", "adapter"] { if is_blank(provenance, key) { known = false } }
         if !known { fail problem("invalid renderer provenance") }
         rows.push(("provenance", provenance.to_owned()))
-        rows.push(("adapter_sha256", word(file_digest(program)?)))
+        rows.push(("adapter_sha256", word(file_digest(program ?? "")?)))
     }
     let manifest = facts(rows)
     save_new("$staged/manifest.json", pretty(manifest)?)?

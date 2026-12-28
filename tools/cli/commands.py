@@ -172,10 +172,6 @@ def main():
     inspect.add_argument("--receipt",help="trusted SHA-256 of timeline.json for a recorder directory")
     inspect.add_argument("--ticks", default="0:99999", help="inclusive start:end")
 
-    capture = subs.add_parser("capture")
-    capture.add_argument("--output", type=Path, required=True)
-    capture.add_argument("--inputs", type=Path, help="JSON frame inputs or prior manifest.json")
-    capture.add_argument("--min-unique", type=int, default=1, help="require distinct decoded frames")
     compare = subs.add_parser("compare")
     compare.add_argument("--sweeps", nargs=2, type=Path, required=True, metavar=("OLD_SUITE", "NEW_SUITE"),
                          help="verify two saved sweep directories against their registrations")
@@ -289,7 +285,7 @@ def main():
 
 
 def dispatch(args, parser):
-    if args.command in ("diff", "summarize", "scenario", "fuzz", "session", "play", "sample", "schema", "replay"):
+    if args.command in ("diff", "summarize", "scenario", "fuzz", "session", "play", "sample", "schema", "replay", "capture"):
         raise ValueError("start this command through tools/cli/bloodsport")
     if (args.command in ("run", "audit") and args.timeout_ms is not None
             and not 100 <= args.timeout_ms <= 120000):
@@ -417,9 +413,6 @@ def dispatch(args, parser):
                                   path.name for path in Path(__file__).with_name("renderers").iterdir()
                                   if path.is_file() and not path.suffix))))
         return
-    if args.command == "capture":
-        frames.capture(args.output, args.inputs, args.min_unique)
-        return
     if args.command == "compare":
         import sweep_compare
         sys.exit(sweep_compare.run(args))
@@ -430,8 +423,9 @@ def dispatch(args, parser):
             if not cwd:
                 raise ValueError("isolated execution requires --project")
             args.project = cwd = projects.isolate(cwd, directory)
-        if not cwd or projects.prepare(args, directory) is not None:
+        if not cwd:
             raise ValueError("start this command through tools/cli/bloodsport")
+        projects.prepare(args, directory)
 
 
 if __name__ == "__main__":

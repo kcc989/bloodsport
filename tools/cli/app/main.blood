@@ -173,7 +173,7 @@ priv enum Verb {
     },
     /// Save a picture for each input of a renderer
     Capture {
-        @cli.Command(help: "Trusted program that draws the pictures. By default the native draw example (Python)")
+        @cli.Command(help: "Trusted program that draws the pictures. By default the native draw example")
         renderer: Option<str>,
         @cli.Command(help: "Backend that the renderer must use")
         backend: Option<str>,
@@ -420,19 +420,12 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
         },
         .Check { .. } => true,
         .Test { project, .. } => !(peek(project) is .Some(.Browser)),
-        .Run { project, timeout_ms, .. } => {
-            let kind = peek(project)
-            let web = kind is .Some(.Browser)
-            // Python still limits programs that own the terminal.
-            let limited = kind is .Some(.Native) && timeout_ms.is_some()
-            !web && !limited
-        },
+        .Run { project, .. } => !(peek(project) is .Some(.Browser)),
         .Replay { .. } => true,
         .Describe { project } => project.is_some(),
         .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
         .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
-        .Schema { .. } | .Sample { .. } | .Compare { .. } => true,
-        .Capture { renderer, backend, .. } => renderer.is_some() || backend.is_some(),
+        .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => true,
         .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
         .Doctor { .. } | .Build { .. } | .Bench { .. } | .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
         .Inspect { trace, against, against_receipt, compare_frames, receipt, .. } => {
@@ -629,7 +622,7 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             if project.is_some() == example.is_some() { fail misuse("use one of --project and --example") }
             if project is .Some(folder) && peek(project) is .Some(.Native) {
                 if adapter.is_some() { fail problem("project supplies its own entry point") }
-                run_native(folder, inputs.is_some() || record.is_some() || live.is_some())?
+                run_native(folder, inputs.is_some() || record.is_some() || live.is_some(), timeout_ms)?
                 return .None
             }
             let source = find_source(root, project, example ?? "", adapter)?
@@ -663,11 +656,11 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             adapter: adapter.clone(), backend: backend.clone(), inputs: inputs.clone(), output: output.clone(),
         })?),
         .Capture { renderer, backend, inputs, output, min_unique } => {
-            let .Some(program) = renderer else { fail problem("select a renderer for --backend") }
-            let .Some(source) = inputs else { fail problem("registered renderer requires --inputs") }
             let wanted: Option<str> = if (backend ?? "") == "" { .None } else { backend.clone() }
-            .Some(capture(CaptureOptions {
-                renderer: program.clone(), backend: wanted, inputs: source.clone(), output: output.clone(), least: min_unique,
+            if wanted.is_some() && renderer.is_none() { fail problem("select a renderer for --backend") }
+            if renderer.is_some() && inputs.is_none() { fail problem("registered renderer requires --inputs") }
+            .Some(capture(root, CaptureOptions {
+                renderer: renderer.clone(), backend: wanted, inputs: inputs.clone(), output: output.clone(), least: min_unique,
             })?)
         },
         .Compare { baseline, candidate, channel_tolerance, edge_tolerance, mask, output, .. } => {

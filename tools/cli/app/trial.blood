@@ -71,6 +71,17 @@ priv fn start_trial(program: str, folder: str, environment: Vec<str>) -> std.sys
 priv fn next_line(mut child: std.sys.IoChild, mut progress: Progress, watcher: std.sys.SignalWatcher) -> Option<str> needs {
     std.sys.Clock, std.sys.Process, std.sys.Signals
 } fails { Problem } {
+    let .Some((start, end)) = next_span(mut child, mut progress, watcher)? else { return .None }
+    let line = try { progress.pending.to_str_range(start, end)? } catch {
+        std.Malformed { .. } => fail malformed(progress, "invalid stream from application"),
+    }
+    .Some(line)
+}
+
+/// Where the next output line is in `pending`, without its line end.
+priv fn next_span(mut child: std.sys.IoChild, mut progress: Progress, watcher: std.sys.SignalWatcher) -> Option<(u64, u64)> needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
     while true {
         let start = progress.taken
         let size = progress.pending.len()
@@ -91,12 +102,9 @@ priv fn next_line(mut child: std.sys.IoChild, mut progress: Progress, watcher: s
             judge(progress, status)?
             if start == size { return .None }
         }
-        let line = try { progress.pending.to_str_range(start, end)? } catch {
-            std.Malformed { .. } => fail malformed(progress, "invalid stream from application"),
-        }
         progress.taken = next
         progress.searched = next
-        return .Some(line)
+        return .Some((start, end))
     }
     .None
 }

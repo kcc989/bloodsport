@@ -19,9 +19,7 @@ CORE = ["recording/" + s for s in ("actions.py", "activation.py", "surfaces.py",
 TEST = ["players/private_display.py", "recording/window_test.py"]
 # Only the run/replay dependency closure is used by the rail adapter.
 RAIL = ["bloodsport", "players/transport.py", *[m+".py" for m in (
-    "adapters", "diagnose", "diagnostics", "frames", "hosts", "lifecycle", "native_draw",
-    "parity", "portable", "portable_build", "projects", "recordings", "scenarios", "seek",
-    "sessions", "timeline")],
+    "adapters", "diagnostics", "hosts", "lifecycle", "portable", "portable_build", "projects", "scenarios")],
         *["app/"+p.name for p in sorted((CLI/"app").glob("*.blood"))]]
 EXAMPLES = {
     "rail": RAIL + ["rail/"+name for name in ("console.py", "check_panel.py", "panel.c",
