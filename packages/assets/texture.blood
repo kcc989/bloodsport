@@ -37,3 +37,38 @@ pub fn verify_cook(source:[u8], manifest:[u8], artifact:[u8])
     }
     m
 }
+
+/// Single base-color atlas contract shared with examples/rig-view.
+/// The consumer must still verify both payloads against their digests.
+@derive(std.Json)
+pub struct AtlasMaterial {
+    pub schema:u32
+    pub mesh_sha256:str
+    pub texture_sha256:str
+    pub filter:str
+}
+
+pub fn read_material(bytes:[u8], mesh_sha256:str) -> AtlasMaterial fails { bloodshot.Error } {
+    if bytes.len > 4096 { fail bloodshot.Error { kind:.Verify,detail:"oversized material" } }
+    let m = try { std.json.decode_bytes<AtlasMaterial>(bytes)? }
+        catch { std.json.Bad { .. } => fail bloodshot.Error { kind:.Verify,detail:"invalid material" } }
+    if m.schema != 1 || (m.filter != "nearest" && m.filter != "linear") ||
+        mesh_sha256.len != 64 || m.mesh_sha256 != mesh_sha256 || m.texture_sha256.len != 64 {
+        fail bloodshot.Error { kind:.Verify,detail:"invalid atlas binding" }
+    }
+    m
+}
+
+test "atlas is bound to one mesh and a known filter" {
+    let mesh = digest(b"mesh")
+    let other = digest(b"other")
+    for filter in ["linear","nearest","unknown"] {
+        let mat = AtlasMaterial { schema:1,mesh_sha256:mesh.clone(),texture_sha256:digest(b"tex"),filter:filter.clone() }
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_str(std.json.encode(mat))
+        let ok = try { let _ = read_material(bytes.view_of(),mesh)?; true } catch { _ => false }
+        assert ok == (filter != "unknown")
+        let mismatch = try { let _ = read_material(bytes.view_of(),other)?; false } catch { _ => true }
+        assert mismatch
+    }
+}

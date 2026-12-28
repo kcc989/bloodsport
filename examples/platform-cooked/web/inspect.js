@@ -1,0 +1,102 @@
+import {startSelected, readSelected} from "./host.js";
+
+const field = document.querySelector("#files");
+const load = document.querySelector("#load");
+const cancel = document.querySelector("#cancel");
+const progress = document.querySelector("progress");
+const status = document.querySelector("output");
+const errors = new Map([[-1,"Read failed"],[-2,"Invalid manifest or budget exceeded"],
+  [-3,"Incomplete file"],[-8,"Cancelled"],[-9,"File exceeds declared size"],
+  [-10,"Content mismatch"],[-11,"Invalid cooked data"]]);
+
+// A fresh instance per inspection keeps suspended calls isolated. No WASM
+// memory view, catalog reference or OS path crosses an asynchronous boundary.
+async function inspect(module, manifest, pair, signal) {
+  const meta = await readSelected(manifest, 4096, signal);
+  if (signal.aborted) return "Cancelled";
+  if (meta.status <= 0) return "Invalid manifest";
+  const requests = [];
+  let app;
+  function abort() {
+    for (const stream of requests) stream?.cancel();
+  }
+  async function pull(slot, limit, ptr, capacity) {
+    if (signal.aborted) return -8n;
+    if (slot !== 0 && slot !== 1) return -1n;
+    const request = requests[slot] ??= startSelected(pair[slot], Number(limit));
+    const {status, bytes} = await request.next();
+    if (signal.aborted) return -8n;
+    if (status > 0) {
+      if (status > Number(capacity)) return -1n;
+      new Uint8Array(app.memory.buffer, ptr >>> 0, status).set(bytes);
+      progress.value += status;
+    }
+    return BigInt(status);
+  }
+  const instance = await WebAssembly.instantiate(module, {
+    env:{bs_local_pull:new WebAssembly.Suspending(pull)}
+  });
+  if (signal.aborted) return "Cancelled";
+  app = instance.exports;
+  app.__wasm_call_ctors?.();
+  const size = meta.status + 12;
+  const ptr = app.blood_alloc(size, 16) >>> 0;
+  if (!ptr) return "Allocation failed";
+  signal.addEventListener("abort", abort, {once:true});
+  try {
+    new Uint8Array(app.memory.buffer, ptr + 12, meta.status).set(meta.bytes);
+    const run = WebAssembly.promising(app.bs_local_load);
+    const result = await run(ptr + 12, meta.status, ptr, 3);
+    if (signal.aborted) return "Cancelled";
+    if (result !== 1) return errors.get(result) ?? "Load failed";
+    const [vertices,joints,tracks] = new Uint32Array(app.memory.buffer, ptr, 3);
+    return vertices + " vertices · " + joints + " joints · " + tracks + " tracks";
+  } finally {
+    signal.removeEventListener("abort", abort);
+    for (const stream of requests) stream?.close();
+    app.blood_free(ptr, size);
+  }
+}
+
+async function setup() {
+  if (!WebAssembly.Suspending || !WebAssembly.promising) {
+    field.disabled = true;
+    status.textContent = "This example needs WebAssembly JS Promise Integration.";
+    return;
+  }
+  // Only executable code is served. The selected files never enter the web root.
+  const module = await WebAssembly.compileStreaming(fetch("./reader.wasm"));
+  let active, files;
+  field.onchange = () => {
+    active?.abort();
+    active = null;
+    cancel.disabled = true;
+    progress.value = 0;
+    files = ["manifest.json","mesh.bmas","clip.bmas"].map(name =>
+      Array.from(field.files).find(f => f.name === name));
+    load.disabled = field.files.length !== 3 || !files.every(Boolean);
+    load.textContent = "Load";
+    status.textContent = load.disabled ? "Select all three cooked files" : "Ready";
+  };
+  cancel.onclick = () => active?.abort();
+  load.onclick = async () => {
+    const request = active = new AbortController();
+    load.disabled = true;
+    cancel.disabled = false;
+    progress.max = files[1].size + files[2].size || 1;
+    progress.value = 0;
+    status.textContent = "Reading…";
+    let message;
+    try { message = await inspect(module, files[0], files.slice(1), request.signal); }
+    catch (error) { console.error(error); message = "Load failed"; }
+    if (active !== request) return;
+    active = null;
+    cancel.disabled = true;
+    status.textContent = message;
+    load.textContent = "Restart";
+    load.disabled = false;
+  };
+  addEventListener("pagehide", () => active?.abort());
+  if (field.files.length) field.onchange();
+}
+setup().catch(error => { console.error(error); status.textContent = "Module unavailable"; });

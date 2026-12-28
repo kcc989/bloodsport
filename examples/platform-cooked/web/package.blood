@@ -1,0 +1,8 @@
+Package {
+    name:"stream_web"
+    deps:[Dep {name:"skin_stream"}, Dep {name:"platform"}]
+    ffi:Ffi {
+        symbols:["bs_local_*"]
+        common:Link {ld_flags:["--allow-undefined"]}
+    }
+}

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local skin inspector · Bloodsport</title>
+<link rel="icon" href="data:,">
+<style>
+body{margin:auto;max-width:38rem;padding:10vh 1rem;background:#101827;color:#f4f6fc;font:1rem/1.6 system-ui}
+small{letter-spacing:.16em;color:#82e3cc}h1{font-size:2.3rem;line-height:1.1}
+input,button{font:inherit}button,input::file-selector-button{background:#82e3cc;color:#101827;border:0;border-radius:.4rem;padding:.5rem 1rem;margin-right:.5rem;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}#cancel{background:#f1e7cf}
+output,progress{display:block;width:100%;margin-top:1.5rem;accent-color:#82e3cc}
+</style>
+<small>BLOODSPORT / LOCAL FILES</small>
+<h1>Inspect a cooked skin</h1>
+<p>Select <code>manifest.json</code>, <code>mesh.bmas</code> and <code>clip.bmas</code> together. Files stay on this device. The mesh and clip together can be up to 16 MiB.</p>
+<input id="files" aria-label="Choose cooked skin files" type="file" multiple accept=".json,.bmas">
+<progress value="0" max="1" aria-label="Bytes read"></progress>
+<output>Waiting for files</output>
+<p><button disabled id="load">Load</button><button disabled id="cancel">Cancel</button></p>
+<script type="module" src="./inspect.js"></script>
+</html>
