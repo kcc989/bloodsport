@@ -1,0 +1,134 @@
+const check = ok => { if (!ok) throw Error("Playback verification failed"); };
+const {instance:{exports:app}} = await WebAssembly.instantiateStreaming(fetch("fades.wasm"));
+app.__wasm_call_ctors?.();
+const read = async name => (await fetch(name)).arrayBuffer();
+const raw = await read("Fox.glb");
+const data = app.blood_alloc(raw.byteLength,16)>>>0;
+const result = app.blood_alloc(82*4,16)>>>0;
+const mesh = app.blood_alloc(5184*4,16)>>>0;
+check(data && result && mesh);
+new Uint8Array(app.memory.buffer,data,raw.byteLength).set(new Uint8Array(raw));
+function open() {
+  const key = app.open_player(data,raw.byteLength);
+  check(key);
+  return key;
+}
+function step(key,tick,clip,mode,draw) {
+  check(app.step_player(key,tick,clip,mode,3,result,82,mesh,draw?5184:0));
+}
+const points = () => new Float32Array(app.memory.buffer,mesh,5184);
+window.verify = async () => {
+  const sequence = await (await fetch("sequence.json")).json();
+  const report = [];
+  for (const mode of [0,1,2]) {
+    const rows = new Float32Array(await read("trace"+mode+".bin"));
+    const ref = new Float32Array(await read("mesh"+mode+".bin"));
+    const key = open();
+    const size = app.memory.buffer.byteLength;
+    let peak = 0;
+    function compare(actual,expected) {
+      for (let j=0;j<actual.length;j++) peak=Math.max(peak,Math.abs(actual[j]-expected[j]));
+    }
+    const times=[];
+    for (let run=0;run<11;run++) {
+      const player = run===0?key:open();
+      const start = performance.now();
+      for (let i=0;i<sequence.length;i++) {
+        step(player,i+1,sequence[i],mode,run===0 && i===131);
+        if (run===0) {
+          compare(new Float32Array(app.memory.buffer,result,82),rows.subarray(i*82,i*82+82));
+          if (i===131) compare(points(),ref);
+        }
+      }
+      if (run) times.push((performance.now()-start)*1000/sequence.length);
+      app.close_player(player);
+      check(!app.step_player(player,1,0,mode,3,result,82,mesh,0));
+    }
+    check(peak<0.001 && app.memory.buffer.byteLength===size);
+    report.push({mode,peak,us:times.sort((a,b)=>a-b)[5]});
+  }
+  return report;
+};
+
+// Fixed fixture has one unindexed primitive and one embedded PNG.
+const end = 20+new DataView(raw).getUint32(12,true);
+const doc = JSON.parse(new TextDecoder().decode(new Uint8Array(raw,20,end-20)));
+const uv = doc.accessors[doc.meshes[0].primitives[0].attributes.TEXCOORD_0];
+const image = doc.bufferViews[doc.images[0].bufferView];
+const offset = end+8+image.byteOffset;
+const texture = await createImageBitmap(new Blob([raw.slice(offset,offset+image.byteLength)],{type:"image/png"}));
+const canvas = document.querySelector("canvas");
+const gl = canvas.getContext("webgl2",{antialias:true});
+const program = gl.createProgram();
+function shader(type,source) {
+  const s=gl.createShader(type);
+  gl.shaderSource(s,source);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
+  gl.attachShader(program,s);
+}
+shader(gl.VERTEX_SHADER,`#version 300 es
+layout(location=0) in vec3 p;
+layout(location=1) in vec2 uv;
+out vec2 tex;
+void main(){
+  tex=uv;
+  gl_Position=vec4((p.z+8.+p.x*.22)/100.,(p.y-44.)/60.,(-p.x+p.z*.22)/90.,1.);
+}`);
+shader(gl.FRAGMENT_SHADER,`#version 300 es
+precision mediump float;
+uniform sampler2D base;
+in vec2 tex;
+out vec4 color;
+void main(){color=texture(base,tex);}`);
+gl.linkProgram(program);
+check(gl.getProgramParameter(program,gl.LINK_STATUS));
+gl.useProgram(program);
+gl.enable(gl.DEPTH_TEST);
+gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,texture);
+gl.generateMipmap(gl.TEXTURE_2D);
+texture.close();
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(raw,end+8+doc.bufferViews[uv.bufferView].byteOffset,3456),gl.STATIC_DRAW);
+gl.enableVertexAttribArray(1);
+gl.vertexAttribPointer(1,2,gl.FLOAT,false,0,0);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER,5184*4,gl.DYNAMIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+const players=[open(),open()];
+const controls = [...document.querySelectorAll("button")];
+const label = document.querySelector("output");
+let tick=0, clip=0, paused=false, last=performance.now(), due=1;
+function choose(i) {
+  clip=i;
+  controls.slice(1).forEach((b,j)=>b.setAttribute("aria-pressed",i===j));
+}
+choose(0);
+controls.slice(1).forEach((b,i)=>b.onclick=()=>choose(i));
+controls[0].onclick=()=>{
+  paused=!paused;
+  controls[0].textContent=paused?"Play":"Pause";
+};
+function animate(now) {
+  if (!paused) due+=Math.min(12,(now-last)*0.12);
+  last=now;
+  while (due>=1) {
+    due--;
+    tick++;
+    const draw=due<1;
+    if (draw) gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    for (let j=0;j<2;j++) {
+      step(players[j],tick,clip,j*2,draw);
+      if (draw) {
+        gl.viewport(j*720,0,720,434);
+        gl.bufferSubData(gl.ARRAY_BUFFER,0,points());
+        gl.drawArrays(gl.TRIANGLES,0,1728);
+      }
+    }
+    label.textContent="Tick "+tick;
+  }
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);

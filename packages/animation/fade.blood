@@ -1,0 +1,107 @@
+namespace animation
+
+/// Seconds since the switch, time to converge and optional outgoing velocity
+/// horizon. Set carry to zero for a frozen-source smoothstep crossfade.
+@derive(Copy)
+pub struct PoseFade {
+    pub elapsed:f32
+    pub duration:f32
+    pub carry:f32 = 0.0
+    pub history_dt:f32 = 0.0
+}
+
+priv fn check_local(p:LocalPose) fails { SkinError } {
+    let q = p.rotation
+    let norm = q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w
+    if !(finite(p.translation) && finite(p.scale) && (norm-1.0).abs() <= 0.001) {
+        fail SkinError.Geometry
+    }
+}
+
+/// Freeze the two most recent displayed poses at each interruption. Supply a
+/// fresh destination at each evaluation. All slices share node order. Previous
+/// may be empty without velocity carry. Keep out separate from the histories.
+/// As with pose_graph, discard partial output on malformed pose data.
+@budget(max_heap_allocs: 0)
+pub fn fade_locals(previous:[LocalPose], current:[LocalPose], target:[LocalPose],
+    fade:PoseFade, mut out:[LocalPose]) fails { SkinError } {
+    let n = current.len
+    if n == 0 || target.len != n || out.len < n ||
+        ((fade.carry != 0.0 || previous.len != 0) && previous.len != n) { fail SkinError.Output }
+    let t = fade.elapsed
+    let h = fade.carry
+    if !std.f32.is_finite(t) || !std.f32.is_finite(fade.duration) || !std.f32.is_finite(h) ||
+        !std.f32.is_finite(fade.history_dt) || t < 0.0 || fade.duration < 0.0 || h < 0.0 ||
+        fade.history_dt < 0.0 || (h > 0.0 && fade.history_dt == 0.0) { fail SkinError.Time }
+    let u = if t >= fade.duration { 1.0f32 } else { t/fade.duration }
+    let weight = u*u*(3.0-2.0*u)
+    // t/(1+t/h) has unit initial slope and stays below h.
+    let steps = if h > 0.0 && u < 1.0 { t/(1.0+t/h)/fade.history_dt } else { 0.0f32 }
+    if !std.f32.is_finite(steps) { fail SkinError.Time }
+    for i in 0..n {
+        let a = current[i]
+        let b = target[i]
+        check_local(a)?
+        check_local(b)?
+        if u == 1.0 { out[i] = b; continue }
+        if u == 0.0 { out[i] = a; continue }
+        if steps > 0.0 {
+            let p = previous[i]
+            check_local(p)?
+            a.translation = a.translation.lerp(p.translation,-steps)
+            a.scale = a.scale.lerp(p.scale,-steps)
+            // Align equivalent quaternion signs before extrapolating the chord.
+            let q = a.rotation
+            let r = p.rotation
+            let s = if q.x*r.x+q.y*r.y+q.z*r.z+q.w*r.w < 0.0 { -1.0f32 } else { 1.0f32 }
+            a.rotation = bloodshot.RigidQuat {
+                x:q.x+(q.x-s*r.x)*steps, y:q.y+(q.y-s*r.y)*steps
+                z:q.z+(q.z-s*r.z)*steps, w:q.w+(q.w-s*r.w)*steps
+            }.normalized()
+            check_local(a)?
+        }
+        let pose = LocalPose { translation:a.translation.lerp(b.translation,weight)
+            rotation:a.rotation.slerp(b.rotation,weight),scale:a.scale.lerp(b.scale,weight) }
+        check_local(pose)?
+        out[i] = pose
+    }
+}
+
+test "rebase from the displayed blend, carry signed quaternion and translation, finish exactly" {
+    let a = LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
+    let b = LocalPose { translation:bloodshot.v3(4.0,0.0,0.0) }
+    let out = [a]
+    fade_locals([],[a],[b],PoseFade { elapsed:0.5,duration:1.0 },mut out)?
+    let mid = out[0]
+    assert mid.translation.x == 2.0
+    a.rotation = bloodshot.RigidQuat { z:0.1,w:-0.9949874 }
+    let fade = PoseFade { elapsed:0.0,duration:1.0,carry:0.1,history_dt:0.1 }
+    fade_locals([a],[mid],[a],fade,mut out)?
+    assert out[0].translation.x == 2.0
+    fade.elapsed = 0.1
+    fade_locals([a],[mid],[a],fade,mut out)?
+    assert (out[0].translation.x-2.916).abs() < 0.0001 && out[0].rotation.z > 0.04
+    fade.elapsed = 1.0
+    fade_locals([a],[mid],[a],fade,mut out)?
+    assert out[0].rotation.w == a.rotation.w
+    fade_locals([],[mid],[b],PoseFade { elapsed:0.0,duration:0.0 },mut out)?
+    assert out[0].translation.x == 4.0
+}
+
+test "invalid histories and clocks fail without changing the source" {
+    let a = LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
+    let out = [a]
+    let fade = PoseFade { elapsed:0.01,duration:0.2,carry:0.04 }
+    let short = try { fade_locals([],[a],[a],fade,mut out)?; false } catch { SkinError.Output=>true,_=>false }
+    assert short
+    for dt in [0.0f32,-1.0,std.f32.from_bits(0x7fc00000)] {
+        fade.history_dt = dt
+        let bad = try { fade_locals([a],[a],[a],fade,mut out)?; false } catch { SkinError.Time=>true,_=>false }
+        assert bad
+    }
+    fade.history_dt = 0.01
+    let b = a
+    b.rotation.w = 0.0
+    let invalid = try { fade_locals([a],[a],[b],fade,mut out)?; false } catch { SkinError.Geometry=>true,_=>false }
+    assert invalid && out[0].rotation.w == 1.0
+}

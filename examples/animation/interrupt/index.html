@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>Fox · Interruptible playback</title>
+<style>
+body { margin:6vh auto; max-width:1060px; background:#111821; color:#f3eee2; font:16px system-ui }
+small,output { color:#9ecbc7; font:14px monospace }
+h1 { font-size:34px; letter-spacing:-1px; margin:.35em 0 1em }
+section { display:grid; grid-template-columns:1fr 1fr; text-align:center; background:#1d2833; padding-top:22px }
+canvas { width:100%; display:block; background:#1d2833 }
+nav { display:flex; gap:10px; align-items:center; margin-top:20px }
+button { border:1px solid #62707b; color:inherit; background:none; padding:10px 22px; border-radius:20px; font:inherit; cursor:pointer }
+button:hover,button[aria-pressed=true] { background:#a7ded2; color:#111821 }
+output { margin-left:auto }
+p { color:#bec6cd }
+</style>
+<small>BLOODSPORT &nbsp; / &nbsp; ANIMATION LAB</small>
+<h1>Interrupt a moving pose</h1>
+<section><b>Cut</b><b>250 ms fade · 45 ms velocity carry</b></section>
+<canvas width="1440" height="434"></canvas>
+<nav><button id="pause">Pause</button><button>Survey</button><button>Walk</button><button>Run</button><output></output></nav>
+<p>Switch clips during a fade to restart from the visible pose. Both sides follow the same destination clock at 120 Hz.</p>
+<small>Fox · PixelMannen (CC0) · animation by tomkranis, glTF by AsoboStudio and scurest (CC BY 4.0)</small>
+<script type="module" src="play.js"></script></html>
