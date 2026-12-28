@@ -92,6 +92,7 @@ $('play').onclick=()=>{
   clock=setInterval(()=>{$('tick').value=Number($('tick').value)+1;draw();if(+$('tick').value===11)stop()},450)
 }
 if(location.search==='?test'){
+  if(app.gate_check()!==1)throw Error('Gate lifecycle failed')
   const native=new Float32Array(await(await fetch('reference.bin')).arrayBuffer())
   let i=0
   for(let m=0;m<4;m++)for(let a=0;a<=12;a++)for(let n=0;n<=12;n++){
@@ -100,21 +101,24 @@ if(location.search==='?test'){
     if(count!==data.filter((v,j)=>j%5===3&&v!==0).length)throw Error('Count mismatch')
     i++
   }
-  const dest=app.blood_alloc(1536*4,16)
-  window.profileField=n=>{
-    const id=app.field_open(n), results=[]
+  const dest=app.blood_alloc(16384*4,16)
+  window.profileField=(n,dense,indexed)=>{
+    const id=app.field_open(n,dense), rows=[], ms=[]
     if(!id)throw Error('World creation failed')
     for(let j=0;j<37;j++){
       const loops=n===50?32:n===500?4:1
       let count
       const begin=performance.now()
-      for(let k=0;k<loops;k++)count=app.field_scan(id,j===0?32:1,dest,1536)
+      for(let k=0;k<loops;k++)count=app.field_scan(id,indexed,j===0?32:1,dest,16384)
       const elapsed=(performance.now()-begin)/loops
       if(count<0)throw Error('Field scan failed')
-      results.push([elapsed,Array.from(new Float32Array(app.memory.buffer,dest,count*3))])
+      const packet=new Float32Array(app.memory.buffer,dest,count*4)
+      if(j<2)rows.push(Array.from(packet))
+      else if(packet.length!==rows[1].length||!packet.every((v,k)=>v===rows[1][k]))throw Error('Unstable order')
+      if(j>=6)ms.push(elapsed)
     }
-    if(!app.field_close(id)||app.field_scan(id,1,dest,1536)!==-1)throw Error('World lifetime')
-    return results
+    if(!app.field_close(id)||app.field_scan(id,indexed,1,dest,16384)!==-1)throw Error('World lifetime')
+    return {rows,ms}
   }
   document.body.dataset.count=i
 }

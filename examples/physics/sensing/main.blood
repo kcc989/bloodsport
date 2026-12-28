@@ -4,6 +4,9 @@ namespace scan_demo
 // identities to retain. The physics query itself sees all four.
 priv struct Policy { planes: Vec<physics.Collider>, mode: u32 }
 
+// Deliberately collide the four keys to exercise equality on both hosts.
+priv fn same_bucket(k:u32) -> u32 { 7 }
+
 priv fn key(policy:Policy, h:physics.SweepHit) -> Option<u32> {
     for i in 0u64..policy.planes.len() {
         if policy.planes[i]==h.collider {
@@ -28,7 +31,7 @@ priv fn run(w:physics.World, mode:u32, span:bs_action.Window, mut out:[f32]) -> 
         planes.push(w.add_collider(body,physics.Attachment { shape:shape.clone(),offset:physics.Vector { x:1.0 },sensor:true,membership:1 }).get()?)
     }
     let policy = Policy { mode,planes:move planes }
-    let gate = sensing.open<u32>(w,span,4).get()?
+    let gate = sensing.open_indexed<u32>(w,span,4,same_bucket).get()?
     let mut_x = 0.25f32
     for tick in 0u64..12u64 {
         let dx = if tick<6 { 1.0f32 } else { -1.0f32 }
