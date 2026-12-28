@@ -1,0 +1,11 @@
+Package {
+    name: "bs_platformer"
+    entry: "bs_platformer.main"
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "bs_world" }
+        Dep { name: "bs_action" }
+        Dep { name: "bs_replay" }
+        Dep { name: "bs_inspector" }
+    ]
+}

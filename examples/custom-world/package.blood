@@ -1,0 +1,10 @@
+Package {
+    name: "bs_custom_world"
+    entry: "bs_custom_world.main"
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "bs_clock" }
+        Dep { name: "bs_replay" }
+        Dep { name: "bs_inspector" }
+    ]
+}

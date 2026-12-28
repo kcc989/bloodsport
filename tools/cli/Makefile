@@ -1,0 +1,7 @@
+.PHONY: check test
+check:
+	./bloodsport check
+
+test: check
+	./bloodsport test
+	python3 test_cli.py

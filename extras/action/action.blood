@@ -1,0 +1,27 @@
+namespace bs_action
+
+/// An inclusive window in application ticks. Zero duration disables it.
+@derive(Copy)
+pub struct Window {
+    pub start: u64
+    pub duration: u64
+}
+
+pub fn active(w: Window, now: u64) -> bool {
+    now >= w.start && now - w.start < w.duration
+}
+
+/// Consume at most once. The application decides whether the guard allows it.
+pub fn consume(mut w: Window, now: u64, allowed: bool) -> bool {
+    if !allowed || !active(w, now) { return false }
+    w.duration = 0
+    true
+}
+
+test "blocked requests survive until accepted or expired" {
+    let w = Window { start: 5, duration: 2 }
+    assert !active(w, 4) && !active(w, 7)
+    assert !consume(mut w, 5, false)
+    assert consume(mut w, 6, true)
+    assert !consume(mut w, 6, true)
+}

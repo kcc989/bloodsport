@@ -1,0 +1,45 @@
+namespace bs_custom_world
+
+priv struct Grid {
+    x: u64
+    y: u64
+}
+
+priv fn step(mut grid: Grid, command: u64) {
+    if command == 1 { grid.x = (grid.x + 1) % 8 }
+    if command == 2 { grid.y = (grid.y + 1) % 8 }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let commands = std.json.decode<Vec<u64>>(std.sys.Stdio.read_all_bytes(1048576)?.to_str()?)?
+    let grid = Grid { x: 0, y: 0 }
+    let history = bs_replay.seed()
+    let tick: u64 = 0
+    let carry: u32 = 0
+    let frame: u32 = 0
+    while tick < commands.len() {
+        // Synthetic host frames alternate between 10 and 22 ms.
+        let elapsed = if frame % 2 == 0 { 10u32 } else { 22u32 }
+        frame += 1
+        if bs_clock.advance(16, carry, elapsed, 2) is .Some(batch) {
+            carry = batch.remainder.to_u32()
+            for _ in 0..batch.ticks {
+                if tick >= commands.len() { break }
+                step(mut grid, commands[tick])
+                let state = bs_replay.fold(bs_replay.seed(), grid.x, grid.y)
+                let checkpoint = bs_replay.record(history, tick, commands[tick], state)
+                history = checkpoint.input_hash
+                let cell = bs_inspector.sample("grid.cell", tick, (grid.y * 8 + grid.x).to_i64())
+                std.sys.Stdio.write_out("${std.json.encode(checkpoint)}\n")?
+                std.sys.Stdio.write_out("${std.json.encode(cell)}\n")?
+                tick += 1
+            }
+        }
+    }
+}
+
+test "grid wraps at the edge" {
+    let grid = Grid { x: 7, y: 0 }
+    step(mut grid, 1)
+    assert grid.x == 0 && grid.y == 0
+}
