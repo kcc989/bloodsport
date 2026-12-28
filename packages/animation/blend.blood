@@ -78,3 +78,27 @@ test "phase wraps in both directions" {
         catch { SkinError.Time => true, _ => false }
     assert rejected
 }
+
+/// Cyclic linear blend of caller-authored headings in turns. Keys are sorted
+/// in [0,1). Negative headings wrap. A stationary pose is a separate layer.
+@budget(max_heap_allocs: 0)
+pub fn directional_pair(keys:[f32], heading:f32) -> BlendPair fails { SkinError } {
+    if keys.len == 0 || !(keys[0] >= 0.0 && keys[keys.len-1] < 1.0) { fail SkinError.Track }
+    if !std.f32.is_finite(heading) { fail SkinError.Time }
+    let t = bloodshot.fract01(heading)
+    let pair = blend_axis(keys,t)?
+    let last = keys.len-1
+    if last == 0 || (t >= keys[0] && t <= keys[last]) { return pair }
+    let offset = if t < keys[0] { 1.0-keys[last]+t } else { t-keys[last] }
+    BlendPair { left:last,right:0,weight:offset/(1.0-keys[last]+keys[0]) }
+}
+
+test "directional blend crosses the seam without clamping" {
+    let keys = [0.125f32,0.375,0.625,0.875]
+    let wrap = directional_pair(keys,1.0)?
+    assert wrap.left == 3 && wrap.right == 0 && wrap.weight == 0.5
+    assert directional_pair(keys,-0.0625)?.weight == 0.25
+    assert directional_pair(keys,0.25)?.weight == 0.5
+    let invalid = try { let _ = directional_pair([0.0f32,1.0],0.0)?; false } catch { _ => true }
+    assert invalid
+}

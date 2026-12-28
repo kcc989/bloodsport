@@ -353,3 +353,30 @@ followed 0.50 m of lateral deck travel. Both measured 60 blocked ticks.
 CesiumMan reached 0.996 s of clip time and RiggedFigure reached 0.992 s.
 Only the 0.25 s marker fired. This checks native pose and physics data
 without rendering, foot locking or automated gait matching.
+
+### Directional blending and socket lock
+
+See the [rendered two-rig contact test](lock/README.md) for a native
+and browser example combining these functions with the character adapter.
+
+* `animation.directional_pair(keys, heading)` selects two neighboring
+  pose IDs and a linear weight around a circle. Supply strictly increasing
+  keys in turns from zero inclusive to one exclusive. The heading wraps
+  through negative values and across the last-to-first interval. Select
+  idle independently, sample the chosen poses at compatible phases, and
+  pass the weight to `animation.blend_locals`.
+* `animation.plant(asset, chain, target, pole, mut pose, mut world, mut palette)`
+  rotates a contiguous upper, lower and tip chain. Call `pose_skin`
+  first. The goal is the origin of `chain.tip`, a socket on the end node.
+  Supply absolute goal and pole in the same coordinate frame as world.
+  The caller chooses the contact window, target and preferred bend.
+  The solver uses `reach3d` and Bloodshot's two-bone IK, applies local
+  rotation corrections, restores tip orientation and reevaluates the
+  node transforms and inverse-bind palette. Translations stay unchanged.
+* The parent basis must preserve angles and handedness. Upper and lower
+  local scales must be positive and uniform. The three nodes must use TRS.
+  Coincident targets and collinear poles can fail. Discard pose and scratch
+  buffers on failure. Unreachable goals clamp without stretching. Inspect
+  `ContactError.before` and `.after` for socket distance and
+  `.length_error` for the larger absolute change in segment length.
+  For several contacts, each solve sees the preceding solve's pose.

@@ -1,0 +1,129 @@
+namespace animation
+
+/// Two contiguous links ending at a caller-selected socket.
+@derive(Copy)
+pub struct Limb {
+    pub upper:u64
+    pub lower:u64
+    pub tip:Socket
+}
+
+@derive(Copy)
+pub struct ContactError {
+    pub before:f32
+    pub after:f32
+    pub length_error:f32
+}
+
+priv fn aligned(from:bloodshot.V3, toward:bloodshot.V3) -> bloodshot.RigidQuat fails { SkinError } {
+    let a = from.unit()
+    let b = toward.unit()
+    if !(a.dot(a)>0.99 && b.dot(b)>0.99) { fail SkinError.Geometry }
+    let axis = a.cross(b)
+    let w = 1.0+a.dot(b)
+    if w < 0.000001 {
+        // The bisector is unstable near a half turn. Use two quarter arcs.
+        let basis = if a.x.abs() < 0.8 { bloodshot.v3(1.0,0.0,0.0) } else { bloodshot.v3(0.0,1.0,0.0) }
+        let mid = a.cross(basis).unit()
+        let u = a.cross(mid)
+        let v = mid.cross(b)
+        let left = bloodshot.RigidQuat { x:u.x,y:u.y,z:u.z,w:1.0+a.dot(mid) }
+        let right = bloodshot.RigidQuat { x:v.x,y:v.y,z:v.z,w:1.0+mid.dot(b) }
+        return right.mul(left).normalized()
+    }
+    bloodshot.RigidQuat { x:axis.x,y:axis.y,z:axis.z,w }.normalized()
+}
+
+priv fn point_link(parent:bloodshot.Transform3D, direction:bloodshot.V3,
+    child:bloodshot.V3, pose:LocalPose) -> bloodshot.RigidQuat fails { SkinError } {
+    let .Some(local) = bloodshot.local_delta(parent,direction) else { fail SkinError.Geometry }
+    let axis = pose.rotation.to_transform(pose.translation).vector(child)
+    aligned(axis,local)?.mul(pose.rotation).normalized()
+}
+
+/// Place a socket by rotating its two parent links. Preserve tip orientation
+/// and local translations. The pole, goal and world transforms share a frame.
+/// Supply matching pose_skin output. Discard scratch and pose on failure.
+@budget(max_heap_allocs: 0)
+pub fn plant(asset:bloodshot.SkinAsset, chain:Limb, target:bloodshot.V3, pole:bloodshot.V3,
+    mut pose:[LocalPose], mut world:[bloodshot.Transform3D], mut palette:[bloodshot.Transform3D])
+    -> ContactError fails { SkinError,bloodshot.RigError } {
+    let a = chain.upper
+    let b = chain.lower
+    let c = chain.tip.node
+    let n = asset.nodes.len()
+    if pose.len < n || world.len < n || palette.len < asset.joints.len() { fail SkinError.Output }
+    for i in [a,b,c] {
+        if i >= n || asset.nodes[i].matrix { fail SkinError.Hierarchy }
+    }
+    let .Some(p) = asset.nodes[b].parent else { fail SkinError.Hierarchy }
+    let .Some(q) = asset.nodes[c].parent else { fail SkinError.Hierarchy }
+    if p != a || q != b || a == c { fail SkinError.Hierarchy }
+    if !finite(target) || !finite(pole) { fail SkinError.Geometry }
+    let parent = bloodshot.Transform3D {}
+    if asset.nodes[a].parent is .Some(id) {
+        if id >= n { fail SkinError.Hierarchy }
+        parent = world[id]
+    }
+    for t in [parent,world[a],world[b]] {
+        let x = t.x.length()
+        if !(x > 0.000001 && (t.y.length()-x).abs() < x*0.0001 &&
+            (t.z.length()-x).abs() < x*0.0001 && t.x.unit().cross(t.y.unit()).sub(t.z.unit()).length() < 0.0001 &&
+            t.x.unit().dot(t.y.unit()).abs() < 0.0001) { fail SkinError.Geometry }
+    }
+    for i in [a,b] {
+        let s = pose[i].scale
+        if !(s.x > 0.0 && s.y > 0.0 && s.z > 0.0) { fail SkinError.Geometry }
+    }
+    let initial = socket_world(chain.tip,world)?
+    let goal = target.sub(initial.origin.sub(world[c].origin))
+    let root = world[a].origin
+    let u = world[b].origin.sub(root).length()
+    let v = world[c].origin.sub(world[b].origin).length()
+    let reach = reach3d(root,goal,pole,u,v,bloodshot.TwoBoneOptions {})?
+    let orientation = pose[a].rotation.mul(pose[b].rotation).mul(pose[c].rotation)
+    let mid = reach.lower.origin
+    pose[a].rotation = point_link(parent,mid.sub(root),pose[b].translation,pose[a])?
+    let upper = parent.compose(local_transform(pose[a])?)
+    pose[b].rotation = point_link(upper,reach.end.sub(mid),pose[c].translation,pose[b])?
+    pose[c].rotation = pose[a].rotation.mul(pose[b].rotation).conjugate().mul(orientation).normalized()
+    pose_skin(asset,pose,mut world,mut palette)?
+    let result = socket_world(chain.tip,world)?
+    let du = (world[b].origin.sub(root).length()-u).abs()
+    let dv = (world[c].origin.sub(world[b].origin).length()-v).abs()
+    ContactError { before:initial.origin.sub(target).length(),after:result.origin.sub(target).length(),
+        length_error:std.f32.max(du,dv) }
+}
+
+test "half turn and unreachable sockets preserve both lengths and orientation" {
+    let zero = bloodshot.v3(0.0,0.0,0.0)
+    let x = bloodshot.v3(1.0,0.0,0.0)
+    let y = bloodshot.v3(0.0,1.0,0.0)
+    let asset = bloodshot.SkinAsset {
+        mesh:bloodshot.Mesh3D {}, order:[0,1,2], tangents:[], influences:[], tracks:[]
+        joints:[bloodshot.SkinJoint { node:2 }]
+        nodes:[bloodshot.SkinNode { local:bloodshot.Transform3D {} },
+            bloodshot.SkinNode { local:bloodshot.Transform3D.at(x),parent:.Some(0) },
+            bloodshot.SkinNode { local:bloodshot.Transform3D.at(x),parent:.Some(1) }]
+    }
+    let pose = [LocalPose { translation:zero };3]
+    let world = [bloodshot.Transform3D {};3]
+    let palette = [bloodshot.Transform3D {};1]
+    let chain = Limb { upper:0,lower:1,tip:Socket { node:2, offset:bloodshot.Transform3D.at(y) } }
+    sample_locals(asset,0.0,mut pose)?
+    pose_skin(asset,pose,mut world,mut palette)?
+    let goal = bloodshot.v3(-3.0,1.0,0.0)
+    let error = plant(asset,chain,goal,y,mut pose,mut world,mut palette)?
+    assert (error.after-1.0).abs() < 0.00001 && error.length_error < 0.00001
+    assert palette[0].x.sub(x).length() < 0.00001 && palette[0].y.sub(y).length() < 0.00001
+    assert palette[0].origin.add(x.mul(2.0)).length() < 0.00001
+    let bad = Limb { upper:0,lower:2,tip:chain.tip }
+    let rejected = try { let _ = plant(asset,bad,goal,y,mut pose,mut world,mut palette)?; false }
+        catch { SkinError.Hierarchy => true, _ => false }
+    assert rejected
+    pose[1].scale.x = 2.0
+    pose_skin(asset,pose,mut world,mut palette)?
+    let scaled = try { let _ = plant(asset,chain,goal,y,mut pose,mut world,mut palette)?; false }
+        catch { SkinError.Geometry => true, _ => false }
+    assert scaled
+}
