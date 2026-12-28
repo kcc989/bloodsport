@@ -141,3 +141,55 @@ test "offset convex probe reaches a translated child and ignores an unlisted bod
         assert w.sweep_moving(start,probe,physics.Vector {},targets,physics.Filter {}) is .None
     }
 }
+
+priv fn collide(k:physics.Body) -> u32 { 5 }
+priv fn moving_owner(allow:bool,c:Crossing) -> Option<physics.Body> {
+    if allow { .Some(c.hit.body) } else { .None }
+}
+priv fn fixed_owner(allow:bool,h:physics.SweepHit) -> Option<physics.Body> {
+    if allow { .Some(h.body) } else { .None }
+}
+
+test "indexed gate wraps, rolls back a partial collision chain and shares keys between scans" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let span = bs_action.Window { start:0,duration:5 }
+        assert open_indexed<physics.Body>(w,span,4097,collide) is .None
+        let gate = open_indexed<physics.Body>(w,span,3,collide).get()?
+        let targets:Vec<Target> = []
+        for i in 1u32..5u32 {
+            let body = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:i.to_f32() },shape:.Ball { radius:0.1 } }).get()?
+            targets.push(Target { body,delta:physics.Vector {} })
+        }
+        let p = physics.Vector {}
+        let shape = physics.QueryShape.Ball { radius:0.1 }
+        let f = physics.Filter {}
+        assert scan(mut gate,0,shape,p,physics.Vector { x:1.0 },f,true,fixed_owner)?.len()==1
+        let overflow = try {
+            let _ = scan_moving(mut gate,1,shape,p,physics.Vector { x:5.0 },targets,f,true,moving_owner)?
+            false
+        } catch { ScanError.Capacity=>true,_=>false }
+        assert overflow && count(gate)==1
+        let next = scan_moving(mut gate,2,shape,p,physics.Vector { x:3.0 },targets,f,true,moving_owner)?
+        assert next.len()==2 && next[0].key==targets[1].body && next[1].key==targets[2].body
+        assert scan(mut gate,3,shape,p,physics.Vector { x:3.0 },f,true,fixed_owner)?.len()==0
+        assert count(gate)==3 && w.close()
+    }
+}
+
+test "split translations cover endpoints, stationary targets and invalid fractions" {
+    let a = physics.Vector { x:2.0,y:3.0,z:-4.0 }
+    let d = physics.Vector { x:-8.0,y:4.0,z:16.0 }
+    let first = split_translation(a,d,0.0).get()?
+    let last = split_translation(a,d,1.0).get()?
+    let mid = split_translation(a,d,0.25).get()?
+    assert first.position.x==2.0 && first.traveled.y==0.0 && first.remaining.z==16.0
+    assert last.position.x== -6.0 && last.traveled.y==4.0 && last.remaining.z==0.0
+    assert mid.position.x==0.0 && mid.position.y==4.0 && mid.position.z==0.0
+    assert mid.traveled.x== -2.0 && mid.remaining.x== -6.0
+    assert split_translation(a,physics.Vector {},0.5).get()?.position.z== -4.0
+    assert split_translation(a,d,std.f32.from_bits(0x7fc00000)) is .None
+    assert split_translation(a,d,1.01) is .None
+    assert split_translation(a,d,-0.01) is .None
+    assert split_translation(a,physics.Vector { x:1000000.0 },0.0) is .None
+}

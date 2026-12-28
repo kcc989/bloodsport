@@ -1,6 +1,7 @@
 """Check the full 12-tick window domain against geometry and the browser."""
 import ctypes as c
 import functools
+from fractions import Fraction
 import http.server
 import os
 from pathlib import Path
@@ -41,43 +42,53 @@ for mode in range(4):
 print("676 native scans matched analytic crossing order and surface points")
 # Profile the application entry point with live worlds. Independently
 # compute the first hit for every key by solving the relative motion.
-def verify(n, divisor, values):
+@functools.lru_cache(maxsize=None)
+def oracle(n, dense, divisor):
     expected = []
     seen = set()
-    for f,i in sorted(((.75+(i%53)*.125)/(9+(i%7)*.125),i) for i in range(0,n,8)):
+    candidates = ((0 if dense==2 else Fraction(6+i%53,72+i%7),i)
+                  for i in range(0,n,1 if dense else 8))
+    for f,i in sorted(candidates):
         if i//divisor not in seen:
-            expected.append((i,f,8*f+.125))
+            expected.append((i,float(f),0 if dense==2 else float(8*f+Fraction(1,8))))
             seen.add(i//divisor)
-    assert len(values)==3*len(expected)
+    return expected
+
+def verify(n, dense, divisor, values):
+    expected = oracle(n,dense,divisor)
+    assert len(values)==4*len(expected)
     for j,(index,f,x) in enumerate(expected):
-        k,t,p = values[3*j:3*j+3]
+        k,t,p,left = values[4*j:4*j+4]
+        assert abs(left-8*(1-f))<1e-4
         assert k==index and abs(t-f)<1e-5 and abs(p-x)<1e-4, (n,divisor,j,index,k,f,t,p,x)
 
 def report(host,n,samples):
     ms = sorted(samples)
     print(f"{host} {n} targets, 31 samples p50 {ms[15]:.3f} p95 {ms[29]:.3f} ms")
 
-lib.field_scan.argtypes=[c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t]
-packet=(c.c_float*1536)()
-assert lib.field_open(4097)==0
-for n in (50,500,4096):
-    world=lib.field_open(n)
+lib.field_scan.argtypes=[c.c_uint32,c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t]
+profiles=[(h,d,n) for h,d in [(1,0),(0,1),(1,1),(1,2)] for n in (50,500,4096)]
+packet=(c.c_float*16384)()
+assert lib.gate_check()==1
+assert lib.field_open(4097,0)==0
+for indexed,dense,n in profiles:
+    world=lib.field_open(n,dense)
     assert world
-    assert lib.field_scan(world,1,packet,1)==-1
+    assert lib.field_scan(world,indexed,1,packet,1)==-1
     ms=[]
     for i in range(37):
         divisor=32 if i==0 else 1
         loops={50:32,500:4,4096:1}[n]
         start=time.perf_counter_ns()
         for _ in range(loops):
-            count=lib.field_scan(world,divisor,packet,len(packet))
+            count=lib.field_scan(world,indexed,divisor,packet,len(packet))
         elapsed=(time.perf_counter_ns()-start)/1e6/loops
         assert count>=0
-        verify(n,divisor,packet[:count*3])
+        verify(n,dense,divisor,packet[:count*4])
         if i>=6:
             ms.append(elapsed)
-    assert lib.field_close(world)==1 and lib.field_scan(world,1,packet,len(packet))==-1
-    report("native",n,ms)
+    assert lib.field_close(world)==1 and lib.field_scan(world,indexed,1,packet,len(packet))==-1
+    report(f"native dense={dense} indexed={indexed}",n,ms)
 if not Path("web").is_dir():
     raise SystemExit(0)
 from playwright.sync_api import sync_playwright
@@ -106,11 +117,11 @@ with http.server.ThreadingHTTPServer(("127.0.0.1",0),handler) as server:
             assert page.inner_text("#total")=="4"
             page.locator("#tick").fill("11")
             assert "key 1" in page.inner_text("#status")
-            for n in (50,500,4096):
-                results=page.evaluate("n=>window.profileField(n)",n)
-                for i,(_,values) in enumerate(results):
-                    verify(n,32 if i==0 else 1,values)
-                report("Chromium",n,[t for t,_ in results[6:]])
+            for indexed,dense,n in profiles:
+                results=page.evaluate("args=>window.profileField(...args)",[n,dense,indexed])
+                for i,values in enumerate(results["rows"]):
+                    verify(n,dense,32 if i==0 else 1,values)
+                report(f"Chromium dense={dense} indexed={indexed}",n,results["ms"])
             assert not errors, errors
             print("676 Chromium traces matched native within 1e-5, controls passed")
             browser.close()

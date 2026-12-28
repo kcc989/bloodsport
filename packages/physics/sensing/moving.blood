@@ -30,18 +30,16 @@ pub fn scan_moving<K:std.Copy + std.Eq,T>(mut gate:Gate<K>, tick:u64, shape:phys
         batch.push(physics.Translation { body:targets[i].body,delta:targets[i].delta.clone() })
     }
     let .Some(rows) = gate.world.sweep_moving(start,shape,delta,batch,filter) else { fail ScanError.Query }
+    if rows.len()==0 { return move pending }
+    let keys:Vec<K> = []
     for i in 0u64..rows.len() {
         let c = Crossing { hit:rows[i].hit.clone(),fraction:rows[i].fraction,overlap_only:rows[i].overlap_only,target_index:rows[i].target_index }
         if classify(context,c) is .Some(key) {
-            let duplicate = false
-            for j in 0u64..gate.seen.len() { if gate.seen[j]==key { duplicate=true; break } }
-            for j in 0u64..pending.len() { if pending[j].key==key { duplicate=true; break } }
-            if !duplicate {
-                if gate.seen.len()+pending.len()>=gate.capacity { fail ScanError.Capacity }
+            if insert(mut gate,mut keys,key)? {
                 pending.push(Timed<K> { key,tick,crossing:c })
             }
         }
     }
-    for i in 0u64..pending.len() { gate.seen.push(pending[i].key.clone()) }
+    for i in 0u64..keys.len() { gate.seen.push(keys[i].clone()) }
     move pending
 }

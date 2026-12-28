@@ -1,15 +1,15 @@
 namespace scan_demo
 
-// Independent spherical targets. One in eight crosses, the next passes
-// the swept bounds at a corner but misses the probe, the rest stay far.
+// 0: one in eight crosses, the next clips the bounds but misses geometrically.
+// 1: all cross. 2: all start overlapping and travel parallel to the probe.
 @export("field_open")
-pub fn field_open(n:u32) -> u32 {
-    if n==0 || n>4096 { return 0 }
+pub fn field_open(n:u32,dense:u32) -> u32 {
+    if dense>2 || n==0 || n>4096 { return 0 }
     provide { physics.Solver } {
         let .Some(w) = physics.World.create(physics.Vector {}) else { return 0 }
         for i in 0u32..n {
-            let x = 1.0+(i%53).to_f32()*0.125
-            let y = if i%8==0 { 0.0f32 } else if i%8==1 { 0.19f32 } else { 2.0+i.to_f32()*0.25 }
+            let x = if dense==2 { 0.125f32 } else { 1.0+(i%53).to_f32()*0.125 }
+            let y = if dense!=0 || i%8==0 { 0.0f32 } else if i%8==1 { 0.19f32 } else { 2.0+i.to_f32()*0.25 }
             let p = physics.Vector { x,y,z:y }
             if w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.125 },position:p,sensor:true }) is .None {
                 let _ = w.close()
@@ -20,32 +20,40 @@ pub fn field_open(n:u32) -> u32 {
     }
 }
 
+priv fn bucket(k:u32) -> u32 { k }
+
 priv fn identify(divisor:u32,c:sensing.Crossing) -> Option<u32> { .Some(c.target_index/divisor) }
 
-priv fn sample_field(w:physics.World, divisor:u32,mut out:[f32]) -> i32
+priv fn sample_field(w:physics.World, indexed:u32,divisor:u32,mut out:[f32]) -> i32
     needs { physics.Solver } fails { std.NotFound,sensing.ScanError } {
     let rows = w.collider_poses(physics.Filter {}).get()?
     let targets = Vec.with_capacity<sensing.Target>(rows.len())
     for i in 0u64..rows.len() {
-        targets.push(sensing.Target { body:rows[i].collider.owner(),delta:physics.Vector { x: -1.0-(i%7).to_f32()*0.125 } })
+        let x = if rows[i].position.x<0.25 { 8.0f32 } else { -1.0-(i%7).to_f32()*0.125 }
+        targets.push(sensing.Target { body:rows[i].collider.owner(),delta:physics.Vector { x } })
     }
-    let gate = sensing.open<u32>(w,bs_action.Window { start:0,duration:1 },4096).get()?
+    let span = bs_action.Window { start:0,duration:1 }
+    let gate = if indexed==1 { sensing.open_indexed<u32>(w,span,rows.len(),bucket).get()? }
+        else { sensing.open<u32>(w,span,rows.len()).get()? }
     let contacts = sensing.scan_moving(mut gate,0,physics.QueryShape.Ball { radius:0.125 },
         physics.Vector {},physics.Vector { x:8.0 },targets,physics.Filter {},divisor,identify)?
-    if contacts.len()*3>out.len() { return -1 }
+    if contacts.len()*4>out.len() { return -1 }
     for i in 0u64..contacts.len() {
-        out[i*3]=contacts[i].crossing.target_index.to_f32()
-        out[i*3+1]=contacts[i].crossing.fraction
-        out[i*3+2]=contacts[i].crossing.hit.point.x
+        if contacts[i].crossing.overlap_only!=(contacts[i].crossing.fraction==0.0) { return -1 }
+        out[i*4]=contacts[i].crossing.target_index.to_f32()
+        out[i*4+1]=contacts[i].crossing.fraction
+        out[i*4+2]=contacts[i].crossing.hit.point.x
+        let part = sensing.split_translation(physics.Vector {},physics.Vector { x:8.0 },contacts[i].crossing.fraction).get()?
+        out[i*4+3]=part.remaining.x
     }
     contacts.len().to_i32()
 }
 
 @export("field_scan")
-pub fn field_scan(id:u32,divisor:u32,mut out:[f32]) -> i32 {
-    if divisor==0 { return -1 }
+pub fn field_scan(id:u32,indexed:u32,divisor:u32,mut out:[f32]) -> i32 {
+    if indexed>1 || divisor==0 { return -1 }
     provide { physics.Solver } {
-        try { sample_field(physics.World.from_host_token(id).get()?,divisor,mut out)? } catch { _ => -1i32 }
+        try { sample_field(physics.World.from_host_token(id).get()?,indexed,divisor,mut out)? } catch { _ => -1i32 }
     }
 }
 

@@ -6,5 +6,5 @@ Package {
         Dep { name:"bs_action",source:.Path { path:"../../../extras/action" } }
         Dep { name:"sensing",source:.Path { path:"../../../packages/physics/sensing" },allow_ffi:true }
     ]
-    ffi: Ffi { symbols:["scan_trace","field_open","field_scan","field_close"] }
+    ffi: Ffi { symbols:["scan_trace","field_open","field_scan","field_close","gate_check"] }
 }

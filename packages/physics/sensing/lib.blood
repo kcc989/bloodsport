@@ -6,6 +6,8 @@ pub struct Gate<K> {
     priv window: bs_action.Window
     priv capacity: u64
     priv seen: Vec<K>
+    priv slots: Vec<u32>
+    priv hash: Option<fn(K)->u32>
 }
 
 pub struct Observation<K> {
@@ -19,15 +21,49 @@ pub enum ScanError { Query, Capacity }
 
 pub fn open<K: std.Copy + std.Eq>(w:physics.World, window:bs_action.Window, capacity:u64) -> Option<Gate<K>> {
     if capacity==0 || capacity>4096 { return .None }
-    .Some(Gate<K> { world:w,window,capacity,seen:[] })
+    .Some(Gate<K> { world:w,window,capacity,seen:[],slots:[],hash:.None })
 }
 
 pub fn count<K>(gate:Gate<K>) -> u64 { gate.seen.len() }
 
-priv fn known<K:std.Copy + std.Eq>(gate:Gate<K>, pending:[Observation<K>], key:K) -> bool {
-    for i in 0u64..gate.seen.len() { if gate.seen[i]==key { return true } }
-    for i in 0u64..pending.len() { if pending[i].key==key { return true } }
-    false
+/// Supply a stable hash with equal values for equal keys. The table is
+/// only for membership. Solver order determines which hit wins.
+pub fn open_indexed<K:std.Copy + std.Eq>(w:physics.World,window:bs_action.Window,capacity:u64,hash:fn(K)->u32)
+    -> Option<Gate<K>> {
+    if capacity==0 || capacity>4096 { return .None }
+    let slots = Vec.with_capacity<u32>(capacity*2)
+    for i in 0u64..(capacity*2) { slots.push(0) }
+    .Some(Gate<K> { world:w,window,capacity,seen:[],slots:move slots,hash:.Some(hash) })
+}
+
+// Slots store one-based indices into the committed keys followed by the
+// pending keys. Only capacity can fail once classification starts.
+priv fn insert<K:std.Copy + std.Eq>(mut gate:Gate<K>,mut pending:Vec<K>,key:K) -> bool fails { ScanError } {
+    let n = gate.seen.len()
+    let pos = 0u64
+    if gate.hash is .Some(hash) {
+        pos=hash(key).to_u64()%gate.slots.len()
+        while gate.slots[pos]!=0 {
+            let i = gate.slots[pos].to_u64()-1
+            if i<n {
+                if gate.seen[i]==key { return false }
+            } else if pending[i-n]==key { return false }
+            pos=(pos+1)%gate.slots.len()
+        }
+    } else {
+        for i in 0u64..n { if gate.seen[i]==key { return false } }
+        for i in 0u64..pending.len() { if pending[i]==key { return false } }
+    }
+    if n+pending.len()==gate.capacity {
+        // No committed key can follow a newly occupied slot in its probe chain.
+        for i in 0u64..gate.slots.len() {
+            if gate.slots[i].to_u64()>n { gate.slots[i]=0 }
+        }
+        fail ScanError.Capacity
+    }
+    if gate.slots.len()!=0 { gate.slots[pos]=(n+pending.len()+1).to_u32() }
+    pending.push(key.clone())
+    true
 }
 
 /// Query one complete translation on an active tick. Classify owned results
@@ -38,14 +74,15 @@ pub fn scan<K:std.Copy + std.Eq,T>(mut gate:Gate<K>, tick:u64, shape:physics.Que
     let pending:Vec<Observation<K>> = []
     if !bs_action.active(gate.window,tick) { return move pending }
     let .Some(hits) = gate.world.sweep(start,shape,delta,filter) else { fail ScanError.Query }
+    if hits.len()==0 { return move pending }
+    let keys:Vec<K> = []
     for i in 0u64..hits.len() {
         if classify(context,hits[i]) is .Some(key) {
-            if !known(gate,pending,key) {
-                if gate.seen.len()+pending.len()>=gate.capacity { fail ScanError.Capacity }
+            if insert(mut gate,mut keys,key)? {
                 pending.push(Observation<K> { key:key.clone(),tick,hit:hits[i].clone() })
             }
         }
     }
-    for i in 0u64..pending.len() { gate.seen.push(pending[i].key.clone()) }
+    for i in 0u64..keys.len() { gate.seen.push(keys[i].clone()) }
     move pending
 }
