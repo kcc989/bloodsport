@@ -1,0 +1,4 @@
+namespace endurance
+
+extern service Clock { fn now() -> u64 = "endurance_now" }
+priv fn stamp() -> u64 needs { Clock } { Clock.now() }

@@ -1,0 +1,104 @@
+namespace endurance
+
+// Second half uses a rekeyed checkpoint, with application time retained by the caller.
+priv fn phase(w:physics.World,a:Rig,other:physics.World,begin:u32,end:u32,
+    mut history:physics.ContactTimeline,mut sparse:physics.ContactTimeline,mut out:[u32])
+    -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let b = bind_rig(other)?
+    let cadence = [1u32,2u32,1u32,4u32]
+    let time = begin*2
+    let positions = Vec.with_capacity<physics.Vector>(268)
+    for _ in 0u64..268u64 { positions.push(physics.Vector {}) }
+    for i in begin..end {
+        let n = cadence[i.to_u64()%4]
+        time=time+n
+        if !drive(w,a,time) || !drive(other,b,time) { return 0 }
+        let before = stamp()
+        if !w.step(n.to_f32()/120.0,n) { return 0 }
+        let solved = stamp()
+        let info = history.record(w).get()?
+        let captured = stamp()
+        if info.missing_events!=0 || info.missing_edges!=0 { return 0 }
+        let k = 14*i.to_u64()
+        out[k]=(solved-before).to_u32()
+        out[k+1]=(captured-solved).to_u32()
+        out[k+2]=0
+        out[k+3]=0
+        if i%16==15 {
+            let t = stamp()
+            let sum = 0u64
+            for key in a.keys {
+                let track = history.track(key)
+                if track.mismatches!=0 { return 0 }
+                sum=sum+track.active_frames
+            }
+            out[k+2]=(stamp()-t).to_u32()
+            out[k+3]=sum.to_u32()
+        }
+        let row = history.read(history.len()-1).get()?
+        if !other.step(n.to_f32()/120.0,n) || !same(w,a,other,b,row)? { return i+1 }
+        let sensors = 0u32
+        for edge in row.edges { if edge.sensor { sensors=sensors+1 } }
+        out[k+4]=row.edges.len().to_u32()
+        out[k+5]=sensors
+        out[k+6]=row.events.len().to_u32()
+        out[k+7]=0
+        if i%37!=12 {
+            let partial = sparse.record(w).get()?
+            if partial.skipped>1 || partial.missing_edges>4095 || partial.missing_events>4095 { return 0 }
+            out[k+7]=partial.skipped.to_u32()|(partial.missing_edges<<8)|(partial.missing_events<<20)
+        }
+        out[k+8]=info.evicted.to_u32()
+        out[k+9]=w.position(a.bodies[13]).get()?.y.to_bits()
+        out[k+10]=w.coordinate(a.hinges[0]).get()?.to_bits()
+        out[k+11]=n
+        // Adjacent boxes and platforms stay axis-aligned with matching x,z.
+        if !w.positions_into(a.bodies,mut positions) { return 0 }
+        let penetration = 0.0f32
+        let overlaps = 0u32
+        for column in 0u64..24u64 {
+            let base = 4+column*11
+            for j in 0u64..9u64 {
+                let extent = if j==0 { 0.6f32 } else { 1.0f32 }
+                let depth = extent-(positions[base+j+1].y-positions[base+j].y)
+                if depth>0.0 { overlaps=overlaps+1 }
+                if depth>penetration { penetration=depth }
+            }
+        }
+        out[k+12]=penetration.to_bits()
+        out[k+13]=overlaps
+    }
+    0xffffffffu32
+}
+
+priv fn run(w:physics.World,count:u32,mut out:[u32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    if !populate(w)? { return 0 }
+    let a = bind_rig(w)?
+    let first = physics.World.create(physics.Vector { y:-9.81 }).get()?
+    let history = w.timeline(physics.HistoryLimits { frames:64,edges:512,events:512 }).get()?
+    let sparse = w.timeline(physics.HistoryLimits { frames:8,edges:16,events:16 }).get()?
+    let result = try {
+        if !populate(first)? { 0u32 } else { phase(w,a,first,0,count/2,mut history,mut sparse,mut out)? }
+    } catch { _ => 0u32 }
+    if !first.close() { return 0 }
+    if result!=0xffffffff { return result }
+    let save = w.checkpoint().get()?
+    let copy = save.restore().get()?
+    let second = try { phase(w,a,copy,count/2,count,mut history,mut sparse,mut out)? } catch { _ => 0u32 }
+    let closed = copy.close()
+    if !save.release() || !closed { return 0 }
+    second
+}
+
+@export("endurance_run")
+pub fn endurance_run(count:u32,mut out:[u32]) -> u32 {
+    if count<16 || count>4096 || count%16!=0 || out.len()!=14*count.to_u64() { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
+            let result = try { run(w,count,mut out)? } catch { _ => 0u32 }
+            if !w.close() { return 0 }
+            result
+        } catch { _ => 0u32 }
+    }
+}

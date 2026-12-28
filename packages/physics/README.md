@@ -511,6 +511,8 @@ the median of ten batches after two warmups, using 20, 200, 500 and
 
 ## Bounded contact timeline
 
+See the [268-body endurance fixture](../../examples/physics/endurance/) for mixed-cadence capture, restore checks and timing. Pair tracking binary-searches each retained sorted graph prefix and scans events in substep order.
+
 Create a timeline on the thread that owns the world. Capture a baseline
 if useful, then record once after each successful outer step **before**
 removing bodies or making other edits.
