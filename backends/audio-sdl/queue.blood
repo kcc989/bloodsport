@@ -5,6 +5,9 @@ pub const CHANNELS: u32 = 2
 pub const QUEUE_FRAMES: u32 = 48000
 
 pub extern service Host {
+    fn state(id: u64) -> i32 = "bs_pcm_state"
+    fn changed(id: u64) -> i32 = "bs_pcm_changed"
+    fn clear(id: u64) -> i32 = "bs_pcm_clear"
     fn open() -> u64 = "bs_pcm_open"
     fn frames(id: u64) -> i32 = "bs_pcm_frames"
     fn submit(id: u64, samples: [f32]) -> i32 = "bs_pcm_submit"
@@ -20,6 +23,7 @@ pub struct Device {
 pub enum Submission {
     Queued,
     Closed,
+    Lost,
     InvalidSamples,
     Full,
     BackendError,
@@ -36,6 +40,7 @@ pub fn Device.submit(d: Device, samples: [f32]) -> Submission needs { Host } {
         -1 => .Closed,
         -2 => .InvalidSamples,
         -3 => .Full,
+        -5 => .Lost,
         _ => .BackendError,
     }
 }
@@ -44,3 +49,28 @@ pub fn Device.frames(d: Device) -> i32 needs { Host } { Host.frames(d.id) }
 pub fn Device.pause(d: Device) -> bool needs { Host } { Host.pause(d.id, 1) == 0 }
 pub fn Device.resume(d: Device) -> bool needs { Host } { Host.pause(d.id, 0) == 0 }
 pub fn Device.close(d: Device) -> bool needs { Host } { Host.close(d.id) == 0 }
+
+pub enum DeviceState {
+    Closed,
+    Lost,
+    Paused,
+    Playing,
+}
+
+pub fn Device.state(d: Device) -> DeviceState needs { Host } {
+    match Host.state(d.id) {
+        0 => .Lost,
+        1 => .Paused,
+        2 => .Playing,
+        _ => .Closed,
+    }
+}
+
+/// Consume one coalesced output-topology notification. None indicates a stale key.
+pub fn Device.outputs_changed(d: Device) -> Option<bool> needs { Host } {
+    let change = Host.changed(d.id)
+    if change < 0 { return .None }
+    .Some(change == 1)
+}
+
+pub fn Device.clear(d: Device) -> bool needs { Host } { Host.clear(d.id) == 0 }
