@@ -27,18 +27,18 @@ int main(void) {
     // Run only on the private Xvfb created by run.sh.
     assert(getenv("PLATFORM_XVFB") && !strcmp(getenv("PLATFORM_XVFB"),getenv("DISPLAY")));
     const uint8_t sample[]="BS ✓";
-    assert(bs_window_clip_write(id,sample,sizeof sample-1)==5);
+    assert(bs_window_clip_write(id,sample,sizeof sample-1)==6);
     assert(bs_window_clip_write(id,sample,sizeof sample)==-2);
     bytes[0]=99;
-    assert(bs_window_clip_read(id,bytes,1)==-21 && bytes[0]==99);
-    assert(bs_window_clip_read(id,bytes,sizeof bytes)==5 && !memcmp(bytes,sample,5));
+    assert(bs_window_clip_read(id,bytes,1)==-22 && bytes[0]==99);
+    assert(bs_window_clip_read(id,bytes,sizeof bytes)==6 && !memcmp(bytes,sample,6));
     for (int i=0;i<2;i++) {
         SDL_Event drop={.drop={.type=i ? SDL_DROPTEXT : SDL_DROPFILE,
             .windowID=SDL_GetWindowID(window),.file=SDL_strdup("unselected.txt")}};
         assert(drop.drop.file && SDL_PushEvent(&drop)==1);
     }
     assert(!next(20));
-    assert(bs_window_clip_read(id,bytes,sizeof bytes)==5 && !memcmp(bytes,sample,5));
+    assert(bs_window_clip_read(id,bytes,sizeof bytes)==6 && !memcmp(bytes,sample,6));
     uint32_t owner=SDL_GetWindowID(window);
     SDL_Event key={.key={.type=SDL_KEYDOWN,.windowID=owner}};
     key.key.keysym.scancode=SDL_SCANCODE_Q;
@@ -79,6 +79,6 @@ int main(void) {
     assert(!SDL_JoystickDetachVirtual(index) && next(18));
     bs_window_close(id);
     assert(bs_window_controllers(id,NULL,0)==-4 && !bs_window_text(id,1));
-    assert(bs_window_clip_write(id,sample,5)==-5 && bs_window_clip_read(id,bytes,1)==-5);
+    assert(bs_window_clip_write(id,sample,6)==-5 && bs_window_clip_read(id,bytes,1)==-5);
     puts("SDL text, wheel, chord and virtual controller passed");
 }
