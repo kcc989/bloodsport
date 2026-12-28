@@ -20,6 +20,8 @@ host=backends/platform-native
 tests=examples/platform-only/tests
 "$cc" -std=c11 -Wall -Wextra -Werror -I"$host" "$tests/windows.c" "$host/window.c" -lSDL2 -o "$work/windows"
 "$cc" -std=c11 -Wall -Wextra -Werror "$tests/controller.c" -lSDL2 -o "$work/controller"
+"$cc" -std=c11 -Wall -Wextra -Werror "$tests/text.c" -lSDL2 -o "$work/text"
+SDL_VIDEODRIVER=dummy "$work/text"
 SDL_VIDEODRIVER=dummy "$work/windows"
 SDL_VIDEODRIVER=dummy "$work/controller"
 examples/platform-only/proof.sh test

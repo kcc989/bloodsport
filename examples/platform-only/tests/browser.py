@@ -82,6 +82,57 @@ with sync_playwright() as playwright:
             host.hideCursor(false) !== -1 || await host.fullscreen(true) !== -1)
             throw Error("Detached display controls");
     }""")
+    page.evaluate("""async () => {
+        const {attach, attachText, Kind} = await import("./host.js");
+        const canvas = document.querySelector("canvas");
+        canvas.focus();
+        let blocked = false;
+        const pad = {index:1, id:"virtual", connected:true, mapping:"standard",
+                     axes:[0,0], buttons:[{pressed:true}]};
+        Object.defineProperty(navigator, "getGamepads", {value() {
+            if (blocked) throw new DOMException("blocked", "SecurityError");
+            return [null, pad];
+        }});
+        const events = [];
+        const host = attach(canvas, event => events.push(event.kind));
+        const drop = () => window.dispatchEvent(Object.assign(
+            new Event("gamepaddisconnected"), {gamepad:pad}));
+        host.pollPads();
+        drop();
+        drop();
+        host.pollPads();
+        blocked = true;
+        if (host.pollPads()) throw Error("Permission failure");
+        blocked = false;
+        host.pollPads();
+        canvas.blur();
+        host();
+        drop();
+        const cycle = [Kind.PadAdded, Kind.PadDown, Kind.PadRemoved];
+        const expected = [Kind.Focus, ...cycle, ...cycle, ...cycle, Kind.Blur];
+        if (events.join() !== expected.join()) throw Error("Pad lifecycle " + events);
+        const field = document.createElement("textarea");
+        document.body.append(field);
+        window.editLog = [];
+        window.stopText = attachText(field, e => editLog.push([e.kind,e.text]));
+        field.focus();
+    }""")
+    session = page.context.new_cdp_session(page)
+    session.send("Input.imeSetComposition", {"text":"に", "selectionStart":1, "selectionEnd":1})
+    session.send("Input.imeSetComposition", {"text":"日本", "selectionStart":2, "selectionEnd":2})
+    session.send("Input.insertText", {"text":"日本"})
+    page.keyboard.type("a")
+    page.keyboard.insert_text("🐾")
+    log = page.evaluate("editLog")
+    assert ["preedit", "に"] in log and ["preedit", "日本"] in log, log
+    assert [s for k, s in log if k == "commit"] == ["日本", "a", "🐾"], log
+    session.send("Input.imeSetComposition", {"text":"仮", "selectionStart":1, "selectionEnd":1})
+    session.send("Input.imeSetComposition", {"text":"", "selectionStart":0, "selectionEnd":0})
+    assert page.evaluate("editLog.at(-1)") == ["preedit", ""]
+    page.evaluate("stopText(); stopText()")
+    count = page.evaluate("editLog.length")
+    page.keyboard.type("x")
+    assert page.evaluate("editLog.length") == count
     other = browser.new_page(device_scale_factor=2)
     other.goto(page.url.rsplit("/", 1)[0] + "/host.js")
     other.evaluate("""async () => {

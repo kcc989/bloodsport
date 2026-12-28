@@ -198,3 +198,53 @@ the updated length or zero without changing the buffer on failure. Call
 bridge negotiates version 1.0 with `bs_web_record_version` before borrowing
 a byte slice from its own WASM allocator. Its begin and append calls return
 used bytes, −1 on invalid event or time, and −2 on insufficient capacity.
+
+## Text entry and controller lifecycle
+
+In the native probe release T to start typing. The title counts UTF-8 bytes
+committed in this session. H and F type normally during entry. Return ends
+entry, focus loss cancels it and Escape closes the window. The probe retains
+no text history and discards individual messages larger than 1,024 bytes.
+
+Call `platform_native.text_input(handle, true)` on the focused window after
+draining old focus transitions. SDL allows one owner. Disable the session
+when editing ends. Blur and close release it automatically. Use
+`platform_native.poll_entry(mut bytes)` for the entire process when accepting
+text. It preserves event order across windows. Check `addressed_to` and match
+the message entry. Physical events use the normal routed input API. Commit
+and Preedit return the UTF-8 byte count in caller storage. Preedit also hands
+through SDL start and length in the host's units. Empty preedit clears the
+preview. NeedBytes reports the required size and leaves the event queued.
+Retry with more space or call `discard_text(handle)` for that window.
+Unavailable means a payload could not be retained. Legacy poll methods skip
+text. SDL 2.0.22+ can send extended editing events. IME availability and
+composition splitting depend on the host and SDL hints.
+
+On the web use `attachText(field, emit)` from host.js on a dedicated text
+input or textarea. The returned function detaches it. The callback receives
+`{kind, text, t_ns}` for preedit and commit. Leave editing, selection,
+deletion, undo and paste handling to the control. This observer handles
+insertions carrying InputEvent.data and composition completion. Text is
+outside BSIR v1.0 on both targets. Keep it separate from recorded input.
+
+Browser controller disconnects, slot replacements and permission loss
+clear the previous sample. A replacement emits removal before fresh button
+and stick state. Controller IDs are session-local. Same-model swaps that
+have no browser disconnect notification can still be indistinguishable.
+
+## Headless runner
+
+With the dependencies above, Node 24, Python Playwright and Chromium, run
+`examples/platform-only/check-headless.sh` from the repo root. It unsets
+display variables, runs the SDL dummy and virtual controller tests, Blood
+check and test, Node sampling, Chromium WASM input and native replay through
+a temporary loopback server. Set CHROMIUM to a system Chromium if needed.
+Add `--x11` for an isolated Xvfb run with xauth, xvfb-run, xwininfo and
+libXtst. It drives the Blood window through text entry, cursor, fullscreen,
+key edges, pointer capture, blur, resize and shutdown.
+
+Linux X11 received ordinary typed characters. The SDL dummy test injects
+multibyte composition and commit events and supplies a focus query.
+Chromium received Japanese composition, cancellation and emoji through its
+DevTools input API. Browser gamepads were simulated. Hardware controllers,
+system IME candidate windows, Safari, Firefox and Cocoa were not exercised.

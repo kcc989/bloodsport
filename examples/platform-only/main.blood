@@ -1,6 +1,9 @@
 namespace platform_only
 
 priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs { std.sys.Clock, platform_native.Host } {
+    let text: [u8; 1024] = [0u8; 1024]
+    let typing = false
+    let total = 0u64
     let button = input.Button { code: 44 }
     let captured = false
     let full = false
@@ -11,14 +14,37 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs {
     let pacer = platform.pacer(std.sys.Clock.now(), 120)
     if !platform_native.set_title(handle, "Space up") { window.closed = true }
     while !window.closed {
+        let was_typing = typing
+        let before = total
         let was_full = full
         let was_hidden = hidden
         let was_captured = captured
         let was_focused = window.focused
         input.reset_edges(mut button)
-        while platform_native.poll_any() is .Some(item) {
-            if !platform_native.belongs(item, handle) { continue }
-            let event = item.event
+        while platform_native.poll_entry(mut text) is .Some(message) {
+            if !platform_native.addressed_to(message, handle) { continue }
+            let event = match message.entry {
+                .Physical(item) => item.event
+                .Commit(size) => {
+                    total += size.to_u64()
+                    continue
+                }
+                .NeedBytes(_) => {
+                    if !platform_native.discard_text(handle) { break }
+                    continue
+                }
+                _ => continue
+            }
+            if !typing && event.kind is .Up && event.a == 23 {
+                typing = platform_native.text_input(handle, true)
+                total = 0u64
+                continue
+            }
+            if typing && event.kind is .Down && event.a == 40 {
+                typing = !platform_native.text_input(handle, false)
+                continue
+            }
+            if typing && event.kind is .Down && event.a != 41 { continue }
             input.sample(mut button, event)
             input.reset_edges(mut toggle_f)
             input.reset_edges(mut toggle_h)
@@ -36,6 +62,7 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs {
             if event.kind is .Resize { window.width = event.a; window.height = event.b }
             if event.kind is .Focus { window.focused = true }
             if event.kind is .Blur {
+                typing = false
                 window.focused = false
                 captured = false
             }
@@ -48,8 +75,9 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs {
             full = surface.fullscreen
             if !captured { hidden = surface.cursor_hidden }
         }
-        if was_full != full || was_hidden != hidden || button.presses + button.releases > 0u64 || captured != was_captured || window.focused != was_focused {
+        if typing != was_typing || total != before || was_full != full || was_hidden != hidden || button.presses + button.releases > 0u64 || captured != was_captured || window.focused != was_focused {
             let title = if !window.focused { "Paused" }
+                else if typing { "Text ${total} bytes" }
                 else if captured { "Captured" }
                 else if full { "Fullscreen" }
                 else if hidden { "Cursor hidden" }

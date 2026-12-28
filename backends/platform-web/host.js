@@ -27,7 +27,13 @@ export function samplePads(previous, devices, send) {
     if (!pad || !pad.connected || pad.mapping !== "standard") continue;
     const id = pad.index;
     seen.add(id);
-    const old = previous.get(id);
+    let old = previous.get(id);
+    if (old && (old.name !== pad.id || old.axes.length !== Math.min(pad.axes.length, 4) ||
+                old.buttons.length !== pad.buttons.length)) {
+      previous.delete(id);
+      send(Kind.PadRemoved, 0, 0, id);
+      old = null;
+    }
     if (!old) send(Kind.PadAdded, 0, 0, id);
     const axes = pad.axes.slice(0, 4).map(v => Math.round(v * 32767));
     const buttons = pad.buttons.map(v => v.pressed);
@@ -37,7 +43,7 @@ export function samplePads(previous, devices, send) {
     buttons.forEach((v, i) => {
       if (v !== (old?.buttons[i] ?? false)) send(v ? Kind.PadDown : Kind.PadUp, i, 0, id);
     });
-    previous.set(id, { axes, buttons });
+    previous.set(id, { name: pad.id, axes, buttons });
   }
   for (const id of previous.keys()) {
     if (!seen.has(id)) {
@@ -95,6 +101,10 @@ export function attach(canvas, emit, config = null) {
     target.addEventListener("blur", focus, options);
   }
   document.addEventListener("visibilitychange", focus, options);
+  // Identical models can reconnect at the same index between frame samples.
+  window.addEventListener("gamepaddisconnected", event => {
+    if (pads.delete(event.gamepad.index)) send(Kind.PadRemoved, 0, 0, event.gamepad.index);
+  }, options);
   document.addEventListener("pointerlockchange", () => {
     locked = document.pointerLockElement === canvas;
     if (locked && !focused) unlock();
@@ -206,9 +216,50 @@ export function attach(canvas, emit, config = null) {
     try { samplePads(pads, navigator.getGamepads(), send); }
     catch (error) {
       if (error.name !== "SecurityError") throw error;
+      samplePads(pads, [], send);
       return false;
     }
     return true;
   };
   return detach;
+}
+
+// Observe an application-owned text control. Native editing, selection and
+// focus stay with the DOM. Only transient insertions are forwarded, never the
+// existing value of the control. Use the DOM input event for full editor state.
+export function attachText(field, emit) {
+  if (!(field instanceof HTMLTextAreaElement ||
+        field instanceof HTMLInputElement && field.type === "text")) {
+    throw new TypeError("Expected a textarea or text input");
+  }
+  const lifetime = new AbortController();
+  const options = { signal: lifetime.signal };
+  let composing = false;
+  const send = (kind, text) => {
+    if (!lifetime.signal.aborted)
+      emit({kind, text, t_ns: BigInt(Math.round(performance.now() * 1e6))});
+  };
+  field.addEventListener("compositionstart", () => {
+    composing = true;
+  }, options);
+  field.addEventListener("compositionupdate", event => {
+    if (composing) send("preedit", event.data);
+  }, options);
+  field.addEventListener("compositionend", event => {
+    if (!composing) return;
+    composing = false;
+    send("preedit", "");
+    if (event.data) send("commit", event.data);
+  }, options);
+  field.addEventListener("input", event => {
+    if (!composing && !event.isComposing && event.inputType !== "insertFromComposition" &&
+        event.data && event.inputType.startsWith("insert")) send("commit", event.data);
+  }, options);
+  field.addEventListener("blur", () => {
+    if (composing) {
+      composing = false;
+      send("preedit", "");
+    }
+  }, options);
+  return () => lifetime.abort();
 }

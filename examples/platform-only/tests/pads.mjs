@@ -18,3 +18,16 @@ assert.deepEqual(result, [
   [Kind.PadAxis, 1, 0, 2], [Kind.PadUp, 0, 0, 2], [Kind.PadRemoved, 0, 0, 2],
 ]);
 assert.equal(previous.size, 0);
+
+result.length = 0;
+pad.buttons[0].pressed = true;
+sample([{...pad, id:"first"}]);
+sample([{...pad, id:"replacement"}]);
+sample([{...pad, id:"replacement", buttons:[]}]);
+sample([{...pad, mapping:""}]);
+assert.deepEqual(result.map(([kind]) => kind), [
+  Kind.PadAdded, Kind.PadDown, Kind.PadRemoved,
+  Kind.PadAdded, Kind.PadDown, Kind.PadRemoved,
+  Kind.PadAdded, Kind.PadRemoved,
+]);
+assert.equal(previous.size, 0);
