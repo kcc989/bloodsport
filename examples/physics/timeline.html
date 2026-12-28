@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Contact timeline · Bloodsport</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10171d;color:#edf3f6;font:16px/1.5 system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:clamp(14px,4vw,48px)}
+nav,header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+a,output{color:#74e6ce}nav,small,output,button,.cell{font:14px/1.5 monospace}
+h1{font-size:clamp(32px,5vw,50px);letter-spacing:-.05em;margin:14px 0}
+p,small,nav{color:#abc1cf}select,button{background:#203440;color:inherit;padding:10px;border-radius:8px;border:1px solid #486071;cursor:pointer}select{font:inherit}
+section{padding:18px;background:#16232d;border:1px solid #344b5d;border-radius:14px;margin:18px 0}
+.scroll{overflow:auto}#grid{display:grid;grid-template-columns:140px repeat(9,1fr);gap:6px;min-width:790px;align-items:stretch;margin-bottom:13px}
+.cell,button{display:grid;place-items:center;min-height:48px}
+button:disabled{opacity:.4;cursor:default}button:hover:enabled,button.picked{background:#74e6ce;color:#10171d}
+.cell{border-radius:6px;background:#20303b;color:#7e97a7}.picked{outline:2px solid #ecf7ff;outline-offset:-2px}
+.on{background:#1b554e;color:#a4ffeb}.pulse{background:#ffd299;color:#422500}.stop{background:#572e38;color:#ffb6be}.lost{background:repeating-linear-gradient(-45deg,#3c3446,#3c3446 4px,#282633 4px,#282633 10px);color:#e3c8f8}
+.name{font-weight:600;align-self:center}.name small{display:block;font-size:12px}
+h2{font-size:22px;margin:0}#detail{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:16px}
+article{background:#203440;padding:13px;border-radius:9px}article strong{display:block;margin:6px 0;font-size:18px}
+footer{font-size:14px;color:#aec3d0}#status{display:block;margin-top:12px}
+</style>
+<main>
+<nav><a href="network.html">← Contact inspector</a><span>48 lanes · 16 substeps per step</span></nav>
+<header><h1>Contact timeline</h1><label>Capture <select id="mode">
+<option value="0">Complete</option><option value="1">Skip step 4</option><option value="2">Limited ring</option><option value="3">Restore at step 3</option>
+</select></label></header>
+<p>Each ball moves through two sensors. At step 5 the wide sensor is removed and its slot is reused. Follow the first ball across all four pairs.</p>
+<section>
+<div class="scroll"><div id="grid"></div></div>
+<small>Pick a step above. Keys show one-based slot and generation. Stripes indicate unavailable evidence.</small>
+<output id="status"></output>
+</section>
+<section><header><h2 id="title">Loading solver</h2><output id="counts"></output></header>
+<div id="detail"></div></section>
+<footer>Event ranges use zero-based substeps. The graph samples only the final state. A crossing can start and finish within one step.</footer>
+</main>
+<script type="module">
+async function load(name,env={}){
+  const {instance}=await WebAssembly.instantiate(await(await fetch(name+'.wasm')).arrayBuffer(),{env})
+  instance.exports.__wasm_call_ctors?.()
+  return instance.exports
+}
+const app=await load('drop',await load('solver')),ptr=app.blood_alloc(396*4,16)
+const cost=mode=>app.timeline_run(mode,ptr,396)
+function read(mode){
+  const n=cost(mode)
+  if(!ptr||!n)throw Error('Timeline capture failed')
+  return Array.from(new Uint32Array(app.memory.buffer,ptr,n))
+}
+const $=id=>document.getElementById(id),names=['Floor','Wide sensor','Thin sensor','New sensor']
+const state=t=>!t?['—','lost']:t[8]?['Conflict','stop']:t[3]?['Removed','stop']:t[7]?['Pulse','pulse']:t[0]===2?['?','lost']:t[1]?['Begin','on']:t[2]?['End','stop']:t[6]?['Held','on']:t[0]?['Active','on']:['·','']
+function render(){
+  const mode=+$('mode').value,data=read(mode),frames=new Map(),grid=$('grid')
+  for(let k=18;k<data.length;k+=42)frames.set(data[k]+data[1],data.slice(k,k+42))
+  function tick(step,j){return frames.get(step)?.slice(6+j*9,15+j*9)}
+  function select(step){
+    const row=frames.get(step)
+    for(const item of grid.querySelectorAll('[data-step]'))item.classList.toggle('picked',+item.dataset.step===step)
+    $('title').textContent='Step '+step+' · frame '+row[0]
+    $('counts').textContent=row[3]+' active pairs · '+row[4]+' events'
+    $('status').textContent=['Complete capture · initial baseline and eight steps','Skipped step 4 · the thin crossing is absent',
+      Array.from(frames.values()).at(-1)[2]+' frames evicted · '+(row[5]&65535)+' graph rows and '+(row[5]>>>16)+' events omitted at this step',
+      'Restored step 3 as frame 0 · earlier history belongs to the source world'][mode]
+    $('detail').replaceChildren()
+    names.forEach((name,j)=>{
+      const t=tick(step,j),card=document.createElement('article')
+      const range=t[4]?'Substep '+(t[4]-1)+(t[4]!==t[5]?' → '+(t[5]-1):''):'No event recorded'
+      card.innerHTML='<small>'+name+'</small><strong>'+({'·':'Separate','?':'Unknown'}[state(t)[0]]||state(t)[0])+'</strong><small>'+range+'</small>'
+      $('detail').append(card)
+    })
+  }
+  grid.innerHTML='<span class="name">Step</span>'
+  for(let i=0;i<9;i++){
+    const button=document.createElement('button')
+    button.textContent=i;button.dataset.step=i;button.id='f'+i;button.disabled=!frames.has(i)
+    button.onclick=()=>select(i);grid.append(button)
+  }
+  names.forEach((name,j)=>{
+    const [a,ag,b,bg]=data.slice(2+4*j,6+4*j)
+    const label=document.createElement('div');label.className='name'
+    label.innerHTML=name+'<small>'+a+'.'+ag+' / '+b+'.'+bg+'</small>';grid.append(label)
+    for(let i=0;i<9;i++){
+      const [text,style]=state(tick(i,j)),cell=document.createElement('div')
+      cell.className='cell '+style;cell.textContent=text;cell.dataset.step=i;grid.append(cell)
+    }
+  })
+  select(mode===1?5:4)
+}
+$('mode').onchange=render
+render()
+if(location.search==='?test')window.timelineTest={read,cost,app}
+</script>
+</html>

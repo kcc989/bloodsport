@@ -1752,3 +1752,56 @@ test "bounded contact graph is a sorted live snapshot even without new events" {
         assert save.release() && copy.close() && w.close() && w.contact_graph(GraphQuery {}) is .None
     }
 }
+
+test "contact timeline preserves snapshots and reports gaps, overflow and eviction" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        assert w.timeline(HistoryLimits { frames:0 }) is .None
+        assert w.timeline(HistoryLimits { edges:65537 }) is .None
+        assert w.timeline(HistoryLimits { frames:4096 }) is .None
+        let a = w.add(Description { motion:.Fixed,sensor:true,shape:.Ball { radius:2.0 } }).get()?
+        let b = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
+        let t = w.timeline(HistoryLimits { frames:3 }).get()?
+        let tiny = w.timeline(HistoryLimits { frames:2,edges:0,events:0 }).get()?
+        assert t.record(w).get()?.frame==0 && t.record(w) is .None
+        assert w.step(0.01,1) && t.record(w).get()?.frame==1
+        let key = w.events()[0].key()
+        let info = tiny.record(w).get()?
+        assert info.missing_events==1 && info.missing_edges==1
+        assert tiny.track(key).ticks[0].active is .None
+        assert w.step(0.01,1) && t.record(w).get()?.frame==2
+        assert t.track(key).ticks[2].sustained
+        let save = w.checkpoint().get()?
+        let copy = save.restore().get()?
+        assert t.record(copy) is .None && t.len()==3
+        let replay = copy.timeline(HistoryLimits {}).get()?
+        assert replay.record(copy).get()?.frame==0 && replay.track(key).ticks[0].active==.Some(true)
+        assert w.step(0.01,1) && w.step(0.01,1)
+        let gap = t.record(w).get()?
+        assert gap.evicted==1 && gap.skipped==1 && !t.track(key).ticks[2].sustained
+        assert t.read(3) is .None && t.read(0).get()?.info.frame==1
+        let old = t.read(0).get()?
+        assert w.remove(a) && w.remove(b) && w.step(0.01,1)
+        assert t.record(w).get()?.evicted==2 && w.close() && t.record(w) is .None
+        let track = t.track(key)
+        assert track.first_seen==.Some(2) && track.last_seen==.Some(5)
+        assert track.ticks[2].removed && track.ticks[2].ends==1 && track.mismatches==0
+        assert old.events[0].key()==key && old.events[0].began && old.edges[0].key()==key
+        assert copy.close() && save.release()
+    }
+}
+
+test "late inspection signals an unexplained loss before the removal event" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let b = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
+        let a = w.add(Description { motion:.Fixed,sensor:true,shape:.Ball { radius:1.0 } }).get()?
+        let t = w.timeline(HistoryLimits {}).get()?
+        assert w.step(0.01,1) && t.record(w) is .Some(_)
+        let key = w.collider_at(a,0).get()?.pair_key(w.collider_at(b,0).get()?)
+        assert w.step(0.01,1) && w.remove(a) && t.record(w) is .Some(_)
+        assert t.track(key).ticks[1].mismatch
+        assert w.step(0.01,1) && t.record(w) is .Some(_) && t.track(key).ticks[2].removed
+        assert w.close()
+    }
+}

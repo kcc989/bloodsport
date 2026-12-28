@@ -1,0 +1,138 @@
+namespace drop_demo
+
+priv fn band() -> physics.Description {
+    physics.Description { motion:.Fixed,sensor:true,position:physics.Vector { x:4.0 },
+        shape:.Box { half:physics.Vector { x:2.5,y:1.0,z:25.0 } } }
+}
+
+priv fn lanes(w:physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:4.0,y:-0.2 },
+        shape:.Box { half:physics.Vector { x:5.0,y:0.2,z:25.0 } },material:physics.Material { friction:0.0 } }).get()?
+    let _ = w.add(band()).get()?
+    let _ = w.add(physics.Description { motion:.Fixed,sensor:true,position:physics.Vector { x:3.5 },
+        shape:.Box { half:physics.Vector { x:0.05,y:1.0,z:25.0 } } }).get()?
+    for i in 0u32..48u32 {
+        let b = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { y:0.099,z:i.to_f32()*0.5 },
+            shape:.Ball { radius:0.1 },material:physics.Material { friction:0.0 } }).get()?
+        if !w.set_velocity(b,physics.Vector { x:10.0 }) { return false }
+    }
+    true
+}
+
+priv fn pack_tick(t:physics.PairTick,mut out:[u32],k:u64) {
+    out[k]=match t.active { .Some(true)=>1u32, .Some(false)=>0u32, .None=>2u32 }
+    out[k+1]=t.begins
+    out[k+2]=t.ends
+    out[k+3]=if t.removed { 1u32 } else { 0u32 }
+    out[k+4]=match t.first_substep { .Some(s)=>s+1, .None=>0u32 }
+    out[k+5]=match t.last_substep { .Some(s)=>s+1, .None=>0u32 }
+    out[k+6]=if t.sustained { 1u32 } else { 0u32 }
+    out[k+7]=if t.transient { 1u32 } else { 0u32 }
+    out[k+8]=if t.mismatch { 1u32 } else { 0u32 }
+}
+
+priv fn playback(w:physics.World,mode:u32,mut out:[u32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let start = if mode==3 { 3u32 } else { 0u32 }
+    let limits = if mode==2 { physics.HistoryLimits { frames:6,edges:5,events:3 } }
+        else { physics.HistoryLimits { frames:9,edges:128,events:128 } }
+    let t = w.timeline(limits).get()?
+    let floor = w.collider_at(w.body_at(0).get()?,0).get()?
+    let old = w.body_at(1).get()?
+    let wide = w.collider_at(old,0).get()?
+    let thin = w.collider_at(w.body_at(2).get()?,0).get()?
+    let ball = w.collider_at(w.body_at(3).get()?,0).get()?
+    let fresh = wide
+    if mode!=4 { let _ = t.record(w).get()? }
+    for step in (start+1)..9u32 {
+        if step==5 {
+            if !w.remove(old) { return 0 }
+            let next = w.add(band()).get()?
+            fresh=w.collider_at(next,0).get()?
+        }
+        if !w.step(0.1,16) { return 0 }
+        if mode!=4 && !(mode==1 && step==4) { let _ = t.record(w).get()? }
+    }
+    if mode>=4 { return 1 }
+    out[0]=t.len().to_u32()
+    out[1]=start
+    for i in 0u64..t.len() {
+        let f = t.read(i).get()?
+        let k = 18+42*i
+        out[k]=f.info.frame.to_u32()
+        out[k+1]=f.info.skipped.to_u32()
+        out[k+2]=f.info.evicted.to_u32()
+        out[k+3]=f.edges.len().to_u32()+f.info.missing_edges
+        out[k+4]=f.events.len().to_u32()+f.info.missing_events
+        out[k+5]=f.info.missing_edges
+        // Encode omitted events beside omitted edges in separate high bits.
+        out[k+5]=out[k+5]|(f.info.missing_events<<16)
+    }
+    let cols = [floor,wide,thin,fresh]
+    for j in 0u64..4u64 {
+        let key = cols[j].pair_key(ball)
+        let k = 2+4*j
+        out[k]=(key.low&0xffffffffu64).to_u32()
+        out[k+1]=(key.low>>32u64).to_u32()
+        out[k+2]=(key.high&0xffffffffu64).to_u32()
+        out[k+3]=(key.high>>32u64).to_u32()
+        let track = t.track(key)
+        for i in 0u64..t.len() { pack_tick(track.ticks[i],mut out,24+42*i+9*j) }
+    }
+    18+42*t.len().to_u32()
+}
+
+priv fn record_lanes(w:physics.World,mode:u32,mut out:[u32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    if !lanes(w)? { return 0 }
+    if mode!=3 { return playback(w,mode,mut out)? }
+    for _ in 0u32..3u32 { if !w.step(0.1,16) { return 0 } }
+    let saved = w.checkpoint().get()?
+    let copy = saved.restore().get()?
+    let n = try { playback(copy,mode,mut out)? } catch { _ => 0u32 }
+    if !copy.close() || !saved.release() { return 0 }
+    n
+}
+
+@export("timeline_run")
+pub fn timeline_run(mode:u32,mut out:[u32]) -> u32 {
+    if mode>5 || out.len()!=396 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
+            let n = try { record_lanes(w,mode,mut out)? } catch { _ => 0u32 }
+            if !w.close() { return 0 }
+            n
+        } catch { _ => 0u32 }
+    }
+}
+
+// Freeze frame four outside the timing loop. Close with network_close.
+@export("timeline_open")
+pub fn timeline_open() -> u32 {
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
+            let ok = try { lanes(w)? } catch { _ => false }
+            for _ in 0u32..4u32 { ok=ok && w.step(0.1,16) }
+            if !ok {
+                let _ = w.close()
+                return 0
+            }
+            w.host_token()
+        } catch { _ => 0u32 }
+    }
+}
+
+@export("timeline_sample")
+pub fn timeline_sample(id:u32) -> u32 {
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.from_host_token(id).get()?
+            for _ in 0u32..100u32 {
+                let t = w.timeline(physics.HistoryLimits { frames:1,edges:128,events:128 }).get()?
+                let info = t.record(w).get()?
+                if info.frame!=4 || info.missing_events!=0 || info.missing_edges!=0 { return 0 }
+            }
+            100u32
+        } catch { _ => 0u32 }
+    }
+}

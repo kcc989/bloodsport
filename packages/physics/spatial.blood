@@ -63,8 +63,13 @@ pub fn World.select<T>(w: World, bounds: Bounds, filter: Filter, context: T, acc
 pub struct PairKey { pub low: u64, pub high: u64 }
 
 pub fn Transition.key(e: Transition) -> PairKey {
-    let a = e.left.token
-    let b = e.right.token
+    e.left.pair_key(e.right)
+}
+
+/// For handles from the same simulation lineage. Does not require live endpoints.
+pub fn Collider.pair_key(left:Collider,right:Collider) -> PairKey {
+    let a = left.token
+    let b = right.token
     if a < b { PairKey { low: a, high: b } } else { PairKey { low: b, high: a } }
 }
 

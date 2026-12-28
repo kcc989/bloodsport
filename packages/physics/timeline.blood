@@ -1,0 +1,147 @@
+namespace physics
+
+pub struct HistoryLimits {
+    pub frames:u32 = 120
+    pub edges:u32 = 512
+    pub events:u32 = 512
+}
+
+@derive(Copy)
+pub struct FrameInfo {
+    pub frame:u64
+    pub skipped:u64
+    pub missing_events:u32
+    pub missing_edges:u32
+    pub evicted:u64
+}
+
+pub struct ContactFrame {
+    pub info:FrameInfo
+    pub edges:Vec<ContactEdge>
+    pub events:Vec<Transition>
+}
+
+pub struct ContactTimeline {
+    priv owner:u32
+    priv limits:HistoryLimits
+    priv rows:Vec<ContactFrame>
+    priv next:u64
+    priv last:u64
+    priv evicted:u64
+}
+
+/// A bounded, application-owned ring. Restored worlds need a fresh timeline.
+pub fn World.timeline(w:World,limits:HistoryLimits) -> Option<ContactTimeline> needs { Solver } {
+    if limits.frames==0 || limits.frames>4096 || limits.events>65536 || limits.edges>65536
+        || limits.frames.to_u64()*(limits.events+limits.edges).to_u64()>1048576
+        || World.from_host_token(w.id) is .None { return .None }
+    .Some(ContactTimeline { owner:w.id,limits:limits.clone(),rows:Vec.with_capacity<ContactFrame>(limits.frames.to_u64()),
+        next:0,last:0,evicted:0 })
+}
+
+/// Record once per successful outer step. An initial frame-zero baseline is allowed.
+pub fn ContactTimeline.record(mut t:ContactTimeline,w:World) -> Option<FrameInfo> needs { Solver } {
+    let frame = w.frame()
+    if t.owner!=w.id || (t.rows.len()!=0 && frame<=t.last) { return .None }
+    let .Some(g) = w.contact_graph(GraphQuery { limit:t.limits.edges }) else { return .None }
+    let total = Solver.event(w.id,0,0)
+    let count = std.num.min<u32>(total,t.limits.events)
+    let full = t.rows.len()==t.limits.frames.to_u64()
+    let info = FrameInfo {
+        frame
+        skipped:if frame>t.last { frame-t.last-1 } else { 0u64 }
+        missing_events:total-count
+        missing_edges:g.total-g.edges.len().to_u32()
+        evicted:if full { t.evicted+1 } else { t.evicted }
+    }
+    let row = ContactFrame { info,edges:move g.edges,events:event_prefix(w,count) }
+    if full {
+        t.rows[t.next]=move row
+        t.next=(t.next+1)%t.rows.len()
+    } else { t.rows.push(move row) }
+    t.last=frame
+    t.evicted=info.evicted
+    .Some(info)
+}
+
+pub fn ContactTimeline.len(t:ContactTimeline) -> u64 { t.rows.len() }
+
+/// Owned copy by retained index, oldest first. Safe to inspect after world close.
+pub fn ContactTimeline.read(t:ContactTimeline,i:u64) -> Option<ContactFrame> {
+    if i>=t.rows.len() { return .None }
+    .Some(t.rows[(i+t.next)%t.rows.len()].clone())
+}
+
+@derive(Copy)
+pub struct PairTick {
+    pub info:FrameInfo
+    pub active:Option<bool>
+    pub begins:u32
+    pub ends:u32
+    pub removed:bool
+    pub first_substep:Option<u32>
+    pub last_substep:Option<u32>
+    pub sustained:bool
+    pub transient:bool
+    pub mismatch:bool
+}
+
+pub struct PairTrack {
+    pub ticks:Vec<PairTick>
+    pub first_seen:Option<u64>
+    pub last_seen:Option<u64>
+    pub active_frames:u64
+    pub transients:u64
+    pub mismatches:u64
+}
+
+/// Correlate retained transitions and solved state for one canonical pair.
+pub fn ContactTimeline.track(t:ContactTimeline,key:PairKey) -> PairTrack {
+    let ticks = Vec.with_capacity<PairTick>(t.rows.len())
+    let previous:Option<bool> = .None
+    let first_seen:Option<u64> = .None
+    let last_seen:Option<u64> = .None
+    let active_frames = 0u64
+    let transients = 0u64
+    let mismatches = 0u64
+    for i in 0u64..t.rows.len() {
+        let slot = (i+t.next)%t.rows.len()
+        let info = t.rows[slot].info
+        if info.skipped>0 { previous=.None }
+        let active:Option<bool> = if info.missing_edges==0 { .Some(false) } else { .None }
+        for edge in t.rows[slot].edges {
+            if edge.key()==key { active=.Some(true)
+                break }
+        }
+        let begins = 0u32
+        let ends = 0u32
+        let removed = false
+        let first:Option<u32> = .None
+        let last:Option<u32> = .None
+        let expected = previous
+        let mismatch = false
+        for e in t.rows[slot].events {
+            if e.key()==key {
+                if first is .None { first=.Some(e.substep) }
+                last=.Some(e.substep)
+                if e.began { begins=begins+1 } else { ends=ends+1 }
+                removed=removed || e.removed
+                if expected==.Some(e.began) { mismatch=true }
+                expected=.Some(e.began)
+            }
+        }
+        if info.missing_events==0 && active is .Some(_) && expected is .Some(_) && expected!=active { mismatch=true }
+        let sustained = previous==.Some(true) && active==.Some(true) && first is .None && info.missing_events==0
+        let transient = begins>0 && ends>0 && active==.Some(false) && info.missing_events==0 && !mismatch
+        if active==.Some(true) || first is .Some(_) {
+            if first_seen is .None { first_seen=.Some(info.frame) }
+            last_seen=.Some(info.frame)
+        }
+        if active==.Some(true) { active_frames=active_frames+1 }
+        if transient { transients=transients+1 }
+        if mismatch { mismatches=mismatches+1 }
+        ticks.push(PairTick { info,active,begins,ends,removed,first_substep:first,last_substep:last,sustained,transient,mismatch })
+        previous=active
+    }
+    PairTrack { ticks:move ticks,first_seen,last_seen,active_frames,transients,mismatches }
+}

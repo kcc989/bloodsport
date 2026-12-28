@@ -509,6 +509,86 @@ the same count here because each body has one collider. Each timing is
 the median of ten batches after two warmups, using 20, 200, 500 and
 2000 reads per batch respectively to reduce timer quantization.
 
+## Bounded contact timeline
+
+Create a timeline on the thread that owns the world. Capture a baseline
+if useful, then record once after each successful outer step **before**
+removing bodies or making other edits.
+
+```blood
+let history = world.timeline(physics.HistoryLimits { frames:60,edges:256,events:128 }).get()?
+let baseline = history.record(world).get()?
+if !world.step(0.1,16) { return false }
+let info = history.record(world).get()?
+let track = history.track(a.pair_key(b))
+```
+
+The application owns the history and decides when to capture. There is
+no automatic per-step recording. Each frame combines the active graph
+and the ordered transition prefix from the same step. The ring stores
+1–4096 frames. Each per-frame limit can be zero through 65536. The
+product of capacity and the sum of both limits cannot exceed 1,048,576
+rows. Defaults are 120 frames and 512 entries per stream. These limits
+bound history storage. The solver still collects its own step events.
+
+- `record` returns `.None` without advancing the ring on duplicate reads,
+  closed or foreign worlds or a failed graph read. Frame zero is valid
+  once. A rejected step leaves the frame counter unchanged.
+- `FrameInfo.skipped` counts uncaptured steps since the previous record
+  or since frame zero. `evicted` counts cumulative overwrites as of
+  that record. `missing_events` and `missing_edges` give exact counts
+  omitted by the two limits. They cannot count events on skipped steps.
+- `read(i)` returns an owned frame copy in oldest-first retained order.
+  Read `len()` for the retained count. Copies survive overwrites and
+  world closure. Stored handles may already be stale. Use generation-aware
+  `Transition.key()`, `ContactEdge.key()` or `a.pair_key(b)` for identity.
+- `track(key)` scans the retained window for one pair. First and last
+  sightings include both graph evidence and events, including an end
+  after removal. Active frame counts include only observed active edges.
+  An absent edge in a truncated graph gives `.None` for activity.
+  Counts and first/last zero-based substeps describe retained events.
+  Read the underlying frame for every ordered transition.
+- Sustained contact requires consecutive known active endpoints and a
+  complete current stream with no transition for that pair. A transient
+  requires both begin and end, a complete event stream and known final
+  separation. A mismatch flags an impossible transition from a known
+  prior state or disagreement with the observed final state. For example,
+  removing a collider before recording can hide an edge one step before
+  the delayed end event. Skipped steps break continuity. Missing history
+  is never reconstructed.
+- Checkpoints do not capture this application-owned ring. Start another
+  on the restored world. Record the restored frame-zero graph to establish
+  existing contacts without inventing begin events. Compare keys only
+  within the same lineage and include the caller's restore offset when
+  aligning frame counters.
+
+### Inspect a transient crossing
+
+Open `timeline.html` from the physics lab after building the web example.
+[The fixture](../../examples/physics/timeline.blood) moves 48 balls at
+10 m/s across a floor and two sensor bands, taking eight 100 ms steps
+with 16 substeps each. At step four, 48 begins and 48 ends are absent
+from the final graph. The first ball crosses at substeps 5 and 10.
+At step five, the wide sensor is removed and replaced in the same slot.
+Generation 0 ends and generation 1 begins independently.
+
+![Chromium contact timeline](../../examples/physics/evidence/timeline.png)
+
+[The test](../../examples/physics/timeline.py) compares integer rows
+exactly across repeated Linux and Chromium runs. Skipping step four
+loses the crossing. The capped run evicts three frames and omits 91
+edges and 93 events at step four. Restoring step three retains 96 active
+pairs in the baseline. All four tracked pairs and global counts match
+the uninterrupted suffix after adjusting the counter.
+
+At frozen step four, allocating a one-frame timeline, reading 96 edges
+and 96 transitions and dropping the result measured 10.3–12.0 µs on
+Linux and 14.0 µs in Chromium. The test takes ten timed batches of 100
+captures after two warmups, reporting median time per capture. End-to-end
+Chromium medians were 11.55 ms without recording and 11.65 ms with the
+baseline plus eight recorded frames. Native end-to-end differences varied
+in sign across runs. These timings exclude track extraction and rendering.
+
 ## Interactions and result ordering
 
 - Dynamic bodies accept center-of-mass impulses (N·s) and additive forces
