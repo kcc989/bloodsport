@@ -16,9 +16,35 @@ pub fn World.save_bytes(w: World) -> Option<Vec<u8>> needs { Solver } {
     .Some(move bytes)
 }
 
-/// Only load trusted local saves. The checksum detects accidental damage.
-pub fn World.load_bytes(bytes: [u8]) -> Option<World> needs { Solver } {
-    if bytes.len() > 16777216 || Solver.begin_bytes(bytes.len().to_u32()) == 0 { return .None }
+@derive(Eq, Copy)
+pub enum SaveStatus {
+    Ok, Size, Signature, Backend, Length, Checksum, Schema, Target, Payload, Exhausted
+}
+
+pub struct SaveInfo {
+    pub status: SaveStatus
+    pub version: u32
+    pub target: u32
+    pub reader_target: u32
+    pub stores_settings: bool
+    pub stores_rules: bool
+    pub pending_refresh: bool
+}
+
+pub struct SaveLoad {
+    pub status: SaveStatus
+    pub world: Option<World>
+}
+
+priv fn save_status(code:u32) -> SaveStatus {
+    match code {
+        0 => .Ok, 1 => .Size, 2 => .Signature, 3 => .Backend, 4 => .Length,
+        5 => .Checksum, 6 => .Schema, 7 => .Target, 9 => .Exhausted, _ => .Payload
+    }
+}
+
+priv fn stage_save(bytes:[u8]) -> bool needs { Solver } {
+    if bytes.len()>16777216 || Solver.begin_bytes(bytes.len().to_u32())==0 { return false }
     let i = 0u64
     while i < bytes.len() {
         let word = 0u32
@@ -28,9 +54,37 @@ pub fn World.load_bytes(bytes: [u8]) -> Option<World> needs { Solver } {
         Solver.write_word(i.to_u32(), word)
         i = i + 4
     }
-    let key = Solver.decode()
-    if key == 0 { return .None }
-    .Some(World { id: key })
+    true
+}
+
+/// Check envelope and checksum only, without deserializing the solver payload.
+/// Capabilities describe a recognized schema, not the presence of individual rules.
+pub fn inspect_save(bytes:[u8]) -> SaveInfo needs { Solver } {
+    let staged = stage_save(bytes)
+    let status = if staged { save_status(Solver.save_info(0)) } else { SaveStatus.Size }
+    let version = if staged { Solver.save_info(1) } else { 0u32 }
+    let target = if staged { Solver.save_info(2) } else { 0u32 }
+    let known = status==.Ok || status==.Target
+    SaveInfo {
+        status, version, target, reader_target:Solver.save_info(3)
+        stores_settings:known && version>=0x00160002
+        stores_rules:known && version>=0x00160003
+        pending_refresh:known && version==0x00160004
+    }
+}
+
+/// Trusted local files only. Success transfers ownership of a new world.
+pub fn World.load_checked(bytes:[u8]) -> SaveLoad needs { Solver } {
+    if !stage_save(bytes) { return SaveLoad { status:.Size,world:.None } }
+    let result = Solver.decode_checked()
+    let key = (result&0xffffffffu64).to_u32()
+    if key==0 { return SaveLoad { status:save_status((result>>32).to_u32()),world:.None } }
+    SaveLoad { status:.Ok,world:.Some(World { id:key }) }
+}
+
+/// Only load trusted local saves. The checksum detects accidental damage.
+pub fn World.load_bytes(bytes: [u8]) -> Option<World> needs { Solver } {
+    World.load_checked(bytes).world
 }
 
 /// Zero-based live body ordinal in creation order, stable across an immediate round trip.
