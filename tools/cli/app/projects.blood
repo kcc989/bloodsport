@@ -124,14 +124,22 @@ priv fn stage_members(root: str, folder: str, members: Vec<str>) needs { std.sys
 }
 
 /// `blood check` or `blood test` on a project, or on the headless examples without one.
-priv fn verify(root: str, verb: str, project: Option<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+priv fn verify(root: str, verb: str, project: Option<str>) needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    // The compiler gets the signal first, so that this command can remove its folders.
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
     if project is .Some(path) {
-        return run_compiler(open_project(path)?.folder, [verb.clone()])?
+        let ending = supervise(spawn("blood", [verb.clone()], open_project(path)?.folder)?, watcher)?
+        if ending.signal is .Some(signal) { fail interrupted(signal) }
+        if ending.status != 0 { fail refused("blood $verb failed with exit ${ending.status}", verb, ending.status) }
+        return
     }
     let folder = open_scratch()?
     defer folder.close_quiet()
     stage_examples(root, folder.path())?
-    run_compiler_aside(folder.path(), [verb.clone()])?
+    run_compiler_aside(folder.path(), [verb.clone()], watcher)?
 }
 
 /// How the project's program ended, and the signal that asked this command to stop.
@@ -149,7 +157,7 @@ priv fn build_and_run(project: Project) -> Ending needs {
     let folder = open_scratch()?
     defer folder.close_quiet()
     let program = "${folder.path()}/program"
-    run_compiler_aside(project.folder, ["build", project.entry.clone(), "-o", program.clone()])?
+    run_compiler_aside(project.folder, ["build", project.entry.clone(), "-o", program.clone()], watcher)?
     supervise(spawn(program, [], project.folder)?, watcher)?
 }
 

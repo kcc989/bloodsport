@@ -61,6 +61,7 @@ def create(folder, template, sources=ROOT):
 
 
 def doctor(config, folder=None):
+    """Probe the tools of a browser project. The Blood program has the other projects."""
     checks = {}
     def probe(key, command, expected=""):
         try:
@@ -71,25 +72,23 @@ def doctor(config, folder=None):
 
     probe("blood", ["blood", "--version"], "blood 0.0.25 ")
     probe("cc", [os.getenv("BLOOD_CC", "clang"), "--version"])
-    web = config["protocol"] == PROTOCOL
-    if web:
-        probe("wasm-ld", ["wasm-ld", "--version"])
-        if config["solver"]:
-            if "kit" in config:
-                try:
-                    verify(folder, config)
-                    checks["sdk"] = dict(ok=True, detail=config["kit"]["revision"])
-                except (OSError, ValueError, KeyError) as error:
-                    checks["sdk"] = dict(ok=False, detail=str(error))
-            pin = RUST + " " if "kit" in config else ""
-            probe("cargo", ["cargo", "--version"], pin)
-            probe("rustc", ["rustc", "--version"], pin)
-            probe("target", ["rustc", "--print", "target-libdir", "--target", WASM])
-            if checks["target"]["ok"]:
-                checks["target"]["ok"] = any(Path(checks["target"]["detail"]).glob("libcore-*.rlib"))
+    probe("wasm-ld", ["wasm-ld", "--version"])
+    if config["solver"]:
+        if "kit" in config:
+            try:
+                verify(folder, config)
+                checks["sdk"] = dict(ok=True, detail=config["kit"]["revision"])
+            except (OSError, ValueError, KeyError) as error:
+                checks["sdk"] = dict(ok=False, detail=str(error))
+        pin = RUST + " " if "kit" in config else ""
+        probe("cargo", ["cargo", "--version"], pin)
+        probe("rustc", ["rustc", "--version"], pin)
+        probe("target", ["rustc", "--print", "target-libdir", "--target", WASM])
+        if checks["target"]["ok"]:
+            checks["target"]["ok"] = any(Path(checks["target"]["detail"]).glob("libcore-*.rlib"))
     ok = all(check["ok"] for check in checks.values())
     print(json.dumps(dict(ok=ok, tools=checks, platform=platform.system(),
-                          runtime="WebGPU browser required, untested" if web else "native")))
+                          runtime="WebGPU browser required, untested")))
     if not ok:
         diagnostics.note("probe_failed", "Repair failed dependencies and repeat doctor.",
                          tools={k: v["detail"] for k, v in checks.items() if not v["ok"]})

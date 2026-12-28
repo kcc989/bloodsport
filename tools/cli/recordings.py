@@ -50,33 +50,3 @@ def matches(trace, index, rule):
 
     case = dict(inputs=trace["inputs"], expect=[dict(rule, tick=index)])
     return scenarios.evaluate(case, trace["trace_schema"], trace)[0]["pass"]
-
-
-def timeline(trace, lo, hi, raw):
-    import scenarios
-
-    rows = ticks(trace)
-    if trace["format"] != adapters.FORMAT or not 0 <= lo <= hi or lo >= len(rows):
-        raise ValueError("expected a v2 trace and nonempty tick interval")
-    schema = trace.get("trace_schema")
-    rule = condition(raw, schema)
-    if schema:
-        scenarios.validate_schema(schema)
-    for i in range(lo, min(hi + 1, len(rows))):
-        row = rows[i]
-        if schema:
-            scenarios.validate_tick(schema, row)
-        if any(type(s["tick"]) is not int or s["tick"] != i for s in row["streams"]):
-            raise ValueError("observation tick mismatch")
-        if rule is not None and not matches(trace, i, rule):
-            continue
-        entry = dict(tick=i, input=trace["inputs"][i], state_hash=row["state_hash"],
-                     input_hash=row["input_hash"], streams=row["streams"])
-        if rule is None:
-            yield entry
-        else:
-            adapters.validate_snapshot(row["snapshot"])
-            yield dict(entry, snapshot=row["snapshot"])
-            return
-    if rule is not None:
-        raise ValueError("no matching breakpoint in requested interval")

@@ -46,14 +46,14 @@ priv enum Verb {
     Check {
         @cli.Command(help: "Project directory", value_name: "DIR")
         project: Option<str>,
-        @cli.Command(help: "Stage declared project sources (Python)")
+        @cli.Command(help: "Work on a copy of the declared project sources")
         isolated: bool,
     },
     /// Test the built-in examples or an independent project
     Test {
         @cli.Command(help: "Project directory", value_name: "DIR")
         project: Option<str>,
-        @cli.Command(help: "Stage declared project sources (Python)")
+        @cli.Command(help: "Work on a copy of the declared project sources")
         isolated: bool,
         @cli.Command(help: "Check one registered scenario")
         scenario: Option<str>,
@@ -82,7 +82,7 @@ priv enum Verb {
         adapter: Option<str>,
         @cli.Command(help: "Web loopback port, by default any free port (Python)", default: "0")
         port: u64,
-        @cli.Command(help: "Stage declared project sources (Python)")
+        @cli.Command(help: "Work on a copy of the declared project sources")
         isolated: bool,
     },
     /// Repeat a saved trace and compare each tick
@@ -99,7 +99,41 @@ priv enum Verb {
         timeout_ms: Option<u64>,
         @cli.Command(help: "Trusted external v2 program")
         adapter: Option<str>,
-        @cli.Command(help: "Stage declared project sources (Python)")
+        @cli.Command(help: "Work on a copy of the declared project sources")
+        isolated: bool,
+    },
+    /// Print the registration of a project as JSON, or all registrations (Python)
+    Describe {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: Option<str>,
+    },
+    /// Probe the tools that build a project. Browser projects: Python
+    Doctor {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: str,
+    },
+    /// Export a program, web site or Linux host library. Browser projects: Python
+    Build {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: str,
+        @cli.Command(help: "New folder for the result", value_name: "NEW")
+        output: str,
+        @cli.Command(help: "native or web")
+        target: Option<str>,
+        @cli.Command(help: "Work on a copy of the declared project sources")
+        isolated: bool,
+    },
+    /// Measure repeated deterministic native runs
+    Bench {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: str,
+        @cli.Command(help: "Number of timed runs, 1..100", default: "5", allow_hyphen_values: true)
+        repeat: i64,
+        @cli.Command(help: "JSON array of commands, one for each tick")
+        inputs: Option<str>,
+        @cli.Command(help: "Use the inputs of one registered scenario and check it")
+        scenario: Option<str>,
+        @cli.Command(help: "Work on a copy of the declared project sources")
         isolated: bool,
     },
     /// Read a saved trace
@@ -148,10 +182,10 @@ priv fn peek(project: Option<str>) -> Option<Protocol> needs { std.sys.Fs } {
     protocol_of(config)
 }
 
-/// Whether Python has the trace: it has the older format, or presets and objects of an application.
+/// Whether Python has the trace: it has presets and objects of an application.
 priv fn is_python_trace(path: str) -> bool needs { std.sys.Fs } {
     let source = try { read_text(path)? } catch { Problem { .. } => return false }
-    source.contains("\"bloodsport.headless.v1\"") || source.contains("\"object_schema_sha256\"") || source.contains("\"presets\"")
+    source.contains("\"object_schema_sha256\"") || source.contains("\"presets\"")
 }
 
 priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
@@ -166,20 +200,21 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
             let web = template_named(template) is .Some(.Graphics | .Physics)
             kit.is_none() && !recorder && !web
         },
-        .Check { isolated, .. } => !isolated,
-        .Test { project, isolated, evidence, on_failure, .. } => {
+        .Check { .. } => true,
+        .Test { project, evidence, on_failure, .. } => {
             let web = peek(project) is .Some(.Browser)
-            evidence.is_none() && on_failure.is_none() && !isolated && !web
+            evidence.is_none() && on_failure.is_none() && !web
         },
-        .Run { project, example, timeout_ms, isolated, .. } => {
+        .Run { project, timeout_ms, .. } => {
             let kind = peek(project)
             let web = kind is .Some(.Browser)
             // Python still limits programs that own the terminal.
             let limited = kind is .Some(.Native) && timeout_ms.is_some()
-            let older = if example is .Some(name) { is_older_example(name) } else { false }
-            !isolated && !web && !limited && !older
+            !web && !limited
         },
-        .Replay { trace, allow_tuning, isolated, .. } => !allow_tuning && !isolated && !is_python_trace(trace),
+        .Replay { trace, allow_tuning, .. } => !allow_tuning && !is_python_trace(trace),
+        .Describe { project } => project.is_some(),
+        .Doctor { .. } | .Build { .. } | .Bench { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
         .Inspect { trace, object, diff, component, generation, against, against_receipt, compare_frames, receipt, .. } => {
             let objects = object.is_some() || diff || component.is_some() || generation.is_some()
             let recorder = against.is_some() || against_receipt.is_some() || compare_frames || receipt.is_some()
@@ -196,6 +231,10 @@ priv fn name(verb: Verb) -> str {
         .Test { .. } => "test",
         .Run { .. } => "run",
         .Replay { .. } => "replay",
+        .Describe { .. } => "describe",
+        .Doctor { .. } => "doctor",
+        .Build { .. } => "build",
+        .Bench { .. } => "bench",
         .Inspect { .. } => "inspect",
     }
 }
@@ -206,7 +245,24 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Test { project, .. } => project.clone(),
         .Run { project, .. } => project.clone(),
         .Replay { project, .. } => project.clone(),
+        .Describe { project } => project.clone(),
+        .Doctor { project } => .Some(project.clone()),
+        .Build { project, .. } => .Some(project.clone()),
+        .Bench { project, .. } => .Some(project.clone()),
         .Api { .. } | .New { .. } | .Inspect { .. } => .None,
+    }
+}
+
+/// Whether `verb` works on a copy of the declared sources.
+priv fn is_isolated(verb: Verb) -> bool {
+    match verb {
+        .Check { isolated, .. } => isolated,
+        .Test { isolated, .. } => isolated,
+        .Run { isolated, .. } => isolated,
+        .Replay { isolated, .. } => isolated,
+        .Build { isolated, .. } => isolated,
+        .Bench { isolated, .. } => isolated,
+        .Api { .. } | .New { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } => false,
     }
 }
 
@@ -226,8 +282,11 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             add_path(mut out, "--adapter", adapter)?
             if timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
         },
-        .Api { .. } | .New { .. } | .Check { .. } | .Inspect { .. } => {},
+        // A build only names its target when the other target cannot work.
+        .Build { output, .. } => out.append_move(["--target", "native", "--output", absolute(output)?]),
+        .Api { .. } | .New { .. } | .Check { .. } | .Describe { .. } | .Doctor { .. } | .Bench { .. } | .Inspect { .. } => {},
     }
+    if is_isolated(verb) { out.push("--isolated") }
     add_path(mut out, "--project", project_of(verb))?
     out
 }
@@ -236,8 +295,23 @@ priv fn add_path(mut out: Vec<str>, option: str, path: Option<str>) needs { std.
     if path is .Some(given) { out.append_move([option.clone(), absolute(given)?]) }
 }
 
-/// Runs one command and returns the text for standard output, if it has one.
-priv fn answer(root: str, verb: Verb) -> Option<str> needs {
+/// Runs one command on a copy of the declared sources of `project`.
+priv fn answer_isolated(root: str, verb: Verb, project: Option<str>) -> Option<str> needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let .Some(path) = project else { fail problem("isolated execution requires --project") }
+    // A stop signal must not leave the copy behind.
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let copy = "${scratch.path()}/isolated"
+    isolate(path, copy)?
+    answer(root, verb, .Some(copy))?
+}
+
+/// Runs one command on `project` and returns the text for standard output, if it has one.
+priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs {
     std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
     match verb {
@@ -251,11 +325,11 @@ priv fn answer(root: str, verb: Verb) -> Option<str> needs {
             let .Some(kind) = template_named(template) else { fail problem("unknown template $template") }
             .Some(create(root, directory, kind)?)
         },
-        .Check { project, .. } => {
+        .Check { .. } => {
             verify(root, "check", project)?
             .None
         },
-        .Test { project, scenario, record, .. } => {
+        .Test { scenario, record, .. } => {
             if scenario is .Some(chosen) {
                 if project.is_none() || chosen == "" { fail misuse("a named scenario requires --project") }
                 return .Some(run_scenario(root, find_source(root, project, "", .None)?, chosen, record)?)
@@ -264,7 +338,7 @@ priv fn answer(root: str, verb: Verb) -> Option<str> needs {
             verify(root, "test", project)?
             .None
         },
-        .Run { project, example, inputs, record, live, adapter, timeout_ms, .. } => {
+        .Run { example, inputs, record, live, adapter, timeout_ms, .. } => {
             if project.is_some() == example.is_some() { fail misuse("use one of --project and --example") }
             if project is .Some(folder) && peek(project) is .Some(.Native) {
                 if adapter.is_some() { fail problem("project supplies its own entry point") }
@@ -275,12 +349,27 @@ priv fn answer(root: str, verb: Verb) -> Option<str> needs {
             let options = RunOptions { inputs: inputs.clone(), record: record.clone(), live: live.clone(), timeout_ms }
             run_traced(root, source, options)?
         },
-        .Replay { trace, project, from_tick, timeout_ms, adapter, .. } => {
+        .Replay { trace, from_tick, timeout_ms, adapter, .. } => {
             let saved = read_json(resolve(trace)?)?
             let source = find_source(root, project, text(saved, "example"), adapter)?
             let observable = project.is_none() || peek(project) is .Some(.Headless)
-            if !observable || source.name != text(saved, "example") || text(saved, "format") != TRACE_FORMAT { fail problem("trace does not match project registration") }
+            let format = if is_older_example(source.name) { OLDER_FORMAT } else { TRACE_FORMAT }
+            if !observable || source.name != text(saved, "example") || text(saved, "format") != format {
+                fail problem("trace does not match project registration")
+            }
             .Some(replay(root, source, saved, from_tick, timeout_ms)?)
+        },
+        .Describe { .. } => .Some(open_project(project ?? "")?.config.encode()),
+        .Doctor { .. } => {
+            doctor(project ?? "")?
+            .None
+        },
+        .Build { output, target, .. } => {
+            let place = try { absolute(output)? } catch { e => fail unusable(e) }
+            .Some(build(project ?? "", place, target)?)
+        },
+        .Bench { repeat, inputs, scenario, .. } => {
+            .Some(bench(project ?? "", BenchOptions { repeat, inputs: inputs.clone(), scenario: scenario.clone() })?)
         },
         .Inspect { trace, stream, schema, list, timeline, breakpoint, snapshot, select, ticks, .. } => {
             let view = View {
@@ -303,7 +392,8 @@ priv fn run(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.
     let project: Option<str> = .None
     if project_of(options.command) is .Some(path) { project = .Some(absolute(path)?) }
     if options.diagnostics is .Some(path) { create_report(path)? }
-    let outcome = try answer(root, options.command)
+    let outcome = if is_isolated(options.command) { try answer_isolated(root, options.command, project) }
+        else { try answer(root, options.command, project) }
     let status: u8 = 0
     let stopped: Option<std.sys.Signal> = .None
     let saved = success_report(command, project)

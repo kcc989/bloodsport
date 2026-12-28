@@ -3,6 +3,7 @@
 namespace bs_cli
 
 priv const TRACE_FORMAT: str = "bloodsport.headless.v2"
+priv const OLDER_FORMAT: str = "bloodsport.headless.v1"
 priv const MAX_TICKS: u64 = 100_000
 
 priv fn member(value: std.json.Value, key: str) -> view std.json.Value from { value } fails { Problem } {
@@ -165,7 +166,7 @@ priv fn saved_ticks(trace: std.json.Value) -> view buf<std.json.Value> from { tr
     let format = text(trace, "format")
     let rows = list_of(member(trace, "ticks")?)?
     let inputs = list_of(member(trace, "inputs")?)?
-    let known = format == TRACE_FORMAT || format == "bloodsport.headless.v1"
+    let known = format == TRACE_FORMAT || format == OLDER_FORMAT
     if !known || rows.len() < 1 || rows.len() > MAX_TICKS || rows.len() != inputs.len() {
         fail problem("incomplete or unsupported trace")
     }

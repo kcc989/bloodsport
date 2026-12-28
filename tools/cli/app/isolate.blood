@@ -1,0 +1,50 @@
+/// `--isolated`: work on a copy of the sources that a project declares, so that an undeclared file
+/// cannot have an effect.
+namespace bs_cli
+
+priv const MAX_SOURCES: u64 = 4096
+priv const MAX_SOURCE_BYTES: u64 = 128 << 20
+
+/// Copies the declared files of the project at `path` to the new folder `target`.
+priv fn isolate(path: str, target: str) needs { std.sys.Fs } fails { Problem } {
+    let folder = resolve(path)?
+    let config = read_json(std.path.join(folder, "bloodsport.json"))?
+    let _ = registration(config)?
+    let names: Vec<str> = ["bloodsport.json"]
+    if config.get_view("isolated_sources") is .Some(sources) {
+        let found = list_of(sources)?
+        for i in 0..std.num.min(found.len(), MAX_SOURCES + 1) {
+            let .Some(name) = found[i].as_str() else { fail problem("invalid source name") }
+            names.push(name)
+        }
+    }
+    let sources = names.slice(1, names.len())
+    if sources.len() > MAX_SOURCES || !sources.contains("workspace.blood") || sources.contains("bloodsport.json") {
+        fail problem("register 1..$MAX_SOURCES isolated_sources including workspace.blood")
+    }
+    let total: u64 = 0
+    for name in names {
+        let source = std.path.join(folder, name)
+        // A link in any part of the path gives a different resolved path.
+        if !is_plain_path(name) || !is_file(source) || resolve(source)? != source {
+            fail problem("only regular relative project files can be isolated: $name")
+        }
+        let copy = std.path.join(target, name)
+        total += try { std.sys.Fs.stat(source)?.len } catch { e => fail unusable(e) }
+        if total > MAX_SOURCE_BYTES { fail problem("isolated project exceeds 128 MiB") }
+        try {
+            std.sys.Fs.make_dir_all(std.path.parent(copy) ?? target)?
+            let _ = std.sys.Fs.copy_file(source, copy)?
+        } catch { e => fail unusable(e) }
+    }
+}
+
+/// Whether `name` is relative, has no empty part, and has no part that starts with a dot.
+priv fn is_plain_path(name: str) -> bool {
+    for part in name.split("/") { if part == "" || part.starts_with(".") { return false } }
+    !name.contains("\\")
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.kind is .File } catch { std.sys.IoError { .. } => false }
+}
