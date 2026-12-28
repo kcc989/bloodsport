@@ -1,6 +1,6 @@
 // Single owned SDL window. All calls run on the application main thread.
 #include <SDL2/SDL.h>
-#include <stdint.h>
+#include "window.h"
 #include <string.h>
 
 static SDL_Window *window;

@@ -55,3 +55,55 @@ and returns held and press bits. Open, frame and close return 1 on success,
 0 on suspended frame, −1 for invalid arguments or lifecycle, −2 for short
 storage, and −3 on backend failure. Treat backend failure as terminal because
 simulation can have advanced. Only read a submitted triangle on success.
+
+## Native Linux presentation
+
+The same scene.blood builds as a shared library with a generated C header.
+The SDL host requests a surface-compatible adapter, encodes the existing
+Bloodshot triangle pass directly into the acquired wgpu texture and presents
+it. Space, primary click, touch or standard controller A launches. Blur pauses,
+resize redraws the paused state, Escape or window close exits.
+
+Use Clang 19, SDL2 development headers (2.26+ for pixel sizes), Linux
+window-system headers, a Vulkan driver, and the [pinned wgpu-native
+29.0.1.1 archive](../draw/README.md#native-offscreen-check). The host uses
+that version's synchronous adapter and device callbacks. From the repo root:
+
+```sh
+export WGPU_HOME=/absolute/path/to/wgpu
+SDL_VIDEODRIVER=x11 examples/interactive-platform/native.sh
+```
+
+The optional [surface bridge](../../backends/platform-native/surface.h)
+accepts the SDL window ID and a borrowed instance. The graphics caller owns
+the returned surface. Release it before closing the SDL window. Any pass
+compatible with the configured surface format can use the acquired view.
+Only the resident triangle pass has been exercised here. Wayland is
+untested. A lost surface or device requires restarting this example.
+
+For an isolated X11 test, use a dedicated Xvfb with XTest, xwininfo, Pillow,
+and a Vulkan ICD that supports X11 presentation. The test sends keyboard,
+pointer and focus events to that display. Never point it at a shared session.
+
+```sh
+xvfb-run -a -s "-screen 0 1024x768x24" sh -c 'LAUNCH_XVFB=$DISPLAY python3 examples/interactive-platform/check_x11.py'
+```
+
+The test reads screen pixels, including motion after each launch, a stable
+paused image, and resize to 512×320. It verifies window destruction and
+successful process exit. Testing used Xvfb 21.1.16 and Mesa 25.0.7 llvmpipe
+software Vulkan. Hardware GPU timings remain unmeasured.
+
+For deterministic comparison without opening an SDL window, build both
+libraries and replay the same ordered input trace. This requires Python
+Playwright and Chromium but no WebGPU adapter or wgpu-native installation.
+
+```sh
+examples/interactive-platform/build.sh
+examples/interactive-platform/native.sh --library
+python3 examples/interactive-platform/compare.py
+```
+
+The comparison checks held and press bits and all 64 triangle bytes at
+300 fixed ticks. It covers tied key transitions, repeated down and blur.
+This is a regression check for this build and scenario only.
