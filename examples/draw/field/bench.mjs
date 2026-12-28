@@ -38,26 +38,26 @@ w.blood_free(payload,224);
 w.blood_free(commands,544);
 w.blood_free(slots,2048);
 
-const resources=w.blood_alloc(2048,16),passes=w.blood_alloc(768,16),colors=w.blood_alloc(1088,16);
+const resources=w.blood_alloc(2048,16),passes=w.blood_alloc(768,16),colors=w.blood_alloc(1112,16);
 new Uint8Array(w.memory.buffer,resources,2048).fill(0);
-new Uint8Array(w.memory.buffer,colors,1088).fill(0);
+new Uint8Array(w.memory.buffer,colors,1112).fill(0);
 function graph(phase,index) {
-  const n=w.graph_plan(passes,24,colors,272,phase,index&1,(index>>1)&1);
-  if (!w.tile_validate(resources,64,passes,n,colors,phase===0?1088:0,4)) throw Error("Invalid graph");
+  const n=w.graph_plan(passes,24,colors,278,phase,index&1,(index>>1)&1);
+  if (!w.tile_validate(resources,64,passes,n,colors,phase===0?1112:0,4)) throw Error("Invalid graph");
 }
 measure("graph",graph);
-w.blood_free(colors,1088);
+w.blood_free(colors,1112);
 w.blood_free(passes,768);
 w.blood_free(resources,2048);
 
-const pool=w.blood_alloc(2048,16),records=w.blood_alloc(896,16),mips=w.blood_alloc(160,16);
+const pool=w.blood_alloc(2048,16),records=w.blood_alloc(896,16),mips=w.blood_alloc(320,16);
 new Uint8Array(w.memory.buffer,pool,2048).fill(0);
-new Uint8Array(w.memory.buffer,mips,160).fill(0);
+new Uint8Array(w.memory.buffer,mips,320).fill(0);
 function press(phase,index) {
-  const n=w.press_plan(records,28,mips,40,phase,index%3,index&1);
-  if (!w.tile_validate(pool,64,records,n,mips,phase===0?160:phase===1?4:0,3)) throw Error("Invalid transfers");
+  const n=w.press_plan(records,28,mips,80,phase,index%3,index&1);
+  if (!w.tile_validate(pool,64,records,n,mips,phase===0?320:phase===1?4:0,3)) throw Error("Invalid transfers");
 }
 measure("press",press);
-w.blood_free(mips,160);
+w.blood_free(mips,320);
 w.blood_free(records,896);
 w.blood_free(pool,2048);

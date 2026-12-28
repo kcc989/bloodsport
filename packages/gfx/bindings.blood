@@ -1,0 +1,56 @@
+namespace gfx
+
+/// Preflight the caller's declared group against live handles. The driver
+/// still validates WGSL declarations and stage visibility.
+pub enum Binding { Empty, Storage, Uniform, Sampler, Sample2D, SampleArray, SampleCube, Depth, StorageImage }
+
+pub fn typed_group(id:u32,d:BindDesc,layout:[Binding;4]) -> Command {
+    if d.index>1 { return Command {} }
+    let group=bind_group(id,d)
+    let bits=0x20000u32|d.index
+    for i in 0..4 {
+        let kind=match layout[i] {
+            .Empty => 0u32, .Storage => 1u32, .Uniform => 2u32, .Sampler => 3u32
+            .Sample2D => 4u32, .SampleArray => 5u32, .SampleCube => 6u32
+            .Depth => 7u32, .StorageImage => 8u32
+        }
+        bits=bits|(kind<<(1+4*i.to_u32()))
+    }
+    group.args[5]=bits
+    group
+}
+
+priv fn matches_group(table:[Command],group:Command) -> bool {
+    let bits=group.args[5]
+    if (bits>>17u32)!=1 { return false }
+    for i in 0..4 {
+        let id=group.args[i+1]
+        let s=table[(id%64).to_u64()]
+        let kind=(bits>>(1+4*i.to_u32()))&15
+        let actual=0u32
+        if id!=0 {
+            if s.id!=id { return false }
+            if s.code==1 { actual=s.args[1]+1 }
+            else if s.code==3 { actual=3 }
+            else if s.code==2 {
+                if s.args[3]==1 { actual=8 }
+                else if s.args[3]==2 { actual=7 }
+                else { actual=4+(s.args[4]>>24u32) }
+            } else { return false }
+        }
+        if actual!=kind { return false }
+    }
+    true
+}
+
+test "explicit binding kinds reject a plane in a cube slot before publishing" {
+    let slots=[Command {};64]
+    let image=texture(1,TextureDesc {width:1,height:1})
+    let p=render_pipeline(2,0)
+    let d=BindDesc {pipeline:2,resources:[1,0,0,0]}
+    let bad=typed_group(3,d,[.SampleCube,.Empty,.Empty,.Empty])
+    assert !validate_commands(mut slots,[image,p,bad,finish()],4,1)
+    let good=typed_group(3,d,[.Sample2D,.Empty,.Empty,.Empty])
+    assert validate_commands(mut slots,[image,p,good,finish()],4,1)
+    assert slots[3].args[5]==0
+}

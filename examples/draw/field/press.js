@@ -7,20 +7,21 @@ async function run() {
   const shaders=await Promise.all(["press","stamp","copy"].map(async s=>(await fetch(s+".wgsl")).text()));
   const adapter=await navigator.gpu.requestAdapter(),device=await adapter.requestDevice();
   const limits=device.limits;
-  if (limits.maxDynamicUniformBuffersPerPipelineLayout<2 ||
+  if (limits.maxTextureArrayLayers<3 || limits.maxSampledTexturesPerShaderStage<3 ||
+      limits.maxDynamicUniformBuffersPerPipelineLayout<2 ||
       limits.minUniformBufferOffsetAlignment>256)
     throw Error("Unsupported device");
   const context=canvas.getContext("webgpu"),format=navigator.gpu.getPreferredCanvasFormat();
   context.configure({device,format});
   const commands=commandDevice(device,format,app,app.tile_validate,shaders,true);
-  const ops=app.blood_alloc(896,16)>>>0,data=app.blood_alloc(160,16)>>>0;
+  const ops=app.blood_alloc(896,16)>>>0,data=app.blood_alloc(320,16)>>>0;
   if (!ops || !data) throw Error("Allocation failed");
-  new Uint8Array(app.memory.buffer,data,160).fill(0);
+  new Uint8Array(app.memory.buffer,data,320).fill(0);
   let mip=0,mask=true;
   function submit(phase) {
-    const n=app.press_plan(ops,28,data,40,phase,mip,mask);
+    const n=app.press_plan(ops,28,data,80,phase,mip,mask);
     const view=phase===1?context.getCurrentTexture().createView():null;
-    if (!n || !commands.submit(ops,n,data,phase===0?160:phase===1?4:0,view,512,320)) throw Error("Graph rejected");
+    if (!n || !commands.submit(ops,n,data,phase===0?320:phase===1?4:0,view,512,320)) throw Error("Graph rejected");
     status.textContent="Mip "+mip+" · "+(mask?"Inside":"Outside");
   }
   device.onuncapturederror=e=>{status.textContent=e.error.message;console.error(e.error);};
@@ -45,7 +46,7 @@ async function run() {
     submit(2);
     commands.close();
     app.blood_free(ops,896);
-    app.blood_free(data,160);
+    app.blood_free(data,320);
     device.destroy();
   });
 }

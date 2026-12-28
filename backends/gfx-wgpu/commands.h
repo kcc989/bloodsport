@@ -180,7 +180,7 @@ static inline bool gfx_make_group(GfxCommands *ctx,GfxObject *obj,const uint32_t
   GfxObject *p=&ctx->objects[a[0]%64];
   WGPUBindGroupDescriptor d=WGPU_BIND_GROUP_DESCRIPTOR_INIT;
   d.layout=p->compute ? wgpuComputePipelineGetBindGroupLayout(p->compute,0) :
-                        wgpuRenderPipelineGetBindGroupLayout(p->render,a[5]);
+                        wgpuRenderPipelineGetBindGroupLayout(p->render,a[5]&1);
   if (!d.layout) return false;
   WGPUBindGroupEntry entries[4];
   for (unsigned j=0;j<4 && a[j+1];j++) {
@@ -243,19 +243,23 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
         const WGPUTextureFormat formats[]={WGPUTextureFormat_RGBA8Unorm,WGPUTextureFormat_BGRA8Unorm,
                                           WGPUTextureFormat_RGBA8UnormSrgb,WGPUTextureFormat_R8Unorm};
         d.format=a[3]==2?WGPUTextureFormat_Depth32Float:formats[a[4]&255];
-        d.mipLevelCount=1+(a[4]>>8);
+        d.mipLevelCount=1+((a[4]>>8)&255);
         if (a[3]==4) d.sampleCount=4;
         if (a[3]==5) {
           d.format=WGPUTextureFormat_Depth24PlusStencil8;
           d.sampleCount=a[2];
         }
-        d.size=(WGPUExtent3D){a[0],a[1],1};
-        d.usage=a[3]==2 || a[3]>=4?WGPUTextureUsage_RenderAttachment:WGPUTextureUsage_TextureBinding|
+        d.size=(WGPUExtent3D){a[0],a[1],1+((a[4]>>16)&255)};
+        d.usage=a[3]==2?WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_TextureBinding:
+          a[3]>=4?WGPUTextureUsage_RenderAttachment:WGPUTextureUsage_TextureBinding|
           (a[3]==3?WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopySrc|WGPUTextureUsage_CopyDst:
            a[3]==1?WGPUTextureUsage_StorageBinding|WGPUTextureUsage_CopySrc:WGPUTextureUsage_CopyDst);
         obj->texture=wgpuDeviceCreateTexture(device,&d);
         if (!obj->texture) goto fail;
-        obj->view=wgpuTextureCreateView(obj->texture,NULL);
+        WGPUTextureViewDescriptor view=WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+        view.dimension=(a[4]>>24)==2?WGPUTextureViewDimension_Cube:
+                       (a[4]>>24)==1?WGPUTextureViewDimension_2DArray:WGPUTextureViewDimension_2D;
+        obj->view=wgpuTextureCreateView(obj->texture,&view);
         if (!obj->view) goto fail;
         if (a[3]) break;
         WGPUTexelCopyTextureInfo dest=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
@@ -266,7 +270,8 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
         for (unsigned level=0;level<d.mipLevelCount;level++) {
           dest.mipLevel=level;
           layout.bytesPerRow=(d.format==WGPUTextureFormat_R8Unorm?1:4)*extent.width;
-          size_t size=layout.bytesPerRow*extent.height;
+          layout.rowsPerImage=extent.height;
+          size_t size=(size_t)layout.bytesPerRow*extent.height*extent.depthOrArrayLayers;
           wgpuQueueWriteTexture(ctx->queue,&dest,src,size,&layout,&extent);
           src+=size;
           if (extent.width>1) extent.width/=2;

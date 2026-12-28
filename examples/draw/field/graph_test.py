@@ -24,7 +24,8 @@ def reference(load,swap):
             d=(rgb[1],rgb[2],rgb[0],255) if rgb else (24,35,64,255)
             base.putpixel((x,y),c)
             accent.putpixel((x,y),d)
-            woven.putpixel((x,y),d if (x+y)//3%5==0 else c)
+            spacing=2 if load and near else 3
+            woven.putpixel((x,y),d if (x+y)//spacing%5==0 else c)
     return {"base":base,"accent":accent,"woven":woven}
 
 
@@ -54,6 +55,11 @@ def verify(page,out,url):
         page.locator("canvas").screenshot(path=out/f"{name}.png")
         images=reference(load,swap)
         expected=images["woven"].resize((512,320),Image.Resampling.NEAREST)
+        faces=[(17,29,57),(24,40,73),(43,26,65),(26,34,55),(20,29,50),(25,40,55)]
+        for y in range(320):
+            for x in range(512):
+                if x<16 or x>=496 or y<16 or y>=304:
+                    expected.putpixel((x,y),(*faces[(x//2)*6//256],255))
         assert Image.open(out/f"{name}.png").convert("RGBA").tobytes()==expected.tobytes()==(out/f"{name}.rgba").read_bytes()
         if name=="loaded":
             assert page.evaluate("counts")==dict(submit=1,beginRenderPass=3,beginComputePass=1,
@@ -63,3 +69,10 @@ def verify(page,out,url):
                     page.get_by_role("button",name=key.title(),exact=True).click()
                 assert download.value.path().read_bytes()==image.tobytes()==(out/f"{key}.rgba").read_bytes(),key
         print(name,"matched")
+    # Exercise the app's final teardown while this page can still report counts.
+    stats=page.evaluate("""()=>{
+        dispatchEvent(new PageTransitionEvent("pagehide",{persisted:false}));
+        return window.stats;
+    }""")
+    assert stats["GPUDevice.createBuffer"]==stats["GPUBuffer.destroy"]==6,stats
+    assert stats["GPUDevice.createTexture"]==stats["GPUTexture.destroy"]==5,stats
