@@ -139,6 +139,12 @@
     "p95": [112.284777,374.122967,755.403488],
     "p99": [161.080513,582.848944,1230.92404]
   },
+  "receivers": {
+    "source": "Same pinned pointFlux, CC0 Knight, material ranges and spotlight as selection. Existing lit uniform and draws.",
+    "method": "Check discrete posed triangle bounds and CPU list selection, compare global and grouped lists against a wide Chromium reference and measure pixels with channel error above 40.",
+    "benchmark": "evidence/receivers.json",
+    "scope": "SwiftShader, 512x288, 64/256 sources, 4/16 lights per fragment and two camera/pose settings. See RECEIVERS.md."
+  },
   "selection": {
     "source": "Flux bound derived from the same Bloodshot pointFlux and PointLight3D fields as lamps. Uses the CC0 Knight and existing spotlight atlas.",
     "method": "Stable ranking against an independent float64 sort, native and Chromium image comparison, separate Chromium all-source shader reference.",

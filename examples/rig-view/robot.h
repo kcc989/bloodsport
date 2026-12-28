@@ -17,6 +17,7 @@ static gfx_MaterialFrame surface_packet;
 static gfx_FogFrame fog_packet;
 static gfx_LocalFrame lamp_packet;
 static gfx_SpotFrame spot_packet;
+static gfx_ReceiverFrame receiver_packet;
 static unsigned paint_bytes;
 static uint32_t finish_flags;
 static unsigned char detail[64*64*4], rough_map[256*256*4], emission_map[256*256*4];
@@ -149,7 +150,10 @@ static bool prepare(gfx_LitView *view, uint32_t tick, uint32_t n, uint32_t w, ui
     if (paint) {
       paint_bytes=rig_finish(view,1,&surface_packet,1,finish_flags);
       if (paint_bytes!=448) return false;
-      if (finish_flags>=256) {
+      if ((finish_flags&131072) && n==1) {
+        paint_bytes=rig_receivers(&surface_packet,1,&receiver_packet,1,finish_flags);
+        if (paint_bytes!=sizeof receiver_packet) return false;
+      } else if (finish_flags>=256) {
         paint_bytes=rig_lamps(&surface_packet,1,&lamp_packet,1,finish_flags);
         if (!paint_bytes) return false;
         if (finish_flags>=2048 && !(finish_flags&16384)) {
@@ -179,7 +183,8 @@ static bool encode(LitPass *pass, Capture c, WGPUCommandEncoder enc, WGPUTexture
   size_t records = gpu ? 4 : view->instances*nv+4;
   if (morph) {
     LitDraw draw;
-    const void *packet=paint_bytes==sizeof spot_packet ? (void *)&spot_packet : finish_flags>=256 ? (void *)&lamp_packet :
+    const void *packet=paint_bytes==sizeof receiver_packet ? (void *)&receiver_packet :
+        paint_bytes==sizeof spot_packet ? (void *)&spot_packet : finish_flags>=256 ? (void *)&lamp_packet :
         paint_bytes==sizeof fog_packet ? (void *)&fog_packet : (void *)&surface_packet;
     return lit_upload_morph(pass,c.queue,&draw,paint ? packet : (const void *)view,paint ? paint_bytes : sizeof(*view),vertices,64,joints,
              view->instances*nj*48ull,weights,view->instances*2) &&

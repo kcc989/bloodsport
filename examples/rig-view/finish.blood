@@ -54,7 +54,11 @@ pub fn lamps(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32) -> u3
     if flags>=2048 {
         key=warm_spot(flags)
     }
-    if flags>=32768 { return stage(frame,mut out,flags,0,key) }
+    if flags>=32768 {
+        let source=[key;256]
+        let active=stage_sources(mut source,flags)
+        return stage(frame,mut out,flags,source[0..active],0)
+    }
     let list=[key;16]
     list[1]=gfx.LocalLight {position:[1.55,1.6,0.4],intensity:[0.6,5.2,13.0],softening2:0.25}
     list[2]=gfx.LocalLight {position:[0.3,2.4,-1.2],intensity:[8.0,1.0,3.0],softening2:0.25}
@@ -83,8 +87,7 @@ priv fn warm_spot(flags:u32) -> gfx.LocalLight {
 
 /// The app owns the stage layout and keeps the shadowed key last in the
 /// source list. The same receiver box covers the floor and moving rig.
-priv fn stage(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32,page:u32,key:gfx.LocalLight) -> u32 {
-    let source=[key;256]
+priv fn stage_sources(mut source:[gfx.LocalLight],flags:u32) -> u64 {
     let n=if flags&65536!=0 { 256u64 } else { 64u64 }
     for i in 0..n-1 {
         let ring=i/16
@@ -97,17 +100,38 @@ priv fn stage(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32,page:
         source[i]=gfx.LocalLight {position:[radius*std.f32.cos(angle),y,radius*std.f32.sin(angle)],
             intensity:rgb,softening2:0.25}
     }
-    // Reference-only pages let the test evaluate every original source.
-    if page>0 {
-        let first=(page-1).to_u64()*16
-        if first>=n { return 0 }
-        return gfx.local_frame(mut out,frame,source[first..first+16],.None)
+    n
+}
+
+priv fn volume(group:u64) -> [[f32;3];2] {
+    if group==1 { return [[-9.0,0.0,-9.0],[9.0,0.0,9.0]] }
+    if group==2 { return [[-0.93,0.2,-0.46],[0.93,2.45,1.31]] }
+    if group==3 { return [[-0.74,-0.12,-1.59],[0.76,1.95,0.8]] }
+    [[-9.0,-2.0,-9.0],[9.0,6.0,9.0]]
+}
+
+@export("rig_receiver_bounds")
+pub fn receiver_bounds(mut out:[f32]) -> u32 {
+    if out.len<18 { return 0 }
+    for i in 0..3 {
+        let box=volume(i+1)
+        for j in 0..3 {
+            out[6*i+j]=box[0][j]
+            out[6*i+3+j]=box[1][j]
+        }
     }
+    18
+}
+
+priv fn stage(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32,source:[gfx.LocalLight],group:u64) -> u32 {
+    let n=source.len
+    let key=source[n-1]
     let preset=(flags>>8)&7
     let capacities=[0u64,0,1,4,8,16]
     if preset<2 || preset>5 { return 0 }
     let chosen=[gfx.LightSelection {}]
-    let bounds=gfx.LightBudget {low:[-9.0,-2.0,-9.0],high:[9.0,6.0,9.0],
+    let box=volume(group)
+    let bounds=gfx.LightBudget {low:box[0],high:box[1],
         capacity:capacities[preset],priority:.Some(n-1),minimum:0.002}
     if !gfx.select_lights(mut chosen,source[0..n],bounds) { return 0 }
     let selected=[key;16]
@@ -118,5 +142,27 @@ priv fn stage(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32,page:
 
 @export("rig_source")
 pub fn source_page(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32,page:u32) -> u32 {
-    stage(frame,mut out,flags,page,warm_spot(flags))
+    if page==0 { return 0 }
+    let source=[warm_spot(flags);256]
+    let n=stage_sources(mut source,flags)
+    let first=(page-1).to_u64()*16
+    if first>=n { return 0 }
+    gfx.local_frame(mut out,frame,source[first..first+16],.None)
+}
+
+@export("rig_receivers")
+pub fn receivers(frame:[gfx.MaterialFrame],mut out:[gfx.ReceiverFrame],flags:u32) -> u32 {
+    if frame.len==0 || flags<32768 { return 0 }
+    let z=[0.0f32;4]
+    let packets=[gfx.LocalFrame {base:gfx.FogFrame {materials:frame[0],profile:z,scatter:z,clear:z},
+        lights:[[0.0f32;12];16]};3]
+    let source=[warm_spot(flags);256]
+    let n=stage_sources(mut source,flags)
+    for i in 0..3 {
+        if stage(frame,mut packets[i..i+1],flags,source[0..n],i+1)==0 { return 0 }
+    }
+    let shadow:Option<gfx.SpotShadow> = if flags&16384==0 {
+        .Some(gfx.SpotShadow {lamp:0,near:0.25,far:12.0,bias:0.023,debug:flags&8192!=0})
+    } else { .None }
+    gfx.receiver_frame(mut out,packets,[12,51],shadow)
 }

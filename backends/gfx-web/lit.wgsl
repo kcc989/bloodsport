@@ -34,6 +34,9 @@ fn actor_vertex(i:u32,k:u32,actorIndex:u32) -> Vertex {
     }
     return vertices[k * view.draw.x + i];
 }
+fn has_spot()->bool {
+    return view.focus.w==7. || view.focus.w==8. || view.focus.w>=11.;
+}
 // Physical cone angle and outgoing axis follow the pointFlux packet.
 fn spot_clip(p:vec3f)->vec4f {
     let lamp=view.strips[9u+u32(view.point.w)];
@@ -52,7 +55,7 @@ fn spot_clip(p:vec3f)->vec4f {
 
 @vertex fn caster(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32)
         -> @builtin(position) vec4f {
-    if (view.focus.w>=7. && k>=view.draw.y) {
+    if (has_spot() && k>=view.draw.y) {
         return spot_clip(vertices[(k-view.draw.y)*view.draw.x+i].position);
     }
     return light_clip(actor_vertex(i,k,k).position);
@@ -406,13 +409,21 @@ fn material_direct(base:vec3f,n:vec3f,l:vec3f,eye:vec3f,metal:f32,rough:f32,band
     let direct=material_direct(base,n,l,eye,metal,rough,bands);
     var radiance=direct*visibilityFactor*view.directional.rgb+view.radiance*base+emission;
     var spot=1.;
-    if (view.focus.w>=7.) {
+    if (has_spot()) {
         spot=spot_visibility(in.world);
         if (view.strips[25].a.w==1.) { return vec4f(vec3f(spot),1); }
     }
     if (view.focus.w>=5.) {
-        for (var i=0u;i<u32(view.point.z);i++) {
-            let lamp=view.strips[9u+i];
+        var start=9u;
+        var lampCount=u32(view.point.z);
+        if (view.focus.w>=9.) {
+            let lists=vec4u(view.strips[25].b);
+            let bit=1u<<in.slot;
+            if ((lists.x&bit)!=0u) { start=26u; lampCount=lists.y; }
+            if ((lists.z&bit)!=0u) { start=42u; lampCount=lists.w; }
+        }
+        for (var i=0u;i<lampCount;i++) {
+            let lamp=view.strips[start+i];
             let to=lamp.a.xyz-in.world;
             let d2=dot(to,to);
             if (d2<=1.e-12 || dot(to,n)<=0.) { continue; }
@@ -421,7 +432,7 @@ fn material_direct(base:vec3f,n:vec3f,l:vec3f,eye:vec3f,metal:f32,rough:f32,band
             radiance+=material_direct(base,n,dir,eye,metal,rough,bands)*flux;
         }
     }
-    if (view.focus.w==4. || view.focus.w==6. || view.focus.w==8.) {
+    if (view.focus.w==4. || view.focus.w==6. || view.focus.w==8. || view.focus.w==10. || view.focus.w==12.) {
         let fog=view.strips[8];
         let alpha=height_opacity(in.world,fog.a,fog.b.w);
         let scene=mix(radiance,fog.b.rgb,alpha);
