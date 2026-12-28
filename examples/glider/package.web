@@ -1,0 +1,13 @@
+Package {
+    name: "glider"
+    deps: [
+        Dep { name: "physics", allow_ffi: true }
+        Dep { name: "animation" }
+        Dep { name: "bloodshot" }
+        Dep { name: "gfx" }
+    ]
+    ffi: Ffi {
+        common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
+        symbols: ["trace_abi", "trace_run"]
+    }
+}

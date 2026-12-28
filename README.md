@@ -33,6 +33,12 @@ caller. Both hosts expect normalized phases of `[0, 0, 0.25, 1, 1]`.
 external workspace, then builds a Linux library and a browser app.
 Rotate the box and inspect where the pointer ray enters and exits.
 
+## Compare Linux and browser builds
+
+[Glider](examples/glider/README.md) installs physics, animation and graphics
+from a local source archive. Its conformance check compares simulation
+draw records and GPU pixels, then lets you inspect the frames in a browser.
+
 ## Play Relay
 
 [Relay](examples/relay/README.md) combines keyboard and touch controls, a Detour route, Rapier contact and jumping, a skinned robot, WebGPU shadows and optional sound. The application owns the rules and clock.

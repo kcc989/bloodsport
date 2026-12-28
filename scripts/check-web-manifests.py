@@ -9,7 +9,7 @@ root = Path(__file__).resolve().parents[1]
 # Match the source packages staged by the browser builds.
 members = ["packages/gfx", "packages/input", "packages/physics",
            "packages/assets", "packages/animation", "backends/bloodshot-core",
-           "examples/physics", "examples/interactive-platform", "examples/relay"]
+           "examples/physics", "examples/glider", "examples/interactive-platform", "examples/relay"]
 with tempfile.TemporaryDirectory() as tmp:
     stage = Path(tmp)
     for member in members:

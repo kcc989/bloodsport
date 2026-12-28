@@ -1,0 +1,8 @@
+{
+    "name": "sweep",
+    "packages": ["gfx"],
+    "frames": 60,
+    "scenarios": [
+        {"label": "Sweep", "capture": 30, "expect": [[0, 0, 80, 80], [59, 0, 552, 552]]}
+    ]
+}

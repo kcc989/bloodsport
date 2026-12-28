@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloodsport · Trace viewer</title>
+<link rel="icon" href="data:,">
+<style>
+body{display:grid;place-items:start center;min-height:100svh;margin:0;background:#111425;color:#eff7ff;font:16px system-ui}
+main{width:min(640px,94vw);padding-top:52px}small{display:block;height:18px}header{height:68px}
+header,footer{display:flex;align-items:center;gap:10px}
+h1{text-transform:capitalize;font-size:32px;letter-spacing:-.04em;margin:8px auto 14px 0}
+small,output{font:13px monospace;color:#93a9ce;letter-spacing:.08em}
+canvas{display:block;width:100%;outline:1px solid #354466;margin-bottom:16px}
+input{flex:1;accent-color:#78d9e5;min-width:30px}
+button,select{border:1px solid #435277;background:#212944;color:inherit;border-radius:20px;padding:8px 14px;font:inherit}
+</style>
+<main>
+<small>BLOODSPORT / FRAME INSPECTOR</small>
+<header><h1>Loading</h1><select aria-label="Scenario"></select></header>
+<canvas width="640" height="400"></canvas>
+<footer><button>Play</button><input aria-label="Frame" type="range" min="0" value="0"><output></output></footer>
+</main>
+<script type="module">
+import {triangleTarget} from "./triangle.js";
+const find = tag => document.querySelector(tag);
+const config = await (await fetch("./conformance.json")).json();
+const {frames, scenarios} = config;
+if (!Number.isInteger(frames) || frames < 1 || frames > 4096) throw Error("Invalid frame count");
+const load = async (file, imports = {}) => {
+  const {instance} = await WebAssembly.instantiateStreaming(fetch(file), imports);
+  instance.exports.__wasm_call_ctors?.();
+  return instance.exports;
+};
+const solver = config.packages.includes("physics") ? await load("solver.wasm") : {};
+const app = await load("app.wasm", {env: solver});
+if ((app.trace_abi() >>> 16) !== 1) throw Error("Unsupported trace ABI");
+const bytes = frames * 64;
+const ptr = app.blood_alloc(bytes + 16, 16) >>> 0;
+if (!ptr) throw Error("Allocation failed");
+function run(scenario, capacity = frames) {
+  new Uint8Array(app.memory.buffer, ptr, bytes+16).fill(165);
+  const count = app.trace_run(ptr, capacity, scenario);
+  const data = new Uint8Array(app.memory.buffer, ptr, bytes+16);
+  if (data.subarray(count ? bytes : 0).some(v => v !== 165)) throw Error("Unexpected output write");
+  if (count === 0) return null;
+  if (count !== frames) throw Error("Unexpected frame count");
+  return data.slice(0,bytes);
+}
+const adapter = await navigator.gpu?.requestAdapter();
+if (!adapter) throw Error("WebGPU adapter unavailable");
+const device = await adapter.requestDevice();
+device.addEventListener("uncapturederror", e => { throw e.error; });
+const target = await triangleTarget(find("canvas"), device, await (await fetch("geometry.wgsl.inc")).text());
+const menu = find("select"), slider = find("input"), button = find("button");
+find("h1").textContent = config.name;
+scenarios.forEach(({label}, i) => menu.add(new Option(label, i)));
+slider.max = frames-1;
+let packets, request;
+function show(i) {
+  slider.value = i;
+  find("output").value = (i+1)+" / "+frames;
+  target.submit(640,400,packets.subarray(i*64,i*64+64));
+}
+function pause() {
+  cancelAnimationFrame(request);
+  request = undefined;
+  button.textContent = "Play";
+}
+function select(i) {
+  pause();
+  menu.value = i;
+  packets = run(i);
+  if (!packets) throw Error("Scenario rejected");
+  show(scenarios[i].capture);
+}
+menu.onchange = () => select(+menu.value);
+slider.oninput = () => { pause(); show(+slider.value); };
+button.onclick = () => {
+  if (request !== undefined) return pause();
+  const start = performance.now();
+  button.textContent = "Pause";
+  function advance(now) {
+    const i = Math.max(0,Math.floor((now-start)*60/1000));
+    show(Math.min(i,frames-1));
+    if (i >= frames-1) pause();
+    else request = requestAnimationFrame(advance);
+  }
+  request = requestAnimationFrame(advance);
+};
+select(0);
+window.trace = {run, select, adapter: adapter.info.description || adapter.info.architecture || adapter.info.vendor};
+addEventListener("pagehide", e => {
+  if (e.persisted) return;
+  pause();
+  target.close();
+  app.blood_free(ptr,bytes+16);
+  device.destroy();
+});
+</script>
+</html>

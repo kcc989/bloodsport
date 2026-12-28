@@ -62,6 +62,9 @@ or binary compatibility. Kits predating format 1 need repacking.
 
 ## Opt into graphics and physics hosts
 
+Follow the [Glider walkthrough](../examples/glider/README.md) to build
+and compare two independent applications from one archive.
+
 To build an external client that uses the Rapier solver and WebGPU
 triangle pass, add `--with-hosts` at pack time. This produces a format 2
 source archive. It requires explicit package selection on install.

@@ -1,0 +1,5 @@
+Package {
+    name: "sweep"
+    deps: [Dep {name: "gfx"}]
+    ffi: Ffi { symbols: ["trace_abi", "trace_run"] }
+}

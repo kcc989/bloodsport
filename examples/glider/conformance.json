@@ -1,0 +1,9 @@
+{
+    "name": "glider",
+    "packages": ["physics", "animation", "gfx"],
+    "frames": 120,
+    "scenarios": [
+        {"label": "Land", "capture": 90, "expect": [[0, 1, 65, 70], [90, 1, 303, 305]]},
+        {"label": "Relaunch", "capture": 90, "expect": [[68, 5, 210, 215], [90, 1, 142, 146]]}
+    ]
+}
