@@ -19,7 +19,7 @@ under `target/assets`. The script checks their [hashes](../../assets/rigs/sample
 builds offline and serves a temporary loopback site for the browser.
 Captures go to `target/animation-lock`. No original model is distributed here.
 
-[The Blood application](trace.blood) advances separate Rapier worlds
+[The Blood application](trace.blood.in) advances separate Rapier worlds
 using the same tick code in native and WASM builds. Each trial uses one
 20-tick right-foot stance at 60 Hz. A dynamic deck translates laterally at
 0.25 m/s. Ground probes select the support, and the caller advances its
