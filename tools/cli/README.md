@@ -324,3 +324,58 @@ in nanoseconds. The binary digest identifies the local build. Use identical
 inputs, toolchains and host conditions for comparisons.
 
 See [backend comparison and report aggregation](PARITY.md) for native/browser sampling, tolerance rules and rig captures.
+
+## Drive playable browser scenarios
+
+`play` launches only the adapter named on the command line. The suite contains
+a name, a trace schema, application commands and assertions in the same format
+as an observable project. No executable path is read from the suite. The
+runner passes commands to the adapter and evaluates expectations separately. Use a trusted adapter and review the chosen inputs.
+
+Build the [Launch](../../examples/interactive-platform/README.md) and
+[Relay](../../examples/relay/README.md) web applications first. These fixtures
+require Python Playwright and Pillow and launch local headless Chromium at
+`/usr/bin/chromium` with SwiftShader. They do not require a shared desktop.
+
+```sh
+examples/interactive-platform/build.sh
+examples/relay/build.sh
+cli=tools/cli/bloodsport
+players=tools/cli/players
+"$cli" play --adapter "$players/launch" --suite "$players/launch.json" \
+  --scenario jump --record target/jump.json --on-failure target/jump-failure
+"$cli" play --adapter "$players/relay" --suite "$players/relay.json" \
+  --scenario delivery --record target/delivery.json --on-failure target/delivery-failure
+"$cli" inspect target/delivery.json --stream mission.status
+"$cli" replay target/delivery.json --adapter "$players/relay"
+python3 tools/cli/test_play.py
+```
+
+Each tick here is one command and observation, independent of physics tick
+rate. Launch uses Space, focus loss, Tab, a touch tap and Stop. It reads the
+page tick counter and classifies the triangle's vertical position from
+actual canvas pixels. Relay uses Space and the resume, jump and reset
+buttons. It reads the application's status, jumps and tick attributes to
+check pausing, waiting at the crossing, delivery and reset. Neither adapter
+writes world state. The snapshots describe those visible observations only.
+Replay starts at the beginning and compares the resulting semantic events,
+without requiring identical browser frame timing.
+
+Choose fresh paths. `--record` saves a complete schema-validated trace even
+if a subsequent assertion fails. `--on-failure DIR` writes a bundle only
+when a complete valid trace fails an assertion. Initialization, transport
+and schema errors do not produce replayable traces. A bundle contains the
+selected case, trace and failure summary including the adapter file digest.
+It may contain sensitive recorded data. Inspect before sharing.
+
+```sh
+"$cli" inspect target/jump-failure/trace.json --stream scene.position
+"$cli" replay target/jump-failure/trace.json --adapter "$players/launch"
+"$cli" play --adapter "$players/launch" --suite target/jump-failure/case.json --scenario jump
+```
+
+Replay checks reproducibility, so it can succeed for a reproducible bug.
+The last command reruns the original assertions. The browser test omits
+the initial key press to prove that the runner catches a grounded triangle
+when a jump was expected. Offline CLI inspection and the optional MCP
+server never invoke a player.

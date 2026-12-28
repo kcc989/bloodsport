@@ -15,6 +15,7 @@ import frames
 import projects
 import parity
 import recordings
+import scenarios
 
 ROOT = Path(__file__).resolve().parents[2]
 # Each registration specifies its optional dependencies, command range and demo.
@@ -153,7 +154,15 @@ def main():
     diff.add_argument("--atol", type=float, default=0.0)
     summary = subs.add_parser("summarize", help="group benchmark and sampling reports by configuration")
     summary.add_argument("reports", type=Path, nargs="+")
+    play = subs.add_parser("play", help="drive a trusted adapter and check registered observations")
+    play.add_argument("--adapter", type=Path, required=True)
+    play.add_argument("--suite", type=Path, required=True)
+    play.add_argument("--scenario", required=True)
+    play.add_argument("--record", type=Path)
+    play.add_argument("--on-failure", type=Path, help="new folder for a failed assertion bundle")
     args = parser.parse_args()
+    if args.command == "play":
+        return scenarios.play(args, (*APPS, "dispatch"))
     if args.command == "summarize":
         return parity.aggregate(args.reports)
     if args.command == "sample":
@@ -167,6 +176,8 @@ def main():
     if args.command == "describe" and not args.project:
         print(json.dumps(dict(templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
                               project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
+                              players=sorted(path.stem for path in
+                                             Path(__file__).with_name("players").glob("*.json")),
                               sample_protocol=parity.FORMAT, samplers=sorted(
                                   path.name for path in Path(__file__).with_name("samplers").iterdir()
                                   if path.is_file() and not path.suffix),
@@ -254,6 +265,9 @@ def main():
             for sample in samples:
                 print(json.dumps(sample))
             return
+        if args.adapter and not config and trace.get("trace_schema"):
+            schema = trace["trace_schema"]
+            scenarios.validate_schema(schema)
         if config and trace.get("trace_schema") != schema:
             raise ValueError("trace schema differs from project registration")
         start = args.from_tick

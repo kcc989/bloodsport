@@ -1,0 +1,30 @@
+{
+  "name": "relay-page",
+  "trace_schema": {
+    "id": "relay.visible.v1",
+    "streams": {
+      "mission.status": {"kind":"event","type":"string","per_tick":true},
+      "mission.jumps": {"kind":"event","type":"integer","per_tick":true},
+      "mission.at_start": {"kind":"event","type":"boolean","per_tick":true},
+      "mission.stationary": {"kind":"event","type":"boolean","per_tick":true}
+    }
+  },
+  "scenarios": {
+    "delivery": {
+      "inputs": ["observe","start","pause","resume","jump","reset"],
+      "expect": [
+        {"tick":0,"stream":"mission.status","values":["Ready"]},
+        {"tick":1,"stream":"mission.status","values":["In transit"]},
+        {"tick":2,"stream":"mission.status","values":["Paused"]},
+        {"tick":2,"stream":"mission.stationary","values":[true]},
+        {"tick":3,"stream":"mission.status","values":["Jump to cross"]},
+        {"tick":3,"stream":"mission.stationary","values":[true]},
+        {"tick":4,"stream":"mission.jumps","values":[1]},
+        {"tick":4,"stream":"mission.status","values":["Delivered"]},
+        {"tick":5,"stream":"mission.status","values":["Ready"]},
+        {"tick":5,"stream":"mission.at_start","values":[true]},
+        {"tick":5,"stream":"mission.jumps","values":[0]}
+      ]
+    }
+  }
+}
