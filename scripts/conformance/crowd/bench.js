@@ -6,6 +6,11 @@ const params = new URLSearchParams(location.search);
 const count = Number(params.get("frames") ?? 60), warmup = 12;
 const requireValue = (ok, message) => { if (!ok) throw Error(message); };
 const now = () => performance.now();
+// Fingerprint the exact bytes sent to the GPU, independently of rasterization.
+async function fingerprint(...parts) {
+  const hash = await crypto.subtle.digest("SHA-256", await new Blob(parts).arrayBuffer());
+  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,"0")).join("");
+}
 
 async function load(name) {
   const response = await fetch(name);
@@ -137,7 +142,7 @@ async function main() {
     meterData = meter(device);
     const sample = reader(host,app,state,travel,modes.indexOf(mode),n);
     const samples = [];
-    const captures = [];
+    const captures = [], inputs = [];
     for (let tick = 0; tick < warmup + count + 1; tick++) {
       const capture = tick === 0 || tick === warmup+count;
       const before = app.crowd_allocs(), rust = solver.crowd_requests();
@@ -165,7 +170,18 @@ async function main() {
       requireValue(new Uint32Array(app.memory.buffer,view+100,1)[0] === active, "unexpected culling");
       target.submit(width,height,block(view,112),block(vertices,64),block(joints,active*nj*48));
       const submitted = now();
-      if (capture) captures.push(canvas.toDataURL());
+      if (capture) {
+        captures.push(canvas.toDataURL());
+        let visible = [block(joints,active*nj*48)];
+        if (scaled) {
+          // Leave out hidden characters, so that all and compact can match.
+          // The next tick selects again before it uses the view or IDs.
+          const shown = app.crowd_select(state,n,view,1,ids,n,1), row = nj*48;
+          const list = new Uint32Array(app.memory.buffer,ids,shown);
+          visible = [list, ...Array.from(list, (id,i) => block(joints+(scene==="all" ? id : i)*row,row))];
+        }
+        inputs.push(await fingerprint(block(view,112),block(vertices,64),...visible));
+      }
       const gpu = await meterData.read();
       const end = now();
       if (failure) throw failure;
@@ -188,7 +204,7 @@ async function main() {
     }
     const report = {adapter:{vendor,architecture,description,gpuName,isFallbackAdapter},
       count,warmup,width,height,shadow,mode,quality,scene,bodies:n,vertices:nv,triangles:ni/3,joints:nj,
-      initial_bytes:target.initialBytes, samples};
+      initial_bytes:target.initialBytes, inputs_sha256:inputs, samples};
     status.textContent = "Completed "+count+" timed frames";
     document.querySelector("pre").textContent = JSON.stringify(samples.at(-1),null,2);
     const bytes = host.save(app,state,n);

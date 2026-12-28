@@ -17,6 +17,12 @@ from playwright.sync_api import sync_playwright
 
 
 PROFILES = json.loads(Path(__file__).with_name("profiles.json").read_text())
+# Apple GPUs can shade neighbouring triangles in one 2x2 block. The flat
+# normals use screen derivatives, so a few facet edges vary between frames.
+APPLE_NOISE = 1 / 1000
+# Submitting 200 characters instead of 50 also changes which triangles share
+# a block. The GPU input hashes make this comparison exact, not the pixels.
+APPLE_SUBMISSION = 1 / 100
 CALLS = {"scalar": 201, "spatial": 152, "bulk": 52, "vectors": 126}
 
 
@@ -30,6 +36,20 @@ class Handler(SimpleHTTPRequestHandler):
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
+
+
+def changed(left, right):
+    """Count pixels where any channel differs."""
+    require(left.size == right.size and left.mode == right.mode, "different image formats")
+    channels = ImageChops.difference(left, right).split()
+    high = channels[0]
+    for channel in channels[1:]:
+        high = ImageChops.lighter(high, channel)
+    return sum(high.histogram()[1:])
+
+
+def noise_limit(image, apple, share=APPLE_NOISE):
+    return int(image.width * image.height * share) if apple else 0
 
 
 def summarize(report, frames, apple, quality="reference", mode="scalar", scene="original"):
@@ -107,6 +127,7 @@ def run(folder, frames, apple, output, quality, mode, scene="original"):
     require(state.startswith(b"BSPORT\0"), "missing Rapier save")
     (output / "state.bin").write_bytes(state)
     report["state_sha256"] = sha256(state).hexdigest()
+    require(len(report["inputs_sha256"]) == 2, "missing GPU input fingerprints")
     images = []
     for name, data in zip(["start.png", "end.png"], result["captures"], strict=True):
         png = base64.b64decode(data.split(",", 1)[1], validate=True)
@@ -128,21 +149,25 @@ def compare(folder, frames, apple, output, quality):
     reports = {mode: run(folder, frames, apple, output / mode, quality, mode) for mode in CALLS}
     scalar = reports["scalar"]
     save = (output / "scalar/state.bin").read_bytes()
+    noise = {}
     for mode, other in reports.items():
         if mode == "scalar":
             continue
-        for key in ("adapter", "browser", "build", "warmup", "count", "quality"):
+        for key in ("adapter", "browser", "build", "warmup", "count", "quality", "inputs_sha256"):
             require(scalar[key] == other[key], "inconsistent " + key)
         require(save == (output / mode / "state.bin").read_bytes(), "different final solver state")
         for name in ("start.png", "end.png"):
             with Image.open(output / "scalar" / name) as left, Image.open(output / mode / name) as right:
-                require(left.convert("RGBA").tobytes() == right.convert("RGBA").tobytes(),
-                        "different pixels in " + name)
+                count = changed(left.convert("RGBA"), right.convert("RGBA"))
+                limit = noise_limit(left, apple)
+                require(count <= limit, f"{count} different pixels in {mode}/{name}, limit {limit}")
+                noise.setdefault(mode, {})[name] = count
     result = {key: scalar[key] for key in ("build", "adapter", "browser", "system", "quality",
-              "count", "warmup", "changed_pixels", "state_sha256")}
-    result.update(state_bytes=len(save), **{k: r["summary"] for k, r in reports.items()})
+              "count", "warmup", "changed_pixels", "state_sha256", "inputs_sha256")}
+    result.update(state_bytes=len(save), pixels_from_scalar=noise, **{k: r["summary"] for k, r in reports.items()})
     (output / "comparison.json").write_text(json.dumps(result, indent=2) + "\n")
-    print("Identical initial and final RGBA captures and final solver bytes", result["state_sha256"])
+    print("Identical GPU inputs and final solver bytes", result["state_sha256"])
+    print("Pixels that differ from scalar", json.dumps(noise))
 
 
 def selection(folder, frames, apple, output, quality):
@@ -157,21 +182,25 @@ def selection(folder, frames, apple, output, quality):
             require(value == report[key], "inconsistent " + key)
         require((output / "all/state.bin").read_bytes() == (output / scene / "state.bin").read_bytes(),
                 "different solver save")
+        for before, after in zip(baseline["inputs_sha256"], report["inputs_sha256"], strict=True):
+            require((before != after) == (scene == "tiered"), "unexpected GPU inputs in " + scene)
     for scene, report in reports.items():
         delta = {}
         for name in ("start.png", "end.png"):
             with Image.open(output / "all" / name) as a, Image.open(output / scene / name) as b:
-                diff = ImageChops.difference(a.convert("RGB"), b.convert("RGB"))
-                high = ImageChops.lighter(ImageChops.lighter(diff.getchannel(0), diff.getchannel(1)),
-                                          diff.getchannel(2))
-                changed = sum(high.histogram()[1:])
-                require((changed > 0) == (scene == "tiered"), "unexpected image comparison")
-                delta[name] = changed
+                count = changed(a.convert("RGB"), b.convert("RGB"))
+                if scene == "tiered":
+                    require(count > 0, "tiered capture did not change")
+                else:
+                    limit = noise_limit(a, apple, APPLE_SUBMISSION)
+                    require(count <= limit, f"{count} different pixels in {scene}/{name}, limit {limit}")
+                delta[name] = count
         totals = {k: sum(row[k] for row in report["samples"]) for k in
                   ("blood_allocs", "rust_requests", "buffers", "textures", "bytes", "wasm_growth")}
-        result[scene] = dict(summary=report["summary"], totals=totals, changed_pixels=delta)
+        result[scene] = dict(summary=report["summary"], totals=totals, changed_pixels=delta,
+                             inputs_sha256=report["inputs_sha256"])
     (output / "selection.json").write_text(json.dumps(result, indent=2) + "\n")
-    print("200 bodies, identical solver state and full-rate captures", result["state_sha256"])
+    print("200 bodies, identical solver state and full-rate GPU inputs", result["state_sha256"])
 
 
 if __name__ == "__main__":
