@@ -1,0 +1,71 @@
+namespace cistern
+
+priv const SCHEMA: str = "cistern.v1"
+
+@derive(std.Json)
+priv struct Tank {
+    level: u64
+    spill: u64
+}
+
+@derive(std.Json)
+priv struct Sample {
+    rain: u64
+    draw: u64
+}
+
+@derive(std.Json)
+priv struct Step {
+    checkpoint: bs_replay.Checkpoint
+    snapshot: bs_replay.Snapshot
+    streams: Vec<bs_inspector.Observation>
+}
+
+/// Rain fills the tank before the owner draws water. Excess drains immediately.
+priv fn update(mut tank: Tank, sample: Sample) {
+    tank.level += sample.rain
+    if tank.level > 12 {
+        tank.spill += tank.level - 12
+        tank.level = 12
+    }
+    if sample.draw >= tank.level { tank.level = 0 }
+    else { tank.level -= sample.draw }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let req = std.json.decode<bs_replay.Request>(std.sys.Stdio.read_all_bytes(1048576)?.to_str()?)?
+    if req.start > 32 || req.commands.len() > 32 - req.start { return }
+    let tank = Tank { level: 0, spill: 0 }
+    if req.snapshot is .Some(saved) {
+        if bs_replay.restore<Tank>(saved, SCHEMA)? is .Some(restored) {
+            tank = restored
+        } else { return }
+    }
+    if tank.level > 12 || tank.spill > req.start * 32 { return }
+    let initial = bs_replay.state_hash(bs_replay.save(SCHEMA, tank))
+    std.sys.Stdio.write_out("${std.json.encode(initial)}\n")?
+    let previous = req.previous
+    for i in 0..req.commands.len() {
+        let tick = req.start + i
+        let sample = std.json.decode<Sample>(req.commands[i])?
+        if sample.rain > 32 || sample.draw > 32 { return }
+        update(mut tank, sample)
+        let snapshot = bs_replay.save(SCHEMA, tank)
+        let checkpoint = bs_replay.record_json(previous, tick, req.commands[i], snapshot)
+        previous = checkpoint.input_hash
+        let streams = [
+            bs_inspector.counter("water.stored", tick, tank.level.to_i64()),
+            bs_inspector.counter("water.spilled", tick, tank.spill.to_i64()),
+        ].to_vec()
+        let row = Step { checkpoint, snapshot, streams }
+        std.sys.Stdio.write_out("${std.json.encode(row)}\n")?
+    }
+}
+
+test "overflow precedes withdrawal" {
+    let tank = Tank { level: 10, spill: 0 }
+    update(mut tank, Sample { rain: 6, draw: 3 })
+    assert tank.level == 9 && tank.spill == 4
+    update(mut tank, Sample { rain: 0, draw: 12 })
+    assert tank.level == 0
+}

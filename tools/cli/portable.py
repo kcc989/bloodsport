@@ -17,7 +17,7 @@ HOSTS = ("graphics", "physics")
 PROTOCOL = "webgpu.v1"
 
 
-def create(folder, template):
+def create(folder, template, sources=ROOT):
     physics = template == "physics"
     source = ROOT / "examples" / ("interactive-platform" if physics else "draw")
     app = folder / "app"
@@ -38,14 +38,16 @@ def create(folder, template):
             shutil.copy(solver / file, folder / "solver")
     else:
         shutil.copy(source / "lib.blood", app)
-        manifest = (source / "package.blood").read_text().replace("../../packages/", "../packages/")
+        prefix = "../packages/" if sources == ROOT else "../sdk/packages/"
+        manifest = (source / "package.blood").read_text().replace("../../packages/", prefix)
         (app / "package.blood").write_text(manifest)
     hooks = hosts.install(source, web, physics)
-    shutil.copy(ROOT / "backends/gfx-web/triangle.js", web)
+    shutil.copy(sources / "backends/gfx-web/triangle.js", web)
     for file in ("LICENSE", "THIRD-PARTY-NOTICES.md", "src/linux/geometry.wgsl.inc"):
-        shutil.copy(ROOT / "vendor/bloodshot" / file, web)
+        shutil.copy(sources / "vendor/bloodshot" / file, web)
+    pins = dict(line.split("=", 1) for line in (sources / "vendor/bloodshot.lock").read_text().splitlines())
     (web / "SOURCE.txt").write_text(
-        "geometry.wgsl.inc from Bloodshot src/linux at 9cd73ba4589f3d5d78c5d4eebfe2b875b3bdcc96\n")
+        f"geometry.wgsl.inc from Bloodshot src/linux at {pins['revision']}\n")
     return (["packages/gfx"] + (["packages/input", "packages/physics"] if physics else []),
             dict(name=template, entry="launch" if physics else "draw", protocol=PROTOCOL,
                  module="scene" if physics else "draw", solver=physics, **hooks))

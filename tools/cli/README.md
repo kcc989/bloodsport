@@ -5,6 +5,9 @@ from API discovery to replay, and the [SDK guide](../../docs/SDK.md) for
 the source kit and its host requirements. The CLI lives in the checkout
 and can target a separate workspace.
 
+[Start from a source kit](walkthrough/README.md) with compiler-derived signatures,
+local checks and a timed checkout-to-audit exercise.
+
 [Compare telemetry invariants](AUDIT.md) across seeds, reduce a failure and
 verify the repair on the same inputs.
 

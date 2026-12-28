@@ -40,10 +40,17 @@ test "application chooses its catch-up limit" {
 
 def create(folder, template):
     folder.mkdir(parents=True)
+    print(json.dumps(populate(folder, template)))
+
+
+def populate(folder, template, archive=None):
     app = folder / "app"
     app.mkdir()
     if template in portable.HOSTS:
-        dependencies, config = portable.create(folder, template)
+        if archive:
+            import kit
+            members, provenance = kit.install(folder, archive, ["packages/gfx"], True)
+        dependencies, config = portable.create(folder, template, folder / "sdk" if archive else ROOT)
     elif template == "rail":
         dependencies = ["extras/clock", "extras/replay", "tools/inspector"]
         source = Path(__file__).with_name("rail")
@@ -88,7 +95,13 @@ def create(folder, template):
             properties=dict(advance=interval, delays=dict(type="array", items=interval, maxItems=256)))
         content = dict(schema="queue.content.v1", snapshot="dispatch.v1", fields=dict(advance=1))
         (folder / "content.json").write_text(json.dumps(content, indent=2) + "\n")
-    for dep in dependencies:
+    if archive:
+        if template not in portable.HOSTS:
+            import kit
+            members, provenance = kit.install(folder, archive, dependencies, False)
+        config["kit"] = provenance
+        dependencies = members
+    for dep in ([] if archive else dependencies):
         dest = folder / dep
         dest.mkdir(parents=True)
         for path in (ROOT / dep).iterdir():
@@ -101,7 +114,7 @@ def create(folder, template):
                                         for p in folder.rglob("*") if p.is_file())
     (folder / CONFIG).write_text(json.dumps(config, indent=2) + "\n")
     (folder / ".gitignore").write_text(".blood/\nsolver/target/\n")
-    print(json.dumps(config))
+    return config
 
 
 def isolate(folder, tmp):

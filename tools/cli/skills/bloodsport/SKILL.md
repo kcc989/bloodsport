@@ -15,6 +15,7 @@ and `docs/SDK.md` for the foundation source kit and host obligations.
 cli="$PWD/tools/cli/bloodsport"
 "$cli" describe
 "$cli" api
+"$cli" api --guide --package bs_clock --symbol bs_clock.advance
 "$cli" api --search bs_clock.advance --limit 3
 "$cli" api --examples --package bs_clock
 "$cli" api --package input --symbol input.decode
@@ -245,3 +246,12 @@ failed seed and timeline. Run `audit --replay` before editing and require
 `exact_failure: true` with exit 1. After editing use `--recheck` and rerun
 the original suite. Report the tested seeds, backend, budget and whether
 shortest subsequence status was proved within the failing prefix.
+
+## Select an audited source kit
+
+Run `bloodsport api --guide` for compiler-reported signatures, package
+requirements, direct examples and checks. Read host limitations before
+choosing a target. Use `describe` → `kit_templates` for the supported
+`new --kit` starters. Confirm installed paths with `api --guide --workspace
+PROJECT --package NAME`. Follow the [external consumer exercise](../../walkthrough/README.md)
+to verify the source lock, run and replay the app, and check telemetry.
