@@ -77,3 +77,15 @@ for (const split of [0,1,2]) {
   w.blood_free(ops,1280);
   w.blood_free(table,2048);
 }
+
+{
+  const table=w.blood_alloc(2048,16),ops=w.blood_alloc(1024,16),data=w.blood_alloc(8256,16);
+  new Uint8Array(w.memory.buffer,table,2048).fill(0);
+  measure("silk",(phase,index)=>{
+    const n=w.silk_plan(ops,32,data,2064,phase,1100+index*10,256,280,15);
+    if (!w.tile_validate(table,64,ops,n,data,phase===2?0:8256,4)) throw Error("Invalid particles");
+  });
+  w.blood_free(data,8256);
+  w.blood_free(ops,1024);
+  w.blood_free(table,2048);
+}

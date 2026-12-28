@@ -30,7 +30,7 @@ def key(sym):
 def verify(name,depth,ink):
     expected=(out/f"{name}.rgba").read_bytes()
     canopy=name.startswith("canopy-")
-    title="Canopy" if canopy else "Aperture" if name.startswith("dust-") else "Print layers"
+    title="Silk" if name.startswith("silk-") else "Canopy" if canopy else "Aperture" if name.startswith("dust-") else "Print layers"
     deadline=time.monotonic()+25
     while time.monotonic()<deadline:
         if proc.poll() is not None:
@@ -45,7 +45,13 @@ def verify(name,depth,ink):
             pixels=Image.frombytes("RGBA",(512,320),expected).convert("RGB")
             diff=ImageChops.difference(image.convert("RGB"),pixels)
             error=max(high for _,high in diff.getextrema())
-            if error<=(2 if canopy else 0):
+            # Compare the two software drivers after linear UNORM blending and
+            # sRGB encoding. Bound both sparse dark-channel outliers and drift.
+            match=error<=(2 if canopy else 0)
+            if title=="Silk":
+                mean=sum(i%256*n for i,n in enumerate(diff.histogram()))/(512*320*3)
+                match=error<=16 and mean<=0.05
+            if match:
                 image.save(out/f"window-{name}.png")
                 print(name,"max channel error",error)
                 return left,top
@@ -84,6 +90,14 @@ try:
     verify("dust-2","120,96","Step 1 .* 2560")
     key(ord("n"))
     verify("dust-3","120,96","Step 1 .* 0")
+    key(0xff1b)
+    assert proc.wait(timeout=10)==0
+    proc=subprocess.Popen([Path(__file__).with_name("native.sh"),"--silk"])
+    verify("silk-0","1100 ms","Flags 15")
+    key(ord("t"))
+    verify("silk-1","1100 ms","Flags 13")
+    key(ord("e"))
+    verify("silk-2","1100 ms","Flags 12")
     key(0xff1b)
     assert proc.wait(timeout=10)==0
 finally:

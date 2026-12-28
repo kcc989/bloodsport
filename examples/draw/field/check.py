@@ -131,6 +131,8 @@ with sync_playwright() as p:
     canopy_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
     import aperture_test
     aperture_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
+    import silk_test
+    silk_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
     assert not errors,errors
     browser.close()
 server.shutdown()

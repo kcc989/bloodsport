@@ -115,6 +115,12 @@ def verify(page,out,url):
       const failure=await invalid.submitChecked(ops,2,data,0,null);
       expect(failure.stage==="device" && failure.message && invalid.live===0);
       expect((await invalid.submitChecked(ops,2,data,0,null)).stage==="state");
+      const broken=create([`@compute @workgroup_size(1) fn cs() {
+  let bad = ;
+}`]);
+      const bad=await broken.submitChecked(ops,2,data,0,null);
+      expect(bad.stage==="device" && bad.diagnostics.some(d=>d.resource===1 && d.shader===0 &&
+        d.command===0 && d.line===2 && d.column>0 && d.type==="error") && broken.live===0);
       app.blood_free(data,10496);app.blood_free(ops,768);
       texture.destroy();
       device.destroy();

@@ -207,7 +207,7 @@ priv fn preflight(mut table:[Command],ops:[Command],bytes:u32,shaders:u32,payloa
                     } else {
                         if ((state&512)!=0)!=((pass.args[2]&256)!=0) { return false }
                         if pass.args[1]!=0 && (state&384)==0 &&
-                            (state>>10u32)!=next[(pass.args[1]%64).to_u64()].args[2] { return false }
+                            ((state>>10u32)&3)!=next[(pass.args[1]%64).to_u64()].args[2] { return false }
                         if ((state&8)!=0)!=(pass.id!=0) || ((state&16)!=0)!=(pass.args[0]!=0 && (pass.args[2]&64)==0) ||
                             ((state&64)!=0)!=((pass.args[2]&64)!=0) ||
                             ((state&384)!=0)!=((pass.args[2]&128)!=0) ||

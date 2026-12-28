@@ -1,0 +1,99 @@
+namespace field
+
+/// The application supplies an absolute time in milliseconds, emitter
+/// location and material switches. No state is retained between samples.
+@export("silk_plan")
+pub fn silk(mut ops:[gfx.Command],mut data:[u32],phase:u32,ms:u32,x:u32,y:u32,flags:u32) -> u32 {
+    if ops.len<32 || data.len<2064 || phase>2 || x>=512 || y>=320 || flags>15 { return 0 }
+    if phase==0 {
+        if mesh(mut data,0)==0 { return 0 }
+        for i in 0..4 { data[i]=0 }
+        // Pixel-art cutout with transparent corners, supplied by the caller.
+        for j in 0..16 {
+            for i in 0..16 {
+                let a=if i<8 {7-i} else {i-8}
+                let b=if j<8 {7-j} else {j-8}
+                data[128+16*j+i]=if a+b>7 {0u32} else if a+b==7 || a+b<=1 {0xff82d9ff}
+                    else if a==b || a==0 || b==0 {0xffdfefea} else {0xc0874220}
+            }
+        }
+        ops[0]=gfx.vertex_buffer(1,136)
+        ops[1]=gfx.index_buffer(2,192)
+        ops[2]=gfx.buffer(3,gfx.BufferDesc {bytes:16,uniform:true})
+        ops[3]=gfx.buffer(4,gfx.BufferDesc {bytes:48,uniform:true})
+        ops[4]=gfx.depth_texture(5,128,80)
+        ops[5]=gfx.comparison_sampler(6,gfx.SamplerDesc {linear:true},.LessEqual)
+        ops[6]=gfx.sampled_texture(7,gfx.MipChain {width:16,height:16,format:.SRGB8,levels:1,source:512})
+        ops[7]=gfx.color_texture(8,512,320)
+        ops[8]=gfx.buffer(9,gfx.BufferDesc {bytes:16,uniform:true})
+        ops[9]=gfx.buffer(10,gfx.BufferDesc {bytes:8192})
+        ops[10]=gfx.buffer(11,gfx.BufferDesc {bytes:8192})
+        ops[11]=gfx.indirect_buffer(12,16)
+        ops[12]=gfx.pass_pipeline(13,gfx.PassPipeline {shader:0,depth:true,depth_only:true,
+            offscreen:true,layout:gfx.VertexLayout {stride:8,first:2}})
+        ops[13]=gfx.typed_group(14,gfx.BindDesc {pipeline:13,resources:[3,0,0,0]},[.Uniform,.Empty,.Empty,.Empty])
+        ops[14]=gfx.pass_pipeline(15,gfx.PassPipeline {shader:1,offscreen:true})
+        ops[15]=gfx.shadow_material(16,gfx.ShadowMaterial {pipeline:15,depth:5,comparison:6,albedo:7,uniform:4})
+        ops[16]=gfx.compute_pipeline(17,2)
+        ops[17]=gfx.typed_group(18,gfx.BindDesc {pipeline:17,resources:[9,10,11,12]},[.Uniform,.Storage,.Storage,.Indirect])
+        ops[18]=gfx.pass_pipeline(19,gfx.PassPipeline {shader:2,offscreen:true,premultiplied:true})
+        ops[19]=gfx.typed_group(20,gfx.BindDesc {pipeline:19,resources:[9,11,0,0]},[.Uniform,.Storage,.Empty,.Empty])
+        ops[20]=gfx.render_pipeline(21,3)
+        ops[21]=gfx.typed_group(22,gfx.BindDesc {pipeline:21,resources:[8,0,0,0]},[.Sample2D,.Empty,.Empty,.Empty])
+        ops[22]=gfx.upload(1,0,16,136)
+        ops[23]=gfx.upload(2,0,152,192)
+        ops[24]=gfx.upload(3,0,0,16)
+        ops[25]=gfx.finish()
+        return 26
+    }
+    if phase==2 {
+        for i in 0..22 { ops[i]=gfx.dispose(22-i.to_u32()) }
+        ops[22]=gfx.finish()
+        return 23
+    }
+    let system=gfx.ParticleSystem {
+        seed:174,rate:if (flags&1)!=0 {72} else {0},life_ns:1600000000,life_random:0.35
+        origin:gfx.ParticleVec3 {x:x.to_f32(),y:y.to_f32()}
+        gravity:gfx.ParticleVec3 {y:330.0},speed:370.0,speed_random:0.32,spread_deg:54.0,drag:0.25
+        size:gfx.ParticleCurve {start:3.0,mid:9.0,end:1.0}
+        opacity:gfx.ParticleCurve {start:0.88,mid:0.74,end:0.0}
+        color:gfx.ParticleGradient {
+            start:gfx.ParticleColor {r:1.0,g:0.84,b:0.35}
+            mid:gfx.ParticleColor {r:1.0,g:0.28,b:0.10}
+            end:gfx.ParticleColor {r:0.1,g:0.86,b:1.0}
+        }
+    }
+    let particles=[gfx.ParticleInst.zero();128]
+    let count=try { system.eval_into(ms.to_u64()*1000000,mut particles)? } catch {
+        gfx.ParticleCapacity {required,available} => return 0
+    }
+    let view=gfx.ParticleView {width:512,height:320,streak_s:if (flags&2)==0 {0.0} else {0.085}}
+    if !gfx.pack_particles(mut data,view,particles[0..count],8208) { return 0 }
+    if !gfx.pack_decal(mut data[2052..2060],gfx.Decal {center:[256.0,160.0],size:[184.0,184.0],
+        radians:(ms%12000).to_f32()*0.0005235988,opacity:if (flags&4)==0 {0.0} else {0.74}}) { return 0 }
+    data[2060]=x
+    data[2061]=y
+    data[2062]=flags&8
+    data[2063]=0
+    ops[0]=gfx.upload(9,0,0,16)
+    ops[1]=gfx.upload(4,0,8208,48)
+    let n=2u64
+    if count>0 {
+        ops[n]=gfx.upload(10,0,16,64*count.to_u32())
+        n=n+1
+    }
+    ops[n]=gfx.dispatch(gfx.Dispatch {group:18,x:1})
+    ops[n+1]=gfx.begin_depth(gfx.DepthAttachment {target:5})
+    if (flags&8)!=0 {
+        ops[n+2]=gfx.draw_indexed(gfx.IndexedPass {group:14,vertices:1,indices:2,count:48,instances:15,depth:5})
+        n=n+1
+    }
+    ops[n+2]=gfx.end_pass()
+    ops[n+3]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:8}})
+    ops[n+4]=gfx.render(gfx.Render {group:16,vertices:3})
+    ops[n+5]=gfx.draw_indirect(20,gfx.Indirect {buffer:12})
+    ops[n+6]=gfx.end_pass()
+    ops[n+7]=gfx.render(gfx.Render {group:22,vertices:3})
+    ops[n+8]=gfx.finish_at(512,320)
+    n.to_u32()+9
+}

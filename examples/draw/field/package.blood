@@ -1,5 +1,5 @@
 Package {
     name: "field"
     deps: [Dep { name: "gfx" }]
-    ffi: Ffi { symbols:["field_plan","field_validate","tile_plan","tile_validate","tile_support","graph_plan","press_plan","canopy_mesh","canopy_plan","dust_seed","dust_plan"] }
+    ffi: Ffi { symbols:["field_plan","field_validate","tile_plan","tile_validate","tile_support","graph_plan","press_plan","canopy_mesh","canopy_plan","dust_seed","dust_plan","silk_plan"] }
 }

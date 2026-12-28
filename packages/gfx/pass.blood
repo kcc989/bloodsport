@@ -29,6 +29,7 @@ pub struct PassPipeline {
     pub depth_format:DepthFormat = .Float32
     pub cull_back:bool = false
     pub alpha:bool = false
+    pub premultiplied:bool = false
     pub two_groups:bool = false
     pub offscreen:bool = false
     pub dual:bool = false
@@ -43,6 +44,7 @@ pub fn pass_pipeline(id:u32,d:PassPipeline) -> Command {
     if d.dynamic && d.two_groups { return Command {} }
     let p=indexed_pipeline(id,IndexedPipeline {shader:d.shader,layout:d.layout,depth:d.depth,
         cull_back:d.cull_back,alpha:d.alpha,two_groups:d.two_groups})
+    if d.premultiplied { p.args[4]=p.args[4]|4100 }
     if d.offscreen { p.args[4]=p.args[4]|8 }
     if d.dual { p.args[4]=p.args[4]|16 }
     if d.dynamic { p.args[4]=p.args[4]|32 }
