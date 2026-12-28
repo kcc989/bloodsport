@@ -17,6 +17,47 @@ ORIGIN = "http://terrain.invalid/"
 ASSETS = {ORIGIN + name: WEB / name for name in ("sandbox.html", "terrain.bpsc", "drop.wasm", "solver.wasm")}
 SCHEMA = "terrain.contacts.v2"
 
+# Dedicated worker receives only an ImageBitmap snapshot. Each in-flight
+# request owns one bitmap and encoding target, bounded by the host semaphore.
+WORKER = """() => {
+    const source = `
+        onmessage = async ({data: {index, bitmap}}) => {
+            try {
+                const target = new OffscreenCanvas(bitmap.width, bitmap.height);
+                target.getContext("bitmaprenderer").transferFromImageBitmap(bitmap);
+                const blob = await target.convertToBlob({type:"image/png"});
+                if (!blob || blob.size > 8388608) throw Error("invalid canvas PNG");
+                const start = performance.now();
+                const png = new FileReaderSync().readAsDataURL(blob).split(",")[1];
+                postMessage({index, png, conversion: performance.now()-start});
+            } catch (e) {
+                postMessage({index, error: String(e)});
+            } finally { bitmap.close(); }
+        };
+    `;
+    const url = URL.createObjectURL(new Blob([source], {type:"text/javascript"}));
+    const worker = new Worker(url);
+    URL.revokeObjectURL(url);
+    const jobs = new Map();
+    worker.onmessage = ({data}) => {
+        const job = jobs.get(data.index);
+        jobs.delete(data.index);
+        if (data.error) job.reject(Error(data.error));
+        else job.resolve(data);
+    };
+    worker.onerror = () => {
+        for (const job of jobs.values()) job.reject(Error("canvas worker failed"));
+        jobs.clear();
+    };
+    window.encodeCanvas = async (index, canvas) => {
+        const bitmap = await createImageBitmap(canvas);
+        return new Promise((resolve, reject) => {
+            jobs.set(index, {resolve, reject});
+            worker.postMessage({index, bitmap}, [bitmap]);
+        });
+    };
+}"""
+
 # Each Step handler and observation runs synchronously up to the first await.
 # toBlob snapshots the bitmap at invocation. New input can proceed during PNG encoding.
 CAPTURE = """async ([index, body, surface, steps, push]) => {
@@ -40,6 +81,10 @@ CAPTURE = """async ([index, body, surface, steps, push]) => {
         const png = canvas.toDataURL("image/png").split(",")[1];
         if (!png || png.length > 11184812) throw Error("invalid canvas PNG");
         return [frame, values, png, [stepped-begin, performance.now()-stepped, 0]];
+    }
+    if (window.encodeCanvas) {
+        const {png, conversion} = await window.encodeCanvas(index, canvas);
+        return [frame, values, png, [stepped-begin,Math.max(0, performance.now()-stepped-conversion),conversion]];
     }
     let encoded;
     const png = await new Promise((resolve, reject) => {
@@ -142,11 +187,13 @@ async def run(depth):
             # Prime PNG encoding and transfer with the initial state, without any input or step.
             await page.evaluate("() => { window.captureTerrain = " + CAPTURE + " }")
             await page.evaluate("enabled => { window.immediatePNG = enabled }", depth == 2)
-            initial = await page.evaluate("() => window.captureTerrain([-1,2,0,0,false])")
+            if depth == 4:
+                await page.evaluate(WORKER)
+            initial = await asyncio.wait_for(page.evaluate("() => window.captureTerrain([-1,2,0,0,false])"), 15)
             if initial[0] != 0:
                 raise ValueError("warm-up advanced simulation")
             metadata = dict(provenance(browser.version), renderer="Chromium sandbox canvas",
-                            pipeline=depth, readback="toDataURL" if depth == 2 else "toBlob",
+                            pipeline=depth, readback={2:"toDataURL",3:"toBlob",4:"worker"}[depth],
                             driver_request="SwiftShader", source="terrain canvas")
             metadata["sha256"].pop("browser.py")
             metadata["sha256"]["canvas_pipe.py"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()

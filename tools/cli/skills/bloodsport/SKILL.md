@@ -20,6 +20,10 @@ cli="$PWD/tools/cli/bloodsport"
 "$cli" api --package input --symbol input.decode
 ```
 
+For a complete regression exercise, run the [Harbour Line walkthrough](../../rail/DEBUG.md).
+Use repeated `--select STREAM` on timeline or breakpoint inspection to keep
+large event payloads out of the response. The original trace stays intact.
+
 Search returns public signatures, docs and direct example consumers of
 matched packages. Verify actual use in source. For a standalone observable
 world, follow [Night Rail](../../rail/README.md). Use `test --scenario crossing

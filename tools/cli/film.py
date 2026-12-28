@@ -33,7 +33,8 @@ def write(folder, requests, trace, fps, count, depth, offline):
         unique.add((image.size, decoded))
         row = dict(tick=i, size=image.size, png_sha256=digest, rgba_sha256=decoded,
                    start_ns=start, received_ns=end, latency_ns=end-start,
-                   state_hash=trace["ticks"][i]["state_hash"])
+                   state_hash=trace["ticks"][i]["state_hash"],
+                   input_hash=trace["ticks"][i]["input_hash"])
         if not offline:
             deadline = (i+1) * 10**9 // fps
             row.update(deadline_ns=deadline, late_ns=max(0, end-deadline))
