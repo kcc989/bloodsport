@@ -112,3 +112,38 @@ python3 -c 'import json; print(json.dumps([1,2,0,1]*2500))' > commands.json
 tools/cli/bloodsport run --example custom-world --inputs commands.json --record large.json
 tools/cli/bloodsport replay large.json
 ```
+
+## Native draw capture and comparison
+
+Use [draw's native setup](../../examples/draw/README.md) with WGPU_HOME exported
+and Pillow (tested 13.0.0). Build after pulling changes to the capture program.
+
+```sh
+examples/draw/build.sh
+tools/cli/bloodsport capture --output target/take1
+tools/cli/bloodsport capture --output target/take2 --inputs target/take1/manifest.json
+tools/cli/bloodsport compare target/take1 target/take2
+python3 tools/cli/test_capture.py
+```
+
+Supply a new output directory. The optional input file accepts a manifest or
+a JSON array of 1–256 integer pixel pairs such as `[[320,200],[160,200]]`.
+Each pair drives a separate native Blood draw and blocking wgpu readback.
+Expect up to 250 MiB of temporary raw data for 256 frames plus PNG storage.
+The manifest preserves frame order, pointer coordinates, the SHA-256 of their
+compact JSON array, adapter name and type, per-frame nanoseconds from before
+the application draw through mapped readback, and SHA-256 of decoded pixels.
+Timing includes CPU submission and waiting, excludes disk and PNG processing,
+and does not measure display cadence or isolated GPU execution.
+
+Each distinct 640×400 RGBA8 buffer gets one lossless PNG named by digest.
+Recording decodes each PNG and checks it against the source bytes. Compare
+requires matching inputs, verifies both sets of decoded hashes, ignores timing
+and reports exact changed-pixel counts per differing frame (including alpha).
+Differences or invalid captures exit nonzero. Different renderers may round
+colors differently.
+
+The [recorded pair](evidence/draw/manifest.json) used Linux x86-64, Blood
+0.0.25, Clang 19.1.7, wgpu-native v29.0.1.1 and Mesa 25.0.7 llvmpipe **CPU
+software rendering**. Replaying both inputs produced zero differing pixels
+on that machine. No hardware GPU or presentation rate was measured.

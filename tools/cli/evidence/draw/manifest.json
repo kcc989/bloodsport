@@ -1,0 +1,31 @@
+{
+  "format": "bloodsport.draw.rgba8.v1",
+  "size": [
+    640,
+    400
+  ],
+  "renderer": "llvmpipe (LLVM 19.1.7, 256 bits)",
+  "adapter_type": "cpu",
+  "inputs": [
+    [
+      320,
+      200
+    ],
+    [
+      160,
+      200
+    ]
+  ],
+  "inputs_sha256": "b3f89d94b437e8c59534f24f387180be58a347e9cbcfc55162909c3aa8d04337",
+  "frames": [
+    {
+      "rgba_sha256": "665a37fea8c9839162bda1ea5527613c80c017ed2a697a38a7a0793ca0969dc2",
+      "draw_through_readback_ns": 51968175
+    },
+    {
+      "rgba_sha256": "4ba78e273cdf44717617725eae91102176927cd2daddebf66907379781155a97",
+      "draw_through_readback_ns": 953031
+    }
+  ],
+  "unique_decoded_frames": 2
+}

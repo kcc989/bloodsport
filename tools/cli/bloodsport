@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 import adapters
+import frames
 
 ROOT = Path(__file__).resolve().parents[2]
 # Each registration specifies its optional dependencies, command range and demo.
@@ -104,7 +105,19 @@ def main():
     mode.add_argument("--snapshot", type=int, help="show post-tick snapshot")
     inspect.add_argument("--ticks", default="0:99999", help="inclusive start:end")
 
+    capture = subs.add_parser("capture")
+    capture.add_argument("--output", type=Path, required=True)
+    capture.add_argument("--inputs", type=Path, help="pointer pairs JSON or prior manifest.json")
+    compare = subs.add_parser("compare")
+    compare.add_argument("baseline", type=Path)
+    compare.add_argument("candidate", type=Path)
+
     args = parser.parse_args()
+    if args.command == "capture":
+        frames.capture(args.output, args.inputs)
+        return
+    if args.command == "compare":
+        sys.exit(frames.compare(args.baseline, args.candidate))
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         if args.command in ("check", "test"):
@@ -172,5 +185,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, TypeError, KeyError, OSError, subprocess.CalledProcessError) as err:
+    except (ValueError, TypeError, KeyError, ImportError, OSError, subprocess.CalledProcessError) as err:
         sys.exit(f"bloodsport: {err}")
