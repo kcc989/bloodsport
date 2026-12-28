@@ -4,15 +4,12 @@ Try the [jump regression exercise](JUMP.md) for a scripted
 source-kit edit, cross-host replay and verified repair.
 
 Use a trusted SDK checkout on Linux x86-64. Install Python 3.10+, Clang
-and wasm-ld (tested with LLVM 19), rustup, Git, curl, shasum and tar.
-The first locked Cargo build needs registry access unless the crates
-are cached. For the interactive client use a WebGPU browser.
+and wasm-ld (tested with LLVM 19), Git, curl, shasum and tar.
+For the interactive client use a WebGPU browser.
 
 ```sh
 scripts/bootstrap.sh
 export PATH="$PWD/.tools/blood:$PATH"
-rustup toolchain install 1.95.0 --profile minimal
-rustup target add --toolchain 1.95.0 wasm32-unknown-unknown
 cli="$PWD/tools/cli/bloodsport"
 installer="$PWD/scripts/sdk.py"
 lab="$(mktemp -d)"
@@ -44,29 +41,24 @@ require their explicit tool paths.
 ## Verify the build
 
 The CLI installs the triangle graphics adapter, input, physics and
-`platform_web`. The registry resolves `platform` transitively. The web
-input adapter, shader and solver sources come from the archive. The
+`platform_web`. The registry resolves bbox3d and `platform` transitively. The web
+input adapter and shader sources come from the archive. The
 editable scene, inspection hooks and build helper come from the trusted
 CLI. Use matching revisions. The installer audits against the archive
 before publishing the project. The generated build checks every SDK file
 against the selection digest in `bloodsport.json`. This detects accidental
 damage. The reference for an independent audit is the trusted archive.
 
-The installed bridge lives at `launch/sdk/backends/physics-rapier/`.
-The starter pins Blood 0.0.25 and Rust/Cargo 1.95.0. Cargo builds with
-`--locked --release` using the installed lockfile, including rapier3d
-0.22.0 on the tested revision. The lockfile pins crate checksums.
-Builds use `launch/target/` by default. Keep any custom `CARGO_TARGET_DIR`
-outside `launch/sdk/` and use a separate clean target when comparing builds.
+Physics and its engine, bbox3d, are Blood packages. They compile into the
+application, so there is no separate solver file.
 
-| Target | Export | How the solver is used |
-| --- | --- | --- |
-| Linux | `libscene.so`, `scene.h`, `libbloodsport_rapier.a` | The shared library links the static archive. The archive is included for inspection or separate linking. |
-| Browser | `scene.wasm`, `solver.wasm`, HTML, JS, shader and notices | The page loads the solver first and provides its exports to the app. |
+| Target | Export |
+| --- | --- |
+| Linux | `libscene.so`, `scene.h` |
+| Browser | `scene.wasm`, HTML, JS, shader and notices |
 
 Both directories include `solver-build.json`. Check the kit revision,
-tool versions, Cargo lock digest, Rapier version and crate checksum,
-and the actual solver and application SHA-256 values. Host toolchains
+tool versions and the application SHA-256 values. Host toolchains
 and paths can affect compiled bytes. Preserve upstream notices and
 review distribution terms before sharing artifacts.
 
@@ -74,15 +66,10 @@ review distribution terms before sharing artifacts.
 
 - If the installer reports unavailable packages, repack with `--with-hosts`.
   A failed selection leaves the requested project directory unused.
-- For a missing target, run the rustup target command above. Check for an
-  overriding `RUSTUP_TOOLCHAIN` and rerun `doctor`. A registry download
-  failure can be retried with `cargo fetch --locked --manifest-path
-  launch/sdk/backends/physics-rapier/Cargo.toml` using the pinned toolchain.
 - If verification reports a missing or changed SDK file, run the archive
   audit above to identify it. Create a fresh project from the same archive,
   then transfer your application edits. Keep the old project until you
-  verify the repair. Avoid editing checksums or copying a solver binary
-  from another revision. Re-record build-specific checkpoints after changes.
+  verify the repair. Avoid editing checksums. Re-record build-specific checkpoints after changes.
 
 ## Repeat the integration checks
 

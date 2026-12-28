@@ -434,7 +434,7 @@ actual pose at entry and at exit. Treat failed casts as unresolved. A clear
 cast covers only the given piecewise-linear motion against that snapshot.
 Repeat as needed when obstacles, body poses or topology change. Use a fresh
 passage after replanning. See [Lockgate](../../examples/lockgate/README.md#off-mesh-capsule-sweeps)
-for an explicit cancel and retry policy using Rapier.
+for an explicit cancel and retry policy with physics.
 
 For a translating obstacle, supply a predicted displacement for the same
 time span as the mover to `physics.World.sweep_moving`. Rebase the query on
@@ -769,7 +769,7 @@ Obstacle avoidance radius affects local steering. Neither overrides
 the baked clearance or tests that a body fits through an authored link.
 Check contacts in the application's own physics integration, especially
 near voxel boundaries. The [Lockgate clearance test](../../examples/lockgate/README.md#capsule-clearance-profiles)
-compares four size choices against real Rapier bodies.
+compares four size choices against real physics bodies.
 
 ### Optional signed speed limits
 
@@ -788,7 +788,7 @@ is linear in steps up to the caller's budget with constant scratch space.
 This estimate excludes reaction delay, contacts and external forces.
 
 [Lockgate braking](../../examples/lockgate/README.md#braking-and-recovery)
-compares forecasts to measured Rapier motion. The application owns the
+compares forecasts to measured physics motion. The application owns the
 speed target, cancellation, retreat and subsequent replan.
 
 ### Scheduled moves between stops

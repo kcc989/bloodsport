@@ -11,15 +11,14 @@ socket-to-target distance over all 20 ticks.
 
 ## Reproduce
 
-Run `examples/animation/lock.sh` on Linux. Use Blood 0.0.25, Cargo with
-the locked Rapier dependencies cached and the wasm32-unknown-unknown
-target installed, Python 3, Pillow 12.1+, Playwright and Chromium at
+Run `examples/animation/lock.sh` on Linux. Use Blood 0.0.25, LLVM 19,
+Python 3, Pillow 12.1+, Playwright and Chromium at
 `/usr/bin/chromium`. Supply the pinned CesiumMan.glb and RiggedFigure.glb
 under `target/assets`. The script checks their [hashes](../../assets/rigs/samples.sha256),
 builds offline and serves a temporary loopback site for the browser.
 Captures go to `target/animation-lock`. No original model is distributed here.
 
-[The Blood application](trace.blood.in) advances separate Rapier worlds
+[The Blood application](trace.blood.in) advances separate physics worlds
 using the same tick code in native and WASM builds. Each trial uses one
 20-tick right-foot stance at 60 Hz. A dynamic deck translates laterally at
 0.25 m/s. Ground probes select the support, and the caller advances its
@@ -70,7 +69,7 @@ or end-to-end frame rate estimate follows from this test.
 
 The [second trial](terrain.blood.in) uses a 0.15 radian incline rotating at
 0.7 rad/s around world Y and translating at 0.15 m/s. The application probes
-each socket with a filtered Rapier ray and transports each acquired point
+each socket with a filtered ray and transports each acquired point
 by its own rigid displacement. It rechecks the surface height and normal
 every tick. Contact signals are explicit test windows on ticks 0–11 and
 4–15, with four-tick smoothstep ramps and five ticks of full overlap.

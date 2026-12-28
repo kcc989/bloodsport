@@ -199,7 +199,7 @@ test "capsule step height is opt-in and mask excludes obstacles" {
     assert trace.movement.displacement.x == climb.displacement.x && trace.samples.len()==climb.contacts.len()
     assert trace.samples[0].collider.owner()==curb && trace.samples[0].applied.x<1.0
     assert trace.samples[0].normal.x < -0.9 && (trace.samples[0].point.x-1.0).abs()<0.005
-    // The full capsule must clear the edge. Rapier consumes travel on the rise.
+    // The full capsule must clear the edge. The rise uses up some of the travel.
     assert climb.displacement.x > 1.25 && climb.displacement.x <= travel.x
     assert climb.displacement.y >= 0.29 && climb.displacement.y <= 0.41
     let top = Vector { x: climb.displacement.x, y: start.y + climb.displacement.y }

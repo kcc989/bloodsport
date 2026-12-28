@@ -4,14 +4,14 @@ A headless application moves a dynamic ball across a 40 m deck
 and back. The application owns the 60 Hz clock, five geometry chunks,
 two resident tiles, speed policy and body handles. The native build uses
 `physics`, `bloodsport.nav` and `assets`. The installer checks that
-`bnav` and `bloodshot` are their only additional packages and that only the
-solver has FFI access. This path installs no browser package.
+`bnav` and `bloodshot` are their only additional packages and that no
+package has FFI access. This path installs no browser package.
 
 ## Install and run
 
 Use Linux x86-64 with the [Blood toolchain prerequisites](../../../README.md#run-the-first-example),
-GNU coreutils, nm, Rust and Cargo. The native Python driver uses
-the standard library. The first build downloads locked Cargo dependencies.
+GNU coreutils and nm. The native Python driver uses
+the standard library.
 Run from the repository root with a new destination.
 
 ```sh
@@ -36,20 +36,18 @@ export PATH="$PWD/.tools/blood:/usr/lib/llvm-19/bin:$PATH"
 ## Compare with Chromium
 
 For an independent two-target project, add Python Playwright,
-Chromium with WebAssembly Promise Integration (JSPI), and Rust's
-`wasm32-unknown-unknown` target. Use `CHROMIUM` to override
+Chromium with WebAssembly Promise Integration (JSPI). Use `CHROMIUM` to override
 `/usr/bin/chromium`. The optional build adds no package.
 From the repository root, choose a fresh destination.
 
 ```sh
-rustup target add wasm32-unknown-unknown
 scripts/conformance/causeway/install.sh ../paired-causeway --web
 python3 ../paired-causeway/browser.py --soak 500 > ../paired-causeway/soak.json
 ```
 
 The [browser builder](build-web.sh) compiles the same Blood loop and
 [navigation code](lane.blood) with the [browser transport](browser.blood.in).
-It also builds the Rapier WASM solver. After editing the application, run `./build.sh`,
+After editing the application, run `./build.sh`,
 `./build-web.sh` and `python3 browser.py` inside the external project with
 Blood on PATH.
 

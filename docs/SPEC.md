@@ -41,7 +41,7 @@ The SDK provides capabilities, not application policy. The composition root choo
               Backend-specific adapter packages
        native C ABI / platform services | browser WASM / JS
                           |
-   Vendored Bloodshot + Blood packages / wgpu / Rapier or Jolt / OS / browser
+   Vendored Bloodshot + Blood packages / wgpu / bbox3d / OS / browser
 ```
 
 Lower layers never depend on the optional utilities or applications. Every optional utility consumes explicit inputs and returns output or mutates caller-owned state. Applications select concrete adapters by composition and may write their own. A backend can expose its advanced features through an extension package without making the cross-platform API dishonest.
@@ -72,7 +72,6 @@ bloodsport/
     gfx-window/      draws in an SDL window with gfx-native
     gfx-native/      native graphics in Blood on bgpu
     gfx-web/         browser WebGPU adapter; WebGL2 capability fallback
-    physics-rapier/  browser/native adapters
     physics-jolt/    evaluation candidate, independent optional package
     anim-ozz/        skeletal sampling adapter if selected
     platform-native/ desktop window/input/audio services
@@ -116,7 +115,7 @@ Bloodshot organizes its code into dependency-ordered batches; its early core con
 | `src/character/rig/`, `solve/`, `motion/`, `mesh/`, `eval/` | Rig definitions, sampling, skeletal/IK solvers, skinning, locomotion building blocks | Prioritize direct reuse and benchmark multiple rigs; retain independent application time and motion inputs. |
 | `src/scene/`, `src/shading/` | Lights, camera math, material descriptors, GPU packets, shaders | Reuse data and calculations; adapt submission and real-time shading as needed. |
 | `src/sim/particles/`, `pyro/`, `deform/`, `xpbd/` and related solvers | Optional effects, cloth, deformation, fluids and procedural simulation | Selectively reuse kernels that meet interactive budgets; expose explicit step/state or offline cache, not mandatory film evaluation. |
-| `src/sim/rigid/` | Existing rigid-body implementation | Test it against the required collision, query, step, constraint and performance contract; prefer a mature Rapier/Jolt binding for the default general-purpose solver unless evidence supports reuse. |
+| `src/sim/rigid/` | Existing rigid-body implementation | Test it against the required collision, query, step, constraint and performance contract; the default solver is packages/bbox3d. |
 | `src/audio/` and upstream Blood `pkg/audio`, `pkg/sfx` | Buffers, sound synthesis and mixing primitives | Reuse; add low-latency device/streaming adapters and application-controlled scheduling. |
 | `src/mac/`, `src/linux/`, `src/win/`, `src/gpu/`, `src/host/ffi/` | Native GPU setup, resource/ABI conventions and platform adapters | Reuse compatible host infrastructure rather than writing another platform layer first. Remove offline-only synchronization from the interactive hot path as appropriate. |
 | `src/verify/`, `src/host/capture/`, `src/host/measure/` | Visual QA, frame extraction, diagnostics, profiling and recording | Adapt to application-registered observations and real-time capture. |
@@ -230,6 +229,8 @@ As part of the Bloodshot interactive proof, bring up native and browser GPU subm
 
 Reuse a mature solver. Initial candidate [Rapier](https://rapier.rs/) provides JS/WASM and C APIs. [Jolt](https://github.com/jrouwe/JoltPhysics) is an alternative with [JoltPhysics.js](https://github.com/jrouwe/JoltPhysics.js) and [C bindings](https://github.com/SecondHalfGames/JoltC). Evaluate both on the APIs required rather than selecting by benchmark headlines. Do not promise C/WASM feature parity until checked.
 
+Decision (December 2026): the solver is [bbox3d](../packages/bbox3d), a Blood rework of Box3D, in place of Rapier. It needs no Rust and no foreign module, and was about four times faster than Rapier in the ragdoll test.
+
 ### Portable physics API
 
 - Explicit world creation with gravity, solver settings, collision groups and material configuration.
@@ -240,7 +241,7 @@ Reuse a mature solver. Initial candidate [Rapier](https://rapier.rs/) provides J
 - Explicit step duration and substeps. No global clock or hidden step in rendering.
 - Snapshot/restore where the backend supports it; distinguish exact native solver state from re-created portable body descriptions.
 
-Test solver determinism for the pinned build and identical inputs. Rapier documents cross-platform determinism for WASM with deterministic initialization and proper versions; native enhanced determinism has separate requirements. Do not assume Rapier and Jolt produce identical physics. Store backend settings/version with snapshots and replay.
+Test solver determinism for the pinned build and identical inputs. bbox3d gave the same bytes on native and WASM in the recorded tests. Do not assume that for other hosts. Store backend settings/version with snapshots and replay.
 
 Optional character controller package provides capsule sweeps, grounding, slope/step handling, movement intent and achieved displacement, and configurable acceleration/turn/drag. It returns results to the application; does not dictate movement policy. Allow use of underlying virtual or kinematic character features without forcing one controller strategy.
 
@@ -399,7 +400,7 @@ Work in separate branches/worktrees, keep ownership clear, coordinate public int
 | [bgpu](https://github.com/Joseluk/bgpu) | Native GPU | Blood port of wgpu; Metal/Vulkan/D3D12 backend capabilities |
 | [blood-web](https://github.com/anomalyco/blood-web) | Experimental browser graphics/audio host | WebGL2 command buffers; evaluate maturity separately |
 | [Three.js](https://github.com/mrdoob/three.js) | Optional browser scene/rendering adapter | Not core SDK dependency |
-| [Rapier](https://rapier.rs/) | Initial physics candidate | JS/WASM and native C routes; check builds and determinism |
+| [bbox3d](https://github.com/Joseluk/bbox3d) | Physics solver | Copied and changed here; check determinism |
 | [Jolt](https://github.com/jrouwe/JoltPhysics) | Alternative physics adapter | C wrapper/WASM feature audit and comparative fixtures |
 | [ozz-animation](https://github.com/guillaumeblanc/ozz-animation) | Fallback or complementary sampling/compression | Consider only distinct missing capability or measured gap in Bloodshot implementation; C ABI/WASM spike |
 | [Bloodshot](https://github.com/anomalyco/bloodshot) | Foundational pinned vendored source; reuse geometry, rigs, skinning, scene/materials, selected solvers, audio and QA | MIT upstream code; verify per-file notices and compiler compatibility; adapt and benchmark the interactive subset; preserve upstream patch history |
@@ -437,7 +438,6 @@ The first demonstration is not a game built into Bloodsport. It is the evidence 
 
 - [Blood language, version and stability](https://github.com/anomalyco/blood), [FFI/WASM guide](https://github.com/anomalyco/blood/blob/dev/docs/guide/ffi.md), [releases](https://github.com/anomalyco/blood/releases)
 - [Bloodshot architecture](https://github.com/anomalyco/bloodshot/blob/dev/ARCHITECTURE.md), [blood-web](https://github.com/anomalyco/blood-web)
-- [Rapier JS determinism](https://rapier.rs/docs/user_guides/javascript/determinism/), [native C determinism](https://rapier.rs/docs/user_guides/c/determinism/)
 - [Jolt architecture](https://github.com/jrouwe/JoltPhysics/blob/master/Docs/Architecture.md), [Jolt C wrapper](https://github.com/SecondHalfGames/JoltC), [Jolt WASM](https://github.com/jrouwe/JoltPhysics.js)
 - [ozz-animation](https://github.com/guillaumeblanc/ozz-animation), [Recast WASM](https://github.com/isaac-mason/recast-navigation-js)
 - [Ludra](https://github.com/ersingvn/ludra) and [Three.js Game Skills](https://github.com/majidmanzarpour/threejs-game-skills) are examples of agent-oriented tooling patterns, not prescribed SDK dependencies.

@@ -33,7 +33,7 @@ The application owns time, state and publication policy. It can
 | Independent Causeway install | 165 Blood tests passed. Linux and Chromium reproduced four traces over 400 measured trips each. The source audit passed after the run. |
 
 Use the [manual suite setup](VALIDATION.md#reproduce-the-manual-suite)
-with Chromium, SwiftShader, Rust and bgpu. The second check uses
+with Chromium, SwiftShader and bgpu. The second check uses
 a new directory and requires WebAssembly Promise Integration.
 
 ```sh

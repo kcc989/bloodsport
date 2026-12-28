@@ -9,6 +9,8 @@ CHROMIUM=/usr/bin/chromium python3 examples/physics/endurance/measure.py --web
 
 Use `--ticks 2400` to double the default duration. Accepts multiples of 16 from 64 to 4096. The build stages a standalone Blood consumer. The browser version adds a clock import, served on loopback with cross-origin isolation.
 
+Numbers in this document that name Chromium 156 or an older commit are from the previous solver, Rapier. The current solver, bbox3d, gives different numbers.
+
 ## Reproduction contract
 
 [The rig](rig.blood) drives 24 position-kinematic platforms through three fixed sensor strips. Each supports nine shared-shape boxes of 1–1.8 kg constrained to vertical translation. Another 24 dynamic capsules swing on limited motorized hinges attached to a fixed rail. The caller issues one target per platform and one motor batch per tick, alternating 1, 2, 1 and 4 substeps at 120 Hz. This gives 20 simulated seconds over 1,200 ticks.
@@ -17,7 +19,7 @@ Use `--ticks 2400` to double the default duration. Accepts multiples of 16 from 
 
 The full 64-frame ring allows 512 edges and 512 events per frame and fails on truncation. Every 16 ticks the runner checks 24 platform contacts for unexplained transitions. An eight-frame ring separately caps both lists at 16 and skips ticks with zero-based index 12 modulo 37. It checks the loss counts against the full recording. Skipped events can only be counted from the reference. A gap is visible on the next capture.
 
-[The harness](measure.py) saves timing-free rows under `backends/physics-rapier/target/endurance/{native,browser}.bin`. Each little-endian `<6I2fIfI` row stores summed active track frames (zero between scans), edge count, sensor count, event count, packed losses (8 bits skipped then 12 each for omitted edges and events), cumulative evictions, first stack top center height, first hinge angle, substeps, peak neighbor penetration and overlapping neighbor count. Cross-host checks require identical integers and absolute differences below 1e-5 for each sample in meters or radians. They do not compare every body across hosts.
+[The harness](measure.py) saves timing-free rows under `target/physics/endurance/{native,browser}.bin`. Each little-endian `<6I2fIfI` row stores summed active track frames (zero between scans), edge count, sensor count, event count, packed losses (8 bits skipped then 12 each for omitted edges and events), cumulative evictions, first stack top center height, first hinge angle, substeps, peak neighbor penetration and overlapping neighbor count. Cross-host checks require identical integers and absolute differences below 1e-5 for each sample in meters or radians. They do not compare every body across hosts.
 
 ## Example results
 
@@ -52,8 +54,8 @@ CHROMIUM=/usr/bin/chromium python3 examples/physics/endurance/measure.py --web -
 Each 320-tick run advances the same 268 bodies over 640 outer substeps. The primary world stays live across a checkpoint comparison at tick 160. Every profile compares the two worlds as above. Per-profile dumps named `{native,browser}-PROFILE.bin` append peak hinge anchor separation (f32 meters) and sleeping box count (u32) to each legacy row. The default also writes the original files. Anchor separation uses the measured arm center and orientation to transform the 0.4 m local lever into world space and measures distance to the fixed pivot. These f32 values include roundoff, particularly near x = 46 m. The measurements sample tick ends.
 
 - `two` and `eight` set world iterations. All remaining profiles keep the default four.
-- `arms` requests four extra iterations on each driven capsule. `stacks` requests four on just the lowest box of each stack. Rapier takes the maximum request on each active solver island, including connected bodies. See Rapier 0.22.0 under `src/dynamics/island_manager.rs` and `src/dynamics/solver/island_solver.rs`.
-- `filtered` sets the three sensors' collision masks to zero. This removes sensor reporting and retains solid interactions. The backend uses Rapier's MultiSAP broad phase. Collision groups are tested in `src/geometry/narrow_phase.rs` after candidate generation. This comparison makes no claim about broad-phase pruning.
+- `arms` requests four extra iterations on each driven capsule. `stacks` requests four on just the lowest box of each stack. A request on one body can also change the bodies that touch it.
+- `filtered` sets the three sensors' collision masks to zero. This removes sensor reporting and retains solid interactions. This comparison makes no claim about broad-phase pruning.
 - `park` and `awake` hold platform targets between simulated seconds 1 and 4, then resume the paused phase. The motors keep running. Only `awake` disables automatic sleep on the 216 boxes. The harness requires the parked boxes to sleep by tick 240 when enabled and all to wake by tick 320. Compare these two profiles to each other since the motion differs from the other six.
 
 ### Observed tuning tradeoffs
@@ -96,7 +98,7 @@ CHROMIUM=/usr/bin/chromium python3 examples/physics/endurance/activation.py --we
 
 All 168 activated bodies stayed awake for the observation window. The 72 controls stayed asleep. The trial checks state immediately after commands and after the next solver call. The 8.33 ms sampling interval limits timing precision. The counts describe this contact graph. They do not prescribe when an application should wake or sleep a body.
 
-The original box replacement woke the owner but left old contact points in use. On both hosts the platform and the enlarged box overlapped by 21.87 mm while the contact separation still indicated 1.87 mm of penetration after 64 steps. See Rapier 0.22.0 `src/geometry/narrow_phase.rs` (shape workspace reset) and Parry 0.17.6 `src/query/contact_manifolds/contact_manifolds_cuboid_cuboid.rs` (reuse via `try_update_contacts`). The regression compares measured world bounds and contact separation every step on an axis-aligned pair. The default run now measured 18.94 mm after one step and 1.90 mm after 64. This test intentionally allows initial penetration.
+The original box replacement woke the owner but left old contact points in use. On both hosts the platform and the enlarged box overlapped by 21.87 mm while the contact separation still indicated 1.87 mm of penetration after 64 steps. The regression compares measured world bounds and contact separation every step on an axis-aligned pair. The default run now measured 18.94 mm after one step and 1.90 mm after 64. This test intentionally allows initial penetration.
 
 ### Step costs on wake
 
@@ -112,6 +114,6 @@ One Linux x86-64 / Chromium 156 run, µs per step. Idle is the median over the l
 
 The default idle scan of 240 dynamic bodies took 10.19 / 12.50 µs with scalar activation and 3.93 / 6.88 µs with the batch API. The harness times eight scans per tick including counting awake bodies and reuses output storage. There is no mass wake or sleep operation in this workload.
 
-Targeted arm samples matched the eight-iteration hinge angle and default stack samples. The stack override matched the eight-iteration stack measurements, but the unmodified hinge angle differed from default by up to 0.000214 rad over the 64 active ticks on each host. Rapier may combine small components into islands during activation. A body's local setting cannot guarantee isolation. The previous continuously driven fixture did not exhibit this difference.
+Targeted arm samples matched the eight-iteration hinge angle and default stack samples. The stack override matched the eight-iteration stack measurements, but the unmodified hinge angle differed from default by up to 0.000214 rad over the 64 active ticks on each host. A body's local setting cannot guarantee isolation. The previous continuously driven fixture did not exhibit this difference.
 
 Within each profile, the observable same-host replay checks above passed. Across hosts, counts agreed and maximum sampled position, angle or separation difference was below 3e-8 in the respective units.

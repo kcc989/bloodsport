@@ -14,7 +14,7 @@
   "compiler": "Blood 0.0.25 default build, Clang/LLD 19.1.7",
   "collider_lab": {
     "fixture": "Original BPSC v1 scene, shared indexed cube and marker, application-authored WGSL",
-    "physics": "backends/physics-rapier/reuse.json, rapier3d 0.22.0, Apache-2.0",
+    "physics": "packages/bbox3d/reuse.json, MIT",
     "transform": "src/geometry/mesh/transform3d.blood quaternion and parent-child composition",
     "commands": "examples/mesh/probe/build.sh, examples/mesh/probe/native.sh, python3 examples/mesh/probe/check.py",
     "validation": "960x640 SwiftShader Linux Vulkan wgpu-native 29.0.1.1 and Chromium, seven scene comparisons, raw RGBA8 readback",

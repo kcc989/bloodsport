@@ -452,14 +452,12 @@ python3 tools/cli/phase_example/run_physics.py /tmp/physics.tar.gz /tmp/drop --w
 ```
 
 Omit `--web` for Linux only. Use trusted sources and the
-[physics starter dependencies](README.md), including Blood 0.0.25, Rust
-1.95.0, Clang and GNU ar. The web run also needs the Rust WASM target,
-wasm-ld, Playwright and Chromium. Allow time for the first Cargo builds.
-Each experiment keeps its own Rust dependency cache under the output
-directory. All projects include the installed source kit and build script.
+[physics starter dependencies](README.md), including Blood 0.0.25
+and Clang. The web run also needs wasm-ld, Playwright and Chromium.
+All projects include the installed source kit and build script.
 
 Open `/tmp/drop/reference/app/scene.blood`. Its loop takes eight fixed
-Rapier steps per input. Five frames allow a body to land. At input 5 a
+physics steps per input. Five frames allow a body to land. At input 5 a
 Space event launches it. The app applies controls, steps physics, casts
 a downward ray excluding itself and prepares triangle geometry. The
 candidate repeats the ground query 1,200,000 times on launch. The

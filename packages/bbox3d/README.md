@@ -6,7 +6,8 @@ of [bbox3d](https://github.com/Joseluk/bbox3d), a rework of
 the source revision and our changes. Keep [LICENSE](LICENSE) and
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) with every copy.
 
-It will replace Rapier in [physics](../physics). Until then, use it directly:
+[physics](../physics) is the API for games and uses this engine. You can also
+use the engine directly:
 
 ```blood
 let world = bbox3d.World.new(bbox3d.WorldDef {})?
@@ -29,6 +30,8 @@ Know these rules when you come from Rapier:
 - `set_filter` says what a shape touches, and `set_push_filter` what it pushes. Two
   shapes that touch and do not push still have contact events.
 - `BodyDef.locks` and `set_locks` lock axes of the world.
+- A round shape that moves fast rolls over the inner edges of a floor made of
+  boxes. This does not cover the children of a compound.
 - Contacts are soft, so a tall stack sinks a little. More substeps and a higher
   `contact_hertz` make it stiffer.
 

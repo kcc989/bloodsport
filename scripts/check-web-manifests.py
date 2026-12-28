@@ -1,4 +1,4 @@
-"""Check alternate browser application manifests without loading Rust or a GPU."""
+"""Check alternate browser application manifests without a GPU."""
 import json
 from pathlib import Path
 import shutil

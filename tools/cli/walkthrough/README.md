@@ -71,7 +71,7 @@ Choose a matching trusted CLI revision. A hash alone cannot establish trust.
 | --- | --- | --- |
 | minimal, observable, decisions, rail | `--with-extras` | Native Blood program |
 | graphics | `--with-hosts` | Linux library and Chromium WebGPU using the triangle adapter |
-| [physics](PHYSICS.md) | `--with-hosts` | Standalone Linux and browser builds with the pinned Rapier solver |
+| [physics](PHYSICS.md) | `--with-hosts` | Standalone Linux and browser builds with physics |
 
 Combine packing flags to share one archive. See `describe` → `kit_templates`.
 For graphics the installer selects `--package gfx --gfx-adapter triangle`.

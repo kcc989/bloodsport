@@ -29,7 +29,7 @@ run `scripts/check-sdk.sh`. The [two-client walkthrough](docs/SDK.md#build-two-c
 uses separate installs for a headless platformer and a textured asset and mesh test.
 To check the development checkout instead,
 run `scripts/check.sh`. This verifies source hashes and the
-adapter patch, checks the entire workspace and runs the default tests. Physics runtime tests require the separate Cargo build described in the integration contract.
+adapter patch, checks the entire workspace and runs the default tests.
 It also sends five frame numbers through a C caller and a Node WebAssembly
 caller. Both hosts expect normalized phases of `[0, 0, 0.25, 1, 1]`.
 
@@ -75,7 +75,7 @@ from a local source archive. Its conformance check compares simulation
 draw records and GPU pixels, then lets you inspect the frames in a browser.
 
 [Crossing](scripts/conformance/crowd) measures a 1440p WebGPU workload
-with 50 animated characters driven by 50 Rapier bodies. It reports
+with 50 animated characters driven by 50 physics bodies. It reports
 simulation and render pass timings, allocation counts and uploads.
 [Compare scalar, spatial, packet and gather reads](scripts/conformance/crowd#current-measurements)
 with identical solver saves and pixel checks at a fixed quality.
@@ -85,7 +85,7 @@ with identical solver saves and pixel checks at a fixed quality.
 [Build a standalone, editable Relay project](scripts/conformance/relay)
 to try the browser SDK outside this checkout.
 
-[Relay](examples/relay/README.md) combines keyboard and touch controls, a planned route, Rapier contact and jumping, a skinned robot, WebGPU shadows and optional sound. The application owns the rules and clock.
+[Relay](examples/relay/README.md) combines keyboard and touch controls, a planned route, physical contact and jumping, a skinned robot, WebGPU shadows and optional sound. The application owns the rules and clock.
 
 ## Play Topple
 

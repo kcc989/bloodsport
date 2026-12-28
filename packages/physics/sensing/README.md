@@ -89,11 +89,11 @@ scan atomically. As with scan, inactive ticks skip validation.
 
 The underlying World.sweep_moving accepts physics.Translation rows and
 returns all MovingHit records in contact order without deduplication.
-The backend stages one scalar call per target, builds the probe once and
+The call builds the probe once and
 checks each listed child against the probe's swept bounds in its parent's
 frame. With fixed orientations, each coordinate varies linearly, so the
 endpoint bounds enclose all intermediate poses. A small floating-point pad
-retains boundary candidates. Only Rapier shape tests can produce hits.
+retains boundary candidates. Only exact shape tests can produce hits.
 The solver orders by impact fraction directly, including for stationary
 probes. Use an indexed gate to reduce lookup time in dense results.
 
@@ -117,7 +117,7 @@ remaining interval again. Initial overlap can yield zero progress.
 ## Verification
 
 Run `examples/physics/sensing/verify.sh --web` from the repository root
-with Blood, Rust, Playwright and Chromium available. Serve the printed
+with Blood, Playwright and Chromium available. Serve the printed
 directory over HTTP to try the controls. The test checks native crossing
 order and contact points against geometry and compares all 676 start,
 duration and classifier combinations with Chromium within 1e-5.

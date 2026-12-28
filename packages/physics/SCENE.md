@@ -10,7 +10,7 @@ Map each application key to `world.body_at(i)` immediately after creation.
 The example [table.blood](../../examples/physics/table.blood) creates,
 serializes, loads and simulates a platform and ball.
 
-The format contains no Rapier data. There is no simulation history, joint,
+The format contains no solver data. There is no simulation history, joint,
 extra collider, CCD setting, pending target or application metadata.
 A primitive record cannot describe a triangle mesh, compound or custom
 predicate. Use an application format for those. For exact continuation

@@ -58,7 +58,7 @@ pub fn run(blocks:u32,mut trace:[f32],mut stats:[f32]) -> bool needs { EXTRA } {
     let error:f32=0.0
     let min_y:f32=1.0
     let settings=bloodsport.nav.Avoidance {speed:2.5,horizon:1.0}
-    // Single producer. Pace simulation before reading input or stepping Rapier.
+    // Single producer. Pace simulation before reading input or stepping physics.
     let sink=if live { start_audio() } else { 0u64 }
     if live && sink==0 { return false }
     defer { if live { stop_audio(sink) } }

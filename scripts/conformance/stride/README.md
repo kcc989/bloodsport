@@ -3,18 +3,17 @@
 Use this external lab to measure horizontal foot drift with a translating
 floor. The [rotating-deck test](TURN.md) adds per-foot probes and a skinned robot. The application owns the gait, support decisions, transform history
 and fixed 60 Hz clock. The installed project uses just `physics`,
-`animation` and its `bloodshot` dependency. Rapier is the sole host.
+`animation` and its `bloodshot` dependency. `physics` brings `bbox3d`. There is no host code.
 
 ## Run
 
-Use Linux x86-64 with a C linker, Python 3.12, Chromium, Rust via rustup
+Use Linux x86-64 with a C linker, Python 3.12, Chromium
 and the [pinned Blood setup](../../../docs/VALIDATION.md#reproduce-the-manual-suite).
 The lab needs no native graphics driver, SDL, npm or asset download.
 
 ```sh
 scripts/bootstrap.sh
 export PATH="$PWD/.tools/blood:$PATH"
-rustup target add wasm32-unknown-unknown
 python3 -m venv .tools/stride-venv
 source .tools/stride-venv/bin/activate
 python3 -m pip install Pillow==13.0.0 playwright==1.62.0
@@ -43,7 +42,7 @@ tick to `stride_pose` with a separate 9,600-float output and mode 0 (FK),
 
 ## Measurement
 
-The dynamic sphere represents the root's support proxy. Rapier's active
+The dynamic sphere represents the root's support proxy. The active contact
 pair with a kinematic box gates the authored stance windows. The real
 deck position at acquisition defines the moving anchor. It stays fixed
 in deck coordinates until release. On each tick the app reconstructs a
@@ -86,6 +85,9 @@ its anchor past reach to expose this limit. A real application can shorten
 its stance window, change the next step or accept slip explicitly.
 
 ## Measured limits
+
+Measurements that name Chromium 156 or an older commit are from the previous
+solver, Rapier. The current solver, bbox3d, gives slightly different numbers.
 
 ![Tick 232. On the right, the anchored chain reaches full extension and still misses the ring.](overreach.png)
 

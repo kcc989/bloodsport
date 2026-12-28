@@ -1,4 +1,4 @@
-"""Compare live corridors with support and obstruction on Rapier ramps."""
+"""Compare live corridors with support and obstruction on physical ramps."""
 import ctypes as c
 from contextlib import contextmanager
 from functools import partial
