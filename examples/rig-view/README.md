@@ -1,5 +1,7 @@
 # Survey crew
 
+See [morph targets](MORPH.md) for per-instance shape weights, CPU comparison, GPU readback and the standalone SDK test.
+
 See [cooked runtime](COOKED.md) for verified BMAS mesh, clip and material loading in both hosts.
 
 See [Studio](STUDIO.md) for skinned normals, point lighting, particles, pass timestamps and the Apple Silicon benchmark.
