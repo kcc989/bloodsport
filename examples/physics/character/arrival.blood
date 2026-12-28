@@ -1,0 +1,125 @@
+namespace motion_demo
+
+priv fn tilt(angle:f32) -> physics.Rotation {
+    physics.Rotation { x:0.0,y:0.0,z:std.f32.sin(angle*0.5),w:std.f32.cos(angle*0.5) }
+}
+
+priv fn gap(p:physics.Vector,x:f32,a:f32) -> f32 {
+    (x-p.x)*std.f32.cos(a)-p.y*std.f32.sin(a)-0.11
+}
+
+priv fn predict(w:physics.World,wall:physics.Body,ball:physics.Body,hull:physics.Hull,
+    x:f32,a:f32,dx:f32,da:f32,dt:f32) -> physics.ImpactSplit needs { physics.Solver } fails { std.NotFound } {
+    let v = w.velocity(ball).get()?
+    let d = physics.Vector { x:v.x*dt,y:v.y*dt,z:v.z*dt }
+    if da==0.0 {
+        let hits = w.sweep_moving(w.position(ball).get()?,.Ball { radius:0.1 },d,
+            [physics.Translation { body:wall,delta:physics.Vector { x:dx } }],physics.Filter {}).get()?
+        if hits.len()==0 || hits[0].overlap_only { fail std.NotFound {} }
+        return physics.impact_split(dt,hits[0].fraction,hits[0].hit.status).get()?
+    }
+    // Translate with the sphere. The query is now the rotating wall,
+    // with the sphere stationary and the actual wall excluded.
+    let hits = w.cast_hull(hull,physics.Path { origin:physics.Vector { x },rotation:tilt(a),
+        delta:physics.Vector { x:dx-d.x,y:-d.y,z:-d.z },spin:physics.Vector { z:da } },
+        physics.Filter { exclude:.Some(wall) }).get()?
+    if hits.len()==0 || hits[0].collider.owner()!=ball { fail std.NotFound {} }
+    physics.impact_split(dt,hits[0].fraction,hits[0].status).get()?
+}
+
+// 9/10 translation, 11/12 constant X acceleration, 13/14 rotating wall.
+// Odd scenes budget every tick. Even scenes split known launch ticks.
+priv fn arrival(w:physics.World,scene:u32,variable:u32,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let split = scene%2==0
+    let wall = w.add(physics.Description { motion:.PositionKinematic,
+        shape:.Box { half:physics.Vector { x:0.01,y:5.0,z:2.0 } } }).get()?
+    let ball = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
+    if !w.set_ccd(ball,true) || !w.configure(physics.SolverSettings { max_ccd_substeps:1 }) { return false }
+    let corners = Vec.with_capacity<physics.Vector>(8)
+    for i in 0..8 {
+        corners.push(physics.Vector { x:if i%2==0 { -0.01 } else { 0.01 },
+            y:if i%4<2 { -5.0 } else { 5.0 },z:if i<4 { -2.0 } else { 2.0 } })
+    }
+    let hull = w.prepare_hull(corners).get()?
+    let left = w.collider_at(wall,0).get()?
+    let right = w.collider_at(ball,0).get()?
+    let time = 0.0f32
+    let x = 0.0f32
+    let a = 0.0f32
+    for i in 0u64..2048u64 {
+        let frame = w.frame()
+        let dt = interval(i+i/8,variable)
+        let launch = i%8==0
+        if launch && !w.set_state(ball,physics.BodyState { position:physics.Vector { x:-1.0 },rotation:yaw(0.0),
+            linear:physics.Vector { x:200.0 },angular:physics.Vector {} }) { return false }
+        time+=dt
+        let end = 0.2*std.f32.sin(time*2.0)
+        let angle = if scene>=13 { 0.15*std.f32.sin(time*3.0) } else { 0.0f32 }
+        let k = 12*i
+        let duration = dt
+        let count = 1u32
+        let extra = 0.0f32
+        let calls = 1.0f32
+        let distance = 0.0f32
+        let events = 0u64
+        let ratio = 0.0f32
+        let plan:Option<physics.ImpactSplit> = if split && launch {
+            try { .Some(predict(w,wall,ball,hull,x,a,end-x,angle-a,dt)?) }
+            catch { std.NotFound {} => .None }
+        } else { .None }
+        let settle = 0.00001f32
+        if plan is .Some(t) && t.after>=settle+0.000001 {
+            ratio=t.before/dt
+            let mx = x+ratio*(end-x)
+            let ma = a+ratio*(angle-a)
+            // Independent plane check for the constant-velocity prediction.
+            if gap(physics.Vector { x:-1.0+200.0*t.before },mx,ma).abs()>0.0002 { return false }
+            if !w.set_target(wall,physics.Vector { x:mx },tilt(ma)) || !w.step(t.before,1) { return false }
+            distance=gap(w.position(ball).get()?,mx,ma)
+            events=w.events().len()
+            let f = (t.before+settle)/dt
+            if !w.set_target(wall,physics.Vector { x:x+f*(end-x) },tilt(a+f*(angle-a))) || !w.step(settle,1) { return false }
+            let settled = gap(w.position(ball).get()?,x+f*(end-x),a+f*(angle-a))
+            if settled<distance { distance=settled }
+            events+=w.events().len()
+            duration=t.after-settle
+            extra=2.0
+            calls=3.0
+        } else if split && launch {
+            // This fixture starts 0.8–1.2 m from the wall center.
+            // Cover the first 1.25 m at launch speed in smaller steps
+            // when the cast misses or cannot supply a converged time.
+            let horizon = 0.00625f32
+            let f = horizon/dt
+            let mx = x+f*(end-x)
+            let ma = a+f*(angle-a)
+            if !w.set_target(wall,physics.Vector { x:mx },tilt(ma)) || !w.step(horizon,256) { return false }
+            distance=gap(w.position(ball).get()?,mx,ma)
+            events=w.events().len()
+            duration=dt-horizon
+            extra=256.0
+            calls=2.0
+        } else if !split {
+            let v = w.velocity(ball).get()?
+            let bound = std.f32.sqrt(2.0*kinetic(v))+if scene>=13 { 3.0f32 } else { 1.0f32 }
+            count=physics.travel_substeps(dt,bound,0.02).get()?
+        }
+        if !w.set_target(wall,physics.Vector { x:end },tilt(angle)) || !w.step(duration,count) { return false }
+        x=end
+        a=angle
+        let p = observe(w,ball,k,mut out)?
+        // The infinite-plane gap only describes this finite face inside its edges.
+        if ((p.x-x)*std.f32.sin(a)-p.y*std.f32.cos(a)).abs()>4.9 || p.z.abs()>1.9 { return false }
+        if (w.frame()-frame).to_f32()!=calls { return false }
+        let hits = w.contact_motion(left,right).get()?
+        out[k+7]=hits.len().to_f32()
+        out[k+8]=gap(p,x,a)
+        out[k+9]=distance
+        out[k+10]=count.to_f32()+extra
+        out[k+11]=(events+w.events().len()).to_f32()
+        // Reuse the planar fixture's zero Z fields for call accounting.
+        out[k+2]=ratio
+        out[k+5]=calls
+    }
+    w.release_hull(hull)
+}

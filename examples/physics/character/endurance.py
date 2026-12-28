@@ -4,17 +4,19 @@ import ctypes as c
 import math
 from pathlib import Path
 import struct
+import time
 
 ROWS = 2048
 WIDTH = 12
 SIZE = ROWS*WIDTH
-NAMES = ["deck", "wedge", "discrete", "ccd1", "ccd4", "matched", "budget", "pass", "joint"]
+NAMES = ["deck", "wedge", "discrete", "ccd1", "ccd4", "matched", "budget", "pass", "joint",
+         "linear-B", "linear-S", "accel-B", "accel-S", "spin-B", "spin-S"]
 
 
 def scenarios():
     for scene in range(len(NAMES)):
         for varying in (0, 1):
-            for steps in ((1, 4) if scene != 6 else (1,)):
+            for steps in ((1, 4) if scene != 6 and scene < 9 else (1,)):
                 yield scene, varying, steps
 
 
@@ -26,7 +28,23 @@ def inspect(case, data):
     x, y, z, vx, vy, vz, energy, hits, a, b, d, e = columns
     count = sum(n > 0 for n in hits)
     peak = max(energy)
-    if scene in (0, 5):
+    if scene >= 9:
+        # Z fields carry cast fraction and observed step call count for these planar scenes.
+        accepted = sum(t > 0 for t in z)
+        assert all(t == 0 or (0 < t < 1 and i%8 == 0) for i,t in enumerate(z))
+        depth = -min(min(a), min(b))
+        assert count > 1200 and sum(e) >= 500
+        assert peak < (240 if scene >= 13 else .09)
+        if scene%2 == 0:
+            assert accepted >= 200 and sum(vz) == ROWS + 256 + accepted
+            assert sum(d) == ROWS + accepted*2 + (256-accepted)*256
+            assert depth < (.016 if scene >= 13 else .003)
+        else:
+            assert accepted == 0 and sum(vz) == ROWS and sum(d) > 45000
+            assert .018 < depth < .025
+        detail = (f"depth {depth:.6f} steps {sum(d):.0f} calls {sum(vz):.0f} "
+                  f"events {sum(e):.0f} accepted {accepted}")
+    elif scene in (0, 5):
         drift = max(map(math.hypot, d, e))
         assert count == ROWS and min(y) > .19 and max(y) < .21
         assert min(a) > -.005 and peak < .5 and drift < .45
@@ -52,9 +70,25 @@ def inspect(case, data):
                 assert crossings == 0 and min(a) > -.025 and peak < .1
         detail = (f"center {crossings} through {through} gap {min(a):.6f} "
                   f"manifold {min(b):.6f} events {sum(e):.0f}")
-    print(f"{NAMES[scene]:8s} variable={varying} outer={steps if scene!=6 else 'auto'} "
+    print(f"{NAMES[scene]:8s} variable={varying} outer={steps if scene!=6 and scene<9 else 'auto'} "
           f"contacts {count} peak J/kg {peak:.6f} {detail}")
     return values
+
+
+def compare_arrivals(case, values, budgets):
+    scene, varying, _ = case
+    if scene < 9:
+        return
+    if scene%2:
+        budgets[varying] = values
+        return
+    base = budgets.pop(varying)
+    delta = max(math.hypot(values[k]-base[k], values[k+1]-base[k+1])
+                for k in range(0, SIZE, WIDTH))
+    changes = sum((a > 0) != (b > 0) for a,b in zip(values[7::WIDTH], base[7::WIDTH]))
+    assert sum(values[10::WIDTH]) < sum(base[10::WIDTH])*.25
+    assert min(min(values[8::WIDTH]), min(values[9::WIDTH])) > min(base[8::WIDTH])
+    print(f"Peak XY trajectory difference {delta:.6f} m, {changes} changed contact ticks")
 
 
 def entry(lib):
@@ -72,10 +106,14 @@ def native():
         assert fn(*case, row, SIZE) == 1
         return bytes(row)
 
+    budgets = {}
     for case in scenarios():
         data = run(case)
+        start = time.perf_counter()
         assert data == run(case), case
-        inspect(case, data)
+        if case[0] >= 9:
+            print(f"native {(time.perf_counter()-start)*1000:.2f} ms", end=" ")
+        compare_arrivals(case, inspect(case, data), budgets)
 
 
 def browser_replay(page, lib):
@@ -90,18 +128,24 @@ def browser_replay(page, lib):
         const app = await load('motion.wasm', await load('solver.wasm'))
         const ptr = app.blood_alloc(size*4,16)
         window.replay = args => {
+            const start = performance.now()
             if (!ptr || app.endurance(...args,ptr,size)!==1) throw Error('trace failed')
+            window.elapsed = performance.now()-start
             const bytes = new Uint8Array(app.memory.buffer,ptr,size*4)
             let text = ''
             for(let i=0;i<bytes.length;i+=8192) text+=String.fromCharCode(...bytes.subarray(i,i+8192))
             return btoa(text)
         }
     }""", SIZE)
+    budgets = {}
     for case in scenarios():
         data = page.evaluate("args => replay(args)", case)
         assert data == page.evaluate("args => replay(args)", case), case
         raw = base64.b64decode(data)
+        if case[0] >= 9:
+            print(f"browser {page.evaluate('window.elapsed'):.2f} ms", end=" ")
         web = inspect(case, raw)
+        compare_arrivals(case, web, budgets)
         row = (c.c_float*SIZE)()
         assert fn(*case, row, SIZE) == 1
         if bytes(row) == raw:

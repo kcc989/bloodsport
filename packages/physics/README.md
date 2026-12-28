@@ -154,6 +154,21 @@ solver settings and stepping to the application. See the [moving wall
 replay](../../examples/physics/character/ENDURANCE.md) for a measured
 comparison of outer counts and internal CCD subdivisions.
 
+`physics.impact_split(seconds, fraction, status)` converts a normalized
+cast time into `before` and `after` seconds for two legal step calls.
+Pass the earliest relevant hit from `sweep_moving` or `cast_hull`.
+Only Converged hits strictly inside an interval of at most one second
+are accepted. Invalid or nonfinite input and pieces shorter than 1 µs
+return None. Initial contact or a failed cast needs a caller decision.
+The helper is pure. It does not verify the path, advance a world or
+schedule a response.
+
+If splitting, submit intermediate kinematic targets for each call,
+collect events before the next call overwrites them and account for the
+extra world frames. Consider other bodies, joints and scripts affected
+by changing the schedule. See [the arrival experiment](../../examples/physics/character/ENDURANCE.md#splitting-at-a-predicted-arrival)
+for an optional three-call schedule and its tradeoffs.
+
 `activation`, `sleep`, `wake` and `set_auto_sleep` operate on dynamic bodies.
 Sleep zeros linear and angular velocity. Forces, impulses, motors and
 contacts can wake bodies. Changing automatic sleep wakes the body and

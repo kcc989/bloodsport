@@ -135,15 +135,19 @@ priv fn crossing(w:physics.World,variable:u32,steps:u32,scene:u32,mut out:[f32])
 
 @export("endurance")
 pub fn endurance(scene:u32,variable:u32,steps:u32,mut out:[f32]) -> u32 {
-    if scene>8 || variable>1 || (scene==6 && steps!=1) || (steps!=1 && steps!=4) || out.len()!=24576 { return 0 }
-    let g = if scene==0 || scene==5 { physics.Vector { y:-9.81 } } else if scene==1 || scene>=7 { physics.Vector { x:-4.0,z:-8.0 } } else { physics.Vector {} }
+    if scene>14 || variable>1 || ((scene==6 || scene>=9) && steps!=1) || (steps!=1 && steps!=4) || out.len()!=24576 { return 0 }
+    let g = if scene==0 || scene==5 { physics.Vector { y:-9.81 } }
+        else if scene==1 || scene==7 || scene==8 { physics.Vector { x:-4.0,z:-8.0 } }
+        else if scene==11 || scene==12 { physics.Vector { x:20.0 } }
+        else { physics.Vector {} }
     provide { physics.Solver } {
         try {
             let w = physics.World.create(g).get()?
             let ok = try {
                 if (scene==4 || scene==6) && !w.configure(physics.SolverSettings { max_ccd_substeps:4 }) { false }
                 else if scene==0 || scene==5 { rotating(w,scene==5,variable,steps,mut out)? }
-                else if scene==1 || scene>=7 { wedge(w,scene,variable,steps,mut out)? }
+                else if scene==1 || scene==7 || scene==8 { wedge(w,scene,variable,steps,mut out)? }
+                else if scene>=9 { arrival(w,scene,variable,mut out)? }
                 else { crossing(w,variable,steps,scene,mut out)? }
             } catch { _ => false }
             if !w.close() || !ok { return 0 }
