@@ -83,15 +83,15 @@ leaves the table untouched and issues no commands.
 * [Browser](../../../backends/gfx-web/commands.js) **readBuffer** takes
   a live handle, offset, size and byte budget. One texture or buffer read
   can be pending per context. It submits the copy before awaiting mapping,
-  so disposing the source afterward is safe. For Linux diagnostics,
-  [capture_buffer](../../../backends/gfx-wgpu/capture.h) blocks on mapping.
-  Borrow the current handle with **gfx_buffer_source** immediately before
-  use. Provide enough destination storage and a separate staging budget.
+  so disposing the source afterward is safe. For native diagnostics,
+  [Capture.read_buffer](../../../backends/gfx-native/capture.blood) blocks on
+  mapping. Get the current buffer with `Commands.buffer_source` immediately
+  before use, and supply a separate staging budget.
   Structural validation does not catch driver errors or device loss.
 
 ## Evidence
 
-On Linux SwiftShader [Chromium](press_test.py) matched [native](press.c)
+On Linux SwiftShader [Chromium](press_test.py) matched [native](native/press.blood)
 at every pixel in all four 512×320 frames, including mixed coverage on
 edges. Copied resolves matched the displayed images. Independent expected
 bytes matched the full 64-byte storage and 1,024-byte uniform buffers.

@@ -7,7 +7,6 @@ priv fn swatch(mut data:[u32],i:u64,rgba:u32,z:f32) {
     data[i+3]=0
 }
 
-@export("graph_plan")
 pub fn graph(mut ops:[gfx.Command],mut data:[u32],phase:u32,load:u32,swap:u32) -> u32 {
     if ops.len<24 || data.len<278 { return 0 }
     if phase==0 {

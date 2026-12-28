@@ -1,0 +1,46 @@
+namespace field
+
+fn native_graph(mut f: Field) needs { Native } fails { Failed } {
+    let l = f.capture.device.limits()
+    expect(l.max_texture_array_layers >= 6 && l.max_sampled_textures_per_shader_stage >= 3 && l.max_color_attachments >= 2 && l.max_dynamic_uniform_buffers_per_pipeline_layout > 0
+        && l.min_uniform_buffer_offset_alignment <= 256 && l.max_storage_textures_per_shader_stage > 0, "device limits")?
+    f.begin(24, 278)
+    f.load(["quad", "wash", "weave", "present"])?
+    let n = graph(mut f.ops, mut f.data, 0, 0, 0)
+    expect(n == 21, "setup length")?
+    f.run(n, 278, false)?
+    f.expect_live(17)?
+    expect(f.table.color_source(4) is .None, "a layer exists before its pass")?
+    let names = ["loaded", "cleared", "swapped"]
+    for i in 0u32..3 {
+        n = graph(mut f.ops, mut f.data, 1, if i != 1 { 1 } else { 0 }, if i == 2 { 1 } else { 0 })
+        expect(n == 22, "frame length")?
+        if i == 0 {
+            expect(!f.takes(n, 0, false), "a surface pass had no output")?
+            let id = f.ops[14].id
+            f.ops[14].id = 1024
+            expect(!f.takes(n, 0, true), "an offset out of range was accepted")?
+            expect(f.table.color_source(4) is .None, "a refused batch drew a layer")?
+            f.ops[14].id = id
+        }
+        f.run(n, 0, true)?
+        save("${names[i.to_u64()]}.rgba", f.screen()?)?
+        if i == 0 {
+            save("base.rgba", f.color(4)?)?
+            save("accent.rgba", f.color(5)?)?
+            save("woven.rgba", f.pixels(f.table.storage_source(7))?)?
+            // Discard depth before the compute pass reads it.
+            f.ops[12].args[2] = f.ops[12].args[2] | 32
+            expect(!f.takes(n, 0, true), "discarded depth was read")?
+        }
+    }
+    f.ops[0] = gfx.Command { code: 13, id: 4, args: [0, 0, 3, 0, 0, 0] }
+    f.ops[1] = gfx.Command { code: 14 }
+    f.ops[2] = gfx.finish()
+    f.run(3, 0, false)?
+    expect(f.table.color_source(4) is .None, "a discarded layer is readable")?
+    n = graph(mut f.ops, mut f.data, 2, 0, 0)
+    expect(n == 18, "teardown length")?
+    f.run(n, 0, false)?
+    f.expect_live(0)?
+}

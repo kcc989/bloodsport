@@ -1,0 +1,30 @@
+namespace field
+
+fn native_ink(mut f: Field) needs { Native } fails { Failed } {
+    let l = f.capture.device.limits()
+    expect(l.max_texture_dimension_2d >= 640 && l.max_sampled_textures_per_shader_stage >= 2 && l.max_uniform_buffers_per_shader_stage > 0
+        && l.max_color_attachment_bytes_per_sample >= 8 && l.max_bindings_per_bind_group >= 3 && l.max_storage_buffer_binding_size >= 3932160, "device limits")?
+    f.begin(24, 1040)
+    f.load(["beacon", "outline", "shadow encode", "inspect_depth"])?
+    f.run(ink_plan(mut f.ops, mut f.data, 0, 32, 2, 1, 1), 1040, false)?
+    f.expect_live(15)?
+    say("ink boxes ${f.data[3]}")
+    let states = [[1u32, 32, 2, 1], [2, 32, 2, 0], [2, 32, 1, 1], [2, 32, 4, 1], [2, 32, 4, 2], [1, 65, 4, 2], [1, 32, 2, 1], [2, 32, 2, 3]]
+    for i in 0..8 {
+        let p = states[i]
+        f.run(ink_plan(mut f.ops, mut f.data, p[0], p[1], p[2], p[3], 1), 1040, true)?
+        save("ink-$i.rgba", f.screen()?)?
+        if i == 0 || i == 5 {
+            f.run(ink_plan(mut f.ops, mut f.data, 3, p[1], p[2], p[3], 1), 1040, false)?
+            save("ink-$i.input", f.buffer(13, 640 * 384 * 16)?)?
+        }
+        if i > 3 { continue }
+        let n = ink_plan(mut f.ops, mut f.data, 2, p[1], p[2], p[3], 1)
+        for j in 0..11 {
+            let t = f.time(n, 1040, true)?
+            if j != 0 { say("ink $i ${ms(t)}") }
+        }
+    }
+    f.run(ink_plan(mut f.ops, mut f.data, 4, 32, 2, 1, 1), 0, false)?
+    f.expect_live(0)?
+}

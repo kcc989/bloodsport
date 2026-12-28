@@ -1,0 +1,108 @@
+namespace field
+
+// The C and WebAssembly interface of the plans. Blood programs call the plans themselves.
+
+@export("dust_seed")
+pub fn export_dust_seed(mut data:[u32],salt:u32) -> u32 {
+    seed(mut data,salt)
+}
+
+@export("dust_plan")
+pub fn export_dust_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,x:u32,y:u32,radius:u32,tick:u32,count:u32,bc:u32) -> u32 {
+    dust(mut ops,mut data,phase,x,y,radius,tick,count,bc)
+}
+
+@export("canopy_mesh")
+pub fn export_canopy_mesh(mut data:[u32],shape:u32) -> u32 {
+    mesh(mut data,shape)
+}
+
+@export("canopy_plan")
+pub fn export_canopy_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,mode:u32,sun:u32,split:u32,depth:u32) -> u32 {
+    canopy(mut ops,mut data,phase,mode,sun,split,depth)
+}
+
+@export("flight_plan")
+pub fn export_flight_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,scale:u32,frame:u32,mode:u32,restart:u32) -> u32 {
+    flight(mut ops,mut data,phase,scale,frame,mode,restart)
+}
+
+@export("glow_plan")
+pub fn export_glow_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,levels:u32,ms:u32,gain:u32,exposure:u32) -> u32 {
+    glow_plan(mut ops,mut data,phase,levels,ms,gain,exposure)
+}
+
+@export("graph_plan")
+pub fn export_graph_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,load:u32,swap:u32) -> u32 {
+    graph(mut ops,mut data,phase,load,swap)
+}
+
+@export("helios_plan")
+pub fn export_helios_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,reset:u32,steps:u32, selected:u32,light:u32,gain:u32,mode:u32) -> u32 {
+    helios(mut ops,mut data,phase,reset,steps,selected,light,gain,mode)
+}
+
+@export("ink_plan")
+pub fn export_ink_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,angle:u32,radius:u32,mode:u32,inspect:u32) -> u32 {
+    ink_plan(mut ops,mut data,phase,angle,radius,mode,inspect)
+}
+
+@export("field_validate")
+pub fn export_field_validate(mut slots:[gfx.Command],ops:[gfx.Command],bytes:u32,shaders:u32) -> u32 {
+    validate(mut slots,ops,bytes,shaders)
+}
+
+@export("field_plan")
+pub fn export_field_plan(mut ops:[gfx.Command],mut payload:[u32],phase:u32,generation:u32,x:u32,y:u32) -> u32 {
+    plan(mut ops,mut payload,phase,generation,x,y)
+}
+
+@export("orbit_plan")
+pub fn export_orbit_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,gain:u32,exposure:u32,chart:u32) -> u32 {
+    orbit_plan(mut ops,mut data,phase,gain,exposure,chart)
+}
+
+@export("pond_plan")
+pub fn export_pond_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,scale:u32,pose:u32,selected:u32,radius:u32,theme:u32) -> u32 {
+    pond(mut ops,mut data,phase,scale,pose,selected,radius,theme)
+}
+
+@export("press_plan")
+pub fn export_press_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,mip:u32,mask:u32) -> u32 {
+    press(mut ops,mut data,phase,mip,mask)
+}
+
+@export("silk_plan")
+pub fn export_silk_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,ms:u32,x:u32,y:u32,flags:u32) -> u32 {
+    silk(mut ops,mut data,phase,ms,x,y,flags)
+}
+
+@export("span_plan")
+pub fn export_span_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,chart:u32,mode:u32,strength:u32,threshold:u32,protect:u32) -> u32 {
+    span(mut ops,mut data,phase,chart,mode,strength,threshold,protect)
+}
+
+@export("tile_validate")
+pub fn export_tile_validate(mut slots:[gfx.Command],ops:[gfx.Command],payload:[u8],shaders:u32) -> u32 {
+    check_stream(mut slots,ops,payload,shaders)
+}
+
+@export("tile_support")
+pub fn export_tile_support(groups:u32,storage:u32,side:u32,invocations:u32) -> u32 {
+    support(groups,storage,side,invocations)
+}
+
+@export("tile_plan")
+pub fn export_tile_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,depth:u32,shift:u32) -> u32 {
+    tiles(mut ops,mut data,phase,depth,shift)
+}
+
+@export("transit_plan")
+pub fn export_transit_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,scale:u32,frame:u32,mode:u32,restart:u32) -> u32 {
+    transit(mut ops,mut data,phase,scale,frame,mode,restart)
+}
+
+@export("vesper_plan")
+pub fn export_vesper_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,x:u32,reset:u32,steps:u32,mode:u32) -> u32 {
+    vesper(mut ops,mut data,phase,x,reset,steps,mode)
+}

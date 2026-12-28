@@ -2,7 +2,6 @@ namespace field
 
 /// The application owns the caster geometry. Replace the 17 float2 values
 /// and 48 triangle-list indices at words 4 and 38 with another mesh.
-@export("canopy_mesh")
 pub fn mesh(mut data:[u32],shape:u32) -> u32 {
     caster_mesh(mut data,shape)
 }
@@ -23,7 +22,6 @@ priv fn caster_mesh(mut data:[u32],shape:u32) -> u32 {
     1
 }
 
-@export("canopy_plan")
 pub fn canopy(mut ops:[gfx.Command],mut data:[u32],phase:u32,mode:u32,sun:u32,split:u32,depth:u32) -> u32 {
     if ops.len<40 || data.len<160 || mode>2 || sun>32 || depth>2 || phase>3 { return 0 }
     if phase==0 {

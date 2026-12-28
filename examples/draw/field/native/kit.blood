@@ -1,0 +1,132 @@
+/// What the native demos share.
+namespace field
+
+bundle Native = { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio }
+
+/// A check that did not hold, or something that could not be done.
+struct Failed { what: str }
+
+fn expect(is_right: bool, what: str) fails { Failed } { if !is_right { fail Failed { what: what.clone() } } }
+
+/// A capture device, one command table, and storage for the commands and payload of a plan.
+linear struct Field {
+    capture: gfx_native.Capture
+    table: gfx_native.Commands
+    shaders: Vec<str>
+    ops: Vec<gfx.Command>
+    data: Vec<u32>
+}
+
+fn new_table(c: gfx_native.Capture) -> gfx_native.Commands {
+    gfx_native.Commands.new(.Rgba8Unorm, c.texture().width(), c.texture().height())
+}
+
+fn Field.open(width: u32, height: u32) -> Field needs { Native } fails { Failed } {
+    let wanted = bgpu_types.Features.TIMESTAMP_QUERY.union(bgpu_types.Features.TEXTURE_COMPRESSION_BC)
+    let capture = try { gfx_native.Capture.open(width, height, wanted)? } catch { e => fail Failed { what: e.text() } }
+    let info = capture.adapter.get_info()
+    let kind = match info.device_type {
+        .Cpu => "cpu",
+        .DiscreteGpu => "discrete",
+        .IntegratedGpu => "integrated",
+        _ => "unknown",
+    }
+    say("Adapter ${info.name}")
+    say("Type $kind")
+    let table = new_table(capture)
+    Field { capture: move capture, table: move table, shaders: [], ops: [], data: [] }
+}
+
+fn Field.close(move f: Field) needs { Native } {
+    let Field { capture, table, .. } = move f
+    table.close(capture.device)
+    capture.close()
+}
+
+/// Empties the table, and gives plans zeroed storage of these lengths.
+fn Field.begin(mut f: Field, ops: u64, words: u64) needs { Native } {
+    f.table.close(f.capture.device)
+    f.table = new_table(f.capture)
+    f.ops = [gfx.Command {} for _ in 0..ops]
+    f.data = [0u32 for _ in 0..words]
+}
+
+/// Sets the shaders of the plan. Each one is a list of WGSL file names to join, without their extension.
+fn Field.load(mut f: Field, sources: [str]) needs { Native } fails { Failed } {
+    f.shaders = []
+    for source in sources { f.shaders.push(load_shader(source)?) }
+}
+
+fn load_shader(names: str) -> str needs { Native } fails { Failed } {
+    let text = ""
+    for name in std.text.split_views(names, " ") { text.push(find_shader(name)?) }
+    text
+}
+
+/// Looks in the folders that the command line names.
+priv fn find_shader(name: str) -> str needs { Native } fails { Failed } {
+    let i = 1u64
+    while std.sys.Env.arg(i) is .Some(folder) {
+        let path = "$folder/$name.wgsl"
+        if std.sys.Fs.exists(path) ?? false {
+            return try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Failed { what: "cannot read $path" } }
+        }
+        i += 1
+    }
+    fail Failed { what: "no shader $name.wgsl" }
+}
+
+/// Whether the device takes the first `n` commands with the first `words` of the payload.
+fn Field.takes(mut f: Field, n: u32, words: u64, draws: bool) -> bool needs { Native } {
+    let output: Option<bgpu.TextureView> = if draws { .Some(f.capture.view()) } else { .None }
+    f.table.issue(f.capture.device, f.ops[0..n.to_u64()], bgpu.bytes_of(f.data[0..words]), f.shaders, output)
+}
+
+/// Runs a plan. A plan of no commands is a refused one.
+fn Field.run(mut f: Field, n: u32, words: u64, draws: bool) needs { Native } fails { Failed } {
+    expect(n != 0, "the plan was refused")?
+    expect(f.takes(n, words, draws), "the batch was refused")?
+}
+
+/// Runs a plan and waits. Gives the nanoseconds from the start of the submission.
+fn Field.time(mut f: Field, n: u32, words: u64, draws: bool) -> u64 needs { Native } fails { Failed } {
+    let start = std.perf.now_ns()
+    f.run(n, words, draws)?
+    f.wait()?
+    std.perf.now_ns() - start
+}
+
+fn Field.wait(f: Field) needs { Native } fails { Failed } {
+    try { f.capture.wait()? } catch { e => fail Failed { what: e.text() } }
+}
+
+fn Field.expect_live(f: Field, count: u32) fails { Failed } {
+    expect(f.table.live() == count, "${f.table.live()} live resources, not $count")?
+}
+
+fn Field.pixels(f: Field, source: Option<bgpu.Texture>) -> Vec<u8> needs { Native } fails { Failed } {
+    let .Some(texture) = source else { fail Failed { what: "no stored image" } }
+    try { f.capture.read_rgba8(texture, 4 << 20)? } catch { e => fail Failed { what: e.text() } }
+}
+fn Field.screen(f: Field) -> Vec<u8> needs { Native } fails { Failed } { f.pixels(.Some(f.capture.texture()))? }
+fn Field.color(f: Field, id: u32) -> Vec<u8> needs { Native } fails { Failed } { f.pixels(f.table.color_source(id))? }
+
+fn Field.buffer(f: Field, id: u32, bytes: u64) -> Vec<u8> needs { Native } fails { Failed } {
+    let .Some(source) = f.table.buffer_source(id) else { fail Failed { what: "no buffer $id" } }
+    try { f.capture.read_buffer(source, 0, bytes, bytes)? } catch { e => fail Failed { what: e.text() } }
+}
+
+fn save(path: str, bytes: Vec<u8>) needs { Native } fails { Failed } {
+    try { std.sys.Fs.write(path, bytes)? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot write $path" } }
+}
+
+fn say(line: str) needs { Native } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }
+
+/// A count of thousandths with three decimals.
+fn thousandths(n: u64) -> str {
+    let rest = n % 1000
+    let zeros = if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }
+    "${n / 1000}.$zeros$rest"
+}
+fn ms(ns: u64) -> str { "${thousandths(ns / 1000)} ms" }
+fn us(ns: u64) -> str { "${thousandths(ns)} us" }

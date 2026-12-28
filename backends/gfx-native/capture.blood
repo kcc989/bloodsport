@@ -1,0 +1,122 @@
+namespace gfx_native
+
+/// A device with an offscreen RGBA8 target, and blocking reads of what it drew.
+pub linear struct Capture {
+    pub instance: bgpu.Instance
+    pub adapter: bgpu.Adapter
+    pub device: bgpu.Device
+    priv target: bgpu.TextureView
+}
+
+priv fn make_target(d: bgpu.Device, width: u32, height: u32) -> bgpu.TextureView needs { bgpu.Gpu, std.Log } {
+    let texture = d.create_texture(
+        size: bgpu_types.Extent3d { width, height },
+        format: .Rgba8Unorm,
+        usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC,
+    )
+    d.create_view(texture)
+}
+
+/// Opens the default adapter. The device gets those of the `wanted` features that the adapter has.
+///
+/// `BS_ALLOW_NONCOMPLIANT=1` in the environment also allows adapters that do not pass Vulkan's conformance tests.
+pub fn Capture.open(width: u32, height: u32, wanted: bgpu_types.Features = bgpu_types.Features {}) -> Capture needs { bgpu.Gpu, std.Log, std.sys.Env } fails { bgpu.Error } {
+    let desc = bgpu_types.InstanceDescriptor {}
+    if (std.sys.Env.var("BS_ALLOW_NONCOMPLIANT") ?? "") is "1" | "true" | "True" | "TRUE" { desc.flags = desc.flags | bgpu_types.InstanceFlags.ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER }
+    let instance = bgpu.Instance.new(desc)
+    let adapter = match try { instance.request_adapter()? } {
+        .Ok(a) => move a
+        .Err(e) => {
+            instance.close()
+            fail e
+        }
+    }
+    let features = wanted.intersection(adapter.features())
+    match try { adapter.request_device(required_features: features)? } {
+        .Ok(device) => {
+            let target = make_target(device, width, height)
+            Capture { instance: move instance, adapter: move adapter, device: move device, target }
+        }
+        .Err(e) => {
+            adapter.close()
+            instance.close()
+            fail e
+        }
+    }
+}
+
+pub fn Capture.close(move c: Capture) needs { bgpu.Gpu, std.Log } {
+    let Capture { instance, adapter, device, .. } = move c
+    device.close()
+    adapter.close()
+    instance.close()
+}
+
+/// Replaces the target if its size changes.
+pub fn Capture.resize(mut c: Capture, width: u32, height: u32) needs { bgpu.Gpu, std.Log } {
+    let old = c.target
+    if old.texture().width() == width && old.texture().height() == height { return }
+    c.target = make_target(c.device, width, height)
+    c.device.drop(old)
+    c.device.drop(old.texture())
+}
+
+/// The view to draw on.
+pub fn Capture.view(c: Capture) -> bgpu.TextureView { c.target }
+pub fn Capture.texture(c: Capture) -> bgpu.Texture { c.target.texture() }
+
+/// Waits for all submitted work.
+pub fn Capture.wait(c: Capture) needs { bgpu.Gpu, std.Log } fails { bgpu.Error } {
+    try { let _ = c.device.poll()? } catch { e => fail bgpu.Error { kind: .DeviceLost, message: e.text() } }
+}
+
+/// Copies `bytes` from a buffer. Refuses unaligned ranges, ranges outside the buffer, and more than `budget` bytes.
+pub fn Capture.read_buffer(c: Capture, source: bgpu.Buffer, offset: u64, bytes: u64, budget: u64) -> Vec<u8> needs { bgpu.Gpu, std.Log } fails { bgpu.Error } {
+    let readable = (source.usage() & bgpu_types.BufferUsages.COPY_SRC) != 0
+    if bytes == 0 || bytes > budget || (offset | bytes) % 4 != 0 || !readable || offset > source.size() || bytes > source.size() - offset {
+        fail refused("this buffer range cannot be read")
+    }
+    let d: view bgpu.Device = c.device
+    let staging = make_staging(d, bytes)
+    let encoder = d.create_command_encoder()
+    encoder.copy_buffer_to_buffer(source, offset, staging, 0, .Some(bytes))
+    let _ = d.submit([encoder.finish()])
+    take_staging(d, staging)?
+}
+
+priv fn make_staging(d: bgpu.Device, bytes: u64) -> bgpu.Buffer needs { bgpu.Gpu, std.Log } {
+    d.create_buffer(size: bytes, usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ)
+}
+
+/// Waits, copies the bytes out, and frees the buffer.
+priv fn take_staging(d: bgpu.Device, staging: bgpu.Buffer) -> Vec<u8> needs { bgpu.Gpu, std.Log } fails { bgpu.Error } {
+    defer d.drop(staging)
+    d.read_buffer(staging)?
+}
+
+/// Copies an RGBA8 texture as tightly packed rows. The copy on the GPU pads each row to 256 bytes, and `budget` limits that.
+pub fn Capture.read_rgba8(c: Capture, source: bgpu.Texture, budget: u64) -> Vec<u8> needs { bgpu.Gpu, std.Log } fails { bgpu.Error } {
+    let row = source.width().to_u64() * 4
+    let pitch = (row + 255) / 256 * 256
+    let height = source.height().to_u64()
+    if source.format() != bgpu_types.TextureFormat.Rgba8Unorm || (source.usage() & bgpu_types.TextureUsages.COPY_SRC) == 0 || source.sample_count() != 1 || source.dimension() != bgpu_types.TextureDimension.D2 || pitch * height > budget {
+        fail refused("this texture cannot be read")
+    }
+    let d: view bgpu.Device = c.device
+    let staging = make_staging(d, pitch * height)
+    let encoder = d.create_command_encoder()
+    encoder.copy_texture_to_buffer(
+        source.as_image_copy(),
+        bgpu_types.TexelCopyBufferInfo { buffer: staging, layout: bgpu_types.TexelCopyBufferLayout { bytes_per_row: .Some(pitch.to_u32()) } },
+        bgpu_types.Extent3d { width: source.width(), height: source.height() },
+    )
+    let _ = d.submit([encoder.finish()])
+    let padded = take_staging(d, staging)?
+    if pitch != row {
+        for y in 1..height { std.slice.copy_within(mut padded, y * row, y * pitch, row) }
+        padded.truncate(row * height)
+    }
+    padded
+}
+
+priv fn refused(message: str) -> bgpu.Error { bgpu.Error { kind: .Validation, message: message.clone() } }

@@ -9,7 +9,7 @@ root=$PWD
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 kit=$stage/hosts.tar.gz
-selection=(--package gfx --gfx-adapter commands --gfx-adapter shaders)
+selection=(--package gfx --gfx-adapter commands --gfx-adapter native --gfx-adapter shaders)
 timeout 60s python3 scripts/sdk.py "$kit" --with-hosts
 timeout 60s python3 scripts/sdk.py "$kit" --install "$stage/sdk" "${selection[@]}"
 timeout 60s python3 scripts/sdk.py "$kit" --audit "$stage/sdk" "${selection[@]}" > "$stage/lock.json"
@@ -19,7 +19,7 @@ from pathlib import Path
 lock = json.loads(Path(sys.argv[1]).read_text())
 if set(lock["packages"]) != {"gfx"} or set(lock["hosts"]) != {"gfx"}:
     raise SystemExit("unexpected graphics dependency")
-if lock["gfx_adapters"] != ["commands","shaders"] or "backends/gfx-web/lit.js" in lock["hosts"]["gfx"]:
+if lock["gfx_adapters"] != ["commands","native","shaders"] or "backends/gfx-web/lit.js" in lock["hosts"]["gfx"]:
     raise SystemExit("unexpected graphics adapters")
 PY
 # The field scripts locate the SDK relative to their own example directory.
@@ -30,8 +30,8 @@ for directory in packages backends vendor; do
 done
 cd "$stage/project"
 timeout 120s examples/draw/field/build.sh
-# Bound the enlarged gallery separately from compiler and archive time.
-timeout 120s examples/draw/field/native.sh
+# This also compiles bgpu into the native program.
+timeout 300s examples/draw/field/native.sh
 # Flight adds 42 cross-host frames plus paired motion and history checks.
 timeout 300s python3 examples/draw/field/check.py
 timeout 60s python3 "$root/scripts/sdk.py" "$kit" --audit "$stage/sdk" "${selection[@]}" > "$stage/after.json"

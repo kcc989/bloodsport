@@ -1,0 +1,33 @@
+namespace field
+
+fn native_pond(mut f: Field) needs { Native } fails { Failed } {
+    let l = f.capture.device.limits()
+    expect(l.max_texture_dimension_2d >= 640 && l.max_sampled_textures_per_shader_stage >= 3 && l.max_uniform_buffers_per_shader_stage > 0
+        && l.max_color_attachment_bytes_per_sample >= 16 && l.max_color_attachments >= 2 && l.max_bindings_per_bind_group >= 4, "device limits")?
+    f.load(["pond", "selection", "shadow encode"])?
+    let states = [[1u32, 0, 0x120101, 3, 0], [2, 0, 0, 3, 0], [2, 0, 0x120101, 1, 0], [2, 0, 0x120201, 4, 0], [2, 0, 0x340101, 4, 1], [1, 1, 0x120101, 3, 0], [2, 1, 0, 3, 0], [1, 0, 0x120101, 3, 0]]
+    for scale in 1u32..3 {
+        let width = 320 * scale
+        f.capture.resize(width, 192 * scale)
+        f.begin(20, 16)
+        f.run(pond(mut f.ops, mut f.data, 0, scale, 0, 0, 1, 0), 16, false)?
+        f.expect_live(12)?
+        for i in 0..8 {
+            let p = states[i]
+            f.run(pond(mut f.ops, mut f.data, p[0], scale, p[1], p[2], p[3], p[4]), 16, true)?
+            save("pond-$width-$i.rgba", f.screen()?)?
+            if i == 0 || i == 5 {
+                save("pond-$width-$i.source", f.color(1)?)?
+                save("pond-$width-$i.ids", f.color(3)?)?
+            }
+            if i != 0 { continue }
+            let n = pond(mut f.ops, mut f.data, 2, scale, 0, 0x120101, 3, 0)
+            for j in 0..11 {
+                let t = f.time(n, 16, true)?
+                if j != 0 { say("pond $scale ${ms(t)}") }
+            }
+        }
+        f.run(pond(mut f.ops, mut f.data, 3, scale, 0, 0, 1, 0), 0, false)?
+        f.expect_live(0)?
+    }
+}

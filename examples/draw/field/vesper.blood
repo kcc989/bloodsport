@@ -83,7 +83,6 @@ priv fn layers(mut data:[u32],count:u32) -> bool {
     true
 }
 
-@export("vesper_plan")
 pub fn vesper(mut ops:[gfx.Command],mut data:[u32],phase:u32,x:u32,reset:u32,steps:u32,mode:u32) -> u32 {
     let world=mode>=7
     let ordered=mode>=10

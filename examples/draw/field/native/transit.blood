@@ -1,0 +1,33 @@
+namespace field
+
+fn native_transit(mut f: Field, is_flight: bool) needs { Native } fails { Failed } {
+    let l = f.capture.device.limits()
+    expect(l.max_texture_dimension_2d >= 640 && l.max_sampled_textures_per_shader_stage >= 3 && l.max_uniform_buffers_per_shader_stage > 0
+        && l.max_color_attachment_bytes_per_sample >= 8 && l.max_bindings_per_bind_group >= 4, "device limits")?
+    f.load(["city tram transit", "tram velocity", "temporal", "shadow encode", "paper", "motion", "arrows"])?
+    let name = if is_flight { "flight" } else { "transit" }
+    for scale in 1u32..3 {
+        f.capture.resize(320 * scale, 192 * scale)
+        f.begin(32, 132)
+        f.run(f.motion_plan(is_flight, 0, scale, 0, 1, 0), 132, false)?
+        f.expect_live(if is_flight { 27 } else { 17 })?
+        for mode in 0u32..5 {
+            for frame in 0u32..16 {
+                let t = f.time(f.motion_plan(is_flight, 1, scale, frame, mode, 0), 132, true)?
+                if frame % 8 != 0 { say("$name $scale $mode ${ms(t)}") }
+                save("$name-$scale-$mode-$frame.rgba", f.screen()?)?
+            }
+        }
+        // A reset in the middle of a sequence must show the current sample alone.
+        f.run(f.motion_plan(is_flight, 1, scale, 7, 0, 1), 132, true)?
+        let raw = f.screen()?
+        f.run(f.motion_plan(is_flight, 1, scale, 7, 1, 1), 132, true)?
+        expect(f.screen()? == raw, "a reset kept old frames")?
+        f.run(f.motion_plan(is_flight, 2, scale, 0, 1, 0), 0, false)?
+        f.expect_live(0)?
+    }
+}
+
+priv fn Field.motion_plan(mut f: Field, is_flight: bool, phase: u32, scale: u32, frame: u32, mode: u32, restart: u32) -> u32 {
+    if is_flight { flight(mut f.ops, mut f.data, phase, scale, frame, mode, restart) } else { transit(mut f.ops, mut f.data, phase, scale, frame, mode, restart) }
+}

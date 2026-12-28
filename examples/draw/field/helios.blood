@@ -5,7 +5,6 @@ namespace field
 // Phase 4 reuses the stored opaque lighting, IDs and depth after phase 1.
 // Phase 5 changes bloom gain only, reusing the latest filter pyramid.
 // A new graph, camera, geometry or light requires a full phase 1 redraw.
-@export("helios_plan")
 pub fn helios(mut ops:[gfx.Command],mut data:[u32],phase:u32,reset:u32,steps:u32,
     selected:u32,light:u32,gain:u32,mode:u32) -> u32 {
     if ops.len<80 || data.len<8256 || phase>5 || reset>1 || steps>24 ||

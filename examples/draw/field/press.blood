@@ -2,7 +2,6 @@ namespace field
 
 /// Three indexed diamonds. Compute samples the selected mip and writes two
 /// palette rows and two shape records, then transfers them into uniform ranges.
-@export("press_plan")
 pub fn press(mut ops:[gfx.Command],mut data:[u32],phase:u32,mip:u32,mask:u32) -> u32 {
     if ops.len<28 || data.len<80 || mip>2 { return 0 }
     if phase==0 {
