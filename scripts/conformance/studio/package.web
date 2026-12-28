@@ -1,0 +1,14 @@
+Package {
+    name: "studio"
+    caps: [.Fs]
+    deps: [
+        Dep { name: "input" }
+        Dep { name: "animation" }
+        Dep { name: "assets" }
+        Dep { name: "physics", allow_ffi: true }
+        Dep { name: "gfx" }
+        Dep { name: "bloodshot" }
+        Dep { name: "bloodsport.audio", caps: [.Fs] }
+    ]
+    ffi: Ffi { common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }, symbols: ["studio_*"] }
+}

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Afterglow · Bloodsport</title>
+<style>
+:root{font:16px/1.5 system-ui;color:#f2ecdc;background:#11131e;color-scheme:dark}
+body{margin:auto;max-width:1080px;padding:4vh 4vw}
+header,footer,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:16px}
+header{padding-bottom:14px;border-bottom:1px solid #393a4b}
+small,output,b{font:14px ui-monospace,monospace;letter-spacing:.06em;color:#9ce0da}
+main{display:grid;grid-template-columns:minmax(0,768px) minmax(270px,1fr);gap:28px;margin:24px 0}
+canvas{display:block;width:100%;border-radius:14px}
+section{align-self:center}h1{font-size:clamp(32px,4vw,52px);line-height:1.1;letter-spacing:-.06em;margin:.2em 0}
+p{color:#b8bcd0;margin:.6em 0 1.4em}
+button,select{font:inherit;border:1px solid #43465b;border-radius:9px;background:#262838;color:#fff4e4;cursor:pointer;padding:10px 15px}
+button:first-child{background:#ffb466;color:#2d1e21;font-weight:650;border-color:transparent}
+button:hover{filter:brightness(1.12)}
+input{accent-color:#ffb466;min-width:0;margin:0}
+nav{margin-top:18px}nav input{flex:1}
+label{display:block;margin:18px 0}label input[type=range]{width:100%}
+footer{border-top:1px solid #393a4b;padding-top:16px;flex-wrap:wrap;color:#b8bcd0}
+@media(max-width:820px){main{grid-template-columns:1fr}section{max-width:500px}body{padding-top:20px}}
+</style>
+<header><small>BLOODSPORT / STUDIO</small><output id="state">Preparing scene…</output></header>
+<main><div><canvas width="768" height="512" aria-label="An animated knight on a sunset stage"></canvas>
+<nav><button id="play">Play</button><input type="range" min="0" max="119" value="28" id="tick" aria-label="Tick"><output id="time">028 / 119</output></nav></div>
+<section><small>01 / MOTION &amp; LIGHT</small><h1>Afterglow</h1>
+<p>Scrub the jump to see the light change. Replay to hear the landing.</p>
+<label><span class="row">Exposure <output id="ev"></output></span><input type="range" min="25" max="300" value="100" id="exposure"></label>
+<label><span class="row">Outline <output id="width"></output></span><input type="range" min="0" max="4" value="2" id="ink"></label>
+<label class="row">Jump at tick <select id="jump"><option value="12">12 · Early</option><option value="52">52 · Late</option><option value="120">No jump</option></select></label>
+<label><input id="sound" type="checkbox" checked> Landing sound</label>
+<div class="row"><button id="replay">Replay</button><button id="reset">Reset</button></div>
+</section></main>
+<footer><span>KayKit Adventurers · CC0</span><output id="event"></output></footer>
+<script type="module" src="studio.js"></script>
+</html>

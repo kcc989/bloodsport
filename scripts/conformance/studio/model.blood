@@ -1,0 +1,39 @@
+namespace studio
+
+// Fixed layout for the pinned Knight. Store indices, then 48 frames of
+// [x,y,z,rgba] words, so the host can upload the clip just once.
+priv fn cook(glb:[u8], atlas:[u8], mut data:[u32]) -> u32
+    fails { bloodshot.Error, bloodshot.RigError, animation.SkinError } {
+    let skin = assets.load_skin(glb,50,0,.Some(0))?
+    if skin.mesh.positions.len()!=3716 || skin.mesh.indices.len()!=12444 ||
+       skin.mesh.uvs.len()!=3716 || skin.nodes.len()!=57 || skin.joints.len()!=41 { return 0 }
+    let world = [bloodshot.Transform3D {};57]
+    let palette = [bloodshot.Transform3D {};41]
+    let points = [bloodshot.v3(0.0,0.0,0.0);3716]
+    for i in 0..12444 {
+        if skin.mesh.indices[i]>=3716 { return 0 }
+        data[i]=skin.mesh.indices[i]
+    }
+    for t in 0..48 {
+        animation.sample_skin(skin,t.to_f32()/60.0,mut world,mut palette)?
+        animation.skin_positions(skin.mesh.positions.view_of(),skin.influences.view_of(),palette,mut points)?
+        for i in 0..3716 {
+            let j=12444+4*(3716*t+i)
+            data[j]=points[i].x.to_bits()
+            data[j+1]=points[i].y.to_bits()
+            data[j+2]=points[i].z.to_bits()
+            let uv=skin.mesh.uvs[i]
+            let x=(std.f32.clamp(uv.u,0.0,1.0)*1023.0).to_u64()
+            let y=(std.f32.clamp(1.0-uv.v,0.0,1.0)*1023.0).to_u64()
+            let k=(1024*y+x)*4
+            data[j+3]=atlas[k].to_u32() | (atlas[k+1].to_u32()<<8) | (atlas[k+2].to_u32()<<16)
+        }
+    }
+    data.len.to_u32()
+}
+
+@export("studio_model")
+pub fn model(glb:[u8],atlas:[u8],mut data:[u32]) -> u32 {
+    if data.len!=12444+48*3716*4 || atlas.len!=4194304 { return 0 }
+    try { cook(glb,atlas,mut data)? } catch { _=>0u32 }
+}
