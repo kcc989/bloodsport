@@ -1,4 +1,4 @@
-import { init } from "recast-navigation";
+import { init, importNavMesh } from "recast-navigation";
 import { generateSoloNavMesh, generateTiledNavMesh } from "@recast-navigation/generators";
 import { navigationHost } from "./host.mjs";
 
@@ -75,8 +75,12 @@ export async function test() {
 function tiled(host, api, input, out) {
   const vertices = [0,0,0, 0,0,4, 14,0,4, 14,0,0, 18,0,0, 18,0,4, 24,0,4, 24,0,0];
   const indices = [0,1,2, 0,2,3, 4,5,6, 4,6,7];
-  function build(bidirectional) {
-    const result = generateTiledNavMesh(vertices, indices, {
+  function build(bidirectional, blocked = false) {
+    // Omit the crossing between x=7 and x=9 in a replacement bake.
+    const xyz = blocked ? [0,0,0, 0,0,4, 7,0,4, 7,0,0, ...vertices.slice(12),
+                           9,0,0, 9,0,4, 14,0,4, 14,0,0] : vertices;
+    const faces = blocked ? [...indices, 8,9,10, 8,10,11] : indices;
+    const result = generateTiledNavMesh(xyz, faces, {
       cs: 0.25, ch: 0.125, tileSize: 32, walkableRadius: 1,
       walkableHeight: 4, walkableClimb: 1, minRegionArea: 0,
       mergeRegionArea: 0, maxSimplificationError: 0.1,
@@ -91,13 +95,13 @@ function tiled(host, api, input, out) {
     let populated = 0;
     for (let i = 0; i < mesh.getMaxTiles(); ++i) if (mesh.getTile(i).header()) ++populated;
     check(populated === 3, "tile count " + populated);
-    return host.adopt(mesh);
+    return mesh;
   }
   const ptr = api.blood_alloc(16, 16) >>> 0;
   check(ptr, "marker buffer");
   try {
     const t = performance.now();
-    const key = build(false);
+    const key = host.adopt(build(false));
     const bakeMs = performance.now() - t;
     function route(id, reverse = false, exclude = 0, limit = 4) {
       const ends = reverse ? [22,0,2, 2,0,2] : [2,0,2, 22,0,2];
@@ -130,12 +134,28 @@ function tiled(host, api, input, out) {
     const start = performance.now();
     for (let i = 0; i < 1000; ++i) verify(key, false);
     const meanUs = performance.now() - start;
-    check(api.bs_web_nav_close(key), "close tiled");
-    const two = build(true);
+    const begin = performance.now();
+    const saved = host.snapshot(key);
+    check(saved instanceof Uint8Array && saved.byteLength > 0, "snapshot");
+    const blocked = build(false, true);
+    check(!host.replace(key + 2**32, blocked), "invalid key");
+    const split = host.replace(key, blocked);
+    check(split && route(split) === 0, "closed crossing");
+    let rejected = false;
+    try { host.replace(split, blocked); } catch { rejected = true; }
+    check(rejected && route(split) === 0, "duplicate ownership preserved mesh");
+    check(host.snapshot(key) === null && !api.bs_web_nav_close(key), "stale close");
+    const original = importNavMesh(saved).navMesh;
+    check(!host.replace(key, original), "stale replacement");
+    const restored = host.replace(split, original);
+    verify(restored, false);
+    check(route(restored, true) === 0 && route(split) === -4, "restore direction");
+    const replaceMs = performance.now() - begin;
+    const two = host.replace(restored, build(true));
     verify(two, true);
     check(route(key) === -4, "stale marked path");
     check(api.bs_web_nav_close(two), "close bidirectional");
-    return { bakeMs, meanUs };
+    return { bakeMs, meanUs, replaceMs, bytes: saved.byteLength };
   } finally {
     api.blood_free(ptr, 16);
   }
