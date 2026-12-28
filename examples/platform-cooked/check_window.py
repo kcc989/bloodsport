@@ -1,0 +1,104 @@
+"""Only run inside a dedicated 1024x768 Xvfb. Uses XTest on this display."""
+import ctypes as c
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+
+from PIL import ImageGrab, ImageChops
+
+display = os.environ["DISPLAY"]
+if os.environ.get("COOKED_XVFB") != display:
+    raise SystemExit("Set COOKED_XVFB to the dedicated Xvfb DISPLAY")
+x = c.CDLL("libX11.so.6")
+xt = c.CDLL("libXtst.so.6")
+x.XOpenDisplay.restype = c.c_void_p
+d = c.c_void_p(x.XOpenDisplay(None))
+assert d
+
+
+def find_window(title):
+    listing = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True)
+    match = re.search(r'(0x[0-9a-f]+) "' + re.escape(title) + r'".*? (\d+)x(\d+)\+(\d+)\+(\d+)', listing)
+    if match:
+        return tuple(int(v, 0) for v in match.groups())
+
+
+def wait_for(title):
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(proc.stdout.read())
+        result = find_window(title)
+        if result:
+            return result
+        time.sleep(.01)
+    raise AssertionError(title)
+
+
+def key(sym):
+    code = x.XKeysymToKeycode(d, sym)
+    assert code
+    for state in [1, 0]:
+        xt.XTestFakeKeyEvent(d, code, state, 0)
+    x.XSync(d, 0)
+
+
+def capture():
+    _, w, h, left, top = win
+    time.sleep(.24)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        image = ImageGrab.grab(xdisplay=display).crop((left, top, left+w, top+h))
+        if len(image.getcolors(1000000)) > 30:
+            return image
+        time.sleep(.04)
+    raise AssertionError("No shaded mesh visible")
+
+
+def motion():
+    # Two samples can straddle a turning point and have the same pose.
+    first = capture()
+    for _ in range(3):
+        delta = ImageChops.difference(first, capture()).convert("L").histogram()
+        if sum(delta[16:]) > 300:
+            print("Moving pixels", sum(delta[16:]))
+            return
+    raise AssertionError("Stationary window")
+
+
+ready = "Ready | R reload | Space replay | Esc close"
+proc = subprocess.Popen([str(Path.cwd() / "viewer")], cwd="cooked",
+                        stdout=subprocess.PIPE, text=True,
+                        env={**os.environ, "SDL_VIDEODRIVER": "x11"})
+try:
+    win = wait_for(ready)
+    x.XSetInputFocus(d, win[0], 2, 0)
+    x.XSync(d, 0)
+    motion()
+    key(ord("r"))
+    wait_for("Loading | C cancel")
+    time.sleep(.045)
+    key(ord("c"))
+    wait_for(ready.replace("Ready", "Cancelled"))
+    motion()
+    key(ord("r"))
+    wait_for("Loading | C cancel")
+    wait_for(ready)
+    x.XResizeWindow(d, win[0], 600, 320)
+    x.XSync(d, 0)
+    win = wait_for(ready)
+    assert win[1:3] == (600, 320)
+    key(0x20)
+    motion()
+    key(0xff1b)
+    report = proc.communicate(timeout=10)[0]
+    print(report)
+    assert proc.returncode == 0 and report.count("Ready (1) 61440 indices") == 2
+    assert re.search(r"Cancelled \(-8\) 61440 indices, [1-9]\d* frames", report)
+finally:
+    if proc.poll() is None:
+        proc.terminate()
+        proc.wait(timeout=10)
+    x.XCloseDisplay(d)

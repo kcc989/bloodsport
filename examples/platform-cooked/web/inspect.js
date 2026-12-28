@@ -1,5 +1,7 @@
 import {startSelected, readSelected} from "./host.js";
 
+import {preview} from "./preview.js";
+
 const field = document.querySelector("#files");
 const load = document.querySelector("#load");
 const cancel = document.querySelector("#cancel");
@@ -7,11 +9,11 @@ const progress = document.querySelector("progress");
 const status = document.querySelector("output");
 const errors = new Map([[-1,"Read failed"],[-2,"Invalid manifest or budget exceeded"],
   [-3,"Incomplete file"],[-8,"Cancelled"],[-9,"File exceeds declared size"],
-  [-10,"Content mismatch"],[-11,"Invalid cooked data"]]);
+  [-10,"Content mismatch"],[-11,"Invalid cooked data"],[-12,"Exceeds preview limits"]]);
 
 // A fresh instance per inspection keeps suspended calls isolated. No WASM
 // memory view, catalog reference or OS path crosses an asynchronous boundary.
-async function inspect(module, manifest, pair, signal) {
+async function inspect(module, manifest, pair, signal, renderer) {
   const meta = await readSelected(manifest, 4096, signal);
   if (signal.aborted) return "Cancelled";
   if (meta.status <= 0) return "Invalid manifest";
@@ -23,6 +25,9 @@ async function inspect(module, manifest, pair, signal) {
   async function pull(slot, limit, ptr, capacity) {
     if (signal.aborted) return -8n;
     if (slot !== 0 && slot !== 1) return -1n;
+    // Yield between pulls so the last verified pose keeps drawing.
+    if (renderer) await new Promise(resolve => requestAnimationFrame(() => resolve()));
+    if (signal.aborted) return -8n;
     const request = requests[slot] ??= startSelected(pair[slot], Number(limit));
     const {status, bytes} = await request.next();
     if (signal.aborted) return -8n;
@@ -39,17 +44,24 @@ async function inspect(module, manifest, pair, signal) {
   if (signal.aborted) return "Cancelled";
   app = instance.exports;
   app.__wasm_call_ctors?.();
-  const size = meta.status + 12;
+  const lanes = 196608;
+  const header = 16 + (renderer ? lanes*8 : 0);
+  const size = meta.status + header;
   const ptr = app.blood_alloc(size, 16) >>> 0;
   if (!ptr) return "Allocation failed";
   signal.addEventListener("abort", abort, {once:true});
   try {
-    new Uint8Array(app.memory.buffer, ptr + 12, meta.status).set(meta.bytes);
-    const run = WebAssembly.promising(app.bs_local_load);
-    const result = await run(ptr + 12, meta.status, ptr, 3);
+    const xyz = ptr + 16, indices = xyz + lanes*4;
+    new Uint8Array(app.memory.buffer, ptr + header, meta.status).set(meta.bytes);
+    const args = [ptr+header,meta.status,ptr,4];
+    const result = renderer ?
+      await WebAssembly.promising(app.bs_local_preview)(...args,xyz,lanes,indices,lanes) :
+      await WebAssembly.promising(app.bs_local_load)(...args);
     if (signal.aborted) return "Cancelled";
     if (result !== 1) return errors.get(result) ?? "Load failed";
-    const [vertices,joints,tracks] = new Uint32Array(app.memory.buffer, ptr, 3);
+    const memory = app.memory.buffer;
+    const [vertices,joints,tracks,count] = new Uint32Array(memory,ptr,4);
+    renderer?.publish(new Float32Array(memory,xyz,vertices*3),new Uint32Array(memory,indices,count));
     return vertices + " vertices · " + joints + " joints · " + tracks + " tracks";
   } finally {
     signal.removeEventListener("abort", abort);
@@ -66,6 +78,8 @@ async function setup() {
   }
   // Only executable code is served. The selected files never enter the web root.
   const module = await WebAssembly.compileStreaming(fetch("./reader.wasm"));
+  const renderer = await preview(module).catch(() => null);
+  if (!renderer) document.querySelector("#preview").textContent = "WebGPU unavailable · Metadata only";
   let active, files;
   field.onchange = () => {
     active?.abort();
@@ -87,7 +101,7 @@ async function setup() {
     progress.value = 0;
     status.textContent = "Reading…";
     let message;
-    try { message = await inspect(module, files[0], files.slice(1), request.signal); }
+    try { message = await inspect(module, files[0], files.slice(1), request.signal, renderer?.active ? renderer : null); }
     catch (error) { console.error(error); message = "Load failed"; }
     if (active !== request) return;
     active = null;

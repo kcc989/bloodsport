@@ -46,9 +46,13 @@ pub fn Session.end(mut s:Session, slot:u64, state:platform.Transfer) -> i32 {
     -3
 }
 
+pub fn Session.skin(s:Session) -> bloodshot.SkinAsset fails { assets.CatalogError, bloodshot.Error } {
+    s.catalog.skin(s.handles[0],s.handles[1])?
+}
+
 pub fn Session.decode(s:Session, mut out:[u32]) -> i32 {
     if out.len < 3 { return -1 }
-    let rig = try { s.catalog.skin(s.handles[0],s.handles[1])? } catch { _ => return -11 }
+    let rig = try { s.skin()? } catch { _ => return -11 }
     let info = assets.skin_metadata(rig)
     out[0] = info.vertices.to_u32()
     out[1] = info.joints.to_u32()
