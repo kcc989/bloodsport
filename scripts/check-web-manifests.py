@@ -9,7 +9,8 @@ root = Path(__file__).resolve().parents[1]
 # Match the source packages staged by the browser builds.
 members = ["packages/gfx", "packages/input", "packages/physics",
            "packages/assets", "packages/animation", "backends/bloodshot-core",
-           "examples/physics", "examples/glider", "examples/interactive-platform", "examples/relay"]
+           "examples/physics", "examples/glider", "examples/interactive-platform", "examples/relay",
+           "packages/math", "examples/topple"]
 with tempfile.TemporaryDirectory() as tmp:
     stage = Path(tmp)
     for member in members:
@@ -33,3 +34,5 @@ with tempfile.TemporaryDirectory() as tmp:
     # rig-view sources, whose exported surface can grow independently.
     subprocess.run(["blood", "build", "rig_view", "--target", "wasm32-unknown-unknown",
                     "--emit", "cdylib", "-o", "mission.wasm"], cwd=stage, check=True)
+    subprocess.run(["blood", "build", "topple", "--target", "wasm32-unknown-unknown",
+                    "--emit", "cdylib", "-o", "topple.wasm"], cwd=stage, check=True)

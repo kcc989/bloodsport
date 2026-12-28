@@ -1,0 +1,13 @@
+Package {
+    name: "topple"
+    deps: [
+        Dep { name: "physics", allow_ffi: true }
+        Dep { name: "gfx" }
+        Dep { name: "input" }
+        Dep { name: "bs_math" }
+    ]
+    ffi: Ffi {
+        common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
+        symbols: ["topple_*"]
+    }
+}

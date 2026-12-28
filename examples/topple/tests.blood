@@ -1,0 +1,48 @@
+namespace topple
+
+/// A simple player. It drops when the crane is within `aim` of the slab below.
+priv fn play(seed: u64, aim: f32, limit: u32) -> Option<Game> needs { physics.Solver } {
+    let .Some(g) = Game.open(seed) else { return .None }
+    for _ in 0u32..limit {
+        if g.phase == .Over || g.phase == .Won { break }
+        let k = g.count - 1
+        let at = g.crane(g.angle)
+        let .Some(p) = g.world.position(g.slabs[k].body) else { return .None }
+        let gap = if k % 2 == 0 { at.x - p.x } else { at.z - p.z }
+        if g.step(gap.abs() < aim) is .None { return .None }
+    }
+    .Some(g)
+}
+
+test "a careful player completes the tower" {
+    provide { physics.Solver } {
+        let .Some(g) = play(7, 0.05, 20000) else { assert false; return }
+        assert g.phase == .Won && g.count == SLABS && g.built + 1 == SLABS.to_u32()
+        assert g.world.close()
+    }
+}
+
+test "a drop at the end of the swing ends the round" {
+    provide { physics.Solver } {
+        let .Some(g) = Game.open(1) else { assert false; return }
+        g.angle = 1.5
+        let seen = 0u32
+        for i in 0u32..300u32 {
+            let .Some(e) = g.step(i == 0) else { assert false; return }
+            seen = seen | e
+        }
+        assert g.phase == .Over
+        assert (seen & DROPPED) != 0 && (seen & ENDED) != 0 && (seen & PERFECT) == 0 && g.score() == 0
+        assert g.world.close()
+    }
+}
+
+test "the same seed and input give the same tower" {
+    provide { physics.Solver } {
+        let .Some(a) = play(42, 0.2, 3000) else { assert false; return }
+        let .Some(b) = play(42, 0.2, 3000) else { assert false; return }
+        assert a.ticks == b.ticks && a.count == b.count && a.score() == b.score()
+        assert a.top.to_bits() == b.top.to_bits()
+        assert a.world.close() && b.world.close()
+    }
+}

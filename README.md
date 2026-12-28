@@ -87,6 +87,10 @@ to try the browser SDK outside this checkout.
 
 [Relay](examples/relay/README.md) combines keyboard and touch controls, a Detour route, Rapier contact and jumping, a skinned robot, WebGPU shadows and optional sound. The application owns the rules and clock.
 
+## Play Topple
+
+[Topple](examples/topple/README.md) is a one-button stacking game in the browser. It uses physics, input, lit graphics and sound, and lists what a new SDK user found.
+
 ## Compose a small application
 
 Use [the project CLI](tools/cli/README.md) to create a minimal, observable, graphics or physics workspace. For optional native libraries and browser testing see the [Debian setup](docs/VALIDATION.md#reproduce-the-manual-suite).

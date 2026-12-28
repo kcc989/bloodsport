@@ -1,0 +1,127 @@
+namespace topple
+
+/// Each box has eight corners. The renderer finds flat normals itself.
+pub const CORNERS: u64 = 8
+/// All slabs, the held slab, the cable and the rail.
+pub const BOXES: u64 = SLABS + 3
+pub const GROUND: u64 = 4
+
+priv fn channel(h: f32, shift: f32) -> u32 {
+    let wave = 0.5 + 0.5 * std.f32.cos(6.2831853 * (h + shift))
+    ((0.30 + 0.62 * wave) * 255.0).to_u32()
+}
+
+/// A slow color change up the tower, from coral through gold to teal.
+pub fn slab_color(n: u64) -> u32 {
+    let h = 0.02 + 0.021 * n.to_f32()
+    (channel(h, 0.0) << 16) | (channel(h, 0.67) << 8) | channel(h, 0.33)
+}
+
+priv fn put_box(mut out: [gfx.LitVertex], pose: bs_math.Transform3D, half: bs_math.V3, rgb: u32) {
+    for i in 0u64..CORNERS {
+        let p = pose.point(bs_math.V3 {
+            x: if (i & 1) == 0 { -half.x } else { half.x }
+            y: if (i & 2) == 0 { -half.y } else { half.y }
+            z: if (i & 4) == 0 { -half.z } else { half.z }
+        })
+        out[i] = gfx.LitVertex { position: [p.x, p.y, p.z], rgb }
+    }
+}
+
+priv fn upright(x: f32, y: f32, z: f32) -> bs_math.Transform3D {
+    bs_math.Transform3D { origin: bs_math.V3 { x, y, z } }
+}
+
+/// Counterclockwise triangles for the six faces, then the ground.
+pub fn write_indices(mut out: [u32]) -> bool {
+    let faces = [0u32,4,6, 0,6,2, 1,3,7, 1,7,5, 0,1,5, 0,5,4, 2,6,7, 2,7,3, 0,2,3, 0,3,1, 4,5,7, 4,7,6]
+    let ground = [0u32,1,2, 0,2,3]
+    if out.len() != faces.len() + ground.len() { return false }
+    for i in 0u64..faces.len() { out[i] = faces[i] }
+    for i in 0u64..ground.len() { out[faces.len() + i] = CORNERS.to_u32() + ground[i] }
+    true
+}
+
+/// Write the boxes, the ground and the camera. `alpha` is the part of the
+/// next tick that has passed. Returns the number of vertices, or 0 on failure.
+pub fn Game.draw(g: Game, alpha: f32, width: u32, height: u32, mut out: [gfx.LitVertex],
+                 mut view: gfx.LitView) -> u64 needs { physics.Solver } {
+    if width == 0 || height == 0 || out.len() < BOXES * CORNERS + GROUND { return 0 }
+    let n = 0u64
+    for i in 0u64..g.count {
+        match g.world.interpolate(g.slabs[i].body, g.slabs[i].before(), alpha) {
+            .None => return 0
+            .Some(p) => {
+                let q = p.rotation
+                let pose = bs_math.Transform3D {
+                    origin: bs_math.V3 { x: p.position.x, y: p.position.y, z: p.position.z }
+                    ..bs_math.Transform3D.quaternion(bs_math.V3 { x: q.x, y: q.y, z: q.z }, q.w)
+                }
+                put_box(mut out[n*CORNERS..(n+1)*CORNERS], pose, g.slabs[i].half, slab_color(i))
+                n += 1
+            }
+        }
+    }
+    let angle = g.angle_before + (g.angle - g.angle_before) * alpha
+    let hook = g.crane(angle)
+    let rail = g.top + CLEARANCE + 1.15
+    if g.phase == .Swing {
+        let k = g.count
+        put_box(mut out[n*CORNERS..(n+1)*CORNERS], upright(hook.x, hook.y, hook.z), slab_half(g.seed, k), slab_color(k))
+        n += 1
+        let long = 0.5 * (rail - hook.y - THICK)
+        put_box(mut out[n*CORNERS..(n+1)*CORNERS], upright(hook.x, hook.y + THICK + long, hook.z),
+            bs_math.V3 { x: 0.018, y: long, z: 0.018 }, 0xc9d6e6)
+        n += 1
+        let size = if k % 2 == 1 { bs_math.V3 { x: 2.0, y: 0.04, z: 0.06 } } else { bs_math.V3 { x: 0.06, y: 0.04, z: 2.0 } }
+        put_box(mut out[n*CORNERS..(n+1)*CORNERS], upright(0.0, rail, 0.0), size, 0x6f86a3)
+        n += 1
+    }
+    let used = n * CORNERS
+    let corners = [[-9.0f32, 0.0, 9.0], [9.0, 0.0, 9.0], [9.0, 0.0, -9.0], [-9.0, 0.0, -9.0]]
+    for i in 0u64..GROUND { out[used + i] = gfx.LitVertex { position: corners[i], rgb: 0x3d5678 } }
+
+    // At the end of a round, move the camera back until the whole tower fits.
+    let eye = g.eye_before + (g.eye - g.eye_before) * alpha
+    let done = g.phase == .Over || g.phase == .Won
+    let pull = if done { std.num.min<f32>(1.0, (g.clock.to_f32() + alpha) / 70.0) } else { 0.0 }
+    let ease = pull * pull * (3.0 - 2.0 * pull)
+    let far = 1.0 + ease * std.num.max<f32>(0.0, g.top * 0.23 - 0.35)
+    let target = bs_math.V3 { x: 0.0, y: eye + 0.35 * (1.0 - ease), z: 0.0 }
+    let from = target.add(bs_math.V3 { x: 4.2, y: 2.7, z: 5.2 }.mul(far))
+    let forward = target.sub(from).unit()
+    let right = forward.cross(bs_math.V3 { x: 0.0, y: 1.0, z: 0.0 }).unit()
+    let up = right.cross(forward)
+    let w = width.to_f32()
+    let h = height.to_f32()
+    let scale = std.num.min<f32>(w * 2.7, h * 2.5)
+    view = gfx.LitView {
+        camera: gfx.Camera {
+            right: [right.x, right.y, right.z, scale / w]
+            up: [up.x, up.y, up.z, scale / h]
+            forward: [forward.x, forward.y, forward.z, 0.1]
+            eye: [from.x, from.y, from.z, 60.0]
+        }
+        sun: [-0.32, 1.0, 0.42, 3.4 * far]
+        focus: [0.0, eye - 0.4, 0.0, 0.0]
+        stride: CORNERS.to_u32()
+        instances: n.to_u32()
+        shadows: 1
+    }
+    used + GROUND
+}
+
+test "index winding points out of the box" {
+    let ix = [0u32; 42]
+    assert write_indices(mut ix)
+    let v = [gfx.LitVertex { position: [0.0; 3], rgb: 0 }; 8]
+    put_box(mut v[0..8], upright(0.0, 0.0, 0.0), bs_math.V3 { x: 1.0, y: 1.0, z: 1.0 }, 0)
+    for t in 0u64..12u64 {
+        let p = [bs_math.V3 { x: 0.0, y: 0.0, z: 0.0 }; 3]
+        for k in 0u64..3u64 {
+            let q = v[ix[t*3 + k].to_u64()].position
+            p[k] = bs_math.V3 { x: q[0], y: q[1], z: q[2] }
+        }
+        assert p[1].sub(p[0]).cross(p[2].sub(p[0])).dot(p[0]) > 0.0
+    }
+}

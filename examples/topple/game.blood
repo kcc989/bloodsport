@@ -1,0 +1,275 @@
+namespace topple
+
+/// The most slabs in one round, including the base. Array lengths must be written
+/// as numbers, so change Game.slabs with this value.
+pub const SLABS: u64 = 41
+pub const TICK: f32 = 1.0 / 60.0
+const THICK: f32 = 0.17
+const REACH: f32 = 1.55
+const CLEARANCE: f32 = 1.25
+/// Rapier 0.22 cannot hold a stack of about 28 boxes, even a perfect one.
+/// Only this many slabs at the top move. The slabs below become fixed.
+const LOOSE: u64 = 8
+
+@derive(Copy, Eq)
+pub enum Phase { Swing, Fall, Over, Won }
+
+/// What happened during a tick. The host uses these flags for sound.
+pub const DROPPED: u32 = 1
+pub const LANDED: u32 = 2
+pub const PERFECT: u32 = 4
+pub const ENDED: u32 = 8
+pub const COMPLETED: u32 = 16
+pub const RESTARTED: u32 = 32
+pub const SETTLED: u32 = 64
+
+/// Physics vectors are not Copy, so the stored game uses bs_math vectors.
+@derive(Copy)
+pub struct Slab {
+    pub body: physics.Body
+    pub half: bs_math.V3
+    pub position: bs_math.V3
+    pub spin: bs_math.V3
+    pub spin_w: f32
+}
+
+/// Plain data with no owned memory. The host keeps it between calls.
+@derive(Copy)
+pub struct Game {
+    pub world: physics.World
+    pub ground: physics.Body
+    pub slabs: [Slab; 41]
+    pub count: u64
+    pub phase: Phase = .Swing
+    pub seed: u64
+    /// Ticks since the phase started.
+    pub clock: u32 = 0
+    pub ticks: u32 = 0
+    /// Swing angle in radians. It keeps its value between slabs.
+    pub angle: f32 = 0.0
+    pub angle_before: f32 = 0.0
+    pub top: f32 = 0.0
+    /// Smoothed height that the camera follows.
+    pub eye: f32 = 0.0
+    pub eye_before: f32 = 0.0
+    pub streak: u32 = 0
+    pub perfects: u32 = 0
+    /// Slabs that came to rest on the tower, without the base.
+    pub built: u32 = 0
+    pub quiet: u32 = 0
+    pub touched: bool = false
+}
+
+pub fn Game.score(g: Game) -> u32 { g.built + g.perfects }
+
+/// Size of slab n. Later slabs are smaller, and each one varies a little.
+pub fn slab_half(seed: u64, n: u64) -> bs_math.V3 {
+    let base = std.num.max<f32>(0.36, 0.66 - 0.009 * n.to_f32())
+    let word = std.rand.splitmix_word(seed, n)
+    let a = (word & 1023u64).to_f32() / 1023.0
+    let b = ((word >> 10u64) & 1023u64).to_f32() / 1023.0
+    bs_math.V3 { x: base * (0.88 + 0.24 * a), y: THICK, z: base * (0.88 + 0.24 * b) }
+}
+
+/// The crane moves along x for odd slabs and along z for even slabs.
+pub fn Game.crane(g: Game, angle: f32) -> bs_math.V3 {
+    let d = REACH * std.f32.sin(angle)
+    let y = g.top + CLEARANCE
+    if g.count % 2 == 1 { bs_math.v3(d, y, 0.0) } else { bs_math.v3(0.0, y, d) }
+}
+
+priv fn vector(v: bs_math.V3) -> physics.Vector { physics.Vector { x: v.x, y: v.y, z: v.z } }
+
+priv fn slab(body: physics.Body, half: bs_math.V3, now: physics.BodyState) -> Slab {
+    let p = now.position
+    let q = now.rotation
+    Slab { body, half, position: bs_math.v3(p.x, p.y, p.z), spin: bs_math.v3(q.x, q.y, q.z), spin_w: q.w }
+}
+
+/// The state that the renderer blends from.
+pub fn Slab.before(s: Slab) -> physics.BodyState {
+    physics.BodyState {
+        position: vector(s.position)
+        rotation: physics.Rotation { x: s.spin.x, y: s.spin.y, z: s.spin.z, w: s.spin_w }
+        linear: physics.Vector {}
+        angular: physics.Vector {}
+    }
+}
+
+priv fn make_slab(w: physics.World, at: bs_math.V3, half: bs_math.V3) -> Option<Slab> needs { physics.Solver } {
+    let made = w.add(physics.Description {
+        motion: .Dynamic
+        shape: .Box { half: vector(half) }
+        material: physics.Material { friction: 0.8 }
+        position: vector(at)
+        ccd: true
+    })
+    match made {
+        .None => .None
+        .Some(body) => match w.capture(body) { .None => .None, .Some(now) => .Some(slab(body, half, now)) }
+    }
+}
+
+pub fn Game.open(seed: u64) -> Option<Game> needs { physics.Solver } {
+    let world = match physics.World.create(physics.Vector { y: -9.81 }) {
+        .None => return .None
+        .Some(w) => w
+    }
+    let ground = match world.add(physics.Description {
+        motion: .Fixed
+        shape: .Box { half: physics.Vector { x: 9.0, y: 0.5, z: 9.0 } }
+        material: physics.Material { friction: 0.9 }
+        position: physics.Vector { y: -0.5 }
+    }) {
+        .None => {
+            let _ = world.close()
+            return .None
+        }
+        .Some(b) => b
+    }
+    let base = match make_slab(world, bs_math.v3(0.0, THICK, 0.0), slab_half(seed, 0)) {
+        .None => {
+            let _ = world.close()
+            return .None
+        }
+        .Some(s) => s
+    }
+    let g = Game { world, ground, slabs: [base; 41], count: 1, seed }
+    g.top = 2.0 * THICK
+    g.eye = g.top
+    g.eye_before = g.top
+    .Some(g)
+}
+
+/// Replace a calm slab with a fixed one in the same pose.
+priv fn Game.freeze(mut g: Game, i: u64) -> bool needs { physics.Solver } {
+    let old = g.slabs[i].body
+    let half = g.slabs[i].half
+    match g.world.capture(old) {
+        .None => false
+        .Some(now) => {
+            let pose = physics.BodyState {
+                position: now.position
+                rotation: now.rotation
+                linear: physics.Vector {}
+                angular: physics.Vector {}
+            }
+            let made = g.world.recreate(physics.Description {
+                motion: .Fixed
+                shape: .Box { half: vector(half) }
+                material: physics.Material { friction: 0.8 }
+            }, pose)
+            match made {
+                .None => false
+                .Some(body) => {
+                    if !g.world.remove(old) { return false }
+                    g.slabs[i].body = body
+                    true
+                }
+            }
+        }
+    }
+}
+
+priv fn Game.enter(mut g: Game, phase: Phase) {
+    g.phase = phase
+    g.clock = 0
+    g.quiet = 0
+}
+
+/// Did a slab other than the base touch the ground in the last step?
+priv fn Game.spilled(g: Game) -> bool needs { physics.Solver } {
+    for e in g.world.events() {
+        if !e.began { continue }
+        let other = if e.first == g.ground { e.second } else if e.second == g.ground { e.first } else { continue }
+        if other != g.slabs[0].body { return true }
+    }
+    false
+}
+
+/// Advance one fixed tick. Returns event flags, or None if the solver fails.
+pub fn Game.step(mut g: Game, press: bool) -> Option<u32> needs { physics.Solver } {
+    let events = 0u32
+    g.angle_before = g.angle
+    g.eye_before = g.eye
+    g.ticks += 1
+    g.clock += 1
+    let n = g.count
+    if g.phase == .Swing {
+        g.angle += TICK * std.num.min<f32>(3.4, 1.7 + 0.05 * n.to_f32())
+        if press {
+            let at = g.crane(g.angle)
+            match make_slab(g.world, at, slab_half(g.seed, n)) {
+                .None => return .None
+                .Some(s) => {
+                    g.slabs[n] = s
+                    g.count = n + 1
+                }
+            }
+            g.touched = false
+            g.enter(.Fall)
+            events = events | DROPPED
+        }
+    }
+    for i in 0u64..g.count {
+        match g.world.capture(g.slabs[i].body) {
+            .None => return .None
+            .Some(now) => { g.slabs[i] = slab(g.slabs[i].body, g.slabs[i].half, now) }
+        }
+    }
+    if !g.world.step(TICK, 2) { return .None }
+    if g.phase == .Swing || g.phase == .Fall {
+        if g.spilled() {
+            g.streak = 0
+            g.enter(.Over)
+            events = events | ENDED
+        }
+    }
+    if g.phase == .Fall {
+        let k = g.count - 1
+        let body = g.slabs[k].body
+        let below = g.slabs[k - 1].body
+        if !g.touched && g.world.pair(body, below) == .Contact {
+            g.touched = true
+            events = events | LANDED
+            match (g.world.position(body), g.world.position(below)) {
+                (.Some(a), .Some(b)) => {
+                    let miss = if k % 2 == 1 { a.x - b.x } else { a.z - b.z }
+                    if miss.abs() < 0.07 {
+                        g.streak += 1
+                        g.perfects += 1
+                        events = events | PERFECT
+                    } else { g.streak = 0 }
+                }
+                _ => return .None
+            }
+        }
+        // Wait until the whole tower is calm, but do not wait forever.
+        let calm = g.touched
+        for i in 0u64..g.count {
+            match g.world.velocity(g.slabs[i].body) {
+                .None => return .None
+                .Some(v) => if v.x*v.x + v.y*v.y + v.z*v.z > 0.0025 { calm = false }
+            }
+        }
+        g.quiet = if calm { g.quiet + 1 } else { 0 }
+        if g.touched && (g.quiet >= 10 || g.clock > 240) {
+            g.built += 1
+            events = events | SETTLED
+            match g.world.position(body) {
+                .None => return .None
+                .Some(p) => { g.top = p.y + THICK }
+            }
+            if g.count == SLABS {
+                g.enter(.Won)
+                events = events | COMPLETED
+            } else {
+                if k >= LOOSE && !g.freeze(k - LOOSE) { return .None }
+                g.enter(.Swing)
+            }
+        }
+    }
+    let goal = if g.phase == .Over || g.phase == .Won { g.top * 0.5 } else { g.top }
+    g.eye += (goal - g.eye) * 0.07
+    .Some(events)
+}
