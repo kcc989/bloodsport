@@ -1,0 +1,8 @@
+Package {
+    name: "sensing"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "physics", source: .Path { path: ".." }, allow_ffi: true }
+        Dep { name: "bs_action", source: .Path { path: "../../../extras/action" } }
+    ]
+}

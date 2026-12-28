@@ -1,0 +1,60 @@
+namespace lockgate
+
+priv fn make() -> Option<bloodsport.nav.Mesh> needs { bloodsport.nav.Detour } {
+    let xyz: Vec<f32> = [
+        0.0,0.0,0.0, 0.0,0.0,10.0, 14.0,0.0,10.0, 14.0,0.0,0.0,
+        16.0,0.0,0.0, 16.0,0.0,10.0, 24.0,0.0,10.0, 24.0,0.0,0.0,
+    ]
+    let link=bloodsport.nav.Link { entry:at(13.0,5.0),exit:at(17.0,5.0),id:71 }
+    let .Some(mesh)=bloodsport.nav.bake(bloodsport.nav.Bake {},xyz,[0,1,2,0,2,3,4,5,6,4,6,7],[link]) else { return .None }
+    let wall=bloodsport.nav.Blocker { low:at(5.0,3.0),high:at(7.0,7.0) }
+    wall.low.y = -1.0
+    wall.high.y = 1.0
+    let next=mesh.obstacles([wall])
+    if next is .None { let _=mesh.close() }
+    next
+}
+
+@export("lockgate_recipe")
+pub fn recipe(mut bytes:[u8]) -> u32 needs { bloodsport.nav.Detour } {
+    let .Some(mesh)=make() else { return 0 }
+    defer { let _=mesh.close() }
+    let .Some(data)=mesh.snapshot() else { return 0 }
+    if bytes.len()<data.len() { return 0 }
+    for i in 0..data.len() { bytes[i]=data[i] }
+    data.len().to_u32()
+}
+
+priv struct Routes {
+    mesh:bloodsport.nav.Mesh
+    paths:Vec<bloodsport.nav.Corridor>
+    input:Vec<bloodsport.nav.Position>
+    out:Vec<bloodsport.nav.Position>
+    info:Vec<bloodsport.nav.Passage>
+}
+
+priv fn paths(key:u32) -> Option<Routes> needs { bloodsport.nav.Detour } {
+    if key!=0 { return .None }
+    let .Some(mesh)=make() else { return .None }
+    let p=at(0.0,0.0)
+    .Some(Routes {mesh,paths:[],input:Vec.filled(1,p),out:Vec.filled(32,p),info:Vec.filled(1,bloodsport.nav.Passage {entry:p,exit:p})})
+}
+
+priv fn plan(mut r:Routes, a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> bool needs { bloodsport.nav.Detour } {
+    let costs:Vec<f32> = []
+    let .Some(c)=r.mesh.journey(bloodsport.nav.Filter {radius:0.5},a,b,costs) else { return false }
+    r.paths.push(c)
+    c.passage(mut r.info) is .Found(1) && r.info[0].id==71 && r.info[0].entry.x==13.0 && r.info[0].exit.x==17.0
+}
+
+priv fn aim(mut r:Routes,i:u64,p:bloodsport.nav.Position) -> Option<Waypoint> needs { bloodsport.nav.Detour } {
+    r.input[0]=p
+    let .Found(n)=r.paths[i].follow(r.input,mut r.out) else { return .None }
+    .Some(Waypoint {pos:r.out[0],target:r.out[if n>1 {1u64} else {0u64}],corners:n})
+}
+
+priv fn ack(r:Routes,i:u64) -> bool needs { bloodsport.nav.Detour } {
+    r.paths[i].acknowledge(71,0.2) is .Found(1)
+}
+
+priv fn close(r:Routes) needs { bloodsport.nav.Detour } { let _=r.mesh.close() }

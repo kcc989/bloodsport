@@ -1,0 +1,51 @@
+namespace sensing
+
+/// One caller-owned observation window, scoped to a single world.
+pub struct Gate<K> {
+    priv world: physics.World
+    priv window: bs_action.Window
+    priv capacity: u64
+    priv seen: Vec<K>
+}
+
+pub struct Observation<K> {
+    pub key: K
+    pub tick: u64
+    pub hit: physics.SweepHit
+}
+
+@derive(Copy, Eq)
+pub enum ScanError { Query, Capacity }
+
+pub fn open<K: std.Copy + std.Eq>(w:physics.World, window:bs_action.Window, capacity:u64) -> Option<Gate<K>> {
+    if capacity==0 || capacity>4096 { return .None }
+    .Some(Gate<K> { world:w,window,capacity,seen:[] })
+}
+
+pub fn count<K>(gate:Gate<K>) -> u64 { gate.seen.len() }
+
+priv fn known<K:std.Copy + std.Eq>(gate:Gate<K>, pending:[Observation<K>], key:K) -> bool {
+    for i in 0u64..gate.seen.len() { if gate.seen[i]==key { return true } }
+    for i in 0u64..pending.len() { if pending[i].key==key { return true } }
+    false
+}
+
+/// Query one complete translation on an active tick. Classify owned results
+/// outside the solver. Only commit new keys after the entire scan succeeds.
+pub fn scan<K:std.Copy + std.Eq,T>(mut gate:Gate<K>, tick:u64, shape:physics.QueryShape, start:physics.Vector,
+    delta:physics.Vector, filter:physics.Filter, context:T, classify:fn(T,physics.SweepHit)->Option<K>)
+    -> Vec<Observation<K>> needs { physics.Solver } fails { ScanError } {
+    let pending:Vec<Observation<K>> = []
+    if !bs_action.active(gate.window,tick) { return move pending }
+    let .Some(hits) = gate.world.sweep(start,shape,delta,filter) else { fail ScanError.Query }
+    for i in 0u64..hits.len() {
+        if classify(context,hits[i]) is .Some(key) {
+            if !known(gate,pending,key) {
+                if gate.seen.len()+pending.len()>=gate.capacity { fail ScanError.Capacity }
+                pending.push(Observation<K> { key:key.clone(),tick,hit:hits[i].clone() })
+            }
+        }
+    }
+    for i in 0u64..pending.len() { gate.seen.push(pending[i].key.clone()) }
+    move pending
+}

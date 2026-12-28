@@ -81,7 +81,8 @@ A zero count is distinct from Unsupported, Denied or Closed. A short ID
 buffer requires a fresh snapshot. On permission loss the browser releases
 prior pads through removal events. Same-index replacements with identical
 metadata and no observable disconnect remain indistinguishable.
-No portable clipboard effect, general writable filesystem or browser
+See the [clipboard effect and services](../platform-only/SERVICES.md).
+No general writable filesystem or browser
 monitor enumeration is provided here. Never grant filesystem access
 implicitly for profile loading. See the [host checks](../platform-only/README.md)
 for lifecycle, text, asset transport and target-specific limits.

@@ -1,0 +1,10 @@
+Package {
+    name: "scan_demo"
+    entry: "scan_demo.main"
+    deps: [
+        Dep { name:"physics",source:.Path { path:"../../../packages/physics" },allow_ffi:true }
+        Dep { name:"bs_action",source:.Path { path:"../../../extras/action" } }
+        Dep { name:"sensing",source:.Path { path:"../../../packages/physics/sensing" },allow_ffi:true }
+    ]
+    ffi: Ffi { symbols:["scan_trace"] }
+}

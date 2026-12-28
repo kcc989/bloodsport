@@ -433,3 +433,57 @@ export function adapterInfo(adapter) {
     timestamps:adapter.features.has("timestamp-query")
   });
 }
+
+// Explicit grant for a focused, secure document. Constructing the adapter
+// does not query permissions, read text or launch a permission prompt.
+export function attachClipboard() {
+  let closed = false, busy = false, generation = 0;
+  const lifetime = new AbortController();
+  const invalidate = () => { generation++; };
+  const options = {signal:lifetime.signal};
+  window.addEventListener("blur", invalidate, options);
+  window.addEventListener("pagehide", invalidate, options);
+  document.addEventListener("visibilitychange", invalidate, options);
+  function access() {
+    const clipboard = !closed && window.isSecureContext && navigator.clipboard;
+    return {read:typeof clipboard?.readText === "function",
+            write:typeof clipboard?.writeText === "function"};
+  }
+  async function request(event, op, value) {
+    if (closed) return {status:-5};
+    if (busy) return {status:-7};
+    const epoch = generation;
+    try {
+      if (!access()[op]) return {status:-6};
+      if (!(event instanceof Event) || !event.isTrusted || !event.eventPhase ||
+          !(event.type === "click" || (event.type === "keydown" && !event.repeat)) ||
+          !navigator.userActivation?.isActive || document.hidden || !document.hasFocus())
+        return {status:-4};
+      busy = true;
+      const reading = op === "read";
+      if (reading && (!Number.isSafeInteger(value) || value < 0 || value > 65536))
+        return {status:-2};
+      const text = reading ? await navigator.clipboard.readText() : value;
+      if (closed) return {status:-5};
+      if (epoch !== generation) return {status:-4};
+      if (typeof text !== "string") return {status:-2};
+      if (text.length > 65536) return {status:-9};
+      if (/[\0\uD800-\uDFFF]/u.test(text)) return {status:-2};
+      const bytes = new TextEncoder().encode(text);
+      if (bytes.length > 65536) return {status:-9};
+      if (reading) return bytes.length > value ? {status:-16-bytes.length} :
+                                                {status:bytes.length, bytes};
+      await navigator.clipboard.writeText(text);
+      return {status:closed ? -5 : epoch !== generation ? -4 : bytes.length};
+    } catch (error) {
+      if (closed) return {status:-5};
+      return {status:["NotAllowedError","SecurityError"].includes(error.name) ? -4 : -1};
+    } finally { busy = false; }
+  }
+  return {
+    access,
+    read:(event,capacity)=>request(event,"read",capacity),
+    write:(event,text)=>request(event,"write",text),
+    close(){ closed = true; lifetime.abort(); }
+  };
+}

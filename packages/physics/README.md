@@ -326,6 +326,8 @@ uses ordinary impulse joints. Bone binding and pose policy belong to the
 application.
 
 ## Shape queries and debug rendering
+For application-defined contact windows and deduplication, see the optional
+[swept sensor helper](sensing/README.md) and its interactive scanner.
 
 Use `w.overlap(center, shape, filter)` or
 `w.sweep(center, shape, displacement, filter)` with QueryShape.Ball,
