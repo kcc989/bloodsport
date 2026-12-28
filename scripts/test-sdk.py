@@ -82,6 +82,8 @@ assert (scene / "backends/gfx-wgpu/list.h").is_file()
 assert (scene / "backends/gfx-wgpu/commands.h").is_file()
 assert (scene / "backends/gfx-web/commands.js").is_file()
 assert (scene / "backends/gfx-web/readback.js").is_file()
+assert (scene / "backends/gfx-web/lit.js").is_file()
+assert (scene / "backends/gfx-web/lit.wgsl").is_file()
 audit = [sys.executable, sdk, extended, "--audit", scene, "--package", "animation",
          "--package", "physics", "--package", "gfx"]
 assert json.loads(subprocess.check_output(audit)) == json.loads((scene / "sdk.lock.json").read_text())

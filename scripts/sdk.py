@@ -42,6 +42,7 @@ TRIANGLE = ["backends/gfx-web/triangle.js", "backends/gfx-wgpu/triangle.h",
             "vendor/bloodshot/src/linux/geometry.wgsl.inc"]
 INDEXED = ["backends/gfx-web/list.js", "backends/gfx-web/list.wgsl",
            "backends/gfx-wgpu/list.h", "backends/gfx-wgpu/resources.h"]
+LIT = ["backends/gfx-web/lit.js", "backends/gfx-web/lit.wgsl"]
 COMMANDS = ["backends/gfx-web/commands.js", "backends/gfx-wgpu/commands.h"]
 READBACK = "backends/gfx-web/readback.js"
 RUST = [f"{SOLVER}/{name}" for name in ("Cargo.toml", "Cargo.lock", "reuse.json", "src/lib.rs")]
@@ -54,7 +55,7 @@ def hosts(files):
     # Earlier format 2 archives shipped only the triangle adapter. Each
     # later family is optional as a unit, so partial source lists fail.
     graphics = TRIANGLE.copy()
-    for family in (INDEXED, COMMANDS):
+    for family in (INDEXED, COMMANDS, LIT):
         if any(p in files for p in family):
             graphics.extend(family)
     groups = {"gfx": graphics, "physics": rust}
@@ -215,7 +216,7 @@ def pack(output, with_hosts=False):
     adapters = []
     if with_hosts:
         packages.update(HOST_PACKAGES)
-        adapters = [*AUDIO_WEB, *NAV, *TRIANGLE, *INDEXED, *COMMANDS, READBACK, *RUST, SOLVER + "/src"]
+        adapters = [*AUDIO_WEB, *NAV, *TRIANGLE, *INDEXED, *COMMANDS, *LIT, READBACK, *RUST, SOLVER + "/src"]
     members = list(packages.values())
     snapshot = git("archive", "--format=tar", revision, *members, *NOTICES, *adapters)
     files = {}

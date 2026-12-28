@@ -1,0 +1,173 @@
+import {litTarget} from "./lit.js";
+
+const canvas = document.querySelector("canvas"), status = document.querySelector("output");
+const params = new URLSearchParams(location.search);
+const count = Number(params.get("frames") ?? 60), warmup = 12;
+const requireValue = (ok, message) => { if (!ok) throw Error(message); };
+const now = () => performance.now();
+
+async function load(name) {
+  const response = await fetch(name);
+  requireValue(response.ok, "Missing " + name);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+// Instrument only this benchmark's device and encoders. The SDK submits
+// one compute pass followed by the depth-only and lit render passes.
+function meter(device) {
+  const querySet = device.createQuerySet({type:"timestamp", count:6});
+  const resolved = device.createBuffer({size:48, usage:GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC});
+  const result = device.createBuffer({size:48, usage:GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
+  const create = device.createCommandEncoder.bind(device);
+  let buffers = 0, textures = 0, writes = 0, bytes = 0;
+  for (const key of ["createBuffer","createTexture"]) {
+    const make = device[key].bind(device);
+    device[key] = desc => {
+      if (key === "createBuffer") buffers++; else textures++;
+      return make(desc);
+    };
+  }
+  const write = device.queue.writeBuffer.bind(device.queue);
+  device.queue.writeBuffer = (buffer,offset,data,...rest) => {
+    requireValue(rest.length === 0, "unexpected partial transfer");
+    writes++;
+    bytes += data.byteLength;
+    write(buffer,offset,data);
+  };
+  device.createCommandEncoder = (...args) => {
+    const encoder = create(...args);
+    let next = 0;
+    for (const key of ["beginComputePass","beginRenderPass"]) {
+      const begin = encoder[key].bind(encoder);
+      encoder[key] = (desc={}) => {
+        const index = key === "beginComputePass" ? 0 : desc.colorAttachments.length ? 4 : 2;
+        requireValue(index === next, "unexpected pass order");
+        next += 2;
+        return begin({...desc, timestampWrites:{
+          querySet, beginningOfPassWriteIndex:index, endOfPassWriteIndex:index+1}});
+      };
+    }
+    const finish = encoder.finish.bind(encoder);
+    encoder.finish = () => {
+      requireValue(next === 6, "missing pass");
+      encoder.resolveQuerySet(querySet,0,6,resolved,0);
+      encoder.copyBufferToBuffer(resolved,0,result,0,48);
+      return finish();
+    };
+    return encoder;
+  };
+  return {
+    reset() { buffers = textures = writes = bytes = 0; },
+    async read() {
+      await result.mapAsync(GPUMapMode.READ);
+      const q = new BigUint64Array(result.getMappedRange());
+      const ms = i => {
+        requireValue(q[i+1] >= q[i], "backwards timestamp");
+        return Number(q[i+1]-q[i])/1e6;
+      };
+      const costs = {skin_ms:ms(0), shadow_ms:ms(2), color_ms:ms(4), buffers, textures, writes, bytes};
+      result.unmap();
+      return costs;
+    },
+    close() { querySet.destroy(); resolved.destroy(); result.destroy(); },
+  };
+}
+
+async function main() {
+  requireValue(Number.isInteger(count) && count >= 3 && count <= 1100, "frames must be 3–1100");
+  const adapter = await navigator.gpu?.requestAdapter();
+  requireValue(adapter?.features.has("timestamp-query"), "WebGPU timestamp-query required");
+  const {vendor, architecture, description, device:gpuName, isFallbackAdapter} = adapter.info;
+  if (params.has("apple")) requireValue(/apple/i.test(vendor) && !isFallbackAdapter,
+    "Apple GPU required. Software and other vendors are excluded.");
+  const device = await adapter.requestDevice({requiredFeatures:["timestamp-query"]});
+  let failure, calls = 0, target, meterData, started = false;
+  device.addEventListener("uncapturederror", event => failure = event.error);
+  const solver = (await WebAssembly.instantiate(await load("solver.wasm"))).instance.exports;
+  const env = {};
+  for (const [name,fn] of Object.entries(solver)) {
+    if (name.startsWith("bsp_")) env[name] = (...args) => { calls++; return fn(...args); };
+  }
+  const app = (await WebAssembly.instantiate(await load("app.wasm"), {env})).instance.exports;
+  app.__wasm_call_ctors?.();
+  const blocks = [];
+  function alloc(size) {
+    const p = app.blood_alloc(size,16) >>> 0;
+    requireValue(p, "out of memory");
+    blocks.push([p,size]);
+    return p;
+  }
+  const block = (p,n) => new Uint8Array(app.memory.buffer,p,n);
+  const size = app.crowd_size(), state = alloc(size), travel = alloc(200);
+  block(state,size).fill(0);
+  try {
+    started = !!app.crowd_open(state,50);
+    requireValue(started && solver.crowd_requests() > 0, "solver setup");
+    const mesh = await load("knight.glb"), source = alloc(mesh.length);
+    const bind = alloc(10280*48), poses = alloc(120*64*48), indices = alloc(65536*4), counts = alloc(16);
+    const view = alloc(112), vertices = alloc(64), joints = alloc(50*41*48);
+    block(source,mesh.length).set(mesh);
+    requireValue(app.rig_textured(source,mesh.length,50,bind,10280,poses,120*64,
+      indices,65536,counts,4,0.8), "rig rejected");
+    requireValue(app.crowd_allocs() > 0n, "Blood allocation counter inactive");
+    const [nv,ni,nj] = new Uint32Array(app.memory.buffer,counts,3);
+    requireValue(nv === 3716 && ni === 4148*3 && nj === 41, "unexpected geometry");
+    const code = new TextDecoder().decode(await load("lit.wgsl"));
+    target = await litTarget(canvas,device,code,new Uint32Array(app.memory.buffer,indices,ni+6),
+      nv,50,ni,4,{joints:nj,bind:block(bind,nv*48),shadowSize:1024,
+        atlas:{width:1024,height:1024,rgba:await load("knight.rgba")}});
+    meterData = meter(device);
+    const samples = [];
+    const captures = [];
+    for (let tick = 0; tick < warmup + count + 1; tick++) {
+      const capture = tick === 0 || tick === warmup+count;
+      const before = app.crowd_allocs(), rust = solver.crowd_requests();
+      const memory = app.memory.buffer.byteLength + solver.memory.buffer.byteLength;
+      calls = 0;
+      meterData.reset();
+      const start = now();
+      requireValue(app.crowd_step(state,50,tick,travel,50), "contact or solver failure");
+      const stepped = now();
+      // Sample 120 cached poses at the authored 0.8 s period.
+      requireValue(app.rig_batch(bind,nv,poses,120*nj,vertices,4,view,1,joints,50*nj,
+        Math.floor(tick*2.5)%120,50,2560,1440,0.24,1,1,0), "pose batch");
+      requireValue(app.crowd_place(state,50,joints,50*nj), "root placement");
+      const posed = now();
+      requireValue(new Uint32Array(app.memory.buffer,view+100,1)[0] === 50, "unexpected culling");
+      target.submit(2560,1440,block(view,112),block(vertices,64),block(joints,50*nj*48));
+      const submitted = now();
+      if (capture) captures.push(canvas.toDataURL());
+      const gpu = await meterData.read();
+      const end = now();
+      if (failure) throw failure;
+      const progress = new Float32Array(app.memory.buffer,travel,50);
+      for (let i=0; i<50; i++) {
+        const expected = (2+(i%10-4.5)*0.022)*(tick+1)/60;
+        requireValue(Math.abs(progress[i]-expected)<0.02, "unexpected body travel");
+      }
+      if (tick >= warmup && !capture) {
+        samples.push({...gpu, physics_ms:stepped-start, pose_ms:posed-stepped,
+          simulation_ms:posed-start, encode_submit_ms:submitted-posed, synchronized_ms:end-start,
+          solver_calls:calls, blood_allocs:Number(app.crowd_allocs()-before),
+          rust_requests:solver.crowd_requests()-rust,
+          wasm_growth:app.memory.buffer.byteLength+solver.memory.buffer.byteLength-memory});
+      }
+      if (tick%10 === 0) status.textContent = "Step "+(tick+1)+" / "+(warmup+count+1);
+    }
+    const report = {adapter:{vendor,architecture,description,gpuName,isFallbackAdapter},
+      count,warmup,width:2560,height:1440,shadow:1024,vertices:nv,triangles:ni/3,joints:nj,
+      initial_bytes:target.initialBytes, samples};
+    status.textContent = "Completed "+count+" timed frames";
+    document.querySelector("pre").textContent = JSON.stringify(samples.at(-1),null,2);
+    return {report,captures};
+  } finally {
+    meterData?.close();
+    target?.close();
+    const closed = !started || app.crowd_close(state,50);
+    for (const [p,n] of blocks) app.blood_free(p,n);
+    device.destroy();
+    requireValue(closed, "solver close failed");
+  }
+}
+
+window.done = main().catch(error => { status.textContent = error.message; throw error; });
