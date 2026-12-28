@@ -43,6 +43,8 @@ Each browser test uses a disposable local fixture.
 | Native graphics | `examples/draw/build.sh`, then `python3 tools/cli/test_capture.py` | wgpu-native offscreen readback and comparison on software Vulkan. No physical GPU timing or window presentation. |
 | Browser graphics | `python3 examples/draw/check_web.py` after draw build | WebGPU canvas pixel checks and pointer movement in Chromium. |
 | Skinned mesh | `examples/skin/build.sh` and `python3 examples/skin/check_web.py` | Native skinning and a 10,280-vertex indexed WebGPU fixture. Browser pixel checks use software Vulkan. |
+| Rig batches | `examples/rig-view/build.sh`, `examples/rig-view/native.sh`, then `python3 examples/rig-view/check_web.py --compare` | Lit 1, 10 and 50 instance poses with shadows. Compares native readback with browser scene pixels. |
+| Independent projects | `python3 tools/cli/test_projects.py` | CLI creates each template outside the SDK checkout, then checks, tests and benchmarks it. The native example has no replay dependency. |
 | Input | `python3 scripts/check-platform.py` | Chromium key edges, focus, touch, resize, pointer lock and shutdown. Physical controller hardware untested. |
 | Audio | `examples/audio-sdl/run.sh`, `BLOOD_SOURCE="$PWD/vendor/blood" examples/audio/run.sh`, then `python3 examples/audio/browser.py` | SDL dummy and disk drivers, native stereo PCM and offline Web Audio gain and stop. No speakers or latency measurement. |
 | Physics | `examples/physics/verify.sh --web`, then `python3 examples/physics/browser_test.py` | Native Rapier and Chromium WASM replay. Paired runs check repeatability within each target. No cross-platform bitwise guarantee. |

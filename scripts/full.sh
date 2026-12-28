@@ -10,6 +10,7 @@ python3 scripts/workspace.py | cmp - workspace.blood
 scripts/check.sh
 python3 scripts/check-independent.py
 python3 tools/cli/test_adapter.py
+python3 tools/cli/test_projects.py
 examples/audio-sdl/run.sh
 BLOOD_SOURCE="$PWD/vendor/blood" examples/audio/run.sh
 python3 examples/audio/browser.py
@@ -21,6 +22,9 @@ examples/mesh/build.sh
 python3 examples/mesh/check_web.py
 examples/skin/build.sh
 python3 examples/skin/check_web.py
+examples/rig-view/build.sh
+examples/rig-view/native.sh
+python3 examples/rig-view/check_web.py --compare
 python3 scripts/check-platform.py
 examples/nav-web/run.sh
 examples/physics/verify.sh --web
