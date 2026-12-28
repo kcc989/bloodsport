@@ -22,11 +22,12 @@ canvas{width:100%;height:auto;border-radius:.6rem}#preview{color:#a7becd;margin:
 <input id="pin" autocomplete="off" spellcheck="false" placeholder="64 lowercase hex digits from your build"></p>
 <label><input id="reuse" type="checkbox"> Retain up to 64 KiB after cancellation for a pinned retry</label>
 <div><label><input id="burst" type="checkbox" disabled> Yield every four pulls and reuse a revalidated live clip</label></div>
+<div><label><input id="hold" type="checkbox" disabled> Hold the next verified replacement for approval</label></div>
 <div id="timing"></div>
 <div id="cached" aria-live="polite"></div>
 <progress value="0" max="1" aria-label="Bytes read"></progress>
 <output>Waiting for files</output>
-<p><button disabled id="load">Load</button><button disabled id="cancel">Cancel</button></p>
+<p><button disabled id="load">Load</button><button hidden id="apply">Apply after frame</button><button disabled id="cancel">Cancel</button></p>
 <canvas width="640" height="300" hidden aria-label="Cooked clip"></canvas>
 <p id="preview"></p><input id="seek" hidden type="range" aria-label="Clip frame" min="0" value="0" style="width:100%;accent-color:#82e3cc"><p><button id="pause" hidden>Pause</button><button id="replay" hidden>Replay clip</button></p>
 <div id="revision"></div><div id="device"></div>

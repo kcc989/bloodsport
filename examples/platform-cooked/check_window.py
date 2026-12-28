@@ -5,6 +5,7 @@ import os
 import json
 from pathlib import Path
 import re
+import signal
 import subprocess
 import shutil
 import time
@@ -200,6 +201,87 @@ try:
         assert wait>=50 and row["reuse"]=="0"
         print("Native budget",row["budget"],"poll wait",wait,"edit to present",wait+latency)
     Path("revisions.json").write_text(json.dumps(trace))
+finally:
+    if proc.poll() is None:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+# Same four-pull budget in both modes. Stop only this disposable viewer
+# during a pull, queue a seek, then let the application drain it on resume.
+staged = "Staged | Enter apply | C cancel"
+proc = subprocess.Popen([str(Path.cwd() / "viewer")], cwd="sandbox",
+                        stdout=subprocess.PIPE, text=True,
+                        env={**os.environ,"SDL_VIDEODRIVER":"x11"})
+
+
+def attempt(hold, title, action=None):
+    key(ord("g" if hold else "v"))
+    wait_for("Loading | C cancel")
+    proc.send_signal(signal.SIGSTOP)
+    try:
+        key(ord("3"))
+        time.sleep(.08)
+    finally:
+        proc.send_signal(signal.SIGCONT)
+    if hold:
+        wait_for(staged)
+        assert capture().tobytes()==third.tobytes()
+        key(ord("2"))
+        assert capture().tobytes()==old.tobytes()
+        if action=="edit":
+            install("cooked","manifest.json")
+        key(ord("c") if action=="cancel" else 0xff0d)
+    wait_for(ready.replace("Ready",title))
+
+
+def replace_files(folder):
+    for name in ("mesh.bmas","clip.bmas","manifest.json"):
+        install(folder,name)
+
+
+try:
+    win = wait_for(ready)
+    x.XSetInputFocus(d, win[0], 2, 0)
+    x.XSync(d, 0)
+    key(ord("3"))
+    third = capture()
+    assert third.tobytes()!=old.tobytes()
+    key(ord("2"))
+    attempt(False,"Unchanged")
+    assert capture().tobytes()==third.tobytes()
+    attempt(True,"Unchanged")
+    assert capture().tobytes()==old.tobytes()
+    replace_files("variant")
+    key(ord("g"))
+    wait_for(staged)
+    wait_for(ready.replace("Ready","Expired"))
+    assert capture().tobytes()==old.tobytes()
+    attempt(True,"Cancelled","cancel")
+    assert capture().tobytes()==old.tobytes()
+    attempt(True,"Rejected","edit")
+    assert capture().tobytes()==old.tobytes()
+    install("variant","manifest.json")
+    attempt(False,"Ready")
+    key(ord("2"))
+    assert capture().tobytes()==new.tobytes()
+    replace_files("cooked")
+    reload_as("Ready",trigger="v")
+    key(ord("2"))
+    assert capture().tobytes()==old.tobytes()
+    replace_files("variant")
+    attempt(True,"Ready")
+    key(ord("2"))
+    assert capture().tobytes()==new.tobytes()
+    key(0xff1b)
+    report = proc.communicate(timeout=10)[0]
+    print("Concurrent input and 80 ms stall", report)
+    assert proc.returncode == 0 and "Rejected (-13)" in report
+    trace = [int(i) for i in re.findall(r"Revision (\d+)",report)]
+    assert trace == [1,1,1,1,1,1,2,3,4], trace
+    assert report.count("Phase 120 Y") >= 7
+    assert report.count("Hold frames=")==5 and "Expired (-16)" in report
+    assert re.search(r"Queue revision 4 [0-9.]+ ms",report)
+    Path("held.json").write_text(json.dumps(trace))
 finally:
     if proc.poll() is None:
         proc.terminate()

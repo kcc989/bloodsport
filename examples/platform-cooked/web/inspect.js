@@ -5,6 +5,7 @@ import {preview} from "./preview.js";
 const folder = document.querySelector("#folder");
 const source = document.querySelector("#source");
 const names = ["manifest.json","mesh.bmas","clip.bmas"];
+const hold = document.querySelector("#hold");
 const burst = document.querySelector("#burst");
 const metrics = document.querySelector("#timing");
 const field = document.querySelector("#files");
@@ -101,6 +102,10 @@ async function inspect(module, manifest, pair, signal, renderer, expected, cache
     timing.verify = Math.max(0,(eof ?? end)-begin-transport);
     timing.finish = end-(eof ?? end);
     if (result !== 1) return errors.get(result) ?? "Load failed";
+    if (timing.hold) {
+      const gate = await renderer.awaitFrame(signal,timing);
+      if (gate !== 1) return gate === -16 ? "Expired" : "Cancelled";
+    }
     const latest = await readSelected(await reopen(),4096,signal);
     if (signal.aborted) return "Cancelled";
     if (latest.status !== meta.status || !latest.bytes.every((b,i) => b === meta.bytes[i]))
@@ -142,7 +147,7 @@ async function setup() {
   // Only executable code is served. The selected files never enter the web root.
   const module = await WebAssembly.compileStreaming(fetch("./reader.wasm"));
   const renderer = await preview(module).catch(() => null);
-  burst.disabled = !renderer;
+  hold.disabled = burst.disabled = !renderer;
   if (!renderer) document.querySelector("#preview").textContent = "WebGPU unavailable · Metadata only";
   let active, files, directory, saved = null;
   async function current(dir,name) {
@@ -199,7 +204,7 @@ async function setup() {
     const request = active = new AbortController();
     const dir = directory;
     const target = renderer?.active ? renderer : null;
-    const timing = {start:performance.now(), budget:target && burst.checked ? 4 : 1,
+    const timing = {start:performance.now(), hold:!!target && hold.checked, budget:target && burst.checked ? 4 : 1,
       pulls:0, reuse:false, yield:0, read:0, verify:0, finish:0, upload:0};
     const ticket = target?.begin();
     load.disabled = pin.disabled = reuse.disabled = true;

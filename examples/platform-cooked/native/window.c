@@ -7,6 +7,14 @@
 #include "surface.h"
 #include "adapter.h"
 #include "files.h"
+#include <stdatomic.h>
+
+// At most one delayed observation. A callback may arrive on another thread.
+// It only touches process-lifetime storage, never the released viewer.
+static atomic_uint_fast64_t completed;
+static void done(WGPUQueueWorkDoneStatus status,WGPUStringView message,void *a,void *b) {
+    atomic_store(&completed,status==WGPUQueueWorkDoneStatus_Success ? monotonic_ns() : UINT64_MAX);
+}
 
 typedef struct {
     animation_BindVertex bind[65536];
@@ -23,7 +31,8 @@ static bool sample(Clip *clip, uint32_t tick) {
 typedef struct {
     platform_ReloadState batch;
     uint8_t accepted[4096];
-    bool burst;
+    bool burst, hold, approve;
+    uint64_t completion_start, completion_revision;
     unsigned budget, pulls;
     uint64_t transport, yielding, eof, first_frame;
     Clip *clip;
@@ -43,6 +52,15 @@ typedef struct {
 } Viewer;
 
 static void pump(Viewer *v) {
+    if (v->completion_start) {
+        wgpuDevicePoll(v->gpu.device,false,NULL);
+        uint64_t finish=atomic_load(&completed);
+        if (finish) {
+            printf("Queue revision %llu %.3f ms\n",(unsigned long long)v->completion_revision,
+                finish==UINT64_MAX ? -1.0 : (finish-v->completion_start)/1e6);
+            v->completion_start=0;
+        }
+    }
     int words[5];
     while (bs_window_poll(v->window,words,5)) {
         if (words[0]==7) v->quit=true;
@@ -51,8 +69,12 @@ static void pump(Viewer *v) {
         switch (words[1]) {
         case SDL_SCANCODE_ESCAPE: v->quit=true; break;
         case SDL_SCANCODE_C: v->cancel=true; break;
-        case SDL_SCANCODE_V: v->burst=true; v->reload=true; break;
-        case SDL_SCANCODE_R: v->burst=false; v->reload=true; break;
+        case SDL_SCANCODE_RETURN: v->approve=true; break;
+        case SDL_SCANCODE_G: case SDL_SCANCODE_V: case SDL_SCANCODE_R:
+            v->hold=words[1]==SDL_SCANCODE_G;
+            v->burst=words[1]!=SDL_SCANCODE_R;
+            v->reload=true;
+            break;
         case SDL_SCANCODE_SPACE:
             v->elapsed=v->previous=0;
             v->paused=false;
@@ -122,6 +144,18 @@ static void pump(Viewer *v) {
         CHECK(dl_encode(&v->list,encoder,&v->depth,color,&pass,&draw,1,&v->mesh,1,&v->paint,1));
         WGPUCommandBuffer cmd=wgpuCommandEncoderFinish(encoder,NULL);
         wgpuQueueSubmit(v->gpu.queue,1,&cmd);
+        if (v->first_frame) {
+            printf("First submit %.3f ms\n",(monotonic_ns()-v->first_frame)/1e6);
+            if (!v->completion_start) {
+                v->completion_start=v->first_frame;
+                v->completion_revision=bs_local_revision(&v->batch,1);
+                atomic_store(&completed,0);
+                WGPUQueueWorkDoneCallbackInfo info=WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+                info.mode=WGPUCallbackMode_AllowSpontaneous;
+                info.callback=done;
+                wgpuQueueOnSubmittedWorkDone(v->gpu.queue,info);
+            }
+        }
         wgpuCommandBufferRelease(cmd);
         wgpuCommandEncoderRelease(encoder);
         wgpuTextureViewRelease(color);
@@ -187,6 +221,22 @@ int64_t bs_local_pull(uint32_t slot,uint64_t limit,uint8_t *dst,size_t capacity)
     return n;
 }
 
+static int await_frame(Viewer *v,SDL_Window *window) {
+    v->approve=false;
+    SDL_SetWindowTitle(window,"Staged | Enter apply | C cancel");
+    uint64_t start=monotonic_ns(), before=v->frames;
+    int result=0;
+    while (!result) {
+        uint64_t prior=v->frames;
+        pump(v);
+        if (v->quit || v->cancel || v->reload) { result=-8; break; }
+        result=bs_local_gate(v->frames-before,monotonic_ns()-start,v->approve && v->frames>prior);
+    }
+    printf("Hold frames=%llu ms=%.3f result=%d\n",(unsigned long long)(v->frames-before),
+        (monotonic_ns()-start)/1e6,result);
+    return result;
+}
+
 static void load(Viewer *v) {
     uint64_t start=monotonic_ns();
     v->budget=v->burst ? 4 : 1;
@@ -226,6 +276,17 @@ static void load(Viewer *v) {
         CHECK(bs_files_release(v->request)==1);
         v->request=0;
     }
+    bool held=result==1 && v->hold && v->clip;
+    if (held) {
+        result=await_frame(v,window);
+        if (result==1) {
+            // Discard a stale candidate before allocating a GPU mesh. Check
+            // again at commit, since allocation can take time.
+            uint8_t check[4096];
+            int64_t n=bs_files_read(v->root,(const uint8_t *)"manifest.json",13,check,sizeof check);
+            if (n!=size || memcmp(manifest,check,(size_t)size)) result=-13;
+        }
+    }
     DrawMesh next={0};
     uint64_t upload=0;
     if (result==1 && !reuse) {
@@ -237,8 +298,8 @@ static void load(Viewer *v) {
         upload=monotonic_ns()-stamp;
     }
     if (result==1) {
-        // Drain late cancel/restart before the last check, then swap without pumping.
-        pump(v);
+        // A held candidate already pumped through the release frame.
+        if (!held) pump(v);
         uint8_t latest[4096];
         int64_t n=bs_files_read(v->root,(const uint8_t *)"manifest.json",13,latest,sizeof latest);
         if (v->quit || v->cancel || v->reload) result=-8;
@@ -265,7 +326,7 @@ static void load(Viewer *v) {
         (unsigned long long)start,v->budget,v->pulls,reuse,v->yielding/1e6,(v->transport-v->yielding)/1e6,
         (split-begin-v->transport)/1e6,(end-split)/1e6,upload/1e6,(monotonic_ns()-start)/1e6);
     printf("Revision %llu\n",(unsigned long long)bs_local_revision(&v->batch,1));
-    const char *state=result==0 ? "Unchanged" : result==1 ? "Ready" : result==-8 ? "Cancelled" : "Rejected";
+    const char *state=result==0 ? "Unchanged" : result==1 ? "Ready" : result==-8 ? "Cancelled" : result==-16 ? "Expired" : "Rejected";
     char title[96];
     snprintf(title,sizeof title,"%s | R reload | P pause | 1-4 seek | Space replay | Esc close",state);
     SDL_SetWindowTitle(window,title);
