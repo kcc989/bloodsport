@@ -1,0 +1,9 @@
+Package {
+    name: "physical_pose"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "physics", source: .Path { path: ".." }, allow_ffi: true }
+        Dep { name: "animation" }
+        Dep { name: "bloodshot" }
+    ]
+}

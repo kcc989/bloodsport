@@ -3,9 +3,10 @@ Package {
     entry: "motion_demo.main"
     deps: [
         Dep { name: "character", source: .Path { path: "../../../packages/physics/character" }, allow_ffi: true }
+        Dep { name: "physical_pose", source: .Path { path: "../../../packages/physics/rig" }, allow_ffi: true }
         Dep { name: "physics", source: .Path { path: "../../../packages/physics" }, allow_ffi: true }
         Dep { name: "animation" }
         Dep { name: "bloodshot" }
     ]
-    ffi: Ffi { symbols: ["rotation_audit","endurance","corner_sample","impact_trace","rest_check","drive_trace","drive_policy","root_trace","course_open","course_close","course_tick","stride_samples","stride_pose","course_batch","terrain_pose"] }
+    ffi: Ffi { symbols: ["pose_trace","rotation_audit","endurance","corner_sample","impact_trace","rest_check","drive_trace","drive_policy","root_trace","course_open","course_close","course_tick","stride_samples","stride_pose","course_batch","terrain_pose"] }
 }

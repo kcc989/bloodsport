@@ -1,0 +1,127 @@
+namespace physical_pose
+
+/// The rigid body frame expressed in the node's local coordinates.
+@derive(Copy)
+pub struct Binding {
+    pub node:u64
+    pub body:physics.Body
+    pub offset:animation.LocalPose
+}
+
+@derive(Copy)
+priv struct Node { id:u64, parent:Option<u64>, binding:Option<u64> }
+
+pub struct Rig {
+    priv order:Vec<Node>
+    priv bindings:Vec<Binding>
+}
+
+pub struct Target {
+    pub body:physics.Body
+    pub pose:physics.Pose
+}
+
+priv fn rigid(p:animation.LocalPose) -> bool {
+    let t = p.translation
+    let q = p.rotation
+    let s = p.scale
+    s.x==1.0 && s.y==1.0 && s.z==1.0 && t.x.abs()<=1000000.0 && t.y.abs()<=1000000.0 && t.z.abs()<=1000000.0
+        && (q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w-1.0).abs()<=0.0001
+}
+
+priv fn compose(a:animation.LocalPose,b:animation.LocalPose) -> animation.LocalPose {
+    animation.LocalPose { translation:a.rotation.normalized().to_transform(a.translation).point(b.translation),
+        rotation:a.rotation.mul(b.rotation).normalized() }
+}
+
+priv fn inverse(p:animation.LocalPose) -> animation.LocalPose {
+    let q = p.rotation.normalized().conjugate()
+    animation.LocalPose { translation:q.to_transform(bloodshot.v3(0.0,0.0,0.0)).vector(p.translation.mul(-1.0)),rotation:q }
+}
+
+/// Validate topology once. Node IDs are source indices, independent of joint palette order.
+pub fn bind(asset:bloodshot.SkinAsset,bindings:[Binding]) -> Option<Rig> {
+    let n = asset.nodes.len()
+    if asset.order.len()!=n || bindings.len>n { return .None }
+    let slots = Vec.with_capacity<Option<u64>>(n)
+    let seen = Vec.with_capacity<bool>(n)
+    for _ in 0u64..n {
+        slots.push(.None)
+        seen.push(false)
+    }
+    let mapped = Vec.with_capacity<Binding>(bindings.len)
+    for i in 0u64..bindings.len {
+        let b = bindings[i]
+        if b.node>=n || slots[b.node] is .Some(_) || !rigid(b.offset) { return .None }
+        for j in 0u64..i { if bindings[j].body==b.body { return .None } }
+        slots[b.node]=.Some(i)
+        mapped.push(b)
+    }
+    let order = Vec.with_capacity<Node>(n)
+    for id in asset.order {
+        if id>=n || seen[id] || asset.nodes[id].matrix { return .None }
+        let parent = asset.nodes[id].parent
+        if parent is .Some(p) && (p>=n || !seen[p]) { return .None }
+        order.push(Node { id,parent,binding:slots[id] })
+        seen[id]=true
+    }
+    .Some(Rig { order:move order,bindings:move mapped })
+}
+
+/// Pure target generation. The caller decides if and when to submit a pose.
+pub fn Rig.targets(r:Rig,model:animation.LocalPose,locals:[animation.LocalPose]) -> Option<Vec<Target>> {
+    let n = r.order.len()
+    if locals.len!=n || !rigid(model) { return .None }
+    let frames = Vec.with_capacity<animation.LocalPose>(n)
+    for _ in 0u64..n { frames.push(model) }
+    for node in r.order {
+        let local = locals[node.id]
+        if !rigid(local) { return .None }
+        let parent = match node.parent { .Some(p) => frames[p], .None => model }
+        let frame = compose(parent,local)
+        if !rigid(frame) { return .None }
+        frames[node.id]=frame
+    }
+    let result = Vec.with_capacity<Target>(r.bindings.len())
+    for b in r.bindings {
+        let p = compose(frames[b.node],b.offset)
+        if !rigid(p) { return .None }
+        let t = p.translation
+        let q = p.rotation
+        result.push(Target { body:b.body,pose:physics.Pose { position:physics.Vector { x:t.x,y:t.y,z:t.z },
+            rotation:physics.Rotation { x:q.x,y:q.y,z:q.z,w:q.w } } })
+    }
+    .Some(move result)
+}
+
+/// Reconstruct parent-relative locals. Unbound nodes retain their input locals.
+/// Read between world mutations. Solver drift is retained in local translations.
+pub fn Rig.locals(r:Rig,w:physics.World,model:animation.LocalPose,base:[animation.LocalPose])
+    -> Option<Vec<animation.LocalPose>> needs { physics.Solver } {
+    let n = r.order.len()
+    if base.len!=n || !rigid(model) { return .None }
+    let frames = Vec.with_capacity<animation.LocalPose>(n)
+    let result = Vec.with_capacity<animation.LocalPose>(n)
+    for i in 0u64..n {
+        if !rigid(base[i]) { return .None }
+        frames.push(model)
+        result.push(base[i])
+    }
+    for node in r.order {
+        let parent = match node.parent { .Some(p) => frames[p], .None => model }
+        let frame = if node.binding is .Some(i) {
+            let b = r.bindings[i]
+            let .Some(t) = w.position(b.body) else { return .None }
+            let .Some(q) = w.rotation(b.body) else { return .None }
+            let body = animation.LocalPose { translation:bloodshot.v3(t.x,t.y,t.z),
+                rotation:bloodshot.RigidQuat { x:q.x,y:q.y,z:q.z,w:q.w } }
+            if !rigid(body) { return .None }
+            let solved = compose(body,inverse(b.offset))
+            result[node.id]=compose(inverse(parent),solved)
+            solved
+        } else { compose(parent,base[node.id]) }
+        if !rigid(frame) || !rigid(result[node.id]) { return .None }
+        frames[node.id]=frame
+    }
+    .Some(move result)
+}

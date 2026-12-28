@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pose handoff · Bloodsport</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10191e;color:#f4f2e9;font:16px/1.5 system-ui}
+main{max-width:1080px;margin:auto;padding:clamp(12px,4vw,46px)}
+header,nav,footer,section{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header{color:#94afbc;text-transform:uppercase;letter-spacing:.14em;font:13px monospace}
+h1{font-size:clamp(32px,5vw,56px);letter-spacing:-.05em;margin:16px 0}
+p,label,small{color:#b3c8cf}button,select{background:#233942;color:inherit;border:1px solid #47616a;padding:10px 16px;border-radius:8px;font:inherit;cursor:pointer}
+button:hover,button:focus-visible{border-color:#81e1cb}#play{background:#8ce7d1;color:#162325;min-width:104px}
+canvas{display:block;width:100%;background:#192930;border-radius:16px;margin-bottom:16px}
+nav{justify-content:start}section{margin:24px 0;border-block:1px solid #38505a;padding:16px 0}
+label{display:grid;gap:4px;flex:1;min-width:156px}input{accent-color:#8ce7d1;width:92%;cursor:pointer}
+output{color:#8ce7d1;font:16px monospace}strong{color:#ffbd79}#feedback{font:16px monospace}
+</style>
+<main>
+<header><a href="index.html" style="color:#8ce7d1">← Motion lab</a><span>Bloodsport / Rigid linkage</span></header>
+<footer><h1>Pose handoff</h1>
+<nav><select id="mass" aria-label="Tip mass"><option value="1">1 kg tip</option><option value="8" selected>8 kg tip</option></select>
+<select id="rate" aria-label="Step rate"><option value="30">30 Hz</option><option value="60" selected>60 Hz</option><option value="120">120 Hz</option></select></nav></footer>
+<p>One second of authored motion drives the links. At release, three hinges take the load. The skeleton blends back to its authored pose for the last half second while the solver keeps running.</p>
+<canvas width="1000" height="480" aria-label="Solver link endpoints and the reconstructed skeleton side by side"></canvas>
+<nav><button id="play">Play</button><button id="restart">Restart</button><button id="release">Release</button><button id="fade">Mid-blend</button>
+<label>Elapsed time<input type="range" min="1" max="240" value="225" id="time"></label></nav>
+<section><output id="phase"></output><output id="error"></output><output id="drift"></output></section>
+<small>Center error compares mapped link centers with rigid bodies before blending. Anchor error measures the largest separation between paired hinge anchors.</small>
+</main>
+<script type="module">
+async function load(name,env={}){
+  const {instance}=await WebAssembly.instantiate(await(await fetch(name+'.wasm')).arrayBuffer(),{env})
+  instance.exports.__wasm_call_ctors?.()
+  return instance.exports
+}
+const app=await load('motion',await load('solver')),ptr=app.blood_alloc(7680*4,16)
+function trace(hz,mass){
+  if(!ptr||app.pose_trace(hz,mass,ptr,64*hz)!==4*hz)throw Error('Pose trace rejected')
+  return Array.from(new Float32Array(app.memory.buffer,ptr,64*hz))
+}
+const $=id=>document.getElementById(id),ctx=document.querySelector('canvas').getContext('2d')
+let hz,rows,start,raf=0
+function draw(){
+  const tick=+$('time').value,k=16*(tick-1),t=tick/hz
+  ctx.clearRect(0,0,1000,480)
+  for(const side of [0,1]){
+    const base=250+500*side,color=side?'#8ce7d1':'#ffbd79'
+    ctx.lineWidth=1;ctx.strokeStyle='#30434a'
+    for(let i=-2;i<=2;i++)ctx.strokeRect(base+106*i,80,0,330)
+    for(let j=0;j<=3;j++)ctx.strokeRect(base-212,80+106*j,424,0)
+    ctx.textAlign='center';ctx.font='bold 24px system-ui';ctx.fillStyle=color
+    ctx.fillText(side?'Skeleton output':'Solver endpoints',base,43)
+    const x=i=>base+106*rows[i+6*side+4],y=i=>80-106*rows[i+6*side+5]
+    ctx.beginPath();ctx.moveTo(x(0),y(0))
+    for(let j=0;j<=k;j+=16)ctx.lineTo(x(j),y(j))
+    ctx.lineWidth=3;ctx.globalAlpha=.35;ctx.strokeStyle=color;ctx.stroke();ctx.globalAlpha=1
+    let ax=base,ay=80
+    ctx.lineCap='round'
+    for(let j=k+6*side;j<k+6*side+6;j+=2){
+      const bx=base+106*rows[j],by=80-106*rows[j+1]
+      ctx.lineWidth=side?7:15;ctx.strokeStyle=color
+      ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(bx,by);ctx.stroke()
+      ctx.fillStyle='#16242d';ctx.lineWidth=4
+      ctx.beginPath();ctx.arc(ax,ay,10,0,2*Math.PI);ctx.fill();ctx.stroke()
+      ax=bx;ay=by
+    }
+    ctx.fillStyle=color;ctx.beginPath();ctx.arc(ax,ay,$('mass').value==='8'?14:8,0,2*Math.PI);ctx.fill()
+    ctx.font='20px monospace'
+    ctx.fillText(side?'Authored weight '+Math.round(rows[k+15]*100)+'%':'Tip center speed '+rows[k+14].toFixed(2)+' m/s',base,454)
+  }
+  const phase=t<1?'Authored':t===1?'Release':t<=3.5?'Dynamic':'Visual blend'
+  $('phase').value=t.toFixed(3)+' s · '+phase
+  $('error').value='Center error '+(rows[k+12]*1e6).toFixed(2)+' µm'
+  $('drift').value='Anchor error '+(rows[k+13]*1000).toFixed(3)+' mm'
+}
+function pause(){cancelAnimationFrame(raf);raf=0;$('play').textContent='Play'}
+function seek(t){pause();$('time').value=Math.round(t*hz);draw()}
+function reset(){
+  hz=+$('rate').value;rows=trace(hz,+$('mass').value)
+  $('time').max=4*hz;seek(3.75);document.body.dataset.frames=4*hz
+}
+function play(now){
+  const tick=Math.min(4*hz,1+Math.floor((now-start)*hz/1000))
+  $('time').value=tick;draw()
+  if(tick===4*hz)pause();else raf=requestAnimationFrame(play)
+}
+$('play').onclick=()=>{
+  if(raf)return pause()
+  if(+$('time').value===4*hz)$('time').value=1
+  start=performance.now()-($('time').value-1)*1000/hz
+  $('play').textContent='Pause';raf=requestAnimationFrame(play)
+}
+$('rate').onchange=$('mass').onchange=reset
+$("restart").onclick=()=>{seek(1/hz);$("play").click()}
+$('release').onclick=()=>seek(1)
+$('fade').onclick=()=>seek(3.75)
+$('time').oninput=()=>{pause();draw()}
+reset()
+if(location.search==='?test')window.poseTrace=trace
+</script>
+</html>

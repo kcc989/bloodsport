@@ -8,6 +8,7 @@ import threading
 
 from playwright.sync_api import sync_playwright
 from endurance import browser_replay
+from handoff import run as verify_handoff
 
 lib = ctypes.CDLL(str(Path("motion.so").resolve()))
 lib.root_trace.restype = ctypes.c_float
@@ -136,6 +137,10 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             page.locator("#gain").fill("0")
             assert "3.25" in page.inner_text("#result") and not errors, errors
             print("81 repeated corner cases, maximum native/browser error", error)
+            page.goto(f"http://127.0.0.1:{server.server_port}/handoff.html?test")
+            page.wait_for_function("window.poseTrace !== undefined")
+            verify_handoff(lib, page)
+            assert not errors, errors
             browser.close()
     finally:
         server.shutdown()
