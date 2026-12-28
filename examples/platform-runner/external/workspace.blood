@@ -1,4 +1,4 @@
 Workspace {
     toolchain:"0.0.25"
-    members:["sdk/input","sdk/platform","sdk/platform-native","model","native"]
+    members:["sdk/input","sdk/platform","sdk/headless","cli","sdk/platform-native","model","bridge","native"]
 }

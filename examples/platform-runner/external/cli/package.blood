@@ -1,0 +1,7 @@
+Package {
+    name:"pulse_cli"
+    entry:"pulse_cli.main"
+    deps:[Dep {name:"pulse"},Dep {name:"input"},
+          Dep {name:"platform"},Dep {name:"headless"}]
+    caps:[.Stdio,.Env]
+}

@@ -1,5 +1,7 @@
 # Use Bloodsport from an application
 
+For a headless-only workspace with an application-selected scheduler, use [Pulse replay](../../examples/platform-runner/external/README.md#run-without-a-display-or-native-sdk).
+
 For an interactive standalone SDL and browser app with asset selection, export and replay, see [Pulse](../../examples/platform-runner/external/README.md).
 
 Start with Blood 0.0.25 and a pinned Bloodsport checkout. For an offline

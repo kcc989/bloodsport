@@ -85,6 +85,13 @@ def record(path):
 
 def replay(path, valid=True):
     run = sp.run(["./pulse-app","replay","pulse.cfg",str(path)],capture_output=True,timeout=5)
+    for schedule in ("exact", "10ms"):
+        headless = sp.run(["./pulse-replay","K4",schedule], input=path.read_bytes(),
+                          capture_output=True,timeout=5)
+        if valid:
+            assert headless.returncode==0 and headless.stdout.startswith(b"Replay 2/2 held=0 batches="),headless
+        else:
+            assert headless.returncode and not headless.stdout,headless
     if valid:
         assert run.returncode == 0 and run.stdout == b"Replay 2/2\n", run
     else:

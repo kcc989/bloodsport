@@ -1,7 +1,7 @@
 Package {
     name:"pulse_native"
     entry:"pulse_native.main"
-    deps:[Dep {name:"pulse",allow_ffi:true},Dep {name:"platform_native",allow_ffi:true},
+    deps:[Dep {name:"pulse"},Dep {name:"platform_native",allow_ffi:true},
           Dep {name:"input"},Dep {name:"platform"}]
     caps:[.Stdio,.Clock,.Env]
 }
