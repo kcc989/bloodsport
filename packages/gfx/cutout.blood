@@ -36,3 +36,34 @@ pub fn cutout_frame(mut out:[CutoutFrame],source:[MaterialFrame],tests:[AlphaTes
 test "directional cutout ABI keeps the material prefix" {
     assert std.mem.size_of<CutoutFrame>()==608
 }
+
+/// Same per-range tests as CutoutFrame, appended after the spot projection.
+@repr(C)
+@derive(Copy)
+pub struct SpotCutoutFrame {
+    pub spot:SpotFrame
+    pub factors:[f32;8]
+    pub cutoffs:[f32;8]
+}
+
+/// Add an ordered local list and one shadowed spotlight to a successful
+/// directional cutout packet. The caller retains the original packet.
+pub fn spot_cutout_frame(mut out:[SpotCutoutFrame],source:[CutoutFrame],
+    lights:[LocalLight],shadow:SpotShadow) -> u32 {
+    if out.len==0 || source.len==0 || source[0].materials.view.focus[3]!=3.5 { return 0 }
+    let frame=source[0]
+    frame.materials.view.focus[3]=3.0
+    let z=[0.0f32;4]
+    let base=FogFrame {materials:frame.materials,profile:z,scatter:z,clear:z}
+    let local=[LocalFrame {base,lights:[[0.0f32;12];16]}]
+    if local_frame(mut local,[frame.materials],lights,.None)==0 { return 0 }
+    let spot=[SpotFrame {base:local[0],projection:z}]
+    if spot_frame(mut spot,local,shadow)!=1376 { return 0 }
+    spot[0].base.base.materials.view.focus[3]=7.5
+    out[0]=SpotCutoutFrame {spot:spot[0],factors:frame.factors,cutoffs:frame.cutoffs}
+    1440
+}
+
+test "dual shadow cutouts place tests after spot projection" {
+    assert std.mem.size_of<SpotCutoutFrame>()==1440
+}

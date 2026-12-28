@@ -35,7 +35,7 @@ fn actor_vertex(i:u32,k:u32,actorIndex:u32) -> Vertex {
     return vertices[k * view.draw.x + i];
 }
 fn has_spot()->bool {
-    return view.focus.w==7. || view.focus.w==8. || view.focus.w==11. || view.focus.w==12. || view.focus.w>=15.;
+    return view.focus.w==7. || view.focus.w==7.5 || view.focus.w==8. || view.focus.w==11. || view.focus.w==12. || view.focus.w>=15.;
 }
 // Physical cone angle and outgoing axis follow the pointFlux packet.
 fn spot_clip(p:vec3f)->vec4f {
@@ -60,11 +60,15 @@ fn spot_clip(p:vec3f)->vec4f {
     }
     return light_clip(actor_vertex(i,k,k).position);
 }
-// Optional directional cutout frame. Two 8-float arrays follow the rows.
+// Two 8-float arrays follow the rows or the spotlight projection.
 fn alpha_test(slot:u32,alpha:f32) {
     let i=slot%4u;
-    let gain=select(view.strips[8].a[i],view.strips[8].b[i],slot>=4u);
-    let cutoff=select(view.strips[8].color[i],view.strips[9].a[i],slot>=4u);
+    var gain=select(view.strips[8].a[i],view.strips[8].b[i],slot>=4u);
+    var cutoff=select(view.strips[8].color[i],view.strips[9].a[i],slot>=4u);
+    if (view.focus.w==7.5) {
+        gain=select(view.strips[25].b[i],view.strips[25].color[i],slot>=4u);
+        cutoff=select(view.strips[26].a[i],view.strips[26].b[i],slot>=4u);
+    }
     if (gain*alpha<cutoff) { discard; }
 }
 struct MaskCaster {
@@ -76,7 +80,10 @@ struct MaskCaster {
     let n=max(1u,view.draw.y);
     let v=vertices[(instance%n)*view.draw.x+i];
     let uv=vec2f(vec2u(v.rgb,v.rgb>>15u)&vec2u(32767u))/32767.;
-    return MaskCaster(light_clip(v.position),uv,instance/n);
+    // Directional slots 0..7, spot slots 8..15. Each spans n instances.
+    let draw=instance/n;
+    if (draw>=8u) { return MaskCaster(spot_clip(v.position),uv,draw-8u); }
+    return MaskCaster(light_clip(v.position),uv,draw);
 }
 @fragment fn mask_depth(in:MaskCaster) {
     var alpha=1.;
@@ -426,7 +433,7 @@ fn paint_base(in:Surface)->PaintState {
         base=row.a.rgb;
         var texelColor=vec4f(1.);
         if ((style & 16u)==0u) { texelColor=textureSampleLevel(atlas,filtering,in.uv,0.); }
-        if (view.focus.w==3.5) { alpha_test(in.slot,texelColor.a); }
+        if (view.focus.w==3.5 || view.focus.w==7.5) { alpha_test(in.slot,texelColor.a); }
         base*=texelColor.rgb;
         metal=row.a.w;
         rough=row.b.x;
