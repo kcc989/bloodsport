@@ -26,7 +26,8 @@ with tempfile.TemporaryDirectory() as tmp:
         for path in source.glob("*.blood"):
             if path.name != "package.blood":
                 shutil.copyfile(path, target / path.name)
-        manifest = "package.web" if member.startswith("examples/") else "package.blood"
+        # Physics tests have the same manifest for native and web.
+        manifest = "package.web" if (source / "package.web").exists() else "package.blood"
         shutil.copyfile(source / manifest, target / "package.blood")
     (stage / "workspace.blood").write_text(
         'Workspace { toolchain: "0.0.25", members: ' + json.dumps(members) + ' }\n')
