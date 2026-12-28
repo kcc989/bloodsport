@@ -1,3 +1,4 @@
+import {adapterInfo} from "./host.js";
 import {drawList} from "./list.js";
 
 // One render instance owns its clock and draw records. A suspended transport
@@ -6,6 +7,9 @@ export async function preview(module) {
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter) return null;
   const canvas = document.querySelector("canvas");
+  const info = adapterInfo(adapter);
+  const diagnostics = document.querySelector("#device");
+  diagnostics.textContent = "WebGPU · " + (info.timestamps ? "Adapter supports timestamps" : "Adapter timestamps unavailable");
   const label = document.querySelector("#preview");
   const pause = document.querySelector("#pause");
   const seek = document.querySelector("#seek");
@@ -33,6 +37,7 @@ export async function preview(module) {
     device.destroy();
     app.blood_free(ptr,176);
     pause.hidden = seek.hidden = replay.hidden = canvas.hidden = true;
+    diagnostics.textContent = "Device closed";
     label.textContent = message;
   }
   try {

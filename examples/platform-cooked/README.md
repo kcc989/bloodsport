@@ -156,3 +156,26 @@ pixels at the repeated tick. The [Chromium capture](evidence/chromium.png)
 and this native capture show the first quarter of the clip.
 
 ![Shell at tick 60 in the SDL window](evidence/native-quarter.png)
+
+### Adapter discovery and lifetime
+
+The native window borrows the graphics instance and selected adapter to
+call [the optional wgpu-native helpers](../../backends/platform-native/adapter.h).
+`bs_adapter_count` accepts a backend mask. The sample reports the total
+and the Vulkan subset. A physical device can be exposed through several
+backends. Counts are a point-in-time query and include candidates that
+might not present to the current surface. The wgpu-native 29 enumeration
+function has no capacity parameter for a returned handle array. This
+adapter uses its count query only. It does not publish a handle array
+or promise stable identifiers. `bs_adapter_info` reports the selected
+backend, adapter class and timestamp support, releasing temporary member
+storage. The graphics owner still releases the device, adapter and instance.
+
+Browser `adapterInfo(adapter)` accepts the application's selected adapter
+and returns an immutable snapshot. Count is null because WebGPU does not
+offer enumeration. Fallback status may also be unknown. A timestamp feature
+on the adapter does not establish that the device enabled it. The example
+does not request timing queries. Device loss closes the preview. Reload the
+page to request a new device. At shutdown the application cancels pending
+reads, closes the current clip and draw context, unconfigures the canvas
+and destroys its device.

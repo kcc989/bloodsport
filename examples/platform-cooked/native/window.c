@@ -5,6 +5,7 @@
 #include "capture.h"
 #include "list.h"
 #include "surface.h"
+#include "adapter.h"
 #include "files.h"
 
 typedef struct {
@@ -21,7 +22,7 @@ static bool sample(Clip *clip, uint32_t tick) {
 
 typedef struct {
     Clip *clip;
-    bool paused, report;
+    bool paused, report, pause_key;
     int32_t last_tick;
     uint32_t window, root, request;
     bool quit, reload, cancel, configured;
@@ -39,6 +40,7 @@ static void pump(Viewer *v) {
     int words[5];
     while (bs_window_poll(v->window,words,5)) {
         if (words[0]==7) v->quit=true;
+        if (words[0]==4 || (words[0]==2 && words[1]==SDL_SCANCODE_P)) v->pause_key=false;
         if (words[0]!=1) continue;
         switch (words[1]) {
         case SDL_SCANCODE_ESCAPE: v->quit=true; break;
@@ -49,6 +51,8 @@ static void pump(Viewer *v) {
             v->paused=false;
             break;
         case SDL_SCANCODE_P:
+            if (v->pause_key) break;
+            v->pause_key=true;
             v->paused=!v->paused;
             v->previous=0;
             break;
@@ -65,7 +69,7 @@ static void pump(Viewer *v) {
     SDL_Window *window=bs_window_borrow(v->window);
     int w,h;
     SDL_GetWindowSizeInPixels(window,&w,&h);
-    if (!v->mesh.count || w<=0 || h<=0 || (SDL_GetWindowFlags(window)&SDL_WINDOW_MINIMIZED)) {
+    if (!v->mesh.count || bs_window_suspended(v->window) || w<=0 || h<=0 || (SDL_GetWindowFlags(window)&SDL_WINDOW_MINIMIZED)) {
         v->previous=0;
         SDL_Delay(5);
         return;
@@ -205,6 +209,13 @@ int main(void) {
     v.surface=bs_window_surface(instance,v.window);
     CHECK(v.surface);
     v.gpu=example_device(instance,v.surface);
+    size_t total, vulkan;
+    BsAdapter selected;
+    CHECK(bs_adapter_count(instance,WGPUInstanceBackend_All,&total));
+    CHECK(bs_adapter_count(instance,WGPUInstanceBackend_Vulkan,&vulkan));
+    CHECK(bs_adapter_info(v.gpu.adapter,&selected));
+    printf("Adapters %zu, Vulkan %zu, selected backend %d, timestamp support %d\n",
+           total,vulkan,selected.backend,selected.timestamps);
     WGPUSurfaceCapabilities caps=WGPU_SURFACE_CAPABILITIES_INIT;
     CHECK(wgpuSurfaceGetCapabilities(v.surface,v.gpu.adapter,&caps)==WGPUStatus_Success);
     CHECK(caps.formatCount && caps.alphaModeCount);

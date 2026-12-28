@@ -20,7 +20,15 @@ def wait(title):
     while time.monotonic() < deadline:
         if app.poll() is not None:
             raise RuntimeError(app.stdout.read())
-        listing = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True)
+        try:
+            listing = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True,
+                                              stderr=subprocess.STDOUT)
+        except subprocess.CalledProcessError as error:
+            # A transient SDL window can vanish during the X11 tree walk.
+            if "Bad Window" not in error.output and "Bad Drawable" not in error.output:
+                raise
+            time.sleep(.05)
+            continue
         match = re.search(r'(0x[0-9a-f]+) "' + re.escape(title) + '"', listing)
         if match:
             print(title)
@@ -79,6 +87,7 @@ try:
     key(0xff1b)
     output = app.communicate(timeout=10)[0]
     assert re.search(r"Queue p95 bin [0-9]+ ms", output), output
+    assert "Controllers 0" in output and "Loop p95 bin" in output, output
     assert "Display 1024x768" in output, output
     print(output)
     assert app.returncode == 0 and "Closed at 620x320" in output, output

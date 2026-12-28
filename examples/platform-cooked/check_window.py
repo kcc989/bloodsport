@@ -110,6 +110,7 @@ try:
     ys = [y for t,y in samples]
     assert ys[1] == ys[4] and ys[1] > ys[0]+.3 and ys[3] < ys[0]-.3
     Path("phases.json").write_text(json.dumps(ys))
+    assert re.search(r"Adapters [1-9]\d*, Vulkan [1-9]\d*, selected backend",report), report
     assert proc.returncode == 0 and report.count("Ready (1) 61440 indices") == 2
     assert re.search(r"Cancelled \(-8\) 61440 indices, [1-9]\d* frames", report)
 finally:

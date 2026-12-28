@@ -1,6 +1,6 @@
 namespace platform_only
 
-priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut delays: [u32]) needs { std.sys.Clock, platform_native.Host } {
+priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut delays: [u32], mut intervals: [u32]) needs { std.sys.Clock, platform_native.Host } {
     let text: [u8; 1024] = [0u8; 1024]
     let typing = false
     let total = 0u64
@@ -12,6 +12,7 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut del
     let toggle_f = input.Button { code: 9 }
     let toggle_h = input.Button { code: 11 }
     let clock = platform.Clock {}
+    let frames = platform.FrameClock {}
     let pacer = platform.pacer(std.sys.Clock.now(), 120)
     if !platform_native.set_title(handle, "Action up") { window.closed = true }
     while !window.closed {
@@ -67,6 +68,7 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut del
             if event.kind is .Resize { window.width = event.a; window.height = event.b }
             if event.kind is .Focus { window.focused = true }
             if event.kind is .Blur {
+                frames.active = false
                 typing = false
                 window.focused = false
                 captured = false
@@ -92,7 +94,10 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut del
                 window.closed = true
             }
         }
-        if platform.pace(mut pacer, std.sys.Clock.now()) is .Some(deadline) {
+        let now = std.sys.Clock.now()
+        if window.focused && !frames.active { pacer = platform.pacer(now,120) }
+        if !platform.observe_frame(mut frames,mut intervals,now,window.focused) { window.closed = true }
+        if platform.pace(mut pacer, now) is .Some(deadline) {
             std.sys.Clock.sleep(std.time.nanos(deadline.wait_ns))
         } else { window.closed = true }
     }
@@ -108,8 +113,17 @@ pub fn main() needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
                 std.sys.Stdio.write_out("Display information unavailable\n")?
             }
             let delays: [u32; 251] = [0; 251]
-            run(handle, mut window, mut delays)
+            let intervals: [u32;251] = [0;251]
+            run(handle, mut window, mut delays,mut intervals)
+            let ids = [0u32;8]
+            let snapshot = platform_native.controllers(handle,mut ids)
             platform_native.close(move handle)
+            if snapshot is .Ready(count) {
+                std.sys.Stdio.write_out("Controllers $count\n")?
+            }
+            if platform.delay_ms(intervals,95) is .Some(ms) {
+                std.sys.Stdio.write_out("Loop p95 bin ${ms} ms (250+ last)\n")?
+            }
             if platform.delay_ms(delays, 95) is .Some(ms) {
                 std.sys.Stdio.write_out("Queue p95 bin ${ms} ms (250+ last)\n")?
             }

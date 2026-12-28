@@ -534,3 +534,43 @@ The browser probe drains its 256-event batch early when full, keeping
 presentation on requestAnimationFrame. The early drain count appears next
 to the delivery delay. The Chromium test dispatches 513 press/release pairs
 within one task and checks four early drains, all edges and the next press.
+
+### Controller inventory, replay and callback timing
+
+Call `platform_native.controllers(handle, mut ids)` after draining native
+events. A caller-owned array of eight u32 entries covers every controller
+opened by the SDL pump. Ready reports the number written. NeedSlots reports
+the current required length and leaves the destination untouched. Retry
+after resizing. A later snapshot can change. IDs match pad event devices,
+including zero. They do not identify a controller across sessions.
+
+In the browser call `host.pollPads()` and then `host.controllers(ids)` on the
+attachment returned by `attach`. Supply a Uint32Array. Feed the returned
+integer and capacity to `platform.controller_result`, or interpret a
+nonnegative count larger than capacity as NeedSlots. Values −2, −3 and −4
+denote Unsupported, Denied and Closed. A zero count means no currently
+sampled standard pads. Blur clears the browser map. Disconnect, permission
+loss and detach invalidate previous samples. Browser slots may be reused.
+The SDL snapshot is process-wide and can include devices attached to an
+unfocused window. In both hosts keep consuming lifecycle events to clear
+held controls on removal and focus loss.
+
+For a random seek, `input.replay_action(data, source, through, id, context,
+mut bindings)` validates the entire used BSIR prefix and recomputes one
+action through the inclusive nanosecond timestamp. It resets just that
+action's latches after successful validation. Use dedicated playback
+bindings to avoid modifying live input. Unrelated sources and later events
+are excluded. The context is constant for that seek. This is linear in
+recording length. Use the headless cursor for incremental playback. The
+WASM controls export and Blood test replay tied pad/key presses, disconnect,
+release and backwards seeks.
+
+The probe reports two 1 ms histograms. Queue measures the interval between
+event timestamp and processing. Loop measures successive active application
+callbacks. The final bin includes all intervals at least 250 ms. Native
+`platform.observe_frame` and the browser probe reset the timing baseline
+after an inactive interval. The native pacer also rebases on focus return.
+These values include scheduling delays and omit GPU completion, display
+scanout and physical input latency. Refresh information, where available,
+comes from the monitor query. The software tests use an SDL virtual pad
+and synthetic browser pad samples. No controller hardware was exercised.
