@@ -1,0 +1,85 @@
+/// Discrete event fixture. One command advances a variable time interval,
+/// releasing every pending job whose deadline falls inside that interval.
+namespace bs_dispatch
+
+priv const SCHEMA: str = "dispatch.v1"
+
+@derive(std.Json)
+priv struct Queue {
+    now: u64
+    deadlines: Vec<u64>
+}
+
+@derive(std.Json)
+priv struct Command {
+    advance: u64
+    delays: Vec<u64>
+}
+
+@derive(std.Json)
+priv struct Step {
+    checkpoint: bs_replay.Checkpoint
+    snapshot: bs_replay.Snapshot
+    streams: Vec<bs_inspector.Observation>
+}
+
+priv fn advance(mut queue: Queue, cmd: Command) -> Vec<u64> {
+    for delay in cmd.delays { queue.deadlines.push(queue.now + delay) }
+    queue.now += cmd.advance
+    let released: Vec<u64> = []
+    let pending: Vec<u64> = []
+    for due in queue.deadlines {
+        if due <= queue.now { released.push(due) } else { pending.push(due) }
+    }
+    queue.deadlines = pending
+    released
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let request = std.json.decode<bs_replay.Request>(std.sys.Stdio.read_all_bytes(16777216)?.to_str()?)?
+    let queue = Queue { now: 0, deadlines: [] }
+    if request.snapshot is .Some(saved) {
+        if bs_replay.restore<Queue>(saved, SCHEMA)? is .Some(restored) {
+            queue = restored
+        } else { return }
+    }
+    // At most 100,000 intervals of 1,000,000 time units each.
+    if queue.now > request.start * 1000000 { return }
+    for due in queue.deadlines {
+        if due <= queue.now || due > queue.now + 1000000 { return }
+    }
+    let initial = bs_replay.save(SCHEMA, queue)
+    std.sys.Stdio.write_out("${std.json.encode(bs_replay.state_hash(initial))}\n")?
+    let previous = request.previous
+    for i in 0..request.commands.len() {
+        let tick = request.start + i
+        let command = std.json.decode<Command>(request.commands[i])?
+        if command.advance > 1000000 || queue.deadlines.len() + command.delays.len() > 256 { return }
+        for delay in command.delays { if delay > 1000000 { return } }
+        let start = queue.now
+        let released = advance(mut queue, command)
+        let snapshot = bs_replay.save(SCHEMA, queue)
+        let checkpoint = bs_replay.record_json(previous, tick, request.commands[i], snapshot)
+        previous = checkpoint.input_hash
+        let streams = [
+            bs_inspector.counter("queue.pending", tick, queue.deadlines.len().to_i64()),
+            bs_inspector.event("queue.released", tick, released),
+        ].to_vec()
+        if bs_inspector.span("queue.interval", tick, start, queue.now) is .Some(interval) {
+            streams.push(interval)
+        }
+        let row = Step { checkpoint, snapshot, streams }
+        std.sys.Stdio.write_out("${std.json.encode(row)}\n")?
+    }
+}
+
+test "resume with two outstanding deadlines and skip idle time" {
+    let queue = Queue { now: 0, deadlines: [] }
+    let first = advance(mut queue, Command { advance: 1, delays: [2, 12, 1] })
+    assert first.len() == 1
+    if bs_replay.restore<Queue>(bs_replay.save(SCHEMA, queue), SCHEMA)? is .Some(next) {
+        let resumed = next
+        let released = advance(mut resumed, Command { advance: 11, delays: [] })
+        assert released.len() == 2 && released[1] == 12 && resumed.deadlines.len() == 0
+    } else { assert false }
+}
