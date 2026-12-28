@@ -11,12 +11,27 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, BadR
     let inspect = args.len() == 1 && std.bytes.eq(args[0].view_of(),b"--samples")
     let gestures = args.len() == 1 && std.bytes.eq(args[0].view_of(),b"--gestures")
     let actions = args.len() == 1 && std.bytes.eq(args[0].view_of(),b"--actions")
-    if !actions && !gestures && !inspect && args.len() != 0 { fail BadRecording.Usage }
+    let legacy = args.len() == 1 && std.bytes.eq(args[0].view_of(),b"--legacy")
+    if !legacy && !actions && !gestures && !inspect && args.len() != 0 { fail BadRecording.Usage }
     let pointer = input.Pointer {}
     let stick = input.Stick {device:1u64,axis:0}
     let moves = 0u64
     let file = std.sys.Stdio.read_all_bytes(16777216)?
     let data = file.view_of()
+    let revision = if legacy { 1u32 } else { 2u32 }
+    let .Some(tags) = input.tag_set(revision) else { fail BadRecording.Usage }
+    let check = input.preflight(data,tags)
+    if !(check.status is .Ready) {
+        let message = match check.status {
+            .Version => "Unsupported recording version ${check.version}"
+            .OutOfOrder => "Out of order at event ${check.index}"
+            .UnknownTag => "Unknown tag ${check.code} at event ${check.index}"
+            .UnsupportedTag => "Unsupported tag ${check.code} at event ${check.index}"
+            _ => "Invalid recording"
+        }
+        std.sys.Stdio.write_err_bytes("$message\n")?
+        fail BadRecording.Invalid
+    }
     if actions { profile(data)?; return }
     if gestures {
         let contacts = [input.Contact {};16]
@@ -26,29 +41,28 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, BadR
         std.sys.Stdio.write_out("${g.pixels.dx},${g.pixels.dy},${g.lines.dx},${g.lines.dy},${g.pages.dx},${g.pages.dy},${g.steps.dx},${g.steps.dy},${g.touches.presses},${g.touches.releases},${g.touches.cancels}\n")?
         return
     }
-    if input.recording_count(data) is .Some(count) {
-        let clock = platform.Clock {}
-        let cursor = 0u32
-        let button = input.Action { id: 1 }
-        let bindings: [input.Binding; 2] = [input.key_binding(1, 44), input.key_chord(1, 13, 14)]
-        while cursor < count {
-            if input.recorded(data, cursor) is .Some(next) {
-                if !platform.advance(mut clock, next.event.t_ns) { fail BadRecording.Invalid }
-                while headless.poll_recorded(data, mut cursor, clock) is .Some(item) {
-                    if inspect && item.source == 1 {
-                        if !accepted(input.sample_pointer(mut pointer,item.event)) ||
-                           !accepted(input.sample_stick(mut stick,item.event)) { fail BadRecording.Invalid }
-                        if item.event.kind is .Motion { moves += 1u64 }
-                    }
-                    if item.source == 1 && !input.map_action(mut button, mut bindings, 0, item.event) {
-                        fail BadRecording.Invalid
-                    }
+    let count = check.count
+    let clock = platform.Clock {}
+    let cursor = 0u32
+    let button = input.Action { id: 1 }
+    let bindings: [input.Binding; 2] = [input.key_binding(1, 44), input.key_chord(1, 13, 14)]
+    while cursor < count {
+        if input.recorded(data, cursor) is .Some(next) {
+            if !platform.advance(mut clock, next.event.t_ns) { fail BadRecording.Invalid }
+            while headless.poll_recorded(data, mut cursor, clock) is .Some(item) {
+                if inspect && item.source == 1 {
+                    if !accepted(input.sample_pointer(mut pointer,item.event)) ||
+                       !accepted(input.sample_stick(mut stick,item.event)) { fail BadRecording.Invalid }
+                    if item.event.kind is .Motion { moves += 1u64 }
                 }
-            } else { fail BadRecording.Invalid }
-        }
-        std.sys.Stdio.write_out("Events $cursor · Presses ${button.presses} · Releases ${button.releases} · End ${clock.now_ns} ns\n")?
-        if inspect {
-            std.sys.Stdio.write_out("Moves $moves · Delta ${pointer.dx},${pointer.dy} · Axis reports ${stick.reports} · Range ${stick.low}..${stick.high}\n")?
-        }
-    } else { fail BadRecording.Invalid }
+                if item.source == 1 && !input.map_action(mut button, mut bindings, 0, item.event) {
+                    fail BadRecording.Invalid
+                }
+            }
+        } else { fail BadRecording.Invalid }
+    }
+    std.sys.Stdio.write_out("Events $cursor · Presses ${button.presses} · Releases ${button.releases} · End ${clock.now_ns} ns\n")?
+    if inspect {
+        std.sys.Stdio.write_out("Moves $moves · Delta ${pointer.dx},${pointer.dy} · Axis reports ${stick.reports} · Range ${stick.low}..${stick.high}\n")?
+    }
 }

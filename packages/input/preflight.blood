@@ -1,0 +1,107 @@
+namespace input
+
+/// The file version describes framing. Tag set revisions describe supported
+/// events independently. Bit N represents wire tag N. Bit zero is reserved.
+pub fn recording_version() -> u32 { 0x10000u32 }
+pub fn recording_tags() -> u32 { 0x1f0ffffeu32 }
+pub fn tag_set(revision:u32) -> Option<u32> {
+    match revision {
+        1 => .Some(0x000ffffeu32)
+        2 => .Some(recording_tags())
+        _ => .None
+    }
+}
+
+pub fn tag_bit(kind:Kind) -> u32 { 1u32 << tag(kind) }
+
+/// Use the intersection when exchanging a stream between two readers.
+pub fn shared_tags(peer_version:u32,peer_tags:u32) -> Option<u32> {
+    if peer_version != recording_version() { return .None }
+    .Some(peer_tags & recording_tags())
+}
+
+@derive(Copy, Eq)
+pub enum Compatibility { Ready, Malformed, Version, OutOfOrder, UnknownTag, UnsupportedTag }
+
+@derive(Copy)
+pub struct Preflight {
+    status: Compatibility
+    version: u32 = 0
+    count: u32 = 0
+    required: u32 = 0
+    index: u32 = 0
+    code: u32 = 0
+}
+
+/// Check *all* sources and times before authorizing playback. A later malformed
+/// record takes priority over a known tag unsupported by the selected reader.
+pub fn preflight(data:[u8],allowed:u32) -> Preflight {
+    let result = Preflight {status:.Malformed}
+    if data.len()<16 || std.bytes.load_u32_le(data,0)!=0x52495342u32 { return result }
+    result.version = std.bytes.load_u32_le(data,4)
+    if result.version!=recording_version() {
+        result.status = .Version
+        return result
+    }
+    let count = std.bytes.load_u32_le(data,8)
+    if std.bytes.load_u32_le(data,12)!=0 || data.len()!=16u64+count.to_u64()*32u64 {
+        return result
+    }
+    result.count = count
+    result.status = .Ready
+    let previous = 0u64
+    for i in 0u32..count {
+        let off = 16u64+i.to_u64()*32u64
+        let stamp = std.bytes.load_u64_le(data,off)
+        let code = std.bytes.load_u32_le(data,off+20)
+        if stamp<previous || code>=32 || (recording_tags() & (1u32 << code))==0 {
+            result.status = if stamp<previous { .OutOfOrder } else { .UnknownTag }
+            result.index = i
+            result.code = code
+            return result
+        }
+        let bit = 1u32 << code
+        result.required = result.required | bit
+        if result.status is .Ready && (allowed & bit)==0 {
+            result.status = .UnsupportedTag
+            result.index = i
+            result.code = code
+        }
+        previous = stamp
+    }
+    result
+}
+
+test "tag sets negotiate independently of layout and profile" {
+    assert tag_set(0) is .None && tag_set(3) is .None
+    assert shared_tags(65537,recording_tags()) is .None
+    let .Some(bits) = shared_tags(65536,0xffffffffu32) else { assert false; return }
+    assert bits == recording_tags()
+    let .Some(legacy) = tag_set(1) else { assert false; return }
+    let bytes = [0u8;112]
+    assert begin_recording(mut bytes)
+    assert preflight(bytes[0..16],0).status is .Ready
+    assert record(mut bytes,1,Event {kind:.Down,a:44,t_ns:7}) == 48
+    assert preflight(bytes[0..48],legacy).status is .Ready
+    assert record(mut bytes,2,Event {kind:.WheelPixel,t_ns:8}) == 80
+    assert record(mut bytes,1,Event {kind:.Close,t_ns:9}) == 112
+    let report = preflight(bytes,legacy)
+    assert report.status is .UnsupportedTag && report.code == 24 && report.index == 1
+    assert report.required == (tag_bit(.Down) | tag_bit(.WheelPixel) | tag_bit(.Close))
+    assert preflight(bytes,report.required).status is .Ready
+    bytes[80] = 5
+    assert preflight(bytes,legacy).status is .OutOfOrder
+    bytes[80] = 9
+    let bindings = [key_binding(1,44)]
+    bindings[0].first_down = true
+    let slots = [Contact {active:true,id:12u64};1]
+    for code in [0u32,20,21,22,23,29,32,0xffffffffu32] {
+        std.bytes.store_u32_le_slice(mut bytes,100,code)
+        let bad = preflight(bytes,0xffffffffu32)
+        assert bad.status is .UnknownTag && bad.index == 2 && bad.code == code
+        assert replay_action(bytes,1,0,1,0,mut bindings) is .None
+        assert bindings[0].first_down
+        assert replay_gestures(bytes,1,0,mut slots) is .None
+        assert slots[0].active && slots[0].id == 12
+    }
+}
