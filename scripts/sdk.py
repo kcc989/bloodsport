@@ -29,6 +29,21 @@ NOTICES += ["vendor/bloodshot.lock", "packages/audio/LICENSE", "packages/audio/r
             "backends/bloodshot-core/sources.sha256", "vendor/patches/scalar.patch"]
 
 
+SOLVER = "backends/physics-rapier"
+TRIANGLE = ["backends/gfx-web/triangle.js", "backends/gfx-wgpu/triangle.h",
+            "backends/gfx-wgpu/capture.h", "vendor/bloodshot/src/linux/compute_instance.h",
+            "vendor/bloodshot/src/linux/geometry.wgsl.inc"]
+RUST = [f"{SOLVER}/{name}" for name in ("Cargo.toml", "Cargo.lock", "reuse.json", "src/lib.rs")]
+
+
+def hosts(files):
+    """Describe only the explicit native/WASM source adapters in format 2."""
+    rust = sorted(set(RUST) | {name for name in files if name.startswith(SOLVER + "/src/")
+                              and name.endswith(".rs")})
+    return {key: {path: hashlib.sha256(files[path]).hexdigest() for path in paths}
+            for key, paths in (("gfx", TRIANGLE), ("physics", rust))}
+
+
 def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT)
 
@@ -51,7 +66,7 @@ def describe(files, packages=PACKAGES):
             [blood, "--json", "pkg", "info", name], cwd=stage)) for name in packages)
         check(graph)
         for name, expected in packages.items():
-            if graph[name]["path"] != expected or graph[name]["allow_ffi"]:
+            if graph[name]["path"] != expected or graph[name]["allow_ffi"] != (name == "physics"):
                 raise ValueError(f"unexpected source or FFI requirement for {name}")
         return graph
 
@@ -83,7 +98,15 @@ def install(archive, dest, names):
     # Initial format-1 kits predate the standalone math package.
     packages = {key: path for key, path in PACKAGES.items()
                 if key != "bs_math" or "packages/math/package.blood" in files}
-    if (not isinstance(lock, dict) or lock.get("format") != 1 or lock.get("toolchain") != VERSION
+    if not isinstance(lock, dict) or lock.get("format") not in (1, 2):
+        raise ValueError("incompatible kit format")
+    if lock["format"] == 2:
+        if not names:
+            raise ValueError("host kits require explicit --package selection")
+        packages["physics"] = "packages/physics"
+        if lock.get("hosts") != hosts(files):
+            raise ValueError("host source lock mismatch")
+    if (lock.get("toolchain") != VERSION
             or files["workspace.blood"] != workspace(list(packages.values()))
             or not isinstance(lock.get("revision"), str)
             or not re.fullmatch("[0-9a-f]{40}", lock["revision"])):
@@ -92,8 +115,8 @@ def install(archive, dest, names):
     if graph != lock["packages"]:
         raise ValueError("kit graph differs from compiler metadata")
     roots = sorted(set(names or PUBLIC.intersection(graph)))
-    if set(roots) - PUBLIC:
-        raise ValueError("choose public packages from " + ", ".join(sorted(PUBLIC)))
+    if set(roots) - graph.keys():
+        raise ValueError("package unavailable in this kit (physics requires --with-hosts)")
     chosen = resolve(graph, roots)
     members = [info["path"] for info in chosen.values()]
     selected = {name: files[name] for name in NOTICES + ["SOURCE.txt"]
@@ -102,6 +125,10 @@ def install(archive, dest, names):
     for name, data in files.items():
         if name.endswith(".blood") and name.startswith(tuple(m + "/" for m in members)):
             selected[name] = data
+    if "hosts" in lock and lock["format"] == 2:
+        lock["hosts"] = {key: paths for key, paths in lock["hosts"].items() if key in chosen}
+        for paths in lock["hosts"].values():
+            selected.update({path: files[path] for path in paths})
     lock.update(packages=chosen, requested=roots, archive_sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
     selected["sdk.lock.json"] = json.dumps(lock, sort_keys=True, indent=2).encode() + b"\n"
     selected["SHA256SUMS"] = hashes(selected)
@@ -117,24 +144,33 @@ def workspace(members=MEMBERS):
     return ('Workspace { toolchain: "' + VERSION + '", members: ' + json.dumps(members) + ' }\n').encode()
 
 
-def pack(output):
+def pack(output, with_hosts=False):
     revision = git("rev-parse", "HEAD").decode().strip()
-    snapshot = git("archive", "--format=tar", revision, *MEMBERS, *NOTICES)
+    packages = PACKAGES.copy()
+    adapters = []
+    if with_hosts:
+        packages["physics"] = "packages/physics"
+        adapters = [*TRIANGLE, *RUST, SOLVER + "/src"]
+    members = list(packages.values())
+    snapshot = git("archive", "--format=tar", revision, *members, *NOTICES, *adapters)
     files = {}
     with tarfile.open(fileobj=io.BytesIO(snapshot)) as source:
         for entry in source:
-            if entry.isfile() and (entry.name.endswith(".blood") or entry.name in NOTICES):
+            if entry.isfile() and (entry.name.endswith(".blood") or entry.name in NOTICES
+                                   or entry.name in adapters or (with_hosts and entry.name.endswith(".rs"))):
                 files[entry.name] = source.extractfile(entry).read()
-    for required in NOTICES + [m + "/package.blood" for m in MEMBERS]:
+    for required in NOTICES + [m + "/package.blood" for m in members]:
         if required not in files:
             raise ValueError(f"missing {required}")
-    files["workspace.blood"] = workspace()
+    files["workspace.blood"] = workspace(members)
     files["SOURCE.txt"] = (
         f"https://github.com/kcc989/bloodsport/tree/{revision}\n"
         "Local evaluation only. No project-wide redistribution license has been selected.\n"
         "Upstream licenses and notices in vendor/ apply to the corresponding sources.\n"
         "Requires Blood 0.0.25. Run blood check from the workspace root.\n").encode()
-    lock = dict(format=1, toolchain=VERSION, revision=revision, packages=describe(files))
+    lock = dict(format=1, toolchain=VERSION, revision=revision, packages=describe(files, packages))
+    if with_hosts:
+        lock.update(format=2, hosts=hosts(files))
     files["sdk.lock.json"] = json.dumps(lock, sort_keys=True, indent=2).encode() + b"\n"
     files["SHA256SUMS"] = hashes(files)
     with output.open("xb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as gz:
@@ -150,14 +186,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="local .tar.gz file")
     parser.add_argument("--install", type=Path, help="install from archive into new directory")
-    parser.add_argument("--package", action="append", choices=sorted(PUBLIC))
+    parser.add_argument("--package", action="append", choices=sorted(PUBLIC | {"physics"}))
+    parser.add_argument("--with-hosts", action="store_true", help="include Rapier and triangle adapter sources")
     args = parser.parse_args()
+    if args.with_hosts and args.install:
+        parser.error("--with-hosts is a packing option")
     if args.package and not args.install:
         parser.error("--package requires --install")
     try:
         if args.install:
             install(args.archive, args.install, args.package)
         else:
-            pack(args.archive)
+            pack(args.archive, args.with_hosts)
     except (KeyError, OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
         parser.error(str(error))

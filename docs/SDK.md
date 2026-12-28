@@ -60,6 +60,35 @@ upgrade, install into a sibling directory, compare locks, change the member
 paths and run your app tests. Package versions alone do not guarantee API
 or binary compatibility. Kits predating format 1 need repacking.
 
+## Opt into graphics and physics hosts
+
+To build an external client that uses the Rapier solver and WebGPU
+triangle pass, add `--with-hosts` at pack time. This produces a format 2
+source archive. It requires explicit package selection on install.
+
+```sh
+external=$(mktemp -d)
+python3 scripts/sdk.py "$external/hosts.tar.gz" --with-hosts
+python3 scripts/sdk.py "$external/hosts.tar.gz" --install "$external/sdk" \
+  --package physics --package animation --package gfx
+(cd "$external/sdk" && sha256sum --quiet -c SHA256SUMS)
+```
+
+This selects four Blood members including the internal `bloodshot`
+dependency. The installed lock also names every selected adapter source
+and records its SHA-256. Selecting only `input` installs neither host.
+Only `physics` may require FFI in the kit. Declare
+`Dep { name: "physics", allow_ffi: true }` in the application.
+
+Build the solver from `sdk/backends/physics-rapier/Cargo.toml` using
+`cargo build --locked --release` in that directory. Copy
+`target/release/libbloodsport_rapier.a` under `sdk/packages/physics/native/`
+for Linux. For browsers add `--target wasm32-unknown-unknown` and import
+the resulting solver WASM exports into the application's `env` namespace.
+Each module owns separate memory. The source archive bundles neither
+Rust crates nor wgpu-native binaries. The host zip, compiler, system
+libraries and browser remain [external prerequisites](VALIDATION.md).
+
 ## Select packages
 
 After bootstrap, query the current checkout from the root with
@@ -69,8 +98,8 @@ capability grants and dependencies as JSON. Use `--workspace` for a
 different project.
 
 These are experimental APIs. Click a package to inspect source, types and
-tests. The first seven directories are in the local kit. The last two require
-separately built implementations from the checkout.
+tests. The first seven directories are in the default kit. Navigation needs
+the checkout. Physics also supports the optional host kit.
 
 | Package name | Selected calls | Dependencies and host obligations |
 | --- | --- | --- |
