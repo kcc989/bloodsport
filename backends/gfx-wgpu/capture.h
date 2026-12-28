@@ -127,18 +127,20 @@ static inline Capture capture_open(uint32_t width, uint32_t height) {
   return capture_open_options(width, height, false);
 }
 
-static inline const unsigned char *capture_read(Capture c, WGPUCommandEncoder enc) {
+static inline const unsigned char *capture_read_padded(Capture c, WGPUCommandEncoder enc, uint32_t pitch) {
+  CHECK(pitch%256==0 && pitch>=4ull*c.width);
   WGPUTexture texture = c.texture;
   WGPUBuffer readback = c.readback;
   WGPUQueue queue = c.queue;
   WGPUDevice device = c.device;
   WGPUExtent3D size = {c.width, c.height, 1};
-  size_t bytes = 4ull * c.width * c.height;
+  size_t bytes = (size_t)pitch * c.height;
+  CHECK(wgpuBufferGetSize(readback)>=bytes);
   WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
   src.texture = texture;
   WGPUTexelCopyBufferInfo dst = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
   dst.buffer = readback;
-  dst.layout.bytesPerRow = 4*c.width;
+  dst.layout.bytesPerRow = pitch;
   wgpuCommandEncoderCopyTextureToBuffer(enc, &src, &dst, &size);
   WGPUCommandBuffer commands = wgpuCommandEncoderFinish(enc, NULL);
   wgpuQueueSubmit(queue, 1, &commands);
@@ -152,6 +154,10 @@ static inline const unsigned char *capture_read(Capture c, WGPUCommandEncoder en
   const unsigned char *pixels = wgpuBufferGetConstMappedRange(readback, 0, bytes);
   CHECK(pixels);
   return pixels; // unmap before reuse
+}
+
+static inline const unsigned char *capture_read(Capture c, WGPUCommandEncoder enc) {
+  return capture_read_padded(c,enc,4*c.width);
 }
 
 static void capture_close(Capture c) {
