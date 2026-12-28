@@ -31,17 +31,16 @@ with its linker:
 | `new` | `minimal`, `observable`, `decisions` and `rail` | `graphics`, `physics`, `--kit`, `--recorder` |
 | `check` | Built-in examples and projects | None |
 | `test` | Built-in examples and projects, `--scenario` with its options | Browser projects |
-| `run` | Native and observable projects, built-in examples, `--adapter` | Browser projects, `--timeout-ms` for a native project |
+| `run` | Native and observable projects, built-in examples, `--adapter` | Browser projects |
 | `describe` | `--project` | The list of all registrations |
 | `doctor`, `build`, `bench` | Native and observable projects | Browser projects |
 | `seek` | Native and observable projects | Browser projects |
 | `audit` | Observable projects | Browser projects, `--runtime` with its options |
 | `diagnose` | Observable projects, `--recorded` | Two projects with browser and native hosts |
-| `capture` | `--renderer` | The native draw example |
 | `compare` | Captures | `--sweeps` with its options |
 | `reduce` | `--bundle` | `--sweeps` with its options |
 | `replay`, `fuzz`, `session`, `play` | All | None |
-| `diff`, `summarize`, `scenario`, `sample`, `schema` | All | None |
+| `diff`, `summarize`, `scenario`, `sample`, `schema`, `capture` | All | None |
 | `inspect` | Saved traces | Recorder directories |
 
 All other commands are in [`commands.py`](commands.py). Both programs use the
