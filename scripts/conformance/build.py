@@ -62,6 +62,8 @@ def build(app, project, archive):
         archive = project / "kit.tar.gz"
         run(*installer, archive, "--with-hosts")
     choices = [arg for pkg in config["packages"] for arg in ("--package", pkg)]
+    if not steering:
+        choices.extend(["--gfx-adapter", profile])
     members = json.loads(subprocess.check_output([*installer, archive, "--install", sdk, *choices]))
     lock = json.loads((sdk / "sdk.lock.json").read_text())
     required_hosts = {"physics", "bloodsport.nav", "gfx"}.intersection(config["packages"])
