@@ -1,0 +1,5 @@
+Package {
+    name: "runner"
+    deps: [Dep { name:"input" }, Dep { name:"platform" }]
+    ffi: Ffi { symbols:["bs_runner_*"] }
+}

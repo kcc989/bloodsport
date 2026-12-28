@@ -1,0 +1,6 @@
+Package {
+    name:"runner_replay"
+    deps:[Dep {name:"runner",allow_ffi:true}]
+    entry:"runner_replay.main"
+    caps:[.Stdio]
+}

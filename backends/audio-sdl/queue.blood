@@ -5,6 +5,7 @@ pub const CHANNELS: u32 = 2
 pub const QUEUE_FRAMES: u32 = 48000
 
 pub extern service Host {
+    fn reset(id: u64) -> i32 = "bs_pcm_reset"
     fn state(id: u64) -> i32 = "bs_pcm_state"
     fn changed(id: u64) -> i32 = "bs_pcm_changed"
     fn clear(id: u64) -> i32 = "bs_pcm_clear"
@@ -95,4 +96,19 @@ pub fn Device.refill(d: Device, target: u32, block: u32) -> Refill needs { Host 
     if pending < 0 { return .Closed }
     if pending.to_u32() >= target { return .Ready(0) }
     .Ready((target - pending.to_u32()) / block)
+}
+
+pub enum Reset {
+    Discarded(u32),
+    Closed,
+    Lost,
+}
+
+/// Pause and discard queued frames without opening a different device.
+pub fn Device.reset(d: Device) -> Reset needs { Host } {
+    match Host.reset(d.id) {
+        -1 => .Closed,
+        -5 => .Lost,
+        count => .Discarded(count.to_u32()),
+    }
 }

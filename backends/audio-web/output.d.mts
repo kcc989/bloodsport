@@ -27,16 +27,18 @@ export function play(context: BaseAudioContext, buffer: AudioBuffer, at: number,
   gain?: number, destination?: AudioNode): Voice;
 
 export interface QueueStats {
-  state: "ready" | "started" | "failed" | "closed";
+  state: "ready" | "started" | "resetting" | "failed" | "closed";
   consumed: number;
+  discarded: number;
   underruns: number;
   pending: number;
   available: number;
 }
 export interface Stream {
+  reset(): Promise<boolean>;
   sync(): Promise<boolean>;
   stats(): QueueStats;
-  refill(target: number, block: number): number | "invalid" | "failed" | "closed";
+  refill(target: number, block: number): number | "resetting" | "invalid" | "failed" | "closed";
   push(samples: Float32Array): boolean;
   start(at: number): boolean;
   close(): boolean;

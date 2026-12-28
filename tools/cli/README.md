@@ -949,3 +949,40 @@ stream. Counter entries include minimum, maximum and last value. These
 describe one validated warmup, and every timed process must emit identical
 bytes. The measured interval includes startup and stdio. It excludes
 compilation and aggregation. Use `summarize` to group matching reports.
+
+## Reduce a native assertion failure
+
+Start with a failure folder produced by `test --scenario --on-failure`
+or `play --on-failure`. Use the same trusted, standalone native executable.
+The CLI never selects executable paths from a recording.
+
+```sh
+cli=tools/cli/bloodsport
+"$cli" reduce --bundle failed --adapter bin/station-router \
+  --output reduced --attempts 24 --timeout-ms 2000
+"$cli" replay reduced/trace.json --adapter bin/station-router
+"$cli" play --suite reduced/case.json --adapter bin/station-router --scenario weights
+```
+
+Here the last command should reproduce the original failed expectation.
+Use the saved scenario name for other applications. The reducer verifies
+the adapter digest, re-executes the full case and compares the original
+trace and checks before searching. It pins the earliest failed command
+and deletes entire other commands. Every retained input, including its
+policy, stays unchanged. Assertions on deleted inputs are dropped.
+Other assertions are reindexed and must retain their pass/fail status.
+All observations at the pinned input and all retained failing values
+must agree, apart from tick indices. Build provenance must stay unchanged.
+
+The result includes the case, trace, checks, timeline and `reduction.json`.
+The latter maps reduced inputs to their original indices, records trials,
+and identifies source and result files by SHA-256. A successful reduction
+means the failure repeated twice on the final inputs. It may retain the
+entire case. It does not prove global minimality or causal equivalence.
+
+Limits are 256 commands, 4096 checks, 32 MiB per source JSON and trial
+response, 1–64 deletion trials and 1–10000 ms per child process. Budget
+for one original and two final runs in addition to the trials. Timeout,
+malformed output or a failed process aborts without publishing a result.
+Use a fresh output folder and a stateless native adapter that exits after
+each request. Avoid launching browser servers or interactive sessions here.

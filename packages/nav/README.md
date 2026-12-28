@@ -292,3 +292,35 @@ recompute funnel corners without another global search. A Linux release
 run of examples/nav/run.sh alternated 1,000 times across one seam on a
 16×12 floor. Retained moves averaged 409 ns and fresh routes 1,235 ns.
 These measurements depend on geometry, workload and target.
+
+### Explicit off-mesh traversal
+
+Use `mesh.journey` to opt in to authored links. Plain `mesh.plan` remains
+ground only. Both use the same corridor handles and limits. The application
+owns the following sequence.
+
+1. Call `corridor.passage(mut info)` with at least one Passage. On Found(1),
+   inspect info[0]. It contains the oriented entry, exit, authored ID and
+   number of ground polygons left in this leg. ID zero means the final leg,
+   with both endpoints set to the destination.
+2. Follow the ground funnel up to entry. A proposed move cannot consume the
+   link. Wait, animate or apply your own traversal rules outside the SDK.
+3. After completing the traversal, call `corridor.acknowledge(id,tolerance)`.
+   Found(1) moves the retained pose to the oriented exit. The link must be
+   first after the current polygon, and the stored pose must be within the
+   supplied XYZ tolerance of entry. A wrong, early or duplicate ID returns
+   Unreachable. Negative or nonfinite tolerance returns Invalid.
+4. Inspect the new leg. If externally displaced, call
+   `corridor.recover_journey(current_mesh,filter,pose,goal,costs)`. This
+   explicitly opts into links again. A fresh plan replaces the handle only
+   on success. A failed recovery leaves a live old plan unchanged. After a
+   topology change old aliases always return Closed, even during transit.
+   Decide where to resume before requesting recovery. A blocked destination
+   can return None. No automatic retry occurs.
+
+The native release demo in examples/nav/ferry.blood runs 12 riders in
+opposing directions across a single-cabin link. The app queues arrivals
+and waits 15 ticks per crossing. One run measured 355 µs for all riders
+after planning with zero Blood heap allocations inside the loop. This is
+a transit schedule test. It permits shared waiting positions and does
+not simulate contact physics.

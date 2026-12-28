@@ -1,0 +1,34 @@
+namespace runner
+
+@export("bs_runner_save")
+pub fn web_save(mut data:[u8],key:i32,a:i32,b:i32) -> i32 {
+    if save(mut data,key,a,b) { 1 } else { 0 }
+}
+
+@export("bs_runner_read")
+pub fn web_read(data:[u8],mut keys:[i32]) -> i32 {
+    if read(data,mut keys) { 1 } else { 0 }
+}
+
+@export("bs_runner_begin")
+pub fn web_begin(mut data:[u8]) -> i32 {
+    if begin(mut data) { 16 } else { 0 }
+}
+
+@export("bs_runner_append")
+pub fn web_append(mut data:[u8],source:u32,kind:i32,key:i32,time:u64) -> u32 {
+    append(mut data,source,kind,key,time)
+}
+
+@export("bs_runner_score")
+pub fn web_score(profile:[u8],data:[u8],source:u32) -> i32 {
+    score(profile,data,source)
+}
+
+/// Total elapsed deadlines from focus. The application coalesces late frames.
+@export("bs_runner_periods")
+pub fn periods(epoch:u64,now:u64,hz:u32) -> u64 {
+    let clock = platform.pacer(epoch,hz)
+    if platform.pace(mut clock,now) is .Some(d) { return d.elapsed_periods }
+    0u64
+}

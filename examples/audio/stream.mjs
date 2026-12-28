@@ -72,6 +72,13 @@ export async function testStream() {
   check(await stream.sync(), "suspended sync");
   const first = stream.stats();
   check(first.consumed === 1024 && first.underruns === 991, JSON.stringify(first));
+  check(stream.push(block) && stream.push(block), "reserve stale frames");
+  const reset = stream.reset();
+  check(stream.stats().state === "resetting" && !stream.push(block) && !stream.start(0), "reset fence");
+  check(stream.refill(512,512)==="resetting" && !await stream.reset(), "no overlapping reset");
+  check(await reset && stream.stats().discarded===1024 && stream.stats().pending===0, "discarded accounting");
+  check(stream.stats().consumed===1024 && stream.stats().underruns===991,"preserved counters");
+  check(stream.start(2048/48000),"restart");
   block[0] = 0.125;
   check(stream.push(block), "refill");
   check(await stream.sync(), "refill sync");
@@ -103,6 +110,9 @@ export async function testStream() {
     const count = changes.length;
     live.dispatchEvent(new Event("sinkchange"));
     check(count === changes.length, "unsubscribe");
+    const retiring = await openStream(live,128);
+    const resetPending = retiring.reset();
+    check(retiring.close() && !await resetPending && !await retiring.reset(), "close during reset");
     await live.close();
     check(await selectDevice(live, "") === "closed", "closed selection");
     return { elapsed, first, selection, overlapMeanUs, spatialMaxError, realtime };

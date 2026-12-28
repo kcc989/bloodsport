@@ -1,0 +1,126 @@
+namespace character
+
+/// Sample authored sole points along a common up axis. Distances in meters.
+pub struct FootProbe {
+    pub up: physics.Vector = physics.Vector { y:1.0 }
+    pub above: f32 = 0.3
+    pub below: f32 = 0.45
+    pub max_angle: f32 = 0.78539816
+    pub filter: physics.Filter = physics.Filter { sensors:false }
+}
+
+@derive(Copy, Eq)
+pub enum SurfaceKind { Walkable, Steep, Blocked }
+
+pub struct FootSample {
+    pub hit: physics.RayHit
+    pub kind: SurfaceKind
+    pub height: f32
+    pub velocity: physics.Vector
+}
+
+/// One result per point, nearest solid surface only. A miss is an empty slot.
+/// No pose selection, interpolation, snapping or state mutation.
+pub fn sample_feet(w: physics.World, soles: [physics.Vector], probe: FootProbe) -> Option<Vec<Option<FootSample>>> needs { physics.Solver } {
+    let length = std.f32.sqrt(dot(probe.up,probe.up))
+    let span = probe.above+probe.below
+    if soles.len()>256 || !bounded(probe.up) || length<=0.00000001 || !(probe.above>=0.0 && probe.below>=0.0 && span>0.0 && span<=1000000.0 && probe.max_angle>=0.0 && probe.max_angle<=1.5707964) { return .None }
+    let up = scale(probe.up,1.0/length)
+    let direction = scale(up,-1.0)
+    let rays = Vec.with_capacity<physics.Ray>(soles.len())
+    for i in 0u64..soles.len() {
+        if !bounded(soles[i]) { return .None }
+        let origin = plus(soles[i],scale(up,probe.above))
+        rays.push(physics.Ray { origin,direction:direction.clone(),limit:span })
+    }
+    try {
+        let filter = probe.filter
+        filter.sensors = false
+        let hits = w.ray_hits(rays,filter).get()?
+        let results = Vec.with_capacity<Option<FootSample>>(soles.len())
+        let next = 0u64
+        for i in 0u64..soles.len() {
+            while next<hits.len() && hits[next].index<i { next+=1 }
+            if next==hits.len() || hits[next].index!=i {
+                results.push(.None)
+            } else {
+                let h = hits[next]
+                let d = dot(up,h.normal)
+                let kind = if h.distance==0.0 { SurfaceKind.Blocked }
+                    else if d>0.00001 && d>=std.f32.cos(probe.max_angle) { SurfaceKind.Walkable }
+                    else { SurfaceKind.Steep }
+                let velocity = w.velocity_at(h.collider.owner(),h.point.clone()).get()?
+                results.push(.Some(FootSample { kind,velocity,height:probe.above-h.distance,hit:h.clone() }))
+            }
+        }
+        .Some(move results)
+    } catch { _ => .None }
+}
+
+pub struct Anchor {
+    priv collider: physics.Collider
+    priv pose: physics.BodyState
+    priv point: physics.Vector
+}
+
+pub struct SupportTravel {
+    pub carry: physics.Vector
+    pub relative: physics.Vector
+}
+
+/// Capture before stepping. Choose the center for body carry or a foot point for slip.
+pub fn anchor(w: physics.World, collider: physics.Collider, point: physics.Vector) -> Option<Anchor> needs { physics.Solver } {
+    if !bounded(point) { return .None }
+    try {
+        if w.collider_info(collider).get()?.sensor { return .None }
+        .Some(Anchor { collider,point:point.clone(),pose:w.capture(collider.owner()).get()? })
+    } catch { _ => .None }
+}
+
+/// Compare actual displacement since capture with that of the same material point.
+pub fn Anchor.travel(a: Anchor, w: physics.World, displacement: physics.Vector) -> Option<SupportTravel> needs { physics.Solver } {
+    if !bounded(displacement) { return .None }
+    try {
+        let _ = w.collider_info(a.collider).get()?
+        let carry = w.point_delta(a.collider.owner(),a.pose,a.point).get()?
+        .Some(SupportTravel { relative:plus(displacement,scale(carry.clone(),-1.0)),carry })
+    } catch { _ => .None }
+}
+
+pub struct StepSample {
+    pub collider: physics.Collider
+    pub lift: physics.Vector
+    pub raised: physics.Vector
+}
+
+/// Probe a level tread along short planar travel. Use only from a grounded
+/// start or while finishing the same step. The caller approves the collider.
+pub fn probe_step(w:physics.World, shape:physics.Capsule, center:physics.Vector, travel:physics.Vector) -> Option<StepSample> needs { physics.Solver } {
+    if !bounded(center) || !bounded(travel) || !bounded(shape.up) || !(shape.step_height>0.0 && shape.step_height<=10000.0 && shape.step_width>0.0 && shape.step_width<=10000.0 && shape.offset>=0.00001 && shape.offset<shape.radius) { return .None }
+    let n = std.f32.sqrt(dot(shape.up,shape.up))
+    if n<=0.00000001 { return .None }
+    let up = scale(shape.up,1.0/n)
+    let distance = std.f32.sqrt(dot(travel,travel))
+    if distance<0.00001 || distance>shape.radius || std.f32.abs(dot(travel,up))>0.000001 { return .None }
+    let dir = scale(travel,1.0/distance)
+    let sole = plus(center,scale(up,-(shape.half_segment+shape.radius+shape.offset)))
+    let near = plus(sole,scale(dir,shape.radius+shape.offset+distance))
+    let far = plus(near,scale(dir,shape.step_width))
+    try {
+        let samples = sample_feet(w,[near,far],FootProbe { up:up.clone(),above:shape.step_height+shape.offset,below:shape.offset,
+            filter:physics.Filter { mask:shape.mask,sensors:false } }).get()?
+        let a = samples[0].get()?
+        let b = samples[1].get()?
+        if a.kind!=.Walkable || b.kind!=.Walkable || a.hit.collider!=b.hit.collider || dot(up,a.hit.normal)<0.99999 || dot(up,b.hit.normal)<0.99999 || std.f32.abs(a.height-b.height)>0.0001 || a.height< -0.0001 || a.height>shape.step_height+0.000001 { return .None }
+        let height = if a.height>0.0001 { a.height } else { 0.0f32 }
+        let lift = scale(up,height)
+        if height>0.0 {
+            let above = w.sweep_capsule(shape.clone(),center.clone(),scale(up,height+shape.offset)).get()?
+            if above.len()!=0 { return .None }
+        }
+        let raised = plus(center,lift.clone())
+        let path = w.sweep_capsule(shape,raised.clone(),scale(dir,shape.radius+shape.offset+distance)).get()?
+        if path.len()!=0 { return .None }
+        .Some(StepSample { collider:a.hit.collider,lift,raised })
+    } catch { _ => .None }
+}

@@ -1,0 +1,136 @@
+namespace skin_demo
+
+priv fn heading(turns:f32) -> bloodshot.RigidQuat {
+    let angle = turns*std.f32.PI
+    bloodshot.RigidQuat { z:std.f32.sin(angle),w:std.f32.cos(angle) }
+}
+
+priv fn pack(rig:bloodshot.SkinAsset, runs:[animation.SkinRun], palette:[bloodshot.Transform3D],
+    shift:bloodshot.V3, mut vertices:[gfx.Vertex]) fails { animation.SkinError } {
+    let unused = [[0.0f32;4];1]
+    pack_frame(rig,runs,palette,mut vertices,mut unused[0..0])?
+    for i in 0..vertices.len {
+        vertices[i].position[0] += shift.x
+        vertices[i].position[1] += shift.y
+        vertices[i].position[2] += shift.z
+    }
+}
+
+priv fn stance(w:physics.World, rig:bloodshot.SkinAsset, hip:u64, runs:[animation.SkinRun],
+    mut trace:[f32], mut vertices:[gfx.Vertex]) needs { physics.Solver }
+    fails { std.NotFound,animation.SkinError,bloodshot.RigError } {
+    let deck = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { y:-0.2 },
+        shape:.Box { half:physics.Vector { x:5.0,y:0.2,z:3.0 } } }).get()?
+    assert w.set_velocity(deck,physics.Vector { z:0.25 })
+    let dt = 1.0f32/60.0
+    let shape = physics.Capsule { radius:0.25,half_segment:0.55 }
+    let state = character.State { center:physics.Vector { y:0.81 } }
+    let empty = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
+    let a = [empty;22]
+    let b = [empty;22]
+    let pose = [empty;22]
+    let world = [bloodshot.Transform3D {};22]
+    let palette = [bloodshot.Transform3D {};19]
+    let ankle = hip+3
+    let socket = animation.Socket { node:ankle }
+    let anchor = bloodshot.v3(0.0,0.0,0.0)
+    let elevation = 0.0f32
+    let phase = 0.0f32
+    let n = rig.mesh.positions.len()
+    animation.sample_skin(rig,0.0,mut world,mut palette)?
+    let basis = world[rig.nodes[hip].parent.get()?]
+    let forward = bloodshot.v3(basis.x.x,basis.y.x,basis.z.x)
+    let initial_hip = world[hip].origin
+    for i in 0u64..20u64 {
+        let ground = w.ground(shape.clone(),state.center.clone(),0.06).get()?
+        assert ground.walkable && ground.hit.body == deck
+        let previous = w.capture(deck).get()?
+        assert w.step(dt,1)
+        let moved = w.point_delta(deck,previous,state.center.clone()).get()?
+        let carry = bloodshot.v3(moved.x,0.0,moved.z)
+        if i > 0 { anchor = anchor.add(carry) }
+        let turn = (i.to_f32()-9.5)/300.0
+        let angle = turn*2.0*std.f32.PI
+        let delta = animation.node_motion(rig,hip,phase,phase+dt)?
+        let stride = 0.28*dt+delta.displacement.dot(forward)
+        let request = bloodshot.v3(std.f32.cos(angle)*stride,0.0,-std.f32.sin(angle)*stride)
+        let intent = character.Intent {
+            root_delta:physics.Vector { x:request.x,z:request.z },
+            support_delta:physics.Vector { x:carry.x,z:carry.z }
+        }
+        let step = character.advance(w,shape.clone(),state,intent,dt,0.06).get()?
+        assert step.support == .Walkable
+        state = step.next
+        let d = step.movement.displacement
+        let feedback = animation.travel_feedback(request,bloodshot.v3(d.x,d.y,d.z),carry,bloodshot.v3(0.0,1.0,0.0))?
+        phase += dt*feedback.progress
+        let before = std.perf.heap_allocs()
+        let keys = [0.0f32,0.25,0.5,0.75]
+        let pair = animation.directional_pair(keys,turn)?
+        animation.sample_locals(rig,phase,mut a)?
+        let travel = basis.point(a[hip].translation).sub(initial_hip).x
+        a[hip].translation = a[hip].translation.sub(forward.mul(travel))
+        b = a
+        a[hip].rotation = heading(keys[pair.left]).mul(a[hip].rotation)
+        b[hip].rotation = heading(keys[pair.right]).mul(b[hip].rotation)
+        animation.blend_locals(a,b,pair.weight,[],mut pose)?
+        animation.pose_skin(rig,pose,mut world,mut palette)?
+        if i == 0 {
+            let offset = bloodshot.local_delta(world[ankle],bloodshot.v3(0.0,-0.06,0.02)).get()?
+            socket.offset = bloodshot.Transform3D.at(offset)
+            let first = animation.socket_world(socket,world)?.origin
+            elevation = -first.y-0.04
+            anchor = bloodshot.v3(first.x+state.center.x,0.0,first.z+state.center.z)
+        }
+        let shift = bloodshot.v3(state.center.x,elevation,state.center.z)
+        let initial = animation.socket_world(socket,world)?
+        let upper = hip+1
+        let knee = hip+2
+        let pole = world[knee].origin.add(bloodshot.v3(0.03,0.0,0.01))
+        let chain = animation.Limb { upper,lower:knee,tip:socket }
+        let last = i == 19 && vertices.len >= n*2
+        if last { pack(rig,runs,palette,shift,mut vertices[0..n])? }
+        let error = animation.plant(rig,chain,anchor.sub(shift),pole,mut pose,mut world,mut palette)?
+        let corrected = animation.socket_world(socket,world)?
+        let offset_error = world[ankle].vector(socket.offset.origin).sub(initial.vector(socket.offset.origin)).length()
+        let drift = corrected.origin.add(shift).sub(anchor).length()
+        if last { pack(rig,runs,palette,shift,mut vertices[n..2*n])? }
+        let row = i*10
+        trace[row] = error.before
+        trace[row+1] = drift
+        trace[row+2] = error.length_error
+        trace[row+3] = offset_error
+        trace[row+4] = anchor.x
+        trace[row+5] = anchor.z
+        trace[row+6] = corrected.origin.x+shift.x
+        trace[row+7] = corrected.origin.y+shift.y
+        trace[row+8] = corrected.origin.z+shift.z
+        trace[row+9] = phase
+        assert std.perf.heap_allocs() == before
+    }
+}
+
+priv fn run(data:[u8], index:u32, repeats:u32, mut trace:[f32], mut vertices:[gfx.Vertex], mut indices:[u32])
+    -> u32 needs { physics.Solver }
+    fails { std.NotFound,bloodshot.Error,animation.SkinError,bloodshot.RigError } {
+    if index > 1 || repeats == 0 || repeats > 100 || trace.len < 200 { return 0 }
+    let rig = assets.load_skin(data,2-index.to_u64(),0,.Some(0))?
+    if rig.nodes.len() != 22 || rig.joints.len() != 19 || rig.mesh.indices.len() > indices.len { return 0 }
+    let runs = animation.skin_runs(rig.influences.view_of())
+    for i in 0..rig.mesh.indices.len() { indices[i] = rig.mesh.indices[i] }
+    for i in 0..repeats.to_u64() {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let ok = try { stance(w,rig,3-index.to_u64(),runs.view_of(),mut trace,mut vertices)?; true }
+            catch { _ => false }
+        assert w.close()
+        if !ok { return 0 }
+    }
+    rig.mesh.indices.len().to_u32()
+}
+
+@export("lock_trace")
+pub fn exported(data:[u8], index:u32, repeats:u32, mut trace:[f32], mut vertices:[gfx.Vertex], mut indices:[u32]) -> u32 {
+    provide { physics.Solver } {
+        try { run(data,index,repeats,mut trace,mut vertices,mut indices)? } catch { _ => 0u32 }
+    }
+}

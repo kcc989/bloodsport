@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two worlds · Bloodsport</title>
+<link rel="icon" href="data:,">
+<style>
+body{max-width:48rem;margin:6vh auto;padding:1rem;background:#101522;color:#edf4ff;font:17px system-ui}
+main{display:flex;gap:1rem;flex-wrap:wrap} article{flex:1 0 14rem}
+canvas{width:100%;height:10rem;border-radius:12px;outline-color:#ffc475;touch-action:none}
+button,select{font:inherit;background:#abebda;border:0;border-radius:5px;padding:.45rem;cursor:pointer}
+output{display:block;color:#ffc475;margin-block:1rem}
+</style>
+<h1>Two worlds</h1>
+<p>Click a panel to run its clock. Press the selected key or chord to score.
+Escape closes only the focused panel. Changing bindings starts a new recording.</p>
+<main>
+<article><h2>North · 30 Hz</h2><canvas aria-label="North" tabindex="0"></canvas>
+<label>Key <select></select></label></article>
+<article><h2>South · 60 Hz</h2><canvas aria-label="South" tabindex="0"></canvas>
+<label>Chord <select></select></label> + <select aria-label="Chord partner"></select></article>
+</main>
+<output aria-live="polite">Loading…</output>
+<button id="apply">Apply &amp; reset</button> <button id="save">Save bindings</button>
+<button id="log">Save recording</button>
+<p><label>Load bindings <input id="load" type="file" accept=".bsip"></label></p>
+<p><label>Inspect recording <input id="inspect" type="file" accept=".bsir"></label></p>
+<script type="module">
+import {attach, Kind, readSelected} from "./host.js";
+const {instance:{exports:api}}=await WebAssembly.instantiateStreaming(fetch("./runner.wasm"));
+const status=document.querySelector("output"), fields=[...document.querySelectorAll("select")];
+for(const field of fields) {
+  for(let i=4;i<=29;i++) field.add(new Option(String.fromCharCode(i+61),i));
+  field.add(new Option("Space",44));
+}
+const capacity=16400, size=capacity*2+96, base=api.blood_alloc(size,16)>>>0;
+if(!base) throw Error("Runner allocation failed");
+const bytes=(address,n)=>new Uint8Array(api.memory.buffer,address,n);
+const profile=base, scratch=base+40, keys=base+80, log=base+96, sample=log+capacity;
+let used, full, generation=0;
+const worlds=[...document.querySelectorAll("canvas")].map((canvas,i)=>({
+  canvas,id:i+1,hz:i?60:30,epoch:null,last:0n,frames:0,closed:false,score:0
+}));
+function draw(w){
+  const {canvas:c}=w, ctx=c.getContext("2d");
+  ctx.fillStyle=w.id===1?"#234b56":"#41366b";
+  ctx.fillRect(0,0,c.width,c.height);
+  ctx.fillStyle="#fff"; ctx.font="bold 40px system-ui";
+  ctx.fillText(w.closed?"Closed":String(w.score),20,70);
+  ctx.font="16px monospace";
+  ctx.fillText((w.epoch===null?"Paused":"Running")+" · "+w.frames+" frames",20,112);
+  c.dataset.frames=w.frames; c.dataset.score=w.score; c.dataset.closed=w.closed;
+}
+function reset(){
+  generation++;
+  used=api.bs_runner_begin(log,capacity); full=false;
+  api.bs_runner_read(profile,40,keys,3);
+  fields.forEach((f,i)=>f.value=new Int32Array(api.memory.buffer,keys,3)[i]);
+  for(const w of worlds){w.score=0;draw(w)}
+  status.textContent="Bindings active · 0 / 512 events";
+}
+function receive(w,{kind,a,t_ns}){
+  if(w.closed) return;
+  if(kind===Kind.Resize){draw(w);return}
+  if(![Kind.Down,Kind.Up,Kind.Focus,Kind.Blur,Kind.Close].includes(kind))return;
+  if(kind===Kind.Focus){w.epoch=t_ns;w.last=0n}
+  if(kind===Kind.Blur)w.epoch=null;
+  if(kind===Kind.Close || (kind===Kind.Down && a===41)){
+    w.closed=true; w.epoch=null; w.detach(); w.canvas.tabIndex=-1;
+  }
+  if(!full){
+    const next=api.bs_runner_append(log,capacity,w.id,kind,a,t_ns);
+    if(next){used=next;w.score=api.bs_runner_score(profile,40,log,used,w.id)}
+    else full=true;
+    status.textContent=full?"Recording full · save or reset":((used-16)/32)+" / 512 events";
+  }
+  draw(w);
+}
+api.bs_runner_save(profile,40,44,13,14);
+reset();
+for(const w of worlds)w.detach=attach(w.canvas,e=>receive(w,e));
+function frame(ms){
+  const now=BigInt(Math.round(ms*1e6));
+  for(const w of worlds)if(w.epoch!==null){
+    const count=api.bs_runner_periods(w.epoch,now,w.hz);
+    if(count>w.last){w.frames++;w.last=count;draw(w)}
+  }
+  if(worlds.some(w=>!w.closed))requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+document.querySelector("#apply").onclick=()=>{
+  if(api.bs_runner_save(profile,40,...fields.map(f=>Number(f.value))))reset();
+  else status.textContent="Select two different chord keys. Active bindings unchanged.";
+};
+function download(name,p,n){
+  const link=document.createElement("a");
+  link.download=name;link.href=URL.createObjectURL(new Blob([bytes(p,n)]));link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+}
+document.querySelector("#save").onclick=()=>download("bindings.bsip",profile,40);
+document.querySelector("#log").onclick=()=>download("session.bsir",log,used);
+for(const id of ["load","inspect"])document.querySelector("#"+id).onchange=async e=>{
+  const ticket=++generation, file=e.target.files[0], loading=id==="load";
+  if(!file)return;
+  const result=await readSelected(file,loading?40:capacity);
+  if(ticket!==generation)return;
+  if(loading && result.status===40){
+    bytes(scratch,40).set(result.bytes);
+    if(api.bs_runner_read(scratch,40,keys,3)){
+      bytes(profile,40).set(bytes(scratch,40));reset();return;
+    }
+  }else if(!loading && result.status>=16){
+    bytes(sample,result.status).set(result.bytes);
+    const [a,b]=worlds.map(w=>api.bs_runner_score(profile,40,sample,result.status,w.id));
+    if(a>=0 && b>=0){status.textContent="North "+a+" South "+b;return}
+  }
+  status.textContent="Invalid or oversized file. Session unchanged.";
+};
+window.addEventListener("pagehide",e=>{
+  if(!e.persisted){generation++;for(const w of worlds)w.detach();api.blood_free(base,size)}
+});
+</script>
+</html>

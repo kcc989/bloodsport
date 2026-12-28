@@ -1,0 +1,7 @@
+Package {
+    name:"runner_native"
+    deps:[Dep {name:"runner",allow_ffi:true},Dep {name:"platform_native",allow_ffi:true},
+          Dep {name:"platform"},Dep {name:"input"}]
+    entry:"runner_native.main"
+    caps:[.Stdio,.Clock]
+}

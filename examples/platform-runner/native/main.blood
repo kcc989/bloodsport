@@ -1,0 +1,97 @@
+namespace runner_native
+
+pub enum Error { Invalid,Unavailable,HostFailure }
+
+struct View {
+    window:Option<platform_native.Handle>
+    timer:platform.FrameSlot
+    frames:u64 = 0u64
+    focused:bool = false
+    closing:bool = false
+    dirty:bool = true
+}
+
+priv fn stop(mut view:View) needs { platform_native.Host } {
+    let old = std.mem.replace(mut view.window,.None)
+    if old is .Some(handle) { platform_native.close(move handle) }
+}
+
+priv fn run(mut views:[View],profile:[u8],mut log:[u8]) -> u64
+    needs { platform_native.Host,std.sys.Clock } {
+    let used = 16u64
+    while true {
+        while platform_native.poll_any() is .Some(item) {
+            for i in 0..views.len() {
+                if views[i].closing { continue }
+                if views[i].window is .Some(handle) {
+                    if !platform_native.belongs(item,handle) { continue }
+                    let e = item.event
+                    if e.kind is .Close || (e.kind is .Down && e.a == 41) {
+                        views[i].closing = true
+                    } else if e.kind is .Focus || e.kind is .Blur {
+                        views[i].focused = e.kind is .Focus
+                    } else if !(e.kind is .Down || e.kind is .Up) { continue }
+                    if used == log.len() { return used }
+                    used = input.record(mut log,i.to_u32()+1,e)
+                    if used == 0 { return 0 }
+                    views[i].dirty = true
+                }
+            }
+        }
+        let alive = false
+        let wait = 16000000u64
+        let now = std.sys.Clock.now()
+        for i in 0..views.len() {
+            if views[i].closing { stop(mut views[i]); continue }
+            if views[i].window is .Some(handle) {
+                alive = true
+                let active = views[i].focused
+                let .Some(d) = platform.schedule(mut views[i].timer,now,active,wait) else { return 0 }
+                if d.elapsed_periods>0 { views[i].frames += 1 }
+                wait = d.wait_ns
+                if views[i].dirty {
+                    let points = runner.score(profile,log[0..used],i.to_u32()+1)
+                    let name = if i==0 { "North" } else { "South" }
+                    let title = "$name $points"
+                    if !platform_native.set_title(handle,title) { return 0 }
+                    views[i].dirty = false
+                }
+            }
+        }
+        if !alive { return used }
+        std.sys.Clock.sleep(std.time.nanos(wait))
+    }
+    0
+}
+
+pub fn main() needs { std.sys.Stdio,std.sys.Clock } fails { std.sys.IoError,Error } {
+    let file = std.sys.Stdio.read_all_bytes(41)?
+    let profile:[u8;40] = [0;40]
+    let keys:[i32;3] = [0;3]
+    if file.view_of().len()==0 {
+        if !runner.save(mut profile,44,13,14) { fail Error.Invalid }
+    } else {
+        if !runner.read(file.view_of(),mut keys) || !runner.save(mut profile,keys[0],keys[1],keys[2]) {
+            fail Error.Invalid
+        }
+    }
+    let log:[u8;16400] = [0;16400]
+    if !runner.begin(mut log) { fail Error.Invalid }
+    provide { platform_native.Host } {
+        let cfg = platform.WindowConfig {width:360,height:180}
+        let .Some(a) = platform_native.create(cfg) else { fail Error.Unavailable }
+        let .Some(b) = platform_native.create(cfg) else {
+            platform_native.close(move a)
+            fail Error.Unavailable
+        }
+        let views = [View {window:.Some(a),timer:platform.frame_slot(30)},
+                     View {window:.Some(b),timer:platform.frame_slot(60)}]
+        let used = run(mut views,profile,mut log)
+        stop(mut views[0])
+        stop(mut views[1])
+        if used == 0 { fail Error.HostFailure }
+        if used == log.len() { std.sys.Stdio.write_err_bytes("Recording at capacity\n")? }
+        std.sys.Stdio.write_err_bytes("Frames ${views[0].frames} ${views[1].frames}\n")?
+        std.sys.Stdio.write_out(log[0..used])?
+    }
+}
