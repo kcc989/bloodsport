@@ -1,0 +1,60 @@
+namespace gfx
+
+/// One depth-tested opaque pass. Sun XYZ points toward the light. W is ambient.
+@repr(C)
+@derive(Copy)
+pub struct DrawPass {
+    pub camera: Camera
+    pub clear: [f32; 4]
+    pub illumination: [f32; 4]
+}
+
+/// Opaque linear RGB. Fourth lane blends diffuse shading toward unlit.
+@repr(C)
+@derive(Copy)
+pub struct Solid { pub color: [f32; 4] }
+
+/// Mesh and material index caller-supplied tables. The range is in u32
+/// indices for triangles or XYZ vertices for a line list. Rows are affine.
+@repr(C)
+@derive(Copy)
+pub struct Draw {
+    pub mesh: u32
+    pub material: u32
+    pub first: u32 = 0
+    pub count: u32
+    pub x: [f32; 4] = [1.0,0.0,0.0,0.0]
+    pub y: [f32; 4] = [0.0,1.0,0.0,0.0]
+    pub z: [f32; 4] = [0.0,0.0,1.0,0.0]
+}
+
+pub fn valid_range(draw: Draw, length: u32, lines: bool) -> bool {
+    let step = if lines { 2u32 } else { 3u32 }
+    if draw.count == 0 || draw.first > length || draw.count > length-draw.first ||
+        draw.count % step != 0 || draw.first % step != 0 { return false }
+    for row in [draw.x, draw.y, draw.z] {
+        for lane in row { if !std.f32.is_finite(lane) { return false } }
+    }
+    true
+}
+
+/// Matches the complete segment prefix produced by physics.World.debug_vertices.
+pub fn debug_count(xyz: [f32]) -> Option<u32> {
+    if xyz.len % 6 != 0 || xyz.len/3 > 0xffffffff { return .None }
+    for f in xyz { if !std.f32.is_finite(f) { return .None } }
+    .Some((xyz.len/3).to_u32())
+}
+
+test "draw ABI and safe ranges" {
+    assert std.mem.size_of<Draw>() == 64 && std.mem.size_of<DrawPass>() == 96
+    assert std.mem.size_of<Solid>() == 16
+    let d = Draw { mesh: 0, material: 0, count: 3 }
+    assert valid_range(d, 3, false) && !valid_range(d, 3, true)
+    d.first = 0xffffffffu32
+    assert !valid_range(d, 3, false)
+    d.first = 0
+    d.x[1] = std.f32.NAN
+    assert !valid_range(d, 3, false)
+    assert debug_count([0.0; 6]) is .Some(2)
+    assert debug_count([0.0; 5]) is .None
+}

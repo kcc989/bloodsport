@@ -89,9 +89,11 @@ static inline Capture example_device(WGPUInstance instance, WGPUSurface surface)
   return example_device_options(instance, surface, false);
 }
 
-static inline Capture capture_open_options(uint32_t width, uint32_t height, bool timer) {
+// Replace only capture attachments. Caller must finish and unmap first.
+static inline void capture_resize(Capture *owner, uint32_t width, uint32_t height) {
   CHECK(width && height && width % 64 == 0);
-  Capture c = example_device_options(example_instance(), NULL, timer);
+  Capture c = *owner;
+  if (c.width == width && c.height == height) return;
   WGPUDevice device = c.device;
   WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
   td.size = (WGPUExtent3D){width, height, 1};
@@ -103,11 +105,21 @@ static inline Capture capture_open_options(uint32_t width, uint32_t height, bool
   bd.size = 4ull * width * height;
   bd.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
   WGPUBuffer readback = wgpuDeviceCreateBuffer(device, &bd);
+  CHECK(texture && view && readback);
+  if (c.readback) wgpuBufferRelease(c.readback);
+  if (c.view) wgpuTextureViewRelease(c.view);
+  if (c.texture) wgpuTextureRelease(c.texture);
   c.texture = texture;
   c.view = view;
   c.readback = readback;
   c.width = width;
   c.height = height;
+  *owner = c;
+}
+
+static inline Capture capture_open_options(uint32_t width, uint32_t height, bool timer) {
+  Capture c = example_device_options(example_instance(), NULL, timer);
+  capture_resize(&c,width,height);
   return c;
 }
 
