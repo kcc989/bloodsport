@@ -6,3 +6,24 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     assert phase == 0.25
     std.sys.Stdio.write_out("Bloodsport frame 15/60 = 0.25\n")?
 }
+
+pub fn bench_phase(mut b: std.perf.Bencher) -> u64 {
+    let frame: u64 = 0
+    let count: u64 = 0
+    while b.step() {
+        if bloodshot.remap_clamped(frame.to_f32(), 0.0, 60.0, 0.0, 1.0) >= 0.5 {
+            count = count.wrapping_add(1)
+        }
+        frame = (frame + 1) % 61
+    }
+    count
+}
+
+@export("bs_phase")
+pub fn phases(mut frames: [f32]) {
+    let i: u64 = 0
+    while i < frames.len() {
+        frames[i] = bloodshot.remap_clamped(frames[i], 0.0, 60.0, 0.0, 1.0)
+        i += 1
+    }
+}

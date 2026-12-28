@@ -1,5 +1,6 @@
 Package {
     name: "hello"
     entry: "hello.main"
+    ffi: .Some { value: Ffi { symbols: ["bs_phase"] } }
     deps: [Dep { name: "bloodshot" }]
 }
