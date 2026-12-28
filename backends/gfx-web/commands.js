@@ -1,6 +1,8 @@
 import {readRGBA8} from "./readback.js";
 // The application supplies a Blood export forwarding to gfx.validate_commands.
 // Resource lifetimes and pass ordering are checked there before WebGPU calls.
+const depthFormats=["depth32float","depth16unorm","depth24plus"];
+const comparisons=[undefined,"never","less","equal","less-equal","greater","not-equal","greater-equal","always"];
 export function commandDevice(device,format,app,validate,sources,stream=false) {
   const slots=app.blood_alloc(2048,16)>>>0;
   if (!slots) throw Error("No command table");
@@ -51,7 +53,7 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
           case 2: {
             const layers=((e>>>16)&255)+1,dimension=["2d","2d-array","cube"][e>>>24];
             const levels=((e>>>8)&255)+1,format=["rgba8unorm","bgra8unorm","rgba8unorm-srgb","r8unorm"][e&255];
-            object=device.createTexture({label,size:[a,b,layers],mipLevelCount:levels,format:d===2?"depth32float":d===5?"depth24plus-stencil8":format,
+            object=device.createTexture({label,size:[a,b,layers],mipLevelCount:levels,format:d===2?depthFormats[c]:d===5?"depth24plus-stencil8":format,
               sampleCount:d===4?4:d===5?c:1,
               usage:d===2 ? GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING : d>=4 ? GPUTextureUsage.RENDER_ATTACHMENT : GPUTextureUsage.TEXTURE_BINDING |
                 (d===3 ? GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST :
@@ -71,7 +73,7 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
           }
           case 3: {
             const filter=a ? "linear":"nearest", mode=b ? "repeat":"clamp-to-edge";
-            object=binding=device.createSampler({label,magFilter:filter,minFilter:filter,addressModeU:mode,addressModeV:mode});
+            object=binding=device.createSampler({label,compare:comparisons[c],magFilter:filter,minFilter:filter,addressModeU:mode,addressModeV:mode});
             break;
           }
           case 4: case 5: {
@@ -90,10 +92,10 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
                   (lanes,i)=>({format:lanes===1?"float32":"float32x"+lanes,offset:i*c*4,shaderLocation:i}))}]:[]},
                 primitive:{cullMode:e&2?"back":"none"},
                 multisample:{count:e&64?4:1},
-                depthStencil:e&1?{format:stencil?"depth24plus-stencil8":"depth32float",
+                depthStencil:e&1?{format:stencil?"depth24plus-stencil8":depthFormats[e>>>10],
                   stencilFront:stencil,stencilBack:stencil,stencilWriteMask:e&128?255:0,
                   depthWriteEnabled:true,depthCompare:"less"}:undefined,
-                fragment:{module,entryPoint:"fs",targets:e&16?[color,color]:[color]}});
+                fragment:e&512?undefined:{module,entryPoint:"fs",targets:e&16?[color,color]:[color]}});
             break;
           }
           case 6:
@@ -112,7 +114,7 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
               loadOp:flags&1?"load":"clear",storeOp:flags&2?"discard":"store",
               clearValue:[24,16,8,0].map(shift=>((rgba>>>shift)&255)/255),
             });
-            const colorAttachments=[color(id,c,d)];
+            const colorAttachments=c&256?[]:[color(id,c,d)];
             if (c&64) colorAttachments[0].resolveTarget=resources.get(a).binding;
             else if (a) colorAttachments.push(color(a,c>>>2,e));
             active=encoder.beginRenderPass({colorAttachments,depthStencilAttachment:b?{

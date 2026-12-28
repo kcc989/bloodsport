@@ -1,0 +1,71 @@
+namespace gfx
+
+pub enum DepthFormat { Float32, Unorm16, Plus24 }
+pub enum Compare { Never, Less, Equal, LessEqual, Greater, NotEqual, GreaterEqual, Always }
+
+pub fn comparison_sampler(id:u32,d:SamplerDesc,compare:Compare) -> Command {
+    let s=sampler(id,d)
+    s.args[2]=match compare {
+        .Never => 1u32, .Less => 2u32, .Equal => 3u32, .LessEqual => 4u32
+        .Greater => 5u32, .NotEqual => 6u32, .GreaterEqual => 7u32, .Always => 8u32
+    }
+    s
+}
+
+priv fn depth_code(format:DepthFormat) -> u32 {
+    match format { .Float32 => 0u32, .Unorm16 => 1u32, .Plus24 => 2u32 }
+}
+
+pub fn depth_target(id:u32,width:u32,height:u32,format:DepthFormat) -> Command {
+    Command {code:2,id,args:[width,height,depth_code(format),2,0,0]}
+}
+
+/// Vertex-only pass. The map is both the extent source and sole attachment.
+pub fn begin_depth(d:DepthAttachment) -> Command {
+    Command {code:13,id:d.target,args:[0,d.target,256+16*policy(d.load,d.discard),0,0,d.clear.to_bits()]}
+}
+
+pub struct ShadowMaterial {
+    pub pipeline:u32
+    pub depth:u32
+    pub comparison:u32
+    pub albedo:u32
+    pub uniform:u32
+}
+
+/// Group zero for a depth comparison, sampled 2D color and caller parameters.
+pub fn shadow_material(id:u32,d:ShadowMaterial) -> Command {
+    typed_group(id,BindDesc {pipeline:d.pipeline,resources:[d.depth,d.comparison,d.albedo,d.uniform]},
+        [.Depth,.Comparison,.Sample2D,.Uniform])
+}
+
+test "depth-only pass checks format, feedback and storage before sampling" {
+    let slots=[Command {};64]
+    let image=texture(1,TextureDesc {width:1,height:1})
+    let depth=depth_target(2,64,64,.Unorm16)
+    let cmp=comparison_sampler(3,SamplerDesc {linear:true},.LessEqual)
+    let shader=render_pipeline(4,0)
+    let u=buffer(5,BufferDesc {bytes:16,uniform:true})
+    let group=shadow_material(6,ShadowMaterial {pipeline:4,depth:2,comparison:3,albedo:1,uniform:5})
+    let wrong=sampler(3,SamplerDesc {})
+    assert !validate_commands(mut slots,[image,depth,wrong,shader,u,group,finish()],4,1)
+    let corrupt=cmp
+    corrupt.args[2]=9
+    assert !validate_commands(mut slots,[corrupt,finish()],0,0)
+    assert validate_commands(mut slots,[image,depth,cmp,shader,u,group,finish()],4,1)
+    let desc=PassPipeline {shader:0,offscreen:true,depth:true,depth_only:true,depth_format:.Unorm16}
+    let bind=bind_group(8,BindDesc {pipeline:7,resources:[5,0,0,0]})
+    let begin=begin_depth(DepthAttachment {target:2})
+    let draw=render(Render {group:8,vertices:3})
+    let shade=render(Render {group:6,vertices:3})
+    let bad=desc
+    bad.depth_format=.Float32
+    assert !validate_commands(mut slots,[pass_pipeline(7,bad),bind,begin,draw,end_pass(),finish()],0,1)
+    let feedback=bind_group(8,BindDesc {pipeline:7,resources:[2,0,0,0]})
+    assert !validate_commands(mut slots,[pass_pipeline(7,desc),feedback,begin,draw,end_pass(),finish()],0,1)
+    assert validate_commands(mut slots,[pass_pipeline(7,desc),bind,begin,draw,end_pass(),shade,finish()],0,1)
+    let discard=begin_depth(DepthAttachment {target:2,discard:true})
+    assert !validate_commands(mut slots,[discard,draw,end_pass(),shade,finish()],0,1)
+    assert validate_commands(mut slots,[shade,finish()],0,1)
+    assert !validate_commands(mut slots,[begin_depth(DepthAttachment {}),end_pass(),finish_at(64,64)],0,0)
+}

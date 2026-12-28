@@ -6,7 +6,7 @@ import re
 import subprocess
 import time
 
-from PIL import ImageGrab
+from PIL import ImageGrab, Image, ImageChops
 
 display=os.environ["DISPLAY"]
 if os.environ.get("FIELD_XVFB")!=display:
@@ -29,20 +29,25 @@ def key(sym):
 
 def verify(name,depth,ink):
     expected=(out/f"{name}.rgba").read_bytes()
+    canopy=name.startswith("canopy-")
+    title="Canopy" if canopy else "Print layers"
     deadline=time.monotonic()+25
     while time.monotonic()<deadline:
         if proc.poll() is not None:
             raise RuntimeError("Window exited early")
         tree=subprocess.check_output(["xwininfo","-root","-tree"],text=True)
-        found=re.search(r'(0x[0-9a-f]+) "Print layers .*?'+depth+r'.*?'+ink+r'".*?512x320\+(\d+)\+(\d+)',tree)
+        found=re.search(r'(0x[0-9a-f]+) "'+title+r' .*?'+depth+r'.*?'+ink+r'".*?512x320\+(\d+)\+(\d+)',tree)
         if found:
             window,left,top=(int(v,0) for v in found.groups())
             x.XSetInputFocus(d,window,1,0)
             x.XSync(d,0)
             image=ImageGrab.grab(xdisplay=display).crop((left,top,left+512,top+320))
-            if image.convert("RGBA").tobytes()==expected:
+            pixels=Image.frombytes("RGBA",(512,320),expected).convert("RGB")
+            diff=ImageChops.difference(image.convert("RGB"),pixels)
+            error=max(high for _,high in diff.getextrema())
+            if error<=(2 if canopy else 0):
                 image.save(out/f"window-{name}.png")
-                print(name,"matched")
+                print(name,"max channel error",error)
                 return
         time.sleep(.08)
     raise AssertionError(name)
@@ -56,6 +61,18 @@ try:
     key(ord("d"))
     key(ord("s"))
     verify("swapped","loaded","mint")
+    key(0xff1b)
+    assert proc.wait(timeout=10)==0
+    proc=subprocess.Popen([Path(__file__).with_name("native.sh"),"--canopy"])
+    verify("canopy-hard","hard","Sun 16")
+    key(ord("f"))
+    verify("canopy-linear","linear","Sun 16")
+    key(ord("f"))
+    verify("canopy-wide","wide","Sun 16")
+    for _ in range(12):
+        key(0xff53)
+    key(ord("b"))
+    verify("canopy-shifted","wide","B: 15 .*Sun 28")
     key(0xff1b)
     assert proc.wait(timeout=10)==0
 finally:

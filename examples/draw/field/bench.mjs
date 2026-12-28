@@ -61,3 +61,19 @@ measure("press",press);
 w.blood_free(mips,320);
 w.blood_free(records,896);
 w.blood_free(pool,2048);
+
+for (const split of [0,1,2]) {
+  const table=w.blood_alloc(2048,16),ops=w.blood_alloc(1280,16),data=w.blood_alloc(640,16);
+  new Uint8Array(w.memory.buffer,table,2048).fill(0);
+  if (!w.canopy_mesh(data,160,0)) throw Error("Missing caster");
+  let ready=false;
+  measure(split===2?"stored map":split?"15 draws":"15 instances",(phase,index)=>{
+    if (split===2 && phase===1 && ready) phase=3;
+    const n=w.canopy_plan(ops,40,data,160,phase,index%3,index%33,split%2,0);
+    if (!w.tile_validate(table,64,ops,n,data,[640,16,0,16][phase],3)) throw Error("Invalid shadow pass");
+    if (phase===1) ready=true;
+  });
+  w.blood_free(data,640);
+  w.blood_free(ops,1280);
+  w.blood_free(table,2048);
+}

@@ -69,12 +69,17 @@ static inline WGPUPipelineLayout gfx_uniform_layout(WGPUDevice device,const GfxO
   return result;
 }
 
+static inline WGPUTextureFormat gfx_depth_format(uint32_t code) {
+  return code==1?WGPUTextureFormat_Depth16Unorm:
+         code==2?WGPUTextureFormat_Depth24Plus:WGPUTextureFormat_Depth32Float;
+}
+
 static inline WGPURenderPassEncoder gfx_begin_render(GfxCommands *ctx,WGPUCommandEncoder enc,
     WGPUTextureView output,const gfx_Command *op) {
   const uint32_t *a=op->args;
   WGPURenderPassColorAttachment colors[2];
   WGPURenderPassDescriptor d=WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-  d.colorAttachmentCount=a[0] && !(a[2]&64)?2:1;
+  d.colorAttachmentCount=a[2]&256?0:a[0] && !(a[2]&64)?2:1;
   d.colorAttachments=colors;
   for (unsigned i=0;i<d.colorAttachmentCount;i++) {
     uint32_t id=i?a[0]:op->id, flags=a[2]>>(2*i),c=a[3+i];
@@ -139,7 +144,7 @@ static inline bool gfx_make_pipeline(GfxCommands *ctx,GfxObject *obj,WGPUStringV
       d.vertex.buffers=&layout;
     }
     WGPUDepthStencilState depth=WGPU_DEPTH_STENCIL_STATE_INIT;
-    depth.format=WGPUTextureFormat_Depth32Float;
+    depth.format=gfx_depth_format(a[4]>>10);
     depth.depthWriteEnabled=WGPUOptionalBool_True;
     depth.depthCompare=WGPUCompareFunction_Less;
     if (a[4]&384) {
@@ -168,7 +173,7 @@ static inline bool gfx_make_pipeline(GfxCommands *ctx,GfxObject *obj,WGPUStringV
       d.layout=gfx_uniform_layout(ctx->device,obj);
       if (!d.layout) {wgpuShaderModuleRelease(module); return false;}
     }
-    d.fragment=&frag;
+    if (!(a[4]&512)) d.fragment=&frag;
     obj->render=wgpuDeviceCreateRenderPipeline(ctx->device,&d);
     if (d.layout) wgpuPipelineLayoutRelease(d.layout);
   }
@@ -242,7 +247,7 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
         d.dimension=WGPUTextureDimension_2D;
         const WGPUTextureFormat formats[]={WGPUTextureFormat_RGBA8Unorm,WGPUTextureFormat_BGRA8Unorm,
                                           WGPUTextureFormat_RGBA8UnormSrgb,WGPUTextureFormat_R8Unorm};
-        d.format=a[3]==2?WGPUTextureFormat_Depth32Float:formats[a[4]&255];
+        d.format=a[3]==2?gfx_depth_format(a[2]):formats[a[4]&255];
         d.mipLevelCount=1+((a[4]>>8)&255);
         if (a[3]==4) d.sampleCount=4;
         if (a[3]==5) {
@@ -281,6 +286,10 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
       }
       case 3: {
         WGPUSamplerDescriptor d=WGPU_SAMPLER_DESCRIPTOR_INIT;
+        const WGPUCompareFunction comparisons[]={WGPUCompareFunction_Undefined,WGPUCompareFunction_Never,
+          WGPUCompareFunction_Less,WGPUCompareFunction_Equal,WGPUCompareFunction_LessEqual,WGPUCompareFunction_Greater,
+          WGPUCompareFunction_NotEqual,WGPUCompareFunction_GreaterEqual,WGPUCompareFunction_Always};
+        d.compare=comparisons[a[2]];
         d.magFilter=d.minFilter=a[0]?WGPUFilterMode_Linear:WGPUFilterMode_Nearest;
         d.addressModeU=d.addressModeV=a[1]?WGPUAddressMode_Repeat:WGPUAddressMode_ClampToEdge;
         obj->sampler=wgpuDeviceCreateSampler(device,&d);

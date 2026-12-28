@@ -5,6 +5,12 @@
   "notices": ["vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
   "components": [
     {
+      "path": "src/shading/stamps/shader_registry.blood",
+      "sha256": "326e933025c9c51e3f56636d392d5232423056906ff5cbeb22924df4e9434b34",
+      "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
+      "method": "Port bm_to_srgb from Metal to WGSL in packages/gfx/shadow.wgsl. WebGPU decodes the sRGB texture. Depth comparison sampling and PCF use original WGSL."
+    },
+    {
       "path": "src/linux/geometry.wgsl.inc",
       "sha256": "3a927d88de09e3fcb6652aa606f37624eaed7938d4f798443af058b1c9679f2c",
       "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
@@ -43,6 +49,10 @@
     "benchmark": "node examples/draw/field/bench.mjs, Node 24.22.3, AMD EPYC 9V74 guest, Blood 0.0.25 WASM planning and preflight only, 10 warmup and 100 measured batches of 1000 frames",
     "batch_mean_ns_per_frame": {"p50":206.221,"p95":946.377,"p99":2668.154},
     "indexed_batch_mean_ns_per_frame": {"p50":199.451,"p95":902.421,"p99":1235.514},
+    "canopy": "15 SwiftShader visible states and downloads matched native. Three depth formats, five states each. Mesa llvmpipe SDL keyboard test had maximum channel difference 1 across four states. Planning times below include validation, no GPU work.",
+    "canopy_15_draws_batch_mean_ns_per_frame": {"p50":985.856,"p95":1747.644,"p99":3668.177},
+    "canopy_15_instances_batch_mean_ns_per_frame": {"p50":290.458,"p95":615.016,"p99":1412.528},
+    "canopy_stored_map_batch_mean_ns_per_frame": {"p50":229.976,"p95":734.457,"p99":1715.715},
     "graph_batch_mean_ns_per_frame": {"p50":609.148,"p95":730.180,"p99":893.376},
     "press_batch_mean_ns_per_frame": {"p50":588.807,"p95":687.476,"p99":866.586},
     "press": "Original instanced stencil geometry, generated BGRA8 array mips and WGSL. Four SwiftShader Chromium captures and copied resolves matched native 512x320 RGBA8 frames. Benchmark covers 19-command Blood WASM planning and validation only.",

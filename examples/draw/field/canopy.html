@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canopy</title>
+<link rel="icon" href="data:,">
+<style>
+body{background:#122837;color:#fff4e7;font:14px system-ui;margin:0}
+main{width:min(512px,95vw);margin:30px auto}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font:italic 34px/42px Georgia;margin:12px auto 12px 0}
+button{border:1px solid #48bea6;color:inherit;background:none;border-radius:5px;padding:6px 12px}
+canvas{display:block;width:100%;margin:8px 0 18px}input{accent-color:#ffcf94}
+output{color:#ffd99c}
+</style>
+<main>
+<header><h1>Canopy</h1><button id="mode">Filter</button><button id="batch">Batch</button><button id="save">Save</button></header>
+<canvas width="512" height="320"></canvas>
+<footer><label>Sun <input id="sun" type="range" min="0" max="32" value="16"></label><output>Loading</output></footer>
+</main>
+<script type="module" src="canopy.js"></script>
