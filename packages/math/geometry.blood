@@ -1,0 +1,87 @@
+namespace bs_math
+
+@derive(Copy)
+pub struct V2 { x: f32, y: f32 }
+@derive(Copy)
+pub struct V4 { x: f32, y: f32, z: f32, w: f32 }
+
+pub fn V2.dot(a: V2, b: V2) -> f32 { a.x*b.x + a.y*b.y }
+pub fn V2.lerp(a: V2, b: V2, t: f32) -> V2 {
+    V2 { x: a.x + (b.x-a.x)*t, y: a.y + (b.y-a.y)*t }
+}
+pub fn V4.dot(a: V4, b: V4) -> f32 { a.x*b.x + a.y*b.y + a.z*b.z + a.w*b.w }
+pub fn V4.lerp(a: V4, b: V4, t: f32) -> V4 {
+    V4 { x: a.x + (b.x-a.x)*t, y: a.y + (b.y-a.y)*t,
+         z: a.z + (b.z-a.z)*t, w: a.w + (b.w-a.w)*t }
+}
+
+pub fn Transform3D.matrix(t: Transform3D) -> Mat4 {
+    Mat4.affine(t.x, t.y, t.z, t.origin)
+}
+
+/// Invert an affine pose including shear and nonuniform scale.
+pub fn Transform3D.inverse(t: Transform3D) -> Option<Transform3D> {
+    let r = vp_invert3(t.x, t.y, t.z)
+    if !r.ok { return .None }
+    let origin = vp_apply_inv(r, t.origin).mul(-1.0)
+    if !vector_finite(origin) || !vector_finite(r.r0) || !vector_finite(r.r1) || !vector_finite(r.r2) {
+        return .None
+    }
+    .Some { value: Transform3D {
+        x: v3(r.r0.x, r.r1.x, r.r2.x), y: v3(r.r0.y, r.r1.y, r.r2.y),
+        z: v3(r.r0.z, r.r1.z, r.r2.z), origin
+    } }
+}
+
+/// Right-handed view space, forward -Z. WebGPU NDC depth goes from 0 to 1.
+pub fn perspective(vertical_radians: f32, aspect: f32, near: f32, far: f32) -> Option<Mat4> {
+    if !(vertical_radians > 0.0 && vertical_radians < std.f32.PI && aspect > 0.0 &&
+         near > 0.0 && far > near && std.f32.is_finite(far)) { return .None }
+    let half = vertical_radians * 0.5
+    let y = std.f32.cos(half) / std.f32.sin(half)
+    let x = y / aspect
+    let z = far / (near - far)
+    if !(x > 0.0 && y > 0.0 && std.f32.is_finite(x) && std.f32.is_finite(y) &&
+         std.f32.is_finite(z) && std.f32.is_finite(z*near)) { return .None }
+    .Some { value: Mat4 { m: [
+        x, 0.0, 0.0, 0.0,
+        0.0, y, 0.0, 0.0,
+        0.0, 0.0, z, -1.0,
+        0.0, 0.0, z*near, 0.0
+    ] } }
+}
+
+/// Perspective divide for a point in front of the camera. No frustum clipping.
+pub fn Mat4.project(m: Mat4, p: V3) -> Option<V3> {
+    let c = m.apply([p.x, p.y, p.z, 1.0])
+    if !(c[3] > 0.0 && std.f32.is_finite(c[3])) { return .None }
+    let point = v3(c[0]/c[3], c[1]/c[3], c[2]/c[3])
+    if !vector_finite(point) { return .None }
+    .Some { value: point }
+}
+
+@derive(Copy)
+pub struct Ray { origin: V3, direction: V3 }
+@derive(Copy)
+pub struct Aabb { min: V3, max: V3 }
+@derive(Copy)
+pub struct Interval { enter: f32, exit: f32 }
+
+/// Clip origin + t*direction against closed bounds for 0 <= t <= limit.
+pub fn Ray.intersect(ray: Ray, bounds: Aabb, limit: f32) -> Option<Interval> {
+    let a = bounds.min
+    let b = bounds.max
+    let o = ray.origin
+    let d = ray.direction
+    if !vector_finite(o) || !vector_finite(d) || !vector_finite(a) || !vector_finite(b) ||
+       a.x > b.x || a.y > b.y || a.z > b.z || !std.f32.is_finite(limit) || limit < 0.0 ||
+       (std.f32.abs(d.x) < 1.0e-12 && std.f32.abs(d.y) < 1.0e-12 && std.f32.abs(d.z) < 1.0e-12) {
+        return .None
+    }
+    let lo = 0.0f32
+    let hi = limit
+    if !vp_slab(o.x, d.x, a.x, b.x, mut lo, mut hi) ||
+       !vp_slab(o.y, d.y, a.y, b.y, mut lo, mut hi) ||
+       !vp_slab(o.z, d.z, a.z, b.z, mut lo, mut hi) { return .None }
+    .Some { value: Interval { enter: lo, exit: hi } }
+}

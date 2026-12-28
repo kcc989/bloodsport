@@ -19,7 +19,8 @@ VERSION = "0.0.25"
 PACKAGES = {"animation": "packages/animation", "assets": "packages/assets",
             "bloodsport.audio": "packages/audio", "gfx": "packages/gfx",
             "input": "packages/input", "platform": "packages/platform",
-            "bloodshot": "backends/bloodshot-core", "audio": "vendor/blood/pkg/audio"}
+            "bloodshot": "backends/bloodshot-core", "audio": "vendor/blood/pkg/audio",
+            "bs_math": "packages/math"}
 PUBLIC = set(PACKAGES) - {"bloodshot", "audio"}
 MEMBERS = list(PACKAGES.values())
 NOTICES = [f"vendor/{name}/{file}" for name in ("blood", "bloodshot")
@@ -32,7 +33,7 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT)
 
 
-def describe(files):
+def describe(files, packages=PACKAGES):
     """Ask Blood about the archived manifests, even when the checkout is dirty."""
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
@@ -47,9 +48,9 @@ def describe(files):
         if not output.startswith(f"blood {VERSION} "):
             raise ValueError(f"expected Blood {VERSION}")
         graph = index(json.loads(subprocess.check_output(
-            [blood, "--json", "pkg", "info", name], cwd=stage)) for name in PACKAGES)
+            [blood, "--json", "pkg", "info", name], cwd=stage)) for name in packages)
         check(graph)
-        for name, expected in PACKAGES.items():
+        for name, expected in packages.items():
             if graph[name]["path"] != expected or graph[name]["allow_ffi"]:
                 raise ValueError(f"unexpected source or FFI requirement for {name}")
         return graph
@@ -79,15 +80,18 @@ def install(archive, dest, names):
     if files.pop("SHA256SUMS") != hashes(files):
         raise ValueError("kit checksum mismatch")
     lock = json.loads(files["sdk.lock.json"])
+    # Initial format-1 kits predate the standalone math package.
+    packages = {key: path for key, path in PACKAGES.items()
+                if key != "bs_math" or "packages/math/package.blood" in files}
     if (not isinstance(lock, dict) or lock.get("format") != 1 or lock.get("toolchain") != VERSION
-            or files["workspace.blood"] != workspace()
+            or files["workspace.blood"] != workspace(list(packages.values()))
             or not isinstance(lock.get("revision"), str)
             or not re.fullmatch("[0-9a-f]{40}", lock["revision"])):
         raise ValueError("incompatible kit format or Blood version")
-    graph = describe(files)
+    graph = describe(files, packages)
     if graph != lock["packages"]:
         raise ValueError("kit graph differs from compiler metadata")
-    roots = sorted(set(names or PUBLIC))
+    roots = sorted(set(names or PUBLIC.intersection(graph)))
     if set(roots) - PUBLIC:
         raise ValueError("choose public packages from " + ", ".join(sorted(PUBLIC)))
     chosen = resolve(graph, roots)
@@ -109,8 +113,8 @@ def install(archive, dest, names):
     print(json.dumps([f"{dest.name}/{member}" for member in members]))
 
 
-def workspace():
-    return ('Workspace { toolchain: "' + VERSION + '", members: ' + json.dumps(MEMBERS) + ' }\n').encode()
+def workspace(members=MEMBERS):
+    return ('Workspace { toolchain: "' + VERSION + '", members: ' + json.dumps(members) + ' }\n').encode()
 
 
 def pack(output):

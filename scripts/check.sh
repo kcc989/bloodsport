@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 blood=$(realpath "${BLOOD:-.tools/blood/blood}")
 export PATH="$(dirname "$blood"):$PATH"
 scripts/vendor.sh
+python3 packages/math/extract.py | cmp - packages/math/upstream.blood
 python3 backends/bloodshot-core/verify.py
 (cd vendor/blood/pkg/audio/core && shasum -a 256 -c ../../../../../packages/audio/core.sha256)
 packages/audio/extract.sh | cmp - packages/audio/region.blood
@@ -14,7 +15,7 @@ python3 scripts/check-web-manifests.py
 # Keep Cargo and display servers optional. Typecheck the whole registry above.
 "$blood" test backends/{bloodshot-core,headless,platform-web} \
     examples/{animation,audio,courier,custom-world,draw,hello,mesh,nav,platformer} extras \
-    packages/{animation,assets,audio,gfx,input,nav,platform} tools/cli/dispatch tools/inspector vendor/blood/pkg/audio
+    packages/{animation,assets,audio,gfx,input,math,nav,platform} tools/cli/dispatch tools/inspector vendor/blood/pkg/audio
 "$blood" run nav_demo.main
 "$blood" run courier.main
 "$blood" run demo.main
