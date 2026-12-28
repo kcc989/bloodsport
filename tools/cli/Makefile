@@ -5,3 +5,4 @@ check:
 test: check
 	./bloodsport test
 	python3 test_cli.py
+	python3 test_adapter.py

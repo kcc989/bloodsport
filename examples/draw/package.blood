@@ -1,0 +1,6 @@
+Package {
+    name: "draw"
+    caps: []
+    deps: [Dep { name: "gfx", source: .Path { path: "../../packages/gfx" } }]
+    ffi: Ffi { symbols: ["draw_frame"] }
+}
