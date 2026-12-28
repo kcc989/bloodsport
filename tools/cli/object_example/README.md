@@ -70,3 +70,59 @@ server, follow [the explicit session allowlist](../MCP.md#share-a-public-object)
 
 Run `python3 tools/cli/test_objects.py` from the checkout with MCP installed
 for the real two-host and stdio client exercise.
+
+## Compare components and track replacement
+
+Use the same working directory, builds and shell variables as above.
+The [selection suite](selection.json) adds a selection object whose lifetime
+is independent of the drawn triangle. A left or right movement acquires
+the selection, clearing it recenters the pointer, and selecting again
+allocates a fresh generation.
+
+```sh
+for host in native web; do
+  "$cli" record --suite "$demo/selection.json" --adapter "$demo/selection-$host" \
+    --output "selection-$host" --allow-tuning <<'JSON'
+{"input":"left"}
+{"op":"tune","preset":"compact","after":0,"generation":1}
+{"op":"diff","name":"selection","before":0,"after":1,"component":"appearance","properties":["shape.radius"],"generation":1}
+{"input":"clear"}
+{"input":"right"}
+{"op":"diff","name":"selection","before":0,"after":3}
+JSON
+done
+"$cli" inspect selection-native/trace.json --object selection --diff --ticks 0:1 \
+  --component appearance --select shape.radius --generation 1
+"$cli" inspect selection-web/trace.json --object selection --diff --ticks 0:3
+"$cli" replay selection-native/trace.json --adapter "$demo/selection-web" --allow-tuning
+"$cli" replay selection-web/trace.json --adapter "$demo/selection-native" --allow-tuning
+```
+
+The first comparison reports radius 144 → 72. The second reports
+`recreated` and no property deltas. The object name now refers to generation
+2. A comparison pinned to generation 1 or a generation-1 edit at tick 3
+is refused. Look up each endpoint's zero-padded PNG using its tick.
+Both endpoints carry the input and state hashes, recorded PNG SHA-256 and
+verified decoded RGBA SHA-256. Keep the PNGs beside the trace. Recordings
+predating per-tick PNG receipts need a fresh capture for this comparison.
+
+* In `trace_schema.components`, register up to 16 named groups per public
+  object. A group selects 1–16 of its public properties. Repeat `--select`
+  for an exact subset. Unlisted fields and properties from another group
+  are refused. Values use exact canonical JSON comparison.
+* In `trace_schema.identities`, map each tracked object to a public
+  per-tick integer stream. Choose positive generations below 2⁵³ that
+  increase on replacement. Zero denotes absence. Reusing a deleted
+  generation or moving backwards invalidates the history. The app must
+  advance the generation even if a replacement occurs between samples.
+* Compare two increasing action indices in the same 1–64 tick session.
+  Only `same` and `untracked` compare properties. Without a generation
+  registration, `untracked` makes no claim about continuity. Other endpoint
+  pairs report `created`, `deleted`, `absent` or `recreated`.
+* Include an `object` in a preset to require both a current tick and a
+  live generation. The controller verifies the generation and value after
+  dispatch. Identity fields cannot be presets. Ordinary inputs still
+  follow application rules. Diff requests never invoke the player.
+
+Run `python3 tools/cli/test_object_diff.py` from the checkout to exercise
+both hosts, MCP, stale identities, hidden properties and corrupted PNGs.

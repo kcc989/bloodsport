@@ -63,7 +63,7 @@ def trace_view(path, allowed, objects=()):
         for label in objects:
             if label not in labels or not set(labels[label]) <= allowed:
                 raise ValueError("object needs explicit stream permissions for all fields")
-            views[label] = [public_objects.snapshot(data, label, i) for i in range(len(keys))]
+            views[label] = public_objects.history(data, label)
     return keys, streams, views
 
 
@@ -120,6 +120,10 @@ def session_view(directory, pictures, allowed, objects=()):
     seen, rows = {}, []
     for i in range(count):
         name = f"{i:04d}.png"
+        for obj in data[2].values():
+            recorded = obj["rows"][i]["frame_sha256"]
+            if recorded is not None and recorded != digests[name]:
+                raise ValueError("object frame receipt differs from manifest")
         image = film.decode(directory / name, digests[name])
         sha = hashlib.sha256(image.tobytes()).hexdigest()
         rows.append(dict(rgba_sha256=sha, size=image.size, failed=i in failures))
@@ -223,10 +227,20 @@ def server(args):
         @mcp.tool(annotations=READ)
         def public_snapshot(session: str, name: str, tick: int) -> dict[str, Any]:
             """Project registered per-tick scalar fields and checkpoint hashes, without raw snapshots."""
-            rows = view(view(traces, session)[2], name)
+            rows = view(view(traces, session)[2], name)["rows"]
             if not 0 <= tick < len(rows):
                 raise ValueError("tick out of range")
             return dict(rows[tick], rgba_sha256=captures[session][0]["frames"][tick]["rgba_sha256"])
+
+        @mcp.tool(annotations=READ)
+        def object_diff(session: str, name: str, before: int, after: int, component: str | None = None,
+                        properties: list[str] | None = None, generation: int | None = None) -> dict[str, Any]:
+            """Compare a registered object at two verified frames in one session."""
+            obj = view(view(traces, session)[2], name)
+            result = public_objects.difference(obj, before, after, component, properties, generation)
+            for endpoint in (result["before"], result["after"]):
+                endpoint["rgba_sha256"] = captures[session][0]["frames"][endpoint["tick"]]["rgba_sha256"]
+            return result
 
     return mcp
 
