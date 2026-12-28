@@ -577,3 +577,59 @@ in depth. The unmapped wrists retain their local transforms and move with
 their parents. Native and Chromium WASM agreed exactly on this run
 (test tolerance 1e-5). This local-delta transfer omits motion from skipped
 ancestors and does not solve for end-effector placement or ground contact.
+
+### Rotations across skipped joints
+
+![Local transfer, model-space rotation projection and four optional IK targets](inspector/chains.png)
+
+Run the same `--mapping` test or open `/mapping.html?chains` with
+`--serve-mapping`. Credits and local inputs are the same as above.
+The example deliberately removes the four upper-arm and thigh links
+from the 18-link reference. It measures both hands and both feet across
+61 CesiumMan samples on the 57-node Knight.
+
+| Mean position error in target model units | 14 local links | Projected rotations | Projection and IK |
+| --- | ---: | ---: | ---: |
+| Hands | 0.47445 | 0.19500 | 1.14e-7 |
+| Feet | 0.18307 | 0.11905 | 7.72e-8 |
+
+The last column uses reachable positions and elbow/knee poles from the
+full map. This is a controlled recovery test. Applications must supply
+their own goals and poles. Positions can remain wrong after projection
+because an omitted joint still changes the lever arm. In this run the
+largest projected hand or foot basis discrepancy was 1.39e-6, measured
+as the maximum Euclidean distance between corresponding X or Y columns.
+IK may change intermediate joint orientations.
+
+* Call `pose_skin` on the sampled source, then `retarget` as above. Pass
+  its output to `animation.project_rotations` with source model transforms,
+  the target asset, the same links and model orientation used at bind,
+  and one reusable `ProjectionSlot` per target node. Use complete source
+  node transforms, separate from the inverse-bind palette.
+* Each desired model rotation is the aligned source rotation multiplied
+  by the inverse bind-axis conversion. The solver removes the current
+  target parent's rotation in hierarchy order. Unmapped local rotations,
+  translations and scales stay unchanged. Twist accumulates at the next
+  mapped joint. There is no twist distribution or joint-limit solver.
+  Supply positive uniform scales and rigid axes throughout the target
+  and at sampled source links. Static matrix targets may only be ancestors
+  or unmatched nodes. Projection does not recover skipped translation.
+* Optionally call `pose_skin` again and use `animation.plant` with explicit
+  model-space targets on selected contiguous two-link chains. Inspect
+  `ContactError.after` for residual reach error. The example uses wrist
+  offsets for hands, interpolates goals by caller strength and skips IK
+  at zero. Do this before any final masking that should override IK.
+* Keep a single application timeline. The test checks two marker crossings
+  exactly once, unchanged hip positions across modes, and all 57 rest
+  transforms within 1e-5. A separate changed-hierarchy test exercises
+  moving root translation at 2× unit conversion and simultaneous parent
+  and intermediate rotations.
+
+The runner compares all three panels between native Blood and Chromium
+WASM with tolerance 1e-5. Projection cost is estimated from the median of
+nine paired timings with one and 128 projections per sample, divided by
+the 127 extra calls and 61 samples. This measures repeated warm projection
+on a single rig, excluding most decode, IK and rendering cost.
+On this Linux run the estimates were 2.19 µs native and 4.71 µs in
+Chromium WASM, with zero observed output difference. The sample loop
+checks that heap allocation counts remain unchanged.

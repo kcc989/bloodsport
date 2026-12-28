@@ -16,6 +16,12 @@ a {color:#52dec6}
 <span>18 mapped nodes</span></footer>
 <p><small>Motion © 2017 Cesium · CC BY 4.0 · Adapted skeleton projection &nbsp; / &nbsp; Knight by Kay Lousberg · CC0</small></p>
 <script type="module">
+const chains=new URLSearchParams(location.search).has("chains");
+if(chains) {
+  document.querySelector("h1").textContent="Skipped upper arms and thighs";
+  document.querySelector("span").textContent="14 mapped nodes";
+  document.querySelector("a").textContent="Export 18-link reference";
+}
 const [lib,...data]=await Promise.all([
   WebAssembly.instantiateStreaming(fetch("view.wasm"),{env:{}}),
   ...["map.json","CesiumMan.glb","Knight.glb"].map(name=>fetch(name).then(r=>r.arrayBuffer()))
@@ -43,7 +49,20 @@ try {
     return [ptr,d.byteLength];
   });
   const out=allocate(4*count);
-  if(api.sample_mapping(...args,out,count)!==18) throw Error("Invalid correspondence");
+  if(chains) {
+    if(api.sample_chains(...args,1,1,out,count)!==14) throw Error("Invalid chains");
+    if(new URLSearchParams(location.search).has("bench")) {
+      const times=[];
+      for(let round=0;round<9;round++) {
+        const t=performance.now();
+        api.sample_chains(...args,1,1,out,count);
+        const m=performance.now();
+        api.sample_chains(...args,128,1,out,count);
+        times.push(((performance.now()-m)-(m-t))*1000/(127*61));
+      }
+      console.log("Projection median µs",times.sort((a,b)=>a-b)[4]);
+    }
+  } else if(api.sample_mapping(...args,out,count)!==18) throw Error("Invalid correspondence");
   poses=new Float32Array(api.memory.buffer,out,count).slice();
 } finally {
   for(const [ptr,n] of buffers.reverse()) api.blood_free(ptr,n);
@@ -59,9 +78,9 @@ function draw() {
     ctx.beginPath();ctx.roundRect(left,0,352,380,15);ctx.fill();
     ctx.fillStyle="#f3ffff";
     ctx.font="600 19px system-ui";
-    ctx.fillText(["Target rest","Full transfer","Arm mask"][panel],left+22,36);
+    ctx.fillText((chains?["Local transfer","Model rotations","With IK targets"]:["Target rest","Full transfer","Arm mask"])[panel],left+22,36);
     ctx.font="14px system-ui";ctx.fillStyle="#91b5c4";
-    ctx.fillText(["57 target nodes","18 rotation links","6 weighted nodes"][panel],left+22,60);
+    ctx.fillText((chains?["14 rotation links","Skipped rotation recovered","Full-map hands and feet"]:["57 target nodes","18 rotation links","6 weighted nodes"])[panel],left+22,60);
     const at=(Number(tick.value)*3+panel)*57*5;
     const point=i=>{
       const k=at+i*5;
@@ -72,11 +91,11 @@ function draw() {
       const parent=poses[at+i*5+3];
       if(!bones.includes(parent)) continue;
       ctx.lineWidth=7;
-      ctx.strokeStyle=panel===1?"#ffbe64":panel===2&&poses[at+parent*5+4]?"#52dec6":"#55778a";
+      ctx.strokeStyle=panel===1?"#ffbe64":panel===2&&(chains||poses[at+parent*5+4])?"#52dec6":"#55778a";
       ctx.beginPath();ctx.moveTo(...point(parent));ctx.lineTo(...point(i));ctx.stroke();
     }
     for(const i of bones) {
-      ctx.fillStyle=panel===2&&poses[at+i*5+4]?"#52dec6":"#e0f4f7";
+      ctx.fillStyle=panel===2&&!chains&&poses[at+i*5+4]?"#52dec6":"#e0f4f7";
       ctx.beginPath();ctx.arc(...point(i),i===18?10:4,0,Math.PI*2);ctx.fill();
     }
   }
