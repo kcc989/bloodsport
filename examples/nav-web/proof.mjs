@@ -6,7 +6,7 @@ function check(ok, message) {
   if (!ok) throw new Error(message);
 }
 
-export async function test(recipes = []) {
+export async function test(recipes = [],reference = []) {
   await init();
   const host = navigationHost(() => api.memory);
   const { instance } = await WebAssembly.instantiateStreaming(fetch("./nav.wasm"), { env: host.imports });
@@ -16,6 +16,7 @@ export async function test(recipes = []) {
   const out = api.blood_alloc(384, 16) >>> 0;
   check(input && out, "Blood allocation");
   try {
+    if (reference.length) await verifyLines(host,api,recipes,reference);
     // Authored U and disconnected island. One world unit is four Recast cells.
     const vertices = [], triangles = [];
     function rect(x, z, x2, z2) {
@@ -286,4 +287,33 @@ function layers(host, api, input, out, cache, bytes) {
     api.blood_free(meta, 384);
     api.blood_free(costs, 8);
   }
+}
+
+async function verifyLines(host,api,recipes,reference){
+  const { bakeRecipe } = await import("./recipe.mjs");
+  const ptr = api.blood_alloc(32768,16);
+  const f = new Float32Array(api.memory.buffer,ptr,8192);
+  const u = new Uint32Array(api.memory.buffer,ptr,8192);
+  let index=0;
+  try {
+    for(const recipe of recipes){
+      const id=host.adopt(bakeRecipe(Uint8Array.from(recipe)));
+      for(const mask of [65535,1,4]){
+        const expected=reference[index++];
+        const count=api.bs_web_nav_lines(id,mask,0,ptr,1024);
+        check(count===expected.length,"line count "+count+" vs "+expected.length);
+        for(let i=0;i<count;i++){
+          const line=[...f.slice(8*i,8*i+6),u[8*i+6],u[8*i+7]];
+          const match=expected.findIndex(other=>line.every((v,k)=>Math.abs(v-other[k])<1e-4));
+          check(match>=0,"unmatched debug line "+line);
+          expected.splice(match,1);
+        }
+        if(count){
+          u[0]=99;
+          check(api.bs_web_nav_lines(id,mask,0,ptr,count-1)===-2 && u[0]===99,"atomic bounds");
+        }
+      }
+      check(api.bs_web_nav_close(id) && api.bs_web_nav_lines(id,1,0,ptr,1024)===-4,"stale lines");
+    }
+  } finally { api.blood_free(ptr,32768); }
 }

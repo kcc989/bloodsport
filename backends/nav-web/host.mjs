@@ -29,6 +29,70 @@ export function navigationHost(memory) {
     return 1;
   }
 
+  // The WebIDL API exposes links and their quantized tile limits, without
+  // getPolyWallSegments. Reconstruct the wall gaps from those same limits.
+  function debug(key, include, exclude, dest, capacity) {
+    const entry = meshes.get(key >>> 0);
+    if (!entry) return -4;
+    const mesh = entry.mesh;
+    const pass = flags => (flags & include) && !(flags & exclude);
+    const f = new Float32Array(memory().buffer, dest >>> 0, capacity * 8);
+    const u = new Uint32Array(f.buffer, f.byteOffset, f.length);
+    function collect(write) {
+      let n = 0;
+      for (let t = 0; t < mesh.getMaxTiles(); ++t) {
+        const tile = mesh.getTile(t), header = tile.header();
+        if (!header) continue;
+        for (let i = 0; i < header.polyCount(); ++i) {
+          const p = tile.polys(i);
+          if (p.getType() || !pass(p.flags())) continue;
+          const tag = mesh.getPolyArea(mesh.getPolyRefBase(tile) | i).area;
+          for (let j = 0; j < p.vertCount(); ++j) {
+            const a = 3*p.verts(j), b = 3*p.verts((j+1)%p.vertCount());
+            function emit(kind, lo, hi) {
+              if (write) {
+                for (let d = 0; d < 3; d++) {
+                  const start = tile.verts(a+d), delta = tile.verts(b+d)-start;
+                  f[8*n+d] = start + delta*lo/255;
+                  f[8*n+d+3] = start + delta*hi/255;
+                }
+                u[8*n+6] = kind;
+                u[8*n+7] = tag;
+              }
+              n++;
+            }
+            const neighbor = p.neis(j);
+            if (!(neighbor & 0x8000)) {
+              emit(neighbor && pass(tile.polys(neighbor-1).flags()) ? 1 : 0, 0, 255);
+            } else {
+              const spans = [];
+              for (let k = p.firstLink() >>> 0; k !== 0xffffffff;) {
+                const link = tile.links(k);
+                if (link.edge() === j && link.ref() && pass(mesh.getPolyFlags(link.ref()).flags)) {
+                  if (spans.length >= 14) return -3;
+                  spans.push([link.bmin(),link.bmax()]);
+                }
+                k = link.next() >>> 0;
+              }
+              spans.sort((x,y) => x[0]-y[0]);
+              let end = 0;
+              for (const [lo,hi] of spans) {
+                if (lo > end) emit(0,end,lo);
+                emit(1,lo,hi);
+                end = Math.max(end,hi);
+              }
+              if (end < 255) emit(0,end,255);
+            }
+            if (n > capacity) return -2;
+          }
+        }
+      }
+      return n;
+    }
+    const count = collect(false);
+    return count > 0 ? collect(true) : count;
+  }
+
   function search(key, include, exclude, radius, ptr, length, dest, capacity, markPtr, markCount, crossings, costPtr, costCount = 0) {
     const entry = meshes.get(key >>> 0);
     if (!entry) return -4;
@@ -125,7 +189,7 @@ export function navigationHost(memory) {
       const entry = meshes.get(key);
       return entry ? exportNavMesh(entry.mesh) : null;
     },
-    imports: { bs_web_nav_search: search, bs_web_nav_marked: search, bs_web_nav_detail: search, bs_web_nav_release: release },
+    imports: { bs_web_nav_debug: debug, bs_web_nav_search: search, bs_web_nav_marked: search, bs_web_nav_detail: search, bs_web_nav_release: release },
     closeAll() { for (const key of meshes.keys()) release(key); },
   };
 }

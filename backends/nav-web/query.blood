@@ -1,6 +1,7 @@
 namespace nav_web
 
 pub extern service Browser {
+    fn debug(key: u32, include_mask: u32, exclude_mask: u32, mut out: [DebugLine]) -> i32 = "bs_web_nav_debug"
     fn search(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32]) -> i32 = "bs_web_nav_search"
     fn marked(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32], mut marks: [u32]) -> i32 = "bs_web_nav_marked"
     fn detail(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32], mut metadata: [u32], crossings: u32, costs: [f32]) -> i32 = "bs_web_nav_detail"
@@ -82,4 +83,28 @@ pub fn detail_query(key: u32, include_mask: u32, exclude_mask: u32, radius: f32,
     let mesh = Mesh { key }
     let filter = Filter { include_flags: include_mask, exclude_flags: exclude_mask, radius }
     mesh.detail(filter, endpoints, crossings, costs, mut out, mut metadata)
+}
+
+/// Same byte layout as native bloodsport.nav.DebugLine.
+@repr(C) @derive(Copy)
+pub struct DebugLine {
+    pub ax: f32
+    pub ay: f32
+    pub az: f32
+    pub bx: f32
+    pub by: f32
+    pub bz: f32
+    pub kind: u32
+    pub tag: u32
+}
+
+pub fn Mesh.debug(m: Mesh, filter: Filter, mut out: [DebugLine]) -> i32 needs { Browser } {
+    if filter.include_flags > 65535 || filter.exclude_flags > 65535 { return -1 }
+    Browser.debug(m.key,filter.include_flags,filter.exclude_flags,mut out)
+}
+
+@export("bs_web_nav_lines")
+pub fn lines(key: u32, include_mask: u32, exclude_mask: u32, mut out: [DebugLine]) -> i32 needs { Browser } {
+    let mesh = Mesh { key }
+    mesh.debug(Filter {include_flags:include_mask, exclude_flags:exclude_mask},mut out)
 }
