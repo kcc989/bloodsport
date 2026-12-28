@@ -1,0 +1,6 @@
+Package {
+    name: "nav_demo"
+    entry: "nav_demo.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "bloodsport.nav", allow_ffi: true }]
+}

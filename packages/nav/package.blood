@@ -1,0 +1,8 @@
+Package {
+    name: "bloodsport.nav"
+    caps: []
+    ffi: .Some { value: Ffi {
+        symbols: ["bs_detour_path"]
+        linux: Link { lib_dirs: ["lib"], libs: ["bs_detour", "stdc++", "m"] }
+    } }
+}

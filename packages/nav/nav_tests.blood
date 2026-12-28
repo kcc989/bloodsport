@@ -1,0 +1,21 @@
+namespace bloodsport.nav
+
+test "filter, partial route and output capacity" {
+    provide { Detour } {
+        let a = Point { x: 0.5, z: 0.5 }
+        let b = Point { x: 2.5, z: 0.5 }
+        let out = Vec.filled(2, a)
+        let grid = Grid { width: 3, height: 1, exclude_flags: 2 }
+        let wide: Vec<u16> = Vec.filled(65, 1)
+        assert path(Grid { width: 65, height: 1 }, wide, a, b, mut out) is .Invalid
+        assert path(grid, [1, 2, 1], a, b, mut out) is .Unreachable
+        assert path(grid, [1, 1, 0], a, b, mut out) is .Unreachable
+        assert path(grid, [1], a, b, mut out) is .Invalid
+        assert path(grid, [1, 1, 1], a, Point { x: 3.0, z: 0.5 }, mut out) is .Invalid
+        let tiny = Vec.filled(1, b)
+        assert path(grid, [1, 1, 1], a, b, mut tiny) is .BufferTooSmall
+        assert tiny[0].x == b.x
+        assert path(grid, [1, 1, 1], a, b, mut out) is .Found(2)
+        assert out[1].x == b.x
+    }
+}
