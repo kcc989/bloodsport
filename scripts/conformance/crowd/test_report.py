@@ -43,6 +43,20 @@ class ReportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bridge"):
             summarize(case, 60, False, mode="bulk")
 
+    def test_gather_receipt(self):
+        def read(name):
+            return json.loads(Path(__file__).with_name(name).read_text())
+
+        cpu, browser, single = map(read, ("vectors-linux.json", "vectors-web.json", "gather-reference.json"))
+        self.assertEqual(cpu["build"], browser["build"])
+        self.assertEqual(single["build"], browser["build"])
+        self.assertEqual(single["mode"], "bulk")
+        self.assertEqual(single["count"], 60)
+        self.assertEqual(single["totals"]["bytes"], single["count"] * 98576)
+        for mode, count in zip(MODES, (201, 152, 52, 126), strict=True):
+            self.assertEqual(browser[mode]["solver_calls"]["max"], count)
+            self.assertEqual(browser[mode]["blood_allocs"]["max"], 0)
+
     def test_vector_counts(self):
         self.data["mode"] = "vectors"
         for row in self.data["samples"]:

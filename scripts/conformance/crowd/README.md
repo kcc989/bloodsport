@@ -161,58 +161,59 @@ array of 50 solver tokens. It uses the same public `Solver.vectors`
 binding directly. Each pair returns two XY packets and one paired Z
 packet. These are body origins, independent of collider shape or offset.
 The 75 packets, 50 floor checks and one step cost 126 boundary crossings.
-This path needs no experimental position adapter.
+## Solver-owned gather
 
-[Five Node runs](vectors-linux.json) using [9a39261](https://github.com/kcc989/bloodsport/commit/9a392618c0fbc11ab2f23a404b061c638ac0eea9)
+Use `--mode bulk` for the [public gather ABI](../../../packages/physics/GATHER.md)
+introduced in [physics PR 261](https://github.com/kcc989/bloodsport/pull/261).
+The [host](solver.mjs) checks ABI 1.0, starts a list with
+`bsp_gather_begin(world,50,3)` and binds the 50 body IDs in input order.
+Each tick, `bsp_gather_read` returns a borrowed pointer to 50 float32
+XYZ triples. The host copies 600 bytes from solver memory into the
+application's separate WASM memory before the next solver call.
+A zero pointer aborts the frame and reports the solver status. Closing
+the world releases the list. Rebind after restore. The test covers
+reversed ordering, a bad last ID, lengths 0, 49 and 51, stale tokens
+and unchanged published bytes on failure. The benchmark no longer
+adds a private position extension to the solver.
+
+### Current measurements
+
+[Five Node runs](vectors-linux.json) using [fa29a0b](https://github.com/kcc989/bloodsport/commit/fa29a0b1c45c2cde2a181bf43457254ba917b7fb)
 matched all four paths over 1,200 ticks each. The final save SHA-256
 was `f3aa7b75f5729841ba3a8d914acfd60f20a2b091c4a6fe2afe44758c8afa3778`.
 The read interval includes contact tests. Each entry below is the median
 of five per-process p95 values in microseconds.
 
-| CPU stage | Scalar | Spatial | Bulk experiment | Public vectors |
+| CPU stage | Scalar | Spatial | Solver gather | Public vectors |
 | --- | ---: | ---: | ---: | ---: |
-| Step | 255.397 | 244.914 | 261.432 | 245.133 |
-| Read | 41.832 | 38.695 | 23.535 | 28.549 |
-| Pose | 65.280 | 68.992 | 63.754 | 68.706 |
-| Simulation | 340.851 | 338.231 | 350.215 | 316.010 |
+| Step | 331.564 | 362.857 | 331.318 | 312.711 |
+| Read | 43.313 | 41.891 | 15.463 | 30.225 |
+| Pose | 68.338 | 89.084 | 92.693 | 79.416 |
+| Simulation | 443.243 | 500.384 | 414.569 | 417.551 |
+
+The solver gather had the lowest read p95 in all five processes. Its
+simulation p95 range (295–485 µs) overlapped scalar (305–539 µs).
+The data support fewer crossings and a cheaper read in this workload.
+They do not establish a whole-frame gain.
 
 The [1440p Chromium check](vectors-web.json) used 15 measured frames per
 mode. All four runs matched at both RGBA endpoints and in the final
 solver bytes. The scene changed by 244,629 pixels. Simulation p95 was
-3.330, 5.775, 2.320 and 7.250 ms in table order. Compilation and other
+27.185, 15.430, 8.005 and 3.310 ms in table order. Compilation and other
 software GPU tests overlapped these short runs. They establish state
 and rendering parity only. The scalar default stays in place.
 
-### Request for the physics maintainer
-
-The paired API covers today's workload. For a future single-call test,
-please expose an optional solver-owned gather for an ordered list of body
-tokens. Preserve duplicates, reject stale worlds and handles, and provide
-a versioned read-only view of XYZ triples with an explicit lifetime and
-count. The host should copy between separate WASM memories. A checked
-native output slice would allow the same test without JS. Compare against
-the existing packet path before making any default change.
-
-## Body position batch
-
-The [experimental adapter](positions.rs) lives in the benchmark. The build
-adds it only to the instrumented solver copy. It uses the public
-`bsp_component` function 150 times inside WASM and sends the results to
-the app with one bridge call and a 600-byte copy per tick. This isolates
-boundary costs. A general solver-native gather could also reduce repeated
-body lookups. The installed SDK and the scalar default remain unchanged.
-
-Each app owns a separate solver instance. The [host](solver.mjs) requires
-Crossing ABI 1.0, asks Blood for the world and 50 body IDs, and binds
-those IDs in order before timing. Rebind all slots when changing worlds.
-After each step, `crossing_positions(world,50)` returns a borrowed,
-four-byte-aligned WASM32 offset to 50 little-endian float32 XYZ triples
-in metres. The host immediately copies those bytes into a dedicated
-region in Blood memory before calling any other solver function. The
-two instances never exchange raw pointers. Zero indicates failure.
-Missing or stale handles, an invalid count or a nonfinite coordinate
-leave the previous result intact. The test covers reversed ordering,
-a bad last ID, lengths 0, 49 and 51, and reads after close.
+A [separate 60-frame gather run](gather-reference.json) used the same
+1440p reference profile with no other application builds running. On
+SwiftShader, simulation p95 was **2.335 ms**, including 1.975 ms step,
+0.090 ms read and 0.445 ms pose p95. The synchronized frame reached
+**1,196.785 ms** at p95. GPU pass timestamps gave 47.466 ms skinning,
+111.444 ms shadow and 936.165 ms color p95. These separate percentiles
+do not add. The frame time missed the 16.67 ms goal. The timed frames
+used 52 solver crossings and three WebGPU writes (98,576 bytes) each.
+They recorded zero Blood allocations, zero new GPU buffers or textures,
+zero WASM page growth and 642 Rust allocation requests in total.
+Reproduce with `python3 "$demo/run.py" "$work/project" "$work/standalone" --mode bulk --quality reference --frames 60`.
 
 The [CPU comparison](paired.mjs) rotates which of the four worlds steps
 first, verifies all 1,200 runner and palette updates byte for byte, and
@@ -225,6 +226,11 @@ Use `node scripts/conformance/crowd/paired.mjs PROJECT NEW.json` for
 one diagnostic run.
 
 ### Measured batch results
+
+This older comparison used a [benchmark-local Rust adapter](https://github.com/kcc989/bloodsport/blob/ba771891dfcd1508d092050a771c2878ad983606/scripts/conformance/crowd/positions.rs).
+It called `bsp_component` 150 times inside WASM, then copied the same
+600-byte block. See the [current measurements](#current-measurements)
+for the solver-owned gather.
 
 The [five-run CPU report](bulk-linux.json) and [browser comparison](bulk-web.json)
 use the same [ba77189](https://github.com/kcc989/bloodsport/commit/ba771891dfcd1508d092050a771c2878ad983606)
@@ -258,8 +264,7 @@ bytes to WebGPU. The extra 600-byte copy stays on the CPU.
 | Synchronized frame | 1045.820 | 828.035 | 1253.905 |
 
 The sequential browser results varied even for unchanged GPU passes.
-Keep scalar as the default pending target-device profiling. Test a
-solver-owned gather before adopting any new public API.
+Keep scalar as the default pending target-device profiling. See the four-way test above for the subsequent solver-owned gather.
 
 ## Paired position reads
 

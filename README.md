@@ -55,7 +55,7 @@ draw records and GPU pixels, then lets you inspect the frames in a browser.
 [Crossing](scripts/conformance/crowd) measures a 1440p WebGPU workload
 with 50 animated characters driven by 50 Rapier bodies. It reports
 simulation and render pass timings, allocation counts and uploads.
-[Compare scalar, spatial and batched reads](scripts/conformance/crowd#measured-batch-results)
+[Compare scalar, spatial, packet and gather reads](scripts/conformance/crowd#current-measurements)
 with identical solver saves and pixel checks at a fixed quality.
 
 ## Play Relay
