@@ -3,7 +3,7 @@
 For [cooked animation, audio, input and steering clients](SERVICES.md),
 see the separate four-application service matrix.
 
-[Build and run both consumers](../../examples/glider/README.md) from one
+[Build and edit Glider](../../examples/glider/README.md) from one
 local source kit. To test another trusted app, supply its directory as
 the first argument to `build.py`. Use a new directory as the second
 argument. Omitting `--archive` packs the SDK from committed HEAD.
@@ -123,12 +123,15 @@ and its WASM target, start in a clean SDK checkout. Use a fresh destination.
 dest=$(mktemp -d)
 python3 scripts/conformance/matrix.py "$dest/proof"
 cat "$dest/proof/matrix.json"
+python3 scripts/conformance/matrix.py "$dest/proof" --verify
 ```
 
 The command packs the committed SDK once. It builds and runs Sweep (graphics
-alone), Mobile (graphics with scene transforms) and Glider (graphics with
+alone), Edges (graphics and pointer input), Mobile (graphics with scene transforms) and Glider (graphics with
 physics and animation) in separate external workspaces. The application
-and harness sources come from the working tree. Each build and check has
+and harness sources come from the clean working tree. Each install
+selects only the triangle or indexed graphics adapter. The matrix runs
+the installed checker and Glider's Blood tests. Each build and check has
 a timeout. A failed run leaves intermediate logs on the console and keeps
 the project files for inspection.
 
@@ -137,8 +140,21 @@ and reports. It checks the expected package and host sets, zero capability
 grants, and FFI permission only for physics. It records exact byte equality
 separately from the [float tolerances](#evidence-and-limits). Inspect each
 application's `report.json` and PNG files for the individual comparisons.
+
+The summary also records the native adapter description, Chromium version,
+browser adapter, host architecture, compiler versions and wgpu-native
+library digest. `--verify` recomputes the archive and project hashes without
+rebuilding or executing those projects. It covers the app, SDK, web files,
+native library, header, capture tool, harness, report and paired PNGs.
+It excludes build caches and transient raw readback. Check before editing,
+or copy a project to another folder to experiment. Preserve an independent
+copy of the summary if you need a baseline. Local hashes detect changes,
+but cannot authenticate a publisher or prove display performance.
+
 Run `python3 scripts/conformance/test_matrix.py` for the graph and evidence
-rejection tests without building any applications.
+rejection tests without building any applications. The manual suite also
+runs `python3 scripts/conformance/test_check.py` for triangle and indexed
+packet errors. That test imports Pillow and Playwright but opens no devices.
 
 ## Compute and rendering commands
 

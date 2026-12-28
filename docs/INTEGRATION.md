@@ -102,12 +102,35 @@ The nearest enclosing `package.blood` owns a source file, including
 files in subdirectories without their own manifests. Selecting a parent
 directory never grants all its optional child packages. For example,
 `--package physics` excludes the [character helper](../packages/physics/character).
-To use it explicitly, first pack a local archive with `--with-hosts`.
+To exercise the helper in isolation, use Linux with Blood on PATH and
+Cargo installed. Run this from the checkout root. It uses a new directory
+and builds only the native solver. Audit the sources before adding the
+compiled static library.
 
 ```sh
-dest=$(mktemp -d)
-python3 scripts/sdk.py "$dest/kit.tar.gz" --with-hosts
-python3 scripts/sdk.py "$dest/kit.tar.gz" --install "$dest/sdk" --package character
+work=$(mktemp -d)
+(
+set -eu
+sdk=$PWD/scripts/sdk.py
+python3 "$sdk" "$work/hosts.tar.gz" --with-hosts
+cd "$work"
+python3 "$sdk" hosts.tar.gz --install sdk --package character >members.json
+python3 "$sdk" hosts.tar.gz --audit sdk --package character >audit.json
+python3 - <<'PY'
+import json
+from pathlib import Path
+members = json.loads(Path('members.json').read_text())
+lock = json.loads(Path('audit.json').read_text())
+assert set(lock['packages']) == {'character','physics'}
+assert set(lock['hosts']) == {'physics'}
+Path('workspace.blood').write_text('Workspace { toolchain: "0.0.25", members: ' + json.dumps(members) + ' }\n')
+PY
+blood check
+cargo build --locked --release --manifest-path sdk/backends/physics-rapier/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-cargo}"
+mkdir -p sdk/packages/physics/native
+cp "${CARGO_TARGET_DIR:-cargo}/release/libbloodsport_rapier.a" sdk/packages/physics/native/
+blood test sdk/packages/physics/character
+)
 ```
 
 The installer returns the paths to `physics` and `character`, plus Rapier

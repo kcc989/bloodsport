@@ -21,6 +21,21 @@ For a complete example, [Probe](../examples/probe/README.md) builds
 an independent application from a selected installation and compares
 native and browser results.
 
+## Choose a starting point
+
+| Goal | Start here | Extra requirements |
+| --- | --- | --- |
+| Learn one API without graphics | Run the platform client above, then [select a package](#select-packages) | Blood, Python and Linux build tools |
+| Compare a native and web app after a rule change | [Glider](../examples/glider) | Rust with WASM, wgpu-native and Chromium |
+| Test a graphics-only project | [Sweep](../examples/glider#compare-a-second-application) | Same graphics tools, no Rust |
+| Explore a physics-only app | [CLI starter](../tools/cli#portable-application-starters) | Rust with WASM and a browser |
+| Play a route with sound | [Relay](../scripts/conformance/relay) | Rust with WASM, Node, npm and Chromium |
+
+The [platform matrix](VALIDATION.md#platform-compatibility) links to the
+tested versions and identifies what each check exercises. These local
+projects use trusted code. Preserve upstream licenses and notices. Terms
+for distributing original SDK code remain undecided.
+
 ## Start with an interactive project
 
 [Install Relay in a new directory](../scripts/conformance/relay) for a
@@ -273,6 +288,8 @@ are available through the optional host kit.
 | [nav_web](../backends/nav-web) | `bs_web_nav_query`, `navigationHost` | Browser route queries. Install the included npm lock with `npm ci --ignore-scripts` in a build directory. No native Detour package. |
 | [platform_web](../backends/platform-web) | `attach`, `Kind` | Browser events. Includes `platform` and `input`. Selecting those two alone omits the web adapter. |
 | [physics](../packages/physics) | `move_capsule`, `checkpoint`, `restore` | Rapier solver. Run `examples/physics/verify.sh` for native use. |
+| [character](../packages/physics/character) | `advance`, `axis_velocity`, `turn` | Select `character` in a host kit. Only physics is pulled in. [Run the installed tests](INTEGRATION.md#nested-package-boundaries). |
+| [sensing](../packages/physics/sensing) | `open_indexed`, `scan` | Requires physics and the optional action window. Include both hosts and extras when packing. |
 
 The kit uses committed HEAD, even with local edits. It records the exact
 revision in SOURCE.txt and the payload hashes in SHA256SUMS. Use a fresh

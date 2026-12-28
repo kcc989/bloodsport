@@ -9,6 +9,26 @@ The default job verifies the reuse index, compares pinned audio extractions and
 typechecks the alternate browser manifests in isolation
 so renamed physics services are caught without a Rust build.
 
+## Platform compatibility
+
+Start with the [Linux setup](#reproduce-the-manual-suite). The paths below
+cover different parts of the SDK. A compiler download, a WASM build and a
+working window each need separate verification.
+
+| Host | Exercised path | How to repeat | Limit |
+| --- | --- | --- | --- |
+| Debian 13 x86-64, native | Blood shared libraries, Rapier and offscreen wgpu-native Vulkan | [Glider](../examples/glider), [four installed clients](../scripts/conformance/README.md#run-the-selection-matrix) | SwiftShader CPU adapter. No presentation timing. |
+| Chromium 156 on that host | WASM application and solver, WebGPU playback, input and readback | Same four clients, [Relay](../scripts/conformance/relay) for Web Audio and navigation | Headless SwiftShader. Other browsers and actual audio hardware need separate runs. |
+| Linux x86-64 without a display | Native headless programs, SDL disk output, Node WASM and replay | `scripts/full.sh` with Chromium and software Vulkan installed | A display server is unnecessary. SDL window tests are separate. |
+| Linux arm64 | Bootstrap recognizes a compiler archive | `scripts/bootstrap.sh` | Neither the archived compiler nor the native suite was verified here. |
+| macOS arm64 | Bootstrap recognizes a compiler archive. [Apple browser benchmark](../scripts/conformance/crowd#apple-silicon-hardware-run) is available. | Use the linked hardware procedure on a compatible Mac | Native Metal presentation, audio, input and M4 Pro timing remain open. Linux link settings and shared libraries are platform-specific. |
+
+The [source ledger](REUSE.md) identifies the pinned Bloodshot source,
+notices and modifications. Run `scripts/vendor.sh` and
+`python3 scripts/check-reuse.py` from the root. With Cargo installed,
+`python3 scripts/licenses.py | cmp - docs/DEPENDENCIES.md` also checks
+the locked package metadata against the documented declarations.
+
 ## Recorded runs
 
 The manual checks below ran on Debian 13 x86-64 with the versions listed
@@ -18,6 +38,10 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 
 | Revision | Command | Observed result |
 | --- | --- | --- |
+| [ba88a4e](https://github.com/kcc989/bloodsport/commit/ba88a4ea634afd9f4388e8a8d5c36b96a93a119a) | [Four selective projects](../scripts/conformance/evidence/platform.json) and [Pilot](../scripts/conformance/pilot) | 810 native/WASM packets matched byte for byte. All eight RGB capture pairs matched. Three pointer positions and two device recreations passed. Rechecking the saved output passed. Pilot used the same archive with WASI SDK 25. Steering reduced contacts from 45 to zero with matching native and browser trajectories. |
+| [19e6ebe](https://github.com/kcc989/bloodsport/commit/19e6ebe87e3faa2d1212b6dd612ceff5c866a83b) | [Material overrides](../examples/rig-view/MATERIALS.md) | `examples/rig-view/morph.sh --paint` passed 102 Blood tests and six native/browser comparisons within one RGB level. Detail and finish switches changed 11,463 and 25,569 pixels. This run predates the extra material maps. |
+| [19e6ebe](https://github.com/kcc989/bloodsport/commit/19e6ebe87e3faa2d1212b6dd612ceff5c866a83b) | [Optional character helper](INTEGRATION.md#nested-package-boundaries) | The audited install contained only character and physics with the Rapier host. All 16 native tests executed, including asymmetric drive, turn limits and travel relative to a moving surface. |
+| [1e921c7](https://github.com/kcc989/bloodsport/commit/1e921c7efffb1c7e4f6673f324aa5889b3d51c7c) | [Live morph playback](../examples/animation/playback) | `examples/animation/playback.sh --native` passed 99 Blood tests and native and browser compute comparisons at 1, 10 and 50 instances. Peak absolute error at 50 was 7.16e−7 or less on both software adapters. Native Python wgpu 0.31.1 used Vulkan. |
 | [bfc4c1c](https://github.com/kcc989/bloodsport/commit/bfc4c1caafc25e13cc466a1abb12bb1b1b8963f3) | [Retained live gallery](../examples/animation/gallery#keep-an-editable-project) | A fresh mesh-only graphics install passed 96 Blood tests, native cooking, Python wgpu 0.31.1 Vulkan rendering and Chromium playback. Each of the five views changed by at least 2,690 pixels in Chromium. Native and browser image checks are independent. |
 | [346c6ae](https://github.com/kcc989/bloodsport/commit/346c6aefdaa82f60d6d61a365877121d813b2cdc) | [Lighting-only](../examples/rig-view/FRAMES.md) and [commands plus effects](../scripts/conformance/README.md#compute-and-rendering-commands) | `examples/rig-view/morph.sh --frames` passed 97 Blood tests and six native/browser comparisons within one RGB level. `scripts/conformance/field.sh` matched all eight Silk captures and visible streams without installing lighting. |
 | [ecbddc1](https://github.com/kcc989/bloodsport/commit/ecbddc1d628bd213c3d7bd1e534320ff75af0b4c) | [External graphics commands](../scripts/conformance/README.md#compute-and-rendering-commands) | 40 Blood tests passed. All eight Silk frames and particle records matched on both software paths. The post-build SDK audit passed. |
@@ -59,7 +83,20 @@ A local default check during concurrent graphics and integration runs took
 143 s at 8ab4898, including a transient HTTP 503 retry. The subsequent
 12be504 revision checks the same audio inputs locally.
 
-The [selection report](../scripts/conformance/evidence/matrix.json) uses
+The [Glider rule change](../examples/glider#change-the-relaunch) was also
+tested in a copy of the installed project at ba88a4e with
+`CARGO_NET_OFFLINE=true` and cached dependencies. Both application tests
+passed after rebuilding. At tick 90 the horizontal speed change affected
+2,025 RGB pixels in Relaunch and zero in Land. Native and browser captures
+remained identical in both scenarios.
+
+The four-project run at ba88a4e used warm caches. Its 182.7 s includes
+building and checking all four apps under load. It runs outside default CI.
+At this revision `scripts/check-reuse.py` verified 51 directories, the
+vendored Bloodshot source tree matched the locked Git tree and all 67
+Cargo and npm license declarations matched the generated inventory.
+
+The older [selection report](../scripts/conformance/evidence/matrix.json) uses
 the runner introduced with this report. The SDK, application fixtures and
 graphics hosts were from 140fa44. All three projects used one archive
 with SHA-256 `d61b015839f2629ab8aee6175ce5947693a86ae45ccd20ef71df2342fd0ce158`.
@@ -151,7 +188,7 @@ Each browser test uses a disposable local fixture.
 | Area | Reproduce from the root | Scope and limits |
 | --- | --- | --- |
 | Composition | `scripts/check.sh`, then `python3 scripts/check-independent.py` | Native courier loop in an eight-member workspace. All public packages typecheck together without extras, tools, examples or a global world. The separate `scripts/check-sdk.sh` extracts a local source archive and runs a one-package client. |
-| External source kits | [Run the standalone matrix](../scripts/conformance/README.md#run-the-selection-matrix) | Three independent Linux and WASM applications with different dependency sets. Indexed recovery after explicit device destruction. Separate from `scripts/full.sh`. |
+| External source kits | [Run the standalone matrix](../scripts/conformance/README.md#run-the-selection-matrix) | Four external Linux and WASM applications with distinct dependency sets and selected graphics adapters. Indexed recovery after explicit device destruction. Separate from `scripts/full.sh`. |
 | Navigation and animation | `blood run nav_demo.main` and `blood run demo.main` after default checks | Detour obstacle routing, disc avoidance, replanning, Bloodshot poses, deformation and caller-owned draw records. |
 | Browser navigation | `examples/nav-web/run.sh` | Locked npm dependencies, local Recast bake and Detour WASM corner queries under Chromium. |
 | Combined scene | `examples/interactive-platform/build.sh`, `node examples/interactive-platform/test.mjs`, then `python3 examples/interactive-platform/check_web.py` | Rapier with keyboard, pause, resize, touch and WebGPU canvas checks. No physical controller or display. |
@@ -197,10 +234,10 @@ x86-64. Original SDK licensing remains undecided.
 | Minimal graphics | Native and browser readback, resize and cleanup on software adapters | Repeat on physical devices. |
 | Independent use | Physics-only and graphics-only CLI templates plus [external Relay](../scripts/conformance/relay) ran without a world package. | Check additional host platforms. |
 | Custom world | [Custom storage](../examples/custom-world) and [optional slot storage](SDK.md#build-two-clients-from-one-archive) run application-owned updates. | Exercise larger application data sets. |
-| Physics | Same-backend 10,000-step replay, restored continuation, collision, filter, CCD, query and destruction tests, plus [sensor traces](../scripts/conformance/sensing.sh) | Revalidate for every shipping solver version and settings. |
+| Physics | Same-backend 10,000-step replay, [solver gathers](../packages/physics/GATHER.md), restored continuation, collision, filter, CCD, query and destruction tests, plus [sensor traces](../scripts/conformance/sensing.sh) | Revalidate for every shipping solver version and settings. |
 | Animation | [Two rigs](../examples/animation/lock#observations) had reachable corrected peak errors of 1.95e-7 and 1.43e-7 m. Unreachable transfers retained large residuals. | Measure reference attachment error (2 cm), planted-foot RMS (3 cm) and invalid transforms across representative blended clips. |
 | Single character | Skinned samples and software captures | Test 1440p on Apple M4 Pro at fixed quality for 60 Hz, p95 ≤16.67 ms and the 120 Hz stretch goal. |
-| 50 characters and bodies | [Crossing](../scripts/conformance/crowd) separates CPU, GPU passes, bridge calls and allocations. The 60-frame simulation p95 was 1.950 ms. The earlier [three-mode benchmark](../scripts/conformance/crowd#measured-batch-results) measured 5.110 ms scalar, 1.285 ms spatial and 3.560 ms with the experimental position batch. The [solver-owned gather](../scripts/conformance/crowd#current-measurements) lowered read costs. Software missed 60 Hz. | Run the [Apple comparison](../scripts/conformance/crowd#apple-silicon-hardware-run) and measure native presentation separately. |
+| 50 characters and bodies | [Crossing](../scripts/conformance/crowd) separates CPU, GPU passes, bridge calls and allocations. The [solver-owned gather](../scripts/conformance/crowd#current-measurements) reduced calls from 201 to 52 per step. In a 60-frame 1440p software run, simulation p95 was 2.335 ms and synchronized frame p95 was 1,196.785 ms. This missed 60 Hz. | Run the [Apple comparison](../scripts/conformance/crowd#apple-silicon-hardware-run) and measure native presentation separately. |
 | Input | Interactive controls, input edges and replay | Measure event-to-visible-response within two display frames under load. |
 | Capture | Sampled image parity and [distinct-image and deadline checks](../tools/cli/players/README.md#pipeline-terrain-canvas-readback) | Verify sustained 30 and 60 distinct frames per second on the reference workload. |
 | Resource lifetime | [1,800.406 s browser soak](../scripts/conformance/LIFETIME.md), 1,603 releases, separate 200 native cycles and indexed device recreation | Combine resize and loss with a hardware soak. Track driver memory and process residency. |

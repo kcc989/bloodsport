@@ -14,6 +14,8 @@ python3 scripts/workspace.py | cmp - workspace.blood
 scripts/check.sh
 python3 scripts/check-independent.py
 scripts/check-sdk.sh
+python3 scripts/conformance/test_check.py
+python3 scripts/conformance/test_matrix.py
 examples/probe/build.sh
 python3 examples/probe/check.py
 python3 tools/cli/test_adapter.py
