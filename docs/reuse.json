@@ -71,6 +71,13 @@
       "limits": "Synchronous queries. Application owns agents."
     },
     {
+      "paths": ["packages/bbox3d"],
+      "method": "Copy the bbox3d physics engine and change it here. It will replace Rapier.",
+      "records": ["packages/bbox3d/reuse.json", "packages/bbox3d/LICENSE", "packages/bbox3d/THIRD-PARTY-NOTICES.md"],
+      "benchmark": "examples/topple/test.sh",
+      "limits": "Not yet behind the physics package API. Topple uses it directly."
+    },
+    {
       "paths": ["packages/physics", "backends/physics-rapier", "examples/physics"],
       "method": "Review Bloodshot rigid simulation. Bind Rapier for explicit removal, queries and sensor pairs.",
       "records": ["backends/physics-rapier/reuse.json", "backends/physics-rapier/Cargo.lock"],

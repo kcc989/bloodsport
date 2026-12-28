@@ -353,7 +353,7 @@ capability grants and dependencies as JSON. Use `--workspace` for a
 different project.
 
 These are experimental APIs. Click a package to inspect source, types and
-tests. A complete archive has 25 packages. The first nine roots below and
+tests. A complete archive has 26 packages. The first ten roots below and
 their two supporting packages (`bloodshot` and `audio`) ship in the portable
 kit. Add `--with-hosts` for the next eight, `--with-extras` for the
 [five helpers](#select-helpers-independently) and both for `sensing`.
@@ -371,6 +371,7 @@ requires the helper world, a particular application or a loop.
 | [animation](../packages/animation) | `sample_locals`, `pack_palette`, `reach` | Also uses `bloodshot`. Supply pose storage and time. |
 | [bloodsport.audio](../packages/audio) | `mix_region`, `Ring.new` | Register `vendor/blood/pkg/audio` as `audio` and grant `.Fs` per manifest. Output devices are separate. |
 | [headless](../backends/headless) | `poll`, `poll_recorded` | Replay caller-supplied events with `platform` and `input`. No SDL dependency. |
+| [bbox3d](../packages/bbox3d) | `World.new`, `World.step`, `World.cast_ray` | Physics engine in Blood. Grant `.Scheduler`. No Rust and no host library. |
 | [platform_native](../backends/platform-native) | `create`, `poll_any`, `close` | SDL2 development files, `platform` and `input`. Includes native window, file and export sources. |
 | [audio_sdl](../backends/audio-sdl) | `open`, `Device.submit`, `Device.close` | Linux SDL2 output. Select `bloodsport.audio` separately for the mixer. |
 | [bloodsport.nav](../packages/nav) | `path`, `build`, `avoid` | Detour service. Run `sh packages/nav/build.sh` from the installed SDK for Linux. Browser steering uses a separate build. |

@@ -1,0 +1,14 @@
+{
+  "source": "https://github.com/Joseluk/bbox3d",
+  "revision": "d5625b17a3e9a03cb5968ef7525e9c872b1d2e57",
+  "version": "0.2.3 and two later commits for speed",
+  "license": "MIT",
+  "notices": ["LICENSE", "THIRD-PARTY-NOTICES.md"],
+  "derived_from": {
+    "Box3D": "https://github.com/erincatto/box3d, MIT",
+    "rapidhash": "https://github.com/Nicoshev/rapidhash, MIT"
+  },
+  "integration": "source copied without its examples, benchmarks and documents",
+  "local_changes": [],
+  "tests": "blood test packages/bbox3d"
+}
