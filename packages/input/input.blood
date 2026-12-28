@@ -1,13 +1,16 @@
 namespace input
 
 @derive(Copy, Eq)
-pub enum Kind { Down, Up, Motion, Blur, Focus, Resize, Close }
+pub enum Kind { Down, Up, Motion, Blur, Focus, Resize, Close,
+    Relative, MouseDown, MouseUp, TouchDown, TouchMove, TouchUp,
+    PadAxis, PadDown, PadUp, PadAdded, PadRemoved, Capture }
 
 @derive(Copy)
 pub struct Event {
     kind: Kind
     a: i32 = 0
     b: i32 = 0
+    device: u64 = 0u64
     t_ns: u64
 }
 
@@ -33,4 +36,40 @@ pub fn sample(mut button: Button, event: Event) {
 pub fn reset_edges(mut button: Button) {
     button.presses = 0u64
     button.releases = 0u64
+}
+
+/// Shared browser and SDL wire decoder. Event order is FIFO for equal timestamps.
+pub fn decode(tag: i32, a: i32, b: i32, device: u64, t_ns: u64) -> Option<Event> {
+    let kind: Kind = match tag {
+        1 => .Down
+        2 => .Up
+        3 => .Motion
+        4 => .Blur
+        5 => .Focus
+        6 => .Resize
+        7 => .Close
+        8 => .Relative
+        9 => .MouseDown
+        10 => .MouseUp
+        11 => .TouchDown
+        12 => .TouchMove
+        13 => .TouchUp
+        14 => .PadAxis
+        15 => .PadDown
+        16 => .PadUp
+        17 => .PadAdded
+        18 => .PadRemoved
+        19 => .Capture
+        _ => return .None
+    }
+    .Some { value: Event { kind: kind, a: a, b: b, device: device, t_ns: t_ns } }
+}
+
+test "decode rejects unknown tags and preserves device and relative delta" {
+    assert decode(0, 1, 2, 0u64, 0u64) is .None
+    let event = decode(8, -3, 2, 77u64, 42u64)
+    if event is .Some(e) {
+        assert e.kind is .Relative && e.a == -3 && e.b == 2
+        assert e.device == 77u64 && e.t_ns == 42u64
+    } else { assert false }
 }
