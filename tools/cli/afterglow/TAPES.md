@@ -1,5 +1,7 @@
 # Run and replay your own Afterglow tape
 
+To capture inputs from an application window, see [live recording](LIVE.md).
+
 Follow the [studio setup](README.md#reproduce-a-motion-and-audio-regression)
 through installation and the environment exports. Leave the working
 directory at the checkout root. Use a trusted installed build and new
