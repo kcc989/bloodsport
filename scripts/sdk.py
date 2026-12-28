@@ -34,6 +34,8 @@ HOST_PACKAGES = {**NATIVE_PACKAGES, "character": "packages/physics/character"}
 NAV = ["packages/nav/" + name for name in ("detour.cpp", "avoidance.cpp", "build.sh",
        "reuse.json", "bake.hpp", "snapshot.hpp", "package.web")]
 NAV += ["backends/nav-web/build-steering.sh", "backends/nav-web/steering.mjs"]
+AUDIO_WEB = ["backends/audio-web/" + name for name in
+             ("output.mjs", "output.d.mts", "pcm16.mjs", "pcm16.d.mts", "queue-processor.mjs")]
 SOLVER = "backends/physics-rapier"
 TRIANGLE = ["backends/gfx-web/triangle.js", "backends/gfx-wgpu/triangle.h",
             "backends/gfx-wgpu/capture.h", "vendor/bloodshot/src/linux/compute_instance.h",
@@ -56,6 +58,8 @@ def hosts(files):
         if any(p in files for p in family):
             graphics.extend(family)
     groups = {"gfx": graphics, "physics": rust}
+    if any(p in files for p in AUDIO_WEB):
+        groups["bloodsport.audio"] = AUDIO_WEB
     if "packages/nav/package.blood" in files or any(p in files for p in NAV):
         groups["bloodsport.nav"] = NAV
     if READBACK in files:
@@ -211,7 +215,7 @@ def pack(output, with_hosts=False):
     adapters = []
     if with_hosts:
         packages.update(HOST_PACKAGES)
-        adapters = [*NAV, *TRIANGLE, *INDEXED, *COMMANDS, READBACK, *RUST, SOLVER + "/src"]
+        adapters = [*AUDIO_WEB, *NAV, *TRIANGLE, *INDEXED, *COMMANDS, READBACK, *RUST, SOLVER + "/src"]
     members = list(packages.values())
     snapshot = git("archive", "--format=tar", revision, *members, *NOTICES, *adapters)
     files = {}
@@ -254,7 +258,7 @@ if __name__ == "__main__":
     mode.add_argument("--audit", type=Path, help="verify installed sources against archive and selection")
     mode.add_argument("--install", type=Path, help="install from archive into new directory")
     parser.add_argument("--package", action="append", choices=sorted(PUBLIC | set(HOST_PACKAGES)))
-    parser.add_argument("--with-hosts", action="store_true", help="include Rapier, Detour and graphics adapter sources")
+    parser.add_argument("--with-hosts", action="store_true", help="include Rapier, Detour, Web Audio and graphics adapter sources")
     args = parser.parse_args()
     if args.with_hosts and (args.install or args.audit):
         parser.error("--with-hosts is a packing option")

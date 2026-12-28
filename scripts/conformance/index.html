@@ -116,6 +116,25 @@ if (indexed) {
   }
   device.lost.then(recover);
 }
+if (config.pointer) {
+  if (indexed || (app.trace_abi() & 65535) < 1 || !app.trace_pointer) throw Error("Pointer ABI required");
+  const canvas = find("canvas");
+  find("small").textContent = "BLOODSPORT / MOVE POINTER TO PREVIEW · SCRUB TO REPLAY";
+  canvas.onpointermove = e => {
+    pause();
+    const box = canvas.getBoundingClientRect();
+    const x = Math.floor((e.clientX-box.left)*640/box.width);
+    const y = Math.floor((e.clientY-box.top)*400/box.height);
+    new Uint8Array(app.memory.buffer,ptr,80).fill(165);
+    if (app.trace_pointer(ptr,1,3,x,y) !== 1) throw Error("Pointer event rejected");
+    const bytes = new Uint8Array(app.memory.buffer,ptr,80);
+    if (bytes.subarray(64).some(v => v !== 165)) throw Error("Pointer output overflow");
+    const packet = bytes.slice(0,64);
+    target.submit(640,400,packet);
+    find("output").value = x+" × "+y;
+    window.trace.pointer = Array.from(packet);
+  };
+}
 select(0);
 window.trace = {run, select, adapter: adapter.info.description || adapter.info.architecture || adapter.info.vendor};
 addEventListener("pagehide", e => {

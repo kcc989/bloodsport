@@ -27,6 +27,12 @@ adapter patch, fetches pinned Detour v1.6.0 on first use, checks the entire work
 It also sends five frame numbers through a C caller and a Node WebAssembly
 caller. Both hosts expect normalized phases of `[0, 0, 0.25, 1, 1]`.
 
+## Build outside the checkout
+
+[Choose a standalone client](scripts/conformance/SERVICES.md) to try cooked animation,
+steering and physics, pointer input and drawing, or offline audio. Each
+client installs only its selected packages from a local archive.
+
 ## Try two packages together
 
 [Probe](examples/probe/README.md) installs only math and input in an

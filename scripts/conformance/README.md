@@ -1,5 +1,8 @@
 # Native and browser graphics conformance
 
+For [cooked animation, audio, input and steering clients](SERVICES.md),
+see the separate four-application service matrix.
+
 [Build and run both consumers](../../examples/glider/README.md) from one
 local source kit. To test another trusted app, supply its directory as
 the first argument to `build.py`. Use a new directory as the second

@@ -1,0 +1,33 @@
+{
+  "revision": "3268b1c664262cf5291fd9cfa3260d5117937c47",
+  "archive": "7c05e5b95e5dc1c132477e63fbae3f991d0e205368c63f1b9395f8e7a78cac63",
+  "cases": [
+    {
+      "steering": false,
+      "max_delta": 0.0,
+      "contacts": 45.0,
+      "clearance": -0.003388519528082945,
+      "end_x": 2.6858878135681152,
+      "end_z": -0.5001921057701111
+    },
+    {
+      "steering": true,
+      "max_delta": 0.0,
+      "contacts": 0.0,
+      "clearance": 0.10105830903871849,
+      "end_x": 3.1983702182769775,
+      "end_z": -0.6024760007858276
+    }
+  ],
+  "sha256": {
+    "libtrace.so": "f5b256c6fff1ae8c14588f3aa121856f15bfccef7874f5bdaa4cbddf96e158d1",
+    "trace.h": "4e2f8d4e4d56b80531d0340cc248ded10f97d88bcd173b3078a1995fe8377abb",
+    "web/app.wasm": "ff355eb884338a86aaea2f548eb63de27dc5c2d60c6799bf72b64e79b53881ff",
+    "web/solver.wasm": "aa05cbab5629fdfe9512cea7e142ad2c2e6089668fddcb3bf1b28b8b29eb53d8",
+    "web/avoid.wasm": "6d2259eb2692c6e5a63a14e7fb5b3acbd9c5f00122b518e4cc17d535dedd0df1",
+    "web/index.html": "85128771ddc82932b16d639aaa8228f85d82ada01ed1c66965c345685d91a81e",
+    "web/steering.mjs": "3e0a6e09ad72f1ba86d4643243ec640245b90d5999fb0e5496878402eb64589c",
+    "sdk/sdk.lock.json": "7bcf1a0b290a668cd716cc69b9d1ea5defb6167fa3cddf5cfa21906991486161"
+  },
+  "browser": "156.0.8078.79"
+}
