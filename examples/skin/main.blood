@@ -10,7 +10,7 @@ pub fn batch(data: [u8], start: f32, frames: u32, count: u32,
         catch { bloodshot.Error { .. } => return 0 }
     let n = asset.mesh.positions.len()
     let m = asset.mesh.indices.len()
-    if n != 10280 || m != 61440 || asset.tangents.len() != n ||
+    if n != 10280 || m != 61440 ||
         asset.nodes.len() != 18 || asset.joints.len() != 17 ||
         vertices.len < n*count.to_u64() || indices.len < m { return 0 }
     for i in 0..m { indices[i] = asset.mesh.indices[i] }
@@ -18,8 +18,7 @@ pub fn batch(data: [u8], start: f32, frames: u32, count: u32,
     let palettes = [bloodshot.Transform3D {};850]
     let times = [0.0f32;50]
     let runs = animation.skin_runs(asset.influences.view_of())
-    let tangents: Vec<[f32;4]> = Vec.with_capacity(n)
-    for i in 0..n { tangents.push([0.0f32;4]) }
+    let unused = [[0.0f32;4];1]
     let sum = 0.0f32
     let instances = count.to_u64()
     for frame in 0..frames.to_u64() {
@@ -28,8 +27,8 @@ pub fn batch(data: [u8], start: f32, frames: u32, count: u32,
             animation.sample_palettes(asset,times[0..instances],mut world,mut palettes)?
             for i in 0..instances {
                 pack_frame(asset,runs.view_of(),palettes[i*17..i*17+17],
-                    mut vertices[i*n..i*n+n],mut tangents.items.slice_mut(0,n))?
-                sum += vertices[i*n+2560].position[1] + tangents[2560][0]
+                    mut vertices[i*n..i*n+n],mut unused[0..0])?
+                sum += vertices[i*n+2560].position[1] + vertices[i*n+2560].normal[0]
             }
         } catch { _ => return 0 }
         if frame == 0 && gfx.indexed(vertices[0..n],indices[0..m]) is .None { return 0 }

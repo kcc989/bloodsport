@@ -17,5 +17,7 @@ python3 "$root/examples/skin/fixture.py" coil.glb
 python3 "$root/examples/skin/fixture.py" pair.glb --pair
 "$blood" check
 "$blood" build skin_demo.main -o measure
-./measure > "$root/target/skin/times.csv"
+for trial in 1 2 3; do
+    ./measure
+done > "$root/target/skin/times.csv"
 python3 "$root/examples/skin/quantiles.py" "$root/target/skin/times.csv"

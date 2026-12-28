@@ -1,8 +1,10 @@
 namespace skin_demo
 
-priv fn measure(asset: bloodshot.SkinAsset, count: u64, prepared: bool)
+priv fn measure(asset: bloodshot.SkinAsset, count: u64, mode: u64)
     needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, animation.SkinError } {
+    let prepared = mode > 0
     let n = asset.mesh.positions.len()
+    let tangent_count = if mode == 2 { 0u64 } else { n }
     let world = [bloodshot.Transform3D {};18]
     let palette = [bloodshot.Transform3D {};17]
     let pos: Vec<bloodshot.V3> = Vec.with_capacity(n)
@@ -33,13 +35,15 @@ priv fn measure(asset: bloodshot.SkinAsset, count: u64, prepared: bool)
                 asset.influences.view_of(),palette,mut normals.items.slice_mut(0,n),
                 mut baseline.items.slice_mut(0,n))?
             pack_frame(asset,runs.view_of(),palette,mut vertices.items.slice_mut(0,n),
-                mut tangents.items.slice_mut(0,n))?
+                mut tangents.items.slice_mut(0,tangent_count))?
             for i in 0..n {
                 let p = vertices[i].position
                 let a = vertices[i].normal
                 assert bloodshot.v3(p[0],p[1],p[2]).sub(pos[i]).length() < 0.00001
                 assert bloodshot.v3(a[0],a[1],a[2]).sub(normals[i]).length() < 0.00001
-                for k in 0..4 { assert (tangents[i][k]-baseline[i][k]).abs() < 0.00001 }
+                if tangent_count > 0 {
+                    for k in 0..4 { assert (tangents[i][k]-baseline[i][k]).abs() < 0.00001 }
+                }
             }
         }
     }
@@ -56,8 +60,8 @@ priv fn measure(asset: bloodshot.SkinAsset, count: u64, prepared: bool)
             stage[0] = sampled-started
             for i in 0..count {
                 pack_frame(asset,runs.view_of(),palettes[i*17..i*17+17],
-                    mut vertices.items.slice_mut(i*n,i*n+n),mut tangents.items.slice_mut(0,n))?
-                sum += (vertices[i*n+2560].position[1]+tangents[2560][0]).to_f64()
+                    mut vertices.items.slice_mut(i*n,i*n+n),mut tangents.items.slice_mut(0,tangent_count))?
+                sum += (vertices[i*n+2560].position[1]+vertices[i*n+2560].normal[0]).to_f64()
             }
             if frame == 0 { assert gfx.indexed(vertices[0..n],asset.mesh.indices.view_of()) is .Some(_) }
             stage[3] = std.sys.Clock.now()-sampled
@@ -88,14 +92,14 @@ priv fn measure(asset: bloodshot.SkinAsset, count: u64, prepared: bool)
                 stage[1] += c-b
                 stage[2] += d-c
                 stage[3] += e-d
-                sum += (vertices[instance*n+2560].position[1]+tangents[2560][0]).to_f64()
+                sum += (vertices[instance*n+2560].position[1]+vertices[instance*n+2560].normal[0]).to_f64()
             }
         }
         stage[4] = std.sys.Clock.now()-started
         if frame >= 12 { times[frame-12] = stage }
     }
     assert std.perf.heap_allocs() == before
-    let name = if prepared { "prepared" } else { "reference" }
+    let name = if mode == 2 { "draw" } else if prepared { "prepared" } else { "reference" }
     for t in times {
         std.sys.Stdio.write_out("$name,$count,${t[0]},${t[1]},${t[2]},${t[3]},${t[4]},$sum\n")?
     }
@@ -106,5 +110,5 @@ pub fn main() needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio }
     check_pair()?
     let bytes = std.sys.Fs.read("coil.glb")?
     let asset = assets.load_skin(bytes.view_of(),0,0,.Some(0))?
-    for count in [1u64,10u64,50u64] { measure(asset,count,false)?; measure(asset,count,true)? }
+    for count in [1u64,10u64,50u64] { measure(asset,count,0)?; measure(asset,count,1)?; measure(asset,count,2)? }
 }
