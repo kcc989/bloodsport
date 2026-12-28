@@ -1,0 +1,103 @@
+namespace assets
+
+/// Independent optional sidecar. The trusted cook checks source opacity.
+@derive(std.Json)
+pub struct BC1Variant {
+    pub schema:u32
+    pub width:u32
+    pub height:u32
+    pub encoding:str
+    pub rgba_sha256:str
+    pub bytes:u64
+    pub sha256:str
+}
+
+pub struct ColorUpload {
+    pub width:u32
+    pub height:u32
+    pub srgb:bool
+    pub bc1:bool
+    pub bytes:u64
+    pub sha256:str
+}
+
+priv fn read_bc1(json:[u8],pin:str) -> BC1Variant fails { bloodshot.Error } {
+    if json.len==0 || json.len>1024 || digest(json)!=pin {
+        fail bloodshot.Error { kind:.Verify,detail:"BC1: untrusted sidecar" }
+    }
+    try { std.json.decode_bytes<BC1Variant>(json)? }
+        catch { std.json.Bad { .. }=>fail bloodshot.Error { kind:.Verify,detail:"BC1: malformed JSON" } }
+}
+
+/// Choose before reading the payload. Use the enabled device feature and
+/// explicit caller policy. A bad optional sidecar never displaces raw data.
+pub fn choose_color(m:MipIndex,level:u64,enabled:bool,prefer:bool,json:[u8],pin:str)
+    -> ColorUpload fails { bloodshot.Error } {
+    let s = mip_span(m,level)?
+    let srgb = m.encoding=="srgb-straight"
+    let raw = ColorUpload { width:s.width,height:s.height,srgb,bc1:false,
+        bytes:s.bytes,sha256:m.hashes[level].clone() }
+    if !enabled || !prefer || !(srgb || m.encoding=="linear-straight") ||
+        s.width%4!=0 || s.height%4!=0 { return raw }
+    let b = try { read_bc1(json,pin)? } catch { bloodshot.Error { .. }=>return raw }
+    if b.schema!=1 || b.width!=s.width || b.height!=s.height || b.encoding!=m.encoding ||
+        b.bytes!=s.bytes/8 || b.rgba_sha256!=raw.sha256 || !digest_text(b.sha256) { return raw }
+    ColorUpload { width:s.width,height:s.height,srgb,bc1:true,bytes:b.bytes,sha256:b.sha256.clone() }
+}
+
+/// Reject transparent selectors in three-color blocks even with a matching digest.
+pub fn verify_color(plan:ColorUpload,data:[u8]) -> bool {
+    let pixels = plan.width.to_u64()*plan.height.to_u64()
+    if pixels==0 || data.len!=plan.bytes { return false }
+    if !plan.bc1 { return data.len%4==0 && data.len/4==pixels && digest(data)==plan.sha256 }
+    if plan.width%4!=0 || plan.height%4!=0 || data.len!=pixels/2 || digest(data)!=plan.sha256 { return false }
+    for i in 0..data.len/8 {
+        let j = i*8
+        let a = data[j].to_u32()+256*data[j+1].to_u32()
+        let b = data[j+2].to_u32()+256*data[j+3].to_u32()
+        if a<=b {
+            for k in j+4..j+8 {
+                let v = data[k].to_u32()
+                if (v & (v>>1) & 85)!=0 { return false }
+            }
+        }
+    }
+    true
+}
+
+test "opaque BC1 eligibility binds source, format, device and policy" {
+    let packed = [255u8;84]
+    let block = [0u8;8]
+    let b = BC1Variant {schema:1,width:4,height:4,encoding:"srgb-straight",
+        rgba_sha256:digest(packed[0..64]),bytes:8,sha256:digest(block)}
+    let json = std.bytes.Bytes.new()
+    json.push_str(std.json.encode(b))
+    let side = std.bytes.Bytes.into_vec(move json)
+    let pin = digest(side.view_of())
+    for name in ["srgb-straight","linear-straight","xyz-normal","linear-cutout"] {
+        let meta = encode_mips(4,4,name,if name=="linear-cutout" { 128 } else { 0 },packed)?
+        let m = read_mips(meta.view_of(),digest(meta.view_of()))?
+        let p = choose_color(m,0,true,true,side.view_of(),pin)?
+        assert p.bc1==(name=="srgb-straight")
+        if p.bc1 {
+            assert verify_color(p,block)
+            assert !verify_color(p,block[0..7])
+            let bad = [0u8;8]
+            bad[7] = 192
+            p.sha256 = digest(bad)
+            assert !verify_color(p,bad)
+            bad[0] = 1
+            p.sha256 = digest(bad)
+            assert verify_color(p,bad)
+        } else { assert verify_color(p,packed[0..64]) }
+        assert !choose_color(m,0,false,true,side.view_of(),pin)?.bc1
+        assert !choose_color(m,0,true,false,side.view_of(),pin)?.bc1
+        assert !choose_color(m,0,true,true,side.view_of(),"")?.bc1
+        assert !choose_color(m,1,true,true,side.view_of(),pin)?.bc1
+        m.hashes[0] = digest(block)
+        assert !choose_color(m,0,true,true,side.view_of(),pin)?.bc1
+    }
+    let odd = encode_mips(5,4,"srgb-straight",0,[255u8;100])?
+    let m = read_mips(odd.view_of(),digest(odd.view_of()))?
+    assert !choose_color(m,0,true,true,side.view_of(),pin)?.bc1
+}

@@ -7,6 +7,7 @@ import json
 import sys
 from card import check_card
 from levels import selected_levels
+from variants import variants
 from pathlib import Path
 from threading import Thread
 
@@ -116,6 +117,7 @@ atlas[1,2] = [128,255,128,255]
 atlas[:,5:] = [0,127,127,255]
 check("vectors",atlas,2,(0,0,5,3),1)
 check("opposing",np.array([[[255,128,128,0],[0,127,127,255]]],np.uint8),2)
+variants()
 selected = selected_levels(sample,next(r["native"] for r in cases if r["name"]=="color"))
 Path("web/cards.json").write_text(json.dumps(check_card(sample)))
 Path("web/cases.json").write_text(json.dumps(cases))
