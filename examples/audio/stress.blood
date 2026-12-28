@@ -1,0 +1,36 @@
+namespace audio_demo
+
+/// Half an hour at 48 kHz. Consume each 512-frame block in four quanta.
+pub fn stress() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(stream) = bloodsport.audio.stream(48000, 512) else { assert false; return }
+    let block: Vec<f32> = Vec.filled(512, 0.0)
+    let bus = audio.Buffer.silent(48000, 128)
+    let balance = bloodsport.audio.StereoGain { left: 1.0, right: -0.5 }
+    let missed: u64 = 0
+    let refused: u64 = 0
+    let start = std.perf.now_ns()
+    for i in 0u64..168750u64 {
+        let gap = i%375 == 187
+        let base = (i%31 + 1).to_f32()/64.0
+        if !gap {
+            for j in 0..512 { block[j] = base + j.to_f32()/1024.0 }
+            assert stream.push(block)
+            assert !stream.push(block)
+            refused += 1
+        }
+        for q in 0u64..4u64 {
+            for j in 0..256 { bus.samples[j] = 0.0 }
+            let .Some(n) = stream.render(mut bus, 0, balance) else { assert false; return }
+            assert n == if gap { 0u64 } else { 128u64 }
+            missed += 128u64 - n
+            for j in 0..128 {
+                let v = if gap { 0.0 } else { base + (128u64*q+j).to_f32()/1024.0 }
+                assert bus.samples[2*j] == v && bus.samples[2*j+1] == -0.5*v
+            }
+        }
+        assert stream.pending() == 0 && stream.available() == 512
+    }
+    assert missed == 230400 && refused == 168300
+    let elapsed = (std.perf.now_ns() - start)/1000000
+    std.sys.Stdio.write_out("86400000 frames, missed ${missed}, refused ${refused}, ${elapsed} ms\n")?
+}

@@ -109,3 +109,23 @@ unclipped input, so check headroom after mixing. A release run of
 voices (1,000 blocks, spatial balance at unity, no saturation). The separate
 four-frame stereo fixture tests two emitters, listener rotation, distance
 changes and saturation through both native Blood and Chromium AudioWorklet.
+
+### Bounded streaming stress
+
+Run `examples/audio/stress.sh` on Linux with Blood 0.0.25, Python 3 and Node
+24. It checks 30 simulated minutes at 48 kHz through the native mono stream
+and through the production JS producer and AudioWorklet processor. Node
+provides a synchronous virtual clock and message transport. This accelerates
+queue and PCM checks without simulating browser scheduling delays. Use
+`examples/audio/browser.py` after the ordinary native demo for real Chromium
+worklet and device-state checks.
+
+Each run verifies 86,400,000 stereo output frames in 128-frame quanta.
+One 512-frame block per four seconds is withheld. Both paths verify 230,400
+silent frames, recovery, and 168,300 rejected pushes against full queues.
+The JS run also checks ring identity, consumed totals, disconnection, port
+cleanup, stale operations and post-GC heap growth. The Linux native runner
+sets a 128 MiB address-space cap. Node uses a 64 MiB old-space limit.
+One local run took 878 ms native (3,188 KiB peak including launcher) and
+4,379 ms JS (41,532 KiB peak RSS, +9,456 live heap bytes, unchanged array
+buffer total from warmup to close). These are virtual-sink results.

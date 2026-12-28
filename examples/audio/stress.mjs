@@ -1,0 +1,104 @@
+// Accelerate the production adapter and worklet in one Node process. Only
+// the Web Audio clock, node and ports are simulated. No audio file is kept.
+import assert from "node:assert/strict";
+import { memoryUsage, resourceUsage } from "node:process";
+import { openStream } from "../../backends/audio-web/output.mjs";
+
+let Processor, node;
+globalThis.registerProcessor = (name, impl) => {
+  assert.equal(name, "bloodsport-stereo-queue");
+  Processor = impl;
+};
+globalThis.AudioWorkletProcessor = class {
+  constructor() {
+    this.port = {
+      postMessage(data) { node.port.onmessage({ data }); },
+      close() { this.closed = true; },
+    };
+  }
+};
+globalThis.AudioWorkletNode = class {
+  constructor(context, name, options) {
+    assert.equal(name, "bloodsport-stereo-queue");
+    node = this;
+    const processor = this.processor = new Processor(options);
+    this.port = {
+      postMessage(data, transfer = []) {
+        processor.port.onmessage({ data: structuredClone(data, { transfer }) });
+      },
+      close() { this.closed = true; },
+    };
+  }
+  connect() { this.connected = true; }
+  disconnect() { this.connected = false; }
+};
+const ctx = Object.assign(new EventTarget(), {
+  sampleRate: 48000,
+  state: "running",
+  audioWorklet: { addModule: url => import(url) },
+});
+const samples = new Float32Array(1024);
+const left = new Float32Array(128), right = new Float32Array(128);
+const outputs = [[left, right]];
+const queue = await openStream(ctx, 512);
+globalThis.currentFrame = 0;
+assert(queue.start(0));
+const ring = node.processor.ring;
+assert.equal(ring.byteLength, 4096);
+function footprint() {
+  global.gc();
+  const { heapUsed, arrayBuffers } = memoryUsage();
+  return { heapUsed, arrayBuffers };
+}
+let baseline, rejected = 0, missing = 0, delivered = 0;
+const start = performance.now();
+// Each group of four render quanta consumes one block. Omit exactly one
+// block per four simulated seconds. Compare every channel, including silent gaps.
+for (let block = 0; block < 168750; ++block) {
+  if (block === 1024) baseline = footprint();
+  const gap = block % 375 === 187;
+  const amplitude = (block % 31 + 1) / 32;
+  if (!gap) {
+    for (let i = 0; i < 512; ++i) {
+      samples[2*i] = amplitude;
+      samples[2*i+1] = -i/512;
+    }
+    assert(queue.push(samples));
+    samples.fill(0);
+    assert(!queue.push(samples));
+    ++rejected;
+    delivered += 512;
+  } else missing += 512;
+  for (let q = 0; q < 4; ++q) {
+    left.fill(0);
+    right.fill(0);
+    assert(node.processor.process([], outputs));
+    for (let i = 0; i < 128; ++i) {
+      if (left[i] !== (gap ? 0 : amplitude) || right[i] !== (gap ? 0 : -(128*q+i)/512))
+        throw Error("PCM mismatch at " + (currentFrame+i));
+    }
+    globalThis.currentFrame += 128;
+  }
+  if (gap) {
+    assert(await queue.sync());
+    assert.equal(queue.stats().underruns, missing);
+  }
+  assert.equal(queue.refill(512, 512), 1);
+  assert.equal(node.processor.ring, ring);
+}
+assert.equal(currentFrame, 48000*1800);
+assert.equal(rejected, 168300);
+assert.equal(missing, 230400);
+assert.deepEqual(queue.stats(), {
+  state: "started", consumed: delivered, underruns: missing, pending: 0, available: 512,
+});
+assert(queue.close() && !queue.close() && !queue.push(samples));
+assert(!node.processor.process([], outputs));
+assert(node.port.closed && node.processor.port.closed && !node.connected);
+assert.equal(node.port.onmessage, null);
+assert.equal(await queue.sync(), false);
+const end = footprint();
+assert(end.heapUsed - baseline.heapUsed < 4*1024*1024);
+assert(end.arrayBuffers - baseline.arrayBuffers < 1024*1024);
+console.log({ frames: currentFrame, delivered, missing, rejected, ms: performance.now()-start,
+              baseline, end, peakKiB: resourceUsage().maxRSS });
