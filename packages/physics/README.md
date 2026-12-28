@@ -68,6 +68,14 @@ its type, endpoint bodies and live drive state. On the motorized rig,
 joint 0 is a hinge and joint 1 is a slider. The displayed coordinate
 changes as the world advances. The target changes when you apply a drive.
 
+Try **Add force X** on body 2 of the pendulum. Enter 4 N with a Y
+offset of 0.25 m above the current center of mass. The panel reports
+4 N and −1 N·m. **Add torque Z** with 0.5 N·m leaves −0.5 N·m.
+Step or run to see the angular velocity change. **Clear loads** removes
+the applied force and torque. Existing velocities remain. The matching
+terminal commands are `force 2 4 0.25`, `torque 2 0.5`, `step 1`,
+`loads 2` and `clear 2`.
+
 The native build also stages a terminal host with the same Blood entry
 points. Run `python3 examples/physics/sandbox.py` for the pendulum, or
 pass a .bpsc path. Try `step 15`, `push 2 0.05 0 0`, `step 15`, `reset`,
@@ -576,6 +584,39 @@ most the sum of the other two. Undo with `clear_extra_mass`. Use
 `impulse_at` for a world-space impulse at a world-space point, or
 `apply_torque_impulse` for angular impulse in N·m·s.
 
+### Sustained forces and motion
+
+Use `add_force_at(body, force, point)` with a world-space force in N
+and a world-space point in meters. Rapier adds the force and evaluates
+`(point - center_of_mass) × force` once, at the current pose. Attached
+colliders and extra mass can shift this center away from the origin.
+`add_torque` adds a world-space torque in N·m. These contributions
+accumulate across calls and remain constant across steps. For a rotating
+attachment, compute its world point and force every step and rebuild
+the complete applied load from the application's sources.
+
+`loads` returns the accumulated user force and torque. Gravity, contact
+responses and impulses are excluded. `clear_forces` clears only force,
+`clear_torques` only torque and `clear_loads` clears both. These calls
+operate on dynamic bodies. Applying a nonzero load wakes a sleeping body.
+Removing the load leaves current velocities unchanged.
+
+`set_angular_velocity` takes world radians per second on dynamic or
+velocity-kinematic bodies. Use `set_target` for position kinematics.
+`set_dynamics` replaces both nonnegative damping coefficients (per second)
+and gravity scale in one call, waking the dynamic body. Defaults are zero
+damping and scale one. Scale zero disables gravity and a negative scale
+reverses it. Read back with `dynamics`. Input components must be finite
+with magnitude at most 1e6. Select physically reasonable values for the
+body mass, inertia and timestep. Accumulated sums and resulting accelerations can exceed these input
+bounds.
+
+Exact checkpoints and same-build disk saves preserve these settings
+and user loads. BodyState and BPSC omit them. Reapply them after
+recreation when needed.
+
+### Command packets
+
 `commands(operation, items)` sends four commands per foreign call. Choose
 SetVelocity, Impulse, AddForce or TorqueImpulse for the entire slice. Results
 are in input order. A rejected command returns false and processing continues,
@@ -645,7 +686,9 @@ are excluded as with in-memory checkpoints.
 The verification script needs Python 3 and, for web builds, Node. It writes
 a contacting world in one process and loads it in another for each target.
 It compares all 240 subsequent samples of height bits, vertical velocity
-bits and event count with uninterrupted execution. It also checks damaged,
+bits, event count, rotor X speed and angular Z speed with uninterrupted
+execution. The rotor starts with both loads active and clears force after
+60 frames and torque after 120. It also checks damaged,
 truncated and extended files. Chromium independently tests a second pair
 of WASM instances. See [the host fixture](../../examples/physics/disk.blood).
 
@@ -765,10 +808,10 @@ compilation and scheduling outliers. Treat these as observations for the
 fixture, without assuming a frame rate or a performance threshold.
 
 The web verification script also runs [compare.py](../../examples/physics/compare.py).
-Independent Linux and Node WASM simulations matched all 240 sampled height
-and vertical velocity bit patterns and event counts. The script reports
+Independent Linux and Node WASM simulations matched all 240 samples of ball height,
+vertical speed, event count, rotor X speed and rotor Z angular speed bit for bit. The script reports
 differences for future builds. Each target rejected the other's disk save.
-Matching three fields in this scene gives no guarantee of general cross-build
+Matching these fields in this scene gives no guarantee of general cross-build
 determinism or portable solver state. Browser replay checks remain independent.
 
 Release tests exercise 2,048 world and checkpoint lifecycles, including

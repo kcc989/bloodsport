@@ -1,0 +1,56 @@
+namespace physics
+
+pub struct Dynamics {
+    pub linear_damping:f32 = 0.0
+    pub angular_damping:f32 = 0.0
+    pub gravity_scale:f32 = 1.0
+}
+
+pub struct Loads {
+    pub force:Vector
+    pub torque:Vector
+}
+
+pub fn World.set_dynamics(w:World,b:Body,d:Dynamics) -> bool needs { Solver } {
+    Solver.dynamics(w.id,b.id,d.linear_damping,d.angular_damping,d.gravity_scale)!=0
+}
+
+pub fn World.dynamics(w:World,b:Body) -> Option<Dynamics> needs { Solver } {
+    let d = read_vector(w,b,30)
+    let .Some(v) = d else { return .None }
+    .Some(Dynamics { linear_damping:v.x,angular_damping:v.y,gravity_scale:v.z })
+}
+
+/// World radians per second for dynamic and velocity-kinematic bodies.
+pub fn World.set_angular_velocity(w:World,b:Body,v:Vector) -> bool needs { Solver } {
+    Solver.angular_velocity(w.id,b.id,v.x,v.y,v.z)!=0
+}
+
+/// Evaluate (point - center of mass) cross force once, in world coordinates.
+pub fn World.add_force_at(w:World,b:Body,force:Vector,point:Vector) -> bool needs { Solver } {
+    Solver.force_at(w.id,b.id,force.x,force.y,force.z,point.x,point.y,point.z)!=0
+}
+
+pub fn World.add_torque(w:World,b:Body,torque:Vector) -> bool needs { Solver } {
+    Solver.push(w.id,b.id,4,torque.x,torque.y,torque.z)!=0
+}
+
+pub fn World.clear_torques(w:World,b:Body) -> bool needs { Solver } {
+    Solver.push(w.id,b.id,5,0.0,0.0,0.0)!=0
+}
+
+pub fn World.clear_loads(w:World,b:Body) -> bool needs { Solver } {
+    Solver.push(w.id,b.id,6,0.0,0.0,0.0)!=0
+}
+
+/// Persistent user loads only, excluding gravity, contacts and impulses.
+pub fn World.loads(w:World,b:Body) -> Option<Loads> needs { Solver } {
+    let .Some(force) = read_vector(w,b,24) else { return .None }
+    let .Some(torque) = read_vector(w,b,27) else { return .None }
+    .Some(Loads { force,torque })
+}
+
+/// Current world-space center of mass, including attached colliders.
+pub fn World.center_of_mass(w:World,b:Body) -> Option<Vector> needs { Solver } {
+    read_vector(w,b,33)
+}

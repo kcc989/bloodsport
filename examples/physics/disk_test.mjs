@@ -7,7 +7,7 @@ async function load(name, imports = {}) {
   return instance.exports;
 }
 const app = await load('drop', {env: await load('solver')});
-const capacity = 1024 * 1024, count = 720;
+const capacity = 1024 * 1024, count = 1200;
 const buffer = app.blood_alloc(capacity, 16);
 const trace = app.blood_alloc(count * 4, 16);
 assert(buffer && trace);

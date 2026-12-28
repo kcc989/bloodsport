@@ -355,6 +355,12 @@ pub extern "C" fn bsp_component(w: u32, key: u32, axis: u32) -> f32 {
                     .principal_inertia_local_frame
                     .coords[(axis - 20) as usize]
             }
+            24..=26 if body.is_dynamic() => body.user_force()[(axis - 24) as usize],
+            27..=29 if body.is_dynamic() => body.user_torque()[(axis - 27) as usize],
+            30 if body.is_dynamic() => body.linear_damping(),
+            31 if body.is_dynamic() => body.angular_damping(),
+            32 if body.is_dynamic() => body.gravity_scale(),
+            33..=35 => body.center_of_mass()[(axis - 33) as usize],
             _ => f32::NAN,
         }
     })

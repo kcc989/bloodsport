@@ -10,6 +10,7 @@ lib.sandbox_open.argtypes = [c.c_void_p,c.c_size_t]
 lib.sandbox_open.restype = c.c_uint32
 lib.sandbox_control.argtypes = [c.c_uint32]*3 + [c.c_float]*3
 lib.sandbox_joint.argtypes = [c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t]
+lib.sandbox_loads.argtypes = lib.sandbox_joint.argtypes
 lib.sandbox_lines.argtypes = [c.c_uint32,c.c_void_p,c.c_size_t]
 vertices = (c.c_float * (8192*6))()
 
@@ -68,6 +69,7 @@ def main():
     w = load(path)
     try:
         draw(w)
+        print('force BODY X DY | torque BODY Z | clear BODY | loads BODY')
         print('step N | push BODY X Y Z | motor JOINT SPEED | off JOINT | inspect JOINT | reset | quit')
         for line in sys.stdin:
             args = line.split()
@@ -77,7 +79,14 @@ def main():
                 op = args[0]
                 if op == 'quit':
                     break
-                if op == 'inspect' and len(args)==2:
+                if op == 'loads' and len(args)==2:
+                    index = int(args[1])
+                    row = (c.c_float*3)()
+                    if not 0<=index<256 or not lib.sandbox_loads(w,index,row,3):
+                        raise ValueError('choose a dynamic body')
+                    print(f'Force X {row[0]:.3f} N · Torque Z {row[1]:.3f} N·m · Spin Z {row[2]:.3f} rad/s')
+                    continue
+                if op == 'inspect'  and len(args)==2:
                     inspect(w,int(args[1]))
                     continue
                 if op == 'reset':
@@ -88,12 +97,12 @@ def main():
                     for _ in range(int(args[1])):
                         if not command(w,1):
                             raise ValueError('step failed')
-                elif op in ('push','motor','off') and len(args)=={'push':5,'motor':3,'off':2}[op]:
+                elif op in ('push','motor','off','force','torque','clear') and len(args)=={'push':5,'motor':3,'off':2,'force':4,'torque':3,'clear':2}[op]:
                     index = int(args[1])
                     values = list(map(float,args[2:]))
                     if op == 'motor':
                         values.extend([60,20])
-                    if not 0<=index<256 or not command(w,{'push':2,'motor':3,'off':4}[op],index,*values):
+                    if not 0<=index<256 or not command(w,{'push':2,'motor':3,'off':4,'force':5,'torque':6,'clear':7}[op],index,*values):
                         raise ValueError('invalid target or operation')
                 else:
                     raise ValueError('invalid command')

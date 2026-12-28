@@ -8,7 +8,7 @@ import tempfile
 
 def native(lib, path, mode):
     app = c.CDLL(str(lib.resolve()))
-    trace = (c.c_uint32 * 720)()
+    trace = (c.c_uint32 * 1200)()
     buf = (c.c_uint8 * (1024 * 1024))()
     for fn in (app.snapshot_write, app.snapshot_read):
         fn.argtypes = [c.c_void_p, c.c_size_t, c.c_void_p, c.c_size_t]

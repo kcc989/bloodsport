@@ -102,6 +102,12 @@ pub extern "C" fn bsp_push(w: u32, key: u32, mode: u32, x: f32, y: f32, z: f32) 
             1 => body.apply_impulse(vector![x, y, z], true),
             2 => body.reset_forces(true),
             3 => body.apply_torque_impulse(vector![x, y, z], true),
+            4 => body.add_torque(vector![x, y, z], true),
+            5 => body.reset_torques(true),
+            6 => {
+                body.reset_forces(true);
+                body.reset_torques(true);
+            }
             _ => return None,
         }
         Some(1)

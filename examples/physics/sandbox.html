@@ -35,9 +35,10 @@ footer{padding-top:12px;border-top:1px solid #314650}
 <canvas width="1200" height="540" aria-label="Live collider wireframes"></canvas>
 <section>
 <button id="play">Run</button><button id="step">Step</button>
-<label>Action <select id="action"><option value="2">Impulse X</option><option value="3">Motor speed</option><option value="4">Motor off</option></select></label>
+<label>Action <select id="action"><option value="2">Impulse X</option><option value="3">Motor speed</option><option value="4">Motor off</option><option value="5">Add force X (N)</option><option value="6">Add torque Z (N·m)</option><option value="7">Clear loads</option></select></label>
 <label><span id="target">Body</span> <input id="index" type="number" value="2" min="0" max="255"></label>
 <label>Value <input id="value" type="number" value="0.05" step="0.05"></label>
+<label id="lever" hidden>Y above COM (m) <input id="dy" type="number" value="0.25" step="0.05"></label>
 <button id="apply">Apply</button>
 </section>
 <section><output id="joint" hidden></output></section>
@@ -79,6 +80,15 @@ function inspect() {
   const panel=$("joint"), index=$("index").valueAsNumber;
   panel.hidden=$("action").value==="2";
   if(panel.hidden)return;
+  if(+$("action").value>=5){
+    if(!(Number.isInteger(index)&&index>=0&&index<256&&app.sandbox_loads(world,index,out,3))){
+      panel.textContent="Choose a dynamic body";
+      return;
+    }
+    const [force,torque,spin]=new Float32Array(app.memory.buffer,out,3);
+    panel.textContent="Force X "+force.toFixed(3)+" N · Torque Z "+torque.toFixed(3)+" N·m · Spin Z "+spin.toFixed(3)+" rad/s";
+    return;
+  }
   const kind=Number.isInteger(index)&&index>=0&&index<256&&app.sandbox_joint(world,index,out,8);
   if(!kind){panel.textContent="No joint at this index";return;}
   const [first,second,q,limited,lo,hi,mode,target]=new Float32Array(app.memory.buffer,out,8);
@@ -163,15 +173,17 @@ $("play").onclick=()=>{
   clock=requestAnimationFrame(tick);
 };
 $("action").onchange=()=>{
-  $("target").textContent=$("action").value==="2"?"Body":"Joint";
-  $("index").value=$("action").value==="2"?2:0;
-  $("value").disabled=$("action").value==="4";
+  const op=+$("action").value, body=op!==3&&op!==4;
+  if($("target").textContent!==(body?"Body":"Joint"))$("index").value=body?2:0;
+  $("target").textContent=body?"Body":"Joint";
+  $("lever").hidden=op!==5;
+  $("value").disabled=op===4||op===7;
   inspect();
 };
 $("index").oninput=inspect;
 $("apply").onclick=()=>{
-  const op=+$("action").value,i=$("index").valueAsNumber,x=$("value").valueAsNumber;
-  const ok=Number.isInteger(i)&&i>=0&&i<256&&Number.isFinite(x)&&control(op,i,x,op===3?60:0,op===3?20:0);
+  const op=+$("action").value,i=$("index").valueAsNumber,x=$("value").disabled?0:$("value").valueAsNumber;
+  const ok=Number.isInteger(i)&&i>=0&&i<256&&Number.isFinite(x)&&control(op,i,x,op===3?60:op===5?$("dy").valueAsNumber:0,op===3?20:0);
   inspect();
   $("status").textContent=ok?"Applied · step or run to advance":"Check target type, index and value";
 };
