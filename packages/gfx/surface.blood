@@ -1,0 +1,111 @@
+namespace gfx
+
+/// Linear opaque material. Zero bands selects GGX, 2..8 selects stepped diffuse.
+@derive(Copy)
+pub struct SurfaceMaterial {
+    pub tint:[f32;3] = [1.0;3]
+    pub metallic:f32 = 0.0
+    pub roughness:f32 = 0.5
+    pub normal_scale:f32 = 1.0
+    pub normal_repeat:f32 = 1.0
+    pub bands:u32 = 0
+    pub emission:[f32;3] = [0.0;3]
+}
+
+@derive(Copy)
+pub struct MaterialRange {
+    pub indices:u32
+    pub material:SurfaceMaterial
+}
+
+@derive(Copy)
+pub struct SunLight {
+    pub irradiance:[f32;3]
+    pub ambient:[f32;3]
+    pub exposure:f32 = 1.0
+    /// Receiver offset in shadow texels. Slope increases bias near grazing angles.
+    pub bias:f32 = 0.5
+    pub slope:f32 = 1.0
+}
+
+/// 160-byte prefix followed by up to eight 48-byte rows. Matches the
+/// shared View uniform. Each row ends in an exact exclusive index offset.
+@repr(C)
+@derive(Copy)
+pub struct MaterialFrame {
+    pub view:LitView
+    pub sun:[f32;4]
+    pub shadow:[f32;4]
+    pub ambient:[f32;3]
+    pub count:u32
+    pub rows:[[f32;12];8]
+}
+
+priv fn valid_rgb(v:[f32;3]) -> bool {
+    for c in v { if !(c>=0.0 && c<=65504.0) { return false } }
+    true
+}
+
+pub fn valid_surface(m:SurfaceMaterial) -> bool {
+    valid_rgb(m.tint) && valid_rgb(m.emission) && m.metallic>=0.0 && m.metallic<=1.0 &&
+        m.roughness>=0.0 && m.roughness<=1.0 && m.normal_scale>=0.0 && m.normal_scale<=8.0 &&
+        m.normal_repeat>0.0 && m.normal_repeat<=4096.0 && m.bands!=1 && m.bands<=8
+}
+
+/// Validate a complete, contiguous partition of the caster index stream.
+/// Leave the previous packet intact on error. Return bytes to upload.
+pub fn material_frame(mut out:[MaterialFrame],view:LitView,light:SunLight,
+    indices:u32,parts:[MaterialRange]) -> u32 {
+    if out.len==0 || parts.len==0 || parts.len>8 || indices>16777216 || view.joints==0 ||
+        !valid_rgb(light.irradiance) || !valid_rgb(light.ambient) ||
+        !(light.exposure>0.0 && light.exposure<=64.0 && light.bias>=0.0 && light.bias<=8.0 &&
+          light.slope>=0.0 && light.slope<=8.0 && view.sun[3]>0.0 && std.f32.is_finite(view.sun[3])) { return 0 }
+    let d=view.sun
+    let norm=d[0]*d[0]+d[1]*d[1]+d[2]*d[2]
+    if !(norm>0.0 && std.f32.is_finite(norm)) { return 0 }
+    let end=0u32
+    for part in parts {
+        if part.indices==0 || part.indices%3!=0 || part.indices>indices-end || !valid_surface(part.material) { return 0 }
+        end+=part.indices
+    }
+    if end!=indices { return 0 }
+    out[0].view=view
+    out[0].view.focus[3]=3.0
+    let s=light.irradiance
+    out[0].sun=[s[0],s[1],s[2],light.exposure]
+    out[0].shadow=[light.bias,light.slope,0.0,0.0]
+    out[0].ambient=light.ambient
+    out[0].count=parts.len.to_u32()
+    end=0
+    for i in 0..parts.len {
+        let m=parts[i].material
+        end+=parts[i].indices
+        out[0].rows[i]=[m.tint[0],m.tint[1],m.tint[2],m.metallic,
+            m.roughness,m.normal_scale,m.normal_repeat,m.bands.to_f32(),
+            m.emission[0],m.emission[1],m.emission[2],end.to_f32()]
+    }
+    160+48*parts.len.to_u32()
+}
+
+test "surface material ranges and host ABI" {
+    assert std.mem.size_of<MaterialFrame>()==544
+    assert valid_surface(SurfaceMaterial {})
+    assert !valid_surface(SurfaceMaterial {bands:1})
+    assert !valid_surface(SurfaceMaterial {metallic:std.f32.NAN})
+    assert !valid_surface(SurfaceMaterial {roughness:1.01})
+    assert !valid_surface(SurfaceMaterial {normal_repeat:0.0})
+}
+
+test "material partition rejection preserves the previous packet" {
+    let z=[0.0f32;4]
+    let view=LitView {camera:Camera {right:z,up:z,forward:z,eye:z},sun:[0.0,1.0,0.0,4.0],
+        focus:z,stride:3,instances:1,shadows:1,joints:1}
+    let light=SunLight {irradiance:[1.0;3],ambient:[0.0;3]}
+    let out=[MaterialFrame {view:view,sun:z,shadow:z,ambient:[0.0;3],count:0,rows:[[0.0f32;12];8]}]
+    let part=MaterialRange {indices:3,material:SurfaceMaterial {}}
+    assert material_frame(mut out,view,light,6,[part,part])==256
+    assert material_frame(mut out,view,light,6,[part])==0
+    assert material_frame(mut out,view,light,3,[part,part])==0
+    assert material_frame(mut out,view,light,4,[MaterialRange {indices:4,material:SurfaceMaterial {}}])==0
+    assert out[0].count==2 && out[0].rows[1][11]==6.0 && out[0].view.focus[3]==3.0
+}

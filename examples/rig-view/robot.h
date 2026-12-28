@@ -12,7 +12,10 @@ static uint32_t indices[MaxIndices];
 static gfx_Joint joints[MaxInstances*64];
 static uint32_t nv, ni, nj, frames, shadow_size;
 static bool linear=true;
-static bool morph, directions;
+static bool morph, directions, paint;
+static gfx_MaterialFrame surface_packet;
+static uint32_t finish_flags;
+static unsigned char detail[64*64*4];
 static float offsets[25*Rows], curves[240], weights[2*MaxInstances];
 static unsigned char bytes[1<<20];
 static size_t file_size;
@@ -40,7 +43,8 @@ static size_t read_asset(const char *path,unsigned char *data,size_t capacity) {
 static void load_rig(void) {
   bool cooked=enabled("RIG_COOKED");
   studio = cooked || enabled("RIG_STUDIO");
-  directions = enabled("RIG_FRAMES");
+  paint=enabled("RIG_PAINT");
+  directions = paint || enabled("RIG_FRAMES");
   morph = directions || enabled("RIG_MORPH");
   knight = morph || studio || enabled("RIG_KNIGHT");
   shell = !knight && enabled("RIG_SHELL");
@@ -50,7 +54,7 @@ static void load_rig(void) {
   CHECK(!morph || (gpu && !studio && !preview));
   frames = shell ? 240 : 120;
   shadow_size = enabled("RIG_LOW") ? 512 : 1024;
-  snprintf(prefix, sizeof prefix, "%s-%s-%u", directions ? "frames" : morph ? "morph" : cooked ? "cooked" : studio ? "studio" : knight ? (preview ? "knight-low" : "knight") : preview ? "preview" : shell ? "shell" : "robot",
+  snprintf(prefix, sizeof prefix, "%s-%s-%u", paint ? "paint" : directions ? "frames" : morph ? "morph" : cooked ? "cooked" : studio ? "studio" : knight ? (preview ? "knight-low" : "knight") : preview ? "preview" : shell ? "shell" : "robot",
            gpu ? "gpu" : "cpu", shadow_size);
 
   uint32_t counts[4];
@@ -67,10 +71,11 @@ static void load_rig(void) {
     CHECK(offset && offset+sizeof pixels==tn);
     memcpy(pixels,texture+offset,sizeof pixels);
   } else {
-    size_t size=read_asset(directions ? "web/frames.glb" : morph ? "web/morph.glb" : knight ? (preview ? "web/knight-low.glb" : "web/knight.glb") :
+    size_t size=read_asset(paint ? "web/paint.glb" : directions ? "web/frames.glb" : morph ? "web/morph.glb" : knight ? (preview ? "web/knight-low.glb" : "web/knight.glb") :
                            shell ? "web/shell.glb" : "web/robot.glb",bytes,sizeof bytes);
     if (knight) {
       CHECK(read_asset("web/knight.rgba",pixels,sizeof pixels)==sizeof pixels);
+      if (paint) CHECK(read_asset("web/detail.rgba",detail,sizeof detail)==sizeof detail);
       file_size=size;
       if (morph) CHECK(rig_morph(bytes,size,50,bind_rows,Rows,poses,Samples,indices,MaxIndices,
                                  counts,3,offsets,directions ? 25*Rows : 6*Rows,curves,240));
@@ -97,6 +102,13 @@ static LitPass pass_open(Capture c, WGPUTextureFormat format, uint32_t w, uint32
   unsigned white = UINT32_MAX;
   LitAtlas atlas = knight ? (LitAtlas){pixels,1024,1024,sizeof pixels} : (LitAtlas){&white,1,1,4};
   atlas.frames = directions;
+  if (paint) {
+    atlas.format=LitSRGB8;
+    atlas.normal=detail;
+    atlas.normal_width=atlas.normal_height=64;
+    atlas.normal_bytes=sizeof detail;
+    atlas.filter=LitLinear;
+  }
   atlas.coverage = coverage;
   if (studio) {
     atlas.smooth = true;
@@ -118,6 +130,7 @@ static bool prepare(gfx_LitView *view, uint32_t tick, uint32_t n, uint32_t w, ui
   if (morph) {
     if (!rig_morph_batch(bind_rows,nv,poses,frames*nj,vertices,4,view,1,joints,
       MaxInstances*64,tick,n,w,h,orbit,shadows,gpu,pan,curves,240,weights,MaxInstances*2)) return false;
+    if (paint) return rig_finish(view,1,&surface_packet,1,finish_flags)==448;
     if (directions) view->focus[3]=2;
     return true;
   }
@@ -135,7 +148,7 @@ static bool encode(LitPass *pass, Capture c, WGPUCommandEncoder enc, WGPUTexture
   size_t records = gpu ? 4 : view->instances*nv+4;
   if (morph) {
     LitDraw draw;
-    return lit_upload_morph(pass,c.queue,&draw,view,sizeof(*view),vertices,64,joints,
+    return lit_upload_morph(pass,c.queue,&draw,paint ? (void *)&surface_packet : (const void *)view,paint ? 448 : sizeof(*view),vertices,64,joints,
              view->instances*nj*48ull,weights,view->instances*2) &&
            lit_deform(pass,enc,draw) && lit_draw(pass,enc,draw,true,NULL) &&
            lit_draw(pass,enc,draw,false,output);

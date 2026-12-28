@@ -19,6 +19,9 @@ typedef struct {
   LitCull cull;
   LitBlend blend;
   bool smooth, overlay, coverage, frames;
+  const void *normal;
+  uint32_t normal_width, normal_height;
+  size_t normal_bytes;
 } LitAtlas;
 
 typedef struct {
@@ -42,7 +45,8 @@ typedef struct {
   WGPUBuffer rows, palette, offsets, coefficients;
   uint32_t targets;
   uint32_t joints;
-  WGPUTextureView shadow, depth, atlas;
+  WGPUTextureView shadow, depth, atlas, normal;
+  WGPUDevice owner; // borrowed for the lifetime of the pass
   size_t initial_bytes, frame_bytes, frame_limit;
   WGPUBuffer constants, vertices, indices;
   uint32_t stride, capacity, count, tail, receivers;
@@ -62,6 +66,7 @@ static void lit_close(LitPass *p) {
   if (p->caster) wgpuBindGroupRelease(p->caster);
   if (p->sun) wgpuRenderPipelineRelease(p->sun);
   if (p->color) wgpuRenderPipelineRelease(p->color);
+  if (p->normal) wgpuTextureViewRelease(p->normal);
   if (p->atlas) wgpuTextureViewRelease(p->atlas);
   if (p->depth) wgpuTextureViewRelease(p->depth);
   if (p->shadow) wgpuTextureViewRelease(p->shadow);
@@ -73,10 +78,22 @@ static void lit_close(LitPass *p) {
 
 #include "resources.h"
 
+static inline bool lit_resize(LitPass *p,WGPUDevice device,uint32_t width,uint32_t height) {
+  if (!p || !device || device!=p->owner || !p->depth || !width || !height) return false;
+  WGPULimits limits=WGPU_LIMITS_INIT;
+  if (wgpuDeviceGetLimits(device,&limits)!=WGPUStatus_Success ||
+      width>limits.maxTextureDimension2D || height>limits.maxTextureDimension2D) return false;
+  WGPUTextureView next=lit_depth(device,width,height,false);
+  if (!next) return false;
+  wgpuTextureViewRelease(p->depth);
+  p->depth=next;
+  return true;
+}
+
 static WGPUBindGroup lit_bind(WGPUDevice device, LitPass *p, bool shadow) {
   WGPUBindGroupEntry entries[] = {
     WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
-    WGPU_BIND_GROUP_ENTRY_INIT
+    WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT
   };
   entries[0].binding = 0;
   entries[0].buffer = p->constants;
@@ -88,10 +105,12 @@ static WGPUBindGroup lit_bind(WGPUDevice device, LitPass *p, bool shadow) {
   entries[3].textureView = p->atlas;
   entries[4].binding = 7;
   entries[4].sampler = p->sampler;
+  entries[5].binding = 10;
+  entries[5].textureView = p->normal;
   WGPUBindGroupDescriptor bg = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
   bg.layout = wgpuRenderPipelineGetBindGroupLayout(shadow ? p->sun : p->color, 0);
   if (!bg.layout) return NULL;
-  bg.entryCount = shadow ? 2 : 5;
+  bg.entryCount = shadow ? 2 : p->normal ? 6 : 5;
   bg.entries = entries;
   WGPUBindGroup group = wgpuDeviceCreateBindGroup(device, &bg);
   wgpuBindGroupLayoutRelease(bg.layout);
@@ -189,7 +208,16 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
     for (size_t i=0;i<floats;i++) if (!isfinite(offsets[i])) return p;
     for (size_t i=6;i<prefix;i+=7) if (fabsf(offsets[i])!=1) return p;
   }
-  size_t initial = 4*floats + 4ull*(count+tail) + atlas.bytes + (joints ? bind_bytes : 0);
+  if (atlas.normal) {
+    WGPULimits l=WGPU_LIMITS_INIT;
+    if (!atlas.frames || atlas.coverage || atlas.format!=LitSRGB8 || count>16777216 ||
+        (format!=WGPUTextureFormat_RGBA8Unorm && format!=WGPUTextureFormat_BGRA8Unorm) ||
+        wgpuDeviceGetLimits(device,&l)!=WGPUStatus_Success || l.maxBindingsPerBindGroup<11 ||
+        l.maxSampledTexturesPerShaderStage<3 || !atlas.normal_width || !atlas.normal_height ||
+        atlas.normal_width>l.maxTextureDimension2D || atlas.normal_height>l.maxTextureDimension2D ||
+        atlas.normal_bytes!=4ull*atlas.normal_width*atlas.normal_height) return p;
+  } else if (atlas.normal_bytes || atlas.normal_width || atlas.normal_height) return p;
+  size_t initial = atlas.normal_bytes + 4*floats + 4ull*(count+tail) + atlas.bytes + (joints ? bind_bytes : 0);
   if (initial > limits.initial) return p;
   static const char code[] = {
 #embed "lit.wgsl"
@@ -215,7 +243,7 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
   output.format = format;
   WGPUFragmentState fs = WGPU_FRAGMENT_STATE_INIT;
   fs.module = module;
-  fs.entryPoint = (WGPUStringView){"shade", WGPU_STRLEN};
+  fs.entryPoint = (WGPUStringView){atlas.normal ? "paint" : "shade", WGPU_STRLEN};
   fs.targetCount = 1;
   fs.targets = &output;
   pd.vertex.entryPoint = (WGPUStringView){"surface", WGPU_STRLEN};
@@ -302,9 +330,24 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
     p.atlas = wgpuTextureCreateView(tex, NULL);
     wgpuTextureRelease(tex);
   }
+  if (atlas.normal) {
+    td.size=(WGPUExtent3D){atlas.normal_width,atlas.normal_height,1};
+    td.format=WGPUTextureFormat_RGBA8Unorm;
+    WGPUTexture normal=wgpuDeviceCreateTexture(device,&td);
+    if (normal) {
+      WGPUTexelCopyTextureInfo dest=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+      dest.texture=normal;
+      WGPUTexelCopyBufferLayout layout=WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+      layout.bytesPerRow=atlas.normal_width*4;
+      wgpuQueueWriteTexture(queue,&dest,atlas.normal,atlas.normal_bytes,&layout,&td.size);
+      p.normal=wgpuTextureCreateView(normal,NULL);
+      wgpuTextureRelease(normal);
+    }
+  }
+  p.owner=device;
   p.initial_bytes = initial;
   p.frame_limit = limits.frame;
-  if (p.sampler && p.atlas && p.shadow && p.depth && p.sun && p.color && p.vertices && p.constants && p.indices) {
+  if ((!atlas.normal || p.normal) && p.sampler && p.atlas && p.shadow && p.depth && p.sun && p.color && p.vertices && p.constants && p.indices) {
     p.caster = lit_bind(device, &p, true);
     p.surface = lit_bind(device, &p, false);
   }
@@ -343,7 +386,7 @@ static inline LitPass lit_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFo
 
 // Split recording allows profiling or reusing a completed pose. Upload and
 // submit before overwriting the slot. The caller owns ordering between stages.
-typedef struct { uint32_t instances, strips; bool shadows; } LitDraw;
+typedef struct { uint32_t instances, strips; bool shadows; uint32_t parts, ends[8]; } LitDraw;
 
 static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const void *constants, size_t bytes,
                        const void *vertices, size_t vertex_bytes,
@@ -352,7 +395,32 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
   float mode;
   memcpy(&mode, (const unsigned char *)constants+92, 4);
   uint32_t strips = 0;
-  if (p->smooth) {
+  LitDraw pending={0};
+  if (p->normal) {
+    const unsigned char *src=constants;
+    if (mode!=3 || bytes<160) return false;
+    float axis[4],light[11];
+    memcpy(axis,src+64,sizeof axis);
+    memcpy(light,src+112,sizeof light);
+    float power=axis[0]*axis[0]+axis[1]*axis[1]+axis[2]*axis[2];
+    if (!(power>0 && isfinite(power) && axis[3]>0 && isfinite(axis[3])) ||
+        !light[3] || light[3]>64 || light[4]>8 || light[5]>8) return false;
+    for (unsigned i=0;i<11;i++) if (!(light[i]>=0 && light[i]<=65504)) return false;
+    memcpy(&pending.parts,src+156,4);
+    if (!pending.parts || pending.parts>8 || bytes!=160+48*pending.parts) return false;
+    uint32_t start=0;
+    for (unsigned i=0;i<pending.parts;i++) {
+      float row[12];
+      memcpy(row,src+160+48*i,sizeof row);
+      for (unsigned j=0;j<12;j++) if (!isfinite(row[j]) || row[j]<0 ||
+          (j!=11 && row[j]>65504)) return false;
+      if (row[3]>1 || row[4]>1 || row[5]>8 || !row[6] || row[6]>4096 || row[7]>8 ||
+          row[7]==1 || row[7]!=(uint32_t)row[7] || row[11]<=start || row[11]>p->count ||
+          row[11]!=(uint32_t)row[11] || (uint32_t)row[11]%3) return false;
+      pending.ends[i]=start=(uint32_t)row[11];
+    }
+    if (start!=p->count) return false;
+  } else if (p->smooth) {
     if (mode != 1 || bytes < 160) return false;
     memcpy(&strips, (const unsigned char *)constants+156, 4);
     if (strips > 64 || bytes != 160+48*strips) return false;
@@ -367,7 +435,10 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
   for (size_t i=0;i<floats;i++) if (!isfinite(weights[i])) return false;
   size_t cost = floats*4 + bytes + vertex_bytes + (p->skin ? palette_bytes : 0);
   if (cost > p->frame_limit) return false;
-  *draw = (LitDraw){n, strips, layout[2] != 0};
+  pending.instances=n;
+  pending.strips=strips;
+  pending.shadows=layout[2]!=0;
+  *draw=pending;
   p->frame_bytes = cost;
   wgpuQueueWriteBuffer(queue, p->constants, 0, constants, bytes);
   if (vertex_bytes) wgpuQueueWriteBuffer(queue, p->vertices,
@@ -422,6 +493,11 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
   uint32_t n = draw.instances;
   if (!p->surface || n > p->capacity || (!shadow && !target)) return false;
   if (shadow && (!n || !draw.shadows)) return true;
+  if (p->normal) {
+    if (!draw.parts || draw.parts>8 || draw.ends[draw.parts-1]!=p->count) return false;
+    for (unsigned i=0;i<draw.parts;i++)
+      if (draw.ends[i]%3 || draw.ends[i]<=(i ? draw.ends[i-1] : 0)) return false;
+  }
   WGPURenderPassDepthStencilAttachment depth = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
   depth.view = shadow ? p->shadow : p->depth;
   depth.depthLoadOp = WGPULoadOp_Clear;
@@ -448,7 +524,13 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
   wgpuRenderPassEncoderSetPipeline(pass, shadow ? p->sun : p->color);
   wgpuRenderPassEncoderSetBindGroup(pass, 0, shadow ? p->caster : p->surface, 0, NULL);
   wgpuRenderPassEncoderSetIndexBuffer(pass, p->indices, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
-  if (n) wgpuRenderPassEncoderDrawIndexed(pass, p->count, n, 0, 0, 0);
+  if (n && p->normal && !shadow) {
+    uint32_t first=0;
+    for (uint32_t i=0;i<draw.parts;i++) {
+      wgpuRenderPassEncoderDrawIndexed(pass,draw.ends[i]-first,n,first,0,i*n);
+      first=draw.ends[i];
+    }
+  } else if (n) wgpuRenderPassEncoderDrawIndexed(pass, p->count, n, 0, 0, 0);
   if (!shadow && !p->coverage && p->tail)
     wgpuRenderPassEncoderDrawIndexed(pass, p->tail, 1, p->count, (int32_t)p->stride*((int32_t)n-1), 0);
   if (!shadow && !p->coverage && p->particles && draw.strips && draw.strips <= 64) {

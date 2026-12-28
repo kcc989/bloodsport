@@ -98,6 +98,15 @@ try:
     move(720)
     left = capture("left")
     changed(right, left, 10000)
+    if os.environ.get("RIG_PAINT") == "1":
+        for letter in "nm":
+            key(ord(letter))
+            changed(left,capture("finish-"+letter),500)
+            key(ord(letter))
+        assert left.tobytes()==capture("original").tobytes()
+        key(ord("r"))
+        time.sleep(1)
+        assert left.tobytes()==capture("rebuilt").tobytes()
     if os.environ.get("RIG_STUDIO") == "1":
         for letter in "dpt":
             key(ord(letter))
@@ -125,7 +134,10 @@ try:
         win = wait_for("Survey crew | Scrub | 50 rigs | shadows on | 640x400")
         capture("resize")
     key(0xff1b)
-    print(proc.communicate(timeout=10)[0])
+    log=proc.communicate(timeout=10)[0]
+    print(log)
+    if os.environ.get("RIG_PAINT")=="1":
+        assert log.count("Adapter ")==2
     assert proc.returncode == 0
     if not weston:
         assert not find_window("Survey crew | Scrub | 50 rigs | shadows on | 640x400")

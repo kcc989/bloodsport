@@ -35,6 +35,7 @@ struct Surface {
     @location(4) normal: vec3f,
     @location(5) tangent: vec4f,
     @location(3) @interpolate(flat) textured: u32,
+    @location(6) @interpolate(flat) slot: u32,
 }
 fn project(p: vec3f) -> vec4f {
     let v = p - view.eye.xyz;
@@ -45,7 +46,9 @@ fn project(p: vec3f) -> vec4f {
                      dot(view.up.xyz, v) * view.up.w,
                      (z-near) * far / (far-near), z);
 }
-@vertex fn surface(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32) -> Surface {
+@vertex fn surface(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Surface {
+    let count=max(1u,view.draw.y);
+    let k=instance%count;
     let vertex = vertices[k * view.draw.x + i];
     var normal = vec3f(0);
     if (view.focus.w == 1.0 && k*view.draw.x+i < view.draw.x*view.draw.y) {
@@ -54,7 +57,7 @@ fn project(p: vec3f) -> vec4f {
     var tangent = vec4f(0);
     let index = k*view.draw.x+i;
     let activeCount = view.draw.x*view.draw.y;
-    if (view.focus.w == 2.0 && index < activeCount) {
+    if (view.focus.w >= 2.0 && index < activeCount) {
         let at = arrayLength(&vertices)-2u*activeCount+2u*index;
         normal = vertices[at].position;
         tangent = vec4f(vertices[at+1u].position,bitcast<f32>(vertices[at+1u].rgb));
@@ -62,9 +65,10 @@ fn project(p: vec3f) -> vec4f {
     let clip = project(vertex.position);
     return Surface(clip, vertex.position, unpack4x8unorm(vertex.rgb).bgr,
                    vec2f(vec2u(vertex.rgb, vertex.rgb >> 15u) & vec2u(32767u)) / 32767.0,
-                   normal, tangent, vertex.rgb >> 31u);
+                   normal, tangent, vertex.rgb >> 31u, select(8u, instance/count, i<view.draw.x && view.draw.y>0u));
 }
-fn visibility(p: vec3f) -> f32 {
+fn visibility(p: vec3f) -> f32 { return shadow_pcf(p,0.0025); }
+fn shadow_pcf(p:vec3f,bias:f32) -> f32 {
     let q = light_clip(p);
     if (view.draw.y == 0u || view.draw.z == 0u || any(abs(q.xy) >= vec2f(1.0 - 4.0 / f32(textureDimensions(shadow).x))) || q.z < 0.0 || q.z > 1.0) {
         return 1.0;
@@ -75,7 +79,7 @@ fn visibility(p: vec3f) -> f32 {
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let closest = textureLoad(shadow, pixel + vec2i(x,y), 0);
-            sum += select(0.0, 1.0, q.z - 0.0025 <= closest);
+            sum += select(0.0, 1.0, q.z - bias <= closest);
         }
     }
     return sum / 9.0;
@@ -138,7 +142,7 @@ fn morph_skin(@builtin(global_invocation_id) id: vec3u) {
     let i = id.x;
     let stride = view.draw.x;
     if (i >= stride * view.draw.y) { return; }
-    let frames = view.focus.w == 2.0;
+    let frames = view.focus.w >= 2.0;
     let start = select(0u,7u*stride,frames);
     let step = select(3u,9u,frames);
     let targets = (arrayLength(&offsets)-start)/(step*stride);
@@ -206,7 +210,7 @@ fn deform(i:u32,delta:vec3f,n:vec3f,t:vec4f) {
             if (view.focus.w == 1.0) {
                 normal += vec3f(dot(m.x.xyz,bindNormal),dot(m.y.xyz,bindNormal),dot(m.z.xyz,bindNormal))*w;
             }
-            if (view.focus.w == 2.0) {
+            if (view.focus.w >= 2.0) {
                 linear += transpose(mat3x3f(m.x.xyz,m.y.xyz,m.z.xyz))*w;
             }
             total += w;
@@ -215,7 +219,7 @@ fn deform(i:u32,delta:vec3f,n:vec3f,t:vec4f) {
     if (view.focus.w == 1.0) {
         skinned[arrayLength(&skinned)-1u-i] = Vertex(normal,0u);
     }
-    if (view.focus.w == 2.0) { write_frame(i,linear,n,t); }
+    if (view.focus.w >= 2.0) { write_frame(i,linear,n,t); }
     skinned[i] = Vertex(result / total, row.rgb);
 }
 
@@ -240,4 +244,75 @@ struct Sprite {
 @fragment fn glow(in: Sprite) -> @location(0) vec4f {
     let alpha = in.color.a*(1.0-smoothstep(0.12,1.0,length(in.coord)));
     return vec4f(in.color.rgb*alpha,alpha);
+}
+
+// Opaque material pass. The same 48-byte rows as strips are interpreted as
+// [base tint, metal], [roughness, normal scale, repeat, bands], [emission, end].
+@group(0) @binding(10) var detail: texture_2d<f32>;
+
+// Bloodshot 9cd73ba, src/linux/trace/gpu/closure.wgsl.inc (MIT).
+fn smith(v:vec3f,a:vec2f)->f32 {
+    return 2.*v.z/max(1.e-7,v.z+length(vec3f(v.xy*a,v.z)));
+}
+fn masking(cosine:f32,alpha:f32)->f32 {
+    return smith(vec3f(sqrt(saturate(1.-cosine*cosine)),0,cosine),vec2f(alpha));
+}
+// Isotropic specialization of the same GGX distribution, single scattering.
+fn reflectance(base:vec3f,n:vec3f,l:vec3f,v:vec3f,metal:f32,rough:f32)->vec3f {
+    let nl=saturate(dot(n,l));
+    let nv=saturate(dot(n,v));
+    if (nl*nv<=0.) { return vec3f(0); }
+    let h=normalize(l+v);
+    let nh=saturate(dot(n,h));
+    let alpha=max(0.0025,rough*rough);
+    let d=nh*nh*(alpha*alpha-1.)+1.;
+    let distribution=alpha*alpha/(3.14159265*d*d);
+    let f0=mix(vec3f(0.04),saturate(base),metal);
+    let f=mix(f0,vec3f(1),pow(1.-saturate(dot(h,v)),5.));
+    let spec=f*distribution*masking(nl,alpha)*masking(nv,alpha)/max(1e-7,4.*nl*nv);
+    return nl*(spec+(1.-f)*(1.-metal)*base/3.14159265);
+}
+// bm_to_srgb from Bloodshot src/shading/stamps/shader_registry.blood.
+fn encode_color(c:vec3f)->vec3f {
+    return select(1.055*pow(c,vec3f(1.0/2.4))-0.055,12.92*c,c<=vec3f(0.0031308));
+}
+@fragment fn paint(in: Surface) -> @location(0) vec4f {
+    let l=normalize(view.sun.xyz);
+    var n=normalize(cross(dpdy(in.world),dpdx(in.world)));
+    if (dot(in.normal,in.normal)>1e-5) { n=normalize(in.normal); }
+    let slope=1.-abs(dot(l,n));
+    let texel=1./f32(textureDimensions(shadow).x);
+    let visibilityFactor=shadow_pcf(in.world,texel*(view.point.x+view.point.y*slope));
+    var base=vec3f(0.085,0.14,0.22);
+    var metal=0.;
+    var rough=0.8;
+    var bands=0.;
+    var emission=vec3f(0);
+    if (in.slot<view.count) {
+        let row=view.strips[in.slot];
+        base=row.a.rgb*textureSampleLevel(atlas,filtering,in.uv,0.).rgb;
+        metal=row.a.w;
+        rough=row.b.x;
+        bands=row.b.w;
+        emission=row.color.rgb;
+        let axis=in.tangent.xyz-n*dot(n,in.tangent.xyz);
+        if (row.b.y>0. && dot(axis,axis)>1e-6 && abs(in.tangent.w)>0.001) {
+            let t=normalize(axis);
+            let b=cross(n,t)*sign(in.tangent.w);
+            let map=textureSampleLevel(detail,filtering,fract(in.uv*row.b.z),0.).xyz*2.-1.;
+            n=normalize(n*max(0.001,map.z)+row.b.y*(map.x*t+map.y*b));
+        }
+    }
+    let eye=normalize(view.eye.xyz-in.world);
+    var direct=reflectance(base,n,l,eye,metal,rough);
+    if (bands>=2.) {
+        let value=round(saturate(dot(n,l))*(bands-1.))/(bands-1.);
+        direct=base*value/3.14159265;
+    }
+    let radiance=direct*visibilityFactor*view.directional.rgb+view.radiance*base+emission;
+    let x=max(vec3f(0),radiance*view.directional.w);
+    // Linear equivalent of the existing sRGB clear color.
+    let haze=vec3f(0.003936,0.007851,0.019607);
+    let rgb=mix(x/(1.+x),haze,smoothstep(2.,6.3,length(in.world.xz)));
+    return vec4f(encode_color(rgb),1);
 }

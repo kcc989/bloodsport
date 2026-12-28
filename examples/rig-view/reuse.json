@@ -4,6 +4,8 @@
   "license": "MIT",
   "notices": ["vendor/bloodshot/LICENSE","vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
   "components": {
+    "src/linux/trace/gpu/closure.wgsl.inc": "Smith masking and isotropic GGX specialization in lit.wgsl. SHA256 d8e3e336397f204d05507856ac17434222158c7038ab923ee681d388adafe17f",
+    "src/shading/stamps/shader_registry.blood": "bm_to_srgb adapted via packages/gfx/shadow.wgsl. SHA256 326e933025c9c51e3f56636d392d5232423056906ff5cbeb22924df4e9434b34",
     "src/host/io/asset_cache.blood": "assets.load_manifest_skin and load_texture through the verified BMAS adapters, see examples/assets/COOKING.md and packages/assets/TEXTURES.md",
     "src/geometry/io/gltf3d.blood": "assets.load_skin through bloodshot-core verified GLB streams",
     "src/geometry/mesh/transform3d.blood": "Transform3D palette, application camera and placement",
@@ -103,6 +105,16 @@
     "p50": [48.812441,142.852609,354.156239],
     "p95": [112.284777,374.122967,755.403488],
     "p99": [161.080513,582.848944,1230.92404]
+  },
+  "materials": {
+    "source": "CC0 KayKit Knight above. Six original part ranges, four example finishes and a generated linear tangent map on the frames fixture.",
+    "benchmark": "RIG_LOW=1 RIG_PAINT=1 examples/rig-view/native.sh --bench",
+    "scope": "960x540 SwiftShader software Vulkan, 512 shadow on a shared cloud machine. 10 warmup then 40 measured samples per 1, 10 and 50 instances. Nearest-rank milliseconds through blocking queue completion. Stage p95s are independent.",
+    "p50": [71.69156,178.750358,344.050351],
+    "p95": [103.027261,419.657754,929.334196],
+    "p99": [130.414073,569.4859,1102.84757],
+    "prepare_p95": [0.009744,0.116306,0.067092],
+    "encode_submit_p95": [1.071986,4.28582,4.986946]
   },
   "studio": {
     "benchmark": "evidence/studio.json",

@@ -15,7 +15,7 @@ pub struct LitVertex {
 pub struct LitView {
     pub camera: Camera
     pub sun: [f32; 4]
-    /// XYZ is the shadow center. W selects flat (0), Lighting (1) or morph frames (2).
+    /// XYZ is the shadow center. W selects flat (0), Lighting (1), morph frames (2) or materials (3).
     pub focus: [f32; 4]
     pub stride: u32
     pub instances: u32

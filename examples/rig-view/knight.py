@@ -100,7 +100,17 @@ for name, parts in streams.items():
     attributes[name] = store(desc, values.tobytes())
 idx = store(dict(componentType=5123, count=len(indices), type="SCALAR"),
             np.asarray(indices, dtype="<u2").tobytes())
-frames = "--frames" in sys.argv
+paint = "--paint" in sys.argv
+frames = paint or "--frames" in sys.argv
+if paint:
+    # A small periodic dimple texture in the authored brush frame.
+    y,x = np.mgrid[0:64,0:64]*np.pi/8
+    normal_map = np.stack([.43*np.sin(x)*np.cos(y),.43*np.cos(x)*np.sin(y),
+                           np.ones_like(x)],axis=2)
+    normal_map /= np.linalg.norm(normal_map,axis=2,keepdims=True)
+    pixels = np.full((64,64,4),255,dtype="u1")
+    pixels[:,:,:3] = np.rint((normal_map+1)*127.5)
+    (out / "detail.rgba").write_bytes(pixels.tobytes())
 morph = frames or "--morph" in sys.argv
 if morph:
     # Two original mesh-local shape channels for the existing CC0 clip.
@@ -164,6 +174,6 @@ if morph:
     doc["meshes"][0]["primitives"][0]["targets"] = targets
 header = json.dumps(doc, separators=(",", ":")).encode()
 header += b" " * (-len(header) % 4)
-(out / ("frames.glb" if frames else "morph.glb" if morph else "knight-low.glb" if lod else "knight.glb")).write_bytes(
+(out / ("paint.glb" if paint else "frames.glb" if frames else "morph.glb" if morph else "knight-low.glb" if lod else "knight.glb")).write_bytes(
     struct.pack("<4sIII4s", b"glTF", 2, 28+len(header)+len(blob), len(header), b"JSON") +
     header + struct.pack("<I4s", len(blob), b"BIN\0") + blob)
