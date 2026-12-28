@@ -46,4 +46,4 @@ no display, device access or renderer.
   presentation pacing on resume. Treat hotplug and permission errors
   separately. See [host service limits](../../examples/platform-only/SERVICES.md).
 
-Before playing external bytes, follow the [recording compatibility contract](../input/COMPATIBILITY.md).
+For the optional checked format use `--pack` and `--checked`. Before playing external bytes, follow the [recording compatibility contract](../input/COMPATIBILITY.md).
