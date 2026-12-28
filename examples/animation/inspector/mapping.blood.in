@@ -69,3 +69,113 @@ pub fn sample_mapping(json:[u8],a:[u8],b:[u8],mut out:[f32]) -> u32 {
     let doc = try { std.json.decode_bytes<Correspondence>(json)? } catch { _=>return 0 }
     try { mapped(doc,a,b,mut out)? } catch { _=>0u32 }
 }
+
+// Fixture-specific reference and poles. Removing the upper arms and thighs
+// exposes motion lost between the torso and the mapped lower limbs.
+priv fn chains(doc:Correspondence,a:[u8],b:[u8],repeats:u32,strength:f32,mut out:[f32]) -> u32
+    fails { bloodshot.Error,animation.SkinError,bloodshot.RigError } {
+    let pairs = doc.pairs.view_of()
+    let q = doc.orientation.view_of()
+    if doc.schema!=1 || q.len!=4 || pairs.len!=18 || out.len!=61*3*57*5 ||
+        !(strength>=0.0 && strength<=1.0) || repeats==0 || repeats>128 { return 0 }
+    let source = assets.load_skin(a,2,0,.Some(0))?
+    let target = assets.load_skin(b,50,0,.None)?
+    if source.nodes.len()!=22 || target.nodes.len()!=57 { return 0 }
+    let empty = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
+    let src = [empty;22]
+    let rest = [empty;57]
+    let sample = [empty;22]
+    let pose = [empty;57]
+    let world = [bloodshot.Transform3D {};57]
+    let reference = [bloodshot.Transform3D {};57]
+    let input = [bloodshot.Transform3D {};22]
+    let palette = [bloodshot.Transform3D {};41]
+    let scratch = [animation.ProjectionSlot {};57]
+    let links = [animation.RetargetLink { source:0,target:0 };18]
+    let reduced = [animation.RetargetLink { source:0,target:0 };14]
+    let orientation = bloodshot.RigidQuat { x:q[0],y:q[1],z:q[2],w:q[3] }
+    let before = std.perf.heap_allocs()
+    for i in 0..22 {
+        let n = source.nodes[i]
+        src[i] = animation.LocalPose { translation:n.local.origin,rotation:n.rotation,scale:n.scale }
+    }
+    animation.sample_locals(target,0.0,mut rest)?
+    animation.bind_bones(source,target,pairs,orientation,doc.units,mut links)?
+    let used = 0u64
+    for l in links {
+        if l.target!=9 && l.target!=16 && l.target!=25 && l.target!=29 {
+            if used>=14 { return 0 }
+            reduced[used] = l
+            used += 1
+        }
+    }
+    if used!=14 { return 0 }
+    // The bind sample is independent of the clip's first key.
+    animation.pose_skin(source,src,mut input,mut palette)?
+    animation.pose_skin(target,rest,mut reference,mut palette)?
+    animation.retarget(src,src,rest,reduced,mut pose)?
+    animation.project_rotations(input,target,reduced,orientation,mut pose,mut scratch)?
+    animation.pose_skin(target,pose,mut world,mut palette)?
+    for i in 0..57 {
+        let a0 = world[i]
+        let b0 = reference[i]
+        if !(a0.origin.sub(b0.origin).length()<0.00001 && a0.x.sub(b0.x).length()<0.00001 &&
+            a0.y.sub(b0.y).length()<0.00001 && a0.z.sub(b0.z).length()<0.00001) { return 0 }
+    }
+    let markers = [animation.Marker { time:source.duration*0.5,id:10 },
+        animation.Marker { time:source.duration,id:11 }]
+    let previous = 0.0f32
+    let seen = 0u64
+    for tick in 0u64..61u64 {
+        let now = source.duration*(tick.to_f32()/60.0)
+        let span = animation.marker_span(markers,source.duration,previous,now,tick==0)?
+        if span.first!=seen { return 0 }
+        seen = span.end
+        previous = now
+        animation.sample_locals(source,now,mut sample)?
+        animation.pose_skin(source,sample,mut input,mut palette)?
+        animation.retarget(src,sample,rest,links,mut pose)?
+        animation.pose_skin(target,pose,mut reference,mut palette)?
+        animation.retarget(src,sample,rest,reduced,mut pose)?
+        for panel in 0u64..3u64 {
+            if panel==1 {
+                for _ in 0..repeats.to_u64() {
+                    animation.project_rotations(input,target,reduced,orientation,mut pose,mut scratch)?
+                }
+            }
+            animation.pose_skin(target,pose,mut world,mut palette)?
+            if panel==2 && strength>0.0 {
+                for upper in [9u64,16u64,25u64,29u64] {
+                    let tip = upper-2
+                    let hand = upper<20
+                    let end = if hand { tip-1 } else { tip }
+                    let offset = if hand { target.nodes[end].local } else { bloodshot.Transform3D {} }
+                    let limb = animation.Limb { upper,lower:upper-1,tip:animation.Socket { node:tip,offset } }
+                    let goal = world[end].origin.lerp(reference[end].origin,strength)
+                    let pole = reference[upper-1].origin
+                    let _ = animation.plant(target,limb,goal,pole,mut pose,mut world,mut palette)?
+                }
+            }
+            for i in 0u64..57u64 {
+                let k = ((tick*3+panel)*57+i)*5
+                let v = world[i].origin
+                out[k] = v.x
+                out[k+1] = v.y
+                out[k+2] = v.z
+                out[k+3] = -1.0
+                if target.nodes[i].parent is .Some(p) { out[k+3] = p.to_f32() }
+                out[k+4] = std.f32.max(world[i].x.sub(reference[i].x).length(),
+                    world[i].y.sub(reference[i].y).length())
+            }
+        }
+    }
+    assert std.perf.heap_allocs()==before
+    if seen==2 { 14u32 } else { 0u32 }
+}
+
+@export("sample_chains")
+pub fn sample_chains(json:[u8],a:[u8],b:[u8],repeats:u32,strength:f32,mut out:[f32]) -> u32 {
+    if json.len==0 || json.len>4096 { return 0 }
+    let doc = try { std.json.decode_bytes<Correspondence>(json)? } catch { _=>return 0 }
+    try { chains(doc,a,b,repeats,strength,mut out)? } catch { _=>0u32 }
+}
