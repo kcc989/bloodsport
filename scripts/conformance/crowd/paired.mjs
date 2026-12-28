@@ -4,7 +4,7 @@ import {readFileSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
-import {bridge,reader} from "./solver.mjs";
+import {bridge,reader,modes,crossings} from "./solver.mjs";
 
 const root = process.argv[2], output = process.argv[3];
 const build = JSON.parse(readFileSync(join(root,"build.json")));
@@ -65,7 +65,7 @@ function client(mode) {
       const t3 = now();
       assert.ok(advanced && sampled && pose && placed);
       assert.equal(bytes(view,112).readUInt32LE(100),n);
-      assert.equal(host.calls,[201,152,52][mode]);
+      assert.equal(host.calls,crossings[mode]);
       if (tick >= warmup) rows.push({step_us:(t1-t)*1000, read_us:(t2-t1)*1000,
         pose_us:(t3-t2)*1000, simulation_us:(t3-t)*1000, solver_calls:host.calls,
         blood_allocs:Number(app.crowd_allocs()-blood), rust_requests:solver.crowd_requests()-rust});
@@ -87,28 +87,28 @@ function summarize(rows) {
   return stats;
 }
 
-const clients = [client(0),client(1),client(2)];
-const [scalar, spatial, bulk] = clients;
+const clients = modes.map((_,i)=>client(i));
+const [scalar, ...others] = clients;
 function compare(field,label) {
   const first = Buffer.from(scalar[field]());
-  for (const other of [spatial,bulk]) assert.ok(first.equals(other[field]()),label);
+  for (const other of others) assert.ok(first.equals(other[field]()),label);
   return first;
 }
 try {
   const initial = compare("save","initial save");
   for (let tick=0; tick<ticks; tick++) {
     // Rotate execution order. Leave all comparisons outside the timers.
-    for (let i=0;i<3;i++) clients[(tick+i)%3].step(tick);
+    for (let i=0;i<clients.length;i++) clients[(tick+i)%clients.length].step(tick);
     for (const field of ["travel","roots","palette"]) compare(field,field+" at "+tick);
   }
   const final = compare("save","final save");
   assert.notEqual(hash(initial),hash(final));
   const report = {build, node:process.version, platform:process.platform, arch:process.arch,
     ticks,warmup,initial_sha256:hash(initial),final_sha256:hash(final),final_bytes:final.length,
-    palette_sha256:hash(scalar.palette()), scalar:summarize(scalar.rows),spatial:summarize(spatial.rows),
-    bulk:summarize(bulk.rows)};
+    palette_sha256:hash(scalar.palette()),
+    ...Object.fromEntries(modes.map((name,i)=>[name,summarize(clients[i].rows)]))};
   writeFileSync(output,JSON.stringify(report,null,2)+"\n",{flag:"wx"});
-  console.log(report.final_sha256,report.scalar,report.spatial,report.bulk);
+  console.log(report.final_sha256,...modes.map(name=>report[name]));
 } finally {
   for (const c of clients) c.close();
 }

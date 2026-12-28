@@ -17,7 +17,7 @@ from playwright.sync_api import sync_playwright
 
 
 PROFILES = json.loads(Path(__file__).with_name("profiles.json").read_text())
-CALLS = {"scalar": 201, "spatial": 152, "bulk": 52}
+CALLS = {"scalar": 201, "spatial": 152, "bulk": 52, "vectors": 126}
 
 
 class Handler(SimpleHTTPRequestHandler):

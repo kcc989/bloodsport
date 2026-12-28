@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import unittest
 
-from repeat import combine
+from repeat import MODES, combine
 from run import PROFILES, summarize
 
 
@@ -43,6 +43,39 @@ class ReportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bridge"):
             summarize(case, 60, False, mode="bulk")
 
+    def test_gather_receipt(self):
+        def read(name):
+            return json.loads(Path(__file__).with_name(name).read_text())
+
+        cpu, browser, single = map(read, ("vectors-linux.json", "vectors-web.json", "gather-reference.json"))
+        self.assertEqual(cpu["build"], browser["build"])
+        self.assertEqual(single["build"], browser["build"])
+        self.assertEqual(single["mode"], "bulk")
+        self.assertEqual(single["count"], 60)
+        self.assertEqual(single["totals"]["bytes"], single["count"] * 98576)
+        for mode, count in zip(MODES, (201, 152, 52, 126), strict=True):
+            self.assertEqual(browser[mode]["solver_calls"]["max"], count)
+            self.assertEqual(browser[mode]["blood_allocs"]["max"], 0)
+
+    def test_vector_counts(self):
+        self.data["mode"] = "vectors"
+        for row in self.data["samples"]:
+            row["solver_calls"] = 126
+        summarize(self.data, 60, False, mode="vectors")
+        self.data["samples"][0]["solver_calls"] = 201
+        with self.assertRaisesRegex(ValueError, "bridge"):
+            summarize(self.data, 60, False, mode="vectors")
+
+    def test_four_modes(self):
+        data = json.loads(Path(__file__).with_name("vectors-linux.json").read_text())
+        samples = data.pop("runs")
+        ranges = data.pop("p95_ranges")
+        self.assertEqual(set(ranges), set(MODES))
+        self.assertEqual(len(samples), 5)
+        self.assertEqual(combine([dict(**data, **s) for s in samples])["p95_ranges"], ranges)
+        for sample in samples:
+            self.assertEqual(sample["vectors"]["solver_calls"]["max"], 126)
+
     def test_repeat(self):
         data = json.loads(Path(__file__).with_name("bulk-linux.json").read_text())
         samples = data.pop("runs")
@@ -50,10 +83,10 @@ class ReportTest(unittest.TestCase):
         for r in runs:
             del r["p95_ranges"]
         self.assertEqual(len(runs), 5)
-        self.assertEqual(combine(runs)["p95_ranges"], data["p95_ranges"])
+        self.assertEqual(combine(runs, modes=data["p95_ranges"])["p95_ranges"], data["p95_ranges"])
         runs[3]["final_sha256"] = "changed"
         with self.assertRaisesRegex(ValueError, "final state"):
-            combine(runs)
+            combine(runs, modes=data["p95_ranges"])
 
     def test_backend_and_measurements(self):
         with self.assertRaisesRegex(ValueError, "non-Apple"):

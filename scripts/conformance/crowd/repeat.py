@@ -6,21 +6,21 @@ from statistics import median
 import subprocess
 from tempfile import TemporaryDirectory
 
-MODES = ("scalar", "spatial", "bulk")
+MODES = ("scalar", "spatial", "bulk", "vectors")
 FIELDS = ("step_us", "read_us", "pose_us", "simulation_us")
 
 
-def combine(runs):
+def combine(runs, modes=MODES):
     """Show run-to-run spread, without pooling unlike workloads or discarding outliers."""
     first = runs[0]
-    shared = {key: value for key, value in first.items() if key not in MODES}
+    shared = {key: value for key, value in first.items() if key not in modes}
     samples = []
     for run in runs:
-        if shared != {key: value for key, value in run.items() if key not in MODES}:
+        if shared != {key: value for key, value in run.items() if key not in modes}:
             raise ValueError("inputs, environment or final state changed")
-        samples.append({mode: run[mode] for mode in MODES})
+        samples.append({mode: run[mode] for mode in modes})
     ranges = {}
-    for mode in MODES:
+    for mode in modes:
         ranges[mode] = {}
         for field in FIELDS:
             values = [sample[mode][field]["p95"] for sample in samples]

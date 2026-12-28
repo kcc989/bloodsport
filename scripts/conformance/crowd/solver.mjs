@@ -1,5 +1,8 @@
 // Every client has separate Blood and solver memories. Count the actual
 // imports used by the application and export trusted save bytes after timing.
+export const modes = ["scalar","spatial","bulk","vectors"];
+export const crossings = [201,152,52,126];
+
 export function bridge(solver) {
   const env = {};
   let calls = 0;
@@ -8,7 +11,6 @@ export function bridge(solver) {
   }
   return {
     env, solver,
-    positions(world) { calls++; return solver.crossing_positions(world,50); },
     reset() { calls = 0; },
     get calls() { return calls; },
     save(app, state) {
@@ -26,16 +28,19 @@ export function bridge(solver) {
 export function reader(host, app, state, travel, mode) {
   if (mode !== 2) return tick => app.crowd_read(state,50,tick,travel,50,mode);
   const solver = host.solver;
-  if (solver.crossing_abi?.() !== 65536) throw Error("unsupported position ABI");
+  if (solver.bsp_gather_abi?.() !== 65536) throw Error("unsupported position ABI");
   const world = app.crowd_ids(state,50,travel,50);
   if (!world) throw Error("runner IDs unavailable");
+  // The app closes its world in finally, releasing the bound list too.
+  const token = solver.bsp_gather_begin(world,50,3);
+  if (!token) throw Error("unable to allocate position list");
   const ids = new Uint32Array(app.memory.buffer,travel,50);
   for (let i=0;i<50;i++) {
-    if (!solver.crossing_bind(i,ids[i])) throw Error("invalid runner ID");
+    if (!solver.bsp_gather_bind(world,token,i,ids[i])) throw Error("invalid runner ID");
   }
   return tick => {
-    const ptr = host.positions(world) >>> 0;
-    if (!ptr) return 0;
+    const ptr = host.env.bsp_gather_read(world,token,50,3) >>> 0;
+    if (!ptr) throw Error("gather failed: " + solver.bsp_gather_status(world,token));
     new Uint8Array(app.memory.buffer,travel+200,600)
       .set(new Uint8Array(solver.memory.buffer,ptr,600));
     return app.crowd_read(state,50,tick,travel,200,2);
