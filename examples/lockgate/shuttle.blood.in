@@ -1,0 +1,127 @@
+
+/// One writer, one pending edit. No solver steps or other readers during
+/// exchange. The caller supplies polling cadence and expiry in 20 ms steps.
+/// Rows record pre-step poses. Event 1 turns back and requests the next
+/// grade, 2 defers, 3 rejects a duplicate, 4 commits, 5 expires, 6 finishes.
+@export("lockgate_shuttle")
+pub fn shuttle(base:u32,rejected:u32,first:u32,second:u32,original:[u8],up:[u8],down:[u8],
+               cadence:u32,expiry:u32,look:f32,mut trace:[f32]) -> i32 needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+    if !(look>=0.0 && look<=1.0) || cadence<1 || cadence>50 || expiry<1 || expiry>800 || trace.len()!=48000 {return 0}
+    let .Some(r)=terrain_routes(base,original) else {return 0}
+    defer {close(r)}
+    let .Some(w)=physics.World.create(physics.Vector {y: -9.81}) else {return 0}
+    defer {let _=w.close()}
+    let slope=0.125f32
+    let active=slope
+    let floors:Vec<physics.Body>=[]
+    let bodies:Vec<physics.Body>=[]
+    let actors:Vec<physics.Collider>=[]
+    let normals=Vec.filled(3,physics.Vector {})
+    let feet=Vec.filled(3,at(0.0,0.0))
+    let edges=[0.0f32,8.0f32,12.0f32,20.0f32]
+    for i in 0..3 {
+        let .Some(floor)=panel(w,slope,edges[i],edges[i+1]) else {return 0}
+        floors.push(floor)
+        let a=bloodsport.nav.Position {x:2.0,y:0.25,z:lane(i)}
+        let b=bloodsport.nav.Position {x:18.0,y:2.25,z:lane(i)}
+        if !ground(mut r,i,a,b) {return 0}
+        let .Some(body)=w.add(physics.Description {
+            motion:.Dynamic,position:physics.Vector {x:a.x,y:a.y+0.72,z:a.z},
+            shape:.CapsuleY {radius:0.2,half_segment:0.5},membership:4,
+            material:physics.Material {friction:0.0}
+        }) else {return 0}
+        if !w.set_locks(body,physics.AxisLocks {rotation_x:true,rotation_y:true,rotation_z:true}) {return 0}
+        let .Some(actor)=w.collider_at(body,0) else {return 0}
+        bodies.push(body)
+        actors.push(actor)
+    }
+    let revision=0u32
+    let pending=false
+    let requested=0u64
+    let retry=false
+    for t in 0..2400 {
+        let row=t*20
+        let occupied=0u32
+        let arrived=true
+        for i in 0..3 {
+            let .Some(p)=w.position(bodies[i]) else {return 0}
+            let .Some(v)=w.velocity(bodies[i]) else {return 0}
+            let grade_here=if p.x<8.0 {slope} else {active}
+            let lift=0.5+0.2*std.f32.sqrt(1.0+grade_here*grade_here)
+            feet[i]=bloodsport.nav.Position {x:p.x,y:p.y-lift,z:p.z}
+            if p.x+0.2>=8.0 {occupied+=1}
+            if (p.x-18.0).abs()>0.05 || (p.z-lane(i)).abs()>0.1 || normals[i].y==0.0 || v.x.abs()>0.25 {
+                arrived=false
+            }
+            let j=row+5+i*5
+            trace[j]=p.x
+            trace[j+1]=p.y
+            trace[j+2]=p.z
+            trace[j+3]=normals[i].y
+            trace[j+4]=v.x
+            for k in 0..i {
+                if w.pair(bodies[i],bodies[k])==.Contact {trace[row+3]+=1.0}
+            }
+            if !inspect(mut r,i,false) {return 0}
+        }
+        trace[row]=revision.to_f32()
+        trace[row+2]=occupied.to_f32()
+        if !pending && arrived {
+            if revision==2 {trace[row+1]=6.0; return 1}
+            for i in 0..3 {
+                let goal=bloodsport.nav.Position {x:3.0,y:0.375,z:lane(i)}
+                if !change_exit(mut r,i,feet[i],goal,goal,false) {return 0}
+            }
+            pending=true
+            requested=t
+            trace[row+1]=1.0
+        } else if pending {
+            let age=t-requested
+            trace[row+4]=age.to_f32()
+            if age>=expiry.to_u64() {trace[row+1]=5.0; return 2}
+            if age%cadence.to_u64()==0 {
+                if occupied>0 {
+                    trace[row+1]=2.0
+                } else {
+                    let inject=revision==0 && !retry
+                    let key=if inject {rejected} else if revision==0 {first} else {second}
+                    let after=if revision==0 {0.25f32} else {-0.125f32}
+                    let .Some(left)=w.collider_at(floors[1],0) else {return 0}
+                    let .Some(right)=w.collider_at(floors[2],0) else {return 0}
+                    let outcome=exchange(w,mut floors,mut r,feet,slope,after,key,if revision==0 {up} else {down},
+                        if inject {2} else {1})
+                    if outcome!=(if inject {2} else {1}) || (w.collider_mass(left) is .Some)!=inject ||
+                       (w.collider_mass(right) is .Some)!=inject {return 0}
+                    if inject {
+                        retry=true
+                        trace[row+1]=3.0
+                    } else {
+                        revision+=1
+                        active=after
+                        pending=false
+                        trace[row+1]=4.0
+                    }
+                }
+            }
+        }
+        for i in 0..3 {
+            let .Some(route)=aim(mut r,i,feet[i]) else {return 0}
+            if normals[i].y==0.0 {continue}
+            let .Some(v)=w.velocity(bodies[i]) else {return 0}
+            let limits=bloodsport.nav.SpeedLimits {speed:3.0-i.to_f32()*0.5,acceleration:10.0}
+            // These authored lanes are straight and clear. Carry speed
+            // through nearby intermediate tile corners on this strip.
+            let dx=route.target.x-feet[i].x
+            if look>0.0 && route.corners>2 && (if pending {-dx} else {dx})<look {
+                dx=(if pending {3.0f32} else {18.0f32})-feet[i].x
+            }
+            if grade_drive(w,bodies[i],normals[i],v,dx,route.target.z-feet[i].z,
+                     limits,0.0,false,false) is .None {return 0}
+        }
+        if !w.step(0.02,2) {return 0}
+        for i in 0..3 {
+            if !support_normal(w,floors,false,bodies[i],actors[i],mut normals[i]) {return 0}
+        }
+    }
+    3
+}

@@ -520,5 +520,7 @@ priv fn terrain_line(mut r:Routes,i:u64,mut line:[f32]) -> bool needs {bloodspor
 }
 
 priv fn retire_grade(mut r:Routes) -> bool needs {bloodsport.nav.Detour} {
-    r.mesh.close() && (r.paths.len()==0 || inspect(mut r,0,true))
+    if !r.mesh.close() {return false}
+    for i in 0..r.paths.len() {if !inspect(mut r,i,true) {return false}}
+    true
 }
