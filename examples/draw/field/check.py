@@ -125,6 +125,8 @@ with sync_playwright() as p:
     }""")
     from graph_test import verify
     verify(page,out,f"http://127.0.0.1:{server.server_port}/")
+    import press_test
+    press_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
     assert not errors,errors
     browser.close()
 server.shutdown()

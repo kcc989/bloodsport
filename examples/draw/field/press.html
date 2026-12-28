@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Overprint</title>
+<link rel="icon" href="data:,">
+<style>
+body {background:#0c172a;color:#fff5df;margin:0;font:14px system-ui}
+main {width:min(512px,94vw);margin:5vh auto}
+header,footer {display:flex;gap:8px;align-items:center;justify-content:space-between;margin:18px 0;flex-wrap:wrap}
+canvas {display:block;width:100%;outline:1px solid #284569}
+button {color:inherit;font:inherit;background:none;border:1px solid #22bba4;padding:6px 10px;border-radius:6px}
+output {color:#ffd982;font:13px monospace}
+strong {font-size:20px;margin-right:auto}
+</style>
+<main><header><strong>Overprint</strong><button id="mip">Next mip</button><button id="stencil">Invert mask</button></header>
+<canvas width="512" height="320"></canvas>
+<footer><output>Loading</output><div>Save
+<button data-id="3">Storage</button> <button data-id="4">Uniforms</button> <button data-id="19">Image</button></div></footer></main>
+<script type="module" src="press.js"></script>

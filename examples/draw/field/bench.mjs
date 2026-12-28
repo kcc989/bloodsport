@@ -49,3 +49,15 @@ measure("graph",graph);
 w.blood_free(colors,1088);
 w.blood_free(passes,768);
 w.blood_free(resources,2048);
+
+const pool=w.blood_alloc(2048,16),records=w.blood_alloc(896,16),mips=w.blood_alloc(160,16);
+new Uint8Array(w.memory.buffer,pool,2048).fill(0);
+new Uint8Array(w.memory.buffer,mips,160).fill(0);
+function press(phase,index) {
+  const n=w.press_plan(records,28,mips,40,phase,index%3,index&1);
+  if (!w.tile_validate(pool,64,records,n,mips,phase===0?160:phase===1?4:0,3)) throw Error("Invalid transfers");
+}
+measure("press",press);
+w.blood_free(mips,160);
+w.blood_free(records,896);
+w.blood_free(pool,2048);

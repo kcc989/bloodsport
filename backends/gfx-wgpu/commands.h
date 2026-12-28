@@ -15,7 +15,7 @@ typedef struct {
   WGPUComputePipeline compute;
   WGPURenderPipeline render;
   WGPUBindGroup group;
-  bool dynamic;
+  uint32_t dynamic,windows[2];
 } GfxObject;
 typedef struct {
   WGPUDevice device;
@@ -45,17 +45,20 @@ static inline void gfx_commands_close(GfxCommands *ctx) {
   *ctx=(GfxCommands){0};
 }
 
-// The dynamic profile has one vec4 uniform at binding zero.
-static inline WGPUPipelineLayout gfx_uniform_layout(WGPUDevice device) {
-  WGPUBindGroupLayoutEntry entry=WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
-  entry.visibility=WGPUShaderStage_Vertex|WGPUShaderStage_Fragment;
-  entry.buffer=WGPU_BUFFER_BINDING_LAYOUT_INIT;
-  entry.buffer.type=WGPUBufferBindingType_Uniform;
-  entry.buffer.hasDynamicOffset=true;
-  entry.buffer.minBindingSize=16;
+static inline WGPUPipelineLayout gfx_uniform_layout(WGPUDevice device,const GfxObject *p) {
+  WGPUBindGroupLayoutEntry entries[2];
+  for (uint32_t i=0;i<p->dynamic;i++) {
+    entries[i]=WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+    entries[i].binding=i;
+    entries[i].visibility=WGPUShaderStage_Vertex|WGPUShaderStage_Fragment;
+    entries[i].buffer=WGPU_BUFFER_BINDING_LAYOUT_INIT;
+    entries[i].buffer.type=WGPUBufferBindingType_Uniform;
+    entries[i].buffer.hasDynamicOffset=true;
+    entries[i].buffer.minBindingSize=p->windows[i];
+  }
   WGPUBindGroupLayoutDescriptor group=WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
-  group.entryCount=1;
-  group.entries=&entry;
+  group.entryCount=p->dynamic;
+  group.entries=entries;
   WGPUBindGroupLayout layout=wgpuDeviceCreateBindGroupLayout(device,&group);
   if (!layout) return NULL;
   WGPUPipelineLayoutDescriptor desc=WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
@@ -71,11 +74,12 @@ static inline WGPURenderPassEncoder gfx_begin_render(GfxCommands *ctx,WGPUComman
   const uint32_t *a=op->args;
   WGPURenderPassColorAttachment colors[2];
   WGPURenderPassDescriptor d=WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-  d.colorAttachmentCount=a[0]?2:1;
+  d.colorAttachmentCount=a[0] && !(a[2]&64)?2:1;
   d.colorAttachments=colors;
   for (unsigned i=0;i<d.colorAttachmentCount;i++) {
     uint32_t id=i?a[0]:op->id, flags=a[2]>>(2*i),c=a[3+i];
     colors[i]=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+    if (a[2]&64) colors[i].resolveTarget=ctx->objects[a[0]%64].view;
     colors[i].view=id?ctx->objects[id%64].view:output;
     colors[i].loadOp=flags&1?WGPULoadOp_Load:WGPULoadOp_Clear;
     colors[i].storeOp=flags&2?WGPUStoreOp_Discard:WGPUStoreOp_Store;
@@ -86,6 +90,11 @@ static inline WGPURenderPassEncoder gfx_begin_render(GfxCommands *ctx,WGPUComman
     depth.view=ctx->objects[a[1]%64].view;
     depth.depthLoadOp=a[2]&16?WGPULoadOp_Load:WGPULoadOp_Clear;
     depth.depthStoreOp=a[2]&32?WGPUStoreOp_Discard:WGPUStoreOp_Store;
+    if (a[2]&128) {
+      depth.stencilLoadOp=depth.depthLoadOp;
+      depth.stencilStoreOp=depth.depthStoreOp;
+      depth.stencilClearValue=a[4];
+    }
     memcpy(&depth.depthClearValue,&a[5],sizeof(float));
     d.depthStencilAttachment=&depth;
   }
@@ -133,6 +142,15 @@ static inline bool gfx_make_pipeline(GfxCommands *ctx,GfxObject *obj,WGPUStringV
     depth.format=WGPUTextureFormat_Depth32Float;
     depth.depthWriteEnabled=WGPUOptionalBool_True;
     depth.depthCompare=WGPUCompareFunction_Less;
+    if (a[4]&384) {
+      depth.format=WGPUTextureFormat_Depth24PlusStencil8;
+      depth.stencilFront.compare=a[4]&128?WGPUCompareFunction_Always:WGPUCompareFunction_Equal;
+      depth.stencilFront.passOp=a[4]&128?WGPUStencilOperation_Replace:WGPUStencilOperation_Keep;
+      depth.stencilBack=depth.stencilFront;
+      depth.stencilReadMask=255;
+      depth.stencilWriteMask=a[4]&128?255:0;
+    }
+    if (a[4]&64) d.multisample.count=4;
     if (a[4]&1) d.depthStencil=&depth;
     if (a[4]&2) d.primitive.cullMode=WGPUCullMode_Back;
     WGPUBlendState blend=WGPU_BLEND_STATE_INIT;
@@ -144,7 +162,10 @@ static inline bool gfx_make_pipeline(GfxCommands *ctx,GfxObject *obj,WGPUStringV
     frag.targets=targets;
     obj->dynamic=(a[4]&32)!=0;
     if (obj->dynamic) {
-      d.layout=gfx_uniform_layout(ctx->device);
+      obj->windows[0]=a[5]?16*(a[5]&65535):16;
+      obj->windows[1]=16*(a[5]>>16);
+      if (obj->windows[1]) obj->dynamic=2;
+      d.layout=gfx_uniform_layout(ctx->device,obj);
       if (!d.layout) {wgpuShaderModuleRelease(module); return false;}
     }
     d.fragment=&frag;
@@ -167,7 +188,7 @@ static inline bool gfx_make_group(GfxCommands *ctx,GfxObject *obj,const uint32_t
     entries[j]=WGPU_BIND_GROUP_ENTRY_INIT;
     entries[j].binding=j;
     entries[j].buffer=r->buffer;
-    if (p->dynamic) entries[j].size=16;
+    if (p->dynamic) entries[j].size=p->windows[j];
     entries[j].textureView=r->view;
     entries[j].sampler=r->sampler;
     d.entryCount++;
@@ -199,7 +220,7 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
   WGPUDevice device=ctx->device;
   WGPUCommandEncoder enc=NULL;
   WGPURenderPassEncoder active=NULL;
-  uint32_t offset=0;
+  uint32_t offsets[2]={0};
   const uint8_t *bytes=payload;
   for (size_t i=0;i<count-1;i++) {
     unsigned code=ops[i].code,k=ops[i].id%64;
@@ -211,7 +232,7 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
         d.size=a[0];
         const WGPUBufferUsage usage[]={WGPUBufferUsage_Storage,WGPUBufferUsage_Uniform,
                                        WGPUBufferUsage_Vertex,WGPUBufferUsage_Index};
-        d.usage=WGPUBufferUsage_CopyDst|usage[a[1]];
+        d.usage=WGPUBufferUsage_CopyDst|WGPUBufferUsage_CopySrc|usage[a[1]];
         obj->buffer=wgpuDeviceCreateBuffer(device,&d);
         if (!obj->buffer) goto fail;
         break;
@@ -219,10 +240,18 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
       case 2: {
         WGPUTextureDescriptor d=WGPU_TEXTURE_DESCRIPTOR_INIT;
         d.dimension=WGPUTextureDimension_2D;
-        d.format=a[3]==2?WGPUTextureFormat_Depth32Float:WGPUTextureFormat_RGBA8Unorm;
+        const WGPUTextureFormat formats[]={WGPUTextureFormat_RGBA8Unorm,WGPUTextureFormat_BGRA8Unorm,
+                                          WGPUTextureFormat_RGBA8UnormSrgb,WGPUTextureFormat_R8Unorm};
+        d.format=a[3]==2?WGPUTextureFormat_Depth32Float:formats[a[4]&255];
+        d.mipLevelCount=1+(a[4]>>8);
+        if (a[3]==4) d.sampleCount=4;
+        if (a[3]==5) {
+          d.format=WGPUTextureFormat_Depth24PlusStencil8;
+          d.sampleCount=a[2];
+        }
         d.size=(WGPUExtent3D){a[0],a[1],1};
-        d.usage=a[3]==2?WGPUTextureUsage_RenderAttachment:WGPUTextureUsage_TextureBinding|
-          (a[3]==3?WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopySrc:
+        d.usage=a[3]==2 || a[3]>=4?WGPUTextureUsage_RenderAttachment:WGPUTextureUsage_TextureBinding|
+          (a[3]==3?WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopySrc|WGPUTextureUsage_CopyDst:
            a[3]==1?WGPUTextureUsage_StorageBinding|WGPUTextureUsage_CopySrc:WGPUTextureUsage_CopyDst);
         obj->texture=wgpuDeviceCreateTexture(device,&d);
         if (!obj->texture) goto fail;
@@ -232,8 +261,17 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
         WGPUTexelCopyTextureInfo dest=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
         dest.texture=obj->texture;
         WGPUTexelCopyBufferLayout layout=WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-        layout.bytesPerRow=4*a[0];
-        wgpuQueueWriteTexture(ctx->queue,&dest,bytes+a[2],4*a[0]*a[1],&layout,&d.size);
+        WGPUExtent3D extent=d.size;
+        const uint8_t *src=bytes+a[2];
+        for (unsigned level=0;level<d.mipLevelCount;level++) {
+          dest.mipLevel=level;
+          layout.bytesPerRow=(d.format==WGPUTextureFormat_R8Unorm?1:4)*extent.width;
+          size_t size=layout.bytesPerRow*extent.height;
+          wgpuQueueWriteTexture(ctx->queue,&dest,src,size,&layout,&extent);
+          src+=size;
+          if (extent.width>1) extent.width/=2;
+          if (extent.height>1) extent.height/=2;
+        }
         break;
       }
       case 3: {
@@ -256,7 +294,7 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
       case 13:
         if (!enc) enc=wgpuDeviceCreateCommandEncoder(device,NULL);
         if (!enc || !(active=gfx_begin_render(ctx,enc,output,&ops[i]))) goto fail;
-        offset=0;
+        offsets[0]=offsets[1]=0;
         continue;
       case 14:
         wgpuRenderPassEncoderEnd(active);
@@ -270,7 +308,26 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
         wgpuRenderPassEncoderSetScissorRect(active,a[0],a[1],a[2],a[3]);
         continue;
       case 17:
-        offset=ops[i].id;
+        offsets[0]=ops[i].id;
+        offsets[1]=a[0];
+        continue;
+      case 20: wgpuRenderPassEncoderSetStencilReference(active,ops[i].id); continue;
+      case 21: {
+        if (!enc) enc=wgpuDeviceCreateCommandEncoder(device,NULL);
+        if (!enc) goto fail;
+        WGPUTexelCopyTextureInfo src=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        WGPUTexelCopyTextureInfo dst=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        src.texture=obj->texture;
+        dst.texture=ctx->objects[a[0]%64].texture;
+        WGPUExtent3D extent={ctx->slots[k].args[0],ctx->slots[k].args[1],1};
+        wgpuCommandEncoderCopyTextureToTexture(enc,&src,&dst,&extent);
+        continue;
+      }
+      case 18: case 19:
+        if (!enc) enc=wgpuDeviceCreateCommandEncoder(device,NULL);
+        if (!enc) goto fail;
+        if (code==18) wgpuCommandEncoderClearBuffer(enc,obj->buffer,a[0],a[1]);
+        else wgpuCommandEncoderCopyBufferToBuffer(enc,obj->buffer,a[0],ctx->objects[a[2]%64].buffer,a[3],a[1]);
         continue;
       case 8: case 9: case 12: {
         if (!enc) enc=wgpuDeviceCreateCommandEncoder(device,NULL);
@@ -290,7 +347,7 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
           WGPURenderPassEncoder pass=active?active:gfx_begin_render(ctx,enc,output,&implicit);
           if (!pass) goto fail;
           wgpuRenderPassEncoderSetPipeline(pass,p->render);
-          wgpuRenderPassEncoderSetBindGroup(pass,0,obj->group,p->dynamic?1:0,p->dynamic?&offset:NULL);
+          wgpuRenderPassEncoderSetBindGroup(pass,0,obj->group,p->dynamic,p->dynamic?offsets:NULL);
           if (code==12) {
             if (a[3]) wgpuRenderPassEncoderSetBindGroup(pass,1,ctx->objects[a[3]%64].group,0,NULL);
             wgpuRenderPassEncoderSetVertexBuffer(pass,0,ctx->objects[a[0]%64].buffer,0,WGPU_WHOLE_SIZE);
@@ -339,4 +396,10 @@ static inline WGPUTexture gfx_storage_source(const GfxCommands *ctx,uint32_t id)
   const gfx_Command *slot=&ctx->slots[id%64];
   if (slot->id!=id || slot->code!=2 || slot->args[3]!=1 || !slot->args[5]) return NULL;
   return ctx->objects[id%64].texture;
+}
+
+// A stale handle cannot borrow a replacement allocation in the same slot.
+static inline WGPUBuffer gfx_buffer_source(const GfxCommands *ctx,uint32_t id) {
+  const gfx_Command *slot=&ctx->slots[id%64];
+  return slot->code==1 && slot->id==id?ctx->objects[id%64].buffer:NULL;
 }
