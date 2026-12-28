@@ -22,7 +22,7 @@ pub fn read_skin_map(info:SkinMaterial,slot:str,json:[u8]) -> TextureManifest fa
 
 priv fn check_maps(info:SkinMaterial) fails { bloodshot.Error } {
     if info.schema==1 && info.maps.len()==0 { return }
-    if info.schema!=2 || info.maps.len()>3 || (info.maps.len()>0 && !info.has_uv0) {
+    if (info.schema!=2 && info.schema!=3) || info.maps.len()>3 || (info.maps.len()>0 && !info.has_uv0) {
         fail surface_error("skin map: invalid profile")
     }
     for i in 0..info.maps.len() {

@@ -1,6 +1,7 @@
 # Offline mesh and clip import
 
 See the [installed application](import/README.md) for the optional versioned skin material companion with base color, normal, packed ORM and emissive images.
+See [full-rig import](import/README.md#full-eight-mesh-rig-and-facial-animation) for schema 3 skinned surfaces with optional MRP1 and explicit vertex tint error limits.
 
 From a checkout with Python 3 and Blood 0.0.25, run the following commands
 to generate the original 10,280-vertex example and cook its first skin.

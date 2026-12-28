@@ -9,12 +9,13 @@ blood=$(realpath "$blood")
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 kit=$stage/sdk.tar.gz
-export AUTHORED=0
+export AUTHORED=0 FULL_RIG=0
 case "${1:-}" in
+    --full-rig) export LIT_BASE_LEVEL=1 AUTHORED=1 FULL_RIG=1 ;;
     --authored) export LIT_BASE_LEVEL=1 AUTHORED=1 ;;
     --lit-base-level) export LIT_BASE_LEVEL=1 ;;
     "") export LIT_BASE_LEVEL=0 ;;
-    *) echo "Usage: $0 [--lit-base-level|--authored]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--lit-base-level|--authored|--full-rig]" >&2; exit 2 ;;
 esac
 src=$root/examples/assets/import
 python3 scripts/sdk.py "$kit" --with-hosts

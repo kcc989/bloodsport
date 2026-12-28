@@ -1,0 +1,48 @@
+namespace assets
+
+/// One selected skinned primitive. A nonempty MRP1 payload is mandatory
+/// for a morph selection. White tolerance is in linear RGB multiplier units.
+pub struct SkinBundle {
+    pub manifest:SkinManifest
+    pub material:CookedMaterial
+    pub pair:bloodshot.CookedPair
+    pub morph:Vec<u8>
+}
+
+pub fn cook_skin_bundle(source:[u8],key:bloodshot.SkinSelection,budget:u64,morph:bool,
+    white_limit:f32) -> SkinBundle fails { bloodshot.Error } {
+    let record:Vec<u8> = []
+    let pair=if morph {
+        let prepared=prepare_glb(source,budget)?
+        let cooked=cook_morph(prepared,key)?
+        if cooked.clip.len()==0 { fail surface_error("skin: morph requires a skinned mesh") }
+        record=move cooked.morph
+        bloodshot.CookedPair {mesh:move cooked.mesh,clip:move cooked.clip}
+    } else { cook_skin(source,key)? }
+    let manifest=skin_manifest(source,key,pair)
+    let material=cook_surface(source,manifest,budget,true,.Some(white_limit),record.view_of())?
+    SkinBundle {manifest:move manifest,material:move material,pair:move pair,morph:move record}
+}
+
+pub struct SurfaceRig {
+    pub rig:bloodshot.SkinAsset
+    pub morph:Option<bloodshot.MorphAsset>
+}
+
+/// Use a trusted manifest and material companion. Refuse dropped or
+/// substituted morph data before the caller replaces the active rig.
+pub fn load_skin_bundle(manifest:[u8],surface:[u8],mesh:[u8],clip:[u8],record:[u8],white_limit:f32)
+    -> SurfaceRig fails { bloodshot.Error } {
+    let m=read_manifest(manifest)?
+    let info=read_skin_surface(surface,m,white_limit)?
+    if record.len!=info.morph_bytes { fail surface_error("skin: unexpected morph size") }
+    if record.len==0 {
+        return SurfaceRig {rig:load_manifest_skin(manifest,mesh,clip)?,morph:.None}
+    }
+    if mesh.len!=m.mesh_bytes || clip.len!=m.clip_bytes || digest(mesh)!=m.mesh_sha256 ||
+        digest(clip)!=m.clip_sha256 || digest(record)!=info.morph_sha256 {
+        fail surface_error("skin: bundle artifact mismatch")
+    }
+    let (rig,morph)=load_cooked_morph_skin(mesh,clip,record)?
+    SurfaceRig {rig:move rig,morph:.Some(move morph)}
+}

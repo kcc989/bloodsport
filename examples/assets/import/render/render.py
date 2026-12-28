@@ -18,10 +18,11 @@ from gpu import capture
 from maps import fixture,deliver
 
 lit=os.environ.get("LIT_BASE_LEVEL")=="1"
+full=os.environ.get("FULL_RIG")=="1"
 web=Path("web")
 lib=c.CDLL("./reader.so")
 span=[c.c_void_p,c.c_size_t]
-lib.draw_skin.argtypes=span*4+[c.c_float]+span*2
+lib.draw_skin.argtypes=span*5+[c.c_float]*2+span*2
 lib.publish_base.argtypes=span*5
 lib.publish_map.argtypes=[c.c_uint]+span*5
 
@@ -45,10 +46,18 @@ def scene(name,nodes,clip,times):
     parts=[]
     frames=[[] for _ in times]
     topology=[]
+    controls=[]
     start=0
     for node in nodes:
-        Path("request.json").write_text(json.dumps(dict(node=node,part=0,clip=clip,channels=name in ("MappedKnight","alien"),
-                                                    budget=16777216 if name=="alien" else 8388608)))
+        request=dict(node=node,part=0,clip=clip,channels=name in ("MappedKnight","alien"),
+                     budget=16777216 if name=="alien" else 8388608)
+        if full:
+            request.update(bundle=True,morph=node==0,white_limit=.008)
+            if node==3:
+                Path("request.json").write_text(json.dumps(request|{"white_limit":0}))
+                rejected=run(["./cook"],capture_output=True)
+                assert rejected.returncode and b"white tolerance" in rejected.stdout
+        Path("request.json").write_text(json.dumps(request))
         run(["./cook"],check=True,stdout=-1)
         prim=doc["meshes"][doc["nodes"][node]["mesh"]]["primitives"][0]
         n=doc["accessors"][prim["attributes"]["POSITION"]]["count"]
@@ -56,10 +65,18 @@ def scene(name,nodes,clip,times):
         part=scene_dir/str(node)
         part.mkdir()
         files=["manifest.json","material.json","mesh.bmas","clip.bmas"]
+        if request.get("morph"):
+            files.append("morph.bmas")
         for path in files:
             Path(path).rename(part/path)
         blobs=[(part/f).read_bytes() for f in files]
+        if len(blobs)==4:
+            blobs.append(b"")
         material=json.loads(blobs[1])
+        assert material["morph_bytes"]==len(blobs[4])
+        if full:
+            assert material["schema"]==3
+            print("bundle",node,material["morph_bytes"],material["white_error"])
         assert material["has_uv0"]==("TEXCOORD_0" in prim["attributes"])
         # This fixture batches only identical material bindings.
         identity=[material[k] for k in ("base","image_sha256","has_uv0","material","metallic","roughness","emissive","double_sided","maps")]
@@ -88,12 +105,33 @@ def scene(name,nodes,clip,times):
         ids=np.empty(count,np.uint32)
         for row,t in enumerate(times):
             v=np.empty((n,8),np.float32)
-            assert lib.draw_skin(*inputs(*blobs),t,v.ctypes.data,v.size,ids.ctypes.data,count)==1
+            assert lib.draw_skin(*inputs(*blobs),t,1,v.ctypes.data,v.size,ids.ctypes.data,count)==1
             assert np.isfinite(v).all() and ids.max()<n
             if not material["has_uv0"]:
                 assert not v[:,6:].any()
             if name=="alien":
-                verify_pose(source,doc,prim,t,v)
+                verify_pose(source,doc,node,prim,t,v,material)
+            if full and row==0:
+                # Other nodes share the same image descriptors. Their material
+                # records must nevertheless remain bound to their own meshes.
+                previous=v.copy()
+                if node!=0:
+                    assert lib.draw_skin(*inputs(blobs[0],first[1],*blobs[2:]),t,1,
+                                         v.ctypes.data,v.size,ids.ctypes.data,count)==0
+                for edit in [{"white_error":.01},{"morph_sha256":"0"*64},{"schema":2,"white_error":.001}]:
+                    altered=json.dumps(material|edit).encode()
+                    assert lib.draw_skin(*inputs(blobs[0],altered,*blobs[2:]),t,1,
+                                         v.ctypes.data,v.size,ids.ctypes.data,count)==0
+                assert np.array_equal(v,previous)
+            if blobs[4] and row==0:
+                previous=v.copy()
+                for wrong in [b"",blobs[4][:-1],blobs[4][:-1]+bytes([blobs[4][-1]^1])]:
+                    assert lib.draw_skin(*inputs(*blobs[:4],wrong),t,1,v.ctypes.data,v.size,ids.ctypes.data,count)==0
+                    assert np.array_equal(v,previous)
+            if full and row==1:
+                neutral=np.empty_like(v)
+                assert lib.draw_skin(*inputs(*blobs),t,0,neutral.ctypes.data,neutral.size,ids.ctypes.data,count)==1
+                controls.append(neutral)
             frames[row].append(v)
         topology.append(ids+start)
         start+=n
@@ -122,7 +160,7 @@ def scene(name,nodes,clip,times):
     probes=[len(v)//3 for v in frames]
     samples=[v[i].tolist() for v,i in zip(frames,probes)]
     # Shared camera and neutral clear from the SDK indexed mesh example.
-    x,z=(.87,-.49305)
+    x,z=(1.,0.) if full else (.87,-.49305)
     camera=[x,0,z,3.7,z*.2,.9798,-x*.2,3.7,z*.9798,-.2,-x*.9798,.1,-z*4.899,1,x*4.899,20]
     job=dict(name=name,parts=parts,times=times,width=width,height=height,
              center=center.tolist(),scale=scale,camera=camera,tint=shared[0],samples=samples)
@@ -134,7 +172,12 @@ def scene(name,nodes,clip,times):
         diffuse=capture(job,frames,ids,rgba)
     if lit:
         maps=deliver(lib,material,first,scene_dir,cook,inputs)
-        shaded=capture_lit(lib,job,frames,ids,rgba,first,material,maps)
+        captures=frames.copy()
+        if full:
+            neutral=np.concatenate(controls)
+            neutral[:,:3]=(neutral[:,:3]-center)*scale
+            captures.append(neutral)
+        shaded=capture_lit(lib,job,captures,ids,rgba,first,material,maps)
         if maps:
             return [(dict(job,lit=True),shaded)]
         for a,b in zip(diffuse,shaded,strict=True):
@@ -147,7 +190,7 @@ def scene(name,nodes,clip,times):
 
 
 if os.environ.get("AUTHORED")=="1":
-    jobs=scene("alien",[1,2,5],0,[3.94,5.13])
+    jobs=scene("alien",range(8) if full else [1,2,5],0,[3.94,5.13])
 else:
     jobs=scene("RiggedSimple",[2],0,[.1,1.05])+scene("Knight",range(50,56),48,[.05,.31])
     if lit:
@@ -168,7 +211,7 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     page=browser.new_page()
     page.goto(f"http://127.0.0.1:{server.server_port}/")
     for job,frames in jobs:
-        label=("lit-" if job.get("lit") else "")+job["name"]
+        label=("full-" if full else "")+("lit-" if job.get("lit") else "")+job["name"]
         page.evaluate("async job=>(await import('./view.js')).show(job)",job)
         def capture_canvas():
             return Image.open(BytesIO(page.locator("canvas").screenshot())).convert("RGB")
@@ -177,6 +220,21 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
         assert np.array_equal(first,capture_canvas())
         page.evaluate("()=>draw(1)")
         second=capture_canvas()
+        if full:
+            # Keep time and lighting constant and zero the instance's
+            # facial weights. Re-enable them and check deterministic replay.
+            page.evaluate("()=>draw(1,0)")
+            neutral=capture_canvas()
+            effect=np.max(abs(np.asarray(neutral,int)-np.asarray(second,int)),axis=2)
+            print("same-pose facial pixels",np.count_nonzero(effect>12))
+            assert np.count_nonzero(effect>12)>100
+            neutral.save(f"import-{label}-neutral.png")
+            baseline=frames.pop()
+            difference=abs(np.asarray(neutral,int)-np.asarray(baseline,int))
+            print("neutral native/browser mean and max",difference.mean(),difference.max())
+            assert difference.mean()<.02 and (difference.max(axis=2)>3).sum()<25
+            page.evaluate("()=>draw(1)")
+            assert np.array_equal(second,capture_canvas())
         page.evaluate("()=>closeScene()")
         changed=np.count_nonzero(np.max(abs(np.asarray(first,int)-np.asarray(second,int)),axis=2)>12)
         print(label,"changed pixels",changed)
