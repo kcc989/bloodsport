@@ -1,0 +1,55 @@
+namespace bloodsport.nav
+
+test "Recast tile seams, directed connections, exclusions and partial routes" {
+    provide { Detour } {
+        let xyz: Vec<f32> = [
+            0.0,0.0,0.0, 0.0,0.0,4.0, 14.0,0.0,4.0, 14.0,0.0,0.0,
+            18.0,0.0,0.0, 18.0,0.0,4.0, 24.0,0.0,4.0, 24.0,0.0,0.0,
+        ]
+        let tris: Vec<u32> = [0,1,2, 0,2,3, 4,5,6, 4,6,7]
+        let a = Position { x: 2.0, y: 0.0, z: 2.0 }
+        let b = Position { x: 22.0, y: 0.0, z: 2.0 }
+        let seam = Position { x: 8.0, y: 0.125, z: 2.0 }
+        let entry = Position { x: 13.0, y: 0.125, z: 2.0 }
+        let exit = Position { x: 19.0, y: 0.125, z: 2.0 }
+        let link = Link { entry, exit, id: 42 }
+        let links: Vec<Link> = [link]
+        let empty: Vec<Link> = []
+        let f = Filter { radius: 0.25 }
+        let out = Vec.filled(8, a)
+        let marks: Vec<u32> = Vec.filled(8, 99)
+        assert bake(Bake { cell: 0.0 }, xyz, tris, empty) is .None
+        assert bake(Bake {}, xyz, [0,1,8], empty) is .None
+        assert bake(Bake {}, xyz, [0,0,1], empty) is .None
+        let duplicates: Vec<Link> = [link, link]
+        assert bake(Bake {}, xyz, tris, duplicates) is .None
+        let missed: Vec<Link> = [Link { entry, exit: Position { x: 16.0, y: 0.125, z: 2.0 }, id: 1 }]
+        assert bake(Bake {}, xyz, tris, missed) is .None
+        let .Some(split) = bake(Bake {}, xyz, tris, empty) else { assert false; return }
+        assert split.tiles() == 3
+        assert split.route(f, a, b, mut out) is .Unreachable
+        assert split.route(f, a, entry, mut out) is .Found(2)
+        assert split.nearest(Filter {}, seam, mut out) is .Found(1)
+        assert out[0].x == 8.0 && out[0].y == 0.125
+        let border = Position { x: 0.25, y: 0.125, z: 2.0 }
+        assert split.nearest(Filter { radius: 0.24 }, border, mut out) is .Unreachable
+        assert split.nearest(Filter { radius: 0.25 }, border, mut out) is .Found(1)
+        assert out[0].x == 0.5
+        assert split.close() && split.tiles() == 0
+        let .Some(mesh) = bake(Bake {}, xyz, tris, links) else { assert false; return }
+        assert mesh.route(Filter { exclude_flags: 2, radius: 0.25 }, a, b, mut out) is .Unreachable
+        assert mesh.route(f, b, a, mut out) is .Unreachable
+        let short: Vec<u32> = Vec.filled(2, 99)
+        assert mesh.marked_route(f, a, b, mut out, mut short) is .BufferTooSmall
+        assert short[0] == 99 && out[0].x == 0.5
+        assert mesh.marked_route(f, a, b, mut out, mut marks) is .Found(4)
+        assert marks[0] == 0 && marks[1] == 42 && marks[2] == 0 && marks[3] == 0
+        assert out[1].x == entry.x && out[2].x == exit.x
+        assert mesh.close()
+        let both: Vec<Link> = [Link { entry, exit, id: 42, bidirectional: 1 }]
+        let .Some(two) = bake(Bake {}, xyz, tris, both) else { assert false; return }
+        assert two.marked_route(f, b, a, mut out, mut marks) is .Found(4)
+        assert marks[1] == 42 && out[1].x == exit.x && out[2].x == entry.x
+        assert two.close()
+    }
+}

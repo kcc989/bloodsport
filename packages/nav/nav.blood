@@ -18,9 +18,12 @@ pub struct Grid {
 pub const MAX_SIDE: u32 = 64
 
 pub extern service Detour {
+    fn bake(config: Bake, xyz: [f32], indices: [u32], links: [Link]) -> u64 = "bs_detour_bake"
+    fn tiles(key: u64) -> i32 = "bs_detour_tiles"
     fn create(xyz: [u16], triangles: [u16], flags: [u16]) -> u64 = "bs_detour_create"
     fn destroy(key: u64) -> i32 = "bs_detour_destroy"
     fn search(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, route: i32, mut out: [Position]) -> i32 = "bs_detour_search"
+    fn marked(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, route: i32, mut out: [Position], mut marks: [u32]) -> i32 = "bs_detour_marked"
     fn query(w: u32, h: u32, flags: [u16], include_mask: u16, exclude_mask: u16, start: Point, goal: Point, mut corners: [Point]) -> i32 = "bs_detour_path"
 }
 
@@ -86,4 +89,40 @@ pub fn Mesh.nearest(m: Mesh, f: Filter, point: Position, mut out: [Position]) ->
 
 pub fn Mesh.route(m: Mesh, f: Filter, start: Position, goal: Position, mut out: [Position]) -> Path needs { Detour } {
     result_of(Detour.search(m.key, f.include_flags, f.exclude_flags, f.radius, start, goal, 1, mut out))
+}
+
+/// Horizontal cell size, vertical cell height and maximum slope in degrees.
+/// Tile and agent dimensions are measured in cells.
+@repr(C) @derive(Copy)
+pub struct Bake {
+    pub cell: f32 = 0.25
+    pub height: f32 = 0.125
+    pub slope: f32 = 45.0
+    pub tile: u32 = 32
+    pub clearance: u32 = 4
+    pub climb: u32 = 1
+    pub radius: u32 = 1
+}
+
+@repr(C) @derive(Copy)
+pub struct Link {
+    pub entry: Position
+    pub exit: Position
+    pub radius: f32 = 0.5
+    pub flags: u32 = 2
+    pub bidirectional: u32 = 0
+    pub id: u32
+}
+
+pub fn bake(config: Bake, xyz: [f32], indices: [u32], links: [Link]) -> Option<Mesh> needs { Detour } {
+    let key = Detour.bake(config, xyz, indices, links)
+    if key == 0 { .None } else { .Some(Mesh { key }) }
+}
+
+pub fn Mesh.tiles(m: Mesh) -> i32 needs { Detour } { Detour.tiles(m.key) }
+
+/// Marks[i] is zero for ground or the authored ID at a connection departure.
+pub fn Mesh.marked_route(m: Mesh, f: Filter, start: Position, goal: Position, mut out: [Position], mut marks: [u32]) -> Path needs { Detour } {
+    if marks.len() == 0 { return .BufferTooSmall }
+    result_of(Detour.marked(m.key, f.include_flags, f.exclude_flags, f.radius, start, goal, 1, mut out, mut marks))
 }

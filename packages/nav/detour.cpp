@@ -16,9 +16,19 @@ struct Mesh {
     std::vector<dtPolyRef> corridor;
     std::vector<float> corners;
 
+    std::vector<unsigned char> kinds;
+    std::vector<dtPolyRef> refs;
+    int tiles = 1;
+
+    bool prepare(int count) {
+        corridor.resize(count);
+        corners.resize(3 * (count + 3));
+        kinds.resize(count + 3);
+        refs.resize(count + 3);
+        return dtStatusSucceed(query.init(&mesh, std::max(8, count)));
+    }
+
     bool init(dtNavMeshCreateParams& p) {
-        corridor.resize(p.polyCount);
-        corners.resize(3 * (p.polyCount + 3));
         unsigned char* data = nullptr;
         int bytes = 0;
         if (!dtCreateNavMeshData(&p, &data, &bytes)) return false;
@@ -26,8 +36,7 @@ struct Mesh {
             dtFree(data);
             return false;
         }
-        if (dtStatusFailed(query.init(&mesh, std::max(8, p.polyCount)))) return false;
-        return true;
+        return prepare(p.polyCount);
     }
 
     int route(dtPolyRef first, dtPolyRef last, const float* a, const float* b,
@@ -39,7 +48,7 @@ struct Mesh {
         if (!length || (status & DT_PARTIAL_RESULT) || corridor[length-1] != last) return 0;
         int n = 0;
         status = query.findStraightPath(a, b, corridor.data(), length, corners.data(),
-                                        nullptr, nullptr, &n, length+3);
+                                        kinds.data(), refs.data(), &n, length+3);
         if (dtStatusFailed(status) || (status & DT_STATUS_DETAIL_MASK) || !n) return -3;
         return n;
     }
@@ -118,6 +127,17 @@ Slot* lookup(uint64_t key) {
     return s.mesh && s.generation == key / slots.size() ? &s : nullptr;
 }
 
+uint64_t retain(std::unique_ptr<Mesh> owner) {
+    std::lock_guard<std::mutex> lock(gate);
+    for (size_t i = 0; i < slots.size(); ++i) {
+        auto& slot = slots[i];
+        if (slot.mesh || slot.generation >= UINT64_MAX / slots.size()) continue;
+        slot.mesh = std::move(owner);
+        return ++slot.generation * slots.size() + i;
+    }
+    return 0;
+}
+
 struct Position { float x, y, z; };
 
 int project(Mesh& m, const dtQueryFilter& filter, Position point, float radius,
@@ -175,14 +195,7 @@ extern "C" uint64_t bs_detour_create(const uint16_t* xyz, size_t n,
         p.bmax[i%3] = std::max(p.bmax[i%3], float(xyz[i])+1);
     auto owner = std::make_unique<Mesh>();
     if (!owner->init(p)) return 0;
-    std::lock_guard<std::mutex> lock(gate);
-    for (size_t i = 0; i < slots.size(); ++i) {
-        auto& slot = slots[i];
-        if (slot.mesh || slot.generation >= UINT64_MAX / slots.size()) continue;
-        slot.mesh = std::move(owner);
-        return ++slot.generation * slots.size() + i;
-    }
-    return 0;
+    return retain(std::move(owner));
 } catch (...) { return 0; }
 
 extern "C" int32_t bs_detour_destroy(uint64_t key) {
@@ -194,13 +207,13 @@ extern "C" int32_t bs_detour_destroy(uint64_t key) {
 }
 
 // One projection for nearest, two projections plus a corridor for routing.
-extern "C" int32_t bs_detour_search(uint64_t key, uint16_t include, uint16_t exclude,
+extern "C" int32_t bs_detour_marked(uint64_t key, uint16_t include, uint16_t exclude,
     float radius, const Position* start, const Position* end, int32_t route,
-    Position* output, size_t capacity) {
+    Position* output, size_t capacity, uint32_t* marks, size_t markCount) {
     std::lock_guard<std::mutex> lock(gate);
     auto slot = lookup(key);
     if (!slot) return -4;
-    if (!start || !end || (!output && capacity)) return -1;
+    if (!start || !end || (!output && capacity) || (!marks && markCount)) return -1;
     auto& m = *slot->mesh;
     dtQueryFilter filter;
     filter.setIncludeFlags(include);
@@ -218,10 +231,31 @@ extern "C" int32_t bs_detour_search(uint64_t key, uint16_t include, uint16_t exc
     if (status <= 0) return status;
     int n = m.route(first, last, a, b, filter);
     if (n <= 0) return n;
-    if (size_t(n) > capacity) return -2;
+    if (size_t(n) > capacity || (markCount && size_t(n) > markCount)) return -2;
     for (int i = 0; i < n; ++i) {
+        if (markCount) {
+            const auto link = (m.kinds[i] & DT_STRAIGHTPATH_OFFMESH_CONNECTION)
+                ? m.mesh.getOffMeshConnectionByRef(m.refs[i]) : nullptr;
+            marks[i] = link ? link->userId : 0;
+        }
         const auto v = m.corners.data() + 3*i;
         output[i] = {v[0], v[1], v[2]};
     }
     return n;
 }
+
+
+extern "C" int32_t bs_detour_search(uint64_t key, uint16_t include, uint16_t exclude,
+    float radius, const Position* start, const Position* end, int32_t route,
+    Position* output, size_t capacity) {
+    return bs_detour_marked(key, include, exclude, radius, start, end, route, output, capacity,
+                            nullptr, 0);
+}
+
+extern "C" int32_t bs_detour_tiles(uint64_t key) {
+    std::lock_guard<std::mutex> lock(gate);
+    auto slot = lookup(key);
+    return slot ? slot->mesh->tiles : 0;
+}
+
+#include "bake.hpp"
