@@ -96,7 +96,7 @@ The caller selects neighbors, resolves existing overlaps, handles terrain
 and links, integrates motion and checks collisions. This is a local
 suggestion without a collision-free guarantee. The native helper allocates
 temporary Detour obstacle storage per query. It retains no handles or
-application state. This optional operation is native-only.
+application state. See backends/nav-web for the optional WASM build.
 
 The example queries two approaching discs from the same snapshot, advances
 both positions in Blood with a 50 ms step, and verifies separation and

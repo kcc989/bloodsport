@@ -1,0 +1,26 @@
+namespace nav_demo
+
+/// Query eight cross-tile routes in a single caller-owned snapshot. Feed the
+/// first leg of each complete path into the portable avoidance example.
+@export("bs_disc_routes")
+pub fn routes(mut actors: [bloodsport.nav.Motion]) -> bool needs { bloodsport.nav.Detour } {
+    if actors.len() != 8 { return false }
+    let xyz: Vec<f32> = [-8.0,0.0,-2.0, -8.0,0.0,14.0, 8.0,0.0,14.0, 8.0,0.0,-2.0]
+    let links: Vec<bloodsport.nav.Link> = []
+    let .Some(mesh) = bloodsport.nav.bake(bloodsport.nav.Bake {}, xyz, [0,1,2,0,2,3], links) else { return false }
+    defer { let _ = mesh.close() }
+    let points = Vec.filled(8, bloodsport.nav.Position { x: 0.0, y: 0.0, z: 0.0 })
+    let targets = Vec.filled(8, actors[0].desired)
+    let f = bloodsport.nav.Filter { radius: 0.25 }
+    for i in 0..8 {
+        let p = actors[i].position
+        let start = bloodsport.nav.Position { x: p.x, y: 0.0, z: p.z }
+        let goal = bloodsport.nav.Position { x: -p.x, y: 0.0, z: p.z }
+        if !(mesh.route(f, start, goal, mut points) is .Found(2)) { return false }
+        let dx = points[1].x - points[0].x
+        if dx.abs() < 0.001 || points[1].z != p.z { return false }
+        targets[i] = bloodsport.nav.Point { x: dx / dx.abs(), z: 0.0 }
+    }
+    for i in 0..8 { actors[i].desired = targets[i] }
+    true
+}
