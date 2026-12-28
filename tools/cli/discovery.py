@@ -37,10 +37,63 @@ def packages(root):
     return sorted(found.values(), key=lambda item: item["name"])
 
 
+def examples(root, inventory, package):
+    result = []
+    for item in inventory:
+        path = item["source"]["path"]
+        if not path.startswith("examples/") or package and package not in item["deps"]:
+            continue
+        example = dict(name=item["name"], path=path, entry=item.get("entry"), deps=item["deps"])
+        if (root / path / "README.md").is_file():
+            example["guide"] = path + "/README.md"
+        result.append(example)
+    return result
+
+
+def search(root, args):
+    if args.symbol or (args.examples and args.search is not None) or not 1 <= args.limit <= 200:
+        raise ValueError("select one search mode and a limit of 1..200")
+    inventory = packages(root)
+    if args.package and not any(item["name"] == args.package for item in inventory):
+        raise ValueError("unknown workspace package")
+    if args.examples:
+        return dict(examples=examples(root, inventory, args.package))
+    needle = args.search.strip().casefold()
+    if not needle:
+        raise ValueError("expected nonempty search text")
+    data = query(root, "map", "--sig", "--docs", "--limit", "10000")
+    if data["skipped"]:
+        raise ValueError("signature inventory truncated by Blood")
+    paths = {item["source"]["path"]: item["name"] for item in inventory}
+    hits = []
+    for entry in data["sigs"]:
+        if entry["visibility"] != "pub":
+            continue
+        name = entry["name"].casefold()
+        text = (entry["sig"] + " " + (entry.get("doc") or "")).casefold()
+        if needle not in name and needle not in text:
+            continue
+        module = entry["module"]
+        while module not in paths and "/" in module:
+            module = module.rsplit("/", 1)[0]
+        package = paths.get(module)
+        if not package or args.package and package != args.package:
+            continue
+        hits.append(dict(package=package, name=entry["name"], signature=entry["sig"],
+                         file=entry["file"], doc=entry.get("doc")))
+    hits.sort(key=lambda s: (needle != s["name"].casefold(), needle not in s["name"].casefold(), s["name"]))
+    selected = hits[:args.limit]
+    matched = {s["package"] for s in selected}
+    users = [e for e in examples(root, inventory, None) if matched.intersection(e["deps"])]
+    return dict(total=len(hits), symbols=selected, examples=users)
+
+
 def api(args):
     root = args.workspace.resolve(strict=True)
     if not (root / "workspace.blood").is_file():
         raise ValueError("expected a Blood workspace root")
+    if args.examples or args.search is not None:
+        return search(root, args)
     if not args.package:
         if args.symbol:
             raise ValueError("use --symbol with --package")
@@ -121,7 +174,7 @@ def schema(args):
                 schemas["inspector"] = dict(oneOf=[dict(op, additionalProperties=False)
                                                     for op in operations])
         if "input_schema" in config:
-            schemas["inputs"] = array(config["input_schema"], 100000, 1)
+            schemas["inputs"] = array(config["input_schema"], config.get("max_inputs", 100000), 1)
         if "explorer" in config:
             command = dict(COMMAND, properties=dict(COMMAND["properties"]))
             if "content" in schemas:

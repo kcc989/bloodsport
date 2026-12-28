@@ -1,0 +1,47 @@
+/// A shuttle moves one block per fixed tick. Red blocks departure from block 5.
+namespace rail
+
+@derive(std.Json)
+pub struct World {
+    pub block: u64
+    pub returning: bool
+    pub carry: u32
+    pub stops: u64
+}
+
+@derive(std.Json)
+pub struct Input {
+    pub elapsed_ms: u32
+    pub green: bool
+}
+
+pub fn start() -> World {
+    World { block: 0, returning: false, carry: 0, stops: 0 }
+}
+
+pub fn advance(mut world: World, input: Input) -> u64 {
+    if bs_clock.advance(100, world.carry, input.elapsed_ms, 4) is .Some(batch) {
+        world.carry = batch.remainder.to_u32()
+        for _ in 0..batch.ticks {
+            if world.block == 5 && !world.returning && !input.green {
+                world.stops += 1
+                continue
+            }
+            if world.returning { world.block -= 1 } else { world.block += 1 }
+            if world.block == 0 { world.returning = false }
+            if world.block == 12 { world.returning = true }
+        }
+        return batch.dropped
+    }
+    0
+}
+
+test "driver controls departure and catch-up" {
+    let train = start()
+    assert advance(mut train, Input { elapsed_ms: 950, green: false }) == 5
+    assert train.carry == 50 && train.block == 4
+    let skipped = advance(mut train, Input { elapsed_ms: 150, green: false })
+    assert train.block == 5 && train.stops == 1 && skipped == 0
+    let moved = advance(mut train, Input { elapsed_ms: 100, green: true })
+    assert train.block == 6 && moved == 0
+}
