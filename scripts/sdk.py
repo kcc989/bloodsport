@@ -84,7 +84,7 @@ def hosts(files):
                 raise ValueError(f"incomplete graphics host: {sorted(missing)}")
             graphics.extend(family)
     if any(path in files for path in [*EFFECTS, EFFECT_RECORD]):
-        missing = set([*EFFECTS, EFFECT_RECORD, *SHADOW]).difference(files)
+        missing = {*EFFECTS, EFFECT_RECORD, *SHADOW}.difference(files)
         if missing:
             raise ValueError(f"incomplete effects host: {sorted(missing)}")
         metadata = json.loads(files[EFFECT_RECORD])
@@ -92,6 +92,9 @@ def hosts(files):
         expected = {"vendor/bloodshot/" + item["path"]: item["sha256"]
                     for item in metadata["components"]}
         if (metadata["revision"] != pins["revision"] or metadata["license"] != pins["license"]
+                or metadata["upstream"] != pins["source"].removesuffix(".git")
+                or metadata["notices"] != ["vendor/bloodshot/LICENSE", "vendor/bloodshot/" + pins["notices"]]
+                or any(path not in files for path in metadata["notices"])
                 or expected != {path: hashlib.sha256(files[path]).hexdigest() for path in EFFECT_INPUTS}):
             raise ValueError("effects provenance mismatch")
         graphics.extend([*EFFECTS, EFFECT_RECORD])
@@ -307,14 +310,11 @@ def pack(output, with_hosts=False, with_extras=False):
             raise ValueError(f"missing {required}")
     # Exclude unregistered child packages from the archive itself.
     blood = dict(sources(files, members))
-    files = {name: data for name, data in files.items() if not name.endswith(".blood")}
+    # The extractor also needs unregistered, pinned Bloodshot input files.
+    files = {name: data for name, data in files.items()
+             if not name.endswith(".blood") or name in EFFECT_INPUTS}
     files.update(blood)
     if with_hosts:
-        # These are provenance inputs to the extractor, outside any Blood
-        # package. Preserve them separately from the compiler's source graph.
-        for path in EFFECT_INPUTS:
-            if path.endswith(".blood"):
-                files[path] = git("show", f"{revision}:{path}")
         record = json.loads(git("show", f"{revision}:examples/draw/reuse.json"))
         selected = {key: record[key] for key in ("upstream", "revision", "license", "notices")}
         selected["components"] = [item for item in record["components"]
