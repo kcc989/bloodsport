@@ -42,7 +42,7 @@ static void profile(Capture c, LitPass *pass, unsigned n) {
 
 int main(int argc, char **argv) {
   if (argc==2 && !strcmp(argv[1],"--compact")) { load_rig(); return compact_bench(); }
-  if (argc==2 && !strcmp(argv[1],"--dense")) { load_rig(); return dense_bench(); }
+  if (argc==2 && (!strcmp(argv[1],"--dense") || !strcmp(argv[1],"--moving"))) { load_rig(); return dense_bench(!strcmp(argv[1],"--moving")); }
   if (argc==2 && !strcmp(argv[1],"--dynamic")) { load_rig(); return dynamic_bench(); }
   bool bench = argc == 2 && !strcmp(argv[1], "--bench");
   bool stream = argc == 2 && !strcmp(argv[1], "--stream");

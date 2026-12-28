@@ -58,6 +58,8 @@ typedef struct { uint32_t instances, strips; bool shadows; uint32_t parts, ends[
   // Optional shared-vertex index LOD. The first fine_instances use the
   // prefix, the remainder use the suffix in both camera and shadow passes.
   uint32_t fine_indices, fine_instances;
+  // When nonzero, instances counts local poses and placed counts actors.
+  uint32_t placed;
 } LitDraw;
 
 // Owns GPU resources. Caller borrows the output attachment and decides when
@@ -465,12 +467,27 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
     if (mode != 1 || bytes < 160) return false;
     memcpy(&strips, (const unsigned char *)constants+156, 4);
     if (strips > 64 || bytes != 160+48*strips) return false;
-  } else if (mode != (p->frames ? 2 : 0) || bytes != 112) return false;
+  } else if ((mode != (p->frames ? 2 : 0) && !(mode==-1 && !p->frames && p->skin)) || bytes != 112) return false;
   uint32_t layout[4];
   memcpy(layout, (const unsigned char *)constants+96, sizeof layout);
   uint32_t n = layout[1];
+  // Mode -1 prefixes receiver rows with packed gfx.Placement values.
+  if (mode==-1) {
+    size_t rows=vertex_bytes/16;
+    if (!n || n>p->capacity || rows<=p->receivers ||
+        rows-p->receivers>(size_t)(p->capacity-n)*p->stride) return false;
+    pending.placed=(uint32_t)(rows-p->receivers);
+    for (uint32_t i=0;i<pending.placed;i++) {
+      float xyz[3];
+      uint32_t pose;
+      const unsigned char *src=(const unsigned char*)vertices+i*16;
+      memcpy(xyz,src,12);
+      memcpy(&pose,src+12,4);
+      if (pose>=n || !isfinite(xyz[0]) || !isfinite(xyz[1]) || !isfinite(xyz[2])) return false;
+    }
+  }
   if (layout[0] != p->stride || n > p->capacity || layout[3] != p->joints ||
-      vertex_bytes != 16ull*((p->skin ? 0 : p->stride*n) + p->receivers) ||
+      vertex_bytes != 16ull*((p->skin ? 0 : p->stride*n) + p->receivers+pending.placed) ||
       (p->skin && (!palette || palette_bytes != 48ull*n*p->joints))) return false;
   if (floats != (size_t)n*p->targets || (floats && !weights)) return false;
   for (size_t i=0;i<floats;i++) if (!isfinite(weights[i])) return false;
@@ -535,6 +552,8 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
                      WGPUTextureView target) {
   uint32_t n = draw.instances;
   if (!p->surface || n > p->capacity || (!shadow && !target)) return false;
+  if (draw.placed && (!n || !p->skin || p->smooth || p->frames || p->normal ||
+      draw.fine_indices || draw.fine_instances || draw.placed>(p->capacity-n)*p->stride)) return false;
   if (draw.fine_indices || draw.fine_instances) {
     if (p->normal || !draw.fine_indices || draw.fine_indices>=p->count ||
         draw.fine_indices%3 || draw.fine_instances>n) return false;
@@ -583,9 +602,9 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
       wgpuRenderPassEncoderDrawIndexed(pass,draw.ends[i]-first,n,first,0,i*n);
       first=draw.ends[i];
     }
-  } else if (n) wgpuRenderPassEncoderDrawIndexed(pass, p->count, n, 0, 0, 0);
+  } else if (n) wgpuRenderPassEncoderDrawIndexed(pass, p->count, draw.placed ? draw.placed : n, 0, 0, 0);
   if (!shadow && !p->coverage && p->tail)
-    wgpuRenderPassEncoderDrawIndexed(pass, p->tail, 1, p->count, (int32_t)p->stride*((int32_t)n-1), 0);
+    wgpuRenderPassEncoderDrawIndexed(pass, p->tail, 1, p->count, (int32_t)p->stride*((int32_t)n-1)+(int32_t)draw.placed, 0);
   if (!shadow && !p->coverage && p->particles && draw.strips && draw.strips <= 64) {
     wgpuRenderPassEncoderSetPipeline(pass, p->translucent);
     wgpuRenderPassEncoderSetBindGroup(pass, 0, p->particles, 0, NULL);

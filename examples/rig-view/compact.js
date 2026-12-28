@@ -27,7 +27,8 @@ function fail(error) {
 }
 async function start() {
   const adapter=await navigator.gpu.requestAdapter();
-  const dense=new URLSearchParams(location.search).has("dense") && !live;
+  const moving=new URLSearchParams(location.search).has("moving") && !live;
+  const dense=moving || new URLSearchParams(location.search).has("dense") && !live;
   const timing=dense && location.search.includes("probe") && adapter.features.has("timestamp-query");
   device=await adapter.requestDevice({requiredFeatures:timing?["timestamp-query"]:[]});
   device.onuncapturederror=e=>fail(e.error);
@@ -69,17 +70,26 @@ async function start() {
   if (!live && !app.rig_bounds(data,model.length,phases,120)) throw Error("Bounds bake failed");
   if (!live) console.log("bounds_ms",performance.now()-before,adapter.info.architecture);
   const rgba=new Uint8Array(await (await fetch("./knight.rgba")).arrayBuffer());
-  target=await litTarget(canvas,device,await litShader(),list,3716,live?200:1000,list.length-6,4,{
+  target=await litTarget(canvas,device,await litShader(),list,3716,live?200:moving?1001:1000,list.length-6,4,{
     bind:bytes(bind,3716*48),joints:41,morph:floats(offsets,22296),shadowSize:512,
     atlas:{width:1024,height:1024,rgba},initialLimit:6<<20,frameLimit:2<<20});
   if (dense) {
     const {densePage}=await import("./dense.js");
-    return densePage(device,target,(total,near,pose)=>{
+    const stream=moving ? alloc(16064) : 0;
+    return densePage(device,target,(total,near,pose,share)=>{
+      if (moving) {
+        const count=app.rig_moving(poses,4920,curves,240,phases,120,bounds,1000,ids,1000,
+          joints,41000,weights,2000,view,1,stream,1000,total,near,pose,Number(share));
+        if (!count) throw Error("Bad placement list");
+        const n=words(view+100,1)[0];
+        bytes(stream+16*count,64).set(bytes(vertices,64));
+        return [384,216,bytes(view,112),bytes(stream,16*count+64),bytes(joints,n*41*48),floats(weights,2*n)];
+      }
       if (!app.rig_compact(poses,4920,curves,240,phases,120,bounds,1000,ids,1000,
           joints,41000,weights,2000,view,1,total,near,pose,1)) throw Error("Bad crowd");
       const n=words(view+100,1)[0];
       return [384,216,bytes(view,112),bytes(vertices,64),bytes(joints,n*41*48),floats(weights,2*n)];
-    },()=>bytes(view,64),close);
+    },()=>bytes(view,64),close,moving);
   }
   async function frame(index,compact,phase,verify=false) {
     const [count,nearby]=cases[index];

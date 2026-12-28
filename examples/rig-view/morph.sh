@@ -43,11 +43,12 @@ if [[ ${1:-} == --dynamic ]]; then
   exit
 fi
 python3 "$demo/knight.py" "--$mode"
-if [[ ${1:-} == --dense ]]; then
-  RIG_MORPH=1 "$demo/native.sh" --dense | tee "$out/dense-native.txt"
-  python3 "$demo/check_dense.py"
+if [[ ${1:-} == --dense || ${1:-} == --moving ]]; then
+  prefix=${1#--}
+  RIG_MORPH=1 "$demo/native.sh" "$1" | tee "$out/$prefix-native.txt"
+  python3 "$demo/check_dense.py" "$1"
   mkdir -p "$root/$out"
-  cp "$out"/dense-* "$root/$out/"
+  cp "$out/$prefix"-* "$root/$out/"
   exit
 fi
 if [[ ${1:-} == --compact ]]; then

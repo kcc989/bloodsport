@@ -21,6 +21,23 @@ pub fn bounds(data:[u8],mut phases:[gfx.Sphere]) -> u32 {
 pub fn compact(poses:[Pose],curves:[f32],phases:[gfx.Sphere],mut spheres:[gfx.Sphere],
     mut ids:[u32],mut joints:[gfx.Joint],mut weights:[f32],mut view:[gfx.LitView],
     count:u32,nearby:u32,tick:u32,enable:u32) -> u32 {
+    let unused=[gfx.Placement {translation:[0.0,0.0,0.0],pose:0};1]
+    run_grid(poses,curves,phases,mut spheres,mut ids,mut joints,mut weights,mut view,mut unused,count,nearby,tick,enable,0)
+}
+
+/// 0 skins a local palette per actor. 1 shares exact phase matches.
+/// Returns actor count, while view.instances counts local poses.
+@export("rig_moving")
+pub fn moving(poses:[Pose],curves:[f32],phases:[gfx.Sphere],mut spheres:[gfx.Sphere],
+    mut ids:[u32],mut joints:[gfx.Joint],mut weights:[f32],mut view:[gfx.LitView],
+    mut placements:[gfx.Placement],count:u32,nearby:u32,tick:u32,enable:u32) -> u32 {
+    if placements.len<count.to_u64() || enable>1 || nearby==0 { return 0 }
+    run_grid(poses,curves,phases,mut spheres,mut ids,mut joints,mut weights,mut view,mut placements,count,nearby,tick,1,enable+1)
+}
+
+priv fn run_grid(poses:[Pose],curves:[f32],phases:[gfx.Sphere],mut spheres:[gfx.Sphere],
+    mut ids:[u32],mut joints:[gfx.Joint],mut weights:[f32],mut view:[gfx.LitView],
+    mut placements:[gfx.Placement],count:u32,nearby:u32,tick:u32,enable:u32,mode:u32) -> u32 {
     let n=count.to_u64()
     if (count!=50 && count!=200 && count!=1000) || enable>2 || nearby>count || poses.len!=120*41 ||
         curves.len!=240 || phases.len!=120 || spheres.len<n || ids.len<n ||
@@ -62,20 +79,34 @@ pub fn compact(poses:[Pose],curves:[f32],phases:[gfx.Sphere],mut spheres:[gfx.Sp
         if gfx.compact_visible(selection,spheres[0..n],mut ids) is .Some(k) { active=k.to_u64() }
         else { return 0 }
     } else { for i in 0..n { ids[i]=i.to_u32() } }
-    view[0].instances=active.to_u32()
+    let distinct=0u32
+    let slots=[0u32;120]
+    if mode!=0 { view[0].focus[3]= -1.0 }
     for k in 0..active {
         let i=ids[k].to_u64()
         let phase=(tick.to_u64()+i*17)%120
         let origin=vec(spheres[i].center).sub(vec(phases[phase].center).mul(size))
+        let row=distinct
+        if mode!=0 {
+            let shared=mode==2 && slots[phase]!=0
+            if shared { row=slots[phase]-1 }
+            placements[k]=gfx.Placement {translation:pack(origin),pose:row}
+            if shared { continue }
+            slots[phase]=row+1
+            origin=bloodshot.v3(0.0,0.0,0.0)
+        }
+        distinct+=1
+        let dst=row.to_u64()
         for j in 0..41 {
             let p=poses[phase*41+j]
             let t=vec(p.origin).mul(size).add(origin)
-            joints[k*41+j]=gfx.Joint {x:[p.x[0]*size,p.y[0]*size,p.z[0]*size,t.x],
+            joints[dst*41+j]=gfx.Joint {x:[p.x[0]*size,p.y[0]*size,p.z[0]*size,t.x],
                 y:[p.x[1]*size,p.y[1]*size,p.z[1]*size,t.y],
                 z:[p.x[2]*size,p.y[2]*size,p.z[2]*size,t.z]}
         }
-        weights[k*2]=curves[phase*2]
-        weights[k*2+1]=curves[phase*2+1]
+        weights[dst*2]=curves[phase*2]
+        weights[dst*2+1]=curves[phase*2+1]
     }
-    1
+    view[0].instances=distinct
+    if mode==0 { 1 } else { active.to_u32() }
 }

@@ -212,7 +212,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       {binding:7, resource:sampler}, ...(normal ? [
         {binding:10,resource:lease.detail.createView()}, {binding:11,resource:lease.mr.createView()},
         {binding:12,resource:lease.glow.createView()}] : [])]});
-  function render(encoder,shadows,{n,ends,lod,strips}) {
+  function render(encoder,shadows,{n,ends,lod,strips,placed}) {
     const pass = encoder.beginRenderPass({
       colorAttachments: shadows ? [] : [{view: context.getCurrentTexture().createView(),
         loadOp: "clear", storeOp: "store", clearValue: [0.05, 0.085, 0.15, 1]}],
@@ -232,8 +232,8 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
         pass.drawIndexed(ends[i]-first,n,first,0,i*n);
         first=ends[i];
       }
-    } else if (n) pass.drawIndexed(casterCount, n);
-    if (!shadows && tail) pass.drawIndexed(tail, 1, casterCount, stride * (n - 1));
+    } else if (n) pass.drawIndexed(casterCount, placed || n);
+    if (!shadows && tail) pass.drawIndexed(tail, 1, casterCount, stride * (n - 1) + placed);
     if (!shadows && strips) {
       pass.setPipeline(translucent);
       pass.setBindGroup(0, particles);
@@ -253,6 +253,20 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
           !(vertices instanceof Uint8Array)) throw RangeError("Bad frame");
       const header = new DataView(constants.buffer, constants.byteOffset);
       const strips = smooth && constants.length >= 160 ? header.getUint32(156,true) : 0;
+      const translated=header.getFloat32(92,true)===-1;
+      const n = header.getUint32(100, true);
+      const placed=translated ? vertices.length/16-receivers : 0;
+      if (translated) {
+        if (!compute || smooth || frames || normal || lod!==null || !n ||
+            !Number.isInteger(placed) || placed<=0 || placed>(capacity-n)*stride)
+          throw RangeError("Invalid placement layout");
+        const rows=new DataView(vertices.buffer,vertices.byteOffset,vertices.length);
+        for (let i=0;i<placed*16;i+=16) {
+          if (rows.getUint32(i+12,true)>=n || !Number.isFinite(rows.getFloat32(i,true)) ||
+              !Number.isFinite(rows.getFloat32(i+4,true)) || !Number.isFinite(rows.getFloat32(i+8,true)))
+            throw RangeError("Invalid placement");
+        }
+      }
       const ends=[];
       if (normal) {
         if (header.getFloat32(92,true)!==3 || constants.length<160) throw RangeError("Invalid surface header");
@@ -274,16 +288,15 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
           ends.push(end);
         }
         if (ends.at(-1)!==casterCount) throw RangeError("Incomplete material partition");
-      } else if (header.getFloat32(92,true) !== (frames ? 2 : Number(smooth)) || strips > 64 ||
+      } else if (header.getFloat32(92,true) !== (translated ? -1 : frames ? 2 : Number(smooth)) || strips > 64 ||
           constants.length !== (smooth ? 160+48*strips : 112)) throw RangeError("Invalid lighting");
-      const n = header.getUint32(100, true);
       if (lod!==null && (normal || !Number.isInteger(lod.fineIndices) || lod.fineIndices<=0 ||
           lod.fineIndices>=casterCount || lod.fineIndices%3 || !Number.isInteger(lod.fineInstances) ||
           lod.fineInstances<0 || lod.fineInstances>n)) throw RangeError("Invalid index LOD split");
       if (header.getUint32(96, true) !== stride || n > capacity ||
           header.getUint32(108, true) !== joints ||
           (compute && (!(transforms instanceof Uint8Array) || transforms.length !== n*joints*48)) ||
-          vertices.length !== 16 * ((compute ? 0 : stride * n * (cpuFrames ? 3 : 1)) + receivers)) throw RangeError("Bad instance buffer");
+          vertices.length !== 16 * ((compute ? 0 : stride * n * (cpuFrames ? 3 : 1)) + receivers + placed)) throw RangeError("Bad instance buffer");
       if (targets ? (!(weights instanceof Float32Array) || weights.length!==n*targets ||
           !weights.every(Number.isFinite)) : weights!==null) throw RangeError("Invalid morph weights");
       if ((weights?.byteLength ?? 0) + constants.length + vertices.length + (compute ? transforms.length : 0) > frameLimit)
@@ -318,7 +331,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
         pass.dispatchWorkgroups(Math.ceil(n * stride / 64));
         pass.end();
       }
-      const packet={n,ends,strips,lod:lod && {fineIndices:lod.fineIndices,fineInstances:lod.fineInstances}};
+      const packet={n,ends,strips,placed,lod:lod && {fineIndices:lod.fineIndices,fineInstances:lod.fineInstances}};
       if (n && header.getUint32(104,true)) render(encoder,true,packet);
       render(encoder,false,packet);
       device.queue.submit([encoder.finish()]);
