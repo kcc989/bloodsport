@@ -1,0 +1,39 @@
+/// Runs the skin and morph stage of backends/gfx-web/lit.wgsl without a drawing.
+namespace asset_gpu
+
+/// `packet` has the uniform bytes of the shader, and `out` gets its vertex buffer.
+@export("asset_morph_skin")
+pub fn morph_skin(is_lenient: u32, shader: [u8], packet: [u8], bind: [u8], joints: [f32], weights: [f32], offsets: [f32], vertices: u32, mut out: [u8], mut why: [u8]) -> u32 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
+        finish(try {
+            let c = open_capture(64, 64, is_lenient != 0, bgpu_types.Features {})?
+            let done = try { skin(c, text(shader)?, packet, bind, joints, weights, offsets, vertices, mut out)? }
+            c.close()
+            done?
+        }, mut why)
+    } }
+}
+
+priv fn skin(c: gfx_native.Capture, shader: str, packet: [u8], bind: [u8], joints: [f32], weights: [f32], offsets: [f32], vertices: u32, mut out: [u8]) needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let d: view bgpu.Device = c.device
+    let pipeline = d.create_compute_pipeline(module: d.create_shader_module(source: .Wgsl(shader)), entry_point: "morph_skin")
+    let storage = bgpu_types.BufferUsages.STORAGE
+    let output = d.create_buffer(size: out.len(), usage: storage | bgpu_types.BufferUsages.COPY_SRC)
+    let group = d.create_bind_group(layout: d.get_bind_group_layout(pipeline, 0), entries: [
+        bgpu.BindGroupEntry { binding: 0, resource: filled(d, packet, bgpu_types.BufferUsages.UNIFORM).as_entire_binding() }
+        bgpu.BindGroupEntry { binding: 3, resource: filled(d, bind, storage).as_entire_binding() }
+        bgpu.BindGroupEntry { binding: 4, resource: filled(d, bgpu.bytes_of(joints), storage).as_entire_binding() }
+        bgpu.BindGroupEntry { binding: 5, resource: output.as_entire_binding() }
+        bgpu.BindGroupEntry { binding: 8, resource: filled(d, bgpu.bytes_of(offsets), storage).as_entire_binding() }
+        bgpu.BindGroupEntry { binding: 9, resource: filled(d, bgpu.bytes_of(weights), storage).as_entire_binding() }
+    ])
+    let encoder = d.create_command_encoder()
+    let pass = encoder.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, group)
+    pass.dispatch_workgroups((vertices + 63) / 64, 1, 1)
+    pass.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+    let bytes = try { c.read_buffer(output, 0, out.len(), out.len())? } catch { e => fail Failed { what: e.text() } }
+    let _ = std.slice.copy_bytes(mut out, bytes)
+}

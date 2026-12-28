@@ -1,11 +1,11 @@
 # Inspect a public object and replay a preset
 
 Use the trusted graphics starter outside the checkout. The native adapter
-executes the Blood shared library and captures offscreen wgpu-native
+executes the Blood shared library and captures offscreen bgpu
 readback. The Chromium adapter loads the WASM build from a local route
 and captures only the canvas. Neither starts a listening server. Follow
 the [graphics prerequisites](../README.md) including Clang 19, Pillow,
-wgpu-native v29.0.1.1 and Playwright Chromium.
+bgpu v0.1.4 and Playwright Chromium.
 
 Run from the SDK root. The adapters expect these project and build names
 relative to the current directory.

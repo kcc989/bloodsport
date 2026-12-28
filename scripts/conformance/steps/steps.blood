@@ -228,8 +228,7 @@ priv fn drive(w:physics.World, data:[u8], keys:[u8], mode:u32, mut trace:[f32], 
     120
 }
 
-@export("steps")
-pub fn steps(data:[u8], keys:[u8], mode:u32, mut trace:[f32], mut poses:[Pose]) -> u32 {
+pub fn steps(data:[u8], keys:[u8], mode:u32, mut trace:[f32], mut poses:[Pose]) -> u32 needs { physics.Solver } {
     if keys.len!=120 || trace.len!=4800 || poses.len!=4920 || mode>5 { return 0 }
     let .Some(w)=physics.World.create(physics.Vector { y:-9.81 }) else { return 0 }
     let n=try { drive(w,data,keys,mode,mut trace,mut poses)? } catch { _=>0u32 }

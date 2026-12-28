@@ -41,18 +41,17 @@ if [[ ${1:-} == --sample ]]; then
 fi
 if [[ ${1:-} == --sample || ${1:-} == --transform || ${1:-} == --tangent || ${1:-} == --blend || ${1:-} == --paint || ${1:-} == --cutout ]]; then
     "$blood" build texture_bridge --emit cdylib --emit-header reader.h -o libreader.so
-    wgpu=${WGPU_HOME:-$root/.tools/bgpu-v0.1.4}
-    export LD_LIBRARY_PATH="$PWD:$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-    clang -std=c2x -O2 -shared -fPIC -I. -I"$wgpu/include" -I"$root/backends/gfx-wgpu" \
-        -I"$root/vendor/bloodshot/src/linux" "$root/examples/assets/texture/sampling.c" \
-        "$root/backends/platform-native/files.c" -pthread -L. -lreader -L"$wgpu/lib" -lwgpu_native -o sample.so
+    export WGPU_HOME=${WGPU_HOME:-$root/.tools/bgpu-v0.1.4} BLOOD=$blood
+    export PYTHONPATH="$root/examples/assets/native${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1
+    bash "$root/examples/assets/native/build.sh" gpu.so gfx "$root/backends/gfx-native"
+    clang -std=c2x -O2 -shared -fPIC "$root/backends/platform-native/files.c" -pthread -o files.so
     mkdir web
     cp "$root/backends/platform-web/host.js" web/
     cp reader.wasm "$root"/backends/gfx-web/{commands,readback}.js "$root"/examples/assets/texture/{variants.js,variants.wgsl,levels.js,sampling.js,sampling.wgsl,card.wgsl} web/
     if [[ ${1:-} == --blend || ${1:-} == --paint || ${1:-} == --cutout ]]; then
         demo=paint
         if [[ ${1:-} != --paint ]]; then demo=mask; fi
-        bash "$root/examples/assets/$demo/run.sh" "$root" "$wgpu" "${1:-}"
+        bash "$root/examples/assets/$demo/run.sh" "$root" "${1:-}"
         exit
     fi
     if [[ ${1:-} == --tangent ]]; then
@@ -79,5 +78,5 @@ if [[ ${1:-} == --sample || ${1:-} == --transform || ${1:-} == --tangent || ${1:
         python3 "$root/examples/assets/transform/check.py" "$root/target/transform.png"
         exit
     fi
-    PYTHONPATH="$stage/assets" python3 "$root/examples/assets/texture/sampling.py" "$root/target/coverage.png"
+    PYTHONPATH="$stage/assets:$PYTHONPATH" python3 "$root/examples/assets/texture/sampling.py" "$root/target/coverage.png"
 fi

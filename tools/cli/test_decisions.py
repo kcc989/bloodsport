@@ -79,8 +79,8 @@ class Decisions(unittest.TestCase):
             "play", "--adapter", adapter, "--suite", "reduced/case.json", "--scenario", "weights", code=1))
         limited = json.loads(self.call(*args, "--output", "limited", "--attempts", "1"))
         self.assertEqual(limited["kept"], list(range(7)))
-        for change in (["--adapter", CLI], ["--attempts", "65"]):
-            self.call(*args, *change, "--output", "bad", code=1)
+        self.call("reduce", "--adapter", CLI, "--bundle", "failure", "--output", "bad", code=1)
+        self.call(*args, "--attempts", "65", "--output", "bad", code=1)
         source = self.root / "failure/trace.json"
         original = json.loads(source.read_text())
         original["ticks"][4]["state_hash"]["lo"] ^= 1

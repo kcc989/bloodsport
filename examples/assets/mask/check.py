@@ -12,16 +12,15 @@ import numpy as np
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
+import asset_gpu
+
 web = Path("web")
 doc = json.loads(Path("CompareAlphaCoverage.gltf").read_bytes())
 binary = Path("CompareAlphaCoverage.bin").read_bytes()
 plan = c.CDLL("./libreader.so").mask_plan
 plan.argtypes = [c.c_void_p,c.c_size_t]*3
-draw = c.CDLL("./mask.so").draw_mask
-draw.argtypes = [c.c_void_p]*4+[c.c_uint]+[c.c_void_p]*3
 spot = c.CDLL("./libreader.so").mask_spot
 spot.argtypes = [c.c_void_p,c.c_size_t,c.c_uint,c.c_void_p,c.c_size_t]
-draw.restype = None
 packet = np.zeros(608,np.uint8)
 bind = np.zeros((8,12),np.uint32)
 frames = np.zeros(16*8,np.float32)
@@ -143,8 +142,7 @@ for i in range(6):
         for step,row in enumerate(packets):
             assert spot(packet.ctypes.data,1,step,row.ctypes.data,1)==1440
         (web/f"{i}.spots").write_bytes(packets.tobytes())
-    draw(bind.ctypes.data,frames.ctypes.data,packet.ctypes.data,tex.ctypes.data,len(tex),image.ctypes.data,
-         packets.ctypes.data if moving else None,sequence.ctypes.data if moving else None)
+    asset_gpu.draw_mask(bind,frames,packet,tex,image,*([packets,sequence] if moving else []))
     if moving:
         for step,frame in enumerate(sequence):
             reference(frame,tex,gain,cutoff,step)

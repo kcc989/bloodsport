@@ -190,7 +190,7 @@ Other window systems are unverified.
 ## Run both optional examples
 
 From the checkout, with the Afterglow studio prerequisites installed
-(including NumPy, LLVM 19, Rust and wgpu-native), create two independent
+(including NumPy, LLVM 19, Rust and bgpu), create two independent
 apps. Keep Blood, Clang and the exported WGPU_HOME available after moving.
 The example installation includes only the CLI modules needed by the
 adapters. Use the checkout for general CLI commands.

@@ -115,10 +115,10 @@ def check(project):
                  ["web/triangle.js", "web/geometry.wgsl.inc"])
     if "physics" in config["packages"]:
         paths.append("web/solver.wasm")
+    renderer = (["indexed", "640", "400", "web/list.wgsl"] if indexed else
+                ["triangle", "640", "400", "web/geometry.wgsl.inc"])
     for path in paths:
         report["sha256"][path] = hashlib.sha256((project / path).read_bytes()).hexdigest()
-    env = os.environ.copy()
-    env["LD_LIBRARY_PATH"] = str(Path(env["WGPU_HOME"]) / "lib") + ":" + env.get("LD_LIBRARY_PATH", "")
     handler = partial(SimpleHTTPRequestHandler, directory=web)
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as pw:
         Thread(target=server.serve_forever, daemon=True).start()
@@ -157,9 +157,9 @@ def check(project):
                 require(reset.get_attribute("data-reason") == "destroyed", "unexpected loss reason")
                 restored = Image.open(BytesIO(page.locator("canvas").screenshot())).convert("RGB")
                 require(restored.tobytes() == visible.tobytes(), "browser recreation changed image")
-            capture = subprocess.check_output([project / "capture"], cwd=project, env=env, timeout=30,
+            capture = subprocess.check_output([project / "capture", *renderer, "native.rgba"], cwd=project, timeout=60,
                                               input=native[tick*stride:(tick+1)*stride])
-            report["native_adapter"] = capture.decode().strip().splitlines()
+            report["native_adapter"] = capture.decode().splitlines()[:2]
             gpu = Image.frombytes("RGBA", (640, 400), (project / "native.rgba").read_bytes()).convert("RGB")
             gpu.save(project / f"native-{i}.png")
             require(visible.size == gpu.size and visible.getcolors(maxcolors=3 if indexed else 16) is None, "missing or flat canvas")

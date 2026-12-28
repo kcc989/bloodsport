@@ -1,0 +1,13 @@
+/// Draws a packet from an application offscreen. rebuild.py and the CLI build it with backends/gfx-native/build.sh.
+Package {
+    name: "packet"
+    entry: "packet.main"
+    deps: [
+        Dep { name: "gfx" }
+        Dep { name: "gfx_native", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Env, .Fs, .Stdio]
+    ffi: Ffi {}
+}

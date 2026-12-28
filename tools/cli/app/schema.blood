@@ -1,0 +1,181 @@
+/// `bloodsport schema`: JSON Schemas of the messages and files of programs and projects.
+namespace bs_cli
+
+priv const SCHEMA_DIALECT: str = "https://json-schema.org/draft/2020-12/schema"
+priv const MAX_SAFE_INTEGER: u64 = 9007199254740991
+
+/// An object schema that requires all `fields`.
+priv fn record_schema(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    facts([
+        ("type", word("object")), ("properties", facts(fields)), ("required", array([word(name) for (name, _) in fields])),
+    ])
+}
+
+/// The same, and no other field.
+priv fn closed_schema(fields: Vec<(str, std.json.Value)>) -> std.json.Value { closed(record_schema(fields)) }
+
+priv fn closed(schema: std.json.Value) -> std.json.Value { with_member(schema, "additionalProperties", .Bool { value: false }) }
+
+priv fn type_schema(name: str) -> std.json.Value { facts([("type", word(name))]) }
+
+priv fn constant(value: str) -> std.json.Value { facts([("const", word(value))]) }
+
+priv fn integer_schema(low: u64, high: u64) -> std.json.Value {
+    facts([("type", word("integer")), ("minimum", count(low)), ("maximum", count(high))])
+}
+
+priv fn array_schema(item: std.json.Value, least: u64, most: u64) -> std.json.Value {
+    facts([("type", word("array")), ("items", item.clone()), ("minItems", count(least)), ("maxItems", count(most))])
+}
+
+priv fn one_of(choices: Vec<std.json.Value>) -> std.json.Value { facts([("oneOf", array(choices))]) }
+
+/// Text that is not empty.
+priv fn text_schema() -> std.json.Value { with_member(type_schema("string"), "minLength", count(1)) }
+
+/// Text that holds a JSON value.
+priv fn json_text_schema() -> std.json.Value { with_member(text_schema(), "contentMediaType", word("application/json")) }
+
+priv fn tick_schema() -> std.json.Value { integer_schema(0, MAX_TICKS - 1) }
+
+/// The schemas that every project has.
+priv fn common_schemas() -> Vec<(str, std.json.Value)> {
+    let half = integer_schema(0, 18446744073709551615)
+    let hash = closed_schema([("lo", half.clone()), ("hi", half)])
+    let snapshot = record_schema([("schema", text_schema()), ("payload", json_text_schema())])
+    let row = record_schema([
+        ("tick", tick_schema()), ("stream", text_schema()),
+        ("kind", facts([("enum", array([word("counter"), word("span"), word("event")]))])), ("value", facts([])),
+    ])
+    let tick = record_schema([
+        ("tick", tick_schema()), ("input_hash", hash.clone()), ("state_hash", hash.clone()), ("snapshot", snapshot.clone()),
+        ("streams", facts([("type", word("array")), ("items", row)])),
+    ])
+    let assertion = one_of([
+        closed_schema([("tick", tick_schema()), ("stream", text_schema()), ("values", type_schema("array"))]),
+        closed_schema([("tick", tick_schema()), ("stream", text_schema()), ("within", array_schema(type_schema("number"), 2, 2))]),
+    ])
+    [
+        ("play-assertions", facts([("type", word("array")), ("items", assertion), ("minItems", count(1))])),
+        ("request", record_schema([
+            ("start", tick_schema()), ("previous", hash.clone()), ("snapshot", facts([("anyOf", array([snapshot, type_schema("null")]))])),
+            ("commands", array_schema(json_text_schema(), 1, MAX_TICKS)),
+        ])),
+        ("trace", record_schema([
+            ("format", constant(TRACE_FORMAT)), ("example", text_schema()), ("initial", hash),
+            ("inputs", array_schema(facts([]), 1, MAX_TICKS)), ("ticks", array_schema(tick, 1, MAX_TICKS)),
+        ])),
+        ("browser-inputs", array_schema(browser_command(facts([])), 1, 128)),
+    ]
+}
+
+/// One command for a controlled browser host. Only `steps` is necessary.
+priv fn browser_command(content: std.json.Value) -> std.json.Value {
+    let place = facts([
+        ("type", word("array")), ("prefixItems", array([integer_schema(0, 639), integer_schema(0, 399)])),
+        ("minItems", count(2)), ("maxItems", count(2)),
+    ])
+    facts([
+        ("type", word("object")),
+        ("properties", facts([
+            ("steps", integer_schema(1, 8)), ("key", constant("Space")), ("click", type_schema("boolean")), ("move", place),
+            ("content", content.clone()), ("input", facts([])),
+        ])),
+        ("required", array([word("steps")])), ("additionalProperties", .Bool { value: false }),
+    ])
+}
+
+/// The fields of a `reload` registration.
+priv fn content_fields(reload: std.json.Value) -> Vec<(str, std.json.Value)> fails { Problem } {
+    let out: Vec<(str, std.json.Value)> = []
+    let .Object { keys: names, values: kinds } = member(reload, "fields")? else { fail problem("expected a content field map") }
+    for i in 0..names.len() {
+        let field = facts([("type", kinds[i].clone())])
+        if reload.get_view("bounds") is .Some(bounds) {
+            if bounds.get_view(names[i]) is .Some(range) {
+                let ends = list_of(range)?
+                if ends.len() != 2 { fail problem("expected two bounds for field ${names[i]}") }
+                field = with_member(with_member(field, "minimum", ends[0]), "maximum", ends[1])
+            }
+        }
+        out.push((names[i].clone(), field))
+    }
+    out
+}
+
+/// The operations of a live inspector.
+priv fn inspector_schema(inspector: std.json.Value, fields: Vec<(str, std.json.Value)>) -> std.json.Value fails { Problem } {
+    let revision = integer_schema(0, MAX_SAFE_INTEGER)
+    let tunables: Vec<(str, std.json.Value)> = []
+    let names = list_of(member(inspector, "tunables")?)?
+    for i in 0..names.len() {
+        let known = false
+        for (name, field) in fields {
+            if name == (names[i].as_str() ?? "") {
+                tunables.push((name.clone(), field.clone()))
+                known = true
+            }
+        }
+        if !known { fail problem("expected registered content fields as tunables") }
+    }
+    let patch = facts([
+        ("type", word("object")), ("minProperties", count(1)), ("additionalProperties", .Bool { value: false }), ("properties", facts(tunables)),
+    ])
+    let operations = [
+        closed_schema([("op", constant("get"))]),
+        closed_schema([("op", constant("set")), ("revision", revision.clone()), ("fields", patch)]),
+    ].to_vec()
+    if inspector.get_view("reload") is .Some(flag) {
+        if flag.as_bool() == Option.Some(true) { operations.push(closed_schema([("op", constant("reload")), ("revision", revision)])) }
+    }
+    one_of(operations)
+}
+
+/// The schemas that a registration adds.
+priv fn project_schemas(config: std.json.Value) -> Vec<(str, std.json.Value)> fails { Problem } {
+    let out: Vec<(str, std.json.Value)> = []
+    let content = facts([])
+    if config.get_view("reload") is .Some(reload) {
+        let fields = content_fields(reload)?
+        content = record_schema([
+            ("schema", facts([("const", member(reload, "schema")?.to_owned())])),
+            ("snapshot", facts([("const", member(reload, "snapshot")?.to_owned())])), ("fields", closed_schema(fields)),
+        ])
+        out.push(("content", content.clone()))
+        if config.get_view("inspector") is .Some(inspector) { out.push(("inspector", inspector_schema(inspector, fields)?)) }
+    }
+    if config.get_view("explorer").is_some() { out.push(("inputs", array_schema(browser_command(content), 1, 128))) }
+    else if config.get_view("input_schema") is .Some(input) {
+        out.push(("inputs", array_schema(input.to_owned(), 1, whole(config, "max_inputs") ?? MAX_TICKS)))
+    }
+    if config.get_view("trace_schema") is .Some(schema) {
+        let choices: Vec<std.json.Value> = []
+        let .Object { keys: names, values: rules } = member(schema, "streams")? else { fail problem("expected a stream map") }
+        for i in 0..names.len() {
+            choices.push(record_schema([
+                ("stream", constant(names[i])), ("kind", constant(text(rules[i], "kind"))), ("value", type_schema(text(rules[i], "type"))),
+                ("tick", tick_schema()),
+            ]))
+        }
+        out.push(("observation", one_of(choices)))
+    }
+    out
+}
+
+/// One schema, or the names of all schemas.
+priv fn schema_text(project: Option<str>, chosen: Option<str>) -> str needs { std.sys.Fs } fails { Problem } {
+    let known = common_schemas()
+    if project is .Some(path) { known.append_move(project_schemas(open_project(path)?.config)?) }
+    let .Some(wanted) = chosen else {
+        let names: Vec<str> = [name.clone() for (name, _) in known]
+        names.sort()
+        return facts([("schemas", array([word(name) for name in names]))]).encode()
+    }
+    for (name, schema) in known {
+        if name != wanted { continue }
+        let rows: Vec<(str, std.json.Value)> = [("$$schema", word(SCHEMA_DIALECT))]
+        if schema is .Object { keys, values } { for i in 0..keys.len() { rows.push((keys[i].clone(), values[i].clone())) } }
+        return facts(rows).encode()
+    }
+    fail problem("schema unavailable for this registration")
+}

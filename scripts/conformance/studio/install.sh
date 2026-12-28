@@ -20,14 +20,15 @@ sdk=$PWD/scripts/sdk.py
 here=scripts/conformance/studio
 kit=$project/kit.tar.gz
 roots=(--package input --package physics --package assets --package animation --package bloodsport.audio
-       --package gfx --gfx-adapter commands --gfx-adapter outline)
+       --package gfx --gfx-adapter commands --gfx-adapter outline --gfx-adapter native)
 python3 "$sdk" "$kit" --with-hosts
 python3 "$sdk" "$kit" --install "$project/sdk" "${roots[@]}"
 python3 "$sdk" "$kit" --audit "$project/sdk" "${roots[@]}" > "$project/audit.json"
 mkdir "$project"/{app,web}
+cp -R "$here/native" "$project/"
 cp "$here"/*.blood "$here"/package.web "$project/app/"
 cp "$here"/{index.html,studio.js,scene.wgsl,display.wgsl,conformance.json} "$project/web/"
-cp "$here"/{check.py,capture.c,sources.sha256} scripts/conformance/rebuild.py "$project/"
+cp "$here"/{check.py,sources.sha256} scripts/conformance/rebuild.py "$project/"
 cp "$project/sdk/backends/gfx-web"/{commands,readback}.js "$project/web/"
 cp "$project/sdk/packages/gfx"/{shadow,outline}.wgsl "$project/web/"
 python3 examples/rig-view/knight.py

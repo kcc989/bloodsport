@@ -10,6 +10,7 @@ from threading import Thread
 
 import numpy as np
 from PIL import Image
+import asset_gpu
 from reference import verify
 from playwright.sync_api import sync_playwright
 
@@ -25,9 +26,6 @@ values = np.empty(4,np.float32)
 assert inspect(sample,len(sample),values.ctypes.data,4)==1
 assert np.array_equal(values,[1,1,1,3])
 print("Khronos raw and scaled emission",values)
-draw = c.CDLL("./paint.so").draw_paint
-draw.argtypes = [c.c_void_p]*3+[c.c_uint]+[c.c_void_p]*4
-draw.restype = None
 bind = np.zeros((46644,12),np.uint32)
 frames = np.zeros(46644*16,np.float32)
 packet = np.zeros(544,np.uint8)
@@ -76,7 +74,8 @@ def cook(scene,data,omit,bake=False):
 
 def render(n,orm=None):
     img = np.empty((384,384,4),np.uint8)
-    draw(bind.ctypes.data,frames.ctypes.data,packet.ctypes.data,n,*(m.ctypes.data for m in (maps if orm is None else [*maps[:2],orm])),img.ctypes.data)
+    # The base color is also the emission map.
+    asset_gpu.draw_surface(bind,frames,packet[:n],256,maps[0],img,maps[1],maps[2] if orm is None else orm,maps[0])
     return img
 
 

@@ -4,6 +4,8 @@ import json
 import numpy as np
 from PIL import Image
 
+import asset_gpu
+
 
 def compatible(material,sampler,allow_base=False):
     if material.get("alphaMode","OPAQUE")!="OPAQUE":
@@ -49,16 +51,7 @@ def validate_fixture(doc,nodes):
             raise AssertionError(mode)
 
 
-class LitMap(c.Structure):
-    _fields_=[("rgba",c.c_void_p),("width",c.c_uint),("height",c.c_uint),("bytes",c.c_size_t)]
-
-
 def capture_lit(lib,job,frames,indices,rgba,first,material,maps,groups):
-    textures=(LitMap*3)()
-    for i,name in enumerate(("normal","orm","emissive")):
-        if name in maps:
-            src=maps[name]
-            textures[i]=LitMap(src.ctypes.data,src.shape[1],src.shape[0],src.size)
     records=groups or [(*first,indices.size)]
     manifests=b"".join(m for m,_,_ in records)
     surfaces=b"".join(s for _,s,_ in records)
@@ -70,9 +63,10 @@ def capture_lit(lib,job,frames,indices,rgba,first,material,maps,groups):
     bind=np.empty(12*count,np.uint32)
     offsets=np.empty(16*count,np.float32)
     packet=np.zeros(544,np.uint8)
-    draw=c.CDLL("./paint.so").draw_base
-    draw.argtypes=[c.c_void_p]*4+[c.c_uint,c.c_uint,c.c_void_p,c.c_void_p]
-    draw.restype=None
+    base=rgba.reshape(job["height"],job["width"],4)
+    def draw(packet,out,**changes):
+        chosen={**{name:maps.get(name) for name in ("normal","orm","emissive")},**changes}
+        asset_gpu.draw_surface(bind,offsets,packet[:size],1024,base,out,chosen["normal"],chosen["orm"],chosen["emissive"])
     lib.lit_skin.argtypes=[c.c_void_p,c.c_size_t]*9
     result=[]
     for v in frames:
@@ -111,29 +105,22 @@ def capture_lit(lib,job,frames,indices,rgba,first,material,maps,groups):
             style=int(amounts["orm"]*255+.5)*256+(0 if "emissive" in maps else 64)
             assert np.isclose(row[5],amounts["normal"]) and int(row[7])==style
         image=np.empty((384,384,4),np.uint8)
-        draw(bind.ctypes.data,offsets.ctypes.data,packet.ctypes.data,rgba.ctypes.data,
-             job["width"],job["height"],textures,image.ctypes.data)
+        draw(packet,image)
         if groups and not result:
             for i in range(len(groups)):
                 control=np.empty_like(image)
                 alternate=packet.copy()
                 alternate[160+i*48:172+i*48].view(np.float32)[:]=[1.,0.,0.]
-                draw(bind.ctypes.data,offsets.ctypes.data,alternate.ctypes.data,rgba.ctypes.data,
-                     job["width"],job["height"],textures,control.ctypes.data)
+                draw(alternate,control)
                 delta=np.max(np.abs(image.astype(int)-control),axis=2)
                 print("range",i,"indices",lengths[i],"pixels",np.count_nonzero(delta>2))
                 assert np.count_nonzero(delta>2)>0
         if maps and not result:
             control=np.empty_like(image)
-            for i,(name,color) in enumerate([("normal",[128,128,255]),("orm",[255,255,255]),("emissive",[0,0,0])]):
+            for name,color in [("normal",[128,128,255]),("orm",[255,255,255]),("emissive",[0,0,0])]:
                 if name not in maps:
                     continue
-                saved=LitMap.from_buffer_copy(textures[i])
-                neutral=np.array(color+[255],np.uint8)
-                textures[i]=LitMap(neutral.ctypes.data,1,1,4)
-                draw(bind.ctypes.data,offsets.ctypes.data,packet.ctypes.data,rgba.ctypes.data,
-                     job["width"],job["height"],textures,control.ctypes.data)
-                textures[i]=saved
+                draw(packet,control,**{name:np.array([[color+[255]]],np.uint8)})
                 delta=np.max(np.abs(image.astype(int)-control),axis=2)
                 print("neutral",name,np.count_nonzero(delta>2))
                 assert np.count_nonzero(delta>2)>10

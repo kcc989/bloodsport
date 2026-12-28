@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+import asset_gpu
 from cook_bc1 import cook
 
 
@@ -40,11 +41,6 @@ def fixtures():
 
 
 def variants():
-    host = c.CDLL("./sample.so")
-    host.end_colors.restype = None
-    sample = host.color_taps
-    sample.restype = None
-    sample.argtypes = [c.c_void_p,c.c_void_p,c.c_uint,c.c_char_p,c.c_void_p]
     plan = c.CDLL("./libreader.so").color_plan
     plan.argtypes = [c.c_void_p,c.c_size_t]*3+[c.c_uint]*3+[c.c_void_p,c.c_size_t]*2
     shader = Path("web/variants.wgsl").read_bytes()
@@ -71,9 +67,9 @@ def variants():
             Path("web",name+"."+suffix).write_bytes(data)
         native = {}
         for request in [0,1]:
-            enabled = host.begin_colors(request)
-            try:
-                probe(host,name,index,side,keys,raw,blocks,refs,enabled,shader)
+            with asset_gpu.Device(request) as device:
+                enabled = device.has_compression()
+                probe(device,name,index,side,keys,raw,blocks,refs,enabled,shader)
                 if enabled and blocks:
                     for field,value in dict(schema=2,width=w+4,bytes=len(blocks)+8,sha256="bad").items():
                         bad = json.dumps(dict(json.loads(side),**{field:value})).encode()
@@ -97,30 +93,25 @@ def variants():
                     if bc:
                         assert check(raw,0)==len(raw)
                     if native and prefer:
-                        sample(None,None,0,None,taps.ctypes.data)
+                        device.again(1,taps)
                         assert np.array_equal(taps/255,native["raw"])
                     assert check(payload,prefer)==len(payload)
                     assert ops[1,6]==(4+srgb if bc else 2 if srgb else 0)
-                    sample(ops.ctypes.data,payload,len(payload),shader,taps.ctypes.data)
+                    device.run(ops,payload,[shader],color=1,pixels=taps,keep=True)
                     err = abs(taps/255-refs[fmt]).max()
                     assert err<.012,(name,fmt,err,taps,refs[fmt])
                     if bc:
                         print("Native BC1 reference error",err)
                     native[fmt] = (taps/255).tolist()
                 print("Native",name,"BC1 enabled",enabled,"preferred",bool(enabled and blocks))
-            finally:
-                host.end_colors()
         records.append(dict(name=name,pins=pins,size=len(raw),available=bool(blocks),native=native,
                             refs={k:v.tolist() for k,v in refs.items()}))
     Path("web/variants.json").write_text(json.dumps(records))
 
 
-def probe(host,name,index,side,keys,raw,blocks,refs,enabled,fragment):
+def probe(device,name,index,side,keys,raw,blocks,refs,enabled,fragment):
     plan = c.CDLL("./libreader.so").compute_plan
     plan.argtypes = [c.c_void_p,c.c_size_t]*3+[c.c_uint]*3+[c.c_void_p,c.c_size_t]*2
-    run = host.probe_taps
-    run.argtypes = [c.c_void_p,c.c_void_p,c.c_uint,c.c_char_p,c.c_char_p,c.c_int,c.c_void_p,c.c_void_p]
-    run.restype = None
     compute = Path("web/sampling.wgsl").read_bytes()
     ops = np.zeros((13,8),np.uint32)
     taps = np.empty(20,np.float32)
@@ -136,7 +127,7 @@ def probe(host,name,index,side,keys,raw,blocks,refs,enabled,fragment):
         assert plan(*args,b"",0,ops.ctypes.data,13)==len(payload)
         assert plan(*args,payload,len(payload),ops.ctypes.data,13)==len(payload)
         mixed = order in (1,2)
-        run(ops.ctypes.data,payload,len(payload),fragment,compute,mixed,taps.ctypes.data,pixels.ctypes.data)
+        device.run(ops[:13 if mixed else 10],payload,[fragment,compute],1 if mixed else 0,pixels if mixed else None,6,taps)
         if mixed:
             assert abs(pixels/255-expected).max()<.012
         ok = bool(abs(taps-expected).max()<.012)

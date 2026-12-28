@@ -20,7 +20,7 @@ working window each need separate verification.
 
 | Host | Exercised path | How to repeat | Limit |
 | --- | --- | --- | --- |
-| Debian 13 x86-64, native | Blood shared libraries, Rapier and offscreen wgpu-native Vulkan | [Glider](../examples/glider), [four installed clients](../scripts/conformance/README.md#run-the-selection-matrix) | SwiftShader CPU adapter. No presentation timing. |
+| Debian 13 x86-64, native | Blood shared libraries, Rapier and offscreen bgpu Vulkan | [Glider](../examples/glider), [four installed clients](../scripts/conformance/README.md#run-the-selection-matrix) | SwiftShader CPU adapter. No presentation timing. |
 | Chromium 156 on that host | WASM application and solver, WebGPU playback, input and readback | Same four clients, [Relay](../scripts/conformance/relay) for Web Audio and navigation | Headless SwiftShader. Other browsers and actual audio hardware need separate runs. |
 | Linux x86-64 without a display | Native headless programs, SDL disk output, Node WASM and replay | `scripts/full.sh` with Chromium and software Vulkan installed | A display server is unnecessary. SDL window tests are separate. |
 | Linux arm64 | Bootstrap recognizes a compiler archive | `scripts/bootstrap.sh` | Neither the archived compiler nor the native suite was verified here. |
@@ -49,12 +49,12 @@ in `scripts/full.sh`. The rest are independent manual checks.
 | `scripts/conformance/steps/install.sh ../my-footwork` | CPU and GPU skinning | Same tape with editable jump | [Footwork](../scripts/conformance/steps) uses the CC0 Knight, NumPy and lit renderer. |
 | `scripts/conformance/causeway/install.sh ../my-causeway --web` | Route swaps, body staging and verified asset reload | Concurrent geometry requests and HTTP ranges | [Causeway](../scripts/conformance/causeway#compare-with-chromium) needs JSPI. Omit `--web` for a native-only install. |
 | [Radial constraints](../scripts/conformance/README.md#physics-without-a-renderer) | Solver-only spring, rope and portable scene | Same cases in WASM | Cargo, WASM target, Chromium and Playwright. No renderer. |
-| [Field gallery](../scripts/conformance/README.md#compute-and-rendering-commands) | Commands and public shaders | Paired motion vectors, resizes and history resets | NumPy, Pillow, Playwright, Chromium and wgpu-native. Morph poses only in Flight. |
+| [Field gallery](../scripts/conformance/README.md#compute-and-rendering-commands) | Commands and public shaders | Paired motion vectors, resizes and history resets | NumPy, Pillow, Playwright, Chromium and bgpu. Morph poses only in Flight. |
 | [Skinned motion](../scripts/conformance/skinned-motion.sh) | Paired CPU and compute skinning, motion vectors and a NumPy projection | Canvas comparison and device recreation | Same graphics tools, CC0 Knight. No physics or world package. |
 | [Materials](QUICKSTART.md#imported-materials) | Render imported glTF ranges | Compare packed maps and shaded captures | Same graphics tools. Separate assets and lit graphics install. |
 | `scripts/conformance/pose.sh` | Analytic retarget test and articulated bodies | Physical handoff and controller traces | Cargo with WASM target, Playwright. Builds Rapier from locked source. No renderer. |
 | `examples/animation/inspector.sh --mapping` | Rig mapping and twist reference | Mapping, masks, twist, arm deformation | NumPy and [four pinned assets](../examples/animation/README.md#cross-rig-masks-and-rest-frame-transfer). Unmapped joints remain an application decision. |
-| `examples/rig-view/morph.sh --spot` or `--many` | Lit readback | Lit readback and device rebuild | NumPy, wgpu-native, [CC0 Knight](../examples/rig-view/CHARACTER.md). Separate [shadow](../examples/rig-view/SPOT.md) and [light selection](../examples/rig-view/MANY.md) comparisons. |
+| `examples/rig-view/morph.sh --spot` or `--many` | Lit readback | Lit readback and device rebuild | NumPy, bgpu, [CC0 Knight](../examples/rig-view/CHARACTER.md). Separate [shadow](../examples/rig-view/SPOT.md) and [light selection](../examples/rig-view/MANY.md) comparisons. |
 
 ## Recorded runs
 
@@ -315,11 +315,11 @@ Each browser test uses a disposable local fixture.
 | Combined scene | `examples/interactive-platform/build.sh`, `node examples/interactive-platform/test.mjs`, then `python3 examples/interactive-platform/check_web.py` | Rapier with keyboard, pause, resize, touch and WebGPU canvas checks. No physical controller or display. |
 | Relay | `examples/relay/build.sh` and `python3 examples/relay/check_web.py` | U-shaped planned route, physical jump, application gate, skinned rendering, optional Web Audio source scheduling and reset. |
 | Replay | `python3 tools/cli/test_cli.py` and `python3 tools/cli/test_adapter.py` | Native record, restore, inspection and mismatch handling. |
-| Native graphics | `examples/draw/build.sh`, then `python3 tools/cli/test_capture.py` | wgpu-native offscreen readback and comparison on software Vulkan. No physical GPU timing or window presentation. |
+| Native graphics | `examples/draw/build.sh`, then `python3 tools/cli/test_capture.py` | bgpu offscreen readback and comparison on software Vulkan. No physical GPU timing or window presentation. |
 | Browser graphics | `python3 examples/draw/check_web.py` after draw build | WebGPU canvas pixel checks and pointer movement in Chromium. |
 | Skinned mesh | `examples/skin/build.sh` and `python3 examples/skin/check_web.py` | Native skinning and a 10,280-vertex indexed WebGPU fixture. Browser pixel checks use software Vulkan. |
 | Rig batches | `examples/rig-view/build.sh`, `examples/rig-view/native.sh`, then `python3 examples/rig-view/check_web.py --compare` | Lit 1, 10 and 50 instance poses with shadows. Compares native readback with browser scene pixels. |
-| SDK commands in Blood | `blood test tools/cli/app` and `python3 tools/cli/test_api.py` | Blood program. API packages, search and symbols, command routing, project registration, isolated copies, benchmark workloads, fuzz inputs, sample differences, search orders, audit registrations, inputs and reductions, evidence pages and pictures, trace steps, breakpoints, refusals and the diagnostics report. |
+| SDK commands in Blood | `blood test tools/cli/app` and `python3 tools/cli/test_api.py` | Blood program. API packages, search and symbols, command routing, project registration, isolated copies, benchmark workloads, fuzz inputs, sample differences, search orders, audit registrations, inputs and reductions, deleted commands, project schemas, evidence pages and pictures, trace steps, breakpoints, refusals and the diagnostics report. |
 | Independent projects | `python3 tools/cli/test_projects.py` | CLI creates the minimal and observable templates outside the SDK checkout, then checks, tests and benchmarks it. It also checks the input, exit code and interrupt of a native program. The native example has no replay dependency. |
 | Graphics and physics starters | `python3 tools/cli/test_portable.py` | Build native and web exports in temporary projects. Check exported native symbols and Chromium canvas response to input. |
 | Input | `python3 scripts/check-platform.py` | Chromium key edges, focus, touch, resize, pointer lock and shutdown. Physical controller hardware untested. |

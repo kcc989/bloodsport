@@ -62,43 +62,28 @@ def expand(tape):
     return keys
 
 
-def stage(app, tmp, gpu):
+def stage(app, tmp):
     web = tmp / "web"
     web.mkdir()
     for name in WEB:
         shutil.copyfile(app / "web" / name, web / name)
-    files = ("capture.c", "libtrace.so", "trace.h", "sdk/sdk.lock.json",
-             "sdk/backends/gfx-wgpu/capture.h", "sdk/backends/gfx-wgpu/commands.h",
-             "sdk/vendor/bloodshot/src/linux/compute_instance.h")
+    # check.py built the capture program from these sources.
+    files = ("capture", "native/capture.blood", "libtrace.so", "trace.h", "sdk/sdk.lock.json")
     for name in files:
         (tmp / name).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(app / name, tmp / name)
-    require(sha(tmp / "capture.c") == NATIVE_HOST and sha(web / "studio.js") == HOST,
+        shutil.copy(app / name, tmp / name)
+    require(sha(tmp / "native/capture.blood") == NATIVE_HOST and sha(web / "studio.js") == HOST,
             "unsupported Afterglow host revision")
     return dict(native={name: sha(tmp / name) for name in files},
                 web={name: sha(web / name) for name in WEB},
-                wgpu=sha(gpu / "lib/libwgpu_native.so"), adapter=sha(Path(__file__)),
+                adapter=sha(Path(__file__)),
                 observations=sha(Path(__file__).with_name("record.py")))
 
 
-def native(tmp, gpu, keys, frames):
-    # Adapt only a disposable copy of the pinned fixture's input and shot list.
-    c = (tmp / "capture.c").read_text()
-    c = c.replace("keys[12]=1;", 'CHECK(load("keys.bin",keys,120)==120);')
-    c = c.replace("event>13 && event<120", "event>=1 && event<=120")
-    begin = c.index("={{3,2,100}")
-    end = c.index(";", begin)
-    c = c[:begin] + "={" + ",".join("{%d,2,100}" % tick for tick in frames) + "}" + c[end:]
-    c = c.replace("i<6;i++", "i<sizeof shots/sizeof shots[0];i++")
-    (tmp / "capture.c").write_text(c)
+def native(tmp, keys, frames):
     (tmp / "keys.bin").write_bytes(keys)
-    subprocess.run(["clang", "-O2", "-std=c23", "-I", "sdk/backends/gfx-wgpu",
-        "-I", "sdk/vendor/bloodshot/src/linux", "--embed-dir=web", "-I", gpu / "include",
-        "capture.c", "-L", ".", "-ltrace", "-L", gpu / "lib", "-lwgpu_native", "-o", "capture"],
-        cwd=tmp, check=True, timeout=60)
-    libs = os.pathsep.join((str(tmp), str(gpu / "lib"), os.getenv("LD_LIBRARY_PATH", "")))
-    log = subprocess.check_output(["./capture"], cwd=tmp, text=True, timeout=120,
-                                  env=dict(os.environ, LD_LIBRARY_PATH=libs))
+    log = subprocess.check_output(["./capture", "keys.bin", *map(str, frames)],
+                                  cwd=tmp, text=True, timeout=120)
     fields = dict(line.split(" ", 1) for line in log.splitlines() if " " in line)
     return int(fields["landing"]), dict(adapter=fields["Adapter"], type=fields["Type"],
                                        capture_sha256=sha(tmp / "capture"))
@@ -156,12 +141,11 @@ def run(app, dest, source, replay):
     tape = read(source / "tape.json" if replay else source, 8192)
     keys = expand(tape)
     frames = tape["frames"]
-    gpu = Path(os.environ["WGPU_HOME"]).resolve(strict=True)
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
         out = tmp / "result"
         out.mkdir()
-        build = stage(app, tmp, gpu)
+        build = stage(app, tmp)
         names = ["tape.json", "inputs.json", "motion.bin", "impact.f32", "record.json"]
         names.extend(f"{host}-{tick}.png" for tick in frames for host in ("browser", "native"))
         if replay:
@@ -174,7 +158,7 @@ def run(app, dest, source, replay):
                 path = source / name
                 require(path.is_file() and not path.is_symlink() and path.stat().st_size < 2097152
                         and sha(path) == saved["files_sha256"][name], f"damaged evidence {name}")
-        landing, local = native(tmp, gpu, keys, frames)
+        landing, local = native(tmp, keys, frames)
         samples = np.fromfile(tmp / "impact.f32", "<f4")
         motion = np.fromfile(tmp / "motion.bin", "<f4")
         require(samples.size == 9600 and motion.size == 1440 and np.isfinite(samples).all()

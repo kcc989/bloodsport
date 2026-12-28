@@ -64,13 +64,37 @@ def compile_targets(project, config, graph_check=None):
             "-o", "web/app.wasm", cwd=project)
     if steering or stage_solver:
         return
-    wgpu = Path(os.environ["WGPU_HOME"]).resolve()
-    shader = sdk / "vendor/bloodshot/src/linux"
-    js = sdk / "backends/gfx-web"
-    run("clang", "-std=c23", "-I" + str(wgpu / "include"), "-Isdk/backends/gfx-wgpu",
-        "-I" + str(shader), "--embed-dir=" + str(shader), "--embed-dir=" + str(js),
-        "-DFRAME=" + name + "_Frame", "capture.c", "-L" + str(wgpu / "lib"),
-        "-lwgpu_native", "-o", "capture", cwd=project)
+    build_native(project, "packet.main")
+
+
+def build_native(project, entry, app=False):
+    """Build the program in project/native against the installed packages.
+
+    With `app`, the program also gets the sources of the application, but not
+    its *_exports.blood files, because a program cannot call an export.
+    WGPU_HOME is the prefix from scripts/bgpu.sh.
+    """
+    sdk = project / "sdk"
+    lock = json.loads((sdk / "sdk.lock.json").read_text())
+    with tempfile.TemporaryDirectory() as directory:
+        stage = Path(directory) / "program"
+        stage.mkdir()
+        if app:
+            for source in (project / "app").glob("*.blood"):
+                if source.name != "package.blood" and not source.name.endswith("_exports.blood"):
+                    shutil.copy(source, stage)
+        shutil.copytree(project / "native", stage, dirs_exist_ok=True)
+        packages = {name: sdk / item["path"] for name, item in lock["packages"].items()}
+        if "physics" in packages:
+            # The installed package stays unchanged for the audit.
+            staged = shutil.copytree(packages["physics"], Path(directory) / "physics")
+            solver = Path(os.environ.get("CARGO_TARGET_DIR", project / "cargo")).resolve()
+            (staged / "native").mkdir(exist_ok=True)
+            shutil.copy(solver / "release/libbloodsport_rapier.a", staged / "native")
+            packages["physics"] = staged
+        output = Path(directory) / "capture"
+        run("bash", sdk / "backends/gfx-native/build.sh", output, entry, *packages.values(), stage)
+        shutil.copy(output, project)
 
 
 if __name__ == "__main__":

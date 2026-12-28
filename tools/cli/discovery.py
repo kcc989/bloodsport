@@ -1,8 +1,7 @@
-"""Query the selected Blood workspace and describe local wire contracts."""
+"""Describe the packages of the selected Blood workspace for agents."""
 import json
 import subprocess
 
-import adapters
 import diagnostics
 import projects
 
@@ -117,81 +116,3 @@ def guide(args):
         result["kit_only"] = [dict(package=name, pack_flags=kit.options(name))
                               for name in sorted(kit.sdk.FFI_PACKAGES.keys() - grouped.keys())]
     return result
-
-
-def obj(**props):
-    return dict(type="object", properties=props, required=list(props))
-
-
-def number(lo, hi):
-    return dict(type="integer", minimum=lo, maximum=hi)
-
-
-def array(item, maximum, minimum=0):
-    return dict(type="array", items=item, minItems=minimum, maxItems=maximum)
-
-
-STRING = dict(type="string", minLength=1)
-U64 = number(0, 2**64-1)
-HASH = dict(obj(lo=U64, hi=U64), additionalProperties=False)
-SNAPSHOT = obj(schema=STRING, payload=dict(STRING, contentMediaType="application/json"))
-REQUEST = obj(start=number(0, 99999), previous=HASH, snapshot=dict(anyOf=[SNAPSHOT, dict(type="null")]),
-              commands=array(dict(STRING, contentMediaType="application/json"), 100000, 1))
-ROW = obj(tick=number(0, 99999), stream=STRING, kind=dict(enum=["counter", "span", "event"]),
-          value={})
-TICK = obj(tick=number(0, 99999), input_hash=HASH, state_hash=HASH, snapshot=SNAPSHOT,
-           streams=dict(type="array", items=ROW))
-TRACE = obj(format=dict(const=adapters.FORMAT), example=STRING, initial=HASH,
-            inputs=array({}, 100000, 1), ticks=array(TICK, 100000, 1))
-COMMAND = dict(obj(steps=number(1, 8)), additionalProperties=False)
-COMMAND["properties"].update(key=dict(const="Space"), click=dict(type="boolean"),
-                             move=dict(type="array", prefixItems=[number(0, 639), number(0, 399)],
-                                       minItems=2, maxItems=2), content={}, input={})
-ASSERTION = dict(oneOf=[
-    dict(obj(tick=number(0, 99999), stream=STRING, values=dict(type="array")), additionalProperties=False),
-    dict(obj(tick=number(0, 99999), stream=STRING, within=array(dict(type="number"), 2, 2)),
-         additionalProperties=False)])
-SCHEMAS = {"play-assertions": dict(type="array", items=ASSERTION, minItems=1),
-           "request": REQUEST, "trace": TRACE, "browser-inputs": array(COMMAND, 128, 1)}
-
-
-def schema(args):
-    schemas = dict(SCHEMAS)
-    if args.project:
-        config = projects.registration(args.project)
-        if "reload" in config:
-            rule = config["reload"]
-            props = {key: dict(type=kind) for key, kind in rule["fields"].items()}
-            for key, (lo, hi) in rule.get("bounds", {}).items():
-                props[key].update(minimum=lo, maximum=hi)
-            schemas["content"] = obj(schema=dict(const=rule["schema"]),
-                                     snapshot=dict(const=rule["snapshot"]),
-                                     fields=dict(obj(**props), additionalProperties=False))
-            if "inspector" in config:
-                revision = number(0, 2**53 - 1)
-                patch = dict(type="object", minProperties=1, additionalProperties=False,
-                             properties={k: props[k] for k in config["inspector"]["tunables"]})
-                operations = [obj(op=dict(const="get")),
-                              obj(op=dict(const="set"), revision=revision, fields=patch)]
-                if config["inspector"].get("reload") is True:
-                    operations.append(obj(op=dict(const="reload"), revision=revision))
-                schemas["inspector"] = dict(oneOf=[dict(op, additionalProperties=False)
-                                                    for op in operations])
-        if "input_schema" in config:
-            schemas["inputs"] = array(config["input_schema"], config.get("max_inputs", 100000), 1)
-        if "explorer" in config:
-            command = dict(COMMAND, properties=dict(COMMAND["properties"]))
-            if "content" in schemas:
-                command["properties"]["content"] = schemas["content"]
-            schemas["inputs"] = array(command, 128, 1)
-        if "trace_schema" in config:
-            contract = config["trace_schema"]
-            streams = [obj(stream=dict(const=key), kind=dict(const=rule["kind"]),
-                           value=dict(type=rule["type"]), tick=number(0, 99999))
-                       for key, rule in contract["streams"].items()]
-            schemas["observation"] = dict(oneOf=streams)
-    if not args.name:
-        return dict(schemas=sorted(schemas))
-    if args.name not in schemas:
-        raise ValueError("schema unavailable for this registration")
-    return {"$schema": "https://json-schema.org/draft/2020-12/schema", **schemas[args.name]}

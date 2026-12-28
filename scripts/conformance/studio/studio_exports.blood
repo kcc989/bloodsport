@@ -1,0 +1,32 @@
+// The library functions. Blood programs call the functions that these wrap.
+namespace studio
+
+@export("studio_model")
+pub fn export_model(glb:[u8],atlas:[u8],mut data:[u32]) -> u32 {
+    model(glb,atlas,mut data)
+}
+
+@export("studio_motion")
+pub fn export_motion(keys:[u8],mut rows:[f32],mut pcm:[f32]) -> u32 {
+    provide { physics.Solver } { motion(keys,mut rows,mut pcm) }
+}
+
+@export("studio_validate")
+pub fn export_validate(mut slots:[gfx.Command],ops:[gfx.Command],payload:[u8],shaders:u32) -> u32 {
+    validate(mut slots,ops,payload,shaders)
+}
+
+@export("studio_open")
+pub fn export_create(mut ops:[gfx.Command]) -> u32 {
+    create(mut ops)
+}
+
+@export("studio_draw")
+pub fn export_frame(mut ops:[gfx.Command],mut data:[u32],rows:[f32],tick:u32,ink:u32,exposure:u32) -> u32 {
+    frame(mut ops,mut data,rows,tick,ink,exposure)
+}
+
+@export("studio_close")
+pub fn export_close(mut ops:[gfx.Command]) -> u32 {
+    close(mut ops)
+}

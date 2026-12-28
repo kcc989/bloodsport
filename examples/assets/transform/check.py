@@ -13,15 +13,14 @@ import numpy as np
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
+import asset_gpu
+
 web = Path("web")
 source = (web/"TextureTransformTest.gltf").read_bytes()
 binary = (web/"TextureTransformTest.bin").read_bytes()
 shader = (web/"quad.wgsl").read_bytes()
 plan = c.CDLL("./libreader.so").quad_plan
 plan.argtypes = [c.c_void_p,c.c_size_t]*3+[c.c_uint]+[c.c_void_p,c.c_size_t]*2
-host = c.CDLL("./sample.so")
-host.draw_quad.argtypes = [c.c_void_p,c.c_void_p,c.c_uint,c.c_char_p,c.c_void_p]
-host.draw_quad.restype = host.end_colors.restype = None
 vertices = np.empty((6,4),np.float32)
 ops = np.zeros((11,8),np.uint32)
 
@@ -133,8 +132,7 @@ def invalid_cases():
 
 
 invalid_cases()
-host.begin_colors(0)
-try:
+with asset_gpu.Device() as device:
     for i in range(8):
         if i<6:
             file = web/("UV.png" if i<3 else "Arrow.png")
@@ -146,15 +144,13 @@ try:
             rgba,expected = multi(i)
         payload = vertices.tobytes()+rgba.tobytes()
         pixels = np.empty_like(expected)
-        host.draw_quad(ops.ctypes.data,payload,len(payload),shader,pixels.ctypes.data)
+        device.run(ops,payload,[shader],color=1,pixels=pixels)
         error = abs(pixels.astype(int)-expected).max()
         print("Quad",i,"native max byte error",error)
         assert error<=2
         (web/f"{i}.vertices").write_bytes(vertices.tobytes())
         (web/f"{i}.pixels").write_bytes(pixels.tobytes())
         (web/f"{i}.expected").write_bytes(expected.tobytes())
-finally:
-    host.end_colors()
 
 (web/"index.html").write_text('<canvas width="392" height="260"></canvas><link rel="icon" href="data:,"><script type="module" src="quad.js"></script>')
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
