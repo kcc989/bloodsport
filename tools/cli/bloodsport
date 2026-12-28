@@ -115,6 +115,8 @@ def main():
     repro.add_argument("--bundle", type=Path, required=True)
     repro.add_argument("--output", type=Path, required=True)
     repro.add_argument("--atol", type=float, default=0)
+    repro.add_argument("--raster-mode", choices=("exact", "bounded"), default="exact",
+                       help="strict bytes or capped one-level RGB variation with identical draw data")
     repro.add_argument("--pixels", type=Path, help="new directory for strict failure readback")
     repro.add_argument("--adapter", type=Path, help="explicit trusted native driver")
     explore = subs.add_parser("explore", help="exercise a controlled browser host twice per case")

@@ -1,4 +1,4 @@
-"""A single frame, no mask, no pixel tolerance. Inputs are captured at the reduced assertion."""
+"""A single frame, unmasked exact metrics. Inputs are captured at the reduced assertion."""
 import base64
 import hashlib
 from io import BytesIO
@@ -103,9 +103,21 @@ def compare(args, folder, tmp, report, expected, result):
     metrics = visual.analyze(before, after, visual.coverage(None, size), 0, 0, args.pixels / "diff.png")
     browser = dict(capture, version=report["browser"], renderer=result["browser"]["renderer"],
                    files=report["files"])
-    summary = dict(format=FORMAT, size=size, browser=browser, native=native,
+    policy = raster_policy(args.raster_mode, metrics, capture.get("record_sha256"),
+                           native["record_sha256"], before, after)
+    summary = dict(format=FORMAT, size=size, browser=browser, native=native, **policy,
                    index=index, tick=capture["tick"], inputs=report["reduced_sha256"],
-                   exact=before == after, metrics=metrics,
+                   metrics=metrics,
                    analyze_ns=time.perf_counter_ns()-start)
     (args.pixels / "manifest.json").write_text(json.dumps(summary, indent=2)+"\n")
     return summary
+
+
+def raster_policy(mode, metrics, browser_record, native_record, before, after):
+    exact = before == after
+    budget = metrics["included_pixels"] // 4000 if mode == "bounded" else 0
+    accepted = exact or (mode == "bounded" and browser_record is not None
+                         and browser_record == native_record and before[3::4] == after[3::4]
+                         and metrics["max_channel_delta"] <= 1
+                         and metrics["exact_changes"] <= budget)
+    return dict(mode=mode, exact=exact, accepted=accepted, pixel_budget=budget)

@@ -44,6 +44,8 @@ def mismatch(a, b, fields, tolerance):
 def run(args, folder, config, tmp):
     if not math.isfinite(args.atol) or not 0 <= args.atol <= .01:
         raise ValueError("expected a pixel tolerance from 0 to 0.01")
+    if args.raster_mode != "exact" and not args.pixels:
+        raise ValueError("--raster-mode requires --pixels")
     if args.output.exists():
         raise ValueError("output must be a new file")
     contract = config["explorer"]
@@ -106,10 +108,11 @@ def run(args, folder, config, tmp):
     if args.pixels and "rows" in result["native"]:
         import failure_pixels
         result["pixels"] = failure_pixels.compare(args, folder, tmp, report, expected, result)
-        result["reproduced"] &= result["pixels"]["exact"]
+        result["reproduced"] &= result["pixels"]["accepted"]
     with args.output.open("x") as file:
         file.write(adapters.canonical(result) + "\n")
     print(adapters.canonical(dict(reproduced=result["reproduced"], difference=result.get("difference"),
                                   assertion=result["native"]["failure"],
-                                  pixel_match=result.get("pixels", {}).get("exact"), output=str(args.output))))
+                                  pixel_match=result.get("pixels", {}).get("exact"),
+                                  raster_accepted=result.get("pixels", {}).get("accepted"), output=str(args.output))))
     return int(not result["reproduced"])
