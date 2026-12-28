@@ -34,3 +34,21 @@ test "queue safety at invalid and extreme frame counts" {
     p.stable_frames=0
     assert p.observe(b,0,0,0) is .None
 }
+
+test "one-job cover rounds up only within capacity and preserves adaptive history" {
+    let p=QueuePolicy {block:960,minimum:3840,maximum:7680,reserve:1440,boost:1920,stable_frames:96000}
+    let .Some(a)=p.cover(3712,6240) else {assert false; return}
+    assert a.blocks==3 && a.projected==6592 && a.shortfall==0
+    let .Some(b)=p.cover(6592,6240) else {assert false; return}
+    assert b.blocks==0 && b.projected==6592 && b.shortfall==0
+    let .Some(c)=p.cover(3712,7680) else {assert false; return}
+    assert c.blocks==4 && c.projected==7552 && c.shortfall==128
+    let prior=QueueBudget {target:3840,stable:32}
+    let .Some(d)=p.observe(prior,a.projected,0,0) else {assert false; return}
+    assert d.budget.stable==32 && d.wait_frames==3712
+    assert p.cover(7681,0) is .None
+    let .Some(e)=p.cover(0,4294967295) else {assert false; return}
+    assert e.blocks==8 && e.shortfall==4294959615
+    p.block=0
+    assert p.cover(0,0) is .None
+}

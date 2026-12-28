@@ -114,6 +114,8 @@ export async function openStream(context, capacity, destination = context.destin
   const waiting = [];
   let state = "ready", pending = 0, consumed = 0, underruns = 0, discarded = 0;
   let gaps=0, resumed=0, cancelled=0, openGap=0, longest=0, peak=0;
+  let emptyQuanta=0, partialQuanta=0, firstGapAt=null, lastGapAt=null;
+  let lastDiscardAt=null, lastDiscardFrames=0;
   let resetting = null, wake = null, final = false;
   function settle(ok) {
     if (!wake) return;
@@ -149,6 +151,12 @@ export async function openStream(context, capacity, destination = context.destin
       return;
     }
     if (data === "reset") {
+      // The reset acknowledgement follows all earlier consumption reports.
+      // Count from the first accepted frame, including previous discards.
+      if (pending) {
+        lastDiscardAt = consumed + discarded;
+        lastDiscardFrames = pending;
+      }
       discarded += pending;
       pending = 0;
       final = false;
@@ -158,7 +166,7 @@ export async function openStream(context, capacity, destination = context.destin
       return;
     }
     const [frames, missed] = data;
-    [,,gaps,resumed,cancelled,openGap,longest] = data;
+    [,,gaps,resumed,cancelled,openGap,longest,emptyQuanta,partialQuanta,firstGapAt,lastGapAt] = data;
     pending -= frames;
     consumed += frames;
     underruns += missed;
@@ -194,7 +202,8 @@ export async function openStream(context, capacity, destination = context.destin
     health() {
       usable();
       const ms = 1000 / context.sampleRate;
-      return { gaps, resumed, cancelled, openGapFrames: openGap, longestGapFrames: longest,
+      return { gaps, resumed, cancelled, emptyQuanta, partialQuanta, firstGapAt, lastGapAt,
+        lastDiscardAt, lastDiscardFrames, openGapFrames: openGap, longestGapFrames: longest,
         longestGapMs: longest * ms, queuedMs: pending * ms, peakQueuedMs: peak * ms };
     },
     stats() {

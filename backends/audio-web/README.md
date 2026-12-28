@@ -159,3 +159,27 @@ gap before a short terminal chunk and a 751-frame gap observed across six
 syncs before reset. The browser test in examples/audio/browser.py checks
 a 991-frame interrupted gap. Lockgate displays recoveries and the longest
 observed gap after a live crossing.
+
+#### Locating missing audio
+
+The following `health()` counters persist across acknowledged resets.
+
+* `emptyQuanta` counts full render quanta lost to starvation.
+  `partialQuanta` counts underfilled quanta, including a gap beginning
+  partway through a scheduled start quantum. Use `stats().underruns`
+  for the exact frame count. A gap adds silence and delays playback.
+  The queue never skips a source block to catch up.
+* `firstGapAt` and `lastGapAt` give the number of PCM frames delivered
+  when the first and most recent gaps began. Both start at null. For
+  960-frame chunks, 16,320 means the gap began just before chunk 17
+  (zero based). Discarded frames do not advance this playback cursor.
+* `lastDiscardAt` and `lastDiscardFrames` give the start and length of
+  the most recent nonempty interval discarded by reset. This offset is
+  in accepted input frames, including prior discards. A rejected push
+  never advances it. Values start at null and zero. Await `reset()` before
+  using these values. Closing without reset cannot recover unacknowledged
+  consumption.
+
+The accelerated queue test exercises a 384-frame discard after consuming
+128 frames of a 512-frame chunk. The Chromium offline test distinguishes a
+95-frame gap tail and seven empty 128-frame quanta before cancellation.
