@@ -151,3 +151,36 @@ pub fn World.set_collider_mass(w:World,c:Collider,mass:Mass) -> bool needs { Sol
 pub fn World.bake_inertia(w: World, body: Body) -> bool needs { Solver } {
     Solver.bake_inertia(w.id, body.id) != 0
 }
+
+pub enum RebakePolicy { KeepVelocity, KeepMomentum }
+
+@derive(Copy)
+pub struct MassEntry {
+    priv collider: Collider
+    priv revision: u64
+    priv amount: f32
+    priv fixed: u32
+}
+
+/// Bind an application-authored contribution to one current collider revision.
+pub fn World.mass_entry(w:World,c:Collider,mass:Mass) -> Option<MassEntry> needs { Solver } {
+    let revision = Solver.mass_revision(w.id,c.body.id,c.token)
+    if revision==0 { return .None }
+    let amount = match mass { .Density { value } => value, .Kilograms { value } => value }
+    let fixed = match mass { .Density { .. } => 0u32, .Kilograms { .. } => 1u32 }
+    if !(amount>=0.000001 && amount<=1000000.0) && !(fixed==0 && amount==0.0) { return .None }
+    .Some(MassEntry { collider:c,revision,amount,fixed })
+}
+
+/// Replace positive body extra mass on an otherwise massless dynamic assembly.
+/// Supply every collider in collider_at order. Failure leaves the body unchanged.
+pub fn World.rebake_inertia(w:World,b:Body,recipe:[MassEntry],policy:RebakePolicy) -> bool needs { Solver } {
+    if recipe.len()==0 || recipe.len()>4096 { return false }
+    for i in 0u64..recipe.len() {
+        let e = recipe[i]
+        let c = e.collider
+        if Solver.mass_entry(w.id,c.body.id,i.to_u32(),c.token,e.revision,e.amount,e.fixed)==0 { return false }
+    }
+    let momentum = match policy { .KeepVelocity => 0u32, .KeepMomentum => 1u32 }
+    Solver.rebake(w.id,b.id,recipe.len().to_u32(),momentum)!=0
+}

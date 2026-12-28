@@ -1063,7 +1063,7 @@ check gives no guarantee for later edits, world rotations or integration.
 - Shape changes and collider removal leave the baked contribution fixed.
   Adding positive mass later uses the upstream combination again.
 - `set_extra_mass` replaces the baked tensor. `clear_extra_mass` removes
-  it and can leave the body massless. Keep the source settings to rebuild.
+  it and can leave the body massless. Keep the source settings to rebuild or rebake.
 - Exact checkpoints and same-build disk saves use existing Rapier fields.
   Portable scene authors must retain the source collider masses and
   explicitly repeat the bake after reconstruction.
@@ -1075,6 +1075,55 @@ checks all three unit impulses using reduced mass and the analytic box
 moments. It checks the upstream sign separately to flag dependency changes.
 Each run saves after one step and compares orientation bits for 60 further
 steps on its own host.
+
+### Rebake after changing geometry
+
+Keep authored kilograms and densities in application data keyed by part.
+Use `mass_entry` to bind each setting to a particular collider generation,
+body and current shape revision. The bound entries can be reused while
+those identities remain current. Here the primary always weighs 1 kg.
+The child derives its new mass from the replacement volume at 1 kg/m³.
+
+```blood
+let first = w.mass_entry(primary,.Kilograms { value:1.0 }).get()?
+if !w.bake_inertia(body) { return false }
+if !w.replace_shape(child,larger) { return false }
+let second = w.mass_entry(child,.Density { value:1.0 }).get()?
+w.rebake_inertia(body,[first,second],.KeepMomentum)
+```
+
+Choose the policy explicitly between simulation steps.
+
+- `.KeepVelocity` retains world linear velocity at the center of mass and
+  angular velocity. A moving center can change individual point velocities.
+- `.KeepMomentum` retains linear momentum P and angular momentum about the
+  unchanged body origin. In body axes, new spin is old spin plus
+  `(oldCenter − newCenter) × P`. The adapter solves for angular velocity
+  using the realized inverse tensor and transforms the result back to
+  world axes. This uses f32 precision. Results outside ±1e6 per velocity
+  component or nonfinite results fail. Neither policy preserves kinetic
+  energy in general. Contacts, motors and loads can affect the next step.
+
+Supply 1–4096 entries in current `collider_at` order, including density
+zero for massless probes. Rebind a changed collider even when swapping
+back to the same shape. Positive kilograms stay fixed and density follows
+current volume. The dynamic body must have zero collider contributions
+and positive extra mass. **Rebaking replaces the entire extra mass slot**,
+including any manually installed ballast. The solver stores no provenance
+marker. A new positive-mass collider blocks this workflow.
+
+The adapter validates the full recipe and computes the new motion before
+committing. A failed rebake leaves the body as it was at the call, including
+any earlier geometry edits. Use a checkpoint before replacement if both
+edits must roll back together. Exact saves carry the realized body state
+in the existing format. Keep source settings separately and bind fresh
+entries after restoring. No recipe or scratch buffer is serialized.
+
+[The live resizing fixture](../../examples/physics/rebake.blood) rotates
+the assembly 90° and the child another 45°, then doubles child volume.
+[The analytic test](../../examples/physics/inertia.py) checks the two
+policies against box moments and orbital angular momentum. It also checks
+stale bindings and same-host replay after a disk round trip.
 
 ### Change one collider's mass
 

@@ -45,7 +45,7 @@ def native(path):
 
 
 def browser(page, path):
-    rows = page.evaluate("""async () => {
+    rows, resized = page.evaluate("""async () => {
         async function load(name,env={}) {
             const {instance}=await WebAssembly.instantiate(await(await fetch(name+'.wasm')).arrayBuffer(),{env})
             instance.exports.__wasm_call_ctors?.()
@@ -61,7 +61,16 @@ def browser(page, path):
             result.push(Array.from(new Float32Array(app.memory.buffer,p,17)))
         }
         app.blood_free(p,68)
-        return result
+        const q=app.blood_alloc(272,16)
+        if(!q) throw Error('allocation')
+        const resized=[]
+        for(let i=0;i<2;i++){
+            const code=app.rebake_trial(i,q,68)
+            if(code!==1) throw Error('rebake '+code)
+            resized.push(Array.from(new Float32Array(app.memory.buffer,q,68)))
+        }
+        app.blood_free(q,272)
+        return [result,resized]
     }""")
     print("Inertia browser impulse residual", max(check(i, r) for i, r in enumerate(rows)))
     error = max(abs(a-b) for r, s in zip(rows, native(path)) for a, b in zip(r, s))
@@ -69,5 +78,48 @@ def browser(page, path):
     assert error < 1e-4
 
 
+    print("Rebake browser momentum residual", check_rebake(1, resized[1]))
+    check_rebake(0, resized[0])
+    error = max(abs(a-b) for r,s in zip(resized, rebake_native(path)) for a,b in zip(r,s))
+    print("Rebake cross-host difference", error)
+    assert error < 1e-4
+
+
+def check_rebake(mode, rows):
+    assert len(rows) == 68 and all(map(math.isfinite, rows))
+    mass, cx, vx, vy, vz, wx, wy, wz = rows[:8]
+    assert abs(mass - 3) < 1e-6 and abs(cx - 4/3) < 1e-6
+    if mode == 0:
+        assert rows[2:8] == [3, 2, 1, 1, 2, 3]
+        return 0
+    # Body +90 deg Z places the second center on world +Y. The larger
+    # 2 kg box is at +135 deg with principal moments (1/3, 5/6, 5/6).
+    # Add the cube's 1/6 and the reduced mass shift (2/3)*2^2 on X,Z.
+    px, py, pz = mass * vx, mass * vy, mass * vz
+    spin = [41/12 * wx + wy/4, wx/4 + 3/4 * wy, 11/3 * wz]
+    # Compare total angular momentum about the unchanged body origin.
+    before = [7/3 + 2, 2/3, 7 - 6]
+    after = [spin[0] + cx*pz, spin[1], spin[2] - cx*px]
+    error = max(abs(a-b) for a,b in zip([6,4,2] + before, [px,py,pz] + after))
+    assert error < 2e-5, (error, before, after)
+    return error
+
+
+def rebake_native(path):
+    run = c.CDLL(str(Path(path).resolve())).rebake_trial
+    run.argtypes = [c.c_uint32, c.c_void_p, c.c_size_t]
+    rows = (c.c_float * 68)()
+    assert run(2, rows, 68) == run(0, rows, 67) == 0
+    result = []
+    for mode in range(2):
+        code = run(mode, rows, 68)
+        assert code == 1, (mode, code)
+        result.append(list(rows))
+    print("Rebake native momentum residual", check_rebake(1, result[1]))
+    check_rebake(0, result[0])
+    return result
+
+
 if __name__ == "__main__":
     native(sys.argv[1])
+    rebake_native(sys.argv[1])

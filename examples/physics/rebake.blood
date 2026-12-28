@@ -1,0 +1,67 @@
+namespace drop_demo
+
+priv fn resize(w:physics.World,mode:u32,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let cube = physics.Vector { x:0.5,y:0.5,z:0.5 }
+    let body = w.add(physics.Description { motion:.Dynamic,shape:.Box { half:cube.clone() } }).get()?
+    let primary = w.collider_at(body,0).get()?
+    let child = w.add_collider(body,physics.Attachment { shape:.Box { half:cube },
+        offset:physics.Vector { x:2.0 },rotation:physics.Rotation { x:0.0,y:0.0,z:0.38268343,w:0.92387953 } }).get()?
+    let fixed = w.mass_entry(primary,.Kilograms { value:1.0 }).get()?
+    let old = w.mass_entry(child,.Density { value:1.0 }).get()?
+    if !w.bake_inertia(body) || !w.set_state(body,physics.BodyState {
+        position:physics.Vector { x:4.0,y:5.0,z:6.0 },
+        rotation:physics.Rotation { x:0.0,y:0.0,z:0.70710678,w:0.70710678 },
+        linear:physics.Vector { x:3.0,y:2.0,z:1.0 },angular:physics.Vector { x:1.0,y:2.0,z:3.0 }
+    }) { return 2 }
+    let shape = w.store_shape(.Box { half:physics.Vector { x:1.0,y:0.5,z:0.5 } }).get()?
+    if !w.replace_shape(child,shape) || !w.release_shape(shape) { return 3 }
+    let fresh = w.mass_entry(child,.Density { value:1.0 }).get()?
+    if w.rebake_inertia(body,[fixed,old],.KeepMomentum) || w.rebake_inertia(body,[fresh,fixed],.KeepVelocity) ||
+        w.rebake_inertia(body,[fixed,fixed],.KeepMomentum) || w.rebake_inertia(body,[fixed],.KeepVelocity) ||
+        w.mass(body).get()?!=2.0 || w.velocity(body).get()?.x!=3.0 || w.angular_velocity(body).get()?.z!=3.0 { return 4 }
+    let policy:physics.RebakePolicy = if mode==0 { .KeepVelocity } else { .KeepMomentum }
+    if !w.rebake_inertia(body,[fixed,fresh],policy) { return 5 }
+    let p = w.mass_properties(body).get()?
+    let v = w.velocity(body).get()?
+    let a = w.angular_velocity(body).get()?
+    rows[0]=p.mass
+    rows[1]=p.center.x
+    rows[2]=v.x
+    rows[3]=v.y
+    rows[4]=v.z
+    rows[5]=a.x
+    rows[6]=a.y
+    rows[7]=a.z
+    let data = w.save_bytes().get()?
+    let copy = physics.World.load_bytes(data).get()?
+    let ok = try {
+        let b = copy.body_at(0).get()?
+        let same = !copy.rebake_inertia(b,[fixed,fresh],.KeepVelocity)
+        for i in 0u64..60u64 {
+            if !w.step(1.0/120.0,1) || !copy.step(1.0/120.0,1) { same=false }
+            let r = w.rotation(body).get()?
+            let q = copy.rotation(b).get()?
+            if r.x.to_bits()!=q.x.to_bits() || r.y.to_bits()!=q.y.to_bits() ||
+                r.z.to_bits()!=q.z.to_bits() || r.w.to_bits()!=q.w.to_bits() ||
+                w.position(body).get()?.x.to_bits()!=copy.position(b).get()?.x.to_bits() { same=false }
+            rows[8+i]=r.z
+        }
+        let first = copy.mass_entry(copy.collider_at(b,0).get()?,.Kilograms { value:1.0 }).get()?
+        let second = copy.mass_entry(copy.collider_at(b,1).get()?,.Density { value:0.5 }).get()?
+        same && copy.rebake_inertia(b,[first,second],.KeepVelocity) && copy.mass(b).get()?==2.0
+    } catch { _ => false }
+    if !copy.close() || !ok { return 6 }
+    1
+}
+
+@export("rebake_trial")
+pub fn rebake_trial(mode:u32,mut rows:[f32]) -> u32 {
+    if mode>1 || rows.len()!=68 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let code = try { resize(w,mode,mut rows)? } catch { _ => 12u32 }
+            if w.close() { code } else { 13u32 }
+        } catch { _ => 0u32 }
+    }
+}

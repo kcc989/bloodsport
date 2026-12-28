@@ -34,6 +34,8 @@ struct World {
     #[serde(skip)]
     revisions: BTreeMap<u64, u64>,
     #[serde(skip)]
+    recipe: Vec<compound::Entry>,
+    #[serde(skip)]
     compound_mass: BTreeMap<(u32, u32), compound::Policy>,
     #[serde(skip)]
     refresh: std::collections::BTreeSet<(u32, u32)>,
