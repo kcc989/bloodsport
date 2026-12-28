@@ -1,5 +1,7 @@
 # Indexed glTF draw
 
+See the [route inspector](route/README.md) for the reusable multi-mesh pass, native window and WebGPU device recovery.
+
 This application loads an original cube through `assets.load_glb`, which
 uses the vendored Bloodshot primitive reader and generates missing normals.
 The application supplies a tiled RGBA8 texture and tint, creates an eye and

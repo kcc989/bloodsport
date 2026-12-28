@@ -12,6 +12,13 @@
   },
   "fixture": "Original generated GLB and application-defined material. Browser rendering only.",
   "compiler": "Blood 0.0.25 default build, Clang/LLD 19.1.7",
+  "route_inspector": {
+    "fixture": "Original cube, marker and Detour grid with eight path corners",
+    "navigation": "packages/nav/reuse.json, Recast Navigation v1.6.0, Zlib, build-time only",
+    "commands": "examples/mesh/route/build.sh, examples/mesh/route/native.sh, python3 examples/mesh/route/check.py",
+    "backends": "wgpu-native v29.0.1.1 and Chromium 156.0.8078.79, SwiftShader CPU, plus SDL 2.32.4 Xvfb llvmpipe",
+    "observations": "46 draws with path, 37 without. 14 buffers, 14 bind groups, 2 pipelines and 1 depth texture. Resize adds one depth texture. Five cropped native/browser pairs matched exactly."
+  },
   "benchmark": {
     "command": "python3 examples/mesh/check_web.py",
     "versions": "Chromium 156.0.8078.79, Playwright 1.62.0, Pillow 13.0.0",
