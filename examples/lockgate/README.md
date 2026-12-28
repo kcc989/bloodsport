@@ -192,6 +192,81 @@ SDL queue depth alone cannot measure silence. The harness inspects the
 disk bytes. Chromium checks reported gap offsets and counts against the
 downstream PCM. Neither test measures physical device output or latency.
 
+### Letting a long simulation yield to playback
+
+Use a fixed job size when comparing queue policies. The original load test
+executes a variable number of simulations to reach its time threshold.
+These two commands each use one four-way junction simulation per trial.
+
+```sh
+python3 examples/lockgate/load.py --slices 8 --repeat 3
+python3 examples/lockgate/load.py --slices 8 --bodies 200 --repeat 2
+```
+
+Choose 50–200 bodies (default 100) and a checkpoint every 1–32 simulation
+ticks. Both runs use exactly the same 144,000-frame PCM trace and clicks
+described above. The baseline requests 140 ms of cover and runs to
+completion. The second mode checks the 80–160 ms adaptive queue between
+batches. The order alternates across repetitions. The harness checks all
+18 simulation outputs against the first baseline on each host, including
+completion tick, route queries, contact counts and minimum separation.
+Different hosts can produce different physics traces.
+
+Each checkpoint occurs between complete 40 ms physics steps. The stride
+limits simulated steps per batch. It cannot bound wall time during an
+expensive step or a scheduling stall. This benchmark advances the simulation
+as fast as possible, independently of the audio clock. Smaller strides
+increase opportunities to cancel and refill, at the cost of more checks.
+Use the reported longest batch to size a starting reserve on your target.
+
+* On Linux, `lockgate_batch(count,stride,cancel,pcm,stats)` uses the SDL
+  disk driver in the harness. Supply a nonzero cancellation tick to stop
+  at the first checkpoint at or after that tick. Zero lets the job finish.
+  The caller selects the cancellation tick before the synchronous call.
+  The five metrics after the 18 simulation fields are mean queued ms,
+  peak queued frames, job ms, longest batch ms and checkpoint count.
+* Chromium uses WebAssembly JSPI to suspend the running Blood call while
+  servicing the audio port. Use `trial(false,{count:100,stride:8,signal})`
+  from load.mjs with an AbortSignal after staging the test PCM. The
+  host yields, checks cancellation, synchronizes consumption counters
+  and lets Blood choose a refill. No second job runs on the suspended
+  instance. A new WASM view is acquired after each asynchronous boundary.
+  Each trial owns its context, monitor, stream and simulation instance.
+
+A cancellation unwinds the solver and corridor owners. Results stay in a
+private array until all bodies arrive. Callers read the output only on
+success. The tests cancel after two checkpoints, inspect untouched
+sentinels, then run again. A second Chromium test aborts during active
+streaming and reconciles the consumed and discarded PCM before close.
+Audio already rendered cannot be recalled. No partial navigation result
+or modified source clip is published.
+
+Linux x86-64 and Chromium 156 results follow. Each row reports medians
+except the worst uninterrupted batch and the per-run missed-frame counts.
+Job time includes checkpoint overhead. The longest batch excludes time
+spent servicing a checkpoint. Queries/s divides navigation updates by the
+entire job duration, including simulation, contacts and refill work.
+Queued ms is the producer's estimate after submission. Total ms spans
+playback and the job, including SDL open/close on native. Browser timing
+starts after module loading, stream setup and the cancellation probe.
+
+| Bodies | Host | Ticks/batch | Job ms | Worst batch ms | Queries/s | Queued ms | Total ms | Missing frames |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 100 | SDL disk | Full | 327 | 454 | 45,109 | 105 | 3,184 | 13,632 / 7,488 / 9,024 |
+| 100 | SDL disk | 8 | 330 | 64 | 44,764 | 104 | 2,953 | 0 / 0 / 0 |
+| 100 | Chromium | Full | 606 | 714 | 24,693 | 143 | 3,483 | 27,840 / 17,856 / 22,592 |
+| 100 | Chromium | 8 | 567 | 37 | 26,374 | 77 | 3,060 | 0 / 0 / 0 |
+| 200 | SDL disk | Full | 980 | 1,034 | 38,677 | 105 | 3,754 | 37,184 / 44,352 |
+| 200 | SDL disk | 8 | 1,032 | 135 | 37,471 | 114 | 2,988 | 256 / 0 |
+| 200 | Chromium | Full | 1,903 | 2,181 | 22,764 | 143 | 4,804 | 97,984 / 70,848 |
+| 200 | Chromium | 8 | 1,989 | 105 | 21,325 | 106 | 3,029 | 0 / 0 |
+
+The 200-body runs executed 37,774 / 42,408 navigation updates on
+Linux / Chromium. Splitting the job reduced starvation even though job
+throughput fell on both hosts at that size. One sliced SDL trial still
+had a 256-frame gap. Whole-step checkpoints cannot prevent every stall.
+The measurements concern queue delivery and virtual sinks only.
+
 ## What the caller controls
 
 - simulation.blood.in is shared between builds. The only substitution
