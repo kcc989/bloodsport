@@ -44,8 +44,11 @@ velocity streaks with 85 ms exposure. It stores no position history.
   texture. Silk uses nearest texels from a 16×16 sRGB image, a comparison
   shadow map for directional light and an unshadowed point light.
 
-The source checkout supplies the WGSL files. When installing Blood sources
-alone, copy the shader files you use alongside your own shaders.
+The [local host kit](../../../docs/SDK.md#build-two-clients-from-one-archive)
+includes all three WGSL files under `packages/gfx` when you select `gfx`.
+The portable kit contains only the Blood portion of the effect. Run
+`scripts/conformance/field.sh` from the checkout for a graphics-only
+install, native and browser comparison and post-build audit.
 
 ## Budgets and verification
 

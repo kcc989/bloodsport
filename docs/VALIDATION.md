@@ -18,6 +18,7 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 
 | Revision | Command | Observed result |
 | --- | --- | --- |
+| [ecbddc1](https://github.com/kcc989/bloodsport/commit/ecbddc1d628bd213c3d7bd1e534320ff75af0b4c) | [External graphics commands](../scripts/conformance/README.md#compute-and-rendering-commands) | 40 Blood tests passed. All eight Silk frames and particle records matched on both software paths. The post-build SDK audit passed. |
 | [ba77189](https://github.com/kcc989/bloodsport/commit/ba771891dfcd1508d092050a771c2878ad983606) | [Crossing batch](../scripts/conformance/crowd#measured-batch-results) | Five three-way CPU comparisons ended in the same solver state. The experimental position copy took 52 crossings per tick. The 1440p browser comparison matched both endpoint images and all three saves. |
 | [b18be6e](https://github.com/kcc989/bloodsport/commit/b18be6e5a9a230548c3b8945f4b9e8fda75be4c0) | [External Relay](../scripts/conformance/relay) and [module digests](../scripts/conformance/evidence/relay-external.json) | The editable install passed Blood check, three WASM builds, a rejected wrong solver signature and the Chromium route, controls, audio cue, image and teardown checks. |
 | [c6d4c8a](https://github.com/kcc989/bloodsport/commit/c6d4c8a05f33c9fcc769b70c5e4e24ffc6ea141c) | `scripts/full.sh` | Passed in 695 s. All 194 default and 250 final Blood tests executed with zero skips or refusals. All 12 Rust tests passed. Native and browser controller traces, sandbox recovery, CLI templates, platform runner and Relay passed. |

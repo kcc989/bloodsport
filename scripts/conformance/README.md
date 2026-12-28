@@ -144,12 +144,24 @@ rejection tests without building any applications.
 
 Run `scripts/conformance/field.sh` with the Linux graphics prerequisites
 and Chromium at `/usr/bin/chromium`. It packs and audits a fresh graphics-only
-installation and copies [Signal Field](../../examples/draw/field) into it.
-The example owns its shaders and palette. Its existing scripts compile Blood
+installation. A separate temporary workspace contains the existing
+[Signal Field](../../examples/draw/field) applications and links only the
+installed packages, adapters and pinned vendor files. The applications own
+their pass order, palette and scene shaders. The kit provides the reusable
+shadow, particle and decal WGSL. Its existing scripts compile Blood
 to Linux and WASM using the installed command adapters. They compare native
 and browser output after movement and two resource rebuilds, check samples
 against a CPU reference and count browser buffer and texture destruction.
-The script removes its temporary files at exit. It does not run in default CI.
+A second source audit verifies the installation stayed unchanged. The
+script removes its temporary files at exit. It does not run in default CI.
+
+At [ecbddc1](https://github.com/kcc989/bloodsport/commit/ecbddc1d628bd213c3d7bd1e534320ff75af0b4c),
+the kit digest was `ddfa77b67e690df5d80d951356d2e8524a23f6def509b9c9012f9196441d8796`.
+The installed extractor reproduced the sampler and 40 Blood tests passed.
+All eight [Silk](../../examples/draw/field/SILK.md) captures matched on
+wgpu-native 29.0.1.1 and Chromium 156 using SwiftShader. The visible
+counts were 79, 77, 0, 0, 0, 79, 74 and 0. Native and browser records
+matched the CPU oracle. These comparisons cover software rendering.
 
 At commit `4a96c1c61a161604c438e7bad276d2f6b919feef`, all four captures matched
 on SwiftShader. The browser created and destroyed six buffers and three
