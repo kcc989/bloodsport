@@ -243,6 +243,7 @@ def main():
     mode.add_argument("--snapshot", type=int, help="show post-tick snapshot")
     inspect.add_argument("--select", action="append", metavar="STREAM",
                          help="only show this registered stream in timeline or breakpoint output (repeatable)")
+    inspect.add_argument("--receipt",help="trusted SHA-256 of timeline.json for a recorder directory")
     inspect.add_argument("--ticks", default="0:99999", help="inclusive start:end")
 
     capture = subs.add_parser("capture")
@@ -427,6 +428,17 @@ def dispatch(args, parser):
         sys.exit(parity.compare(args.baseline, args.candidate, args.atol))
     if getattr(args, "scenario", None) is not None and (not args.scenario or not args.project):
         parser.error("a named scenario requires --project")
+    if args.command == "inspect" and (args.receipt is not None or args.trace.is_dir()):
+        from recording import timelines
+        if (not args.receipt or not args.timeline or not args.select or args.diff
+                or args.generation is not None or args.component is not None):
+            raise ValueError("use inspect DIR --timeline --receipt SHA --select FIELD --ticks START:END")
+        lo, hi = map(int,args.ticks.split(":"))
+        data = timelines.load(args.trace,args.receipt,args.select)
+        if hi >= data["total"]:
+            raise ValueError("window exceeds observed steps")
+        print(adapters.canonical(timelines.window(data,lo,hi-lo+1)))
+        return
     if args.command == "new":
         if args.recorder and (not args.kit or args.template != "minimal"):
             raise diagnostics.failure("recorder_requires_minimal_kit",

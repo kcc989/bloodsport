@@ -53,6 +53,7 @@ def run(args):
         if args.host or args.verify:
             sys.path.insert(0,str(ROOT))
             import meter_host
+            build = meter_host.provenance()
         if args.host:
             tape, observed = meter_host.capture(mapping, args.host, tmp, masks)
         elif args.sample:
@@ -69,12 +70,16 @@ def run(args):
             raise ValueError("missing meter samples")
         levels = [int(row) for row in rows]
         digest = hashlib.sha256(payload).hexdigest()
+        result = dict(schema=mapping.schema, levels=levels, actions_sha256=digest)
         if observed or args.verify:
-            meter_host.compare(masks(mapping,tape),levels,digest,args.host,observed,args.evidence,args.verify)
+            pin = meter_host.compare(masks(mapping,tape),levels,digest,args.host,observed,
+                                     args.evidence,args.verify,build)
+            if pin:
+                result["timeline_sha256"] = pin
         if args.save:
             with open(args.save,"xb",opener=lambda p,f:os.open(p,f,0o600)) as out:
                 out.write(payload)
-        return dict(schema=mapping.schema, levels=levels, actions_sha256=digest)
+        return result
 
 
 if __name__ == "__main__":

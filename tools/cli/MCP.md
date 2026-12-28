@@ -148,3 +148,39 @@ tick to inspect a verified capture. Thumbnail permission is separate.
 Property selection narrows one response. The operator must still approve
 all streams of the registered object. For narrower access register a
 separate object with fewer fields in the application.
+
+## Read a pinned live timeline
+
+The [meter starter](recording/README.md#start-a-meter-app) writes a timeline
+with `--evidence DIR`. [Night Rail](rail/PANEL.md#check-what-rendered-during-the-take)
+writes one with `--observe`. Keep the capture command's JSON stdout separately.
+Take `timeline_sha256` from that trusted result. Older takes without a pin
+need a fresh capture. The example below uses the meter's `live.json` and
+`frames/` with `tools` set to the checkout's absolute `tools/cli` path.
+
+```sh
+pin=$(python3 -c 'import json; print(json.load(open("live.json"))["timeline_sha256"])')
+"$tools/bloodsport" inspect frames --timeline --receipt "$pin" --select level --ticks 0:1
+python3 "$tools/mcp_server.py" --timeline meter=frames --receipt "meter=$pin" --stream meter=level
+```
+
+Use `capabilities.timelines` to discover only the selected fields. Call
+`observations` with `{"trace":"meter","stream":"level","start":0,"count":2}`.
+For Rail use the capture directory and its own pin and register
+`--stream rail=train.block` with the `rail` alias. Repeat `--stream` or the
+CLI's `--select` per public field. CLI tick endpoints are inclusive. The
+server returns at most 32 rows per call, stopping at the observed end.
+It accepts up to 16 timeline registrations and freezes them at startup.
+
+Only `timeline.json` and `observations.json` are needed. The reader checks
+the supplied receipt digest, the report digest, field types and step clock
+before projecting values. Results include host, simulation time and hashes
+of the recorded source set and Blood version string. No raw actions, frame
+data, frame hashes, snapshots, application paths or sibling values reach
+the client. Timeline aliases have no thumbnail or execution capability.
+
+These pins detect drift against the operator's trusted capture. They cannot
+authenticate a replacement supplied alongside its own pin. Inspection does
+not read current sources or replay code. For changed projects run the
+app's separate replay command and compare its result. On a receipt error
+restore the original files or recapture, then restart the server.
