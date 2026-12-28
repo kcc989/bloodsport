@@ -106,7 +106,7 @@ and checks that sampling and skinning allocate nothing.
    zero-based. Pass `.None` for a bind-only load or `.Some(index)` for a clip.
    Keep the returned asset read-only. Share it among instances.
 2. Supply one transform per node and one per joint to `animation.sample_skin`
-   with time in seconds. LINEAR and STEP tracks clamp at their endpoints. Rotation
+   with time in seconds. All tracks clamp at their endpoints. LINEAR rotation
    uses shortest-arc quaternion interpolation. The world-space palette is
    joint world transform composed with inverse bind, in skin.joints order.
 3. Call `animation.skin_positions` with the original positions, influences,
@@ -116,7 +116,7 @@ and checks that sampling and skinning allocate nothing.
 The importer accepts arbitrary node order, validates single-parent acyclic
 forests and preserves file indices. It requires one embedded GLB buffer,
 dense triangles and tightly packed uint8/uint16 JOINTS_0 and float32 WEIGHTS_0.
-It accepts optional float32 MAT4 inverse binds and a selected LINEAR or STEP translation,
+It accepts optional float32 MAT4 inverse binds and a selected LINEAR, STEP or CUBICSPLINE translation,
 rotation or scale clip with increasing nonnegative float32 times. Matrix nodes cannot
 be animated. Additional weight
 sets, required extensions, sparse streams and other channel kinds are unsupported.
@@ -195,3 +195,20 @@ reference plane. The API returns a geometry error for those cases.
 Upstream `src/character/solve/ground_leg.blood` uses fixed rig indices and
 temporal filters over an entire take. This adapter uses the independent
 analytic kernel directly for single poses.
+
+### Cubic tracks and masks
+
+`asset.duration` is the largest input timestamp in the selected clip, in
+seconds from zero. A bind-only load reports zero. Sampling clamps per
+channel. Looping and time remapping are application decisions. To blend one
+branch, call `animation.subtree_mask` before `animation.blend_locals`. Its
+output uses original node indices and excludes unrelated trees.
+
+CUBICSPLINE consumes glTF triples of incoming derivative, value and outgoing
+derivative. The implementation reuses the verified Hermite basis from
+`src/core/color/curve.blood` at the pin above. Authored slopes replace the
+color slope estimator and the color clamp is omitted to preserve overshoot.
+Quaternion channels interpolate the four signed components before
+normalization. An undefined rotation fails with `SkinError.Track`. The hinge
+fixture tests a two-second segment, quaternion normalization, a malformed
+triple count and a non-finite derivative.

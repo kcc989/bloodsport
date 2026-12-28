@@ -35,3 +35,9 @@ extract("puppet", (1, len(sources["puppet"])))
 extract("puppet_graph", (1, len(sources["puppet_graph"])))
 extract("viewfinder", (4, 6))
 extract("math", (3, 12), (25, 51), (67, 104), (333, 336))
+
+# The glTF adapter keeps the Hermite basis and replaces the color-only clamp.
+hermite = (here / "hermite.blood").read_text()
+for start, end in [(15,16), (82,86)]:
+    if "".join(sources["curve"][start-1:end]) not in hermite:
+        sys.exit("Source excerpt changed: cubic Hermite interpolation")

@@ -1,0 +1,18 @@
+namespace bloodshot
+
+// src/core/color/curve.blood lines 15-16 and 82-86 at the vendor pin.
+// Use authored derivatives. glTF permits overshoot, so omit the color clamp.
+@derive(Copy)
+priv struct Node { x: f32, y: f32, slope: f64 }
+
+@inline
+pub fn skin_hermite(x: f32, t0: f32, t1: f32, v0: f32, v1: f32, out0: f32, in1: f32) -> f32 {
+    let a = Node { x: t0, y: v0, slope: out0.to_f64() }
+    let b = Node { x: t1, y: v1, slope: in1.to_f64() }
+    let h = b.x.to_f64() - a.x.to_f64()
+    let t = (x.to_f64() - a.x.to_f64()) / h
+    let u = 1.0 - t
+    let y = u * u * ((1.0 + 2.0 * t) * a.y.to_f64() + h * t * a.slope)
+          + t * t * ((1.0 + 2.0 * u) * b.y.to_f64() - h * u * b.slope)
+    y.to_f32()
+}

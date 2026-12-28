@@ -16,7 +16,14 @@ pub struct SkinJoint { pub node: u64, pub inverse_bind: Transform3D = Transform3
 pub struct Influence { pub joints: [u64; 4], pub weights: [f32; 4] }
 @derive(Copy)
 pub struct SkinKey { pub time: f32, pub value: V3, pub w: f32 = 0.0 }
-pub struct SkinTrack { pub node: u64, pub rotation: bool, pub scale: bool, pub step: bool, pub keys: Vec<SkinKey> }
+@derive(Copy)
+pub struct SkinSlopes { pub incoming: [f32;4], pub outgoing: [f32;4] }
+pub struct SkinTrack {
+    pub node: u64, pub rotation: bool, pub scale: bool, pub step: bool
+    pub keys: Vec<SkinKey>
+    /// Empty for LINEAR and STEP. One pair per CUBICSPLINE key.
+    pub slopes: Vec<SkinSlopes> = []
+}
 pub struct SkinAsset {
     pub mesh: Mesh3D
     pub order: Vec<u64>
@@ -25,6 +32,7 @@ pub struct SkinAsset {
     pub joints: Vec<SkinJoint>
     pub influences: Vec<Influence>
     pub tracks: Vec<SkinTrack>
+    pub duration: f32 = 0.0
 }
 
 // Only fields absent from the original GlbRoot and GlbAttributes schemas.
@@ -77,6 +85,7 @@ priv fn binding_stream(doc: GlbRoot, id: u64, kind: str, width: u64, joints: boo
 }
 
 priv fn skin_tracks(doc: GlbRoot, bin: [u8], clip: BindingAnimation) -> Vec<SkinTrack> fails { Error } {
+    if clip.channels.len() == 0 { fail invalid("skin: empty animation") }
     let tracks: Vec<SkinTrack> = []
     for channel in clip.channels {
         let node = channel.target.node
@@ -91,21 +100,36 @@ priv fn skin_tracks(doc: GlbRoot, bin: [u8], clip: BindingAnimation) -> Vec<Skin
         }
         let sampler = clip.samplers[channel.sampler]
         let step = sampler.interpolation == "STEP"
-        if !step && sampler.interpolation != "LINEAR" { fail invalid("skin: expected LINEAR or STEP") }
+        let cubic = sampler.interpolation == "CUBICSPLINE"
+        if !step && !cubic && sampler.interpolation != "LINEAR" { fail invalid("skin: invalid interpolation") }
         let times = binding_stream(doc, sampler.input, "SCALAR", 1, false, bin.len)?
         let values = if rotation { binding_stream(doc, sampler.output, "VEC4", 4, false, bin.len)? }
             else { glb_stream(doc, sampler.output, "VEC3", bin.len)? }
-        if times.count != values.count { fail invalid("skin: mismatched sample counts") }
+        let stride = if cubic { 3u64 } else { 1u64 }
+        if (cubic && times.count < 2) || times.count*stride != values.count {
+            fail invalid("skin: mismatched sample counts")
+        }
+        let slopes: Vec<SkinSlopes> = []
         let keys: Vec<SkinKey> = []
         for i in 0..times.count {
             let time = glb_float(bin, times.start+i*4, 4)?
             if time < 0.0 || (i > 0 && time <= keys[i-1].time) { fail invalid("skin: invalid key time") }
-            let value = glb_vec(bin, values, i)?
-            let w = if rotation { glb_float(bin, values.start+i*16+12, 4)? } else { 0.0f32 }
+            let key = i*stride + (if cubic { 1u64 } else { 0u64 })
+            if cubic {
+                let incoming = [0.0f32;4]
+                let outgoing = [0.0f32;4]
+                for k in 0..values.channels {
+                    incoming[k] = glb_float(bin,values.start+(key-1)*values.step+4*k,4)?
+                    outgoing[k] = glb_float(bin,values.start+(key+1)*values.step+4*k,4)?
+                }
+                slopes.push(SkinSlopes { incoming, outgoing })
+            }
+            let value = glb_vec(bin, values, key)?
+            let w = if rotation { glb_float(bin, values.start+key*16+12, 4)? } else { 0.0f32 }
             if rotation && (value.dot(value)+w*w-1.0).abs() > 0.001 { fail invalid("skin: non-unit rotation") }
             keys.push(SkinKey { time, value, w })
         }
-        tracks.push(SkinTrack { node, rotation, scale, step, keys: move keys })
+        tracks.push(SkinTrack { node, rotation, scale, step, keys: move keys, slopes: move slopes })
     }
     tracks
 }
@@ -219,7 +243,9 @@ pub fn read_skin(data: [u8], node: u64, part: u64, clip: Option<u64>) -> SkinAss
         if index >= meta.animations.len() { fail invalid("skin: missing clip") }
         tracks = skin_tracks(doc, bin, meta.animations[index])?
     }
+    let duration = 0.0f32
     for i in 0..tracks.len() {
+        duration = std.f32.max(duration,tracks[i].keys[tracks[i].keys.len()-1].time)
         let id = tracks[i].node
         if tracks[i].scale { nodes[id].scale_track = .Some(i) }
         else if tracks[i].rotation { nodes[id].rotation_track = .Some(i) }
@@ -239,5 +265,5 @@ pub fn read_skin(data: [u8], node: u64, part: u64, clip: Option<u64>) -> SkinAss
             tangents.push([axis.x,axis.y,axis.z,sign])
         }
     }
-    SkinAsset { order: move order, tangents: move tangents, mesh: move mesh, nodes: move nodes, joints: move joints, influences: move influences, tracks: move tracks }
+    SkinAsset { duration, order: move order, tangents: move tangents, mesh: move mesh, nodes: move nodes, joints: move joints, influences: move influences, tracks: move tracks }
 }

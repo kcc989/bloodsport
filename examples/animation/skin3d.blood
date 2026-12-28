@@ -5,8 +5,15 @@ namespace demo
 priv fn hinge() -> Vec<u8> { hinge_variant(false,false) }
 
 priv fn hinge_variant(scaled: bool, cycle: bool) -> Vec<u8> {
+    hinge_data(scaled,cycle,false,false)
+}
+
+priv fn hinge_data(scaled: bool, cycle: bool, cubic: bool, bad_count: bool) -> Vec<u8> {
+    let size = if cubic { 400u64 } else { 288u64 }
+    let count = if cubic { 6u64 } else { 2u64 }
+    let vector_count = if bad_count { 5u64 } else { count }
     let json = std.bytes.Bytes.new()
-    json.push_str("{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":288}],")
+    json.push_str("{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":$size}],")
     // Child comes before its parent. Preserve the original joint IDs.
     json.push_str("\"nodes\":[{\"translation\":[1,0,0],\"scale\":[1,1,1]")
     if cycle { json.push_str(",\"children\":[1]") }
@@ -14,13 +21,17 @@ priv fn hinge_variant(scaled: bool, cycle: bool) -> Vec<u8> {
     json.push_str("\"skins\":[{\"joints\":[1,0],\"inverseBindMatrices\":3}],")
     json.push_str("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"JOINTS_0\":1,\"WEIGHTS_0\":2}}]}],")
     json.push_str("\"animations\":[{\"samplers\":[{\"input\":4,\"output\":5")
+    if cubic { json.push_str(",\"interpolation\":\"CUBICSPLINE\"") }
     if scaled { json.push_str(",\"interpolation\":\"STEP\"") }
-    json.push_str("},{\"input\":4,\"output\":6}],\"channels\":[")
+    json.push_str("},{\"input\":4,\"output\":6")
+    if cubic { json.push_str(",\"interpolation\":\"CUBICSPLINE\"") }
+    json.push_str("}],\"channels\":[")
     if scaled { json.push_str("{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"scale\"}},") }
     else { json.push_str("{\"sampler\":0,\"target\":{\"node\":1,\"path\":\"translation\"}},") }
     json.push_str("{\"sampler\":1,\"target\":{\"node\":0,\"path\":\"rotation\"}}]}],")
     json.push_str("\"bufferViews\":[")
     let offsets = [0u64,36,48,96,224,232,256,288]
+    if cubic { offsets[6] = 304; offsets[7] = size }
     for i in 0..7 {
         let at = offsets[i]
         let size = offsets[i+1]-at
@@ -33,17 +44,17 @@ priv fn hinge_variant(scaled: bool, cycle: bool) -> Vec<u8> {
     json.push_str("{\"bufferView\":2,\"componentType\":5126,\"type\":\"VEC4\",\"count\":3},")
     json.push_str("{\"bufferView\":3,\"componentType\":5126,\"type\":\"MAT4\",\"count\":2},")
     json.push_str("{\"bufferView\":4,\"componentType\":5126,\"type\":\"SCALAR\",\"count\":2,\"min\":[0],\"max\":[2]},")
-    json.push_str("{\"bufferView\":5,\"componentType\":5126,\"type\":\"VEC3\",\"count\":2},")
-    json.push_str("{\"bufferView\":6,\"componentType\":5126,\"type\":\"VEC4\",\"count\":2}]}")
+    json.push_str("{\"bufferView\":5,\"componentType\":5126,\"type\":\"VEC3\",\"count\":$vector_count},")
+    json.push_str("{\"bufferView\":6,\"componentType\":5126,\"type\":\"VEC4\",\"count\":$count}]}")
     while json.len()%4 != 0 { json.push_byte(32u8) }
     let bytes = std.bytes.Bytes.new()
     bytes.push_str("glTF")
     bytes.push_u32_le(2u32)
-    bytes.push_u32_le((json.len()+316).to_u32())
+    bytes.push_u32_le((json.len()+28+size).to_u32())
     bytes.push_u32_le(json.len().to_u32())
     bytes.push_str("JSON")
     bytes.push_bytes(json.view_of())
-    bytes.push_u32_le(288u32)
+    bytes.push_u32_le(size.to_u32())
     bytes.push_u32_le(0x004e4942u32)
     let positions = [0.0f32,0.0,0.0, 2.0,0.0,0.0, 1.0,1.0,0.0]
     for x in positions { bytes.push_u32_le(x.to_bits()) }
@@ -53,6 +64,21 @@ priv fn hinge_variant(scaled: bool, cycle: bool) -> Vec<u8> {
     for i in 0..32 {
         let x = if i == 28 { -1.0f32 } else if i%16%5 == 0 { 1.0f32 } else { 0.0f32 }
         bytes.push_u32_le(x.to_bits())
+    }
+    if cubic {
+        let times = [0.0f32,2.0]
+        let translation = [
+            0.0f32,0.0,0.0, 0.0,0.0,0.0, 0.0,0.0,8.0,
+            0.0,0.0,0.0, 0.0,0.0,2.0, 0.0,0.0,0.0
+        ]
+        let rotation = [
+            0.0f32,0.0,0.0,0.0, 0.0,0.0,0.0,1.0, 2.0,0.0,0.0,0.0,
+            0.0,0.0,0.0,0.0, 0.0,0.0,1.0,0.0, 0.0,0.0,0.0,0.0
+        ]
+        for x in times { bytes.push_u32_le(x.to_bits()) }
+        for x in translation { bytes.push_u32_le(x.to_bits()) }
+        for x in rotation { bytes.push_u32_le(x.to_bits()) }
+        return std.bytes.Bytes.into_vec(move bytes)
     }
     let keys = [0.0f32,2.0, 0.0,0.0,0.0, 0.0,0.0,2.0, 0.0,0.0,0.0,1.0, 0.0,0.0,1.0,0.0]
     if scaled {
@@ -220,4 +246,62 @@ test "root rotation is relative to the start orientation and composes in local o
     let start = bloodshot.RigidQuat { x: h, w: h }
     let end = start.mul(delta.rotation)
     assert (end.z-1.0).abs() < 0.00001 && end.y.abs() < 0.00001
+}
+
+priv fn check_cubic() fails { bloodshot.Error, animation.SkinError } {
+    let bytes = hinge_data(false,false,true,false)
+    let asset = assets.load_skin(bytes.view_of(),2,0,.Some(0))?
+    assert asset.duration == 2.0 && asset.tracks[1].slopes.len() == 2
+    let locals = [animation.LocalPose { translation: bloodshot.v3(0.0,0.0,0.0) };3]
+    let before = std.perf.heap_allocs()
+    animation.sample_locals(asset,1.0,mut locals)?
+    assert std.perf.heap_allocs() == before
+    // At half time the outgoing derivative contributes 2 * 8 / 8 = 2.
+    assert locals[1].translation.z == 3.0
+    let q = locals[0].rotation
+    let h = 1.0f32/std.f32.sqrt(3.0)
+    assert (q.x-h).abs() < 0.00001 && (q.z-h).abs() < 0.00001 && (q.w-h).abs() < 0.00001
+    animation.sample_locals(asset,3.0,mut locals)?
+    assert locals[1].translation.z == 2.0 && locals[0].rotation.z == 1.0
+}
+
+test "cubic Hermite respects authored tangent units, unclamped overshoot and unit rotations" {
+    check_cubic()?
+}
+
+test "cubic rejects incomplete triples, infinite tangents and zero interpolated quaternions" {
+    for bad_count in [true,false] {
+        let bytes = hinge_data(false,false,true,bad_count)
+        if !bad_count {
+            let at = bytes.len()-400+264
+            bytes[at+2] = 128u8
+            bytes[at+3] = 127u8
+        }
+        let rejected = try { let _ = assets.load_skin(bytes.view_of(),2,0,.Some(0))?; false }
+            catch { bloodshot.Error { .. } => true }
+        assert rejected
+    }
+    let data = hinge_data(false,false,true,false)
+    let asset = assets.load_skin(data.view_of(),2,0,.Some(0))?
+    asset.tracks[1].keys[1] = bloodshot.SkinKey { time: 2.0, value: bloodshot.v3(0.0,0.0,0.0), w: -1.0 }
+    asset.tracks[1].slopes[0].outgoing = [0.0f32;4]
+    let world = [bloodshot.Transform3D {};3]
+    let palette = [bloodshot.Transform3D {};2]
+    let refused = try { animation.sample_skin(asset,1.0,mut world,mut palette)?; false }
+        catch { animation.SkinError.Track => true, _ => false }
+    assert refused
+}
+
+test "subtree weights follow file IDs across a forest and bind-only duration is zero" {
+    let bytes = hinge()
+    let asset = assets.load_skin(bytes.view_of(),2,0,.None)?
+    assert asset.duration == 0.0
+    let mask = [1.0f32;4]
+    animation.subtree_mask(asset,1,0.75,mut mask)?
+    assert mask[0] == 0.75 && mask[1] == 0.75 && mask[2] == 0.0 && mask[3] == 1.0
+    animation.subtree_mask(asset,0,0.5,mut mask)?
+    assert mask[0] == 0.5 && mask[1] == 0.0
+    let rejected = try { animation.subtree_mask(asset,1,1.0,mut mask[0..2])?; false }
+        catch { animation.SkinError.Output => true, _ => false }
+    assert rejected
 }
