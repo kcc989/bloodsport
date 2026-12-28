@@ -37,3 +37,44 @@ including filesystem assumptions and cleanup errors.
 Run `examples/platform-only/proof.sh test` from the repository root for
 isolated Blood tests. See the [host probe](../../examples/platform-only/README.md)
 for native and browser prerequisites and live tests.
+
+## Distinguish discovery from observed access
+
+`platform.describe(caps,feature)` gives a Descriptor containing a Feature and
+an Availability. Supported means a host route exists. Use the current
+operation result to check access. For controllers, preserve the original
+`Controllers` value for the count and pass it to `describe_controllers`.
+
+| Availability | Meaning |
+| --- | --- |
+| Supported | Route advertised, access untested |
+| Unsupported | No route |
+| Ready | Query worked, including zero devices or a request for a larger buffer |
+| Denied | Host explicitly rejected access |
+| Unavailable | Query failed without a permission decision |
+| Closed | Host was detached |
+
+For a browser controller list call `host.pollPads()` while focused before
+`host.controllers(ids)`. Pass that result and the supplied array length to
+`platform.controller_result`. The snapshot represents the last poll. On
+denial or temporary loss the host emits removals and clears held pad state
+via routed events. Recheck on resume. A replacement at the same index gets
+fresh events. A delayed disconnect from a different model is ignored.
+Identical models sharing the same browser ID remain indistinguishable.
+SDL controller IDs are scoped to the current attachment.
+
+## Plan surface work separately from display discovery
+
+Poll `platform_native.metrics(handle)` after draining window events or
+decode `host.metrics()` with `platform.surface`. If the monitor disappears,
+the display fields can read index −1, count zero and dimensions zero while
+the live window still provides valid pixel dimensions.
+
+Pass the optional snapshot, suspension flag and last successfully configured
+pixel dimensions to `platform.plan_surface`. Supply zeroes for a new or
+invalidated surface. Skip presentation on Suspended or Unavailable. On
+Configure, resize renderer resources and remember the dimensions only after
+success. Present means the dimensions match. GPU acquisition and device
+errors still need their own handling. Set the remembered size to zero if
+the backend invalidates a surface during suspension. Focus loss alone does
+not imply surface loss. Applications choose when to pause.

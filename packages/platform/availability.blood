@@ -1,0 +1,67 @@
+namespace platform
+
+/// Supported means the route exists. It says nothing about permissions or attached devices.
+@derive(Copy,Eq)
+pub enum Availability { Supported, Unsupported, Ready, Denied, Unavailable, Closed }
+
+@derive(Copy)
+pub struct Descriptor {
+    feature: Feature
+    status: Availability
+}
+
+pub fn describe(caps:Capabilities,feature:Feature) -> Descriptor {
+    let status:Availability = if support(caps,feature) is .Available { .Supported } else { .Unsupported }
+    Descriptor {feature,status}
+}
+
+/// Preserve the result for the actual count. A short buffer still proves service access.
+pub fn describe_controllers(result:Controllers) -> Descriptor {
+    let status:Availability = match result {
+        .Ready(_) => .Ready
+        .NeedSlots(_) => .Ready
+        .Denied => .Denied
+        .Unsupported => .Unsupported
+        .Closed => .Closed
+        .Failed => .Unavailable
+    }
+    Descriptor {feature:.Gamepad,status}
+}
+
+/// Plan from the latest host snapshot and the last *successful* framebuffer configuration.
+/// An unavailable monitor is independent of framebuffer availability.
+@derive(Copy,Eq)
+pub enum SurfacePlan { Unavailable, Suspended, Configure, Present }
+
+pub fn plan_surface(snapshot:Option<Surface>,suspended:bool,configured_width:i32,
+                    configured_height:i32) -> SurfacePlan {
+    if suspended { return .Suspended }
+    let .Some(view) = snapshot else { return .Unavailable }
+    if view.pixel_width<=0 || view.pixel_height<=0 || view.width<=0 || view.height<=0 {
+        return .Unavailable
+    }
+    if view.pixel_width!=configured_width || view.pixel_height!=configured_height { return .Configure }
+    .Present
+}
+
+test "capability observations preserve an empty list and recover after access changes" {
+    assert describe(Capabilities {},.Gamepad).status is .Unsupported
+    assert describe(Capabilities {gamepad:true},.Gamepad).status is .Supported
+    assert describe_controllers(controller_result(-3,1)).status is .Denied
+    assert describe_controllers(controller_result(-1,1)).status is .Unavailable
+    assert describe_controllers(controller_result(2,1)).status is .Ready
+    assert describe_controllers(controller_result(0,1)).status is .Ready
+    assert describe_controllers(controller_result(-4,1)).status is .Closed
+}
+
+test "backing pixels control reconfiguration even when monitor data is absent" {
+    let words = [-1i32,0,0,0,0,320,180,640,360,0,0,0]
+    assert plan_surface(surface(words),false,0,0) is .Configure
+    assert plan_surface(surface(words),false,640,360) is .Present
+    assert plan_surface(surface(words),true,640,360) is .Suspended
+    words[7] = 0
+    assert plan_surface(surface(words),false,640,360) is .Unavailable
+    words[7] = 320
+    assert plan_surface(surface(words),false,640,360) is .Configure
+    assert plan_surface(.None,false,640,360) is .Unavailable
+}

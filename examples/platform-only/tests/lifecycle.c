@@ -6,6 +6,12 @@ static SDL_Window *focused;
 static int fail_unlock;
 static SDL_Window *focus(void) { return focused; }
 static int relative(SDL_bool enabled) { return !enabled && fail_unlock ? -1 : 0; }
+static int no_mode;
+static int test_display_mode(int index, SDL_DisplayMode *out) {
+    if (no_mode) { out->w = 999; return -1; }
+    return SDL_GetCurrentDisplayMode(index,out);
+}
+#define SDL_GetCurrentDisplayMode test_display_mode
 #define SDL_GetKeyboardFocus focus
 #define SDL_SetRelativeMouseMode relative
 #include "../../../backends/platform-native/window.c"
@@ -48,6 +54,14 @@ int main(void) {
         assert(a && b);
         while (bs_window_poll_any(words, 6)) {}
         focused = bs_window_borrow(a);
+        no_mode = 1;
+        assert(bs_window_metrics(a,words,12) && words[0]==-1 && !words[1] && !words[2]);
+        assert(words[5]==100 && words[6]==100);
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+        assert(words[7]>0 && words[8]>0);
+#endif
+        no_mode = 0;
+        assert(bs_window_metrics(a,words,12) && words[0]>=0 && words[2]>0);
         SDL_Event wheel = {.type = SDL_MOUSEWHEEL};
         wheel.wheel.windowID = SDL_GetWindowID(focused);
         wheel.wheel.preciseX = -0.5f;
