@@ -421,6 +421,68 @@ worlds start with empty resource maps. Keep original shape descriptions for
 portable graphs. The Shared variant is runtime-only. Applications matching
 every Shape variant must include it.
 
+### Publish or replace a set of bodies
+
+Use `World.publish_instances` between steps for 1–4096 placements of one
+stored collider. Each placement creates a new body. Supply `replace` on
+any entry to retire one whole body at the same time. Here one tile is
+replaced and a neighboring tile is added.
+
+```blood
+let template = physics.InstanceTemplate {
+    shape:tile_shape,motion:.Fixed,membership:1
+}
+let active = world.publish_instances(template,[
+    physics.Placement { position:physics.Vector {},replace:.Some(old_tile) },
+    physics.Placement { position:physics.Vector { x:2.0 } }
+]).get()?
+```
+
+The result follows placement order. Each body starts with identity
+rotation and zero velocities. Motion type, material (including mass
+policy), sensor flag, CCD and collision groups are common to the batch.
+The shared resource must be live in this world. Terrain requires fixed
+motion. Use separate calls for different templates.
+
+The adapter stages up to four placements per foreign call and validates
+the entire request on the owning thread. Invalid positions, stale or
+duplicate replacements, foreign handles, invalid material, unavailable
+geometry or ID exhaustion return None before removing or inserting any
+body. Each successful call reserves fresh IDs, retires the selected bodies
+in input order, then inserts all placements. No simulation step or
+callback occurs inside publication. Allocation failure is outside the
+recoverable API. Multiple calls are separate transactions.
+
+**Replacement invalidates every old body and collider handle selected,
+plus attached joints and contact overrides.** No velocity, extra mass,
+child collider, pending target or other body state carries over. Use
+`replace_shape` for identity-preserving geometry changes. Keep separate
+moving bodies outside the replacement list. Queries immediately see
+new geometry. The next successful step can produce exits for old
+identities and entries for new ones, even at identical positions.
+
+The [stream fixture](../../examples/physics/stream.blood) replaces five
+boxes 1024 times under a moving ball and sensor. It checks ray and overlap
+visibility before each step, stale identities, and two exits and two starts
+per step. Scalar and batch paths compare all 4096 trace values across
+Linux and Chromium. The separate benchmark creates 1024 fixed tiles and
+1024 falling balls, replaces the tiles, performs one ray query and releases
+the resource handles. Setup includes world creation and caller-side list
+construction. The scalar path uses checked batch removal and individual
+insertions. Simulation measures eight 60 Hz steps plus a final count of
+1024 contacts. Closing the world is outside both timings.
+
+The isolated kit run below used one warm-up and seven measured samples,
+alternating order. Entries are median milliseconds.
+
+| Host | Scalar setup | Batch setup | Eight steps after scalar setup | Eight steps after batch setup |
+|---|---:|---:|---:|---:|
+| Linux | 1.85 | 1.52 | 12.29 | 12.59 |
+| Chromium | 2.20 | 2.20 | 14.00 | 14.40 |
+
+Setup was tied in this browser run. Choose publication for checked
+replacement semantics. The fixture showed no simulation speedup.
+
 ### Unload bodies between steps
 
 Keep a list of body handles for each application-defined region. Call

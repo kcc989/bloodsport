@@ -2294,3 +2294,43 @@ test "batch removal validates late entries and preserves unrelated rules and joi
         assert w.close() && other.close() && restored.close()
     }
 }
+
+test "instance publication checks late packets, body and shape dependencies before retirement" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let other = World.create(Vector {}).get()?
+        let a = w.add(Description { motion:.Fixed,shape:.Ball { radius:0.1 } }).get()?
+        let b = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
+        let link = w.attach_rope(a,b,RopeJoint { maximum_length:2.0 }).get()?
+        let c = other.add(Description { motion:.Fixed,shape:.Ball { radius:0.1 } }).get()?
+        let shape = w.store_shape(.Box { half:Vector { x:0.5,y:0.5,z:0.5 } }).get()?
+        let t = InstanceTemplate { motion:.Dynamic,shape,material:Material { mass:.Kilograms { value:3.0 } } }
+        let items = Vec.with_capacity<Placement>(5)
+        for i in 0u32..5u32 { items.push(Placement { position:Vector { x:2.0*i.to_f32() } }) }
+        items[0].replace=.Some(a)
+        items[4].replace=.Some(a)
+        assert w.publish_instances(t.clone(),items) is .None
+        items[4].replace=.Some(c)
+        assert w.publish_instances(t.clone(),items) is .None
+        items[4].replace=.None
+        items[4].position.x=1000001.0
+        assert w.publish_instances(t.clone(),items) is .None
+        items[4].position.x=8.0
+        let bad = t.clone()
+        bad.material.mass=.Density { value:0.0 }
+        assert w.publish_instances(bad,items) is .None
+        let terrain = w.store_shape(.Heightfield { rows:2,columns:2,heights:[0.0,0.0,0.0,0.0],
+            scale:Vector { x:1.0,y:1.0,z:1.0 } }).get()?
+        assert w.publish_instances(InstanceTemplate { motion:.Dynamic,shape:terrain },items) is .None
+        assert w.release_shape(terrain)
+        assert w.publish_instances(InstanceTemplate { motion:.Fixed,shape:terrain },items) is .None
+        assert w.body_at(2) is .None && w.joint_info(link) is .Some && w.position(a) is .Some
+        let fresh = w.publish_instances(t.clone(),items).get()?
+        assert fresh.len()==5 && w.position(a) is .None && w.joint_info(link) is .None
+        assert w.publish_instances(t,items) is .None && w.release_shape(shape)
+        for i in 0u64..5u64 {
+            assert w.mass(fresh[i]).get()?==3.0 && w.position(fresh[i]).get()?.x==2.0*i.to_f32()
+        }
+        assert w.close() && other.close()
+    }
+}

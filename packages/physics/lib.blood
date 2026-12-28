@@ -83,6 +83,8 @@ pub extern service Solver {
     fn state(w: u32, key: u32, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32, vx: f32, vy: f32, vz: f32, wx: f32, wy: f32, wz: f32) -> u32 = "bsp_state"
     fn create(x: f32, y: f32, z: f32) -> u32 = "bsp_world"
     fn close(w: u32) -> u32 = "bsp_close"
+    fn place4(w:u32,offset:u32,count:u32,a:u32,ax:f32,ay:f32,az:f32,b:u32,bx:f32,by:f32,bz:f32,c:u32,cx:f32,cy:f32,cz:f32,d:u32,dx:f32,dy:f32,dz:f32) -> u32 = "bsp_place4"
+    fn publish(w:u32,count:u32,resource:u32,kind:u32,sensor:u32,ccd:u32,membership:u32,mask:u32,friction:f32,restitution:f32,amount:f32,fixed_mass:u32) -> u32 = "bsp_publish"
     fn insert(w: u32, kind: u32, shape: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32, sensor: u32, ccd: u32, membership: u32, mask: u32, rows: u32, cols: u32, friction: f32, restitution: f32, amount: f32, fixed_mass: u32) -> u32 = "bsp_insert"
     fn geometry(w: u32, op: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32) -> u32 = "bsp_geometry"
     fn triangle(w: u32, a: u32, b: u32, c: u32) -> u32 = "bsp_triangle"

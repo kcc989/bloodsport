@@ -96,3 +96,124 @@ pub fn stream_trace(mode:u32,mut rows:[f32]) -> u32 {
         } catch { _ => 0u32 }
     }
 }
+
+// Rebuild a caller-selected row of tiles. The scalar comparison uses the
+// existing checked removal operation followed by ordinary insertions.
+priv fn revise_tiles(w:physics.World,shape:physics.ShapeResource,old:[physics.Body],n:u32,mode:u32,dx:f32)
+    -> Option<Vec<physics.Body>> needs { physics.Solver } {
+    if mode==0 {
+        if old.len()!=0 && !w.remove_bodies(old) { return .None }
+        let result = Vec.with_capacity<physics.Body>(n.to_u64())
+        for i in 0u32..n {
+            let .Some(b) = w.add(physics.Description { motion:.Fixed,shape:.Shared { resource:shape },
+                position:physics.Vector { x:2.0*i.to_f32()+dx },membership:1 }) else { return .None }
+            result.push(b)
+        }
+        return .Some(move result)
+    }
+    let items = Vec.with_capacity<physics.Placement>(n.to_u64())
+    for i in 0u64..n.to_u64() {
+        items.push(physics.Placement { position:physics.Vector { x:2.0*i.to_f32()+dx },
+            replace:if i<old.len() { .Some(old[i]) } else { .None } })
+    }
+    w.publish_instances(physics.InstanceTemplate { motion:.Fixed,shape,membership:1 },items)
+}
+
+priv fn revisions(w:physics.World,mode:u32,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let shape = tile_shape(w)?
+    let sensor = w.add(physics.Description { motion:.Dynamic,sensor:true,shape:.Ball { radius:0.1 },membership:2,mask:1 }).get()?
+    let moving = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.2 },membership:4,mask:1,
+        position:physics.Vector { y:0.45 },material:physics.Material { friction:0.0 } }).get()?
+    if !w.set_dynamics(sensor,physics.Dynamics { gravity_scale:0.0 }) ||
+        !w.set_velocity(moving,physics.Vector { x:0.04 }) || !w.set_auto_sleep(moving,false) { return 2 }
+    let active = revise_tiles(w,shape,[],5,mode,0.0).get()?
+    if !w.step(1.0/120.0,1) { return 3 }
+    for i in 0u64..1024u64 {
+        let old = w.collider_at(active[0],0).get()?
+        let dx = if i%2==0 { 0.1f32 } else { -0.1f32 }
+        active=revise_tiles(w,shape,active,5,mode,dx).get()?
+        let now = w.collider_at(active[0],0).get()?
+        if old==now || w.collider_mass(old) is .Some || w.contact_graph(physics.GraphQuery {}).get()?.total!=0 { return 4 }
+        let hit = w.ray(physics.Vector { x:-2.0 },physics.Vector { x:1.0 },4.0,1).get()?
+        let edge = w.overlap_ball(physics.Vector { x:-0.8 },0.01,1).get()?
+        if hit.collider!=now || edge.len()!=i%2 || !w.step(1.0/120.0,1) { return 5 }
+        let events = w.events()
+        let starts = 0u32
+        let stops = 0u32
+        for k in 0u64..events.len() {
+            let e = events[k]
+            let endpoint = if e.first==sensor || e.first==moving { e.right } else { e.left }
+            let bit = if e.sensor { 1u32 } else { 2u32 }
+            if e.began && endpoint==now && !e.removed { starts=starts|bit }
+            if !e.began && endpoint==old && e.removed { stops=stops|bit }
+        }
+        if starts!=3 || stops!=3 || events.len()!=4 { return 6 }
+        let p = w.position(moving).get()?
+        rows[4*i]=hit.distance
+        rows[4*i+1]=p.x
+        rows[4*i+2]=p.y
+        rows[4*i+3]=events.len().to_f32()
+    }
+    1
+}
+
+@export("chunk_trace")
+pub fn chunk_trace(mode:u32,mut rows:[f32]) -> u32 {
+    if mode>1 || rows.len()!=4096 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector { y:-10.0 }).get()?
+            let code = try { revisions(w,mode,mut rows)? } catch { _ => 12u32 }
+            if w.close() { code } else { 0u32 }
+        } catch { _ => 0u32 }
+    }
+}
+
+priv fn setup_tiles(w:physics.World,mode:u32) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let shape = tile_shape(w)?
+    let ball = w.store_shape(.Ball { radius:0.2 }).get()?
+    let old = revise_tiles(w,shape,[],1024,mode,0.0).get()?
+    let items = Vec.with_capacity<physics.Placement>(1024)
+    for i in 0u32..1024u32 {
+        let position = physics.Vector { x:2.0*i.to_f32(),y:0.46 }
+        if mode==0 {
+            let _ = w.add(physics.Description { motion:.Dynamic,position,shape:.Shared { resource:ball },membership:2 }).get()?
+        } else { items.push(physics.Placement { position }) }
+    }
+    if mode==1 {
+        let _ = w.publish_instances(physics.InstanceTemplate { motion:.Dynamic,shape:ball,membership:2 },items).get()?
+    }
+    let active = revise_tiles(w,shape,old,1024,mode,0.05).get()?
+    let hit = w.ray(physics.Vector { y:1.0 },physics.Vector { y:-1.0 },2.0,1).get()?
+    hit.body==active[0] && w.release_shape(shape) && w.release_shape(ball)
+}
+
+@export("chunk_setup")
+pub fn chunk_setup(mode:u32) -> u32 {
+    if mode>1 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector { y:-10.0 }).get()?
+            let ok = try { setup_tiles(w,mode)? } catch { _ => false }
+            if ok { w.host_token() } else { let _ = w.close(); 0u32 }
+        } catch { _ => 0u32 }
+    }
+}
+
+@export("chunk_steps")
+pub fn chunk_steps(id:u32) -> u32 {
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.from_host_token(id).get()?
+            for i in 0u32..8u32 { if !w.step(1.0/60.0,1) { return 0 } }
+            w.contact_graph(physics.GraphQuery { limit:0 }).get()?.total
+        } catch { _ => 0u32 }
+    }
+}
+
+@export("chunk_close")
+pub fn chunk_close(id:u32) -> u32 {
+    provide { physics.Solver } {
+        try { if physics.World.from_host_token(id).get()?.close() { 1u32 } else { 0u32 } } catch { _ => 0u32 }
+    }
+}

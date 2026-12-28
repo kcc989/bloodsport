@@ -30,12 +30,34 @@ def native(path):
                 assert lib.stream_cycle(n,mode)==1
                 if i: samples[mode].append((time.perf_counter_ns()-start)/1e6)
         print('Stream native',n,'median ms scalar / batch',*[statistics.median(v) for v in samples])
-    return expected
+    trace=(c.c_float*4096)()
+    lib.chunk_trace.argtypes=lib.stream_trace.argtypes
+    assert lib.chunk_trace(0,trace,4096)==1
+    reference=list(trace)
+    assert lib.chunk_trace(1,trace,4096)==1 and reference==list(trace)
+    for i in range(1024):
+        ray,x,y,count=reference[4*i:4*i+4]
+        assert abs(ray-(1.1 if i%2 else 1.3))<1e-5 and .445<y<.451 and count==4
+        assert x>0 and (i==0 or x>reference[4*i-3])
+    samples=[[],[],[],[]]
+    for i in range(8):
+        for mode in (i%2,1-i%2):
+            start=time.perf_counter_ns()
+            world=lib.chunk_setup(mode)
+            ready=time.perf_counter_ns()
+            assert world and lib.chunk_steps(world)==1024
+            done=time.perf_counter_ns()
+            assert lib.chunk_close(world)==1
+            if i:
+                samples[mode].append((ready-start)/1e6)
+                samples[mode+2].append((done-ready)/1e6)
+    print('Chunk native setup scalar/batch, eight steps scalar/batch ms',*[statistics.median(v) for v in samples])
+    return expected,reference
 
 
 def browser(page,path):
-    expected=native(path)
-    rows,samples=page.evaluate("""async () => {
+    expected,reference=native(path)
+    rows,samples,traces,times=page.evaluate("""async () => {
         async function load(name,env={}) {
             const {instance}=await WebAssembly.instantiate(await(await fetch(name+'.wasm')).arrayBuffer(),{env})
             instance.exports.__wasm_call_ctors?.()
@@ -61,9 +83,30 @@ def browser(page,path):
             }
             results.push([n,...samples])
         }
-        return [rows,results]
+        const q=app.blood_alloc(16384,16)
+        if(!q)throw Error('allocation')
+        const traces=[]
+        for(const m of [0,1]){
+            const code=app.chunk_trace(m,q,4096)
+            if(code!==1)throw Error('chunk '+code)
+            traces.push(Array.from(new Float32Array(app.memory.buffer,q,4096)))
+        }
+        app.blood_free(q,16384)
+        const times=[[],[],[],[]]
+        for(let i=0;i<8;i++)for(const m of [i%2,1-i%2]){
+            const start=performance.now()
+            const world=app.chunk_setup(m)
+            const ready=performance.now()
+            if(!world||app.chunk_steps(world)!==1024)throw Error('contact count')
+            const done=performance.now()
+            if(!app.chunk_close(world))throw Error('close')
+            if(i){times[m].push(ready-start);times[m+2].push(done-ready)}
+        }
+        return [rows,results,traces,times]
     }""")
     assert rows[0]==rows[1]==expected
+    assert traces[0]==traces[1]==reference
+    print('Chunk Chromium setup scalar/batch, eight steps scalar/batch ms',*[statistics.median(v) for v in times])
     for n,a,b in samples:
         print('Stream Chromium',n,'median ms scalar / batch',statistics.median(a),statistics.median(b))
 

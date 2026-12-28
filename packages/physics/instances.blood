@@ -1,0 +1,55 @@
+namespace physics
+
+/// One stored collider, shared material and motion type for the batch.
+pub struct InstanceTemplate {
+    pub shape:ShapeResource
+    pub motion:Motion
+    pub material:Material = Material {}
+    pub sensor:bool = false
+    pub ccd:bool = false
+    pub membership:u32 = 0xffffffff
+    pub mask:u32 = 0xffffffff
+}
+
+pub struct Placement {
+    pub position:Vector
+    pub replace:Option<Body> = .None
+}
+
+priv fn replacement_key(p:Placement) -> u32 {
+    match p.replace { .Some(b) => b.id, .None => 0u32 }
+}
+
+priv fn placement_at(items:[Placement],i:u64) -> Placement {
+    if i<items.len() { items[i].clone() } else { Placement { position:Vector {} } }
+}
+
+/// Publish 1–4096 new bodies in input order. Replace entries retire entire
+/// bodies including children and joints. Invalid batches leave the world intact.
+pub fn World.publish_instances(w:World,t:InstanceTemplate,items:[Placement]) -> Option<Vec<Body>> needs { Solver } {
+    if items.len()==0 || items.len()>4096 { return .None }
+    let result = Vec.with_capacity<Body>(items.len())
+    let i = 0u64
+    while i<items.len() {
+        let a = placement_at(items,i)
+        let b = placement_at(items,i+1)
+        let c = placement_at(items,i+2)
+        let d = placement_at(items,i+3)
+        let n = if items.len()-i<4 { (items.len()-i).to_u32() } else { 4u32 }
+        if Solver.place4(w.id,i.to_u32(),n,
+            replacement_key(a),a.position.x,a.position.y,a.position.z,
+            replacement_key(b),b.position.x,b.position.y,b.position.z,
+            replacement_key(c),c.position.x,c.position.y,c.position.z,
+            replacement_key(d),d.position.x,d.position.y,d.position.z)==0 { return .None }
+        i+=4
+    }
+    let kind = match t.motion { .Fixed => 0u32, .Dynamic => 1u32, .Kinematic => 2u32, .PositionKinematic => 3u32 }
+    let m = t.material
+    let amount = match m.mass { .Density { value } => value, .Kilograms { value } => value }
+    let fixed = match m.mass { .Density { .. } => 0u32, .Kilograms { .. } => 1u32 }
+    let first = Solver.publish(w.id,items.len().to_u32(),t.shape.id,kind,if t.sensor { 1u32 } else { 0u32 },
+        if t.ccd { 1u32 } else { 0u32 },t.membership,t.mask,m.friction,m.restitution,amount,fixed)
+    if first==0 { return .None }
+    for j in 0u32..items.len().to_u32() { result.push(Body { id:first+j }) }
+    .Some(move result)
+}
