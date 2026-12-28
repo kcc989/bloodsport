@@ -29,7 +29,7 @@ im = Image.new("RGBA",(64,1))
 im.putdata([(18,74,91,255) if i%4 == 0 else (73,220,196,255) for i in range(64)])
 im.save("color.png")
 PY
-python3 "$root/examples/assets/cook.py" input.glb web --node 0 --clip 0 --texture color.png
+python3 "$root/examples/assets/cook.py" input.glb web --node 0 --clip 0 --texture color.png --zlib
 # The WASM consumer shares pack_frame with the native app and has no native dependencies.
 mv app/main.blood native.blood
 cp "$root/examples/assets/stream/web.blood" app/
@@ -37,6 +37,6 @@ echo 'Package { name:"skin_demo",ffi:Ffi {symbols:["draw_cooked"]},
  deps:[Dep {name:"assets"}, Dep {name:"gfx"}, Dep {name:"bloodshot"}, Dep {name:"animation"}] }' > app/package.blood
 echo 'Workspace {toolchain:"0.0.25",members:["assets","gfx","animation","bloodshot-core","app"]}' > workspace.blood
 "$BLOOD" build skin_demo --target wasm32-unknown-unknown --emit cdylib -o web/scene.wasm
-cp "$root"/backends/gfx-web/mesh.{js,wgsl} "$root/backends/platform-web/host.js" "$root/examples/assets/stream/draw.js" web/
+cp "$root"/backends/gfx-web/mesh.{js,wgsl} "$root/backends/platform-web/host.js" "$root"/examples/assets/stream/*.js web/
 cd web
 python3 "$root/examples/assets/stream/check.py"

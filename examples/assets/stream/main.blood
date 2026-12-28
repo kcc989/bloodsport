@@ -67,6 +67,47 @@ priv fn render(rig:bloodshot.SkinAsset, t:f32, name:str)
     std.sys.Fs.write(name,std.bytes.Bytes.into_vec(move bytes))?
 }
 
+priv fn export_buffers(rig:bloodshot.SkinAsset, rgba:[u8])
+    needs { std.sys.Fs } fails { std.sys.IoError,animation.SkinError } {
+    assert rig.mesh.positions.len() == 10280 && rig.mesh.indices.len() == 61440
+    let color = std.bytes.Bytes.new()
+    color.push_bytes(rgba)
+    std.sys.Fs.write("rgba.bin",std.bytes.Bytes.into_vec(move color))?
+    let indices = std.bytes.Bytes.with_capacity(rig.mesh.indices.len()*4)
+    for i in rig.mesh.indices.view_of() { indices.push_u32_le(i) }
+    std.sys.Fs.write("indices.bin",std.bytes.Bytes.into_vec(move indices))?
+    render(rig,1.0,"bend.bin")?
+    render(rig,3.0,"reverse.bin")?
+}
+
+/// Called in a disposable process with explicit private working directory.
+/// This fixture caps each encoded record before reading it into the decoder.
+priv fn packed(json:[u8], tm:assets.AtlasMaterial)
+    needs { platform_native.AssetFiles,std.sys.Fs,std.sys.Stdio,std.sys.Clock }
+    fails { std.sys.IoError,bloodshot.Error,animation.SkinError,assets.CatalogError } {
+    let .Opened(root) = platform_native.open_assets(".") else { fail assets.CatalogError.Entry }
+    let a = std.bytes.Bytes.zeroed(262144)
+    let b = std.bytes.Bytes.zeroed(262144)
+    let color = std.bytes.Bytes.zeroed(320)
+    let ma = platform_native.read_asset(root,b"mesh.bmas.zlib",mut a.slice_mut(0,262144))
+    let mb = platform_native.read_asset(root,b"clip.bmas.zlib",mut b.slice_mut(0,262144))
+    let mc = platform_native.read_asset(root,b"texture.bmas",mut color.slice_mut(0,320))
+    assert platform_native.close_assets(move root)
+    let .Ready(na) = ma else { fail assets.CatalogError.Entry }
+    let .Ready(nb) = mb else { fail assets.CatalogError.Entry }
+    let .Ready(nc) = mc else { fail assets.CatalogError.Entry }
+    let texture = color.view_of()[0..nc]
+    if tm.texture_sha256 != std.enc.hex_32(std.crypto.sha256(texture)) { fail assets.CatalogError.Entry }
+    let view = assets.load_texture(texture)?
+    if view.width != 64 || view.height != 1 { fail assets.CatalogError.Entry }
+    std.sys.Stdio.write_out("decoding\n")?
+    let start = std.sys.Clock.now()
+    let rig = assets.load_compressed_skin(json,a.view_of()[0..na],b.view_of()[0..nb],2097152)?
+    let duration = std.sys.Clock.now()-start
+    export_buffers(rig,texture[view.offset..view.offset+view.length])?
+    std.sys.Stdio.write_out("inflate_decode_us=${duration/1000}\n")?
+}
+
 pub fn main() needs { std.sys.Fs,std.sys.Clock,std.sys.Stdio }
     fails { std.sys.IoError,bloodshot.Error,assets.CatalogError,animation.SkinError } {
     let json = std.sys.Fs.read("manifest.json")?
@@ -74,6 +115,12 @@ pub fn main() needs { std.sys.Fs,std.sys.Clock,std.sys.Stdio }
     let image = std.sys.Fs.read("material.json")?
     let tm = assets.read_material(image.view_of(),m.mesh_sha256)?
     assert tm.filter == "nearest"
+    let mode = std.sys.Stdio.read_all_bytes(16)?
+    if std.bytes.eq(mode.view_of(),b"zlib") {
+        provide { platform_native.AssetFiles } { packed(json.view_of(),tm)? }
+        return
+    }
+    assert std.bytes.eq(mode.view_of(),b"raw")
     let size = 64u64+64*4
     let c = assets.catalog([
         assets.Resource {bytes:m.mesh_bytes,sha256:m.mesh_sha256.clone()},
@@ -116,15 +163,7 @@ pub fn main() needs { std.sys.Fs,std.sys.Clock,std.sys.Stdio }
         let finish = std.sys.Clock.now()
         let allocations = std.perf.heap_allocs()-before
         assert c.release(a) && c.release(b) && c.reserved() == 0
-        assert rig.mesh.positions.len() == 10280 && rig.mesh.indices.len() == 61440
-        let color = std.bytes.Bytes.new()
-        color.push_bytes(rgba)
-        std.sys.Fs.write("rgba.bin",std.bytes.Bytes.into_vec(move color))?
-        let indices = std.bytes.Bytes.with_capacity(rig.mesh.indices.len()*4)
-        for i in rig.mesh.indices.view_of() { indices.push_u32_le(i) }
-        std.sys.Fs.write("indices.bin",std.bytes.Bytes.into_vec(move indices))?
-        render(rig,1.0,"bend.bin")?
-        render(rig,3.0,"reverse.bin")?
+        export_buffers(rig,rgba)?
         std.sys.Stdio.write_out("load_us=${(decode-start)/1000} decode_us=${(finish-decode)/1000} decode_allocs=${allocations}\n")?
         std.sys.Stdio.write_out("peak catalog bytes=${peak} released=${c.reserved()}\n")?
         // Linux reports VmHWM after exec, independent of the Python launcher.
