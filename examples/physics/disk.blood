@@ -1,0 +1,57 @@
+namespace drop_demo
+
+// Application-owned trace. Record exact float bits and every transition count.
+priv fn trace_after_save(w: physics.World, mut trace: [u32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    if trace.len() != 720 { return false }
+    let scene = Scene { world: w, floor: w.body_at(0).get()?, ball: w.body_at(1).get()? }
+    if w.pair(scene.ball, scene.floor) != .Contact { return false }
+    for i in 0u32..240u32 {
+        if !advance(scene, 80 + i) { return false }
+        let base = i.to_u64() * 3
+        trace[base] = w.position(scene.ball).get()?.y.to_bits()
+        trace[base + 1] = w.velocity(scene.ball).get()?.y.to_bits()
+        let events = w.events()
+        trace[base + 2] = events.len().to_u32()
+    }
+    true
+}
+
+priv fn write_world(w: physics.World, mut out: [u8], mut trace: [u32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let scene = setup(w)?.get()?
+    for i in 0u32..80u32 {
+        if !advance(scene, i) { return 0 }
+    }
+    let data = w.save_bytes().get()?
+    if data.len() > out.len() { return 0 }
+    for i in 0u64..data.len() { out[i] = data[i] }
+    if !trace_after_save(w, mut trace)? { return 0 }
+    data.len().to_u32()
+}
+
+@export("snapshot_write")
+pub fn snapshot_write(mut out: [u8], mut trace: [u32]) -> u32 {
+    provide { physics.Solver } {
+        match physics.World.create(physics.Vector { y: -9.81 }) {
+            .None => return 0
+            .Some(w) => {
+                let n = try { write_world(w, mut out, mut trace)? } catch { std.NotFound {} => 0u32 }
+                if !w.close() { return 0 }
+                return n
+            }
+        }
+    }
+}
+
+@export("snapshot_read")
+pub fn snapshot_read(data: [u8], mut trace: [u32]) -> u32 {
+    provide { physics.Solver } {
+        match physics.World.load_bytes(data) {
+            .None => return 0
+            .Some(w) => {
+                let ok = try { trace_after_save(w, mut trace)? } catch { std.NotFound {} => false }
+                if !w.close() || !ok { return 0 }
+                return 1
+            }
+        }
+    }
+}

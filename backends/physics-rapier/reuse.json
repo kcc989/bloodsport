@@ -15,7 +15,8 @@
     "lock": "Cargo.lock",
     "paths": ["src/pipeline/physics_pipeline.rs", "src/pipeline/query_pipeline/mod.rs", "src/geometry/narrow_phase.rs", "src/control/character_controller.rs"],
     "integration": "scalar C ABI, native static library or separate WASM module",
-    "features": ["default", "enhanced-determinism"],
+    "features": ["default", "enhanced-determinism", "serde-serialize", "debug-render"],
+    "serialization": {"serde": "1.0.228 MIT OR Apache-2.0", "bincode": "1.3.3 MIT", "crc32fast": "1.5.0 MIT OR Apache-2.0"},
     "tested_targets": ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"],
     "benchmark": {
       "fixture": "tests::physics50",

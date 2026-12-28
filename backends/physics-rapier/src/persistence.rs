@@ -1,0 +1,173 @@
+//! Trusted local saves. CRC guards against accidental damage, not forgery.
+use super::{checkpoint::VERSION, id, with, World, WORLDS};
+use bincode::Options;
+use std::cell::RefCell;
+
+const MAGIC: &[u8] = b"BSPORT\0rapier3d/0.22.0+enhanced-determinism\0";
+const LIMIT: usize = 16 * 1024 * 1024;
+const HEADER: usize = MAGIC.len() + 16;
+thread_local! { static DATA:RefCell<Vec<u8>>=const {RefCell::new(Vec::new())}; }
+
+fn codec() -> impl Options {
+    bincode::DefaultOptions::new()
+        .with_little_endian()
+        .with_fixint_encoding()
+        .with_limit((LIMIT - HEADER) as u64)
+        .reject_trailing_bytes()
+}
+
+fn target() -> u32 {
+    if cfg!(target_arch = "wasm32") {
+        1
+    } else if cfg!(target_arch = "x86_64") {
+        2
+    } else if cfg!(target_arch = "aarch64") {
+        3
+    } else {
+        0
+    }
+}
+
+fn encode(s: &World) -> Option<Vec<u8>> {
+    if target() == 0 {
+        return None;
+    }
+    let mut bytes = MAGIC.to_vec();
+    bytes.extend(VERSION.to_le_bytes());
+    bytes.extend(target().to_le_bytes());
+    bytes.extend(0u32.to_le_bytes());
+    codec().serialize_into(&mut bytes, s).ok()?;
+    let len = u32::try_from(bytes.len() + 4).ok()?;
+    bytes[HEADER - 8..HEADER - 4].copy_from_slice(&len.to_le_bytes());
+    bytes.extend(crc32fast::hash(&bytes).to_le_bytes());
+    Some(bytes)
+}
+
+fn decode(bytes: &[u8]) -> Option<World> {
+    if !(HEADER..=LIMIT).contains(&bytes.len()) || !bytes.starts_with(MAGIC) || target() == 0 {
+        return None;
+    }
+    let word = |offset: usize| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+    let end = bytes.len() - 4;
+    if word(MAGIC.len()) != VERSION
+        || word(MAGIC.len() + 4) != target()
+        || word(MAGIC.len() + 8) as usize != bytes.len()
+        || word(end) != crc32fast::hash(&bytes[..end])
+    {
+        return None;
+    }
+    let mut s: World = codec().deserialize(&bytes[HEADER - 4..end]).ok()?;
+    if s.ids.len() != s.bodies.len()
+        || s.ids.len() != s.shapes.len()
+        || s.links.len() != s.joints.len()
+    {
+        return None;
+    }
+    for (&key, &(h, c)) in &s.ids {
+        let co = s.shapes.get(c)?;
+        if co.parent() != Some(h)
+            || co.user_data != u128::from(key)
+            || s.bodies.get(h)?.colliders() != [c]
+        {
+            return None;
+        }
+    }
+    for h in s.links.values() {
+        s.joints.get(*h)?;
+    }
+    s.rekey()?;
+    // Disk IDs belong to a different process. Never let them alias a local handle.
+    s.previous.clear();
+    s.dirty = true;
+    Some(s)
+}
+
+// No pointers cross the two independent WASM memories. A synchronous copy
+// uses a bounded scratch buffer shared by calls on this thread.
+#[no_mangle]
+pub extern "C" fn bsp_encode(w: u32) -> u32 {
+    with(w, |s| {
+        let bytes = encode(s)?;
+        let len = bytes.len() as u32;
+        DATA.with(|d| *d.borrow_mut() = bytes);
+        Some(len)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_read_word(index: u32) -> u32 {
+    DATA.with(|d| {
+        let data = d.borrow();
+        let Some(bytes) = data.get(index as usize..) else {
+            return 0;
+        };
+        let n = bytes.len().min(4);
+        let mut word = [0u8; 4];
+        word[..n].copy_from_slice(&bytes[..n]);
+        u32::from_le_bytes(word)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_begin_bytes(n: u32) -> u32 {
+    DATA.with(|d| {
+        let mut data = d.borrow_mut();
+        data.clear();
+        if !(HEADER..=LIMIT).contains(&(n as usize)) {
+            return 0;
+        }
+        data.resize(n as usize, 0);
+        1
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_write_word(index: u32, word: u32) {
+    DATA.with(|d| {
+        let mut data = d.borrow_mut();
+        if let Some(bytes) = data.get_mut(index as usize..) {
+            let n = bytes.len().min(4);
+            bytes[..n].copy_from_slice(&word.to_le_bytes()[..n]);
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_decode() -> u32 {
+    DATA.with(|d| {
+        let s = decode(&d.borrow())?;
+        let w = id()?;
+        WORLDS.with(|all| all.borrow_mut().insert(w, s));
+        Some(w)
+    })
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_at(w: u32, index: u32, joint: u32) -> u32 {
+    with(w, |s| {
+        if joint == 0 {
+            s.ids.keys().nth(index as usize).copied()
+        } else {
+            s.links.keys().nth(index as usize).copied()
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_incompatible_metadata_even_with_valid_crc() {
+        let original = encode(&World::default()).unwrap();
+        for offset in [0, MAGIC.len(), MAGIC.len() + 4, MAGIC.len() + 8] {
+            let mut bytes = original.clone();
+            bytes[offset] ^= 1;
+            let end = bytes.len() - 4;
+            let crc = crc32fast::hash(&bytes[..end]);
+            bytes[end..].copy_from_slice(&crc.to_le_bytes());
+            assert!(decode(&bytes).is_none());
+        }
+    }
+}

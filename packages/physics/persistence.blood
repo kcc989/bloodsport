@@ -1,0 +1,47 @@
+namespace physics
+
+/// Serialize this world's solver state. The application owns the bytes and disk I/O.
+pub fn World.save_bytes(w: World) -> Option<Vec<u8>> needs { Solver } {
+    let n = Solver.encode(w.id)
+    if n == 0 { return .None }
+    let bytes = Vec.with_capacity<u8>(n.to_u64())
+    let i = 0u32
+    while i < n {
+        let word = Solver.read_word(i)
+        for k in 0u32..4u32 {
+            if i + k < n { bytes.push(((word >> (8u32 * k)) & 255u32).to_u8()) }
+        }
+        i = i + 4
+    }
+    .Some(move bytes)
+}
+
+/// Only load trusted local saves. The checksum detects accidental damage.
+pub fn World.load_bytes(bytes: [u8]) -> Option<World> needs { Solver } {
+    if bytes.len() > 16777216 || Solver.begin_bytes(bytes.len().to_u32()) == 0 { return .None }
+    let i = 0u64
+    while i < bytes.len() {
+        let word = 0u32
+        for k in 0u64..4u64 {
+            if i + k < bytes.len() { word = word | (bytes[i + k].to_u32() << (8u32 * k.to_u32())) }
+        }
+        Solver.write_word(i.to_u32(), word)
+        i = i + 4
+    }
+    let key = Solver.decode()
+    if key == 0 { return .None }
+    .Some(World { id: key })
+}
+
+/// Zero-based live body ordinal in creation order, stable across an immediate round trip.
+pub fn World.body_at(w: World, index: u32) -> Option<Body> needs { Solver } {
+    let key = Solver.at(w.id, index, 0)
+    if key == 0 { return .None }
+    .Some(Body { id: key })
+}
+
+pub fn World.joint_at(w: World, index: u32) -> Option<Joint> needs { Solver } {
+    let key = Solver.at(w.id, index, 1)
+    if key == 0 { return .None }
+    .Some(Joint { id: key })
+}

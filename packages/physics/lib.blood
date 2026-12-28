@@ -1,6 +1,12 @@
 namespace physics
 
 pub extern service Solver {
+    fn encode(w: u32) -> u32 = "bsp_encode"
+    fn read_word(i: u32) -> u32 = "bsp_read_word"
+    fn begin_bytes(n: u32) -> u32 = "bsp_begin_bytes"
+    fn write_word(i: u32, word: u32) = "bsp_write_word"
+    fn decode() -> u32 = "bsp_decode"
+    fn at(w: u32, i: u32, joint: u32) -> u32 = "bsp_at"
     fn save(w: u32, version: u32) -> u32 = "bsp_save"
     fn release(key: u32) -> u32 = "bsp_release"
     fn restore(key: u32, version: u32) -> u32 = "bsp_restore"

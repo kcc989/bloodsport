@@ -25,8 +25,10 @@ echo 'Workspace { members: ["examples/physics", "packages/physics"] }' > "$stage
   blood test
   blood build drop_demo.main -o drop
   ./drop
+  blood build drop_demo --emit cdylib -o drop.so
   echo "Native drop and 10000 paired replay steps passed"
 )
+python3 "$demo/disk_test.py" "$stage/drop.so"
 if [[ ${1:-} == --web ]]; then
   cargo build --release --locked --target wasm32-unknown-unknown --manifest-path "$backend/Cargo.toml"
   cp "$demo/package.web" "$stage/$demo/package.blood"
@@ -34,5 +36,6 @@ if [[ ${1:-} == --web ]]; then
   cp "$demo/index.html" "$CARGO_TARGET_DIR/web/"
   cp "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/bloodsport_rapier.wasm" "$CARGO_TARGET_DIR/web/solver.wasm"
   (cd "$stage" && blood build drop_demo --target wasm32-unknown-unknown --emit cdylib -o "$CARGO_TARGET_DIR/web/drop.wasm")
+  python3 "$demo/disk_test.py" "$CARGO_TARGET_DIR/web"
   echo "Serve $CARGO_TARGET_DIR/web over HTTP"
 fi

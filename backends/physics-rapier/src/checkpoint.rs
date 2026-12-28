@@ -8,7 +8,7 @@ use std::{cell::RefCell, collections::BTreeMap};
 
 // Rapier 0.22.0, enhanced determinism, Bloodsport checkpoint schema 1.
 // Checkpoints never leave this thread or cross the native/WASM boundary.
-const VERSION: u32 = 0x0016_0001;
+pub(super) const VERSION: u32 = 0x0016_0001;
 thread_local! {
     static SAVES:RefCell<BTreeMap<u32,World>>=RefCell::default();
 }
@@ -35,7 +35,7 @@ impl World {
         }
     }
 
-    fn rekey(&mut self) -> Option<()> {
+    pub(super) fn rekey(&mut self) -> Option<()> {
         for (old, (body, shape)) in std::mem::take(&mut self.ids) {
             let new = id()?;
             self.shapes[shape].user_data = new.into();
