@@ -1,0 +1,85 @@
+namespace lockgate
+
+priv fn profile_size(radius:f32,height:f32) -> bloodsport.nav.AgentSize {
+    bloodsport.nav.AgentSize {radius:radius+0.06,height:height+0.03,climb:0.125}
+}
+
+@export("lockgate_variant")
+pub fn variant(radius:f32,height:f32,mut data:[u8]) -> bool {
+    bloodsport.nav.set_recipe_agent(mut data,profile_size(radius,height))
+}
+
+priv fn profile_grid(radius:f32,height:f32) -> Option<bloodsport.nav.Bake> {
+    let grid=bloodsport.nav.Bake {cell:0.125,height:0.0625,tile:64}
+    grid.for_agent(profile_size(radius,height))
+}
+
+// A pair of Z extents for each solid wall.
+priv fn partition(i:u64) -> bloodsport.nav.Point {
+    if i==0 {return bloodsport.nav.Point {x:0.0,z:3.5}}
+    if i==1 {return bloodsport.nav.Point {x:4.5,z:6.0}}
+    bloodsport.nav.Point {x:9.0,z:10.0}
+}
+
+/// Drive an upright capsule along caller-supplied Detour corners. The
+/// physics world is deliberately unaware of the selected mesh profile.
+@export("lockgate_drive")
+pub fn drive(radius:f32,height:f32,path:[f32],mut stats:[f32]) -> bool needs {physics.Solver} {
+    if path.len()<6 || path.len()>96 || path.len()%3!=0 || stats.len()!=9 ||
+        !(radius>0.0 && height>2.0*radius) {return false}
+    let .Some(grid)=profile_grid(radius,height) else {return false}
+    let .Some(world)=physics.World.create(physics.Vector {y:-9.81}) else {return false}
+    defer {let _=world.close()}
+    let .Some(floor)=solid(world,9.0,-0.5,7.0,9.0,0.5,7.0) else {return false}
+    let walls:Vec<physics.Body>=[]
+    for i in 0..3 {
+        let z=partition(i)
+        let .Some(w)=solid(world,9.0,1.5,(z.x+z.z)*0.5,1.0,1.5,(z.z-z.x)*0.5) else {return false}
+        walls.push(w)
+    }
+    let .Some(roof)=solid(world,9.0,1.875,7.5,1.0,0.125,1.5) else {return false}
+    let .Some(body)=world.add(physics.Description {
+        motion:.Dynamic,position:physics.Vector {x:2.0,y:height*0.5+0.01,z:4.0},
+        shape:.CapsuleY {radius,half_segment:height*0.5-radius},
+        material:physics.Material {friction:0.0}
+    }) else {return false}
+    if !world.set_locks(body,physics.AxisLocks {rotation_x:true,rotation_y:true,rotation_z:true}) {return false}
+    let next=3u64
+    let crossing=0.0f32
+    let wall_hits=0u32
+    let roof_hits=0u32
+    let supported=0u32
+    let length=0.0f32
+    let steps=0u32
+    for _ in 0..800 {
+        let .Some(p)=world.position(body) else {return false}
+        let dx=path[next]-p.x
+        let dz=path[next+2]-p.z
+        let distance=std.f32.sqrt(dx*dx+dz*dz)
+        if distance<0.035 {
+            next+=3
+            if next==path.len() {break}
+            continue
+        }
+        let speed=std.num.min(2.0f32,distance*50.0)/distance
+        let .Some(v)=world.velocity(body) else {return false}
+        if !world.set_velocity(body,physics.Vector {x:dx*speed,y:v.y,z:dz*speed}) || !world.step(0.02,2) {return false}
+        let .Some(q)=world.position(body) else {return false}
+        if p.x<9.0 && q.x>=9.0 {crossing=q.z}
+        length+=std.f32.sqrt((q.x-p.x)*(q.x-p.x)+(q.z-p.z)*(q.z-p.z))
+        if world.pair(body,floor)==.Contact {supported+=1}
+        if world.pair(body,roof)==.Contact {roof_hits+=1}
+        for wall in walls {if world.pair(body,wall)==.Contact {wall_hits+=1}}
+        steps+=1
+    }
+    stats[0]=grid.radius.to_f32()
+    stats[1]=grid.clearance.to_f32()
+    stats[2]=if next==path.len() {1.0} else {0.0}
+    stats[3]=crossing
+    stats[4]=length
+    stats[5]=steps.to_f32()
+    stats[6]=supported.to_f32()
+    stats[7]=wall_hits.to_f32()
+    stats[8]=roof_hits.to_f32()
+    true
+}
