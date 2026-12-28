@@ -975,8 +975,8 @@ The [recording MCP server](MCP.md) has no live command or tunable access.
 ## Capture the exact failing frame
 
 Use the graphics or physics starters, Pillow, Chromium/Playwright and
-Linux x86-64 with Clang 19. Install the verified wgpu-native v29.0.1.1
-prefix using `scripts/wgpu.sh` or set `WGPU_HOME`.
+Linux x86-64 with Clang 19. Build the pinned bgpu v0.1.4
+prefix using `scripts/bgpu.sh` or set `WGPU_HOME`.
 After preparing the pointer fixture from the preceding section, run
 
 ```sh

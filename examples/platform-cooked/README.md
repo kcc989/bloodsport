@@ -162,11 +162,12 @@ Replay clip to return to the start. Pause and Resume control the timeline.
 Drag the frame slider to seek and pause.
 
 For a native SDL window on Linux, install SDL2 development files, Clang 19
-with C23 embed support and the extracted [wgpu-native v29.0.1.1 release](../draw/README.md).
+with C23 embed support and the [bgpu 0.1.4 library](../draw/README.md#native-offscreen-check).
 Point WGPU_HOME at the directory containing include and lib.
 
 ```sh
-export WGPU_HOME=/path/to/wgpu-native
+scripts/bgpu.sh
+export WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
 examples/platform-cooked/run.sh window "$demo/cooked"
 ```
 
@@ -326,11 +327,11 @@ picker and a simulated permission lapse. It does not verify system dialogs.
 ### Adapter discovery and lifetime
 
 The native window borrows the graphics instance and selected adapter to
-call [the optional wgpu-native helpers](../../backends/platform-native/adapter.h).
+call [the optional bgpu helpers](../../backends/platform-native/adapter.h).
 `bs_adapter_count` accepts a backend mask. The sample reports the total
 and the Vulkan subset. A physical device can be exposed through several
 backends. Counts are a point-in-time query and include candidates that
-might not present to the current surface. The wgpu-native 29 enumeration
+might not present to the current surface. The native enumeration
 function has no capacity parameter for a returned handle array. This
 adapter uses its count query only. It does not publish a handle array
 or promise stable identifiers. `bs_adapter_info` reports the selected

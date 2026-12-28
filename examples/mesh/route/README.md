@@ -26,7 +26,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory target/route/web
 ```
 
 Open http://127.0.0.1:8765 in a WebGPU browser. For the native host set
-`WGPU_HOME` to the [wgpu-native 29 prefix](../../draw/README.md). The
+`WGPU_HOME` to the [bgpu prefix](../../draw/README.md). The
 window requires SDL2 development headers and a Vulkan presentation driver.
 
 ```sh

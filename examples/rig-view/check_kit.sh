@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
 export PATH="$root/.tools/blood:$PATH"
-export WGPU_HOME=$(realpath "${WGPU_HOME:?Set WGPU_HOME to wgpu-native 29}")
+export WGPU_HOME=$(realpath "${WGPU_HOME:?Set WGPU_HOME to the prefix from scripts/bgpu.sh}")
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 kit=$stage/kit.tar.gz

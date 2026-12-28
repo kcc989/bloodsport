@@ -14,7 +14,7 @@ own loopback server.
 
 ```sh
 export PATH="$PWD/.tools/blood:$PATH"
-export WGPU_HOME="$PWD/.tools/wgpu-v29.0.1.1"
+export WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
 export VK_ICD_FILENAMES=/usr/lib/chromium/vk_swiftshader_icd.json
 proof=$(mktemp -d)
 examples/draw/field/build.sh

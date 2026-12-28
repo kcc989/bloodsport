@@ -267,9 +267,9 @@ The verification environment used Debian 13, Blood 0.0.25, Clang and LLD
 19.1.7, SDL2 2.32.4 development files, Rust and Cargo 1.101.0, Node 24.22.3 with npm 11.19.1,
 Playwright 1.62.0, Pillow 13.0.0 and Chromium 156.0.8078.79 at
 `/usr/bin/chromium`. Install the Rust `wasm32-unknown-unknown` target.
-The optional `scripts/wgpu.sh` installer verifies the
-[wgpu-native 29.0.1.1 checksum](../examples/draw/README.md#native-offscreen-check).
-Pass an existing release zip as its only argument for offline installation. The native Vulkan
+The optional `scripts/bgpu.sh` installer compiles the
+[pinned native graphics library](../examples/draw/README.md#native-offscreen-check)
+with the bootstrapped Blood. It needs network access on first use. The native Vulkan
 loader needs an ICD. The tested software path used Chromium's SwiftShader.
 
 For a Debian 13 development host, install the following system packages
@@ -288,8 +288,8 @@ python3 -m venv "$HOME/.venvs/bloodsport"
 . "$HOME/.venvs/bloodsport/bin/activate"
 python3 -m pip install playwright==1.62.0 Pillow==13.0.0
 scripts/bootstrap.sh
-scripts/wgpu.sh
-export WGPU_HOME="$PWD/.tools/wgpu-v29.0.1.1"
+scripts/bgpu.sh
+export WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
 export VK_ICD_FILENAMES=/usr/lib/chromium/vk_swiftshader_icd.json
 BLOODSPORT_FULL_TIMEOUT=1500s scripts/full.sh
 ```
