@@ -28,8 +28,8 @@ print("Khronos raw and scaled emission",values)
 draw = c.CDLL("./paint.so").draw_paint
 draw.argtypes = [c.c_void_p]*3+[c.c_uint]+[c.c_void_p]*4
 draw.restype = None
-bind = np.zeros((23322,12),np.uint32)
-frames = np.zeros(23322*16,np.float32)
+bind = np.zeros((46644,12),np.uint32)
+frames = np.zeros(46644*16,np.float32)
 packet = np.zeros(544,np.uint8)
 maps = []
 for slot in ("BaseColor","Normal","OcclusionRoughnessMetallic"):
@@ -82,9 +82,16 @@ def render(n,orm=None):
 
 packed = np.empty_like(maps[2])
 def check(i,scene,data):
-    bake = i>=4
+    bake = i in (4,5)
     n = cook(scene,data,0,bake)
-    assert n==160+48*len(scene["meshes"][0]["primitives"]),n
+    parts = scene["meshes"][0]["primitives"]
+    assert n==160+48*len(parts),n
+    count = 0
+    for slot,part in enumerate(parts):
+        number = scene["accessors"][part["indices"]]["count"]
+        count += number*(2 if scene["materials"][part["material"]].get("doubleSided",False) else 1)
+        assert packet.view(np.float32)[51+12*slot]==count
+    assert packet.view(np.uint32)[24]==count
     if bake:
         # A positive lookup offset moves stored texels toward negative indices.
         red = maps[2][:,:,0]
@@ -195,7 +202,23 @@ for bad in (bad_wrap,different,transformed(offset=[1/4096,0]),transformed(scale=
     assert not cook(bad,binary,0,True)
     assert np.all(packed==77)
 
-(web/"index.html").write_text('<canvas width="768" height="1152"></canvas><link rel="icon" href="data:,"><script type="module" src="paint.js"></script>')
+# Turn the original source 180 degrees around Y, preserving UVs and winding.
+def turn(scene,data):
+    scene = deepcopy(scene)
+    result = bytearray(data)
+    for index,start in enumerate((0,47796),1):
+        a = np.frombuffer(result,"<f4",3983*3,start).reshape(-1,3)
+        a[:,[0,2]] *= -1
+        scene["accessors"][index].update(min=a.min(0).tolist(),max=a.max(0).tolist())
+    return scene,bytes(result)
+
+rear = check(6,*turn(doc,binary))
+mixed = deepcopy(scene)
+mixed["materials"][1]["doubleSided"] = False
+culled = check(7,*turn(mixed,data))
+assert np.count_nonzero(rear!=culled)>10000
+
+(web/"index.html").write_text('<canvas width="768" height="1536"></canvas><link rel="icon" href="data:,"><script type="module" src="paint.js"></script>')
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
     Thread(target=server.serve_forever,daemon=True).start()
     browser = p.chromium.launch(executable_path="/usr/bin/chromium",args=[
@@ -211,6 +234,6 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     browser.close()
 
 capture = np.array(Image.open(sys.argv[1]).convert("RGB"))
-delta = abs(capture.astype(int)-np.vstack((np.hstack((original,changed)),np.hstack((dark,bright)),np.hstack((shifted,flipped))))[:,:,:3])
+delta = abs(capture.astype(int)-np.vstack((np.hstack((original,changed)),np.hstack((dark,bright)),np.hstack((shifted,flipped)),np.hstack((rear,culled))))[:,:,:3])
 print("Chromium vs native mean/max byte error",delta.mean(),delta.max())
 assert delta.max()<=2

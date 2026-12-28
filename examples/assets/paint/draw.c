@@ -2,15 +2,18 @@
 #include "capture.h"
 #include "lit.h"
 
-enum { N=23322, W=384, T=2048, Bytes=T*T*4 };
+enum { W=384, T=2048, Bytes=T*T*4 };
 void draw_paint(const void *bind,const float *frames,const void *packet,uint32_t length,
                 const void *color,const void *normal,const void *orm,void *out) {
+    uint32_t N;
+    memcpy(&N,(const uint8_t *)packet+96,sizeof N);
+    CHECK(N>=23322 && N<=46644);
     Capture c=capture_open(W,W);
     uint32_t *indices=malloc(N*sizeof(uint32_t));
     CHECK(indices);
     for (uint32_t i=0;i<N;i++) indices[i]=i;
     LitAtlas atlas={.rgba=color,.width=T,.height=T,.bytes=Bytes,.format=LitSRGB8,
-        .filter=LitLinear,.address=LitRepeat,.cull=LitTwoSided,.frames=true,
+        .filter=LitLinear,.address=LitRepeat,.cull=LitBack,.frames=true,
         .normal=normal,.normal_width=T,.normal_height=T,.normal_bytes=Bytes,
         .metallic_roughness={orm,T,T,Bytes},.emissive={color,T,T,Bytes}};
     LitBudget budget={96<<20,2048,W*W*4};
