@@ -285,7 +285,7 @@ are available through the optional host kit.
 | [animation](../packages/animation) | `sample_locals`, `pack_palette`, `reach` | Also uses `bloodshot`. Supply pose storage and time. |
 | [bloodsport.audio](../packages/audio) | `mix_region`, `Ring.new` | Register `vendor/blood/pkg/audio` as `audio` and grant `.Fs` per manifest. Output devices are separate. |
 | [bloodsport.nav](../packages/nav) | `path`, `build`, `avoid` | Detour service. Run `sh packages/nav/build.sh` from the installed SDK for Linux. Browser steering uses a separate build. |
-| [nav_web](../backends/nav-web) | `bs_web_nav_query`, `navigationHost` | Browser route queries. Install the included npm lock with `npm ci --ignore-scripts` in a build directory. No native Detour package. |
+| [nav_web](../backends/nav-web) | `bs_web_nav_query`, `navigationHost` | Browser route queries and [BSN1/BSN2 recipe baking](../scripts/conformance/SERVICES.md#rebuild-navigation-recipes-in-chromium) with the included npm lock. No native Detour package. |
 | [platform_web](../backends/platform-web) | `attach`, `Kind` | Browser events. Includes `platform` and `input`. Selecting those two alone omits the web adapter. |
 | [physics](../packages/physics) | `move_capsule`, `checkpoint`, `restore` | Rapier solver. Run `examples/physics/verify.sh` for native use. |
 | [character](../packages/physics/character) | `advance`, `axis_velocity`, `turn` | Select `character` in a host kit. Only physics is pulled in. [Run the installed tests](INTEGRATION.md#nested-package-boundaries). |
