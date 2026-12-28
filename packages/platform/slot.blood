@@ -1,0 +1,51 @@
+namespace platform
+
+/// One independent presentation schedule. The application chooses when this
+/// slot is active, what to present and whether to run simulation steps at all.
+@derive(Copy)
+pub struct FrameSlot {
+    priv timer: Pacer
+    priv hz: u32
+    priv last_ns: u64 = 0u64
+    priv active: bool = false
+}
+
+pub fn frame_slot(hz:u32) -> FrameSlot {
+    FrameSlot { timer:pacer(0u64,hz),hz }
+}
+
+/// Fold this window into an application's shared wake budget. Inactive
+/// windows preserve the budget. Reactivation starts a new epoch without debt.
+pub fn schedule(mut slot:FrameSlot,now_ns:u64,active:bool,budget_ns:u64) -> Option<Deadline> {
+    if now_ns<slot.last_ns || slot.hz==0 || slot.hz>1000 { return .None }
+    slot.last_ns = now_ns
+    if !active {
+        slot.active = false
+        return .Some { value:Deadline {wait_ns:budget_ns,elapsed_periods:0u64} }
+    }
+    if !slot.active {
+        slot.timer = pacer(now_ns,slot.hz)
+        slot.active = true
+    }
+    let .Some(d) = pace(mut slot.timer,now_ns) else { return .None }
+    let wait_ns = if d.wait_ns<budget_ns { d.wait_ns } else { budget_ns }
+    .Some { value:Deadline {wait_ns,elapsed_periods:d.elapsed_periods} }
+}
+
+test "independent presentation slots share a wake budget but never resume debt" {
+    let a = frame_slot(30)
+    let b = frame_slot(60)
+    let .Some(first) = schedule(mut a,0u64,true,50000000u64) else { assert false; return }
+    let .Some(next) = schedule(mut b,0u64,true,first.wait_ns) else { assert false; return }
+    assert first.wait_ns==33333334u64 && next.wait_ns==16666667u64
+    if schedule(mut b,1u64,false,42u64) is .Some(d) {
+        assert d.wait_ns==42u64
+    } else { assert false }
+    if schedule(mut b,1000000000u64,true,50000000u64) is .Some(d) {
+        assert d.elapsed_periods==0u64
+    } else { assert false }
+    if schedule(mut a,1000000000u64,true,1u64) is .Some(d) {
+        assert d.elapsed_periods==30u64 && d.wait_ns==1u64
+    } else { assert false }
+    assert schedule(mut b,1u64,true,0u64) is .None
+}
