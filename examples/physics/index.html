@@ -17,7 +17,9 @@
     const app = await load("drop.wasm", { env: solver });
     const y = app.drop_test();
     if (!(y > 0.48 && y < 0.51)) throw new Error("unexpected center height " + y);
-    result.textContent = "PASS · center height after 120 steps = " + y + " m";
+    const n = app.replay_test();
+    if (n !== 10000) throw new Error("replay conformance failed");
+    result.textContent = "PASS · center height after 120 steps = " + y + " m · " + n + " paired replay steps";
   } catch (error) {
     result.textContent = "FAIL · " + error;
     throw error;

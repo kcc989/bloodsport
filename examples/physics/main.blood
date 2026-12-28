@@ -38,4 +38,5 @@ pub fn drop_test() -> f32 {
 pub fn main() {
     let y = drop_test()
     assert y > 0.48 && y < 0.51
+    assert replay_test() == 10000
 }

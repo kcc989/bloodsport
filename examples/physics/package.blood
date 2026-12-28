@@ -2,5 +2,5 @@ Package {
     name: "drop_demo"
     entry: "drop_demo.main"
     deps: [Dep { name: "physics", source: .Path { path: "../../packages/physics" }, allow_ffi: true }]
-    ffi: Ffi { symbols: ["drop_test"] }
+    ffi: Ffi { symbols: ["drop_test", "replay_test"] }
 }

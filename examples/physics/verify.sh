@@ -25,7 +25,7 @@ echo 'Workspace { members: ["examples/physics", "packages/physics"] }' > "$stage
   blood test
   blood build drop_demo.main -o drop
   ./drop
-  echo "Native drop passed"
+  echo "Native drop and 10000 paired replay steps passed"
 )
 if [[ ${1:-} == --web ]]; then
   cargo build --release --locked --target wasm32-unknown-unknown --manifest-path "$backend/Cargo.toml"

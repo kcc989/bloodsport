@@ -1,0 +1,93 @@
+namespace physics
+
+pub struct Transition {
+    pub first: Body
+    pub second: Body
+    pub substep: u32
+    pub began: bool
+    pub sensor: bool
+    pub removed: bool
+}
+
+/// Copy the most recent successful step's events. Reading does not drain them.
+pub fn World.events(w: World) -> Vec<Transition> needs { Solver } {
+    let n = Solver.event(w.id, 0, 0)
+    let events = Vec.with_capacity<Transition>(n.to_u64())
+    for i in 0u32..n {
+        let flags = Solver.event(w.id, i, 4)
+        events.push(Transition {
+            first: Body { id: Solver.event(w.id, i, 1) }
+            second: Body { id: Solver.event(w.id, i, 2) }
+            substep: Solver.event(w.id, i, 3)
+            began: (flags & 1) != 0
+            sensor: (flags & 2) != 0
+            removed: (flags & 4) != 0
+        })
+    }
+    events
+}
+
+/// Accumulate a world-space center-of-mass force until explicitly cleared.
+pub fn World.add_force(w: World, body: Body, force: Vector) -> bool needs { Solver } {
+    Solver.push(w.id, body.id, 0, force.x, force.y, force.z) != 0
+}
+
+pub fn World.apply_impulse(w: World, body: Body, impulse: Vector) -> bool needs { Solver } {
+    Solver.push(w.id, body.id, 1, impulse.x, impulse.y, impulse.z) != 0
+}
+
+pub fn World.clear_forces(w: World, body: Body) -> bool needs { Solver } {
+    Solver.push(w.id, body.id, 2, 0.0, 0.0, 0.0) != 0
+}
+
+@derive(Eq, Copy)
+pub struct Joint { priv id: u32 }
+pub enum Constraint { Fixed, Spherical }
+
+/// Anchors are relative to the two local body frames.
+pub fn World.attach(w: World, a: Body, b: Body, kind: Constraint, left: Vector, right: Vector) -> Option<Joint> needs { Solver } {
+    let code = match kind { .Fixed => 0u32, .Spherical => 1u32 }
+    let key = Solver.joint(w.id, a.id, b.id, code, left.x, left.y, left.z, right.x, right.y, right.z)
+    if key == 0 { return .None }
+    .Some(Joint { id: key })
+}
+
+pub fn World.detach(w: World, joint: Joint) -> bool needs { Solver } {
+    Solver.detach(w.id, joint.id) != 0
+}
+
+pub struct SweepHit {
+    pub body: Body
+    pub distance: f32
+    pub normal: Vector
+}
+
+/// Report all overlaps in creation order. The result owns its storage.
+pub fn World.overlap_ball(w: World, p: Vector, radius: f32, mask: u32) -> Option<Vec<Body>> needs { Solver } {
+    let n = Solver.sphere(w.id, p.x, p.y, p.z, radius, 0.0, 0.0, 0.0, mask, 1)
+    if n < 0 { return .None }
+    let bodies = Vec.with_capacity<Body>(n.to_u64())
+    for i in 0u32..n.to_u32() {
+        bodies.push(Body { id: Solver.hit(w.id, i, 0) })
+    }
+    .Some(move bodies)
+}
+
+/// Sweep by displacement, ordered by travel distance and then creation order.
+pub fn World.sweep_ball(w: World, p: Vector, radius: f32, delta: Vector, mask: u32) -> Option<Vec<SweepHit>> needs { Solver } {
+    let n = Solver.sphere(w.id, p.x, p.y, p.z, radius, delta.x, delta.y, delta.z, mask, 0)
+    if n < 0 { return .None }
+    let hits = Vec.with_capacity<SweepHit>(n.to_u64())
+    for i in 0u32..n.to_u32() {
+        hits.push(SweepHit {
+            body: Body { id: Solver.hit(w.id, i, 0) }
+            distance: std.f32.from_bits(Solver.hit(w.id, i, 1))
+            normal: Vector {
+                x: std.f32.from_bits(Solver.hit(w.id, i, 2))
+                y: std.f32.from_bits(Solver.hit(w.id, i, 3))
+                z: std.f32.from_bits(Solver.hit(w.id, i, 4))
+            }
+        })
+    }
+    .Some(move hits)
+}
