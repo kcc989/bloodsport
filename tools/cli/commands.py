@@ -333,17 +333,7 @@ def dispatch(args, parser):
                 return sweep_batch.run(args)
             import sweep_reduce
             return sweep_reduce.run(args)
-        if any(x is not None for x in (args.roots, args.suite, args.seed, args.preset, args.verify, args.batch_limit)) or (
-                args.allow_tuning or args.pixels or args.edge_tolerance or args.visual_only or args.mask
-                or args.channel_tolerance):
-            raise ValueError("paired options require --sweeps")
-        args.attempts = 24 if args.attempts is None else args.attempts
-        args.timeout_ms = 2000 if args.timeout_ms is None else args.timeout_ms
-        import reduce_case
-        try:
-            return reduce_case.command(args)
-        except subprocess.TimeoutExpired:
-            raise ValueError("reduction trial timed out without proof") from None
+        raise ValueError("start this command through tools/cli/bloodsport")
     if args.command == "manifolds":
         import manifolds
         sys.exit(manifolds.compare(args))

@@ -1,0 +1,215 @@
+/// `bloodsport reduce`: delete the commands of a failed scenario that its first failure does not
+/// need. Paired sweeps are in Python.
+namespace bs_cli
+
+priv struct ReduceOptions { bundle: str, adapter: str, output: str, attempts: i64, timeout_ms: i64 }
+
+/// Most bytes of each saved file and of the output of each run.
+priv const REDUCE_LIMIT: u64 = 32 << 20
+
+/// The saved failure: what to run, its trace, its results, and the tick that must stay.
+priv struct Failure {
+    source: Source,
+    schema: std.json.Value,
+    scenario: str,
+    inputs: std.json.Value,
+    expect: std.json.Value,
+    digest: str,
+    trace: std.json.Value,
+    checks: Vec<Finding>,
+    pinned: u64,
+    timeout_ms: u64,
+}
+
+/// Runs the program of the failure on `inputs`. The result has the form of a saved trace.
+priv fn rerun(failure: Failure, inputs: std.json.Value, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let trial = Trial {
+        inputs: inputs.clone(), schema: .Some(failure.schema.clone()), timeout_ms: failure.timeout_ms, output_limit: REDUCE_LIMIT,
+    }
+    let found = execute(failure.source.path, failure.source, trial, watcher)?
+    document(failure.source, trial, found, [("scenario", word(failure.scenario)), ("adapter_sha256", word(failure.digest))])
+}
+
+/// The commands at `kept` and their assertions, with the ticks that they then have.
+priv fn shortened_case(failure: Failure, kept: Vec<u64>) -> (std.json.Value, std.json.Value) fails { Problem } {
+    let commands = list_of(failure.inputs)?
+    let rows = list_of(failure.expect)?
+    let expect: Vec<std.json.Value> = []
+    for i in 0..rows.len() {
+        let tick = whole(rows[i], "tick") ?? 0
+        for j in 0..kept.len() { if kept[j] == tick { expect.push(with_member(rows[i], "tick", count(j))) } }
+    }
+    (array([commands[i].clone() for i in kept]), array(expect))
+}
+
+priv fn place_of(kept: Vec<u64>, tick: u64) -> u64 {
+    for i in 0..kept.len() { if kept[i] == tick { return i } }
+    kept.len()
+}
+
+/// Whether `trace`, a run of the commands at `kept`, has the same failure: equal observations at the
+/// tick that failed, and an equal result for each assertion that is left.
+priv fn keeps_failure(failure: Failure, kept: Vec<u64>, trace: std.json.Value) -> bool fails { Problem } {
+    let build = trace.get_view("provenance") ?? std.json.Value.Null
+    let first_build = failure.trace.get_view("provenance") ?? std.json.Value.Null
+    if !same(build, first_build) { return false }
+    let place = place_of(kept, failure.pinned)
+    let before = list_of(member(list_of(member(failure.trace, "ticks")?)?[failure.pinned], "streams")?)?
+    let moved = array([with_member(before[i], "tick", count(place)) for i in 0..before.len()])
+    if !same(moved, member(list_of(member(trace, "ticks")?)?[place], "streams")?) { return false }
+    let (_, expect) = shortened_case(failure, kept)?
+    let after = evaluate(expect, ticks_of(trace)?)?
+    let next: u64 = 0
+    for row in failure.checks {
+        if !kept.contains(row.tick) { continue }
+        let found = after[next]
+        next += 1
+        if found.pass != row.pass || (!row.pass && !same(found.actual, row.actual)) { return false }
+    }
+    true
+}
+
+priv fn ticks_of(trace: std.json.Value) -> Vec<std.json.Value> fails { Problem } {
+    let rows = list_of(member(trace, "ticks")?)?
+    [rows[i].clone() for i in 0..rows.len()]
+}
+
+/// The first assertion that does not hold, as the message of a failure.
+priv fn mismatch(scenario: str, checks: Vec<Finding>) -> str fails { Problem } {
+    for row in checks { if !row.pass { return "$scenario: ${row.stream} mismatch at tick ${row.tick}" } }
+    fail problem("expected a failing assertion")
+}
+
+/// Reads the four files of a failure folder and repeats the failure.
+priv fn saved_failure(options: ReduceOptions, mut digests: Vec<(str, std.json.Value)>, watcher: std.sys.SignalWatcher) -> Failure needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let files: Vec<std.json.Value> = []
+    for name in ["case.json", "trace.json", "checks.json", "failure.json"] {
+        let path = std.path.join(options.bundle, name)
+        if !is_regular(path) || size_of(path)? > REDUCE_LIMIT { fail problem("expected regular failure files up to 32 MiB each") }
+        digests.push((name.clone(), word(file_digest(path)?)))
+        files.push(read_json(path)?)
+    }
+    let config = files[0].clone()
+    let summary = files[3].clone()
+    let program = resolve(options.adapter)?
+    let digest = file_digest(program)?
+    if digest != text(files[1], "adapter_sha256") || digest != text(summary, "adapter_sha256") {
+        fail problem("adapter digest differs from recorded failure")
+    }
+    let name = text(config, "name")
+    if name == "" || example_inputs(name).is_some() { fail problem("use a distinct application name") }
+    let schema = member(config, "trace_schema")?.to_owned()
+    check_schema(schema)?
+    let scenario = text(summary, "scenario")
+    let (inputs, expect) = scenario_named(config, scenario)?
+    let rows = list_of(expect)?
+    let size = list_of(inputs)?.len()
+    if size > 256 || rows.len() > 4096 { fail problem("expected up to 256 commands and 4096 assertions") }
+    for i in 0..rows.len() { check_assertion(rows[i], size, schema)? }
+    let failure = Failure {
+        source: Source { name, folder: "", entry: .None, path: program, config: .Some(config) }, schema, scenario, inputs, expect, digest,
+        trace: files[1].clone(), checks: [], pinned: 0, timeout_ms: options.timeout_ms.to_u64(),
+    }
+    let again = rerun(failure, failure.inputs, watcher)?
+    if !same(again, failure.trace) { fail problem("original trace did not replay exactly") }
+    failure.checks = evaluate(failure.expect, ticks_of(again)?)?
+    if !same(array([finding_row(row) for row in failure.checks]), member(files[2], "assertions")?) {
+        fail problem("stored assertion results disagree with replay")
+    }
+    if text(summary, "error") != mismatch(failure.scenario, failure.checks)? { fail problem("stored failure summary disagrees with replay") }
+    failure.pinned = size
+    for row in failure.checks { if !row.pass { failure.pinned = std.num.min(failure.pinned, row.tick) } }
+    failure
+}
+
+/// Deletes parts of the commands while the failure stays. It tries the failing command alone, then
+/// smaller parts. Returns the places that are left and all tries.
+priv fn delete_commands(failure: Failure, budget: u64, watcher: std.sys.SignalWatcher) -> (Vec<u64>, Vec<std.json.Value>) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let width = list_of(failure.inputs)?.len()
+    let kept: Vec<u64> = [i for i in 0..width]
+    let tries: Vec<std.json.Value> = []
+    let seen: Set<str> = Set.new()
+    while width > 0 && tries.len() < budget && kept.len() > 1 {
+        let start: u64 = 0
+        let accepted = false
+        while start < kept.len() && !accepted && tries.len() < budget {
+            let removed: Vec<u64> = []
+            for i in kept.slice(start, std.num.min(start + width, kept.len())) { if i != failure.pinned { removed.push(i) } }
+            start += width
+            let rest: Vec<u64> = []
+            for i in kept { if !removed.contains(i) { rest.push(i) } }
+            let key = std.text.join(["$i" for i in rest], " ")
+            if removed.is_empty() || seen.contains(key) { continue }
+            seen.insert(key)
+            let (inputs, _) = shortened_case(failure, rest)?
+            accepted = keeps_failure(failure, rest, rerun(failure, inputs, watcher)?)?
+            tries.push(facts([("removed", array([count(i) for i in removed])), ("accepted", .Bool { value: accepted })]))
+            if accepted { kept = rest }
+        }
+        width = if accepted { std.num.min(width, kept.len()) } else { width / 2 }
+    }
+    (kept, tries)
+}
+
+priv fn reduce_failure(options: ReduceOptions) -> str needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    if options.attempts < 1 || options.attempts > 64 || options.timeout_ms < 1 || options.timeout_ms > 10000 {
+        fail problem("expected 1..64 attempts and 1..10000 ms timeout")
+    }
+    let target = settled(options.output)?
+    if exists(target)? { fail problem("choose a new output folder") }
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let sources: Vec<(str, std.json.Value)> = []
+    let failure = saved_failure(options, mut sources, watcher)?
+    let (kept, tries) = delete_commands(failure, options.attempts.to_u64(), watcher)?
+    let (inputs, expect) = shortened_case(failure, kept)?
+    let trace = rerun(failure, inputs, watcher)?
+    if !keeps_failure(failure, kept, trace)? || !same(trace, rerun(failure, inputs, watcher)?) {
+        fail problem("reduced failure did not repeat exactly")
+    }
+    if file_digest(failure.source.path)? != failure.digest { fail problem("adapter changed during reduction") }
+    let checks = evaluate(expect, ticks_of(trace)?)?
+    let case = facts([("inputs", inputs), ("expect", expect)])
+    let config = with_member(failure.source.config ?? .Null, "scenarios", facts([(failure.scenario.clone(), case)]))
+    let source = failure.source.clone()
+    source.config = .Some(config)
+    let expected = failure.checks[0].clone()
+    for row in failure.checks {
+        if !row.pass && row.tick == failure.pinned {
+            expected = row.clone()
+            break
+        }
+    }
+    let place = place_of(kept, failure.pinned)
+    let stage = open_stage(target)?
+    defer stage.close_quiet()
+    let staged = "${stage.path()}/result"
+    make_folder(staged)?
+    show(staged, trace, suite_of(source, failure.scenario)?, checks)?
+    save_new("$staged/failure.json", "${canonical(facts([
+        ("scenario", word(failure.scenario)), ("error", word(mismatch(failure.scenario, checks)?)), ("adapter_sha256", word(failure.digest)),
+    ]))}\n")?
+    let results: Vec<(str, std.json.Value)> = []
+    let entries = try { std.sys.Fs.list(staged)? } catch { e => fail unusable(e) }
+    for entry in entries { results.push((entry.name.clone(), word(file_digest(std.path.join(staged, entry.name))?))) }
+    let report = facts([
+        ("format", word("bloodsport.reduction.1")), ("source_sha256", facts(sources)), ("adapter_sha256", word(failure.digest)),
+        ("source_length", count(list_of(failure.inputs)?.len())), ("kept", array([count(i) for i in kept])), ("target", finding_row(expected)),
+        ("reduced_tick", count(place)), ("attempts", array(tries)), ("budget", count(options.attempts.to_u64())),
+        ("timeout_ms", count(failure.timeout_ms)), ("final_runs", count(2)), ("output_sha256", facts(results)),
+    ])
+    save_new("$staged/reduction.json", "${canonical(report)}\n")?
+    publish(staged, target)?
+    facts([
+        ("kept", array([count(i) for i in kept])), ("attempts", count(tries.len())), ("source_tick", count(failure.pinned)),
+        ("reduced_tick", count(place)), ("reproduced", .Bool { value: true }),
+    ]).encode()
+}

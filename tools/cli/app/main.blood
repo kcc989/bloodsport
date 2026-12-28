@@ -252,6 +252,21 @@ priv enum Verb {
         @cli.Command(help: "New folder for the report and the checkpoints", value_name: "NEW")
         output: str,
     },
+    /// Delete commands that the first failure of a saved scenario does not need
+    Reduce {
+        @cli.Command(help: "Failure folder from --on-failure", value_name: "DIR")
+        bundle: Option<str>,
+        @cli.Command(help: "The program that failed")
+        adapter: str,
+        @cli.Command(help: "New folder for the reduced failure", value_name: "NEW")
+        output: str,
+        @cli.Command(help: "Most deletions to try, 1..64", default: "24", allow_hyphen_values: true)
+        attempts: i64,
+        @cli.Command(help: "Limit for each application trial, 1..10000 ms", default: "2000", allow_hyphen_values: true)
+        timeout_ms: i64,
+        @cli.Command(help: "Reduce two paired sweeps instead. Add --help for its options (Python)", value_name: "OLD NEW")
+        sweeps: Option<str>,
+    },
     /// Draft exact assertions from selected trace streams
     Scenario {
         @cli.Command(positional: true, help: "Saved trace")
@@ -373,7 +388,7 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
         .Replay { trace, allow_tuning, .. } => !allow_tuning && !is_python_trace(trace),
         .Describe { project } => project.is_some(),
         .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
-        .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } => true,
+        .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
         .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
         .Doctor { .. } | .Build { .. } | .Bench { .. } | .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
         .Inspect { trace, object, diff, component, generation, against, against_receipt, compare_frames, receipt, .. } => {
@@ -402,6 +417,7 @@ priv fn name(verb: Verb) -> str {
         .Diagnose { .. } => "diagnose",
         .Seek { .. } => "seek",
         .Audit { .. } => "audit",
+        .Reduce { .. } => "reduce",
         .Fuzz { .. } => "fuzz",
         .Session { .. } => "session",
         .Play { .. } => "play",
@@ -424,7 +440,7 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Seek { project, .. } => .Some(project.clone()),
         .Audit { project, .. } => .Some(project.clone()),
         .Api { .. } | .New { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. } | .Scenario { .. }
-            | .Play { .. } | .Diagnose { .. } => .None,
+            | .Play { .. } | .Diagnose { .. } | .Reduce { .. } => .None,
     }
 }
 
@@ -440,7 +456,7 @@ priv fn is_isolated(verb: Verb) -> bool {
         .Fuzz { isolated, .. } => isolated,
         .Seek { isolated, .. } => isolated,
         .Api { .. } | .New { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. }
-            | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } => false,
+            | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } | .Reduce { .. } => false,
     }
 }
 
@@ -485,6 +501,11 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             for allowance in tolerance { out.push("--tolerance=$allowance") }
             if pixels { out.push("--pixels") }
             out.append_move(["--output", "${absolute(output)?}.repeat"])
+        },
+        .Reduce { bundle, adapter, output, attempts, timeout_ms, .. } => {
+            out.append_move(["--adapter", absolute(adapter)?, "--timeout-ms", "$timeout_ms"])
+            add_path(mut out, "--bundle", bundle)?
+            out.append_move(["--attempts", "$attempts", "--output", "${absolute(output)?}.retry"])
         },
         .Play { adapter, suite, scenario, assertions, .. } => {
             out.append_move(["--adapter", absolute(adapter)?, "--suite", absolute(suite)?, "--scenario=$scenario"])
@@ -638,6 +659,12 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             if stream.is_empty() { fail misuse("select one or more streams with --stream") }
             .Some(draft(trace, DraftOptions { name: label.clone(), streams: stream.clone(), through, output: output.clone() })?)
         },
+        .Reduce { bundle, adapter, output, attempts, timeout_ms, .. } => {
+            let .Some(folder) = bundle else { fail misuse("name a failure folder with --bundle") }
+            .Some(reduce_failure(ReduceOptions {
+                bundle: folder.clone(), adapter: adapter.clone(), output: output.clone(), attempts, timeout_ms,
+            })?)
+        },
         .Fuzz { seed, cases, steps, timeout_ms, on_failure, .. } => {
             fuzz(project ?? "", FuzzOptions { seed: seed.clone(), cases, steps, timeout_ms, on_failure: on_failure.clone() })?
             .None
@@ -702,6 +729,8 @@ priv const PYTHON: u8 = 3
 /// Tells the launcher which program has a command. A refused line belongs here: this program
 /// then prints the usage.
 priv fn route(args: Vec<str>) -> u8 needs { std.sys.Fs } {
+    // This option takes two values, which the command line of this program cannot describe.
+    if args.contains("reduce") && args.contains("--sweeps") { return PYTHON }
     let options = try { cli.parse<Options>(args)? } catch { cli.Usage { .. } => return 0 }
     if is_moved(options.command) { 0 } else { PYTHON }
 }
