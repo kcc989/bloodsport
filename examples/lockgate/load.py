@@ -27,7 +27,10 @@ parser.add_argument("--reserve",type=int,default=1920,help="queued frames to pro
 parser.add_argument("--spike",type=int,default=1024,help="extra Detour queries per tick during bursts")
 parser.add_argument("--replay",type=Path,help="verify saved schedules on both hosts")
 parser.add_argument("--isolate",type=int,metavar="QUERIES",help="compare guidance and a worker under one heavy step")
+parser.add_argument("--reuse",action="store_true",help="also compare repeated jobs in one browser worker")
 args=parser.parse_args()
+if args.reuse and (not args.isolate or args.repeat<2):
+    parser.error("--reuse requires --isolate and at least two repetitions")
 if args.isolate is not None:
     if args.replay or not args.budget_us or not 2049<=args.isolate<=131072:
         parser.error("--isolate requires 2049–131072 probes and --budget-us, without replay")
@@ -239,25 +242,38 @@ def web():
             assert cancelled["cancelled"] and cancelled["checks"]==2 and not cancelled["pending"]
             print("Browser cancellation",cancelled,flush=True)
         if args.isolate:
-            assert page.evaluate("""async ([count,spike])=>{
-                const abort=new AbortController();
-                const job=await (await import('./load.mjs')).prepareJob({
-                    count,spike,signal:abort.signal,onStarted(){abort.abort()}
-                });
-                const result=await job.start();
-                return result.cancelled && !result.summary;
-            }""",[args.bodies,args.isolate])
-        for guard in cases:
+            lifecycle=page.evaluate("""async ([count,spike])=>
+                (await import('./check-jobs.mjs')).checkJobs(count,spike)""",[args.bodies,args.isolate])
+            print("Browser lifecycle",lifecycle["stats"],flush=True)
+            oracle=lifecycle["summary"]
+        trials=cases
+        if args.reuse:
+            page.evaluate("async ()=>{window.session=(await import('./jobs.mjs')).createJobs()}")
+            trials=[case for i in range(args.repeat) for case in
+                    (["guided","worker","reuse"] if i%2==0 else ["reuse","worker","guided"])]
+        reused=0
+        for guard in trials:
             batch=dict(stride=guard,count=args.bodies) if args.slices else None
             if args.budget_us:
                 batch=dict(stride=args.slices,count=args.bodies,options=options("browser",guard))
-            if guard=="worker":
+            if guard in ("worker","reuse"):
                 batch=dict(isolated=True,count=args.bodies,spike=args.isolate)
-            report=page.evaluate("async ([g,b])=>(await import('./load.mjs')).trial(g,b)",
-                                 [guard==0 if batch else guard,batch])
+            report=page.evaluate("""async ([g,b,reuse])=>{
+                if(reuse)b.session=window.session;
+                return (await import('./load.mjs')).trial(g,b);
+            }""",[guard==0 if batch else guard,batch,guard=="reuse"])
             if batch:
-                oracle=compare(report,guard,oracle,"browser")
+                oracle=compare(report,"worker" if guard=="reuse" else guard,oracle,"browser")
+                if guard in ("worker","reuse"):
+                    assert report["cold"]==(report["id"]==1)
+                    if guard=="reuse":
+                        reused+=1
+                    assert report["id"]==(reused if guard=="reuse" else 1)
             print(browser.version,guard,report,flush=True)
+        if args.reuse:
+            stats=page.evaluate("()=>{session.close();return session.stats()}")
+            assert reused==args.repeat and stats==dict(closed=True,launches=1,retired=1,stale=0,pending=None)
+            print("Reused worker",stats)
         browser.close()
         server.shutdown()
 

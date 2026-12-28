@@ -380,7 +380,7 @@ runs with identical admission, physics, paths, PCM and queue limits.
   instance, Rapier world and Detour mesh. The producer keeps servicing
   SDL or the AudioWorklet with the existing adaptive policy.
 
-One worker accepts one request, with one final 18-float summary. Solver
+By default each worker takes one request and returns 18 floats. Solver
 handles and PCM stay local. The harness checks the entire summary against
 the guided run on the same host. It also terminates a job on the start
 acknowledgment and checks for no published result before a fresh run.
@@ -409,6 +409,80 @@ in every run. The browser worker ran the simulation more slowly while the
 producer stayed responsive. Isolation costs an extra runtime and still
 competes for CPU. These virtual sinks measure software queue behavior.
 Physical latency and deadlines under other machine loads remain untested.
+
+### Reusing one browser worker
+
+Run the same comparison with a retained worker alongside a fresh worker
+and the guided baseline. The Linux half still uses the one-job child.
+
+```sh
+python3 examples/lockgate/load.py --isolate 65536 --reuse --slices 16 --budget-us 22000 --bodies 200 --repeat 4
+```
+
+From a module served beside the built sample, keep a session for as long
+as its mesh and solver are useful. The application decides when to issue
+the next request. For example, pass an AbortController's signal to this
+function.
+
+```js
+import {createJobs} from "./jobs.mjs";
+
+async function simulate(signal, publish) {
+  const session = createJobs();
+  try {
+    for (const count of [50, 100, 200]) {
+      const request = await session.prepare({count, spike: 65536, signal});
+      const result = await request.start();
+      if (result.cancelled) break;
+      if (result.error) throw Error(result.error);
+      publish(result.id, result.summary);
+    }
+  } finally {
+    session.close();
+  }
+}
+```
+
+- `prepare` reserves the sole slot including startup. Overlap rejects
+  with `Busy`. There is no waiting list. Dispatch once or call
+  `request.abort()` to release the reservation. Each reservation has a
+  monotonically increasing ID within its session.
+- The worker holds a baked mesh and a single 18-float scratch area. Each
+  job opens its own world and releases its paths. A successful response
+  transfers a copy of the final summary. Errors during startup reject
+  preparation. After dispatch, errors and cancellations resolve without
+  a summary. A 15-second watchdog runs from reservation through execution.
+- Abort, failure or timeout terminates that worker. The next preparation
+  starts a fresh one. Closing the session is final and idempotent.
+  `session.stats()` reports launches, retirements, ignored stale messages,
+  the current request ID and closed state.
+- The browser preflight in `check-jobs.mjs` exercises overlaps, abort on
+  start, a rejected solver call, a short result, stale deliveries across
+  workers and inside the same worker, restart and close before dispatch.
+  Every successful run must reproduce all 18 guided metrics on its host.
+
+On Linux x86-64 and Chromium 156, the command above gave the following
+medians. Each row lists all observed gap frame counts. Setup covers
+reservation through readiness, so it includes startup only on cold calls.
+Solver time excludes setup. These are per-run route rates and timings,
+summarized independently.
+
+| Mode | Setup ms | Job ms | Routes/s | Mean queue ms | Inserted silent frames |
+|---|---:|---:|---:|---:|---|
+| Linux guided | — | 1,175 | 32,195 | 103 | 8,256 / 6,272 / 5,248 / 8,320 |
+| Linux child | 82 | 1,369 | 27,986 | 75 | 0 / 0 / 0 / 0 |
+| Chromium guided | — | 3,403 | 12,540 | 104 | 44,160 / 68,608 / 34,496 / 43,136 |
+| Chromium fresh | 199 | 3,345 | 12,983 | 79 | 0 / 0 / 0 / 64 |
+| Retained first call | 195 | 3,596 | 11,792 | 79 | 0 |
+| Retained warm calls | 0.3 | 2,830 | 14,984 | 79 | 0 / 0 / 0 |
+
+The retained session launched and retired one worker. After each of its
+four jobs the linear memory capacities were 1.125 MiB for Blood, 2 MiB
+for Rapier and 64 MiB for Recast. These measurements exclude the steering
+kernel, browser heap and process overhead. They cannot establish leak
+freedom. The fourth fresh worker run inserted 64 silent frames despite
+isolation. All source frames still matched in order. Scheduling, CPU
+contention and runtime warmup vary between trials.
 
 ## What the caller controls
 
