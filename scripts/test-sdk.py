@@ -7,7 +7,7 @@ import sys
 import tarfile
 
 from package_graph import check, resolve
-from sdk import BLOOM, LINEAR, adapters_for, GFX_ADAPTERS, NAV_RECIPES, EFFECT_INPUTS, EFFECT_RECORD, EFFECTS, hashes, hosts, sources
+from sdk import public_shaders, shader_sources, BLOOM, LINEAR, adapters_for, GFX_ADAPTERS, NAV_RECIPES, EFFECT_INPUTS, EFFECT_RECORD, EFFECTS, hashes, hosts, sources
 
 stage = Path(sys.argv[1])
 graph = json.loads((stage / "graph.json").read_text())
@@ -67,7 +67,7 @@ assert "headless" in portable["selectable"] and "physics" not in portable["selec
 report = inventory(combined)
 packages = report["packages"]
 assert set(report["selectable"]) == packages.keys() - {"audio", "bloodshot"}
-assert set(report["gfx_adapters"]) == GFX_ADAPTERS.keys()
+assert set(report["gfx_adapters"]) == {*GFX_ADAPTERS, "shaders"}
 assert {"platform_native", "audio_sdl", "physics"} <= set(report["hosts"])
 tracked = subprocess.check_output(["git", "ls-files", "packages", "backends", "extras", "tools/inspector"],
                                   cwd=sdk.parents[1], text=True).splitlines()
@@ -151,7 +151,8 @@ assert (stage / "controller/packages/physics/character/lib.blood").is_file()
 assert set(json.loads((stage / "controller/sdk.lock.json").read_text())["hosts"]) == {"physics"}
 # Adapter requests are repeatable, order-independent and audited as part
 # of the selection. Keep the plain --package gfx path backward compatible.
-for name, paths in GFX_ADAPTERS.items():
+expected = set(public_shaders(tracked)).union(GFX_ADAPTERS["effects"])
+for name, paths in {**GFX_ADAPTERS, "shaders":expected}.items():
     target = stage / ("gfx-" + name)
     flags = ["--package", "gfx", "--gfx-adapter", name]
     subprocess.run([sys.executable, sdk, extended, "--install", target, *flags],
@@ -216,6 +217,28 @@ with tarfile.open(extended) as tar:
 changed.pop("SHA256SUMS")
 # A previous format 2 kit with no bloom sources is still usable. Partial
 # chains cannot be assembled, including a missing shared grade dependency.
+# New public shader names work without consulting the reader's checkout.
+new = "packages/gfx/test_pass.wgsl"
+assert shader_sources(b"100644 blob x\t"+new.encode()+b"\0") == [new]
+future = hosts({**changed,new:b"// public"})["gfx"]
+assert new in adapters_for(future)["shaders"] and new not in adapters_for(future)["outline"]
+for entry in (b"120000 blob x\tpackages/gfx/link.wgsl", b"100644 blob x\tpackages/gfx/a/b.wgsl",
+              b"100644 blob x\tpackages/gfx/../escape.wgsl", b"100644 blob x\tpackages/gfx/Bad.wgsl"):
+    try:
+        shader_sources(entry)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"invalid shader entry accepted: {entry}")
+without_outline = {k:v for k,v in changed.items() if k != "packages/gfx/outline.wgsl"}
+try:
+    hosts(without_outline)
+except ValueError as error:
+    assert "incomplete outline" in str(error)
+else:
+    raise AssertionError("missing outline accepted")
+without_outline.pop("packages/gfx/outline.blood")
+assert "packages/gfx/outline.wgsl" not in hosts(without_outline)["gfx"]
 assert {*BLOOM, LINEAR} == {path for path in tracked
                       if path.startswith("packages/gfx/bloom") and path.endswith(".wgsl")}
 graded = changed.copy()
