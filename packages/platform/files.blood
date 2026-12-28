@@ -1,7 +1,7 @@
 namespace platform
 
 @derive(Copy, Eq)
-pub enum FileError { InvalidPath, Missing, Denied, Closed, Unsupported, Failed }
+pub enum FileError { InvalidPath, Missing, Denied, Closed, Unsupported, Failed, Changed }
 
 pub enum ReadResult {
     Ready { used: u64 }
@@ -16,6 +16,7 @@ pub fn file_error(status: i64) -> FileError {
         -4 => .Denied
         -5 => .Closed
         -6 => .Unsupported
+        -12 => .Changed
         _ => .Failed
     }
 }
@@ -37,6 +38,8 @@ test "reject impossible read counts and preserve empty and unsupported outcomes"
     assert read_result(-17, 1u64) is .Rejected
     if read_result(-273, 0u64) is .NeedBytes(n) { assert n == 257u64 } else { assert false }
     assert file_error(-6) is .Unsupported
+    assert read_result(-12, 4096u64) is .Rejected(FileError.Changed)
+    assert transfer_result(-12, 4096u64) is .Rejected(FileError.Changed)
 }
 
 /// Only Chunk authorizes reading the indicated prefix of the poll buffer.

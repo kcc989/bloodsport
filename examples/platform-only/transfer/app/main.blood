@@ -1,0 +1,56 @@
+namespace transfer_probe
+
+// Test-only scheduling barrier. The parent rewrites the file before closing
+// stdin. Only one byte has drained, so the producer cannot refill the buffer.
+priv fn barrier() -> bool needs {std.sys.Stdio} fails {std.sys.IoError} {
+    std.sys.Stdio.write_err_bytes("staged\n")?
+    let signal = std.sys.Stdio.read_all_bytes(1)?
+    signal.len()==0
+}
+
+priv fn stage(root:platform_native.AssetRoot,pause:bool,mut dst:[u8]) -> i32
+    needs {platform_native.AssetFiles,std.sys.Stdio,std.sys.Clock} {
+    let .Started(request) = platform_native.begin_read(root,b"selected.bin",dst.len())
+        else { return -1 }
+    let used = 0u64
+    let status = -1i32
+    let scratch = [0u8;4096]
+    while true {
+        let cap = if pause && used==0 { 1u64 } else { 4096u64 }
+        let state = platform_native.poll_read(request,mut scratch[0..cap])
+        if state is .Pending {
+            std.sys.Clock.sleep(std.time.nanos(1000000))
+            continue
+        }
+        if state is .Chunk(n) {
+            if n>dst.len()-used { break }
+            for i in 0..n { dst[used+i] = scratch[i] }
+            used += n
+            if pause && used==1 {
+                let ok = try { barrier()? } catch { _ => false }
+                if !ok { break }
+            }
+            continue
+        }
+        if state is .Complete { status = used.to_i32() }
+        if state is .Rejected(platform.FileError.Changed) { status = -12 }
+        break
+    }
+    if !platform_native.close_read(move request) { return -1 }
+    status
+}
+
+pub enum Failure { Open, Read, Close }
+pub fn main() needs {std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError,Failure} {
+    provide {platform_native.AssetFiles} {
+        let .Opened(root) = platform_native.open_assets(".") else { fail Failure.Open }
+        let data = std.bytes.Bytes.zeroed(262144)
+        let result = stage(root,true,mut data.slice_mut(0,262144))
+        if result== -12 {
+            result = stage(root,false,mut data.slice_mut(0,262144))
+        }
+        if !platform_native.close_assets(move root) { fail Failure.Close }
+        if result<0 { fail Failure.Read }
+        std.sys.Stdio.write_out(data.view_of()[0..result.to_u64()])?
+    }
+}

@@ -1,0 +1,92 @@
+"""Run from check.sh in its disposable workspace. Only synthetic data is selected."""
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import os
+from pathlib import Path
+import select
+import subprocess
+from threading import Thread
+
+from playwright.sync_api import sync_playwright
+
+
+path = Path("selected.bin").resolve()
+old = b"A" * 131072
+
+
+def rewrite(payload):
+    # Distinct modification times even on filesystems with coarse resolution.
+    when = path.stat().st_mtime_ns + 5_000_000_000
+    path.write_bytes(payload)
+    os.utime(path, ns=(when, when))
+
+
+def native(mode, initial, replacement):
+    path.write_bytes(initial)
+    with subprocess.Popen(["./read"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as reader:
+        try:
+            assert select.select([reader.stderr], [], [], 10)[0], "no staging barrier"
+            assert reader.stderr.readline() == b"staged\n"
+            if mode == "rename":
+                new = path.with_suffix(".new")
+                new.write_bytes(replacement)
+                new.replace(path)
+            else:
+                rewrite(replacement)
+            data, errors = reader.communicate(b"", timeout=10)
+            assert reader.returncode == 0, errors
+            assert data == (initial if mode == "rename" else replacement), mode
+            print("Native", mode, len(data), "bytes")
+        finally:
+            if reader.poll() is None:
+                reader.kill()
+
+
+native("overwrite", old, b"B" * len(old))
+native("grow", old, old + b"C")
+native("truncate", old, b"D" * 73)
+native("final chunk", b"E"*4096, b"F"*4096)
+native("rename", old, b"G" * len(old))
+
+# Use a real path-backed File rather than a memory-backed Blob. Chromium can
+# refuse a later slice without identifying which OS condition caused failure.
+public = Path("public")
+public.mkdir()
+public.joinpath("host.js").write_bytes(Path("host.js").read_bytes())
+public.joinpath("index.html").write_text('<input type="file">')
+handler = partial(SimpleHTTPRequestHandler, directory=str(public))
+path.write_bytes(old)
+with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as pw:
+    Thread(target=server.serve_forever, daemon=True).start()
+    browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+    try:
+        page = browser.new_page()
+        page.goto(f"http://127.0.0.1:{server.server_port}/")
+        field = page.locator("input")
+        field.set_input_files(str(path))
+        assert page.evaluate("""async () => {
+          const {startSelected} = await import("./host.js");
+          window.reader = startSelected(document.querySelector("input").files[0], 262144);
+          const chunk = await reader.next();
+          return chunk.status === 65536 && chunk.bytes.every(b => b === 65);
+        }""")
+        rewrite(b"B" * len(old))
+        assert page.evaluate("""async () => {
+          const failure = await reader.next();
+          const again = await reader.next();
+          reader.close();
+          return failure.status < 0 && !failure.bytes && again.status === failure.status &&
+                 (await reader.next()).status === -5;
+        }""")
+        field.set_input_files([])
+        field.set_input_files(str(path))
+        assert page.evaluate("""async () => {
+          const {readSelected} = await import("./host.js");
+          const fresh = await readSelected(document.querySelector("input").files[0], 262144);
+          return fresh.status === 131072 && fresh.bytes.every(b => b === 66);
+        }""")
+        print("Chromium rejected the stale File and read the fresh selection")
+    finally:
+        browser.close()
+        server.shutdown()

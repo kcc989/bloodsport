@@ -525,7 +525,8 @@ request, closes the root immediately and polls from Blood. It stages up to
    wait for disk I/O. Consume only the prefix reported by Chunk. The worker
    waits until the application drains that chunk before reading more.
    A size above the limit fails before delivering bytes. The initial file
-   length bounds the read. Premature EOF fails and later growth is ignored.
+   length bounds the read. Premature EOF fails. POSIX also rejects detected
+   changes in size or modification time, including growth.
 3. `cancel_read(request)` discards unread bytes, prevents late delivery and
    preserves an already terminal outcome. Call `close_read(move request)`
    once on **every** Started path, including cancellation and errors. This
@@ -559,6 +560,36 @@ For a single chunk, `platform.transfer_result(status, capacity)` maps
 positive counts to Chunk, zero to Complete, −7 to Pending, −8 to Cancelled,
 −9 to TooLarge and other negative codes to Rejected. Browser pulls have a
 65,536-byte capacity. The whole-file helper retains the read_result ABI.
+
+### Changed files and retries
+
+A POSIX read checks the open descriptor's size and modification time before
+reporting success. The stream also checks before publishing each new chunk.
+A detected change yields `Rejected {reason: .Changed}` (−12) for both read
+APIs. Include Changed when matching FileError exhaustively. Ignore the
+entire staged result on rejection. Release the old request before retrying.
+Only the application decides whether to retry, how often and under which
+budget. The Windows experimental adapter does not provide this check.
+
+A directory entry replaced by rename can still yield a complete, coherent
+read of the old file through a retained descriptor. This check does not prove
+content identity. Same-size edits with unchanged or coarse timestamps can
+escape detection. For consistent asset sets prefer immutable versions and
+app-level manifest validation. Avoid simultaneous writes to an open file.
+
+A browser may fail a selected File read without identifying the underlying
+cause. Keep that failure generic and obtain a fresh explicit selection if
+the user wants to retry. Do not reuse an old File as proof of fresh content.
+
+Run `CHROMIUM=/usr/bin/chromium examples/platform-only/transfer/check.sh`
+with Blood 0.0.25, SDL2 development files, Python Playwright and Chromium
+on Linux. Omit CHROMIUM for Playwright's bundled browser. The standalone
+Blood app pauses after one byte. Its harness updates a temporary fixture,
+resumes the reader and compares every output byte after at most one retry.
+Cases include an equal-length rewrite, growth, truncation, a buffered final
+chunk and atomic replacement. Chromium reads a path-backed File across a
+rewrite and then reselects it. Only the test page and host module are
+served over loopback. Fixture bytes stay local.
 
 ### Bounded step scheduling and live input
 

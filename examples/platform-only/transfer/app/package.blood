@@ -1,0 +1,6 @@
+Package {
+    name:"transfer_probe"
+    entry:"transfer_probe.main"
+    caps:[.Stdio,.Clock]
+    deps:[Dep {name:"platform_native",allow_ffi:true},Dep {name:"platform"}]
+}

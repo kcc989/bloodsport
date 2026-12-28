@@ -46,6 +46,21 @@ static void streams(uint32_t id) {
     expect_terminal(BEGIN("missing", size), -3);
     expect_terminal(BEGIN("large", size-1), -9);
 
+    // Drain only one byte so the worker must remain on its first chunk.
+    // Growth must not silently publish the old length as successful EOF.
+    int64_t changed = BEGIN("large", size);
+    assert(changed > 0 && poll_chunk(changed, dst, 1) == 1);
+    f = fopen("moved/large", "ab");
+    assert(f && fputc(42, f) == 42 && !fclose(f));
+    int64_t status;
+    size_t staged = 1;
+    while ((status = poll_chunk(changed, dst, sizeof dst)) > 0)
+        staged += (size_t)status;
+    assert(status == -12 && staged <= 65536);
+    expect_terminal(changed, -12);
+    expect_terminal(BEGIN("large", size), -9);
+    assert(!truncate("moved/large", size));
+
     uint32_t jobs[8];
     for (int i = 0; i < 8; ++i) {
         int64_t token = BEGIN("large", size);
