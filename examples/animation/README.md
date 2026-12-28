@@ -154,3 +154,24 @@ map transforms tangents, its inverse transpose transforms normals and the
 determinant sign updates tangent handedness. Singular frames fail. For meshes
 without tangents, pass empty tangent buffers. Keep the original mesh indices
 and UVs. No graphics dependency or implicit submission is required.
+
+### Blend clips and extract root motion
+
+[check_blend](skin3d.blood) uses two clips with the same node IDs. Call
+`animation.sample_locals` on each asset with independent timestamps, then
+`animation.blend_locals` with a weight and a per-node mask in [0,1]. An empty
+mask selects all nodes. The resulting local translations and scales interpolate
+linearly and rotations follow the shortest arc. `animation.pose_skin` evaluates
+the chosen target hierarchy and inverse binds. Static matrix nodes retain their
+original affine transforms. The caller supplies compatible rigs and distinct
+buffers. This API does not retarget skeletons.
+
+`animation.root_motion(asset, root, start, end)` returns the root translation
+difference in the parent frame and the relative quaternion satisfying
+`start_rotation * delta = end_rotation`. The endpoints clamp independently.
+Split looping intervals at the wrap and combine the deltas in order. The
+application decides whether to apply motion and how to compensate its local
+pose. No clock, collision response or contact state is implicit.
+
+The [indexed skin example](../skin/README.md) exercises the same palette
+evaluation on a 17-joint GLB in native code and browser WASM.

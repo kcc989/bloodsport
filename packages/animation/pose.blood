@@ -1,0 +1,87 @@
+namespace animation
+
+/// Local TRS channels. Instances are independent of any render or world state.
+@derive(Copy)
+pub struct LocalPose {
+    pub translation: bloodshot.V3
+    pub rotation: bloodshot.RigidQuat = bloodshot.RigidQuat {}
+    pub scale: bloodshot.V3 = bloodshot.V3 { x: 1.0, y: 1.0, z: 1.0 }
+}
+
+@derive(Copy)
+pub struct RootMotion {
+    pub displacement: bloodshot.V3
+    pub rotation: bloodshot.RigidQuat
+}
+
+priv fn local_at(asset: bloodshot.SkinAsset, i: u64, seconds: f32) -> LocalPose fails { SkinError } {
+    let node = asset.nodes[i]
+    let pose = LocalPose { translation: node.local.origin, rotation: node.rotation, scale: node.scale }
+    if node.rotation_track is .Some(id) { pose.rotation = quat(sample_key(asset,id,seconds)?) }
+    if node.scale_track is .Some(id) { pose.scale = sample_key(asset,id,seconds)?.value }
+    if node.translation_track is .Some(id) { pose.translation = sample_key(asset,id,seconds)?.value }
+    pose
+}
+
+priv fn local_transform(pose: LocalPose) -> bloodshot.Transform3D fails { SkinError } {
+    let q = pose.rotation
+    let length2 = q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w
+    if !((length2-1.0).abs() <= 0.001) { fail SkinError.Geometry }
+    q.to_transform(pose.translation).scaled(pose.scale.x,pose.scale.y,pose.scale.z)
+}
+
+/// Read all TRS nodes in original file order. Static matrix slots are ignored
+/// by pose_skin and always retain the source affine transform.
+@budget(max_heap_allocs: 0)
+pub fn sample_locals(asset: bloodshot.SkinAsset, seconds: f32, mut out: [LocalPose]) fails { SkinError } {
+    if !std.f32.is_finite(seconds) { fail SkinError.Time }
+    if out.len < asset.nodes.len() { fail SkinError.Output }
+    for i in 0..asset.nodes.len() { out[i] = local_at(asset,i,seconds)? }
+}
+
+/// Both inputs must use the same node IDs. Empty mask selects every node.
+/// Supply an exact-length slice for each input. No retargeting is performed.
+@budget(max_heap_allocs: 0)
+pub fn blend_locals(a: [LocalPose], b: [LocalPose], weight: f32, mask: [f32],
+    mut out: [LocalPose]) fails { SkinError } {
+    if a.len != b.len || out.len < a.len || (mask.len != 0 && mask.len != a.len) { fail SkinError.Output }
+    if !(weight >= 0.0 && weight <= 1.0) { fail SkinError.Influence }
+    for i in 0..a.len {
+        let factor = if mask.len == 0 { 1.0f32 } else { mask[i] }
+        if !(factor >= 0.0 && factor <= 1.0) { fail SkinError.Influence }
+        let t = factor*weight
+        out[i] = if t == 0.0 { a[i] } else if t == 1.0 { b[i] } else {
+            LocalPose {
+                translation: a[i].translation.lerp(b[i].translation,t)
+                rotation: a[i].rotation.slerp(b[i].rotation,t)
+                scale: a[i].scale.lerp(b[i].scale,t)
+            }
+        }
+    }
+}
+
+/// Compose application-edited or blended locals using the selected skin's binds.
+@budget(max_heap_allocs: 0)
+pub fn pose_skin(asset: bloodshot.SkinAsset, locals: [LocalPose],
+    mut world: [bloodshot.Transform3D], mut palette: [bloodshot.Transform3D]) fails { SkinError } {
+    if locals.len < asset.nodes.len() || world.len < asset.nodes.len() { fail SkinError.Output }
+    for i in 0..asset.nodes.len() {
+        world[i] = if asset.nodes[i].matrix { asset.nodes[i].local } else { local_transform(locals[i])? }
+    }
+    compose_palette(asset,mut world,mut palette)?
+}
+
+/// Difference in the root's parent coordinate system, and the local rotation
+/// satisfying start * delta = end. Endpoints clamp. Split loops at the seam.
+@budget(max_heap_allocs: 0)
+pub fn root_motion(asset: bloodshot.SkinAsset, root: u64, start: f32, end: f32)
+    -> RootMotion fails { SkinError } {
+    if !std.f32.is_finite(start) || !std.f32.is_finite(end) { fail SkinError.Time }
+    if root >= asset.nodes.len() || asset.nodes[root].parent is .Some(_) { fail SkinError.Hierarchy }
+    let a = local_at(asset,root,start)?
+    let b = local_at(asset,root,end)?
+    RootMotion {
+        displacement: b.translation.sub(a.translation)
+        rotation: a.rotation.conjugate().mul(b.rotation).normalized()
+    }
+}

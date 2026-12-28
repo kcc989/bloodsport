@@ -47,20 +47,20 @@ pub fn sample_skin(asset: bloodshot.SkinAsset, seconds: f32,
     mut world: [bloodshot.Transform3D], mut palette: [bloodshot.Transform3D]) fails { SkinError } {
     if !std.f32.is_finite(seconds) { fail SkinError.Time }
     if world.len < asset.nodes.len() || palette.len < asset.joints.len() { fail SkinError.Output }
+    for i in 0..asset.nodes.len() {
+        world[i] = if asset.nodes[i].matrix { asset.nodes[i].local }
+            else { local_transform(local_at(asset,i,seconds)?)? }
+    }
+    compose_palette(asset,mut world,mut palette)?
+}
+
+priv fn compose_palette(asset: bloodshot.SkinAsset, mut world: [bloodshot.Transform3D],
+    mut palette: [bloodshot.Transform3D]) fails { SkinError } {
+    if palette.len < asset.joints.len() { fail SkinError.Output }
     if asset.order.len() != asset.nodes.len() { fail SkinError.Hierarchy }
     for i in asset.order {
         if i >= asset.nodes.len() { fail SkinError.Hierarchy }
         let node = asset.nodes[i]
-        let local = node.local
-        if node.rotation_track is .Some(_) || node.scale_track is .Some(_) {
-            let q = node.rotation
-            let scale = node.scale
-            if node.rotation_track is .Some(id) { q = quat(sample_key(asset, id, seconds)?) }
-            if node.scale_track is .Some(id) { scale = sample_key(asset, id, seconds)?.value }
-            local = q.to_transform(local.origin).scaled(scale.x,scale.y,scale.z)
-        }
-        if node.translation_track is .Some(id) { local.origin = sample_key(asset, id, seconds)?.value }
-        world[i] = local
         if node.parent is .Some(p) {
             if p >= asset.nodes.len() { fail SkinError.Hierarchy }
             world[i] = world[p].compose(world[i])
