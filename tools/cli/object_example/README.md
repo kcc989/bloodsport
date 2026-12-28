@@ -180,7 +180,8 @@ limit. Results appear in a new directory only after all trials pass.
   Review visible app pixels before sharing.
 * `receipt.json` binds the plan to the suite, adapter, declared provenance,
   baseline and semantic results. Pass it to `--sweep` on the same host
-  to detect drift. These checksums exclude rendered pixels and provide
+  to detect drift. The replay binding excludes pixels. A separate evidence
+  checksum covers the report including selected frame hashes. These checksums provide
   no authentication.
 * Omit `--private-traces` to discard raw inputs, snapshots and unselected
   telemetry. Enable it for direct replay of numbered local traces.
@@ -188,3 +189,51 @@ limit. Results appear in a new directory only after all trials pass.
 
 Run `python3 tools/cli/test_sweep.py` from the SDK checkout for the
 external build, capture, replay, stale receipt and privacy checks.
+
+## Compare two recorded builds
+
+Run the preceding sweep in two build directories. Keep each registration
+file alongside its build. In this example both builds use the same
+`sweep.json`. From the directory containing `old` and `new`, run
+
+```sh
+"$cli" compare old/grid-native new/grid-native \
+  --sweeps "$demo/sweep.json" "$demo/sweep.json" --output comparison
+```
+
+The command reads local evidence only. It checks each suite against its
+own receipt, regenerates the action hashes, verifies scores and ranking,
+and decodes every selected PNG. Preserve both original directories.
+`comparison/comparison.json` gives each frame's tick, file relative to
+its own directory, dimensions and decoded RGBA hash. The report digest
+covers the canonical JSON excluding the top-level `sha256`. Repeating
+the comparison without `--output` prints the same JSON. To repeat the
+underlying runs, supply each build's own receipt to `record --sweep`
+in its original build environment. Older receipts lacking
+`evidence_sha256` support semantic replay but need a new recording for
+frame verification.
+
+* Match trials by unsigned seed and preset name. Either list can be
+  reordered. Missing or added entries appear under `coverage`. Changes
+  to metric name or definition, registration, direction, generation,
+  step count or capture indices produce `incompatible` with no deltas.
+  Registration matching uses the entire canonical suite. Update the
+  revision when metric code changes meaning or units.
+* Compatible pairs report candidate minus baseline per trial and per
+  preset mean. Status prioritizes `metric_changed`, then
+  `observations_changed` (trace input, state or public field hashes),
+  then `frames_changed` (exact decoded pixels or size). Inspect all
+  three counts. Drivers can change pixels independently of scores.
+  Build and adapter digests identify the evidence without assigning a
+  cause to a difference.
+* Exit 0 indicates `equal`. Changes or incompatible pairs return 1 with
+  JSON. Invalid evidence returns 1 with a diagnostic on stderr and no
+  comparison. Checksums detect accidental changes and do not authenticate
+  sources.
+
+Run `python3 tools/cli/test_sweep_compare.py` in the checkout to build
+two separate apps for native and Chromium. The second app increases
+radius only when x is below 160. Three of six trials change on each
+host. Mean error changes by −8 px for compact, +20 px for full and
++15 px for medium. The fixture also changes registration and metric
+type independently of the geometry test.

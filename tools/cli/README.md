@@ -879,7 +879,7 @@ Keep diagnostics on stderr. Build and run only trusted local code.
 
 For historical component views and replayable tuning on native and browser
 hosts, see [public object recording](object_example/README.md).
-Compare named settings with a [seeded preset sweep](object_example/README.md#sweep-registered-presets) using `record --sweep`.
+Compare named settings with a [seeded preset sweep](object_example/README.md#sweep-registered-presets) using `record --sweep`. Use [compare --sweeps](object_example/README.md#compare-two-recorded-builds) to verify saved results across builds.
 
 Run a trusted, newly generated graphics or physics application in a fresh
 headless Chromium instance through Playwright. Use the same Chromium and
