@@ -1,0 +1,198 @@
+namespace physics
+
+/// BPSC 2. Stable caller keys are independent of live world handles.
+pub struct GraphBody {
+    pub key: u32
+    pub description: Description
+    pub rotation: Rotation = Rotation { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+    pub solver: Groups = Groups {}
+}
+
+pub struct Limits { pub minimum: f32, pub maximum: f32 }
+pub enum Link {
+    Fixed { left: Vector, right: Vector }
+    Spherical { left: Vector, right: Vector }
+    Axis { joint: AxisJoint, limits: Option<Limits>, motor: Motor }
+}
+pub struct GraphJoint {
+    pub key: u32
+    pub first: u32
+    pub second: u32
+    pub link: Link
+}
+pub struct SceneGraph {
+    pub gravity: Vector
+    pub settings: SolverSettings = SolverSettings {}
+    pub bodies: Vec<GraphBody>
+    pub joints: Vec<GraphJoint>
+}
+
+priv fn graph_index(s: SceneGraph, key: u32) -> Option<u64> {
+    let lo = 0u64
+    let hi = s.bodies.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let k = s.bodies[mid].key
+        if k == key { return .Some(mid) }
+        if k < key { lo = mid + 1 } else { hi = mid }
+    }
+    .None
+}
+
+priv fn populate(s: SceneGraph, w: World) -> bool needs { Solver } fails { std.NotFound } {
+    if !w.configure(s.settings) { return false }
+    let ids = Vec.with_capacity<Body>(s.bodies.len())
+    for i in 0u64..s.bodies.len() {
+        let b = s.bodies[i]
+        let state = BodyState { position: b.description.position.clone(), rotation: b.rotation.clone(), linear: Vector {}, angular: Vector {} }
+        let body = w.recreate(b.description, state).get()?
+        if (b.solver != Groups {}) {
+            let c = w.collider_at(body, 0).get()?
+            if !w.set_groups(c, .Solver, b.solver) { return false }
+        }
+        ids.push(body)
+    }
+    for i in 0u64..s.joints.len() {
+        let j = s.joints[i]
+        let a = ids[graph_index(s,j.first).get()?]
+        let b = ids[graph_index(s,j.second).get()?]
+        match j.link {
+            .Fixed { left, right } => { let _ = w.attach(a,b,.Fixed,left,right).get()? }
+            .Spherical { left, right } => { let _ = w.attach(a,b,.Spherical,left,right).get()? }
+            .Axis { joint, limits, motor } => {
+                let handle = w.attach_axis(a,b,joint).get()?
+                match limits {
+                    .Some(r) => { if !w.set_limits(handle,r.minimum,r.maximum) { return false } }
+                    .None => {}
+                }
+                if !w.set_motor(handle,motor) { return false }
+            }
+        }
+    }
+    true
+}
+
+pub fn SceneGraph.instantiate(s: SceneGraph) -> Option<World> needs { Solver } {
+    if !valid_graph(s) { return .None }
+    try {
+        let w = World.create(s.gravity).get()?
+        let ok = try { populate(s,w)? } catch { std.NotFound {} => false }
+        if !ok {
+            let _ = w.close()
+            return .None
+        }
+        .Some(w)
+    } catch { std.NotFound {} => .None }
+}
+
+priv fn unit_q(q: Rotation) -> bool {
+    std.f32.abs(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w - 1.0) <= 0.0001
+}
+priv fn extents(d: Vector) -> bool { dimension(d.x) && dimension(d.y) && dimension(d.z) }
+priv fn bounded_scalar(v: f32) -> bool { std.f32.abs(v) <= 1000000.0 }
+priv fn positive(v: f32) -> bool { v > 0.0 && v <= 1000000.0 }
+priv fn shape_words(shape: Shape, fixed: bool) -> u64 {
+    match shape {
+        .Ball { radius } => if dimension(radius) { 2 } else { 0 }
+        .Box { half } => if extents(half) { 4 } else { 0 }
+        .CapsuleY { radius, half_segment } => if dimension(radius) && dimension(half_segment) { 3 } else { 0 }
+        .Convex { points } => {
+            if points.len() < 4 || points.len() > 4096 { return 0 }
+            for i in 0u64..points.len() { if !finite_position(points[i]) { return 0 } }
+            2 + 3*points.len()
+        }
+        .Mesh { vertices, triangles } => {
+            if !fixed || vertices.len() < 3 || vertices.len() > 65536 || triangles.len() == 0 || triangles.len() > 65536 { return 0 }
+            for i in 0u64..vertices.len() { if !finite_position(vertices[i]) { return 0 } }
+            for i in 0u64..triangles.len() {
+                let t = triangles[i]
+                let a = t.a.to_u64()
+                let b = t.b.to_u64()
+                let c = t.c.to_u64()
+                if a >= vertices.len() || b >= vertices.len() || c >= vertices.len() { return 0 }
+                let x = vertices[b].x - vertices[a].x
+                let y = vertices[b].y - vertices[a].y
+                let z = vertices[b].z - vertices[a].z
+                let u = vertices[c].x - vertices[a].x
+                let v = vertices[c].y - vertices[a].y
+                let w = vertices[c].z - vertices[a].z
+                let dx = y*w - z*v
+                let dy = z*u - x*w
+                let dz = x*v - y*u
+                if dx*dx + dy*dy + dz*dz < 1e-16 { return 0 }
+            }
+            3 + 3*(vertices.len() + triangles.len())
+        }
+        .Heightfield { rows, columns, heights, scale } => {
+            if !fixed || rows < 2 || columns < 2 || !extents(scale) || heights.len() > 262144 || heights.len() != rows.to_u64()*columns.to_u64() { return 0 }
+            for i in 0u64..heights.len() { if !bounded_scalar(heights[i]) { return 0 } }
+            6 + heights.len()
+        }
+        .Compound { parts } => {
+            if parts.len() == 0 || parts.len() > 1024 { return 0 }
+            let size = 2u64
+            for i in 0u64..parts.len() {
+                let n: u64 = match parts[i] {
+                    .Ball { center, radius } => if finite_position(center) && dimension(radius) { 5 } else { 0 }
+                    .Box { center, half } => if finite_position(center) && extents(half) { 7 } else { 0 }
+                    .OrientedBox { center, half, rotation } => if finite_position(center) && extents(half) && unit_q(rotation) { 11 } else { 0 }
+                    .Capsule { center, radius, half_segment, rotation } => if finite_position(center) && dimension(radius) && dimension(half_segment) && unit_q(rotation) { 10 } else { 0 }
+                }
+                if n == 0 { return 0 }
+                size = size + n
+            }
+            size
+        }
+    }
+}
+
+priv fn valid_link(link: Link) -> bool {
+    match link {
+        .Fixed { left, right } => finite_position(left) && finite_position(right)
+        .Spherical { left, right } => finite_position(left) && finite_position(right)
+        .Axis { joint, limits, motor } => {
+            let d = joint.axis
+            if !finite_position(joint.left_anchor) || !finite_position(joint.right_anchor) || !finite_position(d) || d.x*d.x + d.y*d.y + d.z*d.z <= 1e-16 { return false }
+            let cap = match joint.kind { .Hinge => 3.1415927f32, .Slider => 1000000.0f32 }
+            match limits {
+                .Some(r) => { if !(r.minimum >= -cap && r.maximum <= cap && r.minimum <= r.maximum) { return false } }
+                .None => {}
+            }
+            match motor {
+                .Off => true
+                .Velocity { speed, gain, maximum } => bounded_scalar(speed) && positive(gain) && positive(maximum)
+                .Position { target, stiffness, damping, maximum } => std.f32.abs(target) <= cap && positive(stiffness) && damping >= 0.0 && bounded_scalar(damping) && positive(maximum)
+            }
+        }
+    }
+}
+
+priv fn valid_graph(s: SceneGraph) -> bool {
+    let p = s.settings
+    if p.iterations < 1 || p.iterations > 64 || p.pgs_iterations < 1 || p.pgs_iterations > 32 || p.stabilization_iterations > 32 || p.extra_friction_iterations > 32 || p.max_ccd_substeps < 1 || p.max_ccd_substeps > 32 { return false }
+    if !finite_position(s.gravity) || s.bodies.len() > 4096 || s.joints.len() > 4096 { return false }
+    let last = 0u32
+    let words = 0u64
+    for i in 0u64..s.bodies.len() {
+        let b = s.bodies[i]
+        if b.key <= last || !unit_q(b.rotation) || !finite_position(b.description.position) { return false }
+        last = b.key
+        let m = b.description.material
+        let amount = match m.mass { .Density { value } => value, .Kilograms { value } => value }
+        if !(amount >= 0.000001 && amount <= 1000000.0 && m.friction >= 0.0 && m.friction <= 100.0 && m.restitution >= 0.0 && m.restitution <= 1.0) { return false }
+        let n = shape_words(b.description.shape, b.description.motion is .Fixed)
+        if n == 0 { return false }
+        words = words + n
+        if words > 1048576 { return false }
+    }
+    last = 0
+    for i in 0u64..s.joints.len() {
+        let j = s.joints[i]
+        if j.key <= last || j.first == j.second || !valid_link(j.link) { return false }
+        last = j.key
+        let a = match graph_index(s,j.first) { .Some(k) => k, .None => return false }
+        let b = match graph_index(s,j.second) { .Some(k) => k, .None => return false }
+        if !(s.bodies[a].description.motion is .Dynamic || s.bodies[b].description.motion is .Dynamic) { return false }
+    }
+    true
+}

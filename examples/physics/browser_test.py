@@ -31,6 +31,20 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             page.get_by_role("button", name="Play").click()
             page.wait_for_function("document.querySelector('input').value === '179'")
             assert page.inner_text("button") == "Play"
+            limit = page.get_by_role("combobox", name="Hinge limit")
+            limit.select_option("0.25")
+            assert 0.21 < float(page.inner_text("#angle").split()[0]) < 0.29
+            with page.expect_download() as pending:
+                page.get_by_role("link", name="Save mechanism").click()
+            preset = pending.value.path()
+            assert preset.read_bytes() != (web/"mechanism.bpsc").read_bytes()
+            limit.select_option("0.45")
+            assert 0.41 < float(page.inner_text("#angle").split()[0]) < 0.49
+            page.locator("#file").set_input_files(preset)
+            page.wait_for_function("document.querySelector('#limit').value === '0.25'")
+            page.locator("#file").set_input_files(web/"table.bpsc")
+            page.wait_for_function("document.querySelector('#info').textContent.includes('Expected')")
+            assert 0.21 < float(page.inner_text("#angle").split()[0]) < 0.29
             page.get_by_role("link", name="Open the tilt table").click()
             page.wait_for_function("document.querySelector('output').textContent.startsWith('2.00 s')")
             assert "x -" in page.inner_text("output")

@@ -51,3 +51,28 @@ priv fn geometry(w: physics.World) -> bool needs { physics.Solver } fails { std.
     if std.f32.abs(w.position(cap).get()?.y - 0.75) > 0.02 { return false }
     w.remove(cap) && w.remove(hull) && w.remove(sensor) && w.remove(mesh) && w.remove(floor)
 }
+
+// External authoring tools can write BPSC directly. The test supplies two
+// adjacent terrain types and one falling body above each.
+@export("terrain_test")
+pub fn terrain_test(data: [u8]) -> u32 {
+    provide { physics.Solver } {
+        try {
+            let graph = physics.SceneGraph.decode(data).get()?
+            if graph.bodies.len() != 4 || graph.joints.len() != 0 { return 0 }
+            let world = graph.instantiate().get()?
+            let ok = try {
+                let mesh = world.body_at(0).get()?
+                let field = world.body_at(1).get()?
+                let ball = world.body_at(2).get()?
+                let cube = world.body_at(3).get()?
+                world.collider(mesh).get()?.kind == .Mesh && world.collider(field).get()?.kind == .Heightfield &&
+                    world.step(2.0, 120) && world.pair(ball,mesh) == .Contact && world.pair(cube,field) == .Contact &&
+                    std.f32.abs(world.position(ball).get()?.y - 0.3) < 0.02 &&
+                    std.f32.abs(world.position(cube).get()?.y - 0.45) < 0.02
+            } catch { std.NotFound {} => false }
+            if !world.close() || !ok { return 0 }
+            1u32
+        } catch { std.NotFound {} => 0u32 }
+    }
+}

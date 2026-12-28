@@ -1,4 +1,6 @@
 # Portable primitive scenes, version 1
+For joints, terrain and compound shapes see [BPSC 2 scene graphs](GRAPH.md).
+
 
 Use `Scene.encode()` and `Scene.decode(data)` for application-authored
 initial conditions. Both are pure Blood functions. `scene.instantiate()`

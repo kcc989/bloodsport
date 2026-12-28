@@ -20,6 +20,12 @@
   #angle { color:#ffb772 } #travel { color:#62e2c8 }
   output { color:#b1c6ce; display:block; margin-top:18px; border-top:1px solid #365061; padding-top:14px }
   footer { color:#9bb4bf; font-size:14px }
+  .preset { border-top:1px solid #365061; margin-top:18px; gap:12px }
+  .preset a, .pick, select { color:#91e8d9; font:14px system-ui; cursor:pointer }
+  select { background:#15232d; border:1px solid #45616d; border-radius:6px; padding:6px }
+  .pick:focus-within { outline:2px solid #91e8d9 }
+  #file { position:absolute; width:1px; min-width:0; opacity:0 }
+  #info { color:#b1c6ce; font:14px monospace }
 </style>
 <main>
   <a href="table.html" style="color:#62e2c8">Open the tilt table →</a>
@@ -36,18 +42,48 @@
     <span id="frame">000 / 180</span>
   </section>
   <footer><span>Scrub the recorded motion to inspect either joint.</span><span>60 Hz · 2 substeps per frame</span></footer>
+  <section class="preset">
+    <label>Hinge limit <select id="limit" aria-label="Hinge limit">
+      <option value="0.25">±0.25 rad</option>
+      <option value="0.45">±0.45 rad</option>
+      <option value="0.65" selected>±0.65 rad</option>
+    </select></label>
+    <span id="info" role="status"></span>
+    <label class="pick">Open mechanism<input type="file" id="file" accept=".bpsc"></label>
+    <a id="save" download="mechanism.bpsc">Save mechanism ↓</a>
+  </section>
   <output>Loading…</output>
 </main>
 <script type="module">
-  function rig(app) {
-    const size = 65160 * 4;
-    const ptr = app.blood_alloc(size, 16);
-    if (!ptr) throw new Error("rig allocation failed");
-    let frames;
-    try {
-      if (app.sample_rig(ptr, size / 4) !== 180) throw new Error("joint conformance failed");
-      frames = new Float32Array(app.memory.buffer, ptr, size / 4).slice();
-    } finally { app.blood_free(ptr, size); }
+  async function rig(app) {
+    const size = 65161 * 4;
+    const limit = document.querySelector("#limit"), info = document.querySelector("#info");
+    const save = document.querySelector("#save"), file = document.querySelector("#file");
+    let frames, url;
+    function install(data) {
+      if (!data.length || data.length > 4096) throw Error("Invalid mechanism size");
+      const ptr = app.blood_alloc(size, 16), src = app.blood_alloc(4096, 16);
+      if (!ptr || !src) throw Error("Rig allocation failed");
+      try {
+        new Uint8Array(app.memory.buffer, src, data.length).set(data);
+        if (app.rig_load(src, data.length, ptr, 65161) !== 180) throw Error("Expected a BPSC 2 hinge and slider preset");
+        frames = new Float32Array(app.memory.buffer, ptr, 65161).slice();
+        const angle = String(Number(frames[65160].toFixed(5)));
+        if (![...limit.options].some(opt => opt.value === angle))
+          limit.add(new Option("±"+angle+" rad",angle));
+        limit.value = angle;
+        info.textContent = "3 bodies · 2 motors · "+data.length+" bytes";
+        if (url) URL.revokeObjectURL(url);
+        url = URL.createObjectURL(new Blob([data], {type:"application/octet-stream"}));
+        save.href = url;
+      } finally {
+        app.blood_free(src,4096);
+        app.blood_free(ptr,size);
+      }
+    }
+    const initial = await fetch("mechanism.bpsc");
+    if (!initial.ok) throw Error("Missing mechanism.bpsc");
+    install(new Uint8Array(await initial.arrayBuffer()));
     const ctx = document.querySelector("canvas").getContext("2d");
     const button = document.querySelector("button"), slider = document.querySelector("input");
     button.disabled = slider.disabled = false;
@@ -96,6 +132,30 @@
       }
       clock = requestAnimationFrame(tick);
     };
+    let request = 0;
+    limit.onchange = () => {
+      request++;
+      const ptr = app.blood_alloc(4096, 16);
+      if (!ptr) throw Error("Rig allocation failed");
+      try {
+        const n = app.rig_bytes(Number(limit.value), ptr, 4096);
+        install(new Uint8Array(app.memory.buffer, ptr, n).slice());
+        pause(); draw(44);
+      } finally { app.blood_free(ptr,4096); }
+    };
+    file.onchange = async () => {
+      const item = file.files[0];
+      if (!item) return;
+      file.value = "";
+      const id = ++request;
+      try {
+        if (item.size > 4096) throw Error("Preset exceeds 4096 bytes");
+        const data = new Uint8Array(await item.arrayBuffer());
+        if (id !== request) return;
+        install(data);
+        pause(); draw(44);
+      } catch (error) { if (id === request) info.textContent = error.message; }
+    };
     slider.oninput = () => { pause(); draw(slider.valueAsNumber); };
     draw(44);
   }
@@ -110,7 +170,7 @@
   try {
     const solver = await load("solver.wasm");
     const app = await load("drop.wasm", { env: solver });
-    rig(app);
+    await rig(app);
     const y = app.drop_test();
     if (!(y > 0.48 && y < 0.51)) throw new Error("unexpected center height " + y);
     const n = app.replay_test();

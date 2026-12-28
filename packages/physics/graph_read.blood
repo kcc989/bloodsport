@@ -1,0 +1,149 @@
+namespace physics
+
+priv fn take_word(data: [u8], mut i: u64) -> u32 fails { std.NotFound } {
+    if i + 4 > data.len() { fail std.NotFound {} }
+    let v = word_at(data,i)
+    i = i + 4
+    v
+}
+priv fn take_float(data: [u8], mut i: u64) -> f32 fails { std.NotFound } {
+    std.f32.from_bits(take_word(data,mut i)?)
+}
+priv fn take_vec(data: [u8], mut i: u64) -> Vector fails { std.NotFound } {
+    if i + 12 > data.len() { fail std.NotFound {} }
+    let v = vec_at(data,i)
+    i = i + 12
+    v
+}
+priv fn take_q(data: [u8], mut i: u64) -> Rotation fails { std.NotFound } {
+    let v = take_vec(data,mut i)?
+    Rotation { x: v.x, y: v.y, z: v.z, w: take_float(data,mut i)? }
+}
+priv fn take_points(data: [u8], mut i: u64, n: u64) -> Vec<Vector> fails { std.NotFound } {
+    if n*12 > data.len() - i { fail std.NotFound {} }
+    let points = Vec.with_capacity<Vector>(n)
+    for _ in 0u64..n { points.push(take_vec(data,mut i)?) }
+    move points
+}
+priv fn take_shape(data: [u8], mut i: u64) -> Shape fails { std.NotFound } {
+    match take_word(data,mut i)? {
+        0 => .Ball { radius: take_float(data,mut i)? }
+        1 => .Box { half: take_vec(data,mut i)? }
+        2 => .CapsuleY { radius: take_float(data,mut i)?, half_segment: take_float(data,mut i)? }
+        3 => {
+            let n = take_word(data,mut i)?.to_u64()
+            if n < 4 || n > 4096 { fail std.NotFound {} }
+            .Convex { points: take_points(data,mut i,n)? }
+        }
+        4 => {
+            let n = take_word(data,mut i)?.to_u64()
+            let m = take_word(data,mut i)?.to_u64()
+            if n < 3 || n > 65536 || m == 0 || m > 65536 || (n+m)*12 > data.len()-i { fail std.NotFound {} }
+            let vertices = take_points(data,mut i,n)?
+            let triangles = Vec.with_capacity<Triangle>(m)
+            for _ in 0u64..m {
+                triangles.push(Triangle { a: take_word(data,mut i)?, b: take_word(data,mut i)?, c: take_word(data,mut i)? })
+            }
+            .Mesh { vertices: move vertices, triangles: move triangles }
+        }
+        5 => {
+            let rows = take_word(data,mut i)?
+            let columns = take_word(data,mut i)?
+            let scale = take_vec(data,mut i)?
+            let n = rows.to_u64()*columns.to_u64()
+            if rows < 2 || columns < 2 || n > 262144 || n > (data.len()-i)/4 { fail std.NotFound {} }
+            let heights = Vec.with_capacity<f32>(n)
+            for _ in 0u64..n { heights.push(take_float(data,mut i)?) }
+            .Heightfield { rows, columns, scale, heights: move heights }
+        }
+        6 => {
+            let n = take_word(data,mut i)?.to_u64()
+            if n == 0 || n > 1024 || n*20 > data.len()-i { fail std.NotFound {} }
+            let parts = Vec.with_capacity<Part>(n)
+            for _ in 0u64..n {
+                let tag = take_word(data,mut i)?
+                let center = take_vec(data,mut i)?
+                let part: Part = match tag {
+                    0 => .Ball { center, radius: take_float(data,mut i)? }
+                    1 => .Box { center, half: take_vec(data,mut i)? }
+                    2 => .OrientedBox { center, half: take_vec(data,mut i)?, rotation: take_q(data,mut i)? }
+                    3 => .Capsule { center, radius: take_float(data,mut i)?, half_segment: take_float(data,mut i)?, rotation: take_q(data,mut i)? }
+                    _ => fail std.NotFound {}
+                }
+                parts.push(move part)
+            }
+            .Compound { parts: move parts }
+        }
+        _ => fail std.NotFound {}
+    }
+}
+
+priv fn take_link(data: [u8], mut i: u64) -> Link fails { std.NotFound } {
+    let tag = take_word(data,mut i)?
+    let left = take_vec(data,mut i)?
+    let right = take_vec(data,mut i)?
+    if tag == 0 { return .Fixed { left, right } }
+    if tag == 1 { return .Spherical { left, right } }
+    if tag > 3 { fail std.NotFound {} }
+    let axis = take_vec(data,mut i)?
+    let contacts = take_word(data,mut i)?
+    if contacts > 1 { fail std.NotFound {} }
+    let limits: Option<Limits> = match take_word(data,mut i)? {
+        0 => .None
+        1 => .Some(Limits { minimum: take_float(data,mut i)?, maximum: take_float(data,mut i)? })
+        _ => fail std.NotFound {}
+    }
+    let motor: Motor = match take_word(data,mut i)? {
+        0 => .Off
+        1 => .Velocity { speed: take_float(data,mut i)?, gain: take_float(data,mut i)?, maximum: take_float(data,mut i)? }
+        2 => .Position { target: take_float(data,mut i)?, stiffness: take_float(data,mut i)?, damping: take_float(data,mut i)?, maximum: take_float(data,mut i)? }
+        _ => fail std.NotFound {}
+    }
+    .Axis { joint: AxisJoint { kind: if tag == 2 { .Hinge } else { .Slider }, axis, left_anchor: left, right_anchor: right, contacts: contacts == 1 }, limits, motor }
+}
+
+pub fn SceneGraph.decode(data: [u8]) -> Option<SceneGraph> {
+    if data.len() < 48 || data.len() > 5242880 || word_at(data,0) != 0x43535042 || word_at(data,4) != 2 { return .None }
+    let n = word_at(data,8).to_u64()
+    let m = word_at(data,24).to_u64()
+    if n > 4096 || m > 4096 || 48 + 76*n + 40*m > data.len() { return .None }
+    let settings = SolverSettings {
+        iterations: word_at(data,28), pgs_iterations: word_at(data,32), stabilization_iterations: word_at(data,36)
+        extra_friction_iterations: word_at(data,40), max_ccd_substeps: word_at(data,44)
+    }
+    try {
+        let bodies = Vec.with_capacity<GraphBody>(n)
+        let joints = Vec.with_capacity<GraphJoint>(m)
+        let i = 48u64
+        for _ in 0u64..n {
+            if i + 68 > data.len() { return .None }
+            let key = word_at(data,i)
+            let motion: Motion = match word_at(data,i+4) { 0 => .Fixed, 1 => .Dynamic, 2 => .Kinematic, 3 => .PositionKinematic, _ => return .None }
+            let flags = word_at(data,i+8)
+            if flags > 7 { return .None }
+            let membership = word_at(data,i+12)
+            let mask = word_at(data,i+16)
+            let solver = Groups { membership: word_at(data,i+20), mask: word_at(data,i+24) }
+            let value = scalar_at(data,i+36)
+            let mass: Mass = if (flags & 4) != 0 { .Kilograms { value } } else { .Density { value } }
+            let material = Material { friction: scalar_at(data,i+28), restitution: scalar_at(data,i+32), mass }
+            let position = vec_at(data,i+40)
+            i = i + 52
+            let rotation = take_q(data,mut i)?
+            let shape = take_shape(data,mut i)?
+            let description = Description { motion, shape: move shape, position, material, membership, mask, sensor: (flags & 1) != 0, ccd: (flags & 2) != 0 }
+            bodies.push(GraphBody { key, solver, rotation, description: move description })
+        }
+        for _ in 0u64..m {
+            let key = take_word(data,mut i)?
+            let first = take_word(data,mut i)?
+            let second = take_word(data,mut i)?
+            let link = take_link(data,mut i)?
+            joints.push(GraphJoint { key, first, second, link: move link })
+        }
+        if i != data.len() { return .None }
+        let s = SceneGraph { gravity: vec_at(data,12), settings, bodies: move bodies, joints: move joints }
+        if !valid_graph(s) { return .None }
+        .Some(move s)
+    } catch { std.NotFound {} => .None }
+}
