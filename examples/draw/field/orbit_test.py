@@ -30,25 +30,30 @@ def calibration():
     scene[:,:160]=[1,.5,.25]
     scene[180,320]=[48,8,2]
     scene[-1,-1]=[0,4,32]
-    peak=scene.max(axis=2,keepdims=True)
-    bright=scene*np.maximum(peak-1,np.clip(peak-.5,0,1)**2/2)/peak
-    wide=np.pad(bright,((0,1),(0,1),(0,0)),mode="edge")
-    layer=half(wide.reshape(181,2,321,2,3).mean(axis=(1,3)))
-    layers=[layer]
-    diagonals=[(-1,1),(-1,-1),(1,1),(1,-1)]
-    for _ in range(2):
-        size=tuple((n+1)//2 for n in layer.shape[:2])
-        layer=half(taps(layer,size,[(0,0,4)]+[(x,y,1) for x,y in diagonals]))
-        layers.append(layer)
-    for detail in layers[1::-1]:
-        blurred=taps(layer,detail.shape[:2],[(x/2,y/2,2) for x,y in diagonals]+
-                     [(0,1,1),(0,-1,1),(1,0,1),(-1,0,1)])
-        layer=half(.29*detail+.71*blurred)
-    glow=taps(layer,scene.shape[:2],[(0,0,1)])
+    glow=filter_reference(scene,3)
     for gain in [.45,0]:
         c=scene+gain*glow
         t=c/(1+c)
         yield np.rint(255*np.where(t<=.0031308,12.92*t,1.055*t**(1/2.4)-.055))
+
+
+def filter_reference(scene,levels):
+    h,w=scene.shape[:2]
+    peak=scene.max(axis=2,keepdims=True)
+    bright=scene*np.maximum(peak-1,np.clip(peak-.5,0,1)**2/2)/np.maximum(peak,1e-5)
+    wide=np.pad(bright,((0,h%2),(0,w%2),(0,0)),mode="edge")
+    layer=half(wide.reshape((h+1)//2,2,(w+1)//2,2,3).mean(axis=(1,3)))
+    layers=[layer]
+    diagonals=[(-1,1),(-1,-1),(1,1),(1,-1)]
+    for _ in range(levels-1):
+        size=tuple((n+1)//2 for n in layer.shape[:2])
+        layer=half(taps(layer,size,[(0,0,4)]+[(x,y,1) for x,y in diagonals]))
+        layers.append(layer)
+    for detail in layers[-2::-1]:
+        blurred=taps(layer,detail.shape[:2],[(x/2,y/2,2) for x,y in diagonals]+
+                     [(0,1,1),(0,-1,1),(1,0,1),(-1,0,1)])
+        layer=half(.29*detail+.71*blurred)
+    return taps(layer,scene.shape[:2],[(0,0,1)])
 
 
 def verify(page,out,url):

@@ -1,6 +1,6 @@
 # Signal field
 
-See [Depth tiles](TILES.md) for indexed draws and [Print layers](GRAPH.md) for multiple draws in one pass, offscreen targets and dynamic uniforms. [Overprint](PRESS.md) adds compute transfers, dynamic ranges, instancing and a four-sample stencil resolve. [Canopy](CANOPY.md) uses a vertex-only shadow pass, depth comparison and linear-light materials. [Aperture](APERTURE.md) adds GPU-driven compaction, indirect dispatch and draws. [Silk](SILK.md) adds seekable emitters, transparent streaks and planar decals. [Orbit](ORBIT.md) adds linear HDR targets, bloom and exposure. The commands below build and verify all eight pages.
+See [Depth tiles](TILES.md) for indexed draws and [Print layers](GRAPH.md) for multiple draws in one pass, offscreen targets and dynamic uniforms. [Overprint](PRESS.md) adds compute transfers, dynamic ranges, instancing and a four-sample stencil resolve. [Canopy](CANOPY.md) uses a vertex-only shadow pass, depth comparison and linear-light materials. [Aperture](APERTURE.md) adds GPU-driven compaction, indirect dispatch and draws. [Silk](SILK.md) adds seekable emitters, transparent streaks and planar decals. [Orbit](ORBIT.md) adds linear HDR targets, bloom and exposure. [Glow](GLOW.md) composites HDR particle trails into a second linear attachment. The commands below build and verify all nine pages.
 
 ![Chromium after a pointer click](evidence/moved.png)
 

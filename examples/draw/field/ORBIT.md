@@ -22,7 +22,7 @@ cannot be recovered.
    `PassPipeline {offscreen:true,hdr:true,...}`. This is filterable
    RGBA16Float. The portable path excludes MRT, MSAA, raw copy and byte
    readback for this format. Depth and linear blending are available.
-2. Reserve 17 consecutive slots in a single generation, excluding slot 0
+2. At the default three levels reserve 17 consecutive slots in a single generation, excluding slot 0
    and the source. Set [Bloom](../../../packages/gfx/bloom.blood) to the
    source handle and its exact dimensions. Supply four consecutive shader
    modules starting at `shader`. Concatenate `packages/gfx/bloom.wgsl`
@@ -43,7 +43,8 @@ cannot be recovered.
    The caller can sample `bloom_output` in a custom shader. It contains
    half-resolution linear glow before intensity and exposure.
 5. For opaque presentation use `bloom_present` and `finish_at` on a
-   same-size non-sRGB UNORM surface. The grade adds glow, multiplies by
+   same-size non-sRGB UNORM surface. See [Glow](GLOW.md) for optional
+   shorter chains and caller-owned HDR output. The grade adds glow, multiplies by
    exposure, applies per-channel Reinhard and encodes sRGB once. Reuse
    the stored textures for edits to intensity or exposure alone. Even a
    zero-gain presentation needs an initialized glow texture. For a

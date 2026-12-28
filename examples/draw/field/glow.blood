@@ -1,0 +1,51 @@
+namespace field
+
+/// 0 setup, 1 animate, 2 regrade, 3 instrument, 4 release, 5 refilter.
+/// Exposure is a linear percentage. No hidden history or automatic adaptation.
+@export("glow_plan")
+pub fn glow_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,levels:u32,ms:u32,gain:u32,exposure:u32) -> u32 {
+    if ops.len<64 || data.len<2068 || phase>5 || levels<1 || levels>3 || gain>200 || exposure>400 { return 0 }
+    let d=gfx.Bloom {first:27,source:8,width:512,height:320,shader:4,levels,linear_target:21}
+    if phase==0 {
+        if silk_scene(mut ops,mut data,0,0,0,0,0,true)!=23 { return 0 }
+        ops[23]=gfx.hdr_texture(21,512,320)
+        ops[24]=gfx.render_pipeline(22,3)
+        ops[25]=gfx.typed_group(23,gfx.BindDesc {pipeline:22,resources:[21,0,0,0]},[.HDR2D,.Empty,.Empty,.Empty])
+        ops[26]=gfx.compute_pipeline(24,8)
+        ops[27]=gfx.buffer(25,gfx.BufferDesc {bytes:2621440})
+        ops[28]=gfx.typed_group(26,gfx.BindDesc {pipeline:24,resources:[8,21,25,0]},[.HDR2D,.HDR2D,.Storage,.Empty])
+        let count=gfx.bloom_setup(mut ops[29..64],d,840000)
+        if count==0 { return 0 }
+        ops[29+count.to_u64()]=gfx.finish()
+        return 30+count
+    }
+    if phase==4 {
+        let count=gfx.bloom_release(mut ops,d).to_u64()
+        if count==0 { return 0 }
+        for i in 0..6 { ops[count+i]=gfx.dispose(26-i.to_u32()) }
+        if silk_scene(mut ops[count+6..64],mut data,2,0,0,0,0,true)!=20 { return 0 }
+        ops[count+26]=gfx.finish()
+        return count.to_u32()+27
+    }
+    if phase==3 {
+        ops[0]=gfx.dispatch(gfx.Dispatch {group:26,x:64,y:40})
+        ops[1]=gfx.finish()
+        return 2
+    }
+    ops[0]=gfx.bloom_grade(mut data,d,8256,gfx.Grade {intensity:gain.to_f32()/100.0,exposure:exposure.to_f32()/100.0})
+    let n=1u64
+    if phase==1 {
+        let count=silk_scene(mut ops[1..64],mut data,1,ms,256,280,15,true)
+        if count==0 { return 0 }
+        n=n+count.to_u64()
+    }
+    if phase!=2 {
+        let count=gfx.bloom_filter(mut ops[n..64],d)
+        if count==0 { return 0 }
+        n=n+count.to_u64()
+    }
+    if gfx.bloom_compose(mut ops[n..64],d)!=3 { return 0 }
+    ops[n+3]=gfx.render(gfx.Render {group:23,vertices:3})
+    ops[n+4]=gfx.finish_at(512,320)
+    n.to_u32()+5
+}

@@ -63,6 +63,13 @@ Request `texture-compression-bc` when creating the device and check
 reject unsupported BC1 before publishing a resource. The application
 provides RGBA bytes when needed. The host never transcodes a texture.
 
+The feature bit reports format availability. Validate sampling in the
+shader stage you intend to use. In the [asset tests](https://github.com/kcc989/bloodsport/pull/384)
+SwiftShader on native and Chromium matched the fragment reference but a
+compute-only BC1 probe produced incorrect pixels. Native llvmpipe passed
+that probe. Use the verified RGBA variant for compute on untested devices
+or after a failed stage-specific probe. The host does no device-name filtering.
+
 ## Error handling and timing
 
 Use browser `submitChecked` for setup and diagnostics. Await the result
