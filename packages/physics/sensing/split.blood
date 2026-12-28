@@ -1,0 +1,24 @@
+namespace sensing
+
+pub struct Split {
+    pub position:physics.Vector
+    pub traveled:physics.Vector
+    pub remaining:physics.Vector
+}
+
+priv fn bounded(v:physics.Vector) -> bool {
+    v.x.abs()<=1000000.0 && v.y.abs()<=1000000.0 && v.z.abs()<=1000000.0
+}
+
+/// Split a fixed-orientation translation at a normalized impact time.
+/// Apply separately to the probe and each target over the same interval.
+pub fn split_translation(start:physics.Vector,delta:physics.Vector,fraction:f32) -> Option<Split> {
+    if !(fraction>=0.0 && fraction<=1.0) || !bounded(start) || !bounded(delta) { return .None }
+    let end = physics.Vector { x:start.x+delta.x,y:start.y+delta.y,z:start.z+delta.z }
+    if !bounded(end) { return .None }
+    let traveled = physics.Vector { x:delta.x*fraction,y:delta.y*fraction,z:delta.z*fraction }
+    let position = physics.Vector { x:start.x+traveled.x,y:start.y+traveled.y,z:start.z+traveled.z }
+    let r = 1.0-fraction
+    let remaining = physics.Vector { x:delta.x*r,y:delta.y*r,z:delta.z*r }
+    .Some(Split { position,traveled,remaining })
+}

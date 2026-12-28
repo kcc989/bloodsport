@@ -34,6 +34,14 @@ static void empty(void) {
 }
 
 int main(void) {
+    const uint64_t wrap = UINT64_C(1)<<32;
+    assert(event_ms(wrap+4, UINT32_MAX, 0)==wrap-1);
+    assert(event_ms(wrap+4, 5, 0)==wrap+4);
+    assert(event_ms(wrap+4, 1, wrap+3)==wrap+3);
+    assert(event_ms(2, UINT32_MAX, 0)==2);
+    assert(event_ms(wrap, UINT32_C(0x80000000), 0)==wrap);
+    assert(tick_ns(UINT64_MAX)+1==UINT64_MAX);
+    assert(tick_ns(5)==5000000);
     for (int round = 0; round < 3; ++round) {
         uint32_t a = bs_window_open(100, 100), b = bs_window_open(200, 200);
         int32_t words[12];

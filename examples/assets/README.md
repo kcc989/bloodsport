@@ -52,8 +52,9 @@ before parsing.
 | Sparse positions | GLB and external JSON, dense and implicit zero bases | Static float32 VEC3 only |
 | Base texture | Embedded PNG, external PNG, generated JPEG, RGBA8 cook | PNG/JPEG signatures, optional offline Pillow host |
 | Skin | GLB and external JSON + one BIN, inverse binds, interleaved joints and normalized or float weights | Up to four influences, one selected primitive per result |
-| Animation | GLB and external JSON + one BIN, translation, rotation and scale, STEP, LINEAR and CUBICSPLINE | Explicit clip IDs and time, no morph tracks |
-| Unsupported | Multiple buffers, compression extensions, morph targets | No general glTF validation or extension fallback |
+| Animation | GLB and external JSON + one BIN, translation, rotation and scale, STEP, LINEAR and CUBICSPLINE | Explicit clip IDs and time, separate morph API |
+| [Morphs](../animation/morph/README.md) | GLB, dense position, normal and tangent deltas plus weights | One node and primitive, optional skeletal pose |
+| Unsupported | Multiple buffers, compression extensions, sparse morphs | No general glTF validation or extension fallback |
 
 ## Sources and validation
 

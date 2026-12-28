@@ -31,11 +31,32 @@ scan the order is distance, body, collider. Use generation-aware handles
 to distinguish replacements or application keys to group colliders.
 Removal leaves earlier keys in the gate. The caller owns all reactions.
 
-Capacity is 1 through 4096 distinct keys. Lookup scans the retained and
+Capacity is 1 through 4096 distinct keys. The default open scans the retained and
 pending keys linearly per hit, suitable for small windows. Capacity bounds
 retention only. Query failure and capacity overflow fail the entire call
 without recording any new keys. Keep prior observations and handle failure
 explicitly. A larger gate requires replay to recover its earlier keys.
+
+### Indexed gates
+
+Use `open_indexed` for large contact sets. Both scan functions share its
+keys. Keep the same gate across ticks. Give the constructor a stable
+function from key to u32. Equal keys must hash to the same number.
+For dense u32 application IDs an identity function is sufficient.
+
+```blood
+priv fn bucket(k:u32) -> u32 { k }
+let gate = sensing.open_indexed<u32>(w,span,4096,bucket).get()?
+```
+
+The gate keeps two u32 slots per permitted key (32 KiB at 4096).
+Hash modulo slot count selects the first slot and linear probing resolves
+collisions by equality. Hashes never decide which observation wins.
+A well-distributed hash gives expected constant-time membership. A
+constant hash preserves correctness but lookup can cost one comparison
+per existing key. Overflow rolls back the new slots without losing
+previously recorded keys. The [lifecycle fixture](../../../examples/physics/sensing/lifecycle.blood)
+forces all keys into one bucket and retries after overflow and removal.
 
 ## Moving targets
 
@@ -69,12 +90,24 @@ frame. With fixed orientations, each coordinate varies linearly, so the
 endpoint bounds enclose all intermediate poses. A small floating-point pad
 retains boundary candidates. Only Rapier shape tests can produce hits.
 The solver orders by impact fraction directly, including for stationary
-probes. The gate checks keys linearly, which can dominate dense results.
+probes. Use an indexed gate to reduce lookup time in dense results.
 
 Probe, target and relative
 displacement components must each stay within ±1e6 m. Rotating geometry,
 accelerating motion and unknown intervening solver trajectories require
 separate handling. The helper assumes fixed orientations and straight paths.
+
+### Split at impact
+
+`sensing.split_translation(start,delta,crossing.fraction)` returns the
+interpolated position, displacement already traveled and remaining
+displacement. Pass the same fraction for the probe and each target.
+The resulting position describes the supplied reference point. The
+separate hit.point is the surface witness. Inputs require a fraction
+in [0,1] and start, displacement and end components within ±1e6 m.
+Results use f32 arithmetic. This helper neither steps the world nor
+resolves collisions. If a response changes either path, query the
+remaining interval again. Initial overlap can yield zero progress.
 
 ## Verification
 
@@ -88,21 +121,33 @@ duration and classifier combinations with Chromium within 1e-5.
 
 The same command benchmarks [field_scan](../../../examples/physics/sensing/profile.blood)
 on prebuilt worlds. Each host call extracts collider poses, builds target
-motions, opens a gate, scans and writes ordered indices, times and points.
-The host checks the output after timing. One in eight spheres intersects.
-Another eighth passes the bounds test at a corner but misses geometrically.
-The remaining spheres are distant. An independent relative-motion formula
-checks every returned index and witness, including a grouped-key pass.
+motions, opens a gate, scans and writes ordered indices, times, points and
+remaining displacements. The host checks output after timing. Sparse fields
+have one crossing and one geometric near miss per eight spheres. Dense
+fields make every sphere cross. Parallel fields begin fully overlapping
+and stay that way, so every impact time is zero. Python orders exact
+rational times and indices, then checks witnesses and remaining distance
+with f32 tolerances. Grouping by index divided by 32 checks earliest hits.
 
 Measured on a shared Xeon Platinum 8573C with Chromium 156 and native
 Linux. Values are milliseconds per scan, median / p95 across 31 samples
-after six warmups. Samples average multiple calls for timer resolution.
+after six warmups. Samples average 32, 4 or 1 calls for 50, 500 or 4096
+targets respectively. Linear and indexed rows use the same fixture.
 
-| Targets | Contacts | Calls per sample | Native | Chromium |
-|---:|---:|---:|---:|---:|
-| 50 | 7 | 32 | 0.010 / 0.018 | 0.028 / 0.050 |
-| 500 | 63 | 4 | 0.133 / 0.154 | 0.275 / 0.375 |
-| 4096 | 512 | 1 | 1.612 / 2.207 | 1.900 / 2.300 |
+| Field | Gate | Targets | Native | Chromium |
+|---|---|---:|---:|---:|
+| Sparse | Indexed | 50 | 0.009 / 0.010 | 0.016 / 0.044 |
+| Sparse | Indexed | 500 | 0.124 / 0.133 | 0.225 / 0.325 |
+| Sparse | Indexed | 4096 | 1.486 / 1.626 | 2.000 / 2.500 |
+| Dense | Linear | 50 | 0.017 / 0.018 | 0.022 / 0.034 |
+| Dense | Linear | 500 | 0.254 / 0.284 | 0.325 / 0.400 |
+| Dense | Linear | 4096 | 4.851 / 5.260 | 5.800 / 7.000 |
+| Dense | Indexed | 50 | 0.017 / 0.022 | 0.022 / 0.025 |
+| Dense | Indexed | 500 | 0.223 / 0.286 | 0.275 / 0.325 |
+| Dense | Indexed | 4096 | 2.334 / 2.655 | 2.800 / 3.200 |
+| Parallel | Indexed | 50 | 0.015 / 0.024 | 0.019 / 0.025 |
+| Parallel | Indexed | 500 | 0.175 / 0.241 | 0.200 / 0.275 |
+| Parallel | Indexed | 4096 | 1.831 / 2.128 | 2.200 / 2.700 |
 
-These figures exclude world creation, stepping and rendering. The fixture
-uses one collider per body. More children or a higher hit rate increase cost.
+These figures exclude world creation, stepping and rendering. Each body
+has one collider. More children or a poor hash distribution increase cost.

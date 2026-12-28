@@ -14,9 +14,10 @@ cat >workspace.blood <<'WORK'
 Workspace {
     toolchain:"0.0.25"
     members:["packages/input","packages/platform","backends/platform-native",
-        "examples/platform-runner/model","examples/platform-runner/native","examples/platform-runner/replay"]
+        "examples/platform-runner/save","examples/platform-runner/model","examples/platform-runner/native","examples/platform-runner/replay"]
 }
 WORK
+build_save() { blood build runner_save.main -o save >&2; }
 native() { blood build runner_native.main -o native >&2; }
 replay() { blood build runner_replay.main -o replay >&2; }
 web() {
@@ -30,6 +31,10 @@ profile() {
     [[ $n -eq 40 || $n -eq 104 ]]
 }
 case ${1:-check} in
+    save)
+        [[ $# == 2 ]] || exit 2
+        build_save
+        "$work/save" "$2" ;;
     pad) replay; printf '\002' | "$work/replay" ;;
     native)
         native
@@ -57,6 +62,7 @@ case ${1:-check} in
     check)
         blood check
         blood test
+        build_save
         native
         replay
         web

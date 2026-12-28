@@ -83,3 +83,14 @@ pub fn load_external_skin(json:[u8], uri:str, bin:[u8], node:u64, part:u64, clip
     -> bloodshot.SkinAsset fails { bloodshot.Error } {
     bloodshot.external_skin(json,uri,bin,node,part,clip)?
 }
+
+/// Dense GLB morph targets and optional animation, in primitive vertex order.
+pub fn load_morph(data:[u8], node:u64, part:u64, clip:Option<u64>)
+    -> bloodshot.MorphAsset fails { bloodshot.Error } {
+    bloodshot.read_morph(data,node,part,clip)?
+}
+
+pub fn load_morph_skin(data:[u8], node:u64, part:u64, clip:Option<u64>)
+    -> (bloodshot.SkinAsset,bloodshot.MorphAsset) fails { bloodshot.Error } {
+    bloodshot.read_morph_skin(data,node,part,clip)?
+}

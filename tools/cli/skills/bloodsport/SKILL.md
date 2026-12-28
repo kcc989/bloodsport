@@ -146,6 +146,14 @@ distinct decoded frames, late frames and max gap. Only claim every slot
 passed when `all_slots_met` is true. MCP `--session` is read-only. Enable
 individual streams or thumbnails only for reviewed data.
 
+For browser throughput, check `describe.pipeline_players` and run the
+[canvas pipeline recipe](../../players/README.md#pipeline-terrain-canvas-readback).
+Compare identical action names, frame count and target rate. Report
+missed slots, distinct frames and p95 latency. Preserve nonzero results
+from `--require-cadence`. Compare `--offline` samples for reproducibility
+only. Start exports with `export-session --session DIR --output NEW_DIR`.
+Review images and registered inputs separately before opting them in.
+
 ## Turn a verified decision trace into a focused regression
 
 Use a fresh directory and a known-good policy. For a generated router,

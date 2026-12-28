@@ -1,0 +1,42 @@
+namespace scan_demo
+
+// Host conformance fixture. Start with four parallel overlapping sensors.
+// Force every key into one bucket, then reuse the gate after each failure.
+priv fn exercise(w:physics.World) -> bool needs { physics.Solver } fails { std.NotFound,sensing.ScanError } {
+    let gate = sensing.open_indexed<u32>(w,bs_action.Window { start:0,duration:5 },3,same_bucket).get()?
+    let targets:Vec<sensing.Target> = []
+    let v = physics.Vector { x:8.0 }
+    for i in 0u32..4u32 {
+        targets.push(sensing.Target { body:w.body_at(i).get()?,delta:v.clone() })
+    }
+    let q = physics.QueryShape.Ball { radius:0.125 }
+    let p = physics.Vector {}
+    let f = physics.Filter {}
+    let initial = sensing.scan_moving(mut gate,0,q,p,v,targets,f,4u32,identify)?
+    if initial.len()!=1 || initial[0].crossing.target_index!=0 { return false }
+    let overflow = try {
+        let _ = sensing.scan_moving(mut gate,1,q,p,v,targets,f,1u32,identify)?
+        false
+    } catch { sensing.ScanError.Capacity=>true,_=>false }
+    if !overflow || sensing.count(gate)!=1 { return false }
+    let omit = physics.Filter { exclude:.Some(targets[3].body) }
+    let kept = sensing.scan_moving(mut gate,2,q,p,v,targets,omit,1u32,identify)?
+    if kept.len()!=2 || kept[0].key!=1 || kept[1].key!=2 { return false }
+    if !w.remove(targets[3].body) { return false }
+    let stale = try {
+        let _ = sensing.scan_moving(mut gate,3,q,p,v,targets,f,1u32,identify)?
+        false
+    } catch { sensing.ScanError.Query=>true,_=>false }
+    let valid = [targets[0].clone(),targets[1].clone(),targets[2].clone()]
+    let repeat = sensing.scan_moving(mut gate,4,q,p,v,valid,f,1u32,identify)?
+    stale && repeat.len()==0 && sensing.count(gate)==3 && w.frame()==0
+}
+
+@export("gate_check")
+pub fn gate_check() -> u32 {
+    let id = field_open(4,2)
+    provide { physics.Solver } {
+        let ok = try { exercise(physics.World.from_host_token(id).get()?)? } catch { _ => false }
+        if field_close(id)==1 && ok { 1u32 } else { 0u32 }
+    }
+}

@@ -441,3 +441,85 @@ late, missing (including an early breakpoint) or repeats earlier decoded
 pixels. A stationary application can intentionally produce duplicates.
 Without the flag, rate and uniqueness are diagnostic. Assertion failures
 still cause exit 1. Review `timeline.html` before sharing any recording.
+
+## Pipeline terrain canvas readback
+
+After [building the terrain probe](#record-physics-and-rendered-frames-together),
+run the following from the checkout. Use fresh output directories. The first
+command requests 30 live slots and exits 1 if any deadline or distinct-frame
+check fails. Inspect its final JSON line even on failure.
+
+```sh
+cli=tools/cli/bloodsport
+player=tools/cli/players/terrain-web
+"$cli" record --adapter "$player" --suite "$player.json" --pipeline 3 \
+  --fps 30 --frames 30 --require-cadence --output target/live > target/live.jsonl
+tail -1 target/live.jsonl
+"$cli" export-session --session target/live --inputs-from "$player.json" \
+  --output target/actions
+"$cli" record --adapter "$player" --suite "$player.json" --pipeline 3 \
+  --fps 30 --inputs target/actions/inputs.json --offline --output target/offline \
+  > target/offline.jsonl
+"$cli" replay target/offline/trace.json --adapter tools/cli/players/terrain-native
+python3 tools/cli/test_pipe.py
+```
+
+`describe` lists `pipeline_players`. The player captures only the application's
+1200 × 540 canvas. A private browser context intercepts the four local
+application asset requests and rejects other page requests. No listening
+server is needed. The player warms PNG encoding with the initial picture
+and verifies the solver is still at frame zero. It uses the same browser
+rendering flags as the sequential recorder.
+
+Use `--pipeline 2`, `3` or `4` for the maximum number of unacknowledged
+inputs. Simulation steps and numeric observations happen in order. Canvas
+snapshots are taken before advancing again. PNG encoding and transfer can
+overlap the next step. The player writes each PNG before acknowledging its
+input, even if a later encoding finishes first. The controller waits for
+an acknowledgement before reusing a slot. Full queues can delay dispatch.
+Breakpoints require single-input delivery. Omit `--pipeline` when debugging
+a breakpoint or using the interactive JSON lines API.
+
+### Read latency and reproduce actions
+
+Use `sequence.json` to compare latency and throughput separately.
+`latency_ns` runs from submission through the controller receiving the
+ordered reply. The p50 and p95 fields use nearest ranks. Live deadlines
+are still relative to the start of the sequence, so queue delays count.
+A recording can contain 60 distinct images in one second and miss
+individual 60 Hz deadlines. Check `all_slots_met` before reporting cadence.
+
+Offline mode executes the same plan with no scheduled waits. It records
+elapsed and per-request times, omits delivery rates and deadlines and
+rejects `--require-cadence`. The plan rate selects actions when using
+`--frames`. For `--inputs` it labels the plan and never changes actions.
+Supply a JSON array of 1–64 registered names up to 64 KiB instead of
+`--frames`. For example, `["observe","push-step","ten","pair"]` ends
+at solver frame 13. Unknown names are rejected before player launch.
+Only the explicitly chosen adapter runs. Inputs cannot name an executable.
+Replaying inputs reapplies the selected suite's default checks. Use
+`play --suite DIR/case.json --scenario session` with the original trusted
+adapter to repeat any extra assertions.
+
+### Export reviewed evidence
+
+```sh
+"$cli" export-session --session target/live --output target/summary
+"$cli" export-session --session target/live --output target/reviewed \
+  --include-frames --inputs-from "$player.json"
+```
+
+The default writes only `manifest.json` with action indices, failure flags,
+dimensions and decoded visible pixel digests. No execution, stream values,
+paths, screenshots, action names, logs or raw snapshots are included.
+The exporter verifies numbered PNG hashes against `checks.json` and refuses
+linked evidence files. It reconstructs optional frames without PNG metadata
+or hidden color under fully transparent pixels. `--inputs-from` requires
+matching application, schema and registered names. The manifest records
+SHA-256 for each optional exported file. No other files are copied.
+
+Inspect pictures and names before sharing. Visible private content stays
+visible. Digests can reveal matches with known images. This projection
+cannot authenticate a sender or replace the original trace. Keep original
+timings, checks and build provenance for local diagnosis. Export operates
+locally and adds no MCP operations.

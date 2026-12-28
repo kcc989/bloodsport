@@ -13,3 +13,10 @@ int64_t bs_files_begin(uint32_t id, const uint8_t *name, size_t len, uint64_t li
 int64_t bs_files_poll(uint32_t token, uint8_t *out, size_t capacity);
 int32_t bs_files_cancel(uint32_t token);
 int32_t bs_files_release(uint32_t token);
+
+// Explicit create-only selection, independent of read roots. One main-thread
+// finish or discard per positive selection. Negative outcomes never replace.
+int32_t bs_files_save_available(void);
+int64_t bs_files_save_choose(const uint8_t *path, size_t len);
+int64_t bs_files_save_finish(uint32_t id, const uint8_t *data, size_t len);
+int32_t bs_files_save_discard(uint32_t id);

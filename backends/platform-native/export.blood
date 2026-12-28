@@ -1,0 +1,39 @@
+namespace platform_native
+
+/// Grant path selection only to the application boundary.
+pub extern service SavePicker {
+    fn available() -> i32 = "bs_files_save_available"
+    fn choose(path:[u8]) -> i64 = "bs_files_save_choose"
+}
+
+/// The writer accepts an already selected target, never a path.
+pub extern service SaveOutput {
+    fn finish(id:u32,bytes:[u8]) -> i64 = "bs_files_save_finish"
+    fn discard(id:u32) -> i32 = "bs_files_save_discard"
+}
+
+pub struct Output { priv id:u32 }
+pub enum Selection {
+    Selected { target:Output }
+    Rejected { reason:platform.SaveError }
+}
+
+pub fn export_routes() -> platform.ExportRoutes needs { SavePicker } {
+    platform.ExportRoutes {create_new:SavePicker.available()==1}
+}
+
+pub fn select_new(path:[u8]) -> Selection needs { SavePicker } {
+    if path.len()>4096 || !std.bytes.is_valid_utf8(path) { return .Rejected {reason:.Invalid} }
+    let id = SavePicker.choose(path)
+    if id<=0 || id>0xffffffffi64 { return .Rejected {reason:platform.save_error(id)} }
+    .Selected {target:Output {id:id.to_u32()}}
+}
+
+/// Both success and failure consume the grant. Do not retry without a new selection.
+pub fn save_new(move target:Output,bytes:[u8]) -> platform.SaveResult needs { SaveOutput } {
+    platform.save_result(SaveOutput.finish(target.id,bytes),bytes.len())
+}
+
+pub fn discard_output(move target:Output) -> bool needs { SaveOutput } {
+    SaveOutput.discard(target.id)==1
+}

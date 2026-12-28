@@ -1,0 +1,51 @@
+namespace morph_view
+
+priv fn evaluate(data:[u8], mode:u32, time:f32, mut out:[f32]) -> u32
+    fails { bloodshot.Error,animation.SkinError } {
+    let zero = bloodshot.v3(0.0,0.0,0.0)
+    let weights = [0.0f32;2]
+    let pos = [zero;24]
+    let norm = [zero;24]
+    let tangent = [zero;24]
+    let result = [zero;24]
+    let node = if mode == 2 || mode == 3 { 1u64 } else { 0u64 }
+    let part = if mode == 3 { 1u64 } else { 0u64 }
+    let clip:Option<u64> = if mode >= 2 { .None } else { .Some(0) }
+    let morph = assets.load_morph(data,node,part,clip)?
+    let mesh = assets.load_glb(data,assets.Primitive { part })?
+    let n = morph.vertices
+    let m = morph.targets.len()
+    if n > 24 || m > 2 || out.len < 2+n*9 { return 0 }
+    let before = std.perf.heap_allocs()
+    animation.morph_weights(morph,time,mut weights)?
+    animation.morph_vectors(morph,.Position,weights[0..m],mesh.positions.view_of(),mut pos)?
+    animation.morph_vectors(morph,.Normal,weights[0..m],mesh.normals.view_of(),mut norm)?
+    let zeros = [zero;24]
+    animation.morph_vectors(morph,.Tangent,weights[0..m],zeros[0..n],mut tangent)?
+    assert std.perf.heap_allocs() == before
+    if mode == 1 {
+        let (skin,paired) = assets.load_morph_skin(data,node,part,clip)?
+        let world = [bloodshot.Transform3D {};2]
+        let palette = [bloodshot.Transform3D {};1]
+        animation.sample_skin(skin,time,mut world,mut palette)?
+        animation.morph_vectors(paired,.Position,weights[0..m],skin.mesh.positions.view_of(),mut pos)?
+        animation.skin_positions(pos[0..n],skin.influences.view_of(),palette,mut result)?
+    } else { result = pos }
+    out[0] = weights[0]
+    out[1] = weights[1]
+    for i in 0..n {
+        let row = [result[i],norm[i],tangent[i]]
+        for j in 0..3 {
+            let at = 2+i*9+j*3
+            out[at] = row[j].x
+            out[at+1] = row[j].y
+            out[at+2] = row[j].z
+        }
+    }
+    n.to_u32()
+}
+
+@export("deform")
+pub fn deform(data:[u8], mode:u32, time:f32, mut out:[f32]) -> u32 {
+    try { evaluate(data,mode,time,mut out)? } catch { _ => 0u32 }
+}

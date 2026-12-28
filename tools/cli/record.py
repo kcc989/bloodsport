@@ -36,6 +36,37 @@ def receive(proc):
     raise ValueError("expected one player response up to 256 KiB")
 
 
+def pipeline(proc, commands, depth, fps, origin):
+    """Pace writes independently of ordered receipts, never exceeding the window."""
+    sent = []
+    pending = bytearray()
+    for index in range(len(commands)):
+        while b"\n" not in pending:
+            now = time.monotonic_ns() - origin
+            timeout = 45 - (now - sent[index]) / 1e9 if index < len(sent) else 45
+            if timeout <= 0:
+                raise ValueError("player response timed out")
+            if len(sent) < min(index + depth, len(commands)):
+                delay = (len(sent) * 10**9 // fps - now) / 1e9 if fps else 0
+                if delay <= 0:
+                    sent.append(now)
+                    proc.stdin.write(adapters.canonical(commands[len(sent)-1]).encode() + b"\n")
+                    proc.stdin.flush()
+                    continue
+                timeout = min(timeout, delay)
+            if select.select([proc.stdout], [], [], timeout)[0]:
+                data = os.read(proc.stdout.fileno(), 65536)
+                if not data or len(pending) + len(data) > 327680:
+                    raise ValueError("incomplete or oversized pipeline response")
+                pending.extend(data)
+        line, _, pending = pending.partition(b"\n")
+        if len(line) >= 262144 or index >= len(sent):
+            raise ValueError("unexpected pipeline response")
+        if index + 1 == len(commands) and pending:
+            raise ValueError("excess pipeline output")
+        yield bytes(line) + b"\n", (sent[index], time.monotonic_ns() - origin)
+
+
 def frame_hash(image):
     from PIL import Image
     if image.is_symlink() or not image.is_file() or image.stat().st_size > 8 * 1024 * 1024:
@@ -61,9 +92,11 @@ def capture(proc, app, schema, actions, folder, condition, sequence, args):
         from PIL import Image
         Image.init()
     origin = time.monotonic_ns()
+    if args.pipeline:
+        replies = pipeline(proc, sequence, args.pipeline, None if args.offline else args.fps, origin)
     while len(inputs) < (args.frames or 64):
         if sequence:
-            line = adapters.canonical(dict(input=sequence[1 if inputs else 0]))
+            line = adapters.canonical(dict(input=sequence[len(inputs)]))
         else:
             line = sys.stdin.buffer.readline(65537)
         if not line:
@@ -97,15 +130,19 @@ def capture(proc, app, schema, actions, folder, condition, sequence, args):
                 raise ValueError("session assigns assertion ticks")
             scenarios.validate_assertion(dict(rule, tick=i), {"inputs": inputs}, schema)
             expected.append(dict(rule, tick=i))
-        if sequence:
-            remaining = origin + i * 10**9 // args.fps - time.monotonic_ns()
-            if remaining > 0:
-                time.sleep(remaining / 1e9)
-        start = time.monotonic_ns()
-        proc.stdin.write(adapters.canonical(action).encode() + b"\n")
-        proc.stdin.flush()
-        response = receive(proc)
-        requests.append((start-origin, time.monotonic_ns()-origin))
+        if args.pipeline:
+            response, times = next(replies)
+            requests.append(times)
+        else:
+            if sequence and not args.offline:
+                remaining = origin + i * 10**9 // args.fps - time.monotonic_ns()
+                if remaining > 0:
+                    time.sleep(remaining / 1e9)
+            start = time.monotonic_ns()
+            proc.stdin.write(adapters.canonical(action).encode() + b"\n")
+            proc.stdin.flush()
+            response = receive(proc)
+            requests.append((start-origin, time.monotonic_ns()-origin))
         if i == 0:
             trace = adapters.read_trace(BytesIO(wire + response), app, inputs, 0, None, None, None, schema)
         else:
@@ -147,18 +184,35 @@ def run(args, reserved):
             scenarios.validate_assertion(dict(rule, tick=0), {"inputs": [name]}, schema)
     rule = recordings.condition(args.breakpoint, schema)
     sequence = None
-    if args.frames is not None or args.fps is not None or args.require_cadence:
-        if args.frames is None or not 1 <= args.frames <= 64 or args.fps is None:
-            raise ValueError("use --fps with --frames 1..64")
-        sequence = config.get("record_sequence", {}).get(str(args.fps))
-        if (type(sequence) is not list or len(sequence) != 2
+    if args.offline and args.require_cadence:
+        raise ValueError("offline capture has no live deadlines")
+    if args.pipeline and rule is not None:
+        raise ValueError("breakpoints need single input delivery")
+    if args.inputs:
+        if args.frames is not None or not args.inputs.is_file() or args.inputs.stat().st_size > 65536:
+            raise ValueError("use a bounded input array without --frames")
+        sequence = json.loads(args.inputs.read_bytes())
+        if (not isinstance(sequence, list) or not 1 <= len(sequence) <= 64
                 or any(type(action) is not str or action not in actions for action in sequence)):
-            raise ValueError("no registered sequence for this rate")
+            raise ValueError("expected 1..64 registered action names")
+        args.frames = len(sequence)
+    if args.frames is not None or args.fps or args.require_cadence or args.pipeline or args.offline:
+        if not args.frames or not 1 <= args.frames <= 64 or not args.fps:
+            raise ValueError("use --fps with --frames 1..64 or --inputs")
+        if sequence is None:
+            pair = config.get("record_sequence", {}).get(str(args.fps))
+            if (type(pair) is not list or len(pair) != 2
+                    or any(type(action) is not str or action not in actions for action in pair)):
+                raise ValueError("no registered sequence for this rate")
+            sequence = [pair[0]] + [pair[1]] * (args.frames - 1)
     binary = args.adapter.resolve(strict=True)
+    if args.pipeline and binary.name not in config.get("record_pipeline", []):
+        raise ValueError("player does not register pipelined delivery")
     identity = hashlib.sha256(binary.read_bytes()).hexdigest()
     args.output.mkdir(parents=True)
     env = dict(os.environ, BLOODSPORT_PLAY_FRAMES=str(args.output.resolve()))
-    with subprocess.Popen([binary, "--interactive"], env=env,
+    flags = ["--pipeline", str(args.pipeline)] if args.pipeline else ["--interactive"]
+    with subprocess.Popen([binary, *flags], env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             trace, case, frames, requests = capture(proc, app, schema, actions, args.output,
@@ -195,7 +249,8 @@ def run(args, reserved):
         (args.output / "breakpoint.json").write_text(adapters.canonical(dict(rule=rule, tick=hit)) + "\n")
     if sequence:
         import film
-        summary["sequence"] = film.write(args.output, requests, trace, args.fps, args.frames)
+        summary["sequence"] = film.write(args.output, requests, trace, args.fps, args.frames,
+                                         args.pipeline or 1, args.offline)
     send(event="finished", **summary)
     if args.require_cadence and not summary["sequence"]["all_slots_met"]:
         return 1

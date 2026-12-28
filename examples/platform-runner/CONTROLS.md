@@ -75,14 +75,14 @@ transient and have no persistent binding in this format.
 | Capture and fullscreen | Check `capture` and `fullscreen` results | Request from a gesture, observe lock change and failure |
 | Controller discovery | `controllers` returns typed status, up to eight slots | Poll while focused, then `controllers(ids)`. Convert status with `platform.controller_result` |
 | Local reads | `AssetFiles` rooted reads on Linux and macOS builds, [Windows cross-link only](../platform-only/WINDOWS-FILES.md) | Explicitly selected File and `readSelected` or `startSelected` |
-| Profile persistence | Caller-owned binary stdio | Local file selection and Blob download |
+| Profile persistence | Caller-owned binary stdio | Local file selection and explicit download |
 
 A zero count is distinct from Unsupported, Denied or Closed. A short ID
 buffer requires a fresh snapshot. On permission loss the browser releases
 prior pads through removal events. Same-index replacements with identical
 metadata and no observable disconnect remain indistinguishable.
 See the [clipboard effect and services](../platform-only/SERVICES.md).
-No general writable filesystem or browser
+See [bounded exports](EXPORT.md) for recording saves. No general writable filesystem or browser
 monitor enumeration is provided here. Never grant filesystem access
 implicitly for profile loading. See the [host checks](../platform-only/README.md)
 for lifecycle, text, asset transport and target-specific limits.
