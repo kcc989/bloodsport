@@ -18,6 +18,7 @@ pub struct Grid {
 pub const MAX_SIDE: u32 = 64
 
 pub extern service Detour {
+    fn debug(key: u64, include_mask: u16, exclude_mask: u16, mut out: [DebugLine]) -> i32 = "bs_detour_debug"
     fn surfaces(config: Bake, xyz: [f32], indices: [u32], links: [Link], surfaces: [Surface]) -> u64 = "bs_detour_surfaces"
     fn detail(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, crossings: i32, costs: [f32], mut out: [Corner]) -> i32 = "bs_detour_detail"
     fn snapshot(key: u64, mut bytes: [u8]) -> u32 = "bs_detour_snapshot"
@@ -75,6 +76,7 @@ pub struct Filter {
 }
 
 @derive(Copy)
+@repr(C)
 pub struct Mesh {
     priv key: u64
 }
@@ -213,4 +215,30 @@ pub fn Mesh.detail(m: Mesh, filter: Filter, start: Position, goal: Position,
         -4 => .Closed,
         _ => .BackendError,
     }
+}
+
+/// World-space edge, ready for a caller-owned line list.
+/// 0 wall, 1 portal, 2 route. Tag is the originating area or caller ID.
+@repr(C) @derive(Copy)
+pub struct DebugLine {
+    pub a: Position
+    pub b: Position
+    pub kind: u32 = 0
+    pub tag: u32 = 0
+}
+
+/// Ground edges of matching polygons. Shared portals appear from both sides.
+pub fn Mesh.debug(m: Mesh, f: Filter, mut out: [DebugLine]) -> Path needs { Detour } {
+    let count = Detour.debug(m.key,f.include_flags,f.exclude_flags,mut out)
+    if count == 0 { return .Found(0) }
+    result_of(count)
+}
+
+/// Append consecutive route segments to a supplied slice. No allocation.
+pub fn debug_route(points: [Position], tag: u32, mut out: [DebugLine]) -> Path {
+    if points.len() < 2 { return .Found(0) }
+    let n = points.len()-1
+    if out.len() < n { return .BufferTooSmall }
+    for i in 0..n { out[i] = DebugLine { a:points[i], b:points[i+1], kind:2, tag } }
+    .Found(n)
 }

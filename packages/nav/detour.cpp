@@ -328,3 +328,49 @@ extern "C" int32_t bs_detour_detail(uint64_t key, uint16_t include, uint16_t exc
     }
     return reached == last ? n : -10000-n;
 }
+
+struct DebugLine { Position a, b; uint32_t kind, tag; };
+static_assert(sizeof(DebugLine) == 32);
+
+extern "C" int32_t bs_detour_debug(uint64_t key, uint16_t include, uint16_t exclude,
+                                   DebugLine* out, size_t capacity) {
+    std::lock_guard<std::mutex> lock(gate);
+    auto slot = lookup(key);
+    if (!slot) return -4;
+    if (capacity && !out) return -1;
+    const auto& mesh = slot->mesh->mesh;
+    const auto& query = slot->mesh->query;
+    dtQueryFilter filter;
+    filter.setIncludeFlags(include);
+    filter.setExcludeFlags(exclude);
+    // Segmented portals can cover only part of a tile edge. Ask Detour to
+    // split them and classify gaps with the same filter used for routing.
+    constexpr int limit = 256;
+    float vertices[limit*6];
+    dtPolyRef neighbors[limit];
+    auto collect = [&](DebugLine* dst) -> int {
+        int count = 0;
+        for (int t = 0; t < mesh.getMaxTiles(); ++t) {
+            const auto* tile = mesh.getTile(t);
+            if (!tile || !tile->header) continue;
+            const auto base = mesh.getPolyRefBase(tile);
+            for (int p = 0; p < tile->header->polyCount; ++p) {
+                const auto& poly = tile->polys[p];
+                if (poly.getType() != DT_POLYTYPE_GROUND || !query.isValidPolyRef(base | p, &filter)) continue;
+                int n = 0;
+                auto status = query.getPolyWallSegments(base | p, &filter, vertices, neighbors, &n, limit);
+                if (dtStatusFailed(status) || (status & DT_STATUS_DETAIL_MASK)) return -3;
+                if (size_t(count + n) > capacity) return -2;
+                if (dst) for (int i = 0; i < n; ++i) {
+                    const float* v = vertices + 6*i;
+                    dst[count+i] = {{v[0],v[1],v[2]}, {v[3],v[4],v[5]}, neighbors[i] ? 1u : 0u, poly.getArea()};
+                }
+                count += n;
+            }
+        }
+        return count;
+    };
+    // Validate capacity before writing. Both passes share the mesh lock.
+    int count = collect(nullptr);
+    return count > 0 ? collect(out) : count;
+}
