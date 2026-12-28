@@ -1,0 +1,104 @@
+namespace animation
+
+/// Evaluate a validated weight channel in seconds. Weights are independent
+/// signed coefficients. Do not clamp overshoot or normalize their sum.
+@budget(max_heap_allocs: 0)
+pub fn morph_weights(asset:bloodshot.MorphAsset, seconds:f32, mut out:[f32]) fails { SkinError } {
+    if !std.f32.is_finite(seconds) { fail SkinError.Time }
+    let count = asset.targets.len()
+    let n = asset.times.len()
+    let stride = if asset.cubic { 3*count } else { count }
+    if out.len < count { fail SkinError.Output }
+    if count == 0 || asset.weights.len() != count || asset.values.len() != n*stride {
+        fail SkinError.Track
+    }
+    let low = 0u64
+    let high = n
+    while low < high {
+        let mid = low+(high-low)/2
+        if asset.times[mid] <= seconds { low = mid+1 } else { high = mid }
+    }
+    for j in 0..count {
+        let v = asset.weights[j]
+        if n > 0 {
+            let i = if low == 0 { 0u64 } else { low-1 }
+            let a = i*stride+j+(if asset.cubic { count } else { 0u64 })
+            v = asset.values[a]
+            if !asset.step && low > 0 && low < n {
+                let t = asset.times[i]
+                let end = asset.times[low]
+                let b = a+stride
+                if asset.cubic {
+                    v = bloodshot.skin_hermite(seconds,t,end,v,asset.values[b],asset.values[a+count],asset.values[b-count])
+                } else {
+                    let f = (seconds-t)/(end-t)
+                    v = v*(1.0-f)+asset.values[b]*f
+                }
+            }
+        }
+        if !std.f32.is_finite(v) { fail SkinError.Track }
+        out[j] = v
+    }
+}
+
+@derive(Copy, Eq)
+pub enum MorphChannel { Position, Normal, Tangent }
+
+/// Apply mesh-local offsets before skin_positions or skin_frames.
+/// Direction channels return the unnormalized XYZ sum. Keep tangent W
+/// from the original vertex and normalize after the final transformation.
+@budget(max_heap_allocs: 0)
+pub fn morph_vectors(asset:bloodshot.MorphAsset, channel:MorphChannel, weights:[f32],
+    base:[bloodshot.V3], mut out:[bloodshot.V3]) fails { SkinError } {
+    let n = asset.vertices
+    if base.len != n || out.len < n || weights.len != asset.targets.len() { fail SkinError.Output }
+    for i in 0..n { out[i] = base[i] }
+    for j in 0..weights.len {
+        let w = weights[j]
+        if !std.f32.is_finite(w) { fail SkinError.Influence }
+        let target = asset.targets[j]
+        let deltas = match channel {
+            .Position => target.positions.view_of()
+            .Normal => target.normals.view_of()
+            .Tangent => target.tangents.view_of()
+        }
+        if deltas.len == 0 { continue }
+        if deltas.len != n { fail SkinError.Track }
+        if w == 0.0 { continue }
+        for i in 0..n { out[i] = out[i].add(deltas[i].mul(w)) }
+    }
+    for i in 0..n { if !finite(out[i]) { fail SkinError.Geometry } }
+}
+
+test "morph weights use defaults, signed independent coefficients and duration-scaled derivatives" {
+    let zero = bloodshot.v3(0.0,0.0,0.0)
+    let asset = bloodshot.MorphAsset {
+        vertices:1,targets:[
+            bloodshot.MorphTarget { positions:[bloodshot.v3(1.0,0.0,0.0)],normals:[],tangents:[] },
+            bloodshot.MorphTarget { positions:[bloodshot.v3(0.0,1.0,0.0)],normals:[],tangents:[] }]
+        weights:[-0.5,2.0],times:[],values:[]
+    }
+    let weights = [0.0f32;2]
+    let output = [zero]
+    morph_weights(asset,0.0,mut weights)?
+    morph_vectors(asset,.Position,weights,[zero],mut output)?
+    assert output[0].x == -0.5 && output[0].y == 2.0
+    asset.times = [1.0,3.0]
+    asset.values = [1.0,2.0,3.0,4.0]
+    asset.step = true
+    morph_weights(asset,2.5,mut weights)?
+    assert weights[0] == 1.0 && weights[1] == 2.0
+    morph_weights(asset,3.0,mut weights)?
+    assert weights[0] == 3.0 && weights[1] == 4.0
+    asset.step = false
+    asset.cubic = true
+    asset.values = [0.0,0.0,1.0,2.0,2.0,0.0,0.0,1.0,3.0,4.0,0.0,0.0]
+    morph_weights(asset,2.0,mut weights)?
+    assert weights[0] == 2.5 && weights[1] == 2.75
+    morph_weights(asset,-1.0,mut weights)?
+    assert weights[0] == 1.0 && weights[1] == 2.0
+    weights[0] = std.f32.from_bits(0x7fc00000)
+    let invalid = try { morph_vectors(asset,.Position,weights,[zero],mut output)?; false }
+        catch { SkinError.Influence => true, _ => false }
+    assert invalid
+}
