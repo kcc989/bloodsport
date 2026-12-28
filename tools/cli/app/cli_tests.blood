@@ -130,7 +130,7 @@ test "Python keeps the forms that did not move" {
             "seek --project /traced --objective o --output r --interactive", "diagnose --recorded a b --select s --inputs i --output o",
             "diagnose /traced /hosts --select s --inputs i --output o",
             "audit --project /traced --output o --seed 1 --seed 2", "audit --project /traced --output o --backend web",
-            "reduce --bundle f --adapter a --output o",
+            "reduce --bundle f --adapter a --output o", "schema inputs --project /web", "sample --adapter a --backend b --inputs i --output o",
             "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
@@ -480,4 +480,20 @@ test "a shorter case keeps the assertions of the commands that are left" {
     // Another wrong value, and another build, are not the same failure.
     assert !keeps_failure(failure, [0, 2], parse(std.text.replace(same_fault, ":3", ":4"))?)?
     assert !keeps_failure(failure, [0, 2], parse(std.text.replace(same_fault, "{\"ticks\"", "{\"provenance\":{},\"ticks\""))?)?
+}
+
+test "a project adds its inputs, content and observations to the schemas" {
+    let config = parse(r#"{"max_inputs":7,"input_schema":{"type":"integer"},"trace_schema":{"streams":{"x":{"kind":"counter","type":"integer"}}},
+        "reload":{"schema":"c.1","snapshot":"s.1","fields":{"scale":"number","name":"string"},"bounds":{"scale":[0.5,2]}},
+        "inspector":{"tunables":["scale"],"reload":true}}"#)?
+    let schemas = facts(project_schemas(config)?)
+    assert member(schemas, "inputs")?.encode() == r#"{"type":"array","items":{"type":"integer"},"minItems":1,"maxItems":7}"#
+    let content = member(member(member(schemas, "content")?, "properties")?, "fields")?
+    assert member(content, "properties")?.encode() == r#"{"scale":{"type":"number","minimum":0.5,"maximum":2},"name":{"type":"string"}}"#
+    assert list_of(member(member(schemas, "inspector")?, "oneOf")?)?.len() == 3
+    let observation = list_of(member(member(schemas, "observation")?, "oneOf")?)?[0].clone()
+    assert observation.encode().contains(r#""stream":{"const":"x"},"kind":{"const":"counter"},"value":{"type":"integer"}"#)
+    let unknown = parse(std.text.replace(config.encode(), "[\"scale\"]", "[\"size\"]"))?
+    let refused = try { let _ = project_schemas(unknown)?; false } catch { Problem { .. } => true }
+    assert refused
 }
