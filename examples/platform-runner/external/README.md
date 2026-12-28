@@ -2,8 +2,8 @@
 
 ## First run
 
-Try the same one-key action on Linux or in Chromium. Pulse reads a local
-two-byte file, counts presses and releases, and pauses its beat on blur.
+Try the same action on Linux or in Chromium. Pulse counts presses and
+releases from keyboard, touch or a controller and pauses its beat on blur.
 The application owns the binding, beat rate, loop and choice to export.
 
 From a Bloodsport checkout with Bash and Blood 0.0.25 on PATH, choose a
@@ -19,20 +19,37 @@ blood check
 | Choose one | Requirements | First command |
 | --- | --- | --- |
 | Linux desktop | Clang, SDL2 development files, a display and keyboard | `./run.sh live` |
-| Chromium | WASM toolchain, Python 3, Canvas 2D and FileReader | `./run.sh web` |
+| Chromium | WASM toolchain, Python 3, Canvas 2D | `./run.sh web` |
 | No display | Native compiler and an existing recording | [Run headless replay](#run-without-a-display-or-native-sdk) |
 
-In Chromium, open http://127.0.0.1:8080 and select the staged `pulse.cfg`.
+In Chromium, open http://127.0.0.1:8080 and choose **Use K4** or select
+the staged `pulse.cfg`.
 Linux loads it directly. With the window or strip focused, tap **K** twice.
 Look for **2/2** in the title or strip. Escape closes Linux live mode
 without writing a recording. **Stop** discards the browser session.
 
 To remap the action, run `printf J6 > second.cfg` in the staged directory.
 Run `./run.sh live second.cfg` or reload the page and select that file.
-Only J counts, at six beats per second. The default `K4` maps K at four.
+J now triggers the action at six beats per second. The default `K4` maps K at four.
 Do not add a trailing newline. Use the browser route if SDL cannot open
-a window. If the browser lacks local reads, use Linux. Neither route needs
-save permission for a live session.
+a window. If FileReader is missing, **Use K4** still works. Neither
+route needs save permission for a live session.
+
+### Touch and controller controls
+
+- Tap the strip on a touchscreen, press the configured key, or press
+  the south button on a standard controller. In Chromium the controller
+  may need an initial button press before it appears. Access denial
+  leaves touch and keyboard available.
+- The first input owns a press until release, cancellation, disconnect
+  or blur. Overlapping presses are ignored. Press again after release.
+  The browser ignores pad buttons already down on its first focused poll.
+- **Pause** in Chromium or Space on Linux holds the pause across focus
+  changes. Use **Resume** or Space to restart. Ordinary blur pauses until
+  the next focus. Both pauses release held input and reset the beat.
+- The strip fits its CSS container and samples display scale up to 3×.
+  To try portrait and landscape locally, use Chromium device emulation
+  on the loopback page. The development server binds only to localhost.
 
 ## Start from a host archive
 
@@ -113,8 +130,10 @@ the native replay command. The app never uploads selected files.
   asset and create-only output capabilities. [public/app.js](public/app.js)
   checks local reads, download and picker routes. A capability check does
   not guarantee that a later request will succeed.
-- Only the selected key and focus changes enter the log. The app uses the
-  key's scancode as its source ID. It accepts those four event tags and
+- [model/action.blood](model/action.blood) maps input to the configured
+  key's edges before recording. The log contains only these edges and
+  focus changes. Touch coordinates and device IDs stay out of exports.
+  The app uses the configured key's scancode as its source ID. It accepts those four event tags and
   validates every payload before replay. Up to 256 events fit in 8,208
   bytes. At capacity native closes, saving only in record mode. The browser freezes the log
   for export. A snapshot ending mid-press can have unequal counts.
@@ -139,7 +158,12 @@ changes to your pulse.cfg survive the test. A private Xvfb receives XTest key an
 events. Headless Chromium exercises the file input and downloads. The test
 controls picker callbacks and writes to a real disposable origin file.
 It compares exports and replays each host's file on the other. Native OS
-picker dialogs, physical keyboard timing, macOS and Windows are unverified.
+picker dialogs, physical peripherals, macOS and Windows are unverified.
+The mobile test uses Chromium touch emulation at scale 2, scripted
+Gamepad snapshots and a simulated permission denial. Its two-press
+download must replay on native and headless hosts. The separate
+`check-installed.sh` also checks injected SDL touch and a virtual pad
+under the dummy video driver with SDL 2.0.18 or later.
 
 ## Run without a display or native SDK
 

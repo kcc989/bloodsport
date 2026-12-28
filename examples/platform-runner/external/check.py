@@ -91,8 +91,24 @@ def record(path, timing=False, live=False):
         wait("Live · 0/0 · Beat [1-9]")
         if live:
             key(ord("k"))
+            key(ord("j"),(1,))
+            wait("Live · 1/0")
+            key(0x20,(1,))
+            wait("Suspended · 1/1 · Beat 0")
+            # A held Space can emit repeated keydown events on X11.
+            until=time.monotonic()+1.25
+            while time.monotonic()<until:
+                tree=sp.check_output(["xwininfo","-root","-tree"],text=True,timeout=2)
+                assert "Pulse · Suspended" in tree,tree
+                time.sleep(.04)
+            key(0x20,(0,))
+            key(ord("j"),(0,))
+            x.XResizeWindow(display,window,390,620)
+            focus(1)
+            focus(window)
             key(ord("j"))
-            wait("Live · 1/1")
+            key(0x20)
+            wait("Live · 1/1 · Beat [1-9]")
             key(0xff1b)
             stdout,stderr = app.communicate(timeout=5)
             assert app.returncode==0 and b"Live 1/1" in stdout and b"No recording saved" in stdout,stderr
@@ -134,6 +150,61 @@ def replay(path, valid=True):
         assert run.returncode == 0 and run.stdout == b"Replay 2/2\n", run
     else:
         assert run.returncode and not run.stdout,run
+
+
+def mobile(browser,url,path):
+    page=browser.new_page(has_touch=True,is_mobile=True,device_scale_factor=2,
+                          viewport={"width":360,"height":740})
+    page.set_default_timeout(5000)
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    page.add_init_script("""window.pad={index:0,id:"fixture",connected:true,mapping:"standard",
+      axes:[],buttons:[{pressed:false}]};
+      navigator.getGamepads=()=>{if(window.denied)throw new DOMException("fixture","SecurityError");
+        return pad.connected?[pad]:[]};""")
+    page.goto(url)
+    page.tap("#start")
+    page.get_by_text("South button",exact=False).wait_for()
+    canvas=page.locator("canvas")
+    def sized():
+        page.wait_for_function("""()=>{
+          const c=document.querySelector("canvas");
+          return c.width===c.clientWidth*2 && c.height===c.clientHeight*2 &&
+            document.documentElement.scrollWidth<=innerWidth;
+        }""")
+    sized()
+    canvas.tap()
+    page.get_by_text("Live · 1/1",exact=False).wait_for()
+    page.evaluate("pad.buttons[0].pressed=true")
+    page.get_by_text("Live · 2/1",exact=False).wait_for()
+    page.keyboard.press("k")
+    page.evaluate("pad.connected=false")
+    page.get_by_text("Live · 2/2",exact=False).wait_for()
+    with page.expect_download() as download:
+        page.tap("#download")
+    download.value.save_as(path)
+    replay(path)
+    page.set_viewport_size({"width":740,"height":360})
+    sized()
+    page.evaluate("denied=true")
+    canvas.focus()
+    page.get_by_text("Pad access denied",exact=False).wait_for()
+    page.keyboard.down("k")
+    page.get_by_text("Live · 3/2",exact=False).wait_for()
+    page.tap("#pause")
+    page.keyboard.up("k")
+    page.get_by_text("Paused · 3/3 · Beat 0",exact=False).wait_for()
+    canvas.tap()
+    page.keyboard.press("k")
+    page.tap("#pause")
+    page.get_by_text("Live · 3/3",exact=False).wait_for()
+    canvas.tap()
+    page.get_by_text("Live · 4/4",exact=False).wait_for()
+    page.tap("#stop")
+    page.get_by_text("Stopped").wait_for()
+    assert not errors,errors
+    page.close()
+    print("Mobile touch, pad disconnect, denied access, rotation, explicit resume and replay passed")
 
 
 with tempfile.TemporaryDirectory(dir=".") as tmp:
@@ -232,7 +303,13 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         page.reload()
         page.get_by_text("Local file reads unavailable").wait_for()
         assert page.is_disabled("#config")
+        page.click("#start")
+        page.keyboard.press("k")
+        page.get_by_text("K · Live · 1/1",exact=False).wait_for()
+        assert page.is_disabled("#replay")
+        page.click("#stop")
         assert not errors,errors
+        mobile(browser,f"http://127.0.0.1:{server.server_port}",folder/"mobile.bsic")
         browser.close()
         server.shutdown()
     print("SDL and Chromium live, pause, resume, checked exports and both replay directions passed")
