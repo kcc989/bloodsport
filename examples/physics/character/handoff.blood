@@ -1,0 +1,126 @@
+namespace motion_demo
+
+priv fn lift_track(node:u64,angle:f32) -> bloodshot.SkinTrack {
+    bloodshot.SkinTrack { node,rotation:true,scale:false,step:false,keys:[
+        bloodshot.SkinKey { time:0.0,value:bloodshot.v3(0.0,0.0,0.0),w:1.0 },
+        bloodshot.SkinKey { time:1.0,value:bloodshot.v3(0.0,0.0,std.f32.sin(angle*0.5)),w:std.f32.cos(angle*0.5) }
+    ] }
+}
+
+priv fn linkage() -> bloodshot.SkinAsset {
+    let down = bloodshot.Transform3D.at(bloodshot.v3(0.0,-1.0,0.0))
+    bloodshot.SkinAsset {
+        mesh:bloodshot.Mesh3D {},order:[0,1,2,3],tangents:[],influences:[],duration:1.0,
+        joints:[bloodshot.SkinJoint { node:2 },bloodshot.SkinJoint { node:1 },bloodshot.SkinJoint { node:0 }],
+        nodes:[
+            bloodshot.SkinNode { local:bloodshot.Transform3D {},rotation_track:.Some(0) },
+            bloodshot.SkinNode { local:down,parent:.Some(0),rotation_track:.Some(1) },
+            bloodshot.SkinNode { local:down,parent:.Some(1),rotation_track:.Some(2) },
+            bloodshot.SkinNode { local:down,parent:.Some(2) }
+        ],
+        tracks:[lift_track(0,0.45),lift_track(1,-0.25),lift_track(2,0.35)]
+    }
+}
+
+priv fn vec3(v:physics.Vector) -> bloodshot.V3 { bloodshot.v3(v.x,v.y,v.z) }
+
+priv fn handoff(w:physics.World,hz:u32,tip:f32,mut out:[f32])
+    -> bool needs { physics.Solver } fails { std.NotFound,animation.SkinError } {
+    if !w.configure(physics.SolverSettings { iterations:12 }) { return false }
+    let origin = physics.Vector { x:0.4,y:3.0 }
+    let model = animation.LocalPose { translation:vec3(origin) }
+    let pivot = w.add(physics.Description { motion:.Fixed,position:origin.clone(),shape:.Ball { radius:0.05 } }).get()?
+    let asset = linkage()
+    let offset = animation.LocalPose { translation:bloodshot.v3(0.0,-0.5,0.0) }
+    let bindings = Vec.with_capacity<physical_pose.Binding>(3)
+    for i in 0u64..3u64 {
+        let body = w.add(physics.Description { motion:.PositionKinematic,
+            position:physics.Vector { x:origin.x,y:origin.y-0.5-i.to_f32() },
+            shape:.Box { half:physics.Vector { x:0.07,y:0.49,z:0.07 } },
+            material:physics.Material { mass:.Kilograms { value:if i==2 { tip } else { 1.0 } } } }).get()?
+        bindings.push(physical_pose.Binding { node:i,body,offset })
+    }
+    let rig = physical_pose.bind(asset,bindings).get()?
+    let authored = [offset;4]
+    let draw = [offset;4]
+    let world = [bloodshot.Transform3D {};4]
+    let palette = [bloodshot.Transform3D {};3]
+    let dt = 1.0f32/hz.to_f32()
+    for tick in 0u32..(4*hz) {
+        let k = 16*tick.to_u64()
+        let time = (tick+1).to_f32()/hz.to_f32()
+        animation.sample_locals(asset,time,mut authored)?
+        if tick<hz {
+            let targets = rig.targets(model,authored).get()?
+            for row in targets {
+                if !w.set_target(row.body,row.pose.position,row.pose.rotation) { return false }
+            }
+        }
+        if !w.step(dt,1) { return false }
+        if tick+1==hz {
+            let previous = pivot
+            for b in bindings {
+                let before = w.capture(b.body).get()?
+                if !w.release_motion(b.body) { return false }
+                let after = w.capture(b.body).get()?
+                if vec3(before.position).sub(vec3(after.position)).length()>0.000001
+                    || vec3(before.linear).sub(vec3(after.linear)).length()>0.000001
+                    || vec3(before.angular).sub(vec3(after.angular)).length()>0.000001
+                    || before.rotation.z!=after.rotation.z || before.rotation.w!=after.rotation.w { return false }
+                let hinge = w.attach_axis(previous,b.body,physics.AxisJoint { kind:.Hinge,axis:physics.Vector { z:1.0 },
+                    left_anchor:physics.Vector { y:if b.node==0 { 0.0 } else { -0.5 } },
+                    right_anchor:physics.Vector { y:0.5 } }).get()?
+                if !w.set_limits(hinge,-0.7,0.7) { return false }
+                previous=b.body
+            }
+        }
+        let solved = rig.locals(w,model,authored).get()?
+        animation.pose_skin(asset,solved,mut world,mut palette)?
+        let error = 0.0f32
+        let anchor = 0.0f32
+        let end = bloodshot.v3(0.0,0.0,0.0)
+        for b in bindings {
+            let frame = world[b.node]
+            let drift = frame.origin.sub(end).length()
+            if drift>anchor { anchor=drift }
+            let center = frame.point(offset.translation).add(model.translation)
+            let state = w.capture(b.body).get()?
+            let mismatch = center.sub(vec3(state.position)).length()
+            if mismatch>error { error=mismatch }
+            end=frame.point(bloodshot.v3(0.0,-1.0,0.0))
+            let q = state.rotation
+            let actual = bloodshot.RigidQuat { x:q.x,y:q.y,z:q.z,w:q.w }.to_transform(vec3(state.position))
+            let bottom = actual.point(offset.translation).sub(model.translation)
+            if end.sub(bottom).length()>0.00001 { return false }
+            out[k+b.node*2]=end.x
+            out[k+b.node*2+1]=end.y
+        }
+        if end.sub(world[3].origin).length()>0.00001 { return false }
+        // Fade only the output pose. The world remains dynamic.
+        let weight = if time>3.5 { (time-3.5)*2.0 } else { 0.0f32 }
+        animation.blend_locals(solved,authored,weight,[],mut draw)?
+        animation.pose_skin(asset,draw,mut world,mut palette)?
+        for i in 0u64..3u64 {
+            out[k+6+2*i]=world[i+1].origin.x
+            out[k+7+2*i]=world[i+1].origin.y
+        }
+        out[k+12]=error
+        out[k+13]=anchor
+        out[k+14]=vec3(w.velocity(bindings[2].body).get()?).length()
+        out[k+15]=weight
+    }
+    true
+}
+
+@export("pose_trace")
+pub fn pose_trace(hz:u32,tip:f32,mut out:[f32]) -> u32 {
+    if (hz!=30 && hz!=60 && hz!=120) || !(tip>=0.5 && tip<=10.0) || out.len()!=64*hz.to_u64() { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
+            let ok = try { handoff(w,hz,tip,mut out)? } catch { _ => false }
+            if !w.close() || !ok { return 0 }
+            4*hz
+        } catch { _ => 0u32 }
+    }
+}
