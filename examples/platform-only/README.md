@@ -1,5 +1,7 @@
 # Platform and input proof
 
+See [desktop smoke checks](DESKTOP.md) for Windows x64, macOS arm64 and Linux.
+
 See [viewport mapping](viewport/) for aspect fitting, display scaling and pointer hit tests.
 
 See [input pressure, drain policies and replay measurements](BURSTS.md).
