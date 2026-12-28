@@ -328,6 +328,9 @@ def main():
     reduce.add_argument("--seed", type=int)
     reduce.add_argument("--preset")
     reduce.add_argument("--allow-tuning", action="store_true")
+    reduce.add_argument("--visual-only", action="store_true", help="diagnose matching public trials without deletion")
+    reduce.add_argument("--mask", type=Path, help="visual-only binary PNG, white includes")
+    reduce.add_argument("--channel-tolerance", type=int, default=0, help="visual-only channel tolerance (0..8)")
     reduce.add_argument("--pixels", action="store_true", help="retain selected reduced sweep frames and diffs")
     reduce.add_argument("--edge-tolerance", type=int, default=0, help="diagnose shared edges only (0..8)")
     reduce.add_argument("--verify", type=Path, help="repeat and verify a saved paired reduction")
@@ -383,7 +386,8 @@ def dispatch(args, parser):
             import sweep_reduce
             return sweep_reduce.run(args)
         if any(x is not None for x in (args.roots, args.suite, args.seed, args.preset, args.verify)) or (
-                args.allow_tuning or args.pixels or args.edge_tolerance):
+                args.allow_tuning or args.pixels or args.edge_tolerance or args.visual_only or args.mask
+                or args.channel_tolerance):
             raise ValueError("paired options require --sweeps")
         args.attempts = 24 if args.attempts is None else args.attempts
         args.timeout_ms = 2000 if args.timeout_ms is None else args.timeout_ms
@@ -441,7 +445,7 @@ def dispatch(args, parser):
                               play_profile="bloodsport.play-profile.1",
                               record_protocol="bloodsport.record.1", sweep_protocol="bloodsport.sweep.1",
                               sweep_compare="bloodsport.sweep-compare.1",
-                              sweep_reduction="bloodsport.sweep-reduction.1",
+                              sweep_reduction="bloodsport.sweep-reduction.1", sweep_visual="bloodsport.sweep-visual.1",
                               public_objects=dict(limit=16, fields=16, presets=32,
                                   components=16, diff=True), sequence_protocol="bloodsport.sequence.1",
                               pipeline_players=sorted(pipelined), session_export="bloodsport.session-export.1",

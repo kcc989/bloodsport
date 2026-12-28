@@ -385,3 +385,64 @@ A tolerance result alone cannot identify a driver as the cause.
 Run `python3 tools/cli/test_sweep_reduce.py` to test both hosts, a
 color-only recovery frame, a changed metric with identical pixels,
 receipt tampering, bounded edge tolerance and a repaired rebuild.
+
+## Diagnose a render-only change
+
+Choose `reduce --visual-only` when a trial's public timeline and
+observation hashes agree but its rendered output may have changed.
+This mode keeps every action in the selected trial. It checks the
+original captures against freshly decoded pixels before applying the
+comparison policy. It does not search shorter sequences.
+
+Use independently built graphics starters under `old` and `new`. From
+their parent directory, with absolute CLI and demo paths, record each
+side using the renderer-aware adapter. Here both builds use native
+offscreen readback. Set `host=web` and repeat for Chromium WebGPU.
+
+```sh
+host=native
+suite="$demo/timeline-suite.json"
+adapter="$demo/visual-$host"
+for side in old new; do
+  (cd "$side" && "$cli" record --suite "$suite" --adapter "$adapter" \
+    --sweep "$demo/timeline.json" --allow-tuning --output "run-$host")
+done
+set -- --visual-only --sweeps "old/run-$host" "new/run-$host" \
+  --roots old new --suite "$suite" --adapter "$adapter" \
+  --seed 5 --preset medium --allow-tuning
+"$cli" reduce "$@" --output "diagnosis-$host"
+"$cli" reduce "$@" --verify "diagnosis-$host/reduction.json" --output "repeat-$host"
+```
+
+Each adapter must provide a stable `provenance.renderer` object with
+nonempty string entries `api`, `adapter` and `runtime`. Include other
+relevant version strings if available. Native reports the observed
+wgpu adapter, type and library digest. Chromium reports the page's
+WebGPU adapter and browser version. The CLI checks provenance against
+each recording and requires matching renderer identity across the pair.
+It exports the identity digest only. Different builds can use different
+shaders or application binaries. Re-record after adapter changes. A
+renderer label alone cannot establish why pixels changed.
+
+* Default comparison covers the entire frame with zero tolerance.
+  Use `--mask include.png` for a same-size binary grayscale PNG up to
+  8 MiB. White includes pixels. Black excludes pixels and blanks that
+  area in the new evidence images. Original sweep images stay intact.
+* `--channel-tolerance 1` allows one level per RGBA channel. The range
+  is 0–8. Optional `--edge-tolerance` must exceed this setting and
+  applies only to shared edges under the existing edge budget.
+  Verification requires the same mask bytes and tolerances. Neither
+  setting relaxes source frame verification.
+* Read `diagnosis.first_exact` for the first selected tick and action
+  with an included pixel change, and `diagnosis.first_outside_policy`
+  for the first change beyond tolerance. At most three selected frames
+  in one trial of up to eight actions are checked. Unsampled ticks
+  remain unknown. Status is `different`, `within_tolerance`, `masked_only`
+  or `equal`. Exit 0 means diagnosis completed. Gate on the JSON status.
+  A mismatched recording or renderer fails without publishing evidence.
+
+Run `python3 tools/cli/test_sweep_visual.py` to build a color-only
+regression in both hosts. With seed 5 the triangle changes color on
+`near` at tick 3. Restricting the mask to the right side of the screen
+excludes that change. The test restores the original source, rebuilds,
+rejects the old receipt and confirms equality with fresh recordings.

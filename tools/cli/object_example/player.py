@@ -67,6 +67,7 @@ def native(request):
     from PIL import Image
     library = Path("native-build/libdraw.so").resolve(strict=True)
     history, state = [], None
+    provenance = dict(host="native", binary=hashlib.sha256(library.read_bytes()).hexdigest())
 
     def step(action):
         nonlocal state
@@ -80,11 +81,20 @@ def native(request):
             data = path.read_bytes()
         def capture(dest):
             with tempfile.TemporaryDirectory() as tmp:
-                raw, _ = failure_pixels.render(Path(tmp), Path.cwd() / "app", data, SIZE)
-                Image.frombytes("RGBA", SIZE, raw).save(dest)
+                raw, info = failure_pixels.render(Path(tmp), Path.cwd() / "app", data, SIZE)
+                if request["pin_renderer"]:
+                    renderer = dict(api="wgpu-native", adapter=info["renderer"], kind=info["adapter_type"],
+                                    runtime=info["files"]["libwgpu_native.so"])
+                    if provenance.setdefault("renderer", renderer) != renderer:
+                        raise ValueError("native renderer changed during recording")
+                    provenance["source"]["shader"] = info["files"]["geometry.wgsl.inc"]
+                if dest is not None:
+                    Image.frombytes("RGBA", SIZE, raw).save(dest)
+        if request["pin_renderer"] and len(history) == 1 and not os.getenv("BLOODSPORT_PLAY_FRAMES"):
+            capture(None)
         return values(sample["rows"][0]), capture
 
-    publish(request, step, dict(host="native", binary=hashlib.sha256(library.read_bytes()).hexdigest()))
+    publish(request, step, provenance)
 
 
 def web(request):
@@ -106,14 +116,18 @@ def web(request):
             row, png = page.evaluate("""cmd => [window.bloodsport.step(cmd),
                 document.querySelector('canvas').toDataURL().split(',')[1]]""", cmd)
             return values(row), lambda path: path.write_bytes(b64decode(png, validate=True))
-        publish(request, step, dict(host="Chromium " + browser.version,
-            binary=hashlib.sha256((site / "draw.wasm").read_bytes()).hexdigest()))
+        provenance = dict(host="Chromium " + browser.version,
+                          binary=hashlib.sha256((site / "draw.wasm").read_bytes()).hexdigest())
+        if request["pin_renderer"]:
+            provenance["renderer"] = dict(api="Chromium WebGPU", runtime=browser.version,
+                                          adapter=page.evaluate("window.bloodsport.renderer"))
+        publish(request, step, provenance)
         browser.close()
 
 
-def main(host, selection=False, sweep=False):
+def main(host, selection=False, sweep=False, pin_renderer=False):
     request = dict(commands=(line.strip() for line in sys.stdin)) if sys.argv[1:] == ["--interactive"] else json.load(sys.stdin)
     if request.get("start") or request.get("snapshot"):
         raise ValueError("replay from tick zero")
-    request.update(selection=selection, sweep=sweep)
+    request.update(selection=selection, sweep=sweep, pin_renderer=pin_renderer)
     (native if host == "native" else web)(request)
