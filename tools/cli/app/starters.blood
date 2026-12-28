@@ -96,8 +96,82 @@ priv fn starter(root: str, template: Template) -> Starter needs { std.sys.Fs } f
                 config: with_key(move config, "inputs", move inputs),
             }
         },
-        .Graphics | .Physics => fail problem("graphics and physics starters need Python"),
+        .Graphics => Starter {
+            files: [("$root/examples/draw/$name.blood", "app/$name.blood") for name in ["lib", "exports"]],
+            packages: ["packages/gfx"],
+            manifest: std.text.replace(read_text("$root/examples/draw/package.blood")?, "../../packages/", "../packages/"),
+            config: read_json("$cli/starters/graphics.json")?,
+        },
+        .Physics => {
+            let source = "$root/examples/interactive-platform"
+            Starter {
+                files: [
+                    ("$source/package.web", "app/package.native"), ("$source/scene.blood", "app/scene.blood"),
+                    ("$cli/scene_hooks.txt", "app/inspection.blood"), ("$root/backends/platform-web/host.js", "web/host.js"),
+                    ("$root/packages/bbox3d/reuse.json", "web/solver-reuse.json"),
+                ],
+                packages: ["packages/gfx", "packages/input", "packages/bbox3d", "packages/physics"],
+                manifest: read_text("$source/package.web")?,
+                config: read_json("$cli/starters/physics.json")?,
+            }
+        },
     }
+}
+
+/// `source` with `old` replaced. It must have `old` exactly `times` times, because the examples can change.
+priv fn swap(source: str, old: str, new: str, times: u64) -> str fails { Problem } {
+    let found: u64 = 0
+    for _ in source.split(old) { found += 1 }
+    if found != times + 1 { fail problem("host example changed at $old") }
+    std.text.replace(source, old, new)
+}
+
+/// The page of an example with the hooks that let the developer commands control it.
+priv fn hooked_page(page: str, physics: bool) -> str fails { Problem } {
+    let anchor = "<script type=\"module\">"
+    let out = swap(page, anchor, "$anchor\nimport {register} from \"./controls.js\";", 1)?
+    if physics {
+        out = swap(out, "    const events = [];", """
+                const control = register({app,adapter,target,canvas,ptr,
+                  clock:()=>({tick,held}), setClock:s=>{tick=s.tick; held=s.held;}});
+                const events = [];
+            """, 1)?
+        out = swap(out, "Math.min(8, Math.floor(debt))", "control.steps(Math.min(8, Math.floor(debt)))", 1)?
+        return swap(out, "requestAnimationFrame(frame)", "control.schedule(frame)", 3)?
+    }
+    out = swap(out, "  let pointer, request;", """
+          let pointer, request;
+          const control = register({app,adapter,target,canvas,
+            pointer:() => pointer, resetPointer:value => { pointer = value; }});
+        """, 1)?
+    out = swap(out, "requestAnimationFrame(pump)", "control.schedule(pump)", 1)?
+    swap(out, "  pump();", "  control.schedule(pump);", 1)?
+}
+
+/// Adds the browser host to a new project and returns the names of its files.
+priv fn create_site(root: str, folder: str, starter: Starter, physics: bool) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
+    let example = if physics { "interactive-platform" } else { "draw" }
+    write_text("$folder/web/index.html", hooked_page(read_text("$root/examples/$example/index.html")?, physics)?)?
+    let rule = at(starter.config, ["reload"])?
+    let content = facts([
+        ("schema", word(text(rule, "schema"))), ("snapshot", word(text(rule, "snapshot"))), ("fields", facts([("scale", count(1))])),
+    ])
+    write_text("$folder/web/content.json", "${std.json.encode_pretty(content)}\n")?
+    let revision = ""
+    for line in read_text("$root/vendor/bloodshot.lock")?.split("\n") {
+        if line.starts_with("revision=") { revision = line["revision=".len()..line.len()].clone() }
+    }
+    write_text("$folder/web/SOURCE.txt", "geometry.wgsl.inc from Bloodshot src/linux at $revision\n")?
+    let names: Vec<str> = ["index.html", "content.json", "SOURCE.txt"]
+    for (source, name) in [
+        ("tools/cli/host.js", "controls.js"), ("backends/gfx-web/triangle.js", "triangle.js"), ("vendor/bloodshot/LICENSE", "LICENSE"),
+        ("vendor/bloodshot/THIRD-PARTY-NOTICES.md", "THIRD-PARTY-NOTICES.md"),
+        ("vendor/bloodshot/src/linux/geometry.wgsl.inc", "geometry.wgsl.inc"),
+    ] {
+        copy_text("$root/$source", "$folder/web/$name")?
+        names.push(name.clone())
+    }
+    ["web/$name" for name in names]
 }
 
 priv fn blood_files(folder: str) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
@@ -125,10 +199,11 @@ priv fn create(root: str, folder: str, template: Template) -> str needs { std.sy
         write_text(std.path.join(folder, "content.json"), "${std.json.format_pretty(content) ?? content}\n")?
         sources.push("content.json")
     }
+    if template is .Graphics | .Physics { sources.append_move(create_site(root, folder, starter, template is .Physics)?) }
     let members: Vec<str> = ["app"]
     for package in starter.packages {
         members.push(package.clone())
-        for name in copy_sources("$root/$package", "$folder/$package")? { sources.push("$package/$name") }
+        for name in copy_package("$root/$package", "$folder/$package")? { sources.push("$package/$name") }
     }
     write_text(std.path.join(folder, "workspace.blood"), workspace_manifest(members))?
     sources.sort()

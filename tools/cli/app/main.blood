@@ -97,7 +97,7 @@ priv enum Verb {
         timeout_ms: Option<u64>,
         @cli.Command(help: "Trusted external v2 program")
         adapter: Option<str>,
-        @cli.Command(help: "Web loopback port, by default any free port (Python)", default: "0")
+        @cli.Command(help: "Web loopback port, by default any free port", default: "0")
         port: u64,
         @cli.Command(help: "Work on a copy of the declared project sources")
         isolated: bool,
@@ -124,12 +124,12 @@ priv enum Verb {
         @cli.Command(help: "Project directory", value_name: "DIR")
         project: Option<str>,
     },
-    /// Probe the tools that build a project. Browser projects: Python
+    /// Probe the tools that build a project.
     Doctor {
         @cli.Command(help: "Project directory", value_name: "DIR")
         project: str,
     },
-    /// Export a program, web site or Linux host library. Browser projects: Python
+    /// Export a program, web site or native library
     Build {
         @cli.Command(help: "Project directory", value_name: "DIR")
         project: str,
@@ -471,20 +471,16 @@ priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
 priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
     match verb {
         .Api { guide, .. } => !guide,
-        .New { template, kit, recorder, .. } => {
-            let web = template_named(template) is .Some(.Graphics | .Physics)
-            kit.is_none() && !recorder && !web
-        },
+        .New { kit, recorder, .. } => kit.is_none() && !recorder,
         .Check { .. } => true,
-        .Test { project, .. } => !(peek(project) is .Some(.Browser)),
-        .Run { project, .. } => !(peek(project) is .Some(.Browser)),
+        .Test { .. } | .Run { .. } | .Doctor { .. } | .Build { .. } | .Bench { .. } => true,
         .Replay { .. } => true,
         .Describe { project } => project.is_some(),
         .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
         .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
         .Inspect { .. } | .ExportSession { .. } | .Manifolds { .. } | .Schema { .. } | .Sample { .. } | .Record { .. } | .Capture { .. } | .Compare { .. } => true,
         .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
-        .Doctor { .. } | .Build { .. } | .Bench { .. } | .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
+        .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
     }
 }
 
@@ -577,7 +573,7 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             if timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
         },
         // A build only names its target when the other target cannot work.
-        .Build { output, .. } => out.append_move(["--target", "native", "--output", absolute(output)?]),
+        .Build { output, target, .. } => out.append_move(["--target", target.clone() ?? "native", "--output", absolute(output)?]),
         .Fuzz { seed, cases, steps, timeout_ms, .. } => out.append_move([
             "--seed", seed.clone(), "--cases", "$cases", "--steps", "$steps", "--timeout-ms", "$timeout_ms",
         ]),
@@ -626,7 +622,7 @@ priv fn add_path(mut out: Vec<str>, option: str, path: Option<str>) needs { std.
 
 /// Runs one command on a copy of the declared sources of `project`.
 priv fn answer_isolated(root: str, verb: Verb, project: Option<str>) -> Option<str> needs {
-    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
     let .Some(path) = project else { fail problem("isolated execution requires --project") }
     // A stop signal must not leave the copy behind.
@@ -641,7 +637,7 @@ priv fn answer_isolated(root: str, verb: Verb, project: Option<str>) -> Option<s
 
 /// Runs one command on `project` and returns the text for standard output, if it has one.
 priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs {
-    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
     match verb {
         .Api { workspace, package, symbol, search, examples, limit, .. } => {
@@ -659,6 +655,8 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             .None
         },
         .Test { scenario, record, evidence, on_failure, .. } => {
+            let web = peek(project) is .Some(.Browser)
+            if web && scenario.is_some() { fail needs_stdio(WEB_COMMANDS) }
             if scenario is .Some(chosen) {
                 if project.is_none() || chosen == "" { fail misuse("a named scenario requires --project") }
                 let outputs = Outputs { record: record.clone(), evidence: evidence.clone(), on_failure: on_failure.clone() }
@@ -667,18 +665,24 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             if record.is_some() || evidence.is_some() || on_failure.is_some() {
                 fail misuse("scenario recording requires --scenario")
             }
-            verify(root, "test", project)?
+            if web { test_browser(project ?? "")? } else { verify(root, "test", project)? }
             .None
         },
         .Play { adapter, suite, scenario, evidence, assertions, record, on_failure } => .Some(play(root, PlayOptions {
             adapter: adapter.clone(), suite: suite.clone(), scenario: scenario.clone(), assertions: assertions.clone(),
             outputs: Outputs { record: record.clone(), evidence: evidence.clone(), on_failure: on_failure.clone() },
         })?),
-        .Run { example, inputs, record, live, adapter, timeout_ms, .. } => {
+        .Run { example, inputs, record, live, adapter, timeout_ms, port, .. } => {
             if project.is_some() == example.is_some() { fail misuse("use one of --project and --example") }
             if project is .Some(folder) && peek(project) is .Some(.Native) {
                 if adapter.is_some() { fail problem("project supplies its own entry point") }
                 run_native(folder, inputs.is_some() || record.is_some() || live.is_some(), timeout_ms)?
+                return .None
+            }
+            if project is .Some(folder) && peek(project) is .Some(.Browser) {
+                if adapter.is_some() || inputs.is_some() || record.is_some() || live.is_some() { fail needs_stdio(WEB_COMMANDS) }
+                if timeout_ms.is_some() { fail needs_stdio("use audit --backend web for bounded browser trials") }
+                run_browser(folder, port)?
                 return .None
             }
             let source = find_source(root, project, example ?? "", adapter)?
@@ -872,7 +876,7 @@ priv fn absolute(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError 
     if std.path.is_abs(path) { path.clone() } else { std.path.join(std.sys.Fs.resolve(".")?, path) }
 }
 
-priv fn run(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn run(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
     // The launcher names this checkout.
     let root = std.sys.Env.var("BLOODSPORT_ROOT") ?? "."
     let command = name(options.command)

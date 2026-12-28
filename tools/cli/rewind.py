@@ -15,7 +15,7 @@ from adapters import canonical
 from diagnose import digest, write
 import explorer
 import diagnostics
-from portable_build import WASM
+from portable_build import SYSTEM, WASM
 from host_diagnosis import DRIVER
 import parity
 import portable
@@ -30,7 +30,7 @@ FILES = ("solver.bin", "state.json", "inputs.json", "observations.json")
 def verify_receipt(build, backend, config):
     """Check only fixed local paths. A receipt detects drift, not malicious builds."""
     native = backend == "native"
-    target = platform.machine() + "-linux" if native else WASM
+    target = f"{platform.machine()}-{SYSTEM}" if native else WASM
     path = build / "solver-build.json"
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:

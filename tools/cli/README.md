@@ -28,17 +28,13 @@ with its linker:
 | Command | In Blood | Still in Python 3.10+ |
 | --- | --- | --- |
 | `api` | Packages, examples, search and symbols | `--guide` |
-| `new` | `minimal`, `observable`, `decisions` and `rail` | `graphics`, `physics`, `--kit`, `--recorder` |
-| `check` | Built-in examples and projects | None |
-| `test` | Built-in examples and projects, `--scenario` with its options | Browser projects |
-| `run` | Native and observable projects, built-in examples, `--adapter` | Browser projects |
+| `new` | All templates | `--kit`, `--recorder` |
 | `describe` | `--project` | The list of all registrations |
-| `doctor`, `build`, `bench` | Native and observable projects | Browser projects |
 | `seek` | Native and observable projects | Browser projects |
 | `audit` | Observable projects | Browser projects, `--runtime` with its options |
 | `diagnose` | Observable projects, `--recorded` | Two projects with browser and native hosts |
 | `reduce` | `--bundle` | `--sweeps` with its options |
-| `replay`, `inspect`, `fuzz`, `session`, `play` | All | None |
+| `check`, `test`, `run`, `doctor`, `build`, `bench`, `replay`, `inspect`, `fuzz`, `session`, `play` | All | None |
 | `diff`, `summarize`, `scenario`, `sample`, `schema`, `record`, `compare`, `capture`, `export-session`, `manifolds` | All | None |
 
 All other commands are in [`commands.py`](commands.py). Both programs use the
@@ -672,10 +668,13 @@ the physics scene. Ctrl-C stops the server. Set `--port 8080` to pin the
 port. Only the built site is served. Everything under `web/` is public.
 `doctor` reports tool probes as JSON and exits nonzero for missing tools.
 It cannot predict linker compatibility or GPU support.
-`test` runs native Blood tests and builds the Linux library. The optional
+`test` runs native Blood tests and builds the native library. The optional
 `python3 tools/cli/test_portable.py` additionally needs Pillow, Playwright
 and Chromium (`CHROMIUM` overrides /usr/bin/chromium). It generates both
 apps outside the checkout and checks actual canvas pixels with SwiftShader.
+
+Native builds work on Linux and macOS. The library is always named
+`lib<module>.so`, so that the test players find it on both systems.
 
 Web exports include the Bloodshot MIT shader, source revision and notices.
 The physics project ships the source of the solver, bbox3d, with its license. Review third-party license obligations
@@ -702,7 +701,7 @@ No CLI registration executes shell commands.
 
 The physics starter has the same form. Its application owns IDs and steps in
 `app/scene.blood` and closes the world. The solver is part of `scene.wasm` and
-of the Linux library. Keep package dependencies in sync in `app/package.blood`
+of the native library. Keep package dependencies in sync in `app/package.blood`
 (web) and `app/package.native` (Linux). The latter omits WASM linker flags.
 
 ## Reload tuning and content between commands

@@ -1,83 +1,11 @@
-"""Build application-owned web hosts and Linux libraries from local sources."""
+"""Build and serve browser projects for the commands that control a page. app/browser.blood has the others."""
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-import json
-import os
-from pathlib import Path
-import platform
-import shutil
-import subprocess
-import sys
 
-import hosts
-import diagnostics
-from portable_build import build, verify
+from portable_build import build  # noqa: F401
 
-ROOT = Path(__file__).resolve().parents[2]
 HOSTS = ("graphics", "physics")
 PROTOCOL = "webgpu.v1"
-
-
-def create(folder, template, sources=ROOT):
-    physics = template == "physics"
-    source = ROOT / "examples" / ("interactive-platform" if physics else "draw")
-    app = folder / "app"
-    web = folder / "web"
-    web.mkdir()
-    if physics:
-        shutil.copy(source / "package.web", app / "package.blood")
-        manifest = (source / "package.web").read_text()
-        (app / "package.native").write_text("".join(
-            line for line in manifest.splitlines(True) if "common: Link" not in line))
-        shutil.copy(source / "scene.blood", app)
-        shutil.copy(sources / "backends/platform-web/host.js", web)
-        shutil.copy(sources / "packages/bbox3d/reuse.json", web / "solver-reuse.json")
-        if sources != ROOT:
-            shutil.copyfile(Path(__file__).with_name("portable_build.py"), folder / "build.py")
-    else:
-        for file in ("lib.blood", "exports.blood"):
-            shutil.copy(source / file, app)
-        prefix = "../packages/" if sources == ROOT else "../sdk/packages/"
-        manifest = (source / "package.blood").read_text().replace("../../packages/", prefix)
-        (app / "package.blood").write_text(manifest)
-    hooks = hosts.install(source, web, physics)
-    shutil.copy(sources / "backends/gfx-web/triangle.js", web)
-    for file in ("LICENSE", "THIRD-PARTY-NOTICES.md", "src/linux/geometry.wgsl.inc"):
-        shutil.copy(sources / "vendor/bloodshot" / file, web)
-    pins = dict(line.split("=", 1) for line in (sources / "vendor/bloodshot.lock").read_text().splitlines())
-    (web / "SOURCE.txt").write_text(
-        f"geometry.wgsl.inc from Bloodshot src/linux at {pins['revision']}\n")
-    return (["packages/gfx"] + (["packages/input", "packages/bbox3d", "packages/physics"] if physics else []),
-            dict(name=template, entry="launch" if physics else "draw", protocol=PROTOCOL,
-                 module="scene" if physics else "draw", solver=physics, **hooks))
-
-
-def doctor(config, folder=None):
-    """Probe the tools of a browser project. The Blood program has the other projects."""
-    checks = {}
-    def probe(key, command, expected=""):
-        try:
-            result = subprocess.check_output(command, text=True, stderr=subprocess.STDOUT, timeout=10, cwd=folder)
-            checks[key] = dict(ok=expected in result, detail=result.strip()[:300])
-        except (OSError, subprocess.SubprocessError) as error:
-            checks[key] = dict(ok=False, detail=str(error))
-
-    probe("blood", ["blood", "--version"], "blood 0.0.25 ")
-    probe("cc", [os.getenv("BLOOD_CC", "clang"), "--version"])
-    probe("wasm-ld", ["wasm-ld", "--version"])
-    if config["solver"] and "kit" in config:
-        try:
-            verify(folder, config)
-            checks["sdk"] = dict(ok=True, detail=config["kit"]["revision"])
-        except (OSError, ValueError, KeyError) as error:
-            checks["sdk"] = dict(ok=False, detail=str(error))
-    ok = all(check["ok"] for check in checks.values())
-    print(json.dumps(dict(ok=ok, tools=checks, platform=platform.system(),
-                          runtime="WebGPU browser required, untested")))
-    if not ok:
-        diagnostics.note("probe_failed", "Repair failed dependencies and repeat doctor.",
-                         tools={k: v["detail"] for k, v in checks.items() if not v["ok"]})
-        raise SystemExit(1)
 
 
 def server(folder, port, content=None):
@@ -107,12 +35,3 @@ def server(folder, port, content=None):
     if not 0 <= port <= 65535:
         raise ValueError("invalid port")
     return ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, directory=str(folder)))
-
-
-def serve(folder, port, content):
-    with server(folder, port, content) as host:
-        print(f"http://127.0.0.1:{host.server_port}/", flush=True)
-        try:
-            host.serve_forever()
-        except KeyboardInterrupt:
-            pass

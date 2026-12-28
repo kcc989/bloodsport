@@ -119,12 +119,12 @@ test "Python keeps the forms that did not move" {
         write_text("/tuned.json", r#"{"format":"bloodsport.headless.v2","trace_schema":{"presets":{}}}"#)?
         write_text("/new.json", r#"{"format":"bloodsport.headless.v2"}"#)?
         for line in [
-            "api", "new app", "new app --template rail", "check", "check --project /web", "test --project /traced",
+            "api", "new app", "new app --template rail", "build --project /web --output o", "check", "check --project /web", "test --project /traced",
             "test --project /traced --scenario s --record r", "run --project /native", "run --project /native --timeout-ms 500", "run --project /missing", "new",
             "run --unknown", "run", "run --project /traced --timeout-ms 500", "run --example dispatch --live s",
             "run --example app --adapter ./app", "replay /new.json --from-tick -1", "replay /missing",
             "run --example platformer", "replay /old.json", "check --isolated --project /web", "run --isolated",
-            "replay /new.json --isolated", "describe --project /web", "doctor --project /native", "bench --project /missing",
+            "replay /new.json --isolated", "describe --project /web", "doctor --project /native", "new app --template physics", "test --project /web", "test --isolated --project /web", "doctor --project /web", "bench --project /web", "run --project /web", "bench --project /missing",
             "build --project /traced --output o", "fuzz --project /traced --seed 1", "diff a b", "summarize a b",
             "test --project /traced --scenario s --evidence e --on-failure f", "play --adapter a --suite s --scenario n",
             "seek --project /traced --objective o --output r --interactive", "diagnose --recorded a b --select s --inputs i --output o",
@@ -136,10 +136,10 @@ test "Python keeps the forms that did not move" {
             "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /web --timeline --receipt r --select s", "inspect /new.json --object o", "replay /tuned.json --allow-tuning", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
-            "api --guide", "new app --kit k", "new app --template physics", "describe",
-            "test --project /web", "test --isolated --project /web", "doctor --project /web", "seek --project /web --objective o --output r", "diagnose /hosts /hosts --select s --inputs i --output o", "bench --project /web", "run --project /web",
+            "api --guide", "new app --kit k", "describe",
+            "seek --project /web --objective o --output r", "diagnose /hosts /hosts --select s --inputs i --output o",
             "reduce --sweeps a b --adapter x --output o", "audit --project /web --output o", "audit --project /traced --output o --runtime",
-            "build --project /web --output o",
+            
         ] { assert route(line.split(" ")) == PYTHON }
     }
 }
@@ -876,5 +876,58 @@ test "a sweep plan must agree with its registration" {
     ] {
         let changed = with_member(plan, key, parse(value)?)
         assert try { let _ = open_sweep(changed, suite)?; false } catch { Problem { .. } => true }
+    }
+}
+
+priv fn status_of(line: str, site: Site) -> str needs { std.sys.Fs } {
+    let answer = answer_to(std.bytes.of_str("$line\r\nHost: x\r\n\r\n"), site)
+    let shown = std.text.from_utf8_lossy(answer.view_of())
+    shown[9..12].clone()
+}
+
+test "the web server shows only the files of its site" {
+    provide { std.sys.MemFs } {
+        save_new_in("/site", "index.html", "<p>")?
+        save_new_in("/site", "app.wasm", "code")?
+        save_new_in("/project", "content.json", "{}")?
+        save_new_in("/project", "secret.txt", "no")?
+        let site = Site { folder: "/site", content: .Some("/project/content.json") }
+        for path in ["/", "/index.html", "/app.wasm?v=1", "/content.json", "/%69ndex.html"] { assert status_of("GET $path HTTP/1.1", site) == "200" }
+        for path in ["/none", "/../project/secret.txt", "/%2e%2e/project/secret.txt", "//project/secret.txt", "project/secret.txt", "/.git", ""] {
+            assert status_of("GET $path HTTP/1.1", site) == "404"
+        }
+        assert status_of("POST / HTTP/1.1", site) == "501" && status_of("nonsense", site) == "400"
+        let answer = std.text.from_utf8_lossy(answer_to(std.bytes.of_str("HEAD /app.wasm HTTP/1.1\r\n\r\n"), site).view_of())
+        assert answer.contains("application/wasm") && answer.contains("Content-Length: 4") && !answer.ends_with("code")
+        write_text("/project/content.json", std.text.repeat("x", 70_000))?
+        assert status_of("GET /content.json HTTP/1.1", site) == "400"
+    }
+}
+
+test "a changed example page stops a new browser project" {
+    let page = "<script type=\"module\">\n  let pointer, request;\n  requestAnimationFrame(pump)\n  pump();"
+    let hooked = hooked_page(page, false)?
+    assert hooked.contains("import {register}") && hooked.contains("control.schedule(pump);") && !hooked.contains("requestAnimationFrame")
+    assert try { let _ = hooked_page("$page\n  pump();", false)?; false } catch { Problem { .. } => true }
+}
+
+test "an installed kit must match its checksums" {
+    provide { std.sys.MemFs } {
+        save_new_in("/app/sdk/gfx", "lib.blood", "code")?
+        save_new_in("/app/sdk", "sdk.lock.json", r#"{"revision":"r","archive_sha256":"a","requested":["gfx"]}"#)?
+        let lines = ""
+        for name in ["gfx/lib.blood", "sdk.lock.json"] { lines.push("${file_digest("/app/sdk/$name")?}  $name\n") }
+        save_new("/app/sdk/SHA256SUMS", lines)?
+        let kit = facts([
+            ("revision", word("r")), ("archive_sha256", word("a")), ("requested", words(["gfx"])),
+            ("selection_sha256", word(file_digest("/app/sdk/SHA256SUMS")?)),
+        ])
+        let config = facts([("solver", .Bool { value: true }), ("kit", kit)])
+        let project = Project { folder: "/app", name: "app", entry: "app", protocol: .Browser, config }
+        assert has_kit(project)
+        check_kit(project)?
+        save_new("/app/sdk/extra", "x")?
+        let message = try { check_kit(project)?; "" } catch { why => why.message.clone() }
+        assert message == "unexpected or changed SDK source: extra"
     }
 }

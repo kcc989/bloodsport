@@ -1,0 +1,188 @@
+/// Projects with a browser host: `bloodsport build`, `test`, `run` and `doctor` for them. A project
+/// from a source kit also has portable_build.py, which builds it without this program.
+namespace bs_cli
+
+priv const WASM: str = "wasm32-unknown-unknown"
+priv const TOOLCHAIN: str = "blood 0.0.25 "
+
+/// The refusal of a command that needs standard input and output.
+priv fn needs_stdio(message: str) -> Problem {
+    Problem { message: message.clone(), code: "unsupported_capability", details: facts([("protocol", word("webgpu.v1"))]) }
+}
+
+/// All files below `folder`, as names relative to it, in order. A link fails with `refusal`.
+priv fn files_below(folder: str, refusal: str) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
+    let kind = try { std.sys.Fs.stat(folder)?.kind } catch { e => fail unusable(e) }
+    if !(kind is .Dir) { fail problem(refusal.clone()) }
+    let out: Vec<str> = []
+    let folders: Vec<str> = [""]
+    while true {
+        let inside = try { folders.pop()? } catch { std.NotFound { .. } => break }
+        let entries = try { std.sys.Fs.list(std.path.join(folder, inside))? } catch { e => fail unusable(e) }
+        for entry in entries {
+            let name = if inside == "" { entry.name.clone() } else { std.path.join(inside, entry.name) }
+            match entry.kind {
+                .Dir => folders.push(name),
+                .File => out.push(name),
+                .Symlink | .Other => fail problem(refusal.clone()),
+            }
+        }
+    }
+    out.sort()
+    out
+}
+
+/// Copies the files `names` of `from` to `to`.
+priv fn copy_files(from: str, to: str, names: Vec<str>) needs { std.sys.Fs } fails { Problem } {
+    make_folder(to)?
+    for name in names { copy_bytes(std.path.join(from, name), std.path.join(to, name))? }
+}
+
+/// Whether one of the folders of the file `name` is called `folder`.
+priv fn is_inside(name: str, folder: str) -> bool { name.starts_with("$folder/") || name.contains("/$folder/") }
+
+priv fn copy_bytes(from: str, to: str) needs { std.sys.Fs } fails { Problem } {
+    make_folder(std.path.parent(to) ?? "/")?
+    try { let _ = std.sys.Fs.copy_file(from, to)? } catch { e => fail unusable(e) }
+}
+
+/// Whether the project has its solver from a source kit.
+priv fn has_kit(project: Project) -> bool { is_true(project.config, "solver") && project.config.get_view("kit").is_some() }
+
+priv fn is_true(value: std.json.Value, key: str) -> bool {
+    if value.get_view(key) is .Some(found) { found.as_bool() == Option.Some(true) } else { false }
+}
+
+/// Checks the installed sources of a kit before a compiler reads them.
+priv fn check_kit(project: Project) needs { std.sys.Fs } fails { Problem } {
+    let folder = std.path.join(project.folder, "sdk")
+    let kit = member(project.config, "kit")?
+    let sums = std.path.join(folder, "SHA256SUMS")
+    if !is_regular(sums) || file_digest(sums)? != text(kit, "selection_sha256") {
+        fail problem("missing or changed SDK checksums, reinstall from the trusted kit")
+    }
+    let expected: Map<str, str> = Map.new()
+    for line in read_text(sums)?.split("\n") {
+        if line == "" { continue }
+        if line.len() < 67 || line[64..66] != "  " { fail problem("invalid SDK checksums") }
+        expected.insert(line[66..line.len()].clone(), line[0..64].clone())
+    }
+    for name in files_below(folder, "unexpected SDK link")? {
+        if name == "SHA256SUMS" { continue }
+        if expected.lookup(name) != Option.Some(file_digest(std.path.join(folder, name))?) {
+            fail problem("unexpected or changed SDK source: $name")
+        }
+        let _ = expected.remove(name)
+    }
+    let missing: Option<str> = .None
+    for (name, _) in expected.entries() { if missing is .None || name < (missing ?? "") { missing = .Some(name.clone()) } }
+    if missing is .Some(name) { fail problem("missing SDK source: $name") }
+    let lock = read_json(std.path.join(folder, "sdk.lock.json"))?
+    for key in ["revision", "archive_sha256", "requested"] {
+        if !same(member(kit, key)?, member(lock, key)?) { fail problem("SDK identity differs from project registration") }
+    }
+}
+
+/// Builds a browser project into the new folder `out`: a web site, or a native library for tests.
+priv fn build_browser(project: Project, out: str, native: bool, tests: bool, watcher: std.sys.SignalWatcher) needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let kit = has_kit(project)
+    let version = ""
+    if kit {
+        check_kit(project)?
+        version = answer_of("blood", ["--version"], project.folder)?
+        if !version.starts_with(TOOLCHAIN) { fail problem("expected blood 0.0.25, found $version") }
+    }
+    let module = text(project.config, "module")
+    make_folder(out)?
+    if !native {
+        let public = std.path.join(project.folder, "web")
+        copy_files(public, out, files_below(public, "web directory cannot contain symlinks")?)?
+    }
+    let markers = if project.config.get_view("audit") is .Some(audit) { audit.get_view("subphases").is_some() } else { false }
+    let work = project.folder.clone()
+    let staged = native && (is_true(project.config, "solver") || markers)
+    if staged {
+        // The native manifest replaces the browser manifest in a copy.
+        work = std.path.join(out, "stage")
+        for name in ["app", if kit { "sdk" } else { "packages" }] {
+            let from = std.path.join(project.folder, name)
+            let found = files_below(from, "project sources cannot contain symlinks")?
+            copy_files(from, std.path.join(work, name), [file.clone() for file in found if !is_inside(file, "native")])?
+        }
+        copy_bytes(std.path.join(project.folder, "workspace.blood"), std.path.join(work, "workspace.blood"))?
+        copy_text(std.path.join(work, "app/package.native"), std.path.join(work, "app/package.blood"))?
+    }
+    if native && markers {
+        let folder = std.path.join(work, "app")
+        make_folder(std.path.join(folder, "native"))?
+        let compiler = std.sys.Env.var("BLOOD_CC") ?? "clang"
+        run_tool(compiler, ["-O2", "-fPIC", "-c", "markers.c", "-o", "native/markers.o"], folder, watcher)?
+        // Only GNU ar has the option for repeatable archives.
+        let flags = if std.os.linux() { "rcsD" } else { "rcs" }
+        run_tool("ar", [flags, "libbs_markers.a", "markers.o"], std.path.join(folder, "native"), watcher)?
+    }
+    if tests {
+        let ending = supervise(spawn("blood", ["test"], work)?, watcher)?
+        if ending.signal is .Some(signal) { fail interrupted(signal) }
+        if ending.status != 0 { fail refused("blood test failed with exit ${ending.status}", "test", ending.status) }
+    }
+    let args: Vec<str> = ["build", project.entry.clone(), "--emit", "cdylib"]
+    let binary = if native { "lib$module.so" } else { "$module.wasm" }
+    if native { args.append_move(["--emit-header", std.path.join(out, "$module.h")]) } else { args.append_move(["--target", WASM.clone()]) }
+    args.append_move(["-o", std.path.join(out, binary)])
+    run_compiler_aside(work, args, watcher)?
+    if kit {
+        let target = if native { "${answer_of("uname", ["-m"], project.folder)?}-${if std.os.linux() { "linux" } else { "macos" }}" } else { WASM.clone() }
+        let receipt = facts([
+            ("kit", member(project.config, "kit")?.to_owned()), ("tools", facts([("blood", word(version))])), ("target", word(target)),
+            ("application", facts([("name", word(binary)), ("sha256", word(file_digest(std.path.join(out, binary))?))])),
+        ])
+        save_new(std.path.join(out, "solver-build.json"), "${pretty(receipt)?}\n")?
+    }
+    if staged { try { std.sys.Fs.remove_tree(work)? } catch { e => fail unusable(e) } }
+}
+
+/// Runs a tool in `folder` with its output on standard error.
+priv fn run_tool(tool: str, args: Vec<str>, folder: str, watcher: std.sys.SignalWatcher) needs {
+    std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let child = start(tool, args, folder, .Capture, .None)?
+    let output = std.bytes.Bytes.new()
+    let outcome = try gather(mut child, mut output, watcher)
+    let status = finish(move child)?
+    try { std.sys.Stdio.write_err_bytes(output.view_of().to_vec())? } catch { e => fail unusable(e) }
+    if outcome? is .Some(signal) { fail interrupted(signal) }
+    if status != 0 { fail problem("$tool failed with exit $status") }
+}
+
+/// Builds the project and its tests, and keeps nothing.
+priv fn test_browser(path: str) needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let project = open_project(path)?
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    build_browser(project, "${scratch.path()}/tests", true, true, watcher)?
+}
+
+/// Builds the web site and serves it on this machine until a signal stops the command.
+priv fn run_browser(path: str, port: u64) needs {
+    std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let project = open_project(path)?
+    if port > 65535 { fail problem("invalid port") }
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let site = "${scratch.path()}/web"
+    build_browser(project, site, false, false, watcher)?
+    // A content edit in the project shows in the open page.
+    let content: Option<str> = .None
+    if project.config.get_view("reload").is_some() { content = .Some(std.path.join(project.folder, "web/content.json")) }
+    serve(Site { folder: site, content }, port.to_u16(), watcher)?
+}

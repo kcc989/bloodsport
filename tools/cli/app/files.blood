@@ -116,3 +116,16 @@ priv fn copy_sources(from: str, to: str) -> Vec<str> needs { std.sys.Fs } fails 
     }
     names
 }
+
+/// Copies the Blood sources and licenses of a package, and returns their names. A folder with its own
+/// manifest is another package.
+priv fn copy_package(from: str, to: str) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
+    let names = copy_sources(from, to)?
+    let entries = try { std.sys.Fs.list(from)? } catch { e => fail unusable(e) }
+    for entry in entries {
+        let folder = std.path.join(from, entry.name)
+        if !(entry.kind is .Dir) || exists(std.path.join(folder, "package.blood"))? { continue }
+        for name in copy_package(folder, std.path.join(to, entry.name))? { names.push("${entry.name}/$name") }
+    }
+    names
+}
