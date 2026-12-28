@@ -1,0 +1,23 @@
+namespace pulse
+
+@export("pulse_key")
+pub fn web_key(config:[u8]) -> i32 { key(config) }
+
+@export("pulse_beat")
+pub fn web_beat(config:[u8],start:u64,now:u64) -> u64 { beat(config,start,now) }
+
+@export("pulse_begin")
+pub fn web_begin(mut log:[u8]) -> u32 { begin(mut log) }
+
+@export("pulse_append")
+pub fn web_append(mut log:[u8],config:[u8],kind:i32,code:i32,stamp:u64) -> u32 {
+    append(mut log,config,kind,code,stamp)
+}
+
+@export("pulse_score")
+pub fn web_score(config:[u8],data:[u8],checked:i32,mut output:[u32]) -> i32 {
+    score(config,data,checked,mut output)
+}
+
+@export("pulse_finish")
+pub fn web_finish(mut snapshot:[u8],used:u32) -> u32 { finish(mut snapshot,used) }

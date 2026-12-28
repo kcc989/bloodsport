@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pulse · Input recorder</title>
+<style>
+body{font:17px system-ui;background:#122035;color:#eff4ff;max-width:36rem;margin:8vh auto;padding:1rem}
+h1{margin:0;font-size:3rem}p{line-height:1.5}
+canvas{display:block;width:100%;height:4rem;background:#263853;border-radius:.6rem;margin:1rem 0}
+canvas:focus{outline:3px solid #b4efcc;outline-offset:4px}
+button,input::file-selector-button{border:0;border-radius:.4rem;padding:.6rem;background:#b4efcc;font:inherit}
+button:disabled{opacity:.5}output{display:block;font:18px monospace;margin:1rem 0}
+</style>
+<h1>Pulse</h1>
+<p>Select pulse.cfg. Focus the strip and press the configured key. Leaving the strip pauses the beat and releases held input.</p>
+<label>Config <input id="config" type="file" disabled></label>
+<canvas aria-label="Input strip" tabindex="0"></canvas>
+<output id="live">Choose a config</output>
+<button id="download" disabled>Download</button> <button id="save" disabled>Save as…</button>
+<button id="stop" disabled>Stop</button>
+<p><label>Replay <input id="replay" type="file" disabled></label></p>
+<output id="notice" role="status"></output>
+<script type="module" src="./app.js"></script>
+</html>

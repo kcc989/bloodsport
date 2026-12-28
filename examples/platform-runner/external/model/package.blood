@@ -1,0 +1,5 @@
+Package {
+    name:"pulse"
+    deps:[Dep {name:"input"},Dep {name:"platform"}]
+    ffi:Ffi {symbols:["pulse_*"]}
+}

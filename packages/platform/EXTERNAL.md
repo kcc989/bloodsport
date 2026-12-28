@@ -1,5 +1,7 @@
 # Use Bloodsport from an application
 
+For an interactive standalone SDL and browser app with asset selection, export and replay, see [Pulse](../../examples/platform-runner/external/README.md).
+
 Start with Blood 0.0.25 and a pinned Bloodsport checkout. For an offline
 reader, run these commands from the checkout. They create an independent
 workspace with only the pure packages and the standalone replay app.
