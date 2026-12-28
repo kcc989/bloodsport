@@ -25,6 +25,11 @@ footer {display:flex;align-items:center;gap:15px;margin:16px 0}
 input {accent-color:#17786e;flex:1;min-width:25px}
 output {min-width:58px}
 @media(max-width:680px){#settings,#metrics {grid-template-columns:1fr 1fr}main {padding:12px}}
+#tools {display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+#tools button {font-size:14px;background:#dbe5df;color:#142b35}
+#tools #pin {background:#17786e;color:white}
+#metrics span {display:block;font-size:14px;color:#435d64}
+#note {font-size:14px;margin:10px 0}
 </style>
 <main>
 <small>BLOODSPORT &nbsp; / &nbsp; PHYSICS</small>
@@ -34,7 +39,13 @@ output {min-width:58px}
 <footer><button id="play">Pause</button><input type="range" aria-label="Playback" id="time" min="0" value="0"><output id="clock"></output><button id="restart">Restart</button></footer>
 <div id="metrics" aria-live="polite"></div>
 <div id="settings"></div>
-<p>Grey outlines and the outer spin mark show the default settings at this rate. Recovery times start at the impulse.</p>
+<div id="tools">
+<button id="pin">Pin current as reference</button><button id="swap">Swap runs</button>
+<button id="save">Save pair</button><button id="load">Load pair</button>
+<input id="file" type="file" accept=".json" hidden>
+<button id="impact">Seek to impulse</button><button id="land">Seek to landing</button>
+</div>
+<p id="note" role="status"></p>
 </main>
 <script type="module" src="tune.mjs"></script>
 </html>

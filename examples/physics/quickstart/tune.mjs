@@ -22,7 +22,10 @@ const c=document.querySelector("canvas").getContext("2d");
 c.setTransform(2,0,0,2,0,0);
 const ink="#142b35",paper="#f4f2e9",aqua="#64e2cc",gold="#ffb267",grid="#304b55";
 let reference=[], rows=[], rate=60, frame=0, playing=true, start=performance.now();
-function replay(kg,inertia,push,ground,air,brake,grade) {
+const knobs=fields.slice(1);
+const current=()=>Object.fromEntries(knobs.map(([id])=>[id,Number(get(id).value)]));
+let pinned=current();
+function replay({kg,inertia,push,ground,air,brake,grade}) {
   const n=rate*36, ptr=app.blood_alloc(n*4,16);
   if (!ptr) throw Error("Trace allocation");
   try {
@@ -31,31 +34,68 @@ function replay(kg,inertia,push,ground,air,brake,grade) {
     return Array.from({length:3*rate},(_,i)=>Array.from(data.subarray(i*12,i*12+12)));
   } finally { app.blood_free(ptr,n*4); }
 }
+function landing(trace) {
+  return trace.findIndex((r,i)=>i>=rate/2 && r[3]);
+}
+function summary(trace) {
+  const elapsed=i=>i<0?"—":((i+1-rate/2)/rate).toFixed(3)+" s";
+  const last=trace.at(-1);
+  return [elapsed(landing(trace)),elapsed(trace.findIndex((r,i)=>i>=rate/2 && r[2]>=2.75)),
+    (last[0]-trace[2*rate-1][0]).toFixed(3)+" m",last[4].toFixed(3)+" m"];
+}
 function simulate() {
-  const val=id=>Number(get(id).value);
-  const seconds=frame/rate;
-  rate=val("rate");
-  if (reference.length!==rate*3) reference=replay(2,.25,4,12,1,6,10);
-  rows=replay(val("kg"),val("inertia"),val("push"),val("ground"),val("air"),val("brake"),val("grade"));
-  const first=test=>{
-    const i=rows.slice(rate/2).findIndex(test);
-    return i<0?"—":((i+1)/rate).toFixed(3)+" s";
-  };
-  const last=rows.at(-1);
-  const metrics=[
-    ["Back on support",first(r=>r[3])],["Back to 2.75 m/s",first(r=>r[2]>=2.75)],
-    ["Braking travel · X",(last[0]-rows[2*rate-1][0]).toFixed(3)+" m"],
-    ["Sphere travel · X",last[4].toFixed(3)+" m"]
-  ];
-  get("metrics").replaceChildren(...metrics.map(([label,value])=>{
+  const seconds=(frame+1)/rate;
+  rate=Number(get("rate").value);
+  reference=replay(pinned);
+  const settings=current();
+  rows=replay(settings);
+  const ref=summary(reference), values=summary(rows);
+  const labels=["Back on support","Back to 2.75 m/s","Braking travel · X","Sphere travel · X"];
+  get("metrics").replaceChildren(...labels.map((label,i)=>{
     const item=document.createElement("div"), number=document.createElement("strong");
-    number.textContent=value;
-    item.append(label,number);
+    const base=document.createElement("span");
+    number.textContent=values[i];
+    base.textContent="Ref  "+ref[i];
+    item.append(label,number,base);
     return item;
   }));
+  const changes=knobs.filter(([id])=>pinned[id]!==settings[id])
+    .map(([id,title,unit])=>title+" "+pinned[id]+" "+unit);
+  get("note").textContent="Grey reference · "+(changes.join(" · ") || "Same settings as current")+
+    ". Times start at the impulse.";
   get("time").max=rows.length-1;
-  seek(Math.min(rows.length-1,Math.round(seconds*rate)),playing);
+  seek(Math.max(0,Math.round(seconds*rate)-1),playing);
 }
+function restore(pair) {
+  if (pair.version!==1 || !fields[0].slice(3).includes(pair.rate)) throw Error("Preset version or rate");
+  for (const [id,,, ...options] of knobs) {
+    if (!options.includes(pair.reference[id]) || !options.includes(pair.current[id])) throw Error(id);
+  }
+  pinned=pair.reference;
+  get("rate").value=pair.rate;
+  for (const [id] of knobs) get(id).value=pair.current[id];
+  simulate();
+}
+get("pin").onclick=()=>{ pinned=current(); simulate(); };
+get("swap").onclick=()=>restore({version:1,rate,reference:current(),current:pinned});
+get("impact").onclick=()=>seek(rate/2,false);
+get("land").onclick=()=>seek(landing(rows),false);
+get("save").onclick=()=>{
+  const data=JSON.stringify({version:1,rate,reference:pinned,current:current()},null,2);
+  const link=document.createElement("a");
+  link.href=URL.createObjectURL(new Blob([data],{type:"application/json"}));
+  link.download="motion-pair.json";
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
+get("load").onclick=()=>get("file").click();
+get("file").onchange=async event=>{
+  const file=event.target.files[0];
+  if (!file) return;
+  try { restore(JSON.parse(await file.text())); }
+  catch { get("note").textContent="Choose a version 1 motion pair with supported settings."; }
+  event.target.value="";
+};
 function line(x,y,u,v,color,width=1) {
   c.beginPath(); c.moveTo(x,y); c.lineTo(u,v);
   c.strokeStyle=color; c.lineWidth=width; c.stroke();
@@ -73,7 +113,9 @@ function draw() {
   line(568,0,568,290,grid,2);
   text(24,32,"01    CAPSULE   /   2 kg virtual mass",aqua);
   text(592,32,"02    FREE SPHERE   /   zero gravity",gold);
-  const floor=x=>224-52*(x*Math.tan(a)+.2/Math.cos(a)-.2);
+  const floor=(x,angle=a)=>224-52*(x*Math.tan(angle)+.2/Math.cos(angle)-.2);
+  const slope=pinned.grade*Math.PI/180;
+  if (slope!==a) line(24,floor(-1,slope),544,floor(9,slope),"#637881",2);
   line(24,floor(-1),544,floor(9),"#8ba5a9",3);
   const at=row=>[76+52*row[0],224-52*row[1]];
   const ref=reference[frame];
@@ -82,8 +124,11 @@ function draw() {
   const [rx,ry]=at(ref);
   line(rx,ry-39,rx,ry+39,"#637881",26);
   line(rx,ry-39,rx,ry+39,ink,21);
-  for (let i=0;i<rows.length;i+=Math.max(1,rate/20))
+  // Twenty dots per second. At 30 Hz adjacent dots span 1 or 2 samples.
+  for (let dotIndex=0;dotIndex<60;dotIndex++) {
+    const i=Math.floor(dotIndex*rate/20);
     dot(...at(rows[i]),2.5,i<=frame?aqua:"#749fa4");
+  }
   const [x,y]=at(r);
   c.lineCap="round";
   line(x,y-39,x,y+39,aqua,26);
@@ -102,6 +147,7 @@ function draw() {
        origin+36*(1-2*ref[7]**2),sy-72*ref[7]*ref[8],"#a9bbbf",4);
   c.lineCap="butt";
   text(592,265,"X speed  "+r[5].toFixed(2)+" m/s     Spin  "+r[6].toFixed(2)+" rad/s");
+  text(290,265,"ΔX  "+(r[0]-ref[0]).toFixed(3)+" m",aqua);
   get("clock").value=((frame+1)/rate).toFixed(2)+" s";
   get("time").value=frame;
   get("play").textContent=playing?"Pause":"Play";
@@ -121,4 +167,5 @@ function animate(now) {
 }
 simulate();
 window.tuningTrace=()=>rows;
+window.referenceTrace=()=>reference;
 requestAnimationFrame(animate);
