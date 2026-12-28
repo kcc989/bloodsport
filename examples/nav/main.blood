@@ -2,6 +2,7 @@ namespace nav_demo
 
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     provide { bloodsport.nav.Detour } {
+        authored()?
         let grid = bloodsport.nav.Grid { width: 3, height: 2 }
         let start = bloodsport.nav.Point { x: 0.5, z: 0.5 }
         let goal = bloodsport.nav.Point { x: 2.5, z: 0.5 }
@@ -17,4 +18,40 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
         let ns = (std.perf.now_ns() - t) / 1000
         std.sys.Stdio.write_out("Detour mean ${ns} ns\n")?
     }
+}
+
+/// Ten inclined triangles surround an open notch between x=1 and x=2.
+priv fn authored() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.IoError } {
+    let xyz: Vec<u16> = [
+        0,0,0, 1,0,0, 2,0,0, 3,0,0,
+        0,1,1, 1,1,1, 2,1,1, 3,1,1,
+        0,2,2, 1,2,2, 2,2,2, 3,2,2,
+    ]
+    let triangles: Vec<u16> = [
+        0,4,5, 0,5,1, 2,6,7, 2,7,3,
+        4,8,9, 4,9,5, 5,9,10, 5,10,6, 6,10,11, 6,11,7,
+    ]
+    let t = std.perf.now_ns()
+    let .Some(mesh) = bloodsport.nav.build(xyz, triangles, [1,1,1,1,1,1,2,2,1,1]) else {
+        assert false
+        return
+    }
+    let build_ns = std.perf.now_ns() - t
+    let a = bloodsport.nav.Position { x: 0.5, y: 0.5, z: 0.5 }
+    let b = bloodsport.nav.Position { x: 2.5, y: 0.5, z: 0.5 }
+    let path = Vec.filled(8, a)
+    let allow = bloodsport.nav.Filter {}
+    let deny = bloodsport.nav.Filter { exclude_flags: 2 }
+    assert mesh.route(deny, a, b, mut path) is .Unreachable
+    let begin = std.perf.now_ns()
+    for _ in 0..10000 {
+        assert mesh.route(allow, a, b, mut path) is .Found(4)
+        assert path[0].x == a.x && path[0].y == a.y && path[0].z == a.z
+        assert path[1].x == 1.0 && path[1].y == 1.0 && path[1].z == 1.0
+        assert path[2].x == 2.0 && path[2].y == 1.0 && path[2].z == 1.0
+        assert path[3].x == b.x && path[3].y == b.y && path[3].z == b.z
+    }
+    let mean_ns = (std.perf.now_ns() - begin) / 10000
+    assert mesh.close()
+    std.sys.Stdio.write_out("Inclined mesh build ${build_ns} ns, mean route ${mean_ns} ns\n")?
 }

@@ -19,3 +19,36 @@ test "filter, partial route and output capacity" {
         assert out[1].x == b.x
     }
 }
+
+test "inclined surface projection, filters, invalid geometry and generation reuse" {
+    provide { Detour } {
+        let xyz: Vec<u16> = [0,0,0, 0,2,2, 2,2,2, 2,0,0]
+        let triangles: Vec<u16> = [0,1,2, 0,2,3]
+        assert build(xyz, [0,1,4], [1]) is .None
+        assert build(xyz, [0,2,1], [1]) is .None
+        assert build(xyz, [0,1,2, 0,1,2], [1,1]) is .None
+        assert build(xyz, triangles, [1]) is .None
+        let .Some(mesh) = build(xyz, triangles, [1,2]) else { assert false; return }
+        let p = Position { x: 0.25, y: 2.0, z: 1.5 }
+        let q = Position { x: 1.5, y: 0.25, z: 0.25 }
+        let out = Vec.filled(4, p)
+        let f = Filter { radius: 0.5 }
+        assert mesh.nearest(Filter { radius: -1.0 }, p, mut out) is .Invalid
+        assert mesh.nearest(Filter { radius: 0.25 }, p, mut out) is .Unreachable
+        assert mesh.nearest(f, p, mut out) is .Found(1)
+        assert out[0].x == p.x && out[0].y == 1.5 && out[0].z == p.z
+        assert mesh.route(Filter { radius: 0.5, exclude_flags: 2 }, p, q, mut out) is .Unreachable
+        assert mesh.route(f, p, q, mut out) is .Found(2)
+        assert out[1].x == q.x && out[1].y == q.y && out[1].z == q.z
+        let short = Vec.filled(1, p)
+        assert mesh.route(f, p, q, mut short) is .BufferTooSmall
+        assert short[0].y == p.y
+        assert mesh.close()
+        let .Some(next) = build(xyz, triangles, [1,2]) else { assert false; return }
+        assert !mesh.close()
+        assert mesh.route(f, p, q, mut out) is .Closed
+        assert mesh.nearest(f, p, mut out) is .Closed
+        assert next.nearest(f, p, mut out) is .Found(1)
+        assert next.close()
+    }
+}

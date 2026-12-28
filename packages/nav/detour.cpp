@@ -1,8 +1,49 @@
-// Single synchronous query. All geometry and Detour allocations are call-local.
+#include <algorithm>
 #include <DetourNavMeshBuilder.h>
 #include <DetourNavMeshQuery.h>
 #include <cstdint>
 #include <vector>
+
+#include <array>
+#include <cmath>
+#include <map>
+#include <memory>
+#include <mutex>
+
+struct Mesh {
+    dtNavMesh mesh;
+    dtNavMeshQuery query;
+    std::vector<dtPolyRef> corridor;
+    std::vector<float> corners;
+
+    bool init(dtNavMeshCreateParams& p) {
+        corridor.resize(p.polyCount);
+        corners.resize(3 * (p.polyCount + 3));
+        unsigned char* data = nullptr;
+        int bytes = 0;
+        if (!dtCreateNavMeshData(&p, &data, &bytes)) return false;
+        if (dtStatusFailed(mesh.init(data, bytes, DT_TILE_FREE_DATA))) {
+            dtFree(data);
+            return false;
+        }
+        if (dtStatusFailed(query.init(&mesh, std::max(8, p.polyCount)))) return false;
+        return true;
+    }
+
+    int route(dtPolyRef first, dtPolyRef last, const float* a, const float* b,
+              const dtQueryFilter& filter) {
+        if (!query.isValidPolyRef(first, &filter) || !query.isValidPolyRef(last, &filter)) return 0;
+        int length = 0;
+        auto status = query.findPath(first, last, a, b, &filter, corridor.data(), &length, int(corridor.size()));
+        if (dtStatusFailed(status) || (status & (DT_BUFFER_TOO_SMALL | DT_OUT_OF_NODES))) return -3;
+        if (!length || (status & DT_PARTIAL_RESULT) || corridor[length-1] != last) return 0;
+        int n = 0;
+        status = query.findStraightPath(a, b, corridor.data(), length, corners.data(),
+                                        nullptr, nullptr, &n, length+3);
+        if (dtStatusFailed(status) || (status & DT_STATUS_DETAIL_MASK) || !n) return -3;
+        return n;
+    }
+};
 
 struct Point { float x, z; };
 
@@ -42,16 +83,9 @@ extern "C" int32_t bs_detour_path(uint32_t width, uint32_t height,
     p.bmax[0] = float(w);
     p.bmax[1] = 1;
     p.bmax[2] = float(h);
-    unsigned char* data = nullptr;
-    int bytes = 0;
-    if (!dtCreateNavMeshData(&p, &data, &bytes)) return -3;
-    dtNavMesh mesh;
-    if (dtStatusFailed(mesh.init(data, bytes, DT_TILE_FREE_DATA))) {
-        dtFree(data);
-        return -3;
-    }
-    dtNavMeshQuery query;
-    if (dtStatusFailed(query.init(&mesh, 4096))) return -3;
+    Mesh instance;
+    if (!instance.init(p)) return -3;
+    auto& mesh = instance.mesh;
     dtQueryFilter filter;
     filter.setIncludeFlags(include);
     filter.setExcludeFlags(exclude);
@@ -59,21 +93,135 @@ extern "C" int32_t bs_detour_path(uint32_t width, uint32_t height,
     const dtPolyRef base = mesh.getPolyRefBase(mesh.getTileAt(0, 0, 0));
     auto cell = [&](Point a) { return int(a.z)*w + int(a.x); };
     const dtPolyRef first = base | cell(*start), last = base | cell(*goal);
-    if (!query.isValidPolyRef(first, &filter) || !query.isValidPolyRef(last, &filter)) return 0;
     const float a[] = {start->x, 0, start->z}, b[] = {goal->x, 0, goal->z};
-    std::vector<dtPolyRef> corridor(count);
-    int length = 0;
-    auto status = query.findPath(first, last, a, b, &filter, corridor.data(), &length, int(count));
-    if (dtStatusFailed(status) || (status & (DT_BUFFER_TOO_SMALL | DT_OUT_OF_NODES))) return -3;
-    if (!length || (status & DT_PARTIAL_RESULT) || corridor[length-1] != last) return 0;
-    std::vector<float> corners(3 * (length+3));
-    int n = 0;
-    status = query.findStraightPath(a, b, corridor.data(), length, corners.data(),
-                                    nullptr, nullptr, &n, length+3);
-    if (dtStatusFailed(status) || (status & DT_STATUS_DETAIL_MASK) || !n) return -3;
+    int n = instance.route(first, last, a, b, filter);
+    if (n <= 0) return n;
+    auto& corners = instance.corners;
     if (size_t(n) > capacity) return -2;
     for (int i = 0; i < n; ++i) out[i] = {corners[3*i], corners[3*i+2]};
     return n;
 } catch (...) {
     return -3;
+}
+
+// Persistent triangle meshes. The mutex protects both lifetime and Detour
+// scratch memory. Keys never contain addresses and retired keys never wrap.
+namespace {
+struct Slot {
+    uint64_t generation = 0;
+    std::unique_ptr<Mesh> mesh;
+};
+std::array<Slot, 64> slots;
+std::mutex gate;
+Slot* lookup(uint64_t key) {
+    Slot& s = slots[key % slots.size()];
+    return s.mesh && s.generation == key / slots.size() ? &s : nullptr;
+}
+
+struct Position { float x, y, z; };
+
+int project(Mesh& m, const dtQueryFilter& filter, Position point, float radius,
+            dtPolyRef& ref, float* hit) {
+    const float point3[] = {point.x, point.y, point.z};
+    const float extent[] = {radius, radius, radius};
+    if (!(radius >= 0 && radius <= 65535)) return -1;
+    for (float v : point3) if (!(std::abs(v) <= 131070)) return -1;
+    auto status = m.query.findNearestPoly(point3, extent, &filter, &ref, hit);
+    if (dtStatusFailed(status)) return -3;
+    if (!ref) return 0;
+    float distance2 = 0;
+    for (int i = 0; i < 3; ++i) {
+        float d = hit[i] - point3[i];
+        distance2 += d*d;
+    }
+    return distance2 <= radius*radius ? 1 : 0;
+}
+}
+
+extern "C" uint64_t bs_detour_create(const uint16_t* xyz, size_t n,
+    const uint16_t* indices, size_t ni, const uint16_t* flags, size_t count) noexcept try {
+    if (!xyz || !indices || !flags || !count || count > 4096 || ni != count*3 ||
+        n < 9 || n > 4096*9 || n % 3) return 0;
+    std::vector<uint16_t> polys(count * 6, 0xffff);
+    std::vector<unsigned char> areas(count, 0);
+    std::map<std::pair<uint16_t,uint16_t>, size_t> edges;
+    for (size_t i = 0; i < count; ++i) {
+        const uint16_t* tri = indices + 3*i;
+        for (int j = 0; j < 3; ++j) {
+            const auto a = tri[j], b = tri[(j+1)%3];
+            if (a >= n/3 || b >= n/3) return 0;
+            polys[6*i+j] = a;
+            // Reject duplicate directed edges, including non-manifold triples.
+            if (!edges.emplace(std::make_pair(a,b), 6*i+j+3).second) return 0;
+            auto other = edges.find({b,a});
+            if (other != edges.end()) {
+                polys[other->second] = uint16_t(i);
+                polys[6*i+j+3] = uint16_t(other->second / 6);
+            }
+        }
+        const auto a = xyz + tri[0]*3, b = xyz + tri[1]*3, c = xyz + tri[2]*3;
+        if (int64_t(b[0]-a[0])*(c[2]-a[2]) >= int64_t(b[2]-a[2])*(c[0]-a[0])) return 0;
+    }
+    dtNavMeshCreateParams p{};
+    p.verts = xyz;
+    p.vertCount = int(n/3);
+    p.polys = polys.data();
+    p.polyFlags = flags;
+    p.polyAreas = areas.data();
+    p.polyCount = int(count);
+    p.nvp = 3;
+    p.cs = p.ch = 1;
+    for (size_t i = 0; i < n; ++i)
+        p.bmax[i%3] = std::max(p.bmax[i%3], float(xyz[i])+1);
+    auto owner = std::make_unique<Mesh>();
+    if (!owner->init(p)) return 0;
+    std::lock_guard<std::mutex> lock(gate);
+    for (size_t i = 0; i < slots.size(); ++i) {
+        auto& slot = slots[i];
+        if (slot.mesh || slot.generation >= UINT64_MAX / slots.size()) continue;
+        slot.mesh = std::move(owner);
+        return ++slot.generation * slots.size() + i;
+    }
+    return 0;
+} catch (...) { return 0; }
+
+extern "C" int32_t bs_detour_destroy(uint64_t key) {
+    std::lock_guard<std::mutex> lock(gate);
+    auto slot = lookup(key);
+    if (!slot) return 0;
+    slot->mesh.reset();
+    return 1;
+}
+
+// One projection for nearest, two projections plus a corridor for routing.
+extern "C" int32_t bs_detour_search(uint64_t key, uint16_t include, uint16_t exclude,
+    float radius, const Position* start, const Position* end, int32_t route,
+    Position* output, size_t capacity) {
+    std::lock_guard<std::mutex> lock(gate);
+    auto slot = lookup(key);
+    if (!slot) return -4;
+    if (!start || !end || (!output && capacity)) return -1;
+    auto& m = *slot->mesh;
+    dtQueryFilter filter;
+    filter.setIncludeFlags(include);
+    filter.setExcludeFlags(exclude);
+    dtPolyRef first = 0, last = 0;
+    float a[3], b[3];
+    int status = project(m, filter, *start, radius, first, a);
+    if (status <= 0) return status;
+    if (!route) {
+        if (!capacity) return -2;
+        output[0] = {a[0], a[1], a[2]};
+        return 1;
+    }
+    status = project(m, filter, *end, radius, last, b);
+    if (status <= 0) return status;
+    int n = m.route(first, last, a, b, filter);
+    if (n <= 0) return n;
+    if (size_t(n) > capacity) return -2;
+    for (int i = 0; i < n; ++i) {
+        const auto v = m.corners.data() + 3*i;
+        output[i] = {v[0], v[1], v[2]};
+    }
+    return n;
 }
