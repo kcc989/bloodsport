@@ -479,10 +479,36 @@ back-to-front order. The right column deliberately reverses it.
    both input conventions. Maximum CPU difference was one channel level.
    Reversing the two layers changed 9,325 pixels.
 
-This single-sample unlit example uses public graphics commands. It provides
-no transparent shadows, per-triangle sorting, intersecting surface solution
-or lit BLEND support. The lit adapter still rejects BLEND. Its display-encoded
-output and discarded depth cannot be used directly for this linear pass.
+### Blending lit materials
+
+The same command also writes `target/lit-blend.png`. Both passes now use
+[paint_linear](../../backends/gfx-web/lit.wgsl), the shared directional
+GGX, ambient and emission calculation used by the opaque material renderer.
+The [card shader](blend/card.wgsl) supplies a front-facing normal,
+orthographic eye and one unshadowed sun. RGB lighting leaves coverage
+unchanged. Premultiplication happens **after** shading, so specular and
+emission fade with the surface. The checkerboard and display encoding still
+come last.
+
+![Lit fur cards with reversed order on the right](blend/lit-blend.png)
+
+The lit fixture keeps the fur base texture and alpha modes. It explicitly
+removes the remaining maps from the source JSON and authors distinct
+metallic, roughness and emissive factors before glTF import. The lit plan
+rejects normal, metallic-roughness, emissive and occlusion textures, along
+with nonidentity base UV transforms. The unlit option remains available
+for base color alone. Both paths use the example's nearest sampling policy.
+
+Across the four lit frames, native and Chromium SwiftShader agreed exactly.
+The independent CPU lighting and source-over reference differed by at most
+one byte per channel. Reversing order changed 9,385 pixels. The reference
+checks that this fixture's radiance fits linear RGBA8. Brighter HDR scenes
+need a higher range target to avoid clipping before blending.
+
+This single-sample example uses public graphics commands. It provides no
+transparent shadows, automatic sorting or intersecting surface solution.
+The standard lit adapter still rejects BLEND. Its display-encoded output
+and discarded depth cannot be used directly for this linear pass.
 
 ## Sources and validation
 

@@ -402,6 +402,14 @@ fn material_direct(base:vec3f,n:vec3f,l:vec3f,eye:vec3f,metal:f32,rough:f32,band
     return reflectance(base,n,l,eye,metal,rough);
 }
 
+// Linear material output before local lights, fog, exposure and encoding.
+// Separate passes may blend this radiance before display conversion.
+fn paint_linear(base:vec3f,n:vec3f,l:vec3f,eye:vec3f,metal:f32,rough:f32,bands:f32,
+                visibilityFactor:f32,sun:vec3f,ambient:vec3f,occlusion:f32,emission:vec3f)->vec3f {
+    let direct=material_direct(base,n,l,eye,metal,rough,bands);
+    return direct*visibilityFactor*sun+ambient*base*occlusion+emission;
+}
+
 struct PaintState {
     base:vec3f, n:vec3f, eye:vec3f,
     metal:f32, rough:f32, bands:f32, radiance:vec3f, spot:f32,
@@ -457,8 +465,8 @@ fn paint_base(in:Surface)->PaintState {
         }
     }
     let eye=normalize(view.eye.xyz-in.world);
-    let direct=material_direct(base,n,l,eye,metal,rough,bands);
-    let radiance=direct*visibilityFactor*view.directional.rgb+view.radiance*base*occlusion+emission;
+    let radiance=paint_linear(base,n,l,eye,metal,rough,bands,visibilityFactor,
+                              view.directional.rgb,view.radiance,occlusion,emission);
     var spot=1.;
     if (has_spot()) { spot=spot_visibility(in.world); }
     var state=PaintState(base,n,eye,metal,rough,bands,radiance,spot);
