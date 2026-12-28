@@ -236,3 +236,12 @@ For branching experiments, compare fresh and `--checkpoint` with identical
 seed, policy and limits. Compare both `trials.json` and `trace.json` before
 interpreting `report.json` timings. See [the physics exercise](../../SEEK.md#compare-fresh-and-checkpointed-exploration)
 for a native launch build and the exact measurement boundaries.
+
+## Check a repair on the failing inputs
+
+For trusted projects with an `audit` registration, use [seed suites](../../AUDIT.md)
+to compare per-step invariants against a working checkout. Inspect the first
+failed seed and timeline. Run `audit --replay` before editing and require
+`exact_failure: true` with exit 1. After editing use `--recheck` and rerun
+the original suite. Report the tested seeds, backend, budget and whether
+shortest subsequence status was proved within the failing prefix.

@@ -78,6 +78,17 @@ def project(config, rule, goals, tick):
 def play(binary, config, folder, rule, goals, actions, prior=None, save=False):
     start = len(actions)-1 if prior else 0
     commands = [rule["actions"][name] for name in actions]
+    trace = stdio(binary, config, folder, commands, start, prior)
+    saved = None
+    if save:
+        tick = trace["ticks"][-1]
+        if tick["snapshot"]["schema"] != rule["checkpoint"]:
+            raise ValueError("incompatible checkpoint schema")
+        saved = {k: tick[k] for k in ("tick", "snapshot", "state_hash", "input_hash")}
+    return [project(config, rule, goals, tick) for tick in trace["ticks"]], trace, saved
+
+
+def stdio(binary, config, folder, commands, start=0, prior=None):
     env = os.environ.copy()
     env.pop("BLOODSPORT_PLAY_FRAMES", None)
     with tempfile.TemporaryFile() as file:
@@ -92,13 +103,7 @@ def play(binary, config, folder, rule, goals, actions, prior=None, save=False):
         trace = adapters.read_trace(file, config["name"], commands, start, prior,
                                     prior["snapshot"] if prior else None, None,
                                     config["trace_schema"])
-    saved = None
-    if save:
-        tick = trace["ticks"][-1]
-        if tick["snapshot"]["schema"] != rule["checkpoint"]:
-            raise ValueError("incompatible checkpoint schema")
-        saved = {k: tick[k] for k in ("tick", "snapshot", "state_hash", "input_hash")}
-    return [project(config, rule, goals, tick) for tick in trace["ticks"]], trace, saved
+    return trace
 
 
 class Trials:

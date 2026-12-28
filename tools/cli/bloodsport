@@ -139,6 +139,17 @@ def main():
     session.add_argument("--project", type=Path, required=True)
     session.add_argument("--content", type=Path, required=True)
     session.add_argument("--record", type=Path)
+    audit = subs.add_parser("audit", help="compare registered telemetry invariants over a bounded seed suite")
+    audit.add_argument("--project", type=Path, required=True)
+    audit.add_argument("--backend", choices=["native", "web"], default="native")
+    audit.add_argument("--output", type=Path, required=True)
+    audit.add_argument("--seed", type=int, action="append")
+    audit.add_argument("--steps", type=int)
+    audit.add_argument("--budget", type=int, help="maximum reduction attempts per failing seed")
+    mode = audit.add_mutually_exclusive_group()
+    mode.add_argument("--against", type=Path, help="trusted reference project with matching telemetry contract")
+    mode.add_argument("--replay", type=Path, help="require the same recorded public failure")
+    mode.add_argument("--recheck", type=Path, help="test a recorded failure on a revised project")
     search = subs.add_parser("seek", help="try registered legal actions toward a public objective")
     search.add_argument("--project", type=Path, required=True)
     search.add_argument("--objective", required=True)
@@ -371,6 +382,8 @@ def main():
                               players=sorted(path.name for path in
                                              Path(__file__).with_name("players").iterdir()
                                              if path.is_file() and not path.suffix),
+                              audit=dict(protocol="bloodsport.audit.1", max_seeds=8, max_steps=32,
+                                         max_attempts=64, backends=["native", "web"]),
                               seek=dict(protocol=seek.FORMAT, policies=seek.POLICIES, max_steps=32,
                                         max_transitions=512, max_trials_per_run=128, checkpoint=True, native=["launch.v1"]),
                               rewind=dict(protocol="bloodsport.rewind.1", backends=["native", "web"],

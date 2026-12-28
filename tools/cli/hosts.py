@@ -40,6 +40,10 @@ def install(source, web, physics):
     (web / "content.json").write_text(json.dumps(content, indent=2) + "\n")
     corpus.append(dict(steps=1, content=dict(content, fields=dict(scale=.5))))
     capabilities = dict(rewind=dict(protocol="bloodsport.rewind.1", max_bytes=1048576)) if physics else {}
+    capabilities["audit"] = dict(protocol="bloodsport.audit.1",
+        inputs={f"sample{i}": command for i, command in enumerate(corpus)},
+        invariants={"alignment": dict(stream="error", within=[0, .01]),
+                    "extent": dict(stream="radius", within=[1, 200])})
     if physics:
         capabilities["search"] = dict(protocol="bloodsport.search.1", checkpoint=snapshot,
             actions={"wait": dict(steps=8), "short": dict(steps=4), "jump": dict(steps=8, key="Space")},

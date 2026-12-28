@@ -1,0 +1,273 @@
+"""Bounded public invariant suites. Evidence selects registered inputs by name only."""
+from itertools import combinations
+from pathlib import Path
+import json
+import re
+import shutil
+import subprocess
+import sys
+
+import adapters
+from adapters import canonical
+from diagnose import digest, write
+import host_diagnosis
+import parity
+import portable
+import projects
+import scenarios
+import seek
+import timeline
+
+FORMAT = "bloodsport.audit.1"
+
+
+def contract(config):
+    spec = config.get("audit")
+    if (type(spec) is not dict or spec.get("protocol") != FORMAT or len(canonical(spec)) > 65536
+            or spec.keys() - {"protocol", "inputs", "seed_field", "invariants"}):
+        raise ValueError("expected an audit registration")
+    for table in (spec["inputs"], spec["invariants"]):
+        if (type(table) is not dict or not 1 <= len(table) <= 32
+                or any(not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", key) for key in table)):
+            raise ValueError("expected 1..32 named inputs and invariants")
+    if config["protocol"] == portable.PROTOCOL:
+        import rewind
+        schema = host_diagnosis.registration(config)["trace_schema"]
+        rewind.validate(list(spec["inputs"].values()))
+        if "seed_field" in spec or (not config["solver"] and any(
+                c["steps"] != 1 or "key" in c for c in spec["inputs"].values())):
+            raise ValueError("invalid controlled host inputs")
+    elif config["protocol"] == adapters.FORMAT:
+        schema = config["trace_schema"]
+        if "seed_field" in spec:
+            field = spec["seed_field"]
+            if (not re.fullmatch(r"[A-Za-z_]\w{0,63}", field)
+                    or any(type(c) is not dict or field in c for c in spec["inputs"].values())):
+                raise ValueError("seed_field must be a new input field")
+    else:
+        raise ValueError("expected a v2 or controlled project")
+    for rule in spec["invariants"].values():
+        if type(rule) is not dict or "tick" in rule:
+            raise ValueError("invariants apply to every step")
+        scenarios.validate_assertion(dict(rule, tick=0), dict(inputs=[0]), schema)
+        field = schema["streams"][rule["stream"]]
+        kind = field["type"]
+        if (not field.get("per_tick") or ("within" in rule and kind not in ("number", "integer"))
+                or "values" in rule and (len(rule["values"]) != 1
+                or type(rule["values"][0]) not in scenarios.TYPES[kind])):
+            raise ValueError("expected typed per-tick invariant")
+    return schema, parity.sha([config["name"], config["protocol"], config["entry"],
+                               config.get("input_schema"), config.get("diagnosis"), schema, spec])
+
+
+def generate(spec, seed, steps):
+    names = sorted(spec["inputs"])
+    return [names[int(parity.sha([FORMAT, seed, i]), 16) % len(names)] for i in range(steps)]
+
+
+class App:
+    def __init__(self, source, tmp, backend):
+        tmp.mkdir()
+        self.folder = projects.isolate(source, tmp)
+        self.config = projects.registration(self.folder)
+        self.schema, self.key = contract(self.config)
+        self.spec = self.config["audit"]
+        self.rules = self.spec["invariants"]
+        self.selected = sorted({rule["stream"] for rule in self.rules.values()})
+        self.backend = backend
+        self.portable = self.config["protocol"] == portable.PROTOCOL
+        self.build = tmp / "build"
+        if self.portable:
+            portable.build(self.folder, self.config, self.build, native=backend == "native")
+        else:
+            if backend != "native":
+                raise ValueError("web audits require a controlled host")
+            self.build.mkdir()
+            subprocess.run(["blood", "build", self.config["entry"], "-o", self.build / "program"],
+                           cwd=self.folder, stdout=sys.stderr, check=True)
+        driver = host_diagnosis.DRIVER if self.portable else adapters.__file__
+        if backend == "web":
+            import explorer
+            driver = explorer.__file__
+        files = {p.relative_to(self.build).as_posix(): digest(p)
+                 for p in self.build.rglob("*") if p.is_file()}
+        self.info = dict(backend=backend, driver_sha256=digest(Path(driver)), files=files)
+
+    def sample(self, commands):
+        if not self.portable:
+            trace = seek.stdio(self.build / "program", self.config, self.folder, commands)
+            return [dict(tick=row["tick"], streams=[s for s in row["streams"] if s["stream"] in self.selected])
+                    for row in trace["ticks"]]
+        if self.backend == "web":
+            import rewind
+            # Apply the registered suite's bounds here. Keep host progress and browser errors fatal.
+            config = dict(self.config, explorer=dict(self.config["explorer"], ranges={}))
+            from playwright.async_api import Error
+            try:
+                data = rewind.serve(self.build, config, commands, None, None)
+            except Error as err:
+                raise ValueError("controlled browser unavailable") from err
+            self.info.update(browser=data["browser"], renderer=data.get("renderer"))
+            rows = data["rows"]
+        else:
+            size = [576, 220] if self.config["solver"] else [640, 400]
+            req = dict(library=str(self.build / ("lib" + self.config["module"] + ".so")),
+                       abi=self.config["explorer"]["native"], commands=commands,
+                       observe=self.selected, surfaces=[size]*len(commands))
+            rows = json.loads(subprocess.check_output([sys.executable, "-I", host_diagnosis.DRIVER],
+                              input=canonical(req).encode(), timeout=3, cwd=self.build))
+        return [dict(tick=i, streams=[dict(stream=k, value=row[k], tick=i, kind="event")
+                                     for k in self.selected]) for i, row in enumerate(rows)]
+
+    def run(self, seed, names):
+        if len(names) > self.config.get("max_inputs", 32):
+            raise ValueError("suite exceeds app limit")
+        commands = [self.spec["inputs"][key] for key in names]
+        if "seed_field" in self.spec:
+            commands = [{**c, self.spec["seed_field"]: seed} for c in commands]
+        ticks = self.sample(commands)
+        schema = dict(streams={k: self.schema["streams"][k] for k in self.selected})
+        if len(ticks) != len(names) or len(canonical(ticks)) > 262144:
+            raise ValueError("incomplete or oversized public observations")
+        for tick in ticks:
+            scenarios.validate_tick(schema, tick)
+        trace = dict(example=self.config["name"], scenario=f"seed-{seed}", inputs=names, ticks=ticks)
+        labels = sorted(self.rules)
+        case = dict(inputs=names, expect=[dict(self.rules[k], tick=i)
+                    for i in range(len(names)) for k in labels])
+        checks = scenarios.evaluate(case, schema, trace)
+        failed = {}
+        for i, check in enumerate(checks):
+            if not check["pass"]:
+                failed.setdefault(labels[i % len(labels)], check)
+        return dict(trace=trace, failures=failed, first=next(iter(failed), None)), case, checks
+
+
+def validate_seed(seed):
+    if type(seed) is not int or not 0 <= seed < 2**64:
+        raise ValueError("expected unsigned 64-bit seed")
+
+
+def load(path, app):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+        raise ValueError("expected a regular bounded failure file")
+    envelope = json.loads(path.read_bytes())
+    case = envelope["case"]
+    keys = {"format", "contract", "seed", "steps", "indices", "inputs", "invariant", "result_sha256"}
+    if (type(case) is not dict or set(case) != keys or set(envelope) != {"case", "sha256"}
+            or parity.sha(case) != envelope["sha256"] or case["format"] != FORMAT):
+        raise ValueError("corrupt failure case")
+    if case["contract"] != app.key:
+        raise ValueError("stale invariant or schema registration")
+    seed, steps, indices = case["seed"], case["steps"], case["indices"]
+    validate_seed(seed)
+    if (type(steps) is not int or not 1 <= steps <= 32 or type(indices) is not list
+            or not 1 <= len(indices) <= steps or any(type(i) is not int or not 0 <= i < steps for i in indices)
+            or indices != sorted(set(indices)) or case["invariant"] not in app.rules
+            or not re.fullmatch("[0-9a-f]{64}", case["result_sha256"])):
+        raise ValueError("invalid reduced case")
+    full = generate(app.spec, seed, steps)
+    if [full[i] for i in indices] != case["inputs"]:
+        raise ValueError("inputs differ from seeded selection")
+    return case
+
+
+def reduce(app, reference, seed, names, failure, budget):
+    label = failure["first"]
+    size = failure["failures"][label]["tick"] + 1
+    attempts = 0
+    # Enumerate increasing lengths, then ascending source indices. Never try empty input.
+    for length in range(1, size):
+        for indices in combinations(range(size), length):
+            if attempts == budget:
+                return list(range(size)), attempts, False
+            attempts += 1
+            trial = [names[i] for i in indices]
+            if app.run(seed, trial)[0]["first"] == label and (
+                    not reference or not reference.run(seed, trial)[0]["failures"]):
+                return list(indices), attempts, True
+    return list(range(size)), attempts, True
+
+
+def record(folder, result):
+    folder.mkdir()
+    row, case, checks = result
+    timeline.write(folder, row["trace"], case, checks)
+    write(folder / "failures.json", row["failures"])
+
+
+def run(args, tmp):
+    if args.output.exists() or args.output.is_symlink():
+        raise ValueError("choose a new audit output")
+    replay = args.replay or args.recheck
+    if replay and any(x is not None for x in [args.seed, args.steps, args.budget]):
+        raise ValueError("the recorded case supplies its own inputs")
+    steps = 8 if args.steps is None else args.steps
+    budget = 8 if args.budget is None else args.budget
+    seeds = args.seed or [0]
+    for seed in seeds:
+        validate_seed(seed)
+    if (not 1 <= steps <= 32 or not 0 <= budget <= 64 or len(set(seeds)) != len(seeds)
+            or len(seeds) > 8 or len(seeds)*budget > (16 if args.backend == "web" else 128)):
+        raise ValueError("invalid suite limits or duplicate seed")
+    app = App(args.project, tmp / "candidate", args.backend)
+    ref = App(args.against, tmp / "reference", args.backend) if args.against else None
+    if ref and ref.key != app.key:
+        raise ValueError("incompatible reference contract")
+    saved = load(replay, app) if replay else None
+    if saved:
+        seeds, steps = [saved["seed"]], saved["steps"]
+    out = tmp / "evidence"
+    out.mkdir()
+    report = dict(format=FORMAT, contract=app.key, steps=steps, budget=0 if replay else budget,
+                  candidate=app.info, reference=ref.info if ref else None, results=[])
+    for seed in seeds:
+        folder = out / str(seed)
+        folder.mkdir()
+        names = saved["inputs"] if saved else generate(app.spec, seed, steps)
+        trial = app.run(seed, names)
+        row = trial[0]
+        record(folder / "candidate", trial)
+        status = "failed" if row["first"] else "passed"
+        summary = dict(seed=seed, failed=list(row["failures"]), first=row["first"],
+                       inputs=names, public_sha256=parity.sha(row))
+        if row["first"]:
+            summary["first_tick"] = row["failures"][row["first"]]["tick"]
+        if ref:
+            baseline = ref.run(seed, names)
+            record(folder / "reference", baseline)
+            summary.update(reference_failed=list(baseline[0]["failures"]))
+            if baseline[0]["first"]:
+                status = "reference_failed"
+            elif row["first"]:
+                status = "regression"
+        if saved:
+            exact = parity.sha(row) == saved["result_sha256"] and row["first"] == saved["invariant"]
+            if args.replay and not exact:
+                raise ValueError("recorded public failure did not reproduce")
+            summary.update(exact_failure=exact, previous=saved["invariant"])
+        elif status in ("failed", "regression"):
+            indices, attempts, minimal = reduce(app, ref, seed, names, row, budget)
+            reduced = [names[i] for i in indices]
+            proof = app.run(seed, reduced)
+            if (proof[0]["first"] != row["first"] or canonical(proof[0]) != canonical(app.run(seed, reduced)[0])
+                    or ref and ref.run(seed, reduced)[0]["failures"]):
+                raise ValueError("unstable reduced failure")
+            record(folder / "reduced", proof)
+            case = dict(format=FORMAT, contract=app.key, seed=seed, steps=steps, indices=indices,
+                        inputs=reduced, invariant=row["first"], result_sha256=parity.sha(proof[0]))
+            write(folder / "failure.json", dict(case=case, sha256=parity.sha(case)))
+            summary.update(attempts=attempts, minimal_in_prefix=minimal, reduced=reduced)
+        summary.update(status=status)
+        report["results"].append(summary)
+    report["invariants"] = {}
+    for label in sorted(app.rules):
+        counts = dict(failed_seeds=[r["seed"] for r in report["results"] if label in r["failed"]])
+        if ref:
+            counts["reference_failed_seeds"] = [r["seed"] for r in report["results"]
+                                                if label in r["reference_failed"]]
+        report["invariants"][label] = counts
+    write(out / "report.json", report)
+    shutil.copytree(out, args.output)
+    print(canonical(report))
+    return int(any(r["status"] != "passed" for r in report["results"]))
