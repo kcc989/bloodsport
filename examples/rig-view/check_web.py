@@ -19,6 +19,8 @@ if "--knight" in sys.argv:
     mesh = "knight-low" if "--lod" in sys.argv else "knight"
 if "--studio" in sys.argv:
     mesh = "studio"
+if "--cooked" in sys.argv:
+    mesh = "cooked"
 skin = "cpu" if cpu else "gpu"
 handler = partial(SimpleHTTPRequestHandler, directory=str(out / "web"))
 out = out / f"{mesh}-{skin}-{shadow}"
@@ -32,6 +34,9 @@ with sync_playwright() as playwright:
         "--use-vulkan=swiftshader", "--use-angle=vulkan", "--enable-unsafe-swiftshader",
     ])
     page = browser.new_page(viewport={"width": 960, "height": 540})
+    if mesh == "cooked":
+        page.route("**/*.glb",lambda route:route.abort())
+        page.route("**/*.rgba",lambda route:route.abort())
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("console", lambda msg: print(msg.text[:280]))
@@ -70,7 +75,7 @@ with sync_playwright() as playwright:
         page.wait_for_timeout(450)
         page.screenshot(path=out / f"{name}.png")
     page.keyboard.press("s")
-    if mesh == "studio":
+    if mesh in ("studio","cooked"):
         for key in "dpt":
             page.keyboard.press(key)
             page.wait_for_timeout(450)
@@ -87,7 +92,7 @@ with sync_playwright() as playwright:
     for a, b in [("left", "right"), ("left", "flat"), ("1", "10"), ("10", "50")]:
         hist = ImageChops.difference(image(a), image(b)).convert("L").histogram()
         assert sum(hist[16:]) > 2000, (a, b)
-    if mesh == "studio":
+    if mesh in ("studio","cooked"):
         for key in "dpt":
             delta = ImageChops.difference(image("left"), image(f"without-{key}"))
             assert sum(delta.convert("L").histogram()[16:]) > 500, key
@@ -119,6 +124,18 @@ with sync_playwright() as playwright:
             result[n] = [[row[0]-rows[i-1][0], *row[1:]] for i, row in enumerate(rows) if i >= 11]
         (out / "web.json").write_text(json.dumps(result))
     assert "Move to orbit" in page.locator("footer").inner_text()
+    if mesh == "cooked":
+        for artifact in ("clip.bmas","material.json"):
+            data=bytearray((out.parent/"web"/"cooked"/artifact).read_bytes())
+            if artifact.endswith("json"):
+                data=data.replace(b"linear",b"broken")
+            else:
+                data[-1]^=1
+            pattern="**/cooked/"+artifact
+            page.route(pattern,lambda route:route.fulfill(body=bytes(data)))
+            page.reload()
+            page.get_by_text("Invalid cooked rig or texture",exact=True).wait_for()
+            page.unroute(pattern)
     assert not errors, errors
     browser.close()
 server.shutdown()

@@ -34,6 +34,8 @@ def view(i):
 image = Image.open(BytesIO(view(src["images"][0]["bufferView"]))).convert("RGBA")
 assert image.size == (1024, 1024)
 (out / "knight.rgba").write_bytes(image.tobytes())
+if "--texture-source" in sys.argv:
+    (out.parent / "atlas.png").write_bytes(view(src["images"][0]["bufferView"]))
 nodes = src["nodes"]
 for n in nodes:
     n.pop("mesh", None)
