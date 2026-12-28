@@ -26,7 +26,7 @@ const actors=()=>new Float32Array(crowd.memory.buffer,ptr,42);
 const floats=(address,count)=>new Float32Array(nav.memory.buffer,address,count);
 const words=(address,count)=>new Uint32Array(nav.memory.buffer,address,count);
 let arrivals=0, key=0, count=0, mask=3, focus=0, paused=false, frame=0;
-const goals=[];
+const goals=[], previous=new Float32Array(42);
 function restart(){
   mask=Number($("layer").value);
   count=nav.bs_web_nav_lines(key,mask,0,edges,1024);
@@ -97,12 +97,13 @@ function tick(advance){
   }
   $("status").textContent="Mesh "+key+" · "+count+" edges · "+turns+" turns · "+unreachable+" missing · "+arrivals+" arrivals · frame "+frame;
   if(advance){
+    previous.set(state);
     if(!crowd.bs_disc_step(ptr,6))throw Error("Steering failed");
-    // Project the proposed movement back to the selected layer.
+    // Stay on connected ground, even across narrow gaps.
     const next=actors();
     for(let j=0;j<42;j+=7){
-      floats(input,3).set([next[j],height(next[j]),next[j+1]]);
-      if(nav.bs_web_nav_query(key,mask,0,.9,input,3,path,96)!==1)throw Error("Projection failed");
+      floats(input,6).set([previous[j],height(previous[j]),previous[j+1],next[j],height(next[j]),next[j+1]]);
+      if(nav.bs_web_nav_slide_query(key,mask,0,.9,input,6,path,3)!==1)throw Error("Projection failed");
       next[j]=route[0];next[j+1]=route[2];
     }
     frame++;
