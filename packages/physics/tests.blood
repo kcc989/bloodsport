@@ -941,3 +941,56 @@ test "graphs reject invalid settings and axis data before world creation" {
     graph.settings.iterations = 0
     assert !valid_graph(graph)
 }
+
+test "shared shape resources outlive individual colliders and release only the cache reference" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let shape = w.store_shape(.Box { half: Vector { x: 2.0, y: 0.1, z: 1.0 } }).get()?
+        assert w.stored_shapes() == .Some(1) && w.local_bounds(shape).get()?.minimum.x == -2.0
+        let desc = Description { motion: .Fixed, shape: .Shared { resource: shape } }
+        let body = w.add(desc.clone()).get()?
+        let extra = w.add_collider(body, Attachment { shape: .Shared { resource: shape }, offset: Vector { y: 2.0 } }).get()?
+        assert w.remove_collider(extra) && w.stored_shapes() == .Some(1)
+        let copy = w.checkpoint().get()?
+        let other = copy.restore().get()?
+        assert other.stored_shapes() == .Some(0) && other.add(desc.clone()) == .None && !other.release_shape(shape)
+        assert other.collider(other.body_at(0).get()?).get()?.kind == .Box
+        assert w.release_shape(shape) && !w.release_shape(shape) && w.add(desc) == .None
+        assert w.ray(Vector { y: 3.0 }, Vector { y: -1.0 }, 5.0, 0xffffffff).get()?.body == body
+        let terrain = w.store_shape(.Heightfield { rows: 2, columns: 2, heights: [0.0,0.0,0.0,0.0], scale: Vector { x: 1.0, y: 1.0, z: 1.0 } }).get()?
+        assert w.add(Description { motion: .Dynamic, shape: .Shared { resource: terrain } }) == .None
+        assert w.remove(body) && w.close() && other.close() && copy.release()
+        assert w.stored_shapes() == .None
+    }
+}
+
+test "BPSC 2 child colliders preserve filters, sensor pose and removal identity" {
+    provide { Solver } {
+        let graph = SceneGraph { gravity: Vector {}, joints: [], bodies: [
+            GraphBody { key: 1, description: Description { motion: .Fixed, shape: .Ball { radius: 0.25 } },
+                children: [GraphChild { key: 9, solver: Groups { mask: 8 },
+                    attachment: Attachment { shape: .Ball { radius: 0.5 }, offset: Vector { x: 3.0 }, sensor: true,
+                        membership: 2, material: Material { mass: .Density { value: 0.0 } } }
+                }] },
+            GraphBody { key: 2, description: Description { motion: .Dynamic, shape: .Ball { radius: 0.5 }, position: Vector { x: 3.0 } } }
+        ] }
+        let bytes = graph.encode().get()?
+        let s = SceneGraph.decode(bytes).get()?
+        let encoded = s.encode().get()?
+        assert bytes.len() == encoded.len() && s.bodies[0].children[0].key == 9
+        for i in 0u64..bytes.len() { assert bytes[i] == encoded[i] }
+        let w = s.instantiate().get()?
+        let a = w.body_at(0).get()?
+        let b = w.body_at(1).get()?
+        let c = w.collider_at(a,1).get()?
+        assert w.groups(c,.Solver).get()?.mask == 8 && w.groups(c,.Collision).get()?.membership == 2
+        assert w.step(0.01,1) && w.pair(a,b) == .Sensor
+        assert w.remove_collider(c) && w.step(0.01,1) && w.pair(a,b) == .Separate
+        assert w.close()
+        bytes[124] = 0
+        assert graph_rejects(bytes)
+        bytes[124] = 1
+        bytes[132] = 2
+        assert graph_rejects(bytes)
+    }
+}

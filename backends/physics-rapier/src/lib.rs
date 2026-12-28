@@ -25,6 +25,8 @@ struct World {
     #[serde(skip)]
     settings: mechanism::Settings,
     #[serde(skip)]
+    resources: BTreeMap<u32, geometry::Stored>,
+    #[serde(skip)]
     hulls: BTreeMap<u32, SharedShape>,
     #[serde(skip)]
     details: Vec<prepared::Detail>,
@@ -176,7 +178,7 @@ pub extern "C" fn bsp_insert(
             _ => return None,
         };
         let collider = data
-            .build(shape, kind, a, b, c, rows, cols)?
+            .resolve(s, shape, kind, a, b, c, rows, cols)?
             .friction(friction)
             .restitution(restitution);
         let collider = if fixed_mass == 0 {

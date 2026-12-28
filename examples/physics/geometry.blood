@@ -76,3 +76,18 @@ pub fn terrain_test(data: [u8]) -> u32 {
         } catch { std.NotFound {} => 0u32 }
     }
 }
+
+priv fn shared_shape(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let item = w.store_shape(.Convex { points: [
+        physics.Vector {}, physics.Vector { x: 2.0 }, physics.Vector { y: 1.0 }, physics.Vector { z: 1.0 }
+    ] }).get()?
+    if w.local_bounds(item).get()?.maximum.x < 1.99 { return false }
+    let a = w.add(physics.Description { motion: .Fixed, shape: .Shared { resource: item } }).get()?
+    let b = w.add_collider(a, physics.Attachment {
+        offset: physics.Vector { x: -4.0 }, sensor: true, shape: .Shared { resource: item }
+    }).get()?
+    if !w.release_shape(item) || w.stored_shapes().get()? != 0 { return false }
+    if w.add(physics.Description { motion: .Fixed, shape: .Shared { resource: item } }) != .None { return false }
+    let hit = w.ray(physics.Vector { x: -3.9, y: 2.0, z: 0.1 },physics.Vector { y: -1.0 },4.0,0xffffffff).get()?
+    hit.collider == b && w.remove(a)
+}

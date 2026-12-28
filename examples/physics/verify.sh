@@ -29,6 +29,13 @@ echo 'Workspace { members: ["examples/physics", "packages/physics"] }' > "$stage
   echo "Native drop and 10000 paired replay steps passed"
 )
 python3 "$demo/disk_test.py" "$stage/drop.so"
+mkdir -p "$CARGO_TARGET_DIR/sandbox"
+cp "$stage/drop.so" "$CARGO_TARGET_DIR/sandbox/"
+python3 -B "$demo/graph_test.py" "$stage/drop.so" "$CARGO_TARGET_DIR/sandbox"
+printf "step 15\npush 2 0.05 0 0\nstep 15\nreset\nquit\n" | python3 "$demo/sandbox.py" > "$stage/play.txt"
+test -s "$stage/play.txt"
+printf "motor 0 -1.2\nstep 12\noff 0\nquit\n" | python3 "$demo/sandbox.py" "$CARGO_TARGET_DIR/sandbox/mechanism.bpsc" > "$stage/motor.txt"
+test -s "$stage/motor.txt"
 cp "$demo/bench.blood.in" "$stage/$demo/main.blood"
 (cd "$stage" && blood build drop_demo.main -o bench)
 python3 "$demo/benchmark.py" "$stage/bench"
@@ -39,8 +46,8 @@ if [[ ${1:-} == --web ]]; then
   mkdir -p "$CARGO_TARGET_DIR/web"
   cp "$demo/index.html" "$CARGO_TARGET_DIR/web/"
   cp "$demo/table.html" "$CARGO_TARGET_DIR/web/"
+  cp "$demo/sandbox.html" "$CARGO_TARGET_DIR/sandbox/"*.bpsc "$CARGO_TARGET_DIR/sandbox/mechanism.checks" "$CARGO_TARGET_DIR/web/"
   python3 "$demo/scene_test.py" "$stage/drop.so" "$CARGO_TARGET_DIR/web"
-  python3 "$demo/graph_test.py" "$stage/drop.so" "$CARGO_TARGET_DIR/web"
   cp "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/bloodsport_rapier.wasm" "$CARGO_TARGET_DIR/web/solver.wasm"
   (cd "$stage" && blood build drop_demo --target wasm32-unknown-unknown --emit cdylib -o "$CARGO_TARGET_DIR/web/drop.wasm")
   python3 "$demo/disk_test.py" "$CARGO_TARGET_DIR/web"

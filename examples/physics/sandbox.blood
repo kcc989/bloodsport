@@ -1,0 +1,49 @@
+namespace drop_demo
+
+// Both hosts keep their own input, playback clock, graph bytes and output buffers.
+// The solver token is meaningful only in the creating instance and thread.
+@export("sandbox_open")
+pub fn sandbox_open(data: [u8]) -> u32 {
+    if data.len() > 1048576 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let graph = physics.SceneGraph.decode(data).get()?
+            if graph.bodies.len() == 0 || graph.bodies.len() > 256 || graph.joints.len() > 256 { return 0 }
+            let total = graph.bodies.len()
+            for i in 0u64..graph.bodies.len() { total = total + graph.bodies[i].children.len() }
+            if total > 512 { return 0 }
+            let w = graph.instantiate().get()?
+            w.host_token()
+        } catch { std.NotFound {} => 0u32 }
+    }
+}
+
+@export("sandbox_control")
+pub fn sandbox_control(id: u32, op: u32, index: u32, x: f32, y: f32, z: f32) -> u32 {
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.from_host_token(id).get()?
+            let ok = match op {
+                0 => w.close()
+                1 => w.step(1.0 / 60.0,2)
+                2 => w.apply_impulse(w.body_at(index).get()?, physics.Vector { x, y, z })
+                3 => w.set_motor(w.joint_at(index).get()?, .Velocity { speed: x, gain: y, maximum: z })
+                4 => w.set_motor(w.joint_at(index).get()?, .Off)
+                _ => false
+            }
+            if ok { 1u32 } else { 0u32 }
+        } catch { std.NotFound {} => 0u32 }
+    }
+}
+
+@export("sandbox_lines")
+pub fn sandbox_lines(id: u32, mut out: [f32]) -> i32 {
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.from_host_token(id).get()?
+            let batch = w.debug_vertices(0xffffffff,mut out).get()?
+            if batch.truncated { return -2 }
+            batch.segments.to_i32()
+        } catch { std.NotFound {} => -1 }
+    }
+}
