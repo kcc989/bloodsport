@@ -18,7 +18,7 @@ typedef struct {
   LitAddress address;
   LitCull cull;
   LitBlend blend;
-  bool smooth, overlay, coverage;
+  bool smooth, overlay, coverage, frames;
 } LitAtlas;
 
 typedef struct {
@@ -35,7 +35,7 @@ typedef struct {
   WGPURenderPipeline sun, color, translucent;
   WGPUBindGroup particles;
   WGPUSampler sampler;
-  bool smooth, coverage;
+  bool smooth, coverage, frames;
   WGPUQuerySet timestamps; // borrowed, optional six pass-boundary queries
   WGPUComputePipeline skin;
   WGPUBindGroup caster, surface, deform;
@@ -145,13 +145,13 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
   LitPass p = {0};
   if ((unsigned)atlas.format > LitBGRA8 || (unsigned)atlas.filter > LitLinear ||
       (unsigned)atlas.address > LitRepeat || (unsigned)atlas.cull > LitFront ||
-      (unsigned)atlas.blend > LitAdd || (atlas.smooth && !joints)) return p;
+      (unsigned)atlas.blend > LitAdd || (atlas.frames && !floats) || (atlas.smooth && !joints)) return p;
   if (shadow_size < 256 || shadow_size > 2048 || (shadow_size & (shadow_size-1))) return p;
   if (joints && (!bind || joints > 64 || bind_bytes != 48ull*stride ||
       bind_bytes > (128ull<<20) || 48ull*capacity*joints > (128ull<<20) ||
       (uint64_t)stride*capacity > 65535*64)) return p;
   if (!w || !h || !stride || !capacity || !indices || !count || count%3 || tail%3 ||
-      count > UINT32_MAX - tail || (uint64_t)stride*capacity*(atlas.smooth ? 2 : 1) + receivers > (1u<<23)) return p;
+      count > UINT32_MAX - tail || (uint64_t)stride*capacity*(atlas.frames ? 3 : atlas.smooth ? 2 : 1) + receivers > (1u<<23)) return p;
   // Immutable bind rows must never address a neighboring instance palette.
   if (joints) for (uint32_t i=0; i<stride; ++i) {
     const unsigned char *row = (const unsigned char *)bind + 48ull*i;
@@ -176,14 +176,18 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
       atlas.bytes != 4ull*atlas.width*atlas.height) return p;
   if (floats) {
     WGPULimits l = WGPU_LIMITS_INIT;
-    if (!offsets || !joints || atlas.smooth || floats > 3ull*4194304 ||
-        floats % (3ull*stride) || floats/(3ull*stride) > 256 ||
+    uint64_t prefix = atlas.frames ? 7ull*stride : 0;
+    uint64_t step = (atlas.frames ? 9ull : 3ull)*stride;
+    if (!offsets || !joints || atlas.smooth || floats <= prefix || floats > (128ull<<20)/4 ||
+        (floats-prefix)%step) return p;
+    uint64_t targets = (floats-prefix)/step;
+    if (targets>256 || targets*stride>4194304 ||
         wgpuDeviceGetLimits(device,&l)!=WGPUStatus_Success ||
         l.maxStorageBuffersPerShaderStage<5 || l.maxBindingsPerBindGroup<10 ||
-        floats*4>l.maxStorageBufferBindingSize ||
-        capacity*(floats/(3ull*stride))*4>(128ull<<20) ||
-        capacity*(floats/(3ull*stride))*4>l.maxStorageBufferBindingSize) return p;
+        floats*4>l.maxStorageBufferBindingSize || capacity*targets*4>(128ull<<20) ||
+        capacity*targets*4>l.maxStorageBufferBindingSize) return p;
     for (size_t i=0;i<floats;i++) if (!isfinite(offsets[i])) return p;
+    for (size_t i=6;i<prefix;i+=7) if (fabsf(offsets[i])!=1) return p;
   }
   size_t initial = 4*floats + 4ull*(count+tail) + atlas.bytes + (joints ? bind_bytes : 0);
   if (initial > limits.initial) return p;
@@ -249,7 +253,8 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
   p.stride = stride;
   p.capacity = capacity;
   p.joints = joints;
-  p.targets = floats/(3ull*stride);
+  p.frames = atlas.frames;
+  p.targets = p.frames ? (floats-7ull*stride)/(9ull*stride) : floats/(3ull*stride);
   if (p.targets) {
     p.offsets = lit_buffer(device, floats*4, WGPUBufferUsage_Storage);
     p.coefficients = lit_buffer(device, 4ull*capacity*p.targets, WGPUBufferUsage_Storage);
@@ -262,7 +267,7 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
   }
   p.shadow = lit_depth(device, shadow_size, shadow_size, true);
   p.depth = lit_depth(device, w, h, false);
-  p.vertices = lit_buffer(device, 16ull*(stride*capacity*(p.smooth ? 2 : 1) + receivers), WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+  p.vertices = lit_buffer(device, 16ull*(stride*capacity*(p.frames ? 3 : p.smooth ? 2 : 1) + receivers), WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
   p.constants = lit_buffer(device, 3232, WGPUBufferUsage_Uniform);
   p.indices = lit_buffer(device, 4ull*(count+tail), WGPUBufferUsage_Index);
   WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
@@ -351,7 +356,7 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
     if (mode != 1 || bytes < 160) return false;
     memcpy(&strips, (const unsigned char *)constants+156, 4);
     if (strips > 64 || bytes != 160+48*strips) return false;
-  } else if (mode != 0 || bytes != 112) return false;
+  } else if (mode != (p->frames ? 2 : 0) || bytes != 112) return false;
   uint32_t layout[4];
   memcpy(layout, (const unsigned char *)constants+96, sizeof layout);
   uint32_t n = layout[1];
@@ -376,6 +381,19 @@ static bool lit_upload(LitPass *p, WGPUQueue queue, LitDraw *draw, const void *c
                        const void *vertices, size_t vertex_bytes,
                        const void *palette, size_t palette_bytes) {
   return lit_upload_morph(p,queue,draw,constants,bytes,vertices,vertex_bytes,palette,palette_bytes,NULL,0);
+}
+
+// Byte range of the trailing normal/tangent pairs for this dispatch.
+// Borrow p->vertices only after recording deformation and before slot reuse.
+static inline bool lit_frame_range(const LitPass *p, LitDraw draw, uint64_t budget,
+                                   uint64_t *offset, uint64_t *bytes) {
+  if (!p || !p->frames || !p->vertices || !offset || !bytes ||
+      !draw.instances || draw.instances > p->capacity) return false;
+  uint64_t size = wgpuBufferGetSize(p->vertices), need = 32ull*draw.instances*p->stride;
+  if (need > budget || need > size) return false;
+  *offset = size-need;
+  *bytes = need;
+  return true;
 }
 
 static bool lit_deform(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw) {

@@ -15,8 +15,7 @@ async function boot() {
   const app = instance.exports;
   app.__wasm_call_ctors?.();
   const items = await (await fetch("jobs.json")).json();
-  const count = 9, phases = Float32Array.from({length:count},(_,i)=>i/(count-1));
-  const textures = new Map(), targets = [], metrics = {adapter:adapter.info.architecture,ms:[],peak:0};
+  const textures = new Map(), targets = [], metrics = {adapter:adapter.info.architecture,batches:[],peak:0};
   async function texture(path) {
     if(!path) return {width:1,height:1,rgba:new Uint8Array([245,245,245,255])};
     if(!textures.has(path)) {
@@ -30,91 +29,133 @@ async function boot() {
     }
     return textures.get(path);
   }
-  function sample(job,item,mesh,motion) {
-    const owned = [];
-    function allocate(size,input) {
-      const ptr = app.blood_alloc(size,16)>>>0;
-      if(!ptr) throw Error("Allocation failed");
-      owned.push([ptr,size]);
-      if(input) new Uint8Array(app.memory.buffer,ptr,size).set(new Uint8Array(input));
-      return ptr;
-    }
+  const testing=location.search==="?test";
+  function allocate(size,input) {
+    const ptr=app.blood_alloc(size,16)>>>0;
+    if(!ptr) throw Error("Allocation failed");
+    if(input) new Uint8Array(app.memory.buffer,ptr,size).set(new Uint8Array(input));
+    return ptr;
+  }
+  const times=allocate(200);
+  function evaluate(item,phase) {
+    new Float32Array(app.memory.buffer,times,1)[0]=phase;
+    if(!app.sample(item.key,times,1,item.weight,item.v,item.n)) throw Error("Invalid sample");
+    return new Float32Array(app.memory.buffer,item.v,item.n*8);
+  }
+  function benchmark(item,count) {
+    const bytes=count*item.n*32, out=allocate(bytes), costs=[];
     try {
-      const a = allocate(mesh.byteLength,mesh), b = allocate(motion.byteLength,motion);
-      const times = allocate(phases.byteLength,phases.buffer);
-      const v = allocate(item.n*count*32), ix = allocate(item.m*4);
-      const start = performance.now();
-      if(!app.sample(a,mesh.byteLength,b,motion.byteLength,job,times,count,item.weight,v,item.n*count,ix,item.m))
-        throw Error("Rejected job "+job);
-      metrics.ms.push(performance.now()-start);
-      item.frames = new Float32Array(app.memory.buffer,v,item.n*8*count).slice();
-      item.indices = new Uint32Array(app.memory.buffer,ix,item.m).slice();
-    } finally {for(const [p,size] of owned) app.blood_free(p,size);}
+      let startBytes;
+      for(let frame=0;frame<110;frame++) {
+        const phases=new Float32Array(app.memory.buffer,times,count);
+        for(let i=0;i<count;i++) phases[i]=(frame/119+i/count)%1;
+        if(frame===10) startBytes=app.memory.buffer.byteLength;
+        const start=performance.now();
+        if(!app.sample(item.key,times,count,item.weight,out,item.n*count)) throw Error("Invalid batch");
+        if(frame>=10) costs.push(performance.now()-start);
+      }
+      costs.sort((a,b)=>a-b);
+      metrics.batches.push({count,bytes,startBytes,endBytes:app.memory.buffer.byteLength,
+        p50:(costs[49]+costs[50])/2,p95:costs[94],p99:costs[98]});
+    } finally {app.blood_free(out,bytes);}
   }
+  const canvases=[...document.querySelectorAll("canvas")];
   for(const [job,item] of items.entries()) {
-    const [mesh,motion] = await Promise.all([read(job+".mesh"),read(job+".motion")]);
-    sample(job,item,mesh,motion);
-    if(location.search==="?test") {
-      const ref = await read(job+".ref");
-      const expected = new Float32Array(ref,0,item.frames.length);
-      expected.forEach((x,i)=>{metrics.peak=Math.max(metrics.peak,Math.abs(x-item.frames[i]));});
-      if(!(metrics.peak<1e-4) || !new Uint32Array(ref,expected.byteLength).every((x,i)=>x===item.indices[i]))
+    const [mesh,motion]=await Promise.all([read(job+".mesh"),read(job+".motion")]);
+    const a=allocate(mesh.byteLength,mesh), b=allocate(motion.byteLength,motion), ix=allocate(item.m*4);
+    let indices;
+    try {
+      item.key=app.retain_clip(a,mesh.byteLength,b,motion.byteLength,job,ix,item.m);
+      if(!item.key) throw Error("Rejected job "+job);
+      indices=new Uint32Array(app.memory.buffer,ix,item.m).slice();
+    } finally {
+      app.blood_free(a,mesh.byteLength);app.blood_free(b,motion.byteLength);app.blood_free(ix,item.m*4);
+    }
+    item.v=allocate(item.n*32);
+    if(testing) {
+      const ref=await read(job+".ref");
+      for(let k=0;k<=10;k++) {
+        const data=evaluate(item,k/10);
+        new Float32Array(ref,k*item.n*32,item.n*8).forEach((x,i)=>{
+          metrics.peak=Math.max(metrics.peak,Math.abs(x-data[i]));
+        });
+      }
+      if(!(metrics.peak<1e-4)||!new Uint32Array(ref,item.n*32*11).every((x,i)=>x===indices[i]))
         throw Error("Native comparison failed");
+      if(job===0) for(const n of [1,10,50]) benchmark(item,n);
     }
-    item.map = await texture(item.texture);
-    // Fit once for the entire clip and retain that projection during scrubbing.
-    const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
-    for(let i=0;i<item.frames.length;i+=8) for(let k=0;k<3;k++) {
-      lo[k]=Math.min(lo[k],item.frames[i+k]);hi[k]=Math.max(hi[k],item.frames[i+k]);
+    const {width,height,rgba}=await texture(item.texture);
+    const target=await meshTarget(canvases[job],device,shader,{vertices:evaluate(item,0),indices,
+      material:{width,height,tint:new Float32Array(item.tint)},rgba});
+    targets.push(target);
+    const [x,z]=job===1?[.42,-.9075]:[.8,-.6];
+    item.camera=new Float32Array([x,0,z,3.2,z*.25,.9682,-x*.25,1.7,z*.9682,-.25,-x*.9682,.1,-z*4.841,1.25,x*4.841,20]);
+    if(testing) {
+      for(const bad of [new Float32Array(0),new Float32Array(item.n*8).fill(NaN)]) {
+        try {target.update(bad);throw Error("Accepted malformed update");}
+        catch(e) {if(!(e instanceof RangeError)) throw e;}
+      }
     }
-    const scale=[3.6,2.1,1.48,1.8,1.8][job]/Math.max(...hi.map((x,k)=>x-lo[k]));
-    for(let i=0;i<item.frames.length;i+=8) for(let k=0;k<3;k++)
-      item.frames[i+k]=(item.frames[i+k]-(hi[k]+lo[k])/2)*scale;
   }
-  const canvases = [...document.querySelectorAll("canvas")];
-  const slider = el("input");
-  let pending, active = true, closed = false, serial = Promise.resolve();
-  async function draw(index,blend) {
+  const slider=el("input");
+  let active=true, closed=false, playing=false, ticket, epoch, serial=Promise.resolve();
+  metrics.draws=0;
+  async function draw(phase) {
     if(closed) return;
+    const blend=active;
     for(const [job,item] of items.entries()) {
-      const frame = !blend&&job<2?0:index;
-      if(targets[job]?.frame===frame) continue;
-      targets[job]?.close();
-      const {width,height,rgba} = item.map;
-      const vertices = item.frames.subarray(frame*item.n*8,(frame+1)*item.n*8);
-      const target = await meshTarget(canvases[job],device,shader,{vertices,indices:item.indices,
-        material:{width,height,tint:new Float32Array(item.tint)},rgba});
-      targets[job]=target;
-      target.frame=frame;
-      const right = job===1 ? [.42,0,-.9075] : [.8,0,-.6];
-      const [x,,z] = right;
-      const camera = new Float32Array([x,0,z,3.2,z*.25,.9682,-x*.25,1.7,z*.9682,-.25,-x*.9682,.1,-z*4.841,1.25,x*4.841,20]);
-      if(!target.submit(320,600,camera)) throw Error("Draw rejected");
+      const data=evaluate(item,!blend&&job<2?0:phase);
+      for(let i=0;i<data.length;i+=8) for(let k=0;k<3;k++)
+        data[i+k]=(data[i+k]-item.center[k])*item.scale;
+      targets[job].update(data);
+      if(!targets[job].submit(320,600,item.camera)) throw Error("Draw rejected");
     }
     await device.queue.onSubmittedWorkDone();
-    el("output").textContent="Phase "+(index/8).toFixed(3);
+    metrics.draws++;
+    el("output").textContent="Phase "+phase.toFixed(3);
     el("#blend").textContent=blend?"Hold first skeletal pose":"Follow skeletal clips";
-    window.displayed=index; window.blended=blend;
+    window.displayed=phase;window.blended=blend;
   }
+  // Only schedule another submission after the current GPU work completes.
+  let dirty=false, busy=false;
   function schedule() {
-    if (closed) return;
-    const queued=!!pending;
-    pending=[+slider.value,active];
-    if (queued) return;
+    if(closed) return;
+    dirty=true;
+    if(busy) return;
+    busy=true;
     serial=serial.then(async()=>{
-      while(pending) {const next=pending;await draw(...next);if(pending===next) pending=null;}
+      while(dirty&&!closed) {dirty=false;await draw(+slider.value);}
+      busy=false;
+      if(playing&&!closed) ticket=requestAnimationFrame(tick);
     }).catch(report);
   }
-  slider.oninput=schedule;
-  el("#blend").onclick=()=>{active=!active;schedule();};
-  el("#next").onclick=()=>{slider.value=4;schedule();};
+  function tick(now) {
+    if(!playing||closed) return;
+    slider.value=((now-epoch)/4000+1)%1;
+    schedule();
+  }
+  function pause() {
+    playing=false;cancelAnimationFrame(ticket);el("#play").textContent="Play";
+  }
+  el("#play").onclick=()=>{
+    if(playing) return pause();
+    playing=true;epoch=performance.now()-4000*Number(slider.value);
+    el("#play").textContent="Pause";schedule();
+  };
+  slider.oninput=()=>{pause();schedule();};
+  el("#blend").onclick=()=>{active=!active;cancelAnimationFrame(ticket);schedule();};
+  el("#next").onclick=()=>{pause();slider.value=.5;schedule();};
   window.release=async()=>{
     if(closed) return;
-    closed=true;await serial;targets.forEach(t=>t.close());textures.clear();items.length=0;device.destroy();
+    closed=true;pause();await serial;
+    targets.forEach(t=>t.close());
+    for(const item of items) {
+      app.release_clip(item.key);app.blood_free(item.v,item.n*32);
+    }
+    app.blood_free(times,200);textures.clear();items.length=0;device.destroy();
   };
   window.addEventListener("pagehide",window.release,{once:true});
-  serial=draw(0,true);
-  await serial;
+  serial=draw(0);await serial;
   el("#status").textContent="2 skins at 80% clip blend · 3 morph meshes · "+textures.size+" shared image sources";
   window.metrics=metrics;window.ready=true;
 }

@@ -6,6 +6,7 @@ mod checkpoint;
 mod colliders;
 mod debug;
 mod geometry;
+mod gather;
 mod interaction;
 mod mechanism;
 mod motion;
@@ -33,6 +34,8 @@ struct World {
     details: Vec<prepared::Detail>,
     #[serde(skip)]
     spatial: Vec<spatial::Sample>,
+    #[serde(skip)]
+    gather: gather::Gather,
     #[serde(skip)]
     frame: u64,
     #[serde(skip)]

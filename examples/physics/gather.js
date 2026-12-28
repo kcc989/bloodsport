@@ -1,0 +1,41 @@
+// Playwright evaluates this in a fresh solver instance. Never keep a WASM view across calls.
+async () => {
+  const {instance:{exports:s}} = await WebAssembly.instantiateStreaming(fetch("solver.wasm"));
+  const check = (ok) => { if (!ok) throw Error("body gather contract failed"); };
+  check(s.bsp_gather_abi() === 65536);
+  const w = s.bsp_world(0,-10,0);
+  const add = i => s.bsp_add(w,1,0,i,2,-3,.1,0,0,0,0,1,1);
+  const ids = Array.from({length:50},(_,i)=>add(i)).reverse();
+  const t = s.bsp_gather_begin(w,50,3);
+  check(t && !s.bsp_gather_begin(w,4097,3) && !s.bsp_gather_begin(w,50,4));
+  check(!s.bsp_gather_read(w,t,50,3) && s.bsp_gather_status(w,t) === 4);
+  ids.forEach((id,i)=>check(s.bsp_gather_bind(w,t,i,id)));
+  check(!s.bsp_gather_read(w,t,49,3) && s.bsp_gather_status(w,t) === 2);
+  check(!s.bsp_gather_bind(w,t,50,ids[0]) && s.bsp_gather_status(w,t) === 3);
+  const read = (token,n,width) => s.bsp_gather_read(w,token,n,width) >>> 0;
+  const ptr = read(t,50,3);
+  const copy = () => Array.from(new Float32Array(s.memory.buffer,ptr,150));
+  const verify = (row,id) => row.forEach((v,i)=>check(Object.is(v,s.bsp_component(w,id,i<3?i:i+3))));
+  check(ptr && s.bsp_gather_status(w,t) === 1);
+  const before = copy();
+  ids.forEach((id,i)=>verify(before.slice(3*i,3*i+3),id));
+  check(s.bsp_step(w,.05,2) && s.bsp_remove(w,ids[49]));
+  const next = add(100);
+  check(!read(t,50,3) && s.bsp_gather_status(w,t) === 4);
+  check(copy().every((x,i)=>Object.is(x,before[i])));
+  check(s.bsp_gather_bind(w,t,49,next) && read(t,50,3) === ptr);
+  check(!s.bsp_gather_bind(w,t,49,ids[49]) && !read(t,50,3));
+  const u = s.bsp_gather_begin(w,2,7);
+  check(!read(t,50,3) && !s.bsp_gather_release(w,t));
+  check(s.bsp_state(w,next,1,2,3,1,2,3,4,0,0,0,0,0,0));
+  check(s.bsp_gather_bind(w,u,0,next) && s.bsp_gather_bind(w,u,1,next));
+  const pose = read(u,2,7);
+  check(pose);
+  const data = Array.from(new Float32Array(s.memory.buffer,pose,14));
+  verify(data.slice(0,7),next);
+  verify(data.slice(7),next);
+  check(s.bsp_gather_release(w,u) && !read(u,2,7));
+  const v = s.bsp_gather_begin(w,1,3);
+  check(v && s.bsp_close(w) && !read(v,1,3) && !s.bsp_gather_status(w,v));
+  return "50 ordered positions, stale slot rollback and duplicate quaternion poses passed";
+}

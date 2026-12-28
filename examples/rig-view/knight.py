@@ -100,7 +100,8 @@ for name, parts in streams.items():
     attributes[name] = store(desc, values.tobytes())
 idx = store(dict(componentType=5123, count=len(indices), type="SCALAR"),
             np.asarray(indices, dtype="<u2").tobytes())
-morph = "--morph" in sys.argv
+frames = "--frames" in sys.argv
+morph = frames or "--morph" in sys.argv
 if morph:
     # Two original mesh-local shape channels for the existing CC0 clip.
     # No transformed positions, palette or CPU answers are baked into the GLB.
@@ -111,10 +112,43 @@ if morph:
     wide[:,2] = xyz[:,2]*high*0.36
     tall[:,1] = np.maximum(xyz[:,1]-0.5,0)*0.27
     targets = []
+    if frames:
+        # Right-multiply inverse binds by a mirrored, nonuniform mesh scale.
+        # glTF matrices are column-major, hence the scale along the first axis.
+        inv = np.frombuffer(blob, "<f4", count=41*16).reshape(-1,4,4)
+        inv *= np.array([-1.08,0.92,1.25,1],dtype="<f4")[None,:,None]
+        del inv
+        def unit(v):
+            return v/np.linalg.norm(v,axis=1,keepdims=True)
+        normal = unit(np.concatenate(streams["NORMAL"]))
+        # A projected horizontal brush direction, independent of atlas UV seams.
+        axis = np.tile(np.array([1,0,0],dtype="<f4"),(base,1))
+        axis[np.abs(normal[:,0])>.99] = [0,0,1]
+        tangent = unit(axis-normal*np.sum(axis*normal,axis=1,keepdims=True))
+        hand = np.where(xyz[:,0]<0,-1,1).astype("<f4")
+        frame = np.column_stack((tangent,hand))
+        attributes["TANGENT"] = store(dict(componentType=5126,count=base,type="VEC4"),frame.tobytes())
     for delta in (wide,tall):
         v = store(dict(componentType=5126,count=base,type="VEC3",
                        min=delta.min(axis=0).tolist(),max=delta.max(axis=0).tolist()),delta.tobytes())
         targets.append({"POSITION":v})
+        if frames:
+            # The Jacobian of each shape maps tangents forward and normals
+            # by its inverse transpose. The GPU still has to apply the skin.
+            jac = np.tile(np.eye(3,dtype="<f4"),(base,1,1))
+            if delta is wide:
+                slope = ((high>0)&(high<1))/.48
+                jac[:,0,0] += high*.52
+                jac[:,2,2] += high*.36
+                jac[:,0,1] = slope*xyz[:,0]*.52
+                jac[:,2,1] = slope*xyz[:,2]*.36
+            else:
+                jac[:,1,1] += (xyz[:,1]>.5)*.27
+            for channel,axis,matrix in (("NORMAL",normal,np.linalg.inv(jac).transpose(0,2,1)),
+                                        ("TANGENT",tangent,jac)):
+                d = unit(np.einsum("ijk,ik->ij",matrix,axis))-axis
+                assert np.isfinite(d).all() and np.max(np.abs(d))>.01
+                targets[-1][channel] = store(dict(componentType=5126,count=base,type="VEC3"),d.tobytes())
     times = np.asarray([0,.2,.4,.6,.8],dtype="<f4")
     weights = np.asarray([[0,0],[1,-.35],[.4,.4],[-.45,1],[0,0]],dtype="<f4")
     t = store(dict(componentType=5126,count=5,type="SCALAR",min=[0],max=[float(times[-1])]),times.tobytes())
@@ -130,6 +164,6 @@ if morph:
     doc["meshes"][0]["primitives"][0]["targets"] = targets
 header = json.dumps(doc, separators=(",", ":")).encode()
 header += b" " * (-len(header) % 4)
-(out / ("morph.glb" if morph else "knight-low.glb" if lod else "knight.glb")).write_bytes(
+(out / ("frames.glb" if frames else "morph.glb" if morph else "knight-low.glb" if lod else "knight.glb")).write_bytes(
     struct.pack("<4sIII4s", b"glTF", 2, 28+len(header)+len(blob), len(header), b"JSON") +
     header + struct.pack("<I4s", len(blob), b"BIN\0") + blob)

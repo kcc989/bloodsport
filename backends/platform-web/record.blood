@@ -88,3 +88,18 @@ pub fn record_preflight(data:[u8],allowed:u32,mut words:[u32]) -> i32 {
         .UnsupportedTag => -5
     }
 }
+
+@export("bs_web_record_checksum")
+pub fn record_checksum(data:[u8],mut trailer:[u8]) -> i32 {
+    if input.write_checksum(data,mut trailer) { 1 } else { -1 }
+}
+
+@export("bs_web_record_verify")
+pub fn record_verify(data:[u8]) -> i32 {
+    match input.verify_checksum(data) {
+        .Valid => 1
+        .Missing => -1
+        .Version => -2
+        .Corrupt => -3
+    }
+}

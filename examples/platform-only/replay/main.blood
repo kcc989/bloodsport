@@ -6,18 +6,52 @@ priv fn accepted(result: input.SampleResult) -> bool {
     result is .Applied || result is .Ignored
 }
 
+// This application accepts source 1 and four signed stick axes.
+priv fn accept(source:u32,row:input.Recorded) -> bool {
+    if row.source!=source { return false }
+    let e = row.event
+    if e.kind is .PadAxis { return e.a>=0 && e.a<=3 && e.b>= -32767 && e.b<=32767 }
+    true
+}
+
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, BadRecording } {
     let args = std.os.args_bytes()
     let inspect = args.len() == 1 && std.bytes.eq(args[0].view_of(),b"--samples")
     let gestures = args.len() == 1 && std.bytes.eq(args[0].view_of(),b"--gestures")
     let actions = args.len() == 1 && std.bytes.eq(args[0].view_of(),b"--actions")
     let legacy = args.len() == 1 && std.bytes.eq(args[0].view_of(),b"--legacy")
-    if !legacy && !actions && !gestures && !inspect && args.len() != 0 { fail BadRecording.Usage }
+    let pack = args.len() == 1 && std.bytes.eq(args[0].view_of(),b"--pack")
+    let checked = args.len() == 1 && std.bytes.eq(args[0].view_of(),b"--checked")
+    if !pack && !checked && !legacy && !actions && !gestures && !inspect && args.len() != 0 { fail BadRecording.Usage }
     let pointer = input.Pointer {}
     let stick = input.Stick {device:1u64,axis:0}
     let moves = 0u64
-    let file = std.sys.Stdio.read_all_bytes(16777216)?
-    let data = file.view_of()
+    let limit = if checked { 16777228u64 } else { 16777216u64 }
+    let file = std.sys.Stdio.read_all_bytes(limit)?
+    let bytes = file.view_of()
+    if checked && !(input.verify_checksum(bytes) is .Valid) {
+        std.sys.Stdio.write_err_bytes("Recording integrity check failed\n")?
+        fail BadRecording.Invalid
+    }
+    let end = if checked { bytes.len()-12 } else { bytes.len() }
+    let data = bytes[0..end]
+    if checked || pack {
+        match input.validate_payloads(data,input.recording_tags(),1u32,accept) {
+            .Ready(_) => {}
+            .Rejected(index) => {
+                std.sys.Stdio.write_err_bytes("Rejected payload at event $index\n")?
+                fail BadRecording.Invalid
+            }
+            .Incompatible(_) => fail BadRecording.Invalid
+        }
+        if pack {
+            let trailer = [0u8;12]
+            if !input.write_checksum(data,mut trailer) { fail BadRecording.Invalid }
+            std.sys.Stdio.write_out(data)?
+            std.sys.Stdio.write_out(trailer)?
+            return
+        }
+    }
     let revision = if legacy { 1u32 } else { 2u32 }
     let .Some(tags) = input.tag_set(revision) else { fail BadRecording.Usage }
     let check = input.preflight(data,tags)

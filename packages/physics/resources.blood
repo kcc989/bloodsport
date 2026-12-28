@@ -47,3 +47,6 @@ pub fn World.from_host_token(id: u32) -> Option<World> needs { Solver } {
     if Solver.resource(id,0,0) == 0 { return .None }
     .Some(World { id })
 }
+
+/// Opaque body key for host-side gather binding. Binding validates world and lifetime.
+pub fn Body.host_token(body: Body) -> u32 { body.id }

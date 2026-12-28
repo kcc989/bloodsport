@@ -20,6 +20,13 @@ cli="$PWD/tools/cli/bloodsport"
 "$cli" api --package input --symbol input.decode
 ```
 
+When comparing revisions, read `describe` → `diagnose` and inspect both
+projects' observation schemas. Select events as well as counters. Run
+`diagnose BASE CANDIDATE --inputs drive.json --select STREAM --output NEW`
+and inspect `report.json` for the first changed path and verified resume
+point. Keep each trace with its own project. See the
+[queue migration](../../DIAGNOSE.md) for an event-only failure.
+
 For a complete regression exercise, run the [Harbour Line walkthrough](../../rail/DEBUG.md).
 Use repeated `--select STREAM` on timeline or breakpoint inspection to keep
 large event payloads out of the response. The original trace stays intact.

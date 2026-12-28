@@ -60,22 +60,53 @@ with ThreadingHTTPServer(("127.0.0.1",0),SimpleHTTPRequestHandler) as server, sy
       const mask=new Uint32Array(await bytes("mask")),ref=new Float32Array(await bytes("wet"));
       if(!new Uint32Array(api.memory.buffer,selected,64).every((m,i)=>m===mask[i]))
         throw Error("different nearest slots");
-      const ctx=new OfflineAudioContext(2,8192,48000),q=await openStream(ctx,8192);
-      try{
-        for(let k=0;k<64;k++){
-          if(!q.push(actual.subarray(k*256,k*256+256),k===63))throw Error("submission");
-        }
-        if(!q.start(0)||!await q.sync())throw Error("priming");
-        const out=await ctx.startRendering();
-        let maximum=0;
-        for(let c=0;c<2;c++){
-          const channel=out.getChannelData(c);
-          for(let i=0;i<8192;i++)maximum=Math.max(maximum,Math.abs(ref[2*i+c]-channel[i]));
-        }
-        return maximum;
-      }finally{q.close()}
+      async function render(gap){
+        const ctx=new OfflineAudioContext(2,8192+gap+256,48000);
+        const q=await openStream(ctx,512);
+        try{
+          const fill=first=>{
+            if(q.refill(512,128)!==4)throw Error("expected empty queue");
+            for(let k=first;k<first+4;k++){
+              if(!q.push(actual.subarray(k*256,k*256+256),k===63))throw Error("submission");
+            }
+            if(q.push(actual.subarray(0,256)))throw Error("overfill");
+          };
+          fill(0);
+          if(!q.start(0)||!await q.sync())throw Error("priming");
+          // Suspend just inside the preceding quantum so rounding lands on the boundary.
+          const stops=Array.from({length:16},(_,i)=>ctx.suspend(((i+1)*512+gap-.5)/48000));
+          const render=ctx.startRendering();
+          for(let i=1;i<=16;i++){
+            await stops[i-1];
+            if(!await q.sync())throw Error("drain fence");
+            const s=q.stats(),h=q.health();
+            if(s.consumed!==i*512||s.pending||s.underruns!==gap||s.discarded||
+               h.gaps!==Number(gap>0)||h.resumed!==Number(gap>0&&i>1)||
+               h.openGapFrames!==(i===1?gap:0)||h.longestGapFrames!==gap||
+               Math.abs(h.peakQueuedMs-512/48)>1e-6||h.queuedMs!==0)
+              throw Error(JSON.stringify({i,s,h}));
+            if(i<16){
+              fill(i*4);
+              if(!await q.sync())throw Error("refill fence");
+            }
+            await ctx.resume();
+          }
+          const out=await render;
+          let maximum=0;
+          for(let c=0;c<2;c++){
+            const channel=out.getChannelData(c);
+            for(let i=0;i<channel.length;i++){
+              const src=i<512?i:i-gap;
+              const expected=(i>=512&&i<512+gap)||src>=8192?0:ref[2*src+c];
+              maximum=Math.max(maximum,Math.abs(expected-channel[i]));
+            }
+          }
+          return maximum;
+        }finally{q.close()}
+      }
+      return [await render(0),await render(128)];
     }""")
-    assert result<1e-6
-    print("64 source masks and 8192 stereo frames, max difference",result)
+    assert max(result)<1e-6
+    print("64 masks, 8192 stereo frames, maximum differences with 0/128 missed frames",result)
     browser.close()
     server.shutdown()
