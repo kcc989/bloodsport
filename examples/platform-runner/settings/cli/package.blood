@@ -1,0 +1,6 @@
+Package {
+    name:"settings_cli"
+    entry:"settings_cli.main"
+    caps:[.Stdio,.Env]
+    deps:[Dep {name:"platform"},Dep {name:"settings",allow_ffi:true},Dep {name:"platform_native",allow_ffi:true}]
+}

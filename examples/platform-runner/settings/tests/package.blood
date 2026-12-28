@@ -1,0 +1,4 @@
+Package {
+    name:"settings_test"
+    deps:[Dep {name:"settings",allow_ffi:true},Dep {name:"headless"}]
+}

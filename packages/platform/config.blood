@@ -1,0 +1,142 @@
+namespace platform
+
+/// Two fixed-size records, previous first. Choose independent application and
+/// schema identifiers. The caller owns all bytes and the storage transaction.
+@derive(Copy)
+pub struct ConfigLayout { app:u32, schema:u32, payload:u64 }
+
+@derive(Copy)
+pub enum ConfigResult {
+    Ready { offset:u64, generation:u64, recovered:bool }
+    Invalid
+    Incompatible
+    Conflict
+    Exhausted
+}
+
+pub fn config_size(layout:ConfigLayout) -> Option<u64> {
+    if layout.app==0 || layout.schema==0 || layout.payload==0 || layout.payload>8388584 { return .None }
+    .Some((24u64+layout.payload)*2)
+}
+
+priv fn inspect_slot(layout:ConfigLayout,data:[u8],valid:fn([u8])->bool) -> ConfigResult {
+    let end = 20u64+layout.payload
+    if data.len()!=end+4 || std.hash.crc32(data[0..end])!=std.bytes.load_u32_le(data,end) {
+        return .Invalid
+    }
+    if std.bytes.load_u32_le(data,0)!=0x31435342u32 ||
+       std.bytes.load_u32_le(data,4)!=layout.app ||
+       std.bytes.load_u32_le(data,8)!=layout.schema { return .Incompatible }
+    let generation = std.bytes.load_u64_le(data,12)
+    if generation==0 || !valid(data[20..end]) { return .Invalid }
+    .Ready {offset:20u64,generation,recovered:false}
+}
+
+/// Validate before installing any payload. A valid foreign record prevents
+/// fallback. Short final writes are recoverable if the first record is intact.
+pub fn inspect_config(layout:ConfigLayout,data:[u8],valid:fn([u8])->bool) -> ConfigResult {
+    let .Some(size) = config_size(layout) else { return .Invalid }
+    let width = size/2
+    if data.len()<width || data.len()>size { return .Invalid }
+    let a = inspect_slot(layout,data[0..width],valid)
+    let b = inspect_slot(layout,data[width..data.len()],valid)
+    if a is .Incompatible || b is .Incompatible { return .Incompatible }
+    if b is .Ready {generation,..} {
+        if a is .Ready {generation:old,..} {
+            if generation==old {
+                if generation!=1 || !std.bytes.eq(data[0..width],data[width..size]) { return .Conflict }
+            } else if generation<old || generation-old!=1 { return .Conflict }
+        }
+        return .Ready {offset:width+20,generation,recovered:a is .Invalid}
+    }
+    if a is .Ready {generation,..} { return .Ready {offset:20u64,generation,recovered:true} }
+    .Invalid
+}
+
+priv fn encode_config(layout:ConfigLayout,generation:u64,payload:[u8],mut slot:[u8]) {
+    std.bytes.store_u32_le_slice(mut slot,0,0x31435342u32)
+    std.bytes.store_u32_le_slice(mut slot,4,layout.app)
+    std.bytes.store_u32_le_slice(mut slot,8,layout.schema)
+    std.bytes.store_u64_le_slice(mut slot,12,generation)
+    let end = 20u64+layout.payload
+    let copied = std.slice.copy_from(mut slot[20..end],payload)
+    let crc = std.hash.crc32(slot[0..end])
+    std.bytes.store_u32_le_slice(mut slot,end,crc)
+}
+
+/// No storage effects. Use separate source and destination buffers. Pass None
+/// only for a new configuration. Even an empty existing file must be Some.
+pub fn stage_config(layout:ConfigLayout,prior:Option<[u8]>,payload:[u8],
+    valid:fn([u8])->bool,mut dst:[u8]) -> ConfigResult {
+    let .Some(size) = config_size(layout) else { return .Invalid }
+    if dst.len()!=size || payload.len()!=layout.payload || !valid(payload) { return .Invalid }
+    let width = size/2
+    let next = 1u64
+    let repaired = false
+    if prior is .Some(bytes) {
+        let previous = inspect_config(layout,bytes,valid)
+        let .Ready {offset,generation,recovered} = previous else { return previous }
+        if generation==0xffffffffffffffffu64 { return .Exhausted }
+        next = generation+1
+        repaired = recovered
+        let start = offset-20
+        let copied = std.slice.copy_from(mut dst[0..width],bytes[start..start+width])
+    } else {
+        encode_config(layout,next,payload,mut dst[0..width])
+    }
+    encode_config(layout,next,payload,mut dst[width..size])
+    .Ready {offset:width+20,generation:next,recovered:repaired}
+}
+
+priv fn example_setting(data:[u8]) -> bool { data.len()==1 && data[0]<10 }
+
+test "short or damaged config restores the complete generation and never mutates on failure" {
+    let layout = ConfigLayout {app:1,schema:1,payload:1u64}
+    let a = [0u8;50]
+    let b = [0u8;50]
+    assert stage_config(layout,.None,[3u8],example_setting,mut a) is .Ready
+    assert stage_config(layout,.Some(a[0..50]),[4u8],example_setting,mut b) is .Ready
+    for i in 0u64..50u64 {
+        if i<25 { assert inspect_config(layout,b[0..i],example_setting) is .Invalid }
+        else {
+            let .Ready {offset,generation,recovered} = inspect_config(layout,b[0..i],example_setting)
+                else { assert false; return }
+            assert recovered && generation==1 && b[offset]==3
+        }
+    }
+    for i in 0u64..50u64 {
+        b[i] ^= 1u8
+        let .Ready {offset,generation,recovered} = inspect_config(layout,b,example_setting)
+            else { assert false; return }
+        assert recovered && ((i<25 && generation==2 && b[offset]==4) ||
+            (i>=25 && generation==1 && b[offset]==3))
+        b[i] ^= 1u8
+    }
+    b[20] = 9
+    b[45] = 9
+    assert stage_config(layout,.Some(b[0..50]),[2u8],example_setting,mut a) is .Invalid
+    assert stage_config(layout,.Some(b[0..0]),[2u8],example_setting,mut a) is .Invalid
+    assert stage_config(layout,.None,[10u8],example_setting,mut a) is .Invalid
+    assert a[20]==3 && a[45]==3
+}
+
+test "foreign, conflicting, exhausted and semantically invalid generations" {
+    let layout = ConfigLayout {app:1,schema:1,payload:1u64}
+    let data = [0u8;50]
+    let dst = [8u8;50]
+    encode_config(layout,1,[2u8],mut data[0..25])
+    encode_config(layout,1,[1u8],mut data[25..50])
+    assert inspect_config(layout,data,example_setting) is .Conflict
+    encode_config(layout,3,[2u8],mut data[25..50])
+    assert inspect_config(layout,data,example_setting) is .Conflict
+    encode_config(ConfigLayout {app:1,schema:2,payload:1u64},2,[3u8],mut data[25..50])
+    assert inspect_config(layout,data,example_setting) is .Incompatible
+    encode_config(layout,2,[99u8],mut data[25..50])
+    let .Ready {generation,recovered,..} = inspect_config(layout,data,example_setting)
+        else { assert false; return }
+    assert recovered && generation==1
+    encode_config(layout,0xfffffffffffffffeu64,[1u8],mut data[0..25])
+    encode_config(layout,0xffffffffffffffffu64,[2u8],mut data[25..50])
+    assert stage_config(layout,.Some(data[0..50]),[4u8],example_setting,mut dst) is .Exhausted
+    assert dst[0]==8 && dst[49]==8
+}

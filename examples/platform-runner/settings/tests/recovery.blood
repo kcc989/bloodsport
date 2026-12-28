@@ -1,0 +1,23 @@
+namespace settings_test
+
+test "an interrupted replacement cannot install the proposed binding" {
+    let first = [0u8;184]
+    let next = [0u8;184]
+    let store = [0u8;184]
+    let scratch = [0u64;3]
+    assert settings.save(.None,4,mut first)
+    let target = headless.Output {}
+    assert headless.save_new(mut target,mut store,first) is .Saved
+    assert settings.save(.Some(first[0..184]),14,mut next)
+    let used = 184u64
+    let denied = headless.Output {exists:true,writable:false}
+    assert headless.replace_existing(mut denied,mut store,mut used,first,next) is .Rejected
+    assert settings.restore(store,mut scratch)==4 && scratch[0]==1
+    let fresh = headless.Output {exists:true}
+    assert headless.replace_existing(mut fresh,mut store,mut used,first,next) is .Replaced
+    assert settings.restore(store,mut scratch)==14 && scratch[0]==2
+    let stale = headless.Output {exists:true}
+    assert headless.replace_existing(mut stale,mut store,mut used,first,first) is .Changed
+    assert settings.restore(store[0..100],mut scratch)==4 && scratch[1]==1
+    assert settings.restore(store[0..90],mut scratch)<0 && scratch[1]==1
+}
