@@ -4,7 +4,7 @@ namespace reader
 /// missing, truncated, stale, corrupt or incompatible replacements.
 priv fn publish(slot:u32,manifest:[u8],material:[u8],texture:[u8],candidate:[u8],mut rgba:[u8])
     -> u32 fails { bloodshot.Error,assets.CatalogError } {
-    let info=assets.read_skin_surface(material,assets.read_manifest(manifest)?,0.008)?
+    let info=assets.read_skin_surface(material,assets.read_manifest(manifest)?,white_limit())?
     if slot==0 && info.image_format=="none" {
         if texture.len!=0 || candidate.len!=0 || rgba.len!=4 { return 0 }
         for i in 0..4 { rgba[i]=255 }
@@ -49,8 +49,8 @@ pub fn publish_map(slot:u32,manifest:[u8],material:[u8],texture:[u8],candidate:[
 
 priv fn frame(manifest:[u8],material:[u8],mesh:[u8],clip:[u8],record:[u8],seconds:f32,gain:f32,
     mut vertices:[f32],mut indices:[u32]) -> u32 fails { bloodshot.Error,animation.SkinError } {
-    let info=assets.read_skin_surface(material,assets.read_manifest(manifest)?,0.008)?
-    let bundle=assets.load_skin_bundle(manifest,material,mesh,clip,record,0.008)?
+    let info=assets.read_skin_surface(material,assets.read_manifest(manifest)?,white_limit())?
+    let bundle=assets.load_skin_bundle(manifest,material,mesh,clip,record,white_limit())?
     let rig=move bundle.rig
     let n=rig.mesh.positions.len()
     let joints=rig.joints.len()

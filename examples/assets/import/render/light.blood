@@ -1,10 +1,6 @@
 namespace reader
 
-/// The caller batches identical core materials only. The installed lit
-/// adapter consumes one pre-skinned position/normal frame and identity joint.
-priv fn light(manifest:[u8],surface:[u8],vertices:[f32],indices:[u32],camera:[gfx.Camera],
-    mut bind:[u32],mut frames:[f32],mut packet:[gfx.MaterialFrame]) -> u32 fails {bloodshot.Error} {
-    let info=assets.read_skin_surface(surface,assets.read_manifest(manifest)?,0.008)?
+priv fn factors(info:assets.SkinMaterial) -> gfx.SurfaceMaterial {
     let mapped=info.image_format!="none"
     let mat=gfx.SurfaceMaterial {tint:[info.base[0],info.base[1],info.base[2]],
         metallic:info.metallic,roughness:info.roughness,normal_scale:0.0,
@@ -15,51 +11,81 @@ priv fn light(manifest:[u8],surface:[u8],vertices:[f32],indices:[u32],camera:[gf
         if map.slot=="orm" { mat.metallic_roughness_map=true; mat.occlusion_strength=map.amount }
         if map.slot=="emissive" { mat.emissive_map=true }
     }
-    let faces=assets.opaque_faces(bloodshot.CoreFactors {double_sided:info.double_sided},indices.len)?
-    if faces.corners>1048576 || vertices.len%8!=0 || camera.len!=1 ||
-        bind.len!=faces.corners*12 || frames.len!=faces.corners*16 || packet.len!=1 { return 0 }
-    let tangents:Vec<[f32;4]> = []
-    if mat.normal_scale>0.0 {
-        let mesh=bloodshot.Mesh3D {}
-        for i in 0..vertices.len/8 {
-            let j=8*i
-            mesh.positions.push(bloodshot.v3(vertices[j],vertices[j+1],vertices[j+2]))
-            mesh.normals.push(bloodshot.v3(vertices[j+3],vertices[j+4],vertices[j+5]))
-            mesh.uvs.push(bloodshot.UV3D {u:vertices[j+6],v:vertices[j+7]})
+    mat
+}
+
+/// Each group owns its front and reversed back corners. No range crosses
+/// the next material's boundary, even if face policies differ.
+priv fn light(manifest:[u8],surface:[u8],ranges:[u32],vertices:[f32],ids:[u32],camera:[gfx.Camera],
+    mut bind:[u32],mut frames:[f32],mut packet:[gfx.MaterialFrame]) -> u32 fails {bloodshot.Error} {
+    if ranges.len==0 || ranges.len%3!=0 || ranges.len>24 || vertices.len%8!=0 ||
+        camera.len!=1 || packet.len!=1 || bind.len%12!=0 || bind.len/12>1048576 ||
+        frames.len!=bind.len/12*16 { return 0 }
+    let parts:Vec<gfx.MaterialRange> = []
+    let mi=0u64
+    let si=0u64
+    let start=0u64
+    let written=0u64
+    for group in 0..ranges.len/3 {
+        let me=mi+ranges[group*3].to_u64()
+        let se=si+ranges[group*3+1].to_u64()
+        let end=start+ranges[group*3+2].to_u64()
+        if me>manifest.len || se>surface.len || end>ids.len { return 0 }
+        let info=assets.read_skin_surface(surface[si..se],assets.read_manifest(manifest[mi..me])?,white_limit())?
+        if ranges.len>3 && (info.image_bytes!=0 || info.maps.len()!=0) { return 0 }
+        let mat=factors(info)
+        let indices=ids[start..end]
+        let faces=assets.opaque_faces(bloodshot.CoreFactors {double_sided:info.double_sided},indices.len)?
+        if written+faces.corners>bind.len/12 { return 0 }
+        let tangents:Vec<[f32;4]> = []
+        if mat.normal_scale>0.0 {
+            let mesh=bloodshot.Mesh3D {}
+            for i in 0..vertices.len/8 {
+                let j=8*i
+                mesh.positions.push(bloodshot.v3(vertices[j],vertices[j+1],vertices[j+2]))
+                mesh.normals.push(bloodshot.v3(vertices[j+3],vertices[j+4],vertices[j+5]))
+                mesh.uvs.push(bloodshot.UV3D {u:vertices[j+6],v:vertices[j+7]})
+            }
+            for id in indices { mesh.indices.push(id) }
+            let derived=assets.corner_tangents(mesh,mesh.uvs.view_of(),.Axis)?
+            tangents=derived.values
         }
-        for id in indices { mesh.indices.push(id) }
-        let derived=assets.corner_tangents(mesh,mesh.uvs.view_of(),.Axis)?
-        tangents=derived.values
+        for i in 0..faces.corners {
+            let face=faces.corner(i)?
+            let src=indices[face.source].to_u64()*8
+            if src+8>vertices.len { return 0 }
+            let u=vertices[src+6]
+            let v=vertices[src+7]
+            if !(u>=0.0 && u<=1.0 && v>=0.0 && v<=1.0) { return 0 }
+            let a=(written+i)*12
+            for j in 0..3 { bind[a+j]=vertices[src+j].to_bits() }
+            for j in 3..11 { bind[a+j]=0 }
+            bind[a+7]=0x3f800000
+            bind[a+11]=0x80000000 | (u*32767.0+0.5).to_u32() | ((v*32767.0+0.5).to_u32()<<15)
+            let b=(written+i)*7
+            let n=face.normal(bloodshot.v3(vertices[src+3],vertices[src+4],vertices[src+5]))
+            frames[b]=n.x; frames[b+1]=n.y; frames[b+2]=n.z
+            let t=if mat.normal_scale>0.0 { face.tangent(tangents[face.source]) }
+                else { [1.0f32,0.0,0.0,1.0] }
+            for j in 0..4 { frames[b+3+j]=t[j] }
+        }
+        parts.push(gfx.MaterialRange {indices:faces.corners.to_u32(),material:mat})
+        written+=faces.corners
+        mi=me
+        si=se
+        start=end
     }
-    for i in 0..faces.corners {
-        let face=faces.corner(i)?
-        let src=indices[face.source].to_u64()*8
-        if src+8>vertices.len { return 0 }
-        let u=vertices[src+6]
-        let v=vertices[src+7]
-        if !(u>=0.0 && u<=1.0 && v>=0.0 && v<=1.0) { return 0 }
-        let a=i*12
-        for j in 0..3 { bind[a+j]=vertices[src+j].to_bits() }
-        for j in 3..11 { bind[a+j]=0 }
-        bind[a+7]=0x3f800000
-        bind[a+11]=0x80000000 | (u*32767.0+0.5).to_u32() | ((v*32767.0+0.5).to_u32()<<15)
-        let b=i*7
-        let n=face.normal(bloodshot.v3(vertices[src+3],vertices[src+4],vertices[src+5]))
-        frames[b]=n.x; frames[b+1]=n.y; frames[b+2]=n.z
-        let t=if mat.normal_scale>0.0 { face.tangent(tangents[face.source]) }
-            else { [1.0f32,0.0,0.0,1.0] }
-        for j in 0..4 { frames[b+3+j]=t[j] }
-    }
-    for i in faces.corners*7..frames.len { frames[i]=0.0 }
-    let count=faces.corners.to_u32()
+    if mi!=manifest.len || si!=surface.len || start!=ids.len || written!=bind.len/12 { return 0 }
+    for i in written*7..frames.len { frames[i]=0.0 }
+    let count=written.to_u32()
     let view=gfx.LitView {camera:camera[0],sun:[0.35,0.75,0.65,1.6],focus:[0.0;4],
         stride:count,instances:1,shadows:1,joints:1}
     let sun=gfx.SunLight {irradiance:[5.4,4.7,3.9],ambient:[0.18,0.24,0.36],bias:3.0,slope:4.0}
-    gfx.material_frame(mut packet,view,sun,count,[gfx.MaterialRange {indices:count,material:mat}])
+    gfx.material_frame(mut packet,view,sun,count,parts.view_of())
 }
 
 @export("lit_skin")
-pub fn lit_skin(manifest:[u8],surface:[u8],vertices:[f32],indices:[u32],camera:[gfx.Camera],
+pub fn lit_skin(manifest:[u8],surface:[u8],ranges:[u32],vertices:[f32],indices:[u32],camera:[gfx.Camera],
     mut bind:[u32],mut frames:[f32],mut packet:[gfx.MaterialFrame]) -> u32 {
-    try { light(manifest,surface,vertices,indices,camera,mut bind,mut frames,mut packet)? } catch { _=>0u32 }
+    try { light(manifest,surface,ranges,vertices,indices,camera,mut bind,mut frames,mut packet)? } catch { _=>0u32 }
 }

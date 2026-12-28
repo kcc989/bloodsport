@@ -57,5 +57,8 @@ void draw_base(const void *bind,const float *frames,const void *packet,
         atlas.metallic_roughness=maps[1];
         atlas.emissive=maps[2];
     }
-    draw_surface(bind,frames,packet,208,atlas,1024,out);
+    uint32_t groups;
+    memcpy(&groups,(const uint8_t *)packet+156,sizeof groups);
+    CHECK(groups>=1 && groups<=8);
+    draw_surface(bind,frames,packet,160+48*groups,atlas,1024,out);
 }

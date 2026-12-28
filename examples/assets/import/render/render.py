@@ -16,7 +16,7 @@ from playwright.sync_api import sync_playwright
 from cook_texture import cook
 from gpu import capture
 from maps import fixture,deliver
-from export import export,originals
+from export import export,originals,invoke
 
 lit=os.environ.get("LIT_BASE_LEVEL")=="1"
 full=os.environ.get("FULL_RIG")=="1"
@@ -32,7 +32,7 @@ def inputs(*arrays):
     return [field for data in arrays for field in (data,len(data))]
 
 
-def scene(name,nodes,clip,times):
+def scene(name,nodes,clip,times,order=None):
     source=Path(name+".glb").read_bytes()
     doc=json.loads(source[20:20+int.from_bytes(source[12:16],"little")])
     if lit:
@@ -43,9 +43,18 @@ def scene(name,nodes,clip,times):
         check_rejections(source,doc)
     Path("source.glb").write_bytes(source)
     scene_dir=web/name
-    exported=full or name=="RiggedSimple"
+    exported=bool(order) or full or name=="RiggedSimple"
     if exported:
-        catalog=export(name,doc,source,scene_dir,nodes)
+        if order:
+            args=["--clip",str(clip),"--export",scene_dir]
+            refused=invoke(name+".glb",*args,"--white-limit",".008",code=1)
+            assert not scene_dir.exists() and refused["parts"][2]["status"]=="unsupported"
+            report=invoke(name+".glb",*args,"--white-limit",".009")
+            assert [p["part"] for p in report["parts"]]==sorted(order)
+            assert all(p["node"]==nodes[0] and not p["textures"] for p in report["parts"])
+            catalog=report["parts"]
+        else:
+            catalog=export(name,doc,source,scene_dir,nodes)
         images=originals(doc,source)
     else:
         scene_dir.mkdir()
@@ -55,9 +64,11 @@ def scene(name,nodes,clip,times):
     topology=[]
     controls=[]
     start=0
-    for node in nodes:
+    groups=[]
+    selections=[(nodes[0],i) for i in order] if order else [(node,0) for node in nodes]
+    for node,primitive in selections:
         if exported:
-            row=catalog[node]
+            row=catalog[primitive if order else node]
             folder=row["folder"]
             textures=row["textures"]
         else:
@@ -66,7 +77,7 @@ def scene(name,nodes,clip,times):
                          budget=16777216 if name=="alien" else 8388608)
             Path("request.json").write_text(json.dumps(request))
             run(["./cook"],check=True,stdout=-1)
-        prim=doc["meshes"][doc["nodes"][node]["mesh"]]["primitives"][0]
+        prim=doc["meshes"][doc["nodes"][node]["mesh"]]["primitives"][primitive]
         n=doc["accessors"][prim["attributes"]["POSITION"]]["count"]
         count=doc["accessors"][prim["indices"]]["count"]
         part=scene_dir/folder
@@ -86,12 +97,20 @@ def scene(name,nodes,clip,times):
             assert material["schema"]==3
             print("bundle",node,material["morph_bytes"],material["white_error"])
         assert material["has_uv0"]==("TEXCOORD_0" in prim["attributes"])
-        # This fixture batches only identical material bindings.
+        # A shared textured draw requires identical bindings.
         identity=[material[k] for k in ("base","image_sha256","has_uv0","material","metallic","roughness","emissive","double_sided","maps")]
         if name=="alien":
             verify_images(source,doc,material)
+        if order:
+            assert not material["image_bytes"] and not material["maps"]
+            original=doc["materials"][prim["material"]]
+            pbr=original["pbrMetallicRoughness"]
+            assert material["material"]==prim["material"] and material["double_sided"]==original["doubleSided"]
+            assert np.allclose([material["metallic"],material["roughness"]],
+                               [pbr["metallicFactor"],pbr["roughnessFactor"]])
+            groups.append((blobs[0],blobs[1],count))
         if parts:
-            assert identity==shared
+            assert order or identity==shared
         else:
             shared=identity
             first=blobs[:2]
@@ -176,13 +195,13 @@ def scene(name,nodes,clip,times):
     # Shared camera and neutral clear from the SDK indexed mesh example.
     x,z=(1.,0.) if full else (.87,-.49305)
     camera=[x,0,z,3.7,z*.2,.9798,-x*.2,3.7,z*.9798,-.2,-x*.9798,.1,-z*4.899,1,x*4.899,20]
-    job=dict(name=name,textures=textures,parts=parts,times=times,width=width,height=height,
+    job=dict(name=name,grouped=bool(order),textures=textures,parts=parts,times=times,width=width,height=height,
              center=center.tolist(),scale=scale,camera=camera,tint=shared[0],samples=samples)
     print(name, "vertices",start,"image",width,height,"bounds",low,high,flush=True)
     ids=np.concatenate(topology)
     if name=="alien":
         job["reference"]=[v.ravel().tolist() for v in frames]
-    if not material["maps"]:
+    if not material["maps"] and not order:
         diffuse=capture(job,frames,ids,rgba)
     if lit:
         maps=deliver(lib,material,first,scene_dir,cook,inputs,textures,images if exported else {})
@@ -191,8 +210,8 @@ def scene(name,nodes,clip,times):
             neutral=np.concatenate(controls)
             neutral[:,:3]=(neutral[:,:3]-center)*scale
             captures.append(neutral)
-        shaded=capture_lit(lib,job,captures,ids,rgba,first,material,maps)
-        if maps:
+        shaded=capture_lit(lib,job,captures,ids,rgba,first,material,maps,groups)
+        if maps or order:
             return [(dict(job,lit=True),shaded)]
         for a,b in zip(diffuse,shaded,strict=True):
             delta=np.max(abs(np.asarray(a,int)-np.asarray(b,int)),axis=2)
@@ -203,7 +222,11 @@ def scene(name,nodes,clip,times):
     return [(job,diffuse)]
 
 
-if os.environ.get("AUTHORED")=="1":
+if os.environ.get("GROUPS_VIEW")=="1":
+    order=[int(part) for part in os.environ["GROUP_ORDER"].split(",")]
+    print("Caller order",order)
+    jobs=scene("mannequiny",[45],5,[.07,.33],order=order)
+elif os.environ.get("AUTHORED")=="1":
     jobs=scene("alien",range(8) if full else [1,2,5],0,[3.94,5.13])
 else:
     jobs=scene("RiggedSimple",[2],0,[.1,1.05])+scene("Knight",range(50,56),48,[.05,.31])
