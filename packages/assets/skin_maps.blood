@@ -1,0 +1,78 @@
+namespace assets
+
+/// Schema 2 uses slot names normal (linear XYZ), orm (linear R/G/B) and
+/// emissive (sRGB). Amount is normal scale, AO strength or 1 respectively.
+@derive(std.Json)
+pub struct SkinMap {
+    pub slot:str
+    pub amount:f32
+    pub image_format:str
+    pub image_bytes:u64
+    pub image_sha256:str
+}
+pub struct SkinPayload { pub bytes:Vec<u8> }
+
+pub fn read_skin_map(info:SkinMaterial,slot:str,json:[u8]) -> TextureManifest fails { bloodshot.Error } {
+    check_maps(info)?
+    for map in info.maps.view_of() {
+        if map.slot==slot { return linked_texture(map.image_sha256,json)? }
+    }
+    fail surface_error("skin map: slot absent")
+}
+
+priv fn check_maps(info:SkinMaterial) fails { bloodshot.Error } {
+    if info.schema==1 && info.maps.len()==0 { return }
+    if info.schema!=2 || info.maps.len()>3 || (info.maps.len()>0 && !info.has_uv0) {
+        fail surface_error("skin map: invalid profile")
+    }
+    for i in 0..info.maps.len() {
+        let a=info.maps[i]
+        if !((a.slot=="normal" && a.amount>=0.0 && a.amount<=8.0) ||
+             (a.slot=="orm" && a.amount>=0.0 && a.amount<=1.0) ||
+             (a.slot=="emissive" && a.amount==1.0)) ||
+            !(a.image_format=="png" || a.image_format=="jpeg") ||
+            a.image_bytes==0 || a.image_bytes>33554432 || !digest_text(a.image_sha256) {
+            fail surface_error("skin map: invalid descriptor")
+        }
+        for j in 0..i {
+            if info.maps[j].slot==a.slot { fail surface_error("skin map: duplicate slot") }
+        }
+    }
+}
+
+priv fn compatible_map(file:bloodshot.PreparedGltf,map:bloodshot.ChannelMap) -> bloodshot.ImageRange
+    fails { bloodshot.Error } {
+    let .Some(image)=map.image else { fail surface_error("skin map: embedded images only") }
+    let t=map.transform
+    if map.coord_set!=0 || !(image.wrap_u is .Repeat && image.wrap_v is .Repeat) ||
+        t.u[0]!=1.0 || t.u[1]!=0.0 || t.u[2]!=0.0 || t.v[0]!=0.0 || t.v[1]!=1.0 || t.v[2]!=0.0 {
+        fail surface_error("skin map: requires repeat and identity UV0")
+    }
+    file.require_linear(map.texture)?
+    image
+}
+
+priv fn collect_maps(file:bloodshot.PreparedGltf,p:bloodshot.ScenePart,mut out:CookedMaterial)
+    fails { bloodshot.Error } {
+    let orm=file.texture_channel(p.mesh,p.part,.MetallicRoughness)?
+    let ao=file.texture_channel(p.mesh,p.part,.Occlusion)?
+    let strength=0.0f32
+    if ao is .Some(a) {
+        let .Some(m)=orm else { fail surface_error("skin map: AO requires packed ORM") }
+        if a.texture!=m.texture { fail surface_error("skin map: mismatched ORM texture") }
+        let _=compatible_map(file,a)?
+        strength=a.strength
+    }
+    for kind in [bloodshot.TextureChannel.BaseColor,.Normal,.MetallicRoughness,.Emissive] {
+        let .Some(map)=file.texture_channel(p.mesh,p.part,kind)? else { continue }
+        let range=compatible_map(file,map)?
+        if kind==.BaseColor { continue }
+        let slot=if kind==.Normal { "normal" } else if kind==.Emissive { "emissive" } else { "orm" }
+        let amount=if kind==.Normal { map.normal_scale } else if kind==.Emissive { 1.0 } else { strength }
+        let bytes=file.image_bytes(range)?
+        out.info.maps.push(SkinMap {slot,amount,image_format:if range.png { "png" } else { "jpeg" },
+            image_bytes:bytes.len(),image_sha256:digest(bytes.view_of())})
+        out.maps.push(SkinPayload {bytes:move bytes})
+    }
+    check_maps(out.info)?
+}

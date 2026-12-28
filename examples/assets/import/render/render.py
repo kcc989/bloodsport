@@ -15,6 +15,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 from cook_texture import cook
 from gpu import capture
+from maps import fixture,deliver
 
 lit=os.environ.get("LIT_BASE_LEVEL")=="1"
 web=Path("web")
@@ -22,6 +23,7 @@ lib=c.CDLL("./reader.so")
 span=[c.c_void_p,c.c_size_t]
 lib.draw_skin.argtypes=span*4+[c.c_float]+span*2
 lib.publish_base.argtypes=span*5
+lib.publish_map.argtypes=[c.c_uint]+span*5
 
 
 def inputs(*arrays):
@@ -42,7 +44,7 @@ def scene(name,nodes,clip,times):
     topology=[]
     start=0
     for node in nodes:
-        Path("request.json").write_text(json.dumps(dict(node=node,part=0,clip=clip)))
+        Path("request.json").write_text(json.dumps(dict(node=node,part=0,clip=clip,channels=name=="MappedKnight")))
         run(["./cook"],check=True,stdout=-1)
         prim=doc["meshes"][doc["nodes"][node]["mesh"]]["primitives"][0]
         n=doc["accessors"][prim["attributes"]["POSITION"]]["count"]
@@ -56,7 +58,7 @@ def scene(name,nodes,clip,times):
         material=json.loads(blobs[1])
         assert material["has_uv0"]==("TEXCOORD_0" in prim["attributes"])
         # This fixture batches only identical material bindings.
-        identity=[material[k] for k in ("base","image_sha256","has_uv0","material","metallic","roughness","emissive","double_sided")]
+        identity=[material[k] for k in ("base","image_sha256","has_uv0","material","metallic","roughness","emissive","double_sided","maps")]
         if parts:
             assert identity==shared
         else:
@@ -120,7 +122,10 @@ def scene(name,nodes,clip,times):
     ids=np.concatenate(topology)
     diffuse=capture(job,frames,ids,rgba)
     if lit:
-        shaded=capture_lit(lib,job,frames,ids,rgba,first,material)
+        maps=deliver(lib,material,first,scene_dir,cook,inputs)
+        shaded=capture_lit(lib,job,frames,ids,rgba,first,material,maps)
+        if maps:
+            return [(dict(job,lit=True),shaded)]
         for a,b in zip(diffuse,shaded,strict=True):
             delta=np.max(abs(np.asarray(a,int)-np.asarray(b,int)),axis=2)
             changed=np.count_nonzero(delta>20)
@@ -131,6 +136,14 @@ def scene(name,nodes,clip,times):
 
 
 jobs=scene("RiggedSimple",[2],0,[.1,1.05])+scene("Knight",range(50,56),48,[.05,.31])
+if lit:
+    fixture()
+    mapped=scene("MappedKnight",range(50,56),48,[.05,.31])
+    for a,b in zip(jobs[-1][1],mapped[0][1],strict=True):
+        changed=(np.max(abs(np.asarray(a,int)-np.asarray(b,int)),axis=2)>12).sum()
+        print("mapped vs original",changed)
+        assert changed>500
+    jobs.extend(mapped)
 copyfile(Path(__file__).with_name("view.js"),web/"view.js")
 (web/"index.html").write_text('<link rel="icon" href="data:,"><canvas width="384" height="384"></canvas>')
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:

@@ -1,7 +1,7 @@
 namespace importer
 
 @derive(std.Json)
-priv struct Request { node:u64,part:u64,clip:Option<u64> }
+priv struct Request { node:u64,part:u64,clip:Option<u64>,channels:bool=false }
 
 priv fn export_files() needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,bloodshot.Error} {
     let glb=std.sys.Fs.read("source.glb")?
@@ -11,17 +11,27 @@ priv fn export_files() needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,b
     let pick=bloodshot.SkinSelection {node:key.node,part:key.part,clip:key.clip}
     let pair=assets.cook_skin(glb.view_of(),pick)?
     let m=assets.skin_manifest(glb.view_of(),pick,pair)
-    let surface=assets.cook_skin_material(glb.view_of(),m,8388608)?
+    let surface=if key.channels { assets.cook_skin_channels(glb.view_of(),m,8388608)? }
+        else { assets.cook_skin_material(glb.view_of(),m,8388608)? }
     let a=std.bytes.Bytes.new()
     let b=std.bytes.Bytes.new()
     a.push_str(std.json.encode(m))
     b.push_str(std.json.encode(surface.info))
-    let result=[0.0f32;6]
-    assert reader.run(a.view_of(),b.view_of(),pair.mesh.view_of(),b"",b"",0.0,mut result)==1
-    for seconds in [0.0f32,0.37,0.8] {
-        assert reader.run(a.view_of(),b.view_of(),pair.mesh.view_of(),pair.clip.view_of(),
-            surface.image.view_of(),seconds,mut result)==2
-        std.sys.Stdio.write_out("[${result[0]},${result[1]},${result[2]},${result[3]},${result[4]},${result[5]}]\n")?
+    if key.channels {
+        let info=assets.read_skin_channels(b.view_of(),m)?
+        let _=assets.load_manifest_skin(a.view_of(),pair.mesh.view_of(),pair.clip.view_of())?
+        for i in 0..info.maps.len() {
+            let slot=info.maps[i].slot
+            std.sys.Fs.write_atomic("$slot.image",surface.maps[i].bytes.view_of())?
+        }
+    } else {
+        let result=[0.0f32;6]
+        assert reader.run(a.view_of(),b.view_of(),pair.mesh.view_of(),b"",b"",0.0,mut result)==1
+        for seconds in [0.0f32,0.37,0.8] {
+            assert reader.run(a.view_of(),b.view_of(),pair.mesh.view_of(),pair.clip.view_of(),
+                surface.image.view_of(),seconds,mut result)==2
+            std.sys.Stdio.write_out("[${result[0]},${result[1]},${result[2]},${result[3]},${result[4]},${result[5]}]\n")?
+        }
     }
     std.sys.Fs.write_atomic("mesh.bmas",pair.mesh.view_of())?
     std.sys.Fs.write_atomic("clip.bmas",pair.clip.view_of())?

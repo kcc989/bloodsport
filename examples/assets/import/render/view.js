@@ -29,8 +29,10 @@ export async function show(job) {
       const input=await Promise.all(["manifest.json","material.json","mesh.bmas","clip.bmas"]
         .map(f=>load(part.node+"/"+f)));
       const info=JSON.parse(new TextDecoder().decode(bytes(input[1])));
-      if(shared && (shared.image_sha256!==info.image_sha256 ||
-          JSON.stringify(shared.base)!==JSON.stringify(info.base))) throw Error("Batch mismatch");
+      const keys=["schema","base","image_sha256","has_uv0","material","metallic","roughness",
+                  "emissive","double_sided","maps"];
+      if(shared && keys.some(k=>JSON.stringify(shared[k])!==JSON.stringify(info[k])))
+        throw Error("Batch mismatch");
       shared=info;
       records.push({input,part,v:allocate(part.n*32)[0],idx:allocate(part.count*4)[0]});
       count+=part.n;
@@ -44,6 +46,22 @@ export async function show(job) {
       return app.publish_base(...m,...s,...meta,...data,...pixels);
     }
     if(publish(blob)!==1) throw Error("Texture rejected");
+    // Stage each verified dependency before opening the material target.
+    const extras=[];
+    for(const desc of shared.maps??[]) {
+      const index=["base","normal","orm","emissive"].indexOf(desc.slot);
+      if(!job.lit || index<1) throw Error("Unsupported channel");
+      const header=await load(desc.slot+".json"), data=await load(desc.slot+".bmas");
+      const {width,height}=JSON.parse(new TextDecoder().decode(bytes(header)));
+      if(!Number.isInteger(width)||!Number.isInteger(height)||width<=0||height<=0||
+         width*height>4194304) throw Error("Map budget");
+      const dst=allocate(width*height*4);
+      const send=span=>app.publish_map(index,...records[0].input[0],...records[0].input[1],
+                                      ...header,...span,...dst);
+      if(send(data)!==1) throw Error("Rejected "+desc.slot);
+      const key=desc.slot==="orm"?"metallicRoughness":desc.slot;
+      extras.push({key,width,height,dst,data,send});
+    }
     const vertices=new Float32Array(count*8), indices=new Uint32Array(indexCount);
     function pose(time) {
       let start=0,at=0;
@@ -84,6 +102,7 @@ export async function show(job) {
           shadowSize:1024,cull:"back",filter:"linear",address:"repeat",
           atlas:{...material,rgba:bytes(pixels),format:"rgba8unorm-srgb"},
           normal:{width:1,height:1,rgba:new Uint8Array([128,128,255,255])},
+          ...Object.fromEntries(extras.map(({key,width,height,dst})=>[key,{width,height,rgba:bytes(dst)}])),
           initialLimit:96<<20,frameLimit:2048
         });
         if(!target.submit(384,384,bytes(packet).subarray(0,length),new Uint8Array(),identity,new Float32Array([0])))
@@ -103,6 +122,14 @@ export async function show(job) {
       await device.queue.onSubmittedWorkDone();
     }
     function reject() {
+      for(const {dst,data,send} of extras) {
+        const committed=bytes(dst).slice();
+        bytes(data)[data[1]-1]^=1;
+        for(const bad of [empty,[data[0],data[1]-1],data]) {
+          if(send(bad)!==0 || !bytes(dst).every((x,i)=>x===committed[i]))
+            throw Error("Changed active map after failed replacement");
+        }
+      }
       if(!shared.image_bytes) return;
       const saved=bytes(pixels).slice();
       bytes(blob)[blob[1]-1]^=1;
