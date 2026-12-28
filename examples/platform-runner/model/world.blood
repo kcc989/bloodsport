@@ -31,6 +31,7 @@ pub fn append(mut data:[u8],source:u32,kind:i32,key:i32,time:u64) -> u32 {
 
 /// The score is the number of action edges, independent of frame cadence.
 pub fn score(profile:[u8],data:[u8],source:u32) -> i32 {
+    if profile.len()==104 { return pad_score(profile,data,source) }
     let keys:[i32;3] = [0;3]
     if !read(profile,mut keys) || data.len()>16400 || source<1 || source>2 { return -1 }
     let bindings = [input.key_binding(1,keys[0]),input.key_chord(2,keys[1],keys[2])]

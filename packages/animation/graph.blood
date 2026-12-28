@@ -1,0 +1,79 @@
+namespace animation
+
+/// Slots start with the sampled sources, followed by one result per operation.
+/// Supply a reference slot to add a delta instead of crossfading.
+/// The mask index selects a complete row in the caller's flat mask bank.
+@derive(Copy)
+pub struct PoseOp {
+    pub base:u64
+    pub layer:u64
+    pub reference:Option<u64> = .None
+    pub mask:Option<u64> = .None
+    pub parameter:u64
+}
+
+/// Evaluate in authored order. Each source has out.len nodes in matching
+/// order. Scratch needs one LocalPose per source and operation, independent
+/// of skeleton size. The final operation supplies the output.
+@budget(max_heap_allocs: 0)
+pub fn pose_graph(ops:[PoseOp], sources:[LocalPose], parameters:[f32], masks:[f32],
+    mut scratch:[LocalPose], mut out:[LocalPose]) fails { SkinError } {
+    let n = out.len
+    if n == 0 || ops.len == 0 || sources.len == 0 || sources.len%n != 0 || masks.len%n != 0 {
+        fail SkinError.Output
+    }
+    let count = sources.len/n
+    if count > scratch.len || ops.len > scratch.len-count { fail SkinError.Output }
+    for i in 0..ops.len {
+        let op = ops[i]
+        let slot = count+i
+        if op.base >= slot || op.layer >= slot { fail SkinError.Hierarchy }
+        if op.reference is .Some(r) { if r >= slot { fail SkinError.Hierarchy } }
+        if op.mask is .Some(m) { if m >= masks.len/n { fail SkinError.Output } }
+        if op.parameter >= parameters.len { fail SkinError.Output }
+        let weight = parameters[op.parameter]
+        if !(weight >= 0.0 && weight <= 1.0) { fail SkinError.Influence }
+    }
+    for j in 0..n {
+        for k in 0..count { scratch[k] = sources[k*n+j] }
+        for i in 0..ops.len {
+            let op = ops[i]
+            let t = parameters[op.parameter]
+            if op.mask is .Some(m) {
+                let factor = masks[m*n+j]
+                if !(factor >= 0.0 && factor <= 1.0) { fail SkinError.Influence }
+                t *= factor
+            }
+            let a = scratch[op.base]
+            let b = scratch[op.layer]
+            let result = [a]
+            if op.reference is .Some(r) {
+                additive_locals([a],[scratch[r]],[b],t,[],mut result)?
+            } else { blend_locals([a],[b],t,[],mut result)? }
+            scratch[count+i] = result[0]
+        }
+        out[j] = scratch[count+ops.len-1]
+    }
+}
+
+test "graph mixes a pair then layers a masked difference with reusable slots" {
+    let a = LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
+    let b = LocalPose { translation:bloodshot.v3(2.0,0.0,0.0) }
+    let sources = [a,a,b,b]
+    let ops = [PoseOp { base:0,layer:1,parameter:0 },
+        PoseOp { base:2,reference:.Some(0),layer:1,parameter:1,mask:.Some(1) }]
+    let scratch = [a;4]
+    let out = [a;2]
+    let masks = [0.0f32,0.0,0.5,1.0]
+    pose_graph(ops,sources,[0.5,1.0],masks,mut scratch,mut out)?
+    assert out[0].translation.x == 2.0 && out[1].translation.x == 3.0
+    pose_graph(ops,sources,[0.25,0.0],masks,mut scratch,mut out)?
+    assert out[0].translation.x == 0.5 && out[1].translation.x == 0.5
+    let invalid = try { pose_graph(ops,sources,[0.0,1.1],masks,mut scratch,mut out)?; false }
+        catch { SkinError.Influence => true, _ => false }
+    assert invalid
+    ops[0].layer = 2
+    let cycle = try { pose_graph(ops,sources,[0.5,0.0],masks,mut scratch,mut out)?; false }
+        catch { SkinError.Hierarchy => true, _ => false }
+    assert cycle
+}

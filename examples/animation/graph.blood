@@ -16,6 +16,13 @@ priv fn check_graph() fails { bloodshot.Error, animation.SkinError } {
     let keys = [0.0f32,0.5,1.0]
     let times = [0.0f32,1.0,2.0]
     let mask = [0.0f32;3]
+    let nodes = [
+        animation.PoseOp { base:0,layer:1,parameter:0 },
+        animation.PoseOp { base:5,layer:2,parameter:1 },
+        animation.PoseOp { base:6,reference:.Some(3),layer:4,parameter:2,mask:.Some(0) }
+    ]
+    let bank = [empty;15]
+    let slots = [empty;8]
     let before = std.perf.heap_allocs()
     animation.subtree_mask(asset,0,1.0,mut mask)?
     for step in 0u64..121u64 {
@@ -32,7 +39,20 @@ priv fn check_graph() fails { bloodshot.Error, animation.SkinError } {
         animation.sample_locals(asset,0.0,mut left)?
         animation.sample_locals(asset,0.5,mut right)?
         animation.additive_locals(mixed,left,right,0.5,mask,mut output)?
-        animation.pose_skin(asset,output,mut world,mut palette)?
+        for j in 0..3 {
+            bank[j+9] = left[j]
+            bank[j+12] = right[j]
+        }
+        animation.sample_locals(asset,times[pair.left],mut bank[0..3])?
+        animation.sample_locals(asset,times[pair.right],mut bank[3..6])?
+        animation.sample_locals(asset,follower,mut bank[6..9])?
+        let result = [empty;3]
+        animation.pose_graph(nodes,bank,[pair.weight,fade.weight,0.5],mask,mut slots,mut result)?
+        for j in 0..3 {
+            assert result[j].translation.sub(output[j].translation).length() == 0.0
+            assert result[j].rotation.w == output[j].rotation.w
+        }
+        animation.pose_skin(asset,result,mut world,mut palette)?
         let root = if step == 120 { 0.0f32 } else if step <= 60 { 0.5f32 }
             else { 0.5+(seconds-0.5)*(seconds-1.0) }
         assert (world[0].origin.z-root).abs() < 0.00001

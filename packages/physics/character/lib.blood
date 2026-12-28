@@ -7,6 +7,9 @@ pub struct State {
 }
 
 pub struct Intent {
+    /// None uses the capsule controller default. Some(0) disables snap.
+    /// Positive values permit a bounded downward correction this tick.
+    pub snap_limit: Option<f32> = .None
     pub acceleration: physics.Vector = physics.Vector {}
     pub gravity: physics.Vector = physics.Vector {}
     pub root_delta: physics.Vector = physics.Vector {}
@@ -17,6 +20,8 @@ pub struct Intent {
 pub enum Support { Airborne, Walkable, Steep }
 
 pub struct Feedback {
+    /// Additional downward travel from explicit snap only.
+    pub snapped: f32 = 0.0
     pub next: State
     pub support: Support
     pub probe: Option<physics.Ground>
@@ -50,19 +55,45 @@ priv fn clip(v: physics.Vector, n: physics.Vector) -> physics.Vector {
 pub fn advance(w: physics.World, shape: physics.Capsule, state: State, input: Intent, seconds: f32, reach: f32) -> Option<Feedback> needs { physics.Solver } {
     if !(seconds >= 0.000001 && seconds <= 1.0 && reach >= shape.offset && reach <= 1000000.0) { return .None }
     if !bounded(state.velocity) || !bounded(input.acceleration) || !bounded(input.gravity) || !bounded(input.root_delta) || !bounded(input.support_delta) { return .None }
+    let controller = shape.clone()
+    if input.snap_limit is .Some(limit) {
+        if !(limit>=0.0 && limit<=reach) { return .None }
+        controller.snap=0.0
+    }
     let acceleration = plus(input.acceleration,input.gravity)
     let v = plus(state.velocity,scale(acceleration,seconds))
     if !bounded(v) { return .None }
     let requested = plus(scale(v,seconds),plus(input.root_delta,input.support_delta))
     try {
-        let movement = w.move_capsule(shape.clone(),state.center.clone(),requested.clone(),seconds).get()?
-        let d = movement.displacement
-        let center = plus(state.center,d.clone())
+        let movement = w.move_capsule(controller,state.center.clone(),requested.clone(),seconds).get()?
+        let center = plus(state.center,movement.displacement.clone())
         if !bounded(center) { return .None }
         let probe = w.ground(shape.clone(),center.clone(),reach)
         let support = Support.Airborne
         let u = shape.up
         let up = scale(u,1.0/std.f32.sqrt(dot(u,u)))
+        let snapped = 0.0f32
+        let landing: Option<physics.Ground> = .None
+        if input.snap_limit is .Some(limit) && limit>0.0 && dot(requested,up)<=0.0 && dot(v,up)<=0.0 {
+            if probe is .Some(surface) && surface.walkable {
+                let amount = -dot(surface.correction,up)
+                if amount>0.002 && amount<=limit {
+                    let candidate = plus(center.clone(),surface.correction.clone())
+                    // The ground sweep is the clearance test. Recheck support at
+                    // the candidate to reject edge changes and unstable normals.
+                    if w.ground(shape.clone(),candidate.clone(),reach) is .Some(check) && check.walkable && check.hit.collider==surface.hit.collider && check.hit.distance>0.0 && check.hit.distance*dot(up,check.hit.normal)<=shape.offset+0.002 {
+                        movement.displacement=plus(movement.displacement.clone(),surface.correction.clone())
+                        movement.grounded=true
+                        movement.sliding_down_slope=false
+                        center=candidate
+                        snapped=amount
+                        landing=.Some(check.clone())
+                    }
+                }
+            }
+        }
+        if snapped>0.0 { probe=move landing }
+        let d = movement.displacement
         if probe is .Some(g) {
             let cosine = dot(g.hit.normal,up)
             let clearance = g.hit.distance*cosine
@@ -85,6 +116,6 @@ pub fn advance(w: physics.World, shape: physics.Capsule, state: State, input: In
         }
         let residual = plus(requested.clone(),scale(d.clone(),-1.0))
         let actual_velocity = scale(d,1.0/seconds)
-        .Some(Feedback { next: State { center,velocity: v },support,probe: move probe,movement: move movement,requested,residual,actual_velocity })
+        .Some(Feedback { snapped,next: State { center,velocity: v },support,probe: move probe,movement: move movement,requested,residual,actual_velocity })
     } catch { std.NotFound {} => .None }
 }

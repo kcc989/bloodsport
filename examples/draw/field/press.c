@@ -15,18 +15,19 @@ int main(void) {
   Capture c=capture_open(512,320);
   WGPULimits limits=WGPU_LIMITS_INIT;
   CHECK(wgpuDeviceGetLimits(c.device,&limits)==WGPUStatus_Success);
+  CHECK(limits.maxTextureArrayLayers>=3 && limits.maxSampledTexturesPerShaderStage>=3);
   CHECK(limits.maxDynamicUniformBuffersPerPipelineLayout>=2 && limits.minUniformBufferOffsetAlignment<=256);
   GfxCommands ctx={.device=c.device,.queue=c.queue,.format=WGPUTextureFormat_RGBA8Unorm,
                    .stream=tile_validate,.width=512,.height=320};
   gfx_Command ops[28];
-  uint32_t data[40]={0};
-  unsigned n=press_plan(ops,28,data,40,0,0,0);
+  uint32_t data[80]={0};
+  unsigned n=press_plan(ops,28,data,80,0,0,0);
   CHECK(n==22 && gfx_issue(&ctx,ops,n,data,sizeof data,shaders,3,NULL) && ctx.live==19);
   const char *names[]={"coral","mint","iris","inverted"};
   const uint32_t palette[]={0xff4b77ef,0xffaecf25,0xfff59d92};
   for (unsigned i=0;i<4;i++) {
     unsigned level=i%3;
-    n=press_plan(ops,28,data,40,1,level,i<3);
+    n=press_plan(ops,28,data,80,1,level,i<3);
     CHECK(n==19);
     if (!i) {
       ops[13].args[0]=1024;
@@ -54,7 +55,7 @@ int main(void) {
     FILE *f=fopen(path,"wb");
     CHECK(f && fwrite(pixels,1,sizeof pixels,f)==sizeof pixels && !fclose(f));
   }
-  n=press_plan(ops,28,data,40,2,0,0);
+  n=press_plan(ops,28,data,80,2,0,0);
   CHECK(gfx_issue(&ctx,ops,n,NULL,0,shaders,3,NULL) && !ctx.live);
   CHECK(!gfx_buffer_source(&ctx,3));
   gfx_commands_close(&ctx);

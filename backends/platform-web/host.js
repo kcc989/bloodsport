@@ -279,7 +279,11 @@ export function attach(canvas, emit, config = null) {
     return pads.size;
   };
   detach.pollPads = () => {
-    if (!focused || options.signal.aborted || !navigator.getGamepads) return false;
+    if (!focused || options.signal.aborted) return false;
+    if (typeof navigator.getGamepads !== "function") {
+      samplePads(pads, [], send);
+      return false;
+    }
     try {
       const devices = navigator.getGamepads();
       padAccess = 0;

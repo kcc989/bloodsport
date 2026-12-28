@@ -57,7 +57,10 @@ priv fn windows(slots:[Command],p:Command,g:Command,first:u32,second:u32) -> boo
 }
 
 pub enum SampleFormat { RGBA8, BGRA8, SRGB8, R8 }
+pub enum SampleView { Plane, Array2D, Cube }
 pub struct MipChain {
+    pub view:SampleView = .Plane
+    pub layers:u32 = 1
     pub width:u32
     pub height:u32
     pub levels:u32
@@ -67,25 +70,30 @@ pub struct MipChain {
 
 /// Supply tightly packed levels from largest to smallest. No padding between levels.
 pub fn sampled_texture(id:u32,d:MipChain) -> Command {
-    if d.levels==0 || d.levels>14 { return Command {} }
+    if d.layers==0 || d.layers>256 || d.levels==0 || d.levels>14 { return Command {} }
     let format=match d.format { .RGBA8 => 0u32, .BGRA8 => 1u32, .SRGB8 => 2u32, .R8 => 3u32 }
-    Command {code:2,id,args:[d.width,d.height,d.source,0,format+256*(d.levels-1),0]}
+    let view=match d.view { .Plane => 0u32, .Array2D => 1u32, .Cube => 2u32 }
+    let bits=format+256*(d.levels-1)+65536*(d.layers-1)+(view<<24u32)
+    Command {code:2,id,args:[d.width,d.height,d.source,0,bits,0]}
 }
 
 priv fn mip_bounds(op:Command,bytes:u32) -> bool {
     let a=op.args
     if a[3]!=0 { return a[4]==0 }
     let format=a[4]%256
-    let levels=a[4]/256+1
-    if format>3 || levels>14 { return false }
+    let levels=(a[4]/256)%256+1
+    let layers=(a[4]/65536)%256+1
+    let view=a[4]>>24u32
+    if format>3 || levels>14 || view>2 || (view==0 && layers!=1) ||
+        (view==2 && (layers!=6 || a[0]!=a[1])) { return false }
     let pixel=if format==3 {1u32} else {4u32}
     let w=a[0]
     let h=a[1]
     let pos=a[2]
     for i in 0u32..levels {
         let n=w*h*pixel
-        if !fits(pos,n,bytes) || (w==1 && h==1 && i+1<levels) { return false }
-        pos=pos+n
+        if pos>bytes || n==0 || layers>(bytes-pos)/n || (w==1 && h==1 && i+1<levels) { return false }
+        pos=pos+n*layers
         if w>1 { w=w/2 }
         if h>1 { h=h/2 }
     }
