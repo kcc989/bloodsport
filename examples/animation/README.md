@@ -333,8 +333,9 @@ both asset hashes. No files are downloaded by this command.
 
 The application owns two separate worlds, each with a moving dynamic deck
 under zero gravity and a fixed wall. It probes a walkable support with
-`World.ground`, steps at 60 Hz, obtains `World.point_delta`, and calls
-`World.move_capsule`. The example adds the dynamic support delta once.
+`World.ground`, steps at 60 Hz, obtains `World.point_delta`, and supplies
+separate root and support deltas to [`character.advance`](../../packages/physics/character/README.md).
+The example adds the dynamic support delta once.
 Rapier can apply kinematic friction automatically. Adding the same carry
 again on a kinematic deck can move a capsule too far.
 

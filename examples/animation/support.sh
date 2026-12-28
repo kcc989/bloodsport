@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Optional native application combining two independently installed packages.
+# Optional native application combining the animation, asset and character packages.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
@@ -17,9 +17,9 @@ cp examples/animation/support.blood.in "$stage/app/main.blood"
 cp target/assets/{CesiumMan,RiggedFigure}.glb "$stage/"
 cd "$stage"
 grep -E '  (CesiumMan|RiggedFigure)\.glb$' "$root/examples/assets/rigs/samples.sha256" | sha256sum -c -
-echo 'Workspace {toolchain:"0.0.25", members:["assets","animation","bloodshot-core","physics","app"]}' >workspace.blood
+echo 'Workspace {toolchain:"0.0.25", members:["assets","animation","bloodshot-core","physics","physics/character","app"]}' >workspace.blood
 echo 'Package { name:"motion_demo",entry:"motion_demo.main",caps:[.Fs,.Stdio],
- deps:[Dep {name:"physics",allow_ffi:true},Dep {name:"animation"},Dep {name:"assets"},Dep {name:"bloodshot"}] }' >app/package.blood
+ deps:[Dep {name:"physics",allow_ffi:true},Dep {name:"character",allow_ffi:true},Dep {name:"animation"},Dep {name:"assets"},Dep {name:"bloodshot"}] }' >app/package.blood
 "$blood" check
 "$blood" test
 "$blood" build motion_demo.main -o move

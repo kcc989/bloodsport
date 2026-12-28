@@ -14,7 +14,7 @@ priv fn run(w:physics.World, rig:bloodshot.SkinAsset, rest:bloodshot.SkinAsset, 
         shape:.Box { half:physics.Vector { x:0.10,y:1.20,z:3.0 } } }).get()?
     let shape = physics.Capsule { radius:0.25,half_segment:0.55,snap:0.1 }
     let dt = 1.0f32/60.0
-    let p = physics.Vector { y:0.81 }
+    let state = character.State { center:physics.Vector { y:0.81 } }
     let empty = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
     let idle = [empty;22]
     let moving = [empty;22]
@@ -39,23 +39,27 @@ priv fn run(w:physics.World, rig:bloodshot.SkinAsset, rest:bloodshot.SkinAsset, 
     let marks = [animation.Marker { time:0.25,id:1 },animation.Marker { time:1.1,id:2 }]
     let triggered = 0u64
     for i in 0u64..120u64 {
-        let ground = w.ground(shape.clone(),p.clone(),0.06).get()?
+        let ground = w.ground(shape.clone(),state.center.clone(),0.06).get()?
         assert ground.walkable && ground.hit.body == deck
         let previous = w.capture(deck).get()?
         assert w.step(dt,1)
-        let carry = vec(w.point_delta(deck,previous,p.clone()).get()?)
+        let deck_delta = w.point_delta(deck,previous,state.center.clone()).get()?
+        // The deck moves horizontally. Ignore vertical roundoff that can
+        // otherwise classify a tiny positive intent as an upward departure.
+        let carry = bloodshot.v3(deck_delta.x,0.0,deck_delta.z)
         carried += carry.z
         // These clips are in-place. Author a 1 m/s forward track, adding
         // the source hip's forward component in the application's frame.
         let delta = animation.node_motion(rig,hip,phase,phase+dt)?
         let request = bloodshot.v3(dt+frame.vector(delta.displacement).x,0.0,0.0)
-        let desired = request.add(carry)
-        let step = w.move_capsule(shape.clone(),p.clone(),
-            physics.Vector { x:desired.x,z:desired.z },dt).get()?
-        let d = vec(step.displacement)
-        p.x += d.x
-        p.y += d.y
-        p.z += d.z
+        let intent = character.Intent {
+            root_delta:physics.Vector { x:request.x },
+            support_delta:physics.Vector { x:carry.x,y:carry.y,z:carry.z }
+        }
+        let step = character.advance(w,shape.clone(),state,intent,dt,0.06).get()?
+        assert step.support == .Walkable
+        let d = vec(step.movement.displacement)
+        state = step.next
         let before = std.perf.heap_allocs()
         let travel = animation.travel_feedback(request,d,carry,vec(ground.hit.normal))?
         let start = phase
@@ -77,6 +81,7 @@ priv fn run(w:physics.World, rig:bloodshot.SkinAsset, rest:bloodshot.SkinAsset, 
         }
         assert std.perf.heap_allocs() == before
     }
+    let p = state.center
     std.sys.Stdio.write_out("hip=$hip x=${p.x} z=${p.z} carry=$carried phase=$phase blocked=$blocked weight=$weight moved=$moved\n")?
     assert p.x > 0.97 && p.x < 1.01 && (carried-0.5).abs() < 0.001
     assert (p.z-carried).abs() < 0.02 && phase > 0.93 && phase < 1.05
