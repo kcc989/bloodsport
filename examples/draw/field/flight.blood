@@ -23,7 +23,6 @@ priv fn transform(k:u32,shot:u32) -> [f32;16] {
      0.0,0.0,0.32,0.25, x/320.0-1.0,1.0-y/192.0,0.5,1.0]
 }
 
-@export("flight_plan")
 pub fn flight(mut ops:[gfx.Command],mut data:[u32],phase:u32,scale:u32,frame:u32,mode:u32,restart:u32) -> u32 {
     if ops.len<32 || data.len<132 || scale<1 || scale>2 || frame>15 || mode>4 || restart>1 || phase>2 { return 0 }
     let w=320*scale

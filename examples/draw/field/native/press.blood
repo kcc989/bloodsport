@@ -1,0 +1,51 @@
+namespace field
+
+fn native_press(mut f: Field) needs { Native } fails { Failed } {
+    let l = f.capture.device.limits()
+    expect(l.max_texture_array_layers >= 3 && l.max_sampled_textures_per_shader_stage >= 3 && l.max_dynamic_uniform_buffers_per_pipeline_layout >= 2 && l.min_uniform_buffer_offset_alignment <= 256, "device limits")?
+    f.begin(28, 80)
+    f.load(["press", "stamp", "copy"])?
+    let n = press(mut f.ops, mut f.data, 0, 0, 0)
+    expect(n == 22, "setup length")?
+    f.run(n, 80, false)?
+    f.expect_live(19)?
+    let names = ["coral", "mint", "iris", "inverted"]
+    for i in 0u32..4 {
+        n = press(mut f.ops, mut f.data, 1, i % 3, if i < 3 { 1 } else { 0 })
+        expect(n == 19, "frame length")?
+        if i == 0 {
+            f.ops[13].args[0] = 1024
+            expect(!f.takes(n, 1, true), "an offset out of range was accepted")?
+            f.ops[13].args[0] = 768
+            expect(f.table.color_source(19) is .None, "a refused batch drew")?
+        }
+        f.run(n, 1, true)?
+        f.check_uniforms((i % 3).to_u64())?
+        let pixels = f.screen()?
+        expect(pixels == f.color(19)?, "the resolved image is not the one on screen")?
+        save("${names[i.to_u64()]}.rgba", pixels)?
+    }
+    f.run(press(mut f.ops, mut f.data, 2, 0, 0), 0, false)?
+    f.expect_live(0)?
+    expect(f.table.buffer_source(3) is .None, "a disposed buffer is readable")?
+}
+
+/// Compares what the compute shader wrote, and its copy into 256-byte uniform windows.
+priv fn Field.check_uniforms(f: Field, level: u64) needs { Native } fails { Failed } {
+    let palette = [0xff4b77efu32, 0xffaecf25, 0xfff59d92]
+    let expected = [palette[level], 0, 0, 0, 0xff00d8ff, 0, 0, 0, 72, 108, 0, 8, 0, 0, 0, 0]
+    let shape = [68u32, 80, 44, 2]
+    let .Some(source) = f.table.buffer_source(3) else { fail Failed { what: "no result buffer" } }
+    let over_budget = try { f.capture.read_buffer(source, 0, 64, 63)? }
+    let unaligned = try { f.capture.read_buffer(source, 2, 16, 16)? }
+    expect(over_budget is .Err && unaligned is .Err, "a bad read was accepted")?
+    let result = bgpu.to_u32s(f.buffer(3, 64)?)
+    for j in 0..16 { expect(result[j] == expected[j], "computed word $j")? }
+    let uniforms = bgpu.to_u32s(f.buffer(4, 1024)?)
+    for j in 0..256 {
+        let window = j / 64
+        let k = j % 64
+        let want = if k >= 4 { 0 } else if window == 3 { shape[k] } else { expected[window * 4 + k] }
+        expect(uniforms[j] == want, "uniform word $j")?
+    }
+}

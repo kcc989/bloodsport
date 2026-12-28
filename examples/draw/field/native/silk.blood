@@ -1,0 +1,51 @@
+namespace field
+
+fn expect_silk_limits(f: Field) fails { Failed } {
+    let l = f.capture.device.limits()
+    expect(l.max_texture_dimension_2d >= 512 && l.max_sampled_textures_per_shader_stage >= 2 && l.max_samplers_per_shader_stage > 0 && l.max_uniform_buffers_per_shader_stage > 0
+        && l.max_compute_invocations_per_workgroup >= 128 && l.max_compute_workgroup_size_x >= 128 && l.max_compute_workgroup_storage_size >= 512
+        && l.max_storage_buffers_per_shader_stage >= 3 && l.max_storage_buffer_binding_size >= 8192 && l.max_bindings_per_bind_group >= 4, "device limits")?
+}
+
+fn native_silk(mut f: Field) needs { Native } fails { Failed } {
+    expect_silk_limits(f)?
+    f.begin(32, 2064)
+    f.load(["caster", "shadow decal silk", "particles", "shadow encode"])?
+    let n = silk(mut f.ops, mut f.data, 0, 0, 0, 0, 0)
+    expect(n == 26, "setup length")?
+    f.run(n, 2064, false)?
+    f.expect_live(22)?
+    let states = [[1100u32, 256, 280, 15], [1100, 256, 280, 13], [1100, 256, 280, 12], [1100, 256, 280, 8], [1100, 256, 280, 0], [1100, 256, 280, 15], [1720, 80, 220, 15], [0, 80, 220, 15]]
+    let first: Vec<u8> = []
+    for i in 0..8 {
+        let p = states[i]
+        f.run(silk(mut f.ops, mut f.data, 1, p[0], p[1], p[2], p[3]), 2064, true)?
+        f.expect_live(22)?
+        let sampled = f.data[3].to_u64()
+        let arguments = bgpu.to_u32s(f.buffer(12, 16)?)
+        let visible = arguments[1].to_u64()
+        expect(arguments[0] == 6 && visible <= sampled && sampled <= 128 && arguments[2] == 0 && arguments[3] == 0, "indirect arguments")?
+        let records: Vec<u8> = if visible != 0 { f.buffer(11, 64 * visible)? } else { [] }
+        expect(is_ordered_subset(bgpu.to_u32s(records), f.data[4..4 + 16 * sampled]), "visible records changed or moved")?
+        let image = f.screen()?
+        if i == 5 { expect(image == first, "the same time gave a different image")? }
+        if i == 0 { first = image.clone() }
+        save("silk-$i.rgba", image)?
+        save("silk-$i.input", bgpu.bytes_of(f.data[0..4 + 16 * sampled]))?
+        save("silk-$i.records", records)?
+        say("silk $i sampled $sampled visible $visible")
+    }
+    f.run(silk(mut f.ops, mut f.data, 2, 0, 0, 0, 0), 0, false)?
+    f.expect_live(0)?
+}
+
+/// Whether the records of 16 words in `part` are all in `whole`, in the same order.
+priv fn is_ordered_subset(part: [u32], whole: [u32]) -> bool {
+    let j = 0u64
+    for k in 0..part.len() / 16 {
+        while j < whole.len() / 16 && whole[j * 16..j * 16 + 16] != part[k * 16..k * 16 + 16] { j += 1 }
+        if j == whole.len() / 16 { return false }
+        j += 1
+    }
+    true
+}

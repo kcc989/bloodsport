@@ -2,7 +2,6 @@ namespace field
 
 /// Application chooses resolution, fish positions, mask ID and style.
 /// Phase 1 draws new geometry. Phase 2 only changes the selection.
-@export("pond_plan")
 pub fn pond(mut ops:[gfx.Command],mut data:[u32],phase:u32,scale:u32,pose:u32,selected:u32,radius:u32,theme:u32) -> u32 {
     if ops.len<20 || data.len<16 || phase>3 || scale<1 || scale>2 || pose>1 ||
         selected>0xffffff || radius<1 || radius>4 || theme>1 { return 0 }

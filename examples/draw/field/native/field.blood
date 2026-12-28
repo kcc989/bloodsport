@@ -1,0 +1,25 @@
+namespace field
+
+fn native_field(mut f: Field) needs { Native } fails { Failed } {
+    f.begin(9, 4)
+    f.load(["field", "palette"])?
+    for g in 0u32..3 {
+        f.run(f.stage(0, g, 0, 0), 4, false)?
+        f.expect_live(8)?
+        expect(!f.takes(f.stage(3, g, 0, 0), 4, false), "a used buffer was disposed")?
+        expect(!f.takes(f.stage(0, g, 0, 0), 4, false), "live handles were made again")?
+        if g != 0 { expect(!f.takes(f.stage(1, g - 1, 140, 100), 4, true), "stale handles were drawn")? }
+        if g == 0 { f.frame(g, 140, 100, "first.rgba")? }
+        f.frame(g, 240, 250, match g { 0 => "moved.rgba", 1 => "rebuilt.rgba", _ => "again.rgba" })?
+        f.run(f.stage(2, g, 0, 0), 4, false)?
+        f.expect_live(0)?
+        expect(!f.takes(f.stage(2, g, 0, 0), 4, false), "resources were disposed twice")?
+    }
+}
+
+priv fn Field.stage(mut f: Field, phase: u32, generation: u32, x: u32, y: u32) -> u32 { plan(mut f.ops, mut f.data, phase, generation, x, y) }
+
+priv fn Field.frame(mut f: Field, generation: u32, x: u32, y: u32, path: str) needs { Native } fails { Failed } {
+    f.run(f.stage(1, generation, x, y), 4, true)?
+    save(path, f.screen()?)?
+}

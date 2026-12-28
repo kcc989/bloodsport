@@ -1,0 +1,99 @@
+namespace field
+
+fn native_aperture(mut f: Field) needs { Native } fails { Failed } {
+    let l = f.capture.device.limits()
+    expect(l.max_texture_dimension_2d >= 512 && l.max_storage_buffers_per_shader_stage >= 3 && l.max_compute_invocations_per_workgroup >= 64 && l.max_compute_workgroup_size_x >= 64
+        && l.max_buffer_size >= 40960 && l.max_storage_buffer_binding_size >= 40960 && l.max_bindings_per_bind_group >= 4, "device limits")?
+    let features = f.capture.device.features()
+    let has_bc = features.contains(bgpu_types.Features.TEXTURE_COMPRESSION_BC)
+    let has_timer = features.contains(bgpu_types.Features.TIMESTAMP_QUERY)
+    say("BC1 $has_bc timestamps $has_timer")
+    f.load(["prepare", "compact", "halo", "spark"])?
+    let plain = f.dust_frames(false, has_timer, [])?
+    if has_bc { let _ = f.dust_frames(true, false, plain)? }
+    f.wrong_entry_point()?
+}
+
+priv fn Field.dust_frames(mut f: Field, bc: bool, timed: bool, reference: [Vec<u8>]) -> Vec<Vec<u8>> needs { Native } fails { Failed } {
+    let packed: u32 = if bc { 1 } else { 0 }
+    f.begin(24, 2624)
+    expect(seed(mut f.data, 73) != 0, "seed")?
+    let n = dust(mut f.ops, mut f.data, 0, 0, 0, 0, 0, 0, packed)
+    expect(n == 20, "setup length")?
+    let scope = f.capture.device.push_error_scope(.Validation)
+    let accepted = f.takes(n, 2624, false)
+    let error = scope.pop(f.capture.device)
+    expect(accepted && error is .None, "setup")?
+    f.expect_live(16)?
+    let frames = [[256u32, 160, 124, 0, 2560], [120, 96, 124, 0, 2560], [120, 96, 124, 1, 2560], [120, 96, 124, 1, 0], [256, 160, 640, 1, 2560], [256, 160, 640, 1, 769]]
+    let images: Vec<Vec<u8>> = []
+    for i in 0..6 {
+        let a = frames[i]
+        n = dust(mut f.ops, mut f.data, 1, a[0], a[1], a[2], a[3], a[4], packed)
+        expect(n == 8, "frame length")?
+        f.ops[5].args[5] = 20
+        expect(!f.takes(n, 8, true), "a bad indirect offset was accepted")?
+        f.ops[5].args[5] = 16
+        f.run(n, 8, true)?
+        let arguments = f.buffer(4, 12)?
+        arguments.append_move(f.buffer(5, 36)?)
+        let words = bgpu.to_u32s(arguments)
+        expect(words[0] == (a[4] + 63) / 64 && words[4] == words[8] && words[4] <= a[4], "indirect arguments")?
+        let image = f.screen()?
+        if bc {
+            expect(image == reference[i], "the compressed texture changed frame $i")?
+        } else {
+            save("dust-$i.rgba", image)?
+            save("dust-$i.args", arguments)?
+            images.push(move image)
+        }
+    }
+    if timed { f.dust_timing(packed)? }
+    f.run(dust(mut f.ops, mut f.data, 2, 0, 0, 0, 0, 0, packed), 0, false)?
+    f.expect_live(0)?
+    images
+}
+
+/// Prints nanoseconds to plan, to submit, and in each of the three GPU passes.
+priv fn Field.dust_timing(mut f: Field, packed: u32) needs { Native } fails { Failed } {
+    let set = f.capture.device.create_query_set(ty: .Timestamp, count: 6)
+    let resolved = f.capture.device.create_buffer(size: 48, usage: bgpu_types.BufferUsages.QUERY_RESOLVE | bgpu_types.BufferUsages.COPY_SRC)
+    f.table.timestamps = .Some(set)
+    let period = f.capture.device.get_timestamp_period().to_f64()
+    for i in 0u32..30 {
+        let start = std.perf.now_ns()
+        let n = dust(mut f.ops, mut f.data, 1, 256, 160, 124, i, 2560, packed)
+        let planned = std.perf.now_ns()
+        f.run(n, 8, true)?
+        let submitted = std.perf.now_ns()
+        expect(f.table.stamps() == 6, "timestamp count")?
+        let encoder = f.capture.device.create_command_encoder()
+        encoder.resolve_query_set(set, 0..6, resolved, 0)
+        let _ = f.capture.device.submit([encoder.finish()])
+        let bytes = try { f.capture.read_buffer(resolved, 0, 48, 48)? } catch { e => fail Failed { what: e.text() } }
+        let t = bgpu.to_u64s(bytes)
+        if i < 5 { continue }
+        let line = "ns ${planned - start} ${submitted - planned}"
+        for j in 0..3 {
+            let ticks = if t[2 * j + 1] > t[2 * j] { t[2 * j + 1] - t[2 * j] } else { 0 }
+            line.push(" ${(ticks.to_f64() * period + 0.5).to_u64()}")
+        }
+        say(line)
+    }
+    f.table.timestamps = .None
+    f.capture.device.drop(resolved)
+    f.capture.device.drop(set)
+}
+
+/// An error scope must catch a module without the entry point.
+priv fn Field.wrong_entry_point(mut f: Field) needs { Native } fails { Failed } {
+    f.begin(2, 0)
+    f.shaders = ["@compute @workgroup_size(1) fn wrong_entry() {}"]
+    f.ops[0] = gfx.compute_pipeline(1, 0)
+    f.ops[1] = gfx.finish()
+    let scope = f.capture.device.push_error_scope(.Validation)
+    let _ = f.takes(2, 0, false)
+    let error = scope.pop(f.capture.device)
+    let .Some(e) = error else { fail Failed { what: "a wrong entry point was accepted" } }
+    std.sys.Stdio.eprintln("Expected diagnostic ${e.text()}")
+}
