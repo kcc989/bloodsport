@@ -1,0 +1,126 @@
+{
+  "revision": "8ce9a81d89abe23e96806d63051166e5b6f1473e",
+  "archive": "9409b32168cee1465b6c52723f26cfcf7f02fd2d545de787a0d9d5acc3ba7de1",
+  "native": {
+    "motion": {
+      "median_us": 5.174408333333333,
+      "p95_us": 6.87135
+    },
+    "fk": {
+      "median_us": 0.30485833333333334,
+      "p95_us": 0.39313333333333333
+    },
+    "fk_with_ik": {
+      "median_us": 1.1572833333333334,
+      "p95_us": 1.893875
+    },
+    "fixed_world": {
+      "median_us": 1.2412458333333334,
+      "p95_us": 2.0733083333333333
+    }
+  },
+  "cases": {
+    "travel": {
+      "planted": 49,
+      "unreachable": 0,
+      "root_path_m": 0.5456983158364892,
+      "fk_peak_m": 0.23331582546234178,
+      "ik_peak_m": 8.940696716308594e-08,
+      "fixed_peak_m": 0.19979125261307815,
+      "fk_step_m": 0.011665940284729004,
+      "ik_step_m": 1.043081283569336e-07,
+      "fixed_step_m": 0.010000109672557489,
+      "peak_drop_m": 0.0,
+      "peak_shortfall_m": 0.0,
+      "penetration_m": 0.007965683937072754
+    },
+    "reversal": {
+      "planted": 51,
+      "unreachable": 0,
+      "root_path_m": 0.9199771881103516,
+      "fk_peak_m": 0.13702523708343586,
+      "ik_peak_m": 7.450580596923828e-08,
+      "fixed_peak_m": 0.19999980926513894,
+      "fk_step_m": 0.01957690715789795,
+      "ik_step_m": 1.4901161193847656e-07,
+      "fixed_step_m": 0.009999990463800845,
+      "peak_drop_m": 0.0,
+      "peak_shortfall_m": 0.0,
+      "penetration_m": 0.0013299882411956787
+    },
+    "turn": {
+      "planted": 50,
+      "unreachable": 0,
+      "root_path_m": 0.3508150378069085,
+      "fk_peak_m": 0.2567038889717536,
+      "ik_peak_m": 1.1920928955078125e-07,
+      "fixed_peak_m": 0.14999985694885254,
+      "fk_step_m": 0.016185384490133712,
+      "ik_step_m": 1.812804499357408e-07,
+      "fixed_step_m": 0.00750011205674698,
+      "peak_drop_m": 0.0,
+      "peak_shortfall_m": 0.0,
+      "penetration_m": 0.007412552833557129
+    },
+    "jump": {
+      "planted": 21,
+      "unreachable": 0,
+      "root_path_m": 0.46754684737231467,
+      "fk_peak_m": 0.2673508081727551,
+      "ik_peak_m": 8.940696716308594e-08,
+      "fixed_peak_m": 0.14999985694885273,
+      "fk_step_m": 0.010003328358169267,
+      "ik_step_m": 1.3328003749250113e-07,
+      "fixed_step_m": 0.007499992847679475,
+      "peak_drop_m": 0.0035425350069999695,
+      "peak_shortfall_m": 0.0,
+      "penetration_m": 0.010108083486557007
+    },
+    "overreach": {
+      "planted": 51,
+      "unreachable": 28,
+      "root_path_m": 2.72239301353693,
+      "fk_peak_m": 1.158228069543839,
+      "ik_peak_m": 0.3843734562397003,
+      "fixed_peak_m": 0.42436400055885315,
+      "fk_step_m": 0.05830175429582596,
+      "ik_step_m": 0.043961592018644684,
+      "fixed_step_m": 0.04222352057699596,
+      "peak_drop_m": 0.05000000074505806,
+      "peak_shortfall_m": 0.4768317937850952,
+      "penetration_m": 0.04106535390019417
+    }
+  },
+  "overlap": {
+    "travel": 0.9451333171245644,
+    "reversal": 0.9449481865284974,
+    "turn": 0.9437384898710865,
+    "jump": 0.9480236035890389,
+    "overreach": 0.9507086614173228
+  },
+  "browser": "156.0.8078.79",
+  "wasm": {
+    "motion": {
+      "median_us": 11.24999999689559,
+      "p95_us": 30.833333327124517
+    },
+    "fk": {
+      "median_us": 0.4166666728754838,
+      "p95_us": 0.8333333379899462
+    },
+    "fk_with_ik": {
+      "median_us": 2.500000006208817,
+      "p95_us": 6.25
+    },
+    "fixed_world": {
+      "median_us": 3.750000001552204,
+      "p95_us": 17.08333333178113
+    }
+  },
+  "max_delta": 0.0,
+  "sha256": {
+    "libtrace.so": "b3000341bf87a312a9db4c83b7e44ed38de2654e71206faa7cf398da3a0b8ed0",
+    "web/app.wasm": "ebca9e305756e58acfb9b136e14aaaa85451cfdfdd6280da85a8af60179a95f3",
+    "web/solver.wasm": "48dabe06d4426a9e0cb1ad647d3d05efd2905e864bb9126f7583534d680499be"
+  }
+}
