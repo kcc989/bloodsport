@@ -1,0 +1,17 @@
+/// The offscreen program. native.sh stages it with main.blood, and with kit.blood of the field demos.
+Package {
+    name: "stride"
+    entry: "stride.main"
+    deps: [
+        Dep { name: "field" }
+        Dep { name: "gfx" }
+        Dep { name: "bloodshot" }
+        Dep { name: "animation" }
+        Dep { name: "assets" }
+        Dep { name: "gfx_native", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Env, .Fs, .Stdio]
+    ffi: Ffi {}
+}

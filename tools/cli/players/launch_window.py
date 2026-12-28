@@ -2,7 +2,6 @@
 """Drive only a private Xvfb display and sample the SDL launch window."""
 import ctypes as c
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
