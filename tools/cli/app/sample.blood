@@ -3,13 +3,16 @@ namespace bs_cli
 
 priv struct SampleOptions { adapter: str, backend: str, inputs: str, output: str }
 
-/// Runs a trusted program with `message` on standard input and returns its output. It has no time
+/// Runs a trusted program in `folder` with `message` on standard input and returns its output. It has no time
 /// limit, because a backend can be a browser or a slow device. Its errors go to the caller.
-priv fn consult(program: str, message: str, watcher: std.sys.SignalWatcher) -> str needs {
+priv fn consult(program: str, args: Vec<str>, message: str, folder: Option<str>, watcher: std.sys.SignalWatcher) -> str needs {
     std.sys.Clock, std.sys.Process, std.sys.Signals
 } fails { Problem } {
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Inherit, own_group: false, reset_sigpipe: true }
-    let child = try { std.sys.spawn_io(std.sys.command(program), options)? } catch { e => fail unusable(e) }
+    let command = std.sys.command(program)
+    for arg in args { std.sys.arg(mut command, arg) }
+    if folder is .Some(place) { std.sys.in_dir(mut command, place) }
+    let child = try { std.sys.spawn_io(command, options)? } catch { e => fail unusable(e) }
     let state = progress(message, 0)
     let outcome = try exchange_all(mut child, mut state, watcher)
     if outcome is .Err(_) {
@@ -62,7 +65,7 @@ priv fn take_samples(options: SampleOptions) -> str needs {
     let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
     defer close_watcher(move watcher)?
     let started = std.sys.Clock.now()
-    let report = parse(consult(program, message, watcher)?)?
+    let report = parse(consult(program, [], message, .None, watcher)?)?
     let elapsed = std.sys.Clock.now() - started
     if text(report, "inputs_sha256") != digest || text(report, "format") != SAMPLES_FORMAT
         || text(member(report, "provenance")?, "backend") != options.backend {

@@ -1,0 +1,316 @@
+/// `bloodsport capture` and `bloodsport compare`: the pictures that a renderer drew for a
+/// list of inputs. A capture folder has a manifest and one PNG file for each different picture.
+namespace bs_cli
+
+priv const CAPTURE_FORMAT: str = "bloodsport.capture.rgba8.v2"
+/// The native draw example saved this one. All its pictures have 640 x 400 pixels.
+priv const OLDER_CAPTURE: str = "bloodsport.draw.rgba8.v1"
+priv const MAX_CAPTURE_FRAMES: u64 = 256
+/// Room for the largest picture without compression.
+priv const MAX_CAPTURE_BYTES: u64 = 80 << 20
+
+priv struct CaptureOptions {
+    /// `.None` for the native draw example of this checkout.
+    renderer: Option<str>,
+    backend: Option<str>,
+    /// `.None` for two inputs of the draw example.
+    inputs: Option<str>,
+    output: str,
+    least: i64,
+}
+
+priv struct CompareOptions {
+    baseline: str,
+    candidate: str,
+    /// The largest difference of a channel that is not a change.
+    tolerance: i64,
+    /// The same at the edges of shapes, for a small number of pixels.
+    edge: i64,
+    mask: Option<str>,
+    output: Option<str>,
+}
+
+/// The digest of 1..256 inputs.
+priv fn sequence_digest(inputs: std.json.Value) -> str fails { Problem } {
+    if !inputs.is_array() || inputs.len() < 1 || inputs.len() > MAX_CAPTURE_FRAMES {
+        fail problem("expected 1..$MAX_CAPTURE_FRAMES frame inputs")
+    }
+    digest_value(inputs)?
+}
+
+/// The width and height of `[width, height]`.
+priv fn picture_size(size: std.json.Value) -> (u64, u64) fails { Problem } {
+    if size is .List { items } {
+        if items.len() == 2 {
+            let width = items[0].as_u64() ?? 0
+            let height = items[1].as_u64() ?? 0
+            let bounded = width >= 1 && width <= 8192 && height >= 1 && height <= 8192
+            if bounded && width * height <= MAX_PICTURE_PIXELS { return (width, height) }
+        }
+    }
+    fail problem("invalid RGBA8 dimensions")
+}
+
+/// Runs the built draw example in `folder` and gives its answer the form of other renderers. An input is
+/// the position of the pointer.
+priv fn draw_native(root: str, folder: str, inputs: std.json.Value, digest: str, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let total = inputs.len()
+    let lines: Vec<str> = ["$total"]
+    for i in 0..total {
+        let point = list_of(inputs)?[i]
+        let x: u64 = 640
+        let y: u64 = 400
+        if point is .List { items } { if items.len() == 2 { x = items[0].as_u64() ?? x; y = items[1].as_u64() ?? y } }
+        if x >= 640 || y >= 400 { fail problem("expected 1..$MAX_CAPTURE_FRAMES [x,y] integer pairs inside 640x400") }
+        lines.push("$x $y")
+    }
+    let draw = resolve(root)?
+    draw = "$draw/target/draw"
+    if !exists("$draw/capture")? { fail problem("build examples/draw/build.sh with WGPU_HOME first") }
+    let message = "${std.text.join(lines, "\n")}\n"
+    let answer = consult("$draw/capture", ["$draw/web/geometry.wgsl.inc", "--stream"], message, .Some(folder.clone()), watcher)?
+    let rows = answer.trim_end().split("\n")
+    if rows.len() != total + 2 || !rows[0].starts_with("Adapter ") || !rows[1].starts_with("Type ") {
+        fail problem("unexpected capture response, rebuild examples/draw")
+    }
+    let times: Vec<std.json.Value> = []
+    for i in 0..total {
+        let start = "Frame $i ${lines[i + 1]} "
+        let known = rows[i + 2].starts_with(start)
+        let .Some(elapsed) = (if known { digits(rows[i + 2][start.len()..].trim()) } else { Option<u64>.None }) else { fail problem("invalid readback timing or input at frame $i") }
+        times.push(count(elapsed))
+    }
+    facts([
+        ("format", word(CAPTURE_FORMAT)), ("inputs_sha256", word(digest)), ("size", array([count(640), count(400)])),
+        ("renderer", word(rows[0][8..].clone())), ("adapter_type", word(rows[1][5..].clone())),
+        ("timing", word("native draw through blocking readback")), ("durations_ns", array(times)),
+    ])
+}
+
+/// Asks a trusted renderer for a picture of each input and saves them. Returns the manifest.
+priv fn capture(root: str, options: CaptureOptions) -> str needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let inputs = if options.inputs is .Some(path) { read_json(resolve(path)?)? } else { parse("[[320,200],[160,200]]")? }
+    let saved = text(inputs, "format")
+    if saved == CAPTURE_FORMAT || saved == OLDER_CAPTURE {
+        let listed = member(inputs, "inputs")?.to_owned()
+        if sequence_digest(listed)? != text(inputs, "inputs_sha256") { fail problem("input hash mismatch") }
+        inputs = listed
+    }
+    let digest = sequence_digest(inputs)?
+    if exists(options.output)? { fail problem("capture output must be a new directory") }
+    let total = inputs.len()
+    if options.least < 1 || options.least.to_u64() > total { fail problem("invalid minimum unique frame count") }
+    let target = settled(options.output)?
+    let program: Option<str> = .None
+    if options.renderer is .Some(path) { program = .Some(resolve(path)?) }
+    let asked: Vec<(str, std.json.Value)> = [
+        ("format", word(CAPTURE_FORMAT)), ("inputs", inputs.clone()), ("inputs_sha256", word(digest)),
+    ]
+    if options.backend is .Some(name) { asked.push(("backend", word(name))) }
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let stage = open_stage(target)?
+    defer stage.close_quiet()
+    // The renderer writes its raw pictures to the folder in which it starts.
+    let answer = if program is .Some(path) { parse(consult(path, [], canonical(facts(asked)), .Some(stage.path()), watcher)?)? }
+        else { draw_native(root, stage.path(), inputs, digest, watcher)? }
+    if text(answer, "format") != CAPTURE_FORMAT || text(answer, "inputs_sha256") != digest {
+        fail problem("renderer response does not match input sequence")
+    }
+    let (width, height) = picture_size(member(answer, "size")?)?
+    for key in ["renderer", "adapter_type", "timing"] {
+        if text(answer, key).trim() == "" { fail problem("missing renderer metadata: $key") }
+    }
+    let times = member(answer, "durations_ns")?
+    let timed = times.is_array() && times.len() == total
+    if timed { for i in 0..total { if (list_of(times)?[i].as_u64() ?? 0) == 0 { timed = false } } }
+    if !timed { fail problem("expected one positive duration per frame") }
+    let staged = "${stage.path()}/capture"
+    make_folder(staged)?
+    let seen: Set<str> = Set.new()
+    let frames: Vec<std.json.Value> = []
+    for i in 0..total {
+        let raw = read_readback("${stage.path()}/${readback_name(i)}", width * height * 4, i)?
+        let sha = digest_of(raw)?
+        if !seen.contains(sha) {
+            save_new_bytes("$staged/$sha.png", encode_png(width, height, true, raw).view_of())?
+            seen.insert(sha.clone())
+        }
+        frames.push(facts([("rgba_sha256", word(sha)), ("draw_through_readback_ns", list_of(times)?[i].clone())]))
+    }
+    if seen.len() < options.least.to_u64() {
+        fail problem("only ${seen.len()} unique decoded frames, expected at least ${options.least}")
+    }
+    let rows: Vec<(str, std.json.Value)> = [
+        ("format", word(CAPTURE_FORMAT)), ("size", array([count(width), count(height)])), ("renderer", word(text(answer, "renderer"))),
+        ("adapter_type", word(text(answer, "adapter_type"))), ("timing", word(text(answer, "timing"))), ("inputs", inputs.clone()),
+        ("inputs_sha256", word(digest)), ("frames", array(frames)), ("unique_decoded_frames", count(seen.len())),
+    ]
+    if options.backend is .Some(name) {
+        let provenance = member(answer, "provenance")?
+        let known = text(provenance, "backend") == name
+        for key in ["build", "driver", "adapter"] { if is_blank(provenance, key) { known = false } }
+        if !known { fail problem("invalid renderer provenance") }
+        rows.push(("provenance", provenance.to_owned()))
+        rows.push(("adapter_sha256", word(file_digest(program ?? "")?)))
+    }
+    let manifest = facts(rows)
+    save_new("$staged/manifest.json", pretty(manifest)?)?
+    publish(staged, target)?
+    manifest.encode()
+}
+
+priv fn readback_name(frame: u64) -> str {
+    let picture = picture_name(frame)
+    "${picture[0..(picture.len() - 4)]}.rgba"
+}
+
+/// The raw pixels of a frame, which must have exactly `size` bytes.
+priv fn read_readback(path: str, size: u64, frame: u64) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let refusal = "invalid readback at frame $frame"
+    if !is_regular(path) { fail problem(refusal) }
+    let content = try { std.sys.Fs.read_regular_bounded_nofollow(path, size)? } catch { std.sys.IoError { .. } => fail problem(refusal) }
+    if content.len() != size { fail problem(refusal) }
+    content.view_of().to_vec()
+}
+
+/// Whether a member is absent or has no content.
+priv fn is_blank(value: std.json.Value, key: str) -> bool {
+    let .Some(found) = value.get_view(key) else { return true }
+    match found {
+        .Null => true,
+        .Bool { value: flag } => !flag,
+        .Number { .. } => (found.as_f64() ?? 0.0) == 0.0,
+        .Str { value: content } => content == "",
+        .List { .. } | .Object { .. } => found.len() == 0,
+    }
+}
+
+/// A checked manifest and the digest of its file.
+priv struct Manifest { data: std.json.Value, digest: str, width: u64, height: u64 }
+
+priv fn read_manifest(folder: str) -> Manifest needs { std.sys.Fs } fails { Problem } {
+    let path = resolve(std.path.join(folder, "manifest.json"))?
+    let data = read_json(path)?
+    let (width, height) = picture_size(member(data, "size")?)?
+    let format = text(data, "format")
+    let known = format == CAPTURE_FORMAT || (format == OLDER_CAPTURE && width == 640 && height == 400)
+    let frames = list_of(member(data, "frames")?)?
+    let seen: Set<str> = Set.new()
+    for i in 0..frames.len() { seen.insert(text(frames[i], "rgba_sha256")) }
+    let inputs = member(data, "inputs")?
+    if !known || sequence_digest(inputs)? != text(data, "inputs_sha256") || inputs.len() != frames.len()
+        || whole(data, "unique_decoded_frames") != Option.Some(seen.len()) {
+        fail problem("invalid capture metadata")
+    }
+    Manifest { digest: file_digest(path)?, data, width, height }
+}
+
+/// The pixels of one frame. The file name is the digest of the pixels.
+priv fn frame_pixels(folder: str, manifest: Manifest, frame: u64) -> (str, Vec<u8>) needs { std.sys.Fs } fails { Problem } {
+    let sha = text(list_of(member(manifest.data, "frames")?)?[frame], "rgba_sha256")
+    if !is_digest(sha) { fail problem("invalid frame digest") }
+    let path = std.path.join(folder, "$sha.png")
+    let content = try { std.sys.Fs.read_regular_bounded(path, MAX_CAPTURE_BYTES)? } catch { e => fail unusable(e) }
+    let picture = decode_png(content.view_of())?
+    if picture.width != manifest.width || picture.height != manifest.height || picture.channels != 4 {
+        fail problem("expected one matching RGBA8 frame")
+    }
+    if digest_of(picture.rgba)? != sha { fail problem("decoded pixel hash mismatch") }
+    (sha, picture.rgba)
+}
+
+/// The pixels to compare: 255 to include a pixel, 0 to ignore it.
+priv fn read_mask(path: str, width: u64, height: u64) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let content = try { std.sys.Fs.read_regular_bounded(path, MAX_CAPTURE_BYTES)? } catch { e => fail unusable(e) }
+    let picture = decode_png(content.view_of())?
+    if picture.width != width || picture.height != height || picture.channels != 1 {
+        fail problem("expected a same-size single grayscale mask PNG")
+    }
+    let out: Vec<u8> = Vec.with_capacity(width * height)
+    let some = false
+    for i in 0..(width * height) {
+        let value = picture.rgba[i * 4]
+        if value != 0 && value != 255 { fail problem("mask must be binary and include at least one white pixel") }
+        if value == 255 { some = true }
+        out.push(value)
+    }
+    if !some { fail problem("mask must be binary and include at least one white pixel") }
+    out
+}
+
+priv fn source_facts(manifest: Manifest) -> std.json.Value {
+    let rows: Vec<(str, std.json.Value)> = [("manifest_sha256", word(manifest.digest))]
+    for key in ["renderer", "provenance", "adapter_sha256"] {
+        rows.push((key.clone(), if manifest.data.get_view(key) is .Some(found) { found.to_owned() } else { std.json.Value.Null }))
+    }
+    facts(rows)
+}
+
+/// Compares two captures of the same inputs. Prints the report, and fails when a pixel changed.
+priv fn compare_captures(options: CompareOptions) needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    if options.tolerance < 0 || options.tolerance > 8 || options.edge < 0 || options.edge > 8 {
+        fail problem("expected tolerances in 0..8")
+    }
+    if options.edge > 0 && options.edge <= options.tolerance { fail problem("edge tolerance must exceed channel tolerance") }
+    let a = read_manifest(options.baseline)?
+    let b = read_manifest(options.candidate)?
+    if a.width != b.width || a.height != b.height { fail problem("capture dimensions differ") }
+    let digest = text(a.data, "inputs_sha256")
+    if digest != text(b.data, "inputs_sha256") {
+        fail problem("input sequences differ, rerun capture with --inputs baseline/manifest.json")
+    }
+    if options.output is .Some(path) { if exists(path)? { fail problem("choose a new folder for the differences") } }
+    let mask: Option<Vec<u8>> = .None
+    if options.mask is .Some(path) { mask = .Some(read_mask(path, a.width, a.height)?) }
+    let mask_digest: std.json.Value = if mask is .Some(pixels) { word(digest_of(pixels)?) } else { std.json.Value.Null }
+    let scope = Scope {
+        width: a.width, height: a.height, mask, tolerance: options.tolerance.to_u8(), edge: options.edge.to_u8(),
+        draw: options.output.is_some(),
+    }
+    let report: std.json.Value = .Null
+    if options.output is .Some(path) {
+        let target = settled(path)?
+        let stage = open_stage(target)?
+        defer stage.close_quiet()
+        let staged = "${stage.path()}/result"
+        make_folder(staged)?
+        report = contrast_report(options, a, b, scope, mask_digest, staged)?
+        save_new("$staged/report.json", pretty(report)?)?
+        publish(staged, target)?
+    } else { report = contrast_report(options, a, b, scope, mask_digest, "")? }
+    say(report.encode())?
+    if list_of(member(report, "differences")?)?.len() > 0 { fail negative() }
+}
+
+/// Compares the frames one by one. With `Scope.draw`, saves a picture of the differences of each in `folder`.
+priv fn contrast_report(options: CompareOptions, a: Manifest, b: Manifest, scope: Scope, mask: std.json.Value, folder: str) -> std.json.Value needs {
+    std.sys.Fs
+} fails { Problem } {
+    let rows: Vec<std.json.Value> = []
+    let changed: Vec<std.json.Value> = []
+    let peak: u64 = 0
+    for i in 0..list_of(member(a.data, "frames")?)?.len() {
+        let (before_name, before) = frame_pixels(options.baseline, a, i)?
+        let (after_name, after) = frame_pixels(options.candidate, b, i)?
+        let found = contrast_of(before, after, scope)
+        if scope.draw { save_new_bytes("$folder/${picture_name(i)}", encode_png(a.width, a.height, false, found.heat).view_of())? }
+        let row: Vec<(str, std.json.Value)> = [("frame", count(i)), ("baseline", word(before_name)), ("candidate", word(after_name))]
+        for (key, value) in found.metrics { row.push((key.clone(), value.clone())) }
+        let line = facts(row)
+        if found.changed > 0 { changed.push(line.clone()) }
+        rows.push(line)
+        peak = std.num.max(peak, found.peak)
+    }
+    facts([
+        ("format", word("bloodsport.visual.v1")), ("frames", count(rows.len())), ("size", array([count(a.width), count(a.height)])),
+        ("inputs_sha256", word(text(a.data, "inputs_sha256"))), ("baseline", source_facts(a)), ("candidate", source_facts(b)), ("mask_sha256", mask.clone()),
+        ("channel_tolerance", count(scope.tolerance.to_u64())), ("edge_tolerance", count(scope.edge.to_u64())),
+        ("edge_contrast", count(EDGE_CONTRAST.to_u64())), ("edge_fraction", std.json.Value.from_f64(1.0 / EDGE_SHARE.to_f64())),
+        ("max_channel_delta", count(peak)), ("metrics", array(rows)), ("differences", array(changed)),
+    ])
+}

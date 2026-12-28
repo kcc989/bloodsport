@@ -100,6 +100,12 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     while true {}
 }
 """)
+            run = subprocess.run([CLI, "--diagnostics", "limit.json", "run", "--project", "app", "--timeout-ms", "500"],
+                                 cwd=root, env=env, capture_output=True, timeout=60)
+            self.assertEqual((run.returncode, run.stdout), (1, b"ready\n"), run.stderr)
+            self.assertEqual(json.loads((root / "limit.json").read_text())["code"], "application_timeout")
+            self.assertEqual(list(root.glob(".bloodsport*")), [])
+
             # The terminal sends an interrupt to the whole group, but a supervisor stops only the command.
             # A shell starts background jobs with the interrupt ignored, so restore it.
             for stop, send in ((signal.SIGINT, os.killpg), (signal.SIGTERM, os.kill)):

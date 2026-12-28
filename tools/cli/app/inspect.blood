@@ -1,9 +1,10 @@
 /// `bloodsport inspect`: reads a saved trace without running a program.
 namespace bs_cli
 
-/// What to show. The command needs exactly one of the first six.
+/// What to show. The command needs exactly one of the first seven.
 priv struct View {
     stream: Option<str>,
+    object: Option<str>,
     schema: bool,
     list: bool,
     timeline: bool,
@@ -12,6 +13,10 @@ priv struct View {
     /// The streams that a timeline or breakpoint shows. Empty for all.
     select: Vec<str>,
     ticks: str,
+    /// Compare the object at the two ticks.
+    diff: bool,
+    component: Option<str>,
+    generation: Option<i64>,
 }
 
 /// The first and last tick of `START:END`.
@@ -29,10 +34,10 @@ priv fn digits(source: str) -> Option<u64> {
     try { .Some(std.num.parse_u64(source)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
 }
 
-/// The lines to print.
-priv fn inspect(trace: std.json.Value, view: View) -> Vec<str> fails { Problem } {
+/// The lines to print. The pictures of `trace` are in `folder`.
+priv fn inspect(trace: std.json.Value, folder: str, view: View) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
     let modes: Vec<bool> = [
-        view.stream.is_some(), view.schema, view.list, view.timeline, view.breakpoint.is_some(), view.snapshot.is_some(),
+        view.stream.is_some(), view.object.is_some(), view.schema, view.list, view.timeline, view.breakpoint.is_some(), view.snapshot.is_some(),
     ]
     let chosen: u64 = 0
     for mode in modes { if mode { chosen += 1 } }
@@ -41,8 +46,13 @@ priv fn inspect(trace: std.json.Value, view: View) -> Vec<str> fails { Problem }
     let older = text(trace, "format") != TRACE_FORMAT
     if older != is_older_example(text(trace, "example")) { fail problem("unsupported format or example") }
     let schema = trace.get_view("trace_schema")
+    let narrowed = view.component.is_some() || view.generation.is_some()
+    if (view.diff && view.object.is_none()) || (narrowed && !view.diff) {
+        fail problem("use --object NAME --diff --ticks A:B")
+    }
+    if view.object is .Some(name) { return inspect_object(trace, folder, name, view)? }
     if view.select.len() > 0 {
-        if !view.timeline && view.breakpoint.is_none() { fail problem("--select requires --timeline or --breakpoint") }
+        if !view.timeline && view.breakpoint.is_none() { fail problem("--select requires --timeline, --breakpoint or --diff") }
         for name in view.select {
             let known = if schema is .Some(rules) { member(rules, "streams")?.get_view(name).is_some() } else { false }
             if !known { fail problem("unknown registered stream: $name") }
@@ -85,6 +95,20 @@ priv fn inspect(trace: std.json.Value, view: View) -> Vec<str> fails { Problem }
         return [array([word(name) for name in names]).encode()]
     }
     out
+}
+
+priv fn inspect_object(trace: std.json.Value, folder: str, name: str, view: View) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
+    if text(trace, "format") != TRACE_FORMAT { fail problem("unsupported format or example") }
+    if view.select.len() > 0 && !view.diff { fail problem("--select requires --timeline, --breakpoint or --diff") }
+    let total = saved_ticks(trace)?.len()
+    let (first, last) = window(view.ticks)?
+    let end = std.num.min(last.saturating_add(1), total)
+    if first >= total || end - first > MAX_OBJECT_TICKS { fail problem("select 1..$MAX_OBJECT_TICKS recorded v2 ticks") }
+    if !view.diff { return object_lines(trace, name, first, end)? }
+    let change = ObjectChange {
+        name: name.clone(), component: view.component.clone(), select: view.select.clone(), generation: view.generation,
+    }
+    [object_change(trace, folder, change, first, last)?]
 }
 
 /// One compact row for each tick, or only the first tick where the breakpoint holds.

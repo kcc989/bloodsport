@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_sweep import APP, HERE, PLAN, SUITE
+from test_sweep import APP, HERE, PLAN, SUITE, setUpModule
 from parity import sha
 
 

@@ -1,0 +1,152 @@
+/// The differences between two pictures, with an allowance for the edges of shapes.
+namespace bs_cli
+
+/// A pixel is at an edge when one of its RGB channels differs this much from pixel to pixel nearby.
+priv const EDGE_CONTRAST: u8 = 32
+/// At most one of this many pixels can use the allowance.
+priv const EDGE_SHARE: u64 = 200
+
+/// What to compare.
+priv struct Scope {
+    width: u64,
+    height: u64,
+    /// 255 to include a pixel, 0 to ignore it. `.None` includes all.
+    mask: Option<Vec<u8>>,
+    tolerance: u8,
+    edge: u8,
+    /// Make a picture of the differences too.
+    draw: bool,
+}
+
+priv struct Contrast {
+    metrics: Vec<(str, std.json.Value)>,
+    /// Pixels that changed more than allowed.
+    changed: u64,
+    /// The largest difference of a channel, also outside the mask.
+    peak: u64,
+    /// RGB, only with `Scope.draw`.
+    heat: Vec<u8>,
+}
+
+/// Compares two RGBA pictures.
+priv fn contrast_of(before: Vec<u8>, after: Vec<u8>, scope: Scope) -> Contrast {
+    let total = scope.width * scope.height
+    let area: u64 = 0
+    let sum: u64 = 0
+    let peak: u64 = 0
+    let included_peak: u64 = 0
+    let exact: u64 = 0
+    let outside: u64 = 0
+    let interior: u64 = 0
+    let boundary: u64 = 0
+    // Changed pixels, and the ones at an edge that the allowance covers.
+    let failed: Vec<u64> = []
+    let eligible: Vec<u64> = []
+    let heat: Vec<u8> = []
+    if scope.draw { heat = Vec.with_capacity(total * 3) }
+    for i in 0..total {
+        let included = if scope.mask is .Some(mask) { mask[i] == 255 } else { true }
+        let at = i * 4
+        let color = largest_gap(before, after, at)
+        let alpha = gap(before[at + 3], after[at + 3])
+        let delta = std.num.max(color, alpha)
+        peak = std.num.max(peak, delta.to_u64())
+        let paint = (0u8, 0u8, 0u8)
+        if included {
+            area += 1
+            if delta > 0 {
+                exact += 1
+                sum += delta.to_u64()
+                included_peak = std.num.max(included_peak, delta.to_u64())
+                paint = (0x24, 0x4d, 0x96)
+            }
+            if delta > scope.tolerance {
+                if is_edge(before, scope, i) && is_edge(after, scope, i) {
+                    boundary += 1
+                    paint = (0xff, 0xae, 0x26)
+                    // Alpha never gets the allowance.
+                    if delta <= scope.edge && alpha <= scope.tolerance { eligible.push(i) } else { failed.push(i) }
+                } else {
+                    interior += 1
+                    paint = (0xff, 0x28, 0x4f)
+                    failed.push(i)
+                }
+            }
+        } else if delta > 0 {
+            outside += 1
+            paint = (0x66, 0x66, 0x66)
+        }
+        if scope.draw { heat.append_move([paint.0, paint.1, paint.2]) }
+    }
+    let budget: u64 = if scope.edge > scope.tolerance { area / EDGE_SHARE } else { 0 }
+    let accepted: u64 = 0
+    // Too many edge pixels refuse the whole allowance, so the order of pixels does not matter.
+    if eligible.len() <= budget {
+        accepted = eligible.len()
+        if scope.draw {
+            for i in eligible {
+                heat[i * 3] = 0x00
+                heat[i * 3 + 1] = 0xcc
+                heat[i * 3 + 2] = 0xba
+            }
+        }
+    } else { failed.append_copy(eligible) }
+    let changed = failed.len()
+    let (bounds, first) = bounds_of(failed, scope.width)
+    let metrics: Vec<(str, std.json.Value)> = [
+        ("included_pixels", count(area)), ("masked_changes", count(outside)), ("exact_changes", count(exact)),
+        ("max_channel_delta", count(peak)), ("included_peak", count(included_peak)),
+        ("mean_max_delta", std.json.Value.from_f64(sum.to_f64() / area.to_f64())), ("edge_pixels", count(boundary)),
+        ("interior_pixels", count(interior)), ("edge_budget", count(budget)), ("accepted_edges", count(accepted)),
+        ("changed_pixels", count(changed)), ("bounds", bounds), ("first_pixel", first),
+    ]
+    Contrast { metrics, changed, peak, heat }
+}
+
+/// The box around `pixels` as left, top, right and bottom, and the first pixel in reading order.
+priv fn bounds_of(pixels: Vec<u64>, width: u64) -> (std.json.Value, std.json.Value) {
+    if pixels.is_empty() { return (.Null, .Null) }
+    let first = pixels[0]
+    let last = pixels[0]
+    let left = width
+    let right: u64 = 0
+    for i in pixels {
+        first = std.num.min(first, i)
+        last = std.num.max(last, i)
+        left = std.num.min(left, i % width)
+        right = std.num.max(right, i % width + 1)
+    }
+    (
+        array([count(left), count(first / width), count(right), count(last / width + 1)]),
+        array([count(first % width), count(first / width)]),
+    )
+}
+
+priv fn gap(left: u8, right: u8) -> u8 { if left > right { left - right } else { right - left } }
+
+/// The largest difference of the RGB channels of the pixel at byte `at`.
+priv fn largest_gap(before: Vec<u8>, after: Vec<u8>, at: u64) -> u8 {
+    let most: u8 = 0
+    for channel in 0..3 { most = std.num.max(most, gap(before[at + channel], after[at + channel])) }
+    most
+}
+
+/// Whether the 3 x 3 pixels around `pixel` have a high contrast. An edge must be in both pictures,
+/// so a new edge cannot give itself an allowance.
+priv fn is_edge(picture: Vec<u8>, scope: Scope, pixel: u64) -> bool {
+    let x = pixel % scope.width
+    let y = pixel / scope.width
+    for channel in 0..3 {
+        let low: u8 = 255
+        let high: u8 = 0
+        for row in y.saturating_sub(1)..std.num.min(y + 2, scope.height) {
+            for column in x.saturating_sub(1)..std.num.min(x + 2, scope.width) {
+                let value = picture[(row * scope.width + column) * 4 + channel]
+                low = std.num.min(low, value)
+                high = std.num.max(high, value)
+            }
+        }
+        if high - low >= EDGE_CONTRAST { return true }
+    }
+    false
+}

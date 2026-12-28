@@ -16,8 +16,6 @@ import frames
 import lifecycle
 import projects
 import parity
-import recordings
-import scenarios
 import seek
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -147,17 +145,11 @@ def main():
     run.add_argument("--inputs", type=Path, help="JSON array of per-tick commands")
     run.add_argument("--record", type=Path, help="create a new headless trace")
     run.add_argument("--live", metavar="STREAM", help="emit selected observations immediately as JSON lines")
-    replay = subs.add_parser("replay")
-    replay.add_argument("trace", type=Path)
-    replay.add_argument("--allow-tuning", action="store_true", help="replay recorded preset actions")
-    for command in (describe, replay):
-        command.add_argument("--project", type=Path)
-    replay.add_argument("--from-tick", type=int, default=0, help="first tick to execute")
-    for command in (run, replay, audit):
+    describe.add_argument("--project", type=Path)
+    for command in (run, audit):
         command.add_argument("--timeout-ms", type=int, help="per application trial, 100..120000 ms excluding build")
-    for command in (run, replay):
-        command.add_argument("--adapter", type=Path, help="trusted external v2 program")
-    for command in (run, replay, build, bench, fuzz, explore, repro):
+    run.add_argument("--adapter", type=Path, help="trusted external v2 program")
+    for command in (run, build, bench, fuzz, explore, repro):
         command.add_argument("--isolated", action="store_true", help="stage declared project sources")
     inspect = subs.add_parser("inspect")
     inspect.add_argument("trace", type=Path)
@@ -180,14 +172,8 @@ def main():
     inspect.add_argument("--receipt",help="trusted SHA-256 of timeline.json for a recorder directory")
     inspect.add_argument("--ticks", default="0:99999", help="inclusive start:end")
 
-    capture = subs.add_parser("capture")
-    capture.add_argument("--backend", help="backend identifier for a registered renderer")
-    capture.add_argument("--output", type=Path, required=True)
-    capture.add_argument("--inputs", type=Path, help="JSON frame inputs or prior manifest.json")
-    capture.add_argument("--renderer", type=Path, help="trusted RGBA8 sequence adapter executable")
-    capture.add_argument("--min-unique", type=int, default=1, help="require distinct decoded frames")
     compare = subs.add_parser("compare")
-    compare.add_argument("--sweeps", nargs=2, type=Path, metavar=("OLD_SUITE", "NEW_SUITE"),
+    compare.add_argument("--sweeps", nargs=2, type=Path, required=True, metavar=("OLD_SUITE", "NEW_SUITE"),
                          help="verify two saved sweep directories against their registrations")
     compare.add_argument("--channel-tolerance", type=int, default=0)
     compare.add_argument("--edge-tolerance", type=int, default=0, help="bounded RGB edge allowance, 1..8")
@@ -299,9 +285,9 @@ def main():
 
 
 def dispatch(args, parser):
-    if args.command in ("diff", "summarize", "scenario", "fuzz", "session", "play", "sample", "schema"):
+    if args.command in ("diff", "summarize", "scenario", "fuzz", "session", "play", "sample", "schema", "replay", "capture"):
         raise ValueError("start this command through tools/cli/bloodsport")
-    if (args.command in ("run", "replay", "audit") and args.timeout_ms is not None
+    if (args.command in ("run", "audit") and args.timeout_ms is not None
             and not 100 <= args.timeout_ms <= 120000):
         raise ValueError("expected --timeout-ms in 100..120000")
     if args.command == "test" and (args.record or args.on_failure or args.evidence) and not args.scenario:
@@ -427,97 +413,19 @@ def dispatch(args, parser):
                                   path.name for path in Path(__file__).with_name("renderers").iterdir()
                                   if path.is_file() and not path.suffix))))
         return
-    if args.command == "capture":
-        frames.capture(args.output, args.inputs, args.renderer, args.min_unique, args.backend)
-        return
     if args.command == "compare":
-        if args.sweeps:
-            import sweep_compare
-            sys.exit(sweep_compare.run(args))
-        sys.exit(frames.compare(args.baseline, args.candidate, args.channel_tolerance,
-                                args.edge_tolerance, args.mask, args.output))
+        import sweep_compare
+        sys.exit(sweep_compare.run(args))
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        config = None
         cwd = getattr(args, "project", None)
         if getattr(args, "isolated", False):
             if not cwd:
                 raise ValueError("isolated execution requires --project")
             args.project = cwd = projects.isolate(cwd, directory)
-        if cwd:
-            prepared = projects.prepare(args, directory)
-            if prepared is None:
-                return
-            config, args.adapter = prepared
-            if config["name"] in BUILTINS:
-                raise ValueError("project name collides with a built-in")
-
-        schema = config.get("trace_schema") if config else None
-        if (args.command in ("check", "test", "run", "bench")
-                or args.command == "inspect" and args.object is None and not args.diff
-                and args.component is None and args.generation is None):
+        if not cwd:
             raise ValueError("start this command through tools/cli/bloodsport")
-        trace = json.loads(args.trace.read_text())
-        app = trace["example"]
-        if config and (app != config["name"] or trace["format"] != config["protocol"]):
-            raise ValueError("trace does not match project registration")
-        if trace["format"] != adapters.FORMAT or app in BUILTINS:
-            raise ValueError("unsupported format or example")
-        ticks = recordings.ticks(trace)
-        if args.command == "inspect":
-            if ((args.diff and not args.object)
-                    or (args.component is not None or args.generation is not None) and not args.diff):
-                raise ValueError("use --object NAME --diff --ticks A:B")
-            lo, hi = map(int, args.ticks.split(":"))
-            import public_objects
-            if not 0 <= lo <= hi or lo >= len(ticks) or min(hi+1, len(ticks))-lo > 64:
-                raise ValueError("select 1..64 recorded v2 ticks")
-            if args.diff:
-                result = public_objects.compare_frames(trace, args.trace.parent, args.object, lo, hi,
-                                                       args.component, args.select, args.generation)
-                print(adapters.canonical(result))
-                return
-            for index in range(lo, min(hi+1, len(ticks))):
-                print(adapters.canonical(public_objects.snapshot(trace, args.object, index)))
-            return
-        if args.adapter and not config and trace.get("trace_schema"):
-            schema = trace["trace_schema"]
-            scenarios.validate_schema(schema)
-        if config and trace.get("trace_schema") != schema:
-            raise diagnostics.failure("stale_schema", "trace schema differs from project registration")
-        if config:
-            scenarios.validate_count(config, trace["inputs"])
-            if adapters.canonical(trace.get("indexed_frame")) != adapters.canonical(config.get("indexed_frame")):
-                raise ValueError("indexed_frame differs from project registration")
-        if "object_schema_sha256" in trace or schema and schema.get("presets"):
-            import public_objects
-            _, presets = public_objects.verify(trace)
-            for label in schema.get("identities", {}):
-                public_objects.history(trace, label)
-            if not args.allow_tuning and any(name in presets for name in trace["inputs"]):
-                raise ValueError("recorded presets require --allow-tuning")
-        start = args.from_tick
-        if not 0 <= start < len(ticks):
-            raise ValueError("no resume checkpoint for requested tick")
-        if not args.adapter:
-            raise ValueError("external example requires an explicit --adapter executable")
-        result = adapters.execute_adapter(args.adapter, app, trace["inputs"], start,
-                                          ticks[start - 1] if start else None, None, cwd, schema,
-                                          timeout_ms=args.timeout_ms or lifecycle.DEFAULT_MS)
-        if not start and adapters.canonical(trace["initial"]) != adapters.canonical(result["initial"]):
-            raise diagnostics.failure("replay_diverged", "initial state hash mismatch",
-                                      component="initial", tick=None, streams=[])
-        for i, (expected, actual) in enumerate(zip(ticks[start:], result["ticks"], strict=True), start):
-            for key in ("tick", "input_hash", "state_hash", "snapshot", "streams"):
-                if adapters.canonical(expected[key]) != adapters.canonical(actual[key]):
-                    names = []
-                    if schema:
-                        left, right = [diagnose.project(row, schema["streams"]) for row in (expected, actual)]
-                        names = [name for name in left
-                                 if adapters.canonical(left[name]) != adapters.canonical(right[name])]
-                    raise diagnostics.failure("replay_diverged", f"{key} mismatch at tick {i}",
-                                              tick=i, component=key, streams=names)
-        print(f"verified {len(result['ticks'])} ticks starting at {start}")
+        projects.prepare(args, directory)
 
 
 if __name__ == "__main__":

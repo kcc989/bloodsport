@@ -9,7 +9,6 @@ from pathlib import Path
 
 import adapters
 import diagnostics
-import lifecycle
 import portable
 import scenarios
 
@@ -183,25 +182,13 @@ def prepare(args, tmp):
         shutil.copytree(tmp / "build", dest)
         print(json.dumps(dict(output=str(dest))))
         return
-    if web and args.command != "check":
-        if args.command == "test" and not args.scenario:
-            return portable.build(folder, config, tmp / "tests", native=True, tests=True)
-        if args.command != "run" or args.inputs or args.live or args.record:
-            raise unsupported("web host supports check, test, build and interactive run")
-        if args.timeout_ms:
-            raise unsupported("use audit --backend web for bounded browser trials")
-        portable.build(folder, config, tmp / "web")
-        return portable.serve(tmp / "web", args.port, folder / "web/content.json" if "reload" in config else None)
-    if getattr(args, "adapter", None) or getattr(args, "example", None):
-        raise ValueError("project supplies its own entry point")
-    binary = (tmp / "program").resolve()
-    subprocess.run(["blood", "build", config["entry"], "-o", binary], check=True,
-                   cwd=folder, stdout=sys.stderr)
-    if config["protocol"] == "native":
-        if args.command != "run" or args.record or args.live or args.inputs:
-            raise unsupported("this program exposes no replay or inspection hooks")
-        with lifecycle.trial([binary], b"", folder, lifecycle.Progress(args.timeout_ms)) as lines:
-            for line in lines:
-                sys.stdout.buffer.write(line)
-        return
-    return config, binary
+    if not web:
+        raise ValueError("start this command through tools/cli/bloodsport")
+    if args.command == "test" and not args.scenario:
+        return portable.build(folder, config, tmp / "tests", native=True, tests=True)
+    if args.command != "run" or args.inputs or args.live or args.record:
+        raise unsupported("web host supports check, test, build and interactive run")
+    if args.timeout_ms:
+        raise unsupported("use audit --backend web for bounded browser trials")
+    portable.build(folder, config, tmp / "web")
+    return portable.serve(tmp / "web", args.port, folder / "web/content.json" if "reload" in config else None)

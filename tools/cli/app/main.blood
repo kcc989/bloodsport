@@ -110,7 +110,7 @@ priv enum Verb {
         project: Option<str>,
         @cli.Command(help: "First tick to run, from the snapshot before it", default: "0", allow_hyphen_values: true)
         from_tick: i64,
-        @cli.Command(help: "Replay recorded preset actions (Python)")
+        @cli.Command(help: "Replay recorded preset actions")
         allow_tuning: bool,
         @cli.Command(help: "Limit for each application trial, 100..120000 ms")
         timeout_ms: Option<u64>,
@@ -170,6 +170,36 @@ priv enum Verb {
         inputs: str,
         @cli.Command(help: "New file for the samples", value_name: "NEW.json")
         output: str,
+    },
+    /// Save a picture for each input of a renderer
+    Capture {
+        @cli.Command(help: "Trusted program that draws the pictures. By default the native draw example")
+        renderer: Option<str>,
+        @cli.Command(help: "Backend that the renderer must use")
+        backend: Option<str>,
+        @cli.Command(help: "JSON array of inputs, or the manifest.json of a capture")
+        inputs: Option<str>,
+        @cli.Command(help: "New folder for the pictures", value_name: "NEW")
+        output: str,
+        @cli.Command(help: "Fail if fewer pictures are different", default: "1", allow_hyphen_values: true)
+        min_unique: i64,
+    },
+    /// Compare the pixels of two captures
+    Compare {
+        @cli.Command(positional: true, help: "Folder of a capture")
+        baseline: str,
+        @cli.Command(positional: true, help: "Folder of the capture to compare with it")
+        candidate: str,
+        @cli.Command(help: "Largest difference of a channel to ignore, 0..8", default: "0", allow_hyphen_values: true)
+        channel_tolerance: i64,
+        @cli.Command(help: "The same at the edges of shapes, for at most 1 of 200 pixels", default: "0", allow_hyphen_values: true)
+        edge_tolerance: i64,
+        @cli.Command(help: "Black and white PNG. White includes a pixel")
+        mask: Option<str>,
+        @cli.Command(help: "New folder for the report and the pictures of the differences", value_name: "NEW")
+        output: Option<str>,
+        @cli.Command(help: "Verify and compare two saved sweeps instead (Python)", value_name: "OLD NEW")
+        sweeps: Option<str>,
     },
     /// Compare sampled inputs and state at every tick
     Diff {
@@ -330,7 +360,7 @@ priv enum Verb {
         trace: str,
         @cli.Command(help: "Show the observations of one stream")
         stream: Option<str>,
-        @cli.Command(help: "Show one registered public object at each selected tick (Python)")
+        @cli.Command(help: "Show one registered public object at each selected tick")
         object: Option<str>,
         @cli.Command(help: "Show the registered streams")
         schema: bool,
@@ -346,11 +376,11 @@ priv enum Verb {
         select: Vec<str>,
         @cli.Command(help: "Inclusive START:END", default: "0:99999")
         ticks: str,
-        @cli.Command(help: "Compare --object at the two --ticks (Python)")
+        @cli.Command(help: "Compare --object at the two --ticks")
         diff: bool,
-        @cli.Command(help: "Restrict --diff to this component (Python)")
+        @cli.Command(help: "Restrict --diff to this component")
         component: Option<str>,
-        @cli.Command(help: "Require the same live generation in --diff (Python)", allow_hyphen_values: true)
+        @cli.Command(help: "Require the same live generation in --diff", allow_hyphen_values: true)
         generation: Option<i64>,
         @cli.Command(help: "Compare a second recorder directory (Python)")
         against: Option<str>,
@@ -376,12 +406,6 @@ priv fn has_hosts(folder: str) -> bool needs { std.sys.Fs } {
     config.get_view("diagnosis").is_some()
 }
 
-/// Whether Python has the trace: it has presets and objects of an application.
-priv fn is_python_trace(path: str) -> bool needs { std.sys.Fs } {
-    let source = try { read_text(path)? } catch { Problem { .. } => return false }
-    source.contains("\"object_schema_sha256\"") || source.contains("\"presets\"")
-}
-
 priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind is .Dir } catch { std.sys.IoError { .. } => false }
 }
@@ -396,24 +420,17 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
         },
         .Check { .. } => true,
         .Test { project, .. } => !(peek(project) is .Some(.Browser)),
-        .Run { project, timeout_ms, .. } => {
-            let kind = peek(project)
-            let web = kind is .Some(.Browser)
-            // Python still limits programs that own the terminal.
-            let limited = kind is .Some(.Native) && timeout_ms.is_some()
-            !web && !limited
-        },
-        .Replay { trace, allow_tuning, .. } => !allow_tuning && !is_python_trace(trace),
+        .Run { project, .. } => !(peek(project) is .Some(.Browser)),
+        .Replay { .. } => true,
         .Describe { project } => project.is_some(),
         .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
         .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
-        .Schema { .. } | .Sample { .. } => true,
+        .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => true,
         .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
         .Doctor { .. } | .Build { .. } | .Bench { .. } | .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
-        .Inspect { trace, object, diff, component, generation, against, against_receipt, compare_frames, receipt, .. } => {
-            let objects = object.is_some() || diff || component.is_some() || generation.is_some()
+        .Inspect { trace, against, against_receipt, compare_frames, receipt, .. } => {
             let recorder = against.is_some() || against_receipt.is_some() || compare_frames || receipt.is_some()
-            !objects && !recorder && !is_folder(trace)
+            !recorder && !is_folder(trace)
         },
     }
 }
@@ -439,6 +456,8 @@ priv fn name(verb: Verb) -> str {
         .Reduce { .. } => "reduce",
         .Schema { .. } => "schema",
         .Sample { .. } => "sample",
+        .Capture { .. } => "capture",
+        .Compare { .. } => "compare",
         .Fuzz { .. } => "fuzz",
         .Session { .. } => "session",
         .Play { .. } => "play",
@@ -462,7 +481,8 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Seek { project, .. } => .Some(project.clone()),
         .Audit { project, .. } => .Some(project.clone()),
         .Api { .. } | .New { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. } | .Scenario { .. }
-            | .Play { .. } | .Diagnose { .. } | .Reduce { .. } | .Sample { .. } => .None,
+            | .Play { .. } | .Diagnose { .. } | .Reduce { .. } | .Sample { .. }
+            | .Capture { .. } | .Compare { .. } => .None,
     }
 }
 
@@ -479,7 +499,7 @@ priv fn is_isolated(verb: Verb) -> bool {
         .Seek { isolated, .. } => isolated,
         .Api { .. } | .New { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. }
             | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } | .Reduce { .. }
-            | .Schema { .. } | .Sample { .. } => false,
+            | .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => false,
     }
 }
 
@@ -494,7 +514,8 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             add_path(mut out, "--adapter", adapter)?
             if timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
         },
-        .Replay { trace, from_tick, adapter, timeout_ms, .. } => {
+        .Replay { trace, from_tick, allow_tuning, adapter, timeout_ms, .. } => {
+            if allow_tuning { out.push("--allow-tuning") }
             out.append_move([absolute(trace)?, "--from-tick", "$from_tick"])
             add_path(mut out, "--adapter", adapter)?
             if timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
@@ -536,7 +557,7 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
         },
         .Api { .. } | .New { .. } | .Check { .. } | .Describe { .. } | .Doctor { .. } | .Bench { .. } | .Inspect { .. }
             | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. } | .Seek { .. }
-            | .Schema { .. } | .Sample { .. } => {},
+            | .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => {},
     }
     if is_isolated(verb) { out.push("--isolated") }
     add_path(mut out, "--project", project_of(verb))?
@@ -601,14 +622,14 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             if project.is_some() == example.is_some() { fail misuse("use one of --project and --example") }
             if project is .Some(folder) && peek(project) is .Some(.Native) {
                 if adapter.is_some() { fail problem("project supplies its own entry point") }
-                run_native(folder, inputs.is_some() || record.is_some() || live.is_some())?
+                run_native(folder, inputs.is_some() || record.is_some() || live.is_some(), timeout_ms)?
                 return .None
             }
             let source = find_source(root, project, example ?? "", adapter)?
             let options = RunOptions { inputs: inputs.clone(), record: record.clone(), live: live.clone(), timeout_ms }
             run_traced(root, source, options)?
         },
-        .Replay { trace, from_tick, timeout_ms, adapter, .. } => {
+        .Replay { trace, from_tick, allow_tuning, timeout_ms, adapter, .. } => {
             let saved = read_json(resolve(trace)?)?
             let source = find_source(root, project, text(saved, "example"), adapter)?
             let observable = project.is_none() || peek(project) is .Some(.Headless)
@@ -616,7 +637,7 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             if !observable || source.name != text(saved, "example") || text(saved, "format") != format {
                 fail problem("trace does not match project registration")
             }
-            .Some(replay(root, source, saved, from_tick, timeout_ms)?)
+            .Some(replay(root, source, saved, ReplayOptions { start: from_tick, allow_tuning, timeout_ms })?)
         },
         .Describe { .. } => .Some(open_project(project ?? "")?.config.encode()),
         .Doctor { .. } => {
@@ -634,6 +655,21 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
         .Sample { adapter, backend, inputs, output } => .Some(take_samples(SampleOptions {
             adapter: adapter.clone(), backend: backend.clone(), inputs: inputs.clone(), output: output.clone(),
         })?),
+        .Capture { renderer, backend, inputs, output, min_unique } => {
+            let wanted: Option<str> = if (backend ?? "") == "" { .None } else { backend.clone() }
+            if wanted.is_some() && renderer.is_none() { fail problem("select a renderer for --backend") }
+            if renderer.is_some() && inputs.is_none() { fail problem("registered renderer requires --inputs") }
+            .Some(capture(root, CaptureOptions {
+                renderer: renderer.clone(), backend: wanted, inputs: inputs.clone(), output: output.clone(), least: min_unique,
+            })?)
+        },
+        .Compare { baseline, candidate, channel_tolerance, edge_tolerance, mask, output, .. } => {
+            compare_captures(CompareOptions {
+                baseline: baseline.clone(), candidate: candidate.clone(), tolerance: channel_tolerance, edge: edge_tolerance,
+                mask: mask.clone(), output: output.clone(),
+            })?
+            .None
+        },
         .Diff { baseline, candidate, atol } => {
             diff(baseline, candidate, atol)?
             .None
@@ -701,12 +737,12 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             converse(project ?? "", content, record)?
             .None
         },
-        .Inspect { trace, stream, schema, list, timeline, breakpoint, snapshot, select, ticks, .. } => {
+        .Inspect { trace, stream, object, schema, list, timeline, breakpoint, snapshot, select, ticks, diff, component, generation, .. } => {
             let view = View {
-                stream: stream.clone(), schema, list, timeline, breakpoint: breakpoint.clone(), snapshot,
-                select: select.clone(), ticks: ticks.clone(),
+                stream: stream.clone(), object: object.clone(), schema, list, timeline, breakpoint: breakpoint.clone(), snapshot,
+                select: select.clone(), ticks: ticks.clone(), diff, component: component.clone(), generation,
             }
-            .Some(std.text.join(inspect(read_json(resolve(trace)?)?, view)?, "\n"))
+            .Some(std.text.join(inspect(read_json(resolve(trace)?)?, std.path.parent(trace) ?? ".", view)?, "\n"))
         },
     }
 }
@@ -758,7 +794,7 @@ priv const PYTHON: u8 = 3
 /// then prints the usage.
 priv fn route(args: Vec<str>) -> u8 needs { std.sys.Fs } {
     // This option takes two values, which the command line of this program cannot describe.
-    if args.contains("reduce") && args.contains("--sweeps") { return PYTHON }
+    if (args.contains("reduce") || args.contains("compare")) && args.contains("--sweeps") { return PYTHON }
     let options = try { cli.parse<Options>(args)? } catch { cli.Usage { .. } => return 0 }
     if is_moved(options.command) { 0 } else { PYTHON }
 }
