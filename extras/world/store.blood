@@ -1,0 +1,63 @@
+namespace bs_world
+
+/// Optional storage for one application-defined value per live slot.
+/// Each store has its own ID space.
+pub struct Store<T> {
+    slots: Slots
+    values: Vec<Option<T>>
+    count: u64
+}
+
+/// Start an empty store. The application owns iteration order and updates.
+pub fn store<T: std.Copy>() -> Store<T> {
+    Store<T> { slots: empty(), values: [], count: 0 }
+}
+
+pub fn size<T: std.Copy>(items: Store<T>) -> u64 { items.count }
+
+/// Recycle released slots before growing.
+pub fn spawn<T: std.Copy>(mut items: Store<T>, value: T) -> Id {
+    let id = allocate(mut items.slots)
+    if id.slot == items.values.len() {
+        items.values.push(.Some(value))
+    } else {
+        items.values[id.slot] = .Some(value)
+    }
+    items.count += 1
+    id
+}
+
+/// Return a copy only while this generation is live.
+pub fn lookup<T: std.Copy>(items: Store<T>, id: Id) -> Option<T> {
+    if !alive(items.slots, id) { return .None }
+    items.values[id.slot]
+}
+
+/// Stale IDs cannot change a replacement occupant.
+pub fn replace<T: std.Copy>(mut items: Store<T>, id: Id, value: T) -> bool {
+    if !alive(items.slots, id) { return false }
+    items.values[id.slot] = .Some(value)
+    true
+}
+
+pub fn remove<T: std.Copy>(mut items: Store<T>, id: Id) -> bool {
+    if !release(mut items.slots, id) { return false }
+    items.values[id.slot] = .None
+    items.count -= 1
+    true
+}
+
+test "stale writes and deletes leave both current occupants untouched" {
+    let items = store<u64>()
+    let a = spawn(mut items, 5u64)
+    let b = spawn(mut items, 6u64)
+    assert remove(mut items, a)
+    assert size(items) == 1 && lookup(items, a) is .None
+    let c = spawn(mut items, 7u64)
+    assert c.slot == a.slot && !replace(mut items, a, 8u64)
+    assert !remove(mut items, a) && lookup(items, a) is .None
+    assert (lookup(items, c) ?? 0) == 7
+    assert replace(mut items, b, 9u64)
+    assert (lookup(items, b) ?? 0) == 9 && size(items) == 2
+    assert lookup(items, Id { slot: std.u64.MAX, generation: 1 }) is .None
+}
