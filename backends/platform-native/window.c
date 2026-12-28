@@ -21,12 +21,14 @@ typedef struct {
 #endif
     uint32_t id, sdl_id;
     int hidden;
+    bool minimized, obscured;
     size_t head, count;
     Record queue[QUEUE_SIZE];
 } Slot;
 
 static Slot slots[MAX_WINDOWS];
 static unsigned live;
+static bool background;
 static uint32_t next_id = 1, capture_owner, text_owner;
 static uint64_t serial;
 
@@ -113,10 +115,19 @@ uint32_t bs_window_open(int32_t width, int32_t height) {
 
 uint64_t bs_window_now_ns(void) { return SDL_GetTicks64() * 1000000ULL; }
 
+static bool suspended(const Slot *s) {
+    return background || s->minimized || s->obscured;
+}
+
+uint32_t bs_window_suspended(uint32_t id) {
+    Slot *s = lookup(id);
+    return !s || suspended(s);
+}
+
 uint32_t bs_window_capture(uint32_t id, uint32_t enabled) {
     SDL_Window *window = bs_window_borrow(id);
     if (!window || enabled > 1 || (capture_owner && capture_owner != id)) return 0;
-    if (enabled && SDL_GetKeyboardFocus() != window) return 0;
+    if (enabled && (bs_window_suspended(id) || SDL_GetKeyboardFocus() != window)) return 0;
     if (SDL_SetRelativeMouseMode(enabled ? SDL_TRUE : SDL_FALSE)) return 0;
     capture_owner = enabled ? id : 0;
     return 1;
@@ -135,7 +146,7 @@ uint32_t bs_window_text(uint32_t id, uint32_t enable) {
     Slot *s = lookup(id);
     if (!s || enable > 1 || (text_owner && text_owner != id)) return 0;
     if (enable) {
-        if (SDL_GetKeyboardFocus() != s->window) return 0;
+        if (suspended(s) || SDL_GetKeyboardFocus() != s->window) return 0;
         SDL_StartTextInput();
         if (!SDL_IsTextInputActive()) return 0;
         text_owner = id;
@@ -146,19 +157,28 @@ uint32_t bs_window_text(uint32_t id, uint32_t enable) {
     return 1;
 }
 
+// Even a failed driver unlock must not strand ownership on a closed window.
+static void release_input(uint32_t id) {
+    if (text_owner == id) bs_window_text(id, 0);
+    if (capture_owner == id) {
+        SDL_SetRelativeMouseMode(SDL_FALSE);
+        capture_owner = 0;
+    }
+}
+
 void bs_window_close(uint32_t id) {
     Slot *s = lookup(id);
     if (!s) return;
-    if (text_owner == id) bs_window_text(id, 0);
+    release_input(id);
     for (size_t i = 0; i < s->count; ++i)
         SDL_free(s->queue[(s->head + i) % QUEUE_SIZE].text);
-    if (capture_owner == id) bs_window_capture(id, 0);
 #if defined(SDL_VIDEO_DRIVER_COCOA)
     if (s->metal) SDL_Metal_DestroyView(s->metal);
 #endif
     SDL_DestroyWindow(s->window);
     memset(s, 0, sizeof *s);
     if (--live) return;
+    background = false;
     if (initial_cursor >= 0) SDL_ShowCursor(initial_cursor);
     SDL_SetRelativeMouseMode(SDL_FALSE);
     for (size_t i = 0; i < 8; ++i) {
@@ -224,7 +244,33 @@ static int pump(void) {
             b = e.editExt.length;
             break;
 #endif
-        case SDL_QUIT: broadcast = true; kind = 7; break;
+        case SDL_APP_TERMINATING:
+        case SDL_QUIT:
+            if (text_owner) release_input(text_owner);
+            if (capture_owner) release_input(capture_owner);
+            broadcast = true;
+            kind = 7;
+            break;
+        case SDL_APP_WILLENTERBACKGROUND:
+        case SDL_APP_DIDENTERBACKGROUND:
+            if (background) continue;
+            background = true;
+            if (text_owner) release_input(text_owner);
+            if (capture_owner) release_input(capture_owner);
+            SDL_ShowCursor(initial_cursor);
+            broadcast = true;
+            kind = 4;
+            break;
+        case SDL_APP_DIDENTERFOREGROUND: {
+            if (!background) continue;
+            background = false;
+            SDL_Window *focused = SDL_GetKeyboardFocus();
+            target = focused ? by_sdl(SDL_GetWindowID(focused)) : NULL;
+            if (!target || suspended(target)) continue;
+            SDL_ShowCursor(target->hidden ? SDL_DISABLE : SDL_ENABLE);
+            kind = 5;
+            break;
+        }
         case SDL_KEYDOWN:
         case SDL_KEYUP:
             target = by_sdl(e.key.windowID);
@@ -299,13 +345,41 @@ static int pump(void) {
             target = by_sdl(e.window.windowID);
             if (!target) continue;
             switch (e.window.event) {
+            case SDL_WINDOWEVENT_HIDDEN:
+            case SDL_WINDOWEVENT_MINIMIZED: {
+                bool paused = suspended(target);
+                if (e.window.event == SDL_WINDOWEVENT_HIDDEN) target->obscured = true;
+                else target->minimized = true;
+                if (paused) continue;
+                release_input(target->id);
+                if (SDL_GetKeyboardFocus() == target->window) SDL_ShowCursor(initial_cursor);
+                kind = 4;
+                break;
+            }
+            case SDL_WINDOWEVENT_SHOWN:
+            case SDL_WINDOWEVENT_RESTORED:
+            case SDL_WINDOWEVENT_MAXIMIZED: {
+                bool paused = suspended(target);
+                if (e.window.event == SDL_WINDOWEVENT_SHOWN) target->obscured = false;
+                else target->minimized = false;
+                if (!paused || suspended(target)) continue;
+                if (SDL_GetKeyboardFocus() == target->window) {
+                    SDL_ShowCursor(target->hidden ? SDL_DISABLE : SDL_ENABLE);
+                    kind = 5;
+                } else {
+                    kind = 6;
+                    SDL_GetWindowSize(target->window, &a, &b);
+                }
+                break;
+            }
             case SDL_WINDOWEVENT_FOCUS_LOST:
-                if (text_owner == target->id) bs_window_text(target->id, 0);
-                if (capture_owner == target->id) bs_window_capture(target->id, 0);
+                if (suspended(target)) continue;
+                release_input(target->id);
                 if (!SDL_GetKeyboardFocus()) SDL_ShowCursor(initial_cursor);
                 kind = 4;
                 break;
             case SDL_WINDOWEVENT_FOCUS_GAINED:
+                if (suspended(target)) continue;
                 SDL_ShowCursor(target->hidden ? SDL_DISABLE : SDL_ENABLE);
                 kind = 5;
                 break;
@@ -314,7 +388,7 @@ static int pump(void) {
                 a = e.window.data1;
                 b = e.window.data2;
                 break;
-            case SDL_WINDOWEVENT_CLOSE: kind = 7; break;
+            case SDL_WINDOWEVENT_CLOSE: release_input(target->id); kind = 7; break;
             default: continue;
             }
             break;
@@ -324,9 +398,13 @@ static int pump(void) {
         if (kind >= 14 && kind <= 16) {
             SDL_Window *focused = SDL_GetKeyboardFocus();
             if (focused) target = by_sdl(SDL_GetWindowID(focused));
-            else if (live == 1) broadcast = true;
+            else if (live == 1) {
+                for (size_t i = 0; i < MAX_WINDOWS; ++i)
+                    if (slots[i].window) target = &slots[i];
+            }
         }
         if (!target && !broadcast) continue;
+        if (target && suspended(target) && (kind <= 3 || (kind >= 8 && kind <= 16))) continue;
         Record record = {0};
         record.text = text;
         int32_t *words = record.words;
@@ -440,10 +518,11 @@ uint32_t bs_window_metrics(uint32_t id, int32_t *words, size_t count) {
     // Earlier SDL cannot query the framebuffer of a generic window.
     pw = ph = 0;
 #endif
-    if (flags & SDL_WINDOW_MINIMIZED) pw = ph = 0;
+    bool paused = bs_window_suspended(id) || (flags & SDL_WINDOW_MINIMIZED);
+    if (paused) pw = ph = 0;
     const int32_t snapshot[] = {
         index, displays, mode.w, mode.h, mode.refresh_rate, w, h, pw, ph,
-        !!(flags & SDL_WINDOW_INPUT_FOCUS), !!(flags & SDL_WINDOW_FULLSCREEN),
+        !paused && !!(flags & SDL_WINDOW_INPUT_FOCUS), !!(flags & SDL_WINDOW_FULLSCREEN),
         capture_owner == id || lookup(id)->hidden
     };
     memcpy(words, snapshot, sizeof snapshot);
@@ -459,7 +538,7 @@ uint32_t bs_window_fullscreen(uint32_t id, uint32_t enabled) {
 uint32_t bs_window_hide_cursor(uint32_t id, uint32_t hidden) {
     Slot *s = lookup(id);
     if (!s || hidden > 1) return 0;
-    if ((live == 1 || SDL_GetKeyboardFocus() == s->window) &&
+    if (!suspended(s) && (live == 1 || SDL_GetKeyboardFocus() == s->window) &&
         SDL_ShowCursor(hidden ? SDL_DISABLE : SDL_ENABLE) < 0) return 0;
     s->hidden = hidden;
     return 1;
