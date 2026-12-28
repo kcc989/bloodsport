@@ -1,0 +1,53 @@
+namespace skin_demo
+
+/// Decode and allocate scratch once per batch. Instance outputs are contiguous
+/// blocks in the caller's vertex buffer. Topology is shared. Discard on failure.
+@export("skin_batch")
+pub fn batch(data: [u8], start: f32, frames: u32, count: u32,
+    mut vertices: [gfx.Vertex], mut indices: [u32], mut checksum: [f32]) -> u32 {
+    if count == 0 || count > 50 || frames == 0 || frames > 120 || checksum.len == 0 { return 0 }
+    let asset = try { assets.load_skin(data,0,0,.Some(0))? }
+        catch { bloodshot.Error { .. } => return 0 }
+    let n = asset.mesh.positions.len()
+    let m = asset.mesh.indices.len()
+    if n != 10280 || m != 61440 || asset.tangents.len() != n ||
+        asset.nodes.len() != 18 || asset.joints.len() != 17 ||
+        vertices.len < n*count.to_u64() || indices.len < m { return 0 }
+    for i in 0..m { indices[i] = asset.mesh.indices[i] }
+    let world = [bloodshot.Transform3D {};18]
+    let palette = [bloodshot.Transform3D {};17]
+    let pos: Vec<bloodshot.V3> = Vec.with_capacity(n)
+    let normals: Vec<bloodshot.V3> = Vec.with_capacity(n)
+    let tangents: Vec<[f32;4]> = Vec.with_capacity(n)
+    for i in 0..n {
+        pos.push(bloodshot.v3(0.0,0.0,0.0))
+        normals.push(bloodshot.v3(0.0,0.0,0.0))
+        tangents.push([0.0f32;4])
+    }
+    let sum = 0.0f32
+    for frame in 0..frames.to_u64() {
+        for instance in 0..count.to_u64() {
+            let time = start + frame.to_f32()/60.0 + instance.to_f32()/32.0
+            try {
+                animation.sample_skin(asset,time,mut world,mut palette)?
+                animation.skin_positions(asset.mesh.positions.view_of(),asset.influences.view_of(),
+                    palette,mut pos.items.slice_mut(0,n))?
+                animation.skin_frames(asset.mesh.normals.view_of(),asset.tangents.view_of(),
+                    asset.influences.view_of(),palette,mut normals.items.slice_mut(0,n),
+                    mut tangents.items.slice_mut(0,n))?
+            } catch { _ => return 0 }
+            for i in 0..n {
+                let p = pos[i]
+                let a = normals[i]
+                let uv = asset.mesh.uvs[i]
+                vertices[instance*n+i] = gfx.Vertex {
+                    position: [p.x,p.y,p.z], normal: [a.x,a.y,a.z], uv: [uv.u,1.0-uv.v]
+                }
+            }
+            if gfx.indexed(vertices[instance*n..instance*n+n], indices[0..m]) is .None { return 0 }
+            sum += pos[2560].y + tangents[2560][0]
+        }
+    }
+    checksum[0] = sum
+    1
+}

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bloodsport · Skin study</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0a111d;color:#f7f0e4;font:16px system-ui}
+main{width:min(100%,980px);margin:4vh auto;padding:0 4vw}
+header,footer,section{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(24px,4vw,40px);font-weight:550;letter-spacing:-.035em;margin:8px 0}
+small,footer,output{font:13px ui-monospace,monospace;color:#9fc2d1}
+canvas{width:100%;display:block;aspect-ratio:2/1;margin:16px 0;border-radius:12px}
+input{accent-color:#51d3c4;flex:1}output{color:#51d3c4}footer{margin-top:18px}
+</style>
+<main>
+<header><h1>Flex study</h1><small>17 joints · 20,480 triangles</small></header>
+<canvas aria-label="Skinned fluted tube"></canvas>
+<section><label for="time">Clip time</label><input id="time" type="range" min="0" max="4" step="0.05" value="1"><output for="time">Loading</output></section>
+<footer><span>Blood WASM · CPU skinning</span><span id="adapter">Preparing WebGPU</span></footer>
+</main>
+<script type="module" src="./app.js"></script>
+</html>
