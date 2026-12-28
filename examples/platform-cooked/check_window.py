@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import shutil
 import time
 
 from PIL import ImageGrab, ImageChops
@@ -97,6 +98,7 @@ try:
     motion()
     key(ord("r"))
     wait_for("Loading | C cancel")
+    ready = ready.replace("Ready", "Unchanged")
     wait_for(ready)
     x.XResizeWindow(d, win[0], 600, 320)
     x.XSync(d, 0)
@@ -113,8 +115,64 @@ try:
     assert ys[1] == ys[4] and ys[1] > ys[0]+.3 and ys[3] < ys[0]-.3
     Path("phases.json").write_text(json.dumps(ys))
     assert re.search(r"Adapters [1-9]\d*, Vulkan [1-9]\d*, selected backend",report), report
-    assert proc.returncode == 0 and report.count("Ready (1) 61440 indices") == 2
+    assert proc.returncode == 0 and report.count("Ready (1) 61440 indices") == 1 and "Unchanged (0)" in report
     assert re.search(r"Cancelled \(-8\) 61440 indices, [1-9]\d* frames", report)
+finally:
+    if proc.poll() is None:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+# Unpinned development directory. Keep the original cooked fixture untouched.
+shutil.copytree("cooked","sandbox")
+ready = ready.replace("Unchanged","Ready")
+proc = subprocess.Popen([str(Path.cwd() / "viewer")], cwd="sandbox",
+                        stdout=subprocess.PIPE, text=True,
+                        env={**os.environ,"SDL_VIDEODRIVER":"x11"})
+def install(folder, name):
+    tmp = Path("sandbox/incoming")
+    shutil.copyfile(Path(folder,name),tmp)
+    tmp.replace(Path("sandbox",name))
+
+
+def reload_as(title, during=None):
+    key(ord("r"))
+    wait_for("Loading | C cancel")
+    if during:
+        during()
+    wait_for(ready.replace("Ready",title))
+
+
+try:
+    win = wait_for(ready)
+    x.XSetInputFocus(d, win[0], 2, 0)
+    x.XSync(d, 0)
+    key(ord("2"))
+    old = capture()
+    reload_as("Unchanged")
+    assert old.tobytes() == capture().tobytes()
+    reload_as("Rejected", lambda: install("variant","manifest.json"))
+    assert old.tobytes() == capture().tobytes()
+    install("variant","mesh.bmas")
+    reload_as("Rejected")  # New manifest and mesh, old clip
+    assert old.tobytes() == capture().tobytes()
+    install("variant","clip.bmas")
+    reload_as("Cancelled", lambda: key(ord("c")))
+    assert old.tobytes() == capture().tobytes()
+    reload_as("Ready")
+    key(ord("2"))
+    new = capture()
+    new.save("native-reloaded.png")
+    delta = sum(ImageChops.difference(old,new).convert("L").histogram()[16:])
+    assert delta > 300, delta
+    print("Native replacement changed pixels", delta)
+    key(0xff1b)
+    report = proc.communicate(timeout=10)[0]
+    print(report)
+    assert proc.returncode == 0 and "Rejected (-13)" in report and "Rejected (-10)" in report
+    trace = [int(i) for i in re.findall(r"Revision (\d+)", report)]
+    assert trace == [1,1,1,1,1,2], trace
+    Path("revisions.json").write_text(json.dumps(trace))
 finally:
     if proc.poll() is None:
         proc.terminate()
