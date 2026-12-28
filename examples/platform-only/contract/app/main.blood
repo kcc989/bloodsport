@@ -1,0 +1,38 @@
+namespace contract_probe
+
+priv fn run(w:platform_native.Handle) -> bool needs {platform_native.Host,std.sys.Clock} {
+    let caps = platform_native.devices(w)
+    if !caps.keyboard || !caps.pointer || caps.filesystem { return false }
+    if !(platform_native.monitor(w,-2) is .InvalidIndex) { return false }
+    if !(platform_native.monitor(w,-1) is .Available) { return false }
+    if !(platform_native.metrics(w) is .Some(_)) { return false }
+    if !(platform_native.request_fullscreen(w,false) is .Applied) { return false }
+    if !(platform_native.confine(w,false) is .Applied) { return false }
+    if !(platform_native.hide_cursor(w,true) is .Applied) { return false }
+    if !(platform_native.restore_cursor(w) is .Applied) { return false }
+    if !platform_native.set_title(w,"ContractReady") { return false }
+    let expected = [30i32,39,40,42,225,228,58,74,20]
+    let n = 0u64
+    let down = false
+    while n<expected.len() {
+        if platform_native.poll(w) is .Some(e) {
+            if e.kind is .Close { return false }
+            if e.kind is .Down || e.kind is .Up {
+                if e.a!=expected[n] || (e.kind is .Down)==down { return false }
+                down = !down
+                if !down { n+=1 }
+            }
+        } else { std.sys.Clock.sleep(std.time.nanos(1000000)) }
+    }
+    true
+}
+
+pub enum Failure { Open, Contract }
+pub fn main() needs {std.sys.Clock} fails {Failure} {
+    provide {platform_native.Host} {
+        let .Some(w) = platform_native.open(platform.Window {width:320,height:200}) else { fail Failure.Open }
+        let ok = run(w)
+        platform_native.close(move w)
+        if !ok { fail Failure.Contract }
+    }
+}
