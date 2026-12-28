@@ -1,0 +1,127 @@
+/// More questions about a world: whether a shape fits in a place, and what a moving shape meets when others move too. All see the bodies where the
+/// last step left them, and change nothing.
+namespace bbox3d
+
+/// What these queries look at.
+@derive(Copy)
+pub struct PlaceOptions {
+    pub filter: QueryFilter = QueryFilter {}
+    /// A body that is not in the way: most often the one that asks.
+    pub skip: Option<BodyId> = .None
+    pub sensors: bool = false
+}
+
+priv fn World.is_in_place(w: World, shape: Shape, skip: i32, options: PlaceOptions) -> bool {
+    shape.body != skip && (options.sensors || shape.sensor_index == NONE) && shape.filter.accepts(options.filter)
+}
+
+priv fn World.skipped_body(w: World, options: PlaceOptions) -> i32 fails { WorldError } { if options.skip is .Some(id) { w.body_index(id)? } else { NONE } }
+
+/// Tells `f` of each shape that overlaps or touches a proxy that is put at `at`. `f` says whether to go on.
+pub fn World.overlap_placed(w: World, at: WorldTransform, proxy: ShapeProxy, options: PlaceOptions, f: |ShapeId| -> bool) fails { WorldError } {
+    let count = proxy.points[..].len()
+    // More points than this no query looks at.
+    if !at.is_valid() || count == 0 || count > 128 || !proxy.radius.is_finite() || proxy.radius < 0.0 { fail .InvalidInput }
+    let skip = w.skipped_body(options)?
+    let points: [Vec3; 128] = [Vec3.ZERO; 128]
+    for i in 0..count { points[i] = at.q.rotate(proxy.points[i]) }
+    let turned = ShapeProxy.new(points[0..count], proxy.radius)
+    let box = AABB.from_points(turned.points, turned.radius).offset(at.p)
+    let go_on = true
+    for kind in 0..3u64 {
+        if !go_on { break }
+        let _ = w.broad_phase.trees[kind].query(box, options.filter.mask_bits, false, { _proxy, user =>
+            let index = user.to_i32()
+            let shape = w.shapes[index.to_u64()]
+            if w.is_in_place(shape, skip, options) && shape.geometry.overlaps(w.solids, w.sim_at(shape.body).transform.relative_to(at.p), turned) {
+                go_on = f(w.shape_id(index))
+            }
+            go_on
+        })
+    }
+}
+
+/// Whether nothing overlaps or touches a proxy that is put at `at`: whether there is room to stand up, to open a door, or to make a body.
+pub fn World.fits(w: World, at: WorldTransform, proxy: ShapeProxy, options: PlaceOptions) -> bool fails { WorldError } {
+    let free = true
+    w.overlap_placed(at, proxy, options, { _shape =>
+        free = false
+        false
+    })?
+    free
+}
+
+/// What is in the way of a proxy that is put at `at`, in the order in which the shapes were made.
+pub fn World.blockers(w: World, at: WorldTransform, proxy: ShapeProxy, options: PlaceOptions) -> Vec<ShapeId> fails { WorldError } {
+    let places: Vec<i32> = []
+    w.overlap_placed(at, proxy, options, { shape =>
+        places.push(shape.index1 - 1)
+        true
+    })?
+    places.sort_by({ a, b => a.cmp(b) })
+    let out: Vec<ShapeId> = []
+    for place in places { out.push(w.shape_id(place)) }
+    out
+}
+
+/// Whether a body would fit with its origin at `at`. Its own shapes are not in the way. Only for one whose shapes are all convex.
+pub fn World.body_fits(w: World, id: BodyId, at: WorldTransform, options: PlaceOptions) -> bool fails { WorldError } {
+    let next = w.bodies[w.body_index(id)?.to_u64()].head_shape
+    let own = PlaceOptions { skip: Option.Some(id), ..options }
+    while next != NONE {
+        let shape = w.shapes[next.to_u64()]
+        next = shape.next_shape
+        if shape.sensor_index != NONE { continue }
+        if !shape.geometry.is_convex() { fail .InvalidInput }
+        let core = shape.geometry.core_points()
+        if !w.fits(at, ShapeProxy.new(shape.geometry.cloud(w.solids, core), shape.geometry.radius()), own)? { return false }
+    }
+    true
+}
+
+/// A body that moves while a query is made. It does not turn.
+@derive(Copy)
+pub struct MovingTarget { pub body: BodyId = BodyId {}, pub translation: Vec3 = Vec3 {} }
+
+@derive(Copy)
+pub struct MovingHit {
+    /// Its fraction is a part of the time in which all move. The point is where they meet then.
+    pub hit: RayHit = RayHit {}
+    /// The place of the body among the targets.
+    pub target: u32 = 0
+}
+
+/// Moves a proxy, whose points are from `origin`, along `translation`, while each target moves along its own way in the same time. Gives all that it
+/// meets, the first first. Bodies that are no targets are not looked at.
+pub fn World.cast_shape_at_moving(
+    w: World, origin: Pos, proxy: ShapeProxy, translation: Vec3, targets: [MovingTarget], options: PlaceOptions,
+) -> Vec<MovingHit> fails { WorldError } {
+    if !origin.is_valid() || !translation.is_valid() { fail .InvalidInput }
+    let skip = w.skipped_body(options)?
+    let hits: Vec<MovingHit> = []
+    for k in 0..targets.len {
+        let target = targets[k]
+        if !target.translation.is_valid() { fail .InvalidInput }
+        let body = w.body_index(target.body)?
+        // Seen from the target, it stands still and the proxy goes the rest of the way.
+        let way = translation.sub(target.translation)
+        let transform = w.sim_at(body).transform.relative_to(origin)
+        let next = w.bodies[body.to_u64()].head_shape
+        while next != NONE {
+            let index = next
+            let shape = w.shapes[index.to_u64()]
+            next = shape.next_shape
+            if !w.is_in_place(shape, skip, options) { continue }
+            let out = shape.geometry.shape_cast(w.solids, transform, ShapeCastInput { proxy: proxy, translation: way })
+            if !out.hit { continue }
+            let hit = ray_hit(w, index, origin, out)
+            hit.point = hit.point.offset(target.translation.scale(out.fraction))
+            hits.push(MovingHit { hit: hit, target: k.to_u32() })
+        }
+    }
+    hits.sort_by({ a, b =>
+        if a.hit.fraction < b.hit.fraction { std.Ordering.Less } else if a.hit.fraction > b.hit.fraction { std.Ordering.Greater } else
+        if a.target != b.target { a.target.cmp(b.target) } else { a.hit.shape.index1.cmp(b.hit.shape.index1) }
+    })
+    hits
+}
