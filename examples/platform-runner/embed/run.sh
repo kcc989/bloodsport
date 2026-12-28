@@ -1,7 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Python probes use assertions for conformance and teardown checks.
+unset PYTHONOPTIMIZE
 base=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$base/../../.." && pwd)
+if (( $# > 1 )); then
+    echo "Expected a single mode" >&2
+    exit 2
+fi
+case ${1:-} in
+    --installed-all)
+        revision=$(git -C "$root" rev-parse HEAD)
+        "$root/examples/platform-only/contract/run.sh"
+        "$base/run.sh" --installed-check
+        "$base/run.sh" --installed-soak
+        if [[ $(git -C "$root" rev-parse HEAD) != "$revision" ]]; then
+            echo "Checkout changed during platform validation" >&2
+            exit 1
+        fi
+        echo "Installed platform contract, embedding and soak passed at $revision"
+        exit 0 ;;
+    ""|--web|--installed-check|--installed-soak) ;;
+    *) echo "Usage: $0 [--web|--installed-check|--installed-soak|--installed-all]" >&2; exit 2 ;;
+esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 sdk=$root
