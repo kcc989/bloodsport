@@ -1,0 +1,31 @@
+namespace bloodshot
+
+/// Bloodshot BMAS v1 Tex2D. Format 1 is tightly packed straight RGBA8.
+@derive(Copy)
+pub struct TextureView {
+    pub width: u32
+    pub height: u32
+    pub offset: u64
+    pub length: u64
+}
+
+priv fn texture_size(width:u32, height:u32) -> u64 fails { Error } {
+    if width == 0 || height == 0 || width > 8192 || height > 8192 ||
+        width.to_u64()*height.to_u64() > 16777216 { fail invalid("texture: unsupported dimensions") }
+    width.to_u64()*height.to_u64()*4
+}
+
+pub fn encode_texture(width:u32, height:u32, rgba:[u8]) -> Vec<u8> fails { Error } {
+    if texture_size(width,height)? != rgba.len { fail invalid("texture: expected RGBA8 rows") }
+    let encoded = bmas_encode(.Tex2D,width,height,0u32,1u32,rgba)?
+    std.bytes.Bytes.into_vec(move encoded)
+}
+
+pub fn verify_texture(data:[u8]) -> TextureView fails { Error } {
+    if data.len > BMAS_HEADER_BYTES+67108864 { fail invalid("texture: size limit") }
+    let header = if bmas_verify(data,.Tex2D) is .Some(h) { h }
+        else { fail invalid("texture: corrupt BMAS") }
+    if header.dim2 != 0 || header.format != 1 ||
+        texture_size(header.dim0,header.dim1)? != header.payload_len { fail invalid("texture: invalid layout") }
+    TextureView { width:header.dim0, height:header.dim1, offset:BMAS_HEADER_BYTES, length:header.payload_len }
+}

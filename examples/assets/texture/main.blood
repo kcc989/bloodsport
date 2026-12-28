@@ -1,0 +1,52 @@
+namespace texture_demo
+
+priv fn check(input:str, path:str) needs { std.sys.Fs }
+    fails { std.sys.IoError,bloodshot.Error } {
+    let source = std.sys.Fs.read(input)?
+    let file = std.sys.Fs.read("$path/texture.bmas")?
+    let json = std.sys.Fs.read("$path/manifest.json")?
+    let metadata = assets.verify_cook(source.view_of(),json.view_of(),file.view_of())?
+    let v = assets.load_texture(file.view_of())?
+    assert v.width == metadata.width && v.height == metadata.height
+    if path == "box" { assert v.width == 256 && v.height == 256 }
+    let rgba = file[v.offset..v.offset+v.length]
+    let material = gfx.Material { width:v.width,height:v.height,tint:[1.0;4] }
+    assert gfx.fits_texture(material,rgba)
+    let native = assets.cook_rgba(v.width,v.height,rgba)?
+    assert std.bytes.eq(native.view_of(),file.view_of())
+    if path == "png" {
+        assert rgba[3] == 127u8 && rgba[7] == 0u8 && rgba[15] == 4u8
+        let stale = std.sys.Fs.read("stale.json")?
+        let mismatch = try { let _ = assets.verify_cook(source.view_of(),stale.view_of(),file.view_of())?; false }
+            catch { bloodshot.Error { .. } => true }
+        assert mismatch
+    }
+    source[0] = source[0]^1u8
+    let rejected = try { let _ = assets.verify_cook(source.view_of(),json.view_of(),file.view_of())?; false }
+        catch { bloodshot.Error { .. } => true }
+    assert rejected
+}
+
+pub fn main() needs { std.sys.Fs,std.sys.Stdio } fails { std.sys.IoError,bloodshot.Error } {
+    if std.sys.Fs.exists("box/texture.bmas")? { embedded()?; return }
+    if std.sys.Fs.exists("BoxTextured.glb")? { extract()?; return }
+    check("alpha.png","png")?
+    check("white.jpg","jpeg")?
+    std.sys.Stdio.write_out("PNG, JPEG, BMAS byte parity, graphics layout and dependency checks passed\n")?
+}
+
+/// Optional end-to-end check with the pinned BoxTextured sample.
+priv fn extract() needs { std.sys.Fs } fails { std.sys.IoError,bloodshot.Error } {
+    let box = std.sys.Fs.read("BoxTextured.glb")?
+    let scene = assets.load_scene(box.view_of(),.None)?
+    if scene[0].image is .Some(image) {
+        assert image.png
+        let data = box.view_of()
+        std.sys.Fs.write_atomic("embedded.png",data[image.start..image.start+image.length])?
+    } else { assert false }
+}
+
+priv fn embedded() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError,bloodshot.Error } {
+    check("embedded.png","box")?
+    std.sys.Stdio.write_out("BoxTextured embedded palette PNG verified\n")?
+}

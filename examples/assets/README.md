@@ -116,3 +116,10 @@ READMEs. All pose and palette conversions are local test data.
 * [RecursiveSkeletons](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/RecursiveSkeletons)
   © 2021 SharpGLTF, Vicente Penades, CC BY 4.0. Its legal metadata also
   credits Cesium (2017, CC BY 4.0).
+
+## Texture cooking
+
+See [the offline texture adapter](../../packages/assets/TEXTURES.md)
+for PNG and JPEG decode, BMAS v1 artifacts, typed dependency manifests,
+and native and WASM verification. The cooker operates on supplied bytes
+or a local file and never fetches the samples.

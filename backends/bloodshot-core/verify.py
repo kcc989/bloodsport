@@ -47,6 +47,7 @@ def extract(name, *ranges):
         sys.exit(f"Source excerpt changed: {name}")
 
 
+extract("asset_cache", (25, 25), (28, 30), (33, 45), (55, 79), (124, 127), (168, 222))
 extract("bones", (1, len(sources["bones"])))
 extract("math3", (6, 26), (158, 200))
 extract("skin_glb", (6, 228))

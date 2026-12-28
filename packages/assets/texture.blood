@@ -1,0 +1,39 @@
+namespace assets
+
+@derive(std.Json)
+pub struct TextureManifest {
+    pub schema:u32
+    pub width:u32
+    pub height:u32
+    pub decoder:str
+    pub source_sha256:str
+    pub dependency_sha256:str
+    pub artifact_sha256:str
+}
+
+priv fn source_key(digest:str, decoder:str) -> str {
+    bloodshot.CacheKey.new("bloodsport.rgba8",1u32).tag(decoder).tag(digest).hex()
+}
+
+pub fn texture_key(source:[u8], decoder:str) -> str {
+    source_key(std.enc.hex_32(std.crypto.sha256(source)),decoder)
+}
+
+/// Verify both the source dependency and the complete artifact, including
+/// the BMAS header. A manifest is metadata, not proof of authorship.
+pub fn verify_cook(source:[u8], manifest:[u8], artifact:[u8])
+    -> TextureManifest fails { bloodshot.Error } {
+    if manifest.len > 4096 || source.len > 33554432 || artifact.len > 67108928 {
+        fail bloodshot.Error { kind:.Io, detail:"texture: oversized input" }
+    }
+    let m = try { std.json.decode_bytes<TextureManifest>(manifest)? }
+        catch { std.json.Bad { .. } => fail bloodshot.Error { kind:.Io, detail:"texture: invalid manifest" } }
+    let view = load_texture(artifact)?
+    if m.schema != 1 || m.width != view.width || m.height != view.height || m.decoder.len == 0 ||
+        m.source_sha256 != std.enc.hex_32(std.crypto.sha256(source)) ||
+        m.dependency_sha256 != source_key(m.source_sha256,m.decoder) ||
+        m.artifact_sha256 != std.enc.hex_32(std.crypto.sha256(artifact)) {
+        fail bloodshot.Error { kind:.Io, detail:"texture: stale or corrupt artifact" }
+    }
+    m
+}
