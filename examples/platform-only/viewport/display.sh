@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset PYTHONOPTIMIZE
 unset WAYLAND_SOCKET WAYLAND_DISPLAY
 export VIEW_TEST_DISPLAY=$DISPLAY SDL_VIDEODRIVER=x11
 if [[ $1 == wayland ]]; then

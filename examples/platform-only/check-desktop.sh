@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Local CLI smoke for a logged-in desktop. No downloads or package changes.
 set -euo pipefail
+unset PYTHONOPTIMIZE
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

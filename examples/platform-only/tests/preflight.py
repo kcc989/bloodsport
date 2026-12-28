@@ -1,4 +1,7 @@
 """Use identical complete files in the native CLI, local file picker and WASM API."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 from pathlib import Path
 import struct
 import subprocess

@@ -1,4 +1,7 @@
 """Drive the local platform demo, save its Blood WASM output, replay in native Blood."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 from pathlib import Path
 import os
 import struct

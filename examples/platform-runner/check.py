@@ -1,4 +1,7 @@
 """Private Xvfb only. Exercise the shipped executables and browser controls."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 import ctypes as c
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer

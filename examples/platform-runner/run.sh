@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset PYTHONOPTIMIZE
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$root/examples/platform-runner
 caller=$PWD

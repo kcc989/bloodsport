@@ -1,4 +1,7 @@
 """Independent integer deadline oracle. Stamps use the input clock in nanoseconds."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 import struct
 import subprocess
 

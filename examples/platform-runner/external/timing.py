@@ -1,4 +1,7 @@
 """Compare host observations with the native CLI, Chromium WASM and integer oracle."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 from cli.timing_test import compare, fixture
 
 

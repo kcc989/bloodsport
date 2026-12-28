@@ -1,4 +1,7 @@
 """Run from check.sh in its disposable workspace. Only synthetic data is selected."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
@@ -71,7 +74,8 @@ with subprocess.Popen(["./poller-cli"], stdin=subprocess.PIPE, stderr=subprocess
             result = list(map(int,app.stderr.readline().split()))
             assert result == expected[i], (i, result)
         app.stdin.close()
-        assert app.wait(timeout=5) == 0
+        if app.wait(timeout=5) != 0:
+            raise RuntimeError(f"Native probe exited with {app.returncode}")
     finally:
         if app.poll() is None:
             app.kill()

@@ -1,4 +1,7 @@
 """Inject pointer and keyboard input only inside run.sh's disposable X server."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 import ctypes as c
 import os
 import re
@@ -70,7 +73,9 @@ try:
     move(180,180)
     key("c","Confined")
     key(None,None)
-    assert app.wait(timeout=5)==0 and move(900,700)==(900,700)
+    if app.wait(timeout=5) != 0:
+        raise RuntimeError(f"Native probe exited with {app.returncode}")
+    assert move(900,700)==(900,700)
     print("XTest confinement, resize, menu, relative conflict, blur and close passed")
 finally:
     if app.poll() is None:

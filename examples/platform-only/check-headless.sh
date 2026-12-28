@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # No window server or physical input required. Uses a disposable loopback port.
 set -euo pipefail
+unset PYTHONOPTIMIZE
+if [[ $# -gt 1 || ( $# == 1 && $1 != --x11 ) ]]; then
+    echo "Usage: $0 [--x11]" >&2
+    exit 2
+fi
 cd "$(dirname "$0")/../.."
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET
 examples/platform-only/check-native.sh

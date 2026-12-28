@@ -1,4 +1,7 @@
 """Drive only the dedicated Xvfb created by check-headless.sh --x11."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 import ctypes as c
 import os
 from pathlib import Path
@@ -137,7 +140,8 @@ try:
     key(ord("p"))
     wait("Sample matched")
     key(0xff1b)
-    assert app.wait(timeout=10) == 0
+    if app.wait(timeout=10) != 0:
+        raise RuntimeError(f"Native probe exited with {app.returncode}")
 finally:
     if app.poll() is None:
         app.terminate()

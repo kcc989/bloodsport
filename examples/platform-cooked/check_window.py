@@ -1,4 +1,7 @@
 """Only run inside a dedicated 1024x768 Xvfb. Uses XTest on this display."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 import ctypes as c
 from hashlib import sha256
 import os

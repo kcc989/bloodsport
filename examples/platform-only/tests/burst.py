@@ -1,4 +1,7 @@
 """Compare a synthetic SDL/Chromium burst. No physical input or GPU required."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 import base64
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer

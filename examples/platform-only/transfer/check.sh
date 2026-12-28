@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset PYTHONOPTIMIZE
 base=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$base/../../.." && pwd)
 if [[ $# -gt 0 && ( $# != 1 || $1 != --installed-check ) ]]; then

@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset PYTHONOPTIMIZE
+if [[ $# -gt 1 || ( $# == 1 && $1 != --installed-check ) ]]; then
+    echo "Usage: $0 [--installed-check]" >&2
+    exit 2
+fi
 base=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$base/../../.." && pwd)
 work=$(mktemp -d)

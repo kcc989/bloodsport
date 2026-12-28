@@ -1,4 +1,7 @@
 """Build a slimmer shell that bends the other way from the local GLB fixture."""
+if not __debug__:
+    raise SystemExit("Platform checks require assertions. Remove -O and unset PYTHONOPTIMIZE.")
+
 import json
 from pathlib import Path
 import struct

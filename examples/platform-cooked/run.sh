@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset PYTHONOPTIMIZE
 mode=${1:-check}
 case "$mode" in
     native|restart|window|pinned|resume) directory=$(cd -- "${2:?Supply a trusted cooked directory}" && pwd -P) ;;
