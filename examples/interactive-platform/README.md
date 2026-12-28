@@ -113,6 +113,9 @@ The comparison checks held and press bits and all 64 triangle bytes at
 300 fixed ticks. It covers tied key transitions, repeated down and blur.
 This is a regression check for this build and scenario only.
 
+On macOS, install SDL2 with Homebrew and leave out `SDL_VIDEODRIVER`. One window,
+`--pair` and the jump were tested on an Apple M4 Pro with Metal.
+
 ### Two native windows
 
 Run `SDL_VIDEODRIVER=x11 examples/interactive-platform/native.sh --pair`.
