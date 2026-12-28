@@ -1,0 +1,112 @@
+namespace regions
+
+// This application owns one two-tile window in a three-tile strip.
+// A map entry is valid only with its world and the current revision.
+@derive(Copy)
+priv struct Tile { cell:u32, body:physics.Body, collider:physics.Collider }
+
+@derive(Copy)
+priv struct Window { revision:u32, nav:Nav, left:Tile, right:Tile }
+
+priv fn center(cell:u32) -> f32 { 2.0+4.0*cell.to_f32() }
+
+priv fn matches(w:physics.World,t:Tile) -> bool needs { physics.Solver } {
+    let .Some(hit) = w.ray(physics.Vector { x:center(t.cell),y:1.0,z:2.0 },physics.Vector { y:-1.0 },2.0,1) else { return false }
+    hit.body==t.body && hit.collider==t.collider
+}
+
+priv fn valid(w:physics.World,state:Window) -> bool needs { physics.Solver,NAV_SERVICES } {
+    let cell = state.right.cell
+    let expected = if cell==1 { 1 } else { 0 }
+    matches(w,state.left) && matches(w,state.right) &&
+        w.ray(physics.Vector { x:center(3-cell),y:1.0,z:2.0 },physics.Vector { y:-1.0 },2.0,1) is .None &&
+        route(state.nav,2.0,center(cell))==expected &&
+        route(state.nav,center(cell),center(cell)+0.5)==1 &&
+        route(state.nav,2.0,center(3-cell))==0
+}
+
+// None is recoverable. Missing primary collider after successful publication
+// would violate the backend contract, so fail the whole fixture in that case.
+priv fn publish(w:physics.World,bytes:[u8],shape:physics.ShapeResource,previous:Option<Window>,
+    expected:u32,cell:u32,budget:u32) -> Option<Window> needs { physics.Solver,NAV_SERVICES } fails { std.NotFound } {
+    if cell<1 || cell>2 || expected==0xffffffff { return .None }
+    let a:Option<physics.Body> = .None
+    let b:Option<physics.Body> = .None
+    match previous {
+        .Some(old) => {
+            if old.revision!=expected { return .None }
+            a=.Some(old.left.body)
+            b=.Some(old.right.body)
+        },
+        .None => { if expected!=0 { return .None } }
+    }
+    let .Some(nav) = stage(bytes,cell,budget) else { return .None }
+    let target = if cell==1 { 1 } else { 0 }
+    if route(nav,2.0,center(cell))!=target || route(nav,center(cell),center(cell)+0.5)!=1 { let _=retire(nav); return .None }
+    let items = [
+        physics.Placement { position:physics.Vector { x:2.0,y:-0.25,z:2.0 },replace:a },
+        physics.Placement { position:physics.Vector { x:center(cell),y:-0.25,z:2.0 },replace:b }
+    ]
+    let .Some(ids) = w.publish_instances(physics.InstanceTemplate { motion:.Fixed,shape,membership:1 },items) else {
+        let _=retire(nav)
+        return .None
+    }
+    let left = Tile { cell:0,body:ids[0],collider:w.collider_at(ids[0],0).get()? }
+    let right = Tile { cell,body:ids[1],collider:w.collider_at(ids[1],0).get()? }
+    .Some(Window { revision:expected+1,nav,left,right })
+}
+
+priv fn stream(w:physics.World,bytes:[u8],mut trace:[f32]) -> bool needs { physics.Solver,NAV_SERVICES } fails { std.NotFound } {
+    let shape = w.store_shape(.Box { half:physics.Vector { x:2.0,y:0.25,z:2.0 } }).get()?
+    let stale = w.store_shape(.Ball { radius:0.1 }).get()?
+    if !w.release_shape(stale) { return false }
+    let probe = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.25 },
+        position:physics.Vector { x:2.0,y:1.0,z:2.0 },membership:2 }).get()?
+    let state = publish(w,bytes,shape,.None,0,1,2)?.get()?
+    defer { let _ = retire(state.nav) }
+    for i in 0u32..64u32 {
+        let old = state
+        let next = 3-old.right.cell
+        let rev = old.revision
+        if publish(w,bytes,shape,.Some(old),rev-1,next,2)? is .Some || !valid(w,old) { return false }
+        if publish(w,bytes,shape,.Some(old),rev,next,1)? is .Some || !valid(w,old) { return false }
+        if publish(w,bytes,stale,.Some(old),rev,next,2)? is .Some || !valid(w,old) { return false }
+        state=publish(w,bytes,shape,.Some(old),rev,next,2)?.get()?
+        if !retire(old.nav) || route(old.nav,2.0,6.0)!=-1 || !valid(w,state) { return false }
+        for tile in [old.left,old.right] {
+            if w.position(tile.body) is .Some || w.collider_mass(tile.collider) is .Some { return false }
+        }
+        if !w.step(1.0/60.0,1) { return false }
+        trace[i.to_u64()]=w.position(probe).get()?.y
+    }
+    w.release_shape(shape)
+}
+
+@export("region_run")
+pub fn run(bytes:[u8],mut trace:[f32]) -> u32 {
+    if trace.len()!=64 { return 0 }
+    provide { physics.Solver,NAV_SERVICES } {
+        try {
+            let w = physics.World.create(physics.Vector { y:-10.0 }).get()?
+            let ok = try { stream(w,bytes,mut trace)? } catch { _ => false }
+            if ok { w.host_token() } else { let _=w.close(); 0u32 }
+        } catch { _ => 0u32 }
+    }
+}
+
+@export("region_steps")
+pub fn steps(id:u32) -> bool {
+    provide { physics.Solver } {
+        let .Some(w)=physics.World.from_host_token(id) else { return false }
+        for i in 0..240 { if !w.step(1.0/60.0,1) { return false } }
+        true
+    }
+}
+
+@export("region_close")
+pub fn close(id:u32) -> bool {
+    provide { physics.Solver } {
+        let .Some(w)=physics.World.from_host_token(id) else { return false }
+        w.close()
+    }
+}
