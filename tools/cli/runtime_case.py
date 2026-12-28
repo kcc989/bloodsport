@@ -74,6 +74,26 @@ def signature(result, indices):
     return result["reason"], result["detail"], boundary, frames[-1] if frames else None
 
 
+def observe(app, seed, inputs):
+    public = {}
+    violation = None
+    with diagnostics.silent_trial():
+        try:
+            row = app.run(seed, inputs, public)[0]
+            reason, detail = ("invariant_failed" if row["first"] else "passed"), row["first"]
+            if row["first"]:
+                violation = row["failures"][row["first"]]["tick"]
+        except lifecycle.Failure as err:
+            reason = err.reason
+            detail = next((err.details[k] for k in ("signal", "exit_code", "channel") if k in err.details), None)
+            last = err.details["last_confirmed_tick"]
+            if len(public) != (0 if last is None else last + 1):
+                raise ValueError("unconfirmed public progress")
+    if any(sorted(fields) != app.selected for fields in public.values()):
+        raise ValueError("incomplete public evidence")
+    return reason, detail, public, violation
+
+
 def run(args, tmp, seeds, steps, budget):
     if args.against or len(seeds) != 1:
         raise ValueError("runtime reduction takes one seed and one project")
@@ -97,19 +117,7 @@ def run(args, tmp, seeds, steps, budget):
     history = []
 
     def trial(which):
-        public = {}
-        with diagnostics.silent_trial():
-            try:
-                row = app.run(seed, [names[i] for i in which], public)[0]
-                reason, detail = ("invariant_failed" if row["first"] else "passed"), row["first"]
-            except lifecycle.Failure as err:
-                reason = err.reason
-                detail = next((err.details[k] for k in ("signal", "exit_code", "channel") if k in err.details), None)
-                last = err.details["last_confirmed_tick"]
-                if len(public) != (0 if last is None else last + 1):
-                    raise ValueError("unconfirmed public progress")
-        if any(sorted(fields) != app.selected for fields in public.values()):
-            raise ValueError("incomplete public evidence")
+        reason, detail, public, _ = observe(app, seed, [names[i] for i in which])
         frames = [parity.sha(public[i]) for i in range(len(public))]
         history.append(dict(indices=list(which), reason=reason, detail=detail, confirmed=len(frames)))
         return dict(reason=reason, detail=detail, frames=frames)

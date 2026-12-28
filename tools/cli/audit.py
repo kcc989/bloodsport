@@ -76,6 +76,7 @@ class Observations(lifecycle.Progress):
         self.fields = {k: app.schema["streams"][k]["type"] for k in app.selected}
         self.fields[self.frame] = self.fields[self.tick] = "integer"
         self.observe = app.observe
+        self.application = app
         self.commands = commands
         self.elapsed = 0
 
@@ -136,6 +137,9 @@ class App:
         monitor = Observations(self, commands)
         if self.backend == "web":
             import rewind
+            self.actions_ns = None
+            self.info.pop("browser", None)
+            self.info.pop("renderer", None)
             # Apply the registered suite's bounds here. Keep host progress and browser errors fatal.
             config = dict(self.config, explorer=dict(self.config["explorer"], ranges={}))
             from playwright.async_api import Error
@@ -298,6 +302,11 @@ def run(args, tmp):
     if (not 1 <= steps <= 32 or not 0 <= budget <= 64 or len(set(seeds)) != len(seeds)
             or len(seeds) > 8 or len(seeds)*budget > (16 if args.backend == "web" else 128)):
         raise ValueError("invalid suite limits or duplicate seed")
+    if args.runtime and args.against:
+        import runtime_pair
+        return runtime_pair.run(args, tmp, seeds)
+    if any(x is not None for x in (args.actions, args.pin, args.timing_ms)):
+        raise ValueError("--actions, --pin and --timing-ms require --runtime --against")
     if args.runtime:
         import runtime_case
         return runtime_case.run(args, tmp, seeds, steps, budget)
