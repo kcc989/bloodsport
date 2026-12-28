@@ -75,6 +75,7 @@ class Observations(lifecycle.Progress):
         self.frame, self.tick = host["frame"], host["tick"]
         self.fields = {k: app.schema["streams"][k]["type"] for k in app.selected}
         self.fields[self.frame] = self.fields[self.tick] = "integer"
+        self.observe = app.observe
         self.commands = commands
         self.elapsed = 0
 
@@ -86,6 +87,8 @@ class Observations(lifecycle.Progress):
         if row[self.frame] != index + 1 or row[self.tick] != self.elapsed:
             self.fail("malformed_stream")
         self.last = index
+        for name, value in row.items():
+            self.observe(dict(tick=index, stream=name, value=value))
 
 
 class App:
@@ -99,6 +102,7 @@ class App:
         self.spec = self.config["audit"]
         self.rules = self.spec["invariants"]
         self.selected = sorted({rule["stream"] for rule in self.rules.values()})
+        self.public = None
         self.backend = backend
         self.portable = self.config["protocol"] == portable.PROTOCOL
         self.build = tmp / "build"
@@ -118,9 +122,15 @@ class App:
                  for p in self.build.rglob("*") if p.is_file()}
         self.info = dict(backend=backend, driver_sha256=digest(Path(driver)), files=files)
 
+    def observe(self, observation):
+        if self.public is not None and observation["stream"] in self.selected:
+            index = observation["tick"]
+            self.public.setdefault(index, {})[observation["stream"]] = parity.sha(observation["value"])
+
     def sample(self, commands):
         if not self.portable:
-            trace = seek.stdio(self.build / "program", self.config, self.folder, commands, timeout_ms=self.timeout_ms)
+            trace = seek.stdio(self.build / "program", self.config, self.folder, commands,
+                               timeout_ms=self.timeout_ms, observe=self.observe if self.public is not None else None)
             return [dict(tick=row["tick"], streams=[s for s in row["streams"] if s["stream"] in self.selected])
                     for row in trace["ticks"]]
         monitor = Observations(self, commands)
@@ -152,7 +162,8 @@ class App:
         return [dict(tick=i, streams=[dict(stream=k, value=row[k], tick=i, kind="event")
                                      for k in self.selected]) for i, row in enumerate(rows)]
 
-    def run(self, seed, names):
+    def run(self, seed, names, public=None):
+        self.public = public
         if len(names) > self.config.get("max_inputs", 32):
             raise ValueError("suite exceeds app limit")
         commands = [self.spec["inputs"][key] for key in names]
@@ -245,6 +256,15 @@ def load(path, app):
 def reduce(app, reference, seed, names, failure, budget):
     label = failure["first"]
     size = failure["failures"][label]["tick"] + 1
+
+    def accepts(indices):
+        trial = [names[i] for i in indices]
+        return (app.run(seed, trial)[0]["first"] == label
+                and (not reference or not reference.run(seed, trial)[0]["failures"]))
+    return minimize(size, budget, accepts)
+
+
+def minimize(size, budget, accepts):
     attempts = 0
     # Enumerate increasing lengths, then ascending source indices. Never try empty input.
     for length in range(1, size):
@@ -252,9 +272,7 @@ def reduce(app, reference, seed, names, failure, budget):
             if attempts == budget:
                 return list(range(size)), attempts, False
             attempts += 1
-            trial = [names[i] for i in indices]
-            if app.run(seed, trial)[0]["first"] == label and (
-                    not reference or not reference.run(seed, trial)[0]["failures"]):
+            if accepts(indices):
                 return list(indices), attempts, True
     return list(range(size)), attempts, True
 
@@ -280,6 +298,11 @@ def run(args, tmp):
     if (not 1 <= steps <= 32 or not 0 <= budget <= 64 or len(set(seeds)) != len(seeds)
             or len(seeds) > 8 or len(seeds)*budget > (16 if args.backend == "web" else 128)):
         raise ValueError("invalid suite limits or duplicate seed")
+    if args.runtime:
+        import runtime_case
+        return runtime_case.run(args, tmp, seeds, steps, budget)
+    if args.retries is not None:
+        raise ValueError("--retries requires --runtime")
     app = App(args.project, tmp / "candidate", args.backend, args.timeout_ms)
     ref = App(args.against, tmp / "reference", args.backend, args.timeout_ms) if args.against else None
     if ref and ref.key != app.key:

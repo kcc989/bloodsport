@@ -86,8 +86,8 @@ def play(binary, config, folder, rule, goals, actions, prior=None, save=False):
     return [project(config, rule, goals, tick) for tick in trace["ticks"]], trace, saved
 
 
-def stdio(binary, config, folder, commands, start=0, prior=None, timeout_ms=3000):
-    return adapters.execute_adapter(binary, config["name"], commands, start, prior, cwd=folder,
+def stdio(binary, config, folder, commands, start=0, prior=None, timeout_ms=3000, observe=None):
+    return adapters.execute_adapter(binary, config["name"], commands, start, prior, observe=observe, cwd=folder,
                                     schema=config["trace_schema"], timeout_ms=timeout_ms, limit=16 << 20)
 
 

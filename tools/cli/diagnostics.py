@@ -12,6 +12,16 @@ CLI = Path(__file__).resolve().with_name("bloodsport")
 _active = ContextVar("diagnostics", default=None)
 
 
+@contextmanager
+def silent_trial():
+    """The suite owns the final verdict, including rejected reduction attempts."""
+    token = _active.set(None)
+    try:
+        yield
+    finally:
+        _active.reset(token)
+
+
 def note(code, message, **details):
     result = _active.get()
     if result is not None:
@@ -71,6 +81,10 @@ def reproduce(args, project):
     if args.command == "run" and args.inputs:
         cmd.extend(["--inputs", args.inputs.absolute()])
     if args.command == "audit":
+        if args.runtime:
+            cmd.append("--runtime")
+            if args.retries is not None:
+                cmd.extend(["--retries", str(args.retries)])
         cmd.extend(["--backend", args.backend, "--output", str(args.output.absolute()) + ".retry"])
         for name in ("against", "replay", "recheck"):
             if path := getattr(args, name):
@@ -99,6 +113,14 @@ def recovery(args, result):
     project = result.get("project")
     runtime = code in ("application_crash", "application_exit", "application_timeout", "output_limit",
                        "malformed_stream", "browser_error")
+    if args.command == "audit" and args.runtime and info.get("case"):
+        for operation in ("replay", "recheck"):
+            yield [CLI, "audit", "--runtime", "--project", project, "--backend", args.backend,
+                   "--" + operation, info["case"], "--output", str(args.output.absolute()) + "." + operation]
+        return
+    if code in ("runtime_unstable", "runtime_timeout", "runtime_unconfirmed", "runtime_diverged"):
+        yield reproduce(args, project)
+        return
     if runtime and args.command in ("run", "replay", "audit", "fuzz", "test", "play", "reduce"):
         yield reproduce(args, project)
         return

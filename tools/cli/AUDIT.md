@@ -176,3 +176,71 @@ Run `python3 tools/cli/test_runtime.py` from the checkout with Linux Blood,
 wasm-ld and Playwright Chromium to build an external pointer app, reproduce a
 size violation at input 2, compare its browser and native builds, verify a
 repair, reject stale contracts and exercise a native queue checkpoint.
+
+## Reduce supervised runtime failures
+
+Use `audit --runtime` for **one seed** of a trusted application with the same
+registered input names and public measurements described above. Ordinary
+`audit` retains its assertion semantics. Choose fresh output names.
+
+```sh
+cli="$PWD/tools/cli/bloodsport"
+"$cli" --diagnostics outcome.json audit --project "$app" --runtime \
+  --seed 2 --steps 7 --budget 24 --retries 1 --output search
+# Only a repeated, confirmed failure produces search/failure.json.
+"$cli" audit --runtime --project "$app" --replay search/failure.json --output repeat
+# After editing the app, test the exact reduced actions.
+"$cli" audit --runtime --project "$app" --recheck search/failure.json --output repair
+```
+
+For a registered browser project add `--backend web` on every call. Set
+`--timeout-ms` only on the original search. Inspect `report.json` for the trial
+order, source indices, confirmed input counts and typed outcomes.
+
+| Exit | Status | Meaning |
+| --- | --- | --- |
+| 0 | `passed` | Every original or repaired trial completed and met the registered invariants. |
+| 1 | `runtime_reproduced` | Search confirmed a reduced or retained case, or exact replay matched it. |
+| 1 | `runtime_unresolved` | A recheck still failed. Its reason may differ from the original. |
+| 2 | `runtime_unstable` | Confirmations disagreed or a reduction trial timed out. |
+| 2 | `runtime_timeout` | Repeated runs hit the same deadline. This cannot distinguish a slow host from a hung application. |
+| 2 | `runtime_unconfirmed` | No public input was confirmed before the fault, or a completed run violated an invariant. Use ordinary audit for invariant reduction. |
+| 2 | `runtime_diverged` | Fresh replay disagreed with the saved public result. |
+
+Invalid requests and stale or corrupt cases also exit 2. Inconclusive results
+never create a failure case. Check the exit status before using any evidence.
+
+Each trial starts a fresh supervised process or controlled Chromium instance.
+A signature includes the typed reason, signal, exit code or capped channel
+when applicable, the original index of the next unconfirmed input (or the
+end of output), and a digest of the last confirmed invariant fields. This
+boundary records progress and cannot prove which action caused the fault.
+The reducer first tests truncation at that boundary, then tries nonempty
+subsequences in increasing length and original index order. A shorter case
+must match that signature. Fresh confirmations of the same sequence must
+also agree on **every** confirmed public frame. Matching public evidence
+cannot distinguish internal bugs that emit the same observations.
+
+`minimal_in_prefix` is limited to that search and signature. Exhausting
+the budget can return a longer verified case with the flag false. Each
+candidate consumes one attempt, including a truncation probe. A search
+runs at most `budget + 2 * (1 + retries)` trials. Replay and recheck run at
+most `1 + retries`. Retries default to one, with a maximum of three. The
+attempt budget is 0–64 native or 0–16 web. Deadlines range from 100 to
+20000 ms per trial, with at most 480000 ms of summed trial allowances.
+Build and browser startup are separate. The supervisor requires trusted
+applications and cannot isolate filesystem writes or detached sessions.
+
+The bounded `bloodsport.runtime-case.1` envelope binds the backend, declared
+sources and driver digest, registration, seeded action selection, limits
+and public result. Exact replay rebuilds the registered sources and verifies
+this identity. Recheck allows revised sources with a compatible registration.
+The case contains input names, hashes and typed outcomes. Review those names
+and measurements before sharing. Hashes do not authenticate an artifact,
+hide low-entropy fields or guarantee an identical machine or compiler.
+
+Run `python3 tools/cli/test_runtime_case.py` for a standalone Blood assertion
+that reduces seed 2 to `arm` and `go` at original indices 2 and 4, an
+independent Chromium app, a signal-abort fixture, stale process state and
+intermittent deadlines. The test runs real processes and also checks
+altered signatures, stale sources and repaired rechecks.
