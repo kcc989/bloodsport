@@ -70,7 +70,7 @@ int main(int argc,char **argv) {
                      .stream=stride_validate,.width=c.width,.height=c.height};
     unsigned n=stride_plan(key,ops,40,data,words,NULL,0,0,0,0,generation,0,0,0,gpu);
     CHECK(n && gfx_issue(&ctx,ops,n,data,words*4,code,8,NULL) && ctx.live==(gpu?32:27));
-    for(unsigned mode=generation==1?0:1;mode<(generation==1?5:2);mode++) {
+    for(unsigned mode=generation==1?0:1;mode<(generation==1?6:2);mode++) {
       for(unsigned frame=generation==1?0:7;frame<(generation==1?16:8);frame++) {
         const unsigned prior=frame?frame-1:0;
         const unsigned old=generation==2?1:frame?generation:0;
