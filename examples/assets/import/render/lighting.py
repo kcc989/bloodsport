@@ -48,14 +48,23 @@ def validate_fixture(doc,nodes):
             raise AssertionError(mode)
 
 
-def capture_lit(lib,job,frames,indices,rgba,first,material):
+class LitMap(c.Structure):
+    _fields_=[("rgba",c.c_void_p),("width",c.c_uint),("height",c.c_uint),("bytes",c.c_size_t)]
+
+
+def capture_lit(lib,job,frames,indices,rgba,first,material,maps):
+    textures=(LitMap*3)()
+    for i,name in enumerate(("normal","orm","emissive")):
+        if name in maps:
+            src=maps[name]
+            textures[i]=LitMap(src.ctypes.data,src.shape[1],src.shape[0],src.size)
     count=indices.size*(2 if material["double_sided"] else 1)
     camera=np.array(job["camera"],np.float32)
     bind=np.empty(12*count,np.uint32)
     offsets=np.empty(16*count,np.float32)
     packet=np.zeros(544,np.uint8)
     draw=c.CDLL("./paint.so").draw_base
-    draw.argtypes=[c.c_void_p]*4+[c.c_uint,c.c_uint,c.c_void_p]
+    draw.argtypes=[c.c_void_p]*4+[c.c_uint,c.c_uint,c.c_void_p,c.c_void_p]
     draw.restype=None
     lib.lit_skin.argtypes=[c.c_void_p,c.c_size_t]*8
     result=[]
@@ -66,8 +75,22 @@ def capture_lit(lib,job,frames,indices,rgba,first,material):
         row=packet[160:208].view(np.float32)
         assert np.allclose(row[:5],material["base"][:3]+[material["metallic"],material["roughness"]])
         assert np.allclose(row[8:11],material["emissive"]) and row[11]==count
+        if maps:
+            assert np.isclose(row[5],.8) and int(row[7])==179*256
         image=np.empty((384,384,4),np.uint8)
         draw(bind.ctypes.data,offsets.ctypes.data,packet.ctypes.data,rgba.ctypes.data,
-             job["width"],job["height"],image.ctypes.data)
+             job["width"],job["height"],textures,image.ctypes.data)
+        if maps and not result:
+            control=np.empty_like(image)
+            for i,(name,color) in enumerate([("normal",[128,128,255]),("orm",[255,255,255]),("emissive",[0,0,0])]):
+                saved=LitMap.from_buffer_copy(textures[i])
+                neutral=np.array(color+[255],np.uint8)
+                textures[i]=LitMap(neutral.ctypes.data,1,1,4)
+                draw(bind.ctypes.data,offsets.ctypes.data,packet.ctypes.data,rgba.ctypes.data,
+                     job["width"],job["height"],textures,control.ctypes.data)
+                textures[i]=saved
+                delta=np.max(np.abs(image.astype(int)-control),axis=2)
+                print("neutral",name,np.count_nonzero(delta>2))
+                assert np.count_nonzero(delta>2)>10
         result.append(Image.fromarray(image).convert("RGB"))
     return result

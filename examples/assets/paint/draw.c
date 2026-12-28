@@ -42,10 +42,20 @@ void draw_paint(const void *bind,const float *frames,const void *packet,uint32_t
 }
 
 void draw_base(const void *bind,const float *frames,const void *packet,
-               const void *color,uint32_t w,uint32_t h,void *out) {
+               const void *color,uint32_t w,uint32_t h,const LitMap *maps,void *out) {
     const uint32_t white=0xffffffff;
     LitAtlas atlas={.rgba=color,.width=w,.height=h,.bytes=4ull*w*h,.format=LitSRGB8,
         .filter=LitLinear,.address=LitRepeat,.cull=LitBack,.frames=true,
         .normal=&white,.normal_width=1,.normal_height=1,.normal_bytes=4};
+    if (maps) {
+        if (maps[0].rgba) {
+            atlas.normal=maps[0].rgba;
+            atlas.normal_width=maps[0].width;
+            atlas.normal_height=maps[0].height;
+            atlas.normal_bytes=maps[0].bytes;
+        }
+        atlas.metallic_roughness=maps[1];
+        atlas.emissive=maps[2];
+    }
     draw_surface(bind,frames,packet,208,atlas,1024,out);
 }

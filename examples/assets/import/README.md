@@ -66,7 +66,7 @@ so publish the directory only after a successful exit.
 
 ## Profile and checks
 
-This companion targets opaque triangle skins with core base, metallic,
+Schema 1 targets opaque triangle skins with core base, metallic,
 roughness, emissive and double-sided factors and at most one embedded
 base-color map using identity UV0 and repeat wrap. It rejects nonopaque
 modes, additional core maps, material extensions, external images, vertex
@@ -174,7 +174,7 @@ as sRGB and applies directional GGX lighting, ambient light, a shadow
 map, exposure and display encoding. Knight's six parts share one material
 and use `assets.opaque_faces` to reverse back-face winding and normals.
 RiggedSimple has no base map. Neither asset supplies normal, ORM or
-emissive maps. The companion rejects these maps, so their sampling is
+emissive maps. Schema 1 rejects these maps, so their sampling is
 disabled. See [the multi-map example](../README.md) for those channels.
 
 The [native capture](../paint/draw.c) shares the existing material test
@@ -196,3 +196,65 @@ All four lit SwiftShader captures matched native and Chromium byte for
 byte. Knight's two lit poses differed at 16,402 pixels by more than 12
 levels in at least one channel. Against the corresponding diffuse frames,
 23,248 and 23,300 pixels differed by more than 20 levels.
+
+## Opt into skin material schema 2
+
+For a skinned primitive with additional maps, include `"channels":true`
+in the native cook request. The mesh and clip manifest stays at version
+1. The separate material record becomes version 2. Use the lit viewer
+for this profile. The original reader rejects version 2, and the new
+reader accepts legacy version 1 records even when `maps` is absent.
+
+1. Call `assets.cook_skin_channels(source, manifest, budget)`. Each
+   `result.info.maps[i]` describes the encoded image in
+   `result.maps[i].bytes`. The native example writes these to
+   `normal.image`, `orm.image` and `emissive.image` when present.
+   The base image and linear factors keep their existing fields.
+2. Cook each image independently with the offline texture cooker.
+   Authenticate the material, skin and texture manifests. At runtime,
+   call `assets.read_skin_channels(json, manifest)` and use the slot
+   names to select dependencies. For each map, call
+   `assets.read_skin_map(info, slot, texture_json)` to check the source
+   digest and decoder key. Use `read_skin_texture` for base color.
+3. Check each BMAS digest with the catalog, then its layout and
+   dimensions before publishing. The [viewer](render/view.js) stages
+   all referenced maps before drawing. It rejects missing, truncated,
+   swapped or corrupt data and checks that failed updates preserve the
+   displayed pose. A partial set of dependencies cannot replace the
+   active material.
+
+| Slot | Interpretation | Meaning of amount |
+| --- | --- | --- |
+| normal | Linear tangent-space XYZ | XY scale from 0 to 8 |
+| orm | Linear occlusion, roughness, metallic in RGB | Ambient occlusion strength from 0 to 1, zero without AO |
+| emissive | sRGB multiplied in linear light by the emissive factor | 1 |
+
+**Limits.** Use embedded PNG or JPEG, opaque materials, identity UV0,
+repeat addressing and linear filters. Unspecified filters select linear.
+Schema 2 rejects explicit mip filters even when the preview allows the
+legacy Knight override. AO must reference the same texture index as
+metallic-roughness. Independent AO, UV1 and material extensions fail
+the cook. The viewer additionally requires UVs in [0,1] and batches
+identical materials only. It regenerates corner tangents on the sampled
+mesh. The explicit axis fallback approximates the basis on collapsed
+UVs, which affect 457 of the 4,148 original Knight triangles.
+
+### Reproduce the mapped comparison
+
+The same `--lit-base-level` command also runs a [synthetic material
+test](render/maps.py) on a temporary copy of the pinned CC0 KayKit
+Knight. The added 128×128 normal waves, striped ORM and cyan emission,
+changed factors and linear sampler are test inputs. The original rig,
+clip, base image and geometry are unchanged.
+
+| First pose | Second pose |
+| --- | --- |
+| ![Mapped Knight](render/import-lit-MappedKnight-0.png) | ![Mapped Knight in motion](render/import-lit-MappedKnight-1.png) |
+
+At 384×384, both mapped poses matched exactly between native and Chromium
+on SwiftShader. Between poses, 18,289 pixels changed by more than 12 RGB
+levels in at least one channel. Replacing one texture at a time with a
+flat normal, white ORM or black emission changed 19,953, 27,023 and
+5,045 first-pose pixels respectively by more than two levels. These
+checks demonstrate channel use on a software backend. They do not
+establish hardware performance or conformance to a reference PBR renderer.

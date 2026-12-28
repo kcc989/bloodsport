@@ -4,15 +4,33 @@ namespace reader
 /// adapter consumes one pre-skinned position/normal frame and identity joint.
 priv fn light(manifest:[u8],surface:[u8],vertices:[f32],indices:[u32],camera:[gfx.Camera],
     mut bind:[u32],mut frames:[f32],mut packet:[gfx.MaterialFrame]) -> u32 fails {bloodshot.Error} {
-    let info=assets.read_skin_material(surface,assets.read_manifest(manifest)?)?
+    let info=assets.read_skin_channels(surface,assets.read_manifest(manifest)?)?
     let mapped=info.image_format!="none"
     let mat=gfx.SurfaceMaterial {tint:[info.base[0],info.base[1],info.base[2]],
         metallic:info.metallic,roughness:info.roughness,normal_scale:0.0,
         emission:[info.emissive[0],info.emissive[1],info.emissive[2]],
         base_map:mapped,metallic_roughness_map:false,emissive_map:false}
+    for map in info.maps.view_of() {
+        if map.slot=="normal" { mat.normal_scale=map.amount }
+        if map.slot=="orm" { mat.metallic_roughness_map=true; mat.occlusion_strength=map.amount }
+        if map.slot=="emissive" { mat.emissive_map=true }
+    }
     let faces=assets.opaque_faces(bloodshot.CoreFactors {double_sided:info.double_sided},indices.len)?
     if faces.corners>1048576 || vertices.len%8!=0 || camera.len!=1 ||
         bind.len!=faces.corners*12 || frames.len!=faces.corners*16 || packet.len!=1 { return 0 }
+    let tangents:Vec<[f32;4]> = []
+    if mat.normal_scale>0.0 {
+        let mesh=bloodshot.Mesh3D {}
+        for i in 0..vertices.len/8 {
+            let j=8*i
+            mesh.positions.push(bloodshot.v3(vertices[j],vertices[j+1],vertices[j+2]))
+            mesh.normals.push(bloodshot.v3(vertices[j+3],vertices[j+4],vertices[j+5]))
+            mesh.uvs.push(bloodshot.UV3D {u:vertices[j+6],v:vertices[j+7]})
+        }
+        for id in indices { mesh.indices.push(id) }
+        let derived=assets.corner_tangents(mesh,mesh.uvs.view_of(),.Axis)?
+        tangents=derived.values
+    }
     for i in 0..faces.corners {
         let face=faces.corner(i)?
         let src=indices[face.source].to_u64()*8
@@ -28,8 +46,9 @@ priv fn light(manifest:[u8],surface:[u8],vertices:[f32],indices:[u32],camera:[gf
         let b=i*7
         let n=face.normal(bloodshot.v3(vertices[src+3],vertices[src+4],vertices[src+5]))
         frames[b]=n.x; frames[b+1]=n.y; frames[b+2]=n.z
-        // Normal mapping is disabled. The frame ABI requires unit handedness.
-        frames[b+3]=1.0; frames[b+4]=0.0; frames[b+5]=0.0; frames[b+6]=1.0
+        let t=if mat.normal_scale>0.0 { face.tangent(tangents[face.source]) }
+            else { [1.0f32,0.0,0.0,1.0] }
+        for j in 0..4 { frames[b+3+j]=t[j] }
     }
     for i in faces.corners*7..frames.len { frames[i]=0.0 }
     let count=faces.corners.to_u32()

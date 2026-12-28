@@ -84,6 +84,9 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
             }
             if(inspect()!==1) throw Error("mesh only");
             const info=JSON.parse(new TextDecoder().decode(bytes));
+            const legacy={...info};
+            delete legacy.maps;
+            if(inspect(alloc(new TextEncoder().encode(JSON.stringify(legacy))))!==1) throw Error("legacy schema");
             const other=name==="CesiumMan"?"RiggedSimple":"CesiumMan";
             if(inspect(alloc(await get(other+"/material.json")))!==0) throw Error("cross selection");
             for(const edit of [{schema:2},{base:[1,1,1,2]},{metallic:-1}]) {

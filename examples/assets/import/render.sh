@@ -26,7 +26,7 @@ cd "$stage"
 echo '60428e3abc09ba83e595d256e3af8c5c976b46cdae599f0802fc82b4a3445168  Knight.glb'|sha256sum -c -
 grep RiggedSimple "$src/samples.sha256"|sha256sum -c -
 cp render/draw.blood reader/
-sed -i 's/"inspect_skin"/"inspect_skin","draw_skin","publish_base"/' reader/package.blood
+sed -i 's/"inspect_skin"/"inspect_skin","draw_skin","publish_base","publish_map"/' reader/package.blood
 python3 - <<'PY'
 import json
 members=json.load(open("members.json"))

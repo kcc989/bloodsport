@@ -2,15 +2,18 @@ namespace reader
 
 /// The staging catalog owns candidate bytes. Committed pixels stay intact on
 /// missing, truncated, stale, corrupt or incompatible replacements.
-priv fn publish(manifest:[u8],material:[u8],texture:[u8],candidate:[u8],mut rgba:[u8])
+priv fn publish(slot:u32,manifest:[u8],material:[u8],texture:[u8],candidate:[u8],mut rgba:[u8])
     -> u32 fails { bloodshot.Error,assets.CatalogError } {
-    let info=assets.read_skin_material(material,assets.read_manifest(manifest)?)?
-    if info.image_format=="none" {
+    let info=assets.read_skin_channels(material,assets.read_manifest(manifest)?)?
+    if slot==0 && info.image_format=="none" {
         if texture.len!=0 || candidate.len!=0 || rgba.len!=4 { return 0 }
         for i in 0..4 { rgba[i]=255 }
         return 1
     }
-    let t=assets.read_skin_texture(info,texture)?
+    if slot>3 { return 0 }
+    let name=if slot==1 { "normal" } else if slot==2 { "orm" } else { "emissive" }
+    let t=if slot==0 { assets.read_skin_texture(info,texture)? }
+        else { assets.read_skin_map(info,name,texture)? }
     let bytes=t.width.to_u64()*t.height.to_u64()*4
     if rgba.len!=bytes || candidate.len>bytes+64 { return 0 }
     let c=assets.catalog([assets.Resource {bytes:bytes+64,sha256:t.artifact_sha256.clone()}],16777280,32768)?
@@ -36,12 +39,17 @@ priv fn publish(manifest:[u8],material:[u8],texture:[u8],candidate:[u8],mut rgba
 
 @export("publish_base")
 pub fn publish_base(manifest:[u8],material:[u8],texture:[u8],candidate:[u8],mut rgba:[u8]) -> u32 {
-    try { publish(manifest,material,texture,candidate,mut rgba)? } catch { _=>0u32 }
+    try { publish(0,manifest,material,texture,candidate,mut rgba)? } catch { _=>0u32 }
+}
+
+@export("publish_map")
+pub fn publish_map(slot:u32,manifest:[u8],material:[u8],texture:[u8],candidate:[u8],mut rgba:[u8]) -> u32 {
+    try { publish(slot,manifest,material,texture,candidate,mut rgba)? } catch { _=>0u32 }
 }
 
 priv fn frame(manifest:[u8],material:[u8],mesh:[u8],clip:[u8],seconds:f32,
     mut vertices:[f32],mut indices:[u32]) -> u32 fails { bloodshot.Error,animation.SkinError } {
-    let info=assets.read_skin_material(material,assets.read_manifest(manifest)?)?
+    let info=assets.read_skin_channels(material,assets.read_manifest(manifest)?)?
     let rig=assets.load_manifest_skin(manifest,mesh,clip)?
     let n=rig.mesh.positions.len()
     let joints=rig.joints.len()
