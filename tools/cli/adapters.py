@@ -48,7 +48,7 @@ def observations(rows, tick):
         yield dict(stream=row["stream"], tick=tick, kind=row["kind"], value=value)
 
 
-def execute_adapter(binary, app, commands, start=0, prior=None, observe=None, cwd=None, schema=None):
+def request_bytes(commands, start=0, prior=None):
     if type(commands) is not list or not 1 <= len(commands) <= 100_000:
         raise ValueError("expected 1..100000 commands")
     previous = {"lo": 0, "hi": 0}
@@ -65,6 +65,12 @@ def execute_adapter(binary, app, commands, start=0, prior=None, observe=None, cw
     payload = canonical(request).encode()
     if len(payload) > 16 * 1024 * 1024:
         raise ValueError("adapter request exceeds 16 MiB")
+    return payload
+
+
+def execute_adapter(binary, app, commands, start=0, prior=None, observe=None, cwd=None, schema=None):
+    payload = request_bytes(commands, start, prior)
+    snapshot = prior["snapshot"] if start else None
     # File-backed stdin avoids a deadlock if the app emits before reading all commands.
     with tempfile.TemporaryFile() as request_file:
         request_file.write(payload)

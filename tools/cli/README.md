@@ -441,3 +441,73 @@ steps, and closes the world. Extend the locked bridge under `solver/src`
 and matching declarations in `packages/physics` together. Keep package
 dependencies and exported symbols in sync in `app/package.blood` (web)
 and `app/package.native` (Linux). The latter omits WASM linker flags.
+
+## Reload tuning and content between commands
+
+```sh
+cli=tools/cli/bloodsport
+$cli new ../tasks --template observable
+$cli session --project ../tasks --content ../tasks/content.json --record accepted.json
+```
+
+Enter `{"delays":[3]}` and wait for the accepted tick. In another terminal
+edit `fields.advance` from 1 to 2 in the content file. Enter `{"delays":[]}`.
+The second interval now releases the job at time 3. Send EOF to save the
+recording. Verify it after further edits with
+`tools/cli/bloodsport replay accepted.json --project ../tasks --from-tick 1`.
+
+A v2 application with a trace schema opts in via this project member:
+
+```json
+{"reload":{"schema":"queue.content.v1","snapshot":"dispatch.v1","fields":{"advance":"integer"}}}
+```
+
+The content file carries the same schema and snapshot IDs and actual values
+in `fields`. Registered types use the stream type vocabulary. Use arrays or
+objects for structured content. Write changes via atomic file replacement.
+The CLI samples the file (up to 64 KiB) before each command. Content fields
+and command fields must be disjoint. Blood receives the merged command,
+validates domain constraints, and decides how the update affects its state.
+Each line uses a fresh process of the same build, restoring the previous
+snapshot and verifying its state hash. The CLI checks the returned snapshot
+ID before committing that tick. On rejection the next line can retry from
+the last accepted state. There is no automatic schema migration or code
+reload. Use this for snapshot-contained state because process side effects
+cannot be rolled back. Only accepted effective inputs are saved. A session
+with any rejection or zero accepted lines exits nonzero at EOF.
+
+## Bounded scenario fuzzing
+
+```sh
+tools/cli/bloodsport fuzz --project ../tasks --seed 12 --cases 8 --steps 32 \
+    --timeout-ms 2000 --on-failure ../failure
+```
+
+Register a nonempty `fuzz.corpus` array of complete commands. The generated
+observable project also supplies `fuzz.progress`, e.g.
+`{"stream":"queue.interval","window":4}`. This opt-in rule flags four
+consecutive transitions with no change in the chosen per-tick value.
+Select a signal that should progress under *every* corpus sequence. Idle
+state can be intentional. Omit the rule to skip this heuristic. For
+a negative example, replace the queue corpus with
+`[{"advance":0,"delays":[]}]` to detect a stall at tick 4.
+
+Each case starts fresh. The high 64 bits of SHA-256 over ASCII
+`bloodsport.v1/SEED/CASE/STEP` modulo the corpus length select an input
+(zero-based indices). Limits are an unsigned 64-bit seed, 128 cases,
+512 steps each and 1–10000 ms per native process after compilation.
+The corpus is limited to 4096 commands and 1 MiB. Each possible batch
+must fit the v2 request size. Runs stop at the first signal, nonzero
+exit, timeout, malformed trace or progress failure. Reports include a
+binary hash and digest of the request sequence through the last case.
+Timing can vary with machine load. Run only trusted single-process apps.
+Timeouts apply to the direct process and the 64 MiB output check is
+post-run. These limits do not sandbox filesystem or memory access.
+
+A new failure directory receives `report.json`, exact `inputs.json`
+and, when available, a valid `trace.json` for replay. Reproduce a hang
+with the same bounded fuzz invocation, omitting the existing output
+directory. To inspect a stall, use `inspect ../failure/trace.json --list`
+or `replay ../failure/trace.json --project ../tasks`. These execution
+commands are local CLI operations. The read-only MCP server only reads
+recordings explicitly registered by its operator.
