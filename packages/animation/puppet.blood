@@ -1,0 +1,64 @@
+namespace animation
+
+/// Bind once in model space. Keep the original face indices for drawing.
+pub fn bind_puppet(points: [bloodshot.RigPoint], faces: [bloodshot.PuppetTriangle],
+    pins: [bloodshot.PuppetPin], rest: [bloodshot.BonePose])
+    -> bloodshot.PuppetMesh fails { bloodshot.PuppetError } {
+    bloodshot.PuppetMesh.bind(points, faces, pins, rest)?
+}
+
+/// Supply poses from sample, reach or an application solve. Absolute target slots
+/// and bone counts must match the bind. Discard output on failure.
+@budget(max_heap_allocs: 0)
+pub fn deform(mesh: bloodshot.PuppetMesh, targets: [bloodshot.RigPoint],
+    poses: [bloodshot.BonePose], mut vertices: [bloodshot.RigPoint])
+    fails { bloodshot.PuppetError } {
+    mesh.deform(targets, poses, mut vertices)?
+}
+
+/// Pack model-space positions into a caller-selected float32x2 buffer slice.
+/// No projection, coordinate conversion or GPU submission.
+@budget(max_heap_allocs: 0)
+pub fn write_xy(vertices: [bloodshot.RigPoint], mut xy: [f32]) fails { bloodshot.PuppetError } {
+    if xy.len / 2 < vertices.len {
+        fail bloodshot.PuppetError { kind: bloodshot.PuppetErrorKind.Output, at: xy.len }
+    }
+    for i in 0..vertices.len {
+        let x = vertices[i].x.to_f32()
+        let y = vertices[i].y.to_f32()
+        if !std.f32.is_finite(x) || !std.f32.is_finite(y) {
+            fail bloodshot.PuppetError { kind: bloodshot.PuppetErrorKind.Geometry, at: i }
+        }
+        xy[2*i] = x
+        xy[2*i+1] = y
+    }
+}
+
+test "point and bone rigs share topology but have independent poses and draw slices" {
+    let points = [bloodshot.RigPoint {}, bloodshot.RigPoint { x: 2.0 }, bloodshot.RigPoint { y: 1.0 }]
+    let faces = [bloodshot.PuppetTriangle { a: 0, b: 1, c: 2 }]
+    let pins = [bloodshot.PuppetPin { vertex: 0, driver: .Fixed },
+        bloodshot.PuppetPin { vertex: 1, driver: .Target { slot: 0 } }]
+    let pinned = bind_puppet(points, faces, pins, [])?
+    let bone = [bloodshot.Bone { length: 2.0 }]
+    let poses = [bloodshot.BonePose {}]
+    bloodshot.rig_fk(points[0], bone, mut poses)?
+    let driven = bind_puppet(points, faces,
+        [bloodshot.PuppetPin { vertex: 0, driver: .Bone { index: 0 } }], poses)?
+    let clip = Clip { times: [0.0, 1.0], radians: [0.0, std.f64.PI] }
+    let scratch = [bloodshot.Bone { length: 0.0 }]
+    let vertices = [bloodshot.RigPoint {}; 3]
+    let xy = [0.0f32; 13]
+    let before = std.perf.heap_allocs()
+    deform(pinned, [bloodshot.RigPoint { x: 4.0 }], [], mut vertices)?
+    write_xy(vertices, mut xy[0..6])?
+    sample(points[0], bone, clip, 0.5, 1.0, mut scratch, mut poses)?
+    deform(driven, [], poses, mut vertices)?
+    write_xy(vertices, mut xy[6..12])?
+    assert std.perf.heap_allocs() == before
+    assert xy[2] == 4.0f32 && xy[5] == 2.0f32
+    assert xy[9] == 2.0f32 && xy[10] == -1.0f32 && xy[12] == 0.0f32
+    let refused = try { write_xy(vertices, mut xy[0..5])?; false }
+        catch { bloodshot.PuppetError { kind, .. } => kind == bloodshot.PuppetErrorKind.Output }
+    assert refused
+}

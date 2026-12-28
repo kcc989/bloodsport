@@ -66,3 +66,27 @@ accumulator, vector and mesh operations and glTF document, accessor and triangle
 decoders. Excerpts retain upstream symbols with blank lines between ranges.
 The separate adapter supplies the minimal error type and checked entry points.
 No film evaluator, host, asset files or package snapshot is needed.
+
+## Deform a 2D mesh
+
+[puppet.blood](puppet.blood) binds a six-vertex strip once with
+`animation.bind_puppet`. The application supplies explicit times to
+`animation.sample` and passes the resulting poses to `animation.deform`.
+Target slots can also come directly from the application. Each instance keeps
+its own output slices. The bind data and topology are shared.
+
+`animation.write_xy` writes model-space XY in vertex order, two contiguous
+float32 components per vertex (stride 8 bytes). Use the original triangle
+list with these positions. The caller chooses projection, index format,
+upload and submission. There is no graphics dependency or rendered result.
+
+On the same CPU and compiler as above, 10,000 frames of sampling, deformation
+and XY packing averaged 104 / 1,026 / 5,322 ns per frame at 1 / 10 / 50
+instances. This small strip has four pinned and two free vertices. Timing
+excludes bind and GPU work. The two-rig test checks zero heap allocations
+during pose evaluation, deformation and packing.
+
+The source verifier additionally checks complete, unchanged
+`src/character/rig/puppet.blood` and `puppet_graph.blood` from the same MIT
+snapshot, including all nine tests. They implement the bind-time geodesic
+neighborhoods and sparse similarity fit. This technique is specific to 2D.
