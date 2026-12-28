@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 
 def require(ok, message):
@@ -12,7 +13,7 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-def exercise(cli, folder):
+def exercise(cli, folder, kit=None):
     folder.mkdir(parents=True)
 
     def call(*args, error=None):
@@ -29,18 +30,22 @@ def exercise(cli, folder):
     def write(name, value):
         (folder / name).write_text(json.dumps(value, indent=2) + "\n")
 
-    config = json.loads(call("new", "training", "--template", "physics"))
+    config = json.loads(call("new", "training", "--template", "physics", *(["--kit", kit] if kit else [])))
+    original = folder / "training"
+    if kit:
+        # Make absolute starter paths stale and use the moved application's build helper.
+        original = original.rename(folder / "relocated")
     require(config["rewind"]["protocol"] == json.loads(call("describe"))["rewind"]["protocol"],
             "missing checkpoint registration")
-    scene = folder / "training/app/scene.blood"
+    scene = original / "app/scene.blood"
     source = scene.read_text()
     training = source.replace("0.0, 6.8, 0.0", "0.0, 7.25, 0.0")
     require(source != training, "unexpected launch scene")
     scene.write_text(training)
-    project = ("--project", "training")
+    project = ("--project", original.name)
     call("check", *project)
     call("test", *project)
-    content = read("training/web/content.json")
+    content = read(original.name + "/web/content.json")
     content["fields"]["scale"] = .75
     prefix = [dict(steps=8)] * 7 + [dict(steps=8, content=content)]
     suffix = [dict(steps=steps) for steps in (3, 8, 5)]
@@ -48,7 +53,20 @@ def exercise(cli, folder):
     write("wait.json", suffix)
     result = {}
     for backend in ("native", "web"):
-        call("build", *project, "--target", backend, "--output", backend)
+        if kit:
+            subprocess.run([sys.executable, "-I", original / "build.py", "--target", backend, "--output", backend],
+                           cwd=folder, timeout=600, check=True)
+            receipt = read(backend + "/solver-build.json")
+            require(receipt["kit"] == config["kit"], "changed kit")
+            artifact = receipt["application"]
+            require(hashlib.sha256((folder / backend / artifact["name"]).read_bytes()).hexdigest()
+                    == artifact["sha256"], "application digest mismatch")
+            solver = receipt["solver"]
+            require(solver["name"] == ("solver.wasm" if backend == "web" else "libbloodsport_rapier.a")
+                    and hashlib.sha256((folder / backend / solver["name"]).read_bytes()).hexdigest()
+                    == solver["sha256"], "solver digest mismatch")
+        else:
+            call("build", *project, "--target", backend, "--output", backend)
         save = backend + "-save"
         alt = backend + "-wait"
         command = ("rewind", *project, "--build", backend, "--backend", backend)
@@ -102,5 +120,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="a new directory outside the SDK")
     parser.add_argument("--cli", type=Path, default=Path(__file__).resolve().with_name("bloodsport"))
+    parser.add_argument("--kit", type=Path, help="trusted host source kit")
     args = parser.parse_args()
-    exercise(args.cli.resolve(strict=True), args.output.resolve())
+    exercise(args.cli.resolve(strict=True), args.output.resolve(), args.kit.resolve(strict=True) if args.kit else None)
