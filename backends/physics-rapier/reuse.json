@@ -25,6 +25,15 @@
     },
     "contact1024_cold_step_ns": 5980059,
     "sensor1024_30_substeps_ns": 26872249,
+    "packet_scene": {
+      "warmup": 10, "frames": 60,
+      "workload": "one impulse per ball, one 1/60 s step, one filtered ray per ball",
+      "frame_ns": {
+        "50": {"p50": 71942, "p95": 95284},
+        "500": {"p50": 739559, "p95": 859781},
+        "4096": {"p50": 7544921, "p95": 13976718}
+      }
+    },
     "benchmark": {
       "fixture": "tests::physics50",
       "target": "x86_64-unknown-linux-gnu",

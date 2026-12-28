@@ -1,5 +1,6 @@
 //! Scalar C ABI shared by native Blood and a second WebAssembly instance.
 use rapier3d::prelude::*;
+mod batch;
 mod capsule;
 mod checkpoint;
 mod colliders;
@@ -7,6 +8,7 @@ mod debug;
 mod geometry;
 mod interaction;
 mod mechanism;
+mod motion;
 mod persistence;
 use interaction::{Events, Sweep, Transition};
 use std::{
@@ -20,6 +22,8 @@ struct World {
     gravity: Vector<Real>,
     #[serde(skip)]
     settings: mechanism::Settings,
+    #[serde(skip)]
+    targets: BTreeMap<u32, (RigidBodyHandle, Isometry<Real>, Isometry<Real>)>,
     #[serde(skip)]
     geometry: geometry::Geometry,
     #[serde(skip)]
@@ -158,6 +162,7 @@ pub extern "C" fn bsp_insert(
             0 => RigidBodyBuilder::fixed(),
             1 => RigidBodyBuilder::dynamic(),
             2 => RigidBodyBuilder::kinematic_velocity_based(),
+            3 => RigidBodyBuilder::kinematic_position_based(),
             _ => return None,
         };
         let collider = data
@@ -200,6 +205,7 @@ pub extern "C" fn bsp_insert(
 pub extern "C" fn bsp_remove(w: u32, key: u32) -> u32 {
     with(w, |s| {
         let (h, _) = s.ids.remove(&key)?;
+        s.targets.remove(&key);
         // Rapier reports stopped pairs on the following simulation step.
         for collider in s.bodies[h].colliders() {
             s.removed.insert(collider.into_raw_parts(), key);
@@ -232,6 +238,14 @@ pub extern "C" fn bsp_step(w: u32, seconds: f32, count: u32) -> u32 {
         s.transitions.clear();
         let mut events = Events::default();
         for substep in 0..count {
+            for (h, from, to) in s.targets.values() {
+                let pose = if substep + 1 == count {
+                    *to
+                } else {
+                    from.lerp_slerp(to, (substep + 1) as f32 / count as f32)
+                };
+                s.bodies[*h].set_next_kinematic_position(pose);
+            }
             s.pipeline.step(
                 &s.gravity,
                 &params,
@@ -250,6 +264,7 @@ pub extern "C" fn bsp_step(w: u32, seconds: f32, count: u32) -> u32 {
             events.save(s, substep);
             s.removed.clear();
         }
+        s.targets.clear();
         s.dirty = true;
         Some(1)
     })
@@ -281,7 +296,10 @@ pub extern "C" fn bsp_pair(w: u32, a: u32, b: u32) -> u32 {
 pub extern "C" fn bsp_velocity(w: u32, key: u32, x: f32, y: f32, z: f32) -> u32 {
     with(w, |s| {
         let body = &mut s.bodies[s.ids.get(&key)?.0];
-        if body.is_fixed() || !bounded(&[x, y, z]) {
+        if body.body_type() == RigidBodyType::KinematicPositionBased
+            || body.is_fixed()
+            || !bounded(&[x, y, z])
+        {
             return None;
         }
         body.set_linvel(vector![x, y, z], true);
@@ -306,6 +324,16 @@ pub extern "C" fn bsp_component(w: u32, key: u32, axis: u32) -> f32 {
             6..=9 => body.rotation().coords[(axis - 6) as usize],
             10 => body.mass(),
             11..=13 => body.angvel()[(axis - 11) as usize],
+            14..=16 => body.mass_properties().local_mprops.local_com[(axis - 14) as usize],
+            17..=19 => {
+                body.mass_properties().local_mprops.principal_inertia()[(axis - 17) as usize]
+            }
+            20..=23 => {
+                body.mass_properties()
+                    .local_mprops
+                    .principal_inertia_local_frame
+                    .coords[(axis - 20) as usize]
+            }
             _ => f32::NAN,
         }
     })
