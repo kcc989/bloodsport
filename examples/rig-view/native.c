@@ -41,8 +41,10 @@ static void profile(Capture c, LitPass *pass, unsigned n) {
 #include "dense.h"
 #include "spot.h"
 #include "many.h"
+#include "full.h"
 
 int main(int argc, char **argv) {
+  if (argc==2 && !strcmp(argv[1],"--full")) { load_rig(); return full_bench(); }
   if (argc==2 && !strcmp(argv[1],"--many")) { load_rig(); return many_bench(); }
   if (argc==2 && !strcmp(argv[1],"--spot")) { load_rig(); return spot_bench(); }
   if (argc==2 && !strcmp(argv[1],"--compact")) { load_rig(); return compact_bench(); }

@@ -46,9 +46,10 @@ int main(void) {
       if (paint && tag==1) {
         if (code==SDL_SCANCODE_T) finish_flags=(finish_flags&255)|(finish_flags>=2048 ? 0 : 2816);
         if (finish_flags>=2048) {
-          if (finish_flags>=32768 && code==SDL_SCANCODE_I) finish_flags^=131072;
+          if (finish_flags>=32768 && code==SDL_SCANCODE_A && enabled("RIG_FULL")) finish_flags^=262144;
+          if (finish_flags>=32768 && !(finish_flags&262144) && code==SDL_SCANCODE_I) finish_flags^=131072;
           if (code==SDL_SCANCODE_C)
-            finish_flags=(finish_flags&32767)|(finish_flags>=65536 ? 0 : finish_flags>=32768 ? 65536 : 32768);
+            finish_flags=(finish_flags&32767)|(finish_flags&65536 ? 0 : finish_flags&32768 ? (finish_flags&262144)|65536 : 32768);
           if (code==SDL_SCANCODE_Y) finish_flags^=4096;
           if (code==SDL_SCANCODE_D) finish_flags^=8192;
           if (code==SDL_SCANCODE_U) finish_flags^=16384;

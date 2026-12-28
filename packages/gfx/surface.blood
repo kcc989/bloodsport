@@ -220,6 +220,15 @@ priv fn light_norm(q:LocalLight) -> f32 {
     norm
 }
 
+priv fn light_row(q:LocalLight,norm:f32) -> [f32;12] {
+    let p=q.position
+    let e=q.intensity
+    let d=q.direction
+    let len=std.f32.sqrt(norm)
+    [p[0],p[1],p[2],q.softening2,e[0],e[1],e[2],q.inner_cos,
+        d[0]/len,d[1]/len,d[2]/len,q.outer_cos]
+}
+
 /// Pack an ordered, caller-selected list into the existing View uniform.
 /// No implicit selection or truncation. Submit only the returned prefix.
 pub fn local_frame(mut out:[LocalFrame],source:[MaterialFrame],lights:[LocalLight],
@@ -238,14 +247,9 @@ pub fn local_frame(mut out:[LocalFrame],source:[MaterialFrame],lights:[LocalLigh
     let rows=[[0.0f32;12];16]
     for i in 0..lights.len {
         let q=lights[i]
-        let p=q.position
-        let e=q.intensity
-        let d=q.direction
         let norm=light_norm(q)
         if norm==0.0 { return 0 }
-        let len=std.f32.sqrt(norm)
-        rows[i]=[p[0],p[1],p[2],q.softening2,e[0],e[1],e[2],q.inner_cos,
-            d[0]/len,d[1]/len,d[2]/len,q.outer_cos]
+        rows[i]=light_row(q,norm)
     }
     base[0].materials.view.focus[3]=mode
     base[0].materials.shadow[2]=lights.len.to_f32()
@@ -278,6 +282,21 @@ test "local light packet direction, capacity and atomic rejection" {
     changed.lights[15][2]=8.0
     assert receiver_frame(mut split,[out[0],changed],[1],.Some(select))==0
     assert split[0].lights[15][2]==0.0
+    let wide=[FullFrame {base:spot[0],extra:[[0.0f32;12];240]}]
+    let all=[q;257]
+    for i in 0..257 { all[i].position[0]=i.to_f32() }
+    assert std.mem.size_of<FullFrame>()==12896
+    assert full_frame(mut wide,[m],[],.None,.None)==1376
+    assert full_frame(mut wide,[m],all[0..16],.None,.None)==1376
+    assert full_frame(mut wide,[m],all[0..17],.None,.None)==1424
+    assert wide[0].extra[0][0]==16.0
+    select.lamp=255
+    assert full_frame(mut wide,[m],all[0..256],.None,.Some(select))==12896
+    assert wide[0].base.base.lights[0][0]==255.0 && wide[0].extra[239][0]==254.0
+    assert full_frame(mut wide,[m],all,.None,.None)==0
+    assert full_frame(mut wide,[m],all[0..255],.None,.Some(select))==0
+    all[230].intensity[0]=std.f32.NAN
+    assert full_frame(mut wide,[m],all[0..256],.None,.None)==0 && wide[0].extra[239][0]==254.0
     select.lamp=16
     assert spot_frame(mut spot,out,select)==0
     select.lamp=0
@@ -562,4 +581,54 @@ pub fn receiver_frame(mut out:[ReceiverFrame],source:[LocalFrame],masks:[u32],
     frame[0].base.base.materials.view.focus[3]+=4.0
     out[0]=ReceiverFrame {base:frame[0],groups,lights:rows}
     2944
+}
+
+/// All local sources, in one pass. The first sixteen live in the normal
+/// packet. The active suffix goes to a separate fragment uniform.
+@repr(C)
+@derive(Copy)
+pub struct FullFrame {
+    pub base:SpotFrame
+    pub extra:[[f32;12];240]
+}
+
+/// A selected shadow is promoted to row zero. All other lights retain
+/// their input order. Submit exactly the returned prefix, with full lights
+/// enabled at adapter creation. Failure leaves the destination untouched.
+pub fn full_frame(mut out:[FullFrame],source:[MaterialFrame],lights:[LocalLight],
+    air:Option<HeightFog>,shadow:Option<SpotShadow>) -> u32 {
+    if out.len==0 || source.len==0 || lights.len>256 { return 0 }
+    let n=std.num.min<u64>(lights.len,16)
+    let head=[LocalLight {position:[0.0;3],intensity:[0.0;3]};16]
+    let first=lights.len
+    if shadow is .Some(s) {
+        first=s.lamp.to_u64()
+        if first>=lights.len { return 0 }
+        head[0]=lights[first]
+    }
+    let extra=[[0.0f32;12];240]
+    for i in 0..lights.len {
+        if i==first { continue }
+        let j=if i<first && first<lights.len { i+1 } else { i }
+        if j<16 {
+            head[j]=lights[i]
+        } else {
+            let norm=light_norm(lights[i])
+            if norm==0.0 { return 0 }
+            extra[j-16]=light_row(lights[i],norm)
+        }
+    }
+    let z=[0.0f32;4]
+    let local=[LocalFrame {base:FogFrame {materials:source[0],profile:z,scatter:z,clear:z},lights:[[0.0f32;12];16]}]
+    if local_frame(mut local,source,head[0..n],air)==0 { return 0 }
+    let packet=[SpotFrame {base:local[0],projection:z}]
+    if shadow is .Some(s) {
+        let promoted=s
+        promoted.lamp=0
+        if spot_frame(mut packet,local,promoted)==0 { return 0 }
+    }
+    packet[0].base.base.materials.view.focus[3]+=8.0
+    packet[0].base.base.materials.shadow[2]=lights.len.to_f32()
+    out[0]=FullFrame {base:packet[0],extra}
+    1376+48*(lights.len-n).to_u32()
 }

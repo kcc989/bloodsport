@@ -99,6 +99,8 @@ function session() {
     const air=paint ? alloc(592) : 0;
     const local=paint ? alloc(1360) : 0;
     const spot=paint ? alloc(1376) : 0;
+    const exact=paint && params.has("exact");
+    const full=exact ? alloc(12896) : 0;
     const receiver=paint ? alloc(2944) : 0;
     let flags = paint ? (params.has("fog") ? 64 : 0)+(params.has("many") ? 35584 : params.has("spot") ? 2816 : params.has("lamps") ? 768 : 0) : 7;
     cache = litCache(device, 1);
@@ -111,7 +113,7 @@ function session() {
         cull: params.get("cull") ?? "none", blend: params.get("blend") ?? "over",
         address: params.has("bgra") ? "repeat" : "clamp-to-edge",
         overlay: params.has("overlay"),
-        shadowSize, spotShadow:paint, atlas, cache, revision: "scene", initialLimit, frameLimit: 9<<20,
+        shadowSize, spotShadow:paint, fullLights:exact, atlas, cache, revision: "scene", initialLimit, frameLimit: 9<<20,
         joints: gpu ? nj : 0, bind: new Uint8Array(app.memory.buffer, bind, nv*48),
       });
     target = await open(6<<20);
@@ -136,8 +138,10 @@ function session() {
       if (paint) document.querySelector("header").lastChild.textContent=flags>=256 ?
         (flags>=32768 ? "C sources "+(flags&65536?256:64)+" / I "+((flags&131072) && count===1?"ranges":"global")+" / L budget " :
          flags>=2048 ? "Spot / C sources · Y flip · D mask · U shadow · " : "KayKit / Local lights · ")+[0,1,4,8,16][((flags>>8)&7)-1] : "KayKit / Materials";
+      if (flags&262144) document.querySelector("header").lastChild.textContent=
+        "All "+(flags&65536?256:64)+" lights · A budget · C sources";
       label.textContent = (playing ? "Move to orbit · Click to scrub" : "Move to scrub · Click to play") +
-        (paint ? " · F mist · H haze · L lights · T spot · R rebuild" : "") + (gpu ? " · GPU skin" : " · CPU skin") + " · S shadows " + (shadows ? "on" : "off") + " · " + (adapter.info.architecture || adapter.info.vendor);
+        (exact ? " · A all lights" : "") + (paint ? " · F mist · H haze · L lights · T spot · R rebuild" : "") + (gpu ? " · GPU skin" : " · CPU skin") + " · S shadows " + (shadows ? "on" : "off") + " · " + (adapter.info.architecture || adapter.info.vendor);
     };
     canvas.addEventListener("click", () => { playing = !playing; status(); }, options);
     canvas.addEventListener("pointermove", e => {
@@ -157,8 +161,9 @@ function session() {
       if (paint && !e.repeat) {
         if (e.code==="KeyT") flags=(flags&255)|(flags>=2048 ? 0 : 2816);
         if (flags>=2048) {
-          if (flags>=32768 && e.code==="KeyI") flags^=131072;
-          if (e.code==="KeyC") flags=(flags&32767)|(flags>=65536?0:flags>=32768?65536:32768);
+          if (exact && flags>=32768 && e.code==="KeyA") flags^=262144;
+          if (flags>=32768 && !(flags&262144) && e.code==="KeyI") flags^=131072;
+          if (e.code==="KeyC") flags=(flags&32767)|(flags&65536?0:flags&32768?(flags&262144)|65536:32768);
           flags ^= ({KeyY:4096, KeyD:8192, KeyU:16384}[e.code] ?? 0);
           if (e.code==="KeyL") flags=(flags&~1792)|({2:3,3:5,5:2}[(flags>>8)&7]<<8);
         } else if (e.code==="KeyL") flags=(flags+256)%1536;
@@ -206,7 +211,9 @@ function session() {
           const lamps=paint && flags>=256;
           const projected=paint && flags>=2048 && !(flags&16384);
           const grouped=paint && (flags&131072) && count===1;
-          if (grouped) {
+          if (flags&262144) {
+            if (!bytes || !(bytes=app.rig_full(lighting,1,full,1,flags))) throw Error("Invalid full light frame");
+          } else if (grouped) {
             if (!bytes || !(bytes=app.rig_receivers(lighting,1,receiver,1,flags))) throw Error("Invalid receiver lights");
           } else if (lamps) {
             if (!bytes || !(bytes=app.rig_lamps(lighting,1,local,1,flags))) throw Error("Invalid lamps");
@@ -217,7 +224,7 @@ function session() {
           const mem = app.memory.buffer;
           if (directions && !paint) new Float32Array(mem,view+92,1)[0]=2;
           const visible = new Uint32Array(mem, view + 100, 1)[0];
-          target.submit(w, h, new Uint8Array(mem, grouped ? receiver : projected ? spot : lamps ? local : fog ? air : studio || paint ? lighting : view, bytes),
+          target.submit(w, h, new Uint8Array(mem, flags&262144 ? full : grouped ? receiver : projected ? spot : lamps ? local : fog ? air : studio || paint ? lighting : view, bytes),
             new Uint8Array(mem, vertices, ((gpu ? 0 : visible*nv)+4)*16),
             gpu ? new Uint8Array(mem, joints, visible*nj*48) : null,
             morph ? new Float32Array(mem,weights,visible*2) : null);

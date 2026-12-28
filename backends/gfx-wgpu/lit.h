@@ -27,6 +27,16 @@ static inline const char *lit_surface_limits(const WGPULimits *l) {
   return NULL;
 }
 
+static inline const char *lit_full_limits(const WGPULimits *l) {
+  const char *missing=lit_surface_limits(l);
+  if (missing) return missing;
+  if (l->maxBindingsPerBindGroup<14) return "maxBindingsPerBindGroup < 14";
+  if (l->maxUniformBuffersPerShaderStage<2) return "maxUniformBuffersPerShaderStage < 2";
+  if (l->maxUniformBufferBindingSize<11520) return "maxUniformBufferBindingSize < 11520";
+  if (l->maxBufferSize<11520) return "maxBufferSize < 11520";
+  return NULL;
+}
+
 typedef struct {
   const void *rgba;
   uint32_t width, height;
@@ -43,6 +53,7 @@ typedef struct {
   // Optional linear G roughness / B metallic and sRGB emission. Zero means white.
   LitMap metallic_roughness, emissive;
   bool spot_shadow; // reserve a second shadow tile
+  bool full_lights; // reserve a 240-row fragment uniform
 } LitAtlas;
 
 typedef struct {
@@ -86,7 +97,7 @@ typedef struct {
   WGPUQueue upload_queue; // borrowed with owner
   WGPUDevice owner; // borrowed for the lifetime of the pass
   size_t initial_bytes, frame_bytes, frame_limit;
-  WGPUBuffer constants, vertices, indices;
+  WGPUBuffer constants, vertices, indices, additional;
   uint32_t stride, capacity, count, tail, receivers;
 } LitPass;
 
@@ -110,6 +121,7 @@ static void lit_close(LitPass *p) {
   if (p->atlas) wgpuTextureViewRelease(p->atlas);
   if (p->depth) wgpuTextureViewRelease(p->depth);
   if (p->shadow) wgpuTextureViewRelease(p->shadow);
+  if (p->additional) wgpuBufferRelease(p->additional);
   if (p->constants) wgpuBufferRelease(p->constants);
   if (p->vertices) wgpuBufferRelease(p->vertices);
   if (p->indices) wgpuBufferRelease(p->indices);
@@ -133,6 +145,7 @@ static inline bool lit_resize(LitPass *p,WGPUDevice device,uint32_t width,uint32
 
 static WGPUBindGroup lit_bind(WGPUDevice device, LitPass *p, bool shadow) {
   WGPUBindGroupEntry entries[] = {
+    WGPU_BIND_GROUP_ENTRY_INIT,
     WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
     WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT
   };
@@ -152,10 +165,12 @@ static WGPUBindGroup lit_bind(WGPUDevice device, LitPass *p, bool shadow) {
   entries[6].textureView = p->metallic_roughness;
   entries[7].binding = 12;
   entries[7].textureView = p->emissive;
+  entries[8].binding = 13;
+  entries[8].buffer = p->additional;
   WGPUBindGroupDescriptor bg = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
   bg.layout = wgpuRenderPipelineGetBindGroupLayout(shadow ? p->sun : p->color, 0);
   if (!bg.layout) return NULL;
-  bg.entryCount = shadow ? 2 : p->normal ? 8 : 5;
+  bg.entryCount = shadow ? 2 : p->additional ? 9 : p->normal ? 8 : 5;
   bg.entries = entries;
   WGPUBindGroup group = wgpuDeviceCreateBindGroup(device, &bg);
   wgpuBindGroupLayoutRelease(bg.layout);
@@ -270,6 +285,7 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
     for (size_t i=0;i<floats;i++) if (!isfinite(offsets[i])) return p;
     for (size_t i=6;i<prefix;i+=7) if (fabsf(offsets[i])!=1) return p;
   }
+  if (atlas.full_lights && (!atlas.normal || lit_full_limits(&l))) return p;
   if (atlas.spot_shadow) {
     if (!atlas.normal || shadow_size*2>l.maxTextureDimension2D) return p;
     p.spot_tile=shadow_size;
@@ -319,7 +335,7 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
   output.format = format;
   WGPUFragmentState fs = WGPU_FRAGMENT_STATE_INIT;
   fs.module = module;
-  fs.entryPoint = (WGPUStringView){atlas.normal ? "paint" : "shade", WGPU_STRLEN};
+  fs.entryPoint = (WGPUStringView){atlas.full_lights ? "paint_full" : atlas.normal ? "paint" : "shade", WGPU_STRLEN};
   fs.targetCount = 1;
   fs.targets = &output;
   pd.vertex.entryPoint = (WGPUStringView){"surface", WGPU_STRLEN};
@@ -372,6 +388,7 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
   p.shadow = lit_depth(device, shadow_size+p.spot_tile, shadow_size, true);
   p.depth = lit_depth(device, w, h, false);
   p.vertices = lit_buffer(device, 16ull*(stride*capacity*(p.frames ? 3 : p.smooth ? 2 : 1) + receivers), WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+  if (atlas.full_lights) p.additional=lit_buffer(device,11520,WGPUBufferUsage_Uniform);
   p.constants = lit_buffer(device, 3232, WGPUBufferUsage_Uniform);
   p.indices = lit_buffer(device, 4ull*(count+tail), WGPUBufferUsage_Index);
   WGPUTextureFormat base_format = atlas.format == LitSRGB8 ? WGPUTextureFormat_RGBA8UnormSrgb :
@@ -403,7 +420,7 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
   p.upload_queue=queue;
   p.initial_bytes = initial;
   p.frame_limit = limits.frame;
-  if ((!atlas.normal || (p.normal && p.metallic_roughness && p.emissive)) && p.sampler && p.atlas && p.shadow && p.depth && p.sun && p.color && p.vertices && p.constants && p.indices) {
+  if ((!atlas.full_lights || p.additional) && (!atlas.normal || (p.normal && p.metallic_roughness && p.emissive)) && p.sampler && p.atlas && p.shadow && p.depth && p.sun && p.color && p.vertices && p.constants && p.indices) {
     p.caster = lit_bind(device, &p, true);
     p.surface = lit_bind(device, &p, false);
   }
@@ -461,16 +478,26 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
   memcpy(&mode, (const unsigned char *)constants+92, 4);
   uint32_t strips = 0;
   LitDraw pending={0};
+  size_t extra=0;
   if (p->normal) {
     const unsigned char *src=constants;
     bool groups=mode==9 || mode==10 || mode==11 || mode==12;
-    pending.spot=mode==7 || mode==8 || mode==11 || mode==12;
-    bool lamps=mode==5 || mode==6 || groups || pending.spot;
+    bool full=mode==13 || mode==14 || mode==15 || mode==16;
+    pending.spot=mode==7 || mode==8 || mode==11 || mode==12 || mode==15 || mode==16;
+    bool lamps=mode==5 || mode==6 || groups || full || pending.spot;
     if ((mode!=3 && mode!=4 && !lamps) || bytes<160) return false;
     if (lamps) {
       float count;
       memcpy(&count,src+136,4);
-      if (!(count>=0 && count<=16) || (unsigned)count!=count || bytes!=(groups ? 2944 : pending.spot ? 1376 : 592+48*(unsigned)count)) return false;
+      if (!(count>=0 && count<=(full ? 256 : 16)) || (unsigned)count!=count) return false;
+      if (full) {
+        if (!p->additional) return false;
+        if (count>16) {
+          extra=48*((unsigned)count-16);
+          count=16;
+        }
+        if (bytes!=1376+extra || !lit_light_rows(src+1376,extra/48)) return false;
+      } else if (bytes!=(groups ? 2944 : pending.spot ? 1376 : 592+48*(unsigned)count)) return false;
       float slot=0;
       if (pending.spot) {
         float config[4],outer;
@@ -501,7 +528,7 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
         }
       }
     }
-    if (mode==4 || mode==6 || mode==8 || mode==10 || mode==12) {
+    if (mode==4 || mode==6 || mode==8 || mode==10 || mode==12 || mode==14 || mode==16) {
       if (!lamps && bytes!=592) return false;
       float fog[12];
       memcpy(fog,src+544,sizeof fog);
@@ -568,7 +595,8 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
   p->can_redraw=false;
   *draw=pending;
   p->frame_bytes = cost;
-  wgpuQueueWriteBuffer(queue, p->constants, 0, constants, bytes);
+  wgpuQueueWriteBuffer(queue,p->constants,0,constants,bytes-extra);
+  if (extra) wgpuQueueWriteBuffer(queue,p->additional,0,(const unsigned char*)constants+1376,extra);
   if (vertex_bytes) wgpuQueueWriteBuffer(queue, p->vertices,
       p->skin ? 16ull*n*p->stride : 0, vertices, vertex_bytes);
   if (floats) wgpuQueueWriteBuffer(queue,p->coefficients,0,weights,floats*4);
