@@ -208,6 +208,12 @@ def main():
     diff.add_argument("baseline", type=Path)
     diff.add_argument("candidate", type=Path)
     diff.add_argument("--atol", type=float, default=0.0)
+    contacts = subs.add_parser("manifolds", help="compare grouped solver points from matching play inputs")
+    contacts.add_argument("baseline", type=Path)
+    contacts.add_argument("candidate", type=Path)
+    contacts.add_argument("--graph", required=True, help="graph digest key in trace provenance")
+    contacts.add_argument("--output", type=Path, required=True, help="new comparison timeline directory")
+    contacts.add_argument("--atol", type=float, default=0.0, help="absolute per-field tolerance")
     summary = subs.add_parser("summarize", help="group benchmark and sampling reports by configuration")
     summary.add_argument("reports", type=Path, nargs="+")
     play = subs.add_parser("play", help="drive a trusted adapter and check registered observations")
@@ -228,6 +234,9 @@ def main():
         return
     if args.command == "play":
         return scenarios.play(args, (*APPS, "dispatch"))
+    if args.command == "manifolds":
+        import manifolds
+        sys.exit(manifolds.compare(args))
     if args.command == "summarize":
         return parity.aggregate(args.reports)
     if args.command == "sample":

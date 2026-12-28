@@ -15,6 +15,8 @@ from transport import emit
 def play(directory, schema, setup, step, size, entry="index.html", provenance=None):
     web = Path(__file__).resolve().parents[3] / "target" / directory / "web"
     request = json.load(sys.stdin)
+    if callable(schema):
+        schema = schema(request)
     if request["start"] or request["snapshot"] is not None:
         sys.exit("browser fixtures support replay from the beginning only")
     if not (web / entry).is_file():
