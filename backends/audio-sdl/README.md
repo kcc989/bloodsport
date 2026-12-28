@@ -1,7 +1,8 @@
 # SDL2 stereo queue
 
 Install SDL2 development headers and libraries, Clang and Python 3. After
-`scripts/bootstrap.sh`, run `examples/audio-sdl/run.sh` on Linux. BLOOD can
+`scripts/bootstrap.sh`, run `examples/audio-sdl/run.sh` on Linux, or on macOS
+with the Homebrew sdl2 package. BLOOD can
 override the compiler with an absolute path. The script checks the isolated
 packages, tests dummy devices and runs a release example against SDL's disk
 driver. It verifies the captured stereo frames after the caller mutates its

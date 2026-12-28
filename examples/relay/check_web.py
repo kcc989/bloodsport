@@ -4,6 +4,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 import os
+import sys
 
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
@@ -12,9 +13,11 @@ out = Path(__file__).resolve().parents[2] / "target/relay"
 handler = partial(SimpleHTTPRequestHandler, directory=str(out / "web"))
 with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as p:
     Thread(target=server.serve_forever, daemon=True).start()
-    browser = p.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"), args=[
+    # Linux renders in software. Chrome on a Mac has no Vulkan, so it uses the real GPU.
+    args = [] if sys.platform == "darwin" else [
         "--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader",
-        "--use-angle=vulkan", "--enable-unsafe-swiftshader"])
+        "--use-angle=vulkan", "--enable-unsafe-swiftshader"]
+    browser = p.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"), args=args)
     try:
         page = browser.new_page(viewport={"width": 1000, "height": 760})
         errors = []

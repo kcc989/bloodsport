@@ -43,7 +43,8 @@ def create(folder, template, sources=ROOT):
             for file in ("Cargo.toml", "Cargo.lock", "reuse.json"):
                 shutil.copy(solver / file, folder / "solver")
     else:
-        shutil.copy(source / "lib.blood", app)
+        for file in ("lib.blood", "exports.blood"):
+            shutil.copy(source / file, app)
         prefix = "../packages/" if sources == ROOT else "../sdk/packages/"
         manifest = (source / "package.blood").read_text().replace("../../packages/", prefix)
         (app / "package.blood").write_text(manifest)

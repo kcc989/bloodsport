@@ -11,7 +11,7 @@ case "$command" in
     --diagnostics=*) command=${2-} ;;
 esac
 case "$command" in
-    api|new|check|test|run) ;;
+    api|new|check|test|run|replay|inspect) ;;
     *) exec python3 "$cli/commands.py" "$@" ;;
 esac
 
