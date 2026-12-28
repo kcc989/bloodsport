@@ -1,0 +1,248 @@
+/// `bloodsport compare --sweeps`: compares two saved sweeps of the same plan. It checks all saved
+/// evidence first, and it starts no player.
+namespace bs_cli
+
+priv const SWEEP_COMPARE_FORMAT: str = "bloodsport.sweep-compare.1"
+
+/// A saved sweep with intact evidence.
+priv struct SavedSweep {
+    sweep: Sweep,
+    /// The trials in the order of the plan.
+    trials: Vec<std.json.Value>,
+    /// The inputs of each trial.
+    inputs: Vec<Vec<str>>,
+    /// The public facts about its origin.
+    identity: std.json.Value,
+}
+
+priv fn load_sweep(folder: str, suite_path: str) -> SavedSweep needs { std.sys.Fs } fails { Problem } {
+    let is_folder = try { std.sys.Fs.stat(folder)?.kind is .Dir } catch { std.sys.IoError { .. } => false }
+    if !is_folder { fail problem("expected a local sweep directory") }
+    let suite = read_session_file(suite_path, 1 << 20)?
+    let report = read_session_file(std.path.join(folder, "report.json"), 1 << 20)?
+    let receipt = try { read_session_file(std.path.join(folder, "receipt.json"), 65536)? } catch {
+        Problem { .. } => fail problem("missing or invalid sweep receipt"),
+    }
+    let binding = try { sweep_binding(receipt)? } catch { Problem { .. } => fail problem("missing or invalid sweep receipt") }
+    let suite_digest = digest_value(suite)?
+    if text(binding, "suite_sha256") != suite_digest { fail problem("suite differs from recorded registration") }
+    if text(receipt, "evidence_sha256") != digest_value(array([binding.clone(), report.clone()]))? {
+        fail problem("missing or altered sweep evidence, re-record with the current CLI")
+    }
+    let plan = member(binding, "plan")?.to_owned()
+    let sweep = open_sweep(plan, suite)?
+    let rows = list_of(member(report, "trials")?)?
+    let expected = sweep.presets.len() * sweep.seeds.len()
+    let fresh = member(report, "fresh_baseline")?.as_bool() == Option.Some(true)
+    if rows.len() != expected || !fresh || text(report, "format") != SWEEP_FORMAT || !same(member(report, "plan")?, plan) {
+        fail problem("invalid sweep report")
+    }
+    let trials: Vec<std.json.Value> = []
+    let all_inputs: Vec<Vec<str>> = []
+    for index in 0..expected {
+        let row = rows[index]
+        let seed = sweep.seeds[index / sweep.presets.len()]
+        let preset = sweep.presets[index % sweep.presets.len()].clone()
+        let inputs: Vec<str> = [sweep.setup.clone(), preset.clone()]
+        inputs.append_move(sweep_inputs(sweep, seed))
+        check_trial(folder, sweep, row, index, seed, preset, inputs)?
+        trials.push(row.clone())
+        all_inputs.push(inputs)
+    }
+    if !same(ranking(sweep, trials)?, member(report, "ranking")?) || results_digest(trials)? != text(binding, "results_sha256") {
+        fail problem("sweep scores differ from receipt")
+    }
+    let metric = member(member(sweep.schema, "streams")?, sweep.metric)?
+    let definition: Vec<(str, std.json.Value)> = []
+    for key in ["kind", "type", "per_tick"] { definition.push((key.clone(), member(metric, key)?.to_owned())) }
+    let identity: Vec<(str, std.json.Value)> = [
+        ("receipt_sha256", word(digest_value(receipt)?)), ("timeline", words(sweep.timeline)), ("object", word(sweep.object)),
+        ("generation", count(sweep.generation)), ("metric", word(sweep.metric)), ("definition", facts(definition)),
+        ("metric_sha256", word(digest_value(metric)?)), ("revision", member(plan, "revision")?.to_owned()),
+        ("direction", member(plan, "direction")?.to_owned()),
+    ]
+    for key in ["suite_sha256", "baseline_sha256", "provenance_sha256", "adapter_sha256"] {
+        identity.push((key.clone(), member(binding, key)?.to_owned()))
+    }
+    SavedSweep { sweep, trials, inputs: all_inputs, identity: facts(identity) }
+}
+
+/// Checks one saved trial and its pictures.
+priv fn check_trial(folder: str, sweep: Sweep, row: std.json.Value, index: u64, seed: u64, preset: str, inputs: Vec<str>) needs { std.sys.Fs } fails { Problem } {
+    let keys: Vec<str> = ["seed", "preset", "inputs_sha256", "result_sha256", "value", "frames"]
+    if !row.is_object() { fail problem("invalid sweep trial") }
+    let score = member(row, "value")?
+    if !sweep.timeline.is_empty() {
+        keys.push("timeline")
+        check_public_timeline(member(row, "timeline")?, sweep, score)?
+    }
+    let frames = list_of(member(row, "frames")?)?
+    let valid = has_shape(row, keys, []) && integer_at(row, "seed") == Option.Some(seed) && text(row, "preset") == preset
+        && text(row, "inputs_sha256") == digest_value(words(inputs))? && is_digest(text(row, "result_sha256"))
+        && fits(score, stream_type(sweep.schema, sweep.metric)?) && is_small(score) && frames.len() == sweep.frames.len()
+    if !valid { fail problem("invalid trial or regenerated inputs differ") }
+    for i in 0..frames.len() {
+        let tick = sweep.frames[i]
+        let name = "${two_digits(index)}-${two_digits(tick)}.png"
+        let path = std.path.join(folder, name)
+        if !is_regular(path) { fail problem("missing or oversized sweep capture") }
+        let picture = read_picture(path, file_digest(path)?)?
+        if !same(frame_facts(picture, tick, name)?, frames[i]) { fail problem("sweep capture does not match verified frame") }
+    }
+}
+
+/// The exact difference of two numbers.
+priv fn change_of(old: std.json.Value, new: std.json.Value) -> std.json.Value fails { Problem } {
+    rounded(exact_difference(exact(new)?, exact(old)?), 1)?
+}
+
+/// The first tick with a different public field, and the first one with a different metric.
+priv fn first_differences(old: std.json.Value, new: std.json.Value, inputs: Vec<str>, metric: str) -> (std.json.Value, std.json.Value) fails { Problem } {
+    let first: std.json.Value = .Null
+    let left = list_of(member(old, "timeline")?)?
+    let right = list_of(member(new, "timeline")?)?
+    for tick in 0..std.num.min(left.len(), right.len()) {
+        let changes: Vec<(str, std.json.Value)> = []
+        let is_metric = false
+        for (key, before) in rows_of(left[tick]) {
+            let after = member(right[tick], key)?
+            if same_number(before, after) { continue }
+            is_metric = is_metric || key == metric
+            changes.push((key.clone(), facts([
+                ("baseline", before.clone()), ("candidate", after.to_owned()), ("delta", change_of(before, after)?),
+            ])))
+        }
+        if changes.is_empty() { continue }
+        let event = facts([("tick", count(tick)), ("action", word(inputs[tick])), ("changes", facts(changes))])
+        if first.is_null() { first = event.clone() }
+        if is_metric { return (first, event) }
+    }
+    (first, .Null)
+}
+
+priv fn rows_of(object: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    if object is .Object { keys, values } { for i in 0..keys.len() { out.push((keys[i].clone(), values[i].clone())) } }
+    out
+}
+
+/// The names that only one of two plans has, or null when both have the same names.
+priv fn coverage_of(old: Vec<std.json.Value>, new: Vec<std.json.Value>) -> std.json.Value {
+    let missing = [value.clone() for value in old if !holds_value(new, value)]
+    let added = [value.clone() for value in new if !holds_value(old, value)]
+    if missing.is_empty() && added.is_empty() { .Null } else { facts([("missing", array(missing)), ("added", array(added))]) }
+}
+
+priv fn holds_value(values: Vec<std.json.Value>, wanted: std.json.Value) -> bool {
+    for value in values { if same(value, wanted) { return true } }
+    false
+}
+
+/// Compares two verified sweeps. The result has no trials if the plans do not agree.
+priv fn compare_sweeps(old: SavedSweep, new: SavedSweep) -> std.json.Value fails { Problem } {
+    let presets = old.sweep.presets.clone()
+    let seeds = old.sweep.seeds.clone()
+    let new_presets = new.sweep.presets.clone()
+    let new_seeds = new.sweep.seeds.clone()
+    presets.sort()
+    seeds.sort()
+    new_presets.sort()
+    new_seeds.sort()
+    let issues: Vec<str> = []
+    let coverage: Vec<(str, std.json.Value)> = []
+    let names = coverage_of([word(name) for name in presets], [word(name) for name in new_presets])
+    let numbers = coverage_of([count(seed) for seed in seeds], [count(seed) for seed in new_seeds])
+    if !names.is_null() { coverage.push(("candidates", names)) }
+    if !numbers.is_null() { coverage.push(("seeds", numbers)) }
+    for (key, _) in coverage { issues.push(key.clone()) }
+    if text(old.identity, "metric") != text(new.identity, "metric") || text(old.identity, "metric_sha256") != text(new.identity, "metric_sha256") {
+        issues.push("metric_schema")
+    }
+    if text(old.identity, "suite_sha256") != text(new.identity, "suite_sha256") { issues.push("registration") }
+    for key in ["generation", "direction", "steps", "frames"] {
+        if !same(member(old.sweep.plan, key)?, member(new.sweep.plan, key)?) { issues.push(key.clone()) }
+    }
+    let result: Vec<(str, std.json.Value)> = [
+        ("format", word(SWEEP_COMPARE_FORMAT)), ("baseline", old.identity.clone()), ("candidate", new.identity.clone()),
+        ("incompatible", words(issues)), ("coverage", facts(coverage)),
+    ]
+    if !issues.is_empty() {
+        result.push(("status", word("incompatible")))
+        return facts(result)
+    }
+    let trials: Vec<std.json.Value> = []
+    let scores: u64 = 0
+    let observed: u64 = 0
+    let pictures: u64 = 0
+    for seed in seeds {
+        for preset in presets {
+            let (at, before) = trial_of(old, seed, preset)?
+            let (_, after) = trial_of(new, seed, preset)?
+            if text(before, "inputs_sha256") != text(after, "inputs_sha256") { fail problem("paired trial inputs differ") }
+            let left = list_of(member(before, "frames")?)?
+            let right = list_of(member(after, "frames")?)?
+            let frames: Vec<std.json.Value> = []
+            for i in 0..left.len() {
+                let changed = !same(member(left[i], "size")?, member(right[i], "size")?) || text(left[i], "rgba_sha256") != text(right[i], "rgba_sha256")
+                if changed { pictures += 1 }
+                frames.push(facts([
+                    ("tick", member(left[i], "tick")?.to_owned()), ("baseline", left[i].clone()), ("candidate", right[i].clone()),
+                    ("changed", .Bool { value: changed }),
+                ]))
+            }
+            let was = member(before, "value")?
+            let is_now = member(after, "value")?
+            let differs = text(before, "result_sha256") != text(after, "result_sha256")
+            if !same_number(was, is_now) { scores += 1 }
+            if differs { observed += 1 }
+            let row: Vec<(str, std.json.Value)> = [
+                ("seed", count(seed)), ("preset", word(preset)), ("inputs_sha256", member(before, "inputs_sha256")?.to_owned()),
+                ("baseline", was.to_owned()), ("candidate", is_now.to_owned()), ("delta", change_of(was, is_now)?),
+                ("observation_changed", .Bool { value: differs }), ("frames", array(frames)),
+            ]
+            if !old.sweep.timeline.is_empty() {
+                let (first, first_metric) = first_differences(before, after, old.inputs[at], old.sweep.metric)?
+                row.append_move([("first_public", first), ("first_metric", first_metric)])
+            }
+            trials.push(facts(row))
+        }
+    }
+    let means: Vec<std.json.Value> = []
+    for preset in presets {
+        let was = exact_of(trials, preset, "baseline")?
+        let is_now = exact_of(trials, preset, "candidate")?
+        means.push(facts([
+            ("preset", word(preset)), ("baseline", rounded(was, seeds.len())?), ("candidate", rounded(is_now, seeds.len())?),
+            ("delta", rounded(exact_difference(is_now, was), seeds.len())?),
+        ]))
+    }
+    let status = if scores > 0 { "metric_changed" } else if observed > 0 { "observations_changed" } else if pictures > 0 { "frames_changed" } else { "equal" }
+    result.append_move([
+        ("status", word(status)), ("changed_scores", count(scores)), ("changed_observations", count(observed)),
+        ("changed_frames", count(pictures)), ("means", array(means)), ("trials", array(trials)),
+    ])
+    facts(result)
+}
+
+/// The place and the row of one trial.
+priv fn trial_of(saved: SavedSweep, seed: u64, preset: str) -> (u64, std.json.Value) fails { Problem } {
+    for i in 0..saved.trials.len() {
+        if integer_at(saved.trials[i], "seed") == Option.Some(seed) && text(saved.trials[i], "preset") == preset { return (i, saved.trials[i].clone()) }
+    }
+    fail problem("trial absent from sweep")
+}
+
+/// Prints the comparison of the sweeps `folders`, which have the registrations `suites`. A difference
+/// gives status 1.
+priv fn show_sweep_comparison(folders: (str, str), suites: (str, str), output: Option<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    let (old, new) = folders
+    let (old_suite, new_suite) = suites
+    let result = compare_sweeps(load_sweep(old, old_suite)?, load_sweep(new, new_suite)?)?
+    let line = canonical(with_member(result, "sha256", word(digest_value(result)?)))
+    if output is .Some(folder) {
+        make_private_folder(folder)?
+        save_new(std.path.join(folder, "comparison.json"), "$line\n")?
+    }
+    say(line)?
+    if text(result, "status") != "equal" { fail negative() }
+}

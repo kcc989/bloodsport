@@ -137,16 +137,6 @@ def main():
     run.add_argument("--adapter", type=Path, help="trusted external v2 program")
     for command in (run, build, bench, explore, repro):
         command.add_argument("--isolated", action="store_true", help="stage declared project sources")
-    compare = subs.add_parser("compare")
-    compare.add_argument("--sweeps", nargs=2, type=Path, required=True, metavar=("OLD_SUITE", "NEW_SUITE"),
-                         help="verify two saved sweep directories against their registrations")
-    compare.add_argument("--channel-tolerance", type=int, default=0)
-    compare.add_argument("--edge-tolerance", type=int, default=0, help="bounded RGB edge allowance, 1..8")
-    compare.add_argument("--mask", type=Path, help="binary grayscale PNG, white includes")
-    compare.add_argument("--output", type=Path, help="new directory for diagnostics")
-    compare.add_argument("baseline", type=Path)
-    compare.add_argument("candidate", type=Path)
-
     rewind = subs.add_parser("rewind", help="persist and verify a trusted local physics save")
     rewind.add_argument("--project", type=Path, required=True)
     rewind.add_argument("--build", type=Path, required=True, help="trusted build output folder")
@@ -169,22 +159,6 @@ def main():
     diagnosis.add_argument("--pixels", action="store_true", help="render and compare both host checkpoint frames")
     diagnosis.add_argument("--inputs", type=Path, required=True, help="shared JSON array")
     diagnosis.add_argument("--output", type=Path, required=True, help="new report and checkpoint directory")
-    record_cmd = subs.add_parser("record", help="drive a trusted interactive player over local JSON lines")
-    record_cmd.add_argument("--adapter", type=Path, required=True)
-    record_cmd.add_argument("--suite", type=Path, required=True)
-    record_cmd.add_argument("--output", type=Path, required=True)
-    record_cmd.add_argument("--breakpoint", help="end after the first matching JSON assertion without tick")
-    record_cmd.add_argument("--fps", type=int, choices=(30, 60), help="pace the suite's registered sequence")
-    record_cmd.add_argument("--frames", type=int, help="request 1..64 application frames with --fps")
-    record_cmd.add_argument("--require-cadence", action="store_true",
-                            help="fail if any requested slot is late, missing or repeats pixels")
-    record_cmd.add_argument("--pipeline", type=int, choices=(2,3,4), help="bounded in-flight player requests")
-    record_cmd.add_argument("--offline", action="store_true", help="run a fixed sequence without pacing")
-    record_cmd.add_argument("--inputs", type=Path, help="JSON array of registered action names")
-    record_cmd.add_argument("--allow-tuning", action="store_true", help="allow registered interactive presets")
-    record_cmd.add_argument("--sweep", type=Path, help="compare a bounded preset plan or recheck its receipt")
-    record_cmd.add_argument("--private-traces", action="store_true", help="retain full local sweep replay traces")
-    record_cmd.add_argument("--name", default="session")
     reduce = subs.add_parser("reduce", help="reduce a native assertion or paired public sweep divergence")
     source = reduce.add_mutually_exclusive_group(required=True)
     source.add_argument("--bundle", type=Path)
@@ -225,11 +199,6 @@ def dispatch(args, parser):
         import discovery
         print(json.dumps(discovery.guide(args)))
         return
-    if args.command == "record":
-        if args.sweep:
-            import sweep
-            return sweep.run(args)
-        raise ValueError("start this command through tools/cli/bloodsport")
     if args.command == "reduce":
         if args.group_budget is not None and args.batch_limit is None:
             raise ValueError("--group-budget requires --batch-limit")
@@ -311,9 +280,6 @@ def dispatch(args, parser):
                                   path.name for path in Path(__file__).with_name("renderers").iterdir()
                                   if path.is_file() and not path.suffix))))
         return
-    if args.command == "compare":
-        import sweep_compare
-        sys.exit(sweep_compare.run(args))
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         cwd = getattr(args, "project", None)

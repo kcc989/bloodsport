@@ -143,17 +143,3 @@ def compare(left, right):
               "frames_changed" if pixels else "equal")
     return dict(result, status=status, changed_scores=changed, changed_observations=observations,
                 changed_frames=pixels, means=means, trials=trials)
-
-
-def run(args):
-    if args.mask or args.edge_tolerance or args.channel_tolerance:
-        raise ValueError("sweep comparison requires exact frame digests")
-    left, right = args.sweeps
-    result = compare(load(args.baseline, left), load(args.candidate, right))
-    result["sha256"] = sha(result)
-    text = canonical(result)
-    if args.output:
-        args.output.mkdir(mode=0o700)
-        (args.output / "comparison.json").write_text(text + "\n")
-    print(text)
-    return int(result["status"] != "equal")

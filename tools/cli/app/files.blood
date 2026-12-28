@@ -89,6 +89,11 @@ priv fn make_folder(path: str) needs { std.sys.Fs } fails { Problem } {
     try { std.sys.Fs.make_dir_all(path)? } catch { e => fail unusable(e) }
 }
 
+/// A new folder that only its owner can open.
+priv fn make_private_folder(path: str) needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.create_dir_mode(path, 0x1c0)? } catch { e => fail unusable(e) }
+}
+
 /// Writes a new file in `folder`, and creates the folder first if it is not there.
 priv fn save_new_in(folder: str, name: str, content: str) needs { std.sys.Fs } fails { Problem } {
     try { std.sys.Fs.make_dir_all(folder)? } catch { e => fail unusable(e) }

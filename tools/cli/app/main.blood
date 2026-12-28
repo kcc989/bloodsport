@@ -195,9 +195,9 @@ priv enum Verb {
         inputs: Option<str>,
         @cli.Command(help: "Allow the registered presets")
         allow_tuning: bool,
-        @cli.Command(help: "Compare the presets of a plan, or check its receipt (Python)")
+        @cli.Command(help: "Compare the presets of a plan, or check its receipt")
         sweep: Option<str>,
-        @cli.Command(help: "Keep the full local traces of a sweep (Python)")
+        @cli.Command(help: "Keep the full local traces of a sweep")
         private_traces: bool,
         @cli.Command(help: "Name of the new scenario", default: "session")
         name: str,
@@ -255,8 +255,8 @@ priv enum Verb {
         mask: Option<str>,
         @cli.Command(help: "New folder for the report and the pictures of the differences", value_name: "NEW")
         output: Option<str>,
-        @cli.Command(help: "Verify and compare two saved sweeps instead (Python)", value_name: "OLD NEW")
-        sweeps: Option<str>,
+        @cli.Command(help: "Verify and compare two saved sweeps instead, with their suites", value_name: "OLD.json NEW.json")
+        sweeps: Vec<str>,
     },
     /// Compare sampled inputs and state at every tick
     Diff {
@@ -482,8 +482,7 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
         .Describe { project } => project.is_some(),
         .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
         .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
-        .Inspect { .. } | .ExportSession { .. } | .Manifolds { .. } | .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => true,
-        .Record { sweep, .. } => sweep.is_none(),
+        .Inspect { .. } | .ExportSession { .. } | .Manifolds { .. } | .Schema { .. } | .Sample { .. } | .Record { .. } | .Capture { .. } | .Compare { .. } => true,
         .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
         .Doctor { .. } | .Build { .. } | .Bench { .. } | .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
     }
@@ -713,11 +712,19 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             adapter: adapter.clone(), backend: backend.clone(), inputs: inputs.clone(), output: output.clone(),
         })?),
         .Record {
-            adapter, suite, output, breakpoint, fps, frames, require_cadence, pipeline, offline, inputs, allow_tuning, private_traces,
-            name: label, ..
+            adapter, suite, output, breakpoint, fps, frames, require_cadence, pipeline, offline, inputs, allow_tuning, sweep, private_traces,
+            name: label,
         } => {
             if fps is .Some(rate) { if rate != 30 && rate != 60 { fail misuse("use --fps 30 or --fps 60") } }
             if pipeline is .Some(depth) { if depth < 2 || depth > 4 { fail misuse("use --pipeline 2, 3 or 4") } }
+            if sweep is .Some(plan) {
+                let mixed = label != "session" || breakpoint.is_some() || fps.is_some() || frames.is_some() || require_cadence
+                    || pipeline.is_some() || offline || inputs.is_some()
+                if !allow_tuning || mixed { fail problem("use --sweep with --allow-tuning and no other recording mode") }
+                return .Some(record_sweep(SweepOptions {
+                    adapter: adapter.clone(), suite: suite.clone(), plan: plan.clone(), output: output.clone(), private_traces,
+                })?)
+            }
             if private_traces { fail problem("--private-traces requires --sweep") }
             record_session(RecordOptions {
                 adapter: adapter.clone(), suite: suite.clone(), output: output.clone(), name: label.clone(),
@@ -745,7 +752,13 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
                 renderer: renderer.clone(), backend: wanted, inputs: inputs.clone(), output: output.clone(), least: min_unique,
             })?)
         },
-        .Compare { baseline, candidate, channel_tolerance, edge_tolerance, mask, output, .. } => {
+        .Compare { baseline, candidate, channel_tolerance, edge_tolerance, mask, output, sweeps } => {
+            if !sweeps.is_empty() {
+                if sweeps.len() != 2 { fail misuse("use --sweeps OLD.json NEW.json") }
+                if mask.is_some() || edge_tolerance != 0 || channel_tolerance != 0 { fail problem("sweep comparison requires exact frame digests") }
+                show_sweep_comparison((baseline.clone(), candidate.clone()), (sweeps[0].clone(), sweeps[1].clone()), output)?
+                return .None
+            }
             compare_captures(CompareOptions {
                 baseline: baseline.clone(), candidate: candidate.clone(), tolerance: channel_tolerance, edge: edge_tolerance,
                 mask: mask.clone(), output: output.clone(),
@@ -895,10 +908,21 @@ priv const PYTHON: u8 = 3
 /// Tells the launcher which program has a command. A refused line belongs here: this program
 /// then prints the usage.
 priv fn route(args: Vec<str>) -> u8 needs { std.sys.Fs } {
-    // This option takes two values, which the command line of this program cannot describe.
-    if (args.contains("reduce") || args.contains("compare")) && args.contains("--sweeps") { return PYTHON }
-    let options = try { cli.parse<Options>(args)? } catch { cli.Usage { .. } => return 0 }
+    if args.contains("reduce") && args.contains("--sweeps") { return PYTHON }
+    let options = try { cli.parse<Options>(paired(args))? } catch { cli.Usage { .. } => return 0 }
     if is_moved(options.command) { 0 } else { PYTHON }
+}
+
+/// `--sweeps` takes two values. The parser takes one for each option, so each value gets its own.
+priv fn paired(args: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let since: Option<u64> = .None
+    for i in 0..args.len() {
+        if since == Option.Some(1) { out.push("--sweeps") }
+        out.push(args[i].clone())
+        since = if args[i] == "--sweeps" { .Some(0) } else if since is .Some(passed) { .Some(passed + 1) } else { .None }
+    }
+    out
 }
 
 pub fn main() -> u8 {
@@ -906,7 +930,7 @@ pub fn main() -> u8 {
         let args = std.os.args()
         if args.len() > 0 && args[0] == "--route" { return route(args.slice(1, args.len())) }
         try {
-            let options = cli.parse<Options>(args)?
+            let options = cli.parse<Options>(paired(args))?
             run(options)?
         } catch {
             std.sys.IoError { path, kind } => {

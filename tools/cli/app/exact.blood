@@ -1,0 +1,59 @@
+/// Sums and means of decimal numbers without rounding. Only the final result is rounded, so the
+/// order of the terms does not change it.
+namespace bs_cli
+
+/// The number `digits` / 10^`places`.
+priv struct Exact { digits: std.bigint.BigInt, places: u64 = 0 }
+
+priv fn ten_to(power: u64) -> std.bigint.BigInt { std.bigint.BigInt.from_u64(10).pow(power.to_u32()) }
+
+/// The number that the canonical text of `value` shows.
+priv fn exact(value: std.json.Value) -> Exact fails { Problem } {
+    let source = canonical(value)
+    let wrong = "expected a number"
+    if !value.is_number() { fail problem(wrong) }
+    let digits = ""
+    let places: i64 = 0
+    let after_point = false
+    let i: u64 = 0
+    while i < source.len() && source.byte(i) != 'e' {
+        if source.byte(i) == '.' { after_point = true } else {
+            digits.push(source[i..(i + 1)])
+            if after_point { places += 1 }
+        }
+        i += 1
+    }
+    if i < source.len() {
+        let power = std.text.replace(source[(i + 1)..source.len()].clone(), "+", "")
+        places -= std.num.parse_i64(power) ?? 0
+    }
+    if places > 400 || places < -400 { fail problem(wrong) }
+    let whole = try { std.bigint.BigInt.parse(digits)? } catch { std.Malformed { .. } => fail problem(wrong) }
+    if places >= 0 { Exact { digits: whole, places: places.to_u64() } }
+    else { Exact { digits: whole.mul(ten_to((0 - places).to_u64())) } }
+}
+
+priv fn exact_sum(left: Exact, right: Exact) -> Exact {
+    let places = std.num.max(left.places, right.places)
+    Exact { digits: left.digits.mul(ten_to(places - left.places)).add(right.digits.mul(ten_to(places - right.places))), places }
+}
+
+priv fn exact_difference(from: Exact, take: Exact) -> Exact {
+    exact_sum(from, Exact { digits: take.digits.neg(), places: take.places })
+}
+
+/// `number` / `parts` as the nearest floating point number.
+priv fn rounded(number: Exact, parts: u64) -> std.json.Value fails { Problem } {
+    if number.digits.is_zero() { return parse("0.0")? }
+    let divisor = ten_to(number.places).mul(std.bigint.BigInt.from_u64(parts))
+    let size = number.digits.abs()
+    // Each digit has more than 3 bits. This leaves at least 30 digits in the quotient.
+    let shift = 30 + divisor.bit_len() / 3
+    let (quotient, rest) = try { size.mul(ten_to(shift)).div_rem(divisor)? } catch {
+        std.DivByZero { .. } => fail problem("expected one or more numbers"),
+    }
+    // The last digit keeps a remainder, so that a tie does not round the wrong way.
+    let last = if rest.is_zero() { "0" } else { "1" }
+    let sign = if number.digits.is_neg() { "-" } else { "" }
+    parse("$sign${quotient.to_str()}${last}e-${shift + 1}")?
+}
