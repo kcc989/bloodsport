@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+body{background:#11162d;color:#fdf0ce;font:18px system-ui;max-width:864px;margin:5vh auto}
+canvas{width:100%;image-rendering:pixelated;display:block;margin:24px 0}
+canvas:focus{outline:2px solid #4beab0}
+button{padding:10px;border:0;background:#e8c6ac;color:#11162d}
+</style>
+<h1>Night Rail</h1>
+<output id="status">Preparing the harbour…</output>
+<canvas width="108" height="54"></canvas>
+<script>
+async function prepare(wasm, palette) {
+  const {instance:{exports:app}}=await WebAssembly.instantiate(Uint8Array.from(atob(wasm),c=>c.charCodeAt(0)),{});
+  app.__wasm_call_ctors();
+  const input=app.blood_alloc(40,1), output=app.blood_alloc(5836,1);
+  const ctx=document.querySelector("canvas").getContext("2d");
+  const image=ctx.createImageData(108,54);
+  function frame(keys) {
+    new Uint8Array(app.memory.buffer,input,40).set(keys);
+    if(app.rail_view(input,keys.length,output,5836)!==1) throw Error("Rejected rail inputs");
+    return new Uint8Array(app.memory.buffer,output,5836);
+  }
+  window.drawRail=([title, keys])=>{
+    const row=frame(keys);
+    for(let i=0;i<108*54;i++){
+      const j=row[i+4]*3;
+      image.data.set([palette[j],palette[j+1],palette[j+2],255],4*i);
+    }
+    ctx.putImageData(image,0,0);
+    document.title=document.querySelector("#status").value=title;
+  };
+  window.railRows=keys=>keys.map((_,i)=>btoa(String.fromCharCode(...frame(keys.slice(0,i+1)))));
+}
+</script>

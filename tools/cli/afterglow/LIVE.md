@@ -93,19 +93,21 @@ Refocus before pressing Enter to start a new take.
 
 ## Use the recorder in another adapter
 
-`actions.py` has no studio or window dependencies. Declare the action
+[`recording.actions`](../recording/actions.py) works without a window. Put `tools/cli` on the Python path. Declare the action
 names, clock and upper tick bound. Supply only the platform event kind,
 scancode and monotonic timestamp for your focused host. The host is
 responsible for checking activation and cancelling on uncertainty.
 
 ```python
-from actions import Map, Recorder
+from recording.actions import Map, Recorder
 
 mapping = Map("editor.2", {"select": "ArrowLeft", "drag": "ArrowUp"},
               rate=30, ticks=90)
 take = Recorder(mapping)
-for kind, code, ns in focused_events:
-    take.event(kind, code, ns)
+for batch in focused_batches:
+    for kind, code, ns in batch:
+        take.event(kind, code, ns)
+    verify_focus()  # Raise on uncertain activation, even on the stop batch.
     if take.stop is not None:
         events = mapping.validate(take.record())
         break

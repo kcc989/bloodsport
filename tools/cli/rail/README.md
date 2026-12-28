@@ -1,5 +1,7 @@
 # Night Rail
 
+[Drive the shuttle in SDL or Chromium and replay a take](PANEL.md).
+
 Build an independent Blood workspace and inspect a six-input trip. The app
 controls the signal, advances its own clock and paints each frame in Blood.
 This example runs offline on the CPU. Each image represents one input.

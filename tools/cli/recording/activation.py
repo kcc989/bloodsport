@@ -16,7 +16,7 @@ def activation():
     display = c.c_void_p(x.XOpenDisplay(None))
     if not display:
         raise ValueError("X11 activation check unavailable")
-    token = "Afterglow-" + secrets.token_hex(12)
+    token = "Bloodsport-" + secrets.token_hex(12)
     target = None
     event = (c.c_long * 24)()
 

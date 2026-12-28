@@ -2,27 +2,24 @@
 import argparse
 import base64
 import ctypes as c
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
-from threading import Thread
-import time
 
-from playwright.sync_api import Error as BrowserError, sync_playwright
+from playwright.sync_api import Error as BrowserError
 
 import tape
-import actions
-from activation import activation
 from record import sha, write
 from tape import require
 
 HERE = Path(__file__).resolve().parent
-PLATFORM = HERE.parents[2] / "backends"
+sys.path.insert(1, str(HERE.parent))
+from recording import actions, surfaces
+
 READY = "Afterglow | Enter to record | Escape to cancel"
 FULL = "Afterglow | Take full | Enter to save"
 DEFAULT = {"jump": "Space", "mark": "ArrowRight"}
@@ -44,144 +41,59 @@ def project(mapping, data):
 
 
 def drive(mapping, poll, draw, verify=None):
-    take = actions.Recorder(mapping)
     labels = {name: key for key, code in actions.CODES.items() if (name := mapping.codes.get(code))}
     active = f"Afterglow | {labels['jump']} to jump | {labels['mark']} to mark | Enter to stop"
-    deadline = time.monotonic()+120
-    previous = None
-    while time.monotonic() < deadline:
-        messages, now, focused = poll()
-        for event in messages:
-            take.event(*event)
-        if take.start is not None:
-            require(focused, "cancelled on uncertain focus")
-            if verify:
-                verify()
-        position = take.tick(take.stop if take.stop is not None else now)
-        title = READY if take.start is None else FULL if position >= 120 else active
-        current = (title, position, len(take.events))
-        if current != previous:
-            changed = previous is None or previous[2] != current[2]
-            draw(title, min(position, 119), tape.expand(project(mapping, take.record())) if changed else None)
-            previous = current
-        if take.stop is not None:
-            return take
-        time.sleep(.008)
-    raise ValueError("recording timed out")
+
+    def preview(title, tick, data):
+        draw(title, tick, tape.expand(project(mapping, data)) if data is not None else None)
+
+    return surfaces.drive(mapping, poll, preview, (READY, active, FULL), verify)
 
 
 def native(tmp, mapping):
-    source = PLATFORM / "platform-native"
-    lib = tmp / "preview.so"
-    subprocess.run(["clang", "-std=c23", "-shared", "-fPIC", "-O2", "-I", source, "-I", tmp,
-                    HERE / "preview.c", source / "window.c", "-lSDL2", tmp / "libtrace.so",
-                    "-o", lib], check=True, timeout=45)
-    host = c.CDLL(str(lib))
-    host.bs_window_now_ns.restype = host.bs_window_poll.restype = c.c_uint64
-    host.motion_data.restype = host.impact_data.restype = c.c_void_p
-    window = host.bs_window_create(600, 180, 0)
-    require(window, "SDL window creation failed")
-    words = (c.c_int32 * 5)()
-    metrics = (c.c_int32 * 12)()
+    with surfaces.sdl(tmp, mapping, HERE/"preview.c", (600, 180), [tmp/"libtrace.so"]) as window:
+        host, ident, poll, set_title = window
+        host.motion_data.restype = host.impact_data.restype = c.c_void_p
 
-    def poll():
-        messages = []
-        for _ in range(512):
-            stamp = host.bs_window_poll(window, words, 5)
-            if not stamp:
-                break
-            if words[0] in (4, 7) or (words[0] in (1, 2) and (words[1] in (40, 41) or words[1] in mapping.codes)):
-                messages.append((words[0], words[1], stamp-1))
-        else:
-            raise ValueError("input overflow")
-        focused = host.bs_window_metrics(window, metrics, 12) and metrics[9] and not host.bs_window_suspended(window)
-        return messages, host.bs_window_now_ns(), focused
+        def draw(title, tick, keys):
+            status = host.preview(ident, bytes(keys) if keys is not None else None, tick, int(keys is not None))
+            require(status == 1, "unsupported motion" if status < 0 else "preview unavailable")
+            set_title(title)
 
-    def draw(title, tick, keys):
-        status = host.preview(window, bytes(keys) if keys is not None else None, tick, int(keys is not None))
-        require(status == 1, "unsupported motion" if status < 0 else "preview unavailable")
-        require(host.bs_window_title(window, title.encode(), len(title)), "window title failed")
-
-    try:
         take = drive(mapping, poll, draw)
         return take, (c.string_at(host.motion_data(), 5760), c.string_at(host.impact_data(), 38400))
-    finally:
-        host.bs_window_close(window)
 
 
 def web(tmp, mapping):
     site = tmp / "web"
-    shutil.copyfile(PLATFORM / "platform-web/host.js", site / "host.js")
     js = site / "studio.js"
     code = js.read_text().replace('if(+$("jump").value<120) tape[+$("jump").value]=1;',
                                   "tape.set(window.heldKeys);")
     code = code.replace("window.studio={", """window.studio={simulate,
         raw:()=>[bytes(rows,5760),bytes(pcm,38400)].map(a=>btoa(String.fromCharCode(...a))),""")
     js.write_text(code)
-    with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=site)) as server, \
-            activation() as (token, verify), sync_playwright() as pw:
-        Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            client = pw.chromium.launch(headless=False,
-                executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
-                args=["--class=" + token, "--ozone-platform=x11", "--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader",
-                      "--use-angle=vulkan", "--enable-unsafe-swiftshader"])
-            page = client.new_page()
-            page.add_init_script("window.heldKeys=Array(120).fill(0)")
-            page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.wait_for_function("!!window.studio")
-            # Attach after navigation so real X11 transfers can reach Chromium.
-            session = page.context.new_cdp_session(page)
-            session.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
-            page.evaluate("""async keyCodes => {
-              const {attach,Kind}=await import('./host.js');
-              document.querySelectorAll('nav,section,footer').forEach(e=>e.style.display='none');
-              document.querySelectorAll('button,input,select').forEach(e=>e.disabled=true);
-              const canvas=document.querySelector('canvas');
-              canvas.tabIndex=0;
-              const cancel=document.createElement("button");
-              cancel.textContent="Cancel take";
-              canvas.after(cancel);
-              cancel.onclick=()=>queue.push([Kind.Down,41,Number(detach.nowNs())]);
-              const queue=[];
-              let overflow=false;
-              // Preserve creation time even when software rendering stalls JS delivery.
-              let keyNs=0;
-              for (const type of ["keydown","keyup"]) canvas.addEventListener(type, e=>{
-                if (keyCodes.includes(e.code)) keyNs=Math.round(e.timeStamp*1e6);
-              },{capture:true});
-              const detach=attach(canvas, m=>{
-                if (![Kind.Down,Kind.Up,Kind.Blur].includes(m.kind)) return;
-                if (queue.length===128) { overflow=true; return; }
-                queue.push([m.kind,m.a,m.kind===Kind.Blur ? Number(m.t_ns) : keyNs]);
-              },null,{manageSize:false,keyCodes});
-              window.pollTake=()=>{
-                const focused=detach.refreshFocus();
-                return overflow ? null : [queue.splice(0),Number(detach.nowNs()),focused];
-              };
-              canvas.focus();
-            }""", mapping.keys)
 
-            def poll():
-                result = page.evaluate("pollTake()")
-                require(result is not None, "input overflow")
-                return result
+    def setup(page, url):
+        page.add_init_script("window.heldKeys=Array(120).fill(0)")
+        page.goto(url)
+        page.wait_for_function("!!window.studio")
+        page.evaluate("""() => {
+          document.querySelectorAll('nav,section,footer').forEach(e=>e.style.display='none');
+          document.querySelectorAll('button,input,select').forEach(e=>e.disabled=true);
+        }""")
 
-            def draw(title, tick, keys):
-                page.evaluate("""async ([title,tick,keys])=>{
-                  await studio.wait();
-                  if(keys){ window.heldKeys=keys; studio.simulate(); }
-                  studio.draw(tick);
-                  document.querySelector('#state').value=document.title=title;
-                }""", [title, tick, None if keys is None else list(keys)])
-
-            take = drive(mapping, poll, draw, verify)
-            raw = tuple(base64.b64decode(v, validate=True) for v in page.evaluate("studio.raw()"))
-            page.evaluate("studio.close()")
-            client.close()
-            return take, raw
-        finally:
-            server.shutdown()
+    with surfaces.chromium(site, mapping, setup, gpu=True) as (page, poll, verify):
+        def draw(title, tick, keys):
+            page.evaluate("""async ([title,tick,keys])=>{
+              await studio.wait();
+              if(keys){ window.heldKeys=keys; studio.simulate(); }
+              studio.draw(tick);
+              document.querySelector('#state').value=document.title=title;
+            }""", [title, tick, None if keys is None else list(keys)])
+        take = drive(mapping, poll, draw, verify)
+        raw = tuple(base64.b64decode(v, validate=True) for v in page.evaluate("studio.raw()"))
+        page.evaluate("studio.close()")
+        return take, raw
 
 
 def capture(app, dest, host, mapping):

@@ -1,0 +1,24 @@
+namespace rail
+
+/// Redraw a bounded prefix with the same world and painter as the CLI app.
+@export("rail_view")
+pub fn view(inputs: [u8], mut output: [u8]) -> u32 {
+    if inputs.len() > 40 || output.len() != 5836 { return 0 }
+    let train = start()
+    let green = false
+    for i in 0..inputs.len() {
+        let action = inputs[i]
+        if action > 3 { return 0 }
+        green = action == 1 || action == 3
+        let elapsed: u32 = if action >= 2 { 0 } else { 100 }
+        let dropped = advance(mut train, Input { elapsed_ms: elapsed, green })
+        if dropped != 0 { return 0 }
+    }
+    output[0] = train.block.to_u8()
+    output[1] = train.stops.to_u8()
+    output[2] = if train.returning { 1 } else { 0 }
+    output[3] = if green { 1 } else { 0 }
+    let frame = pixels(train.block, green)
+    for i in 0..frame.len() { output[i+4] = frame[i].to_u8() }
+    1
+}

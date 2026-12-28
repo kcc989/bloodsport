@@ -1,21 +1,15 @@
 """Run python3 test_live_tape.py PATH_TO_BUILT_STUDIO. Uses private Xvfb, no screen capture."""
-import ctypes as c
 import json
-import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
-from unittest.mock import patch
 
 import live
+from recording.window_test import exercise
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "players"))
-from launch_window import private_display
 
 APP = None
 
@@ -137,76 +131,12 @@ class Interaction(unittest.TestCase):
                 self.interact(host, lose_focus=True)
 
     def interact(self, host, lose_focus=False):
-        with patch.dict(os.environ), private_display() as display:
-            flags = ["--bindings", HERE/"arrows.json"] if host == "native" else []
-            proc = subprocess.Popen([sys.executable, HERE/"live.py", APP, self.result, "--host", host, *flags])
-            x, xt = c.CDLL("libX11.so.6"), c.CDLL("libXtst.so.6")
-            x.XOpenDisplay.restype = c.c_void_p
-            # Prevent Xlib's default process exit from bypassing display cleanup.
-            handler = c.CFUNCTYPE(c.c_int, c.c_void_p, c.c_void_p)(lambda *_: 0)
-            x.XSetErrorHandler.restype = c.c_void_p
-            previous = x.XSetErrorHandler(handler)
-            d = c.c_void_p(x.XOpenDisplay(display.encode()))
-            try:
-                self.assertTrue(d)
-                deadline = time.monotonic()+15
-                while time.monotonic() < deadline:
-                    listing = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True, timeout=3)
-                    found = re.search(r'(0x[0-9a-f]+) "Afterglow \| Enter to record', listing)
-                    if found:
-                        break
-                    self.assertIsNone(proc.poll())
-                    time.sleep(.03)
-                self.assertTrue(found)
-                window = int(found[1], 16)
-                root = x.XDefaultRootWindow(d)
-                target = x.XCreateSimpleWindow(d, root, 0, 0, 40, 40, 0, 0, 0)
-                x.XMapWindow(d, target)
-                for focus in (window, target, window):
-                    x.XSetInputFocus(d, focus, 2, 0)
-                    x.XSync(d, 0)
-                    time.sleep(.09)
-
-                def key_event(key, state):
-                    code = x.XKeysymToKeycode(d, key)
-                    xt.XTestFakeKeyEvent(d, code, state, 0)
-                    x.XSync(d, 0)
-
-                key_event(0xff0d, 1)
-                key_event(0xff0d, 0)
-                deadline = time.monotonic()+6
-                while " to jump | " not in subprocess.check_output(
-                        ["xwininfo", "-root", "-tree"], text=True, timeout=3):
-                    self.assertLess(time.monotonic(), deadline)
-                    time.sleep(.03)
-                commands = [(0x71,.02)]
-                if not lose_focus:
-                    jump, mark = (0xff52, 0xff51) if flags else (0x20, 0xff53)
-                    commands.extend([(jump,.11), (mark,.11), (0xff0d,.02)])
-                for key, delay in commands:
-                    key_event(key, 1)
-                    time.sleep(delay)
-                    key_event(key, 0)
-                    time.sleep(.16)
-                if lose_focus:
-                    if lose_focus == "tab":
-                        # Move keyboard focus from the canvas to the next control.
-                        key_event(0xff09, 1)
-                        key_event(0xff09, 0)
-                    else:
-                        x.XSetInputFocus(d, target, 2, 0)
-                        x.XSync(d, 0)
-                    self.assertEqual(proc.wait(timeout=12), 1)
-                    self.assertFalse(self.result.exists())
-                    return
-                self.assertEqual(proc.wait(timeout=100), 0)
-            finally:
-                if d:
-                    x.XCloseDisplay(d)
-                x.XSetErrorHandler(c.c_void_p(previous))
-                if proc.poll() is None:
-                    proc.terminate()
-                    proc.wait(timeout=5)
+        flags = ["--bindings", HERE/"arrows.json"] if host == "native" else []
+        jump, mark = (0xff52, 0xff51) if flags else (0x20, 0xff53)
+        exercise(self, [sys.executable, HERE/"live.py", APP, self.result, "--host", host, *flags],
+                 self.result, "Afterglow", " to jump | ", [(jump,.11),(mark,.11)], lose_focus)
+        if lose_focus:
+            return
         self.verify(host)
 
 
