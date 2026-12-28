@@ -18,6 +18,7 @@ pub fn render_app(mut out: [f32]) -> bool {
     if !m.route(low, 1) || !m.place(high, .Some(other)) { return false }
     let .Some(delay) = bloodsport.audio.delay(20.0, 0.4) else { return false }
     let buses: Vec<audio.Buffer> = [audio.Buffer.silent(48000, 512), audio.Buffer.silent(48000, 512)]
+    let .Some(filter) = bloodsport.audio.bus_filter(48000, .LowPass, 1600.0, 0.707) else { return false }
     let source = low
     for i in 0..8 {
         if i == 1 {
@@ -29,13 +30,38 @@ pub fn render_app(mut out: [f32]) -> bool {
         let side: f32 = if i < 4 { 1.0 } else { -1.0 }
         let listener = bloodsport.audio.Listener { right: bloodsport.audio.Position { x: side } }
         let moving = bloodsport.audio.Emitter { position: bloodsport.audio.Position { x: -1.0-i.to_f32() } }
+        if i >= 4 {
+            moving.forward = bloodsport.audio.Position { x: -1.0 }
+            moving.rear_gain = 0.25
+            moving.attenuation = .Linear(10.0)
+        }
         if !m.listen(listener) || !m.place(source, .Some(moving)) { return false }
         for j in 0..1024 {
             buses[0].samples[j] = 0.0
             buses[1].samples[j] = 0.0
         }
         if !m.mix_buses(i*512, mut buses) || !delay.process(mut buses[1], 0.5) { return false }
+        if i == 4 && !filter.tune(700.0, 0.707) { return false }
+        if !filter.process(mut buses[1], if i >= 4 { 1.0 } else { 0.0 }) { return false }
         for j in 0..1024 { out[i*1024+j] = buses[0].samples[j] + buses[1].samples[j] }
     }
     true
+}
+
+priv fn measure_effects() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(f) = bloodsport.audio.bus_filter(48000, .LowPass, 2000.0, 0.707) else { assert false; return }
+    let .Some(d) = bloodsport.audio.delay(40.0, 0.25) else { assert false; return }
+    let b = audio.Buffer.silent(48000, 128)
+    let before = std.perf.heap_allocs()
+    let t = std.perf.now_ns()
+    for i in 0..10000 {
+        for j in 0..256 { b.samples[j] = 0.0 }
+        b.samples[0] = 0.25
+        assert f.tune(1000.0 + (i%100).to_f32(), 0.707)
+        assert f.process(mut b, 1.0) && d.process(mut b, 0.25)
+    }
+    let mean = (std.perf.now_ns()-t)/10000
+    let extra = std.perf.heap_allocs()-before
+    assert extra == 0 && b.all_finite()
+    std.sys.Stdio.write_out("Filter and delay per 128 frames ${mean} ns, Blood heap allocations ${extra}\n")?
 }

@@ -1,0 +1,52 @@
+namespace bloodsport.audio
+
+/// Two independent, fixed-size Blood Cytomic SVFs. One instance per stereo bus.
+pub struct BusFilter {
+    priv left: bloodsport.audio.dsp.CytomicSvf
+    priv right: bloodsport.audio.dsp.CytomicSvf
+    priv mode: bloodsport.audio.dsp.SvfMode
+    priv rate: u32
+    priv hz: f32
+    priv q: f32
+}
+
+priv fn valid_band(rate: u32, hz: f32, q: f32) -> bool {
+    rate >= 8000 && rate <= 192000 && hz >= 12.0 && hz <= rate.to_f32()*0.42 && q >= 0.5 && q <= 8.0
+}
+
+pub fn bus_filter(rate: u32, mode: bloodsport.audio.dsp.SvfMode, hz: f32, q: f32) -> Option<BusFilter> {
+    if !valid_band(rate, hz, q) { return .None }
+    let left = bloodsport.audio.dsp.CytomicSvf.new_at_sr(hz,q,rate.to_f32())
+    .Some(BusFilter { left, right: left, mode, rate, hz, q })
+}
+
+/// Update coefficients at a block boundary while preserving both channel histories.
+pub fn BusFilter.tune(mut f: BusFilter, hz: f32, q: f32) -> bool {
+    if !valid_band(f.rate, hz, q) { return false }
+    f.left.set_params_at_sr(hz,q,f.rate.to_f32())
+    f.right.set_params_at_sr(hz,q,f.rate.to_f32())
+    f.hz = hz
+    f.q = q
+    true
+}
+
+pub fn BusFilter.reset(mut f: BusFilter) {
+    f.left = bloodsport.audio.dsp.CytomicSvf.new_at_sr(f.hz,f.q,f.rate.to_f32())
+    f.right = f.left
+}
+
+pub fn BusFilter.process(mut f: BusFilter, mut bus: audio.Buffer, wet: f32) -> bool {
+    if f.rate != bus.sample_rate || bus.samples.len()%2 != 0 || !(wet >= 0.0 && wet <= 1.0) { return false }
+    for v in bus.samples { if !(v.abs() <= 32.0) { return false } }
+    for i in 0..bus.frames() {
+        let a = bus.samples[2*i]
+        let b = bus.samples[2*i+1]
+        let l = f.left.step(f.mode,a)
+        let r = f.right.step(f.mode,b)
+        bus.samples[2*i] = a*(1.0-wet) + wet*l
+        bus.samples[2*i+1] = b*(1.0-wet) + wet*r
+    }
+    f.left.flush_denorm()
+    f.right.flush_denorm()
+    true
+}

@@ -55,3 +55,51 @@ test "underrun leaves the bus untouched and refill recovers next block" {
     assert block.samples[1023] == 0.0 && block.samples[1024] == -0.5
     assert block.samples[2047] == -0.25
 }
+
+test "attenuation choices and directional energy" {
+    let l = Listener {}
+    let e = Emitter { position: Position { z: -2.0 }, rear_gain: 0.25 }
+    let .Some(front) = gain_at(l, e) else { assert false; return }
+    assert (front.left - 0.5).abs() < 0.001
+    e.attenuation = .InverseSquare
+    let .Some(square) = gain_at(l, e) else { assert false; return }
+    assert (square.right - 0.25).abs() < 0.001
+    e.attenuation = .Uniform
+    e.forward.z = -2.0
+    let .Some(rear) = gain_at(l, e) else { assert false; return }
+    assert (rear.left - 0.25).abs() < 0.001
+    e.forward = Position { y: 2.0 }
+    let .Some(side) = gain_at(l, e) else { assert false; return }
+    assert (side.left - 0.625).abs() < 0.001
+    e.attenuation = .Linear(2.0)
+    let .Some(far) = gain_at(l, e) else { assert false; return }
+    assert far.left == 0.0 && far.right == 0.0
+    e.attenuation = .Linear(1.0)
+    assert gain_at(l, e) is .None
+    e.attenuation = .Linear(3.0)
+    e.position.z = 0.0
+    let .Some(near) = gain_at(l, e) else { assert false; return }
+    assert (near.left - 1.0).abs() < 0.001
+    e.forward = Position {}
+    assert gain_at(l, e) is .None
+    e.rear_gain = 1.01
+    assert gain_at(l, e) is .None
+}
+
+test "bus filter isolates channels, validates before writing and resets both histories" {
+    assert bus_filter(44100, .Notch, 22050.0, 1.0) is .None
+    let .Some(f) = bus_filter(44100, .LowPass, 800.0, 0.7) else { assert false; return }
+    let b = audio.Buffer.silent(44100, 4)
+    b.samples[0] = 1.0
+    b.samples[7] = 33.0
+    assert !f.process(mut b, 1.0) && b.samples[0] == 1.0
+    b.samples[7] = 0.0
+    assert !f.tune(800.0, 99.0) && f.process(mut b, 1.0)
+    assert b.samples[0] > 0.0 && b.samples[0] < 0.1
+    for i in 0..4 { assert b.samples[i*2+1] == 0.0 }
+    let first = b.samples[0]
+    f.reset()
+    for i in 0..8 { b.samples[i] = 0.0 }
+    b.samples[1] = 1.0
+    assert f.process(mut b, 1.0) && b.samples[1] == first && b.samples[0] == 0.0
+}
