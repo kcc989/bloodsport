@@ -62,6 +62,14 @@ class Canvas(unittest.TestCase):
                   "--output", "offline")
         offline = self.read("offline/sequence.json")
         self.assertEqual(offline["mode"], "offline")
+        worker = self.read("offline/profile.json")
+        self.assertEqual((worker["readback"], worker["depth"]), ("worker", 4))
+        ticks = self.read("offline/trace.json")["ticks"]
+        self.assertEqual(len(worker["samples"]), len(ticks))
+        for sample, frame, tick in zip(worker["samples"], offline["frames"], ticks, strict=True):
+            self.assertEqual(frame["input_hash"], tick["input_hash"])
+            self.assertEqual(sample["png_sha256"], frame["png_sha256"])
+            self.assertEqual(sample["sim_frame"], (tick["tick"]+1)*2)
         self.assertFalse({"all_slots_met", "distinct_per_second", "late_frames", "requested_fps"} & offline.keys())
         self.assertNotIn("deadline_ns", offline["frames"][0])
         for other in ("serial", "offline", "buffered"):

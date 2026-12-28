@@ -474,11 +474,16 @@ rendering flags as the sequential recorder.
 Use `--pipeline 2`, `3` or `4` for the maximum number of unacknowledged
 inputs. Depth two uses immediate PNG encoding on the application canvas
 and overlaps transfer with controller work. Try it first for low latency.
-Depths three and four queue asynchronous Blob encodes for throughput.
-Measure both on your host. The terrain trace records the requested driver
+Depth three queues asynchronous Blob encodes. Depth four transfers
+snapshots to one dedicated browser worker for OffscreenCanvas PNG encoding
+and base64 conversion. The worker receives only the canvas bitmap and
+request index. Its jobs share the four-slot limit through ordered disk write.
+Worker scheduling and bitmap transfers can add latency. Compare the methods
+on your host before choosing one. The terrain trace records the requested driver
 and actual readback method. Each `profile.json` sample links the simulation
 frame to the PNG digest and byte count. Browser phase durations in ms cover
-the input handler, canvas encode and any Blob conversion. The host interval
+the input handler, canvas encode and any Blob conversion. Worker encode
+time includes snapshot, dispatch and return overhead. The host interval
 in ns includes the ordered file write. These times overlap and cannot be
 summed. Only the controller's live deadlines determine cadence.
 
