@@ -1,0 +1,9 @@
+Package {
+    name: "yard"
+    caps: [.Fs]
+    ffi: Ffi { symbols: ["yard_*"] }
+    deps: [
+        Dep { name: "audio", caps: [.Fs] }
+        Dep { name: "bloodsport.audio", caps: [.Fs] }
+    ]
+}

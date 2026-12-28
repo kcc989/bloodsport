@@ -1,0 +1,10 @@
+Package {
+    name: "yard"
+    entry: "yard.main"
+    caps: [.Clock, .Stdio, .Fs]
+    deps: [
+        Dep { name: "audio_sdl", allow_ffi: true }
+        Dep { name: "audio", caps: [.Fs] }
+        Dep { name: "bloodsport.audio", caps: [.Fs] }
+    ]
+}

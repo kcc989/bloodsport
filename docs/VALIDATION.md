@@ -5,7 +5,8 @@ The normal Linux pull request job runs `scripts/bootstrap.sh` and
 bootstrap, then adds native libraries and a headless browser. It does not
 publish a site or require a display.
 The full script defaults to a 900-second GNU timeout. Override it with `BLOODSPORT_FULL_TIMEOUT` for slower machines.
-The default job also typechecks the alternate browser manifests in isolation
+The default job verifies the reuse index, compares pinned audio extractions and
+typechecks the alternate browser manifests in isolation
 so renamed physics services are caught without a Rust build.
 
 ## Recorded runs
@@ -17,6 +18,12 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 
 | Revision | Command | Observed result |
 | --- | --- | --- |
+| [12be504](https://github.com/kcc989/bloodsport/commit/12be50412915c6e915b7cbe082a896a5f4372004) | [Default CI including reuse and audio checks](https://github.com/kcc989/bloodsport/actions/runs/52231852231) | Passed in 72 s. |
+| [305b63d](https://github.com/kcc989/bloodsport/commit/305b63dc5749d5f570b65fc58101c2f39845a538) | [Audio and Pilot clients](../scripts/conformance/SERVICES.md) | Both used host archive `1fa9c1bbfe303d979da3ead2994ccfb7f2a8a3b26a56d740bf7d755c25313f4e`. All 15 audio tests, native PCM and Web Audio passed. Native and browser trajectories matched with 45 contact steps for direct travel and zero for steering. |
+| [967da34](https://github.com/kcc989/bloodsport/commit/967da34dff080c2ad14e7ed4e78b81fd13445775) | `scripts/full.sh` | Passed in 572 s. Default Blood checks passed 167 tests (24 executed, 143 cached). The final workspace pass executed all 223 tests with no skips or refusals. All 12 Rust tests passed. |
+| [967da34](https://github.com/kcc989/bloodsport/commit/967da34dff080c2ad14e7ed4e78b81fd13445775) | [Repeated teardown](../scripts/conformance/LIFETIME.md) | Passed 200 native device cycles with 800 readbacks and 83 browser generations. Four sampled browser frames matched the initial native RGBA exactly. |
+| [424493d](https://github.com/kcc989/bloodsport/commit/424493d55e7796bf01118bdd132d7398e50d330a) | [Browser lifetime](../scripts/conformance/LIFETIME.md) | Passed 1,800.406 s with 1,603 releases, zero tracked objects after each release and 55 identical canvas samples. This row covers Signal Field alone. |
+| [3268b1c](https://github.com/kcc989/bloodsport/commit/3268b1c664262cf5291fd9cfa3260d5117937c47) | [Four independent service clients](../scripts/conformance/SERVICES.md) | Passed in 103.3 s. One local host archive supplied cooked animation, audio, input with graphics and navigation with physics. Each installation checked package, host and grant sets. |
 | [140fa44](https://github.com/kcc989/bloodsport/commit/140fa44ee2eba5aaac41e504f0ebf6f0ce0a4bf5) | [Three-client matrix](../scripts/conformance/README.md#run-the-selection-matrix) | Passed in 80.9 s. All 540 Linux and WASM packets were byte-identical. All five SwiftShader captures matched exactly. Both indexed captures also matched after device recreation. |
 | [3bf044e](https://github.com/kcc989/bloodsport/commit/3bf044eaaf17fc273395a0a871fa8d9b50c62a17) | [Foundation CI](https://github.com/kcc989/bloodsport/actions/runs/52227636927) | Passed in 51 s. |
 | [aea57a4](https://github.com/kcc989/bloodsport/commit/aea57a42fddccc2677bd7efb1cc04afb1cb376c4) | `scripts/full.sh` | Passed in 509 s. Default Blood checks passed 128 tests (67 executed, 61 cached). Final workspace pass reported 171 passes (61 executed, 110 cached), no skips or refusals. All 11 Rust tests passed. |
@@ -25,6 +32,19 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 | [6c149b6](https://github.com/kcc989/bloodsport/commit/6c149b6c5b01c59ec37b8ae3f902ecb94f7bedf6) | `scripts/full.sh` | Passed in 265 s on a clean Git tree with warm caches. The final Blood pass reported 94 passes (31 executed and 63 cached), no skips or refusals. The Relay gate and delivery, standalone templates, native and browser rig comparisons, and 240-step checkpoint continuation in separate processes passed. |
 | [19c19c9](https://github.com/kcc989/bloodsport/commit/19c19c96fea766568df6b0e086edcc5885771973) | `scripts/full.sh` | Passed in 400 s. Final Blood pass reported 83 passes, including 55 cached results. Six rig scenes matched native readback within one RGB level. Browser physics passed 10,000 paired replay steps and 240 restored steps. |
 | [8cb45dd](https://github.com/kcc989/bloodsport/commit/8cb45dd3ea61a9dd57b108c5cb1d176ea1a8a40c) | [Pull request job](https://github.com/kcc989/bloodsport/actions/runs/52220104627) | Default checks passed in 73 s. Heavy host checks remain manual. |
+
+The 967da34 run used a clean detached Git worktree with warm caches and
+existing build directories. The two portable archive builds reproduced
+SHA-256 `f343b23b8923e7c6aaff671a04973615563956eed45a0367e5e9291ed95006a7`.
+The run checked the isolated platform install and templates, navigation,
+SDL and Web Audio, six rig scenes within one RGB level, 10,000 paired
+physics steps on each target, 240 restored steps and 1,408 mutation
+verdicts. Relay passed route, jump, pause, audio, arrival, reset and cleanup.
+Rust warned about deprecated `AtomicU32::fetch_update`. The service clients
+and lifetime runs are separate manual checks. Timing varies under load.
+A local default check during concurrent graphics and integration runs took
+143 s at 8ab4898, including a transient HTTP 503 retry. The subsequent
+12be504 revision checks the same audio inputs locally.
 
 The [selection report](../scripts/conformance/evidence/matrix.json) uses
 the runner introduced with this report. The SDK, application fixtures and
@@ -148,10 +168,11 @@ when validating a release candidate.
    on a physical GPU. Report CPU and GPU timing, allocation counts and
    host calls separately. The current rig and solver runs use different
    scenes. SwiftShader timings cannot establish the Apple M4 Pro target.
-2. Exercise repeated create, resize, destroy and recovery over a 30-minute
-   soak with memory and live resource counts. The indexed check deliberately
-   destroys the browser device. Native teardown is orderly. Neither run
-   measures behavior during a physical driver failure.
+2. Combine resize and loss recovery with a hardware soak and measure
+   driver allocations. The [lifetime tests](../scripts/conformance/LIFETIME.md)
+   track repeated creation and release at a fixed size. The indexed test
+   deliberately destroys the browser device in a separate run. Native
+   teardown is orderly. Physical driver failure remains untested.
 3. Instrument input through presentation under load and count distinct
    captured frames. Event queue times and packet replay do not measure
    visible feedback latency or sustained capture rate.

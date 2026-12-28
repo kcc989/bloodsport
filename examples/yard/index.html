@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gravel yard · Bloodsport</title><link rel="icon" href="data:,">
+<style>
+body{background:#122d31;color:#e9f1d9;font:17px/1.55 system-ui;margin:7vh auto;width:min(92%,760px)}
+h1{font:normal clamp(43px,8vw,78px)/1 Georgia;margin:.25em 0}
+small,output{font:14px monospace;color:#f1c780}canvas{width:100%;border-radius:14px;background:#213e43;margin:1rem 0}
+section{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:.6rem 0}
+button{color:#172f34;background:#d3ec90;padding:.55em 1.1em;border:0;font:inherit;border-radius:7px}
+button:disabled{opacity:.45}input{vertical-align:middle;accent-color:#d3ec90;width:140px}
+</style>
+<small>BLOODSPORT · 48 kHz stereo</small>
+<h1>Gravel yard</h1>
+<p>Four sources cross the yard. Move the listener or change the echo during playback. Restart clears the queue and effect tails.</p>
+<canvas width="960" height="300" aria-label="Four orange sources and a green listener"></canvas>
+<section>
+<label>Listener <input id="ear" type="range" min="-8" max="8" step=".1" value="0"></label>
+<label>Echo <input id="wet" type="range" min="0" max="1" step=".01" value=".25"></label>
+</section>
+<section><button id="play" disabled>Play</button><button id="restart" disabled>Restart</button><button id="stop" disabled>Stop</button></section>
+<output id="stats">Loading…</output>
+<script type="module">
+import {openStream} from "./output.mjs";
+const $=id=>document.getElementById(id);
+const ctx=document.querySelector("canvas").getContext("2d");
+function draw(block){
+  ctx.clearRect(0,0,960,300);
+  for(let i=0;i<4;i++){
+    const y=42+72*i;
+    ctx.fillStyle="#476568";ctx.fillRect(64,y-1,832,2);
+    const x=480+(block/16-8)*52*(i%2?-1:1);
+    ctx.fillStyle=i===1&&Math.abs(x-480)<104?"#92685a":"#ffa16a";
+    ctx.beginPath();ctx.arc(x,y,12,0,2*Math.PI);ctx.fill();
+  }
+  const ear=480+$("ear").valueAsNumber*52;
+  ctx.fillStyle="#d3ec90";ctx.fillRect(ear-1,12,2,276);
+  ctx.beginPath();ctx.arc(ear,150,15,0,2*Math.PI);ctx.fill();
+}
+const {instance}=await WebAssembly.instantiateStreaming(fetch("yard.wasm"));
+const api=instance.exports;
+api.__wasm_call_ctors?.();
+const ptr=api.blood_alloc(4096,16)>>>0;
+let session=null;
+function render(key,block){
+  if(!api.yard_mix(key,block,$("ear").valueAsNumber,$("wet").valueAsNumber,ptr,1024))
+    throw Error("Mix failed");
+  return new Float32Array(api.memory.buffer,ptr,1024);
+}
+async function stop(reason){
+  const s=session;
+  if(!s)return;
+  session=null;
+  clearInterval(s.timer);
+  $("restart").disabled=$("stop").disabled=true;
+  s.queue?.close();
+  api.yard_close(s.key);
+  await s.context.close();
+  $("stats").textContent=reason;
+  $("play").disabled=false;
+}
+function pump(s){
+  if(session!==s||s.resetting)return;
+  try{
+    const room=s.queue.refill(4096,512);
+    if(typeof room!=="number")throw Error("Queue "+room);
+    for(let i=0;i<room;i++){
+      if(!s.queue.push(render(s.key,s.block)))throw Error("Submission failed");
+      s.block=(s.block+1)%256;
+    }
+    const info=s.queue.stats();
+    if(info.state==="ready"&&!s.queue.start(s.context.currentTime))throw Error("Start failed");
+    draw(Math.floor((info.consumed-s.origin)/512)%256);
+    $("stats").textContent=info.consumed+" frames · "+info.discarded+" discarded · "+info.underruns+" missed";
+  }catch(e){stop(e.message)}
+}
+$("play").onclick=async()=>{
+  $("play").disabled=true;
+  try{
+    const context=new AudioContext({sampleRate:48000});
+    const s=session={context,key:api.yard_open(),block:0,origin:0};
+    await context.resume();
+    s.queue=await openStream(context,4096);
+    if(session!==s){s.queue.close();return}
+    $("restart").disabled=$("stop").disabled=false;
+    pump(s);
+    if(session===s)s.timer=setInterval(()=>pump(s),5);
+  }catch(e){
+    if(session)await stop(e.message);
+    else{$("stats").textContent=e.message;$("play").disabled=false}
+  }
+};
+$("restart").onclick=async()=>{
+  const s=session;
+  s.resetting=true;$("restart").disabled=true;
+  const ready=await s.queue.reset();
+  if(session!==s)return;
+  if(!ready||!api.yard_reset(s.key)){await stop("Reset failed");return}
+  s.origin=s.queue.stats().consumed;
+  s.block=0;s.resetting=false;$("restart").disabled=false;
+  pump(s);
+};
+$("stop").onclick=()=>stop("Stopped");
+$("ear").oninput=()=>{if(!session)draw(0)};
+addEventListener("pagehide",()=>stop("Stopped"));
+draw(0);
+$("stats").textContent="Ready";
+$("play").disabled=false;
+</script>
+</html>

@@ -258,3 +258,28 @@ In one Linux release run of examples/audio/run.sh, 32 source sends with
 varying occlusion, a moving listener and one shared delay averaged
 19,991 ns per 128-frame block over 2,000 blocks. Blood reported zero heap
 allocations inside that loop. The measurement excludes device playback.
+
+### Reusable spatial effect bus
+
+For an optional direct low-pass and separate ping-pong echo, construct
+`spatial_bus(frames,cutoff_hz,delay_ms,feedback)` once outside the render
+loop. The bus owns two stereo buffers and the existing BusFilter and Delay.
+It uses 48 kHz and accepts 1–16,384 frames. Its owner supplies the
+listener, a separate SpatialSend per emitter and normalized mono blocks.
+
+- Call begin once. It clears the two accumulators, preserving effect tails.
+- Add each source via add, passing its mutable send, listener, emitter,
+  routing and mono samples. A successful add advances that source's ramp.
+- Call finish with a wet fraction in [0,1] and exactly twice the frame
+  count of output floats. The return value indicates success. Output is
+  interleaved stereo clamped to ±1. Empty blocks still advance effects.
+- Invalid size or wet fraction leaves the block open for retry. A repeated
+  begin fails until finish succeeds or reset explicitly abandons the mix.
+  Keep accumulated channels within ±32 to avoid rejecting the block.
+- reset clears the bus's filter and delay histories. Separately reset any
+  source ramps you want to restart. Neither action drops the allocated
+  buffers. Release the owning Blood value when done. Reset clears the
+  full delay ring, so schedule it outside time-critical callbacks.
+
+See [Gravel Yard](../../examples/yard/README.md) for a standalone example
+with the same four source states and bus logic in native and browser builds.
