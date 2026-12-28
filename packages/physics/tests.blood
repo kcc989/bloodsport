@@ -1965,3 +1965,97 @@ test "disk inspection separates format support from runtime ownership" {
         assert w.release_shape(shape) && w.close()
     }
 }
+
+test "stored convex instances reject nested, terrain, stale and foreign geometry atomically" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let other = World.create(Vector {}).get()?
+        let ball = w.store_shape(.Ball { radius:0.5 }).get()?
+        let child = ShapeInstance { resource:ball }
+        let mesh = w.store_shape(.Mesh { vertices:[Vector {},Vector { x:1.0 },Vector { z:1.0 }],triangles:[Triangle { a:0,b:1,c:2 }] }).get()?
+        let empty = Vec.with_capacity<ShapeInstance>(0)
+        assert w.store_compound(empty) is .None && other.store_compound([child.clone()]) is .None
+        assert w.store_compound([child.clone(),ShapeInstance { resource:mesh }]) is .None
+        assert w.store_compound([ShapeInstance { resource:ball,rotation:Rotation { x:0.0,y:0.0,z:0.0,w:0.0 } }]) is .None
+        assert w.store_compound([ShapeInstance { resource:ball,position:Vector { y:std.f32.from_bits(0x7fc00000) } }]) is .None
+        assert w.stored_shapes()==.Some(2)
+        let parent = w.store_compound([child.clone()]).get()?
+        assert w.store_compound([ShapeInstance { resource:parent }]) is .None
+        assert w.release_shape(ball) && w.store_compound([child.clone()]) is .None
+        assert w.local_bounds(parent).get()?.maximum.y==0.5
+        let path = Path { delta:Vector { y:-1.0 } }
+        assert other.cast_compound(parent,path,Filter {}) is .None && w.cast_compound(mesh,path,Filter {}) is .None
+        assert w.cast_compound(parent,Path {},Filter {}) is .None
+        assert w.cast_compound(parent,Path { delta:Vector { x:1.0 },spin:Vector { y:0.1 } },Filter {}) is .None
+        let save = w.checkpoint().get()?
+        let copy = save.restore().get()?
+        assert copy.cast_compound(parent,path,Filter {}) is .None && copy.close() && save.release()
+        assert w.release_shape(parent) && w.cast_compound(parent,path,Filter {}) is .None
+        assert w.release_shape(mesh) && w.close() && other.close()
+    }
+}
+
+test "compound translation preserves gaps, tie order, initial overlap and root orientation" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let sphere = w.store_shape(.Ball { radius:0.25 }).get()?
+        let left = ShapeInstance { resource:sphere,position:Vector { x:-1.0 } }
+        let right = ShapeInstance { resource:sphere,position:Vector { x:1.0 } }
+        let pair = w.store_compound([left,right.clone(),right]).get()?
+        let center = w.add(Description { motion:.Fixed,shape:.Ball { radius:0.25 } }).get()?
+        let near = w.add(Description { motion:.Fixed,position:Vector { x:1.0,y:1.0 },shape:.Ball { radius:0.25 },sensor:true }).get()?
+        let far = w.add(Description { motion:.Fixed,position:Vector { x:-1.0 },shape:.Ball { radius:0.25 } }).get()?
+        let path = Path { origin:Vector { y:2.0 },delta:Vector { y:-4.0 } }
+        let hits = w.cast_compound(pair,path,Filter {}).get()?
+        assert hits.len()==2 && hits[0].part==1 && hits[0].impact.collider.body==near
+        assert hits[1].part==0 && hits[1].impact.collider.body==far
+        assert (hits[0].impact.fraction-0.125).abs()<0.0001 && (hits[1].impact.fraction-0.375).abs()<0.0001
+        assert (hits[1].impact.moving.y-0.25).abs()<0.0001 && hits[1].impact.normal.y>0.99
+        assert w.cast_compound(pair,path,Filter { sensors:false,exclude:.Some(far) }).get()?.len()==0
+        let rotated = Path { rotation:Rotation { x:0.0,y:0.0,z:1.0,w:0.0 },origin:Vector { y:2.0 },delta:Vector { y:-4.0 } }
+        assert w.cast_compound(pair,rotated,Filter {}).get()?[0].part==0
+        let initial = w.cast_compound(pair,Path { origin:Vector { y:0.1 },delta:Vector { y:-1.0 } },Filter {}).get()?
+        assert initial[0].impact.fraction==0.0 && initial[0].impact.status==.InitialOverlap
+        assert w.remove(center) && w.cast_compound(pair,path,Filter { exclude:.Some(center) }) is .None
+        assert w.close()
+    }
+}
+
+test "compound inertia follows the parallel axis theorem and retains mass policy across edits" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let cube = w.store_shape(.Box { half:Vector { x:0.5,y:0.5,z:0.5 } }).get()?
+        let pair = w.store_compound([
+            ShapeInstance { resource:cube,position:Vector { x:-1.0 } },
+            ShapeInstance { resource:cube,position:Vector { x:1.0 } }
+        ]).get()?
+        let b = w.add(Description { motion:.Dynamic,shape:.Shared { resource:pair } }).get()?
+        let c = w.collider_at(b,0).get()?
+        assert (w.mass(b).get()?-2.0).abs()<0.00001
+        assert w.apply_torque_impulse(b,Vector { x:1.0/3.0,y:7.0/3.0 })
+        let spin = w.angular_velocity(b).get()?
+        assert (spin.x-1.0).abs()<0.0001 && (spin.y-1.0).abs()<0.0001
+        let bytes = w.save_bytes().get()?
+        let info = inspect_save(bytes)
+        assert info.status==.Ok && info.version==0x00160005 && !info.pending_refresh
+        let copy = World.load_bytes(bytes).get()?
+        let fresh = copy.body_at(0).get()?
+        let next = copy.store_shape(.Box { half:Vector { x:0.5,y:0.5,z:0.5 } }).get()?
+        assert copy.replace_shape(copy.collider_at(fresh,0).get()?,next) && copy.mass(fresh)==.Some(1.0) && copy.close()
+        assert w.set_collider_mass(c,.Kilograms { value:6.0 })
+        assert w.replace_shape(c,cube) && w.mass(b)==.Some(6.0) && w.replace_shape(c,pair)
+        assert w.mass(b)==.Some(6.0)
+        let save = w.checkpoint().get()?
+        let restored = save.restore().get()?
+        let body = restored.restored_body(b).get()?
+        let ball = restored.store_shape(.Ball { radius:0.1 }).get()?
+        assert restored.replace_shape(restored.collider_at(body,0).get()?,ball)
+        assert restored.mass(body)==.Some(6.0) && restored.close() && save.release()
+        assert w.set_collider_mass(c,.Density { value:2.0 }) && w.mass(b)==.Some(4.0)
+        assert w.replace_shape(c,cube) && w.mass(b)==.Some(2.0)
+        let child = w.add_collider(b,Attachment { shape:.Shared { resource:pair } }).get()?
+        assert w.collider_mass(child)==.Some(2.0) && w.remove_collider(child)
+        let plain = w.save_bytes().get()?
+        assert inspect_save(plain).version==0x00160002 && w.close()
+    }
+}

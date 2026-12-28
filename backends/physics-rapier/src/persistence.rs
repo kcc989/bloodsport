@@ -7,6 +7,7 @@ const MAGIC: &[u8] = b"BSPORT\0rapier3d/0.22.0+enhanced-determinism\0";
 const DISK_VERSION: u32 = 0x0016_0002;
 const WITH_RULES: u32 = 0x0016_0003;
 const WITH_REFRESH: u32 = 0x0016_0004;
+const WITH_COMPOUND: u32 = 0x0016_0005;
 const LIMIT: usize = 16 * 1024 * 1024;
 const HEADER: usize = MAGIC.len() + 16;
 thread_local! { static DATA:RefCell<Vec<u8>>=const {RefCell::new(Vec::new())}; }
@@ -36,7 +37,9 @@ fn encode(s: &World) -> Option<Vec<u8>> {
         return None;
     }
     let mut bytes = MAGIC.to_vec();
-    let version = if !s.refresh.is_empty() {
+    let version = if !s.compound_mass.is_empty() {
+        WITH_COMPOUND
+    } else if !s.refresh.is_empty() {
         WITH_REFRESH
     } else if s.rules.empty() {
         DISK_VERSION
@@ -46,7 +49,13 @@ fn encode(s: &World) -> Option<Vec<u8>> {
     bytes.extend(version.to_le_bytes());
     bytes.extend(target().to_le_bytes());
     bytes.extend(0u32.to_le_bytes());
-    if version == WITH_REFRESH {
+    if version == WITH_COMPOUND {
+        // Schema 5 prefixes schema 4 with a refresh flag and the mass policies.
+        codec()
+            .serialize_into(&mut bytes, &(!s.refresh.is_empty(), &s.compound_mass))
+            .ok()?;
+    }
+    if version == WITH_REFRESH || version == WITH_COMPOUND {
         codec()
             .serialize_into(&mut bytes, &(s.settings, &s.rules, &s.refresh, s))
             .ok()?;
@@ -101,7 +110,10 @@ fn inspect(bytes: &[u8]) -> Result<u32, Rejection> {
         return Err(Rejection::Checksum);
     }
     let version = word(bytes, MAGIC.len());
-    if !matches!(version, VERSION | DISK_VERSION | WITH_RULES | WITH_REFRESH) {
+    if !matches!(
+        version,
+        VERSION | DISK_VERSION | WITH_RULES | WITH_REFRESH | WITH_COMPOUND
+    ) {
         return Err(Rejection::Schema);
     }
     if target() == 0 || word(bytes, MAGIC.len() + 4) != target() {
@@ -120,6 +132,9 @@ pub extern "C" fn bsp_save_info(field: u32) -> u32 {
                 word(&bytes, MAGIC.len() + 4 * (field as usize - 1))
             }
             3 => target(),
+            4 if bytes.len() > HEADER && word(&bytes, MAGIC.len()) == WITH_COMPOUND => {
+                bytes[HEADER - 4] as u32
+            }
             _ => 0,
         }
     })
@@ -131,17 +146,29 @@ fn decode(bytes: &[u8]) -> Option<World> {
 }
 
 fn decode_payload(bytes: &[u8], version: u32) -> Option<World> {
-    let payload = &bytes[HEADER - 4..bytes.len() - 4];
+    let mut payload = &bytes[HEADER - 4..bytes.len() - 4];
     let mut s: World = match version {
         VERSION => codec().deserialize(payload).ok()?,
-        WITH_REFRESH => {
+        WITH_REFRESH | WITH_COMPOUND => {
+            let (pending, policies): (
+                bool,
+                std::collections::BTreeMap<(u32, u32), super::compound::Policy>,
+            ) = if version == WITH_COMPOUND {
+                codec().deserialize_from(&mut payload).ok()?
+            } else {
+                (true, Default::default())
+            };
             let (settings, rules, refresh, mut s): (
                 super::mechanism::Settings,
                 super::surface::Rules,
                 std::collections::BTreeSet<(u32, u32)>,
                 World,
             ) = codec().deserialize(payload).ok()?;
-            if !settings.valid() || !rules.valid(&s.shapes) || refresh.is_empty() {
+            if !settings.valid()
+                || !rules.valid(&s.shapes)
+                || pending == refresh.is_empty()
+                || (version == WITH_COMPOUND && policies.is_empty())
+            {
                 return None;
             }
             for &(i, g) in &refresh {
@@ -154,6 +181,16 @@ fn decode_payload(bytes: &[u8], version: u32) -> Option<World> {
             }
             s.settings = settings;
             s.rules = rules;
+            for (&(i, g), p) in &policies {
+                let co = s
+                    .shapes
+                    .get(rapier3d::prelude::ColliderHandle::from_raw_parts(i, g))?;
+                co.shape().as_compound()?;
+                if !p.valid() {
+                    return None;
+                }
+            }
+            s.compound_mass = policies;
             s.refresh = refresh;
             s
         }

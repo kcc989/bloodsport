@@ -69,7 +69,7 @@ pub fn inspect_save(bytes:[u8]) -> SaveInfo needs { Solver } {
         status, version, target, reader_target:Solver.save_info(3)
         stores_settings:known && version>=0x00160002
         stores_rules:known && version>=0x00160003
-        pending_refresh:known && version==0x00160004
+        pending_refresh:known && (version==0x00160004 || (version==0x00160005 && Solver.save_info(4)==1))
     }
 }
 

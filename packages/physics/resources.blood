@@ -55,3 +55,50 @@ pub fn Body.host_token(body: Body) -> u32 { body.id }
 pub fn World.replace_shape(w:World,c:Collider,resource:ShapeResource) -> bool needs { Solver } {
     Solver.replace_shape(w.id,c.body.id,c.token,resource.id)!=0
 }
+
+/// A rigid child pose relative to the compound origin. Resource must be convex.
+pub struct ShapeInstance {
+    pub resource: ShapeResource
+    pub position: Vector = Vector {}
+    pub rotation: Rotation = Rotation { x:0.0,y:0.0,z:0.0,w:1.0 }
+}
+
+/// Assemble 1–1024 stored primitives or convex hulls into a reusable shape.
+/// Each occurrence contributes independently to mass, even if children overlap.
+pub fn World.store_compound(w:World,parts:[ShapeInstance]) -> Option<ShapeResource> needs { Solver } {
+    if parts.len()==0 || parts.len()>1024 { return .None }
+    if Solver.geometry(w.id,0,0.0,0.0,0.0,0.0,0.0,0.0)==0 { return .None }
+    for i in 0u64..parts.len() {
+        let p = parts[i].position
+        let q = parts[i].rotation
+        if Solver.resource_part(w.id,parts[i].resource.id,p.x,p.y,p.z,q.x,q.y,q.z,q.w)==0 {
+            let _ = Solver.geometry(w.id,0,0.0,0.0,0.0,0.0,0.0,0.0)
+            return .None
+        }
+    }
+    let id = Solver.store_shape(w.id,6,0.0,0.0,0.0,0,0)
+    if id==0 { return .None }
+    .Some(ShapeResource { id })
+}
+
+pub struct CompoundImpact {
+    pub part: u32
+    pub impact: Impact
+}
+
+/// Translate a stored compound at a fixed orientation. One earliest hit per
+/// target collider, with the zero-based moving part ordinal. Spin is rejected.
+pub fn World.cast_compound(w:World,resource:ShapeResource,path:Path,filter:Filter) -> Option<Vec<CompoundImpact>> needs { Solver } {
+    if path.spin.x!=0.0 || path.spin.y!=0.0 || path.spin.z!=0.0 { return .None }
+    let p = path.origin
+    let q = path.rotation
+    let d = path.delta
+    let n = Solver.cast_compound(w.id,resource.id,p.x,p.y,p.z,q.x,q.y,q.z,q.w,d.x,d.y,d.z,
+        filter.mask,filter.membership,if filter.sensors { 1u32 } else { 0u32 },excluded(filter))
+    if n<0 { return .None }
+    let hits = Vec.with_capacity<CompoundImpact>(n.to_u64())
+    for i in 0u32..n.to_u32() {
+        hits.push(CompoundImpact { part:Solver.detail(w.id,i,7).to_u32(),impact:read_impact(w,i) })
+    }
+    .Some(move hits)
+}

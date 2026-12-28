@@ -61,6 +61,11 @@ priv fn trace(w:physics.World,mode:u32,mut rows:[u32]) -> bool needs { physics.S
         rows[k+3]=if w.activation(idle).get()?.asleep { 1u32 } else { 0u32 }
     }
     if mode==0 { return rows[2]==2 && rows[3]==0 }
+    if mode==5 {
+        let next = w.store_shape(shape(0.35)).get()?
+        if !w.replace_shape(w.collider_at(box,0).get()?,next) || !w.release_shape(next)
+            || (w.mass(box).get()?-3.0).abs()>0.00001 { return false }
+    }
     rows[2]==0 && rows[3]==1
 }
 
@@ -74,8 +79,10 @@ priv fn write(w:physics.World,mode:u32,mut data:[u8],mut rows:[u32]) -> u32 need
     if !w.set_collider_mass(c,.Kilograms { value:3.0 }) || !w.set_auto_sleep(box,false)
         || !w.set_extra_iterations(box,2) { return 0 }
     if mode!=2 && !w.set_contact_rule(w.collider_at(floor,0).get()?,c,rule()) { return 0 }
-    if mode==4 || mode==0 {
-        let resource = w.store_shape(shape(0.54)).get()?
+    if mode>=4 || mode==0 {
+        let part = w.store_shape(shape(0.54)).get()?
+        let resource = if mode==5 { w.store_compound([physics.ShapeInstance { resource:part }]).get()? } else { part }
+        if mode==5 && !w.release_shape(part) { return 0 }
         let plan = w.plan_shape(c,resource).get()?
         if !w.replace_shape(c,resource) || w.shape_clear(plan,physics.Clearance {}) is .Some(_) { return 0 }
         if !w.release_shape(resource) { return 0 }
@@ -89,7 +96,7 @@ priv fn write(w:physics.World,mode:u32,mut data:[u8],mut rows:[u32]) -> u32 need
 
 @export("write_case")
 pub fn write_case(mode:u32,mut data:[u8],mut rows:[u32]) -> u32 {
-    if rows.len()!=480 || mode==1 || mode>4 { return 0 }
+    if rows.len()!=480 || mode==1 || mode>5 { return 0 }
     provide { physics.Solver } {
         try {
             let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
@@ -113,7 +120,7 @@ pub fn read_case(mode:u32,data:[u8],mut rows:[u32]) -> u32 {
             } else {
                 let info = physics.inspect_save(data)
                 if info.status!=.Ok || info.version!=0x00160000+mode || info.target!=info.reader_target
-                    || !info.stores_settings || info.stores_rules!=(mode>=3) || info.pending_refresh!=(mode==4) { return 0 }
+                    || !info.stores_settings || info.stores_rules!=(mode>=3) || info.pending_refresh!=(mode>=4) { return 0 }
                 physics.World.load_checked(data).world.get()?
             }
             let ok = try { trace(w,mode,mut rows)? } catch { _ => false }

@@ -1,0 +1,95 @@
+namespace drop_demo
+
+// A triangular prism in local space. Reflect the second instance with a
+// half-turn about Y. The two rails run from -2 to -1 and from 1 to 2.
+priv fn rails(w:physics.World,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let prism = w.store_shape(.Convex { points:[
+        physics.Vector { z:-0.25 },physics.Vector { x:1.0,z:-0.25 },physics.Vector { y:1.0,z:-0.25 },
+        physics.Vector { z:0.25 },physics.Vector { x:1.0,z:0.25 },physics.Vector { y:1.0,z:0.25 }
+    ] }).get()?
+    let assembly = w.store_compound([
+        physics.ShapeInstance { resource:prism,position:physics.Vector { x:-2.0 } },
+        physics.ShapeInstance { resource:prism,position:physics.Vector { x:2.0 },
+            rotation:physics.Rotation { x:0.0,y:1.0,z:0.0,w:0.0 } }
+    ]).get()?
+    if !w.release_shape(prism) { return 2 }
+    let bounds = w.local_bounds(assembly).get()?
+    rows[0]=bounds.minimum.x
+    rows[1]=bounds.maximum.x
+    let vertices = Vec.with_capacity<physics.Vector>(8)
+    for x in [-2.0f32,2.0] {
+        for y in [0.0f32,1.0] {
+            for z in [-0.25f32,0.25] { vertices.push(physics.Vector { x,y,z }) }
+        }
+    }
+    let envelope = w.store_shape(.Convex { points:move vertices }).get()?
+    let hull = w.prepare_cast(envelope).get()?
+    let probe = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.1 } }).get()?
+    let path = physics.Path { origin:physics.Vector { y:2.0 },delta:physics.Vector { y:-4.0 } }
+    let closed = w.cast_hull(hull,path,physics.Filter {}).get()?
+    let open = w.cast_compound(assembly,path,physics.Filter {}).get()?
+    if closed.len()!=1 || open.len()!=0 { return 3 }
+    rows[2]=closed[0].fraction
+    let offset = physics.Path { origin:physics.Vector { x:-1.5,y:2.0 },delta:physics.Vector { y:-4.0 } }
+    let shifted = w.cast_compound(assembly,offset,physics.Filter {}).get()?
+    if shifted.len()!=1 || shifted[0].part!=1 || shifted[0].impact.collider!=w.collider_at(probe,0).get()? { return 4 }
+    rows[3]=shifted[0].impact.fraction
+    rows[4]=shifted[0].impact.point.y
+    rows[5]=shifted[0].impact.moving.y
+    if !w.remove(probe) || !w.release_hull(hull) { return 5 }
+    let load = w.add(physics.Description { motion:.Dynamic,shape:.Shared { resource:envelope },
+        material:physics.Material { mass:.Density { value:4.0 } } }).get()?
+    let c = w.collider_at(load,0).get()?
+    rows[6]=w.mass(load).get()?
+    if !w.replace_shape(c,assembly) || w.collider_at(load,0).get()?!=c { return 6 }
+    let props = w.mass_properties(load).get()?
+    rows[7]=props.mass
+    rows[8]=props.center.x
+    rows[9]=props.center.y
+    rows[10]=props.principal.x
+    rows[11]=props.principal.y
+    rows[12]=props.principal.z
+    if !w.apply_torque_impulse(load,physics.Vector { x:11.0/72.0 }) { return 14 }
+    rows[374]=w.angular_velocity(load).get()?.x
+    if !w.remove(load) { return 7 }
+    let support = w.add(physics.Description { motion:.Fixed,shape:.Shared { resource:assembly } }).get()?
+    let solid = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:6.0 },shape:.Shared { resource:envelope } }).get()?
+    if !w.release_shape(assembly) || !w.release_shape(envelope) || w.stored_shapes()!=.Some(0) { return 8 }
+    let down = physics.Vector { y:-1.0 }
+    if w.ray(physics.Vector { y:2.0 },down,4.0,1) is .Some(_) { return 9 }
+    rows[13]=w.ray(physics.Vector { x:1.75,y:2.0 },down,4.0,1).get()?.distance
+    let balls = Vec.with_capacity<physics.Body>(3)
+    for x in [0.0f32,1.75,6.0] {
+        let ball = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { x,y:2.0 },shape:.Ball { radius:0.1 } }).get()?
+        if !w.set_locks(ball,physics.AxisLocks { x:true,z:true,rotation_x:true,rotation_y:true,rotation_z:true }) { return 10 }
+        balls.push(ball)
+    }
+    let save = w.checkpoint().get()?
+    let copy = save.restore().get()?
+    let ok = try {
+        let same = true
+        for i in 0u64..120u64 {
+            if !w.step(1.0/120.0,1) || !copy.step(1.0/120.0,1) { same=false }
+            for j in 0u64..3u64 {
+                let y = w.position(balls[j]).get()?.y
+                if y.to_bits()!=copy.position(copy.restored_body(balls[j]).get()?).get()?.y.to_bits() { same=false }
+                rows[14+3*i+j]=y
+            }
+        }
+        same && w.pair(balls[0],support)==.Separate && w.pair(balls[1],support)==.Contact && w.pair(balls[2],solid)==.Contact
+    } catch { _ => false }
+    if !copy.close() || !save.release() || !ok { return 11 }
+    1
+}
+
+@export("compound_trial")
+pub fn compound_trial(mut rows:[f32]) -> u32 {
+    if rows.len()!=375 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
+            let code = try { rails(w,mut rows)? } catch { _ => 12u32 }
+            if w.close() { code } else { 13u32 }
+        } catch { _ => 0u32 }
+    }
+}

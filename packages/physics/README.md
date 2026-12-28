@@ -317,6 +317,67 @@ worlds start with empty resource maps. Keep original shape descriptions for
 portable graphs. The Shared variant is runtime-only. Applications matching
 every Shape variant must include it.
 
+### Assemble and cast stored convex pieces
+
+```blood
+let wedge = w.store_shape(.Convex { points:move vertices }).get()?
+let rails = w.store_compound([
+    physics.ShapeInstance { resource:wedge,position:physics.Vector { x:-2.0 } },
+    physics.ShapeInstance { resource:wedge,position:physics.Vector { x:2.0 },
+        rotation:physics.Rotation { x:0.0,y:1.0,z:0.0,w:0.0 } }
+]).get()?
+let released = w.release_shape(wedge)
+let hits = w.cast_compound(rails,physics.Path {
+    origin:physics.Vector { y:2.0 },delta:physics.Vector { y:-4.0 }
+},physics.Filter {}).get()?
+```
+
+Pass 1–1024 same-world balls, boxes, capsules or convex hull resources.
+Each child rotates about its authored origin, then translates in the
+compound frame. Quaternions are normalized. Invalid transforms, nested
+compounds, terrain and stale resources fail without publishing a shape.
+Repeated references share immutable geometry. Release the sources after
+assembly if desired. The resulting ShapeResource supports the usual
+attachment, replacement and release APIs. The resource is world-local.
+Keep original vertices and poses for reconstruction. BPSC does not encode
+resource handles or convex parts inside a compound.
+
+`cast_compound` accepts either an assembled resource or a stored primitive
+compound. It composes the path rotation with the child pose, queries the
+swept AABB of each part and calls Parry on the filtered candidates at
+their current poses. Supply a nonzero linear displacement and zero spin.
+This does not predict target motion. One earliest hit per target collider
+is returned in fraction, body and collider order. Exact ties on the same
+target choose the lowest zero-based moving `part` ordinal. Read `impact`
+for the fraction, status, normal and world-space witnesses. An empty
+vector means a miss. Invalid inputs, unsupported pairs and unresolved
+solver results return None. Treat None as unknown clearance.
+
+All parts share one material, filter and sensor setting. Overlapping
+parts contribute independently to mass. Use multiple colliders for
+per-part settings. For a single compound the adapter sums rotated child
+tensors about their combined center using
+`I_child + m (|r|² Identity − r rᵀ)`. Parry 0.17.6 uses a plus sign for
+the outer product in `src/mass_properties/mass_properties.rs`, which
+inflated the rail-axis moment from about 0.153 to 11.26 kg·m² in this
+fixture. The adapter supplies the corrected tensor to Rapier on creation
+and edits, including existing primitive compounds. This correction does
+not change how Rapier subsequently combines separate colliders or extra
+mass contributions. Those offsets can still exhibit the upstream error.
+
+[The two-rail fixture](../../examples/physics/compound.blood) uses the same
+six-point prism twice. A centered downward sweep misses a ball in the
+opening. The filled hull hits at 0.475 of the path. Moving the assembly
+1.5 m sideways gives a hit on part 1 at 0.474995. Swapping the hull for
+the rails at 4 kg/m³ leaves the handle intact and changes 8 kg to 2 kg.
+The measured smallest principal moment is 0.15223 kg·m² versus 11/72
+analytically. An X torque impulse of 11/72 N·m·s yields 1.0035 rad/s
+versus the ideal 1.0. The [host test](../../examples/physics/compound.py)
+also checks 120 steps for three vertically constrained balls. Their final
+heights over the gap, wedge and full hull were −2.915, 0.889 and 1.099 m.
+All 375 measurements agreed between Linux x86-64 and Chromium 156 in
+this run, including checkpoint replay checks on each host.
+
 ### Replace an attached shape
 
 ```blood
@@ -1204,7 +1265,8 @@ rebind handles are deliberately unavailable after loading bytes.
 
 Use **trusted local files only**. The 16 MiB envelope carries a BSPORT
 signature, rapier3d/0.22.0+enhanced-determinism, disk version 0x00160002
-(0x00160003 with contact rules, 0x00160004 with pending contact refresh),
+(0x00160003 with contact rules, 0x00160004 with pending contact refresh,
+0x00160005 with explicit compound inertia),
 architecture, total length, bounded fixed-width little-endian bincode data
 and CRC32. CRC detects accidental corruption. It provides no authentication.
 Rapier deserialization assumes valid internal structures. Do not accept
@@ -1212,7 +1274,15 @@ arbitrary downloads or network payloads. Keep the same locked build and
 architecture. Disk schema 2 includes solver settings. Schema 3 additionally
 stores and validates contact rules. Schema 4 also records the generation
 and slot of solid colliders awaiting a contact refresh after replacement.
-Older builds cannot read this pending state. Original schema 1
+Schema 5 prefixes the schema 4 data with a pending-refresh flag and
+original density or fixed-kilogram policies keyed by collider slot and
+generation. Rapier stores the explicit tensor in place of the original
+mass setting, so this metadata is needed for subsequent edits. When
+entering a compound from a regular collider, the adapter distinguishes
+the two policies by comparing two known volumes on a detached clone.
+Earlier readers reject unknown schemas. Legacy saves keep the tensors
+that were recorded until the application explicitly updates the shape
+or its mass. Original schema 1
 files load with the original defaults. Scratch and prior event outputs
 are excluded as with in-memory checkpoints.
 

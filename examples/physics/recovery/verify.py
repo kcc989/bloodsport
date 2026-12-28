@@ -136,10 +136,11 @@ def check_errors(call, data):
         struct.pack_into("<I",blob,len(MAGIC)+offset,value)
         struct.pack_into("<I",blob,len(blob)-4,zlib.crc32(blob[:-4]))
         return bytes(blob)
-    check(patch(0,0x00160005),6)
+    check(patch(0,0x0016ffff),6)
     check(patch(4,1234),7)
-    # Correct envelope, illegal zero solver iterations.
-    assert call("inspect",0,patch(12,0))==8
+    # Invalid refresh flag on schema 5, zero solver iterations on schemas 2–4.
+    value = 2 if struct.unpack_from("<I",data,len(MAGIC))[0]==0x00160005 else 0
+    assert call("inspect",0,patch(12,value))==8
 
 
 def run(args):
@@ -147,7 +148,7 @@ def run(args):
     folder=Path(path)
     app=(Browser if host=="web" else Native)(args.previous and action=="read")
     try:
-        for mode in (2,3,4,0):
+        for mode in (2,3,4,5,0):
             file=folder/f"{host}-{mode}"
             ref=file.with_suffix(".trace")
             if action=="write":

@@ -305,6 +305,7 @@ pub(super) fn replace(s: &mut super::World, key: u32, token: u64, resource: u32)
     };
     let refresh = !s.bodies[parent].is_fixed()
         && (shape.ccd_thickness() < old.ccd_thickness() || reach(&**shape) > reach(old));
+    let mass = super::compound::Update::replacement(s, h, &**shape)?;
     let shape = shape.clone();
     if s.narrow
         .contact_pairs_with(h)
@@ -313,6 +314,9 @@ pub(super) fn replace(s: &mut super::World, key: u32, token: u64, resource: u32)
         s.refresh.insert(h.into_raw_parts());
     }
     s.shapes[h].set_shape(shape);
+    if let Some(update) = mass {
+        update.apply(s, h);
+    }
     // Rapier 0.22 caches CCD thickness and angular reach on attachment only.
     // Reattach without removing the collider from its arena. Moving directly
     // between parents preserves its local pose (detaching to None loses it).
@@ -383,4 +387,44 @@ pub(super) fn refresh_contacts(s: &mut super::World, events: &mut super::Events)
         }
     }
     stale
+}
+
+// Retain immutable parts only. Parry rejects nested composite shapes.
+#[no_mangle]
+pub extern "C" fn bsp_resource_part(
+    w: u32,
+    key: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    qx: f32,
+    qy: f32,
+    qz: f32,
+    qw: f32,
+) -> u32 {
+    with(w, |s| {
+        if !bounded(&[x, y, z, qx, qy, qz, qw]) || s.geometry.parts.len() >= 1024 {
+            return None;
+        }
+        let shape = &s.resources.get(&key)?.shape;
+        shape.as_support_map()?;
+        if shape.as_composite_shape().is_some() {
+            return None;
+        }
+        let q = rapier3d::na::UnitQuaternion::try_new(
+            rapier3d::na::Quaternion::new(qw, qx, qy, qz),
+            1e-8,
+        )?;
+        s.geometry.parts.push((
+            Isometry::from_parts(vector![x, y, z].into(), q),
+            shape.clone(),
+        ));
+        Some(1)
+    })
+}
+
+pub(super) fn compound(s: &super::World, key: u32) -> Option<SharedShape> {
+    let shape = &s.resources.get(&key)?.shape;
+    shape.as_compound()?;
+    Some(shape.clone())
 }
