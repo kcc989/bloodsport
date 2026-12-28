@@ -10,6 +10,10 @@ const CLEARANCE: f32 = 1.25
 /// Rapier 0.22 cannot hold a stack of about 28 boxes, even a perfect one.
 /// Only this many slabs at the top move. The slabs below become fixed.
 const LOOSE: u64 = 8
+/// The largest distance that counts as a perfect drop.
+const CENTERED: f32 = 0.07
+/// The direction, in radians from x toward z, that goes across the picture.
+const ACROSS: f32 = 2.47
 
 @derive(Copy, Eq)
 pub enum Phase { Swing, Fall, Over, Won }
@@ -58,6 +62,11 @@ pub struct Game {
     pub built: u32 = 0
     pub quiet: u32 = 0
     pub touched: bool = false
+    /// The crane swings through `pivot`, the middle of the top slab, along `line`.
+    pub pivot: bs_math.V3
+    pub line: bs_math.V3
+    /// Distance along the line from the top slab to the middle of the tower.
+    pub lean: f32 = 0.0
 }
 
 pub fn Game.score(g: Game) -> u32 { g.built + g.perfects }
@@ -71,11 +80,38 @@ pub fn slab_half(seed: u64, n: u64) -> bs_math.V3 {
     bs_math.V3 { x: base * (0.88 + 0.24 * a), y: THICK, z: base * (0.88 + 0.24 * b) }
 }
 
-/// The crane moves along x for odd slabs and along z for even slabs.
 pub fn Game.crane(g: Game, angle: f32) -> bs_math.V3 {
     let d = REACH * std.f32.sin(angle)
-    let y = g.top + CLEARANCE
-    if g.count % 2 == 1 { bs_math.v3(d, y, 0.0) } else { bs_math.v3(0.0, y, d) }
+    bs_math.v3(g.pivot.x + d * g.line.x, g.top + CLEARANCE, g.pivot.z + d * g.line.z)
+}
+
+/// Choose the next line. When the top slab is off center, the line also goes over
+/// the middle of the tower, so the player can move the tower back. When it is
+/// centered, each slab comes from a new direction.
+priv fn Game.route(mut g: Game, top: bs_math.V3) {
+    g.pivot = top
+    let off = std.f32.sqrt(top.x * top.x + top.z * top.z)
+    if off > CENTERED {
+        g.line = bs_math.v3(-top.x / off, 0.0, -top.z / off)
+        g.lean = off
+    } else {
+        // Stay within 1 radian of the line across the picture. It is hard to
+        // judge a slab that moves toward the camera.
+        let word = std.rand.splitmix_word(g.seed + 4099, g.count)
+        let bend = 0.3 + 0.7 * (word & 1023u64).to_f32() / 1023.0
+        let turn = ACROSS + (if g.count % 2 == 0 { bend } else { -bend })
+        g.line = bs_math.v3(std.f32.cos(turn), 0.0, std.f32.sin(turn))
+        g.lean = 0.0
+    }
+    // Start at an end of the line, so an immediate press is never a good drop.
+    g.angle = if g.count % 2 == 0 { 1.5707963 } else { -1.5707963 }
+    g.angle_before = g.angle
+}
+
+/// Distance along the line from a good drop to the crane. A good drop moves the
+/// tower at most one safe step back to its middle.
+pub fn Game.gap(g: Game) -> f32 {
+    REACH * std.f32.sin(g.angle) - std.num.min<f32>(g.lean, 0.28)
 }
 
 priv fn vector(v: bs_math.V3) -> physics.Vector { physics.Vector { x: v.x, y: v.y, z: v.z } }
@@ -134,10 +170,12 @@ pub fn Game.open(seed: u64) -> Option<Game> needs { physics.Solver } {
         }
         .Some(s) => s
     }
-    let g = Game { world, ground, slabs: [base; 41], count: 1, seed }
+    let g = Game { world, ground, slabs: [base; 41], count: 1, seed,
+        pivot: bs_math.v3(0.0, 0.0, 0.0), line: bs_math.v3(1.0, 0.0, 0.0) }
     g.top = 2.0 * THICK
     g.eye = g.top
     g.eye_before = g.top
+    g.route(bs_math.v3(0.0, 0.0, 0.0))
     .Some(g)
 }
 
@@ -234,8 +272,11 @@ pub fn Game.step(mut g: Game, press: bool) -> Option<u32> needs { physics.Solver
             events = events | LANDED
             match (g.world.position(body), g.world.position(below)) {
                 (.Some(a), .Some(b)) => {
-                    let miss = if k % 2 == 1 { a.x - b.x } else { a.z - b.z }
-                    if miss.abs() < 0.07 {
+                    // A drop on the middle of the tower is as good as one on the top slab.
+                    let dx = a.x - b.x
+                    let dz = a.z - b.z
+                    let close = CENTERED * CENTERED
+                    if dx*dx + dz*dz < close || a.x*a.x + a.z*a.z < close {
                         g.streak += 1
                         g.perfects += 1
                         events = events | PERFECT
@@ -258,7 +299,10 @@ pub fn Game.step(mut g: Game, press: bool) -> Option<u32> needs { physics.Solver
             events = events | SETTLED
             match g.world.position(body) {
                 .None => return .None
-                .Some(p) => { g.top = p.y + THICK }
+                .Some(p) => {
+                    g.top = p.y + THICK
+                    g.route(bs_math.v3(p.x, 0.0, p.z))
+                }
             }
             if g.count == SLABS {
                 g.enter(.Won)

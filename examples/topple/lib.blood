@@ -97,16 +97,11 @@ pub fn step(at: u32) -> i32 {
 }
 
 /// 0 score, 1 slabs at rest above the base, 2 streak, 3 phase, 4 ticks, 5 bits of the tower height,
-/// 6 bits of the distance from the crane to the slab below. Demo mode uses it.
+/// 6 bits of the distance from a good drop to the crane. Demo mode uses it.
 @export("topple_status")
 pub fn status(at: u32, what: u32) -> u32 {
     if at == 0 { return 0 }
     let g = provide { std.Unsafe } { load(at).game }
-    if what == 6 {
-        let below = g.slabs[g.count - 1].position
-        let hook = g.crane(g.angle)
-        return (if g.count % 2 == 1 { hook.x - below.x } else { hook.z - below.z }).to_bits()
-    }
     match what {
         0 => g.score()
         1 => g.built
@@ -114,6 +109,7 @@ pub fn status(at: u32, what: u32) -> u32 {
         3 => match g.phase { .Swing => 0u32, .Fall => 1, .Over => 2, .Won => 3 }
         4 => g.ticks
         5 => g.top.to_bits()
+        6 => g.gap().to_bits()
         _ => 0
     }
 }
