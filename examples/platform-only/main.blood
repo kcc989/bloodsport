@@ -3,14 +3,30 @@ namespace platform_only
 priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs { std.sys.Clock, platform_native.Host } {
     let button = input.Button { code: 44 }
     let captured = false
+    let full = false
+    let hidden = false
+    let toggle_f = input.Button { code: 9 }
+    let toggle_h = input.Button { code: 11 }
     let clock = platform.Clock {}
     if !platform_native.set_title(handle, "Space up") { window.closed = true }
     while !window.closed {
+        let was_full = full
+        let was_hidden = hidden
         let was_captured = captured
         let was_focused = window.focused
         input.reset_edges(mut button)
         while platform_native.poll(handle) is .Some(event) {
             input.sample(mut button, event)
+            input.reset_edges(mut toggle_f)
+            input.reset_edges(mut toggle_h)
+            input.sample(mut toggle_f, event)
+            input.sample(mut toggle_h, event)
+            if toggle_f.presses != 0u64 {
+                if platform_native.fullscreen(handle, !full) is .Applied { full = !full }
+            }
+            if toggle_h.presses != 0u64 {
+                if platform_native.hide_cursor(handle, !hidden) is .Applied { hidden = !hidden }
+            }
             if event.kind is .Close || (event.kind is .Down && event.a == 41) {
                 window.closed = true
             }
@@ -25,8 +41,18 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs {
             }
         }
         if !platform.advance(mut clock, platform_native.Host.now_ns()) { window.closed = true }
-        if button.presses + button.releases > 0u64 || captured != was_captured || window.focused != was_focused {
-            if !platform_native.set_title(handle, if !window.focused { "Paused" } else if captured { "Captured" } else if button.held { "Space down" } else { "Space up" }) {
+        if platform_native.metrics(handle) is .Some(surface) {
+            full = surface.fullscreen
+            if !captured { hidden = surface.cursor_hidden }
+        }
+        if was_full != full || was_hidden != hidden || button.presses + button.releases > 0u64 || captured != was_captured || window.focused != was_focused {
+            let title = if !window.focused { "Paused" }
+                else if captured { "Captured" }
+                else if full { "Fullscreen" }
+                else if hidden { "Cursor hidden" }
+                else if button.held { "Space down" }
+                else { "Space up" }
+            if !platform_native.set_title(handle, title) {
                 window.closed = true
             }
         }

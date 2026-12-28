@@ -9,7 +9,7 @@
   output { display: block; margin-top: 1rem; font: 16px monospace }
 </style>
 <h1>Input probe</h1>
-<p>Focus the canvas and hold Space. Press L to lock the pointer, U to unlock, and Escape to stop.</p>
+<p>Focus the canvas and hold Space. Press L to lock the pointer, U to unlock, F for fullscreen, H for cursor visibility, and Escape to stop.</p>
 <canvas tabindex="0" aria-label="Space key state"></canvas>
 <p id="status"></p>
 <output>Loading Blood WASM…</output>
@@ -27,6 +27,8 @@ function control(event) {
   if (event.repeat) return;
   if (event.code === "KeyL") detach.capture();
   if (event.code === "KeyU") detach.release();
+  if (event.code === "KeyF") detach.fullscreen(document.fullscreenElement !== canvas);
+  if (event.code === "KeyH") detach.hideCursor(canvas.style.cursor !== "none");
 }
 canvas.addEventListener("keydown", control);
 canvas.focus();
@@ -56,8 +58,10 @@ function frame() {
   context.font = "bold 28px system-ui";
   context.textAlign = "center";
   context.fillText(held ? "Space down" : "Space up", canvas.width / 2, canvas.height / 2);
+  const metrics = detach.metrics();
   status.textContent = [active ? "Active" : "Paused", locked ? "Locked" : "Free",
-    "Travel " + relative, "Touches " + taps, canvas.width + "×" + canvas.height].join(" · ");
+    "Travel " + relative, "Touches " + taps, canvas.width + "×" + canvas.height,
+    metrics?.[10] ? "Fullscreen" : "Windowed", metrics?.[11] ? "Hidden" : "Visible"].join(" · ");
   output.textContent = running ? `Presses ${presses} · Releases ${releases}` : "Stopped";
   if (running) requestAnimationFrame(frame);
   else {

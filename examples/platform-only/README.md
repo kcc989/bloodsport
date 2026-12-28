@@ -76,3 +76,31 @@ Controller tests use SDL virtual devices and synthetic browser samples.
 The browser proof exercises Chromium pointer lock and emulated touch.
 Fullscreen, file access and high-DPI framebuffer metrics remain open.
 See [reuse.json](reuse.json) for upstream paths, license and benchmark scope.
+
+## Display controls
+
+With the canvas or SDL window focused, press F to toggle fullscreen or H
+to hide/show the cursor. Pointer lock also hides the cursor. Closing the
+host restores its prior cursor setting. Browser fullscreen requests require
+user activation and may be denied. SDL requests desktop fullscreen without
+changing monitor resolution.
+
+Use `platform_native.devices(handle)` or pass the JS `capabilities(canvas)`
+flags to `platform_web.runtime` to check which controls can be requested.
+`platform_native.fullscreen` and `platform_native.hide_cursor` return a
+`platform.Control` result. On web, await `host.fullscreen(enabled)` or call
+`host.hideCursor(hidden)` and decode the result with `platform_web.control`.
+Applied means the request succeeded. Read current state after asynchronous
+display changes.
+
+`platform_native.metrics(handle)` returns an optional `platform.Surface`.
+Browser `host.metrics()` returns the same input to `platform.surface` as an
+Int32Array, or null after detach. The twelve words are monitor index, count,
+monitor width and height, refresh Hz, logical width and height, framebuffer
+width and height, focus, fullscreen and cursor hidden. Flags are 0 or 1.
+Browser monitor size is in CSS pixels. Its backing size is the actual canvas
+size, independent of the device pixel ratio. Monitor enumeration and refresh
+are unavailable in this browser adapter, so index is −1 and count and Hz
+are zero. SDL reports the current monitor and mode. The index can change
+when displays are reconfigured. Framebuffer dimensions are zero when
+minimized or when built with SDL headers older than 2.26.

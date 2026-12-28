@@ -10,3 +10,6 @@ uint32_t bs_window_title(uint32_t id, const uint8_t *bytes, size_t n);
 uint32_t bs_window_capture(uint32_t id, uint32_t enabled);
 uint32_t bs_window_devices(uint32_t id);
 uint64_t bs_window_poll(uint32_t id, int32_t *words, size_t count);
+uint32_t bs_window_metrics(uint32_t id, int32_t *words, size_t count);
+uint32_t bs_window_fullscreen(uint32_t id, uint32_t enabled);
+uint32_t bs_window_hide_cursor(uint32_t id, uint32_t hidden);

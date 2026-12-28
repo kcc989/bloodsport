@@ -39,3 +39,30 @@ test "browser reports unsupported host services" {
     assert platform.support(capabilities(), .Filesystem) is .Unsupported
     assert platform.support(capabilities(), .Capture) is .Unsupported
 }
+
+/// Feed feature flags from the JS host. Browser permission can still deny a request.
+pub fn runtime(capture: bool, gamepad: bool, touch: bool, display: bool,
+               fullscreen: bool, cursor: bool) -> platform.Capabilities {
+    let caps = devices(capture, gamepad, touch)
+    caps.display = display
+    caps.fullscreen = fullscreen
+    caps.cursor = cursor
+    caps
+}
+
+pub fn control(result: i32) -> platform.Control {
+    match result {
+        1 => .Applied
+        0 => .Unsupported
+        _ => .Failed
+    }
+}
+
+test "runtime permissions are separate from advertised controls" {
+    let caps = runtime(false, false, false, true, true, true)
+    assert platform.support(caps, .Display) is .Available
+    assert platform.support(caps, .Fullscreen) is .Available
+    assert platform.support(caps, .Cursor) is .Available
+    assert control(-1) is .Failed
+    assert control(0) is .Unsupported
+}

@@ -9,6 +9,8 @@ pub struct Capabilities {
     touch: bool = false
     capture: bool = false
     fullscreen: bool = false
+    cursor: bool = false
+    display: bool = false
     filesystem: bool = false
 }
 
@@ -39,7 +41,7 @@ test "clock rejects a backward sample" {
 }
 
 @derive(Copy, Eq)
-pub enum Feature { Window, Keyboard, Pointer, Gamepad, Touch, Capture, Fullscreen, Filesystem }
+pub enum Feature { Window, Keyboard, Pointer, Gamepad, Touch, Capture, Fullscreen, Cursor, Display, Filesystem }
 
 @derive(Copy, Eq)
 pub enum Support { Available, Unsupported }
@@ -53,7 +55,65 @@ pub fn support(caps: Capabilities, feature: Feature) -> Support {
         .Touch => caps.touch
         .Capture => caps.capture
         .Fullscreen => caps.fullscreen
+        .Cursor => caps.cursor
+        .Display => caps.display
         .Filesystem => caps.filesystem
     }
     if available { .Available } else { .Unsupported }
+}
+
+/// Current monitor. Unknown index = -1, unknown count or refresh = 0.
+@derive(Copy)
+pub struct Display {
+    index: i32
+    count: i32
+    width: i32
+    height: i32
+    refresh_hz: i32
+}
+
+@derive(Copy)
+pub struct Surface {
+    display: Display
+    width: i32
+    height: i32
+    pixel_width: i32
+    pixel_height: i32
+    focused: bool
+    fullscreen: bool
+    cursor_hidden: bool
+}
+
+@derive(Copy, Eq)
+pub enum Control { Applied, Unsupported, Failed }
+
+/// The same 12-word snapshot is filled by SDL and browser hosts.
+pub fn surface(words: [i32]) -> Option<Surface> {
+    if words.len() != 12 { return .None }
+    if words[0] < -1 || words[0] >= words[1] { return .None }
+    for i in 1..12 {
+        if words[i] < 0 || (i >= 9 && words[i] > 1) { return .None }
+    }
+    .Some { value: Surface {
+        display: Display { index: words[0], count: words[1], width: words[2],
+            height: words[3], refresh_hz: words[4] }
+        width: words[5], height: words[6], pixel_width: words[7], pixel_height: words[8]
+        focused: words[9] != 0, fullscreen: words[10] != 0, cursor_hidden: words[11] != 0
+    } }
+}
+
+test "host metrics distinguish logical and framebuffer sizes and reject invalid flags" {
+    let words: [i32; 12] = [-1, 0, 1280, 800, 0, 640, 400, 1280, 800, 1, 0, 0]
+    if surface(words) is .Some(s) {
+        assert s.pixel_width == 2 * s.width && s.focused
+        assert s.display.index == -1 && !s.fullscreen
+    } else { assert false }
+    assert surface(words[0..11]) is .None
+    words[0] = 0
+    assert surface(words) is .None
+    words[1] = 1
+    words[7] = 0
+    assert surface(words) is .Some
+    words[11] = 2
+    assert surface(words) is .None
 }
