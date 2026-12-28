@@ -31,7 +31,7 @@ def verify(name,depth,ink):
     expected=(out/f"{name}.rgba").read_bytes()
     canopy=name.startswith("canopy-")
     title="Silk" if name.startswith("silk-") else "Canopy" if canopy else "Aperture" if name.startswith("dust-") else "Print layers"
-    deadline=time.monotonic()+25
+    deadline=time.monotonic()+90
     while time.monotonic()<deadline:
         if proc.poll() is not None:
             raise RuntimeError("Window exited early")

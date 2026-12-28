@@ -9,6 +9,7 @@ uint32_t bs_window_create(int32_t width, int32_t height, uint32_t flags);
 uint64_t bs_window_poll_any(int32_t *words, size_t count);
 uint32_t bs_window_open(int32_t width, int32_t height);
 void bs_window_close(uint32_t id);
+uint32_t bs_window_native(uint32_t id, uint64_t *words, size_t count);
 uint64_t bs_window_now_ns(void);
 uint32_t bs_window_pressure(uint32_t id, uint64_t *words, size_t count);
 uint32_t bs_window_title(uint32_t id, const uint8_t *bytes, size_t n);

@@ -1,0 +1,114 @@
+/// Shows the route scene in a window. It reads the files in `web`.
+namespace mesh_demo
+
+bundle Windowed = { bgpu.Gpu, platform_native.Host, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs }
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, platform_native.Host, std.Log.Null } {
+        let .Some(window) = platform_native.open(platform.Window { width: 960, height: 640 }) else {
+            std.sys.Stdio.eprintln("Failed: no window")
+            return 1
+        }
+        let done = try { run(window)? }
+        platform_native.close(move window)
+        try {
+            done?
+            0
+        } catch { Failed { what } => {
+            std.sys.Stdio.eprintln("Failed: $what")
+            1
+        } }
+    } }
+}
+
+/// What stays when the device is made again.
+struct State {
+    progress: f32 = 0.25
+    orbit: f32 = 0.0
+    debug: bool = true
+    is_playing: bool = false
+    generation: u32 = 1
+}
+
+@derive(Copy, Eq) enum Next { Quit, Restart }
+
+priv fn run(window: platform_native.Handle) needs { Windowed } fails { Failed } {
+    let state = State {}
+    while true {
+        let screen = match move try { gfx_window.Screen.open(window)? } {
+            .Ok(s) => move s
+            .Err(e) => fail Failed { what: e.text() }
+        }
+        let next = try { show(window, mut screen, mut state)? }
+        screen.close()
+        if next? == .Quit { return }
+        state.generation += 1
+    }
+}
+
+/// Handles events and draws, until the window closes or the device must be made again.
+priv fn show(window: platform_native.Handle, mut screen: gfx_window.Screen, mut state: State) -> Next needs { Windowed } fails { Failed } {
+    let map = Map.open(screen.gpu.device, screen.format())?
+    let next = try { map.show(window, mut screen, mut state)? }
+    map.list.close(screen.gpu.device)
+    next?
+}
+
+priv fn Map.show(mut m: Map, window: platform_native.Handle, mut screen: gfx_window.Screen, mut state: State) -> Next needs { Windowed } fails { Failed } {
+    let next: Option<Next> = .None
+    let is_dirty = true
+    let last = std.perf.now_ns()
+    while next is .None {
+        while platform_native.poll(window) is .Some(e) {
+            if e.kind is .Close || (e.kind is .Down && e.a == input.KEY_ESCAPE) { return .Quit }
+            if e.kind is .Down && e.a == input.KEY_R { return .Restart }
+            state.handle(e, window)
+            is_dirty = true
+        }
+        let now = std.perf.now_ns()
+        if state.is_playing {
+            // Six seconds for the whole route.
+            state.progress += std.num.min(now - last, 100000000).to_f32() / 6000000000.0
+            if state.progress >= 1.0 { state.progress -= 1.0 }
+            is_dirty = true
+        }
+        last = now
+        let size = gfx_window.visible_size(window)
+        let .Some(s) = size else {
+            std.time.sleep(std.time.millis(8))
+            continue
+        }
+        let (width, height) = (s.pixel_width.to_u32(), s.pixel_height.to_u32())
+        if !is_dirty && screen.fits(width, height) {
+            std.time.sleep(std.time.millis(8))
+            continue
+        }
+        match move try { screen.next(width, height)? } {
+            .Ok(frame) => {
+                let output = screen.gpu.device.create_view(frame.texture())
+                let drawn = try { m.draw(screen.gpu.device, output, state.progress, state.orbit, state.debug)? }
+                screen.show(move frame)
+                drawn?
+                let _ = platform_native.set_title(window, "Route | ${state.generation} | ${if state.debug { "path" } else { "hidden" }} | ${width}x$height")
+                is_dirty = false
+            }
+            .Err(.Timeout | .Occluded | .Outdated) => {}
+            .Err(.Lost) => next = .Some(.Restart)
+            .Err(.Validation) => fail Failed { what: "the window gave no frame" }
+        }
+    }
+    next ?? .Quit
+}
+
+priv fn State.handle(mut s: State, e: input.Event, window: platform_native.Handle) needs { platform_native.Host } {
+    if e.kind is .Down {
+        if e.a == input.KEY_SPACE { s.is_playing = !s.is_playing }
+        if e.a == input.KEY_UP { s.orbit = std.num.min(1.0, s.orbit + 0.25) }
+        if e.a == input.KEY_DOWN { s.orbit = std.num.max(-1.0, s.orbit - 0.25) }
+    }
+    if e.kind is .MouseDown && e.a == 1 { s.debug = !s.debug }
+    if e.kind is .Motion && platform_native.metrics(window) is .Some(size) && size.width > 0 {
+        s.progress = e.a.to_f32() / size.width.to_f32()
+        s.is_playing = false
+    }
+}

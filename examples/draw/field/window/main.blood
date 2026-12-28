@@ -1,0 +1,92 @@
+/// Shows one field demo in a window: `window DEMO SHADER_DIR...`, with the same plans as the offscreen program.
+namespace field
+
+const WIDTH: u32 = 512
+const HEIGHT: u32 = 320
+
+bundle Windowed = { Native, platform_native.Host, std.sys.Clock }
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, platform_native.Host, std.Log.Null } {
+        try {
+            open_window()?
+            0
+        } catch { Failed { what } => {
+            std.sys.Stdio.eprintln("Failed: $what")
+            1
+        } }
+    } }
+}
+
+priv fn open_window() needs { Windowed } fails { Failed } {
+    let demo = Demo.new(std.sys.Env.arg(0) ?? "")?
+    let shaders: Vec<str> = []
+    for source in demo.sources() { shaders.push(load_shader(source)?) }
+    let config = platform.WindowConfig { width: WIDTH.to_i32(), height: HEIGHT.to_i32() }
+    let .Some(window) = platform_native.create(config) else { fail Failed { what: "no window" } }
+    let done = try { open_screen(window, mut demo, shaders)? }
+    platform_native.close(move window)
+    done?
+}
+
+priv fn open_screen(window: platform_native.Handle, mut demo: Demo, shaders: [str]) needs { Windowed } fails { Failed } {
+    let screen = match move try { gfx_window.Screen.open(window)? } {
+        .Ok(s) => move s
+        .Err(e) => fail Failed { what: e.text() }
+    }
+    let table = gfx_native.Commands.new(screen.format(), WIDTH, HEIGHT)
+    let done = try { show(window, mut screen, mut table, mut demo, shaders)? }
+    table.close(screen.gpu.device)
+    screen.close()
+    done?
+}
+
+/// Handles events and draws until the window closes.
+priv fn show(window: platform_native.Handle, mut screen: gfx_window.Screen, mut table: gfx_native.Commands, mut demo: Demo, shaders: [str]) needs { Windowed } fails { Failed } {
+    let storage = [0u32; 2624]
+    demo.fill(mut storage)?
+    let ops = [gfx.Command {}; 40]
+    let n = demo.plan(mut ops, mut storage, .Setup)
+    expect(n != 0 && table.issue(screen.gpu.device, ops[0..n], bgpu.bytes_of(storage), shaders), "the setup was refused")?
+    expect(table.live() == demo.live(), "${table.live()} live resources, not ${demo.live()}")?
+    let is_dirty = true
+    let last = std.perf.now_ns()
+    while true {
+        while platform_native.poll_any() is .Some(item) {
+            let e = item.event
+            if e.kind is .Close || (e.kind is .Down && e.a == input.KEY_ESCAPE) {
+                n = demo.plan(mut ops, mut storage, .Teardown)
+                expect(n != 0 && table.issue(screen.gpu.device, ops[0..n], [], shaders) && table.live() == 0, "the teardown was refused")?
+                return
+            }
+            demo.handle(e, item.position)
+            is_dirty = true
+        }
+        let now = std.perf.now_ns()
+        if demo.is_playing {
+            demo.ms = ((demo.ms.to_u64() + (now - last) / 1000000) % 12000).to_u32()
+            // Keep the part of a millisecond that did not count.
+            last = now - (now - last) % 1000000
+            is_dirty = true
+        } else { last = now }
+        if !is_dirty || platform_native.suspended(window) {
+            std.time.sleep(std.time.millis(10))
+            continue
+        }
+        match move try { screen.next(WIDTH, HEIGHT)? } {
+            .Ok(frame) => {
+                n = demo.plan(mut ops, mut storage, .Frame)
+                let bytes = bgpu.bytes_of(storage[0..demo.frame_words()])
+                let view_ = screen.gpu.device.create_view(frame.texture())
+                let is_drawn = n != 0 && table.issue(screen.gpu.device, ops[0..n], bytes, shaders, .Some(view_))
+                screen.show(move frame)
+                expect(is_drawn, "the frame was refused")?
+                let _ = platform_native.set_title(window, demo.title())
+                demo.has_map = true
+                is_dirty = false
+            }
+            .Err(.Timeout | .Occluded | .Outdated) => {}
+            .Err(why) => fail Failed { what: "no frame: ${why}" }
+        }
+    }
+}

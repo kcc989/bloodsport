@@ -16,5 +16,13 @@ mkdir -p "$stage/packages"
 for package in "$here" "$@"; do cp -R "$package" "$stage/packages/"; done
 cp -R "$wgpu/packages" "$stage/bgpu"
 echo 'Workspace { toolchain: "0.0.25", members: ["packages/*", "bgpu/*"] }' > "$stage/workspace.blood"
+if [[ $(uname -s) == Darwin && -d $stage/packages/platform-native && -z ${BLOOD_CC:-} ]]; then
+  # Blood runs the compiler without the environment. This wrapper gives it the folders of Homebrew's SDL2.
+  sdl=${SDL_PREFIX:-$(brew --prefix sdl2)}
+  printf '#!/bin/sh\nexec "%s" "-I%s/include" "-L%s/lib" -Qunused-arguments "$@"\n' \
+    "$(command -v "${CC:-clang}")" "$sdl" "$sdl" > "$stage/clang"
+  chmod +x "$stage/clang"
+  export BLOOD_CC=$stage/clang
+fi
 cd "$stage"
 "$blood" build "$entry" -o "$output" >&2

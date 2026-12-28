@@ -8,25 +8,15 @@ wgpu=$(realpath "${WGPU_HOME:?Use the prefix from scripts/bgpu.sh}")
 demo=$root/examples/draw/field
 out=$root/target/field
 mode=${1:-}
-case "$mode" in
-  --window|--canopy|--aperture|--silk)
-    # The window is still a C program.
-    platform=$sdk/backends/platform-native
-    args=()
-    if [[ $mode != --window ]]; then args=("$mode"); fi
-    cd "$out"
-    export LD_LIBRARY_PATH="$PWD:$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-    clang -std=c23 -O2 -Wall --embed-dir="$sdk/packages/gfx" --embed-dir="$demo" -I. -I"$wgpu/include" \
-      -I"$sdk/vendor/bloodshot/src/linux" -I"$sdk/backends/gfx-wgpu" -I"$platform" \
-      "$demo/window.c" "$platform/window.c" -lSDL2 -L. -lfield -L"$wgpu/lib" -lwgpu_native -o window
-    exec ./window ${args[@]+"${args[@]}"} ;;
-esac
+program=native
 apps=(native tiles graph press canopy aperture silk orbit glow ink pond span transit flight vesper helios)
 case "$mode" in
   '') ;;
   --build) apps=() ;;
   --transit) apps=(transit flight) ;;
   --measure-aperture) apps=(aperture) ;;
+  --window) program=window apps=(graph) ;;
+  --canopy|--aperture|--silk) program=window apps=("${mode#--}") ;;
   *)
     [[ " ${apps[*]} " == *" ${mode#--} "* ]] || { echo "Unknown demo $mode" >&2; exit 2; }
     apps=("${mode#--}") ;;
@@ -37,8 +27,14 @@ trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/field"
 cp "$demo"/*.blood "$stage/field/"
 rm "$stage/field/exports.blood"
-cp -R "$demo/native" "$stage/field/native"
-mv "$stage/field/native/package.blood" "$stage/field/"
-bash "$sdk/backends/gfx-native/build.sh" "$out/field-native" field.main "$sdk/packages/gfx" "$stage/field"
+cp -R "$demo/$program" "$stage/field/$program"
+mv "$stage/field/$program/package.blood" "$stage/field/"
+packages=("$sdk/packages/gfx" "$stage/field")
+if [[ $program == window ]]; then
+  cp "$demo/native/kit.blood" "$stage/field/"
+  packages+=("$sdk"/packages/{input,platform} "$sdk"/backends/{platform-native,gfx-window})
+fi
+bash "$sdk/backends/gfx-native/build.sh" "$out/field-$program" field.main "${packages[@]}"
 cd "$out"
+if [[ $program == window ]]; then exec "./field-window" "${apps[0]}" "$demo" "$sdk/packages/gfx"; fi
 for app in ${apps[@]+"${apps[@]}"}; do ./field-native "$app" "$demo" "$sdk/packages/gfx"; done
