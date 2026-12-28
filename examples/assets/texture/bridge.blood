@@ -37,15 +37,19 @@ pub fn sample_tile(info:[u32],base:[u8],mut out:[u8],mut ops:[gfx.Command]) -> u
     assert before==std.perf.heap_allocs()
     let chain = gfx.MipChain { width:tile.width+2*tile.padding,height:tile.height+2*tile.padding,
         levels:layout.levels,format:if info[7]==1 { .SRGB8 } else { .RGBA8 } }
-    ops[0] = gfx.buffer(1,gfx.BufferDesc { bytes:layout.levels*80 })
+    sample_plan(chain,mut ops)
+}
+
+priv fn sample_plan(chain:gfx.MipChain,mut ops:[gfx.Command]) -> u32 {
+    ops[0] = gfx.buffer(1,gfx.BufferDesc { bytes:chain.levels*80 })
     ops[1] = gfx.sampled_texture(2,chain)
     ops[2] = gfx.sampler(3,gfx.SamplerDesc { linear:true })
     ops[3] = gfx.compute_pipeline(4,0)
     ops[4] = gfx.typed_group(5,gfx.BindDesc {pipeline:4,resources:[1,2,3,0]},
         [.Storage,.Sample2D,.Sampler,.Empty])
-    ops[5] = gfx.dispatch(gfx.Dispatch { group:5,x:layout.levels })
+    ops[5] = gfx.dispatch(gfx.Dispatch { group:5,x:chain.levels })
     ops[6] = gfx.finish()
-    layout.levels
+    chain.levels
 }
 
 /// Fixed 128-square foliage test card and an eight-level readback.
@@ -69,4 +73,14 @@ pub fn card_plan(base:[u8],correct:u32,mut out:[u8],mut ops:[gfx.Command],mut st
     ops[0] = gfx.buffer(1,gfx.BufferDesc { bytes:128*128*4*8 })
     ops[5] = gfx.dispatch(gfx.Dispatch { group:5,x:16,y:16,z:8 })
     levels
+}
+
+@export("selected_plan")
+pub fn selected_plan(json:[u8],trusted:[u8],level:u32,data:[u8],mut ops:[gfx.Command]) -> u32 {
+    if ops.len<7 || trusted.len!=66 { return 0 }
+    let pin = try { std.json.decode_bytes<str>(trusted)? } catch { _=>return 0 }
+    let m = try { assets.read_mips(json,pin)? } catch { _=>return 0 }
+    if m.encoding!="srgb-straight" { return 0 }
+    let s = try { assets.verify_mip(m,level.to_u64(),data)? } catch { _=>return 0 }
+    sample_plan(gfx.MipChain { width:s.width,height:s.height,levels:1,format:.SRGB8 },mut ops)
 }

@@ -247,3 +247,78 @@ At 1×1 both versions missed the entire card. Native wgpu and Chromium
 WebGPU matched byte for byte on SwiftShader, with zero pass-mask
 differences against the CPU reference across 262,144 samples. The
 corrected chain and filtered readback contained no red-channel leakage.
+
+## Publishing one mip at a time
+
+Use [the mip index API](mip_index.blood) when the application needs a
+small preview before a complete upload. The existing packed RGBA8
+payload stays byte-for-byte unchanged. BMAS still represents a single
+base image. Store a schema 1 JSON sidecar for the packed upload or
+publish its levels as separate files. One slot is one complete mip.
+
+1. After filtering and optional coverage correction, call
+   `assets.encode_mips(width,height,encoding,cutoff,packed)`. Pass the
+   exact chain, starting with the largest level. Save its returned JSON
+   bytes, and pin their SHA-256 in trusted application build metadata.
+   Include cooker version, source digest and filter options in the
+   application's rebuild key. The sidecar identifies the result.
+2. Decode with `assets.read_mips(json,expected_sha256)`, using a lowercase
+   hex digest. The reader checks the digest before parsing at most
+   4,096 bytes and validates schema, dimensions, encoding, cutoff and
+   hash count. Each `hashes[i]` is SHA-256 over only level i. Neither
+   this index nor its digest authenticates its own origin.
+3. Call `assets.mip_span(index,i)` for exact width, height, byte offset
+   and length. The dimensions determine all offsets. For separate files
+   use the span at cook time to slice the payload. Leave file names and
+   URLs under application control. The [example cooker](../../examples/assets/texture/main.blood)
+   writes both layouts in temporary storage for comparison.
+4. For staged loading, use `assets.mip_catalog(index,budget,chunk)` and
+   the [catalog lifecycle](CATALOG.md). Load only the slots needed.
+   For a packed file add the span offset to the requested offset. For
+   separate files use the requested offset directly. Supply bytes until
+   Ready, then call `take` and publish the owned level. For data already
+   held in a caller buffer, `assets.verify_mip(index,i,bytes)` checks its
+   length and digest and returns the span without staging a second copy.
+5. Upload that level as a new one-level texture using its own dimensions.
+   Keep the previous resource alive until verification and upload succeed.
+   If a load fails, leave the previous texture published and release the
+   failed handle before retrying. Cancel any transport work separately.
+   Use a fresh catalog for a new revision and route responses only to
+   their original catalog. Budget CPU transport buffers, taken bytes
+   and overlapping GPU lifetimes separately.
+
+| Schema 1 encoding | Graphics format | Interpretation |
+| --- | --- | --- |
+| `linear-straight` | RGBA8 | Linear straight color |
+| `srgb-straight` | SRGB8 | sRGB color, linear straight alpha |
+| `xyz-normal` | RGBA8 | Signed XYZ stored in UNORM, independent alpha |
+| `linear-cutout` | RGBA8 | Linear premultiplied, cutoff from 1 to 255 |
+
+Use cutoff zero for the first three encodings. The caller declares these
+semantics at cook time. A digest verifies bytes, not a color-space choice.
+There is no automatic sampler selection, compressed payload decoding,
+sparse GPU residency, or cross-level filtering between isolated textures.
+
+### Selected-level replay
+
+The `--sample` command above compares each selected texture to the matching
+LOD of the fully resident BoxTextured reference. The example accepts
+`srgb-straight` only. The full file is used by the cooker and reference
+checks, independently of the selected-file delivery test.
+
+| Slot | Width × height | Payload bytes | Browser chunks for this level |
+| ---: | ---: | ---: | ---: |
+| 5 | 8 × 8 | 256 | 1 |
+| 3 | 32 × 32 | 4,096 | 1 |
+| 0 | 256 × 256 | 262,144 | 4 |
+
+The index occupied 689 bytes. The first GPU publication needed 945 bytes
+of index and texture data, compared with 349,524 bytes for the full chain.
+[Native](../../examples/assets/texture/levels.py) uses bounded rooted
+platform reads. [Chromium](../../examples/assets/texture/levels.js) uses
+the platform selected-file reader and limits chunks to 64 KiB. Each
+candidate is checked against truncation and corruption. Browser readback
+of the previous resource remains available during failed refinements.
+Five bilinear samples per level matched the native full-chain reference
+within 1e-5 on SwiftShader. This measures neither network latency nor
+physical GPU throughput.
