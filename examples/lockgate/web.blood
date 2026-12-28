@@ -193,3 +193,7 @@ priv fn passage(r:Routes) -> bloodsport.nav.Passage {
 priv fn cancel_first(r:Routes) -> bool needs {nav_web.Browser} {
     nav_web.Browser.forget(r.key,r.paths[0])==1 && !ack(r,0)
 }
+
+priv fn retire(r:Routes,i:u64) -> bool needs {nav_web.Browser} {
+    nav_web.Browser.forget(r.key,r.paths[i])==1
+}
