@@ -34,6 +34,33 @@ Do not add a trailing newline. Use the browser route if SDL cannot open
 a window. If the browser lacks local reads, use Linux. Neither route needs
 save permission for a live session.
 
+## Start from a host archive
+
+For a handoff, package a trusted committed revision and stage a new app
+against that archive. Run these commands in the checkout. The application
+sources still come from this example. Choose an unused app directory.
+
+```sh
+work=$(mktemp -d)
+python3 scripts/sdk.py "$work/hosts.tar.gz" --with-hosts
+examples/platform-runner/external/stage.sh "$work/Pulse app" --kit "$work/hosts.tar.gz"
+cd "$work/Pulse app"
+./run.sh live
+```
+
+You can substitute an existing trusted host archive and use `./run.sh web`
+instead. The installer selects headless, platform_native and platform_web
+plus dependencies. It retains the SDK lock and notices in `sdk/` and copies
+the browser adapter to `public/host.js`. Keep source edits outside `sdk/`.
+The audit compares installed bytes against the supplied archive. Verify
+the archive source independently. A kit missing either host fails staging
+without falling back to checkout packages.
+
+To test a fresh disposable installation from the checkout, use
+`examples/platform-runner/external/check-installed.sh` with the integration
+test prerequisites below. It sets the developer config to J6 and checks
+that neither the test nor the build modified it or the installed SDK.
+
 ## Record on Linux
 
 Install Clang and SDL2 development files. Use a local filesystem supporting
