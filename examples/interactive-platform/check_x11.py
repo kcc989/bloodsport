@@ -1,0 +1,106 @@
+"""Only run inside a dedicated 1024x768 Xvfb. Uses XTest on this display."""
+import ctypes as c
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+
+from PIL import ImageGrab
+
+display = os.environ["DISPLAY"]
+if os.environ.get("LAUNCH_XVFB") != display:
+    raise SystemExit("Set LAUNCH_XVFB to the dedicated Xvfb DISPLAY")
+x = c.CDLL("libX11.so.6")
+xt = c.CDLL("libXtst.so.6")
+x.XOpenDisplay.restype = c.c_void_p
+d = c.c_void_p(x.XOpenDisplay(None))
+assert d
+
+
+def find_window(title):
+    listing = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True)
+    match = re.search(r'(0x[0-9a-f]+) "' + re.escape(title) + r'".*? (\d+)x(\d+)\+(\d+)\+(\d+)', listing)
+    if match:
+        return tuple(int(v, 0) for v in match.groups())
+
+
+def wait_for(title):
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(proc.stdout.read())
+        result = find_window(title)
+        if result:
+            return result
+        time.sleep(.04)
+    raise AssertionError(title)
+
+
+def key(sym):
+    code = x.XKeysymToKeycode(d, sym)
+    assert code
+    for state in [1, 0]:
+        xt.XTestFakeKeyEvent(d, code, state, 0)
+    x.XSync(d, 0)
+
+
+def center(window):
+    _, w, h, left, top = window
+    pixels = ImageGrab.grab(xdisplay=display)
+    rows = [y for y in range(h) if pixels.getpixel((left + w // 2, top + y))[1] > 105]
+    return (rows[0] + rows[-1]) / (2 * h) if rows else -1
+
+
+def observe(window, low, high):
+    start = time.monotonic()
+    while time.monotonic() - start < 6:
+        y = center(window)
+        if low < y < high:
+            print(f"Triangle center {y:.3f} after {time.monotonic() - start:.3f}s")
+            return
+        time.sleep(.01)
+    raise AssertionError((low, high, y))
+
+
+proc = subprocess.Popen([Path(__file__).with_name("native.sh")], stdout=subprocess.PIPE, text=True,
+                        env={**os.environ, "SDL_VIDEODRIVER": "x11"})
+try:
+    win = wait_for("Launch | Space to jump | 640x400")
+    x.XSetInputFocus(d, win[0], 2, 0)
+    x.XSync(d, 0)
+    observe(win, .824, .84)
+    time.sleep(.15)
+    key(0x20)
+    observe(win, .08, .55)
+    x.XSetInputFocus(d, 1, 2, 0)
+    x.XSync(d, 0)
+    wait_for("Launch | Paused | 640x400")
+    time.sleep(.1)
+    paused = center(win)
+    time.sleep(.25)
+    assert 0 < paused < .6 and center(win) == paused
+    x.XResizeWindow(d, win[0], 512, 320)
+    x.XSync(d, 0)
+    win = wait_for("Launch | Paused | 512x320")
+    observe(win, paused - .02, paused + .02)
+    x.XSetInputFocus(d, win[0], 2, 0)
+    x.XSync(d, 0)
+    wait_for("Launch | Space to jump | 512x320")
+    observe(win, .824, .84)
+    time.sleep(.15)
+    xt.XTestFakeMotionEvent(d, 0, win[3] + 100, win[4] + 100, 0)
+    for state in [1, 0]:
+        xt.XTestFakeButtonEvent(d, 1, state, 0)
+    x.XSync(d, 0)
+    observe(win, .08, .55)
+    key(0xff1b)
+    out = proc.communicate(timeout=10)[0]
+    print(out)
+    assert proc.returncode == 0 and out.endswith("Stopped\n")
+    assert not find_window("Launch | Space to jump | 512x320")
+finally:
+    if proc.poll() is None:
+        proc.terminate()
+        proc.wait(timeout=10)
+    x.XCloseDisplay(d)
