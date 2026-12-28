@@ -2,7 +2,8 @@
 # Build the browser game into target/topple/web.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-export PATH="$PWD/.tools/blood:$PATH"
+export PATH="$PWD/.tools/blood:$PATH:$HOME/.cargo/bin"
+command -v cargo >/dev/null || { echo "Install Rust from https://rustup.rs, then run this script again." >&2; exit 1; }
 root=$PWD
 out=$root/target/topple/web
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/backends/physics-rapier/target}"
