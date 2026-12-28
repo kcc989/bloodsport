@@ -1,0 +1,200 @@
+namespace rig_view
+
+// Six-part KayKit export. Leg ranges are validated when the app cooks its GLB.
+priv fn lowest(points:[bloodshot.V3], leg:u64) -> u64 {
+    let start = 2840 + 438*leg
+    let id = start
+    for i in start..start+438 {
+        if points[i].y < points[id].y { id = i }
+    }
+    id
+}
+
+priv fn drive(w:physics.World, data:[u8], keys:[u8], mode:u32, mut trace:[f32], mut poses:[Pose]) -> u32
+    needs { physics.Solver } fails { std.NotFound, bloodshot.Error, animation.SkinError, bloodshot.RigError } {
+    let run = assets.load_skin(data,50,0,.Some(0))?
+    let walk = assets.load_skin(data,50,0,.Some(1))?
+    let reverse = assets.load_skin(data,50,0,.Some(2))?
+    let jump = assets.load_skin(data,50,0,.Some(3))?
+    if run.mesh.positions.len()!=3716 || run.nodes.len()!=57 || run.joints.len()!=41 { return 0 }
+    let deck = w.add(physics.Description { motion:.Kinematic
+        shape:.Box { half:physics.Vector { x:2.0,y:0.2,z:8.0 } }
+        position:physics.Vector { y:-0.2 }
+    }).get()?
+    let body = w.add(physics.Description { motion:.Dynamic
+        shape:.Ball { radius:0.2 }, position:physics.Vector { y:0.2 }
+        material:physics.Material { friction:0.0 }
+    }).get()?
+    let zero = bloodshot.v3(0.0,0.0,0.0)
+    let up = bloodshot.v3(0.0,1.0,0.0)
+    let empty = animation.LocalPose { translation:zero }
+    let pose = [empty;57]
+    let sampled = [empty;57]
+    let prior = [empty;57]
+    let frozen = [empty;57]
+    let world = [bloodshot.Transform3D {};57]
+    let palette = [bloodshot.Transform3D {};41]
+    let vertices = [zero;3716]
+    let last = [zero;3716]
+    let feet = [animation.FootTarget { upper:0,lower:0,tip:0,support:bloodshot.Transform3D {},
+        anchor:zero,pole:zero,weight:0.0 };2]
+    let errors = [animation.FootResidual {};2]
+    let anchor = [zero;2]
+    let contact = [animation.ContactFade {};2]
+    let marker = [0u64;2]
+    let held = [0u64;2]
+    let drop = 0.0f32
+    let begin = 0u64
+    let clip = 1u8
+    let phase = 0.0f32
+    let button = input.Button { code:44 }
+    for t in 0u64..120u64 {
+        let key = keys[t]
+        if key>4 { return 0 }
+        input.reset_edges(mut button)
+        input.sample(mut button,input.Event { kind:if key==3 { .Down } else { .Up },a:44,t_ns:t*16666667 })
+        let velocity = w.velocity(body).get()?
+        let jump_now = button.presses>0 && w.pair(body,deck)==.Contact
+        let dz = if key==4 { 5.0f32 } else if key==2 { -0.9f32 } else if key==1 { 0.85f32 } else { 1.6f32 }
+        let dx = if t<60 { 0.25f32 } else { -0.25f32 }
+        if !w.set_velocity(deck,physics.Vector { x:dx }) ||
+           !w.set_velocity(body,physics.Vector { x:dx,y:if jump_now { 2.25 } else { velocity.y },z:dz }) ||
+           !w.step(1.0/60.0,1) { return 0 }
+        let p = w.position(body).get()?
+        let root = bloodshot.v3(p.x,p.y-0.2,p.z)
+        let platform = w.position(deck).get()?
+        let supported = w.pair(body,deck)==.Contact && !jump_now
+        let next = if !supported && t>1 { 3u8 } else if key==2 || key==1 { key } else { 0u8 }
+        if t==0 || next!=clip {
+            begin = t
+            clip = next
+            for i in 0..57 { frozen[i] = prior[i] }
+        }
+        let duration = if clip==0 { run.duration } else { walk.duration }
+        let at = phase*duration
+        if clip==0 { animation.sample_locals(run,at,mut sampled)? }
+        else if clip==1 { animation.sample_locals(walk,at,mut sampled)? }
+        else if clip==2 { animation.sample_locals(reverse,at,mut sampled)? }
+        else { animation.sample_locals(jump,at,mut sampled)? }
+        phase += (1.0/60.0)/duration
+        if phase>=1.0 { phase -= 1.0 }
+        // Snapshot the last displayed pre-IK pose even halfway through another fade.
+        animation.fade_locals([],frozen,sampled,animation.PoseFade {
+            elapsed:(t-begin).to_f32(),duration:if mode==0 || begin==0 { 0.0 } else { 9.0 }
+        },mut pose)?
+        for i in 0..57 { prior[i] = pose[i] }
+        animation.pose_skin(run,pose,mut world,mut palette)?
+        animation.skin_positions(run.mesh.positions.view_of(),run.influences.view_of(),palette,mut vertices)?
+        let base = t*40
+        trace[base] = root.x
+        trace[base+1] = root.y
+        trace[base+2] = root.z
+        trace[base+3] = platform.x
+        trace[base+4] = if supported { 1.0 } else { 0.0 }
+        trace[base+5] = clip.to_f32()
+        for leg in 0u64..2u64 {
+            let j = base+8+leg*16
+            let id = lowest(vertices,leg)
+            let sole = vertices[id].add(root)
+            let ray = physics.Vector { x:sole.x,y:sole.y+0.20,z:sole.z }
+            let valid = false
+            let floor = 0.0f32
+            if w.filtered_ray(ray,physics.Vector { y:-1.0 },0.42,
+                physics.Filter { exclude:.Some(body),sensors:false }) is .Some(hit) {
+                valid = hit.body.host_token()==deck.host_token() && hit.normal.y>0.99
+                floor = ray.y-hit.distance
+            }
+            let signal = sole.y-floor < 0.045 && held[leg]<14
+            contact[leg] = animation.contact_fade(contact[leg].phase,signal,valid && supported,1.0,3.0)?
+            if contact[leg].acquire {
+                marker[leg] = id
+                anchor[leg] = bloodshot.v3(sole.x-platform.x,floor,sole.z)
+            }
+            if contact[leg].phase==0.0 { held[leg]=0 } else { held[leg]+=1 }
+            let goal = anchor[leg].add(bloodshot.v3(platform.x,0.0,0.0))
+            let tip = 23+leg*4
+            let offset = vertices[marker[leg]].sub(world[tip].origin)
+            let hip = world[tip+2].origin
+            feet[leg] = animation.FootTarget { upper:tip+2,lower:tip+1,tip,
+                support:bloodshot.Transform3D {},anchor:goal.sub(root).sub(offset),
+                pole:hip.add(bloodshot.v3(0.0,0.0,1.0)),weight:contact[leg].weight }
+            trace[j] = contact[leg].weight
+            trace[j+1] = if valid { 1.0 } else { 0.0 }
+            trace[j+2] = marker[leg].to_f32()
+            trace[j+3] = goal.x
+            trace[j+4] = goal.y
+            trace[j+5] = goal.z
+            trace[j+6] = vertices[marker[leg]].add(root).sub(goal).length()
+        }
+        if mode>=2 {
+            if mode==3 {
+                // Limit the horizontal correction to a fraction of this rig's leg.
+                // Release a stale plant progressively as the authored foot leaves it.
+                for leg in 0..2 {
+                    let tip = world[feet[leg].tip].origin
+                    let delta = feet[leg].anchor.sub(tip)
+                    let distance = std.f32.sqrt(delta.x*delta.x+delta.z*delta.z)
+                    let pull = std.f32.min(1.0,0.34/std.f32.max(0.001,distance))
+                    let fade = std.f32.clamp((1.42-distance)/0.72,0.0,1.0)
+                    let y = vertices[lowest(vertices,leg)].y+root.y
+                    let floor = if trace[base+9+leg*16]==1.0 { -y } else { 0.0f32 }
+                    let offset = bloodshot.v3(delta.x*pull*fade,std.f32.max(delta.y*fade,floor),delta.z*pull*fade)
+                    feet[leg].anchor = tip.add(offset)
+                }
+            }
+            drop = animation.plant_feet(run,feet,animation.RootDrop {
+                up,previous:drop,cap:0.045,speed:0.45,elapsed:1.0/60.0
+            },mut pose,mut world,mut palette,mut errors)?
+            animation.skin_positions(run.mesh.positions.view_of(),run.influences.view_of(),palette,mut vertices)?
+        }
+        // Keep the original anchors in the trace. In limited mode report
+        // any cosmetic lift separately from physical root displacement.
+        let shift = root.sub(up.mul(drop))
+        if mode==3 {
+            for leg in 0..2 {
+                if trace[base+9+leg*16]==1.0 {
+                    shift.y = std.f32.max(shift.y,-vertices[lowest(vertices,leg)].y)
+                }
+            }
+        }
+        trace[base+6] = root.y-shift.y
+        let peak = 0.0f32
+        for i in 0..3716 {
+            let v = vertices[i].add(shift)
+            if t>0 { peak = std.f32.max(peak,v.sub(last[i]).length()) }
+            last[i] = v
+        }
+        trace[base+7] = peak
+        for leg in 0u64..2u64 {
+            let j = base+8+leg*16
+            let v = last[marker[leg]]
+            trace[j+7] = v.x
+            trace[j+8] = v.y
+            trace[j+9] = v.z
+            trace[j+10] = errors[leg].unreachable
+            trace[j+11] = last[lowest(vertices,leg)].y
+            trace[j+12] = held[leg].to_f32()
+            trace[j+13] = world[feet[leg].tip].origin.y+shift.y
+            trace[j+14] = errors[leg].after
+            trace[j+15] = key.to_f32()
+        }
+        for j in 0..41 {
+            let m = palette[j]
+            // A following camera cancels only the root's forward displacement.
+            poses[t*41+j] = Pose { x:pack(m.x),y:pack(m.y),z:pack(m.z),
+                origin:pack(m.origin.add(bloodshot.v3(shift.x,shift.y,0.0))) }
+        }
+    }
+    120
+}
+
+@export("steps")
+pub fn steps(data:[u8], keys:[u8], mode:u32, mut trace:[f32], mut poses:[Pose]) -> u32 {
+    if keys.len!=120 || trace.len!=4800 || poses.len!=4920 || mode>3 { return 0 }
+    provide { physics.Solver } {
+        let .Some(w)=physics.World.create(physics.Vector { y:-9.81 }) else { return 0 }
+        let n=try { drive(w,data,keys,mode,mut trace,mut poses)? } catch { _=>0u32 }
+        if !w.close() || w.close() { return 0 }
+        n
+    }
+}

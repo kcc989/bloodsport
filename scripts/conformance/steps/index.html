@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Footwork · Bloodsport</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 system-ui;background:#0d1625;color:#f4f5ed}
+body{max-width:960px;margin:auto;padding:5vh 4vw}
+header,footer,nav{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+header{border-bottom:1px solid #36485d;padding-bottom:14px}
+small,output{font:14px/1.6 ui-monospace,monospace;color:#8edfd0;letter-spacing:.04em}
+h1{font-size:clamp(29px,4vw,48px);letter-spacing:-.04em;line-height:1.1;margin:.35em 0}
+main{display:grid;grid-template-columns:1.3fr 1fr;gap:26px;align-items:center;margin:24px 0}
+canvas{width:100%;display:block;border-radius:14px;background:#152339}
+button,select{padding:.55em .85em;background:#1b3046;color:inherit;border:1px solid #536983;border-radius:8px;font:inherit;cursor:pointer}
+button:hover{background:#32536e}select{width:100%}p,label{color:#b5c8db}
+button:first-child{color:#102538;background:#82e5c4;border-color:transparent;font-weight:650}
+footer input{flex:1;min-width:140px;accent-color:#82e5c4}
+#meters{margin:16px 0;border-block:1px solid #36485d;padding:12px 0;display:grid;gap:5px}
+#meters div{display:flex;justify-content:space-between;gap:10px}b{color:#ffcc84}
+@media(max-width:670px){main{grid-template-columns:1fr}canvas{max-width:400px;margin:auto}}
+</style>
+<header><small>BLOODSPORT / MOTION LAB</small><output id="time">Preparing WebGPU…</output></header>
+<main>
+<canvas width="512" height="512" aria-label="Skinned Knight in a following camera"></canvas>
+<section>
+<small id="state">FOOTWORK</small><h1>Change of pace</h1>
+<p>Reverse twice during a crossfade. Compare each boot against its first contact point on a moving surface.</p>
+<label>Pose policy<select id="mode">
+<option>Hard cut</option><option>Crossfade</option><option>Crossfade + full IK</option><option selected>Crossfade + limited pull</option>
+</select></label>
+<div id="meters"><div>Left sole <output id="left"></output></div><div>Right sole <output id="right"></output></div>
+<div>Peak vertex step <output id="peak"></output></div><div>Support <output id="support"></output></div></div>
+<nav><button id="jump">Jump here</button><button id="reset">Original input</button></nav>
+</section>
+</main>
+<footer><button id="play">Play</button><input id="tick" type="range" min="0" max="119" value="44" aria-label="Simulation tick">
+<label><input id="slow" type="checkbox" checked> ¼ speed</label></footer>
+<p>Scrub at ticks <b>34–44</b> for reversals or <b>97–108</b> for the fast landing. Press Space to insert a jump at the cursor and replay from the start. Only the root collides. The boots use visual corrections.</p>
+<script type="module" src="steps.js"></script>
+</html>
