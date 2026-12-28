@@ -145,6 +145,12 @@ The character package is optional and stays out of the default checkout
 registry. The host archive includes the helper source. The installer
 selects it only by an explicit request or dependency.
 
+Select `physical_pose` for [body and skeleton conversion](../packages/physics/rig).
+It adds animation and the Bloodshot bridge to physics. Selecting both
+`physical_pose` and `character` shares one Rapier host. The
+[external motion check](../scripts/conformance/pose.sh) builds this
+combination without a renderer, then compares native and Chromium results.
+
 The [sensing integration](../packages/physics/sensing) also stays outside
 the development registry. The combined host and extras kit checks its
 explicit `bs_action` dependency separately. The graph check still rejects a
