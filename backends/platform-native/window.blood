@@ -4,6 +4,7 @@ pub extern service Host {
     fn controllers(id:u32, mut ids:[u32]) -> i32 = "bs_window_controllers"
     fn monitor(id: u32, index: i32, mut words: [i32]) -> i32 = "bs_window_monitor"
     fn discard_text(id: u32) -> u32 = "bs_window_discard_text"
+    fn text_region(id:u32,x:i32,y:i32,w:i32,h:i32) -> u32 = "bs_window_text_region"
     fn text(id: u32, enabled: u32) -> u32 = "bs_window_text"
     fn poll_entry(mut words: [i32], mut bytes: [u8]) -> u64 = "bs_window_poll_entry"
     fn metrics(id: u32, mut words: [i32]) -> u32 = "bs_window_metrics"
@@ -146,6 +147,11 @@ pub fn poll_any() -> Option<Routed> needs { Host } {
 /// Text is transient and never enters a BSIR recording.
 pub fn text_input(handle: Handle, enabled: bool) -> bool needs { Host } {
     Host.text(handle.id, if enabled { 1u32 } else { 0u32 }) == 1u32
+}
+
+/// Submit a logical caret rectangle for an active focused text session.
+pub fn text_region(handle:Handle, rect:platform.Region) -> bool needs { Host } {
+    Host.text_region(handle.id,rect.x,rect.y,rect.width,rect.height)==1u32
 }
 
 /// After NeedBytes a bounded caller may discard the pending text for this window.

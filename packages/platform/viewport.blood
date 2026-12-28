@@ -74,3 +74,61 @@ test "viewport does not overflow at large extents" {
     let .Some(v) = fit_viewport(s,m,m) else { assert false; return }
     assert map_pointer(v,m-1,m-1)==PointerHit.Content {pixel_x:m-1,pixel_y:m-1,x:m-1,y:m-1}
 }
+
+@derive(Copy, Eq)
+pub struct Region { x:i32, y:i32, width:i32, height:i32 }
+
+@derive(Copy)
+pub struct Projection { pixels:Region, logical:Region }
+
+// First source cell whose center maps to target cell k or higher. Invert
+// the two map_pointer stages separately to preserve fractional-scale ties.
+priv fn boundary(k:i32, src:i32, dst:i32) -> i32 {
+    ((2u64*k.to_u64()*src.to_u64()+dst.to_u64()-1u64)/(2u64*dst.to_u64())).to_i32()
+}
+
+priv fn contained(r:Region,w:i32,h:i32) -> bool {
+    r.x>=0 && r.y>=0 && r.width>0 && r.height>0 && r.width<=w-r.x && r.height<=h-r.y
+}
+
+/// Project a half-open design region into exactly the cells which hit it.
+/// A collapsed or out-of-bounds region has no usable input rectangle.
+pub fn project_region(v:Viewport, r:Region) -> Option<Projection> {
+    let s = v.source
+    if !contained(r,v.design_width,v.design_height) ||
+        !contained(Region {x:v.x,y:v.y,width:v.width,height:v.height},s.pixel_width,s.pixel_height) {
+        return .None
+    }
+    let l = v.x+boundary(r.x,v.width,v.design_width)
+    let t = v.y+boundary(r.y,v.height,v.design_height)
+    let right = v.x+boundary(r.x+r.width,v.width,v.design_width)
+    let bottom = v.y+boundary(r.y+r.height,v.height,v.design_height)
+    let x = boundary(l,s.width,s.pixel_width)
+    let y = boundary(t,s.height,s.pixel_height)
+    let w = boundary(right,s.width,s.pixel_width)-x
+    let h = boundary(bottom,s.height,s.pixel_height)-y
+    if w<=0 || h<=0 { return .None }
+    .Some(Projection {pixels:Region {x:l,y:t,width:right-l,height:bottom-t},
+        logical:Region {x,y,width:w,height:h}})
+}
+
+test "projected logical cells invert hit testing through fractional scale and bars" {
+    let .Some(s) = surface([-1,0,0,0,0,17,11,21,14,1,0,0]) else { assert false; return }
+    let .Some(v) = fit_viewport(s,9,5) else { assert false; return }
+    for i in 0..9 {
+        let .Some(p) = project_region(v,Region {x:i.to_i32(),y:1,width:1,height:3})
+            else { assert false; return }
+        let b = p.logical
+        for j in 0..187 {
+            let a = j.to_i32()%17
+            let c = j.to_i32()/17
+            let inside = a>=b.x && a<b.x+b.width && c>=b.y && c<b.y+b.height
+            if map_pointer(v,a,c) is .Content {x,y,..} {
+                assert inside==(x==i.to_i32() && y>=1 && y<4)
+            } else { assert !inside }
+        }
+    }
+    assert project_region(v,Region {x:1,y:0,width:2147483647,height:1}) is .None
+    let .Some(tiny) = fit_viewport(s,100,100) else { assert false; return }
+    assert project_region(tiny,Region {x:0,y:0,width:1,height:1}) is .None
+}

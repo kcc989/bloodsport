@@ -215,6 +215,20 @@ int32_t bs_window_controllers(uint32_t id, uint32_t *ids, size_t capacity) {
     return (int32_t)count;
 }
 
+// SDL gives no acknowledgement of candidate placement. Success only means
+// we submitted a logical rectangle for the current focused text owner.
+uint32_t bs_window_text_region(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h) {
+    Slot *s = lookup(id);
+    if (!s || text_owner != id || suspended(s) || SDL_GetKeyboardFocus() != s->window ||
+        !SDL_IsTextInputActive() || x < 0 || y < 0 || w <= 0 || h <= 0) return 0;
+    int width, height;
+    SDL_GetWindowSize(s->window, &width, &height);
+    if (x >= width || y >= height || w > width - x || h > height - y) return 0;
+    SDL_Rect rect = {x, y, w, h};
+    SDL_SetTextInputRect(&rect);
+    return 1;
+}
+
 // SDL text input is process-wide. Only the focused window may opt in.
 uint32_t bs_window_text(uint32_t id, uint32_t enable) {
     Slot *s = lookup(id);
@@ -225,6 +239,8 @@ uint32_t bs_window_text(uint32_t id, uint32_t enable) {
         if (!SDL_IsTextInputActive()) return 0;
         text_owner = id;
     } else if (text_owner == id) {
+        SDL_Rect reset = {0};
+        SDL_SetTextInputRect(&reset);
         SDL_StopTextInput();
         text_owner = 0;
     }

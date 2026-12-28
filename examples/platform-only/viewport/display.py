@@ -48,6 +48,9 @@ def move(a, b):
 proc = subprocess.Popen(["./view"])
 try:
     win, left, top = wait(window)
+    # SDL may recreate the X window while initializing its presentation backend.
+    pixel(15, 20, bars)
+    win, left, top = wait(window)
     x.XSetInputFocus(d, win, 1, 0)
     move(30, 30)
     edge = 75 if wayland else 60
@@ -79,4 +82,57 @@ finally:
     if proc.poll() is None:
         proc.terminate()
         proc.wait()
-    x.XCloseDisplay(d)
+    if wayland: x.XCloseDisplay(d)
+
+if not wayland:
+    proc = subprocess.Popen(["./regions"])
+    try:
+        title = "Ruler A"
+        a, left, top = wait(window)
+        pixel(80, 150, paused)
+        a, left, top = wait(window)
+        title = "Ruler B"
+        b, bx, by = wait(window)
+        wait(lambda: ImageGrab.grab(xdisplay=display).getpixel((bx+80, by+150)) == paused)
+        b, bx, by = wait(window)
+        x.XSetInputFocus(d, a, 1, 0)
+        move(160, 150)
+        pixel(80, 150, paused)
+        xt.XTestFakeButtonEvent(d, 1, 1, 0)
+        x.XSync(d, 0)
+        pixel(160, 150, mark)
+        move(80, 150)
+        pixel(80, 150, mark)
+        pixel(120, 150, active)
+        xt.XTestFakeButtonEvent(d, 1, 0, 0)
+        x.XResizeWindow(d, a, 400, 360)
+        x.XSync(d, 0)
+        pixel(80, 180, mark)
+        pixel(120, 180, active)
+        pixel(80, 150, bars)
+        key = x.XKeysymToKeycode(d, ord("j"))
+        for down in (1, 0):
+            xt.XTestFakeKeyEvent(d, key, down, 0)
+        x.XSync(d, 0)
+        pixel(100, 180, mark)
+        pixel(120, 180, paused)
+        x.XSetInputFocus(d, b, 1, 0)
+        x.XSync(d, 0)
+        pixel(100, 180, paused)
+        left, top = bx, by
+        move(140, 150)
+        for down in (1, 0):
+            xt.XTestFakeButtonEvent(d, 1, down, 0)
+        x.XSync(d, 0)
+        pixel(140, 150, mark)
+        key = x.XKeysymToKeycode(d, 0xff1b)
+        for down in (1, 0):
+            xt.XTestFakeKeyEvent(d, key, down, 0)
+        x.XSync(d, 0)
+        assert proc.wait(timeout=5) == 0
+        print("X11 selection, resize, replacement and handoff passed")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        x.XCloseDisplay(d)

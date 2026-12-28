@@ -1,0 +1,52 @@
+namespace view_demo
+
+// Fixed demonstration ruler. The caller owns both endpoints and the text.
+@export("bs_view_cell")
+pub fn cell(words:[i32], x:i32, y:i32) -> i32 {
+    let .Some(s) = platform.surface(words) else { return -1 }
+    let .Some(v) = platform.fit_viewport(s,320,180) else { return -1 }
+    let .Content {x:dx,y:dy,..} = platform.map_pointer(v,x,y) else { return -1 }
+    if dx<32 || dx>=288 || dy<78 || dy>=102 { return -1 }
+    (dx-32+8)/16
+}
+
+priv fn put(r:platform.Region, mut dst:[i32]) {
+    dst[0] = r.x
+    dst[1] = r.y
+    dst[2] = r.width
+    dst[3] = r.height
+}
+
+@export("bs_view_selection")
+pub fn selection(words:[i32], anchor:i32, caret:i32, mut dst:[i32]) -> i32 {
+    if dst.len()!=20 || anchor<0 || anchor>16 || caret<0 || caret>16 { return -1 }
+    let .Some(s) = platform.surface(words) else { return -1 }
+    let .Some(v) = platform.fit_viewport(s,320,180) else { return -1 }
+    let .Some(track) = platform.project_region(v,platform.Region {x:32,y:78,width:256,height:24})
+        else { return -1 }
+    let .Some(mark) = platform.project_region(v,platform.Region {x:32+16*caret,y:78,width:2,height:24})
+        else { return -1 }
+    put(track.pixels,mut dst[0..4])
+    put(mark.pixels,mut dst[4..8])
+    put(mark.logical,mut dst[8..12])
+    put(track.logical,mut dst[16..20])
+    if anchor==caret { return 0 }
+    let start = if anchor<caret { anchor } else { caret }
+    let end = if anchor<caret { caret } else { anchor }
+    let .Some(span) = platform.project_region(v,platform.Region {
+        x:32+16*start,y:78,width:16*(end-start),height:24}) else { return -1 }
+    put(span.pixels,mut dst[12..16])
+    1
+}
+
+test "backwards selection keeps its active end under scale and letterbox" {
+    let words:[i32;12] = [-1,0,0,0,0,640,480,1280,960,1,0,0]
+    let dst = [0i32;20]
+    assert selection(words,6,2,mut dst)==1
+    assert dst[8]==128 && dst[9]==216 && dst[12]==256 && dst[14]==256
+    assert cell(words,128,216)==2 && cell(words,128,215)==-1
+    assert selection(words,2,6,mut dst)==1
+    assert dst[8]==256 && dst[12]==256 && dst[14]==256
+    assert selection(words,16,16,mut dst)==0
+    assert selection(words,17,1,mut dst)==-1
+}

@@ -135,3 +135,37 @@ Handle relative motion as deltas in your own camera or cursor policy.
 Focus, cancellation, button actions and simulation timing stay with the app.
 The [viewport example](../../examples/platform-only/viewport/) shares one
 Blood mapping function between SDL and a browser canvas.
+
+## Place selections and text input regions
+
+Use `platform.project_region(view, rect)` for an application-defined half-open
+design rectangle, such as a caret or a run of selected glyphs. Its `pixels`
+rectangle is for drawing. Its `logical` rectangle is for the window system.
+The inverse uses both cell-center rounding steps from `map_pointer`. Adjacent
+regions share an edge even with odd margins and fractional display scaling.
+Invalid, out-of-bounds or collapsed rectangles return None. A caret needs
+positive width. Choose a larger visual target or suspend text entry if it
+disappears at the current scale.
+
+Recompute the geometry from each window's own metrics after a resize or
+display change. Derive the caret from the active end of the selection even
+when it precedes the anchor. Text offsets do not specify glyph widths.
+Your layout engine supplies design rectangles for shaped or multiline text.
+
+After a user requests editing, enable `platform_native.text_input(handle,true)`
+on the focused window. Submit the result's `logical` rectangle with
+`platform_native.text_region(handle,rect)`. True means SDL received the hint.
+SDL cannot confirm whether the OS honored it. Only the live, focused, active
+text owner can submit a rectangle wholly inside the current window. Keep
+draining `poll_entry` for every window. On blur clear editing, composition
+and drag state. SDL releases capture and text ownership. A subsequent focus
+event does not grant permission to resume editing. Stop the session explicitly
+when editing ends. Do not retain a previous window's geometry.
+
+In a browser, position your own input relative to the canvas using the
+logical rectangle. The DOM manages candidate placement and selection.
+`logicalPointer(canvas,event)` uses the same absolute coordinates as the
+host for direct canvas events, including ancestor CSS zoom where the browser
+exposes `currentCSSZoom`. Otherwise the factor defaults to one. Relative
+movement is unchanged. Keep canvas padding and borders at zero.
+See the [two-editor sample](../../examples/platform-only/viewport/#selection-rulers).
