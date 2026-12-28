@@ -2,7 +2,8 @@
 # Test the game rules with the native solver. Linux only.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-export PATH="$PWD/.tools/blood:$PATH"
+export PATH="$PWD/.tools/blood:$PATH:$HOME/.cargo/bin"
+command -v cargo >/dev/null || { echo "Install Rust from https://rustup.rs, then run this script again." >&2; exit 1; }
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/backends/physics-rapier/target}"
 cargo build --release --locked --manifest-path backends/physics-rapier/Cargo.toml
 source examples/topple/stage.sh
