@@ -1,0 +1,24 @@
+{
+  "source": "https://github.com/anomalyco/bloodshot",
+  "revision": "9cd73ba4589f3d5d78c5d4eebfe2b875b3bdcc96",
+  "license": "MIT",
+  "notices": ["vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
+  "verification": "python3 backends/bloodshot-core/verify.py",
+  "integration": "packages/assets and backends/bloodshot-core on native Linux x86-64 and wasm32-unknown-unknown",
+  "components": {
+    "src/geometry/io/gltf3d.blood": "Indexed GLB primitive streams, bounds checks, generated normals",
+    "src/geometry/mesh/mesh3d.blood": "Mesh3D positions, normals, UVs, indices",
+    "src/geometry/mesh/transform3d.blood": "V3 camera basis and eye placement"
+  },
+  "fixture": "Original generated GLB and application-defined material. Browser rendering only.",
+  "compiler": "Blood 0.0.25 default build, Clang/LLD 19.1.7",
+  "benchmark": {
+    "command": "python3 examples/mesh/check_web.py",
+    "versions": "Chromium 156.0.8078.79, Playwright 1.62.0, Pillow 13.0.0",
+    "machine": "AMD EPYC 9V74 cloud guest, SwiftShader software Vulkan",
+    "scene": "640x400, one 12-triangle indexed cube and 32x32 nearest RGBA8 texture",
+    "metric": "100 requestAnimationFrame intervals after 10 warmup intervals, includes scheduling",
+    "ms": {"p50": 16.7, "p95": 16.8, "p99": 16.8},
+    "missing": ["physical GPU", "GPU timestamps", "allocation counters", "native mesh presentation"]
+  }
+}
