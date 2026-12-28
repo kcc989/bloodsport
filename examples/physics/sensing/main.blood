@@ -14,6 +14,10 @@ priv fn key(policy:Policy, h:physics.SweepHit) -> Option<u32> {
     .None
 }
 
+priv fn moving_key(policy:Policy, c:sensing.Crossing) -> Option<u32> {
+    key(policy,c.hit)
+}
+
 priv fn run(w:physics.World, mode:u32, span:bs_action.Window, mut out:[f32]) -> u32
     needs { physics.Solver } fails { std.NotFound,sensing.ScanError } {
     let planes = Vec.with_capacity<physics.Collider>(4)
@@ -28,18 +32,39 @@ priv fn run(w:physics.World, mode:u32, span:bs_action.Window, mut out:[f32]) -> 
     let mut_x = 0.25f32
     for tick in 0u64..12u64 {
         let dx = if tick<6 { 1.0f32 } else { -1.0f32 }
-        let hits = sensing.scan(mut gate,tick,physics.QueryShape.Ball { radius:0.1 },physics.Vector { x:mut_x },
-            physics.Vector { x:dx },physics.Filter { mask:1 },policy,key)?
+        let shape_query = physics.QueryShape.Ball { radius:0.1 }
+        let origin = physics.Vector { x:mut_x }
+        let travel = physics.Vector { x:dx }
+        let filter = physics.Filter { mask:1 }
         let j = tick*5
         out[j]=mut_x
         out[j+1]=mut_x+dx
         out[j+2]=if bs_action.active(span,tick) { 1.0f32 } else { 0.0f32 }
         out[j+3]=0.0
         out[j+4]=0.0
-        if hits.len()>0 {
-            assert hits.len()==1
-            out[j+3]=hits[0].key.to_f32()
-            out[j+4]=hits[0].hit.point.x
+        if mode==3 {
+            let targets = [
+                sensing.Target { body:policy.planes[0].owner(),delta:physics.Vector { x:dx*0.055 } },
+                sensing.Target { body:policy.planes[2].owner(),delta:physics.Vector { x:dx*(-0.075) } }
+            ]
+            let contacts = sensing.scan_moving(mut gate,tick,shape_query,origin,travel,targets,filter,policy,moving_key)?
+            if contacts.len()>0 {
+                assert contacts.len()==1
+                out[j+3]=contacts[0].key.to_f32()
+                out[j+4]=contacts[0].crossing.hit.point.x
+            }
+            for i in 0u64..2u64 {
+                let state = w.capture(targets[i].body).get()?
+                state.position.x+=targets[i].delta.x
+                assert w.set_state(targets[i].body,state)
+            }
+        } else {
+            let hits = sensing.scan(mut gate,tick,shape_query,origin,travel,filter,policy,key)?
+            if hits.len()>0 {
+                assert hits.len()==1
+                out[j+3]=hits[0].key.to_f32()
+                out[j+4]=hits[0].hit.point.x
+            }
         }
         mut_x+=dx
     }
@@ -50,7 +75,7 @@ priv fn run(w:physics.World, mode:u32, span:bs_action.Window, mut out:[f32]) -> 
 // Negative return indicates failure. Zero is a successful, empty observation window.
 @export("scan_trace")
 pub fn scan_trace(mode:u32,start:u32,duration:u32,mut out:[f32]) -> i32 {
-    if out.len()!=60 || mode>2 || start>12 || duration>12 { return -1 }
+    if out.len()!=60 || mode>3 || start>12 || duration>12 { return -1 }
     provide { physics.Solver } {
         try {
             let w = physics.World.create(physics.Vector {}).get()?
@@ -67,5 +92,6 @@ pub fn main() {
     assert scan_trace(0,0,12,mut out)==4 && out[3]==1.0 && out[58]==0.0
     assert scan_trace(1,0,12,mut out)==2 && out[3]==1.0 && out[18]==2.0
     assert scan_trace(2,0,12,mut out)==4 && out[3]==0.0 && out[58]==1.0
+    assert scan_trace(3,0,12,mut out)==4
     assert scan_trace(2,0,6,mut out)==0
 }

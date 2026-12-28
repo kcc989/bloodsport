@@ -54,3 +54,68 @@ test "classify multipart colliders by body and distinguish a new generation" {
         assert second.len()==1 && second[0].key==replacement && count(gate)==2 && w.close()
     }
 }
+
+priv fn group(shared:bool,c:Crossing) -> Option<u32> {
+    if shared || c.hit.normal.x<0.0 { .Some(1u32) } else { .Some(2u32) }
+}
+
+test "a stationary probe orders independent crossings by time before deduplication" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let a = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.25 },position:physics.Vector { x:2.0 } }).get()?
+        let b = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.25 },position:physics.Vector { x:-3.0 } }).get()?
+        let targets = [Target { body:a,delta:physics.Vector { x:-2.0 } },Target { body:b,delta:physics.Vector { x:10.0 } }]
+        let span = bs_action.Window { start:0,duration:2 }
+        let gate = open<u32>(w,span,2).get()?
+        let shape = physics.QueryShape.Ball { radius:0.25 }
+        let p = physics.Vector {}
+        let both = scan_moving(mut gate,0,shape,p,p,targets,physics.Filter {},false,group)?
+        assert both.len()==2 && both[0].key==2 && both[1].key==1
+        assert (both[0].crossing.fraction-0.25).abs()<0.00001 && (both[1].crossing.fraction-0.75).abs()<0.00001
+        assert (both[0].crossing.hit.point.x+0.25).abs()<0.00001 && both[1].crossing.hit.distance==0.0
+        let one = open<u32>(w,span,1).get()?
+        let overflow = try { let _ = scan_moving(mut one,0,shape,p,p,targets,physics.Filter {},false,group)?; false } catch { ScanError.Capacity=>true,_=>false }
+        assert overflow && count(one)==0
+        let first = scan_moving(mut one,0,shape,p,p,targets,physics.Filter {},true,group)?
+        assert first.len()==1 && first[0].crossing.hit.body==b
+        assert scan_moving(mut one,1,shape,p,p,targets,physics.Filter {},true,group)?.len()==0
+        let bad = open<u32>(w,span,2).get()?
+        let duplicate = [targets[0].clone(),targets[0].clone()]
+        let rejected = try { let _ = scan_moving(mut bad,0,shape,p,p,duplicate,physics.Filter {},false,group)?; false } catch { ScanError.Query=>true,_=>false }
+        assert rejected && count(bad)==0 && w.remove(b)
+        let stale = try { let _ = scan_moving(mut bad,0,shape,p,p,targets,physics.Filter {},false,group)?; false } catch { ScanError.Query=>true,_=>false }
+        assert stale && count(bad)==0 && w.close()
+    }
+}
+
+test "parallel travel reports initial overlaps only and preserves filters" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let a = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.25 },sensor:true }).get()?
+        let d = physics.Vector { y:2.0 }
+        let targets = [Target { body:a,delta:d.clone() }]
+        let gate = open<u32>(w,bs_action.Window { start:0,duration:3 },1).get()?
+        let shape = physics.QueryShape.Ball { radius:0.1 }
+        let p = physics.Vector {}
+        assert scan_moving(mut gate,0,shape,d,d,targets,physics.Filter {},true,group)?.len()==0
+        assert scan_moving(mut gate,1,shape,p,d,targets,physics.Filter { sensors:false },true,group)?.len()==0
+        let hits = scan_moving(mut gate,2,shape,p,d,targets,physics.Filter {},true,group)?
+        assert hits.len()==1 && hits[0].crossing.overlap_only && hits[0].crossing.fraction==0.0 && w.close()
+    }
+}
+
+test "equal times follow target order and distance follows probe motion" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let desc = physics.Description { motion:.Fixed,shape:.Ball { radius:0.25 },position:physics.Vector { x:1.5 } }
+        let a = w.add(desc.clone()).get()?
+        let b = w.add(desc).get()?
+        let targets = [Target { body:b,delta:physics.Vector { x:-1.0 } },Target { body:a,delta:physics.Vector { x:-1.0 } }]
+        let gate = open<u32>(w,bs_action.Window { start:0,duration:1 },1).get()?
+        let shape = physics.QueryShape.Ball { radius:0.25 }
+        let hits = scan_moving(mut gate,0,shape,physics.Vector {},physics.Vector { x:3.0 },targets,physics.Filter {},true,group)?
+        assert hits.len()==1 && hits[0].crossing.hit.body==b
+        assert (hits[0].crossing.hit.distance-0.75).abs()<0.00001 && (hits[0].crossing.hit.point.x-1.0).abs()<0.00001
+        assert w.frame()==0 && w.close()
+    }
+}
