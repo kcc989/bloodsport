@@ -512,7 +512,7 @@ Use `host=web` for Chromium. The command reads and validates both
 original sweeps, then runs up to `--batch-limit` seed pairs in ascending
 numeric order. Choose 1–4. Each selected pair runs one full trial per
 build, one exact replay per build and four setup probes. At most
-three selected ticks per seed contribute images. A batch does no
+three selected ticks per seed contribute images. By default a batch does no
 deletion search. To shorten a representative, replace `--batch-limit 4`
 with `--seed 0 --attempts 4` and use a fresh output directory.
 
@@ -544,3 +544,53 @@ Run `python3 tools/cli/test_sweep_batch.py` for the independent fixture.
 The color change groups seeds 0 and 2 at tick 2. Seed 5 changes at tick
 3 and forms a separate signature. Seed 3 matches. A fresh sweep after
 repair matches on all four seeds.
+
+## Reduce one representative per group
+
+Reuse the previous four-seed recordings. Add a shared group budget to
+the batch arguments. The group budget is additional to the initial seed
+diagnoses and covers all reduction pairs, including confirmations.
+
+```sh
+set -- --visual-only --batch-limit 4 --group-budget 7 --preset medium \
+  --allow-tuning --sweeps "old/sweep-$host" "new/sweep-$host" \
+  --roots old new --suite "$suite" --adapter "$adapter"
+"$cli" reduce "$@" --output "short-groups-$host"
+"$cli" reduce "$@" --verify "short-groups-$host/batch.json" \
+  --output "check-groups-$host"
+```
+
+Read `batch.json` under `reductions.groups`. Groups with more observed
+seeds go first. The lowest seed represents each group and breaks ties
+between equal-sized groups. Provisional singletons from a partial seed
+batch participate in the same order. Each entry gives the group
+signature, seeds, representative, cost and one of three states.
+
+* `reduced` means a shorter subsequence reproduced the signature.
+* `verified` means the fresh source and confirmation agreed and the
+  original sequence was retained. Check `shortest_verified` to distinguish
+  a completed search from an exhausted deletion budget.
+* `unexamined` means fewer than two group pairs remained. The original
+  seed diagnosis is still available. No reduction was attempted.
+
+Set `--group-budget` from 0 to 40. For each representative the reducer
+reserves a full source pair and a confirmation pair, then allows up to
+eight shorter pairs from the remaining budget. Unused pairs carry over.
+Each pair includes record and replay for both builds. Each started
+representative also runs four setup probes outside the paired trial
+count. `reductions.total_paired_trials` includes seed diagnoses and
+representative searches. `search_complete` concerns observed groups
+only. Check the top-level `status` separately for seed coverage.
+
+For the color fixture, seed 0 represents seeds 0 and 2. It keeps ordinary
+input 0 and costs three pairs. Seed 5 keeps ordinary input 1 and costs
+four. With the four seed diagnoses this costs eleven pairs. Repaired
+builds have no failure groups and spend no group pairs.
+
+Keep the `group-<seed>` folders beside the seed folders for verification.
+Each contains the selected PNGs and a reduction receipt. Rechecking
+repeats the deterministic allocation and compares each receipt with
+fresh output. Only the representative undergoes deletion. A shared
+signature says nothing about a shared cause or the shortest sequence
+for any other member. Run `python3 tools/cli/test_sweep_batch.py` for
+both builds and renderer hosts.
