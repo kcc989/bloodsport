@@ -84,6 +84,7 @@ priv struct GlbExtensions {
 @derive(std.Json)
 priv struct GlbMaterial {
     alphaMode: Option<str>
+    alphaCutoff: f32 = 0.5
     doubleSided: bool = false
     pbrMetallicRoughness: Option<GlbPbr>
     normalTexture: Option<GlbTextureInfo>

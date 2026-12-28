@@ -60,6 +60,31 @@ fn spot_clip(p:vec3f)->vec4f {
     }
     return light_clip(actor_vertex(i,k,k).position);
 }
+// Optional directional cutout frame. Two 8-float arrays follow the rows.
+fn alpha_test(slot:u32,alpha:f32) {
+    let i=slot%4u;
+    let gain=select(view.strips[8].a[i],view.strips[8].b[i],slot>=4u);
+    let cutoff=select(view.strips[8].color[i],view.strips[9].a[i],slot>=4u);
+    if (gain*alpha<cutoff) { discard; }
+}
+struct MaskCaster {
+    @builtin(position) clip:vec4f,
+    @location(0) uv:vec2f,
+    @location(1) @interpolate(flat) slot:u32,
+}
+@vertex fn mask_caster(@builtin(vertex_index) i:u32,@builtin(instance_index) instance:u32)->MaskCaster {
+    let n=max(1u,view.draw.y);
+    let v=vertices[(instance%n)*view.draw.x+i];
+    let uv=vec2f(vec2u(v.rgb,v.rgb>>15u)&vec2u(32767u))/32767.;
+    return MaskCaster(light_clip(v.position),uv,instance/n);
+}
+@fragment fn mask_depth(in:MaskCaster) {
+    var alpha=1.;
+    if ((u32(view.strips[in.slot].b.w)&16u)==0u) {
+        alpha=textureSampleLevel(atlas,filtering,in.uv,0.).a;
+    }
+    alpha_test(in.slot,alpha);
+}
 struct Surface {
     @builtin(position) clip: vec4f,
     @location(0) world: vec3f,
@@ -399,7 +424,10 @@ fn paint_base(in:Surface)->PaintState {
         let style=u32(row.b.w);
         bands=f32(style & 15u);
         base=row.a.rgb;
-        if ((style & 16u)==0u) { base*=textureSampleLevel(atlas,filtering,in.uv,0.).rgb; }
+        var texelColor=vec4f(1.);
+        if ((style & 16u)==0u) { texelColor=textureSampleLevel(atlas,filtering,in.uv,0.); }
+        if (view.focus.w==3.5) { alpha_test(in.slot,texelColor.a); }
+        base*=texelColor.rgb;
         metal=row.a.w;
         rough=row.b.x;
         let strength=f32(style >> 8u)/255.;
