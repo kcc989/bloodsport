@@ -21,7 +21,7 @@ PACKAGES = {"animation": "packages/animation", "assets": "packages/assets",
             "input": "packages/input", "platform": "packages/platform",
             "bloodshot": "backends/bloodshot-core", "audio": "vendor/blood/pkg/audio",
             "bs_math": "packages/math", "bs_scene": "packages/scene",
-            "headless": "backends/headless"}
+            "headless": "backends/headless", "bbox3d": "packages/bbox3d"}
 EXTRAS = {"bs_" + name: "extras/" + name for name in ("clock", "action", "replay", "world")}
 EXTRAS["bs_inspector"] = "tools/inspector"
 REPLAY_LICENSE = "extras/replay/LICENSE.bloodshot"
@@ -30,7 +30,8 @@ MEMBERS = list(PACKAGES.values())
 NOTICES = [f"vendor/{name}/{file}" for name in ("blood", "bloodshot")
            for file in ("LICENSE", "THIRD-PARTY-NOTICES.md")]
 NOTICES += ["vendor/bloodshot.lock", "packages/audio/LICENSE", "packages/audio/reuse.json",
-            "backends/bloodshot-core/sources.sha256", "vendor/patches/scalar.patch"]
+            "backends/bloodshot-core/sources.sha256", "vendor/patches/scalar.patch",
+            "packages/bbox3d/LICENSE", "packages/bbox3d/THIRD-PARTY-NOTICES.md", "packages/bbox3d/reuse.json"]
 
 
 NAV_RECIPES = ["backends/nav-web/recipe.mjs", "backends/nav-web/prepare-generator.py"]
@@ -274,9 +275,9 @@ def read_kit(archive):
     if files.pop("SHA256SUMS") != hashes(files):
         raise ValueError("kit checksum mismatch")
     lock = json.loads(files["sdk.lock.json"])
-    # Early kits predate math, scene and headless packages.
+    # Early kits predate these packages.
     packages = {key: path for key, path in PACKAGES.items()
-                if key not in ("bs_math", "bs_scene", "headless") or path + "/package.blood" in files}
+                if key not in ("bs_math", "bs_scene", "headless", "bbox3d") or path + "/package.blood" in files}
     if not isinstance(lock, dict) or lock.get("format") not in (1, 2):
         raise ValueError("incompatible kit format")
     if any(path + "/package.blood" in files for path in EXTRAS.values()):

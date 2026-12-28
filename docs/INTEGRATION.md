@@ -19,6 +19,7 @@ capability manifests, including nested packages outside the root workspace.
 | Path | Role |
 | --- | --- |
 | packages/{animation,assets,audio,gfx,input,math,nav,physics,platform,scene} | Public interfaces and typed services |
+| packages/bbox3d | Physics engine in Blood, without FFI. It will replace Rapier |
 | packages/physics/{character,rig,sensing} | Nested optional adapters registered in selected projects |
 | backends/{audio-sdl,bloodshot-core,headless,nav-web,platform-native,platform-web} | Blood implementations and host glue |
 | backends/physics-rapier | Locked Rust implementation built separately |

@@ -44,6 +44,9 @@ install(archive, "rig", ["assets", "animation", "assets"])
 install(archive, "headless", ["headless"])
 install(archive, "math", ["bs_math"])
 install(archive, "hierarchy", ["bs_scene"])
+install(archive, "bodies", ["bbox3d"])
+assert (stage / "bodies/packages/bbox3d/THIRD-PARTY-NOTICES.md").is_file()
+assert not (stage / "math/packages/bbox3d").exists()
 install(archive, "sound", ["bloodsport.audio"])
 install(archive, "bad", ["physics"], "package unavailable")
 install(archive, "unavailable", ["bs_clock"], "--with-extras")
@@ -336,7 +339,7 @@ with tarfile.open(archive) as tar:
     files = {entry.name.removeprefix("bloodsport/"): tar.extractfile(entry).read() for entry in tar}
 files.pop("SHA256SUMS")
 assert json.loads(files["sdk.lock.json"])["packages"] == resolve(
-    graph, ["headless", "bs_scene", "bs_math", "platform", "input", "gfx", "assets", "animation", "bloodsport.audio"])
+    graph, ["headless", "bs_scene", "bs_math", "platform", "input", "gfx", "assets", "animation", "bloodsport.audio", "bbox3d"])
 for problem, message in [("toolchain", "incompatible"), ("graph", "differs"),
                          ("digest", "checksum"), ("../escape", "invalid kit member")]:
     broken = files.copy()
