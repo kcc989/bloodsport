@@ -1,0 +1,20 @@
+{
+  "source": "https://github.com/anomalyco/bloodshot",
+  "revision": "9cd73ba4589f3d5d78c5d4eebfe2b875b3bdcc96",
+  "license": "MIT",
+  "notices": ["vendor/bloodshot/LICENSE","vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
+  "components": {
+    "src/geometry/io/gltf3d.blood": "assets.load_skin through bloodshot-core verified GLB streams",
+    "src/geometry/mesh/transform3d.blood": "Transform3D palette, application camera and placement",
+    "src/sim/rigid/math.blood": "quaternion interpolation through animation.sample_skin",
+    "src/linux/compute_instance.h": "native capture instance setup"
+  },
+  "targets": ["Linux x86-64 shared library", "wasm32-unknown-unknown"],
+  "toolchain": "Blood 0.0.25 default build, Clang 19.1.7",
+  "native": "wgpu-native v29.0.1.1 on SwiftShader Device (Subzero)",
+  "web": "Chromium 156.0.8078.79 WebGPU SwiftShader, Playwright 1.62.0, Pillow 13.0.0",
+  "machine": "AMD EPYC 9V74 cloud guest",
+  "asset": "Original generated robot, 11 joints, 10 rotation tracks, 224 vertices, 336 triangles",
+  "benchmark": "evidence/timings.json",
+  "limits": ["software Vulkan", "no isolated GPU timestamp measurements", "no physical display", "no allocation counters"]
+}

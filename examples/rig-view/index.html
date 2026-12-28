@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloodsport · Rig viewer</title>
+<link rel="icon" href="data:,">
+<style>
+body {margin:0; color:white; font:15px system-ui; background:#0d1626}
+canvas {display:block; width:100vw; height:100dvh; touch-action:none}
+header,footer {position:absolute; left:4%; pointer-events:none; text-shadow:0 1px 4px #0a1426}
+header {top:5%; font-size:22px; font-weight:600}
+small {display:block; font:12px monospace; letter-spacing:1.2px; color:#98f7df; margin-bottom:6px}
+footer {bottom:4%}
+nav {position:absolute; right:4%; top:5%; display:flex; gap:4px}
+button {background:#14233c; color:#e3ebf8; border:1px solid #53637d; border-radius:6px; padding:8px 11px}
+button[aria-pressed=true] {background:#98f7df;color:#14233c}
+@media(max-width:560px) { nav {top:auto; bottom:12%} footer{font-size:12px} }
+</style>
+<canvas></canvas>
+<header><small>BLOODSPORT / SKINNING</small>Survey crew</header>
+<nav><button aria-pressed="true">1</button><button>10</button><button>50</button></nav>
+<footer>Loading rig…</footer>
+<script type="module" src="./app.js"></script>

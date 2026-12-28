@@ -1,0 +1,92 @@
+"""Opt-in, localhost-only SwiftShader proof. Run after build.sh."""
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+import json
+import sys
+
+from PIL import Image, ImageChops
+from playwright.sync_api import sync_playwright
+
+out = Path(__file__).resolve().parents[2] / "target/rig-view"
+handler = partial(SimpleHTTPRequestHandler, directory=str(out / "web"))
+server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+Thread(target=server.serve_forever, daemon=True).start()
+
+with sync_playwright() as playwright:
+    browser = playwright.chromium.launch(executable_path="/usr/bin/chromium", args=[
+        "--enable-unsafe-webgpu", "--enable-features=Vulkan",
+        "--use-vulkan=swiftshader", "--use-angle=vulkan", "--enable-unsafe-swiftshader",
+    ])
+    page = browser.new_page(viewport={"width": 960, "height": 540})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("console", lambda msg: print(msg.text[:280]))
+    if "--bench" in sys.argv:
+        # Observe the actual application's queue. Sampling does not wait inside
+        # the render loop and may include GPU backlog and JS event dispatch.
+        page.add_init_script("""{
+          const submit = GPUQueue.prototype.submit;
+          const raf = window.requestAnimationFrame.bind(window);
+          let start;
+          window.requestAnimationFrame = fn => raf(t => {start = performance.now(); fn(t)});
+          GPUQueue.prototype.submit = function(commands) {
+            const began = start;
+            const samples = window.samples;
+            const result = submit.call(this, commands);
+            if (samples && samples.length < 111) {
+              const row = [began, performance.now() - began, null];
+              samples.push(row);
+              this.onSubmittedWorkDone().then(() => row[2] = performance.now() - began);
+            }
+            return result;
+          };
+        }""")
+    page.goto(f"http://127.0.0.1:{server.server_port}/")
+    page.wait_for_function("!document.querySelector('footer').innerText.includes('Loading')")
+    print(browser.version, page.locator("footer").inner_text())
+    page.mouse.click(480, 270)
+    for name, x in [("rest", 1), ("right", 240), ("left", 720), ("flat", 720)]:
+        if name == "flat":
+            page.keyboard.press("s")
+        page.mouse.move(x, 300)
+        page.wait_for_timeout(220)
+        page.screenshot(path=out / f"{name}.png")
+    page.keyboard.press("s")
+    for n in (1, 10, 50):
+        page.get_by_role("button", name=str(n), exact=True).click()
+        page.wait_for_timeout(250)
+        page.screenshot(path=out / f"{n}.png")
+    print(page.locator("footer").inner_text())
+    def image(name):
+        return Image.open(out / f"{name}.png").convert("RGB").crop((0, 80, 960, 475))
+
+    for a, b in [("left", "right"), ("left", "flat"), ("1", "10"), ("10", "50")]:
+        hist = ImageChops.difference(image(a), image(b)).convert("L").histogram()
+        assert sum(hist[16:]) > 5000, (a, b)
+    if "--compare" in sys.argv:
+        for i, name in enumerate(["rest", "right", "left", "flat", "10", "50"]):
+            count = name if i >= 4 else "1"
+            step = 2 if i >= 4 else i
+            data = (out / f"rig-{count}-{step}.rgba").read_bytes()
+            native = Image.frombytes("RGBA", (960, 540), data).convert("RGB")
+            native.save(out / f"native-{name}.png")
+            delta = ImageChops.difference(image(name), native.crop((0, 80, 960, 475)))
+            assert max(hi for _, hi in delta.getextrema()) <= 1, name
+        print("Six native/browser scene comparisons within 1 RGB level")
+    page.mouse.click(480, 270)
+    if "--bench" in sys.argv:
+        result = {}
+        for n in (1, 10, 50):
+            page.get_by_role("button", name=str(n), exact=True).click()
+            page.evaluate("window.samples = []")
+            page.wait_for_function("samples.length === 111 && samples.every(s => s[2] !== null)", timeout=90000)
+            rows = page.evaluate("window.samples")
+            result[n] = [[row[0]-rows[i-1][0], *row[1:]] for i, row in enumerate(rows) if i >= 11]
+        (out / "web.json").write_text(json.dumps(result))
+    assert "Move to orbit" in page.locator("footer").inner_text()
+    assert not errors, errors
+    browser.close()
+server.shutdown()

@@ -1,0 +1,28 @@
+namespace gfx
+
+/// World-space vertex and packed 0x00RRGGBB albedo.
+@repr(C)
+@derive(Copy)
+pub struct LitVertex {
+    pub position: [f32; 3]
+    pub rgb: u32
+}
+
+/// Parameters shared by the light and camera passes. Columns are padded
+/// to vec4. The shadow volume is centered on the optical target.
+@repr(C)
+@derive(Copy)
+pub struct LitView {
+    pub camera: Camera
+    pub sun: [f32; 4]
+    pub focus: [f32; 4]
+    pub stride: u32
+    pub instances: u32
+    pub shadows: u32
+    pub reserved: u32 = 0
+}
+
+test "lit pass storage and uniform ABI" {
+    assert std.mem.size_of<LitVertex>() == 16
+    assert std.mem.size_of<LitView>() == 112
+}
