@@ -1,0 +1,241 @@
+namespace input
+
+/// BSIP 2.0. Slots are application-defined logical channels (1..8).
+/// Axis thresholds are signed fractions of the range outside the deadzone.
+@derive(Copy)
+pub enum Control {
+    Key { code:i32 }
+    Mouse { button:i32 }
+    Pad { slot:u32, button:i32 }
+    Axis { slot:u32, axis:i32, deadzone:i32, threshold:i32 }
+}
+
+@derive(Copy)
+pub struct ControlRow {
+    action:u32
+    context:u32 = 0
+    first:Control
+    second:Option<Control> = .None
+}
+
+/// Translate a signed normalized threshold back to an inclusive raw cutoff.
+/// Round away from center so the deadzone never activates a binding.
+pub fn axis_cutoff(deadzone:i32,threshold:i32) -> Option<i32> {
+    if deadzone<0 || deadzone>=32767 || threshold==0 ||
+        threshold< -32767 || threshold>32767 { return .None }
+    let positive = if threshold<0 { -threshold } else { threshold }
+    let cutoff = deadzone + ((32767-deadzone)*positive+32766)/32767
+    .Some { value:if threshold<0 { -cutoff } else { cutoff } }
+}
+
+priv fn trigger(c:Control) -> Option<Trigger> {
+    match c {
+        .Key {code} => {
+            if code<1 || code>511 { return .None }
+            .Some { value:.Key {code} }
+        }
+        .Mouse {button} => {
+            if button<1 || button>5 { return .None }
+            .Some { value:.Mouse {button} }
+        }
+        .Pad {slot,button} => {
+            // Web standard analog triggers (6/7) have no SDL button equivalent.
+            if slot<1 || slot>8 || button<0 || button>16 || button==6 || button==7 { return .None }
+            .Some { value:.Pad {device:slot.to_u64(),button} }
+        }
+        .Axis {slot,axis,deadzone,threshold} => {
+            if slot<1 || slot>8 || axis<0 || axis>3 { return .None }
+            let .Some(limit) = axis_cutoff(deadzone,threshold) else { return .None }
+            .Some { value:.Axis {device:slot.to_u64(),axis,threshold:limit} }
+        }
+    }
+}
+
+priv fn identity(c:Control) -> u32 {
+    match c {
+        .Key {code} => code.to_u32()
+        .Mouse {button} => 512u32+button.to_u32()
+        .Pad {slot,button} => 1024u32+slot*32+button.to_u32()
+        .Axis {slot,axis,..} => 2048u32+slot*4+axis.to_u32()
+    }
+}
+
+pub fn control_mapping(row:ControlRow) -> Option<Binding> {
+    let .Some(first) = trigger(row.first) else { return .None }
+    let result = Binding {action:row.action,context:row.context,first}
+    if row.second is .Some(other) {
+        let .Some(second) = trigger(other) else { return .None }
+        if identity(row.first)==identity(other) { return .None }
+        result.second = .Some(second)
+    }
+    .Some(result)
+}
+
+priv fn write_control(mut data:[u8],p:u64,c:Option<Control>) {
+    let fields:[u32;5] = [0;5]
+    if c is .Some(value) {
+        fields = match value {
+            .Key {code} => [1u32,0,code.to_u32(),0,0]
+            .Mouse {button} => [2u32,0,button.to_u32(),0,0]
+            .Pad {slot,button} => [3u32,slot,button.to_u32(),0,0]
+            .Axis {slot,axis,deadzone,threshold} =>
+                [4u32,slot,axis.to_u32(),deadzone.to_u32(),threshold.to_u32()]
+        }
+    }
+    for j in 0..5u64 { std.bytes.store_u32_le_slice(mut data,p+j*4,fields[j]) }
+}
+
+pub fn save_controls(rows:[ControlRow],mut data:[u8]) -> bool {
+    if rows.len()==0 || rows.len()>64 || data.len()!=8+rows.len()*48 { return false }
+    for i in 0..rows.len() {
+        if control_mapping(rows[i]) is .None { return false }
+    }
+    std.bytes.store_u32_le_slice(mut data,0,0x50495342u32)
+    std.bytes.store_u32_le_slice(mut data,4,131072u32)
+    for i in 0..rows.len() {
+        let p = 8u64+i*48
+        std.bytes.store_u32_le_slice(mut data,p,rows[i].action)
+        std.bytes.store_u32_le_slice(mut data,p+4,rows[i].context)
+        write_control(mut data,p+8,.Some(rows[i].first))
+        write_control(mut data,p+28,rows[i].second)
+    }
+    true
+}
+
+priv fn read_control(data:[u8],p:u64) -> Option<Control> {
+    let tag = std.bytes.load_u32_le(data,p)
+    let slot = std.bytes.load_u32_le(data,p+4)
+    let code = std.bytes.load_i32_le(data,p+8)
+    let deadzone = std.bytes.load_i32_le(data,p+12)
+    let threshold = std.bytes.load_i32_le(data,p+16)
+    if tag!=4 && (deadzone!=0 || threshold!=0) { return .None }
+    if tag<3 && slot!=0 { return .None }
+    match tag {
+        1 => .Some { value:.Key {code} }
+        2 => .Some { value:.Mouse {button:code} }
+        3 => .Some { value:.Pad {slot,button:code} }
+        4 => .Some { value:.Axis {slot,axis:code,deadzone,threshold} }
+        _ => .None
+    }
+}
+
+priv fn control_row(data:[u8],p:u64) -> Option<ControlRow> {
+    let .Some(first) = read_control(data,p+8) else { return .None }
+    let second = read_control(data,p+28)
+    if second is .None {
+        for i in 28u64..48u64 { if data[p+i]!=0 { return .None } }
+    }
+    let row = ControlRow {action:std.bytes.load_u32_le(data,p),
+        context:std.bytes.load_u32_le(data,p+4),first,second}
+    if control_mapping(row) is .None { return .None }
+    .Some(row)
+}
+
+/// No partial updates, no allocations and no live device handles in the file.
+pub fn load_controls(data:[u8],mut rows:[ControlRow]) -> bool {
+    if rows.len()==0 || rows.len()>64 || data.len()!=8+rows.len()*48 ||
+       std.bytes.load_u32_le(data,0)!=0x50495342u32 ||
+       std.bytes.load_u32_le(data,4)!=131072u32 { return false }
+    for i in 0..rows.len() {
+        if control_row(data,8u64+i*48) is .None { return false }
+    }
+    for i in 0..rows.len() {
+        if control_row(data,8u64+i*48) is .Some(row) { rows[i] = row }
+    }
+    true
+}
+
+/// A per-stream session assignment. Process the returned release through
+/// map_action before delivering any events for a replacement device.
+@derive(Copy)
+pub struct PadSlot {
+    priv logical:u32
+    priv current:Option<u64> = .None
+}
+
+pub fn pad_slot(logical:u32) -> Option<PadSlot> {
+    if logical<1 || logical>8 { return .None }
+    .Some { value:PadSlot {logical} }
+}
+
+pub fn assign_pad(mut slot:PadSlot,device:Option<u64>,stamp:u64) -> Event {
+    slot.current = device
+    Event {kind:.PadRemoved,device:slot.logical.to_u64(),t_ns:stamp}
+}
+
+/// Filter a raw pad stream. Call once per slot for controller events only.
+/// Removal and index reuse invalidate the old assignment.
+pub fn route_pad(mut slot:PadSlot,event:Event) -> Option<Event> {
+    let .Some(id) = slot.current else { return .None }
+    if event.device!=id { return .None }
+    if event.kind is .PadRemoved || event.kind is .PadAdded {
+        slot.current = .None
+    } else if event.kind is .PadAxis {
+        if event.a<0 || event.a>3 || event.b< -32767 || event.b>32767 { return .None }
+    } else if !(event.kind is .PadDown || event.kind is .PadUp) { return .None }
+    .Some { value:Event {kind:event.kind,a:event.a,b:event.b,device:slot.logical.to_u64(),t_ns:event.t_ns} }
+}
+
+test "control profile round trip, range limits and atomic failure" {
+    let rows = [ControlRow {action:1,context:2,first:.Axis {slot:1,axis:0,deadzone:4095,threshold: -16384}},
+        ControlRow {action:2,first:.Mouse {button:1},second:.Some {value:.Pad {slot:1,button:0}}}]
+    let data:[u8;104] = [0;104]
+    assert save_controls(rows,mut data)
+    rows[0].context = 9
+    data[88] = 0
+    assert !load_controls(data,mut rows) && rows[0].context==9
+    data[88] = 1
+    assert load_controls(data,mut rows) && rows[0].context==2
+    data[36] = 255
+    assert !load_controls(data,mut rows)
+    assert axis_cutoff(32767,1) is .None && axis_cutoff(0,0) is .None
+    assert axis_cutoff(100, -2147483647) is .None
+    if axis_cutoff(4095, -16384) is .Some(v) { assert v== -18432 } else { assert false }
+    assert control_mapping(ControlRow {action:3,first:.Pad {slot:1,button:7}}) is .None
+}
+
+test "route session ID zero, reject foreign events and require reassignment after hotplug" {
+    let slot = PadSlot {logical:3}
+    let release = assign_pad(mut slot,.Some(0u64),0u64)
+    assert release.device==3
+    let e = Event {kind:.PadDown,t_ns:1u64}
+    if route_pad(mut slot,e) is .Some(mapped) { assert mapped.device==3 } else { assert false }
+    e.device = 1u64
+    assert route_pad(mut slot,e) is .None
+    e.device = 0u64
+    e.kind = .PadRemoved
+    assert route_pad(mut slot,e) is .Some(_)
+    e.kind = .PadDown
+    assert route_pad(mut slot,e) is .None
+}
+
+test "mixed control import checks caps, lengths, versions, empty fields and aliases" {
+    let key = ControlRow {action:7,first:.Key {code:44},second:.Some {value:.Mouse {button:5}}}
+    let rows = [key;65]
+    let bytes = [0u8;3128]
+    assert !save_controls(rows,mut bytes)
+    assert !load_controls(bytes,mut rows)
+    assert save_controls(rows[0..64],mut bytes[0..3080])
+    assert load_controls(bytes[0..3080],mut rows[0..64])
+    assert !load_controls(bytes[0..3079],mut rows[0..64])
+    bytes[6] = 1
+    assert !load_controls(bytes[0..3080],mut rows[0..64])
+    bytes[6] = 2
+    bytes[28] = 1
+    assert !load_controls(bytes[0..3080],mut rows[0..64])
+    rows[0].second = .Some {value:.Key {code:44}}
+    assert !save_controls(rows[0..1],mut bytes[0..56])
+    assert bytes[28]==1
+}
+
+test "inclusive remapped cutoffs preserve signed endpoints" {
+    for deadzone in [0i32,1,4095,16384,32766] {
+        for level in [1i32,2,16384,32767] {
+            let .Some(p) = axis_cutoff(deadzone,level) else { assert false; return }
+            let .Some(n) = axis_cutoff(deadzone,-level) else { assert false; return }
+            assert p>deadzone && p<=32767 && n== -p
+            assert (p-deadzone)*32767>=level*(32767-deadzone)
+            assert (p-deadzone-1)*32767<level*(32767-deadzone)
+        }
+    }
+}
