@@ -131,7 +131,7 @@ priv fn preflight(mut table:[Command],ops:[Command],bytes:u32,shaders:u32,payloa
             let dst=next[(a[0]%64).to_u64()]
             if pass.code!=0 || old.id!=id || old.code!=2 || old.args[5]==0 ||
                 (old.args[3]!=1 && old.args[3]!=3) || dst.id!=a[0] || dst.id==id ||
-                dst.code!=2 || dst.args[3]!=3 || dst.args[0]!=old.args[0] || dst.args[1]!=old.args[1] { return false }
+                dst.code!=2 || old.args[4]!=0 || dst.args[4]!=0 || dst.args[3]!=3 || dst.args[0]!=old.args[0] || dst.args[1]!=old.args[1] { return false }
             next[(a[0]%64).to_u64()].args[5]=1
             begun=true
             continue
@@ -205,6 +205,7 @@ priv fn preflight(mut table:[Command],ops:[Command],bytes:u32,shaders:u32,payloa
                         if state>=8 || (c==9 && (state&1)!=0) { return false }
                         surface=true
                     } else {
+                        if ((state&8192)!=0)!=(pass.id!=0 && extent.args[4]==6) { return false }
                         if ((state&512)!=0)!=((pass.args[2]&256)!=0) { return false }
                         if pass.args[1]!=0 && (state&384)==0 &&
                             ((state>>10u32)&3)!=next[(pass.args[1]%64).to_u64()].args[2] { return false }

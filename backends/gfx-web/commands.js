@@ -59,10 +59,10 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
             break;
           case 2: {
             const layers=((e>>>16)&255)+1,dimension=["2d","2d-array","cube"][e>>>24];
-            const levels=((e>>>8)&255)+1,format=["rgba8unorm","bgra8unorm","rgba8unorm-srgb","r8unorm","bc1-rgba-unorm","bc1-rgba-unorm-srgb"][e&255];
+            const levels=((e>>>8)&255)+1,format=["rgba8unorm","bgra8unorm","rgba8unorm-srgb","r8unorm","bc1-rgba-unorm","bc1-rgba-unorm-srgb","rgba16float"][e&255];
             object=device.createTexture({label,size:[a,b,layers],mipLevelCount:levels,format:d===2?depthFormats[c]:d===5?"depth24plus-stencil8":format,
               sampleCount:d===4?4:d===5?c:1,
-              usage:d===2 ? GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING : d>=4 ? GPUTextureUsage.RENDER_ATTACHMENT : GPUTextureUsage.TEXTURE_BINDING |
+              usage:d===2 || e===6 ? GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING : d>=4 ? GPUTextureUsage.RENDER_ATTACHMENT : GPUTextureUsage.TEXTURE_BINDING |
                 (d===3 ? GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST :
                  d===1 ? GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.COPY_SRC : GPUTextureUsage.COPY_DST)});
             if (!d) {
@@ -94,7 +94,7 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
             const layout=dynamic ? device.createPipelineLayout({bindGroupLayouts:[
               device.createBindGroupLayout({entries:dynamic.map((minBindingSize,binding)=>({binding,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,
                 buffer:{type:"uniform",hasDynamicOffset:true,minBindingSize}}))})]}) : "auto";
-            const color={format:e&8?"rgba8unorm":format,blend:e&4?{
+            const color={format:e&8192?"rgba16float":e&8?"rgba8unorm":format,blend:e&4?{
               color:{srcFactor:e&4096?"one":"src-alpha",dstFactor:"one-minus-src-alpha"},
               alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha"}}:undefined};
             const stencil=e&384?{compare:e&128?"always":"equal",passOp:e&128?"replace":"keep"}:undefined;

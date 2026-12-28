@@ -138,7 +138,7 @@ static inline bool gfx_make_pipeline(GfxCommands *ctx,GfxObject *obj,WGPUStringV
     obj->compute=wgpuDeviceCreateComputePipeline(ctx->device,&d);
   } else {
     WGPUColorTargetState color=WGPU_COLOR_TARGET_STATE_INIT;
-    color.format=(a[4]&8)?WGPUTextureFormat_RGBA8Unorm:ctx->format;
+    color.format=(a[4]&8192)?WGPUTextureFormat_RGBA16Float:(a[4]&8)?WGPUTextureFormat_RGBA8Unorm:ctx->format;
     WGPUFragmentState frag=WGPU_FRAGMENT_STATE_INIT;
     frag.module=module;
     frag.entryPoint=(WGPUStringView){"fs",2};
@@ -276,7 +276,8 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
         d.dimension=WGPUTextureDimension_2D;
         const WGPUTextureFormat formats[]={WGPUTextureFormat_RGBA8Unorm,WGPUTextureFormat_BGRA8Unorm,
                                           WGPUTextureFormat_RGBA8UnormSrgb,WGPUTextureFormat_R8Unorm,
-                                          WGPUTextureFormat_BC1RGBAUnorm,WGPUTextureFormat_BC1RGBAUnormSrgb};
+                                          WGPUTextureFormat_BC1RGBAUnorm,WGPUTextureFormat_BC1RGBAUnormSrgb,
+                                          WGPUTextureFormat_RGBA16Float};
         d.format=a[3]==2?gfx_depth_format(a[2]):formats[a[4]&255];
         d.mipLevelCount=1+((a[4]>>8)&255);
         if (a[3]==4) d.sampleCount=4;
@@ -285,7 +286,7 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
           d.sampleCount=a[2];
         }
         d.size=(WGPUExtent3D){a[0],a[1],1+((a[4]>>16)&255)};
-        d.usage=a[3]==2?WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_TextureBinding:
+        d.usage=(a[3]==2 || a[4]==6)?WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_TextureBinding:
           a[3]>=4?WGPUTextureUsage_RenderAttachment:WGPUTextureUsage_TextureBinding|
           (a[3]==3?WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopySrc|WGPUTextureUsage_CopyDst:
            a[3]==1?WGPUTextureUsage_StorageBinding|WGPUTextureUsage_CopySrc:WGPUTextureUsage_CopyDst);
@@ -438,7 +439,7 @@ fail:
 // Borrow only through the next mutation. Requires a stored render result.
 static inline WGPUTexture gfx_color_source(const GfxCommands *ctx,uint32_t id) {
   const gfx_Command *slot=&ctx->slots[id%64];
-  if (slot->id!=id || slot->code!=2 || slot->args[3]!=3 || !slot->args[5]) return NULL;
+  if (slot->id!=id || slot->code!=2 || slot->args[3]!=3 || slot->args[4]!=0 || !slot->args[5]) return NULL;
   return ctx->objects[id%64].texture;
 }
 

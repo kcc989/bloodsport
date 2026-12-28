@@ -5,6 +5,12 @@
   "notices": ["vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
   "components": [
     {
+      "path": "src/mac/shaders/bloom.metal.inc",
+      "sha256": "2fe10cc730a10eb3afadccf8e962b9278c033cf61ddd005c1e4d049b6708b43a",
+      "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
+      "method": "Port scene-linear soft-knee extraction, reduction and isotropic expansion to packages/gfx/bloom_*.wgsl. See field/ORBIT.md for measurements, limitations and parity."
+    },
+    {
       "path": "src/sim/particles/system.blood",
       "sha256": "b0f33c26e7fef9a74b59e86b95b547daf8a594f84baa55b00d8560fdb1b3d665",
       "targets": ["linux-x86_64", "wasm32-unknown-unknown"],

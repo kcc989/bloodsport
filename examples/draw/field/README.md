@@ -1,6 +1,6 @@
 # Signal field
 
-See [Depth tiles](TILES.md) for indexed draws and [Print layers](GRAPH.md) for multiple draws in one pass, offscreen targets and dynamic uniforms. [Overprint](PRESS.md) adds compute transfers, dynamic ranges, instancing and a four-sample stencil resolve. [Canopy](CANOPY.md) uses a vertex-only shadow pass, depth comparison and linear-light materials. [Aperture](APERTURE.md) adds GPU-driven compaction, indirect dispatch and draws. [Silk](SILK.md) adds seekable emitters, transparent streaks and planar decals. The commands below build and verify all seven pages.
+See [Depth tiles](TILES.md) for indexed draws and [Print layers](GRAPH.md) for multiple draws in one pass, offscreen targets and dynamic uniforms. [Overprint](PRESS.md) adds compute transfers, dynamic ranges, instancing and a four-sample stencil resolve. [Canopy](CANOPY.md) uses a vertex-only shadow pass, depth comparison and linear-light materials. [Aperture](APERTURE.md) adds GPU-driven compaction, indirect dispatch and draws. [Silk](SILK.md) adds seekable emitters, transparent streaks and planar decals. [Orbit](ORBIT.md) adds linear HDR targets, bloom and exposure. The commands below build and verify all eight pages.
 
 ![Chromium after a pointer click](evidence/moved.png)
 
@@ -14,7 +14,7 @@ submission covers both passes. **Release** frees the eight objects.
 Use the [triangle prerequisites](../README.md) with WGPU_HOME pointing to
 wgpu-native 29.0.1.1. Build from the repository root with Blood 0.0.25,
 Clang/LLD 19 and Linux x86-64. For the optional browser test install Python
-Playwright, Pillow and Chromium at /usr/bin/chromium.
+Playwright, Pillow, NumPy and Chromium at /usr/bin/chromium.
 
 ```sh
 examples/draw/field/build.sh
