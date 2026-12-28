@@ -55,3 +55,23 @@ hardware buffers and cannot establish audible playback.
 The disk proof primes four blocks, resumes and feeds another 28 as space
 appears. One run drained 16,384 frames in 326 ms on the virtual driver.
 The capture checks exact 512-frame spacing, side and amplitude of every pulse.
+
+### Pipe playback
+
+`examples/audio-sdl/pipe.sh` builds target/pipe-player and requires a local
+FFmpeg executable. A FLAC decoder runs separately from Blood's producer.
+The player reads at most 2,047 bytes per call from stdin, carries incomplete
+frames, primes 4,096 frames and polls a 4,608-frame target. The blocking
+reader belongs on an application producer thread. Stream stalls may cause
+underruns. No callback performs decoding or pipe I/O.
+
+To play a local asset through the selected SDL device after building, run
+
+```sh
+ffmpeg -v error -nostdin -i input.flac -map 0:a:0 -ar 48000 -ac 2 -f s16le pipe:1 | target/pipe-player
+```
+
+With FFmpeg 7.1.5 and SDL disk, 48,000 contiguous frames drained in 1,097 ms
+in one run. Every captured channel matched the original fixture. A separate
+SDL dummy check verifies a short valid stream and failure on truncated EOF.
+Physical device latency and audible playback were not measured.

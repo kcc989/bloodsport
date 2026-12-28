@@ -185,3 +185,18 @@ One native run rendered 4,096 frames in 543 µs including setup. The release
 app produces target/spatial.wav. The Chromium fixture renders the same app
 as Blood WASM through an AudioWorklet and compares every output sample
 against that native float WAV. The measured maximum difference was zero.
+
+### Streaming decoder output
+
+`stereo16()` creates an eight-byte state for raw interleaved stereo PCM16LE.
+Pass arbitrary byte chunks and a reusable interleaved float destination to
+`reader.decode(bytes, mut output)`. Success consumes the entire chunk and
+returns complete frames, retaining up to three bytes. None leaves state and
+output untouched. An even output length of `2 * ceil(bytes.len() / 4)` is
+sufficient. Require `reader.aligned()` at EOF and use a fresh state after
+seeking. This is the same signed conversion as Blood 0.0.25 buffer.blood
+wav_decode_pcm16. Strip any container header and supply matching rates.
+The caller owns I/O, decoder tasks and backpressure.
+
+See `examples/audio-sdl/pipe.sh` for a streaming FFmpeg producer and
+`examples/audio/browser.py` for the WebAssembly reader and AudioWorklet.

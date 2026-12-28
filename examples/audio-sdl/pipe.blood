@@ -1,0 +1,43 @@
+namespace queue_demo
+
+/// Read from the application's producer thread. No file I/O in SDL's callback.
+pub fn play_pipe() needs { audio_sdl.Host, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(device) = audio_sdl.open() else { fail std.sys.io(.Other { code: 5 }, "open output") }
+    defer { let _ = device.close() }
+    let reader = bloodsport.audio.stereo16()
+    let input = std.bytes.Bytes.with_capacity(2047)
+    let samples: Vec<f32> = Vec.filled(1024, 0.0)
+    let frames: u64 = 0
+    let playing = false
+    let begin = std.perf.now_ns()
+    loop {
+        input.clear()
+        let n = std.sys.Stdio.read_in_max(mut input, 2047)?
+        if n == 0 { break }
+        let .Some(decoded) = reader.decode(input.view_of(), mut samples) else {
+            fail std.sys.io(.Other { code: 5 }, "PCM chunk")
+        }
+        if decoded == 0 { continue }
+        let deadline = std.perf.now_ns() + 2000000000
+        while device.refill(4608, 512) is .Ready(0) {
+            if std.perf.now_ns() >= deadline { fail std.sys.io(.Other { code: 5 }, "stalled queue") }
+            std.sys.Clock.sleep(std.time.nanos(1000000))
+        }
+        if !(device.submit(samples[0..decoded*2]) is .Queued) { fail std.sys.io(.Other { code: 5 }, "submit") }
+        frames += decoded
+        if !playing && frames >= 4096 {
+            playing = device.resume()
+            if !playing { fail std.sys.io(.Other { code: 5 }, "resume") }
+        }
+    }
+    if !reader.aligned() { fail std.sys.io(.UnexpectedEof, "partial stereo frame") }
+    if !playing && !device.resume() { fail std.sys.io(.Other { code: 5 }, "resume") }
+    let deadline = std.perf.now_ns() + 2000000000
+    while device.frames() > 0 {
+        if std.perf.now_ns() >= deadline { fail std.sys.io(.Other { code: 5 }, "drain") }
+        std.sys.Clock.sleep(std.time.nanos(1000000))
+    }
+    if !(device.state() is .Playing) { fail std.sys.io(.Other { code: 5 }, "lost output") }
+    let ms = (std.perf.now_ns()-begin)/1000000
+    std.sys.Stdio.write_out("PCM pipe drained ${frames} frames in ${ms} ms\n")?
+}
