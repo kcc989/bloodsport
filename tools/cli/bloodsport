@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native, headless Bloodsport examples. Requires Python 3.10+ and Blood 0.0.25."""
+"""Build, run, inspect and capture Bloodsport applications. Requires Python 3.10+ and Blood 0.0.25."""
 import argparse
 import json
 import shutil
@@ -12,6 +12,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 import adapters
 import frames
+import projects
 
 ROOT = Path(__file__).resolve().parents[2]
 # Each registration specifies its optional dependencies, command range and demo.
@@ -69,7 +70,7 @@ def execute(directory, app, commands):
     return dict(format=FORMAT, example=app, inputs=commands, ticks=ticks)
 
 
-def launch(directory, app, commands, adapter, start=0, prior=None, observe=None):
+def launch(directory, app, commands, adapter, start=0, prior=None, observe=None, cwd=None):
     if app in APPS or app == "dispatch":
         if adapter:
             raise ValueError("choose a distinct name for an external adapter")
@@ -82,21 +83,34 @@ def launch(directory, app, commands, adapter, start=0, prior=None, observe=None)
         adapter = directory / "dispatch"
     elif not adapter:
         raise ValueError("external example requires an explicit --adapter executable")
-    return adapters.execute_adapter(adapter, app, commands, start, prior, observe)
+    return adapters.execute_adapter(adapter, app, commands, start, prior, observe, cwd)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
+    new = subs.add_parser("new", help="create an independent Blood workspace")
+    new.add_argument("directory", type=Path)
+    new.add_argument("--template", choices=projects.TEMPLATES, default="minimal")
+    describe = subs.add_parser("describe", help="list registrations as JSON")
+    bench = subs.add_parser("bench", help="measure repeated deterministic native runs")
+    bench.add_argument("--project", type=Path, required=True)
+    bench.add_argument("--repeat", type=int, default=5)
+    bench.add_argument("--inputs", type=Path)
     for cmd in ("check", "test"):
-        subs.add_parser(cmd)
-    run = subs.add_parser("run")
-    run.add_argument("--example", required=True)
+        subs.add_parser(cmd, help=f"{cmd} built-ins or an independent project").add_argument(
+            "--project", type=Path)
+    run = subs.add_parser("run", help="execute a registered application")
+    source = run.add_mutually_exclusive_group(required=True)
+    source.add_argument("--example")
+    source.add_argument("--project", type=Path)
     run.add_argument("--inputs", type=Path, help="JSON array of per-tick commands")
     run.add_argument("--record", type=Path, help="create a new headless trace")
     run.add_argument("--live", metavar="STREAM", help="emit selected observations immediately as JSON lines")
     replay = subs.add_parser("replay")
     replay.add_argument("trace", type=Path)
+    for command in (describe, replay):
+        command.add_argument("--project", type=Path)
     replay.add_argument("--from-tick", type=int, default=0, help="first tick to execute")
     for command in (run, replay):
         command.add_argument("--adapter", type=Path, help="trusted external v2 program")
@@ -118,6 +132,15 @@ def main():
     compare.add_argument("candidate", type=Path)
 
     args = parser.parse_args()
+    if args.command == "new":
+        return projects.create(args.directory, args.template)
+    if args.command == "describe" and not args.project:
+        print(json.dumps(dict(templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
+                              project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
+                              capture_protocol=frames.FORMAT, renderers=sorted(
+                                  path.name for path in Path(__file__).with_name("renderers").iterdir()
+                                  if path.is_file() and not path.suffix))))
+        return
     if args.command == "capture":
         frames.capture(args.output, args.inputs, args.renderer, args.min_unique)
         return
@@ -125,14 +148,26 @@ def main():
         sys.exit(frames.compare(args.baseline, args.candidate))
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
+        config = None
+        cwd = getattr(args, "project", None)
+        if cwd:
+            prepared = projects.prepare(args, directory)
+            if prepared is None:
+                return
+            config, args.adapter = prepared
+            if config["name"] in (*APPS, "dispatch"):
+                raise ValueError("project name collides with a built-in")
+
         if args.command in ("check", "test"):
             stage(directory, [*APPS, "dispatch"])
             blood(directory, args.command)
             return
         if args.command == "run":
-            app = args.example
+            app = config["name"] if config else args.example
             if args.inputs:
                 commands = json.loads(args.inputs.read_text())
+            elif config:
+                commands = config["inputs"]
             elif app in APPS:
                 commands = APPS[app][2]
             elif app == "dispatch":
@@ -144,7 +179,7 @@ def main():
                     print(json.dumps(row), flush=True)
 
             result = launch(directory, app, commands, args.adapter,
-                            observe=observe if args.live else None)
+                            observe=observe if args.live else None, cwd=cwd)
             if args.live and not any(row["stream"] == args.live for tick in result["ticks"]
                                      for row in tick["streams"]):
                 raise ValueError("no observations in requested live stream")
@@ -156,6 +191,8 @@ def main():
             return
         trace = json.loads(args.trace.read_text())
         app = trace["example"]
+        if config and (app != config["name"] or trace["format"] != config["protocol"]):
+            raise ValueError("trace does not match project registration")
         legacy = trace["format"] == FORMAT
         if ((legacy and app not in APPS) or
                 (not legacy and (trace["format"] != adapters.FORMAT or app in APPS))):
@@ -185,7 +222,7 @@ def main():
         if not 0 <= start < len(ticks) or (legacy and start):
             raise ValueError("no resume checkpoint for requested tick")
         result = launch(directory, app, trace["inputs"], args.adapter, start,
-                        ticks[start - 1] if start else None)
+                        ticks[start - 1] if start else None, cwd=cwd)
         if not legacy and not start and adapters.canonical(trace["initial"]) != adapters.canonical(result["initial"]):
             raise ValueError("initial state hash mismatch")
         fields = ("sample",) if legacy else ("snapshot", "streams")

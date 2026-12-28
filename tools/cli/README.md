@@ -12,6 +12,52 @@ tools/cli/bloodsport run --example platformer --record jump.json
 tools/cli/bloodsport inspect jump.json --stream player.height --ticks 7:10
 ```
 
+## Independent programs
+
+```sh
+tools/cli/bloodsport describe
+tools/cli/bloodsport new ../counter --template minimal
+tools/cli/bloodsport test --project ../counter
+tools/cli/bloodsport run --project ../counter
+tools/cli/bloodsport new ../jobs --template observable
+tools/cli/bloodsport describe --project ../jobs
+tools/cli/bloodsport check --project ../jobs
+tools/cli/bloodsport run --project ../jobs --live queue.pending --record jobs.json
+tools/cli/bloodsport inspect jobs.json --list
+tools/cli/bloodsport replay jobs.json --project ../jobs --from-tick 1
+tools/cli/bloodsport bench --project ../jobs --repeat 10
+```
+
+Choose a new directory outside the repo. The templates copy independent Blood
+sources, dependency manifests and relevant license files. They have no SDK
+path references. Edit `app/main.blood` and run `blood check` or `blood test`
+in the generated workspace. The minimal example depends only on a clock.
+The observable example includes the typed replay and inspector packages.
+Copies are snapshots and do not track future SDK changes.
+
+Register an existing trusted Blood workspace by adding `bloodsport.json` at
+its root. Use a non-built-in name starting with a letter, followed by letters,
+digits, underscores or hyphens. The entry is the fully qualified Blood symbol.
+For example, a plain program with no inspection hooks uses:
+
+```json
+{"name":"sandbox","entry":"sandbox.main","protocol":"native"}
+```
+
+To use the structured adapter protocol below, set `protocol` to
+`bloodsport.headless.v2` and provide a default `inputs` array in the same
+file. Override it with `--inputs FILE` at run or benchmark time. Registration
+is per command. Only pass projects whose code you trust. Commands run with the
+project as the working directory. Trace paths are relative to the CLI caller.
+Offline inspection reads the saved trace and never builds the project.
+
+`bench` builds the native entry once, warms it up, then measures 1–100 complete
+processes including startup and standard IO, excluding compilation and output
+validation. Programs should be deterministic and safe to repeat. The benchmark
+rejects changing stdout and emits JSON with samples in nanoseconds, median,
+host platform, Blood version, input and output hashes. These measurements do
+not isolate the cost of a simulation tick. Use a real app profiler for that.
+
 ## Scalar examples (v1)
 
 Record files must be new. Use `--inputs path.json` with `run` for a JSON array
