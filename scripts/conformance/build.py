@@ -34,12 +34,16 @@ def verify_graph(project, config):
 
 def build(app, project, archive):
     config = json.loads((app / "conformance.json").read_text())
+    profile = config.get("profile", "triangle")
+    if profile not in ("triangle", "indexed"):
+        raise ValueError("unknown trace profile")
+    indexed = profile == "indexed"
     name = config["name"]
     if not re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", name):
         raise ValueError("invalid package name")
     wgpu = Path(os.environ["WGPU_HOME"]).resolve()
     if "gfx" not in config["packages"]:
-        raise ValueError("the triangle trace requires gfx")
+        raise ValueError("the trace requires gfx")
     project.mkdir()
     src = project / "app"
     src.mkdir()
@@ -58,7 +62,9 @@ def build(app, project, archive):
     lock = json.loads((sdk / "sdk.lock.json").read_text())
     if "gfx" not in lock.get("hosts", {}):
         raise ValueError("build the source kit with --with-hosts")
-    run("sha256sum", "--quiet", "-c", "SHA256SUMS", cwd=sdk)
+    run(*installer, archive, "--audit", sdk, *choices, stdout=subprocess.DEVNULL)
+    if indexed and not (sdk / "backends/gfx-web/list.js").exists():
+        raise ValueError("this archive predates indexed rendering, repack with --with-hosts")
     (project / "workspace.blood").write_text(
         'Workspace { toolchain: "0.0.25", members: ' + json.dumps(["app", *members]) + ' }\n')
     verify_graph(project, config)
@@ -87,13 +93,16 @@ def build(app, project, archive):
     finally:
         manifest.write_bytes(original)
     shader = sdk / "vendor/bloodshot/src/linux"
-    for path in (here / "index.html", sdk / "backends/gfx-web/triangle.js",
-                 shader / "geometry.wgsl.inc", sdk / "vendor/bloodshot/LICENSE",
+    js = sdk / "backends/gfx-web"
+    resources = ([here / "indexed.js", js / "list.js", js / "list.wgsl"] if indexed else
+                 [js / "triangle.js", shader / "geometry.wgsl.inc"])
+    for path in (here / "index.html", *resources, sdk / "vendor/bloodshot/LICENSE",
                  sdk / "vendor/bloodshot/THIRD-PARTY-NOTICES.md"):
         shutil.copy(path, web)
-    shutil.copy(here / "capture.c", project)
+    shutil.copy(here / ("indexed.c" if indexed else "capture.c"), project / "capture.c")
     run("clang", "-std=c23", "-I" + str(wgpu / "include"), "-Isdk/backends/gfx-wgpu",
-        "-I" + str(shader), "--embed-dir=" + str(shader), "capture.c", "-L" + str(wgpu / "lib"),
+        "-I" + str(shader), "--embed-dir=" + str(shader), "--embed-dir=" + str(js),
+        "-DFRAME=" + name + "_Frame", "capture.c", "-L" + str(wgpu / "lib"),
         "-lwgpu_native", "-o", "capture", cwd=project)
 
 

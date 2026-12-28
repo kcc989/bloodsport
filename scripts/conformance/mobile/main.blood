@@ -1,0 +1,53 @@
+namespace mobile
+
+@repr(C)
+@derive(Copy)
+pub struct Frame {
+    pub pass: gfx.DrawPass
+    pub draws: [gfx.Draw; 3]
+    pub colors: [gfx.Solid; 3]
+    pub xyz: [f32; 18]
+    pub indices: [u32; 24]
+}
+
+@export("trace_abi")
+pub fn abi() -> u32 { 131072 }
+
+@export("trace_size")
+pub fn size() -> u32 { std.mem.size_of<Frame>().to_u32() }
+
+priv fn draw(t: bs_math.Transform3D, material: u32) -> gfx.Draw {
+    gfx.Draw { mesh: 0, material, count: 24,
+        x: [t.x.x, t.y.x, t.z.x, t.origin.x],
+        y: [t.x.y, t.y.y, t.z.y, t.origin.y],
+        z: [t.x.z, t.y.z, t.z.z, t.origin.z] }
+}
+
+@export("trace_run")
+pub fn run(mut frames: [Frame], scenario: u32) -> u32 {
+    if scenario > 1 || frames.len < 120 { return 0 }
+    let pass = gfx.DrawPass {
+        camera: gfx.Camera { right: [1.0,0.0,0.0,1.35], up: [0.0,1.0,0.0,2.16],
+            forward: [0.0,0.0,-1.0,0.1], eye: [0.0,0.0,6.5,40.0] }
+        clear: [0.035,0.055,0.105,1.0], illumination: [-0.4,0.8,0.6,0.35] }
+    let work = [0i32; 3]
+    let world = [bs_math.Transform3D {}; 3]
+    for i in 0..120 {
+        let a = i.to_f32() * (std.f32.PI / 60.0)
+        let tilt = if scenario == 0 { 0.0f32 } else { 0.72f32 }
+        let axis = bs_math.Transform3D {}.rotated_about(bs_math.v3(0.0,0.0,1.0), a+tilt)
+        let arm = bs_math.Transform3D.at(bs_math.v3(1.7,0.0,0.0)).yaw(2.0*a)
+        let tip = bs_math.Transform3D.at(bs_math.v3(0.0,0.96,0.0)).pitch(a)
+        if !bs_scene.resolve([2,0,-1], [arm,tip,axis], mut world, mut work) { return 0 }
+        frames[i] = Frame { pass,
+            draws: [draw(world[0].scaled(0.65,0.85,0.65),0),
+                    draw(world[1].scaled(0.34,0.34,0.34),1),
+                    draw(world[2].scaled(1.45,0.58,0.75),2)]
+            colors: [gfx.Solid { color: [0.98,0.36,0.17,0.0] },
+                     gfx.Solid { color: [0.99,0.81,0.4,0.0] },
+                     gfx.Solid { color: [0.14,0.84,0.82,0.0] }]
+            xyz: [1.0,0.0,0.0, -1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,-1.0,0.0, 0.0,0.0,1.0, 0.0,0.0,-1.0]
+            indices: [4,0,2, 4,2,1, 4,1,3, 4,3,0, 5,2,0, 5,1,2, 5,3,1, 5,0,3] }
+    }
+    120
+}

@@ -152,8 +152,7 @@ def audit(archive, dest, names):
         install(archive, expected, names)
         paths = {p.relative_to(expected) for p in expected.rglob("*") if p.is_file()}
         for p in dest.rglob("*"):
-            if p.is_symlink() or (p.is_file() and p.relative_to(dest) not in paths
-                                  and p.relative_to(dest).as_posix() != "packages/physics/native/libbloodsport_rapier.a"):
+            if p.is_symlink() or (not p.is_dir() and p.relative_to(dest) not in paths):
                 raise ValueError(f"unexpected installation entry: {p.relative_to(dest)}")
         for path in sorted(paths):
             target = dest / path

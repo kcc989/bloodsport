@@ -21,7 +21,7 @@ button,select{border:1px solid #435277;background:#212944;color:inherit;border-r
 <footer><button>Play</button><input aria-label="Frame" type="range" min="0" value="0"><output></output></footer>
 </main>
 <script type="module">
-import {triangleTarget} from "./triangle.js";
+
 const find = tag => document.querySelector(tag);
 const config = await (await fetch("./conformance.json")).json();
 const {frames, scenarios} = config;
@@ -33,8 +33,10 @@ const load = async (file, imports = {}) => {
 };
 const solver = config.packages.includes("physics") ? await load("solver.wasm") : {};
 const app = await load("app.wasm", {env: solver});
-if ((app.trace_abi() >>> 16) !== 1) throw Error("Unsupported trace ABI");
-const bytes = frames * 64;
+const indexed = config.profile === "indexed";
+const stride = indexed ? 504 : 64;
+if ((app.trace_abi() >>> 16) !== (indexed ? 2 : 1) || (indexed && app.trace_size() !== stride)) throw Error("Unsupported trace ABI");
+const bytes = frames * stride;
 const ptr = app.blood_alloc(bytes + 16, 16) >>> 0;
 if (!ptr) throw Error("Allocation failed");
 function run(scenario, capacity = frames) {
@@ -46,11 +48,18 @@ function run(scenario, capacity = frames) {
   if (count !== frames) throw Error("Unexpected frame count");
   return data.slice(0,bytes);
 }
-const adapter = await navigator.gpu?.requestAdapter();
-if (!adapter) throw Error("WebGPU adapter unavailable");
-const device = await adapter.requestDevice();
-device.addEventListener("uncapturederror", e => { throw e.error; });
-const target = await triangleTarget(find("canvas"), device, await (await fetch("geometry.wgsl.inc")).text());
+const open = indexed ? (await import("./indexed.js")).indexedTarget :
+                       (await import("./triangle.js")).triangleTarget;
+const code = await (await fetch(indexed ? "list.wgsl" : "geometry.wgsl.inc")).text();
+let device, target, adapter, leaving = false;
+async function connect() {
+  adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) throw Error("WebGPU adapter unavailable");
+  device = await adapter.requestDevice();
+  device.addEventListener("uncapturederror", e => { throw e.error; });
+  target = await open(find("canvas"), device, code);
+}
+await connect();
 const menu = find("select"), slider = find("input"), button = find("button");
 find("h1").textContent = config.name;
 scenarios.forEach(({label}, i) => menu.add(new Option(label, i)));
@@ -59,7 +68,7 @@ let packets, request;
 function show(i) {
   slider.value = i;
   find("output").value = (i+1)+" / "+frames;
-  target.submit(640,400,packets.subarray(i*64,i*64+64));
+  target.submit(640,400,packets.subarray(i*stride,(i+1)*stride));
 }
 function pause() {
   cancelAnimationFrame(request);
@@ -87,10 +96,31 @@ button.onclick = () => {
   }
   request = requestAnimationFrame(advance);
 };
+if (indexed) {
+  const reset = document.createElement("button");
+  reset.textContent = "Recreate device";
+  find("footer").append(reset);
+  reset.onclick = () => device.destroy();
+  async function recover(lost) {
+    if (leaving) return;
+    pause();
+    reset.disabled = slider.disabled = menu.disabled = button.disabled = true;
+    target.close();
+    reset.dataset.reason = lost.reason;
+    await connect();
+    show(+slider.value);
+    await device.queue.onSubmittedWorkDone();
+    reset.dataset.recoveries = 1 + Number(reset.dataset.recoveries || 0);
+    reset.disabled = slider.disabled = menu.disabled = button.disabled = false;
+    device.lost.then(recover);
+  }
+  device.lost.then(recover);
+}
 select(0);
 window.trace = {run, select, adapter: adapter.info.description || adapter.info.architecture || adapter.info.vendor};
 addEventListener("pagehide", e => {
   if (e.persisted) return;
+  leaving = true;
   pause();
   target.close();
   app.blood_free(ptr,bytes+16);

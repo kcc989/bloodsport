@@ -22,52 +22,72 @@ def require(test, message):
         raise ValueError(message)
 
 
-def native_run(lib, frames, scenario, capacity):
-    size = frames * 64
+def native_run(lib, frames, scenario, capacity, stride):
+    size = frames * stride
     buf = (c.c_ubyte * (size + 16))()
     c.memset(buf, 165, len(buf))
     count = lib.trace_run(buf, capacity, scenario)
     require(count in (0, frames), "native count")
-    require(all(x == 165 for x in buf[count*64:]), "native output guard")
-    return bytes(buf[:count*64])
+    require(all(x == 165 for x in buf[count*stride:]), "native output guard")
+    return bytes(buf[:count*stride])
 
 
-def compare(a, b, frames, checks):
-    require(len(a) == len(b) == frames * 64, "packet count")
+def compare(a, b, frames, checks, indexed):
+    stride = 504 if indexed else 64
+    require(len(a) == len(b) == frames * stride, "packet count")
     maximum = 0
     for tick in range(frames):
-        pos = tick * 64
-        x = struct.unpack_from("<6f", a, pos)
-        y = struct.unpack_from("<6f", b, pos)
-        require(all(map(math.isfinite, x+y)), f"nonfinite coordinate at {tick}")
-        error = max(abs(u-v) for u, v in zip(x, y))
-        require(error <= 0.001, f"position disagreement at {tick}: {error}")
-        maximum = max(maximum, error)
-        require(a[pos+24:pos+64] == b[pos+24:pos+64], f"ink or reserved bytes at {tick}")
+        pos = tick * stride
+        groups = [(0, 6)]
+        exact = [(24, 64)]
+        if indexed:
+            groups = [(0, 24), (112, 12), (176, 12), (240, 12), (288, 30)]
+            exact = [(96, 112), (160, 176), (224, 240), (408, 504)]
+            for start, _ in exact[:3]:
+                mesh, paint, first, count = struct.unpack_from("<4I", a, pos + start)
+                require(mesh == 0 and paint < 3 and first % 3 == 0 and count % 3 == 0
+                        and count > 0 and first+count <= 24, f"draw range at {tick}")
+            require(max(struct.unpack_from("<24I", a, pos+408)) < 6, f"bad index at {tick}")
+        for start, length in groups:
+            x, y = (struct.unpack_from(f"<{length}f", data, pos+start) for data in (a, b))
+            require(all(map(math.isfinite, x+y)), f"nonfinite value at {tick}")
+            error = max(abs(u-v) for u, v in zip(x, y))
+            require(error <= 0.001, f"packet disagreement at {tick}: {error}")
+            maximum = max(maximum, error)
+        for start, end in exact:
+            require(a[pos+start:pos+end] == b[pos+start:pos+end], f"record bytes at {tick}")
     for tick, component, low, high in checks:
-        require(0 <= tick < frames and 0 <= component < 6, "invalid sample index")
+        valid = 0 <= component < 48 and component % 16 >= 4 if indexed else 0 <= component < 6
+        require(0 <= tick < frames and valid, "invalid sample index")
         for packet in (a, b):
-            value = struct.unpack_from("<f", packet, tick*64 + component*4)[0]
-            require(low <= value <= high, f"frame {tick} XY[{component}]={value} outside [{low}, {high}]")
+            offset = tick*stride + (96 if indexed else 0) + component*4
+            value = struct.unpack_from("<f", packet, offset)[0]
+            require(low <= value <= high, f"frame {tick} [{component}]={value} outside [{low}, {high}]")
     return maximum
 
 
 def check(project):
     web = project / "web"
     config = json.loads((web / "conformance.json").read_text())
+    indexed = config.get("profile") == "indexed"
+    stride = 504 if indexed else 64
     frames = config["frames"]
     cases = config["scenarios"]
     require(type(frames) is int and 1 <= frames <= 4096 and 1 <= len(cases) <= 32, "invalid dimensions")
     lock = json.loads((project / "sdk/sdk.lock.json").read_text())
     subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=project / "sdk", check=True)
     lib = c.CDLL(str(project / "libtrace.so"))
-    require(lib.trace_abi() >> 16 == 1, "native ABI")
+    require(lib.trace_abi() >> 16 == (2 if indexed else 1), "native ABI")
+    if indexed:
+        require(lib.trace_size() == stride, "native stride")
     lib.trace_run.argtypes = [c.c_void_p, c.c_size_t, c.c_uint32]
     lib.trace_run.restype = c.c_uint32
     report = dict(app=config["name"], revision=lock["revision"], archive=lock["archive_sha256"],
                   frames=frames, scenarios=[], sha256={})
     paths = ["libtrace.so", "web/app.wasm", "web/conformance.json", "sdk/sdk.lock.json",
-             "capture", "web/index.html", "web/triangle.js", "web/geometry.wgsl.inc"]
+             "capture", "web/index.html", "trace.h"]
+    paths.extend(["web/indexed.js", "web/list.js", "web/list.wgsl"] if indexed else
+                 ["web/triangle.js", "web/geometry.wgsl.inc"])
     if "physics" in config["packages"]:
         paths.append("web/solver.wasm")
     for path in paths:
@@ -88,7 +108,7 @@ def check(project):
         report.update(browser=browser.version, adapter=page.evaluate("trace.adapter"))
 
         def run(i, capacity):
-            native = native_run(lib, frames, i, capacity)
+            native = native_run(lib, frames, i, capacity, stride)
             wasm = page.evaluate("([i,cap]) => Array.from(trace.run(i,cap) || [])", [i, capacity])
             return native, bytes(wasm)
 
@@ -97,7 +117,7 @@ def check(project):
         for i, case in enumerate(cases):
             native, wasm = run(i, frames)
             require((native, wasm) == run(i, frames), "non-repeatable trace")
-            delta = compare(native, wasm, frames, case["expect"])
+            delta = compare(native, wasm, frames, case["expect"], indexed)
             tick = case["capture"]
             require(0 <= tick < frames, "invalid capture tick")
             page.evaluate("i => trace.select(i)", i)
@@ -105,15 +125,23 @@ def check(project):
             png = page.locator("canvas").screenshot()
             (project / f"browser-{i}.png").write_bytes(png)
             visible = Image.open(BytesIO(png)).convert("RGB")
+            if indexed:
+                reset = page.get_by_role("button", name="Recreate device")
+                reset.click()
+                page.wait_for_selector(f'button[data-recoveries="{i+1}"]', timeout=15000)
+                require(reset.get_attribute("data-reason") == "destroyed", "unexpected loss reason")
+                restored = Image.open(BytesIO(page.locator("canvas").screenshot())).convert("RGB")
+                require(restored.tobytes() == visible.tobytes(), "browser recreation changed image")
             capture = subprocess.check_output([project / "capture"], cwd=project, env=env, timeout=30,
-                                              input=native[tick*64:tick*64+64])
+                                              input=native[tick*stride:(tick+1)*stride])
             report["native_adapter"] = capture.decode().strip().splitlines()
             gpu = Image.frombytes("RGBA", (640, 400), (project / "native.rgba").read_bytes()).convert("RGB")
             gpu.save(project / f"native-{i}.png")
-            require(visible.size == gpu.size and visible.getcolors(maxcolors=16) is None, "missing or flat canvas")
+            require(visible.size == gpu.size and visible.getcolors(maxcolors=3 if indexed else 16) is None, "missing or flat canvas")
             rgb = max(high for _, high in ImageChops.difference(gpu, visible).getextrema())
             require(rgb <= 1, f"GPU mismatch at scenario {i}, tick {tick}: {rgb}")
-            report["scenarios"].append(dict(label=case["label"], tick=tick, max_xy=delta, max_rgb=rgb,
+            report["scenarios"].append(dict(label=case["label"], tick=tick, max_rgb=rgb,
+                **({"max_float": delta, "recreated": True} if indexed else {"max_xy": delta}),
                 native=hashlib.sha256(native).hexdigest(), wasm=hashlib.sha256(wasm).hexdigest()))
         page.locator("select").select_option("0")
         page.get_by_role("button", name="Play").click()
