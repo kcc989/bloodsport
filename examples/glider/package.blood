@@ -1,0 +1,12 @@
+Package {
+    name: "glider"
+    deps: [
+        Dep { name: "physics", allow_ffi: true }
+        Dep { name: "animation" }
+        Dep { name: "bloodshot" }
+        Dep { name: "gfx" }
+    ]
+    ffi: Ffi {
+        symbols: ["trace_abi", "trace_run"]
+    }
+}

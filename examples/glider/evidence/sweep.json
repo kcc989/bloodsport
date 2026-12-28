@@ -1,0 +1,32 @@
+{
+  "app": "sweep",
+  "revision": "2f07a929291612c765923062d9ec8cb4821dfb0a",
+  "archive": "b4b8763f28deed050ef0d9f6e8e255aa27f7c02cb60866614b580a04f03e060f",
+  "frames": 60,
+  "scenarios": [
+    {
+      "label": "Sweep",
+      "tick": 30,
+      "max_xy": 0,
+      "max_rgb": 0,
+      "native": "753cb591efcca70d368a902b725be5e433c81889927752c82676b1dea0aa29f1",
+      "wasm": "753cb591efcca70d368a902b725be5e433c81889927752c82676b1dea0aa29f1"
+    }
+  ],
+  "sha256": {
+    "libtrace.so": "02869d1cc27101085421dc1f38d3daedb8dfc0248cd5b029fab832a4137ca1db",
+    "web/app.wasm": "eb622b7045766dbd532aa1980bab4c835ebbbbd9f3f5d12053cdac1287e2bf86",
+    "web/conformance.json": "c685b5873c5013d4aba6d8f21c78602e1faa75e3daad501918f801c899af7092",
+    "sdk/sdk.lock.json": "5803c78c4fcc4fb84a39395e529964768951d46d076ebf5e31f5bb3d6999095e",
+    "capture": "91a0a4ef692d8f09b91c1ee843678efcaa95094317ec83a5fd7be2f9230e257c",
+    "web/index.html": "fc6f83086db40aa767d7c604107ed29e06f5b2b70ea40d33e2a66582b1f440de",
+    "web/triangle.js": "103c6b3bb40a96bcbf3808938443bbe0592af66bbc6edb0e7e077427b1d3ffd2",
+    "web/geometry.wgsl.inc": "3a927d88de09e3fcb6652aa606f37624eaed7938d4f798443af058b1c9679f2c"
+  },
+  "browser": "156.0.8078.79",
+  "adapter": "swiftshader",
+  "native_adapter": [
+    "Adapter SwiftShader Device (Subzero)",
+    "Type cpu"
+  ]
+}

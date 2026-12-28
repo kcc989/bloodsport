@@ -20,7 +20,7 @@ include portable tests in `scripts/check.sh`.
 | backends/physics-rapier | Locked Rust implementation built separately |
 | extras/{action,clock,replay,world} | Opt-in helpers |
 | tools/{cli,cli/dispatch,inspector} | Headless runner and trace inspection |
-| examples/{animation,audio,audio-sdl,courier,custom-world,draw,hello,mesh,nav,physics,platform-only,platform-only/replay,platformer,probe,rig-view,skin} | Application-owned entry points |
+| examples/{animation,audio,audio-sdl,courier,custom-world,draw,glider,hello,mesh,nav,physics,platform-only,platform-only/replay,platformer,probe,rig-view,skin} | Application-owned entry points |
 | vendor/blood/pkg/audio | Pinned upstream dependency of the audio adapter |
 
 ## Resolve dependencies
@@ -38,6 +38,11 @@ library to an example, optional extra or tool, including through another
 package. The [local installer](SDK.md) narrows this further to seven portable
 public roots. The consumer grants the capabilities it uses and remains
 responsible for the host, world and loop.
+
+The [triangle conformance harness](../scripts/conformance/README.md) compares
+two independent applications against installed packages on Linux and
+Chromium. It checks the requested roots and transitive metadata on both
+targets, including the physics FFI boundary. Run it separately from CI.
 
 ## Host boundaries
 
