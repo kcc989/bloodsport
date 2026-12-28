@@ -183,3 +183,62 @@ The following `health()` counters persist across acknowledged resets.
 The accelerated queue test exercises a 384-frame discard after consuming
 128 frames of a 512-frame chunk. The Chromium offline test distinguishes a
 95-frame gap tail and seven empty 128-frame quanta before cancellation.
+
+## Optional block timing and late acknowledgments
+
+```js
+const stream = await openStream(context, 7680, destination, 150);
+// Push the application's audio and start the stream as usual.
+const snapshot = await stream.timeline();
+if (snapshot) console.table(snapshot.blocks);
+```
+
+The fourth argument records the first 0–4096 accepted blocks of each
+reset epoch. Zero disables tracing by default. The page and worklet
+reserve ten Float64 values per recorded block combined (320 KiB at the
+maximum), independent of PCM capacity. A snapshot copies the recorded
+metadata on request. No per-block telemetry messages or audio copies
+are added. Call between tests or after playback to avoid disturbing
+timing. Only one read can be outstanding. A disabled, resetting, failed,
+closed or already-reading stream returns null. A reset clears the
+recorded prefix and overflow count on acknowledgment. A read ordered
+before reset still returns the earlier epoch.
+
+Each row describes one accepted push. `sourceFrame` is the initial
+zero-based frame in that epoch and `frames` is its length. All other
+frame positions use the context's sample rate and absolute time.
+
+- `wallMs` is page performance.now() at enqueue. `enqueueFrame` and
+  `postedFrame` bracket postMessage on the page context clock.
+- `pendingBefore` includes in-flight blocks. `ackEnd` is the exclusive
+  end of the latest acknowledged nonempty render span. `ackReceived`
+  is the page context frame when its report arrived. Both use -1 before
+  any consumption report.
+- `arrivalFrame` samples the worklet clock in its message handler.
+  `firstFrame` records the first rendered sample with its within-quantum
+  offset, or -1 while unplayed. `snapshot.omitted` counts accepted blocks
+  after the prefix. Invalid and refused pushes never take a slot.
+
+Compare successive first frames against the previous block length to
+measure gaps. Compare wall intervals separately. Context time advances
+in quanta and may stop while the wall clock advances. These counters
+cannot measure speaker latency or isolate browser IPC cost.
+
+A delayed consumption report can make the producer overestimate queued
+audio. `stream.refill(target, block, maxExtraFrames)` optionally raises
+the target by at most the third argument, in frames. The increase also
+cannot exceed elapsed audio frames since the last acknowledged span,
+reservations remaining at that acknowledgment, or unused capacity above
+the target. The return value is still whole blocks. This hint never
+releases reservations. Waiting for room, normal backpressure and the
+default two-argument behavior stay unchanged. Clock age can include
+silence and in-flight work. Choose a nonzero allowance only if additional
+queue delay is acceptable.
+
+`examples/audio/stress.sh` holds consumption reports after 512 frames of
+a 2,048-frame fill. At frame 2,048 the producer can submit once before
+another 1,024 frames render. The default refill submits 512 frames and
+misses 512. A 1,024-frame allowance submits 1,536 and misses zero within
+the 3,072-frame capacity. The test uses simulated ports and a virtual
+clock. See the [Lockgate measurements](../../examples/lockgate/README.md#block-timing)
+for real Chromium scheduling under a silent sink.

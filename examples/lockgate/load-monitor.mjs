@@ -8,6 +8,7 @@ class Monitor extends AudioWorkletProcessor {
     this.silence=0;
     // One gap can begin at each 960-frame submission boundary.
     this.gapFrames=new Uint32Array(150);
+    this.began=-1;
     this.first=null;
     this.last=null;
     this.starved=false;
@@ -37,9 +38,10 @@ class Monitor extends AudioWorkletProcessor {
         this.port.postMessage({error:"Unexpected PCM at frame "+this.index/2});
         return false;
       }
+      if(!this.index)this.began=currentFrame+i;
       this.index+=2;
       if(this.index===this.pcm.length){
-        this.port.postMessage({frames:this.index/2,silence:this.silence,gapFrames:this.gapFrames,first:this.first,last:this.last});
+        this.port.postMessage({began:this.began,frames:this.index/2,silence:this.silence,gapFrames:this.gapFrames,first:this.first,last:this.last});
         return false;
       }
     }

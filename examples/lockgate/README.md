@@ -675,6 +675,72 @@ inserted 1,920 frames. Their cause was unresolved. All 4,320,000 source
 frames across both groups matched in order. This virtual output test
 does not measure physical latency or establish real-time guarantees.
 
+### Block timing
+
+Build Lockgate, then run these two tests with Chromium and Playwright.
+Omit `--raw` for compact JSON lines with only the event details.
+
+```sh
+python3 examples/lockgate/timing.py --repeat 6 --raw
+python3 examples/lockgate/timing.py --fresh --repeat 3 --raw
+```
+
+The first command alternates trial order on one retained worker with
+200 bodies and 16,384 additional Detour searches. The second repeats
+the six fresh-worker cases from the mixed soak. Each stream records
+150 blocks and up to 100 long-task entries. A separate worklet compares
+both PCM channels and counts inserted silence at each block boundary.
+Every first-consumption timestamp must reproduce the corresponding
+monitor count. See [the adapter](../../backends/audio-web/README.md#optional-block-timing-and-late-acknowledgments)
+for reset, overflow and clock semantics.
+
+For each gap the reference frame is the end of the preceding block.
+`enqueueLate`, `postedLate` and `arrivalLate` are signed frame offsets
+from that reference. Positive enqueue offsets indicate a producer already
+behind. An on-time enqueue followed by a positive arrival offset places
+the boundary crossing during submission or message delivery. Clock
+granularity limits finer attribution. Compare `wallIntervalMs` with
+`contextIntervalFrames / 48` at 48 kHz. `longTask` means a reported
+page task overlapped the interval between enqueues. Its absence cannot
+rule out scheduler delays, short tasks, or work in a different thread.
+
+Results on Linux and Chromium 156 with a silent sink, six streams per row.
+The floor is the initial and minimum queue depth. All trials kept the
+160 ms cap. Catch-up allows up to 1,920 extra frames after delayed
+reports. Advance cover anticipates the five requested 110 ms bursts.
+
+| Floor | Page bursts | Policy | Mean queue ms | Gaps | Inserted frames |
+|---|---|---|---:|---:|---:|
+| 80 ms | No | Adaptive | 78.55 | 0 | 0 |
+| 40 ms | No | Adaptive | 53.03 | 3 | 2,240 |
+| 40 ms | No | Catch-up | 46.09 | 2 | 1,024 |
+| 80 ms | Yes | Adaptive | 126.49 | 12 | 18,048 |
+| 80 ms | Yes | Catch-up | 129.27 | 11 | 20,224 |
+| 80 ms | Yes | Advance cover | 86.42 | 1 | 576 |
+
+Of the five gaps without injected bursts, three blocks were already late
+at enqueue and two began posting exactly at the deadline. One reached the
+worklet 512 frames after an on-time post. Another had 193.7 ms between
+enqueue samples while the context advanced only 1,536 frames (32 ms).
+No long task was reported during those five intervals. All 24 gaps with
+injected bursts had late enqueues and overlapped long tasks. The monitor
+verified 5,184,000 original frames with zero missing or reordered samples.
+No arrival preceded its enqueue on the sampled context clock.
+
+An earlier trace showed a delayed report indicating 4,800 pending frames
+when the context had already advanced 5,248 frames past the last
+acknowledgment. After a single refill, a second gap followed. The optional
+catch-up hint addresses that recovery case. It cannot undo a missed
+deadline. It missed more frames during the deliberate bursts in this run.
+For predictable work, the advance policy had fewer misses.
+
+The separate fresh-worker comparison ran 18 streams at an 80 ms floor
+without deliberate bursts. All 2,592,000 frames matched with no gaps.
+It did not reproduce the earlier 1,920-frame observation. The previous
+run had no transport timestamps, so its specific cause remains unknown.
+These tests measure software timing on a shared host. They provide no
+physical output latency or real-time guarantees.
+
 ## What the caller controls
 
 - simulation.blood.in is shared between builds. The only substitution

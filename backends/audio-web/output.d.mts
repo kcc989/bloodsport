@@ -50,16 +50,29 @@ export interface QueueHealth {
   queuedMs: number;
   peakQueuedMs: number;
 }
+export interface BlockTiming {
+  frames: number;
+  wallMs: number;
+  enqueueFrame: number;
+  postedFrame: number;
+  pendingBefore: number;
+  ackEnd: number;
+  ackReceived: number;
+  sourceFrame: number;
+  arrivalFrame: number;
+  firstFrame: number;
+}
 export interface Stream {
+  timeline(): Promise<{blocks: BlockTiming[]; omitted: number} | null>;
   health(): QueueHealth;
   reset(): Promise<boolean>;
   sync(): Promise<boolean>;
   stats(): QueueStats;
-  refill(target: number, block: number): number | "resetting" | "invalid" | "failed" | "closed";
+  refill(target: number, block: number, maxExtraFrames?: number): number | "resetting" | "invalid" | "failed" | "closed";
   waitForRoom(target: number, block: number, timeoutMs: number): Promise<boolean>;
   push(samples: Float32Array, last?: boolean): boolean;
   start(at: number): boolean;
   close(): boolean;
 }
-export function openStream(context: BaseAudioContext, capacity: number, destination?: AudioNode):
+export function openStream(context: BaseAudioContext, capacity: number, destination?: AudioNode, traceBlocks?: number):
   Promise<Stream>;
