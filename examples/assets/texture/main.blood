@@ -12,6 +12,18 @@ priv fn check(input:str, path:str) needs { std.sys.Fs }
     let rgba = file[v.offset..v.offset+v.length]
     let material = gfx.Material { width:v.width,height:v.height,tint:[1.0;4] }
     assert gfx.fits_texture(material,rgba)
+    let plan = assets.mip_layout(v.width,v.height)?
+    let packed:Vec<u8> = Vec.with_capacity(plan.bytes)
+    for i in 0..plan.bytes { packed.push(0u8) }
+    let before = std.perf.heap_allocs()
+    let chain = assets.rgba_mips(v.width,v.height,rgba,true,mut packed.items.slice_mut(0,plan.bytes))?
+    assert before==std.perf.heap_allocs()
+    assert std.bytes.eq(packed.view_of()[0..rgba.len],rgba)
+    let slots = [gfx.Command {};64]
+    let cmd = gfx.sampled_texture(1,gfx.MipChain { width:v.width,height:v.height,levels:chain.levels,format:.SRGB8 })
+    assert gfx.validate_commands(mut slots,[cmd,gfx.finish()],chain.bytes.to_u32(),0)
+    assert !gfx.validate_commands(mut slots,[cmd,gfx.finish()],chain.bytes.to_u32()-1,0)
+    std.sys.Fs.write_atomic("$path/upload.bin",packed.view_of())?
     let native = assets.cook_rgba(v.width,v.height,rgba)?
     assert std.bytes.eq(native.view_of(),file.view_of())
     if path == "png" {

@@ -70,3 +70,38 @@ Source reuse is verified against Bloodshot
 `src/host/io/asset_cache.blood` (MIT, copyright 2026 Anomaly).
 The adapter directly compiles the BMAS encoder, verifier and cache key
 operations. Filesystem caching and eviction are outside the SDK reader.
+
+## Optional color mip levels
+
+After `load_texture`, use `assets.mip_layout(width,height)` to budget an
+upload buffer. It returns a u64 byte count and a u32 level count. The
+limits are 8192 per dimension and 16,777,216 pixels. Allocate distinct
+storage for that many bytes. Call
+`assets.rgba_mips(width,height,rgba,srgb,mut out)` with the exact
+base-level slice, excluding the BMAS header. The builder writes the
+original level followed by tightly packed smaller levels to 1×1. Each
+dimension halves with floor rounding and a minimum of one. Bytes beyond
+the reported size stay untouched. This does not change BMAS or its
+manifest. If caching uploads, include the color-space choice and
+filter implementation version in your cache key.
+
+Pass true for sRGB colors and false for linear colors. The filter
+averages each preceding level in linear light with straight alpha
+converted to premultiplied values during accumulation. It accounts for
+fractional edge coverage on odd dimensions. Output is straight alpha,
+with zero RGB for fully transparent reduced texels. Each level is
+quantized to RGBA8 before the next reduction. Color thresholds use
+f32 sRGB conversion. Alpha stays linear. This filter is for individual
+color images. It does not isolate atlas tiles, preserve cutout coverage
+or normalize vector data such as normal maps.
+
+Use `gfx.sampled_texture` with `gfx.MipChain` and the returned level
+count. Select `.SRGB8` for sRGB or `.RGBA8` for linear. The builder
+uses caller storage and no heap allocations. Schedule large builds at
+load time or offline. The [example](../../examples/assets/texture/main.blood)
+checks exact graphics command bounds. Run
+`examples/assets/texture.sh --box` with the pinned BoxTextured GLB to
+compare all nine levels (349,524 bytes) between native and Node WASM
+and check each reduction against an independent JS reference within
+one byte value per color channel. These checks stop at the upload
+command and do not measure GPU sampling.
