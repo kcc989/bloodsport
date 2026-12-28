@@ -92,6 +92,22 @@ def execute_adapter(binary, app, commands, start=0, prior=None, observe=None, cw
                 raise
 
 
+def read_step(step, i, schema, contract):
+    checkpoint = step["checkpoint"]
+    if (type(checkpoint["tick"]) is not int or checkpoint["tick"] != i
+            or not all(valid_hash(checkpoint[k]) for k in ("input_hash", "state_hash"))):
+        raise ValueError(f"invalid checkpoint at tick {i}")
+    snapshot = step["snapshot"]
+    validate_snapshot(snapshot)
+    if schema and schema != snapshot["schema"]:
+        raise ValueError(f"schema changed at tick {i}")
+    sample = dict(checkpoint, snapshot=snapshot, streams=list(observations(step["streams"], i)))
+    if contract:
+        from scenarios import validate_tick
+        validate_tick(contract, sample)
+    return sample
+
+
 def read_trace(lines, app, commands, start, prior, snapshot, observe, contract=None):
     first = lines.readline()
     if not first:
@@ -110,20 +126,9 @@ def read_trace(lines, app, commands, start, prior, snapshot, observe, contract=N
             provenance = step["provenance"]
             if i != start or type(provenance) is not dict or len(canonical(provenance)) > 16384:
                 raise ValueError("expected bounded build metadata on the first step only")
-        checkpoint = step["checkpoint"]
-        if (type(checkpoint["tick"]) is not int or checkpoint["tick"] != i
-                or not all(valid_hash(checkpoint[k]) for k in ("input_hash", "state_hash"))):
-            raise ValueError(f"invalid checkpoint at tick {i}")
-        snapshot = step["snapshot"]
-        validate_snapshot(snapshot)
-        if schema and schema != snapshot["schema"]:
-            raise ValueError(f"schema changed at tick {i}")
-        schema = snapshot["schema"]
-        ticks.append(dict(checkpoint, snapshot=snapshot,
-                          streams=list(observations(step["streams"], i))))
-        if contract:
-            from scenarios import validate_tick
-            validate_tick(contract, ticks[-1])
+        sample = read_step(step, i, schema, contract)
+        ticks.append(sample)
+        schema = sample["snapshot"]["schema"]
         if observe:
             for row in ticks[-1]["streams"]:
                 observe(row)

@@ -217,6 +217,7 @@ def main():
     contacts.add_argument("candidate", type=Path)
     contacts.add_argument("--graph", required=True, help="graph digest key in trace provenance")
     contacts.add_argument("--output", type=Path, required=True, help="new comparison timeline directory")
+    contacts.add_argument("--pose-atol", type=float, help="also compare seven pose components")
     contacts.add_argument("--atol", type=float, default=0.0, help="absolute per-field tolerance")
     summary = subs.add_parser("summarize", help="group benchmark and sampling reports by configuration")
     summary.add_argument("reports", type=Path, nargs="+")
@@ -225,6 +226,10 @@ def main():
     record_cmd.add_argument("--suite", type=Path, required=True)
     record_cmd.add_argument("--output", type=Path, required=True)
     record_cmd.add_argument("--breakpoint", help="end after the first matching JSON assertion without tick")
+    record_cmd.add_argument("--fps", type=int, choices=(30, 60), help="pace the suite's registered sequence")
+    record_cmd.add_argument("--frames", type=int, help="request 1..64 application frames with --fps")
+    record_cmd.add_argument("--require-cadence", action="store_true",
+                            help="fail if any requested slot is late, missing or repeats pixels")
     record_cmd.add_argument("--name", default="session")
     reduce = subs.add_parser("reduce", help="reduce an exactly reproducible native assertion failure")
     reduce.add_argument("--bundle", type=Path, required=True)
@@ -297,7 +302,7 @@ def main():
                               repro_protocol="bloodsport.repro-kit.1", profile_limit=128, templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
                               project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
                               play_profile="bloodsport.play-profile.1",
-                              record_protocol="bloodsport.record.1",
+                              record_protocol="bloodsport.record.1", sequence_protocol="bloodsport.sequence.1",
                               record_players=sorted(registrations), record_suites=registrations,
                               players=sorted(path.name for path in
                                              Path(__file__).with_name("players").iterdir()

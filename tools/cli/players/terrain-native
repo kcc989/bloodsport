@@ -2,13 +2,16 @@
 """Measure the native sandbox without advancing it during readback."""
 import ctypes as c
 import json
+import os
 import sys
 
 sys.dont_write_bytecode = True
-from measure import BUILD, WEB, schema, decode, observation, provenance
+from measure import BUILD, WEB, schema, command, decode, observation, provenance
 from transport import emit
 
-request = json.load(sys.stdin)
+interactive = sys.argv[1:] == ["--interactive"]
+request = (dict(start=0, snapshot=None, commands=(line.strip() for line in sys.stdin))
+           if interactive else json.load(sys.stdin))
 if request["start"] or request["snapshot"] is not None:
     sys.exit("terrain replay starts from initialization")
 lib = c.CDLL(str(BUILD / "drop.so"))
@@ -16,6 +19,7 @@ lib.sandbox_open.argtypes = [c.c_void_p, c.c_size_t]
 lib.sandbox_open.restype = c.c_uint32
 lib.sandbox_control.argtypes = [c.c_uint32] * 3 + [c.c_float] * 3
 lib.terrain_read.argtypes = [c.c_uint32] * 3 + [c.c_void_p, c.c_size_t]
+lib.sandbox_lines.argtypes = [c.c_uint32, c.c_void_p, c.c_size_t]
 graph = (WEB / "terrain.bpsc").read_bytes()
 world = lib.sandbox_open(graph, len(graph))
 if not world:
@@ -23,8 +27,41 @@ if not world:
 frame = 0
 
 
+def points():
+    xyz = (c.c_float * (8192 * 6))()
+    count = lib.sandbox_lines(world, xyz, len(xyz))
+    if not 0 < count <= 8192:
+        raise ValueError("invalid collider geometry")
+    return [(xyz[i] + .32*xyz[i+2], xyz[i+1] + .18*xyz[i+2]) for i in range(0, 6*count, 3)]
+
+
+def projection():
+    # Match the initial camera fit in examples/physics/sandbox.html.
+    x, y = zip(*points())
+    return ((min(x)+max(x))/2, (min(y)+max(y))/2,
+            min(900/(max(x)-min(x)), 390/(max(y)-min(y)), 400))
+
+
+def draw(path):
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (1200, 540), "#15232d")
+    pen = ImageDraw.Draw(image)
+    for j in range(0, 1201, 60):
+        pen.line((j, 0, j, 540), "#253d48")
+        pen.line((0, j, 1200, j), "#253d48")
+    cx, cy, scale = view
+    vertices = [(600+(x-cx)*scale, 270-(y-cy)*scale) for x, y in points()]
+    for i in range(0, len(vertices), 2):
+        pen.line(vertices[i:i+2], "#80e4ca", 2)
+    image.save(path, compress_level=1)
+
+
 def step(action):
     global frame
+    if action in ("push-step", "push-pair") and not lib.sandbox_control(world, 2, 2, .15, 0, 0):
+        raise ValueError("failed to apply impulse")
+    action = command(action)
     body, surface, steps = decode(action)
     for _ in range(steps):
         if not lib.sandbox_control(world, 1, 0, 0, 0, 0):
@@ -32,10 +69,15 @@ def step(action):
         frame += 1
     buffer = (c.c_float * (7 + 64 * 10))()
     count = lib.terrain_read(world, body, surface, buffer, len(buffer))
-    return observation(frame, count, buffer[:7 + 10 * count], action.get("full", False)), None
+    return observation(frame, count, buffer[:7 + 10 * count], action.get("full", False)), draw
 
 
 try:
-    emit(schema(request), request, step, provenance())
+    if os.getenv("BLOODSPORT_PLAY_FRAMES"):
+        from PIL import Image, ImageDraw
+        Image.init()
+        view = projection()
+    emit("terrain.contacts.v2" if interactive else schema(request), request, step,
+         dict(provenance(), renderer="Pillow debug wireframe from native sandbox_lines"))
 finally:
     lib.sandbox_control(world, 0, 0, 0, 0, 0)

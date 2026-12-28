@@ -1,18 +1,39 @@
 #!/usr/bin/env python3
 """Observe numeric state in the sandbox after clicking the actual step button."""
+from base64 import b64decode
 import re
 import sys
 
 sys.dont_write_bytecode = True
 from browser import play
-from measure import BUILD, schema, decode, observation, provenance
+from measure import BUILD, schema, command, decode, observation, provenance
 
 
 def setup(page):
     page.wait_for_function("typeof window.terrainRead === 'function'")
+    # Initialize canvas readback before announcing readiness, without stepping.
+    if sys.argv[1:] == ["--interactive"]:
+        page.evaluate("() => document.querySelector('canvas').toDataURL()")
 
 
 def step(page, action):
+    if isinstance(action, str):
+        body, surface, steps = decode(command(action))
+        # The real Step handler advances the solver and renders synchronously.
+        frame, values, png = page.evaluate("""([body, surface, steps, push]) => {
+            if (push) {
+                document.querySelector("#value").value = "0.15";
+                document.querySelector("#apply").click();
+                if (!document.querySelector("#status").textContent.startsWith("Applied"))
+                    throw Error("failed to apply impulse");
+            }
+            const button = document.querySelector("#step");
+            for (let i=0; i<steps; ++i) button.click();
+            const frame = Number(document.querySelector("#stats").textContent.split(" ")[1]);
+            const canvas = document.querySelector("canvas");
+            return [frame, window.terrainRead([body, surface]), canvas.toDataURL().split(",")[1]];
+        }""", [body, surface, steps, action.startswith("push-")])
+        return observation(frame, values[0], values[1:], True), lambda path: path.write_bytes(b64decode(png))
     body, surface, steps = decode(action)
     for _ in range(steps):
         page.locator("#step").click()
@@ -22,4 +43,6 @@ def step(page, action):
     return observation(frame, count, values, action.get("full", False))
 
 
-play(BUILD, schema, setup, step, (1240, 920), "sandbox.html", provenance)
+contract = "terrain.contacts.v2" if sys.argv[1:] == ["--interactive"] else schema
+play(BUILD, contract, setup, step, (1240, 920), "sandbox.html",
+     lambda version: dict(provenance(version), renderer="Chromium sandbox canvas"), interactive=True)
