@@ -129,7 +129,7 @@ factors associated with the requested slot.
 | Slot | Interpretation | Factors |
 | --- | --- | --- |
 | BaseColor | sRGB RGB and linear alpha | `base`, linear RGBA |
-| Emissive | sRGB RGB | `emissive`, linear RGB, default black |
+| Emissive | sRGB RGB | `emissive`, linear RGB, default black, times `emissive_strength` (default 1) |
 | MetallicRoughness | linear G roughness and B metallic | `roughness`, `metallic` |
 | Normal | linear tangent-space XYZ | `normal_scale` on XY before normalization |
 | Occlusion | linear R | `strength` interpolates from one to sampled R |
@@ -240,16 +240,32 @@ or downloads them from the fixed Khronos revision. It also accepts
 `target/assets/NormalTangentTest_Normal.png`. No model-supplied path is
 opened. The SDK import functions do no I/O.
 
-![Original material at left and two primitive ranges at right](paint/materials.png)
+![Original and split materials above, zero and sixfold emission below](paint/materials.png)
 
-The left panel uses the maps from [NormalTangentTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/NormalTangentTest)
-by Ed Mackey, © 2018 Analytical Graphics, Inc., CC0. For the right panel
+The upper left panel uses the maps from [NormalTangentTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/NormalTangentTest)
+by Ed Mackey, © 2018 Analytical Graphics, Inc., CC0. For the upper right panel
 the test temporarily partitions triangles by X coordinate into two
 primitives sharing the same vertex accessors. The second material changes
 the base, metallic and roughness factors, uses reduced normal detail
 (0.55) at twice the UV frequency and reuses the base image for emission.
-Both captures use the same camera, ambient and directional light with
+The bottom panels change only the second material’s emission gain to 0 and 6.
+All four captures use the same camera, ambient and directional light with
 shadows off. Output is written to `target/materials.png`.
+
+Optional `KHR_materials_emissive_strength` uses the pinned Bloodshot
+`gltf3d.blood` extension schema. Both `CoreFactors` and the emissive
+`ChannelMap` retain the unscaled factor and a finite nonnegative gain.
+Pass `f.linear_emission()` once to the renderer, including for materials
+without an emission map. Values above one survive until display mapping.
+The public renderer accepts components up to 65504. Required extensions
+remain unsupported.
+
+The native and WASM tests also inspect both materials in
+[CompareEmissiveStrength](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/CompareEmissiveStrength)
+by Eric Chadwick and DGG, © 2024, CC0. They verify unit factors and gains
+of 1 and 3. The glTF logo © 2017 Khronos Group is subject to
+[trademark terms](https://github.com/KhronosGroup/glTF-Sample-Assets/blob/6927e3f720516e33929f0361d564a2c075f4b3d2/LICENSES/LicenseRef-LegalMark-Khronos.txt).
+The runner reads metadata only for this sample and does not render the logo.
 
 1. Read `file.core_factors(mesh,part)?` for linear multipliers even when
    textures are absent, plus alpha mode, double-sided and occlusion flags.
@@ -283,168 +299,13 @@ filters the source maps and independently evaluates Smith GGX, Schlick
 Fresnel, diffuse, ambient, emission and output encoding. It takes the
 cooked tangents as input, separately checked by `--tangent`. On native
 SwiftShader, maximum RGB byte error was 2 at 184 original samples and 1
-at 184 split samples (98 and 86 per material). Mean absolute errors were
-0.0182 and 0.0019 or lower. The test allows maximum 4 and mean below 0.5
-per range. Both Chromium SwiftShader 384×384 RGB captures and the material
-packets matched native exactly. Physical GPUs were not tested.
+at each of the three sets of 184 split samples (98 and 86 per material).
+The test allows maximum 4 and mean below 0.5 per range. All four Chromium
+SwiftShader 384×384 RGB captures and material packets matched native
+exactly. Physical GPUs were not tested.
 
-## Sources and validation
-
-[Bloodshot](../../vendor/bloodshot/LICENSE), MIT, copyright 2026 Anomaly,
-pin 9cd73ba4589f3d5d78c5d4eebfe2b875b3bdcc96. The verifier checks
-`src/geometry/io/gltf3d.blood` placement, RGB, tint, sampler, image and
-external buffer code and `src/scene/scene3d.blood` wrap modes. The adapter
-returns metadata without allocating a renderer geometry bank.
-
-Khronos glTF-Sample-Assets commit 6927e3f720516e33929f0361d564a2c075f4b3d2,
-[hashes](samples.sha256). [BoxTextured](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/BoxTextured)
-© 2017 Cesium, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-The Cesium logo is subject to the linked sample's trademark terms.
-[BoxVertexColors](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/BoxVertexColors)
-by Marco Hutter, 2023, [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
-[variants.py](variants.py) locally changes placement, material, color,
-buffer and error cases for testing. No pixels are displayed or modified.
-
-## Sparse positions
-
-`load_glb` and `load_external_mesh` accept sparse POSITION overrides on
-a float32 VEC3 accessor with a dense or implicit zero base. Indices are tightly packed unsigned
-8-, 16- or 32-bit integers in strictly increasing order. The reader checks
-bounds, alignment and finite values and reconstructs missing normals after
-patching, using the pinned Bloodshot normal loop. Only decoded positions
-are modified. Source bytes and other accessors remain unchanged. Without a bufferView,
-positions initially contain zeros. Expansion is capped at 1,048,576
-vertices for this case. The verifier applies three explicit substitutions
-to the pinned glTF excerpt for the omitted view, stream parameter and zero
-position read. It verifies all remaining extracted bytes. For sparse normals,
-skin attributes or morph data, use the optional preparation API below.
-
-[SimpleSparseAccessor](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/SimpleSparseAccessor)
-by Marco Hutter, 2017, from the same pinned collection. Its legal section
-lists [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-The test checks the three displaced positions in the original JSON and
-binary, generates GLBs with each index width and rejects fifteen malformed
-patches. All conversions stay in the temporary directory.
-
-## Animated import matrix
-
-Run `examples/assets/rigs.sh` for the native checks. Add `--web` to compare
-native positions and normals with the two [WebGPU compute paths](../skin/parity.wgsl).
-This option uses the Chromium and Python setup from the [skin example](../skin/README.md).
-The test checks sample hashes before parsing and deletes temporary pose records
-on exit. The browser receives only records and shader code through intercepted
-routes. It draws the retargeted RiggedFigure with a solid test color, compares
-screenshots and releases the targets. Supply pinned GLBs in `target/assets`
-or pass `--fetch` to allow missing test files to be downloaded into the
-temporary workspace for this run only.
-
-| Pinned GLB | Selected nodes | Mesh vertices | Nodes / joints per selected skin | Checked motion |
-| --- | --- | ---: | ---: | --- |
-| CesiumMan | 2 | 3,273 | 22 / 19 | Clip 0, right leg IK, retarget source |
-| RiggedFigure | 1 | 370 | 22 / 19 | Clip 0, right leg IK, retarget destination |
-| Fox | 1 | 1,728 | 26 / 24 | Survey, Walk, Run, left leg IK, generated normals |
-| RecursiveSkeletons | 10 and 923 | 40 each | 924 / 10 | 840 tracks, first and last of 84 skins |
-
-### Companion deformation checks
-
-The optional [morph harness](../animation/morph/README.md) uses a separate
-[hash list](../animation/morph/samples.sha256) with source and license links
-in its README. Run `examples/animation/morph.sh` with the two original GLBs.
-Derived bindings and buffer layouts are created locally for the test.
-
-| Source | Selection | Verified output | Limits |
-| --- | --- | --- | --- |
-| AnimatedMorphCube | Node 0, primitive 0, clip 0 | Two LINEAR targets, 24 positions, normals and tangent deltas, three indexed views | Compute reference uses WASM weights |
-| AnimatedMorphCube derivative | Added one-joint binding, 72 clip times | Morph before rotation, dense and sparse GLB, two-buffer glTF, three native BMAS snapshots restored in WASM | Static pose cache and separate MRP1 animated companion |
-| MorphPrimitivesTest | Node 1, primitives 0 and 1 | Default 0.5 weight, 21 and 9 vertices, two base colors, embedded JPEG payload | No texture sampling check in this harness |
-| CesiumMan, RiggedFigure and Fox | Five clips in the [inspector](../animation/inspector/) | GLB and one external buffer, 61 samples per clip, event editing and export | Skeleton projection, two sources and one weight |
-
-### Skeletal benchmark
-
-[Native code](rigs/main.blood) uses eight explicit phases per case. It
-checks for actual vertex motion and zero heap allocations during sampling,
-retargeting and solves. Loading and preparing comparison records allocate.
-The biped transfer uses separate unanimated rest loads, 19 explicit node
-correspondences, verified matrix-root axes and a synchronized crossfade.
-It queries application markers at zero and half duration, accumulates the
-source torso displacement below its static parent, and checks the mapped
-translation in the destination parent frame. The first and last sampled
-poses changed 22,867 pixels at 512 × 512 with exact replay in Chromium
-156 SwiftShader. This draw uses native CPU-skinned vertices. Separate
-compute checks exercise both GPU palette layouts.
-The IK check reconstructs a sampled ankle from measured link lengths and
-a supplied pole. It checks reach, without replacing the clip's joint pose.
-This tests pose arithmetic, without establishing visual quality or automatic
-retargeting. The recursive file exercises a large hierarchy with small
-meshes. It does not exercise simultaneous drawing of all 84 skins.
-
-For both 48- and 64-byte palette strides, Chromium 156 SwiftShader matched
-native positions exactly across the eight cases. The largest normal error
-was 2.3842e-7. The component threshold is 1e-5. This is software compute
-evidence. No hardware performance measurement is included.
-
-All four files come from the same pinned Khronos collection
-([hashes](rigs/samples.sha256)). Attribution follows the linked sample
-READMEs. All pose and palette conversions are local test data.
-
-* [CesiumMan](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/CesiumMan)
-  and [RiggedFigure](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/RiggedFigure)
-  © 2017 Cesium, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-  The Cesium logo retains the sample's trademark terms.
-* [Fox](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/Fox)
-  model by PixelMannen (2014, CC0), rig and animation by tomkranis
-  (2014, CC BY 4.0), glTF conversion by AsoboStudio and scurest
-  (2017, CC BY 4.0).
-* [RecursiveSkeletons](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/RecursiveSkeletons)
-  © 2021 SharpGLTF, Vicente Penades, CC BY 4.0. Its legal metadata also
-  credits Cesium (2017, CC BY 4.0).
-
-## Texture cooking
-
-See [the offline texture adapter](../../packages/assets/TEXTURES.md)
-for PNG and JPEG decode, BMAS v1 artifacts, typed dependency manifests,
-and native and WASM verification. The cooker operates on supplied bytes
-or a local file and never fetches the samples.
-
-### External animated skins
-
-`assets.load_external_skin(json,uri,bin,node,part,clip)` reads one skin
-from caller-supplied bytes. Provide the exact buffer URI from the glTF
-document and its content. The application chooses how to resolve and
-limit that reference. The loader performs no file or network I/O and
-uses the declared buffer length, even when the supplied slice is larger.
-The result owns its mesh, binds and optional animation tracks.
-
-Run `examples/animation/inspector.sh` with its three pinned GLBs to compare
-their original and split representations. The [fixture splitter](../animation/inspector/split.py)
-only handles these already verified files. The test checks 61 world-space
-skeleton samples from each of five clips on native and WASM targets.
-It also submits truncated JSON, mismatched URIs and short buffers to
-the native loader. Texture resolution is separate. This does not cover
-multiple buffers, sparse skin attributes or morph channels.
-
-### Preparing sparse and multi-buffer inputs
-
-Use `assets.prepare_glb(data,binary_budget)` or
-`assets.prepare_gltf(json,ranges,bytes,binary_budget)` before selecting
-primitives. Each `bloodshot.BufferRange { uri, start, length }` maps an exact
-URI to a caller-authorized slice of the input byte array. Ranges may appear
-in any order. No file or network resolution occurs. Each declared URI must
-match exactly one supplied range. Trailing bytes past the declared length
-are ignored. Views are checked against their own buffer before concatenation.
-
-The owned result supports `mesh(mesh,part)`, `skin(node,part,clip)`,
-`morph(node,part,clip)` and `morph_skin(node,part,clip)`. A call to
-`material(node,part)` describes the primitive with identity placement.
-Use `image_bytes(range)` on the same prepared asset for embedded content.
-Each selection decodes its owned result. Keep these results for playback.
-
-The binary budget includes alignment and all expanded sparse rows. It
-excludes JSON metadata, temporary allocations, decoded meshes and caller
-storage. Limit source bytes separately. This path accepts up to 256 buffers
-and 1 GiB resolved binary, with at most 1,048,576 elements per sparse
-accessor. Supported expansion layouts are float32 scalar, VEC3, VEC4 and
-unsigned byte or short VEC4. The selected loader still checks its attribute
-semantics. Sparse index streams must be strictly increasing and in range.
-Both implicit zero bases and existing vertex data are supported. Each
-accessor receives an independent packed view. Original input stays intact.
+A separate CPU comparison multiplies only ambient light by
+`1 + strength * (packed.r - 1)`, holding direct light and emission fixed.
+For the original sample it changed 265 of 552 RGB values by up to 7
+bytes on the 0–255 scale. This measures the effect of omitting AO.
+It does not establish GPU support for AO.

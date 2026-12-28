@@ -37,7 +37,7 @@ priv fn paint_scene(json:[u8],bin:[u8],parts:u32,omit_ao:bool,mut bind:[u32],mut
         if mesh.indices.len()>23322-count { return 0 }
         let surface = gfx.SurfaceMaterial {tint:[f.base[0],f.base[1],f.base[2]],
             metallic:f.metallic,roughness:f.roughness,normal_scale:detail.normal_scale,normal_repeat:repeat,
-            emission:f.emissive,emissive_map:emission is .Some(_)}
+            emission:f.linear_emission(),emissive_map:emission is .Some(_)}
         if !gfx.valid_surface(surface) { return 0 }
         ranges.push(gfx.MaterialRange {indices:mesh.indices.len().to_u32(),material:surface})
         let frames = assets.corner_tangents(mesh,detail.uvs.view_of(),.Reject)?
@@ -73,4 +73,23 @@ pub fn paint_plan(json:[u8],bin:[u8],parts:u32,omit_ao:u32,mut bind:[u32],mut of
     mut packet:[gfx.MaterialFrame]) -> u32 {
     if parts==0 || parts>8 || bind.len!=23322*12 || offsets.len!=23322*16 || packet.len!=1 { return 0 }
     try { paint_scene(json,bin,parts,omit_ao==1,mut bind,mut offsets,mut packet)? } catch { _=>0 }
+}
+
+/// Inspect the two original emissive materials without changing their shared map.
+priv fn inspect_gain(data:[u8],mut values:[f32]) -> u32 fails { bloodshot.Error } {
+    let file = assets.prepare_glb(data,1048576)?
+    for i in 0..2 {
+        let f = file.core_factors(i,0)?
+        let .Some(map) = file.texture_channel(i,0,.Emissive)? else { return 0 }
+        if !map.srgb || map.texture!=0 || map.emissive_strength!=f.emissive_strength { return 0 }
+        values[i*2] = map.emissive[0]
+        values[i*2+1] = f.linear_emission()[0]
+    }
+    1
+}
+
+@export("inspect_emission")
+pub fn inspect_emission(data:[u8],mut values:[f32]) -> u32 {
+    if values.len!=4 { return 0 }
+    try { inspect_gain(data,mut values)? } catch { _=>0 }
 }

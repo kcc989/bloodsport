@@ -22,7 +22,7 @@ async function run() {
   const atlas=await map("BaseColor","rgba8unorm-srgb");
   const normal=await map("Normal"),metallicRoughness=await map("OcclusionRoughnessMetallic");
   try {
-    for(let i=0;i<2;i++) {
+    for(let i=0;i<4;i++) {
       const owned=[];
       function alloc(size) {
         const p=app.blood_alloc(size,16)>>>0;
@@ -37,9 +37,15 @@ async function run() {
       }
       let target;
       try {
+        if(i===0) {
+          const glb=put(await bytes("CompareEmissiveStrength.glb")),out=alloc(16);
+          if(!app.inspect_emission(...glb,out,4)||
+             new Float32Array(app.memory.buffer,out,4).join(",")!=="1,1,1,3")
+            throw Error("Khronos emissive strength mismatch");
+        }
         const json=put(await bytes(i+".json")),bin=put(await bytes(i+".bin"));
         const rows=alloc(48*n),frames=alloc(64*n),packet=alloc(544);
-        const plan=allow=>app.paint_plan(...json,...bin,i+1,allow,rows,12*n,frames,16*n,packet,1);
+        const plan=allow=>app.paint_plan(...json,...bin,Math.min(i+1,2),allow,rows,12*n,frames,16*n,packet,1);
         if(plan(0)) throw Error("Occlusion omitted without opt-in");
         const size=plan(1);
         const expected=await bytes(i+".frame");
@@ -54,7 +60,7 @@ async function run() {
         });
         if(!target.submit(384,384,constants,new Uint8Array(),palette,new Float32Array([0])))
           throw Error("Frame rejected");
-        canvas.drawImage(surface,i*384,0);
+        canvas.drawImage(surface,(i%2)*384,Math.floor(i/2)*384);
         await device.queue.onSubmittedWorkDone();
       } finally {
         target?.close();
