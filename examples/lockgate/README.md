@@ -794,6 +794,82 @@ in the checkout for a sample-exact mid-block seek. Chromium renders
 384 frames, resets the worker queue, discards 640 and resumes immediately
 with the replacement PCM. See [worker ownership and shutdown](../../backends/audio-web/README.md#producing-pcm-in-a-dedicated-worker).
 
+### Sending simulation controls to the PCM worker
+
+Run `python3 examples/lockgate/controls.py --repeat 4` after the build.
+This headless experiment uses the same page and worker ownership API
+as the [fixed queue test](#isolating-the-pcm-producer). The live control
+policy lives entirely in the example. It does not change the queue
+defaults or the interactive player's controls.
+
+- The PCM worker announces each ten-tick boundary once consumption
+  reports cover it. The page advances the live four-body Rapier and
+  Detour simulation in batches of ten 20 ms steps. At each boundary it
+  selects a body and posts its measured X/Z position, a volume of 1 or
+  0.5, and a one-sample transient. This test uses a resident mono channel
+  from the native gravel fixture. It computes stereo gains in the worker
+  with Blood's `gain_at` and the pinned equal-power pan function. The
+  live solver's own normal mix is unused. A fresh 200-body job runs in
+  parallel and must match all 18 saved browser values.
+- Each update carries the application tick and an absolute source frame
+  in the current generation. Odd updates target three ticks plus 137
+  samples ahead (62.85 ms). Even updates target six ticks plus 137
+  samples (122.85 ms). Every third update in a stressed stream waits
+  for at least 110 ms of page canvas work before posting. The target
+  stays fixed. This clock follows consumed source frames, excluding
+  underrun silence.
+- The page reserves four outstanding slots including messages in flight.
+  A fifth send returns false. The worker sorts by target and rejects
+  collisions at the same writable frame. Each stream first resets four
+  queued commands and 960 scheduled PCM frames, then rejects a stale
+  generation. See `examples/audio/stream.mjs` for a mid-block seek.
+- `cursor` is the first frame still writable when a command arrives.
+  `next` moves late updates to that frame. `drop` leaves both position
+  and level unchanged and emits no click. For accepted changes the
+  worker splits its 960-frame output at the applied sample and returns
+  the credit after the whole block enters the PCM queue. Receipt means
+  submission, so use the monitor for the actual rendered sample.
+
+The silent worklet captures both channels plus absolute context frame
+numbers for 144,000 source frames. A small signed diagnostic floor
+distinguishes source audio from underrun zeros. The 0.625 click retains
+headroom for the pan law's maximum gain of approximately 1.414. The
+test detects transients above 0.4 in either channel. Each reported
+`onsets` pair gives the source frame and render offset from the first
+source frame. The latter must equal the applied frame plus preceding
+silence. Python independently checks the policy against the received
+cursor and replays the accepted control values through native Blood in
+spans of at most 701 frames. It compares the captured PCM byte for byte
+after accounting for silence. Native and browser motion are compared
+separately, since physics differences can change a spatial gain.
+
+On Linux with Chromium 156, four streams per row produced 48 control
+requests. Exact and moved count applied source positions. Worst onset
+is the maximum detected render offset beyond the requested target,
+including preceding underrun silence. Dropped requests have no onset.
+
+| Page stalls | Cap | Policy | Exact | Moved | Dropped | Worst onset excess ms | Inserted frames |
+|---|---|---|---:|---:|---:|---:|---:|
+| None | 40 ms | next | 48 | 0 | 0 | 10.67 | 2,944 |
+| None | 80 ms | next | 24 | 24 | 0 | 37.15 | 0 |
+| None | 40 ms | drop | 47 | 0 | 1 | 0 | 0 |
+| None | 80 ms | drop | 24 | 0 | 24 | 0 | 0 |
+| 110 ms | 40 ms | next | 32 | 16 | 0 | 77.15 | 0 |
+| 110 ms | 80 ms | next | 16 | 32 | 0 | 117.15 | 0 |
+| 110 ms | 40 ms | drop | 32 | 0 | 16 | 0 | 0 |
+| 110 ms | 80 ms | drop | 16 | 0 | 32 | 0 | 0 |
+
+All 311 applied clicks matched their predicted render offsets. All
+4,608,000 source frames matched native replay. The 80 ms queue had
+already committed the 62.85 ms target before receiving each short-lead
+update. The 40 ms queue allowed more changes but exposed scheduling
+gaps. The unstressed runs still performed real simulation and rendering.
+The 2,944 inserted frames were spread across streams, including silence
+after the last click. Zero gaps during the deliberate stalls do not
+guarantee gapless playback. Use a longer lead for predictable cues.
+For unpredictable cues the application chooses how much backlog and
+lateness to tolerate. These offsets exclude device and speaker latency.
+
 ## What the caller controls
 
 - simulation.blood.in is shared between builds. The only substitution

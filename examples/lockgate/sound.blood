@@ -85,3 +85,26 @@ priv fn policy(initial:u32,ceiling:u32) -> bloodsport.audio.QueuePolicy {
         reserve:if initial==2 {480} else {1440},boost:1920,stable_frames:96000
     }
 }
+
+/// A diagnostic mono source with a nonzero noise floor so the monitor can
+/// distinguish inserted silence. A one-frame click marks a control onset.
+/// Both native replay and the worker use the same spatial adapter.
+@export("lockgate_control_span")
+pub fn control_span(x:f32,z:f32,level:f32,click:bool,source:[f32],mut output:[f32]) -> bool {
+    if source.len()==0 || source.len()>960 || output.len()!=2*source.len() ||
+        !(level>=0.5 && level<=1.0) { return false }
+    let ear=bloodsport.audio.Listener { position:bloodsport.audio.Position {x:4.0,z:5.0} }
+    let emitter=bloodsport.audio.Emitter {
+        position:bloodsport.audio.Position {x,z}
+        attenuation:.Uniform
+    }
+    let .Some(g)=bloodsport.audio.gain_at(ear,emitter) else { return false }
+    for i in 0..source.len() {
+        let sample=source[i]
+        let floor:f32=if sample>=0.0 {0.015625} else {-0.015625}
+        let v=if click && i==0 {0.625f32} else {level*(sample*0.125+floor)}
+        output[2*i]=v*g.left
+        output[2*i+1]=v*g.right
+    }
+    true
+}
