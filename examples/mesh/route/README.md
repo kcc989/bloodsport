@@ -1,9 +1,9 @@
-# Inspect a Detour route
+# Inspect a navigation route
 
 ![Visible Chromium page](evidence/start.png)
 
 This independent application uses [gfx.Draw](../../../packages/gfx/draw.blood)
-and the [native](../../../backends/gfx-wgpu/list.h) or
+and the [native](../../../backends/gfx-native/list.blood) or
 [browser](../../../backends/gfx-web/list.js) host directly. It imports an
 indexed GLB cube, creates a second indexed marker mesh and draws an XYZ
 debug line list. The application owns the route, transforms, palette,
@@ -13,10 +13,9 @@ package is needed.
 ## Run
 
 After `scripts/bootstrap.sh`, use Linux x86-64 with Clang 19, LLD, Python
-3, Git, C++17 and ar. Building fetches the pinned
-[Detour sources](../../../packages/nav/reuse.json) on first use. The
-existing SDK navigation bridge computes eight corners around two barriers.
-Both hosts read the same binary path. No Detour library ships to the browser.
+3 and Git. The [navigation package](../../../packages/nav/README.md)
+finds a path with eight corners around two barriers. All hosts use the
+same Blood function in [path.blood](path.blood).
 The GLB uses the same [Bloodshot-backed decoder](../main.blood) as the
 indexed cube. See [reuse details](../reuse.json).
 
@@ -46,21 +45,23 @@ restart. No physical GPU removal or hardware timing was tested.
 
 ## Draw contract
 
-Use a zero-initialized native owner at a stable address. Include the Blood
-generated header for gfx.DrawPass, gfx.Draw and gfx.Solid before list.h.
-Compile with C23 and `--embed-dir=backends/gfx-web`. In JavaScript import
-drawList and supply the text of list.wgsl. No method submits a queue.
+A native Blood program uses `gfx_native.DrawList` and gives it the text of
+list.wgsl. [native.sh](native.sh) shows the build. A window in C uses
+[list.h](../../../backends/gfx-wgpu/list.h): it includes the header that
+Blood generates before it, and compiles with C23 and
+`--embed-dir=backends/gfx-web`. In JavaScript import drawList and supply
+the text of list.wgsl. No method submits a queue.
 
-| Operation | C | JavaScript |
-| --- | --- | --- |
-| Borrow a device, choose color format and draw capacity | dl_open | await drawList |
-| Create triangles or reserve debug vertices | dl_mesh, dl_lines | list.mesh, list.lines |
-| Replace XYZ data in place | dl_update | mesh.update |
-| Create or rewrite solid color | dl_material, dl_paint | list.material, material.update |
-| Create or resize a depth attachment | dl_resize | list.target, target.resize |
-| Validate, upload and record a clear pass | dl_encode | list.encode |
-| Release child resources | dl_mesh_close, dl_material_close, dl_target_close | handle.close |
-| Release context | dl_close | list.close |
+| Operation | Blood | C | JavaScript |
+| --- | --- | --- | --- |
+| Borrow a device, choose color format and draw capacity | DrawList.open | dl_open | await drawList |
+| Create triangles or reserve debug vertices | add_mesh, add_lines | dl_mesh, dl_lines | list.mesh, list.lines |
+| Replace XYZ data in place | update | dl_update | mesh.update |
+| Create or rewrite solid color | add_material, paint | dl_material, dl_paint | list.material, material.update |
+| Create or resize a depth attachment | resize | dl_resize | list.target, target.resize |
+| Validate, upload and record a clear pass | encode | dl_encode | list.encode |
+| Release child resources | remove_mesh, remove_material | dl_mesh_close, dl_material_close, dl_target_close | handle.close |
+| Release context | close | dl_close | list.close |
 
 1. Supply tightly packed float32 XYZ positions and u32 triangle indices.
    Triangle updates must keep the vertex count. Lines reserve a vertex
@@ -68,12 +69,13 @@ drawList and supply the text of list.wgsl. No method submits a queue.
    pass the first `6 * batch.segments` floats produced by
    [physics.World.debug_vertices](../../../packages/physics/debug.blood).
    This shape is compatible with the physics API. The rendered data here
-   comes from Detour.
+   comes from the navigation package.
 2. Each 16-byte Solid stores RGB and an unlit fraction. The shader uses
    world-space face derivatives for flat lighting. Lines are unlit.
    The 96-byte DrawPass stores a perspective Camera, RGBA clear value,
    world-space direction toward the light and ambient strength.
-3. Each 64-byte Draw indexes the caller's mesh and material tables.
+3. Each 64-byte Draw indexes the mesh and material tables. The Blood list
+   owns these tables, and its add methods give the indexes.
    First/count select triangle indices or line vertices. The three float4
    rows multiply homogeneous positions. Supply a Float32Array for the
    pass and a Uint32Array **view** of Blood draw memory without converting
@@ -83,7 +85,7 @@ drawList and supply the text of list.wgsl. No method submits a queue.
    and depth. Triangles write depth, lines test depth without writing it.
    Draw lines last. Submit the encoder before updating or releasing any
    resource in that slot. Use separate contexts for independent outstanding
-   batches. Never copy native owners. Close children before the context.
+   batches. In C, never copy the owners. Close children before the context.
    JavaScript also closes outstanding leases on list.close().
 
 ## Reproduce the checks

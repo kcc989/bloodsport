@@ -1,6 +1,6 @@
 namespace drop_demo
 
-priv fn ballast(w:physics.World,rebuild:bool,reshape:bool,count:u32,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn ballast(w:physics.World,rebuild:bool,reshape:bool,count:u32,mut out:[f32]) -> bool fails { std.NotFound } {
     let cube = w.store_shape(.Box { half:physics.Vector { x:0.5,y:0.5,z:0.5 } }).get()?
     // An increased z extent changes mass at unit density but keeps the xy cross-section.
     let long = if reshape { w.store_shape(.Box { half:physics.Vector { x:0.5,y:0.5,z:3.0 } }).get()? } else { cube }
@@ -67,12 +67,10 @@ priv fn ballast(w:physics.World,rebuild:bool,reshape:bool,count:u32,mut out:[f32
 @export("ballast_run")
 pub fn ballast_run(mode:u32,count:u32,mut out:[f32]) -> u32 {
     if mode>3 || count==0 || count>4096 || out.len()!=12 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let ok = try { ballast(w,mode%2==1,mode>=2,count,mut out)? } catch { _ => false }
-            if !w.close() || !ok { return 0 }
-            count
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let ok = try { ballast(w,mode%2==1,mode>=2,count,mut out)? } catch { _ => false }
+        if !w.close() || !ok { return 0 }
+        count
+    } catch { _ => 0u32 }
 }

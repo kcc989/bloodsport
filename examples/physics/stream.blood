@@ -1,10 +1,10 @@
 namespace drop_demo
 
-priv fn tile_shape(w:physics.World) -> physics.ShapeResource needs { physics.Solver } fails { std.NotFound } {
+priv fn tile_shape(w:physics.World) -> physics.ShapeResource fails { std.NotFound } {
     w.store_shape(.Box { half:physics.Vector { x:0.8,y:0.25,z:0.8 } }).get()?
 }
 
-priv fn tiles(w:physics.World,resource:physics.ShapeResource,n:u32) -> Vec<physics.Body> needs { physics.Solver } fails { std.NotFound } {
+priv fn tiles(w:physics.World,resource:physics.ShapeResource,n:u32) -> Vec<physics.Body> fails { std.NotFound } {
     let batch = Vec.with_capacity<physics.Body>(n.to_u64())
     for i in 0u32..n {
         batch.push(w.add(physics.Description { motion:.Fixed,shape:.Shared { resource },
@@ -13,7 +13,7 @@ priv fn tiles(w:physics.World,resource:physics.ShapeResource,n:u32) -> Vec<physi
     move batch
 }
 
-priv fn retire(w:physics.World,bodies:[physics.Body],mode:u32) -> bool needs { physics.Solver } {
+priv fn retire(w:physics.World,bodies:[physics.Body],mode:u32) -> bool {
     if mode==1 { return w.remove_bodies(bodies) }
     for i in 0u64..bodies.len() {
         if !w.remove(bodies[i]) { return false }
@@ -23,7 +23,7 @@ priv fn retire(w:physics.World,bodies:[physics.Body],mode:u32) -> bool needs { p
 
 // Full application cycle includes authoring shared tiles, attaching constraints
 // and pair overrides, removing the fixed endpoints and querying the gap.
-priv fn measure_tiles(w:physics.World,n:u32,mode:u32) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn measure_tiles(w:physics.World,n:u32,mode:u32) -> bool fails { std.NotFound } {
     let resource = tile_shape(w)?
     let bodies = tiles(w,resource,n)?
     for i in 0u64..bodies.len() {
@@ -41,16 +41,14 @@ priv fn measure_tiles(w:physics.World,n:u32,mode:u32) -> bool needs { physics.So
 @export("stream_cycle")
 pub fn stream_cycle(n:u32,mode:u32) -> u32 {
     if n==0 || n>4096 || mode>1 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let ok = try { measure_tiles(w,n,mode)? } catch { _ => false }
-            if w.close() && ok { 1u32 } else { 0u32 }
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let ok = try { measure_tiles(w,n,mode)? } catch { _ => false }
+        if w.close() && ok { 1u32 } else { 0u32 }
+    } catch { _ => 0u32 }
 }
 
-priv fn stream(w:physics.World,mode:u32,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn stream(w:physics.World,mode:u32,mut rows:[f32]) -> u32 fails { std.NotFound } {
     let resource = tile_shape(w)?
     let sensor = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.2 },sensor:true,membership:2 }).get()?
     let bodies = tiles(w,resource,17)?
@@ -88,19 +86,17 @@ priv fn stream(w:physics.World,mode:u32,mut rows:[f32]) -> u32 needs { physics.S
 @export("stream_trace")
 pub fn stream_trace(mode:u32,mut rows:[f32]) -> u32 {
     if mode>1 || rows.len()!=128 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let code = try { stream(w,mode,mut rows)? } catch { _ => 12u32 }
-            if w.close() { code } else { 0u32 }
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let code = try { stream(w,mode,mut rows)? } catch { _ => 12u32 }
+        if w.close() { code } else { 0u32 }
+    } catch { _ => 0u32 }
 }
 
 // Rebuild a caller-selected row of tiles. The scalar comparison uses the
 // existing checked removal operation followed by ordinary insertions.
 priv fn revise_tiles(w:physics.World,shape:physics.ShapeResource,old:[physics.Body],n:u32,mode:u32,dx:f32)
-    -> Option<Vec<physics.Body>> needs { physics.Solver } {
+    -> Option<Vec<physics.Body>> {
     if mode==0 {
         if old.len()!=0 && !w.remove_bodies(old) { return .None }
         let result = Vec.with_capacity<physics.Body>(n.to_u64())
@@ -119,7 +115,7 @@ priv fn revise_tiles(w:physics.World,shape:physics.ShapeResource,old:[physics.Bo
     w.publish_instances(physics.InstanceTemplate { motion:.Fixed,shape,membership:1 },items)
 }
 
-priv fn revisions(w:physics.World,mode:u32,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn revisions(w:physics.World,mode:u32,mut rows:[f32]) -> u32 fails { std.NotFound } {
     let shape = tile_shape(w)?
     let sensor = w.add(physics.Description { motion:.Dynamic,sensor:true,shape:.Ball { radius:0.1 },membership:2,mask:1 }).get()?
     let moving = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.2 },membership:4,mask:1,
@@ -160,16 +156,14 @@ priv fn revisions(w:physics.World,mode:u32,mut rows:[f32]) -> u32 needs { physic
 @export("chunk_trace")
 pub fn chunk_trace(mode:u32,mut rows:[f32]) -> u32 {
     if mode>1 || rows.len()!=4096 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector { y:-10.0 }).get()?
-            let code = try { revisions(w,mode,mut rows)? } catch { _ => 12u32 }
-            if w.close() { code } else { 0u32 }
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector { y:-10.0 }).get()?
+        let code = try { revisions(w,mode,mut rows)? } catch { _ => 12u32 }
+        if w.close() { code } else { 0u32 }
+    } catch { _ => 0u32 }
 }
 
-priv fn setup_tiles(w:physics.World,mode:u32) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn setup_tiles(w:physics.World,mode:u32) -> bool fails { std.NotFound } {
     let shape = tile_shape(w)?
     let ball = w.store_shape(.Ball { radius:0.2 }).get()?
     let old = revise_tiles(w,shape,[],1024,mode,0.0).get()?
@@ -191,29 +185,23 @@ priv fn setup_tiles(w:physics.World,mode:u32) -> bool needs { physics.Solver } f
 @export("chunk_setup")
 pub fn chunk_setup(mode:u32) -> u32 {
     if mode>1 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector { y:-10.0 }).get()?
-            let ok = try { setup_tiles(w,mode)? } catch { _ => false }
-            if ok { w.host_token() } else { let _ = w.close(); 0u32 }
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector { y:-10.0 }).get()?
+        let ok = try { setup_tiles(w,mode)? } catch { _ => false }
+        if ok { w.host_token() } else { let _ = w.close(); 0u32 }
+    } catch { _ => 0u32 }
 }
 
 @export("chunk_steps")
 pub fn chunk_steps(id:u32) -> u32 {
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.from_host_token(id).get()?
-            for i in 0u32..8u32 { if !w.step(1.0/60.0,1) { return 0 } }
-            w.contact_graph(physics.GraphQuery { limit:0 }).get()?.total
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.from_host_token(id).get()?
+        for i in 0u32..8u32 { if !w.step(1.0/60.0,1) { return 0 } }
+        w.contact_graph(physics.GraphQuery { limit:0 }).get()?.total
+    } catch { _ => 0u32 }
 }
 
 @export("chunk_close")
 pub fn chunk_close(id:u32) -> u32 {
-    provide { physics.Solver } {
-        try { if physics.World.from_host_token(id).get()?.close() { 1u32 } else { 0u32 } } catch { _ => 0u32 }
-    }
+    try { if physics.World.from_host_token(id).get()?.close() { 1u32 } else { 0u32 } } catch { _ => 0u32 }
 }

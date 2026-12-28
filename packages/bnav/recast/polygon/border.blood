@@ -1,0 +1,128 @@
+// Adapted from RecastMesh.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+@derive(Copy)
+priv struct BorderSpoke {
+    end: u64
+    shared: bool = false
+}
+
+priv fn can_remove_corner(mesh: PolyMesh, index: u64, mut budget: u64) -> bool fails { BuildError } {
+    spend_mesh_work(mut budget, mesh.polys.len())?
+    let remaining = 0i64
+    let spokes: Vec<BorderSpoke> = []
+    for poly in mesh.polys {
+        let n = poly.verts.len()
+        let removed = 0i64
+        for j in 0..n {
+            let a = poly.verts[poly_prev(j, n)]
+            let b = poly.verts[j]
+            if b == index { removed += 1 }
+            if a != index && b != index { continue }
+            let end = if a == index { b } else { a }
+            let found = false
+            spend_mesh_work(mut budget, spokes.len())?
+            for spoke in mut spokes {
+                if spoke.end == end {
+                    spoke.shared = true
+                    found = true
+                    break
+                }
+            }
+            if !found { spokes.push(BorderSpoke { end }) }
+        }
+        if removed > 0 { remaining += n.to_i64() - removed - 1 }
+    }
+    // Keep tips and the common vertex of otherwise disjoint fans.
+    let open = 0u64
+    for spoke in spokes {
+        if !spoke.shared { open += 1 }
+    }
+    remaining > 2 && open <= 2
+}
+
+@derive(Copy)
+priv struct MeshHoleEdge {
+    start: u64
+    end: u64
+    reg: i32
+    area: u8
+}
+
+priv fn after_corner_removal(i: u64, removed: u64) -> u64 { if i > removed { i - 1 } else { i } }
+
+priv fn cut_border_fan(mut mesh: PolyMesh, index: u64) -> Vec<MeshHoleEdge> fails { BuildError } {
+    let edges: Vec<MeshHoleEdge> = []
+    let i = 0u64
+    while i < mesh.polys.len() {
+        if !mesh.polys[i].verts.contains(index) {
+            for v in mut mesh.polys[i].verts { v = after_corner_removal(v, index) }
+            i += 1
+            continue
+        }
+        // Swap in the last polygon and examine it next, in Recast order.
+        let poly = mesh.polys.swap_remove(i) catch { _ => fail BuildError.InvalidMesh }
+        for j in 0..poly.verts.len() {
+            let a = poly.verts[poly_prev(j, poly.verts.len())]
+            let b = poly.verts[j]
+            if a != index && b != index {
+                edges.push(MeshHoleEdge {
+                    start: after_corner_removal(a, index)
+                    end: after_corner_removal(b, index)
+                    reg: poly.reg
+                    area: poly.area
+                })
+            }
+        }
+    }
+    let _ = mesh.verts.remove(index) catch { _ => fail BuildError.InvalidMesh }
+    edges
+}
+
+priv fn trace_mesh_hole(move edges: Vec<MeshHoleEdge>, mut budget: u64) -> Vec<MeshCorner> fails { BuildError } {
+    if edges.is_empty() { fail BuildError.InvalidMesh }
+    let seed = edges[0]
+    let hole = Vec.with_capacity<MeshCorner>(edges.len() + 1)
+    hole.push(MeshCorner { index: seed.start, reg: seed.reg, area: seed.area })
+    while !edges.is_empty() {
+        let before = edges.len()
+        spend_mesh_work(mut budget, before)?
+        let i = 0u64
+        while i < edges.len() {
+            let edge = edges[i]
+            if hole[0].index == edge.end {
+                spend_mesh_work(mut budget, hole.len())?
+                let corner = MeshCorner { index: edge.start, reg: edge.reg, area: edge.area }
+                hole.insert(0, corner) catch { _ => fail BuildError.InvalidMesh }
+            } else if hole[hole.len() - 1].index == edge.start {
+                hole.push(MeshCorner { index: edge.end, reg: edge.reg, area: edge.area })
+            } else {
+                i += 1
+                continue
+            }
+            let _ = edges.swap_remove(i) catch { _ => fail BuildError.InvalidMesh }
+        }
+        if before == edges.len() { fail BuildError.InvalidMesh }
+    }
+    hole
+}
+
+priv fn remove_border_vertices(mut mesh: PolyMesh, nvp: u64, max_tris: u64,
+    mut budget: u64) fails { BuildError } {
+    let i = 0u64
+    while i < mesh.verts.len() {
+        let marked = mesh.verts[i].flags & BORDER_VERTEX != 0
+        mesh.verts[i].flags = 0
+        if !marked || !can_remove_corner(mesh, i, mut budget)? {
+            i += 1
+            continue
+        }
+        spend_mesh_work(mut budget, mesh.verts.len() + mesh.polys.len())?
+        let edges = cut_border_fan(mut mesh, i)?
+        let hole = trace_mesh_hole(move edges, mut budget)?
+        let verts = [mesh.verts[corner.index] for corner in hole]
+        let tris = triangulate_poly_ring(verts, mut budget)?
+        append_mesh_polys(mut mesh, hole, tris, nvp, max_tris, mut budget)?
+        // The next vertex shifted into this same slot.
+    }
+}

@@ -1,18 +1,21 @@
 # Lockgate
 
 Run four dynamic balls through a lock gate and over a narrow bridge.
-The same Blood application drives Rapier, retained Detour corridors,
+The same Blood application drives Rapier, retained navigation corridors,
 avoidance and stereo effects in a Linux shared library and in the browser.
 The packages share no mandatory world or scheduler.
 
 ## Run
 
 Use Linux x86-64, Blood 0.0.25 (set BLOOD to the compiler path), Clang
-and LLD 19, SDL2 development headers and libraries, a C++17 compiler, ar, Git, Rust 1.90.0 with the
-wasm32-unknown-unknown target, WASI SDK 25 (set WASI_SDK_PATH), npm and
-Python 3. Cargo and npm use the repository lockfiles. Recast is fetched
-and checked by packages/nav/build.sh unless RECAST_SOURCE points to the
-pinned checkout. Build from the repository root.
+and LLD 19, SDL2 development headers and libraries, Git, Rust 1.90.0 with the
+wasm32-unknown-unknown target and Python 3. Cargo uses the repository
+lockfile. Build from the repository root.
+
+The times and memory sizes in this document were measured before navigation
+moved from C++ and JavaScript to Blood, unless the text says otherwise. The
+browser no longer has a 64 MiB Recast memory, and both hosts now give the same
+navigation results.
 
 ```sh
 examples/lockgate/build.sh
@@ -155,7 +158,7 @@ in order. The diagnostic signal goes to the SDL disk driver and a
 Chromium silent sink with a downstream verification worklet.
 
 After submitting blocks 16, 46, 76, 106 and 136, the producer runs
-complete eight-body Rapier junction simulations with Detour routing
+complete eight-body Rapier junction simulations with navigation routing
 and avoidance until at least 95 ms have elapsed. Chromium also paints
 a canvas from the recorded trace after each simulation. Output continues
 on a separate thread. Actual job counts and durations vary. The harness
@@ -301,7 +304,7 @@ synchronization and refill. The queue can drain while a report travels
 back to the producer.
 
 To vary actual load, ticks 48–51 in every 96-tick period run additional
-Detour routes around the wall at 17 positions along the Z axis. Set
+navigation routes around the wall at 17 positions along the Z axis. Set
 `--spike 0` to remove that work. The bursts leave the physics inputs,
 route targets and retained corridors unchanged. Every trial compares
 the same 18 solver values and verifies the same PCM and transient IDs.
@@ -375,9 +378,8 @@ runs with identical admission, physics, paths, PCM and queue limits.
   use the same minimum, maximum, reserve and time budget described above.
 * **Worker** dispatches the full independent simulation after submission
   of block 17. A Linux child receives a single byte through a private pipe.
-  Chromium runs a module worker with local imports staged by the build
-  because workers lack the page import map. Each has its own Blood
-  instance, Rapier world and Detour mesh. The producer keeps servicing
+  Chromium runs a module worker. Each has its own Blood
+  instance, Rapier world and navigation mesh. The producer keeps servicing
   SDL or the AudioWorklet with the existing adaptive policy.
 
 By default each worker takes one request and returns 18 floats. Solver
@@ -478,7 +480,7 @@ summarized independently.
 
 The retained session launched and retired one worker. After each of its
 four jobs the linear memory capacities were 1.125 MiB for Blood, 2 MiB
-for Rapier and 64 MiB for Recast. These measurements exclude the steering
+for Rapier and 64 MiB for the earlier Recast module. These measurements exclude the steering
 kernel, browser heap and process overhead. They cannot establish leak
 freedom. The fourth fresh worker run inserted 64 silent frames despite
 isolation. All source frames still matched in order. Scheduling, CPU
@@ -494,11 +496,11 @@ session. One extra topology job is cancelled at its start acknowledgment
 halfway through. The next request starts a replacement worker.
 
 Each cycle alternates two kinds of job in the order 50, 200, 100, 50,
-200, 100 bodies. The route jobs add 16,384 Detour searches at one tick.
+200, 100 bodies. The route jobs add 16,384 route searches at one tick.
 For a topology job use `session.prepare({count: 200, topology: true})`
 without a spike. This selects the selective barrier workload with a
 four-route budget. A closure and a reopening each rebuild one tile.
-The worker reads the latest mesh key for each dispatch and transfers 42
+The worker transfers 42
 floats only on success. A route job still returns 18. The same worker
 can handle both shapes.
 
@@ -551,7 +553,7 @@ in load and runtime warmup.
 | Retained, warm | 46 | 0.10 | 17,788 | 448 |
 | Retained, all | 48 | 0.10 | 17,665 | 448 |
 
-Worker Blood and Recast capacities stayed at 1.125 and 64 MiB. Rapier
+Worker Blood capacity stayed at 1.125 MiB. Rapier
 grew from 1.3125 to 2.125 MiB on the first 200-body topology job and
 stayed there until retirement. Worker JavaScript heap used after collection
 grew from 2.590 MB after six jobs to 2.649 MB after 24. After cancellation
@@ -578,10 +580,10 @@ still apply. Set `BLOOD` to an absolute compiler path for the new tree.
 stage=$(mktemp -d)
 python3 scripts/sdk.py "$stage/kit.tar.gz" --with-hosts
 python3 scripts/sdk.py "$stage/kit.tar.gz" --install "$stage/sdk" \
-    --package bloodsport.audio --package bloodsport.nav --package nav_web --package physics \
+    --package bloodsport.audio --package bloodsport.nav --package physics \
     --package audio_sdl --package platform_native
 python3 scripts/sdk.py "$stage/kit.tar.gz" --audit "$stage/sdk" \
-    --package bloodsport.audio --package bloodsport.nav --package nav_web --package physics \
+    --package bloodsport.audio --package bloodsport.nav --package physics \
     --package audio_sdl --package platform_native
 mkdir -p "$stage/sdk/examples"
 cp -r examples/lockgate "$stage/sdk/examples/"
@@ -603,33 +605,12 @@ outputs except wall-clock timings match.
 
 At jobs 2, 12, 24, 48 and 96, the script samples worker heap usage,
 requests GC and samples again. It then collects a heap snapshot via
-CDP. The script discards the raw snapshot after counting wrappers and
-summing shallow node sizes. A size delta includes all nodes in a group.
-It does not establish a retaining path or measure total process memory.
+CDP and sums shallow node sizes. A size delta includes all nodes in a
+group. It does not establish a retaining path or measure total process
+memory.
 
-Before cleanup, snapshots between jobs 2 and 96 on Chromium 156 showed
-564 additional rcConfig wrappers and 376 each of RecastCalcGridSizeResult
-and dtNavMeshParams. Fixing generator ownership alone left an additional
-1,512 dtLink wrappers and 1,022 dtMeshTile wrappers in a repeat. The
-pinned WebIDL runtime caches JS views by address. The private job worker
-now drops those cache references after the solver has released all job
-paths. This requires exclusive ownership of the runtime. Applications
-sharing a Recast instance or retaining views across jobs must avoid
-evicting these entries.
-
-After both fixes the three owned types were absent at every sample.
-The eleven observed view types had at most one wrapper each, including
-address-zero sentinels. Engine heap readings after GC were as follows.
-
-| Worker | JS used at job 2 | JS used at job 96 | JS capacity at job 96 | Backing storage at each sample |
-|---|---:|---:|---:|---:|
-| Initial | 2,574,300 B | 2,664,704 B | 3,862,528 B | 1,539,642 B |
-| Replacement | 2,567,208 B | 2,658,052 B | 3,862,528 B | 1,539,642 B |
-
-The first worker still showed about 68 KB of additional shallow size in
-the code category. Some growth remains. Fixed WASM capacities (1.125,
-1.3125 and 64 MiB) describe reserved linear memory across jobs. These
-measurements cannot prove leak freedom or immediate OS reclamation.
+The JavaScript navigation wrapper that caused most growth in this heap is
+gone. With Blood navigation the worker heap stays almost level between jobs.
 For a bounded lifetime, count successful jobs in the caller and request
 `session.recycle()` after the chosen limit and before reserving the next
 job. The profiler uses this policy explicitly. Cancellation and failures
@@ -639,7 +620,7 @@ already retire their worker.
 
 Run `python3 examples/lockgate/soak.py --cycles 4 --stall-ms 110`.
 The six fresh-worker jobs establish an unstressed reference. In each
-retained stream the page runs five bursts of eight-body Rapier/Detour
+retained stream the page runs five bursts of eight-body Rapier and navigation
 simulations and canvas drawing, independently of the worker. Each burst
 finishes its last simulation after reaching the requested wall duration.
 The harness alternates cycles of ordinary adaptive buffering and explicit
@@ -686,7 +667,7 @@ python3 examples/lockgate/timing.py --fresh --repeat 3 --raw
 ```
 
 The first command alternates trial order on one retained worker with
-200 bodies and 16,384 additional Detour searches. The second repeats
+200 bodies and 16,384 additional route searches. The second repeats
 the six fresh-worker cases from the mixed soak. Each stream records
 150 blocks and up to 100 long-task entries. A separate worklet compares
 both PCM channels and counts inserted silence at each block boundary.
@@ -745,7 +726,7 @@ physical output latency or real-time guarantees.
 
 Run `python3 examples/lockgate/isolation.py --repeat 4` after the build.
 Every stream starts a fresh 200-body simulation worker with 16,384
-additional Detour searches. Each result must match all 18 fields of the
+additional route searches. Each result must match all 18 fields of the
 saved browser replay. Order alternates between pumping on the page
 and starting a second dedicated worker. Both use the same 960-frame
 producer, fixed queue cap and silent AudioContext. The worker gets a
@@ -804,7 +785,7 @@ defaults or the interactive player's controls.
 
 - The PCM worker announces each ten-tick boundary once consumption
   reports cover it. The page advances the live four-body Rapier and
-  Detour simulation in batches of ten 20 ms steps. At each boundary it
+  navigation simulation in batches of ten 20 ms steps. At each boundary it
   selects a body and posts its measured X/Z position, a volume of 1 or
   0.5, and a one-sample transient. This test uses a resident mono channel
   from the native gravel fixture. It computes stereo gains in the worker
@@ -976,7 +957,7 @@ late drop and next-frame admission, and playback past final drain.
   Both use the same triangle recipe, wall, endpoint IDs and steer settings.
 - At 50 Hz the app reads a snapshot of every body before issuing velocity
   commands. It projects the actual XZ positions into retained ground
-  corridors and blends desired and Detour avoidance velocities. Rapier
+  corridors and blends desired and navigation avoidance velocities. Rapier
   integrates gravity and collision response in two substeps. The app
   preserves vertical velocity. It never writes a body's simulated position.
 - A permanent wall at X 5–7 and Z 3–7 exists in both systems. A separate
@@ -1366,8 +1347,8 @@ The window accepts five 220-byte files per request plus a single delayed
 input, 60 bytes of descriptors, 848 bytes of output and any copies during
 baking. At most two test meshes coexist during publication. This excludes
 the host's independent demo mesh, renderer, physics and backend storage.
-Blood, Rapier and Recast WASM capacities were 1,179,648, 1,245,184 and
-67,108,864 bytes respectively at the first join, last join and final full
+Blood and Rapier WASM capacities were 1,179,648 and 1,245,184
+bytes at the first join, last join and final full
 bake. These are linear memory capacities, not live allocation counts.
 
 Median milliseconds over 12 swaps of each kind in one Linux run with
@@ -1398,13 +1379,10 @@ routes. Its floor and doorway stay resident. This tests navigation-driven
 admission and physical crossing, without changing collision geometry.
 
 The replay rejects a shifted horizontal seam, changed vertical bounds,
-a missing strip, a five-column budget and an update using a retired key.
+a missing strip, a five-column budget and an update of a closed mesh.
 Failed attempts leave the previous paths queryable. Reapplying the
 original recipe consumes zero rasterizations. The test uses 1,760 bytes
-of packet input and a 1,328-byte output per assembly. The browser cache
-reports at most 15,120 bytes of recipe and pristine tile data in this
-run. This excludes live Detour meshes, scratch allocations and test
-oracles. The replay stores its variants in advance.
+of packet input and a 1,328-byte output per assembly. The replay stores its variants in advance.
 
 Across 50 height edits on Linux, median update versus full bake took
 1.44 versus 3.49 ms natively and 3.35 versus 7.10 ms on Chromium 156. Both timings
@@ -1449,26 +1427,11 @@ These totals do not isolate the cost of a claim or guarantee a speedup.
 ## Separating route costs from physics
 
 After the Lockgate build, run `python3 examples/lockgate/transfer.py`.
-For a paired comparison with the previous browser host, run from a
-checkout with the #475 merge in its history.
-
-```sh
-git show 748703a6a7734f302a1d17924bca1aec89d92b0b:backends/nav-web/host.mjs > target/previous-host.mjs
-python3 examples/lockgate/transfer.py --previous-host target/previous-host.mjs
-```
-
-Only pass trusted JavaScript. The comparison loads the supplied module in
-a separate local Chromium page. Both pages run the current Blood WASM
-application with identical recipes. The measured interval covers adopting
-the new mesh, checking candidates and retiring the old generation. It
-excludes Recast rasterization and browser setup.
-
-The browser host now remembers at most one verified outgoing edge for each
-ground polygon during one synchronous publication. An alternate next
-reference requires a new portal check. Filters and the funnel between
-the actual endpoints are checked per route. No verification record lives
-past that swap. A successful claim preserves validity of the projected
-route. Replan for a new preference or an optimality requirement.
+The update keeps the verified outgoing edges of each ground polygon while it
+checks routes. Filters and the funnel between the actual endpoints are checked
+per route. No verification record lives past that swap. A successful claim
+preserves validity of the projected route. Replan for a new preference or an
+optimality requirement.
 
 ### Paired measurements
 
@@ -1505,11 +1468,6 @@ difference for selective transfer was +0.25 ms native (faster in 7 of 16)
 and −0.30 ms in Chromium (faster in 11 of 16). On these short routes,
 selective transfer did not consistently save time.
 
-Against the #475 host, median Chromium publication time fell from 2.00 to
-0.95 ms over 24 alternating pairs after warmup. The paired median difference
-was −0.95 ms. The new host was faster in 21 pairs. Both produced identical
-route and body traces. These timings depend on path overlap and host load.
-
 ### Converging on one exit
 
 Fifty distant lower-deck bodies aim for the same 0.1 m exit radius at
@@ -1539,7 +1497,7 @@ The example takes about a minute or more depending on the machine.
 
 The application supplies 200 pairs of X coordinates on two 128 × 8 m
 decks, with 32 strips and 64 tile columns. Before editing, it reads the
-actual polygon count of every Detour corridor. After a one-metre step
+actual polygon count of every navigation corridor. After a one-metre step
 appears on the lower deck, both strategies patch six columns. One plans
 all routes again. The other verifies and claims eligible routes and
 replans every miss. Both must match an independent full bake for all
@@ -1627,7 +1585,7 @@ with this example copied in. The test compares 22 native and Chromium
 runs, including the full per-step trace within 0.001. No SDK movement
 policy or global world is required.
 
-The application plans a direct Detour corridor from x = 2 to 18 m at
+The application plans a direct navigation corridor from x = 2 to 18 m at
 z = 4 m. Three Rapier triangle meshes follow the same initial profile as
 the BSN2 recipe. An upright, rotation-locked dynamic capsule has radius
 0.2 m and half-segment 0.5 m. The caller provides grade (rise/run),
@@ -1677,7 +1635,7 @@ lookahead had zero sampled gate contacts. The permanent gap left the
 capsule at x = 6.78 m at timeout. With only 0.3 m of lookahead on the
 descent, one run registered 97 gate contacts and another fell into the
 gap despite requesting a stop. With the drive reduced to 1 m/s² on the
-+25% ramp, the capsule slid backwards off the start. The Detour handle
++25% ramp, the capsule slid backwards off the start. The navigation handle
 remained queryable even during falls. Route validity alone cannot establish
 support, braking distance or continuous collision clearance.
 
@@ -1687,7 +1645,7 @@ After the same build run `python3 examples/lockgate/publication.py`.
 It compares 16 Linux and Chromium trials using the same dynamic capsule,
 gravity and contact controller. Each trial requests one edit. Following
 the [region publication example](../physics/regions/README.md), Lockgate
-keeps the occupied approach and stages a separate Detour mesh. It plans
+keeps the occupied approach and stages a separate navigation mesh. It plans
 from the measured foot position to the revised goal and checks the endpoint
 height before committing. The native app restores the candidate from BSN2
 at the edit. Chromium prepares both meshes in advance and releases any
@@ -1699,7 +1657,7 @@ with two six-metre instances of a shared triangle mesh. The seam moves
 from x = 12 to x = 14. The app checks that both old bodies and colliders
 are dead and the old corridor reports closed before steering again.
 Rays at x = 10 and 16 must hit the expected panel handles and surface
-heights within 1 mm. The Detour endpoint uses a separate 0.30 m tolerance
+heights within 1 mm. The navigation endpoint uses a separate 0.30 m tolerance
 for voxelization. Rapier supplies support. The capsule is never repositioned.
 
 | Initial → new grade beyond x = 8 | Supported steps / arrival step | Final capsule centre Y (m) |
@@ -1776,14 +1734,14 @@ samples, without assuming continuous support.
 
 Run `python3 examples/lockgate/slalom.py` after the Lockgate build.
 The same dynamic upright capsule now weaves above, below and above
-three alternating wall footprints in XZ. Recast omits the blocked strips
+three alternating wall footprints in XZ. The bake omits the blocked strips
 and erodes walkable space by two 0.25 m cells. Rapier has three actual
 fixed boxes. The capsule starts at (2, 4) in XZ and aims for (18, 4).
 Arrival requires support, less than 6 cm of XZ error and less than
 0.25 m/s horizontal speed.
 
 The caller selects the corner acceptance radius, approach speed, drive
-acceleration and number of extra plans. The app records up to 32 Detour
+acceleration and number of extra plans. The app records up to 32 navigation
 corners per plan. It advances the cursor only within the selected XZ radius,
 aims at that corner and caps speed using remaining distance. It requests
 zero speed at the final corner. Contact normals constrain the change in
@@ -1796,7 +1754,7 @@ command without support.
   This uses the same exclusive two-panel publication and retirement
   checks as above. The new path starts at the measured foot position.
 * Budget 2 also allows one retarget when the XZ distance between the body
-  and its live Detour projection exceeds 0.40 m. The app then limits the
+  and its live navigation projection exceeds 0.40 m. The app then limits the
   acceptance radius to 0.25 m and approach speed to 1 m/s. In this run
   it retargeted at step 66 and published the new slope at step 139.
   The trigger sample retains the pre-retarget projection. A failed plan
@@ -1934,7 +1892,7 @@ your own agent sizes, routes, arrival rates and latency budgets.
 
 ### Comparing admission policies after reopening
 
-The application export `lockgate_dispatch(key,replacement,count,bonus,mode,stats)`
+The application export `lockgate_dispatch(count,bonus,mode,stats)`
 takes the same 33-float output as `lockgate_recover`. Mode 0 keeps the
 above policy. Mode 1 changes three settings at step 340. Stage at X 12.5,
 rank candidates at X ≥ 12.4 within squared distance 0.4 of the departure
@@ -1977,17 +1935,16 @@ The [optional route queue](../../packages/nav/README.md#optional-route-request-q
 limits new searches to the caller's batch size. The script checks wait
 against an independent FIFO calculation. Each active body still updates
 one retained corridor per 40 ms tick and considers up to 12 neighbors
-within 1.2 m. The blend interpolates from target velocity toward Detour's
+within 1.2 m. The blend interpolates from target velocity toward the
 suggestion. Rapier handles contacts with other balls and the fixed wall
 using eight substeps and zero gravity. The test fails if the neighbor cap
 could hide a pair closer than 0.4 m. Hash bucket scans and solver work
 still depend on local density.
 
-The export `lockgate_junction(key,count,interval,limit,blend,stats)` takes
+The export `lockgate_junction(count,interval,limit,blend,stats)` takes
 8–200 requests, 6–20 ticks between waves, 1–8 new plans per tick, a blend
-in [0,1] and 18 output floats in the order listed in junction.py. Native
-uses key zero and builds a new mesh. The browser uses the adopted key.
-The export returns false for invalid inputs or simulation errors. Check
+in [0,1] and 18 output floats in the order listed in junction.py. Each call
+builds a new mesh. The export returns false for invalid inputs or simulation errors. Check
 the arrival count as well because the simulation stops after 1,000 ticks.
 
 In a Linux x86-64 / Chromium 156 run, all bodies arrived. Each pair
@@ -2018,7 +1975,7 @@ Count limits bound new planning work, not wall-clock time or congestion.
 ### Changing destinations behind a closed exit
 
 After the build run `python3 examples/lockgate/exits.py`. The export
-`lockgate_exits(key,count,limit,stats)` uses the same junction loop with
+`lockgate_exits(count,limit,stats)` uses the same junction loop with
 eight requests every six ticks, a blend of 0.45, and a caller budget
 of 2–8 searches per tick. Supply 31 floats in the order in exits.py.
 Eastbound bodies aim for X 13.2. Westbound bodies enter from the outer
@@ -2028,7 +1985,7 @@ The application owns the schedule and the destination of each body.
 
 1. At tick 40 insert a fixed Rapier barrier across the east exit. Fail
    if any eastbound center advances past X 12.35 during the closure.
-   The barrier occupies Z 2.5–7.5. The Detour ground mesh stays fixed.
+   The barrier occupies Z 2.5–7.5. The navigation ground mesh stays fixed.
 2. At tick 195 queue every eastbound body for a destination change.
    First try a deliberately unreachable point in the canal. Check the
    retained path still ends at the original exit, then put the request
@@ -2074,10 +2031,8 @@ guaranteeing a wait bound under continued arrivals.
 ### Incremental updates during physical movement
 
 Run `python3 examples/lockgate/works.py` after building. Use the exported
-`lockgate_works(key,count,limit,mode,stats)` with 50–200 bodies, 4–8
-searches per tick and 40 output floats for modes 1–2 or 42 for mode 3. Native takes
-key zero. In the browser call `create({},true)` to load both blocker
-recipes and create one persistent tile cache. Mode 1 changes only the
+`lockgate_works(count,limit,mode,stats)` with 50–200 bodies, 4–8
+searches per tick and 40 output floats for modes 1–2 or 42 for mode 3. Mode 1 changes only the
 Rapier world. Mode 2 updates the mesh and replans every live route.
 Mode 3 requests selective transfers before submitting the remaining routes.
 
@@ -2091,10 +2046,8 @@ On each topology change the application does the following.
 
 1. Submit the new blocker set with zero rasterization budget. Require
    failure and inspect every live corridor on the current generation.
-2. Retry with a one-tile budget. Native applies obstacles_bounded
-   or obstacles_selective. The
-   browser rebuilds from the cached recipe and replaces the host key.
-   Both rerasterize exactly one tile. Check that every active old corridor
+2. Retry with a one-tile budget, with obstacles_bounded or
+   obstacles_selective. It rerasterizes exactly one tile. Check that every active old corridor
    now reports Closed. Even a route on a clean tile needs a fresh handle.
 3. In mode 3 attempt one carry for each stale handle. The scenario keeps
    goals, filters and costs fixed. Verify each replacement is live. Queue
@@ -2191,7 +2144,7 @@ The caller sets the number of dynamic Rapier balls (2–200), the substep
 count (1–32) and the steering blend (0–1). This benchmark uses a horizontal
 zero-gravity slice with physical boundary rails. Bodies start as a dense
 grid west of the wall. They split around it, converge toward the same
-Detour link and press against the closed gate for up to 145 steps.
+navigation link and press against the closed gate for up to 145 steps.
 Every 40 ms the app reads one physical snapshot, updates one retained
 route per active body, and commands planar velocity. It uses a stable
 nearest-12 selection within 1.2 m. It uses the same index as the bridge test.
@@ -2226,15 +2179,13 @@ on 34,036 / 33,973 updates. Increasing substeps reduced the deepest
 sampled overlap but also delayed the final arrival. In the 50-body cases
 steering improved minimum spacing while increasing time spent nearly
 stationary. Timing covers a synchronous export call including route
-creation and cleanup. Native builds its mesh inside the call. Browser
-mesh adoption and module loading happen before timing. These averages
+creation and cleanup. The mesh is built inside the call. These averages
 exclude audio and drawing and cannot predict the worst frame time.
 
 ## Dependencies
 
 The demo consumes existing bindings without modifying the physics backend.
 See [Rapier 0.22.0](../../backends/physics-rapier/reuse.json),
-[Recast and Detour 1.6.0](../../packages/nav/reuse.json),
-[recast-navigation-js 0.44.0](../../backends/nav-web/reuse.json), [SDL](../../backends/audio-sdl/reuse.json) and the
+[bnav, the Blood port of Recast and Detour](../../packages/bnav/reuse.json), [SDL](../../backends/audio-sdl/reuse.json) and the
 [Blood and Bloodshot audio provenance](../../packages/audio/reuse.json)
 for pinned versions, upstream files and licensing.

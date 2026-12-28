@@ -15,7 +15,7 @@ priv fn goal(left:u32,back:bool) -> bloodsport.nav.Position {
 
 // Positive results count trace rows. Negative results identify bounded refusals.
 priv fn travel(recipe:[u8],first:[u8],next:[u8],bytes:u32,chunk:u32,changes:u32,bodies:u32,substeps:u32,channel:i32,mut trace:[f32])
-    -> i32 needs { physics.Solver,bloodsport.nav.Detour,Transport } fails { assets.CatalogError,std.NotFound } {
+    -> i32 needs { Transport } fails { assets.CatalogError,std.NotFound } {
     let catalog=assets.catalog([
         assets.Resource {bytes:8,sha256:"7ab30f63a81396f0a8a91103783229919bc2ff65ec979b660297f89e1ebde039"},
         assets.Resource {bytes:8,sha256:"f78476bfce4ba5fc92896ccf6bf65fa1a848ff146c6f05428f9bfa13ec14c57d"}
@@ -167,7 +167,7 @@ pub fn crossing(active:u32,delivery:u32,files:[u8],crc:[u32],space:u32,first:[u8
     let n=match bloodsport.nav.assemble_chunks(active.to_u64(),delivery.to_u64(),1,specs,files,mut recipe) {
         .Ready(size) => size, .Stale => {return -19}, _ => {return -18}
     }
-    provide {physics.Solver,bloodsport.nav.Detour,Transport} {
+    provide { Transport } {
         try {travel(recipe[0..n],first,next,bytes,chunk,changes,bodies,substeps,channel,mut trace)?}
         catch {assets.CatalogError.Budget => -2, _ => -17}
     }

@@ -1,16 +1,38 @@
-# Native Detour path query
+# Navigation
 
-Start with [one mesh and two goals](../../examples/nav/README.md)
-using `examples/nav/run.sh --first`. Set BLOOD to an absolute compiler
-path or use `scripts/bootstrap.sh`.
+Bake a walkable mesh, find routes and steer groups, all in Blood. The engine is
+[bnav](../bnav/README.md), our port of Recast and Detour. There is no C++, no
+JavaScript and no FFI grant, and native and browser programs give the same
+results to the last bit.
 
-Run the full `examples/nav/run.sh` from the repo with Linux, Blood 0.0.25, Clang 19,
-Git, ar and g++ (C++17). The first run fetches Recast Navigation v1.6.0.
-Set RECAST_SOURCE to an absolute path to a clean pinned checkout for offline use.
-The script builds the static library, checks an isolated two-package workspace,
-runs conformance tests and runs a release application. For a separate workspace,
-run `packages/nav/build.sh`, include the package, grant allow_ffi and provide
-bloodsport.nav.Detour at the call site as shown in the demo.
+Start with [one mesh and two goals](../../examples/nav/README.md):
+
+```sh
+examples/nav/run.sh --first
+```
+
+Set BLOOD to an absolute compiler path or run `scripts/bootstrap.sh` first.
+`examples/nav/run.sh` without a flag runs the tests and the full demo. In your
+workspace, add `packages/nav` and `packages/bnav`, and declare `bloodsport.nav`.
+
+A mesh belongs to the thread that made it. To keep one between calls from a page
+or a C program, store `mesh.handle()` and get it back with `Mesh.from_handle`.
+Closing a mesh or changing its shape makes every older copy report `Closed`.
+
+The times below come from the C++ version that this package replaced. The Blood
+version has about the same speed natively: most demo steps differ by less than
+the noise of our shared host, crowd steps are faster, and very small bakes and
+moves can take up to 1.6 times as long. [reuse.json](reuse.json) has the
+comparison. In the Lockgate browser worker, route queries and a new mesh are about
+three times faster than our last record of the JavaScript version.
+
+## Changes from the C++ version
+
+- `bloodsport.nav.Detour` is gone. Remove the `provide` and the `allow_ffi` grant.
+- The engine follows a newer Recast revision than 1.6.0. In 132 of 800 random
+  scenes a height, corner or route differs a little. Record reference results again.
+- A mesh cannot move between threads.
+- Saved BSN1 and BSN2 recipes load without a change.
 
 ## One-shot grid
 
@@ -33,12 +55,12 @@ access. Supports one tile, 1–4096 triangles, at most 12288 vertices and 64
 live meshes. No automated baking, slope or clearance pruning, intersection
 repair, links or crowd control. Author traversable surfaces and topology
 before calling. Invalid indices, zero projected area, wrong winding, duplicate
-directed edges, backend failure and slot exhaustion yield None.
+directed edges, internal failure and slot exhaustion yield None.
 
 `mesh.nearest(filter, point, mut output)` writes one XYZ point on success.
 `mesh.route(filter, start, goal, mut output)` projects both endpoints and
 writes straight-path corners, including the projected endpoints. The search
-uses Detour's nearest-poly vertical projection over a face and closest edge
+uses a vertical projection over a face and closest edge
 outside it. Filter.radius is the maximum permitted distance to that projection
 (0–65535 units). Use a small tolerance on slopes. Limit query coordinates to
 ±131070. Mask semantics match the grid. Failure leaves the output unchanged.
@@ -46,13 +68,11 @@ Corners describe intent, so sample terrain separately between turns.
 
 Inputs are copied at build time. Mesh copies share one generation. Call
 `mesh.close()` once when done. Repeated close returns false, stale queries
-return Closed. Native queries and close are serialized and reuse Detour's
-node pool, corridor and output scratch space. The example times one build
-and 10,000 verified paths around a notch in a sloping surface.
+return Closed. Queries reuse the node pool, corridor and scratch space of the
+mesh. The example times one build and 10,000 verified paths around a notch in a
+sloping surface.
 
-Detour is zlib licensed. Keep the upstream License.txt when redistributing.
-
-## Tiled Recast bake
+## Tiled bake
 
 Use `bake(config, xyz, indices, links)` with packed f32 XYZ positions and
 u32 index triples, walkable faces pointing up. Transform asset vertices to
@@ -63,12 +83,12 @@ tile count, or zero for a closed generation.
 Bake.cell and height specify horizontal and vertical voxel sizes in world
 units (0.03125–8). Slope is in degrees (strictly between 0 and 90). Tile side
 is 16–128 horizontal cells. Radius is 0–16 horizontal cells, clearance is
-3–255 vertical cells and climb must be less than clearance. Recast rasterizes
+3–255 vertical cells and climb must be less than clearance. The bake rasterizes
 and filters ledges, erodes by the agent radius and generates contours and
 detail surfaces. Endpoints can move due to voxelization. Use an appropriate
 Filter.radius when projecting input.
 
-The adapter accepts at most 16384 vertices and 16384 nondegenerate triangles,
+The bake accepts at most 16384 vertices and 16384 nondegenerate triangles,
 coordinates within ±8192, 4096 vertical cells of elevation, 64 grid tiles,
 65535 walkable spans per tile and 4096 total polygons including connections.
 Invalid input, exhaustion, failed construction or unattached connections
@@ -86,20 +106,19 @@ corner and link marker on 10000 routes.
 
 ## Optional local steering
 
-`avoid(subject, neighbors, walls, settings)` asks DetourCrowd's adaptive
+`avoid(subject, neighbors, walls, settings)` asks an adaptive
 velocity sampler for one XZ velocity. Pass snapshots from your application,
 including current and desired velocity and positive radius for each disc.
 Use the same position units throughout, velocities per second, speed cap
 0.001–8192 and prediction horizon 0.001–60 seconds. Provide up to 64 nearby
 discs and 64 directed wall segments. Omit the subject from neighbors.
-The adapter rejects coincident centers and zero-length walls. It returns
+The function rejects coincident centers and zero-length walls. It returns
 None for invalid inputs or sampler failure.
 
 The caller selects neighbors, resolves existing overlaps, handles terrain
 and links, integrates motion and checks collisions. This is a local
-suggestion without a collision-free guarantee. The native helper allocates
-temporary Detour obstacle storage per query. It retains no handles or
-application state. See backends/nav-web for the optional WASM build.
+suggestion without a collision-free guarantee. The function keeps no handles or
+application state.
 
 The example queries two approaching discs from the same snapshot, advances
 both positions in Blood with a 50 ms step, and verifies separation and
@@ -107,13 +126,13 @@ progress over 100 iterations. Timing includes the application-side update.
 
 ### Rebuilding a tiled mesh
 
-On Linux, `mesh.obstacles(boxes)` replaces the entire set of up to 256
-axis-aligned world-space boxes. Recast marks floor spans inside each volume
+`mesh.obstacles(boxes)` replaces the entire set of up to 256
+axis-aligned world-space boxes. The bake marks floor spans inside each volume
 before applying agent radius. Include the floor height in the box. Pass an
-empty list to clear. Each update synchronously rebuilds affected tiles off-lock.
+empty list to clear. Each update rebuilds the affected tiles before it returns.
 Success returns a fresh generation and invalidates every copy of the old
 handle. Discard cached routes then. Failure (including total coverage, a
-detached link or a concurrent close) never publishes a partial mesh.
+detached link) never publishes a partial mesh.
 
 `mesh.snapshot()` returns a BSN1 bake recipe for meshes created with `bake`.
 `restore(bytes)` validates and bakes a new independent handle. Direct polygon
@@ -129,14 +148,13 @@ and reopens a crossing 50 times, and checks reachability and link identity.
 
 ### Local rebuild cost
 
-The native baker retains immutable tile data from dtCreateNavMeshData before
-Detour changes its links. On obstacle replacement it compares the clipped
-voxel bounds in every tile including the Recast border. Changed masks trigger
+The mesh keeps the data of each baked tile before links are added. On obstacle replacement it compares the clipped
+voxel bounds in every tile including its border. Changed masks trigger
 rasterization. Unchanged tiles (including empty ones) reuse the cached build.
-Each update still creates a fresh Detour mesh, copies tile bytes and rebuilds
-links and query storage so concurrent searches never see a half-applied edit.
+Each update still creates a fresh mesh, copies tile bytes and rebuilds links
+and query storage, so a failed edit leaves the old mesh intact.
 Allow memory for both generations during the swap and for pristine tile data.
-`mesh.rasterized()` counts tiles sent through Recast in the current generation.
+`mesh.rasterized()` counts tiles that were rasterized in the current generation.
 The count includes empty tiles. A no-op update still invalidates old keys.
 
 The release demo performs 40 updates on 64 tiles, alternating placement,
@@ -168,23 +186,23 @@ assertions. Agents at their targets remain stationary and stop sampling.
 Independent lanes bound neighborhood size, so these numbers do not describe
 a dense unpartitioned crowd.
 
-### Traversal policy and path detail on native Detour
+### Traversal policy and path detail
 
 Use `bake_surfaces` for triangle soup with one Surface per triangle. Area IDs
 range from 0 to 62. Assign the same nonzero u16 flag mask to every triangle
-in an area. Recast still applies slope, clearance and climb tests. Triangles
+in an area. The bake still applies slope, clearance and climb tests. Triangles
 can overlap in XZ at different heights, including ramps. Supply the correct
 world Y and a projection radius smaller than the floor separation. The
 query projects within a 3D radius. This is walking-surface navigation.
 
 `mesh.detail(filter, start, goal, crossings, costs, mut corners)` uses a
 query-local list of cost multipliers indexed by area. Missing entries cost
-one. Values must be finite in [1, 10000] to retain Detour's lower bound.
+one. Values must be finite in [1, 10000].
 Use flag exclusions for prohibitions. A high cost only discourages travel.
 Off-mesh links use area zero and keep their authored flags.
 
 Choose Turns for funnel corners, Areas to add changes of area or All to
-include polygon crossings. Corner.kind carries Detour bits 1 start, 2 end
+include polygon crossings. Corner.kind carries bits 1 start, 2 end
 and 4 off-mesh departure. Corner.area identifies the entered polygon (the
 last reached polygon at the end). Corner.link is the authored departure ID
 or zero. Complete(n) and Partial(n) alone write the first n corners.
@@ -195,8 +213,7 @@ and marked_route continue to reject partial results.
 
 Surface bakes use BSN2. The BSN1 body is followed by one little-endian u32
 per triangle with area in the low 16 bits and flags in the high 16 bits.
-Native restore and obstacle changes preserve this data. Browser recipe
-loading accepts BSN1 and BSN2. The stacked surface regression in
+Restore and obstacle changes preserve this data. The stacked surface regression in
 detail_tests.blood exercises both floors, area costs and all crossing modes.
 
 ### Temporarily closing ground areas
@@ -207,8 +224,8 @@ including a repeated set, retires the previous generation and **all**
 corridors and carry candidates. On None the old generation remains live.
 Use an empty u32 slice to reopen every area.
 
-This operation changes live Detour polygon flags, keeping the authored
-flags for reopening. No Recast rasterization occurs. A closed polygon
+This operation changes live polygon flags, keeping the authored
+flags for reopening. No rasterization occurs. A closed polygon
 cannot pass any include mask. All ground polygons sharing the area are
 affected, so assign distinct areas while baking to control stacked floors
 independently. Off-mesh links retain their own flags. Keep the projection
@@ -250,30 +267,27 @@ continuous separation between steps.
 
 ### Drawing live routes
 
-On Linux, pass a caller-owned slice of DebugLine to `mesh.debug(filter,
+Pass a caller-owned slice of DebugLine to `mesh.debug(filter,
 mut lines)`. A successful Found count includes all ground polygon edges
 accepted by the flag masks. Radius has no effect. Kind 0 marks a wall
 and kind 1 a traversable portal. Tag is the originating polygon area.
-The adapter calls Detour 1.6.0 getPolyWallSegments from
-Detour/Source/DetourNavMeshQuery.cpp to split edges at tile boundaries.
+Edges are split at tile boundaries.
 Each side of a portal emits its own segment. Off-mesh connections are
 excluded from this ground overlay. Use marked routes for link IDs.
 
 Each record occupies 32 bytes in C layout, two XYZ float positions followed
-by unsigned 32-bit kind and tag. The adapter counts and fills under one
-generation lock with bounded stack storage. It returns BufferTooSmall
+by unsigned 32-bit kind and tag. The function returns BufferTooSmall
 before writing if capacity is insufficient. Reuse the list until the
 mesh or masks change. Pass the remaining slice to `debug_route` with
 a position slice and a caller-selected ID to write kind 2 segments.
 Neither helper allocates a result buffer or requires a renderer.
 
-Run `examples/nav/view.sh` with the native prerequisites and SDL2
-development headers. Space pauses, N advances one paused step, Tab
+Run `examples/nav/view.sh` with a C compiler and SDL2 development
+headers. Space pauses, N advances one paused step, Tab
 selects an actor, P hides portals and Escape exits. The example redraws
 routes for the pre-integration positions on each step. It replaces the
 mesh twice and highlights the current actor in yellow. The 16-disc
 application owns the simulation and retains all state across calls.
-The standalone SDL consumer needs no Detour headers.
 
 For headless verification run
 `SDL_VIDEODRIVER=dummy examples/nav/view.sh --check`. This checks a
@@ -287,15 +301,13 @@ Rendering and topology changes are outside the timer.
 
 Call `mesh.slide(filter,start,proposed,mut out)` after choosing a short
 movement step. On Found(1), out[0] is the constrained XYZ position.
-Detour moveAlongSurface searches connected polygons from the projected
-start, respecting the flag masks. closestPointOnPoly samples the reached
-polygon for height. Filter radius limits start projection only. Narrow
+It searches connected polygons from the projected
+start, respecting the flag masks. The reached polygon gives the height. Filter radius limits start projection only. Narrow
 it to avoid snapping the start to a nearby layer. Off-mesh transitions
 remain a separate application decision.
 
 This query fits local adjustments. Its visited polygon budget is 64.
-Long moves can stop short and travel around obstacles within Detour's
-search neighborhood. Use route queries to choose destinations and physics
+Long moves can stop short and travel around obstacles near the start. Use route queries to choose destinations and physics
 for continuous collision. Replan when an obstacle retires a handle.
 A stale mesh returns Closed without touching the output buffer.
 
@@ -330,22 +342,21 @@ the caller needs to distinguish failures. Both return `Planning`.
 | Closed | Retired mesh generation |
 | Invalid | Malformed arguments such as a nonpositive area cost |
 | Unreachable | No complete permitted path or no nearby endpoint |
-| BackendError | Search, polygon, ID or other backend limit or failure |
+| BackendError | Search, polygon, ID or other internal limit or failure |
 
 Ground paths and journeys share the pool. No plan evicts a previous one.
 For replacement on the same mesh, reserve one spare slot if you need to
 keep an old corridor valid until the new one succeeds. At saturation
 `recover_journey` returns None without closing the old corridor. Releasing
 one slot allows another request. Closing an alias of the retired corridor
-cannot close its replacement. The native adapter serializes operations
-with a mutex. The application must coordinate multi-call lifetimes.
+cannot close its replacement.
 
 #### Changing a ground destination at capacity
 
 Use `corridor.retarget(filter,pose,goal,costs)` to replace a ground route
 inside the same generation. Supply a pose confirmed by your own movement
 system. The new search projects both endpoints under the given filter.
-It does not validate how the body reached that pose. The adapter stages
+It does not validate how the body reached that pose. The call stages
 the route, then commits it under the existing ID. All copies of that
 handle see the update. The mesh can have all 256 slots occupied.
 
@@ -376,8 +387,7 @@ and rendering. Batches run back to back. The application can carry requests
 to a later tick when it reaches its budget. Profile on the target device
 because scheduler delays and browser warmup affect peak measurements.
 
-The native adapter uses Recast 1.6.0 DetourCrowd/Source/DetourPathCorridor.cpp
-for dtMergeCorridorStartMoved. Local moves visit up to 64 polygons and
+Local moves visit up to 64 polygons and
 recompute funnel corners without another global search. A Linux release
 run of examples/nav/run.sh alternated 1,000 times across one seam on a
 16×12 floor. Retained moves averaged 409 ns and fresh routes 1,235 ns.
@@ -502,7 +512,7 @@ affects pending work. Recheck revisions before using already taken items.
 
 Pass a shorter slice to take fewer items. Only the returned prefix is
 written. For a time budget, take one item and check your clock between
-queries. A count limit cannot bound an individual Detour call. For each
+queries. A count limit cannot bound an individual query. For each
 request, read the current authoritative pose and use `try_plan` for a
 new path or `retarget` on the same mesh. A failed retarget preserves
 the existing path. The caller chooses when to retry or abandon it.
@@ -537,8 +547,7 @@ use asynchronous files and HTTP respectively.
    Incompatible covers unsupported payloads, inconsistent grid parameters
    and conflicting flags for one area. Capacity covers exhausted geometry
    or output space. These failures leave the destination untouched.
-4. On `.Ready(n)`, bake `out[0..n]` with native `restore` or browser
-   `bakeRecipe` and adopt the resulting mesh. The backend still checks
+4. On `.Ready(n)`, bake `out[0..n]` with `restore`. The bake still checks
    geometry, grid ranges and the 64-tile bounding rectangle, including gaps.
    Keep the old mesh until the candidate succeeds. Serialize publication
    with generation changes, checking again if the bake was asynchronous.
@@ -555,7 +564,7 @@ selection allow at most 16,384 vertices and 16,384 triangles, or up to
 462,592 input bytes including headers. The assembler rebases indices and
 preserves triangle order and surface tags.
 
-Author adjoining edges in shared coordinates. Recast sees all selected
+Author adjoining edges in shared coordinates. The bake sees all selected
 triangles together and erodes exposed boundaries. A neighboring file can
 change the raster origin, heights and connectivity. Include neighboring
 geometry when border accuracy matters. For changes to the selection or
@@ -565,21 +574,12 @@ stable window use the following incremental path.
 ### Replacing heights across seams
 
 Pass a complete updated BSN2 recipe, for example from `assemble_chunks`.
-The native handle must refer to a fully resident tagged bake. Start a
-browser series with a fresh `recipeCache()` and key zero. Supply enough
-budget for all columns on that first call.
+The mesh must be a fully resident tagged bake.
 
 ```blood
 let .Some(next)=mesh.replace_heights(updated,6) else {return false}
 mesh=next
 let rebuilt=mesh.rasterized()
-```
-
-```js
-const cache=recipeCache();
-let key=cache.heights(host,0,original,64);
-const next=cache.heights(host,key,updated,6);
-if(next)key=next;
 ```
 
 * Only vertex Y values may change. Keep global minimum and maximum Y,
@@ -589,36 +589,30 @@ if(next)key=next;
   supplied buffers during the call.
 * Each triangle touching an edited vertex invalidates every XZ column
   intersecting its footprint bounds expanded by `(radius + 5) * cell`.
-  This includes Recast's three border cells, erosion radius and two
+  This includes three border cells, erosion radius and two
   conservative cells. All floors in a touched column rebuild together.
-  Large triangles can invalidate the whole window. Both backends compare
+  Large triangles can invalidate the whole window. The call compares
   the old and new inputs directly, without trusting caller dirty bounds.
 * Budget 0–64 counts rasterizations. Checking footprints can visit up to
-  16,384 triangles times 64 columns. Reconnecting the Detour mesh still
+  16,384 triangles times 64 columns. Reconnecting the mesh still
   touches every resident column. Keep space for a candidate and the live
   mesh until publication. An identical recipe costs zero rasterizations
   and still retires the previous generation on success.
-* Native failure returns None. Browser stale keys return zero, incompatible
-  data and budget overflow can throw. Keep the previous key on either
-  failure. The default update retires every corridor and requires fresh
-  plans from measured poses. Release the last browser key and
-  clear its cache when finished. The SDK does not adjust physics bodies
+* Failure returns None and keeps the previous mesh. The default update
+  retires every corridor and requires fresh plans from measured poses. The SDK does not adjust physics bodies
   or colliders. See [the replay](../../examples/lockgate/README.md#height-edits-at-chunk-boundaries).
 
 ### Claiming routes after a height change
 
 For a fixed destination and filter, use
-`mesh.replace_heights_selective(updated,budget)` on native or pass
-`true` as the fifth argument to `cache.heights(host,key,updated,budget,true)`
-in the browser. Hold the old route IDs and mesh key until claims finish.
+`mesh.replace_heights_selective(updated,budget)`. Hold the old corridors and
+mesh until claims finish.
 All old handles close on publication, including routes eligible for transfer.
 
-* Call `next.carry(old_corridor)` on native or
-  `nav_web.carry(next_key,previous_key,old_id)` in Blood WASM. A new
-  corridor or positive ID is a single-use transfer. Replan on None or a
-  nonpositive result. The next successful edit drops unclaimed candidates.
+* Call `next.carry(old_corridor)`. A new corridor is a single-use
+  transfer. Replan on None. The next successful edit drops unclaimed candidates.
 * The same [ground verification](#keeping-direct-corridors-across-a-blocker-edit)
-  as for blocker edits applies. Cached column identity and Detour reference
+  as for blocker edits applies. Cached column identity and reference
   bases must match along the entire remaining path. Every directed edge
   must still exist in the newly linked mesh, with permitted polygons and
   a direct funnel. A new matching numeric ID alone is insufficient.
@@ -638,7 +632,7 @@ Start from a complete BSN1 or BSN2 recipe. Pass the **entire desired
 resident set** at each update. Cell coordinates are zero-based X and Z
 relative to the minimum XZ of the recipe. One side is `tile * cell` world
 units. A coordinate includes all floors in that column. It stays stable
-for the recipe even when Detour assigns different internal polygon numbers.
+for the recipe even when the mesh numbers its polygons differently.
 
 ```blood
 let a=bloodsport.nav.TileCoord {x:0,z:0}
@@ -654,7 +648,7 @@ mesh=joined
   Each activation and eviction costs one, so swapping cells costs two.
   Cold loading charges one per requested cell. A cached empty cell counts
   toward residency even though `tiles()` counts only populated tiles.
-* New cells use the original neighboring geometry for the Recast border.
+* New cells use the original neighboring geometry for the tile border.
   Unchanged resident cells reuse pristine bytes. Evicted cells lose their
   cached data. Re-entry requires rasterization. Read `rasterized()` on
   success. The caller decides when to request changes. Queries never page
@@ -664,13 +658,13 @@ mesh=joined
   usable. Requests without any walkable polygon or with a detached authored
   connection fail. Keep **all** link endpoints attached. Reopen temporary
   area closures before streaming. Blocker edits preserve the active set.
-* Keep the recipe and cell list separately. Native snapshot refuses a
+* Keep the recipe and cell list separately. Snapshot refuses a
   partial window because BSN recipes do not encode residency. With a small
   projection radius, an unloaded destination yields Unreachable. With both
   endpoints loaded but disconnected, detail can return Partial, while
   route requires a complete path.
 
-This streams rasterization and Detour residency from in-memory geometry.
+This streams rasterization and resident tiles from in-memory geometry.
 The 64-cell limit applies to the whole source grid. The baker still reads
 the complete recipe and visits every source triangle for each new tile.
 Publication constructs a second mesh, copies the retained tiles and
@@ -678,8 +672,8 @@ reconnects the active set, so peak storage includes both generations.
 The change budget bounds tile churn, excluding relinking and query setup.
 No file I/O, background work or eviction policy is implied.
 
-Run `examples/nav-web/portable.sh` for the [browser equivalent](../../backends/nav-web/README.md#streaming-individual-tiles)
-and native comparison. The 4 × 3 fixture streams three cells in a row,
+Run `examples/nav-web/portable.sh` to compare a native program and the browser.
+The 4 × 3 fixture streams three cells in a row,
 then adds and removes the missing fourth. Both floors stop at X 4 before
 activation and reach X 14 afterward. The upper ramp rises from Y 5 to 9.
 The benchmark alternates 30 activations and 30 removals and separately
@@ -688,22 +682,18 @@ resident sizes and different amounts of rasterization. On Linux, mean
 change versus full bake took 112 vs 3,968 µs native and 1,358 vs 7,453 µs
 in Chromium 156. A second run using the installed kit during concurrent
 builds measured 192 vs 4,279 µs and 3,082 vs 24,377 µs respectively.
-The browser cache reported 3,024 bytes for its sparse source prefix and
-tile payloads. These measurements exclude path queries and physics.
+These measurements exclude path queries and physics.
 
 ### Bounding dirty tile work
 
 Use `mesh.obstacles_bounded(boxes,budget)` for a complete blocker list
 and a rasterization limit of 0–64 tiles. A zero budget permits only
-cache hits. Before starting a tile beyond the limit, the adapter discards
+cache hits. Before starting a tile beyond the limit, the update discards
 the candidate and returns None. This also covers invalid input or build
 failure. No rejected candidate retires the original generation. Success
 returns a new handle and invalidates every previous corridor even when
 all tiles were reused. Read `rasterized()` on that new mesh.
 
-The [browser cache](../../backends/nav-web/README.md) accepts the same
-limit as the second argument to bake. Browser overlap tests are more
-conservative than native voxel masks. Set the limit for your backend.
 This bounds rasterization, excluding work to compare masks, copy clean
 tiles and link the complete mesh. A rejected build can still spend the
 full budget. Repeating it does not accumulate partial progress.
@@ -719,8 +709,8 @@ transferred routes. Keep the normal bounded update for full invalidation.
 
 A candidate must be a ground plan with an empty cost table and at most two
 funnel points. Every polygon must still occupy the same immutable cached
-tile with the same reference base. Detour reconnects the tiles, then the
-adapter checks the filter, every directed portal and the new funnel without
+tile with the same reference base. The update reconnects the tiles, then
+checks the filter, every directed portal and the new funnel without
 an A* search. An empty tile can shift the numbering of untouched tiles.
 Even a matching polygon number alone proves nothing. A change to any tile
 along a route, including the rasterization border, can force replanning.
@@ -731,8 +721,7 @@ links, changed permissions or a requirement to select the globally preferred
 route again. All journey plans, explicit weights and bent paths fall back
 to the caller. A new route could otherwise benefit from a distant shortcut.
 
-The update scans up to 256 live paths of up to 1024 polygons each, under
-the native publication lock. The tile budget limits rasterization only.
+The update scans up to 256 live paths of up to 1024 polygons each. The tile budget limits rasterization only.
 At most 256 candidates live alongside the usual 256 active slots. Claim
 them before the next edit or close, which discards all unclaimed candidates.
 No candidates survive serialization. The grid demo compares carried points
@@ -766,15 +755,14 @@ f32 cells of 0.1 and therefore consumes four. Binary fractions give
 predictable exact boundaries.
 
 Call `bloodsport.nav.set_recipe_agent(mut data, agent)` on a private copy
-of a BSN1 or BSN2 snapshot to prepare another size on either host. It
+of a BSN1 or BSN2 snapshot to prepare another size. It
 checks header bounds and section lengths before editing the three words
 at offsets 36–47. Failure leaves the buffer untouched. Triangle data,
 permissions, blockers and off-mesh links stay unchanged. The geometry
-still requires validation by `restore` or the browser's `bakeRecipe`.
+still requires validation by `restore`.
 A changed profile requires a fresh bake and may leave no valid path
 or disconnect a link. The edit never modifies an existing mesh or
 corridor. Keep the old handle until the new bake and queries succeed.
-Use a separate cache for each profile when alternating sizes.
 
 Projection tolerance in `Filter.radius` only limits endpoint snapping.
 Obstacle avoidance radius affects local steering. Neither overrides

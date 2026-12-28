@@ -1,6 +1,6 @@
 namespace drop_demo
 
-priv fn simulate(w: physics.World) -> f32 needs { physics.Solver } fails { std.NotFound } {
+priv fn simulate(w: physics.World) -> f32 fails { std.NotFound } {
     if !contacts(w)? { return -1.0 }
     if !flywheels(w)? { return -1.0 }
     if !custom_query(w)? { return -1.0 }
@@ -32,16 +32,14 @@ priv fn simulate(w: physics.World) -> f32 needs { physics.Solver } fails { std.N
 
 @export("drop_test")
 pub fn drop_test() -> f32 {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector { y: -9.81 })
-        match w {
-            .Some(world) => {
-                let y = try { simulate(world)? } catch { std.NotFound {} => -1.0 }
-                if !world.close() { return -1.0 }
-                return y
-            }
-            .None => return -1.0
+    let w = physics.World.create(physics.Vector { y: -9.81 })
+    match w {
+        .Some(world) => {
+            let y = try { simulate(world)? } catch { std.NotFound {} => -1.0 }
+            if !world.close() { return -1.0 }
+            return y
         }
+        .None => return -1.0
     }
 }
 

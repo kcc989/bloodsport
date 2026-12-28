@@ -9,7 +9,7 @@ priv fn gap(p:physics.Vector,x:f32,a:f32) -> f32 {
 }
 
 priv fn predict(w:physics.World,wall:physics.Body,ball:physics.Body,hull:physics.Hull,
-    x:f32,a:f32,dx:f32,da:f32,dt:f32,retry:bool,mut verdict:f32) -> physics.ImpactSplit needs { physics.Solver } fails { std.NotFound } {
+    x:f32,a:f32,dx:f32,da:f32,dt:f32,retry:bool,mut verdict:f32) -> physics.ImpactSplit fails { std.NotFound } {
     verdict= -5.0
     let v = w.velocity(ball).get()?
     let d = physics.Vector { x:v.x*dt,y:v.y*dt,z:v.z*dt }
@@ -41,7 +41,7 @@ priv fn predict(w:physics.World,wall:physics.Body,ball:physics.Body,hull:physics
 // 15 disables CCD after launch resolution for diagnosis only.
 // 16 budgets post-impact travel. 17 and 18 refine the reference.
 // 19 adds prefix retries to 16.
-priv fn arrival(w:physics.World,scene:u32,variable:u32,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn arrival(w:physics.World,scene:u32,variable:u32,mut out:[f32]) -> bool fails { std.NotFound } {
     let split = scene==10 || scene==12 || scene==14 || scene==15 || scene==16 || scene==19
     let refine = if scene==17 { 4u32 } else if scene==18 { 8u32 } else { 0u32 }
     let wall = w.add(physics.Description { motion:.PositionKinematic,
@@ -173,12 +173,10 @@ priv fn arrival(w:physics.World,scene:u32,variable:u32,mut out:[f32]) -> bool ne
 @export("rotation_audit")
 pub fn rotation_audit(scene:u32,mut out:[f32]) -> u32 {
     if scene<13 || scene>19 || out.len()!=32768 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let ok = try { arrival(w,scene,1,mut out)? } catch { _ => false }
-            if !w.close() || !ok { return 0 }
-            1u32
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let ok = try { arrival(w,scene,1,mut out)? } catch { _ => false }
+        if !w.close() || !ok { return 0 }
+        1u32
+    } catch { _ => 0u32 }
 }

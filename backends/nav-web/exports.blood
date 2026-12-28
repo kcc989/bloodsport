@@ -1,0 +1,208 @@
+namespace nav_web
+
+// A JavaScript page calls these functions when it has no Blood game code of its own. A Blood
+// game calls bloodsport.nav instead. A mesh is a nonzero u64, which JavaScript sees as a
+// BigInt. A list is a byte address and a count of items, not of bytes or floats.
+//
+// Results below zero are: -1 invalid input, -2 short output, -3 internal limit or failure,
+// -4 closed mesh or corridor, -5 no free corridor, -6 a jump is not finished yet.
+
+priv fn mask(include: u32, exclude: u32, radius: f32) -> Option<bloodsport.nav.Filter> {
+    if include > 65535 || exclude > 65535 { return .None }
+    .Some(bloodsport.nav.Filter { include_flags: include.to_u16(), exclude_flags: exclude.to_u16(), radius })
+}
+
+priv fn path_code(p: bloodsport.nav.Path) -> i32 {
+    match p {
+        .Found(n) => n.to_i32()
+        .Unreachable => 0
+        .Invalid => -1
+        .BufferTooSmall => -2
+        .BackendError => -3
+        .Closed => -4
+    }
+}
+
+priv fn plan_code(p: bloodsport.nav.Planning) -> i32 {
+    match p {
+        .Ready(c) => c.id()
+        .Unreachable => 0
+        .Invalid => -1
+        .BackendError => -3
+        .Closed => -4
+        .Full => -5
+    }
+}
+
+priv fn mesh_code(m: Option<bloodsport.nav.Mesh>) -> u64 {
+    match m {
+        .Some(mesh) => mesh.handle()
+        .None => 0
+    }
+}
+
+/// Bake a BSN1 or BSN2 recipe. Zero means that the recipe is not valid.
+@export("bs_web_nav_restore")
+pub fn restore(recipe: [u8]) -> u64 { mesh_code(bloodsport.nav.restore(recipe)) }
+
+/// Bake only some tiles of a recipe.
+@export("bs_web_nav_restore_tiles")
+pub fn restore_tiles(recipe: [u8], cells: [bloodsport.nav.TileCoord], changes: u32) -> u64 {
+    mesh_code(bloodsport.nav.restore_tiles(recipe, cells, changes))
+}
+
+/// Replace the set of active tiles. The result replaces the mesh, and zero keeps it.
+@export("bs_web_nav_stream")
+pub fn stream(key: u64, cells: [bloodsport.nav.TileCoord], changes: u32) -> u64 {
+    mesh_code(bloodsport.nav.Mesh.from_handle(key).stream(cells, changes))
+}
+
+/// Replace all blocked boxes. The result replaces the mesh, and zero keeps it. Selective
+/// keeps corridors that did not change, for bs_web_nav_carry.
+@export("bs_web_nav_obstacles")
+pub fn obstacles(key: u64, boxes: [bloodsport.nav.Blocker], budget: u32, selective: u32) -> u64 {
+    let mesh = bloodsport.nav.Mesh.from_handle(key)
+    mesh_code(if selective == 0 { mesh.obstacles_bounded(boxes, budget) } else { mesh.obstacles_selective(boxes, budget) })
+}
+
+/// Take new vertex heights from a recipe. The result replaces the mesh, and zero keeps it.
+@export("bs_web_nav_heights")
+pub fn heights(key: u64, recipe: [u8], budget: u32, selective: u32) -> u64 {
+    let mesh = bloodsport.nav.Mesh.from_handle(key)
+    mesh_code(if selective == 0 { mesh.replace_heights(recipe, budget) } else { mesh.replace_heights_selective(recipe, budget) })
+}
+
+/// Close these areas and open all others. The result replaces the mesh, and zero keeps it.
+@export("bs_web_nav_areas")
+pub fn areas(key: u64, closed: [u32]) -> u64 { mesh_code(bloodsport.nav.Mesh.from_handle(key).closed_areas(closed)) }
+
+/// Write the recipe and return its size in bytes. A short output is left as it is, and the
+/// result is then more than its length. Zero means that there is no recipe to save.
+@export("bs_web_nav_snapshot")
+pub fn snapshot(key: u64, mut out: [u8]) -> u32 {
+    let .Some(data) = bloodsport.nav.Mesh.from_handle(key).snapshot() else { return 0 }
+    if data.len() <= out.len() {
+        for i in 0..data.len() { out[i] = data[i] }
+    }
+    data.len().to_u32()
+}
+
+@export("bs_web_nav_close")
+pub fn close(key: u64) -> u32 { if bloodsport.nav.Mesh.from_handle(key).close() { 1 } else { 0 } }
+
+/// Tiles that the last change baked again.
+@export("bs_web_nav_rasterized")
+pub fn rasterized(key: u64) -> i32 { bloodsport.nav.Mesh.from_handle(key).rasterized() }
+
+/// Tiles that have ground.
+@export("bs_web_nav_tiles")
+pub fn tiles(key: u64) -> i32 { bloodsport.nav.Mesh.from_handle(key).tiles() }
+
+/// One point asks for the nearest ground. Two points ask for a complete path.
+@export("bs_web_nav_query")
+pub fn query(key: u64, include: u32, exclude: u32, radius: f32, ends: [bloodsport.nav.Position], mut out: [bloodsport.nav.Position]) -> i32 {
+    let .Some(filter) = mask(include, exclude, radius) else { return -1 }
+    let mesh = bloodsport.nav.Mesh.from_handle(key)
+    path_code(match ends.len() {
+        1 => mesh.nearest(filter, ends[0], mut out)
+        2 => mesh.route(filter, ends[0], ends[1], mut out)
+        _ => .Invalid
+    })
+}
+
+/// Also write the number of each jump at the corner where it starts, and zero at the others.
+@export("bs_web_nav_marked")
+pub fn marked(key: u64, include: u32, exclude: u32, radius: f32, ends: [bloodsport.nav.Position], mut out: [bloodsport.nav.Position], mut marks: [u32]) -> i32 {
+    let .Some(filter) = mask(include, exclude, radius) else { return -1 }
+    if ends.len() != 2 { return -1 }
+    path_code(bloodsport.nav.Mesh.from_handle(key).marked_route(filter, ends[0], ends[1], mut out, mut marks))
+}
+
+/// Crossings is 0 for turns, 1 to add area changes and 2 to add all edges. A partial path
+/// returns -10000 minus its count.
+@export("bs_web_nav_detail")
+pub fn detail(key: u64, include: u32, exclude: u32, radius: f32, ends: [bloodsport.nav.Position], crossings: u32, costs: [f32], mut out: [bloodsport.nav.Corner]) -> i32 {
+    let .Some(filter) = mask(include, exclude, radius) else { return -1 }
+    if ends.len() != 2 || crossings > 2 { return -1 }
+    let mode: bloodsport.nav.Crossings = match crossings { 0 => .Turns, 1 => .Areas, _ => .All }
+    match bloodsport.nav.Mesh.from_handle(key).detail(filter, ends[0], ends[1], mode, costs, mut out) {
+        .Complete(n) => n.to_i32()
+        .Partial(n) => -10000 - n.to_i32()
+        .Unreachable => 0
+        .Invalid => -1
+        .BufferTooSmall => -2
+        .BackendError => -3
+        .Closed => -4
+    }
+}
+
+/// Move from the first point toward the second and stop at walls.
+@export("bs_web_nav_slide")
+pub fn slide(key: u64, include: u32, exclude: u32, radius: f32, ends: [bloodsport.nav.Position], mut out: [bloodsport.nav.Position]) -> i32 {
+    let .Some(filter) = mask(include, exclude, radius) else { return -1 }
+    if ends.len() != 2 { return -1 }
+    path_code(bloodsport.nav.Mesh.from_handle(key).slide(filter, ends[0], ends[1], mut out))
+}
+
+/// Walls and portals to draw.
+@export("bs_web_nav_lines")
+pub fn lines(key: u64, include: u32, exclude: u32, mut out: [bloodsport.nav.DebugLine]) -> i32 {
+    let .Some(filter) = mask(include, exclude, 0.0) else { return -1 }
+    path_code(bloodsport.nav.Mesh.from_handle(key).debug(filter, mut out))
+}
+
+/// Keep a path on the ground and return its number. Set jumps to 1 to also use jumps.
+@export("bs_web_nav_plan")
+pub fn plan(key: u64, include: u32, exclude: u32, radius: f32, ends: [bloodsport.nav.Position], costs: [f32], jumps: u32) -> i32 {
+    let .Some(filter) = mask(include, exclude, radius) else { return -1 }
+    if ends.len() != 2 { return -1 }
+    let mesh = bloodsport.nav.Mesh.from_handle(key)
+    plan_code(if jumps == 0 {
+        mesh.try_plan(filter, ends[0], ends[1], costs)
+    } else {
+        mesh.try_journey(filter, ends[0], ends[1], costs)
+    })
+}
+
+/// Give a kept path a new start and end. Its number stays the same.
+@export("bs_web_nav_retarget")
+pub fn retarget(key: u64, id: i32, include: u32, exclude: u32, radius: f32, ends: [bloodsport.nav.Position], costs: [f32]) -> i32 {
+    let .Some(filter) = mask(include, exclude, radius) else { return -1 }
+    if ends.len() != 2 { return -1 }
+    match bloodsport.nav.Mesh.from_handle(key).corridor(id).retarget(filter, ends[0], ends[1], costs) {
+        .Updated => id
+        .Unreachable => 0
+        .Invalid => -1
+        .BackendError => -3
+        .Closed => -4
+        .PendingPassage => -6
+    }
+}
+
+/// Give the next corners. An empty list reads the path, and one point moves its start.
+@export("bs_web_nav_follow")
+pub fn follow(key: u64, id: i32, move_to: [bloodsport.nav.Position], mut out: [bloodsport.nav.Position]) -> i32 {
+    path_code(bloodsport.nav.Mesh.from_handle(key).corridor(id).follow(move_to, mut out))
+}
+
+/// The next jump of a path, with the number zero if there is none.
+@export("bs_web_nav_passage")
+pub fn passage(key: u64, id: i32, mut out: [bloodsport.nav.Passage]) -> i32 {
+    path_code(bloodsport.nav.Mesh.from_handle(key).corridor(id).passage(mut out))
+}
+
+/// Say that the actor finished the jump.
+@export("bs_web_nav_acknowledge")
+pub fn acknowledge(key: u64, id: i32, link: u32, tolerance: f32) -> i32 {
+    path_code(bloodsport.nav.Mesh.from_handle(key).corridor(id).acknowledge(link, tolerance))
+}
+
+/// Take a path from the mesh that this one replaced. Zero means that it needs a new plan.
+@export("bs_web_nav_carry")
+pub fn carry(key: u64, parent: u64, id: i32) -> i32 {
+    let .Some(c) = bloodsport.nav.Mesh.from_handle(key).carry(bloodsport.nav.Mesh.from_handle(parent).corridor(id)) else { return 0 }
+    c.id()
+}
+
+@export("bs_web_nav_forget")
+pub fn forget(key: u64, id: i32) -> u32 { if bloodsport.nav.Mesh.from_handle(key).corridor(id).close() { 1 } else { 0 } }

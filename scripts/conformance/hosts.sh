@@ -2,7 +2,7 @@
 # Exercise existing application entry points without copying any checkout adapters.
 set -euo pipefail
 case ${1:-} in
-    lockgate) roots=(bloodsport.audio bloodsport.nav nav_web physics audio_sdl) ;;
+    lockgate) roots=(bloodsport.audio bloodsport.nav physics audio_sdl) ;;
     pulse) roots=(headless platform_native platform_web) ;;
     *) echo 'Usage: scripts/conformance/hosts.sh pulse|lockgate' >&2; exit 2 ;;
 esac

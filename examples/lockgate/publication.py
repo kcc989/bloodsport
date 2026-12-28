@@ -4,7 +4,7 @@ from math import sqrt
 from grade import lib, native, recipe, session, span, verify
 
 publish = lib.lockgate_publish_grade
-publish.argtypes = ([c.c_uint32]+span+[c.c_float])*2+[c.c_uint32]+span*2
+publish.argtypes = (span+[c.c_float])*2+[c.c_uint32]+span*2
 publish.restype = c.c_int
 
 
@@ -13,7 +13,7 @@ def run(slope, after, mode, page):
     candidate = recipe(slope, after, mode == 3)
     trace = (c.c_float*7200)()
     stats = (c.c_float*5)()
-    code = publish(0, base, len(base), slope, 0, candidate, len(candidate), after, mode,
+    code = publish(base, len(base), slope, candidate, len(candidate), after, mode,
                    trace, len(trace), stats, len(stats))
     print("slope", slope, "candidate", after, "mode", mode, "result", code,
           "outcome, X, floors, nav Y", list(stats), flush=True)
@@ -43,29 +43,19 @@ def main():
     with session() as page:
         page.evaluate("""async ()=>{
           const {create}=await import("./engine.mjs");
-          const {api,adoptRecipe,alloc,close}=await create();
+          const {api,pack,alloc}=await create();
           const p=alloc(7205);
           window.replay=([base,slope,next,after,mode])=>{
-            const key=adoptRecipe(Uint8Array.from(base)), staged=adoptRecipe(Uint8Array.from(next));
+            const [old,size,staged,length]=pack(base,next);
             const view=()=>new Float32Array(api.memory.buffer,p,7205);
             view().fill(0);
-            try{
-              const status=api.lockgate_publish_grade(key,0,0,slope,staged,0,0,after,mode,p,7200,p+28800,5);
-              return [status,[...view().slice(0,7200)],[...view().slice(7200)]];
-            }finally{
-              const oldLive=!!api.lockgate_chunk_close(key), nextLive=!!api.lockgate_chunk_close(staged);
-              if(oldLive!==(mode!==1)||nextLive!==(mode===1||mode===4))
-                throw new Error("unexpected mesh lifetime "+[oldLive,nextLive,mode]);
-            }
+            const status=api.lockgate_publish_grade(old,size,slope,staged,length,after,mode,p,7200,p+28800,5);
+            return [status,[...view().slice(0,7200)],[...view().slice(7200)]];
           };
-          window.finish=close;
         }""")
-        try:
-            for slope, after in ((.125,.25), (.125,-.125), (-.125,.125), (-.125,-.25)):
-                for mode in range(1, 5):
-                    run(slope, after, mode, page)
-        finally:
-            page.evaluate("()=>window.finish()")
+        for slope, after in ((.125,.25), (.125,-.125), (-.125,.125), (-.125,-.25)):
+            for mode in range(1, 5):
+                run(slope, after, mode, page)
 
 
 if __name__ == "__main__":

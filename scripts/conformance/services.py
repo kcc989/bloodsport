@@ -35,7 +35,7 @@ def run(folder):
             raise ValueError(f"{name}: unexpected installation")
         for pkg, metadata in lock["packages"].items():
             caps = ["Fs"] if pkg in ("audio", "bloodsport.audio") else []
-            if metadata["caps"] != caps or metadata["allow_ffi"] != (pkg in ("physics", "bloodsport.nav")):
+            if metadata["caps"] != caps or metadata["allow_ffi"] != (pkg == "physics"):
                 raise ValueError(f"{name}: unexpected grants on {pkg}")
         files = {file: digest(project / file) for file in ["sdk/sdk.lock.json", *outputs]}
         summary["clients"][name] = dict(packages=sorted(packages), hosts=sorted(hosts), sha256=files)
@@ -52,8 +52,8 @@ def run(folder):
            ["libtrace.so", "web/app.wasm", "report.json"])
     invoke(480, python, here / "build.py", here / "pilot", folder / "pilot", "--archive", archive)
     invoke(60, python, here / "pilot/check.py", folder / "pilot")
-    record("pilot", folder / "pilot", {"bloodsport.nav", "physics"}, {"bloodsport.nav", "physics"},
-           ["libtrace.so", "web/app.wasm", "web/solver.wasm", "web/avoid.wasm", "report.json"])
+    record("pilot", folder / "pilot", {"bloodsport.nav", "bnav", "physics"}, {"physics"},
+           ["libtrace.so", "web/app.wasm", "web/solver.wasm", "report.json"])
     summary["elapsed_seconds"] = round(time.monotonic()-start, 1)
     (folder / "services.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(f"All four service workspaces passed at {revision} in {summary['elapsed_seconds']} s")

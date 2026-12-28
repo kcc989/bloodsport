@@ -1,6 +1,6 @@
 namespace drop_demo
 
-priv fn prepared(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn prepared(w: physics.World) -> bool fails { std.NotFound } {
     let body = w.add(physics.Description {
         motion: .Fixed, shape: .Ball { radius: 0.2 }, position: physics.Vector { x: 1.4, y: 1.4 }
     }).get()?
@@ -26,7 +26,7 @@ priv fn prepared(w: physics.World) -> bool needs { physics.Solver } fails { std.
     w.release_hull(hull) && w.remove(body)
 }
 
-priv fn chain(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn chain(w: physics.World) -> bool fails { std.NotFound } {
     let root = w.add(physics.Description { motion: .Fixed, shape: .Ball { radius: 0.1 }, position: physics.Vector { y: 2.0 } }).get()?
     let link = w.add(physics.Description { motion: .Dynamic, shape: .CapsuleY { radius: 0.1, half_segment: 0.3 }, position: physics.Vector { y: 1.0 } }).get()?
     let end = w.add(physics.Description { motion: .Dynamic, shape: .Ball { radius: 0.2 }, position: physics.Vector {} }).get()?
@@ -46,7 +46,7 @@ priv fn begins(n: u32, event: physics.Transition) -> u32 {
 }
 
 // Drive two linked bodies from authored poses, then release both to gravity.
-priv fn handoff(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn handoff(w: physics.World) -> bool fails { std.NotFound } {
     let a = w.add(physics.Description {
         motion: .PositionKinematic, shape: .Ball { radius: 0.2 }, position: physics.Vector { y: 2.0 }
     }).get()?

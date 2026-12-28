@@ -14,10 +14,8 @@ WEB = HERE.parents[2] / "target/relay/web"
 def provenance(version):
     files = [HERE / "browser.py", HERE / "transport.py"]
     files.extend(WEB / name for name in ("index.html", "app.js", "mission.wasm", "solver.wasm",
-                                        "nav.wasm", "robot.glb", "lit.wgsl", "lit.js", "host.js",
-                                        "host.mjs", "output.mjs"))
-    files.extend(WEB / "node_modules/@recast-navigation" / name for name in
-                 ("core/dist/index.mjs", "generators/dist/index.mjs", "wasm/dist/recast-navigation.wasm-compat.js"))
+                                        "robot.glb", "lit.wgsl", "lit.js", "host.js",
+                                        "output.mjs"))
     hashes = {}
     for path in files:
         key = str(path.relative_to(WEB)) if path.is_relative_to(WEB) else path.name

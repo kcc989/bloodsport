@@ -4,10 +4,10 @@
 /// Rows record pre-step poses. Event 1 turns back and requests the next
 /// grade, 2 defers, 3 rejects a duplicate, 4 commits, 5 expires, 6 finishes.
 @export("lockgate_shuttle")
-pub fn shuttle(base:u32,rejected:u32,first:u32,second:u32,original:[u8],up:[u8],down:[u8],
-               cadence:u32,expiry:u32,look:f32,mut trace:[f32]) -> i32 needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+pub fn shuttle(original:[u8],up:[u8],down:[u8],
+               cadence:u32,expiry:u32,look:f32,mut trace:[f32]) -> i32 needs {physics.Solver} {
     if !(look>=0.0 && look<=1.0) || cadence<1 || cadence>50 || expiry<1 || expiry>800 || trace.len()!=48000 {return 0}
-    let .Some(r)=terrain_routes(base,original) else {return 0}
+    let .Some(r)=terrain_routes(original) else {return 0}
     defer {close(r)}
     let .Some(w)=physics.World.create(physics.Vector {y: -9.81}) else {return 0}
     defer {let _=w.close()}
@@ -84,11 +84,10 @@ pub fn shuttle(base:u32,rejected:u32,first:u32,second:u32,original:[u8],up:[u8],
                     trace[row+1]=2.0
                 } else {
                     let inject=revision==0 && !retry
-                    let key=if inject {rejected} else if revision==0 {first} else {second}
                     let after=if revision==0 {0.25f32} else {-0.125f32}
                     let .Some(left)=w.collider_at(floors[1],0) else {return 0}
                     let .Some(right)=w.collider_at(floors[2],0) else {return 0}
-                    let outcome=exchange(w,mut floors,mut r,feet,slope,after,key,if revision==0 {up} else {down},
+                    let outcome=exchange(w,mut floors,mut r,feet,slope,after,if revision==0 {up} else {down},
                         if inject {2} else {1})
                     if outcome!=(if inject {2} else {1}) || (w.collider_mass(left) is .Some)!=inject ||
                        (w.collider_mass(right) is .Some)!=inject {return 0}

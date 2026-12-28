@@ -33,7 +33,7 @@ pub fn World.publish_instances(w: World, t: InstanceTemplate, items: [Placement]
             let gone: Vec<u32> = []
             let seen: std.Set<u32> = std.Set.new()
             for item in items {
-                if !NewBody { position: item.position, ..base }.is_valid() { return .None }
+                if !(NewBody { position: item.position, ..base }).is_valid() { return .None }
                 let .Some(old) = item.replace else { continue }
                 if s.body_row(old) is .None || !seen.insert(old.id) { return .None }
                 gone.push(old.id)

@@ -12,7 +12,7 @@ priv fn clip() -> bloodshot.SkinAsset {
     }
 }
 
-priv fn simulate(w: physics.World) -> f32 needs { physics.Solver } fails { std.NotFound, animation.SkinError } {
+priv fn simulate(w: physics.World) -> f32 fails { std.NotFound, animation.SkinError } {
     let _ = w.add(physics.Description { motion: .Fixed,position: physics.Vector { y: -0.2 },
         shape: .Box { half: physics.Vector { x: 6.0,y: 0.2,z: 3.0 } } }).get()?
     let _ = w.add(physics.Description { motion: .Fixed,position: physics.Vector { x: 2.0,y: 1.0 },
@@ -37,19 +37,17 @@ priv fn simulate(w: physics.World) -> f32 needs { physics.Solver } fails { std.N
 
 @export("root_trace")
 pub fn root_trace() -> f32 {
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let x = try { simulate(w)? } catch { _ => -1.0f32 }
-            // A frame without active feet must still detect a stale world.
-            let soles:Vec<physics.Vector> = []
-            let live = character.sample_feet(w,soles,character.FootProbe {})
-            if !w.close() { return -1.0 }
-            if live.get()?.len()!=0 { return -1.0 }
-            if character.sample_feet(w,soles,character.FootProbe {}) is .Some(_) { return -1.0 }
-            x
-        } catch { std.NotFound {} => -1.0f32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let x = try { simulate(w)? } catch { _ => -1.0f32 }
+        // A frame without active feet must still detect a stale world.
+        let soles:Vec<physics.Vector> = []
+        let live = character.sample_feet(w,soles,character.FootProbe {})
+        if !w.close() { return -1.0 }
+        if live.get()?.len()!=0 { return -1.0 }
+        if character.sample_feet(w,soles,character.FootProbe {}) is .Some(_) { return -1.0 }
+        x
+    } catch { std.NotFound {} => -1.0f32 }
 }
 
 pub fn main() {

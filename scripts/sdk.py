@@ -21,40 +21,36 @@ PACKAGES = {"animation": "packages/animation", "assets": "packages/assets",
             "input": "packages/input", "platform": "packages/platform",
             "bloodshot": "backends/bloodshot-core", "audio": "vendor/blood/pkg/audio",
             "bs_math": "packages/math", "bs_scene": "packages/scene",
-            "headless": "backends/headless", "bbox3d": "packages/bbox3d"}
+            "headless": "backends/headless", "bbox3d": "packages/bbox3d",
+            "bloodsport.nav": "packages/nav", "bnav": "packages/bnav"}
 EXTRAS = {"bs_" + name: "extras/" + name for name in ("clock", "action", "replay", "world")}
 EXTRAS["bs_inspector"] = "tools/inspector"
 REPLAY_LICENSE = "extras/replay/LICENSE.bloodshot"
-PUBLIC = set(PACKAGES) - {"bloodshot", "audio"}
+PUBLIC = set(PACKAGES) - {"bloodshot", "audio", "bnav"}
 MEMBERS = list(PACKAGES.values())
 NOTICES = [f"vendor/{name}/{file}" for name in ("blood", "bloodshot")
            for file in ("LICENSE", "THIRD-PARTY-NOTICES.md")]
 NOTICES += ["vendor/bloodshot.lock", "packages/audio/LICENSE", "packages/audio/reuse.json",
             "backends/bloodshot-core/sources.sha256", "vendor/patches/scalar.patch",
-            "packages/bbox3d/LICENSE", "packages/bbox3d/THIRD-PARTY-NOTICES.md", "packages/bbox3d/reuse.json"]
+            "packages/bbox3d/LICENSE", "packages/bbox3d/THIRD-PARTY-NOTICES.md", "packages/bbox3d/reuse.json",
+            "packages/bnav/LICENSE", "packages/bnav/THIRD-PARTY-NOTICES.md", "packages/bnav/reuse.json",
+            "packages/nav/reuse.json"]
 
-
-NAV_RECIPES = ["backends/nav-web/recipe.mjs", "backends/nav-web/prepare-generator.py"]
 PACKAGE_ADAPTERS = {
     "platform_native": ["backends/platform-native/" + name for name in
                         ("window.c", "window.h", "files.c", "files.h", "files_windows.h",
                          "windows_path.h", "project_read.h", "replace_posix.h",
                          "adapter.h", "surface.h", "BLOODSHOT-LICENSE")],
     "audio_sdl": ["backends/audio-sdl/queue.c", "backends/audio-sdl/reuse.json"],
-    "nav_web": ["backends/nav-web/" + name for name in
-                ("host.mjs", "package.json", "package-lock.json", "reuse.json")] + NAV_RECIPES,
     "platform_web": ["backends/platform-web/host.js"],
 }
 FFI_PACKAGES = {"platform_native": "backends/platform-native", "audio_sdl": "backends/audio-sdl",
-                "physics": "packages/physics", "bloodsport.nav": "packages/nav",
+                "physics": "packages/physics",
                 "nav_web": "backends/nav-web", "platform_web": "backends/platform-web"}
 HOST_PACKAGES = {**FFI_PACKAGES, "character": "packages/physics/character",
                  "physical_pose": "packages/physics/rig"}
 COMBINED = {"sensing": "packages/physics/sensing"}
 SELECTABLE = PUBLIC | HOST_PACKAGES.keys() | EXTRAS.keys() | COMBINED.keys()
-NAV = ["packages/nav/" + name for name in ("detour.cpp", "avoidance.cpp", "build.sh",
-       "reuse.json", "bake.hpp", "snapshot.hpp", "package.web")]
-NAV += ["backends/nav-web/build-steering.sh", "backends/nav-web/steering.mjs"]
 AUDIO_WEB = ["backends/audio-web/" + name for name in
              ("output.mjs", "output.d.mts", "pcm16.mjs", "pcm16.d.mts", "queue-processor.mjs")]
 SOLVER = "backends/physics-rapier"
@@ -81,7 +77,8 @@ TEXTURE = "packages/assets/cook_texture.py"
 COMMANDS = ["backends/gfx-web/commands.js", "backends/gfx-wgpu/commands.h"]
 # A Blood package that needs bgpu's packages beside it. It is not a workspace member here,
 # and an install gets it only when it names the adapter.
-NATIVE = ["backends/gfx-native/" + name for name in ("package.blood", "commands.blood", "capture.blood")]
+NATIVE = ["backends/gfx-native/" + name for name in (
+    "package.blood", "capture.blood", "commands.blood", "list.blood", "post.blood", "triangle.blood", "build.sh")]
 GRAPHICS = (INDEXED, COMMANDS, LIT, MESH, POST, LIT_NATIVE, NATIVE, SHADOW, BLOOM)
 READBACK = "backends/gfx-web/readback.js"
 CAPTURE = ["backends/gfx-wgpu/capture.h", "vendor/bloodshot/src/linux/compute_instance.h"]
@@ -180,11 +177,7 @@ def hosts(files):
     graphics.extend(sorted(set(public_shaders(files)).difference(graphics)))
     groups = {"gfx": graphics, "physics": rust}
     for key, paths in PACKAGE_ADAPTERS.items():
-        # Older host kits include steering.mjs without the query adapter.
         if FFI_PACKAGES[key] + "/package.blood" in files:
-            # Format 2 originally supported browser queries without recipe baking.
-            if key == "nav_web" and not any(path in files for path in NAV_RECIPES):
-                paths = [path for path in paths if path not in NAV_RECIPES]
             missing = set(paths).difference(files)
             if missing:
                 raise ValueError(f"incomplete {key} adapter: {sorted(missing)}")
@@ -193,8 +186,6 @@ def hosts(files):
         groups["assets"] = [TEXTURE]
     if any(p in files for p in AUDIO_WEB):
         groups["bloodsport.audio"] = AUDIO_WEB
-    if "packages/nav/package.blood" in files or any(p in files for p in NAV):
-        groups["bloodsport.nav"] = NAV
     if READBACK in files:
         graphics.append(READBACK)
     check_graphics(files, graphics)
@@ -281,7 +272,8 @@ def read_kit(archive):
     lock = json.loads(files["sdk.lock.json"])
     # Early kits predate these packages.
     packages = {key: path for key, path in PACKAGES.items()
-                if key not in ("bs_math", "bs_scene", "headless", "bbox3d") or path + "/package.blood" in files}
+                if key not in ("bs_math", "bs_scene", "headless", "bbox3d", "bloodsport.nav", "bnav")
+                or path + "/package.blood" in files}
     if not isinstance(lock, dict) or lock.get("format") not in (1, 2):
         raise ValueError("incompatible kit format")
     if any(path + "/package.blood" in files for path in EXTRAS.values()):
@@ -416,7 +408,7 @@ def pack(output, with_hosts=False, with_extras=False):
         packages.update(HOST_PACKAGES)
         if with_extras:
             packages.update(COMBINED)
-        adapters += [*AUDIO_WEB, *NAV, *EFFECTS, *TRIANGLE, LINEAR, READBACK, TEXTURE, *RUST, SOLVER + "/src"]
+        adapters += [*AUDIO_WEB, *EFFECTS, *TRIANGLE, LINEAR, READBACK, TEXTURE, *RUST, SOLVER + "/src"]
         for family in PACKAGE_ADAPTERS.values():
             adapters.extend(family)
         for family in GRAPHICS:
@@ -484,7 +476,7 @@ if __name__ == "__main__":
     parser.add_argument("--gfx-adapter", action="append", choices=sorted([*GFX_ADAPTERS, "shaders"]),
                         help="select a graphics host family with --package gfx (repeatable)")
     parser.add_argument("--package", action="append", choices=sorted(SELECTABLE))
-    parser.add_argument("--with-hosts", action="store_true", help="include Rapier, Detour, browser navigation, platform, audio and graphics adapter sources")
+    parser.add_argument("--with-hosts", action="store_true", help="include Rapier, browser navigation, platform, audio and graphics adapter sources")
     parser.add_argument("--with-extras", action="store_true", help="include independently selectable clock, action, replay, inspector and world helpers")
     args = parser.parse_args()
     if (args.with_hosts or args.with_extras) and (args.install or args.audit or args.inventory):

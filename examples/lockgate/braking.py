@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright
 
 folder = Path(__file__).resolve().parents[2] / "target/lockgate"
 run = c.CDLL(str(folder / "run.so")).lockgate_braking
-run.argtypes = [c.c_uint32, c.c_float, c.c_float, c.c_uint32, c.c_uint32, c.c_uint32, c.c_void_p, c.c_size_t]
+run.argtypes = [c.c_float, c.c_float, c.c_uint32, c.c_uint32, c.c_uint32, c.c_void_p, c.c_size_t]
 run.restype = c.c_bool
 
 
@@ -21,7 +21,7 @@ def native(args):
     reference = None
     for _ in range(5):
         start = perf_counter()
-        assert run(0, *args, stats, 17)
+        assert run(*args, stats, 17)
         times.append((perf_counter() - start) * 1000)
         if reference is None:
             reference = list(stats)
@@ -54,13 +54,13 @@ def verify(args, result, outcome):
 
 def throughput(page, pose):
     batch = c.CDLL(str(folder / "run.so")).lockgate_replans
-    batch.argtypes = [c.c_uint32, c.c_float, c.c_uint32]
+    batch.argtypes = [c.c_float, c.c_uint32]
     batch.restype = c.c_bool
-    assert not batch(0, pose, 513) and not batch(0, 14, 1)
+    assert not batch(pose, 513) and not batch(14, 1)
     times = []
     for _ in range(7):
         start = perf_counter()
-        assert batch(0, pose, 512)
+        assert batch(pose, 512)
         times.append(perf_counter()-start)
     web = page.evaluate("pose=>burst(pose)", pose)
     print("replans/s native/web", round(512/median(times)), round(512000/web))
@@ -75,14 +75,13 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
     page.evaluate("""async () => {
       const {create}=await import("./engine.mjs");
       const engine=await create();
-      const {api,key,alloc}=engine, out=alloc(17);
-      window.release=engine.close;
+      const {api,alloc}=engine, out=alloc(17);
       window.burst=pose=>{
         const times=[];
-        if(api.lockgate_replans(key,pose,513)||api.lockgate_replans(key,14,1))throw Error("bounds");
+        if(api.lockgate_replans(pose,513)||api.lockgate_replans(14,1))throw Error("bounds");
         for(let i=0;i<7;i++){
           const start=performance.now();
-          if(!api.lockgate_replans(key,pose,512))throw Error("replan");
+          if(!api.lockgate_replans(pose,512))throw Error("replan");
           times.push(performance.now()-start);
         }
         return times.sort((a,b)=>a-b)[3];
@@ -92,7 +91,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         let reference;
         for(let i=0;i<5;i++){
           const start=performance.now();
-          if(!api.lockgate_braking(key,...args,out,17))throw Error("braking");
+          if(!api.lockgate_braking(...args,out,17))throw Error("braking");
           times.push(performance.now()-start);
           const stats=new Float32Array(api.memory.buffer,out,17);
           reference??=[...stats];
@@ -116,6 +115,5 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         assert all(abs(a-b) < .001 for a,b in zip(ref, web, strict=True)), (ref, web)
         print(args, outcome, [round(x, 5) for x in ref], "ms", round(ms, 3), round(web_ms, 3), flush=True)
     throughput(page, ref[16])
-    page.evaluate("()=>release()")
     browser.close()
     server.shutdown()

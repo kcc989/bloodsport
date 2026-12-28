@@ -2,7 +2,6 @@
 namespace physics
 
 /// A cloud of points with a rubber sheet around it, grown by a radius.
-@derive(Clone)
 priv struct Cloud { points: Vec<bbox3d.Vec3> = [], radius: f32 = 0.0 }
 
 priv fn Cloud.proxy(c: Cloud) -> bbox3d.ShapeProxy from { c } { bbox3d.ShapeProxy.new(c.points[..], c.radius) }

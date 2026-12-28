@@ -2,7 +2,7 @@ namespace motion_demo
 
 // Fixture-specific sampling. Only the verified KayKit export has this node layout.
 priv fn probe(w:physics.World,asset:bloodshot.SkinAsset,mut out:[f32])
-    -> bool needs { physics.Solver } fails { std.NotFound,animation.SkinError } {
+    -> bool fails { std.NotFound,animation.SkinError } {
     if asset.nodes.len()!=57 { return false }
     let model = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
     let bindings = Vec.with_capacity<physical_pose.Binding>(9)
@@ -50,13 +50,11 @@ priv fn probe(w:physics.World,asset:bloodshot.SkinAsset,mut out:[f32])
 @export("knight_probe")
 pub fn knight_probe(data:[u8],mut out:[f32]) -> u32 {
     if out.len()!=36 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let asset = bloodshot.read_skin(data,50,0,.Some(0))?
-            let w = physics.World.create(physics.Vector {}).get()?
-            let ok = try { probe(w,asset,mut out)? } catch { _ => false }
-            if !w.close() || !ok { return 0 }
-            9u32
-        } catch { _ => 0u32 }
-    }
+    try {
+        let asset = bloodshot.read_skin(data,50,0,.Some(0))?
+        let w = physics.World.create(physics.Vector {}).get()?
+        let ok = try { probe(w,asset,mut out)? } catch { _ => false }
+        if !w.close() || !ok { return 0 }
+        9u32
+    } catch { _ => 0u32 }
 }

@@ -5,7 +5,7 @@ priv fn band() -> physics.Description {
         shape:.Box { half:physics.Vector { x:2.5,y:1.0,z:25.0 } } }
 }
 
-priv fn lanes(w:physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn lanes(w:physics.World) -> bool fails { std.NotFound } {
     let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:4.0,y:-0.2 },
         shape:.Box { half:physics.Vector { x:5.0,y:0.2,z:25.0 } },material:physics.Material { friction:0.0 } }).get()?
     let _ = w.add(band()).get()?
@@ -31,7 +31,7 @@ priv fn pack_tick(t:physics.PairTick,mut out:[u32],k:u64) {
     out[k+8]=if t.mismatch { 1u32 } else { 0u32 }
 }
 
-priv fn playback(w:physics.World,mode:u32,mut out:[u32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn playback(w:physics.World,mode:u32,mut out:[u32]) -> u32 fails { std.NotFound } {
     let start = if mode==3 { 3u32 } else { 0u32 }
     let limits = if mode==2 { physics.HistoryLimits { frames:6,edges:5,events:3 } }
         else { physics.HistoryLimits { frames:9,edges:128,events:128 } }
@@ -81,7 +81,7 @@ priv fn playback(w:physics.World,mode:u32,mut out:[u32]) -> u32 needs { physics.
     18+42*t.len().to_u32()
 }
 
-priv fn record_lanes(w:physics.World,mode:u32,mut out:[u32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn record_lanes(w:physics.World,mode:u32,mut out:[u32]) -> u32 fails { std.NotFound } {
     if !lanes(w)? { return 0 }
     if mode!=3 { return playback(w,mode,mut out)? }
     for _ in 0u32..3u32 { if !w.step(0.1,16) { return 0 } }
@@ -95,44 +95,38 @@ priv fn record_lanes(w:physics.World,mode:u32,mut out:[u32]) -> u32 needs { phys
 @export("timeline_run")
 pub fn timeline_run(mode:u32,mut out:[u32]) -> u32 {
     if mode>5 || out.len()!=396 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
-            let n = try { record_lanes(w,mode,mut out)? } catch { _ => 0u32 }
-            if !w.close() { return 0 }
-            n
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
+        let n = try { record_lanes(w,mode,mut out)? } catch { _ => 0u32 }
+        if !w.close() { return 0 }
+        n
+    } catch { _ => 0u32 }
 }
 
 // Freeze frame four outside the timing loop. Close with network_close.
 @export("timeline_open")
 pub fn timeline_open() -> u32 {
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
-            let ok = try { lanes(w)? } catch { _ => false }
-            for _ in 0u32..4u32 { ok=ok && w.step(0.1,16) }
-            if !ok {
-                let _ = w.close()
-                return 0
-            }
-            w.host_token()
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
+        let ok = try { lanes(w)? } catch { _ => false }
+        for _ in 0u32..4u32 { ok=ok && w.step(0.1,16) }
+        if !ok {
+            let _ = w.close()
+            return 0
+        }
+        w.host_token()
+    } catch { _ => 0u32 }
 }
 
 @export("timeline_sample")
 pub fn timeline_sample(id:u32) -> u32 {
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.from_host_token(id).get()?
-            for _ in 0u32..100u32 {
-                let t = w.timeline(physics.HistoryLimits { frames:1,edges:128,events:128 }).get()?
-                let info = t.record(w).get()?
-                if info.frame!=4 || info.missing_events!=0 || info.missing_edges!=0 { return 0 }
-            }
-            100u32
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.from_host_token(id).get()?
+        for _ in 0u32..100u32 {
+            let t = w.timeline(physics.HistoryLimits { frames:1,edges:128,events:128 }).get()?
+            let info = t.record(w).get()?
+            if info.frame!=4 || info.missing_events!=0 || info.missing_edges!=0 { return 0 }
+        }
+        100u32
+    } catch { _ => 0u32 }
 }

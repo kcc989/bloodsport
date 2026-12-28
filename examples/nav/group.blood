@@ -3,7 +3,7 @@ namespace nav_demo
 /// The application owns the snapshot. No participant observes another one's
 /// partially updated position. The benchmark uses the same code on both targets.
 @export("bs_disc_step")
-pub fn step(mut actors: [bloodsport.nav.Motion]) -> bool needs { bloodsport.nav.Detour } {
+pub fn step(mut actors: [bloodsport.nav.Motion]) -> bool {
     if actors.len() < 2 || actors.len() > 64 { return false }
     let others = Vec.filled(actors.len()-1, actors[0])
     let suggested = Vec.filled(actors.len(), actors[0].velocity)

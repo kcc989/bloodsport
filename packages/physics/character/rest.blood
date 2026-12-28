@@ -17,7 +17,7 @@ priv fn stable(g:physics.Ground, expected:physics.Collider, up:physics.Vector, s
 /// Try one gravity-free tick at rest on a caller-selected support.
 /// Otherwise return the ordinary advance, including any requested carry.
 pub fn advance_rest(w:physics.World,shape:physics.Capsule,state:State,input:Intent,
-    seconds:f32,reach:f32,expected:physics.Collider) -> Option<RestFeedback> needs { physics.Solver } {
+    seconds:f32,reach:f32,expected:physics.Collider) -> Option<RestFeedback> {
     try {
         let u = direction(shape.up).get()?
         if still(state.velocity) && still(input.acceleration) && still(input.root_delta)

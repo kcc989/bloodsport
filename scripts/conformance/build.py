@@ -41,8 +41,6 @@ def build(app, project, archive):
     steering = profile == "steering"
     if steering and set(config["packages"]) != {"physics", "bloodsport.nav"}:
         raise ValueError("steering requires physics and bloodsport.nav only")
-    if not steering and "bloodsport.nav" in config["packages"]:
-        raise ValueError("select the steering profile to build the Detour WASM host")
     if not steering and "gfx" not in config["packages"]:
         raise ValueError("the trace requires gfx")
     project.mkdir()
@@ -67,7 +65,7 @@ def build(app, project, archive):
         choices.extend(["--gfx-adapter", profile])
     members = json.loads(subprocess.check_output([*installer, archive, "--install", sdk, *choices]))
     lock = json.loads((sdk / "sdk.lock.json").read_text())
-    required_hosts = {"physics", "bloodsport.nav", "gfx"}.intersection(config["packages"])
+    required_hosts = {"physics", "gfx"}.intersection(config["packages"])
     if not required_hosts <= lock.get("hosts", {}).keys():
         raise ValueError("build the source kit with --with-hosts")
     run(*installer, archive, "--audit", sdk, *choices, stdout=subprocess.DEVNULL)

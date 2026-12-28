@@ -1,6 +1,6 @@
 namespace drop_demo
 
-priv fn geometry(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn geometry(w: physics.World) -> bool fails { std.NotFound } {
     let floor = w.add(physics.Description {
         motion: .Fixed
         shape: .Heightfield { rows: 2, columns: 3, heights: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], scale: physics.Vector { x: 8.0, y: 1.0, z: 8.0 } }
@@ -56,28 +56,26 @@ priv fn geometry(w: physics.World) -> bool needs { physics.Solver } fails { std.
 // adjacent terrain types and one falling body above each.
 @export("terrain_test")
 pub fn terrain_test(data: [u8]) -> u32 {
-    provide { physics.Solver } {
-        try {
-            let graph = physics.SceneGraph.decode(data).get()?
-            if graph.bodies.len() != 4 || graph.joints.len() != 0 { return 0 }
-            let world = graph.instantiate().get()?
-            let ok = try {
-                let mesh = world.body_at(0).get()?
-                let field = world.body_at(1).get()?
-                let ball = world.body_at(2).get()?
-                let cube = world.body_at(3).get()?
-                world.collider(mesh).get()?.kind == .Mesh && world.collider(field).get()?.kind == .Heightfield &&
-                    world.step(2.0, 120) && world.pair(ball,mesh) == .Contact && world.pair(cube,field) == .Contact &&
-                    std.f32.abs(world.position(ball).get()?.y - 0.3) < 0.02 &&
-                    std.f32.abs(world.position(cube).get()?.y - 0.45) < 0.02
-            } catch { std.NotFound {} => false }
-            if !world.close() || !ok { return 0 }
-            1u32
-        } catch { std.NotFound {} => 0u32 }
-    }
+    try {
+        let graph = physics.SceneGraph.decode(data).get()?
+        if graph.bodies.len() != 4 || graph.joints.len() != 0 { return 0 }
+        let world = graph.instantiate().get()?
+        let ok = try {
+            let mesh = world.body_at(0).get()?
+            let field = world.body_at(1).get()?
+            let ball = world.body_at(2).get()?
+            let cube = world.body_at(3).get()?
+            world.collider(mesh).get()?.kind == .Mesh && world.collider(field).get()?.kind == .Heightfield &&
+                world.step(2.0, 120) && world.pair(ball,mesh) == .Contact && world.pair(cube,field) == .Contact &&
+                std.f32.abs(world.position(ball).get()?.y - 0.3) < 0.02 &&
+                std.f32.abs(world.position(cube).get()?.y - 0.45) < 0.02
+        } catch { std.NotFound {} => false }
+        if !world.close() || !ok { return 0 }
+        1u32
+    } catch { std.NotFound {} => 0u32 }
 }
 
-priv fn shared_shape(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn shared_shape(w: physics.World) -> bool fails { std.NotFound } {
     let item = w.store_shape(.Convex { points: [
         physics.Vector {}, physics.Vector { x: 2.0 }, physics.Vector { y: 1.0 }, physics.Vector { z: 1.0 }
     ] }).get()?

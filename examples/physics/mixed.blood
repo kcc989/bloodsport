@@ -7,7 +7,7 @@ priv struct Mixed {
 }
 
 /// Thirty-two driven capsule and ball pairs above thirty-two conveyor loads.
-priv fn make_mixed(w: physics.World) -> Mixed needs { physics.Solver } fails { std.NotFound } {
+priv fn make_mixed(w: physics.World) -> Mixed fails { std.NotFound } {
     let floor = w.add(physics.Description { motion: .Fixed, position: physics.Vector { y: -0.5 },
         shape: .Box { half: physics.Vector { x: 80.0, y: 0.5, z: 8.0 } } }).get()?
     let surface = w.collider_at(floor,0).get()?
@@ -33,7 +33,7 @@ priv fn make_mixed(w: physics.World) -> Mixed needs { physics.Solver } fails { s
     Mixed { motors: move motors, boxes: move boxes, floor }
 }
 
-priv fn mixed_frame(w: physics.World, scene: Mixed, frame: u64) needs { physics.Solver } fails { std.NotFound } {
+priv fn mixed_frame(w: physics.World, scene: Mixed, frame: u64) fails { std.NotFound } {
     let speed = if (frame/20)%2 == 0 { 1.4f32 } else { -1.4f32 }
     let accepted = [false;32]
     assert w.set_motors(scene.motors,.Velocity { speed, gain:40.0, maximum:10.0 },mut accepted)

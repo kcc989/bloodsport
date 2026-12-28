@@ -2,10 +2,10 @@
 /// The caller supplies the two intermediate foot positions and can cancel
 /// before the first movement. Force is only for physical negative controls.
 @export("lockgate_connector")
-pub fn connector(key:u32,radius:f32,height:f32,via:[f32],force:u32,repeats:u32,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+pub fn connector(radius:f32,height:f32,via:[f32],force:u32,repeats:u32,mut stats:[f32]) -> bool needs {physics.Solver} {
     if stats.len()!=12 || (via.len()!=6 && via.len()!=12) || repeats==0 || repeats>1000 || force>1 {return false}
     for i in 0..stats.len() {stats[i]=0.0}
-    let .Some(r)=paths(key) else {return false}
+    let .Some(r)=paths() else {return false}
     defer {close(r)}
     if !plan(mut r,at(12.0,5.0),at(20.0,5.0)) {return false}
     let link=passage(r)
@@ -108,24 +108,24 @@ priv fn forecast(w:physics.World,gate:physics.Body,p:physics.Vector,s:bloodsport
 }
 
 @export("lockgate_moving")
-pub fn moving(key:u32,speed:f32,predicted:f32,horizon:u32,interval:u32,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+pub fn moving(speed:f32,predicted:f32,horizon:u32,interval:u32,mut stats:[f32]) -> bool needs {physics.Solver} {
     if !(speed>=2.0 && speed<=20.0 && predicted>=0.0 && predicted<=20.0) ||
         horizon==0 || horizon>25 || interval>50 || stats.len()!=12 {return false}
     let none:Vec<f32>=[]
-    crossing(key,speed,predicted,horizon,interval,0.0,0.0,0,none,false,.None,mut stats)
+    crossing(speed,predicted,horizon,interval,0.0,0.0,0,none,false,.None,mut stats)
 }
 
 @export("lockgate_braking")
-pub fn braking(key:u32,cap:f32,accel:f32,horizon:u32,interval:u32,cancel:u32,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+pub fn braking(cap:f32,accel:f32,horizon:u32,interval:u32,cancel:u32,mut stats:[f32]) -> bool needs {physics.Solver} {
     if !(cap>=1.5 && cap<=2.5 && accel>=1.0 && accel<=12.0) || cancel>1 ||
         horizon==0 || horizon>50 || interval==0 || interval>50 || stats.len()!=17 {return false}
     let none:Vec<f32>=[]
-    crossing(key,3.0,0.0,horizon,interval,cap,accel,cancel,none,false,.None,mut stats)
+    crossing(3.0,0.0,horizon,interval,cap,accel,cancel,none,false,.None,mut stats)
 }
 
-priv fn crossing(key:u32,initial_offset:f32,predicted:f32,horizon:u32,interval:u32,cap:f32,accel:f32,cancel:u32,choices:[f32],force:bool,check:Option<Recheck>,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+priv fn crossing(initial_offset:f32,predicted:f32,horizon:u32,interval:u32,cap:f32,accel:f32,cancel:u32,choices:[f32],force:bool,check:Option<Recheck>,mut stats:[f32]) -> bool needs {physics.Solver} {
     for i in 0..stats.len() {stats[i]=0.0}
-    let .Some(r)=paths(key) else {return false}
+    let .Some(r)=paths() else {return false}
     defer {close(r)}
     if !plan(mut r,at(12.0,5.0),at(20.0,5.0)) {return false}
     let link=passage(r)
@@ -210,7 +210,7 @@ priv fn arrive(dx:f32,accel:f32) -> f32 {
 // Caller phases: cruise, brake, retreat to entry, wait, restart.
 priv fn recover_crossing(mut r:Routes,w:physics.World,body:physics.Body,floor:physics.Body,gate:physics.Body,
                          s:bloodsport.nav.CapsuleSweep,limits:bloodsport.nav.SpeedLimits,horizon:u32,
-                         interval:u32,cancel:u32,rear:Option<physics.Body>,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+                         interval:u32,cancel:u32,rear:Option<physics.Body>,mut stats:[f32]) -> bool needs {physics.Solver} {
     let link=passage(r)
     let phase=0u32
     let brake_x=0.0f32
@@ -289,9 +289,9 @@ priv fn recover_crossing(mut r:Routes,w:physics.World,body:physics.Body,floor:ph
 // Replay the same recovery request after retreat, without physics steps.
 // Keep at most one live handle and cap the scratch list of retired IDs.
 @export("lockgate_replans")
-pub fn replans(key:u32,x:f32,count:u32) -> bool needs {bloodsport.nav.Detour ROUTE} {
+pub fn replans(x:f32,count:u32) -> bool {
     if count==0 || count>512 || !((x-13.0).abs()<0.002) {return false}
-    let .Some(r)=paths(key) else {return false}
+    let .Some(r)=paths() else {return false}
     defer {close(r)}
     let pose=at(x,5.0)
     for i in 0u64..count.to_u64() {
@@ -306,11 +306,11 @@ pub fn replans(key:u32,x:f32,count:u32) -> bool needs {bloodsport.nav.Detour ROU
 // The caller supplies ordered Z offsets, a cast budget and the number of
 // ticks for which the rear actor and side obstacles will remain stationary.
 @export("lockgate_retreat")
-pub fn blocked_exit(key:u32,coverage:u32,budget:u32,walls:u32,force:u32,choices:[f32],mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+pub fn blocked_exit(coverage:u32,budget:u32,walls:u32,force:u32,choices:[f32],mut stats:[f32]) -> bool needs {physics.Solver} {
     if choices.len()==0 || choices.len()>8 || stats.len()!=14 || budget>24 || walls>3 {return false}
     if force>1 || (force==1 && (choices.len()!=1 || choices[0]!=0.0)) {return false}
     for z in choices {if !(z.abs()<=1.18) {return false}}
-    crossing(key,3.0,0.0,coverage,budget,2.0,5.0,walls,choices,force==1,.None,mut stats)
+    crossing(3.0,0.0,coverage,budget,2.0,5.0,walls,choices,force==1,.None,mut stats)
 }
 
 priv enum Recovery {
@@ -351,7 +351,7 @@ priv fn select_retreat(w:physics.World,p:physics.Vector,s:bloodsport.nav.Capsule
 }
 
 priv fn retreat(mut r:Routes,w:physics.World,body:physics.Body,floor:physics.Body,gate:physics.Body,
-                s:bloodsport.nav.CapsuleSweep,coverage:u32,budget:u32,walls:u32,choices:[f32],force:bool,check:Option<Recheck>,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+                s:bloodsport.nav.CapsuleSweep,coverage:u32,budget:u32,walls:u32,choices:[f32],force:bool,check:Option<Recheck>,mut stats:[f32]) -> bool needs {physics.Solver} {
     let limits=bloodsport.nav.SpeedLimits {speed:2.0,acceleration:5.0}
     let .Some(rear)=w.add(physics.Description {
         motion:.Kinematic,position:physics.Vector {x:13.58,y:1.0,z:3.0},
@@ -449,11 +449,11 @@ priv struct Recheck {
 }
 
 @export("lockgate_divert")
-pub fn unexpected(key:u32,interval:u32,horizon:u32,deceleration:f32,retry:u32,observe:u32,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+pub fn unexpected(interval:u32,horizon:u32,deceleration:f32,retry:u32,observe:u32,mut stats:[f32]) -> bool needs {physics.Solver} {
     if stats.len()!=22 || retry>1 || observe>1 || interval>60 || horizon==0 || horizon>25 ||
         !(deceleration>=1.0 && deceleration<=5.0) {return false}
     let config=Recheck {interval,horizon,deceleration,retry:retry==1,observe:observe==1}
-    crossing(key,3.0,0.0,180,4,2.0,5.0,0,[0.0,-1.0],false,.Some(config),mut stats)
+    crossing(3.0,0.0,180,4,2.0,5.0,0,[0.0,-1.0],false,.Some(config),mut stats)
 }
 
 // The rear actor breaks its earlier stationary forecast five ticks into

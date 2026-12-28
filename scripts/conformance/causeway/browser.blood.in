@@ -6,49 +6,6 @@ priv const REPLACEMENT_BYTES:u64=0
 priv extern service Transport {
     fn poll(tick:u32,mut packet:[u8]) -> i32 = "trip_poll"
     fn receive(generation:u64,tick:u32,offset:u32,mut out:[u8]) -> u32 = "trip_receive"
-    fn stream(key:u32,recipe:[u8],left:u32,changes:u32) -> u32 = "trip_stream"
-    fn tiles(key:u32) -> i32 = "trip_tiles"
-    fn rasterized(key:u32) -> i32 = "trip_rasterized"
-}
-
-@derive(Copy)
-pub struct Deck { key:u32 }
-
-@derive(Copy)
-pub struct Lane { key:u32, id:i32 }
-
-pub fn Deck.close(m:Deck) -> bool needs {nav_web.Browser} {
-    let mesh=nav_web.Mesh {key:m.key}
-    mesh.close()
-}
-
-pub fn Deck.tiles(m:Deck) -> i32 needs {Transport} {Transport.tiles(m.key)}
-pub fn Deck.rasterized(m:Deck) -> i32 needs {Transport} {Transport.rasterized(m.key)}
-pub fn Lane.close(path:Lane) -> bool needs {nav_web.Browser} {nav_web.Browser.forget(path.key,path.id)==1}
-
-priv fn window(current:Option<Deck>,recipe:[u8],left:u32,changes:u32) -> Option<Deck> needs {Transport} {
-    let previous=match current {.Some(m) => m.key, .None => 0u32}
-    let key=Transport.stream(previous,recipe,left,changes)
-    if key==0 {return .None}
-    .Some(Deck {key})
-}
-
-priv fn plan(m:Deck,start:bloodsport.nav.Position,end:bloodsport.nav.Position)
-    -> Option<Lane> needs {nav_web.Browser} {
-    let costs:Vec<f32>=[]
-    let id=nav_web.Browser.plan(m.key,65535,0,0.6,[start.x,start.y,start.z,end.x,end.y,end.z],costs)
-    if id<=0 {return .None}
-    .Some(Lane {key:m.key,id})
-}
-
-priv fn advance(path:Lane,here:bloodsport.nav.Position,mut out:[bloodsport.nav.Position])
-    -> i32 needs {nav_web.Browser} {
-    let points=[0.0f32;24]
-    let result=nav_web.Browser.follow(path.key,path.id,[here.x,here.y,here.z],mut points)
-    if result==2 {
-        out[1]=bloodsport.nav.Position {x:points[3],y:points[4],z:points[5]}
-    }
-    result
 }
 
 // The host suspends this call until an exact HTTP range arrives.

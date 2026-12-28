@@ -12,7 +12,7 @@ priv fn lift(i:u32,time:u32) -> f32 {
     0.32*t*t*(3.0-2.0*t)
 }
 
-priv fn populate(w:physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn populate(w:physics.World) -> bool fails { std.NotFound } {
     let rail = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:23.0,y:11.0 },
         shape:.Box { half:physics.Vector { x:26.0,y:0.05,z:0.1 } } }).get()?
     for y in [2.0f32,5.0f32,8.0f32] {
@@ -39,7 +39,7 @@ priv fn populate(w:physics.World) -> bool needs { physics.Solver } fails { std.N
     w.release_shape(cube)
 }
 
-priv fn bind_rig(w:physics.World) -> Rig needs { physics.Solver } fails { std.NotFound } {
+priv fn bind_rig(w:physics.World) -> Rig fails { std.NotFound } {
     let bodies = Vec.with_capacity<physics.Body>(268)
     let hinges = Vec.with_capacity<physics.Joint>(24)
     let keys = Vec.with_capacity<physics.PairKey>(24)
@@ -52,7 +52,7 @@ priv fn bind_rig(w:physics.World) -> Rig needs { physics.Solver } fails { std.No
     Rig { bodies:move bodies,hinges:move hinges,keys:move keys }
 }
 
-priv fn drive(w:physics.World,r:Rig,time:u32,mode:u32) -> bool needs { physics.Solver } {
+priv fn drive(w:physics.World,r:Rig,time:u32,mode:u32) -> bool {
     for i in 0u64..24u64 {
         if mode>=6 && time>120 && time<=480 { continue }
         // A triangular phase, eased to zero velocity at the ends.
@@ -71,7 +71,7 @@ priv fn equal3(a:physics.Vector,b:physics.Vector) -> bool {
 }
 
 priv fn same(w:physics.World,a:Rig,other:physics.World,b:Rig,row:physics.ContactFrame) -> bool
-    needs { physics.Solver } fails { std.NotFound } {
+    fails { std.NotFound } {
     for i in 0u64..a.bodies.len() {
         let x = w.capture(a.bodies[i]).get()?
         let y = other.capture(b.bodies[i]).get()?
@@ -96,7 +96,7 @@ priv fn same(w:physics.World,a:Rig,other:physics.World,b:Rig,row:physics.Contact
 }
 
 // Modes are local to the example. No solver defaults change in the SDK.
-priv fn tune(w:physics.World,r:Rig,mode:u32) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn tune(w:physics.World,r:Rig,mode:u32) -> bool fails { std.NotFound } {
     if mode==1 || mode==2 {
         return w.configure(physics.SolverSettings { iterations:if mode==1 { 2u32 } else { 8u32 } })
     }
@@ -119,7 +119,7 @@ priv fn tune(w:physics.World,r:Rig,mode:u32) -> bool needs { physics.Solver } fa
 }
 
 // Transform the arm's local (0,0.4,0) anchor and compare to the fixed pivot.
-priv fn anchor_error(w:physics.World,r:Rig) -> f32 needs { physics.Solver } fails { std.NotFound } {
+priv fn anchor_error(w:physics.World,r:Rig) -> f32 fails { std.NotFound } {
     let worst = 0.0f32
     for i in 0u64..24u64 {
         let arm = w.capture(r.bodies[14+11*i]).get()?

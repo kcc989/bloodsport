@@ -19,7 +19,6 @@ priv struct BodyRow {
     target: Option<bbox3d.WorldTransform> = .None
 }
 
-@derive(Clone)
 priv struct ColliderRow {
     token: u64
     body: u32

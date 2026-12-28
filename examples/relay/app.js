@@ -1,6 +1,3 @@
-import {init} from "recast-navigation";
-import {generateSoloNavMesh} from "@recast-navigation/generators";
-import {navigationHost} from "./host.mjs";
 import {attach, Kind} from "./host.js";
 import {litTarget} from "./lit.js";
 import {play} from "./output.mjs";
@@ -38,33 +35,16 @@ function close(error) {
   label.textContent = error?.message || "Closed";
 }
 
-// Three walkable strips form the course. Both stations sit in the back row.
-async function route() {
-  await init();
-  const xyz = [], triangles = [];
-  for (const [x,z,w,d] of [[0,0,4,6],[8,0,4,6],[0,6,12,4]]) {
-    const i = xyz.length / 3;
-    xyz.push(x,0,z, x,0,z+d, x+w,0,z+d, x+w,0,z);
-    triangles.push(i,i+1,i+2,i,i+2,i+3);
-  }
-  const host = navigationHost(() => nav.memory);
-  const nav = await load("./nav.wasm", {env:host.imports});
-  const baked = generateSoloNavMesh(xyz, triangles, {cs:0.25,ch:0.125,walkableRadius:1,
-    walkableHeight:4,walkableClimb:1,minRegionArea:0,mergeRegionArea:0,maxSimplificationError:0.1});
-  requireOk(baked.success, "Route bake failed");
-  const key = host.adopt(baked.navMesh);
-  const ptr = nav.blood_alloc(408,16) >>> 0;
+// The application module bakes the course and returns XZ corners.
+function route(app) {
+  const ptr = app.blood_alloc(256,16) >>> 0;
+  requireOk(ptr, "Navigation allocation failed");
   try {
-    requireOk(ptr, "Navigation allocation failed");
-    new Float32Array(nav.memory.buffer,ptr,6).set([2,0,2,10,0,2]);
-    const n = nav.bs_web_nav_query(key,1,0,1,ptr,6,ptr+24,96);
-    requireOk(n >= 2 && n <= 32, "Route unavailable");
-    const values = new Float32Array(nav.memory.buffer,ptr+24,n*3);
-    return Array.from({length:n}, (_,i) => [(values[3*i]-6)*0.36,(values[3*i+2]-4)*0.36]);
-  } finally {
-    nav.bs_web_nav_close(key);
-    if (ptr) nav.blood_free(ptr,408);
-  }
+    const n = app.relay_route(ptr,64);
+    requireOk(n >= 2, "Route unavailable");
+    const values = new Float32Array(app.memory.buffer,ptr,n*2);
+    return Array.from({length:n}, (_,i) => [values[2*i],values[2*i+1]]);
+  } finally { app.blood_free(ptr,256); }
 }
 
 // Receiver triangles share the rig's depth and shadow passes.
@@ -114,10 +94,10 @@ async function sound() {
 }
 
 async function start() {
-  const points = await route();
   const solver = await load("./solver.wasm");
   app = await load("./mission.wasm", {env:solver});
   requireOk(app.relay_abi() === 65536, "Unsupported relay ABI");
+  const points = route(app);
   const adapter = await navigator.gpu?.requestAdapter();
   requireOk(adapter, "WebGPU unavailable");
   device = await adapter.requestDevice();

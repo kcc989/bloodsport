@@ -19,7 +19,7 @@ priv fn impact(x:f32, mut pcm:[f32]) -> bool {
 
 // 120 fixed steps on one input tape. The caller decides when to run it.
 priv fn run(w:physics.World,keys:[u8],mut rows:[f32],mut pcm:[f32]) -> u32
-    needs { physics.Solver } fails { std.NotFound } {
+    fails { std.NotFound } {
     let floor=w.add(physics.Description {motion:.Fixed,shape:.Box {half:physics.Vector {x:4.0,y:0.2,z:2.0}},
         position:physics.Vector {y:-0.2}}).get()?
     let body=w.add(physics.Description {motion:.Dynamic,shape:.Ball {radius:0.2},
@@ -72,10 +72,8 @@ priv fn run(w:physics.World,keys:[u8],mut rows:[f32],mut pcm:[f32]) -> u32
 @export("studio_motion")
 pub fn motion(keys:[u8],mut rows:[f32],mut pcm:[f32]) -> u32 {
     if keys.len!=120 || rows.len!=1440 || pcm.len!=9600 { return 0 }
-    provide { physics.Solver } {
-        let .Some(w)=physics.World.create(physics.Vector {y:-9.81}) else { return 0 }
-        let n=try { run(w,keys,mut rows,mut pcm)? } catch { _=>0u32 }
-        if !w.close() { return 0 }
-        n
-    }
+    let .Some(w)=physics.World.create(physics.Vector {y:-9.81}) else { return 0 }
+    let n=try { run(w,keys,mut rows,mut pcm)? } catch { _=>0u32 }
+    if !w.close() { return 0 }
+    n
 }

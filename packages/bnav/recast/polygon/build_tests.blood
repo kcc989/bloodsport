@@ -1,0 +1,213 @@
+// Adapted from RecastMesh.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+priv fn mesh_point(x: i32, z: i32) -> ContourVertex { ContourVertex { x, y: 1, z } }
+
+priv fn mesh_rectangle(width: i32, height: i32) -> Contour {
+    Contour {
+        verts: [mesh_point(0, 0), mesh_point(0, height), mesh_point(width, height), mesh_point(width, 0)]
+        reg: 12
+        area: 5
+    }
+}
+
+test "equal diagonals clip the first ear and link both triangles in upward winding" {
+    let contours: Vec<Contour> = [mesh_rectangle(4, 3)]
+    let mesh = build_poly_mesh(contours, BuildConfig { max_verts_per_poly: 3 }, 4, 3)?
+    assert mesh.verts.len() == 4
+    assert mesh.polys.len() == 2
+    assert mesh.polys[0].verts == [0, 1, 2]
+    assert mesh.polys[1].verts == [0, 2, 3]
+    assert mesh.polys[0].neighbors == [NULL_INDEX, NULL_INDEX, 1]
+    assert mesh.polys[1].neighbors == [0, NULL_INDEX, NULL_INDEX]
+    for poly in mesh.polys {
+        assert mesh_turn(mesh.verts[poly.verts[0]], mesh.verts[poly.verts[1]], mesh.verts[poly.verts[2]]) == -12
+        assert poly.reg == 12
+        assert poly.area == 5
+    }
+}
+
+test "a long rectangle merges without overflowing signed squared lengths and marks all tile sides" {
+    let contours: Vec<Contour> = [mesh_rectangle(65534, 16)]
+    let mesh = build_poly_mesh(contours, BuildConfig { border_size: 2 }, 65534, 16)?
+    assert mesh.polys.len() == 1
+    assert mesh.polys[0].verts == [0, 1, 2, 3]
+    assert mesh.polys[0].neighbors == [0x8000, 0x8001, 0x8002, 0x8003]
+    assert mesh.verts[2].x == 65534
+}
+
+test "a concave contour merges into convex pieces and preserves the missing corner" {
+    let contours: Vec<Contour> = [Contour {
+        verts: [mesh_point(0, 0), mesh_point(0, 6), mesh_point(2, 6), mesh_point(2, 2), mesh_point(6, 2), mesh_point(6, 0)]
+        reg: 2
+        area: 3
+    }]
+    let mesh = build_poly_mesh(contours, BuildConfig {}, 6, 6)?
+    assert mesh.polys.len() == 2
+    let twice_area = 0i64
+    for poly in mesh.polys {
+        assert poly.verts.len() == 4
+        for i in 0..4 {
+            let a = mesh.verts[poly.verts[i]]
+            let b = mesh.verts[poly.verts[(i + 1) % 4]]
+            let c = mesh.verts[poly.verts[(i + 2) % 4]]
+            assert mesh_turn(a, b, c) < 0
+            twice_area += a.z.to_i64() * b.x.to_i64() - b.z.to_i64() * a.x.to_i64()
+        }
+    }
+    assert twice_area == 40
+}
+
+test "neighbor contours share two voxels of height tolerance while layers three apart stay separate" {
+    let east = Contour {
+        verts: [mesh_point(2, 0), mesh_point(2, 3), mesh_point(4, 3), mesh_point(4, 0)]
+        reg: 14
+        area: 8
+    }
+    for v in mut east.verts { v.y = 3 }
+    let top = mesh_rectangle(2, 3)
+    for v in mut top.verts { v.y = 4 }
+    let contours: Vec<Contour> = [mesh_rectangle(2, 3), move east, move top]
+    let mesh = build_poly_mesh(contours, BuildConfig { border_size: 1 }, 4, 3)?
+    assert mesh.verts.len() == 10
+    assert mesh.verts[2].y == 1
+    assert mesh.polys.len() == 3
+    assert mesh.polys[0].neighbors == [0x8000, 0x8001, 1, 0x8003]
+    assert mesh.polys[1].neighbors == [0, 0x8001, 0x8002, 0x8003]
+    assert mesh.polys[1].area == 8
+    assert mesh.polys[1].reg == 14
+    assert mesh.polys[2].neighbors[2] == NULL_INDEX
+}
+
+test "a border flag on a duplicate vertex removes the fan and merges its mixed regions" {
+    let root = mesh_point(2, 0)
+    let marked = ContourVertex { x: 2, y: 2, z: 0, flags: BORDER_VERTEX }
+    let a = mesh_point(0, 0)
+    let b = mesh_point(0, 4)
+    let c = mesh_point(4, 4)
+    let d = mesh_point(4, 0)
+    let contours: Vec<Contour> = [
+        Contour { verts: [root, a, b], reg: 1, area: 7 },
+        Contour { verts: [marked, b, c], reg: 2, area: 8 },
+        Contour { verts: [root, c, d], reg: 3, area: 9 },
+    ]
+    let mesh = build_poly_mesh(contours, BuildConfig { border_size: 1 }, 4, 4)?
+    assert mesh.verts.len() == 4
+    assert mesh.polys.len() == 1
+    assert mesh.polys[0].verts == [0, 1, 2, 3]
+    assert mesh.polys[0].reg == 0
+    assert mesh.polys[0].area == 7
+    assert mesh.polys[0].neighbors == [0x8000, 0x8001, 0x8002, 0x8003]
+}
+
+test "a flagged triangle tip stays and its contour flags do not leak into the mesh" {
+    let tip = ContourVertex { x: 0, y: 1, z: 0, flags: BORDER_VERTEX | AREA_BORDER }
+    let contours: Vec<Contour> = [Contour { verts: [tip, mesh_point(0, 2), mesh_point(2, 0)], reg: 3, area: 6 }]
+    let mesh = build_poly_mesh(contours, BuildConfig {}, 2, 2)?
+    assert mesh.verts.len() == 3
+    assert mesh.verts[0].flags == 0
+    assert mesh.polys.len() == 1
+}
+
+test "short contours are skipped and the raw vertex limit applies before deduplication" {
+    let short: Vec<Contour> = [Contour { verts: [mesh_point(0, 0)], reg: 1, area: 1 }]
+    let mesh = build_poly_mesh(short, BuildConfig {}, 1, 1)?
+    assert mesh.verts.is_empty()
+    assert mesh.polys.is_empty()
+    let large: Vec<Contour> = [Contour { verts: Vec.filled<ContourVertex>(0xfffe, mesh_point(0, 0)), reg: 1, area: 1 }]
+    assert (try build_poly_mesh(large, BuildConfig {}, 1, 1)) is .Err(.LimitExceeded)
+}
+
+test "invalid quantized coordinates and excessive work fail before arithmetic can overflow" {
+    let bad = mesh_rectangle(4, 3)
+    bad.verts[0].x = std.i32.MIN
+    let contours: Vec<Contour> = [move bad]
+    assert (try build_poly_mesh(contours, BuildConfig {}, 4, 3)) is .Err(.InvalidContour)
+    assert (try build_poly_mesh(contours, BuildConfig {}, std.u64.MAX, 3)) is .Err(.LimitExceeded)
+    assert (try build_poly_mesh(contours, BuildConfig {}, 1025, 1024)) is .Err(.LimitExceeded)
+    let large: Vec<Contour> = [Contour { verts: Vec.filled<ContourVertex>(9000, mesh_point(0, 0)), reg: 1, area: 1 }]
+    assert (try build_poly_mesh(large, BuildConfig {}, 1, 1)) is .Err(.LimitExceeded)
+}
+
+test "a repeated bridge closes around a hole without filling it" {
+    let contours: Vec<Contour> = [Contour {
+        verts: [
+            mesh_point(0, 0), mesh_point(2, 2), mesh_point(6, 2), mesh_point(6, 6), mesh_point(2, 6),
+            mesh_point(2, 2), mesh_point(0, 0), mesh_point(0, 8), mesh_point(8, 8), mesh_point(8, 0),
+        ]
+        reg: 1
+        area: 7
+    }]
+    let mesh = build_poly_mesh(contours, BuildConfig {}, 8, 8)?
+    assert mesh.verts.len() == 8
+    assert mesh.polys.len() == 4
+    let twice_area = 0i64
+    let walls = 0u64
+    for poly in mesh.polys {
+        assert poly.verts.len() == 4
+        for i in 0..4 {
+            let a = mesh.verts[poly.verts[i]]
+            let b = mesh.verts[poly.verts[(i + 1) % 4]]
+            twice_area += a.z.to_i64() * b.x.to_i64() - b.z.to_i64() * a.x.to_i64()
+            if poly.neighbors[i] == NULL_INDEX { walls += 1 }
+        }
+    }
+    assert twice_area == 96
+    assert walls == 8
+}
+
+test "overlapping segments use Recast's loose diagonal scoring order" {
+    let verts = [mesh_point(i.to_i32(), 0) for i in 0..5]
+    let budget = MESH_WORK_LIMIT
+    let tris = triangulate_poly_ring(verts, mut budget)?
+    assert tris.len() == 3
+    assert tris[0] == [2, 3, 4]
+    assert tris[1] == [1, 2, 4]
+    assert tris[2] == [0, 1, 4]
+}
+
+test "disconnected fans retain their shared border vertex" {
+    let west = mesh_rectangle(2, 2)
+    west.verts[2].flags = BORDER_VERTEX
+    let east = Contour {
+        verts: [mesh_point(2, 2), mesh_point(2, 4), mesh_point(4, 4), mesh_point(4, 2)]
+        reg: 2
+        area: 7
+    }
+    let contours: Vec<Contour> = [move west, move east]
+    let mesh = build_poly_mesh(contours, BuildConfig {}, 4, 4)?
+    assert mesh.verts.len() == 7
+    assert mesh.polys.len() == 2
+    assert mesh.polys[0].verts[2] == mesh.polys[1].verts[0]
+    assert mesh.verts[2].flags == 0
+}
+
+priv fn mesh_hexagon(x: i32) -> Contour {
+    Contour {
+        verts: [
+            mesh_point(x, 1), mesh_point(x, 2), mesh_point(x + 1, 3),
+            mesh_point(x + 2, 2), mesh_point(x + 2, 1), mesh_point(x + 1, 0),
+        ]
+        reg: 1
+        area: 7
+    }
+}
+
+test "the longest shared edge merges first and the vertex limit stops further joins" {
+    let contours: Vec<Contour> = [mesh_hexagon(0)]
+    let limited = build_poly_mesh(contours, BuildConfig { max_verts_per_poly: 4 }, 2, 3)?
+    assert limited.polys.len() == 3
+    assert limited.polys[0].verts == [1, 2, 3]
+    assert limited.polys[1].verts == [4, 5, 0]
+    assert limited.polys[2].verts == [0, 1, 3, 4]
+    let full = build_poly_mesh(contours, BuildConfig {}, 2, 3)?
+    assert full.polys.len() == 1
+    assert full.polys[0].verts == [0, 1, 2, 3, 4, 5]
+}
+
+test "polygon indices cannot collide with portal sides" {
+    // Each hexagon produces four triangles, still well below the raw vertex limit.
+    let contours = [mesh_hexagon(i.to_i32() * 3) for i in 0..8193]
+    let config = BuildConfig { max_verts_per_poly: 3 }
+    assert (try build_poly_mesh(contours, config, 24579, 3)) is .Err(.LimitExceeded)
+}

@@ -1,0 +1,78 @@
+// Modified port of RecastFilter.cpp. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+priv fn span_ceiling(field: Heightfield, next: u64) -> i32 {
+    if next == NO_SPAN { 0xffff } else { field.spans[next].bottom }
+}
+
+priv fn filter_low_obstacles(mut field: Heightfield, climb: i32) {
+    for head in field.heads {
+        let index = head
+        let previous_area: u8 = 0
+        let previous_top: i32 = 0
+        while index != NO_SPAN {
+            let span = field.spans[index]
+            if span.area == 0 && previous_area != 0 && span.top - previous_top <= climb {
+                field.spans[index].area = previous_area
+            }
+            // Only an originally walkable span can promote the next obstacle.
+            previous_area = span.area
+            previous_top = span.top
+            index = span.next
+        }
+    }
+}
+
+priv fn is_ledge(field: Heightfield, column: u64, span: SolidSpan, height: i32, climb: i32) -> bool {
+    let floor = span.top
+    let ceiling = span_ceiling(field, span.next)
+    let lowest = floor
+    let highest = floor
+    for direction in 0..4 {
+        let neighbor = adjacent_column(column, direction, field.width, field.height)
+        if neighbor == NO_SPAN { return true }
+
+        // Test the space under the first solid as well as each gap above it.
+        let index = field.heads[neighbor]
+        if std.num.min(ceiling, span_ceiling(field, index)) - floor >= height { return true }
+        while index != NO_SPAN {
+            let other = field.spans[index]
+            index = other.next
+            let top = std.num.min(ceiling, span_ceiling(field, index))
+            if top - std.num.max(floor, other.top) < height { continue }
+            let step = other.top - floor
+            if step < -climb { return true }
+            if step <= climb {
+                lowest = std.num.min(lowest, other.top)
+                highest = std.num.max(highest, other.top)
+            }
+        }
+    }
+    highest - lowest > climb
+}
+
+priv fn filter_ledges(mut field: Heightfield, height: i32, climb: i32) {
+    for column in 0..field.heads.len() {
+        let index = field.heads[column]
+        while index != NO_SPAN {
+            let span = field.spans[index]
+            if span.area != 0 && is_ledge(field, column, span, height, climb) {
+                field.spans[index].area = 0
+            }
+            index = span.next
+        }
+    }
+}
+
+priv fn filter_low_height(mut field: Heightfield, height: i32) {
+    for head in field.heads {
+        let index = head
+        while index != NO_SPAN {
+            let span = field.spans[index]
+            if span_ceiling(field, span.next) - span.top < height {
+                field.spans[index].area = 0
+            }
+            index = span.next
+        }
+    }
+}

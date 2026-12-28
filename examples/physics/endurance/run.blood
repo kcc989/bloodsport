@@ -3,7 +3,7 @@ namespace endurance
 // Second half uses a rekeyed checkpoint, with application time retained by the caller.
 priv fn phase(w:physics.World,a:Rig,other:physics.World,mode:u32,begin:u32,end:u32,
     mut history:physics.ContactTimeline,mut sparse:physics.ContactTimeline,mut out:[u32])
-    -> u32 needs { physics.Solver } fails { std.NotFound } {
+    -> u32 fails { std.NotFound } {
     let b = bind_rig(other)?
     if begin==0 {
         if !tune(w,a,mode)? || !tune(other,b,mode)? { return 0 }
@@ -89,7 +89,7 @@ priv fn phase(w:physics.World,a:Rig,other:physics.World,mode:u32,begin:u32,end:u
     0xffffffffu32
 }
 
-priv fn run(w:physics.World,count:u32,mode:u32,mut out:[u32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn run(w:physics.World,count:u32,mode:u32,mut out:[u32]) -> u32 fails { std.NotFound } {
     if !populate(w)? { return 0 }
     let a = bind_rig(w)?
     let first = physics.World.create(physics.Vector { y:-9.81 }).get()?
@@ -111,14 +111,12 @@ priv fn run(w:physics.World,count:u32,mode:u32,mut out:[u32]) -> u32 needs { phy
 @export("endurance_profile")
 pub fn endurance_profile(count:u32,mode:u32,mut out:[u32]) -> u32 {
     if mode>7 || count<16 || count>4096 || count%16!=0 || out.len()!=16*count.to_u64() { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
-            let result = try { run(w,count,mode,mut out)? } catch { _ => 0u32 }
-            if !w.close() { return 0 }
-            result
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
+        let result = try { run(w,count,mode,mut out)? } catch { _ => 0u32 }
+        if !w.close() { return 0 }
+        result
+    } catch { _ => 0u32 }
 }
 
 // Keep the original 14-word consumer entry point for existing harnesses.

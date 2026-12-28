@@ -12,7 +12,7 @@ priv fn clip_once(v:physics.Vector,p:character.VelocityPlane) -> physics.Vector 
 
 // Capture three contact planes from a fixed approach. Evaluate independent
 // next-velocity proposals at this instant. No automatic solver feedback.
-priv fn corner(w:physics.World,speed:f32,scale:f32,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn corner(w:physics.World,speed:f32,scale:f32,mut out:[f32]) -> bool fails { std.NotFound } {
     let wall = physics.Shape.Box { half:physics.Vector { x:0.1,y:4.0,z:4.0 } }
     let side = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { x:-0.36 },shape:wall.clone() }).get()?
     let angle = w.add(physics.Description { motion:.Fixed,shape:wall }).get()?
@@ -66,12 +66,10 @@ priv fn corner(w:physics.World,speed:f32,scale:f32,mut out:[f32]) -> bool needs 
 @export("corner_sample")
 pub fn corner_sample(speed:f32,scale:f32,mut out:[f32]) -> u32 {
     if out.len()!=59 || !(speed>=0.0 && speed<=2.0 && scale>=0.0 && scale<=1.0) { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let ok = try { corner(w,speed,scale,mut out)? } catch { _ => false }
-            if !w.close() || !ok { return 0 }
-            1u32
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let ok = try { corner(w,speed,scale,mut out)? } catch { _ => false }
+        if !w.close() || !ok { return 0 }
+        1u32
+    } catch { _ => 0u32 }
 }

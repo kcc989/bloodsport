@@ -89,20 +89,7 @@ def session(app, manifest):
 
 def browser(recipe, manifest):
     from playwright.sync_api import sync_playwright
-    dist = "node_modules/@recast-navigation"
-    files = {
-        "core": f"{dist}/core/dist/index.mjs",
-        "generators": f"{dist}/generators/dist/index.mjs",
-        "wasm": f"{dist}/wasm/dist/recast-navigation.wasm-compat.js",
-    }
-    names = ["host.mjs", "recipe.mjs", "recipe-generator.mjs", "regions.mjs",
-             "solver.wasm", "regions.wasm"]
-    names.extend(f"{i}.bsc" for i in range(5))
-    files.update({name: name for name in names})
-    html = """<script type="importmap">{"imports":{
-      "recast-navigation":"/core","@recast-navigation/core":"/core",
-      "@recast-navigation/generators":"/generators","@recast-navigation/wasm":"/wasm"
-    }}</script>"""
+    names = ["regions.mjs", "solver.wasm", "regions.wasm", *(f"{i}.bsc" for i in range(5))]
 
     pending = {}
 
@@ -113,12 +100,12 @@ def browser(recipe, manifest):
             assert file in ("1.bsc", "2.bsc") and int(ticket) not in pending
             pending[int(ticket)] = route, Path(file)
         elif not key:
-            route.fulfill(body=html, content_type="text/html")
-        elif key in files:
+            route.fulfill(body="<!doctype html>", content_type="text/html")
+        elif key in names:
             mime = "application/wasm" if key.endswith(".wasm") else "text/javascript"
             if key.endswith(".bsc"):
                 mime = "application/octet-stream"
-            route.fulfill(body=Path(files[key]).read_bytes(), content_type=mime)
+            route.fulfill(body=Path(key).read_bytes(), content_type=mime)
         else:
             route.abort()
 

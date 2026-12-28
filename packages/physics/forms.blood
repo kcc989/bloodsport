@@ -20,7 +20,6 @@ priv fn unit_rotation(q: Rotation) -> Option<bbox3d.Quat> {
 
 priv fn is_plain(t: bbox3d.Transform) -> bool { t == bbox3d.Transform.IDENTITY }
 
-@derive(Clone)
 priv enum Piece {
     Ball { center: bbox3d.Vec3, radius: f32 }
     Capsule { capsule: bbox3d.Capsule }
@@ -28,7 +27,6 @@ priv enum Piece {
     Mesh { mesh: bbox3d.Mesh }
 }
 
-@derive(Clone)
 priv struct Form {
     kind: ShapeKind = .Ball
     /// In the order of the parts of a compound.

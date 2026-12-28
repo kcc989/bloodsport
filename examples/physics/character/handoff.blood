@@ -25,7 +25,7 @@ priv fn linkage() -> bloodshot.SkinAsset {
 priv fn vec3(v:physics.Vector) -> bloodshot.V3 { bloodshot.v3(v.x,v.y,v.z) }
 
 priv fn handoff(w:physics.World,hz:u32,tip:f32,mode:u32,mut out:[f32])
-    -> bool needs { physics.Solver } fails { std.NotFound,animation.SkinError } {
+    -> bool fails { std.NotFound,animation.SkinError } {
     if !w.configure(physics.SolverSettings { iterations:12 }) { return false }
     let origin = physics.Vector { x:0.4,y:3.0 }
     let model = animation.LocalPose { translation:vec3(origin) }
@@ -160,12 +160,10 @@ pub fn pose_trace(hz:u32,tip:f32,mut out:[f32]) -> u32 {
 pub fn recovery_trace(hz:u32,tip:f32,mode:u32,mut out:[f32]) -> u32 {
     let extra = if mode==0 { 0u64 } else { 2u64 }
     if mode>4 || (hz!=30 && hz!=60 && hz!=120) || !(tip>=0.5 && tip<=10.0) || out.len()!=64*hz.to_u64()+extra { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
-            let ok = try { handoff(w,hz,tip,mode,mut out)? } catch { _ => false }
-            if !w.close() || !ok { return 0 }
-            4*hz
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
+        let ok = try { handoff(w,hz,tip,mode,mut out)? } catch { _ => false }
+        if !w.close() || !ok { return 0 }
+        4*hz
+    } catch { _ => 0u32 }
 }

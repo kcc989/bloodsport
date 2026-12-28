@@ -2,40 +2,41 @@
 /// Shared intake benchmark. Exit sensors retire bodies before the link.
 /// Caller selects population and the mix between route and avoidance velocities.
 @export("lockgate_crowd")
-pub fn crowd(key:u32,count:u32,substeps:u32,blend:f32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
-    simulate_crowd(key,count,substeps,blend,0,0,0,0,mut stats)
+pub fn crowd(count:u32,substeps:u32,blend:f32,mut stats:[f32]) -> bool needs { physics.Solver } {
+    simulate_crowd(count,substeps,blend,0,.None,0,mut stats)
 }
 
 /// Interval between waves of four, in 40 ms simulation steps.
 @export("lockgate_bridge")
-pub fn bridge_run(key:u32,count:u32,substeps:u32,blend:f32,interval:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
+pub fn bridge_run(count:u32,substeps:u32,blend:f32,interval:u32,mut stats:[f32]) -> bool needs { physics.Solver } {
     if interval<4 || interval>40 { return false }
-    simulate_crowd(key,count,substeps,blend,interval.to_u64(),0,0,0,mut stats)
+    simulate_crowd(count,substeps,blend,interval.to_u64(),.None,0,mut stats)
 }
 
 /// Stop admissions at step 200. Drain all previously admitted crossings,
 /// retire the old mesh at step 340, then replan against link 72.
 @export("lockgate_recover")
-pub fn recover(key:u32,replacement:u32,count:u32,bonus:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
-    if replacement==0 || replacement==key || bonus>100 || stats.len()!=33 { return false }
-    simulate_crowd(key,count,8,0.45,4,replacement,bonus.to_u64(),0,mut stats)
+pub fn recover(count:u32,bonus:u32,mut stats:[f32]) -> bool needs { physics.Solver } {
+    if bonus>100 || stats.len()!=33 { return false }
+    simulate_crowd(count,8,0.45,4,.Some(bonus.to_u64()),0,mut stats)
 }
 
 /// Same scenario as recovery. Policy changes only after the mesh swap.
 @export("lockgate_dispatch")
-pub fn dispatch(key:u32,replacement:u32,count:u32,bonus:u32,mode:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
-    if replacement==0 || replacement==key || bonus>100 || mode>1 || stats.len()!=33 { return false }
-    simulate_crowd(key,count,8,0.45,4,replacement,bonus.to_u64(),mode,mut stats)
+pub fn dispatch(count:u32,bonus:u32,mode:u32,mut stats:[f32]) -> bool needs { physics.Solver } {
+    if bonus>100 || mode>1 || stats.len()!=33 { return false }
+    simulate_crowd(count,8,0.45,4,.Some(bonus.to_u64()),mode,mut stats)
 }
 
-priv fn simulate_crowd(key:u32,count:u32,substeps:u32,blend:f32,interval:u64,replacement:u32,bonus:u64,mode:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
-    let recovering=replacement!=0
+priv fn simulate_crowd(count:u32,substeps:u32,blend:f32,interval:u64,recovery:Option<u64>,mode:u32,mut stats:[f32]) -> bool needs { physics.Solver } {
+    let recovering=recovery is .Some
+    let bonus=recovery ?? 0
     let crossing=interval!=0
     if substeps<1 || substeps>32 || count<2 || count>200 || !(blend>=0.0 && blend<=1.0) || stats.len()!=(if recovering {33u64} else if crossing {20u64} else {12u64}) { return false }
     let n=count.to_u64()
     let .Some(world)=physics.World.create(physics.Vector {y:if crossing {-9.81} else {0.0}}) else { return false }
     defer { let _=world.close() }
-    let .Some(routes)=paths(key) else { return false }
+    let .Some(routes)=paths() else { return false }
     defer { close(routes) }
     let .Some(wall)=solid(world,6.0,0.5,5.0,1.0,0.5,2.0) else { return false }
     let .Some(gate)=solid(world,11.0,0.5,5.0,0.1,0.5,5.0) else { return false }
@@ -109,7 +110,7 @@ priv fn simulate_crowd(key:u32,count:u32,substeps:u32,blend:f32,interval:u64,rep
         }
         if shut && acked==entered && drained_at==0 { drained_at=tick }
         if recovering && tick==340 {
-            if entered!=acked || acked!=arrived || !renew(mut routes,replacement) { return false }
+            if entered!=acked || acked!=arrived || !renew(mut routes) { return false }
             for j in 0..bodies.len() {
                 if done[j] { continue }
                 let .Some(pos)=world.position(bodies[j]) else { return false }

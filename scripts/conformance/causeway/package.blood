@@ -2,6 +2,6 @@ Package {
     name:"causeway"
     caps: [.Scheduler]
     test_caps: [.Scheduler]
-    deps:[Dep {name:"assets"}, Dep {name:"physics",caps: [.Scheduler]}, Dep {name:"bloodsport.nav",allow_ffi:true}]
+    deps:[Dep {name:"assets"}, Dep {name:"physics",caps: [.Scheduler]}, Dep {name:"bloodsport.nav"}]
     ffi:Ffi {symbols:["crossing","send","recv","usleep"]}
 }

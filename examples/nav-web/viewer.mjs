@@ -1,41 +1,27 @@
-import {init} from "recast-navigation";
-import {navigationHost} from "./host.mjs";
-import {recipeCache} from "./recipe.mjs";
-import {steeringHost} from "./steering.mjs";
+import {open} from "./client.mjs";
 
 const $=id=>document.getElementById(id);
 const canvas=document.querySelector("canvas"), ctx=canvas.getContext("2d");
 ctx.scale(60,60);
 const bytes=async url=>(await fetch(url)).arrayBuffer();
-await init();
-const host=navigationHost(()=>nav.memory);
-const steering=await steeringHost(await bytes("avoid.wasm"),()=>crowd.memory);
-async function load(url,env){
-  const {instance}=await WebAssembly.instantiate(await bytes(url),{env});
-  instance.exports.__wasm_call_ctors?.();
-  return instance.exports;
-}
-const nav=await load("nav.wasm",host.imports);
-const crowd=await load("group.wasm",steering.imports);
-const original=new Uint8Array(await bytes("court.bsn"));
-const cache=recipeCache();
-const alloc=size=>nav.blood_alloc(size,16)>>>0;
-const input=alloc(24), path=alloc(384), meta=alloc(384), costs=alloc(8), edges=alloc(32768);
+const nav=await open("nav.wasm"), api=nav.api, {alloc,floats,words}=nav;
+const crowd=(await WebAssembly.instantiate(await bytes("group.wasm"),{})).instance.exports;
+crowd.__wasm_call_ctors?.();
+const recipe=new Uint8Array(await bytes("court.bsn"));
+const input=alloc(24), path=alloc(384), meta=alloc(32*24), costs=alloc(8), edges=alloc(32768);
 const ptr=crowd.blood_alloc(6*28,16)>>>0;
 const actors=()=>new Float32Array(crowd.memory.buffer,ptr,42);
-const floats=(address,count)=>new Float32Array(nav.memory.buffer,address,count);
-const words=(address,count)=>new Uint32Array(nav.memory.buffer,address,count);
-let arrivals=0, key=0, count=0, mask=3, focus=0, paused=false, frame=0;
+let arrivals=0, key=nav.restore(recipe), changes=0, count=0, mask=3, focus=0, paused=false, frame=0;
 const goals=[], previous=new Float32Array(42);
 const corridors=new Int32Array(6);
 function drop(i){
-  if(corridors[i]>0)nav.bs_web_nav_forget_query(key,corridors[i]);
+  if(corridors[i]>0)api.bs_web_nav_forget(key,corridors[i]);
   corridors[i]=0;
 }
 function restart(){
   for(let i=0;i<6;i++)drop(i);
   mask=Number($("layer").value);
-  count=nav.bs_web_nav_lines(key,mask,0,edges,1024);
+  count=api.bs_web_nav_lines(key,mask,0,edges,1024);
   if(count<=0)throw Error("Could not extract lines");
   for(let i=0;i<6;i++){
     const left=i%2===0, z=1.5+2*(i>>1);
@@ -45,20 +31,10 @@ function restart(){
   arrivals=0;frame=0;
 }
 function rebuild(){
-  let recipe=original;
-  if($("barrier").checked){
-    // Insert a ground-only blocker before the ten BSN2 surface tags.
-    recipe=new Uint8Array(original.length+24);
-    const at=original.length-40;
-    recipe.set(original.subarray(0,at));
-    recipe.set(original.subarray(at),at+24);
-    const view=new DataView(recipe.buffer);
-    view.setUint32(16,1,true);
-    [6,-1,0,10,1,9.5].forEach((v,i)=>view.setFloat32(at+i*4,v,true));
-  }
-  const mesh=cache.bake(recipe);
-  corridors.fill(0); // Replacement retires every ID of the old generation.
-  key=key?host.replace(key,mesh):host.adopt(mesh);
+  const next=nav.obstacles(key,$("barrier").checked?[[6,-1,0,10,1,9.5]]:[]);
+  if(!next)throw Error("The barrier change failed");
+  key=next;changes++;
+  corridors.fill(0); // The new mesh has none of the old corridors.
   restart();
 }
 const height=x=>mask===4?5+x*.25:0;
@@ -79,7 +55,7 @@ function tick(advance){
     if(portal&&!$("portals").checked)continue;
     line(f[j],f[j+2],f[j+3],f[j+5],portal?"#457d95":"#ffb264",portal?.028:.06);
   }
-  const route=floats(path,96);
+  const corner=k=>floats(path,96)[k];
   floats(costs,2).set([1,Number($("cost").value)]);
   let turns=0, unreachable=0;
   for(let i=0;i<6;i++){
@@ -87,27 +63,31 @@ function tick(advance){
     floats(input,6).set([x,height(x),z,gx,height(gx),gz]);
     let n;
     if($("retain").checked){
-      if(corridors[i]<=0) corridors[i]=nav.bs_web_nav_plan_query(key,mask,0,.9,input,6,costs,2);
-      n=corridors[i]>0?nav.bs_web_nav_follow_query(key,corridors[i],input,3,path,96):0;
+      if(corridors[i]<=0) corridors[i]=api.bs_web_nav_plan(key,mask,0,.9,input,2,costs,2,0);
+      n=corridors[i]>0?api.bs_web_nav_follow(key,corridors[i],input,1,path,32):0;
       if(n<=0)drop(i);
-    }else n=nav.bs_web_nav_detail_query(key,mask,0,.9,input,6,path,96,meta,96,0,costs,2);
+    }else {
+      n=api.bs_web_nav_detail(key,mask,0,.9,input,2,0,costs,2,meta,32);
+      // A corner has a point and three more words.
+      for(let k=0;k<n;k++)floats(path,96).set(floats(meta+24*k,3),3*k);
+    }
     const color=i===focus?"#f1f872":"#bfede6";
     state[j+4]=state[j+5]=0;
     if(n>0){
       turns+=Math.max(0,n-2);
       for(let k=3;k<3*n;k+=3)
-        line(route[k-3],route[k-1],route[k],route[k+2],i===focus?color:"#599999",i===focus?.06:.032);
+        line(corner(k-3),corner(k-1),corner(k),corner(k+2),i===focus?color:"#599999",i===focus?.06:.032);
       // Sample-only passing preference near the narrow gap. Reproject after
       // each step. The SDK leaves this bias and progress policy to the app.
       const offset=mask===3 && $("barrier").checked && n>2 && gx>x ? .72 : 0;
-      const dx=n>1?route[3]-x:gx-x, dz=n>1?route[5]+offset-z:gz-z;
+      const dx=n>1?corner(3)-x:gx-x, dz=n>1?corner(5)+offset-z:gz-z;
       const length=Math.max(.15,Math.hypot(dx,dz));
       state[j+4]=dx/length;state[j+5]=dz/length;
       if(Math.hypot(x-gx,z-gz)<.1 && advance){drop(i);arrivals++;goals[i]=[16-gx,gz]}
     }else unreachable++;
     ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,z,.22,0,Math.PI*2);ctx.fill();
   }
-  $("status").textContent="Mesh "+key+" · "+count+" edges · "+turns+" turns · "+unreachable+" missing · "+arrivals+" arrivals · frame "+frame;
+  $("status").textContent="Mesh "+changes+" · "+count+" edges · "+turns+" turns · "+unreachable+" missing · "+arrivals+" arrivals · frame "+frame;
   if(advance){
     previous.set(state);
     if(!crowd.bs_disc_step(ptr,6))throw Error("Steering failed");
@@ -115,8 +95,8 @@ function tick(advance){
     const next=actors();
     for(let j=0;j<42;j+=7){
       floats(input,6).set([previous[j],height(previous[j]),previous[j+1],next[j],height(next[j]),next[j+1]]);
-      if(nav.bs_web_nav_slide_query(key,mask,0,.9,input,6,path,3)!==1)throw Error("Projection failed");
-      next[j]=route[0];next[j+1]=route[2];
+      if(api.bs_web_nav_slide(key,mask,0,.9,input,2,path,1)!==1)throw Error("Projection failed");
+      next[j]=corner(0);next[j+1]=corner(2);
     }
     frame++;
     return unreachable;
@@ -144,10 +124,10 @@ const timer=setInterval(()=>{if(!paused)tick(true)},50);
 addEventListener("pagehide",e=>{
   if(e.persisted)return;
   clearInterval(timer);
-  host.closeAll();cache.clear();steering.close();
+  api.bs_web_nav_close(key);
   crowd.blood_free(ptr,168);
-  for(const [address,size] of [[input,24],[path,384],[meta,384],[costs,8],[edges,32768]])
-    nav.blood_free(address,size);
+  for(const [address,size] of [[input,24],[path,384],[meta,768],[costs,8],[edges,32768]])
+    api.blood_free(address,size);
 });
 export function simulate(steps){
   let missing=0;

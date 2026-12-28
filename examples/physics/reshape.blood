@@ -1,7 +1,7 @@
 namespace drop_demo
 
 // A direct set_shape with stale CCD thickness lets this ball pass the wall.
-priv fn resize_ccd(w:physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn resize_ccd(w:physics.World) -> bool fails { std.NotFound } {
     let _ = w.add(physics.Description { motion:.Fixed,shape:.Box { half:physics.Vector { x:0.001,y:1.0,z:1.0 } } }).get()?
     let b = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { x:-0.1 },
         shape:.Ball { radius:10.0 },material:physics.Material { mass:.Kilograms { value:1.0 } } }).get()?
@@ -19,7 +19,7 @@ priv fn resize_ccd(w:physics.World) -> bool needs { physics.Solver } fails { std
     copy.close() && saved.release() && ok
 }
 
-priv fn resize_pair(w:physics.World,sensor:bool) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn resize_pair(w:physics.World,sensor:bool) -> bool fails { std.NotFound } {
     let small = w.store_shape(.Ball { radius:0.1 }).get()?
     let large = w.store_shape(.Box { half:physics.Vector { x:0.55,y:0.55,z:0.55 } }).get()?
     let round = w.store_shape(.Ball { radius:0.56 }).get()?
@@ -44,14 +44,12 @@ priv fn resize_pair(w:physics.World,sensor:bool) -> bool needs { physics.Solver 
 
 @export("shape_check")
 pub fn shape_check(mode:u32) -> u32 {
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let ok = try {
-                if mode==2 { resize_ccd(w)? } else { mode<2 && resize_pair(w,mode==1)? }
-            } catch { _ => false }
-            if !w.close() || !ok { return 0 }
-            1u32
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let ok = try {
+            if mode==2 { resize_ccd(w)? } else { mode<2 && resize_pair(w,mode==1)? }
+        } catch { _ => false }
+        if !w.close() || !ok { return 0 }
+        1u32
+    } catch { _ => 0u32 }
 }

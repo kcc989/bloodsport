@@ -43,12 +43,8 @@ cross_native = crossing.run(native)
 with sync_playwright() as runner:
     browser = runner.chromium.launch(executable_path=shutil.which("chromium"))
     page = browser.new_page()
-    trace, ms, congestion = page.evaluate("""async ([code, kernel, app, initial]) => {
-        const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
-        const { steeringHost } = await import(url);
-        URL.revokeObjectURL(url);
-        const host = await steeringHost(new Uint8Array(kernel), () => api.memory);
-        const { instance } = await WebAssembly.instantiate(new Uint8Array(app), { env: host.imports });
+    trace, ms, congestion = page.evaluate("""async ([app, initial]) => {
+        const { instance } = await WebAssembly.instantiate(new Uint8Array(app), {});
         const api = instance.exports;
         api.__wasm_call_ctors?.();
         const bytes = initial.length * 4;
@@ -78,16 +74,14 @@ with sync_playwright() as runner:
             } finally {
                 api.blood_free(buffer, 4*length);
             }
-            if (!host.close() || host.close() || api.bs_disc_step(ptr, 8)) throw Error("stale kernel");
+            // One actor is not a crowd. A refused call must not write.
+            if (api.bs_disc_step(ptr, 1)) throw Error("invalid count");
             if (view().some((v, i) => v !== trace[99][i])) throw Error("partial write");
             return [trace, elapsed, congestion];
         } finally {
-            host.close();
             api.blood_free(ptr, bytes);
         }
-    }""", [(root / "backends/nav-web/steering.mjs").read_text(),
-           list((target / "avoid.wasm").read_bytes()),
-           list((target / "group.wasm").read_bytes()), initial])
+    }""", [list((target / "group.wasm").read_bytes()), initial])
     browser.close()
 error = max(abs(a-b) for row, actual in zip(history, trace, strict=True)
             for a, b in zip(row, actual, strict=True))

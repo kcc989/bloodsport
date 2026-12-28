@@ -21,8 +21,8 @@
     "benchmark": null
   },
   "route_inspector": {
-    "fixture": "Original cube, marker and Detour grid with eight path corners",
-    "navigation": "packages/nav/reuse.json, Recast Navigation v1.6.0, Zlib, build-time only",
+    "fixture": "Original cube, marker and navigation grid with eight path corners",
+    "navigation": "packages/bnav/reuse.json, MIT and Zlib, same Blood module on both hosts",
     "commands": "examples/mesh/route/build.sh, examples/mesh/route/native.sh, python3 examples/mesh/route/check.py",
     "backends": "wgpu-native v29.0.1.1 and Chromium 156.0.8078.79, SwiftShader CPU, plus SDL 2.32.4 Xvfb llvmpipe",
     "observations": "46 draws with path, 37 without. 14 buffers, 14 bind groups, 2 pipelines and 1 depth texture. Resize adds one depth texture. Five cropped native/browser pairs matched exactly."

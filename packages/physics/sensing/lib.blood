@@ -70,7 +70,7 @@ priv fn insert<K:std.Copy + std.Eq>(mut gate:Gate<K>,mut pending:Vec<K>,key:K) -
 /// outside the solver. Only commit new keys after the entire scan succeeds.
 pub fn scan<K:std.Copy + std.Eq,T>(mut gate:Gate<K>, tick:u64, shape:physics.QueryShape, start:physics.Vector,
     delta:physics.Vector, filter:physics.Filter, context:T, classify:fn(T,physics.SweepHit)->Option<K>)
-    -> Vec<Observation<K>> needs { physics.Solver } fails { ScanError } {
+    -> Vec<Observation<K>> fails { ScanError } {
     let pending:Vec<Observation<K>> = []
     if !bs_action.active(gate.window,tick) { return move pending }
     let .Some(hits) = gate.world.sweep(start,shape,delta,filter) else { fail ScanError.Query }

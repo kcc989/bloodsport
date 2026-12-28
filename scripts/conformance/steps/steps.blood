@@ -11,7 +11,7 @@ priv fn lowest(points:[bloodshot.V3], leg:u64) -> u64 {
 }
 
 priv fn drive(w:physics.World, data:[u8], keys:[u8], mode:u32, mut trace:[f32], mut poses:[Pose]) -> u32
-    needs { physics.Solver } fails { std.NotFound, bloodshot.Error, animation.SkinError, bloodshot.RigError } {
+    fails { std.NotFound, bloodshot.Error, animation.SkinError, bloodshot.RigError } {
     let run = assets.load_skin(data,50,0,.Some(0))?
     let walk = assets.load_skin(data,50,0,.Some(1))?
     let reverse = assets.load_skin(data,50,0,.Some(2))?
@@ -231,10 +231,8 @@ priv fn drive(w:physics.World, data:[u8], keys:[u8], mode:u32, mut trace:[f32], 
 @export("steps")
 pub fn steps(data:[u8], keys:[u8], mode:u32, mut trace:[f32], mut poses:[Pose]) -> u32 {
     if keys.len!=120 || trace.len!=4800 || poses.len!=4920 || mode>5 { return 0 }
-    provide { physics.Solver } {
-        let .Some(w)=physics.World.create(physics.Vector { y:-9.81 }) else { return 0 }
-        let n=try { drive(w,data,keys,mode,mut trace,mut poses)? } catch { _=>0u32 }
-        if !w.close() || w.close() { return 0 }
-        n
-    }
+    let .Some(w)=physics.World.create(physics.Vector { y:-9.81 }) else { return 0 }
+    let n=try { drive(w,data,keys,mode,mut trace,mut poses)? } catch { _=>0u32 }
+    if !w.close() || w.close() { return 0 }
+    n
 }

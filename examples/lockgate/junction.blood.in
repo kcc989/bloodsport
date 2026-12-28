@@ -2,37 +2,37 @@
 /// Intersect bidirectional east-west traffic around the wall with two
 /// perpendicular flows. Routes start at admission, not at request time.
 @export("lockgate_junction")
-pub fn junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE PATCH } {
-    simulate_junction(key,count,interval,limit,blend,false,0,mut stats)
+pub fn junction(count:u32,interval:u32,limit:u32,blend:f32,mut stats:[f32]) -> bool needs { physics.Solver PATCH } {
+    simulate_junction(count,interval,limit,blend,false,0,mut stats)
 }
 
 /// Reuse the same solver loop with a temporary east exit closure.
 @export("lockgate_exits")
-pub fn exits(key:u32,count:u32,limit:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE PATCH } {
+pub fn exits(count:u32,limit:u32,mut stats:[f32]) -> bool needs { physics.Solver PATCH } {
     if limit<2 {return false}
-    simulate_junction(key,count,6,limit,0.45,true,0,mut stats)
+    simulate_junction(count,6,limit,0.45,true,0,mut stats)
 }
 
 /// Compare the same obstruction with and without incremental tile changes.
 @export("lockgate_works")
-pub fn works_run(key:u32,count:u32,limit:u32,mode:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE PATCH } {
+pub fn works_run(count:u32,limit:u32,mode:u32,mut stats:[f32]) -> bool needs { physics.Solver PATCH } {
     if count<50 || limit<4 || mode<1 || mode>3 {return false}
-    simulate_junction(key,count,6,limit,0.45,false,mode,mut stats)
+    simulate_junction(count,6,limit,0.45,false,mode,mut stats)
 }
 
-priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,changing:bool,works:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE PATCH } {
+priv fn simulate_junction(count:u32,interval:u32,limit:u32,blend:f32,changing:bool,works:u32,mut stats:[f32]) -> bool needs { physics.Solver PATCH } {
     let pump=Pump {}
     let pcm:Vec<f32> = []
-    run_junction(key,count,interval,limit,blend,changing,works,mut pump,pcm,mut stats)
+    run_junction(count,interval,limit,blend,changing,works,mut pump,pcm,mut stats)
 }
 
-priv fn run_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,changing:bool,works:u32,mut pump:Pump,pcm:[f32],mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE PATCH } {
+priv fn run_junction(count:u32,interval:u32,limit:u32,blend:f32,changing:bool,works:u32,mut pump:Pump,pcm:[f32],mut stats:[f32]) -> bool needs { physics.Solver PATCH } {
     if count<8 || count>200 || interval<6 || interval>20 || limit<1 || limit>8 ||
        !(blend>=0.0 && blend<=1.0) || stats.len()!=(if changing {31u64} else if works==3 {42u64} else if works>0 {40u64} else {18u64}) {return false}
     let n=count.to_u64()
     let .Some(world)=physics.World.create(physics.Vector {}) else {return false}
     defer {let _=world.close()}
-    let .Some(routes)=paths(key) else {return false}
+    let .Some(routes)=paths() else {return false}
     defer {close(routes)}
     let .Some(wall)=solid(world,6.0,0.5,5.0,1.0,0.5,2.0) else {return false}
     let .Some(queue)=bloodsport.nav.route_queue(n) else {return false}
@@ -144,11 +144,14 @@ priv fn run_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,changing
             stats[base+1]=0.0
             if works>=2 {
                 // Failed zero-budget candidate must leave every live path usable.
-                if !patch(mut routes,block,0,works==3,mut stats[base..base+2]) {return false}
+                if !patch(mut routes,block,0,works==3) {return false}
                 for i in 0..bodies.len() {
                     if !done[i] && !inspect(mut routes,i,false) {return false}
                 }
-                if !patch(mut routes,block,1,works==3,mut stats[base..base+2]) {return false}
+                let start=micros()
+                if !patch(mut routes,block,1,works==3) {return false}
+                stats[base]=(micros()-start).to_f32()
+                stats[base+1]=routes.mesh.rasterized().to_f32()
                 for i in 0..bodies.len() {
                     if done[i] {continue}
                     if !inspect(mut routes,i,true) {return false}
@@ -472,13 +475,13 @@ priv fn publish(s:Schedule,terminal:u32,mut output:[u32]) -> bool {
 
 /// One worker instance owns the entire simulation and its private staging area.
 @export("lockgate_job")
-pub fn job(key:u32,count:u32,spike:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE PATCH } {
+pub fn job(count:u32,spike:u32,mut stats:[f32]) -> bool needs { physics.Solver PATCH } {
     if spike<=2048 || spike>131072 || stats.len()!=18 {return false}
     let pump=Pump {}
     pump.schedule.spike=spike
     let stage=Vec.filled(18,0.0f32)
     let pcm:Vec<f32> = []
-    if !run_junction(key,count,8,4,0.45,false,0,mut pump,pcm,mut stage) || stage[0]!=count.to_f32() {return false}
+    if !run_junction(count,8,4,0.45,false,0,mut pump,pcm,mut stage) || stage[0]!=count.to_f32() {return false}
     for i in 0..18 {stats[i]=stage[i]}
     true
 }
@@ -486,24 +489,24 @@ pub fn job(key:u32,count:u32,spike:u32,mut stats:[f32]) -> bool needs { physics.
 /// Four independent groups of fifty, two per deck. The application holds
 /// bodies whose route is interrupted and drives the others in zero gravity.
 @export("lockgate_terrain")
-pub fn terrain(key:u32,base:[u8],change:[u8],selective:bool,mut trace:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE PATCH} {
+pub fn terrain(base:[u8],change:[u8],selective:bool,mut trace:[f32]) -> bool needs {physics.Solver PATCH} {
     if trace.len()!=1802 {return false}
     let profile=Vec.filled(12,0.0f32)
-    terrain_profile(key,base,change,if selective {2} else {0},0,mut trace,mut profile)
+    terrain_profile(base,change,if selective {2} else {0},0,mut trace,mut profile)
 }
 
 /// Mode 0 rebuilds, 1 patches then replans, 2 patches and attempts claims.
 /// Shared 0 keeps lanes, 1 converges immediately, 2 meters the same traffic.
 @export("lockgate_terrain_profile")
-pub fn terrain_profile(key:u32,base:[u8],change:[u8],mode:u32,shared:u32,mut trace:[f32],mut profile:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE PATCH} {
+pub fn terrain_profile(base:[u8],change:[u8],mode:u32,shared:u32,mut trace:[f32],mut profile:[f32]) -> bool needs {physics.Solver PATCH} {
     let spans:Vec<f32>=[]
-    terrain_spans(key,base,change,mode,shared,spans,mut trace,mut profile)
+    terrain_spans(base,change,mode,shared,spans,mut trace,mut profile)
 }
 
 /// Optional pairs of start/goal X coordinates. The caller sizes each group
 /// and supplies the geometry. Report old polygon counts, negated on claim.
 @export("lockgate_terrain_spans")
-pub fn terrain_spans(key:u32,base:[u8],change:[u8],mode:u32,shared:u32,spans:[f32],mut trace:[f32],mut profile:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE PATCH} {
+pub fn terrain_spans(base:[u8],change:[u8],mode:u32,shared:u32,spans:[f32],mut trace:[f32],mut profile:[f32]) -> bool needs {physics.Solver PATCH} {
     let custom=spans.len()!=0
     if mode>2 || shared>4 || trace.len()!=1802 {return false}
     if custom {
@@ -511,7 +514,7 @@ pub fn terrain_spans(key:u32,base:[u8],change:[u8],mode:u32,shared:u32,spans:[f3
         profile[212]=0.0
     } else if shared>2 || profile.len()!=12 {return false}
     for i in 0..12 {profile[i]=0.0}
-    let .Some(r)=terrain_routes(key,base) else {return false}
+    let .Some(r)=terrain_routes(base) else {return false}
     defer {close(r)}
     let .Some(world)=physics.World.create(physics.Vector {}) else {return false}
     defer {let _=world.close()}
@@ -546,30 +549,30 @@ pub fn terrain_spans(key:u32,base:[u8],change:[u8],mode:u32,shared:u32,spans:[f3
     }
     if !terrain_exceptions(mut r,starts[100],ends[100]) {return false}
     let ready=Vec.filled(200,false)
-    let t=terrain_us()
+    let t=micros()
     if !terrain_update(mut r,change,mode) {return false}
-    profile[0]=(terrain_us()-t).to_f32()
-    t=terrain_us()
+    profile[0]=(micros()-t).to_f32()
+    t=micros()
     for i in 0..202 {if !inspect(mut r,i,true) {return false}}
     for i in 200..202 {if carry(mut r,i) {return false}}
-    profile[1]=(terrain_us()-t).to_f32()
+    profile[1]=(micros()-t).to_f32()
     let kept=0u32
     if mode==2 {
-        t=terrain_us()
+        t=micros()
         for i in 0..200 {
             ready[i]=carry(mut r,i)
             if !custom && ready[i]!=(i>=100) {return false}
             if custom && ready[i] {profile[12+i]= -profile[12+i]}
             if ready[i] {kept+=1}
         }
-        profile[2]=(terrain_us()-t).to_f32()
+        profile[2]=(micros()-t).to_f32()
     }
-    t=terrain_us()
+    t=micros()
     for i in 0..200 {
         if !ready[i] {ready[i]=ground(mut r,i,starts[i],ends[i])}
     }
-    profile[3]=(terrain_us()-t).to_f32()
-    t=terrain_us()
+    profile[3]=(micros()-t).to_f32()
+    t=micros()
     for i in 0..200 {
         let offset=9*i
         if ready[i] {
@@ -578,8 +581,8 @@ pub fn terrain_spans(key:u32,base:[u8],change:[u8],mode:u32,shared:u32,spans:[f3
             for j in 0..6 {trace[offset+j]=0.0}
         }
     }
-    profile[4]=(terrain_us()-t).to_f32()
-    t=terrain_us()
+    profile[4]=(micros()-t).to_f32()
+    t=micros()
     let moving=0u32
     for i in 0..200 {
         if !ready[i] {
@@ -602,7 +605,7 @@ pub fn terrain_spans(key:u32,base:[u8],change:[u8],mode:u32,shared:u32,spans:[f3
         trace[9*i+7]=p.y
         trace[9*i+8]=p.z
     }
-    profile[5]=(terrain_us()-t).to_f32()
+    profile[5]=(micros()-t).to_f32()
     trace[1800]=kept.to_f32()
     trace[1801]=moving.to_f32()
     true

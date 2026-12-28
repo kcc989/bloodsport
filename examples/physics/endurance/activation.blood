@@ -1,7 +1,7 @@
 namespace endurance
 
 // Six independent lanes per stimulus. The other 18 arms and six stacks stay idle.
-priv fn disturb(w:physics.World,r:Rig,t:u32) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn disturb(w:physics.World,r:Rig,t:u32) -> bool fails { std.NotFound } {
     if t<320 { return true }
     for i in 0u64..6u64 {
         if !w.set_target(r.bodies[4+11*i],physics.Vector { x:2.0*i.to_f32(),
@@ -20,7 +20,7 @@ priv fn disturb(w:physics.World,r:Rig,t:u32) -> bool needs { physics.Solver } fa
 
 // Counts packed from least significant six bits, in order of support, impulse, replacement, motor.
 // Quiet controls are separate so waking the wrong set cannot cancel a missed wake.
-priv fn activity(w:physics.World,r:Rig) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn activity(w:physics.World,r:Rig) -> u32 fails { std.NotFound } {
     let bits = 0u32
     for i in 0u64..24u64 {
         for j in 1u64..11u64 {
@@ -34,7 +34,7 @@ priv fn activity(w:physics.World,r:Rig) -> u32 needs { physics.Solver } fails { 
 }
 
 priv fn observe(w:physics.World,a:Rig,other:physics.World,b:Rig,begin:u32,end:u32,mut out:[u32]) -> bool
-    needs { physics.Solver } fails { std.NotFound } {
+    fails { std.NotFound } {
     let history = w.timeline(physics.HistoryLimits { frames:1 }).get()?
     let ids = Vec.with_capacity<physics.Body>(240)
     let statuses = Vec.with_capacity<Option<physics.Activation>>(240)
@@ -97,7 +97,7 @@ priv fn observe(w:physics.World,a:Rig,other:physics.World,b:Rig,begin:u32,end:u3
 }
 
 priv fn trial(w:physics.World,other:physics.World,mode:u32,mut out:[u32]) -> bool
-    needs { physics.Solver } fails { std.NotFound } {
+    fails { std.NotFound } {
     if !populate(w)? || !populate(other)? { return false }
     let a = bind_rig(w)?
     let b = bind_rig(other)?
@@ -113,15 +113,13 @@ priv fn trial(w:physics.World,other:physics.World,mode:u32,mut out:[u32]) -> boo
 @export("activation_run")
 pub fn activation_run(count:u32,mode:u32,mut out:[u32]) -> u32 {
     if count!=384 || mode>4 || out.len()!=6144 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
-            let result = try {
-                let other = physics.World.create(physics.Vector { y:-9.81 }).get()?
-                let ok = try { trial(w,other,mode,mut out)? } catch { _ => false }
-                other.close() && ok
-            } catch { _ => false }
-            if w.close() && result { 0xffffffffu32 } else { 0u32 }
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
+        let result = try {
+            let other = physics.World.create(physics.Vector { y:-9.81 }).get()?
+            let ok = try { trial(w,other,mode,mut out)? } catch { _ => false }
+            other.close() && ok
+        } catch { _ => false }
+        if w.close() && result { 0xffffffffu32 } else { 0u32 }
+    } catch { _ => 0u32 }
 }

@@ -6,7 +6,7 @@ priv fn length3(v:physics.Vector) -> f32 {
 
 // Three one-meter links. Position motors on the lower hinges give
 // finite compliance. A fixed stop intercepts the loaded link on one side.
-priv fn articulated(w:physics.World,hz:u32,iterations:u32,tip:f32,threshold:f32,mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn articulated(w:physics.World,hz:u32,iterations:u32,tip:f32,threshold:f32,mut rows:[f32]) -> bool fails { std.NotFound } {
     if !w.configure(physics.SolverSettings { iterations }) { return false }
     let root = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.05 } }).get()?
     let stop = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:1.2,y:-2.4 },
@@ -93,12 +93,10 @@ priv fn articulated(w:physics.World,hz:u32,iterations:u32,tip:f32,threshold:f32,
 pub fn load_trace(hz:u32,iterations:u32,tip:f32,threshold:f32,mut rows:[f32]) -> u32 {
     if (hz!=30 && hz!=60 && hz!=120) || !(tip>=0.5 && tip<=10.0 && threshold>=0.0 && threshold<=1000.0)
         || rows.len()!=128*hz.to_u64() { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
-            let ok = try { articulated(w,hz,iterations,tip,threshold,mut rows)? } catch { _ => false }
-            if !w.close() || !ok { return 0 }
-            8*hz
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
+        let ok = try { articulated(w,hz,iterations,tip,threshold,mut rows)? } catch { _ => false }
+        if !w.close() || !ok { return 0 }
+        8*hz
+    } catch { _ => 0u32 }
 }

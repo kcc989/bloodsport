@@ -2,7 +2,7 @@ namespace nav_demo
 
 /// The caller chooses its own replanning cadence. Query each step here so no
 /// route survives a mesh generation change or a contact displacement.
-priv fn replan() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn replan() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let xyz: Vec<f32> = [-16.0,0.0,-16.0, -16.0,0.0,16.0, 16.0,0.0,16.0, 16.0,0.0,-16.0]
     let links: Vec<bloodsport.nav.Link> = []
     let .Some(mesh) = bloodsport.nav.bake(bloodsport.nav.Bake {}, xyz, [0,1,2,0,2,3], links) else {

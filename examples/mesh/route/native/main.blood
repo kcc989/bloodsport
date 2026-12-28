@@ -1,0 +1,86 @@
+/// Draws the route scene offscreen from the files in `web`, and writes its images to the current folder.
+namespace mesh_demo
+
+struct Failed { what: str }
+
+fn expect(is_right: bool, what: str) fails { Failed } { if !is_right { fail Failed { what: what.clone() } } }
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
+        try {
+            check_images()?
+            0
+        } catch {
+            Failed { what } => {
+                std.sys.Stdio.eprintln("Failed: $what")
+                1
+            }
+            bgpu.Error { message, .. } => {
+                std.sys.Stdio.eprintln("Failed: $message")
+                1
+            }
+        }
+    } }
+}
+
+priv fn check_images() needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs } fails { Failed, bgpu.Error } {
+    let capture = gfx_native.Capture.open(960, 640)?
+    let first = try { draw_first(mut capture)? }
+    capture.close()
+    first?
+    // A new device gives the same image.
+    let restored = gfx_native.Capture.open(768, 512)?
+    let last = try {
+        let map = Map.open(restored.device, .Rgba8Unorm)?
+        save(mut map, restored, "restored.rgba", 0.75, 0.25, false)?
+        map.list.close(restored.device)
+    }
+    restored.close()
+    last?
+}
+
+priv fn draw_first(mut c: gfx_native.Capture) needs { bgpu.Gpu, std.Log, std.sys.Fs } fails { Failed } {
+    let map = Map.open(c.device, .Rgba8Unorm)?
+    check_refusals(mut map, c)?
+    save(mut map, c, "start.rgba", 0.25, 0.0, true)?
+    save(mut map, c, "moved.rgba", 0.75, 0.0, true)?
+    save(mut map, c, "hidden.rgba", 0.75, 0.0, false)?
+    c.resize(768, 512)
+    save(mut map, c, "resized.rgba", 0.75, 0.25, false)?
+    map.list.close(c.device)
+}
+
+priv fn save(mut m: Map, c: gfx_native.Capture, path: str, progress: f32, orbit: f32, debug: bool) needs { bgpu.Gpu, std.Log, std.sys.Fs } fails { Failed } {
+    m.draw(c.device, c.view(), progress, orbit, debug)?
+    let pixels = try { c.read_rgba8(c.texture(), 4 << 20)? } catch { e => fail Failed { what: e.text() } }
+    try { std.sys.Fs.write(path, pixels)? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot write $path" } }
+}
+
+/// The list must refuse bad data, and drawing must still work after that.
+priv fn check_refusals(mut m: Map, c: gfx_native.Capture) needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let d: view bgpu.Device = c.device
+    let color = gfx.Solid { color: [0.0, 1.0, 0.0, 1.0] }
+    let .Some(paint) = m.list.add_material(d, color) else { fail Failed { what: "no material" } }
+    expect(m.list.paint(d, paint, color), "a color was refused")?
+    m.list.remove_material(d, paint)
+    expect(!m.list.paint(d, paint, color), "a removed material was painted")?
+    let xyz = [0.0f32; 12]
+    expect(m.list.add_mesh(d, xyz[0..6], [0, 1, 2]) is .None, "an index outside the mesh was taken")?
+    let .Some(line) = m.list.add_lines(d, 2) else { fail Failed { what: "no lines" } }
+    expect(!m.list.update(d, line, xyz[0..3]), "half a segment was taken")?
+    expect(!m.list.update(d, line, xyz), "too many vertices were taken")?
+    expect(m.list.update(d, line, xyz[0..6]), "a segment was refused")?
+    m.list.remove_mesh(d, line)
+    expect(!m.list.update(d, line, xyz[0..6]), "a removed mesh was updated")?
+    let (width, height) = (c.texture().width(), c.texture().height())
+    expect(!m.list.resize(d, 0, height) && m.list.resize(d, width, height), "the size check is wrong")?
+    let plan = m.plan(width, height, 0.0, 0.0, false)?
+    let encoder = d.create_command_encoder()
+    plan.draws[0].first = 0xffffffff
+    let outside = m.list.encode(d, mut encoder, c.view(), plan.pass, plan.draws[0..1])
+    plan.draws[0].first = 0
+    plan.draws[0].material = 7
+    let unknown = m.list.encode(d, mut encoder, c.view(), plan.pass, plan.draws[0..1])
+    let _ = d.submit([encoder.finish()])
+    expect(!outside && !unknown, "a bad draw was taken")?
+}

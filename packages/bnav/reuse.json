@@ -1,0 +1,21 @@
+{
+  "source": "https://github.com/Joseluk/bnav",
+  "revision": "b8178c3c9925efe5c3784b321f06ea6fd6e926a2",
+  "version": "0.0.0",
+  "license": "MIT",
+  "notices": ["LICENSE", "THIRD-PARTY-NOTICES.md"],
+  "derived_from": {
+    "Recast Navigation": "https://github.com/recastnavigation/recastnavigation at 9f4ce64458dfae86e1239c525ddc219c4e9e06f1, Zlib"
+  },
+  "integration": "source copied without its examples, benchmarks and documents",
+  "local_changes": [
+    "crowd: port of the DetourCrowd adaptive velocity sampler",
+    "jump links between and inside tiles, with their own IDs, flags and directions",
+    "detail heights, blocked boxes and per-triangle areas in the bake",
+    "movement along the surface, wall and portal segments, and corridors that keep their path",
+    "meshes made directly from polygons, and polygon flags that change without a bake",
+    "query storage that is allocated once and used again",
+    "contours keep a hole that cannot be joined to its outline, as Recast does"
+  ],
+  "tests": "blood test packages/bnav"
+}

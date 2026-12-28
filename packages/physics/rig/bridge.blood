@@ -97,7 +97,7 @@ pub fn Rig.targets(r:Rig,model:animation.LocalPose,locals:[animation.LocalPose])
 /// Reconstruct parent-relative locals. Unbound nodes retain their input locals.
 /// Read between world mutations. Solver drift is retained in local translations.
 pub fn Rig.locals(r:Rig,w:physics.World,model:animation.LocalPose,base:[animation.LocalPose])
-    -> Option<Vec<animation.LocalPose>> needs { physics.Solver } {
+    -> Option<Vec<animation.LocalPose>> {
     let n = r.order.len()
     if base.len!=n || !rigid(model) { return .None }
     let frames = Vec.with_capacity<animation.LocalPose>(n)

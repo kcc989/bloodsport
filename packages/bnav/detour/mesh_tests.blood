@@ -1,0 +1,103 @@
+namespace bnav
+
+// A synthetic mesh of unit squares. Construct the exact graph independently of the rasterizer.
+// A dot is ground. A hash is missing. Rows advance in +Z.
+priv fn square_mesh(rows: [str]) -> NavMesh fails { BuildError } { NavMesh.from_tile(square_tile(rows)?) }
+
+priv fn square_tile(rows: [str]) -> Tile fails { BuildError } {
+    let src = PolyMesh {}
+    let w = rows[0].len()
+    let h = rows.len()
+    let stride = w + 1
+    let ids = Vec.filled<i32>(w * h, NULL_INDEX)
+    let count = 0i32
+    for z in 0..=h {
+        for x in 0..=w {
+            src.verts.push(ContourVertex { x: x.to_i32(), y: 0, z: z.to_i32() })
+            if z < h && x < w && rows[z].byte(x) == 46 {
+                ids[x + z * w] = count
+                count += 1
+            }
+        }
+    }
+    for z in 0..h {
+        for x in 0..w {
+            let i = x + z * w
+            if ids[i] == NULL_INDEX { continue }
+            let a = x + z * stride
+            let neighbors = Vec.filled<i32>(4, NULL_INDEX)
+            if x > 0 { neighbors[0] = ids[i - 1] }
+            if z + 1 < h { neighbors[1] = ids[i + w] }
+            if x + 1 < w { neighbors[2] = ids[i + 1] }
+            if z > 0 { neighbors[3] = ids[i - w] }
+            src.polys.push(MeshPoly {
+                verts: [a, a + stride, a + stride + 1, a + 1], neighbors: move neighbors,
+                area: WALKABLE_AREA, reg: 1
+            })
+        }
+    }
+    let bounds = Bounds { min: Pos {}, max: Pos.new(w.to_f32(), 1.0, h.to_f32()) }
+    make_tile(src, bounds, BuildConfig { cell_size: 1.0 })?
+}
+
+test "a tile exposes indexed world vertices, areas, flags and regions" {
+    let mesh = square_mesh(["..", ".#"])?
+    let coord = TileCoord {}
+    let tile = mesh.tile(coord).get()?
+    assert tile.vertices().len() == 9
+    let vertices = tile.poly_vertices(0).get()?
+    assert vertices.len() == 4 && vertices[1] == 3
+    assert tile.poly_vertices(3).is_none()
+    assert tile.poly_neighbors(3).is_none()
+    let edges = tile.poly_neighbors(0).get()?
+    assert edges[0] == 0 && edges[1] == 3 && edges[2] == 2 && edges[3] == 0
+    assert tile.bounds().max.x == 2.0
+    assert mesh.poly_count() == 3 && mesh.tile_count() == 1
+    assert mesh.poly_ref(coord, 3).is_none()
+    let id = mesh.poly_ref(coord, 1).get()?
+    assert mesh.tile_coord(id).get()? == coord
+    assert mesh.poly_info(id).get()? == (PolyInfo { area: 63, region_id: 1, flags: 1 })
+    assert mesh.set_poly_flags(id, 4)
+    assert mesh.set_poly_area(id, 3)
+    assert !mesh.set_poly_area(id, 64)
+    assert mesh.poly_info(id).get()? == (PolyInfo { area: 3, region_id: 1, flags: 4 })
+    let bad = poly_id(7, 1, 0)
+    assert !mesh.is_valid(bad) && !mesh.set_poly_flags(bad, 0)
+    assert mesh.poly_info(bad).is_none()
+}
+
+test "projection observes bounds, Detour edge ownership and polygon flags" {
+    let mesh = square_mesh(["..", ".#"])?
+    let filter = QueryFilter {}
+    let half = Pos.new(0.25, 2.0, 0.25)
+    let p = Pos.new(0.5, 1.0, 0.5)
+    let hit = mesh.nearest(p, half, filter).get()?
+    assert hit.poly.index() == 0
+    assert hit.pos.y == 0.0
+    assert mesh.poly_height(hit.poly, p).get()? == 0.0
+    assert mesh.poly_height(hit.poly, Pos.new(1.0, 0.0, 0.5)).is_none()
+    assert mesh.poly_height(hit.poly, Pos.new(0.0, 0.0, 0.5)).get()? == 0.0
+    let outside = Pos.new(-0.2, 0.0, 0.5)
+    assert mesh.closest_point(hit.poly, outside).get()?.x == 0.0
+    assert mesh.nearest(outside, half, filter).get()?.pos.x == 0.0
+    assert mesh.nearest(Pos.new(1.5, 0.0, 1.5), half, filter).is_none()
+    assert mesh.nearest(p, Pos {}, filter).is_none()
+    assert mesh.nearest(p, half.scale(-1.0), filter).is_none()
+    assert mesh.nearest(Pos.new(std.f32.NAN, 0.0, 0.0), half, filter).is_none()
+    assert mesh.query_polygons(p, Pos.new(1e8, 1e8, 1e8), filter).len() == 3
+    assert mesh.set_poly_flags(hit.poly, 2)
+    assert mesh.nearest(p, half, QueryFilter { include_flags: 1 }).is_none()
+    assert mesh.nearest(p, half, QueryFilter { exclude_flags: 2 }).is_none()
+    assert mesh.nearest(p, half, filter).is_some()
+}
+
+test "triangle height uses barycentric coordinates on non-horizontal ground" {
+    let a = Pos.new(0.0, 1.0, 0.0)
+    let b = Pos.new(0.0, 3.0, 4.0)
+    let c = Pos.new(4.0, 5.0, 0.0)
+    let p = Pos.new(1.0, 7.0, 1.0)
+    assert triangle_height(p, a, b, c).get()? == 2.5
+    assert triangle_height(p, a, c, b).get()? == 2.5
+    assert triangle_height(p, a, b, a).is_none()
+    assert triangle_height(Pos.new(3.0, 1.0, 3.0), a, b, c).is_none()
+}

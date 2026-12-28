@@ -1,79 +1,69 @@
 namespace character
 
 test "semi implicit acceleration uses seconds and leaves world time alone" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let shape = physics.Capsule { radius: 0.25,half_segment: 0.75 }
-        let s = State { center: physics.Vector {} }
-        let input = Intent { acceleration: physics.Vector { x: 4.0 },gravity: physics.Vector { y: -10.0 } }
-        let a = advance(w,shape.clone(),s,input.clone(),0.1,0.1).get()?
-        assert a.surface_motion(shape.up,physics.Vector {}) is .None
-        assert a.support == .Airborne && std.f32.abs(a.next.center.x-0.04)<0.00001 && a.next.velocity.y == -1.0
-        let b = advance(w,shape,a.next,input,0.2,0.1).get()?
-        assert std.f32.abs(b.next.center.y+0.7)<0.00001 && std.f32.abs(b.actual_velocity.x-1.2)<0.00001
-        assert w.frame()==0 && w.close()
-    }
+    let w = physics.World.create(physics.Vector {}).get()?
+    let shape = physics.Capsule { radius: 0.25,half_segment: 0.75 }
+    let s = State { center: physics.Vector {} }
+    let input = Intent { acceleration: physics.Vector { x: 4.0 },gravity: physics.Vector { y: -10.0 } }
+    let a = advance(w,shape.clone(),s,input.clone(),0.1,0.1).get()?
+    assert a.surface_motion(shape.up,physics.Vector {}) is .None
+    assert a.support == .Airborne && std.f32.abs(a.next.center.x-0.04)<0.00001 && a.next.velocity.y == -1.0
+    let b = advance(w,shape,a.next,input,0.2,0.1).get()?
+    assert std.f32.abs(b.next.center.y+0.7)<0.00001 && std.f32.abs(b.actual_velocity.x-1.2)<0.00001
+    assert w.frame()==0 && w.close()
 }
 
 test "fall lands, rests and separates on upward input" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let floor = w.add(physics.Description { motion: .Fixed,position: physics.Vector { y: -0.2 },shape: .Box { half: physics.Vector { x: 4.0,y: 0.2,z: 4.0 } } }).get()?
-        let shape = physics.Capsule { radius: 0.25,half_segment: 0.75 }
-        let s = State { center: physics.Vector { y: 2.0 } }
-        for i in 0u64..120u64 {
-            let f = advance(w,shape.clone(),s,Intent { gravity: physics.Vector { y: -9.81 } },1.0/60.0,0.2).get()?
-            if i>40 {
-                assert f.support == .Walkable && f.probe.get()?.hit.body==floor
-                assert std.f32.abs(f.next.center.y-1.01)<0.003 && std.f32.abs(f.next.velocity.y)<0.001
-            }
-            s = f.next
+    let w = physics.World.create(physics.Vector {}).get()?
+    let floor = w.add(physics.Description { motion: .Fixed,position: physics.Vector { y: -0.2 },shape: .Box { half: physics.Vector { x: 4.0,y: 0.2,z: 4.0 } } }).get()?
+    let shape = physics.Capsule { radius: 0.25,half_segment: 0.75 }
+    let s = State { center: physics.Vector { y: 2.0 } }
+    for i in 0u64..120u64 {
+        let f = advance(w,shape.clone(),s,Intent { gravity: physics.Vector { y: -9.81 } },1.0/60.0,0.2).get()?
+        if i>40 {
+            assert f.support == .Walkable && f.probe.get()?.hit.body==floor
+            assert std.f32.abs(f.next.center.y-1.01)<0.003 && std.f32.abs(f.next.velocity.y)<0.001
         }
-        let exit = advance(w,shape,s,Intent { acceleration: physics.Vector { y: 20.0 } },0.05,0.2).get()?
-        assert exit.support == .Airborne && exit.next.velocity.y>0.99 && w.close()
+        s = f.next
     }
+    let exit = advance(w,shape,s,Intent { acceleration: physics.Vector { y: 20.0 } },0.05,0.2).get()?
+    assert exit.support == .Airborne && exit.next.velocity.y>0.99 && w.close()
 }
 
 test "blocked external motion yields a residual without storing momentum" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let _ = w.add(physics.Description { motion: .Fixed,position: physics.Vector { x: 2.0 },shape: .Box { half: physics.Vector { x: 0.1,y: 3.0,z: 3.0 } } }).get()?
-        let shape = physics.Capsule { radius: 0.25,half_segment: 0.75 }
-        let input = Intent { root_delta: physics.Vector { x: 2.0 },support_delta: physics.Vector { x: 0.5 } }
-        let a = advance(w,shape.clone(),State { center: physics.Vector {} },input,0.5,0.1).get()?
-        assert a.requested.x==2.5 && a.residual.x>0.8 && a.actual_velocity.x>3.0 && a.movement.contacts.len()>0
-        let b = advance(w,shape,a.next,Intent {},0.5,0.1).get()?
-        assert b.next.velocity.x==0.0 && b.movement.displacement.x==0.0 && w.close()
-    }
+    let w = physics.World.create(physics.Vector {}).get()?
+    let _ = w.add(physics.Description { motion: .Fixed,position: physics.Vector { x: 2.0 },shape: .Box { half: physics.Vector { x: 0.1,y: 3.0,z: 3.0 } } }).get()?
+    let shape = physics.Capsule { radius: 0.25,half_segment: 0.75 }
+    let input = Intent { root_delta: physics.Vector { x: 2.0 },support_delta: physics.Vector { x: 0.5 } }
+    let a = advance(w,shape.clone(),State { center: physics.Vector {} },input,0.5,0.1).get()?
+    assert a.requested.x==2.5 && a.residual.x>0.8 && a.actual_velocity.x>3.0 && a.movement.contacts.len()>0
+    let b = advance(w,shape,a.next,Intent {},0.5,0.1).get()?
+    assert b.next.velocity.x==0.0 && b.movement.displacement.x==0.0 && w.close()
 }
 
 test "invalid time, reach, vectors and stale handles fail without stepping" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let shape = physics.Capsule { radius: 0.25,half_segment: 0.75 }
-        let s = State { center: physics.Vector {} }
-        let bad = Intent { root_delta: physics.Vector { x: std.f32.from_bits(0x7fc00000) } }
-        assert advance(w,shape.clone(),s.clone(),Intent {},0.0,0.1) is .None
-        assert advance(w,shape.clone(),s.clone(),Intent {},0.1,0.001) is .None
-        assert advance(w,shape.clone(),s.clone(),bad,0.1,0.1) is .None
-        assert w.frame()==0 && w.close()
-        assert advance(w,shape,s,Intent {},0.1,0.1) is .None
-    }
+    let w = physics.World.create(physics.Vector {}).get()?
+    let shape = physics.Capsule { radius: 0.25,half_segment: 0.75 }
+    let s = State { center: physics.Vector {} }
+    let bad = Intent { root_delta: physics.Vector { x: std.f32.from_bits(0x7fc00000) } }
+    assert advance(w,shape.clone(),s.clone(),Intent {},0.0,0.1) is .None
+    assert advance(w,shape.clone(),s.clone(),Intent {},0.1,0.001) is .None
+    assert advance(w,shape.clone(),s.clone(),bad,0.1,0.1) is .None
+    assert w.frame()==0 && w.close()
+    assert advance(w,shape,s,Intent {},0.1,0.1) is .None
 }
 
 test "steep support uses the configured climb threshold and leaves downhill travel available" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let _ = w.add(physics.Description { motion: .Fixed,shape: .Heightfield { rows: 2,columns: 2,
-            heights: [0.0,2.0,0.0,2.0],scale: physics.Vector { x: 4.0,y: 1.0,z: 4.0 } } }).get()?
-        let shape = physics.Capsule { radius: 0.25,half_segment: 0.75,climb_angle: 0.33,slide_angle: 0.36 }
-        let p = physics.Vector { x: 0.3,y: 3.0,z: 0.5 }
-        let g = w.ground(shape.clone(),p.clone(),2.0).get()?
-        let center = physics.Vector { x: p.x,y: p.y-g.hit.distance+0.0112,z: p.z }
-        let a = advance(w,shape,State { center },Intent { gravity: physics.Vector { y: -9.81 } },0.08,0.2).get()?
-        assert a.support == .Steep && a.movement.displacement.y < -0.001 && a.next.velocity.y < -0.001
-        assert w.close()
-    }
+    let w = physics.World.create(physics.Vector {}).get()?
+    let _ = w.add(physics.Description { motion: .Fixed,shape: .Heightfield { rows: 2,columns: 2,
+        heights: [0.0,2.0,0.0,2.0],scale: physics.Vector { x: 4.0,y: 1.0,z: 4.0 } } }).get()?
+    let shape = physics.Capsule { radius: 0.25,half_segment: 0.75,climb_angle: 0.33,slide_angle: 0.36 }
+    let p = physics.Vector { x: 0.3,y: 3.0,z: 0.5 }
+    let g = w.ground(shape.clone(),p.clone(),2.0).get()?
+    let center = physics.Vector { x: p.x,y: p.y-g.hit.distance+0.0112,z: p.z }
+    let a = advance(w,shape,State { center },Intent { gravity: physics.Vector { y: -9.81 } },0.08,0.2).get()?
+    assert a.support == .Steep && a.movement.displacement.y < -0.001 && a.next.velocity.y < -0.001
+    assert w.close()
 }
 
 test "planar steering caps diagonal acceleration and brakes without changing up speed" {
@@ -89,125 +79,111 @@ test "planar steering caps diagonal acceleration and brakes without changing up 
 }
 
 test "root feedback separates collision from independent steering and carry" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let _ = w.add(physics.Description { motion: .Fixed,position: physics.Vector { x: 2.0 },shape: .Box { half: physics.Vector { x: 0.1,y: 3.0,z: 3.0 } } }).get()?
-        let shape = physics.Capsule { radius: 0.25,half_segment: 0.75 }
-        let input = Intent { root_delta: physics.Vector { x: 2.0 },support_delta: physics.Vector { x: 0.5 },acceleration: physics.Vector { z: 2.0 } }
-        let f = advance_root(w,shape,State { center: physics.Vector {} },input,0.5,0.1).get()?
-        assert std.f32.abs(f.achieved.x-1.14)<0.005 && std.f32.abs(f.residual.x-0.86)<0.005
-        assert std.f32.abs(f.achieved.z)<0.005 && std.f32.abs(f.tick.next.center.z-0.5)<0.005
-        assert w.frame()==0 && w.close()
-    }
+    let w = physics.World.create(physics.Vector {}).get()?
+    let _ = w.add(physics.Description { motion: .Fixed,position: physics.Vector { x: 2.0 },shape: .Box { half: physics.Vector { x: 0.1,y: 3.0,z: 3.0 } } }).get()?
+    let shape = physics.Capsule { radius: 0.25,half_segment: 0.75 }
+    let input = Intent { root_delta: physics.Vector { x: 2.0 },support_delta: physics.Vector { x: 0.5 },acceleration: physics.Vector { z: 2.0 } }
+    let f = advance_root(w,shape,State { center: physics.Vector {} },input,0.5,0.1).get()?
+    assert std.f32.abs(f.achieved.x-1.14)<0.005 && std.f32.abs(f.residual.x-0.86)<0.005
+    assert std.f32.abs(f.achieved.z)<0.005 && std.f32.abs(f.tick.next.center.z-0.5)<0.005
+    assert w.frame()==0 && w.close()
 }
 
 test "foot probe keeps miss order, ignores sensors, respects layers and rejects invalid inputs" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:-0.2 },shape:.Box { half:physics.Vector { x:2.0,y:0.2,z:2.0 } },membership:1 }).get()?
-        let curb = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:1.0,y:0.1 },shape:.Box { half:physics.Vector { x:0.5,y:0.1,z:1.0 } },membership:2 }).get()?
-        let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:0.25 },shape:.Box { half:physics.Vector { x:4.0,y:0.02,z:2.0 } },sensor:true }).get()?
-        let soles = [physics.Vector { x:3.0 },physics.Vector { x:1.0 },physics.Vector { y:0.1 },physics.Vector { x:1.0,y:-0.2 }]
-        let hits = sample_feet(w,soles,FootProbe {}).get()?
-        assert hits.len()==4 && hits[0] is .None && hits[1].get()?.hit.collider.owner()==curb
-        assert std.f32.abs(hits[1].get()?.height-0.2)<0.001 && std.f32.abs(hits[2].get()?.height+0.1)<0.001
-        assert hits[3].get()?.kind==.Blocked
-        let masked = sample_feet(w,soles,FootProbe { filter:physics.Filter { mask:1 } }).get()?
-        assert std.f32.abs(masked[1].get()?.height)<0.001
-        assert sample_feet(w,soles,FootProbe { up:physics.Vector {} }) is .None
-        assert sample_feet(w,soles,FootProbe { above:-0.1 }) is .None
-        assert w.close() && sample_feet(w,soles,FootProbe {}) is .None
-    }
+    let w = physics.World.create(physics.Vector {}).get()?
+    let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:-0.2 },shape:.Box { half:physics.Vector { x:2.0,y:0.2,z:2.0 } },membership:1 }).get()?
+    let curb = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:1.0,y:0.1 },shape:.Box { half:physics.Vector { x:0.5,y:0.1,z:1.0 } },membership:2 }).get()?
+    let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:0.25 },shape:.Box { half:physics.Vector { x:4.0,y:0.02,z:2.0 } },sensor:true }).get()?
+    let soles = [physics.Vector { x:3.0 },physics.Vector { x:1.0 },physics.Vector { y:0.1 },physics.Vector { x:1.0,y:-0.2 }]
+    let hits = sample_feet(w,soles,FootProbe {}).get()?
+    assert hits.len()==4 && hits[0] is .None && hits[1].get()?.hit.collider.owner()==curb
+    assert std.f32.abs(hits[1].get()?.height-0.2)<0.001 && std.f32.abs(hits[2].get()?.height+0.1)<0.001
+    assert hits[3].get()?.kind==.Blocked
+    let masked = sample_feet(w,soles,FootProbe { filter:physics.Filter { mask:1 } }).get()?
+    assert std.f32.abs(masked[1].get()?.height)<0.001
+    assert sample_feet(w,soles,FootProbe { up:physics.Vector {} }) is .None
+    assert sample_feet(w,soles,FootProbe { above:-0.1 }) is .None
+    assert w.close() && sample_feet(w,soles,FootProbe {}) is .None
 }
 
 test "support travel checks collider lifetime and measures slip through dynamic rotation" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let deck = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
-        let child = w.add_collider(deck,physics.Attachment { shape:.Box { half:physics.Vector { x:3.0,y:0.2,z:3.0 } } }).get()?
-        assert w.set_state(deck,physics.BodyState { position:physics.Vector {},linear:physics.Vector {},angular:physics.Vector { y:1.5707963 },rotation:physics.Rotation { x:0.0,y:0.0,z:0.0,w:1.0 } })
-        let sole = physics.Vector { x:1.0,y:0.2 }
-        let f = sample_feet(w,[sole],FootProbe {}).get()?[0].get()?
-        assert f.kind==.Walkable && f.hit.collider==child && std.f32.abs(f.velocity.z+1.5707963)<0.001
-        let a = anchor(w,child,f.hit.point).get()?
-        assert w.step(1.0,60)
-        let result = a.travel(w,physics.Vector { x:-0.9,z:-1.0 }).get()?
-        assert std.f32.abs(result.relative.x-0.1)<0.001 && std.f32.abs(result.relative.z)<0.001
-        assert w.remove_collider(child) && a.travel(w,physics.Vector {}) is .None && w.close()
-    }
+    let w = physics.World.create(physics.Vector {}).get()?
+    let deck = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
+    let child = w.add_collider(deck,physics.Attachment { shape:.Box { half:physics.Vector { x:3.0,y:0.2,z:3.0 } } }).get()?
+    assert w.set_state(deck,physics.BodyState { position:physics.Vector {},linear:physics.Vector {},angular:physics.Vector { y:1.5707963 },rotation:physics.Rotation { x:0.0,y:0.0,z:0.0,w:1.0 } })
+    let sole = physics.Vector { x:1.0,y:0.2 }
+    let f = sample_feet(w,[sole],FootProbe {}).get()?[0].get()?
+    assert f.kind==.Walkable && f.hit.collider==child && std.f32.abs(f.velocity.z+1.5707963)<0.001
+    let a = anchor(w,child,f.hit.point).get()?
+    assert w.step(1.0,60)
+    let result = a.travel(w,physics.Vector { x:-0.9,z:-1.0 }).get()?
+    assert std.f32.abs(result.relative.x-0.1)<0.001 && std.f32.abs(result.relative.z)<0.001
+    assert w.remove_collider(child) && a.travel(w,physics.Vector {}) is .None && w.close()
 }
 
 test "short steps require headroom, tread width and a traversable rise" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:-0.2 },shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:2.0 } } }).get()?
-        let curb = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:1.5,y:0.1 },shape:.Box { half:physics.Vector { x:0.5,y:0.1,z:1.0 } } }).get()?
-        let shape = physics.Capsule { radius:0.25,half_segment:0.75,step_height:0.3,step_width:0.35 }
-        let p = physics.Vector { x:0.73,y:1.01 }
-        let d = physics.Vector { x:0.03 }
-        let s = probe_step(w,shape.clone(),p.clone(),d.clone()).get()?
-        assert s.collider.owner()==curb && std.f32.abs(s.raised.y-1.21)<0.0001
-        let roof = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:2.15 },shape:.Box { half:physics.Vector { x:3.0,y:0.05,z:3.0 } } }).get()?
-        assert probe_step(w,shape.clone(),p.clone(),d.clone()) is .None && w.remove(roof)
-        let wall = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:1.2,y:1.0 },shape:.Box { half:physics.Vector { x:0.03,y:0.2,z:1.0 } } }).get()?
-        assert probe_step(w,shape.clone(),p.clone(),d.clone()) is .None && w.remove(wall)
-        shape.step_height=0.15
-        assert probe_step(w,shape.clone(),p.clone(),d.clone()) is .None
-        shape.step_height=0.3
-        shape.step_width=1.1
-        assert probe_step(w,shape,p,d) is .None && w.close()
-    }
+    let w = physics.World.create(physics.Vector {}).get()?
+    let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:-0.2 },shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:2.0 } } }).get()?
+    let curb = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:1.5,y:0.1 },shape:.Box { half:physics.Vector { x:0.5,y:0.1,z:1.0 } } }).get()?
+    let shape = physics.Capsule { radius:0.25,half_segment:0.75,step_height:0.3,step_width:0.35 }
+    let p = physics.Vector { x:0.73,y:1.01 }
+    let d = physics.Vector { x:0.03 }
+    let s = probe_step(w,shape.clone(),p.clone(),d.clone()).get()?
+    assert s.collider.owner()==curb && std.f32.abs(s.raised.y-1.21)<0.0001
+    let roof = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:2.15 },shape:.Box { half:physics.Vector { x:3.0,y:0.05,z:3.0 } } }).get()?
+    assert probe_step(w,shape.clone(),p.clone(),d.clone()) is .None && w.remove(roof)
+    let wall = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:1.2,y:1.0 },shape:.Box { half:physics.Vector { x:0.03,y:0.2,z:1.0 } } }).get()?
+    assert probe_step(w,shape.clone(),p.clone(),d.clone()) is .None && w.remove(wall)
+    shape.step_height=0.15
+    assert probe_step(w,shape.clone(),p.clone(),d.clone()) is .None
+    shape.step_height=0.3
+    shape.step_width=1.1
+    assert probe_step(w,shape,p,d) is .None && w.close()
 }
 
 test "sole probes follow global up on a non-Y plane and sample heightfield gradients" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:4.0 },shape:.Box { half:physics.Vector { x:0.2,y:2.0,z:2.0 } } }).get()?
-        let r = sample_feet(w,[physics.Vector { x:4.3 }],FootProbe { up:physics.Vector { x:2.0 } }).get()?[0].get()?
-        assert r.kind==.Walkable && std.f32.abs(r.height+0.1)<0.001 && r.hit.normal.x>0.99
-        let _ = w.add(physics.Description { motion:.Fixed,shape:.Heightfield { rows:2,columns:2,heights:[0.0,2.0,0.0,2.0],scale:physics.Vector { x:4.0,y:1.0,z:4.0 } } }).get()?
-        let probes = [physics.Vector { x:0.5,y:1.0,z:0.2 },physics.Vector { x:-0.5,y:1.0,z:0.2 }]
-        let terrain = sample_feet(w,probes,FootProbe { max_angle:0.45 }).get()?
-        assert terrain[0].get()?.kind==.Steep && terrain[1].get()?.kind==.Steep
-        assert std.f32.abs(terrain[0].get()?.height-terrain[1].get()?.height-0.5)<0.001 && w.close()
-    }
+    let w = physics.World.create(physics.Vector {}).get()?
+    let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:4.0 },shape:.Box { half:physics.Vector { x:0.2,y:2.0,z:2.0 } } }).get()?
+    let r = sample_feet(w,[physics.Vector { x:4.3 }],FootProbe { up:physics.Vector { x:2.0 } }).get()?[0].get()?
+    assert r.kind==.Walkable && std.f32.abs(r.height+0.1)<0.001 && r.hit.normal.x>0.99
+    let _ = w.add(physics.Description { motion:.Fixed,shape:.Heightfield { rows:2,columns:2,heights:[0.0,2.0,0.0,2.0],scale:physics.Vector { x:4.0,y:1.0,z:4.0 } } }).get()?
+    let probes = [physics.Vector { x:0.5,y:1.0,z:0.2 },physics.Vector { x:-0.5,y:1.0,z:0.2 }]
+    let terrain = sample_feet(w,probes,FootProbe { max_angle:0.45 }).get()?
+    assert terrain[0].get()?.kind==.Steep && terrain[1].get()?.kind==.Steep
+    assert std.f32.abs(terrain[0].get()?.height-terrain[1].get()?.height-0.5)<0.001 && w.close()
 }
 
 test "bounded snap is explicit, updates all travel fields and rejects upward motion" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:-0.6 },shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:2.0 } } }).get()?
-        let shape = physics.Capsule { radius:0.25,half_segment:0.75,snap:0.9 }
-        let state = State { center:physics.Vector { y:1.01 } }
-        for limit in [0.0f32,0.3,0.39] {
-            let miss = advance(w,shape.clone(),state.clone(),Intent { snap_limit:.Some(limit) },0.1,0.7).get()?
-            assert miss.support==.Airborne && miss.snapped==0.0 && miss.next.center.y==1.01
-        }
-        let input = Intent { snap_limit:.Some(0.41) }
-        let hit = advance(w,shape.clone(),state.clone(),input.clone(),0.1,0.7).get()?
-        assert hit.support==.Walkable && hit.movement.grounded && std.f32.abs(hit.snapped-0.4)<0.001
-        assert std.f32.abs(hit.next.center.y-0.61)<0.001 && std.f32.abs(hit.actual_velocity.y+4.0)<0.01
-        assert std.f32.abs(hit.residual.y-hit.snapped)<0.0001 && hit.next.velocity.y==0.0
-        assert advance(w,shape.clone(),state.clone(),input.clone(),0.1,0.3) is .None
-        state.velocity.y=1.0
-        let rising = advance(w,shape,state,input,0.1,0.7).get()?
-        assert rising.snapped==0.0 && rising.support==.Airborne && w.frame()==0 && w.close()
+    let w = physics.World.create(physics.Vector {}).get()?
+    let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:-0.6 },shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:2.0 } } }).get()?
+    let shape = physics.Capsule { radius:0.25,half_segment:0.75,snap:0.9 }
+    let state = State { center:physics.Vector { y:1.01 } }
+    for limit in [0.0f32,0.3,0.39] {
+        let miss = advance(w,shape.clone(),state.clone(),Intent { snap_limit:.Some(limit) },0.1,0.7).get()?
+        assert miss.support==.Airborne && miss.snapped==0.0 && miss.next.center.y==1.01
     }
+    let input = Intent { snap_limit:.Some(0.41) }
+    let hit = advance(w,shape.clone(),state.clone(),input.clone(),0.1,0.7).get()?
+    assert hit.support==.Walkable && hit.movement.grounded && std.f32.abs(hit.snapped-0.4)<0.001
+    assert std.f32.abs(hit.next.center.y-0.61)<0.001 && std.f32.abs(hit.actual_velocity.y+4.0)<0.01
+    assert std.f32.abs(hit.residual.y-hit.snapped)<0.0001 && hit.next.velocity.y==0.0
+    assert advance(w,shape.clone(),state.clone(),input.clone(),0.1,0.3) is .None
+    state.velocity.y=1.0
+    let rising = advance(w,shape,state,input,0.1,0.7).get()?
+    assert rising.snapped==0.0 && rising.support==.Airborne && w.frame()==0 && w.close()
 }
 
 test "ground attachment ignores sensors and refuses a steep first hit" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let slope = w.add(physics.Description { motion:.Fixed,shape:.Heightfield { rows:2,columns:2,heights:[0.0,2.0,0.0,2.0],scale:physics.Vector { x:4.0,y:1.0,z:4.0 } } }).get()?
-        let shape = physics.Capsule { radius:0.25,half_segment:0.75,climb_angle:0.2 }
-        let p = State { center:physics.Vector { x:0.3,y:2.6,z:0.4 } }
-        let input = Intent { snap_limit:.Some(0.65) }
-        let f = advance(w,shape.clone(),p.clone(),input.clone(),0.1,0.8).get()?
-        assert f.snapped==0.0 && !f.probe.get()?.walkable && w.remove(slope)
-        let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:1.2 },sensor:true,shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:2.0 } } }).get()?
-        let miss = advance(w,shape,p,input,0.1,0.8).get()?
-        assert miss.snapped==0.0 && miss.probe is .None && miss.support==.Airborne && w.close()
-    }
+    let w = physics.World.create(physics.Vector {}).get()?
+    let slope = w.add(physics.Description { motion:.Fixed,shape:.Heightfield { rows:2,columns:2,heights:[0.0,2.0,0.0,2.0],scale:physics.Vector { x:4.0,y:1.0,z:4.0 } } }).get()?
+    let shape = physics.Capsule { radius:0.25,half_segment:0.75,climb_angle:0.2 }
+    let p = State { center:physics.Vector { x:0.3,y:2.6,z:0.4 } }
+    let input = Intent { snap_limit:.Some(0.65) }
+    let f = advance(w,shape.clone(),p.clone(),input.clone(),0.1,0.8).get()?
+    assert f.snapped==0.0 && !f.probe.get()?.walkable && w.remove(slope)
+    let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:1.2 },sensor:true,shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:2.0 } } }).get()?
+    let miss = advance(w,shape,p,input,0.1,0.8).get()?
+    assert miss.snapped==0.0 && miss.probe is .None && miss.support==.Airborne && w.close()
 }
 
 test "drive resolves asymmetric axes with independent drag and preserves up" {
@@ -242,59 +218,55 @@ test "turn holds at rest, takes the short arc and breaks a half turn tie around 
 }
 
 test "surface travel subtracts support carry before projecting along the ground" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:-0.2 },
-            shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:4.0 } } }).get()?
-        let shape = physics.Capsule { radius:0.25,half_segment:0.75 }
-        let state = State { center:physics.Vector { y:1.01 } }
-        let carry = physics.Vector { x:0.05 }
-        let input = Intent { support_delta:carry.clone(),root_delta:physics.Vector { x:0.03 },gravity:physics.Vector { y:-9.81 } }
-        let tick = advance(w,shape.clone(),state,input,0.016,0.2).get()?
-        let result = tick.surface_motion(shape.up,carry).get()?
-        assert result.incline_cosine>0.999 && result.separation.abs()<0.001
-        assert (result.tangent.x-0.03).abs()<0.0001 && w.close()
-    }
+    let w = physics.World.create(physics.Vector {}).get()?
+    let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:-0.2 },
+        shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:4.0 } } }).get()?
+    let shape = physics.Capsule { radius:0.25,half_segment:0.75 }
+    let state = State { center:physics.Vector { y:1.01 } }
+    let carry = physics.Vector { x:0.05 }
+    let input = Intent { support_delta:carry.clone(),root_delta:physics.Vector { x:0.03 },gravity:physics.Vector { y:-9.81 } }
+    let tick = advance(w,shape.clone(),state,input,0.016,0.2).get()?
+    let result = tick.surface_motion(shape.up,carry).get()?
+    assert result.incline_cosine>0.999 && result.separation.abs()<0.001
+    assert (result.tangent.x-0.03).abs()<0.0001 && w.close()
 }
 
 test "rest respects new handles, moving ground and intentional motion" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let desc = physics.Description { motion:.Kinematic,position:physics.Vector { y:-0.2 },
-            shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:4.0 } } }
-        let body = w.add(desc).get()?
-        let old = w.collider_at(body,0).get()?
-        let shape = physics.Capsule { radius:0.25,half_segment:0.75 }
-        let s = State { center:physics.Vector { y:1.01 } }
-        let g = Intent { gravity:physics.Vector { y:-9.81 } }
-        assert advance_rest(w,shape,s,g,0.01,0.2,old).get()?.held
-        assert w.set_velocity(body,physics.Vector { x:1.0 })
-        assert !advance_rest(w,shape,s,g,0.01,0.2,old).get()?.held
-        assert w.remove(body)
-        let next = w.add(desc).get()?
-        let fresh = w.collider_at(next,0).get()?
-        assert !advance_rest(w,shape,s,g,0.01,0.2,old).get()?.held
-        assert advance_rest(w,shape,s,g,0.01,0.2,fresh).get()?.held
-        let start = s.clone()
-        start.velocity.y=1.0
-        let lift = advance_rest(w,shape,start,g,0.01,0.2,fresh).get()?
-        assert !lift.held && lift.tick.next.center.y>1.018
-        let push = g.clone()
-        push.acceleration.x=0.001
-        assert !advance_rest(w,shape,s,push,0.01,0.2,fresh).get()?.held
-        let tilt = g.clone()
-        tilt.gravity.x=0.01
-        assert !advance_rest(w,shape,s,tilt,0.01,0.2,fresh).get()?.held
-        let above = State { center:physics.Vector { y:1.11 } }
-        let drop = advance_rest(w,shape,above,g,0.01,0.2,fresh).get()?
-        assert !drop.held && drop.tick.next.velocity.y<0.0
-        let snap = g.clone()
-        snap.snap_limit=.Some(0.15)
-        let landing = advance_rest(w,shape,above,snap,0.01,0.2,fresh).get()?
-        assert !landing.held && landing.tick.snapped>0.09
-        assert advance_rest(w,shape,s,g,0.0,0.2,fresh) is .None
-        assert w.frame()==0 && w.close() && advance_rest(w,shape,s,g,0.01,0.2,fresh) is .None
-    }
+    let w = physics.World.create(physics.Vector {}).get()?
+    let desc = physics.Description { motion:.Kinematic,position:physics.Vector { y:-0.2 },
+        shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:4.0 } } }
+    let body = w.add(desc).get()?
+    let old = w.collider_at(body,0).get()?
+    let shape = physics.Capsule { radius:0.25,half_segment:0.75 }
+    let s = State { center:physics.Vector { y:1.01 } }
+    let g = Intent { gravity:physics.Vector { y:-9.81 } }
+    assert advance_rest(w,shape,s,g,0.01,0.2,old).get()?.held
+    assert w.set_velocity(body,physics.Vector { x:1.0 })
+    assert !advance_rest(w,shape,s,g,0.01,0.2,old).get()?.held
+    assert w.remove(body)
+    let next = w.add(desc).get()?
+    let fresh = w.collider_at(next,0).get()?
+    assert !advance_rest(w,shape,s,g,0.01,0.2,old).get()?.held
+    assert advance_rest(w,shape,s,g,0.01,0.2,fresh).get()?.held
+    let start = s.clone()
+    start.velocity.y=1.0
+    let lift = advance_rest(w,shape,start,g,0.01,0.2,fresh).get()?
+    assert !lift.held && lift.tick.next.center.y>1.018
+    let push = g.clone()
+    push.acceleration.x=0.001
+    assert !advance_rest(w,shape,s,push,0.01,0.2,fresh).get()?.held
+    let tilt = g.clone()
+    tilt.gravity.x=0.01
+    assert !advance_rest(w,shape,s,tilt,0.01,0.2,fresh).get()?.held
+    let above = State { center:physics.Vector { y:1.11 } }
+    let drop = advance_rest(w,shape,above,g,0.01,0.2,fresh).get()?
+    assert !drop.held && drop.tick.next.velocity.y<0.0
+    let snap = g.clone()
+    snap.snap_limit=.Some(0.15)
+    let landing = advance_rest(w,shape,above,snap,0.01,0.2,fresh).get()?
+    assert !landing.held && landing.tick.snapped>0.09
+    assert advance_rest(w,shape,s,g,0.0,0.2,fresh) is .None
+    assert w.frame()==0 && w.close() && advance_rest(w,shape,s,g,0.01,0.2,fresh) is .None
 }
 
 test "impulse is a single velocity change in world coordinates with bounded output" {

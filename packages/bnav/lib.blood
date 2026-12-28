@@ -1,0 +1,7 @@
+/// Navigation meshes and pathfinding for games, after [Recast Navigation](https://github.com/recastnavigation/recastnavigation).
+namespace bnav
+
+/// The revision of Recast Navigation that this follows.
+pub const RECAST_REVISION: str = "9f4ce64458dfae86e1239c525ddc219c4e9e06f1"
+
+test "the revision is a whole one" { assert RECAST_REVISION.len() == 40 }

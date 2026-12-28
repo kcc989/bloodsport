@@ -5,19 +5,17 @@ namespace scan_demo
 @export("field_open")
 pub fn field_open(n:u32,dense:u32) -> u32 {
     if dense>2 || n==0 || n>4096 { return 0 }
-    provide { physics.Solver } {
-        let .Some(w) = physics.World.create(physics.Vector {}) else { return 0 }
-        for i in 0u32..n {
-            let x = if dense==2 { 0.125f32 } else { 1.0+(i%53).to_f32()*0.125 }
-            let y = if dense!=0 || i%8==0 { 0.0f32 } else if i%8==1 { 0.19f32 } else { 2.0+i.to_f32()*0.25 }
-            let p = physics.Vector { x,y,z:y }
-            if w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.125 },position:p,sensor:true }) is .None {
-                let _ = w.close()
-                return 0
-            }
+    let .Some(w) = physics.World.create(physics.Vector {}) else { return 0 }
+    for i in 0u32..n {
+        let x = if dense==2 { 0.125f32 } else { 1.0+(i%53).to_f32()*0.125 }
+        let y = if dense!=0 || i%8==0 { 0.0f32 } else if i%8==1 { 0.19f32 } else { 2.0+i.to_f32()*0.25 }
+        let p = physics.Vector { x,y,z:y }
+        if w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.125 },position:p,sensor:true }) is .None {
+            let _ = w.close()
+            return 0
         }
-        w.host_token()
     }
+    w.host_token()
 }
 
 priv fn bucket(k:u32) -> u32 { k }
@@ -25,7 +23,7 @@ priv fn bucket(k:u32) -> u32 { k }
 priv fn identify(divisor:u32,c:sensing.Crossing) -> Option<u32> { .Some(c.target_index/divisor) }
 
 priv fn sample_field(w:physics.World, indexed:u32,divisor:u32,mut out:[f32]) -> i32
-    needs { physics.Solver } fails { std.NotFound,sensing.ScanError } {
+    fails { std.NotFound,sensing.ScanError } {
     let rows = w.collider_poses(physics.Filter {}).get()?
     let targets = Vec.with_capacity<sensing.Target>(rows.len())
     for i in 0u64..rows.len() {
@@ -54,15 +52,11 @@ priv fn sample_field(w:physics.World, indexed:u32,divisor:u32,mut out:[f32]) -> 
 @export("field_scan")
 pub fn field_scan(id:u32,indexed:u32,divisor:u32,mut out:[f32]) -> i32 {
     if indexed>1 || divisor==0 { return -1 }
-    provide { physics.Solver } {
-        try { sample_field(physics.World.from_host_token(id).get()?,indexed,divisor,mut out)? } catch { _ => -1i32 }
-    }
+    try { sample_field(physics.World.from_host_token(id).get()?,indexed,divisor,mut out)? } catch { _ => -1i32 }
 }
 
 @export("field_close")
 pub fn field_close(id:u32) -> u32 {
-    provide { physics.Solver } {
-        let .Some(w) = physics.World.from_host_token(id) else { return 0 }
-        if w.close() { 1u32 } else { 0u32 }
-    }
+    let .Some(w) = physics.World.from_host_token(id) else { return 0 }
+    if w.close() { 1u32 } else { 0u32 }
 }

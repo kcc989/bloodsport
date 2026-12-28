@@ -6,7 +6,6 @@ pub struct Collider {
     priv token: u64
 }
 
-@derive(Clone)
 pub struct Attachment {
     pub shape: Shape
     pub offset: Vector = Vector {}

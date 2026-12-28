@@ -1,7 +1,7 @@
 namespace nav_demo
 
 /// Compare localized updates against fresh builds of the same public recipe.
-priv fn updates() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn updates() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let xyz: Vec<f32> = [0.0,0.0,0.0, 0.0,0.0,64.0, 64.0,0.0,64.0, 64.0,0.0,0.0]
     let links: Vec<bloodsport.nav.Link> = []
     let .Some(mesh) = bloodsport.nav.bake(bloodsport.nav.Bake {}, xyz, [0,1,2,0,2,3], links) else {

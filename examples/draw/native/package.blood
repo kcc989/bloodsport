@@ -1,0 +1,12 @@
+/// The offscreen check as a native program. build.sh stages it with the sources of the draw package.
+Package {
+    name: "draw"
+    entry: "draw.main"
+    deps: [
+        Dep { name: "gfx" }
+        Dep { name: "gfx_native", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu", caps: [.Env], allow_ffi: true }
+    ]
+    caps: [.Env, .Fs, .Stdio]
+    ffi: Ffi {}
+}
