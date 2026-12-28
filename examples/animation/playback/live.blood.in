@@ -1,0 +1,83 @@
+namespace rig_view
+
+priv struct Live { skin:bloodshot.SkinAsset, shape:bloodshot.MorphAsset }
+
+@export("live_open")
+pub fn live_open(data:[u8]) -> u64 {
+    let (skin,shape) = try { assets.load_morph_skin(data,50,0,.Some(0))? } catch { _ => return 0 }
+    if shape.vertices != 3716 || shape.targets.len() != 2 || skin.joints.len() != 41 ||
+        skin.nodes.len() > 128 || skin.tangents.len() != 3716 { return 0 }
+    let live = Live { skin:move skin,shape:move shape }
+    match std.hot.try_box_new_shared<Live>(move live) {
+        .Ok(key) => key,
+        .Err(_) => 0,
+    }
+}
+
+@export("live_close")
+pub fn live_close(key:u64) { let _ = std.hot.try_box_drop<Live>(key) }
+
+/// Slot i selects one row of the time bank. Never alter the shared palette
+/// when applying instance placement. Optional CPU output mirrors readVertices.
+priv fn sample_live(live:Live, times:[f32], slots:[u32], mut joints:[gfx.Joint],
+    mut weights:[f32], mut cpu:[f32]) fails { animation.SkinError } {
+    let n = slots.len
+    let nv = live.shape.vertices
+    if n == 0 || n > 50 || times.len == 0 || times.len > n || joints.len != n*41 ||
+        weights.len != n*2 || (cpu.len != 0 && cpu.len != nv*n*12) { fail animation.SkinError.Output }
+    for s in slots { if s.to_u64() >= times.len { fail animation.SkinError.Output } }
+    let world = [bloodshot.Transform3D {};128]
+    let bank = [bloodshot.Transform3D {};2050]
+    let curves = [0.0f32;100]
+    animation.sample_morph_palettes(live.skin,live.shape,times,mut world,mut bank,mut curves)?
+    let cols = if n==1 { 1u64 } else if n<=10 { 5u64 } else { 10u64 }
+    let rows = (n+cols-1)/cols
+    let scale = if n==1 { 1.0f32 } else if n<=10 { 0.55f32 } else { 0.29f32 }
+    let palette = [bloodshot.Transform3D {};41]
+    for i in 0..n {
+        let s = slots[i].to_u64()
+        let offset = bloodshot.v3(((i%cols).to_f32()-(cols-1).to_f32()*0.5)*2.1,
+            ((rows-1).to_f32()*0.5-(i/cols).to_f32())*2.65-1.1,0.0)
+        weights[2*i] = curves[2*s]
+        weights[2*i+1] = curves[2*s+1]
+        for j in 0..41 {
+            let t = bank[s*41+j]
+            palette[j] = bloodshot.Transform3D { x:t.x.mul(scale), y:t.y.mul(scale),
+                z:t.z.mul(scale), origin:t.origin.add(offset).mul(scale) }
+            let r = animation.joint_rows(palette[j])?
+            joints[41*i+j] = gfx.Joint { x:r[0],y:r[1],z:r[2] }
+        }
+        if cpu.len > 0 {
+            reference_surface(live,weights[2*i..2*i+2],palette,
+                mut cpu,4*i*nv,4*n*nv+8*i*nv)?
+        }
+    }
+}
+
+priv fn reference_surface(live:Live, weights:[f32], palette:[bloodshot.Transform3D],
+    mut cpu:[f32], points:u64, axes:u64) fails { animation.SkinError } {
+    let p = [bloodshot.v3(0.0,0.0,0.0);3716]
+    let a = p
+    let t = [[0.0f32;4];3716]
+    animation.morph_surface(live.skin,live.shape,weights,palette,mut p,mut a,mut t)?
+    for i in 0..3716 {
+        let x = pack(p[i])
+        let y = pack(a[i])
+        for j in 0..3 { cpu[points+4*i+j] = x[j]; cpu[axes+8*i+j] = y[j] }
+        let uv = live.skin.mesh.uvs[i]
+        cpu[points+4*i+3] = std.f32.from_bits(gfx.atlas_uv(uv.u,1.0-uv.v))
+        cpu[axes+8*i+3] = 0.0
+        for j in 0..4 { cpu[axes+8*i+4+j] = t[i][j] }
+    }
+}
+
+@export("live_sample")
+pub fn live_sample(key:u64, times:[f32], slots:[u32], mut joints:[gfx.Joint],
+    mut weights:[f32], mut cpu:[f32]) -> u32 {
+    let before = std.perf.heap_allocs()
+    defer { assert before == std.perf.heap_allocs() }
+    let .Some(live) = std.hot.try_box_take<Live>(key) else { return 0 }
+    defer { std.hot.box_put<Live>(key,move live) }
+    try { sample_live(live,times,slots,mut joints,mut weights,mut cpu)?; 1u32 }
+        catch { _ => 0u32 }
+}
