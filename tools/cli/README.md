@@ -379,3 +379,65 @@ The last command reruns the original assertions. The browser test omits
 the initial key press to prove that the runner catches a grounded triangle
 when a jump was expected. Offline CLI inspection and the optional MCP
 server never invoke a player.
+
+## Portable application starters
+
+Use Python 3.10+, Blood 0.0.25, Clang and wasm-ld (tested with LLVM 19).
+For physics also install Cargo, Rust and the wasm32-unknown-unknown standard
+library, e.g. with `rustup target add wasm32-unknown-unknown`. Cargo needs
+registry access on first use unless the locked crates are cached.
+
+```sh
+cli=tools/cli/bloodsport
+$cli new ../pointer --template graphics
+$cli new ../launch --template physics
+$cli doctor --project ../launch
+$cli check --project ../launch
+$cli test --project ../launch
+$cli build --project ../launch --output ../site
+$cli build --project ../launch --target native --output ../host-lib
+$cli run --project ../launch
+```
+
+Substitute `../pointer` for the graphics-only version. Open the printed
+loopback URL in a WebGPU browser and move the pointer or press Space in
+the physics scene. Ctrl-C stops the server. Set `--port 8080` to pin the
+port. Only the built site is served. Everything under `web/` is public.
+`doctor` reports tool probes as JSON and exits nonzero for missing tools.
+It cannot predict linker compatibility, crate availability or GPU support.
+`test` runs native Blood tests and builds the Linux library. The optional
+`python3 tools/cli/test_portable.py` additionally needs Pillow, Playwright
+and Chromium (`CHROMIUM` overrides /usr/bin/chromium). It generates both
+apps outside the checkout and checks actual canvas pixels with SwiftShader.
+
+Web exports include the Bloodshot MIT shader, source revision and notices.
+The physics project ships the locked Rapier 0.22.0 bridge, its source
+audit and dependency metadata. Review third-party license obligations
+before redistribution. Native exports are Linux shared libraries and C
+headers for your host. Plain and observable projects export an executable
+instead. Output directories must be new.
+
+### Register your own host capability
+
+A trusted workspace can register this host in `bloodsport.json`:
+
+```json
+{"name":"pointer","protocol":"webgpu.v1","entry":"draw","module":"draw","solver":false}
+```
+
+`entry` selects the Blood package. `module` names the WASM file or Linux
+library and header. Keep your page in `web/index.html`. To add a pointer
+pressure capability, read `PointerEvent.pressure` in your host, clamp it to
+0..1, and pass the value as an extra f32 argument of the app's exported
+`draw_frame` in `app/lib.blood`. Update the JS call and rebuild the native
+header for C callers. Keep the browser event object and buffer lifetime in
+the host. Blood receives the value and decides its effect on drawing.
+No CLI registration executes shell commands.
+
+The physics starter uses `solver:true`. Its host instantiates `solver.wasm`
+first and passes the exports as `env` to `scene.wasm`. The application
+explicitly grants `physics.Solver` inside `app/scene.blood`, owns IDs and
+steps, and closes the world. Extend the locked bridge under `solver/src`
+and matching declarations in `packages/physics` together. Keep package
+dependencies and exported symbols in sync in `app/package.blood` (web)
+and `app/package.native` (Linux). The latter omits WASM linker flags.

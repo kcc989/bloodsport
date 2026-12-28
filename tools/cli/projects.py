@@ -12,10 +12,11 @@ import time
 from pathlib import Path
 
 import adapters
+import portable
 import scenarios
 
 ROOT = Path(__file__).resolve().parents[2]
-TEMPLATES = ("minimal", "observable")
+TEMPLATES = ("minimal", "observable", *portable.HOSTS)
 CONFIG = "bloodsport.json"
 MINIMAL = """namespace starter
 
@@ -39,7 +40,9 @@ def create(folder, template):
     folder.mkdir(parents=True)
     app = folder / "app"
     app.mkdir()
-    if template == "minimal":
+    if template in portable.HOSTS:
+        dependencies, config = portable.create(folder, template)
+    elif template == "minimal":
         dependencies = ["extras/clock"]
         (app / "main.blood").write_text(MINIMAL)
         (app / "package.blood").write_text(
@@ -63,12 +66,17 @@ def create(folder, template):
     (folder / "workspace.blood").write_text(
         'Workspace { toolchain: "0.0.25", members: ' + members + ' }\n')
     (folder / CONFIG).write_text(json.dumps(config, indent=2) + "\n")
-    (folder / ".gitignore").write_text(".blood/\n")
+    (folder / ".gitignore").write_text(".blood/\nsolver/target/\n")
     print(json.dumps(config))
 
 
 def registration(folder):
     data = json.loads((folder / CONFIG).read_text())
+    if data["protocol"] == portable.PROTOCOL:
+        if (not all(re.fullmatch(r"[A-Za-z][a-zA-Z0-9_]*", data[k])
+                    for k in ("name", "entry", "module")) or type(data["solver"]) is not bool):
+            raise ValueError("invalid host registration")
+        return data
     if (not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]*", data["name"])
             or not re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", data["entry"])
             or data["protocol"] not in ("native", adapters.FORMAT)):
@@ -131,6 +139,31 @@ def prepare(args, tmp):
     if args.command == "describe":
         print(json.dumps(config))
         return
+    if args.command == "doctor":
+        return portable.doctor(config)
+    web = config["protocol"] == portable.PROTOCOL
+    if args.command == "build":
+        dest = args.output.absolute()
+        if dest.exists() or dest.is_symlink():
+            raise ValueError("output must be a new directory")
+        if web:
+            portable.build(folder, config, tmp / "build", args.target == "native")
+        else:
+            if args.target == "web":
+                raise ValueError("program requires native stdio")
+            (tmp / "build").mkdir()
+            subprocess.run(["blood", "build", config["entry"], "-o", tmp / "build" / name],
+                           cwd=folder, check=True, stdout=sys.stderr)
+        shutil.copytree(tmp / "build", dest)
+        print(json.dumps(dict(output=str(dest))))
+        return
+    if web and args.command != "check":
+        if args.command == "test" and not args.scenario:
+            return portable.build(folder, config, tmp / "tests", native=True, tests=True)
+        if args.command != "run" or args.inputs or args.live or args.record:
+            raise ValueError("web host supports check, test, build and interactive run")
+        portable.build(folder, config, tmp / "web")
+        return portable.serve(tmp / "web", args.port)
     case = getattr(args, "scenario", None)
     if case and (config["protocol"] != adapters.FORMAT or getattr(args, "inputs", None)):
         raise ValueError("scenario requires an observable project and supplies its own inputs")

@@ -18,7 +18,8 @@ class Workspace(unittest.TestCase):
 
             registry = json.loads(call("describe"))
             self.assertIn("mesh", registry["renderers"])
-            for name in registry["templates"]:
+            for name in ("minimal", "observable"):
+                self.assertIn(name, registry["templates"])
                 folder = Path(temp) / name
                 config = json.loads(call("new", name, "--template", name))
                 # Both starter templates can run without the optional world package.
@@ -33,6 +34,10 @@ class Workspace(unittest.TestCase):
                 self.assertGreater(report["median_ns"], 0)
                 self.assertEqual(report["name"], config["name"])
                 if config["protocol"] == "native":
+                    self.assertTrue(json.loads(call("doctor", "--project", name))["ok"])
+                    call("build", "--project", name, "--output", "export")
+                    self.assertEqual(subprocess.check_output([Path(temp) / "export/starter"]), b"ticks=2\n")
+                    call("build", "--project", name, "--output", "export", ok=False)
                     self.assertEqual(call("run", "--project", name), "ticks=2\n")
                     self.assertFalse((folder / "extras/replay").exists())
                 else:
