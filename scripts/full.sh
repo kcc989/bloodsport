@@ -19,6 +19,8 @@ python3 tools/cli/test_renderer.py
 python3 examples/draw/check_web.py
 examples/mesh/build.sh
 python3 examples/mesh/check_web.py
+examples/skin/build.sh
+python3 examples/skin/check_web.py
 python3 scripts/check-platform.py
 examples/nav-web/run.sh
 examples/physics/verify.sh --web

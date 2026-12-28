@@ -19,7 +19,7 @@ include portable tests in `scripts/check.sh`.
 | backends/physics-rapier | Locked Rust implementation built separately |
 | extras/{action,clock,replay,world} | Opt-in helpers |
 | tools/{cli,cli/dispatch,inspector} | Headless runner and trace inspection |
-| examples/{animation,audio,audio-sdl,courier,custom-world,draw,hello,mesh,nav,physics,platform-only,platformer} | Application-owned entry points |
+| examples/{animation,audio,audio-sdl,courier,custom-world,draw,hello,mesh,nav,physics,platform-only,platformer,skin} | Application-owned entry points |
 | vendor/blood/pkg/audio | Pinned upstream dependency of the audio adapter |
 
 ## Host boundaries

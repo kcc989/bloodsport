@@ -4,6 +4,8 @@ The normal Linux pull request job runs `scripts/bootstrap.sh` and
 `scripts/check.sh`. The manual suite runs those default checks after
 bootstrap, then adds native libraries and a headless browser. It does not
 publish a site or require a display.
+The default job also typechecks the alternate browser manifests in isolation
+so renamed physics services are caught without a Rust build.
 
 ## Reproduce the manual suite
 
@@ -40,6 +42,7 @@ Each browser test uses a disposable local fixture.
 | Replay | `python3 tools/cli/test_cli.py` and `python3 tools/cli/test_adapter.py` | Native record, restore, inspection and mismatch handling. |
 | Native graphics | `examples/draw/build.sh`, then `python3 tools/cli/test_capture.py` | wgpu-native offscreen readback and comparison on software Vulkan. No physical GPU timing or window presentation. |
 | Browser graphics | `python3 examples/draw/check_web.py` after draw build | WebGPU canvas pixel checks and pointer movement in Chromium. |
+| Skinned mesh | `examples/skin/build.sh` and `python3 examples/skin/check_web.py` | Native skinning and a 10,280-vertex indexed WebGPU fixture. Browser pixel checks use software Vulkan. |
 | Input | `python3 scripts/check-platform.py` | Chromium key edges, focus, touch, resize, pointer lock and shutdown. Physical controller hardware untested. |
 | Audio | `examples/audio-sdl/run.sh`, `BLOOD_SOURCE="$PWD/vendor/blood" examples/audio/run.sh`, then `python3 examples/audio/browser.py` | SDL dummy and disk drivers, native stereo PCM and offline Web Audio gain and stop. No speakers or latency measurement. |
 | Physics | `examples/physics/verify.sh --web`, then `python3 examples/physics/browser_test.py` | Native Rapier and Chromium WASM replay. Paired runs check repeatability within each target. No cross-platform bitwise guarantee. |
