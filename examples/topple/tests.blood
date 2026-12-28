@@ -70,3 +70,21 @@ test "repeated presses do not build a tower" {
         assert g.world.close()
     }
 }
+
+test "a slab that slides onto a lower slab ends the round" {
+    provide { physics.Solver } {
+        let .Some(g) = Game.open(2) else { assert false; return }
+        for _ in 0u32..3000u32 {
+            if g.phase == .Over || g.count > 5 { break }
+            // Slab 3 lands far from the middle. Slab 4 lands on its inner edge.
+            let far = REACH * std.f32.sin(g.angle)
+            let miss = if g.count == 3 { far - 0.4 } else if g.count == 4 { far - 0.68 } else { g.gap() }
+            if g.step(miss.abs() < 0.04) is .None { assert false; return }
+        }
+        assert g.phase == .Over && g.count == 5
+        // It ended because the slab stopped on slab 2, not because it reached the ground.
+        assert g.slabs[4].position.y > 2.0 * THICK
+        assert g.built == 3
+        assert g.world.close()
+    }
+}

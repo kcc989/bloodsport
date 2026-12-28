@@ -294,16 +294,19 @@ pub fn Game.step(mut g: Game, press: bool) -> Option<u32> needs { physics.Solver
             }
         }
         g.quiet = if calm { g.quiet + 1 } else { 0 }
-        if g.touched && (g.quiet >= 10 || g.clock > 240) {
+        if g.quiet >= 10 || g.clock > 240 {
+            let .Some(p) = g.world.position(body) else { return .None }
+            let .Some(q) = g.world.position(below) else { return .None }
+            if !g.touched || p.y < q.y + THICK {
+                // The slab missed the top one, or slid off it, and stopped on a lower one.
+                g.streak = 0
+                g.enter(.Over)
+                return .Some(events | ENDED)
+            }
             g.built += 1
             events = events | SETTLED
-            match g.world.position(body) {
-                .None => return .None
-                .Some(p) => {
-                    g.top = p.y + THICK
-                    g.route(bs_math.v3(p.x, 0.0, p.z))
-                }
-            }
+            g.top = p.y + THICK
+            g.route(bs_math.v3(p.x, 0.0, p.z))
             if g.count == SLABS {
                 g.enter(.Won)
                 events = events | COMPLETED
