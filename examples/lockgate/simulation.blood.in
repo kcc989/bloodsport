@@ -19,7 +19,9 @@ priv fn solid(world:physics.World,x:f32,y:f32,z:f32,hx:f32,hy:f32,hz:f32) -> Opt
 }
 
 @export("lockgate_run")
-pub fn run(key:u32,live:bool,mut trace:[f32],mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour EXTRA } {
+pub fn run(key:u32,blocks:u32,mut trace:[f32],mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour EXTRA } {
+    if blocks>8 || blocks==1 { return false }
+    let live=blocks!=0
     if trace.len()!=1000*4*5 || stats.len()!=10 { return false }
     let .Some(world)=physics.World.create(physics.Vector {y:-9.81}) else { return false }
     defer { let _=world.close() }
@@ -69,7 +71,7 @@ pub fn run(key:u32,live:bool,mut trace:[f32],mut stats:[f32]) -> bool needs { ph
     let opened=false
     for tick in 0..1000 {
         script(tick,mut control)
-        if live && !prepare(sink,tick,mut control) { return false }
+        if live && !prepare(sink,blocks,tick,mut control) { return false }
         if !opened && control[3]>0.0 {
             if !world.remove(gate) { return false }
             opened=true
@@ -140,7 +142,7 @@ pub fn run(key:u32,live:bool,mut trace:[f32],mut stats:[f32]) -> bool needs { ph
         }
         if live {
             if !render(mut bus,mut sends,mut mono,mut seed,trace,tick,control,mut block) { return false }
-            if !submit(sink,tick,block) { return false }
+            if !submit(sink,blocks,tick,block) { return false }
         }
     }
     if live && !drain(sink) { return false }

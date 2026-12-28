@@ -4,7 +4,7 @@ import {openStream} from "./output.mjs";
 
 const $=id=>document.getElementById(id);
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-const capacity=8*960;
+const blockFrames=960;
 const quantaPerSecond=48000/128;
 let stopped=false,early=false;
 for(const id of ["ear","flip","shade"])$(id).oninput=()=>{$("auto").checked=false};
@@ -12,6 +12,11 @@ $("stop").onclick=()=>{stopped=true};
 $("gate").onclick=()=>{early=true};
 export let last;
 async function play(){
+  const initial=Number($("depth").value);
+  const ceiling=$("adaptive").checked?8:initial;
+  const capacity=ceiling*blockFrames;
+  let target=initial,stable=0,missed=0,sum=0;
+  $("depth").disabled=$("adaptive").disabled=true;
   stopped=early=false;
   $("start").disabled=true;
   $("stop").disabled=false;
@@ -24,15 +29,22 @@ async function play(){
   // Suspend before stepping the solver. No Wasm view survives an await.
   async function prepare(tick,ptr,n){
     if(n!==4)return 0;
-    const deadline=performance.now()+3000;
-    while(!stopped){
-      if(performance.now()>deadline)return 0;
-      const room=stream.refill(capacity,960);
-      if(typeof room!=="number")return 0;
-      if(room)break;
-      await sleep(3);
+    if(stopped || !await stream.waitForRoom(target*blockFrames,blockFrames,3000) || stopped)return 0;
+    // Increase immediately on missed frames or near-starvation, then
+    // let one block drain after each two seconds of stable production.
+    const stats=stream.stats();
+    if(tick>=initial){
+      if(stats.underruns>missed || stats.pending<blockFrames/2){
+        target=Math.min(ceiling,target+2);
+        stable=0;
+      }else if(++stable>=100){
+        target=Math.max(initial,target-1);
+        stable=0;
+      }
+      missed=stats.underruns;
     }
-    if(stopped)return 0;
+    last.target=target;
+    last.maxTarget=Math.max(last.maxTarget,target);
     const c=view(ptr,n);
     if($("auto").checked){
       $("ear").value=c[0];
@@ -55,38 +67,40 @@ async function play(){
   function submit(tick,ptr,n){
     if(n!==1920 || tick!==ticks)return 0;
     const block=view(ptr,n);
-    if(!stream.push(block))return 0;
-    if((tick+1)*960===capacity && !stream.start((Math.ceil(context.currentTime*quantaPerSecond)+4)/quantaPerSecond))return 0;
+    if(!stream.push(block,tick===999))return 0;
+    if(tick+1===initial && !stream.start((Math.ceil(context.currentTime*quantaPerSecond)+4)/quantaPerSecond))return 0;
+    sum+=stream.stats().pending;
     peak=Math.max(peak,stream.stats().pending);
     costs[tick]=performance.now()-started;
     if(tick===4)last.warmBytes=engine.api.memory.buffer.byteLength;
     last.ticks=++ticks;
     const trace=view(engine.data,20000);
     paint(trace,tick,last.controls[0],last.controls[1],opens);
-    $("report").textContent=ticks+" ticks · "+stream.stats().pending+" frames pending";
+    $("report").textContent=ticks+" ticks · "+stream.stats().pending+" frames pending · "+target*20+" ms target";
     // Optional synchronous instrumentation. Copy only if retaining a block.
     if(observer)observer(tick,block,trace.subarray(tick*20,tick*20+20));
     return 1;
   }
-  last={ticks:0};
+  last={ticks:0,maxTarget:initial};
   try{
     context=new AudioContext({sampleRate:48000});
     await context.resume();
     stream=await openStream(context,capacity);
     engine=await create({lockgate_prepare:new WebAssembly.Suspending(prepare),lockgate_submit:submit});
     const run=WebAssembly.promising(engine.api.lockgate_run);
-    const ok=await run(engine.key,1,engine.data,20000,engine.stats,10);
+    const ok=await run(engine.key,initial,engine.data,20000,engine.stats,10);
     if(!ok && !stopped)throw Error("Simulation or stream failed");
     const deadline=performance.now()+3000;
     while(!stopped && stream.stats().pending && performance.now()<deadline)await sleep(3);
     const stats=stream.stats();
     if(!stopped && (stats.state!=="started" || stats.consumed!==960000))throw Error("Incomplete stream");
+    last.meanQueuedMs=ticks?sum/(48*ticks):0;
     const sorted=costs.subarray(0,ticks).sort();
     last.p95ms=sorted[Math.floor(ticks*.95)];
     last.maxms=sorted[ticks-1];
     last.endBytes=engine.api.memory.buffer.byteLength;
     Object.assign(last,{...stats,peak,opens,metrics:[...view(engine.stats,10)],stopped});
-    $("report").textContent=(stopped?"Stopped":"Complete")+" · "+stats.consumed+" frames consumed · "+peak+" peak queued · "+stats.underruns+" missed frames";
+    $("report").textContent=(stopped?"Stopped":"Complete")+" · "+stats.consumed+" frames consumed · "+last.meanQueuedMs.toFixed(1)+" ms mean queued · "+peak+" peak queued · "+stats.underruns+" missed frames";
   }catch(error){
     last.error=String(error);
     $("report").textContent=last.error;
@@ -95,6 +109,7 @@ async function play(){
     stream?.close();
     if(context)await context.close();
     last.closed=true;
+    $("depth").disabled=$("adaptive").disabled=false;
     $("start").disabled=false;
     $("stop").disabled=$("gate").disabled=true;
   }

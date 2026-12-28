@@ -23,6 +23,8 @@ button{background:#f2c57c;color:#151f29;border:none;border-radius:6px;padding:.6
 <section>
 <button id="start" disabled>Start</button><button id="stop" disabled>Stop</button>
 <button id="gate" disabled>Open gate early</button>
+<label>Initial queue <select id="depth"><option value="2">40 ms</option><option value="3">60 ms</option><option value="4" selected>80 ms</option><option value="8">160 ms</option></select></label>
+<label><input id="adaptive" type="checkbox" checked>Adapt up to 160 ms</label>
 <label>Listener X <input type="range" id="ear" min="0" max="24" step=".02" value="2"></label>
 <label><input type="checkbox" id="flip">Face south</label>
 <label>Occlusion <input type="range" id="shade" min="0" max="1" step=".01" value="0"></label>

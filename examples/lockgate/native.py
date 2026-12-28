@@ -12,12 +12,12 @@ size=recipe(buf,len(buf))
 assert 0<size<=len(buf)
 (folder/"lock.bsn").write_bytes(bytes(buf[:size]))
 run=lib.lockgate_run
-run.argtypes=[c.c_uint32,c.c_bool,c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
+run.argtypes=[c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
 run.restype=c.c_bool
 trace=(c.c_float*20000)()
 stats=(c.c_float*10)()
 start=perf_counter()
-assert run(0,False,trace,len(trace),stats,len(stats))
+assert run(0,0,trace,len(trace),stats,len(stats))
 print("native ms",1000*(perf_counter()-start),list(stats))
 # Find actual overlap and verify that transitions reflect the solver position.
 min_distance=100

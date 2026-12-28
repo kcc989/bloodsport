@@ -57,12 +57,22 @@ by the application and leaves the echo send intact. Opening the physical
 gate early changes the contacts and trajectories. These choices live in
 the example, outside the navigation, audio and physics packages.
 
-The native host primes eight blocks (7,680 frames, 160 ms) with SDL
-paused, then waits in 2 ms increments with a timeout. An earlier four-block
-disk test had a gap under load. The disk check rejects any internal gap.
-The browser uses the existing AudioWorklet queue with an eight-block cap
-(7,680 frames, 160 ms) and starts four 128-frame quanta ahead. JSPI suspends
-the producer during backpressure. The canvas shows the latest generated
+The native host defaults to three 20 ms blocks. Use `live.py --blocks 8`
+for more protection against stalls, or select any integer from 2 to 8.
+It primes while paused and waits in 2 ms increments with a timeout. SDL
+queue sizes alone cannot distinguish an underrun from an exact drain.
+The disk check rejects any internal gap.
+
+In the browser choose an initial target of 40, 60, 80 or 160 ms. Disable
+adaptation for a fixed target. Start is scheduled four 128-frame quanta
+ahead after priming. While Blood is suspended via JSPI, consumption
+messages wake the producer as soon as a full block fits. The default
+80 ms policy adds two blocks on new missed frames or less than half a
+block left, capped at 160 ms. After 100 stable steps it drops one block,
+down to the initial target. No PCM is dropped to shrink the queue.
+The final chunk ends underrun counting. Mean queued time samples the
+producer's frame counter immediately after each submission. It includes
+unacknowledged messages. The canvas shows the latest generated
 pose, so sound can trail the display by queued audio plus device latency.
 A long main-thread stall can produce silence. The page reports frames
 consumed and missed. Neither queue provides a hardware latency guarantee.
@@ -126,7 +136,7 @@ difference was 2.99e-8. Rendering the native trace through the browser
 mixer matched exactly. Browser playback is checked through seeking and
 remixing, without physical speaker verification.
 
-In a live run, SDL disk output matched 960,000 stereo frames exactly
+In the original fixed 160 ms run, SDL disk output matched 960,000 stereo frames exactly
 after 512 leading silent frames. Chromium consumed all 960,000 frames,
 reported zero missed frames and reached 7,680 pending frames. Maximum
 absolute difference against native scripted PCM was 1.40e-9. The Blood
@@ -138,6 +148,16 @@ percentile and 49.3 ms maximum. A four-block browser run missed 384
 frames on the same host. A second Start with manual controls opened the
 gate at tick 15. The lead ball passed X 11 without gate contact before
 Stop released the stream at tick 304.
+
+With event-driven refill, the 80 ms Chromium trial averaged 79.22 ms
+queued after submission and peaked at 3,840 frames, with zero misses and
+maximum absolute PCM error 1.40e-9. A 60 ms initial target averaged
+63.89 ms but missed 1,280 frames. In the interactive test a deliberate
+250 ms producer stall at tick 50 caused 8,640 missed frames. Starting at
+40 ms, the target rose to 160 ms and fell to 120 ms by Stop. The 60 ms
+native disk run matched all 960,000 frames. These are individual runs
+under variable host load. Repeat with the commands above to assess local
+scheduling. None of these times measure acoustic latency.
 
 ## Dependencies
 

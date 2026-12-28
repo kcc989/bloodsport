@@ -8,6 +8,7 @@ class StereoQueue extends AudioWorkletProcessor {
     this.used = 0;
     this.startFrame = Infinity;
     this.closed = false;
+    this.final = false;
     this.missed = 0;
     this.port.onmessage = ({ data }) => {
       if (data === null) {
@@ -16,6 +17,7 @@ class StereoQueue extends AudioWorkletProcessor {
       } else if (data === "reset") {
         // Earlier consumption reports are ordered before this acknowledgement.
         this.head = this.used = 0;
+        this.final = false;
         this.startFrame = Infinity;
         this.port.postMessage([0, this.missed]);
         this.missed = 0;
@@ -27,12 +29,14 @@ class StereoQueue extends AudioWorkletProcessor {
       } else if (typeof data === "number") {
         this.startFrame = data;
       } else {
+        const samples = data.last ?? data;
+        if (data.last) this.final = true;
         let tail = (this.head + this.used) % this.ring.length;
-        for (let i = 0; i < data.length; ++i) {
-          this.ring[tail] = data[i];
+        for (let i = 0; i < samples.length; ++i) {
+          this.ring[tail] = samples[i];
           tail = (tail + 1) % this.ring.length;
         }
-        this.used += data.length;
+        this.used += samples.length;
       }
     };
   }
@@ -50,7 +54,7 @@ class StereoQueue extends AudioWorkletProcessor {
     }
     this.used -= count * 2;
     // Worklet outputs are initially silent. Report the unfilled tail.
-    this.missed += left.length - first - count;
+    if (!this.final) this.missed += left.length - first - count;
     // An empty queue must not keep filling the UI thread's message queue.
     if (count) {
       this.port.postMessage([count, this.missed]);

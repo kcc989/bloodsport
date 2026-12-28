@@ -112,3 +112,22 @@ the reset reached the worklet cannot be recalled from the device. For a
 deterministic timeline suspend first. The Chromium offline test resets
 with 1,024 pending frames and verifies both channels after restarting at
 frame 2,048. It also closes a live silent stream during a pending reset.
+
+### Event-driven refill and finite playback
+
+A single producer can await `queue.waitForRoom(target, block, timeoutMs)`
+before generating a block. The next consumption report that leaves
+at least one block under the target resolves true. This is a snapshot,
+so check push's result too. A concurrent wait, invalid bounds, timeout,
+reset, close or processor failure resolves false. Timeouts are positive
+integer milliseconds up to 2147483647. Prime before waiting if paused.
+
+Use `queue.push(samples, true)` for the final nonempty stereo chunk.
+The final marker travels with the samples. An unfilled tail in the
+last render quantum and later silence are excluded from underruns.
+Earlier gaps still count. The stream rejects further pushes and waits
+until reset. Stats pending and refill describe physical queue space.
+Sync before reading counters on a stalled open-ended stream. The Node
+stress test checks an exact 128-frame gap before a 17-frame final chunk,
+timeout, cancellation, reset and reuse. See examples/lockgate/live.mjs
+for one application-specific buffering policy.
