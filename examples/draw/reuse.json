@@ -1,0 +1,46 @@
+{
+  "upstream": "https://github.com/anomalyco/bloodshot",
+  "revision": "9cd73ba4589f3d5d78c5d4eebfe2b875b3bdcc96",
+  "license": "MIT",
+  "notices": ["vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
+  "components": [
+    {
+      "path": "src/linux/geometry.wgsl.inc",
+      "sha256": "3a927d88de09e3fcb6652aa606f37624eaed7938d4f798443af058b1c9679f2c",
+      "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
+      "method": "Unmodified module, triangle and triangle_color, bindings 0 and 4. Embedded in native binary and served to browser."
+    },
+    {
+      "path": "src/linux/compute_instance.h",
+      "sha256": "bfc55b1ee1499cf1ef4001667a0595916316164e2f5344b29b8434246bd120dd",
+      "targets": ["linux-x86_64"],
+      "method": "Directly include bs_configure_compute_instance. Noncompliant Vulkan adapter opt-in defaults off."
+    },
+    {
+      "path": "src/linux/geometry.h",
+      "targets": ["linux-x86_64"],
+      "method": "Adapt pipeline_for kind 3 and render pass to one reusable opaque triangle slot with caller-owned encoder. No UI globals or layer queue."
+    }
+  ],
+  "audit": {
+    "src/host/commands/session.blood": "NDJSON film evaluator, capture shell and cached frame. No interactive presentation contract.",
+    "src/scene/scene3d_abi.blood": "104-float scene records for path tracing are distinct from 64-byte UI triangles.",
+    "src/gpu/pathtrace_draw_abi.h": "Path tracing layout excluded from the raster pass.",
+    "https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/gpu": "Blood v0.0.25 service.blood and handles.blood expose linear resources, consuming command buffers and explicit fences. Gpu.Sim does not rasterize. Use these contracts for general resources. This fixture only transfers one draw packet."
+  },
+  "validation": {
+    "blood": "0.0.25 default build",
+    "clang": "19.1.7",
+    "wgpu_native": "v29.0.1.1",
+    "browser": "Chromium 156.0.8078.79",
+    "renderer": "SwiftShader software Vulkan",
+    "result": "Native and browser RGBA8 matched at 640x400 for two input positions.",
+    "missing": ["hardware GPU timing", "native presentation", "textured meshes", "general resource lifetimes"]
+  },
+  "benchmark": {
+    "command": "node examples/draw/bench.mjs",
+    "runtime": "Node 24.22.3, AMD EPYC 9V74 cloud guest",
+    "scope": "WASM call and packet write only, 10 warmup and 100 measured batches of 10000 calls",
+    "batch_mean_ns_per_call": {"p50": 10.1183, "p95": 25.6938, "p99": 50.6564}
+  }
+}
