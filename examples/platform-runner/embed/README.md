@@ -127,3 +127,47 @@ delayed test stream for the startup race. Eight audio resumes returned
 the page listener count to its baseline of 87 after collection. The
 probe also invokes an obsolete animation callback after another resume.
 This does not exercise OS background throttling or mobile suspension.
+
+## Mixed lifecycle soak
+
+Run from the repository root with the installed-check prerequisites
+above, Linux procfs, Xvfb and xauth. These commands use a freshly
+installed, audited SDK and a disposable read-only file. They require no
+user data, desktop or external service.
+
+```sh
+SOAK_CYCLES=4 examples/platform-runner/embed/run.sh --installed-soak
+examples/platform-runner/embed/run.sh --installed-soak
+```
+
+The default runs 256 cycles. Set SOAK_CYCLES from 1 to 4096 for a
+different duration. Keep this opt-in test out of the quick CI path.
+One persistent SDL process on private X11 and one Chromium page each keep
+a peer view alive while replacing the other. Every cycle processes 12
+press/release pairs through the Pulse model, attempts 24 paired frames,
+resizes the view, cancels a staged read and checks all 164,001 bytes of
+a restarted transfer through EOF. The hosts run concurrently at their
+own rates. Input is injected into these fixtures only.
+
+* Linux uses SDL software window surfaces and hotplugs a virtual game
+  controller each cycle. It rejects traversal and retired transfer and
+  window handles. File descriptor and thread counts after teardown
+  must match the first warm cycle at each sample.
+* Chromium uses a Playwright-selected File, real FileReader and WebGPU
+  SwiftShader. It checks the byte budget, overlapping reads, cancellation,
+  stale frames, device recreation after deliberate destroy, and peer
+  submission after teardown. At checkpoints only the peer allocation
+  and device may remain. WASM linear memory must stay at its initial
+  size and collected listener counts must return to baseline on close.
+
+A frame here means an application iteration with two successful
+submissions. Extra peer-only draws during handoff are excluded. This
+measures API lifetimes and observable counts. No physical GPU fault,
+presentation timing, total heap or driver memory bound is inferred.
+
+The initial 256-cycle run took 129.5 seconds after build. Each host
+completed 6,144 paired frames. Linux reported nine descriptors and one
+thread at all warm checkpoints. Chromium reported 48 listeners with the
+peer live and 26 before and after the test, 1,114,112 WASM bytes, and
+513 devices created and released. Absolute counts and elapsed time vary
+by environment.
