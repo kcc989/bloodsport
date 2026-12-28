@@ -21,6 +21,8 @@ if "--morph" in sys.argv:
     mesh = "morph"
 if "--frames" in sys.argv:
     mesh = "frames"
+if "--paint" in sys.argv:
+    mesh="paint"
 if "--studio" in sys.argv:
     mesh = "studio"
 if "--cooked" in sys.argv:
@@ -41,6 +43,21 @@ with sync_playwright() as playwright:
     if mesh == "cooked":
         page.route("**/*.glb",lambda route:route.abort())
         page.route("**/*.rgba",lambda route:route.abort())
+    if mesh=="paint":
+        page.add_init_script("""{
+          window.stats={devices:0,closed:0,buffers:0,textures:0};
+          for(const [type,method,key,step] of [
+            [GPUAdapter,"requestDevice","devices",1],[GPUDevice,"destroy","closed",1],
+            [GPUDevice,"createBuffer","buffers",1],[GPUBuffer,"destroy","buffers",-1],
+            [GPUDevice,"createTexture","textures",1],[GPUTexture,"destroy","textures",-1]]) {
+            const original=type.prototype[method];
+            type.prototype[method]=function(...args){
+              const result=original.apply(this,args);
+              stats[key]+=step;
+              return result;
+            };
+          }
+        }""")
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("console", lambda msg: print(msg.text[:280]))
@@ -78,7 +95,7 @@ with sync_playwright() as playwright:
         page.mouse.move(x, 300)
         page.wait_for_timeout(450)
         page.screenshot(path=out / f"{name}.png")
-        if mesh in ("morph","frames") and "--compare" in sys.argv and name!="flat":
+        if mesh in ("morph","frames","paint") and "--compare" in sys.argv and name!="flat":
             import numpy as np
             with page.expect_download() as event:
                 page.keyboard.press("v")
@@ -87,7 +104,7 @@ with sync_playwright() as playwright:
             n=3716
             xyz=raw[:n*4].reshape(-1,4)[:,:3]
             expected=ref[:n*3].reshape(-1,3)
-            if mesh=="frames":
+            if mesh in ("frames","paint"):
                 frame=raw[4*n:].reshape(n,8)
                 cpu=ref[3*n:].reshape(n,7)
                 normal,tangent=frame[:,:3],frame[:,4:7]
@@ -106,6 +123,14 @@ with sync_playwright() as playwright:
             page.wait_for_timeout(450)
             page.screenshot(path=out / f"without-{key}.png")
             page.keyboard.press(key)
+    if mesh=="paint":
+        for key in "nm":
+            page.keyboard.press(key)
+            page.wait_for_timeout(550)
+            page.screenshot(path=out/f"override-{key}.png")
+            page.keyboard.press(key)
+        page.wait_for_timeout(500)
+        page.screenshot(path=out/"restored.png")
     for n in (1, 10, 50):
         page.get_by_role("button", name=str(n), exact=True).click()
         page.wait_for_timeout(550)
@@ -121,6 +146,19 @@ with sync_playwright() as playwright:
         for key in "dpt":
             delta = ImageChops.difference(image("left"), image(f"without-{key}"))
             assert sum(delta.convert("L").histogram()[16:]) > 500, key
+    if mesh=="paint":
+        assert image("restored").tobytes()==image("left").tobytes()
+        for k,key in enumerate("nm"):
+            sample=image(f"override-{key}")
+            delta=ImageChops.difference(sample,image("left"))
+            print(key,"changed",sum(delta.convert("L").histogram()[4:]))
+            assert sum(delta.convert("L").histogram()[4:])>500
+            if key=="m":
+                assert delta.getbbox()[3]<250 and sum(delta.convert("L").histogram()[4:])>20000
+            if "--compare" in sys.argv:
+                native=Image.frombytes("RGBA",(960,540),(out/f"rig-1-{4+k}.rgba").read_bytes())
+                diff=ImageChops.difference(sample,native.convert("RGB").crop((0,80,960,475)))
+                assert max(hi for _,hi in diff.getextrema())<=1
     if "--compare" in sys.argv:
         for i, name in enumerate(["rest", "right", "left", "flat", "10", "50"]):
             count = name if i >= 4 else "1"
@@ -149,6 +187,34 @@ with sync_playwright() as playwright:
             result[n] = [[row[0]-rows[i-1][0], *row[1:]] for i, row in enumerate(rows) if i >= 11]
         (out / "web.json").write_text(json.dumps(result))
     assert "Move to orbit" in page.locator("footer").inner_text()
+    if mesh=="paint":
+        old=page.evaluate("stats")
+        page.set_viewport_size({"width":640,"height":400})
+        page.wait_for_function("document.querySelector('canvas').width===640")
+        page.set_viewport_size({"width":960,"height":540})
+        page.wait_for_function("document.querySelector('canvas').width===960")
+        page.keyboard.press("r")
+        page.wait_for_function("stats.devices===2 && stats.closed===1 && document.querySelector('footer').innerText.includes('Move to orbit')")
+        page.mouse.click(480,270)
+        page.mouse.move(720,300)
+        page.wait_for_timeout(550)
+        page.screenshot(path=out/"rebuilt.png")
+        assert image("rebuilt").tobytes()==image("left").tobytes()
+        now=page.evaluate("stats")
+        assert old["buffers"]==now["buffers"] and old["textures"]==now["textures"],(old,now)
+        end=page.evaluate("""()=>{dispatchEvent(new PageTransitionEvent("pagehide"));return stats;}""")
+        print("lifetime",old,now,end)
+        assert end==dict(devices=2,closed=2,buffers=0,textures=0)
+        page.evaluate(r"""async()=>{
+          const {litTarget}=await import("./lit.js");
+          const device=await (await navigator.gpu.requestAdapter()).requestDevice();
+          try {
+            await litTarget(document.createElement("canvas"),device,"@vertex fn broken() {\nlet x = ; }",
+              new Uint32Array([0,1,2]),3,1,3,0);
+            throw Error("Expected shader rejection");
+          } catch(e) { if (!e.message.includes("lit.wgsl 2:")) throw e; }
+          finally { device.destroy(); }
+        }""")
     if mesh == "cooked":
         for artifact in ("clip.bmas","material.json"):
             data=bytearray((out.parent/"web"/"cooked"/artifact).read_bytes())

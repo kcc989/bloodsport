@@ -27,7 +27,7 @@ int main(void) {
 
   LitPass pass = {0};
   bool playing = true, shadows = true, quit = false, configure = true, dirty = true;
-  bool shadow_key = false;
+  bool shadow_key = false, rebuild=false;
   float orbit = 0.36f, pan = 0;
   unsigned count = 1, tick = 0;
   uint64_t previous = bs_window_now_ns(), debt = 0;
@@ -43,6 +43,9 @@ int main(void) {
         shadows = !shadows;
         shadow_key = true;
       }
+      if (paint && tag==1 && code==SDL_SCANCODE_M) finish_flags^=2;
+      if (paint && tag==1 && code==SDL_SCANCODE_N) finish_flags^=1;
+      if (paint && tag==1 && code==SDL_SCANCODE_R) rebuild=true;
       if (studio && tag == 1 && code == SDL_SCANCODE_D) light_flags ^= 1;
       if (studio && tag == 1 && code == SDL_SCANCODE_P) light_flags ^= 2;
       if (studio && tag == 1 && code == SDL_SCANCODE_T) light_flags ^= 4;
@@ -72,6 +75,16 @@ int main(void) {
       dirty = true;
     }
     if (!dirty && !configure) { SDL_Delay(2); continue; }
+    if (rebuild) {
+      if (pass.surface) wgpuSurfaceUnconfigure(surface);
+      lit_close(&pass);
+      wgpuInstanceAddRef(instance);
+      capture_close(c);
+      c=example_device(instance,surface);
+      config.device=c.device;
+      rebuild=false;
+      configure=true;
+    }
     if (configure || config.width != (uint32_t)w || config.height != (uint32_t)h) {
       config.width = w;
       config.height = h;
@@ -80,9 +93,7 @@ int main(void) {
         pass = pass_open(c, config.format, w, h);
         CHECK(pass.surface);
       } else {
-        wgpuTextureViewRelease(pass.depth);
-        pass.depth = lit_depth(c.device, w, h, false);
-        CHECK(pass.depth);
+        CHECK(lit_resize(&pass,c.device,w,h));
       }
       configure = false;
     }

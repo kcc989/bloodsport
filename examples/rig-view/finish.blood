@@ -1,0 +1,20 @@
+namespace rig_view
+
+/// The ranges come from the six parts of this specific pinned fixture.
+@export("rig_finish")
+pub fn finish(view:[gfx.LitView],mut out:[gfx.MaterialFrame],flags:u32) -> u32 {
+    if view.len==0 { return 0 }
+    let scale=if flags&1==1 { 0.0f32 } else { 0.58f32 }
+    let steel=gfx.SurfaceMaterial {tint:[0.55,0.83,1.0],metallic:0.88,roughness:0.32,
+        normal_scale:scale,normal_repeat:12.0}
+    let cloth=gfx.SurfaceMaterial {tint:[0.5,0.8,1.0],roughness:0.84,normal_scale:scale,normal_repeat:18.0,bands:4}
+    let leather=gfx.SurfaceMaterial {tint:[1.0,0.64,0.31],roughness:0.64,normal_scale:scale,normal_repeat:8.0}
+    let head=if flags&2==2 { cloth } else { gfx.SurfaceMaterial {
+        tint:[1.0,0.91,0.66],metallic:0.3,roughness:0.36,normal_scale:scale,normal_repeat:6.0 } }
+    let light=gfx.SunLight {irradiance:[4.5,4.18,3.8],ambient:[0.24,0.31,0.45],exposure:1.2}
+    gfx.material_frame(mut out,view[0],light,12444,[
+        gfx.MaterialRange {indices:1782,material:steel},gfx.MaterialRange {indices:1782,material:steel},
+        gfx.MaterialRange {indices:3156,material:cloth},gfx.MaterialRange {indices:2868,material:head},
+        gfx.MaterialRange {indices:1428,material:leather},gfx.MaterialRange {indices:1428,material:leather}
+    ])
+}

@@ -33,6 +33,7 @@ ln -s sdk/vendor vendor
 cp "$demo"/{index.html,app.js} backends/gfx-web/lit.{js,wgsl} "$out/web/"
 mode=morph
 if [[ ${1:-} == --frames ]]; then mode=frames; export RIG_FRAMES=1; fi
+if [[ ${1:-} == --paint ]]; then mode=paint; export RIG_PAINT=1; fi
 python3 "$demo/knight.py" "--$mode"
 RIG_LOW=1 RIG_MORPH=1 "$demo/native.sh"
 python3 "$demo/check_web.py" "--$mode" --low --compare

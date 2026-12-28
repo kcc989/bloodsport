@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 wgpu=$(realpath "${WGPU_HOME:?Set WGPU_HOME to the extracted wgpu-native 29 prefix}")
 cd target/rig-view
-mkdir -p {frames,morph,cooked,studio,shell,robot,preview,knight,knight-low}-{gpu,cpu}-{512,1024}
+mkdir -p {paint,frames,morph,cooked,studio,shell,robot,preview,knight,knight-low}-{gpu,cpu}-{512,1024}
 app=native
 extra=()
 if [[ ${1:-} == --window ]]; then
