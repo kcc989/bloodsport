@@ -1,6 +1,6 @@
 {
   "name":"terrain-measurement",
-  "trace_schema":{"id":"terrain.contacts.v1","streams":{
+  "trace_schema":{"id":"terrain.contacts.v2","streams":{
     "sim.frame":{"kind":"event","type":"integer","per_tick":true},
     "pose.x":{"kind":"event","type":"number","per_tick":true},
     "pose.y":{"kind":"event","type":"number","per_tick":true},
@@ -9,17 +9,18 @@
     "pose.qy":{"kind":"event","type":"number","per_tick":true},
     "pose.qz":{"kind":"event","type":"number","per_tick":true},
     "pose.qw":{"kind":"event","type":"number","per_tick":true},
+    "contact.manifolds":{"kind":"event","type":"array","per_tick":true},
     "contact.count":{"kind":"event","type":"integer","per_tick":true},
     "contact.normal_y":{"kind":"event","type":"number"},
     "contact.separation":{"kind":"event","type":"number"}
   }},
   "scenarios":{"landing":{
     "inputs":[
-      {"body":2,"surface":0,"steps":0},
-      {"body":2,"surface":0,"steps":20},
-      {"body":2,"surface":0,"steps":40},
-      {"body":3,"surface":1,"steps":0},
-      {"body":2,"surface":1,"steps":0}
+      {"full":true,"body":2,"surface":0,"steps":0},
+      {"full":true,"body":2,"surface":0,"steps":20},
+      {"full":true,"body":2,"surface":0,"steps":40},
+      {"full":true,"body":3,"surface":1,"steps":0},
+      {"full":true,"body":2,"surface":1,"steps":0}
     ],
     "expect":[
       {"tick":0,"stream":"pose.y","values":[2.0]},

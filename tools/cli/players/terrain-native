@@ -5,7 +5,7 @@ import json
 import sys
 
 sys.dont_write_bytecode = True
-from measure import BUILD, WEB, SCHEMA, decode, observation, provenance
+from measure import BUILD, WEB, schema, decode, observation, provenance
 from transport import emit
 
 request = json.load(sys.stdin)
@@ -30,12 +30,12 @@ def step(action):
         if not lib.sandbox_control(world, 1, 0, 0, 0, 0):
             raise ValueError("sandbox step failed")
         frame += 1
-    buffer = (c.c_float * 9)()
+    buffer = (c.c_float * (7 + 64 * 10))()
     count = lib.terrain_read(world, body, surface, buffer, len(buffer))
-    return observation(frame, count, buffer[:9 if count else 7]), None
+    return observation(frame, count, buffer[:7 + 10 * count], action.get("full", False)), None
 
 
 try:
-    emit(SCHEMA, request, step, provenance())
+    emit(schema(request), request, step, provenance())
 finally:
     lib.sandbox_control(world, 0, 0, 0, 0, 0)
