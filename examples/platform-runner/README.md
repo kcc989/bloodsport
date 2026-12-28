@@ -1,5 +1,7 @@
 # Two worlds, one event pump
 
+For two independently mounted canvases sharing a Blood model, see [Embed Pulse twice](embed/README.md).
+
 For two controllers sharing a single focused window, see [two-seat replay](local/README.md).
 
 For a smaller standalone app that persists one key with recovery, see [Save and restore one binding](settings/README.md).
