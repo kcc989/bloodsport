@@ -414,6 +414,7 @@ def dispatch(args, parser):
                                              if path.is_file() and not path.suffix),
                               audit=dict(protocol="bloodsport.audit.1", runtime="bloodsport.runtime-case.1",
                                          comparison="bloodsport.runtime-pair.1", profile_phases=["input", "step"],
+                                         max_subphases=8, subphase_kinds=["work", "wait"],
                                          max_retries=3, max_seeds=8, max_steps=32,
                                          max_attempts=64, backends=["native", "web"]),
                               seek=dict(protocol=seek.FORMAT, policies=seek.POLICIES, max_steps=32,

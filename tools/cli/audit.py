@@ -27,7 +27,7 @@ FORMAT = "bloodsport.audit.1"
 def contract(config):
     spec = config.get("audit")
     if (type(spec) is not dict or spec.get("protocol") != FORMAT or len(canonical(spec)) > 65536
-            or spec.keys() - {"protocol", "inputs", "seed_field", "invariants", "phases"}):
+            or spec.keys() - {"protocol", "inputs", "seed_field", "invariants", "phases", "subphases"}):
         raise ValueError("expected an audit registration")
     if "phases" in spec:
         labels = spec["phases"]
@@ -36,6 +36,18 @@ def contract(config):
                 or any(type(v) is not str or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,47}", v)
                        for v in labels.values()) or len(set(labels.values())) != len(labels)):
             raise ValueError("expected unique public labels for controlled input or step phases")
+    if "subphases" in spec:
+        spans = spec["subphases"]
+        if ("step" not in spec.get("phases", {}) or type(spans) is not list or not 1 <= len(spans) <= 8):
+            raise ValueError("expected 1..8 ordered subphases under a registered step")
+        seen = set(spec["phases"].values())
+        for span in spans:
+            if (type(span) is not dict or set(span) != {"label", "kind"}
+                    or span["kind"] not in ("work", "wait") or type(span["label"]) is not str
+                    or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,47}", span["label"])
+                    or span["label"] in seen):
+                raise ValueError("expected distinct public work or wait labels")
+            seen.add(span["label"])
     for table in (spec["inputs"], spec["invariants"]):
         if (type(table) is not dict or not 1 <= len(table) <= 32
                 or any(not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", key) for key in table)):
@@ -161,6 +173,7 @@ class App:
             size = [576, 220] if self.config["solver"] else [640, 400]
             req = dict(library=str(self.build / ("lib" + self.config["module"] + ".so")),
                        abi=self.config["explorer"]["native"], commands=commands,
+                       markers=self.profile["markers"] if self.profile else 0,
                        profile=self.profile is not None, observe=list(monitor.fields), surfaces=[size]*len(commands))
             rows = []
             driver = [sys.executable, "-I", host_diagnosis.DRIVER, "--audit"]
@@ -168,10 +181,11 @@ class App:
                 for i, line in enumerate(lines):
                     row = json.loads(line)
                     if self.profile is not None:
-                        if type(row) is not list or len(row) != 3 or i >= self.profile["limit"]:
+                        if type(row) is not list or len(row) != 4 or i >= self.profile["limit"]:
                             monitor.fail("malformed_stream")
-                        row, dispatch, step = row
-                        self.profile["samples"].append(dict(index=i, input_ns=dispatch, step_roundtrip_ns=step))
+                        row, dispatch, step, marks = row
+                        self.profile["samples"].append(dict(index=i, input_ns=dispatch,
+                                                            step_roundtrip_ns=step, marks=marks))
                     monitor.confirm(i, row)
                     rows.append(row)
                 if len(rows) != len(commands):
