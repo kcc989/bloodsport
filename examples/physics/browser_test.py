@@ -11,6 +11,7 @@ from ballast import browser as verify_ballast
 from clearance import browser as verify_clearance
 from compound import browser as verify_compound
 from inertia import browser as verify_inertia
+from spring import browser as verify_spring
 from network import browser as verify_network
 from timeline import browser as verify_timeline
 
@@ -33,6 +34,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             verify_clearance(page)
             verify_compound(page, web.parent / "sandbox" / "drop.so")
             verify_inertia(page, web.parent / "sandbox" / "drop.so")
+            verify_spring(page, web.parent / "sandbox" / "drop.so")
             print(page.evaluate(pathlib.Path(__file__).with_name("gather.js").read_text()))
             scrub = page.get_by_role("slider")
             scrub.fill("44")

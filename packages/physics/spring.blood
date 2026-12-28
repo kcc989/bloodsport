@@ -1,0 +1,56 @@
+namespace physics
+
+/// Force-based radial spring. Units are m, N/m, N·s/m and N.
+@derive(Copy)
+pub struct Spring {
+    pub rest_length:f32
+    pub stiffness:f32
+    pub damping:f32
+    pub maximum_force:f32
+}
+
+pub struct SpringJoint {
+    pub spring:Spring
+    pub left_anchor:Vector = Vector {}
+    pub right_anchor:Vector = Vector {}
+    pub contacts:bool = false
+}
+
+pub struct SpringInfo {
+    pub first:Body
+    pub second:Body
+    pub joint:SpringJoint
+}
+
+/// The second endpoint must be dynamic. Both anchors are body-local.
+pub fn World.attach_spring(w:World,a:Body,b:Body,joint:SpringJoint) -> Option<Joint> needs { Solver } {
+    let p = joint.left_anchor
+    let q = joint.right_anchor
+    let s = joint.spring
+    let key = Solver.spring(w.id,a.id,b.id,p.x,p.y,p.z,q.x,q.y,q.z,if joint.contacts { 1u32 } else { 0u32 },
+        s.rest_length,s.stiffness,s.damping,s.maximum_force)
+    if key==0 { return .None }
+    .Some(Joint { id:key })
+}
+
+/// Replace the radial parameters and wake both endpoints. Anchors stay fixed.
+pub fn World.set_spring(w:World,j:Joint,s:Spring) -> bool needs { Solver } {
+    Solver.retune_spring(w.id,j.id,s.rest_length,s.stiffness,s.damping,s.maximum_force)!=0
+}
+
+/// Read the current spring configuration and live endpoint handles.
+pub fn World.spring_info(w:World,j:Joint) -> Option<SpringInfo> needs { Solver } {
+    let flags = Solver.joint_info(w.id,j.id,1)
+    if (flags & 7)!=5 { return .None }
+    let ids = Solver.joint_info(w.id,j.id,0)
+    if ids==0 { return .None }
+    let a = Solver.joint_info(w.id,j.id,2)
+    let b = Solver.joint_info(w.id,j.id,3)
+    let c = Solver.joint_info(w.id,j.id,4)
+    let gains = Solver.joint_info(w.id,j.id,9)
+    let s = Spring { rest_length:bottom(Solver.joint_info(w.id,j.id,8)),stiffness:bottom(gains),
+        damping:top(gains),maximum_force:bottom(Solver.joint_info(w.id,j.id,10)) }
+    .Some(SpringInfo { first:Body { id:(ids & 0xffffffff).to_u32() },second:Body { id:(ids >> 32u64).to_u32() },
+        joint:SpringJoint { spring:s,left_anchor:Vector { x:bottom(a),y:top(a),z:bottom(b) },
+            right_anchor:Vector { x:top(b),y:bottom(c),z:top(c) },contacts:(flags & 8)!=0 } })
+}
