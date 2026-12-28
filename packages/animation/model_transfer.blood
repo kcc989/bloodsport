@@ -1,0 +1,98 @@
+namespace animation
+
+/// One scratch slot per target node. Reuse across poses.
+@derive(Copy)
+pub struct ProjectionSlot {
+    rotation:bloodshot.RigidQuat = bloodshot.RigidQuat {}
+    link:Option<u64> = .None
+    ready:bool = false
+}
+
+/// Replace mapped rotations after retarget(). Supply source pose_skin world
+/// transforms and the same orientation and links used by bind_bones().
+/// Preserve target translations, scales and unmatched local rotations.
+/// Discard pose on failure. Solve any position constraints afterwards.
+@budget(max_heap_allocs: 0)
+pub fn project_rotations(source_world:[bloodshot.Transform3D], target:bloodshot.SkinAsset,
+    links:[RetargetLink], orientation:bloodshot.RigidQuat,
+    mut pose:[LocalPose], mut scratch:[ProjectionSlot]) fails { SkinError } {
+    let n = target.nodes.len()
+    if pose.len<n || scratch.len<n { fail SkinError.Output }
+    if target.order.len()!=n { fail SkinError.Hierarchy }
+    if !unit_rotation(orientation) { fail SkinError.Geometry }
+    for i in 0..n { scratch[i] = ProjectionSlot {} }
+    for i in 0..links.len {
+        let l = links[i]
+        if l.source>=source_world.len || l.target>=n || target.nodes[l.target].matrix ||
+            (i>0 && links[i-1].target>=l.target) { fail SkinError.Hierarchy }
+        if !unit_rotation(l.joint_axes) { fail SkinError.Geometry }
+        scratch[l.target].link = .Some(i)
+    }
+    for i in target.order {
+        if i>=n || scratch[i].ready { fail SkinError.Hierarchy }
+        let node = target.nodes[i]
+        let parent = bloodshot.RigidQuat {}
+        if node.parent is .Some(p) {
+            if p>=n || !scratch[p].ready { fail SkinError.Hierarchy }
+            parent = scratch[p].rotation
+        }
+        let local = pose[i].rotation
+        if node.matrix {
+            local = matrix_axes(node.local,node.local.x.length())?
+        } else {
+            let s = pose[i].scale
+            if !finite(s) || s.x<=0.0 || (s.y-s.x).abs()>s.x*0.0001 ||
+                (s.z-s.x).abs()>s.x*0.0001 { fail SkinError.Geometry }
+        }
+        if scratch[i].link is .Some(k) {
+            let link = links[k]
+            let m = source_world[link.source]
+            let source = matrix_axes(m,m.x.length())?
+            // joint_axes = inverse(target bind) * orientation * source bind.
+            // Undo the already projected parent to avoid applying it twice.
+            let desired = orientation.mul(source).mul(link.joint_axes.conjugate())
+            local = parent.conjugate().mul(desired).normalized()
+            pose[i].rotation = local
+        }
+        if !unit_rotation(local) { fail SkinError.Geometry }
+        scratch[i].rotation = parent.mul(local).normalized()
+        scratch[i].ready = true
+    }
+}
+
+test "projection folds skipped rotations once, preserves root travel and recovers rest" {
+    let origin = bloodshot.v3(0.0,0.0,0.0)
+    let root = bloodshot.SkinNode { local:bloodshot.Transform3D {} }
+    let middle = bloodshot.SkinNode { local:bloodshot.Transform3D {},parent:.Some(0) }
+    let end = bloodshot.SkinNode { local:bloodshot.Transform3D {},parent:.Some(1) }
+    let a = bloodshot.SkinAsset { mesh:bloodshot.Mesh3D {},order:[0,1,2],tangents:[],influences:[],tracks:[]
+        joints:[bloodshot.SkinJoint { node:2 }],nodes:[root,middle,end] }
+    let b = bloodshot.SkinAsset { mesh:bloodshot.Mesh3D {},order:[0,1],tangents:[],influences:[],tracks:[]
+        joints:[bloodshot.SkinJoint { node:1 }],nodes:[root,middle] }
+    let pairs = [BonePair { source:0,target:0,translate:true },BonePair { source:2,target:1,translate:false }]
+    let links = [RetargetLink { source:0,target:0 };2]
+    let identity = bloodshot.RigidQuat {}
+    bind_bones(a,b,pairs,identity,2.0,mut links)?
+    let rest = [LocalPose { translation:origin };3]
+    let sample = [LocalPose { translation:origin };3]
+    let out = [LocalPose { translation:origin };2]
+    let world = [bloodshot.Transform3D {};3]
+    let palette = [bloodshot.Transform3D {};1]
+    let scratch = [ProjectionSlot {};2]
+    for tick in 0u64..11u64 {
+        let t = tick.to_f32()/10.0
+        sample[0].translation = bloodshot.v3(t,0.0,0.0)
+        sample[0].rotation = bloodshot.RigidQuat { z:t }.normalized()
+        sample[1].rotation = bloodshot.RigidQuat { x:t }.normalized()
+        pose_skin(a,sample,mut world,mut palette)?
+        retarget(rest,sample,rest[0..2],links,mut out)?
+        project_rotations(world,b,links,identity,mut out,mut scratch)?
+        assert out[0].translation.x==2.0*t && out[1].translation.x==0.0
+        assert (out[1].rotation.x-sample[1].rotation.x).abs()<0.00001
+        assert out[1].rotation.z.abs()<0.00001
+    }
+    world[2].x = origin
+    let bad = try { project_rotations(world,b,links,identity,mut out,mut scratch)?; false }
+        catch { SkinError.Geometry=>true,_=>false }
+    assert bad
+}
