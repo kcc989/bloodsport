@@ -171,6 +171,37 @@ priv enum Verb {
         @cli.Command(help: "New file for the samples", value_name: "NEW.json")
         output: str,
     },
+    /// Drive a trusted interactive player with JSON lines on standard input
+    Record {
+        @cli.Command(help: "Trusted interactive player")
+        adapter: str,
+        @cli.Command(help: "JSON file with the name, trace_schema and record_actions of the application")
+        suite: str,
+        @cli.Command(help: "New folder for the pictures, the trace and the timeline", value_name: "NEW")
+        output: str,
+        @cli.Command(help: "End after the first tick that satisfies a JSON assertion without tick", value_name: "JSON")
+        breakpoint: Option<str>,
+        @cli.Command(help: "Pace the registered sequence, 30 or 60 frames each second")
+        fps: Option<u64>,
+        @cli.Command(help: "Number of frames with --fps, 1..64", allow_hyphen_values: true)
+        frames: Option<i64>,
+        @cli.Command(help: "Fail if a frame is late, missing or the same as another")
+        require_cadence: bool,
+        @cli.Command(help: "Most actions that the player has at the same time, 2..4")
+        pipeline: Option<u64>,
+        @cli.Command(help: "Run a fixed sequence as fast as the player can")
+        offline: bool,
+        @cli.Command(help: "JSON array of registered action names")
+        inputs: Option<str>,
+        @cli.Command(help: "Allow the registered presets")
+        allow_tuning: bool,
+        @cli.Command(help: "Compare the presets of a plan, or check its receipt (Python)")
+        sweep: Option<str>,
+        @cli.Command(help: "Keep the full local traces of a sweep (Python)")
+        private_traces: bool,
+        @cli.Command(help: "Name of the new scenario", default: "session")
+        name: str,
+    },
     /// Save a picture for each input of a renderer
     Capture {
         @cli.Command(help: "Trusted program that draws the pictures. By default the native draw example")
@@ -426,6 +457,7 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
         .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
         .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
         .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => true,
+        .Record { sweep, .. } => sweep.is_none(),
         .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
         .Doctor { .. } | .Build { .. } | .Bench { .. } | .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
         .Inspect { trace, against, against_receipt, compare_frames, receipt, .. } => {
@@ -456,6 +488,7 @@ priv fn name(verb: Verb) -> str {
         .Reduce { .. } => "reduce",
         .Schema { .. } => "schema",
         .Sample { .. } => "sample",
+        .Record { .. } => "record",
         .Capture { .. } => "capture",
         .Compare { .. } => "compare",
         .Fuzz { .. } => "fuzz",
@@ -482,7 +515,7 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Audit { project, .. } => .Some(project.clone()),
         .Api { .. } | .New { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. } | .Scenario { .. }
             | .Play { .. } | .Diagnose { .. } | .Reduce { .. } | .Sample { .. }
-            | .Capture { .. } | .Compare { .. } => .None,
+            | .Record { .. } | .Capture { .. } | .Compare { .. } => .None,
     }
 }
 
@@ -499,7 +532,7 @@ priv fn is_isolated(verb: Verb) -> bool {
         .Seek { isolated, .. } => isolated,
         .Api { .. } | .New { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. }
             | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } | .Reduce { .. }
-            | .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => false,
+            | .Schema { .. } | .Sample { .. } | .Record { .. } | .Capture { .. } | .Compare { .. } => false,
     }
 }
 
@@ -557,7 +590,7 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
         },
         .Api { .. } | .New { .. } | .Check { .. } | .Describe { .. } | .Doctor { .. } | .Bench { .. } | .Inspect { .. }
             | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. } | .Seek { .. }
-            | .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => {},
+            | .Schema { .. } | .Sample { .. } | .Record { .. } | .Capture { .. } | .Compare { .. } => {},
     }
     if is_isolated(verb) { out.push("--isolated") }
     add_path(mut out, "--project", project_of(verb))?
@@ -655,6 +688,19 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
         .Sample { adapter, backend, inputs, output } => .Some(take_samples(SampleOptions {
             adapter: adapter.clone(), backend: backend.clone(), inputs: inputs.clone(), output: output.clone(),
         })?),
+        .Record {
+            adapter, suite, output, breakpoint, fps, frames, require_cadence, pipeline, offline, inputs, allow_tuning, private_traces,
+            name: label, ..
+        } => {
+            if fps is .Some(rate) { if rate != 30 && rate != 60 { fail misuse("use --fps 30 or --fps 60") } }
+            if pipeline is .Some(depth) { if depth < 2 || depth > 4 { fail misuse("use --pipeline 2, 3 or 4") } }
+            if private_traces { fail problem("--private-traces requires --sweep") }
+            record_session(RecordOptions {
+                adapter: adapter.clone(), suite: suite.clone(), output: output.clone(), name: label.clone(),
+                breakpoint: breakpoint.clone(), fps, frames, require_cadence, pipeline, offline, inputs: inputs.clone(), allow_tuning,
+            })?
+            .None
+        },
         .Capture { renderer, backend, inputs, output, min_unique } => {
             let wanted: Option<str> = if (backend ?? "") == "" { .None } else { backend.clone() }
             if wanted.is_some() && renderer.is_none() { fail problem("select a renderer for --backend") }

@@ -1,8 +1,11 @@
-"""Opt-in live recording through Chromium and a built Relay, outside the checkout."""
+"""Recordings of a small local player, then of a built Relay through Chromium, outside the checkout.
+
+Without Relay, run only the class Local."""
 import hashlib
 import json
 from pathlib import Path
 import select
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -14,7 +17,25 @@ PLAYER = CLI.parent / "players/relay-live"
 RECORD = [CLI, "record", "--adapter", PLAYER, "--suite", PLAYER.with_suffix(".json"), "--output"]
 
 
-class Record(unittest.TestCase):
+# Each action changes one number, which is also the color of the picture.
+METER = """#!/usr/bin/env python3
+import json
+import sys
+from PIL import Image
+sys.path.insert(0, {folder!r})
+from transport import emit
+level = 0
+def step(action):
+    global level
+    level = dict(up=level + 1, full=9).get(action, level)
+    shade = level * 20
+    return dict(level=level, id=1), lambda path: Image.new("RGB", (4, 4), (shade, 0, 0)).save(path)
+live = dict(commands=(line.strip() for line in sys.stdin))
+emit("meter.v1", live if sys.argv[1:] else json.load(sys.stdin), step)
+"""
+
+
+class Case(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -25,6 +46,71 @@ class Record(unittest.TestCase):
                                 timeout=100, capture_output=True)
         self.assertEqual(result.returncode, status, result.stderr)
         return result
+
+
+class Local(Case):
+    def record(self, folder, *args, requests=(), status=0):
+        player = self.root / "meter"
+        player.write_text(METER.format(folder=str(PLAYER.parent)))
+        player.chmod(0o700)
+        streams = {name: dict(kind="event", type="integer", per_tick=True) for name in ("level", "id")}
+        schema = dict(id="meter.v1", streams=streams, objects=dict(meter=["level", "id"]), identities=dict(meter="id"),
+                      presets=dict(full=dict(stream="level", value=9, object="meter")))
+        rule = [dict(stream="level", within=[0, 100])]
+        suite = dict(name="meter", trace_schema=schema, record_pipeline=["meter"], record_sequence={"30": ["wait", "up"]},
+                     record_actions=dict(wait=rule, up=rule, full=rule))
+        (self.root / "suite.json").write_text(json.dumps(suite))
+        script = "".join(json.dumps(request) + "\n" for request in requests)
+        result = self.run_cli("record", "--adapter", player, "--suite", "suite.json", "--output", folder, *args,
+                              script=script, status=status)
+        return [json.loads(line) for line in result.stdout.splitlines()]
+
+    def test_session(self):
+        events = self.record("session", "--allow-tuning", requests=[
+            dict(input="up", expect=[dict(stream="level", values=[1])]), dict(op="get"),
+            dict(op="tune", preset="full", after=0, generation=1), dict(op="object", name="meter", tick=1),
+            dict(op="diff", name="meter", before=0, after=1), dict(op="finish")])
+        self.assertEqual([row["event"] for row in events], ["ready", "sample", "latest", "sample", "object", "diff", "finished"])
+        self.assertEqual(events[0]["actions"], ["wait", "up"])
+        self.assertEqual(events[1]["sample"], events[2]["sample"])
+        self.assertEqual(events[4]["fields"], dict(level=9, id=1))
+        self.assertEqual(events[5]["changes"], dict(level=dict(before=1, after=9)))
+        self.assertEqual((events[6]["inputs"], events[6]["failures"]), (2, 0))
+        trace = self.root / "session/trace.json"
+        self.assertEqual(json.loads(trace.read_text())["inputs"], ["up", "full"])
+        self.assertIn("verified 2", self.run_cli("replay", trace, "--adapter", "meter", "--allow-tuning").stdout)
+
+        events = self.record("failed", requests=[dict(input="up", expect=[dict(stream="level", values=[2])])], status=1)
+        self.assertEqual(events[-1]["failures"], 1)
+        self.assertIn("level mismatch at tick 0", (self.root / "failed/failure.json").read_text())
+        events = self.record("stopped", "--breakpoint", '{"stream":"level","values":[2]}', requests=[dict(input="up")] * 5)
+        self.assertEqual(events[-1]["breakpoint_tick"], 1)
+
+    def test_sequence(self):
+        for folder, options in dict(serial=[], live=["--pipeline", "3"], offline=["--offline", "--pipeline", "4"]).items():
+            with self.subTest(folder):
+                summary = self.record(folder, "--fps", "30", "--frames", "6", *options)[-1]["sequence"]
+                report = json.loads((self.root / folder / "sequence.json").read_text())
+                self.assertEqual((summary["distinct_frames"], len(report["frames"])), (6, 6))
+                self.assertEqual(summary["mode"], "offline" if folder == "offline" else "live")
+                for i, row in enumerate(report["frames"]):
+                    self.assertGreater(row["latency_ns"], 0)
+                    if folder != "offline":
+                        self.assertGreaterEqual(row["start_ns"], i * 10**9 // 30)
+                    if i >= summary["pipeline"]:
+                        self.assertGreaterEqual(row["start_ns"], report["frames"][i - summary["pipeline"]]["received_ns"])
+        (self.root / "same.json").write_text('["wait","wait"]')
+        report = self.record("same", "--fps", "30", "--inputs", "same.json", "--require-cadence", status=1)[-1]["sequence"]
+        self.assertEqual((report["distinct_frames"], report["all_slots_met"]), (1, False))
+
+    def test_stop(self):
+        self.record("first", requests=[dict(input="up")])
+        with subprocess.Popen([CLI, "record", "--adapter", "meter", "--suite", "suite.json", "--output", "stopped"], cwd=self.root,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as run:
+            self.assertEqual(json.loads(run.stdout.readline())["event"], "ready")
+            run.terminate()
+            self.assertEqual(run.wait(timeout=20), -signal.SIGTERM)
+            self.assertEqual(run.stdout.read(), "")
 
     def test_external_player_guards(self):
         player = self.root / "external"
@@ -56,6 +142,8 @@ Image.new("RGB", (4, 4), "blue").save(Path(os.environ["BLOODSPORT_PLAY_FRAMES"])
             self.assertFalse((self.root / folder / "trace.json").exists())
             self.assertNotIn('"event":"finished"', result.stdout)
 
+
+class Record(Case):
     def test_live(self):
         self.assertIn("relay-live", json.loads(self.run_cli("describe").stdout)["record_players"])
         folder = self.root / "good"

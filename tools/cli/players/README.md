@@ -223,6 +223,9 @@ JSON
 python3 tools/cli/test_record.py
 ```
 
+Without a Relay build, `python3 tools/cli/test_record.py Local` checks the same
+protocol with a small local player.
+
 The first stdout line announces `ready`, protocol `bloodsport.record.1`,
 schema, actions and limit. Keep stderr separate. Each input returns one
 `sample` with observations, checks, state hash, PNG filename and SHA-256.
