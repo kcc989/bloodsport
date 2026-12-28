@@ -6,7 +6,7 @@ function check(ok, message) {
   if (!ok) throw new Error(message);
 }
 
-export async function test() {
+export async function test(recipes = []) {
   await init();
   const host = navigationHost(() => api.memory);
   const { instance } = await WebAssembly.instantiateStreaming(fetch("./nav.wasm"), { env: host.imports });
@@ -63,7 +63,7 @@ export async function test() {
     const second = build();
     check(api.bs_web_nav_close(key) === 0 && search(key, endpoints) === -4, "stale");
     check(search(second, endpoints) === count, "replacement");
-    return { meanUs, corners, tiled: tiled(host, api, input, out) };
+    return { meanUs, corners, tiled: await tiled(host, api, input, out, recipes) };
   } finally {
     host.closeAll();
     api.blood_free(input, 24);
@@ -72,7 +72,7 @@ export async function test() {
 }
 
 // Same triangles, voxel dimensions and route as the native nav_demo.
-function tiled(host, api, input, out) {
+async function tiled(host, api, input, out, recipes) {
   const vertices = [0,0,0, 0,0,4, 14,0,4, 14,0,0, 18,0,0, 18,0,4, 24,0,4, 24,0,0];
   const indices = [0,1,2, 0,2,3, 4,5,6, 4,6,7];
   function build(bidirectional, blocked = false) {
@@ -155,7 +155,29 @@ function tiled(host, api, input, out) {
     verify(two, true);
     check(route(key) === -4, "stale marked path");
     check(api.bs_web_nav_close(two), "close bidirectional");
-    return { bakeMs, meanUs, replaceMs, bytes: saved.byteLength };
+    let recipeMs;
+    if (recipes.length) {
+      const { bakeRecipe } = await import("./recipe.mjs");
+      const [open, closed] = recipes.map(r => Uint8Array.from(r));
+      const bad = open.slice();
+      bad[144] = 99;
+      const detached = open.slice();
+      new DataView(detached.buffer).setFloat32(192, 16, true);
+      for (const invalid of [bad, detached, closed.subarray(1), open.subarray(0, 96)]) {
+        let refused = false;
+        try { bakeRecipe(invalid).destroy(); } catch (e) { refused = e instanceof RangeError; }
+        check(refused, "invalid BSN1 accepted");
+      }
+      const started = performance.now();
+      const source = host.adopt(bakeRecipe(open));
+      verify(source, false);
+      check(route(source, true) === 0 && route(source, false, 2) === 0, "portable filter");
+      const updated = host.replace(source, bakeRecipe(closed));
+      check(route(source) === -4 && route(updated) === 0, "portable blocker");
+      check(api.bs_web_nav_close(updated), "portable close");
+      recipeMs = performance.now() - started;
+    }
+    return { bakeMs, meanUs, replaceMs, bytes: saved.byteLength, recipes: recipes.length, recipeMs };
   } finally {
     api.blood_free(ptr, 16);
   }

@@ -92,3 +92,29 @@ Keep original geometry for changes and cross-version rebuilds.
 A Chromium 156 run of `examples/nav-web/run.sh` measured 3.7 ms for export,
 rebake with a crossing removed, replacement, import and restoration including
 route and ownership checks. The three-tile snapshot was 1,872 bytes.
+
+### Rebuilding Linux BSN1 recipes in the browser
+
+Run `examples/nav-web/portable.sh` with the browser dependencies above and
+the native prerequisites in packages/nav. A native Blood release library
+exports a 232-byte recipe and a 256-byte variant with a crossing blocked.
+Chromium regenerates both using Recast, queries through Blood WASM and
+checks exact corners, link ID, direction, flags, obstacle disconnection,
+stale aliases and refusal of malformed recipes and detached links.
+One Chromium 156 run took 6.8 ms for both builds and their route checks.
+
+To integrate, run `python3 prepare-generator.py` alongside the locked
+node_modules after npm ci. This writes a separate recipe-generator.mjs,
+leaving the installed generator unchanged. It checks the upstream file
+hash, passes blockers to markBoxArea before erosion and propagates tile
+failures. Keep its MIT notice. Serve it next to recipe.mjs with the same
+core dependency as the host. After Recast init, pass trusted native
+`Mesh.snapshot()` bytes as a Uint8Array to `bakeRecipe(bytes)`. Transfer
+the returned mesh to host.adopt or host.replace. Handle thrown errors
+before replacing the old handle.
+
+BSN1 describes geometry and settings. Browser rebuilding is synchronous,
+reprocesses all tiles and uses a different upstream Recast revision.
+Rounding and generator defaults can produce different polygons for other
+scenes. Keep authoritative gameplay decisions with the application.
+The JS host snapshot remains an upstream binary for same-version use only.

@@ -1,0 +1,90 @@
+// Read the native BSN1 geometry recipe. Never deserialize native Detour bytes.
+import { generateTiledNavMesh } from "./recipe-generator.mjs";
+
+function requireValid(ok) {
+  if (!ok) throw new RangeError("Invalid BSN1 navigation recipe");
+}
+
+export function bakeRecipe(bytes) {
+  requireValid(bytes instanceof Uint8Array && bytes.length >= 48);
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let pos = 0;
+  function word() { pos += 4; return data.getUint32(pos - 4, true); }
+  function scalar() {
+    pos += 4;
+    const x = data.getFloat32(pos - 4, true);
+    requireValid(Number.isFinite(x) && Math.abs(x) <= 8192);
+    return x;
+  }
+  const point = () => ({ x: scalar(), y: scalar(), z: scalar() });
+  requireValid(word() === 0x314e5342);
+  const n = word(), ni = word(), links = word(), boxes = word();
+  requireValid(n >= 9 && n <= 49152 && n%3 === 0 && ni >= 3 && ni <= 49152 &&
+    ni%3 === 0 && links <= 256 && boxes <= 256 &&
+    bytes.length === 48 + 4*(n+ni) + 40*links + 24*boxes);
+  const cs = scalar(), ch = scalar(), walkableSlopeAngle = scalar();
+  const tileSize = word(), walkableHeight = word(), walkableClimb = word(), walkableRadius = word();
+  requireValid(cs >= 1/32 && cs <= 8 && ch >= 1/32 && ch <= 8 &&
+    walkableSlopeAngle > 0 && walkableSlopeAngle < 90 && tileSize >= 16 && tileSize <= 128 &&
+    walkableHeight >= 3 && walkableHeight <= 255 && walkableClimb < walkableHeight && walkableRadius <= 16);
+  const xyz = Float32Array.from({length:n}, scalar);
+  const indices = Uint32Array.from({length:ni}, word);
+  requireValid(indices.every(i => i < n/3));
+  for (let i = 0; i < ni; i += 3) {
+    const a = indices[i]*3, b = indices[i+1]*3, c = indices[i+2]*3;
+    const x = xyz[b]-xyz[a], y = xyz[b+1]-xyz[a+1], z = xyz[b+2]-xyz[a+2];
+    const u = xyz[c]-xyz[a], v = xyz[c+1]-xyz[a+1], w = xyz[c+2]-xyz[a+2];
+    requireValid((y*w-z*v)**2 + (z*u-x*w)**2 + (x*v-y*u)**2 > 1e-20);
+  }
+  const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < n; ++i) {
+    low[i%3] = Math.min(low[i%3], xyz[i]);
+    high[i%3] = Math.max(high[i%3], xyz[i]);
+  }
+  const tiles = axis => Math.ceil((high[axis] - low[axis]) / (tileSize * cs));
+  requireValid(tiles(0) * tiles(2) > 0 && tiles(0) * tiles(2) <= 64 && (high[1]-low[1])/ch <= 4096);
+  const ids = new Set();
+  const offMeshConnections = Array.from({length:links}, () => {
+    const startPosition = point(), endPosition = point(), radius = scalar();
+    const flags = word(), both = word(), userId = word();
+    requireValid(radius > 0 && radius <= tileSize*cs && flags && flags <= 65535 &&
+      both <= 1 && userId && !ids.has(userId));
+    ids.add(userId);
+    return { startPosition, endPosition, radius, flags, bidirectional: !!both, userId };
+  });
+  const blockers = Array.from({length:boxes}, () => {
+    const low = [scalar(), scalar(), scalar()], high = [scalar(), scalar(), scalar()];
+    requireValid(low.every((v,i) => v < high[i]));
+    return { low, high };
+  });
+  const result = generateTiledNavMesh(xyz, indices, {
+    cs, ch, walkableSlopeAngle, tileSize, walkableHeight, walkableClimb, walkableRadius,
+    offMeshConnections, blockers, minRegionArea: 0, mergeRegionArea: 0, maxSimplificationError: 0.1,
+  });
+  if (!result.success) throw new Error(result.error);
+  const mesh = result.navMesh;
+  try {
+    let polygons = 0;
+    for (let i = 0; i < mesh.getMaxTiles(); ++i) {
+      const tile = mesh.getTile(i), header = tile.header();
+      if (!header) continue;
+      polygons += header.polyCount();
+      for (let j = 0; j < header.offMeshConCount(); ++j) {
+        const link = tile.offMeshCons(j);
+        requireValid(ids.delete(link.userId() >>> 0));
+        let endpoints = 0;
+        for (let k = tile.polys(link.poly()).firstLink() >>> 0; k !== 0xffffffff;) {
+          const edge = tile.links(k);
+          if (edge.edge() < 2) endpoints |= 1 << edge.edge();
+          k = edge.next() >>> 0;
+        }
+        requireValid(endpoints === 3);
+      }
+    }
+    requireValid(!ids.size && polygons > 0 && polygons <= 4096);
+    return mesh;
+  } catch (error) {
+    mesh.destroy();
+    throw error;
+  }
+}
