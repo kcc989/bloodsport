@@ -15,7 +15,7 @@ else:
 CLI = Path(__file__).resolve().parents[1]
 SDK = CLI.parents[1]/"scripts/sdk.py"
 CORE = ["recording/" + s for s in ("actions.py", "activation.py", "surfaces.py", "__init__.py",
-                                    "verify.py", "capabilities.py", "README.md")]
+                                    "verify.py", "capabilities.py", "observations.py", "README.md")]
 TEST = ["players/private_display.py", "recording/window_test.py"]
 # Only the run/replay dependency closure is used by the rail adapter.
 RAIL = ["bloodsport", "players/transport.py", *[m+".py" for m in (

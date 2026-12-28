@@ -76,3 +76,29 @@ corrupt evidence and fresh replay with Xvfb, xwininfo, libX11 and libXtst:
 ```sh
 python3 "$rail/check_panel.py" "$lab/app" "$lab/proof"
 ```
+
+## Check what rendered during the take
+
+Use `--observe` for a version 2 receipt. The original mode and older
+receipts still work. With the variables from above:
+
+```sh
+python3 "$rail/console.py" "$lab/app" "$lab/live" --host browser --observe
+python3 "$rail/console.py" "$lab/app" "$lab/check" --replay "$lab/live"
+cmp "$lab/live/observations.json" "$lab/check/observations.json"
+```
+
+Use `--host native` for SDL. The app paints completed prefixes during
+recording and holds one tick open for input delivery. Stop after at least
+two completed ticks. If more than six steps arrive at once, the take
+fails. Reduce host load and start a new session. The CLI reports
+`observed` separately from the 40 simulated ticks. In `observations.json`,
+each observed tick names its simulation end in nanoseconds and records
+block, waits, direction, green signal and SHA-256 of the app's 108×54
+RGB8 surface or canvas. Marked PNGs remain separate replay outputs.
+
+Replay rebuilds the state and pixels from the approved actions, then
+checks the live prefix. A field or frame mismatch identifies the first
+affected tick. Restore the matching app and capture, or start a new
+take in a fresh directory. The [observer API](../recording/README.md#observe-public-values-during-capture)
+is also available without either example.

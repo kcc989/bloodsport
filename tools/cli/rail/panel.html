@@ -21,7 +21,7 @@ async function prepare(wasm, palette) {
     if(app.rail_view(input,keys.length,output,5836)!==1) throw Error("Rejected rail inputs");
     return new Uint8Array(app.memory.buffer,output,5836);
   }
-  window.drawRail=([title, keys])=>{
+  window.drawRail=([title, keys, observe])=>{
     const row=frame(keys);
     for(let i=0;i<108*54;i++){
       const j=row[i+4]*3;
@@ -29,6 +29,10 @@ async function prepare(wasm, palette) {
     }
     ctx.putImageData(image,0,0);
     document.title=document.querySelector("#status").value=title;
+    if(observe){
+      const rgb=ctx.getImageData(0,0,108,54).data.filter((v,i)=>i%4!==3);
+      return [Array.from(row.slice(0,4)), btoa(String.fromCharCode(...rgb))];
+    }
   };
   window.railRows=keys=>keys.map((_,i)=>btoa(String.fromCharCode(...frame(keys.slice(0,i+1)))));
 }

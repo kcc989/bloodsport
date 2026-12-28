@@ -168,3 +168,51 @@ python3 "$tools/rail/check_panel.py" rail proof
 python3 "$tools/afterglow/test_live_tape.py" studio
 python3 "$tools/recording/verify.py"
 ```
+
+## Observe public values during capture
+
+The installed `recording.observations.Observer` accepts a named, versioned
+contract. Your application decides which values to publish, which completed
+steps to sample and how to obtain its own frame. Here is a two-field example
+using the installed Python package.
+
+```python
+import hashlib
+from recording.observations import Observer
+
+log = Observer("yard.1", {"load":"integer", "open":"boolean"},
+               rate=20, ticks=40, rgb=(136,32))
+
+def after_step(tick, world, app_surface):
+    log.sample(tick, {"load":world.load, "open":world.open},
+               capture=app_surface.read_rgb)
+
+# After a successful stop, bind the observations to the exact action bytes.
+digest = hashlib.sha256(controls.encode(take.record())).hexdigest()
+report = log.report(digest)
+```
+
+Use the existing app loop or pass `on_progress=callback` to
+`recording.surfaces.drive`. The callback receives the completed step count
+and current semantic tape while focused and recording. The application
+chooses when to advance, how to handle delayed events and how to cap
+catch-up work. Discard all measurements if cancelled or if replay disagrees.
+
+- Start at tick zero. Emit one row per completed step, at most 256.
+  `end_ns` is the first integer nanosecond at the end of the fixed step,
+  rounded up from the rational tick clock. It measures simulation time.
+- Declare 1–16 fields of type `integer`, `boolean` or `number`. Use finite
+  numbers and integers within ±(2^53−1). Missing, extra and text values
+  are rejected. Never include secrets in public names or data.
+- Omit both `rgb` and `capture` for semantic-only recording. With both
+  enabled, return exactly width × height × 3 bytes of row-major app RGB8,
+  up to 4 MiB per callback. The observer stores only the SHA-256. It has
+  no display access. Your callback must read only your app buffer.
+- During fresh replay, feed a new observer the same number of completed
+  steps and call `rebuilt.verify(report, digest)`. A mismatch identifies
+  the first differing field, clock or RGB tick. Save a new baseline if
+  the public contract changes. A receipt cannot authenticate its author.
+
+The Night Rail panel adds `--observe` to live runs.
+The meter preserves its existing frame files and adapts this public record
+to its original receipt format.

@@ -1,4 +1,5 @@
 """Drive trusted Night Rail on two private displays. Supply PROJECT NEW_DIRECTORY."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -22,7 +23,7 @@ class Panel(unittest.TestCase):
     def test_windows(self):
         for host in ("browser", "native"):
             dest = ROOT / host
-            command = [sys.executable, HERE/"console.py", APP, dest, "--host", host]
+            command = [sys.executable, HERE/"console.py", APP, dest, "--host", host, "--observe"]
             # Clear the signal across block five, brake, mark a frame.
             args = (self, command, dest, "Night Rail", "Up to clear",
                     [(0xff52,.70), (0xff54,.32), (0x20,.25)])
@@ -51,10 +52,50 @@ class Panel(unittest.TestCase):
                         check_capture(dest)
                 finally:
                     path.write_bytes(original)
+            path = dest/"observations.json"
+            report = json.loads(path.read_bytes())
+            self.assertEqual(report["schema"],"rail.live.1")
+            self.assertGreater(len(report["rows"]),6)
+            self.assertEqual([row["values"]["train.block"] for row in report["rows"]],
+                             blocks[:len(report["rows"])])
+            self.assertEqual([row["end_ns"] for row in report["rows"]],
+                             [(i+1)*100000000 for i in range(len(report["rows"]))])
+            self.assertGreater(len(set(row["rgb_sha256"] for row in report["rows"])),3)
+            original = path.read_bytes()
+            try:
+                path.write_bytes(b"{}")
+                with self.assertRaisesRegex(ValueError,"corrupt capture"):
+                    check_capture(dest)
+            finally:
+                path.write_bytes(original)
+            # A matching file digest alone must never count as verified replay.
+            receipt = dest/"receipt.json"
+            baseline = receipt.read_bytes()
+            bad = ROOT/(host+"-bad")
+            try:
+                if host == "native":
+                    report["rows"][2]["rgb_sha256"] = "0"*64
+                    message = b"frame mismatch at tick 2"
+                else:
+                    report["rows"][2]["values"]["signal.waits"] += 1
+                    message = b"observation mismatch at tick 2: signal.waits"
+                path.write_text(json.dumps(report,indent=2,sort_keys=True)+"\n")
+                changed = json.loads(baseline)
+                changed["files"][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+                receipt.write_text(json.dumps(changed))
+                failed = subprocess.run([sys.executable,HERE/"console.py",APP,bad,"--replay",dest],
+                                        capture_output=True,timeout=120)
+                self.assertEqual(failed.returncode,1)
+                self.assertIn(message,failed.stderr)
+                self.assertFalse(bad.exists())
+            finally:
+                path.write_bytes(original)
+                receipt.write_bytes(baseline)
             again = ROOT / (host+"-repeat")
             result = subprocess.check_output([sys.executable, HERE/"console.py", APP, again,
                                               "--replay", dest], timeout=120)
             self.assertTrue(json.loads(result)["verified_replay"])
+            self.assertEqual(original,(again/"observations.json").read_bytes())
             self.assertEqual((dest/"receipt.json").read_bytes(),(again/"receipt.json").read_bytes())
 
 
