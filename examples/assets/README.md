@@ -245,7 +245,7 @@ or downloads them from the fixed Khronos revision. It also accepts
 `target/assets/NormalTangentTest_Normal.png`. No model-supplied path is
 opened. The SDK import functions do no I/O.
 
-![Original and split materials, emission changes, then shifted and flipped AO](paint/materials.png)
+![Original and split materials, emission changes, AO transforms and rear views](paint/materials.png)
 
 The upper left panel uses the maps from [NormalTangentTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/NormalTangentTest)
 by Ed Mackey, © 2018 Analytical Graphics, Inc., CC0. For the upper right panel
@@ -253,13 +253,16 @@ the test temporarily partitions triangles by X coordinate into two
 primitives sharing the same vertex accessors. The second material changes
 the base, metallic and roughness factors, halves AO strength, uses reduced normal detail
 (0.55) at twice the UV frequency and reuses the base image for emission.
-The middle panels change only the second material’s emission gain to 0 and 6.
-The bottom panels use the original mesh and textures with a test-authored
+The second row changes only the second material’s emission gain to 0 and 6.
+The third row uses the original mesh and textures with a test-authored
 `KHR_texture_transform` on AO alone. The left lookup shifts by (+512, −256)
 texels and the right flips both axes. Both variants use a separate output
 buffer and a single primitive. The native runner checks all 2048×2048
 texels against NumPy permutations and compares the WASM bytes exactly.
-All six captures use the same camera, ambient and directional light with
+The last row turns positions and normals 180 degrees around Y. Left
+shows the original double-sided material. Right uses the two-material
+split with the second primitive made single-sided. Its back faces now
+reveal the background. All eight captures use the same camera, ambient and directional light with
 shadows off. Output is written to `target/materials.png`.
 
 Optional `KHR_materials_emissive_strength` uses the pinned Bloodshot
@@ -299,7 +302,7 @@ to zero. An authored map defaults to full strength. The caller can also
 explicitly omit AO. The [renderer](../rig-view/MATERIALS.md) quantizes
 strength to 8 bits in the style field of each 48-byte row.
 
-The adapter covers opaque, two-sided sample geometry
+The adapter covers opaque, single- and double-sided sample geometry
 and the pinned shared texture set with a linear repeat sampler at LOD
 zero. Only positive uniform normal UV repeat fits this example. Normal offset,
 rotation, anisotropic repeat, separate UV sets, alpha masking and blending
@@ -315,7 +318,7 @@ SwiftShader, maximum RGB byte error was 2 at 184 original samples and 1
 at each of the three sets of 184 split samples (98 and 86 per material).
 For shifted and flipped AO the CPU sampled the original red channel at
 transformed coordinates. Maximum errors were 1 and 2 across 184 probes each.
-The test allows maximum 4 and mean below 0.5 per range. All six Chromium
+The test allows maximum 4 and mean below 0.5 per range. All eight Chromium
 SwiftShader 384×384 RGB captures and material packets matched native
 exactly. Physical GPUs were not tested.
 
@@ -328,6 +331,53 @@ Inverting red with ambient set to zero left the render byte-identical.
 With constant metallic and roughness and ambient restored, red still
 modulated the image. An absent AO map, zero strength and explicit omission
 produced identical native output.
+
+### Opaque front and back faces
+
+Use [assets.opaque_faces](../../packages/assets/sides.blood) per primitive
+with counterclockwise front faces and back-face culling (`LitBack` or
+`cull: "back"`). It returns a plan without allocating mesh storage.
+
+```blood
+let faces = assets.opaque_faces(factors,mesh.indices.len())?
+for i in 0..faces.corners {
+    let face = faces.corner(i)?
+    let k = mesh.indices[face.source].to_u64()
+    let normal = face.normal(mesh.normals[k])
+    let tangent = face.tangent(frames.values[face.source])
+    // Emit mesh.positions[k], UVs at k, normal and tangent.
+}
+```
+
+Use `faces.corners` for the material range length. Single-sided ranges
+keep their original indices. Double-sided ranges append each triangle
+with its last two corners exchanged. The back copy negates N, T and
+handedness so the bitangent and final mapped normal also reverse. UVs,
+position and any other vertex attributes still use the source index.
+The lit shader receives ordinary front-facing triangles. Turning off
+culling alone leaves imported normals facing their original direction.
+
+This approach doubles corner storage and vertex processing for the
+double-sided ranges in this example, from 23,322 to 46,644 corners for
+the original material. Prefer a shader with a facing input if that cost
+is unacceptable. This example uses static meshes and orientation-preserving
+transforms. Reflections require separate winding and tangent corrections.
+
+The CPU reference determines facing from projected winding and reverses
+the final perturbed normal. The all-double-sided rear view had 193
+interior probes (187 rear-facing) with maximum error 3 RGB levels.
+In the mixed view, 1,693 double-sided probes and 55 surviving single-sided
+probes had maximum errors 2 and 4. The check also confirmed 2,030 background
+pixels behind culled triangles, excluding samples within 1/16 pixel of a
+visible edge for rasterization precision. The first six captures were
+byte-identical to the previous two-sided draw without culling.
+
+**Opacity limits.** The adapter rejects MASK and BLEND. Lit surfaces
+write opaque depth. The separate glow pass blends sprites and cannot
+supply material alpha coverage or glTF transparency ordering. Cutouts
+need a matching discard rule in color and shadow passes. Transparent
+overlap needs a separate compositing strategy, since primitive submission
+order alone cannot correctly sort intersecting surfaces.
 
 ## Sources and validation
 

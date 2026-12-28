@@ -18,9 +18,10 @@ priv fn paint_scene(json:[u8],bin:[u8],parts:u32,omit_ao:bool,mut bind:[u32],mut
     let file = assets.prepare_gltf(json,[input],bin,1048576)?
     let ranges:Vec<gfx.MaterialRange> = []
     let count = 0u64
+    let source = 0u64
     for part in 0..parts.to_u64() {
         let f = file.core_factors(0,part)?
-        if f.alpha!=.Opaque || !f.double_sided { return 0 }
+        if f.alpha!=.Opaque { return 0 }
         let .Some(mr) = file.texture_channel(0,part,.MetallicRoughness)? else { return 0 }
         if bake && !f.occlusion { return 0 }
         let strength = 0.0f32
@@ -42,17 +43,22 @@ priv fn paint_scene(json:[u8],bin:[u8],parts:u32,omit_ao:bool,mut bind:[u32],mut
         let emission = file.texture_channel(0,part,.Emissive)?
         if emission is .Some(map) { if !compatible(json,map,color,1.0)? { return 0 } }
         let mesh = file.mesh(0,part)?
-        if mesh.indices.len()>23322-count { return 0 }
+        if mesh.indices.len()>23322-source { return 0 }
+        source += mesh.indices.len()
+        let faces = assets.opaque_faces(f,mesh.indices.len())?
         let surface = gfx.SurfaceMaterial {tint:[f.base[0],f.base[1],f.base[2]],
             metallic:f.metallic,roughness:f.roughness,normal_scale:detail.normal_scale,normal_repeat:repeat,
             occlusion_strength:strength,emission:f.linear_emission(),emissive_map:emission is .Some(_)}
         if !gfx.valid_surface(surface) { return 0 }
-        ranges.push(gfx.MaterialRange {indices:mesh.indices.len().to_u32(),material:surface})
+        ranges.push(gfx.MaterialRange {indices:faces.corners.to_u32(),material:surface})
         let frames = assets.corner_tangents(mesh,detail.uvs.view_of(),.Reject)?
-        for i in 0..mesh.indices.len() {
+        for j in 0..faces.corners {
+            let face = faces.corner(j)?
+            let i = face.source
             let k = mesh.indices[i].to_u64()
             let p = mesh.positions[k]
-            let n = mesh.normals[k]
+            let n = face.normal(mesh.normals[k])
+            let t = face.tangent(frames.values[i])
             let uv = base.uvs[k]
             if uv.u<0.0 || uv.u>1.0 || uv.v<0.0 || uv.v>1.0 { return 0 }
             let a = 12*count
@@ -62,11 +68,11 @@ priv fn paint_scene(json:[u8],bin:[u8],parts:u32,omit_ao:bool,mut bind:[u32],mut
             bind[a+11] = 0x80000000 | (uv.u*32767.0+0.5).to_u32() | ((uv.v*32767.0+0.5).to_u32()<<15)
             let b = 7*count
             offsets[b] = n.x; offsets[b+1] = n.y; offsets[b+2] = n.z
-            for j in 0..4 { offsets[b+3+j] = frames.values[i][j] }
+            for c in 0..4 { offsets[b+3+c] = t[c] }
             count += 1
         }
     }
-    if count!=23322 { return 0 }
+    if source!=23322 { return 0 }
     for i in count*7..count*16 { offsets[i] = 0.0 }
     let camera = gfx.Camera {right:[1.0,0.0,0.0,2.45],up:[0.0,1.0,0.0,2.45],
         forward:[0.0,0.0,-1.0,0.1],eye:[0.0,-0.125,3.0,10.0]}
@@ -79,7 +85,7 @@ priv fn paint_scene(json:[u8],bin:[u8],parts:u32,omit_ao:bool,mut bind:[u32],mut
 @export("paint_plan")
 pub fn paint_plan(json:[u8],bin:[u8],parts:u32,omit_ao:u32,mut bind:[u32],mut offsets:[f32],
     mut packet:[gfx.MaterialFrame],orm:[u8],mut packed:[u8]) -> u32 {
-    if parts==0 || parts>8 || bind.len!=23322*12 || offsets.len!=23322*16 || packet.len!=1 { return 0 }
+    if parts==0 || parts>8 || bind.len!=46644*12 || offsets.len!=46644*16 || packet.len!=1 { return 0 }
     try { paint_scene(json,bin,parts,omit_ao==1,mut bind,mut offsets,mut packet,orm,mut packed)? } catch { _=>0 }
 }
 

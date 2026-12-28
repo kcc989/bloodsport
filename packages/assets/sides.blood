@@ -1,0 +1,69 @@
+namespace assets
+
+/// Use back-face culling and CCW front faces. For a double-sided material
+/// the second half of each primitive is its reversed winding.
+@derive(Copy)
+pub struct OpaqueFaces {
+    pub corners:u64
+    pub double_sided:bool
+}
+
+@derive(Copy)
+pub struct FaceCorner {
+    pub source:u64
+    pub back:bool
+}
+
+pub fn opaque_faces(f:bloodshot.CoreFactors,count:u64) -> OpaqueFaces fails { bloodshot.Error } {
+    if f.alpha!=.Opaque || count==0 || count%3!=0 || count>4294967295 ||
+        (f.double_sided && count>2147483647) {
+        fail bloodshot.Error {kind:.Verify,detail:"faces: expected opaque triangles within u32 draw range"}
+    }
+    OpaqueFaces {corners:if f.double_sided { count*2 } else { count },double_sided:f.double_sided}
+}
+
+/// Source is a corner number, before looking up the vertex index.
+/// This preserves UV seams and per-corner tangent handedness.
+pub fn OpaqueFaces.corner(plan:OpaqueFaces,i:u64) -> FaceCorner fails { bloodshot.Error } {
+    if i>=plan.corners || plan.corners%3!=0 || (plan.double_sided && plan.corners%6!=0) {
+        fail bloodshot.Error {kind:.Verify,detail:"faces: invalid corner"}
+    }
+    if !plan.double_sided || i<plan.corners/2 { return FaceCorner {source:i,back:false} }
+    let j=i-plan.corners/2
+    FaceCorner {source:j-j%3+(3-j%3)%3,back:true}
+}
+
+pub fn FaceCorner.normal(c:FaceCorner,n:bloodshot.V3) -> bloodshot.V3 {
+    if c.back { n.mul(-1.0) } else { n }
+}
+
+/// Flip all three axes of the tangent basis. cross(-N,-T) == cross(N,T),
+/// so the fourth component must also change sign to reverse the bitangent.
+pub fn FaceCorner.tangent(c:FaceCorner,t:[f32;4]) -> [f32;4] {
+    if c.back { [-t[0],-t[1],-t[2],-t[3]] } else { t }
+}
+
+test "opaque facing expansion reverses each triangle and its mapped normal" {
+    let f=bloodshot.CoreFactors {}
+    let one=opaque_faces(f,6)?
+    assert one.corners==6 && one.corner(5)?.source==5
+    f.double_sided=true
+    let both=opaque_faces(f,6)?
+    assert both.corners==12
+    let expected=[0u64,1,2,3,4,5,0,2,1,3,5,4]
+    for i in 0..12 {
+        let c=both.corner(i)?
+        assert c.source==expected[i] && c.back==(i>=6)
+        let n=c.normal(bloodshot.v3(0.0,0.0,1.0))
+        let t=c.tangent([1.0,0.0,0.0,-1.0])
+        assert t[0]==n.z && t[3]==-n.z
+    }
+    assert try { let _=both.corner(12)?; false } catch { _=>true }
+    for count in [0u64,4,4294967295] {
+        assert try { let _=opaque_faces(f,count)?; false } catch { _=>true }
+    }
+    for alpha in [bloodshot.AlphaMode.Mask,bloodshot.AlphaMode.Blend] {
+        f.alpha=alpha
+        assert try { let _=opaque_faces(f,3)?; false } catch { _=>true }
+    }
+}
