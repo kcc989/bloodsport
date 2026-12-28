@@ -4,6 +4,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 import os
+import json
 import shutil
 import tempfile
 import subprocess
@@ -105,7 +106,28 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
 
         page.wait_for_function("Number(document.querySelector('canvas').dataset.frames) > 3")
         motion()
-        page.get_by_role("button", name="Replay orbit").click()
+        page.get_by_role("button", name="Pause").click()
+        frozen = canvas.get_attribute("data-tick")
+        page.wait_for_timeout(200)
+        assert canvas.get_attribute("data-tick") == frozen
+        ys, images = [], []
+        for tick in [0,60,120,180,60]:
+            page.locator("#seek").evaluate("""(el,n) => {
+              el.value = n;
+              el.dispatchEvent(new Event("input"));
+            }""", tick)
+            page.wait_for_function("n => Number(document.querySelector('canvas').dataset.tick)===n", arg=tick)
+            ys.append(float(canvas.get_attribute("data-y")))
+            images.append(capture().tobytes())
+        assert images[1] == images[4] and images[1] != images[3]
+        native_y = json.loads((work / "phases.json").read_text())
+        delta = max(abs(a-b) for a,b in zip(ys,native_y,strict=True))
+        print("Native / browser vertex 2560 Y", native_y, ys, "max difference", delta)
+        assert delta < 1e-5
+        page.screenshot(path=str(work / "web-quarter.png"),full_page=True)
+        page.get_by_role("button", name="Resume").click()
+        motion()
+        page.get_by_role("button", name="Replay clip").click()
         # Cancel a second load after several frames while the old mesh draws.
         page.evaluate("""() => {
             const canvas = document.querySelector("canvas");

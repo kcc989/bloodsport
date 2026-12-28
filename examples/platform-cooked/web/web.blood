@@ -6,14 +6,24 @@ pub extern service Files {
 
 @export("bs_local_load")
 pub fn load(manifest:[u8], mut out:[u32]) -> i32 needs { Files } {
-    let xyz = [0.0f32]
-    let indices = [0u32]
-    receive(manifest,mut out,mut xyz[0..0],mut indices[0..0])
+    let session = try { skin_stream.open(manifest)? } catch { _ => return -2 }
+    let result = receive(mut session)
+    if result == 1 { result = session.decode(mut out) }
+    session.close()
+    result
 }
 
 @export("bs_local_preview")
-pub fn receive(manifest:[u8], mut out:[u32], mut xyz:[f32], mut indices:[u32]) -> i32 needs { Files } {
+pub fn preview(manifest:[u8], mut out:[u32], mut bind:[animation.BindVertex],
+    mut poses:[animation.JointMatrix], mut indices:[u32]) -> i32 needs { Files } {
     let session = try { skin_stream.open(manifest)? } catch { _ => return -2 }
+    let result = receive(mut session)
+    if result == 1 { result = prepare(session,mut out,mut bind,mut poses,mut indices) }
+    session.close()
+    result
+}
+
+priv fn receive(mut session:skin_stream.Session) -> i32 needs { Files } {
     let scratch = std.bytes.Bytes.zeroed(65536)
     let result = 1i32
     for slot in 0u64..2u64 {
@@ -30,10 +40,5 @@ pub fn receive(manifest:[u8], mut out:[u32], mut xyz:[f32], mut indices:[u32]) -
         }
         if result != 1 { break }
     }
-    if result == 1 {
-        if xyz.len == 0 { result = session.decode(mut out) }
-        else { result = pose(session,mut out,mut xyz,mut indices) }
-    }
-    session.close()
     result
 }

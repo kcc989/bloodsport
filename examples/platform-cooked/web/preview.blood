@@ -1,48 +1,82 @@
 namespace stream_web
 
-/// The sample camera is framed for the generated shell. Sample the actual
-/// cooked clip once, then upload the posed XYZ stream and original topology.
-priv fn pose(session:skin_stream.Session, mut out:[u32], mut xyz:[f32], mut indices:[u32]) -> i32 {
+/// Store immutable bind rows and 60 Hz joint palettes. No per-frame file
+/// access, catalog retention or full-vertex frame cache.
+priv fn prepare(session:skin_stream.Session, mut out:[u32], mut bind:[animation.BindVertex],
+    mut poses:[animation.JointMatrix], mut indices:[u32]) -> i32 {
     let rig = try { session.skin()? } catch { _ => return -11 }
     let info = assets.skin_metadata(rig)
-    if out.len < 4 || info.vertices > 65536 || info.indices > 196608 ||
-        info.vertices*3 > xyz.len || info.indices > indices.len ||
-        info.nodes > 256 || info.joints > 128 { return -12 }
+    if out.len < 5 || info.vertices > bind.len || info.indices > indices.len ||
+        info.nodes > 256 || info.joints == 0 || info.joints > 128 ||
+        !(info.duration >= 0.0 && info.duration <= 30.0) { return -12 }
+    let ticks = if info.duration == 0.0 { 1u64 } else { std.f32.ceil(info.duration*60.0).to_u64() }
+    if ticks*info.joints > poses.len { return -12 }
     let world = [bloodshot.Transform3D {};256]
     let palette = [bloodshot.Transform3D {};128]
-    let points:Vec<bloodshot.V3> = Vec.with_capacity(info.vertices)
-    for _ in 0..info.vertices { points.push(bloodshot.v3(0.0,0.0,0.0)) }
     try {
-        animation.sample_skin(rig,1.0,mut world,mut palette)?
-        animation.skin_positions(rig.mesh.positions.view_of(),rig.influences.view_of(),
-            palette[0..info.joints],mut points.items.slice_mut(0,info.vertices))?
+        animation.pack_bind(rig,mut bind)?
+        for i in 0..ticks {
+            animation.sample_skin(rig,i.to_f32()/60.0,mut world,mut palette)?
+            let start = i*info.joints
+            animation.pack_palette(palette[0..info.joints],mut poses[start..start+info.joints])?
+        }
     } catch { _ => return -11 }
-    for i in 0..info.vertices {
-        xyz[3*i] = points[i].x
-        xyz[3*i+1] = points[i].y
-        xyz[3*i+2] = points[i].z
-    }
     for i in 0..info.indices { indices[i] = rig.mesh.indices[i] }
     out[0] = info.vertices.to_u32()
     out[1] = info.joints.to_u32()
     out[2] = info.tracks.to_u32()
     out[3] = info.indices.to_u32()
+    out[4] = ticks.to_u32()
+    1
+}
+
+/// Adapt the packed animation ABI in bounded blocks, using the SDK skinner.
+@export("bs_local_deform")
+pub fn deform(bind:[animation.BindVertex], poses:[animation.JointMatrix], mut xyz:[f32]) -> i32 {
+    if poses.len == 0 || poses.len > 128 || bind.len == 0 || bind.len > xyz.len/3 { return 0 }
+    let palette = [bloodshot.Transform3D {};128]
+    for j in 0..poses.len {
+        let c = poses[j].columns
+        palette[j] = bloodshot.Transform3D {
+            x:bloodshot.v3(c[0],c[1],c[2]), y:bloodshot.v3(c[4],c[5],c[6])
+            z:bloodshot.v3(c[8],c[9],c[10]), origin:bloodshot.v3(c[12],c[13],c[14])
+        }
+    }
+    let positions = [bloodshot.v3(0.0,0.0,0.0);128]
+    let points = [bloodshot.v3(0.0,0.0,0.0);128]
+    let rows = [bloodshot.Influence { joints:[0u64;4], weights:[0.0;4] };128]
+    let base = 0u64
+    while base < bind.len {
+        let n = if bind.len-base < 128 { bind.len-base } else { 128u64 }
+        for i in 0..n {
+            let b = bind[base+i]
+            positions[i] = bloodshot.v3(b.position[0],b.position[1],b.position[2])
+            rows[i].weights = b.weights
+            for k in 0..4 { rows[i].joints[k] = b.joints[k].to_u64() }
+        }
+        try {
+            animation.skin_positions(positions[0..n],rows[0..n],palette[0..poses.len],mut points[0..n])?
+        } catch { _ => return 0 }
+        for i in 0..n {
+            let j = (base+i)*3
+            xyz[j] = points[i].x
+            xyz[j+1] = points[i].y
+            xyz[j+2] = points[i].z
+        }
+        base += n
+    }
     1
 }
 
 /// The application supplies monotonic elapsed time, or recorded timestamps.
 /// Absolute 60 Hz ticks make presentation independent of the number of draws.
 @export("bs_local_frame")
-pub fn frame(elapsed:u64, width:u32, height:u32, count:u32, mut pass:[gfx.DrawPass],
+pub fn frame(elapsed:u64, ticks:u32, width:u32, height:u32, count:u32, mut pass:[gfx.DrawPass],
     mut draws:[gfx.Draw], mut paint:[gfx.Solid]) -> i32 {
-    if width == 0 || height == 0 || pass.len < 1 || draws.len < 1 || paint.len < 1 { return -1 }
+    if ticks == 0 || ticks > 1800 || width == 0 || height == 0 || pass.len < 1 || draws.len < 1 || paint.len < 1 { return -1 }
     let clock = platform.pacer(0u64,60)
     let .Some(d) = platform.pace(mut clock,elapsed) else { return -1 }
-    let tick = (d.elapsed_periods % 360u64).to_u32()
-    let phase = tick.to_f32()*0.01745329252
-    let yaw = std.f32.sin(phase)*0.88
-    let s = std.f32.sin(yaw)
-    let c = std.f32.cos(yaw)
+    let tick = (d.elapsed_periods % ticks.to_u64()).to_u32()
     let ratio = width.to_f32()/height.to_f32()
     let scale = if ratio < 1.0 { 1.9*ratio } else { 1.9 }
     pass[0] = gfx.DrawPass {
@@ -51,23 +85,19 @@ pub fn frame(elapsed:u64, width:u32, height:u32, count:u32, mut pass:[gfx.DrawPa
         clear:[0.024,0.055,0.103,1.0], illumination:[-0.35,0.7,0.6,0.23]
     }
     paint[0] = gfx.Solid { color:[0.14,0.95,0.78,0.0] }
-    draws[0] = gfx.Draw { mesh:0, material:0, count,
-        x:[c,0.0,s,0.0], y:[0.0,1.0,0.0,0.0], z:[-s,0.0,c,0.0] }
+    draws[0] = gfx.Draw { mesh:0, material:0, count }
     tick.to_i32()
 }
 
-test "recorded elapsed times replay the same camera even after skipped frames" {
+test "recorded timestamps replay the same clip tick with a stationary camera" {
     let pass = [gfx.DrawPass {
         camera:gfx.Camera { right:[0.0;4], up:[0.0;4], forward:[0.0;4], eye:[0.0;4] }
         clear:[0.0;4], illumination:[0.0;4]
     }]
     let draw = [gfx.Draw {mesh:0,material:0,count:3}]
     let paint = [gfx.Solid {color:[0.0;4]}]
-    assert frame(1500000000u64,640,300,3,mut pass,mut draw,mut paint) == 90
-    let x = draw[0].x[2]
-    assert x > 0.7
-    assert frame(6000000000u64,640,300,3,mut pass,mut draw,mut paint) == 0
-    assert draw[0].x[2] == 0.0
-    assert frame(1500000000u64,640,300,3,mut pass,mut draw,mut paint) == 90
-    assert draw[0].x[2] == x
+    for ms in [0u64,1000,2000,3000,4000,1000] {
+        assert frame(ms*1000000u64,240,640,300,3,mut pass,mut draw,mut paint) == ((ms/1000)%4*60).to_i32()
+        assert draw[0].x[2] == 0.0 && draw[0].x[0] == 1.0
+    }
 }

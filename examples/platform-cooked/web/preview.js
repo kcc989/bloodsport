@@ -7,6 +7,8 @@ export async function preview(module) {
   if (!adapter) return null;
   const canvas = document.querySelector("canvas");
   const label = document.querySelector("#preview");
+  const pause = document.querySelector("#pause");
+  const seek = document.querySelector("#seek");
   const replay = document.querySelector("#replay");
   const {exports:app} = await WebAssembly.instantiate(module,{env:{bs_local_pull:()=>-1n}});
   app.__wasm_call_ctors?.();
@@ -14,16 +16,23 @@ export async function preview(module) {
   if (!ptr) throw Error("Frame allocation failed");
   const device = await adapter.requestDevice();
   const context = canvas.getContext("webgpu");
-  let list, mesh, material, request, closed = false, count = 0, epoch, frames = 0;
+  let list, mesh, material, request, closed = false, count = 0, frames = 0;
+  let clip, lastTick = -1, previous, elapsed = 0n, playing = true;
+  function play(value) {
+    previous = undefined;
+    playing = value;
+    pause.textContent = playing ? "Pause" : "Resume";
+  }
   function close(message) {
     if (closed) return;
     closed = true;
     cancelAnimationFrame(request);
+    clip?.close();
     list?.close();
     context?.unconfigure();
     device.destroy();
     app.blood_free(ptr,176);
-    replay.hidden = canvas.hidden = true;
+    pause.hidden = seek.hidden = replay.hidden = canvas.hidden = true;
     label.textContent = message;
   }
   try {
@@ -34,9 +43,19 @@ export async function preview(module) {
     target.resize(canvas.width,canvas.height);
     function frame(now) {
       if (closed) return;
-      epoch ??= now;
-      const elapsed = BigInt(Math.round((now-epoch)*1e6));
-      const tick = app.bs_local_frame(elapsed,canvas.width,canvas.height,count,ptr,1,ptr+96,1,ptr+160,1);
+      if (playing && !document.hidden && previous !== undefined)
+        elapsed += BigInt(Math.round(now*1e6)-Math.round(previous*1e6));
+      previous = now;
+      const tick = app.bs_local_frame(elapsed,clip.ticks,canvas.width,canvas.height,count,ptr,1,ptr+96,1,ptr+160,1);
+      if (tick !== lastTick) {
+        const xyz = clip.sample(tick);
+        mesh.update(xyz);
+        lastTick = tick;
+        seek.value = tick;
+        canvas.dataset.y = xyz[2560*3+1] ?? "";
+        label.textContent = "Frame " + (tick+1) + " of " + clip.ticks + " · " +
+          (tick/60).toFixed(2) + " s · 60 Hz clip";
+      }
       const memory = app.memory.buffer;
       material ??= list.material(new Float32Array(memory,ptr+160,4));
       const encoder = device.createCommandEncoder();
@@ -47,21 +66,32 @@ export async function preview(module) {
       canvas.dataset.frames = ++frames;
       request = requestAnimationFrame(frame);
     }
-    replay.onclick = () => { epoch = undefined; };
+    replay.onclick = () => { elapsed = 0n; play(true); };
+    pause.onclick = () => play(!playing);
+    seek.oninput = () => {
+      play(false);
+      elapsed = (BigInt(seek.value)*1000000000n+59n)/60n;
+    };
+    document.addEventListener("visibilitychange", () => { previous = undefined; });
     device.lost.then(() => close("Device lost. Reload to restore the preview."));
     device.addEventListener("uncapturederror", () => close("WebGPU error. Preview stopped."));
     addEventListener("pagehide", () => close("Preview stopped."), {once:true});
-    label.textContent = "WebGPU available · Load to preview the pose at 1 s.";
+    label.textContent = "WebGPU available · Load to play the clip.";
     return {
       get active() { return !closed; },
-      publish(xyz,indices) {
+      publish(nextClip,indices) {
         if (closed) return;
-        const next = list.mesh(xyz,indices);
+        const next = list.mesh(nextClip.sample(0),indices);
+        clip?.close();
+        clip = nextClip;
+        seek.max = clip.ticks-1;
+        elapsed = 0n;
+        lastTick = -1;
+        play(true);
         mesh?.close();
         mesh = next;
         count = indices.length;
-        canvas.hidden = replay.hidden = false;
-        label.textContent = "Pose at 1 s · Six-second orbit · 60 Hz timeline";
+        canvas.hidden = replay.hidden = pause.hidden = seek.hidden = false;
         if (!request) request = requestAnimationFrame(frame);
       }
     };

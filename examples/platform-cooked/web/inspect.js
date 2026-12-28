@@ -25,7 +25,7 @@ async function inspect(module, manifest, pair, signal, renderer) {
   async function pull(slot, limit, ptr, capacity) {
     if (signal.aborted) return -8n;
     if (slot !== 0 && slot !== 1) return -1n;
-    // Yield between pulls so the last verified pose keeps drawing.
+    // Yield between pulls so the last verified clip keeps drawing.
     if (renderer) await new Promise(resolve => requestAnimationFrame(() => resolve()));
     if (signal.aborted) return -8n;
     const request = requests[slot] ??= startSelected(pair[slot], Number(limit));
@@ -44,29 +44,42 @@ async function inspect(module, manifest, pair, signal, renderer) {
   if (signal.aborted) return "Cancelled";
   app = instance.exports;
   app.__wasm_call_ctors?.();
-  const lanes = 196608;
-  const header = 16 + (renderer ? lanes*8 : 0);
+  const lanes = 196608, maxVertices = 65536, maxMatrices = 32768;
+  const header = 32 + (renderer ? (maxVertices+maxMatrices)*64 + lanes*8 : 0);
+  let transferred = false;
   const size = meta.status + header;
   const ptr = app.blood_alloc(size, 16) >>> 0;
   if (!ptr) return "Allocation failed";
   signal.addEventListener("abort", abort, {once:true});
   try {
-    const xyz = ptr + 16, indices = xyz + lanes*4;
+    const bind = ptr+32, poses = bind+maxVertices*64;
+    const xyz = poses+maxMatrices*64, indices = xyz+lanes*4;
     new Uint8Array(app.memory.buffer, ptr + header, meta.status).set(meta.bytes);
-    const args = [ptr+header,meta.status,ptr,4];
+    const args = [ptr+header,meta.status,ptr,5];
     const result = renderer ?
-      await WebAssembly.promising(app.bs_local_preview)(...args,xyz,lanes,indices,lanes) :
+      await WebAssembly.promising(app.bs_local_preview)(...args,bind,maxVertices,poses,maxMatrices,indices,lanes) :
       await WebAssembly.promising(app.bs_local_load)(...args);
     if (signal.aborted) return "Cancelled";
     if (result !== 1) return errors.get(result) ?? "Load failed";
     const memory = app.memory.buffer;
-    const [vertices,joints,tracks,count] = new Uint32Array(memory,ptr,4);
-    renderer?.publish(new Float32Array(memory,xyz,vertices*3),new Uint32Array(memory,indices,count));
+    const [vertices,joints,tracks,count,ticks] = new Uint32Array(memory,ptr,5);
+    if (renderer?.active) {
+      renderer.publish({
+        ticks,
+        sample(tick) {
+          if (tick < 0 || tick >= ticks || !app.bs_local_deform(bind,vertices,
+              poses+tick*joints*64,joints,xyz,vertices*3)) throw Error("Skinning failed");
+          return new Float32Array(app.memory.buffer,xyz,vertices*3);
+        },
+        close() { app.blood_free(ptr,size); }
+      },new Uint32Array(memory,indices,count));
+      transferred = true;
+    }
     return vertices + " vertices · " + joints + " joints · " + tracks + " tracks";
   } finally {
     signal.removeEventListener("abort", abort);
     for (const stream of requests) stream?.close();
-    app.blood_free(ptr, size);
+    if (!transferred) app.blood_free(ptr, size);
   }
 }
 
