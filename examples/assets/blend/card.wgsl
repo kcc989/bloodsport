@@ -1,4 +1,4 @@
-struct Card { rect:vec4f, tint:vec4f, options:vec4f, material:vec4f }
+struct Card { rect:vec4f, tint:vec4f, options:vec4f, material:vec4f, maps:vec4f }
 @group(0) @binding(0) var base:texture_2d<f32>;
 @group(0) @binding(1) var<uniform> card:Card;
 
@@ -9,15 +9,37 @@ struct Card { rect:vec4f, tint:vec4f, options:vec4f, material:vec4f }
     return vec4f(pixel*vec2f(1,-1)/128.+vec2f(-1,1),card.options.x,1.);
 }
 
+fn linear_rgb(c:vec3f)->vec3f {
+    return select(pow((c+.055)/1.055,vec3f(2.4)),c/12.92,c<=vec3f(.04045));
+}
+
 fn sample_card(p:vec4f)->vec4f {
     // Synthetic UV placement avoids nearest-filter ties.
     let uv=(p.xy-card.rect.xy-.0625)/card.rect.zw;
-    let color=textureLoad(base,vec2i(uv*vec2f(textureDimensions(base))),0)*card.tint;
-    if (card.material.x<0.) { return color; }
-    // Orthographic front-facing cards, directional light, no shadows.
+    let at=vec2i(uv*1024.);
+    let sample=textureLoad(base,at,0);
     let front=vec3f(0,0,1);
-    let rgb=paint_linear(color.rgb,front,vec3f(.6,0,.8),front,
-                         card.options.w,card.material.x,0.,1.,
-                         vec3f(2.,1.7,1.4),vec3f(.12,.15,.2),1.,card.material.yzw);
+    var n=front;
+    var color=sample*card.tint;
+    if (card.material.x<0.) { return color; }
+    var metal=card.options.w;
+    var rough=card.material.x;
+    var emission=card.material.yzw;
+    var occlusion=1.;
+    if (card.maps.x>0.) {
+        // Single linear atlas. Decode only the two sRGB colors.
+        color=vec4f(linear_rgb(sample.rgb),sample.a)*card.tint;
+        let orm=textureLoad(base,at+vec2i(1024,0),0).rgb;
+        let normal=textureLoad(base,at+vec2i(0,1024),0).rgb*2.-1.;
+        let glow=textureLoad(base,vec2i(uv*512.)+vec2i(1024),0).rgb;
+        metal*=orm.b;
+        rough*=orm.g;
+        occlusion=mix(1.,orm.r,card.maps.y);
+        emission*=linear_rgb(glow);
+        // U increases right, V down, giving a negative tangent sign.
+        n=normalize(vec3f(normal.xy*vec2f(1,-1)*card.maps.z,max(.001,normal.z)));
+    }
+    let rgb=paint_linear(color.rgb,n,vec3f(.48,.36,.8),front,metal,rough,0.,1.,
+                         vec3f(2.,1.7,1.4),vec3f(.12,.15,.2),occlusion,emission);
     return vec4f(rgb,color.a);
 }
