@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Rest-frame transfer</title>
+<style>
+body {margin:40px;background:#09151e;color:#eff8fa;font:16px system-ui}
+header,footer {display:flex;align-items:center;justify-content:space-between}
+small,footer {color:#92bbc9;font-size:14px}
+h1 {font-size:30px;margin:0 0 6px}
+canvas {display:block;margin:26px 0}
+input {width:70%;accent-color:#52dec6}
+a {color:#52dec6}
+</style>
+<header><div><h1>Rest-frame transfer</h1>CesiumMan → KayKit Knight</div>
+<a href="map.json" download>Export resolved map</a></header>
+<canvas width="1080" height="380"></canvas>
+<footer><label for="tick">Sample <output></output> / 60</label><input id="tick" type="range" min="0" max="60" value="25">
+<span>18 mapped nodes</span></footer>
+<p><small>Motion © 2017 Cesium · CC BY 4.0 · Adapted skeleton projection &nbsp; / &nbsp; Knight by Kay Lousberg · CC0</small></p>
+<script type="module">
+const [lib,...data]=await Promise.all([
+  WebAssembly.instantiateStreaming(fetch("view.wasm"),{env:{}}),
+  ...["map.json","CesiumMan.glb","Knight.glb"].map(name=>fetch(name).then(r=>r.arrayBuffer()))
+]);
+const api=lib.instance.exports;
+api.__wasm_call_ctors?.();
+const map=JSON.parse(new TextDecoder().decode(data[0]));
+for (const [i,key] of [[1,"source"],[2,"target"]]) {
+  const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",data[i]));
+  if(Array.from(hash,b=>b.toString(16).padStart(2,"0")).join("")!==map[key]) throw Error("Wrong rig");
+}
+const buffers=[];
+function allocate(n) {
+  const ptr=api.blood_alloc(n,16)>>>0;
+  if(!ptr) throw Error("Allocation failed");
+  buffers.push([ptr,n]);
+  return ptr;
+}
+const count=61*3*57*5;
+let poses;
+try {
+  const args=data.flatMap(d=>{
+    const ptr=allocate(d.byteLength);
+    new Uint8Array(api.memory.buffer,ptr,d.byteLength).set(new Uint8Array(d));
+    return [ptr,d.byteLength];
+  });
+  const out=allocate(4*count);
+  if(api.sample_mapping(...args,out,count)!==18) throw Error("Invalid correspondence");
+  poses=new Float32Array(api.memory.buffer,out,count).slice();
+} finally {
+  for(const [ptr,n] of buffers.reverse()) api.blood_free(ptr,n);
+}
+const ctx=document.querySelector("canvas").getContext("2d");
+const tick=document.querySelector("input");
+const bones=[6,7,8,9,13,14,15,16,18,20,21,22,23,24,25,26,27,28,29,30];
+function draw() {
+  document.querySelector("output").value=tick.value;
+  for(let panel=0;panel<3;panel++) {
+    const left=panel*364;
+    ctx.fillStyle="#102633";
+    ctx.beginPath();ctx.roundRect(left,0,352,380,15);ctx.fill();
+    ctx.fillStyle="#f3ffff";
+    ctx.font="600 19px system-ui";
+    ctx.fillText(["Target rest","Full transfer","Arm mask"][panel],left+22,36);
+    ctx.font="14px system-ui";ctx.fillStyle="#91b5c4";
+    ctx.fillText(["57 target nodes","18 rotation links","6 weighted nodes"][panel],left+22,60);
+    const at=(Number(tick.value)*3+panel)*57*5;
+    const point=i=>{
+      const k=at+i*5;
+      return [left+176+186*(poses[k]*.88+poses[k+2]*.47),344-186*poses[k+1]+16*poses[k+2]];
+    };
+    ctx.lineCap="round";
+    for(const i of bones) {
+      const parent=poses[at+i*5+3];
+      if(!bones.includes(parent)) continue;
+      ctx.lineWidth=7;
+      ctx.strokeStyle=panel===1?"#ffbe64":panel===2&&poses[at+parent*5+4]?"#52dec6":"#55778a";
+      ctx.beginPath();ctx.moveTo(...point(parent));ctx.lineTo(...point(i));ctx.stroke();
+    }
+    for(const i of bones) {
+      ctx.fillStyle=panel===2&&poses[at+i*5+4]?"#52dec6":"#e0f4f7";
+      ctx.beginPath();ctx.arc(...point(i),i===18?10:4,0,Math.PI*2);ctx.fill();
+    }
+  }
+}
+tick.oninput=draw;
+draw();
+window.frames3d=poses;
+</script></html>

@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "source": "b7001eaeea8254bd44773bcd247e78696d94169388fbb2a1800fc69434e777d9",
+  "target": "60428e3abc09ba83e595d256e3af8c5c976b46cdae599f0802fc82b4a3445168",
+  "units": 1,
+  "orientation": [0,0,0,1],
+  "pairs": [
+    ["Skeleton_torso_joint_1","hips",false],
+    ["Skeleton_torso_joint_2","spine",false],
+    ["torso_joint_3","chest",false],
+    ["Skeleton_neck_joint_2","head",false],
+    ["Skeleton_arm_joint_L__4_","upperarm.l",false],
+    ["Skeleton_arm_joint_L__3_","lowerarm.l",false],
+    ["Skeleton_arm_joint_L__2_","hand.l",false],
+    ["Skeleton_arm_joint_R","upperarm.r",false],
+    ["Skeleton_arm_joint_R__2_","lowerarm.r",false],
+    ["Skeleton_arm_joint_R__3_","hand.r",false],
+    ["leg_joint_L_1","upperleg.l",false],
+    ["leg_joint_L_2","lowerleg.l",false],
+    ["leg_joint_L_3","foot.l",false],
+    ["leg_joint_L_5","toes.l",false],
+    ["leg_joint_R_1","upperleg.r",false],
+    ["leg_joint_R_2","lowerleg.r",false],
+    ["leg_joint_R_3","foot.r",false],
+    ["leg_joint_R_5","toes.r",false]
+  ],
+  "weights": {"Skeleton_arm_joint_L__4_":1,"Skeleton_arm_joint_R":1}
+}

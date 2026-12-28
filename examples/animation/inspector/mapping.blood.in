@@ -1,0 +1,71 @@
+namespace pose_view
+
+@derive(std.Json)
+priv struct Correspondence {
+    schema:u32
+    units:f32
+    orientation:Vec<f32>
+    pairs:Vec<animation.BonePair>
+    rules:Vec<animation.MaskRule>
+}
+
+// Only for the two local GLBs checked by the runner.
+priv fn mapped(doc:Correspondence,a:[u8],b:[u8],mut out:[f32]) -> u32
+    fails { bloodshot.Error,animation.SkinError } {
+    let pairs = doc.pairs.view_of()
+    let q = doc.orientation.view_of()
+    if doc.schema!=1 || q.len!=4 || pairs.len==0 || pairs.len>22 || out.len!=61*3*57*5 { return 0 }
+    let source = assets.load_skin(a,2,0,.Some(0))?
+    let target = assets.load_skin(b,50,0,.None)?
+    if source.nodes.len()!=22 || target.nodes.len()!=57 { return 0 }
+    let empty = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
+    let src = [empty;22]
+    let rest = [empty;57]
+    let sample = [empty;22]
+    let layer = [empty;57]
+    let pose = [empty;57]
+    let weights = [0.0f32;22]
+    let mask = [0.0f32;57]
+    let world = [bloodshot.Transform3D {};57]
+    let palette = [bloodshot.Transform3D {};41]
+    let links = [animation.RetargetLink { source:0,target:0 };22]
+    let before = std.perf.heap_allocs()
+    for i in 0..22 {
+        let n = source.nodes[i]
+        src[i] = animation.LocalPose { translation:n.local.origin,rotation:n.rotation,scale:n.scale }
+    }
+    animation.sample_locals(target,0.0,mut rest)?
+    animation.compile_masks(source,doc.rules.view_of(),mut weights)?
+    animation.remap_masks(pairs,1,weights,mut mask)?
+    animation.bind_bones(source,target,pairs,bloodshot.RigidQuat { x:q[0],y:q[1],z:q[2],w:q[3] },
+        doc.units,mut links[0..pairs.len])?
+    for tick in 0u64..61u64 {
+        animation.sample_locals(source,source.duration*(tick.to_f32()/60.0),mut sample)?
+        animation.retarget(src,sample,rest,links[0..pairs.len],mut layer)?
+        animation.blend_locals(rest,layer,1.0,mask,mut pose)?
+        for panel in 0u64..3u64 {
+            if panel==0 { animation.pose_skin(target,rest,mut world,mut palette)? }
+            if panel==1 { animation.pose_skin(target,layer,mut world,mut palette)? }
+            if panel==2 { animation.pose_skin(target,pose,mut world,mut palette)? }
+            for i in 0u64..57u64 {
+                let k = ((tick*3+panel)*57+i)*5
+                let v = world[i].origin
+                out[k] = v.x
+                out[k+1] = v.y
+                out[k+2] = v.z
+                out[k+3] = -1.0
+                if target.nodes[i].parent is .Some(p) { out[k+3] = p.to_f32() }
+                out[k+4] = mask[i]
+            }
+        }
+    }
+    assert std.perf.heap_allocs()==before
+    pairs.len.to_u32()
+}
+
+@export("sample_mapping")
+pub fn sample_mapping(json:[u8],a:[u8],b:[u8],mut out:[f32]) -> u32 {
+    if json.len==0 || json.len>4096 { return 0 }
+    let doc = try { std.json.decode_bytes<Correspondence>(json)? } catch { _=>return 0 }
+    try { mapped(doc,a,b,mut out)? } catch { _=>0u32 }
+}
