@@ -144,7 +144,8 @@ rejection tests without building any applications.
 
 Run `scripts/conformance/field.sh` with the Linux graphics prerequisites
 and Chromium at `/usr/bin/chromium`. It packs and audits a fresh graphics-only
-installation. A separate temporary workspace contains the existing
+installation with `--gfx-adapter commands --gfx-adapter effects`.
+A separate temporary workspace contains the existing
 [Signal Field](../../examples/draw/field) applications and links only the
 installed packages, adapters and pinned vendor files. The applications own
 their pass order, palette and scene shaders. The kit provides the reusable
