@@ -37,13 +37,13 @@ FILES, CRC = geometry()
 
 
 def simulate(first, replacement, *, budget=8, chunk=2, changes=2, bodies=4,
-             substeps=2, recipe_bytes=448, files=FILES):
+             substeps=2, recipe_bytes=448, files=FILES, active=1, delivery=1):
     fn = c.CDLL(str(ROOT / "causeway.so")).crossing
     span = [c.c_void_p, c.c_size_t]
-    fn.argtypes = span * 2 + [c.c_uint32] + span * 2 + [c.c_uint32] * 5 + span
+    fn.argtypes = [c.c_uint32] * 2 + span * 2 + [c.c_uint32] + span * 2 + [c.c_uint32] * 5 + span
     fn.restype = c.c_int32
     trace = (c.c_float * (1200 * len(COLUMNS)))()
-    ticks = fn(files, len(files), CRC, len(CRC), recipe_bytes,
+    ticks = fn(active, delivery, files, len(files), CRC, len(CRC), recipe_bytes,
                first, len(first), replacement, len(replacement),
                budget, chunk, changes, bodies, substeps, trace, len(trace))
     return ticks, bytes(trace)[:max(0, ticks) * len(COLUMNS) * c.sizeof(c.c_float)]
@@ -110,6 +110,7 @@ def main():
         assert (n, data) == simulate(first, second, **settings)
         for key, value, code in (("budget", 7, -2), ("bodies", 3, -3), ("changes", 1, -4)):
             assert simulate(first, second, **{key: value})[0] == code
+        assert simulate(first, second, active=2)[0] == -19
         assert simulate(first, second, recipe_bytes=447)[0] == -18
         assert simulate(first, second, files=FILES[:-1] + b"\x01")[0] == -18
         assert simulate(second, first)[0] == -5
