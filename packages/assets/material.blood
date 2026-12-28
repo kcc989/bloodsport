@@ -17,9 +17,10 @@ pub struct SkinMaterial {
     pub image_format:str
     pub image_bytes:u64
     pub image_sha256:str
+    pub maps:Vec<SkinMap> = []
 }
 
-pub struct CookedMaterial { pub info:SkinMaterial, pub image:Vec<u8> }
+pub struct CookedMaterial { pub info:SkinMaterial, pub image:Vec<u8>, pub maps:Vec<SkinPayload> = [] }
 
 priv fn surface_error(detail:str) -> bloodshot.Error {
     bloodshot.Error {kind:.Verify,detail:detail.clone()}
@@ -27,11 +28,20 @@ priv fn surface_error(detail:str) -> bloodshot.Error {
 
 /// Use the same source and selection as cook_skin. No file access or decoding.
 pub fn cook_skin_material(source:[u8],m:SkinManifest,budget:u64) -> CookedMaterial fails { bloodshot.Error } {
+    cook_surface(source,m,budget,false)?
+}
+
+/// Strict linear-repeat skin profile with independently verified channel images.
+pub fn cook_skin_channels(source:[u8],m:SkinManifest,budget:u64) -> CookedMaterial fails { bloodshot.Error } {
+    cook_surface(source,m,budget,true)?
+}
+
+priv fn cook_surface(source:[u8],m:SkinManifest,budget:u64,maps:bool) -> CookedMaterial fails { bloodshot.Error } {
     let key=bloodshot.SkinSelection {node:m.node,part:m.part,clip:m.clip}
     if !current_skin(m,source,key) { fail surface_error("skin material: stale source") }
     let file=prepare_glb(source,budget)?
     let part=file.material(m.node,m.part)?
-    let uv=file.skin_uv0(part.mesh,m.part)?
+    let uv=file.skin_layout(part.mesh,m.part,maps)?
     let f=file.core_factors(part.mesh,m.part)?
     if f.alpha!=.Opaque { fail surface_error("skin material: only OPAQUE supported") }
     if part.external is .Some(_) { fail surface_error("skin material: embedded images only") }
@@ -50,16 +60,28 @@ pub fn cook_skin_material(source:[u8],m:SkinManifest,budget:u64) -> CookedMateri
         material:part.material,has_uv0:uv,base:[f.base[0],f.base[1],f.base[2],f.base[3]],
         metallic:f.metallic,roughness:f.roughness,emissive:[f.emissive[0],f.emissive[1],f.emissive[2]],
         double_sided:f.double_sided,image_format:format,image_bytes:image.len(),image_sha256:digest(image.view_of())}
-    CookedMaterial {info:move info,image:move image}
+    let result=CookedMaterial {info:move info,image:move image}
+    if maps {
+        result.info.schema=2
+        collect_maps(file,part,mut result)?
+    }
+    move result
 }
 
 /// Both manifests must come from a trusted catalog. Check their linkage
 /// before requesting an optional image, mesh or animation from transport.
 pub fn read_skin_material(json:[u8],m:SkinManifest) -> SkinMaterial fails { bloodshot.Error } {
+    let info=read_skin_channels(json,m)?
+    if info.schema!=1 { fail surface_error("skin material: use the mapped profile") }
+    move info
+}
+
+pub fn read_skin_channels(json:[u8],m:SkinManifest) -> SkinMaterial fails { bloodshot.Error } {
     if json.len>4096 { fail surface_error("skin material: oversized manifest") }
     let info=try { std.json.decode_bytes<SkinMaterial>(json)? }
         catch { _=>fail surface_error("skin material: invalid JSON") }
-    if info.schema!=1 || info.dependency_sha256!=m.dependency_sha256 || info.mesh_sha256!=m.mesh_sha256 ||
+    check_maps(info)?
+    if info.dependency_sha256!=m.dependency_sha256 || info.mesh_sha256!=m.mesh_sha256 ||
         info.base.len()!=4 || info.emissive.len()!=3 || !digest_text(info.image_sha256) {
         fail surface_error("skin material: invalid schema or selection")
     }
@@ -92,11 +114,16 @@ pub fn read_skin_texture(info:SkinMaterial,json:[u8]) -> TextureManifest fails {
     if !info.has_uv0 || info.image_format=="none" || json.len>4096 {
         fail surface_error("skin texture: absent map or oversized manifest")
     }
+    linked_texture(info.image_sha256,json)?
+}
+
+priv fn linked_texture(hash:str,json:[u8]) -> TextureManifest fails { bloodshot.Error } {
+    if json.len>4096 { fail surface_error("skin texture: oversized manifest") }
     let m=try { std.json.decode_bytes<TextureManifest>(json)? }
         catch { _=>fail surface_error("skin texture: invalid JSON") }
     if m.schema!=1 || m.width==0 || m.height==0 || m.width>8192 || m.height>8192 ||
         m.width.to_u64()*m.height.to_u64()>16777216 || m.decoder.len==0 ||
-        m.source_sha256!=info.image_sha256 || m.dependency_sha256!=source_key(m.source_sha256,m.decoder) ||
+        m.source_sha256!=hash || m.dependency_sha256!=source_key(m.source_sha256,m.decoder) ||
         !digest_text(m.artifact_sha256) { fail surface_error("skin texture: stale dependency or invalid layout") }
     move m
 }

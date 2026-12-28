@@ -229,6 +229,10 @@ test "preparation budget includes alignment and rejects out-of-range source view
 /// Validate the limited base-color skin export profile. BMAS contains a UV
 /// pair even when glTF supplied none. Preserve that distinction explicitly.
 pub fn PreparedGltf.skin_uv0(file:PreparedGltf,mesh:u64,part:u64) -> bool fails { Error } {
+    file.skin_layout(mesh,part,false)?
+}
+
+pub fn PreparedGltf.skin_layout(file:PreparedGltf,mesh:u64,part:u64,maps:bool) -> bool fails { Error } {
     if mesh>=file.doc.meshes.len() || part>=file.doc.meshes[mesh].primitives.len() {
         fail invalid("skin material: missing primitive")
     }
@@ -242,6 +246,7 @@ pub fn PreparedGltf.skin_uv0(file:PreparedGltf,mesh:u64,part:u64) -> bool fails 
         if id>=file.doc.materials.len() { fail invalid("skin material: missing material") }
         let m=file.doc.materials[id]
         if m.extensions is .Some(_) { fail invalid("skin material: material extensions unsupported") }
+        if maps { return prim.attributes.TEXCOORD_0 is .Some(_) }
         if m.normalTexture is .Some(_) || m.occlusionTexture is .Some(_) || m.emissiveTexture is .Some(_) {
             fail invalid("skin material: only base color textures supported")
         }
@@ -250,4 +255,22 @@ pub fn PreparedGltf.skin_uv0(file:PreparedGltf,mesh:u64,part:u64) -> bool fails 
         }
     }
     prim.attributes.TEXCOORD_0 is .Some(_)
+}
+
+// The geometry reader only retains wrap modes. Inspect filters separately
+// when exporting a material for the level-zero linear adapter.
+@derive(std.Json)
+priv struct FilterModes { minFilter:u64=9729,magFilter:u64=9729 }
+@derive(std.Json)
+priv struct FilterList { samplers:Vec<FilterModes> = [] }
+
+pub fn PreparedGltf.require_linear(file:PreparedGltf,texture:u64) fails { Error } {
+    if texture>=file.doc.textures.len() { fail invalid("skin material: missing texture") }
+    if file.doc.textures[texture].sampler is .Some(i) {
+        let d=try { std.json.decode_bytes<FilterList>(file.json.view_of())? }
+            catch { _=>fail invalid("skin material: malformed sampler") }
+        if i>=d.samplers.len() || d.samplers[i].minFilter!=9729 || d.samplers[i].magFilter!=9729 {
+            fail invalid("skin material: requires linear filtering without mip selection")
+        }
+    }
 }
