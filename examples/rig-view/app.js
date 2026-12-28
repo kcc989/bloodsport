@@ -99,6 +99,7 @@ function session() {
     const air=paint ? alloc(592) : 0;
     const local=paint ? alloc(1360) : 0;
     const spot=paint ? alloc(1376) : 0;
+    const receiver=paint ? alloc(2944) : 0;
     let flags = paint ? (params.has("fog") ? 64 : 0)+(params.has("many") ? 35584 : params.has("spot") ? 2816 : params.has("lamps") ? 768 : 0) : 7;
     cache = litCache(device, 1);
     const shader = await litShader();
@@ -128,11 +129,12 @@ function session() {
     for (const b of buttons) b.setAttribute("aria-pressed", String(b===buttons[0]));
     for (const button of buttons) button.addEventListener("click", () => {
       count = Number(button.textContent);
+      status();
       for (const b of buttons) b.setAttribute("aria-pressed", String(b === button));
     }, options);
     const status = () => {
       if (paint) document.querySelector("header").lastChild.textContent=flags>=256 ?
-        (flags>=32768 ? "C sources "+(flags&65536?256:64)+" / L budget " :
+        (flags>=32768 ? "C sources "+(flags&65536?256:64)+" / I "+((flags&131072) && count===1?"ranges":"global")+" / L budget " :
          flags>=2048 ? "Spot / C sources · Y flip · D mask · U shadow · " : "KayKit / Local lights · ")+[0,1,4,8,16][((flags>>8)&7)-1] : "KayKit / Materials";
       label.textContent = (playing ? "Move to orbit · Click to scrub" : "Move to scrub · Click to play") +
         (paint ? " · F mist · H haze · L lights · T spot · R rebuild" : "") + (gpu ? " · GPU skin" : " · CPU skin") + " · S shadows " + (shadows ? "on" : "off") + " · " + (adapter.info.architecture || adapter.info.vendor);
@@ -155,6 +157,7 @@ function session() {
       if (paint && !e.repeat) {
         if (e.code==="KeyT") flags=(flags&255)|(flags>=2048 ? 0 : 2816);
         if (flags>=2048) {
+          if (flags>=32768 && e.code==="KeyI") flags^=131072;
           if (e.code==="KeyC") flags=(flags&32767)|(flags>=65536?0:flags>=32768?65536:32768);
           flags ^= ({KeyY:4096, KeyD:8192, KeyU:16384}[e.code] ?? 0);
           if (e.code==="KeyL") flags=(flags&~1792)|({2:3,3:5,5:2}[(flags>>8)&7]<<8);
@@ -202,7 +205,10 @@ function session() {
           const fog=paint && (flags&192);
           const lamps=paint && flags>=256;
           const projected=paint && flags>=2048 && !(flags&16384);
-          if (lamps) {
+          const grouped=paint && (flags&131072) && count===1;
+          if (grouped) {
+            if (!bytes || !(bytes=app.rig_receivers(lighting,1,receiver,1,flags))) throw Error("Invalid receiver lights");
+          } else if (lamps) {
             if (!bytes || !(bytes=app.rig_lamps(lighting,1,local,1,flags))) throw Error("Invalid lamps");
             if (projected && !(bytes=app.rig_spot(local,1,spot,1,flags))) throw Error("Invalid spotlight");
           } else if (fog) {
@@ -211,7 +217,7 @@ function session() {
           const mem = app.memory.buffer;
           if (directions && !paint) new Float32Array(mem,view+92,1)[0]=2;
           const visible = new Uint32Array(mem, view + 100, 1)[0];
-          target.submit(w, h, new Uint8Array(mem, projected ? spot : lamps ? local : fog ? air : studio || paint ? lighting : view, bytes),
+          target.submit(w, h, new Uint8Array(mem, grouped ? receiver : projected ? spot : lamps ? local : fog ? air : studio || paint ? lighting : view, bytes),
             new Uint8Array(mem, vertices, ((gpu ? 0 : visible*nv)+4)*16),
             gpu ? new Uint8Array(mem, joints, visible*nj*48) : null,
             morph ? new Float32Array(mem,weights,visible*2) : null);

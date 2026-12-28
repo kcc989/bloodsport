@@ -440,6 +440,19 @@ static inline LitPass lit_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFo
       (LitBudget){SIZE_MAX,SIZE_MAX,0});
 }
 
+static bool lit_light_rows(const unsigned char *src,unsigned count) {
+  for (unsigned i=0;i<(unsigned)count;i++) {
+    float q[12];
+    memcpy(q,src+48*i,sizeof q);
+    for (unsigned j=0;j<12;j++) if (!isfinite(q[j]) || fabsf(q[j])>65504) return false;
+    for (unsigned j=3;j<=6;j++) if (q[j]<0) return false;
+    float norm=q[8]*q[8]+q[9]*q[9]+q[10]*q[10];
+    if (fabsf(norm-1.f)>0.0001f || q[7]<=0 || q[7]>1 ||
+        (q[11]!=-1 && (q[11]<0 || q[11]>=q[7]))) return false;
+  }
+  return true;
+}
+
 static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const void *constants, size_t bytes,
                        const void *vertices, size_t vertex_bytes,
                        const void *palette, size_t palette_bytes, const float *weights, size_t floats) {
@@ -450,15 +463,17 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
   LitDraw pending={0};
   if (p->normal) {
     const unsigned char *src=constants;
-    pending.spot=mode==7 || mode==8;
-    bool lamps=mode==5 || mode==6 || pending.spot;
+    bool groups=mode==9 || mode==10 || mode==11 || mode==12;
+    pending.spot=mode==7 || mode==8 || mode==11 || mode==12;
+    bool lamps=mode==5 || mode==6 || groups || pending.spot;
     if ((mode!=3 && mode!=4 && !lamps) || bytes<160) return false;
     if (lamps) {
       float count;
       memcpy(&count,src+136,4);
-      if (!(count>=0 && count<=16) || (unsigned)count!=count || bytes!=(pending.spot ? 1376 : 592+48*(unsigned)count)) return false;
+      if (!(count>=0 && count<=16) || (unsigned)count!=count || bytes!=(groups ? 2944 : pending.spot ? 1376 : 592+48*(unsigned)count)) return false;
+      float slot=0;
       if (pending.spot) {
-        float slot,config[4],outer;
+        float config[4],outer;
         memcpy(&slot,src+140,4);
         if (!p->spot_tile || !(slot>=0 && slot<count) || (unsigned)slot!=slot) return false;
         memcpy(config,src+1360,16);
@@ -466,17 +481,27 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
         if (!(outer>=0.05f && outer<=0.9999f && config[0]>=0.001f && config[1]>config[0] &&
               config[1]<=65504 && config[2]>=0 && config[2]<config[0] && (config[3]==0 || config[3]==1))) return false;
       }
-      for (unsigned i=0;i<(unsigned)count;i++) {
-        float q[12];
-        memcpy(q,src+592+48*i,sizeof q);
-        for (unsigned j=0;j<12;j++) if (!isfinite(q[j]) || fabsf(q[j])>65504) return false;
-        for (unsigned j=3;j<=6;j++) if (q[j]<0) return false;
-        float norm=q[8]*q[8]+q[9]*q[9]+q[10]*q[10];
-        if (fabsf(norm-1.f)>0.0001f || q[7]<=0 || q[7]>1 ||
-            (q[11]!=-1 && (q[11]<0 || q[11]>=q[7]))) return false;
+      if (!lit_light_rows(src+592,(unsigned)count)) return false;
+      if (groups) {
+        float meta[4];
+        uint32_t parts;
+        memcpy(meta,src+1376,16);
+        memcpy(&parts,src+156,4);
+        if (!parts || parts>8) return false;
+        unsigned used=0;
+        for (unsigned j=0;j<2;j++) {
+          float mask=meta[2*j],n=meta[2*j+1];
+          if (!(mask>=0 && mask<(1u<<parts) && n>=0 && n<=16) || mask!=(unsigned)mask ||
+              n!=(unsigned)n || (!mask && (!j || n)) || (used&(unsigned)mask)) return false;
+          used|=(unsigned)mask;
+          const unsigned char *rows=src+1408+768*j;
+          if (!lit_light_rows(rows,(unsigned)n)) return false;
+          if (mask && pending.spot && (slot>=n ||
+              memcmp(rows+48*(unsigned)slot,src+592+48*(unsigned)slot,48))) return false;
+        }
       }
     }
-    if (mode==4 || mode==6 || mode==8) {
+    if (mode==4 || mode==6 || mode==8 || mode==10 || mode==12) {
       if (!lamps && bytes!=592) return false;
       float fog[12];
       memcpy(fog,src+544,sizeof fog);

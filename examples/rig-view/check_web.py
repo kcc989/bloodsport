@@ -387,6 +387,18 @@ with sync_playwright() as playwright:
           await reject(()=>dual.submit(8,8,shadow,new Uint8Array()),"Invalid spot projection");
           config.setFloat32(140,1,true);
           await reject(()=>dual.submit(8,8,shadow,new Uint8Array()),"Invalid spot slot");
+          const receiver=new Uint8Array(2944);
+          const lists=new DataView(receiver.buffer);
+          lists.setFloat32(92,9,true);
+          lists.setUint32(156,2,true);
+          lists.setFloat32(1376,1,true);
+          lists.setFloat32(1384,1,true);
+          await reject(()=>dual.submit(8,8,receiver,new Uint8Array()),"Invalid receiver mask");
+          lists.setFloat32(1384,2,true);
+          lists.setFloat32(1388,17,true);
+          await reject(()=>dual.submit(8,8,receiver,new Uint8Array()),"Invalid receiver mask");
+          lists.setFloat32(1388,1,true);
+          await reject(()=>dual.submit(8,8,receiver,new Uint8Array()),"Invalid lamp row");
           dual.close();
           try {
             await litTarget(document.createElement("canvas"),device,"@vertex fn broken() {\nlet x = ; }",

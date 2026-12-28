@@ -54,6 +54,17 @@ export function checkSurfaceLimits(limits) {
   }
 }
 
+function validateLights(header,base,count) {
+  for (let i=0;i<count;i++) {
+    const q=Array.from({length:12},(_,j)=>header.getFloat32(base+i*48+j*4,true));
+    const norm=q[8]*q[8]+q[9]*q[9]+q[10]*q[10];
+    if (!q.every(v=>Number.isFinite(v) && Math.abs(v)<=65504) ||
+        q.slice(3,7).some(v=>v<0) || Math.abs(norm-1)>0.0001 ||
+        q[7]<=0 || q[7]>1 || (q[11]!==-1 && (q[11]<0 || q[11]>=q[7])))
+      throw RangeError("Invalid lamp row "+i);
+  }
+}
+
 export async function litTarget(canvas, device, code, indices, stride, capacity, casterCount, receivers,
     {bind = null, normal = null, metallicRoughness = null, emissive = null, joints = 0, morph = null, shadowSize = 1024, spotShadow = false, cache = null, revision = "default",
      atlas = {width: 1, height: 1, rgba: new Uint8Array([255,255,255,255])},
@@ -285,15 +296,17 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       let sky=[0.05,0.085,0.15,1];
       if (normal) {
         const mode=header.getFloat32(92,true);
-        spot=mode===7 || mode===8;
-        const air=mode===4 || mode===6 || mode===8, lamps=mode===5 || mode===6 || spot;
+        const groups=mode===9 || mode===10 || mode===11 || mode===12;
+        spot=mode===7 || mode===8 || mode===11 || mode===12;
+        const air=mode===4 || mode===6 || mode===8 || mode===10 || mode===12;
+        const lamps=mode===5 || mode===6 || groups || spot;
         if (lamps) {
           if (constants.length<592) throw RangeError("Invalid lamp size");
           const count=header.getFloat32(136,true);
-          if (!Number.isInteger(count) || count<0 || count>16 || constants.length!==(spot?1376:592+48*count))
+          if (!Number.isInteger(count) || count<0 || count>16 || constants.length!==(groups?2944:spot?1376:592+48*count))
             throw RangeError("Invalid lamp count");
+          const slot=header.getFloat32(140,true);
           if (spot) {
-            const slot=header.getFloat32(140,true);
             if (!spotShadow || !Number.isInteger(slot) || slot<0 || slot>=count) throw RangeError("Invalid spot slot");
             const outer=header.getFloat32(592+48*slot+44,true);
             const [near,far,bias,debug]=Array.from({length:4},(_,i)=>header.getFloat32(1360+i*4,true));
@@ -301,13 +314,23 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
                   far>near && far<=65504 && bias>=0 && bias<near && (debug===0 || debug===1)))
               throw RangeError("Invalid spot projection");
           }
-          for (let i=0;i<count;i++) {
-            const q=Array.from({length:12},(_,j)=>header.getFloat32(592+i*48+j*4,true));
-            const norm=q[8]*q[8]+q[9]*q[9]+q[10]*q[10];
-            if (!q.every(v=>Number.isFinite(v) && Math.abs(v)<=65504) ||
-                q.slice(3,7).some(v=>v<0) || Math.abs(norm-1)>0.0001 ||
-                q[7]<=0 || q[7]>1 || (q[11]!==-1 && (q[11]<0 || q[11]>=q[7])))
-              throw RangeError("Invalid lamp row "+i);
+          validateLights(header,592,count);
+          if (groups) {
+            const parts=header.getUint32(156,true);
+            if (!parts || parts>8) throw RangeError("Invalid receiver ranges");
+            let used=0;
+            for (let j=0;j<2;j++) {
+              const mask=header.getFloat32(1376+8*j,true), n=header.getFloat32(1380+8*j,true);
+              if (!Number.isInteger(mask) || mask<0 || mask>=2**parts || (mask&used) ||
+                  !Number.isInteger(n) || n<0 || n>16 || (!mask && (!j || n)))
+                throw RangeError("Invalid receiver mask or count");
+              used|=mask;
+              const base=1408+j*768;
+              validateLights(header,base,n);
+              if (mask && spot && (slot>=n || !constants.subarray(base+48*slot,base+48*slot+48)
+                    .every((v,k)=>v===constants[592+48*slot+k])))
+                throw RangeError("Receiver shadow light mismatch");
+            }
           }
         }
         if (air) {

@@ -268,6 +268,16 @@ test "local light packet direction, capacity and atomic rejection" {
     let select=SpotShadow {lamp:15,near:0.1,far:10.0,bias:0.01}
     assert std.mem.size_of<SpotFrame>()==1376
     assert spot_frame(mut spot,out,select)==1376 && spot[0].base.base.materials.shadow[3]==15.0
+    let split=[ReceiverFrame {base:spot[0],groups:[0.0;8],lights:[[0.0f32;12];32]}]
+    assert std.mem.size_of<ReceiverFrame>()==2944
+    assert receiver_frame(mut split,[out[0];2],[1],.Some(select))==2944
+    assert split[0].base.base.base.materials.view.focus[3]==12.0
+    assert receiver_frame(mut split,[out[0];2],[2],.None)==0
+    assert receiver_frame(mut split,[out[0];3],[1,1],.None)==0
+    let changed=out[0]
+    changed.lights[15][2]=8.0
+    assert receiver_frame(mut split,[out[0],changed],[1],.Some(select))==0
+    assert split[0].lights[15][2]==0.0
     select.lamp=16
     assert spot_frame(mut spot,out,select)==0
     select.lamp=0
@@ -371,12 +381,22 @@ priv fn peak_flux(q:LocalLight,b:LightBudget) -> f64 {
 
 /// Stable top-k in bounded scratch space. Invalid input leaves out intact.
 pub fn select_lights(mut out:[LightSelection],source:[LocalLight],b:LightBudget) -> bool {
+    select_lights_stable(mut out,source,b,[],0.0)
+}
+
+/// Previous indices belong to the caller and require stable source IDs.
+/// Retention affects ranking only. Pass an empty slice after reordering.
+pub fn select_lights_stable(mut out:[LightSelection],source:[LocalLight],b:LightBudget,
+    previous:[u64],retention:f64) -> bool {
+    if previous.len>16 || !(retention>=0.0 && retention<=1.0) { return false }
+    for index in previous { if index>=source.len { return false } }
     if out.len==0 || b.capacity>16 || !(b.minimum>=0.0 && std.f64.is_finite(b.minimum)) { return false }
     for i in 0..3 {
         if !(b.low[i]>= -65504.0 && b.high[i]<=65504.0 && b.low[i]<=b.high[i]) { return false }
     }
     let result=LightSelection {}
     let scores=[0.0f64;16]
+    let ranks=scores
     let reserved=source.len
     if b.priority is .Some(index) {
         if b.capacity==0 || index>=source.len { return false }
@@ -395,21 +415,27 @@ pub fn select_lights(mut out:[LightSelection],source:[LocalLight],b:LightBudget)
             result.omitted_flux+=score
             continue
         }
+        let rank=score
+        for old in previous {
+            if i==old { rank=score*(1.0+retention) }
+        }
         let j=result.count
         if j==b.capacity {
             result.overflow+=1
-            if j==first || score<=scores[j-1] {
+            if j==first || rank<=ranks[j-1] {
                 result.omitted_flux+=score
                 continue
             }
             j-=1
             result.omitted_flux+=scores[j]
         } else { result.count+=1 }
-        while j>first && score>scores[j-1] {
+        while j>first && rank>ranks[j-1] {
+            ranks[j]=ranks[j-1]
             scores[j]=scores[j-1]
             result.indices[j]=result.indices[j-1]
             j-=1
         }
+        ranks[j]=rank
         result.indices[j]=i
         scores[j]=score
     }
@@ -469,4 +495,71 @@ test "same sources select different receivers and budget never hides an invalid 
     assert !select_lights(mut out,[q],b)
     b.capacity=1
     assert select_lights(mut out,[],b) && out[0].count==0
+}
+
+test "retention resists jitter without inflating omitted light bounds" {
+    let a=LocalLight {position:[0.0;3],intensity:[1.0;3],softening2:1.0}
+    let lamps=[a;2]
+    let b=LightBudget {low:[0.0;3],high:[1.0;3],capacity:1}
+    let out=[LightSelection {}]
+    for j in 0..12 {
+        let next=if j%2==0 { 1.0625f32 } else { 0.9375f32 }
+        lamps[1].intensity=[next;3]
+        assert select_lights_stable(mut out,lamps,b,[0],0.1)
+        assert out[0].indices[0]==0 && out[0].omitted_flux==next.to_f64()
+    }
+    lamps[1].intensity=[1.25;3]
+    assert select_lights_stable(mut out,lamps,b,[0],0.1)
+    assert out[0].indices[0]==1 && out[0].omitted_flux==1.0
+    assert !select_lights_stable(mut out,lamps,b,[2],0.1)
+    assert !select_lights_stable(mut out,lamps,b,[],std.f64.NAN)
+}
+
+/// Group masks route individual opaque material ranges to one of two
+/// alternate lists. Unmatched slots and the receiver tail use the base.
+@repr(C)
+@derive(Copy)
+pub struct ReceiverFrame {
+    pub base:SpotFrame
+    pub groups:[f32;8]
+    pub lights:[[f32;12];32]
+}
+
+/// Supply the default local_frame first and one or two override frames.
+/// Only light rows are taken from overrides. A shared shadow requires
+/// exactly the same lamp in the same slot of each participating list.
+pub fn receiver_frame(mut out:[ReceiverFrame],source:[LocalFrame],masks:[u32],
+    shadow:Option<SpotShadow>) -> u32 {
+    if out.len==0 || masks.len<1 || masks.len>2 || source.len!=masks.len+1 { return 0 }
+    let m=source[0].base.materials
+    if m.count==0 || m.count>8 || (m.view.focus[3]!=5.0 && m.view.focus[3]!=6.0) { return 0 }
+    let frame=[SpotFrame {base:source[0],projection:[0.0;4]}]
+    if shadow is .Some(s) {
+        if spot_frame(mut frame,source,s)==0 { return 0 }
+    }
+    let groups=[0.0f32;8]
+    let rows=[[0.0f32;12];32]
+    let used=0u32
+    for i in 0..masks.len {
+        let mask=masks[i]
+        let q=source[i+1]
+        let n=q.base.materials.shadow[2]
+        if mask==0 || mask>=(1u32<<m.count) || mask&used!=0 ||
+            !(n>=0.0 && n<=16.0) || n.to_u32().to_f32()!=n { return 0 }
+        if shadow is .Some(s) {
+            if n<=s.lamp.to_f32() { return 0 }
+            for j in 0..12 {
+                if q.lights[s.lamp.to_u64()][j]!=source[0].lights[s.lamp.to_u64()][j] { return 0 }
+            }
+        }
+        used=used|mask
+        groups[2*i]=mask.to_f32()
+        groups[2*i+1]=n
+        for j in 0..n.to_u64() { rows[16*i+j]=q.lights[j] }
+        // Canonicalize signed zero for bytewise adapter comparisons.
+        if shadow is .Some(s) { rows[16*i+s.lamp.to_u64()]=source[0].lights[s.lamp.to_u64()] }
+    }
+    frame[0].base.base.materials.view.focus[3]+=4.0
+    out[0]=ReceiverFrame {base:frame[0],groups,lights:rows}
+    2944
 }
