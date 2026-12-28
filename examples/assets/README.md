@@ -524,7 +524,7 @@ a mismatched AO image and an independent emissive offset.
 A single 2048² RGBA8 atlas (16 MiB) fits the command binding budget. Base,
 ORM and tangent-space normal each occupy a 1024² tile. Emission occupies
 512² in the last tile. Integer level-zero loads avoid boundary filtering.
-This layout needs new padding and mip rules before using filtered sampling.
+Hardware filtering across the complete atlas would leak between tiles.
 
 * Decode sRGB only on base and emissive RGB. Keep coverage linear.
 * Apply ORM red to ambient using occlusion strength. Multiply roughness by
@@ -534,10 +534,45 @@ This layout needs new padding and mip rules before using filtered sampling.
 
 The independent reference samples the original images directly. It checks
 each pixel against GGX lighting, stored depth and ordered source-over.
-All lit runs also compare native alpha bytes with the unlit capture.
+The nearest-sampled lit runs also compare native alpha bytes with the unlit capture.
 The four mapped frames matched byte for byte across the CPU reference,
 native wgpu and Chromium SwiftShader. Reversing the two blended draws
 changed 9,091 pixels.
+
+### Isolated bilinear mip sampling
+
+The same `--blend` run writes `target/filtered-3.png` and
+`target/filtered-4.png`. Each shows both layer orders and both input
+alpha conventions. The transparent panels project to 192² and 96² pixels.
+
+| Level 3 | Level 4 |
+| --- | --- |
+| ![Filtered full-size panels](blend/filtered-3.png) | ![Filtered half-size panels](blend/filtered-4.png) |
+
+The [offline test cooker](blend/filtering.py) calls Blood's `assets.tile_mips`
+through `sample_tile` once per tile. It packs levels 0–4 into a single
+RGBA8 chain, filling unused space with magenta. Normal mips average unit
+vectors and renormalize. The test checks each reduced vector's length
+within 0.007 and verifies the rounded arithmetic mean of every alpha block.
+ORM is opaque linear data. Color mips average premultiplied linear light
+and store straight sRGB plus linear alpha.
+
+The example chooses the level explicitly. Emission uses one level finer
+because its base image has half the resolution. The shader wraps each
+integer tap inside its power-of-two tile **before** adding the level's
+atlas origin. It decodes and premultiplies color taps before bilinear
+interpolation, then recovers straight RGB for shading. The final normal
+is normalized after filtering and scale. There is no trilinear or
+anisotropic filtering, automatic LOD selection or cutout coverage rescaling.
+
+The CPU reference uses the same cooked planes but indexes each separately.
+The first row and column sample across the repeat seam. Native and Chromium
+SwiftShader matched across eight frames with maximum CPU error of one
+channel level. Reversing order changed 12,553 and 3,189 pixels respectively.
+A pilot placing the first sample exactly at UV zero exposed float rounding
+around the 0.2 MASK threshold, changing depth at a few pixels. Both tests
+now sample 1/16 pixel inside the boundary and check the cutoff margin.
+Exact threshold ties can still vary across implementations.
 
 This single-sample example uses public graphics commands. It provides no
 transparent shadows, automatic sorting or intersecting surface solution.

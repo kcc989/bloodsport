@@ -22,6 +22,9 @@ if [[ ${3:-} == --blend ]]; then
     python3 -u "$demo/check.py" "$root/target/blend.png"
     python3 -u "$demo/check.py" "$root/target/lit-blend.png" --lit
     python3 -u "$demo/check.py" "$root/target/mapped-blend.png" --mapped
+    for lod in 3 4; do
+        python3 -u "$demo/check.py" "$root/target/filtered-$lod.png" --lod "$lod"
+    done
     exit
 fi
 clang -std=c23 -O2 -fPIC -shared --embed-dir="$root/backends/gfx-web" \
