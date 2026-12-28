@@ -58,18 +58,36 @@ pub extern "C" fn bsp_setting(w: u32, index: u32) -> u32 {
     with(w, |s| s.settings.0.get(index as usize).copied())
 }
 
+// Offset by one so the default (zero extra iterations) is distinct from failure.
+#[no_mangle]
+pub extern "C" fn bsp_extra_iterations(w: u32, key: u32, write: u32, count: u32) -> u32 {
+    with(w, |s| {
+        let h = s.ids.get(&key)?.0;
+        if !s.bodies[h].is_dynamic() {
+            return None;
+        }
+        match write {
+            0 => (),
+            1 if count <= 64 => s.bodies[h].set_additional_solver_iterations(count as usize),
+            _ => return None,
+        }
+        Some(s.bodies[h].additional_solver_iterations() as u32 + 1)
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn bsp_activation(w: u32, key: u32, op: u32) -> u32 {
     with(w, |s| {
-        let body = &mut s.bodies[s.ids.get(&key)?.0];
-        if !body.is_dynamic() {
+        let h = s.ids.get(&key)?.0;
+        if !s.bodies[h].is_dynamic() {
             return None;
         }
         match op {
             0 => (),
-            1 => body.sleep(),
-            2 => body.wake_up(true),
+            1 => s.bodies[h].sleep(),
+            2 => s.bodies[h].wake_up(true),
             3 | 4 => {
+                let body = &mut s.bodies[h];
                 *body.activation_mut() = if op == 3 {
                     RigidBodyActivation::active()
                 } else {
@@ -79,6 +97,8 @@ pub extern "C" fn bsp_activation(w: u32, key: u32, op: u32) -> u32 {
             }
             _ => return None,
         }
+        // Mutable indexing marks the body modified even on a status read.
+        let body = &s.bodies[h];
         Some(
             1 | (body.is_sleeping() as u32) << 1
                 | ((body.activation().normalized_linear_threshold >= 0.) as u32) << 2,

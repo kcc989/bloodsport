@@ -139,6 +139,22 @@ to read back the current values. Invalid updates return false atomically.
 steps. The caller still chooses the schedule. Each outer step uses the
 current settings. The event substep field indexes these outer steps only.
 
+For a dynamic body, `w.set_extra_iterations(body, count)` requests 0–64
+additional solver iterations. Zero clears the request and is the default.
+Out-of-range counts and invalid, fixed or kinematic bodies return false.
+`w.extra_iterations(body)` returns the local request or None. Rapier 0.22
+adds the largest request in each active solver island to the world count.
+Contacts and joints can therefore extend the cost to other bodies. Rapier
+may also group small components. Readback alone cannot tell you the
+effective iteration count of a particular constraint.
+
+Set this between steps. It leaves sleeping bodies asleep. Call `w.wake(body)`
+if the application needs immediate participation. Solver checkpoints and
+trusted same-target saves retain the request. Portable scene descriptions
+only carry world settings, so reapply local overrides after instantiation.
+See [the tuning profiles](../../examples/physics/endurance/#solver-tuning)
+for a comparison using driven hinges and stacked loads.
+
 `physics.travel_substeps(seconds, speed_bound, max_travel)` optionally
 sizes that outer count. Use seconds, m/s and meters. It chooses the
 smallest count from 1 to 256 for which the rounded f32 step duration
