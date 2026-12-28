@@ -16,11 +16,11 @@ if [[ -z ${VK_ICD_FILENAMES:-} && -z ${VK_DRIVER_FILES:-} && -f /usr/lib/chromiu
     export VK_ICD_FILENAMES=/usr/lib/chromium/vk_swiftshader_icd.json
 fi
 if [[ -z ${WGPU_HOME:-} ]]; then
-    WGPU_HOME="$root/.tools/wgpu-v29.0.1.1"
-    if [[ ! -d $WGPU_HOME ]]; then "$root/scripts/wgpu.sh"; fi
+    WGPU_HOME="$root/.tools/bgpu-v0.1.4"
+    if [[ ! -d $WGPU_HOME ]]; then "$root/scripts/bgpu.sh"; fi
 fi
 [[ -f "$WGPU_HOME/lib/libwgpu_native.so" && -d "$WGPU_HOME/include/webgpu" ]] ||
-    fail 'Set WGPU_HOME to the extracted wgpu-native Linux prefix.'
+    fail 'Set WGPU_HOME to the prefix from scripts/bgpu.sh.'
 WGPU_HOME=$(realpath "$WGPU_HOME")
 export WGPU_HOME
 if [[ ! -x "$root/.tools/blood/blood" ]]; then "$root/scripts/bootstrap.sh"; fi

@@ -25,7 +25,7 @@ lab="$(mktemp -d)"
 export VK_DRIVER_FILES=/usr/lib/chromium/vk_swiftshader_icd.json
 scripts/conformance/studio/install.sh "$lab/studio"
 export PATH="$PWD/.tools/blood:/usr/lib/llvm-19/bin:$PATH"
-export WGPU_HOME="${WGPU_HOME:-$PWD/.tools/wgpu-v29.0.1.1}"
+export WGPU_HOME="${WGPU_HOME:-$PWD/.tools/bgpu-v0.1.4}"
 cli="$PWD/tools/cli/bloodsport"
 python3 tools/cli/afterglow/exercise.py "$lab/studio" "$lab/experiment"
 cd "$lab/experiment"

@@ -47,10 +47,10 @@ def save_browser(capture, row, output):
 
 
 def render(tmp, folder, record, size):
-    home = Path(os.environ.get("WGPU_HOME", ROOT / ".tools/wgpu-v29.0.1.1")).resolve()
-    version = (home / "wgpu-native-meta/wgpu-native-git-tag").read_text().strip()
-    if version != "v29.0.1.1":
-        raise ValueError("expected wgpu-native v29.0.1.1")
+    home = Path(os.environ.get("WGPU_HOME", ROOT / ".tools/bgpu-v0.1.4")).resolve()
+    version = "bgpu " + (home / "bgpu-revision").read_text().strip()
+    if version != "bgpu b8861d39cbf95a7ef74e9306b3cf249878486115":
+        raise ValueError("expected bgpu v0.1.4 from scripts/bgpu.sh")
     gpu = ROOT / "backends/gfx-wgpu"
     vendor = ROOT / "vendor/bloodshot/src/linux"
     shader = folder / "web/geometry.wgsl.inc"

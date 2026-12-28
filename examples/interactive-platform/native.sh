@@ -19,7 +19,7 @@ echo 'Workspace { toolchain: "0.0.25", members: ["packages/gfx", "packages/input
 blood check
 blood build launch --emit cdylib --emit-header scene.h -o libscene.so
 if [[ ${1:-} == --library ]]; then exit 0; fi
-: "${WGPU_HOME:?Set WGPU_HOME to an absolute wgpu-native 29.0.1.1 prefix}"
+: "${WGPU_HOME:?Set WGPU_HOME to the prefix from scripts/bgpu.sh}"
 shader=$root/vendor/bloodshot/src/linux
 platform=$root/backends/platform-native
 clang -std=c23 -Wall -Wextra -Werror --embed-dir="$shader" -I. -I"$shader" -I"$platform" \

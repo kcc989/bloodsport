@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 root=$PWD
 sdk=$(cd "${FIELD_SDK:-$root}" && pwd)
-wgpu=$(realpath "${WGPU_HOME:?Use wgpu-native 29 release prefix}")
+wgpu=$(realpath "${WGPU_HOME:?Use the prefix from scripts/bgpu.sh}")
 cd target/field
 export LD_LIBRARY_PATH="$PWD:$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 apps=(native tiles graph press canopy aperture silk orbit glow ink pond span transit vesper helios)

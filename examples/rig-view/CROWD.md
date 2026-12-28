@@ -10,9 +10,8 @@ poses and acts as a control.
 
 Use Linux with Vulkan or arm64 macOS 15+ with Xcode command line tools.
 Put Blood 0.0.25, LLVM Clang 19 with C23 embed support, Python 3 with
-NumPy and Pillow, and shasum on PATH. Point WGPU_HOME at the matching
-[wgpu-native 29.0.1.1 release](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1)
-containing include and lib. The script runs without SDL or a browser.
+NumPy and Pillow, and shasum on PATH. Build the native graphics library with
+[scripts/bgpu.sh](../../scripts/bgpu.sh). The script runs without SDL or a browser.
 
 From a committed checkout, create an isolated application directory.
 If you already have the lit hosts, animation, assets and gfx installed,
@@ -22,7 +21,8 @@ set RIG_SDK to that absolute directory and omit both sdk.py commands.
 set -e
 work=$(mktemp -d)
 export RIG_SDK="$work/kit"
-export WGPU_HOME=/absolute/path/to/wgpu-native
+scripts/bgpu.sh
+export WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
 python3 scripts/sdk.py "$work/kit.tar.gz" --with-hosts
 python3 scripts/sdk.py "$work/kit.tar.gz" --install "$RIG_SDK" \
   --package gfx --package animation --package assets --gfx-adapter lit

@@ -20,9 +20,9 @@ directory outside the repository and run
 examples/glider/run.sh ../my-glider
 ```
 
-The launcher installs the pinned Blood compiler and wgpu-native under
+The launcher installs the pinned Blood compiler and bgpu under
 `.tools/` on first use if absent. Set `WGPU_HOME` to reuse an existing
-Linux wgpu-native installation. Set `CHROMIUM` if Chromium lives outside
+Linux bgpu build. Set `CHROMIUM` if Chromium lives outside
 `/usr/bin/chromium`. Without an explicit Vulkan driver selection the
 launcher uses Chromium's SwiftShader ICD when present. Cargo fetches the
 locked Rapier dependencies on first use.
@@ -44,18 +44,18 @@ in the editing shell. Keep any existing Vulkan driver override.
 ```sh
 project=$(realpath ../my-glider)
 export PATH="$PWD/.tools/blood:$PATH"
-export WGPU_HOME=${WGPU_HOME:-"$PWD/.tools/wgpu-v29.0.1.1"}
+export WGPU_HOME=${WGPU_HOME:-"$PWD/.tools/bgpu-v0.1.4"}
 ```
 
 ## Build an external application
 
 Use the [Linux host prerequisites](../../docs/VALIDATION.md#reproduce-the-manual-suite)
-including the Rust WASM target and the verified wgpu-native prefix.
+including the Rust WASM target and the pinned bgpu prefix.
 From the repository root run the following in one shell.
 
 ```sh
 export PATH="$PWD/.tools/blood:$PATH"
-export WGPU_HOME="$PWD/.tools/wgpu-v29.0.1.1"
+export WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
 work=$(mktemp -d)
 project="$work/glider"
 python3 scripts/sdk.py "$work/kit.tar.gz" --with-hosts

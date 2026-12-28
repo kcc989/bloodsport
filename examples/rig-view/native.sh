@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
 sdk=$(cd "${RIG_SDK:-$root}" && pwd)
-wgpu=$(realpath "${WGPU_HOME:?Set WGPU_HOME to the extracted wgpu-native 29 prefix}")
+wgpu=$(realpath "${WGPU_HOME:?Set WGPU_HOME to the prefix from scripts/bgpu.sh}")
 cd target/rig-view
 mkdir -p {paint,frames,morph,cooked,studio,shell,robot,preview,knight,knight-low}-{gpu,cpu}-{512,1024}
 app=native

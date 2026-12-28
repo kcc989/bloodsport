@@ -68,12 +68,13 @@ it. Space, primary click, touch or standard controller A launches. Blur pauses,
 resize redraws the paused state, Escape or window close exits.
 
 Use Clang 19, SDL2 development headers (2.26+ for pixel sizes), Linux
-window-system headers, a Vulkan driver, and the [pinned wgpu-native
-29.0.1.1 archive](../draw/README.md#native-offscreen-check). The host uses
-that version's synchronous adapter and device callbacks. From the repo root:
+window-system headers, a Vulkan driver, and the [pinned bgpu
+0.1.4 library](../draw/README.md#native-offscreen-check). The host uses
+its synchronous adapter and device callbacks. From the repo root:
 
 ```sh
-export WGPU_HOME=/absolute/path/to/wgpu
+scripts/bgpu.sh
+export WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
 SDL_VIDEODRIVER=x11 examples/interactive-platform/native.sh
 ```
 
@@ -104,7 +105,7 @@ software Vulkan. Hardware GPU timings remain unmeasured.
 
 For deterministic comparison without opening an SDL window, build both
 libraries and replay the same ordered input trace. This requires Python
-Playwright and Chromium but no WebGPU adapter or wgpu-native installation.
+Playwright and Chromium but no WebGPU adapter or bgpu build.
 
 ```sh
 examples/interactive-platform/build.sh

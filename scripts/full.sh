@@ -6,7 +6,7 @@ if [[ ${1:-} != --under-timeout ]]; then
     exec timeout --kill-after=15s "${BLOODSPORT_FULL_TIMEOUT:-900s}" bash "$0" --under-timeout
 fi
 cd "$(dirname "$0")/.."
-: "${WGPU_HOME:?Set WGPU_HOME to the extracted wgpu-native release prefix}"
+: "${WGPU_HOME:?Set WGPU_HOME to the prefix from scripts/bgpu.sh}"
 export BLOOD=$(realpath "${BLOOD:-.tools/blood/blood}")
 export PATH="$(dirname "$BLOOD"):$PATH"
 export CHROMIUM=${CHROMIUM:-/usr/bin/chromium}

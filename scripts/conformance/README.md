@@ -70,8 +70,8 @@ and detect changes but provide no publisher authentication.
 ## Indexed draw lists and recovery
 
 Follow the [Linux host prerequisites](../../docs/VALIDATION.md) for Blood,
-Clang, wgpu-native, Chromium, Playwright and Pillow. Set `WGPU_HOME` to the
-wgpu-native prefix and put Blood on PATH. This profile needs no Rust build.
+Clang, bgpu, Chromium, Playwright and Pillow. Set `WGPU_HOME` to the
+bgpu prefix and put Blood on PATH. This profile needs no Rust build.
 
 ```sh
 dest=$(mktemp -d)

@@ -8,7 +8,7 @@ case "$mode" in
     *) echo "Usage: $0 [check|installed-check|render-check|web|window DIR [SHA256]|native DIR|restart DIR|pinned DIR SHA256|resume DIR SHA256]" >&2; exit 2 ;;
 esac
 if [[ $mode == window || $mode == render-check ]]; then
-    export WGPU_HOME=$(realpath "${WGPU_HOME:?Set WGPU_HOME to an extracted wgpu-native 29 release}")
+    export WGPU_HOME=$(realpath "${WGPU_HOME:?Set WGPU_HOME to the prefix from scripts/bgpu.sh}")
     export LD_LIBRARY_PATH="$WGPU_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 if [[ ( $mode == pinned || $mode == resume || ( $mode == window && $# -ge 3 ) ) && ! ${3:-} =~ ^[0-9a-f]{64}$ ]]; then
