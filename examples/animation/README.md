@@ -282,6 +282,22 @@ No runtime graph manager or extra dependency is required.
   zero to one. An empty mask selects every node. Additive scale can
   reach zero, so check for singular transforms before shading.
 
+For reusable authored graphs, pass a list of `animation.PoseOp` records to
+`animation.pose_graph`. Supply a flat bank of compatible sampled poses and
+an output row of exactly one skeleton. Slots start at zero, with one slot
+per source row followed by one per operation. Each operation reads only
+earlier slots. A reference slot selects additive blending. A mask index
+selects one full row from the separate flat mask bank. Each parameter
+index reads a caller-updated weight in [0,1]. The last operation produces
+the output. Discard the output on error.
+
+The evaluator processes one skeleton node at a time. The caller reuses
+one scratch LocalPose per slot, independent of joint count. Use separate
+input, scratch and output buffers. Sampling, heading selection, phase
+and contact decisions remain with the application. The [moving deck
+example](lock/trace.blood.in) passes the two directional neighbors and
+one weight to a fixed graph for both rigs.
+
 The test evaluates 121 timestamps including the loop boundary. It checks
 the hinge axis and root position against analytic values at every step,
 and checks zero Blood heap allocations after loading. At 1.5 seconds the
