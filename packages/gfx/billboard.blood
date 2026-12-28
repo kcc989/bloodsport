@@ -1,0 +1,64 @@
+namespace gfx
+
+/// Perspective, screen-aligned discs. Camera axes must be orthonormal.
+/// Diameter in world units projects to equal horizontal and vertical pixels.
+pub struct BillboardView {
+    pub camera:Camera
+    pub width:u32
+    pub height:u32
+    pub near_fade:f32 = 0.0
+}
+
+/// Emit the 80-byte view upload and dispatch for particle_project.wgsl.
+/// Bind separate source and destination arrays with at least capacity records.
+pub fn project_particles(mut data:[u32],mut ops:[Command],offset:u32,uniform:u32,group:u32,
+    count:u32,capacity:u32,v:BillboardView) -> u32 {
+    let base=(offset/4).to_u64()
+    let c=v.camera
+    if ops.len<2 || offset%4!=0 || base+20>data.len || uniform%64==0 || group%64==0 ||
+       !soft_range(count,capacity) || v.width==0 || v.width>8192 || v.height==0 || v.height>8192 ||
+       !(c.forward[3]>=0.00001 && c.eye[3]>c.forward[3] && c.eye[3]<=1.0e7 &&
+         v.near_fade>=0.0 && v.near_fade<=1.0e7) { return 0 }
+    let x=v.width.to_f32()*c.right[3]
+    let y=v.height.to_f32()*c.up[3]
+    if !(x>0.0 && y>0.0 && (x-y).abs()<=y*0.00001) { return 0 }
+    let rows=[c.right,c.up,c.forward,c.eye]
+    for row in rows {
+        for a in row { if !(a.abs()<=1.0e7) { return 0 } }
+    }
+    for i in 0..3 {
+        for j in 0..i+1 {
+            let dot=0.0f32
+            for k in 0..3 { dot+=rows[i][k]*rows[j][k] }
+            if (dot-(if i==j {1.0f32} else {0.0f32})).abs()>0.0001 { return 0 }
+        }
+    }
+    for r in 0..4 {
+        for j in 0..4 { data[base+r*4+j]=rows[r][j].to_bits() }
+    }
+    data[base+16]=v.width.to_f32().to_bits()
+    data[base+17]=v.height.to_f32().to_bits()
+    data[base+18]=v.near_fade.to_bits()
+    data[base+19]=count
+    ops[0]=upload(uniform,0,offset,80)
+    ops[1]=dispatch(Dispatch {group,x:(count+63)/64})
+    2
+}
+
+test "billboard projection checks camera, pixel aspect, budgets and offsets" {
+    let ops=[Command {};2]
+    let data=[19u32;21]
+    let v=BillboardView {width:640,height:320,camera:Camera {
+        right:[1.0,0.0,0.0,1.0],up:[0.0,1.0,0.0,2.0],
+        forward:[0.0,0.0,1.0,0.1],eye:[0.0,0.0,0.0,9.0]}}
+    assert project_particles(mut data,mut ops,8,1,2,129,129,v)==0
+    assert project_particles(mut data,mut ops,4,1,2,129,128,v)==0
+    v.camera.up[0]=0.2
+    assert project_particles(mut data,mut ops,4,1,2,129,129,v)==0
+    v.camera.up[0]=0.0
+    v.width=630
+    assert project_particles(mut data,mut ops,4,1,2,129,129,v)==0
+    v.width=640
+    assert data[1]==19 && project_particles(mut data,mut ops,4,1,2,129,129,v)==2
+    assert data[0]==19 && data[20]==129 && ops[1].args[0]==3
+}
