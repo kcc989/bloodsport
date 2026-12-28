@@ -21,6 +21,44 @@ class Adapter(unittest.TestCase):
         self.assertEqual(proc.returncode == 0, success, proc.stderr)
         return proc.stdout if success else proc.stderr
 
+    def test_live_delivery_before_exit(self):
+        # A producer that cannot complete until its first observation was received.
+        executable = self.tmp / "producer"
+        executable.write_text("""#!/usr/bin/env python3
+import json, time
+from pathlib import Path
+h = dict(lo=0, hi=0)
+print(json.dumps(h), flush=True)
+row = dict(checkpoint=dict(tick=0, input_hash=h, state_hash=h),
+           snapshot=dict(schema="demo", payload="{}"),
+           streams=[dict(tick=0, stream="ready", kind="event", payload="true")])
+print(json.dumps(row), flush=True)
+for i in range(200):
+    if Path("seen").exists():
+        break
+    time.sleep(.02)
+else:
+    raise SystemExit(1)
+""")
+        executable.chmod(0o700)
+        (self.tmp / "input").write_text("[0]")
+        with subprocess.Popen([CLI, "run", "--example", "gate", "--inputs", "input",
+                               "--adapter", executable, "--live", "ready"],
+                              cwd=self.tmp, stdout=subprocess.PIPE, text=True) as process:
+            self.assertTrue(json.loads(process.stdout.readline())["value"])
+            self.assertIsNone(process.poll())
+            (self.tmp / "seen").touch()
+            self.assertEqual(process.wait(timeout=5), 0)
+
+    def test_live_blood(self):
+        live = self.invoke("run", "--example", "dispatch", "--live", "queue.pending",
+                           "--record", "trace")
+        recorded = self.invoke("inspect", "trace", "--stream", "queue.pending")
+        self.assertEqual(live, recorded)
+        self.assertEqual([json.loads(line)["value"] for line in live.splitlines()], [2, 1, 2, 0])
+        self.assertIn("no observations", self.invoke("run", "--example", "dispatch", "--live",
+                                                    "private", success=False))
+
     def test_restore(self):
         trace = self.tmp / "dispatch.json"
         self.invoke("run", "--example", "dispatch", "--record", trace)

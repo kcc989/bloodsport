@@ -147,3 +147,31 @@ The [recorded pair](evidence/draw/manifest.json) used Linux x86-64, Blood
 0.0.25, Clang 19.1.7, wgpu-native v29.0.1.1 and Mesa 25.0.7 llvmpipe **CPU
 software rendering**. Replaying both inputs produced zero differing pixels
 on that machine. No hardware GPU or presentation rate was measured.
+
+## Live observations
+
+```sh
+tools/cli/bloodsport run --example dispatch --live queue.pending --record live.json
+tools/cli/bloodsport inspect live.json --stream queue.pending
+```
+
+The runner validates each v2 tick as it arrives and immediately flushes matching
+observations as JSON lines. Any registered v2 adapter can opt in by writing and
+flushing observation rows during execution. Only the chosen stream is printed.
+The optional recording still contains the full trace, including snapshots.
+The runner buffers the trace in memory and saves it only after a successful
+run. A failed run may already have emitted observations. Check the exit code.
+This local read-only pipe has no network listener or mutation commands.
+
+After the native draw setup above, run the combined example:
+
+```sh
+python3 tools/cli/combined.py --output target/queue-draw
+```
+
+The example consumes the four live pending-job counts, maps tick to horizontal
+position and queue depth to height, then renders the collected positions as a
+batch. It verifies the simulation replay, rerenders the manifest inputs and
+compares decoded pixels. The output directory contains the simulation trace,
+positions, and both capture directories. The reference software run produced
+counts 2, 1, 2, 0 and four distinct frames with zero replay differences.
