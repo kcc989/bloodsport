@@ -26,10 +26,21 @@ case "$(uname -s)/$(uname -m)" in
     *) echo "Expected Linux or Apple Silicon macOS" >&2; exit 2 ;;
 esac
 python3 "$demo/knight.py" --morph
+# Keep the last validated pair intact when capture or adapter checks fail.
+log=$(mktemp "$out/crowd-run.XXXXXXXX")
+echo "Capturing to $log" >&2
 if [[ $out == target/rig-view-metal ]]; then
     cp target/rig-view/web/{morph.glb,knight.rgba} "$out/web/"
-    (cd "$out" && "${run[@]}") | tee "$out/crowd.log"
+    (cd "$out" && "${run[@]}") | tee "$log"
 else
-    "${run[@]}" | tee "$out/crowd.log"
+    "${run[@]}" | tee "$log"
 fi
-python3 "$demo/crowd_report.py" "$out/crowd.log" "$1" | tee "$out/crowd.json"
+if ! summary=$(python3 "$demo/crowd_report.py" "$log" "$1"); then
+    echo "Report rejected. Raw log retained at $log. Previous results unchanged." >&2
+    exit 1
+fi
+report=$(mktemp "$out/crowd-report.XXXXXXXX")
+printf '%s\n' "$summary" > "$report"
+mv "$log" "$out/crowd.log"
+mv "$report" "$out/crowd.json"
+cat "$out/crowd.json"
