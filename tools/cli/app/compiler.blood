@@ -68,6 +68,48 @@ priv fn finish(move child: std.sys.IoChild) -> i64 needs { std.sys.Process } fai
     exit_number(try { std.sys.IoChild.wait(move child)? } catch { e => fail unusable(e) })
 }
 
+/// Waits for the end of `child` and passes on a request to stop. The terminal sends Ctrl-C to the
+/// program itself.
+priv fn supervise(move child: std.sys.IoChild, watcher: std.sys.SignalWatcher) -> Ending needs {
+    std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let running = move child
+    let signal = try { pass_signals(mut running, watcher)? } catch {
+        e => {
+            let _ = finish(move running)?
+            fail e
+        }
+    }
+    Ending { status: finish(move running)?, signal }
+}
+
+/// The last stop signal that came before `child` ended.
+priv fn pass_signals(mut child: std.sys.IoChild, watcher: std.sys.SignalWatcher) -> Option<std.sys.Signal> needs {
+    std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let signal: Option<std.sys.Signal> = .None
+    while true {
+        let ended = try { child.wait_within(50_000_000)? } catch { e => fail unusable(e) }
+        let received = try { std.sys.Signals.try_recv(watcher)? } catch { e => fail unusable(e) }
+        if received is .Some(stop) {
+            signal = .Some(stop)
+            if ended is .None && !(stop is .Int) { send(child.pid(), stop)? }
+        }
+        if ended is .Some(_) { break }
+    }
+    signal
+}
+
+priv fn send(pid: u32, signal: std.sys.Signal) needs { std.sys.Process } fails { Problem } {
+    try { std.sys.Process.kill(pid.to_u64(), signal.number())? } catch {
+        e => fail problem("cannot send signal ${signal.number()} to process $pid: $e")
+    }
+}
+
+priv fn close_watcher(move watcher: std.sys.SignalWatcher) needs { std.sys.Signals } fails { Problem } {
+    try { std.sys.SignalWatcher.close(move watcher)? } catch { e => fail unusable(e) }
+}
+
 /// The `error` of a refused JSON answer, or the whole answer when it has none.
 priv fn reason(answer: str) -> str {
     let refusal = std.json.Value.parse(answer) ?? .Null

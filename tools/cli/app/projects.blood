@@ -127,18 +127,29 @@ priv fn verify(root: str, verb: str, project: Option<str>) needs { std.sys.Env, 
     run_compiler_aside(folder.path(), [verb.clone()])?
 }
 
-/// Builds and starts the project's program. The file goes away once the program runs, so an
-/// interrupt cannot leave it behind.
-priv fn start(project: Project) -> std.sys.IoChild needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+/// How the project's program ended, and the signal that asked this command to stop.
+@derive(Copy)
+priv struct Ending { status: i64, signal: Option<std.sys.Signal> }
+
+/// Builds and runs the project's program. macOS kills a program whose file goes away while it
+/// starts, so the file stays until the program ends. This command holds stop signals meanwhile, so
+/// that it can always remove the file.
+priv fn build_and_run(project: Project) -> Ending needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
     let folder = open_scratch()?
     defer folder.close_quiet()
     let program = "${folder.path()}/program"
     run_compiler_aside(project.folder, ["build", project.entry.clone(), "-o", program.clone()])?
-    spawn(program, [], project.folder)?
+    supervise(spawn(program, [], project.folder)?, watcher)?
 }
 
 /// Builds and runs a program that has no inspection protocol. It owns the terminal.
-priv fn run_native(path: str, observed: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+priv fn run_native(path: str, observed: bool) needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
     let project = open_project(path)?
     if observed {
         fail Problem {
@@ -147,8 +158,13 @@ priv fn run_native(path: str, observed: bool) needs { std.sys.Env, std.sys.Fs, s
             details: Details { protocol: .Some("native") },
         }
     }
-    let status = finish(start(project)?)?
+    let ending = build_and_run(project)?
+    let status = ending.status
     if status != 0 {
+        // The caller asked for the stop, so end in the same way as the program.
+        if ending.signal is .Some(signal) {
+            send(std.sys.Process.pid(), signal)?
+        }
         fail Problem {
             message: "the program ended with exit $status",
             code: "process_failed",

@@ -4,7 +4,6 @@ import os
 import signal
 import subprocess
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -101,18 +100,17 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     while true {}
 }
 """)
-            with subprocess.Popen([CLI, "run", "--project", "app"], cwd=root, env=env, text=True,
-                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True) as run:
-                self.assertEqual(run.stdout.readline(), "ready\n")
-                # The build is removed right after the program starts, so an interrupt can't leave it.
-                deadline = time.monotonic() + 10
-                while list(root.glob(".bloodsport*")) and time.monotonic() < deadline:
-                    time.sleep(0.01)
-                self.assertEqual(list(root.glob(".bloodsport*")), [])
-                os.killpg(run.pid, signal.SIGINT)
-                self.assertNotEqual(run.wait(timeout=10), 0)
-                # The program shares the output pipe, so the end of the pipe proves that it stopped.
-                self.assertEqual(run.stdout.read(), "")
+            # The terminal sends an interrupt to the whole group, but a supervisor stops only the command.
+            for stop, send in ((signal.SIGINT, os.killpg), (signal.SIGTERM, os.kill)):
+                with self.subTest(stop), subprocess.Popen(
+                        [CLI, "run", "--project", "app"], cwd=root, env=env, text=True, stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, start_new_session=True) as run:
+                    self.assertEqual(run.stdout.readline(), "ready\n")
+                    send(run.pid, stop)
+                    self.assertEqual(run.wait(timeout=10), -stop)
+                    # The program shares the output pipe, so the end of the pipe proves that it stopped.
+                    self.assertEqual(run.stdout.read(), "")
+                    self.assertEqual(list(root.glob(".bloodsport*")), [])
 
 
 if __name__ == "__main__":
