@@ -15,8 +15,8 @@ from PIL import Image
 from playwright.sync_api import Error as BrowserError, sync_playwright
 
 HERE = Path(__file__).resolve().parent
-CLI = HERE.parent / "commands.py"
-sys.path.insert(0, str(HERE.parent))
+CLI = HERE.parent
+sys.path.insert(0, str(CLI))
 import projects
 from recording import actions, surfaces, timelines
 from recording.actions import require
@@ -83,6 +83,15 @@ def build(app, tmp):
         subprocess.run(["blood", "build", "rail", "--emit", "cdylib", *flags, "-o", tmp/name],
                        cwd=work, check=True, timeout=120, stdout=sys.stderr)
     return palette
+
+
+def commands(tmp):
+    """Copy the Blood commands, which build next to their sources. An installed recorder must stay unchanged."""
+    root = tmp/"commands"
+    shutil.copytree(CLI/"app", root/"tools/cli/app")
+    shutil.copy(CLI/"bloodsport", root/"tools/cli/bloodsport")
+    (root/"workspace.blood").write_text('Workspace { toolchain: "0.0.25", members: ["tools/cli/app"] }\n')
+    return ["bash", root/"tools/cli/bloodsport"]
 
 
 def simulate(lib, keys):
@@ -207,9 +216,10 @@ def run(app, output, host, replay, observe=False):
         inputs = [dict(elapsed_ms=0 if k & 2 else 100, green=bool(k & 1)) for k in keys]
         (out/"actions.json").write_bytes(MAP.encode(data))
         write(out/"inputs.json", inputs)
+        cli = commands(tmp)
         for command in (["run","--inputs","inputs.json","--record","trace.json"],
                         ["replay","trace.json","--from-tick","20"]):
-            subprocess.run([sys.executable, CLI, *command, "--project", app, "--isolated"], cwd=out,
+            subprocess.run([*cli, *command, "--project", app, "--isolated"], cwd=out,
                            stdout=sys.stderr, timeout=120, check=True)
         trace = json.loads((out/"trace.json").read_bytes())
         require(trace["inputs"] == inputs, "CLI inputs changed")

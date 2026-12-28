@@ -120,7 +120,7 @@ test "Python keeps the forms that did not move" {
         write_text("/new.json", r#"{"format":"bloodsport.headless.v2"}"#)?
         for line in [
             "api", "new app", "new app --template rail", "check", "check --project /web", "test --project /traced",
-            "test --project /traced --scenario s --record r", "run --project /native", "run --project /missing", "new",
+            "test --project /traced --scenario s --record r", "run --project /native", "run --project /native --timeout-ms 500", "run --project /missing", "new",
             "run --unknown", "run", "run --project /traced --timeout-ms 500", "run --example dispatch --live s",
             "run --example app --adapter ./app", "replay /new.json --from-tick -1", "replay /missing",
             "run --example platformer", "replay /old.json", "check --isolated --project /web", "run --isolated",
@@ -131,14 +131,14 @@ test "Python keeps the forms that did not move" {
             "diagnose /traced /hosts --select s --inputs i --output o",
             "audit --project /traced --output o --seed 1 --seed 2", "audit --project /traced --output o --backend web",
             "reduce --bundle f --adapter a --output o", "schema inputs --project /web", "sample --adapter a --backend b --inputs i --output o",
-            "compare a b --edge-tolerance 5", "capture --renderer r --inputs i --output o", "capture --backend b --output o",
+            "compare a b --edge-tolerance 5", "capture --renderer r --inputs i --output o", "capture --backend b --output o", "capture --output o",
             "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /new.json --object o", "replay /tuned.json --allow-tuning", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
             "api --guide", "new app --kit k", "new app --template physics", "describe",
             "test --project /web", "test --isolated --project /web", "doctor --project /web", "seek --project /web --objective o --output r", "diagnose /hosts /hosts --select s --inputs i --output o", "bench --project /web", "run --project /web",
-            "reduce --sweeps a b --adapter x --output o", "compare --sweeps a b c d", "capture --output o", "audit --project /web --output o", "audit --project /traced --output o --runtime",
-            "build --project /web --output o", "run --project /native --timeout-ms 500", "inspect /web --timeline",
+            "reduce --sweeps a b --adapter x --output o", "compare --sweeps a b c d", "audit --project /web --output o", "audit --project /traced --output o --runtime",
+            "build --project /web --output o", "inspect /web --timeline",
         ] { assert route(line.split(" ")) == PYTHON }
     }
 }

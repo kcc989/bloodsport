@@ -161,9 +161,10 @@ priv fn build_and_run(project: Project) -> Ending needs {
     supervise(spawn(program, [], project.folder)?, watcher)?
 }
 
-/// Builds and runs a program that has no inspection protocol. It owns the terminal.
-priv fn run_native(path: str, observed: bool) needs {
-    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+/// Builds and runs a program that has no inspection protocol. It owns the terminal, or has a time
+/// limit and no input.
+priv fn run_native(path: str, observed: bool, timeout_ms: Option<u64>) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
     let project = open_project(path)?
     if observed {
@@ -173,6 +174,7 @@ priv fn run_native(path: str, observed: bool) needs {
             details: facts([("protocol", word("native"))]),
         }
     }
+    if timeout_ms.is_some() { return run_limited(project, check_timeout(timeout_ms)?)? }
     let ending = build_and_run(project)?
     let status = ending.status
     if status != 0 {
@@ -183,6 +185,26 @@ priv fn run_native(path: str, observed: bool) needs {
             code: "process_failed",
             details: facts([("tool", word("program")), ("tool_exit", std.json.Value.from_i64(status))]),
         }
+    }
+}
+
+/// Shows each output line as soon as it is complete. Error output can hold private data, so it is dropped.
+priv fn run_limited(project: Project, timeout_ms: u64) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let program = "${scratch.path()}/program"
+    run_compiler_aside(project.folder, ["build", project.entry.clone(), "-o", program.clone()], watcher)?
+    let environment = trial_environment(.None)
+    let state = progress("", timeout_ms)
+    let child = start_trial(program, project.folder, environment)?
+    defer child.abort()
+    while true {
+        let .Some((start, _)) = next_span(mut child, mut state, watcher)? else { break }
+        try { std.sys.Stdio.write_out(state.pending.view_range(start, state.taken))? } catch { e => fail unusable(e) }
     }
 }
 
