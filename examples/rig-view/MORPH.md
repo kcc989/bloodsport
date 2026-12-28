@@ -51,18 +51,18 @@ finite signed coefficients and control time independently of the renderer.
    bindings per compute stage and binding indices through 9.
 2. Supply target-major XYZ offsets as tightly packed float32s in mesh
    units. Pass `morph` to [litTarget](../../backends/gfx-web/lit.js), or
-   pass the float pointer and **float count** to
-   [lit_morph_open](../../backends/gfx-wgpu/lit.h). Change the cache revision
-   when offsets change. The ordinary skin entry point uses no morph buffers.
+   pass them as `LitMesh.offsets` to
+   [LitPass.open](../../backends/gfx-native/lit.blood). Open a new pass or change
+   the browser cache revision when offsets change. The ordinary skin entry point uses no morph buffers.
 3. Supply weights in visible instance order, all targets per instance.
    Pass a Float32Array after the transforms to submit, or use
-   `lit_upload_morph` with a pointer and float count. Record lit_deform
-   before lit_draw for shadows and color. The [shader](../../backends/gfx-web/lit.wgsl)
+   the `weights` of `LitPass.upload`. Record `LitPass.deform`
+   before `LitPass.cast` and `LitPass.shade`. The [shader](../../backends/gfx-web/lit.wgsl)
    accumulates local offsets before applying the four joint influences.
    This path derives face normals after skinning. It rejects the smooth
    option and does not evaluate normal or tangent targets.
 4. For inspection only, await `readVertices(byteLimit)` in the browser
-   or use capture_buffer on the native vertex buffer. The browser queues
+   or use `Capture.read_buffer` on the native vertex buffer. The browser queues
    the copy before returning control, permits one pending read per target
    and excludes receiver vertices. Normal playback needs no readback.
 

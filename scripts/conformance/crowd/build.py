@@ -37,7 +37,7 @@ def build(out):
     members = ["app"] + ["sdk/" + p["path"] for p in lock["packages"].values()]
     (out / "workspace.blood").write_text(
         'Workspace { toolchain: "0.0.25", members: ' + json.dumps(members) + ' }\n')
-    for name in ("main.blood", "batch.blood"):
+    for name in ("main.blood", "main_exports.blood", "batch.blood", "batch_exports.blood"):
         shutil.copy(rig / name, app)
     for name in ("crowd.blood", "selection.blood", "package.blood"):
         shutil.copy(here / name, app)

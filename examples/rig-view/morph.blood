@@ -2,7 +2,6 @@ namespace rig_view
 
 /// Bake the example's two independent channels at the same 120 phases as
 /// the clip. The renderer accepts arbitrary weights from the application.
-@export("rig_morph")
 pub fn morph(data:[u8], node:u32, mut bind:[Bind], mut poses:[Pose], mut indices:[u32],
     mut counts:[u32], mut deltas:[f32], mut curves:[f32]) -> u32 {
     let (skin,shape) = try { assets.load_morph_skin(data,node.to_u64(),0,.Some(0))? }
@@ -53,7 +52,6 @@ priv fn pack_offsets(skin:bloodshot.SkinAsset,shape:bloodshot.MorphAsset,mut del
     true
 }
 
-@export("rig_morph_batch")
 pub fn morph_batch(bind:[Bind], poses:[Pose], mut vertices:[gfx.LitVertex], mut view:[gfx.LitView],
     mut joints:[gfx.Joint], tick:u32, count:u32, width:u32, height:u32, x:f32,
     shadows:u32, gpu:u32, pan:f32, curves:[f32], mut weights:[f32]) -> u32 {
@@ -63,7 +61,6 @@ pub fn morph_batch(bind:[Bind], poses:[Pose], mut vertices:[gfx.LitVertex], mut 
 }
 
 /// Single-instance CPU oracle. Separate from real-time submission.
-@export("rig_reference")
 pub fn reference(data:[u8],tick:u32,mut xyz:[f32]) -> u32 {
     let (skin,shape)=try { assets.load_morph_skin(data,50,0,.Some(0))? } catch { _ => return 0 }
     pose_reference(skin,shape,tick,mut xyz)

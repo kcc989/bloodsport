@@ -30,8 +30,8 @@ Bloodshot pointFlux adaptation and the existing skinning dispatch and
 directional filter. Bloodshot's ray tracer does not supply this raster
 projection. There is no extra light selection policy or scene registry.
 
-* Reserve a second tile at creation with `LitAtlas.spot_shadow=true` in
-  [native](../../backends/gfx-wgpu/lit.h) or `spotShadow:true` in
+* Reserve a second tile at creation with `LitSurface.has_spot_shadow` in
+  [native](../../backends/gfx-native/lit.blood) or `spotShadow:true` in
   [WebGPU](../../backends/gfx-web/lit.js). This requires the opaque
   material path with a normal texture. The default remains a single tile.
   The depth32float atlas is twice the tile width and must fit
@@ -50,7 +50,7 @@ let size=gfx.spot_frame(mut output,local,gfx.SpotShadow {
 * A zero return leaves the destination unchanged. The zero-based lamp must
   be active and have an outer half-angle cosine in [0.05, 0.9999].
   Use 0.001 ≤ near < far ≤ 65504 and 0 ≤ bias < near in scene units.
-  On success send the full 1,376 bytes to `lit_upload_morph` or
+  On success send the full 1,376 bytes to `LitPass.upload` or
   `target.submit`. The last 16 bytes hold near, far, axial receiver bias
   and debug. A regular local packet skips the second draw.
 * Keep all needed casters in the submitted instances, including those

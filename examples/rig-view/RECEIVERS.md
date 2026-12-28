@@ -19,7 +19,7 @@ to pan and press D to compare the shared spotlight mask.
 
 1. Supply one world-space receiver box per list. The [example](finish.blood)
    uses the floor rectangle, an envelope for material slots 2 and 3 and
-   another for slots 0, 1, 4 and 5. The [native check](many.h) verifies
+   another for slots 0, 1, 4 and 5. The [native check](native/lists.blood) verifies
    all 12,444 indexed positions against the envelopes at each of 120
    sampled phases using the CPU pose and morph reference. Continuous
    interpolation or additional transforms require bounds for that motion.

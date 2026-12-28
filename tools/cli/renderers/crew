@@ -3,7 +3,6 @@
 import hashlib
 import io
 import json
-import os
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,13 +31,10 @@ def save(image, i):
 def native():
     import shutil
     Path("web").mkdir()
-    shutil.copyfile(out / "web/robot.glb", "web/robot.glb")
-    wgpu = Path(os.environ["WGPU_HOME"]).resolve() / "lib"
-    env = os.environ.copy()
-    env["LD_LIBRARY_PATH"] = os.pathsep.join([str(out), str(wgpu), env.get("LD_LIBRARY_PATH", "")])
+    for name in ("robot.glb", "lit.wgsl"):
+        shutil.copyfile(out / "web" / name, Path("web") / name)
     payload = str(len(inputs)) + "\n" + "".join(f"{n} {t} {int(s)}\n" for n, t, s in inputs)
-    lines = subprocess.check_output([out / "native", "--stream"], text=True, env=env,
-                                    input=payload).splitlines()
+    lines = subprocess.check_output([out / "native", "--stream"], text=True, input=payload).splitlines()
     times = []
     if len(lines) != len(inputs)+3:
         sys.exit("rebuild rig-view/native.sh with stream support")
@@ -51,7 +47,7 @@ def native():
         save(Image.frombytes("RGBA", (960, 540), raw), i)
     return (lines[0][8:], lines[1][5:], lines[2][7:] or "unreported",
             "skinning through synchronous wgpu readback", times,
-            [out / "native", out / "librig.so", wgpu / "libwgpu_native.so"])
+            [out / "native", out / "web/lit.wgsl"])
 
 
 def browser():

@@ -21,7 +21,8 @@ with tempfile.TemporaryDirectory() as tmp:
             continue
         target.mkdir(parents=True)
         if member == "examples/relay":
-            shutil.copyfile(root / "examples/rig-view/main.blood", target / "main.blood")
+            for name in ("main.blood", "main_exports.blood"):
+                shutil.copyfile(root / "examples/rig-view" / name, target / name)
         for path in source.glob("*.blood"):
             if path.name != "package.blood":
                 shutil.copyfile(path, target / path.name)

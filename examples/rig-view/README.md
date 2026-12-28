@@ -260,7 +260,7 @@ The loader supports up to 10,280 vertices, 64 joints and 128 nodes.
   three 16-byte f32 rows per joint, including placement, and four receiver
   vertices. Use the compacted count to determine transfer lengths.
   Keep the 48-byte bind rows and u32 index stream resident on the device.
-  `lit_open` and `litTarget` accept explicit capacity and shadow dimensions.
+  `LitPass.open` and `litTarget` accept explicit capacity and shadow dimensions.
   The compute output buffer is shared across passes and owned by the target.
 * The compatible CPU export `rig_frame` takes the caller's tick, count, viewport and camera input.
   Output is a 112-byte LitView plus 16-byte LitVertex records. Position is
@@ -269,9 +269,9 @@ The loader supports up to 10,280 vertices, 64 joints and 128 nodes.
   to the end of the first instance. Only the camera pass draws it.
 * The GPU passes have no dependency on the world, animation or asset loader.
   They borrow the device and copy uploads. The browser target submits directly.
-  Native `lit_encode` records into the caller's encoder. Submit before
-  overwriting the slot. Close each owning pass in place. Close is idempotent.
-  The native capture helper blocks for readback and exits on failure.
+  Native `LitPass.encode` records into the caller's encoder. Submit before
+  overwriting the slot. Close each owning pass once.
+  The native capture helper blocks for readback.
 
 ## Reproduce from an installed source kit
 
@@ -279,7 +279,7 @@ The default checkout build verifies the extraction against the original
 Bloodshot tree. A selective installation contains the extracted sources.
 Set `RIG_SDK` to the installed directory for both build and native runs.
 This selects the same sources for Blood, the browser shader and loader,
-native includes, embedded WGSL and notices. The build checks SHA256SUMS
+the native renderer and notices. The build checks SHA256SUMS
 with `shasum`. Use the archive audit below to verify the selected files
 against the source kit.
 
@@ -289,17 +289,17 @@ kit="$stage/bloodsport.tar.gz"
 export RIG_SDK="$stage/sdk"
 python3 scripts/sdk.py "$kit" --with-hosts
 python3 scripts/sdk.py "$kit" --install "$RIG_SDK" \
-  --package animation --package assets --package gfx --gfx-adapter lit
+  --package animation --package assets --package gfx --gfx-adapter lit --gfx-adapter native
 python3 scripts/sdk.py "$kit" --audit "$RIG_SDK" \
-  --package animation --package assets --package gfx --gfx-adapter lit
+  --package animation --package assets --package gfx --gfx-adapter lit --gfx-adapter native
 examples/rig-view/build.sh
 examples/rig-view/native.sh
 python3 examples/rig-view/check_web.py --compare
 ```
 
 Use the same WGPU_HOME and browser prerequisites as the checkout build.
-The robot requires the lit adapter, including its WGSL, native resource
-and capture helpers. It does not need the command gallery or its shader
+The robot requires the lit and native adapters: the WGSL shader and the
+Blood renderer. The window also uses the C headers of the lit adapter. It does not need the command gallery or its shader
 bundle. Add `--package platform_native` to installation and audit if using
 a native window. Unset `RIG_SDK` to return to the checkout build.
 
@@ -323,8 +323,8 @@ python3 examples/rig-view/report.py target/rig-view/timer.log
 ```
 
 On Apple Silicon use the macOS Blood toolchain and the
-`scripts/bgpu.sh` prefix with `WGPU_HOME="$PWD/.tools/bgpu-v0.1.4" examples/rig-view/metal.sh --benchmark`.
-The headless benchmark omits SDL. Check adapter name and type before
+`scripts/bgpu.sh` prefix with `WGPU_HOME="$PWD/.tools/bgpu-v0.1.4" examples/rig-view/native.sh --timer`.
+Run `build.sh` before it. The headless program omits SDL. Check adapter name and type before
 reporting results. The timer distinguishes queue completion from optional
 GPU ticks. Keep missing timestamps marked unavailable. Physical Linux
 and Apple GPU measurements remain pending.

@@ -1,7 +1,6 @@
 namespace rig_view
 
 /// The ranges come from the six parts of this specific pinned fixture.
-@export("rig_finish")
 pub fn finish(view:[gfx.LitView],mut out:[gfx.MaterialFrame],flags:u32) -> u32 {
     if view.len==0 { return 0 }
     let scale=if flags&1==1 { 0.0f32 } else { 0.58f32 }
@@ -28,7 +27,6 @@ pub fn finish(view:[gfx.LitView],mut out:[gfx.MaterialFrame],flags:u32) -> u32 {
     ])
 }
 
-@export("rig_fog")
 pub fn fog(frame:[gfx.MaterialFrame],mut out:[gfx.FogFrame],flags:u32) -> u32 {
     gfx.fog_frame(mut out,frame,profile(flags))
 }
@@ -43,7 +41,6 @@ priv fn profile(flags:u32) -> gfx.HeightFog {
 
 /// The application selects its own stage lighting. The adapter receives
 /// only the active prefix. No scene traversal or time dependency.
-@export("rig_lamps")
 pub fn lamps(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32) -> u32 {
     let preset=(flags>>8)&7
     if preset==0 || preset>5 { return 0 }
@@ -73,7 +70,6 @@ pub fn lamps(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32) -> u3
     gfx.local_frame(mut out,frame,list[0..n],air)
 }
 
-@export("rig_spot")
 pub fn spot(frame:[gfx.LocalFrame],mut out:[gfx.SpotFrame],flags:u32) -> u32 {
     gfx.spot_frame(mut out,frame,gfx.SpotShadow {lamp:0,near:0.25,far:12.0,bias:0.023,debug:flags&8192!=0})
 }
@@ -110,7 +106,6 @@ priv fn volume(group:u64) -> [[f32;3];2] {
     [[-9.0,-2.0,-9.0],[9.0,6.0,9.0]]
 }
 
-@export("rig_receiver_bounds")
 pub fn receiver_bounds(mut out:[f32]) -> u32 {
     if out.len<18 { return 0 }
     for i in 0..3 {
@@ -140,7 +135,6 @@ priv fn stage(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32,sourc
     gfx.local_frame(mut out,frame,selected[0..chosen[0].count],air)
 }
 
-@export("rig_source")
 pub fn source_page(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32,page:u32) -> u32 {
     if page==0 { return 0 }
     let source=[warm_spot(flags);256]
@@ -150,7 +144,6 @@ pub fn source_page(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32,
     gfx.local_frame(mut out,frame,source[first..first+16],.None)
 }
 
-@export("rig_receivers")
 pub fn receivers(frame:[gfx.MaterialFrame],mut out:[gfx.ReceiverFrame],flags:u32) -> u32 {
     if frame.len==0 || flags<32768 { return 0 }
     let z=[0.0f32;4]
@@ -167,7 +160,6 @@ pub fn receivers(frame:[gfx.MaterialFrame],mut out:[gfx.ReceiverFrame],flags:u32
     gfx.receiver_frame(mut out,packets,[12,51],shadow)
 }
 
-@export("rig_full")
 pub fn full(frame:[gfx.MaterialFrame],mut out:[gfx.FullFrame],flags:u32) -> u32 {
     let source=[warm_spot(flags);256]
     let n=stage_sources(mut source,flags)

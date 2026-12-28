@@ -54,7 +54,7 @@ let bytes=gfx.local_frame(mut out,frame,[key,fill],.None)
   invalid counts or profiles are rejected. Positions are bounded to ±65504,
   intensity and squared softening to [0, 65504].
 * Zero return means failure and leaves the output intact. On success pass
-  exactly the returned prefix of the packet to `lit_upload_morph` or
+  exactly the returned prefix of the packet to `LitPass.upload` or
   `target.submit`. Each light adds 48 bytes to a fixed 592-byte prefix.
   The light count occupies the third component of the shadow parameters.
   Entries follow the reserved atmosphere row in the existing View uniform.

@@ -6,13 +6,14 @@ root=$PWD
 export PATH="$root/.tools/blood:$PATH"
 project=$(mktemp -d)
 trap 'rm -rf "$project"' EXIT
-args=(--package gfx --gfx-adapter lit --package assets --package animation)
+args=(--package gfx --gfx-adapter lit --gfx-adapter native --package assets --package animation)
 python3 scripts/sdk.py "$project/kit.tar.gz" --with-hosts
 python3 scripts/sdk.py "$project/kit.tar.gz" --install "$project/sdk" "${args[@]}" > "$project/installed.json"
 python3 scripts/sdk.py "$project/kit.tar.gz" --audit "$project/sdk" "${args[@]}" > "$project/audit.json"
 demo=examples/rig-view
 out=target/rig-view
 mkdir -p "$project/$demo" "$project/$out/web"
+cp -R "$demo/native" "$project/$demo/"
 cp "$demo"/*.{blood,c,h} "$demo"/{app.js,index.html,compact.js,compact.html,dense.js,check_compact.py,check_dense.py,lamp_reference.py,check_spot.py,check_many.py,check_full.py,knight.py,native.sh,check_web.py} "$project/$demo/"
 if [[ -f target/Knight.glb ]]; then cp target/Knight.glb "$project/target/"; fi
 cd "$project"
@@ -27,10 +28,8 @@ blood check
 blood test
 blood build rig_view --target wasm32-unknown-unknown --emit cdylib -o "$out/web/rig.wasm"
 blood build rig_view --emit cdylib --emit-header "$out/rig.h" -o "$out/librig.so"
-# Preserve native.sh's normal source paths within this independent install.
-ln -s sdk/backends backends
-ln -s sdk/vendor vendor
-cp "$demo"/{index.html,app.js,compact.html,compact.js,dense.js} backends/gfx-web/lit.{js,wgsl} "$out/web/"
+export RIG_SDK="$project/sdk"
+cp "$demo"/{index.html,app.js,compact.html,compact.js,dense.js} sdk/backends/gfx-web/lit.{js,wgsl} "$out/web/"
 mode=morph
 if [[ ${1:-} == --frames ]]; then mode=frames; export RIG_FRAMES=1; fi
 if [[ ${1:-} == --paint ]]; then mode=paint; export RIG_PAINT=1; fi

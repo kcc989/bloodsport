@@ -21,7 +21,7 @@ MikkTSpace bake. No material import or asset conversion service is needed.
 
 Use the [rig prerequisites](MORPH.md#run). From a committed checkout run
 `examples/rig-view/morph.sh --paint` to build, audit, install and exercise the
-SDK in a temporary project. Select `--package gfx --gfx-adapter lit` when
+SDK in a temporary project. Select `--package gfx --gfx-adapter lit --gfx-adapter native` when
 installing with hosts. The example also depends on assets and animation.
 
 For interactive use from this repository run
@@ -45,23 +45,23 @@ has not been verified.
 
 ## Use the API
 
-1. Supply the [surface frame buffers](FRAMES.md) to `lit_morph_open` in
-   `backends/gfx-wgpu/lit.h` or `litTarget` in `backends/gfx-web/lit.js`.
+1. Supply the [surface frame buffers](FRAMES.md) to `LitPass.open` in
+   `backends/gfx-native/lit.blood` or `litTarget` in `backends/gfx-web/lit.js`.
    Set frames, one sRGB RGBA8 atlas and one linear RGBA8 normal map.
-   See [robot.h](robot.h) and [app.js](app.js) for both host contracts.
-   Use a new cache revision when changing immutable data. All maps use the
+   See [rig.blood](native/rig.blood) and [app.js](app.js) for both host contracts.
+   Open a new pass, or use a new cache revision, when changing immutable data. All maps use the
    same sampler. For a flat normal use a one-pixel map and zero normal scale.
 2. Populate one [gfx.MaterialFrame](../../packages/gfx/surface.blood) with
    `gfx.material_frame` using your LitView, SunLight and one to eight
    MaterialRange records. Each count must be a positive multiple of three. The ranges must cover the caster stream exactly,
    excluding receivers. The maximum is 16,777,216 indices so every exclusive
    end fits in an f32. Invalid input returns zero and leaves the packet intact.
-3. Pass only the returned byte count to `lit_upload_morph` or `target.submit`.
+3. Pass only the returned byte count to `LitPass.upload` or `target.submit`.
    All instances share the same ranges. The color pass uses one indexed
    instanced draw per part plus the optional receiver. The shadow pass uses one
    caster draw. Changing a finish updates the packet without rebuilding meshes.
-4. Resize with `lit_resize` or a new nonzero submit size. Release the target
-   with `lit_close` or `target.close()`, evict cached assets after the last
+4. Resize with `LitPass.resize` or a new nonzero submit size. Release the target
+   with `LitPass.close` or `target.close()`, evict cached assets after the last
    lease and destroy the device. Recreate targets and caches per device.
 
 [lit.wgsl](../../backends/gfx-web/lit.wgsl) uses Bloodshot's Smith masking and
@@ -81,14 +81,14 @@ target. Each range chooses maps independently without changes to the bind
 group. A disabled map leaves its constant factor in place. With the shared
 atlas UVs and sampler, all instances use the same range assignments.
 
-| Input | Native LitAtlas field | Web option | Sampling and factor |
+| Input | Native field | Web option | Sampling and factor |
 | --- | --- | --- | --- |
-| Base color | rgba with LitSRGB8 | atlas with rgba8unorm-srgb | sRGB RGB × linear tint |
-| Tangent normal | normal | normal | linear XYZ scaled by normal_scale in XY |
-| Packed ORM | metallic_roughness | metallicRoughness | linear R occlusion, G × roughness and B × metallic |
-| Emission | emissive | emissive | sRGB RGB × linear emission |
+| Base color | LitStyle.atlas with format .Srgb8 | atlas with rgba8unorm-srgb | sRGB RGB × linear tint |
+| Tangent normal | LitSurface.normal | normal | linear XYZ scaled by normal_scale in XY |
+| Packed ORM | LitSurface.metallic_roughness | metallicRoughness | linear R occlusion, G × roughness and B × metallic |
+| Emission | LitSurface.emissive | emissive | sRGB RGB × linear emission |
 
-Native optional maps are `LitMap {rgba,width,height,bytes}`. Browser maps take
+Native optional maps are `LitMap {width,height,texels}`. Browser maps take
 `{rgba,width,height,format}` with Uint8Array pixels. Omit either of the last
 two maps to upload a white 1×1 neutral texel. The last two channels follow the
 glTF convention. Default opaque draws ignore alpha.
@@ -111,10 +111,10 @@ and shader together. See the [glTF sample](../assets/README.md#shading-imported-
 
 The SDK lit adapter ships `backends/gfx-web/lit.wgsl` beside its JS module.
 Use `await litShader()` for module-relative loading or supply WGSL directly.
-The C23 build embeds that same file using Clang's `--embed-dir`.
+A native application reads the same file and gives its text to `LitPass.open`.
 Check `checkSurfaceLimits(device.limits)` in JS or
-`lit_surface_limits(&limits)` after wgpuDeviceGetLimits in C. JS throws
-a RangeError for insufficient limits and C returns an explanation or NULL.
+`gfx_native.missing_limit(device.limits())` in Blood. JS throws
+a RangeError for insufficient limits and Blood returns the name of the limit.
 The forward pass uses five sampled textures including depth, one sampler,
 and binding indices through 12. The compute pass needs five storage buffers
 and 64 invocations per workgroup. The uniform binding occupies 3,232 bytes.
@@ -149,7 +149,7 @@ software rendering only. Hardware performance remains unmeasured.
 
 ## Directional cutouts
 
-Enable `LitAtlas.cutouts=true` on native or `cutouts:true` on the web
+Enable `LitSurface.has_cutouts` on native or `cutouts:true` on the web
 when opening a directional surface target. Use the normal frame and sRGB
 base atlas inputs. Both hosts require this option for the cutout packet.
 The original opaque target and its packet sizes stay unchanged.
@@ -171,10 +171,10 @@ The original opaque target and its packet sizes stay unchanged.
 
 ### Adding a spotlight to cutouts
 
-Enable both `cutouts` and `spot_shadow` on native or `cutouts` and
+Enable both `LitSurface.has_cutouts` and `has_spot_shadow` on native or `cutouts` and
 `spotShadow` on web at target creation. Existing one-tile targets reject
 spotlight packets. Finish outstanding work, close the target with
-`lit_close` or `target.close()` and reopen with the second tile enabled.
+`LitPass.close` or `target.close()` and reopen with the second tile enabled.
 Retain the CPU atlas and geometry or a valid device cache lease through
 migration. The depth texture width doubles, so allow twice the chosen
 shadow size within the device limit. Each light draws once per range.

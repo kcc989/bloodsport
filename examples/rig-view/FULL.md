@@ -28,7 +28,7 @@ take seconds per update, especially at larger viewport sizes.
 
 ## SDK use
 
-Enable `LitAtlas.full_lights` in [native](../../backends/gfx-wgpu/lit.h)
+Enable `LitSurface.has_full_lights` in [native](../../backends/gfx-native/lit.blood)
 or `fullLights: true` on [litTarget](../../backends/gfx-web/lit.js).
 Use [gfx.full_frame](../../packages/gfx/surface.blood) with a successful
 material frame and an array of zero through 256 `LocalLight` values.
@@ -45,7 +45,7 @@ let bytes=gfx.full_frame(mut out,materials,lights,air,shadow)
 * Zero bytes means rejection. Invalid sources, an out-of-range shadow,
   a point selected as a shadow cone or more than 256 lights leave the
   destination unchanged. Submit exactly the returned byte prefix to
-  `lit_upload_morph` or `target.submit`. Both hosts check packet sizes,
+  `LitPass.upload` or `target.submit`. Both hosts check packet sizes,
   light rows, device configuration and transfer budget before queue writes.
 * A new pose, light, mask or fog setting needs a fresh packet and submission.
   Retained camera redraw reuses the previous pose, lighting and depth atlas.
@@ -70,7 +70,7 @@ additive blending. Cost grows with source count and shaded fragments.
 
 ## Resource contract
 
-Call `lit_full_limits` or `checkFullLimits` on the device limits. The
+Call `gfx_native.missing_limit(limits, true)` or `checkFullLimits` on the device limits. The
 ordinary [surface requirements](MATERIALS.md) still apply. This variant
 also requires binding index 13 (at least 14 bindings per group), two
 uniform buffers per shader stage and both maximum buffer size and uniform
@@ -90,7 +90,7 @@ Bypassing the spotlight shadow removes one draw.
 Run `examples/rig-view/morph.sh --full` from a committed checkout with the
 [host prerequisites](MORPH.md#run). This installs and audits a fresh SDK,
 builds the two targets, runs the [wide reference](check_many.py) and
-exercises [native](full.h) and [Chromium](check_full.py) on the
+exercises [native](native/lists.blood) and [Chromium](check_full.py) on the
 [CC0 Knight](CHARACTER.md). See `target/rig-view/many` for all captures.
 
 The reference expands its original uniform and evaluates all rows in a

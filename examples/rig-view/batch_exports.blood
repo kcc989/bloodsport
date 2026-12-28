@@ -1,0 +1,27 @@
+// The C and browser functions of batch.blood. Native Blood programs leave this file out.
+namespace rig_view
+
+@export("rig_batch")
+pub fn export_rig_batch(bind: [Bind], poses: [Pose], mut vertices: [gfx.LitVertex], mut view: [gfx.LitView], mut joints: [gfx.Joint], tick: u32, count: u32, width: u32, height: u32, x: f32, shadows: u32, gpu: u32, pan: f32) -> u32 {
+    batch(bind, poses, mut vertices, mut view, mut joints, tick, count, width, height, x, shadows, gpu, pan)
+}
+
+@export("rig_preview")
+pub fn export_rig_preview(mut bind: [Bind], mut indices: [u32], mut counts: [u32]) -> u32 {
+    preview(mut bind, mut indices, mut counts)
+}
+
+@export("rig_textured")
+pub fn export_rig_textured(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose], mut indices: [u32], mut counts: [u32], duration: f32) -> u32 {
+    textured(data, node, mut bind, mut poses, mut indices, mut counts, duration)
+}
+
+@export("rig_smooth")
+pub fn export_rig_smooth(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose], mut indices: [u32], mut counts: [u32], duration: f32) -> u32 {
+    smooth(data, node, mut bind, mut poses, mut indices, mut counts, duration)
+}
+
+@export("rig_lights")
+pub fn export_rig_lights(view: [gfx.LitView], mut out: [gfx.Lighting], tick: u32, flags: u32) -> u32 {
+    lights(view, mut out, tick, flags)
+}
