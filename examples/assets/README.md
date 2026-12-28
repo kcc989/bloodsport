@@ -129,7 +129,7 @@ factors associated with the requested slot.
 | Slot | Interpretation | Factors |
 | --- | --- | --- |
 | BaseColor | sRGB RGB and linear alpha | `base`, linear RGBA |
-| Emissive | sRGB RGB | `emissive`, linear RGB, default black |
+| Emissive | sRGB RGB | `emissive`, linear RGB, default black, times `emissive_strength` (default 1) |
 | MetallicRoughness | linear G roughness and B metallic | `roughness`, `metallic` |
 | Normal | linear tangent-space XYZ | `normal_scale` on XY before normalization |
 | Occlusion | linear R | `strength` interpolates from one to sampled R |
@@ -240,16 +240,32 @@ or downloads them from the fixed Khronos revision. It also accepts
 `target/assets/NormalTangentTest_Normal.png`. No model-supplied path is
 opened. The SDK import functions do no I/O.
 
-![Original material at left and two primitive ranges at right](paint/materials.png)
+![Original and split materials above, zero and sixfold emission below](paint/materials.png)
 
-The left panel uses the maps from [NormalTangentTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/NormalTangentTest)
-by Ed Mackey, © 2018 Analytical Graphics, Inc., CC0. For the right panel
+The upper left panel uses the maps from [NormalTangentTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/NormalTangentTest)
+by Ed Mackey, © 2018 Analytical Graphics, Inc., CC0. For the upper right panel
 the test temporarily partitions triangles by X coordinate into two
 primitives sharing the same vertex accessors. The second material changes
 the base, metallic and roughness factors, uses reduced normal detail
 (0.55) at twice the UV frequency and reuses the base image for emission.
-Both captures use the same camera, ambient and directional light with
+The bottom panels change only the second material’s emission gain to 0 and 6.
+All four captures use the same camera, ambient and directional light with
 shadows off. Output is written to `target/materials.png`.
+
+Optional `KHR_materials_emissive_strength` uses the pinned Bloodshot
+`gltf3d.blood` extension schema. Both `CoreFactors` and the emissive
+`ChannelMap` retain the unscaled factor and a finite nonnegative gain.
+Pass `f.linear_emission()` once to the renderer, including for materials
+without an emission map. Values above one survive until display mapping.
+The public renderer accepts components up to 65504. Required extensions
+remain unsupported.
+
+The native and WASM tests also inspect both materials in
+[CompareEmissiveStrength](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/CompareEmissiveStrength)
+by Eric Chadwick and DGG, © 2024, CC0. They verify unit factors and gains
+of 1 and 3. The glTF logo © 2017 Khronos Group is subject to
+[trademark terms](https://github.com/KhronosGroup/glTF-Sample-Assets/blob/6927e3f720516e33929f0361d564a2c075f4b3d2/LICENSES/LicenseRef-LegalMark-Khronos.txt).
+The runner reads metadata only for this sample and does not render the logo.
 
 1. Read `file.core_factors(mesh,part)?` for linear multipliers even when
    textures are absent, plus alpha mode, double-sided and occlusion flags.
@@ -283,10 +299,16 @@ filters the source maps and independently evaluates Smith GGX, Schlick
 Fresnel, diffuse, ambient, emission and output encoding. It takes the
 cooked tangents as input, separately checked by `--tangent`. On native
 SwiftShader, maximum RGB byte error was 2 at 184 original samples and 1
-at 184 split samples (98 and 86 per material). Mean absolute errors were
-0.0182 and 0.0019 or lower. The test allows maximum 4 and mean below 0.5
-per range. Both Chromium SwiftShader 384×384 RGB captures and the material
-packets matched native exactly. Physical GPUs were not tested.
+at each of the three sets of 184 split samples (98 and 86 per material).
+The test allows maximum 4 and mean below 0.5 per range. All four Chromium
+SwiftShader 384×384 RGB captures and material packets matched native
+exactly. Physical GPUs were not tested.
+
+A separate CPU comparison multiplies only ambient light by
+`1 + strength * (packed.r - 1)`, holding direct light and emission fixed.
+For the original sample it changed 265 of 552 RGB values by up to 7
+levels on the 0–255 scale. This measures the effect of omitting AO.
+It does not establish GPU support for AO.
 
 ## Sources and validation
 

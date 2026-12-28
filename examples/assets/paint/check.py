@@ -18,6 +18,13 @@ doc = json.loads(Path("NormalTangentTest.gltf").read_bytes())
 binary = Path("NormalTangentTest0.bin").read_bytes()
 plan = c.CDLL("./libreader.so").paint_plan
 plan.argtypes = [c.c_void_p,c.c_size_t]*2+[c.c_uint]*2+[c.c_void_p,c.c_size_t]*3
+inspect = c.CDLL("./libreader.so").inspect_emission
+inspect.argtypes = [c.c_void_p,c.c_size_t]*2
+sample = (web/"CompareEmissiveStrength.glb").read_bytes()
+values = np.empty(4,np.float32)
+assert inspect(sample,len(sample),values.ctypes.data,4)==1
+assert np.array_equal(values,[1,1,1,3])
+print("Khronos raw and scaled emission",values)
 draw = c.CDLL("./paint.so").draw_paint
 draw.argtypes = [c.c_void_p]*3+[c.c_uint]+[c.c_void_p]*4
 draw.restype = None
@@ -74,7 +81,7 @@ def render(n):
 def check(i,scene,data):
     assert not cook(scene,data,0)
     n = cook(scene,data,1)
-    assert n==208+i*48,n
+    assert n==208+min(i,1)*48,n
     (web/f"{i}.json").write_text(json.dumps(scene))
     (web/f"{i}.bin").write_bytes(data)
     (web/f"{i}.frame").write_bytes(packet[:n].tobytes())
@@ -94,6 +101,28 @@ assert np.count_nonzero(original!=changed)>10000
 maps[2][:,:,0] ^= 255
 assert np.array_equal(render(256),changed)
 maps[2][:,:,0] ^= 255
+def gain(value):
+    variant = deepcopy(scene)
+    variant["extensionsUsed"].append("KHR_materials_emissive_strength")
+    variant["materials"][1]["extensions"] = {"KHR_materials_emissive_strength":{"emissiveStrength":value}}
+    return variant
+
+
+dark = check(2,gain(0),data)
+bright = check(3,gain(6),data)
+# The second primitive includes a label triangle spanning the center. Its leftmost projected vertex is x=143.23.
+assert np.array_equal(dark[:,:143],bright[:,:143])
+assert np.all(dark<=changed) and np.all(changed<=bright)
+assert np.count_nonzero(dark!=bright)>10000
+for value in [-1,1e10,"bad"]:
+    assert not cook(gain(value),data,1)
+required = gain(2)
+required["extensionsRequired"] = ["KHR_materials_emissive_strength"]
+assert not cook(required,data,1)
+constant = gain(4)
+del constant["materials"][1]["emissiveTexture"]
+assert cook(constant,data,1)==256
+assert np.allclose(packet.view("<f4")[60:63],[1.2,.16,.4])
 for change in [dict(emissiveFactor=[-1,0,0]),dict(occlusionTexture=dict(index=1,strength=2))]:
     bad = deepcopy(scene)
     bad["materials"][1].update(change)
@@ -106,7 +135,7 @@ for mode in ["MASK","BLEND","invalid"]:
     bad = deepcopy(scene)
     bad["materials"][0]["alphaMode"] = mode
     assert not cook(bad,data,1)
-(web/"index.html").write_text('<canvas width="768" height="384"></canvas><link rel="icon" href="data:,"><script type="module" src="paint.js"></script>')
+(web/"index.html").write_text('<canvas width="768" height="768"></canvas><link rel="icon" href="data:,"><script type="module" src="paint.js"></script>')
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
     Thread(target=server.serve_forever,daemon=True).start()
     browser = p.chromium.launch(executable_path="/usr/bin/chromium",args=[
@@ -122,6 +151,6 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     browser.close()
 
 capture = np.array(Image.open(sys.argv[1]).convert("RGB"))
-delta = abs(capture.astype(int)-np.concatenate((original,changed),axis=1)[:,:,:3])
+delta = abs(capture.astype(int)-np.vstack((np.hstack((original,changed)),np.hstack((dark,bright))))[:,:,:3])
 print("Chromium vs native mean/max byte error",delta.mean(),delta.max())
 assert delta.max()<=2

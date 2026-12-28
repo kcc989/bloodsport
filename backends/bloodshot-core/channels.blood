@@ -21,6 +21,7 @@ pub struct ChannelMap {
     pub normal_scale:f32 = 1.0
     pub strength:f32 = 1.0
     pub emissive:[f32;3] = [0.0;3]
+    pub emissive_strength:f32 = 1.0
 }
 
 priv fn channel_map(file:PreparedGltf,prim:GlbPrimitive,id:u64,kind:TextureChannel,
@@ -60,6 +61,7 @@ priv fn channel_map(file:PreparedGltf,prim:GlbPrimitive,id:u64,kind:TextureChann
         let rgb = glb_rgb(a.view_of(),3)?
         out.emissive = [rgb.x,rgb.y,rgb.z]
     }
+    if kind==.Emissive { out.emissive_strength = gltf_emission_gain(m)? }
     for i in 0..uv.count {
         let at = uv.start+i*uv.step
         out.uvs.push(map_uv(matrix,glb_float(data,at,uv.bytes)?,glb_float(data,at+uv.bytes,uv.bytes)?)?)
@@ -102,6 +104,7 @@ pub struct CoreFactors {
     pub metallic:f32 = 1.0
     pub roughness:f32 = 1.0
     pub emissive:[f32;3] = [0.0;3]
+    pub emissive_strength:f32 = 1.0
     pub alpha:AlphaMode = .Opaque
     pub double_sided:bool = false
     pub occlusion:bool = false
@@ -114,7 +117,7 @@ pub fn PreparedGltf.core_factors(file:PreparedGltf,mesh:u64,part:u64) -> CoreFac
     let .Some(id) = file.doc.meshes[mesh].primitives[part].material else { return CoreFactors {} }
     if id>=file.doc.materials.len() { fail invalid("factors: invalid material") }
     let m = file.doc.materials[id]
-    let out = CoreFactors { double_sided:m.doubleSided,occlusion:m.occlusionTexture is .Some(_) }
+    let out = CoreFactors { emissive_strength:gltf_emission_gain(m)?,double_sided:m.doubleSided,occlusion:m.occlusionTexture is .Some(_) }
     if m.alphaMode is .Some(mode) {
         if mode=="MASK" { out.alpha = .Mask } else if mode=="BLEND" { out.alpha = .Blend }
         else if mode!="OPAQUE" { fail invalid("factors: invalid alpha mode") }
@@ -133,4 +136,30 @@ pub fn PreparedGltf.core_factors(file:PreparedGltf,mesh:u64,part:u64) -> CoreFac
         out.emissive = [rgb.x,rgb.y,rgb.z]
     }
     out
+}
+
+/// Bloodshot gltf3d.blood uses the multiplier before texture modulation.
+/// Preserve the authored factor separately for editing and inspection.
+priv fn gltf_emission_gain(m:GlbMaterial) -> f32 fails { Error } {
+    if m.extensions is .Some(ext) {
+        if ext.KHR_materials_emissive_strength is .Some(value) {
+            let gain = value.emissiveStrength
+            if !std.f32.is_finite(gain) || gain<0.0 { fail invalid("factors: invalid emissive strength") }
+            return gain
+        }
+    }
+    1.0
+}
+
+pub fn CoreFactors.linear_emission(f:CoreFactors) -> [f32;3] {
+    [f.emissive[0]*f.emissive_strength,f.emissive[1]*f.emissive_strength,f.emissive[2]*f.emissive_strength]
+}
+
+test "emission keeps the linear multiplier before transfer or display mapping" {
+    let f = CoreFactors {emissive:[0.25,0.5,1.0]}
+    assert f.linear_emission()[0]==0.25
+    f.emissive_strength = 4.0
+    assert f.linear_emission()[1]==2.0 && f.linear_emission()[2]==4.0
+    f.emissive_strength = 0.0
+    assert f.linear_emission()[2]==0.0
 }

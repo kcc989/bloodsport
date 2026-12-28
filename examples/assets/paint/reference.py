@@ -29,6 +29,7 @@ def shade(material,maps,uv,p,n,t):
     color = sample(maps[0],uv,True)
     base = color*pbr.get("baseColorFactor",[1]*4)[:3]
     emissive = np.array(material.get("emissiveFactor",[0]*3))*(color if "emissiveTexture" in material else 1)
+    emissive *= material.get("extensions",{}).get("KHR_materials_emissive_strength",{}).get("emissiveStrength",1)
     orm = sample(maps[2],uv)
     metal = orm[:,2:3]*pbr.get("metallicFactor",1)
     rough = orm[:,1:2]*pbr.get("roughnessFactor",1)
@@ -50,9 +51,16 @@ def shade(material,maps,uv,p,n,t):
 
     spec = fresnel*density*visibility(nl)*visibility(nv)
     direct = np.where(nv>0,nl*(spec+(1-fresnel)*(1-metal)*base/np.pi),0)
-    value = [3,2.8,2.6]*direct+[.14,.16,.18]*base+emissive
-    mapped = value/(1+value)
-    return np.rint(255*np.where(mapped<=.0031308,12.92*mapped,1.055*mapped**(1/2.4)-.055))
+    def display(value):
+        mapped = value/(1+value)
+        return np.rint(255*np.where(mapped<=.0031308,12.92*mapped,1.055*mapped**(1/2.4)-.055))
+
+    # Quantify the cost of omission separately. The renderer does not sample AO.
+    lit = [3,2.8,2.6]*direct+emissive
+    ambient = [.14,.16,.18]*base
+    strength = material["occlusionTexture"].get("strength",1)
+    attenuation = 1+strength*(orm[:,:1]-1)
+    return display(lit+ambient),display(lit+ambient*attenuation)
 
 
 def verify(scene,data,frames,maps,image):
@@ -90,7 +98,10 @@ def verify(scene,data,frames,maps,image):
         start,end = end,end+scene["accessors"][part["indices"]]["count"]//3
         mask = (k>=start)&(k<end)
         assert mask.sum()>=40
-        expected = shade(scene["materials"][part["material"]],maps,*(a[mask] for a in args))
+        expected,occluded = shade(scene["materials"][part["material"]],maps,*(a[mask] for a in args))
+        difference = expected-occluded
+        assert difference.min()>=0 and difference.max()>0
+        print("CPU-only AO contrast changed channels / peak",np.count_nonzero(difference),difference.max())
         err = abs(image[y[mask],x[mask],:3]-expected)
         print("material",part["material"],"CPU interior probes",len(err),"mean/max byte error",err.mean(),err.max())
         assert err.max()<=4 and err.mean()<.5
