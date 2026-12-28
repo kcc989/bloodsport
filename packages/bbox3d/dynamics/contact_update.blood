@@ -127,7 +127,7 @@ pub struct Drift {
 
 @inline(always)
 pub fn step_drift(w: World, sim: ContactSim) -> Drift {
-    let round = w.round_shapes[sim.shape_b.to_u64()].row.lane(3) > 0.0
+    let round = w.round_shapes[sim.shape_b.to_u64()].radius() > 0.0
     if !round || sim.flags & (CONTACT_ROUND | SIM_MESH | SIM_COMPOUND) != 0 || !(w.inv_dt > 0.0) { return Drift {} }
     let v = awake_velocity(w, sim.sim_code_b).sub(awake_velocity(w, sim.sim_code_a))
     if v.dot(v) <= EDGE_SPEED * EDGE_SPEED { return Drift {} }

@@ -8,6 +8,9 @@ namespace bbox3d
 @derive(Copy)
 pub struct RoundShape { pub row: simd<f32, 8> }
 
+@inline(always)
+pub fn RoundShape.radius(s: RoundShape) -> f32 { s.row.lane(3) }
+
 @inline
 pub fn RoundShape.of(g: Geometry) -> RoundShape {
     match g {

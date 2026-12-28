@@ -130,6 +130,7 @@ priv fn make_room(mut r: RunBuffers, ranges: [RunRange]) {
 pub struct RunSources {
     pub surfaces: view [ContactSurface]
     pub contact_sims: view [ContactSim]
+    pub shapes: view [RoundShape]
     pub manifolds: view [Manifold]
     pub bodies: view [SolverBody]
     pub static_sims: view [BodySim]
@@ -158,7 +159,7 @@ pub fn prepare_runs(mut r: RunBuffers, from: RunSources, outdated: BitSet, warm:
                 // The runs before this one can have grown since the last step.
                 if place != r.rest[i].manifolds[lane] { wanted = wanted | (1u32 << lane.to_u32()) }
             }
-            if wanted != 0 { load_lanes(mut r.wide[i], mut r.rest[i], ids, k.to_i32(), wanted, from.surfaces, from.contact_sims, from.manifolds) }
+            if wanted != 0 { load_lanes(mut r.wide[i], mut r.rest[i], ids, k.to_i32(), wanted, from.surfaces, from.contact_sims, from.shapes, from.manifolds) }
         }
         let (start, end) = (run.start.to_u64(), (run.start + run.count).to_u64())
         if prepare_run(mut r.wide[start..end], mut r.rest[start..end], mut r.warm[g], from, splat_x8(warm)) { any = true }
@@ -208,7 +209,7 @@ priv fn push_manifold_of_run(mut c: WideContact, mut a: Velocityx8, mut b: Veloc
 priv fn solve_manifold_of_run(
     mut c: WideContact, mut rest: WideRest, mut a: Velocityx8, mut b: Velocityx8, delta_a: Deltax8, delta_b: Deltax8, inv_h: simd<f32, 8>,
 ) {
-    let drift = Driftx8.new(c.normal, delta_a, delta_b)
+    let drift = Driftx8.new(c, delta_a, delta_b)
     solve_manifold_x8(mut c, mut rest, mut a, mut b, drift, inv_h)
 }
 

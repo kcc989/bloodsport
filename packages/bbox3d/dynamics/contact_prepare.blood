@@ -26,17 +26,21 @@ priv fn recycled_pose(contact: ContactSim, sim_a: BodySim, sim_b: BodySim) -> Re
 }
 
 /// Updates the separations of a contact that is used again. The anchors stay, as in the sub-steps.
-pub fn update_recycled_manifolds(surface: ContactSurface, contact: ContactSim, mut pool: ManifoldPool, sim_a: BodySim, sim_b: BodySim) {
+pub fn update_recycled_manifolds(surface: ContactSurface, contact: ContactSim, shapes: [RoundShape], mut pool: ManifoldPool, sim_a: BodySim, sim_b: BodySim) {
     let r = recycled_pose(contact, sim_a, sim_b)
+    let radius_a = shapes[contact.shape_a.to_u64()].radius()
+    let radius_b = shapes[contact.shape_b.to_u64()].radius()
     for i in 0..surface.manifold_count {
         let at = (surface.manifold_start + i).to_u64()
         let normal = pool.all[at].normal
+        // As in `Driftx8.new`.
+        let round = radius_a * (r.matrix_a.mul_vec(normal).dot(normal) - 1.0) + radius_b * (r.matrix_b.mul_vec(normal).dot(normal) - 1.0)
         for j in 0..pool.all[at].point_count.to_u64() {
             let mp = pool.all[at].points[j]
             let r_a = r.matrix_a.mul_vec(mp.anchor_a)
             let r_b = r.matrix_b.mul_vec(mp.anchor_b)
             let dp = r.dc.add(r_b.sub(r_a))
-            pool.all[at].points[j].separation = mp.base_separation + dp.dot(normal)
+            pool.all[at].points[j].separation = mp.base_separation + (dp.dot(normal) + round)
             pool.all[at].points[j].normal_velocity = 0.0
             pool.all[at].points[j].persisted = true
         }
@@ -45,11 +49,12 @@ pub fn update_recycled_manifolds(surface: ContactSurface, contact: ContactSim, m
 
 /// For the contacts that are solved one by one: does what the narrow phase left for the solver. Gives how the bodies turned since the points were
 /// computed, if that was not in this step.
-pub fn prepare_recycled_contact(surface: ContactSurface, mut contact: ContactSim, mut pool: ManifoldPool, sims: [BodySim], static_sims: [BodySim]) -> Option<Recycled> {
+pub fn prepare_recycled_contact(surface: ContactSurface, mut contact: ContactSim, shapes: [RoundShape], mut pool: ManifoldPool, sims: [BodySim],
+    static_sims: [BodySim]) -> Option<Recycled> {
     if contact.flags & SIM_RECYCLED == 0 { return .None }
     let sim_a = sim_of_code(sims, static_sims, contact.sim_code_a)
     let sim_b = sim_of_code(sims, static_sims, contact.sim_code_b)
-    update_recycled_manifolds(surface, contact, mut pool, sim_a, sim_b)
+    update_recycled_manifolds(surface, contact, shapes, mut pool, sim_a, sim_b)
     contact.flags = contact.flags & ~SIM_RECYCLED
     .Some(recycled_pose(contact, sim_a, sim_b))
 }
@@ -116,7 +121,7 @@ pub fn outdated_lanes(rest: WideRest, ids: [i32; 8], outdated: BitSet) -> u32 {
 /// Reads contacts, and of each the manifold `k`, into those lanes whose bit in `wanted` is set. A lane of `NONE` does nothing, and one of a contact
 /// with fewer manifolds only has its bodies. The others keep what they have.
 pub fn load_lanes(mut c: WideContact, mut rest: WideRest, ids: [i32; 8], k: i32, wanted: u32, surfaces: [ContactSurface], contact_sims: [ContactSim],
-    manifolds: [Manifold]) {
+    shapes: [RoundShape], manifolds: [Manifold]) {
     let zero = splat_x8(0.0)
     let cached: [simd<f32, 8>; 8] = [zero; 8]
     let materials: [simd<f32, 8>; 8] = [zero; 8]
@@ -147,7 +152,8 @@ pub fn load_lanes(mut c: WideContact, mut rest: WideRest, ids: [i32; 8], k: i32,
 
         let own = surfaces[at]
         let slip = own.tangent_velocity
-        materials[lane] = std.simd.f32x8.from_array([own.friction, own.restitution, own.rolling_resistance, slip.x, slip.y, slip.z, 0.0, 0.0])
+        materials[lane] = std.simd.f32x8.from_array([own.friction, own.restitution, own.rolling_resistance, slip.x, slip.y, slip.z,
+            shapes[sim.shape_a.to_u64()].radius(), shapes[sim.shape_b.to_u64()].radius()])
         if k >= own.manifold_count { continue }
         rest.manifolds[lane] = own.manifold_start + k
 
@@ -167,6 +173,8 @@ pub fn load_lanes(mut c: WideContact, mut rest: WideRest, ids: [i32; 8], k: i32,
     rest.cached_b = Quatx8 { v: blend3_x8(rest.cached_b.v, Vec3x8 { x: q[4], y: q[5], z: q[6] }, new), s: blend_x8(rest.cached_b.s, q[7], new) }
     let material = transpose_x8(materials)
     c.friction = blend_x8(c.friction, material[0], new)
+    c.radius_a = blend_x8(c.radius_a, material[6], new)
+    c.radius_b = blend_x8(c.radius_b, material[7], new)
     rest.restitution = blend_x8(rest.restitution, material[1], new)
     rest.rolling_resistance = blend_x8(rest.rolling_resistance, material[2], new)
     c.rolls = !all_zero_x8(rest.rolling_resistance)
@@ -207,7 +215,7 @@ pub fn load_lanes(mut c: WideContact, mut rest: WideRest, ids: [i32; 8], k: i32,
 @inline
 pub fn prepare_group(mut c: WideContact, mut rest: WideRest, mut warm_start: WarmStart, ids: [i32; 8], from: RunSources, outdated: BitSet, warm: f32) -> bool {
     let wanted = outdated_lanes(rest, ids, outdated)
-    if wanted != 0 { load_lanes(mut c, mut rest, ids, 0, wanted, from.surfaces, from.contact_sims, from.manifolds) }
+    if wanted != 0 { load_lanes(mut c, mut rest, ids, 0, wanted, from.surfaces, from.contact_sims, from.shapes, from.manifolds) }
     prepare_wide_contact(mut c, mut rest, mut warm_start, from.bodies, from.static_sims, from.states, warm)
 }
 
@@ -310,10 +318,12 @@ priv fn prepare_manifold_x8(mut c: WideContact, mut rest: WideRest, sides: WideS
 
     let dc = turn_b.center.sub(turn_a.center)
     let recycled = lanes_of(rest.recycled_lanes)
+    // Not used for lanes that are not recycled.
+    let round = c.radius_a * (turn_a.turned.mul_vec(normal).dot(normal) - one) + c.radius_b * (turn_b.turned.mul_vec(normal).dot(normal) - one)
 
     // No body has moved yet.
     let still = Deltax8 { dp: none, dq: Quatx8 { v: none, s: one } }
-    let drift = Driftx8.new(normal, still, still)
+    let drift = Driftx8.new(c, still, still)
     let center_a = Vec3x8.zero()
     let center_b = Vec3x8.zero()
     let total_weight = zero
@@ -324,7 +334,7 @@ priv fn prepare_manifold_x8(mut c: WideContact, mut rest: WideRest, sides: WideS
         if rest.recycled_lanes != 0 {
             // The same as `update_recycled_manifolds`, to the bit.
             let dp = dc.add(turn_b.turned.mul_vec(r_b).sub(turn_a.turned.mul_vec(r_a)))
-            rest.separation[j] = blend_x8(rest.separation[j], rest.base_separation[j] + dp.dot(normal), recycled)
+            rest.separation[j] = blend_x8(rest.separation[j], rest.base_separation[j] + (dp.dot(normal) + round), recycled)
         }
         let separation = keep_x8(rest.separation[j], present)
         let normal_impulse = keep_x8(c.points[j].normal_impulse, present)
