@@ -1,6 +1,8 @@
 # Headless animation and mesh proof
 
 For an independently installed WebGPU app with two posed rigs and three morph meshes, see the [clip gallery](gallery/).
+For live GPU palette playback, CPU frame uploads and measured pass costs, see [surface playback](playback/).
+
 From the repository root, use the foundation prerequisites plus Python 3.
 
 ```sh
