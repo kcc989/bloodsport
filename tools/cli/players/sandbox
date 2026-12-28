@@ -8,7 +8,7 @@ sys.dont_write_bytecode = True
 from browser import play
 from sandbox_actions import SCHEMA, decode, observation
 
-web = Path(__file__).resolve().parents[3] / "target/physics/web"
+web = Path(__file__).resolve().parents[3] / "target/physics"
 initial = None
 
 

@@ -234,7 +234,7 @@ priv fn look_again<H: StepHooks>(w: World, mut hooks: H, mut found: NarrowFindin
     let pose_a = pose_of(w, sim.sim_code_a, at, 0)
     let pose_b = pose_of(w, sim.sim_code_b, at, 1)
     let changed = collide_again(views, mut hooks, mut contact, mut sim, mut surface, mut gap, mut found.own_manifolds[0], mut found.own_patches, 0,
-        mut found.scratch[0], pose_a, pose_b, between)
+        mut found.scratch[0], pose_a, pose_b, step_drift(w, sim), between)
     if changed { found.changed.push(id) }
 
     let taken = count_of(found.own_manifolds[0].all) - old_count

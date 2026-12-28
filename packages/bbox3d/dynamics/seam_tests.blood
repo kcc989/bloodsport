@@ -1,0 +1,97 @@
+/// What rolls or slides fast over boxes that lie side by side, and what an edge still stops.
+namespace bbox3d
+
+priv const ROAD_DT: f32 = 1.0 / 60.0
+priv const ROAD_BALL: Geometry = .Sphere { sphere: Sphere { center: Vec3.ZERO, radius: 0.25 } }
+
+priv fn put_round(mut w: World, p: Pos, shape: Geometry, bullet: bool) -> BodyId fails { WorldError } {
+    let body = w.create_body(BodyDef { body_type: .Dynamic, position: p, is_bullet: bullet })?
+    let def = ShapeDef { material: SurfaceMaterial { friction: 0.0, ..SurfaceMaterial {} }, ..ShapeDef {} }
+    let _ = match shape {
+        .Sphere { sphere } => w.create_sphere(body, def, sphere)?
+        .Capsule { capsule } => w.create_capsule(body, def, capsule)?
+        _ => fail .InvalidInput
+    }
+    body
+}
+
+/// How high a shape with a radius of 0.25 meters gets above where it rests, when it goes over boxes that all have their top at the height 0.
+priv fn highest_hop(shape: Geometry, speed: f32, sub_steps: i32, start: f32) -> f32 fails { WorldError } {
+    let w = World.new(WorldDef {})?
+    for i in 0..6i32 { let _ = put_box(mut w, Pos.new(8.0 * i.to_f32(), -0.5, 0.0), Vec3.new(4.0, 0.5, 4.0), Quat {})? }
+    let body = put_round(mut w, Pos.new(start, 0.25, 0.0), shape, false)?
+    let most = 0.0f32
+    for _i in 0..(40.0 / (speed * ROAD_DT)).to_i32() {
+        let v = w.body_linear_velocity(body)?
+        w.set_linear_velocity(body, Vec3.new(speed, v.y, 0.0))?
+        w.step(ROAD_DT, sub_steps)?
+        most = max_f32(most, abs_f32(w.body_position(body)?.to_vec3().y - 0.25))
+    }
+    most
+}
+
+test "a fast ball does not hop between boxes that lie side by side" {
+    let most = 0.0f32
+    for speed in [1.0f32, 2.5, 4.0, 6.0, 12.0, 25.0] {
+        for sub_steps in [1i32, 4] {
+            for k in 0..6 { most = max_f32(most, highest_hop(ROAD_BALL, speed, sub_steps, speed * ROAD_DT * k.to_f32() / 6.0)?) }
+        }
+    }
+    assert most < LINEAR_SLOP
+}
+
+test "a fast capsule does not hop between boxes that lie side by side" {
+    let lying = Geometry.Capsule { capsule: Capsule { center1: Vec3.new(0.0, 0.0, -0.3), center2: Vec3.new(0.0, 0.0, 0.3), radius: 0.25 } }
+    let most = 0.0f32
+    for speed in [2.5f32, 6.0, 12.0] {
+        for k in 0..6 { most = max_f32(most, highest_hop(lying, speed, 4, speed * ROAD_DT * k.to_f32() / 6.0)?) }
+    }
+    assert most < LINEAR_SLOP
+}
+
+test "a step stops a fast ball or throws it up, and it never goes far in" {
+    for height in [0.05f32, 0.1, 0.2, 0.3] {
+        for speed in [3.0f32, 6.0, 12.0] {
+            for k in 0..6 {
+                let w = World.new(WorldDef {})?
+                let _ = put_box(mut w, Pos.new(0.0, -0.5, 0.0), Vec3.new(10.0, 0.5, 4.0), Quat {})?
+                let _ = put_box(mut w, Pos.new(4.0, 0.5 * height, 0.0), Vec3.new(2.0, 0.5 * height, 4.0), Quat {})?
+                let body = put_round(mut w, Pos.new(-speed * ROAD_DT * k.to_f32() / 6.0, 0.25, 0.0), ROAD_BALL, false)?
+                w.set_linear_velocity(body, Vec3.new(speed, 0.0, 0.0))?
+                for _i in 0..60 {
+                    w.step(ROAD_DT, 4)?
+                    let p = w.body_position(body)?.to_vec3()
+                    let near = Vec3.new(clamp_f32(p.x, 2.0, 6.0), clamp_f32(p.y, 0.0, height), 0.0)
+                    // It goes in by less than it moves in a step.
+                    assert p.sub(near).length() > 0.25 - 0.08
+                }
+            }
+        }
+    }
+}
+
+test "a fast ball does not go through the edge of a thin plate" {
+    for y in [-0.15f32, -0.05, 0.0, 0.1, 0.2] {
+        for k in 0..6 {
+            let w = World.new(WorldDef { gravity: Vec3.ZERO })?
+            let _ = put_box(mut w, Pos.new(3.0, 0.0, 0.0), Vec3.new(0.02, 0.3, 4.0), Quat {})?
+            let body = put_round(mut w, Pos.new(-0.05 * k.to_f32(), y + 0.3, 0.0), ROAD_BALL, true)?
+            w.set_linear_velocity(body, Vec3.new(20.0, 0.0, 0.0))?
+            for _i in 0..30 { w.step(ROAD_DT, 4)? }
+            let p = w.body_position(body)?.to_vec3()
+            // It turns back, or goes over the edge with its lowest point.
+            assert p.x < 3.0 || p.y > 0.3 + 0.2
+        }
+    }
+}
+
+test "a ball rests on an edge that is under its center" {
+    let w = World.new(WorldDef {})?
+    let _ = put_box(mut w, Pos.new(-0.5, -0.5, 0.0), Vec3.new(0.5, 0.5, 4.0), Quat {})?
+    let _ = put_box(mut w, Pos.new(0.6, -0.5, 0.0), Vec3.new(0.5, 0.5, 4.0), Quat {})?
+    let body = put_round(mut w, Pos.new(0.05, 0.26, 0.0), ROAD_BALL, false)?
+    for _i in 0..240 { w.step(ROAD_DT, 4)? }
+    let p = w.body_position(body)?.to_vec3()
+    assert abs_f32(p.x - 0.05) < 0.005
+    assert abs_f32(p.y - (0.0625f32 - 0.0025).sqrt()) < 0.01
+}
