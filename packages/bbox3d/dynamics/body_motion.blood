@@ -61,7 +61,7 @@ pub fn World.set_transform(mut w: World, id: BodyId, position: Pos, rotation: Qu
     let m = Matrix3.from_quat(rotation)
     w.sets[set].sims[i].transform = transform
     w.sets[set].sims[i].center = center
-    w.sets[set].sims[i].inv_inertia_world = m.mul(w.sets[set].sims[i].inv_inertia_local).mul(m.transpose())
+    w.sets[set].sims[i].inv_inertia_world = free_inertia(b.flags, m.mul(w.sets[set].sims[i].inv_inertia_local).mul(m.transpose()))
     w.sets[set].sims[i].rotation0 = rotation
     w.sets[set].sims[i].center0 = center
 
@@ -80,6 +80,7 @@ pub fn World.set_linear_velocity(mut w: World, id: BodyId, v: Vec3) fails { Worl
     let body = w.body_index(id)?
     w.note(OP_BODY_SET_LINEAR_VELOCITY, id.to_u64(), { mut out => push_vec3(mut out, v) })
     if w.bodies[body.to_u64()].body_type == .Static { return }
+    let v = free_velocity(w.bodies[body.to_u64()].flags, v)
     if v.length_squared() > 0.0 { wake_body(mut w, body) }
     let b = w.bodies[body.to_u64()]
     if b.set_index == AWAKE_SET { w.sets[AWAKE_SET.to_u64()].states[b.local_index.to_u64()].set_linear_velocity(v) }
@@ -91,7 +92,7 @@ pub fn World.set_angular_velocity(mut w: World, id: BodyId, v: Vec3) fails { Wor
     let body = w.body_index(id)?
     w.note(OP_BODY_SET_ANGULAR_VELOCITY, id.to_u64(), { mut out => push_vec3(mut out, v) })
     if w.bodies[body.to_u64()].body_type == .Static { return }
-    let omega = if w.bodies[body.to_u64()].flags & BODY_FIXED_ROTATION != 0 { Vec3.ZERO } else { v }
+    let omega = free_turn(w.bodies[body.to_u64()].flags, v)
     if omega.length_squared() != 0.0 { wake_body(mut w, body) }
     let b = w.bodies[body.to_u64()]
     if b.set_index == AWAKE_SET { w.sets[AWAKE_SET.to_u64()].states[b.local_index.to_u64()].set_angular_velocity(omega) }
@@ -119,7 +120,8 @@ pub fn World.set_target_transform(mut w: World, id: BodyId, target: WorldTransfo
     let q2 = if q1.dot(target.q) < 0.0 { target.q.neg() } else { target.q }
     let dq = Quat { v: q2.v.sub(q1.v), s: q2.s - q1.s }
     let omega = dq.mul(q1.conjugate()).v.scale(2.0 * inv_dt)
-    if b.flags & BODY_FIXED_ROTATION != 0 { omega = Vec3.ZERO }
+    v = free_velocity(b.flags, v)
+    omega = free_turn(b.flags, omega)
 
     if b.set_index != AWAKE_SET {
         if v.length() + omega.mul(sim.max_extent).length() < b.sleep_threshold { return }
@@ -177,7 +179,7 @@ pub fn World.apply_torque(mut w: World, id: BodyId, torque: Vec3, wake: bool) fa
 /// Adds an impulse to the velocity of an awake body, which cannot go over the greatest speed.
 priv fn push_velocity(mut w: World, i: u64, impulse: Vec3) {
     let awake = AWAKE_SET.to_u64()
-    let v = w.sets[awake].states[i].linear_velocity().mul_add(w.sets[awake].sims[i].inv_mass, impulse)
+    let v = w.sets[awake].states[i].linear_velocity().mul_add(w.sets[awake].sims[i].inv_mass, free_velocity(w.sets[awake].sims[i].flags, impulse))
     if v.length_squared() > w.max_linear_speed * w.max_linear_speed { v = v.normalize().scale(w.max_linear_speed) }
     w.sets[awake].states[i].set_linear_velocity(v)
 }
@@ -220,6 +222,8 @@ pub fn World.apply_angular_impulse(mut w: World, id: BodyId, impulse: Vec3, wake
     let .Some(i) = awake_place(mut w, body, wake) else { return }
     let awake = AWAKE_SET.to_u64()
     let sim = w.sets[awake].sims[i]
-    let delta = sim.inv_inertia_local.mul_vec(sim.transform.q.inv_rotate(impulse))
-    w.sets[awake].states[i].set_angular_velocity(w.sets[awake].states[i].angular_velocity().add(sim.transform.q.rotate(delta)))
+    let delta = if sim.flags & BODY_ANGULAR_LOCKS != 0 { sim.inv_inertia_world.mul_vec(impulse) } else {
+        sim.transform.q.rotate(sim.inv_inertia_local.mul_vec(sim.transform.q.inv_rotate(impulse)))
+    }
+    w.sets[awake].states[i].set_angular_velocity(w.sets[awake].states[i].angular_velocity().add(delta))
 }

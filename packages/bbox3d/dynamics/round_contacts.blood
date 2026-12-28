@@ -76,7 +76,7 @@ pub fn RoundLanes.of(w: World, ids: [i32; 8], wanted: u32, s: SortedOut) -> Roun
     let impulses: [f32; 8] = [0.0; 8]
     let persisted: u32 = 0
     let plain: u32 = 0
-    let views = ShapeViews { shapes: w.shapes[..], solids: w.solids, materials: w.shape_materials[..], world_id: w.world_id }
+    let views = ShapeViews { shapes: w.shapes[..], solids: w.solids, materials: w.shape_materials[..], pairs: w.pair_settings, world_id: w.world_id }
     let id = (FeaturePair {}).id()
     let bits: u32 = wanted
     while bits != 0 {
@@ -145,15 +145,15 @@ pub fn RoundLanes.of(w: World, ids: [i32; 8], wanted: u32, s: SortedOut) -> Roun
     let radius = a.radius + b.radius
     let most = radius + splat_x8(SPECULATIVE_DISTANCE)
     let is_apart = distance_squared > most * most
-    // Where the segments of two capsules cross there is no normal.
+    // Where the segments of two capsules cross `write_capsule_contact` has to find a normal.
     let least = splat_x8(0.01 * LINEAR_SLOP)
     let crossing = b.is_capsule & (distance_squared < least * least)
     let distance = sqrt_x8(distance_squared)
     let normal = blend3_x8(Vec3x8.splat(Vec3.AXIS_Y), offset.scale(one / distance), distance * distance > splat_x8(TINY))
 
-    let done = wanted & (!too_short & (is_apart | !side_by_side)).bitmask()
+    let done = wanted & (!too_short & !crossing & (is_apart | !side_by_side)).bitmask()
     let parted = done & is_apart.bitmask()
-    let touching = done & ~(parted | crossing.bitmask())
+    let touching = done & ~parted
     let out = RoundLanes.none()
     out.done = done
     out.touching = touching
@@ -265,7 +265,7 @@ priv fn update_fast_spheres<H: StepHooks>(mut w: World, mut hooks: H, ids: [i32;
     let overlap: u32 = 0
     for lane in 0..8u64 {
         let c = w.contact_sims[ids[lane].to_u64()]
-        if c.flags & (CONTACT_ROUND | SIM_ENABLE_PRE_SOLVE) != CONTACT_ROUND || c.sim_code_a < 0 || c.sim_code_b < 0 { return false }
+        if c.flags & (CONTACT_ROUND | SIM_ENABLE_PRE_SOLVE | SIM_RULED | SIM_GHOST) != CONTACT_ROUND || c.sim_code_a < 0 || c.sim_code_b < 0 { return false }
         let a = w.step.poses[c.sim_code_a.to_u64()]
         let b = w.step.poses[c.sim_code_b.to_u64()]
         let i = c.shape_a.to_u64()
@@ -312,7 +312,7 @@ priv fn update_fast_spheres<H: StepHooks>(mut w: World, mut hooks: H, ids: [i32;
         points = transpose_x8([n.x, n.y, n.z, distance - radius, anchor.x, anchor.y, anchor.z, zero])
         others = transpose_x8([other.x, other.y, other.z, zero, zero, zero, zero, zero])
     }
-    let views = ShapeViews { shapes: w.shapes[..], solids: w.solids, materials: w.shape_materials[..], world_id: w.world_id }
+    let views = ShapeViews { shapes: w.shapes[..], solids: w.solids, materials: w.shape_materials[..], pairs: w.pair_settings, world_id: w.world_id }
     for lane in 0..8u64 {
         let id = ids[lane]
         let at = id.to_u64()

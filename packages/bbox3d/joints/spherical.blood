@@ -182,7 +182,7 @@ pub fn SphericalJoint.angular_impulse(j: SphericalJoint) -> Vec3 {
     j.spring_impulse.add(j.motor_impulse).mul_sub(j.swing_impulse, j.swing_axis).mul_add(j.lower_twist_impulse - j.upper_twist_impulse, j.twist_axis)
 }
 
-pub fn SphericalSolver.new(base: JointBase, joint: SphericalJoint, step: JointStep) -> SphericalSolver {
+pub fn SphericalSolver.new(base: JointBase, sim: JointSim, joint: SphericalJoint, step: JointStep) -> SphericalSolver {
     let j = joint
     let inv_inertia = base.inv_i_a.add(base.inv_i_b)
     let swing_mass: f32 = 0.0
@@ -203,6 +203,8 @@ pub fn SphericalSolver.new(base: JointBase, joint: SphericalJoint, step: JointSt
         }
     }
     if !step.warm_starting { j.linear_impulse = Vec3.ZERO }
+    let base = base
+    base.stiffen(sim, j.linear_impulse, step)
     if !step.warm_starting || base.fixed_rotation {
         j.motor_impulse = Vec3.ZERO
         j.spring_impulse = Vec3.ZERO
@@ -211,7 +213,7 @@ pub fn SphericalSolver.new(base: JointBase, joint: SphericalJoint, step: JointSt
         j.upper_twist_impulse = 0.0
     }
     SphericalSolver {
-        base: base, j: j, rotation_mass: if base.fixed_rotation { Matrix3.ZERO } else { inv_inertia.invert() },
+        base: base, j: j, rotation_mass: if base.fixed_rotation { Matrix3.ZERO } else { inv_inertia.invert_free() },
         swing_mass: swing_mass, twist_mass: twist_mass, spring: Softness.new(j.hertz, j.damping_ratio, step.h),
     }
 }

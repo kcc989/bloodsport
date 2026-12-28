@@ -169,6 +169,10 @@ priv fn apply_contact_change(mut w: World, id: i32) {
             let event = ContactBeginEvent { shape_a: w.shape_id(sim.shape_a), shape_b: w.shape_id(sim.shape_b), contact: w.contact_id(id) }
             w.begin_events.push(event)
         }
+        if sim.flags & SIM_GHOST != 0 {
+            w.contact_sims[at].flags = sim.flags & ~SIM_STARTED_TOUCHING
+            return
+        }
         // Linked first, since that wakes the bodies and puts them where the graph can find them.
         w.contact_sims[at].flags = (sim.flags & ~SIM_STARTED_TOUCHING) | CONTACT_TOUCHING
         link_contact(mut w, id)
@@ -181,6 +185,7 @@ priv fn apply_contact_change(mut w: World, id: i32) {
             let event = ContactEndEvent { shape_a: w.shape_id(sim.shape_a), shape_b: w.shape_id(sim.shape_b), contact: w.contact_id(id) }
             w.end_events[w.end_event_index].push(event)
         }
+        if sim.flags & SIM_GHOST != 0 { return }
         unlink_contact(mut w, id)
         w.contacts[at].color_index = NONE
         w.contacts[at].local_index = count_of(w.sets[AWAKE_SET.to_u64()].contacts)

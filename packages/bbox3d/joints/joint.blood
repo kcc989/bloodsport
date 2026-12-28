@@ -140,7 +140,8 @@ pub struct JointDef {
     pub force_threshold: f32 = std.f32.MAX,
     /// The same for turning.
     pub torque_threshold: f32 = std.f32.MAX,
-    /// How stiff the joint is where it has no spring, in cycles per second. The default is good.
+    /// How stiff the joint is where it has no spring, in cycles per second. The default is good. A ball joint or a hinge that carries little is
+    /// up to 3.3 times as stiff.
     pub constraint_hertz: f32 = 60.0,
     pub constraint_damping_ratio: f32 = 2.0,
     /// Whether the two bodies collide with each other.

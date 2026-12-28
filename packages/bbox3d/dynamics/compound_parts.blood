@@ -1,0 +1,66 @@
+/// Compounds on bodies that move: each child becomes a shape of the body.
+namespace bbox3d
+
+/// Puts the children of a compound on a body of any kind, each as a shape, with its material. The other settings are those of `def`, also the user data, by
+/// which events can be put together. Gives the shapes in the order of the children. They are shapes like others, and can be changed and destroyed alone.
+///
+/// This is what makes a compound that moves: it meets everything, other compounds and meshes too, and children that overlap count twice in the mass.
+/// `create_compound` is better for what is static, since the broad phase sees only one shape there. If a child fails, none is left.
+pub fn World.create_compound_parts(mut w: World, body: BodyId, def: ShapeDef, compound: Compound) -> Vec<ShapeId> fails { WorldError } {
+    if compound.child_count() == 0 || compound.materials.is_empty() { fail .InvalidInput }
+    let shapes: Vec<ShapeId> = []
+    for i in 0..compound.child_count() {
+        match try { create_part(mut w, body, def, compound, i)? } {
+            .Ok(shape) => shapes.push(shape),
+            .Err(e) => {
+                for shape in shapes { w.destroy_shape(shape, false)? }
+                fail e
+            }
+        }
+    }
+    if def.update_body_mass { w.apply_mass_from_shapes(body)? }
+    move shapes
+}
+
+priv fn create_part(mut w: World, body: BodyId, def: ShapeDef, compound: Compound, index: u64) -> ShapeId fails { WorldError } {
+    let child = compound.child(index)
+    let part = def.clone()
+    part.update_body_mass = false
+    part.materials = []
+    match child.kind {
+        .Mesh { mesh, scale } => {
+            let shared: view Mesh = compound.shared_meshes[mesh.to_u64()]
+            for i in 0..compound.meshes[index - compound.capsules.len() - compound.hulls.len()].material_count.to_u64() {
+                part.materials.push(compound.materials[compound.mesh_materials[child.material.to_u64() + i].to_u64()])
+            }
+            if child.transform == Transform.IDENTITY { return w.create_mesh(body, part, shared, scale)? }
+            // A shape has no place of its own on its body, so the corners are moved.
+            let .Some(moved) = shared.moved(child.transform, scale) else { fail .InvalidInput }
+            w.create_mesh(body, part, moved, Vec3.ONE)?
+        }
+        .Capsule { capsule } => {
+            part.material = compound.materials[child.material.to_u64()]
+            w.create_capsule(body, part, capsule)?
+        }
+        .Sphere { sphere } => {
+            part.material = compound.materials[child.material.to_u64()]
+            w.create_sphere(body, part, sphere)?
+        }
+        .Hull { hull } => {
+            part.material = compound.materials[child.material.to_u64()]
+            let shared: view Hull = compound.shared_hulls[hull.to_u64()]
+            if child.transform == Transform.IDENTITY { w.create_hull(body, part, shared)? } else { w.create_transformed_hull(body, part, shared, child.transform, Vec3.ONE)? }
+        }
+    }
+}
+
+/// The mesh scaled, then turned and moved, with the same side in front. `.None` if no triangle keeps an area.
+pub fn Mesh.moved(m: Mesh, transform: Transform, scale: Vec3) -> Option<Mesh> {
+    let vertices: Vec<Vec3> = Vec.with_capacity<Vec3>(m.vertices.len())
+    for v in m.vertices { vertices.push(transform.point(v.mul(scale))) }
+    let indices: Vec<u32> = Vec.with_capacity<u32>(3 * m.triangles.len())
+    for t in m.triangles { for corner in t.corners { indices.push(corner) } }
+    Mesh.from_triangles(vertices[..], indices[..], MeshOptions {
+        material_indices: m.material_indices.clone(), identify_edges: !m.edge_angles.is_empty(), is_clockwise: scale.x * scale.y * scale.z < 0.0,
+    })
+}

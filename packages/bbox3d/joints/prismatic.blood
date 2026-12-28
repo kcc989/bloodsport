@@ -174,7 +174,7 @@ pub fn PrismaticSolver.new(base: JointBase, joint: PrismaticJoint, step: JointSt
     if !step.warm_starting || base.fixed_rotation { j.angular_impulse = Vec3.ZERO }
     let axes = Matrix3.from_quat(base.frame_a.q)
     PrismaticSolver {
-        base: base, j: j, axis: axes.cx, perp_y: axes.cy, perp_z: axes.cz, rotation_mass: base.inv_i_a.add(base.inv_i_b).invert(),
+        base: base, j: j, axis: axes.cx, perp_y: axes.cy, perp_z: axes.cz, rotation_mass: base.inv_i_a.add(base.inv_i_b).invert_free(),
         spring: Softness.new(j.hertz, j.damping_ratio, step.h),
     }
 }

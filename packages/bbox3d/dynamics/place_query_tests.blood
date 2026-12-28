@@ -1,0 +1,85 @@
+/// Whether shapes fit in places, and what moving shapes meet when others move.
+namespace bbox3d
+
+priv fn at_height(y: f32) -> WorldTransform { WorldTransform { p: Pos.new(0.0, y, 0.0), q: Quat.IDENTITY } }
+
+test "a capsule fits under a roof only if there is room, and what is in the way is told in order" {
+    let w = World.new(WorldDef {})?
+    let floor = w.create_hull(w.create_body(BodyDef { position: Pos.new(0.0, -1.0, 0.0) })?, ShapeDef {}, Hull.from_box(10.0, 1.0, 10.0))?
+    let roof = w.create_hull(w.create_body(BodyDef { position: Pos.new(0.0, 2.6, 0.0) })?, ShapeDef {}, Hull.from_box(1.0, 1.0, 1.0))?
+    let gate = w.create_sphere(w.create_body(BodyDef {})?, ShapeDef { is_sensor: true }, Sphere { radius: 1.0 })?
+    let low = [Vec3.new(0.0, 0.32, 0.0), Vec3.new(0.0, 1.2, 0.0)]
+    let high = [Vec3.new(0.0, 0.32, 0.0), Vec3.new(0.0, 1.5, 0.0)]
+    let options = PlaceOptions {}
+    assert w.fits(at_height(0.0), ShapeProxy.new(low, 0.3), options)?
+    assert !w.fits(at_height(0.0), ShapeProxy.new(high, 0.3), options)?
+    assert w.fits(WorldTransform { p: Pos.new(2.0, 0.0, 0.0), q: Quat.IDENTITY }, ShapeProxy.new(high, 0.3), options)?
+    // On its side it is not as high.
+    let lying = WorldTransform { p: Pos.new(0.0, 0.7, 0.0), q: Quat { v: Vec3.new(0.0, 0.0, 0.70710678), s: 0.70710678 } }
+    assert w.fits(lying, ShapeProxy.new(high, 0.3), options)?
+    let blocked = w.blockers(at_height(-0.1), ShapeProxy.new(high, 0.3), options)?
+    assert blocked.len() == 2 && blocked[0] == floor && blocked[1] == roof
+    let with_gate = w.blockers(at_height(-0.1), ShapeProxy.new(high, 0.3), PlaceOptions { sensors: true })?
+    assert with_gate.len() == 3 && with_gate[2] == gate
+}
+
+test "a body is not in its own way" {
+    let w = World.new(WorldDef {})?
+    let id = w.create_body(BodyDef { body_type: .Dynamic, position: Pos.new(0.0, 1.0, 0.0) })?
+    let _ = w.create_hull(id, ShapeDef {}, Hull.from_cube(0.5))?
+    let _ = w.create_sphere(id, ShapeDef {}, Sphere { center: Vec3.new(0.0, 0.6, 0.0), radius: 0.4 })?
+    let _ = w.create_hull(w.create_body(BodyDef { position: Pos.new(3.0, 1.9, 0.0) })?, ShapeDef {}, Hull.from_cube(0.5))?
+    assert w.body_fits(id, at_height(1.2), PlaceOptions {})?
+    // Only the ball on top is in the way there.
+    assert !w.body_fits(id, WorldTransform { p: Pos.new(3.0, 0.8, 0.0), q: Quat.IDENTITY }, PlaceOptions {})?
+    assert w.body_fits(id, WorldTransform { p: Pos.new(3.0, 0.3, 0.0), q: Quat.IDENTITY }, PlaceOptions {})?
+}
+
+test "a mesh, a height field and a compound are in the way too" {
+    for kind in 0..3 {
+        let w = World.new(WorldDef {})?
+        let ground = w.create_body(BodyDef {})?
+        if kind == 0 { let _ = w.create_mesh(ground, ShapeDef {}, made(Mesh.from_grid(8, 8, 1.0, 0, true)), Vec3.ONE)? }
+        if kind == 1 { let _ = w.create_height_field(ground, ShapeDef {}, HeightField.from_grid(8, 8, Vec3.ONE, false).get()?)? }
+        if kind == 2 {
+            let b = CompoundBuilder.new()
+            b.add_sphere(Sphere { radius: 0.05 }, SurfaceMaterial {})
+            let _ = w.create_compound(ground, ShapeDef {}, (move b).build().get()?)?
+        }
+        let point = [Vec3.ZERO]
+        assert !w.fits(at_height(0.2), ShapeProxy.new(point, 0.3), PlaceOptions {})?
+        assert w.fits(at_height(0.6), ShapeProxy.new(point, 0.3), PlaceOptions {})?
+    }
+}
+
+test "moving targets are met when both have moved, in the order of time" {
+    let w = World.new(WorldDef {})?
+    let ids: Vec<BodyId> = []
+    for i in 0..3i32 {
+        let id = w.create_body(BodyDef { body_type: .Kinematic, position: Pos.new(4.0 + 2.0 * i.to_f32(), 0.0, 0.0) })?
+        let _ = w.create_sphere(id, ShapeDef {}, Sphere { radius: 0.5 })?
+        ids.push(id)
+    }
+    let ball = [Vec3.ZERO]
+    let way = Vec3.new(4.0, 0.0, 0.0)
+    // The first runs away, the second comes nearer, and the third comes so fast that it is there first.
+    let targets = [
+        MovingTarget { body: ids[0], translation: Vec3.new(4.0, 0.0, 0.0) }, MovingTarget { body: ids[1], translation: Vec3.new(-4.0, 0.0, 0.0) },
+        MovingTarget { body: ids[2], translation: Vec3.new(-24.0, 0.0, 0.0) },
+    ]
+    let hits = w.cast_shape_at_moving(Pos.ZERO, ShapeProxy.new(ball, 0.5), way, targets, PlaceOptions {})?
+    assert hits.len() == 2 && hits[0].target == 2 && hits[1].target == 1
+    assert near(hits[0].hit.fraction, 7.0 / 28.0, 1.0e-2) && near(hits[1].hit.fraction, 5.0 / 8.0, 1.0e-2)
+    // Halfway between the two centers.
+    assert near(hits[1].hit.point.x, 4.0 * 5.0 / 8.0 + 0.5, 2.0e-2) && hits[1].hit.normal.x < -0.99
+    // Together they never meet, and one that stands still is met as by `cast_shape`.
+    assert w.cast_shape_at_moving(Pos.ZERO, ShapeProxy.new(ball, 0.5), way, targets[0..1], PlaceOptions {})?.len() == 0
+    let still = w.cast_shape_at_moving(Pos.ZERO, ShapeProxy.new(ball, 0.5), way, [MovingTarget { body: ids[0] }], PlaceOptions {})?
+    let same: f32 = -1.0
+    let _ = w.cast_shape(Pos.ZERO, ShapeProxy.new(ball, 0.5), way, QueryFilter {}, { hit =>
+        same = hit.fraction
+        hit.fraction
+    })?
+    assert still.len() == 1 && still[0].hit.fraction == same
+    assert w.cast_shape_at_moving(Pos.ZERO, ShapeProxy.new(ball, 0.5), way, targets, PlaceOptions { skip: Option.Some(ids[2]) })?.len() == 1
+}

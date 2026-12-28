@@ -64,6 +64,7 @@ priv fn reserve_moves(mut w: World, bodies: u64, contacts: u64, joints: u64, isl
     reserve_total(mut w.step.poses, bodies)
     reserve_total(mut w.step.solver_bodies, bodies)
     reserve_total(mut w.step.motions, bodies)
+    reserve_total(mut w.step.held, bodies)
     reserve_total(mut w.step.gyroscopes, (bodies + 7) / 8)
     reserve_total(mut w.step.velocities, bodies)
     reserve_total(mut w.step.bullets, bodies)

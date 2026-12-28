@@ -212,7 +212,7 @@ pub fn Geometry.ray_cast(g: Geometry, solids: Solids, transform: Transform, inpu
     let local = RayCastInput {
         origin: transform.inv_point(input.origin),
         translation: transform.q.inv_rotate(input.translation),
-        max_fraction: input.max_fraction,
+        max_fraction: input.max_fraction, both_sides: input.both_sides,
     }
     let out = match g {
         .Sphere { sphere } => sphere.ray_cast(local),

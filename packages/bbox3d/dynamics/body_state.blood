@@ -127,7 +127,9 @@ pub fn World.is_fixed_rotation(w: World, id: BodyId) -> bool fails { WorldError 
 pub fn World.set_fixed_rotation(mut w: World, id: BodyId, on: bool) fails { WorldError } {
     let body = w.body_index(id)?
     w.note_bool(OP_BODY_SET_FIXED_ROTATION, id.to_u64(), on)
-    if !change_flag(mut w, body, BODY_FIXED_ROTATION, on) { return }
+    if !on { w.bodies[body.to_u64()].flags = w.bodies[body.to_u64()].flags & ~BODY_ANGULAR_LOCKS }
+    if !change_flag(mut w, body, BODY_FIXED_ROTATION, on) && on { return }
+    sync_body_flags(mut w, body)
     let b = w.bodies[body.to_u64()]
     let set = b.set_index.to_u64()
     let i = b.local_index.to_u64()

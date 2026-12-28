@@ -1,0 +1,30 @@
+/// Capsules whose middle lines go through each other.
+namespace bbox3d
+
+test "capsules that cross in one plane are pushed out of it" {
+    let sideways = Transform { p: Vec3.new(0.05, 0.02, 0.0), q: Quat { v: Vec3.new(0.0, 0.0, 0.70710678), s: 0.70710678 } }
+    let a = Capsule { center1: Vec3.new(0.0, -0.2, 0.0), center2: Vec3.new(0.0, 0.2, 0.0), radius: 0.06 }
+    let b = Capsule { center1: Vec3.new(0.0, -0.2, 0.0), center2: Vec3.new(0.0, 0.2, 0.0), radius: 0.08 }
+    let m = LocalManifold {}
+    write_capsule_contact(mut m, a, b, sideways)
+    assert m.point_count == 1
+    assert m.normal.z.abs() > 0.999
+    assert (m.points[0].separation + 0.14).abs() < 1.0e-5
+
+    // On one line there is no way that is shorter than others.
+    write_capsule_contact(mut m, a, b, Transform { p: Vec3.new(0.0, 0.1, 0.0), q: Quat.IDENTITY })
+    assert m.point_count == 0
+}
+
+test "two crossed capsules come apart" {
+    let w = World.new(WorldDef { gravity: Vec3.ZERO })?
+    let ids: Vec<BodyId> = []
+    for i in 0..2 {
+        let half = if i == 0 { Vec3.new(0.0, 0.2, 0.0) } else { Vec3.new(0.2, 0.0, 0.0) }
+        let id = w.create_body(BodyDef { body_type: .Dynamic })?
+        let _ = w.create_capsule(id, ShapeDef {}, Capsule { center1: half.neg(), center2: half, radius: 0.07 })?
+        ids.push(id)
+    }
+    for _ in 0..120 { w.step(DT, 4)? }
+    assert (w.body_position(ids[0])?.z - w.body_position(ids[1])?.z).abs() > 0.13
+}

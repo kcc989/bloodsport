@@ -44,7 +44,7 @@ pub fn Compound.ray_cast(c: Compound, input: RayCastInput) -> CastOutput {
     let best = CastOutput {}
     let _ = ray_cast_nodes(c.nodes, NO_PROXIES, input, DEFAULT_MASK_BITS, false) { at, _proxy, user =>
         let child = c.child(user)
-        let local = RayCastInput { origin: child.transform.inv_point(at.origin), translation: child.transform.q.inv_rotate(at.translation), max_fraction: at.max_fraction }
+        let local = RayCastInput { origin: child.transform.inv_point(at.origin), translation: child.transform.q.inv_rotate(at.translation), max_fraction: at.max_fraction, both_sides: input.both_sides }
         let out = match child.kind {
             .Capsule { capsule } => capsule.ray_cast(local),
             .Hull { hull } => c.shared_hulls[hull.to_u64()].ray_cast(local),

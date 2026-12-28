@@ -20,6 +20,11 @@ pub const BODY_ENABLE_CONTACT_RECYCLING: u32 = 0x200
 /// Shapes were added and the mass was not computed yet.
 pub const BODY_DIRTY_MASS: u32 = 0x400
 pub const BODY_GYROSCOPIC_TORQUE: u32 = 0x800
+/// The axes of the world along which a body does not move, and those about which it does not turn: `Locks`.
+pub const BODY_LOCK_X: u32 = 0x1000
+pub const BODY_LOCK_TURN_X: u32 = 0x8000
+pub const BODY_LINEAR_LOCKS: u32 = 0x7000
+pub const BODY_ANGULAR_LOCKS: u32 = 0x38000
 /// The flags that are only for one step.
 pub const BODY_TRANSIENT: u32 = BODY_IS_SPEED_CAPPED | BODY_HAD_TIME_OF_IMPACT
 
