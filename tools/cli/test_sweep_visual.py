@@ -37,6 +37,28 @@ class VisualOnly(SweepCLI, unittest.TestCase):
         self.assertEqual(result["first_exact"]["action"], "left")
         self.assertEqual(result["first_outside_policy"]["action"], "near")
 
+    def test_retained(self):
+        source = [dict(timeline=[0,1,2,3])]*2
+        row = dict(timeline=[0,1,3], result_sha256="same")
+        self.assertTrue(sweep_pixels.retained_observations([row,row], source, [1]))
+        self.assertFalse(sweep_pixels.retained_observations([row,row], source, [0]))
+        self.assertFalse(sweep_pixels.retained_observations([row,dict(row, result_sha256="drift")], source, [1]))
+        self.assertFalse(sweep_pixels.retained_observations([row,dict(row, timeline=[0,1,2])], source, [1]))
+
+    def test_signature(self):
+        image = dict(rgba_sha256="aaa", size=[64,64])
+        frame = dict(within_tolerance=False, source_tick=3, tick=2,
+                     baseline=image, candidate=image, diff=image, metrics=dict(changed_pixels=10))
+        def signature(item, renderer="host", policy=1):
+            return sweep_pixels.pixel_signature([item], ["setup","preset","near","near"], renderer, policy)
+        target = signature(frame)
+        self.assertEqual(signature(dict(frame, tick=3)), target)
+        self.assertIsNone(signature(dict(frame, within_tolerance=True)))
+        self.assertNotEqual(signature(dict(frame, candidate=dict(image, rgba_sha256="bbb"))), target)
+        self.assertNotEqual(signature(dict(frame, source_tick=2)), target)
+        self.assertNotEqual(signature(frame, renderer="different"), target)
+        self.assertNotEqual(signature(frame, policy=2), target)
+
     def test_external(self):
         with tempfile.TemporaryDirectory(prefix="render change ") as tmp:
             old, new = Path(tmp)/"old", Path(tmp)/"new"
@@ -83,6 +105,25 @@ class VisualOnly(SweepCLI, unittest.TestCase):
                 self.assertIsNone(filtered["diagnosis"]["first_outside_policy"])
                 with Image.open(masked/"03-candidate.png") as png:
                     self.assertEqual(png.getpixel((140,200)), (0,0,0,0))
+                self.assertIn("outside the selected policy", diagnose("bad", "--mask", mask,
+                              "--attempts", "2", code=1).stderr)
+                reduced = new/(host+"-short")
+                options = ["--attempts","2","--channel-tolerance","1","--edge-tolerance","2"]
+                result = diagnose(reduced, *options)
+                short = json.loads(result.stdout)
+                self.assertTrue(short["shortest_verified"])
+                self.assertEqual(short["kept"], [1])
+                self.assertEqual([r["matched"] for r in short["trials"]], [False, True])
+                self.assertEqual(short["visual_source"]["diagnosis"]["first_outside_policy"]["tick"], 3)
+                self.assertEqual(short["diagnosis"]["first_outside_policy"]["tick"], 2)
+                self.assertEqual(short["visual_source"]["pixel_signature"], short["reduced"]["pixel_signature"])
+                self.assertTrue(short["reduced"]["public_match"])
+                self.assertEqual(*short["reduced"]["results"])
+                self.assertEqual(len(list(reduced.glob("*.png"))), 3)
+                verify = [*options, "--verify", reduced/"reduction.json"]
+                self.assertEqual(diagnose(host+"-short-repeat", *verify).stdout, result.stdout)
+                self.assertIn("settings changed", diagnose("bad", *verify, "--mask", mask, code=1).stderr)
+                self.assertIn("settings changed", diagnose("bad", *verify, "--attempts", "1", code=1).stderr)
                 self.assertFalse((new/"bad").exists())
                 path.write_text((old/"app/app/lib.blood").read_text())
                 (new/(host+"-build")).rename(new/(host+"-changed"))
@@ -91,6 +132,8 @@ class VisualOnly(SweepCLI, unittest.TestCase):
                 record(host, host+"-fixed")
                 fixed = json.loads(diagnose(host+"-repair", candidate=host+"-fixed").stdout)
                 self.assertEqual(fixed["diagnosis"]["status"], "equal")
+                self.assertIn("outside the selected policy", diagnose("bad", *options,
+                              candidate=host+"-fixed", code=1).stderr)
             self.assertNotEqual(*pins)
 
 

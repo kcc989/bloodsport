@@ -884,6 +884,7 @@ Locate the [first changed public observation](object_example/README.md#find-the-
 [Reduce and repeat a paired divergence](object_example/README.md#reduce-a-paired-divergence) with `reduce --sweeps`.
 [Inspect selected reduced frames](object_example/README.md#inspect-reduced-frame-differences) with `--pixels`.
 [Diagnose a render-only change](object_example/README.md#diagnose-a-render-only-change) with matching observations and renderer identity.
+[Shorten a render-only reproduction](object_example/README.md#shorten-a-render-only-reproduction) with an explicit deletion budget.
 
 Run a trusted, newly generated graphics or physics application in a fresh
 headless Chromium instance through Playwright. Use the same Chromium and

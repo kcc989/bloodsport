@@ -328,7 +328,7 @@ def main():
     reduce.add_argument("--seed", type=int)
     reduce.add_argument("--preset")
     reduce.add_argument("--allow-tuning", action="store_true")
-    reduce.add_argument("--visual-only", action="store_true", help="diagnose matching public trials without deletion")
+    reduce.add_argument("--visual-only", action="store_true", help="diagnose matching public trials, add --attempts to minimize")
     reduce.add_argument("--mask", type=Path, help="visual-only binary PNG, white includes")
     reduce.add_argument("--channel-tolerance", type=int, default=0, help="visual-only channel tolerance (0..8)")
     reduce.add_argument("--pixels", action="store_true", help="retain selected reduced sweep frames and diffs")
@@ -336,7 +336,7 @@ def main():
     reduce.add_argument("--verify", type=Path, help="repeat and verify a saved paired reduction")
     reduce.add_argument("--adapter", type=Path, required=True, help="trusted matching local executable")
     reduce.add_argument("--output", type=Path, required=True)
-    reduce.add_argument("--attempts", type=int)
+    reduce.add_argument("--attempts", type=int, help="deletion budget (0..8 for sweeps)")
     reduce.add_argument("--timeout-ms", type=int)
     draft = subs.add_parser("scenario", help="draft exact play assertions from selected trace streams")
     draft.add_argument("trace", type=Path)
@@ -446,6 +446,7 @@ def dispatch(args, parser):
                               record_protocol="bloodsport.record.1", sweep_protocol="bloodsport.sweep.1",
                               sweep_compare="bloodsport.sweep-compare.1",
                               sweep_reduction="bloodsport.sweep-reduction.1", sweep_visual="bloodsport.sweep-visual.1",
+                              sweep_visual_reduction="bloodsport.sweep-visual-reduction.1",
                               public_objects=dict(limit=16, fields=16, presets=32,
                                   components=16, diff=True), sequence_protocol="bloodsport.sequence.1",
                               pipeline_players=sorted(pipelined), session_export="bloodsport.session-export.1",
