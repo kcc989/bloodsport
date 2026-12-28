@@ -52,10 +52,9 @@ pub fn lamps(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32) -> u3
     let key=gfx.LocalLight {position:[-1.4,2.8,1.5],direction:[0.3,-1.0,-0.5],
         intensity:[29.0,9.5,2.2],softening2:0.16,inner_cos:0.90,outer_cos:0.76}
     if flags>=2048 {
-        let side=if flags&4096!=0 { 1.6f32 } else { -1.6f32 }
-        key=gfx.LocalLight {position:[side,3.5,-0.8],direction:[-side,-3.5,0.8],
-            intensity:[66.0,30.0,9.0],softening2:0.16,inner_cos:0.82,outer_cos:0.62}
+        key=warm_spot(flags)
     }
+    if flags>=32768 { return stage(frame,mut out,flags,0,key) }
     let list=[key;16]
     list[1]=gfx.LocalLight {position:[1.55,1.6,0.4],intensity:[0.6,5.2,13.0],softening2:0.25}
     list[2]=gfx.LocalLight {position:[0.3,2.4,-1.2],intensity:[8.0,1.0,3.0],softening2:0.25}
@@ -73,4 +72,51 @@ pub fn lamps(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32) -> u3
 @export("rig_spot")
 pub fn spot(frame:[gfx.LocalFrame],mut out:[gfx.SpotFrame],flags:u32) -> u32 {
     gfx.spot_frame(mut out,frame,gfx.SpotShadow {lamp:0,near:0.25,far:12.0,bias:0.023,debug:flags&8192!=0})
+}
+
+
+priv fn warm_spot(flags:u32) -> gfx.LocalLight {
+    let side=if flags&4096!=0 { 1.6f32 } else { -1.6f32 }
+    gfx.LocalLight {position:[side,3.5,-0.8],direction:[-side,-3.5,0.8],
+            intensity:[66.0,30.0,9.0],softening2:0.16,inner_cos:0.82,outer_cos:0.62}
+}
+
+/// The app owns the stage layout and keeps the shadowed key last in the
+/// source list. The same receiver box covers the floor and moving rig.
+priv fn stage(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32,page:u32,key:gfx.LocalLight) -> u32 {
+    let source=[key;256]
+    let n=if flags&65536!=0 { 256u64 } else { 64u64 }
+    for i in 0..n-1 {
+        let ring=i/16
+        let angle=(i%16).to_f32()*(std.f32.PI/8.0)+ring.to_f32()*0.13
+        // A second bank near the stage appears only in the larger venue.
+        let radius=if ring==12 { 2.9f32 } else if ring==0 { 2.25f32 } else { 10.0f32+ring.to_f32()*1.7 }
+        let y=if ring==0 { 0.45f32+0.37*(i%6).to_f32() } else { 3.0f32 }
+        let scale=if ring==12 { 0.34f32 } else if ring==0 { 0.12f32+0.10*(i%5).to_f32() } else { 0.18f32 }
+        let rgb=if i%2==0 { [0.05f32*scale,0.5*scale,scale] } else { [scale,0.12*scale,0.04*scale] }
+        source[i]=gfx.LocalLight {position:[radius*std.f32.cos(angle),y,radius*std.f32.sin(angle)],
+            intensity:rgb,softening2:0.25}
+    }
+    // Reference-only pages let the test evaluate every original source.
+    if page>0 {
+        let first=(page-1).to_u64()*16
+        if first>=n { return 0 }
+        return gfx.local_frame(mut out,frame,source[first..first+16],.None)
+    }
+    let preset=(flags>>8)&7
+    let capacities=[0u64,0,1,4,8,16]
+    if preset<2 || preset>5 { return 0 }
+    let chosen=[gfx.LightSelection {}]
+    let bounds=gfx.LightBudget {low:[-9.0,-2.0,-9.0],high:[9.0,6.0,9.0],
+        capacity:capacities[preset],priority:.Some(n-1),minimum:0.002}
+    if !gfx.select_lights(mut chosen,source[0..n],bounds) { return 0 }
+    let selected=[key;16]
+    for i in 0..chosen[0].count { selected[i]=source[chosen[0].indices[i]] }
+    let air:Option<gfx.HeightFog> = if flags&192!=0 { .Some(profile(flags)) } else { .None }
+    gfx.local_frame(mut out,frame,selected[0..chosen[0].count],air)
+}
+
+@export("rig_source")
+pub fn source_page(frame:[gfx.MaterialFrame],mut out:[gfx.LocalFrame],flags:u32,page:u32) -> u32 {
+    stage(frame,mut out,flags,page,warm_spot(flags))
 }

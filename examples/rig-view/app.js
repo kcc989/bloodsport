@@ -99,7 +99,7 @@ function session() {
     const air=paint ? alloc(592) : 0;
     const local=paint ? alloc(1360) : 0;
     const spot=paint ? alloc(1376) : 0;
-    let flags = paint ? (params.has("fog") ? 64 : 0)+(params.has("spot") ? 2816 : params.has("lamps") ? 768 : 0) : 7;
+    let flags = paint ? (params.has("fog") ? 64 : 0)+(params.has("many") ? 35584 : params.has("spot") ? 2816 : params.has("lamps") ? 768 : 0) : 7;
     cache = litCache(device, 1);
     const shader = await litShader();
     const open = initialLimit => litTarget(canvas, device, shader,
@@ -132,7 +132,8 @@ function session() {
     }, options);
     const status = () => {
       if (paint) document.querySelector("header").lastChild.textContent=flags>=256 ?
-        (flags>=2048 ? "Spot / Y flip · D mask · U shadow · " : "KayKit / Local lights · ")+[0,1,4,8,16][((flags>>8)&7)-1] : "KayKit / Materials";
+        (flags>=32768 ? "C sources "+(flags&65536?256:64)+" / L budget " :
+         flags>=2048 ? "Spot / C sources · Y flip · D mask · U shadow · " : "KayKit / Local lights · ")+[0,1,4,8,16][((flags>>8)&7)-1] : "KayKit / Materials";
       label.textContent = (playing ? "Move to orbit · Click to scrub" : "Move to scrub · Click to play") +
         (paint ? " · F mist · H haze · L lights · T spot · R rebuild" : "") + (gpu ? " · GPU skin" : " · CPU skin") + " · S shadows " + (shadows ? "on" : "off") + " · " + (adapter.info.architecture || adapter.info.vendor);
     };
@@ -154,6 +155,7 @@ function session() {
       if (paint && !e.repeat) {
         if (e.code==="KeyT") flags=(flags&255)|(flags>=2048 ? 0 : 2816);
         if (flags>=2048) {
+          if (e.code==="KeyC") flags=(flags&32767)|(flags>=65536?0:flags>=32768?65536:32768);
           flags ^= ({KeyY:4096, KeyD:8192, KeyU:16384}[e.code] ?? 0);
           if (e.code==="KeyL") flags=(flags&~1792)|({2:3,3:5,5:2}[(flags>>8)&7]<<8);
         } else if (e.code==="KeyL") flags=(flags+256)%1536;
