@@ -1,7 +1,7 @@
 """Write in one process, then validate and simulate in an independent reader."""
 import ctypes as c
 from pathlib import Path
-from struct import pack
+from scenes import terrain, pendulum
 import subprocess
 import sys
 
@@ -12,23 +12,9 @@ lib.rig_valid.argtypes = [c.c_void_p, c.c_size_t]
 lib.terrain_test.argtypes = lib.rig_valid.argtypes
 lib.rig_load.argtypes = [c.c_void_p, c.c_size_t, c.c_void_p, c.c_size_t]
 
-def node(key, motion, position):
-    return pack('<7I10f', key, motion, 0, 1, 1, 2, 2, 0.6, 0, 1, *position, 0, 0, 0, 1)
-
-
-def terrain():
-    header = pack('<4sII3f6I', b'BPSC', 2, 4, 0, -9.81, 0, 0, 6, 1, 2, 0, 1)
-    mesh = pack('<3I12f6I', 4, 4, 2, -2,0,-2, -2,0,2, 2,0,2, 2,0,-2, 0,1,2, 0,2,3)
-    field = pack('<3I9f', 5, 2, 3, 4,1,4, *([0.25]*6))
-    return b''.join([header,
-                     node(10,0,(-3,0,0)), mesh,
-                     node(20,0,(3,0,0)), field,
-                     node(30,1,(-3,2,0)), pack('<If', 0,0.3),
-                     node(40,1,(3,2,0)), pack('<I3f', 1,0.2,0.2,0.2)])
-
-
 if len(sys.argv) == 3:
     path.with_name("terrain.bpsc").write_bytes(terrain())
+    path.with_name("pendulum.bpsc").write_bytes(pendulum())
     data = (c.c_uint8 * 4096)()
     n = lib.rig_bytes(0.65, data, len(data))
     assert 0 < n <= len(data)
@@ -36,6 +22,8 @@ if len(sys.argv) == 3:
     path.write_bytes(bytes(data[:n]))
     subprocess.run([sys.executable, *sys.argv, "reader"], check=True)
 else:
+    probe = path.with_name("pendulum.bpsc").read_bytes()
+    assert lib.rig_valid(probe,len(probe)) == 1
     ground = path.with_name("terrain.bpsc").read_bytes()
     assert lib.rig_valid(ground,len(ground)) == 1
     assert lib.terrain_test(ground,len(ground)) == 1

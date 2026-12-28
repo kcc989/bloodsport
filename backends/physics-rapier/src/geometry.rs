@@ -152,3 +152,114 @@ pub extern "C" fn bsp_part(
         Some(1)
     })
 }
+
+pub(super) struct Stored {
+    shape: SharedShape,
+    terrain: bool,
+}
+
+impl Geometry {
+    pub(super) fn resolve(
+        self,
+        s: &super::World,
+        shape: u32,
+        kind: u32,
+        a: f32,
+        b: f32,
+        c: f32,
+        rows: u32,
+        cols: u32,
+    ) -> Option<ColliderBuilder> {
+        if shape != 7 {
+            return self.build(shape, kind, a, b, c, rows, cols);
+        }
+        let resource = s.resources.get(&rows)?;
+        if resource.terrain && kind != 0 {
+            return None;
+        }
+        Some(ColliderBuilder::new(resource.shape.clone()))
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_store_shape(
+    w: u32,
+    shape: u32,
+    a: f32,
+    b: f32,
+    c: f32,
+    rows: u32,
+    cols: u32,
+) -> u32 {
+    with(w, |s| {
+        let stage = std::mem::take(&mut s.geometry);
+        if s.resources.len() >= 4096 || !bounded(&[a, b, c]) {
+            return None;
+        }
+        let co = stage.build(shape, 0, a, b, c, rows, cols)?.build();
+        let id = super::id()?;
+        s.resources.insert(
+            id,
+            Stored {
+                shape: co.shared_shape().clone(),
+                terrain: matches!(shape, 4 | 5),
+            },
+        );
+        Some(id)
+    })
+}
+#[no_mangle]
+pub extern "C" fn bsp_resource(w: u32, key: u32, op: u32) -> u32 {
+    with(w, |s| match op {
+        0 => Some(s.resources.len() as u32 + 1),
+        1 => s.resources.remove(&key).map(|_| 1),
+        2..=7 => {
+            let bounds = s.resources.get(&key)?.shape.compute_local_aabb();
+            Some(
+                if op < 5 {
+                    bounds.mins[(op - 2) as usize]
+                } else {
+                    bounds.maxs[(op - 5) as usize]
+                }
+                .to_bits(),
+            )
+        }
+        8 => s.resources.get(&key).map(|_| 1),
+        _ => None,
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn store_capacity_and_shared_allocation_lifetime() {
+    use super::{bsp_close, bsp_remove, bsp_world};
+    let w = bsp_world(0., 0., 0.);
+    let store = || bsp_store_shape(w, 0, 0.3, 0., 0., 0, 0);
+    let key = store();
+    for _ in 1..4096 {
+        assert_ne!(store(), 0);
+    }
+    assert_eq!(store(), 0);
+    let spawn = |x| {
+        super::bsp_insert(
+            w, 1, 7, x, 0., 0., 0., 0., 0., 0, 0, 1, 1, key, 0, 0.5, 0., 1., 0,
+        )
+    };
+    let a = spawn(0.);
+    let b = spawn(2.);
+    assert_ne!(a, 0);
+    assert_ne!(b, 0);
+    with(w, |s| {
+        let handle = |id| s.ids[&id].1;
+        let sa = s.shapes[handle(a)].shape();
+        let sb = s.shapes[handle(b)].shape();
+        assert!(std::ptr::eq(sa, sb));
+        Some(())
+    });
+    assert_eq!(bsp_resource(w, key, 1), 1);
+    assert_eq!(spawn(3.), 0);
+    assert_ne!(store(), 0);
+    assert_eq!(bsp_remove(w, a), 1);
+    assert_eq!(bsp_remove(w, b), 1);
+    assert_eq!(bsp_close(w), 1);
+}

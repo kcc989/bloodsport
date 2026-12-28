@@ -9,6 +9,7 @@ priv fn put_q(mut out: Vec<u8>, q: Rotation) {
 
 priv fn put_shape(mut out: Vec<u8>, shape: Shape) {
     match shape {
+        .Shared { .. } => {}
         .Ball { radius } => {
             put_word(mut out,0)
             put_word(mut out,radius.to_bits())
@@ -146,7 +147,8 @@ pub fn SceneGraph.encode(s: SceneGraph) -> Option<Vec<u8>> {
         let sensor = if d.sensor { 1u32 } else { 0u32 }
         let ccd = if d.ccd { 2u32 } else { 0u32 }
         let kg = match d.material.mass { .Kilograms { .. } => 4u32, .Density { .. } => 0u32 }
-        put_word(mut out,sensor | ccd | kg)
+        let children = if b.children.len() > 0 { 8u32 } else { 0u32 }
+        put_word(mut out,sensor | ccd | kg | children)
         put_word(mut out,d.membership)
         put_word(mut out,d.mask)
         put_word(mut out,b.solver.membership)
@@ -158,6 +160,26 @@ pub fn SceneGraph.encode(s: SceneGraph) -> Option<Vec<u8>> {
         put_vec(mut out,d.position)
         put_q(mut out,b.rotation)
         put_shape(mut out,d.shape)
+        if children != 0 { put_word(mut out,b.children.len().to_u32()) }
+        for k in 0u64..b.children.len() {
+            let child = b.children[k]
+            let a = child.attachment
+            let probe = if a.sensor { 1u32 } else { 0u32 }
+            let explicit = match a.material.mass { .Kilograms { .. } => 4u32, .Density { .. } => 0u32 }
+            put_word(mut out,child.key)
+            put_word(mut out,probe | explicit)
+            put_word(mut out,a.membership)
+            put_word(mut out,a.mask)
+            put_word(mut out,child.solver.membership)
+            put_word(mut out,child.solver.mask)
+            put_word(mut out,a.material.friction.to_bits())
+            put_word(mut out,a.material.restitution.to_bits())
+            let value = match a.material.mass { .Kilograms { value } => value, .Density { value } => value }
+            put_word(mut out,value.to_bits())
+            put_vec(mut out,a.offset)
+            put_q(mut out,a.rotation)
+            put_shape(mut out,a.shape)
+        }
     }
     for i in 0u64..s.joints.len() {
         let j = s.joints[i]

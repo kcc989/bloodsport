@@ -16,6 +16,36 @@ Both builds must find the ball by ray and confirm its floor contact. Each
 WASM module owns its memory. Only scalar values cross between instances.
 The web example manifest enables linker imports only for the WASM build.
 
+## Live sandbox
+
+After the web build open /sandbox.html or follow **Live sandbox** from the
+joint demo. Select the pendulum, terrain or motorized rig, or open a trusted
+[BPSC 2 graph](GRAPH.md). **Step** advances 1/60 second in two substeps.
+**Run** schedules at most four fixed steps per display frame. **Reset**
+reinstantiates the original bytes. Use **Fit view** to reframe moving bodies.
+The host offers X impulses and velocity motor commands by zero-based body
+or joint ordinal. Gain is 60 and maximum force or torque is 20. Fixed bodies
+reject impulses. Only hinge and slider joints accept motors.
+
+The native build also stages a terminal host with the same Blood entry
+points. Run `python3 examples/physics/sandbox.py` for the pendulum, or
+pass a .bpsc path. Try `step 15`, `push 2 0.05 0 0`, `step 15`, `reset`,
+then `quit`. For the rig, pass
+`backends/physics-rapier/target/sandbox/mechanism.bpsc` and use
+`motor 0 -1.2`, `step 30` and `off 0`. The terminal renders the projected
+line list after each command. The browser canvas uses the same
+`World.debug_vertices` stream, with no renderer dependency in physics.
+
+These examples cap input at 1 MiB, 256 bodies, 256 joints, 512 total
+colliders and 8192 visible segments. Zero-membership colliders do not
+appear in the debug stream. Graphs with no visible lines or excessive debug
+geometry cannot be displayed. Keep workload budgets for your target.
+Treat scene authors as trusted. `host_token()` and `World.from_host_token`
+bridge the host's u32 world handle on its creating thread. Tokens are
+process-local identifiers, grant no security isolation and can coincide
+across separate WASM instances. Never persist or exchange them. Close
+worlds explicitly when replacing a scene.
+
 ## Consumer contract
 
 Add this package and your application to a Blood workspace. Grant the physics
@@ -140,6 +170,25 @@ separation means penetration. The last solved state can differ from a
 newly teleported pose. A sensor or a separated pair returns an empty
 vector. An invalid handle returns None. See
 [the shared fixture](../../examples/physics/contacts.blood).
+
+## Reusing collider geometry
+
+`world.store_shape(shape)` builds one immutable Rapier shape and returns
+a ShapeResource. Use `.Shared { resource }` in a Description or Attachment
+to share its allocation. Each collider keeps independent material, groups,
+sensor flag and pose. `local_bounds(resource)` returns the untransformed
+AABB. `stored_shapes()` counts live resource handles, up to 4096 per world.
+This is an explicit cache. Separate calls allocate separate entries. A
+stored mesh or heightfield still requires a fixed body. Nested Shared
+resources are rejected. See [geometry.blood](../../examples/physics/geometry.blood).
+
+`release_shape(resource)` invalidates the handle immediately. Live colliders
+retain the allocation until their final reference is dropped. Removing a
+collider leaves the cache entry available. Closing the world drops its
+entries. Checkpoints and disk saves preserve attached geometry, but restored
+worlds start with empty resource maps. Keep original shape descriptions for
+portable graphs. The Shared variant is runtime-only. Applications matching
+every Shape variant must include it.
 
 ## Spatial queries and application-defined geometry
 

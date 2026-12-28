@@ -1,7 +1,14 @@
 namespace physics
 
 /// BPSC 2. Stable caller keys are independent of live world handles.
+pub struct GraphChild {
+    pub key: u32
+    pub attachment: Attachment
+    pub solver: Groups = Groups {}
+}
+
 pub struct GraphBody {
+    pub children: Vec<GraphChild> = []
     pub key: u32
     pub description: Description
     pub rotation: Rotation = Rotation { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
@@ -50,6 +57,11 @@ priv fn populate(s: SceneGraph, w: World) -> bool needs { Solver } fails { std.N
             let c = w.collider_at(body, 0).get()?
             if !w.set_groups(c, .Solver, b.solver) { return false }
         }
+        for k in 0u64..b.children.len() {
+            let child = b.children[k]
+            let c = w.add_collider(body,child.attachment).get()?
+            if child.solver != (Groups {}) && !w.set_groups(c,.Solver,child.solver) { return false }
+        }
         ids.push(body)
     }
     for i in 0u64..s.joints.len() {
@@ -93,6 +105,7 @@ priv fn bounded_scalar(v: f32) -> bool { std.f32.abs(v) <= 1000000.0 }
 priv fn positive(v: f32) -> bool { v > 0.0 && v <= 1000000.0 }
 priv fn shape_words(shape: Shape, fixed: bool) -> u64 {
     match shape {
+        .Shared { .. } => 0
         .Ball { radius } => if dimension(radius) { 2 } else { 0 }
         .Box { half } => if extents(half) { 4 } else { 0 }
         .CapsuleY { radius, half_segment } => if dimension(radius) && dimension(half_segment) { 3 } else { 0 }
@@ -173,6 +186,7 @@ priv fn valid_graph(s: SceneGraph) -> bool {
     if !finite_position(s.gravity) || s.bodies.len() > 4096 || s.joints.len() > 4096 { return false }
     let last = 0u32
     let words = 0u64
+    let total = 0u64
     for i in 0u64..s.bodies.len() {
         let b = s.bodies[i]
         if b.key <= last || !unit_q(b.rotation) || !finite_position(b.description.position) { return false }
@@ -183,6 +197,25 @@ priv fn valid_graph(s: SceneGraph) -> bool {
         let n = shape_words(b.description.shape, b.description.motion is .Fixed)
         if n == 0 { return false }
         words = words + n
+        if b.children.len() > 4096 - total { return false }
+        total = total + b.children.len()
+        let previous = 0u32
+        for k in 0u64..b.children.len() {
+            let child = b.children[k]
+            let a = child.attachment
+            if child.key <= previous || !unit_q(a.rotation) || !finite_position(a.offset) { return false }
+            previous = child.key
+            let material = a.material
+            if !(material.friction >= 0.0 && material.friction <= 100.0 && material.restitution >= 0.0 && material.restitution <= 1.0) { return false }
+            let ok = match material.mass {
+                .Density { value } => value == 0.0 || (value >= 0.000001 && value <= 1000000.0)
+                .Kilograms { value } => value >= 0.000001 && value <= 1000000.0
+            }
+            let count = shape_words(a.shape, b.description.motion is .Fixed)
+            if !ok || count == 0 { return false }
+            words = words + count
+            if words > 1048576 { return false }
+        }
         if words > 1048576 { return false }
     }
     last = 0
