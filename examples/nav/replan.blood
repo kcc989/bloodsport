@@ -1,0 +1,76 @@
+namespace nav_demo
+
+/// The caller chooses its own replanning cadence. Query each step here so no
+/// route survives a mesh generation change or a contact displacement.
+priv fn replan() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.IoError } {
+    let xyz: Vec<f32> = [-16.0,0.0,-16.0, -16.0,0.0,16.0, 16.0,0.0,16.0, 16.0,0.0,-16.0]
+    let links: Vec<bloodsport.nav.Link> = []
+    let .Some(mesh) = bloodsport.nav.bake(bloodsport.nav.Bake {}, xyz, [0,1,2,0,2,3], links) else {
+        assert false
+        return
+    }
+    let box = bloodsport.nav.Blocker {
+        low: bloodsport.nav.Position { x: -0.85, y: -1.0, z: -0.85 }
+        high: bloodsport.nav.Position { x: 0.85, y: 1.0, z: 0.85 }
+    }
+    let scene = intersection()
+    let clear: Vec<bloodsport.nav.Blocker> = []
+    let path = Vec.filled(16, box.low)
+    let f = bloodsport.nav.Filter { radius: 1.0 }
+    let changes: u64 = 0
+    let detours: u64 = 0
+    let closest: f32 = 99.0
+    let wall: f32 = 99.0
+    let peak: u64 = 0
+    let start = std.perf.now_ns()
+    for step in 0..480 {
+        let blocked = step >= 30 && step < 130
+        if step == 30 || step == 130 {
+            let t = std.perf.now_ns()
+            let update = if blocked { mesh.obstacles([box]) } else { mesh.obstacles(clear) }
+            let .Some(new_mesh) = update else { assert false; return }
+            changes += std.perf.now_ns() - t
+            assert mesh.tiles() == 0 && new_mesh.rasterized() == 4 && new_mesh.tiles() == 16
+            mesh = new_mesh
+        }
+        for i in 0..16 {
+            let p = scene.actors[i].position
+            let q = scene.goals[i]
+            let a = bloodsport.nav.Position { x: p.x, y: 0.125, z: p.z }
+            let b = bloodsport.nav.Position { x: q.x, y: 0.125, z: q.z }
+            let .Found(n) = mesh.route(f,a,b,mut path) else { assert false; return }
+            scene.targets[i] = q
+            if n > 2 {
+                detours += 1
+                scene.targets[i] = bloodsport.nav.Point { x: path[1].x, z: path[1].z }
+            }
+        }
+        assert advance(mut scene, blocked, true) is .Some(_)
+        let near: u64 = 0
+        for i in 0..16 {
+            let p = scene.actors[i].position
+            if p.x*p.x+p.z*p.z < 6.25 { near += 1 }
+            if blocked {
+                let x = std.num.max(0.0,p.x.abs()-0.85)
+                let z = std.num.max(0.0,p.z.abs()-0.85)
+                wall = std.num.min(wall,std.f32.sqrt(x*x+z*z)-0.24)
+            }
+            for j in 0..i {
+                let x = p.x-scene.actors[j].position.x
+                let z = p.z-scene.actors[j].position.z
+                closest = std.num.min(closest,std.f32.sqrt(x*x+z*z)-0.48)
+            }
+        }
+        peak = std.num.max(peak,near)
+    }
+    let mean = (std.perf.now_ns()-start)/480
+    assert mesh.close()
+    let arrived: u64 = 0
+    for i in 0..16 {
+        let x = scene.actors[i].position.x-scene.goals[i].x
+        let z = scene.actors[i].position.z-scene.goals[i].z
+        if x*x+z*z < 0.0225 { arrived += 1 }
+    }
+    std.sys.Stdio.write_out("Replan 7680 routes, ${detours} detours, ${arrived} arrived, peak ${peak}, gaps ${closest} / ${wall}, two updates ${changes} ns, mean step ${mean} ns\n")?
+    assert detours >= 16 && arrived == 16 && peak >= 10 && closest >= 0.0 && wall >= 0.0
+}

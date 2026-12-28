@@ -195,3 +195,21 @@ per triangle with area in the low 16 bits and flags in the high 16 bits.
 Native restore and obstacle changes preserve this data. Browser recipe
 loading currently accepts BSN1 only. The stacked surface regression in
 detail_tests.blood exercises both floors, area costs and all crossing modes.
+
+### Replanning in a shared intersection
+
+The release demo also replans every 50 ms for sixteen discs heading across
+a common junction. At step 30 the caller closes its center. At step 130 it
+reopens. Both edits rasterize four of sixteen tiles and retire the previous
+generation. Each step queries from current positions, selects the first
+leg of each complete route, samples velocities against all other discs and
+applies the demo's optional contact correction. This example favors fresh
+queries over path caching. The SDK does not schedule updates.
+
+One Linux run of `examples/nav/run.sh` measured 60.9 µs per step including
+route checks, steering, integration and sampled clearance. Both obstacle
+updates together took 3.11 ms. Of 7,680 routes, 1,528 needed extra turns.
+All sixteen discs were within 2.5 units of the junction simultaneously and
+all arrived within 0.15 units. Minimum sampled pair gap was 0.001 and the
+minimum obstacle gap was 0.118. Contact projection cannot guarantee
+continuous separation between steps.

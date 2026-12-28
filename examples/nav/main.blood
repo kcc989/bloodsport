@@ -8,6 +8,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
         steering()?
         scaling(50)?
         scaling(200)?
+        replan()?
         let grid = bloodsport.nav.Grid { width: 3, height: 2 }
         let start = bloodsport.nav.Point { x: 0.5, z: 0.5 }
         let goal = bloodsport.nav.Point { x: 2.5, z: 0.5 }
