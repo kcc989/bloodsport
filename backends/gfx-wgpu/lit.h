@@ -60,6 +60,7 @@ typedef struct { uint32_t instances, strips; bool shadows; uint32_t parts, ends[
   uint32_t fine_indices, fine_instances;
   // When nonzero, instances counts local poses and placed counts actors.
   uint32_t placed;
+  bool fine_shadows; // optionally keep the complete fine prefix for all casters
 } LitDraw;
 
 // Owns GPU resources. Caller borrows the output attachment and decides when
@@ -553,10 +554,11 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
   uint32_t n = draw.instances;
   if (!p->surface || n > p->capacity || (!shadow && !target)) return false;
   if (draw.placed && (!n || !p->skin || p->smooth || p->frames || p->normal ||
-      draw.fine_indices || draw.fine_instances || draw.placed>(p->capacity-n)*p->stride)) return false;
-  if (draw.fine_indices || draw.fine_instances) {
+      draw.placed>(p->capacity-n)*p->stride)) return false;
+  uint32_t actors=draw.placed ? draw.placed : n;
+  if (draw.fine_indices || draw.fine_instances || draw.fine_shadows) {
     if (p->normal || !draw.fine_indices || draw.fine_indices>=p->count ||
-        draw.fine_indices%3 || draw.fine_instances>n) return false;
+        draw.fine_indices%3 || draw.fine_instances>actors) return false;
   }
   if (shadow) p->can_redraw=false;
   if (shadow && (!n || !draw.shadows)) return true;
@@ -592,9 +594,9 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
   wgpuRenderPassEncoderSetBindGroup(pass, 0, shadow ? p->caster : p->surface, 0, NULL);
   wgpuRenderPassEncoderSetIndexBuffer(pass, p->indices, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
   if (n && draw.fine_indices) {
-    uint32_t fine=draw.fine_instances;
+    uint32_t fine=shadow && draw.fine_shadows ? actors : draw.fine_instances;
     if (fine) wgpuRenderPassEncoderDrawIndexed(pass,draw.fine_indices,fine,0,0,0);
-    if (fine<n) wgpuRenderPassEncoderDrawIndexed(pass,p->count-draw.fine_indices,n-fine,
+    if (fine<actors) wgpuRenderPassEncoderDrawIndexed(pass,p->count-draw.fine_indices,actors-fine,
         draw.fine_indices,0,fine);
   } else if (n && p->normal && !shadow) {
     uint32_t first=0;
@@ -602,7 +604,7 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
       wgpuRenderPassEncoderDrawIndexed(pass,draw.ends[i]-first,n,first,0,i*n);
       first=draw.ends[i];
     }
-  } else if (n) wgpuRenderPassEncoderDrawIndexed(pass, p->count, draw.placed ? draw.placed : n, 0, 0, 0);
+  } else if (n) wgpuRenderPassEncoderDrawIndexed(pass, p->count, actors, 0, 0, 0);
   if (!shadow && !p->coverage && p->tail)
     wgpuRenderPassEncoderDrawIndexed(pass, p->tail, 1, p->count, (int32_t)p->stride*((int32_t)n-1)+(int32_t)draw.placed, 0);
   if (!shadow && !p->coverage && p->particles && draw.strips && draw.strips <= 64) {

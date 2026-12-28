@@ -110,3 +110,36 @@ priv fn run_grid(poses:[Pose],curves:[f32],phases:[gfx.Sphere],mut spheres:[gfx.
     view[0].instances=distinct
     if mode==0 { 1 } else { active.to_u32() }
 }
+
+/// Stable fine-first partition of the all-near grid. The demo uses a
+/// nominal character sphere for detail and the animated bounds for culling.
+/// History entries are indexed by source actor, never by shared pose.
+@export("rig_detail")
+pub fn detail(mut view:[gfx.LitView],mut actors:[gfx.Placement],mut history:[u32],
+    distance:f32) -> u32 {
+    let count=actors.len
+    if view.len==0 || (count!=50 && count!=200 && count!=1000) || history.len<count ||
+        !(distance>=0.0 && distance<=8.0) { return 0 }
+    let size=if count==50 { 0.21f32 } else if count==200 { 0.105f32 } else { 0.0525f32 }
+    let c=view[0].camera
+    for i in 0..3 { c.eye[i]-=distance*c.forward[i] }
+    view[0].camera=c
+    let coarse=[gfx.Placement {translation:[0.0,0.0,0.0],pose:0};1000]
+    let fine=0u64
+    for i in 0..count {
+        let a=actors[i]
+        let center=a.translation
+        center[1]+=size
+        let h=gfx.projected_height(c,216,gfx.Sphere {center,radius:size})
+        if gfx.fine_detail(h,history[i]!=0,8.0,10.0) {
+            history[i]=1
+            actors[fine]=a
+            fine+=1
+        } else {
+            history[i]=0
+            coarse[i-fine]=a
+        }
+    }
+    for i in fine..count { actors[i]=coarse[i-fine] }
+    fine.to_u32()+1
+}

@@ -1,5 +1,5 @@
 // Paused-pose camera scrub. Rebuild when the scene or pose changes.
-export async function densePage(device,target,prepare,camera,close,moving) {
+export async function densePage(device,target,prepare,camera,close,moving,pixels) {
   const output=document.querySelector("output"), slider=document.querySelector("input");
   const buttons=[...document.querySelectorAll("button")];
   const scenes=[[50,50],[200,200],[1000,1000],[1000,500]];
@@ -18,6 +18,13 @@ export async function densePage(device,target,prepare,camera,close,moving) {
     document.querySelector("main p").textContent="Advance the animation or compare with a separate palette per actor.";
     buttons[4].textContent="Disable sharing";
   }
+  if (pixels) {
+    slider.parentElement.hidden=false;
+    buttons[3].hidden=true;
+    document.querySelector("h2").textContent="KayKit / Camera detail";
+    document.querySelector("main p").textContent="Move the camera back and forth. The shadow pass always uses full geometry.";
+    buttons[4].textContent="Disable LOD";
+  }
   function reject(fn,kind) {
     try { fn(); } catch (e) { if (e instanceof kind) return; throw e; }
     throw Error("Expected rejection");
@@ -27,7 +34,9 @@ export async function densePage(device,target,prepare,camera,close,moving) {
     const reuse=!moving && alternate;
     timer?.reset();
     const before=performance.now();
-    const args=reuse ? null : prepare(total,near,moving && probe ? 37+Math.round(x/.08)*11 : pose,alternate);
+    const sample=Math.round(x/.08);
+    const distance=probe ? [0,1.6,7,0.25][sample] : x*8;
+    const args=reuse ? null : prepare(total,near,moving && probe ? 37+sample*11 : pose,alternate,distance);
     const view=camera();
     if (!moving) new DataView(view.buffer,view.byteOffset).setFloat32(48,x,true);
     const ready=performance.now();
@@ -37,6 +46,7 @@ export async function densePage(device,target,prepare,camera,close,moving) {
     await device.queue.onSubmittedWorkDone();
     const done=performance.now();
     output.textContent=(moving && alternate ? "Shared poses" : reuse?"Camera only":"Full update")+" · "+(done-before).toFixed(2)+" ms";
+    if (pixels) output.textContent=(alternate?"LOD":"Full detail")+" · "+args[6].fineInstances+" fine · "+(done-before).toFixed(2)+" ms";
     if (timer) {
       reject(()=>target.redraw(view.subarray(1)),RangeError);
       if (moving) {
@@ -46,14 +56,16 @@ export async function densePage(device,target,prepare,camera,close,moving) {
         reject(()=>target.submit(...args),RangeError);
         placements.setUint32(12,slot,true);
       }
-      return timer.read(reuse,ready-before,encoded-ready,done-before,
-        moving ? [total,alternate ? Math.min(total,120) : total] : null);
+      if (pixels) reject(()=>target.submit(...args.slice(0,6),{...args[6],fineInstances:total+1}),RangeError);
+      const result=await timer.read(reuse,ready-before,encoded-ready,done-before,
+        moving ? [total,pixels || alternate ? Math.min(total,120) : total,args[6]?.fineInstances] : null);
+      return pixels ? [args[6].fineInstances,...result] : result;
     }
   }
   async function render() {
     for (const b of [...buttons,slider]) b.disabled=true;
     try {
-      await frame(count,nearby,Number(slider.value)*0.24,(moving || cached) && allow);
+      await frame(count,nearby,Number(slider.value)*(pixels ? 1 : 0.24),(moving || cached) && allow);
       cached=true;
     } catch(e) { output.textContent=e.message; cached=false; }
     finally { for (const b of [...buttons,slider]) b.disabled=false; }
@@ -61,7 +73,7 @@ export async function densePage(device,target,prepare,camera,close,moving) {
   buttons.forEach((b,i)=>b.onclick=()=>{
     if (i===4) {
       allow=!allow;
-      b.textContent=(allow?"Disable ":"Enable ")+(moving?"sharing":"reuse");
+      b.textContent=(allow?"Disable ":"Enable ")+(pixels?"LOD":moving?"sharing":"reuse");
     } else {
       if (i===5) pose+=19;
       else [count,nearby]=scenes[i];
@@ -107,7 +119,7 @@ function instrument(device) {
           beginningOfPassWriteIndex:index,endOfPassWriteIndex:index+1}} : descriptor);
         if (index) {
           const draw=pass.drawIndexed.bind(pass);
-          pass.drawIndexed=(...args)=>{draws.push(args[1]); return draw(...args);};
+          pass.drawIndexed=(...args)=>{draws.push([args[0],args[1],args[2]??0,args[4]??0]); return draw(...args);};
         } else {
           const dispatch=pass.dispatchWorkgroups.bind(pass);
           pass.dispatchWorkgroups=(...args)=>{dispatches.push(args[0]); return dispatch(...args);};
@@ -121,11 +133,15 @@ function instrument(device) {
     reset(){bytes=upload=writes=0; passes=[]; draws=[]; dispatches=[];},
     async read(reuse,prepare,encode,total,expected) {
       if (expected) {
-        const [actors,poses]=expected;
-        if (writes!==4 || draws.join("/")!==[actors,actors,1].join("/") ||
+        const [actors,poses,fine=actors]=expected;
+        const commands=[[12444,actors,0,0]];
+        if (fine) commands.push([12444,fine,0,0]);
+        if (fine<actors) commands.push([6213,actors-fine,12444,fine]);
+        commands.push([6,1,expected[2]===undefined ? 12444 : 18657,0]);
+        if (writes!==4 || JSON.stringify(draws)!==JSON.stringify(commands) ||
             dispatches.join("/")!==String(Math.ceil(3716*poses/64))) throw Error("Bad pose work");
       }
-      if(passes.join("/")!==(reuse?"4":"0/2/4") || draws.length!==(reuse?2:3)) throw Error("Unexpected commands");
+      if(passes.join("/")!==(reuse?"4":"0/2/4") || (!expected && draws.length!==(reuse?2:3))) throw Error("Unexpected commands");
       const result=[bytes,prepare,upload,encode-upload,total];
       if (!querySet) return result;
       const e=encoder();

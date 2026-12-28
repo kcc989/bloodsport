@@ -223,9 +223,11 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
     pass.setBindGroup(0, shadows ? caster : surface);
     pass.setIndexBuffer(index, "uint32");
     if (n && lod) {
-      const {fineIndices,fineInstances}=lod;
+      const actors=placed || n;
+      const fineIndices=lod.fineIndices;
+      const fineInstances=shadows && lod.fineShadows ? actors : lod.fineInstances;
       if (fineInstances) pass.drawIndexed(fineIndices,fineInstances);
-      if (fineInstances<n) pass.drawIndexed(casterCount-fineIndices,n-fineInstances,fineIndices,0,fineInstances);
+      if (fineInstances<actors) pass.drawIndexed(casterCount-fineIndices,actors-fineInstances,fineIndices,0,fineInstances);
     } else if (n && !shadows && normal) {
       let first=0;
       for(let i=0;i<ends.length;i++) {
@@ -257,7 +259,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       const n = header.getUint32(100, true);
       const placed=translated ? vertices.length/16-receivers : 0;
       if (translated) {
-        if (!compute || smooth || frames || normal || lod!==null || !n ||
+        if (!compute || smooth || frames || normal || !n ||
             !Number.isInteger(placed) || placed<=0 || placed>(capacity-n)*stride)
           throw RangeError("Invalid placement layout");
         const rows=new DataView(vertices.buffer,vertices.byteOffset,vertices.length);
@@ -292,7 +294,8 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
           constants.length !== (smooth ? 160+48*strips : 112)) throw RangeError("Invalid lighting");
       if (lod!==null && (normal || !Number.isInteger(lod.fineIndices) || lod.fineIndices<=0 ||
           lod.fineIndices>=casterCount || lod.fineIndices%3 || !Number.isInteger(lod.fineInstances) ||
-          lod.fineInstances<0 || lod.fineInstances>n)) throw RangeError("Invalid index LOD split");
+          lod.fineInstances<0 || lod.fineInstances>(placed || n) ||
+          (lod.fineShadows!==undefined && typeof lod.fineShadows!=="boolean"))) throw RangeError("Invalid index LOD split");
       if (header.getUint32(96, true) !== stride || n > capacity ||
           header.getUint32(108, true) !== joints ||
           (compute && (!(transforms instanceof Uint8Array) || transforms.length !== n*joints*48)) ||
@@ -331,7 +334,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
         pass.dispatchWorkgroups(Math.ceil(n * stride / 64));
         pass.end();
       }
-      const packet={n,ends,strips,placed,lod:lod && {fineIndices:lod.fineIndices,fineInstances:lod.fineInstances}};
+      const packet={n,ends,strips,placed,lod:lod && {fineIndices:lod.fineIndices,fineInstances:lod.fineInstances,fineShadows:lod.fineShadows}};
       if (n && header.getUint32(104,true)) render(encoder,true,packet);
       render(encoder,false,packet);
       device.queue.submit([encoder.finish()]);

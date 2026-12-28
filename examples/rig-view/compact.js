@@ -27,7 +27,8 @@ function fail(error) {
 }
 async function start() {
   const adapter=await navigator.gpu.requestAdapter();
-  const moving=new URLSearchParams(location.search).has("moving") && !live;
+  const pixels=new URLSearchParams(location.search).has("pixels") && !live;
+  const moving=pixels || new URLSearchParams(location.search).has("moving") && !live;
   const dense=moving || new URLSearchParams(location.search).has("dense") && !live;
   const timing=dense && location.search.includes("probe") && adapter.features.has("timestamp-query");
   device=await adapter.requestDevice({requiredFeatures:timing?["timestamp-query"]:[]});
@@ -59,6 +60,8 @@ async function start() {
   if (live) {
     key=app.rig_dynamic_open(data,model.length);
     if (!key) throw Error("Invalid skin envelope");
+  }
+  if (live || pixels) {
     const coarse=new Uint32Array(await (await fetch("./coarse.bin")).arrayBuffer());
     if (coarse.length!==6213) throw Error("Missing index LOD");
     list=new Uint32Array(12450+coarse.length);
@@ -76,20 +79,32 @@ async function start() {
   if (dense) {
     const {densePage}=await import("./dense.js");
     const stream=moving ? alloc(16064) : 0;
-    return densePage(device,target,(total,near,pose,share)=>{
+    const history=pixels ? alloc(4000) : 0;
+    let lastCount=0;
+    return densePage(device,target,(total,near,pose,share,distance)=>{
+      if (pixels && lastCount!==total) {
+        words(history,1000).fill(0);
+        lastCount=total;
+      }
       if (moving) {
         const count=app.rig_moving(poses,4920,curves,240,phases,120,bounds,1000,ids,1000,
-          joints,41000,weights,2000,view,1,stream,1000,total,near,pose,Number(share));
+          joints,41000,weights,2000,view,1,stream,1000,total,near,pose,Number(pixels || share));
         if (!count) throw Error("Bad placement list");
         const n=words(view+100,1)[0];
+        let lod=null;
+        if (pixels) {
+          const split=app.rig_detail(view,1,stream,count,history,count,distance);
+          if (!split || split>count+1) throw Error("Bad detail selection");
+          lod={fineIndices:12444,fineInstances:share?split-1:count,fineShadows:true};
+        }
         bytes(stream+16*count,64).set(bytes(vertices,64));
-        return [384,216,bytes(view,112),bytes(stream,16*count+64),bytes(joints,n*41*48),floats(weights,2*n)];
+        return [384,216,bytes(view,112),bytes(stream,16*count+64),bytes(joints,n*41*48),floats(weights,2*n),lod];
       }
       if (!app.rig_compact(poses,4920,curves,240,phases,120,bounds,1000,ids,1000,
           joints,41000,weights,2000,view,1,total,near,pose,1)) throw Error("Bad crowd");
       const n=words(view+100,1)[0];
       return [384,216,bytes(view,112),bytes(vertices,64),bytes(joints,n*41*48),floats(weights,2*n)];
-    },()=>bytes(view,64),close,moving);
+    },()=>bytes(view,64),close,moving,pixels);
   }
   async function frame(index,compact,phase,verify=false) {
     const [count,nearby]=cases[index];

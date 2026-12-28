@@ -42,8 +42,12 @@ if [[ ${1:-} == --dynamic ]]; then
   cp "$out"/dynamic-* "$root/$out/"
   exit
 fi
-python3 "$demo/knight.py" "--$mode"
-if [[ ${1:-} == --dense || ${1:-} == --moving ]]; then
+if [[ ${1:-} == --pixels ]]; then
+  python3 "$demo/knight.py" --morph --mixed
+else
+  python3 "$demo/knight.py" "--$mode"
+fi
+if [[ ${1:-} == --dense || ${1:-} == --moving || ${1:-} == --pixels ]]; then
   prefix=${1#--}
   RIG_MORPH=1 "$demo/native.sh" "$1" | tee "$out/$prefix-native.txt"
   python3 "$demo/check_dense.py" "$1"

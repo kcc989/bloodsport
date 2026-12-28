@@ -198,3 +198,54 @@ test "frame tail and dense XYZ streams use separate binding limits" {
     assert morph_frame_layout(3716,2,41,50,8918399) is .None
     assert morph_frame_layout(3716,2,41,1,371599) is .None
 }
+
+/// Vertical extent of a world sphere in physical pixels before viewport
+/// clipping. Assumes orthonormal axes. Near-plane intersections and invalid
+/// inputs have no usable size estimate and should retain the fine mesh.
+pub fn projected_height(c:Camera, height:u32, bounds:Sphere) -> Option<f32> {
+    let r=bounds.radius
+    if height==0 || !(r>=0.0) || !(c.up[3]>0.0) || !(c.forward[3]>0.0) { return .None }
+    let x=bounds.center[0]-c.eye[0]
+    let y=bounds.center[1]-c.eye[1]
+    let z=bounds.center[2]-c.eye[2]
+    let depth=project(c.forward,x,y,z)
+    if !(depth-r>c.forward[3]) { return .None }
+    let vertical=project(c.up,x,y,z)
+    let d=(depth-r)*(depth+r)
+    let pixels=height.to_f32()*c.up[3]*r*std.f32.sqrt(d+vertical*vertical)/d
+    if !std.f32.is_finite(pixels) { return .None }
+    .Some(pixels)
+}
+
+/// Caller retains the previous choice per stable actor ID. Enter fine at
+/// the upper threshold and leave only below the lower threshold.
+pub fn fine_detail(pixels:Option<f32>, previous:bool, lower:f32, upper:f32) -> bool {
+    let .Some(h)=pixels else { return true }
+    if !(h>=0.0 && lower>=0.0 && upper>=lower) || !std.f32.is_finite(upper) { return true }
+    if previous { h>=lower } else { h>=upper }
+}
+
+test "projected sphere height and caller-owned detail history" {
+    let c=Camera {right:[1.0,0.0,0.0,1.0],up:[0.0,1.0,0.0,2.0],
+        forward:[0.0,0.0,1.0,0.1],eye:[0.0,0.0,0.0,100.0]}
+    let sphere=Sphere {center:[0.0,0.0,5.0],radius:3.0}
+    let .Some(h)=projected_height(c,100,sphere) else { assert false
+        return }
+    assert h==150.0
+    sphere.center[1]=3.0
+    if projected_height(c,100,sphere) is .Some(v) { assert v==187.5 } else { assert false }
+    sphere.center[2]=3.0
+    assert projected_height(c,100,sphere) is .None
+    assert fine_detail(.None,false,8.0,10.0)
+    assert fine_detail(.Some(1.0),false,10.0,8.0)
+    let fine=true
+    for size in [8.0f32,8.1,9.9,8.0] {
+        fine=fine_detail(.Some(size),fine,8.0,10.0)
+        assert fine
+    }
+    for size in [7.9f32,8.0,9.9,8.1] {
+        fine=fine_detail(.Some(size),fine,8.0,10.0)
+        assert !fine
+    }
+    assert fine_detail(.Some(10.0),fine,8.0,10.0)
+}
