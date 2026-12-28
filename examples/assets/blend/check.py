@@ -12,7 +12,8 @@ import numpy as np
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
-lit = "--lit" in sys.argv
+mapped = "--mapped" in sys.argv
+lit = 2 if mapped else int("--lit" in sys.argv)
 web = Path("web")
 doc = json.loads(Path("CompareAlphaCoverage.gltf").read_bytes())
 bin_data = Path("CompareAlphaCoverage.bin").read_bytes()
@@ -25,7 +26,23 @@ doc["meshes"][6]["primitives"][0]["material"]=4
 for i,factor in zip((0,2,3,4),([.25,.45,.9,0],[.3,1,.1,1],[1,.06,.15,.72],[.04,.55,1,.64])):
     doc["materials"][i]["pbrMetallicRoughness"]["baseColorFactor"]=factor
 original = deepcopy(doc)
-if lit:
+atlas = tex
+if mapped:
+    orm = np.array(Image.open("FurORM.jpg").convert("RGBA"))
+    normal = np.array(Image.open("FurNormal.png").convert("RGBA"))
+    glow = np.array(Image.open("FurEmissive.jpg").convert("RGBA"))
+    atlas = np.zeros((2048,2048,4),np.uint8)
+    atlas[:1024,:1024] = tex
+    atlas[:1024,1024:] = orm
+    atlas[1024:,:1024] = normal
+    atlas[1024:1536,1024:1536] = glow
+    # Preserve the authored channels and vary factors on the duplicate.
+    duplicate = doc["materials"][4]
+    duplicate["pbrMetallicRoughness"].update(metallicFactor=.9,roughnessFactor=.9)
+    duplicate["normalTexture"]["scale"] = .45
+    duplicate["occlusionTexture"]["strength"] = .35
+    duplicate["emissiveFactor"] = [.015,.05,.18]
+elif lit:
     # Author factor-only variants, retaining the original base map and alpha modes.
     for i,metal,rough in [(0,0,.65),(2,.2,.7),(3,.5,.55),(4,.85,.8)]:
         m = doc["materials"][i]
@@ -38,15 +55,15 @@ if lit:
             m["emissiveFactor"] = [.01,.03,.12]
 json_data = json.dumps(doc).encode()
 (web/"cards.json").write_bytes(json_data)
-(web/"cards.rgba").write_bytes(tex.tobytes())
+(web/"cards.rgba").write_bytes(atlas.tobytes())
 plan = c.CDLL("./libreader.so").blend_plan
 plan.argtypes = [c.c_void_p,c.c_size_t]*3+[c.c_uint]*2+[c.c_void_p,c.c_size_t]*2
 host = c.CDLL("./sample.so")
 host.draw_blend.argtypes = [c.c_void_p,c.c_void_p,c.c_uint,c.c_char_p,c.c_char_p,c.c_void_p]
 host.draw_blend.restype = host.end_colors.restype = None
 ops = np.zeros((26,8),np.uint32)
-data = np.zeros(256+tex.size,np.uint8)
-data[256:] = tex.ravel()
+data = np.zeros(320+atlas.size,np.uint8)
+data[320:] = atlas.ravel()
 common = (web/"card.wgsl").read_bytes()
 shaders = [common+(web/(s+".wgsl")).read_bytes() for s in ("solid","over")]
 
@@ -54,23 +71,40 @@ shaders = [common+(web/(s+".wgsl")).read_bytes() for s in ("solid","over")]
 def prepare(order,premul,source=json_data):
     ids = np.array(order,np.uint32)
     return plan(source,len(source),bin_data,len(bin_data),ids.ctypes.data,len(ids),premul,lit,
-                data.ctypes.data,64,ops.ctypes.data,26)
+                data.ctypes.data,80,ops.ctypes.data,26)
 
 
-def shade(rgb,material):
-    # Isotropic GGX for N=V=(0,0,1), L=(.6,0,.8). N.H squared is .9.
+def shade(rgb,material,u,v):
     pbr = material["pbrMetallicRoughness"]
     metal = pbr.get("metallicFactor",1.)
-    a2 = max(.0025,pbr.get("roughnessFactor",1.)**2)**2
-    d = a2/(np.pi*(.1+.9*a2)**2)
-    g = 1.6/(.8+np.sqrt(.64+.36*a2))
+    rough = pbr.get("roughnessFactor",1.)
+    emission = np.array(material.get("emissiveFactor",[0,0,0]))
+    ao,nl,nv,nh2 = 1.,.8,1.,.9
+    if mapped:
+        # Sample original images independently of the GPU atlas layout.
+        x,y = (u*1024).astype(int),(v*1024).astype(int)
+        packed = orm[y,x,:3]/255
+        metal *= packed[:,2:3]
+        rough *= packed[:,1:2]
+        ao = 1+(packed[:,0:1]-1)*material["occlusionTexture"].get("strength",1)
+        g = glow[(v*512).astype(int),(u*512).astype(int),:3]/255
+        emission = emission*np.where(g<=.04045,g/12.92,((g+.055)/1.055)**2.4)
+        n = normal[y,x,:3]/127.5-1
+        n[:,:2] *= np.array([1,-1])*material["normalTexture"].get("scale",1)
+        n /= np.linalg.norm(n,axis=1,keepdims=True)
+        nl = np.maximum(0,n@np.array([[.48],[.36],[.8]]))
+        nv = n[:,2:3]
+        nh2 = ((nl+nv)**2)/3.6
+    a2 = np.maximum(.0025,rough**2)**2
+    d = a2/(np.pi*(1+nh2*(a2-1))**2)
+    def smith(c):
+        return 2*c/(c+np.sqrt(c*c+(1-c*c)*a2))
     f0 = .04*(1-metal)+rgb*metal
     fresnel = f0+(1-f0)*(1-np.sqrt(.9))**5
-    specular = fresnel*d*g/4
-    diffuse = .8*(1-fresnel)*(1-metal)*rgb/np.pi
-    result = ((specular+diffuse)*[2,1.7,1.4]+rgb*[.12,.15,.2]
-              +material.get("emissiveFactor",[0,0,0]))
-    assert result.min()>=0 and result.max()<=1
+    specular = fresnel*d*smith(nl)*smith(nv)/(4*nv)
+    diffuse = nl*(1-fresnel)*(1-metal)*rgb/np.pi
+    result = (specular+diffuse)*[2,1.7,1.4]+rgb*[.12,.15,.2]*ao+emission
+    assert result.min()>=0 and result.max()<=1, result.max()
     return result
 
 
@@ -90,7 +124,7 @@ def reference(order):
         pixel[:,:3] = np.where(rgb<=.04045,rgb/12.92,((rgb+.055)/1.055)**2.4)
         pixel *= factor
         if lit:
-            pixel[:,:3] = shade(pixel[:,:3],material)
+            pixel[:,:3] = shade(pixel[:,:3],material,u[hit],v[hit])
         mode = material.get("alphaMode","OPAQUE")
         if mode=="BLEND":
             a = pixel[:,3:]
@@ -109,7 +143,14 @@ def reference(order):
 for bad in ([2],[2,2],[0,3],[4,3],[2,3,2]):
     assert not prepare(bad,0)
 assert not prepare([2,3],2)
-if lit:
+if mapped:
+    for key,patch in [("normalTexture",{"texCoord":1}),
+                      ("occlusionTexture",{"index":1}),
+                      ("emissiveTexture",{"extensions":{"KHR_texture_transform":{"offset":[.1,0]}}})]:
+        bad = deepcopy(doc)
+        bad["materials"][3][key].update(patch)
+        assert not prepare([2,3],0,json.dumps(bad).encode())
+elif lit:
     for key in ["normalTexture","occlusionTexture","emissiveTexture","metallicRoughnessTexture"]:
         bad = deepcopy(doc)
         src,dst = original["materials"][3],bad["materials"][3]
@@ -131,6 +172,12 @@ for i in range(4):
     assert error.max()<=3 and error.mean()<.5
     (web/f"{i}.native").write_bytes(image.tobytes())
     (web/f"{i}.expected").write_bytes(expected.tobytes())
+    # The runner exercises unlit first. Lighting must never change coverage.
+    alpha = Path(f"{i}.alpha")
+    if lit:
+        assert image[:,:,3].tobytes()==alpha.read_bytes()
+    else:
+        alpha.write_bytes(image[:,:,3].tobytes())
     frames.append(image)
 host.end_colors()
 change = np.any(frames[0][:,:,:3]!=frames[1][:,:,:3],axis=2)

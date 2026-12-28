@@ -40,7 +40,7 @@ std::vector<uint8_t> encode(const Bake& cfg, const float* xyz, size_t n,
 }
 
 uint64_t rebuild(const uint8_t* bytes, size_t size, uint64_t old,
-                 const Blocker* replacement, size_t replacementCount, int budget = 64, bool selective = false, const Window* window = nullptr) {
+                 const Blocker* replacement, size_t replacementCount, int budget = 64, bool selective = false, const Window* window = nullptr, bool heights = false) {
     if (!bytes || size < header || size > limit) return 0;
     size_t pos = 0;
     auto word = [&]() {
@@ -60,6 +60,7 @@ uint64_t rebuild(const uint8_t* bytes, size_t size, uint64_t old,
     const size_t n = word(), ni = word(), count = word(), boxCount = word();
     if (n > 49152 || ni > 49152 || count > 256 || boxCount > 256 ||
         size != header + (kind == tagged ? (ni/3)*4 : 0) + (n+ni)*4 + count*40 + boxCount*24) return 0;
+    if (heights && (kind!=tagged || count || boxCount)) return 0;
     const Bake cfg{scalar(), scalar(), scalar(), word(), word(), word(), word()};
     std::vector<float> xyz(n);
     std::vector<uint32_t> indices(ni);
@@ -75,7 +76,7 @@ uint64_t rebuild(const uint8_t* bytes, size_t size, uint64_t old,
         v = {uint16_t(packed), uint16_t(packed >> 16)};
     }
     return construct(&cfg, xyz.data(), n, indices.data(), ni, links.data(), count,
-                     old && !window ? replacement : boxes.data(), old && !window ? replacementCount : boxCount, old, surfaces.empty() ? nullptr : surfaces.data(), budget, selective, window);
+                     old && !window ? replacement : boxes.data(), old && !window ? replacementCount : boxCount, old, surfaces.empty() ? nullptr : surfaces.data(), budget, selective, window, heights);
 }
 }
 
@@ -143,4 +144,10 @@ extern "C" uint64_t bs_detour_window(uint64_t key, const uint8_t* bytes, size_t 
         recipe=slot->mesh->recipe;
     }
     return rebuild(recipe.data(),recipe.size(),key,nullptr,0,int(changes),false,&window);
+} catch (...) { return 0; }
+
+extern "C" uint64_t bs_detour_heights(uint64_t key, const uint8_t* bytes, size_t size,
+    uint32_t budget) noexcept try {
+    if (!key || budget>64) return 0;
+    return rebuild(bytes,size,key,nullptr,0,int(budget),false,nullptr,true);
 } catch (...) { return 0; }

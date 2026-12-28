@@ -18,6 +18,7 @@ pub struct Grid {
 pub const MAX_SIDE: u32 = 64
 
 pub extern service Detour {
+    fn heights(key:u64,bytes:[u8],budget:u32) -> u64 = "bs_detour_heights"
     fn window(key:u64,bytes:[u8],cells:[TileCoord],changes:u32) -> u64 = "bs_detour_window"
     fn areas(key:u64,closed:[u32]) -> u64 = "bs_detour_areas"
     fn passage(key: u64, id: i32, mut out: [Passage]) -> i32 = "bs_detour_passage"
@@ -599,6 +600,14 @@ pub fn restore_tiles(bytes:[u8],cells:[TileCoord],changes:u32) -> Option<Mesh> n
 pub fn Mesh.stream(m:Mesh,cells:[TileCoord],changes:u32) -> Option<Mesh> needs {Detour} {
     let empty:Vec<u8>=[]
     let key=Detour.window(m.key,empty,cells,changes)
+    if key==0 {return .None}
+    .Some(Mesh {key})
+}
+
+/// Replace vertex heights in a fully resident BSN2 recipe. The grid, global
+/// bounds, indices and tags must match. Success retires every old corridor.
+pub fn Mesh.replace_heights(m:Mesh,bytes:[u8],budget:u32) -> Option<Mesh> needs {Detour} {
+    let key=Detour.heights(m.key,bytes,budget)
     if key==0 {return .None}
     .Some(Mesh {key})
 }

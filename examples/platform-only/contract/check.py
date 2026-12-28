@@ -35,5 +35,15 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
         page.evaluate("probe.finish()")
         assert not errors,errors
         print("Chromium text, wheel, chord and controller passed")
+        downloads=[]
+        page.on("download",lambda download: downloads.append(download))
+        page.evaluate("async()=>await (await import('./grants.js')).grants()")
+        for action,status in [("staleRead",-4),("frozen",-4),("select",3),("replace",-8),
+                              ("revoked",-5),("beforeClose",-8),("afterClose",-4),("success",3)]:
+            page.evaluate("name=>{window.action=name;window.result=null}",action)
+            page.get_by_text("Grant",exact=True).click()
+            assert page.evaluate("window.result")==status,action
+        assert not downloads and not errors,errors
+        print("Gesture refusal, drop, cancellation and commit outcomes passed")
         browser.close()
     server.shutdown()

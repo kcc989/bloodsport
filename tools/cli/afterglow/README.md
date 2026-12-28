@@ -1,5 +1,8 @@
 # Diagnose Afterglow from recorded observations
 
+[Record a live jump](LIVE.md) in SDL or Chromium with focused start and
+stop controls, then replay the resulting tape.
+
 Try [custom input tapes](TAPES.md) for held actions, selected frames and
 exact fresh replay on the same build.
 

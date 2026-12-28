@@ -240,6 +240,7 @@ for(const id of ["load","inspect"])document.querySelector("#"+id).onchange=async
   }
   status.textContent="Invalid or oversized file. Session unchanged.";
 };
+document.addEventListener("freeze",()=>{resetSave();report.textContent=""});
 window.addEventListener("pagehide",e=>{
   if(e.persisted){resetSave();report.textContent=""}
   if(!e.persisted){exporter.close();generation++;for(const w of worlds)w.detach();api.blood_free(base,size)}

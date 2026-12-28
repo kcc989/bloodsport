@@ -183,9 +183,54 @@ namespace {
 std::vector<uint8_t> encode(const Bake&, const float*, size_t, const uint32_t*, size_t,
                             const Link*, size_t, const Blocker*, size_t, const Surface*);
 
+// Only vertical edits on a fixed tagged grid. Compare the actual recipe
+// bytes so callers cannot accidentally understate the affected region.
+bool invalidateHeights(TileSet& prior, const std::vector<uint8_t>& before,
+    const std::vector<uint8_t>& after, const Bake& cfg, const float* xyz,
+    size_t n, const uint32_t* indices, size_t ni, const float* low,
+    const float* high, int w, int h, int budget) {
+    if (prior.size()!=size_t(w*h) || before.size()!=after.size() ||
+        !std::equal(before.begin(),before.begin()+48,after.begin()) ||
+        !std::equal(before.begin()+48+4*n,before.end(),after.begin()+48+4*n)) return false;
+    for (auto& tile : prior) if (!tile) return false;
+    std::vector<bool> changed(n/3);
+    float bottom=8192, top=-8192;
+    for (size_t i=0; i<n; i+=3) {
+        const size_t at=48+4*i;
+        if (std::memcmp(&before[at],&after[at],4) ||
+            std::memcmp(&before[at+8],&after[at+8],4)) return false;
+        changed[i/3]=std::memcmp(&before[at+4],&after[at+4],4)!=0;
+        uint32_t bits=0;
+        for (int j=0; j<4; ++j) bits |= uint32_t(before[at+4+j]) << (8*j);
+        float y;
+        std::memcpy(&y,&bits,4);
+        bottom=std::min(bottom,y);
+        top=std::max(top,y);
+    }
+    if (bottom!=low[1] || top!=high[1]) return false;
+    const double side=double(cfg.cell)*cfg.tile, pad=double(cfg.cell)*(cfg.radius+5);
+    for (size_t i=0; i<ni; i+=3) {
+        auto a=indices[i], b=indices[i+1], c=indices[i+2];
+        if (!changed[a] && !changed[b] && !changed[c]) continue;
+        auto overlaps=[&](int axis,int cell) {
+            const auto u=xyz[3*a+axis], v=xyz[3*b+axis], t=xyz[3*c+axis];
+            return std::max({u,v,t})>=low[axis]+cell*side-pad &&
+                   std::min({u,v,t})<=low[axis]+(cell+1)*side+pad;
+        };
+        for (int z=0; z<h; ++z) for (int x=0; x<w; ++x) {
+            auto& tile=prior[z*w+x];
+            if (tile && overlaps(0,x) && overlaps(2,z)) {
+                if (--budget<0) return false;
+                tile.reset();
+            }
+        }
+    }
+    return true;
+}
+
 uint64_t construct(const Bake* cfg, const float* xyz, size_t n,
     const uint32_t* indices, size_t ni, const Link* links, size_t count,
-    const Blocker* boxes, size_t boxCount, uint64_t old, const Surface* surfaces = nullptr, int budget = 64, bool selective = false, const Window* window = nullptr) noexcept try {
+    const Blocker* boxes, size_t boxCount, uint64_t old, const Surface* surfaces = nullptr, int budget = 64, bool selective = false, const Window* window = nullptr, bool heights = false) noexcept try {
     if (boxCount > 256 || (boxCount && !boxes)) return 0;
     for (size_t i = 0; i < boxCount; ++i) {
         auto lo = boxes[i].low, hi = boxes[i].high;
@@ -253,11 +298,17 @@ uint64_t construct(const Bake* cfg, const float* xyz, size_t n,
     params.maxPolys = 4096;
     if (dtStatusFailed(owner->mesh.init(&params))) return 0;
     TileSet prior;
+    std::vector<uint8_t> before;
+    if (heights && (!old || !surfaces || count || boxCount || window)) return 0;
     if (old) {
         std::lock_guard<std::mutex> lock(gate);
         auto slot = lookup(old);
         if (!slot) return 0;
         prior = slot->mesh->cache;
+        if (heights) {
+            if (slot->mesh->closed) return 0;
+            before=slot->mesh->recipe;
+        }
     }
     // Keep grid indexing stable even across evictions and empty Recast
     // cells. A null entry is inactive, a cached empty cell is resident.
@@ -279,6 +330,8 @@ uint64_t construct(const Bake* cfg, const float* xyz, size_t n,
         for (size_t i=0; i<size_t(w*h); ++i)
             active[i]=prior.empty() || (i<prior.size() && prior[i]);
     }
+    owner->recipe = encode(*cfg, xyz, n, indices, ni, links, count, boxes, boxCount, surfaces);
+    if (heights && !invalidateHeights(prior,before,owner->recipe,*cfg,xyz,n,indices,ni,low,high,w,h,budget)) return 0;
     int polygons = 0;
     for (int z = 0; z < h; ++z)
         for (int x = 0; x < w; ++x) {
@@ -286,7 +339,6 @@ uint64_t construct(const Bake* cfg, const float* xyz, size_t n,
             if (!add_tile(*owner, *cfg, xyz, int(n/3), tris, c, x, z, low, high, polygons, boxes, boxCount, prior, surfaces, permissions, budget)) return 0;
         }
     if (!polygons || !connected(owner->mesh, ids) || !owner->prepare(polygons+int(count))) return 0;
-    owner->recipe = encode(*cfg, xyz, n, indices, ni, links, count, boxes, boxCount, surfaces);
     if (!old) return retain(std::move(owner));
     // Recheck the generation after the off-lock bake. Close or another update
     // may have won. The old mesh is destroyed after releasing the mutex.

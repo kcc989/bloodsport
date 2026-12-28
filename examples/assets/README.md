@@ -492,9 +492,9 @@ come last.
 
 ![Lit fur cards with reversed order on the right](blend/lit-blend.png)
 
-The lit fixture keeps the fur base texture and alpha modes. It explicitly
+The factor-only lit fixture keeps the fur base texture and alpha modes. It explicitly
 removes the remaining maps from the source JSON and authors distinct
-metallic, roughness and emissive factors before glTF import. The lit plan
+metallic, roughness and emissive factors before glTF import. That variant
 rejects normal, metallic-roughness, emissive and occlusion textures, along
 with nonidentity base UV transforms. The unlit option remains available
 for base color alone. Both paths use the example's nearest sampling policy.
@@ -504,6 +504,40 @@ The independent CPU lighting and source-over reference differed by at most
 one byte per channel. Reversing order changed 9,385 pixels. The reference
 checks that this fixture's radiance fits linear RGBA8. Brighter HDR scenes
 need a higher range target to avoid clipping before blending.
+
+### Packed channels on transparent panels
+
+The third capture, `target/mapped-blend.png`, uses all four CC0 fur maps
+from CompareAlphaCoverage. For offline runs, put `FurNormal.png`,
+`FurORM.jpg` and `FurEmissive.jpg` alongside the three cutout files in
+`target/assets/mask/`. The runner checks the [additional hashes](blend/textures.sha256)
+before decoding. Only the test runner fetches missing files.
+
+![Mapped fur with caller-controlled layer order](blend/mapped-blend.png)
+
+The mapped variant keeps the source channel references, modifies base tints
+and varies material factors on the second transparent layer. It requires
+identity UV0 and repeat addressing on all channels, with the same texture
+index for metallic-roughness and occlusion. Tests reject a changed UV set,
+a mismatched AO image and an independent emissive offset.
+
+A single 2048² RGBA8 atlas (16 MiB) fits the command binding budget. Base,
+ORM and tangent-space normal each occupy a 1024² tile. Emission occupies
+512² in the last tile. Integer level-zero loads avoid boundary filtering.
+This layout needs new padding and mip rules before using filtered sampling.
+
+* Decode sRGB only on base and emissive RGB. Keep coverage linear.
+* Apply ORM red to ambient using occlusion strength. Multiply roughness by
+  green and metallic by blue. Apply emission before alpha multiplication.
+* Scale tangent-space XY and normalize. The front-facing cards have U right
+  and V down, so the bitangent is negative Y. The angled light tests both axes.
+
+The independent reference samples the original images directly. It checks
+each pixel against GGX lighting, stored depth and ordered source-over.
+All lit runs also compare native alpha bytes with the unlit capture.
+The four mapped frames matched byte for byte across the CPU reference,
+native wgpu and Chromium SwiftShader. Reversing the two blended draws
+changed 9,091 pixels.
 
 This single-sample example uses public graphics commands. It provides no
 transparent shadows, automatic sorting or intersecting surface solution.
