@@ -120,3 +120,17 @@ check.py exercises the live controls in Chromium and also renders a
 All 65,610 float32 words matched the native shared library exactly, including
 the 37-frame final block. One run took 13.6 ms of offline rendering time.
 This measures throughput, without asserting an end-to-end latency bound.
+
+### Direct sound and echo
+
+While playing live, move **Occlusion** from zero to one. The caller's
+slider value fades the direct path over one 128-frame block. The separate
+send still feeds the ping-pong delay, so at full occlusion you can hear
+only the echo when its mix is nonzero. Use `--echo 0` to isolate direct
+attenuation. The filter processes the direct bus before the final blend.
+The barrier changes navigation only. The sample keeps occlusion under
+manual control so an application can substitute its own visibility model.
+
+The worklet check sends occlusion values 0, 1 and 0.25 at the three
+scheduled poses. In Chromium 156 every float32 word still matched the
+native block renderer, with a 37-frame final block.

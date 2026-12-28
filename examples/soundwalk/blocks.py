@@ -13,6 +13,8 @@ def check_blocks(page):
         {at:4096,...parameters(data.scenes[2].points,[10,3])},
         {at:16384,...parameters([...data.scenes[1].points].reverse(),[0,8])}
       ];
+      changes[1].config[8]=1;
+      changes[2].config[8]=.25;
       const node=await processor(ctx,changes[0],0,changes.slice(1),new Uint8Array(source.buffer));
       node.connect(ctx.destination);
       const start=performance.now();
@@ -41,14 +43,14 @@ def check_blocks(page):
     try:
         for at in range(0,n,128):
             if at in changes:
-                cfg = (c.c_float*8)(*changes[at]["config"])
+                cfg = (c.c_float*9)(*changes[at]["config"])
                 route = (c.c_float*65)(*changes[at]["route"])
-            count = step(handle,dry,len(dry),cfg,8,route,65,at,out,256)
+            count = step(handle,dry,len(dry),cfg,9,route,65,at,out,256)
             assert count == min(n-at,128)
             expected.extend(c.cast(out,c.POINTER(c.c_uint32))[:2*count])
     finally:
         lib.bs_walk_close(handle)
-    assert not step(handle,dry,len(dry),cfg,8,route,65,0,out,256)
+    assert not step(handle,dry,len(dry),cfg,9,route,65,0,out,256)
     actual = result["words"]
     assert actual == expected, sum(a!=b for a,b in zip(actual,expected))
     print(f"{2*n} identical float words in {result['elapsed']:.2f} ms of offline rendering")
@@ -56,6 +58,9 @@ def check_blocks(page):
     page.wait_for_function("live?.node && !$('live').disabled", timeout=5000)
     page.evaluate("window.previousURL=audio.src")
     page.locator("svg").click(position={"x":100,"y":60})
+    page.locator("#occlusion").focus()
+    page.keyboard.press("End")
+    assert page.evaluate("$('occlusion').valueAsNumber===1")
     page.get_by_role("button",name="Direct").click()
     page.get_by_label("Reverse route").uncheck()
     page.wait_for_function("live && !live.busy && !live.next && live.at>192000", timeout=5000)

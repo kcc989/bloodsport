@@ -1,0 +1,50 @@
+namespace bloodsport.audio
+
+/// Keep one per source. The caller supplies the listener and both destinations.
+@derive(Copy)
+pub struct SpatialSend {
+    priv dry_l: f32 = 0.0
+    priv dry_r: f32 = 0.0
+    priv wet_l: f32 = 0.0
+    priv wet_r: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct Routing {
+    pub occlusion: f32 = 0.0
+    pub direct: f32 = 1.0
+    pub send: f32 = 0.0
+}
+
+/// Add a mono block to independent direct and effect buses. Ramp from the
+/// previous gains to the new ones over the supplied frames. Occlusion affects
+/// direct sound only. A caller can attenuate the send separately.
+pub fn SpatialSend.mix(mut s: SpatialSend, listener: Listener, source: Emitter, routing: Routing, mono: [f32], mut dry: audio.Buffer, mut effects: audio.Buffer) -> Option<StereoGain> {
+    let n=mono.len()
+    if n==0 || dry.samples.len()!=2*n || effects.samples.len()!=2*n { return .None }
+    if dry.sample_rate==0 || dry.sample_rate!=effects.sample_rate { return .None }
+    if !(routing.direct>=0.0 && routing.direct<=1.0 && routing.send>=0.0 && routing.send<=1.0 &&
+         routing.occlusion>=0.0 && routing.occlusion<=1.0) { return .None }
+    let .Some(g)=gain_at(listener,source) else { return .None }
+    for sample in mono { if !(sample.abs()<=1.0) { return .None } }
+    let scale=routing.direct*(1.0-routing.occlusion)
+    let dl=g.left*scale
+    let dr=g.right*scale
+    let wl=g.left*routing.send
+    let wr=g.right*routing.send
+    for i in 0..n {
+        let phase=(i+1).to_f32()/n.to_f32()
+        let before=1.0-phase
+        dry.samples[2*i]+=mono[i]*(before*s.dry_l+phase*dl)
+        dry.samples[2*i+1]+=mono[i]*(before*s.dry_r+phase*dr)
+        effects.samples[2*i]+=mono[i]*(before*s.wet_l+phase*wl)
+        effects.samples[2*i+1]+=mono[i]*(before*s.wet_r+phase*wr)
+    }
+    s.dry_l=dl
+    s.dry_r=dr
+    s.wet_l=wl
+    s.wet_r=wr
+    .Some(g)
+}
+
+pub fn spatial_send() -> SpatialSend { SpatialSend {} }

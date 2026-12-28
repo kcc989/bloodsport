@@ -14,17 +14,21 @@ priv struct Playback {
     delay: bloodsport.audio.Delay
     filter: bloodsport.audio.BusFilter
     bus: audio.Buffer
+    effects: audio.Buffer
+    mono: Vec<f32>
+    source: bloodsport.audio.SpatialSend
 }
 
 priv fn prepare() -> Option<Playback> {
     let .Some(delay) = bloodsport.audio.delay(145.0,0.3) else { return .None }
     let .Some(filter) = bloodsport.audio.bus_filter(48000,.LowPass,8000.0,0.707) else { return .None }
     let bus = audio.Buffer.silent(48000,128)
-    .Some(Playback { delay:move delay, filter:move filter, bus:move bus })
+    .Some(Playback { delay:move delay, filter:move filter, bus:move bus,
+        effects:audio.Buffer.silent(48000,128),mono:Vec.filled(128,0.0),source:bloodsport.audio.spatial_send() })
 }
 
 priv fn quantum(mut state: Playback, samples: [f32], cfg: [f32], meta: [f32], at: u64, mut pcm: [f32]) -> u64 {
-    if cfg.len() != 8 || meta.len() < 5 || samples.len()%2 != 0 || !(cfg[7] >= 0.0 && cfg[7] <= 1.0) { return 0 }
+    if (cfg.len() != 8 && cfg.len() != 9) || meta.len() < 5 || samples.len()%2 != 0 || !(cfg[7] >= 0.0 && cfg[7] <= 1.0) { return 0 }
     let frames = samples.len()/2
     if at >= frames { return 0 }
     let count = std.num.min(128u64,frames-at)
@@ -48,15 +52,22 @@ priv fn quantum(mut state: Playback, samples: [f32], cfg: [f32], meta: [f32], at
     let phase = (along-start)/std.num.max(0.00001,span(p,q))
     let pos = bloodsport.audio.Position { x: p.x+phase*(q.x-p.x), z: p.z+phase*(q.z-p.z) }
     let emitter = bloodsport.audio.Emitter { position:pos, reference_distance:2.0 }
-    let .Some(gain) = bloodsport.audio.gain_at(ear,emitter) else { return 0 }
+    let blocked: f32 = if cfg.len()==9 { cfg[8] } else { 0.0 }
+    let routing = bloodsport.audio.Routing { occlusion:blocked, send:1.0 }
     for j in 0..128 {
-        let sample: f32 = if j < count { (samples[2*(at+j)]+samples[2*(at+j)+1])*0.25 } else { 0.0 }
-        state.bus.samples[2*j] = sample*gain.left
-        state.bus.samples[2*j+1] = sample*gain.right
+        state.mono[j] = if j < count { (samples[2*(at+j)]+samples[2*(at+j)+1])*0.25 } else { 0.0 }
     }
+    for i in 0..256 {
+        state.bus.samples[i]=0.0
+        state.effects.samples[i]=0.0
+    }
+    let .Some(gain) = state.source.mix(ear,emitter,routing,state.mono,mut state.bus,mut state.effects) else { return 0 }
     let hz = 1800.0 + 4000.0*(gain.left+gain.right)
-    if !state.filter.tune(hz,0.707) || !state.filter.process(mut state.bus,1.0) || !state.delay.process(mut state.bus,cfg[7]) { return 0 }
-    for j in 0..count*2 { pcm[j] = audio.clamp_f32(state.bus.samples[j],-1.0,1.0) }
+    if !state.filter.tune(hz,0.707) || !state.filter.process(mut state.bus,1.0) || !state.delay.process(mut state.effects,1.0) { return 0 }
+    for j in 0..count*2 {
+        let sum=state.bus.samples[j]*(1.0-cfg[7])+state.effects.samples[j]*cfg[7]
+        pcm[j]=audio.clamp_f32(sum,-1.0,1.0)
+    }
     count
 }
 
