@@ -2,7 +2,17 @@ namespace runner_save
 
 pub enum Error { DestinationRequired,InvalidRecording,Unavailable,InvalidPath,Exists,Denied,Failed }
 
-priv fn reject(reason:platform.SaveError) fails { Error } {
+priv fn reject(reason:platform.SaveError) needs { std.sys.Stdio } fails { std.sys.IoError,Error } {
+    let message = match reason {
+        .Unsupported => "Create-only publication is unavailable on this host or filesystem."
+        .Exists => "Exists. Destination unchanged. Choose a new filename."
+        .Invalid => "Choose an absolute path with no dot segments."
+        .Missing => "The parent directory does not exist."
+        .Denied => "Permission denied or a path component is a link."
+        .Busy => "All output slots are in use."
+        _ => "The recording could not be saved."
+    }
+    std.sys.Stdio.write_err_bytes("$message\n")?
     match reason {
         .Unsupported => fail Error.Unavailable
         .Exists => fail Error.Exists
@@ -19,10 +29,11 @@ pub fn main() needs { std.sys.Stdio,std.sys.Env } fails { std.sys.IoError,Error 
     let input_bytes = std.sys.Stdio.read_all_bytes(16401)?
     let n = input_bytes.view_of().len()
     if n>16400 || input.rebase_recording(mut input_bytes.slice_mut(0u64,n),0u64) is .None {
+        std.sys.Stdio.write_err_bytes("Expected a valid BSIR recording with at most 512 events.\n")?
         fail Error.InvalidRecording
     }
     provide { platform_native.SavePicker,platform_native.SaveOutput } {
-        if !platform_native.export_routes().create_new { fail Error.Unavailable }
+        if !platform_native.export_routes().create_new { reject(.Unsupported)?; return }
         match platform_native.select_new(args[0].view_of()) {
             .Selected { target } => {
                 match platform_native.save_new(move target,input_bytes.view_of()) {

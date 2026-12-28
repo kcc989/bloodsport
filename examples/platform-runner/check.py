@@ -111,7 +111,10 @@ def verify_exports(page,recording,raw):
         assert struct.unpack_from("<Q",saved,i)[0]==struct.unpack_from("<Q",raw,i)[0]-first
         assert saved[i+8:i+32]==raw[i+8:i+32]
     for path,data in [(target,recording),("relative.bsir",raw),(target.with_name("bad"),raw[:-1])]:
-        assert sp.run(["./save",path],input=data,capture_output=True).returncode!=0
+        rejected=sp.run(["./save",path],input=data,capture_output=True)
+        assert rejected.returncode!=0
+        if path==target:
+            assert b"Destination unchanged" in rejected.stderr
     assert target.read_bytes()==saved and not Path("relative.bsir").exists() and not Path("bad").exists()
     duplicate=target.with_name("again.bsir")
     sp.run(["./save",duplicate],input=recording,check=True)
