@@ -19,6 +19,7 @@ Workspace {
         "examples/physics",
         "examples/platform-only",
         "examples/platformer",
+        "examples/skin",
         "extras/action",
         "extras/clock",
         "extras/replay",

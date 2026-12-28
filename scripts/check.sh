@@ -10,6 +10,7 @@ packages/audio/extract.sh | cmp - packages/audio/region.blood
 packages/nav/build.sh
 mkdir -p target
 "$blood" check
+python3 scripts/check-web-manifests.py
 # Keep Cargo and display servers optional. Typecheck the whole registry above.
 "$blood" test backends/{bloodshot-core,headless,platform-web} \
     examples/{animation,audio,courier,custom-world,draw,hello,mesh,nav,platformer} extras \
