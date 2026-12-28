@@ -741,6 +741,59 @@ run had no transport timestamps, so its specific cause remains unknown.
 These tests measure software timing on a shared host. They provide no
 physical output latency or real-time guarantees.
 
+### Isolating the PCM producer
+
+Run `python3 examples/lockgate/isolation.py --repeat 4` after the build.
+Every stream starts a fresh 200-body simulation worker with 16,384
+additional Detour searches. Each result must match all 18 fields of the
+saved browser replay. Order alternates between pumping on the page
+and starting a second dedicated worker. Both use the same 960-frame
+producer, fixed queue cap and silent AudioContext. The worker gets a
+copy of the native clip once. It assembles each stereo block on demand,
+inserting single-frame transients and a unique right-channel sequence
+number. A separate audio worklet compares the output to the Python
+reference. This tests streaming a resident asset. It does not include
+network decoding or a live simulation-to-mixer control feed.
+
+Each stream schedules a distinct 960-frame block in the future, cancels
+it while waiting for room, checks the discard count and restarts. During
+stressed runs, submissions 25, 49, 73, 97 and 121 trigger synchronous
+Rapier, navigation and canvas work on the page for at least 110 ms each.
+The worker sends six progress messages including the simulation launch.
+Only PCM and consumption reports travel directly between producer and
+worklet. The page can receive a progress message later than submission.
+
+Linux, Chromium 156, four three-second streams per row. Queue is mean
+reserved time immediately after a push, including in-flight blocks.
+Elapsed time starts before launching the PCM producer and ends after
+both playback and the simulation complete. It excludes simulation
+worker setup. Silence is the sum of inserted frames across four runs.
+
+| Cap | Bursts | Producer | Queue ms | Mean elapsed ms | Runs with gaps | Silence frames |
+|---|---|---|---:|---:|---:|---:|
+| 40 ms | No | Page | 39.21 | 3083 | 2 | 960 |
+| 40 ms | No | Worker | 39.21 | 3069 | 1 | 512 |
+| 80 ms | No | Page | 78.55 | 3067 | 0 | 0 |
+| 80 ms | No | Worker | 78.55 | 3083 | 0 | 0 |
+| 40 ms | Yes | Page | 39.21 | 3494 | 4 | 82,048 |
+| 40 ms | Yes | Worker | 39.21 | 3075 | 1 | 64 |
+| 80 ms | Yes | Page | 78.55 | 3293 | 4 | 44,032 |
+| 80 ms | Yes | Worker | 78.55 | 3060 | 0 | 0 |
+
+The installed build at `4710b7e` matched all 4,608,000 source frames,
+including transients, in order. The 40 ms worker still missed 64 frames
+(1.33 ms) under injected load and 512 frames without deliberate stalls.
+The 80 ms worker had no observed misses at the cost of another 39.34 ms
+of mean reservations. These are software queue measurements. Actual
+render backlog can be smaller when acknowledgements are delayed.
+Thread contention and late page controls remain possible. This test
+does not establish a physical output latency or a scheduling guarantee.
+
+Run `python3 examples/audio/browser.py` after `sh examples/audio/run.sh`
+in the checkout for a sample-exact mid-block seek. Chromium renders
+384 frames, resets the worker queue, discards 640 and resumes immediately
+with the replacement PCM. See [worker ownership and shutdown](../../backends/audio-web/README.md#producing-pcm-in-a-dedicated-worker).
+
 ## What the caller controls
 
 - simulation.blood.in is shared between builds. The only substitution
