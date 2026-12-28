@@ -59,6 +59,8 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     result=page.evaluate("live.last")
     print(result)
     assert result["underruns"]>0 and 2<result["maxTarget"]<=8 and result["peak"]<=7680
+    assert result["resumed"]>0 and result["longestGapFrames"]<=result["underruns"]
+    assert result["peakQueuedMs"]<=160 and result["longestGapMs"]>0
     assert result["stopped"] and result["opens"]<100 and result["ticks"]<1000
     assert page.evaluate("contacts===0 && furthest>11")
     assert not errors,errors

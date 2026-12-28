@@ -9,6 +9,8 @@ class StereoQueue extends AudioWorkletProcessor {
     this.startFrame = Infinity;
     this.closed = false;
     this.final = false;
+    this.gaps = this.resumed = this.cancelled = 0;
+    this.openGap = this.longest = 0;
     this.missed = 0;
     this.port.onmessage = ({ data }) => {
       if (data === null) {
@@ -19,12 +21,12 @@ class StereoQueue extends AudioWorkletProcessor {
         this.head = this.used = 0;
         this.final = false;
         this.startFrame = Infinity;
-        this.port.postMessage([0, this.missed]);
-        this.missed = 0;
+        if (this.openGap) ++this.cancelled;
+        this.openGap = 0;
+        this.report(0);
         this.port.postMessage("reset");
       } else if (data === "sync") {
-        this.port.postMessage([0, this.missed]);
-        this.missed = 0;
+        this.report(0);
         this.port.postMessage("sync");
       } else if (typeof data === "number") {
         this.startFrame = data;
@@ -41,6 +43,12 @@ class StereoQueue extends AudioWorkletProcessor {
     };
   }
 
+  report(count) {
+    this.port.postMessage([count, this.missed, this.gaps, this.resumed,
+      this.cancelled, this.openGap, this.longest]);
+    this.missed = 0;
+  }
+
   process(_, outputs) {
     if (this.closed) return false;
     const left = outputs[0][0], right = outputs[0][1];
@@ -54,12 +62,19 @@ class StereoQueue extends AudioWorkletProcessor {
     }
     this.used -= count * 2;
     // Worklet outputs are initially silent. Report the unfilled tail.
-    if (!this.final) this.missed += left.length - first - count;
-    // An empty queue must not keep filling the UI thread's message queue.
-    if (count) {
-      this.port.postMessage([count, this.missed]);
-      this.missed = 0;
+    if (count && this.openGap) {
+      ++this.resumed;
+      this.openGap = 0;
     }
+    const tail = this.final ? 0 : left.length - first - count;
+    if (tail) {
+      if (!this.openGap) ++this.gaps;
+      this.openGap += tail;
+      this.longest = Math.max(this.longest, this.openGap);
+      this.missed += tail;
+    }
+    // An empty queue must not keep filling the UI thread's message queue.
+    if (count) this.report(count);
     return true;
   }
 }

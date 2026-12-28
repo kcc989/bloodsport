@@ -92,6 +92,11 @@ assert.equal(missing, 230400);
 assert.deepEqual(queue.stats(), {
   state: "started", consumed: delivered, underruns: missing, discarded: 0, pending: 0, available: 512,
 });
+assert.deepEqual(queue.health(), {
+  gaps:450, resumed:450, cancelled:0, openGapFrames:0,
+  longestGapFrames:512, longestGapMs:512*(1000/48000),
+  queuedMs:0, peakQueuedMs:512*(1000/48000),
+});
 // A late last block may end within a quantum. Exclude only the trailing silence.
 assert(queue.push(samples));
 const room = queue.waitForRoom(512,128,500);
@@ -109,7 +114,23 @@ for (let i=0; i<3; i++) assert(node.processor.process([],outputs));
 assert(await queue.sync());
 assert.equal(queue.stats().underruns,missing+128);
 assert.equal(queue.stats().consumed,delivered+128+17);
+assert.equal(queue.health().resumed,451);
+// Sync reports partial progress without splitting a continuing dropout.
+assert(await queue.reset() && queue.start(currentFrame/48000));
+assert(queue.push(new Float32Array(34)));
+for (let i=0; i<6; i++) {
+  assert(node.processor.process([],outputs));
+  assert(await queue.sync());
+  const h=queue.health();
+  assert.equal(h.gaps,452);
+  assert.equal(h.openGapFrames,(i+1)*128-17);
+}
+assert.equal(queue.health().longestGapFrames,751);
 assert(await queue.reset() && queue.push(samples));
+assert.equal(queue.health().openGapFrames,0);
+assert.equal(queue.health().cancelled,1);
+assert.equal(queue.health().resumed,451);
+assert.equal(queue.health().queuedMs,512*(1000/48000));
 const closing = queue.waitForRoom(512,512,500);
 assert(queue.close() && !queue.close() && !queue.push(samples));
 assert(!await closing);

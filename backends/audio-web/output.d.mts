@@ -34,7 +34,18 @@ export interface QueueStats {
   pending: number;
   available: number;
 }
+export interface QueueHealth {
+  gaps: number;
+  resumed: number;
+  cancelled: number;
+  openGapFrames: number;
+  longestGapFrames: number;
+  longestGapMs: number;
+  queuedMs: number;
+  peakQueuedMs: number;
+}
 export interface Stream {
+  health(): QueueHealth;
   reset(): Promise<boolean>;
   sync(): Promise<boolean>;
   stats(): QueueStats;

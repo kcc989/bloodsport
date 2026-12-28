@@ -108,8 +108,8 @@ async function play(){
     last.p95ms=sorted[Math.floor(ticks*.95)];
     last.maxms=sorted[ticks-1];
     last.endBytes=engine.api.memory.buffer.byteLength;
-    Object.assign(last,{...stats,peak,opens,metrics:[...view(engine.stats,10)],stopped});
-    $("report").textContent=(stopped?"Stopped":"Complete")+" · "+stats.consumed+" frames consumed · "+last.meanQueuedMs.toFixed(1)+" ms mean queued · "+peak+" peak queued · "+stats.underruns+" missed frames";
+    Object.assign(last,{...stats,...stream.health(),peak,opens,metrics:[...view(engine.stats,10)],stopped});
+    $("report").textContent=(stopped?"Stopped":"Complete")+" · "+stats.consumed+" frames consumed · "+last.meanQueuedMs.toFixed(1)+" ms mean queued · "+peak+" peak queued · "+stats.underruns+" missed frames · "+last.resumed+"/"+last.gaps+" gaps recovered · longest "+last.longestGapMs.toFixed(1)+" ms";
   }catch(error){
     last.error=String(error);
     $("report").textContent=last.error;
