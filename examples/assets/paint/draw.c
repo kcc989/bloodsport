@@ -3,22 +3,18 @@
 #include "lit.h"
 
 enum { W=384, T=2048, Bytes=T*T*4 };
-void draw_paint(const void *bind,const float *frames,const void *packet,uint32_t length,
-                const void *color,const void *normal,const void *orm,void *out) {
+static void draw_surface(const void *bind,const float *frames,const void *packet,uint32_t length,
+                LitAtlas atlas,uint32_t shadow_size,void *out) {
     uint32_t N;
     memcpy(&N,(const uint8_t *)packet+96,sizeof N);
-    CHECK(N>=23322 && N<=46644);
+    CHECK(N>0 && N<=1048576);
     Capture c=capture_open(W,W);
     uint32_t *indices=malloc(N*sizeof(uint32_t));
     CHECK(indices);
     for (uint32_t i=0;i<N;i++) indices[i]=i;
-    LitAtlas atlas={.rgba=color,.width=T,.height=T,.bytes=Bytes,.format=LitSRGB8,
-        .filter=LitLinear,.address=LitRepeat,.cull=LitBack,.frames=true,
-        .normal=normal,.normal_width=T,.normal_height=T,.normal_bytes=Bytes,
-        .metallic_roughness={orm,T,T,Bytes},.emissive={color,T,T,Bytes}};
     LitBudget budget={96<<20,2048,W*W*4};
     LitPass p=lit_morph_open(c.device,c.queue,WGPUTextureFormat_RGBA8Unorm,W,W,
-        indices,N,0,N,1,0,256,bind,48*N,1,atlas,budget,frames,16*N);
+        indices,N,0,N,1,0,shadow_size,bind,48*N,1,atlas,budget,frames,16*N);
     free(indices);
     CHECK(p.surface);
     // The public native material path takes a palette and one or more targets.
@@ -31,4 +27,25 @@ void draw_paint(const void *bind,const float *frames,const void *packet,uint32_t
     wgpuBufferUnmap(c.readback);
     lit_close(&p);
     capture_close(c);
+}
+
+void draw_paint(const void *bind,const float *frames,const void *packet,uint32_t length,
+                const void *color,const void *normal,const void *orm,void *out) {
+    uint32_t n;
+    memcpy(&n,(const uint8_t *)packet+96,sizeof n);
+    CHECK(n>=23322 && n<=46644);
+    LitAtlas atlas={.rgba=color,.width=T,.height=T,.bytes=Bytes,.format=LitSRGB8,
+        .filter=LitLinear,.address=LitRepeat,.cull=LitBack,.frames=true,
+        .normal=normal,.normal_width=T,.normal_height=T,.normal_bytes=Bytes,
+        .metallic_roughness={orm,T,T,Bytes},.emissive={color,T,T,Bytes}};
+    draw_surface(bind,frames,packet,length,atlas,256,out);
+}
+
+void draw_base(const void *bind,const float *frames,const void *packet,
+               const void *color,uint32_t w,uint32_t h,void *out) {
+    const uint32_t white=0xffffffff;
+    LitAtlas atlas={.rgba=color,.width=w,.height=h,.bytes=4ull*w*h,.format=LitSRGB8,
+        .filter=LitLinear,.address=LitRepeat,.cull=LitBack,.frames=true,
+        .normal=&white,.normal_width=1,.normal_height=1,.normal_bytes=4};
+    draw_surface(bind,frames,packet,208,atlas,1024,out);
 }

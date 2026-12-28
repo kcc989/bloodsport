@@ -5,6 +5,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
 from pathlib import Path
+import os
 from shutil import copyfile
 from subprocess import run
 from threading import Thread
@@ -15,6 +16,7 @@ from playwright.sync_api import sync_playwright
 from cook_texture import cook
 from gpu import capture
 
+lit=os.environ.get("LIT_BASE_LEVEL")=="1"
 web=Path("web")
 lib=c.CDLL("./reader.so")
 span=[c.c_void_p,c.c_size_t]
@@ -29,6 +31,9 @@ def inputs(*arrays):
 def scene(name,nodes,clip,times):
     source=Path(name+".glb").read_bytes()
     doc=json.loads(source[20:20+int.from_bytes(source[12:16],"little")])
+    if lit:
+        from lighting import validate_fixture,capture_lit
+        validate_fixture(doc,nodes)
     Path("source.glb").write_bytes(source)
     scene_dir=web/name
     scene_dir.mkdir()
@@ -51,7 +56,7 @@ def scene(name,nodes,clip,times):
         material=json.loads(blobs[1])
         assert material["has_uv0"]==("TEXCOORD_0" in prim["attributes"])
         # This fixture batches only identical material bindings.
-        identity=[material[k] for k in ("base","image_sha256","has_uv0","material")]
+        identity=[material[k] for k in ("base","image_sha256","has_uv0","material","metallic","roughness","emissive","double_sided")]
         if parts:
             assert identity==shared
         else:
@@ -112,10 +117,20 @@ def scene(name,nodes,clip,times):
     job=dict(name=name,parts=parts,times=times,width=width,height=height,
              center=center.tolist(),scale=scale,camera=camera,tint=shared[0],samples=samples)
     print(name, "vertices",start,"image",width,height,"bounds",low,high,flush=True)
-    return job,capture(job,frames,np.concatenate(topology),rgba)
+    ids=np.concatenate(topology)
+    diffuse=capture(job,frames,ids,rgba)
+    if lit:
+        shaded=capture_lit(lib,job,frames,ids,rgba,first,material)
+        for a,b in zip(diffuse,shaded,strict=True):
+            delta=np.max(abs(np.asarray(a,int)-np.asarray(b,int)),axis=2)
+            changed=np.count_nonzero(delta>20)
+            print("lit vs diffuse",name,changed)
+            assert changed>500
+        return [(job,diffuse),(dict(job,lit=True),shaded)]
+    return [(job,diffuse)]
 
 
-jobs=[scene("RiggedSimple",[2],0,[.1,1.05]),scene("Knight",range(50,56),48,[.05,.31])]
+jobs=scene("RiggedSimple",[2],0,[.1,1.05])+scene("Knight",range(50,56),48,[.05,.31])
 copyfile(Path(__file__).with_name("view.js"),web/"view.js")
 (web/"index.html").write_text('<link rel="icon" href="data:,"><canvas width="384" height="384"></canvas>')
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
@@ -126,6 +141,7 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     page=browser.new_page()
     page.goto(f"http://127.0.0.1:{server.server_port}/")
     for job,frames in jobs:
+        label=("lit-" if job.get("lit") else "")+job["name"]
         page.evaluate("async job=>(await import('./view.js')).show(job)",job)
         def capture_canvas():
             return Image.open(BytesIO(page.locator("canvas").screenshot())).convert("RGB")
@@ -136,12 +152,12 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
         second=capture_canvas()
         page.evaluate("()=>closeScene()")
         changed=np.count_nonzero(np.max(abs(np.asarray(first,int)-np.asarray(second,int)),axis=2)>12)
-        print(job["name"],"changed pixels",changed)
+        print(label,"changed pixels",changed)
         assert changed>100
         for row,(ref,shown) in enumerate(zip(frames,[first,second],strict=True)):
             diff=abs(np.asarray(ref,int)-np.asarray(shown,int))
-            print(job["name"],row,"native/browser mean and max",diff.mean(),diff.max())
-            shown.save(f'import-{job["name"]}-{row}.png')
+            print(label,row,"native/browser mean and max",diff.mean(),diff.max())
+            shown.save(f'import-{label}-{row}.png')
             assert diff.mean()<.02 and (diff.max(axis=2)>3).sum()<25
     browser.close()
     server.shutdown()
