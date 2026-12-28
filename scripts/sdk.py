@@ -32,9 +32,10 @@ NOTICES += ["vendor/bloodshot.lock", "packages/audio/LICENSE", "packages/audio/r
             "backends/bloodshot-core/sources.sha256", "vendor/patches/scalar.patch"]
 
 
+NAV_RECIPES = ["backends/nav-web/recipe.mjs", "backends/nav-web/prepare-generator.py"]
 WEB_ADAPTERS = {
     "nav_web": ["backends/nav-web/" + name for name in
-                ("host.mjs", "package.json", "package-lock.json", "reuse.json")],
+                ("host.mjs", "package.json", "package-lock.json", "reuse.json")] + NAV_RECIPES,
     "platform_web": ["backends/platform-web/host.js"],
 }
 FFI_PACKAGES = {"physics": "packages/physics", "bloodsport.nav": "packages/nav",
@@ -112,6 +113,9 @@ def hosts(files):
     for key, paths in WEB_ADAPTERS.items():
         # Older host kits include steering.mjs without the query adapter.
         if FFI_PACKAGES[key] + "/package.blood" in files:
+            # Format 2 originally supported browser queries without recipe baking.
+            if key == "nav_web" and not any(path in files for path in NAV_RECIPES):
+                paths = [path for path in paths if path not in NAV_RECIPES]
             missing = set(paths).difference(files)
             if missing:
                 raise ValueError(f"incomplete {key} adapter: {sorted(missing)}")
