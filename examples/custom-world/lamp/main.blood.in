@@ -1,0 +1,71 @@
+namespace lamp
+
+@derive(Copy, Eq)
+priv enum Mode { Dark, Lit }
+
+@derive(Copy, std.Json)
+priv struct Change {
+    tick: u64
+    lit: bool
+}
+
+@derive(std.Json)
+priv struct Report {
+    tick: u64
+    lit: bool
+    changes: u64
+    missed: u64
+    audit: Vec<Change>
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let commands = std.json.decode<Vec<u32>>(std.sys.Stdio.read_all_bytes(65536)?.to_str()?)?
+    let bindings: [input.Binding; 2] = [input.key_binding(1, 44), input.key_chord(1, 13, 14)]
+    let button = input.Action { id: 1 }
+    let log = bs_action.journal<Change>(2) ?? return
+    let lamp = bs_action.subscribe(log, .Future)
+    let audit = bs_action.subscribe(log, .Future)
+    let cadence = bs_clock.periodic(3, 4) ?? return
+    let mode = Mode.Dark
+    let lit = false
+    let changes = 0u64
+    for tick in 0..commands.len() {
+        let event = match commands[tick] {
+            0 => input.Event { kind: .Up, a: 44, t_ns: tick }
+            1 => input.Event { kind: .Down, a: 44, t_ns: tick }
+            2 => input.Event { kind: .Blur, t_ns: tick }
+            3 => input.Event { kind: .Down, a: 13, t_ns: tick }
+            4 => input.Event { kind: .Down, a: 14, t_ns: tick }
+            5 => input.Event { kind: .Up, a: 13, t_ns: tick }
+            _ => return
+        }
+        let before = button.held
+        if !input.map_action(mut button, mut bindings, 0, event) { return }
+        let changed = match bs_action.phase(before, button.held) {
+            .Pressed => bs_action.transition(mut mode, Mode.Dark, Mode.Lit)
+            .Released => bs_action.transition(mut mode, Mode.Lit, Mode.Dark)
+            _ => false
+        }
+        if changed {
+            let change = Change { tick, lit: mode == Mode.Lit }
+            if !bs_action.publish(mut log, change) { return }
+        }
+        // Lamp consumes immediately. The audit reader has its own slower cadence.
+        if bs_action.poll(log, mut lamp) is .Some(row) {
+            assert row.missed == 0
+            changes += 1
+            lit = row.value.lit
+        }
+        let batch: Vec<Change> = []
+        let missed = 0u64
+        if bs_clock.take_due(mut cadence, tick) is .Some(_) {
+            while true {
+                let row = bs_action.poll(log, mut audit) ?? break
+                missed += row.missed
+                batch.push(row.value)
+            }
+        }
+        let report = Report { tick, lit, changes, missed, audit: batch }
+        std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+    }
+}

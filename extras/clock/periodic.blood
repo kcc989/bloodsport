@@ -1,0 +1,49 @@
+namespace bs_clock
+
+pub struct Periodic {
+    priv next: Option<u64>
+    priv interval: u64
+}
+
+pub struct Due {
+    pub tick: u64
+    pub skipped: u64
+}
+
+/// Create a cadence in the application's tick domain. Zero intervals are invalid.
+pub fn periodic(first: u64, interval: u64) -> Option<Periodic> {
+    if interval == 0 { return .None }
+    .Some(Periodic { next: .Some(first), interval })
+}
+
+/// Consume the most recent due tick once, coalescing missed intervals without drift.
+pub fn take_due(mut schedule: Periodic, now: u64) -> Option<Due> {
+    let next = schedule.next ?? return .None
+    if now < next { return .None }
+    let elapsed = now - next
+    let tick = now - elapsed % schedule.interval
+    schedule.next = if tick > std.u64.MAX - schedule.interval {
+        .None
+    } else {
+        .Some(tick + schedule.interval)
+    }
+    .Some(Due { tick, skipped: elapsed / schedule.interval })
+}
+
+test "late polling retains the original phase, exhaustion never wraps" {
+    assert periodic(1, 0) is .None
+    if periodic(3, 4) is .Some(schedule) {
+        assert take_due(mut schedule, 2) is .None
+        if take_due(mut schedule, 12) is .Some(run) {
+            assert run.tick == 11 && run.skipped == 2
+        } else { assert false }
+        assert take_due(mut schedule, 12) is .None
+        assert take_due(mut schedule, 15) is .Some(_)
+    } else { assert false }
+    if periodic(0, 1) is .Some(schedule) {
+        if take_due(mut schedule, std.u64.MAX) is .Some(run) {
+            assert run.tick == std.u64.MAX && run.skipped == std.u64.MAX
+        } else { assert false }
+        assert take_due(mut schedule, std.u64.MAX) is .None
+    } else { assert false }
+}

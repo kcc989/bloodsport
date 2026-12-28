@@ -1,0 +1,88 @@
+namespace bs_action
+
+/// Single-writer bounded history. A subscriber owns its own cursor.
+pub struct Journal<T> {
+    priv items: Vec<T>
+    priv limit: u64
+    priv end: u64
+}
+
+pub struct Subscription { priv next: u64 }
+
+pub struct Delivery<T> {
+    pub sequence: u64
+    pub missed: u64
+    pub value: T
+}
+
+/// Storage grows on demand up to the specified nonzero number of events.
+pub fn journal<T: std.Copy>(capacity: u64) -> Option<Journal<T>> {
+    if capacity == 0 { return .None }
+    .Some(Journal<T> { items: [], limit: capacity, end: 0 })
+}
+
+/// Publish in call order. Never wrap a sequence number.
+pub fn publish<T: std.Copy>(mut log: Journal<T>, value: T) -> bool {
+    if log.end == std.u64.MAX { return false }
+    if log.items.len() == log.limit {
+        log.items[log.end % log.limit] = value.clone()
+    } else {
+        log.items.push(value.clone())
+    }
+    log.end += 1
+    true
+}
+
+pub enum Start { Retained, Future }
+
+/// Retained starts at the oldest available event. Future skips existing history.
+pub fn subscribe<T: std.Copy>(log: Journal<T>, start: Start) -> Subscription {
+    let next = if start is .Retained { log.end - log.items.len() } else { log.end }
+    Subscription { next }
+}
+
+/// Return one event and the number overwritten since this cursor last read.
+pub fn poll<T: std.Copy>(log: Journal<T>, mut cursor: Subscription) -> Option<Delivery<T>> {
+    if cursor.next >= log.end { return .None }
+    let sequence = std.num.max<u64>(cursor.next, log.end - log.items.len())
+    let missed = sequence - cursor.next
+    cursor.next = sequence + 1
+    .Some(Delivery<T> { sequence, missed, value: log.items[sequence % log.limit].clone() })
+}
+
+test "subscribers progress independently and report exact loss after wrap" {
+    assert journal<u64>(0) is .None
+    if journal<u64>(2) is .Some(log) {
+        let slow = subscribe(log, .Future)
+        assert publish(mut log, 10u64)
+        let fast = subscribe(log, .Future)
+        assert poll(log, mut fast) is .None
+        assert publish(mut log, 11u64)
+        if poll(log, mut fast) is .Some(row) {
+            assert row.value == 11 && row.sequence == 1 && row.missed == 0
+        } else { assert false }
+        assert publish(mut log, 12u64) && publish(mut log, 13u64)
+        let late = subscribe(log, .Retained)
+        if poll(log, mut slow) is .Some(row) {
+            assert row.value == 12 && row.sequence == 2 && row.missed == 2
+        } else { assert false }
+        if poll(log, mut late) is .Some(row) {
+            assert row.value == 12 && row.missed == 0
+        } else { assert false }
+        if poll(log, mut fast) is .Some(row) {
+            assert row.value == 12 && row.missed == 0
+        } else { assert false }
+        assert poll(log, mut fast) is .Some(_)
+        assert poll(log, mut fast) is .None
+    } else { assert false }
+}
+
+test "publishing at the sequence limit preserves the final delivery" {
+    let log = Journal<u64> { items: [7u64], limit: 1, end: std.u64.MAX - 1 }
+    let reader = subscribe(log, .Future)
+    assert publish(mut log, 8u64) && !publish(mut log, 9u64)
+    if poll(log, mut reader) is .Some(last) {
+        assert last.sequence == std.u64.MAX - 1 && last.value == 8 && last.missed == 0
+    } else { assert false }
+    assert poll(log, mut reader) is .None
+}
