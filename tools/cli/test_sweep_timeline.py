@@ -4,36 +4,12 @@ from pathlib import Path
 import tempfile
 import unittest
 
-import sweep
-from sweep_compare import divergence
 from test_sweep_compare import SweepCLI
 from test_sweep import APP, setUpModule
 
 
 class Timeline(SweepCLI, unittest.TestCase):
     suite = APP/"timeline-suite.json"
-
-    def test_contract(self):
-        plan = json.loads((APP/"timeline.json").read_bytes())
-        suite = json.loads(self.suite.read_bytes())
-        for fields in (["host.frame", "layout.error"], ["shape.scale"], [], ["layout.error"]*5):
-            suite["record_sweep"]["timeline"] = fields
-            with self.assertRaises(ValueError):
-                sweep.validate(plan, suite)
-        suite["record_sweep"]["timeline"] = ["layout.error"]
-        sample = {"layout.error": 10}
-        for last in ({"layout.error": True}, {"layout.error": 11}, dict(sample, hidden=1)):
-            with self.assertRaises(ValueError):
-                sweep.check_timeline([sample]*3+[last], plan, suite, 10)
-        with self.assertRaises(ValueError):
-            sweep.check_timeline([sample]*3, plan, suite, 10)
-
-    def test_distinct_origins(self):
-        a = dict(actions=["setup","compact","near"], timeline=[dict(scale=1, error=4)]*3)
-        b = dict(timeline=[a["timeline"][0], dict(scale=0.5, error=4), dict(scale=0.5, error=1)])
-        first = divergence(a, b, "error")
-        self.assertEqual(first["first_public"]["action"], "compact")
-        self.assertEqual(first["first_metric"]["action"], "near")
 
     def test_origins(self):
         with tempfile.TemporaryDirectory(prefix="public timeline ") as tmp:

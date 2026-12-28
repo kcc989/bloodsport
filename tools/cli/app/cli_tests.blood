@@ -130,7 +130,7 @@ test "Python keeps the forms that did not move" {
             "seek --project /traced --objective o --output r --interactive", "diagnose --recorded a b --select s --inputs i --output o",
             "diagnose /traced /hosts --select s --inputs i --output o",
             "audit --project /traced --output o --seed 1 --seed 2", "audit --project /traced --output o --backend web",
-            "reduce --bundle f --adapter a --output o", "schema inputs --project /web", "sample --adapter a --backend b --inputs i --output o",
+            "reduce --bundle f --adapter a --output o", "reduce --sweeps a b --roots a b --adapter x --output o", "schema inputs --project /web", "sample --adapter a --backend b --inputs i --output o",
             "compare a b --edge-tolerance 5", "compare --sweeps a b c d", "record --adapter a --suite s --output o --allow-tuning --sweep p", "capture --renderer r --inputs i --output o", "record --adapter a --suite s --output o",
             "export-session --session s --output o", "manifolds a b --graph g --output o", "capture --backend b --output o", "capture --output o",
             "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /web --timeline --receipt r --select s", "inspect /new.json --object o", "replay /tuned.json --allow-tuning", "inspect /new.json --timeline --select a --select b",
@@ -138,7 +138,7 @@ test "Python keeps the forms that did not move" {
         for line in [
             "api --guide", "new app --kit k", "describe",
             "seek --project /web --objective o --output r", "diagnose /hosts /hosts --select s --inputs i --output o",
-            "reduce --sweeps a b --adapter x --output o", "audit --project /web --output o", "audit --project /traced --output o --runtime",
+            "audit --project /web --output o", "audit --project /traced --output o --runtime",
             
         ] { assert route(line.split(" ")) == PYTHON }
     }
@@ -877,6 +877,128 @@ test "a sweep plan must agree with its registration" {
         let changed = with_member(plan, key, parse(value)?)
         assert try { let _ = open_sweep(changed, suite)?; false } catch { Problem { .. } => true }
     }
+}
+
+test "a public timeline must have the registered fields and end with the score" {
+    let suite = sweep_suite()?
+    let plan = parse(SWEEP_PLAN)?
+    for fields in ["[\"box.scale\"]", "[]", "[\"box.error\",\"box.id\",\"a\"]", "[\"box.error\",\"box.error\"]"] {
+        let changed = with_member(suite, "record_sweep", with_member(member(suite, "record_sweep")?, "timeline", parse(fields)?))
+        assert try { let _ = open_sweep(plan, changed)?; false } catch { Problem { .. } => true }
+    }
+    let sweep = open_sweep(plan, suite)?
+    let row = "{\"box.error\":10}"
+    check_public_timeline(parse("[$row,$row,$row]")?, sweep, count(10))?
+    for wrong in ["[$row,$row]", "[$row,$row,{\"box.error\":true}]", "[$row,$row,{\"box.error\":11}]", "[$row,$row,{\"box.error\":10,\"x\":1}]"] {
+        assert try { check_public_timeline(parse(wrong)?, sweep, count(10))?; false } catch { Problem { .. } => true }
+    }
+}
+
+priv fn side_of_pair(result: str, timeline: str) -> PairRow fails { Problem } {
+    PairRow { actions: ["setup", "preset", "near", "near"], timeline: parse(timeline)?, value: count(1), result: result.clone() }
+}
+
+test "a pair of trials keeps its pictures and shows what differs" {
+    provide { std.sys.MemFs } {
+        let size: std.json.Value = parse("[20,20]")?
+        let rows: Vec<PairRow> = []
+        let source: Vec<PairRow> = []
+        for side in 0..2 {
+            let pixels = half_white()
+            if side == 1 { pixels[(2 * 20 + 10) * 4] = 254 }
+            make_folder("/$side")?
+            save_new_bytes("/$side/${picture_name(2)}", encode_png(20, 20, true, pixels).view_of())?
+            let row = side_of_pair("same", "[{},{},{\"metric\":1}]")?
+            row.folder = "/$side"
+            row.captures = ["", "", file_digest("/$side/${picture_name(2)}")?]
+            rows.push(row)
+            let full = side_of_pair("same", "[{},{},{\"metric\":4},{\"metric\":1}]")?
+            full.frames = array([facts([("tick", count(3)), ("size", size.clone()), ("rgba_sha256", word(digest_of(pixels)?))])])
+            source.push(full)
+        }
+        assert kept_frames([0], [3]).is_empty()
+        let strict = FramePlan { frames: [3], tolerance: 0, edge: 0, policy: .None }
+        make_folder("/strict")?
+        let first = items_of(member(save_frames("/strict", rows, source, [1], strict, false)?, "frames")?.to_owned())
+        assert first.len() == 1 && !is_true(first[0], "within_tolerance") && text(first[0], "kind") == "pixels_only"
+        assert integer_at(first[0], "tick") == Option.Some(2) && integer_at(first[0], "source_tick") == Option.Some(3)
+        // The difference is at an edge, so the allowance covers it.
+        make_folder("/relaxed")?
+        let plan = strict.clone()
+        plan.edge = 1
+        let relaxed = items_of(member(save_frames("/relaxed", rows, source, [1], plan, false)?, "frames")?.to_owned())
+        assert is_true(relaxed[0], "within_tolerance") && text(frame_diagnosis(relaxed, rows[0].actions)?, "status") == "within_tolerance"
+        assert pixel_signature(relaxed, rows[0].actions, "host", .Null)?.is_null()
+        let found = frame_diagnosis(first, rows[0].actions)?
+        assert text(found, "status") == "different" && text(member(found, "first_outside_policy")?, "action") == "near"
+        // The place in the shorter trial does not change the signature. The renderer and the policy do.
+        let target = pixel_signature(first, rows[0].actions, "host", .Null)?
+        let later: Vec<std.json.Value> = [with_member(first[0], "tick", count(3))]
+        assert same(pixel_signature(later, rows[0].actions, "host", .Null)?, target)
+        assert !same(pixel_signature(first, rows[0].actions, "other", .Null)?, target)
+        assert !same(pixel_signature(first, rows[0].actions, "host", count(2))?, target)
+        // A mask without the changed pixel hides it, also in the saved pictures.
+        let mask: Vec<u8> = [if i == 50 { 0 } else { 255 } for i in 0..400]
+        plan.policy = .Some(Policy { mask: .Some(mask), facts: .Null })
+        make_folder("/masked")?
+        let masked = items_of(member(save_frames("/masked", rows, source, [1], plan, false)?, "frames")?.to_owned())
+        assert text(frame_diagnosis(masked, rows[0].actions)?, "status") == "masked_only"
+        let shown = read_picture("/masked/02-candidate.png", file_digest("/masked/02-candidate.png")?)?
+        assert shown.rgba[50 * 4 + 3] == 0 && shown.rgba[51 * 4 + 3] == 255
+        rows[1].captures = rows[0].captures.clone()
+        make_folder("/changed")?
+        let message = try { let _ = save_frames("/changed", rows, source, [1], strict, false)?; "" } catch { why => why.message.clone() }
+        assert message == "recorded frame digest mismatch"
+    }
+}
+
+test "a visual comparison needs equal observations and one declared renderer" {
+    provide { std.sys.MemFs } {
+        let source: Vec<PairRow> = [side_of_pair("a", "[0,1,2,3]")?, side_of_pair("a", "[0,1,2,3]")?]
+        for i in 0..2 { source[i].frames = parse("[{\"size\":[4,4]}]")? }
+        let policy = visual_policy(source, .None, 1, 0)?
+        assert policy.mask.is_none() && integer_at(policy.facts, "channel_tolerance") == Option.Some(1)
+        for (tolerance, edge) in [(1i64, 1i64), (9i64, 0i64), (-1i64, 0i64)] {
+            assert try { let _ = visual_policy(source, .None, tolerance, edge)?; false } catch { Problem { .. } => true }
+        }
+        let rows: Vec<PairRow> = [side_of_pair("b", "[0,1,3]")?, side_of_pair("b", "[0,1,3]")?]
+        assert keeps_observations(rows, source, [1]) && !keeps_observations(rows, source, [0])
+        rows[1].timeline = parse("[0,1,2]")?
+        assert !keeps_observations(rows, source, [1])
+        source[1].result = "other"
+        assert try { let _ = visual_policy(source, .None, 1, 0)?; false } catch { Problem { .. } => true }
+        rows[0].renderer = parse("{\"api\":\"wgpu\",\"adapter\":\"software\",\"runtime\":\"v1\"}")?
+        rows[1].renderer = rows[0].renderer.clone()
+        assert is_digest(renderer_digest(rows)?)
+        for wrong in ["null", "{}", "{\"api\":\"wgpu\",\"adapter\":\"Unknown\",\"runtime\":\"v1\"}", "{\"api\":\"wgpu\",\"adapter\":\"software\",\"runtime\":\"v2\"}"] {
+            rows[1].renderer = parse(wrong)?
+            assert try { let _ = renderer_digest(rows)?; false } catch { Problem { .. } => true }
+        }
+    }
+}
+
+test "a batch puts equal differences in groups and pays for each group" {
+    let results: Vec<SeedResult> = []
+    for (seed, name) in [(0u64, "b"), (2u64, "b"), (3u64, "c"), (5u64, "a")] { results.push(SeedResult { seed, signature: .Some(name.clone()) }) }
+    let partial = facts(batch_summary(results.slice(0, 3), [5]))
+    assert text(partial, "status") == "inconclusive_budget" && member(partial, "unique_failures")?.len() == 0
+    assert canonical(member(list_of(member(partial, "provisional_singletons")?)?[0], "seeds")?) == "[3]"
+    let whole_batch = facts(batch_summary(results, []))
+    assert canonical(member(list_of(member(whole_batch, "matched_groups")?)?[0], "seeds")?) == "[0,2]"
+    assert member(whole_batch, "unique_failures")?.len() == 2 && member(whole_batch, "provisional_singletons")?.len() == 0
+    assert [group.seeds[0] for group in by_size(seed_groups(results))] == [0, 3, 5]
+    assert group_attempts(1).is_none() && group_attempts(2) == Option.Some(0) && group_attempts(40) == Option.Some(8)
+    // A group must show the same difference again, within its budget.
+    let signature = parse("{\"public_sha256\":\"p\",\"pixels\":{\"a\":1}}")?
+    let group = SeedGroup { signature: digest_value(signature)?, seeds: [0, 2] }
+    let shown = "{\"pixel_signature\":{\"a\":1},\"public_match\":true}"
+    let trial = parse("{\"attempts\":1,\"kept\":[1],\"shortest_verified\":true,\"sha256\":\"s\",\"visual_source\":$shown,\"reduced\":$shown}")?
+    let (entry, used) = group_entry(group, trial, signature, 2, 2)?
+    assert used == 3 && text(entry, "state") == "reduced" && text(entry, "receipt") == "group-0/reduction.json"
+    assert text(group_entry(group, trial, signature, 2, 1)?.0, "state") == "verified"
+    assert try { let _ = group_entry(group, trial, signature, 0, 2)?; false } catch { Problem { .. } => true }
+    let other = with_member(signature, "pixels", count(4))
+    assert try { let _ = group_entry(group, trial, other, 2, 2)?; false } catch { Problem { .. } => true }
 }
 
 priv fn status_of(line: str, site: Site) -> str needs { std.sys.Fs } {

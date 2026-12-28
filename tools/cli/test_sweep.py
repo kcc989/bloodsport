@@ -9,7 +9,7 @@ import unittest
 from PIL import Image
 
 import failure_pixels
-import sweep
+from parity import sha
 
 HERE = Path(__file__).resolve().parent
 APP = HERE / "object_example"
@@ -27,18 +27,6 @@ class Trials(unittest.TestCase):
                                 capture_output=True)
         self.assertEqual(result.returncode, int(fail), result.stderr)
         return result.stderr if fail else result.stdout
-
-    def test_contract(self):
-        plan, suite = (json.loads(p.read_bytes()) for p in (PLAN, SUITE))
-        for change in (dict(revision="old"), dict(seeds=[1, True]), dict(steps=7), dict(frames=[3]),
-                       dict(metric="host.frame"), dict(candidates=["compact", "left"]),
-                       dict(candidates=["medium"]*9), dict(generation=False), dict(secret="never")):
-            with self.assertRaises(ValueError):
-                sweep.validate(dict(plan, **change), suite)
-        rows = [dict(preset=name, value=3) for name in plan["candidates"]]
-        self.assertEqual([item["preset"] for item in sweep.rank(plan, rows)], plan["candidates"])
-        rows[-1]["value"] = 5
-        self.assertEqual(sweep.rank(dict(plan, direction="max"), rows)[0]["preset"], "full")
 
     def test_external(self):
         tmp = tempfile.TemporaryDirectory(prefix="tuning lab ")
@@ -81,7 +69,7 @@ class Trials(unittest.TestCase):
                                       ("provenance_sha256", "0"*64, "provenance differs")):
             binding = json.loads(pin.read_bytes())["binding"]
             binding[field] = value
-            (self.root/"old").write_text(json.dumps(dict(binding=binding, sha256=sweep.sha(binding))))
+            (self.root/"old").write_text(json.dumps(dict(binding=binding, sha256=sha(binding))))
             self.assertIn(message, run("native", "bad", "old", "--allow-tuning", fail=True))
         for patch in (dict(revision="v0"), dict(generation=2)):
             stale = dict(json.loads(PLAN.read_bytes()), **patch)

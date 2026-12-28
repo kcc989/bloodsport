@@ -6,43 +6,10 @@ import unittest
 
 from test_sweep import APP, setUpModule
 from test_sweep_compare import SweepCLI
-import sweep_batch
 
 
 class Batch(SweepCLI, unittest.TestCase):
     suite = APP/"timeline-suite.json"
-
-    def test_partial_groups(self):
-        def row(seed, public=1, pixel=1):
-            return dict(seed=seed, signature=dict(public_sha256=public, pixels=pixel))
-        rows = [row(0), row(2), row(3, public=2), row(5, pixel=2)]
-        partial = sweep_batch.summarize(rows[:3], [5])
-        self.assertEqual(partial["status"], "inconclusive_budget")
-        self.assertEqual(partial["provisional_singletons"][0]["seeds"], [3])
-        self.assertEqual(partial["unique_failures"], [])
-        complete = sweep_batch.summarize(rows, [])
-        self.assertEqual(complete["matched_groups"][0]["seeds"], [0,2])
-        self.assertEqual(sorted(g["seeds"] for g in complete["unique_failures"]), [[3],[5]])
-
-    def test_group_limits(self):
-        records = [dict(seed=i, signature=dict(pixels=str(i % 2))) for i in (0,1,2)]
-        report = dict(records=records, paired_trials=3, steps=2, renderer_sha256="host",
-                      policy={}, **sweep_batch.summarize(records, []))
-        def run(seed, label, cap):
-            self.assertEqual(label, f"group-{seed}")
-            match = dict(pixel_signature=str(seed), public_match=True)
-            return dict(attempts=min(cap,1), kept=[1] if cap else [0,1], shortest_verified=cap>0,
-                        visual_source=match, reduced=match, renderer_sha256="host", policy={}, sha256="proof")
-        for budget, states, spent in [(1, ["unexamined","unexamined"],0), (2, ["verified","unexamined"],2),
-                                      (4, ["reduced","unexamined"],3), (5, ["reduced","verified"],5),
-                                      (40, ["reduced","reduced"],6)]:
-            summary = sweep_batch.reduce_groups(dict(report, group_budget=budget), run)
-            self.assertEqual([g["state"] for g in summary["groups"]], states)
-            self.assertEqual(summary["spent"], spent)
-            self.assertEqual(summary["remaining"], budget-spent)
-            self.assertEqual(summary["search_complete"], budget == 40)
-        with self.assertRaisesRegex(ValueError, "signature"):
-            sweep_batch.reduce_groups(dict(report, group_budget=4, renderer_sha256="other"), run)
 
     def test_hosts(self):
         with tempfile.TemporaryDirectory(prefix="visual batches ") as tmp:
@@ -99,7 +66,7 @@ class Batch(SweepCLI, unittest.TestCase):
                 for key in [tmp,"cursor.x","snapshot","payload","host.frame"]:
                     self.assertNotIn(key, result.stdout)
                 verify = [*options, "--verify",out/"batch.json"]
-                self.assertIn("budget", run("bad", *verify, "--group-budget", "6", code=1).stderr)
+                self.assertIn("budget", run("bad", "--group-budget", "6", *verify[-2:], code=1).stderr)
                 self.assertEqual(run(host+"-repeat", *verify).stdout, result.stdout)
                 self.assertIn("budget", run("bad", *verify, limit=1, code=1).stderr)
                 partial = json.loads(run(host+"-partial", "--group-budget", "0", limit=1).stdout)

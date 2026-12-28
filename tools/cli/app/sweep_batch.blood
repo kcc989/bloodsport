@@ -1,0 +1,204 @@
+/// `bloodsport reduce --sweeps --batch-limit`: compares the pictures of several seeds, puts equal
+/// differences in groups, and reduces one seed of each group.
+namespace bs_cli
+
+priv const BATCH_FORMAT: str = "bloodsport.sweep-visual-batch.1"
+
+/// Seeds that show the same difference.
+priv struct SeedGroup { signature: str, seeds: Vec<u64> }
+
+/// One seed: the digest of its difference, or nothing when it shows none.
+priv struct SeedResult { seed: u64, signature: Option<str> }
+
+priv fn group_facts(group: SeedGroup) -> Vec<(str, std.json.Value)> {
+    [
+        ("signature_sha256", word(group.signature)), ("seeds", array([count(seed) for seed in group.seeds])),
+        ("representative", count(group.seeds[0])),
+    ]
+}
+
+/// The groups in the order of their digests.
+priv fn seed_groups(results: Vec<SeedResult>) -> Vec<SeedGroup> {
+    let names: Vec<str> = []
+    for row in results { if row.signature is .Some(name) { if !names.contains(name) { names.push(name.clone()) } } }
+    names.sort()
+    [SeedGroup { signature: name.clone(), seeds: [row.seed for row in results if row.signature == Option.Some(name.clone())] } for name in names]
+}
+
+/// A single seed is only unique when no seed is left to check.
+priv fn batch_summary(results: Vec<SeedResult>, pending: Vec<u64>) -> Vec<(str, std.json.Value)> {
+    let groups = seed_groups(results)
+    let several = [facts(group_facts(group)) for group in groups if group.seeds.len() > 1]
+    let single = [facts(group_facts(group)) for group in groups if group.seeds.len() == 1]
+    let open = !pending.is_empty()
+    [
+        ("status", word(if open { "inconclusive_budget" } else { "complete" })), ("unchecked", array([count(seed) for seed in pending])),
+        ("no_failure", array([count(row.seed) for row in results if row.signature.is_none()])), ("matched_groups", array(several)),
+        ("unique_failures", array(if open { [] } else { single.clone() })), ("provisional_singletons", array(if open { single } else { [] })),
+    ]
+}
+
+/// How many deletions a group can try, or `.None` when the rest of the budget cannot pay for a check of
+/// the source and a final confirmation.
+priv fn group_attempts(remaining: u64) -> Option<u64> { if remaining < 2 { .None } else { .Some(std.num.min(8, remaining - 2)) } }
+
+/// Largest groups first, then the smallest seed.
+priv fn by_size(groups: Vec<SeedGroup>) -> Vec<SeedGroup> {
+    let out: Vec<SeedGroup> = []
+    for group in groups {
+        let at = out.len()
+        while at > 0 {
+            let before = out[at - 1].seeds
+            if before.len() > group.seeds.len() || (before.len() == group.seeds.len() && before[0] < group.seeds[0]) { break }
+            at -= 1
+        }
+        let rest = out.slice(at, out.len())
+        out = out.slice(0, at)
+        out.push(group.clone())
+        out.append_move(rest)
+    }
+    out
+}
+
+/// The options for one seed of the batch. Its report goes to the folder `label` of the batch.
+priv fn seed_options(options: PairOptions, stage: str, seed: u64, label: str, attempts: Option<u64>) -> PairOptions needs { std.sys.Fs } fails { Problem } {
+    let out = options.clone()
+    out.seed = .Some(seed)
+    out.output = std.path.join(stage, label)
+    out.attempts = if attempts is .Some(most) { .Some(most.to_i64()) } else { .None }
+    if options.verify is .Some(path) {
+        let folder = std.path.join(std.path.parent(path) ?? ".", label)
+        let linked = try { std.sys.Fs.stat(folder)?.kind is .Symlink } catch { std.sys.IoError { .. } => false }
+        if linked { fail problem("expected a local seed receipt") }
+        out.verify = .Some(std.path.join(folder, "reduction.json"))
+    }
+    out
+}
+
+/// What identifies the difference that a seed shows, or null.
+priv fn seed_signature(trial: std.json.Value, source: std.json.Value, actions: Vec<str>) -> std.json.Value fails { Problem } {
+    let frames = items_of(member(member(trial, "pixels")?, "frames")?.to_owned())
+    let pixels = pixel_signature(frames, actions, text(trial, "renderer_sha256"), member(trial, "policy")?.to_owned())?
+    if pixels.is_null() { return .Null }
+    let sample = items_of(member(source, "timeline")?.to_owned())[integer_at(pixels, "source_tick") ?? 0].clone()
+    facts([("public_sha256", word(digest_value(sample)?)), ("pixels", pixels)])
+}
+
+/// The entry of one reduced group and the number of paired trials that it used.
+priv fn group_entry(group: SeedGroup, trial: std.json.Value, signature: std.json.Value, limit: u64, steps: u64) -> (std.json.Value, u64) fails { Problem } {
+    let used = integer_at(trial, "attempts") ?? (limit + 1)
+    if used > limit { fail problem("group trial budget exceeded") }
+    let pixels = member(signature, "pixels")?
+    let reduced = member(trial, "reduced")?
+    let kept = member(trial, "kept")?
+    let steady = digest_value(signature)? == group.signature && is_true(reduced, "public_match")
+        && same(member(member(trial, "visual_source")?, "pixel_signature")?, pixels) && same(member(reduced, "pixel_signature")?, pixels)
+    if !steady { fail problem("group representative signature changed") }
+    let rows = group_facts(group)
+    rows.append_move([
+        ("state", word(if kept.len() < steps { "reduced" } else { "verified" })), ("paired_trials", count(used + 2)), ("attempts", count(used)),
+        ("attempt_limit", count(limit)), ("kept", kept.to_owned()), ("shortest_verified", member(trial, "shortest_verified")?.to_owned()),
+        ("receipt", word("group-${group.seeds[0]}/reduction.json")), ("receipt_sha256", member(trial, "sha256")?.to_owned()),
+    ])
+    (facts(rows), used + 2)
+}
+
+/// Compares up to `limit` seeds of a preset, saves the report folder, and returns the report.
+priv fn reduce_batch(options: PairOptions, limit: i64, group_budget: Option<i64>) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let complete = options.visual_only && options.attempts.is_none() && limit >= 1 && limit <= 4 && options.allow_tuning
+        && options.roots.0 != "" && options.suite != "" && options.preset != ""
+    if !complete { fail problem("use --visual-only --batch-limit 1..4 --preset --suite --roots --allow-tuning without --attempts") }
+    if group_budget is .Some(most) { if most < 0 || most > 40 { fail problem("expected 0..40 paired trials for group reduction") } }
+    if exists(options.output)? { fail problem("choose a new batch output") }
+    let sides = load_pair(options)?
+    let plan = sides[0].sweep.clone()
+    if !plan.presets.contains(options.preset) || plan.frames.is_empty() { fail problem("select a recorded preset with selected captures") }
+    let seeds = plan.seeds.clone()
+    seeds.sort()
+    let first = std.num.min(limit.to_u64(), seeds.len())
+    let selected = seeds.slice(0, first)
+    let pending = seeds.slice(first, seeds.len())
+    let report: Vec<(str, std.json.Value)> = [
+        ("format", word(BATCH_FORMAT)), ("preset", word(options.preset)), ("limit", count(limit.to_u64())), ("paired_trials", count(first)),
+        ("baseline", sides[0].identity.clone()), ("candidate", sides[1].identity.clone()), ("selected", array([count(seed) for seed in selected])),
+    ]
+    if group_budget is .Some(most) { report.append_move([("group_budget", count(most.to_u64())), ("steps", count(plan.steps))]) }
+    let expected: Option<std.json.Value> = .None
+    if options.verify is .Some(path) {
+        let changed = "invalid batch receipt or changed source or budget"
+        let saved = saved_report(path, changed)?
+        if saved.get_view("group_budget").is_some() != group_budget.is_some() || !agrees(report, saved) { fail problem(changed) }
+        expected = .Some(saved)
+    }
+    let target = settled(options.output)?
+    let scratch = open_stage(target)?
+    defer scratch.close_quiet()
+    let stage = "${scratch.path()}/batch"
+    make_private_folder(stage)?
+    let records: Vec<std.json.Value> = []
+    let results: Vec<SeedResult> = []
+    let signatures: Vec<std.json.Value> = []
+    let shared: Vec<(str, std.json.Value)> = []
+    for seed in selected {
+        let label = "seed-$seed"
+        let trial = reduce_pair(seed_options(options, stage, seed, label, .None)?, .Some(sides.clone()))?
+        check_shared(mut shared, trial)?
+        let (index, source) = trial_of(sides[0], seed, options.preset)?
+        let signature = seed_signature(trial, source, sides[0].inputs[index])?
+        records.push(facts([
+            ("seed", count(seed)), ("receipt", word("$label/reduction.json")), ("receipt_sha256", member(trial, "sha256")?.to_owned()),
+            ("status", member(member(trial, "diagnosis")?, "status")?.to_owned()), ("signature", signature.clone()),
+        ]))
+        results.push(SeedResult { seed, signature: if signature.is_null() { .None } else { .Some(digest_value(signature)?) } })
+        signatures.push(signature)
+    }
+    report.append_move(shared.clone())
+    report.push(("records", array(records)))
+    report.append_move(batch_summary(results, pending))
+    if group_budget is .Some(most) {
+        let remaining = most.to_u64()
+        let entries: Vec<std.json.Value> = []
+        let searched = true
+        for group in by_size(seed_groups(results)) {
+            let seed = group.seeds[0]
+            let .Some(attempts) = group_attempts(remaining) else {
+                let rows = group_facts(group)
+                rows.append_move([
+                    ("state", word("unexamined")), ("paired_trials", count(0)), ("shortest_verified", std.json.Value.Bool { value: false }),
+                ])
+                entries.push(facts(rows))
+                searched = false
+                continue
+            }
+            let trial = reduce_pair(seed_options(options, stage, seed, "group-$seed", .Some(attempts))?, .Some(sides.clone()))?
+            check_shared(mut shared, trial)?
+            let place: u64 = 0
+            for i in 0..results.len() { if results[i].seed == seed { place = i } }
+            let (entry, used) = group_entry(group, trial, signatures[place], attempts, plan.steps)?
+            searched = searched && is_true(entry, "shortest_verified")
+            entries.push(entry)
+            remaining -= used
+        }
+        let spent = most.to_u64() - remaining
+        report.push(("reductions", facts([
+            ("groups", array(entries)), ("spent", count(spent)), ("remaining", count(remaining)), ("total_paired_trials", count(first + spent)),
+            ("search_complete", std.json.Value.Bool { value: searched }),
+        ])))
+    }
+    let result = facts(report)
+    if expected is .Some(saved) { if !same(saved, result) { fail problem("batch replay differs from receipt") } }
+    let signed = with_member(result, "sha256", word(digest_value(result)?))
+    save_new("$stage/batch.json", "${canonical(signed)}\n")?
+    publish(stage, target)?
+    signed
+}
+
+/// All trials of a batch must have the same renderer and policy.
+priv fn check_shared(mut shared: Vec<(str, std.json.Value)>, trial: std.json.Value) fails { Problem } {
+    let found: Vec<(str, std.json.Value)> = []
+    for key in ["renderer_sha256", "policy"] { found.push((key.clone(), member(trial, key)?.to_owned())) }
+    if shared.is_empty() { shared.append_move(found) }
+    else if !same(facts(shared), facts(found)) { fail problem("renderer or policy changed during batch") }
+}

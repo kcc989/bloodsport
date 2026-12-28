@@ -28,6 +28,10 @@ priv struct Sweep {
     metric: str,
     generation: u64,
     ascending: bool,
+    /// The folder in which the player starts. Empty: the current one.
+    start: str = "",
+    /// Most time for each run of the player.
+    limit_ms: Option<u64> = .None,
 }
 
 /// Distinct texts, or `.None`.
@@ -226,8 +230,8 @@ priv fn results_digest(trials: Vec<std.json.Value>) -> str fails { Problem } {
 priv fn first_tick(sweep: Sweep, adapter: str) -> (str, str) needs {
     std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
-    let source = Source { name: sweep.app.clone(), folder: "", entry: .None, path: adapter.clone(), config: .None }
-    let trial = Trial { inputs: array([word(sweep.setup)]), schema: .Some(sweep.schema.clone()), timeout_ms: DEFAULT_MS }
+    let source = Source { name: sweep.app.clone(), folder: sweep.start.clone(), entry: .None, path: adapter.clone(), config: .None }
+    let trial = Trial { inputs: array([word(sweep.setup)]), schema: .Some(sweep.schema.clone()), timeout_ms: sweep.limit_ms ?? DEFAULT_MS }
     let found = launch("", source, trial)?
     if found.ticks.len() != 1 { fail problem("expected one tick for the setup") }
     let generation = only_value(found.ticks[0], identity_of(sweep.schema, sweep.object) ?? "")?
@@ -260,7 +264,7 @@ priv fn sweep_trial(sweep: Sweep, adapter: str, start: (str, str), identity: str
         requests.push(facts([("input", word(action))]))
         expected.push(action.clone())
     }
-    let trace = try { record_requests(sweep.suite, adapter, folder, requests)? } catch {
+    let trace = try { record_requests(sweep, adapter, folder, requests)? } catch {
         why => {
             if why.signal.is_some() { fail why }
             let reason = if why.message == "" { "a registered check failed" } else { why.message.clone() }
@@ -285,17 +289,19 @@ priv fn sweep_trial(sweep: Sweep, adapter: str, start: (str, str), identity: str
 }
 
 /// Records `requests` in the new folder `folder` without output, and replays the saved trace.
-priv fn record_requests(suite: std.json.Value, adapter: str, folder: str, move requests: Vec<std.json.Value>) -> std.json.Value needs {
+priv fn record_requests(sweep: Sweep, adapter: str, folder: str, move requests: Vec<std.json.Value>) -> std.json.Value needs {
     std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
     let options = RecordOptions {
         adapter: adapter.clone(), suite: "", output: folder.clone(), name: "session", breakpoint: .None, fps: .None, frames: .None,
         require_cadence: false, pipeline: .None, offline: false, inputs: .None, allow_tuning: true, requests,
+        start: sweep.start.clone(), limit_ms: sweep.limit_ms,
     }
-    record_suite(suite, options)?
+    record_suite(sweep.suite, options)?
     let trace = read_session_file(std.path.join(folder, "trace.json"), 16 << 20)?
     let source = find_source("", .None, text(trace, "example"), .Some(adapter.clone()))?
-    let _ = replay("", source, trace, ReplayOptions { start: 0, allow_tuning: true, timeout_ms: .None })?
+    source.folder = sweep.start.clone()
+    let _ = replay("", source, trace, ReplayOptions { start: 0, allow_tuning: true, timeout_ms: sweep.limit_ms })?
     trace
 }
 

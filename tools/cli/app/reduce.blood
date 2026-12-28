@@ -1,5 +1,5 @@
 /// `bloodsport reduce`: delete the commands of a failed scenario that its first failure does not
-/// need. Paired sweeps are in Python.
+/// need. `sweep_reduce.blood` reduces a pair of sweeps.
 namespace bs_cli
 
 priv struct ReduceOptions { bundle: str, adapter: str, output: str, attempts: i64, timeout_ms: i64 }
