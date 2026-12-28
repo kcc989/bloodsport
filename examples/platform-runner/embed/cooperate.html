@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pulse · Cooperative pause</title>
+<link rel="icon" href="data:,">
+<style>canvas{background:#112;width:240px;height:140px} section{display:inline-grid;gap:.5em}</style>
+<p>Start each view, then focus its canvas and press K or J. Audio mode queues silence.</p>
+<script type="module">
+import {cooperate} from "./cooperate.js";
+const api=(await WebAssembly.instantiateStreaming(fetch("./pulse.wasm"))).instance.exports;
+const views=["K4","J3"].map(config=>{
+  const section=document.createElement("section");
+  section.innerHTML='<canvas tabindex="0"></canvas><output>paused</output><button>Resume</button><button>Resume with audio</button><button>Pause</button>';
+  document.body.append(section);
+  const out=section.querySelector("output");
+  const canvas=section.querySelector("canvas");
+  canvas.setAttribute("aria-label",config[0]);
+  const v=cooperate(api,canvas,config,s=>{
+    out.value=config[0]+" "+s.status+" · "+s.presses+" presses · "+s.frames+" frames "+s.reason;
+  });
+  const [start,audio,pause]=section.querySelectorAll("button");
+  start.onclick=()=>v.resume();
+  audio.onclick=()=>v.resume(true);
+  pause.onclick=()=>v.pause();
+  return v;
+});
+if(location.search==="?test") window.views=views;
+window.addEventListener("pagehide",e=>{if(!e.persisted) views.forEach(v=>v.close())});
+</script>
