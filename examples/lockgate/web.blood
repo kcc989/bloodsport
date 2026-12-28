@@ -211,9 +211,9 @@ pub fn chunk_close(key:u32) -> bool needs {nav_web.Browser} {nav_web.Browser.rel
 
 priv fn terrain_routes(key:u32,data:[u8]) -> Option<Routes> {paths(key)}
 
-priv fn terrain_update(mut r:Routes,data:[u8],selective:bool) -> bool needs {Player} {
+priv fn terrain_update(mut r:Routes,data:[u8],mode:u32) -> bool needs {Player} {
     let metrics=Vec.filled(2,0.0f32)
-    let next=Player.patch(r.key,0,6,if selective {1} else {0},mut metrics)
+    let next=Player.patch(r.key,mode,6,if mode==2 {1} else {0},mut metrics)
     if next==0 {return false}
     r.previous=r.key
     r.key=next
@@ -231,10 +231,7 @@ priv fn terrain_exceptions(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.n
     true
 }
 
-priv fn terrain_claim(mut r:Routes,i:u64) -> bool needs {nav_web.Browser} {
-    let old=r.paths[i]
-    carry(mut r,i) && nav_web.Browser.carry(r.key,r.previous,old)==0
-}
+priv fn terrain_us() -> u64 needs {Player} {Player.elapsed().to_u64()}
 
 priv fn terrain_line(mut r:Routes,i:u64,mut line:[f32]) -> bool needs {nav_web.Browser} {
     let empty:Vec<f32>=[]
