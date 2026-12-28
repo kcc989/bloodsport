@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 target=$PWD/target/physics
+mkdir -p "$target"
 stage=$(mktemp -d "$target/recovery.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 demo=examples/physics/recovery

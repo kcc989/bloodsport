@@ -1,5 +1,5 @@
 // A worker owns one engine and one scratch slot. Each call opens and closes
-// its own navigation mesh, Rapier world and paths. Never transfer views into
+// its own navigation mesh, physics world and paths. Never transfer views into
 // live WASM memory.
 import {create} from "./engine.mjs";
 

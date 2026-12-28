@@ -127,6 +127,8 @@ priv fn simulate_crowd(count:u32,substeps:u32,blend:f32,interval:u64,recovery:Op
                 motion:.Dynamic,position:physics.Vector {x,y:if crossing {0.16} else {0.5},z},
                 shape:.Ball {radius:0.15},material:physics.Material {friction:0.0}
             }) else { return false }
+            // Without gravity and a floor, a crowd that is pressed together would leave its plane.
+            if !crossing && !world.set_locks(body,physics.AxisLocks {y:true}) { return false }
             bodies.push(body)
             lane[i]=routes.paths.len()
             if !plan(mut routes,at(x,z),at(22.0,5.0)) { return false }
@@ -155,7 +157,7 @@ priv fn simulate_crowd(count:u32,substeps:u32,blend:f32,interval:u64,recovery:Op
             min_y=std.num.min(min_y,p.y)
             y[i]=p.y
             vy[i]=v.y
-            if crossing && world.pair(bodies[i],span)==.Contact {
+            if crossing && struck(world,bodies[i],span) {
                 if phase[i]!=1 { return false }
                 support[i]=true
                 on_span+=1
@@ -197,13 +199,13 @@ priv fn simulate_crowd(count:u32,substeps:u32,blend:f32,interval:u64,recovery:Op
                         let score=joined[i]+(if i%5==0 {0u64} else {bonus})
                         if !shut {
                             if d<best { best=d; closest=i }
-                            if (fast && p.x>=12.4 && d<=0.4) || (!fast && p.x>=12.02 && d<=0.95) {
+                            if (fast && p.x>=12.15 && d<=0.8) || (!fast && p.x>=12.02 && d<=0.95) {
                                 if score<rank { rank=score; next=i }
                                 if joined[i]<oldest { oldest=joined[i]; senior=i }
                             }
                         }
                     } else if d<best { best=d; next=i }
-                    target=at(if recovering && !fast {12.1} else {12.5},p.z)
+                    target=at(if recovering && !fast {12.1} else if recovering {12.3} else {12.5},p.z)
                 }
                 if crossing && phase[i]==0 && ticket==i && d<0.035 {
                     if recovering {

@@ -40,13 +40,13 @@ export async function run(bytes, manifest) {
     app.blood_free(crc, 20);
     app.blood_free(q, 256);
   }
-  installDelivery(app, solver, bytes, manifest);
+  installDelivery(app, bytes, manifest);
   return results;
 }
 
 // Playwright holds each second response until the driver releases it.
-// Only this main-thread dispatcher touches the session or solver.
-function installDelivery(app, solver, bytes, manifest) {
+// Only this main-thread dispatcher touches the session.
+function installDelivery(app, bytes, manifest) {
   const size = app.region_size();
   const state = app.blood_alloc(size, 16), p = app.blood_alloc(512, 16), crc = app.blood_alloc(12, 16);
   if (!state || !p || !crc || bytes.length > 512) throw Error("session allocation");
@@ -86,9 +86,8 @@ function installDelivery(app, solver, bytes, manifest) {
       delete window.delivery;
       const capacity = {
         blood: app.memory.buffer.byteLength,
-        rapier: solver.memory.buffer.byteLength,
       };
-      if (name === "again") installDelivery(app, solver, bytes, manifest);
+      if (name === "again") installDelivery(app, bytes, manifest);
       return capacity;
     } else {
       return app["region_"+name](state, 1, id);

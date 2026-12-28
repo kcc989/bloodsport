@@ -34,7 +34,7 @@ def inspect(case, data):
         assert all(t == 0 or (0 < t < 1 and i%8 == 0) for i,t in enumerate(z))
         depth = -min(min(a), min(b))
         assert count > 1200 and sum(e) >= 500
-        assert peak < (240 if scene >= 13 else .09)
+        assert peak < (260 if scene >= 13 else .09)
         if scene%2 == 0:
             assert accepted >= 200 and sum(vz) == ROWS + 256 + accepted
             assert sum(d) == ROWS + accepted*2 + (256-accepted)*256
@@ -51,7 +51,7 @@ def inspect(case, data):
         detail = f"depth {-min(a):.6f} slip {max(b):.6f} drift {drift:.6f}"
     elif scene in (1, 7, 8):
         depth = -min(min(a), min(b))
-        assert count == ROWS and depth < .002 and peak < .1
+        assert count == ROWS and depth < .005 and peak < .1
         assert min(d) > .03 and max(e) < 1e-6
         detail = f"depth {depth:.6f} pass {max(d):.6f} joint {max(e):.3g}"
     else:

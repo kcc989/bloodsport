@@ -112,7 +112,7 @@ priv fn trial(w:physics.World,other:physics.World,mode:u32,mut out:[u32]) -> boo
 
 @export("activation_run")
 pub fn activation_run(count:u32,mode:u32,mut out:[u32]) -> u32 {
-    if count!=384 || mode>4 || out.len()!=6144 { return 0 }
+    if count!=384 || mode>2 || out.len()!=6144 { return 0 }
     try {
         let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
         let result = try {

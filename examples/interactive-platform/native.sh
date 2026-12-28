@@ -3,19 +3,19 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
 out=$root/target/interactive-platform/native
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/interactive-platform/cargo}"
-cargo build --locked --release --manifest-path backends/physics-rapier/Cargo.toml
-mkdir -p "$out"/{packages/physics/native,app}
+mkdir -p "$out"/{packages,app}
+rm -rf "$out/packages"
+mkdir "$out/packages"
+cp -R packages/bbox3d "$out/packages/"
 for package in gfx input physics; do
     mkdir -p "$out/packages/$package"
     cp packages/"$package"/*.blood "$out/packages/$package/"
 done
-cp "$CARGO_TARGET_DIR/release/libbloodsport_rapier.a" "$out/packages/physics/native/"
 example=$root/examples/interactive-platform
-sed '/common: Link/d' "$example/package.web" > "$out/app/package.blood"
+cp "$example/package.web" "$out/app/package.blood"
 cp "$example/scene.blood" "$out/app/"
 cd "$out"
-echo 'Workspace { toolchain: "0.0.25", members: ["packages/gfx", "packages/input", "packages/physics", "app"] }' > workspace.blood
+echo 'Workspace { toolchain: "0.0.25", members: ["packages/gfx", "packages/input", "packages/bbox3d", "packages/physics", "app"] }' > workspace.blood
 blood check
 blood build launch --emit cdylib --emit-header scene.h -o libscene.so
 if [[ ${1:-} == --library ]]; then exit 0; fi

@@ -75,9 +75,9 @@ def browser(folder,n,mode,entry="endurance_profile"):
                         return instance.exports
                     }
                     const memory=[]
-                    const sample=()=>memory.push([app.memory.buffer.byteLength,solver.memory.buffer.byteLength])
+                    const sample=()=>memory.push(app.memory.buffer.byteLength)
                     let marks=0
-                    const app=await load('long',{...solver,endurance_now(){
+                    const app=await load('long',{endurance_now(){
                         if((marks++%256)===0)sample()
                         return BigInt(Math.floor(performance.now()*1e6))
                     }})
@@ -88,7 +88,7 @@ def browser(folder,n,mode,entry="endurance_profile"):
                     sample()
                     return [status,Array.from(new Uint32Array(app.memory.buffer,ptr,16*n)),memory]
                 }""",[n,mode,entry])
-                print("Chromium",b.version,"WASM bytes [Blood, solver] before / middle / after",memory[0],memory[len(memory)//2],memory[-1])
+                print("Chromium",b.version,"WASM bytes before / middle / after",memory[0],memory[len(memory)//2],memory[-1])
                 b.close()
                 assert status==0xffffffff, f"browser failure at tick {status}"
                 return values
@@ -117,7 +117,7 @@ def inspect(values,n,mode):
     print("Sparse omitted edges / events",sum(missing_edges),sum(missing_events),
           "events on skipped steps (reference only)",sum(columns[6][12::37]))
     assert columns[8]==[max(i-63,0) for i in range(n)]
-    if mode==5:
+    if mode==3:
         assert min(columns[4])>180 and max(columns[5])==0
     else:
         assert min(columns[4])>250 and max(columns[5])>min(columns[5])>0
@@ -133,8 +133,8 @@ def inspect(values,n,mode):
     errors=[struct.unpack("<f",struct.pack("<I",x))[0] for x in columns[14]]
     assert all(0<=d<.01 for d in errors)
     print("Anchor peak m",max(errors),"max asleep",max(columns[15]))
-    if mode in (6,7) and n>=320:
-        assert columns[15][239]==(216 if mode==6 else 0) and columns[15][319]==0
+    if mode in (4,5) and n>=320:
+        assert columns[15][239]==(216 if mode==4 else 0) and columns[15][319]==0
         print("Parked ticks 201–240 median single substep µs",statistics.median(columns[0][200:240:2])/1000,
               "asleep at park end / resume",columns[15][239],columns[15][319])
     return [v for i,v in enumerate(values) if i%16>=3]
@@ -142,11 +142,11 @@ def inspect(values,n,mode):
 
 if __name__=="__main__":
     cli=argparse.ArgumentParser()
-    modes=["default","two","eight","arms","stacks","filtered","park","awake"]
+    modes=["default","two","eight","filtered","park","awake"]
     cli.add_argument("--profile",choices=modes,default="default")
     cli.add_argument("--web",action="store_true")
     cli.add_argument("--ticks",type=int,default=1200)
-    cli.add_argument("--folder",type=Path,default=Path(__file__).resolve().parents[3]/"backends/physics-rapier/target/endurance")
+    cli.add_argument("--folder",type=Path,default=Path(__file__).resolve().parents[3]/"target/physics/endurance")
     args=cli.parse_args()
     assert 64<=args.ticks<=4096 and args.ticks%16==0
     folder=args.folder.resolve()
@@ -164,9 +164,5 @@ if __name__=="__main__":
             return list(struct.iter_unpack("<6I2fIfIfI",(folder/(host+"-"+args.profile+".bin")).read_bytes()))
         native_rows,web_rows=telemetry("native"),telemetry("browser")
         assert len(native_rows)==len(web_rows)==args.ticks
-        diffs=[]
-        for a,b in zip(native_rows,web_rows):
-            assert a[:6]==b[:6] and a[8]==b[8] and a[10]==b[10] and a[12]==b[12]
-            diffs.append([abs(a[i]-b[i]) for i in (6,7,9,11)])
-        print("Cross-host max height, angle, penetration, anchor error",list(map(max,zip(*diffs))))
-        assert all(max(row)<1e-5 for row in diffs)
+        assert native_rows==web_rows
+        print("Every sample is the same on both hosts")

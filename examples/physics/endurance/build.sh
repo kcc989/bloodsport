@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 target=$PWD/target/physics
+mkdir -p "$target"
 stage=$(mktemp -d "$target/long.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 demo=examples/physics/endurance
@@ -13,6 +14,9 @@ echo 'Workspace { members: ["packages/bbox3d","packages/physics","examples/physi
 (cd "$stage" && blood check && blood build endurance --emit cdylib -o "$target/endurance/long.so")
 if [[ ${1:-} == --web ]]; then
   cp "$demo/clock.web" "$stage/$demo/clock.blood"
-  sed -i "s/{ physics.Solver }/{ physics.Solver, Clock }/g" "$stage/$demo/run.blood" "$stage/$demo/activation.blood"
+  # The page gives the clock, so everything that reads it names it.
+  sed -i 's/-> u32/-> u32 needs { Clock }/' "$stage/$demo/run.blood"
+  sed -i 's/-> bool$/-> bool needs { Clock }/; s/-> u32 {/-> u32 needs { Clock } {/' "$stage/$demo/activation.blood"
+  sed -i 's/Ffi { symbols/Ffi { common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }, symbols/' "$stage/$demo/package.blood"
   (cd "$stage" && blood build endurance --target wasm32-unknown-unknown --emit cdylib -o "$target/endurance/long.wasm")
 fi

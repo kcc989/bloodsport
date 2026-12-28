@@ -70,7 +70,7 @@ export function createJobs(spawn=()=>new Worker(new URL("./job.mjs",import.meta.
           summary.length!==(topology?42:18) || !summary.every(Number.isFinite) ||
           (topology && (summary[21]!==1 || summary[25]!==1 || summary[35]!==2)) ||
           summary[0]!==count || summary[17]!==count || !(ms>0 && Number.isFinite(ms)) ||
-          !Array.isArray(bytes) || bytes.length!==2 || !bytes.every(n=>Number.isSafeInteger(n)&&n>0)){
+          !Number.isSafeInteger(bytes) || bytes<=0){
         fail("Invalid worker reply");
         return;
       }

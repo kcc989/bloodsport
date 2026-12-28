@@ -2,31 +2,31 @@
 /// Intersect bidirectional east-west traffic around the wall with two
 /// perpendicular flows. Routes start at admission, not at request time.
 @export("lockgate_junction")
-pub fn junction(count:u32,interval:u32,limit:u32,blend:f32,mut stats:[f32]) -> bool needs { physics.Solver PATCH } {
+pub fn junction(count:u32,interval:u32,limit:u32,blend:f32,mut stats:[f32]) -> bool needs { PATCH } {
     simulate_junction(count,interval,limit,blend,false,0,mut stats)
 }
 
 /// Reuse the same solver loop with a temporary east exit closure.
 @export("lockgate_exits")
-pub fn exits(count:u32,limit:u32,mut stats:[f32]) -> bool needs { physics.Solver PATCH } {
+pub fn exits(count:u32,limit:u32,mut stats:[f32]) -> bool needs { PATCH } {
     if limit<2 {return false}
     simulate_junction(count,6,limit,0.45,true,0,mut stats)
 }
 
 /// Compare the same obstruction with and without incremental tile changes.
 @export("lockgate_works")
-pub fn works_run(count:u32,limit:u32,mode:u32,mut stats:[f32]) -> bool needs { physics.Solver PATCH } {
+pub fn works_run(count:u32,limit:u32,mode:u32,mut stats:[f32]) -> bool needs { PATCH } {
     if count<50 || limit<4 || mode<1 || mode>3 {return false}
     simulate_junction(count,6,limit,0.45,false,mode,mut stats)
 }
 
-priv fn simulate_junction(count:u32,interval:u32,limit:u32,blend:f32,changing:bool,works:u32,mut stats:[f32]) -> bool needs { physics.Solver PATCH } {
+priv fn simulate_junction(count:u32,interval:u32,limit:u32,blend:f32,changing:bool,works:u32,mut stats:[f32]) -> bool needs { PATCH } {
     let pump=Pump {}
     let pcm:Vec<f32> = []
     run_junction(count,interval,limit,blend,changing,works,mut pump,pcm,mut stats)
 }
 
-priv fn run_junction(count:u32,interval:u32,limit:u32,blend:f32,changing:bool,works:u32,mut pump:Pump,pcm:[f32],mut stats:[f32]) -> bool needs { physics.Solver PATCH } {
+priv fn run_junction(count:u32,interval:u32,limit:u32,blend:f32,changing:bool,works:u32,mut pump:Pump,pcm:[f32],mut stats:[f32]) -> bool needs { PATCH } {
     if count<8 || count>200 || interval<6 || interval>20 || limit<1 || limit>8 ||
        !(blend>=0.0 && blend<=1.0) || stats.len()!=(if changing {31u64} else if works==3 {42u64} else if works>0 {40u64} else {18u64}) {return false}
     let n=count.to_u64()
@@ -41,6 +41,8 @@ priv fn run_junction(count:u32,interval:u32,limit:u32,blend:f32,changing:bool,wo
     let goals=Vec.filled(n,at(0.0,0.0))
     let submitted=Vec.filled(n,0u64)
     let done=Vec.filled(n,false)
+    let stuck=Vec.filled(n,0u32)
+    let marks=Vec.filled(n,bloodsport.nav.Point {x:0.0,z:0.0})
     let zero=bloodsport.nav.Point {x:0.0,z:0.0}
     let actors=Vec.filled(n,bloodsport.nav.Motion {position:zero,velocity:zero,desired:zero,radius:0.16})
     let .Some(index)=bloodsport.nav.neighbor_index(n,1.2) else {return false}
@@ -252,11 +254,25 @@ priv fn run_junction(count:u32,interval:u32,limit:u32,blend:f32,changing:bool,wo
                 if i%4==1 {a=at(13.2,if side<0.0 {1.2} else {8.8})}
                 original[i]=b
             }
+            // Never appear inside somebody who waits here. Move along the edge.
+            let outward=if side<0.0 {-0.32f32} else {0.32f32}
+            for _ in 0..8 {
+                let free=true
+                for k in 0..bodies.len() {
+                    if done[k] {continue}
+                    let .Some(p)=world.position(bodies[k]) else {return false}
+                    if (p.x-a.x)*(p.x-a.x)+(p.z-a.z)*(p.z-a.z)<0.0961 {free=false; break}
+                }
+                if free {break}
+                if i%4<2 {a.z+=if i%4==1 {-outward} else {outward}}
+                else {a.x+=if i%4==2 {outward} else {-outward}}
+            }
             if !ground(mut routes,i,a,b) {return false}
             let .Some(body)=world.add(physics.Description {
                 motion:.Dynamic,position:physics.Vector {x:a.x,y:0.5,z:a.z},
                 shape:.Ball {radius:0.15},material:physics.Material {friction:0.0}
             }) else {return false}
+            if !world.set_locks(body,physics.AxisLocks {y:true}) {return false}
             goals[i]=b
             bodies.push(body)
         }
@@ -351,6 +367,21 @@ priv fn run_junction(count:u32,interval:u32,limit:u32,blend:f32,changing:bool,wo
                 v.x+=(s.x-desired.x)*blend
                 v.z+=(s.z-desired.z)*blend
             }
+            // Actors that push head-on can hold each other for ever. One that made
+            // no way for a second goes to its right for half a second.
+            let here=actors[i].position
+            let mx=here.x-marks[i].x
+            let mz=here.z-marks[i].z
+            if stuck[i]>=25 {
+                v=bloodsport.nav.Point {x:-desired.z,z:desired.x}
+                // Not over the edge of the course.
+                if (here.x<1.0 && v.x<0.0) || (here.x>13.0 && v.x>0.0) {v.x=0.0}
+                if (here.z<1.0 && v.z<0.0) || (here.z>9.0 && v.z>0.0) {v.z=0.0}
+                stuck[i]=if stuck[i]==37 {0} else {stuck[i]+1}
+            } else if rebuilding[i] || mx*mx+mz*mz>0.04 {
+                stuck[i]=0
+                marks[i]=here
+            } else {stuck[i]+=1}
             if !world.set_velocity(bodies[i],physics.Vector {x:v.x,z:v.z}) {return false}
         }
         if !world.step(0.04,8) {return false}
@@ -475,7 +506,7 @@ priv fn publish(s:Schedule,terminal:u32,mut output:[u32]) -> bool {
 
 /// One worker instance owns the entire simulation and its private staging area.
 @export("lockgate_job")
-pub fn job(count:u32,spike:u32,mut stats:[f32]) -> bool needs { physics.Solver PATCH } {
+pub fn job(count:u32,spike:u32,mut stats:[f32]) -> bool needs { PATCH } {
     if spike<=2048 || spike>131072 || stats.len()!=18 {return false}
     let pump=Pump {}
     pump.schedule.spike=spike
@@ -489,7 +520,7 @@ pub fn job(count:u32,spike:u32,mut stats:[f32]) -> bool needs { physics.Solver P
 /// Four independent groups of fifty, two per deck. The application holds
 /// bodies whose route is interrupted and drives the others in zero gravity.
 @export("lockgate_terrain")
-pub fn terrain(base:[u8],change:[u8],selective:bool,mut trace:[f32]) -> bool needs {physics.Solver PATCH} {
+pub fn terrain(base:[u8],change:[u8],selective:bool,mut trace:[f32]) -> bool needs { PATCH } {
     if trace.len()!=1802 {return false}
     let profile=Vec.filled(12,0.0f32)
     terrain_profile(base,change,if selective {2} else {0},0,mut trace,mut profile)
@@ -498,7 +529,7 @@ pub fn terrain(base:[u8],change:[u8],selective:bool,mut trace:[f32]) -> bool nee
 /// Mode 0 rebuilds, 1 patches then replans, 2 patches and attempts claims.
 /// Shared 0 keeps lanes, 1 converges immediately, 2 meters the same traffic.
 @export("lockgate_terrain_profile")
-pub fn terrain_profile(base:[u8],change:[u8],mode:u32,shared:u32,mut trace:[f32],mut profile:[f32]) -> bool needs {physics.Solver PATCH} {
+pub fn terrain_profile(base:[u8],change:[u8],mode:u32,shared:u32,mut trace:[f32],mut profile:[f32]) -> bool needs { PATCH } {
     let spans:Vec<f32>=[]
     terrain_spans(base,change,mode,shared,spans,mut trace,mut profile)
 }
@@ -506,7 +537,7 @@ pub fn terrain_profile(base:[u8],change:[u8],mode:u32,shared:u32,mut trace:[f32]
 /// Optional pairs of start/goal X coordinates. The caller sizes each group
 /// and supplies the geometry. Report old polygon counts, negated on claim.
 @export("lockgate_terrain_spans")
-pub fn terrain_spans(base:[u8],change:[u8],mode:u32,shared:u32,spans:[f32],mut trace:[f32],mut profile:[f32]) -> bool needs {physics.Solver PATCH} {
+pub fn terrain_spans(base:[u8],change:[u8],mode:u32,shared:u32,spans:[f32],mut trace:[f32],mut profile:[f32]) -> bool needs { PATCH } {
     let custom=spans.len()!=0
     if mode>2 || shared>4 || trace.len()!=1802 {return false}
     if custom {

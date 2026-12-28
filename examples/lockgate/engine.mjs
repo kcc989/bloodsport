@@ -5,15 +5,14 @@ async function load(file,env={}){
   return instance.exports;
 }
 
-// The simulation and its navigation are one Blood module. Only the physics
-// solver is separate. A page can supply the audio and scheduling callbacks.
+// The simulation, its physics and its navigation are one Blood module.
+// A page can supply the audio and scheduling callbacks.
 export async function create(callbacks={}){
-  const solver=await load("solver.wasm");
   const origin=performance.now();
   const api=await load("run.wasm",{
     lockgate_elapsed:()=>Math.floor((performance.now()-origin)*1000)>>>0,
     lockgate_checkpoint:()=>0,lockgate_topup:()=>0,lockgate_submit:()=>0,lockgate_prepare:()=>0,
-    ...callbacks,...solver
+    ...callbacks
   });
   const alloc=n=>api.blood_alloc(n*4,16)>>>0;
   let scratch=0,capacity=0;
@@ -31,6 +30,6 @@ export async function create(callbacks={}){
       return [ptr,recipe.length];
     });
   }
-  const memoryBytes=()=>[api.memory.buffer.byteLength,solver.memory.buffer.byteLength];
+  const memoryBytes=()=>api.memory.buffer.byteLength;
   return {api,pack,memoryBytes,alloc,data:alloc(20000),stats:alloc(10)};
 }

@@ -26,7 +26,7 @@ priv fn support_normal(w:physics.World,floors:[physics.Body],missing:bool,body:p
         let .Some(floor)=w.collider_at(floors[i],0) else {return false}
         let .Some(points)=w.contacts(floor,actor) else {return false}
         for point in points {
-            if point.normal.y>0.85 && point.normal.y>normal.y && point.separation<=0.01 {
+            if point.normal.y>0.85 && point.normal.y>normal.y && point.separation<0.004 {
                 normal=point.normal.clone()
             }
         }

@@ -33,7 +33,7 @@ def browser():
         name = route.request.url.removeprefix("https://workshop.test/")
         if not name:
             route.fulfill(body="<html></html>", content_type="text/html")
-        elif name in ("workshop.wasm", "solver.wasm"):
+        elif name == "workshop.wasm":
             route.fulfill(body=Path(name).read_bytes(), content_type="application/wasm")
         else:
             route.abort()

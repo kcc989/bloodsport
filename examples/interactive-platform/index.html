@@ -31,8 +31,7 @@ async function load(url, imports = {}) {
 }
 
 async function run() {
-  const solver = await load("./solver.wasm");
-  const app = await load("./scene.wasm", {env:solver});
+  const app = await load("./scene.wasm");
   if (app.launch_version?.() !== 65536) throw Error("Incompatible scene ABI");
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter) throw Error("WebGPU adapter unavailable");

@@ -80,8 +80,8 @@ pub fn connector(radius:f32,height:f32,via:[f32],force:u32,repeats:u32,mut stats
         for _ in 0..50 {
             if !w.set_velocity(body,v) || !w.step(0.02,2) {return false}
             stats[8]+=1.0
-            if w.pair(body,left)==.Contact || w.pair(body,right)==.Contact {stats[9]+=1.0}
-            if w.pair(body,beam)==.Contact {stats[10]+=1.0}
+            if struck(w,body,left) || struck(w,body,right) {stats[9]+=1.0}
+            if struck(w,body,beam) {stats[10]+=1.0}
         }
         let .Some(q)=w.position(body) else {return false}
         if (q.x-p.x-d.x).abs()>0.005 || (q.y-p.y-d.y).abs()>0.005 || (q.z-p.z-d.z).abs()>0.005 {return true}
@@ -103,7 +103,6 @@ priv fn forecast(w:physics.World,gate:physics.Body,p:physics.Vector,s:bloodsport
     let .Some(hits)=w.sweep_moving(p,.CapsuleY {radius:s.radius,half_segment:s.half_segment},
         physics.Vector {x:dx},[target],physics.Filter {}) else {return .None}
     if hits.len()==0 {return .Some(2.0)} // strictly outside [0,1]
-    if hits[0].hit.status!=.Converged {return .Some(0.0)}
     .Some(hits[0].fraction)
 }
 
@@ -189,7 +188,7 @@ priv fn crossing(initial_offset:f32,predicted:f32,horizon:u32,interval:u32,cap:f
         let vx=if hold {0.0f32} else {std.num.min(2.0f32,remain*50.0)}
         if !w.set_velocity(body,physics.Vector {x:vx,y:v.y}) || !w.step(0.02,4) {return false}
         stats[5]+=1.0
-        if w.pair(body,gate)==.Contact {stats[6]+=1.0}
+        if struck(w,body,gate) {stats[6]+=1.0}
         if w.pair(body,floor)==.Contact {stats[8]+=1.0}
         let .Some(q)=w.position(body) else {return false}
         let .Some(g)=w.position(gate) else {return false}
@@ -280,8 +279,8 @@ priv fn recover_crossing(mut r:Routes,w:physics.World,body:physics.Body,floor:ph
         if w.pair(body,floor)==.Contact {stats[9]+=1.0}
         let .Some(q)=w.position(body) else {return false}
         stats[11]=q.x
-        if rear is .Some(other) {if w.pair(body,other)==.Contact {return false}}
-        if w.pair(body,gate)==.Contact {stats[6]+=1.0; break}
+        if rear is .Some(other) {if struck(w,body,other) {return false}}
+        if struck(w,body,gate) {stats[6]+=1.0; break}
     }
     true
 }
@@ -337,7 +336,6 @@ priv fn select_retreat(w:physics.World,p:physics.Vector,s:bloodsport.nav.Capsule
             casts+=1
             stats[1]=casts.to_f32()
             if hits.len()>0 {
-                if hits[0].hit.status!=.Converged && hits[0].hit.status!=.InitialOverlap {return .None}
                 stats[2]+=1.0
                 clear=false
                 break
@@ -427,10 +425,10 @@ priv fn retreat(mut r:Routes,w:physics.World,body:physics.Body,floor:physics.Bod
             stats[3]=q.x
             stats[4]=q.z
             stats[12]=std.num.max(stats[12],(q.z-p.z).abs())
-            if w.pair(body,gate)==.Contact {return false}
+            if struck(w,body,gate) {return false}
             let active=if j>=3 {1u64} else {obstacles.len()}
             for k in 0..active {
-                if w.pair(body,obstacles[k].body)==.Contact {stats[9]=1.0; return true}
+                if struck(w,body,obstacles[k].body) {stats[9]=1.0; return true}
             }
         }
     }
@@ -542,12 +540,25 @@ priv fn divert(w:physics.World,body:physics.Body,rear:physics.Body,gate:physics.
         stats[3]=q.x
         stats[4]=q.z
         stats[21]=g.z
-        if w.pair(body,gate)==.Contact {return false}
-        if w.pair(body,rear)==.Contact {
+        if struck(w,body,gate) {return false}
+        // A quick touch can end inside the step. It still changes the requested velocity.
+        let .Some(after)=w.velocity(body) else {return false}
+        let pushed=w.pair(body,rear)==.Contact && std.f32.hypot(after.x-x,after.z-z)>0.05
+        if pushed || struck(w,body,rear) {
             stats[9]=1.0
             if stats[14]!=2.0 {stats[14]=4.0}
             return true
         }
     }
     false
+}
+
+// The engine keeps contacts for shapes that are up to 20 mm apart. Count
+// only those that touch or push.
+priv fn struck(w:physics.World,a:physics.Body,b:physics.Body) -> bool {
+    let .Some(left)=w.collider_at(a,0) else {return false}
+    let .Some(right)=w.collider_at(b,0) else {return false}
+    let .Some(points)=w.contacts(left,right) else {return false}
+    for p in points {if p.separation<0.002 {return true}}
+    (w.cached_normal_impulse(left,right) ?? 0.0)>0.0
 }

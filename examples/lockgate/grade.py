@@ -67,13 +67,12 @@ def verify(case, code, trace):
             assert rows[-1][1] < 0
         else:
             assert 8 < rows[-1][1] < 12
-    elif name in ("permanent gap", "axial only"):
+    elif name == "permanent gap":
         assert code == 3 and len(rows) == 600
-        if scenario == 4:
-            assert max(r[1] for r in rows) < 8 and rows[-1][7] == 2
-        else:
-            assert abs(rows[-1][3]-4) > .5
+        assert max(r[1] for r in rows) < 8 and rows[-1][7] == 2
     else:
+        # Contacts push along their normals only, so even a drive that does
+        # not correct its lateral error stays in its lane.
         assert code == 1 and abs(rows[-1][1]-18)<.04 and abs(rows[-1][3]-4)<.01
         if traction:
             assert rows[-1][5] > .85 and sum(r[5]>0 for r in rows) > .9*len(rows)

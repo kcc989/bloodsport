@@ -54,9 +54,9 @@ priv fn bind_rig(w:physics.World) -> Rig fails { std.NotFound } {
 
 priv fn drive(w:physics.World,r:Rig,time:u32,mode:u32) -> bool {
     for i in 0u64..24u64 {
-        if mode>=6 && time>120 && time<=480 { continue }
+        if mode>=4 && time>120 && time<=480 { continue }
         // A triangular phase, eased to zero velocity at the ends.
-        let phase_time = if mode>=6 && time>480 { time-360 } else { time }
+        let phase_time = if mode>=4 && time>480 { time-360 } else { time }
         let y = lift(i.to_u32(),phase_time)-0.1
         if !w.set_target(r.bodies[4+11*i],physics.Vector { x:2.0*i.to_f32(),y },
             physics.Rotation { x:0.0,y:0.0,z:0.0,w:1.0 }) { return false }
@@ -100,16 +100,14 @@ priv fn tune(w:physics.World,r:Rig,mode:u32) -> bool fails { std.NotFound } {
     if mode==1 || mode==2 {
         return w.configure(physics.SolverSettings { iterations:if mode==1 { 2u32 } else { 8u32 } })
     }
-    if mode==5 {
+    if mode==3 {
         for i in 1u64..4u64 {
             if !w.set_groups(w.collider_at(r.bodies[i],0).get()?,.Collision,physics.Groups { mask:0 }) { return false }
         }
     }
     for i in 0u64..24u64 {
         let base = 4+11*i
-        if mode==3 && !w.set_extra_iterations(r.bodies[base+10],4) { return false }
-        if mode==4 && !w.set_extra_iterations(r.bodies[base+1],4) { return false }
-        if mode==7 {
+        if mode==5 {
             for j in 1u64..10u64 {
                 if !w.set_auto_sleep(r.bodies[base+j],false) { return false }
             }

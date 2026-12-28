@@ -19,7 +19,7 @@ priv fn solid(world:physics.World,x:f32,y:f32,z:f32,hx:f32,hy:f32,hz:f32) -> Opt
 }
 
 @export("lockgate_run")
-pub fn run(blocks:u32,mut trace:[f32],mut stats:[f32]) -> bool needs { physics.Solver EXTRA } {
+pub fn run(blocks:u32,mut trace:[f32],mut stats:[f32]) -> bool needs { EXTRA } {
     if blocks>8 || blocks==1 { return false }
     let live=blocks!=0
     if trace.len()!=1000*4*5 || stats.len()!=10 { return false }
