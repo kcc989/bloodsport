@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="icon" href="data:,">
+<title>Topple / Bloodsport</title>
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{overflow:hidden;background:#0d1626;color:#f6f0e2;font:16px/1.45 system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none;cursor:pointer}
+canvas:focus-visible{box-shadow:inset 0 0 0 2px #ffb25e}
+.hud{position:fixed;inset:0;padding:max(22px,env(safe-area-inset-top)) 26px max(24px,env(safe-area-inset-bottom));pointer-events:none;display:flex;flex-direction:column;justify-content:space-between}
+.row{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+#score{font-size:clamp(56px,11vh,104px);font-weight:750;line-height:.86;letter-spacing:-.05em;font-variant-numeric:tabular-nums}
+#best{margin:12px 0 0;color:#a9bad0;font-variant-numeric:tabular-nums}
+#note{min-height:1.5em;margin:2px 0 0;color:#ffb25e;font-weight:650}
+button{pointer-events:auto;font:inherit;font-weight:600;color:inherit;background:#1b2a42;border:1px solid #42587a;border-radius:8px;padding:10px 16px;cursor:pointer}
+button:focus-visible{outline:2px solid #ffb25e;outline-offset:2px}
+#message{margin:0 auto;text-align:center;max-width:34rem;text-wrap:balance;text-shadow:0 1px 12px #0d1626}
+#message strong{display:block;font-size:clamp(24px,4.4vh,38px);line-height:1.15;letter-spacing:-.02em;margin-bottom:4px}
+</style>
+<canvas tabindex="0" aria-label="Topple. Press Space to drop the slab on the tower."></canvas>
+<div class="hud">
+  <div class="row">
+    <div><div id="score">0</div><p id="best"></p><p id="note" role="status"></p></div>
+    <button id="sound" aria-pressed="true">Sound on</button>
+  </div>
+  <div id="message" role="status"><strong>Loading</strong></div>
+</div>
+<script type="module" src="./app.js"></script>
+</html>

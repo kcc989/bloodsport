@@ -1,0 +1,128 @@
+namespace topple
+
+// The browser calls these functions. The host keeps one App in WASM memory and
+// passes its address. The C ABI does not accept physics.World, physics.Body or
+// input.Binding in a record, so these functions read and write App by address.
+
+@derive(Copy)
+pub struct App {
+    pub game: Game
+    pub drop: input.Action
+    pub keys: [input.Binding; 3]
+}
+
+@export("topple_version")
+pub fn version() -> u32 { 65536 }
+
+/// Sizes for the host: 0 App bytes, 1 vertices, 2 indices, 3 boxes, 4 view bytes.
+@export("topple_size")
+pub fn size(what: u32) -> u32 {
+    match what {
+        0 => std.mem.size_of<App>().to_u32()
+        1 => (BOXES * CORNERS + GROUND).to_u32()
+        2 => 42
+        3 => BOXES.to_u32()
+        4 => std.mem.size_of<gfx.LitView>().to_u32()
+        _ => 0
+    }
+}
+
+@export("topple_indices")
+pub fn indices(mut out: [u32]) -> i32 { if write_indices(mut out) { 1 } else { -2 } }
+
+priv fn load(at: u32) -> App needs { std.Unsafe } { std.ffi.MutPtr.from_raw<App>(at.to_u64()).read() }
+
+priv fn store(at: u32, app: App) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<App>(at.to_u64()).write(app) }
+
+/// Start the first round. `at` must be 16-byte aligned with room for one App.
+@export("topple_open")
+pub fn open(at: u32, seed: u32) -> i32 {
+    if at == 0 { return -2 }
+    provide { physics.Solver, std.Unsafe } {
+        let .Some(game) = Game.open(seed.to_u64()) else { return -3 }
+        store(at, App {
+            game
+            drop: input.Action { id: 1 }
+            keys: [input.key_binding(1, 44)
+                input.Binding { action: 1, first: .Mouse { button: 1 } }
+                input.Binding { action: 1, first: .Pad { device: 0, button: 0 } }]
+        })
+        1
+    }
+}
+
+@export("topple_close")
+pub fn close(at: u32) -> i32 {
+    if at == 0 { return -2 }
+    provide { physics.Solver, std.Unsafe } { if load(at).game.world.close() { 1 } else { -3 } }
+}
+
+/// Send each platform event in order. A touch counts as one press.
+@export("topple_event")
+pub fn event(at: u32, tag: i32, a: i32, b: i32, device: u32, stamp: u64) -> i32 {
+    if at == 0 { return -2 }
+    let .Some(e) = input.decode(tag, a, b, device.to_u64(), stamp) else { return 0 }
+    let app = provide { std.Unsafe } { load(at) }
+    // A Touch trigger needs a contact number, and a browser does not give a fixed one.
+    if e.kind == .TouchDown { app.drop.presses += 1 }
+    else if !input.map_action(mut app.drop, mut app.keys, 0, e) { return 0 }
+    provide { std.Unsafe } { store(at, app) }
+    1
+}
+
+/// Advance one tick. Returns the event flags, or a negative number on failure.
+@export("topple_step")
+pub fn step(at: u32) -> i32 {
+    if at == 0 { return -2 }
+    let app = provide { std.Unsafe } { load(at) }
+    let press = app.drop.presses > 0
+    input.reset_action(mut app.drop)
+    let events = 0u32
+    provide { physics.Solver, std.Unsafe } {
+        let done = app.game.phase == .Over || app.game.phase == .Won
+        // Wait a moment at the end, so a late press does not skip the result.
+        if press && done && app.game.clock > 45 {
+            let next = std.rand.splitmix_word(app.game.seed, 99) & 0xffffffffu64
+            if !app.game.world.close() { return -3 }
+            let .Some(game) = Game.open(next) else { return -3 }
+            app.game = game
+            events = RESTARTED
+        } else {
+            let .Some(seen) = app.game.step(press && !done) else { return -3 }
+            events = seen
+        }
+    }
+    provide { std.Unsafe } { store(at, app) }
+    events.to_i32()
+}
+
+/// 0 score, 1 slabs at rest above the base, 2 streak, 3 phase, 4 ticks, 5 bits of the tower height,
+/// 6 bits of the distance from the crane to the slab below. Demo mode uses it.
+@export("topple_status")
+pub fn status(at: u32, what: u32) -> u32 {
+    if at == 0 { return 0 }
+    let g = provide { std.Unsafe } { load(at).game }
+    if what == 6 {
+        let below = g.slabs[g.count - 1].position
+        let hook = g.crane(g.angle)
+        return (if g.count % 2 == 1 { hook.x - below.x } else { hook.z - below.z }).to_bits()
+    }
+    match what {
+        0 => g.score()
+        1 => g.built
+        2 => g.streak
+        3 => match g.phase { .Swing => 0u32, .Fall => 1, .Over => 2, .Won => 3 }
+        4 => g.ticks
+        5 => g.top.to_bits()
+        _ => 0
+    }
+}
+
+@export("topple_draw")
+pub fn draw(at: u32, alpha: f32, width: u32, height: u32, mut vertices: [gfx.LitVertex],
+            mut view: [gfx.LitView]) -> u32 {
+    if at == 0 || view.len() != 1 { return 0 }
+    provide { physics.Solver, std.Unsafe } {
+        load(at).game.draw(alpha, width, height, mut vertices, mut view[0]).to_u32()
+    }
+}
