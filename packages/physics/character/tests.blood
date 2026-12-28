@@ -99,3 +99,75 @@ test "root feedback separates collision from independent steering and carry" {
         assert w.frame()==0 && w.close()
     }
 }
+
+test "foot probe keeps miss order, ignores sensors, respects layers and rejects invalid inputs" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:-0.2 },shape:.Box { half:physics.Vector { x:2.0,y:0.2,z:2.0 } },membership:1 }).get()?
+        let curb = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:1.0,y:0.1 },shape:.Box { half:physics.Vector { x:0.5,y:0.1,z:1.0 } },membership:2 }).get()?
+        let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:0.25 },shape:.Box { half:physics.Vector { x:4.0,y:0.02,z:2.0 } },sensor:true }).get()?
+        let soles = [physics.Vector { x:3.0 },physics.Vector { x:1.0 },physics.Vector { y:0.1 },physics.Vector { x:1.0,y:-0.2 }]
+        let hits = sample_feet(w,soles,FootProbe {}).get()?
+        assert hits.len()==4 && hits[0] is .None && hits[1].get()?.hit.collider.owner()==curb
+        assert std.f32.abs(hits[1].get()?.height-0.2)<0.001 && std.f32.abs(hits[2].get()?.height+0.1)<0.001
+        assert hits[3].get()?.kind==.Blocked
+        let masked = sample_feet(w,soles,FootProbe { filter:physics.Filter { mask:1 } }).get()?
+        assert std.f32.abs(masked[1].get()?.height)<0.001
+        assert sample_feet(w,soles,FootProbe { up:physics.Vector {} }) is .None
+        assert sample_feet(w,soles,FootProbe { above:-0.1 }) is .None
+        assert w.close() && sample_feet(w,soles,FootProbe {}) is .None
+    }
+}
+
+test "support travel checks collider lifetime and measures slip through dynamic rotation" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let deck = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
+        let child = w.add_collider(deck,physics.Attachment { shape:.Box { half:physics.Vector { x:3.0,y:0.2,z:3.0 } } }).get()?
+        assert w.set_state(deck,physics.BodyState { position:physics.Vector {},linear:physics.Vector {},angular:physics.Vector { y:1.5707963 },rotation:physics.Rotation { x:0.0,y:0.0,z:0.0,w:1.0 } })
+        let sole = physics.Vector { x:1.0,y:0.2 }
+        let f = sample_feet(w,[sole],FootProbe {}).get()?[0].get()?
+        assert f.kind==.Walkable && f.hit.collider==child && std.f32.abs(f.velocity.z+1.5707963)<0.001
+        let a = anchor(w,child,f.hit.point).get()?
+        assert w.step(1.0,60)
+        let result = a.travel(w,physics.Vector { x:-0.9,z:-1.0 }).get()?
+        assert std.f32.abs(result.relative.x-0.1)<0.001 && std.f32.abs(result.relative.z)<0.001
+        assert w.remove_collider(child) && a.travel(w,physics.Vector {}) is .None && w.close()
+    }
+}
+
+test "short steps require headroom, tread width and a traversable rise" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:-0.2 },shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:2.0 } } }).get()?
+        let curb = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:1.5,y:0.1 },shape:.Box { half:physics.Vector { x:0.5,y:0.1,z:1.0 } } }).get()?
+        let shape = physics.Capsule { radius:0.25,half_segment:0.75,step_height:0.3,step_width:0.35 }
+        let p = physics.Vector { x:0.73,y:1.01 }
+        let d = physics.Vector { x:0.03 }
+        let s = probe_step(w,shape.clone(),p.clone(),d.clone()).get()?
+        assert s.collider.owner()==curb && std.f32.abs(s.raised.y-1.21)<0.0001
+        let roof = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:2.15 },shape:.Box { half:physics.Vector { x:3.0,y:0.05,z:3.0 } } }).get()?
+        assert probe_step(w,shape.clone(),p.clone(),d.clone()) is .None && w.remove(roof)
+        let wall = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:1.2,y:1.0 },shape:.Box { half:physics.Vector { x:0.03,y:0.2,z:1.0 } } }).get()?
+        assert probe_step(w,shape.clone(),p.clone(),d.clone()) is .None && w.remove(wall)
+        shape.step_height=0.15
+        assert probe_step(w,shape.clone(),p.clone(),d.clone()) is .None
+        shape.step_height=0.3
+        shape.step_width=1.1
+        assert probe_step(w,shape,p,d) is .None && w.close()
+    }
+}
+
+test "sole probes follow global up on a non-Y plane and sample heightfield gradients" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:4.0 },shape:.Box { half:physics.Vector { x:0.2,y:2.0,z:2.0 } } }).get()?
+        let r = sample_feet(w,[physics.Vector { x:4.3 }],FootProbe { up:physics.Vector { x:2.0 } }).get()?[0].get()?
+        assert r.kind==.Walkable && std.f32.abs(r.height+0.1)<0.001 && r.hit.normal.x>0.99
+        let _ = w.add(physics.Description { motion:.Fixed,shape:.Heightfield { rows:2,columns:2,heights:[0.0,2.0,0.0,2.0],scale:physics.Vector { x:4.0,y:1.0,z:4.0 } } }).get()?
+        let probes = [physics.Vector { x:0.5,y:1.0,z:0.2 },physics.Vector { x:-0.5,y:1.0,z:0.2 }]
+        let terrain = sample_feet(w,probes,FootProbe { max_angle:0.45 }).get()?
+        assert terrain[0].get()?.kind==.Steep && terrain[1].get()?.kind==.Steep
+        assert std.f32.abs(terrain[0].get()?.height-terrain[1].get()?.height-0.5)<0.001 && w.close()
+    }
+}
