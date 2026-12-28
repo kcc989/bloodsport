@@ -20,7 +20,8 @@ PACKAGES = {"animation": "packages/animation", "assets": "packages/assets",
             "bloodsport.audio": "packages/audio", "gfx": "packages/gfx",
             "input": "packages/input", "platform": "packages/platform",
             "bloodshot": "backends/bloodshot-core", "audio": "vendor/blood/pkg/audio",
-            "bs_math": "packages/math", "bs_scene": "packages/scene"}
+            "bs_math": "packages/math", "bs_scene": "packages/scene",
+            "headless": "backends/headless"}
 EXTRAS = {"bs_" + name: "extras/" + name for name in ("clock", "action", "replay", "world")}
 EXTRAS["bs_inspector"] = "tools/inspector"
 REPLAY_LICENSE = "extras/replay/LICENSE.bloodshot"
@@ -33,14 +34,21 @@ NOTICES += ["vendor/bloodshot.lock", "packages/audio/LICENSE", "packages/audio/r
 
 
 NAV_RECIPES = ["backends/nav-web/recipe.mjs", "backends/nav-web/prepare-generator.py"]
-WEB_ADAPTERS = {
+PACKAGE_ADAPTERS = {
+    "platform_native": ["backends/platform-native/" + name for name in
+                        ("window.c", "window.h", "files.c", "files.h", "files_windows.h",
+                         "windows_path.h", "project_read.h", "replace_posix.h",
+                         "adapter.h", "surface.h", "BLOODSHOT-LICENSE")],
+    "audio_sdl": ["backends/audio-sdl/queue.c", "backends/audio-sdl/reuse.json"],
     "nav_web": ["backends/nav-web/" + name for name in
                 ("host.mjs", "package.json", "package-lock.json", "reuse.json")] + NAV_RECIPES,
     "platform_web": ["backends/platform-web/host.js"],
 }
-FFI_PACKAGES = {"physics": "packages/physics", "bloodsport.nav": "packages/nav",
+FFI_PACKAGES = {"platform_native": "backends/platform-native", "audio_sdl": "backends/audio-sdl",
+                "physics": "packages/physics", "bloodsport.nav": "packages/nav",
                 "nav_web": "backends/nav-web", "platform_web": "backends/platform-web"}
-HOST_PACKAGES = {**FFI_PACKAGES, "character": "packages/physics/character"}
+HOST_PACKAGES = {**FFI_PACKAGES, "character": "packages/physics/character",
+                 "physical_pose": "packages/physics/rig"}
 COMBINED = {"sensing": "packages/physics/sensing"}
 NAV = ["packages/nav/" + name for name in ("detour.cpp", "avoidance.cpp", "build.sh",
        "reuse.json", "bake.hpp", "snapshot.hpp", "package.web")]
@@ -110,7 +118,7 @@ def hosts(files):
             raise ValueError("effects provenance mismatch")
         graphics.extend([*EFFECTS, EFFECT_RECORD])
     groups = {"gfx": graphics, "physics": rust}
-    for key, paths in WEB_ADAPTERS.items():
+    for key, paths in PACKAGE_ADAPTERS.items():
         # Older host kits include steering.mjs without the query adapter.
         if FFI_PACKAGES[key] + "/package.blood" in files:
             # Format 2 originally supported browser queries without recipe baking.
@@ -212,9 +220,9 @@ def install(archive, dest, names, gfx_adapters=None):
     if files.pop("SHA256SUMS") != hashes(files):
         raise ValueError("kit checksum mismatch")
     lock = json.loads(files["sdk.lock.json"])
-    # Early kits predate optional math and scene packages.
+    # Early kits predate math, scene and headless packages.
     packages = {key: path for key, path in PACKAGES.items()
-                if key not in ("bs_math", "bs_scene") or path + "/package.blood" in files}
+                if key not in ("bs_math", "bs_scene", "headless") or path + "/package.blood" in files}
     if not isinstance(lock, dict) or lock.get("format") not in (1, 2):
         raise ValueError("incompatible kit format")
     if any(path + "/package.blood" in files for path in EXTRAS.values()):
@@ -228,7 +236,7 @@ def install(archive, dest, names, gfx_adapters=None):
             raise ValueError("host kits require explicit --package selection")
         for name, path in HOST_PACKAGES.items():
             # Early archives could contain an unregistered nested manifest.
-            if name == "character" and name not in lock.get("packages", {}):
+            if name in ("character", "physical_pose") and name not in lock.get("packages", {}):
                 continue
             if name == "physics" or path + "/package.blood" in files:
                 packages[name] = path
@@ -321,7 +329,7 @@ def pack(output, with_hosts=False, with_extras=False):
         if with_extras:
             packages.update(COMBINED)
         adapters += [*AUDIO_WEB, *NAV, *EFFECTS, *TRIANGLE, READBACK, TEXTURE, *RUST, SOLVER + "/src"]
-        for family in WEB_ADAPTERS.values():
+        for family in PACKAGE_ADAPTERS.values():
             adapters.extend(family)
         for family in GRAPHICS:
             adapters.extend(family)
