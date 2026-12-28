@@ -10,8 +10,8 @@
   output { display: block; margin-top: 1rem; font: 16px monospace }
 </style>
 <h1>Input probe</h1>
-<p>Focus the canvas and hold Space. Press L to lock the pointer, U to unlock, F for fullscreen, H for cursor visibility, and Escape to stop.</p>
-<canvas tabindex="0" aria-label="Space key state"></canvas>
+<p>Focus the canvas and hold Space or press J and K together. Press L to lock the pointer, U to unlock, F for fullscreen, H for cursor visibility, and Escape to stop.</p>
+<canvas tabindex="0" aria-label="Mapped action state"></canvas>
 <p id="status"></p>
 <output>Loading Blood WASM…</output>
 <button id="record" hidden>Record input</button> <span id="note"></span>
@@ -72,7 +72,7 @@ function control(event) {
 }
 canvas.addEventListener("keydown", control);
 canvas.focus();
-let held = 0, presses = 0, releases = 0, running = true;
+let state = 0, held = 0, presses = 0, releases = 0, running = true;
 function frame() {
   detach.pollPads();
   for (const { kind, a, b, t_ns, sequence } of queue) {
@@ -85,11 +85,12 @@ function frame() {
     if (kind === Kind.Capture) locked = a === 1;
     if (kind === 1 && a === 41) { running = false; break; }
     if (kind !== 1 && kind !== 2 && kind !== 4) continue;
-    const result = instance.exports.bs_web_button(44, held, kind, a, t_ns);
+    const result = app.bs_web_keys(44, 13, 14, state, kind, a, t_ns);
     if (result < 0) throw new Error("Invalid event");
-    held = result & 1;
-    presses += (result >> 1) & 1;
-    releases += (result >> 2) & 1;
+    state = result & 7;
+    held = result & 8;
+    presses += (result >> 4) & 1;
+    releases += (result >> 5) & 1;
   }
   queue.length = 0;
   context.fillStyle = held ? "#97fdd4" : "#26354c";
@@ -97,7 +98,7 @@ function frame() {
   context.fillStyle = held ? "#101725" : "#f5f7fb";
   context.font = "bold 28px system-ui";
   context.textAlign = "center";
-  context.fillText(held ? "Space down" : "Space up", canvas.width / 2, canvas.height / 2);
+  context.fillText(held ? "Action down" : "Action up", canvas.width / 2, canvas.height / 2);
   const metrics = detach.metrics();
   status.textContent = [active ? "Active" : "Paused", locked ? "Locked" : "Free",
     "Travel " + relative, "Touches " + taps, canvas.width + "×" + canvas.height,

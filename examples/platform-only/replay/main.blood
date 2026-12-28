@@ -8,12 +8,15 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, BadRecording } {
     if input.recording_count(data) is .Some(count) {
         let clock = platform.Clock {}
         let cursor = 0u32
-        let button = input.Button { code: 44 }
+        let button = input.Action { id: 1 }
+        let bindings: [input.Binding; 2] = [input.key_binding(1, 44), input.key_chord(1, 13, 14)]
         while cursor < count {
             if input.recorded(data, cursor) is .Some(next) {
                 if !platform.advance(mut clock, next.event.t_ns) { fail BadRecording.Invalid }
                 while headless.poll_recorded(data, mut cursor, clock) is .Some(item) {
-                    if item.source == 1 { input.sample(mut button, item.event) }
+                    if item.source == 1 && !input.map_action(mut button, mut bindings, 0, item.event) {
+                        fail BadRecording.Invalid
+                    }
                 }
             } else { fail BadRecording.Invalid }
         }

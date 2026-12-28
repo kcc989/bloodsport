@@ -1,0 +1,155 @@
+namespace input
+
+/// A physical source selected by the caller. Controller identity is session-local.
+@derive(Copy)
+pub enum Trigger {
+    Key { code: i32 }
+    Mouse { button: i32 }
+    Pad { device: u64, button: i32 }
+    Axis { device: u64, axis: i32, threshold: i32 }
+    Touch { contact: u64 }
+}
+
+/// Each binding is a single control or a two-control chord in either order.
+/// Context 0 is always enabled. Keep the mutable bindings local to one input stream.
+@derive(Copy)
+pub struct Binding {
+    action: u32
+    context: u32 = 0
+    first: Trigger
+    second: Option<Trigger> = .None
+    first_down: bool = false
+    second_down: bool = false
+}
+
+@derive(Copy)
+pub struct Action {
+    id: u32
+    held: bool = false
+    presses: u64 = 0u64
+    releases: u64 = 0u64
+    changed_ns: u64 = 0u64
+    sampled_ns: u64 = 0u64
+}
+
+priv fn update_trigger(source: Trigger, held: bool, e: Event) -> bool {
+    if e.kind is .Blur || e.kind is .Close { return false }
+    match source {
+        .Key { code } => {
+            if e.a == code && (e.kind is .Down || e.kind is .Up) { return e.kind is .Down }
+        }
+        .Mouse { button } => {
+            if e.a == button && (e.kind is .MouseDown || e.kind is .MouseUp) { return e.kind is .MouseDown }
+        }
+        .Pad { device, button } => {
+            if e.device != device { return held }
+            if e.kind is .PadRemoved || e.kind is .PadAdded { return false }
+            if e.a == button && (e.kind is .PadDown || e.kind is .PadUp) { return e.kind is .PadDown }
+        }
+        .Axis { device, axis, threshold } => {
+            if e.device != device { return held }
+            if e.kind is .PadRemoved || e.kind is .PadAdded { return false }
+            if e.kind is .PadAxis && e.a == axis {
+                return (threshold > 0 && e.b >= threshold) || (threshold < 0 && e.b <= threshold)
+            }
+        }
+        .Touch { contact } => {
+            if e.device == contact && (e.kind is .TouchDown || e.kind is .TouchUp) { return e.kind is .TouchDown }
+        }
+    }
+    held
+}
+
+/// Alternate bindings for the same action are ORed before emitting an edge.
+/// A context change resamples held controls. Equal timestamps preserve call order.
+pub fn select_context(mut action: Action, bindings: [Binding], context: u32, stamp: u64) -> bool {
+    if stamp < action.sampled_ns { return false }
+    let down = false
+    for i in 0..bindings.len() {
+        let b = bindings[i]
+        if b.action != action.id || (b.context != 0 && b.context != context) { continue }
+        if b.first_down && (b.second is .None || b.second_down) { down = true; break }
+    }
+    if down != action.held {
+        action.changed_ns = stamp
+        action.held = down
+        if down { action.presses += 1u64 } else { action.releases += 1u64 }
+    }
+    action.sampled_ns = stamp
+    true
+}
+
+pub fn map_action(mut action: Action, mut bindings: [Binding], context: u32, event: Event) -> bool {
+    if event.t_ns < action.sampled_ns { return false }
+    for i in 0..bindings.len() {
+        let b = bindings[i]
+        if b.action != action.id { continue }
+        bindings[i].first_down = update_trigger(b.first, b.first_down, event)
+        if b.second is .Some(other) {
+            bindings[i].second_down = update_trigger(other, b.second_down, event)
+        }
+    }
+    select_context(mut action, bindings, context, event.t_ns)
+}
+
+pub fn reset_action(mut action: Action) {
+    action.presses = 0u64
+    action.releases = 0u64
+}
+
+pub fn key_binding(action: u32, code: i32) -> Binding {
+    Binding { action: action, first: .Key { code: code } }
+}
+
+pub fn key_chord(action: u32, first: i32, second: i32) -> Binding {
+    Binding { action: action, first: .Key { code: first }, second: .Some { value: .Key { code: second } } }
+}
+
+test "context, aliases, repeat and tied edges" {
+    let a = Action { id: 7 }
+    let bindings: [Binding; 3] = [key_binding(7, 44), key_chord(7, 13, 14), key_binding(8, 44)]
+    bindings[1].context = 5
+    for code in [14i32, 13, 13] {
+        assert map_action(mut a, mut bindings, 2, Event { kind: .Down, a: code, t_ns: 9u64 })
+    }
+    assert !a.held && a.presses == 0u64
+    assert select_context(mut a, bindings, 5, 9u64)
+    assert a.held && a.presses == 1u64
+    assert map_action(mut a, mut bindings, 5, Event { kind: .Down, a: 44, t_ns: 9u64 })
+    assert !bindings[2].first_down
+    assert map_action(mut a, mut bindings, 5, Event { kind: .Up, a: 14, t_ns: 10u64 })
+    assert a.held && a.presses == 1u64 && a.changed_ns == 9u64
+    assert !map_action(mut a, mut bindings, 5, Event { kind: .Blur, t_ns: 9u64 })
+    assert bindings[0].first_down
+    assert map_action(mut a, mut bindings, 5, Event { kind: .Blur, t_ns: 10u64 })
+    assert !a.held && a.releases == 1u64 && a.changed_ns == 10u64
+    reset_action(mut a)
+    assert a.releases + a.presses == 0u64
+}
+
+test "controller disconnects, signed axis thresholds, pointer aliases and contact identity" {
+    let a = Action { id: 1 }
+    let bindings: [Binding; 3] = [
+        Binding { action: 1, first: .Axis { device: 77u64, axis: 2, threshold: -12000 },
+            second: .Some { value: .Pad { device: 77u64, button: 1 } } },
+        Binding { action: 1, first: .Touch { contact: 42u64 } },
+        Binding { action: 1, first: .Mouse { button: 1 } }
+    ]
+    let events: [Event; 10] = [
+        Event { kind: .PadAxis, a: 2, b: -12000, device: 77u64, t_ns: 0u64 },
+        Event { kind: .PadDown, a: 1, device: 78u64, t_ns: 1u64 },
+        Event { kind: .PadDown, a: 1, device: 77u64, t_ns: 2u64 },
+        Event { kind: .PadRemoved, device: 77u64, t_ns: 3u64 },
+        Event { kind: .TouchDown, device: 43u64, t_ns: 4u64 },
+        Event { kind: .TouchDown, device: 42u64, t_ns: 5u64 },
+        Event { kind: .TouchUp, device: 42u64, t_ns: 6u64 },
+        Event { kind: .MouseDown, a: 1, t_ns: 7u64 },
+        Event { kind: .MouseUp, a: 1, t_ns: 8u64 },
+        Event { kind: .Close, t_ns: 9u64 }
+    ]
+    for e in events {
+        assert map_action(mut a, mut bindings, 0, e)
+        assert a.held == (e.t_ns == 2u64 || e.t_ns == 5u64 || e.t_ns == 7u64)
+    }
+    assert !a.held && a.presses == 3u64 && a.releases == 3u64
+}

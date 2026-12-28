@@ -66,3 +66,37 @@ test "runtime permissions are separate from advertised controls" {
     assert control(-1) is .Failed
     assert control(0) is .Unsupported
 }
+
+/// Caller-defined keyboard action. Low three input/output bits track each
+/// physical key. Output bits 3/4/5 mean held, pressed and released.
+@export("bs_web_keys")
+pub fn map_keys(key: i32, first: i32, second: i32, state: i32,
+                kind: i32, code: i32, t_ns: u64) -> i32 {
+    if state < 0 || state > 7 || (kind != 1 && kind != 2 && kind != 4 && kind != 7) { return -1 }
+    let bindings: [input.Binding; 2] = [input.key_binding(1, key), input.key_chord(1, first, second)]
+    bindings[0].first_down = (state & 1) != 0
+    bindings[1].first_down = (state & 2) != 0
+    bindings[1].second_down = (state & 4) != 0
+    let action = input.Action { id: 1, held: (state & 1) != 0 || (state & 6) == 6 }
+    if input.decode(kind, code, 0, 0u64, t_ns) is .Some(event) {
+        if !input.map_action(mut action, mut bindings, 0, event) { return -1 }
+        let out = 0i32
+        if bindings[0].first_down { out |= 1 }
+        if bindings[1].first_down { out |= 2 }
+        if bindings[1].second_down { out |= 4 }
+        if action.held { out |= 8 }
+        if action.presses != 0u64 { out |= 16 }
+        if action.releases != 0u64 { out |= 32 }
+        return out
+    }
+    -1
+}
+
+test "web action state coalesces overlapping holds" {
+    assert map_keys(44, 13, 14, 0, 1, 13, 0u64) == 2
+    assert map_keys(44, 13, 14, 2, 1, 14, 0u64) == 30
+    assert map_keys(44, 13, 14, 6, 1, 44, 0u64) == 15
+    assert map_keys(44, 13, 14, 7, 2, 14, 0u64) == 11
+    assert map_keys(44, 13, 14, 3, 4, 0, 0u64) == 32
+    assert map_keys(44, 13, 14, 8, 4, 0, 0u64) == -1
+}

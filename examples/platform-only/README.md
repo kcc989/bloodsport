@@ -12,7 +12,7 @@ examples/platform-only/proof.sh web
 ```
 
 Native needs Clang, SDL2 development headers and library (2.0.18 or later)
-and a desktop display. Hold Space to change the window title, resize and
+and a desktop display. Hold Space or J+K to change the window title, resize and
 press Escape to print the final logical size. Linux X11 was tested in Xvfb.
 The macOS link declaration is unverified. SDL owns the event queue during
 this proof. Use the main thread, close the handle once, and
@@ -42,6 +42,39 @@ once per application frame. Blur releases held buttons. Headless playback
 borrows a timestamp-ordered event slice and advances a caller-owned cursor
 only through the supplied clock time. No simulation or rendering runs inside
 the adapters.
+
+## Application-defined actions
+
+The native, browser and replay probes all map Space or J+K to action 1.
+Hold the chord and add Space before releasing J. The action remains down
+until the last active binding releases. Recording preserves the raw events,
+so the same file can be interpreted with another binding table.
+
+```blood
+let action = input.Action { id: 1 }
+let bindings: [input.Binding; 2] = [input.key_binding(1, 44), input.key_chord(1, 13, 14)]
+bindings[1].context = 7
+if !input.map_action(mut action, mut bindings, 7, event) { return false }
+```
+
+Use an independent table for each logical input stream. Call map_action
+once per action per event and inspect held, presses, releases and changed_ns.
+Equal timestamps follow call order. A backward timestamp returns false and
+leaves state unchanged. Context zero is global. Other contexts track held
+controls while inactive. Call select_context with the current timestamp
+when switching without a new event. This can press or release an action.
+Call reset_action after consuming edges. Recreate bindings when rebinding.
+
+Bindings accept key codes, mouse buttons, specific touch contacts and
+controller buttons or signed axis thresholds. Positive thresholds match
+values at or above the limit. Negative thresholds match at or below it.
+Zero disables the axis. Device removal releases its triggers. Blur or
+close releases all. No mapper allocates a global device or action table.
+
+For JavaScript, bs_web_keys accepts three scancodes (single, chord first,
+chord second), the prior three-bit state, kind, code and nanosecond BigInt.
+Pass the low three output bits into the next call. Bits 3, 4 and 5 are held,
+pressed and released. A negative result rejects an invalid state or kind.
 
 ## Host contract
 
@@ -167,7 +200,7 @@ tap. **Save recording** downloads input.bsir. Capture is opt-in and local.
 This fixture records canvas keys including repeats, pointer events, gamepad
 samples, focus and resize. It saves the valid prefix on stop or after 65,536
 events. Review recordings before sharing. To play the saved file and inspect
-the Space transitions on logical channel 1, run
+the mapped action transitions on logical channel 1, run
 
 ```sh
 examples/platform-only/proof.sh replay < ~/Downloads/input.bsir
