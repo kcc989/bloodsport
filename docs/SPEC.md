@@ -206,7 +206,7 @@ For example, a developer may use Bloodsport's portable physics API for bodies an
 
 ## 5. Graphics
 
-Provide a typed GPU capability layer close enough to WebGPU to preserve its explicit resource and command model, with a portable subset of functionality. Start by adapting the vendored Bloodshot native GPU and host infrastructure where practical. Use [wgpu-native](https://github.com/gfx-rs/wgpu-native) through its C interface for missing portable real-time primitives. Candidate browser backend: a small WebGPU adapter; WebGL2 optional fallback with a capability matrix, not a claim of feature parity. Blood's experimental [blood-web](https://github.com/anomalyco/blood-web) includes WebGL2 command buffers and may be usable. A Three.js adapter can offer an optional higher-level prototype renderer but must not become a mandatory dependency on the core GPU API.
+Provide a typed GPU capability layer close enough to WebGPU to preserve its explicit resource and command model, with a portable subset of functionality. Start by adapting the vendored Bloodshot native GPU and host infrastructure where practical. Use [bgpu](https://github.com/Joseluk/bgpu), a Blood port of wgpu, for missing portable real-time primitives. Its C interface is that of wgpu-native. Candidate browser backend: a small WebGPU adapter; WebGL2 optional fallback with a capability matrix, not a claim of feature parity. Blood's experimental [blood-web](https://github.com/anomalyco/blood-web) includes WebGL2 command buffers and may be usable. A Three.js adapter can offer an optional higher-level prototype renderer but must not become a mandatory dependency on the core GPU API.
 
 ### Low-level graphics
 
@@ -394,7 +394,7 @@ Work in separate branches/worktrees, keep ownership clear, coordinate public int
 | Candidate | Role | Notes |
 |---|---|---|
 | [Blood](https://github.com/anomalyco/blood) | Primary language, native/WASM, typed services | Pre-alpha, pin compiler; validate FFI and runtime features |
-| [wgpu-native](https://github.com/gfx-rs/wgpu-native) | Native GPU | C API; Metal/Vulkan/D3D12 backend capabilities |
+| [bgpu](https://github.com/Joseluk/bgpu) | Native GPU | Blood port of wgpu with the wgpu-native C API; Metal/Vulkan/D3D12 backend capabilities |
 | [blood-web](https://github.com/anomalyco/blood-web) | Experimental browser graphics/audio host | WebGL2 command buffers; evaluate maturity separately |
 | [Three.js](https://github.com/mrdoob/three.js) | Optional browser scene/rendering adapter | Not core SDK dependency |
 | [Rapier](https://rapier.rs/) | Initial physics candidate | JS/WASM and native C routes; check builds and determinism |

@@ -160,8 +160,8 @@ by more than 12 levels in at least one RGB channel.
 ## Compare the installed lit and diffuse renderers
 
 Run `examples/assets/import/render.sh --lit-base-level` with the inputs
-above, Clang with C23 embed support and wgpu-native v29.0.1.1 under
-`.tools/wgpu-v29.0.1.1` or `WGPU_HOME`. This installs both `mesh` and
+above, Clang with C23 embed support and bgpu v0.1.4 under
+`.tools/bgpu-v0.1.4` or `WGPU_HOME`. This installs both `mesh` and
 `lit` graphics adapters. The original command keeps its mesh-only setup.
 
 **Sampler choice.** Knight specifies LINEAR_MIPMAP_LINEAR (9987).

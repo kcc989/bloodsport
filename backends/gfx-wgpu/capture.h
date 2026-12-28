@@ -1,4 +1,4 @@
-// Shared by offscreen examples. Uses synchronous wgpu-native 29 initialization.
+// Shared by offscreen examples. Uses the synchronous initialization of bgpu.
 // Only the capture path blocks on mapping. This helper exits on GPU errors.
 #pragma once
 #include <webgpu/wgpu.h>
@@ -58,7 +58,7 @@ static WGPUInstance example_instance(void) {
 static Capture example_device_features(WGPUInstance instance, WGPUSurface surface, bool timer, bool bc) {
   WGPURequestAdapterOptions options = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
   options.compatibleSurface = surface;
-  // wgpu-native 29 resolves adapter and device requests synchronously.
+  // bgpu resolves adapter and device requests synchronously.
   WGPUAdapter adapter = NULL;
   wgpuInstanceRequestAdapter(instance, &options, (WGPURequestAdapterCallbackInfo){
     .mode = WGPUCallbackMode_AllowSpontaneous, .callback = adapter_ready, .userdata1 = &adapter});

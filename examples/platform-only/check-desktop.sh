@@ -8,7 +8,7 @@ trap 'rm -rf "$work"' EXIT
 stage=inputs
 trap 'echo "Desktop smoke failed during $stage (line $LINENO)" >&2' ERR
 cc=${CC:-clang}
-gpu=$(cd "${WGPU_HOME:?Set WGPU_HOME to the wgpu-native 29 prefix}" && pwd)
+gpu=$(cd "${WGPU_HOME:?Set WGPU_HOME to the prefix from scripts/bgpu.sh}" && pwd)
 test -f "$gpu/include/webgpu/wgpu.h"
 host=backends/platform-native
 tests=examples/platform-only/tests

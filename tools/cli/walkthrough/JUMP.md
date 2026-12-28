@@ -12,11 +12,11 @@ Use a trusted Linux x86-64 checkout. Follow the [physics prerequisites](PHYSICS.
 for Blood, LLVM 19 and Rust 1.95.0 with wasm32-unknown-unknown. Also install
 the Vulkan loader and a working Vulkan driver, Chromium, Python Playwright,
 Pillow and unzip. Set `CHROMIUM` for a browser outside `/usr/bin/chromium`.
-From the checkout, install the pinned wgpu-native host if needed, or set
-`WGPU_HOME` to an existing installation of v29.0.1.1.
+From the checkout, build the pinned bgpu host if needed, or set
+`WGPU_HOME` to an existing build of v0.1.4.
 
 ```sh
-scripts/wgpu.sh
+scripts/bgpu.sh
 export PATH="$PWD/.tools/blood:/usr/lib/llvm-19/bin:$PATH"
 cli="$PWD/tools/cli/bloodsport"
 lab="$(mktemp -d)/jump"

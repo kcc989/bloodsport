@@ -21,7 +21,7 @@ scripts/conformance/studio/install.sh ../my-studio
 ```
 
 The [launcher](install.sh) installs checksum-pinned Blood 0.0.25 and
-wgpu-native 29.0.1.1 if absent. Set `WGPU_HOME` for an existing native
+bgpu 0.1.4 if absent. Set `WGPU_HOME` for an existing native
 installation or `CHROMIUM` for a browser outside `/usr/bin/chromium`.
 The first build fetches Cargo dependencies and the hash-checked
 [CC0 KayKit Knight](../../../examples/rig-view/CHARACTER.md) by Kay Lousberg.
@@ -50,7 +50,7 @@ in the editing shell. Adjust the paths for an existing installation.
 
 ```sh
 export PATH="$PWD/.tools/blood:/usr/lib/llvm-19/bin:$PATH"
-export WGPU_HOME=${WGPU_HOME:-"$PWD/.tools/wgpu-v29.0.1.1"}
+export WGPU_HOME=${WGPU_HOME:-"$PWD/.tools/bgpu-v0.1.4"}
 cd ../my-studio
 python3 rebuild.py
 python3 check.py

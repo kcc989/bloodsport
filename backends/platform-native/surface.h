@@ -1,4 +1,4 @@
-// Optional wgpu-native bridge. The SDL window must outlive the returned surface.
+// Optional bridge to bgpu. The SDL window must outlive the returned surface.
 // The caller owns configuration, acquisition, presentation and release.
 #pragma once
 #include <SDL2/SDL.h>
