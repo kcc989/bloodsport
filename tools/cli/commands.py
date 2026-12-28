@@ -299,6 +299,8 @@ def main():
 
 
 def dispatch(args, parser):
+    if args.command in ("diff", "summarize", "scenario", "fuzz", "session"):
+        raise ValueError("start this command through tools/cli/bloodsport")
     if (args.command in ("run", "replay", "audit") and args.timeout_ms is not None
             and not 100 <= args.timeout_ms <= 120000):
         raise ValueError("expected --timeout-ms in 100..120000")
@@ -342,15 +344,11 @@ def dispatch(args, parser):
             return reduce_case.command(args)
         except subprocess.TimeoutExpired:
             raise ValueError("reduction trial timed out without proof") from None
-    if args.command == "scenario":
-        return scenarios.draft(args, BUILTINS)
     if args.command == "play":
         return scenarios.play(args, BUILTINS)
     if args.command == "manifolds":
         import manifolds
         sys.exit(manifolds.compare(args))
-    if args.command == "summarize":
-        return parity.aggregate(args.reports)
     if args.command == "sample":
         return parity.sample(args.adapter, args.backend, args.inputs, args.output)
     if args.command == "rewind":
@@ -358,8 +356,6 @@ def dispatch(args, parser):
         return rewind.run(args)
     if args.command == "diagnose":
         sys.exit(diagnose.run(args, BUILTINS))
-    if args.command == "diff":
-        sys.exit(parity.compare(args.baseline, args.candidate, args.atol))
     if getattr(args, "scenario", None) is not None and (not args.scenario or not args.project):
         parser.error("a named scenario requires --project")
     if args.command == "inspect" and (args.receipt is not None or args.trace.is_dir()

@@ -121,9 +121,6 @@ priv fn bench(path: str, options: BenchOptions) -> str needs {
     }
     let samples: Vec<std.json.Value> = [count(time) for time in times]
     times.sort()
-    let half = times.len() / 2
-    let median = if times.len() % 2 == 1 { count(times[half]) }
-        else { std.json.Value.from_f64((times[half - 1] + times[half]).to_f64() / 2.0) }
     facts([
         ("name", word(project.name)), ("verified", verified), ("system", word(answer_of("uname", ["-sr"], project.folder)?)),
         ("machine", word(answer_of("uname", ["-m"], project.folder)?)),
@@ -131,8 +128,8 @@ priv fn bench(path: str, options: BenchOptions) -> str needs {
         ("scope", word("native process including startup and stdio")), ("binary_sha256", word(file_digest(program)?)),
         ("input_sha256", word(digest_of(std.bytes.of_str(message))?)), ("stdout_sha256", word(first.digest)),
         ("samples_ns", array(samples)), ("workload", if native { .Null } else { workload(first.ticks)? }),
-        ("stdin_bytes", count(message.len())), ("stdout_bytes", count(first.size)), ("median_ns", median),
-        ("p95_ns", count(times[(95 * times.len() - 1) / 100])),
+        ("stdin_bytes", count(message.len())), ("stdout_bytes", count(first.size)), ("median_ns", median_of(times)),
+        ("p95_ns", p95_of(times)),
     ]).encode()
 }
 

@@ -1,7 +1,6 @@
-"""Compare ordered application observations independently of their payload shape."""
+"""Sample ordered application observations and find their first difference."""
 import hashlib
 import json
-import math
 import platform
 import subprocess
 import time
@@ -82,56 +81,3 @@ def difference(a, b, tolerance, path=()):
         if canonical(a) == canonical(b):
             return None
     return dict(path=path, baseline=a, candidate=b)
-
-
-def compare(left, right, tolerance):
-    if not math.isfinite(tolerance) or tolerance < 0:
-        raise ValueError("expected finite nonnegative absolute tolerance")
-    a, b = [validate(json.loads(path.read_bytes())) for path in (left, right)]
-    if a["schema"] != b["schema"]:
-        raise ValueError("incompatible application schemas")
-    result = dict(schema=a["schema"], baseline=a["provenance"], candidate=b["provenance"],
-                  absolute_tolerance=tolerance, match=False)
-    for i in range(max(len(a["inputs"]), len(b["inputs"]))):
-        for key in ("inputs", "snapshots"):
-            if i >= min(len(a[key]), len(b[key])):
-                mismatch = dict(missing="baseline" if i >= len(a[key]) else "candidate")
-            else:
-                mismatch = difference(a[key][i], b[key][i], tolerance if key == "snapshots" else 0)
-            if mismatch:
-                print(json.dumps(dict(result, tick=i, field=key, difference=mismatch)))
-                return 1
-    print(json.dumps(dict(result, match=True, ticks=len(a["inputs"]))))
-    return 0
-
-
-def aggregate(paths):
-    """Pool only identical benchmark configurations, including their observed output."""
-    import statistics
-    groups = {}
-    for path in paths:
-        report = json.loads(path.read_bytes())
-        if report.get("format") == FORMAT:
-            validate(report)
-            key = {k: report[k] for k in ("schema", "host", "provenance", "inputs_sha256",
-                                          "snapshots_sha256", "adapter_sha256")}
-            key["scope"] = "sampling process including startup, execution and IO"
-            times = [report["process_ns"]]
-        else:
-            key = {k: report[k] for k in ("name", "system", "machine", "blood", "scope",
-                                          "binary_sha256", "input_sha256", "stdout_sha256")}
-            key["verified"] = report.get("verified")
-            for field in ("workload", "stdin_bytes", "stdout_bytes"):
-                if field in report:
-                    key[field] = report[field]
-            times = report["samples_ns"]
-        if type(times) is not list or not times or any(type(t) is not int or t <= 0 for t in times):
-            raise ValueError("expected positive integer nanosecond samples")
-        groups.setdefault(canonical(key), []).extend(times)
-    result = []
-    for config, times in sorted(groups.items()):
-        times.sort()
-        result.append(dict(config=json.loads(config), count=len(times),
-                           median_ns=statistics.median(times),
-                           p95_ns=times[(95*len(times)-1)//100], min_ns=times[0], max_ns=times[-1]))
-    print(json.dumps(result))
