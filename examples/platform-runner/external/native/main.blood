@@ -1,0 +1,104 @@
+namespace pulse_native
+
+pub enum Error { Usage, Asset, Config, Unavailable, Window, InvalidSession, Destination, Save }
+
+priv fn load(name:[u8],mut dst:[u8]) -> u64 needs { platform_native.AssetFiles } {
+    let .Opened(root) = platform_native.open_assets(".") else { return 0 }
+    let caps = platform_native.asset_capabilities(root)
+    let result = platform_native.read_asset(root,name,mut dst)
+    if !platform_native.close_assets(move root) || !caps.filesystem { return 0 }
+    if result is .Ready(n) { return n }
+    0
+}
+
+priv fn run(handle:platform_native.Handle,config:[u8],mut log:[u8]) -> u32
+    needs { platform_native.Host,std.sys.Clock } {
+    let caps = platform_native.devices(handle)
+    if !caps.window || !caps.keyboard { return 0 }
+    let k = pulse.key(config)
+    let used = pulse.begin(mut log)
+    let active = false
+    let start = 0u64
+    let last = 0u64
+    let dirty = true
+    let totals = [0u32;3]
+    while true {
+        while platform_native.poll(handle) is .Some(e) {
+            if e.kind is .Close || (e.kind is .Down && e.a==41) { return used }
+            if e.kind is .Focus {
+                active = true
+                start = std.sys.Clock.now()
+            } else if e.kind is .Blur {
+                active = false
+            } else if !active || !(e.kind is .Down || e.kind is .Up) || e.a!=k { continue }
+            used = pulse.append(mut log,config,input.tag(e.kind).to_i32(),e.a,e.t_ns)
+            if used==0 || used.to_u64()==log.len() { return used }
+            dirty = true
+        }
+        let beat = if active { pulse.beat(config,start,std.sys.Clock.now()) } else { 0u64 }
+        if dirty || beat!=last {
+            if dirty && pulse.score(config,log[0..used.to_u64()],0,mut totals)!=1 { return 0 }
+            let title = if active { "Pulse · Live" } else { "Pulse · Paused" }
+            if !platform_native.set_title(handle,"$title · ${totals[0]}/${totals[1]} · Beat $beat") { return 0 }
+            dirty = false
+            last = beat
+        }
+        std.sys.Clock.sleep(std.time.nanos(if active { 8000000u64 } else { 40000000u64 }))
+    }
+    0
+}
+
+pub fn main() needs { std.sys.Env,std.sys.Stdio,std.sys.Clock } fails { Error,std.sys.IoError } {
+    let args = std.os.args_bytes()
+    if args.len()!=3 { fail Error.Usage }
+    let config = [0u8;2]
+    let file = [0u8;8220]
+    let replay = std.bytes.eq(args[0].view_of(),b"replay")
+    if !replay && !std.bytes.eq(args[0].view_of(),b"record") { fail Error.Usage }
+    provide { platform_native.AssetFiles } {
+        if load(args[1].view_of(),mut config)!=2 || pulse.key(config)<0 {
+            std.sys.Stdio.write_err_bytes("Expected a relative config containing two bytes, e.g. K4.\n")?
+            fail Error.Config
+        }
+        if replay {
+            let n = load(args[2].view_of(),mut file)
+            let totals = [0u32;3]
+            if n==0 {
+                std.sys.Stdio.write_err_bytes("Choose a relative recording under the workspace, up to 8220 bytes.\n")?
+                fail Error.Asset
+            }
+            if pulse.score(config,file[0..n],1,mut totals)!=1 {
+                std.sys.Stdio.write_err_bytes("Invalid checked recording or key mismatch.\n")?
+                fail Error.InvalidSession
+            }
+            std.sys.Stdio.write_out("Replay ${totals[0]}/${totals[1]}\n")?
+            return
+        }
+    }
+    provide { platform_native.SavePicker,platform_native.SaveOutput,platform_native.Host } {
+        if !platform_native.export_routes().create_new {
+            std.sys.Stdio.write_err_bytes("This host does not support create-only export.\n")?
+            fail Error.Unavailable
+        }
+        let .Selected(target) = platform_native.select_new(args[2].view_of()) else {
+            std.sys.Stdio.write_err_bytes("Choose a fresh absolute path in a writable directory with anonymous file support.\n")?
+            fail Error.Destination
+        }
+        let .Some(handle) = platform_native.create(platform.WindowConfig {width:560,height:220}) else {
+            let discarded = platform_native.discard_output(move target)
+            fail Error.Window
+        }
+        let used = run(handle,config,mut file[0..8208])
+        platform_native.close(move handle)
+        let n = pulse.finish(mut file,used).to_u64()
+        if n==0 {
+            let discarded = platform_native.discard_output(move target)
+            fail Error.InvalidSession
+        }
+        if !(platform_native.save_new(move target,file[0..n]) is .Saved(_)) {
+            std.sys.Stdio.write_err_bytes("Could not create the recording. Existing files are never replaced.\n")?
+            fail Error.Save
+        }
+        std.sys.Stdio.write_out("Saved $n bytes\n")?
+    }
+}

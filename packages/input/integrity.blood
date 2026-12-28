@@ -6,11 +6,14 @@ pub fn checksum_version() -> u32 { 0x10000u32 }
 
 pub fn write_checksum(data:[u8],mut trailer:[u8]) -> bool {
     if trailer.len()!=12 || recording_count(data) is .None { return false }
-    let crc = std.hash.crc32(data)
+    store_trailer(mut trailer,std.hash.crc32(data))
+    true
+}
+
+priv fn store_trailer(mut trailer:[u8],crc:u32) {
     std.bytes.store_u32_le_slice(mut trailer,0,0x43495342u32)
     std.bytes.store_u32_le_slice(mut trailer,4,checksum_version())
     std.bytes.store_u32_le_slice(mut trailer,8,crc)
-    true
 }
 
 @derive(Copy, Eq)
@@ -81,4 +84,40 @@ test "truncations and every single-bit change to a checked recording fail" {
         }
     }
     assert verify_checksum(file) is .Valid
+}
+
+/// Finalize a private snapshot in place. Keep the live recording on its original clock.
+/// Returns the checked prefix length, or zero with the entire buffer unchanged.
+pub fn finish_checked(mut storage:[u8],used:u64,epoch:u64) -> u64 {
+    if used>storage.len() || storage.len()-used<12 { return 0 }
+    if rebase_recording(mut storage[0..used],epoch) is .None { return 0 }
+    let crc = std.hash.crc32(storage[0..used])
+    store_trailer(mut storage[used..used+12],crc)
+    used+12
+}
+
+/// Verify the trailer and the complete recording against the selected reader.
+/// Borrow only the returned prefix for replay. Keep the file immutable.
+pub fn checked_prefix(file:[u8],allowed:u32) -> Option<u64> {
+    if !(verify_checksum(file) is .Valid) { return .None }
+    let used = file.len()-12
+    if !(preflight(file[0..used],allowed).status is .Ready) { return .None }
+    .Some(used)
+}
+
+test "checked snapshot capacity and clock overflow leave all bytes unchanged" {
+    let b = [0u8;92]
+    assert begin_recording(mut b)
+    assert record(mut b,1,Event {kind:.Focus,t_ns:10})==48
+    assert record(mut b,1,Event {kind:.Close,t_ns:11})==80
+    let before = std.hash.crc32(b)
+    assert finish_checked(mut b,0xffffffffffffffffu64,0)==0
+    assert finish_checked(mut b[0..91],80,0)==0
+    assert finish_checked(mut b,80,0xffffffffffffffffu64)==0
+    assert std.hash.crc32(b)==before
+    assert finish_checked(mut b,80,0)==92
+    assert checked_prefix(b,tag_bit(.Focus)) is .None
+    if checked_prefix(b,recording_tags()) is .Some(n) {
+        assert n==80 && std.bytes.load_u64_le(b,48)==1
+    } else { assert false }
 }

@@ -1,5 +1,7 @@
 # Two worlds, one event pump
 
+For a separate application workspace with no repository dependency, see [Pulse](external/README.md).
+
 Copy this example to start an application with two independently focused
 views and no engine-owned ticks. North counts single-key presses at a
 30 Hz presentation budget. South counts chords at 60 Hz. The scores advance

@@ -1,0 +1,82 @@
+namespace pulse
+
+/// Two bytes, an ASCII letter and an application-selected frequency.
+pub fn key(config:[u8]) -> i32 {
+    if config.len()!=2 || config[0]<65 || config[0]>90 || config[1]<49 || config[1]>57 { return -1 }
+    config[0].to_i32()-61
+}
+
+pub fn tags() -> u32 {
+    input.tag_bit(.Down) | input.tag_bit(.Up) | input.tag_bit(.Focus) | input.tag_bit(.Blur)
+}
+
+/// Presentation policy. Anchor to focus, skip missed beats and never catch up on resume.
+pub fn beat(config:[u8],start:u64,now:u64) -> u64 {
+    if key(config)<0 || start>now { return 0 }
+    let timer = platform.pacer(start,config[1].to_u32()-48)
+    if platform.pace(mut timer,now) is .Some(d) { return d.elapsed_periods }
+    0
+}
+
+pub fn begin(mut log:[u8]) -> u32 {
+    if input.begin_recording(mut log) { 16u32 } else { 0u32 }
+}
+
+/// Never record unrelated keys or text. The physical key is the app's source ID.
+pub fn append(mut log:[u8],config:[u8],kind:i32,code:i32,stamp:u64) -> u32 {
+    let k = key(config)
+    if k<0 || log.len()>8208 { return 0 }
+    let .Some(e) = input.decode(kind,code,0,0u64,stamp) else { return 0 }
+    if (tags() & input.tag_bit(e.kind))==0 { return 0 }
+    if e.kind is .Down || e.kind is .Up {
+        if code!=k { return 0 }
+    } else if code!=0 { return 0 }
+    input.record(mut log,k.to_u32(),e).to_u32()
+}
+
+priv fn valid(k:i32,row:input.Recorded) -> bool {
+    let e = row.event
+    if row.source!=k.to_u32() || e.device!=0 || e.b!=0 { return false }
+    if e.kind is .Down || e.kind is .Up { return e.a==k }
+    e.a==0
+}
+
+/// Recompute a bounded input summary from immutable bytes. No live state is mutated.
+pub fn score(config:[u8],data:[u8],checked:i32,mut output:[u32]) -> i32 {
+    let k = key(config)
+    if k<0 || output.len()!=3 || data.len()>8220 { return -1 }
+    let n = data.len()
+    if checked==1 {
+        let .Some(used) = input.checked_prefix(data,tags()) else { return -1 }
+        n = used
+    } else if checked!=0 { return -1 }
+    let raw = data[0..n]
+    if !(input.validate_payloads(raw,tags(),k,valid) is .Ready(_)) { return -1 }
+    let bindings = [input.key_binding(1,k)]
+    let .Some(result) = input.replay_action(raw,k.to_u32(),0xffffffffffffffffu64,1,0,mut bindings)
+        else { return -1 }
+    output[0] = result.action.presses.to_u32()
+    output[1] = result.action.releases.to_u32()
+    output[2] = if result.action.held { 1u32 } else { 0u32 }
+    1
+}
+
+pub fn finish(mut snapshot:[u8],used:u32) -> u32 {
+    if snapshot.len()>8220 { return 0 }
+    input.finish_checked(mut snapshot,used.to_u64(),0u64).to_u32()
+}
+
+test "independent rates and checked replay reject different key without partial output" {
+    assert key(b"K4")==14 && key(b"k4")==-1 && key(b"K0")==-1
+    assert beat(b"K4",1,250000000)==0 && beat(b"K4",1,250000001)==1
+    assert beat(b"K9",1,1000000001)==9
+    let data = [0u8;92]
+    assert begin(mut data)==16
+    assert append(mut data,b"K4",1,13,9)==0
+    assert append(mut data,b"K4",1,14,9)==48
+    assert append(mut data,b"K4",4,0,10)==80
+    assert finish(mut data,80)==92
+    let output = [22u32;3]
+    assert score(b"J4",data,1,mut output)==-1 && output[0]==22
+    assert score(b"K7",data,1,mut output)==1 && output[0]==1 && output[1]==1 && output[2]==0
+}

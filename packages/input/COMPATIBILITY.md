@@ -97,3 +97,11 @@ also recompute it. Use a separate authenticated transport when required.
 The implementation uses Blood 0.0.25 `std.hash.crc32`, following
 [Bloodshot's PNG validation](../../vendor/bloodshot/src/host/capture/render_resume.blood)
 at the [pinned MIT revision](../../examples/platform-only/reuse.json).
+
+For a private recording snapshot with at least 12 extra bytes, call
+`finish_checked(mut storage, used, epoch)`. This rebases timestamps and
+writes the trailer in place. Zero means failure with unchanged bytes.
+`checked_prefix(file, allowed)` returns the raw prefix length only after
+checksum and recording preflight succeed. Keep the bytes immutable and
+apply any application-specific policy before replay. See the
+[Pulse model](../../examples/platform-runner/external/model/pulse.blood).
