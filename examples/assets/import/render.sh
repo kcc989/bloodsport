@@ -61,7 +61,7 @@ if ((LIT_BASE_LEVEL)); then
     cp render/light.blood reader/
     sed -i 's/deps:\[/deps:[Dep {name:"gfx"},/;s/"inspect_skin"/"inspect_skin","lit_skin"/' reader/package.blood
     cp sdk/backends/gfx-web/lit.{js,wgsl} web/
-    wgpu=${WGPU_HOME:-$root/.tools/wgpu-v29.0.1.1}
+    wgpu=${WGPU_HOME:-$root/.tools/bgpu-v0.1.4}
     clang -std=c23 -O2 -fPIC -shared --embed-dir=sdk/backends/gfx-web \
         -Isdk/vendor/bloodshot/src/linux -Isdk/backends/gfx-wgpu -I"$wgpu/include" \
         "$src/../paint/draw.c" -L"$wgpu/lib" -lwgpu_native -o paint.so

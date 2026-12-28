@@ -14,7 +14,7 @@ submission covers both passes. **Release** frees the eight objects.
 **Rebuild resources** recreates them with new generations.
 
 Use the [triangle prerequisites](../README.md) with WGPU_HOME pointing to
-wgpu-native 29.0.1.1. Build from the repository root with Blood 0.0.25,
+bgpu 0.1.4. Build from the repository root with Blood 0.0.25,
 Clang/LLD 19 and Linux x86-64. For the optional browser test install Python
 Playwright, Pillow, NumPy and Chromium at /usr/bin/chromium.
 

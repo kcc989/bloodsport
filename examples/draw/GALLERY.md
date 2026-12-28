@@ -20,7 +20,7 @@ or [mesh and material options](../rig-view/README.md) for more.
 ## Run the two starting scenes
 
 On Linux x86-64 use Blood 0.0.25, Clang and LLD 19, Python 3 and an absolute
-`WGPU_HOME` for [wgpu-native 29.0.1.1](README.md#native-offscreen-check).
+`WGPU_HOME` for [bgpu 0.1.4](README.md#native-offscreen-check).
 The automated browser checks use Python Playwright, NumPy, Pillow and
 Chromium at /usr/bin/chromium. Run from the repository root.
 

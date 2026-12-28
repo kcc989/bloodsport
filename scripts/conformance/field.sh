@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export PATH="$PWD/.tools/blood:$PATH"
-: "${WGPU_HOME:?Set WGPU_HOME to wgpu-native 29.0.1.1}"
+: "${WGPU_HOME:?Set WGPU_HOME to the prefix from scripts/bgpu.sh}"
 export WGPU_HOME=$(realpath "$WGPU_HOME")
 root=$PWD
 stage=$(mktemp -d)

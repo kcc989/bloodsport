@@ -409,8 +409,8 @@ In the first window try Space, T, typing, Return, resize, focus switching
 and Escape. Check the printed dimensions. The second program is a C
 surface probe. Expect a blue window that brightens, closes and reports
 120 frames. It times out after 15 seconds. The same C code ran on Linux
-with X11, Xvfb, SDL 2.32.4 and Mesa llvmpipe. Reproduce with the Linux
-wgpu-native 29.0.1.1 prefix and SDL2 development headers.
+with X11, Xvfb, SDL 2.32.4 and Mesa llvmpipe. Reproduce with the
+`scripts/bgpu.sh` prefix and SDL2 development headers.
 
 ```sh
 mkdir -p target

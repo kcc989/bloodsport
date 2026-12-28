@@ -194,7 +194,7 @@ The test validates both SHA-256 digests and only reads local files.
 
 Run `examples/assets/texture.sh --sample` on Linux with the texture test
 dependencies, NumPy, Python Playwright, Chromium at `/usr/bin/chromium`,
-Clang and [wgpu-native 29.0.1.1](../../scripts/wgpu.sh) at `WGPU_HOME`
+Clang and [bgpu 0.1.4](../../scripts/bgpu.sh) at `WGPU_HOME`
 or the script's default install location. The runner uses the same
 Blood command plan and [WGSL](../../examples/assets/texture/sampling.wgsl)
 through both public graphics backends. Five bilinear taps per integer

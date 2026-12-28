@@ -63,7 +63,7 @@ maps the U coordinate to a five-color palette. Surface normals come from
 world-space derivatives for a faceted appearance.
 
 For native rendering set `WGPU_HOME` to the absolute
-[wgpu-native prefix used by draw](../draw/README.md). An offscreen run
+[bgpu prefix used by draw](../draw/README.md). An offscreen run
 produces 12 frames under `target/rig-view/robot-gpu-1024` in tightly packed 960×540 RGBA8.
 The following optional comparison needs Linux Chromium, Playwright and Pillow.
 
@@ -127,11 +127,11 @@ For the **unverified on-device smoke test**, use macOS 15+ on arm64 with
 Blood 0.0.25, Python 3, Xcode command line tools and LLVM Clang 19 on PATH.
 Point SDL_FRAMEWORKS at the folder containing SDL2.framework from
 [SDL 2.32.4](https://github.com/libsdl-org/SDL/releases/tag/release-2.32.4).
-WGPU_HOME contains include/ and lib/ from the macOS aarch64 release of
-[wgpu-native v29.0.1.1](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1).
+`scripts/bgpu.sh` builds the native graphics library for WGPU_HOME.
 
 ```sh
-export SDL_FRAMEWORKS=/path/to/frameworks WGPU_HOME=/path/to/wgpu-mac
+scripts/bgpu.sh
+export SDL_FRAMEWORKS=/path/to/frameworks WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
 examples/rig-view/metal.sh
 ```
 
@@ -322,8 +322,8 @@ examples/rig-view/native.sh --timer >target/rig-view/timer.log
 python3 examples/rig-view/report.py target/rig-view/timer.log
 ```
 
-On Apple Silicon use the macOS Blood toolchain and wgpu-native 29 arm64
-prefix with `WGPU_HOME=/path/to/wgpu-mac examples/rig-view/metal.sh --benchmark`.
+On Apple Silicon use the macOS Blood toolchain and the
+`scripts/bgpu.sh` prefix with `WGPU_HOME="$PWD/.tools/bgpu-v0.1.4" examples/rig-view/metal.sh --benchmark`.
 The headless benchmark omits SDL. Check adapter name and type before
 reporting results. The timer distinguishes queue completion from optional
 GPU ticks. Keep missing timestamps marked unavailable. Physical Linux

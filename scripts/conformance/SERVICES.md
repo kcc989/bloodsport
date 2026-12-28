@@ -41,8 +41,8 @@ silence, then runs the browser mixer with the installed Web Audio modules.
 This uses offline rendering and a deliberate streaming underrun. No native
 audio driver or physical speakers are required.
 
-For graphics, also install Pillow and set WGPU_HOME to the verified
-wgpu-native prefix. The [Linux setup](../../docs/VALIDATION.md) describes
+For graphics, also install Pillow and set WGPU_HOME to the pinned
+bgpu prefix. The [Linux setup](../../docs/VALIDATION.md) describes
 the Vulkan ICD used in testing.
 
 ```sh

@@ -143,7 +143,7 @@ missing files and late replies.
 For either graphics path add unzip, the Vulkan loader and a Vulkan ICD,
 Chromium at `/usr/bin/chromium`, and **Python 3.11+** for the pinned
 Pillow and NumPy wheels.
-Both launchers can fetch checksum-pinned wgpu-native 29.0.1.1.
+Both launchers can build the pinned bgpu 0.1.4 native graphics library.
 The full sample also needs Cargo and Rust with the
 `wasm32-unknown-unknown` target.
 
@@ -169,7 +169,7 @@ The only additional package is `bloodshot`. To rerun after editing the staged ap
 use the installed native library prefix and the same Python environment.
 
 ```sh
-export WGPU_HOME="${WGPU_HOME:-$PWD/.tools/wgpu-v29.0.1.1}"
+export WGPU_HOME="${WGPU_HOME:-$PWD/.tools/bgpu-v0.1.4}"
 "$lab/paint/build.sh"
 ```
 
