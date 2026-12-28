@@ -1,0 +1,94 @@
+namespace gfx_window
+
+/// A device that draws in a window of `platform_native`. Close it before the window.
+pub linear struct Screen {
+    /// The device. Its own target is one pixel, until you resize it.
+    pub gpu: gfx_native.Capture
+    priv surface: bgpu.Surface
+    priv config: bgpu_types.SurfaceConfiguration
+    /// Whether the next frame can use the last configuration.
+    priv is_ready: bool = false
+}
+
+priv fn unavailable(message: str) -> bgpu.Error { bgpu.Error { kind: .Unavailable, message: message.clone() } }
+
+priv fn target(window: platform_native.NativeWindow) -> bgpu_core.WindowHandle {
+    match window {
+        .Cocoa { view_address } => bgpu_core.WindowHandle { display: .Some(.AppKit), window: .AppKit { ns_view: view_address } }
+        .Win32 { instance, window } => bgpu_core.WindowHandle { display: .Some(.Windows), window: .Win32 { hwnd: window, hinstance: instance } }
+        .Xlib { display, screen, window } => bgpu_core.WindowHandle { display: .Some(.Xlib { display, screen }), window: .Xlib { window } }
+        .Wayland { display, surface } => bgpu_core.WindowHandle { display: .Some(.Wayland { display }), window: .Wayland { surface } }
+    }
+}
+
+/// Opens an adapter that can show something in the window. The device gets those of the `wanted` features that it has.
+///
+/// The format is RGBA8 or BGRA8 without sRGB if the window takes one of them, as in the browser.
+pub fn Screen.open(window: platform_native.Handle, wanted: bgpu_types.Features = bgpu_types.Features {}) -> Screen needs { bgpu.Gpu, platform_native.Host, std.Log, std.sys.Env } fails { bgpu.Error } {
+    let .Some(native) = platform_native.native_window(window) else { fail unavailable("this video driver has no window for a surface") }
+    let instance = gfx_native.new_instance()
+    let surface = match move try { instance.create_surface(target(native))? } {
+        .Ok(s) => move s
+        .Err(e) => {
+            instance.close()
+            fail e
+        }
+    }
+    let gpu = match move try { gfx_native.Capture.open_with(move instance, bgpu.RequestAdapterOptions { compatible_surface: .Some(surface) }, 1, 1, wanted)? } {
+        .Ok(g) => move g
+        .Err(e) => {
+            surface.close()
+            fail e
+        }
+    }
+    let caps = surface.get_capabilities(gpu.adapter)
+    if caps.formats.is_empty() || caps.alpha_modes.is_empty() {
+        surface.close()
+        gpu.close()
+        fail unavailable("the adapter cannot show anything in this window")
+    }
+    let config = bgpu_types.SurfaceConfiguration { format: caps.formats[0], alpha_mode: caps.alpha_modes[0], width: 0, height: 0 }
+    for format in caps.formats { if format == .Bgra8Unorm || format == .Rgba8Unorm { config.format = format } }
+    Screen { gpu: move gpu, surface: move surface, config }
+}
+
+pub fn Screen.close(move s: Screen) needs { bgpu.Gpu, std.Log } {
+    let Screen { gpu, surface, .. } = move s
+    surface.close()
+    gpu.close()
+}
+
+/// The format to draw with.
+pub fn Screen.format(s: Screen) -> bgpu_types.TextureFormat { s.config.format }
+
+/// Gives the texture of the next frame, in the size of the window's framebuffer. It must go to [[Screen.show]].
+///
+/// It fits the surface to a new size. After `.Lost` open a new screen, and after `.Timeout`, `.Occluded` or `.Outdated`
+/// try again.
+pub fn Screen.next(mut s: Screen, width: u32, height: u32) -> bgpu.SurfaceTexture needs { bgpu.Gpu, std.Log } fails { bgpu.NoFrame } {
+    if width == 0 || height == 0 { fail .Occluded }
+    if !s.is_ready || s.config.width != width || s.config.height != height {
+        s.config.width = width
+        s.config.height = height
+        s.surface.configure(s.gpu.device, s.config)
+    }
+    s.is_ready = false
+    let frame = s.surface.get_current_texture(s.gpu.device)?
+    s.is_ready = !frame.is_suboptimal()
+    frame
+}
+
+/// Whether the last frame had this size, and the next one can be shown the same way.
+pub fn Screen.fits(s: Screen, width: u32, height: u32) -> bool { s.is_ready && s.config.width == width && s.config.height == height }
+
+/// Shows the frame after its commands were submitted.
+pub fn Screen.show(s: Screen, move frame: bgpu.SurfaceTexture) needs { bgpu.Gpu, std.Log } {
+    frame.present(s.surface, s.gpu.device)
+}
+
+/// The sizes of the window, or none while there is nothing to draw on: it is hidden or minimized.
+pub fn visible_size(window: platform_native.Handle) -> Option<platform.Surface> needs { platform_native.Host } {
+    if platform_native.suspended(window) { return .None }
+    let .Some(size) = platform_native.metrics(window) else { return .None }
+    if size.pixel_width <= 0 || size.pixel_height <= 0 { .None } else { .Some(size) }
+}

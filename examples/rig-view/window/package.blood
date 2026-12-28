@@ -1,0 +1,20 @@
+/// The rig scenes in a window, as a native program. native.sh stages it with the sources of the rig_view package.
+Package {
+    name: "rig_view"
+    entry: "rig_view.main"
+    deps: [
+        Dep { name: "bloodshot" }
+        Dep { name: "assets" }
+        Dep { name: "animation" }
+        Dep { name: "gfx" }
+        Dep { name: "input" }
+        Dep { name: "platform" }
+        Dep { name: "platform_native", allow_ffi: true }
+        Dep { name: "gfx_native", caps: [.Env], allow_ffi: true }
+        Dep { name: "gfx_window", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Env, .Fs, .Stdio, .Clock]
+    ffi: Ffi {}
+}

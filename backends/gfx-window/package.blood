@@ -1,0 +1,14 @@
+Package {
+    name: "gfx_window"
+    version: "0.1.0"
+    src: "."
+    deps: [
+        Dep { name: "gfx_native", allow_ffi: true, caps: [.Env] }
+        Dep { name: "platform" }
+        Dep { name: "platform_native", allow_ffi: true }
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Env]
+}

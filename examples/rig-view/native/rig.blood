@@ -13,6 +13,8 @@ struct Rig {
     name: str = ""
     is_studio: bool = false
     is_paint: bool = false
+    /// The painted scene can show 256 lamps.
+    has_full_lights: bool = false
     has_frames: bool = false
     has_morphs: bool = false
     is_knight: bool = false
@@ -41,6 +43,8 @@ struct Rig {
     shadow_size: u32 = 1024
     /// Bits that select the light of a painted frame. See finish.blood.
     flags: u32 = 0
+    /// Bits for the lights and the strips of the studio.
+    light_flags: u32 = 7
     /// What [[Rig.prepare]] made.
     vertices: Vec<gfx.LitVertex> = []
     view: Vec<gfx.LitView> = []
@@ -79,6 +83,7 @@ priv fn read_exactly(path: str, bytes: u64) -> Vec<u8> needs { std.sys.Fs } fail
 fn Rig.load() -> Rig needs { std.sys.Env, std.sys.Fs } fails { Failed } {
     let is_cooked = is_set("RIG_COOKED")
     let r = Rig { is_studio: is_cooked || is_set("RIG_STUDIO"), is_paint: is_set("RIG_PAINT"), is_gpu: !is_set("RIG_CPU") }
+    r.has_full_lights = r.is_paint && is_set("RIG_FULL")
     r.has_frames = r.is_paint || is_set("RIG_FRAMES")
     r.has_morphs = r.has_frames || is_set("RIG_MORPH")
     r.is_knight = r.has_morphs || r.is_studio || is_set("RIG_KNIGHT")
@@ -182,10 +187,10 @@ fn Rig.add_coarse(mut r: Rig) -> u32 needs { std.sys.Fs } fails { Failed } {
 priv fn map(texels: Vec<u8>, side: u32) -> gfx_native.LitMap { if texels.is_empty() { gfx_native.LitMap {} } else { gfx_native.LitMap { width: side, height: side, texels: texels.clone() } } }
 
 /// Opens the pass that the environment selects.
-fn Rig.open_pass(r: Rig, d: bgpu.Device, width: u32, height: u32, capacity: u32 = CROWD) -> gfx_native.LitPass needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs } fails { Failed } {
+fn Rig.open_pass(r: Rig, d: bgpu.Device, width: u32, height: u32, capacity: u32 = CROWD, format: bgpu_types.TextureFormat = .Rgba8Unorm) -> gfx_native.LitPass needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs } fails { Failed } {
     let style = gfx_native.LitStyle { atlas: map(r.atlas, 1024), has_frames: r.has_frames, is_coverage: r.is_coverage }
     if r.is_paint {
-        let has_full_lights = is_set("RIG_FULL")
+        let has_full_lights = r.has_full_lights
         if gfx_native.missing_limit(d.limits(), has_full_lights) is .Some(missing) { fail Failed { what: "lit paint is unavailable: $missing" } }
         style.format = .Srgb8
         style.filter = .Linear
@@ -213,7 +218,7 @@ fn Rig.open_pass(r: Rig, d: bgpu.Device, width: u32, height: u32, capacity: u32 
         offsets: r.offsets.clone()
     }
     let shader = try { std.sys.Fs.read_text("web/lit.wgsl")? } catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Failed { what: "cannot read web/lit.wgsl" } }
-    let .Some(pass) = gfx_native.LitPass.open(d, .Rgba8Unorm, width, height, r.shadow_size, mesh, style, shader, BUDGET) else { fail Failed { what: "the pass was refused" } }
+    let .Some(pass) = gfx_native.LitPass.open(d, format, width, height, r.shadow_size, mesh, style, shader, BUDGET) else { fail Failed { what: "the pass was refused" } }
     move pass
 }
 
@@ -242,7 +247,7 @@ fn Rig.prepare(mut r: Rig, tick: u32, count: u32, shot: Shot = Shot {}) -> bool 
         if r.is_studio {
             let zero = [0.0f32; 4]
             let output = [gfx.Lighting { view: r.view[0], directional: zero, point: zero, radiance: [0.0; 3], count: 0, strips: [gfx.Streak { start: zero, end: zero, color: zero }; 64] }]
-            let bytes = lights(r.view, mut output, tick, 7).to_u64()
+            let bytes = lights(r.view, mut output, tick, r.light_flags).to_u64()
             r.packet = gfx.row_bytes(output)
             r.packet.truncate(bytes)
             return bytes != 0
@@ -315,9 +320,11 @@ fn Rig.offers(r: Rig, mut pass: gfx_native.LitPass, d: bgpu.Device, packet: [u8]
     pass.upload(d, packet, r.vertex_bytes(), r.joint_bytes(), r.weight_rows()) is .Some
 }
 
-/// Records the prepared frame.
-fn Rig.record(r: Rig, mut pass: gfx_native.LitPass, c: gfx_native.Capture, mut e: bgpu.CommandEncoder) -> bool needs { bgpu.Gpu, std.Log } {
-    pass.encode(c.device, mut e, c.view(), r.packet, r.vertex_bytes(), r.joint_bytes(), r.weight_rows())
+/// Records the prepared frame on the target of the capture.
+fn Rig.record(r: Rig, mut pass: gfx_native.LitPass, c: gfx_native.Capture, mut e: bgpu.CommandEncoder) -> bool needs { bgpu.Gpu, std.Log } { r.record_on(mut pass, c.device, mut e, c.view()) }
+
+fn Rig.record_on(r: Rig, mut pass: gfx_native.LitPass, d: bgpu.Device, mut e: bgpu.CommandEncoder, output: bgpu.TextureView) -> bool needs { bgpu.Gpu, std.Log } {
+    pass.encode(d, mut e, output, r.packet, r.vertex_bytes(), r.joint_bytes(), r.weight_rows())
 }
 
 /// Draws the prepared frame, waits, and gives the time.

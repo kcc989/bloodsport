@@ -1,5 +1,9 @@
 namespace mesh_demo
 
+struct Failed { what: str }
+
+fn expect(is_right: bool, what: str) fails { Failed } { if !is_right { fail Failed { what: what.clone() } } }
+
 /// The probe scene on a device: its draw list, and the image that the edge filter reads.
 struct Panel {
     list: gfx_native.DrawList

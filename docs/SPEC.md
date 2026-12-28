@@ -69,6 +69,7 @@ bloodsport/
   backends/
     bloodshot-core/ reusable upstream math, geometry, scene and rig adapters
     gfx-native/      native graphics adapter in Blood, on bgpu
+    gfx-window/      draws in an SDL window with gfx-native
     gfx-wgpu/        native graphics C ABI adapter
     gfx-web/         browser WebGPU adapter; WebGL2 capability fallback
     physics-rapier/  browser/native adapters

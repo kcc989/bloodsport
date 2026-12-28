@@ -1,0 +1,20 @@
+/// The route scene in a window, as a native program. native.sh stages it with the sources of the route demo.
+Package {
+    name: "mesh_demo"
+    entry: "mesh_demo.main"
+    deps: [
+        Dep { name: "bloodshot" }
+        Dep { name: "assets" }
+        Dep { name: "gfx" }
+        Dep { name: "input" }
+        Dep { name: "platform" }
+        Dep { name: "platform_native", allow_ffi: true }
+        Dep { name: "bloodsport.nav" }
+        Dep { name: "gfx_native", caps: [.Env], allow_ffi: true }
+        Dep { name: "gfx_window", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Env, .Fs, .Stdio, .Clock]
+    ffi: Ffi {}
+}

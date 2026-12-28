@@ -1,10 +1,13 @@
-// Linux SDL dummy test of the Cocoa descriptor and lifetime contract.
+// Linux SDL dummy test of the Cocoa view and its lifetime.
 // These doubles never create a CAMetalLayer or run a GPU.
 #include <assert.h>
-#include "surface.h"
+#include <stdbool.h>
+#include <SDL2/SDL.h>
+#include <SDL2/SDL_syswm.h>
 #include <SDL2/SDL_metal.h>
+#include "window.h"
 
-static unsigned creates, destroys, surfaces;
+static unsigned creates, destroys;
 static bool fail_create, fail_layer;
 static SDL_Window *expected;
 
@@ -29,37 +32,35 @@ void SDL_Metal_DestroyView(SDL_MetalView view) {
     ++destroys;
 }
 
-WGPUSurface wgpuInstanceCreateSurface(WGPUInstance instance, const WGPUSurfaceDescriptor *desc) {
-    const WGPUSurfaceSourceMetalLayer *src = (const void *)desc->nextInChain;
-    assert(instance && src && src->chain.sType == WGPUSType_SurfaceSourceMetalLayer);
-    assert(!src->chain.next && src->layer == expected);
-    ++surfaces;
-    return (WGPUSurface)expected;
+static bool has_view(uint32_t id) {
+    uint64_t words[3];
+    uint32_t kind = bs_window_native(id, words, 3);
+    assert(!kind || (kind == 1 && words[1] == (uintptr_t)expected));
+    return kind;
 }
 
 int main(void) {
-    WGPUInstance instance = (WGPUInstance)&creates;
     uint32_t first = bs_window_open(100, 100), second = bs_window_open(200, 100);
     assert(first && second && first != second);
     expected = bs_window_borrow(first);
     fail_create = true;
-    assert(!bs_window_surface(instance, first));
+    assert(!has_view(first));
     fail_create = false;
     fail_layer = true;
-    assert(!bs_window_surface(instance, first));
-    assert(creates == 1 && destroys == 1 && !surfaces);
+    assert(!has_view(first));
+    assert(creates == 1 && destroys == 1);
     fail_layer = false;
-    assert(bs_window_surface(instance, first));
-    assert(bs_window_surface(instance, first));
-    assert(creates == 2 && surfaces == 2);
+    assert(has_view(first));
+    assert(has_view(first));
+    assert(creates == 2);
     expected = bs_window_borrow(second);
-    assert(bs_window_surface(instance, second));
+    assert(has_view(second));
     expected = bs_window_borrow(first);
     bs_window_close(first);
     bs_window_close(first);
-    assert(!bs_window_surface(instance, first));
+    assert(!has_view(first));
     expected = bs_window_borrow(second);
-    assert(bs_window_surface(instance, second));
+    assert(has_view(second));
     bs_window_close(second);
-    assert(creates == 3 && destroys == 3 && surfaces == 4);
+    assert(creates == 3 && destroys == 3);
 }
