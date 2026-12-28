@@ -130,6 +130,63 @@ priv fn skin(frame:bloodshot.Transform3D, orientations:[bloodshot.RigidQuat], wo
 
 @export("stride_turn")
 pub fn turn(rows:[f32],mut dst:[f32],mode:u32,mut mesh:[f32]) -> u32 {
-    if rows.len<2880 || dst.len<9600 || mode>3 || mesh.len<115200 { return 0 }
+    if rows.len<2880 || dst.len<9600 || mode>4 || mesh.len<115200 { return 0 }
     try { solve(rows,mut dst,mode,mut mesh)? } catch { _=>0u32 }
+}
+
+// Interpolate points in world coordinates before solving. Only a support
+// sample authorizes a floor constraint. Closing the last few millimetres of
+// extension has a large effect on knee speed, so leave a small bend during release.
+priv fn release_target(previous:bloodshot.V3, hip:bloodshot.V3, swing:bloodshot.V3,
+    anchor:bloodshot.V3, weight:f32, floor:Option<f32>, span:f32, step:f32) -> bloodshot.V3 {
+    let request = anchor.sub(hip)
+    let endpoint = if request.length()>span { hip.add(request.unit().mul(span)) } else { anchor }
+    let aim = swing.lerp(endpoint,weight)
+    if floor is .Some(y) { aim.y = std.f32.max(aim.y,y) }
+    // Limit vertical descent independently during the landing approach.
+    if weight<1.0 { aim.y = std.f32.max(aim.y,previous.y-0.035) }
+    let delta = aim.sub(previous)
+    if delta.length()>step { aim = previous.add(delta.unit().mul(step)) }
+    if floor is .Some(y) { aim.y = std.f32.max(aim.y,y) }
+    // Project radially when the original anchor is unreachable. On a level
+    // deck the elevated hip makes this move a low target up, never down.
+    let ray = aim.sub(hip)
+    if ray.length()>span { hip.add(ray.unit().mul(span)) } else { aim }
+}
+
+priv fn release_pose(asset:bloodshot.SkinAsset, goals:[animation.FootTarget],
+    limit:animation.RootDrop, previous:[bloodshot.V3], probes:[f32], first:bool, step:f32,
+    mut pose:[animation.LocalPose], mut world:[bloodshot.Transform3D],
+    mut palette:[bloodshot.Transform3D], mut errors:[animation.FootResidual]) -> f32
+    fails { animation.SkinError,bloodshot.RigError } {
+    // Keep the same root correction and report errors against the original
+    // anchor, even when the commanded point is intentionally released.
+    let drop = animation.stance_drop(asset,goals,limit,world)?
+    let shift = limit.up.mul(drop)
+    for i in 0..2 {
+        let g = goals[i]
+        let hip = world[g.upper].origin.sub(shift)
+        let swing = world[g.tip].origin.sub(shift)
+        let knee = world[g.lower].origin.sub(shift)
+        let span = hip.sub(knee).length()+swing.sub(knee).length()
+        let anchor = g.support.point(g.anchor)
+        let floor:Option<f32> = if probes[i*2]==1.0 { .Some(probes[i*2+1]) } else { .None }
+        let from = if first { swing } else { previous[i] }
+        let radius = if g.weight==1.0 { span } else { span-0.002 }
+        let target = release_target(from,hip,swing,anchor,g.weight,floor,radius,step)
+        let limb = animation.Limb { upper:g.upper,lower:g.lower,tip:animation.Socket { node:g.tip } }
+        let _ = animation.plant(asset,limb,target.add(shift),g.pole,mut pose,mut world,mut palette)?
+        errors[i] = animation.FootResidual { before:swing.sub(anchor).length(),
+            after:world[g.tip].origin.sub(shift).sub(anchor).length(),
+            unreachable:std.f32.max(0.0,hip.sub(anchor).length()-span) }
+    }
+    drop
+}
+
+// Cap the rotation between successive visual sole transforms. Yaw-only
+// quaternions use the short arc even when the signs differ.
+priv fn follow_yaw(a:bloodshot.RigidQuat,b:bloodshot.RigidQuat) -> bloodshot.RigidQuat {
+    let dot = std.f32.clamp((a.y*b.y+a.w*b.w).abs(),0.0,1.0)
+    let chord = std.f32.sqrt(2.0-2.0*dot)
+    if chord<=0.10 { b } else { a.slerp(b,0.10/chord) }
 }
