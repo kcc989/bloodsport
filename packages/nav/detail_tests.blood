@@ -59,3 +59,23 @@ test "stacked ramp, area preferences, crossings, partial paths and recipe preser
         assert path[1].area == 1 && patch.close()
     }
 }
+
+test "crossing tiles from different sides can visit more nodes than polygons" {
+    provide { Detour } {
+        let xyz: Vec<f32> = [
+            0.0,0.0,0.0, 0.0,0.0,8.0, 6.0,0.0,8.0, 6.0,0.0,0.0,
+            10.0,0.0,8.0, 10.0,0.0,0.0, 16.0,0.0,8.0, 16.0,0.0,0.0,
+            0.0,0.0,12.0, 16.0,0.0,12.0,
+        ]
+        let tris: Vec<u32> = [0,1,2,0,2,3, 3,2,4,3,4,5, 5,4,6,5,6,7, 1,8,9,1,9,6]
+        let g = Surface {}
+        let wet = Surface { area:1, flags:2 }
+        let links: Vec<Link> = []
+        let .Some(m) = bake_surfaces(Bake {},xyz,tris,links,[g,g,wet,wet,g,g,g,g]) else { assert false; return }
+        let a = Position { x:2.0, y:0.125, z:4.0 }
+        let b = Position { x:14.0, y:0.125, z:4.0 }
+        let path = Vec.filled(16, Corner { point:a })
+        let .Complete(n) = m.detail(Filter {radius:0.25},a,b,.Turns,[1.0,8.0],mut path) else { assert false; return }
+        assert n > 2 && path[1].point.z >= 8.0 && m.close()
+    }
+}
