@@ -289,7 +289,7 @@ struct Sprite {
 }
 
 // Opaque material pass. The same 48-byte rows as strips are interpreted as
-// [base tint, metal], [roughness, normal scale, repeat, bands], [emission, end].
+// [base tint, metal], [roughness, normal scale, repeat, style], [emission, end].
 @group(0) @binding(10) var detail: texture_2d<f32>;
 
 // Bloodshot 9cd73ba, src/linux/trace/gpu/closure.wgsl.inc (MIT).
@@ -393,6 +393,7 @@ fn paint_base(in:Surface)->PaintState {
     var rough=0.8;
     var bands=0.;
     var emission=vec3f(0);
+    var occlusion=1.;
     if (in.slot<view.count) {
         let row=view.strips[in.slot];
         let style=u32(row.b.w);
@@ -401,10 +402,14 @@ fn paint_base(in:Surface)->PaintState {
         if ((style & 16u)==0u) { base*=textureSampleLevel(atlas,filtering,in.uv,0.).rgb; }
         metal=row.a.w;
         rough=row.b.x;
-        if ((style & 32u)==0u) {
-            let mr=textureSampleLevel(metallicRoughness,filtering,in.uv,0.).bg;
-            metal*=mr.x;
-            rough*=mr.y;
+        let strength=f32(style >> 8u)/255.;
+        if ((style & 32u)==0u || strength>0.) {
+            let orm=textureSampleLevel(metallicRoughness,filtering,in.uv,0.).rgb;
+            if ((style & 32u)==0u) {
+                metal*=orm.b;
+                rough*=orm.g;
+            }
+            occlusion=mix(1.,orm.r,strength);
         }
         emission=row.color.rgb;
         if ((style & 64u)==0u) { emission*=textureSampleLevel(emissive,filtering,in.uv,0.).rgb; }
@@ -418,7 +423,7 @@ fn paint_base(in:Surface)->PaintState {
     }
     let eye=normalize(view.eye.xyz-in.world);
     let direct=material_direct(base,n,l,eye,metal,rough,bands);
-    let radiance=direct*visibilityFactor*view.directional.rgb+view.radiance*base+emission;
+    let radiance=direct*visibilityFactor*view.directional.rgb+view.radiance*base*occlusion+emission;
     var spot=1.;
     if (has_spot()) { spot=spot_visibility(in.world); }
     var state=PaintState(base,n,eye,metal,rough,bands,radiance,spot);

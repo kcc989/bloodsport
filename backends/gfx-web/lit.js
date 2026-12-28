@@ -373,7 +373,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
           const row=Array.from({length:12},(_,j)=>header.getFloat32(160+i*48+j*4,true));
           const end=row[11];
           if (!row.every((v,j)=>Number.isFinite(v) && v>=0 && (j===11 || v<=65504)) ||
-              row[3]>1 || row[4]>1 || row[5]>8 || !row[6] || row[6]>4096 || row[7]>=128 ||
+              row[3]>1 || row[4]>1 || row[5]>8 || !row[6] || row[6]>4096 || (row[7]&128) ||
               (row[7]&15)>8 || (row[7]&15)===1 || !Number.isInteger(row[7]) || end<=(ends.at(-1)??0) || end>casterCount || end%3)
             throw RangeError("Invalid material row "+i);
           ends.push(end);
