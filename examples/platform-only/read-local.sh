@@ -15,7 +15,7 @@ cat >probe/package.blood <<'PKG'
 Package {
     name: "asset_probe"
     entry: "asset_probe.main"
-    caps: [.Stdio]
+    caps: [.Stdio, .Clock]
     deps: [Dep { name: "platform_native", allow_ffi: true }, Dep { name: "platform" }]
 }
 PKG

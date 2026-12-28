@@ -38,6 +38,47 @@ with sync_playwright() as playwright:
         if ((await readSelected("sample.bin", 32)).status !== -2) throw Error("Ambient path");
         if ((await readSelected(new File([], "empty"), 0)).status !== 0) throw Error("Empty");
     }""")
+    # Use a real File from a second input so the application's listener cannot
+    # consume the request under test. Exercise FileReader abort before onload.
+    page.evaluate("document.body.appendChild(Object.assign(document.createElement('input'), {type:'file', id:'bulk'}))")
+    bulk = bytes(i % 256 for i in range(164001))
+    page.locator("#bulk").set_input_files({"name":"bulk.bin", "mimeType":"application/octet-stream", "buffer":bulk})
+    page.evaluate("""async () => {
+        const {startSelected, readSelected} = await import("./host.js");
+        const file = document.querySelector("#bulk").files[0];
+        const check = (ok, name) => { if (!ok) throw Error(name); };
+        const request = startSelected(file, file.size);
+        const pending = request.next();
+        const duplicate = request.next();
+        request.cancel();
+        check((await duplicate).status === -7, "Concurrent pull");
+        check((await pending).status === -8 && (await request.next()).status === -8, "Cancel");
+        request.close();
+        check((await request.next()).status === -5, "Closed");
+        const mid = startSelected(file, file.size);
+        check((await mid.next()).status === 65536, "First chunk");
+        mid.cancel();
+        check((await mid.next()).status === -8, "Midstream cancel");
+        mid.close();
+        const abort = new AbortController();
+        const collected = readSelected(file, file.size, abort.signal);
+        abort.abort();
+        const cancelled = await collected;
+        check(cancelled.status === -8 && !cancelled.bytes, "Discard partial output");
+        const fresh = startSelected(file, file.size);
+        let total = 0;
+        for (;;) {
+            const chunk = await fresh.next();
+            if (chunk.status === 0) break;
+            check(chunk.status > 0 && chunk.status <= 65536 && chunk.status === chunk.bytes.length, "Bounds");
+            for (const b of chunk.bytes) check(b === (total++ & 255), "Ordering");
+        }
+        check(total === file.size, "Length");
+        fresh.close();
+        const result = await readSelected(file, file.size);
+        check(result.status === total && result.bytes.every((v,i) => v === (i & 255)), "Collector restart");
+    }""")
+    print("Browser FileReader cancellation, restart and 164001 bytes verified")
     browser.close()
 if os.getenv("BS_NATIVE_FILES") == "1":
     with tempfile.TemporaryDirectory() as directory:

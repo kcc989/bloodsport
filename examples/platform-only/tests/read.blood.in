@@ -2,31 +2,34 @@ namespace asset_probe
 
 pub enum ReadError { Rejected, TooLarge, CloseFailed }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, ReadError } {
+pub fn main() needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ReadError } {
     let key = std.sys.Stdio.read_all_bytes(4096)?
     provide { platform_native.AssetFiles } {
         if platform_native.open_assets(".") is .Opened(root) {
             assert platform.support(platform_native.asset_capabilities(root), .Filesystem) is .Available
-            let data = std.bytes.Bytes.with_capacity(0u64)
-            let empty: [u8; 1] = [0u8]
-            let probe = platform_native.read_asset(root, key.view_of(), mut empty[0..0])
-            let size = match probe {
-                .Ready { used } => used
-                .NeedBytes { size } => size
-                .Rejected { reason } => {
-                    let closed = platform_native.close_assets(move root)
-                    fail ReadError.Rejected
+            let start = platform_native.begin_read(root, key.view_of(), 16777216u64)
+            let closed = platform_native.close_assets(move root)
+            if start is .Started(request) {
+                let data = std.bytes.Bytes.new()
+                let scratch = std.bytes.Bytes.zeroed(4096u64)
+                while true {
+                    let result = platform_native.poll_read(request, mut scratch.slice_mut(0u64, 4096u64))
+                    match result {
+                        .Pending => { std.sys.Clock.sleep(std.time.nanos(1000000)) }
+                        .Chunk { used } => { data.push_bytes(scratch.view_of()[0..used]) }
+                        .Complete => { break }
+                        .TooLarge => {
+                            let released = platform_native.close_read(move request)
+                            fail ReadError.TooLarge
+                        }
+                        _ => {
+                            let released = platform_native.close_read(move request)
+                            fail ReadError.Rejected
+                        }
+                    }
                 }
-            }
-            if size > 16777216u64 {
-                let closed = platform_native.close_assets(move root)
-                fail ReadError.TooLarge
-            }
-            data.resize(size, 0u8)
-            let result = platform_native.read_asset(root, key.view_of(), mut data.slice_mut(0u64, size))
-            if !platform_native.close_assets(move root) { fail ReadError.CloseFailed }
-            if result is .Ready(n) {
-                std.sys.Stdio.write_out(data.view_of()[0..n])?
+                if !platform_native.close_read(move request) || !closed { fail ReadError.CloseFailed }
+                std.sys.Stdio.write_out(data.view_of())?
             } else { fail ReadError.Rejected }
         } else { fail ReadError.Rejected }
     }

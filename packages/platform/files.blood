@@ -38,3 +38,35 @@ test "reject impossible read counts and preserve empty and unsupported outcomes"
     if read_result(-273, 0u64) is .NeedBytes(n) { assert n == 257u64 } else { assert false }
     assert file_error(-6) is .Unsupported
 }
+
+/// Only Chunk authorizes reading the indicated prefix of the poll buffer.
+/// Consumers should commit staged bytes only after Complete.
+pub enum Transfer {
+    Pending
+    Chunk { used: u64 }
+    Complete
+    Cancelled
+    TooLarge
+    Rejected { reason: FileError }
+}
+
+pub fn transfer_result(status: i64, capacity: u64) -> Transfer {
+    if status > 0 && status.to_u64() <= capacity { return .Chunk { used: status.to_u64() } }
+    match status {
+        0 => .Complete
+        -7 => .Pending
+        -8 => .Cancelled
+        -9 => .TooLarge
+        _ => .Rejected { reason: file_error(status) }
+    }
+}
+
+test "stream statuses distinguish progress from successful completion" {
+    assert transfer_result(-7, 1u64) is .Pending
+    assert transfer_result(-8, 1u64) is .Cancelled
+    assert transfer_result(-9, 1u64) is .TooLarge
+    assert transfer_result(0, 1u64) is .Complete
+    assert transfer_result(2, 1u64) is .Rejected
+    if transfer_result(1, 1u64) is .Chunk(n) { assert n == 1u64 } else { assert false }
+    if transfer_result(-5, 1u64) is .Rejected(reason) { assert reason is .Closed } else { assert false }
+}

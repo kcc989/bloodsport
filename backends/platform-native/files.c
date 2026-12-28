@@ -3,6 +3,7 @@
 
 #if defined(__linux__) || defined(__APPLE__)
 #include <errno.h>
+#include <pthread.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -66,10 +67,8 @@ static int64_t read_regular(int fd, uint8_t *out, size_t capacity) {
     return (int64_t)used;
 }
 
-int64_t bs_files_read(uint32_t id, const uint8_t *name, size_t len, uint8_t *out, size_t capacity) {
-    Root *root = lookup_root(id);
-    if (!id || !root) return -5;
-    if (!name || !len || len > 4096 || (capacity && !out)) return -2;
+static int validate_key(const uint8_t *name, size_t len) {
+    if (!name || !len || len > 4096) return -2;
     // Validate the entire key before opening any component.
     size_t start = 0;
     for (size_t i = 0; i <= len; ++i) {
@@ -82,20 +81,162 @@ int64_t bs_files_read(uint32_t id, const uint8_t *name, size_t len, uint8_t *out
             (n == 2 && !memcmp(name + start, "..", 2))) return -2;
         start = i + 1;
     }
-    int dir = root->fd;
-    start = 0;
+    return 0;
+}
+
+static int open_key(int root_fd, const uint8_t *name, size_t len) {
+    int dir = root_fd;
+    size_t start = 0;
     for (size_t i = 0; i <= len; ++i) {
         if (i < len && name[i] != '/') continue;
         int64_t next = i == len ? bs_proj_dir_open_file(dir, name + start, i - start, 0)
                                 : bs_proj_dir_open(dir, name + start, i - start);
-        if (dir != root->fd) bs_proj_fd_close(dir);
+        if (dir != root_fd) bs_proj_fd_close(dir);
         if (next < 0) return failure(next);
         dir = (int)next;
         start = i + 1;
     }
+    return dir;
+}
+
+int64_t bs_files_read(uint32_t id, const uint8_t *name, size_t len, uint8_t *out, size_t capacity) {
+    Root *root = lookup_root(id);
+    if (!id || !root) return -5;
+    if (validate_key(name, len) || (capacity && !out)) return -2;
+    int dir = open_key(root->fd, name, len);
+    if (dir < 0) return dir;
     int64_t result = read_regular(dir, out, capacity);
     bs_proj_fd_close(dir);
     return result;
+}
+
+// One producer and one main-thread consumer per slot. While status is pending
+// the producer may write data outside the mutex. Only positive status permits
+// the consumer to read data. Cancellation always wins over late publication.
+enum { PENDING = -7, CANCELLED = -8, TOO_LARGE = -9, SLOTS = 8 };
+typedef struct {
+    uint32_t token;
+    int dir;
+    uint8_t name[4096], data[65536];
+    size_t len, offset;
+    uint64_t limit;
+    pthread_t thread;
+    pthread_mutex_t lock;
+    pthread_cond_t drained;
+    int status;
+} Stream;
+static Stream streams[SLOTS];
+static uint32_t next_token = 1;
+
+static Stream *lookup(uint32_t token) {
+    for (size_t i = 0; i < SLOTS; ++i)
+        if (streams[i].token == token) return &streams[i];
+    return NULL;
+}
+
+static int produce(Stream *s, int fd) {
+    struct stat info;
+    if (fstat(fd, &info) || info.st_size < 0) return -1;
+    if (!S_ISREG(info.st_mode)) return -4;
+    uint64_t remaining = (uint64_t)info.st_size;
+    if (remaining > s->limit) return TOO_LARGE;
+    while (remaining) {
+        size_t want = remaining > sizeof s->data ? sizeof s->data : (size_t)remaining;
+        ssize_t n = read(fd, s->data, want);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return -1;
+        remaining -= (uint64_t)n;
+        pthread_mutex_lock(&s->lock);
+        if (s->status == PENDING) {
+            s->offset = 0;
+            s->status = (int)n;
+            while (s->status > 0) pthread_cond_wait(&s->drained, &s->lock);
+        }
+        int stopped = s->status == CANCELLED;
+        pthread_mutex_unlock(&s->lock);
+        if (stopped) return CANCELLED;
+    }
+    return 0;
+}
+
+static void *worker(void *arg) {
+    Stream *s = arg;
+    int fd = open_key(s->dir, s->name, s->len);
+    bs_proj_fd_close(s->dir);
+    int result = fd < 0 ? fd : produce(s, fd);
+    if (fd >= 0) bs_proj_fd_close(fd);
+    pthread_mutex_lock(&s->lock);
+    if (s->status == PENDING) s->status = result;
+    pthread_mutex_unlock(&s->lock);
+    return NULL;
+}
+
+int64_t bs_files_begin(uint32_t id, const uint8_t *name, size_t len, uint64_t limit) {
+    Root *root = lookup_root(id);
+    if (!id || !root) return -5;
+    if (validate_key(name, len)) return -2;
+    Stream *s = lookup(0);
+    if (!s || !next_token) return -1;
+    s->dir = fcntl(root->fd, F_DUPFD_CLOEXEC, 0);
+    if (s->dir < 0) return -1;
+    memcpy(s->name, name, len);
+    s->len = len;
+    s->limit = limit;
+    s->status = PENDING;
+    if (pthread_mutex_init(&s->lock, NULL)) goto close_dir;
+    if (pthread_cond_init(&s->drained, NULL)) goto destroy_lock;
+    if (pthread_create(&s->thread, NULL, worker, s)) goto destroy_cond;
+    s->token = next_token++;
+    return s->token;
+destroy_cond:
+    pthread_cond_destroy(&s->drained);
+destroy_lock:
+    pthread_mutex_destroy(&s->lock);
+close_dir:
+    bs_proj_fd_close(s->dir);
+    return -1;
+}
+
+int64_t bs_files_poll(uint32_t token, uint8_t *out, size_t capacity) {
+    Stream *s = lookup(token);
+    if (!token || !s) return -5;
+    if (!capacity || !out) return -1;
+    pthread_mutex_lock(&s->lock);
+    int result = s->status;
+    if (result > 0) {
+        if (capacity < (size_t)result) result = (int)capacity;
+        memcpy(out, s->data + s->offset, (size_t)result);
+        s->offset += (size_t)result;
+        s->status -= result;
+        if (!s->status) {
+            s->status = PENDING;
+            pthread_cond_signal(&s->drained);
+        }
+    }
+    pthread_mutex_unlock(&s->lock);
+    return result;
+}
+
+int32_t bs_files_cancel(uint32_t token) {
+    Stream *s = lookup(token);
+    if (!token || !s) return -5;
+    pthread_mutex_lock(&s->lock);
+    if (s->status == PENDING || s->status > 0) {
+        s->status = CANCELLED;
+        pthread_cond_signal(&s->drained);
+    }
+    pthread_mutex_unlock(&s->lock);
+    return 1;
+}
+
+int32_t bs_files_release(uint32_t token) {
+    if (bs_files_cancel(token) != 1) return -5;
+    Stream *s = lookup(token);
+    if (pthread_join(s->thread, NULL)) return -1;
+    pthread_cond_destroy(&s->drained);
+    pthread_mutex_destroy(&s->lock);
+    s->token = 0;
+    return 1;
 }
 #else
 int64_t bs_files_root(const uint8_t *path, size_t len) {
@@ -105,4 +246,12 @@ int64_t bs_files_read(uint32_t id, const uint8_t *name, size_t len, uint8_t *out
     (void)id; (void)name; (void)len; (void)out; (void)capacity; return -6;
 }
 int32_t bs_files_close(uint32_t id) { (void)id; return -6; }
+int64_t bs_files_begin(uint32_t id, const uint8_t *name, size_t len, uint64_t limit) {
+    (void)id; (void)name; (void)len; (void)limit; return -6;
+}
+int64_t bs_files_poll(uint32_t token, uint8_t *out, size_t capacity) {
+    (void)token; (void)out; (void)capacity; return -6;
+}
+int32_t bs_files_cancel(uint32_t token) { (void)token; return -6; }
+int32_t bs_files_release(uint32_t token) { (void)token; return -6; }
 #endif

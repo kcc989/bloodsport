@@ -34,14 +34,16 @@ const note = document.querySelector("#note");
 const capacity = 16 + 32 * 65536;
 const file = document.querySelector("#file");
 const summary = document.querySelector("#summary");
-let selection = 0;
+let selection;
 file.onchange = async () => {
-  const ticket = ++selection;
+  selection?.abort();
+  const ticket = selection = new AbortController();
   const chosen = file.files[0];
   if (!chosen) { summary.textContent = ""; return; }
   summary.textContent = "Reading…";
-  const result = await readSelected(chosen, capacity);
-  if (ticket !== selection) return;
+  const result = await readSelected(chosen, capacity, ticket.signal);
+  if (ticket.signal.aborted) return;
+  selection = null;
   if (result.status < 0) {
     summary.textContent = result.status <= -16 ? "Recording too large" :
       result.status === -6 ? "File access unavailable" : "Read failed";
@@ -153,7 +155,7 @@ function frame() {
     app.blood_free(delays, bins * 4);
     finish("Stopped");
     record.disabled = file.disabled = true;
-    ++selection;
+    selection?.abort();
     file.onchange = null;
   }
 }

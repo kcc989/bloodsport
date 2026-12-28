@@ -5,6 +5,10 @@ pub extern service AssetFiles {
     fn root(path: [u8]) -> i64 = "bs_files_root"
     fn read(id: u32, name: [u8], mut dst: [u8]) -> i64 = "bs_files_read"
     fn close(id: u32) -> i32 = "bs_files_close"
+    fn begin(id: u32, name: [u8], limit: u64) -> i64 = "bs_files_begin"
+    fn poll(token: u32, mut dst: [u8]) -> i64 = "bs_files_poll"
+    fn cancel(token: u32) -> i32 = "bs_files_cancel"
+    fn release(token: u32) -> i32 = "bs_files_release"
 }
 
 pub struct AssetRoot { priv id: u32 }
@@ -38,4 +42,34 @@ pub fn close_assets(move root: AssetRoot) -> bool needs { AssetFiles } {
 /// The window service alone never advertises filesystem access.
 pub fn asset_capabilities(root: AssetRoot) -> platform.Capabilities {
     platform.Capabilities { filesystem: root.id != 0u32 }
+}
+
+pub struct AssetRead { priv token: u32 }
+pub enum StartRead {
+    Started { request: AssetRead }
+    Rejected { reason: platform.FileError }
+}
+
+/// The worker owns its own reference to the directory and a copy of the key.
+pub fn begin_read(root: AssetRoot, key: [u8], limit: u64) -> StartRead needs { AssetFiles } {
+    let token = AssetFiles.begin(root.id, key, limit)
+    if token > 0 && token <= 0xffffffffi64 {
+        return .Started { request: AssetRead { token: token.to_u32() } }
+    }
+    .Rejected { reason: platform.file_error(token) }
+}
+
+/// Supply a nonempty slice. The worker never borrows caller memory.
+pub fn poll_read(request: AssetRead, mut dst: [u8]) -> platform.Transfer needs { AssetFiles } {
+    let status = AssetFiles.poll(request.token, mut dst)
+    platform.transfer_result(status, dst.len())
+}
+
+pub fn cancel_read(request: AssetRead) -> bool needs { AssetFiles } {
+    AssetFiles.cancel(request.token) == 1
+}
+
+/// Join the worker. This may wait for an in-flight system call.
+pub fn close_read(move request: AssetRead) -> bool needs { AssetFiles } {
+    AssetFiles.release(request.token) == 1
 }
