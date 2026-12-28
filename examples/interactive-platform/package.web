@@ -1,0 +1,12 @@
+Package {
+    name: "launch"
+    deps: [
+        Dep { name: "physics", allow_ffi: true }
+        Dep { name: "gfx" }
+        Dep { name: "input" }
+    ]
+    ffi: Ffi {
+        common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
+        symbols: ["launch_*"]
+    }
+}
