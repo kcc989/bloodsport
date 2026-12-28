@@ -95,6 +95,22 @@ pub struct PairTrack {
     pub mismatches:u64
 }
 
+// Graph capture keeps an ascending PairKey prefix even at a truncated limit.
+// Events retain substep order and still need a separate chronological scan.
+priv fn recorded_edge(edges:[ContactEdge],key:PairKey) -> bool {
+    let low = 0u64
+    let high = edges.len()
+    while low<high {
+        let mid = low+(high-low)/2
+        let candidate = edges[mid].key()
+        if candidate==key { return true }
+        if candidate.low<key.low || (candidate.low==key.low && candidate.high<key.high) {
+            low=mid+1
+        } else { high=mid }
+    }
+    false
+}
+
 /// Correlate retained transitions and solved state for one canonical pair.
 pub fn ContactTimeline.track(t:ContactTimeline,key:PairKey) -> PairTrack {
     let ticks = Vec.with_capacity<PairTick>(t.rows.len())
@@ -108,11 +124,8 @@ pub fn ContactTimeline.track(t:ContactTimeline,key:PairKey) -> PairTrack {
         let slot = (i+t.next)%t.rows.len()
         let info = t.rows[slot].info
         if info.skipped>0 { previous=.None }
-        let active:Option<bool> = if info.missing_edges==0 { .Some(false) } else { .None }
-        for edge in t.rows[slot].edges {
-            if edge.key()==key { active=.Some(true)
-                break }
-        }
+        let active:Option<bool> = if recorded_edge(t.rows[slot].edges,key) { .Some(true) }
+            else { if info.missing_edges==0 { .Some(false) } else { .None } }
         let begins = 0u32
         let ends = 0u32
         let removed = false

@@ -1805,3 +1805,29 @@ test "late inspection signals an unexplained loss before the removal event" {
         assert w.close()
     }
 }
+
+test "pair tracks find both ends of sorted graph prefixes with shared low tokens" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let sensor = w.add(Description { motion:.Fixed,sensor:true,shape:.Ball { radius:100.0 } }).get()?
+        let c = w.collider_at(sensor,0).get()?
+        let keys = Vec.with_capacity<PairKey>(65)
+        for i in 0u32..65u32 {
+            let b = w.add(Description { motion:.Dynamic,position:Vector { x:i.to_f32() },shape:.Ball { radius:0.1 } }).get()?
+            keys.push(c.pair_key(w.collider_at(b,0).get()?))
+        }
+        let all = w.timeline(HistoryLimits { frames:2 }).get()?
+        let capped = w.timeline(HistoryLimits { frames:2,edges:32 }).get()?
+        for _ in 0u32..2u32 {
+            assert w.step(0.01,1) && all.record(w).get()?.missing_edges==0 && capped.record(w).get()?.missing_edges==33
+        }
+        for i in 0u64..65u64 {
+            let a = all.track(keys[i])
+            let b = capped.track(keys[i])
+            assert a.active_frames==2 && a.ticks[1].sustained
+            if i<32 { assert b.active_frames==2 && b.ticks[1].sustained }
+            else { assert b.ticks[1].active is .None && !b.ticks[1].sustained }
+        }
+        assert all.track(c.pair_key(c)).ticks[0].active==.Some(false) && w.close()
+    }
+}
