@@ -16,7 +16,7 @@ audit() { python3 "$root/scripts/sdk.py" "$kit" --audit "$out/sdk" "${selection[
 audit > "$out/before.json"
 mkdir "$out/app"
 cp scripts/conformance/causeway/*.blood "$out/app/"
-cp scripts/conformance/causeway/{build.sh,run.py,normal.txt,express.txt} "$out/"
+cp scripts/conformance/causeway/{build.sh,check_hosts.py,run.py,normal.txt,express.txt} "$out/"
 cd "$out"
 python3 - <<'PY'
 from pathlib import Path

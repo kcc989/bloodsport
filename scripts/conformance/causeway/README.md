@@ -10,7 +10,7 @@ navigation have FFI access.
 ## Install and run
 
 Use Linux x86-64 with the [Blood toolchain prerequisites](../../../README.md#run-the-first-example),
-GNU coreutils, a C++17 compiler, ar, Rust and Cargo. The Python driver uses
+GNU coreutils, a C++17 compiler, GNU ar and nm, Rust and Cargo. The Python driver uses
 the standard library. The first build downloads locked Cargo dependencies
 and Recast v1.6.0. To reuse a clean checkout, export `RECAST_SOURCE` with
 its absolute path. Run from the repository root with a new destination.
@@ -23,7 +23,9 @@ python3 ../my-causeway/run.py --stress
 
 The [installer](install.sh) exports a host kit from committed HEAD and
 copies the application sources from the checkout. It audits the installed
-files before and after running the example. Each build runs Blood checks
+files before and after running the example. Each build compares native service
+names with the FFI lists and static archives, including functions this
+app leaves unused. This checks names only. Each build runs Blood checks
 and tests inside a disposable staging directory. To change the policy, edit
 `app/main.blood` in the exported project, then rebuild locally.
 
