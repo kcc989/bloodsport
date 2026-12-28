@@ -165,3 +165,57 @@ pub extern "C" fn bsp_blended(w: u32, index: u32) -> f32 {
         })
     })
 }
+
+#[no_mangle]
+pub extern "C" fn bsp_force_at(
+    w: u32,
+    key: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    px: f32,
+    py: f32,
+    pz: f32,
+) -> u32 {
+    with(w, |s| {
+        let body = &mut s.bodies[s.ids.get(&key)?.0];
+        if !body.is_dynamic() || !bounded(&[x, y, z, px, py, pz]) {
+            return None;
+        }
+        body.add_force_at_point(vector![x, y, z], point![px, py, pz], true);
+        Some(1)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_angular_velocity(w: u32, key: u32, x: f32, y: f32, z: f32) -> u32 {
+    with(w, |s| {
+        let body = &mut s.bodies[s.ids.get(&key)?.0];
+        if !(body.is_dynamic() || body.body_type() == RigidBodyType::KinematicVelocityBased)
+            || !bounded(&[x, y, z])
+        {
+            return None;
+        }
+        body.set_angvel(vector![x, y, z], true);
+        Some(1)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_dynamics(w: u32, key: u32, linear: f32, angular: f32, gravity: f32) -> u32 {
+    with(w, |s| {
+        let body = &mut s.bodies[s.ids.get(&key)?.0];
+        if !body.is_dynamic()
+            || !bounded(&[linear, angular, gravity])
+            || linear < 0.
+            || angular < 0.
+        {
+            return None;
+        }
+        body.set_linear_damping(linear);
+        body.set_angular_damping(angular);
+        body.set_gravity_scale(gravity, true);
+        body.wake_up(true);
+        Some(1)
+    })
+}
