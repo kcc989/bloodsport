@@ -233,3 +233,92 @@ pub fn load(guarded:bool,pcm:[f32],mut metrics:[f32]) -> bool needs {audio_sdl.H
     }
     false
 }
+
+priv struct Pump {
+    stride:u64=0
+    cancel:u64=0
+    sink:u64=0
+    block:u64=0
+    pending:u32=0
+    peak:u32=0
+    sum:u32=0
+    target:u32=3840
+    stable:u32=0
+    last:u64=0
+    longest:u64=0
+    checks:u64=0
+}
+
+priv fn refill(mut p:Pump,pcm:[f32],advance:bool) -> bool needs {audio_sdl.Host} {
+    if audio_sdl.Host.state(p.sink)<=0 {return false}
+    let depth=audio_sdl.Host.frames(p.sink)
+    if depth<0 || depth.to_u32()>p.pending {return false}
+    let q=policy(4,8)
+    let budget=bloodsport.audio.QueueBudget {target:p.target,stable:p.stable}
+    let .Some(h)=q.observe(budget,depth.to_u32(),p.pending-depth.to_u32(),0) else {return false}
+    p.pending=depth.to_u32()
+    p.target=h.budget.target
+    p.stable=h.budget.stable
+    let horizon=if advance {std.num.max(6720u32,p.target)} else {p.target}
+    // Ordinary fills stay below the target. Only advance cover rounds up.
+    let blocks=h.refill_blocks
+    if advance {
+        let .Some(c)=q.cover(p.pending,horizon) else {return false}
+        blocks=std.num.max(blocks,c.blocks)
+    }
+    for _ in 0..blocks.to_u64() {
+        if p.block==150 {break}
+        let at=p.block*1920
+        if audio_sdl.Host.submit(p.sink,pcm[at..at+1920])!=0 {return false}
+        p.block+=1
+        p.pending+=960
+        p.peak=std.num.max(p.peak,p.pending)
+        p.sum+=p.pending
+        if p.block==4 && audio_sdl.Host.pause(p.sink,0)!=0 {return false}
+    }
+    true
+}
+
+priv fn checkpoint(mut p:Pump,pcm:[f32],tick:u64) -> bool needs {audio_sdl.Host} {
+    p.longest=std.num.max(p.longest,std.perf.now_ns()-p.last)
+    p.checks+=1
+    if p.cancel>0 && tick>=p.cancel {return false}
+    if !refill(mut p,pcm,false) {return false}
+    p.last=std.perf.now_ns()
+    true
+}
+
+/// A stride of zero runs the complete job behind the advance buffer.
+/// Otherwise the caller can cancel at the first checkpoint at or after cancel.
+@export("lockgate_batch")
+pub fn batch(count:u32,stride:u32,cancel:u32,pcm:[f32],mut stats:[f32]) -> bool needs {audio_sdl.Host,Timer,physics.Solver,bloodsport.nav.Detour} {
+    if stats.len()!=23 || pcm.len()!=288000 || stride>1000 || (stride==0 && cancel>0) {return false}
+    let pump=Pump {sink:start_audio(),stride:stride.to_u64(),cancel:cancel.to_u64()}
+    if pump.sink==0 {return false}
+    defer {stop_audio(pump.sink)}
+    let stage=Vec.filled(18,0.0f32)
+    let begin=std.perf.now_ns()
+    let elapsed:u64=0
+    while pump.block<150 {
+        let before=pump.block
+        if !refill(mut pump,pcm,false) || std.perf.now_ns()-begin>15000000000 {return false}
+        if pump.block==before {Timer.sleep(1); continue}
+        if before<17 && pump.block>=17 {
+            if stride==0 && !refill(mut pump,pcm,true) {return false}
+            let start=std.perf.now_ns()
+            pump.last=start
+            if !run_junction(0,count,8,4,0.45,false,0,mut pump,pcm,mut stage) || stage[0]!=count.to_f32() {return false}
+            let end=std.perf.now_ns()
+            elapsed=end-start
+            pump.longest=std.num.max(pump.longest,end-pump.last)
+        }
+    }
+    if !drain(pump.sink) || elapsed==0 {return false}
+    for i in 0..18 {stats[i]=stage[i]}
+    stats[18]=pump.sum.to_f32()/7200.0
+    stats[19]=pump.peak.to_f32()
+    stats[20]=elapsed.to_f32()/1000000.0
+    stats[21]=pump.longest.to_f32()/1000000.0
+    stats[22]=pump.checks.to_f32()
+    true
+}

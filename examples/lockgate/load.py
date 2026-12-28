@@ -9,12 +9,17 @@ from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 from threading import Thread
+from time import perf_counter
 from playwright.sync_api import sync_playwright
 
 folder=Path(__file__).resolve().parents[2]/"target/lockgate"
 parser=ArgumentParser()
 parser.add_argument("--repeat",type=int,default=2)
+parser.add_argument("--slices",type=int,metavar="TICKS",help="compare a single covered job with this checkpoint stride")
+parser.add_argument("--bodies",type=int,default=100)
 args=parser.parse_args()
+if args.slices is not None and not (1<=args.slices<=32 and 50<=args.bodies<=200):
+    parser.error("use a stride of 1–32 ticks and 50–200 bodies")
 if args.repeat<1:
     parser.error("repeat must be positive")
 
@@ -28,18 +33,48 @@ for i in range(144000):
         pcm[2*i]=.875
 (folder/"load.pcm").write_bytes(pcm.tobytes())
 cases=[False,True]*args.repeat
+if args.slices:
+    cases=[mode for i in range(args.repeat) for mode in ([0,args.slices] if i%2==0 else [args.slices,0])]
+
+def compare(report,case,oracle):
+    summary=report.pop("summary")
+    assert summary[0]==summary[17]==args.bodies and summary[5]>0 and summary[9]>0
+    assert not oracle or summary==oracle, (summary,oracle)
+    assert report["checks"]==(int(summary[2])//case if case else 0)
+    report["queries"]=summary[9]
+    report["jobQps"]=round(summary[9]*1000/report["jobs"][0])
+    return summary
 
 def native():
     with TemporaryDirectory() as work:
         disk=Path(work)/"capture.raw"
         os.environ.update(SDL_AUDIODRIVER="disk",SDL_DISKAUDIOFILE=str(disk))
-        run=c.CDLL(str(folder/"run.so")).lockgate_load
+        lib=c.CDLL(str(folder/"run.so"))
+        run=lib.lockgate_load
         run.argtypes=[c.c_bool,c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
         run.restype=c.c_bool
+        oracle=None
+        if args.slices:
+            run=lib.lockgate_batch
+            run.argtypes=[c.c_uint32]*3+[c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
+            run.restype=c.c_bool
+            stage=(c.c_float*23)(*([-1]*23))
+            assert not run(args.bodies,args.slices,args.slices*2,pcm.buffer_info()[0],len(pcm),stage,23)
+            assert list(stage)==[-1]*23
+            disk.unlink()
         for guard in cases:
-            metrics=(c.c_float*8)()
-            assert run(guard,pcm.buffer_info()[0],len(pcm),metrics,8)
-            assert metrics[5]<=7680 and metrics[7]>=5
+            if args.slices:
+                start=perf_counter()
+                assert run(args.bodies,guard,0,pcm.buffer_info()[0],len(pcm),stage,23)
+                report=dict(summary=list(stage[:18]),meanMs=stage[18],peak=stage[19],jobs=[stage[20]],
+                            longest=stage[21],checks=stage[22],totalMs=(perf_counter()-start)*1000)
+                oracle=compare(report,guard,oracle)
+                assert stage[19]<=7680
+            else:
+                metrics=(c.c_float*8)()
+                assert run(guard,pcm.buffer_info()[0],len(pcm),metrics,8)
+                assert metrics[5]<=7680 and metrics[7]>=5
+                report=dict(jobs=list(metrics[:5]),runs=metrics[7],peak=metrics[5],meanMs=metrics[6])
             capture=disk.read_bytes()
             disk.unlink()
             pos=0
@@ -54,8 +89,7 @@ def native():
                 assert frame==expected[pos:pos+8],("Unexpected PCM",pos//8)
                 pos+=8
             assert pos==len(expected)
-            print("SDL disk",guard,dict(jobs=list(metrics[:5]),runs=metrics[7],peak=metrics[5],
-                  meanMs=metrics[6],underruns=sum(gaps.values()),gaps=gaps),flush=True)
+            print("SDL disk",guard,dict(report,underruns=sum(gaps.values()),gaps=gaps),flush=True)
 
 def web():
     handler=partial(SimpleHTTPRequestHandler,directory=folder)
@@ -64,8 +98,23 @@ def web():
         browser=runner.chromium.launch(executable_path=shutil.which("chromium"))
         page=browser.new_page()
         page.goto(f"http://127.0.0.1:{server.server_port}/live.html")
+        oracle=None
+        if args.slices:
+            cancelled=page.evaluate("""async ([count,stride])=>{
+                const abort=new AbortController();
+                return (await import('./load.mjs')).trial(false,{
+                    count,stride,signal:abort.signal,
+                    onCheckpoint(tick){if(tick===2*stride)abort.abort()}
+                });
+            }""",[args.bodies,args.slices])
+            assert cancelled["cancelled"] and cancelled["checks"]==2 and not cancelled["pending"]
+            print("Browser cancellation",cancelled,flush=True)
         for guard in cases:
-            report=page.evaluate("async g=>(await import('./load.mjs')).trial(g)",guard)
+            batch=dict(stride=guard,count=args.bodies) if args.slices else None
+            report=page.evaluate("async ([g,b])=>(await import('./load.mjs')).trial(g,b)",
+                                 [guard==0 if batch else guard,batch])
+            if batch:
+                oracle=compare(report,guard,oracle)
             print(browser.version,guard,report,flush=True)
         browser.close()
         server.shutdown()

@@ -26,7 +26,7 @@ cp -r backends/audio-sdl "$stage/sdl"
 cp examples/lockgate/package.native "$stage/demo/package.blood"
 cp examples/lockgate/native.blood "$stage/demo/backend.blood"
 cp examples/lockgate/sound.blood "$stage/demo/"
-sed 's/ EXTRA/,audio_sdl.Host,Timer/;s/ ROUTE//;s/ PATCH//' examples/lockgate/simulation.blood.in examples/lockgate/crowd.blood.in examples/lockgate/junction.blood.in > "$stage/demo/simulation.blood"
+sed 's/ EXTRA/,audio_sdl.Host,Timer/;s/ ROUTE//;s/ PATCH/,audio_sdl.Host/' examples/lockgate/simulation.blood.in examples/lockgate/crowd.blood.in examples/lockgate/junction.blood.in > "$stage/demo/simulation.blood"
 echo 'Workspace {toolchain:"0.0.25",members:["physics","nav","audio","audio_sdk","demo","sdl"]}' > "$stage/workspace.blood"
 (cd "$stage" && "$blood" check && "$blood" build lockgate --emit cdylib --release -o "$out/run.so")
 python3 examples/lockgate/native.py

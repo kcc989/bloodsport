@@ -21,6 +21,12 @@ pub fn works_run(key:u32,count:u32,limit:u32,mode:u32,mut stats:[f32]) -> bool n
 }
 
 priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,changing:bool,works:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE PATCH } {
+    let pump=Pump {}
+    let pcm:Vec<f32> = []
+    run_junction(key,count,interval,limit,blend,changing,works,mut pump,pcm,mut stats)
+}
+
+priv fn run_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,changing:bool,works:u32,mut pump:Pump,pcm:[f32],mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE PATCH } {
     if count<8 || count>200 || interval<6 || interval>20 || limit<1 || limit>8 ||
        !(blend>=0.0 && blend<=1.0) || stats.len()!=(if changing {31u64} else if works==3 {42u64} else if works>0 {40u64} else {18u64}) {return false}
     let n=count.to_u64()
@@ -100,6 +106,11 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
         stats[19]=probe(mut routes,across,far).to_f32()
     }
     for tick in 0..1000 {
+        // At this boundary the previous physics step is complete. No route,
+        // contact or actor snapshot from the next step has been published.
+        if pump.stride>0 && tick>0 && tick%pump.stride==0 {
+            if !checkpoint(mut pump,pcm,tick) {return false}
+        }
         if works>0 && (tick==30 || tick==195) {
             let block=tick==30
             if queue.pending()!=0 {return false}

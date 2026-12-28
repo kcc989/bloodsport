@@ -42,6 +42,8 @@ priv fn close(r:Routes) needs { nav_web.Browser } {
 }
 
 pub extern service Player {
+    fn checkpoint(tick:u32,mut counters:[u32]) -> i32 = "lockgate_checkpoint"
+    fn topup(blocks:u32) -> i32 = "lockgate_topup"
     fn patch(key:u32,blocked:u32,budget:u32,selective:u32,mut metrics:[f32]) -> u32 = "lockgate_patch"
     fn prepare(tick:u32,mut control:[f32]) -> i32 = "lockgate_prepare"
     fn submit(tick:u32,block:[f32]) -> i32 = "lockgate_submit"
@@ -107,4 +109,35 @@ priv fn inspect(mut r:Routes,i:u64,stale:bool) -> bool needs {nav_web.Browser} {
 priv fn probe(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> u64 needs {nav_web.Browser} {
     let n=nav_web.Browser.search(r.key,65535,0,0.5,[a.x,a.y,a.z,b.x,b.y,b.z],mut r.out)
     if n<=0 {0} else {n.to_u64()}
+}
+
+priv struct Pump {
+    stride:u64=0
+    target:u32=3840
+    stable:u32=0
+    counters:Vec<u32> = []
+}
+
+priv fn checkpoint(mut p:Pump,pcm:[f32],tick:u64) -> bool needs {Player} {
+    if Player.checkpoint(tick.to_u32(),mut p.counters)!=1 {return false}
+    let prior=bloodsport.audio.QueueBudget {target:p.target,stable:p.stable}
+    let .Some(h)=policy(4,8).observe(prior,p.counters[0],p.counters[1],p.counters[2]) else {return false}
+    p.target=h.budget.target
+    p.stable=h.budget.stable
+    Player.topup(h.refill_blocks)==1
+}
+
+/// Keep the solver and paths live across JSPI suspensions. Returning zero
+/// from a checkpoint drops the staged results and closes both via defer.
+@export("lockgate_batch")
+pub fn batch(key:u32,count:u32,stride:u32,mut budget:[u32],mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour,nav_web.Browser,Player} {
+    if stats.len()!=18 || budget.len()!=2 || stride>1000 {return false}
+    let stage=Vec.filled(18,0.0f32)
+    let pump=Pump {stride:stride.to_u64(),target:budget[0],stable:budget[1],counters:Vec.filled(3,0u32)}
+    let pcm:Vec<f32> = []
+    if !run_junction(key,count,8,4,0.45,false,0,mut pump,pcm,mut stage) || stage[0]!=count.to_f32() {return false}
+    budget[0]=pump.target
+    budget[1]=pump.stable
+    for i in 0..18 {stats[i]=stage[i]}
+    true
 }

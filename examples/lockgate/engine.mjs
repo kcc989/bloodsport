@@ -38,7 +38,7 @@ export async function create(callbacks={},works=false){
     open=new Uint8Array(await bytes("lock.bsn"));
     blocked=works?new Uint8Array(await bytes("works.bsn")):null;
     api=await load("run.wasm",{
-      lockgate_patch:patch,lockgate_submit:()=>0,lockgate_prepare:()=>0,...callbacks,
+      lockgate_checkpoint:()=>0,lockgate_topup:()=>0,lockgate_patch:patch,lockgate_submit:()=>0,lockgate_prepare:()=>0,...callbacks,
       ...solver,...nav.imports,...avoid.imports
     });
     const key=nav.adopt(works?cache.bake(open):bakeRecipe(open));
