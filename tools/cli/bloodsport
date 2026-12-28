@@ -191,6 +191,8 @@ def main():
     mode.add_argument("--timeline", action="store_true", help="one compact record per action")
     mode.add_argument("--breakpoint", help="first matching JSON assertion without tick, including snapshot")
     mode.add_argument("--snapshot", type=int, help="show post-tick snapshot")
+    inspect.add_argument("--select", action="append", metavar="STREAM",
+                         help="only show this registered stream in timeline or breakpoint output (repeatable)")
     inspect.add_argument("--ticks", default="0:99999", help="inclusive start:end")
 
     capture = subs.add_parser("capture")
@@ -407,6 +409,13 @@ def main():
             raise ValueError("unsupported format or example")
         ticks = recordings.ticks(trace)
         if args.command == "inspect":
+            if args.select:
+                if not args.timeline and args.breakpoint is None:
+                    raise ValueError("--select requires --timeline or --breakpoint")
+                registered = trace.get("trace_schema", {}).get("streams", {})
+                for name in args.select:
+                    if name not in registered:
+                        raise ValueError(f"unknown registered stream: {name}")
             if args.schema:
                 if not trace.get("trace_schema"):
                     raise ValueError("no registered trace schema")
@@ -420,6 +429,8 @@ def main():
             lo, hi = map(int, args.ticks.split(":"))
             if args.timeline or args.breakpoint is not None:
                 for row in recordings.timeline(trace, lo, hi, args.breakpoint):
+                    if args.select:
+                        row["streams"] = [s for s in row["streams"] if s["stream"] in args.select]
                     print(adapters.canonical(row))
                 return
             samples = list(recordings.samples(trace, lo, hi, args.stream))
