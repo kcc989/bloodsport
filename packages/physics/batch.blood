@@ -1,0 +1,56 @@
+namespace physics
+
+pub enum Operation { SetVelocity, Impulse, AddForce, TorqueImpulse }
+pub struct Command {
+    pub body: Body
+    pub value: Vector
+}
+
+pub struct Ray {
+    pub origin: Vector
+    pub direction: Vector
+    pub limit: f32
+}
+
+/// Apply in input order. Each result says whether that command succeeded.
+pub fn World.commands(w: World, operation: Operation, items: [Command]) -> Vec<bool> needs { Solver } {
+    let op = match operation { .SetVelocity => 0u32, .Impulse => 1u32, .AddForce => 2u32, .TorqueImpulse => 3u32 }
+    let results = Vec.with_capacity<bool>(items.len())
+    let i = 0u64
+    let empty = Command { body: Body { id: 0 }, value: Vector {} }
+    while i < items.len() {
+        let a = items[i]
+        let b = if i + 1 < items.len() { items[i + 1] } else { empty }
+        let c = if i + 2 < items.len() { items[i + 2] } else { empty }
+        let d = if i + 3 < items.len() { items[i + 3] } else { empty }
+        let flags = Solver.commands4(w.id, op,
+            a.body.id, a.value.x, a.value.y, a.value.z, b.body.id, b.value.x, b.value.y, b.value.z,
+            c.body.id, c.value.x, c.value.y, c.value.z, d.body.id, d.value.x, d.value.y, d.value.z)
+        for j in 0u64..4u64 {
+            if i + j < items.len() { results.push((flags & (1u32 << j.to_u32())) != 0) }
+        }
+        i = i + 4
+    }
+    results
+}
+
+/// Closest body only, in input order. Invalid rays and misses return None.
+pub fn World.ray_bodies(w: World, rays: [Ray], filter: Filter) -> Vec<Option<Body>> needs { Solver } {
+    let results = Vec.with_capacity<Option<Body>>(rays.len())
+    let i = 0u64
+    while i < rays.len() {
+        let a = rays[i]
+        let b = if i + 1 < rays.len() { rays[i + 1] } else { Ray { origin: Vector {}, direction: Vector {}, limit: 0.0 } }
+        let pair = Solver.rays2(w.id, filter.mask, filter.membership, if filter.sensors { 1u32 } else { 0u32 }, excluded(filter),
+            a.origin.x, a.origin.y, a.origin.z, a.direction.x, a.direction.y, a.direction.z, a.limit,
+            b.origin.x, b.origin.y, b.origin.z, b.direction.x, b.direction.y, b.direction.z, b.limit)
+        for j in 0u64..2u64 {
+            if i + j < rays.len() {
+                let id = ((pair >> (32u64 * j)) & 0xffffffffu64).to_u32()
+                if id == 0 { results.push(.None) } else { results.push(.Some(Body { id })) }
+            }
+        }
+        i = i + 2
+    }
+    results
+}

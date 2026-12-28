@@ -1,6 +1,12 @@
 namespace physics
 
 pub extern service Solver {
+    fn commands4(w: u32, op: u32, a: u32, ax: f32, ay: f32, az: f32, b: u32, bx: f32, by: f32, bz: f32, c: u32, cx: f32, cy: f32, cz: f32, d: u32, dx: f32, dy: f32, dz: f32) -> u32 = "bsp_commands4"
+    fn rays2(w: u32, mask: u32, membership: u32, sensors: u32, exclude: u32, ax: f32, ay: f32, az: f32, adx: f32, ady: f32, adz: f32, al: f32, bx: f32, by: f32, bz: f32, bdx: f32, bdy: f32, bdz: f32, bl: f32) -> u64 = "bsp_rays2"
+    fn target(w: u32, key: u32, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32) -> u32 = "bsp_target"
+    fn mass_props(w: u32, key: u32, mass: f32, x: f32, y: f32, z: f32, ix: f32, iy: f32, iz: f32, clear: u32) -> u32 = "bsp_mass_props"
+    fn ccd(w: u32, key: u32, mode: u32) -> u32 = "bsp_ccd"
+    fn impulse_at(w: u32, key: u32, x: f32, y: f32, z: f32, px: f32, py: f32, pz: f32) -> u32 = "bsp_impulse_at"
     fn child(w: u32, key: u32, shape: u32, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32, a: f32, b: f32, c: f32, sensor: u32, membership: u32, mask: u32, rows: u32, cols: u32, friction: f32, restitution: f32, amount: f32, fixed: u32) -> u64 = "bsp_child"
     fn collider_at(w: u32, key: u32, index: u32) -> u64 = "bsp_collider_at"
     fn remove_child(w: u32, key: u32, token: u64) -> u32 = "bsp_remove_child"
@@ -59,7 +65,7 @@ pub struct Vector {
     pub y: f32 = 0.0
     pub z: f32 = 0.0
 }
-pub enum Motion { Fixed, Dynamic, Kinematic }
+pub enum Motion { Fixed, Dynamic, Kinematic, PositionKinematic }
 pub enum Mass { Density { value: f32 }, Kilograms { value: f32 } }
 pub struct Material {
     pub friction: f32 = 0.5
@@ -123,7 +129,7 @@ pub fn World.close(w: World) -> bool needs { Solver } {
 }
 
 pub fn World.add(w: World, desc: Description) -> Option<Body> needs { Solver } {
-    let kind = match desc.motion { .Fixed => 0u32, .Dynamic => 1u32, .Kinematic => 2u32 }
+    let kind = match desc.motion { .Fixed => 0u32, .Dynamic => 1u32, .Kinematic => 2u32, .PositionKinematic => 3u32 }
     let p = desc.position
     let sensor = if desc.sensor { 1u32 } else { 0u32 }
     let ccd = if desc.ccd { 1u32 } else { 0u32 }

@@ -42,6 +42,13 @@ impl World {
             for &h in self.bodies.get(body)?.colliders() {
                 self.shapes.get_mut(h)?.user_data = new.into();
             }
+            let rb = &self.bodies[body];
+            if rb.body_type() == RigidBodyType::KinematicPositionBased
+                && rb.position() != rb.next_position()
+            {
+                self.targets
+                    .insert(new, (body, *rb.position(), *rb.next_position()));
+            }
             self.ids.insert(new, (body, shape));
             self.previous.insert(old, new);
         }
@@ -126,6 +133,7 @@ pub extern "C" fn bsp_state(
         if body.is_fixed() && [vx, vy, vz, wx, wy, wz].iter().any(|&n| n != 0.) {
             return None;
         }
+        s.targets.remove(&key);
         body.set_position(
             Isometry::from_parts(vector![x, y, z].into(), rotation),
             true,

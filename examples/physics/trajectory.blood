@@ -1,0 +1,32 @@
+namespace drop_demo
+
+priv fn trajectory(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let wall = w.add(physics.Description {
+        motion: .PositionKinematic, position: physics.Vector { x: -0.5 }
+        shape: .Box { half: physics.Vector { x: 0.01, y: 2.0, z: 2.0 } }
+    }).get()?
+    if !w.set_target(wall, physics.Vector {}, physics.Rotation { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }) { return false }
+    if !w.step(0.5, 30) || std.f32.abs(w.velocity(wall).get()?.x - 1.0) > 0.001 { return false }
+    let ball = w.add(physics.Description {
+        motion: .Dynamic, position: physics.Vector { x: -1.0 }
+        shape: .Ball { radius: 0.1 }, material: physics.Material { mass: .Kilograms { value: 1.0 } }
+    }).get()?
+    if !w.set_ccd(ball, true) || !w.ccd_enabled(ball).get()? { return false }
+    if !w.set_extra_mass(ball, 1.0, physics.Vector {}, physics.Vector { x: 1.0, y: 1.0, z: 1.0 }) { return false }
+    if std.f32.abs(w.mass_properties(ball).get()?.mass - 2.0) > 0.001 { return false }
+    let actions: Vec<physics.Command> = [
+        physics.Command { body: ball, value: physics.Vector { x: 400.0 } },
+        physics.Command { body: wall, value: physics.Vector { x: 8.0 } }
+    ]
+    let ok = w.commands(.Impulse, actions)
+    if !ok[0] || ok[1] || std.f32.abs(w.velocity(ball).get()?.x - 200.0) > 0.01 { return false }
+    let rays: Vec<physics.Ray> = [
+        physics.Ray { origin: physics.Vector { x: -2.0 }, direction: physics.Vector { x: 1.0 }, limit: 4.0 },
+        physics.Ray { origin: physics.Vector { x: 2.0 }, direction: physics.Vector { x: -1.0 }, limit: 4.0 },
+        physics.Ray { origin: physics.Vector { x: 2.0 }, direction: physics.Vector { y: 1.0 }, limit: 4.0 }
+    ]
+    let hits = w.ray_bodies(rays, physics.Filter {})
+    if hits.len() != 3 || hits[0] != .Some(ball) || hits[1] != .Some(wall) || hits[2] != .None { return false }
+    if !w.step(0.02, 1) || w.position(ball).get()?.x >= 0.0 { return false }
+    w.remove(ball) && w.remove(wall)
+}
