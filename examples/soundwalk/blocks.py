@@ -65,5 +65,23 @@ def check_blocks(page):
     page.get_by_label("Reverse route").uncheck()
     page.wait_for_function("live && !live.busy && !live.next && live.at>192000", timeout=5000)
     assert page.evaluate("audio.src===previousURL && $('status').textContent.includes('Live edit')")
+    page.evaluate("window.stoppedContext=live.context")
     page.get_by_text("Stop live").click()
     page.wait_for_function("!live && !$('live').disabled",timeout=5000)
+
+    # Stop releases the context. Restart near the end and allow the final
+    # short block to finish naturally, then replay from the beginning.
+    page.wait_for_function("stoppedContext.state==='closed' && audio.readyState>=2")
+    page.evaluate("audio.currentTime=audio.duration-.75")
+    page.wait_for_function("!audio.seeking && audio.currentTime>7")
+    page.get_by_text("Play live").click()
+    page.wait_for_function("live?.node && !$('live').disabled", timeout=5000)
+    assert page.evaluate("window.endingContext=live.context; endingContext!==stoppedContext")
+    page.wait_for_function("""!live && endingContext.state==='closed' && audio.readyState>=2 &&
+        audio.currentTime===0 && $('status').textContent.endsWith('end')""", timeout=5000)
+    page.get_by_text("Play live").click()
+    page.wait_for_function("live?.node && !$('live').disabled", timeout=5000)
+    assert page.evaluate("window.replayedContext=live.context; replayedContext!==endingContext && live.at===0")
+    page.get_by_text("Stop live").click()
+    page.wait_for_function("!live && replayedContext.state==='closed' && !audio.hidden && !$('save').hidden")
+    print("Live stop, natural end, fresh contexts and replay passed")

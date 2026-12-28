@@ -1,9 +1,12 @@
 # Bloodsport audio regions
 
-After `scripts/bootstrap.sh`, run `examples/audio/run.sh` with Python 3,
-curl, shasum and Clang. Set BLOOD to an absolute compiler path to override
-the bootstrap. Set BLOOD_SOURCE to an existing Blood checkout for offline
-use. The runner verifies the three required Blood 0.0.25 source files,
+Start with [one voice and two blocks](../../examples/audio/README.md)
+using `examples/audio/run.sh --first`. For the full demo after
+`scripts/bootstrap.sh`, run `examples/audio/run.sh` with Python 3,
+shasum and Clang. Set BLOOD to an absolute compiler path to override
+the bootstrap. The default uses the vendored audio core. Set BLOOD_SOURCE
+to a Blood checkout to verify an external copy. The runner verifies the
+three required Blood 0.0.25 source files,
 compares the extracted mixer against vendored Bloodshot, checks and tests a
 temporary workspace and runs a native release app. It verifies the resulting
 PCM and saves it to `target/audio.wav`.
