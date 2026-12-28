@@ -14,7 +14,7 @@ def run(*args, **options):
 def compile_targets(project, config, graph_check=None):
     name = config["name"]
     steering = config.get("profile") == "steering"
-    locomotion = config.get("profile") == "locomotion"
+    stage_solver = config.get("profile") in ("locomotion", "radial")
     sdk, web = project / "sdk", project / "web"
     run("blood", "check", cwd=project)
     wasm = "wasm32-unknown-unknown"
@@ -30,7 +30,7 @@ def compile_targets(project, config, graph_check=None):
         target = Path(os.environ.get("CARGO_TARGET_DIR", project / "cargo")).resolve()
         cargo = ["cargo", "build", "--locked", "--release", "--target-dir", target]
         run(*cargo, cwd=solver)
-        if not locomotion:
+        if not stage_solver:
             native = sdk / "packages/physics/native"
             native.mkdir(exist_ok=True)
             shutil.copy(target / "release/libbloodsport_rapier.a", native)
@@ -38,7 +38,7 @@ def compile_targets(project, config, graph_check=None):
         shutil.copyfile(target / wasm / "release/bloodsport_rapier.wasm", web / "solver.wasm")
     native_build = ["blood", "build", name, "--emit", "cdylib", "--emit-header", "trace.h",
                     "-o", "libtrace.so"]
-    if locomotion:
+    if stage_solver:
         # Leave every installed SDK entry unchanged for the post-build audit.
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)
@@ -71,7 +71,7 @@ def compile_targets(project, config, graph_check=None):
     else:
         run("blood", "build", name, "--target", wasm, "--emit", "cdylib",
             "-o", "web/app.wasm", cwd=project)
-    if steering or locomotion:
+    if steering or stage_solver:
         return
     wgpu = Path(os.environ["WGPU_HOME"]).resolve()
     shader = sdk / "vendor/bloodshot/src/linux"

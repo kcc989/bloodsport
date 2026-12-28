@@ -164,6 +164,38 @@ rejection tests without building any applications. The manual suite also
 runs `python3 scripts/conformance/test_check.py` for triangle and indexed
 packet errors. That test imports Pillow and Playwright but opens no devices.
 
+## Physics without a renderer
+
+Run from Linux x86-64 with the [compiler prerequisites](../../README.md#run-the-first-example),
+Cargo, Rust with the WASM target, Playwright and Chromium. Neither wgpu-native
+nor SDL is required. Choose a fresh path outside the checkout.
+
+```sh
+scripts/conformance/radial.sh ../my-radial
+```
+
+The installer builds the existing [springs](../../examples/physics/spring.blood),
+[ropes](../../examples/physics/rope.blood) and
+[portable scene](../../examples/physics/radial.blood) against only
+`--package physics`. The project includes its own `app/`, a locked solver,
+`libtrace.so`, two WASM modules and `radial.bpsc`. The installer compares
+source audits before and after the build. The application decides when to
+step and how to recreate a body. There is no world package or scheduler.
+
+To rerun after editing the app, keep Blood and Clang 19 on PATH. The Python
+checks use the same independent oscillator and rope references as the
+in-tree examples. Chromium runs the WASM consumers on loopback.
+
+```sh
+export PATH="$PWD/.tools/blood:/usr/lib/llvm-19/bin:$PATH"
+(cd ../my-radial && python3 rebuild.py && python3 check_radial.py)
+```
+
+[Version 4](../../packages/physics/GRAPH.md#version-4-spring-and-rope-links)
+records joint settings, geometry and contact rules. A fresh world given
+the same pose and velocity can diverge because cached contact state is
+absent. Use a solver checkpoint when exact supported continuation matters.
+
 ## Compute and rendering commands
 
 Run `scripts/conformance/field.sh` with NumPy, the Linux graphics prerequisites
@@ -183,12 +215,30 @@ shader and shadow transfer function for depth contours.
 [Pond](../../examples/draw/field/POND.md) adds picking and selection outlines.
 [Span](../../examples/draw/field/SPAN.md) checks spatial anti-aliasing and
 [Transit](../../examples/draw/field/TRANSIT.md) exercises temporal history and cuts.
+[Flight](../../examples/draw/field/FLIGHT.md) reads the installed motion
+shader and supplies two corresponding mesh poses. It checks morph motion
+and history resets. Skeletal pose correspondence remains application work.
+
+To test a skinned mesh with the same commands and shaders, run
+[`scripts/conformance/skinned-motion.sh`](skinned-motion.sh) with the same
+tools and Pillow. The script prepares the
+[CC0 Knight](../../examples/rig-view/CHARACTER.md) from `target/Knight.glb`
+or downloads and verifies it. This separate installation adds `animation`
+and `assets`, pulling in `bloodshot`. The
+[graphics Stride example](../../examples/draw/field/stride) supplies
+two sets of vertex positions for the motion pass. Compare CPU skinning
+with the installed `motion_skin.wgsl` compute shader using paired palettes. The check compares native
+readback, a NumPy projection and browser output after device recreation.
+This tests temporal reconstruction separately from the
+[foot-placement example](stride). No solver or optional world is needed.
+
 The application scripts compile Blood
 to Linux and WASM using the installed command adapters. They compare native
 and browser output after movement and two resource rebuilds, check samples
 against a CPU reference and count browser buffer and texture destruction.
 A second source audit verifies the installation stayed unchanged. The
-script removes its temporary files at exit. It does not run in default CI.
+script removes its temporary files at exit. The gallery browser phase has
+a separate 300-second budget. It does not run in default CI.
 
 At [ecbddc1](https://github.com/kcc989/bloodsport/commit/ecbddc1d628bd213c3d7bd1e534320ff75af0b4c),
 the kit digest was `ddfa77b67e690df5d80d951356d2e8524a23f6def509b9c9012f9196441d8796`.

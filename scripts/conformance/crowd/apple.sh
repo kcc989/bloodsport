@@ -23,9 +23,8 @@ rustup target list --installed | grep -qx wasm32-unknown-unknown || {
     sysctl -n machdep.cpu.brand_string
     blood --version
     rustc --version
+    node --version
     python3 --version
     git rev-parse HEAD
 } | tee "$out/environment.txt"
-python3 scripts/conformance/crowd/build.py "$out/project"
-python3 scripts/conformance/crowd/repeat.py "$out/project" "$out/cpu.json"
-python3 scripts/conformance/crowd/run.py "$out/project" "$out/measurement" --apple --frames 600 --mode compare --quality "${2:-reference}"
+python3 scripts/conformance/crowd/suite.py "$out" --apple --quality "${2:-reference}"

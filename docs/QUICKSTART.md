@@ -128,16 +128,28 @@ scripts/conformance/materials.sh "$lab/paint"
 Inspect `$lab/paint/target/materials.png`. The launcher stages the
 [paint application](../examples/assets/README.md#shading-imported-material-ranges),
 builds native and WASM Blood libraries and checks the installed lit
-adapter against hash-verified Khronos samples. The bottom row tests
+adapter against hash-verified Khronos samples. The third row tests
 [packing occlusion, roughness and metallic channels](../packages/assets/TEXTURES.md#packed-ambient-occlusion).
-The only additional
-package is `bloodshot`. To rerun after editing the staged application,
+The fourth row turns the mesh around to expose backface culling.
+The only additional package is `bloodshot`. To rerun after editing the staged application,
 use the installed native library prefix and the same Python environment.
 
 ```sh
 export WGPU_HOME="${WGPU_HOME:-$PWD/.tools/wgpu-v29.0.1.1}"
 "$lab/paint/build.sh"
 ```
+
+For [alpha cutouts](../examples/assets/README.md#directional-alpha-cutouts),
+use the same package selection in a separate directory.
+
+```sh
+scripts/conformance/materials.sh "$lab/mask" --mask
+```
+
+Compare camera and shadow coverage in `$lab/mask/target/cutout.png`.
+The lower six panels add a moving spotlight.
+This uses the sample texture on a diagnostic card. It checks opaque and
+masked materials and rejects blended ones.
 
 ## Full sample
 
