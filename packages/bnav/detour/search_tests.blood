@@ -1,0 +1,85 @@
+namespace bnav
+
+priv fn on_floor(x: f32, z: f32) -> Pos { Pos.new(x, 0.0, z) }
+
+test "A* and the funnel take both corners around the missing floor" {
+    let mesh = square_mesh([".#.", ".#.", "..."])?
+    let start = on_floor(0.5, 0.5)
+    let end = on_floor(2.5, 0.5)
+    let path = mesh.route(start, end, Pos {}, QueryFilter {})?
+    assert path.corridor.complete && !path.corridor.out_of_nodes
+    let ids: [u64; 7] = [0, 2, 4, 5, 6, 3, 1]
+    assert path.corridor.polys.len() == ids.len()
+    for i in 0..ids.len() { assert path.corridor.polys[i].index() == ids[i] }
+    assert path.corners.len() == 4
+    assert path.corners[0].kind == .Start
+    assert same_point(path.corners[1].pos, on_floor(1.0, 2.0))
+    assert same_point(path.corners[2].pos, on_floor(2.0, 2.0))
+    assert same_point(path.corners[3].pos, end)
+    assert path.corners[3].kind == .End && path.corners[3].poly.is_none()
+}
+
+test "partial corridors stop on reachable ground and missing endpoints fail separately" {
+    let mesh = square_mesh(["..#."])?
+    let start = on_floor(0.25, 0.25)
+    let end = on_floor(3.75, 0.25)
+    let hole = on_floor(2.5, 0.25)
+    let filter = QueryFilter {}
+    let path = mesh.route(start, end, Pos {}, filter)?
+    assert !path.corridor.complete && !path.corridor.out_of_nodes
+    assert path.corridor.polys.len() == 2
+    assert path.corners.len() == 2
+    assert same_point(path.corners[1].pos, on_floor(2.0, 0.25))
+    assert (try mesh.route(hole, end, Pos {}, filter)) is .Err(.NoStart)
+    assert (try mesh.route(start, hole, Pos {}, filter)) is .Err(.NoEnd)
+    let unreachable = [path.corridor.polys[0], mesh.poly_ref(TileCoord {}, 2).get()?]
+    assert (try mesh.straight_path(start, end, unreachable, .Turns)) is .Err(.InvalidCorridor)
+}
+
+test "the node budget, filters and costs have distinct effects on a reused query" {
+    let mesh = square_mesh(["...", "..."])?
+    let start = on_floor(0.5, 0.5)
+    let end = on_floor(2.5, 0.5)
+    let filter = QueryFilter {}
+    assert (try Query.new(0)) is .Err(.InvalidLimit)
+    assert (try Query.new(65536)) is .Err(.InvalidLimit)
+    let small = Query.new(1)?
+    let partial = small.route(mesh, start, end, Pos {}, filter)?
+    assert partial.corridor.out_of_nodes && !partial.corridor.complete
+    assert partial.corridor.polys.len() == 1
+    let q = Query.default()
+    let direct = q.route(mesh, start, end, Pos {}, filter)?
+    assert direct.corridor.polys.len() == 3 && direct.corners.len() == 2
+    let middle = direct.corridor.polys[1]
+    assert mesh.set_poly_area(middle, 4)
+    filter.area_costs[4] = 9.0
+    let detour = q.route(mesh, start, end, Pos {}, filter)?
+    assert detour.corridor.complete && !detour.corridor.polys.contains(middle)
+    filter.area_costs[4] = 0.0
+    assert (try q.route(mesh, start, end, Pos {}, filter)) is .Err(.InvalidFilter)
+    filter.area_costs[4] = 1.0
+    assert mesh.set_poly_flags(middle, 0)
+    let blocked = q.route(mesh, start, end, Pos {}, filter)?
+    assert blocked.corridor.complete && !blocked.corridor.polys.contains(middle)
+    assert mesh.set_poly_flags(middle, 1)
+    let again = q.route(mesh, start, end, Pos {}, filter)?
+    assert again.corridor.polys.len() == 3
+    assert again.corridor.polys[1] == middle
+}
+
+test "the funnel can emit area transitions or every portal crossing" {
+    let mesh = square_mesh(["...."])?
+    let a = on_floor(0.5, 0.5)
+    let b = on_floor(3.5, 0.5)
+    let path = mesh.route(a, b, Pos {}, QueryFilter {})?
+    assert path.corners.len() == 2
+    let ids = path.corridor.polys.view_of()
+    assert mesh.set_poly_area(ids[1], 3)
+    let areas = mesh.straight_path(a, b, ids, .Areas)?
+    let all = mesh.straight_path(a, b, ids, .All)?
+    assert areas.len() == 4
+    assert areas[1].pos.x == 1.0 && areas[2].pos.x == 2.0
+    assert all.len() == 5 && all[3].pos.x == 3.0
+    let zero = mesh.route(a, a, Pos {}, QueryFilter {})?
+    assert zero.corridor.complete && zero.corners.len() == 1 && zero.corners[0].kind == .End
+}

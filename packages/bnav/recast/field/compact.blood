@@ -1,0 +1,72 @@
+// Modified port of Recast.cpp and Recast.h. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+priv fn adjacent_column(column: u64, direction: u64, width: u64, height: u64) -> u64 {
+    match direction {
+        0 => if column % width > 0 { column - 1 } else { NO_SPAN }
+        1 => if column + width < width * height { column + width } else { NO_SPAN }
+        2 => if column % width + 1 < width { column + 1 } else { NO_SPAN }
+        _ => if column >= width { column - width } else { NO_SPAN }
+    }
+}
+
+priv fn compact_spans(field: Heightfield) -> CompactField fails { BuildError } {
+    let cells = Vec.filled(field.heads.len(), CompactCell {})
+    let spans: Vec<CompactSpan> = []
+    for column in 0..field.heads.len() {
+        let index = field.heads[column]
+        if index == NO_SPAN { continue }
+        let start = spans.len()
+        while index != NO_SPAN {
+            let span = field.spans[index]
+            index = span.next
+            if span.area == 0 { continue }
+            // Even a solid that will be omitted limits the clearance below it.
+            let gap = span_ceiling(field, index) - span.top
+            spans.push(CompactSpan { y: span.top, h: std.num.min(gap, 255), area: span.area })
+        }
+        let count = spans.len() - start
+        if count > 255 { fail BuildError.LimitExceeded }
+        cells[column] = CompactCell { index: start, count }
+    }
+    CompactField { width: field.width, height: field.height, cells, spans }
+}
+
+priv fn connect_spans(mut field: CompactField, height: i32, climb: i32) fails { BuildError } {
+    for column in 0..field.cells.len() {
+        let cell = field.cells[column]
+        for i in cell.index..cell.index + cell.count {
+            let span = field.spans[i]
+            for direction in 0..4 {
+                let neighbor = adjacent_column(column, direction, field.width, field.height)
+                if neighbor == NO_SPAN { continue }
+                let other = field.cells[neighbor]
+                for k in other.index..other.index + other.count {
+                    let target = field.spans[k]
+                    let bottom = std.num.max(span.y, target.y)
+                    let top = std.num.min(span.y + span.h, target.y + target.h)
+                    if top - bottom >= height && (target.y - span.y).abs() <= climb {
+                        // Recast reserves layer 63 for a missing connection.
+                        if k - other.index >= 63 { fail BuildError.LimitExceeded }
+                        span.con[direction] = k
+                        break
+                    }
+                }
+            }
+            field.spans[i] = span
+        }
+    }
+}
+
+priv fn build_field(
+    triangles: [Triangle], config: BuildConfig, bounds: Bounds, width: u64, height: u64,
+) -> CompactField fails { BuildError } {
+    let field = rasterize(triangles, config, bounds, width, height)?
+    if config.filter_low_obstacles { filter_low_obstacles(mut field, config.walkable_climb) }
+    if config.filter_ledges { filter_ledges(mut field, config.walkable_height, config.walkable_climb) }
+    if config.filter_low_height { filter_low_height(mut field, config.walkable_height) }
+    let compact = compact_spans(field)?
+    connect_spans(mut compact, config.walkable_height, config.walkable_climb)?
+    if config.walkable_radius > 0 { erode_walkable_area(mut compact, config.walkable_radius) }
+    compact
+}

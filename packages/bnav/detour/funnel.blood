@@ -1,0 +1,162 @@
+// Modified port of DetourNavMeshQuery.cpp and DetourCommon.cpp in Recast Navigation.
+// See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+@derive(Copy, Eq, Show)
+pub enum Crossings { Turns, Areas, All }
+
+@derive(Copy, Eq, Show)
+pub enum CornerKind { Start, Turn, End }
+
+/// The polygon entered at a corner. The last corner has no polygon.
+@derive(Copy, Show)
+pub struct Corner {
+    pub pos: Pos
+    pub poly: Option<PolyRef>
+    pub kind: CornerKind
+}
+
+/// A polygon corridor and the shortest string pulled through its portals.
+/// A partial route ends on the last reachable polygon. The final corner alone
+/// does not indicate whether the target was reached.
+pub struct Route {
+    pub corridor: Corridor
+    pub corners: Vec<Corner>
+}
+
+priv fn append_corner(mut corners: Vec<Corner>, p: Pos, id: Option<PolyRef>, kind: CornerKind) {
+    if !corners.is_empty() {
+        let i = corners.len() - 1
+        if same_point(corners[i].pos, p) {
+            corners[i].kind = kind
+            corners[i].poly = id
+            return
+        }
+    }
+    corners.push(Corner { pos: p, poly: id, kind })
+}
+
+priv fn append_crossings(mesh: NavMesh, path: [PolyRef], portals: [(Pos, Pos)], begin: u64,
+                         last: u64, end: Pos, mode: Crossings, mut corners: Vec<Corner>) {
+    if mode == .Turns { return }
+    let start = corners[corners.len() - 1].pos
+    let u = end.sub(start)
+    for i in begin..last {
+        if mode == .Areas && ground_poly(mesh, path[i]).area == ground_poly(mesh, path[i + 1]).area {
+            continue
+        }
+        let portal = portals[i]
+        let v = portal.1.sub(portal.0)
+        let d = perp_xz(u, v)
+        if d.abs() < 1e-6 { continue }
+        let t = perp_xz(u, start.sub(portal.0)) / d
+        append_corner(mut corners, portal.0.lerp(portal.1, t), .Some(path[i + 1]), .Turn)
+    }
+}
+
+/// Pull a string through a connected corridor. Invalidated and disconnected corridors fail
+/// before emitting any corners. The start and end are clamped to the first and last polygons.
+pub fn NavMesh.straight_path(mesh: NavMesh, start: Pos, end: Pos, path: [PolyRef], mode: Crossings)
+        -> Vec<Corner> fails { QueryError } {
+    if !valid_pos(start) || !valid_pos(end) { fail .InvalidPosition }
+    if path.is_empty() || path.len() > 65535 { fail .InvalidCorridor }
+    let portals: Vec<(Pos, Pos)> = []
+    for i in 0..path.len() {
+        if !mesh.is_valid(path[i]) { fail .InvalidReference }
+        if i > 0 {
+            let .Some(portal) = mesh.portal(path[i - 1], path[i]) else { fail .InvalidCorridor }
+            portals.push(portal)
+        }
+    }
+
+    let last = path.len() - 1
+    let target = clamp_to_boundary(mesh, path[last], end)
+    portals.push((target, target))
+    let apex = clamp_to_boundary(mesh, path[0], start)
+    let corners: Vec<Corner> = []
+    append_corner(mut corners, apex, .Some(path[0]), .Start)
+    let left = apex
+    let right = apex
+    let base = 0u64
+    let left_index = 0u64
+    let right_index = 0u64
+    let i = 0u64
+    while i < portals.len() && last > 0 {
+        let portal = portals[i]
+        if i == 0 && segment_distance(apex, portal.0, portal.1).0 < 0.001 * 0.001 {
+            i += 1
+            continue
+        }
+
+        // Tighten each side. If one passes the other, turn at the opposite vertex
+        // and restart from the portal after that vertex.
+        let turn = false
+        let next = apex
+        let next_index = base
+        if tri_area_xz(apex, right, portal.1) <= 0.0 {
+            if same_point(apex, right) || tri_area_xz(apex, left, portal.1) > 0.0 {
+                right = portal.1
+                right_index = i
+            } else {
+                turn = true
+                next = left
+                next_index = left_index
+            }
+        }
+        if !turn && tri_area_xz(apex, left, portal.0) >= 0.0 {
+            if same_point(apex, left) || tri_area_xz(apex, right, portal.0) < 0.0 {
+                left = portal.0
+                left_index = i
+            } else {
+                turn = true
+                next = right
+                next_index = right_index
+            }
+        }
+        if turn {
+            append_crossings(mesh, path, portals, base, next_index, next, mode, mut corners)
+            if next_index == last {
+                append_corner(mut corners, next, .None, .End)
+                return corners
+            }
+            append_corner(mut corners, next, .Some(path[next_index + 1]), .Turn)
+            apex = next
+            base = next_index
+            left = apex
+            right = apex
+            left_index = base
+            right_index = base
+            i = base + 1
+        } else {
+            i += 1
+        }
+    }
+    append_crossings(mesh, path, portals, base, last, target, mode, mut corners)
+    append_corner(mut corners, target, .None, .End)
+    corners
+}
+
+/// Project both endpoints, search and pull the path. The search box is centered independently
+/// at each endpoint. Use find_path with known NavPoints to avoid projecting twice.
+pub fn Query.route(mut q: Query, mesh: NavMesh, start: Pos, end: Pos, half_extents: Pos, filter: QueryFilter)
+        -> Route fails { QueryError } {
+    if !valid_pos(start) || !valid_pos(end) || !valid_extents(half_extents) { fail .InvalidPosition }
+    let .Some(a) = mesh.nearest(start, half_extents, filter) else { fail .NoStart }
+    let .Some(b) = mesh.nearest(end, half_extents, filter) else { fail .NoEnd }
+    let corridor = q.find_path(mesh, a, b, filter)?
+    let target = if corridor.complete {
+        b.pos
+    } else {
+        let id = corridor.polys[corridor.polys.len() - 1]
+        mesh.closest_point(id, b.pos) ?? b.pos
+    }
+    let corners = mesh.straight_path(a.pos, target, corridor.polys, .Turns)?
+    Route { corridor: move corridor, corners: move corners }
+}
+
+/// Convenience entry point for a single search with the default node budget.
+pub fn NavMesh.route(mesh: NavMesh, start: Pos, end: Pos, half_extents: Pos, filter: QueryFilter)
+        -> Route fails { QueryError } {
+    let q = Query.default()
+    q.route(mesh, start, end, half_extents, filter)?
+}

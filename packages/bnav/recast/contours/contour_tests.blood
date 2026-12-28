@@ -1,0 +1,225 @@
+// Adapted from RecastContour.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+// Synthetic fields use one span per cell, with explicit links in -X,+Z,+X,-Z order.
+priv fn contour_fixture(width: u64, height: u64) -> CompactField {
+    let cells: Vec<CompactCell> = Vec.with_capacity(width * height)
+    let spans: Vec<CompactSpan> = Vec.with_capacity(width * height)
+    for z in 0..height {
+        for x in 0..width {
+            let i = x + z * width
+            cells.push(CompactCell { index: i, count: 1 })
+            let span = CompactSpan { reg: 1, area: WALKABLE_AREA, y: 1, h: 10 }
+            if x > 0 { span.con[0] = i - 1 }
+            if z + 1 < height { span.con[1] = i + width }
+            if x + 1 < width { span.con[2] = i + 1 }
+            if z > 0 { span.con[3] = i - width }
+            spans.push(span)
+        }
+    }
+    CompactField { width, height, cells: move cells, spans: move spans, max_regions: 1 }
+}
+
+priv fn check_contour_point(p: ContourVertex, x: i32, z: i32, flags: i32) {
+    assert p.x == x
+    assert p.z == z
+    assert p.flags == flags
+}
+
+test "wall edges split at the same X on opposite sides of an odd rectangle" {
+    let field = contour_fixture(5, 3)
+    let contours = build_contours(field, BuildConfig { max_edge_len: 3 })?
+    assert contours.len() == 1
+    let v = contours[0].verts[..]
+    assert v.len() == 6
+    check_contour_point(v[0], 0, 0, 0)
+    check_contour_point(v[1], 0, 3, 0)
+    check_contour_point(v[2], 2, 3, 0)
+    check_contour_point(v[3], 5, 3, 0)
+    check_contour_point(v[4], 5, 0, 0)
+    check_contour_point(v[5], 2, 0, 0)
+}
+
+test "absolute connections keep stacked floors separate after an empty cell" {
+    let cells: Vec<CompactCell> = [CompactCell {}, CompactCell { count: 2 }, CompactCell { index: 2, count: 2 }]
+    let spans: Vec<CompactSpan> = []
+    for i in 0u64..4 {
+        let floor = (i % 2).to_i32()
+        let span = CompactSpan { reg: floor + 1, area: WALKABLE_AREA, y: 1 + floor * 20, h: 10 }
+        if i < 2 { span.con[2] = i + 2 } else { span.con[0] = i - 2 }
+        spans.push(span)
+    }
+    let field = CompactField { width: 3, height: 1, cells: move cells, spans: move spans, max_regions: 2 }
+    let contours = build_contours(field, BuildConfig { max_simplification_error: 0.1 })?
+    assert contours.len() == 2
+    for i in 0..contours.len() {
+        assert contours[i].reg == i.to_i32() + 1
+        assert contours[i].verts.len() == 4
+        check_contour_point(contours[i].verts[0], 1, 0, 0)
+        check_contour_point(contours[i].verts[2], 3, 1, 0)
+        for p in contours[i].verts { assert p.y == 1 + i.to_i32() * 20 }
+    }
+}
+
+test "portals carry the outgoing region and area change and are exempt from wall splitting" {
+    let field = contour_fixture(4, 5)
+    field.max_regions = 2
+    for z in 0u64..5 {
+        for x in 2u64..4 {
+            field.spans[x + z * 4].reg = 2
+            field.spans[x + z * 4].area = 7
+        }
+    }
+    field.spans[18].y = 6
+    let config = BuildConfig { max_simplification_error: 0.1, max_edge_len: 2 }
+    let contours = build_contours(field, config)?
+    assert contours.len() == 2
+    assert contours[0].reg == 1
+    assert contours[0].area == WALKABLE_AREA
+    assert contours[1].reg == 2
+    assert contours[1].area == 7
+    let left = contours[0].verts[..]
+    let right = contours[1].verts[..]
+    assert left.len() == 6
+    assert right.len() == 6
+    check_contour_point(left[0], 2, 5, 2 | AREA_BORDER)
+    check_contour_point(left[1], 2, 0, 0)
+    check_contour_point(right[0], 2, 5, 0)
+    check_contour_point(right[5], 2, 0, 1 | AREA_BORDER)
+    assert left[0].y == 6
+    assert right[0].y == 6
+}
+
+test "tile borders shift the outline and preserve corners at area transitions" {
+    let field = contour_fixture(6, 6)
+    field.max_regions = 2
+    for i in 0..field.spans.len() {
+        let x = i % 6
+        let z = i / 6
+        field.spans[i].reg = if z == 0 { BORDER_REG | 3 }
+            else if z == 5 { BORDER_REG | 4 }
+            else if x == 0 { BORDER_REG | 1 }
+            else if x == 5 { BORDER_REG | 2 }
+            else if x < 3 { 1 } else { 2 }
+    }
+    field.spans[33].y = 12
+    let config = BuildConfig { border_size: 1 }
+    let contours = build_contours(field, config)?
+    assert contours.len() == 2
+    let left = contours[0].verts[..]
+    assert left.len() == 4
+    check_contour_point(left[0], 0, 4, BORDER_REG | 4)
+    check_contour_point(left[1], 2, 4, BORDER_VERTEX | 2)
+    check_contour_point(left[2], 2, 0, BORDER_VERTEX | BORDER_REG | 3)
+    check_contour_point(left[3], 0, 0, BORDER_REG | 1)
+    assert left[1].y == 12
+    for i in 0..field.spans.len() {
+        if field.spans[i].reg == 2 { field.spans[i].area = 5 }
+    }
+    let areas = build_contours(field, config)?
+    check_contour_point(areas[0].verts[1], 2, 4, AREA_BORDER | 2)
+    check_contour_point(areas[0].verts[2], 2, 0, BORDER_REG | 3)
+}
+
+test "a hole joins its nearest visible corner and repeats both bridge endpoints" {
+    let field = contour_fixture(7, 7)
+    for z in 2u64..5 {
+        for x in 2u64..5 { field.spans[x + z * 7].reg = 0 }
+    }
+    let contours = build_contours(field, BuildConfig { max_simplification_error: 0.1 })?
+    assert contours.len() == 1
+    let v = contours[0].verts[..]
+    assert v.len() == 10
+    check_contour_point(v[0], 0, 0, 0)
+    check_contour_point(v[4], 0, 0, 0)
+    check_contour_point(v[5], 2, 2, 0)
+    check_contour_point(v[6], 5, 2, 0)
+    check_contour_point(v[7], 5, 5, 0)
+    check_contour_point(v[8], 2, 5, 0)
+    check_contour_point(v[9], 2, 2, 0)
+    assert contour_area(contours[0].verts) == 40
+}
+
+test "multiple holes merge left to right even when traced in the opposite order" {
+    let field = contour_fixture(12, 9)
+    for z in 0u64..2 {
+        for x in 0u64..2 {
+            field.spans[8 + x + (2 + z) * 12].reg = 0
+            field.spans[2 + x + (4 + z) * 12].reg = 0
+        }
+    }
+    let contours = build_contours(field, BuildConfig { max_simplification_error: 0.1 })?
+    assert contours.len() == 1
+    assert contours[0].verts.len() == 16
+    assert contour_area(contours[0].verts) == 100
+    check_contour_point(contours[0].verts[15], 8, 2, 0)
+}
+
+test "isolated spans and contours simplified to fewer than three corners disappear" {
+    let isolated = build_contours(contour_fixture(1, 1), BuildConfig { max_simplification_error: 0.0 })?
+    assert isolated.len() == 0
+    let thin = build_contours(contour_fixture(3, 1), BuildConfig {})?
+    assert thin.len() == 0
+}
+
+test "a stepped portal bends on both sides only where the area changes" {
+    let field = contour_fixture(6, 6)
+    field.max_regions = 2
+    for z in 0u64..6 {
+        let start: u64 = if z < 3 { 2 } else { 4 }
+        for x in start..6 { field.spans[x + z * 6].reg = 2 }
+    }
+    let config = BuildConfig { max_simplification_error: 0.1 }
+    let regions = build_contours(field, config)?
+    assert regions.len() == 2
+    assert regions[0].verts.len() == 4
+    assert regions[1].verts.len() == 4
+    check_contour_point(regions[0].verts[0], 4, 6, 2)
+    check_contour_point(regions[0].verts[1], 2, 0, 0)
+    for span in mut field.spans {
+        if span.reg == 2 { span.area = 7 }
+    }
+    let areas = build_contours(field, config)?
+    assert areas.len() == 2
+    assert areas[0].verts.len() == 6
+    assert areas[1].verts.len() == 6
+    check_contour_point(areas[0].verts[1], 4, 3, 2 | AREA_BORDER)
+    check_contour_point(areas[0].verts[2], 2, 3, 2 | AREA_BORDER)
+    check_contour_point(areas[1].verts[4], 2, 3, 1 | AREA_BORDER)
+    check_contour_point(areas[1].verts[5], 4, 3, 1 | AREA_BORDER)
+}
+
+test "a hole without a surviving outline reports a contour error" {
+    let field = contour_fixture(6, 6)
+    for i in 0..field.spans.len() {
+        let x = i % 6
+        let z = i / 6
+        if x == 0 || x == 5 || z == 0 || z == 5 {
+            // A single continuous portal simplifies to only two points.
+            field.spans[i].reg = BORDER_REG | 1
+        } else if x >= 2 && x <= 3 && z >= 2 && z <= 3 {
+            field.spans[i].reg = 0
+        }
+    }
+    let result = try build_contours(field, BuildConfig { max_simplification_error: 0.1 })
+    assert result is .Err(.InvalidContour)
+}
+
+test "an invalid absolute link reports a contour error" {
+    let field = contour_fixture(2, 2)
+    field.spans[0].con[1] = 4
+    let result = try build_contours(field, BuildConfig {})
+    assert result is .Err(.InvalidContour)
+}
+
+test "a long narrow contour closes beyond the original trace cutoff and splits with wide arithmetic" {
+    let field = contour_fixture(65534, 1)
+    let config = BuildConfig { max_edge_len: 50000, max_simplification_error: 0.1 }
+    let contours = build_contours(field, config)?
+    assert contours.len() == 1
+    assert contours[0].verts.len() == 6
+    check_contour_point(contours[0].verts[2], 32767, 1, 0)
+    check_contour_point(contours[0].verts[5], 32767, 0, 0)
+    let oversized = try build_contours(field, BuildConfig { max_edge_len: 1, max_simplification_error: 0.1 })
+    assert oversized is .Err(.LimitExceeded)
+}

@@ -31,6 +31,7 @@ Workspace {
         "packages/animation",
         "packages/assets",
         "packages/audio",
+        "packages/bnav",
         "packages/gfx",
         "packages/input",
         "packages/math",

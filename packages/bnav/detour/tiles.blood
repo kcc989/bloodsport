@@ -1,0 +1,199 @@
+// Modified port of DetourNavMesh.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+@derive(Copy, Eq, Show)
+pub enum TileError { InvalidGrid, WrongBounds, Occupied, Full }
+
+/// Create an empty, sparse tile grid. Width and depth are world distances.
+pub fn NavMesh.tiled(origin: Pos, width: f32, depth: f32) -> NavMesh fails { TileError } {
+    if !valid_pos(origin) || !width.is_finite() || !depth.is_finite() ||
+       width <= 0.0 || depth <= 0.0 || origin.x + width == origin.x || origin.z + depth == origin.z {
+        fail .InvalidGrid
+    }
+    NavMesh { origin, tile_width: width, tile_depth: depth, locations: Map.new() }
+}
+
+priv fn tile_origin(mesh: NavMesh, coord: TileCoord) -> Pos {
+    Pos.new(mesh.origin.x + coord.x.to_f32() * mesh.tile_width, mesh.origin.y,
+            mesh.origin.z + coord.z.to_f32() * mesh.tile_depth)
+}
+
+/// Expand the XZ cut by a Recast border. Supply geometry for this padded box.
+/// The tile dimensions must be whole multiples of the cell size.
+pub fn NavMesh.tile_config(mesh: NavMesh, coord: TileCoord, min_y: f32, max_y: f32, base: BuildConfig)
+        -> BuildConfig fails { BuildError } {
+    validate_config(base)?
+    let width = mesh.tile_width / base.cell_size
+    let height = mesh.tile_depth / base.cell_size
+    if (width - width.round()).abs() > 0.001 || (height - height.round()).abs() > 0.001 {
+        fail .InvalidConfig
+    }
+    let origin = tile_origin(mesh, coord)
+    let border_size = std.num.max(base.border_size, base.walkable_radius + 3)
+    let pad = border_size.to_f32() * base.cell_size
+    let bounds = Bounds {
+        min: Pos.new(origin.x - pad, min_y, origin.z - pad),
+        max: Pos.new(origin.x + mesh.tile_width + pad, max_y, origin.z + mesh.tile_depth + pad)
+    }
+    let config = BuildConfig { border_size, bounds: .Some(bounds), ..base.clone() }
+    let _ = build_grid([], config)?
+    config
+}
+
+priv fn adjacent_coord(c: TileCoord, side: u8) -> Option<TileCoord> {
+    let x = c.x.to_i64()
+    let z = c.z.to_i64()
+    if side == 0 { x += 1 }
+    if side == 2 { z += 1 }
+    if side == 4 { x -= 1 }
+    if side == 6 { z -= 1 }
+    if x < -2147483648 || x > 2147483647 || z < -2147483648 || z > 2147483647 { return .None }
+    .Some(TileCoord { x: x.to_i32(), z: z.to_i32() })
+}
+
+@derive(Copy)
+priv struct Slab {
+    poly: u64
+    edge: u8
+    plane: f32
+    start: f32
+    end: f32
+    lo: f32
+    hi: f32
+    bottom: f32
+    top: f32
+}
+
+priv fn tile_slabs(tile: Tile, side: u8) -> Vec<Slab> {
+    let slabs: Vec<Slab> = []
+    let x_side = side == 0 || side == 4
+    for i in 0..tile.polys.len() {
+        let p = tile.polys[i]
+        for j in 0..p.count {
+            if p.neighbors[j] != (0x8000 | side.to_u16()) { continue }
+            let a = vertex(tile, p, j)
+            let b = vertex(tile, p, (j + 1) % p.count)
+            let plane = if x_side { a.x } else { a.z }
+            let start = if x_side { a.z } else { a.x }
+            let end = if x_side { b.z } else { b.x }
+            if start == end { continue }
+            slabs.push(Slab {
+                poly: i, edge: j.to_u8(), plane, start, end, lo: start.min(end), hi: start.max(end),
+                bottom: if start < end { a.y } else { b.y }, top: if start < end { b.y } else { a.y }
+            })
+        }
+    }
+    slabs
+}
+
+priv fn slabs_overlap(a: Slab, b: Slab, climb: f32) -> bool {
+    if (a.plane - b.plane).abs() > 0.01 { return false }
+    let lo = (a.lo + 0.01).max(b.lo + 0.01)
+    let hi = (a.hi - 0.01).min(b.hi - 0.01)
+    if lo > hi { return false }
+    let ad = (a.top - a.bottom) / (a.hi - a.lo)
+    let ak = a.bottom - ad * a.lo
+    let bd = (b.top - b.bottom) / (b.hi - b.lo)
+    let bk = b.bottom - bd * b.lo
+    let dmin = (bd * lo + bk) - (ad * lo + ak)
+    let dmax = (bd * hi + bk) - (ad * hi + ak)
+    let threshold = (climb * 2.0) * (climb * 2.0)
+    dmin * dmax < 0.0 || dmin * dmin <= threshold || dmax * dmax <= threshold
+}
+
+priv fn portal_byte(t: f32) -> u8 { (t.clamp(0.0, 1.0) * 255.0).round().to_u8() }
+
+priv fn connect_slabs(mut mesh: NavMesh, source: u64, dest: u64, side: u8, src: [Slab], dst: [Slab]) {
+    let salt = mesh.tiles[dest].salt
+    let climb = mesh.tiles[dest].data.climb
+    for a in src {
+        let count = 0u64
+        let last = NO_NODE
+        for b in dst {
+            if b.poly == last || !slabs_overlap(a, b, climb) { continue }
+            let t0 = (a.lo.max(b.lo) - a.start) / (a.end - a.start)
+            let t1 = (a.hi.min(b.hi) - a.start) / (a.end - a.start)
+            let link = Link {
+                to: poly_id(dest, salt, b.poly), side, edge: a.edge,
+                lo: portal_byte(t0.min(t1)), hi: portal_byte(t0.max(t1))
+            }
+            // Detour prepends each external link, including links on the same edge.
+            let links = mesh.tiles[source].data.polys[a.poly].links.len()
+            mesh.tiles[source].data.polys[a.poly].links.push(link)
+            for i in 0..links {
+                mesh.tiles[source].data.polys[a.poly].links.swap(links - i, links - i - 1)
+            }
+            count += 1
+            last = b.poly
+            if count == 4 { break }
+        }
+    }
+}
+
+priv fn connect_neighbors(mut mesh: NavMesh, slot: u64) {
+    let coord = mesh.tiles[slot].coord
+    let sides: [u8; 4] = [0, 2, 4, 6]
+    for side in sides {
+        let .Some(c) = adjacent_coord(coord, side) else { continue }
+        let .Some(other) = mesh.locations.lookup(c) else { continue }
+        let opposite = side ^ 4
+        let a = tile_slabs(mesh.tiles[slot].data, side)
+        let b = tile_slabs(mesh.tiles[other].data, opposite)
+        connect_slabs(mut mesh, slot, other, side, a, b)
+        connect_slabs(mut mesh, other, slot, opposite, b, a)
+    }
+}
+
+priv fn bounds_match(mesh: NavMesh, coord: TileCoord, tile: Tile) -> bool {
+    let o = tile_origin(mesh, coord)
+    let box = tile.bounds
+    (box.min.x - o.x).abs() <= 0.01 && (box.min.z - o.z).abs() <= 0.01 &&
+    (box.max.x - (o.x + mesh.tile_width)).abs() <= 0.01 &&
+    (box.max.z - (o.z + mesh.tile_depth)).abs() <= 0.01
+}
+
+/// Install a tile and link overlapping border edges in both directions.
+/// The tile's unpadded XZ bounds must match this grid cell.
+pub fn NavMesh.add_tile(mut mesh: NavMesh, coord: TileCoord, move tile: Tile) fails { TileError } {
+    if mesh.locations.contains(coord) { fail .Occupied }
+    if !bounds_match(mesh, coord, tile) { fail .WrongBounds }
+    let slot = mesh.free_slots.try_pop() ?? mesh.tiles.len()
+    let salt = 1u32
+    if slot < mesh.tiles.len() {
+        salt = mesh.tiles[slot].salt
+    } else if slot >= 65536 {
+        fail .Full
+    }
+    connect_internal(mut tile, slot, salt)
+    mesh.poly_count += tile.poly_count()
+    let item = TileSlot { coord, salt, data: move tile }
+    if slot < mesh.tiles.len() {
+        mesh.tiles[slot] = move item
+    } else {
+        mesh.tiles.push(move item)
+    }
+    mesh.locations.insert(coord, slot)
+    connect_neighbors(mut mesh, slot)
+}
+
+/// Unlink a tile, invalidate references to it and give the tile back to the caller.
+pub fn NavMesh.remove_tile(mut mesh: NavMesh, coord: TileCoord) -> Option<Tile> {
+    let .Some(slot) = mesh.locations.remove(coord) else { return .None }
+    let sides: [u8; 4] = [0, 2, 4, 6]
+    for side in sides {
+        let .Some(c) = adjacent_coord(coord, side) else { continue }
+        let .Some(other) = mesh.locations.lookup(c) else { continue }
+        for p in mut mesh.tiles[other].data.polys {
+            p.links.retain { link => link.to.tile.to_u64() != slot }
+        }
+    }
+    let empty = Tile { bounds: mesh.tiles[slot].data.bounds, climb: 0.0 }
+    let tile = std.mem.replace(mut mesh.tiles[slot].data, move empty)
+    mesh.poly_count -= tile.poly_count()
+    if mesh.tiles[slot].salt < std.u32.MAX {
+        mesh.tiles[slot].salt += 1
+        mesh.free_slots.push(slot)
+    }
+    for p in mut tile.polys { p.links.clear() }
+    .Some(move tile)
+}

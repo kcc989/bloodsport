@@ -1,0 +1,73 @@
+// Modified port of rcCalcBounds and rcCalcGridSize from Recast.cpp in Recast Navigation.
+// See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+@derive(Copy)
+priv struct BuildGrid {
+    bounds: Bounds
+    width: u64
+    height: u64
+    inner: Bounds
+}
+
+priv fn validate_config(c: BuildConfig) fails { BuildError } {
+    if !c.cell_size.is_finite() || c.cell_size < 1e-5 || c.cell_size > 1e8 ||
+       !c.cell_height.is_finite() || c.cell_height < 1e-5 || c.cell_height > 1e8 ||
+       !c.walkable_slope_angle.is_finite() || c.walkable_slope_angle < 0.0 || c.walkable_slope_angle >= 90.0 ||
+       c.walkable_height < 3 || c.walkable_height > 255 || c.walkable_climb < 0 || c.walkable_climb > 8190 ||
+       c.walkable_radius < 0 || c.walkable_radius > 127 ||
+       c.min_region_area < 0 || c.merge_region_area < 0 ||
+       c.max_edge_len < 0 || c.max_edge_len > 46340 ||
+       !c.max_simplification_error.is_finite() || c.max_simplification_error < 0.0 ||
+       c.max_simplification_error > 65535.0 ||
+       c.max_verts_per_poly < 3 || c.max_verts_per_poly > 6 ||
+       c.border_size < 0 || c.border_size > 32767 {
+        fail .InvalidConfig
+    }
+}
+
+priv fn build_grid(triangles: [Triangle], config: BuildConfig) -> BuildGrid fails { BuildError } {
+    validate_config(config)?
+    if triangles.len() > 1048576 { fail .LimitExceeded }
+    if triangles.is_empty() && config.bounds.is_none() { fail .InvalidGeometry }
+    let first = if triangles.is_empty() { Pos {} } else { triangles[0].a }
+    let box = Bounds { min: first, max: first }
+    for t in triangles {
+        if t.area > WALKABLE_AREA || !valid_pos(t.a) || !valid_pos(t.b) || !valid_pos(t.c) {
+            fail .InvalidGeometry
+        }
+        if config.bounds.is_none() {
+            include_point(mut box, t.a)
+            include_point(mut box, t.b)
+            include_point(mut box, t.c)
+        }
+    }
+    if config.bounds is .Some(explicit) { box = explicit }
+    let extent = box.max.sub(box.min)
+    if !valid_pos(box.min) || !valid_pos(box.max) || extent.x <= 0.0 || extent.z <= 0.0 || extent.y < 0.0 {
+        fail .InvalidGeometry
+    }
+    let cs = config.cell_size
+    let ch = config.cell_height
+    let width = (extent.x / cs + 0.5).to_u64()
+    let height = (extent.z / cs + 0.5).to_u64()
+    if width > 65534 || height > 65534 || width * height > 1048576 || extent.y / ch > 8190.0 {
+        fail .LimitExceeded
+    }
+    let border = config.border_size.to_u64()
+    if width <= 2 * border || height <= 2 * border { fail .InvalidConfig }
+
+    let pad = config.border_size.to_f32() * cs
+    let inner = Bounds {
+        min: box.min.add(Pos.new(pad, 0.0, pad)),
+        max: box.max.add(Pos.new(-pad, config.walkable_height.to_f32() * ch, -pad))
+    }
+    // A voxel must survive conversion back to a world coordinate at either end of the grid.
+    if box.min.x + cs == box.min.x || box.max.x - cs == box.max.x ||
+       box.min.z + cs == box.min.z || box.max.z - cs == box.max.z ||
+       box.min.y + ch == box.min.y || box.max.y - ch == box.max.y ||
+       inner.min.x >= inner.max.x || inner.min.z >= inner.max.z || !valid_pos(inner.max) {
+        fail .InvalidConfig
+    }
+    BuildGrid { bounds: box, width, height, inner }
+}

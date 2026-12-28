@@ -1,0 +1,221 @@
+// Modified port of Recast.cpp and RecastRasterization.cpp. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+// Allow two full floors at the largest grid size. Reuse merged spans so the
+// limit applies to live spans, regardless of how many triangles overlap.
+priv const MAX_SOLID_SPANS: u64 = 2_097_152
+priv const MAX_SPAN_HEIGHT: i32 = 8191
+
+@derive(Copy)
+priv struct SolidSpan {
+    bottom: i32
+    top: i32
+    area: u8
+    next: u64 = NO_SPAN
+}
+
+priv struct Heightfield {
+    width: u64
+    height: u64
+    heads: Vec<u64>
+    spans: Vec<SolidSpan> = []
+    free: u64 = NO_SPAN
+}
+
+priv fn add_span(mut field: Heightfield, column: u64, span: SolidSpan, climb: i32) fails { BuildError } {
+    let merged = span
+    let previous = NO_SPAN
+    let current = field.heads[column]
+    while current != NO_SPAN {
+        let other = field.spans[current]
+        if other.bottom > merged.top { break }
+        if other.top < merged.bottom {
+            previous = current
+        } else {
+            merged.bottom = std.num.min(merged.bottom, other.bottom)
+            merged.top = std.num.max(merged.top, other.top)
+            // Recast compares the tops after extending the new span.
+            if merged.top - other.top <= climb {
+                merged.area = std.num.max(merged.area, other.area)
+            }
+            field.spans[current].next = field.free
+            field.free = current
+        }
+        current = other.next
+    }
+
+    merged.next = current
+    let index = field.free
+    if index == NO_SPAN {
+        index = field.spans.len()
+        if index >= MAX_SOLID_SPANS { fail BuildError.LimitExceeded }
+        field.spans.push(merged)
+    } else {
+        field.free = field.spans[index].next
+        field.spans[index] = merged
+    }
+    if previous == NO_SPAN {
+        field.heads[column] = index
+    } else {
+        field.spans[previous].next = index
+    }
+}
+
+priv fn slope_area(tri: Triangle, limit_y: f32) -> u8 {
+    if tri.area == 0 { return 0 }
+    let normal = tri.b.sub(tri.a).cross(tri.c.sub(tri.a))
+    let length = normal.length()
+    if length > 0.0 && normal.y * (1.0 / length) > limit_y { tri.area } else { 0 }
+}
+
+@derive(Copy)
+priv enum ClipAxis { X, Z }
+
+// A triangle clipped to a cell has at most seven corners in exact arithmetic.
+// Keep room for coincident vertices and guard the scratch buffer.
+priv struct ClipPolygon {
+    points: [Pos; 12] = [Pos {}; 12]
+    count: u64 = 0
+}
+
+priv fn ClipPolygon.push(mut poly: ClipPolygon, point: Pos) fails { BuildError } {
+    if poly.count >= poly.points.len() || !point.is_finite() { fail BuildError.LimitExceeded }
+    poly.points[poly.count] = point
+    poly.count += 1
+}
+
+priv fn clip_delta(p: Pos, axis: ClipAxis, offset: f32) -> f32 {
+    match axis {
+        .X => offset - p.x
+        .Z => offset - p.z
+    }
+}
+
+// Return the row or column up to the plane and keep the remainder for the next cut.
+priv fn divide_polygon(mut poly: ClipPolygon, axis: ClipAxis, offset: f32) -> ClipPolygon fails { BuildError } {
+    let cut = ClipPolygon {}
+    let rest = ClipPolygon {}
+    let b = poly.points[poly.count - 1]
+    let db = clip_delta(b, axis, offset)
+    for i in 0..poly.count {
+        let a = poly.points[i]
+        let da = clip_delta(a, axis, offset)
+        let crossing = (da >= 0.0) != (db >= 0.0)
+        if crossing {
+            let intersection = b.lerp(a, db / (db - da))
+            cut.push(intersection)?
+            rest.push(intersection)?
+        }
+        // On a crossing, a point on the plane was just emitted.
+        if !crossing || da != 0.0 {
+            if da >= 0.0 { cut.push(a)? }
+            if da <= 0.0 { rest.push(a)? }
+        }
+        b = a
+        db = da
+    }
+    poly = rest
+    cut
+}
+
+@derive(Copy)
+priv struct RasterGrid {
+    bounds: Bounds
+    size: f32
+    inverse_size: f32
+    inverse_height: f32
+    limit_y: f32
+    climb: i32
+}
+
+priv fn rasterize_row(
+    mut field: Heightfield, grid: RasterGrid, mut row: ClipPolygon, z: u64, area: u8,
+) fails { BuildError } {
+    let min_x = row.points[0].x
+    let max_x = min_x
+    for i in 1..row.count {
+        min_x = min_x.min(row.points[i].x)
+        max_x = max_x.max(row.points[i].x)
+    }
+
+    let origin = grid.bounds.min
+    let x0 = ((min_x - origin.x) * grid.inverse_size).to_i32_sat()
+    let x1 = ((max_x - origin.x) * grid.inverse_size).to_i32_sat()
+    let width = field.width.to_i32()
+    if x1 < 0 || x0 >= width { return }
+
+    let extent = grid.bounds.max.y - origin.y
+    for x in std.num.max(x0, -1)..std.num.min(x1, width - 1) + 1 {
+        if row.count == 0 { break }
+        let edge = origin.x + x.to_f32() * grid.size
+        let cell = divide_polygon(mut row, .X, edge + grid.size)?
+        if x < 0 || cell.count < 3 { continue }
+
+        let low = cell.points[0].y
+        let high = low
+        for i in 1..cell.count {
+            low = low.min(cell.points[i].y)
+            high = high.max(cell.points[i].y)
+        }
+        low -= origin.y
+        high -= origin.y
+        if high < 0.0 || low > extent { continue }
+        let bottom = (low.max(0.0) * grid.inverse_height).floor().to_i32_sat()
+        let upper = (high.min(extent) * grid.inverse_height).ceil().to_i32_sat()
+        if bottom >= MAX_SPAN_HEIGHT { fail BuildError.LimitExceeded }
+        let top = std.num.clamp(upper, bottom + 1, MAX_SPAN_HEIGHT)
+        let column = x.to_u64() + z * field.width
+        add_span(mut field, column, SolidSpan { bottom, top, area }, grid.climb)?
+    }
+}
+
+priv fn rasterize_triangle(mut field: Heightfield, grid: RasterGrid, tri: Triangle) fails { BuildError } {
+    let a = tri.a
+    let b = tri.b
+    let c = tri.c
+    let lo = grid.bounds.min
+    let hi = grid.bounds.max
+    let min_z = a.z.min(b.z).min(c.z)
+    let max_z = a.z.max(b.z).max(c.z)
+    if a.x.min(b.x).min(c.x) > hi.x || a.x.max(b.x).max(c.x) < lo.x ||
+        a.y.min(b.y).min(c.y) > hi.y || a.y.max(b.y).max(c.y) < lo.y ||
+        min_z > hi.z || max_z < lo.z { return }
+
+    let area = slope_area(tri, grid.limit_y)
+    let remaining = ClipPolygon {}
+    remaining.push(a)?
+    remaining.push(b)?
+    remaining.push(c)?
+    // Start at -1 for triangles extending past the tile, so the first split
+    // discards geometry before the grid. Truncate toward zero as in Recast.
+    let last = field.height.to_i32() - 1
+    let z0 = std.num.clamp(((min_z - lo.z) * grid.inverse_size).to_i32_sat(), -1, last)
+    let z1 = std.num.clamp(((max_z - lo.z) * grid.inverse_size).to_i32_sat(), 0, last)
+    for z in z0..z1 + 1 {
+        if remaining.count == 0 { break }
+        let edge = lo.z + z.to_f32() * grid.size
+        let row = divide_polygon(mut remaining, .Z, edge + grid.size)?
+        if z >= 0 && row.count >= 3 {
+            rasterize_row(mut field, grid, mut row, z.to_u64(), area)?
+        }
+    }
+}
+
+priv fn rasterize(
+    triangles: [Triangle], config: BuildConfig, bounds: Bounds, width: u64, height: u64,
+) -> Heightfield fails { BuildError } {
+    let field = Heightfield { width, height, heads: Vec.filled(width * height, NO_SPAN) }
+    if width == 0 || height == 0 { return field }
+    let grid = RasterGrid {
+        bounds
+        size: config.cell_size
+        inverse_size: 1.0 / config.cell_size
+        inverse_height: 1.0 / config.cell_height
+        limit_y: (config.walkable_slope_angle / 180.0 * std.f32.PI).cos()
+        climb: config.walkable_climb
+    }
+    for tri in triangles {
+        rasterize_triangle(mut field, grid, tri)?
+    }
+    field
+}

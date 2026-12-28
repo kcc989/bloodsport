@@ -1,0 +1,151 @@
+// Adapted from RecastContour.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+priv fn contour_area(verts: Vec<ContourVertex>) -> i64 {
+    let area: i64 = 0
+    let prev = verts[verts.len() - 1]
+    for v in verts {
+        area += v.x.to_i64() * prev.z.to_i64() - prev.x.to_i64() * v.z.to_i64()
+        prev = v
+    }
+    (area + 1) / 2
+}
+
+priv fn contour_turn(a: ContourVertex, b: ContourVertex, c: ContourVertex) -> i64 {
+    let abx = (b.x - a.x).to_i64()
+    let abz = (b.z - a.z).to_i64()
+    abx * (c.z - a.z).to_i64() - abz * (c.x - a.x).to_i64()
+}
+
+priv fn inside_outline_cone(verts: Vec<ContourVertex>, i: u64, p: ContourVertex) -> bool {
+    let n = verts.len()
+    let a = verts[(i + n - 1) % n]
+    let b = verts[i]
+    let c = verts[(i + 1) % n]
+    if contour_turn(a, b, c) <= 0 {
+        return contour_turn(b, p, a) < 0 && contour_turn(p, b, c) < 0
+    }
+    !(contour_turn(b, p, c) <= 0 && contour_turn(p, b, a) <= 0)
+}
+
+// Called only for collinear triples.
+priv fn on_contour_segment(a: ContourVertex, b: ContourVertex, c: ContourVertex) -> bool {
+    if a.x != b.x {
+        return (a.x <= c.x && c.x <= b.x) || (b.x <= c.x && c.x <= a.x)
+    }
+    (a.z <= c.z && c.z <= b.z) || (b.z <= c.z && c.z <= a.z)
+}
+
+priv fn diagonal_intersects_edge(a: ContourVertex, b: ContourVertex, c: ContourVertex, d: ContourVertex) -> bool {
+    let abc = contour_turn(a, b, c)
+    let abd = contour_turn(a, b, d)
+    let cda = contour_turn(c, d, a)
+    let cdb = contour_turn(c, d, b)
+    if abc == 0 || abd == 0 || cda == 0 || cdb == 0 {
+        return (abc == 0 && on_contour_segment(a, b, c)) || (abd == 0 && on_contour_segment(a, b, d)) ||
+            (cda == 0 && on_contour_segment(c, d, a)) || (cdb == 0 && on_contour_segment(c, d, b))
+    }
+    (abc < 0) != (abd < 0) && (cda < 0) != (cdb < 0)
+}
+
+priv fn diagonal_crosses_contour(a: ContourVertex, b: ContourVertex, verts: Vec<ContourVertex>) -> bool {
+    for k in 0..verts.len() {
+        let c = verts[k]
+        let d = verts[(k + 1) % verts.len()]
+        // Comparing endpoints also skips all incident edges of a prior bridge.
+        if same_contour_point(a, c) || same_contour_point(a, d) ||
+            same_contour_point(b, c) || same_contour_point(b, d) { continue }
+        if diagonal_intersects_edge(a, b, c, d) { return true }
+    }
+    false
+}
+
+// Sort holes within each region by the lowest leftmost corner. Use input
+// order to break ties here and in the nearest-diagonal search.
+@derive(Copy, Eq, Ord)
+priv struct ContourHole {
+    reg: i32
+    x: i32
+    z: i32
+    contour: u64
+    leftmost: u64
+}
+
+@derive(Copy, Eq, Ord)
+priv struct ContourDiagonal {
+    distance_sq: i64
+    vertex: u64
+}
+
+priv fn find_contour_hole(contour: Contour, index: u64) -> ContourHole {
+    let leftmost: u64 = 0
+    for i in 1..contour.verts.len() {
+        if contour_before(contour.verts[i], contour.verts[leftmost]) { leftmost = i }
+    }
+    let p = contour.verts[leftmost]
+    ContourHole { reg: contour.reg, x: p.x, z: p.z, contour: index, leftmost }
+}
+
+priv fn append_contour_loop(mut merged: Vec<ContourVertex>, verts: Vec<ContourVertex>, start: u64) {
+    for i in 0..=verts.len() { merged.push(verts[(start + i) % verts.len()]) }
+}
+
+priv fn bridge_contour_hole(contours: Vec<Contour>, outline: Vec<ContourVertex>,
+                            holes: [ContourHole]) -> Vec<ContourVertex> fails { BuildError } {
+    let hole = contours[holes[0].contour].verts[..]
+    let diags: Vec<ContourDiagonal> = Vec.with_capacity(outline.len())
+    for attempt in 0..hole.len() {
+        let start = (holes[0].leftmost + attempt) % hole.len()
+        let corner = hole[start]
+        diags.clear()
+        for j in 0..outline.len() {
+            if inside_outline_cone(outline, j, corner) {
+                diags.push(ContourDiagonal { distance_sq: contour_distance_sq(outline[j], corner), vertex: j })
+            }
+        }
+        diags.sort()
+        for diag in diags {
+            let pt = outline[diag.vertex]
+            if diagonal_crosses_contour(pt, corner, outline) { continue }
+            let blocked = for other in holes {
+                if diagonal_crosses_contour(pt, corner, contours[other.contour].verts) { break true }
+            } else { false }
+            if blocked { continue }
+            let merged: Vec<ContourVertex> = Vec.with_capacity(outline.len() + hole.len() + 2)
+            append_contour_loop(mut merged, outline, diag.vertex)
+            append_contour_loop(mut merged, contours[holes[0].contour].verts, start)
+            return merged
+        }
+    }
+    fail BuildError.InvalidContour
+}
+
+priv fn merge_contour_holes(mut contours: Vec<Contour>, total: u64) fails { BuildError } {
+    let holes: Vec<ContourHole> = []
+    let max_reg: i32 = 0
+    for i in 0..contours.len() {
+        if contours[i].reg > max_reg { max_reg = contours[i].reg }
+        if contour_area(contours[i].verts) < 0 { holes.push(find_contour_hole(contours[i], i)) }
+    }
+    if holes.len() == 0 { return }
+    if total + holes.len() * 2 >= 0xfffe { fail BuildError.LimitExceeded }
+
+    let outlines: Vec<Option<u64>> = Vec.filled(max_reg.to_u64() + 1, .None)
+    for i in 0..contours.len() {
+        if contour_area(contours[i].verts) < 0 { continue }
+        let reg = contours[i].reg.to_u64()
+        if outlines[reg] is .Some(_) { fail BuildError.InvalidContour }
+        outlines[reg] = .Some(i)
+    }
+    holes.sort()
+    let end: u64 = 0
+    for i in 0..holes.len() {
+        let reg = holes[i].reg
+        let .Some(index) = outlines[reg.to_u64()] else { fail BuildError.InvalidContour }
+        while end < holes.len() && holes[end].reg == reg { end += 1 }
+        let merged = bridge_contour_hole(contours, contours[index].verts, holes[i..end])?
+        contours[index].verts = move merged
+        contours[holes[i].contour].verts.clear()
+    }
+    contours.retain { c => c.verts.len() > 0 }
+}

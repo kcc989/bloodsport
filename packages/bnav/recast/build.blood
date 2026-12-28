@@ -1,0 +1,21 @@
+// The build order follows RecastDemo/Source/Sample_SoloMesh.cpp, modified for bnav.
+// See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+/// Rasterize world triangles, filter spans, partition the walkable surface and
+/// polygonize it. An explicit box also accepts empty geometry for a vacant tile.
+pub fn Tile.build(triangles: [Triangle], config: BuildConfig) -> Tile fails { BuildError } {
+    let grid = build_grid(triangles, config)?
+    let field = build_field(triangles, config, grid.bounds, grid.width, grid.height)?
+    if field.spans.is_empty() { return make_tile(PolyMesh {}, grid.inner, config)? }
+    build_regions(mut field, config)?
+    let contours = build_contours(field, config)?
+    let pad = 2 * config.border_size.to_u64()
+    let polys = build_poly_mesh(contours, config, grid.width - pad, grid.height - pad)?
+    make_tile(polys, grid.inner, config)?
+}
+
+/// Build a complete single-tile navigation mesh, including internal portal links.
+pub fn NavMesh.build(triangles: [Triangle], config: BuildConfig) -> NavMesh fails { BuildError } {
+    NavMesh.from_tile(Tile.build(triangles, config)?)
+}

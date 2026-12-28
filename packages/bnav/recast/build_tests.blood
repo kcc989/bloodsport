@@ -1,0 +1,126 @@
+namespace bnav
+
+priv fn add_floor(mut tris: Vec<Triangle>, x0: f32, z0: f32, x1: f32, z1: f32, y: f32, area: u8) {
+    let a = Pos.new(x0, y, z0)
+    let b = Pos.new(x0, y, z1)
+    let c = Pos.new(x1, y, z1)
+    let d = Pos.new(x1, y, z0)
+    tris.push(Triangle { a, b, c, area })
+    tris.push(Triangle { a, b: c, c: d, area })
+}
+
+priv fn obstacle_scene() -> Vec<Triangle> {
+    let tris: Vec<Triangle> = []
+    add_floor(mut tris, 0.0, 0.0, 16.0, 12.0, 0.0, WALKABLE_AREA)
+    add_floor(mut tris, 6.0, 2.0, 10.0, 8.0, 1.0, 0)
+    tris
+}
+
+priv fn scene_config() -> BuildConfig { BuildConfig { cell_height: 0.25, walkable_height: 6 } }
+
+priv fn search_box() -> Pos { Pos.new(0.6, 1.0, 0.6) }
+
+test "four triangles to a detour around a slab, matching the pinned obstacle scene" {
+    let mesh = NavMesh.build(obstacle_scene(), scene_config())?
+    let tile = mesh.tile(TileCoord {}).get()?
+    assert tile.vertices().len() == 12 && mesh.poly_count() == 6
+    let filter = QueryFilter {}
+    let start = on_floor(2.0, 6.0)
+    let end = on_floor(14.0, 6.0)
+    let path = mesh.route(start, end, search_box(), filter)?
+    assert path.corridor.complete && !path.corridor.out_of_nodes
+    let expected: [u64; 4] = [2, 1, 4, 5]
+    assert path.corridor.polys.len() == expected.len()
+    for i in 0..expected.len() { assert path.corridor.polys[i].index() == expected[i] }
+    assert path.corners.len() == 5
+    let corners = [
+        Pos.new(2.0, 0.25, 6.0), Pos.new(5.5, 0.25, 8.0), Pos.new(8.0, 0.25, 8.5),
+        Pos.new(10.5, 0.25, 8.0), Pos.new(14.0, 0.25, 6.0)
+    ]
+    for i in 0..corners.len() { assert same_point(path.corners[i].pos, corners[i]) }
+    let s = mesh.nearest(start, search_box(), filter).get()?
+    let ray = mesh.raycast(s, end, filter)?
+    assert ray.hit && (ray.t - 3.5 / 12.0).abs() < 1e-6
+    assert mesh.nearest(on_floor(8.0, 5.0), search_box(), filter).is_none()
+    assert (try mesh.route(start, on_floor(8.0, 5.0), search_box(), filter)) is .Err(.NoEnd)
+}
+
+test "an island can be projected but never completes a route across water" {
+    let tris: Vec<Triangle> = []
+    add_floor(mut tris, 0.0, 0.0, 6.0, 12.0, 0.0, 63)
+    add_floor(mut tris, 9.0, 0.0, 16.0, 12.0, 0.0, 63)
+    let mesh = NavMesh.build(tris, scene_config())?
+    let path = mesh.route(on_floor(2.0, 6.0), on_floor(14.0, 6.0), search_box(), QueryFilter {})?
+    assert !path.corridor.complete && !path.corridor.out_of_nodes
+    assert path.corners.len() == 2 && path.corners[1].pos.x == 5.0
+}
+
+test "a vacant tile, reversed floor and radius too large yield empty navigable geometry" {
+    let bounds = Bounds { min: Pos {}, max: Pos.new(10.0, 2.0, 10.0) }
+    assert Tile.build([], BuildConfig { bounds: .Some(bounds) })?.poly_count() == 0
+    let tris: Vec<Triangle> = []
+    add_floor(mut tris, 10.0, 0.0, 0.0, 10.0, 0.0, 63)
+    let empty = NavMesh.build(tris, scene_config())?
+    assert empty.poly_count() == 0
+    assert empty.nearest(Pos {}, search_box(), QueryFilter {}).is_none()
+    assert NavMesh.build(obstacle_scene(), BuildConfig { walkable_radius: 24 })?.poly_count() == 0
+}
+
+test "stacked surfaces remain disconnected on the same XZ footprint" {
+    let tris: Vec<Triangle> = []
+    for y in [0.0f32, 3.0f32] { add_floor(mut tris, 0.0, 0.0, 16.0, 12.0, y, 63) }
+    let mesh = NavMesh.build(tris, scene_config())?
+    let start = Pos.new(2.0, 3.0, 6.0)
+    let filter = QueryFilter {}
+    let upper = mesh.nearest(start, search_box(), filter).get()?
+    assert upper.pos.y == 3.25
+    assert mesh.route(start, Pos.new(14.0, 3.0, 6.0), search_box(), filter)?.corridor.complete
+    assert !mesh.route(start, on_floor(14.0, 6.0), search_box(), filter)?.corridor.complete
+}
+
+test "padded triangle cuts link across a seam, then a tile can be streamed out and back" {
+    let mesh = NavMesh.tiled(Pos {}, 8.0, 12.0)?
+    let tris = obstacle_scene()
+    for x in 0i32..2 {
+        let c = TileCoord { x }
+        let config = mesh.tile_config(c, 0.0, 4.0, scene_config())?
+        mesh.add_tile(c, Tile.build(tris, config)?)?
+    }
+    let a = on_floor(2.0, 6.0)
+    let b = on_floor(14.0, 6.0)
+    let filter = QueryFilter {}
+    let route = mesh.route(a, b, search_box(), filter)?
+    assert route.corridor.complete && route.corners.len() >= 4
+    let last = route.corridor.polys[route.corridor.polys.len() - 1]
+    let east = TileCoord { x: 1 }
+    let tile = mesh.remove_tile(east).get()?
+    assert !mesh.is_valid(last)
+    assert (try mesh.route(a, b, search_box(), filter)) is .Err(.NoEnd)
+    mesh.add_tile(east, move tile)?
+    assert !mesh.is_valid(last)
+    assert mesh.route(a, b, search_box(), filter)?.corridor.complete
+}
+
+test "equal length bridges preserve route corners across deterministic rebuilds" {
+    // Reduced from a seeded case with two equally short bridges from an interior hole.
+    let tris: Vec<Triangle> = []
+    add_floor(mut tris, 0.0, 0.0, 16.0, 12.0, 0.0, 63)
+    add_floor(mut tris, 3.0, 9.0, 4.5, 10.0, 1.0, 0)
+    add_floor(mut tris, 7.5, 0.0, 9.0, 1.5, 1.0, 0)
+    add_floor(mut tris, 11.0, 1.5, 14.0, 6.5, 1.0, 0)
+    add_floor(mut tris, 10.5, 0.5, 12.0, 4.0, 1.0, 0)
+    add_floor(mut tris, 11.0, 4.5, 12.0, 9.5, 1.0, 0)
+    add_floor(mut tris, 8.0, 2.0, 11.0, 3.5, 1.0, 0)
+    let cfg = BuildConfig {
+        walkable_radius: 0, max_verts_per_poly: 3, max_simplification_error: 0.25,
+        max_edge_len: 6, ..scene_config()
+    }
+    for _ in 0..2 {
+        let mesh = NavMesh.build(tris, cfg)?
+        let route = mesh.route(on_floor(2.0, 6.0), on_floor(14.0, 6.0), search_box(), QueryFilter {})?
+        assert route.corridor.complete && route.corners.len() == 5
+        assert same_point(route.corners[1].pos, Pos.new(11.0, 0.25, 9.5))
+        assert same_point(route.corners[2].pos, Pos.new(12.0, 0.25, 9.5))
+        assert same_point(route.corners[3].pos, Pos.new(14.0, 0.25, 6.5))
+    }
+}

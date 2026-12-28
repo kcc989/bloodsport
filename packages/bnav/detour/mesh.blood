@@ -1,0 +1,219 @@
+// Modified port of DetourNavMeshBuilder.cpp and DetourNavMesh.cpp in Recast Navigation.
+// See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+/// Coordinates in the horizontal tile grid. A single mesh occupies (0, 0).
+@derive(Copy, Eq, Hash, Show)
+pub struct TileCoord {
+    pub x: i32 = 0
+    pub z: i32 = 0
+}
+
+/// A polygon reference belongs to one mesh. Removing its tile invalidates it.
+@derive(Copy, Eq, Hash, Show)
+pub struct PolyRef {
+    priv salt: u32
+    priv tile: u16
+    priv poly: u16
+}
+
+/// Zero-based polygon number within the tile.
+pub fn PolyRef.index(id: PolyRef) -> u64 { id.poly.to_u64() }
+
+priv fn poly_id(slot: u64, salt: u32, index: u64) -> PolyRef {
+    PolyRef { salt, tile: slot.to_u16(), poly: index.to_u16() }
+}
+
+@derive(Copy)
+priv struct Link {
+    to: PolyRef
+    edge: u8
+    side: u8 = 0xff
+    lo: u8 = 0
+    hi: u8 = 255
+}
+
+priv struct GroundPoly {
+    verts: [u16; 6] = [0; 6]
+    neighbors: [u16; 6] = [0; 6]
+    count: u64
+    flags: u16 = 1
+    area: u8
+    reg: i32
+    bounds: Bounds
+    links: Vec<Link> = []
+}
+
+/// A loadable navigation tile. Its vertices are in world units.
+pub struct Tile {
+    priv bounds: Bounds
+    priv climb: f32
+    priv verts: Vec<Pos> = []
+    priv polys: Vec<GroundPoly> = []
+}
+
+pub fn Tile.bounds(tile: Tile) -> Bounds { tile.bounds }
+
+pub fn Tile.vertices(tile: Tile) -> [Pos] { tile.verts.view_of() }
+
+pub fn Tile.poly_count(tile: Tile) -> u64 { tile.polys.len() }
+
+/// Vertex indices in winding order, or None for an invalid index.
+pub fn Tile.poly_vertices(tile: Tile, index: u64) -> Option<[u16]> from { tile } {
+    if index >= tile.polys.len() { return .None }
+    let n = tile.polys[index].count
+    .Some(tile.polys[index].verts[0..n])
+}
+
+/// Detour's edge codes parallel the vertex indices. Zero marks a wall, a positive
+/// number is the local polygon index plus one, and bit 15 marks a tile portal.
+pub fn Tile.poly_neighbors(tile: Tile, index: u64) -> Option<[u16]> from { tile } {
+    if index >= tile.polys.len() { return .None }
+    let n = tile.polys[index].count
+    .Some(tile.polys[index].neighbors[0..n])
+}
+
+/// Area id, region id and flags of a ground polygon.
+@derive(Copy, Eq, Show)
+pub struct PolyInfo {
+    pub area: u8
+    pub region_id: i32
+    pub flags: u16
+}
+
+pub fn Tile.poly_info(tile: Tile, index: u64) -> Option<PolyInfo> {
+    if index >= tile.polys.len() { return .None }
+    let p = tile.polys[index]
+    .Some(PolyInfo { area: p.area, region_id: p.reg, flags: p.flags })
+}
+
+priv struct TileSlot {
+    coord: TileCoord
+    salt: u32
+    data: Tile
+}
+
+/// Read-only queries can share the same mesh. Scratch space belongs to the caller.
+pub struct NavMesh {
+    priv origin: Pos
+    priv tile_width: f32
+    priv tile_depth: f32
+    priv tiles: Vec<TileSlot> = []
+    priv locations: Map<TileCoord, u64>
+    priv free_slots: Vec<u64> = []
+    priv poly_count: u64 = 0
+}
+
+pub fn NavMesh.poly_count(mesh: NavMesh) -> u64 { mesh.poly_count }
+
+pub fn NavMesh.tile_count(mesh: NavMesh) -> u64 { mesh.locations.len() }
+
+pub fn NavMesh.tile(mesh: NavMesh, coord: TileCoord) -> Option<view Tile> {
+    let .Some(slot) = mesh.locations.lookup(coord) else { return .None }
+    .Some(mesh.tiles[slot].data)
+}
+
+pub fn NavMesh.poly_ref(mesh: NavMesh, coord: TileCoord, index: u64) -> Option<PolyRef> {
+    let .Some(slot) = mesh.locations.lookup(coord) else { return .None }
+    let item = mesh.tiles[slot]
+    if index >= item.data.polys.len() { return .None }
+    .Some(poly_id(slot, item.salt, index))
+}
+
+pub fn NavMesh.is_valid(mesh: NavMesh, id: PolyRef) -> bool {
+    let slot = id.tile.to_u64()
+    if slot >= mesh.tiles.len() { return false }
+    let item = mesh.tiles[slot]
+    item.salt == id.salt && id.index() < item.data.polys.len()
+}
+
+pub fn NavMesh.tile_coord(mesh: NavMesh, id: PolyRef) -> Option<TileCoord> {
+    if !mesh.is_valid(id) { return .None }
+    .Some(mesh.tiles[id.tile.to_u64()].coord)
+}
+
+pub fn NavMesh.poly_info(mesh: NavMesh, id: PolyRef) -> Option<PolyInfo> {
+    if !mesh.is_valid(id) { return .None }
+    mesh.tiles[id.tile.to_u64()].data.poly_info(id.index())
+}
+
+pub fn NavMesh.set_poly_flags(mut mesh: NavMesh, id: PolyRef, flags: u16) -> bool {
+    if !mesh.is_valid(id) { return false }
+    mesh.tiles[id.tile.to_u64()].data.polys[id.index()].flags = flags
+    true
+}
+
+pub fn NavMesh.set_poly_area(mut mesh: NavMesh, id: PolyRef, area: u8) -> bool {
+    if !mesh.is_valid(id) || area > WALKABLE_AREA { return false }
+    mesh.tiles[id.tile.to_u64()].data.polys[id.index()].area = area
+    true
+}
+
+priv fn ground_poly(mesh: NavMesh, id: PolyRef) -> view GroundPoly from { mesh } {
+    let slot = id.tile.to_u64()
+    let index = id.index()
+    mesh.tiles[slot].data.polys[index]
+}
+
+priv fn make_tile(src: PolyMesh, bounds: Bounds, config: BuildConfig) -> Tile fails { BuildError } {
+    if src.verts.len() >= 0xffff || src.polys.len() >= 0x8000 { fail .LimitExceeded }
+    let tile = Tile { bounds, climb: config.walkable_climb.to_f32() * config.cell_height }
+    for v in src.verts {
+        tile.verts.push(bounds.min.add(Pos.new(v.x.to_f32() * config.cell_size,
+                                               v.y.to_f32() * config.cell_height,
+                                               v.z.to_f32() * config.cell_size)))
+    }
+
+    let sides: [u16; 4] = [4, 2, 0, 6]
+    for p in src.polys {
+        let n = p.verts.len()
+        if n < 3 || n > 6 || n != p.neighbors.len() || p.verts[0] >= tile.verts.len() { fail .InvalidMesh }
+        let first = tile.verts[p.verts[0]]
+        let poly = GroundPoly {
+            count: n, area: p.area, reg: p.reg, bounds: Bounds { min: first, max: first }
+        }
+        for j in 0..n {
+            if p.verts[j] >= tile.verts.len() { fail .InvalidMesh }
+            poly.verts[j] = p.verts[j].to_u16()
+            include_point(mut poly.bounds, tile.verts[p.verts[j]])
+            let neighbor = p.neighbors[j]
+            if neighbor == NULL_INDEX { continue }
+            if neighbor >= BORDER_REG && neighbor < BORDER_REG + 4 {
+                poly.neighbors[j] = 0x8000 | sides[(neighbor - BORDER_REG).to_u64()]
+            } else if neighbor >= 0 && neighbor.to_u64() < src.polys.len() {
+                poly.neighbors[j] = (neighbor + 1).to_u16()
+            } else {
+                fail .InvalidMesh
+            }
+        }
+        tile.polys.push(move poly)
+    }
+    tile
+}
+
+priv fn connect_internal(mut tile: Tile, slot: u64, salt: u32) {
+    for p in mut tile.polys {
+        p.links.clear()
+        for edge in 0..p.count {
+            let neighbor = p.neighbors[edge]
+            if neighbor != 0 && (neighbor & 0x8000) == 0 {
+                let to = poly_id(slot, salt, neighbor.to_u64() - 1)
+                p.links.push(Link { to, edge: edge.to_u8() })
+            }
+        }
+    }
+}
+
+/// Make a single-tile mesh from a built tile.
+pub fn NavMesh.from_tile(move tile: Tile) -> NavMesh {
+    let size = tile.bounds.max.sub(tile.bounds.min)
+    let mesh = NavMesh {
+        origin: tile.bounds.min, tile_width: size.x, tile_depth: size.z,
+        locations: Map.new(), poly_count: tile.poly_count()
+    }
+    let coord = TileCoord {}
+    connect_internal(mut tile, 0, 1)
+    mesh.tiles.push(TileSlot { coord, salt: 1, data: move tile })
+    mesh.locations.insert(coord, 0)
+    mesh
+}

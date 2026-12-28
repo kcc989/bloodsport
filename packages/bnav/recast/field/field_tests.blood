@@ -1,0 +1,159 @@
+namespace bnav
+
+test "low obstacle promotion inherits the original area only once" {
+    let tris = [
+        floor_patch(0.0, 0.0, 0.0, 7),
+        floor_patch(0.0, 2.0, 0.0, 0),
+        floor_patch(0.0, 4.0, 0.0, 0),
+    ]
+    let config = voxel_config()
+    config.walkable_climb = 2
+    config.filter_low_obstacles = true
+    let field = build_field(tris, config, voxel_bounds(1, 1), 1, 1)?
+    assert field.spans.len() == 2
+    assert field.spans[1].y == 3
+    assert field.spans[1].area == 7
+
+    config.filter_low_height = true
+    let filtered = build_field(tris[..2], config, voxel_bounds(1, 1), 1, 1)?
+    assert filtered.spans.len() == 1
+    assert filtered.spans[0].y == 3
+    assert filtered.spans[0].area == 7
+}
+
+test "solid ceilings at exactly the required clearance allow standing" {
+    let tris = [
+        floor_patch(0.0, 0.0, 0.0, 1),
+        floor_patch(0.0, 3.0, 0.0, 0),
+        floor_patch(1.0, 0.0, 0.0, 2),
+        floor_patch(1.0, 4.0, 0.0, 0),
+    ]
+    let config = voxel_config()
+    config.filter_low_height = true
+    let field = build_field(tris, config, voxel_bounds(2, 1), 2, 1)?
+    assert field.cells[0].count == 0
+    assert field.cells[1].count == 1
+    assert field.spans[0].h == 3
+    assert field.spans[0].area == 2
+
+    config.filter_low_height = false
+    let unfiltered = build_field(tris, config, voxel_bounds(2, 1), 2, 1)?
+    assert unfiltered.spans.len() == 2
+    assert unfiltered.spans[0].h == 2
+    assert unfiltered.spans[0].con[2] == NO_SPAN
+}
+
+test "step connections require both a reachable floor and shared headroom" {
+    let tris = [
+        floor_patch(0.0, 0.0, 0.0, 1),
+        floor_patch(0.0, 4.0, 0.0, 0),
+        floor_patch(1.0, 1.0, 0.0, 2),
+        floor_patch(2.0, 2.0, 0.0, 3),
+        floor_patch(3.0, 4.0, 0.0, 4),
+    ]
+    let field = build_field(tris, voxel_config(), voxel_bounds(4, 1), 4, 1)?
+    assert field.spans[0].con[2] == NO_SPAN
+    assert field.spans[1].con[0] == NO_SPAN
+    assert field.spans[1].con[2] == 2
+    assert field.spans[2].con[0] == 1
+    assert field.spans[2].con[2] == NO_SPAN
+    assert field.spans[3].con[0] == NO_SPAN
+}
+
+test "connections follow matching levels even with uneven column counts" {
+    let tris = [
+        floor_patch(0.0, 7.0, 0.0, 5),
+        floor_patch(0.0, 0.0, 1.0, 6),
+        floor_patch(0.0, 7.0, 1.0, 7),
+        floor_patch(0.0, 0.0, 2.0, 8),
+    ]
+    let field = build_field(tris, voxel_config(), voxel_bounds(1, 3), 1, 3)?
+    assert field.cells[1].count == 2
+    assert field.spans[0].con[1] == 2
+    assert field.spans[2].con[3] == 0
+    assert field.spans[1].con[1] == 3
+    assert field.spans[3].con[3] == 1
+    assert field.spans[1].con[3] == NO_SPAN
+    assert field.spans[2].con[1] == NO_SPAN
+}
+
+priv fn ledge_center(west: f32, east: f32) -> u64 fails { BuildError } {
+    let config = voxel_config()
+    config.filter_ledges = true
+    let tris = [
+        floor_patch(1.0, 3.0, 1.0, 3),
+        floor_patch(1.0, 3.0, 0.0, 3),
+        floor_patch(1.0, 3.0, 2.0, 3),
+        floor_patch(0.0, west, 1.0, 3),
+        floor_patch(2.0, east, 1.0, 3),
+    ]
+    let field = build_field(tris, config, voxel_bounds(3, 3), 3, 3)?
+    field.spans.len()
+}
+
+test "ledges reject grid edges, open drops and excessive spread between reachable steps" {
+    assert ledge_center(2.0, 3.0)? == 1
+    assert ledge_center(2.0, 4.0)? == 0
+    assert ledge_center(1.0, 3.0)? == 0
+    assert ledge_center(3.0, 7.0)? == 0
+    assert ledge_center(3.0, 6.0)? == 1
+}
+
+test "erosion measures diagonal distances around a hole and preserves span indices" {
+    let tris: Vec<Triangle> = []
+    for z in 0..9 {
+        for x in 0..9 {
+            if x == 4 && z == 4 { continue }
+            tris.push(floor_patch(x.to_f32(), 0.0, z.to_f32(), 8))
+        }
+    }
+    let config = voxel_config()
+    config.walkable_radius = 2
+    let field = build_field(tris, config, voxel_bounds(9, 9), 9, 9)?
+    assert field.spans.len() == 80
+    assert field.cells[40].count == 0
+    for z in 0..9 {
+        for x in 0..9 {
+            if x == 4 && z == 4 { continue }
+            let cell = field.cells[x + z * 9]
+            let corner = (x == 2 || x == 6) && (z == 2 || z == 6)
+            assert field.spans[cell.index].area == (if corner { 8 } else { 0 })
+        }
+    }
+}
+
+test "erosion runs on each floor after ledge filtering" {
+    let tris: Vec<Triangle> = []
+    for z in 0..5 {
+        for x in 0..5 {
+            tris.push(floor_patch(x.to_f32(), 0.0, z.to_f32(), 3))
+            tris.push(floor_patch(x.to_f32(), 6.0, z.to_f32(), 4))
+        }
+    }
+    let config = voxel_config()
+    config.filter_ledges = true
+    config.walkable_radius = 1
+    let field = build_field(tris, config, voxel_bounds(5, 5), 5, 5)?
+    assert field.spans.len() == 18
+    assert field.spans[8].area == 3
+    assert field.spans[9].area == 4
+    for i in 0..field.spans.len() {
+        if i != 8 && i != 9 { assert field.spans[i].area == 0 }
+    }
+}
+
+test "compact field rejects overflowing layer connections and cell counts" {
+    let tris: Vec<Triangle> = []
+    for i in 0..64 {
+        tris.push(floor_patch(0.0, i.to_f32() * 4.0, 0.0, 1))
+    }
+    tris.push(floor_patch(1.0, 252.0, 0.0, 2))
+    let links = try build_field(tris, voxel_config(), voxel_bounds(2, 1), 2, 1)
+    assert links is .Err(.LimitExceeded)
+    for i in 64..256 {
+        tris.push(floor_patch(0.0, i.to_f32() * 4.0, 0.0, 1))
+    }
+    let bounds = Bounds { min: Pos {}, max: Pos.new(1.0, 1024.0, 1.0) }
+    let counts = try build_field(tris, voxel_config(), bounds, 1, 1)
+    assert counts is .Err(.LimitExceeded)
+}

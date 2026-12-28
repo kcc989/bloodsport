@@ -1,0 +1,211 @@
+// Modified port of DetourNode.cpp and DetourNavMeshQuery.cpp in Recast Navigation.
+// See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+priv const HEURISTIC_SCALE: f32 = 0.999
+priv const NO_NODE: u64 = 0xffffffff
+
+@derive(Copy, Eq, Hash)
+priv struct NodeKey {
+    id: PolyRef
+    side: u8
+}
+
+@derive(Copy)
+priv struct SearchNode {
+    id: PolyRef
+    pos: Pos
+    parent: u64 = NO_NODE
+    cost: f32 = 0.0
+    total: f32 = 0.0
+    // A node in the pool and absent from the heap is closed.
+    heap_index: u64 = NO_NODE
+}
+
+/// Reusable A* scratch space. Use one per concurrent query.
+pub struct Query {
+    priv max_nodes: u64
+    priv nodes: Vec<SearchNode> = []
+    priv lookup: Map<NodeKey, u64>
+    priv heap: Vec<u64> = []
+}
+
+/// The default node budget is 2048. Storage grows as the search visits polygons.
+pub fn Query.default() -> Query { Query { max_nodes: 2048, lookup: Map.new() } }
+
+pub fn Query.new(max_nodes: u64) -> Query fails { QueryError } {
+    if max_nodes == 0 || max_nodes > 65535 { fail .InvalidLimit }
+    Query { max_nodes, lookup: Map.new() }
+}
+
+/// A path can finish at the nearest reachable polygon. Check complete before treating it as success.
+/// out_of_nodes records whether the budget prevented any expansion, even on a complete path.
+pub struct Corridor {
+    pub polys: Vec<PolyRef>
+    pub complete: bool
+    pub out_of_nodes: bool
+}
+
+priv fn heap_put(mut q: Query, i: u64, node: u64) {
+    q.heap[i] = node
+    q.nodes[node].heap_index = i
+}
+
+priv fn bubble_up(mut q: Query, index: u64, node: u64) {
+    let i = index
+    while i > 0 {
+        let parent = (i - 1) / 2
+        let up = q.heap[parent]
+        if q.nodes[up].total <= q.nodes[node].total { break }
+        heap_put(mut q, i, up)
+        i = parent
+    }
+    heap_put(mut q, i, node)
+}
+
+priv fn open_node(mut q: Query, node: u64) {
+    let at = q.nodes[node].heap_index
+    if at == NO_NODE {
+        at = q.heap.len()
+        q.heap.push(node)
+    }
+    bubble_up(mut q, at, node)
+}
+
+priv fn pop_best(mut q: Query) -> u64 {
+    let result = q.heap[0]
+    q.nodes[result].heap_index = NO_NODE
+    let size = q.heap.len() - 1
+    let tail = q.heap[size]
+    q.heap.truncate(size)
+    if size > 0 {
+        // Detour first sinks the hole to a leaf, then bubbles up the tail. Ties go left.
+        let i = 0u64
+        let child = 1u64
+        while child < size {
+            if child + 1 < size && q.nodes[q.heap[child]].total > q.nodes[q.heap[child + 1]].total {
+                child += 1
+            }
+            let next = q.heap[child]
+            heap_put(mut q, i, next)
+            i = child
+            child = i * 2 + 1
+        }
+        bubble_up(mut q, i, tail)
+    }
+    result
+}
+
+priv fn link_portal(tile: Tile, poly: GroundPoly, link: Link) -> (Pos, Pos) {
+    let edge = link.edge.to_u64()
+    let a = vertex(tile, poly, edge)
+    let b = vertex(tile, poly, (edge + 1) % poly.count)
+    if link.side != 0xff && (link.lo != 0 || link.hi != 255) {
+        let scale = 1.0f32 / 255.0
+        return (a.lerp(b, link.lo.to_f32() * scale), a.lerp(b, link.hi.to_f32() * scale))
+    }
+    (a, b)
+}
+
+/// Left and right portal endpoints when travelling from one polygon to the next.
+pub fn NavMesh.portal(mesh: NavMesh, from_id: PolyRef, to: PolyRef) -> Option<(Pos, Pos)> {
+    if !mesh.is_valid(from_id) || !mesh.is_valid(to) { return .None }
+    let tile = mesh.tiles[from_id.tile.to_u64()].data
+    let poly = tile.polys[from_id.index()]
+    for link in poly.links {
+        if link.to == to { return .Some(link_portal(tile, poly, link)) }
+    }
+    .None
+}
+
+priv fn start_search(mut q: Query, start: NavPoint, total: f32) {
+    q.nodes.clear()
+    q.lookup.clear()
+    q.heap.clear()
+    q.lookup.insert(NodeKey { id: start.poly, side: 0 }, 0)
+    q.nodes.push(SearchNode { id: start.poly, pos: start.pos, total })
+    open_node(mut q, 0)
+}
+
+priv fn path_to_node(q: Query, node: u64) -> Vec<PolyRef> {
+    let polys: Vec<PolyRef> = []
+    let i = node
+    while i != NO_NODE {
+        polys.push(q.nodes[i].id)
+        i = q.nodes[i].parent
+    }
+    polys.reverse()
+    polys
+}
+
+priv fn check_nav_point(mesh: NavMesh, point: NavPoint, filter: QueryFilter) fails { QueryError } {
+    if !valid_pos(point.pos) { fail .InvalidPosition }
+    if !mesh.is_valid(point.poly) || !pass_filter(filter, ground_poly(mesh, point.poly)) {
+        fail .InvalidReference
+    }
+}
+
+/// A* between two projected points. Like Detour, retain each node's first portal midpoint
+/// on reparenting and distinguish entry sides when crossing tile boundaries.
+pub fn Query.find_path(mut q: Query, mesh: NavMesh, start: NavPoint, end: NavPoint, filter: QueryFilter)
+        -> Corridor fails { QueryError } {
+    check_nav_point(mesh, start, filter)?
+    check_nav_point(mesh, end, filter)?
+    if !valid_costs(filter) { fail .InvalidFilter }
+    let closest = 0u64
+    let distance = start.pos.distance(end.pos) * HEURISTIC_SCALE
+    let out_of_nodes = false
+    start_search(mut q, start, distance)
+    while !q.heap.is_empty() {
+        let best_index = pop_best(mut q)
+        let best = q.nodes[best_index]
+        if best.id == end.poly {
+            closest = best_index
+            break
+        }
+
+        let tile = mesh.tiles[best.id.tile.to_u64()].data
+        let poly = tile.polys[best.id.index()]
+        for link in poly.links {
+            if best.parent != NO_NODE && q.nodes[best.parent].id == link.to { continue }
+            let neighbor = ground_poly(mesh, link.to)
+            if !pass_filter(filter, neighbor) { continue }
+
+            let side: u8 = if link.side == 0xff { 0 } else { link.side >> 1 }
+            let key = NodeKey { id: link.to, side }
+            let index = q.lookup.lookup(key) ?? NO_NODE
+            let fresh = index == NO_NODE
+            if fresh {
+                if q.nodes.len() >= q.max_nodes {
+                    out_of_nodes = true
+                    continue
+                }
+                let portal = link_portal(tile, poly, link)
+                let pos = portal.0.add(portal.1).scale(0.5)
+                index = q.nodes.len()
+                q.nodes.push(SearchNode { id: link.to, pos })
+                q.lookup.insert(key, index)
+            }
+
+            let pos = q.nodes[index].pos
+            let cost = best.cost + best.pos.distance(pos) * filter.area_costs[poly.area.to_u64()]
+            let heuristic = 0.0f32
+            if link.to == end.poly {
+                cost += pos.distance(end.pos) * filter.area_costs[neighbor.area.to_u64()]
+            } else {
+                heuristic = pos.distance(end.pos) * HEURISTIC_SCALE
+            }
+            let total = cost + heuristic
+            if !fresh && total >= q.nodes[index].total { continue }
+            q.nodes[index].parent = best_index
+            q.nodes[index].cost = cost
+            q.nodes[index].total = total
+            open_node(mut q, index)
+            if heuristic < distance {
+                distance = heuristic
+                closest = index
+            }
+        }
+    }
+    Corridor { polys: path_to_node(q, closest), complete: q.nodes[closest].id == end.poly, out_of_nodes }
+}

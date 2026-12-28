@@ -1,0 +1,72 @@
+// Adapted from RecastMesh.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+// Bound the repeated scans in ear clipping, greedy merging and border repair.
+// The 16-bit vertex limit alone still allows billions of comparisons.
+priv const MESH_WORK_LIMIT: u64 = 64_000_000
+
+priv fn spend_mesh_work(mut budget: u64, count: u64) fails { BuildError } {
+    if count > budget { fail BuildError.LimitExceeded }
+    budget -= count
+}
+
+priv struct VertexBuckets {
+    first: Vec<Option<u64>> = Vec.filled<Option<u64>>(4096, .None)
+    next: Vec<Option<u64>> = []
+}
+
+priv fn VertexBuckets.add(mut buckets: VertexBuckets, v: ContourVertex, mut verts: Vec<ContourVertex>, mut budget: u64) -> u64 fails { BuildError } {
+    // The low twelve bits match Recast's unsigned hash, including wraparound.
+    let bucket = (v.x.to_u64() * 0x8da6b343 + v.z.to_u64() * 0xcb1ab31f) & 4095
+    let at = buckets.first[bucket]
+    while at is .Some(i) {
+        spend_mesh_work(mut budget, 1)?
+        let p = verts[i]
+        if same_mesh_corner(p, v) && (p.y - v.y).abs() <= 2 {
+            verts[i].flags |= v.flags & BORDER_VERTEX
+            return i
+        }
+        at = buckets.next[i]
+    }
+    let index = verts.len()
+    verts.push(ContourVertex { x: v.x, y: v.y, z: v.z, flags: v.flags & BORDER_VERTEX })
+    buckets.next.push(buckets.first[bucket])
+    buckets.first[bucket] = .Some(index)
+    index
+}
+
+priv fn build_poly_mesh(contours: [Contour], config: BuildConfig, width: u64, height: u64) -> PolyMesh fails { BuildError } {
+    let nvp = config.max_verts_per_poly
+    if nvp < 3 || nvp > 6 { fail BuildError.InvalidConfig }
+    if width > 65534 || height > 65534 || width * height > 1_048_576 { fail BuildError.LimitExceeded }
+    let vertex_count = 0u64
+    let max_tris = 0u64
+    for contour in contours {
+        let n = contour.verts.len()
+        if n < 3 { continue }
+        if n >= 0xfffe - vertex_count { fail BuildError.LimitExceeded }
+        vertex_count += n
+        max_tris += n - 2
+    }
+    let mesh = PolyMesh {}
+    let buckets = VertexBuckets {}
+    let budget = MESH_WORK_LIMIT
+    for contour in contours {
+        if contour.verts.len() < 3 { continue }
+        let corners = Vec.with_capacity<MeshCorner>(contour.verts.len())
+        for v in contour.verts {
+            if v.x < 0 || v.x > width.to_i32() || v.z < 0 || v.z > height.to_i32() || v.y < 0 || v.y > 0xffff {
+                fail BuildError.InvalidContour
+            }
+            let index = buckets.add(v, mut mesh.verts, mut budget)?
+            corners.push(MeshCorner { index, reg: contour.reg, area: contour.area })
+        }
+        let tris = triangulate_poly_ring(contour.verts, mut budget)?
+        append_mesh_polys(mut mesh, corners, tris, nvp, max_tris, mut budget)?
+    }
+    remove_border_vertices(mut mesh, nvp, max_tris, mut budget)?
+    // Neighbor indices must leave the portal bit clear.
+    if mesh.polys.len() > BORDER_REG.to_u64() { fail BuildError.LimitExceeded }
+    link_mesh_edges(mut mesh, config.border_size > 0, width.to_i32(), height.to_i32(), mut budget)?
+    mesh
+}

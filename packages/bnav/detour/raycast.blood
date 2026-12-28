@@ -1,0 +1,116 @@
+// Modified port of DetourCommon.cpp and DetourNavMeshQuery.cpp in Recast Navigation.
+// See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+/// A horizontal walkability test. If hit is false, t is one and normal is zero.
+/// The height of the endpoint does not select a floor.
+pub struct RayHit {
+    pub hit: bool
+    pub t: f32
+    pub normal: Pos
+    pub polys: Vec<PolyRef>
+    pub cost: f32
+}
+
+@derive(Copy)
+priv struct SegmentExit {
+    t: f32 = 1.0
+    edge: Option<u64> = .None
+}
+
+priv fn segment_exit(tile: Tile, poly: GroundPoly, a: Pos, b: Pos) -> Option<SegmentExit> {
+    let dir = b.sub(a)
+    let enter = 0.0f32
+    let exit = SegmentExit {}
+    let j = poly.count - 1
+    for i in 0..poly.count {
+        let v = vertex(tile, poly, j)
+        let edge = vertex(tile, poly, i).sub(v)
+        let n = perp_xz(edge, a.sub(v))
+        let d = perp_xz(dir, edge)
+        if d.abs() < 1e-6 {
+            if n < 0.0 { return .None }
+        } else {
+            let t = n / d
+            if d < 0.0 {
+                enter = enter.max(t)
+            } else if t < exit.t {
+                exit = SegmentExit { t, edge: .Some(j) }
+            }
+            if enter > exit.t { return .None }
+        }
+        j = i
+    }
+    .Some(exit)
+}
+
+priv fn ray_crosses_portal(tile: Tile, poly: GroundPoly, link: Link, pos: Pos) -> bool {
+    if link.side == 0xff || (link.lo == 0 && link.hi == 255) { return true }
+    let segment = link_portal(tile, poly, link)
+    if link.side == 0 || link.side == 4 {
+        let a = segment.0.z
+        let b = segment.1.z
+        return pos.z >= a.min(b) && pos.z <= a.max(b)
+    }
+    let a = segment.0.x
+    let b = segment.1.x
+    pos.x >= a.min(b) && pos.x <= a.max(b)
+}
+
+/// Follow a segment through passable portals in XZ. The cost uses 3D distances,
+/// interpolating the height at every crossed edge.
+pub fn NavMesh.raycast(mesh: NavMesh, start: NavPoint, end: Pos, filter: QueryFilter)
+        -> RayHit fails { QueryError } {
+    check_nav_point(mesh, start, filter)?
+    if !valid_pos(end) { fail .InvalidPosition }
+    if !valid_costs(filter) { fail .InvalidFilter }
+    let id = start.poly
+    let point = start.pos
+    let ray = RayHit { hit: true, t: 0.0, normal: Pos {}, polys: [], cost: 0.0 }
+    while ray.polys.len() < mesh.poly_count() && ray.polys.len() < 65535 {
+        let tile = mesh.tiles[id.tile.to_u64()].data
+        let poly = tile.polys[id.index()]
+        let .Some(exit) = segment_exit(tile, poly, start.pos, end) else { return ray }
+        ray.polys.push(id)
+        ray.t = ray.t.max(exit.t)
+        let rate = filter.area_costs[poly.area.to_u64()]
+        let .Some(edge) = exit.edge else {
+            ray.hit = false
+            ray.t = 1.0
+            ray.cost += point.distance(end) * rate
+            return ray
+        }
+
+        let next: Option<PolyRef> = .None
+        let crossing = start.pos.lerp(end, exit.t)
+        for link in poly.links {
+            if link.edge.to_u64() == edge && pass_filter(filter, ground_poly(mesh, link.to)) &&
+               ray_crosses_portal(tile, poly, link, crossing) {
+                next = .Some(link.to)
+                break
+            }
+        }
+
+        let a = vertex(tile, poly, edge)
+        let e = vertex(tile, poly, (edge + 1) % poly.count).sub(a)
+        let prev = point
+        point = start.pos.lerp(end, ray.t)
+        let s = if e.x * e.x > e.z * e.z {
+            (point.x - a.x) / e.x
+        } else if e.z != 0.0 {
+            (point.z - a.z) / e.z
+        } else {
+            0.0f32
+        }
+        point.y = a.y + e.y * s
+        ray.cost += prev.distance(point) * rate
+        let .Some(to) = next else {
+            let normal = Pos.new(e.z, 0.0, -e.x)
+            let len = normal.length()
+            if len > 0.0 { ray.normal = normal.scale(1.0 / len) }
+            return ray
+        }
+        id = to
+    }
+    fail .InvalidCorridor
+}
