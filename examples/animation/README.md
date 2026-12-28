@@ -118,7 +118,7 @@ forests and preserves file indices. It requires one embedded GLB buffer,
 dense triangles and tightly packed uint8/uint16 JOINTS_0 and float32 WEIGHTS_0.
 It accepts optional float32 MAT4 inverse binds and a selected LINEAR or STEP translation,
 rotation or scale clip with increasing nonnegative float32 times. Matrix nodes cannot
-be animated. Rotation targets cannot have an explicit scale. Additional weight
+be animated. Additional weight
 sets, required extensions, sparse streams and other channel kinds are unsupported.
 No morph targets, material processing or GPU
 skinning. Use trusted, size-limited data. This reader is not a full validator.
