@@ -1,73 +1,76 @@
 namespace launch
 
-/// Native QA can read the same solver coordinate as the browser host.
+/// Native QA can read the same height as the browser host.
 @export("launch_height")
 pub fn height(ids: [u32]) -> f32 {
     if ids.len() < 2 { return -1.0 }
-    provide { physics.Solver } {
-        return physics.Solver.component(ids[0], ids[1], 1)
-    }
+    let .Some(w) = world(ids) else { return -1.0 }
+    let .Some(ball) = w.body_at(1) else { return -1.0 }
+    match w.position(ball) { .Some(p) => p.y, .None => -1.0 }
 }
 
+/// Puts a copy of the world in `output`, through the bytes of a save. The old world stays open.
 @export("launch_resume")
 pub fn resume(ids: [u32], mut output: [u32]) -> i32 {
     if ids.len() < 2 || output.len() < 2 { return -1 }
-    provide { physics.Solver } {
-        let save = physics.Solver.save(ids[0], physics.CHECKPOINT_VERSION)
-        if save == 0 { return -2 }
-        let world = physics.Solver.restore(save, physics.CHECKPOINT_VERSION)
-        let released = physics.Solver.release(save)
-        if world == 0 { return -3 }
-        let body = physics.Solver.rebind(world, ids[1])
-        if body == 0 || released == 0 {
-            let closed = physics.Solver.close(world)
-            return -4
-        }
-        output[0] = world
-        output[1] = body
-        return 1
-    }
+    let .Some(w) = world(ids) else { return -1 }
+    let .Some(data) = w.save_bytes() else { return -2 }
+    let .Some(copy) = scene_of(data) else { return -3 }
+    keep(copy, mut output)
+    return 1
 }
 
 /// The application owns a two-body scene. Disk saves never contain host tokens.
 @export("launch_save")
 pub fn save_world(ids: [u32], mut output: [u8]) -> u32 {
     if ids.len() != 2 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let world = physics.World.from_host_token(ids[0]).get()?
-            if world.body_at(1).get()?.host_token() != ids[1] { return 0 }
-            let data = world.save_bytes().get()?
-            if output.len() < data.len() { return 0 }
-            for i in 0u64..data.len() { output[i] = data[i] }
-            data.len().to_u32()
-        } catch { std.NotFound {} => 0u32 }
-    }
+    let .Some(w) = world(ids) else { return 0 }
+    let .Some(data) = w.save_bytes() else { return 0 }
+    if output.len() < data.len() { return 0 }
+    for i in 0u64..data.len() { output[i] = data[i] }
+    data.len().to_u32()
 }
 
 /// Replace the world only after the save and application body layout validate.
 @export("launch_load")
 pub fn load_world(mut ids: [u32], input: [u8]) -> i32 {
     if ids.len() != 2 || input.len() == 0 || input.len() > 1048576 { return -1 }
-    provide { physics.Solver } {
-        if physics.World.load_bytes(input) is .Some(world) {
-            if world.body_at(1) is .Some(body) {
-                if world.body_at(2) is .None && physics.Solver.close(ids[0]) == 1 {
-                    ids[0] = world.host_token()
-                    ids[1] = body.host_token()
-                    return 1
-                }
-            }
-            let discarded = world.close()
-        }
+    let .Some(old) = world(ids) else { return -1 }
+    let .Some(fresh) = scene_of(input) else { return -2 }
+    if !old.close() {
+        let _ = fresh.close()
         return -2
     }
+    keep(fresh, mut ids)
+    return 1
 }
 
+/// A saved world with the floor and the ball, and nothing else.
+priv fn scene_of(data: [u8]) -> Option<physics.World> {
+    let .Some(w) = physics.World.load_bytes(data) else { return .None }
+    if w.body_at(1) is .Some && w.body_at(2) is .None { return .Some(w) }
+    let _ = w.close()
+    .None
+}
+
+priv fn keep(w: physics.World, mut ids: [u32]) {
+    let id = w.host_token()
+    ids[0] = (id & 0xffffffff).to_u32()
+    ids[1] = (id >> 32).to_u32()
+}
+
+/// Position, velocity, rotation, mass and angular velocity of the ball, in this order.
 @export("launch_component")
 pub fn component(ids: [u32], axis: u32) -> f32 {
     if ids.len() != 2 || axis >= 14 { return 0.0 }
-    provide { physics.Solver } {
-        return physics.Solver.component(ids[0], ids[1], axis)
-    }
+    try {
+        let w = world(ids).get()?
+        let ball = w.body_at(1).get()?
+        let p = w.position(ball).get()?
+        let v = w.velocity(ball).get()?
+        let q = w.rotation(ball).get()?
+        let turn = w.angular_velocity(ball).get()?
+        let mass = w.mass(ball).get()?
+        [p.x, p.y, p.z, v.x, v.y, v.z, q.x, q.y, q.z, q.w, mass, turn.x, turn.y, turn.z][axis.to_u64()]
+    } catch { std.NotFound {} => 0.0f32 }
 }

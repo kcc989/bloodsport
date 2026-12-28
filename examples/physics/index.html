@@ -33,7 +33,7 @@
   <a href="lab.html" style="color:#62e2c8">Support lab →</a>
   <a href="network.html" style="color:#62e2c8">Contact inspector →</a>
   <a href="timeline.html" style="color:#62e2c8">Contact timeline →</a>
-  <small>Bloodsport / Rapier 3D</small>
+  <small>Bloodsport physics</small>
   <header>
     <h1>Joint motion</h1>
     <label>Hinge <strong id="angle">—</strong></label>
@@ -105,7 +105,7 @@
       for (let x=0; x<1440; x+=60) { ctx.moveTo(x,0); ctx.lineTo(x,824); }
       for (let y=0; y<824; y+=60) { ctx.moveTo(0,y); ctx.lineTo(1440,y); }
       ctx.stroke();
-      // Oblique projection of Rapier's world-space XYZ line-list.
+      // Oblique projection of the world-space XYZ line-list.
       for (let line=0; line<60; line++) {
         ctx.strokeStyle = line < 24 ? "#92adb9" : line < 48 ? "#ffb772" : "#62e2c8";
         ctx.lineWidth = line < 24 ? 3 : 4;
@@ -172,8 +172,7 @@
     return instance.exports;
   }
   try {
-    const solver = await load("solver.wasm");
-    const app = await load("drop.wasm", { env: solver });
+    const app = await load("drop.wasm");
     await rig(app);
     const y = app.drop_test();
     if (!(y > 0.48 && y < 0.51)) throw new Error("unexpected center height " + y);
@@ -188,7 +187,7 @@
     const expected = new Uint32Array(app.memory.buffer, trace, 1200).slice();
     app.blood_free(bytes, 1048576);
     app.blood_free(trace, 4800);
-    const restored = await load("drop.wasm", {env: await load("solver.wasm")});
+    const restored = await load("drop.wasm");
     const data = restored.blood_alloc(size, 16);
     const output = restored.blood_alloc(4800, 16);
     if (!data || !output) throw new Error("allocation failed");

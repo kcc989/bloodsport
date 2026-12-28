@@ -5,7 +5,7 @@ pub fn version() -> u32 { 65536 }
 
 /// Local policy: glide under gravity. In the second scenario relaunch on the runway.
 priv fn glide(w: physics.World, launch: bool, mut frames: [gfx.Triangle]) -> u32
-    needs { physics.Solver } fails { std.NotFound, bloodshot.RigError } {
+    fails { std.NotFound, bloodshot.RigError } {
     let floor = w.add(physics.Description {
         motion: .Fixed
         shape: .Box { half: physics.Vector { x: 8.0, y: 0.5, z: 1.0 } }
@@ -48,12 +48,10 @@ priv fn glide(w: physics.World, launch: bool, mut frames: [gfx.Triangle]) -> u32
 @export("trace_run")
 pub fn run(mut frames: [gfx.Triangle], scenario: u32) -> u32 {
     if frames.len < 120 || scenario > 1 { return 0 }
-    provide { physics.Solver } {
-        if physics.World.create(physics.Vector { y: -9.81 }) is .Some(w) {
-            let count = try { glide(w, scenario == 1, mut frames)? } catch { _ => 0u32 }
-            if !w.close() { return 0 }
-            return count
-        }
-        0
+    if physics.World.create(physics.Vector { y: -9.81 }) is .Some(w) {
+        let count = try { glide(w, scenario == 1, mut frames)? } catch { _ => 0u32 }
+        if !w.close() { return 0 }
+        return count
     }
+    0
 }

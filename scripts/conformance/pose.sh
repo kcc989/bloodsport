@@ -36,8 +36,7 @@ PY
 )
 (
     cd "$stage/motion"
-    # The sample builds Rapier under its own backend directory. Keep generated
-    # artifacts outside the audited installation in a disposable build copy.
+    # Keep generated artifacts outside the audited installation.
     cp -R sdk/{backends,packages} .
     test ! -e packages/gfx
     test ! -e packages/assets

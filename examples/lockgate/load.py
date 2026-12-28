@@ -1,4 +1,4 @@
-"""Compare reactive and predictive buffering with concurrent Rapier and navigation work."""
+"""Compare reactive and predictive buffering with concurrent physics and navigation work."""
 from argparse import ArgumentParser
 from load_pcm import prepare
 import ctypes as c

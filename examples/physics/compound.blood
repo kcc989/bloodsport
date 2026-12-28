@@ -2,7 +2,7 @@ namespace drop_demo
 
 // A triangular prism in local space. Reflect the second instance with a
 // half-turn about Y. The two rails run from -2 to -1 and from 1 to 2.
-priv fn rails(w:physics.World,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn rails(w:physics.World,mut rows:[f32]) -> u32 fails { std.NotFound } {
     let prism = w.store_shape(.Convex { points:[
         physics.Vector { z:-0.25 },physics.Vector { x:1.0,z:-0.25 },physics.Vector { y:1.0,z:-0.25 },
         physics.Vector { z:0.25 },physics.Vector { x:1.0,z:0.25 },physics.Vector { y:1.0,z:0.25 }
@@ -85,11 +85,9 @@ priv fn rails(w:physics.World,mut rows:[f32]) -> u32 needs { physics.Solver } fa
 @export("compound_trial")
 pub fn compound_trial(mut rows:[f32]) -> u32 {
     if rows.len()!=375 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
-            let code = try { rails(w,mut rows)? } catch { _ => 12u32 }
-            if w.close() { code } else { 13u32 }
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
+        let code = try { rails(w,mut rows)? } catch { _ => 12u32 }
+        if w.close() { code } else { 13u32 }
+    } catch { _ => 0u32 }
 }

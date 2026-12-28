@@ -19,11 +19,10 @@ capability manifests, including nested packages outside the root workspace.
 | Path | Role |
 | --- | --- |
 | packages/{animation,assets,audio,gfx,input,math,nav,physics,platform,scene} | Public interfaces and typed services |
-| packages/bbox3d | Physics engine in Blood, without FFI. It will replace Rapier |
+| packages/bbox3d | Physics engine in Blood, without FFI. The physics package wraps it |
 | packages/bnav | Navigation engine in Blood, without FFI. `packages/nav` uses it |
 | packages/physics/{character,rig,sensing} | Nested optional adapters registered in selected projects |
 | backends/{audio-sdl,bloodshot-core,headless,nav-web,platform-native,platform-web} | Blood implementations and host glue |
-| backends/physics-rapier | Locked Rust implementation built separately |
 | extras/{action,clock,replay,world} | Opt-in helpers |
 | tools/{cli,cli/dispatch,inspector} | Headless runner and trace inspection |
 | examples/{animation,audio,audio-sdl,courier,custom-world,draw,glider,hello,mesh,nav,physics,platform-only,platform-only/replay,platformer,probe,rig-view,skin} | Application-owned entry points |
@@ -98,7 +97,7 @@ examples/physics/verify.sh
 ```
 
 SDL audio requires SDL2 development files and uses the dummy and disk drivers.
-Physics requires Rust and Cargo and builds Rapier separately. The native
+Physics needs only Blood and Clang. The native
 platform example additionally needs SDL2 and a display for its native mode.
 Node WASM checks do not verify browser behavior.
 
@@ -108,10 +107,8 @@ The nearest enclosing `package.blood` owns a source file, including
 files in subdirectories without their own manifests. Selecting a parent
 directory never grants all its optional child packages. For example,
 `--package physics` excludes the [character helper](../packages/physics/character).
-To exercise the helper in isolation, use Linux with Blood on PATH and
-Cargo installed. Run this from the checkout root. It uses a new directory
-and builds only the native solver. Audit the sources before adding the
-compiled static library.
+To exercise the helper in isolation, use Linux with Blood on PATH.
+Run this from the checkout root. It uses a new directory.
 
 ```sh
 work=$(mktemp -d)
@@ -127,29 +124,25 @@ import json
 from pathlib import Path
 members = json.loads(Path('members.json').read_text())
 lock = json.loads(Path('audit.json').read_text())
-assert set(lock['packages']) == {'character','physics'}
-assert set(lock['hosts']) == {'physics'}
+assert set(lock['packages']) == {'character','physics','bbox3d'}
+assert not lock['hosts']
 Path('workspace.blood').write_text('Workspace { toolchain: "0.0.25", members: ' + json.dumps(members) + ' }\n')
 PY
 blood check
-cargo build --locked --release --manifest-path sdk/backends/physics-rapier/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-cargo}"
-mkdir -p sdk/packages/physics/native
-cp "${CARGO_TARGET_DIR:-cargo}/release/libbloodsport_rapier.a" sdk/packages/physics/native/
 blood test sdk/packages/physics/character
 )
 ```
 
-The installer returns the paths to `physics` and `character`, plus Rapier
-sources in the installation. It does not register either in your project.
-Include both returned members in your workspace and grant FFI on the
-dependencies as in the [motion consumer](../examples/physics/character/package.blood).
+The installer returns the paths to `physics`, `character` and `bbox3d`.
+It does not register them in your project. Include all returned members in
+your workspace and grant `.Scheduler` on the dependencies as in the [motion consumer](../examples/physics/character/package.blood).
 The character package is optional and stays out of the default checkout
 registry. The host archive includes the helper source. The installer
 selects it only by an explicit request or dependency.
 
 Select `physical_pose` for [body and skeleton conversion](../packages/physics/rig).
 It adds animation and the Bloodshot bridge to physics. Selecting both
-`physical_pose` and `character` shares one Rapier host. The
+`physical_pose` and `character` shares one physics package. The
 [external motion check](../scripts/conformance/pose.sh) builds this
 combination without a renderer, then compares native and Chromium results.
 

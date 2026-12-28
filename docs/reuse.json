@@ -58,8 +58,8 @@
     },
     {
       "paths": ["examples/lockgate"],
-      "method": "Combine retained navigation corridors, Rapier dynamic bodies and Blood spatial audio in a caller-owned simulation.",
-      "records": ["examples/lockgate/README.md", "packages/nav/reuse.json", "backends/physics-rapier/reuse.json", "packages/audio/reuse.json"],
+      "method": "Combine retained navigation corridors, bbox3d dynamic bodies and Blood spatial audio in a caller-owned simulation.",
+      "records": ["examples/lockgate/README.md", "packages/nav/reuse.json", "packages/bbox3d/reuse.json", "packages/audio/reuse.json"],
       "benchmark": "python3 examples/lockgate/check.py",
       "limits": "Offline replay. No physical speaker or device latency measurement."
     },
@@ -72,17 +72,17 @@
     },
     {
       "paths": ["packages/bbox3d"],
-      "method": "Copy the bbox3d physics engine and change it here. It will replace Rapier.",
+      "method": "Copy the bbox3d physics engine and change it here.",
       "records": ["packages/bbox3d/reuse.json", "packages/bbox3d/LICENSE", "packages/bbox3d/THIRD-PARTY-NOTICES.md"],
       "benchmark": "examples/topple/test.sh",
-      "limits": "Not yet behind the physics package API. Topple uses it directly."
+      "limits": "The physics package wraps it for games. Topple uses it directly."
     },
     {
-      "paths": ["packages/physics", "backends/physics-rapier", "examples/physics"],
-      "method": "Review Bloodshot rigid simulation. Bind Rapier for explicit removal, queries and sensor pairs.",
-      "records": ["backends/physics-rapier/reuse.json", "backends/physics-rapier/Cargo.lock"],
+      "paths": ["packages/physics", "examples/physics"],
+      "method": "Wrap bbox3d for explicit removal, queries, sensor pairs, joints and saves.",
+      "records": ["packages/physics/README.md", "packages/bbox3d/reuse.json"],
       "benchmark": "examples/physics/verify.sh",
-      "limits": "Repeatability checks are per target."
+      "limits": "Saves are the same bytes on native and WASM in the recorded tests."
     },
     {
       "paths": ["extras/replay", "extras/action", "extras/clock", "extras/world", "tools/cli", "tools/inspector", "examples/custom-world", "examples/platformer"],

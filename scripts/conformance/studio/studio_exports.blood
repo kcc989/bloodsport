@@ -8,7 +8,7 @@ pub fn export_model(glb:[u8],atlas:[u8],mut data:[u32]) -> u32 {
 
 @export("studio_motion")
 pub fn export_motion(keys:[u8],mut rows:[f32],mut pcm:[f32]) -> u32 {
-    provide { physics.Solver } { motion(keys,mut rows,mut pcm) }
+    motion(keys,mut rows,mut pcm)
 }
 
 @export("studio_validate")

@@ -80,7 +80,7 @@ def sample(request, emit=None):
         length = scene.launch_save(ids, 2, buffer, len(buffer))
         if not 0 < length <= len(buffer):
             raise ValueError("solver rejected save")
-        return dict(snapshot="launch.1.rapier.00160001", frames=i, generation=generation,
+        return dict(snapshot="launch.1.bbox3d.1", frames=i, generation=generation,
                     scale=scale, tick=tick, held=held,
                     data=base64.b64encode(buffer.raw[:length]).decode())
 
@@ -103,7 +103,7 @@ def sample(request, emit=None):
                 pointer = [320, 200]
             if "content" in cmd:
                 data = cmd["content"]
-                schema = "launch.1.rapier.00160001" if launch else "pointer.1"
+                schema = "launch.1.bbox3d.1" if launch else "pointer.1"
                 scale = data["fields"]["scale"]
                 if (data["schema"] != "triangle.content.1" or data["snapshot"] != schema
                         or set(data["fields"]) != {"scale"} or type(scale) not in (int, float)

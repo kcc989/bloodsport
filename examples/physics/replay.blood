@@ -6,7 +6,7 @@ priv struct Scene {
     ball: physics.Body
 }
 
-priv fn setup(w: physics.World) -> Option<Scene> needs { physics.Solver } fails { std.NotFound } {
+priv fn setup(w: physics.World) -> Option<Scene> fails { std.NotFound } {
     let floor = w.add(physics.Description {
         motion: .Fixed
         shape: .Box { half: physics.Vector { x: 5.0, y: 0.5, z: 5.0 } }
@@ -31,14 +31,14 @@ priv fn setup(w: physics.World) -> Option<Scene> needs { physics.Solver } fails 
     .Some(Scene { world: w, floor, ball })
 }
 
-priv fn advance(s: Scene, i: u32) -> bool needs { physics.Solver } {
+priv fn advance(s: Scene, i: u32) -> bool {
     if i % 120 == 0 && !s.world.add_force(s.ball, physics.Vector { y: 1.0 }) { return false }
     if i % 120 == 30 && !s.world.clear_forces(s.ball) { return false }
     if i % 120 == 90 && !s.world.apply_impulse(s.ball, physics.Vector { y: 2.0 }) { return false }
     s.world.step(1.0 / 60.0, 2)
 }
 
-priv fn compare(a: physics.World, b: physics.World) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn compare(a: physics.World, b: physics.World) -> u32 fails { std.NotFound } {
     let left = setup(a)?.get()?
     let right = setup(b)?.get()?
     let begins = false
@@ -66,26 +66,24 @@ priv fn compare(a: physics.World, b: physics.World) -> u32 needs { physics.Solve
 
 @export("replay_test")
 pub fn replay_test() -> u32 {
-    provide { physics.Solver } {
-        let gravity = physics.Vector { y: -9.81 }
-        match physics.World.create(gravity) {
-            .Some(a) => {
-                let result = match physics.World.create(gravity) {
-                    .Some(b) => {
-                        let n = try { compare(a, b)? } catch { std.NotFound {} => 0u32 }
-                        if b.close() { n } else { 0u32 }
-                    }
-                    .None => 0u32
+    let gravity = physics.Vector { y: -9.81 }
+    match physics.World.create(gravity) {
+        .Some(a) => {
+            let result = match physics.World.create(gravity) {
+                .Some(b) => {
+                    let n = try { compare(a, b)? } catch { std.NotFound {} => 0u32 }
+                    if b.close() { n } else { 0u32 }
                 }
-                if !a.close() { return 0 }
-                return result
+                .None => 0u32
             }
-            .None => return 0
+            if !a.close() { return 0 }
+            return result
         }
+        .None => return 0
     }
 }
 
-priv fn verify_branch(original: Scene, copy: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn verify_branch(original: Scene, copy: physics.World) -> bool fails { std.NotFound } {
     let a = original.world
     let ball = copy.restored_body(original.ball).get()?
     let floor = copy.restored_body(original.floor).get()?
@@ -101,7 +99,7 @@ priv fn verify_branch(original: Scene, copy: physics.World) -> bool needs { phys
     true
 }
 
-priv fn branch_test(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn branch_test(w: physics.World) -> bool fails { std.NotFound } {
     let scene = setup(w)?.get()?
     for i in 0u32..80u32 {
         if !advance(scene, i) { return false }

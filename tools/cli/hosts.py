@@ -18,12 +18,12 @@ def install(source, web, physics):
     if physics:
         shutil.copy(Path(__file__).with_name("scene_hooks.txt"), web.parent / "app/inspection.blood")
         anchor = "    const events = [];"
-        replace(anchor, """    const control = register({app,adapter,target,canvas,solver,ptr,
+        replace(anchor, """    const control = register({app,adapter,target,canvas,ptr,
       clock:()=>({tick,held}), setClock:s=>{tick=s.tick; held=s.held;}});
 """ + anchor)
         replace("Math.min(8, Math.floor(debt))", "control.steps(Math.min(8, Math.floor(debt)))")
         replace("requestAnimationFrame(frame)", "control.schedule(frame)", 3)
-        snapshot = "launch.1.rapier.00160001"
+        snapshot = "launch.1.bbox3d.1"
         corpus = [dict(steps=8), dict(steps=4, key="Space"), dict(steps=1), dict(steps=6, click=True)]
     else:
         anchor = "  let pointer, request;"

@@ -11,7 +11,7 @@ import sys
 
 import hosts
 import diagnostics
-from portable_build import RUST, SOLVER, WASM, build, verify
+from portable_build import build, verify
 
 ROOT = Path(__file__).resolve().parents[2]
 HOSTS = ("graphics", "physics")
@@ -31,17 +31,9 @@ def create(folder, template, sources=ROOT):
             line for line in manifest.splitlines(True) if "common: Link" not in line))
         shutil.copy(source / "scene.blood", app)
         shutil.copy(sources / "backends/platform-web/host.js", web)
-        solver = sources / SOLVER
-        shutil.copy(solver / "reuse.json", web / "solver-reuse.json")
+        shutil.copy(sources / "packages/bbox3d/reuse.json", web / "solver-reuse.json")
         if sources != ROOT:
             shutil.copyfile(Path(__file__).with_name("portable_build.py"), folder / "build.py")
-            (folder / "rust-toolchain.toml").write_text(
-                f'[toolchain]\nchannel = "{RUST}"\nprofile = "minimal"\n')
-        else:
-            # Fresh mtimes prevent a shared Cargo target from reusing an older local bridge.
-            shutil.copytree(solver / "src", folder / "solver/src", copy_function=shutil.copyfile)
-            for file in ("Cargo.toml", "Cargo.lock", "reuse.json"):
-                shutil.copy(solver / file, folder / "solver")
     else:
         for file in ("lib.blood", "exports.blood"):
             shutil.copy(source / file, app)
@@ -55,7 +47,7 @@ def create(folder, template, sources=ROOT):
     pins = dict(line.split("=", 1) for line in (sources / "vendor/bloodshot.lock").read_text().splitlines())
     (web / "SOURCE.txt").write_text(
         f"geometry.wgsl.inc from Bloodshot src/linux at {pins['revision']}\n")
-    return (["packages/gfx"] + (["packages/input", "packages/physics"] if physics else []),
+    return (["packages/gfx"] + (["packages/input", "packages/bbox3d", "packages/physics"] if physics else []),
             dict(name=template, entry="launch" if physics else "draw", protocol=PROTOCOL,
                  module="scene" if physics else "draw", solver=physics, **hooks))
 
@@ -73,19 +65,12 @@ def doctor(config, folder=None):
     probe("blood", ["blood", "--version"], "blood 0.0.25 ")
     probe("cc", [os.getenv("BLOOD_CC", "clang"), "--version"])
     probe("wasm-ld", ["wasm-ld", "--version"])
-    if config["solver"]:
-        if "kit" in config:
-            try:
-                verify(folder, config)
-                checks["sdk"] = dict(ok=True, detail=config["kit"]["revision"])
-            except (OSError, ValueError, KeyError) as error:
-                checks["sdk"] = dict(ok=False, detail=str(error))
-        pin = RUST + " " if "kit" in config else ""
-        probe("cargo", ["cargo", "--version"], pin)
-        probe("rustc", ["rustc", "--version"], pin)
-        probe("target", ["rustc", "--print", "target-libdir", "--target", WASM])
-        if checks["target"]["ok"]:
-            checks["target"]["ok"] = any(Path(checks["target"]["detail"]).glob("libcore-*.rlib"))
+    if config["solver"] and "kit" in config:
+        try:
+            verify(folder, config)
+            checks["sdk"] = dict(ok=True, detail=config["kit"]["revision"])
+        except (OSError, ValueError, KeyError) as error:
+            checks["sdk"] = dict(ok=False, detail=str(error))
     ok = all(check["ok"] for check in checks.values())
     print(json.dumps(dict(ok=ok, tools=checks, platform=platform.system(),
                           runtime="WebGPU browser required, untested")))

@@ -35,7 +35,7 @@ async function load(file,env={}){
   instance.exports.__wasm_call_ctors?.()
   return instance.exports
 }
-const app=await load('scan',await load('solver')),ptr=app.blood_alloc(240,16)
+const app=await load('scan'),ptr=app.blood_alloc(240,16)
 function scan(mode,start,width){
   const count=app.scan_trace(mode,start,width,ptr,60)
   if(count<0)throw Error('Scan failed')

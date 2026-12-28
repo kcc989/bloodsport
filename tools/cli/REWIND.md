@@ -3,9 +3,8 @@
 Run a local developer exercise from a trusted SDK checkout. It creates a
 physics project outside the SDK, changes the application's launch speed,
 runs Blood checks and tests, and builds for Linux and the browser. It also
-tests damaged and incompatible saves. Allow time for two locked Rapier
-builds. Use the [physics setup](README.md#portable-application-starters)
-with Blood 0.0.25, LLVM 19, Rust with wasm32-unknown-unknown, Python 3.10+,
+tests damaged and incompatible saves. Use the [physics setup](README.md#portable-application-starters)
+with Blood 0.0.25, LLVM 19, Python 3.10+,
 Playwright and Chromium (`CHROMIUM` or /usr/bin/chromium). Native rewind
 uses the Linux library without a window or GPU.
 
@@ -86,6 +85,6 @@ build directory for later restores. Rebuilds can change its identity.
 For a different backend or revision, recreate a scene with the
 [physics API](../../packages/physics/README.md) and replay the input log
 using [diagnose](DIAGNOSE.md#compare-a-browser-host-with-linux). That
-comparison tests selected observations across builds. A Rapier disk save
+comparison tests selected observations across builds. A saved session
 is specific to one build and target. The CLI never falls back to replaying
 the prefix when a persisted save is incompatible.

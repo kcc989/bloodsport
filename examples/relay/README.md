@@ -11,7 +11,7 @@ Reset creates a fresh world. Sound is optional.
 
 ## Run
 
-Use the [manual prerequisites](../../docs/VALIDATION.md) for Rust WASM,
+Use the [manual prerequisites](../../docs/VALIDATION.md) for
 Blood and Chromium. This browser example does not require native
 wgpu or SDL. From the repository root run
 
@@ -21,8 +21,8 @@ examples/relay/build.sh
 python3 -m http.server 8095 --bind 127.0.0.1 --directory target/relay/web
 ```
 
-Open http://127.0.0.1:8095/ in a WebGPU browser. The build uses the Cargo
-lock for Rapier and local Blood packages. The served
+Open http://127.0.0.1:8095/ in a WebGPU browser. The build uses only
+local Blood packages. The served
 directory includes its dependencies and the locally built robot. No CDN
 or external service is needed at runtime.
 
@@ -41,7 +41,7 @@ speaker output.
   [bloodsport.nav](../../packages/nav), plans a path, then releases the mesh.
   The route strips follow those returned corners.
 - [mission.blood](mission.blood) owns the control rules and explicit 60 Hz
-  Rapier calls. It follows the path in XZ, leaving vertical velocity and
+  physics calls. It follows the path in XZ, leaving vertical velocity and
   ground contact to the solver. The red strip is an application rule.
   The robot uses a sphere for contact. A rigid transform places the skinned
   vertices at the simulated position.

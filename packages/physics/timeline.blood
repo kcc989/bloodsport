@@ -22,7 +22,7 @@ pub struct ContactFrame {
 }
 
 pub struct ContactTimeline {
-    priv owner:u32
+    priv owner:u64
     priv limits:HistoryLimits
     priv rows:Vec<ContactFrame>
     priv next:u64
@@ -31,20 +31,21 @@ pub struct ContactTimeline {
 }
 
 /// A bounded, application-owned ring. Restored worlds need a fresh timeline.
-pub fn World.timeline(w:World,limits:HistoryLimits) -> Option<ContactTimeline> needs { Solver } {
+pub fn World.timeline(w:World,limits:HistoryLimits) -> Option<ContactTimeline> {
     if limits.frames==0 || limits.frames>4096 || limits.events>65536 || limits.edges>65536
         || limits.frames.to_u64()*(limits.events+limits.edges).to_u64()>1048576
-        || World.from_host_token(w.id) is .None { return .None }
-    .Some(ContactTimeline { owner:w.id,limits:limits.clone(),rows:Vec.with_capacity<ContactFrame>(limits.frames.to_u64()),
+        || World.from_host_token(w.key) is .None { return .None }
+    .Some(ContactTimeline { owner:w.key,limits:limits.clone(),rows:Vec.with_capacity<ContactFrame>(limits.frames.to_u64()),
         next:0,last:0,evicted:0 })
 }
 
 /// Record once per successful outer step. An initial frame-zero baseline is allowed.
-pub fn ContactTimeline.record(mut t:ContactTimeline,w:World) -> Option<FrameInfo> needs { Solver } {
+pub fn ContactTimeline.record(mut t:ContactTimeline,w:World) -> Option<FrameInfo> {
     let frame = w.frame()
-    if t.owner!=w.id || (t.rows.len()!=0 && frame<=t.last) { return .None }
+    if t.owner!=w.key || (t.rows.len()!=0 && frame<=t.last) { return .None }
     let .Some(g) = w.contact_graph(GraphQuery { limit:t.limits.edges }) else { return .None }
-    let total = Solver.event(w.id,0,0)
+    let events = w.events()
+    let total = events.len().to_u32()
     let count = std.num.min<u32>(total,t.limits.events)
     let full = t.rows.len()==t.limits.frames.to_u64()
     let info = FrameInfo {
@@ -54,7 +55,7 @@ pub fn ContactTimeline.record(mut t:ContactTimeline,w:World) -> Option<FrameInfo
         missing_edges:g.total-g.edges.len().to_u32()
         evicted:if full { t.evicted+1 } else { t.evicted }
     }
-    let row = ContactFrame { info,edges:move g.edges,events:event_prefix(w,count) }
+    let row = ContactFrame { info,edges:move g.edges,events:events.slice(0,count.to_u64()) }
     if full {
         t.rows[t.next]=move row
         t.next=(t.next+1)%t.rows.len()

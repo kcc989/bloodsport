@@ -134,7 +134,7 @@ priv fn create(root: str, folder: str, template: Template) -> str needs { std.sy
     sources.sort()
     let config = with_key(starter.config.clone(), "isolated_sources", strings(sources))
     write_text(std.path.join(folder, "bloodsport.json"), "${std.json.encode_pretty(config)}\n")?
-    write_text(std.path.join(folder, ".gitignore"), ".blood/\nsolver/target/\ntarget/\n")?
+    write_text(std.path.join(folder, ".gitignore"), ".blood/\ntarget/\n")?
     config.encode()
 }
 

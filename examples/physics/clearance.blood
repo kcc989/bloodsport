@@ -6,7 +6,7 @@ priv fn probe_shape() -> physics.Shape {
 }
 
 priv fn check_motion(w:physics.World,c:physics.Collider,moving:physics.Body,sensor:physics.Body,p:physics.ShapePlan)
-    -> bool needs { physics.Solver } fails { std.NotFound } {
+    -> bool fails { std.NotFound } {
     let solids = physics.Clearance { filter:physics.Filter { sensors:false } }
     if w.shape_clear(p,solids)!=.Some(true) || w.shape_clear(p,physics.Clearance {})!=.Some(false) { return false }
     let mass = w.mass(c.owner()).get()?
@@ -25,7 +25,7 @@ priv fn check_motion(w:physics.World,c:physics.Collider,moving:physics.Body,sens
         && w.replace_if_clear(p,solids) is .None
 }
 
-priv fn moving_clearance(w:physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn moving_clearance(w:physics.World) -> bool fails { std.NotFound } {
     let b = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.2 } }).get()?
     let c = w.add_collider(b,physics.Attachment { shape:.Ball { radius:0.01 },
         offset:physics.Vector { x:0.25 },rotation:physics.Rotation { x:0.0,y:0.0,z:0.70710677,w:0.70710677 } }).get()?
@@ -59,7 +59,7 @@ priv fn moving_clearance(w:physics.World) -> bool needs { physics.Solver } fails
         && w.shape_clear(plan,physics.Clearance {}) is .None
 }
 
-priv fn crowd_clearance(w:physics.World,n:u32,batched:bool) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn crowd_clearance(w:physics.World,n:u32,batched:bool) -> bool fails { std.NotFound } {
     let shape = w.store_shape(.Ball { radius:0.4 }).get()?
     let plans = Vec.with_capacity<physics.ShapePlan>(n.to_u64())
     for i in 0u32..n {
@@ -86,14 +86,12 @@ priv fn crowd_clearance(w:physics.World,n:u32,batched:bool) -> bool needs { phys
 @export("clearance_check")
 pub fn clearance_check(n:u32,mode:u32) -> u32 {
     if n>4096 || mode>1 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let ok = try {
-                if n==0 { moving_clearance(w)? } else { crowd_clearance(w,n,mode==1)? }
-            } catch { _ => false }
-            if !w.close() || !ok { return 0 }
-            1u32
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let ok = try {
+            if n==0 { moving_clearance(w)? } else { crowd_clearance(w,n,mode==1)? }
+        } catch { _ => false }
+        if !w.close() || !ok { return 0 }
+        1u32
+    } catch { _ => 0u32 }
 }

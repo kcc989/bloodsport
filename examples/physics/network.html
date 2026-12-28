@@ -28,7 +28,7 @@ th{position:sticky;top:0;background:#16232d}
 <label>Edge limit <select id="limit"><option>16</option><option>64</option><option selected>128</option></select></label>
 <button id="reset">All colliders</button></nav>
 <section>
-<figure><canvas width="1248" height="900" aria-label="Front projection of Rapier wireframes and sampled contact normals"></canvas>
+<figure><canvas width="1248" height="900" aria-label="Front projection of collider wireframes and sampled contact normals"></canvas>
 <div class="legend"><span style="color:#ffbc71">↑ Contact normal</span><span style="color:#c19aff">▧ Sensor</span><span style="color:#74e6ce">■ Selected</span></div>
 </figure>
 <aside>
@@ -46,7 +46,7 @@ async function load(name,env={}){
   instance.exports.__wasm_call_ctors?.()
   return instance.exports
 }
-const app=await load('drop',await load('solver')),world=app.network_open(),ptr=app.blood_alloc(12000*4,16)
+const app=await load('drop'),world=app.network_open(),ptr=app.blood_alloc(12000*4,16)
 const $=id=>document.getElementById(id),canvas=document.querySelector('canvas'),g=canvas.getContext('2d')
 const X=x=>36+98*x,Y=y=>824-98*y
 function dump(limit,sensors,focus){

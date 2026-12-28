@@ -129,8 +129,8 @@ def exercise(call, start, complete, keep):
     assert ends == (0 if keep else 4*CYCLES-1), ends
     print("retain" if keep else "replace", "ticks", len(trace), "floor keys", len(keys),
           "mesh keys", len(meshes), "resting removal events", ends)
-    assert first[0] > .99 and first[19] < .5 and min(first) < .24
-    assert all(.15 < h <= 1 for h in first) and abs(first[-1] - .25) < .003
+    assert first[0] > .99 and first[19] < .5 and min(first) < .251
+    assert all(.249 < h <= 1 for h in first) and abs(first[-1] - .25) < .003
     return trace
 
 

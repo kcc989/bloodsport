@@ -6,8 +6,7 @@ async function load(file, imports = {}) {
   instance.exports.__wasm_call_ctors?.();
   return instance.exports;
 }
-const solver = await load("solver.wasm");
-const app = await load("scene.wasm", {env:solver});
+const app = await load("scene.wasm");
 assert.equal(app.launch_version(), 65536);
 const ptr = app.blood_alloc(80, 16);
 assert(ptr);

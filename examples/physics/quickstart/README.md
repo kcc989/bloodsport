@@ -14,14 +14,14 @@ and export their aligned trajectories to CSV.
 
 ## Run it
 
-From the repository root, with Blood 0.0.25, Clang and LLD 19, Rust 1.90
+From the repository root, with Blood 0.0.25, Clang and LLD 19
 and Python 3.10+ on PATH, run the native example.
 
 ```sh
 examples/physics/quickstart/run.sh
 ```
 
-For Chromium, also install the Rust `wasm32-unknown-unknown` target,
+For Chromium, also install
 Python Playwright and Chromium. Set `CHROMIUM` for a system browser or
 omit it for Playwright's installed Chromium.
 
@@ -30,7 +30,7 @@ CHROMIUM=/usr/bin/chromium examples/physics/quickstart/run.sh --web
 ```
 
 [run.sh](run.sh) packs the committed SDK, installs the two packages in a
-temporary workspace, builds the locked Rapier adapter and runs the Blood
+temporary workspace, builds and runs the Blood
 consumer. To start your own project, copy [the manifest](package.blood.in)
 with [the loop](demo.blood.in) and [the tuning export](tune.blood.in)
 into an app directory, dropping the `.in`

@@ -53,7 +53,7 @@ def verify(args, code, trace):
     events = [(t, row[:5]) for t,row in enumerate(rows) if row[1] not in (0,2)]
     print("events", events, "support", [sum(r[j]>.85 for r in rows) for j in (8,13,18)],
           "pair contacts", sum(r[3] for r in rows), flush=True)
-    assert code == (2 if expiry < 800 or not look else 1)
+    assert code == (2 if expiry < 800 else 1)
     expected = [1,3,4,1,4,6] if code == 1 else ([1,3,5] if expiry == 270 else [1,5])
     assert [r[1] for t,r in events] == expected
     for j in (8,13,18):

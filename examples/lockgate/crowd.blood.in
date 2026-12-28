@@ -2,13 +2,13 @@
 /// Shared intake benchmark. Exit sensors retire bodies before the link.
 /// Caller selects population and the mix between route and avoidance velocities.
 @export("lockgate_crowd")
-pub fn crowd(count:u32,substeps:u32,blend:f32,mut stats:[f32]) -> bool needs { physics.Solver } {
+pub fn crowd(count:u32,substeps:u32,blend:f32,mut stats:[f32]) -> bool {
     simulate_crowd(count,substeps,blend,0,.None,0,mut stats)
 }
 
 /// Interval between waves of four, in 40 ms simulation steps.
 @export("lockgate_bridge")
-pub fn bridge_run(count:u32,substeps:u32,blend:f32,interval:u32,mut stats:[f32]) -> bool needs { physics.Solver } {
+pub fn bridge_run(count:u32,substeps:u32,blend:f32,interval:u32,mut stats:[f32]) -> bool {
     if interval<4 || interval>40 { return false }
     simulate_crowd(count,substeps,blend,interval.to_u64(),.None,0,mut stats)
 }
@@ -16,19 +16,19 @@ pub fn bridge_run(count:u32,substeps:u32,blend:f32,interval:u32,mut stats:[f32])
 /// Stop admissions at step 200. Drain all previously admitted crossings,
 /// retire the old mesh at step 340, then replan against link 72.
 @export("lockgate_recover")
-pub fn recover(count:u32,bonus:u32,mut stats:[f32]) -> bool needs { physics.Solver } {
+pub fn recover(count:u32,bonus:u32,mut stats:[f32]) -> bool {
     if bonus>100 || stats.len()!=33 { return false }
     simulate_crowd(count,8,0.45,4,.Some(bonus.to_u64()),0,mut stats)
 }
 
 /// Same scenario as recovery. Policy changes only after the mesh swap.
 @export("lockgate_dispatch")
-pub fn dispatch(count:u32,bonus:u32,mode:u32,mut stats:[f32]) -> bool needs { physics.Solver } {
+pub fn dispatch(count:u32,bonus:u32,mode:u32,mut stats:[f32]) -> bool {
     if bonus>100 || mode>1 || stats.len()!=33 { return false }
     simulate_crowd(count,8,0.45,4,.Some(bonus.to_u64()),mode,mut stats)
 }
 
-priv fn simulate_crowd(count:u32,substeps:u32,blend:f32,interval:u64,recovery:Option<u64>,mode:u32,mut stats:[f32]) -> bool needs { physics.Solver } {
+priv fn simulate_crowd(count:u32,substeps:u32,blend:f32,interval:u64,recovery:Option<u64>,mode:u32,mut stats:[f32]) -> bool {
     let recovering=recovery is .Some
     let bonus=recovery ?? 0
     let crossing=interval!=0
@@ -127,6 +127,8 @@ priv fn simulate_crowd(count:u32,substeps:u32,blend:f32,interval:u64,recovery:Op
                 motion:.Dynamic,position:physics.Vector {x,y:if crossing {0.16} else {0.5},z},
                 shape:.Ball {radius:0.15},material:physics.Material {friction:0.0}
             }) else { return false }
+            // Without gravity and a floor, a crowd that is pressed together would leave its plane.
+            if !crossing && !world.set_locks(body,physics.AxisLocks {y:true}) { return false }
             bodies.push(body)
             lane[i]=routes.paths.len()
             if !plan(mut routes,at(x,z),at(22.0,5.0)) { return false }
@@ -155,7 +157,7 @@ priv fn simulate_crowd(count:u32,substeps:u32,blend:f32,interval:u64,recovery:Op
             min_y=std.num.min(min_y,p.y)
             y[i]=p.y
             vy[i]=v.y
-            if crossing && world.pair(bodies[i],span)==.Contact {
+            if crossing && struck(world,bodies[i],span) {
                 if phase[i]!=1 { return false }
                 support[i]=true
                 on_span+=1
@@ -197,13 +199,13 @@ priv fn simulate_crowd(count:u32,substeps:u32,blend:f32,interval:u64,recovery:Op
                         let score=joined[i]+(if i%5==0 {0u64} else {bonus})
                         if !shut {
                             if d<best { best=d; closest=i }
-                            if (fast && p.x>=12.4 && d<=0.4) || (!fast && p.x>=12.02 && d<=0.95) {
+                            if (fast && p.x>=12.15 && d<=0.8) || (!fast && p.x>=12.02 && d<=0.95) {
                                 if score<rank { rank=score; next=i }
                                 if joined[i]<oldest { oldest=joined[i]; senior=i }
                             }
                         }
                     } else if d<best { best=d; next=i }
-                    target=at(if recovering && !fast {12.1} else {12.5},p.z)
+                    target=at(if recovering && !fast {12.1} else if recovering {12.3} else {12.5},p.z)
                 }
                 if crossing && phase[i]==0 && ticket==i && d<0.035 {
                     if recovering {

@@ -103,7 +103,7 @@ no security sandbox. There is no server or remote execution endpoint.
 ## Compare fresh and checkpointed exploration
 
 Use a trusted Linux development environment with the [native physics tools](REWIND.md).
-These commands build a Blood application and Rapier library. They exercise the
+These commands build a Blood application with physics. They exercise the
 native physics ABI without a window or GPU. No browser or server is needed.
 
 ```sh
@@ -141,7 +141,7 @@ The runner stores opaque saves per attempted path for one policy and seed.
 For a physics project it verifies the digest over path, registration, binary,
 driver and save bytes before reuse. A child restores the parent and executes one command. Each
 cached envelope is limited to 2 MiB and the run to 16 MiB of encoded saves.
-Rapier bytes are limited to 1 MiB. The stdio adapter checks restored state
+Physics bytes are limited to 1 MiB. The stdio adapter checks restored state
 hashes. The solver checks its own save format and integrity. Rejecting a save
 aborts the run. This cache never imports a save from an evidence folder. A
 separate full replay from initialization checks the selected public history

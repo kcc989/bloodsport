@@ -128,7 +128,7 @@ priv fn reuse_contact(mut w: World, id: i32, will_solve: bool) {
         if will_solve { flags = flags | SIM_RECYCLED } else {
             let a = w.bodies[w.contacts[at].edges[0].body.to_u64()]
             let b = w.bodies[w.contacts[at].edges[1].body.to_u64()]
-            update_recycled_manifolds(w.contact_surfaces[at], w.contact_sims[at], mut w.manifolds,
+            update_recycled_manifolds(w.contact_surfaces[at], w.contact_sims[at], w.round_shapes, mut w.manifolds,
                 w.sets[a.set_index.to_u64()].sims[a.local_index.to_u64()], w.sets[b.set_index.to_u64()].sims[b.local_index.to_u64()])
         }
     }

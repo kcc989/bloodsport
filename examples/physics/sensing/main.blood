@@ -22,7 +22,7 @@ priv fn moving_key(policy:Policy, c:sensing.Crossing) -> Option<u32> {
 }
 
 priv fn run(w:physics.World, mode:u32, span:bs_action.Window, mut out:[f32]) -> u32
-    needs { physics.Solver } fails { std.NotFound,sensing.ScanError } {
+    fails { std.NotFound,sensing.ScanError } {
     let planes = Vec.with_capacity<physics.Collider>(4)
     let shape = physics.Shape.Box { half:physics.Vector { x:0.01,y:1.0,z:1.0 } }
     for x in [1.0f32,4.0f32] {
@@ -79,15 +79,13 @@ priv fn run(w:physics.World, mode:u32, span:bs_action.Window, mut out:[f32]) -> 
 @export("scan_trace")
 pub fn scan_trace(mode:u32,start:u32,duration:u32,mut out:[f32]) -> i32 {
     if out.len()!=60 || mode>3 || start>12 || duration>12 { return -1 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let span = bs_action.Window { start:start.to_u64(),duration:duration.to_u64() }
-            let count = try { run(w,mode,span,mut out)?.to_i32() } catch { _ => -1i32 }
-            if !w.close() { return -1 }
-            count
-        } catch { _ => -1i32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let span = bs_action.Window { start:start.to_u64(),duration:duration.to_u64() }
+        let count = try { run(w,mode,span,mut out)?.to_i32() } catch { _ => -1i32 }
+        if !w.close() { return -1 }
+        count
+    } catch { _ => -1i32 }
 }
 
 pub fn main() {

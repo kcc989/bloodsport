@@ -1,56 +1,126 @@
 namespace physics
 
+@derive(Copy)
 pub struct Dynamics {
-    pub linear_damping:f32 = 0.0
-    pub angular_damping:f32 = 0.0
-    pub gravity_scale:f32 = 1.0
+    pub linear_damping: f32 = 0.0
+    pub angular_damping: f32 = 0.0
+    pub gravity_scale: f32 = 1.0
 }
 
+@derive(Copy)
 pub struct Loads {
-    pub force:Vector
-    pub torque:Vector
+    pub force: Vector
+    pub torque: Vector
 }
 
-pub fn World.set_dynamics(w:World,b:Body,d:Dynamics) -> bool needs { Solver } {
-    Solver.dynamics(w.id,b.id,d.linear_damping,d.angular_damping,d.gravity_scale)!=0
+pub fn World.set_dynamics(w: World, b: Body, d: Dynamics) -> bool {
+    w.edit({ mut s =>
+        let .Some(i) = s.dynamic_row(b) else { return false }
+        if !finite_position(Vector { x: d.linear_damping, y: d.angular_damping, z: d.gravity_scale }) || d.linear_damping < 0.0 || d.angular_damping < 0.0 { return false }
+        let id = s.bodies[i].engine
+        s.wake(i)
+        let done = try {
+            s.engine.set_linear_damping(id, d.linear_damping)?
+            s.engine.set_angular_damping(id, d.angular_damping)?
+            s.engine.set_gravity_scale(id, d.gravity_scale)?
+        }
+        done.is_ok()
+    })
 }
 
-pub fn World.dynamics(w:World,b:Body) -> Option<Dynamics> needs { Solver } {
-    let d = read_vector(w,b,30)
-    let .Some(v) = d else { return .None }
-    .Some(Dynamics { linear_damping:v.x,angular_damping:v.y,gravity_scale:v.z })
+pub fn World.dynamics(w: World, b: Body) -> Option<Dynamics> {
+    w.look({ s =>
+        let .Some(i) = s.dynamic_row(b) else { return .None }
+        let id = s.bodies[i].engine
+        let read = try {
+            Dynamics {
+                linear_damping: s.engine.body_linear_damping(id)?, angular_damping: s.engine.body_angular_damping(id)?,
+                gravity_scale: s.engine.body_gravity_scale(id)?,
+            }
+        }
+        read.ok()
+    })
 }
 
 /// World radians per second for dynamic and velocity-kinematic bodies.
-pub fn World.set_angular_velocity(w:World,b:Body,v:Vector) -> bool needs { Solver } {
-    Solver.angular_velocity(w.id,b.id,v.x,v.y,v.z)!=0
+pub fn World.set_angular_velocity(w: World, b: Body, v: Vector) -> bool {
+    w.edit({ mut s =>
+        let .Some(i) = s.body_row(b) else { return false }
+        if !finite_position(v) || s.bodies[i].motion == .Fixed || s.bodies[i].motion == .PositionKinematic { return false }
+        s.wake(i)
+        (try { s.engine.set_angular_velocity(s.bodies[i].engine, vec3(v))? }).is_ok()
+    })
+}
+
+/// What a push does to a dynamic body.
+@derive(Copy, Eq)
+priv enum Push { Force, Impulse, Torque, TorqueImpulse }
+
+fn Sim.push(mut s: Sim, b: Body, kind: Push, v: Vector) -> bool {
+    let .Some(i) = s.dynamic_row(b) else { return false }
+    if !finite_position(v) { return false }
+    let id = s.bodies[i].engine
+    s.wake(i)
+    match kind {
+        .Force => {
+            s.bodies[i].force = s.bodies[i].force.add(vec3(v))
+            s.note_load(i)
+            true
+        }
+        .Torque => {
+            s.bodies[i].torque = s.bodies[i].torque.add(vec3(v))
+            s.note_load(i)
+            true
+        }
+        .Impulse => (try { s.engine.apply_linear_impulse_to_center(id, vec3(v), true)? }).is_ok()
+        .TorqueImpulse => (try { s.engine.apply_angular_impulse(id, vec3(v), true)? }).is_ok()
+    }
+}
+
+/// Keeps a body in the list of those with a load as long as it has one.
+fn Sim.note_load(mut s: Sim, i: u64) {
+    let id = s.bodies[i].id
+    if s.bodies[i].force == bbox3d.Vec3.ZERO && s.bodies[i].torque == bbox3d.Vec3.ZERO { drop_id(mut s.loaded, id) } else { note_id(mut s.loaded, id) }
+}
+
+fn Sim.clear_loads(mut s: Sim, b: Body, force: bool, torque: bool) -> bool {
+    let .Some(i) = s.dynamic_row(b) else { return false }
+    if force { s.bodies[i].force = bbox3d.Vec3.ZERO }
+    if torque { s.bodies[i].torque = bbox3d.Vec3.ZERO }
+    s.note_load(i)
+    s.wake(i)
+    true
 }
 
 /// Evaluate (point - center of mass) cross force once, in world coordinates.
-pub fn World.add_force_at(w:World,b:Body,force:Vector,point:Vector) -> bool needs { Solver } {
-    Solver.force_at(w.id,b.id,force.x,force.y,force.z,point.x,point.y,point.z)!=0
+pub fn World.add_force_at(w: World, b: Body, force: Vector, point: Vector) -> bool {
+    w.edit({ mut s =>
+        let .Some(i) = s.dynamic_row(b) else { return false }
+        if !finite_position(force) || !finite_position(point) { return false }
+        let turn = place(point).sub(s.center_of(i)).cross(vec3(force))
+        s.bodies[i].force = s.bodies[i].force.add(vec3(force))
+        s.bodies[i].torque = s.bodies[i].torque.add(turn)
+        s.note_load(i)
+        s.wake(i)
+        true
+    })
 }
 
-pub fn World.add_torque(w:World,b:Body,torque:Vector) -> bool needs { Solver } {
-    Solver.push(w.id,b.id,4,torque.x,torque.y,torque.z)!=0
-}
+pub fn World.add_torque(w: World, b: Body, torque: Vector) -> bool { w.edit({ mut s => s.push(b, .Torque, torque) }) }
 
-pub fn World.clear_torques(w:World,b:Body) -> bool needs { Solver } {
-    Solver.push(w.id,b.id,5,0.0,0.0,0.0)!=0
-}
+pub fn World.clear_torques(w: World, b: Body) -> bool { w.edit({ mut s => s.clear_loads(b, false, true) }) }
 
-pub fn World.clear_loads(w:World,b:Body) -> bool needs { Solver } {
-    Solver.push(w.id,b.id,6,0.0,0.0,0.0)!=0
-}
+pub fn World.clear_loads(w: World, b: Body) -> bool { w.edit({ mut s => s.clear_loads(b, true, true) }) }
 
 /// Persistent user loads only, excluding gravity, contacts and impulses.
-pub fn World.loads(w:World,b:Body) -> Option<Loads> needs { Solver } {
-    let .Some(force) = read_vector(w,b,24) else { return .None }
-    let .Some(torque) = read_vector(w,b,27) else { return .None }
-    .Some(Loads { force,torque })
+pub fn World.loads(w: World, b: Body) -> Option<Loads> {
+    w.look({ s =>
+        let .Some(i) = s.dynamic_row(b) else { return .None }
+        .Some(Loads { force: vector(s.bodies[i].force), torque: vector(s.bodies[i].torque) })
+    })
 }
 
 /// Current world-space center of mass, including attached colliders.
-pub fn World.center_of_mass(w:World,b:Body) -> Option<Vector> needs { Solver } {
-    read_vector(w,b,33)
+pub fn World.center_of_mass(w: World, b: Body) -> Option<Vector> {
+    w.look({ s => match s.body_row(b) { .Some(i) => .Some(point_of(s.center_of(i))), .None => .None } })
 }

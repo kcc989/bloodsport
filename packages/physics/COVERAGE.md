@@ -1,20 +1,19 @@
 # Physics coverage and remaining gaps
 
 This maps the [portable physics requirements](../../docs/SPEC.md#portable-physics-api)
-to Rapier 0.22.0 with enhanced determinism on x86-64 Linux and browser WASM.
-The [backend audit](../../backends/physics-rapier/reuse.json) records the
-source selection. No second backend has been tested for API or solver parity.
+to [bbox3d](../bbox3d/README.md) on x86-64 Linux and browser WASM.
+The package has one engine.
 
 Run `examples/physics/verify.sh --web` and then
 `python3 examples/physics/browser_test.py` from the repository root.
-The first command builds an isolated two-package Blood consumer and tests
+The first command builds an isolated Blood consumer and tests
 the native backend and WASM. The second uses Playwright and Chromium.
 Fixture filenames below refer to [examples/physics](../../examples/physics).
 [Package tests](tests.blood) cover additional invalid inputs and lifetimes.
 
 | Area | Implemented and exercised | Boundary or remaining gap |
 | --- | --- | --- |
-| World and clock | Gravity, solver settings, explicit substeps, activation and CCD in `rig.blood` and `trajectory.blood` | A world belongs to one solver instance and thread. Applications choose the schedule and close the world. CCD has a bounded subdivision budget. |
+| World and clock | Gravity, solver settings, explicit substeps, activation and CCD in `rig.blood` and `trajectory.blood` | A world belongs to one thread. Applications choose the schedule and close the world. |
 | Bodies and motion | Fixed, velocity and position kinematics, dynamics, impulses, mass properties, axis locks, damping, gravity scale, persistent forces and torque in `trajectory.blood`, `disk.blood` and package tests | A point force accumulates a world torque once. Applications must recompute moving lever arms. Body origin can differ from center of mass. |
 | Geometry and materials | Primitives, convex hull, indexed mesh, heightfield, stored convex compounds with linear casts in `compound.blood`, and multiple colliders with local transforms and live mass and shape replacement in `reshape.blood`, `ballast.blood`, `geometry.blood` and package tests | Use separate colliders for independent groups, sensors or materials. Shared geometry handles are world-local. |
 | Constraints | Fixed, spherical, hinge, slider, radial spring and rope joints, runtime inspection and removal in `rig.blood` and `sandbox.blood` | Single-axis limits and motors apply to hinges and sliders. No general six-axis joint configuration. |

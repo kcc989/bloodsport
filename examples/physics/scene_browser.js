@@ -9,7 +9,7 @@ async () => {
         instance.exports.__wasm_call_ctors?.();
         return instance.exports;
     }
-    const app = await load('drop.wasm', await load('solver.wasm'));
+    const app = await load('drop.wasm');
     const replay = await bytes("query.bin");
     const n = replay.length / 12;
     if (!Number.isInteger(n) || n !== 3696) throw Error("query packet length");
@@ -77,7 +77,7 @@ async () => {
             instance.exports.__wasm_call_ctors?.();
             return instance.exports;
         };
-        const app=await instantiate("drop.wasm",await instantiate("solver.wasm"));
+        const app=await instantiate("drop.wasm");
         const ptr=app.blood_alloc(3840,16);
         for (let i=0; i<12; i++) {
             if (!ptr || app.table_run(tilt,ptr,960)!==120) throw Error("worker lifecycle");

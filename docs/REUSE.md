@@ -50,13 +50,9 @@ copyright, license and applicable notice files when reusing those sources.
 Resolve the license for new project code with its owners before publishing
 a package. Recheck obligations for each linked binary, shader and web bundle.
 
-[Locked dependency declarations](DEPENDENCIES.md) cover Cargo
-including transitive packages. These are metadata checks, not a legal
-clearance or a complete inventory of the host operating system. In particular
-`unicode-ident` also declares Unicode-3.0. Compilers, browser, GPU driver,
-Playwright and Pillow are external development tools. See the
-[verified versions](VALIDATION.md). The kit excludes compiled code and Cargo
-artifacts.
+The repository has no registry packages to lock. Compilers, browser, GPU
+driver, Playwright and Pillow are external development tools. See the
+[verified versions](VALIDATION.md). The kit excludes compiled code.
 
 The separate [asset inspection example](../examples/assets/README.md)
 fetches the Khronos BoxTextured (Cesium, CC BY 4.0, logo trademark terms)
@@ -73,7 +69,7 @@ stay outside the Git tree and source kit.
 | Platform, input and headless | Bloodshot viewer conventions informed the event boundary. No viewer runtime. Native SDL2 2.32.4 (Zlib), browser DOM or scripted host. | [Inspected paths, ABI and timing](../examples/platform-only/reuse.json) |
 | Navigation | [bnav](https://github.com/Joseluk/bnav) (MIT), a Blood port of Recast, Detour and DetourCrowd (Zlib). Copied into the repository and changed here. | [Source and changes](../packages/bnav/reuse.json), [license](../packages/bnav/LICENSE), [notices](../packages/bnav/THIRD-PARTY-NOTICES.md), [measurements](../packages/nav/reuse.json) |
 | bbox3d | [bbox3d](https://github.com/Joseluk/bbox3d) (MIT), a Blood rework of Box3D (MIT). Copied into the repository to be changed here. | [Source and changes](../packages/bbox3d/reuse.json), [license](../packages/bbox3d/LICENSE), [notices](../packages/bbox3d/THIRD-PARTY-NOTICES.md) |
-| Physics | Reviewed Bloodshot rigid simulation. Rapier 3D 0.22.0 (Apache-2.0) supplies missing queries and body management through local bindings. | [Source review and timings](../backends/physics-rapier/reuse.json), [lock](../backends/physics-rapier/Cargo.lock) |
+| Physics | The packages/bbox3d engine above, behind the API for games. | [Package](../packages/physics/README.md), [engine changes](../packages/bbox3d/reuse.json) |
 | Replay, CLI and inspector | Replay hash adapted from Bloodshot `src/host/capture/frame_hash.blood` (MIT). New local tracing, template and inspection code. | [License copy](../extras/replay/LICENSE.bloodshot), [source digest and CLI measurements](../tools/cli/README.md) |
 | Applications and helpers | Local clock, world and action helpers are optional. Fixtures use generated geometry, procedural sound and captures of local tests. The optional [KayKit Adventurers Knight](../examples/rig-view/CHARACTER.md) is CC0-1.0, verified by hash and excluded from the kit. Relay combines the adapters above. | [Relay](../examples/relay/README.md), [interactive platform](../examples/interactive-platform/reuse.json), [application checks](VALIDATION.md) |
 
@@ -82,14 +78,12 @@ The default check verifies the vendored tree, rig excerpts, three
 [Blood 427981f](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/audio)
 also supplies the adjusted ring namespace and automation functions.
 See its [license](../vendor/blood/LICENSE) and [notices](../vendor/blood/THIRD-PARTY-NOTICES.md).
-To verify the latter two against hashed upstream downloads, and to check
-locked dependency declarations using Cargo, run from the root in Bash
+To verify the latter two against hashed upstream downloads, run from the root in Bash
 
 ```sh
 set -eo pipefail
 packages/audio/extract-ring.sh | cmp - packages/audio/ring.blood
 packages/audio/extract-curve.sh | cmp - packages/audio/curve.blood
-python3 scripts/licenses.py | cmp - docs/DEPENDENCIES.md
 ```
 
 ## Reproduction

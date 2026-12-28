@@ -1,16 +1,14 @@
 namespace drop_demo
 
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {
-    provide { physics.Solver } {
-        measure(50)?
-        measure(500)?
-        measure(4096)?
-        measure_mixed()?
-        measure_actors()?
-    }
+    measure(50)?
+    measure(500)?
+    measure(4096)?
+    measure_mixed()?
+    measure_actors()?
 }
 
-priv fn measure(n: u64) needs { physics.Solver, std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {
+priv fn measure(n: u64) needs { std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {
     let w = physics.World.create(physics.Vector { y: -9.81 }).get()?
     let bodies = setup_scene(w, n)?
     let samples = Vec.with_capacity<u64>(60)
@@ -35,7 +33,7 @@ priv fn measure(n: u64) needs { physics.Solver, std.sys.Stdio } fails { std.sys.
     }
 }
 
-priv fn measure_mixed() needs { physics.Solver, std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {
+priv fn measure_mixed() needs { std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {
     let w = physics.World.create(physics.Vector { y: -9.81 }).get()?
     let scene = make_mixed(w)?
     let samples = Vec.with_capacity<u64>(60)
@@ -52,7 +50,7 @@ priv fn measure_mixed() needs { physics.Solver, std.sys.Stdio } fails { std.sys.
     }
 }
 
-priv fn measure_actors() needs { physics.Solver, std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {
+priv fn measure_actors() needs { std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {
     let w = physics.World.create(physics.Vector { y: -9.81 }).get()?
     let scene = make_actors(w)?
     let samples = Vec.with_capacity<u64>(60)

@@ -1,0 +1,324 @@
+/// What a collider is made of. The engine has balls, capsules, hulls and meshes, and a collider here can be many of them: its parts have one identity.
+namespace physics
+
+priv const MOST_HULL_POINTS: u64 = 128
+
+priv fn vec3(v: Vector) -> bbox3d.Vec3 { bbox3d.Vec3 { x: v.x, y: v.y, z: v.z } }
+priv fn vector(v: bbox3d.Vec3) -> Vector { Vector { x: v.x, y: v.y, z: v.z } }
+priv fn place(v: Vector) -> bbox3d.Pos { bbox3d.Pos { x: v.x, y: v.y, z: v.z } }
+priv fn point_of(p: bbox3d.Pos) -> Vector { Vector { x: p.x, y: p.y, z: p.z } }
+priv fn rotation_of(q: bbox3d.Quat) -> Rotation { Rotation { x: q.v.x, y: q.v.y, z: q.v.z, w: q.s } }
+
+/// A rotation with a length of one, or nothing if it has almost none.
+priv fn unit_rotation(q: Rotation) -> Option<bbox3d.Quat> {
+    let n = std.f32.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w)
+    if !(n > 0.00000001) || !std.f32.is_finite(n) { return .None }
+    // One that is as good as it gets stays as it is, so that a pose that was read can be put back.
+    if std.f32.abs(n - 1.0) <= 0.0000003 { return .Some(bbox3d.Quat.new(q.x, q.y, q.z, q.w)) }
+    .Some(bbox3d.Quat.new(q.x / n, q.y / n, q.z / n, q.w / n))
+}
+
+/// A turn about a unit axis. The engine is quicker at this and less exact.
+priv fn turn_about(axis: bbox3d.Vec3, angle: f32) -> bbox3d.Quat {
+    bbox3d.Quat { v: axis.scale(std.f32.sin(0.5 * angle)), s: std.f32.cos(0.5 * angle) }
+}
+
+/// The turn that a spin makes in the time of one.
+priv fn turn_of(spin: bbox3d.Vec3) -> bbox3d.Quat {
+    let angle = spin.length()
+    if !(angle > 0.0) { return bbox3d.Quat.IDENTITY }
+    turn_about(spin.scale(1.0 / angle), angle)
+}
+
+priv fn is_plain(t: bbox3d.Transform) -> bool { t == bbox3d.Transform.IDENTITY }
+
+pub enum Piece {
+    Ball { center: bbox3d.Vec3, radius: f32 }
+    Capsule { capsule: bbox3d.Capsule }
+    Hull { hull: bbox3d.Hull }
+    Mesh { mesh: bbox3d.Mesh }
+}
+
+pub struct Form {
+    kind: ShapeKind = .Ball
+    /// In the order of the parts of a compound.
+    pieces: Vec<Piece> = []
+    /// At a density of one. A mesh has none.
+    unit: bbox3d.MassData = bbox3d.MassData {}
+}
+
+priv fn one_piece(kind: ShapeKind, move piece: Piece) -> Form {
+    let unit = piece.mass()
+    let pieces: Vec<Piece> = []
+    pieces.push(move piece)
+    Form { kind, pieces: move pieces, unit }
+}
+
+fn Piece.mass(p: Piece) -> bbox3d.MassData {
+    match p {
+        .Ball { center, radius } => bbox3d.Sphere.mass(bbox3d.Sphere { center, radius }, 1.0)
+        .Capsule { capsule } => capsule.mass(1.0)
+        .Hull { hull } => hull.mass(1.0)
+        .Mesh { .. } => bbox3d.MassData {}
+    }
+}
+
+fn Piece.is_convex(p: Piece) -> bool { !(p is .Mesh { .. }) }
+
+fn Piece.placed(p: Piece, at: bbox3d.Transform) -> Option<Piece> {
+    if is_plain(at) { return .Some(p.clone()) }
+    match p {
+        .Ball { center, radius } => .Some(.Ball { center: at.point(center), radius })
+        .Capsule { capsule } => .Some(.Capsule { capsule: bbox3d.Capsule {
+            center1: at.point(capsule.center1), center2: at.point(capsule.center2), radius: capsule.radius } })
+        .Hull { hull } => match hull.transformed(at, bbox3d.Vec3.ONE) { .Some(h) => .Some(.Hull { hull: h }), .None => .None }
+        .Mesh { mesh } => match mesh.moved(at, bbox3d.Vec3.ONE) { .Some(m) => .Some(.Mesh { mesh: m }), .None => .None }
+    }
+}
+
+fn Piece.bounds(p: Piece, at: bbox3d.Transform) -> bbox3d.AABB {
+    match p {
+        .Ball { center, radius } => bbox3d.AABB.from_points([at.point(center)], radius)
+        .Capsule { capsule } => bbox3d.AABB.from_points([at.point(capsule.center1), at.point(capsule.center2)], capsule.radius)
+        .Hull { hull } => {
+            let box = bbox3d.AABB.EMPTY
+            for p in hull.points { box = box.add_point(at.point(p)) }
+            box
+        }
+        .Mesh { mesh } => {
+            let box = bbox3d.AABB.EMPTY
+            for v in mesh.vertices { box = box.add_point(at.point(v)) }
+            box
+        }
+    }
+}
+
+fn Form.bounds(f: Form, at: bbox3d.Transform) -> bbox3d.AABB {
+    let box = f.pieces[0].bounds(at)
+    for i in 1..f.pieces.len() { box = box.union(f.pieces[i].bounds(at)) }
+    box
+}
+
+fn Form.is_terrain(f: Form) -> bool { f.kind == .Mesh || f.kind == .Heightfield }
+
+priv fn capsule_piece(center: bbox3d.Vec3, turn: bbox3d.Quat, radius: f32, half: f32) -> Piece {
+    let up = turn.rotate(bbox3d.Vec3 { x: 0.0, y: half, z: 0.0 })
+    .Capsule { capsule: bbox3d.Capsule { center1: center.sub(up), center2: center.add(up), radius } }
+}
+
+priv fn box_piece(half: Vector, at: bbox3d.Transform) -> Piece {
+    if is_plain(at) { return .Hull { hull: bbox3d.Hull.from_box(half.x, half.y, half.z) } }
+    .Hull { hull: bbox3d.Hull.from_transformed_box(half.x, half.y, half.z, at) }
+}
+
+/// The hull of a cloud of points. One with very many corners gets fewer.
+priv fn hull_of(points: [Vector]) -> Option<bbox3d.Hull> {
+    if points.len() < 4 || points.len() > 4096 { return .None }
+    let cloud: Vec<bbox3d.Vec3> = Vec.with_capacity<bbox3d.Vec3>(points.len())
+    for p in points {
+        if !finite_position(p) { return .None }
+        cloud.push(vec3(p))
+    }
+    let most = MOST_HULL_POINTS
+    while most >= 32 {
+        if bbox3d.Hull.from_points(cloud[..], most) is .Some(hull) {
+            if !(hull.mass(1.0).mass > 0.000000001) { return .None }
+            return .Some(hull)
+        }
+        most = most / 2
+    }
+    .None
+}
+
+priv fn mesh_of(vertices: [bbox3d.Vec3], indices: [u32]) -> Option<bbox3d.Mesh> {
+    bbox3d.Mesh.from_triangles(vertices, indices, bbox3d.MeshOptions { identify_edges: true })
+}
+
+priv fn mesh_form(vertices: [Vector], triangles: [Triangle]) -> Option<Form> {
+    if vertices.len() == 0 || triangles.len() == 0 || vertices.len() > 1048576 || triangles.len() > 1048576 { return .None }
+    let corners: Vec<bbox3d.Vec3> = Vec.with_capacity<bbox3d.Vec3>(vertices.len())
+    for v in vertices {
+        if !finite_position(v) { return .None }
+        corners.push(vec3(v))
+    }
+    let n = corners.len().to_u32()
+    let indices: Vec<u32> = Vec.with_capacity<u32>(3 * triangles.len())
+    for t in triangles {
+        if t.a >= n || t.b >= n || t.c >= n { return .None }
+        let a = corners[t.a.to_u64()]
+        let across = corners[t.b.to_u64()].sub(a).cross(corners[t.c.to_u64()].sub(a))
+        if !(across.length_squared() >= 0.0000000000000001) { return .None }
+        indices.push(t.a)
+        indices.push(t.b)
+        indices.push(t.c)
+    }
+    let .Some(mesh) = mesh_of(corners[..], indices[..]) else { return .None }
+    .Some(one_piece(.Mesh, .Mesh { mesh }))
+}
+
+/// A grid of heights around the origin: rows go along z and columns along x. It becomes a mesh, which keeps the heights as they are and can be
+/// anywhere on its body.
+priv fn grid_form(rows: u32, columns: u32, heights: [f32], scale: Vector) -> Option<Form> {
+    let (n, m) = (rows.to_u64(), columns.to_u64())
+    if n < 2 || m < 2 || n > 1048576 || m > 1048576 || n * m > 1048576 || heights.len() != n * m { return .None }
+    if !dimension(scale.x) || !dimension(scale.y) || !dimension(scale.z) { return .None }
+    let corners: Vec<bbox3d.Vec3> = Vec.with_capacity<bbox3d.Vec3>(heights.len())
+    for r in 0..n {
+        for c in 0..m {
+            let h = heights[r * m + c] * scale.y
+            if !(std.f32.abs(h) <= 1000000.0) { return .None }
+            corners.push(bbox3d.Vec3 {
+                x: (c.to_f32() / (m - 1).to_f32() - 0.5) * scale.x, y: h, z: (r.to_f32() / (n - 1).to_f32() - 0.5) * scale.z })
+        }
+    }
+    let indices: Vec<u32> = Vec.with_capacity<u32>(6 * (n - 1) * (m - 1))
+    for r in 0..n - 1 {
+        for c in 0..m - 1 {
+            let a = (r * m + c).to_u32()
+            let (b, below, across) = (a + 1, a + columns, a + columns + 1)
+            for i in [a, below, across, a, across, b] { indices.push(i) }
+        }
+    }
+    let .Some(mesh) = mesh_of(corners[..], indices[..]) else { return .None }
+    .Some(one_piece(.Heightfield, .Mesh { mesh }))
+}
+
+priv fn compound_form(move pieces: Vec<Piece>) -> Option<Form> {
+    if pieces.is_empty() || pieces.len() > 1024 { return .None }
+    let masses: Vec<bbox3d.MassData> = Vec.with_capacity<bbox3d.MassData>(pieces.len())
+    for p in pieces { masses.push(p.mass()) }
+    .Some(Form { kind: .Compound, unit: sum_mass(masses[..]), pieces: move pieces })
+}
+
+priv fn part_piece(part: Part) -> Option<Piece> {
+    match part {
+        .Ball { center, radius } => {
+            if !finite_position(center) || !dimension(radius) { return .None }
+            .Some(.Ball { center: vec3(center), radius })
+        }
+        .Box { center, half } => {
+            if !finite_position(center) || !dimension(half.x) || !dimension(half.y) || !dimension(half.z) { return .None }
+            .Some(box_piece(half, bbox3d.Transform { p: vec3(center) }))
+        }
+        .OrientedBox { center, half, rotation } => {
+            let .Some(q) = unit_rotation(rotation) else { return .None }
+            if !finite_position(center) || !dimension(half.x) || !dimension(half.y) || !dimension(half.z) { return .None }
+            .Some(box_piece(half, bbox3d.Transform { p: vec3(center), q }))
+        }
+        .Capsule { center, radius, half_segment, rotation } => {
+            let .Some(q) = unit_rotation(rotation) else { return .None }
+            if !finite_position(center) || !dimension(radius) || !dimension(half_segment) { return .None }
+            .Some(capsule_piece(vec3(center), q, radius, half_segment))
+        }
+    }
+}
+
+/// The form of a shape that is not stored.
+priv fn form_of(shape: Shape) -> Option<Form> {
+    match shape {
+        .Shared { .. } => .None
+        .Ball { radius } => if dimension(radius) { .Some(one_piece(.Ball, .Ball { center: bbox3d.Vec3.ZERO, radius })) } else { .None }
+        .Box { half } => {
+            if !dimension(half.x) || !dimension(half.y) || !dimension(half.z) { return .None }
+            .Some(one_piece(.Box, box_piece(half, bbox3d.Transform.IDENTITY)))
+        }
+        .CapsuleY { radius, half_segment } => {
+            if !dimension(radius) || !dimension(half_segment) { return .None }
+            .Some(one_piece(.CapsuleY, capsule_piece(bbox3d.Vec3.ZERO, bbox3d.Quat.IDENTITY, radius, half_segment)))
+        }
+        .Convex { points } => match hull_of(points[..]) { .Some(hull) => .Some(one_piece(.Convex, .Hull { hull })), .None => .None }
+        .Mesh { vertices, triangles } => mesh_form(vertices[..], triangles[..])
+        .Heightfield { rows, columns, heights, scale } => grid_form(rows, columns, heights[..], scale)
+        .Compound { parts } => {
+            if parts.len() > 1024 { return .None }
+            let pieces: Vec<Piece> = Vec.with_capacity<Piece>(parts.len())
+            for part in parts {
+                let .Some(piece) = part_piece(part) else { return .None }
+                pieces.push(move piece)
+            }
+            compound_form(move pieces)
+        }
+    }
+}
+
+// Masses.
+
+/// What a mass far from its center adds to the inertia.
+priv fn reach_inertia(mass: f32, d: bbox3d.Vec3) -> bbox3d.Matrix3 {
+    let n = d.length_squared()
+    bbox3d.Matrix3 {
+        cx: bbox3d.Vec3 { x: mass * (n - d.x * d.x), y: -mass * d.x * d.y, z: -mass * d.x * d.z }
+        cy: bbox3d.Vec3 { x: -mass * d.x * d.y, y: mass * (n - d.y * d.y), z: -mass * d.y * d.z }
+        cz: bbox3d.Vec3 { x: -mass * d.x * d.z, y: -mass * d.y * d.z, z: mass * (n - d.z * d.z) }
+    }
+}
+
+priv fn sum_mass(items: [bbox3d.MassData]) -> bbox3d.MassData {
+    if items.len() == 1 { return items[0] }
+    let total: f32 = 0.0
+    let center = bbox3d.Vec3.ZERO
+    for m in items {
+        total += m.mass
+        center = center.mul_add(m.mass, m.center)
+    }
+    if !(total > 0.0) { return bbox3d.MassData {} }
+    center = center.scale(1.0 / total)
+    let inertia = bbox3d.Matrix3.ZERO
+    for m in items { inertia = inertia.add(m.inertia).add(reach_inertia(m.mass, m.center.sub(center))) }
+    bbox3d.MassData { mass: total, center, inertia }
+}
+
+priv fn turn_inertia(i: bbox3d.Matrix3, q: bbox3d.Quat) -> bbox3d.Matrix3 {
+    let m = bbox3d.Matrix3.from_quat(q)
+    m.mul(i).mul(m.transpose())
+}
+
+priv fn move_mass(m: bbox3d.MassData, at: bbox3d.Transform) -> bbox3d.MassData {
+    if is_plain(at) { return m }
+    bbox3d.MassData { mass: m.mass, center: at.point(m.center), inertia: if at.q == bbox3d.Quat.IDENTITY { m.inertia } else { turn_inertia(m.inertia, at.q) } }
+}
+
+/// The axes about which a body turns evenly, and its inertia about each.
+priv fn principal_axes(m: bbox3d.Matrix3) -> (bbox3d.Vec3, bbox3d.Quat) {
+    let a: [f64; 9] = [m.cx.x.to_f64(), m.cy.x.to_f64(), m.cz.x.to_f64(), m.cx.y.to_f64(), m.cy.y.to_f64(), m.cz.y.to_f64(), m.cx.z.to_f64(), m.cy.z.to_f64(), m.cz.z.to_f64()]
+    let v: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    let size = std.f64.abs(a[0]) + std.f64.abs(a[4]) + std.f64.abs(a[8])
+    let turned = false
+    for _round in 0..16u64 {
+        for pair in [(0u64, 1u64), (0u64, 2u64), (1u64, 2u64)] {
+            let (p, q) = pair
+            let off = a[3 * p + q]
+            // Numbers of single precision have nothing below this.
+            if std.f64.abs(off) <= 0.0000001 * size { continue }
+            turned = true
+            let theta = (a[4 * q] - a[4 * p]) / (2.0 * off)
+            let sign: f64 = if theta >= 0.0 { 1.0 } else { -1.0 }
+            let t = sign / (std.f64.abs(theta) + std.f64.sqrt(theta * theta + 1.0))
+            let c = 1.0 / std.f64.sqrt(t * t + 1.0)
+            let s = t * c
+            for k in 0..3u64 {
+                let (x, y) = (a[3 * k + p], a[3 * k + q])
+                a[3 * k + p] = c * x - s * y
+                a[3 * k + q] = s * x + c * y
+            }
+            for k in 0..3u64 {
+                let (x, y) = (a[3 * p + k], a[3 * q + k])
+                a[3 * p + k] = c * x - s * y
+                a[3 * q + k] = s * x + c * y
+            }
+            for k in 0..3u64 {
+                let (x, y) = (v[3 * k + p], v[3 * k + q])
+                v[3 * k + p] = c * x - s * y
+                v[3 * k + q] = s * x + c * y
+            }
+        }
+    }
+    let principal = bbox3d.Vec3 { x: a[0].to_f32(), y: a[4].to_f32(), z: a[8].to_f32() }
+    if !turned { return (principal, bbox3d.Quat.IDENTITY) }
+    let axes = bbox3d.Matrix3 {
+        cx: bbox3d.Vec3 { x: v[0].to_f32(), y: v[3].to_f32(), z: v[6].to_f32() }
+        cy: bbox3d.Vec3 { x: v[1].to_f32(), y: v[4].to_f32(), z: v[7].to_f32() }
+        cz: bbox3d.Vec3 { x: v[2].to_f32(), y: v[5].to_f32(), z: v[8].to_f32() }
+    }
+    (principal, bbox3d.Quat.from_matrix(axes).normalize())
+}

@@ -1,13 +1,12 @@
 # Swapping physics and navigation tiles together
 
 From the repository root run `examples/physics/regions/run.sh --web`. Omit
-`--web` for Linux only. Put Blood 0.0.25 and LLVM 19 on PATH. Use the physics
-Rust toolchain. The web run also needs the Rust wasm32-unknown-unknown
-target, Python Playwright and Chromium. Set `CHROMIUM` to a local browser
+`--web` for Linux only. Put Blood 0.0.25 and LLVM 19 on PATH. The web run also
+needs Python Playwright and Chromium. Set `CHROMIUM` to a local browser
 executable if needed.
 
 The script packs the committed SDK, installs and audits physics and
-bloodsport.nav in a temporary workspace, then builds the solver there. Both
+bloodsport.nav in a temporary workspace, then builds the application there. Both
 runs use the same Blood navigation code. Linux creates the BSN1 recipe used by
 both runs.
 
@@ -200,8 +199,7 @@ and the worker queues drain. Figures are bytes.
   fields report arena bytes in use, free arena space and mapped allocations.
   Thread caches can appear in use. The final trim attempts to release free
   pages. Only the memory test requests this trim.
-* In Chromium the driver reads linear memory byte lengths for Blood
-  and Rapier after freeing the delivery buffers. These values record
+* In Chromium the driver reads the linear memory byte length after freeing the delivery buffers. This value records
   capacity. A stable value can hide growth inside reserved memory. JS heap
   and browser-process RSS are outside this measurement.
 
@@ -227,6 +225,5 @@ in use plus free space stayed at 299,008. With the thread cache disabled
 RSS held at 4,091,904 and arena bytes in use held at 118,144 over that
 interval. The sanitizer reported no leaks after cleanup. This is consistent
 with allocator retention in the control. The small Python driver variation
-has no single established cause. All eight Chromium samples measured
-1,114,112 bytes for Blood, 1,245,184 for Rapier and 67,108,864 for Recast.
+has no single established cause. These numbers are from the previous solver, Rapier.
 Memory values vary by build and host.

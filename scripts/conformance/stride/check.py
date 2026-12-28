@@ -52,7 +52,8 @@ def native():
 def summarize(traces):
     raw, solved, fixed = traces
     assert len(raw) == len(solved) == len(fixed) == 9600 and all(map(math.isfinite, raw+solved+fixed))
-    assert [t for t in range(240) if not solved[t*40+17]] == list(range(150, 177))
+    # The jump begins at tick 150. Contacts are those from the start of a tick.
+    assert [t for t in range(240) if not solved[t*40+17]] == list(range(151, 178))
     assert raw[16::20] == solved[16::20] and raw[18::20] == solved[18::20]
     assert raw[19::20] == solved[19::20] and raw[12::20] == solved[12::20]
     assert max(solved[16::40]) > 0.95 and solved[-4] < 0
@@ -148,8 +149,8 @@ def bench(times):
 
 def main():
     lock = json.loads((ROOT/"sdk/sdk.lock.json").read_text())
-    assert set(lock["packages"]) == {"physics", "animation", "bloodshot"}
-    assert set(lock["hosts"]) == {"physics"}
+    assert set(lock["packages"]) == {"physics", "bbox3d", "animation", "bloodshot"}
+    assert not lock["hosts"]
     traces, times = native()
     result = dict(revision=lock["revision"], archive=lock["archive_sha256"],
                   native=bench(times), cases=summarize(traces), overlap={})
@@ -183,7 +184,7 @@ def main():
         browser.close()
         server.shutdown()
     result["sha256"] = {f:hashlib.sha256((ROOT/f).read_bytes()).hexdigest()
-                        for f in ("libtrace.so", "web/app.wasm", "web/solver.wasm")}
+                        for f in ("libtrace.so", "web/app.wasm")}
     (ROOT/"report.json").write_text(json.dumps(result, indent=2)+"\n")
     print(json.dumps(result, indent=2))
 

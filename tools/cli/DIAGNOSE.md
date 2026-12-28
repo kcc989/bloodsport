@@ -134,8 +134,7 @@ Linux library. Pass the same directory twice to check a single revision.
 The first command should exit 1. The repaired run should exit 0.
 The command accepts 1–128 controlled actions from the generated
 `graphics` or `physics` projects with matching `pointer.v1` or `launch.v1`
-ABIs. The physics build also requires Rust with the wasm32-unknown-unknown
-target and locked Cargo dependencies. See `schema browser-inputs` and
+ABIs. See `schema browser-inputs` and
 `explorer.corpus` in the project registration. Pointer commands take one
 step each. Use movement and click for pointer input, and Space or click
 to jump in the physics host. The adapter delivers browser input through
@@ -148,7 +147,7 @@ to the Linux library. Each side runs its own Blood build.
   pixels. The timeline shows both values even for accepted discrepancies.
 - Pointer replay saves each host's pointer, scale, revision and frame
   count in `checkpoint.json` and resumes the suffix in fresh hosts.
-  Physics reconstructs the prefix and exercises Rapier save, restore
+  Physics reconstructs the prefix and exercises physics save, restore
   and body rebinding in memory. Only the observations persist for physics.
   Each host must reproduce its own observations exactly regardless of
   cross-host tolerance. At index zero the check starts fresh.

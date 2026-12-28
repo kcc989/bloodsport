@@ -11,7 +11,7 @@ async function start() {
     instance.exports.__wasm_call_ctors?.();
     return instance.exports;
   };
-  const app=await load("app.wasm",{env:await load("solver.wasm")});
+  const app=await load("app.wasm");
   const [glb,atlas,...code]=await Promise.all(["knight.glb","knight.rgba","scene.wgsl",
     "outline.wgsl","shadow.wgsl","display.wgsl"].map(read));
   const [scene,outline,shadow,display]=code.map(b=>new TextDecoder().decode(b));

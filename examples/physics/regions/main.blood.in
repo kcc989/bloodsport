@@ -10,12 +10,12 @@ priv struct Window { revision:u32, nav:Nav, left:Tile, right:Tile }
 
 priv fn center(cell:u32) -> f32 { 2.0+4.0*cell.to_f32() }
 
-priv fn matches(w:physics.World,t:Tile) -> bool needs { physics.Solver } {
+priv fn matches(w:physics.World,t:Tile) -> bool {
     let .Some(hit) = w.ray(physics.Vector { x:center(t.cell),y:1.0,z:2.0 },physics.Vector { y:-1.0 },2.0,1) else { return false }
     hit.body==t.body && hit.collider==t.collider
 }
 
-priv fn valid(w:physics.World,state:Window) -> bool needs { physics.Solver } {
+priv fn valid(w:physics.World,state:Window) -> bool {
     let cell = state.right.cell
     let expected = if cell==1 { 1 } else { 0 }
     matches(w,state.left) && matches(w,state.right) &&
@@ -28,13 +28,13 @@ priv fn valid(w:physics.World,state:Window) -> bool needs { physics.Solver } {
 // None is recoverable. Missing primary collider after successful publication
 // would violate the backend contract, so fail the whole fixture in that case.
 priv fn publish(w:physics.World,bytes:[u8],shape:physics.ShapeResource,previous:Option<Window>,
-    expected:u32,cell:u32,budget:u32) -> Option<Window> needs { physics.Solver } fails { std.NotFound } {
+    expected:u32,cell:u32,budget:u32) -> Option<Window> fails { std.NotFound } {
     publish_selected(w,bytes,shape,previous,expected,cell,budget,false)?
 }
 
 // Reuse is valid only for this fixture's immutable cell-zero collision box.
 priv fn publish_selected(w:physics.World,bytes:[u8],shape:physics.ShapeResource,previous:Option<Window>,
-    expected:u32,cell:u32,budget:u32,keep:bool) -> Option<Window> needs { physics.Solver } fails { std.NotFound } {
+    expected:u32,cell:u32,budget:u32,keep:bool) -> Option<Window> fails { std.NotFound } {
     if cell<1 || cell>2 || expected==0xffffffff { return .None }
     let a:Option<physics.Body> = .None
     let b:Option<physics.Body> = .None
@@ -70,7 +70,7 @@ priv fn publish_selected(w:physics.World,bytes:[u8],shape:physics.ShapeResource,
     .Some(Window { revision:expected+1,nav,left,right })
 }
 
-priv fn stream(w:physics.World,source:[u8],crcs:[u32],mut trace:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn stream(w:physics.World,source:[u8],crcs:[u32],mut trace:[f32]) -> bool fails { std.NotFound } {
     let shape = w.store_shape(.Box { half:physics.Vector { x:2.0,y:0.25,z:2.0 } }).get()?
     let stale = w.store_shape(.Ball { radius:0.1 }).get()?
     if !w.release_shape(stale) { return false }
@@ -114,32 +114,26 @@ priv fn stream(w:physics.World,source:[u8],crcs:[u32],mut trace:[f32]) -> bool n
 }
 
 @export("region_run")
-pub fn run(bytes:[u8],mut trace:[f32]) -> u32 {
+pub fn run(bytes:[u8],mut trace:[f32]) -> u64 {
     if trace.len()!=64 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector { y:-10.0 }).get()?
-            let ok = try { stream(w,bytes,[],mut trace)? } catch { _ => false }
-            if ok { w.host_token() } else { let _=w.close(); 0u32 }
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector { y:-10.0 }).get()?
+        let ok = try { stream(w,bytes,[],mut trace)? } catch { _ => false }
+        if ok { w.host_token() } else { let _=w.close(); 0u64 }
+    } catch { _ => 0u64 }
 }
 
 @export("region_steps")
-pub fn steps(id:u32) -> bool {
-    provide { physics.Solver } {
-        let .Some(w)=physics.World.from_host_token(id) else { return false }
-        for i in 0..240 { if !w.step(1.0/60.0,1) { return false } }
-        true
-    }
+pub fn steps(id:u64) -> bool {
+    let .Some(w)=physics.World.from_host_token(id) else { return false }
+    for i in 0..240 { if !w.step(1.0/60.0,1) { return false } }
+    true
 }
 
 @export("region_close")
-pub fn close(id:u32) -> bool {
-    provide { physics.Solver } {
-        let .Some(w)=physics.World.from_host_token(id) else { return false }
-        w.close()
-    }
+pub fn close(id:u64) -> bool {
+    let .Some(w)=physics.World.from_host_token(id) else { return false }
+    w.close()
 }
 
 // The application accepts exactly one level square per file. A valid BSN2
@@ -199,13 +193,11 @@ priv fn assemble(active:u64,delivery:u64,cell:u32,specs:[bloodsport.nav.ChunkSpe
 }
 
 @export("region_chunks")
-pub fn chunks(crcs:[u32],data:[u8],mut trace:[f32]) -> u32 {
+pub fn chunks(crcs:[u32],data:[u8],mut trace:[f32]) -> u64 {
     if crcs.len()!=5 || data.len()!=700 || trace.len()!=64 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector { y:-10.0 }).get()?
-            let ok = try { stream(w,data,crcs,mut trace)? } catch { _ => false }
-            if ok { w.host_token() } else { let _=w.close(); 0u32 }
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector { y:-10.0 }).get()?
+        let ok = try { stream(w,data,crcs,mut trace)? } catch { _ => false }
+        if ok { w.host_token() } else { let _=w.close(); 0u64 }
+    } catch { _ => 0u64 }
 }

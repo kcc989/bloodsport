@@ -52,7 +52,7 @@ priv fn clip(v: physics.Vector, n: physics.Vector) -> physics.Vector {
 
 /// One semi-implicit Euler tick. The caller advances the world separately.
 /// External displacements affect the query once and never accumulate as velocity.
-pub fn advance(w: physics.World, shape: physics.Capsule, state: State, input: Intent, seconds: f32, reach: f32) -> Option<Feedback> needs { physics.Solver } {
+pub fn advance(w: physics.World, shape: physics.Capsule, state: State, input: Intent, seconds: f32, reach: f32) -> Option<Feedback> {
     if !(seconds >= 0.000001 && seconds <= 1.0 && reach >= shape.offset && reach <= 1000000.0) { return .None }
     if !bounded(state.velocity) || !bounded(input.acceleration) || !bounded(input.gravity) || !bounded(input.root_delta) || !bounded(input.support_delta) { return .None }
     let controller = shape.clone()

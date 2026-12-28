@@ -1,7 +1,7 @@
 namespace drop_demo
 
 /// External consumer. Each target runs the same commands through the Blood package.
-priv fn stress(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn stress(w: physics.World) -> bool fails { std.NotFound } {
     let wall = w.add(physics.Description { motion: .Fixed,
         shape: .Box { half: physics.Vector { x: 0.005,y: 20.0,z: 2.0 } } }).get()?
     let balls = Vec.with_capacity<physics.Body>(32)
@@ -56,7 +56,7 @@ priv fn stress(w: physics.World) -> bool needs { physics.Solver } fails { std.No
     w.remove(floor)
 }
 
-priv fn portable_surface() -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn portable_surface() -> bool fails { std.NotFound } {
     let graph = physics.SceneGraph { gravity: physics.Vector { y: -9.81 }, joints: [],
         bodies: [
             physics.GraphBody { key: 8, description: physics.Description { motion: .Fixed,

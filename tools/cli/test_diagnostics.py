@@ -128,7 +128,7 @@ class Diagnostics(unittest.TestCase):
             self.assertIn("solver-build.json requires", report["message"])
             self.assertFalse((self.root / "invalid").exists())
             receipt.write_bytes(original)
-        artifact = folder / ("libscene.so" if backend == "native" else "solver.wasm")
+        artifact = folder / ("libscene.so" if backend == "native" else "scene.wasm")
         with artifact.open("ab") as stream:
             stream.write(b"stale")
         (self.root / "jump.json").write_text('[{"steps":8},{"steps":3,"key":"Space"}]')

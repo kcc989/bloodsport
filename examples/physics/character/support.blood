@@ -1,7 +1,7 @@
 namespace motion_demo
 
 // One normal gravity tick versus explicit rest at an identical starting pose.
-priv fn grades(w:physics.World,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn grades(w:physics.World,mut out:[f32]) -> bool fails { std.NotFound } {
     let shape = physics.Capsule { radius:0.25,half_segment:0.75 }
     let gravity = character.Intent { gravity:physics.Vector { y:-9.81 } }
     let dt = 1.0f32/60.0
@@ -36,7 +36,7 @@ priv fn grades(w:physics.World,mut out:[f32]) -> bool needs { physics.Solver } f
     w.remove(deck)
 }
 
-priv fn ride(w:physics.World,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn ride(w:physics.World,mut out:[f32]) -> bool fails { std.NotFound } {
     let shape = physics.Capsule { radius:0.25,half_segment:0.75 }
     let dt = 1.0f32/60.0
     let deck = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { y:-0.2 },
@@ -73,12 +73,10 @@ priv fn ride(w:physics.World,mut out:[f32]) -> bool needs { physics.Solver } fai
 @export("rest_check")
 pub fn rest_check(mut out:[f32]) -> u32 {
     if out.len()!=12 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let ok = try { grades(w,mut out)? && ride(w,mut out)? } catch { _ => false }
-            if !w.close() || !ok { return 0 }
-            1u32
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let ok = try { grades(w,mut out)? && ride(w,mut out)? } catch { _ => false }
+        if !w.close() || !ok { return 0 }
+        1u32
+    } catch { _ => 0u32 }
 }

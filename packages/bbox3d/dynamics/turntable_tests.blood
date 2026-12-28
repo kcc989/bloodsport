@@ -1,0 +1,24 @@
+/// What rides on a body that turns.
+namespace bbox3d
+
+test "boxes stay where they are on a turntable" {
+    let w = World.new(WorldDef {})?
+    let table = w.create_body(BodyDef { body_type: .Kinematic, position: Pos.new(0.0, -0.2, 0.0), angular_velocity: Vec3.new(0.0, 0.6, 0.0) })?
+    let _ = w.create_hull(table, ShapeDef {}, Hull.from_box(3.0, 0.2, 3.0))?
+    let boxes: Vec<BodyId> = []
+    for i in 0..4u64 {
+        let x = 0.5 + 0.6 * i.to_f32()
+        let body = w.create_body(BodyDef { body_type: .Dynamic, position: Pos.new(x, 0.2, 0.0), linear_velocity: Vec3.new(0.0, 0.0, -0.6 * x),
+            angular_velocity: Vec3.new(0.0, 0.6, 0.0) })?
+        let _ = w.create_hull(body, ShapeDef {}, Hull.from_box(0.2, 0.2, 0.2))?
+        boxes.push(body)
+    }
+    for _ in 0..1800u64 { w.step(DT, 4)? }
+    for i in 0..boxes.len() {
+        let p = w.body_transform(boxes[i])?.p.to_vec3()
+        let from_table = w.body_transform(table)?.q.inv_rotate(p)
+        let x = 0.5 + 0.6 * i.to_f32()
+        // Each step goes straight on, which is a little outward.
+        assert from_table.distance(Vec3.new(x, 0.2, 0.0)) < 0.1 * x
+    }
+}

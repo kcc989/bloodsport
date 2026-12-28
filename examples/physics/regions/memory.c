@@ -34,7 +34,7 @@ int main(void) {
     assert(getchar() == EOF);
     assert(blood_thread_enter() == 0);
     for (unsigned i = 1; i <= 128; ++i) {
-        uint32_t key = region_chunks(crcs, 5, data, sizeof data, trace, 64);
+        uint64_t key = region_chunks(crcs, 5, data, sizeof data, trace, 64);
         assert(key && region_steps(key) && region_close(key));
         assert(!region_steps(key) && !region_close(key));
         if (i == 1) memcpy(reference, trace, sizeof trace);

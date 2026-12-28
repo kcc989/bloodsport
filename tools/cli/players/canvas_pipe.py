@@ -14,7 +14,7 @@ from measure import WEB, command, decode, observation, provenance
 from transport import fingerprint, publish
 
 ORIGIN = "http://terrain.invalid/"
-ASSETS = {ORIGIN + name: WEB / name for name in ("sandbox.html", "terrain.bpsc", "drop.wasm", "solver.wasm")}
+ASSETS = {ORIGIN + name: WEB / name for name in ("sandbox.html", "terrain.bpsc", "drop.wasm")}
 SCHEMA = "terrain.contacts.v2"
 
 # Dedicated worker receives only an ImageBitmap snapshot. Each in-flight

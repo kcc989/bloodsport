@@ -3,38 +3,38 @@ namespace launch
 @export("launch_version")
 pub fn version() -> u32 { 65536u32 }
 
-/// The application owns these two solver IDs, stored in host-provided storage.
+/// Host-provided storage keeps the number of the world, in two words.
 @export("launch_open")
 pub fn open(mut ids: [u32]) -> i32 {
     if ids.len() < 2 { return -2 }
-    if ids[0] != 0 { return -1 }
-    provide { physics.Solver } {
-        let world = physics.Solver.create(0.0, -9.81, 0.0)
-        if world == 0 { return -3 }
-        let floor = physics.Solver.insert(world, 0, 1, 0.0, -0.5, 0.0, 4.0, 0.5, 1.0,
-            0, 0, 0xffffffff, 0xffffffff, 0, 0, 0.5, 0.0, 1.0, 0)
-        let body = physics.Solver.insert(world, 1, 0, 0.0, 2.0, 0.0, 0.25, 0.0, 0.0,
-            0, 1, 0xffffffff, 0xffffffff, 0, 0, 0.5, 0.0, 1.0, 0)
-        if floor == 0 || body == 0 {
-            let closed = physics.Solver.close(world)
-            return -3
-        }
-        ids[0] = world
-        ids[1] = body
-        return 1
+    if ids[0] != 0 || ids[1] != 0 { return -1 }
+    let .Some(w) = physics.World.create(physics.Vector { y: -9.81 }) else { return -3 }
+    let floor = w.add(physics.Description { motion: .Fixed, position: physics.Vector { y: -0.5 },
+        shape: .Box { half: physics.Vector { x: 4.0, y: 0.5, z: 1.0 } } })
+    let ball = w.add(physics.Description { motion: .Dynamic, position: physics.Vector { y: 2.0 },
+        shape: .Ball { radius: 0.25 } })
+    if floor is .None || ball is .None {
+        let _ = w.close()
+        return -3
     }
+    let id = w.host_token()
+    ids[0] = (id & 0xffffffff).to_u32()
+    ids[1] = (id >> 32).to_u32()
+    return 1
+}
+
+priv fn world(ids: [u32]) -> Option<physics.World> {
+    physics.World.from_host_token(ids[0].to_u64() | ids[1].to_u64() << 32)
 }
 
 @export("launch_close")
 pub fn close(mut ids: [u32]) -> i32 {
     if ids.len() < 2 { return -2 }
-    if ids[0] == 0 { return -1 }
-    provide { physics.Solver } {
-        if physics.Solver.close(ids[0]) == 0 { return -3 }
-        ids[0] = 0
-        ids[1] = 0
-        return 1
-    }
+    let .Some(w) = world(ids) else { return -1 }
+    if !w.close() { return -3 }
+    ids[0] = 0
+    ids[1] = 0
+    return 1
 }
 
 /// At most eight fixed ticks per frame. A zero-sized surface suspends simulation.
@@ -42,30 +42,25 @@ pub fn close(mut ids: [u32]) -> i32 {
 pub fn frame(ids: [u32], mut output: [gfx.Triangle], width: u32, height: u32,
              ticks: u32, jump: u32) -> i32 {
     if ids.len() < 2 || output.len() == 0 { return -2 }
-    if ids[0] == 0 || ticks > 8 || jump > 1 { return -1 }
+    let .Some(w) = world(ids) else { return -1 }
+    if ticks > 8 || jump > 1 { return -1 }
     if width == 0 || height == 0 { return 0 }
-    provide { physics.Solver } {
-        let w = ids[0]
-        let body = ids[1]
-        let y = physics.Solver.component(w, body, 1)
-        if jump == 1 && y < 0.30 {
-            if physics.Solver.velocity(w, body, 0.0, 6.8, 0.0) == 0 { return -3 }
-        }
-        for _ in 0..ticks {
-            if physics.Solver.step(w, 1.0 / 60.0, 1) == 0 { return -3 }
-        }
-        let position = physics.Solver.component(w, body, 1)
-        let size = std.num.min<f32>(width.to_f32(), height.to_f32())
-        let x = width.to_f32() * 0.5
-        let r = size * 0.07
-        let center = height.to_f32() * 0.90 - position * size * 0.28
-        let count = gfx.submit(mut output, width, height, gfx.Triangle {
-            xy: [x, center - r, x - r, center + r, x + r, center + r]
-            ink: [0.86, 1.0, 0.48, 1.0, 0.12, 0.90, 0.80, 1.0, 0.32, 0.51, 1.0, 1.0]
-        })
-        if count != 1 { return -3 }
-        return 1
-    }
+    let .Some(ball) = w.body_at(1) else { return -1 }
+    let .Some(before) = w.position(ball) else { return -1 }
+    if jump == 1 && before.y < 0.30 && !w.set_velocity(ball, physics.Vector { y: 6.8 }) { return -3 }
+    for _ in 0..ticks { if !w.step(1.0 / 60.0, 1) { return -3 } }
+    let .Some(after) = w.position(ball) else { return -1 }
+    let position = after.y
+    let size = std.num.min<f32>(width.to_f32(), height.to_f32())
+    let x = width.to_f32() * 0.5
+    let r = size * 0.07
+    let center = height.to_f32() * 0.90 - position * size * 0.28
+    let count = gfx.submit(mut output, width, height, gfx.Triangle {
+        xy: [x, center - r, x - r, center + r, x + r, center + r]
+        ink: [0.86, 1.0, 0.48, 1.0, 0.12, 0.90, 0.80, 1.0, 0.32, 0.51, 1.0, 1.0]
+    })
+    if count != 1 { return -3 }
+    return 1
 }
 
 /// Bit 0 held, bit 1 launch edge. Blur clears the sampled key.

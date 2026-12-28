@@ -26,8 +26,14 @@ pub struct Deltax8 { pub dp: Vec3x8, pub dq: Quatx8 }
 pub struct Driftx8 { along_normal: simd<f32, 8>, normal_a: Vec3x8, normal_b: Vec3x8 }
 
 @inline(always)
-pub fn Driftx8.new(normal: Vec3x8, a: Deltax8, b: Deltax8) -> Driftx8 {
-    Driftx8 { along_normal: normal.dot(b.dp.sub(a.dp)), normal_a: inv_rotate_x8(a.dq.v, a.dq.s, normal), normal_b: inv_rotate_x8(b.dq.v, b.dq.s, normal) }
+pub fn Driftx8.new(c: WideContact, a: Deltax8, b: Deltax8) -> Driftx8 {
+    let normal = c.normal
+    let normal_a = inv_rotate_x8(a.dq.v, a.dq.s, normal)
+    let normal_b = inv_rotate_x8(b.dq.v, b.dq.s, normal)
+    // The point on something round does not turn with it: what is lowest of a ball that rolls stays lowest.
+    let one = splat_x8(1.0)
+    let round = c.radius_a * (normal_a.dot(normal) - one) + c.radius_b * (normal_b.dot(normal) - one)
+    Driftx8 { along_normal: normal.dot(b.dp.sub(a.dp)) + round, normal_a: normal_a, normal_b: normal_b }
 }
 
 /// How far apart a point is now.
@@ -63,6 +69,9 @@ pub struct WideContact {
     pub inv_inertia_a: SymMatrix3x8,
     pub inv_inertia_b: SymMatrix3x8,
     pub friction: simd<f32, 8>,
+    /// Of a sphere or a capsule, and 0 for any other shape.
+    pub radius_a: simd<f32, 8>,
+    pub radius_b: simd<f32, 8>,
     pub normal: Vec3x8,
     pub tangent1: Vec3x8,
     pub tangent2: Vec3x8,
@@ -136,7 +145,7 @@ pub fn WideContact.empty() -> WideContact {
         lever_arm: zero,
     }
     WideContact {
-        index_a: [0; 8], index_b: [0; 8], inv_mass_a: zero, inv_mass_b: zero, inv_inertia_a: m, inv_inertia_b: m, friction: zero,
+        index_a: [0; 8], index_b: [0; 8], inv_mass_a: zero, inv_mass_b: zero, inv_inertia_a: m, inv_inertia_b: m, friction: zero, radius_a: zero, radius_b: zero,
         normal: v, tangent1: v, tangent2: v, center_a: v, center_b: v, twist_mass: zero, twist_impulse: zero,
         tangent_mass: SymMatrix2x8 { cxx: zero, cxy: zero, cyy: zero }, friction_impulse_x: zero, friction_impulse_y: zero,
         tangent_velocity1: zero, tangent_velocity2: zero, rolls: false, point_count: 0, points: [point; 4],

@@ -23,7 +23,7 @@ import projects
 
 FORMAT = "bloodsport.rewind.1"
 LIMIT = 1048576
-WEB_FILES = ("index.html", "controls.js", "host.js", "scene.wasm", "solver.wasm", "triangle.js", "geometry.wgsl.inc")
+WEB_FILES = ("index.html", "controls.js", "host.js", "scene.wasm", "triangle.js", "geometry.wgsl.inc")
 FILES = ("solver.bin", "state.json", "inputs.json", "observations.json")
 
 
@@ -36,16 +36,15 @@ def verify_receipt(build, backend, config):
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
             raise ValueError("expected a local solver-build.json")
         data = json.loads(path.read_bytes())
-        if not isinstance(data, dict) or not {"target", "kit", "application", "solver"} <= data.keys():
-            raise ValueError("solver-build.json requires target, kit, application and solver fields")
+        if not isinstance(data, dict) or not {"target", "kit", "application"} <= data.keys():
+            raise ValueError("solver-build.json requires target, kit and application fields")
         if data["target"] != target or data["kit"] != config["kit"]:
             raise ValueError("solver-build.json target or source kit differs")
-        for role, name in (("application", "libscene.so" if native else "scene.wasm"),
-                           ("solver", "libbloodsport_rapier.a" if native else "solver.wasm")):
-            path = build / name
-            if (path.is_symlink() or not path.is_file()
-                    or data[role] != dict(name=name, sha256=digest(path))):
-                raise ValueError(f"{name} missing or differs from solver-build.json")
+        name = "libscene.so" if native else "scene.wasm"
+        path = build / name
+        if (path.is_symlink() or not path.is_file()
+                or data["application"] != dict(name=name, sha256=digest(path))):
+            raise ValueError(f"{name} missing or differs from solver-build.json")
     except (ValueError, OSError, KeyError, TypeError, RecursionError) as err:
         raise diagnostics.failure("stale_artifact", f"invalid physics build: {err}",
                                   backend=backend, artifact=path.name) from err

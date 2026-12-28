@@ -26,6 +26,6 @@ def provenance(host, files):
 
 def browser_provenance(version):
     files = [HERE / "browser.py", HERE / "launch_page.py"]
-    files.extend(WEB / name for name in ("index.html", "scene.wasm", "solver.wasm", "triangle.js",
+    files.extend(WEB / name for name in ("index.html", "scene.wasm", "triangle.js",
                                         "host.js", "geometry.wgsl.inc"))
     return provenance("Chromium " + version + " WebGPU, SwiftShader requested", files)

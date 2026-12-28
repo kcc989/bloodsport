@@ -1,19 +1,16 @@
-"""Build an installed starter from its own sources. Requires Python 3.10+, Blood and Rust."""
+"""Build an installed starter from its own sources. Requires Python 3.10+ and Blood."""
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import platform
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 WASM = "wasm32-unknown-unknown"
-RUST = "1.95.0"
-SOLVER = "backends/physics-rapier"
 
 
 def digest(path):
@@ -51,32 +48,15 @@ def verify(folder, config):
     return lock
 
 
-def toolchain(folder, native):
-    versions = {}
-    for tool in ("blood", "cargo", "rustc"):
-        text = subprocess.check_output([tool, "--version"], cwd=folder, text=True).strip()
-        version = "0.0.25" if tool == "blood" else RUST
-        if not text.startswith(tool + " " + version + " "):
-            raise ValueError(f"expected {tool} {version}, found {text}")
-        versions[tool] = text
-    if not native:
-        lib = subprocess.check_output(["rustc", "--print", "target-libdir", "--target", WASM],
-                                      cwd=folder, text=True).strip()
-        if not any(Path(lib).glob("libcore-*.rlib")):
-            raise ValueError(f"missing WASM standard library, run rustup target add --toolchain {RUST} {WASM}")
-    return versions
+def toolchain(folder):
+    text = subprocess.check_output(["blood", "--version"], cwd=folder, text=True).strip()
+    if not text.startswith("blood 0.0.25 "):
+        raise ValueError(f"expected blood 0.0.25, found {text}")
+    return dict(blood=text)
 
 
-def receipt(folder, out, native, versions, artifact, config, binary):
-    lock = folder / "sdk" / SOLVER / "Cargo.lock"
-    found = re.search(r'^name = "rapier3d"\nversion = "([^"]+)"\nsource = "[^"]+"\nchecksum = "([0-9a-f]{64})"',
-                      lock.read_text(), re.MULTILINE)
-    if not found:
-        raise ValueError("missing locked Rapier crate")
-    data = dict(kit=config["kit"], tools=versions, cargo_lock_sha256=digest(lock),
-                rapier3d=dict(version=found[1], crate_sha256=found[2]),
-                target=platform.machine()+"-linux" if native else WASM,
-                solver=dict(name=artifact.name, sha256=digest(artifact)),
+def receipt(out, native, versions, config, binary):
+    data = dict(kit=config["kit"], tools=versions, target=platform.machine()+"-linux" if native else WASM,
                 application=dict(name=binary.name, sha256=digest(binary)))
     (out / "solver-build.json").write_text(json.dumps(data, indent=2) + "\n")
 
@@ -87,7 +67,7 @@ def build(folder, config, out, native=False, tests=False):
     kit_solver = config["solver"] and "kit" in config
     if kit_solver:
         verify(folder, config)
-        versions = toolchain(folder, native)
+        versions = toolchain(folder)
     entry, module = config["entry"], config["module"]
     out.mkdir(parents=True)
     if not native:
@@ -98,7 +78,7 @@ def build(folder, config, out, native=False, tests=False):
     work = folder
     markers = bool((config.get("audit") or {}).get("subphases"))
     if native and (config["solver"] or markers):
-        # Remove WASM-only linker flags in a disposable workspace.
+        # Use the native manifest in a disposable workspace.
         work = out / "stage"
         for path in ("app", "sdk" if kit_solver else "packages"):
             shutil.copytree(folder / path, work / path, ignore=shutil.ignore_patterns("native"))
@@ -110,21 +90,6 @@ def build(folder, config, out, native=False, tests=False):
         subprocess.run([os.environ.get("BLOOD_CC", "clang"), "-O2", "-fPIC", "-c", "markers.c",
                         "-o", "native/markers.o"], cwd=work / "app", check=True, stdout=sys.stderr)
         subprocess.run(["ar", "rcsD", "libbs_markers.a", "markers.o"], cwd=lib, check=True, stdout=sys.stderr)
-    if config["solver"]:
-        solver = folder / "sdk" / SOLVER if kit_solver else folder / "solver"
-        default = folder / "target" if kit_solver else solver / "target"
-        target = Path(os.environ.get("CARGO_TARGET_DIR", default)).resolve()
-        if kit_solver and target.is_relative_to((folder / "sdk").resolve()):
-            raise ValueError("select a Cargo target outside the installed SDK")
-        subprocess.run(["cargo", "build", "--locked", "--release", "--target-dir", target,
-                        *([] if native else ["--target", WASM])], cwd=solver, check=True,
-                       stdout=sys.stderr)
-        if native:
-            dest = (work / "sdk" if kit_solver else work) / "packages/physics/native"
-            dest.mkdir()
-            shutil.copy(target / "release/libbloodsport_rapier.a", dest)
-        else:
-            shutil.copy(target / WASM / "release/bloodsport_rapier.wasm", out / "solver.wasm")
     if tests:
         subprocess.run(["blood", "test"], cwd=work, check=True)
     flags = (["--emit-header", out / (module + ".h"), "-o", out / ("lib" + module + ".so")]
@@ -132,10 +97,7 @@ def build(folder, config, out, native=False, tests=False):
     subprocess.run(["blood", "build", entry, "--emit", "cdylib", *flags],
                    cwd=work, check=True, stdout=sys.stderr)
     if kit_solver:
-        artifact = out / ("libbloodsport_rapier.a" if native else "solver.wasm")
-        if native:
-            shutil.copy(dest / artifact.name, artifact)
-        receipt(folder, out, native, versions, artifact, config, flags[-1])
+        receipt(out, native, versions, config, flags[-1])
     if work != folder:
         shutil.rmtree(work)
 

@@ -54,7 +54,7 @@ async function load(path,env={}) {
   instance.exports.__wasm_call_ctors?.();
   return instance.exports;
 }
-const app=await load("drop.wasm",await load("solver.wasm"));
+const app=await load("drop.wasm");
 const capacity=8192*6, out=app.blood_alloc(capacity*4,16);
 if (!out) throw Error("Allocation failed");
 let world=0, source, frame=0, view, clock, revision=0;

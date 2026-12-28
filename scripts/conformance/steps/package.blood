@@ -1,6 +1,8 @@
 Package {
     name: "rig_view"
+    caps: [.Scheduler]
+    test_caps: [.Scheduler]
     deps: [Dep { name: "input" }, Dep { name: "animation" }, Dep { name: "assets" },
-           Dep { name: "physics", allow_ffi: true }, Dep { name: "gfx" }, Dep { name: "bloodshot" }]
+           Dep { name: "physics", caps: [.Scheduler] }, Dep { name: "gfx" }, Dep { name: "bloodshot" }]
     ffi: Ffi { symbols: ["rig_*", "steps"] }
 }

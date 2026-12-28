@@ -4,11 +4,11 @@ import json
 from pathlib import Path
 import sys
 
-root = Path(__file__).resolve().parents[2] / "backends/physics-rapier/target/sandbox"
+root = Path(__file__).resolve().parents[2] / "target/physics/sandbox"
 lib = c.CDLL(str(Path(sys.argv[1]).resolve() if len(sys.argv)>1 else root/"drop.so"))
-lib.lab_open.restype = c.c_uint32
-lib.lab_tick.argtypes = [c.c_uint32,c.c_float,c.c_float,c.c_float,c.c_void_p,c.c_size_t]
-lib.sandbox_control.argtypes = [c.c_uint32]*3+[c.c_float]*3
+lib.lab_open.restype = c.c_uint64
+lib.lab_tick.argtypes = [c.c_uint64,c.c_float,c.c_float,c.c_float,c.c_void_p,c.c_size_t]
+lib.sandbox_control.argtypes = [c.c_uint64]+[c.c_uint32]*2+[c.c_float]*3
 
 
 def run(mode, commands):

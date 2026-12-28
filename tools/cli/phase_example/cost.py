@@ -48,9 +48,8 @@ def sample(app, marked):
 def run(folder, batches=21):
     receipt = json.loads((folder / "solver-build.json").read_bytes())
     path = folder / "libscene.so"
-    for name, role in (("libscene.so", "application"), ("libbloodsport_rapier.a", "solver")):
-        if sha256((folder / name).read_bytes()).hexdigest() != receipt[role]["sha256"]:
-            raise ValueError("stale build receipt")
+    if sha256(path.read_bytes()).hexdigest() != receipt["application"]["sha256"]:
+        raise ValueError("stale build receipt")
     app = c.CDLL(str(path.resolve()))
     app.launch_open.argtypes = app.launch_close.argtypes = [Ids, c.c_size_t]
     app.launch_plain.argtypes = app.launch_frame.argtypes = [Ids, c.c_size_t, Geometry, c.c_size_t, U, U, U, U]

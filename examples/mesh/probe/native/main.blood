@@ -2,7 +2,7 @@
 namespace mesh_demo
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, physics.Solver } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
         try {
             check_images()?
             0
@@ -19,14 +19,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     } }
 }
 
-priv fn check_images() needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, physics.Solver } fails { Failed, bgpu.Error } {
+priv fn check_images() needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs } fails { Failed, bgpu.Error } {
     let capture = gfx_native.Capture.open(960, 640)?
     let done = try { draw_all(capture)? }
     capture.close()
     done?
 }
 
-priv fn draw_all(c: gfx_native.Capture) needs { bgpu.Gpu, std.Log, std.sys.Fs, physics.Solver } fails { Failed } {
+priv fn draw_all(c: gfx_native.Capture) needs { bgpu.Gpu, std.Log, std.sys.Fs } fails { Failed } {
     let bytes = [0u8; 328]
     let ids = [0u32; 6]
     expect(description(mut bytes) == 328 && open(bytes[0..327], mut ids) == 0, "a cut scene was taken")?
@@ -57,7 +57,7 @@ priv fn draw_all(c: gfx_native.Capture) needs { bgpu.Gpu, std.Log, std.sys.Fs, p
 }
 
 /// `selected` is the body that the scene must report as selected.
-priv fn save(mut p: Panel, c: gfx_native.Capture, mut ids: [u32], path: str, look: Look, selected: u32) needs { bgpu.Gpu, std.Log, std.sys.Fs, physics.Solver } fails { Failed } {
+priv fn save(mut p: Panel, c: gfx_native.Capture, mut ids: [u32], path: str, look: Look, selected: u32) needs { bgpu.Gpu, std.Log, std.sys.Fs } fails { Failed } {
     p.draw(c.device, c.view(), mut ids, look)?
     expect(ids[5] == selected, "$path selects ${ids[5]}, not $selected")?
     write_image(c, c.texture(), path)?

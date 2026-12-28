@@ -8,80 +8,78 @@
     "format": "bloodsport.failure-pixels.1",
     "index": 10,
     "phases_ms": {
-      "readback_png": 68.5,
-      "step": 2.2000000001862645
+      "readback_png": 99.09999999776483,
+      "step": 10.200000002980232
     },
-    "png_sha256": "4cebc17961d62ef979f56d5f63b88469d80677a347bc5bf36937b1f6ebe6ec02",
-    "proof": "6e7e6ec132536f1cf6f474b16da57171c9d1e946342ca268fbf0700b4edcb258",
-    "record_sha256": "eb42cc711e98523971ff4c79087f67b241e89a5f97ce0c2ba0a1c1e04bc5091d",
-    "rgba_sha256": "2053895963162cda2233aeb5673ad655bc3f82bd89d57b0d7510f1afc43ba112",
+    "png_sha256": "a8ae8689aa48e1b0447505f31f2af426c6cc370d773c1eefd648b5c2ae07dd59",
+    "proof": "3c640fb26fed586c2dcb4ea49000bd4a7969e5150037686e6e05f4f60f1e696b",
+    "record_sha256": "b10c574c71d9c506083943d4f112d65fa88f0c0ffa3b90465be9ab1e48c15a62",
+    "rgba_sha256": "a42d5fbea4f3ad2384e508a64faae927564f15c84db8c95360b2e9b756d58cee",
     "tick": 77,
-    "version": "156.0.8078.79",
+    "version": "159.0.8154.112",
     "renderer": "swiftshader",
     "files": {
       "LICENSE": "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021",
       "SOURCE.txt": "4f2d3099d423c433dcbd5f5c60a11f2e788cd8d9b7b7b3f33828a12a34ab50f4",
       "THIRD-PARTY-NOTICES.md": "2b8d303515da7ad3e5da10f58609a150a6c5589e6baef1c54d969ef27ad15f45",
-      "content.json": "c9ed2f229d6eda367ac19a5adbecf259a0cf5ef02ceb26b523355342f07dbb60",
-      "controls.js": "89a2a4b9aa995dc94ee392b4de3d05694d94ba957f742df284443203c4c8e157",
+      "content.json": "0e561b98412d43b1c5e375902f3a1289e5ac17d97e1473d3a56849a06f8597d2",
+      "controls.js": "831cae74e87b5f7cc1f43a2e849045a8807e232fef3b7e81e74b466e874e9d79",
       "geometry.wgsl.inc": "3a927d88de09e3fcb6652aa606f37624eaed7938d4f798443af058b1c9679f2c",
-      "host.js": "176064258006932d35ab6135b87397b4fd6fb1fb29c9db07f3223ee2c359d5f0",
-      "index.html": "95e2097b742418c8398019ee5be63e4f12acccbba17c1f6b2d62208cc11b9819",
-      "scene.wasm": "66e251599599f622660a1697f1b5d6f219fda6e55c680976925ec1245d85fa0c",
-      "solver-reuse.json": "4d4426836a8e8703968d893797568492eab4f963d3ae2e3a43e4acd1f06d46ec",
-      "solver.wasm": "32653d2d6450b3fe5fc5d8856334484dbd9be2983d6cb803416ec77babe49862",
+      "host.js": "a43246570ed5b129237654c164d9cb9a075586fc103bc591a06baf88bf8a799e",
+      "index.html": "41379e98e0b5b03ba6d59a26716e6c2c8959246a1cc0de3de2fffb6d1ed6a448",
+      "scene.wasm": "1ec4c857468aa07384bbc70cb479fe80bd54333975b9f3b6376f52dcb0e0cdcd",
+      "solver-reuse.json": "e51613111d143bf44706ddd306bd2fbe8f8ac3d0f95ead44723a2f6abc472c4c",
       "triangle.js": "103c6b3bb40a96bcbf3808938443bbe0592af66bbc6edb0e7e077427b1d3ffd2"
     }
   },
   "native": {
-    "renderer": "llvmpipe (LLVM 19.1.7, 256 bits)",
+    "renderer": "SwiftShader Device (Subzero)",
     "adapter_type": "cpu",
-    "wgpu": "v29.0.1.1",
+    "wgpu": "bgpu b8861d39cbf95a7ef74e9306b3cf249878486115",
     "files": {
-      "readback": "53e7c09cfc65da3a3e3bcd825c3a8d7a7bd536c72f5e58adf7fbc720ee8a90fe",
-      "libwgpu_native.so": "be0d8270dd9d78e1039eeb413ee21be8a89776a752e56d6b0f57eefbbc2d749c",
+      "readback": "53f1ebbe38c1334f2ccb6274a19c7dab6b32268bf129884fa67fc5ad09778302",
       "geometry.wgsl.inc": "3a927d88de09e3fcb6652aa606f37624eaed7938d4f798443af058b1c9679f2c",
-      "triangle.h": "8e669a81ee8c851d16faf21ba5483aab773a3abaf99858c67f0028bdc5581cfa",
-      "capture.h": "1509f61a07c83b49f7809d1f2747e61467a891ae57b5343b83bad1e893e666db",
-      "compute_instance.h": "bfc55b1ee1499cf1ef4001667a0595916316164e2f5344b29b8434246bd120dd",
-      "failure.c": "bb687cb2103104d1b92b9c0388fb127a5ca738c7840a030cff200491ed2656cf"
+      "main.blood": "450f10b43ceb97fbc0aa2a708cdaaca9d6d84ec96ac9f5cf295756f973f08f44",
+      "list.blood": "6182a12ca26ba90bc4e921bfe4c2f5c2e6608328b8ac4c702c6a58b42bd9916c",
+      "lit.blood": "ac7a6e65b6bfb6d8805e31e975f989437bb4046ee551deb701d3e49426f1896c",
+      "triangle.blood": "c93d4514166d6fe5845ad5798ec8b0999008dabef8df473c1964ae2a3b08974e",
+      "capture.blood": "3e1ac4dd96951ff020848e3fa2729f9977e19a32b4cadca27c6cc30884172836",
+      "package.blood": "ac7dceacdc473158f9a616e0affccdfa25450e0b232a2f9eed6aa04a89f472c2",
+      "post.blood": "e7f0bbda995d94df540ccfefcdd9b7329fd1cec149b726ca835f0ce8e03655c4",
+      "lit_packet.blood": "eb4340b85991b6e4242b966f55b7465bbcd19c9e3cc962f7f1886724b839ab0b",
+      "commands.blood": "fd905bdf8770b64934acd37a41ad9efb705ee1c956a57b9b308c444e7ec3bcf0"
     },
-    "record_sha256": "eb42cc711e98523971ff4c79087f67b241e89a5f97ce0c2ba0a1c1e04bc5091d",
+    "record_sha256": "b10c574c71d9c506083943d4f112d65fa88f0c0ffa3b90465be9ab1e48c15a62",
     "phases_ns": {
-      "encode": 30024,
-      "submit_and_readback": 7552201
+      "encode": 225669,
+      "submit_and_readback": 14490605
     },
-    "rgba_sha256": "1d01e91c8a2097e21da1ee25481369824f027b4a2af54d42f507b1ac123a397f",
-    "build": "310fcf1d64550f7c94730e788a7290fbbe16fe8c689a84bf5ec3e0e469fb80bd",
-    "driver": "b6e1fe72bb9bc97035478c3ac7a21411539fba0e2b2083f89b66731ec698c7b2",
+    "rgba_sha256": "a42d5fbea4f3ad2384e508a64faae927564f15c84db8c95360b2e9b756d58cee",
+    "build": "a241d29716b7a370c0dd95296d0f794e6aa6bc4b90d79a2bee612a0c68501ecb",
+    "driver": "3a8bba32b9f6a38b5a8e909bee4db5c2df07fcaf78bf928fb73cd86b5b304259",
     "tick": 77
   },
+  "mode": "exact",
+  "exact": true,
+  "accepted": true,
+  "pixel_budget": 0,
   "index": 10,
   "tick": 77,
-  "inputs": "cc20099af6862771e0c555501274319913e5556344b0fcd7178c50249a0223e8",
-  "exact": false,
+  "inputs": "cf4c6bbf8f4daf49a7d07d88b07442901dfa16af8c4ab069cfc964b410ca3e15",
   "metrics": {
     "included_pixels": 126720,
     "masked_changes": 0,
-    "exact_changes": 22,
-    "max_channel_delta": 1,
-    "included_peak": 1,
-    "mean_max_delta": 0.00017361111111111112,
-    "edge_pixels": 11,
-    "interior_pixels": 11,
+    "exact_changes": 0,
+    "max_channel_delta": 0,
+    "included_peak": 0,
+    "mean_max_delta": 0.0,
+    "edge_pixels": 0,
+    "interior_pixels": 0,
     "edge_budget": 0,
     "accepted_edges": 0,
-    "changed_pixels": 22,
-    "bounds": [
-      282,
-      105,
-      295,
-      114
-    ],
-    "first_pixel": [
-      288,
-      105
-    ]
+    "changed_pixels": 0,
+    "bounds": null,
+    "first_pixel": null
   },
-  "analyze_ns": 38829985
+  "analyze_ns": 14041484
 }

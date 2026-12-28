@@ -8,7 +8,7 @@ from time import perf_counter
 
 def frames(raw):
     assert len(raw) == 18+42*raw[0]
-    assert raw[2:18] == [1,0,4,0, 2,0,4,0, 3,0,4,0, 4,0,2,1]
+    assert raw[2:18] == [1,0,4,0, 2,0,4,0, 3,0,4,0, 4,0,52,0]
     return {raw[i]+raw[1]: raw[i:i+42] for i in range(18,len(raw),42)}
 
 
@@ -18,7 +18,7 @@ def inspect(rows):
     assert [v[3] for v in full.values()] == [0,48,96,96,96,96,96,48,48]
     assert [v[4] for v in full.values()] == [0,48,48,0,96,96,0,48,0]
     assert all(v[5]==0 and not any(v[14::9]) for v in full.values())
-    assert full[4][24:33] == [0,1,1,0,6,11,0,1,0]
+    assert full[4][24:33] == [0,1,1,0,6,12,0,1,0]
     assert full[5][15:19] == [0,0,1,1] and full[5][33:36] == [1,1,0]
     assert all(full[i][12] for i in range(2,9))
     assert 4 not in gap and gap[5][1]==1 and not gap[5][12]
@@ -51,6 +51,8 @@ def native(lib):
             if i>=2:
                 samples[k].append((perf_counter()-start)*1000)
     print('Timeline native ms (solver, with ring)',list(map(median,samples)))
+    app.timeline_open.restype=c.c_uint64
+    app.timeline_sample.argtypes=app.network_close.argtypes=[c.c_uint64]
     w=app.timeline_open()
     assert w
     costs=[]
@@ -89,7 +91,7 @@ def browser(page,lib):
         return costs
     }""")
     print('Timeline browser µs per single frame capture',median(costs[2:]))
-    assert '5 → 10'  in page.inner_text('#detail')
+    assert '5 → 11'  in page.inner_text('#detail')
     page.locator('#f5').click()
     assert 'Removed' in page.inner_text('#detail')
     for mode,word in [('1','Skipped'),('2','omitted'),('3','Restored')]:

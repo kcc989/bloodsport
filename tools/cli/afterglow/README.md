@@ -14,7 +14,7 @@ adapter reads the studio's checked outputs. The CLI only sees public data.
 ## Reproduce a motion and audio regression
 
 Use the studio's Linux x86-64 prerequisites, including Python 3.11+,
-Playwright, Pillow, NumPy, LLVM 19, Rust with the WASM target, Chromium
+Playwright, Pillow, NumPy, LLVM 19, Chromium
 and Vulkan. The install fetches the checksum-pinned CC0 KayKit Knight
 and builds the host source kit. The following commands use Chromium's
 software Vulkan driver for native readback too. Adjust the ICD path for
@@ -36,8 +36,7 @@ cat summary.json
 The script copies the application sources, web assets and installed SDK
 to `working/`. It builds a control, reduces horizontal speed from 0.8 to
 0.2 only during the takeoff step, then restores the original Blood source
-and rebuilds. The installed app stays unchanged. Allow several minutes for
-fresh Cargo builds. Inspect the corresponding `build.log` on failure.
+and rebuilds. The installed app stays unchanged. Inspect the corresponding `build.log` on failure.
 
 - At tick 12 the character jumps and the horizontal position first changes.
 - At tick 28 compare `control/native-1.png` with `failure/native-1.png`.

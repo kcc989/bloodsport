@@ -32,6 +32,8 @@ def native(path):
         print('Stream native',n,'median ms scalar / batch',*[statistics.median(v) for v in samples])
     trace=(c.c_float*4096)()
     lib.chunk_trace.argtypes=lib.stream_trace.argtypes
+    lib.chunk_setup.restype=c.c_uint64
+    lib.chunk_steps.argtypes=lib.chunk_close.argtypes=[c.c_uint64]
     assert lib.chunk_trace(0,trace,4096)==1
     reference=list(trace)
     assert lib.chunk_trace(1,trace,4096)==1 and reference==list(trace)
@@ -63,7 +65,7 @@ def browser(page,path):
             instance.exports.__wasm_call_ctors?.()
             return instance.exports
         }
-        const app=await load('drop',await load('solver'))
+        const app=await load('drop')
         const p=app.blood_alloc(512,16)
         if(!p) throw Error('allocation')
         const rows=[]

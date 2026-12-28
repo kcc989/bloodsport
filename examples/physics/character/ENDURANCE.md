@@ -4,13 +4,13 @@ Run `examples/physics/character/verify.sh --web` from the repository root.
 The script builds the [Blood consumer](endurance.blood) and runs
 [the same checks](endurance.py) on Linux and Chromium. For native
 only, omit `--web`. To inspect the native results again run
-`python3 backends/physics-rapier/target/locomotion/endurance.py`.
+`python3 target/physics/locomotion/endurance.py`.
 
 Each target repeats 46 traces of 2,048 ticks in fresh worlds and compares
 all 12 f32 fields per tick byte for byte within the target. The browser
 runner also reports cross-target differences. The physical assertions
-apply independently on each target. The runs below used the pinned
-Rapier backend. Cross-platform determinism is not an API guarantee.
+apply independently on each target. Measurements below are from the previous
+solver, Rapier. Cross-platform determinism is not an API guarantee.
 
 Each tick records center, linear velocity and translational energy per
 unit mass (½|v|² in J/kg) after stepping. This excludes rotation, gravity

@@ -17,7 +17,9 @@ pub struct GraphBody {
     pub solver: Groups = Groups {}
 }
 
+@derive(Copy)
 pub struct Limits { pub minimum: f32, pub maximum: f32 }
+@derive(Copy)
 pub enum Link {
     Fixed { left: Vector, right: Vector }
     Spherical { left: Vector, right: Vector }
@@ -82,7 +84,7 @@ priv fn contact_before(a: GraphContact, b: GraphContact) -> bool {
     a.right < b.right
 }
 
-priv fn populate(s: SceneGraph, w: World) -> bool needs { Solver } fails { std.NotFound } {
+priv fn populate(s: SceneGraph, w: World) -> bool fails { std.NotFound } {
     if !w.configure(s.settings) { return false }
     let ids = Vec.with_capacity<Body>(s.bodies.len())
     for i in 0u64..s.bodies.len() {
@@ -131,7 +133,7 @@ priv fn populate(s: SceneGraph, w: World) -> bool needs { Solver } fails { std.N
     true
 }
 
-pub fn SceneGraph.instantiate(s: SceneGraph) -> Option<World> needs { Solver } {
+pub fn SceneGraph.instantiate(s: SceneGraph) -> Option<World> {
     if !valid_graph(s) { return .None }
     try {
         let w = World.create(s.gravity).get()?

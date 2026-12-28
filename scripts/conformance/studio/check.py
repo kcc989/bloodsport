@@ -33,7 +33,8 @@ def values(key):
 rows=np.fromfile("motion.bin","<f4").reshape(120,12)
 pcm=np.fromfile("impact.f32","<f4").reshape(4800,2)
 assert np.isfinite(rows).all() and np.isfinite(pcm).all()
-assert values("landing")==[44] and rows[44,7]==1 and (rows[12:44,3]==0).all()
+# The box touches the floor in tick 44, and the contact counts from the start of the next one.
+assert values("landing")==[45] and rows[45,7]==1 and (rows[12:45,3]==0).all()
 assert rows[28,1]>.3 and rows[3,4]<0<rows[92,4]
 assert 0<np.max(np.abs(pcm))<1 and np.linalg.norm(pcm[:,0])>np.linalg.norm(pcm[:,1])
 with wave.open("impact.wav","wb") as out:
@@ -42,14 +43,14 @@ with wave.open("impact.wav","wb") as out:
 
 def check(page):
     info=page.evaluate("studio.report()")
-    assert info["landing"]==44
+    assert info["landing"]==45
     assert np.array_equal(np.asarray(info["rows"],"<f4"),rows.flatten())
     assert np.array_equal(np.asarray(info["pcm"],"<f4"),pcm.flatten())
     page.screenshot(path="studio.png",full_page=True)
     captures=[]
     diff=[]
     milliseconds=[]
-    for i,tick in enumerate([3,28,44,92,28,28]):
+    for i,tick in enumerate([3,28,45,92,28,28]):
         page.locator("#ink").fill("0" if i==4 else "2")
         page.locator("#exposure").fill("225" if i==5 else "100")
         ms=page.evaluate("""async t=>{
@@ -77,7 +78,7 @@ def check(page):
     assert page.evaluate("studio.report().landing===0 && studio.report().pcm.every(v=>v===0)")
     page.select_option("#jump","52")
     later=page.evaluate("studio.report()")
-    assert later["landing"]==84 and np.linalg.norm(later["pcm"][1::2])>np.linalg.norm(later["pcm"][::2])
+    assert later["landing"]==85 and np.linalg.norm(later["pcm"][1::2])>np.linalg.norm(later["pcm"][::2])
     page.click("#reset")
     assert page.evaluate("studio.report().rows")==info["rows"]
     page.click("#replay")
@@ -96,7 +97,7 @@ def check(page):
     return dict(native_prepare_ns=values("prepare_ns")[0],native_timeline_ns=values("timeline_ns")[0],
         native_draw_ns=values("draw_ns"),browser_prepare_ms=info["importMs"],
         browser_timeline_ms=info["simulationMs"],browser_draw_ms=milliseconds,
-        rgb8_max=diff,changed_pixels=changed,landing_ticks=[44,84])
+        rgb8_max=diff,changed_pixels=changed,landing_ticks=[45,85])
 
 errors=[]
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as pw:

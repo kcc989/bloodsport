@@ -152,9 +152,9 @@ def transitions(data):
                 assert math.dist(mesh[i:i+3],skin[i:i+3]) < 1e-5
         for j in (o,o+3):
             assert abs(math.dist(limited[j:j+3],limited[j+3:j+6])-0.48)<1e-5
-    # A ray can recover before the sphere contacts the deck.
+    # A ray can recover before the sphere contacts the deck. Contacts are those from the start of a tick.
     assert not rows[175*6+1442] and rows[176*6+1442]
-    assert not rows[176*6+4] and rows[177*6+4]
+    assert not rows[177*6+4] and rows[178*6+4]
     def window(pose,vertices,begin,end):
         tip, sole, knee, penetration, reach, miss, drift, raised = [], [], [], [], [], [], [], []
         for t in range(begin,end):
@@ -194,7 +194,7 @@ def transitions(data):
         assert after["reachable_error_m"] < 1e-5 and after["tip_step_m"] < 0.12501
         assert after["penetration_m"] < 0.002
         if name == "overreach":
-            assert after["unreachable"] == 28 and after["drift_m"] > 0.38
+            assert after["unreachable"] == 29 and after["drift_m"] > 0.38
         result[name] = dict(original=before,limited=after)
     def rms(values):
         return math.sqrt(sum(x*x for x in values)/len(values))
@@ -305,15 +305,15 @@ def main():
             times.push((performance.now()-start)*1000/240);
             if(current.some((a,j)=>a.some((v,k)=>v!==ref[j][k])))throw Error("Replay");
           }
-          return {us:times.sort((a,b)=>a-b)[6],growth:turn.heap().map((n,i)=>n-baseline[i]),
+          return {us:times.sort((a,b)=>a-b)[6],growth:turn.heap()-baseline,
             payload:ref.map(a=>new Uint8Array(a.buffer).toBase64())};
         }""")
         web = [array("f",base64.b64decode(s)) for s in result["payload"]]
         assert list(map(len,web)) == list(map(len,data))
         report["wasm_us"] = result["us"]
-        report["app_growth"],report["solver_growth"] = result["growth"]
+        report["app_growth"] = result["growth"]
         report["max_delta"] = max(abs(x-y) for a,b in zip(data,web) for x,y in zip(a,b))
-        assert result["growth"] == [0,0] and report["max_delta"] < 1e-4, report
+        assert result["growth"] == 0 and report["max_delta"] < 1e-4, report
         measure(web)
         assert transitions(web) == report["transitions"]
         assert all(x.tobytes()==y.tobytes() for x,y in zip(web,data))

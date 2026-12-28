@@ -45,10 +45,11 @@ class Discovery(unittest.TestCase):
         kit = ["api", "--workspace", "bloodsport"]
         names = {p["name"] for p in self.command(*kit)["packages"]}
         self.assertTrue({"gfx", "input", "bloodsport.audio"} <= names)
-        self.assertNotIn("physics", names)
+        self.assertIn("physics", names)
+        self.assertNotIn("platform_native", names)
         api = self.command(*kit, "--package", "input", "--symbol", "input.decode")
         self.assertIn("Option<Event>", api["symbols"][0]["sig"])
-        root = self.command("api", "--package", "physics")
+        root = self.command("api", "--package", "platform_native")
         self.assertTrue(root["package"]["allow_ffi"])
         self.assertTrue(all(s["visibility"] == "pub" for s in root["symbols"]))
 

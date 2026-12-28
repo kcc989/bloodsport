@@ -11,7 +11,7 @@ reference = json.loads(Path("reference.json").read_text())
 
 def serve(route):
     name = route.request.url.removeprefix("https://lab.test/") or "index.html"
-    if name in ("index.html", "lab.mjs", "solver.wasm", "workshop.wasm"):
+    if name in ("index.html", "lab.mjs", "workshop.wasm"):
         mime = {"html":"text/html", "mjs":"text/javascript", "wasm":"application/wasm"}
         route.fulfill(body=Path(name).read_bytes(), content_type=mime[name.split(".")[-1]])
     else:

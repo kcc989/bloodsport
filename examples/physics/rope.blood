@@ -1,6 +1,6 @@
 namespace drop_demo
 
-priv fn cable(w:physics.World,mode:u32,hz:u32,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn cable(w:physics.World,mode:u32,hz:u32,mut rows:[f32]) -> u32 fails { std.NotFound } {
     let moving = mode==1 || mode==3
     let steps = if mode==3 { 4u32 } else { 1u32 }
     let a = w.add(physics.Description {
@@ -49,7 +49,7 @@ priv fn cable(w:physics.World,mode:u32,hz:u32,mut rows:[f32]) -> u32 needs { phy
 
 // Release from horizontal. Capture length, height, speed squared and energy
 // per kg relative to the bottom of the ideal circle.
-priv fn swing_rope(w:physics.World,hz:u32,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn swing_rope(w:physics.World,hz:u32,mut rows:[f32]) -> u32 fails { std.NotFound } {
     let a = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.1 } }).get()?
     let b = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { x:2.0 },
         shape:.Ball { radius:0.1 },material:physics.Material { mass:.Kilograms { value:2.0 } } }).get()?
@@ -70,11 +70,9 @@ priv fn swing_rope(w:physics.World,hz:u32,mut rows:[f32]) -> u32 needs { physics
 @export("rope_trial")
 pub fn rope_trial(mode:u32,hz:u32,mut rows:[f32]) -> u32 {
     if mode>4 || (hz!=30 && hz!=60 && hz!=120 && hz!=240) || rows.len()!=8*hz.to_u64() { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector { y:if mode==2 { 0.0 } else { -10.0 } }).get()?
-            let code = try { if mode==4 { swing_rope(w,hz,mut rows)? } else { cable(w,mode,hz,mut rows)? } } catch { _ => 12u32 }
-            if w.close() { code } else { 13u32 }
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector { y:if mode==2 { 0.0 } else { -10.0 } }).get()?
+        let code = try { if mode==4 { swing_rope(w,hz,mut rows)? } else { cable(w,mode,hz,mut rows)? } } catch { _ => 12u32 }
+        if w.close() { code } else { 13u32 }
+    } catch { _ => 0u32 }
 }

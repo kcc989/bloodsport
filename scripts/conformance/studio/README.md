@@ -10,7 +10,7 @@ The sample owns every input, movement decision and render pass.
 ## Run on Linux x86-64
 
 Install the [Linux build tools](../../../docs/VALIDATION.md#reproduce-the-manual-suite),
-including Clang and LLD 19, Rust with the `wasm32-unknown-unknown` target,
+including Clang and LLD 19,
 the Vulkan loader and Chromium. Use Python 3.11+ with Pillow,
 NumPy and Playwright. SDL, npm and the full manual suite are optional.
 From a checkout, choose a **new directory outside it**.
@@ -23,7 +23,7 @@ scripts/conformance/studio/install.sh ../my-studio
 The [launcher](install.sh) installs checksum-pinned Blood 0.0.25 and
 bgpu 0.1.4 if absent. Set `WGPU_HOME` for an existing native
 installation or `CHROMIUM` for a browser outside `/usr/bin/chromium`.
-The first build fetches Cargo dependencies and the hash-checked
+The first build fetches the hash-checked
 [CC0 KayKit Knight](../../../examples/rig-view/CHARACTER.md) by Kay Lousberg.
 It uses the rig viewer's [pinned importer](../../../examples/rig-view/knight.py)
 to combine six parts, extract the atlas and retain Running_A. A cached
@@ -108,7 +108,7 @@ Compare the [native](evidence/native-1.png) and [browser](evidence/browser-1.png
 frames with the [machine-readable report](evidence/report.json).
 The 768 × 512 pairs agreed within one RGB8 level. Disabling ink changed
 2,589 pixels by over eight levels in at least one channel. Raising exposure
-from 100% to 225% changed 390,971. Landings occurred at ticks 44 and 84,
+from 100% to 225% changed 390,971. Landings occur at ticks 45 and 85,
 and the selected lamp changed at tick 60. Motion and impact samples
 matched exactly. Changing the sun in the separate shader exercise changed
 15,556 pixels on both hosts without changing motion or sound.

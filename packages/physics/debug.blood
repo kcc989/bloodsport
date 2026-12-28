@@ -1,8 +1,9 @@
 namespace physics
 
-@derive(Eq)
+@derive(Eq, Copy)
 pub enum ShapeKind { Ball, Box, CapsuleY, Convex, Mesh, Heightfield, Compound }
 
+@derive(Copy)
 pub struct ColliderInfo {
     pub kind: ShapeKind
     pub minimum: Vector
@@ -11,6 +12,7 @@ pub struct ColliderInfo {
     pub membership: u32
 }
 
+@derive(Copy)
 pub struct DebugLine {
     pub body: Body
     pub start: Vector
@@ -23,64 +25,35 @@ pub struct Wireframe {
 }
 
 /// World-space bounds for culling and shape metadata for styling.
-pub fn World.collider(w: World, body: Body) -> Option<ColliderInfo> needs { Solver } {
-    describe(w, body, 0)
-}
-
-pub fn World.collider_info(w: World, collider: Collider) -> Option<ColliderInfo> needs { Solver } {
-    describe(w, collider.body, collider.token)
-}
-
-priv fn describe(w: World, body: Body, token: u64) -> Option<ColliderInfo> needs { Solver } {
-    let kind = match Solver.bounds(w.id, body.id, token, 0) {
-        1 => ShapeKind.Ball
-        2 => ShapeKind.Box
-        3 => ShapeKind.CapsuleY
-        4 => ShapeKind.Convex
-        5 => ShapeKind.Mesh
-        6 => ShapeKind.Heightfield
-        7 => ShapeKind.Compound
-        _ => return .None
-    }
-    .Some(ColliderInfo {
-        kind
-        minimum: Vector {
-            x: std.f32.from_bits(Solver.bounds(w.id, body.id, token, 1))
-            y: std.f32.from_bits(Solver.bounds(w.id, body.id, token, 2))
-            z: std.f32.from_bits(Solver.bounds(w.id, body.id, token, 3))
-        }
-        maximum: Vector {
-            x: std.f32.from_bits(Solver.bounds(w.id, body.id, token, 4))
-            y: std.f32.from_bits(Solver.bounds(w.id, body.id, token, 5))
-            z: std.f32.from_bits(Solver.bounds(w.id, body.id, token, 6))
-        }
-        sensor: Solver.bounds(w.id, body.id, token, 7) != 0
-        membership: Solver.bounds(w.id, body.id, token, 8)
+pub fn World.collider(w: World, body: Body) -> Option<ColliderInfo> {
+    w.look({ s =>
+        let .Some(at) = s.body_row(body) else { return .None }
+        match s.token_place(s.bodies[at].colliders[0]) { .Some(i) => .Some(s.describe(i)), .None => .None }
     })
 }
 
+pub fn World.collider_info(w: World, collider: Collider) -> Option<ColliderInfo> {
+    w.look({ s => match s.collider_row(collider) { .Some(i) => .Some(s.describe(i)), .None => .None } })
+}
+
+fn Sim.describe(s: Sim, i: u64) -> ColliderInfo {
+    let box = s.box_of(i)
+    let c = s.colliders[i]
+    ColliderInfo { kind: c.kind, minimum: vector(box.lower_bound), maximum: vector(box.upper_bound), sensor: c.sensor, membership: c.groups.membership }
+}
+
 /// Owned collider wireframes. The mask selects memberships, including sensors.
-pub fn World.debug_lines(w: World, mask: u32, limit: u32) -> Option<Wireframe> needs { Solver } {
-    let code = Solver.lines(w.id, mask, limit)
-    if code == 0 { return .None }
-    let n = (code - 1) / 2
-    let lines = Vec.with_capacity<DebugLine>(n.to_u64())
-    for i in 0u32..n {
-        lines.push(DebugLine {
-            body: Body { id: Solver.line(w.id, i, 0) }
-            start: Vector {
-                x: std.f32.from_bits(Solver.line(w.id, i, 1))
-                y: std.f32.from_bits(Solver.line(w.id, i, 2))
-                z: std.f32.from_bits(Solver.line(w.id, i, 3))
-            }
-            end: Vector {
-                x: std.f32.from_bits(Solver.line(w.id, i, 4))
-                y: std.f32.from_bits(Solver.line(w.id, i, 5))
-                z: std.f32.from_bits(Solver.line(w.id, i, 6))
-            }
+pub fn World.debug_lines(w: World, mask: u32, limit: u32) -> Option<Wireframe> {
+    if limit < 1 || limit > MOST_LINES { return .None }
+    w.look({ s =>
+        let lines: Vec<DebugLine> = []
+        let truncated = s.draw(mask, { body, a, b =>
+            if lines.len() >= limit.to_u64() { return false }
+            lines.push(DebugLine { body, start: vector(a), end: vector(b) })
+            true
         })
-    }
-    .Some(Wireframe { lines: move lines, truncated: ((code - 1) & 1) != 0 })
+        .Some(Wireframe { lines: move lines, truncated })
+    })
 }
 
 pub struct VertexBatch {
@@ -90,16 +63,89 @@ pub struct VertexBatch {
 
 /// Write complete line segments (XYZ XYZ) into caller-owned storage.
 /// The output can go directly into a graphics line-list vertex buffer.
-pub fn World.debug_vertices(w: World, mask: u32, mut output: [f32]) -> Option<VertexBatch> needs { Solver } {
-    let capacity = std.num.min<u64>(output.len() / 6, 262144)
+pub fn World.debug_vertices(w: World, mask: u32, mut output: [f32]) -> Option<VertexBatch> {
+    let capacity = std.num.min<u64>(output.len() / 6, MOST_LINES.to_u64())
     if capacity == 0 { return .None }
-    let code = Solver.lines(w.id, mask, capacity.to_u32())
-    if code == 0 { return .None }
-    let n = (code - 1) / 2
-    for i in 0u32..n {
-        for component in 0u32..6u32 {
-            output[(6 * i + component).to_u64()] = std.f32.from_bits(Solver.line(w.id, i, component + 1))
+    w.make({ mut s =>
+        let n = 0u64
+        let truncated = s.draw(mask, { _body, a, b =>
+            if n >= capacity { return false }
+            let row = [a.x, a.y, a.z, b.x, b.y, b.z]
+            for k in 0..6u64 { output[6 * n + k] = row[k] }
+            n += 1
+            true
+        })
+        .Some(VertexBatch { segments: n.to_u32(), truncated })
+    })
+}
+
+priv const MOST_LINES: u32 = 262144
+/// Straight parts of a whole circle.
+priv const ARCS: u64 = 20
+
+/// Draws until `line` wants no more, and tells whether it came to that.
+fn Sim.draw(s: Sim, mask: u32, line: |Body, bbox3d.Vec3, bbox3d.Vec3| -> bool) -> bool {
+    for i in 0..s.colliders.len() {
+        if (s.colliders[i].groups.membership & mask) == 0 { continue }
+        let body = s.handle(i).body
+        let .Some(at) = s.body_row(body) else { continue }
+        let pose = s.pose(at).relative_to(bbox3d.Pos.ZERO)
+        for shape in s.colliders[i].shapes {
+            let done = try { s.draw_shape(shape, pose, { a, b => line(body, a, b) })? }
+            if done is .Ok(go) && !go { return true }
         }
     }
-    .Some(VertexBatch { segments: n, truncated: ((code - 1) & 1) != 0 })
+    false
+}
+
+fn Sim.draw_shape(s: Sim, shape: bbox3d.ShapeId, at: bbox3d.Transform, line: |bbox3d.Vec3, bbox3d.Vec3| -> bool) -> bool fails { bbox3d.WorldError } {
+    match s.engine.shape_geometry(shape)? {
+        .Sphere { sphere } => {
+            let c = at.point(sphere.center)
+            for axes in [(bbox3d.Vec3.AXIS_X, bbox3d.Vec3.AXIS_Y), (bbox3d.Vec3.AXIS_Y, bbox3d.Vec3.AXIS_Z), (bbox3d.Vec3.AXIS_Z, bbox3d.Vec3.AXIS_X)] {
+                if !draw_arc(c, at.q.rotate(axes.0).scale(sphere.radius), at.q.rotate(axes.1).scale(sphere.radius), ARCS, line) { return false }
+            }
+        }
+        .Capsule { capsule } => {
+            let (low, high) = (at.point(capsule.center1), at.point(capsule.center2))
+            let up = high.sub(low).normalize()
+            let side = up.perp().normalize().scale(capsule.radius)
+            let front = up.cross(side)
+            let cap = up.scale(capsule.radius)
+            for c in [low, high] { if !draw_arc(c, side, front, ARCS, line) { return false } }
+            for across in [side, front] {
+                if !draw_arc(high, across, cap, ARCS / 2, line) || !draw_arc(low, across, cap.neg(), ARCS / 2, line) { return false }
+                if !line(low.add(across), high.add(across)) || !line(low.sub(across), high.sub(across)) { return false }
+            }
+        }
+        .Hull { .. } => {
+            let .Some(hull) = s.engine.shape_hull(shape)? else { return true }
+            for i in 0..hull.edges.len() {
+                let twin = hull.edges[i].twin.to_u64()
+                if twin < i { continue }
+                if !line(at.point(hull.points[hull.edges[i].origin.to_u64()]), at.point(hull.points[hull.edges[twin].origin.to_u64()])) { return false }
+            }
+        }
+        .Mesh { .. } => {
+            let .Some(mesh) = s.engine.shape_mesh(shape)? else { return true }
+            for t in mesh.triangles {
+                let (a, b, c) = (at.point(mesh.vertices[t.corners[0].to_u64()]), at.point(mesh.vertices[t.corners[1].to_u64()]), at.point(mesh.vertices[t.corners[2].to_u64()]))
+                if !line(a, b) || !line(b, c) || !line(c, a) { return false }
+            }
+        }
+        _ => ()
+    }
+    true
+}
+
+/// A part of a circle from `x` over `y`: `count` of `ARCS` pieces.
+priv fn draw_arc(center: bbox3d.Vec3, x: bbox3d.Vec3, y: bbox3d.Vec3, count: u64, line: |bbox3d.Vec3, bbox3d.Vec3| -> bool) -> bool {
+    let last = center.add(x)
+    for k in 1..count + 1 {
+        let angle = TAU * k.to_f32() / ARCS.to_f32()
+        let next = center.mul_add(std.f32.cos(angle), x).mul_add(std.f32.sin(angle), y)
+        if !line(last, next) { return false }
+        last = next
+    }
+    true
 }

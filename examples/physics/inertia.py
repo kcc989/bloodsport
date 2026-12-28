@@ -17,12 +17,12 @@ def check(mode, rows):
     x, y, z = (2, 1, .25) if sample else (1, 1, 1)
     a, b, c = [n * t / 12 for t in (y*y+z*z, x*x+z*z, x*x+y*y)]
     box = [[(a+b)/2, (a-b)/2, 0], [(a-b)/2, (a+b)/2, 0], [0, 0, c]]
-    # Two-body reduced mass form. The positive sign fingerprints Parry 0.17.6.
+    # Two-body reduced mass form.
     mu = m * n / (m + n)
     for i in range(3):
         box[i][i] += m / 6 + mu * sum(t*t for t in d)
         for j in range(3):
-            box[i][j] += (-1 if baked else 1) * mu * d[i] * d[j]
+            box[i][j] += -mu * d[i] * d[j]
     residual = max(abs(sum(box[i][j] * rows[4+3*k+j] for j in range(3)) - (i == k))
                    for i in range(3) for k in range(3))
     assert residual < (0.005 if baked else 5e-5), (mode, residual)
@@ -51,7 +51,7 @@ def browser(page, path):
             instance.exports.__wasm_call_ctors?.()
             return instance.exports
         }
-        const app=await load('drop',await load('solver'))
+        const app=await load('drop')
         const p=app.blood_alloc(68,16)
         if(!p) throw Error('allocation')
         const result=[]

@@ -33,19 +33,23 @@ def populate(folder, template, archive=None):
         import kit
         deps = [kit.sdk.PACKAGES["gfx"]]
         if template == "physics":
-            deps.extend([kit.sdk.PACKAGES["input"], kit.sdk.HOST_PACKAGES["physics"],
-                         kit.sdk.HOST_PACKAGES["platform_web"]])
+            deps.extend([kit.sdk.PACKAGES["input"], kit.sdk.PACKAGES["physics"],
+                         kit.sdk.FFI_PACKAGES["platform_web"]])
         members, provenance = kit.install(folder, archive, deps, True)
     dependencies, config = portable.create(folder, template, folder / "sdk" if archive else ROOT)
     if archive:
         config["kit"] = provenance
         dependencies = members
     for dep in ([] if archive else dependencies):
-        dest = folder / dep
-        dest.mkdir(parents=True)
-        for path in (ROOT / dep).iterdir():
+        # A folder with its own manifest is another package.
+        nested = [path.parent for path in (ROOT / dep).glob("*/**/package.blood")]
+        for path in (ROOT / dep).rglob("*"):
+            if any(path.is_relative_to(other) for other in nested):
+                continue
             if path.suffix == ".blood" or path.name.startswith("LICENSE"):
-                shutil.copyfile(path, dest / path.name)
+                dest = folder / dep / path.relative_to(ROOT / dep)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, dest)
     return register(folder, dependencies, config)
 
 
@@ -74,7 +78,7 @@ def register(folder, dependencies, config):
     config["isolated_sources"] = sorted(p.relative_to(folder).as_posix()
                                         for p in folder.rglob("*") if p.is_file())
     (folder / CONFIG).write_text(json.dumps(config, indent=2) + "\n")
-    (folder / ".gitignore").write_text(".blood/\nsolver/target/\ntarget/\n")
+    (folder / ".gitignore").write_text(".blood/\ntarget/\n")
     return config
 
 
@@ -105,7 +109,6 @@ def isolate(folder, tmp):
         dest = target / relative
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, dest)
-    os.environ["CARGO_TARGET_DIR"] = str(tmp / "cargo")
     return target
 
 

@@ -1,8 +1,8 @@
 namespace stride
 
-// The application commands a velocity, then reads back Rapier's actual support
+// The application commands a velocity, then reads back the solver's actual support
 // transform. Keep both probe casts in the same post-step snapshot.
-priv fn orbit(w:physics.World, mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn orbit(w:physics.World, mut rows:[f32]) -> u32 fails { std.NotFound } {
     let deck = w.add(physics.Description { motion:.Kinematic
         shape:.Box { half:physics.Vector { x:6.0,y:0.2,z:0.38 } }
         position:physics.Vector { y:-0.2 }
@@ -65,12 +65,10 @@ priv fn orbit(w:physics.World, mut rows:[f32]) -> u32 needs { physics.Solver } f
 @export("stride_orbit")
 pub fn orbit_motion(mut rows:[f32]) -> u32 {
     if rows.len<2880 { return 0 }
-    provide { physics.Solver } {
-        let .Some(w)=physics.World.create(physics.Vector { y:-9.81 }) else { return 0 }
-        let n=try { orbit(w,mut rows)? } catch { _=>0u32 }
-        if !w.close() || w.close() { return 0 }
-        n
-    }
+    let .Some(w)=physics.World.create(physics.Vector { y:-9.81 }) else { return 0 }
+    let n=try { orbit(w,mut rows)? } catch { _=>0u32 }
+    if !w.close() || w.close() { return 0 }
+    n
 }
 
 // A simple original robot, 20 boxes in bind space. Paired knee cuffs share

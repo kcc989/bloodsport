@@ -1,7 +1,7 @@
 
 /// Lockgate owns the three physical panels. Their endpoints match the
 /// original navigation recipe. Removing a panel does not change navigation.
-priv fn panel(w:physics.World,slope:f32,x:f32,end:f32) -> Option<physics.Body> needs {physics.Solver} {
+priv fn panel(w:physics.World,slope:f32,x:f32,end:f32) -> Option<physics.Body> {
     w.add(physics.Description {motion:.Fixed,shape:ramp(slope,x,end),
         membership:1,material:physics.Material {friction:0.0}})
 }
@@ -18,7 +18,7 @@ priv fn ramp(slope:f32,x:f32,end:f32) -> physics.Shape {
 /// A controller choice. Only a solver contact from a walkable panel can
 /// supply traction. A nearby surface without contact cannot accelerate us.
 priv fn support_normal(w:physics.World,floors:[physics.Body],missing:bool,body:physics.Body,
-                       actor:physics.Collider,mut normal:physics.Vector) -> bool needs {physics.Solver} {
+                       actor:physics.Collider,mut normal:physics.Vector) -> bool {
     normal=physics.Vector {}
     for i in 0..3 {
         if missing && i==1 {continue}
@@ -26,7 +26,7 @@ priv fn support_normal(w:physics.World,floors:[physics.Body],missing:bool,body:p
         let .Some(floor)=w.collider_at(floors[i],0) else {return false}
         let .Some(points)=w.contacts(floor,actor) else {return false}
         for point in points {
-            if point.normal.y>0.85 && point.normal.y>normal.y && point.separation<=0.01 {
+            if point.normal.y>0.85 && point.normal.y>normal.y && point.separation<0.004 {
                 normal=point.normal.clone()
             }
         }
@@ -39,7 +39,7 @@ priv fn support_normal(w:physics.World,floors:[physics.Body],missing:bool,body:p
 /// the gravity run. Lookahead is an optional app policy in metres.
 @export("lockgate_grade")
 pub fn grade(bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,scenario:u32,
-             mut trace:[f32]) -> i32 needs {physics.Solver} {
+             mut trace:[f32]) -> i32 {
     let report:Vec<f32>=[]
     run_grade(bytes,slope,speed,traction,lookahead,scenario,mut trace,bytes,slope,0,mut report)
 }
@@ -50,13 +50,13 @@ pub fn grade(bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,scenario:
 /// either binding during publication. A failed invariant after commit is fatal.
 @export("lockgate_publish_grade")
 pub fn publish_grade(bytes:[u8],slope:f32,data:[u8],grade_after:f32,mode:u32,
-                     mut trace:[f32],mut report:[f32]) -> i32 needs {physics.Solver} {
+                     mut trace:[f32],mut report:[f32]) -> i32 {
     if mode<1 || mode>4 || report.len()!=5 || !(grade_after.abs()<=0.25) {return 0}
     run_grade(bytes,slope,3.0,10.0,0.0,0,mut trace,data,grade_after,mode,mut report)
 }
 
 priv fn exchange(w:physics.World,mut floors:[physics.Body],mut r:Routes,feet:[bloodsport.nav.Position],
-                 slope:f32,after:f32,data:[u8],mode:u32) -> u32 needs {physics.Solver} {
+                 slope:f32,after:f32,data:[u8],mode:u32) -> u32 {
     for foot in feet {if foot.x+0.2>=8.0 {return 4}}
     let .Some(candidate)=terrain_routes(data) else {return 0}
     for i in 0..feet.len() {
@@ -101,7 +101,7 @@ priv fn exchange(w:physics.World,mut floors:[physics.Body],mut r:Routes,feet:[bl
 
 priv fn run_grade(bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,scenario:u32,
                   mut trace:[f32],data:[u8],after:f32,mode:u32,mut report:[f32])
-                  -> i32 needs {physics.Solver} {
+                  -> i32 {
     if trace.len()!=7200 || !(slope.abs()<=0.25 && speed>=1.0 && speed<=5.0 &&
         traction>=0.0 && traction<=20.0 && lookahead>=0.0 && lookahead<=2.0) || scenario>4 {return 0}
     let .Some(r)=terrain_routes(bytes) else {return 0}
@@ -218,7 +218,7 @@ priv fn run_grade(bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,scen
 
 priv fn grade_drive(w:physics.World,body:physics.Body,normal:physics.Vector,v:physics.Vector,distance:f32,
               lateral_error:f32,limits:bloodsport.nav.SpeedLimits,requested:f32,wait:bool,axial:bool)
-              -> Option<f32> needs {physics.Solver} {
+              -> Option<f32> {
     let speed=limits.speed
     let traction=limits.acceleration
     let delta_speed=0.0f32

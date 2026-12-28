@@ -46,7 +46,6 @@ def record(app, dest):
     # reads back both renderers. Never allow Python to disable those checks.
     env = os.environ.copy()
     env.pop("PYTHONOPTIMIZE", None)
-    env.pop("CARGO_TARGET_DIR", None)
     with (dest / "build.log").open("w") as log:
         for script, limit in (("rebuild.py", 720), ("check.py", 180)):
             subprocess.run([sys.executable, script], cwd=app, env=env, check=True,
@@ -61,7 +60,7 @@ def record(app, dest):
     observe(dest, tape, 44, "afterglow.early.1")
     receipt = dict(build_sha256={f: sha(app / f) for f in (
         "app/motion.blood", "native/capture.blood", "check.py", "web/studio.js", "libtrace.so",
-        "web/app.wasm", "web/solver.wasm", "sdk/sdk.lock.json")},
+        "web/app.wasm", "sdk/sdk.lock.json")},
         files_sha256={p.name: sha(p) for p in dest.iterdir() if p.suffix != ".log"})
     write(dest / "receipt.json", receipt)
     return receipt

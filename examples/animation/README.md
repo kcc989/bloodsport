@@ -346,10 +346,10 @@ lateral error. `progress` is the fraction along the request, clamped to
 gives zero. This allocation-free operation has no physics dependency.
 
 The optional Linux [support application](support.blood.in) composes the
-animation package with the locked Rapier backend. Supply Blood 0.0.25,
-Cargo with the locked dependencies cached, and the two [pinned biped
+animation package with physics. Supply Blood 0.0.25
+and the two [pinned biped
 files](../assets/README.md#animated-import-matrix) under `target/assets`.
-Run `examples/animation/support.sh`. It uses Cargo offline and checks
+Run `examples/animation/support.sh`. It checks
 both asset hashes. No files are downloaded by this command.
 
 The application owns two separate worlds, each with a moving dynamic deck
@@ -357,7 +357,7 @@ under zero gravity and a fixed wall. It probes a walkable support with
 `World.ground`, steps at 60 Hz, obtains `World.point_delta`, and supplies
 separate root and support deltas to [`character.advance`](../../packages/physics/character/README.md).
 The example adds the dynamic support delta once.
-Rapier can apply kinematic friction automatically. Adding the same carry
+The solver can apply kinematic friction automatically. Adding the same carry
 again on a kinematic deck can move a capsule too far.
 
 Both source clips are in place. The example authors a 1 m/s forward

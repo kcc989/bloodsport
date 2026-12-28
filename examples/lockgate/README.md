@@ -1,19 +1,18 @@
 # Lockgate
 
 Run four dynamic balls through a lock gate and over a narrow bridge.
-The same Blood application drives Rapier, retained navigation corridors,
+The same Blood application drives physics, retained navigation corridors,
 avoidance and stereo effects in a Linux shared library and in the browser.
 The packages share no mandatory world or scheduler.
 
 ## Run
 
 Use Linux x86-64, Blood 0.0.25 (set BLOOD to the compiler path), Clang
-and LLD 19, SDL2 development headers and libraries, Git, Rust 1.90.0 with the
-wasm32-unknown-unknown target and Python 3. Cargo uses the repository
-lockfile. Build from the repository root.
+and LLD 19, SDL2 development headers and libraries, Git and Python 3. Build from the repository root.
 
 The times and memory sizes in this document were measured before navigation
-moved from C++ and JavaScript to Blood, unless the text says otherwise. The
+moved from C++ and JavaScript to Blood, and before bbox3d replaced Rapier as
+the solver, unless the text says otherwise. The
 browser no longer has a 64 MiB Recast memory, and both hosts now give the same
 navigation results.
 
@@ -158,7 +157,7 @@ in order. The diagnostic signal goes to the SDL disk driver and a
 Chromium silent sink with a downstream verification worklet.
 
 After submitting blocks 16, 46, 76, 106 and 136, the producer runs
-complete eight-body Rapier junction simulations with navigation routing
+complete eight-body physics junction simulations with navigation routing
 and avoidance until at least 95 ms have elapsed. Chromium also paints
 a canvas from the recorded trace after each simulation. Output continues
 on a separate thread. Actual job counts and durations vary. The harness
@@ -379,7 +378,7 @@ runs with identical admission, physics, paths, PCM and queue limits.
 * **Worker** dispatches the full independent simulation after submission
   of block 17. A Linux child receives a single byte through a private pipe.
   Chromium runs a module worker. Each has its own Blood
-  instance, Rapier world and navigation mesh. The producer keeps servicing
+  instance, physics world and navigation mesh. The producer keeps servicing
   SDL or the AudioWorklet with the existing adaptive policy.
 
 By default each worker takes one request and returns 18 floats. Solver
@@ -480,7 +479,7 @@ summarized independently.
 
 The retained session launched and retired one worker. After each of its
 four jobs the linear memory capacities were 1.125 MiB for Blood, 2 MiB
-for Rapier and 64 MiB for the earlier Recast module. These measurements exclude the steering
+for the previous solver and 64 MiB for the earlier Recast module. These measurements exclude the steering
 kernel, browser heap and process overhead. They cannot establish leak
 freedom. The fourth fresh worker run inserted 64 silent frames despite
 isolation. All source frames still matched in order. Scheduling, CPU
@@ -553,7 +552,7 @@ in load and runtime warmup.
 | Retained, warm | 46 | 0.10 | 17,788 | 448 |
 | Retained, all | 48 | 0.10 | 17,665 | 448 |
 
-Worker Blood capacity stayed at 1.125 MiB. Rapier
+Worker Blood capacity stayed at 1.125 MiB. physics
 grew from 1.3125 to 2.125 MiB on the first 200-body topology job and
 stayed there until retirement. Worker JavaScript heap used after collection
 grew from 2.590 MB after six jobs to 2.649 MB after 24. After cancellation
@@ -620,7 +619,7 @@ already retire their worker.
 
 Run `python3 examples/lockgate/soak.py --cycles 4 --stall-ms 110`.
 The six fresh-worker jobs establish an unstressed reference. In each
-retained stream the page runs five bursts of eight-body Rapier and navigation
+retained stream the page runs five bursts of eight-body physics and navigation
 simulations and canvas drawing, independently of the worker. Each burst
 finishes its last simulation after reaching the requested wall duration.
 The harness alternates cycles of ordinary adaptive buffering and explicit
@@ -739,7 +738,7 @@ network decoding or a live simulation-to-mixer control feed.
 Each stream schedules a distinct 960-frame block in the future, cancels
 it while waiting for room, checks the discard count and restarts. During
 stressed runs, submissions 25, 49, 73, 97 and 121 trigger synchronous
-Rapier, navigation and canvas work on the page for at least 110 ms each.
+physics, navigation and canvas work on the page for at least 110 ms each.
 The worker sends six progress messages including the simulation launch.
 Only PCM and consumption reports travel directly between producer and
 worklet. The page can receive a progress message later than submission.
@@ -784,7 +783,7 @@ policy lives entirely in the example. It does not change the queue
 defaults or the interactive player's controls.
 
 - The PCM worker announces each ten-tick boundary once consumption
-  reports cover it. The page advances the live four-body Rapier and
+  reports cover it. The page advances the live four-body physics and
   navigation simulation in batches of ten 20 ms steps. At each boundary it
   selects a body and posts its measured X/Z position, a volume of 1 or
   0.5, and a one-sample transient. This test uses a resident mono channel
@@ -957,7 +956,7 @@ late drop and next-frame admission, and playback past final drain.
   Both use the same triangle recipe, wall, endpoint IDs and steer settings.
 - At 50 Hz the app reads a snapshot of every body before issuing velocity
   commands. It projects the actual XZ positions into retained ground
-  corridors and blends desired and navigation avoidance velocities. Rapier
+  corridors and blends desired and navigation avoidance velocities. physics
   integrates gravity and collision response in two substeps. The app
   preserves vertical velocity. It never writes a body's simulated position.
 - A permanent wall at X 5–7 and Z 3–7 exists in both systems. A separate
@@ -1039,7 +1038,7 @@ Blood edits a copy of one BSN1 recipe for each size before building a separate
 mesh. The test compares recipe bytes against independent native cooking and
 checks exact native/Chromium corner parity. Cost sums 3D corner distances
 with uniform weights from (2, 4) to (16, 4) in XZ. Each body follows those
-corners at up to two units/s with Rapier gravity and locked rotation, using
+corners at up to two units/s with physics gravity and locked rotation, using
 20 ms ticks and two substeps.
 
 | Radius | Full height | Crossing Z | Cost | Ticks | Native ms | Chromium ms |
@@ -1063,7 +1062,7 @@ geometry and controller before sharing routes between bodies.
 For both 0.2-radius profiles the harness also loads cells (0,0) and
 (2,0) from the six-cell recipe. It requires the initial disconnected
 query to fail, activates (1,0) with a one-cell budget and compares the
-new path to the full bake. The measured Rapier drive for these profiles
+new path to the full bake. The measured physics drive for these profiles
 uses the streamed corners. Timing columns above still cover full bakes.
 
 ## Off-mesh capsule sweeps
@@ -1097,7 +1096,7 @@ and acknowledgements matched Chromium to 0.0001. Each retry took two casts
 to reject and three to clear. Repeating each preflight 1,000 times for
 measurement gave 4.75–11.95 ms native and 3.6–21.5 ms Chromium across
 the three retry cases (median of five trials each). Each trial includes
-journey setup, one Rapier world, 5,000 sweeps and one crossing. Native also
+journey setup, one physics world, 5,000 sweeps and one crossing. Native also
 bakes the mesh while the browser reuses an adopted recipe. Collider count
 affects query cost. Use one repetition for normal operation.
 
@@ -1117,7 +1116,7 @@ holding still. A clear hold sets horizontal velocity to zero until the next
 check. If neither option is clear, this experiment ends without acknowledging
 the link. The app also withholds acknowledgement after any gate contact or
 incorrect exit pose. The SDK imposes no response. The app caps each run at
-180 ticks of 20 ms with four Rapier substeps each and at most 361 casts.
+180 ticks of 20 ms with four physics substeps each and at most 361 casts.
 
 | Policy | Forecast | Check interval | Gate contact ticks at 4 / 8 / 16 | Completed |
 |---|---:|---:|---:|---:|
@@ -1216,7 +1215,7 @@ capsule brakes for the front gate. At tick 40 the capsule stops at X 14.18,
 its corridor retired. The front gate continues along Z at 4 units/s, clear
 of the retreat footprint in X. The rear box stops in the direct return path.
 Optional side panels close either side. The floor, gravity and 20 ms ticks
-with four Rapier substeps remain active.
+with four physics substeps remain active.
 
 The application passes up to eight ordered lateral offsets and a budget of
 up to 24 capsule casts. Zero requests a straight retreat. Any other offset
@@ -1337,7 +1336,7 @@ the bake and swap, closes the previous handle and checks for a stale query.
   the raised strip gives the same frontier. The allowed climb is 0.25 m.
 * Filling the gap with the matching strip restores the two full-bake
   routes exactly, including upper corner heights of 5.3393 and 7.125 m.
-  Every complete lower route drives the same dynamic Rapier capsule for
+  Every complete lower route drives the same dynamic physics capsule for
   350 steps with 349 ground contacts and zero wall or roof contacts.
   The application keeps its physical doorway and floor loaded throughout.
   The upper route tests navigation only. Physics assets never stream.
@@ -1347,7 +1346,7 @@ The window accepts five 220-byte files per request plus a single delayed
 input, 60 bytes of descriptors, 848 bytes of output and any copies during
 baking. At most two test meshes coexist during publication. This excludes
 the host's independent demo mesh, renderer, physics and backend storage.
-Blood and Rapier WASM capacities were 1,179,648 and 1,245,184
+Blood and solver WASM capacities were 1,179,648 and 1,245,184
 bytes at the first join, last join and final full
 bake. These are linear memory capacities, not live allocation counts.
 
@@ -1393,7 +1392,7 @@ timed intervals. See [the API limits](../../packages/nav/README.md#replacing-hei
 ## Transferring routes on two decks
 
 After the build, run `python3 examples/lockgate/terrain.py`. Two groups
-on each deck move across the stacked strips. Each group has 50 Rapier
+on each deck move across the stacked strips. Each group has 50 physics
 balls. The application schedules a one-metre step on one deck after
 planning, before movement. It compares a new bake and all 200 fresh plans
 with a six-column update and optional corridor claims.
@@ -1474,7 +1473,7 @@ Fifty distant lower-deck bodies aim for the same 0.1 m exit radius at
 4 m/s. The application removes arrivals. The other bodies follow the
 separated-lane schedule above or hold when blocked. The test checks both
 decks and all three update modes against the same fresh-bake oracle.
-It samples Rapier contact state after each 20 ms step, counting unordered
+It samples physics contact state after each 20 ms step, counting unordered
 pairs among the fifty once per step. A continuing contact counts again
 on the next step. Contacts wholly between samples can be missed.
 
@@ -1552,7 +1551,7 @@ support a universal length threshold or an automatic selector.
 ### A physical doorway after planning
 
 The same 50-body exit group starts 8 or 12 metres from its destination.
-Two optional fixed Rapier boxes leave a 0.32 m opening half a metre
+Two optional fixed physics boxes leave a 0.32 m opening half a metre
 before the goal. They are added after navigation planning and do not
 modify the navmesh. Every run transferred 100 of 200 corridors in
 selective mode, replanned 50 successfully and held the other 50.
@@ -1586,7 +1585,7 @@ runs, including the full per-step trace within 0.001. No SDK movement
 policy or global world is required.
 
 The application plans a direct navigation corridor from x = 2 to 18 m at
-z = 4 m. Three Rapier triangle meshes follow the same initial profile as
+z = 4 m. Three physics triangle meshes follow the same initial profile as
 the BSN2 recipe. An upright, rotation-locked dynamic capsule has radius
 0.2 m and half-segment 0.5 m. The caller provides grade (rise/run),
 requested speed, drive acceleration, lookahead and the obstruction schedule.
@@ -1658,7 +1657,7 @@ from x = 12 to x = 14. The app checks that both old bodies and colliders
 are dead and the old corridor reports closed before steering again.
 Rays at x = 10 and 16 must hit the expected panel handles and surface
 heights within 1 mm. The navigation endpoint uses a separate 0.30 m tolerance
-for voxelization. Rapier supplies support. The capsule is never repositioned.
+for voxelization. physics supplies support. The capsule is never repositioned.
 
 | Initial → new grade beyond x = 8 | Supported steps / arrival step | Final capsule centre Y (m) |
 | --- | ---: | ---: |
@@ -1735,7 +1734,7 @@ samples, without assuming continuous support.
 Run `python3 examples/lockgate/slalom.py` after the Lockgate build.
 The same dynamic upright capsule now weaves above, below and above
 three alternating wall footprints in XZ. The bake omits the blocked strips
-and erodes walkable space by two 0.25 m cells. Rapier has three actual
+and erodes walkable space by two 0.25 m cells. physics has three actual
 fixed boxes. The capsule starts at (2, 4) in XZ and aims for (18, 4).
 Arrival requires support, less than 6 cm of XZ error and less than
 0.25 m/s horizontal speed.
@@ -1765,7 +1764,7 @@ is maximum XZ distance to the closest segment of the active corner snapshot.
 Projection error measures distance to the live corridor position returned
 by following the body each step. Heading error compares facing with actual
 XZ velocity at speeds of at least 0.5 m/s. Both movement and orientation
-come from Rapier. The 20 ms step uses two substeps.
+come from physics. The 20 ms step uses two substeps.
 
 | Grade after edit | Radius m / approach m/s / drive m/s² | Plans after initial | Arrival step | Supported / wall contacts | Max path / projection error m | Mean / peak heading error ° |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -1789,7 +1788,7 @@ avoidance.
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.
-This independent consumer drives the same Rapier, navigation and
+This independent consumer drives the same physics, navigation and
 Blood bindings on Linux and in Chromium. It does not start audio.
 Each trial creates and closes its own world, mesh and corridors. The
 example owns all admission, routing, queueing and removal decisions.
@@ -1804,7 +1803,7 @@ bodies to cross in single file. The order can favor a recent arrival.
 
 The app preserves vertical velocity under gravity. It suspends ground
 following at the departure point and drives across the physical box over
-the channel. Acknowledgement of link 71 requires both a recorded Rapier
+the channel. Acknowledgement of link 71 requires both a recorded physics
 contact with the span and observed arrival near its far endpoint. Ground
 following and avoidance then resume. Only passing X 21.5 on the far bank
 counts as an arrival. Completion of the bounded run need not mean every
@@ -1914,7 +1913,10 @@ on successive steps.
 | 200 | 0 | 113.88 / 120.76 | 43.53 / 47.98 | 312,446 / 350,216 | 282 / 282 |
 | 200 | 1 | 104.68 / 101.44 | 37.90 / 35.36 | 278,085 / 260,699 | 281 / 282 |
 
-All requests completed. With 200 bodies the shorter reservation raised
+With the current solver, mode 1 can jam with 190 bodies: some requests do not
+complete. Tests from 100 to 180 and with 200 bodies complete.
+
+All requests completed in the runs above. With 200 bodies the shorter reservation raised
 expirations to 152 / 134. Minimum native spacing fell by 1.4 mm. The test
 requires fewer contacts and lower worst and mean waits, minimum sampled
 spacing above 275 mm and at most 5 mm regression. The 300 mm bodies still
@@ -1927,7 +1929,7 @@ scenario uses the left bank, with no gate or bridge crossing. Two opposing
 flows move around the central wall and meet two perpendicular flows in the
 same space. The application chooses eight requests per wave, alternating
 start offsets and diagonal destinations. A plan must succeed before a
-dynamic Rapier ball enters the simulation. Arrival requires a measured
+dynamic physics ball enters the simulation. Arrival requires a measured
 distance below 0.30 m from its destination. The application removes the
 body there and releases all corridors at the end of the run.
 
@@ -1936,7 +1938,7 @@ limits new searches to the caller's batch size. The script checks wait
 against an independent FIFO calculation. Each active body still updates
 one retained corridor per 40 ms tick and considers up to 12 neighbors
 within 1.2 m. The blend interpolates from target velocity toward the
-suggestion. Rapier handles contacts with other balls and the fixed wall
+suggestion. physics handles contacts with other balls and the fixed wall
 using eight substeps and zero gravity. The test fails if the neighbor cap
 could hide a pair closer than 0.4 m. Hash bucket scans and solver work
 still depend on local density.
@@ -1983,7 +1985,7 @@ lanes so they can pass the ends of the gate.
 
 The application owns the schedule and the destination of each body.
 
-1. At tick 40 insert a fixed Rapier barrier across the east exit. Fail
+1. At tick 40 insert a fixed physics barrier across the east exit. Fail
    if any eastbound center advances past X 12.35 during the closure.
    The barrier occupies Z 2.5–7.5. The navigation ground mesh stays fixed.
 2. At tick 195 queue every eastbound body for a destination change.
@@ -2033,7 +2035,7 @@ guaranteeing a wait bound under continued arrivals.
 Run `python3 examples/lockgate/works.py` after building. Use the exported
 `lockgate_works(count,limit,mode,stats)` with 50–200 bodies, 4–8
 searches per tick and 40 output floats for modes 1–2 or 42 for mode 3. Mode 1 changes only the
-Rapier world. Mode 2 updates the mesh and replans every live route.
+physics world. Mode 2 updates the mesh and replans every live route.
 Mode 3 requests selective transfers before submitting the remaining routes.
 
 At tick 30 add a fixed barrier extending the wall across the northern
@@ -2053,7 +2055,7 @@ On each topology change the application does the following.
    goals, filters and costs fixed. Verify each replacement is live. Queue
    only bodies without a replacement, in slot order. While waiting, command zero velocity
    and include the body in collisions and neighbor queries. Use the
-   current Rapier pose at service time with 0.85 m projection tolerance.
+   current physics pose at service time with 0.85 m projection tolerance.
    Admission still uses 0.5 m. No body is teleported to its projection.
 4. For queued bodies compare the last pre-change waypoint to the first on the new route.
    A shift over 0.1 m counts as changed. This measures steering impact,
@@ -2108,7 +2110,7 @@ and 41. The benchmark checks every old handle is closed, every accepted
 transfer is live, all replan waits match the FIFO budget, and 20 of the
 first 40 active paths transfer on both hosts. The two populations can
 diverge before reopening because queued bodies slow down. Each row below
-uses 200 Rapier bodies. Numbers are Linux / Chromium 156 from one run.
+uses 200 physics bodies. Numbers are Linux / Chromium 156 from one run.
 
 | Plans/tick | Mode | Replans | Carried | Worst pause in ticks | Total paused body-ticks | Last tick |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |
@@ -2140,7 +2142,7 @@ The benchmark measures the approach to the bridge only. Reaching X 12
 retires a body before the off-mesh link. The live demo above covers
 physical traversal and acknowledgement.
 
-The caller sets the number of dynamic Rapier balls (2–200), the substep
+The caller sets the number of dynamic physics balls (2–200), the substep
 count (1–32) and the steering blend (0–1). This benchmark uses a horizontal
 zero-gravity slice with physical boundary rails. Bodies start as a dense
 grid west of the wall. They split around it, converge toward the same
@@ -2185,7 +2187,7 @@ exclude audio and drawing and cannot predict the worst frame time.
 ## Dependencies
 
 The demo consumes existing bindings without modifying the physics backend.
-See [Rapier 0.22.0](../../backends/physics-rapier/reuse.json),
+See [bbox3d](../../packages/bbox3d/reuse.json),
 [bnav, the Blood port of Recast and Detour](../../packages/bnav/reuse.json), [SDL](../../backends/audio-sdl/reuse.json) and the
 [Blood and Bloodshot audio provenance](../../packages/audio/reuse.json)
 for pinned versions, upstream files and licensing.

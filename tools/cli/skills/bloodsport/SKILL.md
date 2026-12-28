@@ -99,7 +99,7 @@ existing kit packaging process and verify its checksums when using a kit.
 Choose an existing consumer or create a new sibling workspace in a fresh
 directory. Use minimal for the clock, observable for snapshots, decisions
 for policy audits, graphics for
-WebGPU and physics for a Rapier scene. The following path works without a
+WebGPU and physics for a scene with rigid bodies. The following path works without a
 browser.
 
 ```sh
@@ -294,6 +294,6 @@ PROJECT --package NAME`. Follow the [external consumer exercise](../../walkthrou
 to verify the source lock, run and replay the app, and check telemetry.
 
 For [kit-backed physics](../../walkthrough/PHYSICS.md), select a host kit,
-check the pinned Rust toolchain and run the installed `build.py`. Verify
-both solver and application hashes in `solver-build.json` and audit the
+run the installed `build.py`. Verify
+the application hash in `solver-build.json` and audit the
 installed SDK against the trusted kit after building.

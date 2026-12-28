@@ -7,7 +7,7 @@ extern service Timer {
 @export("profile_scene")
 pub fn profile_scene(count: u32) -> u32 {
     if count != 50 && count != 500 && count != 4096 && count != 97 && count != 128 { return 0 }
-    provide { physics.Solver, Timer } {
+    provide { Timer } {
         try {
             let w = physics.World.create(physics.Vector { y: -9.81 }).get()?
             if count == 128 {

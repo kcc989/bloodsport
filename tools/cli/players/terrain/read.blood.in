@@ -2,43 +2,41 @@ namespace drop_demo
 
 /// Read the sandbox's live world. Body and terrain indices belong to the application.
 @export("terrain_read")
-pub fn terrain_read(id: u32, body: u32, terrain: u32, mut out: [f32]) -> i32 {
+pub fn terrain_read(id: u64, body: u32, terrain: u32, mut out: [f32]) -> i32 {
     if out.len() < 7 { return -1 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.from_host_token(id).get()?
-            let ball = w.body_at(body).get()?
-            let floor = w.body_at(terrain).get()?
-            let p = w.position(ball).get()?
-            let q = w.rotation(ball).get()?
-            let a = w.collider_at(floor, 0).get()?
-            let b = w.collider_at(ball, 0).get()?
-            let patch = w.contacts(a, b).get()?
-            out[0] = p.x
-            out[1] = p.y
-            out[2] = p.z
-            out[3] = q.x
-            out[4] = q.y
-            out[5] = q.z
-            out[6] = q.w
-            if patch.len() > (out.len() - 7) / 10 { return -2 }
-            for i in 0..patch.len() {
-                let k = 7 + i * 10
-                let c = patch[i]
-                // Group labels have only within-sample meaning. Preserve exact integers.
-                if c.manifold > 16777216 { return -2 }
-                out[k] = c.manifold.to_f32()
-                out[k+1] = c.point.x
-                out[k+2] = c.point.y
-                out[k+3] = c.point.z
-                out[k+4] = c.normal.x
-                out[k+5] = c.normal.y
-                out[k+6] = c.normal.z
-                out[k+7] = c.separation
-                out[k+8] = c.friction
-                out[k+9] = c.restitution
-            }
-            patch.len().to_i32()
-        } catch { std.NotFound {} => -1 }
-    }
+    try {
+        let w = physics.World.from_host_token(id).get()?
+        let ball = w.body_at(body).get()?
+        let floor = w.body_at(terrain).get()?
+        let p = w.position(ball).get()?
+        let q = w.rotation(ball).get()?
+        let a = w.collider_at(floor, 0).get()?
+        let b = w.collider_at(ball, 0).get()?
+        let patch = w.contacts(a, b).get()?
+        out[0] = p.x
+        out[1] = p.y
+        out[2] = p.z
+        out[3] = q.x
+        out[4] = q.y
+        out[5] = q.z
+        out[6] = q.w
+        if patch.len() > (out.len() - 7) / 10 { return -2 }
+        for i in 0..patch.len() {
+            let k = 7 + i * 10
+            let c = patch[i]
+            // Group labels have only within-sample meaning. Preserve exact integers.
+            if c.manifold > 16777216 { return -2 }
+            out[k] = c.manifold.to_f32()
+            out[k+1] = c.point.x
+            out[k+2] = c.point.y
+            out[k+3] = c.point.z
+            out[k+4] = c.normal.x
+            out[k+5] = c.normal.y
+            out[k+6] = c.normal.z
+            out[k+7] = c.separation
+            out[k+8] = c.friction
+            out[k+9] = c.restitution
+        }
+        patch.len().to_i32()
+    } catch { std.NotFound {} => -1 }
 }

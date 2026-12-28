@@ -16,10 +16,10 @@ if request["start"] or request["snapshot"] is not None:
     sys.exit("terrain replay starts from initialization")
 lib = c.CDLL(str(BUILD / "drop.so"))
 lib.sandbox_open.argtypes = [c.c_void_p, c.c_size_t]
-lib.sandbox_open.restype = c.c_uint32
-lib.sandbox_control.argtypes = [c.c_uint32] * 3 + [c.c_float] * 3
-lib.terrain_read.argtypes = [c.c_uint32] * 3 + [c.c_void_p, c.c_size_t]
-lib.sandbox_lines.argtypes = [c.c_uint32, c.c_void_p, c.c_size_t]
+lib.sandbox_open.restype = c.c_uint64
+lib.sandbox_control.argtypes = [c.c_uint64, c.c_uint32, c.c_uint32] + [c.c_float] * 3
+lib.terrain_read.argtypes = [c.c_uint64, c.c_uint32, c.c_uint32, c.c_void_p, c.c_size_t]
+lib.sandbox_lines.argtypes = [c.c_uint64, c.c_void_p, c.c_size_t]
 graph = (WEB / "terrain.bpsc").read_bytes()
 world = lib.sandbox_open(graph, len(graph))
 if not world:

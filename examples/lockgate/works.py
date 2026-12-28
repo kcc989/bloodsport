@@ -1,4 +1,4 @@
-"""Compare a Rapier barrier alone with a synchronized incremental mesh update."""
+"""Compare a physical barrier alone with a synchronized incremental mesh update."""
 from functools import partial
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path

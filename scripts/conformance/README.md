@@ -71,7 +71,7 @@ and detect changes but provide no publisher authentication.
 
 Follow the [Linux host prerequisites](../../docs/VALIDATION.md) for Blood,
 Clang, bgpu, Chromium, Playwright and Pillow. Set `WGPU_HOME` to the
-bgpu prefix and put Blood on PATH. This profile needs no Rust build.
+bgpu prefix and put Blood on PATH.
 
 ```sh
 dest=$(mktemp -d)
@@ -124,8 +124,7 @@ and 47. The captures used SwiftShader on both sides.
 
 ## Run the selection matrix
 
-With the [full Linux prerequisites](../../docs/VALIDATION.md) including Rust
-and its WASM target, start in a clean SDK checkout. Use a fresh destination.
+With the [full Linux prerequisites](../../docs/VALIDATION.md), start in a clean SDK checkout. Use a fresh destination.
 
 ```sh
 dest=$(mktemp -d)
@@ -167,7 +166,7 @@ packet errors. That test imports Pillow and Playwright but opens no devices.
 ## Physics without a renderer
 
 Run from Linux x86-64 with the [compiler prerequisites](../../README.md#run-the-first-example),
-Cargo, Rust with the WASM target, Playwright and Chromium. Neither bgpu
+LLVM 19, Playwright and Chromium. Neither bgpu
 nor SDL is required. Choose a fresh path outside the checkout.
 
 ```sh

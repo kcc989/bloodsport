@@ -3,122 +3,112 @@ namespace drop_demo
 // Both hosts keep their own input, playback clock, graph bytes and output buffers.
 // The solver token is meaningful only in the creating instance and thread.
 @export("sandbox_open")
-pub fn sandbox_open(data: [u8]) -> u32 {
+pub fn sandbox_open(data: [u8]) -> u64 {
     if data.len() > 1048576 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let graph = physics.SceneGraph.decode(data).get()?
-            if graph.bodies.len() == 0 || graph.bodies.len() > 256 || graph.joints.len() > 256 { return 0 }
-            let total = graph.bodies.len()
-            for i in 0u64..graph.bodies.len() { total = total + graph.bodies[i].children.len() }
-            if total > 512 { return 0 }
-            let w = graph.instantiate().get()?
-            w.host_token()
-        } catch { std.NotFound {} => 0u32 }
-    }
+    try {
+        let graph = physics.SceneGraph.decode(data).get()?
+        if graph.bodies.len() == 0 || graph.bodies.len() > 256 || graph.joints.len() > 256 { return 0 }
+        let total = graph.bodies.len()
+        for i in 0u64..graph.bodies.len() { total = total + graph.bodies[i].children.len() }
+        if total > 512 { return 0 }
+        let w = graph.instantiate().get()?
+        w.host_token()
+    } catch { std.NotFound {} => 0u64 }
 }
 
 @export("sandbox_control")
-pub fn sandbox_control(id: u32, op: u32, index: u32, x: f32, y: f32, z: f32) -> u32 {
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.from_host_token(id).get()?
-            let ok = match op {
-                0 => w.close()
-                1 => w.step(1.0 / 60.0,2)
-                2 => w.apply_impulse(w.body_at(index).get()?, physics.Vector { x, y, z })
-                3 => w.set_motor(w.joint_at(index).get()?, .Velocity { speed: x, gain: y, maximum: z })
-                4 => w.set_motor(w.joint_at(index).get()?, .Off)
-                5 => {
-                    let body = w.body_at(index).get()?
-                    let point = w.center_of_mass(body).get()?
-                    point.y+=y
-                    w.add_force_at(body,physics.Vector { x },point)
-                }
-                6 => w.add_torque(w.body_at(index).get()?,physics.Vector { z:x })
-                7 => w.clear_loads(w.body_at(index).get()?)
-                _ => false
+pub fn sandbox_control(id: u64, op: u32, index: u32, x: f32, y: f32, z: f32) -> u32 {
+    try {
+        let w = physics.World.from_host_token(id).get()?
+        let ok = match op {
+            0 => w.close()
+            1 => w.step(1.0 / 60.0,2)
+            2 => w.apply_impulse(w.body_at(index).get()?, physics.Vector { x, y, z })
+            3 => w.set_motor(w.joint_at(index).get()?, .Velocity { speed: x, gain: y, maximum: z })
+            4 => w.set_motor(w.joint_at(index).get()?, .Off)
+            5 => {
+                let body = w.body_at(index).get()?
+                let point = w.center_of_mass(body).get()?
+                point.y+=y
+                w.add_force_at(body,physics.Vector { x },point)
             }
-            if ok { 1u32 } else { 0u32 }
-        } catch { std.NotFound {} => 0u32 }
-    }
+            6 => w.add_torque(w.body_at(index).get()?,physics.Vector { z:x })
+            7 => w.clear_loads(w.body_at(index).get()?)
+            _ => false
+        }
+        if ok { 1u32 } else { 0u32 }
+    } catch { std.NotFound {} => 0u32 }
 }
 
 @export("sandbox_lines")
-pub fn sandbox_lines(id: u32, mut out: [f32]) -> i32 {
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.from_host_token(id).get()?
-            let batch = w.debug_vertices(0xffffffff,mut out).get()?
-            if batch.truncated { return -2 }
-            batch.segments.to_i32()
-        } catch { std.NotFound {} => -1 }
-    }
+pub fn sandbox_lines(id: u64, mut out: [f32]) -> i32 {
+    try {
+        let w = physics.World.from_host_token(id).get()?
+        let batch = w.debug_vertices(0xffffffff,mut out).get()?
+        if batch.truncated { return -2 }
+        batch.segments.to_i32()
+    } catch { std.NotFound {} => -1 }
 }
 
 /// Host packet: first and second body ordinals, coordinate, limits flag,
 /// lower and upper, motor mode (off, velocity, position), target.
 @export("sandbox_joint")
-pub fn sandbox_joint(id:u32,index:u32,mut out:[f32]) -> u32 {
+pub fn sandbox_joint(id:u64,index:u32,mut out:[f32]) -> u32 {
     if out.len()!=8 || index>=256 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.from_host_token(id).get()?
-            let j = w.joint_at(index).get()?
-            let info = w.joint_info(j).get()?
-            for i in 0u64..8u64 { out[i]=0.0 }
-            out[0]= -1.0
-            out[1]= -1.0
-            for i in 0u32..256u32 {
-                let .Some(b) = w.body_at(i) else { break }
-                if b==info.first { out[0]=i.to_f32() }
-                if b==info.second { out[1]=i.to_f32() }
-                if out[0]>=0.0 && out[1]>=0.0 { break }
+    try {
+        let w = physics.World.from_host_token(id).get()?
+        let j = w.joint_at(index).get()?
+        let info = w.joint_info(j).get()?
+        for i in 0u64..8u64 { out[i]=0.0 }
+        out[0]= -1.0
+        out[1]= -1.0
+        for i in 0u32..256u32 {
+            let .Some(b) = w.body_at(i) else { break }
+            if b==info.first { out[0]=i.to_f32() }
+            if b==info.second { out[1]=i.to_f32() }
+            if out[0]>=0.0 && out[1]>=0.0 { break }
+        }
+        match info.link {
+            .Fixed { .. } => 1u32
+            .Spherical { .. } => 2u32
+            .Spring { joint } => {
+                out[2]=w.coordinate(j).get()?
+                out[4]=joint.spring.rest_length
+                5u32
             }
-            match info.link {
-                .Fixed { .. } => 1u32
-                .Spherical { .. } => 2u32
-                .Spring { joint } => {
-                    out[2]=w.coordinate(j).get()?
-                    out[4]=joint.spring.rest_length
-                    5u32
-                }
-                .Rope { joint } => {
-                    out[2]=w.coordinate(j).get()?
-                    out[4]=joint.maximum_length
-                    6u32
-                }
-                .Axis { joint,limits,motor } => {
-                    out[2]=w.coordinate(j).get()?
-                    if limits is .Some(l) {
-                        out[3]=1.0
-                        out[4]=l.minimum
-                        out[5]=l.maximum
-                    }
-                    match motor {
-                        .Off => {}
-                        .Velocity { speed,.. } => { out[6]=1.0; out[7]=speed }
-                        .Position { target,.. } => { out[6]=2.0; out[7]=target }
-                    }
-                    match joint.kind { .Hinge=>3u32,.Slider=>4u32 }
-                }
+            .Rope { joint } => {
+                out[2]=w.coordinate(j).get()?
+                out[4]=joint.maximum_length
+                6u32
             }
-        } catch { _=>0u32 }
-    }
+            .Axis { joint,limits,motor } => {
+                out[2]=w.coordinate(j).get()?
+                if limits is .Some(l) {
+                    out[3]=1.0
+                    out[4]=l.minimum
+                    out[5]=l.maximum
+                }
+                match motor {
+                    .Off => {}
+                    .Velocity { speed,.. } => { out[6]=1.0; out[7]=speed }
+                    .Position { target,.. } => { out[6]=2.0; out[7]=target }
+                }
+                match joint.kind { .Hinge=>3u32,.Slider=>4u32 }
+            }
+        }
+    } catch { _=>0u32 }
 }
 
 @export("sandbox_loads")
-pub fn sandbox_loads(id:u32,index:u32,mut out:[f32]) -> u32 {
+pub fn sandbox_loads(id:u64,index:u32,mut out:[f32]) -> u32 {
     if out.len()!=3 || index>=256 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.from_host_token(id).get()?
-            let b = w.body_at(index).get()?
-            let load = w.loads(b).get()?
-            out[0]=load.force.x
-            out[1]=load.torque.z
-            out[2]=w.angular_velocity(b).get()?.z
-            1u32
-        } catch { _=>0u32 }
-    }
+    try {
+        let w = physics.World.from_host_token(id).get()?
+        let b = w.body_at(index).get()?
+        let load = w.loads(b).get()?
+        out[0]=load.force.x
+        out[1]=load.torque.z
+        out[2]=w.angular_velocity(b).get()?.z
+        1u32
+    } catch { _=>0u32 }
 }

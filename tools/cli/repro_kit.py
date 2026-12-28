@@ -14,10 +14,10 @@ import parity
 import reproduce
 
 ROOT = Path(__file__).resolve().parents[2]
-REVISION = "16c04f98d551095fa9af5cfc69864a1cd1570388"
+REVISION = "9888ac422b4dbda4ac0d40f7b9204e48ddc333d5"
 FORMAT = "bloodsport.repro-kit.1"
-MODULES = ("adapters", "explorer", "hosts", "parity", "portable", "projects",
-           "replay_host", "reproduce", "scenarios", "sessions")
+MODULES = ("adapters", "diagnostics", "explorer", "hosts", "lifecycle", "parity", "portable",
+           "portable_build", "projects", "replay_host", "reproduce", "scenarios", "sessions")
 RUNNER = '''"""Run this trusted source kit with python3 -I run.py OUTPUT.json."""
 import hashlib
 import json
@@ -47,10 +47,9 @@ with tempfile.TemporaryDirectory() as work:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     os.chdir(stage)
-    os.environ["CARGO_TARGET_DIR"] = str(stage / "target")
     sys.path.insert(0, str(stage / "cli"))
     import reproduce
-    args = SimpleNamespace(adapter=None, atol=0, bundle=stage / "case", output=output, pixels=None)
+    args = SimpleNamespace(adapter=None, atol=0, bundle=stage / "case", output=output, pixels=None, raster_mode="exact")
     app = stage / "project"
     config = json.loads((app / "bloodsport.json").read_bytes())
     sys.exit(reproduce.run(args, app, config, stage))
@@ -66,16 +65,14 @@ python3 -I run.py result.json
 Exit zero means the same assertion failed at the same index and every
 recorded observation matched. Use a new result filename. A fresh temporary
 directory holds builds and only manifest-listed files are staged. This is
-build isolation, not an OS security boundary. Physics needs Cargo and the
-locked crates in the cache or registry access. Set CARGO_NET_OFFLINE=true
-to require a populated local cache. No browser or GPU is needed.
+build isolation, not an OS security boundary. No browser or GPU is needed.
 
 Sources come from the pinned public starter. The archive contains the
 reduced numeric case and browser observations. It excludes original app
 sources, device details, file paths, images, logs and raw snapshots.
 The app's private code and visuals cannot be reconstructed with this kit.
 No general redistribution license has been selected for Bloodsport.
-See NOTICE/ and the locked dependency declarations for upstream terms.
+See NOTICE/ for upstream terms.
 """
 
 
@@ -92,17 +89,17 @@ def reference(tmp, template):
     paths = [f"tools/cli/{m}.py" for m in MODULES]
     paths += ["tools/cli/host.js", "tools/cli/scene_hooks.txt", "backends/gfx-web/triangle.js",
               "vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md",
-              "vendor/bloodshot/src/linux/geometry.wgsl.inc", "docs/DEPENDENCIES.md"]
+              "vendor/bloodshot.lock", "vendor/bloodshot/src/linux/geometry.wgsl.inc"]
     roots = ["packages/gfx"]
     if template == "physics":
-        roots += ["packages/input", "packages/physics", "backends/physics-rapier/src"]
+        roots += ["packages/input", "packages/physics", "packages/bbox3d"]
         paths += ["examples/interactive-platform/" + f for f in ("package.web", "scene.blood", "index.html")]
-        paths += ["backends/physics-rapier/" + f for f in ("Cargo.toml", "Cargo.lock", "reuse.json")]
+        paths += ["packages/bbox3d/" + f for f in ("LICENSE", "THIRD-PARTY-NOTICES.md", "reuse.json")]
         paths.append("backends/platform-web/host.js")
     else:
-        paths += ["examples/draw/" + f for f in ("lib.blood", "package.blood", "index.html")]
+        paths += ["examples/draw/" + f for f in ("lib.blood", "exports.blood", "package.blood", "index.html")]
     paths += [p for p in git("ls-tree", "-r", "--name-only", REVISION, "--", *roots).decode().splitlines()
-              if p.endswith((".blood", ".rs"))]
+              if p.endswith(".blood")]
     for name in paths:
         dest = sdk / name
         dest.parent.mkdir(exist_ok=True, parents=True)
@@ -117,10 +114,11 @@ def reference(tmp, template):
     for name in MODULES:
         files[f"cli/{name}.py"] = (cli / (name + ".py")).read_bytes()
     for path in app.rglob("*"):
-        if path.is_file() and path.relative_to(app).parts[0] in ("app", "solver", "packages", "workspace.blood"):
+        if path.is_file() and path.relative_to(app).parts[0] in ("app", "packages", "workspace.blood"):
             files[path.relative_to(tmp).as_posix()] = path.read_bytes()
-    for name in ("vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md", "docs/DEPENDENCIES.md"):
-        files["NOTICE/" + Path(name).name] = (sdk / name).read_bytes()
+    for owner in ("vendor/bloodshot", *(["packages/bbox3d"] if template == "physics" else [])):
+        for name in ("LICENSE", "THIRD-PARTY-NOTICES.md"):
+            files[f"NOTICE/{Path(owner).name}/{name}"] = (sdk / owner / name).read_bytes()
     return files, json.loads((app / "bloodsport.json").read_bytes())
 
 

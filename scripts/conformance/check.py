@@ -113,8 +113,6 @@ def check(project):
              "capture", "web/index.html", "trace.h"]
     paths.extend(["web/indexed.js", "web/list.js", "web/list.wgsl"] if indexed else
                  ["web/triangle.js", "web/geometry.wgsl.inc"])
-    if "physics" in config["packages"]:
-        paths.append("web/solver.wasm")
     renderer = (["indexed", "640", "400", "web/list.wgsl"] if indexed else
                 ["triangle", "640", "400", "web/geometry.wgsl.inc"])
     for path in paths:

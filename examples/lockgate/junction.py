@@ -1,4 +1,4 @@
-"""Compare four-way Rapier junction flows on both solver targets."""
+"""Compare four-way junction flows on both targets."""
 from functools import partial
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path

@@ -23,16 +23,16 @@ audit() { python3 "$root/scripts/sdk.py" "$kit" --audit "$out/sdk" "${selection[
 audit > "$out/before.json"
 mkdir "$out/app"
 cp scripts/conformance/causeway/*.blood "$out/app/"
-cp scripts/conformance/causeway/{build.sh,check_hosts.py,overlap.py,run.py,normal.txt,express.txt} "$out/"
+cp scripts/conformance/causeway/{build.sh,overlap.py,run.py,normal.txt,express.txt} "$out/"
 cd "$out"
 python3 - <<'PY'
 from pathlib import Path
 import json
 lock = json.loads(Path("before.json").read_text())
-assert set(lock["packages"]) == {"physics", "bloodsport.nav", "bnav", "assets", "bloodshot"}
-assert set(lock["hosts"]) == {"physics", "assets"}
-assert {name for name, pkg in lock["packages"].items() if pkg["allow_ffi"]} == {"physics"}
-assert not any(pkg["caps"] for pkg in lock["packages"].values())
+assert set(lock["packages"]) == {"physics", "bloodsport.nav", "bnav", "assets", "bloodshot", "bbox3d"}
+assert set(lock["hosts"]) == {"assets"}
+assert not any(pkg["allow_ffi"] for pkg in lock["packages"].values())
+assert {name for name, pkg in lock["packages"].items() if pkg["caps"]} == {"physics", "bbox3d"}
 members = ["app"] + ["sdk/" + p["path"] for p in lock["packages"].values()]
 Path("workspace.blood").write_text('Workspace {toolchain:"'+lock["toolchain"]+'",members:'+json.dumps(members)+'}\n')
 PY

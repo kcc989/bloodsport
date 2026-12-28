@@ -25,7 +25,7 @@ sampler=tools/cli/samplers/launch
 Each input is a pair of integer nanoseconds and ordered [kind, key] events.
 The default 300 fixed steps exercise a launch, repeat and release at one
 timestamp, focus loss and a second jump. Both backends use the Blood key
-reducer, the same application and Rapier 0.22.0. The adapter records held
+reducer, the same application and physics engine. The adapter records held
 and pressed bits and decodes the complete 64-byte triangle record. This is
 an observation of application output. It neither serializes the entire physics
 world nor exercises SDL presentation. Native and Chromium 156.0.8078.79

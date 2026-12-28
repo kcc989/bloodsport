@@ -36,11 +36,8 @@ def exercise(root):
         summary["step"] = label
         save()
         start = time.monotonic()
-        # Let diagnosis select its own temporary Cargo build directory.
-        env = os.environ.copy()
-        env.pop("CARGO_TARGET_DIR", None)
         with (root / (label + ".log")).open("w") as log:
-            result = subprocess.run(argv, cwd=root, stdout=subprocess.PIPE, stderr=log, env=env, timeout=600)
+            result = subprocess.run(argv, cwd=root, stdout=subprocess.PIPE, stderr=log, timeout=600)
         summary["commands"].append(dict(step=label, seconds=round(time.monotonic()-start, 3),
                                         exit=result.returncode, argv=list(map(str, argv))))
         save()
@@ -75,11 +72,11 @@ def exercise(root):
         shutil.copytree(root / "reference", root / "working")
         app = root / "working/app/scene.blood"
         original = app.read_text()
-        require(original.count("0.0, 6.8, 0.0") == 1, "launch velocity definition changed")
+        require(original.count("Vector { y: 6.8 }") == 1, "launch velocity definition changed")
         commands = [{"steps": 8}] * 5 + [{"steps": 4, "key": "Space"}] + [{"steps": 4}] * 5
         (root / "drive.json").write_text(json.dumps(commands, indent=2) + "\n")
         control = compare("control", "drive.json")
-        app.write_text(original.replace("0.0, 6.8, 0.0", "0.0, 4.0, 0.0"))
+        app.write_text(original.replace("Vector { y: 6.8 }", "Vector { y: 4.0 }"))
         shutil.copyfile(app, root / "broken.blood")
         failure = compare("failure", "control/inputs.json", broken=True)
         first = failure["first_divergence"]

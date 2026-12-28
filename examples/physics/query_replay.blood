@@ -1,7 +1,7 @@
 namespace drop_demo
 
 // One axis at a time. A successful empty query counts as accepted.
-priv fn accepts(w:physics.World,b:physics.Body,h:physics.Hull,op:u32,x:f32) -> bool needs { physics.Solver } {
+priv fn accepts(w:physics.World,b:physics.Body,h:physics.Hull,op:u32,x:f32) -> bool {
     let p = physics.Vector { x:-2.0 }
     let d = physics.Vector { x:4.0 }
     let v = physics.Vector { x }
@@ -25,7 +25,7 @@ priv fn accepts(w:physics.World,b:physics.Body,h:physics.Hull,op:u32,x:f32) -> b
     }
 }
 
-priv fn query_rows(w:physics.World,commands:[u32],mut verdicts:[u32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn query_rows(w:physics.World,commands:[u32],mut verdicts:[u32]) -> bool fails { std.NotFound } {
     let b = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.5 } }).get()?
     let resource = w.store_shape(physics.Shape.Ball { radius:0.125 }).get()?
     let h = w.prepare_cast(resource).get()?
@@ -53,15 +53,13 @@ priv fn query_rows(w:physics.World,commands:[u32],mut verdicts:[u32]) -> bool ne
 @export("query_replay")
 pub fn query_replay(commands:[u32],mut verdicts:[u32]) -> u32 {
     if verdicts.len()==0 || verdicts.len()>65536 || commands.len()!=2*verdicts.len() { return 0 }
-    provide { physics.Solver } {
-        let .Some(w) = physics.World.create(physics.Vector {}) else { return 0 }
-        let ok = try { query_rows(w,commands,mut verdicts)? } catch { _ => false }
-        if w.close() && ok { 1u32 } else { 0u32 }
-    }
+    let .Some(w) = physics.World.create(physics.Vector {}) else { return 0 }
+    let ok = try { query_rows(w,commands,mut verdicts)? } catch { _ => false }
+    if w.close() && ok { 1u32 } else { 0u32 }
 }
 
 // Forces collider slot reuse while stopped events still refer to the old generation.
-priv fn recycle(w:physics.World,words:[u32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn recycle(w:physics.World,words:[u32]) -> bool fails { std.NotFound } {
     let probe = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.2 } }).get()?
     let desc = physics.Description { motion:.Fixed,sensor:true,shape:.Ball { radius:0.5 } }
     let sensors = Vec.with_capacity<physics.Body>(8)

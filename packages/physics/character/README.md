@@ -10,7 +10,7 @@ world, changes rigid bodies, selects an animation or reads input.
 Run `examples/physics/character/verify.sh` from the repository root for
 native tests and the [animation consumer](../../../examples/physics/character/main.blood).
 Add `--web` for the WASM comparison. This needs the physics package's
-Blood and Rust toolchains and, for Chromium, Python Playwright.
+Blood toolchain and, for Chromium, Python Playwright.
 Set `CHROMIUM=/usr/bin/chromium` for a system browser.
 
 The script creates an isolated workspace under the backend target
@@ -55,7 +55,7 @@ Use a clear initial pose. Resolve initial overlap separately with
   leaves support Airborne. For nonascending requests, positive-facing
   surfaces within offset plus 2 mm of normal clearance are Walkable or
   Steep according to climb_angle. Ground classification is a final-pose
-  sample. Rapier's `movement.grounded` uses its own contact criteria.
+  sample. `movement.grounded` uses its own contact criteria.
 * On walkable ground the next velocity drops its downward component along
   up. Other blocking contacts remove inward velocity in traversal order.
   This is a single pass. Use short steps for corners and fast rotation.
@@ -66,7 +66,7 @@ Use a clear initial pose. Resolve initial overlap separately with
 `Intent.snap_limit` defaults to None, preserving the capsule controller's
 own snap behavior. Set Some(0.0) to disable snapping for this tick, or
 Some(meters) to authorize a bounded downward correction. Either explicit
-setting disables the underlying Rapier snap. The value must be finite,
+setting disables the snap of the capsule controller. The value must be finite,
 nonnegative and no larger than probe reach. Include enough extra reach
 for the capsule clearance above a slope.
 
@@ -111,19 +111,19 @@ over 60 ticks. Its wall limits travel to about 1.64 m.
 
 For a dynamic platform, capture its pose before stepping, then request
 `world.point_delta` for the previous center or contact witness. Pass the
-result as support_delta. Rapier transfers kinematic motion automatically.
+result as support_delta. The solver transfers kinematic motion automatically.
 Omit a duplicate carry input. External deltas are combined into one
 straight sweep, so subdivide curved paths in the caller.
 
 ## Interactive stride study
 
 The verification script leaves a native lab and, with `--web`, a browser
-lab under the Rapier target directory. Run from the repository root.
+lab under `target/physics`. Run from the repository root.
 
 ```sh
 CHROMIUM=/usr/bin/chromium examples/physics/character/verify.sh --web
-python3 backends/physics-rapier/target/locomotion/lab.py
-python3 -m http.server 7315 --bind 127.0.0.1 --directory backends/physics-rapier/target/locomotion/web
+python3 target/physics/locomotion/lab.py
+python3 -m http.server 7315 --bind 127.0.0.1 --directory target/physics/locomotion/web
 ```
 
 In the terminal select surface 0, enter `120 0 0 8 1`, then
@@ -316,7 +316,7 @@ facing = character.turn(facing,physics.Vector { z:-1.0 },shape.up,1.57079633,dt)
 ### Reproduce braking measurements
 
 After verification, run
-`python3 backends/physics-rapier/target/locomotion/lab.py --drive 1 4 4 0 90`.
+`python3 target/physics/locomotion/lab.py --drive 1 4 4 0 90`.
 Arguments select level (0) or 20° downhill (1), acceleration, friction, drag
 and turn rate in degrees/s. The browser's **Braking and facing** plot uses
 the [same Blood simulation](../../../examples/physics/character/drive.blood).
@@ -325,10 +325,9 @@ This track uses gravity and an explicit 0.1 m ground snap at 60 Hz.
 At 4 m/s² acceleration and friction with zero drag, the capsule accelerates
 to 2 m/s, then brakes after one second. The first tick below 1e-5 m/s occurs
 0.5 s after braking begins. A simultaneous 90° turn takes 1 s at 90°/s.
-Tangent travel during braking was 0.48333 m on level ground and 0.51659 m
+Tangent travel during braking was 0.48333 m on level ground and 0.51435 m
 downhill. The flat result is the sum of 29 nonzero semi-implicit steps.
-After the drive stopped, the solver still moved the capsule 3.27 mm along
-the slope over the remaining 1.5 s. The plot reports this separately.
+The capsule did not move on the slope in the remaining 1.5 s.
 No automatic anchoring or foot locking is applied.
 
 ### Optional rest on a known support
@@ -357,41 +356,26 @@ only under all of the following conditions.
 - The gravity-free query neither snaps, slides nor displaces the capsule.
 
 On success `held` is true and `tick.requested` reflects the omitted gravity.
-Use `tick.support` for the probe classification. Rapier may leave its
-movement grounded flag false for an empty sweep. Otherwise the helper
+Use `tick.support` for the probe classification. The
+movement grounded flag can stay false for an empty sweep. Otherwise the helper
 uses ordinary `advance` with the original inputs, including any explicit
 carry. A stale support cannot authorize rest. Invalid motion queries still
 return None. A rejected trial can cost two queries. The caller remains
 responsible for tracking moving supports, selecting carry and deciding
 when to release or request rest. There is no velocity dead zone or foot lock.
 
-**Cause and measurements.** Rapier 0.22.0 in
-`src/control/character_controller.rs` removes unrequested downhill slide
-on gentle grades, then adds the contact normal times its default
-`normal_nudge_factor` of 0.0001. Repeating a downward gravity request at
-rest can therefore move the capsule horizontally. In the
-[grade fixture](../../../examples/physics/character/support.blood),
-one 60 Hz gravity tick at 10°, 20° and 35° moved X by 17.365, 34.202 and
-57.357 micrometers, matching 0.0001 × sin(grade) meters. Held travel was
-zero on each. At 55° both policies slid about 1.364 mm horizontally.
-Lowering both slope thresholds also preserved intentional sliding at 20°.
-
-In the default 20° braking trial the two policies matched through the stop
-and the entire turn. Subsequent travel was 3.27 mm with continuous gravity
-and zero with rest. Across all 4,199 native acceleration, friction and drag
-slider combinations at 90°/s, peak post-stop travel was 4.754 mm versus
-0.046 mm or less. In 82 cases the measured speed dropped below the plot's
-1e-5 m/s threshold one tick before the exact zero required by the helper.
-The full grid was a local experiment. Automated native and Chromium tests
-compare four paired tracks and a translating, rotating deck. Over 180 ticks
-at 0.5 m/s and 1.5 rad/s the peak native support-relative position error
-was 7.93 micrometers. The stopped deck accepted rest, then removing it
-restored downward velocity on the next tick.
+**Measurements.** Ordinary `advance` also holds the capsule still on the
+[test grades](../../../examples/physics/character/support.blood) up to the
+slide angle, so both policies had zero travel after the stop. The helper
+stays useful when the result must name the approved support. Automated native
+and Chromium tests compare four paired tracks and a translating, rotating
+deck. The stopped deck accepted rest, then removing it restored downward
+velocity on the next tick.
 
 ## External impulses, barrier response and landing
 
 Run `examples/physics/character/verify.sh --web` and serve
-`backends/physics-rapier/target/locomotion/web` over HTTP. Open **Impulse study**
+`target/physics/locomotion/web` over HTTP. Open **Impulse study**
 from the motion lab. Run the 3.5 s trace or scrub to a collision, impulse
 or deck contact. The side view compares the amber requested endpoint with
 the resolved capsule center. The overhead view shows the moving support.
@@ -400,7 +384,7 @@ Set vertical impulse to zero to test the ledge without a launch.
 The native terminal consumer prints one row per tick. For example, run
 
 ```sh
-cd backends/physics-rapier/target/locomotion
+cd target/physics/locomotion
 python3 impact.py 0 10 8 3 6 0.5
 ```
 
@@ -481,7 +465,7 @@ let next = character.project_velocity(proposed, [
 
 For a rigid pair from `contact_motion(left, right)`, the supplied normal
 points toward the right body. Use the left velocity as the surface for
-that direction. Rapier still solves the two-body dynamics. This helper
+that direction. The world still solves the two-body dynamics. This helper
 only computes a candidate translational velocity. It applies no reaction
 impulse, position correction, bounce, tangential drag or time step.
 The caller selects active constraints, handles infeasibility and decides
@@ -504,7 +488,7 @@ length must exceed 1e-8.
 
 Run `examples/physics/character/verify.sh --web`. Serve the printed web
 directory and open `corner.html`. For the same native inspection run
-`python3 backends/physics-rapier/target/locomotion/corner.py 1 1` with
+`python3 target/physics/locomotion/corner.py 1 1` with
 wall speed (0–2 m/s) and proposal scale (0–1).
 [The consumer](../../../examples/physics/character/corner.blood)
 sweeps a capsule through (−1, −1, −2) m at the current body poses.

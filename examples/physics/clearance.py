@@ -29,7 +29,7 @@ def browser(page):
             instance.exports.__wasm_call_ctors?.()
             return instance.exports
         }
-        const app=await load('drop',await load('solver'))
+        const app=await load('drop')
         if(app.clearance_check(0,0)!==1) throw Error('moving clearance replay failed')
         return [50,500].map(n=>{
             const samples=[[],[]]
