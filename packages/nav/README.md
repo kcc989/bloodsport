@@ -286,6 +286,26 @@ the last accepted position. Changes in area preferences, goals or masks
 also require a new plan. The application decides when to refresh a route
 after local deviations, which can make the retained path suboptimal.
 
+Use `mesh.try_plan` or `mesh.try_journey` with the same arguments when
+the caller needs to distinguish failures. Both return `Planning`.
+
+| Result | Meaning |
+| --- | --- |
+| Ready(c) | A new caller-owned corridor handle |
+| Full | All 256 live slots are occupied on this mesh |
+| Closed | Retired mesh generation |
+| Invalid | Malformed arguments such as a nonpositive area cost |
+| Unreachable | No complete permitted path or no nearby endpoint |
+| BackendError | Search, polygon, ID or other backend limit or failure |
+
+Ground paths and journeys share the pool. No plan evicts a previous one.
+For replacement on the same mesh, reserve one spare slot if you need to
+keep an old corridor valid until the new one succeeds. At saturation
+`recover_journey` returns None without closing the old corridor. Releasing
+one slot allows another request. Closing an alias of the retired corridor
+cannot close its replacement. The native adapter serializes operations
+with a mutex. The application must coordinate multi-call lifetimes.
+
 The native adapter uses Recast 1.6.0 DetourCrowd/Source/DetourPathCorridor.cpp
 for dtMergeCorridorStartMoved. Local moves visit up to 64 polygons and
 recompute funnel corners without another global search. A Linux release

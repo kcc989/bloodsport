@@ -96,6 +96,7 @@ export function navigationHost(memory) {
   function search(key, include, exclude, radius, ptr, length, dest, capacity, markPtr, markCount, crossings, costPtr, costCount = 0) {
     const entry = meshes.get(key >>> 0);
     if (!entry) return -4;
+    if ((crossings === "plan" || crossings === "journey") && entry.routes.size >= 256) return -5;
     const { query } = entry;
     query.defaultFilter.includeFlags = include;
     query.defaultFilter.excludeFlags = exclude;
@@ -148,7 +149,7 @@ export function navigationHost(memory) {
       const partial = !!(status & Detour.DT_PARTIAL_RESULT) || last !== b.nearestRef;
       if (crossings === "plan" || crossings === "journey") {
         if (partial) return 0;
-        if (polys.size>1024 || entry.routes.size>=256 || lastRoute===0x7fffffff) return -3;
+        if (polys.size>1024 || lastRoute===0x7fffffff) return -3;
         const path = [...polys.getHeapView()];
         const leg = split(entry.mesh,path,b.nearestPoint);
         if (!leg) return -3;

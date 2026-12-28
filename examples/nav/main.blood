@@ -167,6 +167,20 @@ priv fn retained() needs { bloodsport.nav.Detour,std.sys.Stdio } fails { std.sys
     let costs: Vec<f32> = []
     let filter=bloodsport.nav.Filter { radius:0.5 }
     let .Some(c)=m.plan(filter,a,b,costs) else { assert false; return }
+    assert m.try_plan(filter,a,b,[0.5]) is .Invalid
+    assert m.try_journey(bloodsport.nav.Filter {include_flags:0},a,b,costs) is .Unreachable
+    let pool=Vec.filled(255,c)
+    for i in 0..255 {
+        let .Ready(slot)=m.try_journey(filter,a,b,costs) else { assert false; return }
+        pool[i]=slot
+    }
+    assert m.try_plan(filter,a,b,costs) is .Full
+    assert m.try_journey(filter,a,b,costs) is .Full
+    assert c.recover_journey(m,filter,a,b,costs) is .None
+    assert pool[0].close()
+    let .Ready(fresh)=m.try_plan(filter,a,b,costs) else { assert false; return }
+    assert !pool[0].close() && fresh.close()
+    for i in 1..255 { assert pool[i].close() }
     let proposal=Vec.filled(1,a)
     let measured=Vec.filled(2,0u64)
     for mode in 0..2 {
@@ -181,5 +195,6 @@ priv fn retained() needs { bloodsport.nav.Detour,std.sys.Stdio } fails { std.sys
     let .Some(progress)=bloodsport.nav.progress(out[0..2],0.5) else { assert false; return }
     assert progress.remaining==5.75 && progress.aim.x==8.75
     assert c.close() && m.close()
+    assert m.try_plan(filter,a,b,costs) is .Closed
     std.sys.Stdio.write_out("Tile seam, retained ${measured[0]} ns, replan ${measured[1]} ns per move\n")?
 }

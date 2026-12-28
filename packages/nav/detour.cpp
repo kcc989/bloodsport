@@ -441,7 +441,8 @@ static int plan(bool allowLinks, uint64_t key, uint16_t include, uint16_t exclud
     if (!slot) return -4;
     auto& m = *slot->mesh;
     if (!a || !b || length>64 || (length && !costs)) return -1;
-    if (m.routes.size()>=256 || m.lastRoute==INT32_MAX) return -3;
+    if (m.routes.size()>=256) return -5;
+    if (m.lastRoute==INT32_MAX) return -3;
     Lane lane{};
     lane.filter.setIncludeFlags(include);
     lane.filter.setExcludeFlags(exclude);
