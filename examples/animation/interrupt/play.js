@@ -8,7 +8,7 @@ const raw = await read(human?"Knight.glb":"Fox.glb");
 const data = app.blood_alloc(raw.byteLength,16)>>>0;
 const result = app.blood_alloc(271*4,16)>>>0;
 const mesh = app.blood_alloc(5184*4,16)>>>0;
-const input = app.blood_alloc(80,16)>>>0;
+const input = app.blood_alloc(880,16)>>>0;
 check(data && result && mesh && input);
 new Uint8Array(app.memory.buffer,data,raw.byteLength).set(new Uint8Array(raw));
 function open() {
@@ -70,20 +70,25 @@ window.verify = async () => {
     report.push({mode,peak,loadGrowth:warm-size,us:times.sort((a,b)=>a-b)[5]});
   }
   let peak=0;
-  for (const clip of [1,2]) for (const solve of [0,1]) {
+  for (const clip of [1,2]) for (const solve of [0,1,2]) {
+    const switches=[];
     const baseline=new Float32Array(await read("descent"+Number(human)+clip+solve+".bin"));
     const mode=human?(solve?17:10):(solve?15:5);
     const size=human?271:100;
     for (let height=0;height<=16;height+=2) {
       const key=open();
       for (let i=0;i<110;i++) {
-        const frames=descent(i-80,height);
+        const frames=descent(i-80,height,solve===2);
+        const start=performance.now();
         step(key,i+1,i<80?0:clip,mode,false,solve?frames:frames.slice(0,10));
+        if (i===80) switches.push((performance.now()-start)*1000);
         const actual=new Float32Array(app.memory.buffer,result,widthOf(mode));
         for (let j=0;j<actual.length;j++) peak=Math.max(peak,Math.abs(actual[j]-baseline[(height*55+i)*size+j]));
       }
       app.close_player(key);
     }
+    switches.sort((a,b)=>a-b);
+    report.push({clip,solve,median:switches[4],max:switches[8]});
   }
   check(peak<0.001);
   report.push({descentPeak:peak});
@@ -213,13 +218,15 @@ if (limits) {
     document.querySelectorAll("small")[1].textContent="KayKit Adventurers · Knight by Kay Lousberg (CC0) · projected joint origins";
   }
 }
-function descent(age,height) {
+function descent(age,height,dense=false) {
   const frames=[];
-  for (const ahead of [0,19]) {
+  for (const ahead of dense?Array.from({length:20},(_,i)=>i):[0,19]) {
     const amount=Math.min(1,Math.max(0,(age+ahead)/19))*height;
-    const y=human ? .045-amount*.01 : -amount;
+    const dy=amount*(human ? .01 : 1)*(dense ? .5 : 1);
+    const y=(human ? .045 : 0)-dy;
     const x=human ? .07 : 0;
     frames.push(x,y,0,0,1,-x,y,0,0,1);
+    if (dense) frames.push(dy);
   }
   return frames;
 }
@@ -227,7 +234,7 @@ let change=null;
 if (project) {
   document.querySelector("h1").textContent="Anticipate a lowering platform";
   document.querySelector("section").innerHTML="<b>Phase match</b><b>Projected contacts</b>";
-  document.querySelector("fieldset").innerHTML='<label>Drop on switch <input type="range" min="0" max="16" step="2" value="10"><span>10</span></label>';
+  document.querySelector("fieldset").innerHTML='<label>Drop on switch <input type="range" min="0" max="16" step="2" value="10"><span>10</span></label> <label><input id="dense" type="checkbox" checked> All 20 samples</label>';
   document.querySelector("fieldset").append(status);
   const slider=document.querySelector("fieldset input");
   slider.oninput=()=>document.querySelector("fieldset span").textContent=slider.value;
@@ -235,7 +242,7 @@ if (project) {
   document.querySelectorAll("a")[3].hidden=true;
 }
 function support(t) {
-  if (project) return descent(change?t-change.tick:-20,change?.height??0);
+  if (project) return descent(change?t-change.tick:-20,change?.height??0,document.querySelector("#dense").checked);
   if (human) {
     phase=Math.max(0,Math.min(10,phase+(inputs[0].checked?1:-1)));
     const u=Math.min(phase/10,(t%60)/10,(60-t%60)/10);
@@ -254,7 +261,7 @@ let tick=0, clip=0, paused=false, last=performance.now(), due=1;
 function choose(i) {
   if (project && i!==clip && !change) {
     change={tick:tick+1,height:Number(document.querySelector("fieldset input").value)};
-    document.querySelector("fieldset input").disabled=true;
+    for (const input of document.querySelectorAll("fieldset input")) input.disabled=true;
   }
   clip=i; verdict="";
   controls.slice(1).forEach((b,j)=>b.setAttribute("aria-pressed",i===j));
@@ -276,12 +283,16 @@ function animate(now) {
     let metrics="";
     for (let j=0;j<2;j++) {
       const frames=project && !j?pair.slice(0,10):match || j===1?pair:null;
+      if (project && !j && pair.length===220) {
+        frames[1]-=pair[10];
+        frames[6]-=pair[10];
+      }
       const mode=project?(human?(j?17:10):(j?15:5)):human?10+j:limits?(j?8:5):match?4+j:feet?(j?3:2):j*2;
       step(players[j],tick,clip,mode,draw,frames);
       if (limits && j) {
         const flag=new Float32Array(app.memory.buffer,result,94)[91];
         if (flag) {
-          verdict=flag<0?"Fallback":"Accepted";
+          verdict=flag<0?"Fallback":flag===2?"Uncertain":"Accepted";
           if (project) verdict+=" · "+new Float32Array(app.memory.buffer,result,widthOf(mode)).at(-6)+" tried";
         }
       }

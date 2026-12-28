@@ -29,18 +29,15 @@ pub struct FootResidual {
     pub unreachable:f32 = 0.0
 }
 
-/// Post-process a copy of a blended pose and its matching pose_skin output.
-/// Apply the returned drop along negative up in the model transform once.
-/// Do not feed solved rotations or translation back into the blend history.
-/// Discard output buffers on failure. Targets and poles use model units.
+/// Advance only the rate-limited visual root drop for one supplied frame.
+/// Use pre-IK node transforms with point targets in the same model space.
+/// Apply the returned value as RootDrop.previous for the following frame.
+/// This does not test pole validity or solve the joints.
 @budget(max_heap_allocs: 0)
-pub fn plant_feet(asset:bloodshot.SkinAsset, targets:[FootTarget], root:RootDrop,
-    mut pose:[LocalPose], mut world:[bloodshot.Transform3D], mut palette:[bloodshot.Transform3D],
-    mut errors:[FootResidual]) -> f32 fails { SkinError,bloodshot.RigError } {
+pub fn stance_drop(asset:bloodshot.SkinAsset, targets:[FootTarget], root:RootDrop,
+    world:[bloodshot.Transform3D]) -> f32 fails { SkinError } {
     let n = asset.nodes.len()
-    if pose.len<n || world.len<n || palette.len<asset.joints.len() || errors.len<targets.len {
-        fail SkinError.Output
-    }
+    if world.len<n { fail SkinError.Output }
     if !((root.up.dot(root.up)-1.0).abs()<0.0001) { fail SkinError.Geometry }
     let request = 0.0f32
     for i in 0..targets.len {
@@ -69,9 +66,27 @@ pub fn plant_feet(asset:bloodshot.SkinAsset, targets:[FootTarget], root:RootDrop
         let reach = knee.sub(start).length()+end.sub(knee).length()
         let drop = reach_drop(start,goal,root.up,reach)?
         request = std.f32.max(request,drop*f.weight)
-        errors[i] = FootResidual { before:end.sub(goal).length() }
     }
-    let drop = limited_drop(root.previous,request,root.cap,root.speed,root.elapsed)?
+    limited_drop(root.previous,request,root.cap,root.speed,root.elapsed)?
+}
+
+/// Post-process a copy of a blended pose and its matching pose_skin output.
+/// Apply the returned drop along negative up in the model transform once.
+/// Do not feed solved rotations or translation back into the blend history.
+/// Discard output buffers on failure. Targets and poles use model units.
+@budget(max_heap_allocs: 0)
+pub fn plant_feet(asset:bloodshot.SkinAsset, targets:[FootTarget], root:RootDrop,
+    mut pose:[LocalPose], mut world:[bloodshot.Transform3D], mut palette:[bloodshot.Transform3D],
+    mut errors:[FootResidual]) -> f32 fails { SkinError,bloodshot.RigError } {
+    let n = asset.nodes.len()
+    if pose.len<n || world.len<n || palette.len<asset.joints.len() || errors.len<targets.len {
+        fail SkinError.Output
+    }
+    let drop = stance_drop(asset,targets,root,world)?
+    for i in 0..targets.len {
+        let f = targets[i]
+        errors[i] = FootResidual { before:world[f.tip].origin.sub(f.support.point(f.anchor)).length() }
+    }
     let offset = root.up.mul(drop)
     for f in targets {
         if f.weight==0.0 { continue }
@@ -130,6 +145,15 @@ test "moving frame, inner reach, and release with residual drop" {
     let overlap = try { let _ = plant_feet(asset,[foot,foot],root,mut pose,mut world,mut palette,mut pair)?; false }
         catch { SkinError.Hierarchy=>true,_=>false }
     assert overlap
+    foot.weight = 1.0
+    foot.support = bloodshot.Transform3D.at(y.mul(-4.0))
+    root.previous = 0.0
+    let predicted = stance_drop(asset,[foot],root,world)?
+    assert predicted==0.25
+    assert plant_feet(asset,[foot],root,mut pose,mut world,mut palette,mut errors)?==predicted
+    root.previous = predicted
+    foot.support = bloodshot.Transform3D.at(zero)
+    assert stance_drop(asset,[foot],root,world)?==0.0
     foot.weight = 1.1
     let bad = try { let _ = plant_feet(asset,[foot],root,mut pose,mut world,mut palette,mut errors)?; false }
         catch { SkinError.Influence=>true,_=>false }
