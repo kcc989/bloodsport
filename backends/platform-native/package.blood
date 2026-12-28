@@ -6,9 +6,9 @@ Package {
         Dep { name: "input" }
     ]
     ffi: Ffi {
-        symbols: ["bs_window_*"]
-        linux: Link { c_sources: ["window.c"], libs: ["SDL2"] }
-        windows: Link { c_sources: ["window.c"], libs: ["SDL2"] }
-        macos: Link { c_sources: ["window.c"], libs: ["SDL2"] }
+        symbols: ["bs_window_*", "bs_files_*"]
+        linux: Link { c_sources: ["window.c", "files.c"], libs: ["SDL2"] }
+        windows: Link { c_sources: ["window.c", "files.c"], libs: ["SDL2"] }
+        macos: Link { c_sources: ["window.c", "files.c"], libs: ["SDL2"] }
     }
 }

@@ -1,0 +1,41 @@
+namespace platform_native
+
+/// Explicitly granted separately from Host. No window or event pump required.
+pub extern service AssetFiles {
+    fn root(path: [u8]) -> i64 = "bs_files_root"
+    fn read(id: u32, name: [u8], mut dst: [u8]) -> i64 = "bs_files_read"
+    fn close(id: u32) -> i32 = "bs_files_close"
+}
+
+pub struct AssetRoot { priv id: u32 }
+
+pub enum Mount {
+    Opened { root: AssetRoot }
+    Rejected { reason: platform.FileError }
+}
+
+pub fn open_assets(path: str) -> Mount needs { AssetFiles } {
+    let bytes = std.bytes.Bytes.with_capacity(path.len)
+    bytes.push_str(path)
+    let status = AssetFiles.root(bytes.view_of())
+    if status > 0 && status <= 0xffffffffi64 {
+        return .Opened { root: AssetRoot { id: status.to_u32() } }
+    }
+    .Rejected { reason: platform.file_error(status) }
+}
+
+/// Borrow a directory token and a relative UTF-8 key. Only Ready permits
+/// consuming the used prefix of dst. A read never retains caller storage.
+pub fn read_asset(root: AssetRoot, key: [u8], mut dst: [u8]) -> platform.ReadResult needs { AssetFiles } {
+    let status = AssetFiles.read(root.id, key, mut dst)
+    platform.read_result(status, dst.len())
+}
+
+pub fn close_assets(move root: AssetRoot) -> bool needs { AssetFiles } {
+    AssetFiles.close(root.id) == 1
+}
+
+/// The window service alone never advertises filesystem access.
+pub fn asset_capabilities(root: AssetRoot) -> platform.Capabilities {
+    platform.Capabilities { filesystem: root.id != 0u32 }
+}

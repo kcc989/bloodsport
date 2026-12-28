@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import struct
+import tempfile
 import subprocess
 from playwright.sync_api import sync_playwright
 
@@ -25,7 +26,29 @@ with sync_playwright() as playwright:
         page.get_by_role("button", name="Save recording").click()
     page.get_by_text("Presses 3 · Releases 3", exact=True).wait_for(timeout=4000)
     data = saved.value.path().read_bytes()
+    field = page.get_by_label("Inspect local recording")
+    field.set_input_files(saved.value.path())
+    page.get_by_text(f"Loaded {(len(data)-16)//32} events · Presses 3 · Releases 3", exact=True).wait_for(timeout=5000)
+    field.set_input_files({"name":"bad.bsir", "mimeType":"application/octet-stream", "buffer":data[:-1]})
+    page.get_by_text("Invalid recording", exact=True).wait_for(timeout=5000)
+    page.evaluate("""async () => {
+        const {readSelected} = await import("./host.js");
+        const bytes = new File(["abcd"], "sample.bin");
+        if ((await readSelected(bytes, 3)).status !== -20) throw Error("Capacity");
+        if ((await readSelected("sample.bin", 32)).status !== -2) throw Error("Ambient path");
+        if ((await readSelected(new File([], "empty"), 0)).status !== 0) throw Error("Empty");
+    }""")
     browser.close()
+if os.getenv("BS_NATIVE_FILES") == "1":
+    with tempfile.TemporaryDirectory() as directory:
+        target = Path(directory) / "logs" / "input.bsir"
+        target.parent.mkdir()
+        target.write_bytes(data)
+        loaded = subprocess.run([proof.with_name("read-local.sh"), directory, "logs/input.bsir"],
+                                check=True, capture_output=True)
+        assert loaded.stdout == data
+        data = loaded.stdout
+        print("Local asset reader returned identical bytes")
 magic, version, count, reserved = struct.unpack_from("<4sIII", data)
 assert (magic, version, reserved) == (b"BSIR", 65536, 0)
 assert len(data) == 16 + 32 * count

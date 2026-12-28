@@ -392,3 +392,58 @@ and initial events. They exclude rendering, display scanout and physical
 device lag. A software smoke run including fullscreen switches reported
 105 ms in Xvfb and 14 ms at the last Chromium status sample. These short,
 different workloads cannot establish a hardware latency budget.
+
+## Read-only local files
+
+To inspect a saved BSIR file, choose **Inspect local recording** on the
+browser page. The application validates the selected bytes and shows action
+counts for channel 1 without changing live counters. It does not upload the
+file. The command-line equivalent uses two independently built Blood programs.
+
+```sh
+set -o pipefail
+examples/platform-only/read-local.sh "$HOME/Downloads" input.bsir | examples/platform-only/proof.sh replay
+```
+
+The first command writes only the selected bytes to stdout and caps the file
+at 16 MiB. The desktop package needs SDL2 development files for linking even
+when no window is opened. The second command also accepts bytes from any
+other source. The web probe caps files at 65,536 records plus the 16-byte
+header. These limits belong to the examples.
+
+**Native.** Grant `platform_native.AssetFiles` separately from Host. Call
+`open_assets(path)` with a trusted directory chosen by the application.
+On Opened, keep its AssetRoot on the owning thread and call
+`read_asset(root, key, mut dst)` with a relative byte path. Use
+`asset_capabilities(root)` to report the grant. The service borrows the
+destination for this call. On Ready use exactly the returned byte count.
+NeedBytes leaves the destination unchanged. Retry with sufficient space
+after checking the size against your budget. Ignore all bytes on Rejected.
+A probe with an empty slice and a later read are independent operations.
+Keep files stable while loading. Call `close_assets(move root)` once on all
+exit paths. See [the complete Blood example](tests/read.blood.in).
+
+The synchronous adapter allows 32 concurrent roots. It pins each root with
+a directory descriptor and resolves each component with no-follow openat.
+Absolute paths, dot components, empty components, NULs, backslashes, colons,
+keys longer than 4096 bytes and components longer than 255 bytes are rejected.
+Only regular files are read. Choose a trusted root and trusted parent path.
+The service does not isolate hostile mounts, hard links or concurrent changes
+to the directory tree. It does not expose write or directory listing calls.
+The [source ledger](reuse.json) identifies the exact Bloodshot helpers.
+Linux x86-64 was tested. The C adapter compiled for macOS arm64. Windows
+returns Unsupported for this service.
+
+**Browser.** `readSelected(file, capacity)` accepts a File from the caller
+and returns a promise. The application owns the resulting Uint8Array.
+The helper never opens paths. Screen and window capabilities do not grant
+filesystem access. Successful status values count bytes, including zero.
+For either host, `platform.read_result(status, capacity)` translates the
+wire value to Ready, NeedBytes or Rejected. Negative codes −1 through −6
+mean Failed, InvalidPath, Missing, Denied, Closed and Unsupported. A short
+buffer uses −16 minus the required size.
+
+Run `examples/platform-only/check-headless.sh` for source verification,
+directory rename, traversal, symlink, FIFO, descriptor lifetime and size
+tests plus a Chromium download, file selection and native byte comparison.
+The low descriptor limit in the native test checks repeated nested opens.
