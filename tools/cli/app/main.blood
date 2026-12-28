@@ -124,12 +124,12 @@ priv enum Verb {
         @cli.Command(help: "Project directory", value_name: "DIR")
         project: Option<str>,
     },
-    /// Probe the tools that build a project. Browser projects: Python
+    /// Probe the tools that build a project.
     Doctor {
         @cli.Command(help: "Project directory", value_name: "DIR")
         project: str,
     },
-    /// Export a program, web site or Linux host library. Browser projects: Python
+    /// Export a program, web site or native library
     Build {
         @cli.Command(help: "Project directory", value_name: "DIR")
         project: str,

@@ -11,6 +11,7 @@ import sys
 import tempfile
 
 WASM = "wasm32-unknown-unknown"
+SYSTEM = "linux" if platform.system() == "Linux" else "macos"
 
 
 def digest(path):
@@ -56,14 +57,12 @@ def toolchain(folder):
 
 
 def receipt(out, native, versions, config, binary):
-    data = dict(kit=config["kit"], tools=versions, target=platform.machine()+"-linux" if native else WASM,
+    data = dict(kit=config["kit"], tools=versions, target=f"{platform.machine()}-{SYSTEM}" if native else WASM,
                 application=dict(name=binary.name, sha256=digest(binary)))
     (out / "solver-build.json").write_text(json.dumps(data, indent=2) + "\n")
 
 
 def build(folder, config, out, native=False, tests=False):
-    if native and platform.system() != "Linux":
-        raise ValueError("native host libraries currently target Linux")
     kit_solver = config["solver"] and "kit" in config
     if kit_solver:
         verify(folder, config)
@@ -89,7 +88,7 @@ def build(folder, config, out, native=False, tests=False):
         lib.mkdir()
         subprocess.run([os.environ.get("BLOOD_CC", "clang"), "-O2", "-fPIC", "-c", "markers.c",
                         "-o", "native/markers.o"], cwd=work / "app", check=True, stdout=sys.stderr)
-        subprocess.run(["ar", "rcsD", "libbs_markers.a", "markers.o"], cwd=lib, check=True, stdout=sys.stderr)
+        subprocess.run(["ar", "rcsD" if SYSTEM == "linux" else "rcs", "libbs_markers.a", "markers.o"], cwd=lib, check=True, stdout=sys.stderr)
     if tests:
         subprocess.run(["blood", "test"], cwd=work, check=True)
     flags = (["--emit-header", out / (module + ".h"), "-o", out / ("lib" + module + ".so")]

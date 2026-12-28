@@ -83,11 +83,10 @@ priv fn check_kit(project: Project) needs { std.sys.Fs } fails { Problem } {
     }
 }
 
-/// Builds a browser project into the new folder `out`: a web site, or a Linux library for tests.
+/// Builds a browser project into the new folder `out`: a web site, or a native library for tests.
 priv fn build_browser(project: Project, out: str, native: bool, tests: bool, watcher: std.sys.SignalWatcher) needs {
     std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
-    if native && !std.os.linux() { fail problem("native host libraries currently target Linux") }
     let kit = has_kit(project)
     let version = ""
     if kit {
@@ -120,7 +119,9 @@ priv fn build_browser(project: Project, out: str, native: bool, tests: bool, wat
         make_folder(std.path.join(folder, "native"))?
         let compiler = std.sys.Env.var("BLOOD_CC") ?? "clang"
         run_tool(compiler, ["-O2", "-fPIC", "-c", "markers.c", "-o", "native/markers.o"], folder, watcher)?
-        run_tool("ar", ["rcsD", "libbs_markers.a", "markers.o"], std.path.join(folder, "native"), watcher)?
+        // Only GNU ar has the option for repeatable archives.
+        let flags = if std.os.linux() { "rcsD" } else { "rcs" }
+        run_tool("ar", [flags, "libbs_markers.a", "markers.o"], std.path.join(folder, "native"), watcher)?
     }
     if tests {
         let ending = supervise(spawn("blood", ["test"], work)?, watcher)?
@@ -133,7 +134,7 @@ priv fn build_browser(project: Project, out: str, native: bool, tests: bool, wat
     args.append_move(["-o", std.path.join(out, binary)])
     run_compiler_aside(work, args, watcher)?
     if kit {
-        let target = if native { "${answer_of("uname", ["-m"], project.folder)?}-linux" } else { WASM.clone() }
+        let target = if native { "${answer_of("uname", ["-m"], project.folder)?}-${if std.os.linux() { "linux" } else { "macos" }}" } else { WASM.clone() }
         let receipt = facts([
             ("kit", member(project.config, "kit")?.to_owned()), ("tools", facts([("blood", word(version))])), ("target", word(target)),
             ("application", facts([("name", word(binary)), ("sha256", word(file_digest(std.path.join(out, binary))?))])),
