@@ -1929,3 +1929,39 @@ test "resize refreshes cached box contacts without restarting pairs and survives
         assert w.events().len()==1 && w.close()
     }
 }
+
+test "disk inspection separates format support from runtime ownership" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let b = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.2 } }).get()?
+        let c = w.collider_at(b,0).get()?
+        let shape = w.store_shape(.Ball { radius:0.4 }).get()?
+        let plan = w.plan_shape(c,shape).get()?
+        assert w.replace_shape(c,shape) && w.shape_clear(plan,Clearance {}) is .None
+        let current = w.plan_shape(c,shape).get()?
+        let data = w.save_bytes().get()?
+        let info = inspect_save(data)
+        assert info.status==.Ok && info.target==info.reader_target && info.version==0x00160002
+        assert info.stores_settings && !info.stores_rules && !info.pending_refresh
+        let saved = w.checkpoint().get()?
+        let copy = saved.restore().get()?
+        assert saved.release() && saved.restore() is .None
+        let result = World.load_checked(data)
+        assert result.status==.Ok
+        let disk = result.world.get()?
+        for restored in [disk,copy] {
+            assert restored.shape_clear(current,Clearance {}) is .None
+            assert restored.activation(b) is .None && restored.stored_shapes()==.Some(0)
+            let fresh = restored.body_at(0).get()?
+            assert fresh!=b && restored.plan_shape(restored.collider_at(fresh,0).get()?,shape) is .None
+            assert restored.close()
+        }
+        assert w.shape_clear(current,Clearance {})==.Some(true)
+        data[data.len()-1]=data[data.len()-1]^1
+        assert inspect_save(data).status==.Checksum && World.load_checked(data).status==.Checksum
+        assert World.load_bytes(data) is .None
+        let small = [1u8,2u8]
+        assert inspect_save(small).status==.Size && World.load_checked(small).status==.Size
+        assert w.release_shape(shape) && w.close()
+    }
+}
