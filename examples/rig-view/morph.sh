@@ -13,7 +13,7 @@ python3 scripts/sdk.py "$project/kit.tar.gz" --audit "$project/sdk" "${args[@]}"
 demo=examples/rig-view
 out=target/rig-view
 mkdir -p "$project/$demo" "$project/$out/web"
-cp "$demo"/*.{blood,c,h} "$demo"/{app.js,index.html,compact.js,compact.html,dense.js,check_compact.py,check_dense.py,knight.py,native.sh,check_web.py} "$project/$demo/"
+cp "$demo"/*.{blood,c,h} "$demo"/{app.js,index.html,compact.js,compact.html,dense.js,check_compact.py,check_dense.py,lamp_reference.py,knight.py,native.sh,check_web.py} "$project/$demo/"
 if [[ -f target/Knight.glb ]]; then cp target/Knight.glb "$project/target/"; fi
 cd "$project"
 python3 - <<'PY'

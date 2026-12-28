@@ -272,16 +272,31 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       const ends=[];
       let sky=[0.05,0.085,0.15,1];
       if (normal) {
-        const air=header.getFloat32(92,true)===4;
+        const mode=header.getFloat32(92,true);
+        const air=mode===4 || mode===6, lamps=mode===5 || mode===6;
+        if (lamps) {
+          if (constants.length<592) throw RangeError("Invalid lamp size");
+          const count=header.getFloat32(136,true);
+          if (!Number.isInteger(count) || count<0 || count>16 || constants.length!==592+48*count)
+            throw RangeError("Invalid lamp count");
+          for (let i=0;i<count;i++) {
+            const q=Array.from({length:12},(_,j)=>header.getFloat32(592+i*48+j*4,true));
+            const norm=q[8]*q[8]+q[9]*q[9]+q[10]*q[10];
+            if (!q.every(v=>Number.isFinite(v) && Math.abs(v)<=65504) ||
+                q.slice(3,7).some(v=>v<0) || Math.abs(norm-1)>0.0001 ||
+                q[7]<=0 || q[7]>1 || (q[11]!==-1 && (q[11]<0 || q[11]>=q[7])))
+              throw RangeError("Invalid lamp row "+i);
+          }
+        }
         if (air) {
-          if (constants.length!==592) throw RangeError("Invalid fog size");
+          if (!lamps && constants.length!==592) throw RangeError("Invalid fog size");
           const fog=Array.from({length:12},(_,i)=>header.getFloat32(544+4*i,true));
           if (fog[11]!==1 || !fog.every((x,i)=>Number.isFinite(x) &&
               x>=(i===2 ? -65504 : 0) && x<=(i>=7 ? 1 : 65504)))
             throw RangeError("Invalid fog profile");
           sky=fog.slice(8);
         }
-        if ((!air && header.getFloat32(92,true)!==3) || constants.length<160) throw RangeError("Invalid surface header");
+        if ((!air && !lamps && mode!==3) || constants.length<160) throw RangeError("Invalid surface header");
         const axis=Array.from({length:4},(_,i)=>header.getFloat32(64+4*i,true));
         const power=axis.slice(0,3).reduce((v,x)=>v+x*x,0);
         const light=Array.from({length:11},(_,i)=>header.getFloat32(112+4*i,true));
@@ -289,7 +304,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
             !light.every(v=>v>=0 && v<=65504) || !light[3] || light[3]>64 || light[4]>8 || light[5]>8)
           throw RangeError("Invalid material lighting");
         const count=header.getUint32(156,true);
-        if (!count || count>8 || (!air && constants.length!==160+count*48)) throw RangeError("Invalid material count");
+        if (!count || count>8 || (mode===3 && constants.length!==160+count*48)) throw RangeError("Invalid material count");
         for(let i=0;i<count;i++) {
           const row=Array.from({length:12},(_,j)=>header.getFloat32(160+i*48+j*4,true));
           const end=row[11];

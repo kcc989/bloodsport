@@ -443,9 +443,24 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
   LitDraw pending={0};
   if (p->normal) {
     const unsigned char *src=constants;
-    if ((mode!=3 && mode!=4) || bytes<160) return false;
-    if (mode==4) {
-      if (bytes!=592) return false;
+    bool lamps=mode==5 || mode==6;
+    if ((mode!=3 && mode!=4 && !lamps) || bytes<160) return false;
+    if (lamps) {
+      float count;
+      memcpy(&count,src+136,4);
+      if (!(count>=0 && count<=16) || (unsigned)count!=count || bytes!=592+48*(unsigned)count) return false;
+      for (unsigned i=0;i<(unsigned)count;i++) {
+        float q[12];
+        memcpy(q,src+592+48*i,sizeof q);
+        for (unsigned j=0;j<12;j++) if (!isfinite(q[j]) || fabsf(q[j])>65504) return false;
+        for (unsigned j=3;j<=6;j++) if (q[j]<0) return false;
+        float norm=q[8]*q[8]+q[9]*q[9]+q[10]*q[10];
+        if (fabsf(norm-1.f)>0.0001f || q[7]<=0 || q[7]>1 ||
+            (q[11]!=-1 && (q[11]<0 || q[11]>=q[7]))) return false;
+      }
+    }
+    if (mode==4 || mode==6) {
+      if (!lamps && bytes!=592) return false;
       float fog[12];
       memcpy(fog,src+544,sizeof fog);
       for (unsigned i=0;i<12;i++)

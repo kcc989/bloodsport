@@ -117,6 +117,11 @@ try:
             changed(left,capture("finish-"+letter),4000,4)
             key(ord(letter))
         assert left.tobytes()==capture("original").tobytes()
+        for n in [0,1,4,8,16]:
+            key(ord("l"))
+            changed(left,capture(f"lamps-{n}"),5000)
+        key(ord("l"))
+        capture("lamps-reset",expected=left)
         key(ord("r"))
         time.sleep(1)
         assert left.tobytes()==capture("rebuilt").tobytes()

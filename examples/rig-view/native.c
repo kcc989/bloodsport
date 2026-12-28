@@ -89,6 +89,10 @@ int main(int argc, char **argv) {
       fog_packet.scatter[3]=1.1f;
       CHECK(!lit_upload_morph(pass,c.queue,&draw,&fog_packet,592,vertices,64,joints,48*nj,weights,2));
       CHECK(!lit_upload_morph(pass,c.queue,&draw,&fog_packet,448,vertices,64,joints,48*nj,weights,2));
+      CHECK(rig_lamps(&surface_packet,1,&lamp_packet,1,512)==640);
+      CHECK(!lit_upload_morph(pass,c.queue,&draw,&lamp_packet,592,vertices,64,joints,48*nj,weights,2));
+      lamp_packet.lights[0][11]=1;
+      CHECK(!lit_upload_morph(pass,c.queue,&draw,&lamp_packet,640,vertices,64,joints,48*nj,weights,2));
       CHECK(!lit_resize(pass,c.device,0,H) && !lit_resize(pass,NULL,W,H));
     }
     CHECK(!lit_upload_morph(pass,c.queue,&draw,&constants,112,vertices,64,joints,48*nj,weights,1));
@@ -113,7 +117,7 @@ int main(int argc, char **argv) {
   pass->frame_limit = limits.frame;
   CHECK(!lit_readback_allowed(limits, W, H+1));
   const unsigned batches[] = {1,10,50};
-  const unsigned ticks[] = {0,30,90,90,90,90,90,90,90,90,90,90,90,90};
+  const unsigned ticks[] = {0,30,90,90};
   if (paint && !bench && !stream && !coverage) {
     for (unsigned sample=0;sample<9;sample++) for (unsigned side=0;side<2;side++) {
       finish_flags=(side^(sample&1))*64;
@@ -123,6 +127,18 @@ int main(int argc, char **argv) {
       CHECK(encode(pass,c,enc,c.view,&constants));
       uint64_t done=finish(c,enc);
       if (sample) printf("air %u %u %.6f\n",sample,finish_flags,(done-start)/1e6);
+    }
+    const unsigned lamps[]={0,1,4,8,16};
+    for (unsigned sample=0;sample<6;sample++) for (unsigned k=0;k<5;k++) {
+      unsigned i=(k+sample)%5;
+      finish_flags=(i+1)*256;
+      uint64_t start=monotonic_ns();
+      CHECK(prepare(&constants,90,1,W,H,0,true,0));
+      CHECK(paint_bytes==592+48*lamps[i]);
+      WGPUCommandEncoder enc=wgpuDeviceCreateCommandEncoder(c.device,NULL);
+      CHECK(encode(pass,c,enc,c.view,&constants));
+      uint64_t done=finish(c,enc);
+      if (sample) printf("lamps %u %u %.6f\n",sample,lamps[i],(done-start)/1e6);
     }
     finish_flags=0;
   }
@@ -147,11 +163,11 @@ int main(int argc, char **argv) {
       profile(c, pass, n);
       continue;
     }
-    for (unsigned step=0; step<(stream ? samples : bench ? 50 : coverage ? 3 : paint ? (n==1 ? 14 : 5) : 4); ++step) {
-      unsigned tick = bench || stream ? step : ticks[step]*(frames/120);
+    for (unsigned step=0; step<(stream ? samples : bench ? 50 : coverage ? 3 : paint ? (n==1 ? 20 : 5) : 4); ++step) {
+      unsigned tick = bench || stream ? step : ticks[step<4 ? step : 2]*(frames/120);
       unsigned shadows = bench || step!=3;
       if (paint && !bench && !stream) {
-        const uint32_t presets[]={0,0,0,0,1,2,4,8,16,32,64,128,160,96};
+        const uint32_t presets[]={0,0,0,0,1,2,4,8,16,32,64,128,160,96,256,512,768,1024,1280,832};
         finish_flags=n!=1 && step==4 ? 64 : presets[step];
       }
       if (stream) {
@@ -233,7 +249,7 @@ int main(int argc, char **argv) {
         } else snprintf(path, sizeof path, "%s/rig-%u-%u.rgba", prefix, n, step);
         FILE *image = fopen(path, "wb");
         CHECK(image && fwrite(pixels, 1, W*H*4, image) == W*H*4 && fclose(image) == 0);
-        if (!stream && (paint || studio) && n==1 && (step==2 || step==10)) {
+        if (!stream && (paint || studio) && n==1 && (step==2 || step==10 || step==19)) {
           // Preserve the complete range list and translucent strip order.
           static unsigned char original[W*H*4];
           memcpy(original,pixels,sizeof original);

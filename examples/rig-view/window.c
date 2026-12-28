@@ -43,6 +43,7 @@ int main(void) {
         shadows = !shadows;
         shadow_key = true;
       }
+      if (paint && tag==1 && code==SDL_SCANCODE_L) finish_flags=(finish_flags+256)%1536;
       if (paint && tag==1 && code==SDL_SCANCODE_F) finish_flags=(finish_flags&~128u)^64;
       if (paint && tag==1 && code==SDL_SCANCODE_H) finish_flags=(finish_flags&~64u)^128;
       if (paint && tag==1 && code==SDL_SCANCODE_M) finish_flags^=2;
