@@ -441,3 +441,58 @@ Register the same public labels on both sides in `bloodsport.json` under
   17. Web code forwards the same numeric markers to the synchronous
   host callback during profiling. Include the marker files in
   `isolated_sources` so the reference receipt covers the instrumentation.
+
+## Profile a source-kit physics application
+
+From the SDK checkout run these commands with new destinations.
+
+```sh
+python3 scripts/sdk.py /tmp/physics.tar.gz --with-hosts
+python3 tools/cli/phase_example/run_physics.py /tmp/physics.tar.gz /tmp/drop --web
+```
+
+Omit `--web` for Linux only. Use trusted sources and the
+[physics starter dependencies](README.md), including Blood 0.0.25, Rust
+1.95.0, Clang and GNU ar. The web run also needs the Rust WASM target,
+wasm-ld, Playwright and Chromium. Allow time for the first Cargo builds.
+Each experiment keeps its own Rust dependency cache under the output
+directory. All projects include the installed source kit and build script.
+
+Open `/tmp/drop/reference/app/scene.blood`. Its loop takes eight fixed
+Rapier steps per input. Five frames allow a body to land. At input 5 a
+Space event launches it. The app applies controls, steps physics, casts
+a downward ray excluding itself and prepares triangle geometry. The
+candidate repeats the ground query 1,200,000 times on launch. The
+repaired project restores one query. No SDK package changes are needed.
+
+* Compare `native-candidate/report.json` and `native-repaired/report.json`
+  (also `web-*` with Chromium). The exercise requires the slowdown to
+  localize to `sense` at input 5. It replays the saved actions and pins
+  each backend's reference receipt. Exact per-input hashes cover tick,
+  projected height, radius and alignment error. Comparisons are within
+  one backend. Neither private solver state nor pixels are compared.
+* Read `cost.json` for paired native marker overhead. A second export in
+  the same library runs the same frame code with the marker calls removed.
+  One warmup pair precedes seven alternating pairs of 21 fresh-world
+  sequences. Each must emit the same geometry digest. Each side uses
+  its median sequence total. The reported median of paired differences
+  measures thread CPU time per frame including marker reset and
+  the frame call. It excludes result extraction, compilation, world setup
+  and rendering. Inspect the individual deltas for noise.
+* Each marked row has median `elapsed_ns` and `thread_cpu_ns` by interval.
+  Linux uses CLOCK_MONOTONIC and CLOCK_THREAD_CPUTIME_ID. Elapsed time
+  includes waiting and preemption. Clock reads add cost. Small differences
+  between these clocks cannot identify a particular wait. Chromium
+  reports elapsed spans only. The inclusive host step may include
+  Playwright traffic and software rendering. Geometry preparation ends
+  before browser submission. No GPU or browser thread CPU timing is inferred.
+
+To inspect the injected candidate's native thread cost separately, run
+
+```sh
+python3 /tmp/drop/candidate/build.py --target native --output /tmp/drop/fault-build
+python3 tools/cli/phase_example/cost.py --single /tmp/drop/fault-build > /tmp/drop/fault-cost.json
+```
+
+Use the reference for overhead estimates. Repeating a million queries
+makes the candidate's whole-frame differences especially sensitive to noise.

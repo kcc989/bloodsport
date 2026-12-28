@@ -84,6 +84,8 @@ Use [registered phase profiles](AUDIT.md#profile-registered-phases-across-builds
 to locate a slowdown by input and host boundary.
 [Instrument a Blood step](AUDIT.md#measure-work-and-waits-within-a-step)
 to distinguish specific work and wait intervals.
+[Run the source-kit physics experiment](AUDIT.md#profile-a-source-kit-physics-application)
+to compare solver and sensing time and estimate native marker overhead.
 
 [Reduce a supervised failure](AUDIT.md#reduce-supervised-runtime-failures)
 with `audit --runtime` to reproduce a registered app fault from a seeded
