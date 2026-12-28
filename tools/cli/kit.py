@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,7 +31,7 @@ def options(name):
     return None
 
 
-def create(folder, template, archive):
+def create(folder, template, archive, recorder=False):
     import projects
     if folder.exists() or folder.is_symlink():
         raise ValueError("choose a new project directory")
@@ -40,6 +41,22 @@ def create(folder, template, archive):
         stage = Path(tmp) / "project"
         stage.mkdir()
         config = projects.populate(stage, template, archive)
+        if recorder:
+            from recording.install import install as add_recorder
+            from recording.capabilities import inventory
+            try:
+                receipt = add_recorder(archive, stage/"recorder", [])
+            except subprocess.CalledProcessError:
+                raise diagnostics.failure("invalid_kit", "Recorder requires a host kit with both platform adapters.",
+                                          pack_flags=inventory()["pack_flags"]) from None
+            if receipt["archive_sha256"] != config["kit"]["archive_sha256"]:
+                raise ValueError("archive changed during recorder installation")
+            source = Path(__file__).with_name("recording")
+            shutil.copyfile(source/"controls.py.in", stage/"controls.py")
+            shutil.copyfile(source/"meter.blood.in", stage/"app/main.blood")
+            config["recorder"] = dict(format=inventory()["format"], entry="controls.py",
+                                      schema="meter.1", actions=["boost","charge"])
+            (stage/projects.CONFIG).write_text(json.dumps(config, indent=2)+"\n")
         stage.rename(folder)
         print(json.dumps(config))
 

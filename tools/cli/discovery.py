@@ -141,6 +141,8 @@ def guide(root, args):
     result = dict(compiler=subprocess.check_output(["blood", "--version"], cwd=root, text=True).strip(),
                   packages=rows, host_matrix=host_matrix())
     if root == projects.ROOT:
+        from recording.capabilities import inventory as recorder_inventory
+        result["recorder"] = recorder_inventory()
         result["kit_only"] = [dict(package=name, pack_flags=kit.options(name))
                               for name in sorted((kit.sdk.HOST_PACKAGES.keys() | kit.sdk.COMBINED.keys())
                                                  - grouped.keys())]

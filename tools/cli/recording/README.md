@@ -1,5 +1,54 @@
 # Focused digital action recorder
 
+## Start a meter app
+
+From a trusted checkout with Blood 0.0.25 and Python 3.11+ on PATH,
+use the minimal starter. The plain starter stays unchanged without
+`--recorder`. Read the `recorder` field in either inventory command.
+Only `packages` contains compiler-derived Blood symbols.
+
+```sh
+cli=tools/cli/bloodsport
+"$cli" describe
+"$cli" api --guide --package bs_clock --symbol bs_clock.advance
+lab=$(mktemp -d)
+python3 scripts/sdk.py "$lab/sdk.tar.gz" --with-hosts --with-extras
+"$cli" --diagnostics "$lab/create.json" new "$lab/meter" --kit "$lab/sdk.tar.gz" --recorder
+cd "$lab/meter"
+blood test
+python3 controls.py --status
+python3 controls.py --sample --save sample.json > expected.json
+python3 controls.py --replay sample.json > actual.json
+cmp expected.json actual.json
+```
+
+The project can move away from the checkout. The sample reaches level 20.
+Change the two action bindings in `controls.py` or the effect of boost in
+`app/main.blood`. Blood reads a 40-byte mask sequence on stdin and emits
+one measurement per tick. Use `controls.py` to supply that sequence.
+It records first, then runs the Blood loop. The live window title shows
+recording progress. The app needs no display for sample or replay.
+
+On Linux X11 with Clang C23 and SDL2 development headers, try the native
+window. For Chromium use `--host browser` with Playwright and system
+Chromium. Focus the window, press Enter, hold Space to charge and hold
+Up simultaneously to boost. Release both, then press Enter to save.
+
+```sh
+python3 controls.py --host native --save take.json
+python3 controls.py --replay take.json
+```
+
+The status check reads prerequisite hints without opening a window or
+authorizing input. `unverified` means the preliminary checks passed.
+Display access, focus and library availability are tested during capture.
+An error returns nonzero with JSON `error` and `recovery`. A missing host
+package during creation leaves no project. Review `create.json` recovery
+arguments to repack and retry. To check a moved installation, run
+`python3 recorder/tools/cli/recording/verify.py`.
+
+## Add to an existing project
+
 Install from a trusted SDK checkout with Python 3.11+ and Blood 0.0.25.
 The recorder is an optional companion to an existing source kit. Install
 it in its own directory. It uses the SDK registry for both platform
