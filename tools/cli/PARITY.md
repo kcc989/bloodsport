@@ -108,3 +108,52 @@ output fingerprints, then recomputes median and nearest-rank p95. Different
 hosts, builds, samplers, inputs or output digests stay separate. Sampling
 includes program startup and transport. Launching Chromium can dominate
 these measurements. A single sample is a smoke check, not a throughput test.
+
+## Diagnose pixel differences
+
+```sh
+tools/cli/bloodsport compare target/crew-native target/crew-web \
+  --channel-tolerance 1 --edge-tolerance 5 --output target/diagnostics
+python3 tools/cli/test_visual.py
+```
+
+Exact RGBA equality is the default. Both thresholds are bounded at eight
+channel levels. The **channel** tolerance applies to all included pixels, so
+leave it at zero to catch small global color or opacity changes. The optional
+**edge** tolerance must be higher. It applies only to RGB at pixels where
+both images have at least 32 levels of local contrast in an RGB channel
+within a 3×3 neighborhood. This is a heuristic for high-contrast features.
+It cannot identify the cause of a difference.
+
+The edge allowance is all-or-nothing per frame and capped at 0.5% of included
+pixels, rounded down. If more pixels would need it, all fail. Any larger error,
+non-edge error or alpha error beyond the global tolerance still fails.
+The command exits nonzero on failing pixels. It retains per-frame raw change
+counts and maximum errors even on success.
+
+An optional `--mask FILE` takes a same-size, single grayscale PNG with only
+0 and 255 values. White includes pixels. Black exclusions are counted
+separately. All-black masks fail. The mask is common to both captures and
+all frames. Edge classification uses the full original neighborhood.
+
+Choose a new directory for `--output`. It receives `report.json` and one
+diagnostic PNG per frame. The report identifies the exact manifest bytes,
+input sequence, decoded frame and grayscale mask hashes (SHA-256), renderer
+and available adapter provenance. It includes mean maximum-channel error
+over included pixels, counts for both regions before edge allowance, first
+failing pixel and a bounding box with exclusive right and bottom coordinates.
+`max_channel_delta` includes masked pixels. `included_peak` excludes them.
+
+| Color | Meaning |
+| --- | --- |
+| Black | Unchanged |
+| Gray | Changed outside the mask |
+| Blue | Within global tolerance |
+| Teal | Within the bounded edge allowance |
+| Orange | Failing edge |
+| Red | Failing interior |
+
+On the six-frame Mesa/SwiftShader pair above, the first frame had 343 edge
+and 83 interior differences above one channel level. Even with edge tolerance
+eight, 366 pixels failed. All six frames remained different. The matched
+SwiftShader pair passed with channel tolerance one and no edge allowance.

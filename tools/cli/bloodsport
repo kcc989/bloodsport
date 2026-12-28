@@ -136,6 +136,9 @@ def main():
     capture.add_argument("--min-unique", type=int, default=1, help="require distinct decoded frames")
     compare = subs.add_parser("compare")
     compare.add_argument("--channel-tolerance", type=int, default=0)
+    compare.add_argument("--edge-tolerance", type=int, default=0, help="bounded RGB edge allowance, 1..8")
+    compare.add_argument("--mask", type=Path, help="binary grayscale PNG, white includes")
+    compare.add_argument("--output", type=Path, help="new directory for diagnostics")
     compare.add_argument("baseline", type=Path)
     compare.add_argument("candidate", type=Path)
 
@@ -175,7 +178,8 @@ def main():
         frames.capture(args.output, args.inputs, args.renderer, args.min_unique, args.backend)
         return
     if args.command == "compare":
-        sys.exit(frames.compare(args.baseline, args.candidate, args.channel_tolerance))
+        sys.exit(frames.compare(args.baseline, args.candidate, args.channel_tolerance,
+                                args.edge_tolerance, args.mask, args.output))
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         config = None
