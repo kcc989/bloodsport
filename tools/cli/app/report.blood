@@ -31,6 +31,11 @@ priv fn misuse(move message: str) -> Problem {
     Problem { message, code: "command_failed", details: facts([]), exit: 2 }
 }
 
+/// A result that the command already printed, but that its caller must notice.
+priv fn negative() -> Problem {
+    Problem { message: "", code: "command_failed", details: facts([]) }
+}
+
 /// The person or a supervisor stopped the command.
 priv fn interrupted(signal: std.sys.Signal) -> Problem {
     Problem { message: "command interrupted", code: "interrupted", details: facts([]), signal: .Some(signal), exit: 130 }
@@ -66,7 +71,7 @@ priv fn success_report(command: str, project: Option<str>) -> Report {
 priv fn failure_report(command: str, project: Option<str>, why: Problem, cli: str, again: Vec<str>) -> Report {
     Report {
         command: command.clone(), project: project.clone(), details: why.details.clone(),
-        code: why.code.clone(), message: .Some(why.message.clone()), exit: why.exit.to_u64(),
+        code: why.code.clone(), message: if why.message == "" { .None } else { .Some(why.message.clone()) }, exit: why.exit.to_u64(),
         recovery: recovery(cli, command, project, why, again),
     }
 }
@@ -77,9 +82,9 @@ priv fn recovery(cli: str, command: str, project: Option<str>, why: Problem, aga
     if repeats.contains(why.code) { return [again.clone()] }
     let .Some(folder) = project else { return [] }
     match why.code {
-        "scenario_failed" | "replay_diverged" => [again.clone()],
+        "scenario_failed" | "replay_diverged" | "unsupported_host" => [again.clone()],
         "compiler_failed" => [step(cli, "doctor", folder), step(cli, if command == "test" { "test" } else { "check" }, folder)],
-        "missing_file" | "process_failed" => [step(cli, "doctor", folder)],
+        "missing_file" | "process_failed" | "probe_failed" => [step(cli, "doctor", folder)],
         _ => [step(cli, "describe", folder)],
     }
 }

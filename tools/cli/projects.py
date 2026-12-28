@@ -1,22 +1,16 @@
-"""Local Blood program registration, standalone templates and process measurements."""
-from io import BytesIO
-import hashlib
+"""Local Blood program registration and browser templates."""
 import json
 import os
-import platform
 import re
 import shutil
-import statistics
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import adapters
 import diagnostics
 import lifecycle
 import portable
-import sessions
 import scenarios
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -139,62 +133,6 @@ def registration(folder):
     return data
 
 
-def workload(trace):
-    """Summarize the verified warmup outside the timed subprocess samples."""
-    streams = {}
-    observations = 0
-    for tick in trace["ticks"]:
-        for row in tick["streams"]:
-            observations += 1
-            counts = streams.setdefault(row["stream"], dict(samples=0))
-            counts["samples"] += 1
-            if row["kind"] == "counter":
-                value = row["value"]
-                counts["min"] = min(counts.get("min", value), value)
-                counts["max"] = max(counts.get("max", value), value)
-                counts["last"] = value
-    return dict(inputs=len(trace["inputs"]), observations=observations, streams=streams)
-
-
-def benchmark(binary, config, commands, repeats, cwd, case=None):
-    """Measure complete processes after warmup, outside compilation and validation."""
-    if not 1 <= repeats <= 100:
-        raise ValueError("expected 1..100 repetitions")
-    name = config["name"]
-    verified = None
-    metrics = None
-    payload = b""
-    if commands is not None:
-        payload = adapters.request_bytes(commands)
-    times = []
-    baseline = None
-    for i in range(repeats + 1):
-        start = time.perf_counter_ns()
-        data = subprocess.check_output([binary], input=payload, cwd=cwd)
-        elapsed = time.perf_counter_ns() - start
-        if not i:
-            if commands is not None:
-                trace = adapters.read_trace(BytesIO(data), name, commands, 0, None, None, None,
-                                            config.get("trace_schema"))
-                metrics = workload(trace)
-                if case:
-                    verified = scenarios.check(config, case, trace)
-            baseline = hashlib.sha256(data).hexdigest()
-        else:
-            if hashlib.sha256(data).hexdigest() != baseline:
-                raise ValueError(f"output changed on measured run {i}")
-            times.append(elapsed)
-    print(json.dumps(dict(name=name, verified=verified, system=platform.platform(), machine=platform.machine(),
-                          blood=subprocess.check_output(["blood", "--version"], text=True, cwd=cwd).strip(),
-                          scope="native process including startup and stdio",
-                          binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
-                          input_sha256=hashlib.sha256(payload).hexdigest(),
-                          stdout_sha256=baseline, samples_ns=times, workload=metrics,
-                          stdin_bytes=len(payload), stdout_bytes=len(data),
-                          median_ns=statistics.median(times),
-                          p95_ns=sorted(times)[(95 * len(times) - 1) // 100])))
-
-
 def prepare(args, tmp):
     if args.command == "audit":
         import audit
@@ -207,7 +145,6 @@ def prepare(args, tmp):
             raise SystemExit(2)
     folder = args.project.resolve(strict=True)
     config = registration(folder)
-    name = config["name"]
 
     def unsupported(message):
         return diagnostics.failure("unsupported_capability", message, protocol=config["protocol"])
@@ -220,12 +157,11 @@ def prepare(args, tmp):
     if args.command == "seek" and (config["protocol"] != adapters.FORMAT
                                    or "search" not in config or "trace_schema" not in config):
         raise unsupported("expected registered actions and observations in a v2 project")
-    if args.command == "describe":
-        print(json.dumps(config))
-        return
+    web = config["protocol"] == portable.PROTOCOL
+    if args.command == "describe" or args.command in ("doctor", "build", "bench") and not web:
+        raise ValueError("start this command through tools/cli/bloodsport")
     if args.command == "doctor":
         return portable.doctor(config, folder)
-    web = config["protocol"] == portable.PROTOCOL
     if args.command == "live":
         if not web or "inspector" not in config or "reload" not in config:
             raise unsupported("expected inspector and reload registrations")
@@ -245,14 +181,7 @@ def prepare(args, tmp):
         dest = args.output.absolute()
         if dest.exists() or dest.is_symlink():
             raise ValueError("output must be a new directory")
-        if web:
-            portable.build(folder, config, tmp / "build", args.target == "native")
-        else:
-            if args.target == "web":
-                raise diagnostics.failure("unsupported_host", "program requires native stdio", supported="native")
-            (tmp / "build").mkdir()
-            subprocess.run(["blood", "build", config["entry"], "-o", tmp / "build" / name],
-                           cwd=folder, check=True, stdout=sys.stderr)
+        portable.build(folder, config, tmp / "build", args.target == "native")
         shutil.copytree(tmp / "build", dest)
         print(json.dumps(dict(output=str(dest))))
         return
@@ -268,47 +197,21 @@ def prepare(args, tmp):
     case = getattr(args, "scenario", None)
     if case and (config["protocol"] != adapters.FORMAT or getattr(args, "inputs", None)):
         raise ValueError("scenario requires an observable project and supplies its own inputs")
-    if case:
-        inputs = scenarios.select(config, case)["inputs"]
-    if args.command in ("check", "test") and not case:
-        subprocess.run(["blood", args.command], cwd=folder, check=True)
-        return
     if getattr(args, "adapter", None) or getattr(args, "example", None):
         raise ValueError("project supplies its own entry point")
     binary = (tmp / "program").resolve()
     subprocess.run(["blood", "build", config["entry"], "-o", binary], check=True,
                    cwd=folder, stdout=sys.stderr)
     if config["protocol"] == "native":
-        if args.command == "bench":
-            if args.inputs:
-                raise ValueError("native benchmark takes no input file")
-            return benchmark(binary, config, None, args.repeat, folder)
         if args.command != "run" or args.record or args.live or args.inputs:
             raise unsupported("this program exposes no replay or inspection hooks")
-        if args.timeout_ms:
-            with lifecycle.trial([binary], b"", folder, lifecycle.Progress(args.timeout_ms)) as lines:
-                for line in lines:
-                    sys.stdout.buffer.write(line)
-        else:
-            subprocess.run([binary], cwd=folder, check=True)
+        with lifecycle.trial([binary], b"", folder, lifecycle.Progress(args.timeout_ms)) as lines:
+            for line in lines:
+                sys.stdout.buffer.write(line)
         return
     if args.command == "seek":
         import seek
         return seek.run(args, config, binary)
-    if args.command in ("session", "fuzz"):
-        if name in ("custom-world", "platformer", "dispatch"):
-            raise ValueError("project name collides with a built-in")
-        if "trace_schema" not in config or ("reload" if args.command == "session" else "fuzz") not in config:
-            raise unsupported("project must register a trace schema and the requested capability")
-        if args.command == "session":
-            return sessions.session(args, config, binary)
-        return sessions.fuzz(args, config, binary)
     if args.command == "test":
         return scenarios.run_case(config, case, binary, args.record, args.on_failure, args.evidence, cwd=folder)
-    if args.command == "bench":
-        if not case:
-            inputs = json.loads(args.inputs.read_text()) if args.inputs else config["inputs"]
-        if inputs is None:
-            raise ValueError("expected an array of commands")
-        return benchmark(binary, config, inputs, args.repeat, folder, case)
     return config, binary

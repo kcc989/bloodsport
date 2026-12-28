@@ -29,10 +29,14 @@ with its linker:
 | --- | --- | --- |
 | `api` | Packages, examples, search and symbols | `--guide` |
 | `new` | `minimal`, `observable`, `decisions` and `rail` | `graphics`, `physics`, `--kit`, `--recorder` |
-| `check` | Built-in examples and projects | `--isolated` |
-| `test` | Built-in examples and projects, `--scenario` and `--record` | Browser projects, `--evidence`, `--on-failure`, `--isolated` |
-| `run` | Native and observable projects, `--example dispatch`, `--adapter` | Browser projects, the two examples with the older trace format, `--timeout-ms` for a native project, `--isolated` |
-| `replay` | Traces with the `bloodsport.headless.v2` format | Older traces, traces with presets or public objects, `--isolated` |
+| `check` | Built-in examples and projects | None |
+| `test` | Built-in examples and projects, `--scenario` and `--record` | Browser projects, `--evidence`, `--on-failure` |
+| `run` | Native and observable projects, built-in examples, `--adapter` | Browser projects, `--timeout-ms` for a native project |
+| `replay` | Saved traces | Traces with presets or public objects |
+| `describe` | `--project` | The list of all registrations |
+| `doctor`, `build`, `bench` | Native and observable projects | Browser projects |
+| `fuzz`, `session` | All | None |
+| `diff`, `summarize`, `scenario` | All | None |
 | `inspect` | Saved traces | `--object` with its options, recorder directories |
 
 All other commands are in [`commands.py`](commands.py). Both programs use the
@@ -764,8 +768,8 @@ must fit the v2 request size. Runs stop at the first signal, nonzero
 exit, timeout, malformed trace or progress failure. Reports include a
 binary hash and digest of the request sequence through the last case.
 Timing can vary with machine load. Run only trusted single-process apps.
-Timeouts apply to the direct process and the 64 MiB output check is
-post-run. These limits do not sandbox filesystem or memory access.
+A timeout or more than 64 MiB of output stops the program and its
+descendants. These limits do not sandbox filesystem or memory access.
 
 A new failure directory receives `report.json`, exact `inputs.json`
 and, when available, a valid `trace.json` for replay. Reproduce a hang

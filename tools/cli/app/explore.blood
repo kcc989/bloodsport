@@ -1,0 +1,298 @@
+/// `bloodsport fuzz` and `session`: many bounded runs of one observable program.
+namespace bs_cli
+
+/// Room for the other parts of a request that holds these commands.
+priv const COMMAND_ROOM: u64 = (16 << 20) - 128
+
+/// The size of a command in a request.
+priv fn request_size(command: std.json.Value) -> u64 { canonical(word(canonical(command))).len() + 1 }
+
+/// An observable project that registers `capability`, such as "fuzz", and the rule for it.
+priv fn open_explorable(path: str, capability: str) -> (Source, std.json.Value) needs { std.sys.Fs } fails { Problem } {
+    let project = open_project(path)?
+    if example_inputs(project.name).is_some() { fail problem("project name collides with a built-in") }
+    let rule = project.config.get_view(capability)
+    if rule is .Some(found) && project.config.get_view("trace_schema").is_some() { return (source_of(project), found.to_owned()) }
+    fail Problem {
+        message: "project must register a trace schema and the requested capability", code: "unsupported_capability",
+        details: facts([("protocol", member(project.config, "protocol")?.to_owned())]),
+    }
+}
+
+priv struct FuzzOptions { seed: str, cases: i64, steps: i64, timeout_ms: i64, on_failure: Option<str> }
+
+/// The input of one step. A seed gives the same inputs on all machines.
+priv fn choice(seed: u64, case: u64, step: u64, choices: u64) -> u64 {
+    let digest = std.crypto.sha256(std.bytes.of_str("bloodsport.v1/$seed/$case/$step"))
+    let number: u64 = 0
+    for i in 0u64..8 { number = (number << 8) | digest[i].to_u64() }
+    number % choices
+}
+
+/// The first tick at which the value of `stream` did not change for `window` ticks.
+priv fn stalled(ticks: Vec<std.json.Value>, stream: str, window: u64) -> Option<u64> fails { Problem } {
+    let last = ""
+    let changed: u64 = 0
+    for i in 0..ticks.len() {
+        let current = canonical(values_of(ticks[i], stream)?)
+        if current != last {
+            last = current
+            changed = i
+        } else if i - changed >= window { return .Some(i) }
+    }
+    .None
+}
+
+/// The commands that a case can use.
+priv fn corpus_of(rule: std.json.Value, steps: u64) -> std.json.Value fails { Problem } {
+    let corpus = member(rule, "corpus")?
+    let commands = list_of(corpus)?
+    if commands.len() < 1 || commands.len() > 4096 { fail problem("expected a corpus of 1..4096 commands") }
+    if canonical(corpus).len() > 1 << 20 { fail problem("corpus exceeds 1 MiB") }
+    for i in 0..commands.len() {
+        if request_size(commands[i]) * steps > COMMAND_ROOM {
+            fail problem("reduce steps or command size to fit adapter requests")
+        }
+    }
+    corpus.to_owned()
+}
+
+/// Runs the program on generated inputs. Prints a report, and fails at the first fault.
+priv fn fuzz(path: str, options: FuzzOptions) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let (source, rule) = open_explorable(path, "fuzz")?
+    let limits = "expected u64 seed, 1..128 cases, 1..512 steps, 1..10000 ms"
+    let seed = try { std.num.parse_u64(options.seed)? } catch { std.Malformed { .. } | std.Overflow { .. } => fail problem(limits) }
+    let fits = options.cases >= 1 && options.cases <= 128 && options.steps >= 1 && options.steps <= 512
+    if !fits || options.timeout_ms < 1 || options.timeout_ms > 10_000 { fail problem(limits) }
+    if options.on_failure is .Some(folder) { if exists(folder)? { fail problem("failure directory already exists") } }
+    let steps = options.steps.to_u64()
+    let corpus = corpus_of(rule, steps)?
+    let schema = schema_of(source)
+    let progress: std.json.Value = .Null
+    if rule.get_view("progress") is .Some(found) { progress = found.to_owned() }
+    let stream = text(progress, "stream")
+    let window = whole(progress, "window") ?? 0
+    if !progress.is_null() {
+        let steady = if member(schema ?? .Null, "streams")?.get_view(stream) is .Some(kind) { is_per_tick(kind) } else { false }
+        if !steady || window < 1 || window >= steps {
+            fail problem("progress needs a per-tick stream and window shorter than steps")
+        }
+    }
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let program = "${scratch.path()}/program"
+    run_compiler_aside(source.folder, ["build", source.entry.clone() ?? "", "-o", program.clone()], watcher)?
+    let rows: Vec<(str, std.json.Value)> = [
+        ("seed", count(seed)), ("cases", count(options.cases.to_u64())), ("steps", count(steps)),
+        ("timeout_ms", count(options.timeout_ms.to_u64())), ("project", word(source.name)),
+        ("binary_sha256", word(file_digest(program)?)), ("generator", word("bloodsport.v1")), ("progress", progress.clone()),
+    ]
+    let digest = std.crypto.Sha256.new()
+    let choices = list_of(corpus)?
+    for case in 0..options.cases.to_u64() {
+        let inputs = array([choices[choice(seed, case, step, choices.len())].clone() for step in 0..steps])
+        digest.update(std.bytes.of_str(request(inputs, 0, .None)?))
+        let trial = Trial { inputs: inputs.clone(), schema: schema.clone(), timeout_ms: options.timeout_ms.to_u64() }
+        let saved: Option<std.json.Value> = .None
+        let why = negative()
+        let failure: std.json.Value = .Null
+        match try execute(program, source, trial, watcher) {
+            .Ok(found) => {
+                if progress.is_null() { continue }
+                let .Some(tick) = stalled(found.ticks, stream, window)? else { continue }
+                saved = .Some(document(source, trial, found, []))
+                failure = facts([("kind", word("stalled")), ("tick", count(tick)), ("stream", word(stream))])
+            },
+            .Err(fault) => {
+                failure = fault_of(fault)?
+                // The report has the message.
+                why = Problem { message: "", code: fault.code.clone(), details: fault.details.clone() }
+            },
+        }
+        rows.append_move([("case", count(case)), ("failure", failure), ("inputs_sha256", word(hex(digest.finish())?))])
+        let report = canonical(facts(rows))
+        if options.on_failure is .Some(folder) {
+            save_new_in(folder, "report.json", "$report\n")?
+            save_new_in(folder, "inputs.json", "${canonical(inputs)}\n")?
+            if saved is .Some(trace) { save_new_in(folder, "trace.json", "${canonical(trace)}\n")? }
+        }
+        say(report)?
+        fail why
+    }
+    rows.push(("inputs_sha256", word(hex(digest.finish())?)))
+    say(canonical(facts(rows)))?
+}
+
+/// The short form of a program fault. Other problems, such as a stop signal, end the command.
+priv fn fault_of(fault: Problem) -> std.json.Value fails { Problem } {
+    let last = fault.details.get_view("last_confirmed_tick")
+    let tick: std.json.Value = if last is .Some(found) { found.to_owned() } else { .Null }
+    match fault.code {
+        "application_timeout" => facts([("kind", word("timeout")), ("last_confirmed_tick", tick)]),
+        "application_crash" => {
+            let signal = whole(fault.details, "signal") ?? 0
+            facts([
+                ("kind", word("crash")), ("last_confirmed_tick", tick), ("code", std.json.Value.from_i64(0 - signal.to_i64())),
+            ])
+        },
+        "application_exit" => facts([
+            ("kind", word("exit")), ("last_confirmed_tick", tick), ("code", member(fault.details, "exit_code")?.to_owned()),
+        ]),
+        "malformed_stream" | "output_limit" => facts([
+            ("kind", word("protocol")), ("last_confirmed_tick", tick), ("error", word(fault.message)),
+        ]),
+        _ => fail fault.clone(),
+    }
+}
+
+/// Adds the fields of the content file to `command`. The file can change between two commands.
+priv fn with_content(path: str, rule: std.json.Value, command: std.json.Value) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
+    let size = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.len } catch { e => fail unusable(e) }
+    if size > 65536 { fail problem("content exceeds 64 KiB") }
+    let content = read_json(path)?
+    let expected = text(rule, "schema")
+    if expected == "" || text(content, "schema") != expected || text(content, "snapshot") != text(rule, "snapshot") {
+        fail problem("content or snapshot schema mismatch")
+    }
+    let mismatch = "content does not match registered fields"
+    let .Object { keys: names, values } = member(content, "fields")? else { fail problem(mismatch) }
+    let types = member(rule, "fields")?
+    if names.len() == 0 || types.len() != names.len() { fail problem(mismatch) }
+    for i in 0..names.len() { if !fits(values[i], text(types, names[i])) { fail problem(mismatch) } }
+    let .Object { keys: given, values: arguments } = command else {
+        fail problem("command must be an object excluding registered content fields")
+    }
+    let rows: Vec<(str, std.json.Value)> = []
+    for i in 0..given.len() {
+        if types.get_view(given[i]).is_some() { fail problem("command must be an object excluding registered content fields") }
+        rows.push((given[i].clone(), arguments[i].clone()))
+    }
+    for i in 0..names.len() { rows.push((names[i].clone(), values[i].clone())) }
+    facts(rows)
+}
+
+/// Watches standard input, so that a stop signal can end the wait for a command. A file is always
+/// ready, and some systems cannot watch it: then the answer is false.
+priv fn watch_input(mut poller: std.sys.Poller) -> bool needs { std.sys.Fs, std.sys.Poll } {
+    if std.sys.stdin_stat() is .Some(found) { if found.kind is .File { return false } }
+    try {
+        std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn close_poller(mut poller: std.sys.Poller) needs { std.sys.Poll } fails { Problem } {
+    try { std.sys.Poll.close(mut poller)? } catch { e => fail unusable(e) }
+}
+
+/// The next line of standard input, or `.None` at its end.
+priv fn next_command(mut pending: std.bytes.Bytes, mut poller: std.sys.Poller, polls: bool, watcher: std.sys.SignalWatcher) -> Option<str> needs {
+    std.sys.Poll, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let searched: u64 = 0
+    while true {
+        let bytes = pending.view_of()
+        while searched < bytes.len() && bytes[searched] != '\n' { searched += 1 }
+        if searched < bytes.len() { return .Some(take_line(mut pending, searched, 1)) }
+        if searched > LINE_LIMIT { fail problem("command exceeds 16 MiB") }
+        let stop = try { std.sys.Signals.try_recv(watcher)? } catch { e => fail unusable(e) }
+        if stop is .Some(signal) { fail interrupted(signal) }
+        if polls {
+            let events: Vec<std.sys.PollEvent> = []
+            let ready = try { std.sys.Poll.wait(mut poller, mut events, .Some(50_000_000))? } catch { e => fail unusable(e) }
+            if ready == 0 { continue }
+        }
+        let size = try { std.sys.Stdio.read_in_max(mut pending, 65536)? } catch { e => fail unusable(e) }
+        if size > 0 { continue }
+        return if searched == 0 { .None } else { .Some(take_line(mut pending, searched, 0)) }
+    }
+    .None
+}
+
+/// Takes `size` bytes and an end mark of `end` bytes. Bytes that are not UTF-8 give text that is not
+/// JSON either, so the session refuses that command and goes on.
+priv fn take_line(mut pending: std.bytes.Bytes, size: u64, end: u64) -> str {
+    let line = try { pending.to_str_range(0, size)? } catch { std.Malformed { .. } => "not UTF-8" }
+    pending.consume(size + end)
+    line
+}
+
+/// The accepted steps of a session.
+priv struct Session {
+    inputs: Vec<std.json.Value> = [],
+    found: Recording = Recording { initial: .Null },
+    room: u64 = COMMAND_ROOM,
+}
+
+/// Runs the program for one more command, from the saved state of the step before it.
+priv fn advance(mut session: Session, program: str, source: Source, rule: std.json.Value, command: std.json.Value, watcher: std.sys.SignalWatcher) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let size = request_size(command)
+    if size > session.room { fail problem("session would exceed the replay request limit") }
+    let inputs = session.inputs.clone()
+    inputs.push(command.clone())
+    let start = session.inputs.len()
+    let prior: Option<std.json.Value> = .None
+    if start > 0 { prior = .Some(session.found.ticks[start - 1].clone()) }
+    let trial = Trial { inputs: array(inputs), start, prior, schema: schema_of(source), timeout_ms: DEFAULT_MS }
+    let step = execute(program, source, trial, watcher)?
+    let tick = step.ticks[0].clone()
+    if text(member(tick, "snapshot")?, "schema") != text(rule, "snapshot") {
+        fail problem("application snapshot is incompatible with content")
+    }
+    session.room -= size
+    session.inputs = inputs
+    if start == 0 {
+        session.found.initial = step.initial.clone()
+        session.found.provenance = step.provenance.clone()
+    }
+    session.found.ticks.push(tick.clone())
+    tick
+}
+
+/// Runs one step for each JSON line of standard input, and answers each with one line.
+priv fn converse(path: str, content: str, record: Option<str>) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let (source, rule) = open_explorable(path, "reload")?
+    if record is .Some(file) { if exists(file)? { fail problem("record file already exists") } }
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let program = "${scratch.path()}/program"
+    run_compiler_aside(source.folder, ["build", source.entry.clone() ?? "", "-o", program.clone()], watcher)?
+    let session = Session {}
+    let refused = false
+    let pending = std.bytes.Bytes.new()
+    let poller = try { std.sys.Poll.open()? } catch { e => fail unusable(e) }
+    defer close_poller(mut poller)?
+    let polls = watch_input(mut poller)
+    while true {
+        let .Some(line) = next_command(mut pending, mut poller, polls, watcher)? else { break }
+        let outcome = try {
+            let command = with_content(content, rule, parse(line)?)?
+            let tick = advance(mut session, program, source, rule, command, watcher)?
+            facts([("accepted", .Bool { value: true }), ("command", command), ("result", tick)])
+        }
+        match outcome {
+            .Ok(answer) => say(canonical(answer))?,
+            .Err(why) => {
+                if why.signal.is_some() { fail why }
+                refused = true
+                say(canonical(facts([("accepted", .Bool { value: false }), ("error", word(why.message))])))?
+            },
+        }
+    }
+    if session.inputs.is_empty() { fail negative() }
+    if record is .Some(file) {
+        let trial = Trial { inputs: array(session.inputs), schema: schema_of(source), timeout_ms: DEFAULT_MS }
+        save_trace(file, document(source, trial, session.found, []))?
+    }
+    if refused { fail negative() }
+}

@@ -122,13 +122,15 @@ test "Python keeps the forms that did not move" {
             "test --project /traced --scenario s --record r", "run --project /native", "run --project /missing", "new",
             "run --unknown", "run", "run --project /traced --timeout-ms 500", "run --example dispatch --live s",
             "run --example app --adapter ./app", "replay /new.json --from-tick -1", "replay /missing",
-            "inspect /old.json --list", "inspect /new.json --timeline --select a --select b",
+            "run --example platformer", "replay /old.json", "check --isolated --project /web", "run --isolated",
+            "replay /new.json --isolated", "describe --project /web", "doctor --project /native", "bench --project /missing",
+            "build --project /traced --output o", "fuzz --project /traced --seed 1", "diff a b", "summarize a b",
+            "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
-            "api --guide", "new app --kit k", "new app --template physics", "check --isolated --project /native",
-            "test --project /web", "test --project /traced --scenario s --evidence e", "run --project /web",
-            "run --example platformer", "run --project /native --timeout-ms 500", "replay /old.json",
-            "replay /tuned.json", "replay /new.json --isolated", "inspect /new.json --object o", "inspect /web --timeline",
+            "api --guide", "new app --kit k", "new app --template physics", "describe",
+            "test --project /web", "test --isolated --project /web", "doctor --project /web", "bench --project /web", "test --project /traced --scenario s --evidence e", "run --project /web",
+            "build --project /web --output o", "run --project /native --timeout-ms 500", "replay /tuned.json", "inspect /new.json --object o", "inspect /web --timeline",
         ] { assert route(line.split(" ")) == PYTHON }
     }
 }
@@ -209,4 +211,90 @@ test "a comparison names the streams that changed" {
     compare_tick(left, left, 0, schema)?
     let message = try { compare_tick(left, right, 0, schema)?; "" } catch { why => "${why.message} ${why.details.encode()}" }
     assert message == r#"streams mismatch at tick 0 {"tick":0,"component":"streams","streams":["n"]}"#
+}
+
+priv fn registered(sources: str) -> str {
+    "{\"name\":\"app\",\"entry\":\"app.main\",\"protocol\":\"native\",\"isolated_sources\":$sources}"
+}
+
+test "an isolated copy holds only the declared files" {
+    provide { std.sys.MemFs } {
+        write_text("/app/workspace.blood", "Workspace {}")?
+        write_text("/app/src/main.blood", "namespace app")?
+        write_text("/app/secret", "x")?
+        write_text("/app/bloodsport.json", registered(r#"["workspace.blood","src/main.blood"]"#))?
+        isolate("/app", "/copy")?
+        assert read_text("/copy/src/main.blood")? == "namespace app"
+        assert exists("/copy/bloodsport.json")? && !exists("/copy/secret")?
+        for sources in [
+            "[]", r#"["src/main.blood"]"#, r#"["workspace.blood","bloodsport.json"]"#, r#"["workspace.blood","../x"]"#,
+            r#"["workspace.blood","/app/secret"]"#, r#"["workspace.blood","src"]"#, r#"["workspace.blood","src//main.blood"]"#,
+            r#"["workspace.blood","missing"]"#, r#"["workspace.blood",3]"#, r#"["workspace.blood","./secret"]"#, "3",
+        ] {
+            write_text("/app/bloodsport.json", registered(sources))?
+            let refused = try { isolate("/app", "/other")?; false } catch { Problem { .. } => true }
+            assert refused
+        }
+    }
+}
+
+test "a workload counts observations and the range of each counter" {
+    let ticks: Vec<std.json.Value> = [
+        parse(r#"{"streams":[{"stream":"n","kind":"counter","value":4},{"stream":"e","kind":"event","value":"x"}]}"#)?,
+        parse(r#"{"streams":[{"stream":"n","kind":"counter","value":-2},{"stream":"n","kind":"counter","value":1}]}"#)?,
+    ]
+    assert canonical(workload(ticks)?) == canonical(parse(
+        r#"{"inputs":2,"observations":4,"streams":{"n":{"samples":3,"min":-2,"max":4,"last":1},"e":{"samples":1}}}"#)?)
+}
+
+test "an older example has two lines for each tick" {
+    let checkpoint = parse(r#"{"tick":1,"input_hash":{"hi":1,"lo":2},"state_hash":{"hi":3,"lo":4}}"#)?
+    let sample = parse(r#"{"tick":1,"stream":"world","value":5}"#)?
+    assert older_tick(checkpoint, sample, 1)?.get_view("sample").is_some()
+    let refused = try { let _ = older_tick(checkpoint, sample, 0)?; false } catch { Problem { .. } => true }
+    assert refused
+}
+
+test "Python and this program choose the same fuzz inputs" {
+    // From sha256("bloodsport.v1/12/0/N"), read by Python.
+    let found: Vec<u64> = [choice(12, 0, step, 1000) for step in 0u64..4]
+    assert found == [903, 950, 644, 606]
+}
+
+test "a run stalls when its value stays the same for the window" {
+    let ticks: Vec<std.json.Value> = []
+    for value in [1u64, 2, 2, 2, 3] {
+        ticks.push(parse("{\"streams\":[{\"stream\":\"n\",\"value\":$value}]}")?)
+    }
+    assert stalled(ticks, "n", 2)? == Option.Some(3)
+    assert stalled(ticks, "n", 3)? is .None
+}
+
+priv fn gap_text(a: str, b: str, tolerance: f64) -> str {
+    let found = difference(std.json.Value.parse(a) ?? .Null, std.json.Value.parse(b) ?? .Null, tolerance, [])
+    if found is .Some(why) { canonical(why) } else { "" }
+}
+
+test "a difference has the first path in key order" {
+    assert gap_text(r#"{"b":1,"a":[1.5]}"#, r#"{"a":[1.25],"b":2}"#, 0.0) == r#"{"baseline":1.5,"candidate":1.25,"path":["a",0]}"#
+    assert gap_text(r#"{"b":1,"a":[1.5]}"#, r#"{"a":[1.25],"b":2}"#, 0.25) == r#"{"baseline":1,"candidate":2,"path":["b"]}"#
+    assert gap_text("1", "1.0", 9.0) == r#"{"baseline":1,"candidate":1.0,"path":[]}"#
+    assert gap_text("[1]", "[1,2]", 0.0) == r#"{"baseline_length":1,"candidate_length":2,"path":[]}"#
+    assert gap_text(r#"{"a":1}"#, "{}", 0.0) == r#"{"missing":"candidate","path":["a"]}"#
+    assert gap_text(r#"{"a":1e2}"#, r#"{"a":100.0}"#, 0.0) == ""
+}
+
+test "content completes a command but cannot replace its fields" {
+    provide { std.sys.MemFs } {
+        let rule = parse(r#"{"schema":"c.1","snapshot":"s.1","fields":{"advance":"integer"}}"#)?
+        write_text("/content", r#"{"schema":"c.1","snapshot":"s.1","fields":{"advance":2}}"#)?
+        assert canonical(with_content("/content", rule, parse(r#"{"delays":[]}"#)?)?) == r#"{"advance":2,"delays":[]}"#
+        for command in ["[]", r#"{"advance":1}"#] {
+            let refused = try { let _ = with_content("/content", rule, parse(command)?)?; false } catch { Problem { .. } => true }
+            assert refused
+        }
+        write_text("/content", r#"{"schema":"c.1","snapshot":"s.1","fields":{"advance":2.5}}"#)?
+        let refused = try { let _ = with_content("/content", rule, parse("{}")?)?; false } catch { Problem { .. } => true }
+        assert refused
+    }
 }

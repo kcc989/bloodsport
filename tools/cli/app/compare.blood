@@ -1,0 +1,174 @@
+/// `bloodsport diff` and `summarize`: compare reports that programs and benchmarks saved.
+namespace bs_cli
+
+priv const SAMPLES_FORMAT: str = "bloodsport.samples.v1"
+
+/// SHA-256 of the canonical text of `value`.
+priv fn digest_value(value: std.json.Value) -> str fails { Problem } { digest_of(std.bytes.of_str(canonical(value)))? }
+
+/// Reads a report of ordered snapshots, one for each input, and checks its hashes.
+priv fn check_samples(report: std.json.Value) fails { Problem } {
+    if text(report, "format") != SAMPLES_FORMAT || text(report, "schema") == "" { fail problem("invalid scenario report") }
+    let origin = member(report, "provenance")?
+    let build = member(origin, "build")?
+    if !(build.is_object() || build.is_str()) || build.len() == 0 { fail problem("missing build provenance") }
+    for key in ["backend", "adapter", "driver"] {
+        if text(origin, key).trim() == "" { fail problem("missing $key provenance") }
+    }
+    let ticks = list_of(member(report, "inputs")?)?.len()
+    if ticks < 1 || ticks > MAX_TICKS || list_of(member(report, "snapshots")?)?.len() != ticks {
+        fail problem("expected one snapshot per input")
+    }
+    for key in ["inputs", "snapshots"] {
+        if text(report, "${key}_sha256") != digest_value(member(report, key)?)? { fail problem("invalid $key hash") }
+    }
+}
+
+/// Integers and other numbers are different types, because programs can treat them differently.
+priv fn type_name(value: std.json.Value) -> str {
+    match value {
+        .Null => "null",
+        .Bool { .. } => "boolean",
+        .Number { .. } => if is_integer(value) { "integer" } else { "number" },
+        .Str { .. } => "string",
+        .List { .. } => "array",
+        .Object { .. } => "object",
+    }
+}
+
+priv fn missing(side: str) -> (str, std.json.Value) { ("missing", word(side)) }
+
+/// The first difference in document order, with the path to it. `tolerance` is for numbers that
+/// are not whole.
+priv fn difference(a: std.json.Value, b: std.json.Value, tolerance: f64, path: Vec<std.json.Value>) -> Option<std.json.Value> {
+    if type_name(a) == type_name(b) {
+        if a is .Object { keys: left, .. } && b is .Object { keys: right, .. } {
+            let names: Vec<str> = [left[i].clone() for i in 0..left.len()]
+            for i in 0..right.len() { if a.get_view(right[i]).is_none() { names.push(right[i].clone()) } }
+            names.sort()
+            for name in names {
+                let inner = path.clone()
+                inner.push(word(name))
+                let .Some(x) = a.get_view(name) else { return .Some(facts([("path", array(inner)), missing("baseline")])) }
+                let .Some(y) = b.get_view(name) else { return .Some(facts([("path", array(inner)), missing("candidate")])) }
+                if difference(x, y, tolerance, inner) is .Some(found) { return .Some(found) }
+            }
+            return .None
+        }
+        if a is .List { items: left } && b is .List { items: right } {
+            for i in 0..std.num.min(left.len(), right.len()) {
+                let inner = path.clone()
+                inner.push(count(i))
+                if difference(left[i], right[i], tolerance, inner) is .Some(found) { return .Some(found) }
+            }
+            if left.len() == right.len() { return .None }
+            return .Some(facts([
+                ("path", array(path)), ("baseline_length", count(left.len())), ("candidate_length", count(right.len())),
+            ]))
+        }
+        if type_name(a) == "number" && tolerance > 0.0 {
+            let gap = (a.as_f64() ?? 0.0) - (b.as_f64() ?? 0.0)
+            if gap.abs() <= tolerance { return .None }
+        }
+        if same(a, b) { return .None }
+    }
+    .Some(facts([("path", array(path)), ("baseline", a.clone()), ("candidate", b.clone())]))
+}
+
+/// Compares two sampled runs tick by tick. Prints the result, and fails at the first difference.
+priv fn diff(baseline: str, candidate: str, atol: str) needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    let refusal = "expected finite nonnegative absolute tolerance"
+    let tolerance = try { std.num.parse_f64(atol)? } catch { std.Malformed { .. } => fail problem(refusal) }
+    if !tolerance.is_finite() || tolerance < 0.0 { fail problem(refusal) }
+    let a = read_json(resolve(baseline)?)?
+    check_samples(a)?
+    let b = read_json(resolve(candidate)?)?
+    check_samples(b)?
+    if text(a, "schema") != text(b, "schema") { fail problem("incompatible application schemas") }
+    let rows: Vec<(str, std.json.Value)> = [
+        ("schema", word(text(a, "schema"))), ("baseline", member(a, "provenance")?.to_owned()),
+        ("candidate", member(b, "provenance")?.to_owned()), ("absolute_tolerance", std.json.Value.from_f64(tolerance)),
+    ]
+    let left = list_of(member(a, "inputs")?)?.len()
+    let right = list_of(member(b, "inputs")?)?.len()
+    for i in 0..std.num.max(left, right) {
+        for key in ["inputs", "snapshots"] {
+            let found: Option<std.json.Value> = .None
+            if i >= left { found = .Some(facts([missing("baseline")])) }
+            else if i >= right { found = .Some(facts([missing("candidate")])) }
+            else {
+                let allowed = if key == "snapshots" { tolerance } else { 0.0 }
+                found = difference(list_of(member(a, key)?)?[i], list_of(member(b, key)?)?[i], allowed, [])
+            }
+            if found is .Some(why) {
+                rows.append_move([
+                    ("match", .Bool { value: false }), ("tick", count(i)), ("field", word(key)), ("difference", why.clone()),
+                ])
+                say(facts(rows).encode())?
+                fail negative()
+            }
+        }
+    }
+    rows.append_move([("match", .Bool { value: true }), ("ticks", count(left))])
+    say(facts(rows).encode())?
+}
+
+/// The middle time, or the mean of the two middle ones. `times` is in order.
+priv fn median_of(times: Vec<u64>) -> std.json.Value {
+    let half = times.len() / 2
+    if times.len() % 2 == 1 { count(times[half]) }
+    else { std.json.Value.from_f64((times[half - 1] + times[half]).to_f64() / 2.0) }
+}
+
+/// The time that 95 percent of the runs do not exceed. `times` is in order.
+priv fn p95_of(times: Vec<u64>) -> std.json.Value { count(times[(95 * times.len() - 1) / 100]) }
+
+/// What must be equal before two reports count as one configuration, and the times of the report.
+priv fn configuration(report: std.json.Value) -> (std.json.Value, Vec<u64>) fails { Problem } {
+    let sampled = text(report, "format") == SAMPLES_FORMAT
+    let keys: Vec<str> = if sampled {
+        check_samples(report)?
+        ["schema", "host", "provenance", "inputs_sha256", "snapshots_sha256", "adapter_sha256"]
+    } else { ["name", "system", "machine", "blood", "scope", "binary_sha256", "input_sha256", "stdout_sha256"] }
+    let rows: Vec<(str, std.json.Value)> = []
+    for key in keys { rows.push((key.clone(), member(report, key)?.to_owned())) }
+    if sampled { rows.push(("scope", word("sampling process including startup, execution and IO"))) }
+    else {
+        rows.push(("verified", if report.get_view("verified") is .Some(found) { found.to_owned() } else { .Null }))
+        for key in ["workload", "stdin_bytes", "stdout_bytes"] {
+            if report.get_view(key) is .Some(found) { rows.push((key.clone(), found.to_owned())) }
+        }
+    }
+    let samples = if sampled { array([member(report, "process_ns")?.to_owned()]) } else { member(report, "samples_ns")?.to_owned() }
+    let times: Vec<u64> = []
+    let found = list_of(samples)?
+    for i in 0..found.len() { times.push(found[i].as_u64() ?? 0) }
+    if times.is_empty() || times.contains(0) { fail problem("expected positive integer nanosecond samples") }
+    (facts(rows), times)
+}
+
+/// Groups reports with the same configuration and output, and summarizes the times of each group.
+priv fn summarize(paths: Vec<str>) -> str needs { std.sys.Fs } fails { Problem } {
+    let names: Vec<str> = []
+    let groups: Map<str, Vec<u64>> = Map.new()
+    for path in paths {
+        let (config, times) = configuration(read_json(resolve(path)?)?)?
+        let name = canonical(config)
+        let known = groups.lookup(name)
+        if known is .None { names.push(name.clone()) }
+        let all = known ?? []
+        all.append_move(times.clone())
+        groups.insert(name, all)
+    }
+    names.sort()
+    let out: Vec<std.json.Value> = []
+    for name in names {
+        let times = groups.lookup(name) ?? []
+        times.sort()
+        out.push(facts([
+            ("config", parse(name)?), ("count", count(times.len())), ("median_ns", median_of(times)), ("p95_ns", p95_of(times)),
+            ("min_ns", count(times[0])), ("max_ns", count(times[times.len() - 1])),
+        ]))
+    }
+    array(out).encode()
+}

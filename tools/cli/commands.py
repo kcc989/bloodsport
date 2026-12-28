@@ -3,11 +3,9 @@
 # Start this through ./bloodsport, which runs the commands that moved to Blood (see app/) itself.
 import argparse
 import json
-import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -23,76 +21,8 @@ import scenarios
 import seek
 
 ROOT = Path(__file__).resolve().parents[2]
-# Each registration specifies its optional dependencies, command range and demo.
-APPS = {
-    "custom-world": (["clock"], 2, [1, 1, 2, 0, 1]),
-    "platformer": (["action", "world"], 1, [1] + [0] * 6 + [1, 0, 0, 0]),
-}
-FORMAT = recordings.LEGACY
-
-
-def stage(directory, apps):
-    """Isolate examples from unrelated workspace members and build outputs."""
-    paths = {"extras/replay", "tools/inspector"}
-    for app in apps:
-        if app == "dispatch":
-            paths.add("tools/cli/dispatch")
-            continue
-        paths.add(f"examples/{app}")
-        paths.update(f"extras/{dep}" for dep in APPS[app][0])
-    for path in paths:
-        target = directory / path
-        target.mkdir(parents=True)
-        for source in (ROOT / path).glob("*.blood"):
-            shutil.copyfile(source, target / source.name)
-    (directory / "workspace.blood").write_text(
-        "Workspace { members: " + json.dumps(sorted(paths)) + " }\n"
-    )
-
-
-def blood(directory, *args):
-    subprocess.run(["blood", *args], cwd=directory, stdout=sys.stderr, check=True)
-
-
-def execute(directory, app, commands, timeout_ms):
-    if (type(commands) is not list or not 1 <= len(commands) <= 100_000
-            or any(type(c) is not int or not 0 <= c <= APPS[app][1] for c in commands)):
-        raise ValueError(f"expected 1..100000 commands in 0..{APPS[app][1]}")
-    entry = "bs_" + app.replace("-", "_") + ".main"
-    blood(directory, "build", entry, "-o", "demo")
-    payload = json.dumps(commands).encode()
-    start = time.perf_counter_ns()
-    with lifecycle.trial([directory / "demo"], payload, directory, lifecycle.Progress(timeout_ms)) as lines:
-        output = b"".join(lines)
-    elapsed = time.perf_counter_ns() - start
-    rows = output.splitlines()
-    if len(rows) != 2 * len(commands):
-        raise ValueError("incomplete trace")
-    ticks = []
-    for i in range(len(commands)):
-        checkpoint, sample = map(json.loads, rows[2*i:2*i+2])
-        if checkpoint["tick"] != i or sample["tick"] != i:
-            raise ValueError(f"unexpected tick at {i}")
-        ticks.append(dict(checkpoint, sample=sample))
-    print(f"{app}: {len(ticks)} ticks, {elapsed / 1e6:.3f} ms native process including trace IO",
-          file=sys.stderr)
-    return dict(format=FORMAT, example=app, inputs=commands, ticks=ticks)
-
-
-def launch(directory, app, commands, adapter, start=0, prior=None, observe=None, cwd=None, schema=None, timeout_ms=lifecycle.DEFAULT_MS):
-    if app in APPS or app == "dispatch":
-        if adapter:
-            raise ValueError("choose a distinct name for an external adapter")
-        stage(directory, [app])
-        if app in APPS:
-            if observe:
-                raise ValueError("live inspection requires a v2 adapter")
-            return execute(directory, app, commands, timeout_ms)
-        blood(directory, "build", "bs_dispatch.main", "-o", "dispatch")
-        adapter = directory / "dispatch"
-    elif not adapter:
-        raise ValueError("external example requires an explicit --adapter executable")
-    return adapters.execute_adapter(adapter, app, commands, start, prior, observe, cwd, schema, timeout_ms=timeout_ms)
+# The Blood program has the built-in examples. Projects cannot use their names.
+BUILTINS = ("custom-world", "platformer", "dispatch")
 
 
 def main():
@@ -369,6 +299,8 @@ def main():
 
 
 def dispatch(args, parser):
+    if args.command in ("diff", "summarize", "scenario", "fuzz", "session"):
+        raise ValueError("start this command through tools/cli/bloodsport")
     if (args.command in ("run", "replay", "audit") and args.timeout_ms is not None
             and not 100 <= args.timeout_ms <= 120000):
         raise ValueError("expected --timeout-ms in 100..120000")
@@ -391,7 +323,7 @@ def dispatch(args, parser):
         if args.private_traces:
             raise ValueError("--private-traces requires --sweep")
         import record
-        sys.exit(record.run(args, (*APPS, "dispatch")))
+        sys.exit(record.run(args, BUILTINS))
     if args.command == "reduce":
         if args.group_budget is not None and args.batch_limit is None:
             raise ValueError("--group-budget requires --batch-limit")
@@ -412,24 +344,18 @@ def dispatch(args, parser):
             return reduce_case.command(args)
         except subprocess.TimeoutExpired:
             raise ValueError("reduction trial timed out without proof") from None
-    if args.command == "scenario":
-        return scenarios.draft(args, (*APPS, "dispatch"))
     if args.command == "play":
-        return scenarios.play(args, (*APPS, "dispatch"))
+        return scenarios.play(args, BUILTINS)
     if args.command == "manifolds":
         import manifolds
         sys.exit(manifolds.compare(args))
-    if args.command == "summarize":
-        return parity.aggregate(args.reports)
     if args.command == "sample":
         return parity.sample(args.adapter, args.backend, args.inputs, args.output)
     if args.command == "rewind":
         import rewind
         return rewind.run(args)
     if args.command == "diagnose":
-        sys.exit(diagnose.run(args, (*APPS, "dispatch")))
-    if args.command == "diff":
-        sys.exit(parity.compare(args.baseline, args.candidate, args.atol))
+        sys.exit(diagnose.run(args, BUILTINS))
     if getattr(args, "scenario", None) is not None and (not args.scenario or not args.project):
         parser.error("a named scenario requires --project")
     if args.command == "inspect" and (args.receipt is not None or args.trace.is_dir()
@@ -475,7 +401,7 @@ def dispatch(args, parser):
                               browser_protocol="bloodsport.browser.1",
                               inspector_protocol="bloodsport.inspector.1",
                               pixel_protocol="bloodsport.failure-pixels.1",
-                              repro_protocol="bloodsport.repro-kit.1", profile_limit=128, templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
+                              repro_protocol="bloodsport.repro-kit.1", profile_limit=128, templates=projects.TEMPLATES, examples=[*BUILTINS],
                               kit_templates=projects.TEMPLATES, recorder=inventory(), diagnostics=diagnostics.FORMAT,
                               trial_limits=dict(timeout_ms=[100, 120000], default_adapter_ms=lifecycle.DEFAULT_MS,
                                                 stdout_bytes=lifecycle.OUTPUT, stderr_bytes=lifecycle.ERROR,
@@ -537,112 +463,36 @@ def dispatch(args, parser):
             if prepared is None:
                 return
             config, args.adapter = prepared
-            if config["name"] in (*APPS, "dispatch"):
+            if config["name"] in BUILTINS:
                 raise ValueError("project name collides with a built-in")
 
         schema = config.get("trace_schema") if config else None
-        if args.command in ("check", "test"):
+        if (args.command in ("check", "test", "run", "bench")
+                or args.command == "inspect" and args.object is None and not args.diff
+                and args.component is None and args.generation is None):
             raise ValueError("start this command through tools/cli/bloodsport")
-        if args.command == "run":
-            app = config["name"] if config else args.example
-            if args.inputs:
-                try:
-                    commands = json.loads(args.inputs.read_text())
-                except json.JSONDecodeError as err:
-                    diagnostics.note("invalid_json", err.msg, line=err.lineno, column=err.colno,
-                                     path=args.inputs.absolute())
-                    raise
-            elif config:
-                commands = config["inputs"]
-            elif app in APPS:
-                commands = APPS[app][2]
-            elif app == "dispatch":
-                commands = adapters.DEMO
-            else:
-                raise ValueError("external example requires --inputs")
-            if config:
-                scenarios.validate_count(config, commands)
-
-            def observe(row):
-                if args.live == row["stream"]:
-                    print(json.dumps(row), flush=True)
-
-            result = launch(directory, app, commands, args.adapter,
-                            observe=observe if args.live else None, cwd=cwd, schema=schema,
-                            timeout_ms=args.timeout_ms or lifecycle.DEFAULT_MS)
-            if args.live and not any(row["stream"] == args.live for tick in result["ticks"]
-                                     for row in tick["streams"]):
-                raise ValueError("no observations in requested live stream")
-            if config and "indexed_frame" in config:
-                result["indexed_frame"] = config["indexed_frame"]
-            if args.record:
-                with args.record.open("x") as file:
-                    json.dump(result, file)
-            if not args.live:
-                last = result["ticks"][-1]
-                if config and "indexed_frame" in config:
-                    stream = config["indexed_frame"]["stream"]
-                    last = dict(last, streams=[s for s in last["streams"] if s["stream"] != stream],
-                                captured_stream=stream)
-                print(json.dumps(last))
-            return
         trace = json.loads(args.trace.read_text())
         app = trace["example"]
         if config and (app != config["name"] or trace["format"] != config["protocol"]):
             raise ValueError("trace does not match project registration")
-        legacy = trace["format"] == FORMAT
-        if ((legacy and app not in APPS) or
-                (not legacy and (trace["format"] != adapters.FORMAT or app in APPS))):
+        if trace["format"] != adapters.FORMAT or app in BUILTINS:
             raise ValueError("unsupported format or example")
         ticks = recordings.ticks(trace)
         if args.command == "inspect":
             if ((args.diff and not args.object)
                     or (args.component is not None or args.generation is not None) and not args.diff):
                 raise ValueError("use --object NAME --diff --ticks A:B")
-            if args.select and not args.diff:
-                if not args.timeline and args.breakpoint is None:
-                    raise ValueError("--select requires --timeline or --breakpoint")
-                registered = trace.get("trace_schema", {}).get("streams", {})
-                for name in args.select:
-                    if name not in registered:
-                        raise ValueError(f"unknown registered stream: {name}")
-            if args.schema:
-                if not trace.get("trace_schema"):
-                    raise ValueError("no registered trace schema")
-                print(json.dumps(trace["trace_schema"]))
-                return
-            if args.snapshot is not None:
-                if legacy or not 0 <= args.snapshot < len(ticks):
-                    raise ValueError("no snapshot at requested tick")
-                print(json.dumps(ticks[args.snapshot]["snapshot"]))
-                return
             lo, hi = map(int, args.ticks.split(":"))
-            if args.object is not None:
-                import public_objects
-                if legacy or not 0 <= lo <= hi or lo >= len(ticks) or min(hi+1, len(ticks))-lo > 64:
-                    raise ValueError("select 1..64 recorded v2 ticks")
-                if args.diff:
-                    result = public_objects.compare_frames(trace, args.trace.parent, args.object, lo, hi,
-                                                           args.component, args.select, args.generation)
-                    print(adapters.canonical(result))
-                    return
-                for index in range(lo, min(hi+1, len(ticks))):
-                    print(adapters.canonical(public_objects.snapshot(trace, args.object, index)))
+            import public_objects
+            if not 0 <= lo <= hi or lo >= len(ticks) or min(hi+1, len(ticks))-lo > 64:
+                raise ValueError("select 1..64 recorded v2 ticks")
+            if args.diff:
+                result = public_objects.compare_frames(trace, args.trace.parent, args.object, lo, hi,
+                                                       args.component, args.select, args.generation)
+                print(adapters.canonical(result))
                 return
-            if args.timeline or args.breakpoint is not None:
-                for row in recordings.timeline(trace, lo, hi, args.breakpoint):
-                    if args.select:
-                        row["streams"] = [s for s in row["streams"] if s["stream"] in args.select]
-                    print(adapters.canonical(row))
-                return
-            samples = list(recordings.samples(trace, lo, hi, args.stream))
-            if not samples:
-                raise ValueError("no samples in requested stream and range")
-            if args.list:
-                print(json.dumps(sorted({sample["stream"] for sample in samples})))
-                return
-            for sample in samples:
-                print(json.dumps(sample))
+            for index in range(lo, min(hi+1, len(ticks))):
+                print(adapters.canonical(public_objects.snapshot(trace, args.object, index)))
             return
         if args.adapter and not config and trace.get("trace_schema"):
             schema = trace["trace_schema"]
@@ -661,20 +511,21 @@ def dispatch(args, parser):
             if not args.allow_tuning and any(name in presets for name in trace["inputs"]):
                 raise ValueError("recorded presets require --allow-tuning")
         start = args.from_tick
-        if not 0 <= start < len(ticks) or (legacy and start):
+        if not 0 <= start < len(ticks):
             raise ValueError("no resume checkpoint for requested tick")
-        result = launch(directory, app, trace["inputs"], args.adapter, start,
-                        ticks[start - 1] if start else None, cwd=cwd, schema=schema,
-                        timeout_ms=args.timeout_ms or lifecycle.DEFAULT_MS)
-        if not legacy and not start and adapters.canonical(trace["initial"]) != adapters.canonical(result["initial"]):
+        if not args.adapter:
+            raise ValueError("external example requires an explicit --adapter executable")
+        result = adapters.execute_adapter(args.adapter, app, trace["inputs"], start,
+                                          ticks[start - 1] if start else None, None, cwd, schema,
+                                          timeout_ms=args.timeout_ms or lifecycle.DEFAULT_MS)
+        if not start and adapters.canonical(trace["initial"]) != adapters.canonical(result["initial"]):
             raise diagnostics.failure("replay_diverged", "initial state hash mismatch",
                                       component="initial", tick=None, streams=[])
-        fields = ("sample",) if legacy else ("snapshot", "streams")
         for i, (expected, actual) in enumerate(zip(ticks[start:], result["ticks"], strict=True), start):
-            for key in ("tick", "input_hash", "state_hash", *fields):
+            for key in ("tick", "input_hash", "state_hash", "snapshot", "streams"):
                 if adapters.canonical(expected[key]) != adapters.canonical(actual[key]):
                     names = []
-                    if schema and not legacy:
+                    if schema:
                         left, right = [diagnose.project(row, schema["streams"]) for row in (expected, actual)]
                         names = [name for name in left
                                  if adapters.canonical(left[name]) != adapters.canonical(right[name])]

@@ -35,32 +35,54 @@ priv fn exit_number(status: std.sys.Exit) -> i64 {
     }
 }
 
-/// Runs `blood ARGS` in `folder` with the caller's output.
-priv fn run_compiler(folder: str, args: Vec<str>) needs { std.sys.Process } fails { Problem } {
-    let exit = finish(spawn("blood", args, folder)?)?
+/// Runs `blood ARGS` in `folder` with all its output on standard error, because standard output
+/// belongs to the command's own answer. Passes on a request to stop, and then fails with it.
+priv fn run_compiler_aside(folder: str, args: Vec<str>, watcher: std.sys.SignalWatcher) needs {
+    std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let child = start("blood", args, folder, .Capture)?
+    let output = std.bytes.Bytes.new()
+    let outcome = try gather(mut child, mut output, watcher)
+    let exit = finish(move child)?
+    try { std.sys.Stdio.write_err_bytes(output.view_of().to_vec())? } catch { e => fail unusable(e) }
+    let signal = outcome?
+    if signal is .Some(stop) { fail interrupted(stop) }
     if exit != 0 { fail refused("blood ${std.text.join(args, " ")} failed with exit $exit", args[0], exit) }
 }
 
-/// Runs `blood ARGS` in `folder` with all its output on standard error, because standard output
-/// belongs to the command's own answer.
-priv fn run_compiler_aside(folder: str, args: Vec<str>) needs { std.sys.Process, std.sys.Stdio } fails { Problem } {
-    let command = std.sys.command("blood")
-    for arg in args { std.sys.arg(mut command, arg) }
-    std.sys.in_dir(mut command, folder)
-    command.stderr = .Inherit
-    let out = try { std.sys.Process.run_status(command)? } catch { e => fail unusable(e) }
-    try { std.sys.Stdio.write_err_bytes(out.stdout)? } catch { e => fail unusable(e) }
-    let exit = exit_number(out.status)
-    if exit != 0 { fail refused("blood ${std.text.join(args, " ")} failed with exit $exit", args[0], exit) }
+/// Reads all standard output of `child`. Returns the last stop signal that came meanwhile.
+priv fn gather(mut child: std.sys.IoChild, mut output: std.bytes.Bytes, watcher: std.sys.SignalWatcher) -> Option<std.sys.Signal> needs {
+    std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let signal: Option<std.sys.Signal> = .None
+    while true {
+        let read: Option<u64> = try { .Some(child.read_stdout_within(mut output, 50_000_000)?) } catch { e => no_data(e)? }
+        if receive(child, true, watcher)? is .Some(stop) { signal = .Some(stop) }
+        if read == Option.Some(0) { break }
+    }
+    signal
+}
+
+/// Takes a stop signal and passes it on to a running child. The terminal sends Ctrl-C to it itself.
+priv fn receive(child: std.sys.IoChild, running: bool, watcher: std.sys.SignalWatcher) -> Option<std.sys.Signal> needs {
+    std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let received = try { std.sys.Signals.try_recv(watcher)? } catch { e => fail unusable(e) }
+    if received is .Some(stop) && running && !(stop is .Int) { send(child.pid(), stop)? }
+    received
 }
 
 /// Starts `program` in `folder` on the caller's input, output and terminal.
 priv fn spawn(program: str, args: Vec<str>, folder: str) -> std.sys.IoChild needs { std.sys.Process } fails { Problem } {
+    start(program, args, folder, .Inherit)?
+}
+
+priv fn start(program: str, args: Vec<str>, folder: str, move stdout: std.sys.Stream) -> std.sys.IoChild needs { std.sys.Process } fails { Problem } {
     let command = std.sys.command(program)
     for arg in args { std.sys.arg(mut command, arg) }
     std.sys.in_dir(mut command, folder)
     let options = std.sys.SpawnOptions {
-        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true,
+        stdin: .Inherit, stdout, stderr: .Inherit, own_group: false, reset_sigpipe: true,
     }
     try { std.sys.spawn_io(command, options)? } catch { e => fail unusable(e) }
 }
@@ -92,11 +114,7 @@ priv fn pass_signals(mut child: std.sys.IoChild, watcher: std.sys.SignalWatcher)
     let signal: Option<std.sys.Signal> = .None
     while true {
         let ended = try { child.wait_within(50_000_000)? } catch { e => fail unusable(e) }
-        let received = try { std.sys.Signals.try_recv(watcher)? } catch { e => fail unusable(e) }
-        if received is .Some(stop) {
-            signal = .Some(stop)
-            if ended is .None && !(stop is .Int) { send(child.pid(), stop)? }
-        }
+        if receive(child, ended is .None, watcher)? is .Some(stop) { signal = .Some(stop) }
         if ended is .Some(_) { break }
     }
     signal

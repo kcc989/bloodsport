@@ -1,0 +1,201 @@
+/// `bloodsport doctor`, `build` and `bench` for projects without a browser.
+namespace bs_cli
+
+/// One tool that a build needs.
+priv struct Probe { name: str, ok: bool, detail: str }
+
+/// Runs `program args` and looks for `expected` in its output.
+priv fn probe(name: str, folder: str, program: str, args: Vec<str>, expected: str) -> Probe needs { std.sys.Process } {
+    let command = std.sys.command(program)
+    for arg in args { std.sys.arg(mut command, arg) }
+    std.sys.in_dir(mut command, folder)
+    command.stderr = .MergeStdout
+    command.timeout_ns = 10_000_000_000
+    try {
+        let out = std.sys.Process.run_status(command)?
+        let detail = out.stdout.trim()
+        let shown = detail[0..detail.floor_char_boundary(std.num.min(detail.len(), 300))]
+        Probe { name: name.clone(), ok: exit_number(out.status) == 0 && out.stdout.contains(expected), detail: shown.clone() }
+    } catch {
+        e => Probe { name: name.clone(), ok: false, detail: "${e.path}: ${e.kind.message()}" },
+    }
+}
+
+/// Checks the tools that build a project. Prints all of them, then fails if one is not usable.
+priv fn doctor(path: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let project = open_project(path)?
+    let probes: Vec<Probe> = [
+        probe("blood", project.folder, "blood", ["--version"], "blood 0.0.25 "),
+        probe("cc", project.folder, std.sys.Env.var("BLOOD_CC") ?? "clang", ["--version"], ""),
+    ]
+    let tools: Vec<(str, std.json.Value)> = []
+    let failed: Vec<(str, std.json.Value)> = []
+    for found in probes {
+        tools.push((found.name.clone(), facts([("ok", .Bool { value: found.ok }), ("detail", word(found.detail))])))
+        if !found.ok { failed.push((found.name.clone(), word(found.detail))) }
+    }
+    say(facts([
+        ("ok", .Bool { value: failed.is_empty() }), ("tools", facts(tools)),
+        ("platform", word(if std.os.linux() { "Linux" } else { "Darwin" })),
+        ("runtime", word("native")),
+    ]).encode())?
+    if failed.is_empty() { return }
+    fail Problem {
+        message: "Repair failed dependencies and repeat doctor.", code: "probe_failed",
+        details: facts([("tools", facts(failed))]),
+    }
+}
+
+/// Builds the program of a project into the new folder `output`.
+priv fn build(path: str, output: str, target: Option<str>) -> str needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    if target is .Some(host) && host != "native" && host != "web" { fail misuse("use --target native or --target web") }
+    let project = open_project(path)?
+    let taken = try { std.sys.Fs.stat(output)?; true } catch { std.sys.IoError { .. } => false }
+    if taken { fail problem("output must be a new directory") }
+    if target == Option.Some("web") {
+        fail Problem {
+            message: "program requires native stdio", code: "unsupported_host",
+            details: facts([("supported", word("native"))]),
+        }
+    }
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let program = "${scratch.path()}/program"
+    run_compiler_aside(project.folder, ["build", project.entry.clone(), "-o", program.clone()], watcher)?
+    try {
+        std.sys.Fs.make_dir_all(output)?
+        let _ = std.sys.Fs.copy_file(program, std.path.join(output, project.name))?
+    } catch { e => fail unusable(e) }
+    facts([("output", word(output))]).encode()
+}
+
+/// The limit for one timed run.
+priv const BENCH_MS: u64 = 120_000
+
+priv struct BenchOptions { repeat: i64, inputs: Option<str>, scenario: Option<str> }
+
+/// Times complete runs of the program after one checked run. The output of all runs must be equal.
+priv fn bench(path: str, options: BenchOptions) -> str needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let project = open_project(path)?
+    let native = project.protocol is .Native
+    if options.scenario.is_some() && (native || options.inputs.is_some()) {
+        fail problem("scenario requires an observable project and supplies its own inputs")
+    }
+    if native && options.inputs.is_some() { fail problem("native benchmark takes no input file") }
+    if options.repeat < 1 || options.repeat > 100 { fail problem("expected 1..100 repetitions") }
+    let source = source_of(project)
+    let inputs: std.json.Value = .Null
+    let expect: Option<std.json.Value> = .None
+    if options.scenario is .Some(name) {
+        let (chosen, rows) = prepared_scenario(source, name)?
+        inputs = chosen
+        expect = .Some(rows)
+    } else if options.inputs is .Some(file) { inputs = read_json(resolve(file)?)? }
+    else if !native { inputs = member(project.config, "inputs")?.to_owned() }
+    let message = ""
+    if !native {
+        check_count(source, inputs)?
+        message = request(inputs, 0, .None)?
+    }
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let program = "${scratch.path()}/program"
+    run_compiler_aside(project.folder, ["build", project.entry.clone(), "-o", program.clone()], watcher)?
+    let trial = Trial { inputs, schema: schema_of(source), timeout_ms: BENCH_MS }
+    let first = measure(program, source, message, trial, !native, watcher)?
+    let verified: std.json.Value = .Null
+    if expect is .Some(rows) { verified = verdict(options.scenario ?? "", rows, first.ticks)? }
+    let times: Vec<u64> = []
+    for i in 1..(options.repeat.to_u64() + 1) {
+        let next = measure(program, source, message, trial, false, watcher)?
+        if next.digest != first.digest { fail problem("output changed on measured run $i") }
+        times.push(next.elapsed)
+    }
+    let samples: Vec<std.json.Value> = [count(time) for time in times]
+    times.sort()
+    facts([
+        ("name", word(project.name)), ("verified", verified), ("system", word(answer_of("uname", ["-sr"], project.folder)?)),
+        ("machine", word(answer_of("uname", ["-m"], project.folder)?)),
+        ("blood", word(answer_of("blood", ["--version"], project.folder)?)),
+        ("scope", word("native process including startup and stdio")), ("binary_sha256", word(file_digest(program)?)),
+        ("input_sha256", word(digest_of(std.bytes.of_str(message))?)), ("stdout_sha256", word(first.digest)),
+        ("samples_ns", array(samples)), ("workload", if native { .Null } else { workload(first.ticks)? }),
+        ("stdin_bytes", count(message.len())), ("stdout_bytes", count(first.size)), ("median_ns", median_of(times)),
+        ("p95_ns", p95_of(times)),
+    ]).encode()
+}
+
+priv struct Measure { elapsed: u64, digest: str, size: u64, ticks: Vec<std.json.Value> = [] }
+
+/// One timed run. The clock stops before this command reads the output.
+priv fn measure(program: str, source: Source, message: str, trial: Trial, checked: bool, watcher: std.sys.SignalWatcher) -> Measure needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let environment = trial_environment()
+    let start = std.sys.Clock.now()
+    let state = progress(message, trial.timeout_ms)
+    let child = start_trial(program, source.folder, environment)?
+    let outcome = try measured(mut child, mut state, trial, checked, start, watcher)
+    child.abort()
+    outcome?
+}
+
+priv fn measured(mut child: std.sys.IoChild, mut state: Progress, trial: Trial, checked: bool, start: u64, watcher: std.sys.SignalWatcher) -> Measure needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    while state.ended is .None { exchange(mut child, mut state, watcher)? }
+    let elapsed = std.sys.Clock.now() - start
+    if state.ended is .Some(status) { judge(state, status)? }
+    let found = Measure { elapsed, digest: digest_of(state.pending.view_of())?, size: state.pending.len() }
+    if checked { found.ticks = collect(mut child, mut state, trial, watcher)?.ticks }
+    found
+}
+
+/// How many observations each stream has, and the range and last value of each counter.
+priv fn workload(ticks: Vec<std.json.Value>) -> std.json.Value fails { Problem } {
+    let names: Vec<str> = []
+    let counts: Map<str, u64> = Map.new()
+    let ranges: Map<str, (i64, i64, i64)> = Map.new()
+    let total: u64 = 0
+    for tick in ticks {
+        let rows = list_of(member(tick, "streams")?)?
+        for i in 0..rows.len() {
+            let name = text(rows[i], "stream")
+            let seen = counts.lookup(name) ?? 0
+            if seen == 0 { names.push(name.clone()) }
+            counts.insert(name.clone(), seen + 1)
+            total += 1
+            if text(rows[i], "kind") != "counter" { continue }
+            let .Some(value) = member(rows[i], "value")?.as_i64() else {
+                fail problem("counter of stream $name is out of range")
+            }
+            let (low, high, _) = ranges.lookup(name) ?? (value, value, value)
+            ranges.insert(name, (std.num.min(low, value), std.num.max(high, value), value))
+        }
+    }
+    let streams: Vec<(str, std.json.Value)> = []
+    for name in names {
+        let row: Vec<(str, std.json.Value)> = [("samples", count(counts.lookup(name) ?? 0))]
+        if ranges.lookup(name) is .Some((low, high, last)) {
+            row.push(("min", std.json.Value.from_i64(low)))
+            row.push(("max", std.json.Value.from_i64(high)))
+            row.push(("last", std.json.Value.from_i64(last)))
+        }
+        streams.push((name.clone(), facts(row)))
+    }
+    facts([("inputs", count(ticks.len())), ("observations", count(total)), ("streams", facts(streams))])
+}
+
+priv fn answer_of(program: str, args: Vec<str>, folder: str) -> str needs { std.sys.Process } fails { Problem } {
+    let found = probe(program, folder, program, args, "")
+    if !found.ok { fail problem("cannot run $program: ${found.detail}") }
+    found.detail
+}
