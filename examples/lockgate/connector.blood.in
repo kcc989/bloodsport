@@ -111,6 +111,17 @@ priv fn forecast(w:physics.World,gate:physics.Body,p:physics.Vector,s:bloodsport
 pub fn moving(key:u32,speed:f32,predicted:f32,horizon:u32,interval:u32,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
     if !(speed>=2.0 && speed<=20.0 && predicted>=0.0 && predicted<=20.0) ||
         horizon==0 || horizon>25 || interval>50 || stats.len()!=12 {return false}
+    crossing(key,speed,predicted,horizon,interval,0.0,0.0,0,mut stats)
+}
+
+@export("lockgate_braking")
+pub fn braking(key:u32,cap:f32,accel:f32,horizon:u32,interval:u32,cancel:u32,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+    if !(cap>=1.5 && cap<=2.5 && accel>=1.0 && accel<=12.0) || cancel>1 ||
+        horizon==0 || horizon>50 || interval==0 || interval>50 || stats.len()!=17 {return false}
+    crossing(key,3.0,0.0,horizon,interval,cap,accel,cancel,mut stats)
+}
+
+priv fn crossing(key:u32,initial_offset:f32,predicted:f32,horizon:u32,interval:u32,cap:f32,accel:f32,cancel:u32,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
     for i in 0..stats.len() {stats[i]=0.0}
     let .Some(r)=paths(key) else {return false}
     defer {close(r)}
@@ -132,10 +143,15 @@ pub fn moving(key:u32,speed:f32,predicted:f32,horizon:u32,interval:u32,mut stats
     }) else {return false}
     if !w.set_locks(body,physics.AxisLocks {rotation_x:true,rotation_y:true,rotation_z:true}) {return false}
     let .Some(gate)=w.add(physics.Description {
-        motion:.Kinematic,position:physics.Vector {x:15.0,y:1.0,z:5.0-speed},
+        motion:.Kinematic,position:physics.Vector {x:15.0,y:1.0,z:5.0-initial_offset},
         shape:.Box {half:physics.Vector {x:0.15,y:1.0,z:0.2}},
         material:physics.Material {friction:0.0}
     }) else {return false}
+    if accel>0.0 {
+        let limits=bloodsport.nav.SpeedLimits {speed:cap,acceleration:accel}
+        return recover_crossing(mut r,w,body,floor,gate,s,limits,horizon,interval,cancel,mut stats)
+    }
+    let speed=initial_offset
     let .Some(p0)=w.position(body) else {return false}
     let .Some(clear)=forecast(w,gate,p0,s,s.delta.x,0.0) else {return false}
     if clear<=1.0 || !w.set_velocity(gate,physics.Vector {z:speed}) {return false}
@@ -176,6 +192,106 @@ pub fn moving(key:u32,speed:f32,predicted:f32,horizon:u32,interval:u32,mut stats
         let dz=std.num.max(0.0f32,(q.z-g.z).abs()-0.2)
         stats[9]=std.num.min(stats[9],std.f32.sqrt(dx*dx+dz*dz)-s.radius)
         stats[10]=q.x
+    }
+    true
+}
+
+// Recompute a conservative target speed each tick on approach to a stop.
+priv fn arrive(dx:f32,accel:f32) -> f32 {
+    let speed=std.f32.sqrt(2.0*accel*dx.abs()+accel*accel*0.0004)-accel*0.02
+    if dx<0.0 {-speed} else {speed}
+}
+
+// Caller phases: cruise, brake, retreat to entry, wait, restart.
+priv fn recover_crossing(mut r:Routes,w:physics.World,body:physics.Body,floor:physics.Body,gate:physics.Body,
+                         s:bloodsport.nav.CapsuleSweep,limits:bloodsport.nav.SpeedLimits,horizon:u32,
+                         interval:u32,cancel:u32,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+    let link=passage(r)
+    let phase=0u32
+    let brake_x=0.0f32
+    let prediction=0.0f32
+    let released=false
+    if !w.set_velocity(body,physics.Vector {x:limits.speed}) {return false}
+    for tick in 0u32..400 {
+        let .Some(p)=w.position(body) else {return false}
+        let .Some(v)=w.velocity(body) else {return false}
+        let .Some(g)=w.position(gate) else {return false}
+        let vz=if tick<20 {1.0f32} else if tick<53 {4.0f32} else if tick<90 {0.0f32} else {3.0f32}
+        if !w.set_velocity(gate,physics.Vector {z:vz}) {return false}
+        if tick%interval==0 {
+            if prediction!=vz {stats[13]+=1.0}
+            prediction=vz
+            released=g.z>5.5 && prediction>0.0
+            if phase==0 || phase==4 {
+                let time=horizon.to_f32()*0.02
+                let .Some(f)=forecast(w,gate,p,s,time*limits.speed,time*prediction) else {return false}
+                stats[10]+=1.0
+                if f<=1.0 {
+                    if phase==4 {return false}
+                    phase=1
+                    brake_x=p.x
+                    stats[0]=tick.to_f32()+1.0
+                    let .Some(stop)=limits.stop_distance(v.x,0.02,150) else {return false}
+                    stats[1]=stop
+                    if !cancel_first(r) {return false}
+                    stats[15]=1.0
+                }
+            }
+        }
+        if phase==1 && v.x.abs()<0.0001 {
+            stats[2]=p.x-brake_x
+            stats[12]=p.x
+            if cancel==1 {break}
+            phase=2
+        }
+        if phase==2 && (p.x-link.entry.x).abs()<0.002 && v.x.abs()<0.005 {
+            phase=3
+            stats[3]=tick.to_f32()
+            stats[16]=p.x
+        }
+        if phase==3 && released {
+            let pose=at(p.x,p.z)
+            if !plan(mut r,pose,at(20.0,5.0)) {return false}
+            let .Some(start)=aim(mut r,1,pose) else {return false}
+            if start.corners>2 || passage(r).id!=link.id {return false}
+            stats[4]+=1.0
+            stats[14]=tick.to_f32()
+            phase=4
+        }
+        if (phase==0 || phase==4) && (p.x-link.exit.x).abs()<0.002 && v.x.abs()<0.005 {
+            let index=if phase==4 {1u64} else {0u64}
+            if (p.z-link.exit.z).abs()<0.005 && (p.y-s.origin.y).abs()<0.01 && ack(r,index) {
+                stats[5]=1.0
+            }
+            break
+        }
+        let requested=if phase==1 || phase==3 {0.0f32}
+            else if phase==2 {arrive(link.entry.x-p.x,limits.acceleration)}
+            else {arrive(link.exit.x-p.x,limits.acceleration)}
+        let .Some(next)=limits.advance(v.x,requested,0.02) else {return false}
+        stats[8]=std.num.max(stats[8],(next-v.x).abs())
+        if !w.set_velocity(body,physics.Vector {x:next,y:v.y}) || !w.step(0.02,4) {return false}
+        stats[7]+=1.0
+        if w.pair(body,floor)==.Contact {stats[9]+=1.0}
+        let .Some(q)=w.position(body) else {return false}
+        stats[11]=q.x
+        if w.pair(body,gate)==.Contact {stats[6]+=1.0; break}
+    }
+    true
+}
+
+// Replay the same recovery request after retreat, without physics steps.
+// Keep at most one live handle and cap the scratch list of retired IDs.
+@export("lockgate_replans")
+pub fn replans(key:u32,x:f32,count:u32) -> bool needs {bloodsport.nav.Detour ROUTE} {
+    if count==0 || count>512 || !((x-13.0).abs()<0.002) {return false}
+    let .Some(r)=paths(key) else {return false}
+    defer {close(r)}
+    let pose=at(x,5.0)
+    for i in 0u64..count.to_u64() {
+        if !plan(mut r,pose,at(20.0,5.0)) {return false}
+        let .Some(start)=aim(mut r,i,pose) else {return false}
+        if start.corners>2 || !retire(r,i) {return false}
     }
     true
 }

@@ -141,7 +141,7 @@ SDL_VIDEODRIVER=dummy /tmp/test-controller
 
 Controller tests use SDL virtual devices and synthetic browser samples.
 The browser proof exercises Chromium pointer lock and emulated touch.
-Fullscreen, file access and high-DPI framebuffer metrics remain open.
+Display and permission checks are host-specific. See the individual probes below.
 See [reuse.json](reuse.json) for upstream paths, license and benchmark scope.
 
 ## Display controls
@@ -159,6 +159,10 @@ flags to `platform_web.runtime` to check which controls can be requested.
 `host.hideCursor(hidden)` and decode the result with `platform_web.control`.
 Applied means the request succeeded. Read current state after asynchronous
 display changes.
+
+Use `platform_native.request_fullscreen` or `host.requestFullscreen` for
+explicit ownership conflicts. See the [two-window handoff](fullscreen/README.md)
+for the failure codes and how to avoid changing a compositor-owned window.
 
 `platform_native.metrics(handle)` returns an optional `platform.Surface`.
 Browser `host.metrics()` returns the same input to `platform.surface` as an

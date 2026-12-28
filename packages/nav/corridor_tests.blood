@@ -91,3 +91,17 @@ test "capsule sweeps preserve directed endpoints and reject invalid trajectories
     p.id=0
     assert p.capsule_sweeps(0.5,2.0,[mid],mut out) is .None
 }
+
+test "speed limits bound reversals, overspeed recovery and discrete braking" {
+    let limits=SpeedLimits {speed:2.0,acceleration:4.0}
+    assert limits.advance(2.0,-5.0,0.125).get()?==1.5
+    assert limits.advance(-3.0,0.0,0.125).get()?==-2.5
+    assert limits.advance(0.0,9.0,1.0).get()?==2.0
+    assert limits.stop_distance(-2.0,0.125,4).get()?==0.375
+    assert limits.stop_distance(2.0,0.125,3) is .None
+    assert limits.stop_distance(0.0,0.125,1).get()?==0.0
+    assert limits.stop_distance(2.0,0.0,5) is .None
+    assert limits.advance(1.0,std.f32.from_bits(0x7fc00000),0.1) is .None
+    limits.acceleration= -1.0
+    assert limits.advance(0.0,1.0,0.25) is .None
+}

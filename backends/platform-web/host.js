@@ -123,6 +123,9 @@ export function logicalPointer(canvas, event) {
   return {x:Math.floor(event.offsetX / zoom), y:Math.floor(event.offsetY / zoom)};
 }
 
+// Only one fullscreen transition can own this document at a time.
+let fullscreenBusy = false;
+
 export function attach(canvas, emit, config = null, {coalesced = false, positions = false} = {}) {
   const original = [canvas.style.width, canvas.style.height, canvas.width, canvas.height];
   if (config) {
@@ -136,13 +139,14 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
   const lifetime = new AbortController();
   const initialCursor = canvas.style.cursor;
   let cursorChanged = false, ownsFullscreen = false;
+  const options = { signal: lifetime.signal };
+  document.addEventListener("fullscreenchange", () => {
+    if (document.fullscreenElement !== canvas) ownsFullscreen = false;
+  }, options);
   const leaveFullscreen = async () => {
-    if (ownsFullscreen && document.fullscreenElement === canvas) {
-      await document.exitFullscreen();
-    }
+    if (ownsFullscreen && document.fullscreenElement === canvas) await document.exitFullscreen();
     ownsFullscreen = false;
   };
-  const options = { signal: lifetime.signal };
   const pads = new Map();
   const contacts = new Set(), pointers = new Set();
   const grab = id => {
@@ -378,7 +382,10 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
   function detach() {
     if (options.signal.aborted) return;
     if (cursorChanged) canvas.style.cursor = initialCursor;
-    leaveFullscreen().catch(() => {});
+    if (ownsFullscreen && !fullscreenBusy) {
+      fullscreenBusy = true;
+      leaveFullscreen().catch(() => {}).finally(() => { fullscreenBusy = false; });
+    }
     lifetime.abort();
     resize?.disconnect();
     if (config) {
@@ -389,23 +396,31 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
     pads.clear();
     releasePointers();
   }
-  // 1 applied, 0 unsupported, -1 failed. All changes require a live attachment.
-  detach.fullscreen = async enabled => {
-    if (options.signal.aborted) return -1;
+  detach.requestFullscreen = async enabled => {
+    if (options.signal.aborted) return -4;
+    if (typeof enabled!=="boolean") return -1;
+    if (fullscreenBusy) return -5;
+    const current = document.fullscreenElement;
+    if (current===canvas && !ownsFullscreen) return -5;
+    if (enabled && current && current!==canvas) return -5;
     if (!capabilities(canvas).fullscreen) return 0;
+    if ((current===canvas)===enabled) return 1;
+    fullscreenBusy = true;
     try {
       if (enabled) {
-        if (document.fullscreenElement === canvas) return 1;
         await canvas.requestFullscreen();
-        ownsFullscreen = true;
-        if (options.signal.aborted) { await leaveFullscreen(); return -1; }
+        ownsFullscreen = document.fullscreenElement===canvas;
+        if (options.signal.aborted) { await leaveFullscreen(); return -4; }
       } else {
-        if (!ownsFullscreen && document.fullscreenElement === canvas) return -1;
         await leaveFullscreen();
+        if (options.signal.aborted) return -4;
       }
-      return (document.fullscreenElement === canvas) === enabled ? 1 : -1;
-    } catch { return -1; }
+      return (document.fullscreenElement===canvas)===enabled ? 1 : -1;
+    } catch { return options.signal.aborted ? -4 : -1; }
+    finally { fullscreenBusy = false; }
   };
+  // Keep the original 1 applied, 0 unsupported, -1 failed interface.
+  detach.fullscreen = async enabled => Math.max(-1,await detach.requestFullscreen(enabled));
   detach.hideCursor = hidden => {
     if (options.signal.aborted) return -1;
     if (!capabilities(canvas).cursor) return 0;

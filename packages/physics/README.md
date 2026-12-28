@@ -202,6 +202,51 @@ modification tracking untouched. The packet reads up to eight statuses
 per call after a world check. See [wake latency](../../examples/physics/endurance/#wake-latency)
 for measurements. The caller still decides when to issue sleep and wake.
 
+## Radial springs
+
+```blood
+let law = physics.Spring { rest_length:2.0,stiffness:72.0,damping:6.0,maximum_force:1000.0 }
+let j = w.attach_spring(support,load,physics.SpringJoint { spring:law }).get()?
+let separation = w.coordinate(j).get()?
+let tuned = w.set_spring(j,physics.Spring { rest_length:3.0,stiffness:100.0,damping:10.0,maximum_force:4.0 })
+```
+
+Rapier 0.22.0 `src/dynamics/joint/spring_joint.rs` supplies the
+force-based coupled linear motor. The force acts along the current line
+between anchors in both compression and extension. A spring permits
+sideways travel and rotation. Start with distinct anchor positions.
+At coincidence the solver has no radial direction. Integration is
+implicit and adds numerical damping even with zero authored damping.
+
+- Supply two distinct live bodies. **The second must be dynamic**.
+  Put a fixed or kinematic support first. The pinned one-body solver
+  calls `GenericJoint::flip` with a nondynamic second body, which
+  negates the radial target position. The adapter rejects this order.
+- Optional `left_anchor` and `right_anchor` are body-local positions
+  in meters, defaulting to the two origins. Set `contacts:true` to allow
+  mutual collision. Rest length (m), stiffness (N/m) and maximum force
+  (N) are each in [1e-6, 1e6]. Damping (N·s/m) is in [0, 1e6].
+- `coordinate` returns actual separation in meters. `set_spring` updates
+  all four parameters, preserves anchors and wakes both endpoints.
+  Invalid edits return false before waking. Retuning can add energy.
+  Axis limits and `set_motor` reject springs. `joint_impulses` exposes
+  the cached radial motor row. Its value is not a force measurement.
+- Use `spring_info` to read the two handles and current configuration.
+  `joint_info` returns None because BPSC2 has no spring Link variant.
+  Retain the configuration separately for portable reconstruction.
+  Checkpoints and same-build solver saves retain the spring using existing
+  Rapier fields. Use `restored_joint` or `joint_at` in the new world.
+  Detaching or removing an endpoint invalidates the joint.
+
+The [oscillator](../../examples/physics/spring.blood) starts stretched
+against a fixed support or compressed between equal free masses.
+The [reference](../../examples/physics/spring.py) uses the continuous
+damped solution with reduced masses 2 and 1 kg. At 120 Hz over two
+seconds, maximum length errors were 9.07 and 9.68 mm. After retuning,
+the fixture checks the saturated 4 N force from measured momentum change
+for 60 ticks, replaying a same-host disk save. These tolerances apply
+to the fixture and depend on timestep and tuning.
+
 ## Hinges and sliders
 
 `w.attach_axis(a, b, AxisJoint { ... })` joins two distinct live bodies,

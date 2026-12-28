@@ -2,5 +2,5 @@ Package {
     name: "drop_demo"
     entry: "drop_demo.main"
     deps: [Dep { name: "physics", source: .Path { path: "../../packages/physics" }, allow_ffi: true }]
-    ffi: Ffi { symbols: ["rebake_trial","inertia_trial","compound_trial","timeline_open","timeline_sample","timeline_run","network_open","network_close","network_dump","network_scan","clearance_check","shape_check","ballast_run","load_trace","slide_trace", "lab_open", "lab_tick", "drop_test", "replay_test", "snapshot_write", "snapshot_read", "sandbox_open", "sandbox_control", "sandbox_lines", "sandbox_joint", "sandbox_loads", "sample_rig", "rig_bytes", "rig_valid", "terrain_test", "rig_load", "table_bytes", "table_run", "scene_valid", "query_replay"] }
+    ffi: Ffi { symbols: ["spring_trial","rebake_trial","inertia_trial","compound_trial","timeline_open","timeline_sample","timeline_run","network_open","network_close","network_dump","network_scan","clearance_check","shape_check","ballast_run","load_trace","slide_trace", "lab_open", "lab_tick", "drop_test", "replay_test", "snapshot_write", "snapshot_read", "sandbox_open", "sandbox_control", "sandbox_lines", "sandbox_joint", "sandbox_loads", "sample_rig", "rig_bytes", "rig_valid", "terrain_test", "rig_load", "table_bytes", "table_run", "scene_valid", "query_replay"] }
 }

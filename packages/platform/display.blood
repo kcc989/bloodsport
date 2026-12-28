@@ -41,3 +41,22 @@ test "unknown browser display enumeration and capability errors are explicit" {
     words[1] = 1
     assert monitor_result(1, words) is .Available
 }
+
+/// Busy indicates an existing owner or an in-flight browser transition.
+pub enum FullscreenResult { Applied, Unsupported, Failed, Closed, Busy }
+
+pub fn fullscreen_result(status:i32) -> FullscreenResult {
+    match status {
+        1 => .Applied
+        0 => .Unsupported
+        -4 => .Closed
+        -5 => .Busy
+        _ => .Failed
+    }
+}
+
+test "fullscreen contention is distinct from missing support or a stale handle" {
+    assert fullscreen_result(1) is .Applied && fullscreen_result(0) is .Unsupported
+    assert fullscreen_result(-5) is .Busy && fullscreen_result(-4) is .Closed
+    assert fullscreen_result(-1) is .Failed
+}

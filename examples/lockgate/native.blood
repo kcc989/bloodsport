@@ -414,3 +414,7 @@ priv fn passage(r:Routes) -> bloodsport.nav.Passage {r.info[0]}
 priv fn cancel_first(r:Routes) -> bool needs {bloodsport.nav.Detour} {
     r.paths[0].close() && !ack(r,0)
 }
+
+priv fn retire(r:Routes,i:u64) -> bool needs {bloodsport.nav.Detour} {
+    r.paths[i].close()
+}

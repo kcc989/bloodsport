@@ -486,3 +486,61 @@ and preset. If the search exhausts its budget, it keeps the full
 sequence without claiming a shortest match. The receipt verifies the
 same budget, mask, tolerances and results on a fresh run. Unselected
 frames and other input sequences are outside this proof.
+
+## Group render-only failures across seeds
+
+Use two independently built graphics starters and the renderer-aware
+adapters above. Pick one preset. The [batch plan](batch.json) supplies
+four seeds. Each host gets a separate set of receipts.
+
+```sh
+host=native
+suite="$demo/timeline-suite.json"
+adapter="$demo/visual-$host"
+for side in old new; do
+  (cd "$side" && "$cli" record --suite "$suite" --adapter "$adapter" \
+    --sweep "$demo/batch.json" --allow-tuning --output "sweep-$host")
+done
+set -- --visual-only --batch-limit 4 --preset medium --allow-tuning \
+  --sweeps "old/sweep-$host" "new/sweep-$host" --roots old new \
+  --suite "$suite" --adapter "$adapter"
+"$cli" reduce "$@" --output "groups-$host"
+"$cli" reduce "$@" --verify "groups-$host/batch.json" --output "repeat-$host"
+```
+
+Use `host=web` for Chromium. The command reads and validates both
+original sweeps, then runs up to `--batch-limit` seed pairs in ascending
+numeric order. Choose 1–4. Each selected pair runs one full trial per
+build, one exact replay per build and four setup probes. At most
+three selected ticks per seed contribute images. A batch does no
+deletion search. To shorten a representative, replace `--batch-limit 4`
+with `--seed 0 --attempts 4` and use a fresh output directory.
+
+Read `batch.json` and follow each record's relative receipt path to its
+own PNGs and diagnosis. For a failure, the grouping key combines the
+hash of the public timeline fields at the first selected tick outside
+policy with its exact pixel signature. That signature includes the
+source tick, action, renderer, mask and tolerance policy, size, changed
+count and included image and diff hashes. Two seeds can match here
+and differ later. A match makes no claim about the cause.
+
+* `matched_groups` lists signatures seen at least twice and their
+  lowest checked seed as a representative.
+* `unique_failures` lists signatures seen once across a complete batch.
+  A partial batch instead lists `provisional_singletons` and `unchecked`
+  seeds under status `inconclusive_budget`.
+* `no_failure` lists checked seeds without a change outside policy.
+  Per-seed statuses distinguish equal, masked and tolerated results.
+  Invalid evidence, public drift or a renderer mismatch aborts the
+  batch without publishing partial files.
+
+Use the same mask, tolerances, budget, builds and adapter to verify a
+batch. Verification checks each selected receipt and image and repeats
+the selected trials. The CLI never reads private replay traces from the
+original sweeps. Exit 0 indicates a completed command. Inspect status,
+coverage and failure groups before accepting a build.
+
+Run `python3 tools/cli/test_sweep_batch.py` for the independent fixture.
+The color change groups seeds 0 and 2 at tick 2. Seed 5 changes at tick
+3 and forms a separate signature. Seed 3 matches. A fresh sweep after
+repair matches on all four seeds.

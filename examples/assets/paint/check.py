@@ -17,7 +17,7 @@ web = Path("web")
 doc = json.loads(Path("NormalTangentTest.gltf").read_bytes())
 binary = Path("NormalTangentTest0.bin").read_bytes()
 plan = c.CDLL("./libreader.so").paint_plan
-plan.argtypes = [c.c_void_p,c.c_size_t]*2+[c.c_uint]*2+[c.c_void_p,c.c_size_t]*3
+plan.argtypes = [c.c_void_p,c.c_size_t]*2+[c.c_uint]*2+[c.c_void_p,c.c_size_t]*5
 inspect = c.CDLL("./libreader.so").inspect_emission
 inspect.argtypes = [c.c_void_p,c.c_size_t]*2
 sample = (web/"CompareEmissiveStrength.glb").read_bytes()
@@ -67,25 +67,35 @@ def split():
     return scene,data
 
 
-def cook(scene,data,omit):
+def cook(scene,data,omit,bake=False):
     source = json.dumps(scene).encode()
     return plan(source,len(source),data,len(data),len(scene["meshes"][0]["primitives"]),omit,
-                bind.ctypes.data,bind.size,frames.ctypes.data,frames.size,packet.ctypes.data,1)
+                bind.ctypes.data,bind.size,frames.ctypes.data,frames.size,packet.ctypes.data,1,
+                *([maps[2].ctypes.data,maps[2].size,packed.ctypes.data,packed.size] if bake else [0,0,0,0]))
 
 
-def render(n):
+def render(n,orm=None):
     img = np.empty((384,384,4),np.uint8)
-    draw(bind.ctypes.data,frames.ctypes.data,packet.ctypes.data,n,*(m.ctypes.data for m in maps),img.ctypes.data)
+    draw(bind.ctypes.data,frames.ctypes.data,packet.ctypes.data,n,*(m.ctypes.data for m in (maps if orm is None else [*maps[:2],orm])),img.ctypes.data)
     return img
 
 
+packed = np.empty_like(maps[2])
 def check(i,scene,data):
-    n = cook(scene,data,0)
-    assert n==208+min(i,1)*48,n
+    bake = i>=4
+    n = cook(scene,data,0,bake)
+    assert n==160+48*len(scene["meshes"][0]["primitives"]),n
+    if bake:
+        # A positive lookup offset moves stored texels toward negative indices.
+        red = maps[2][:,:,0]
+        expected = np.roll(red,(256,-512),(0,1)) if i==4 else red[::-1,::-1]
+        assert np.array_equal(packed[:,:,0],expected)
+        assert np.array_equal(packed[:,:,1:],maps[2][:,:,1:])
+        (web/f"{i}.rgba").write_bytes(packed.tobytes())
     (web/f"{i}.json").write_text(json.dumps(scene))
     (web/f"{i}.bin").write_bytes(data)
     (web/f"{i}.frame").write_bytes(packet[:n].tobytes())
-    image = render(n)
+    image = render(n,packed if bake else None)
     assert np.unique(image[:,:,0]).size>100
     print("material",i,n,"bytes",image.mean((0,1)))
     verify(scene,data,frames,maps,image)
@@ -161,7 +171,31 @@ for mode in ["MASK","BLEND","invalid"]:
     bad = deepcopy(scene)
     bad["materials"][0]["alphaMode"] = mode
     assert not cook(bad,data,1)
-(web/"index.html").write_text('<canvas width="768" height="768"></canvas><link rel="icon" href="data:,"><script type="module" src="paint.js"></script>')
+# Exercise KHR_texture_transform on AO alone, using the original mesh and ORM.
+def transformed(**params):
+    variant = deepcopy(doc)
+    variant["extensionsUsed"] = ["KHR_texture_transform"]
+    variant["materials"][0]["occlusionTexture"]["extensions"] = {"KHR_texture_transform":params}
+    return variant
+
+shift = transformed(offset=[.25,-.125])
+assert not cook(shift,binary,0)
+shifted = check(4,shift,binary)
+flipped = check(5,transformed(scale=[-1,-1]),binary)
+for image in (shifted,flipped):
+    assert np.count_nonzero(image!=original)>10000
+bad_wrap = deepcopy(shift)
+bad_wrap["samplers"][0]["wrapS"] = 33071
+different = transformed(texCoord=1)
+attrs = different["meshes"][0]["primitives"][0]["attributes"]
+attrs["TEXCOORD_1"] = attrs["TEXCOORD_0"]
+packed.fill(77)
+for bad in (bad_wrap,different,transformed(offset=[1/4096,0]),transformed(scale=[1,2]),
+            transformed(rotation=.5),transformed(offset=[0,2])):
+    assert not cook(bad,binary,0,True)
+    assert np.all(packed==77)
+
+(web/"index.html").write_text('<canvas width="768" height="1152"></canvas><link rel="icon" href="data:,"><script type="module" src="paint.js"></script>')
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
     Thread(target=server.serve_forever,daemon=True).start()
     browser = p.chromium.launch(executable_path="/usr/bin/chromium",args=[
@@ -177,6 +211,6 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     browser.close()
 
 capture = np.array(Image.open(sys.argv[1]).convert("RGB"))
-delta = abs(capture.astype(int)-np.vstack((np.hstack((original,changed)),np.hstack((dark,bright))))[:,:,:3])
+delta = abs(capture.astype(int)-np.vstack((np.hstack((original,changed)),np.hstack((dark,bright)),np.hstack((shifted,flipped))))[:,:,:3])
 print("Chromium vs native mean/max byte error",delta.mean(),delta.max())
 assert delta.max()<=2
