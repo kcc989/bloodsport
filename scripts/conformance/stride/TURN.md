@@ -1,5 +1,7 @@
 # Stride on a rotating support
 
+[Compare landing and release](RELEASE.md) on the same physical trace with a fifth pose mode.
+
 [Install Stride](README.md#run) into a new directory. The installer runs
 both experiments, writes the measurements and PNGs, then audits the SDK
 against the source archive. From the generated directory, run the commands below.
@@ -53,7 +55,7 @@ quaternion Y and W, left hit flag and height, right hit flag and height.
 This representation is specific to pure yaw about the origin. Use
 `stride_turn` with this input, a separate 9,600-float pose output, the mode
 and a separate 115,200-float XYZ output (240 × 160 × 3). Modes 0–2 are FK,
-deck point IK and fixed-world point IK. Mode 3 also holds deck-relative
+deck point IK and fixed-world point IK. Mode 4 applies the [limited target policy](RELEASE.md). Mode 3 holds deck-relative
 sole yaw. The functions return 240 on success and zero on failure. The
 original `stride_motion` and `stride_pose` interfaces are unchanged.
 

@@ -15,11 +15,14 @@ input{flex:1;accent-color:#68e4c6}p{line-height:1.55;color:#b8cddd}b{color:#ffb2
 </style>
 <header><small>STRIDE / ROTATING SUPPORT</small><a href="./">Translating deck</a></header>
 <h1>When one foot leaves the deck</h1>
-<nav><b>Uncorrected pose</b><b>Deck-relative IK</b></nav>
+<nav><b id="left">Uncorrected pose</b><b id="right">Deck-relative IK</b></nav>
 <canvas width="960" height="460" aria-label="Two skinned robots above a rotating deck"></canvas>
 <footer><button>Play</button><input type="range" min="0" max="239" value="24" aria-label="Tick">
 <select aria-label="Motion"><option>Edge</option><option>Reversal</option><option>Turn</option><option>Jump</option><option>Overreach</option></select></footer>
-<p><label><input type="checkbox" checked> Hold sole orientation on the deck</label></p>
+<p><label><input type="checkbox" id="yaw" checked> Hold sole orientation on the deck</label>
+<label><input type="checkbox" id="compare"> Compare release policies</label>
+<label><input type="checkbox" id="slow"> Quarter speed</label></p>
+<p id="travel" hidden></p>
 <p><output>Preparing</output></p>
 <p>Each foot casts a ray from above its uncorrected position. White rings mark fully planted targets.
 The root sphere alone collides with the deck. Drag the slider to inspect the soles.</p>
@@ -42,7 +45,7 @@ function run() {
     if (app.stride_orbit(ptr,2880)!==240) throw Error("World");
     const read=(p,n)=>new Float32Array(app.memory.buffer,p,n).slice();
     const rows=read(ptr,2880), poses=[], skins=[];
-    for (let mode=0;mode<4;mode++) {
+    for (let mode=0;mode<5;mode++) {
       if (app.stride_turn(ptr,2880,out,9600,mode,mesh,115200)!==240) throw Error("Pose");
       poses.push(read(out,9600)); skins.push(read(mesh,115200));
     }
@@ -64,12 +67,26 @@ function show(t) {
   slider.value=t; menu.selectedIndex=Math.floor(t/48);
   const {rows,poses,skins}=data, i=6*t, k=1440+i, s=2*rows[k]*rows[k+1], c=1-2*rows[k]**2;
   ctx.fillStyle="#142638"; ctx.fillRect(0,0,960,460);
+  const compare=find("#compare").checked;
+  find("#yaw").disabled=compare;
+  find("#left").textContent=compare?"Joint blend":"Uncorrected pose";
+  find("#right").textContent=compare?"Limited foot target":"Deck-relative IK";
+  find("#travel").hidden=!compare;
+  if (compare) {
+    const step=a=>Math.max(...[0,20].map(i=>{
+      const j=t*40+i+6;
+      return t ? Math.hypot(...[0,1,2].map(d=>a[j+d]-a[j+d-40])) : 0;
+    }));
+    const mm=a=>(1000*step(a)).toFixed(1);
+    find("#travel").textContent="Largest foot step · "+mm(poses[3])+" mm versus "+mm(poses[4])+" mm";
+  }
   for (let side=0;side<2;side++) {
     ctx.save();ctx.beginPath();ctx.rect(480*side,0,480,460);ctx.clip();
     function project(x,y,z) {
       x-=rows[i]; z-=rows[i+2];
-      const depth=0.8*x+0.6*z;
-      return [240+480*side+182*(0.6*x-0.8*z),374-182*(y-0.27*depth),depth+0.27*y];
+      const [a,b]=compare?[0.96,0.28]:[0.6,0.8];
+      const depth=b*x+a*z;
+      return [240+480*side+182*(a*x-b*z),374-182*(y-0.27*depth),depth+0.27*y];
     }
     const deck=(x,z)=>project(c*x+s*z,0,c*z-s*x);
     for (let j=-12;j<12;j++) {
@@ -77,7 +94,8 @@ function show(t) {
       polygon([deck(x,-0.38),deck(x+0.5,-0.38),deck(x+0.5,0.38),deck(x,0.38)],j%2?"#345064":"#2c455b");
       for (let z of [-0.38,0.36]) polygon([deck(x,z),deck(x+0.5,z),deck(x+0.5,z+0.02),deck(x,z+0.02)],"#7298af");
     }
-    const mesh=skins[side && find("input[type=checkbox]").checked ? 3 : side].subarray(480*t,480*t+480);
+    const mode=compare ? 3+side : side && find("#yaw").checked ? 3 : side;
+    const mesh=skins[mode].subarray(480*t,480*t+480);
     const pts=Array.from({length:160},(_,v)=>project(...mesh.subarray(v*3,v*3+3)));
     const paint=side?["#258b86","#419f98","#176c6b","#a4f7e6","#328e86","#68e4c6"]:
                      ["#bc6435","#df8743","#a55130","#ffe2a0","#d47637","#ffb263"];
@@ -89,7 +107,7 @@ function show(t) {
     });
     polygons.sort((a,b)=>a.z-b.z).forEach(({p,color})=>polygon(p,color));
     for (let j of [40*t,40*t+20]) {
-      const r=poses[side];
+      const r=poses[mode];
       if (r[j+12]!==1) continue;
       const [x,y]=project(r[j+9],r[j+10],r[j+11]);
       ctx.beginPath();ctx.ellipse(x,y,17,6,0,0,2*Math.PI);ctx.strokeStyle="white";ctx.lineWidth=2;ctx.stroke();
@@ -106,9 +124,11 @@ function pause(){clearInterval(timer);timer=null;find("button").textContent="Pla
 find("button").onclick=()=>{
   if(timer) return pause();
   find("button").textContent="Pause";
-  timer=setInterval(()=>show((+slider.value+1)%240),1000/60);
+  timer=setInterval(()=>show((+slider.value+1)%240),1000/(find("#slow").checked?15:60));
 };
-find("input[type=checkbox]").onchange=()=>show(+slider.value);
+find("#yaw").onchange=()=>show(+slider.value);
+find("#compare").onchange=()=>{pause();show(find("#compare").checked ? 238 : +slider.value);};
+find("#slow").onchange=pause;
 slider.oninput=()=>{pause();show(+slider.value);};
 menu.onchange=()=>{pause();show(tickList[menu.selectedIndex]);};
 window.addEventListener("pagehide",pause);

@@ -78,6 +78,8 @@ priv fn solve(rows:[f32], mut dst:[f32], mode:u32, mut mesh:[f32]) -> u32 fails 
         anchor:zero,pole:zero,weight:0.0 };2]
     let pins = [bloodshot.RigidQuat {};2]
     let orientations = [bloodshot.RigidQuat {};2]
+    let previous = [zero;2]
+    let last_root = zero
     let turning = mesh.len>0
     let bind = [zero;160]
     let weights = [bloodshot.Influence { joints:[0u64;4],weights:[0.0;4] };160]
@@ -119,9 +121,10 @@ priv fn solve(rows:[f32], mut dst:[f32], mode:u32, mut mesh:[f32]) -> u32 fails 
                 world_pins[leg] = deck.point(anchors[leg])
                 pins[leg] = rot.conjugate().mul(q).normalized()
             }
-            orientations[leg] = if mode==3 {
+            let desired = if mode>=3 {
                 q.slerp(rot.mul(pins[leg]).normalized(),fade.weight)
             } else { q }
+            orientations[leg] = if mode==4 && t>0 { follow_yaw(orientations[leg],desired) } else { desired }
             let pin = world_pins[leg].sub(deck.origin)
             let local = bloodshot.v3(pin.dot(deck.x),pin.dot(deck.y),pin.dot(deck.z))
             goals[leg] = animation.FootTarget { upper:j,lower:j+1,tip:j+2,support:deck,
@@ -131,7 +134,17 @@ priv fn solve(rows:[f32], mut dst:[f32], mode:u32, mut mesh:[f32]) -> u32 fails 
         animation.pose_skin(asset,pose,mut world,mut palette)?
         if mode!=0 {
             let limit = animation.RootDrop { up,previous:drop,cap:0.05,speed:0.6,elapsed:1.0/60.0 }
-            drop = animation.plant_feet(asset,goals,limit,mut pose,mut world,mut palette,mut residual)?
+            if mode==4 {
+                // Budget extra horizontal travel when the root moves quickly.
+                // Without it the next stance can start before the foot catches up.
+                let step = std.f32.clamp(0.060+root.sub(last_root).length(),0.080,0.125)
+                last_root = root
+                drop = release_pose(asset,goals,limit,previous,rows[1442+i..1446+i],t==0,step,
+                    mut pose,mut world,mut palette,mut residual)?
+                for leg in 0..2 { previous[leg] = world[leg*3+2].origin.sub(up.mul(drop)) }
+            } else {
+                drop = animation.plant_feet(asset,goals,limit,mut pose,mut world,mut palette,mut residual)?
+            }
         }
         if turning { skin(frame,orientations,world,drop,bind,weights,mut mesh[t*480..t*480+480])? }
         for leg in 0..2 {
