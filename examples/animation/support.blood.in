@@ -1,0 +1,103 @@
+namespace motion_demo
+
+priv fn vec(v:physics.Vector) -> bloodshot.V3 { bloodshot.v3(v.x,v.y,v.z) }
+
+priv fn run(w:physics.World, rig:bloodshot.SkinAsset, rest:bloodshot.SkinAsset, hip:u64)
+    needs { physics.Solver,std.sys.Stdio }
+    fails { std.NotFound,animation.SkinError,std.sys.IoError } {
+    // Dynamic with zero gravity. Unlike a kinematic contact, this fixture
+    // relies solely on the explicit support delta supplied below.
+    let deck = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { y:-0.2 },
+        shape:.Box { half:physics.Vector { x:5.0,y:0.2,z:3.0 } } }).get()?
+    assert w.set_velocity(deck,physics.Vector { z:0.25 })
+    let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:1.35,y:1.25 },
+        shape:.Box { half:physics.Vector { x:0.10,y:1.20,z:3.0 } } }).get()?
+    let shape = physics.Capsule { radius:0.25,half_segment:0.55,snap:0.1 }
+    let dt = 1.0f32/60.0
+    let p = physics.Vector { y:0.81 }
+    let empty = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
+    let idle = [empty;22]
+    let moving = [empty;22]
+    let pose = [empty;22]
+    let world = [bloodshot.Transform3D {};22]
+    let palette = [bloodshot.Transform3D {};19]
+    assert rig.nodes.len() == 22 && rig.joints.len() == 19
+    animation.sample_locals(rest,0.0,mut idle)?
+    animation.sample_skin(rest,0.0,mut world,mut palette)?
+    let parent = rig.nodes[hip].parent.get()?
+    let frame = world[parent]
+    let forward = bloodshot.v3(frame.x.x,frame.y.x,frame.z.x)
+    assert (forward.length()-1.0).abs() < 0.00001
+    let phase = 0.0f32
+    let weight = 0.0f32
+    let carried = 0.0f32
+    let blocked = 0u64
+    let moved = 0.0f32
+    let reference = world
+    let mask = [0.0f32;22]
+    animation.subtree_mask(rig,hip,1.0,mut mask)?
+    let marks = [animation.Marker { time:0.25,id:1 },animation.Marker { time:1.1,id:2 }]
+    let triggered = 0u64
+    for i in 0u64..120u64 {
+        let ground = w.ground(shape.clone(),p.clone(),0.06).get()?
+        assert ground.walkable && ground.hit.body == deck
+        let previous = w.capture(deck).get()?
+        assert w.step(dt,1)
+        let carry = vec(w.point_delta(deck,previous,p.clone()).get()?)
+        carried += carry.z
+        // These clips are in-place. Author a 1 m/s forward track, adding
+        // the source hip's forward component in the application's frame.
+        let delta = animation.node_motion(rig,hip,phase,phase+dt)?
+        let request = bloodshot.v3(dt+frame.vector(delta.displacement).x,0.0,0.0)
+        let desired = request.add(carry)
+        let step = w.move_capsule(shape.clone(),p.clone(),
+            physics.Vector { x:desired.x,z:desired.z },dt).get()?
+        let d = vec(step.displacement)
+        p.x += d.x
+        p.y += d.y
+        p.z += d.z
+        let before = std.perf.heap_allocs()
+        let travel = animation.travel_feedback(request,d,carry,vec(ground.hit.normal))?
+        let start = phase
+        phase += dt*travel.progress
+        let span = animation.marker_span(marks,rig.duration,start,phase,false)?
+        for k in span.first..span.end { triggered = triggered*10+marks[k].id }
+        if travel.progress < 0.05 { blocked += 1 }
+        // Example graph policy: fade to rest over a few ticks once blocked.
+        weight += (travel.progress-weight)*0.25
+        animation.sample_locals(rig,phase,mut moving)?
+        // Remove the extracted forward motion from the rendered local pose.
+        let accumulated = animation.node_motion(rig,hip,0.0,phase)?
+        moving[hip].translation = moving[hip].translation.sub(
+            forward.mul(accumulated.displacement.dot(forward)))
+        animation.blend_locals(idle,moving,weight,mask,mut pose)?
+        animation.pose_skin(rig,pose,mut world,mut palette)?
+        for k in 0..22 {
+            moved = std.f32.max(moved,world[k].origin.sub(reference[k].origin).length())
+        }
+        assert std.perf.heap_allocs() == before
+    }
+    std.sys.Stdio.write_out("hip=$hip x=${p.x} z=${p.z} carry=$carried phase=$phase blocked=$blocked weight=$weight moved=$moved\n")?
+    assert p.x > 0.97 && p.x < 1.01 && (carried-0.5).abs() < 0.001
+    assert (p.z-carried).abs() < 0.02 && phase > 0.93 && phase < 1.05
+    assert triggered == 1 && blocked >= 50 && weight < 0.03 && moved > 0.01
+}
+
+priv fn check(path:str, node:u64, hip:u64) needs { std.sys.Fs,std.sys.Stdio,physics.Solver }
+    fails { std.NotFound,std.sys.IoError,bloodshot.Error,animation.SkinError } {
+    let bytes = std.sys.Fs.read(path)?
+    let rig = assets.load_skin(bytes.view_of(),node,0,.Some(0))?
+    let rest = assets.load_skin(bytes.view_of(),node,0,.None)?
+    let w = physics.World.create(physics.Vector {}).get()?
+    let result = try { run(w,rig,rest,hip)?; true } catch { _ => false }
+    assert w.close()
+    assert result
+}
+
+pub fn main() needs { std.sys.Fs,std.sys.Stdio }
+    fails { std.NotFound,std.sys.IoError,bloodshot.Error,animation.SkinError } {
+    provide { physics.Solver } {
+        check("CesiumMan.glb",2,3)?
+        check("RiggedFigure.glb",1,2)?
+    }
+}
