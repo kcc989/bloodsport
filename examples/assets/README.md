@@ -48,7 +48,7 @@ before parsing.
 | --- | --- | --- |
 | Indexed and unindexed triangles | GLB, external JSON + one BIN | Float32 positions, optional normals, UV0, generated normals |
 | Static scene | Selected scene, hierarchy, matrix or TRS, multiple instances and materials | Base RGBA, metallic, roughness, texture on UV0, optional base-color KHR_texture_transform and wrap modes |
-| Prepared texture channels | UV0 and UV1, optional per-slot transform and factors | Five core texture slots, no PBR shading |
+| Prepared texture channels | UV0 and UV1, optional per-slot transform and factors | Five core texture slots, [lit example](#shading-imported-material-ranges) omits AO |
 | [Normal-map tangents](#regenerating-normal-map-tangents) | Per-corner frames from transformed UVs | Triangle meshes, explicit handling of singular UVs |
 | Vertex colors | GLB, float32 RGB and normalized uint8/uint16 RGBA | Dense COLOR_0 only |
 | Sparse positions | GLB and external JSON, dense and implicit zero bases | Static float32 VEC3 only |
@@ -229,6 +229,64 @@ identical 384×384 RGBA8 results for each mapping. Native frames using
 the reference tangents matched exactly too. The check allows 1e-5
 vector error and two byte values per channel. The combined capture is
 written to `target/tangents.png`. Hardware GPU behavior is unverified.
+
+## Shading imported material ranges
+
+Run `examples/assets/texture.sh --paint` with the Linux
+[sampling prerequisites](../../packages/assets/TEXTURES.md#reproduce-the-sampling-check)
+and a Clang supporting C23 `#embed`. The [runner](paint/run.sh) uses
+[hash-pinned files](paint/samples.sha256) from `target/assets/tangent`
+or downloads them from the fixed Khronos revision. It also accepts
+`target/assets/NormalTangentTest_Normal.png`. No model-supplied path is
+opened. The SDK import functions do no I/O.
+
+![Original material at left and two primitive ranges at right](paint/materials.png)
+
+The left panel uses the maps from [NormalTangentTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/NormalTangentTest)
+by Ed Mackey, © 2018 Analytical Graphics, Inc., CC0. For the right panel
+the test temporarily partitions triangles by X coordinate into two
+primitives sharing the same vertex accessors. The second material changes
+the base, metallic and roughness factors, uses reduced normal detail
+(0.55) at twice the UV frequency and reuses the base image for emission.
+Both captures use the same camera, ambient and directional light with
+shadows off. Output is written to `target/materials.png`.
+
+1. Read `file.core_factors(mesh,part)?` for linear multipliers even when
+   textures are absent, plus alpha mode, double-sided and occlusion flags.
+   This query omits alpha cutoff. Load each needed texture with
+   `file.texture_channel(mesh,part,kind)?` and validate its binding.
+2. The [Blood client](paint/paint.blood) regenerates corner tangents
+   against the final normal UVs, packs the common UVs to two 15-bit
+   fields and emits a `gfx.MaterialRange` per primitive. It submits a
+   [material frame](../../packages/gfx/surface.blood) of 208 or 256
+   bytes. The public frame path uses one identity joint and a zero
+   morph target to draw this static mesh.
+3. [Native](paint/draw.c) and [browser](paint/paint.js) use the existing
+   [lit renderer](../rig-view/MATERIALS.md) and its shared GGX shader.
+   The base and emission maps use sRGB decoding. Metallic uses B and
+   roughness G of the linear packed texture. Normal detail is linear.
+
+**Occlusion is omitted by explicit application choice.** The current
+renderer has no independent AO input. The example rejects the source
+unless the caller opts in to omission. It still validates the slot and
+strength. Inverting only the packed red channel must leave the native
+render unchanged. The adapter covers opaque, two-sided sample geometry
+and the pinned shared texture set with a linear repeat sampler at LOD
+zero. Only positive uniform normal UV repeat fits this example. Offset,
+rotation, anisotropic repeat, separate UV sets, alpha masking and blending
+are rejected. The renderer uses its own lighting and display transform.
+This is a fixture integration, with no general glTF PBR conformance claim.
+
+The [CPU check](paint/reference.py) projects original indexed geometry,
+finds visible interior samples, interpolates perspective-correct attributes,
+filters the source maps and independently evaluates Smith GGX, Schlick
+Fresnel, diffuse, ambient, emission and output encoding. It takes the
+cooked tangents as input, separately checked by `--tangent`. On native
+SwiftShader, maximum RGB byte error was 2 at 184 original samples and 1
+at 184 split samples (98 and 86 per material). Mean absolute errors were
+0.0182 and 0.0019 or lower. The test allows maximum 4 and mean below 0.5
+per range. Both Chromium SwiftShader 384×384 RGB captures and the material
+packets matched native exactly. Physical GPUs were not tested.
 
 ## Sources and validation
 
