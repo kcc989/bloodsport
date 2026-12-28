@@ -430,6 +430,85 @@ rejects a point inside a box but outside its inscribed octahedron.
 Sensors can generate events. Use a separate query world if those events
 are unwanted. This API does not add custom collision response to Rapier.
 
+## Inspect active contacts
+
+Call `world.contact_graph(physics.GraphQuery {})` after a step to
+enumerate active collider pairs, including pairs that persisted without
+a new event. Read `events()` separately for transient begin/end changes.
+
+```blood
+let query = physics.GraphQuery { incident:.Some(selected),sensors:false,limit:64 }
+let graph = world.contact_graph(query).get()?
+for edge in graph.edges {
+    let points = world.contacts(edge.left,edge.right).get()?
+    // Project the contact points and normals into the application's view.
+}
+```
+
+- The query defaults to all live colliders, sensors included, with a
+  4096-edge limit. An incident collider restricts the traversal to its
+  neighbors in Rapier. A stale or foreign incident handle, closed world
+  or limit over 65536 returns `.None`. Limit zero counts only.
+- The result owns its rows. `frame` follows `World.frame()`. `total` counts
+  matching active pairs before truncation. `truncated` indicates an
+  incomplete list. A bounded heap retains the first pairs in ascending
+  `(PairKey.low, PairKey.high)` order. Its scratch capacity can be reused
+  across calls. Smaller limits bound readback and sorting work. Counting
+  still visits the relevant narrow-phase graph.
+- Each row gives the two collider handles, lower token first. Match
+  `edge.key()` to `transition.key()` even if the event has the opposite
+  orientation. `points` counts solver points across manifolds.
+  `cached_impulse` uses the same N·s scalar as `cached_normal_impulse`.
+  It is a solver cache sample. Avoid inferring force or summing samples
+  as accumulated impulse. Sensor rows report zero points and impulse.
+- Take a snapshot before editing the world. Removed endpoints are
+  skipped immediately. Other changes to geometry, poses or filters
+  can leave the last solved contacts out of date until the next step.
+  Exact restores retain pair keys but change body handles and reset
+  the frame counter. Rebind selected colliders before querying again.
+
+### Contact inspector
+
+Run `examples/physics/verify.sh --web` and
+`CHROMIUM=/usr/bin/chromium python3 examples/physics/browser_test.py`.
+Serve the generated web directory as above and open `network.html`.
+Pick a box to isolate its contacts, toggle sensors or limit readback.
+
+[The Blood fixture](../../examples/physics/network.blood) lets 96 boxes
+settle vertically for 120 steps at 120 Hz. The 12 stacks have increasing
+mass per box and locks on horizontal translation and rotation. The
+inspector projects Rapier wireframes, marks two sensor bands and draws
+one normal from the first solver point per solid pair. Arrow length
+uses the pair's cached impulse with a visual cap. The table lists the
+actual value. Only this fresh fixture uses small slot tokens as display
+numbers. Preserve full 64-bit keys in a general consumer.
+
+[The test](../../examples/physics/network.py) checks the 96 solid and
+24 sensor pairs against the stack layout, compares rows with per-pair
+solver reads, checks sampled points within 3 mm of the projected lower
+faces and compares Linux and Chromium dumps to 1e-5. Repeated reads
+must match exactly within a host.
+
+The native run writes the complete ordered edge dump to
+`backends/physics-rapier/target/network.json`. The browser test also
+selects a collider, hides sensors and checks truncation and reset.
+
+![Contact inspector in Chromium](../../examples/physics/evidence/network.png)
+
+| Median per read | Native Linux | Chromium |
+| --- | ---: | ---: |
+| Enumerate 99 bodies and scan 4,851 pairs | 308 µs | 345 µs |
+| Graph, 120 edges | 8.56 µs | 9.50 µs |
+| Graph, first 16 edges plus total | 2.51 µs | 3.40 µs |
+| Incident on box 14, three edges | 0.46 µs | 0.35 µs |
+
+These measurements include the host call and Blood readback on a
+settled world. They exclude stepping, detailed point reads, wireframes
+and drawing. The baseline counts body pairs using `World.pair`. It gives
+the same count here because each body has one collider. Each timing is
+the median of ten batches after two warmups, using 20, 200, 500 and
+2000 reads per batch respectively to reduce timer quantization.
+
 ## Interactions and result ordering
 
 - Dynamic bodies accept center-of-mass impulses (N·s) and additive forces

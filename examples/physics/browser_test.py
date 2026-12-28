@@ -9,6 +9,7 @@ from playwright.sync_api import sync_playwright
 from articulated import browser as verify_articulated
 from ballast import browser as verify_ballast
 from clearance import browser as verify_clearance
+from network import browser as verify_network
 
 web = pathlib.Path(__file__).resolve().parents[2] / "backends/physics-rapier/target/web"
 handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(web))
@@ -135,6 +136,8 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             page.locator("#reset").click()
             assert "Frame 0" in page.inner_text("#state")
             print("271 native/browser controller frames and interactive controls passed")
+            page.goto(f"http://127.0.0.1:{server.server_port}/network.html?test")
+            verify_network(page, web.parent / "sandbox" / "drop.so")
             assert not errors, errors
             browser.close()
             if not result.startswith("PASS") or "10000 paired replay steps" not in result:

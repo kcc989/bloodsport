@@ -5,6 +5,7 @@ mod capsule;
 mod clearance;
 mod checkpoint;
 mod colliders;
+mod contact_graph;
 mod debug;
 mod geometry;
 mod gather;
@@ -69,6 +70,8 @@ struct World {
     translations: BTreeMap<u32, (u32, Vector<Real>)>,
     #[serde(skip)]
     contacts: Vec<colliders::PointSample>,
+    #[serde(skip)]
+    graph: Vec<contact_graph::Edge>,
     #[serde(skip)]
     ray_token: u64,
     #[serde(skip)]

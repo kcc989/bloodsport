@@ -1,0 +1,53 @@
+namespace physics
+
+pub struct GraphQuery {
+    pub incident:Option<Collider> = .None
+    pub sensors:bool = true
+    pub limit:u32 = 4096
+}
+
+@derive(Copy)
+pub struct ContactEdge {
+    pub left:Collider
+    pub right:Collider
+    pub sensor:bool
+    pub points:u32
+    pub cached_impulse:f32
+}
+
+/// Same canonical key as Transition.key, including on checkpoint restore.
+pub fn ContactEdge.key(e:ContactEdge) -> PairKey {
+    PairKey { low:e.left.token,high:e.right.token }
+}
+
+pub struct ContactGraph {
+    pub frame:u64
+    pub total:u32
+    pub edges:Vec<ContactEdge>
+    pub truncated:bool
+}
+
+/// Active narrow-phase pairs with live endpoints, sorted by PairKey.
+/// Zero limit counts only. For a full manifold call contacts(left,right).
+pub fn World.contact_graph(w:World,q:GraphQuery) -> Option<ContactGraph> needs { Solver } {
+    let c = match q.incident { .Some(h) => h, .None => Collider { body:Body { id:0 },token:0 } }
+    let code = Solver.contact_graph(w.id,c.body.id,c.token,if q.sensors { 1u32 } else { 0u32 },q.limit)
+    if code==0 { return .None }
+    let total = (code>>32u64).to_u32()
+    let count = (code&0xffffffffu64).to_u32()-1
+    let rows = Vec.with_capacity<ContactEdge>(count.to_u64())
+    for i in 0u32..count {
+        let owners = Solver.contact_edge(w.id,i,2)
+        let data = Solver.contact_edge(w.id,i,3)
+        let left = Body { id:(owners&0xffffffffu64).to_u32() }
+        let right = Body { id:(owners>>32u64).to_u32() }
+        rows.push(ContactEdge {
+            left:Collider { body:left,token:Solver.contact_edge(w.id,i,0) }
+            right:Collider { body:right,token:Solver.contact_edge(w.id,i,1) }
+            sensor:(data&0x80000000u64)!=0
+            points:(data&0x7fffffffu64).to_u32()
+            cached_impulse:top(data)
+        })
+    }
+    .Some(ContactGraph { frame:w.frame(),total,edges:move rows,truncated:total>count })
+}

@@ -39,6 +39,8 @@ pub extern service Solver {
     fn child_mass(w:u32,key:u32,token:u64) -> u32 = "bsp_child_mass"
     fn set_child_mass(w:u32,key:u32,token:u64,amount:f32,fixed:u32) -> u32 = "bsp_set_child_mass"
     fn remove_child(w: u32, key: u32, token: u64) -> u32 = "bsp_remove_child"
+    fn contact_graph(w:u32,owner:u32,focus:u64,sensors:u32,limit:u32) -> u64 = "bsp_contact_graph"
+    fn contact_edge(w:u32,i:u32,field:u32) -> u64 = "bsp_contact_edge"
     fn contacts(w: u32, a: u32, left: u64, b: u32, right: u64) -> i32 = "bsp_contacts"
     fn contact(w: u32, index: u32, field: u32) -> u32 = "bsp_contact"
     fn token(w: u32, index: u32, field: u32) -> u64 = "bsp_result_token"
