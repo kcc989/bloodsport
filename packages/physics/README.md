@@ -729,6 +729,46 @@ in input order. Misses and invalid rays both yield None. Use individual ray
 queries for collider identity, distance or normal. Both packet APIs use
 scalar arguments and copy results without exposing pointers.
 
+### Reading constraint loads
+
+`w.joint_impulses(joint)` reads the cached Rapier constraint rows.
+The linear (N·s) and angular (N·m·s) triples use solver row order.
+These are individual signed coefficients in the joint solver basis.
+Do not interpret them as world-space vectors or as a net wrench.
+`limit` and `motor` are separate signed scalar channels when enabled.
+They use angular units on a hinge and linear units on a slider.
+Fixed and spherical joints have neither channel. A removed joint,
+a handle from another world or nonfinite output returns None.
+
+`w.cached_normal_impulse(left, right)` reads the sum of normal impulse
+magnitudes across manifold points for an active collider pair. It excludes
+friction. Reversing the pair preserves the scalar. A valid pair without
+active contact returns zero. Stale or foreign colliders return None.
+
+Read immediately after stepping an awake mechanism. Both queries read
+solver caches. Sleeping, editing, teleporting or restoring a world can
+leave older values in place. Neither query collects intermediate steps
+or supplies a timestamp. They have **different time bases** in the
+pinned Rapier 0.22.0 solver.
+
+- Joint rows contain the final internal solve. With no CCD subdivision
+  or extra body iterations, its duration is seconds / outer steps /
+  iterations. A capped motor's absolute row is bounded by its maximum
+  force or torque times this duration.
+- The normal cache includes the contact accumulator and warm-start
+  history. Dividing it by the frame duration can give a misleading
+  force. In a settled 2 kg, 10 m/s² calibration with a 10 ms outer
+  step, the fixed joint's vertical row magnitude was 0.2 / iterations.
+  The contact cache read 0.2 + 0.2 / iterations N·s at 1, 4 and 8
+  iterations. Other contact histories can yield different
+  values.
+
+For implementation details see Rapier's `src/dynamics/solver/island_solver.rs`,
+`joint_constraint/joint_velocity_constraint.rs` and
+`contact_constraint/one_body_constraint.rs` under the solver directory,
+plus `src/geometry/contact_pair.rs`. The [load fixture](../../examples/physics/ARTICULATED.md)
+compares sustained loading, overshoot and an application-defined release.
+
 ### Driving groups of joints
 
 `w.set_motors(joints, motor, mut accepted)` broadcasts one Off, Velocity or

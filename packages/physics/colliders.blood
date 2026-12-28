@@ -121,3 +121,12 @@ pub fn World.contact_motion(w:World,a:Collider,b:Collider) -> Option<Vec<Contact
         .Some(move rows)
     } catch { std.NotFound {} => .None }
 }
+
+/// Sum of normal impulse magnitudes in the cached active contact pair.
+/// Includes warm-start history and excludes friction. Never infer force by dividing by dt.
+/// Zero for valid colliders without active solver contact.
+pub fn World.cached_normal_impulse(w:World,a:Collider,b:Collider) -> Option<f32> needs { Solver } {
+    let value = Solver.normal_impulse(w.id,a.body.id,a.token,b.body.id,b.token)
+    if !std.f32.is_finite(value) { return .None }
+    .Some(value)
+}

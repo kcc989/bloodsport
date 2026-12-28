@@ -29,6 +29,7 @@ echo 'Workspace { members: ["examples/physics", "packages/physics"] }' > "$stage
   echo "Native drop and 10000 paired replay steps passed"
 )
 python3 "$demo/query_replay.py" "$stage/drop.so" "$stage"
+python3 "$demo/articulated.py" "$stage/drop.so" "$stage/articulated.bin"
 python3 "$demo/disk_test.py" "$stage/drop.so"
 mkdir -p "$CARGO_TARGET_DIR/sandbox"
 cp "$stage/drop.so" "$CARGO_TARGET_DIR/sandbox/"
@@ -51,7 +52,7 @@ if [[ ${1:-} == --web ]]; then
   cargo build --release --locked --target wasm32-unknown-unknown --manifest-path "$backend/Cargo.toml"
   cp "$demo/package.web" "$stage/$demo/package.blood"
   mkdir -p "$CARGO_TARGET_DIR/web"
-  cp "$stage/query.bin" "$CARGO_TARGET_DIR/web/"
+  cp "$stage/query.bin" "$stage/articulated.bin" "$CARGO_TARGET_DIR/web/"
   cp "$demo/index.html" "$CARGO_TARGET_DIR/web/"
   cp "$demo/table.html" "$CARGO_TARGET_DIR/web/"
   cp "$demo/lab.html" "$CARGO_TARGET_DIR/sandbox/lab.json" "$CARGO_TARGET_DIR/sandbox/slide.bin" "$CARGO_TARGET_DIR/web/"

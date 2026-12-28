@@ -264,6 +264,16 @@ pub extern "C" fn bsp_joint_info(w: u32, key: u32, field: u32) -> u64 {
             8 => pack(motor?.target_pos, motor?.target_vel),
             9 => pack(motor?.stiffness, motor?.damping),
             10 => pack(motor?.max_force, 0.),
+            // Raw Rapier constraint row writeback. The limit and motor
+            // channels are independent of the locked axes.
+            11 => pack(j.impulses[0], j.impulses[1]),
+            12 => pack(j.impulses[2], j.impulses[3]),
+            13 => pack(j.impulses[4], j.impulses[5]),
+            14 => pack(
+                limit.map_or(0., |l| l.impulse),
+                motor.map_or(0., |m| m.impulse),
+            ),
+            15 => 1 | (u64::from(limit.is_some()) << 1) | (u64::from(motor.is_some()) << 2),
             _ => return None,
         })
     })

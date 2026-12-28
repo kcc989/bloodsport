@@ -490,13 +490,18 @@ test "hinge and slider stops, motor reversal, joint cleanup on body removal" {
         assert w.step(1.5, 180)
         assert std.f32.abs(w.coordinate(hinge).get()? + 0.25) < 0.02
         assert w.set_motor(hinge, .Off) && w.clear_limits(hinge)
-        assert w.remove(arm) && !w.set_motor(hinge, .Off)
+        let inactive = w.joint_impulses(hinge).get()?
+        assert inactive.motor is .None && inactive.limit is .None
+        assert w.remove(arm) && !w.set_motor(hinge, .Off) && w.joint_impulses(hinge) is .None
         let carriage = w.add(Description { motion: .Dynamic, shape: .Ball { radius: 0.25 } }).get()?
         let slider = w.attach_axis(anchor, carriage, AxisJoint { kind: .Slider, axis: Vector { x: 1.0 } }).get()?
         assert w.set_limits(slider, -1.0, 1.0) && w.set_motor(slider, .Velocity { speed: 2.0, gain: 50.0, maximum: 10.0 })
         assert w.step(1.0, 120)
         assert std.f32.abs(w.coordinate(slider).get()? - 1.0) < 0.03
+        let drive = w.joint_impulses(slider).get()?
+        assert drive.motor.get()?.abs()<=10.0/480.0+0.00001 && drive.limit is .Some(_)
         assert w.remove(anchor) && !w.detach(slider) && !w.detach(hinge)
+        assert w.joint_impulses(slider) is .None
         assert w.close()
     }
 }
@@ -1536,5 +1541,40 @@ test "rotating hull retry preserves failed full casts and maps converged prefixe
         assert w.retry_hull(h,path,Filter {},[0.8f32;9]) is .None
         assert w.frame()==0 && w.release_hull(h) && w.retry_hull(h,path,Filter {},[0.8]) is .None
         assert w.close()
+    }
+}
+
+test "joint row and contact caches use distinct integration intervals" {
+    provide { Solver } {
+        let w = World.create(Vector { y:-10.0 }).get()?
+        let anchor = w.add(Description { motion:.Fixed,shape:.Ball { radius:0.1 } }).get()?
+        let hanging = w.add(Description { motion:.Dynamic,position:Vector { y:-1.0 },shape:.Ball { radius:0.2 },
+            material:Material { mass:.Kilograms { value:2.0 } } }).get()?
+        let j = w.attach(anchor,hanging,.Fixed,Vector { y:-1.0 },Vector {}).get()?
+        let floor = w.add(Description { motion:.Fixed,position:Vector { x:4.0,y:-0.5 },
+            shape:.Box { half:Vector { x:1.0,y:0.5,z:1.0 } } }).get()?
+        let load = w.add(Description { motion:.Dynamic,position:Vector { x:4.0,y:0.2 },
+            shape:.Ball { radius:0.2 },material:Material { mass:.Kilograms { value:2.0 } } }).get()?
+        let a = w.collider_at(floor,0).get()?
+        let b = w.collider_at(load,0).get()?
+        assert w.cached_normal_impulse(a,b)==.Some(0.0) && w.joint_impulses(j).get()?.linear.y==0.0
+        assert w.set_auto_sleep(load,false) && w.set_auto_sleep(hanging,false)
+        let counts = [1u32,4,8]
+        for index in 0u64..3u64 {
+            let n = counts[index]
+            assert w.configure(SolverSettings { iterations:n })
+            for _ in 0..60 { assert w.step(0.02,2) }
+            let rows = w.joint_impulses(j).get()?
+            assert rows.motor is .None && rows.limit is .None
+            assert (rows.linear.y.abs()*n.to_f32()-0.2).abs()<0.001
+            let impulse = w.cached_normal_impulse(a,b).get()?
+            // A steady contact includes the previous final warm-start row.
+            assert (impulse-0.2-0.2/n.to_f32()).abs()<0.001 && w.cached_normal_impulse(b,a)==.Some(impulse)
+        }
+        let other = World.create(Vector {}).get()?
+        assert other.joint_impulses(j) is .None && other.cached_normal_impulse(a,b) is .None
+        assert w.detach(j) && w.joint_impulses(j) is .None
+        assert w.remove(load) && w.cached_normal_impulse(a,b) is .None
+        assert other.close() && w.close() && w.cached_normal_impulse(a,b) is .None
     }
 }
