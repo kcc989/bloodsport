@@ -1,0 +1,12 @@
+/// The GPU half of the asset tests, as a library for Python. build.sh builds it, and asset_gpu.py calls it.
+Package {
+    name: "asset_gpu"
+    deps: [
+        Dep { name: "gfx" }
+        Dep { name: "gfx_native", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_core", caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    ffi: Ffi { symbols: ["asset_*"] }
+}

@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # Build a native Blood program with this package and bgpu.
-# Usage: build.sh [--ir TARGET] OUTPUT ENTRY PACKAGE_FOLDER...
+# Usage: build.sh [--ir TARGET | --library] OUTPUT ENTRY PACKAGE_FOLDER...
 # With --ir, OUTPUT is a folder of LLVM IR for another system, such as windows-x64.
+# With --library, OUTPUT is a shared library with the exports of the package ENTRY.
 # It keeps its build workspace at OUTPUT-stage, so that Blood compiles only what changed.
 set -euo pipefail
 emit=()
 if [[ $1 == --ir ]]; then
   emit=(--target "$2" --emit ir)
   shift 2
+elif [[ $1 == --library ]]; then
+  emit=(--emit cdylib)
+  shift
 fi
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 wgpu=$(realpath "${WGPU_HOME:?Use the prefix from scripts/bgpu.sh}")

@@ -11,15 +11,15 @@ import numpy as np
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
+import asset_gpu
+
 web = Path("web")
 source = (web/"NormalTangentTest.gltf").read_bytes()
 binary = (web/"NormalTangentTest0.bin").read_bytes()
 shader = (web/"frames.wgsl").read_bytes()
 plan = c.CDLL("./libreader.so").frame_plan
 plan.argtypes = [c.c_void_p,c.c_size_t]*4
-host = c.CDLL("./sample.so")
-host.draw_frames.argtypes = [c.c_void_p,c.c_void_p,c.c_uint,c.c_char_p,c.c_void_p]
-host.draw_frames.restype = host.end_colors.restype = None
+device = asset_gpu.Device()
 reference = c.CDLL("./reference.so").reference
 reference.argtypes = [c.c_int,c.c_void_p,c.c_void_p]
 vertices = np.empty((23322,12),np.float32)
@@ -32,7 +32,7 @@ assert normal.shape==(2048,2048,4)
 def render():
     data = vertices.tobytes()+normal.tobytes()
     result = np.empty((384,384,4),np.uint8)
-    host.draw_frames(ops.ctypes.data,data,len(data),shader,result.ctypes.data)
+    device.run(ops,data,[shader],color=1,pixels=result)
     return result
 
 
@@ -71,13 +71,10 @@ def compare(name,transform):
 
 
 assert not imported(dict(scale=[0,1]))
-host.begin_colors(0)
-try:
+with device:
     original = compare("original",None)
     mirrored = compare("mirrored",dict(scale=[-1,1],rotation=.35,offset=[1,0]))
     assert np.count_nonzero(original!=mirrored)>10000
-finally:
-    host.end_colors()
 (web/"index.html").write_text('<canvas width="768" height="384"></canvas><link rel="icon" href="data:,"><script type="module" src="frames.js"></script>')
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
     Thread(target=server.serve_forever,daemon=True).start()

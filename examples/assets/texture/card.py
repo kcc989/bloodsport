@@ -27,7 +27,7 @@ def project(alpha,side=128):
     return ((1-r[:,None])*h[a]+r[:,None]*h[b])>=128
 
 
-def check_card(sample):
+def check_card(device):
     source = foliage()
     Path("web/card.bin").write_bytes(source.tobytes())
     shader = Path("web/card.wgsl").read_bytes()
@@ -44,7 +44,7 @@ def check_card(sample):
         if not correct:
             raw = buf.copy()
         taps = np.empty((8,128,128,4),np.uint8)
-        sample(ops.ctypes.data,buf.ctypes.data,buf.size,shader,taps.ctypes.data,n)
+        device.run(ops,buf,[shader],buffer=1,taps=taps)
         offset = 0
         holdout = []
         for i in range(8):

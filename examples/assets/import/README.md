@@ -107,7 +107,7 @@ cooker, then audits the installed tree before and after the run. Supply
 and `target/Knight.glb` from [KayKit Adventurers 1.0](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/blob/672074b73ba276876a19e8816ecdc5241817ab47/addons/kaykit_character_pack_adventures/Characters/gltf/Knight.glb).
 The latter model, animations and texture are by Kay Lousberg,
 [CC0 1.0](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/blob/672074b73ba276876a19e8816ecdc5241817ab47/LICENSE.txt).
-The runner checks both hashes. Install NumPy, Pillow and Python wgpu
+The runner checks both hashes. Install NumPy and Pillow
 0.31.1 in addition to the prerequisites above.
 
 ```sh
@@ -143,7 +143,7 @@ textured material without UV0.
 
 The [browser](render/view.js) uses the installed `meshTarget` and updates
 skinned positions, inverse-transpose normals and top-first UV0 at two
-times. The [native harness](render/gpu.py) uses the same mesh shader.
+times. The [native harness](../native/mesh.blood) uses the same mesh shader.
 The test writes four Chromium captures under `target/import-*.png`,
 checks a vertex probe per frame and compares the complete captures to
 native readback. This basic shader applies diffuse light and tint directly
@@ -183,7 +183,7 @@ RiggedSimple has no base map. Neither asset supplies normal, ORM or
 emissive maps. Schema 1 rejects these maps, so their sampling is
 disabled. See [the multi-map example](../README.md) for those channels.
 
-The [native capture](../paint/draw.c) shares the existing material test
+The [native capture](../native/lit.blood) shares the existing material test
 harness. Chromium uses the installed `litTarget`. Both pass pre-skinned
 geometry through the public surface-frame interface with one identity
 joint and zero morph weight. The test rebuilds immutable lit geometry for
