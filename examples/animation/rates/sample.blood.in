@@ -1,0 +1,95 @@
+namespace rates
+
+priv struct Clip {
+    skin:bloodshot.SkinAsset
+    shape:bloodshot.MorphAsset
+    table:animation.PaletteSamples
+}
+
+@export("open_rates")
+pub fn open_rates(data:[u8]) -> u64 {
+    let (skin,shape) = try { assets.load_morph_skin(data,50,0,.Some(0))? } catch { _ => return 0 }
+    if skin.joints.len()!=41 || skin.nodes.len()!=57 || shape.vertices!=3716 || shape.targets.len()!=2 {
+        return 0
+    }
+    let world = [bloodshot.Transform3D {};57]
+    let table = try { animation.bake_palettes(skin,0.8,48,49*41,mut world)? } catch { _ => return 0 }
+    let clip = Clip { skin:move skin,shape:move shape,table:move table }
+    match std.hot.try_box_new_shared<Clip>(move clip) { .Ok(key)=>key, .Err(_)=>0 }
+}
+
+@export("close_rates")
+pub fn close_rates(key:u64) { let _ = std.hot.try_box_drop<Clip>(key) }
+
+/// Forward segment with at most one seam. Marker IDs here are unique
+/// bits so the example can verify their exact set across both segments.
+priv fn timeline(clip:Clip, a:f32, b:f32, mut row:[f32]) fails { animation.SkinError } {
+    let marks = [animation.Marker { time:0.0,id:1 },animation.Marker { time:0.117,id:2 },
+        animation.Marker { time:0.401,id:4 },animation.Marker { time:0.715,id:8 }]
+    let end = if a>b { 0.8f32 } else { b }
+    let span = animation.marker_span(marks,0.8,a,end,false)?
+    let mask = 0u64
+    for i in span.first..span.end { mask += marks[i].id }
+    let delta = animation.node_motion(clip.skin,49,a,end)?
+    if a>b {
+        let next = animation.marker_span(marks,0.8,0.0,b,true)?
+        for i in next.first..next.end { mask += marks[i].id }
+        let rest = animation.node_motion(clip.skin,49,0.0,b)?
+        delta.displacement = delta.displacement.add(rest.displacement)
+        delta.rotation = delta.rotation.mul(rest.rotation).normalized()
+    }
+    row[0] = delta.displacement.x
+    row[1] = delta.displacement.y
+    row[2] = delta.displacement.z
+    row[3] = delta.rotation.x
+    row[4] = delta.rotation.y
+    row[5] = delta.rotation.z
+    row[6] = delta.rotation.w
+    row[7] = mask.to_f32()
+}
+
+priv fn step(clip:Clip, times:[f32], strides:[u32], mut output:[f32], mut points:[f32])
+    fails { animation.SkinError } {
+    let n = strides.len
+    if n==0 || n>200 || times.len!=2*n || output.len!=502*n ||
+        (points.len!=0 && (n!=1 || points.len!=3716*3)) { fail animation.SkinError.Output }
+    let palette = [bloodshot.Transform3D {};41]
+    let world = [bloodshot.Transform3D {};57]
+    let weights = [0.0f32;2]
+    for i in 0..n {
+        let start = i*502
+        let t = times[i*2+1]
+        timeline(clip,times[i*2],t,mut output[start+494..start+502])?
+        animation.morph_weights(clip.shape,t,mut weights)?
+        output[start+492] = weights[0]
+        output[start+493] = weights[1]
+        if strides[i]==0 { animation.sample_skin(clip.skin,t,mut world,mut palette)? }
+        else { animation.palette_at(clip.table,t,strides[i].to_u64(),mut palette)? }
+        for j in 0..41 {
+            let rows = animation.joint_rows(palette[j])?
+            for r in 0..3 {
+                for k in 0..4 { output[start+j*12+r*4+k] = rows[r][k] }
+            }
+        }
+        if points.len!=0 {
+            let local = [bloodshot.v3(0.0,0.0,0.0);3716]
+            animation.morph_vectors(clip.shape,.Position,weights,clip.skin.mesh.positions.view_of(),mut local)?
+            let vertices = [bloodshot.v3(0.0,0.0,0.0);3716]
+            animation.skin_positions(local,clip.skin.influences.view_of(),palette,mut vertices)?
+            for j in 0..3716 {
+                points[j*3] = vertices[j].x
+                points[j*3+1] = vertices[j].y
+                points[j*3+2] = vertices[j].z
+            }
+        }
+    }
+}
+
+@export("step_rates")
+pub fn step_rates(key:u64, times:[f32], strides:[u32], mut output:[f32], mut points:[f32]) -> u32 {
+    let before = std.perf.heap_allocs()
+    defer { assert before == std.perf.heap_allocs() }
+    let .Some(clip) = std.hot.try_box_take<Clip>(key) else { return 0 }
+    defer { std.hot.box_put<Clip>(key,move clip) }
+    try { step(clip,times,strides,mut output,mut points)?; 1u32 } catch { _ => 0u32 }
+}
