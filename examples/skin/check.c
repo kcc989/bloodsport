@@ -23,6 +23,15 @@ int main(void) {
     assert(feof(f));
     fclose(f);
     float sum;
+    static animation_BindVertex bind[N];
+    animation_JointMatrix packed[34];
+    uint32_t metadata[6];
+    float times[] = {0, 1};
+    assert(!skin_extract(bytes,n,times,2,bind,N,packed,33,metadata,6));
+    assert(skin_extract(bytes,n,times,2,bind,N,packed,34,metadata,6));
+    assert(metadata[0] == N && metadata[1] == M && metadata[2] == 17 && metadata[3] == 18);
+    assert(packed[0].columns[15] == 1.0f && packed[17].columns[0] < 0.9f);
+    assert(bind[0].position[3] == 1.0f && bind[0].normal[3] == 0.0f);
     assert(!skin_batch(bytes,n,0,1,1,vertices,N-1,indices,M,&sum,1));
     assert(!skin_batch(bytes,n,NAN,1,1,vertices,N,indices,M,&sum,1));
     assert(skin_batch(bytes,n,0,1,1,vertices,N,indices,M,&sum,1));

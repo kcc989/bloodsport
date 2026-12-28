@@ -37,3 +37,31 @@ pub fn batch(data: [u8], start: f32, frames: u32, count: u32,
     checksum[0] = sum
     1
 }
+
+/// Export immutable bind rows and one joint palette per requested timestamp.
+/// The app selects its own maximum joint and node counts for this fixture.
+@export("skin_extract")
+pub fn extract(data: [u8], times: [f32], mut bind: [animation.BindVertex],
+    mut matrices: [animation.JointMatrix], mut counts: [u32]) -> u32 {
+    if counts.len < 6 || times.len == 0 || times.len > 50 { return 0 }
+    let asset = try { assets.load_skin(data,0,0,.Some(0))? }
+        catch { bloodshot.Error { .. } => return 0 }
+    let info = assets.skin_metadata(asset)
+    if info.joints > 17 || info.nodes > 18 || info.vertices > 0xffffffff || info.indices > 0xffffffff {
+        return 0
+    }
+    let world = [bloodshot.Transform3D {};18]
+    let palette = [bloodshot.Transform3D {};850]
+    try {
+        animation.pack_bind(asset,mut bind)?
+        animation.sample_palettes(asset,times,mut world,mut palette)?
+        animation.pack_palette(palette[0..times.len*info.joints],mut matrices)?
+    } catch { _ => return 0 }
+    counts[0] = info.vertices.to_u32()
+    counts[1] = info.indices.to_u32()
+    counts[2] = info.joints.to_u32()
+    counts[3] = info.nodes.to_u32()
+    counts[4] = info.tracks.to_u32()
+    counts[5] = info.duration.to_bits()
+    1
+}

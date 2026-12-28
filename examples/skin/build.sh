@@ -20,7 +20,7 @@ echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core", "animation", 
 "$blood" build skin_demo --emit cdylib --emit-header "$root/target/skin/skin.h" -o "$root/target/skin/libskin.so"
 cd "$root"
 python3 examples/skin/fixture.py target/skin/web/coil.glb
-cp backends/gfx-web/mesh.{js,wgsl} examples/skin/{index.html,app.js} vendor/bloodshot/{LICENSE,THIRD-PARTY-NOTICES.md} target/skin/web/
+cp backends/gfx-web/mesh.{js,wgsl} examples/skin/{index.html,app.js,parity.js,parity.wgsl} vendor/bloodshot/{LICENSE,THIRD-PARTY-NOTICES.md} target/skin/web/
 cd target/skin
 clang -std=c17 -Wall -I. "$root/examples/skin/check.c" -L. -lskin -lm -o check
 LD_LIBRARY_PATH="$PWD${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ./check

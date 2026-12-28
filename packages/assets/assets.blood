@@ -19,3 +19,18 @@ pub fn load_skins(bytes: [u8], selections: [bloodshot.SkinSelection])
     -> Vec<bloodshot.SkinAsset> fails { bloodshot.Error } {
     bloodshot.read_skins(bytes,selections)?
 }
+
+/// Counts for allocating caller-owned pose, surface and draw buffers.
+@derive(Copy)
+pub struct SkinMetadata {
+    pub nodes: u64, pub joints: u64, pub vertices: u64, pub indices: u64
+    pub tracks: u64, pub duration: f32, pub tangents: bool
+}
+
+pub fn skin_metadata(asset: bloodshot.SkinAsset) -> SkinMetadata {
+    SkinMetadata {
+        nodes: asset.nodes.len(), joints: asset.joints.len(), vertices: asset.mesh.positions.len(),
+        indices: asset.mesh.indices.len(), tracks: asset.tracks.len(), duration: asset.duration,
+        tangents: asset.tangents.len() > 0
+    }
+}

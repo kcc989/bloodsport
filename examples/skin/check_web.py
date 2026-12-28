@@ -39,6 +39,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
         assert changed > 20000, changed
     assert ImageChops.difference(shots[0],shots[3]).getbbox() is None
     print(browser.version, page.locator("footer").inner_text(), "3 poses, exact replay")
+    print(page.evaluate("async () => (await import('./parity.js')).comparePalettes()"))
     assert not errors, errors
     browser.close()
     http.shutdown()

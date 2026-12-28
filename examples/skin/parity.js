@@ -1,0 +1,84 @@
+// Compare every transformed position and normal. No renderer is involved.
+export async function comparePalettes() {
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) throw Error("WebGPU adapter unavailable");
+  const device = await adapter.requestDevice();
+  const {instance} = await WebAssembly.instantiateStreaming(fetch("./skin.wasm"));
+  const app = instance.exports;
+  app.__wasm_call_ctors?.();
+  const memory = [];
+  const alloc = size => {
+    const ptr = app.blood_alloc(size, 16) >>> 0;
+    if (!ptr) throw Error("Allocation failed");
+    memory.push([ptr, size]);
+    return ptr;
+  };
+  try {
+    device.pushErrorScope("validation");
+    const code = await (await fetch("./parity.wgsl")).text();
+    const module = device.createShaderModule({code});
+    const pipeline = await device.createComputePipelineAsync({
+      layout:"auto", compute:{module,entryPoint:"compare"}
+    });
+    const glb = new Uint8Array(await (await fetch("./coil.glb")).arrayBuffer());
+    const n = 10280, m = 61440, joints = 17;
+    const src = alloc(glb.length), times = alloc(50*4), bind = alloc(n*64);
+    const packed = alloc(50*joints*64), counts = alloc(24);
+    const cpu = alloc(50*n*32), indices = alloc(m*4), checksum = alloc(4);
+    new Uint8Array(app.memory.buffer,src,glb.length).set(glb);
+    const results = [];
+    for (const [count,start] of [[1,0],[10,2.75],[50,0.375]]) {
+      const at = new Float32Array(app.memory.buffer,times,count);
+      for (let i = 0; i < count; i++) at[i] = start + i/32;
+      if (!app.skin_extract(src,glb.length,times,count,bind,n,packed,count*joints,counts,6))
+        throw Error("Palette export rejected");
+      if (!app.skin_batch(src,glb.length,start,1,count,cpu,n*count,indices,m,checksum,1))
+        throw Error("CPU reference rejected");
+      // Reacquire views after WASM calls which may grow memory.
+      const buffer = app.memory.buffer;
+      const meta = new Uint32Array(buffer,counts,5);
+      if (meta.join() !== [n,m,17,18,18].join() || new Float32Array(buffer,counts+20,1)[0] !== 4)
+        throw Error("Unexpected skin metadata");
+      const expected = new Float32Array(buffer,cpu,n*count*8);
+      const input = (ptr,size) => {
+        const b = device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+        device.queue.writeBuffer(b,0,new Uint8Array(buffer,ptr,size));
+        return b;
+      };
+      const size = expected.byteLength;
+      const out = device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+      const read = device.createBuffer({size,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+      const resources = [input(bind,n*64),input(packed,count*joints*64),out];
+      const group = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
+        entries:resources.map((buffer,binding)=>({binding,resource:{buffer}}))});
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0,group);
+      pass.dispatchWorkgroups(Math.ceil(n/64),count);
+      pass.end();
+      encoder.copyBufferToBuffer(out,0,read,0,size);
+      device.queue.submit([encoder.finish()]);
+      await read.mapAsync(GPUMapMode.READ);
+      const actual = new Float32Array(read.getMappedRange());
+      let position = 0, normal = 0;
+      for (let i=0; i<expected.length; i+=8) {
+        if (actual[i+3] !== 1 || actual[i+7] !== 0) throw Error("Invalid affine lanes");
+        for (let k=0; k<3; k++) {
+          position = Math.max(position,Math.abs(expected[i+k]-actual[i+k]));
+          normal = Math.max(normal,Math.abs(expected[i+3+k]-actual[i+4+k]));
+        }
+      }
+      read.unmap();
+      for (const b of [...resources,read]) b.destroy();
+      if (!(position <= 1e-5 && normal <= 1e-5)) throw Error("Palette mismatch: "+position+", "+normal);
+      results.push({count,vertices:n*count,position,normal});
+    }
+    const error = await device.popErrorScope();
+    if (error) throw Error(error.message);
+    return {adapter:adapter.info.architecture,results};
+  } finally {
+    for (const [ptr,size] of memory) app.blood_free(ptr,size);
+    device.destroy();
+  }
+}
