@@ -5,9 +5,9 @@ import ctypes as c
 import hashlib
 import json
 import math
+from pathlib import Path
 from struct import iter_unpack, pack
 from zlib import crc32
-from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 COLUMNS = ("x", "y", "target_x", "speed", "left_cell", "reserved_bytes", "contact", "peak_bodies")
@@ -91,6 +91,7 @@ def main():
     parser.add_argument("--substeps", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--trace", type=Path, help="new CSV file")
     parser.add_argument("--check", action="store_true", help="also exercise rejected updates and replay")
+    parser.add_argument("--stress", action="store_true", help="repeat cold loads, failed swaps and 128 variants")
     args = parser.parse_args()
     if not __debug__:
         parser.error("enable Python assertions for trace checks")
@@ -103,8 +104,10 @@ def main():
         parser.error(ERRORS.get(n, f"simulation invariant failed ({n})"))
     accepted = second == b"speed=6\n"
     rows, report = inspect_trace(n, data, args.chunk, accepted)
-    if args.check:
-        assert accepted and (n, data) == simulate(first, second, **settings)
+    if args.check or args.stress:
+        if not accepted:
+            parser.error("restore the original express.txt before running conformance checks")
+        assert (n, data) == simulate(first, second, **settings)
         for key, value, code in (("budget", 7, -2), ("bodies", 3, -3), ("changes", 1, -4)):
             assert simulate(first, second, **{key: value})[0] == code
         assert simulate(first, second, recipe_bytes=447)[0] == -18
@@ -116,6 +119,16 @@ def main():
         for size in (1, 8):
             inspect_trace(*simulate(first, second, chunk=size), size, True)
         report["corrupt_replacement_ticks"] = slow
+    if args.stress:
+        for i in range(100):
+            assert simulate(first, second, **settings) == (n, data)
+            assert simulate(first, second, changes=i % 2)[0] == -4
+        for size in range(1, 9):
+            for steps in range(1, 9):
+                for payload in (second, b"speed=9\n"):
+                    result = simulate(first, payload, chunk=size, substeps=steps)
+                    inspect_trace(*result, size, payload == second)
+        report.update(replays=100, refused_swaps=100, variants=128)
     if args.trace:
         with args.trace.open("x", newline="") as f:
             writer = csv.writer(f)

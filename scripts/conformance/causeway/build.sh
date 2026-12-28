@@ -12,5 +12,5 @@ mkdir -p "$stage/sdk/packages/physics/native"
 cp "$target/release/libbloodsport_rapier.a" "$stage/sdk/packages/physics/native/"
 export RECAST_SOURCE="${RECAST_SOURCE:-$PWD/recast}"
 sh "$stage/sdk/packages/nav/build.sh"
-(cd "$stage" && blood check && blood build causeway --emit cdylib --emit-header causeway.h -o causeway.so)
+(cd "$stage" && blood check && blood test && blood build causeway --emit cdylib --emit-header causeway.h -o causeway.so)
 cp "$stage"/causeway.{h,so} .
