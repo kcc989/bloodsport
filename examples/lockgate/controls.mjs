@@ -4,15 +4,28 @@ import {createJobs} from "./jobs.mjs";
 import {paint} from "./paint.mjs";
 
 function check(ok){if(!ok)throw Error("Control trial invariant failed")}
-export async function trial({depth,stall,late}){
+export async function trial({depth,stall,late,route="original"}){
   const context=new AudioContext({sampleRate:48000,sinkId:{type:"none"}});
   const jobs=createJobs();
+  const cues=[];
   const commands=[],receipts=[],outstanding=new Set();
   let worker,stream,sink,engine,deadline,wake,clock=0,job,run;
   let peak=0;
   function send(command){
     if(outstanding.size===4)return false;
     const id=commands.length;
+    if(command.tick && route!=="original"){
+      const ticket=stream.transient({id,generation:command.generation,frame:command.target,
+        late,samples:Float32Array.of(1,.625,.125,.125,-.125,-.125)});
+      // Fall back only on synchronous refusal. An accepted cue is never
+      // submitted a second time, even if the lane drops it as late.
+      if(ticket==="disabled" || ticket==="full")command.bus="buffered";
+      else{
+        check(ticket instanceof Promise);
+        cues.push(ticket);
+        command.bus="direct";
+      }
+    }
     commands.push({...command,id});
     outstanding.add(id);
     peak=Math.max(peak,outstanding.size);
@@ -47,7 +60,7 @@ export async function trial({depth,stall,late}){
       channelCount:2,channelCountMode:"explicit",processorOptions:{frames:144000}
     });
     sink.connect(context.destination);
-    stream=await openWorkerStream(context,depth,sink);
+    stream=await openWorkerStream(context,depth,sink,route==="direct"?4:0);
     const meter=new Promise(resolve=>{sink.port.onmessage=e=>resolve(e.data)});
     worker=new Worker("./control-worker.mjs",{type:"module"});
     const done=new Promise((resolve,reject)=>{
@@ -84,6 +97,7 @@ export async function trial({depth,stall,late}){
     });
     const [stats,{samples,positions}]=await Promise.race([Promise.all([done,meter]),timeout]);
     check(run && !await run && clock===120 && !outstanding.size && receipts.length===17);
+    const results=await Promise.race([Promise.all(cues),timeout]);
     const outcome=await job;
     check(outcome.summary);
     const onsets=[];
@@ -97,7 +111,7 @@ export async function trial({depth,stall,late}){
       if(gap)gaps.push([i,gap]);
     }
     check(stats.underruns===gaps.reduce((sum,[,n])=>sum+n,0));
-    return {stats,peak,commands,receipts,gaps,onsets,summary:[...outcome.summary],
+    return {stats,peak,cues:results,commands,receipts,gaps,onsets,summary:[...outcome.summary],
       pcm:new Uint8Array(samples.buffer).toBase64()};
   }finally{
     clearTimeout(deadline);

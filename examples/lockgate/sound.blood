@@ -108,3 +108,18 @@ pub fn control_span(x:f32,z:f32,level:f32,click:bool,source:[f32],mut output:[f3
     }
     true
 }
+
+/// The sample app uses an additive three-frame cue on the stereo master.
+/// Native replay and the optional worker fallback saturate after summing.
+@export("lockgate_cue")
+pub fn cue(mut output:[f32]) -> i32 {
+    if output.len()!=6 { return -1 }
+    let clip=[1.0f32,0.625,0.125,0.125,-0.125,-0.125]
+    let clipped:i32=0
+    for i in 0..6 {
+        let sample=output[i]+clip[i]
+        if sample.abs()>1.0 { clipped+=1 }
+        output[i]=std.num.min(1.0f32,std.num.max(-1.0f32,sample))
+    }
+    clipped
+}

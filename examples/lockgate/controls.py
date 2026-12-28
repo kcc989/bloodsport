@@ -14,6 +14,7 @@ from playwright.sync_api import sync_playwright
 folder=Path(__file__).resolve().parents[2]/"target/lockgate"
 parser=ArgumentParser()
 parser.add_argument("--repeat",type=int,default=4)
+parser.add_argument("--lanes",action="store_true",help="compare buffered fallback with direct transients")
 args=parser.parse_args()
 if args.repeat<1:
     parser.error("repeat must be positive")
@@ -22,6 +23,10 @@ lib=c.CDLL(str(folder/"run.so"))
 render=lib.lockgate_control_span
 render.argtypes=[c.c_float]*3+[c.c_bool,c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
 render.restype=c.c_bool
+if args.lanes:
+    mix=lib.lockgate_cue
+    mix.argtypes=[c.c_void_p,c.c_size_t]
+    mix.restype=c.c_int
 frames=144000
 mono=array("f",(folder/"scripted.pcm").read_bytes())[:frames*2:2]
 trace=array("f",(folder/"native.bin").read_bytes())
@@ -54,7 +59,25 @@ def verify(r,case):
         applied=max(cursor,target)
         assert event["applied"]==applied
         events.append((applied,event))
-    expected=[[at,at+sum(g for start,g in r["gaps"] if start<=at)] for at,_ in events]
+    clicks=[at for at,_ in events]
+    if args.lanes:
+        assert all(e["bus"]==case["route"] for e in records[5:])
+    if case["route"]=="direct":
+        assert len(r["cues"])==12
+        clicks=[]
+        for event,receipt in zip(records[5:],r["cues"]):
+            assert receipt["id"]==event["id"]
+            cursor,target=receipt["received"],event["target"]
+            status="exact" if cursor<=target else "late" if case["late"]=="next" else "dropped"
+            assert status==receipt["status"]
+            if status=="dropped":
+                assert receipt["applied"] is None and receipt["played"]==0
+            else:
+                assert receipt["applied"]==max(cursor,target) and receipt["played"]==3
+                clicks.append(max(cursor,target))
+    else:
+        assert not r["cues"]
+    expected=[[at,at+sum(g for start,g in r["gaps"] if start<=at)] for at in clicks]
     assert expected==r["onsets"]
     # Replay only accepted controls using the native ABI. Partition spans
     # independently of the producer's block boundaries.
@@ -65,10 +88,17 @@ def verify(r,case):
         assert start<end
         for pos in range(start,end,701):
             size=min(end-pos,701)
-            assert render(active["x"],active["z"],active["level"],pos==start and start>0,
+            assert render(active["x"],active["z"],active["level"],not args.lanes and pos==start and start>0,
                           mono.buffer_info()[0]+4*pos,size,out.buffer_info()[0]+8*pos,2*size)
         active=event
         start=end
+    if args.lanes:
+        r["clipped"]=0
+        for at in clicks:
+            assert at+3<=frames
+            clipped=mix(out.buffer_info()[0]+8*at,6)
+            assert 0<=clipped<=6
+            r["clipped"]+=clipped
     capture=b64decode(r.pop("pcm"))
     assert len(capture)==frames*8
     if capture!=out.tobytes():
@@ -87,9 +117,11 @@ with ThreadingHTTPServer(("127.0.0.1",0),handler) as server, sync_playwright() a
         for stall in [0,110]:
             for late in ["next","drop"]:
                 for depth in [1920,3840][::1 if cycle%2==0 else -1]:
-                    case=dict(depth=depth,stall=stall,late=late)
-                    r=page.evaluate("caseData=>proof.trial(caseData)",case)
-                    verify(r,case)
-                    print(json.dumps(dict(**case,**r)),flush=True)
+                    routes=["buffered","direct"] if args.lanes else ["original"]
+                    for route in routes[::1 if cycle%2==0 else -1]:
+                        case=dict(route=route,depth=depth,stall=stall,late=late)
+                        r=page.evaluate("caseData=>proof.trial(caseData)",case)
+                        verify(r,case)
+                        print(json.dumps(dict(**case,**r)),flush=True)
     browser.close()
     server.shutdown()

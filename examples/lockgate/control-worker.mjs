@@ -64,8 +64,12 @@ async function play({endpoint}){
         }
         const end=Math.min(pending[0]?.at??frames,cursor+960);
         const n=end-pos;
-        check(api.lockgate_control_span(active.x,active.z,active.level,click,
+        check(api.lockgate_control_span(active.x,active.z,active.level,click && !active.bus,
           input+4*(pos-cursor),n,output+8*(pos-cursor),2*n));
+        if(click && active.bus==="buffered"){
+          // This fixture targets frame 137 of a block or a late block start.
+          check(n>=3 && api.lockgate_cue(output+8*(pos-cursor),6)>=0);
+        }
         pos=end;
       }
       if(!stream.push(view(output,1920),cursor+960===frames))

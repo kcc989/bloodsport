@@ -87,6 +87,26 @@ export interface WorkerProducer extends Omit<Stream, "timeline" | "refill" | "st
   start(at?: number): boolean;
   refill(target: number, block: number): ReturnType<Stream["refill"]>;
 }
-export function openWorkerStream(context: BaseAudioContext, capacity: number, destination?: AudioNode):
-  Promise<{readonly endpoint: ProducerEndpoint; close(): boolean}>;
+export interface TransientRequest {
+  id: number;
+  generation: number;
+  frame: number;
+  late: "drop" | "next";
+  samples: Float32Array;
+}
+export interface TransientReceipt {
+  id: number;
+  status: "exact" | "late" | "dropped" | "stale" | "cancelled" | "ended" | "unconfirmed";
+  received: number | null;
+  applied: number | null;
+  played: number | null;
+}
+export interface WorkerStream {
+  readonly endpoint: ProducerEndpoint;
+  transient(request: TransientRequest):
+    Promise<TransientReceipt> | "disabled" | "closed" | "full" | "duplicate" | "invalid";
+  close(): boolean;
+}
+export function openWorkerStream(context: BaseAudioContext, capacity: number, destination?: AudioNode,
+  transientSlots?: number): Promise<WorkerStream>;
 export function bindProducer(endpoint: ProducerEndpoint): WorkerProducer;
