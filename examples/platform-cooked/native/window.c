@@ -23,6 +23,9 @@ static bool sample(Clip *clip, uint32_t tick) {
 typedef struct {
     platform_ReloadState batch;
     uint8_t accepted[4096];
+    bool burst;
+    unsigned budget, pulls;
+    uint64_t transport, yielding, eof, first_frame;
     Clip *clip;
     const char *pin;
     bool paused, report, pause_key;
@@ -48,7 +51,8 @@ static void pump(Viewer *v) {
         switch (words[1]) {
         case SDL_SCANCODE_ESCAPE: v->quit=true; break;
         case SDL_SCANCODE_C: v->cancel=true; break;
-        case SDL_SCANCODE_R: v->reload=true; break;
+        case SDL_SCANCODE_V: v->burst=true; v->reload=true; break;
+        case SDL_SCANCODE_R: v->burst=false; v->reload=true; break;
         case SDL_SCANCODE_SPACE:
             v->elapsed=v->previous=0;
             v->paused=false;
@@ -122,6 +126,10 @@ static void pump(Viewer *v) {
         wgpuCommandEncoderRelease(encoder);
         wgpuTextureViewRelease(color);
         CHECK(wgpuSurfacePresent(v->surface)==WGPUStatus_Success);
+        if (v->first_frame) {
+            printf("First present %.3f ms\n",(monotonic_ns()-v->first_frame)/1e6);
+            v->first_frame=0;
+        }
         v->frames++;
     } else if (texture.status!=WGPUSurfaceGetCurrentTextureStatus_Timeout &&
                texture.status!=WGPUSurfaceGetCurrentTextureStatus_Outdated) {
@@ -133,7 +141,7 @@ static void pump(Viewer *v) {
 }
 
 static Viewer *loading;
-int64_t bs_local_pull(uint32_t slot,uint64_t limit,uint8_t *dst,size_t capacity) {
+static int64_t read_chunk(uint32_t slot,uint64_t limit,uint8_t *dst,size_t capacity) {
     Viewer *v=loading;
     if (!v || slot>1) return -1;
     if (!v->request) {
@@ -142,14 +150,24 @@ int64_t bs_local_pull(uint32_t slot,uint64_t limit,uint8_t *dst,size_t capacity)
         if (id<=0) return id;
         v->request=(uint32_t)id;
     }
+    bool yield = v->pulls++ % v->budget == 0;
     for (;;) {
-        pump(v);
+        if (yield) {
+            uint64_t start=monotonic_ns();
+            pump(v);
+            v->yielding+=monotonic_ns()-start;
+        }
         if (v->quit || v->cancel || v->reload) {
             CHECK(bs_files_cancel(v->request)==1);
             return -8;
         }
         int64_t n=bs_files_poll(v->request,dst,capacity);
-        if (n==-7) continue;
+        if (n==-7 && !yield) {
+            // Retry once inside this budget. Yield if the worker is still busy.
+            SDL_Delay(1);
+            n=bs_files_poll(v->request,dst,capacity);
+        }
+        if (n==-7) { yield=true; continue; }
         if (n<=0) {
             CHECK(bs_files_release(v->request)==1);
             v->request=0;
@@ -158,11 +176,25 @@ int64_t bs_local_pull(uint32_t slot,uint64_t limit,uint8_t *dst,size_t capacity)
     }
 }
 
+int64_t bs_local_pull(uint32_t slot,uint64_t limit,uint8_t *dst,size_t capacity) {
+    uint64_t start=monotonic_ns();
+    int64_t n=read_chunk(slot,limit,dst,capacity);
+    uint64_t end=monotonic_ns();
+    if (loading) {
+        loading->transport+=end-start;
+        if (slot==1 && n==0) loading->eof=end;
+    }
+    return n;
+}
+
 static void load(Viewer *v) {
+    uint64_t start=monotonic_ns();
+    v->budget=v->burst ? 4 : 1;
+    v->pulls=0;
+    v->transport=v->yielding=v->eof=0;
     uint64_t ticket=bs_local_begin(&v->batch,1);
     CHECK(ticket);
-    Clip *pending=malloc(sizeof *pending);
-    CHECK(pending);
+    Clip *pending=NULL;
     static uint32_t indices[196608];
     uint32_t out[5]={0};
     uint8_t manifest[4096];
@@ -173,23 +205,36 @@ static void load(Viewer *v) {
     v->cancel=v->reload=false;
     loading=v;
     int result = -2;
+    bool reuse=false;
+    uint64_t begin=monotonic_ns();
     if (size>0) {
         if (v->pin && !bs_local_pin(manifest,size,(const uint8_t *)v->pin,strlen(v->pin)))
             result = -14;
-        else result = bs_local_preview(manifest,size,out,5,
-            pending->bind,65536,pending->poses,32768,indices,196608);
+        else if (v->budget>1 && v->clip && bs_local_same(&v->batch,1,v->accepted,sizeof v->accepted,manifest,size)) {
+            reuse=true;
+            result=bs_local_recheck(manifest,size);
+        } else {
+            pending=malloc(sizeof *pending);
+            CHECK(pending);
+            result=bs_local_preview(manifest,size,out,5,
+                pending->bind,65536,pending->poses,32768,indices,196608);
+        }
     }
+    uint64_t end=monotonic_ns();
     loading=NULL;
     if (v->request) {
         CHECK(bs_files_release(v->request)==1);
         v->request=0;
     }
     DrawMesh next={0};
-    if (result==1) {
+    uint64_t upload=0;
+    if (result==1 && !reuse) {
+        uint64_t stamp=monotonic_ns();
         pending->vertices=out[0];
         pending->joints=out[1];
         pending->ticks=out[4];
         if (!sample(pending,0) || !dl_mesh(&v->list,&next,pending->xyz,out[0]*3,indices,out[3])) result=-11;
+        upload=monotonic_ns()-stamp;
     }
     if (result==1) {
         // Drain late cancel/restart before the last check, then swap without pumping.
@@ -198,10 +243,12 @@ static void load(Viewer *v) {
         int64_t n=bs_files_read(v->root,(const uint8_t *)"manifest.json",13,latest,sizeof latest);
         if (v->quit || v->cancel || v->reload) result=-8;
         else if (n<=0) result=-13;
+        else if (reuse) result=bs_local_retain(&v->batch,1,ticket,manifest,size,latest,n,v->accepted,sizeof v->accepted);
         else result=bs_local_commit(&v->batch,1,ticket,manifest,size,latest,n,v->accepted,sizeof v->accepted);
     }
     if (result==1) {
         dl_mesh_close(&v->mesh);
+        v->first_frame=start;
         v->mesh=next;
         free(v->clip);
         v->clip=pending;
@@ -213,6 +260,10 @@ static void load(Viewer *v) {
         dl_mesh_close(&next);
         free(pending);
     }
+    uint64_t split=v->eof ? v->eof : end;
+    printf("Timing start=%llu budget=%u pulls=%u reuse=%d yield=%.3f read=%.3f verify=%.3f finish=%.3f upload=%.3f total=%.3f\n",
+        (unsigned long long)start,v->budget,v->pulls,reuse,v->yielding/1e6,(v->transport-v->yielding)/1e6,
+        (split-begin-v->transport)/1e6,(end-split)/1e6,upload/1e6,(monotonic_ns()-start)/1e6);
     printf("Revision %llu\n",(unsigned long long)bs_local_revision(&v->batch,1));
     const char *state=result==0 ? "Unchanged" : result==1 ? "Ready" : result==-8 ? "Cancelled" : "Rejected";
     char title[96];

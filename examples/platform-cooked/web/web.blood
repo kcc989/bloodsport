@@ -49,3 +49,12 @@ priv fn receive(mut session:skin_stream.Session) -> i32 needs { Files } {
 pub fn pin(manifest:[u8], expected:[u8]) -> i32 {
     if skin_stream.matches_manifest(manifest,expected) { 1 } else { 0 }
 }
+
+/// Validate lengths, hashes and both EOFs. No decode or GPU resource output.
+@export("bs_local_recheck")
+pub fn recheck(manifest:[u8]) -> i32 needs { Files } {
+    let session = try { skin_stream.open(manifest)? } catch { _ => return -2 }
+    let result = receive(mut session)
+    session.close()
+    result
+}
