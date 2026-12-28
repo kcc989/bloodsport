@@ -225,3 +225,29 @@ test "preparation budget includes alignment and rejects out-of-range source view
         catch { _ => true }
     assert duplicate
 }
+
+/// Validate the limited base-color skin export profile. BMAS contains a UV
+/// pair even when glTF supplied none. Preserve that distinction explicitly.
+pub fn PreparedGltf.skin_uv0(file:PreparedGltf,mesh:u64,part:u64) -> bool fails { Error } {
+    if mesh>=file.doc.meshes.len() || part>=file.doc.meshes[mesh].primitives.len() {
+        fail invalid("skin material: missing primitive")
+    }
+    let prim=file.doc.meshes[mesh].primitives[part]
+    if prim.attributes.COLOR_0 is .Some(_) { fail invalid("skin material: vertex colors require a separate stream") }
+    let meta=try { std.json.decode_bytes<MorphDocument>(file.json.view_of())? }
+        catch { _=>fail invalid("skin material: invalid source metadata") }
+    if meta.extensionsRequired.len()!=0 { fail invalid("skin material: required extensions unsupported") }
+    if meta.meshes[mesh].primitives[part].targets.len()!=0 { fail invalid("skin material: use the morph cooker") }
+    if prim.material is .Some(id) {
+        if id>=file.doc.materials.len() { fail invalid("skin material: missing material") }
+        let m=file.doc.materials[id]
+        if m.extensions is .Some(_) { fail invalid("skin material: material extensions unsupported") }
+        if m.normalTexture is .Some(_) || m.occlusionTexture is .Some(_) || m.emissiveTexture is .Some(_) {
+            fail invalid("skin material: only base color textures supported")
+        }
+        if m.pbrMetallicRoughness is .Some(p) {
+            if p.metallicRoughnessTexture is .Some(_) { fail invalid("skin material: metallic-roughness texture unsupported") }
+        }
+    }
+    prim.attributes.TEXCOORD_0 is .Some(_)
+}
