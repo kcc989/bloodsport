@@ -24,7 +24,7 @@ successful publication, including the one under the ball.
 1. Keep one Window per world. Its revision identifies the two cell, body and
    primary collider bindings plus a navigation mesh. Reject stale requests
    before allocating anything.
-2. Bake a candidate mesh independently with restore_tiles or an empty
+2. Bake a candidate mesh independently with Detour.window or an empty
    recipeCache. Check connectivity and a local path on the destination tile.
    This costs a second mesh and a fresh bake. Updating the current mesh
    directly would retire it before the physics batch could be checked.
@@ -96,3 +96,48 @@ delivery and includes assembly, 512 rejection checks, publication and
 simulation. The original exclusive-writer and post-acceptance failure
 contract applies to both paths. An asynchronous producer must recheck its
 generation under the publication lock after any suspension.
+
+## Overlapping local deliveries
+
+The final run keeps a single world alive while two requests are in flight.
+[delivery.py](delivery.py) drives the same schedule on Linux and Chromium.
+Native file reads run on two worker threads. Each reads the first file and
+waits on an event before reading the second. In Chromium both requests use
+real fetch promises. Playwright holds the second response for each request
+until the driver fulfills it. The driver checks that the workers or fetches
+are actually pending before advancing simulation. No external server runs.
+These gates make completion order repeatable. They do not measure network
+latency or exercise simultaneous solver access.
+
+[Live](live.blood.in) is application state. Allocate a fresh zeroed buffer of
+`region_size()` bytes, aligned to eight bytes or better, and pass it as one
+record. Never copy it or edit its fields. Only the simulation thread calls
+these exports. The browser and native builds use their own ABI layouts.
+The native adapter uses the public Detour service directly to retain a scalar
+mesh key. The example checks creation-order body keys before looking up the
+primary colliders. Its three-body ordering assumes no external body edits.
+
+1. Open the world with the complete recipe. Request before dispatching I/O.
+   A nonzero ticket supersedes older work. Zero means no new request. At most
+   two tickets can be outstanding. Cancel revokes authority immediately but
+   the request still occupies a slot until completion. Never recycle tickets.
+2. While waiting, tick with the expected live revision. The fixture checks
+   ray hits, missing tiles and routes on both sides of each step. It validates
+   the falling ball's identity, lateral position and vertical trajectory.
+3. On completion, call acquire once for that ticket outside any publication.
+   A stale or canceled completion drains its slot and returns zero. The current
+   completion grants an exclusive token. Until finish, requests, cancellation,
+   ticks, shutdown and other acquisitions are refused. This is a single-writer
+   protocol. The token cannot synchronize concurrent threads.
+4. Finish immediately with the token, three trusted checksums and the two
+   selected files, or empty data for failed I/O. A wrong token returns zero
+   and leaves ownership unchanged. The matching call consumes the token.
+   A result of 1 means published, −1 means rejected with the old window live,
+   and −2 means stop the session due to an invariant failure. No rollback is
+   available after solver acceptance. Drain all workers before shutdown.
+
+Eight pairs complete newer-first. Each pair spans four ticks with both
+requests outstanding and four more with the older one pending. Four newer
+requests publish, two are canceled and two are short. All eight older replies
+are stale. The test compares all 64 post-step heights across hosts, checks
+the expected revision on every tick, and rejects reused publication tokens.

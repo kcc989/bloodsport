@@ -1,0 +1,148 @@
+
+// One opaque, zeroed allocation per run. All calls use the simulation thread.
+// Workers deliver bytes only. Tickets are scoped to this allocation's lifetime.
+@repr(C) @derive(Copy)
+pub struct Live {
+    priv world:u32
+    priv nav:u64
+    priv probe:u32
+    priv revision:u32
+    priv left:u32
+    priv right:u32
+    priv cell:u32
+    priv serial:u32
+    priv active:u32
+    priv first:u32
+    priv second:u32
+    priv token:u32
+}
+
+@export("region_size")
+pub fn size() -> u32 { std.mem.size_of<Live>().to_u32() }
+
+@export("region_open")
+pub fn open(mut state:[Live],bytes:[u8]) -> u32 {
+    if state.len()!=1 || state[0].world!=0 { return 0 }
+    provide { physics.Solver,NAV_SERVICES } {
+        let .Some(w)=physics.World.create(physics.Vector { y:-10.0 }) else { return 0 }
+        try {
+            let shape=w.store_shape(.Box { half:physics.Vector { x:2.0,y:0.25,z:2.0 } }).get()?
+            defer { let _=w.release_shape(shape) }
+            let probe=w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.25 },
+                position:physics.Vector { x:2.0,y:1.0,z:2.0 },membership:2 }).get()?
+            let window=publish(w,bytes,shape,.None,0,1,2)?.get()?
+            state[0]=Live { world:w.host_token(),nav:window.nav.key,probe:probe.host_token(),
+                revision:1,left:window.left.body.host_token(),right:window.right.body.host_token(),cell:1,serial:0,active:0,first:0,second:0,token:0 }
+            1u32
+        } catch { _ => { let _=w.close(); 0u32 } }
+    }
+}
+
+// A full queue rejects new work without superseding the current request.
+@export("region_request")
+pub fn request(mut state:[Live]) -> u32 {
+    if state.len()!=1 { return 0 }
+    let s=state[0]
+    if s.revision==0 || s.token!=0 || s.serial==0xffffffff || (s.first!=0 && s.second!=0) { return 0 }
+    let id=s.serial+1
+    state[0].serial=id
+    state[0].active=id
+    if s.first==0 { state[0].first=id } else { state[0].second=id }
+    id
+}
+
+// Cancellation invalidates authority immediately but the slot stays occupied
+// until its worker drains. Superseded work never becomes current again.
+@export("region_cancel")
+pub fn cancel(mut state:[Live],id:u32) -> u32 {
+    if state.len()!=1 || id==0 || state[0].token!=0 || state[0].active!=id { return 0 }
+    state[0].active=0
+    1
+}
+
+@export("region_acquire")
+pub fn acquire(mut state:[Live],id:u32) -> u32 {
+    if state.len()!=1 || id==0 || state[0].token!=0 { return 0 }
+    if state[0].first==id { state[0].first=0 }
+    else if state[0].second==id { state[0].second=0 }
+    else { return 0 }
+    if state[0].active!=id { return 0 }
+    state[0].active=0
+    state[0].token=id
+    id
+}
+
+// After acquiring, finish synchronously, passing empty data on read failure.
+// 0 invalid token, -1 recoverable rejection, -2 fatal invariant violation.
+@export("region_finish")
+pub fn finish(mut state:[Live],token:u32,crcs:[u32],data:[u8]) -> i32 {
+    if state.len()!=1 || token==0 || token!=state[0].token { return 0 }
+    defer { state[0].token=0 }
+    if crcs.len()!=3 || data.len()!=280 { return -1 }
+    let s=state[0]
+    let cell=3-s.cell
+    let specs=[
+        bloodsport.nav.ChunkSpec { id:1,bytes:140,crc:crcs[0] },
+        bloodsport.nav.ChunkSpec { id:cell+1,bytes:140,crc:crcs[cell.to_u64()] }
+    ]
+    let candidate=Vec.filled(208,0u8)
+    if assemble(token.to_u64(),token.to_u64(),cell,specs,data,mut candidate)!=1 { return -1 }
+    provide { physics.Solver,NAV_SERVICES } {
+        try {
+            let w=physics.World.from_host_token(s.world).get()?
+            let old=restore_window(w,s)?
+            let shape=w.store_shape(.Box { half:physics.Vector { x:2.0,y:0.25,z:2.0 } }).get()?
+            defer { let _=w.release_shape(shape) }
+            let .Some(next)=publish(w,candidate,shape,.Some(old),old.revision,cell,2)? else { return -1 }
+            state[0].nav=next.nav.key
+            state[0].revision=next.revision
+            state[0].left=next.left.body.host_token()
+            state[0].right=next.right.body.host_token()
+            state[0].cell=next.right.cell
+            if !retire(old.nav) || route(old.nav,2.0,6.0)!= -1 || !valid(w,next) { return -2 }
+            for tile in [old.left,old.right] {
+                if w.position(tile.body) is .Some || w.collider_mass(tile.collider) is .Some { return -2 }
+            }
+            1
+        } catch { _ => -2 }
+    }
+}
+
+@export("region_tick")
+pub fn tick(state:[Live],revision:u32) -> f32 {
+    if state.len()!=1 || revision==0 || state[0].token!=0 || state[0].revision!=revision { return -1.0 }
+    let s=state[0]
+    provide { physics.Solver,NAV_SERVICES } {
+        let .Some(w)=physics.World.from_host_token(s.world) else { return -1.0 }
+        let .Some(window)=try { .Some(restore_window(w,s)?) } catch { _ => .None } else { return -1.0 }
+        let .Some(probe)=w.body_at(0) else { return -1.0 }
+        if probe.host_token()!=s.probe || !valid(w,window) || !w.step(1.0/60.0,1) || !valid(w,window) { return -1.0 }
+        let .Some(p)=w.position(probe) else { return -1.0 }
+        if p.x!=2.0 || p.z!=2.0 { return -1.0 }
+        p.y
+    }
+}
+
+@export("region_shutdown")
+pub fn shutdown(mut state:[Live]) -> u32 {
+    if state.len()!=1 { return 0 }
+    let s=state[0]
+    if s.revision==0 || s.first!=0 || s.second!=0 || s.token!=0 { return 0 }
+    state[0].revision=0
+    provide { physics.Solver,NAV_SERVICES } {
+        let .Some(w)=physics.World.from_host_token(s.world) else { return 0 }
+        let ok=retire(Nav { key:s.nav })
+        if w.close() && ok { 1u32 } else { 0u32 }
+    }
+}
+
+// This fixture creates the probe first and replaces both tiles together.
+// Validate body identity before using these creation-order ordinals.
+priv fn restore_window(w:physics.World,s:Live) -> Window needs { physics.Solver } fails { std.NotFound } {
+    let a=w.body_at(1).get()?
+    let b=w.body_at(2).get()?
+    if a.host_token()!=s.left || b.host_token()!=s.right { fail std.NotFound {} }
+    Window { revision:s.revision,nav:Nav { key:s.nav },
+        left:Tile { cell:0,body:a,collider:w.collider_at(a,0).get()? },
+        right:Tile { cell:s.cell,body:b,collider:w.collider_at(b,0).get()? } }
+}
