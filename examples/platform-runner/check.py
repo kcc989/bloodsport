@@ -120,6 +120,20 @@ def verify_exports(page,recording,raw):
     sp.run(["./save",duplicate],input=recording,check=True)
     assert duplicate.read_bytes()==recording
 
+    # The explicit replace route only accepts an existing valid recording.
+    missing=target.with_name("missing.bsir")
+    bad=target.with_name("unrelated.bsir")
+    bad.write_bytes(b"unrelated")
+    for path in (missing,bad):
+        assert sp.run(["./save","--replace",path],input=recording,capture_output=True).returncode!=0
+    assert not missing.exists() and bad.read_bytes()==b"unrelated"
+    old=target.open("rb")
+    sp.run(["./save","--replace",target],input=recording,check=True)
+    assert old.read()==saved
+    old.close()
+    assert target.read_bytes()==recording and replay(target.read_bytes())==replay(recording)
+    assert not list(Path.cwd().glob(".bs-stage-*"))
+
     # A test-only picker supplies a real file handle from the disposable Chromium
     # context. The production adapter never chooses a directory on its own.
     page.evaluate("""async()=>{
@@ -137,6 +151,49 @@ def verify_exports(page,recording,raw):
     page.wait_for_function("document.querySelector('#exportStatus').textContent.startsWith('Saved ')")
     contents=page.evaluate("async()=>Array.from(new Uint8Array(await (await fixture.getFile()).arrayBuffer()))")
     assert bytes(contents)==recording
+    page.evaluate("""()=>{
+      window.showOpenFilePicker=async()=>[fixture];
+      window.stage=async bytes=>{
+        const w=await fixture.createWritable();
+        await w.write(new Uint8Array(bytes));
+        await w.close();
+      };
+      window.currentBytes=async()=>Array.from(new Uint8Array(await (await fixture.getFile()).arrayBuffer()));
+      document.querySelector("#existing").disabled=false;
+    }""")
+    def choose():
+        page.click("#existing")
+        page.wait_for_function("!document.querySelector('#replace').disabled")
+
+    page.evaluate("stage([1,2,3])")
+    page.click("#existing")
+    page.get_by_text("Select an existing .bsir recording.",exact=True).wait_for()
+    assert page.evaluate("currentBytes()")==[1,2,3]
+    page.evaluate("payload=>stage(payload)",list(saved))
+    choose()
+    page.click("#cancelSave")
+    page.get_by_text("Selection discarded",exact=True).wait_for()
+    assert bytes(page.evaluate("currentBytes()"))==saved
+    choose()
+    page.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}))")
+    assert page.locator("#replace").is_disabled()
+    assert bytes(page.evaluate("currentBytes()"))==saved
+    choose()
+    page.evaluate("stage([9,8,7])")
+    page.click("#replace")
+    page.get_by_text("File changed. Select it again.",exact=True).wait_for()
+    assert page.evaluate("currentBytes()")==[9,8,7]
+    page.evaluate("payload=>stage(payload)",list(saved))
+    choose()
+    page.evaluate("document.querySelector('#replace').click()")
+    page.get_by_text("Permission denied",exact=True).wait_for()
+    assert bytes(page.evaluate("currentBytes()"))==saved
+    choose()
+    page.click("#replace")
+    page.wait_for_function("document.querySelector('#exportStatus').textContent.startsWith('Saved ')")
+    replaced=bytes(page.evaluate("currentBytes()"))
+    assert replaced==recording and replay(replaced)==replay(recording)
+    print("Replacement: native old reader, Chromium stream, invalid selection, conflict and cancel passed")
     page.evaluate("""()=>{window.showSaveFilePicker=async()=>{throw new DOMException('Denied','NotAllowedError')}}""")
     page.click("#picker")
     page.get_by_text("Permission denied",exact=True).wait_for()

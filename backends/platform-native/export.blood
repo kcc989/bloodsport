@@ -37,3 +37,49 @@ pub fn save_new(move target:Output,bytes:[u8]) -> platform.SaveResult needs { Sa
 pub fn discard_output(move target:Output) -> bool needs { SaveOutput } {
     SaveOutput.discard(target.id)==1
 }
+
+/// Separate from create-only selection. The application receives a bounded
+/// snapshot for inspection and owns the single-use grant on Selected only.
+pub extern service ReplacePicker {
+    fn available() -> i32 = "bs_files_replace_available"
+    fn choose(path:[u8]) -> i64 = "bs_files_replace_choose"
+    fn read(id:u32,mut dst:[u8]) -> i64 = "bs_files_replace_read"
+}
+
+pub extern service ReplaceOutput {
+    fn finish(id:u32,bytes:[u8]) -> i64 = "bs_files_replace_finish"
+    fn discard(id:u32) -> i32 = "bs_files_replace_discard"
+}
+
+pub struct Replacement { priv id:u32 }
+
+pub enum Existing {
+    Selected { target:Replacement, used:u64 }
+    Changed
+    Rejected { reason:platform.SaveError }
+}
+
+pub fn replacement_available() -> bool needs { ReplacePicker } { ReplacePicker.available()==1 }
+
+pub fn select_existing(path:[u8],mut previous:[u8]) -> Existing needs { ReplacePicker,ReplaceOutput } {
+    if path.len()>4096 || !std.bytes.is_valid_utf8(path) { return .Rejected {reason:.Invalid} }
+    if previous.len()>16777216 { return .Rejected {reason:.TooLarge} }
+    let result = ReplacePicker.choose(path)
+    if result<=0 || result>0xffffffffi64 { return .Rejected {reason:platform.save_error(result)} }
+    let id = result.to_u32()
+    let n = ReplacePicker.read(id,mut previous)
+    if n<0 || n.to_u64()>previous.len() {
+        let released = ReplaceOutput.discard(id)
+        if n== -12 { return .Changed }
+        return .Rejected {reason:platform.save_error(n)}
+    }
+    .Selected {target:Replacement {id},used:n.to_u64()}
+}
+
+pub fn replace_existing(move target:Replacement,bytes:[u8]) -> platform.ReplaceResult needs { ReplaceOutput } {
+    platform.replace_result(ReplaceOutput.finish(target.id,bytes),bytes.len())
+}
+
+pub fn discard_replacement(move target:Replacement) -> bool needs { ReplaceOutput } {
+    ReplaceOutput.discard(target.id)==1
+}

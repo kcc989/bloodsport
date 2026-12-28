@@ -24,6 +24,8 @@ Escape closes only the focused panel. Changing bindings starts a new recording.<
 <button id="apply">Apply keys &amp; reset</button> <button id="save">Download bindings</button>
 <button id="log">Download recording</button>
 <button id="picker" disabled>Save recording as…</button>
+<button id="existing" disabled>Choose recording to replace…</button>
+<button id="replace" disabled>Replace selected recording</button>
 <button id="cancelSave" disabled>Cancel save</button>
 <p id="exportStatus" role="status"></p>
 <details open>
@@ -129,9 +131,10 @@ document.querySelector("#apply").onclick=()=>{
 const exporter=attachExports(), routes=exporter.routes();
 const picker=document.querySelector("#picker"), cancelSave=document.querySelector("#cancelSave");
 const report=document.querySelector("#exportStatus");
+const existing=document.querySelector("#existing"), replace=document.querySelector("#replace");
 function reportSave(code){
   report.textContent=code>=0?"Saved "+code+" bytes":({
-    "-10":"Download requested","-9":"File too large","-8":"Save cancelled",
+    "-12":"File changed. Select it again.","-3":"File missing","-10":"Download requested","-9":"File too large","-8":"Save cancelled",
     "-7":"Save in progress","-6":"Unavailable","-5":"Closed","-4":"Permission denied"
   })[code] || "Export failed";
 }
@@ -140,7 +143,29 @@ function snapshot(){
   if(api.bs_runner_relative(sample,used)!==1)throw Error("Invalid session");
   return bytes(sample,used);
 }
-picker.disabled=!routes.save_picker;
+function resetSave(){
+  const ready=exporter.routes();
+  existing.disabled=!ready.replace_existing;
+  picker.disabled=!ready.save_picker;
+  replace.disabled=cancelSave.disabled=true;
+}
+resetSave();
+existing.onclick=async e=>{
+  existing.disabled=picker.disabled=true;cancelSave.disabled=false;
+  const selection=await exporter.selectExisting(e,capacity);
+  if(selection.status<0){reportSave(selection.status);resetSave();return}
+  bytes(sample,selection.status).set(selection.bytes);
+  if(!selection.name.endsWith(".bsir") || api.bs_runner_relative(sample,selection.status)!==1){
+    exporter.cancel();resetSave();report.textContent="Select an existing .bsir recording.";return;
+  }
+  report.textContent="Replace "+selection.name+" ("+selection.status+" bytes) with the current recording?";
+  replace.disabled=false;
+};
+replace.onclick=async e=>{
+  replace.disabled=true;
+  reportSave(await exporter.replaceExisting(e,snapshot()));
+  resetSave();
+};
 if(!routes.save_picker)report.textContent="Save picker unavailable. Use Download recording.";
 document.querySelector("#save").disabled=document.querySelector("#log").disabled=!routes.download;
 document.querySelector("#save").onclick=e=>
@@ -148,12 +173,16 @@ document.querySelector("#save").onclick=e=>
 document.querySelector("#log").onclick=e=>
   reportSave(exporter.download(e,"session.bsir",snapshot()));
 picker.onclick=async e=>{
-  picker.disabled=true;cancelSave.disabled=false;
+  picker.disabled=existing.disabled=true;cancelSave.disabled=false;
   report.textContent="Waiting for save";
   reportSave(await exporter.saveAs(e,"session.bsir",snapshot()));
-  picker.disabled=!exporter.routes().save_picker;cancelSave.disabled=true;
+  resetSave();
 };
-cancelSave.onclick=()=>{exporter.cancel();report.textContent="Cancellation requested"};
+cancelSave.onclick=()=>{
+  exporter.cancel();
+  if(!replace.disabled){resetSave();report.textContent="Selection discarded"}
+  else report.textContent="Cancellation requested";
+};
 for(const id of ["load","inspect"])document.querySelector("#"+id).onchange=async e=>{
   const ticket=++generation, file=e.target.files[0], loading=id==="load";
   if(!file)return;
@@ -173,6 +202,7 @@ for(const id of ["load","inspect"])document.querySelector("#"+id).onchange=async
   status.textContent="Invalid or oversized file. Session unchanged.";
 };
 window.addEventListener("pagehide",e=>{
+  if(e.persisted){resetSave();report.textContent=""}
   if(!e.persisted){exporter.close();generation++;for(const w of worlds)w.detach();api.blood_free(base,size)}
 });
 </script>
