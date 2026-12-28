@@ -86,6 +86,7 @@ pub extern service Solver {
     fn insert(w: u32, kind: u32, shape: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32, sensor: u32, ccd: u32, membership: u32, mask: u32, rows: u32, cols: u32, friction: f32, restitution: f32, amount: f32, fixed_mass: u32) -> u32 = "bsp_insert"
     fn geometry(w: u32, op: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32) -> u32 = "bsp_geometry"
     fn triangle(w: u32, a: u32, b: u32, c: u32) -> u32 = "bsp_triangle"
+    fn remove8(w:u32,total:u32,offset:u32,a:u32,b:u32,c:u32,d:u32,e:u32,f:u32,g:u32,h:u32) -> u32 = "bsp_remove8"
     fn remove(w: u32, key: u32) -> u32 = "bsp_remove"
     fn step(w: u32, seconds: f32, count: u32) -> u32 = "bsp_step"
     fn pair(w: u32, a: u32, b: u32) -> u32 = "bsp_pair"

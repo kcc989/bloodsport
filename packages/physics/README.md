@@ -421,6 +421,58 @@ worlds start with empty resource maps. Keep original shape descriptions for
 portable graphs. The Shared variant is runtime-only. Applications matching
 every Shape variant must include it.
 
+### Unload bodies between steps
+
+Keep a list of body handles for each application-defined region. Call
+`world.remove_bodies(region)` to retire 1–4096 distinct live bodies in
+caller order. The slice can mix body types. Empty, oversized, stale,
+foreign or duplicate input returns false before removing anything.
+A list larger than the limit needs separate calls, each with its own
+validation. For streaming, keep shared resources for the next load or
+release them explicitly. The SDK chooses no regions, timing or thresholds.
+
+The wrapper sends up to eight IDs per call. The final packet validates
+the full list and performs the removals on the owning thread. Attached
+joints and pair rules are cleaned up in one pass per registry. The
+scalar path checks the whole joint registry per body and the rule table
+per collider. Once removal returns, old body, collider and attached
+joint handles are stale. Unrelated handles remain valid. Reusing the
+same shape and position creates new identities.
+
+- Rays, sweeps and overlaps observe changes immediately. Group mutations
+  together before querying to avoid repeated query pipeline rebuilds.
+- The solved contact graph omits removed endpoints and gains new pairs
+  after stepping. Reading events still returns the last successful step.
+  Rapier reports removal exits on the next step. The world holds removed
+  identities until that step, so delaying it across many loads costs memory.
+- Exact saves preserve pending removal information. Save application
+  membership separately and remap handles after restore.
+
+[The streaming example](../../examples/physics/stream.blood) retires
+17 shared boxes and reloads them before each of 32 steps. It checks
+the empty interval, new hits, sensor generations and event ordering.
+[The measurement](../../examples/physics/stream.py) times full cycles
+including world creation, shared boxes, one dynamic probe, rope and
+contact override per box, removal of the fixed endpoints, one overlap
+and world close. It excludes simulation. After a warm-up, the host
+alternates scalar and batch order for nine measured samples. The
+[isolated kit check](../../examples/physics/recipe_kit.sh) builds and
+runs this same consumer. Use `--web` to include Chromium.
+
+One isolated Linux kit run measured the following median cycle times
+in milliseconds. The paired native and browser test also checked all
+128 trace values for exact equality between scalar and batch results.
+
+| Tiles | Native scalar | Native batch | Chromium scalar | Chromium batch |
+|---:|---:|---:|---:|---:|
+| 64 | 0.102 | 0.099 | 0.250 | 0.213 |
+| 512 | 1.487 | 0.965 | 4.000 | 1.300 |
+| 1024 | 4.074 | 1.956 | 13.800 | 2.700 |
+
+The small native case was close to a tie. Timings vary with machine
+load, joint connectivity and the number of contact rules. No threshold
+or automatic batching policy is built into the SDK.
+
 ### Assemble and cast stored convex pieces
 
 ```blood

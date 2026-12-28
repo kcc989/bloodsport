@@ -27,6 +27,15 @@ impl Rules {
         let t = token(h);
         self.0.retain(|&(a, b), _| a != t && b != t);
     }
+    pub(super) fn retain_live(&mut self, shapes: &ColliderSet) {
+        let live = |t: u64| {
+            shapes.contains(ColliderHandle::from_raw_parts(
+                (t as u32).wrapping_sub(1),
+                (t >> 32) as u32,
+            ))
+        };
+        self.0.retain(|&(a, b), _| live(a) && live(b));
+    }
     pub(super) fn valid(&self, shapes: &ColliderSet) -> bool {
         let resolve = |t: u64| {
             shapes.get(ColliderHandle::from_raw_parts(

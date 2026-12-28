@@ -1,0 +1,98 @@
+namespace drop_demo
+
+priv fn tile_shape(w:physics.World) -> physics.ShapeResource needs { physics.Solver } fails { std.NotFound } {
+    w.store_shape(.Box { half:physics.Vector { x:0.8,y:0.25,z:0.8 } }).get()?
+}
+
+priv fn tiles(w:physics.World,resource:physics.ShapeResource,n:u32) -> Vec<physics.Body> needs { physics.Solver } fails { std.NotFound } {
+    let batch = Vec.with_capacity<physics.Body>(n.to_u64())
+    for i in 0u32..n {
+        batch.push(w.add(physics.Description { motion:.Fixed,shape:.Shared { resource },
+            position:physics.Vector { x:2.0*i.to_f32() },membership:1 }).get()?)
+    }
+    move batch
+}
+
+priv fn retire(w:physics.World,bodies:[physics.Body],mode:u32) -> bool needs { physics.Solver } {
+    if mode==1 { return w.remove_bodies(bodies) }
+    for i in 0u64..bodies.len() {
+        if !w.remove(bodies[i]) { return false }
+    }
+    true
+}
+
+// Full application cycle includes authoring shared tiles, attaching constraints
+// and pair overrides, removing the fixed endpoints and querying the gap.
+priv fn measure_tiles(w:physics.World,n:u32,mode:u32) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let resource = tile_shape(w)?
+    let bodies = tiles(w,resource,n)?
+    for i in 0u64..bodies.len() {
+        let probe = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.2 },
+            position:physics.Vector { x:2.0*i.to_f32(),y:2.0 },membership:2 }).get()?
+        let c = w.collider_at(probe,0).get()?
+        let tile = bodies[i]
+        let _ = w.attach_rope(tile,probe,physics.RopeJoint { maximum_length:3.0 }).get()?
+        if !w.set_contact_rule(w.collider_at(tile,0).get()?,c,physics.ContactRule { friction:0.3,restitution:0.0 }) { return false }
+    }
+    if !retire(w,bodies,mode) || w.joint_at(0) is .Some || !w.release_shape(resource) { return false }
+    w.overlap_ball(physics.Vector {},0.5,1).get()?.len()==0
+}
+
+@export("stream_cycle")
+pub fn stream_cycle(n:u32,mode:u32) -> u32 {
+    if n==0 || n>4096 || mode>1 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let ok = try { measure_tiles(w,n,mode)? } catch { _ => false }
+            if w.close() && ok { 1u32 } else { 0u32 }
+        } catch { _ => 0u32 }
+    }
+}
+
+priv fn stream(w:physics.World,mode:u32,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let resource = tile_shape(w)?
+    let sensor = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.2 },sensor:true,membership:2 }).get()?
+    let bodies = tiles(w,resource,17)?
+    if !w.step(1.0/60.0,1) || w.events().len()!=1 { return 2 }
+    for i in 0u64..32u64 {
+        let old = w.collider_at(bodies[0],0).get()?
+        let ray = w.ray(physics.Vector { y:2.0 },physics.Vector { y:-1.0 },5.0,1).get()?
+        if ray.collider!=old || !retire(w,bodies,mode) { return 3 }
+        if w.ray(physics.Vector { y:2.0 },physics.Vector { y:-1.0 },5.0,1) is .Some ||
+            w.overlap_ball(physics.Vector {},0.3,1).get()?.len()!=0 ||
+            w.sweep_ball(physics.Vector { y:2.0 },0.1,physics.Vector { y:-4.0 },1).get()?.len()!=0 ||
+            w.contact_graph(physics.GraphQuery {}).get()?.total!=0 || w.position(bodies[0]) is .Some { return 4 }
+        bodies=tiles(w,resource,17)?
+        let now = w.collider_at(bodies[0],0).get()?
+        let hits = w.sweep_ball(physics.Vector { y:2.0 },0.1,physics.Vector { y:-4.0 },1).get()?
+        let overlap = w.overlap_ball(physics.Vector {},0.3,1).get()?
+        if old==now || w.collider_mass(old) is .Some || hits.len()!=1 || hits[0].collider!=now ||
+            overlap.len()!=1 || overlap[0]!=bodies[0] || !w.step(1.0/60.0,1) { return 5 }
+        let events = w.events()
+        if events.len()!=2 || w.contact_graph(physics.GraphQuery {}).get()?.total!=1 { return 6 }
+        for j in 0u64..2u64 {
+            let e = events[j]
+            let endpoint = if e.first==sensor { e.right } else { e.left }
+            if !e.sensor || (e.began && (endpoint!=now || e.removed)) ||
+                (!e.began && (endpoint!=old || !e.removed)) { return 7 }
+            rows[4*i+j]=if e.began { 1.0 } else { -1.0 }
+        }
+        rows[4*i+2]=ray.distance
+        rows[4*i+3]=hits[0].distance
+    }
+    if !w.release_shape(resource) || !retire(w,bodies,mode) { return 8 }
+    1
+}
+
+@export("stream_trace")
+pub fn stream_trace(mode:u32,mut rows:[f32]) -> u32 {
+    if mode>1 || rows.len()!=128 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let code = try { stream(w,mode,mut rows)? } catch { _ => 12u32 }
+            if w.close() { code } else { 0u32 }
+        } catch { _ => 0u32 }
+    }
+}
