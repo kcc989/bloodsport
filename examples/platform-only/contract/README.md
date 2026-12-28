@@ -5,7 +5,7 @@ packages the committed revision, installs and audits only
 `platform_native` and `platform_web` with dependencies, and builds the
 [standalone Blood consumer](app/main.blood) and the [browser probe](index.html)
 outside the repository workspace. Use Blood 0.0.25 with native and WASM
-toolchains, SDL2 headers, Xvfb, xauth, xwininfo, libXtst, Python Playwright
+toolchains, SDL2 development files (2.0.18+), Xvfb, xauth, xwininfo, libXtst, Python Playwright
 and Chromium. Set CHROMIUM to override /usr/bin/chromium.
 
 ## Installed suite
@@ -27,7 +27,9 @@ To check just the starter, run
 `examples/platform-runner/external/check-installed.sh`. Its integration
 test needs a writable temporary filesystem supporting Linux anonymous
 temporary files. The live app itself needs no save grant. Run
-`./run.sh live` in the staged app or `./run.sh web` and select pulse.cfg.
+`./run.sh live` in the staged app or `./run.sh web` and choose **Use K4**.
+See [Pulse first run](../../platform-runner/external/README.md#first-run)
+for controls and Chromium touch emulation.
 Use `./run.sh record pulse.cfg "$PWD/session.bsic"` for an optional
 new recording and `./run.sh replay pulse.cfg session.bsic` to replay it.
 
@@ -40,6 +42,7 @@ revision line. The launchers clear PYTHONOPTIMIZE so Python checks run.
 | --- | --- | --- |
 | Input | XTest keys on Xvfb, injected text and pointer events, virtual controller hotplug | Playwright keys, text, pointer and wheel, simulated controller |
 | Starter | K4 record and replay, J6 live without an output target, missing SDL driver | K4 download and replay, J6 with both save routes disabled, unavailable FileReader |
+| Mobile and pause | Injected SDL touch, virtual pad removal and Space auto-repeat, resize and refocus | Touch emulation, rotation, simulated pad loss and denial, explicit pause and replay on Linux |
 | Windows and audio | Independent window IDs, dummy audio queue and explicit resume | Independent canvases, listener teardown and AudioWorklet handoff |
 | Local data | Rooted reads, revoke, conflict and replacement cases in private directories | Selected File snapshots, gesture refusal and simulated permission or commit errors |
 | Reload | Delayed reads, stale ticket rejection and SDL surface pixels | Delayed reads, adapter refusal, explicit WebGPU retry and canvas pixels |
@@ -76,14 +79,14 @@ display markers yourself. XTest injects input on the marked display.
 
 ### Reference run
 
-At [main 5005a99](https://github.com/kcc989/bloodsport/commit/5005a994795d1c4e2ec098e2f89913f224eed44b)
-the installed contract passed 70 Blood tests and the embedding and soak
-stages each passed 66 overlapping tests. The standalone starter check
-ran separately against a kit packed at that same revision and passed
-74 tests, including the headless packages. The combined command above
-now includes that check.
+At [main 5293430](https://github.com/kcc989/bloodsport/commit/5293430ec156ef6b2f0819d76158f39929bd029b)
+the full `--installed-all` command passed 70 contract tests, 75 starter
+tests and 67 tests in each embedding stage. The counts overlap. A
+recording downloaded in Chromium touch emulation replayed as two presses
+and two releases through both the native and headless commands. The
+post-build SDK audit passed and the developer's J6 binding stayed intact.
 
-The full soak took 202.5 seconds with Blood 0.0.25, SDL 2.32.4,
+The full soak took 162.2 seconds with Blood 0.0.25, SDL 2.32.4,
 Playwright 1.62.0 and Chromium 156.0.8078.79. Each host ran 6,144 paired
 frames and rejected 512 stale results. Linux drained to nine descriptors
 and one thread. Chromium released 513 of 513 devices and returned to 26
