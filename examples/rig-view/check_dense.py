@@ -6,8 +6,9 @@ from threading import Thread
 import json
 import sys
 
-moving="--moving" in sys.argv
-mode="moving" if moving else "dense"
+pixels="--pixels" in sys.argv
+moving=pixels or "--moving" in sys.argv
+mode="pixels" if pixels else "moving" if moving else "dense"
 
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
@@ -16,6 +17,7 @@ root=Path(__file__).resolve().parents[2]/"target/rig-view"
 server=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(root/"web")))
 Thread(target=server.serve_forever,daemon=True).start()
 rows=[]
+quality=[]
 with sync_playwright() as runner:
     browser=runner.chromium.launch(executable_path="/usr/bin/chromium",args=[
         "--enable-unsafe-webgpu","--enable-features=Vulkan","--use-vulkan=swiftshader",
@@ -36,14 +38,30 @@ with sync_playwright() as runner:
                 for side in range(2):
                     reuse=side^(sample%2)
                     result=page.evaluate("args=>frame(...args)",[count,nearby,sample*.08,reuse])
-                    poses=min(n,120) if moving and reuse else n
+                    fine=result.pop(0) if pixels else nearby
+                    if pixels:
+                        assert fine==(count if not reuse else {50:[50]*4,200:[80,60,0,60],1000:[0]*4}[count][sample])
+                    poses=min(n,120) if moving and (reuse or pixels) else n
                     expected=176+poses*1976+16*n if moving else 64 if reuse else 176+n*1976
                     assert result[0]==expected
-                    rows.append([count,nearby,sample,reuse,poses,*result])
+                    rows.append([count,fine,sample,reuse,poses,*result])
                     path=root/f"{tag}-{reuse}.png"
                     page.screenshot(path=path,clip={"x":0,"y":0,"width":384,"height":216})
                     image=Image.open(path).convert("RGB")
-                    if side:
+                    if pixels:
+                        ref=native
+                        if reuse:
+                            ref=Image.frombytes("RGBA",(384,216),(root/f"{tag}-lod.rgba").read_bytes()).convert("RGB")
+                        assert max(x for _,x in ImageChops.difference(image,ref).getextrema())<=1,tag
+                        if side:
+                            import numpy as np
+                            d=np.abs(np.asarray(first,dtype=int)-np.asarray(image,dtype=int))
+                            changed=int((d.max(axis=2)>16).sum())
+                            assert d.mean()<=1 and changed<=.02*384*216
+                            quality.append([count,sample,round(float(d.mean()),5),changed,int(d.max())])
+                        else:
+                            first=image
+                    elif side:
                         assert image.tobytes()==first.tobytes(),tag
                     else:
                         first=image
@@ -54,7 +72,21 @@ with sync_playwright() as runner:
                 previous=image
             print(tag,"passed",flush=True)
     page.goto(base)
-    if moving:
+    if pixels:
+        page.get_by_text("LOD · 50 fine",exact=False).wait_for()
+        page.get_by_role("button",name="200",exact=True).click()
+        page.get_by_text("LOD · 80 fine",exact=False).wait_for()
+        # Approach the same distance from both sides of the hysteresis band.
+        for distance,fine in [(0.2,60),(.875,0),(.2,0),(0,80)]:
+            page.locator("input").fill(str(distance))
+            page.wait_for_function("!document.querySelector('input').disabled")
+            assert f"LOD · {fine} fine" in page.locator("output").inner_text()
+        page.get_by_text("Disable LOD",exact=True).click()
+        page.get_by_text("Full detail · 200 fine",exact=False).wait_for()
+        page.get_by_text("Next pose",exact=True).click()
+        page.wait_for_function("!document.querySelector('input').disabled")
+        (root/"pixels-quality.json").write_text(json.dumps(quality))
+    elif moving:
         page.get_by_text("Shared poses ·",exact=False).wait_for()
         page.get_by_text("Disable sharing",exact=True).click()
         page.get_by_text("Full update",exact=False).wait_for()
@@ -62,8 +94,9 @@ with sync_playwright() as runner:
         page.get_by_text("Full update",exact=False).wait_for()
         page.locator("input").fill("1")
         page.get_by_text("Camera only",exact=False).wait_for()
-    page.get_by_text("Next pose",exact=True).click()
-    page.get_by_text("Full update",exact=False).wait_for()
+    if not pixels:
+        page.get_by_text("Next pose",exact=True).click()
+        page.get_by_text("Full update",exact=False).wait_for()
     assert not errors and not page.evaluate("window.failure"),errors
     browser.close()
 server.shutdown()

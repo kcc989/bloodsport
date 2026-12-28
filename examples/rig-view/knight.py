@@ -88,7 +88,15 @@ for m in [0, 10, 11, 12, 13, 14]:
                                        target_index_count=len(ix)//6*3, target_error=0.03)
         if mixed:
             assert not lod and np.isin(dest[:count],ix).all()
-            coarse.extend(base + np.searchsorted(np.unique(ix),dest[:count]))
+            # Simplify inside each source primitive and reuse full vertex
+            # rows, so no joint, normal or atlas seam is re-authored.
+            assert part["material"]==0 and count>0 and count%3==0
+            used=np.unique(ix)
+            remapped=np.searchsorted(used,dest[:count])
+            for channel in ("POSITION","NORMAL","TEXCOORD_0","JOINTS_0","WEIGHTS_0"):
+                values=array(attrs[channel])
+                assert np.array_equal(values[used][remapped],values[dest[:count]])
+            coarse.extend(base + remapped)
         else:
             ix = dest[:count]
     used, remap = np.unique(ix, return_inverse=True)

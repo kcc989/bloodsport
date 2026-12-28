@@ -45,8 +45,9 @@ to compare the same frame. The 50-actor case has no duplicate poses.
    passes apply the placements before projection. The same queue ordering,
    [redraw rules](DENSE.md#contract), resize and close requirements apply.
    This adds no GPU allocation or cross-frame pose cache. Use the ordinary
-   path for index LOD splits, smooth lighting, frame morphs, material ranges
+   path for smooth lighting, frame morphs, material ranges
    or translucent strips. Their ordering and addressing remain unchanged.
+   [Camera LOD](PIXELS.md) supports an index split across placements.
 
 ## Comparison
 

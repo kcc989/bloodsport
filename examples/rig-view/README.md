@@ -1,5 +1,7 @@
 # Survey crew
 
+See [camera detail](PIXELS.md) for projected size, hysteresis and full-resolution shadows.
+
 See [shared local poses](MOVING.md) for animated crowds with repeated deformation inputs.
 
 See [camera redraw](DENSE.md) for paused scenes, stage timings and full versus retained submissions.
