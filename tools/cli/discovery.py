@@ -126,6 +126,8 @@ def guide(root, args):
             row["guide"] = path + "/README.md"
         if root == projects.ROOT and flags is not None:
             row["pack_flags"] = flags
+            if name == "gfx":
+                row["host_adapters"] = sorted(kit.sdk.GFX_ADAPTERS)
         rows.append(row)
     if args.package and not rows:
         raise ValueError("unknown workspace package")
