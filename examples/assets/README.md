@@ -1,5 +1,7 @@
 # Static scene and material inspection
 
+For an independent installed SDK client that imports skinned GLB materials, selectively loads resources and samples clips in native and Chromium builds, see the [import guide](import/README.md).
+
 Run `examples/assets/run.sh` after bootstrap with Blood 0.0.25, Python 3,
 curl and sha256sum. This optional native check stages just the assets
 package and Bloodshot. It downloads three public models in four sample variants to temporary storage,

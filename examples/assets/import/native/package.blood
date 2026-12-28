@@ -1,0 +1,1 @@
+Package {name:"importer",entry:"importer.main",caps:[.Fs,.Stdio],deps:[Dep {name:"assets"},Dep {name:"bloodshot"},Dep {name:"reader"}]}

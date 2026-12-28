@@ -1,0 +1,48 @@
+namespace reader
+
+/// The host can defer animation and image transfer independently.
+priv fn inspect(manifest:[u8],surface:[u8],mesh:[u8],clip:[u8],image:[u8],
+    seconds:f32,mut out:[f32]) -> u32 fails { bloodshot.Error,animation.SkinError } {
+    if out.len!=6 { return 0 }
+    let m=assets.read_manifest(manifest)?
+    let info=assets.read_skin_material(surface,m)?
+    out[0]=info.base[0]
+    out[1]=info.metallic
+    out[2]=info.roughness
+    out[3]=if info.has_uv0 { 1.0 } else { 0.0 }
+    if image.len!=0 && !assets.verify_skin_image(info,image) { return 0 }
+    if clip.len==0 {
+        let bind=assets.load_manifest_mesh(m,mesh)?
+        out[4]=bind.positions.len().to_f32()
+        out[5]=0.0
+        return 1
+    }
+    let rig=assets.load_manifest_skin(manifest,mesh,clip)?
+    let meta=assets.skin_metadata(rig)
+    let world:Vec<bloodshot.Transform3D> = Vec.with_capacity(meta.nodes)
+    let palette:Vec<bloodshot.Transform3D> = Vec.with_capacity(meta.joints)
+    let positions:Vec<bloodshot.V3> = Vec.with_capacity(meta.vertices)
+    for i in 0..meta.nodes { world.push(bloodshot.Transform3D {}) }
+    for i in 0..meta.joints { palette.push(bloodshot.Transform3D {}) }
+    for i in 0..meta.vertices { positions.push(bloodshot.v3(0.0,0.0,0.0)) }
+    animation.sample_skin(rig,seconds,mut world.items.slice_mut(0,meta.nodes),
+        mut palette.items.slice_mut(0,meta.joints))?
+    animation.skin_positions(rig.mesh.positions.view_of(),rig.influences.view_of(),palette.view_of(),
+        mut positions.items.slice_mut(0,meta.vertices))?
+    out[4]=meta.vertices.to_f32()
+    let displacement=0.0f32
+    for i in 0..meta.vertices {
+        displacement+=positions[i].sub(rig.mesh.positions[i]).length()
+    }
+    out[5]=displacement/out[4]
+    2
+}
+
+pub fn run(manifest:[u8],surface:[u8],mesh:[u8],clip:[u8],image:[u8],seconds:f32,mut out:[f32]) -> u32 {
+    try { inspect(manifest,surface,mesh,clip,image,seconds,mut out)? } catch { _=>0u32 }
+}
+
+@export("inspect_skin")
+pub fn exported(manifest:[u8],surface:[u8],mesh:[u8],clip:[u8],image:[u8],seconds:f32,mut out:[f32]) -> u32 {
+    run(manifest,surface,mesh,clip,image,seconds,mut out)
+}
