@@ -17,7 +17,7 @@
     "license": "backends/platform-native/BLOODSHOT-LICENSE",
     "verify": "python3 examples/platform-only/tests/verify_files.py",
     "benchmark": "examples/platform-only/check-native.sh, Linux x86-64 cloud guest, Clang 19.1.7 default flags, warm nested path. Mean 6666 ns per pair of a four-byte read and missing sibling over 2000 pairs. Includes validation, openat, stat, read, close and assertions.",
-    "limits": "Linux x86-64 tested. macOS arm64 compile only. Windows unsupported. This measures tiny cached reads, not storage throughput."
+    "limits": "Linux x86-64 tested. macOS arm64 compile only. Windows uses a separate experimental adapter, cross-linked only. This measures tiny cached reads, not storage throughput."
   },
   "gap": "Viewer input is tied to camera, IPC and retained ui.Window. Blood v0.0.25 pkg/ui/package.blood links text, UI and GPU hosts. No independent browser or standalone window implementation in these paths.",
   "blood": "0.0.25",

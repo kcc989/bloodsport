@@ -74,7 +74,7 @@ transient and have no persistent binding in this format.
 | Clock and focus | `std.sys.Clock`, `poll_any` or `poll_entry` for text | rAF, visibility and focus events, performance timestamps |
 | Capture and fullscreen | Check `capture` and `fullscreen` results | Request from a gesture, observe lock change and failure |
 | Controller discovery | `controllers` returns typed status, up to eight slots | Poll while focused, then `controllers(ids)`. Convert status with `platform.controller_result` |
-| Local reads | `AssetFiles` rooted reads on Linux and macOS builds, unsupported on Windows | Explicitly selected File and `readSelected` or `startSelected` |
+| Local reads | `AssetFiles` rooted reads on Linux and macOS builds, [Windows cross-link only](../platform-only/WINDOWS-FILES.md) | Explicitly selected File and `readSelected` or `startSelected` |
 | Profile persistence | Caller-owned binary stdio | Local file selection and Blob download |
 
 A zero count is distinct from Unsupported, Denied or Closed. A short ID
