@@ -256,3 +256,43 @@ test "surface travel subtracts support carry before projecting along the ground"
         assert (result.tangent.x-0.03).abs()<0.0001 && w.close()
     }
 }
+
+test "rest respects new handles, moving ground and intentional motion" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let desc = physics.Description { motion:.Kinematic,position:physics.Vector { y:-0.2 },
+            shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:4.0 } } }
+        let body = w.add(desc).get()?
+        let old = w.collider_at(body,0).get()?
+        let shape = physics.Capsule { radius:0.25,half_segment:0.75 }
+        let s = State { center:physics.Vector { y:1.01 } }
+        let g = Intent { gravity:physics.Vector { y:-9.81 } }
+        assert advance_rest(w,shape,s,g,0.01,0.2,old).get()?.held
+        assert w.set_velocity(body,physics.Vector { x:1.0 })
+        assert !advance_rest(w,shape,s,g,0.01,0.2,old).get()?.held
+        assert w.remove(body)
+        let next = w.add(desc).get()?
+        let fresh = w.collider_at(next,0).get()?
+        assert !advance_rest(w,shape,s,g,0.01,0.2,old).get()?.held
+        assert advance_rest(w,shape,s,g,0.01,0.2,fresh).get()?.held
+        let start = s.clone()
+        start.velocity.y=1.0
+        let lift = advance_rest(w,shape,start,g,0.01,0.2,fresh).get()?
+        assert !lift.held && lift.tick.next.center.y>1.018
+        let push = g.clone()
+        push.acceleration.x=0.001
+        assert !advance_rest(w,shape,s,push,0.01,0.2,fresh).get()?.held
+        let tilt = g.clone()
+        tilt.gravity.x=0.01
+        assert !advance_rest(w,shape,s,tilt,0.01,0.2,fresh).get()?.held
+        let above = State { center:physics.Vector { y:1.11 } }
+        let drop = advance_rest(w,shape,above,g,0.01,0.2,fresh).get()?
+        assert !drop.held && drop.tick.next.velocity.y<0.0
+        let snap = g.clone()
+        snap.snap_limit=.Some(0.15)
+        let landing = advance_rest(w,shape,above,snap,0.01,0.2,fresh).get()?
+        assert !landing.held && landing.tick.snapped>0.09
+        assert advance_rest(w,shape,s,g,0.0,0.2,fresh) is .None
+        assert w.frame()==0 && w.close() && advance_rest(w,shape,s,g,0.01,0.2,fresh) is .None
+    }
+}

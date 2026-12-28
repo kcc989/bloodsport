@@ -1,0 +1,40 @@
+namespace character
+
+pub struct RestFeedback {
+    pub held: bool
+    pub tick: Feedback
+}
+
+priv fn still(v:physics.Vector) -> bool { v.x==0.0 && v.y==0.0 && v.z==0.0 }
+
+priv fn stable(g:physics.Ground, expected:physics.Collider, up:physics.Vector, shape:physics.Capsule) -> bool {
+    let cosine = dot(g.hit.normal,up)
+    let clearance = cosine*g.hit.distance
+    g.hit.collider==expected && still(g.velocity) && g.walkable && cosine>std.f32.cos(shape.slide_angle)
+        && clearance>0.0 && (clearance-shape.offset).abs()<=0.002
+}
+
+/// Try one gravity-free tick at rest on a caller-selected support.
+/// Otherwise return the ordinary advance, including any requested carry.
+pub fn advance_rest(w:physics.World,shape:physics.Capsule,state:State,input:Intent,
+    seconds:f32,reach:f32,expected:physics.Collider) -> Option<RestFeedback> needs { physics.Solver } {
+    try {
+        let u = direction(shape.up).get()?
+        if still(state.velocity) && still(input.acceleration) && still(input.root_delta)
+            && bounded(input.gravity) && dot(input.gravity,u)<0.0 && still(cross(input.gravity,shape.up))
+            && still(input.support_delta) {
+            // A successful stationary query ends at the starting center, so
+            // its probe also validates the original support. Never snap to rest.
+            let quiet = input.clone()
+            quiet.gravity = physics.Vector {}
+            let tick = advance(w,shape.clone(),state.clone(),quiet,seconds,reach).get()?
+            if tick.support==.Walkable && !tick.movement.sliding_down_slope && tick.snapped==0.0
+                && still(tick.movement.displacement)
+                && tick.probe is .Some(end) && stable(end,expected,u,shape) {
+                return .Some(RestFeedback { held:true,tick:move tick })
+            }
+        }
+        let tick = advance(w,shape,state,input,seconds,reach).get()?
+        .Some(RestFeedback { held:false,tick:move tick })
+    } catch { std.NotFound {} => .None }
+}

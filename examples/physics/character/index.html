@@ -48,7 +48,11 @@ output{color:#8ce7d1;font:16px monospace}strong{color:#ffbd79}#feedback{font:16p
 <path d="M300 8V134" stroke="#94afbc" stroke-dasharray="5 4"/>
 <g fill="none" stroke-width="3"><path id="speedPlot" stroke="#8ce7d1"/><path id="turnPlot" stroke="#ffbd79"/></g>
 </svg>
+<footer>
+<label style="max-width:270px">After braking<select id="rest"><option value="0">Continue gravity</option><option value="1">Hold stable support</option></select></label>
 <output id="braking" aria-live="polite"></output>
+</footer>
+<p id="drift"></p>
 </main>
 <script type="module">
 const $=id=>document.getElementById(id),ctx=document.querySelector('canvas').getContext('2d')
@@ -174,15 +178,17 @@ $('stop').onclick=()=>{$('x').value=$('z').value=$('gain').value=0;labels()}
 $('mode').onchange=$('reset').onclick=reset
 for(const el of document.querySelectorAll('input'))el.oninput=labels
 const driveBuffer=app.blood_alloc(1260*4,16)
-function driveTrace(grade,a,f,d,rate){
-  if(!driveBuffer||app.drive_trace(grade,a,f,d,rate*Math.PI/180,driveBuffer,1260)!==180)
+function driveTrace(grade,a,f,d,rate,hold=0){
+  if(!driveBuffer||app.drive_policy(grade,hold,a,f,d,rate*Math.PI/180,driveBuffer,1260)!==180)
     throw Error('Drive trace failed')
   return new Float32Array(app.memory.buffer,driveBuffer,1260).slice()
 }
 function braking(){
   for(const [key,unit] of [['accel',' m/s²'],['friction',' m/s²'],['drag',' /s'],['rate','°/s']])
     $(key+'Val').textContent=$(key).value+unit
-  const data=driveTrace(...['grade','accel','friction','drag','rate'].map(id=>+$(id).value))
+  const settings=['grade','accel','friction','drag','rate'].map(id=>+$(id).value)
+  const gravity=driveTrace(...settings),hold=driveTrace(...settings,1)
+  const data=+$('rest').value?hold:gravity
   const frames=Array.from({length:180},(_,i)=>data.subarray(i*7,i*7+7))
   const stop=frames.findIndex((r,i)=>i>=60&&Math.abs(r[2])<1e-5)
   const turn=frames.findIndex((r,i)=>i>=60&&Math.abs(r[3])<1e-5)
@@ -190,13 +196,19 @@ function braking(){
   $('speedPlot').setAttribute('d',path(r=>r[2]/2))
   $('turnPlot').setAttribute('d',path(r=>Math.atan2(-r[4],r[3])*2/Math.PI))
   const distance=frames[stop][5]
+  const drift=rows=>((rows[179*7+5]-rows[stop*7+5])*1000).toFixed(2)
+  $('drift').textContent='Travel after braking with gravity '+drift(gravity)+' mm · With hold '+drift(hold)+' mm. The hold skips gravity only on stationary, walkable ground after drive velocity reaches zero.'
   $('braking').textContent='Stop '+distance.toFixed(3)+' m in '+((stop-59)/60).toFixed(3)+' s · Turn '+((turn-59)/60).toFixed(3)+' s · Post-stop travel '+((frames[179][5]-distance)*1000).toFixed(2)+' mm'
 }
-for(const id of ['grade','accel','friction','drag','rate'])$(id).oninput=braking
+for(const id of ['grade','accel','friction','drag','rate','rest'])$(id).oninput=braking
 braking()
 if(location.search==='?test'){
   const ref=await(await fetch('trace.json')).json()
+  if(!app.rest_check(driveBuffer,12)||!new Float32Array(app.memory.buffer,driveBuffer,12).every((v,i)=>Math.abs(v-ref.rest[i])<1e-6))
+    throw Error('Support replay mismatch')
   for(const trace of ref.drives){
+    const held=driveTrace(...trace.args,1)
+    if(!held.every((v,i)=>Math.abs(v-trace.held[i])<1e-4))throw Error('Rest mismatch '+trace.args)
     const data=driveTrace(...trace.args)
     if(!data.every((v,i)=>Math.abs(v-trace.data[i])<1e-4))throw Error('Drive mismatch '+trace.args)
   }

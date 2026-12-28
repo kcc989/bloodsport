@@ -1,8 +1,9 @@
 namespace motion_demo
 
-priv fn measure_drive(w:physics.World,slope:u32,accel:f32,friction:f32,drag:f32,rate:f32,mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn measure_drive(w:physics.World,slope:u32,hold:u32,accel:f32,friction:f32,drag:f32,rate:f32,mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
     let initial = [0.0f32;24]
     if !course(w,if slope==1 { 2u32 } else { 7u32 },mut initial)? { return false }
+    let track = w.collider_at(w.body_at(0).get()?,0).get()?
     let state = character.State { center:physics.Vector { y:initial[1] } }
     let shape = physics.Capsule { radius:0.25,half_segment:0.75,snap:0.2 }
     let forward = physics.Vector { x:1.0 }
@@ -12,11 +13,17 @@ priv fn measure_drive(w:physics.World,slope:u32,accel:f32,friction:f32,drag:f32,
     let dt = 1.0f32/60.0
     let distance = 0.0f32
     for i in 0u64..180u64 {
+        let resting = i>=60 && state.velocity.x==0.0
         let target = if i<60 { 2.0f32 } else { 0.0f32 }
         state.velocity = character.axis_velocity(state.velocity,forward,shape.up,target,0.0,response,lateral,dt).get()?
         let desired = if i<60 { forward.clone() } else { physics.Vector { z:-1.0 } }
         facing = character.turn(facing,desired,shape.up,rate,dt).get()?
-        let tick = character.advance(w,shape.clone(),state,character.Intent { snap_limit:.Some(0.1),gravity:physics.Vector { y:-9.81 } },dt,0.25).get()?
+        let intent = character.Intent { snap_limit:.Some(0.1),gravity:physics.Vector { y:-9.81 } }
+        let tick = if hold==1 && resting {
+            character.advance_rest(w,shape.clone(),state,intent,dt,0.25,track).get()?.tick
+        } else {
+            character.advance(w,shape.clone(),state,intent,dt,0.25).get()?
+        }
         let surface = tick.surface_motion(shape.up,physics.Vector {}).get()?
         if tick.support!=.Walkable || !w.step(dt,1) { return false }
         let d = surface.tangent
@@ -36,11 +43,16 @@ priv fn measure_drive(w:physics.World,slope:u32,accel:f32,friction:f32,drag:f32,
 
 @export("drive_trace")
 pub fn drive_trace(slope:u32,accel:f32,friction:f32,drag:f32,rate:f32,mut rows:[f32]) -> u32 {
-    if rows.len()!=1260 || slope>1 || !(accel>=1.0 && accel<=10.0 && friction>=2.0 && friction<=10.0 && drag>=0.0 && drag<=3.0 && rate>=0.8 && rate<=6.3) { return 0 }
+    drive_policy(slope,0,accel,friction,drag,rate,mut rows)
+}
+
+@export("drive_policy")
+pub fn drive_policy(slope:u32,hold:u32,accel:f32,friction:f32,drag:f32,rate:f32,mut rows:[f32]) -> u32 {
+    if rows.len()!=1260 || slope>1 || hold>1 || !(accel>=1.0 && accel<=10.0 && friction>=2.0 && friction<=10.0 && drag>=0.0 && drag<=3.0 && rate>=0.8 && rate<=6.3) { return 0 }
     provide { physics.Solver } {
         try {
             let w = physics.World.create(physics.Vector {}).get()?
-            let ok = try { measure_drive(w,slope,accel,friction,drag,rate,mut rows)? } catch { _ => false }
+            let ok = try { measure_drive(w,slope,hold,accel,friction,drag,rate,mut rows)? } catch { _ => false }
             if !w.close() || !ok { return 0 }
             180u32
         } catch { _ => 0u32 }
