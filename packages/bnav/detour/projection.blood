@@ -9,7 +9,7 @@ pub struct QueryFilter {
     pub area_costs: [f32; 64] = [1.0; 64]
 }
 
-priv fn pass_filter(filter: QueryFilter, p: GroundPoly) -> bool {
+priv fn pass_filter(filter: QueryFilter, p: Poly) -> bool {
     (p.flags & filter.include_flags) != 0 && (p.flags & filter.exclude_flags) == 0
 }
 
@@ -89,9 +89,9 @@ priv fn triangle_height(p: Pos, a: Pos, b: Pos, c: Pos) -> Option<f32> {
     .None
 }
 
-priv fn vertex(tile: Tile, poly: GroundPoly, i: u64) -> Pos { tile.verts[poly.verts[i].to_u64()] }
+priv fn vertex(tile: Tile, poly: Poly, i: u64) -> Pos { tile.verts[poly.verts[i].to_u64()] }
 
-priv fn inside_poly(tile: Tile, poly: GroundPoly, p: Pos) -> bool {
+priv fn inside_poly(tile: Tile, poly: Poly, p: Pos) -> bool {
     let inside = false
     let b = vertex(tile, poly, poly.count - 1)
     for i in 0..poly.count {
@@ -104,7 +104,7 @@ priv fn inside_poly(tile: Tile, poly: GroundPoly, p: Pos) -> bool {
     inside
 }
 
-priv fn nearest_edge(tile: Tile, poly: GroundPoly, p: Pos) -> Pos {
+priv fn nearest_edge(tile: Tile, poly: Poly, p: Pos) -> Pos {
     let best = std.f32.MAX
     let closest = p
     for i in 0..poly.count {
@@ -119,22 +119,56 @@ priv fn nearest_edge(tile: Tile, poly: GroundPoly, p: Pos) -> Pos {
     closest
 }
 
-// Detour's fallback detail mesh is a fan from vertex zero.
-priv fn surface_height(tile: Tile, poly: GroundPoly, p: Pos) -> f32 {
-    let a = vertex(tile, poly, 0)
-    for i in 2..poly.count {
-        let b = vertex(tile, poly, i - 1)
-        let c = vertex(tile, poly, i)
-        if triangle_height(p, a, b, c) is .Some(y) { return y }
-    }
-    nearest_edge(tile, poly, p).y
+priv fn detail_vertex(tile: Tile, poly: Poly, i: u64) -> Pos {
+    if i < poly.count { vertex(tile, poly, i) } else { tile.detail_verts[poly.detail.vert_base + i - poly.count] }
 }
 
-priv fn project_poly(tile: Tile, poly: GroundPoly, p: Pos) -> (Pos, bool) {
+priv fn surface_height(tile: Tile, poly: Poly, p: Pos) -> f32 {
+    for i in poly.detail.tri_base..poly.detail.tri_base + poly.detail.tri_count {
+        let t = tile.detail_tris[i]
+        let a = detail_vertex(tile, poly, t[0].to_u64())
+        let b = detail_vertex(tile, poly, t[1].to_u64())
+        let c = detail_vertex(tile, poly, t[2].to_u64())
+        if triangle_height(p, a, b, c) is .Some(y) { return y }
+    }
+    nearest_detail_edge(tile, poly, p, false).y
+}
+
+// The outline follows the detail vertices, so it can bend in height between two corners.
+priv fn nearest_detail_edge(tile: Tile, poly: Poly, p: Pos, outline: bool) -> Pos {
+    let best = std.f32.MAX
+    let closest = p
+    for i in poly.detail.tri_base..poly.detail.tri_base + poly.detail.tri_count {
+        let t = tile.detail_tris[i]
+        if outline && (t[3] & 21) == 0 { continue }
+        let j = 2u64
+        for k in 0..3 {
+            let on_outline = (t[3].to_u64() >> (j * 2)) & 1 != 0
+            if on_outline || (!outline && t[j] >= t[k]) {
+                let a = detail_vertex(tile, poly, t[j].to_u64())
+                let b = detail_vertex(tile, poly, t[k].to_u64())
+                let dt = segment_distance(p, a, b)
+                if dt.0 < best {
+                    best = dt.0
+                    closest = a.lerp(b, dt.1)
+                }
+            }
+            j = k
+        }
+    }
+    closest
+}
+
+priv fn project_poly(tile: Tile, poly: Poly, p: Pos) -> (Pos, bool) {
+    if is_jump(poly) {
+        let a = vertex(tile, poly, 0)
+        let b = vertex(tile, poly, 1)
+        return (a.lerp(b, segment_distance(p, a, b).1), false)
+    }
     if inside_poly(tile, poly, p) {
         return (Pos { y: surface_height(tile, poly, p), ..p }, true)
     }
-    (nearest_edge(tile, poly, p), false)
+    (nearest_detail_edge(tile, poly, p, true), false)
 }
 
 priv fn clamp_to_boundary(mesh: NavMesh, id: PolyRef, p: Pos) -> Pos {
@@ -149,7 +183,7 @@ pub fn NavMesh.poly_height(mesh: NavMesh, id: PolyRef, p: Pos) -> Option<f32> {
     if !valid_pos(p) || !mesh.is_valid(id) { return .None }
     let tile = mesh.tiles[id.tile.to_u64()].data
     let poly = tile.polys[id.index()]
-    if !inside_poly(tile, poly, p) { return .None }
+    if is_jump(poly) || !inside_poly(tile, poly, p) { return .None }
     .Some(surface_height(tile, poly, p))
 }
 
@@ -201,7 +235,7 @@ pub fn NavMesh.query_polygons(mesh: NavMesh, center: Pos, half_extents: Pos, fil
     let box = Bounds { min: center.sub(half_extents), max: center.add(half_extents) }
     for slot in overlapping_slots(mesh, box) {
         let item = mesh.tiles[slot]
-        for i in 0..item.data.polys.len() {
+        for i in 0..item.data.ground {
             let poly = item.data.polys[i]
             if pass_filter(filter, poly) && bounds_overlap(poly.bounds, box) {
                 result.push(poly_id(slot, item.salt, i))
@@ -211,6 +245,14 @@ pub fn NavMesh.query_polygons(mesh: NavMesh, center: Pos, half_extents: Pos, fil
     result
 }
 
+// Prefer a surface directly under or over the point if it is within climbing height.
+priv fn snap_cost(tile: Tile, center: Pos, hit: (Pos, bool)) -> f32 {
+    let diff = center.sub(hit.0)
+    if !hit.1 { return diff.dot(diff) }
+    let dy = (diff.y.abs() - tile.climb).max(0.0)
+    dy * dy
+}
+
 /// Find a walkable polygon near a point. Extents are half sizes, not a snap distance.
 pub fn NavMesh.nearest(mesh: NavMesh, center: Pos, half_extents: Pos, filter: QueryFilter) -> Option<NavPoint> {
     let best = std.f32.MAX
@@ -218,13 +260,7 @@ pub fn NavMesh.nearest(mesh: NavMesh, center: Pos, half_extents: Pos, filter: Qu
     for id in mesh.query_polygons(center, half_extents, filter) {
         let tile = mesh.tiles[id.tile.to_u64()].data
         let hit = project_poly(tile, tile.polys[id.index()], center)
-        let diff = center.sub(hit.0)
-        let d = if hit.1 {
-            let dy = (diff.y.abs() - tile.climb).max(0.0)
-            dy * dy
-        } else {
-            diff.dot(diff)
-        }
+        let d = snap_cost(tile, center, hit)
         if d < best {
             best = d
             nearest = .Some(NavPoint { poly: id, pos: hit.0 })

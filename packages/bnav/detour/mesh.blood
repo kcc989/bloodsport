@@ -33,7 +33,8 @@ priv struct Link {
     hi: u8 = 255
 }
 
-priv struct GroundPoly {
+// A jump link is a polygon with two vertices, stored after the ground polygons.
+priv struct Poly {
     verts: [u16; 6] = [0; 6]
     neighbors: [u16; 6] = [0; 6]
     count: u64
@@ -41,6 +42,7 @@ priv struct GroundPoly {
     area: u8
     reg: i32
     bounds: Bounds
+    detail: DetailPart = DetailPart { vert_base: 0, tri_base: 0, tri_count: 0 }
     links: Vec<Link> = []
 }
 
@@ -49,18 +51,26 @@ pub struct Tile {
     priv bounds: Bounds
     priv climb: f32
     priv verts: Vec<Pos> = []
-    priv polys: Vec<GroundPoly> = []
+    priv polys: Vec<Poly> = []
+    priv ground: u64 = 0
+    priv detail_verts: Vec<Pos> = []
+    priv detail_tris: Vec<[u8; 4]> = []
+    // The heights that a jump link can start from.
+    priv low: f32 = 0.0
+    priv high: f32 = 0.0
+    priv jumps: Vec<TileJump> = []
 }
 
 pub fn Tile.bounds(tile: Tile) -> Bounds { tile.bounds }
 
 pub fn Tile.vertices(tile: Tile) -> [Pos] { tile.verts.view_of() }
 
-pub fn Tile.poly_count(tile: Tile) -> u64 { tile.polys.len() }
+/// Ground polygons. Jump links are not included.
+pub fn Tile.poly_count(tile: Tile) -> u64 { tile.ground }
 
 /// Vertex indices in winding order, or None for an invalid index.
 pub fn Tile.poly_vertices(tile: Tile, index: u64) -> Option<[u16]> from { tile } {
-    if index >= tile.polys.len() { return .None }
+    if index >= tile.ground { return .None }
     let n = tile.polys[index].count
     .Some(tile.polys[index].verts[0..n])
 }
@@ -68,7 +78,7 @@ pub fn Tile.poly_vertices(tile: Tile, index: u64) -> Option<[u16]> from { tile }
 /// Detour's edge codes parallel the vertex indices. Zero marks a wall, a positive
 /// number is the local polygon index plus one, and bit 15 marks a tile portal.
 pub fn Tile.poly_neighbors(tile: Tile, index: u64) -> Option<[u16]> from { tile } {
-    if index >= tile.polys.len() { return .None }
+    if index >= tile.ground { return .None }
     let n = tile.polys[index].count
     .Some(tile.polys[index].neighbors[0..n])
 }
@@ -82,7 +92,7 @@ pub struct PolyInfo {
 }
 
 pub fn Tile.poly_info(tile: Tile, index: u64) -> Option<PolyInfo> {
-    if index >= tile.polys.len() { return .None }
+    if index >= tile.ground { return .None }
     let p = tile.polys[index]
     .Some(PolyInfo { area: p.area, region_id: p.reg, flags: p.flags })
 }
@@ -104,6 +114,7 @@ pub struct NavMesh {
     priv poly_count: u64 = 0
 }
 
+/// All polygons, including jump links.
 pub fn NavMesh.poly_count(mesh: NavMesh) -> u64 { mesh.poly_count }
 
 pub fn NavMesh.tile_count(mesh: NavMesh) -> u64 { mesh.locations.len() }
@@ -113,6 +124,7 @@ pub fn NavMesh.tile(mesh: NavMesh, coord: TileCoord) -> Option<view Tile> {
     .Some(mesh.tiles[slot].data)
 }
 
+/// The reference of a ground polygon. A jump link follows the ground polygons of its tile.
 pub fn NavMesh.poly_ref(mesh: NavMesh, coord: TileCoord, index: u64) -> Option<PolyRef> {
     let .Some(slot) = mesh.locations.lookup(coord) else { return .None }
     let item = mesh.tiles[slot]
@@ -134,7 +146,8 @@ pub fn NavMesh.tile_coord(mesh: NavMesh, id: PolyRef) -> Option<TileCoord> {
 
 pub fn NavMesh.poly_info(mesh: NavMesh, id: PolyRef) -> Option<PolyInfo> {
     if !mesh.is_valid(id) { return .None }
-    mesh.tiles[id.tile.to_u64()].data.poly_info(id.index())
+    let p = poly_at(mesh, id)
+    .Some(PolyInfo { area: p.area, region_id: p.reg, flags: p.flags })
 }
 
 pub fn NavMesh.set_poly_flags(mut mesh: NavMesh, id: PolyRef, flags: u16) -> bool {
@@ -149,7 +162,7 @@ pub fn NavMesh.set_poly_area(mut mesh: NavMesh, id: PolyRef, area: u8) -> bool {
     true
 }
 
-priv fn ground_poly(mesh: NavMesh, id: PolyRef) -> view GroundPoly from { mesh } {
+priv fn poly_at(mesh: NavMesh, id: PolyRef) -> view Poly from { mesh } {
     let slot = id.tile.to_u64()
     let index = id.index()
     mesh.tiles[slot].data.polys[index]
@@ -169,7 +182,7 @@ priv fn make_tile(src: PolyMesh, bounds: Bounds, config: BuildConfig) -> Tile fa
         let n = p.verts.len()
         if n < 3 || n > 6 || n != p.neighbors.len() || p.verts[0] >= tile.verts.len() { fail .InvalidMesh }
         let first = tile.verts[p.verts[0]]
-        let poly = GroundPoly {
+        let poly = Poly {
             count: n, area: p.area, reg: p.reg, bounds: Bounds { min: first, max: first }
         }
         for j in 0..n {
@@ -188,7 +201,98 @@ priv fn make_tile(src: PolyMesh, bounds: Bounds, config: BuildConfig) -> Tile fa
         }
         tile.polys.push(move poly)
     }
+    finish_ground(mut tile)
     tile
+}
+
+// Without a detail mesh each polygon is a fan from vertex zero, as in Detour.
+priv fn finish_ground(mut tile: Tile) {
+    tile.ground = tile.polys.len()
+    tile.low = std.f32.MAX
+    tile.high = -std.f32.MAX
+    for v in tile.verts {
+        tile.low = tile.low.min(v.y)
+        tile.high = tile.high.max(v.y)
+    }
+    for p in mut tile.polys {
+        p.detail = DetailPart { vert_base: 0, tri_base: tile.detail_tris.len(), tri_count: p.count - 2 }
+        for j in 2..p.count {
+            let flags = 4u8
+            if j == 2 { flags |= 1 }
+            if j + 1 == p.count { flags |= 16 }
+            tile.detail_tris.push([0, (j - 1).to_u8(), j.to_u8(), flags])
+        }
+    }
+}
+
+priv fn attach_detail(mut tile: Tile, move detail: DetailMesh) {
+    for i in 0..tile.ground { tile.polys[i].detail = detail.parts[i] }
+    tile.low = detail.low
+    tile.high = detail.high
+    tile.detail_verts = move detail.verts
+    tile.detail_tris = move detail.tris
+}
+
+/// Make a tile from convex polygons that all have the same number of sides. Vertices
+/// that two polygons share connect them. Each polygon must wind clockwise in XZ, with
+/// Z up on the page, and at most two polygons can share an edge.
+pub fn Tile.from_polygons(verts: [Pos], sides: u64, indices: [u16], flags: [u16], bounds: Bounds, climb: f32)
+        -> Tile fails { BuildError } {
+    if sides < 3 || sides > 6 || flags.is_empty() || indices.len() != flags.len() * sides { fail .InvalidMesh }
+    if verts.len() >= 0xffff || flags.len() >= 0x8000 { fail .LimitExceeded }
+    if !climb.is_finite() || climb < 0.0 || !valid_pos(bounds.min) || !valid_pos(bounds.max) { fail .InvalidGeometry }
+    let tile = Tile { bounds, climb }
+    for v in verts {
+        if !valid_pos(v) { fail .InvalidGeometry }
+        tile.verts.push(v)
+    }
+    // Edges that leave a vertex form a list. An edge number is polygon times sides plus side.
+    let first = Vec.filled(verts.len(), NO_NODE)
+    let next = Vec.filled(indices.len(), NO_NODE)
+    for i in 0..flags.len() {
+        for j in 0..sides {
+            if indices[i * sides + j].to_u64() >= verts.len() { fail .InvalidMesh }
+        }
+        let start = verts[indices[i * sides].to_u64()]
+        let poly = Poly { count: sides, flags: flags[i], area: 0, reg: 0, bounds: Bounds { min: start, max: start } }
+        for j in 0..sides {
+            let edge = i * sides + j
+            let a = indices[edge].to_u64()
+            let b = indices[i * sides + (j + 1) % sides].to_u64()
+            let c = indices[i * sides + (j + 2) % sides].to_u64()
+            if !turns_right(verts[a], verts[b], verts[c]) { fail .InvalidMesh }
+            poly.verts[j] = a.to_u16()
+            include_point(mut poly.bounds, verts[a])
+            if edge_between(indices, next, first[a], sides, b) != NO_NODE { fail .InvalidMesh }
+            let other = edge_between(indices, next, first[b], sides, a)
+            if other != NO_NODE {
+                if other / sides == i { fail .InvalidMesh }
+                poly.neighbors[j] = (other / sides + 1).to_u16()
+                tile.polys[other / sides].neighbors[other % sides] = (i + 1).to_u16()
+            }
+            next[edge] = first[a]
+            first[a] = edge
+        }
+        tile.polys.push(move poly)
+    }
+    finish_ground(mut tile)
+    tile
+}
+
+priv fn turns_right(a: Pos, b: Pos, c: Pos) -> bool {
+    let x = a.x.to_f64()
+    let z = a.z.to_f64()
+    (b.z.to_f64() - z) * (c.x.to_f64() - x) > (b.x.to_f64() - x) * (c.z.to_f64() - z)
+}
+
+priv fn edge_between(indices: [u16], next: [u64], first: u64, sides: u64, to: u64) -> u64 {
+    let edge = first
+    while edge != NO_NODE {
+        let end = if edge % sides + 1 == sides { edge + 1 - sides } else { edge + 1 }
+        if indices[end].to_u64() == to { return edge }
+        edge = next[edge]
+    }
+    NO_NODE
 }
 
 priv fn connect_internal(mut tile: Tile, slot: u64, salt: u32) {
@@ -209,11 +313,13 @@ pub fn NavMesh.from_tile(move tile: Tile) -> NavMesh {
     let size = tile.bounds.max.sub(tile.bounds.min)
     let mesh = NavMesh {
         origin: tile.bounds.min, tile_width: size.x, tile_depth: size.z,
-        locations: Map.new(), poly_count: tile.poly_count()
+        locations: Map.new(), poly_count: tile.polys.len()
     }
     let coord = TileCoord {}
     connect_internal(mut tile, 0, 1)
     mesh.tiles.push(TileSlot { coord, salt: 1, data: move tile })
     mesh.locations.insert(coord, 0)
+    connect_jump_starts(mut mesh, 0)
+    connect_jump_ends(mut mesh, 0, 0, 0xff)
     mesh
 }

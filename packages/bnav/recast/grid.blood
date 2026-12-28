@@ -21,6 +21,9 @@ priv fn validate_config(c: BuildConfig) fails { BuildError } {
        !c.max_simplification_error.is_finite() || c.max_simplification_error < 0.0 ||
        c.max_simplification_error > 65535.0 ||
        c.max_verts_per_poly < 3 || c.max_verts_per_poly > 6 ||
+       !c.detail_sample_distance.is_finite() || c.detail_sample_distance < 0.0 ||
+       (c.detail_sample_distance > 0.0 && c.detail_sample_distance < 0.9 * c.cell_size) ||
+       !c.detail_max_error.is_finite() || c.detail_max_error < 0.0 ||
        c.border_size < 0 || c.border_size > 32767 {
         fail .InvalidConfig
     }

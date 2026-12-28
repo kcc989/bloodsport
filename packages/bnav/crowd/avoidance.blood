@@ -1,0 +1,213 @@
+// Modified port of DetourObstacleAvoidance.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+/// Another agent, seen from above. Desired is the velocity it wants.
+@derive(Copy, Show)
+pub struct Neighbor {
+    pub pos: Pos
+    pub velocity: Pos
+    pub desired: Pos
+    pub radius: f32
+}
+
+/// A wall blocks both sides at a distance. An agent that touches the wall can only leave on
+/// one side. For a wall that runs toward +Z, that is the +X side.
+@derive(Copy, Show)
+pub struct Wall {
+    pub a: Pos
+    pub b: Pos
+}
+
+/// Larger weights make a rule more important. Horizon is how far to look ahead, in seconds.
+@derive(Copy, Show)
+pub struct AvoidanceConfig {
+    pub desired_bias: f32 = 0.4
+    pub desired_weight: f32 = 2.0
+    pub current_weight: f32 = 0.75
+    pub side_weight: f32 = 0.75
+    pub impact_weight: f32 = 2.5
+    pub horizon: f32 = 2.5
+}
+
+@derive(Copy)
+priv struct Disc {
+    agent: Neighbor
+    toward: Pos
+    side: Pos
+}
+
+/// Reusable storage for avoidance. Use one for each thread.
+pub struct Avoidance {
+    priv discs: Vec<Disc> = []
+    priv walls: Vec<(Wall, bool)> = []
+    priv pattern: Vec<(f32, f32)> = []
+}
+
+// The sampling pattern has two rings of seven points. These are the cosine and sine of
+// one seventh and one fourteenth of a turn. Fixed values give the same result on all systems.
+priv const SEVENTH: (f32, f32) = (0.623489738, 0.781831503)
+priv const FOURTEENTH: (f32, f32) = (0.90096885, 0.433883756)
+priv const RING_SIZE: u64 = 7
+priv const SAMPLE_DEPTH: u64 = 5
+
+priv fn flat_length(a: Pos) -> f32 { dot_xz(a, a).sqrt() }
+
+priv fn sweep_discs(p: Pos, radius: f32, v: Pos, other: Neighbor) -> Option<(f32, f32)> {
+    let s = other.pos.sub(p)
+    let r = radius + other.radius
+    let c = dot_xz(s, s) - r * r
+    let a = dot_xz(v, v)
+    if a < 0.0001 { return .None }
+    let b = dot_xz(v, s)
+    let d = b * b - a * c
+    if d < 0.0 { return .None }
+    a = 1.0 / a
+    let root = d.sqrt()
+    .Some(((b - root) * a, (b + root) * a))
+}
+
+priv fn hit_wall(p: Pos, v: Pos, wall: Wall) -> Option<f32> {
+    let along = wall.b.sub(wall.a)
+    let w = p.sub(wall.a)
+    let d = perp_xz(v, along)
+    if d.abs() < 1e-6 { return .None }
+    d = 1.0 / d
+    let t = perp_xz(along, w) * d
+    if t < 0.0 || t > 1.0 { return .None }
+    let s = perp_xz(v, w) * d
+    if s < 0.0 || s > 1.0 { return .None }
+    .Some(t)
+}
+
+@derive(Copy)
+priv struct Mover {
+    pos: Pos
+    radius: f32
+    velocity: Pos
+    desired: Pos
+    inverse_speed: f32
+}
+
+// The penalty of a velocity, or the limit if the velocity cannot be better.
+priv fn velocity_penalty(a: Avoidance, m: Mover, v: Pos, config: AvoidanceConfig, limit: f32) -> f32 {
+    let desired = config.desired_weight * (flat_length(m.desired.sub(v)) * m.inverse_speed)
+    let current = config.current_weight * (flat_length(m.velocity.sub(v)) * m.inverse_speed)
+    let soonest = (config.impact_weight / (limit - desired - current) - 0.1) * config.horizon
+    if soonest - config.horizon > -1.1920929e-7 { return limit }
+    let time = config.horizon
+    let side = 0.0f32
+    for disc in a.discs {
+        // Each agent takes half of the change.
+        let relative = v.scale(2.0).sub(m.velocity).sub(disc.agent.velocity)
+        side += (dot_xz(disc.toward, relative) * 0.5 + 0.5).min(dot_xz(disc.side, relative) * 2.0).clamp(0.0, 1.0)
+        let .Some(span) = sweep_discs(m.pos, m.radius, relative, disc.agent) else { continue }
+        let t = if span.0 < 0.0 && span.1 > 0.0 { -span.0 * 0.5 } else { span.0 }
+        if t >= 0.0 && t < time {
+            time = t
+            if time < soonest { return limit }
+        }
+    }
+    for wall in a.walls {
+        let t = 0.0f32
+        if wall.1 {
+            let along = wall.0.b.sub(wall.0.a)
+            if dot_xz(Pos.new(-along.z, 0.0, along.x), v) < 0.0 { continue }
+        } else {
+            let .Some(hit) = hit_wall(m.pos, v, wall.0) else { continue }
+            t = hit * 2.0
+        }
+        if t < time {
+            time = t
+            if time < soonest { return limit }
+        }
+    }
+    if !a.discs.is_empty() { side /= a.discs.len().to_f32() }
+    let impact = config.impact_weight * (1.0 / (0.1 + time * (1.0 / config.horizon)))
+    desired + current + config.side_weight * side + impact
+}
+
+/// Choose a velocity in XZ that keeps close to the desired one and away from neighbors and
+/// walls. It is a suggestion for one step. It does not guarantee that agents never touch.
+/// The center of a neighbor must not be on the agent. None means that the input is not valid.
+pub fn Avoidance.choose(mut a: Avoidance, agent: Neighbor, max_speed: f32, neighbors: [Neighbor], walls: [Wall],
+                        config: AvoidanceConfig) -> Option<Pos> {
+    if !valid_agent(agent) || !max_speed.is_finite() || max_speed <= 0.0 ||
+       !config.horizon.is_finite() || config.horizon <= 0.0 { return .None }
+    a.discs.clear()
+    a.walls.clear()
+    for n in neighbors {
+        let gap = n.pos.sub(agent.pos)
+        if !valid_agent(n) || flat_length(gap) < 1e-6 { return .None }
+        let toward = gap.scale(1.0 / flat_length(gap))
+        let relative = n.desired.sub(agent.desired)
+        let side = if tri_area_xz(Pos {}, toward, relative) < 0.01 {
+            Pos.new(-toward.z, 0.0, toward.x)
+        } else {
+            Pos.new(toward.z, 0.0, -toward.x)
+        }
+        a.discs.push(Disc { agent: n, toward, side })
+    }
+    for w in walls {
+        if !valid_pos(w.a) || !valid_pos(w.b) || flat_length(w.b.sub(w.a)) < 1e-6 { return .None }
+        a.walls.push((w, segment_distance(agent.pos, w.a, w.b).0 < 0.01 * 0.01))
+    }
+
+    let m = Mover {
+        pos: agent.pos, radius: agent.radius, velocity: agent.velocity, desired: agent.desired,
+        inverse_speed: 1.0 / max_speed
+    }
+    fill_pattern(mut a.pattern, agent.desired)
+    let reach = max_speed * (1.0 - config.desired_bias)
+    let result = Pos.new(agent.desired.x * config.desired_bias, 0.0, agent.desired.z * config.desired_bias)
+    let cap = (max_speed + 0.001) * (max_speed + 0.001)
+    for _ in 0..SAMPLE_DEPTH {
+        let best = std.f32.MAX
+        let pick = Pos {}
+        for i in 0..a.pattern.len() {
+            let offset = a.pattern[i]
+            let v = Pos.new(result.x + offset.0 * reach, 0.0, result.z + offset.1 * reach)
+            if dot_xz(v, v) > cap { continue }
+            let penalty = velocity_penalty(a, m, v, config, best)
+            if penalty < best {
+                best = penalty
+                pick = v
+            }
+        }
+        result = pick
+        reach *= 0.5
+    }
+    .Some(result)
+}
+
+priv fn valid_agent(n: Neighbor) -> bool {
+    valid_pos(n.pos) && valid_pos(n.velocity) && valid_pos(n.desired) &&
+    n.radius.is_finite() && n.radius >= 0.0 && n.radius <= 1e8
+}
+
+// The center, then two rings. The outer ring points along the desired velocity and the
+// inner ring is turned by half a step.
+priv fn fill_pattern(mut pattern: Vec<(f32, f32)>, desired: Pos) {
+    pattern.clear()
+    pattern.push((0.0, 0.0))
+    let x = desired.x
+    let z = desired.z
+    let length = (x * x + z * z).sqrt()
+    if length != 0.0 {
+        let scale = 1.0 / length
+        x *= scale
+        z *= scale
+    }
+    let turned = (x * FOURTEENTH.0 - z * FOURTEENTH.1, x * FOURTEENTH.1 + z * FOURTEENTH.0)
+    let starts: [((f32, f32), f32); 2] = [((x, z), 1.0), (turned, 0.5)]
+    for start in starts {
+        let right = (start.0.0 * start.1, start.0.1 * start.1)
+        let left = right
+        pattern.push(right)
+        for _ in 0..RING_SIZE / 2 {
+            right = (right.0 * SEVENTH.0 + right.1 * SEVENTH.1, -right.0 * SEVENTH.1 + right.1 * SEVENTH.0)
+            left = (left.0 * SEVENTH.0 - left.1 * SEVENTH.1, left.0 * SEVENTH.1 + left.1 * SEVENTH.0)
+            pattern.push(right)
+            pattern.push(left)
+        }
+    }
+}

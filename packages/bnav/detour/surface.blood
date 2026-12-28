@@ -1,0 +1,184 @@
+// Modified port of DetourNavMeshQuery.cpp and DetourPathCorridor.cpp in Recast Navigation.
+// See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+priv const WALK_NODES: u64 = 64
+priv const WALK_QUEUE: u64 = 48
+
+@derive(Copy)
+priv struct WalkNode {
+    id: PolyRef
+    parent: u64 = NO_NODE
+    seen: bool = false
+}
+
+priv fn walk_node(mut nodes: Vec<WalkNode>, id: PolyRef) -> Option<u64> {
+    for i in 0..nodes.len() {
+        if nodes[i].id == id { return .Some(i) }
+    }
+    if nodes.len() >= WALK_NODES { return .None }
+    nodes.push(WalkNode { id })
+    .Some(nodes.len() - 1)
+}
+
+/// Move over connected ground toward a target and stop at walls. Use this for short local
+/// moves. The visited list gets the polygons from the start to the result. The result keeps
+/// the interpolated height, so use NavMesh.closest_point for the height of the surface.
+pub fn Query.move_along(mut q: Query, mesh: NavMesh, start: NavPoint, end: Pos, filter: QueryFilter,
+                        mut visited: Vec<PolyRef>) -> Pos fails { QueryError } {
+    visited.clear()
+    if !valid_pos(start.pos) || !valid_pos(end) { fail .InvalidPosition }
+    if !mesh.is_valid(start.poly) { fail .InvalidReference }
+    q.walk.clear()
+    q.walk_queue.clear()
+    q.walk.push(WalkNode { id: start.poly, seen: true })
+    q.walk_queue.push(0)
+    let result = start.pos
+    let best = std.f32.MAX
+    let last = NO_NODE
+    let middle = start.pos.lerp(end, 0.5)
+    let reach = start.pos.distance(end) / 2.0 + 0.001
+    reach = reach * reach
+    let head = 0u64
+    while head < q.walk_queue.len() {
+        let current = q.walk_queue[head]
+        head += 1
+        let id = q.walk[current].id
+        let tile = mesh.tiles[id.tile.to_u64()].data
+        let poly = tile.polys[id.index()]
+        if inside_poly(tile, poly, end) {
+            last = current
+            result = end
+            break
+        }
+        let j = poly.count - 1
+        for i in 0..poly.count {
+            let a = vertex(tile, poly, j)
+            let b = vertex(tile, poly, i)
+            let open = false
+            let passed = 0u64
+            for link in poly.links {
+                if link.edge.to_u64() != j || passed == 8 || !pass_filter(filter, poly_at(mesh, link.to)) { continue }
+                open = true
+                passed += 1
+                let .Some(next) = walk_node(mut q.walk, link.to) else { continue }
+                if q.walk[next].seen || segment_distance(middle, a, b).0 > reach ||
+                   q.walk_queue.len() - head >= WALK_QUEUE { continue }
+                q.walk[next].parent = current
+                q.walk[next].seen = true
+                q.walk_queue.push(next)
+            }
+            if !open {
+                let dt = segment_distance(end, a, b)
+                if dt.0 < best {
+                    best = dt.0
+                    result = a.lerp(b, dt.1)
+                    last = current
+                }
+            }
+            j = i
+        }
+    }
+    while last != NO_NODE {
+        visited.push(q.walk[last].id)
+        last = q.walk[last].parent
+    }
+    visited.reverse()
+    result
+}
+
+/// Update a path after its start moved over the visited polygons. The path keeps its end.
+pub fn merge_moved_start(mut path: Vec<PolyRef>, visited: [PolyRef]) {
+    for i in 0..path.len() {
+        let common = path.len() - 1 - i
+        for j in 0..visited.len() {
+            if path[common] != visited[j] { continue }
+            // Replace path[..=common] with visited[j..] in reverse order.
+            let add = visited.len() - j
+            let drop = common + 1
+            let tail = path.len() - drop
+            if add > drop {
+                for _ in 0..add - drop { path.push(visited[j]) }
+                for k in 0..tail { path[add + tail - 1 - k] = path[drop + tail - 1 - k] }
+            } else {
+                for k in 0..tail { path[add + k] = path[drop + k] }
+                path.truncate(add + tail)
+            }
+            for k in 0..add { path[k] = visited[visited.len() - 1 - k] }
+            return
+        }
+    }
+}
+
+/// Part of a polygon edge. Next is the polygon on the other side, or None for a wall.
+@derive(Copy, Show)
+pub struct EdgeSegment {
+    pub a: Pos
+    pub b: Pos
+    pub next: Option<PolyRef>
+}
+
+@derive(Copy)
+priv struct EdgeSpan {
+    lo: i32
+    hi: i32
+    next: Option<PolyRef>
+}
+
+/// Append the walls and portals of a ground polygon. A border edge can have both.
+/// A neighbor that the filter excludes is a wall.
+pub fn NavMesh.edge_segments(mesh: NavMesh, id: PolyRef, filter: QueryFilter, mut out: Vec<EdgeSegment>)
+        fails { QueryError } {
+    if !mesh.is_valid(id) || is_jump(poly_at(mesh, id)) { fail .InvalidReference }
+    let tile = mesh.tiles[id.tile.to_u64()].data
+    let poly = tile.polys[id.index()]
+    let spans: Vec<EdgeSpan> = []
+    let j = poly.count - 1
+    for i in 0..poly.count {
+        let a = vertex(tile, poly, j)
+        let b = vertex(tile, poly, i)
+        spans.clear()
+        for link in poly.links {
+            if link.edge.to_u64() == j && pass_filter(filter, poly_at(mesh, link.to)) {
+                insert_span(mut spans, EdgeSpan { lo: link.lo.to_i32(), hi: link.hi.to_i32(), next: .Some(link.to) })
+            }
+        }
+        if (poly.neighbors[j] & 0x8000) == 0 {
+            out.push(EdgeSegment { a, b, next: if spans.is_empty() { .None } else { spans[0].next } })
+        } else {
+            insert_span(mut spans, EdgeSpan { lo: -1, hi: 0, next: .None })
+            insert_span(mut spans, EdgeSpan { lo: 255, hi: 256, next: .None })
+            for k in 1..spans.len() {
+                let s = spans[k]
+                if s.next.is_some() {
+                    out.push(EdgeSegment {
+                        a: a.lerp(b, s.lo.to_f32() / 255.0), b: a.lerp(b, s.hi.to_f32() / 255.0), next: s.next
+                    })
+                }
+                if spans[k - 1].hi != s.lo {
+                    out.push(EdgeSegment {
+                        a: a.lerp(b, spans[k - 1].hi.to_f32() / 255.0), b: a.lerp(b, s.lo.to_f32() / 255.0), next: .None
+                    })
+                }
+            }
+        }
+        j = i
+    }
+}
+
+priv fn insert_span(mut spans: Vec<EdgeSpan>, span: EdgeSpan) {
+    let at = spans.len()
+    spans.push(span)
+    while at > 0 && spanned_after(spans, at, span) {
+        spans.swap(at, at - 1)
+        at -= 1
+    }
+}
+
+// Insert before the first span that starts at or after the end of the new one.
+priv fn spanned_after(spans: [EdgeSpan], at: u64, span: EdgeSpan) -> bool {
+    for i in 0..at {
+        if span.hi <= spans[i].lo { return true }
+    }
+    false
+}

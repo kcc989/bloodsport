@@ -5,14 +5,23 @@ namespace bnav
 /// Rasterize world triangles, filter spans, partition the walkable surface and
 /// polygonize it. An explicit box also accepts empty geometry for a vacant tile.
 pub fn Tile.build(triangles: [Triangle], config: BuildConfig) -> Tile fails { BuildError } {
+    Tile.build_blocked(triangles, [], config)?
+}
+
+/// Build a tile and remove the ground inside each box. The agent radius applies around the boxes.
+pub fn Tile.build_blocked(triangles: [Triangle], boxes: [Bounds], config: BuildConfig) -> Tile fails { BuildError } {
     let grid = build_grid(triangles, config)?
-    let field = build_field(triangles, config, grid.bounds, grid.width, grid.height)?
+    let field = build_field(triangles, config, grid.bounds, grid.width, grid.height, boxes)?
     if field.spans.is_empty() { return make_tile(PolyMesh {}, grid.inner, config)? }
     build_regions(mut field, config)?
     let contours = build_contours(field, config)?
     let pad = 2 * config.border_size.to_u64()
     let polys = build_poly_mesh(contours, config, grid.width - pad, grid.height - pad)?
-    make_tile(polys, grid.inner, config)?
+    let tile = make_tile(polys, grid.inner, config)?
+    if config.detail_sample_distance > 0.0 && !polys.polys.is_empty() {
+        attach_detail(mut tile, build_detail(polys, field, config, grid.inner.min)?)
+    }
+    tile
 }
 
 /// Build a complete single-tile navigation mesh, including internal portal links.

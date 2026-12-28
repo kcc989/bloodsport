@@ -40,13 +40,14 @@ pub fn NavMesh.tile_config(mesh: NavMesh, coord: TileCoord, min_y: f32, max_y: f
     config
 }
 
+// Sides count around the tile from +X towards +Z. Odd sides are corners.
 priv fn adjacent_coord(c: TileCoord, side: u8) -> Option<TileCoord> {
     let x = c.x.to_i64()
     let z = c.z.to_i64()
-    if side == 0 { x += 1 }
-    if side == 2 { z += 1 }
-    if side == 4 { x -= 1 }
-    if side == 6 { z -= 1 }
+    if side == 7 || side <= 1 { x += 1 }
+    if side >= 1 && side <= 3 { z += 1 }
+    if side >= 3 && side <= 5 { x -= 1 }
+    if side >= 5 && side <= 7 { z -= 1 }
     if x < -2147483648 || x > 2147483647 || z < -2147483648 || z > 2147483647 { return .None }
     .Some(TileCoord { x: x.to_i32(), z: z.to_i32() })
 }
@@ -101,6 +102,13 @@ priv fn slabs_overlap(a: Slab, b: Slab, climb: f32) -> bool {
     dmin * dmax < 0.0 || dmin * dmin <= threshold || dmax * dmax <= threshold
 }
 
+// Detour prepends each external link, including links on the same edge.
+priv fn prepend_link(mut links: Vec<Link>, link: Link) {
+    let n = links.len()
+    links.push(link)
+    for i in 0..n { links.swap(n - i, n - i - 1) }
+}
+
 priv fn portal_byte(t: f32) -> u8 { (t.clamp(0.0, 1.0) * 255.0).round().to_u8() }
 
 priv fn connect_slabs(mut mesh: NavMesh, source: u64, dest: u64, side: u8, src: [Slab], dst: [Slab]) {
@@ -117,12 +125,7 @@ priv fn connect_slabs(mut mesh: NavMesh, source: u64, dest: u64, side: u8, src: 
                 to: poly_id(dest, salt, b.poly), side, edge: a.edge,
                 lo: portal_byte(t0.min(t1)), hi: portal_byte(t0.max(t1))
             }
-            // Detour prepends each external link, including links on the same edge.
-            let links = mesh.tiles[source].data.polys[a.poly].links.len()
-            mesh.tiles[source].data.polys[a.poly].links.push(link)
-            for i in 0..links {
-                mesh.tiles[source].data.polys[a.poly].links.swap(links - i, links - i - 1)
-            }
+            prepend_link(mut mesh.tiles[source].data.polys[a.poly].links, link)
             count += 1
             last = b.poly
             if count == 4 { break }
@@ -132,15 +135,20 @@ priv fn connect_slabs(mut mesh: NavMesh, source: u64, dest: u64, side: u8, src: 
 
 priv fn connect_neighbors(mut mesh: NavMesh, slot: u64) {
     let coord = mesh.tiles[slot].coord
-    let sides: [u8; 4] = [0, 2, 4, 6]
-    for side in sides {
+    connect_jump_starts(mut mesh, slot)
+    connect_jump_ends(mut mesh, slot, slot, 0xff)
+    for side in 0u8..8 {
         let .Some(c) = adjacent_coord(coord, side) else { continue }
         let .Some(other) = mesh.locations.lookup(c) else { continue }
         let opposite = side ^ 4
-        let a = tile_slabs(mesh.tiles[slot].data, side)
-        let b = tile_slabs(mesh.tiles[other].data, opposite)
-        connect_slabs(mut mesh, slot, other, side, a, b)
-        connect_slabs(mut mesh, other, slot, opposite, b, a)
+        if side % 2 == 0 {
+            let a = tile_slabs(mesh.tiles[slot].data, side)
+            let b = tile_slabs(mesh.tiles[other].data, opposite)
+            connect_slabs(mut mesh, slot, other, side, a, b)
+            connect_slabs(mut mesh, other, slot, opposite, b, a)
+        }
+        connect_jump_ends(mut mesh, slot, other, side)
+        connect_jump_ends(mut mesh, other, slot, opposite)
     }
 }
 
@@ -165,7 +173,7 @@ pub fn NavMesh.add_tile(mut mesh: NavMesh, coord: TileCoord, move tile: Tile) fa
         fail .Full
     }
     connect_internal(mut tile, slot, salt)
-    mesh.poly_count += tile.poly_count()
+    mesh.poly_count += tile.polys.len()
     let item = TileSlot { coord, salt, data: move tile }
     if slot < mesh.tiles.len() {
         mesh.tiles[slot] = move item
@@ -179,8 +187,7 @@ pub fn NavMesh.add_tile(mut mesh: NavMesh, coord: TileCoord, move tile: Tile) fa
 /// Unlink a tile, invalidate references to it and give the tile back to the caller.
 pub fn NavMesh.remove_tile(mut mesh: NavMesh, coord: TileCoord) -> Option<Tile> {
     let .Some(slot) = mesh.locations.remove(coord) else { return .None }
-    let sides: [u8; 4] = [0, 2, 4, 6]
-    for side in sides {
+    for side in 0u8..8 {
         let .Some(c) = adjacent_coord(coord, side) else { continue }
         let .Some(other) = mesh.locations.lookup(c) else { continue }
         for p in mut mesh.tiles[other].data.polys {
@@ -189,7 +196,7 @@ pub fn NavMesh.remove_tile(mut mesh: NavMesh, coord: TileCoord) -> Option<Tile> 
     }
     let empty = Tile { bounds: mesh.tiles[slot].data.bounds, climb: 0.0 }
     let tile = std.mem.replace(mut mesh.tiles[slot].data, move empty)
-    mesh.poly_count -= tile.poly_count()
+    mesh.poly_count -= tile.polys.len()
     if mesh.tiles[slot].salt < std.u32.MAX {
         mesh.tiles[slot].salt += 1
         mesh.free_slots.push(slot)

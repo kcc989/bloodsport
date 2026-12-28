@@ -6,7 +6,7 @@ pub enum Partition { Watershed, Monotone }
 
 /// Cell dimensions are in world units. Height and climb count vertical voxels.
 /// Radius, border size, edge length and simplification error use horizontal cells.
-/// Region areas count spans. Zero disables erosion, edge splitting or region pruning.
+/// Detail sampling uses world units. Region areas count spans. Zero disables erosion, edge splitting or region pruning.
 @derive(Show)
 pub struct BuildConfig {
     pub cell_size: f32 = 0.5
@@ -25,6 +25,10 @@ pub struct BuildConfig {
     pub max_simplification_error: f32 = 1.3
     pub max_verts_per_poly: u64 = 6
     pub border_size: i32 = 0
+    /// World distance between height samples inside a polygon. Zero keeps polygons flat.
+    pub detail_sample_distance: f32 = 0.0
+    /// Largest accepted height error of the detail surface, in world units.
+    pub detail_max_error: f32 = 0.2
     pub bounds: Option<Bounds> = .None
 }
 

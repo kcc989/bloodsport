@@ -59,7 +59,7 @@ priv fn connect_spans(mut field: CompactField, height: i32, climb: i32) fails { 
 }
 
 priv fn build_field(
-    triangles: [Triangle], config: BuildConfig, bounds: Bounds, width: u64, height: u64,
+    triangles: [Triangle], config: BuildConfig, bounds: Bounds, width: u64, height: u64, boxes: [Bounds] = [],
 ) -> CompactField fails { BuildError } {
     let field = rasterize(triangles, config, bounds, width, height)?
     if config.filter_low_obstacles { filter_low_obstacles(mut field, config.walkable_climb) }
@@ -67,6 +67,7 @@ priv fn build_field(
     if config.filter_low_height { filter_low_height(mut field, config.walkable_height) }
     let compact = compact_spans(field)?
     connect_spans(mut compact, config.walkable_height, config.walkable_climb)?
+    for box in boxes { block_box(mut compact, bounds.min, box, config)? }
     if config.walkable_radius > 0 { erode_walkable_area(mut compact, config.walkable_radius) }
     compact
 }

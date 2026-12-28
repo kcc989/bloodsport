@@ -6,9 +6,10 @@ namespace bnav
 pub enum Crossings { Turns, Areas, All }
 
 @derive(Copy, Eq, Show)
-pub enum CornerKind { Start, Turn, End }
+pub enum CornerKind { Start, Turn, End, Jump }
 
-/// The polygon entered at a corner. The last corner has no polygon.
+/// The polygon entered at a corner. The last corner has no polygon. A Jump corner is the
+/// departure point of a jump link, and its polygon is that link.
 @derive(Copy, Show)
 pub struct Corner {
     pub pos: Pos
@@ -42,7 +43,7 @@ priv fn append_crossings(mesh: NavMesh, path: [PolyRef], portals: [(Pos, Pos)], 
     let start = corners[corners.len() - 1].pos
     let u = end.sub(start)
     for i in begin..last {
-        if mode == .Areas && ground_poly(mesh, path[i]).area == ground_poly(mesh, path[i + 1]).area {
+        if mode == .Areas && poly_at(mesh, path[i]).area == poly_at(mesh, path[i + 1]).area {
             continue
         }
         let portal = portals[i]
@@ -58,9 +59,24 @@ priv fn append_crossings(mesh: NavMesh, path: [PolyRef], portals: [(Pos, Pos)], 
 /// before emitting any corners. The start and end are clamped to the first and last polygons.
 pub fn NavMesh.straight_path(mesh: NavMesh, start: Pos, end: Pos, path: [PolyRef], mode: Crossings)
         -> Vec<Corner> fails { QueryError } {
+    let portals: Vec<(Pos, Pos)> = []
+    let corners: Vec<Corner> = []
+    pull_string(mesh, start, end, path, mode, mut portals, mut corners)?
+    corners
+}
+
+/// Like NavMesh.straight_path, but write to a caller's list and reuse the scratch space.
+pub fn Query.straight_path(mut q: Query, mesh: NavMesh, start: Pos, end: Pos, path: [PolyRef], mode: Crossings,
+                           mut corners: Vec<Corner>) fails { QueryError } {
+    pull_string(mesh, start, end, path, mode, mut q.portals, mut corners)?
+}
+
+priv fn pull_string(mesh: NavMesh, start: Pos, end: Pos, path: [PolyRef], mode: Crossings,
+                    mut portals: Vec<(Pos, Pos)>, mut corners: Vec<Corner>) fails { QueryError } {
+    portals.clear()
+    corners.clear()
     if !valid_pos(start) || !valid_pos(end) { fail .InvalidPosition }
     if path.is_empty() || path.len() > 65535 { fail .InvalidCorridor }
-    let portals: Vec<(Pos, Pos)> = []
     for i in 0..path.len() {
         if !mesh.is_valid(path[i]) { fail .InvalidReference }
         if i > 0 {
@@ -73,7 +89,6 @@ pub fn NavMesh.straight_path(mesh: NavMesh, start: Pos, end: Pos, path: [PolyRef
     let target = clamp_to_boundary(mesh, path[last], end)
     portals.push((target, target))
     let apex = clamp_to_boundary(mesh, path[0], start)
-    let corners: Vec<Corner> = []
     append_corner(mut corners, apex, .Some(path[0]), .Start)
     let left = apex
     let right = apex
@@ -117,9 +132,10 @@ pub fn NavMesh.straight_path(mesh: NavMesh, start: Pos, end: Pos, path: [PolyRef
             append_crossings(mesh, path, portals, base, next_index, next, mode, mut corners)
             if next_index == last {
                 append_corner(mut corners, next, .None, .End)
-                return corners
+                return
             }
-            append_corner(mut corners, next, .Some(path[next_index + 1]), .Turn)
+            let entered = path[next_index + 1]
+            append_corner(mut corners, next, .Some(entered), if is_jump(poly_at(mesh, entered)) { .Jump } else { .Turn })
             apex = next
             base = next_index
             left = apex
@@ -133,7 +149,6 @@ pub fn NavMesh.straight_path(mesh: NavMesh, start: Pos, end: Pos, path: [PolyRef
     }
     append_crossings(mesh, path, portals, base, last, target, mode, mut corners)
     append_corner(mut corners, target, .None, .End)
-    corners
 }
 
 /// Project both endpoints, search and pull the path. The search box is centered independently

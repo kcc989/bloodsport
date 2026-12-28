@@ -18,7 +18,7 @@ priv struct SegmentExit {
     edge: Option<u64> = .None
 }
 
-priv fn segment_exit(tile: Tile, poly: GroundPoly, a: Pos, b: Pos) -> Option<SegmentExit> {
+priv fn segment_exit(tile: Tile, poly: Poly, a: Pos, b: Pos) -> Option<SegmentExit> {
     let dir = b.sub(a)
     let enter = 0.0f32
     let exit = SegmentExit {}
@@ -44,9 +44,9 @@ priv fn segment_exit(tile: Tile, poly: GroundPoly, a: Pos, b: Pos) -> Option<Seg
     .Some(exit)
 }
 
-priv fn ray_crosses_portal(tile: Tile, poly: GroundPoly, link: Link, pos: Pos) -> bool {
+priv fn ray_crosses_portal(mesh: NavMesh, id: PolyRef, tile: Tile, poly: Poly, link: Link, pos: Pos) -> bool {
     if link.side == 0xff || (link.lo == 0 && link.hi == 255) { return true }
-    let segment = link_portal(tile, poly, link)
+    let segment = link_portal(mesh, id, tile, poly, link)
     if link.side == 0 || link.side == 4 {
         let a = segment.0.z
         let b = segment.1.z
@@ -84,8 +84,8 @@ pub fn NavMesh.raycast(mesh: NavMesh, start: NavPoint, end: Pos, filter: QueryFi
         let next: Option<PolyRef> = .None
         let crossing = start.pos.lerp(end, exit.t)
         for link in poly.links {
-            if link.edge.to_u64() == edge && pass_filter(filter, ground_poly(mesh, link.to)) &&
-               ray_crosses_portal(tile, poly, link, crossing) {
+            if link.edge.to_u64() == edge && pass_filter(filter, poly_at(mesh, link.to)) &&
+               ray_crosses_portal(mesh, id, tile, poly, link, crossing) {
                 next = .Some(link.to)
                 break
             }

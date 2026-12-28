@@ -28,6 +28,9 @@ pub struct Query {
     priv nodes: Vec<SearchNode> = []
     priv lookup: Map<NodeKey, u64>
     priv heap: Vec<u64> = []
+    priv portals: Vec<(Pos, Pos)> = []
+    priv walk: Vec<WalkNode> = []
+    priv walk_queue: Vec<u64> = []
 }
 
 /// The default node budget is 2048. Storage grows as the search visits polygons.
@@ -96,7 +99,22 @@ priv fn pop_best(mut q: Query) -> u64 {
     result
 }
 
-priv fn link_portal(tile: Tile, poly: GroundPoly, link: Link) -> (Pos, Pos) {
+// The portal of a jump link is the end that touches the ground polygon.
+priv fn link_portal(mesh: NavMesh, id: PolyRef, tile: Tile, poly: Poly, link: Link) -> (Pos, Pos) {
+    if is_jump(poly) {
+        let p = vertex(tile, poly, link.edge.to_u64())
+        return (p, p)
+    }
+    if link.edge == 0xff {
+        let other = mesh.tiles[link.to.tile.to_u64()].data
+        let jump = other.polys[link.to.index()]
+        for back in jump.links {
+            if back.to == id {
+                let p = vertex(other, jump, back.edge.to_u64())
+                return (p, p)
+            }
+        }
+    }
     let edge = link.edge.to_u64()
     let a = vertex(tile, poly, edge)
     let b = vertex(tile, poly, (edge + 1) % poly.count)
@@ -113,7 +131,7 @@ pub fn NavMesh.portal(mesh: NavMesh, from_id: PolyRef, to: PolyRef) -> Option<(P
     let tile = mesh.tiles[from_id.tile.to_u64()].data
     let poly = tile.polys[from_id.index()]
     for link in poly.links {
-        if link.to == to { return .Some(link_portal(tile, poly, link)) }
+        if link.to == to { return .Some(link_portal(mesh, from_id, tile, poly, link)) }
     }
     .None
 }
@@ -140,7 +158,7 @@ priv fn path_to_node(q: Query, node: u64) -> Vec<PolyRef> {
 
 priv fn check_nav_point(mesh: NavMesh, point: NavPoint, filter: QueryFilter) fails { QueryError } {
     if !valid_pos(point.pos) { fail .InvalidPosition }
-    if !mesh.is_valid(point.poly) || !pass_filter(filter, ground_poly(mesh, point.poly)) {
+    if !mesh.is_valid(point.poly) || !pass_filter(filter, poly_at(mesh, point.poly)) {
         fail .InvalidReference
     }
 }
@@ -168,7 +186,7 @@ pub fn Query.find_path(mut q: Query, mesh: NavMesh, start: NavPoint, end: NavPoi
         let poly = tile.polys[best.id.index()]
         for link in poly.links {
             if best.parent != NO_NODE && q.nodes[best.parent].id == link.to { continue }
-            let neighbor = ground_poly(mesh, link.to)
+            let neighbor = poly_at(mesh, link.to)
             if !pass_filter(filter, neighbor) { continue }
 
             let side: u8 = if link.side == 0xff { 0 } else { link.side >> 1 }
@@ -180,7 +198,7 @@ pub fn Query.find_path(mut q: Query, mesh: NavMesh, start: NavPoint, end: NavPoi
                     out_of_nodes = true
                     continue
                 }
-                let portal = link_portal(tile, poly, link)
+                let portal = link_portal(mesh, best.id, tile, poly, link)
                 let pos = portal.0.add(portal.1).scale(0.5)
                 index = q.nodes.len()
                 q.nodes.push(SearchNode { id: link.to, pos })
