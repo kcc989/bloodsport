@@ -1,0 +1,112 @@
+namespace drop_demo
+
+// Caller owns the shape and mass intent even after publishing live geometry.
+priv fn block(edited:bool) -> physics.Shape {
+    .Box { half:physics.Vector { x:if edited { 0.4 } else { 0.2 },y:0.25,z:0.3 } }
+}
+
+priv fn law(edited:bool) -> physics.Spring {
+    if edited { physics.Spring { rest_length:2.5,stiffness:12.0,damping:2.0,maximum_force:20.0 } }
+    else { physics.Spring { rest_length:1.5,stiffness:25.0,damping:4.0,maximum_force:30.0 } }
+}
+
+priv fn radial_graph(edited:bool) -> physics.SceneGraph {
+    physics.SceneGraph {
+        gravity:physics.Vector { y:-10.0 }
+        bodies:[
+            physics.GraphBody { key:10,description:physics.Description {
+                motion:.Fixed,position:physics.Vector { y:-0.25 },
+                shape:.Box { half:physics.Vector { x:4.0,y:0.25,z:1.0 } } } },
+            physics.GraphBody { key:20,description:physics.Description {
+                motion:.Dynamic,position:physics.Vector { y:1.0 },shape:block(edited),
+                material:physics.Material { mass:.Kilograms { value:if edited { 2.0 } else { 1.0 } } } } },
+            physics.GraphBody { key:30,description:physics.Description {
+                motion:.Kinematic,position:physics.Vector { x:1.7,y:2.4 },shape:.Ball { radius:0.1 } } }
+        ]
+        joints:[
+            physics.GraphJoint { key:100,first:10,second:20,link:.Spring { joint:physics.SpringJoint {
+                left_anchor:physics.Vector { y:3.25 },right_anchor:physics.Vector { x:-0.1 },contacts:true,spring:law(edited) } } },
+            physics.GraphJoint { key:200,first:20,second:30,link:.Rope { joint:physics.RopeJoint {
+                left_anchor:physics.Vector { x:0.1 },maximum_length:if edited { 2.55 } else { 3.0 } } } }
+        ]
+        contacts:[physics.GraphContact { first:10,second:20,rule:physics.ContactRule { friction:0.5,restitution:0.0 } }]
+    }
+}
+
+priv fn edited_bytes(w:physics.World,mut out:[u8]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let b = w.body_at(1).get()?
+    let primary = w.collider_at(b,0).get()?
+    let replacement = w.store_shape(block(true)).get()?
+    let spring = w.joint_at(0).get()?
+    let rope = w.joint_at(1).get()?
+    if !w.replace_shape(primary,replacement) || !w.release_shape(replacement) ||
+        !w.set_collider_mass(primary,.Kilograms { value:2.0 }) ||
+        !w.set_spring(spring,law(true)) || !w.set_rope_length(rope,2.55) { return 0 }
+    let graph = radial_graph(true)
+    graph.joints[0].link=w.joint_info(spring).get()?.link
+    graph.joints[1].link=w.joint_info(rope).get()?.link
+    graph.bodies[1].description.material.mass=.Kilograms { value:w.collider_mass(primary).get()? }
+    let bytes = graph.encode().get()?
+    if bytes.len()>out.len() { return 0 }
+    for i in 0u64..bytes.len() { out[i]=bytes[i] }
+    bytes.len().to_u32()
+}
+
+@export("radial_write")
+pub fn radial_write(mut out:[u8]) -> u32 {
+    provide { physics.Solver } {
+        try {
+            let w = radial_graph(false).instantiate().get()?
+            let n = try { edited_bytes(w,mut out)? } catch { _ => 0u32 }
+            if w.close() { n } else { 0u32 }
+        } catch { _ => 0u32 }
+    }
+}
+
+priv fn trace_radial(w:physics.World,reference:physics.World,fresh:physics.World,mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let b = w.body_at(1).get()?
+    let c = reference.body_at(1).get()?
+    let reset = fresh.body_at(1).get()?
+    let j = w.joint_at(0).get()?
+    let k = w.joint_at(1).get()?
+    if w.mass(b).get()?!=2.0 || w.spring_info(j).get()?.joint.spring.stiffness!=12.0 ||
+        w.rope_info(k).get()?.joint.maximum_length!=2.55 { return false }
+    for i in 0u64..240u64 {
+        let other = if i<120 { reference } else { fresh }
+        if i==120 {
+            // Recreate with only the current pose and twist in a fresh world.
+            // No contact manifolds or island state transfer.
+            if !fresh.set_state(reset,w.capture(b).get()?) { return false }
+        }
+        if !w.step(1.0/120.0,1) || !other.step(1.0/120.0,1) { return false }
+        let p = w.position(b).get()?
+        let q = other.position(if i<120 { c } else { reset }).get()?
+        rows[4*i]=w.coordinate(j).get()?
+        rows[4*i+1]=w.coordinate(k).get()?
+        rows[4*i+2]=p.y
+        rows[4*i+3]=std.f32.abs(p.y-q.y)+std.f32.abs(p.x-q.x)+std.f32.abs(p.z-q.z)
+    }
+    true
+}
+
+@export("radial_load")
+pub fn radial_load(bytes:[u8],mut rows:[f32]) -> u32 {
+    if rows.len()!=960 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let graph = physics.SceneGraph.decode(bytes).get()?
+            let expected = radial_graph(true).encode().get()?
+            if expected.len()!=bytes.len() { return 0 }
+            for i in 0u64..bytes.len() { if bytes[i]!=expected[i] { return 0 } }
+            let w = graph.instantiate().get()?
+            let .Some(other) = radial_graph(true).instantiate() else { let _ = w.close(); return 0 }
+            let ok = try {
+                let fresh = graph.instantiate().get()?
+                let same = try { trace_radial(w,other,fresh,mut rows)? } catch { _ => false }
+                fresh.close() && same
+            } catch { _ => false }
+            let closed = other.close()
+            if w.close() && closed && ok { 1u32 } else { 0u32 }
+        } catch { _ => 0u32 }
+    }
+}

@@ -191,6 +191,14 @@ pub fn World.joint_info(w:World,j:Joint) -> Option<JointInfo> needs { Solver } {
     if ids==0 { return .None }
     let flags = Solver.joint_info(w.id,j.id,1)
     let tag = flags & 7
+    if tag==5 {
+        let .Some(s) = w.spring_info(j) else { return .None }
+        return .Some(JointInfo { first:s.first,second:s.second,link:.Spring { joint:s.joint } })
+    }
+    if tag==6 {
+        let .Some(r) = w.rope_info(j) else { return .None }
+        return .Some(JointInfo { first:r.first,second:r.second,link:.Rope { joint:r.joint } })
+    }
     if tag==0 || tag>4 { return .None }
     let a = Solver.joint_info(w.id,j.id,2)
     let b = Solver.joint_info(w.id,j.id,3)

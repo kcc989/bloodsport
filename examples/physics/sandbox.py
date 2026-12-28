@@ -34,8 +34,10 @@ def inspect(w,index):
     if not kind:
         raise ValueError('invalid joint')
     first,second,q,limited,lo,hi,mode,target = row
-    parts = [['','Fixed','Spherical','Hinge','Slider'][kind],f'bodies {int(first)} to {int(second)}']
-    if kind>=3:
+    parts = [['','Fixed','Spherical','Hinge','Slider','Spring','Rope'][kind],f'bodies {int(first)} to {int(second)}']
+    if kind in (5,6):
+        parts.extend([f'{q:.3f} m', ('rest' if kind==5 else 'maximum') + f' {lo:.3f} m'])
+    elif kind>=3:
         unit = 'rad' if kind==3 else 'm'
         parts.append(f'{q:.3f} {unit}')
         parts.append(f'limits {lo:.2f} to {hi:.2f} {unit}' if limited else 'no limits')

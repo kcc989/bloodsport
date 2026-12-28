@@ -2202,3 +2202,28 @@ test "unilateral rope validates edits and preserves anchor order on restoration"
         assert save.release() && copy.close() && w.close()
     }
 }
+
+test "BPSC 4 radial links select the minimum compatible graph version" {
+    provide { Solver } {
+        let s = SceneGraph { gravity:Vector {},bodies:[
+            GraphBody { key:1,description:Description { motion:.Fixed,shape:.Ball { radius:0.1 } } },
+            GraphBody { key:2,description:Description { motion:.Dynamic,shape:.Ball { radius:0.1 },position:Vector { x:2.0 } } }
+        ],joints:[GraphJoint { key:3,first:1,second:2,link:.Rope { joint:RopeJoint { maximum_length:2.5 } } }] }
+        let raw = s.encode().get()?
+        assert raw[4]==4 && raw[raw.len()-4]==0
+        let world = SceneGraph.decode(raw).get()?.instantiate().get()?
+        let j = world.joint_at(0).get()?
+        assert world.rope_info(j).get()?.slack==0.5 && world.joint_info(j).get()?.link is .Rope
+        assert world.close()
+        s.joints[0].link=.Spring { joint:SpringJoint { spring:Spring {
+            rest_length:1.0,stiffness:8.0,damping:0.0,maximum_force:10.0 } } }
+        assert s.encode().get()?[4]==4
+        s.joints[0].first=2
+        s.joints[0].second=1
+        assert s.encode() is .None && s.instantiate() is .None
+        s.joints[0].link=.Rope { joint:RopeJoint { maximum_length:0.0 } }
+        assert s.encode() is .None
+        s.joints[0].link=.Spherical { left:Vector {},right:Vector {} }
+        assert s.encode().get()?[4]==2
+    }
+}

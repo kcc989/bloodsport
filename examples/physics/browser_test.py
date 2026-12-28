@@ -13,6 +13,7 @@ from compound import browser as verify_compound
 from inertia import browser as verify_inertia
 from spring import browser as verify_spring
 from rope import browser as verify_rope
+from radial import browser as verify_radial
 from network import browser as verify_network
 from timeline import browser as verify_timeline
 
@@ -37,6 +38,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             verify_inertia(page, web.parent / "sandbox" / "drop.so")
             verify_spring(page, web.parent / "sandbox" / "drop.so")
             verify_rope(page, web.parent / "sandbox" / "drop.so")
+            verify_radial(page, web.parent / "sandbox" / "drop.so")
             print(page.evaluate(pathlib.Path(__file__).with_name("gather.js").read_text()))
             scrub = page.get_by_role("slider")
             scrub.fill("44")
@@ -107,7 +109,15 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             page.wait_for_function("document.querySelector('#status').textContent.includes('Invalid graph')")
             page.locator("#step").click()
             assert "Frame 1 " in page.inner_text("#stats")
+            page.locator("#action").select_option("3")
+            page.locator("#index").fill("0")
+            page.locator("#open").set_input_files(web/"radial.bpsc")
+            page.wait_for_function("document.querySelector('#joint').textContent.includes('Rest 2.500 m')")
+            page.locator("#index").fill("1")
+            assert "Maximum 2.550 m" in page.inner_text("#joint")
+            page.locator("#index").fill("0")
             page.locator("#open").set_input_files(web/"mechanism.bpsc")
+            page.wait_for_function("document.querySelector('#joint').textContent.includes('Hinge')")
             page.wait_for_function("document.querySelector('#summary').textContent.startsWith('3 bodies')")
             page.locator("#action").select_option("3")
             assert "Hinge" in page.inner_text("#joint") and "Speed 1.25 rad/s" in page.inner_text("#joint")
