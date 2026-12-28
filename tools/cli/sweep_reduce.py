@@ -25,7 +25,19 @@ def signature(result):
     return canonical([result["final"], *[e and [e["action"], e["changes"]] for e in events]])
 
 
+def load_pair(args):
+    sides = [sweep_compare.load(folder, args.suite) for folder in args.sweeps]
+    comparison = sweep_compare.compare(*sides)
+    if comparison["incompatible"] or not comparison["baseline"]["timeline"]:
+        raise ValueError("expected compatible sweeps with public timelines")
+    return sides
+
+
 def run(args):
+    print(canonical(diagnose(args)))
+
+
+def diagnose(args, sides=None):
     if args.visual_only:
         args.pixels = True
     elif args.mask or args.channel_tolerance:
@@ -45,10 +57,8 @@ def run(args):
     if args.verify:
         if type(expected) is not dict or expected.pop("sha256", None) != sha(expected):
             raise ValueError("invalid reduction receipt")
-    sides = [sweep_compare.load(folder, args.suite) for folder in args.sweeps]
-    comparison = sweep_compare.compare(*sides)
-    if comparison["incompatible"] or not comparison["baseline"]["timeline"]:
-        raise ValueError("expected compatible sweeps with public timelines")
+    if sides is None:
+        sides = load_pair(args)
     key = (args.seed, args.preset)
     plan = sides[0][0]
     if key not in sides[0][1]:
@@ -181,4 +191,4 @@ def run(args):
         text = canonical(report)
         (stage/"reduction.json").write_text(text+"\n")
         stage.rename(args.output)
-    print(text)
+    return report

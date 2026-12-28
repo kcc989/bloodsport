@@ -1,0 +1,5 @@
+{
+  "format":"bloodsport.sweep.1", "revision":"layout.timeline.v1", "generation":1,
+  "seeds":[5,2,3,0], "candidates":["compact","medium"],
+  "metric":"layout.error", "direction":"min", "steps":2, "frames":[2,3]
+}
