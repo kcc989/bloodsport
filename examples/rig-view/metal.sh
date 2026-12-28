@@ -15,6 +15,14 @@ if [[ $(uname -s) != Darwin ]]; then
     if [[ ${1:-} != --build ]]; then echo "Metal execution requires macOS" >&2; exit 2; fi
     # Cross-link only. No Apple frameworks or SDK are shipped with the SDK.
     libc=${ZIG_LIBC:?Set ZIG_LIBC to Zig 0.14.1 lib/libc for the cross-check}
+    # Blood sanitizes its compiler environment. Provide the target linker
+    # and libSystem stubs only for the macOS link, never the host tests.
+    wrapper=$(mktemp -d)
+    trap 'rm -rf "$wrapper"' EXIT
+    printf '#!/bin/bash\ncase "$*" in\n  *apple*|*darwin*) exec %q -fuse-ld=lld -L%q "$@" ;;\n  *) exec %q "$@" ;;\nesac\n' \
+        "$(command -v "$cc")" "$libc/darwin" "$(command -v "$cc")" > "$wrapper/clang"
+    chmod +x "$wrapper/clang"
+    export BLOOD_CC="$wrapper/clang"
     args+=(--no-default-config -isystem "$libc/include/any-macos-any" -L"$libc/darwin" -fuse-ld=lld)
 else
     args+=(-isysroot "$(xcrun --sdk macosx --show-sdk-path)")

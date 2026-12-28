@@ -48,7 +48,7 @@ the browser alone. [Native](evidence/native-right.png) ·
 
 ## Native window
 
-With the same `WGPU_HOME`, SDL2 development headers and an X11-capable Vulkan
+With the same `WGPU_HOME`, SDL2 development headers and an X11 or Wayland Vulkan
 driver, run `examples/rig-view/native.sh --window` after building. The window
 uses the [platform bridge](../../backends/platform-native/surface.h), configures
 a surface-compatible adapter and presents directly. Only the depth attachment
@@ -70,8 +70,54 @@ xvfb-run -a -s "-screen 0 1024x768x24" sh -c 'RIG_XVFB=$DISPLAY python3 examples
 The [window capture](evidence/window-right.png) comes from X11 pixels.
 The check exercises play, a stable paused image, pose changes, shadows,
 50 instances, resize to 640×400 and shutdown. This run used Mesa llvmpipe
-25.0.7, SDL 2.32.4 and Xvfb 21.1.16. Wayland and physical GPU displays
-remain unverified.
+25.0.7, SDL 2.32.4 and Xvfb 21.1.16. For Wayland, install
+Weston 14 with the X11 backend, kiosk shell and Pixman, plus xvfb-run and
+xauth. Run `examples/rig-view/check_wayland.sh` after building. This creates
+its own Xvfb and private Wayland socket. SDL connects to Weston via Wayland.
+The test reads the nested compositor output after pointer, button and key
+events. It checks motion, pause, scrub, shadows, the crowd, culling, Home and
+clean exit. It skips resize and client titles in kiosk mode. The tested
+compositor was Weston 14.0.2 on llvmpipe. Physical displays remain unverified.
+
+## Apple Silicon build
+
+The Cocoa branch of the [bridge](../../backends/platform-native/surface.h)
+creates one SDL Metal view per window on demand. The wgpu surface borrows
+its CAMetalLayer. Release the surface before closing the window. Closing
+destroys the view first. Bloodshot’s `src/mac/metal_shared.m` owns its own
+device and queue and `src/mac/canvas_mac.m` targets offscreen rendering.
+This example keeps device selection in wgpu and uses the existing indexed
+passes and Bloodshot instance helper.
+
+For the **unverified on-device smoke test**, use macOS 15+ on arm64 with
+Blood 0.0.25, Python 3, Xcode command line tools and LLVM Clang 19 on PATH.
+Point SDL_FRAMEWORKS at the folder containing SDL2.framework from
+[SDL 2.32.4](https://github.com/libsdl-org/SDL/releases/tag/release-2.32.4).
+WGPU_HOME contains include/ and lib/ from the macOS aarch64 release of
+[wgpu-native v29.0.1.1](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1).
+
+```sh
+export SDL_FRAMEWORKS=/path/to/frameworks WGPU_HOME=/path/to/wgpu-mac
+examples/rig-view/metal.sh
+```
+
+Expect the animated robot. Test pause, scrub, S, 3, resize, then Escape.
+Keep the library locations intact because the binary uses local rpaths.
+Cocoa input, Metal presentation and Retina scaling have not run on hardware.
+
+Linux cross-check with the same Mac dependencies, LLVM 19 including
+ld64.lld, and Zig 0.14.1 libc headers and libSystem stubs (no Apple SDK)
+produced an arm64 Mach-O executable and Blood dylib with resolved symbols.
+The second check below uses Linux SDL2 headers and doubles for Metal and
+wgpu to test layer failure, retry, reuse, two windows and teardown.
+
+```sh
+ZIG_LIBC=/path/to/zig/lib/libc examples/rig-view/metal.sh --build
+clang -std=c23 -Wall -Wextra -Werror -DSDL_VIDEO_DRIVER_COCOA=1 \
+  -Ibackends/platform-native -I"$WGPU_HOME/include" examples/rig-view/check_metal.c \
+  backends/platform-native/window.c -lSDL2 -o target/rig-view-metal/check-metal
+SDL_VIDEODRIVER=dummy target/rig-view-metal/check-metal
+```
 
 ## Skinning and scene selection
 

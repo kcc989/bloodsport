@@ -8,6 +8,7 @@ import time
 
 from PIL import ImageGrab, ImageChops
 
+weston = os.environ.get("RIG_WESTON") == "1"
 display = os.environ["DISPLAY"]
 if os.environ.get("RIG_XVFB") != display:
     raise SystemExit("Set RIG_XVFB to the dedicated Xvfb DISPLAY")
@@ -32,6 +33,12 @@ def wait_for(title):
             raise RuntimeError(proc.stdout.read())
         result = find_window(title)
         if result:
+            if weston:
+                # Weston maps the output before the client submits its first frame.
+                pixels = ImageGrab.grab(xdisplay=display).crop((0, 0, 960, 540))
+                if len(pixels.getcolors(1000000)) <= 20:
+                    time.sleep(.1)
+                    continue
             return result
         time.sleep(.04)
     raise AssertionError(title)
@@ -52,7 +59,8 @@ def capture(name):
     _, w, h, left, top = win
     time.sleep(.85 if os.environ.get("RIG_SHELL") == "1" else .35)
     image = ImageGrab.grab(xdisplay=display).crop((left, top, left+w, top+h))
-    image.save(out / f"window-{name}.png")
+    prefix = "wayland" if weston else "window"
+    image.save(out / f"{prefix}-{name}.png")
     if name != "culled":
         assert len(image.getcolors(1000000)) > 20
     return image
@@ -70,16 +78,19 @@ def move(px):
 
 proc = subprocess.Popen([Path(__file__).with_name("native.sh"), "--window"],
                         stdout=subprocess.PIPE, text=True,
-                        env={**os.environ, "SDL_VIDEODRIVER": "x11"})
+                        env={**os.environ, "SDL_VIDEODRIVER": "wayland" if weston else "x11"})
 try:
-    win = wait_for("Survey crew | Orbit | 1 rig | shadows on | 960x540")
+    # Kiosk shell exposes only the compositor title. Check scene state via pixels.
+    win = wait_for("Weston Compositor - screen0" if weston else
+                   "Survey crew | Orbit | 1 rig | shadows on | 960x540")
     x.XSetInputFocus(d, win[0], 2, 0)
     move(480)
     changed(capture("play"), capture("play-more"), 1000)
     for state in [1, 0]:
         xt.XTestFakeButtonEvent(d, 1, state, 0)
     x.XSync(d, 0)
-    wait_for("Survey crew | Scrub | 1 rig | shadows on | 960x540")
+    if not weston:
+        wait_for("Survey crew | Scrub | 1 rig | shadows on | 960x540")
     move(240)
     right = capture("right")
     assert right.tobytes() == capture("paused").tobytes()
@@ -87,11 +98,13 @@ try:
     left = capture("left")
     changed(right, left, 10000)
     key(ord("s"))
-    wait_for("Survey crew | Scrub | 1 rig | shadows off | 960x540")
+    if not weston:
+        wait_for("Survey crew | Scrub | 1 rig | shadows off | 960x540")
     changed(left, capture("flat"), 5000)
     key(ord("s"))
     key(ord("3"))
-    wait_for("Survey crew | Scrub | 50 rigs | shadows on | 960x540")
+    if not weston:
+        wait_for("Survey crew | Scrub | 50 rigs | shadows on | 960x540")
     crowd = capture("50")
     changed(left, crowd, 15000)
     for _ in range(12):
@@ -99,14 +112,16 @@ try:
     changed(crowd, capture("culled"), 15000)
     key(0xff50)  # Home
     assert crowd.tobytes() == capture("home").tobytes()
-    x.XResizeWindow(d, win[0], 640, 400)
-    x.XSync(d, 0)
-    win = wait_for("Survey crew | Scrub | 50 rigs | shadows on | 640x400")
-    capture("resize")
+    if not weston:
+        x.XResizeWindow(d, win[0], 640, 400)
+        x.XSync(d, 0)
+        win = wait_for("Survey crew | Scrub | 50 rigs | shadows on | 640x400")
+        capture("resize")
     key(0xff1b)
     print(proc.communicate(timeout=10)[0])
     assert proc.returncode == 0
-    assert not find_window("Survey crew | Scrub | 50 rigs | shadows on | 640x400")
+    if not weston:
+        assert not find_window("Survey crew | Scrub | 50 rigs | shadows on | 640x400")
 finally:
     if proc.poll() is None:
         proc.terminate()
