@@ -461,6 +461,79 @@ exit. Gate contacts were sampled 205 / 230 times and body pairs
 time. These finite waves test FIFO servicing and completion, without
 guaranteeing a wait bound under continued arrivals.
 
+### Incremental updates during physical movement
+
+Run `python3 examples/lockgate/works.py` after building. Use the exported
+`lockgate_works(key,count,limit,mode,stats)` with 50–200 bodies, 4–8
+searches per tick and 40 output floats listed in works.py. Native takes
+key zero. In the browser call `create({},true)` to load both blocker
+recipes and create one persistent tile cache. Mode 1 changes only the
+Rapier world. Mode 2 also updates the mesh during simulation.
+
+At tick 30 add a fixed barrier extending the wall across the northern
+passage from X 5–6, Z 0–3. At tick 195 remove it. Both modes use waves of
+eight every six ticks and skip ticks 30, 36 and 42 to separate the first
+update from new admissions. The caller chooses this schedule and the
+0.45 avoidance blend. The physical simulation keeps stepping at 40 ms.
+
+On each topology change the application does the following.
+
+1. Submit the new blocker set with zero rasterization budget. Require
+   failure and inspect every live corridor on the current generation.
+2. Retry with a one-tile budget. Native applies obstacles_bounded. The
+   browser rebuilds from the cached recipe and replaces the host key.
+   Both rerasterize exactly one tile. Check that every active old corridor
+   now reports Closed. Even a route on a clean tile needs a fresh handle.
+3. Queue active bodies in slot order. While waiting, command zero velocity
+   and include the body in collisions and neighbor queries. Use the
+   current Rapier pose at service time with 0.85 m projection tolerance.
+   Admission still uses 0.5 m. No body is teleported to its projection.
+4. Compare the last pre-change waypoint to the first on the new route.
+   A shift over 0.1 m counts as changed. This measures steering impact,
+   including physical drift, and cannot prove polygon-level equivalence.
+
+The northern probe from (3,1.5) to (9,1.5) had 2, 6 and 2 corners before,
+during and after the change. A perpendicular control at X 10 stayed at
+two corners. In the physical-only runs both probes stayed at two. These
+diagnostic queries and handle checks are outside the agent search budget.
+The benchmark checks the exact sum and maximum of FIFO waits, including
+bodies that need a new handle but see almost no waypoint change.
+
+One Linux x86-64 / Chromium 156 run gave the following results. Update
+times in milliseconds cover the successful cached rebuild and generation
+replacement. They exclude the deliberate failed attempt, probes and
+subsequent replanning. These are individual samples, not deadlines.
+
+| Bodies | Plans/tick | Close ms | Reopen ms | Stale handles | Changed waypoint | Longest pause, ticks |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 4 | 0.97 / 1.50 | 1.43 / 3.30 | 46 / 46 | 15 / 15 | 9 / 9 |
+| 50 | 8 | 0.51 / 2.30 | 0.89 / 2.00 | 42 / 42 | 15 / 15 | 4 / 4 |
+| 200 | 4 | 0.46 / 1.20 | 0.81 / 2.10 | 211 / 218 | 41 / 36 | 42 / 44 |
+| 200 | 8 | 0.74 / 1.30 | 0.68 / 3.60 | 209 / 207 | 31 / 40 | 21 / 20 |
+
+An agent can need a fresh handle twice. With 200 bodies and budget four,
+170 / 182 replacement waypoints stayed within 0.1 m of their predecessors.
+Horizontal flows waited a combined 1,917 / 2,039 body-ticks across 115 /
+117 requests. Perpendicular flows waited 1,833 / 2,013 across 96 / 101.
+
+All bodies finished. The next table compares the same physical barrier
+and admissions with and without mesh updates. The contact columns count
+body pairs sampled at tick boundaries. The updated runs recorded zero
+contacts against the new barrier. Bodies still contacted one another and
+the original wall. Minimum sampled center spacing in the updated runs
+was approximately 0.283 m for 0.30 m balls.
+
+| Bodies | Plans/tick | Last tick, physical only | Last tick, updated | Pair samples, physical only | Pair samples, updated |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 4 | 353 / 356 | 225 / 225 | 4,614 / 4,633 | 1,245 / 1,245 |
+| 50 | 8 | 323 / 345 | 198 / 198 | 4,314 / 4,145 | 1,241 / 1,241 |
+| 200 | 4 | 472 / 476 | 491 / 470 | 37,405 / 44,370 | 32,500 / 28,611 |
+| 200 | 8 | 496 / 449 | 516 / 672 | 37,936 / 30,095 | 39,601 / 33,184 |
+
+With 200 bodies and budget eight, physical-only runs sampled 1,159 /
+1,176 barrier contacts. Updating the mesh directed more traffic through
+the other passage. Faster replanning did not ensure faster completion.
+
 ## Congested approach benchmark
 
 After the build run `python3 examples/lockgate/crowd.py`. It calls the

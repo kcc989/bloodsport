@@ -58,3 +58,9 @@ print("native audio ms",1000*(perf_counter()-start))
 (folder/"native.pcm").write_bytes(bytes(pcm))
 assert sound(trace,len(trace),12,1,True,pcm,len(pcm))
 (folder/"scripted.pcm").write_bytes(bytes(pcm))
+
+works=lib.lockgate_works_recipe
+works.argtypes=recipe.argtypes
+size=works(buf,len(buf))
+assert 0<size<=len(buf)
+(folder/"works.bsn").write_bytes(bytes(buf[:size]))

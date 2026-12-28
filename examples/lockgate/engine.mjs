@@ -1,6 +1,6 @@
 import {init} from "recast-navigation";
 import {navigationHost} from "./host.mjs";
-import {bakeRecipe} from "./recipe.mjs";
+import {bakeRecipe,recipeCache} from "./recipe.mjs";
 import {steeringHost} from "./steering.mjs";
 
 
@@ -11,18 +11,36 @@ async function load(file,env={}){
   return instance.exports;
 }
 await init();
-export async function create(callbacks={}){
+export async function create(callbacks={},works=false){
   let api;
   const nav=navigationHost(()=>api.memory);
   const avoid=await steeringHost(await bytes("avoid.wasm"),()=>api.memory);
   const solver=await load("solver.wasm");
-  function close(){nav.closeAll();avoid.close()}
+  const cache=recipeCache();
+  let open,blocked;
+  function patch(key,closed,budget,ptr,n){
+    if(!blocked||n!==2)throw Error("Missing incremental recipe or metrics");
+    const output=new Float32Array(api.memory.buffer,ptr,2);
+    const start=performance.now();
+    try {
+      const next=nav.replace(key,cache.bake(closed?blocked:open,budget));
+      output[0]=(performance.now()-start)*1000;
+      output[1]=cache.stats().rasterized;
+      return next;
+    } catch(error){
+      if(budget!==0||error.message!=="Tile rasterization budget exceeded")throw error;
+      return 0;
+    }
+  }
+  function close(){cache.clear();nav.closeAll();avoid.close()}
   try {
+    open=new Uint8Array(await bytes("lock.bsn"));
+    blocked=works?new Uint8Array(await bytes("works.bsn")):null;
     api=await load("run.wasm",{
-      lockgate_submit:()=>0,lockgate_prepare:()=>0,...callbacks,
+      lockgate_patch:patch,lockgate_submit:()=>0,lockgate_prepare:()=>0,...callbacks,
       ...solver,...nav.imports,...avoid.imports
     });
-    const key=nav.adopt(bakeRecipe(new Uint8Array(await bytes("lock.bsn"))));
+    const key=nav.adopt(works?cache.bake(open):bakeRecipe(open));
     const alloc=n=>api.blood_alloc(n*4,16)>>>0;
     const replacement=async()=>nav.adopt(bakeRecipe(new Uint8Array(await bytes("next.bsn"))));
     return {api,key,replacement,alloc,data:alloc(20000),stats:alloc(10),close};

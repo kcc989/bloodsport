@@ -17,16 +17,20 @@ priv fn make(id:u32) -> Option<bloodsport.nav.Mesh> needs { bloodsport.nav.Detou
 
 @export("lockgate_recipe")
 pub fn recipe(mut bytes:[u8]) -> u32 needs { bloodsport.nav.Detour } {
-    snapshot(71,mut bytes)
+    snapshot(71,false,mut bytes)
 }
 
 @export("lockgate_replacement")
 pub fn replacement(mut bytes:[u8]) -> u32 needs { bloodsport.nav.Detour } {
-    snapshot(72,mut bytes)
+    snapshot(72,false,mut bytes)
 }
 
-priv fn snapshot(id:u32,mut bytes:[u8]) -> u32 needs { bloodsport.nav.Detour } {
+priv fn snapshot(id:u32,blocked:bool,mut bytes:[u8]) -> u32 needs { bloodsport.nav.Detour } {
     let .Some(mesh)=make(id) else { return 0 }
+    if blocked {
+        let .Some(updated)=edit(mesh,true,1) else {let _=mesh.close(); return 0}
+        mesh=updated
+    }
     defer { let _=mesh.close() }
     let .Some(data)=mesh.snapshot() else { return 0 }
     if bytes.len()<data.len() { return 0 }
@@ -107,10 +111,10 @@ priv fn renew(mut r:Routes,key:u32) -> bool needs { bloodsport.nav.Detour } {
     retired && old.passage(mut r.info) is .Closed
 }
 
-priv fn ground(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> bool needs { bloodsport.nav.Detour } {
+priv fn ground(mut r:Routes,i:u64,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> bool needs { bloodsport.nav.Detour } {
     let costs:Vec<f32> = []
-    let .Ready(c)=r.mesh.try_plan(bloodsport.nav.Filter {radius:0.5},a,b,costs) else {return false}
-    r.paths.push(c)
+    let .Ready(c)=r.mesh.try_plan(bloodsport.nav.Filter {radius:if i==r.paths.len() {0.5} else {0.85}},a,b,costs) else {return false}
+    if i==r.paths.len() {r.paths.push(c)} else {r.paths[i]=c}
     true
 }
 
@@ -122,4 +126,40 @@ priv fn change_exit(mut r:Routes,i:u64,a:bloodsport.nav.Position,b:bloodsport.na
     } else if !(result is .Updated) {return false}
     r.paths[i].passage(mut r.info) is .Found(1) && r.info[0].id==0 &&
         (r.info[0].exit.x-expected.x).abs()<0.01 && (r.info[0].exit.z-expected.z).abs()<0.01
+}
+
+@export("lockgate_works_recipe")
+pub fn works_recipe(mut bytes:[u8]) -> u32 needs {bloodsport.nav.Detour} {
+    snapshot(71,true,mut bytes)
+}
+
+priv fn edit(mesh:bloodsport.nav.Mesh,blocked:bool,budget:u32) -> Option<bloodsport.nav.Mesh> needs {bloodsport.nav.Detour} {
+    let wall=bloodsport.nav.Blocker {low:at(5.0,3.0),high:at(7.0,7.0)}
+    wall.low.y = -1.0
+    wall.high.y = 1.0
+    if !blocked { return mesh.obstacles_bounded([wall],budget) }
+    let barrier=bloodsport.nav.Blocker {low:at(5.0,0.0),high:at(6.0,3.0)}
+    barrier.low.y = -1.0
+    barrier.high.y = 1.0
+    mesh.obstacles_bounded([wall,barrier],budget)
+}
+
+priv fn patch(mut r:Routes,blocked:bool,budget:u32,mut metrics:[f32]) -> bool needs {bloodsport.nav.Detour} {
+    let start=std.perf.now_ns()
+    let result=edit(r.mesh,blocked,budget)
+    metrics[0]=(std.perf.now_ns()-start).to_f32()/1000.0
+    let .Some(next)=result else {return budget==0}
+    r.mesh=next
+    metrics[1]=next.rasterized().to_f32()
+    budget==1 && next.rasterized()==1
+}
+
+priv fn inspect(mut r:Routes,i:u64,stale:bool) -> bool needs {bloodsport.nav.Detour} {
+    let state=r.paths[i].passage(mut r.info)
+    if stale {state is .Closed} else {state is .Found(1)}
+}
+
+priv fn probe(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> u64 needs {bloodsport.nav.Detour} {
+    let .Found(n)=r.mesh.route(bloodsport.nav.Filter {radius:0.5},a,b,mut r.out) else {return 0}
+    n
 }
