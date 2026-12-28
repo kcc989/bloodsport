@@ -209,3 +209,20 @@ pub extern "C" fn bsp_groups(
         }
     })
 }
+
+/// Sum normal impulses across manifold points. Use the collider token and
+/// parent together because separate worlds may reuse the same collider slot.
+#[no_mangle]
+pub extern "C" fn bsp_normal_impulse(w: u32, a: u32, first: u64, b: u32, second: u64) -> f32 {
+    with(w, |s| {
+        let left = s.resolve(a, first)?;
+        let right = s.resolve(b, second)?;
+        Some(Some(
+            s.narrow
+                .contact_pair(left, right)
+                .filter(|pair| pair.has_any_active_contact)
+                .map_or(0., |pair| pair.total_impulse_magnitude()),
+        ))
+    })
+    .unwrap_or(f32::NAN)
+}

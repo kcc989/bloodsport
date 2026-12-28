@@ -1,0 +1,104 @@
+namespace drop_demo
+
+priv fn length3(v:physics.Vector) -> f32 {
+    std.f32.sqrt(v.x*v.x+v.y*v.y+v.z*v.z)
+}
+
+// Three one-meter links. Position motors on the lower hinges give
+// finite compliance. A fixed stop intercepts the loaded link on one side.
+priv fn articulated(w:physics.World,hz:u32,iterations:u32,tip:f32,threshold:f32,mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    if !w.configure(physics.SolverSettings { iterations }) { return false }
+    let root = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.05 } }).get()?
+    let stop = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:1.2,y:-2.4 },
+        shape:.Box { half:physics.Vector { x:0.1,y:0.6,z:0.5 } } }).get()?
+    let links = Vec.with_capacity<physics.Body>(3)
+    let hinges = Vec.with_capacity<physics.Joint>(3)
+    let masses = [1.0f32,1.0,tip]
+    let prev = root
+    for i in 0u64..3u64 {
+        let body = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { y:-0.5-i.to_f32() },
+            shape:.Box { half:physics.Vector { x:0.07,y:0.49,z:0.07 } },
+            material:physics.Material { mass:.Kilograms { value:masses[i] } } }).get()?
+        let j = w.attach_axis(prev,body,physics.AxisJoint { kind:.Hinge,axis:physics.Vector { z:1.0 },
+            left_anchor:physics.Vector { y:if i==0 { 0.0 } else { -0.5 } },
+            right_anchor:physics.Vector { y:0.5 } }).get()?
+        let limit = if i==0 { 0.7f32 } else { 0.55f32 }
+        if !w.set_auto_sleep(body,false) || !w.set_limits(j,-limit,limit) { return false }
+        if i>0 && !w.set_motor(j,.Position { target:0.0,stiffness:600.0,damping:32.0,maximum:18.0 }) { return false }
+        links.push(body)
+        hinges.push(j)
+        prev=body
+    }
+    let left = w.collider_at(stop,0).get()?
+    let right = w.collider_at(prev,0).get()?
+    let dt = 1.0f32/hz.to_f32()
+    let connected = true
+    for tick in 0u32..(8*hz) {
+        let k = tick.to_u64()*16
+        if tick%hz==0 {
+            let target = if (tick/hz)%2==0 { -1.0f32 } else { 1.0f32 }
+            if !w.set_motor(hinges[0],.Position { target,stiffness:1200.0,damping:48.0,maximum:80.0 }) { return false }
+        }
+        if !w.step(dt,1) { return false }
+        let x = 0.0f32
+        let y = 0.0f32
+        let error = 0.0f32
+        let energy = 0.0f32
+        for i in 0u64..3u64 {
+            let s = w.capture(links[i]).get()?
+            let p = s.position
+            let q = s.rotation
+            // R(q) * (0, 0.5, 0) for this planar linkage.
+            let dx = q.x*q.y-q.z*q.w
+            let dy = 0.5-q.x*q.x-q.z*q.z
+            if connected || i<2 {
+                let ex = p.x+dx-x
+                let ey = p.y+dy-y
+                let drift = std.f32.sqrt(ex*ex+ey*ey)
+                if drift>error { error=drift }
+                let j = hinges[i]
+                let impulse = w.joint_impulses(j).get()?
+                rows[k+i]=w.coordinate(j).get()?
+                rows[k+3+i]=impulse.motor.get()?
+                rows[k+6+i]=impulse.limit.get()?
+                if i==2 { rows[k+9]=length3(impulse.linear) }
+            } else {
+                rows[k+i]=0.0
+                rows[k+3+i]=0.0
+                rows[k+6+i]=0.0
+                rows[k+9]=0.0
+            }
+            x=p.x-dx
+            y=p.y-dy
+            let v = s.linear
+            let spin = s.angular.z
+            energy+=masses[i]*(0.5*(v.x*v.x+v.y*v.y+v.z*v.z+(0.14*0.14+0.98*0.98)/12.0*spin*spin)+9.81*(p.y+0.5+i.to_f32()))
+        }
+        rows[k+10]=w.cached_normal_impulse(left,right).get()?
+        rows[k+11]=error
+        rows[k+12]=energy
+        rows[k+13]=x
+        rows[k+14]=y
+        rows[k+15]=if connected { 1.0 } else { 0.0 }
+        // Application policy in raw N s. The triggering row remains readable.
+        if connected && threshold>0.0 && rows[k+9]>=threshold {
+            if !w.detach(hinges[2]) || w.joint_impulses(hinges[2]) is .Some(_) { return false }
+            connected=false
+        }
+    }
+    true
+}
+
+@export("load_trace")
+pub fn load_trace(hz:u32,iterations:u32,tip:f32,threshold:f32,mut rows:[f32]) -> u32 {
+    if (hz!=30 && hz!=60 && hz!=120) || !(tip>=0.5 && tip<=10.0 && threshold>=0.0 && threshold<=1000.0)
+        || rows.len()!=128*hz.to_u64() { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
+            let ok = try { articulated(w,hz,iterations,tip,threshold,mut rows)? } catch { _ => false }
+            if !w.close() || !ok { return 0 }
+            8*hz
+        } catch { _ => 0u32 }
+    }
+}
