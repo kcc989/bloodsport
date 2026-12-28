@@ -3,6 +3,8 @@ import ctypes as c
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+from io import BytesIO
+import struct
 from pathlib import Path
 import sys
 from threading import Thread
@@ -54,6 +56,10 @@ def reference(i,rgba):
     grid = np.stack(np.meshgrid(xy,xy),axis=-1)
     coords = uv[0]+grid[:,:,:1]*(uv[1]-uv[0])+grid[:,:,1:]*(uv[3]-uv[0])
     x,y = np.moveaxis(np.clip(transform(coords)*len(rgba)-.5,0,len(rgba)-1),-1,0)
+    return sample(rgba,x,y)
+
+
+def sample(rgba,x,y):
     colors = rgba.astype(float)/255
     rgb = colors[:,:,:3]
     colors[:,:,:3] = np.where(rgb<=.04045,rgb/12.92,((rgb+.055)/1.055)**2.4)
@@ -63,6 +69,50 @@ def reference(i,rgba):
             weight = (1-abs(x-col))*(1-abs(y-row))
             out += colors[row.astype(int).clip(max=len(rgba)-1),col.astype(int).clip(max=len(rgba)-1)]*weight[:,:,None]
     return np.rint(out*255).astype(np.uint8)
+
+
+def multi(i):
+    glb = (web/"MultiUVTest.glb").read_bytes()
+    end = 20+struct.unpack_from("<I",glb,12)[0]
+    doc = json.loads(glb[20:end])
+    binary = glb[end+8:]
+    slot = i-6
+    run = c.CDLL("./libreader.so").multi_plan
+    run.argtypes = [c.c_void_p,c.c_size_t,c.c_uint]+[c.c_void_p,c.c_size_t]*3
+    span = np.zeros(2,np.uint32)
+    assert run(glb,len(glb),slot,vertices.ctypes.data,24,span.ctypes.data,2,ops.ctypes.data,11)==1024
+    material = doc["materials"][0]
+    info = material["emissiveTexture"] if slot else material["pbrMetallicRoughness"]["baseColorTexture"]
+    image = doc["images"][doc["textures"][info["index"]]["source"]]
+    view = doc["bufferViews"][image["bufferView"]]
+    assert list(span)==[view["byteOffset"],view["byteLength"]]
+    rgba = np.array(Image.open(BytesIO(binary[span[0]:sum(span)])).convert("RGBA"))
+    assert rgba.shape==(1024,1024,4)
+    (web/f"{i}.rgba").write_bytes(rgba.tobytes())
+    prim = doc["meshes"][0]["primitives"][0]
+
+    def values(k,n,dtype="<f4"):
+        a = doc["accessors"][k]
+        start = doc["bufferViews"][a["bufferView"]]["byteOffset"]+a.get("byteOffset",0)
+        return np.frombuffer(binary,dtype,a["count"]*n,offset=start).reshape(-1,n)
+
+    indices = values(prim["indices"],1,"u1").ravel()[:6]
+    pos = values(prim["attributes"]["POSITION"],3)[indices][:,[0,2]]
+    key = "TEXCOORD_"+str(info.get("texCoord",0))
+    uv = values(prim["attributes"][key],2)[indices]
+    np.testing.assert_allclose(vertices,np.column_stack((pos*.5,uv)),atol=2e-6,rtol=0)
+    axis = (np.arange(128)+.5)/64-1
+    grid = np.stack(np.meshgrid(axis,-axis),axis=-1)
+    plane = np.concatenate([grid,np.ones((128,128,1))],axis=2)
+    coords = np.zeros((128,128,2))
+    for tri in [slice(0,3),slice(3,6)]:
+        basis = np.column_stack((pos[tri],np.ones(3)))
+        weights = plane@np.linalg.inv(basis)
+        mask = np.min(weights,axis=-1)>=-1e-6
+        coords[mask] = weights[mask]@uv[tri]
+    x,y = np.moveaxis(coords*1024-.5,-1,0)
+    assert x.min()>=0 and y.min()>=0
+    return rgba,sample(rgba,x,y)
 
 
 def invalid_cases():
@@ -85,11 +135,15 @@ def invalid_cases():
 invalid_cases()
 host.begin_colors(0)
 try:
-    for i in range(6):
-        file = web/("UV.png" if i<3 else "Arrow.png")
-        rgba = np.array(Image.open(file).convert("RGBA"))
-        assert load(i,file.read_bytes())==len(rgba)
-        expected = reference(i,rgba)
+    for i in range(8):
+        if i<6:
+            file = web/("UV.png" if i<3 else "Arrow.png")
+            rgba = np.array(Image.open(file).convert("RGBA"))
+            assert load(i,file.read_bytes())==len(rgba)
+            expected = reference(i,rgba)
+            file.with_suffix(".rgba").write_bytes(rgba.tobytes())
+        else:
+            rgba,expected = multi(i)
         payload = vertices.tobytes()+rgba.tobytes()
         pixels = np.empty_like(expected)
         host.draw_quad(ops.ctypes.data,payload,len(payload),shader,pixels.ctypes.data)
@@ -99,7 +153,6 @@ try:
         (web/f"{i}.vertices").write_bytes(vertices.tobytes())
         (web/f"{i}.pixels").write_bytes(pixels.tobytes())
         (web/f"{i}.expected").write_bytes(expected.tobytes())
-        file.with_suffix(".rgba").write_bytes(rgba.tobytes())
 finally:
     host.end_colors()
 
