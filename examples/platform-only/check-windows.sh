@@ -57,6 +57,6 @@ grep -Fiq 'DLL Name: wgpu_native.dll' "$out/present.exe.imports"
 for symbol in SDL_CreateWindow SDL_SetMainReady SDL_PollEvent; do
     grep -wq "$symbol" "$out/probe.exe.imports"
 done
-for symbol in SDL_GetWindowWMInfo wgpuInstanceCreateSurface wgpuSurfacePresent; do
+for symbol in SDL_GetWindowWMInfo SDL_GetWindowSizeInPixels wgpuInstanceCreateSurface wgpuSurfaceConfigure wgpuSurfacePresent; do
     grep -wq "$symbol" "$out/present.exe.imports"
 done

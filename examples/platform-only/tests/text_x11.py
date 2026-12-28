@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import time
+import sys
 
 if not os.environ.get("DISPLAY") or os.getenv("PLATFORM_XVFB") != os.environ["DISPLAY"]:
     raise SystemExit("Run check-headless.sh --x11 in a dedicated Xvfb")
@@ -43,6 +44,24 @@ def key(symbol, states=(1, 0)):
     for state in states:
         test.XTestFakeKeyEvent(display, code, state, 0)
     x.XSync(display, 0)
+
+
+if sys.argv[1:2] == ["--present"]:
+    app = subprocess.Popen([sys.argv[2], "--interactive"], stdout=subprocess.PIPE, text=True)
+    try:
+        window = wait("Resize and tap Space")
+        x.XSetInputFocus(display, window, 2, 0)
+        x.XResizeWindow(display, window, 620, 320)
+        key(ord(" "))
+        output = app.communicate(timeout=35)[0]
+        print(output)
+        if app.returncode != 0:
+            raise RuntimeError(f"Surface probe failed ({app.returncode})")
+    finally:
+        if app.poll() is None:
+            app.terminate()
+            app.wait(timeout=10)
+    sys.exit(0)
 
 
 proof = Path(__file__).resolve().parents[1] / "proof.sh"
