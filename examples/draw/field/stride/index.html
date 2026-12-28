@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>Stride · Skeletal motion</title>
+<link rel="icon" href="data:,">
+<style>
+body {background:#0b0e21;color:#fcf0de;font:14px system-ui;margin:0}
+main {width:640px;margin:16px auto}
+header,section {display:flex;align-items:center;justify-content:space-between}
+strong {letter-spacing:.32em}
+canvas {display:block;margin:12px auto}
+output {color:#f4be9a;font:12px monospace}
+button,select {background:#272343;color:inherit;border:0;border-radius:6px;padding:8px 10px;cursor:pointer}
+p {color:#d8c7cf;font-size:13px}
+</style>
+<main inert>
+<header><strong>STRIDE</strong><output>Loading 41 joints…</output></header>
+<canvas width="640" height="384" aria-label="A faceted knight running in front of a setting sun"></canvas>
+<section>
+<select aria-label="Motion policy">
+<option value="1">Paired skeletons</option><option value="0">Current pose</option>
+<option value="2">No depth rejection</option><option value="3">Motion vectors</option>
+<option value="4">Rigid only</option>
+</select>
+<button id="play">Play</button><button id="step">Step</button><button id="restart">Restart</button>
+<button id="device">Recreate device</button>
+</section>
+<p>KayKit Adventurers · Knight / Running_A · 16 poses · Watch the helmet and feet as the arms swing.</p>
+</main>
+<script type="module" src="app.js"></script>
+</html>

@@ -5,6 +5,18 @@
   "notices": ["vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
   "components": [
     {
+      "path": "src/geometry/io/gltf3d.blood",
+      "sha256": "e54f3c489f6ae33bf79e02ad9703ab4065e7ca70e74336076ec6ab8fa2797137",
+      "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
+      "method": "Stride loads the pinned CC0 KayKit Knight through assets.load_skin and the verified Bloodshot GLB adapter. See examples/rig-view/knight.py for the asset SHA-256."
+    },
+    {
+      "path": "src/geometry/mesh/transform3d.blood",
+      "sha256": "b6e1fae798c2fe9791c0debfe8bd76f3e84d1befef41022a8f0aba834bd3c67b",
+      "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
+      "method": "Stride uses Transform3D joint palettes through animation.sample_skin and animation.skin_positions for both submitted poses. See field/stride/README.md for the independent influence and projected motion checks."
+    },
+    {
       "path": "src/mac/shaders/pathtrace_svgf.metal.inc",
       "sha256": "9819320cb3e3fce516510a62185a245edc60b1ebfc4808229525999c5fc242bd",
       "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
