@@ -324,3 +324,38 @@ and waits 15 ticks per crossing. One run measured 355 µs for all riders
 after planning with zero Blood heap allocations inside the loop. This is
 a transit schedule test. It permits shared waiting positions and does
 not simulate contact physics.
+
+## Optional XZ neighbor index
+
+Use `neighbor_index(capacity, radius)` to allocate a reusable snapshot.
+It accepts 1 through 1,048,576 slots, radius 0.001 through 1,000,000 and
+finite coordinates with magnitude at most 10,000,000. The index holds
+positions only. The caller supplies the same slot for each agent across
+rebuilds, chooses which neighbors influence steering, and owns all motion.
+
+```blood
+let .Some(index)=bloodsport.nav.neighbor_index(256,1.2) else { return false }
+let hits=Vec.filled(12,bloodsport.nav.Neighbor {})
+// For each snapshot, clear and insert every participating slot first.
+index.clear()
+for i in 0..actors.len() {
+    if !index.insert(i,actors[i].position) { return false }
+}
+let .Some(result)=index.nearest(0,mut hits) else { return false }
+for k in 0..result.written { near[k]=actors[hits[k].slot] }
+```
+
+Slots are zero-based. A duplicate or invalid insertion returns false.
+Querying a missing slot returns None. A successful query skips the
+subject and writes the closest in-radius slots by increasing squared
+distance, breaking ties by slot even if insertion order changes.
+`matches` includes any neighbors beyond the output capacity. `tested`
+counts distance checks after filtering hash collisions by exact cell
+coordinates. Only the written prefix is valid. Caller buffers may be empty.
+
+The implementation adapts Bloodshot's particle hash to two dimensions.
+Each cell is slightly wider than the radius to accommodate f32 rounding
+on the inclusive boundary. Clear is linear in capacity. A query visits
+nine chains and inserts candidates into the bounded output. Dense clusters
+can still require all-pairs work. See [Lockgate](../../examples/lockgate/README.md)
+for a physical crossing and measured candidate counts.
