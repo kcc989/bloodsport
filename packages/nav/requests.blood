@@ -1,0 +1,77 @@
+namespace bloodsport.nav
+
+/// Caller slot plus opaque request revision. No mesh or world references.
+@derive(Copy)
+pub struct RouteRequest {
+    pub slot:u64=0
+    pub revision:u64=0
+}
+
+@derive(Copy)
+priv struct PendingRoute {
+    prev:u64
+    next:u64
+    revision:u64=0
+    queued:bool=false
+}
+
+pub struct RouteQueue {
+    priv entries:Vec<PendingRoute>
+    priv head:u64
+    priv tail:u64
+    priv count:u64=0
+}
+
+pub enum Enqueue { Added, Replaced, Invalid }
+
+/// One pending revision per caller slot, stable FIFO across slots.
+pub fn route_queue(capacity:u64) -> Option<RouteQueue> {
+    if capacity==0 || capacity>65536 { return .None }
+    .Some(RouteQueue {
+        entries:Vec.filled(capacity,PendingRoute {prev:capacity,next:capacity}),
+        head:capacity,tail:capacity
+    })
+}
+
+pub fn RouteQueue.pending(q:RouteQueue) -> u64 { q.count }
+
+/// Repeated submissions replace the revision without losing queue position.
+pub fn RouteQueue.submit(mut q:RouteQueue, request:RouteRequest) -> Enqueue {
+    let i=request.slot
+    let n=q.entries.len()
+    if i>=n { return .Invalid }
+    q.entries[i].revision=request.revision
+    if q.entries[i].queued { return .Replaced }
+    q.entries[i].queued=true
+    q.entries[i].prev=q.tail
+    q.entries[i].next=n
+    if q.tail==n { q.head=i } else { q.entries[q.tail].next=i }
+    q.tail=i
+    q.count+=1
+    .Added
+}
+
+/// A stale cancellation cannot remove a newer revision.
+pub fn RouteQueue.cancel(mut q:RouteQueue, request:RouteRequest) -> bool {
+    let i=request.slot
+    let n=q.entries.len()
+    if i>=n || !q.entries[i].queued || q.entries[i].revision!=request.revision { return false }
+    let prev=q.entries[i].prev
+    let next=q.entries[i].next
+    if prev==n {q.head=next} else {q.entries[prev].next=next}
+    if next==n {q.tail=prev} else {q.entries[next].prev=prev}
+    q.entries[i].queued=false
+    q.count-=1
+    true
+}
+
+/// Consume at most out.len() requests. The caller executes or retries each one.
+pub fn RouteQueue.take(mut q:RouteQueue, mut out:[RouteRequest]) -> u64 {
+    let count=std.num.min(q.count,out.len())
+    for k in 0..count {
+        let item=RouteRequest {slot:q.head,revision:q.entries[q.head].revision}
+        let _=q.cancel(item)
+        out[k]=item
+    }
+    count
+}
