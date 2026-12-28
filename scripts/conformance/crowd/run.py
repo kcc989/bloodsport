@@ -20,6 +20,9 @@ PROFILES = json.loads(Path(__file__).with_name("profiles.json").read_text())
 # Apple GPUs can shade neighbouring triangles in one 2x2 block. The flat
 # normals use screen derivatives, so a few facet edges vary between frames.
 APPLE_NOISE = 1 / 1000
+# Submitting 200 characters instead of 50 also changes which triangles share
+# a block. The GPU input hashes make this comparison exact, not the pixels.
+APPLE_SUBMISSION = 1 / 100
 CALLS = {"scalar": 201, "spatial": 152, "bulk": 52, "vectors": 126}
 
 
@@ -45,8 +48,8 @@ def changed(left, right):
     return sum(high.histogram()[1:])
 
 
-def noise_limit(image, apple):
-    return int(image.width * image.height * APPLE_NOISE) if apple else 0
+def noise_limit(image, apple, share=APPLE_NOISE):
+    return int(image.width * image.height * share) if apple else 0
 
 
 def summarize(report, frames, apple, quality="reference", mode="scalar", scene="original"):
@@ -179,18 +182,25 @@ def selection(folder, frames, apple, output, quality):
             require(value == report[key], "inconsistent " + key)
         require((output / "all/state.bin").read_bytes() == (output / scene / "state.bin").read_bytes(),
                 "different solver save")
+        for before, after in zip(baseline["inputs_sha256"], report["inputs_sha256"], strict=True):
+            require((before != after) == (scene == "tiered"), "unexpected GPU inputs in " + scene)
     for scene, report in reports.items():
         delta = {}
         for name in ("start.png", "end.png"):
             with Image.open(output / "all" / name) as a, Image.open(output / scene / name) as b:
                 count = changed(a.convert("RGB"), b.convert("RGB"))
-                require((count > noise_limit(a, apple)) == (scene == "tiered"), "unexpected image comparison")
+                if scene == "tiered":
+                    require(count > 0, "tiered capture did not change")
+                else:
+                    limit = noise_limit(a, apple, APPLE_SUBMISSION)
+                    require(count <= limit, f"{count} different pixels in {scene}/{name}, limit {limit}")
                 delta[name] = count
         totals = {k: sum(row[k] for row in report["samples"]) for k in
                   ("blood_allocs", "rust_requests", "buffers", "textures", "bytes", "wasm_growth")}
-        result[scene] = dict(summary=report["summary"], totals=totals, changed_pixels=delta)
+        result[scene] = dict(summary=report["summary"], totals=totals, changed_pixels=delta,
+                             inputs_sha256=report["inputs_sha256"])
     (output / "selection.json").write_text(json.dumps(result, indent=2) + "\n")
-    print("200 bodies, identical solver state and full-rate captures", result["state_sha256"])
+    print("200 bodies, identical solver state and full-rate GPU inputs", result["state_sha256"])
 
 
 if __name__ == "__main__":

@@ -33,6 +33,8 @@ class ReportTest(unittest.TestCase):
         # Software captures stay exact. Apple allows one pixel per thousand.
         self.assertEqual(noise_limit(left, False), 0)
         self.assertEqual(noise_limit(left, True), 5)
+        self.assertEqual(noise_limit(left, False, 1/100), 0)
+        self.assertEqual(noise_limit(left, True, 1/100), 50)
         with self.assertRaisesRegex(ValueError, "image formats"):
             changed(left, right.convert("RGB"))
 

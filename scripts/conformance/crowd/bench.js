@@ -172,7 +172,15 @@ async function main() {
       const submitted = now();
       if (capture) {
         captures.push(canvas.toDataURL());
-        inputs.push(await fingerprint(block(view,112),block(vertices,64),block(joints,active*nj*48)));
+        let visible = [block(joints,active*nj*48)];
+        if (scaled) {
+          // Leave out hidden characters, so that all and compact can match.
+          // The next tick selects again before it uses the view or IDs.
+          const shown = app.crowd_select(state,n,view,1,ids,n,1), row = nj*48;
+          const list = new Uint32Array(app.memory.buffer,ids,shown);
+          visible = [list, ...Array.from(list, (id,i) => block(joints+(scene==="all" ? id : i)*row,row))];
+        }
+        inputs.push(await fingerprint(block(view,112),block(vertices,64),...visible));
       }
       const gpu = await meterData.read();
       const end = now();

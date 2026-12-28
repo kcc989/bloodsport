@@ -129,10 +129,11 @@ scale. The bound applies to this fixed mesh and clip only.
 
 Each run writes its report, two PNGs and solver save. The parent
 `selection.json` is written only after identical solver saves across all
-three policies and exact decoded RGB matches between `all` and `compact`
-at both endpoints. On Apple GPUs `all` and `compact` can differ within the
-[pixel allowance](#pixel-differences-on-apple-gpus), and `tiered` must exceed
-it. It records how many pixels changed for `tiered`.
+three policies, and exact matches between `all` and `compact` for decoded
+RGB and for the GPU data of the visible characters at both endpoints. On
+Apple GPUs the pixels have an [allowance](#pixel-differences-on-apple-gpus).
+The GPU data and pixels of `tiered` must differ. The file records how many
+pixels changed.
 The report separates step, body reads, visibility, pose, command submission,
 three timestamped WebGPU passes and synchronized wall time. The simulation
 timer includes animation preparation. Only the endpoint frames are captured.
@@ -235,6 +236,12 @@ the GPU for both captures. These hashes must match exactly in all modes, on
 every host. Captures must also match exactly on SwiftShader. On Apple GPUs
 at most one pixel in 1,000 can differ from the scalar capture.
 `comparison.json` records the counts in `pixels_from_scalar`.
+
+The 200-body comparison hashes the camera and the visible characters only,
+so `all` and `compact` must match exactly. Their captures differ by a steady
+8,600 pixels at 1440p on the M4 Pro, and by none with a fixed normal. The
+limit there is one pixel in 100. It catches gross errors only. Run the
+comparison on SwiftShader for an exact pixel check.
 
 ## What is timed
 
