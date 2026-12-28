@@ -1,0 +1,48 @@
+namespace demo
+
+/// The application chooses the graph and owns all intermediate rows.
+priv fn check_graph() fails { bloodshot.Error, animation.SkinError } {
+    let bytes = hinge()
+    let asset = assets.load_skin(bytes.view_of(),2,0,.Some(0))?
+    let empty = animation.LocalPose { translation: bloodshot.v3(0.0,0.0,0.0) }
+    let left = [empty;3]
+    let right = [empty;3]
+    let branch = [empty;3]
+    let mixed = [empty;3]
+    let output = [empty;3]
+    let world = [bloodshot.Transform3D {};3]
+    let palette = [bloodshot.Transform3D {};2]
+    let edge = animation.Transition { source:0, destination:1, start:1.0, duration:1.0 }
+    let keys = [0.0f32,0.5,1.0]
+    let times = [0.0f32,1.0,2.0]
+    let mask = [0.0f32;3]
+    let before = std.perf.heap_allocs()
+    animation.subtree_mask(asset,0,1.0,mut mask)?
+    for step in 0u64..121u64 {
+        let seconds = step.to_f32()/60.0
+        let pair = animation.blend_axis(keys,0.25)?
+        animation.sample_locals(asset,times[pair.left],mut left)?
+        animation.sample_locals(asset,times[pair.right],mut right)?
+        animation.blend_locals(left,right,pair.weight,[],mut branch)?
+        let fade = animation.transition(edge,seconds)?
+        let follower = animation.synchronize(seconds,2.0,2.0)?
+        animation.sample_locals(asset,follower,mut right)?
+        animation.blend_locals(branch,right,fade.weight,[],mut mixed)?
+        // Reuse the scratch rows for the reference and additive sample.
+        animation.sample_locals(asset,0.0,mut left)?
+        animation.sample_locals(asset,0.5,mut right)?
+        animation.additive_locals(mixed,left,right,0.5,mask,mut output)?
+        animation.pose_skin(asset,output,mut world,mut palette)?
+        let root = if step == 120 { 0.0f32 } else if step <= 60 { 0.5f32 }
+            else { 0.5+(seconds-0.5)*(seconds-1.0) }
+        assert (world[0].origin.z-root).abs() < 0.00001
+        let angle = (root+0.25)*std.f32.PI*0.5
+        assert (world[0].x.x-std.f32.cos(angle)).abs() < 0.00001
+        assert (world[0].x.y-std.f32.sin(angle)).abs() < 0.00001
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+test "two-branch fade and masked additive layer preserve analytic hinge motion" {
+    check_graph()?
+}
