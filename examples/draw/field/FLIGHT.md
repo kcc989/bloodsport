@@ -13,6 +13,9 @@ wing shape. **No depth rejection** shows how a previously covered
 background picks up the color of the bird. At frame 8 the tail triangle
 drops out and the app starts a new history.
 
+For skeletal animation with a CC0 humanoid and device recreation, see
+[Stride](stride/README.md).
+
 ## Drawing a motion pass
 
 [Blood helpers](../../../packages/gfx/motion.blood) ·

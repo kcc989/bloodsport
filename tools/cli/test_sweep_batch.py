@@ -24,6 +24,26 @@ class Batch(SweepCLI, unittest.TestCase):
         self.assertEqual(complete["matched_groups"][0]["seeds"], [0,2])
         self.assertEqual(sorted(g["seeds"] for g in complete["unique_failures"]), [[3],[5]])
 
+    def test_group_limits(self):
+        records = [dict(seed=i, signature=dict(pixels=str(i % 2))) for i in (0,1,2)]
+        report = dict(records=records, paired_trials=3, steps=2, renderer_sha256="host",
+                      policy={}, **sweep_batch.summarize(records, []))
+        def run(seed, label, cap):
+            self.assertEqual(label, f"group-{seed}")
+            match = dict(pixel_signature=str(seed), public_match=True)
+            return dict(attempts=min(cap,1), kept=[1] if cap else [0,1], shortest_verified=cap>0,
+                        visual_source=match, reduced=match, renderer_sha256="host", policy={}, sha256="proof")
+        for budget, states, spent in [(1, ["unexamined","unexamined"],0), (2, ["verified","unexamined"],2),
+                                      (4, ["reduced","unexamined"],3), (5, ["reduced","verified"],5),
+                                      (40, ["reduced","reduced"],6)]:
+            summary = sweep_batch.reduce_groups(dict(report, group_budget=budget), run)
+            self.assertEqual([g["state"] for g in summary["groups"]], states)
+            self.assertEqual(summary["spent"], spent)
+            self.assertEqual(summary["remaining"], budget-spent)
+            self.assertEqual(summary["search_complete"], budget == 40)
+        with self.assertRaisesRegex(ValueError, "signature"):
+            sweep_batch.reduce_groups(dict(report, group_budget=4, renderer_sha256="other"), run)
+
     def test_hosts(self):
         with tempfile.TemporaryDirectory(prefix="visual batches ") as tmp:
             old, new = Path(tmp)/"old", Path(tmp)/"new"
@@ -48,7 +68,9 @@ class Batch(SweepCLI, unittest.TestCase):
                 self.assertIn("1..4", run("bad", limit=5, code=1).stderr)
                 self.assertIn("without --attempts", run("bad", "--attempts", "2", code=1).stderr)
                 out = new/(host+"-groups")
-                result = run(out)
+                self.assertIn("0..40", run("bad", "--group-budget", "41", code=1).stderr)
+                options = ["--group-budget", "7"]
+                result = run(out, *options)
                 report = json.loads(result.stdout)
                 self.assertEqual(report["status"], "complete")
                 self.assertEqual(report["selected"], [0,2,3,5])
@@ -56,6 +78,19 @@ class Batch(SweepCLI, unittest.TestCase):
                 self.assertEqual(report["matched_groups"][0]["seeds"], [0,2])
                 self.assertEqual(report["unique_failures"][0]["seeds"], [5])
                 self.assertEqual(report["no_failure"], [3])
+                reductions = report["reductions"]
+                self.assertTrue(reductions["search_complete"])
+                self.assertEqual(reductions["total_paired_trials"], 11)
+                self.assertEqual(reductions["remaining"], 0)
+                self.assertEqual([g["representative"] for g in reductions["groups"]], [0,5])
+                self.assertEqual([g["paired_trials"] for g in reductions["groups"]], [3,4])
+                self.assertEqual([g["kept"] for g in reductions["groups"]], [[0],[1]])
+                for group in reductions["groups"]:
+                    self.assertEqual(group["state"], "reduced")
+                    proof = json.loads((out/group["receipt"]).read_bytes())
+                    self.assertEqual(proof["sha256"], group["receipt_sha256"])
+                    self.assertTrue(proof["reduced"]["public_match"])
+                    self.assertEqual(proof["visual_source"]["pixel_signature"], proof["reduced"]["pixel_signature"])
                 for row in report["records"]:
                     proof = out/row["receipt"]
                     self.assertEqual(json.loads(proof.read_bytes())["sha256"], row["receipt_sha256"])
@@ -63,10 +98,12 @@ class Batch(SweepCLI, unittest.TestCase):
                 self.assertFalse(list(out.rglob("*.trace.json")))
                 for key in [tmp,"cursor.x","snapshot","payload","host.frame"]:
                     self.assertNotIn(key, result.stdout)
-                verify = ["--verify",out/"batch.json"]
+                verify = [*options, "--verify",out/"batch.json"]
+                self.assertIn("budget", run("bad", *verify, "--group-budget", "6", code=1).stderr)
                 self.assertEqual(run(host+"-repeat", *verify).stdout, result.stdout)
                 self.assertIn("budget", run("bad", *verify, limit=1, code=1).stderr)
-                partial = json.loads(run(host+"-partial", limit=1).stdout)
+                partial = json.loads(run(host+"-partial", "--group-budget", "0", limit=1).stdout)
+                self.assertEqual(partial["reductions"]["groups"][0]["state"], "unexamined")
                 self.assertEqual(partial["unchecked"], [2,3,5])
                 self.assertEqual(partial["status"], "inconclusive_budget")
                 self.assertFalse(partial["unique_failures"])
@@ -81,7 +118,9 @@ class Batch(SweepCLI, unittest.TestCase):
                 self.cli("build", "--project", "app", "--target", host, "--output", host+"-build")
                 self.assertIn("stale build", run("bad", *verify, code=1).stderr)
                 record(host, host+"-fixed")
-                fixed = json.loads(run(host+"-repair", candidate=host+"-fixed").stdout)
+                fixed = json.loads(run(host+"-repair", *options, candidate=host+"-fixed").stdout)
+                self.assertEqual(fixed["reductions"]["spent"], 0)
+                self.assertEqual(fixed["reductions"]["groups"], [])
                 self.assertEqual(fixed["no_failure"], [0,2,3,5])
                 self.assertFalse(fixed["matched_groups"] or fixed["unique_failures"])
                 self.assertFalse((new/"bad").exists())

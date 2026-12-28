@@ -1,0 +1,6 @@
+Package {
+    name: "stride"
+    deps: [Dep { name: "field" }, Dep { name: "gfx" }, Dep { name: "bloodshot" },
+           Dep { name: "animation" }, Dep { name: "assets" }]
+    ffi: Ffi { symbols:["stride_open","stride_close","stride_plan","stride_validate"] }
+}

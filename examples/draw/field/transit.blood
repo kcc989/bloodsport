@@ -8,27 +8,7 @@ pub fn transit(mut ops:[gfx.Command],mut data:[u32],phase:u32,scale:u32,frame:u3
     let w=320*scale
     let h=192*scale
     if phase==0 {
-        for i in 0..4 { ops[i]=gfx.hdr_texture(1+i.to_u32(),w,h) }
-        ops[4]=gfx.buffer(5,gfx.BufferDesc {bytes:32,uniform:true})
-        ops[5]=gfx.buffer(6,gfx.BufferDesc {bytes:16,uniform:true})
-        for i in 0..2 {
-            let k=7+i.to_u32()*2
-            ops[6+i*2]=gfx.pass_pipeline(k,gfx.PassPipeline {shader:i.to_u32(),offscreen:true,hdr:true})
-            ops[7+i*2]=gfx.typed_group(k+1,gfx.BindDesc {pipeline:k,resources:[5,0,0,0]},[.Uniform,.Empty,.Empty,.Empty])
-        }
-        ops[10]=gfx.pass_pipeline(11,gfx.PassPipeline {shader:2,offscreen:true,hdr:true})
-        for i in 0..2 {
-            ops[11+i]=gfx.temporal_group(12+i.to_u32(),gfx.TemporalInputs {
-                pipeline:11,current:1,previous:4-i.to_u32(),motion:2,uniform:6})
-        }
-        ops[13]=gfx.render_pipeline(14,3)
-        for i in 0..3 {
-            let tex=if i==0 {1u32} else {2+i.to_u32()}
-            ops[14+i]=gfx.typed_group(15+i.to_u32(),gfx.BindDesc {pipeline:14,resources:[tex,0,0,0]},
-                [.HDR2D,.Empty,.Empty,.Empty])
-        }
-        ops[17]=gfx.finish()
-        return 18
+        return temporal_setup(mut ops,w,h)
     }
     if phase==2 {
         for i in 0..17 { ops[i]=gfx.dispose(17-i.to_u32()) }
@@ -82,4 +62,28 @@ pub fn transit(mut ops:[gfx.Command],mut data:[u32],phase:u32,scale:u32,frame:u3
     ops[n]=gfx.render_matched(gfx.Render {group:show,vertices:3},w,h)
     ops[n+1]=gfx.finish_at(w,h)
     n.to_u32()+2
+}
+
+priv fn temporal_setup(mut ops:[gfx.Command],w:u32,h:u32) -> u32 {
+    for i in 0..4 { ops[i]=gfx.hdr_texture(1+i.to_u32(),w,h) }
+    ops[4]=gfx.buffer(5,gfx.BufferDesc {bytes:32,uniform:true})
+    ops[5]=gfx.buffer(6,gfx.BufferDesc {bytes:16,uniform:true})
+    for i in 0..2 {
+        let k=7+i.to_u32()*2
+        ops[6+i*2]=gfx.pass_pipeline(k,gfx.PassPipeline {shader:i.to_u32(),offscreen:true,hdr:true})
+        ops[7+i*2]=gfx.typed_group(k+1,gfx.BindDesc {pipeline:k,resources:[5,0,0,0]},[.Uniform,.Empty,.Empty,.Empty])
+    }
+    ops[10]=gfx.pass_pipeline(11,gfx.PassPipeline {shader:2,offscreen:true,hdr:true})
+    for i in 0..2 {
+        ops[11+i]=gfx.temporal_group(12+i.to_u32(),gfx.TemporalInputs {
+            pipeline:11,current:1,previous:4-i.to_u32(),motion:2,uniform:6})
+    }
+    ops[13]=gfx.render_pipeline(14,3)
+    for i in 0..3 {
+        let tex=if i==0 {1u32} else {2+i.to_u32()}
+        ops[14+i]=gfx.typed_group(15+i.to_u32(),gfx.BindDesc {pipeline:14,resources:[tex,0,0,0]},
+            [.HDR2D,.Empty,.Empty,.Empty])
+    }
+    ops[17]=gfx.finish()
+    return 18
 }
