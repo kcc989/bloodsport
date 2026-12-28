@@ -9,6 +9,14 @@ Work from a trusted Bloodsport checkout. Keep the CLI location stable
 when creating external workspaces. Read `tools/cli/README.md` for protocols
 and `docs/SDK.md` for the foundation source kit and host obligations.
 
+For a first cross-host task use the [jump exercise](../../walkthrough/JUMP.md).
+Run `python3 tools/cli/walkthrough/jump.py "$(mktemp -d)/jump"` from the
+checkout. Read stdout as JSON. Require `status == "passed"`, then compare
+`comparisons.control`, `comparisons.failure` and `comparisons.repair`.
+Report the first changed observation, input digest and verified suffix.
+Keep raster differences separate from the selected gameplay checks.
+For an existing application, use its own registered inputs and streams.
+
 For machine-readable failures put `--diagnostics NEW.json` before the
 subcommand and retain both compiler streams. Inspect `code`, `exit` and
 `details` first. Review recovery argv against the trusted host and project

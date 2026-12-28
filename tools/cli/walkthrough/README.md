@@ -1,5 +1,8 @@
 # Start from a source kit
 
+Try the [jump regression exercise](JUMP.md) for a scripted
+source-kit edit, cross-host replay and verified repair.
+
 Use a trusted checkout with the [Linux toolchain](../../../docs/SDK.md).
 The native exercise needs Python 3.10+, Git, curl, shasum, tar and a C
 toolchain for Blood. The optional web path adds wasm-ld, Playwright and

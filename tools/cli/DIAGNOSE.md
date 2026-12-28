@@ -1,5 +1,8 @@
 # Find the first changed observation across Blood builds
 
+Try the [jump regression exercise](walkthrough/JUMP.md) for a scripted
+source-kit edit, cross-host replay and verified repair.
+
 Use `diagnose` when two trusted native projects can consume the same JSON
 commands and expose some of the same typed observations. Each project owns
 its state, event order, schedule and checkpoint layout. Both builds run

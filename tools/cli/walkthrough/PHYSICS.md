@@ -1,5 +1,8 @@
 # Install a standalone physics project
 
+Try the [jump regression exercise](JUMP.md) for a scripted
+source-kit edit, cross-host replay and verified repair.
+
 Use a trusted SDK checkout on Linux x86-64. Install Python 3.10+, Clang
 and wasm-ld (tested with LLVM 19), rustup, Git, curl, shasum and tar.
 The first locked Cargo build needs registry access unless the crates
