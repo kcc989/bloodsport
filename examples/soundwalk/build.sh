@@ -11,7 +11,7 @@ cp packages/audio/*.blood "$stage/spatial"
 cp packages/nav/*.blood "$stage/nav"
 cp -r packages/nav/lib "$stage/nav"
 cp examples/soundwalk/package.native "$stage/demo/package.blood"
-cp examples/soundwalk/walk.blood "$stage/demo"
+cp examples/soundwalk/walk.blood examples/soundwalk/mix.blood "$stage/demo"
 (
     cd "$stage"
     echo 'Workspace { toolchain: "0.0.25", members: ["audio","spatial","nav","demo"] }' > workspace.blood
@@ -19,3 +19,13 @@ cp examples/soundwalk/walk.blood "$stage/demo"
     "$blood" build soundwalk --release --emit cdylib -o walk.so
 )
 cp "$stage/walk.so" target/soundwalk.so
+mkdir "$stage/browser"
+cp examples/soundwalk/package.web "$stage/browser/package.blood"
+cp examples/soundwalk/mix.blood examples/soundwalk/web.blood "$stage/browser"
+(
+    cd "$stage"
+    echo 'Workspace { toolchain: "0.0.25", members: ["audio","spatial","browser"] }' > workspace.blood
+    "$blood" check
+    "$blood" build soundwalk --target wasm32-unknown-unknown --release --emit cdylib -o walk.wasm
+)
+cp "$stage/walk.wasm" target/soundwalk.wasm

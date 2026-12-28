@@ -1,0 +1,6 @@
+namespace soundwalk
+
+@export("bs_mix_walk")
+pub fn remix(samples: [f32], cfg: [f32], meta: [f32], mut pcm: [f32]) -> u64 {
+    mix(samples,cfg,meta,mut pcm)
+}

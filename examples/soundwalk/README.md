@@ -31,7 +31,7 @@ mono, moves it at constant speed over the clip duration and cuts the
 effect tail at the end. The defaults work without FFmpeg. Use
 packages/audio/prepare.py for optional offline compressed conversion.
 The selected HTML output is replaced on rerender. It contains the
-rendered audio, so share only recordings you have permission to share.
+original dry audio as decoded stereo samples and the three rendered mixes, so share only recordings you have permission to share.
 
 ## What to listen for
 
@@ -52,7 +52,7 @@ pinned Blood audio core. package.native is copied to the standalone
 workspace as package.blood. The C ABI is local to this example. Python
 packages the results, while Blood owns scene choices, queries and DSP.
 The page uses the audio element's playback time to follow each polyline.
-Switching routes replaces the precomputed mix and may briefly interrupt
+Changing routes or moving the listener replaces the mix and may briefly interrupt
 audio. The browser does not need the native library.
 
 With Playwright and Chromium installed, run
@@ -73,3 +73,24 @@ Then open http://127.0.0.1:8100/. A default run renders routes of 12.00,
 15.31 and 18.55 metres. Each mix contains 384,000 stereo frames. On a Linux
 x86-64 release build the three Blood calls took 23, 18 and 16 ms in one
 run. WAV quantization, HTML packaging and compilation are outside that time.
+
+## Interactive Blood WASM mixing
+
+With WebAssembly enabled, click the map or adjust the X and Z sliders.
+Reverse route swaps the emitter direction along the same polyline.
+The player preserves playback time and updates Save WAV to the new mix.
+All three native mixes remain available as a fallback if WASM is disabled.
+
+The page embeds the dry stereo clip, so treat the HTML like the source
+recording. Route planning still runs in native Detour at build time. Each
+edit runs the shared mix.blood function in the browser over the whole clip,
+using caller-supplied positions and 128-frame blocks for attenuation, pan,
+the upstream state variable filter and delay. This synchronous example
+suits short clips. Long inputs can stall the UI. It has no AudioWorklet
+deadline guarantee. WASM input and output buffers live for the page lifetime.
+
+In Chromium 156, 24 listener edits averaged 29.3 ms each for the default
+eight seconds, including PCM16 conversion and excluding media startup.
+All 2,304,000 PCM16 channel samples across three routes matched native.
+The check also changes listener and direction during playback. Playback
+time and exported PCM are tested, without checking physical speakers.
