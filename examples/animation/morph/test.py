@@ -122,6 +122,8 @@ from sparse import test_prepared
 test_prepared(bound,binary,encode,sample,reference,web)
 from snapshot import snapshots
 snapshots(web,parts,sample,reference,read(9))
+from cache import test_cache
+test_cache(web,sample,reference)
 
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
     Thread(target=server.serve_forever,daemon=True).start()

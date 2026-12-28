@@ -75,3 +75,19 @@ pub fn load_manifest_skin(manifest:[u8], mesh:[u8], clip:[u8]) -> bloodshot.Skin
     }
     bloodshot.decode_manifest_pair(mesh,clip,m.mesh_sha256)?
 }
+
+/// Optional versioned companion for a prepared primitive and animation.
+pub fn cook_morph(file:bloodshot.PreparedGltf, key:bloodshot.SkinSelection)
+    -> bloodshot.CookedMorph fails { bloodshot.Error } {
+    file.cook_morph(key)?
+}
+
+pub fn load_cooked_morph(mesh:[u8], record:[u8])
+    -> (bloodshot.Mesh3D,bloodshot.MorphAsset) fails { bloodshot.Error } {
+    bloodshot.restore_morph(mesh,record)?
+}
+
+pub fn load_cooked_morph_skin(mesh:[u8], clip:[u8], record:[u8])
+    -> (bloodshot.SkinAsset,bloodshot.MorphAsset) fails { bloodshot.Error } {
+    bloodshot.restore_morph_skin(mesh,clip,record)?
+}

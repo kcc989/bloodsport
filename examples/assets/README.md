@@ -124,7 +124,7 @@ Derived bindings and buffer layouts are created locally for the test.
 | Source | Selection | Verified output | Limits |
 | --- | --- | --- | --- |
 | AnimatedMorphCube | Node 0, primitive 0, clip 0 | Two LINEAR targets, 24 positions, normals and tangent deltas, three indexed views | Compute reference uses WASM weights |
-| AnimatedMorphCube derivative | Added one-joint binding, 72 clip times | Morph before rotation, dense and sparse GLB, two-buffer glTF, three native BMAS snapshots restored in WASM | Static pose cache, no animated morph serialization |
+| AnimatedMorphCube derivative | Added one-joint binding, 72 clip times | Morph before rotation, dense and sparse GLB, two-buffer glTF, three native BMAS snapshots restored in WASM | Static pose cache and separate MRP1 animated companion |
 | MorphPrimitivesTest | Node 1, primitives 0 and 1 | Default 0.5 weight, 21 and 9 vertices, two base colors, embedded JPEG payload | No texture sampling check in this harness |
 | CesiumMan, RiggedFigure and Fox | Five clips in the [inspector](../animation/inspector/) | GLB and one external buffer, 61 samples per clip, event editing and export | Skeleton projection, fixed graph |
 

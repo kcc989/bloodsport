@@ -296,3 +296,42 @@ has already decoded a content encoding.
 These sizes used Python zlib 1.3.2. Compressed bytes may differ with codec
 versions. The [external client](client.sh) compares the coil's four sampled
 values with and without compression in native Blood and Chromium WASM.
+
+## Animated morph companion v1
+
+Use `assets.prepare_glb` or `assets.prepare_gltf` and pass the result
+and a `bloodshot.SkinSelection` to `assets.cook_morph`. Save its
+`mesh`, optional `clip` and `morph` arrays separately. An empty clip
+means the selected node has no skin. Use `assets.load_cooked_morph`
+for the mesh and morph pair or `assets.load_cooked_morph_skin` for
+all three. Keep the decoded results across frames. The existing mesh
+and CLP1 readers continue to read their own files. They omit morph
+motion. The old pair manifest does not cover the additional record.
+
+MRP1 is a BMAS v1 Blob with zero dimensions and format. Its payload
+uses little-endian uint32 and IEEE float32. There is no padding.
+
+| Payload offset | Field |
+| --- | --- |
+| 0 | Four ASCII bytes MRP1 |
+| 4 | 32-byte SHA-256 of the complete companion file |
+| 36 | Companion role, 0 for mesh or 1 for CLP1, which already binds its mesh |
+| 40 | Vertex count, target count, key count, interpolation code |
+| 56 | Target records, followed by all key times and then all key values |
+
+Each target starts with a nonzero channel bitmask and a float default
+weight. Bits 1, 2 and 4 identify position, normal and tangent arrays,
+in that order. Each present array stores vertex-count XYZ triples.
+The interpolation codes are 0 linear, 1 step and 2 cubic spline. Each
+key contributes target-count values in target order. Cubic keys have
+three consecutive rows for incoming derivative, value and outgoing
+derivative. Defaults may be signed. Times must be finite, nonnegative
+and strictly increasing. The reader checks all dimensions and ranges
+before reserving each table, validates the dependency and rejects
+unknown versions, nonfinite floats, truncation and trailing bytes.
+Input limits match the loader at 256 targets, 4,194,304 vertex-target
+pairs and 16,777,216 weight scalars. Hashes check consistency only.
+Supply trusted files and enforce application byte limits before decode.
+
+[Native and browser conformance](../animation/morph/README.md) covers
+dense and sparse sources, both companion roles and static snapshots.

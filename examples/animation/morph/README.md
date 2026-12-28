@@ -121,3 +121,25 @@ Each snapshot occupied 976 bytes. Comparing the base to the thin and
 ramp views at a 16-level RGB threshold changed 36,840 and 13,550 pixels
 respectively in the restored row. The upper row changed 26,877 and 3,834
 pixels. These observations use SwiftShader, with no hardware timing inference.
+
+## Animated restore
+
+The optional [MRP1 record](../../assets/COOKING.md#animated-morph-companion-v1)
+retains default weights, target vectors and animation. The lower row
+now draws the WASM animated restore after comparing it to each native
+snapshot, including the normals. The [cache test](cache.py) rebuilds
+the same artifact twice and checks both outputs byte for byte.
+It also submits damaged and mismatched records, including malformed
+layouts with recomputed outer checksums.
+
+| Source | Mesh / clip / morph bytes | Native µs | Chromium WASM µs | Max native vs WASM difference |
+| --- | ---: | ---: | ---: | ---: |
+| Cube | 976 / 0 / 3388 | 17.96 | 76 | 0 |
+| Sparse one-joint derivative | 976 / 1428 / 3388 | 95.13 | 204 | 0 |
+
+Each call restores the records and evaluates 72 positions and normals
+per vertex. The median is across 11 batches of 25 calls. Drawing and
+transport are excluded. The hot loop checks zero Blood heap allocations.
+The derivative computes transformed normals and positions for every
+sample. The earlier preparation benchmark computes only positions,
+so its timings measure a different workload.

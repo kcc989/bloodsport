@@ -58,6 +58,7 @@ export async function check() {
   });
   const shader = await (await fetch("mesh.wgsl")).text();
   const targets = [];
+  const motion = [await restoreMotion(app,samples,0),await restoreMotion(app,samples,1)];
   for(const [i,canvas] of Array.from(document.querySelectorAll("canvas")).entries()) {
     const vertices = new Float32Array(24*8);
     const triangles = new Uint32Array(indices);
@@ -88,6 +89,15 @@ export async function check() {
         app.blood_free(ix,triangles.byteLength);
       }
     }
+    if(i>=3) {
+      // Check independently cooked static snapshots, then draw the animated decode.
+      const frames = motion[1].frames;
+      for(let j=0;j<24;j++) for(let k=0;k<6;k++) {
+        const v = frames[(i-3)*144+6*j+k];
+        if(Math.abs(v-vertices[8*j+k])>1e-5) throw Error("Snapshot and motion differ");
+        vertices[8*j+k] = v;
+      }
+    }
     for(let j=0;j<24;j++) for(let k=0;k<3;k++) vertices[j*8+k]*=100;
     const target = await meshTarget(canvas,device,shader,{vertices,indices:triangles,
       material:{width:1,height:1,tint:new Float32Array([1,1,1,1])},rgba:new Uint8Array(i<3?[76,223,189,255]:[255,174,92,255])});
@@ -100,7 +110,7 @@ export async function check() {
   if(error) throw error;
   document.querySelector("#stats").textContent=n+" poses · Peak GPU error "+gpuError.toExponential(2);
   window.closeDemo = ()=>{targets.forEach(t=>t.close());device.destroy();};
-  return {prepared:await comparePrepared(app,samples),wasmError,gpuError,n,adapter:adapter.info.architecture};
+  return {motion:motion.map(m=>m.stats),prepared:await comparePrepared(app,samples),wasmError,gpuError,n,adapter:adapter.info.architecture};
 }
 
 async function comparePrepared(app,samples) {
@@ -139,4 +149,37 @@ async function comparePrepared(app,samples) {
     }
   }
   return results;
+}
+
+async function restoreMotion(app,samples,mode) {
+  const owned = [];
+  function alloc(bytes) {
+    const ptr = app.blood_alloc(bytes.byteLength,16)>>>0;
+    if(!ptr) throw Error("Cache allocation failed");
+    owned.push([ptr,bytes.byteLength]);
+    new Uint8Array(app.memory.buffer,ptr,bytes.byteLength).set(new Uint8Array(bytes.buffer));
+    return [ptr,bytes.byteLength];
+  }
+  try {
+    const read = async key=>new Uint8Array(await (await fetch(mode+"."+key)).arrayBuffer());
+    const mesh = alloc(await read("mesh")), clip = mode?alloc(await read("clip")):[mesh[0],0];
+    const record = alloc(await read("morph")), times = alloc(new Float32Array(samples));
+    const expected = new Float32Array((await read("frames")).buffer);
+    const [out] = alloc(new Float32Array(expected.length));
+    const run = ()=>app.frames(...mesh,...clip,...record,times[0],samples.length,out,expected.length);
+    const costs = [];
+    for(let i=0;i<11;i++) {
+      const start = performance.now();
+      for(let j=0;j<25;j++) if(!run()) throw Error("Motion restore rejected");
+      costs.push((performance.now()-start)*1000/25);
+    }
+    const frames = new Float32Array(app.memory.buffer,out,expected.length).slice();
+    const error = frames.reduce((m,v,k)=>Math.max(m,Math.abs(v-expected[k])),0);
+    if(!(error<1e-5)) throw Error("Native and WASM motion differ");
+    new Uint8Array(app.memory.buffer,record[0],record[1])[64] ^= 1;
+    if(run()) throw Error("Corrupt motion accepted");
+    return {frames,stats:{mode,error,medianUs:costs.sort((a,b)=>a-b)[5]}};
+  } finally {
+    for(const [p,n] of owned) app.blood_free(p,n);
+  }
 }
