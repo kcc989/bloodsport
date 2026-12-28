@@ -32,10 +32,12 @@ export async function show(job) {
       input.push(info.morph_bytes ? await load(part.folder+"/morph.bmas") : empty);
       const keys=["schema","base","image_sha256","has_uv0","material","metallic","roughness",
                   "emissive","double_sided","maps"];
-      if(shared && keys.some(k=>JSON.stringify(shared[k])!==JSON.stringify(info[k])))
+      if(job.grouped && (!job.lit || info.image_bytes || info.maps.length))
+        throw Error("Factor-only material groups required");
+      if(!job.grouped && shared && keys.some(k=>JSON.stringify(shared[k])!==JSON.stringify(info[k])))
         throw Error("Batch mismatch");
       shared=info;
-      records.push({input,part,v:allocate(part.n*32)[0],idx:allocate(part.count*4)[0]});
+      records.push({input,part,info,v:allocate(part.n*32)[0],idx:allocate(part.count*4)[0]});
       count+=part.n;
       indexCount+=part.count;
     }
@@ -86,7 +88,20 @@ export async function show(job) {
       {vertices,indices,material,rgba:bytes(pixels)});
     const drawLit=lit && makeLit();
     function makeLit() {
-      const n=indices.length*(shared.double_sided?2:1);
+      const groups=job.grouped ? records : [records[0]];
+      const n=records.reduce((total,r)=>total+r.part.count*(r.info.double_sided?2:1),0);
+      function join(slot) {
+        const result=allocate(groups.reduce((total,r)=>total+r.input[slot][1],0));
+        let at=0;
+        for(const r of groups) {
+          bytes(result).set(bytes(r.input[slot]),at);
+          at+=r.input[slot][1];
+        }
+        return result;
+      }
+      const m=join(0), s=join(1), ranges=allocate(groups.length*12);
+      new Uint32Array(app.memory.buffer,ranges[0],groups.length*3).set(groups.flatMap(
+        r=>[r.input[0][1],r.input[1][1],job.grouped?r.part.count:indices.length]));
       const positions=allocate(vertices.byteLength), ids=allocate(indices.byteLength);
       const camera=allocate(64), rows=allocate(48*n), frames=allocate(64*n), packet=allocate(544);
       const sequential=Uint32Array.from({length:n},(_,i)=>i);
@@ -95,10 +110,9 @@ export async function show(job) {
       return async ()=>{
         bytes(positions).set(new Uint8Array(vertices.buffer));
         bytes(ids).set(new Uint8Array(indices.buffer));
-        const [m,s]=records[0].input;
-        const length=app.lit_skin(...m,...s,positions[0],vertices.length,ids[0],indices.length,
+        const length=app.lit_skin(...m,...s,ranges[0],groups.length*3,positions[0],vertices.length,ids[0],indices.length,
           camera[0],1,rows[0],12*n,frames[0],16*n,packet[0],1);
-        if(length!==208) throw Error("Invalid material packet");
+        if(length!==160+48*groups.length) throw Error("Invalid material packet");
         target?.close();
         target=await lit.litTarget(canvas,device,code,sequential,n,1,n,0,{
           bind:bytes(rows),frames:true,joints:1,morph:new Float32Array(app.memory.buffer,frames[0],16*n),

@@ -52,7 +52,9 @@ Identical source images share files across materials. Authenticate your
 catalog and manifests before loading them. Use the
 [Blood bundle reader](render/draw.blood) and [browser host](render/view.js)
 as integration examples. Keep separate draw groups for incompatible
-materials. The demo viewer batches one shared material only.
+materials. The [lit viewer](README.md#caller-ordered-opaque-materials)
+accepts one shared textured material or up to eight opaque factor-only
+ranges.
 
 The profile accepts opaque skinned triangles, up to four influences,
 optional facial weights, embedded PNG/JPEG, identity UV0 and linear repeat.
@@ -62,7 +64,7 @@ size to 64 MiB and checks up to 256 parts per invocation. These limits do
 not bound total decoded memory or disk use. External JSON glTF, standalone
 static meshes and unsupported required extensions need other import paths.
 The viewer adds its own limits including UVs in [0,1] and a 0.008 tint
-error ceiling.
+error ceiling (0.009 only in the mannequin example).
 
 ## Reproduce the checks
 

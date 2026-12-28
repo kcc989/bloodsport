@@ -369,8 +369,8 @@ continue to apply.
    [The viewer](render/draw.blood) applies position and normal deltas
    before skinning. It rebuilds tangent frames from the deformed geometry
    and UVs instead of using authored tangent deltas. It batches only
-   compatible material bindings. General multi-material scene import
-   and persistent GPU playback are outside this test.
+   compatible material bindings. The next example demonstrates opaque
+   material ranges without textures. This viewer rebuilds each pose.
 
 The [independent reference](render/authored.py) evaluates the two LINEAR
 facial channels, cubic joint rotations, inverse binds and blended normal
@@ -387,3 +387,57 @@ RGB channel. Restoring the weights reproduced the original image.
 The two authored captures and the zero-weight control matched byte for
 byte between native and Chromium on SwiftShader. Hardware performance
 and agreement on other GPU drivers remain unverified.
+
+## Caller-ordered opaque materials
+
+The installed lit viewer accepts up to eight opaque material ranges with
+independent base color, metallic, roughness, emission and sidedness.
+Use the same lit build dependencies as above. For a three-material
+example, download the following pinned test rig once.
+
+```sh
+mkdir -p target/assets
+curl -fL https://raw.githubusercontent.com/godotengine/godot-demo-projects/64e8cd6dd1495acf1dfa1461d632b9b18abeab0e/3d/ragdoll_physics/characters/mannequiny.glb -o target/assets/mannequiny.glb
+examples/assets/import/render.sh --groups 2,0,1
+```
+
+The optional order argument must be a permutation of this rig's three
+primitive indices. The default is `2,0,1`. The runner checks the file
+digest, installs a fresh source kit and calls the [model CLI](MODELS.md)
+for node 45, clip 5. It supplies each selected part's own manifests,
+mesh, clip and index count in caller order. [Blood](render/light.blood)
+expands each range's back faces immediately after its front faces, then
+submits the partition with `gfx.material_frame`. Native and browser hosts
+use the returned packet length and the same public shader.
+
+| Run at 0.07 seconds | Run at 0.33 seconds |
+| --- | --- |
+| ![Mannequin running](render/import-lit-mannequiny-0.png) | ![Mannequin in the next stride](render/import-lit-mannequiny-1.png) |
+
+**Attribution.** Mannequiny © 2020 GDQuest and contributors
+([source and notice](https://github.com/godotengine/godot-demo-projects/blob/64e8cd6dd1495acf1dfa1461d632b9b18abeab0e/3d/ragdoll_physics/characters/mannequiny.LICENSE.md)).
+The captures use [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+They show the supplied animation with SDK camera, lighting and the
+following tint approximation. The GLB itself stays outside the kit.
+
+**Limits.** This multi-range path rejects texture maps. The single
+shared textured path retains its identity UV0 and linear repeat rules.
+The mannequin has no material textures. UV1 and COLOR_1 do not drive
+these materials. The test projects COLOR_0 to white using a 0.009
+linear channel tolerance for this fixture only. The third primitive's
+maximum error is about 0.008898 and the test verifies rejection at
+0.008. Material names are labels, not color overrides. The three
+authored materials differ in metallic and roughness factors.
+
+The test checks per-material packet factors and end offsets, verifies
+each corner's source position, and rejects incomplete, misaligned and
+oversized range lists. It changes one material's tint at a time in
+native control renders to confirm each group is visible.
+
+The default order expanded 12,597 vertices into 23,484, 59,148 and 360
+index entries across the three ranges. In first-pose controls, changing
+each tint to red affected 463, 10,281 and 28 pixels respectively by more
+than two channel levels. Both poses matched byte for byte between native
+and Chromium SwiftShader. A second run with `--groups 1,2,0` moved the
+range boundaries and reproduced both complete images exactly. These
+results cover this opaque fixture on software rendering.
