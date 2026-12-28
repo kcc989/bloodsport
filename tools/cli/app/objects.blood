@@ -1,0 +1,302 @@
+/// Public objects: named groups of the observations that a trace registers. A saved trace has the
+/// digest of its registration, so a changed one is refused.
+namespace bs_cli
+
+/// Whole numbers above this limit lose digits in a browser.
+priv const MAX_EXACT: u64 = 9_007_199_254_740_991
+priv const MAX_OBJECT_TICKS: u64 = 64
+
+/// One object at one tick.
+priv struct ObjectRow {
+    fields: std.json.Value,
+    /// The identity value. Zero while the object does not exist, `.None` if it has no identity.
+    generation: Option<u64>,
+    tick: std.json.Value,
+}
+
+priv struct ObjectHistory {
+    name: str,
+    fields: Vec<str>,
+    identity: Option<str>,
+    /// The registered component names, each with its fields.
+    components: std.json.Value,
+    receipt: str,
+    rows: Vec<ObjectRow>,
+}
+
+/// What to compare between two ticks.
+priv struct ObjectChange {
+    name: str,
+    component: Option<str>,
+    /// The fields to compare. Empty for all.
+    select: Vec<str>,
+    generation: Option<i64>,
+}
+
+/// Whether `name` has 1..64 letters, digits and `_.-`, and starts with a letter.
+priv fn is_public_name(name: str) -> bool {
+    if name.len() < 1 || name.len() > 64 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        let other = (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-'
+        if !letter && !(other && i > 0) { return false }
+    }
+    true
+}
+
+/// The 1..16 distinct names in `value`, or `.None`.
+priv fn public_names(value: std.json.Value) -> Option<Vec<str>> {
+    let .List { items } = value else { return .None }
+    let out: Vec<str> = []
+    for i in 0..items.len() {
+        let .Some(name) = items[i].as_str() else { return .None }
+        if !is_public_name(name) || out.contains(name) { return .None }
+        out.push(name)
+    }
+    if out.len() < 1 || out.len() > 16 { return .None }
+    .Some(out)
+}
+
+/// The members of the object under `key`. None when the key is absent.
+priv fn members_of(value: std.json.Value, key: str) -> Vec<(str, std.json.Value)> fails { Problem } {
+    let out: Vec<(str, std.json.Value)> = []
+    let .Some(found) = value.get_view(key) else { return out }
+    let .Object { keys: names, values } = found else { fail problem("expected an object in \"$key\"") }
+    for i in 0..names.len() { out.push((names[i].clone(), values[i].clone())) }
+    out
+}
+
+priv fn stream_type(schema: std.json.Value, stream: str) -> str fails { Problem } {
+    if member(schema, "streams")?.get_view(stream) is .Some(rule) { text(rule, "type") } else { "" }
+}
+
+/// Checks the objects, identities, components and presets of a trace schema.
+priv fn check_objects(schema: std.json.Value) fails { Problem } {
+    let objects = members_of(schema, "objects")?
+    let presets = members_of(schema, "presets")?
+    if objects.len() > 16 || presets.len() > 32 { fail problem("expected up to 16 objects and 32 presets") }
+    let streams = member(schema, "streams")?
+    let exposed: Set<str> = Set.new()
+    for (name, listed) in objects {
+        let fields = public_names(listed)
+        if !is_public_name(name) || fields.is_none() {
+            fail problem("expected a named object with 1..16 distinct stream names")
+        }
+        for field in fields ?? [] {
+            let scalar: Vec<str> = ["integer", "number", "boolean", "string"]
+            let every = if streams.get_view(field) is .Some(rule) { is_per_tick(rule) } else { false }
+            if !every || !scalar.contains(stream_type(schema, field)?) {
+                fail problem("objects require per-tick scalar streams")
+            }
+            exposed.insert(field.clone())
+        }
+    }
+    let identities = members_of(schema, "identities")?
+    for (name, key) in identities {
+        let stream = key.as_str() ?? ""
+        if !object_fields(schema, name).contains(stream) || stream_type(schema, stream)? != "integer" {
+            fail problem("expected a public integer generation stream")
+        }
+    }
+    for (name, groups) in members_of(schema, "components")? { check_components(schema, name, groups)? }
+    for (action, preset) in presets { check_preset(schema, action, preset, exposed)? }
+}
+
+/// The registered fields of an object. None when there is no such object.
+priv fn object_fields(schema: std.json.Value, name: str) -> Vec<str> {
+    if schema.get_view("objects") is .Some(objects) {
+        if objects.get_view(name) is .Some(listed) { return public_names(listed) ?? [] }
+    }
+    []
+}
+
+priv fn identity_of(schema: std.json.Value, name: str) -> Option<str> {
+    if schema.get_view("identities") is .Some(identities) { optional(identities, name) } else { .None }
+}
+
+priv fn check_components(schema: std.json.Value, name: str, groups: std.json.Value) fails { Problem } {
+    let fields = object_fields(schema, name)
+    if fields.is_empty() { fail problem("components and identities require public objects") }
+    let .Object { keys: labels, values: lists } = groups else { fail problem("expected 1..16 named components") }
+    if labels.len() < 1 || labels.len() > 16 { fail problem("expected 1..16 named components") }
+    let identity = identity_of(schema, name) ?? ""
+    for i in 0..labels.len() {
+        let wrong = "component must select public object properties"
+        let .Some(chosen) = public_names(lists[i]) else { fail problem(wrong) }
+        if !is_public_name(labels[i]) || chosen.contains(identity) { fail problem(wrong) }
+        for field in chosen { if !fields.contains(field) { fail problem(wrong) } }
+    }
+}
+
+/// A preset is an action that gives one public field a fixed number.
+priv fn check_preset(schema: std.json.Value, action: str, preset: std.json.Value, exposed: Set<str>) fails { Problem } {
+    let stream = text(preset, "stream")
+    let target = preset.get_view("object")
+    let size: u64 = if target.is_some() { 3 } else { 2 }
+    let value = preset.get_view("value")
+    if !is_public_name(action) || !preset.is_object() || preset.len() != size || value.is_none() || !exposed.contains(stream) {
+        fail problem("presets must bind registered actions to public object fields")
+    }
+    for (_, key) in members_of(schema, "identities")? {
+        if key.as_str() == Option.Some(stream.clone()) { fail problem("identity fields cannot be tuned") }
+    }
+    if target is .Some(found) {
+        let name = found.as_str() ?? ""
+        if identity_of(schema, name).is_none() || !object_fields(schema, name).contains(stream) {
+            fail problem("expected a generation-bound public property")
+        }
+    }
+    let kind = stream_type(schema, stream)?
+    let number: std.json.Value = if value is .Some(found) { found.to_owned() } else { .Null }
+    let limit = MAX_EXACT.to_f64()
+    let size_ok = if number.as_f64() is .Some(found) { found >= 0.0 - limit && found <= limit } else { false }
+    if (kind != "number" && kind != "integer") || !fits(number, kind) || !size_ok {
+        fail problem("invalid numeric preset")
+    }
+}
+
+/// The digest of the registration in `trace`, after a check of the registration.
+priv fn object_receipt(trace: std.json.Value) -> str fails { Problem } {
+    let schema = member(trace, "trace_schema")?
+    let receipt = digest_of(std.bytes.of_str(canonical(schema)))?
+    if text(trace, "object_schema_sha256") != receipt { fail problem("changed or missing object schema receipt") }
+    check_objects(schema)?
+    receipt
+}
+
+/// All ticks of one object. An identity never comes back after another one took its place.
+priv fn object_history(trace: std.json.Value, name: str) -> ObjectHistory fails { Problem } {
+    let schema = member(trace, "trace_schema")?
+    check_schema(schema)?
+    let receipt = object_receipt(trace)?
+    let fields = object_fields(schema, name)
+    let ticks = saved_ticks(trace)?
+    if fields.is_empty() || ticks.len() > MAX_OBJECT_TICKS {
+        fail problem("expected one public object and 1..$MAX_OBJECT_TICKS frames")
+    }
+    let identity = identity_of(schema, name)
+    let rows: Vec<ObjectRow> = []
+    let previous: u64 = 0
+    let highest: u64 = 0
+    for i in 0..ticks.len() {
+        let tick = ticks[i]
+        check_tick(schema, tick, i)?
+        let streams = list_of(member(tick, "streams")?)?
+        for k in 0..streams.len() {
+            if whole(streams[k], "tick") != Option.Some(i) { fail problem("invalid object tick or checkpoint") }
+        }
+        if !is_hash(member(tick, "input_hash")?) || !is_hash(member(tick, "state_hash")?) {
+            fail problem("invalid object tick or checkpoint")
+        }
+        let found: Vec<(str, std.json.Value)> = []
+        for field in fields { found.push((field.clone(), only_value(tick, field)?)) }
+        let values = facts(found)
+        if canonical(values).len() > 8192 { fail problem("public object exceeds 8 KiB") }
+        let generation: Option<u64> = .None
+        if identity is .Some(key) {
+            let current = whole(values, key) ?? MAX_EXACT + 1
+            let returned = current > 0 && current != previous && current <= highest
+            if current > MAX_EXACT || returned { fail problem("stale or reused object generation") }
+            previous = current
+            highest = std.num.max(highest, current)
+            generation = .Some(current)
+            if current == 0 { values = facts([(key.clone(), count(0))]) }
+        }
+        rows.push(ObjectRow { fields: values, generation, tick: tick.clone() })
+    }
+    let components = facts([])
+    if schema.get_view("components") is .Some(groups) {
+        if groups.get_view(name) is .Some(found) { components = found.to_owned() }
+    }
+    ObjectHistory { name: name.clone(), fields, identity, components, receipt, rows }
+}
+
+/// The one value of a stream that each tick has.
+priv fn only_value(tick: std.json.Value, stream: str) -> std.json.Value fails { Problem } {
+    list_of(values_of(tick, stream)?)?[0].clone()
+}
+
+/// One line for each selected tick.
+priv fn object_lines(trace: std.json.Value, name: str, first: u64, end: u64) -> Vec<str> fails { Problem } {
+    let history = object_history(trace, name)?
+    let out: Vec<str> = []
+    for i in first..end {
+        let row = history.rows[i]
+        let fields: Vec<(str, std.json.Value)> = [
+            ("object", word(name)), ("tick", count(i)), ("fields", row.fields.clone()),
+            ("input_hash", member(row.tick, "input_hash")?.to_owned()), ("state_hash", member(row.tick, "state_hash")?.to_owned()),
+            ("schema_sha256", word(history.receipt)),
+        ]
+        if row.generation is .Some(generation) { fields.push(("generation", count(generation))) }
+        out.push(canonical(facts(fields)))
+    }
+    out
+}
+
+/// The fields that differ between two ticks, and the digests of the two saved pictures in `folder`.
+priv fn object_change(trace: std.json.Value, folder: str, change: ObjectChange, before: u64, after: u64) -> str needs {
+    std.sys.Fs
+} fails { Problem } {
+    let history = object_history(trace, change.name)?
+    if before >= after || after >= history.rows.len() { fail problem("expected two increasing recorded ticks") }
+    let old = history.rows[before]
+    let new = history.rows[after]
+    if change.generation is .Some(wanted) {
+        let live = wanted > 0 && old.generation == Option.Some(wanted.to_u64()) && new.generation == old.generation
+        if !live { fail problem("stale or absent object generation") }
+    }
+    let compared = compared_fields(history, change)?
+    let status = match (old.generation, new.generation) {
+        (.Some(left), .Some(right)) => if left == 0 { if right > 0 { "created" } else { "absent" } }
+            else if right == 0 { "deleted" }
+            else if left == right { "same" } else { "recreated" },
+        _ => "untracked",
+    }
+    let changes: Vec<(str, std.json.Value)> = []
+    if status == "same" || status == "untracked" {
+        for field in compared {
+            let left = member(old.fields, field)?
+            let right = member(new.fields, field)?
+            if !same(left, right) {
+                changes.push((field.clone(), facts([("before", left.to_owned()), ("after", right.to_owned())])))
+            }
+        }
+    }
+    canonical(facts([
+        ("object", word(change.name)), ("component", if change.component is .Some(name) { word(name) } else { .Null }),
+        ("properties", array([word(field) for field in compared])), ("identity", word(status)),
+        ("before", endpoint(folder, old, before)?), ("after", endpoint(folder, new, after)?), ("changes", facts(changes)),
+        ("schema_sha256", word(history.receipt)),
+    ]))
+}
+
+/// The selected fields in the order of the request, or all allowed fields in order of name.
+priv fn compared_fields(history: ObjectHistory, change: ObjectChange) -> Vec<str> fails { Problem } {
+    let allowed: Vec<str> = []
+    for field in history.fields { if history.identity != Option.Some(field.clone()) { allowed.push(field.clone()) } }
+    if change.component is .Some(name) {
+        let .Some(listed) = history.components.get_view(name) else { fail problem("unknown public component") }
+        allowed = public_names(listed) ?? []
+    }
+    let chosen = change.select.clone()
+    if chosen.is_empty() {
+        chosen = allowed.clone()
+        chosen.sort()
+    }
+    let wrong = "select 1..16 distinct public properties in this component"
+    if public_names(array([word(field) for field in chosen])).is_none() { fail problem(wrong) }
+    for field in chosen { if !allowed.contains(field) { fail problem(wrong) } }
+    chosen
+}
+
+priv fn endpoint(folder: str, row: ObjectRow, tick: u64) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
+    let receipt = text(row.tick, "frame_sha256")
+    if !is_digest(receipt) { fail problem("missing frame receipt, record a fresh session") }
+    let pixels = read_picture(std.path.join(folder, picture_name(tick)), receipt)?
+    facts([
+        ("tick", count(tick)), ("generation", if row.generation is .Some(found) { count(found) } else { .Null }),
+        ("input_hash", member(row.tick, "input_hash")?.to_owned()), ("state_hash", member(row.tick, "state_hash")?.to_owned()),
+        ("frame_sha256", word(receipt)), ("rgba_sha256", word(digest_of(pixels.rgba)?)),
+    ])
+}

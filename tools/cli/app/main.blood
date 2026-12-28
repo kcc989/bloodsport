@@ -110,7 +110,7 @@ priv enum Verb {
         project: Option<str>,
         @cli.Command(help: "First tick to run, from the snapshot before it", default: "0", allow_hyphen_values: true)
         from_tick: i64,
-        @cli.Command(help: "Replay recorded preset actions (Python)")
+        @cli.Command(help: "Replay recorded preset actions")
         allow_tuning: bool,
         @cli.Command(help: "Limit for each application trial, 100..120000 ms")
         timeout_ms: Option<u64>,
@@ -330,7 +330,7 @@ priv enum Verb {
         trace: str,
         @cli.Command(help: "Show the observations of one stream")
         stream: Option<str>,
-        @cli.Command(help: "Show one registered public object at each selected tick (Python)")
+        @cli.Command(help: "Show one registered public object at each selected tick")
         object: Option<str>,
         @cli.Command(help: "Show the registered streams")
         schema: bool,
@@ -346,11 +346,11 @@ priv enum Verb {
         select: Vec<str>,
         @cli.Command(help: "Inclusive START:END", default: "0:99999")
         ticks: str,
-        @cli.Command(help: "Compare --object at the two --ticks (Python)")
+        @cli.Command(help: "Compare --object at the two --ticks")
         diff: bool,
-        @cli.Command(help: "Restrict --diff to this component (Python)")
+        @cli.Command(help: "Restrict --diff to this component")
         component: Option<str>,
-        @cli.Command(help: "Require the same live generation in --diff (Python)", allow_hyphen_values: true)
+        @cli.Command(help: "Require the same live generation in --diff", allow_hyphen_values: true)
         generation: Option<i64>,
         @cli.Command(help: "Compare a second recorder directory (Python)")
         against: Option<str>,
@@ -376,12 +376,6 @@ priv fn has_hosts(folder: str) -> bool needs { std.sys.Fs } {
     config.get_view("diagnosis").is_some()
 }
 
-/// Whether Python has the trace: it has presets and objects of an application.
-priv fn is_python_trace(path: str) -> bool needs { std.sys.Fs } {
-    let source = try { read_text(path)? } catch { Problem { .. } => return false }
-    source.contains("\"object_schema_sha256\"") || source.contains("\"presets\"")
-}
-
 priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind is .Dir } catch { std.sys.IoError { .. } => false }
 }
@@ -403,17 +397,16 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
             let limited = kind is .Some(.Native) && timeout_ms.is_some()
             !web && !limited
         },
-        .Replay { trace, allow_tuning, .. } => !allow_tuning && !is_python_trace(trace),
+        .Replay { .. } => true,
         .Describe { project } => project.is_some(),
         .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
         .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
         .Schema { .. } | .Sample { .. } => true,
         .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
         .Doctor { .. } | .Build { .. } | .Bench { .. } | .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
-        .Inspect { trace, object, diff, component, generation, against, against_receipt, compare_frames, receipt, .. } => {
-            let objects = object.is_some() || diff || component.is_some() || generation.is_some()
+        .Inspect { trace, against, against_receipt, compare_frames, receipt, .. } => {
             let recorder = against.is_some() || against_receipt.is_some() || compare_frames || receipt.is_some()
-            !objects && !recorder && !is_folder(trace)
+            !recorder && !is_folder(trace)
         },
     }
 }
@@ -494,7 +487,8 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             add_path(mut out, "--adapter", adapter)?
             if timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
         },
-        .Replay { trace, from_tick, adapter, timeout_ms, .. } => {
+        .Replay { trace, from_tick, allow_tuning, adapter, timeout_ms, .. } => {
+            if allow_tuning { out.push("--allow-tuning") }
             out.append_move([absolute(trace)?, "--from-tick", "$from_tick"])
             add_path(mut out, "--adapter", adapter)?
             if timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
@@ -608,7 +602,7 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             let options = RunOptions { inputs: inputs.clone(), record: record.clone(), live: live.clone(), timeout_ms }
             run_traced(root, source, options)?
         },
-        .Replay { trace, from_tick, timeout_ms, adapter, .. } => {
+        .Replay { trace, from_tick, allow_tuning, timeout_ms, adapter, .. } => {
             let saved = read_json(resolve(trace)?)?
             let source = find_source(root, project, text(saved, "example"), adapter)?
             let observable = project.is_none() || peek(project) is .Some(.Headless)
@@ -616,7 +610,7 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             if !observable || source.name != text(saved, "example") || text(saved, "format") != format {
                 fail problem("trace does not match project registration")
             }
-            .Some(replay(root, source, saved, from_tick, timeout_ms)?)
+            .Some(replay(root, source, saved, ReplayOptions { start: from_tick, allow_tuning, timeout_ms })?)
         },
         .Describe { .. } => .Some(open_project(project ?? "")?.config.encode()),
         .Doctor { .. } => {
@@ -701,12 +695,12 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             converse(project ?? "", content, record)?
             .None
         },
-        .Inspect { trace, stream, schema, list, timeline, breakpoint, snapshot, select, ticks, .. } => {
+        .Inspect { trace, stream, object, schema, list, timeline, breakpoint, snapshot, select, ticks, diff, component, generation, .. } => {
             let view = View {
-                stream: stream.clone(), schema, list, timeline, breakpoint: breakpoint.clone(), snapshot,
-                select: select.clone(), ticks: ticks.clone(),
+                stream: stream.clone(), object: object.clone(), schema, list, timeline, breakpoint: breakpoint.clone(), snapshot,
+                select: select.clone(), ticks: ticks.clone(), diff, component: component.clone(), generation,
             }
-            .Some(std.text.join(inspect(read_json(resolve(trace)?)?, view)?, "\n"))
+            .Some(std.text.join(inspect(read_json(resolve(trace)?)?, std.path.parent(trace) ?? ".", view)?, "\n"))
         },
     }
 }

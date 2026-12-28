@@ -346,11 +346,21 @@ priv fn diverged(message: str, tick: std.json.Value, component: str, streams: Ve
     }
 }
 
-/// Repeats a saved trace from tick `start` and compares each tick.
-priv fn replay(root: str, source: Source, trace: std.json.Value, start: i64, timeout_ms: Option<u64>) -> str needs {
+@derive(Copy)
+priv struct ReplayOptions {
+    /// The first tick to run, from the snapshot before it.
+    start: i64,
+    /// Repeat the presets of the trace too.
+    allow_tuning: bool,
+    timeout_ms: Option<u64>,
+}
+
+/// Repeats a saved trace and compares each tick.
+priv fn replay(root: str, source: Source, trace: std.json.Value, options: ReplayOptions) -> str needs {
     std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
-    let limit = check_timeout(timeout_ms)?
+    let limit = check_timeout(options.timeout_ms)?
+    let start = options.start
     let ticks = saved_ticks(trace)?
     let inputs = member(trace, "inputs")?
     let schema = schema_of(source)
@@ -368,6 +378,8 @@ priv fn replay(root: str, source: Source, trace: std.json.Value, start: i64, tim
         if saved is .Some(rules) { check_schema(rules)? }
         schema = saved
     }
+    let tuned = if schema is .Some(rules) { members_of(rules, "presets")?.len() > 0 } else { false }
+    if tuned || trace.get_view("object_schema_sha256").is_some() { check_tuning(trace, options.allow_tuning)? }
     let older = text(trace, "format") == OLDER_FORMAT
     if older { check_count(source, inputs)? }
     if start < 0 || start.to_u64() >= ticks.len() || (older && start > 0) {
@@ -384,6 +396,20 @@ priv fn replay(root: str, source: Source, trace: std.json.Value, start: i64, tim
         compare_tick(ticks[first + i], found.ticks[i], first + i, trial.schema)?
     }
     "verified ${found.ticks.len()} ticks starting at $first"
+}
+
+/// Checks the public objects of a trace. Its presets need the permission of the caller.
+priv fn check_tuning(trace: std.json.Value, allowed: bool) fails { Problem } {
+    let _ = object_receipt(trace)?
+    let schema = member(trace, "trace_schema")?
+    for (name, _) in members_of(schema, "identities")? { let _ = object_history(trace, name)? }
+    if allowed { return }
+    let inputs = list_of(member(trace, "inputs")?)?
+    for (preset, _) in members_of(schema, "presets")? {
+        for i in 0..inputs.len() {
+            if inputs[i].as_str() == Option.Some(preset.clone()) { fail problem("recorded presets require --allow-tuning") }
+        }
+    }
 }
 
 priv fn frame_of(value: std.json.Value) -> str {

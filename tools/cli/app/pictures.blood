@@ -1,0 +1,107 @@
+/// Reads the PNG pictures that programs save for each tick.
+namespace bs_cli
+
+priv const MAX_PICTURE_BYTES: u64 = 8 << 20
+priv const MAX_PICTURE_PIXELS: u64 = 16_777_216
+
+/// Four bytes for each pixel, line after line.
+priv struct Picture { width: u64, height: u64, rgba: Vec<u8> }
+
+/// The picture in a file with the SHA-256 `receipt`.
+priv fn read_picture(path: str, receipt: str) -> Picture needs { std.sys.Fs } fails { Problem } {
+    if !is_regular(path) { fail problem("expected a local PNG up to 8 MiB") }
+    let content = try { std.sys.Fs.read_regular_bounded_nofollow(path, MAX_PICTURE_BYTES)? } catch {
+        std.sys.IoError { .. } => fail problem("expected a local PNG up to 8 MiB"),
+    }
+    if digest_of(content.view_of())? != receipt { fail problem("recorded frame digest mismatch") }
+    decode_png(content.view_of())?
+}
+
+/// Decodes a still picture with eight bits for each channel and no interlace. The players save these.
+priv fn decode_png(source: [u8]) -> Picture fails { Problem } {
+    let broken = "damaged PNG picture"
+    let mark: Vec<u8> = [0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n']
+    if source.len() < 8 || source[0..8] != mark[0..8] { fail problem("expected a PNG picture") }
+    let at: u64 = 8
+    let width: u64 = 0
+    let height: u64 = 0
+    let channels: u64 = 0
+    let packed: Vec<u8> = []
+    let ended = false
+    while !ended {
+        if at + 12 > source.len() { fail problem(broken) }
+        let size = std.bytes.load_u32_be(source, at).to_u64()
+        if size > source.len() - at - 12 { fail problem(broken) }
+        let body = source[(at + 4)..(at + 8 + size)]
+        if std.hash.crc32(body) != std.bytes.load_u32_be(source, at + 8 + size) { fail problem(broken) }
+        let content = body[4..body.len()]
+        let name = try { std.text.from_utf8(body[0..4].to_vec())? } catch { std.Malformed { .. } => fail problem(broken) }
+        if (name == "IHDR") != (at == 8) { fail problem(broken) }
+        match name {
+            "IHDR" => {
+                if content.len() != 13 { fail problem(broken) }
+                width = std.bytes.load_u32_be(content, 0).to_u64()
+                height = std.bytes.load_u32_be(content, 4).to_u64()
+                channels = match content[9] { 0 => 1, 2 => 3, 4 => 2, 6 => 4, _ => 0 }
+                if content[8] != 8 || channels == 0 || content[10] != 0 || content[11] != 0 || content[12] != 0 {
+                    fail problem("expected a gray or RGB PNG with 8 bits for each channel and no interlace")
+                }
+                if width < 1 || height < 1 || width > MAX_PICTURE_PIXELS || width * height > MAX_PICTURE_PIXELS {
+                    fail problem("expected a bounded still frame")
+                }
+            },
+            "IDAT" => packed.push_bytes(content),
+            "acTL" => fail problem("expected a bounded still frame"),
+            "tRNS" => fail problem("expected a PNG without a transparent color"),
+            "IEND" => { ended = true },
+            _ => {},
+        }
+        at += size + 12
+    }
+    let stride = width * channels
+    let lines = try {
+        std.compress.deflate.inflate_zlib(packed, std.compress.deflate.Options { max_out: (stride + 1) * height })?
+    } catch { _ => fail problem(broken) }
+    if lines.len() != (stride + 1) * height { fail problem(broken) }
+    Picture { width, height, rgba: to_rgba(unfilter(lines, stride, channels)?, channels) }
+}
+
+/// Undoes the filter of each line: the bytes are differences from the pixels on the left and above.
+priv fn unfilter(lines: Vec<u8>, stride: u64, channels: u64) -> Vec<u8> fails { Problem } {
+    let out: Vec<u8> = Vec.with_capacity(lines.len())
+    let height = lines.len() / (stride + 1)
+    for y in 0..height {
+        let start = y * (stride + 1)
+        let filter = lines[start]
+        if filter > 4 { fail problem("damaged PNG picture") }
+        for x in 0..stride {
+            let here = y * stride + x
+            let left: i32 = if x >= channels { out[here - channels].to_i32() } else { 0 }
+            let above: i32 = if y > 0 { out[here - stride].to_i32() } else { 0 }
+            let corner: i32 = if x >= channels && y > 0 { out[here - stride - channels].to_i32() } else { 0 }
+            let guess = match filter { 0 => 0, 1 => left, 2 => above, 3 => (left + above) / 2, _ => nearest(left, above, corner) }
+            out.push(((lines[start + 1 + x].to_i32() + guess) & 255).to_u8())
+        }
+    }
+    out
+}
+
+/// The neighbor that is nearest to `left + above - corner`.
+priv fn nearest(left: i32, above: i32, corner: i32) -> i32 {
+    let a = std.i32.abs(above - corner)
+    let b = std.i32.abs(left - corner)
+    let c = std.i32.abs(left + above - corner - corner)
+    if a <= b && a <= c { left } else if b <= c { above } else { corner }
+}
+
+priv fn to_rgba(pixels: Vec<u8>, channels: u64) -> Vec<u8> {
+    if channels == 4 { return pixels.clone() }
+    let out: Vec<u8> = Vec.with_capacity(pixels.len() / channels * 4)
+    for i in 0..(pixels.len() / channels) {
+        let at = i * channels
+        let gray = channels < 3
+        for k in 0..3 { out.push(pixels[if gray { at } else { at + k }]) }
+        out.push(if channels == 2 { pixels[at + 1] } else { 255 })
+    }
+    out
+}
