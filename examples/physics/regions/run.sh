@@ -17,16 +17,22 @@ mkdir -p sdk/packages/physics/native app
 cp target/release/libbloodsport_rapier.a sdk/packages/physics/native/
 sh sdk/packages/nav/build.sh
 configure() {
-    local services=bloodsport.nav.Detour
-    if [[ $1 == web ]]; then services="Tiles, nav_web.Browser"; fi
+    local services=bloodsport.nav.Detour members= dep=
+    if [[ $1 == web ]]; then
+        services="Tiles, nav_web.Browser"
+        cp sdk/packages/nav/package.web sdk/packages/nav/package.blood
+        members=',"sdk/packages/nav"'
+        dep='Dep {name:"bloodsport.nav",source:.Path {path:"../sdk/packages/nav"},allow_ffi:true},'
+    fi
     sed "s/NAV_SERVICES/$services/g" main.blood.in >app/main.blood
     cp "$1.blood.in" app/navigation.blood
-    echo "Workspace { members: [\"app\",\"sdk/packages/physics\",\"sdk/$2\"] }" >workspace.blood
+    echo "Workspace { members: [\"app\",\"sdk/packages/physics\",\"sdk/$2\"$members] }" >workspace.blood
     cat >app/package.blood <<PKG
 Package {
     name: "regions"
     deps: [
         Dep {name:"physics",source:.Path {path:"../sdk/packages/physics"},allow_ffi:true},
+        $dep
         Dep {name:"$3",source:.Path {path:"../sdk/$2"},allow_ffi:true}
     ]
     ffi: Ffi { symbols:["region_*","floor_recipe"], $4 }

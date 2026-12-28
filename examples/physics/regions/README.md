@@ -56,3 +56,43 @@ One Linux x86-64 source-kit run measured 21.081 ms for the full cycle and
 0.428 ms for the subsequent steps. Chromium measured 200.5 ms and 1.3 ms
 respectively. Both ended the trace at 0.24871734 m for a 0.25 m radius ball.
 Timing varies with host load and browser warmup.
+
+## Independently delivered floors
+
+The same command also builds five separate BSC1 files in the temporary
+workspace. Native reads and Chromium fetches each file independently in
+the order 2, 1, 0, 4, 3. The hosts retain the manifest order by file index.
+Files 0–2 describe the three cells at asset revision 7. The last two
+deliveries supply revision 6 of the first cell and a valid revision 7
+alternative raised 25 cm. The CRC list comes from the authoring pass.
+These local reads exercise a controlled delivery order. There is no network
+race or production asset authentication in this test.
+
+For each window the Blood application selects only two files. See
+`assemble` in [main.blood.in](main.blood.in) for the boundary between
+the test deliveries and the application. It passes the active request,
+delivery generation, expected asset revision and sorted specifications to
+[assemble_chunks](../../../packages/nav/README.md#independently-delivered-geometry).
+The resulting BSN2 must describe two complete, level 4 m squares with
+the fixture's exact winding and shared coordinates. A checksum-valid slope
+or translated floor would disagree with the installed physics boxes.
+The application rejects such a mismatch before updating the candidate
+buffer. A fresh mesh then checks the local destination, connection and
+vacant cell before the solver accepts the batch. The active cell selection
+changes horizontally, so each candidate uses a new mesh. Height-only edits
+with fixed topology have a separate navigation update API.
+
+Each cycle injects five failures before the three original publication
+tests. Cancellation sets the active generation to zero. A late reply
+uses the previous generation. An old file carries its own correct checksum
+but an obsolete asset revision. A damaged file fails its checksum. The
+raised alternative passes assembly and fails the physics footprint check.
+Each failure must preserve the previous recipe bytes, route checks and
+ray bindings. One extra short-buffer rejection occurs before world creation.
+
+The two 64-step traces per host must agree exactly, including the dynamic
+body settling while both tiles are replaced. The chunk timer starts after
+delivery and includes assembly, 512 rejection checks, publication and
+simulation. The original exclusive-writer and post-acceptance failure
+contract applies to both paths. An asynchronous producer must recheck its
+generation under the publication lock after any suspension.

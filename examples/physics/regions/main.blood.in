@@ -42,7 +42,8 @@ priv fn publish(w:physics.World,bytes:[u8],shape:physics.ShapeResource,previous:
     }
     let .Some(nav) = stage(bytes,cell,budget) else { return .None }
     let target = if cell==1 { 1 } else { 0 }
-    if route(nav,2.0,center(cell))!=target || route(nav,center(cell),center(cell)+0.5)!=1 { let _=retire(nav); return .None }
+    if route(nav,2.0,center(cell))!=target || route(nav,center(cell),center(cell)+0.5)!=1 ||
+        route(nav,2.0,center(3-cell))!=0 { let _=retire(nav); return .None }
     let items = [
         physics.Placement { position:physics.Vector { x:2.0,y:-0.25,z:2.0 },replace:a },
         physics.Placement { position:physics.Vector { x:center(cell),y:-0.25,z:2.0 },replace:b }
@@ -56,18 +57,35 @@ priv fn publish(w:physics.World,bytes:[u8],shape:physics.ShapeResource,previous:
     .Some(Window { revision:expected+1,nav,left,right })
 }
 
-priv fn stream(w:physics.World,bytes:[u8],mut trace:[f32]) -> bool needs { physics.Solver,NAV_SERVICES } fails { std.NotFound } {
+priv fn stream(w:physics.World,source:[u8],crcs:[u32],mut trace:[f32]) -> bool needs { physics.Solver,NAV_SERVICES } fails { std.NotFound } {
     let shape = w.store_shape(.Box { half:physics.Vector { x:2.0,y:0.25,z:2.0 } }).get()?
     let stale = w.store_shape(.Ball { radius:0.1 }).get()?
     if !w.release_shape(stale) { return false }
     let probe = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.25 },
         position:physics.Vector { x:2.0,y:1.0,z:2.0 },membership:2 }).get()?
-    let state = publish(w,bytes,shape,.None,0,1,2)?.get()?
+    let candidate = Vec.filled(208,0u8)
+    if crcs.len()!=0 && prepare(source,crcs,1,1,mut candidate,0)!=1 { return false }
+    let first = if crcs.len()==0 { source } else { candidate[0..208] }
+    let state = publish(w,first,shape,.None,0,1,2)?.get()?
     defer { let _ = retire(state.nav) }
     for i in 0u32..64u32 {
         let old = state
         let next = 3-old.right.cell
         let rev = old.revision
+        if crcs.len()!=0 {
+            // These are independent attempts before publication. No rejected
+            // delivery may poison the previous recipe buffer or live window.
+            let before = candidate.clone()
+            let generation = 1000u64+rev.to_u64()
+            let expected = [-1i32,-1,-1,-4,-2]
+            for j in 0u64..5u64 {
+                if prepare(source,crcs,next,generation,mut candidate,j+1)!=expected[j] ||
+                    !valid(w,old) { return false }
+                for k in 0u64..208u64 { if candidate[k]!=before[k] { return false } }
+            }
+            if prepare(source,crcs,next,generation,mut candidate,0)!=1 { return false }
+        }
+        let bytes = if crcs.len()==0 { source } else { candidate[0..208] }
         if publish(w,bytes,shape,.Some(old),rev-1,next,2)? is .Some || !valid(w,old) { return false }
         if publish(w,bytes,shape,.Some(old),rev,next,1)? is .Some || !valid(w,old) { return false }
         if publish(w,bytes,stale,.Some(old),rev,next,2)? is .Some || !valid(w,old) { return false }
@@ -88,7 +106,7 @@ pub fn run(bytes:[u8],mut trace:[f32]) -> u32 {
     provide { physics.Solver,NAV_SERVICES } {
         try {
             let w = physics.World.create(physics.Vector { y:-10.0 }).get()?
-            let ok = try { stream(w,bytes,mut trace)? } catch { _ => false }
+            let ok = try { stream(w,bytes,[],mut trace)? } catch { _ => false }
             if ok { w.host_token() } else { let _=w.close(); 0u32 }
         } catch { _ => 0u32 }
     }
@@ -108,5 +126,73 @@ pub fn close(id:u32) -> bool {
     provide { physics.Solver } {
         let .Some(w)=physics.World.from_host_token(id) else { return false }
         w.close()
+    }
+}
+
+// The application accepts exactly one level square per file. A valid BSN2
+// mesh with a hole, slope or different footprint cannot use these box bodies.
+priv fn square(data:[u8],cell:u32) -> bool {
+    if data.len()!=140 || std.bytes.load_u32_le(data,16)!=12 || std.bytes.load_u32_le(data,20)!=6 { return false }
+    let left = 4.0*cell.to_f32()
+    let right = left+4.0
+    let vertices = [left,0.0,0.0, left,0.0,4.0, right,0.0,4.0, right,0.0,0.0]
+    let indices = [0u32,1,2,0,2,3]
+    for i in 0u64..12u64 {
+        if std.f32.from_bits(std.bytes.load_u32_le(data,60+4*i))!=vertices[i] { return false }
+    }
+    for i in 0u64..6u64 {
+        if std.bytes.load_u32_le(data,108+4*i)!=indices[i] { return false }
+    }
+    true
+}
+
+// Files 0..2 are the current strip. File 3 is an older delivery of cell
+// zero and file 4 is a well-formed but geometrically incompatible revision.
+priv fn prepare(source:[u8],crcs:[u32],cell:u32,generation:u64,mut candidate:[u8],attempt:u64) -> i32 {
+    let active = if attempt==1 { 0u64 } else { generation }
+    let delivery = if attempt==2 { generation-1 } else { generation }
+    let first = if attempt==3 { 3u64 } else if attempt==5 { 4u64 } else { 0u64 }
+    let second = cell.to_u64()
+    let specs = [
+        bloodsport.nav.ChunkSpec { id:1,bytes:140,crc:crcs[first] },
+        bloodsport.nav.ChunkSpec { id:cell+1,bytes:140,crc:crcs[second] }
+    ]
+    let data = Vec.filled(280,0u8)
+    for i in 0u64..140u64 {
+        data[i]=source[first*140+i]
+        data[140+i]=source[second*140+i]
+    }
+    if attempt==4 { data[200]=data[200]^1u8 }
+    assemble(active,delivery,cell,specs,data,mut candidate)
+}
+
+// A real loader can call this once it has both files in manifest order.
+// Keep the expected revision independent of the request generation.
+priv fn assemble(active:u64,delivery:u64,cell:u32,specs:[bloodsport.nav.ChunkSpec],
+                  data:[u8],mut candidate:[u8]) -> i32 {
+    if cell<1 || cell>2 || specs.len()!=2 || specs[0].id!=1 || specs[1].id!=cell+1 ||
+        specs[0].bytes!=140 || specs[1].bytes!=140 || data.len()!=280 || candidate.len()!=208 { return -3 }
+    let scratch = Vec.filled(208,0u8)
+    match bloodsport.nav.assemble_chunks(active,delivery,7,specs,data,mut scratch) {
+        .Stale => -1,
+        .Corrupt => -4,
+        .Ready(n) => {
+            if n!=208 || !square(data[0..140],0) || !square(data[140..280],cell) { return -2 }
+            for i in 0..n { candidate[i]=scratch[i] }
+            1
+        },
+        _ => -3
+    }
+}
+
+@export("region_chunks")
+pub fn chunks(crcs:[u32],data:[u8],mut trace:[f32]) -> u32 {
+    if crcs.len()!=5 || data.len()!=700 || trace.len()!=64 { return 0 }
+    provide { physics.Solver,NAV_SERVICES } {
+        try {
+            let w = physics.World.create(physics.Vector { y:-10.0 }).get()?
+            let ok = try { stream(w,data,crcs,mut trace)? } catch { _ => false }
+            if ok { w.host_token() } else { let _=w.close(); 0u32 }
+        } catch { _ => 0u32 }
     }
 }

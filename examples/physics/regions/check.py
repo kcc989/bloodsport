@@ -4,9 +4,26 @@ import os
 from pathlib import Path
 import sys
 from time import perf_counter
+from struct import pack
+from zlib import crc32
 
 
-def native():
+def author():
+    # The final two files exercise an older revision and an incompatible floor.
+    manifest = []
+    for i, (cell, revision, y) in enumerate([(0, 7, 0), (1, 7, 0), (2, 7, 0),
+                                            (0, 6, 0), (0, 7, .25)]):
+        x = cell*4
+        data = (pack("<4sII", b"BSC1", revision, cell+1)
+                + pack("<4s4I3f4I", b"BSN2", 12, 6, 0, 0, .25, .125, 45, 16, 4, 1, 1)
+                + pack("<12f", x,y,0, x,y,4, x+4,y,4, x+4,y,0)
+                + pack("<8I", 0,1,2,0,2,3,65536,65536))
+        Path(f"{i}.bsc").write_bytes(data)
+        manifest.append(crc32(data))
+    return manifest
+
+
+def native(manifest):
     app = c.CDLL("./regions.so")
     app.floor_recipe.argtypes = [c.c_void_p, c.c_size_t]
     app.region_run.argtypes = app.floor_recipe.argtypes * 2
@@ -24,10 +41,23 @@ def native():
     assert key and app.region_steps(key)
     end = perf_counter()
     assert app.region_close(key) and not app.region_steps(key)
-    return list(buf[:n]), (list(trace), (ready-start)*1000, (end-ready)*1000)
+    original = list(trace), (ready-start)*1000, (end-ready)*1000
+    arrivals = {i: Path(f"{i}.bsc").read_bytes() for i in [2, 1, 0, 4, 3]}
+    payload = b"".join(arrivals[i] for i in range(5))
+    crcs = (c.c_uint32 * 5)(*manifest)
+    app.region_chunks.argtypes = app.floor_recipe.argtypes * 3
+    app.region_chunks.restype = c.c_uint32
+    assert not app.region_chunks(crcs, 5, payload, len(payload)-1, trace, 64)
+    start = perf_counter()
+    key = app.region_chunks(crcs, 5, payload, len(payload), trace, 64)
+    ready = perf_counter()
+    assert key and app.region_steps(key)
+    end = perf_counter()
+    assert app.region_close(key) and not app.region_steps(key)
+    return list(buf[:n]), original, (list(trace), (ready-start)*1000, (end-ready)*1000)
 
 
-def browser(recipe):
+def browser(recipe, manifest):
     from playwright.sync_api import sync_playwright
     dist = "node_modules/@recast-navigation"
     files = {
@@ -37,6 +67,7 @@ def browser(recipe):
     }
     names = ["host.mjs", "recipe.mjs", "recipe-generator.mjs", "regions.mjs",
              "solver.wasm", "regions.wasm"]
+    names.extend(f"{i}.bsc" for i in range(5))
     files.update({name: name for name in names})
     html = """<script type="importmap">{"imports":{
       "recast-navigation":"/core","@recast-navigation/core":"/core",
@@ -49,6 +80,8 @@ def browser(recipe):
             route.fulfill(body=html, content_type="text/html")
         elif key in files:
             mime = "application/wasm" if key.endswith(".wasm") else "text/javascript"
+            if key.endswith(".bsc"):
+                mime = "application/octet-stream"
             route.fulfill(body=Path(files[key]).read_bytes(), content_type=mime)
         else:
             route.abort()
@@ -58,7 +91,7 @@ def browser(recipe):
         page = host.new_page()
         page.route("**/*", serve)
         page.goto("https://regions.test/")
-        return page.evaluate("async b => (await import('./regions.mjs')).run(b)", recipe)
+        return page.evaluate("async b => (await import('./regions.mjs')).run(...b)", [recipe, manifest])
 
 
 def report(label, trace, cycle, steps):
@@ -68,10 +101,14 @@ def report(label, trace, cycle, steps):
           "240 subsequent steps (ms)", round(steps, 3), "final y", trace[-1])
 
 
-recipe, result = native()
+manifest = author()
+recipe, result, chunks = native(manifest)
 report("native", *result)
+report("native chunks", *chunks)
+assert result[0] == chunks[0]
 if "--web" in sys.argv:
-    web = browser(recipe)
+    web, web_chunks = browser(recipe, manifest)
     report("Chromium", *web)
-    assert result[0] == web[0]
-    print("64 matching heights, 192 rejected updates per host")
+    report("Chromium chunks", *web_chunks)
+    assert result[0] == web[0] == web_chunks[0]
+    print("64 matching heights, 192 original and 512 chunk rejections per host")
