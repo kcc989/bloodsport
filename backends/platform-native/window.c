@@ -274,6 +274,15 @@ uint32_t bs_window_title(uint32_t id, const uint8_t *bytes, size_t n) {
     return 1;
 }
 
+// SDL touch coordinates include both endpoints. Preserve outside hits as
+// sentinels rather than wrapping a drag back onto an edge pixel.
+static int32_t touch_coordinate(float value, int extent) {
+    if (extent <= 0 || !(value >= 0)) return -1;
+    if (value > 1) return extent;
+    if (value == 1) return extent - 1;
+    return (int32_t)((double)value * extent);
+}
+
 // Keep the SDL queue intact under backpressure. poll_any drains the oldest record.
 static int pump(void) {
     for (size_t i = 0; i < MAX_WINDOWS; ++i)
@@ -395,8 +404,8 @@ static int pump(void) {
             int w, h;
             SDL_GetWindowSize(target->window, &w, &h);
             kind = e.type == SDL_FINGERDOWN ? 11 : e.type == SDL_FINGERMOTION ? 12 : 13;
-            a = (int32_t)(e.tfinger.x * w);
-            b = (int32_t)(e.tfinger.y * h);
+            a = touch_coordinate(e.tfinger.x, w);
+            b = touch_coordinate(e.tfinger.y, h);
             device = (uint64_t)e.tfinger.fingerId;
             break;
         }

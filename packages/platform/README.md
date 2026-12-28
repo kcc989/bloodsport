@@ -101,3 +101,37 @@ success. Present means the dimensions match. GPU acquisition and device
 errors still need their own handling. Set the remembered size to zero if
 the backend invalidates a surface during suspension. Focus loss alone does
 not imply surface loss. Applications choose when to pause.
+
+## Map an absolute pointer into letterboxed content
+
+Read a fresh surface for each window after handling resize or display changes.
+On the browser high-DPI path call `host.refreshScale()` before draining events
+to detect a changed device pixel ratio even when CSS sizes stayed constant.
+A true result means it remeasured the canvas and synchronously emitted Resize.
+It skips disabled, suspended and detached hosts. Reading metrics stays passive.
+
+```blood
+let .Some(view) = platform.fit_viewport(snapshot,320,180) else { return }
+// Set the renderer's framebuffer rectangle to view.x, view.y, view.width, view.height.
+if platform.map_pointer(view,mouse_x,mouse_y) is .Content {pixel_x,pixel_y,x,y} {
+    draw_marker(pixel_x,pixel_y)
+    select_cell(x,y)
+}
+```
+
+All coordinates start at the top left. The fit rounds the constrained
+dimension down, centers the result and gives odd leftover pixels to the
+right or bottom. Zero extents or an aspect that leaves no drawable pixel
+return None. Keep the returned view unchanged for drawing and hit testing.
+Absolute motion and touch use logical integer cells. Their centers map
+to framebuffer pixels, then pixel centers map to design cells. Each axis
+uses its actual scale. The right and bottom limits are exclusive. Outside
+means beyond the logical window, including a captured drag. Margin means
+inside the window but in a bar. Neither selects the nearest content cell.
+SDL's normalized touch endpoint 1 maps to the final logical cell. Negative
+and above-range SDL touches use −1 and the extent as outside sentinels.
+
+Handle relative motion as deltas in your own camera or cursor policy.
+Focus, cancellation, button actions and simulation timing stay with the app.
+The [viewport example](../../examples/platform-only/viewport/) shares one
+Blood mapping function between SDL and a browser canvas.

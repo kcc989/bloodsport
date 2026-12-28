@@ -1,0 +1,34 @@
+namespace view_demo
+
+/// The application chooses its own design grid, focus policy and output format.
+@export("bs_view_layout")
+pub fn layout(words:[i32], x:i32, y:i32, mut dst:[i32]) -> i32 {
+    if dst.len()!=8 { return -1 }
+    let .Some(s) = platform.surface(words) else { return -1 }
+    let .Some(v) = platform.fit_viewport(s,320,180) else { return -1 }
+    dst[0] = v.x
+    dst[1] = v.y
+    dst[2] = v.width
+    dst[3] = v.height
+    if !s.focused { return 0 }
+    let .Content {pixel_x,pixel_y,x:dx,y:dy} = platform.map_pointer(v,x,y) else { return 1 }
+    dst[4] = pixel_x
+    dst[5] = pixel_y
+    dst[6] = dx
+    dst[7] = dy
+    2
+}
+
+test "application keeps focus policy distinct from hit testing" {
+    let words:[i32;12] = [-1,0,0,0,0,640,480,1280,960,1,0,0]
+    let dst = [0i32;8]
+    assert layout(words,320,240,mut dst)==2
+    assert dst[0]==0 && dst[1]==120 && dst[2]==1280 && dst[3]==720
+    assert dst[4]==641 && dst[5]==481 && dst[6]==160 && dst[7]==90
+    assert layout(words,0,59,mut dst)==1
+    assert layout(words,0,60,mut dst)==2
+    words[9] = 0
+    assert layout(words,320,240,mut dst)==0
+    words[8] = 0
+    assert layout(words,320,240,mut dst)==-1
+}

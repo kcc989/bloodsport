@@ -1,0 +1,82 @@
+"""Use only inside the disposable Xvfb launched by run.sh."""
+import ctypes as c
+import os
+import re
+import subprocess
+import time
+
+from PIL import ImageGrab
+
+display = os.environ["VIEW_TEST_DISPLAY"]
+assert display == os.environ["DISPLAY"]
+wayland = os.environ["SDL_VIDEODRIVER"] == "wayland"
+title = "Weston Compositor - screen0" if wayland else "Viewport"
+x = c.CDLL("libX11.so.6")
+xt = c.CDLL("libXtst.so.6")
+x.XOpenDisplay.restype = c.c_void_p
+d = c.c_void_p(x.XOpenDisplay(None))
+assert d
+bars, active, paused, mark = (16, 23, 37), (72, 174, 160), (68, 84, 112), (255, 228, 131)
+
+
+def wait(test):
+    for _ in range(160):
+        assert proc.poll() is None
+        result = test()
+        if result:
+            return result
+        time.sleep(.05)
+    raise AssertionError((title, test))
+
+
+def window():
+    tree = subprocess.run(["xwininfo", "-root", "-tree"], text=True, capture_output=True)
+    match = re.search(r'(0x[0-9a-f]+) "' + title + r'".*? \d+x\d+\+(\d+)\+(\d+)', tree.stdout)
+    if match:
+        return tuple(int(i, 0) for i in match.groups())
+
+
+def pixel(a, b, color):
+    wait(lambda: ImageGrab.grab(xdisplay=display).getpixel((left+a, top+b)) == color)
+
+
+def move(a, b):
+    xt.XTestFakeMotionEvent(d, 0, left+a, top+b, 0)
+    x.XSync(d, 0)
+
+
+proc = subprocess.Popen(["./view"])
+try:
+    win, left, top = wait(window)
+    x.XSetInputFocus(d, win, 1, 0)
+    move(30, 30)
+    edge = 75 if wayland else 60
+    pixel(15, edge-1, bars)
+    pixel(15, edge, active)
+    move(220, 180)
+    pixel(214, 174, mark)
+    move(30, 30)
+    pixel(214, 174, active)
+    if not wayland:
+        x.XSetInputFocus(d, 1, 1, 0)
+        x.XSync(d, 0)
+        pixel(15, 120, paused)
+        x.XSetInputFocus(d, win, 1, 0)
+        x.XResizeWindow(d, win, 720, 270)
+        x.XSync(d, 0)
+        pixel(119, 100, bars)
+        pixel(120, 100, active)
+        move(120, 100)
+        pixel(120, 100, mark)
+        pixel(119, 100, bars)
+    key = x.XKeysymToKeycode(d, 0xff1b)
+    for down in (1, 0):
+        xt.XTestFakeKeyEvent(d, key, down, 0)
+    x.XSync(d, 0)
+    assert proc.wait(timeout=5) == 0
+    print("viewport pixels and pointer passed", os.environ["SDL_VIDEODRIVER"])
+finally:
+    if proc.poll() is None:
+        proc.terminate()
+        proc.wait()
+    x.XCloseDisplay(d)

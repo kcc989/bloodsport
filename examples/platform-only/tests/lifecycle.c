@@ -97,6 +97,12 @@ int main(void) {
             assert(words[0] == 11 && words[1] == 50 && words[2] == 25 && words[3] == id);
             empty();
         }
+        finger.type = SDL_FINGERMOTION;
+        finger.tfinger.x = 1.0f;
+        finger.tfinger.y = -0.001f;
+        assert(SDL_PushEvent(&finger) == 1 && bs_window_poll(a, words, 5));
+        assert(words[0] == 12 && words[1] == 99 && words[2] == -1);
+        empty();
         assert(!bs_window_suspended(a) && bs_window_capture(a, 1));
         assert(bs_window_hide_cursor(a,1));
         assert(bs_window_pointer_state(a)==3 && !(bs_window_pointer_state(b)&2));
@@ -125,6 +131,12 @@ int main(void) {
         assert(bs_window_suspended(a) && !bs_window_suspended(b));
         window(a, SDL_WINDOWEVENT_SHOWN);
         expect(a, 5);
+        empty();
+        finger.type = SDL_FINGERMOTION;
+        finger.tfinger.x = 1.01f;
+        finger.tfinger.y = 0.0f;
+        assert(SDL_PushEvent(&finger) == 1 && bs_window_poll(a, words, 5));
+        assert(words[0] == 12 && words[1] == 100 && words[2] == 0);
         empty();
         assert(!bs_window_suspended(a) && bs_window_capture(a, 1));
         fail_unlock = 1;

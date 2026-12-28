@@ -266,9 +266,11 @@ export function attach(canvas, emit, config = null, {coalesced = false} = {}) {
       }
     }, options);
   }
+  let measuredRatio = 0;
   const measure = () => {
     if (suspended()) return;
     const ratio = config?.high_dpi ? window.devicePixelRatio : 1;
+    measuredRatio = ratio;
     const width = canvas.clientWidth, height = canvas.clientHeight;
     const pw = Math.round(width * ratio), ph = Math.round(height * ratio);
     if (canvas.width !== pw) canvas.width = pw;
@@ -329,6 +331,13 @@ export function attach(canvas, emit, config = null, {coalesced = false} = {}) {
   detach.suspended = suspended;
   detach.nowNs = nowNs;
   detach.clockCorrections = () => backward;
+  // A display scale change need not resize either the canvas CSS box or
+  // the browser window. Apps can check before draining events each frame.
+  detach.refreshScale = () => {
+    if (!config?.high_dpi || suspended() || measuredRatio === window.devicePixelRatio) return false;
+    measure();
+    return true;
+  };
   detach.metrics = () => {
     if (options.signal.aborted) return null;
     return Int32Array.of(-1, 0, window.screen?.width || 0, window.screen?.height || 0, 0, canvas.clientWidth,
