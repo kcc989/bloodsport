@@ -396,3 +396,40 @@ and browser example combining these functions with the character adapter.
   `ContactError.before` and `.after` for socket distance and
   `.length_error` for the larger absolute change in segment length.
   For several contacts, each solve sees the preceding solve's pose.
+
+### Inspecting a graph and authoring events
+
+![Pose inspector with two clip events](inspector/pose-inspector.png)
+
+Run `examples/animation/inspector.sh --serve` and open
+[the local view](http://127.0.0.1:8027/). Supply the two
+[hash-checked GLBs](../assets/rigs/samples.sha256) under `target/assets`,
+Blood 0.0.25 and Python 3. Without `--serve`, the same script runs Blood
+tests, native sampling and a Chromium control test via Python Playwright
+and `/usr/bin/chromium`. The screenshot goes to `target/pose-inspector.png`.
+
+The [example](inspector/app.blood.in) inspects one fixed graph. It blends
+a clip's first pose and the selected sample in local space, then draws
+projected world-space links from the composed hierarchy. Set Weight to
+zero to isolate slot 0 or one to isolate slot 1. Playback and event
+placement use 61 equally spaced samples including both endpoints.
+Select a numeric ID and **Add at cursor**. Click an event to seek or
+remove individual occurrences. **Export JSON** saves a sorted array
+of `{time,id}` objects in clip seconds. Each model retains its own list
+of up to 64 events until reload. Export before leaving the page.
+The cursor readout only shows events at that sample. Use `marker_span`
+in the application to dispatch every crossing between updates.
+
+For authoring in Blood, keep the count returned by `insert_marker` or
+`remove_marker` and read only that prefix. The page uses sample indices
+as marker times until export to keep equal sample times exact. IDs in
+this view are unsigned 32-bit integers. The package accepts 64-bit IDs.
+
+The page retains two source buffers and a copy of the current sampled
+graph. It rebakes on model or weight changes and frees temporary WASM
+buffers in finally blocks. The repeat-load check compares WASM memory
+capacity after warmup and 32 switches. It does not measure browser heap
+retention. Only the two pinned clips and their node layouts are exercised.
+
+Motion © 2017 Cesium, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The skeleton projection adapts the [same two sources](lock/README.md#attribution).

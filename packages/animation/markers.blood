@@ -65,3 +65,37 @@ test "reject invalid clip segments and malformed marker order even outside the q
         catch { SkinError.Track => true, _ => false }
     assert outside
 }
+
+/// Insert after ties in a caller-owned, sorted prefix. Returns the new count.
+/// Validate the complete live prefix and the new marker before editing.
+pub fn insert_marker(mut storage:[Marker], count:u64, duration:f32, item:Marker)
+    -> u64 fails { SkinError } {
+    if count >= storage.len { fail SkinError.Output }
+    let span = marker_span(storage[0..count],duration,0.0,item.time,true)?
+    let i = count
+    while i > span.end {
+        storage[i] = storage[i-1]
+        i -= 1
+    }
+    storage[span.end] = item
+    count+1
+}
+
+/// Remove one occurrence by its slot. Only the returned prefix is live.
+pub fn remove_marker(mut storage:[Marker], count:u64, slot:u64) -> u64 fails { SkinError } {
+    if count > storage.len || slot >= count { fail SkinError.Output }
+    for i in slot..count-1 { storage[i] = storage[i+1] }
+    count-1
+}
+
+test "author unsorted events with stable ties and reject overflow before editing" {
+    let bank = [Marker { time:0.0,id:0 };3]
+    let n = insert_marker(mut bank,0,2.0,Marker { time:1.0,id:2 })?
+    n = insert_marker(mut bank,n,2.0,Marker { time:1.0,id:3 })?
+    n = insert_marker(mut bank,n,2.0,Marker { time:0.0,id:1 })?
+    let full = try { let _ = insert_marker(mut bank,n,2.0,Marker { time:0.0,id:8 })?; false }
+        catch { SkinError.Output => true, _ => false }
+    assert full && bank[0].id == 1 && bank[1].id == 2 && bank[2].id == 3
+    n = remove_marker(mut bank,n,1)?
+    assert n == 2 && bank[1].id == 3
+}

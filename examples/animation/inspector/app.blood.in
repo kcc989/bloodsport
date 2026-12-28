@@ -1,0 +1,62 @@
+namespace pose_view
+
+priv fn bake(data:[u8], index:u32, weight:f32, mut rows:[f32]) -> f32
+    fails { bloodshot.Error,animation.SkinError } {
+    if index > 1 || rows.len != 61*22*4 { return 0.0 }
+    let asset = assets.load_skin(data,2-index.to_u64(),0,.Some(0))?
+    if asset.nodes.len() != 22 || asset.joints.len() != 19 { return 0.0 }
+    let duration = 0.0f32
+    for i in 0..asset.tracks.len() {
+        let keys = asset.tracks[i].keys
+        if keys.len() > 0 { duration = std.f32.max(duration,keys[keys.len()-1].time) }
+    }
+    let empty = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
+    let bank = [empty;44]
+    let pose = [empty;22]
+    let scratch = [empty;3]
+    let world = [bloodshot.Transform3D {};22]
+    let palette = [bloodshot.Transform3D {};19]
+    let graph = [animation.PoseOp { base:0,layer:1,parameter:0 }]
+    animation.sample_locals(asset,0.0,mut bank[0..22])?
+    for i in 0u64..61u64 {
+        animation.sample_locals(asset,duration*(i.to_f32()/60.0),mut bank[22..44])?
+        animation.pose_graph(graph,bank,[weight],[],mut scratch,mut pose)?
+        animation.pose_skin(asset,pose,mut world,mut palette)?
+        for j in 0u64..22u64 {
+            let offset = (i*22+j)*4
+            let v = world[j].origin
+            rows[offset] = v.x
+            rows[offset+1] = v.y
+            rows[offset+2] = v.z
+            rows[offset+3] = -1.0
+            if asset.nodes[j].parent is .Some(p) { rows[offset+3] = p.to_f32() }
+        }
+    }
+    duration
+}
+
+@export("sample_graph")
+pub fn sample_graph(data:[u8], index:u32, weight:f32, mut rows:[f32]) -> f32 {
+    try { bake(data,index,weight,mut rows)? } catch { _ => 0.0f32 }
+}
+
+priv fn edit(mut pairs:[u32], count:u32, frame:u32, id:u32, erase:u32) -> u32 fails { animation.SkinError } {
+    if pairs.len != 128 || count > 64 { return 0 }
+    let bank = [animation.Marker { time:0.0,id:0 };64]
+    let n = count.to_u64()
+    for i in 0..n {
+        bank[i] = animation.Marker { time:pairs[i*2].to_f32(),id:pairs[i*2+1].to_u64() }
+    }
+    if erase < 64 { n = animation.remove_marker(mut bank,n,erase.to_u64())? }
+    else { n = animation.insert_marker(mut bank,n,60.0,animation.Marker { time:frame.to_f32(),id:id.to_u64() })? }
+    for i in 0..n {
+        pairs[i*2] = bank[i].time.to_u32()
+        pairs[i*2+1] = bank[i].id.to_u32()
+    }
+    (n+1).to_u32()
+}
+
+@export("edit_events")
+pub fn edit_events(mut pairs:[u32], count:u32, frame:u32, id:u32, erase:u32) -> u32 {
+    try { edit(mut pairs,count,frame,id,erase)? } catch { _ => 0u32 }
+}
