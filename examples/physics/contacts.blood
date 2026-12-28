@@ -34,7 +34,20 @@ priv fn contacts(w: physics.World) -> bool needs { physics.Solver } fails { std.
         let probe = copy.collider_at(restored, 1).get()?
         copy.collider_info(probe).get()?.sensor && !copy.remove_collider(child) && copy.remove_collider(probe)
     } catch { std.NotFound {} => false }
-    if !copy.close() || !valid || !w.remove_collider(child) || !w.step(0.01, 1) { return false }
+    if !copy.close() || !valid || !w.remove_collider(child) { return false }
+    // Save between detachment and Rapier's delayed stop. The owner survives.
+    let saved = w.save_bytes().get()?
+    let pending = physics.World.load_bytes(saved).get()?
+    let matches = try {
+        let owner = pending.body_at(1).get()?
+        let stepped = w.step(0.01, 1) && pending.step(0.01, 1)
+        let ends = pending.events()
+        let original = w.events()
+        stepped && ends.len()==1 && original.len()==1 && ends[0].removed
+            && ends[0].second==owner && ends[0].right.owner()==owner
+            && ends[0].key()==original[0].key() && pending.collider_info(ends[0].right) is .None
+    } catch { std.NotFound {} => false }
+    if !pending.close() || !matches { return false }
     let stopped = w.events()
     if stopped.len() == 0 || stopped[0].right != child || !stopped[0].removed { return false }
     w.remove(body) && w.remove(floor)

@@ -38,8 +38,20 @@ impl World {
     }
 
     pub(super) fn rekey(&mut self) -> Option<()> {
+        // Delayed end events may refer to an older, removed owner or a
+        // detached child of a still-live body. Rekey each owner exactly once,
+        // in creation order, before assigning IDs to surviving joints.
+        for &key in self.ids.keys().chain(self.removed.values()) {
+            self.previous.insert(key, 0);
+        }
+        for key in self.previous.values_mut() {
+            *key = id()?;
+        }
+        for key in self.removed.values_mut() {
+            *key = self.previous[key];
+        }
         for (old, (body, shape)) in std::mem::take(&mut self.ids) {
-            let new = id()?;
+            let new = self.previous[&old];
             for &h in self.bodies.get(body)?.colliders() {
                 self.shapes.get_mut(h)?.user_data = new.into();
             }
@@ -51,16 +63,11 @@ impl World {
                     .insert(new, (body, *rb.position(), *rb.next_position()));
             }
             self.ids.insert(new, (body, shape));
-            self.previous.insert(old, new);
         }
         for (old, link) in std::mem::take(&mut self.links) {
             let new = id()?;
             self.links.insert(new, link);
             self.previous.insert(old, new);
-        }
-        // Delayed end events still need an identity, but never a live body.
-        for key in self.removed.values_mut() {
-            *key = id()?;
         }
         Some(())
     }
