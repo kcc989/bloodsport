@@ -423,6 +423,9 @@ every Shape variant must include it.
 
 ### Publish or replace a set of bodies
 
+See the [two-tile application](../../examples/physics/regions/) for coordinated
+Detour activation, body and collider mapping, and rejection checks.
+
 Use `World.publish_instances` between steps for 1–4096 placements of one
 stored collider. Each placement creates a new body. Supply `replace` on
 any entry to retire one whole body at the same time. Here one tile is
