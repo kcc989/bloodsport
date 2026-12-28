@@ -1,12 +1,14 @@
 # Pulse · An independent platform app
 
-Pulse records one configured key. Its beat pauses on focus loss. The native
-window shows the state in its title and the browser draws a strip. Both
-hosts use the same Blood model and can replay each other's checked files.
+## First run
 
-## Create a separate workspace
+Try the same one-key action on Linux or in Chromium. Pulse reads a local
+two-byte file, counts presses and releases, and pauses its beat on blur.
+The application owns the binding, beat rate, loop and choice to export.
 
-From the Bloodsport checkout with Blood 0.0.25 on PATH, run
+From a Bloodsport checkout with Bash and Blood 0.0.25 on PATH, choose a
+new destination. Staging copies local sources into a self-contained
+workspace. Skip this block if you're already in the staged directory.
 
 ```sh
 examples/platform-runner/external/stage.sh "$HOME/pulse-demo"
@@ -14,10 +16,23 @@ cd "$HOME/pulse-demo"
 blood check
 ```
 
-Choose a new directory. The script refuses an existing destination. The
-result has its own workspace, application packages, SDK source copies and
-web host. It needs no parent checkout, repository registry, graphics backend
-or game data. Run the live host commands inside that directory.
+| Choose one | Requirements | First command |
+| --- | --- | --- |
+| Linux desktop | Clang, SDL2 development files, a display and keyboard | `./run.sh live` |
+| Chromium | WASM toolchain, Python 3, Canvas 2D and FileReader | `./run.sh web` |
+| No display | Native compiler and an existing recording | [Run headless replay](#run-without-a-display-or-native-sdk) |
+
+In Chromium, open http://127.0.0.1:8080 and select the staged `pulse.cfg`.
+Linux loads it directly. With the window or strip focused, tap **K** twice.
+Look for **2/2** in the title or strip. Escape closes Linux live mode
+without writing a recording. **Stop** discards the browser session.
+
+To remap the action, run `printf J6 > second.cfg` in the staged directory.
+Run `./run.sh live second.cfg` or reload the page and select that file.
+Only J counts, at six beats per second. The default `K4` maps K at four.
+Do not add a trailing newline. Use the browser route if SDL cannot open
+a window. If the browser lacks local reads, use Linux. Neither route needs
+save permission for a live session.
 
 ## Record on Linux
 
@@ -36,7 +51,7 @@ the key while switching focus counts one release. The beat resets to zero
 until focus returns. Replay prints `Replay 2/2` for two complete presses.
 
 Config and replay arguments are relative keys rooted at the staged
-directory. The picker receives the absolute output path separately. The
+directory. The caller supplies the absolute output path separately. The
 application does not request a general filesystem capability. On commit
 failure the session is lost. Use a fresh name for the next run.
 
@@ -74,7 +89,7 @@ the native replay command. The app never uploads selected files.
 - Only the selected key and focus changes enter the log. The app uses the
   key's scancode as its source ID. It accepts those four event tags and
   validates every payload before replay. Up to 256 events fit in 8,208
-  bytes. At capacity native saves and closes. The browser freezes the log
+  bytes. At capacity native closes, saving only in record mode. The browser freezes the log
   for export. A snapshot ending mid-press can have unequal counts.
 - The browser copies the used prefix before calling `input.finish_checked`.
   The native loop finalizes after closing. Both rebase to zero and append
@@ -92,7 +107,8 @@ Chromium installed. Set CHROMIUM to the browser executable if needed.
 CHROMIUM=/usr/bin/chromium ./run.sh check
 ```
 
-This builds both entry points. A private Xvfb receives XTest key and focus
+This builds both entry points and uses private K4 and J6 fixtures so
+changes to your pulse.cfg survive the test. A private Xvfb receives XTest key and focus
 events. Headless Chromium exercises the file input and downloads. The test
 controls picker callbacks and writes to a real disposable origin file.
 It compares exports and replays each host's file on the other. Native OS

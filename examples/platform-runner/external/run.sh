@@ -14,6 +14,10 @@ case "${1:-check}" in
         [[ $# == 3 ]] || { echo 'Usage: ./run.sh headless K4 exact|10ms|skip|defer < input.bsic' >&2; exit 2; }
         build_cli
         ./pulse-replay "$2" "$3" ;;
+    live)
+        (( $# <= 2 )) || { echo 'Usage: ./run.sh live [relative-config]' >&2; exit 2; }
+        native
+        ./pulse-app live "${2-pulse.cfg}" ;;
     record|replay|timing) native; ./pulse-app "$@" ;;
     web) web; python3 -m http.server "${PORT:-8080}" --bind 127.0.0.1 --directory public ;;
     check)
@@ -26,5 +30,5 @@ case "${1:-check}" in
         native
         web
         xvfb-run -a -n "$((300 + $$ % 10000))" -s "-screen 0 1024x768x24 -noreset" sh -c 'PULSE_DISPLAY=$DISPLAY SDL_VIDEODRIVER=x11 python3 check.py' ;;
-    *) exit 2 ;;
+    *) echo 'Choose live, record, replay, timing, web, headless or check.' >&2; exit 2 ;;
 esac
