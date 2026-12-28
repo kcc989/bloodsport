@@ -115,6 +115,8 @@ pub struct JointGroup {
     pub inv_mass_a: simd<f32, 8>, pub inv_mass_b: simd<f32, 8>,
     pub inv_i_a: Matrix3x8, pub inv_i_b: Matrix3x8,
     pub softness: Softnessx8,
+    /// The `constraint_hertz` and `constraint_damping_ratio` of the joints.
+    pub hertz: simd<f32, 8>, pub zeta: simd<f32, 8>,
     pub linear_impulse: Vec3x8,
     /// Where the bodies are now: from their centers to the points, and from the first point to the second.
     arm_a: Vec3x8, arm_b: Vec3x8,
@@ -210,13 +212,22 @@ pub fn JointGroup.new(w: World, ids: [i32; 8], step: JointStep) -> (JointGroup, 
     let none = Vec3x8.zero()
     let g = JointGroup {
         index_a: index_a, index_b: index_b, inv_mass_a: a.inv_mass, inv_mass_b: b.inv_mass, inv_i_a: a.inv_inertia, inv_i_b: b.inv_inertia,
-        // It cannot be stiffer than the sub-steps let it be.
-        softness: Softnessx8.new(min_x8(std.simd.f32x8.from_array(hertz), splat_x8(0.25 * step.inv_h)), std.simd.f32x8.from_array(zeta), step.h),
+        softness: Softnessx8.new(splat_x8(0.0), splat_x8(0.0), step.h), hertz: std.simd.f32x8.from_array(hertz), zeta: std.simd.f32x8.from_array(zeta),
         linear_impulse: none, arm_a: none, arm_b: none, gap: none, point_mass: PointMassx8 { m: SymMatrix3x8.zero(), factor: splat_x8(0.0) },
         first_arm_a: a.frame_p, first_arm_b: b.frame_p, delta_center: b.center.sub(a.center), joints: ids, slots: slots,
     }
     g.look(still_x8(), still_x8())
-    (g, JointFrames { q_a: a.frame_q, q_b: b.frame_q, can_turn: !(a.inv_inertia.add(b.inv_inertia).det() < splat_x8(TINY)) })
+    (g, JointFrames { q_a: a.frame_q, q_b: b.frame_q, can_turn: !a.inv_inertia.add(b.inv_inertia).is_fixed() })
+}
+
+/// As `JointBase.stiffen`, once the impulses are read.
+@inline
+pub fn JointGroup.stiffen(mut g: JointGroup, step: JointStep) {
+    let least = min_x8(g.hertz, splat_x8(0.25 * step.inv_h))
+    let most = min_x8(g.hertz * splat_x8(LIGHT_STIFFNESS), splat_x8(MAX_STIFFNESS * step.inv_h))
+    let speed = g.linear_impulse.length() * (g.inv_mass_a + g.inv_mass_b)
+    let hertz = max_x8(least, most * min_x8(splat_x8(1.0), splat_x8(LIGHT_PUSH) / speed))
+    g.softness = Softnessx8.new(hertz, splat_x8(0.5) * g.zeta, step.h)
 }
 
 /// Computes where the points are, once the bodies moved.

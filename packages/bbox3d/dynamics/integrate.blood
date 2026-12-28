@@ -53,12 +53,15 @@ pub fn BodyMotion.of(sim: BodySim, gravity: Vec3, h: f32) -> BodyMotion {
     let gravity_scale = if sim.inv_mass > 0.0 { sim.gravity_scale } else { 0.0 }
     let dv = blend2(h * sim.inv_mass, sim.force, h * gravity_scale, gravity)
     let dw = sim.inv_inertia_world.mul_vec(sim.torque).scale(h)
-    BodyMotion {
+    let m = BodyMotion {
         scale: std.simd.f32x8.from_array([
             linear_damping, linear_damping, linear_damping, 1.0, angular_damping, angular_damping, angular_damping, 1.0,
         ]),
         add: std.simd.f32x8.from_array([dv.x, dv.y, dv.z, 0.0, dw.x, dw.y, dw.z, 0.0]),
     }
+    if sim.flags & (BODY_LINEAR_LOCKS | BODY_ANGULAR_LOCKS) == 0 { return m }
+    let free = free_lanes(sim.flags)
+    BodyMotion { scale: free * m.scale, add: free * m.add }
 }
 
 /// Puts the bodies that turn by themselves together, eight in each `WideGyroscope`.
@@ -81,15 +84,18 @@ pub fn Turning.close(mut t: Turning, mut gyroscopes: Vec<WideGyroscope>, sims: [
 }
 
 /// Gathers what the contacts and `integrate_velocities` need of the bodies, once in each step.
-pub fn prepare_bodies(mut bodies: Vec<SolverBody>, mut motions: Vec<BodyMotion>, mut gyroscopes: Vec<WideGyroscope>, sims: [BodySim], gravity: Vec3, h: f32) {
+pub fn prepare_bodies(mut bodies: Vec<SolverBody>, mut motions: Vec<BodyMotion>, mut gyroscopes: Vec<WideGyroscope>, mut held: Vec<HeldBody>,
+    sims: [BodySim], gravity: Vec3, h: f32) {
     bodies.clear()
     motions.clear()
     gyroscopes.clear()
+    held.clear()
     let turning = Turning {}
     for i in 0..sims.len {
         bodies.push(SolverBody.of(sims[i]))
         motions.push(BodyMotion.of(sims[i], gravity, h))
         turning.add(mut gyroscopes, sims, i)
+        note_held(mut held, sims[i].flags, i)
     }
     turning.close(mut gyroscopes, sims)
 }

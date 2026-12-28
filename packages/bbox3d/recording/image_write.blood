@@ -382,4 +382,5 @@ priv fn write_extra(w: World, mut out: std.bytes.Bytes) {
         out.push_u64_le(e.sensor.to_u64())
         out.push_u64_le(e.visitor.to_u64())
     }
+    write_pair_settings(w.pair_settings, mut out)
 }

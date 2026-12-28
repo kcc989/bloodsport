@@ -43,6 +43,12 @@ priv const OP_BODY_SET_SLEEP_THRESHOLD: u8 = 0x33
 priv const OP_BODY_DISABLE: u8 = 0x34
 priv const OP_BODY_ENABLE: u8 = 0x35
 priv const OP_BODY_SET_FIXED_ROTATION: u8 = 0x36
+priv const OP_BODY_SET_LOCKS: u8 = 0x73
+priv const OP_SHAPE_SET_CONTACT_RULE: u8 = 0x74
+priv const OP_SHAPE_CLEAR_CONTACT_RULE: u8 = 0x75
+priv const OP_SHAPE_SET_PUSH_FILTER: u8 = 0x76
+/// The rules and filters that a world had when its recording began.
+priv const OP_PAIR_SETTINGS: u8 = 0x77
 priv const OP_BODY_SET_BULLET: u8 = 0x37
 priv const OP_BODY_ENABLE_CONTACT_RECYCLING: u8 = 0x38
 priv const OP_BODY_ENABLE_HIT_EVENTS: u8 = 0x39

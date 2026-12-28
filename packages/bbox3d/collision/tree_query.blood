@@ -187,6 +187,29 @@ priv fn first_is_nearer(nodes: [TreeNode], pair: u64, point: Vec3) -> bool {
     nodes[pair].aabb.center().distance_squared(point) < nodes[pair + 1].aabb.center().distance_squared(point)
 }
 
+/// Over 1 in the part of a ray that is behind the far side of a box, so that rounding loses no box.
+priv const FAR_SLACK: f32 = 1.0 + 4.0 * std.f32.EPSILON
+
+/// What divides by the way of a ray. Along an axis that it does not move on, a number so large that a box beside the ray is never met, and
+/// one around it always, with no NaN where a face goes through the start.
+@inline(always)
+priv fn over(d: f32) -> f32 { if abs_f32(d) < 1.0e-30 { 1.0e30 } else { 1.0 / d } }
+
+/// How much of its way a ray has done where it enters the box of a node, or -1 if it does not meet it before `max_fraction`.
+@inline(always)
+priv fn ray_entry(nodes: [TreeNode], i: u64, start: Vec3V, inverse: Vec3V, max_fraction: f32) -> f32 {
+    let box = BoxV.from_node(nodes, i)
+    let t1 = (box.lower - start.v) * inverse.v
+    let t2 = (box.upper - start.v) * inverse.v
+    // By the direction and not by which is less, or a node with nothing in it, whose box is inside out, would be met.
+    let backward = inverse.v < std.simd.f32x4.splat(0.0)
+    let near = Vec3V { v: std.simd.f32x4.select(backward, t2, t1) }.to_vec3()
+    let far = Vec3V { v: std.simd.f32x4.select(backward, t1, t2) }.to_vec3()
+    let enter = max_f32(max_f32(near.x, near.y), max_f32(near.z, 0.0))
+    let leave = min_f32(min_f32(far.x, far.y), min_f32(far.z, max_fraction)) * FAR_SLACK
+    if enter <= leave { enter } else { -1.0 }
+}
+
 /// Gives `hit` the leaves whose box a ray meets, with the ray as far as it still goes. It returns the fraction where the ray ends now: 0 stops
 /// the search, a fraction no larger than what is left clips the ray, and any other, such as -1, changes nothing.
 @inline
@@ -195,43 +218,40 @@ pub fn ray_cast_nodes(
 ) -> TreeStats {
     let stats = TreeStats {}
     if nodes[0].is_empty() { return stats }
-    let p1 = input.origin
-    let start = Vec3V.from_vec3(p1)
-    let delta = Vec3V.from_vec3(input.translation)
+    let start = Vec3V.from_vec3(input.origin)
+    let d = input.translation
+    let inverse = Vec3V.from_vec3(Vec3 { x: over(d.x), y: over(d.y), z: over(d.z) })
     let left = input
-    let swept = ray_box(left)
     let stack = new_tree_stack(root_pair(nodes))
+    // Where the ray enters what is on the stack. Deeper than this it is not known, and 0 is always right.
+    let entries: [f32; 64] = [0.0; 64]
     while stack.count > 0 {
         let pair = pop_node(mut stack).to_u64()
+        // Since it was put there the ray may have become too short for it.
+        if stack.count < 64 && entries[stack.count] > left.max_fraction { continue }
         stats.node_visits = stats.node_visits + 1
-        let hits = pair_hits(nodes, pair, swept, start, delta, start, false)
-        // The nearer one goes on the stack last.
-        let turn = if hits == 3 && !nodes[pair].is_leaf() && !nodes[pair + 1].is_leaf() && first_is_nearer(nodes, pair, p1) { 1u64 } else { 0 }
-        for k in 0..2 {
-            let i = k ^ turn
-            if (hits >> i.to_u32()) & 1 == 0 { continue }
+        let enter: [f32; 2] = [
+            ray_entry(nodes, pair, start, inverse, left.max_fraction), ray_entry(nodes, pair + 1, start, inverse, left.max_fraction),
+        ]
+        // Leaves first, as they shorten the ray. Then the farther one goes on the stack, and the nearer one on top of it.
+        for i in 0..2u64 {
+            if enter[i] < 0.0 || !nodes[pair + i].is_leaf() { continue }
             let node = nodes[pair + i]
-            if !node.is_leaf() {
-                push_node(mut stack, node.index())
-                continue
-            }
             let .Some(data) = leaf_data(node, proxies, mask_bits, all) else { continue }
             let value = hit(left, node.index(), data)
             stats.leaf_visits = stats.leaf_visits + 1
             if value == 0.0 { return stats }
-            if 0.0 < value && value <= left.max_fraction {
-                left.max_fraction = value
-                swept = ray_box(left)
-            }
+            if 0.0 < value && value <= left.max_fraction { left.max_fraction = value }
+        }
+        let turn = if enter[0] < enter[1] { 1u64 } else { 0 }
+        for k in 0..2u64 {
+            let i = k ^ turn
+            if enter[i] < 0.0 || nodes[pair + i].is_leaf() { continue }
+            if stack.count < 64 { entries[stack.count] = enter[i] }
+            push_node(mut stack, nodes[pair + i].index())
         }
     }
     stats
-}
-
-@inline(always)
-priv fn ray_box(ray: RayCastInput) -> BoxV {
-    let p2 = ray.origin.mul_add(ray.max_fraction, ray.translation)
-    BoxV.from_aabb(AABB { lower_bound: ray.origin.min(p2), upper_bound: ray.origin.max(p2) })
 }
 
 /// The same for a box that moves.

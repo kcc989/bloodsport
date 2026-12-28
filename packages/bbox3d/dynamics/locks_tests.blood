@@ -1,0 +1,130 @@
+/// Bodies that are locked along some axes.
+namespace bbox3d
+
+priv fn box_with_locks(mut w: World, at: Pos, locks: Locks) -> BodyId fails { WorldError } {
+    let id = w.create_body(BodyDef {
+        body_type: .Dynamic, position: at, rotation: Quat { v: Vec3.new(0.2, 0.3, 0.1), s: 0.9273618 }.normalize(),
+        linear_velocity: Vec3.new(1.0, 2.0, 3.0), angular_velocity: Vec3.new(3.0, 2.0, 1.0), locks: locks, enable_sleep: false,
+    })?
+    let _ = w.create_hull(id, ShapeDef {}, Hull.from_box(0.5, 0.3, 0.2))?
+    id
+}
+
+test "a body moves and turns only along its free axes, whatever hits it" {
+    for bits in 1..64u32 {
+        let locks = Locks {
+            linear_x: bits & 1 != 0, linear_y: bits & 2 != 0, linear_z: bits & 4 != 0, angular_x: bits & 8 != 0, angular_y: bits & 16 != 0,
+            angular_z: bits & 32 != 0,
+        }
+        let w = World.new(WorldDef {})?
+        add_ground(mut w, bouncy(0.6, 0.2))?
+        let id = box_with_locks(mut w, Pos.new(0.0, 1.0, 0.0), locks)?
+        let start = w.body_position(id)?
+        for i in 0..6i32 {
+            let ball = w.create_body(BodyDef {
+                body_type: .Dynamic, position: Pos.new(3.0 - i.to_f32(), 1.0 + 0.2 * i.to_f32(), 2.0), linear_velocity: Vec3.new(0.0, 0.0, -6.0),
+            })?
+            let _ = w.create_sphere(ball, ShapeDef {}, Sphere { radius: 0.4 })?
+        }
+        assert w.locks(id)? == locks
+        let last = w.body_rotation(id)?
+        for k in 0..90 {
+            if k == 40 { w.apply_linear_impulse(id, Vec3.new(200.0, 200.0, 200.0), Pos.new(0.3, 1.4, 0.2), true)? }
+            if k == 50 { w.apply_angular_impulse(id, Vec3.new(50.0, 50.0, 50.0), true)? }
+            if k == 60 { w.apply_torque(id, Vec3.new(500.0, 500.0, 500.0), true)? }
+            w.step(DT, 4)?
+            let (p, v, omega) = (w.body_position(id)?, w.body_linear_velocity(id)?, w.body_angular_velocity(id)?)
+            assert p.is_valid() && v.is_valid() && omega.is_valid()
+            if locks.linear_x { assert p.x == start.x && v.x == 0.0 }
+            if locks.linear_y { assert p.y == start.y && v.y == 0.0 }
+            if locks.linear_z { assert p.z == start.z && v.z == 0.0 }
+            if locks.angular_x { assert omega.x == 0.0 }
+            if locks.angular_y { assert omega.y == 0.0 }
+            if locks.angular_z { assert omega.z == 0.0 }
+        }
+        let q = w.body_rotation(id)?
+        assert (locks.angular_x && locks.angular_y && locks.angular_z) == (q == last)
+        assert w.find_fault() is .None
+    }
+}
+
+test "a stack in a plane stays in it, and a heavy box does not push a held one away" {
+    let plane = Locks { linear_z: true, angular_x: true, angular_y: true }
+    let w = World.new(WorldDef {})?
+    add_ground(mut w, bouncy(0.6, 0.0))?
+    let ids: Vec<BodyId> = []
+    for i in 0..10i32 {
+        let id = w.create_body(BodyDef { body_type: .Dynamic, position: Pos.new(0.01 * i.to_f32(), 0.5 + i.to_f32(), 0.0), locks: plane })?
+        let _ = w.create_hull(id, ShapeDef {}, Hull.from_cube(0.5))?
+        ids.push(id)
+    }
+    // It can only go up and down, and carries ten times its weight from the side.
+    let lift = w.create_body(BodyDef { body_type: .Dynamic, position: Pos.new(5.0, 3.0, 0.0), gravity_scale: 0.0, locks: Locks { linear_x: true, linear_z: true, angular_x: true, angular_y: true, angular_z: true } })?
+    let _ = w.create_hull(lift, ShapeDef { material: bouncy(0.0, 0.0) }, Hull.from_cube(0.5))?
+    let heavy = w.create_body(BodyDef { body_type: .Dynamic, position: Pos.new(6.1, 3.0, 0.0), gravity_scale: 0.0, fixed_rotation: true })?
+    let _ = w.create_hull(heavy, ShapeDef { density: 10000.0, material: bouncy(0.0, 0.0) }, Hull.from_cube(0.5))?
+    for _ in 0..300 {
+        w.apply_force_to_center(heavy, Vec3.new(-10.0 * w.body_mass(heavy)?, 0.0, 0.0), true)?
+        w.step(DT, 4)?
+    }
+    for i in 0..10u64 {
+        let p = w.body_position(ids[i])?
+        assert p.z == 0.0 && (p.y - 0.5 - i.to_f32()).abs() < 0.1
+    }
+    assert w.body_position(lift)?.x == 5.0
+    assert w.body_position(heavy)?.x > 5.9
+}
+
+/// Boxes that are all locked in another way, with joints between some. Says what they have after two seconds.
+priv fn locked_pile(threads: u64) -> Vec<u32> needs { std.tasks.Tasks } fails { WorldError } {
+    let w = World.new(WorldDef {})?
+    add_ground(mut w, bouncy(0.6, 0.0))?
+    let ids: Vec<BodyId> = []
+    for i in 0..120i32 {
+        let bit = i % 7
+        let locks = Locks { linear_x: bit == 1 || bit == 6, linear_z: bit == 2, angular_x: bit == 3 || bit == 6, angular_y: bit == 4, angular_z: bit == 5 || bit == 6 }
+        ids.push(box_with_locks(mut w, Pos.new(1.2 * (i % 5).to_f32(), 0.6 + 0.8 * (i / 25).to_f32(), 1.2 * (i / 5 % 5).to_f32()), locks)?)
+        if i % 4 == 3 {
+            let base = JointDef { body_a: ids[(i - 1).to_u64()], body_b: ids[i.to_u64()], local_frame_b: Transform { p: Vec3.new(-1.2, 0.0, 0.0), q: Quat.IDENTITY } }
+            let _ = if i % 8 == 3 { w.create_spherical_joint(SphericalJointDef { base: base, enable_spring: true, hertz: 2.0, damping_ratio: 0.5 })? } else {
+                w.create_weld_joint(WeldJointDef { base: base })?
+            }
+        }
+    }
+    let out: Vec<u32> = []
+    for _ in 0..120 { if threads == 1 { w.step(DT, 4)? } else { w.step_threads(threads, DT, 4)? } }
+    for id in ids {
+        let (p, q) = (w.body_position(id)?, w.body_rotation(id)?)
+        assert p.is_valid() && q.is_valid()
+        for x in [p.x, p.y, p.z, q.v.x, q.v.y, q.v.z, q.s] { out.push(x.to_bits()) }
+    }
+    out
+}
+
+test "locked bodies and their joints come out alike with one thread and with four" {
+    provide { std.tasks.PoolTasks } {
+        let one = locked_pile(1)?
+        let four = locked_pile(4)?
+        for i in 0..one.len() { assert one[i] == four[i] }
+    }
+}
+
+test "locks can be changed, and all three for turning are a fixed rotation" {
+    let w = World.new(WorldDef { gravity: Vec3.ZERO })?
+    let id = box_with_locks(mut w, Pos.ZERO, Locks {})?
+    let turning = Locks { angular_x: true, angular_y: true, angular_z: true }
+    w.set_locks(id, turning)?
+    assert w.is_fixed_rotation(id)? && w.body_angular_velocity(id)? == Vec3.ZERO
+    w.set_fixed_rotation(id, false)?
+    assert w.locks(id)? == Locks {}
+    w.set_fixed_rotation(id, true)?
+    assert w.locks(id)? == turning
+    w.set_locks(id, Locks { linear_x: true })?
+    assert !w.is_fixed_rotation(id)? && w.body_linear_velocity(id)? == Vec3.new(0.0, 2.0, 3.0)
+    w.set_locks(id, Locks { linear_x: true, linear_y: true, linear_z: true })?
+    assert w.body_inverse_mass(id)? == 0.0 && w.body_mass(id)? > 0.0
+    w.set_locks(id, Locks {})?
+    assert w.body_inverse_mass(id)? > 0.0
+    w.step(DT, 4)?
+    assert w.find_fault() is .None
+}

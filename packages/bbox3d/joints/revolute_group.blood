@@ -74,6 +74,7 @@ priv fn RevoluteGroup.new(joints: [RevoluteJoint], points: JointGroup, frames: J
         lean_mass: SymMatrix2x8 { cxx: zero, cxy: zero, cyy: zero }, error: zero, angle: zero,
     }
     if step.warm_starting { g.points.linear_impulse = Vec3x8 { x: a[0], y: a[1], z: a[2] } }
+    g.points.stiffen(step)
     g
 }
 

@@ -3,7 +3,7 @@
 namespace bbox3d
 
 @derive(Copy, Eq)
-priv enum SolverStageKind { Prepare, IntegrateVelocities, WarmStart, Push, IntegratePositions, Relax, Bounce }
+priv enum SolverStageKind { Prepare, IntegrateVelocities, WarmStart, Push, IntegratePositions, Relax, Bounce, Hold }
 
 @derive(Copy)
 priv struct SolverStage {
@@ -11,10 +11,18 @@ priv struct SolverStage {
     units: UnitRange
     /// Of the last sub-step.
     is_last: bool = false
+    /// Without the contacts of the overflow.
+    only_joints: bool = false
+}
+
+/// Adds a second round for the joints.
+priv fn plan_joints(mut stages: Vec<SolverStage>, joints: [UnitRange], kind: SolverStageKind, is_last: bool, has_slow: bool) {
+    if has_slow { stages.push(SolverStage { kind: kind, units: UnitRange { start: 0, end: 1 }, is_last: is_last, only_joints: true }) }
+    for units in joints { stages.push(SolverStage { kind: kind, units: units, is_last: is_last }) }
 }
 
 /// Lists the stages of a step.
-priv fn plan_stages(mut stages: Vec<SolverStage>, b: SolverBlocks, sub_steps: i32, rounds: u32, has_slow: bool) {
+priv fn plan_stages(mut stages: Vec<SolverStage>, b: SolverBlocks, sub_steps: i32, rounds: u32, has_slow: bool, has_slow_joints: bool) {
     let slow = UnitRange { start: 0, end: 1 }
     stages.clear()
     stages.push(SolverStage { kind: .Prepare, units: UnitRange { start: 1, end: b.units.len() } })
@@ -24,14 +32,17 @@ priv fn plan_stages(mut stages: Vec<SolverStage>, b: SolverBlocks, sub_steps: i3
             if has_slow { stages.push(SolverStage { kind: kind, units: slow }) }
             for units in b.color_units { stages.push(SolverStage { kind: kind, units: units }) }
         }
+        plan_joints(mut stages, b.joint_units[..], .Push, false, has_slow_joints)
         stages.push(SolverStage { kind: .IntegratePositions, units: b.body_units })
         if has_slow { stages.push(SolverStage { kind: .Relax, units: slow }) }
         for units in b.color_units { stages.push(SolverStage { kind: .Relax, units: units, is_last: i == sub_steps - 1 }) }
+        plan_joints(mut stages, b.joint_units[..], .Relax, i == sub_steps - 1, has_slow_joints)
     }
     for _ in 0..rounds {
         if has_slow { stages.push(SolverStage { kind: .Bounce, units: slow }) }
         for units in b.color_units { stages.push(SolverStage { kind: .Bounce, units: units }) }
     }
+    stages.push(SolverStage { kind: .Hold, units: b.body_units })
 }
 
 /// Locks that only keep the compiler sure of what the stages make sure of anyway: a block is in one stage once, so nobody ever waits for one.
@@ -123,14 +134,14 @@ priv fn run_slow(work: SolverWork, mut b: SlowBlock, s: SolverStage) {
         }
         .Push => {
             solve_joints(mut b.joints, mut bodies, work.shared, b.joints.overflow, work.joint_step, true, false)
-            push_overflow(mut bodies, work.shared, b.contacts, mut b.manifolds, work.contact_step)
+            if !s.only_joints { push_overflow(mut bodies, work.shared, b.contacts, mut b.manifolds, work.contact_step) }
         }
         .Relax => {
             solve_joints(mut b.joints, mut bodies, work.shared, b.joints.overflow, work.joint_step, false, s.is_last)
-            solve_overflow(mut bodies, work.shared, b.contacts, mut b.manifolds, work.contact_step)
+            if !s.only_joints { solve_overflow(mut bodies, work.shared, b.contacts, mut b.manifolds, work.contact_step) }
         }
         .Bounce => restitution_overflow(mut bodies, work.shared, b.contacts, mut b.manifolds, work.contact_step)
-        .Prepare | .IntegrateVelocities | .IntegratePositions => ()
+        .Prepare | .IntegrateVelocities | .IntegratePositions | .Hold => ()
     }
 }
 
@@ -155,10 +166,12 @@ priv fn run_bodies(work: SolverWork, mut b: BodyBlock, s: SolverStage) {
             let turning = Turning {}
             b.motions.clear()
             b.gyroscopes.clear()
+            b.held.clear()
             fill_states(work.shared, states, b.start, b.end)
             for i in b.start..b.end {
                 b.motions.push(BodyMotion.of(sims[i], work.w.gravity, work.times.h))
                 turning.add(mut b.gyroscopes, sims, i)
+                note_held(mut b.held, sims[i].flags, i)
             }
             turning.close(mut b.gyroscopes, sims)
         }
@@ -171,6 +184,7 @@ priv fn run_bodies(work: SolverWork, mut b: BodyBlock, s: SolverStage) {
             for g in b.gyroscopes { turn_gyroscopes(mut bodies, work.shared, g, splat_x8(work.times.h)) }
         }
         .IntegratePositions => {
+            hold_bodies(mut bodies, work.shared, b.held)
             let limits = SpeedLimits.new(work.times.h, work.w.max_linear_speed, work.times.inv_dt)
             let i = b.start
             while i < b.end {
@@ -178,6 +192,7 @@ priv fn run_bodies(work: SolverWork, mut b: BodyBlock, s: SolverStage) {
                 i += 8
             }
         }
+        .Hold => hold_bodies(mut bodies, work.shared, b.held)
         .WarmStart | .Push | .Relax | .Bounce => ()
     }
 }
@@ -212,7 +227,7 @@ priv fn run_contacts(work: SolverWork, mut b: ContactBlock, s: SolverStage) {
         .Push => push_wide(mut bodies, work.shared, mut b.wide[0..n], work.contact_step)
         .Relax => solve_wide(mut bodies, work.shared, mut b.wide[0..n], mut b.rest[0..n], mut b.warm[0..n], work.contact_step, s.is_last)
         .Bounce => restitution_wide(mut bodies, work.shared, mut b.wide[0..n], mut b.rest[0..n], work.contact_step)
-        .IntegrateVelocities | .IntegratePositions => ()
+        .IntegrateVelocities | .IntegratePositions | .Hold => ()
     }
 }
 
@@ -231,7 +246,7 @@ priv fn run_surfaces(work: SolverWork, mut b: RunBlock, s: SolverStage) {
         .Push => push_runs(mut bodies, work.shared, mut b.runs, all, work.contact_step)
         .Relax => solve_runs(mut bodies, work.shared, mut b.runs, all, work.contact_step, s.is_last)
         .Bounce => restitution_runs(mut bodies, work.shared, mut b.runs, all, work.contact_step)
-        .IntegrateVelocities | .IntegratePositions => ()
+        .IntegrateVelocities | .IntegratePositions | .Hold => ()
     }
 }
 
@@ -250,6 +265,6 @@ priv fn run_joints(work: SolverWork, mut b: JointBlock, s: SolverStage) {
             note_loud_joints(b.joints, mut b.loud, work.w.joints.sims, b.range, work.times.inv_h)
         }
         .Relax => solve_joints(mut b.joints, mut bodies, work.shared, b.range, work.joint_step, false, s.is_last)
-        .Bounce | .IntegrateVelocities | .IntegratePositions => ()
+        .Bounce | .IntegrateVelocities | .IntegratePositions | .Hold => ()
     }
 }

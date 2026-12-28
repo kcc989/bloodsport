@@ -97,6 +97,8 @@ pub struct BodyDef {
     pub name: str = "",
     pub user_data: u64 = 0,
     pub fixed_rotation: bool = false,
+    /// For a dynamic body: the directions in which nothing moves or turns it.
+    pub locks: Locks = Locks {},
     pub enable_sleep: bool = true,
     pub is_awake: bool = true,
     /// Continuous collision also against kinematic and dynamic bodies that are not bullets.

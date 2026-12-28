@@ -11,6 +11,13 @@ pub const CONTACT_STATIC: u32 = 0x8
 pub const CONTACT_RECYCLE: u32 = 0x10
 /// Both shapes are spheres or capsules.
 pub const CONTACT_ROUND: u32 = 0x20
+/// `PairSettings` has a rule for its shapes.
+pub const SIM_RULED: u32 = 0x40
+/// It came from a side that is not solid, and is not out yet.
+pub const SIM_THROUGH: u32 = 0x80
+/// Its shapes touch without pushing each other. The solver never sees it, and for the rest of the world it does not touch.
+pub const SIM_GHOST: u32 = 0x100
+pub const SIM_GHOST_TOUCHING: u32 = 0x200
 /// The rest are for the narrow phase and the solver.
 pub const SIM_TOUCHING: u32 = 0x10000
 /// The boxes no longer overlap: the contact will be destroyed.

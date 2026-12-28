@@ -134,7 +134,7 @@ priv fn move_sim(mut sim: BodySim, body: Body, place: NewPlace, t: StepTimes, en
         sim.center0 = place.center
         sim.rotation0 = place.transform.q
     }
-    sim.inv_inertia_world = place.inv_inertia_world
+    sim.inv_inertia_world = free_inertia(sim.flags, place.inv_inertia_world)
     Motion { sleep_velocity: sleep_velocity, is_still: is_still, is_fast: is_fast }
 }
 
@@ -151,7 +151,7 @@ priv fn note_motion(mut body: Body, index: u64, state_flags: u32, m: Motion, dt:
 @inline(always)
 priv fn turn_inertia(mut sim: BodySim) {
     let rotation = Matrix3.from_quat(sim.transform.q)
-    sim.inv_inertia_world = rotation.mul(sim.inv_inertia_local).mul(rotation.transpose())
+    sim.inv_inertia_world = free_inertia(sim.flags, rotation.mul(sim.inv_inertia_local).mul(rotation.transpose()))
 }
 
 priv fn finalize_body<H: StepHooks>(mut w: World, mut hooks: H, t: StepTimes, i: u64, place: NewPlace) {

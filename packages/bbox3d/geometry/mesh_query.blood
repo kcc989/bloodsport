@@ -154,7 +154,7 @@ priv fn visit_along(m: Mesh, mut way: Way, f: |mut Way, u64, u64|) {
     }
 }
 
-/// Where a ray first meets the front of a triangle.
+/// Where a ray first meets the front of a triangle, or with `both_sides` any side.
 pub fn Mesh.ray_cast(m: Mesh, scale: Vec3, input: RayCastInput) -> CastOutput {
     let best = CastOutput { fraction: input.max_fraction, triangle_index: -1 }
     let start = Vec3V.from_vec3(input.origin)
@@ -168,6 +168,10 @@ pub fn Mesh.ray_cast(m: Mesh, scale: Vec3, input: RayCastInput) -> CastOutput {
             let v2 = scale.mul(m.vertices[c[if mirrored { 2 } else { 1 }].to_u64()])
             let v3 = scale.mul(m.vertices[c[if mirrored { 1 } else { 2 }].to_u64()])
             let alpha = intersect_ray_triangle(start, delta, Vec3V.from_vec3(v1), Vec3V.from_vec3(v2), Vec3V.from_vec3(v3))
+            if input.both_sides && alpha >= 1.0 {
+                std.mem.swap(mut v2, mut v3)
+                alpha = intersect_ray_triangle(start, delta, Vec3V.from_vec3(v1), Vec3V.from_vec3(v2), Vec3V.from_vec3(v3))
+            }
             if alpha < best.fraction {
                 best = CastOutput {
                     normal: v2.sub(v1).cross(v3.sub(v1)).normalize(), point: input.origin.add(input.translation.scale(alpha)), fraction: alpha,
