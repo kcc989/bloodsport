@@ -1,0 +1,5 @@
+Package {
+    name: "stride"
+    deps: [Dep { name: "bloodshot" }, Dep { name: "animation" }, Dep { name: "physics", allow_ffi: true }]
+    ffi: Ffi { common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }, symbols: ["stride_*"] }
+}

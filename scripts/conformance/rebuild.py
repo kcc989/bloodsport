@@ -54,7 +54,7 @@ def compile_targets(project, config, graph_check=None):
     else:
         run("blood", "build", name, "--target", wasm, "--emit", "cdylib",
             "-o", "web/app.wasm", cwd=project)
-    if steering:
+    if steering or config.get("profile") == "locomotion":
         return
     wgpu = Path(os.environ["WGPU_HOME"]).resolve()
     shader = sdk / "vendor/bloodshot/src/linux"

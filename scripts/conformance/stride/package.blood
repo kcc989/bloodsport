@@ -1,0 +1,5 @@
+Package {
+    name: "stride"
+    deps: [Dep { name: "bloodshot" }, Dep { name: "animation" }, Dep { name: "physics", allow_ffi: true }]
+    ffi: Ffi { symbols: ["stride_*"] }
+}
