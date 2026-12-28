@@ -36,9 +36,9 @@
       "limits": "Selected GLB streams and clips. No general film evaluator."
     },
     {
-      "paths": ["backends/audio-sdl", "backends/audio-web", "packages/audio", "examples/audio", "examples/audio-sdl"],
+      "paths": ["backends/audio-sdl", "backends/audio-web", "packages/audio", "examples/audio", "examples/audio-sdl", "examples/soundwalk"],
       "method": "Extract Bloodshot mixer and Blood audio helpers. Bind system SDL and Web Audio for device access.",
-      "records": ["packages/audio/reuse.json", "backends/audio-sdl/reuse.json"],
+      "records": ["packages/audio/reuse.json", "backends/audio-sdl/reuse.json", "examples/soundwalk/README.md"],
       "benchmark": "examples/audio/run.sh",
       "limits": "No physical device latency measurement."
     },

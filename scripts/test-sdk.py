@@ -53,6 +53,20 @@ scene = stage / "scene"
 assert (scene / "backends/physics-rapier/Cargo.lock").is_file()
 assert (scene / "backends/gfx-wgpu/triangle.h").is_file()
 assert not (scene / "packages/audio").exists()
+assert (scene / "backends/gfx-wgpu/list.h").is_file()
+audit = [sys.executable, sdk, extended, "--audit", scene, "--package", "animation",
+         "--package", "physics", "--package", "gfx"]
+assert json.loads(subprocess.check_output(audit)) == json.loads((scene / "sdk.lock.json").read_text())
+for name in ("packages/gfx/shadow.blood", "backends/gfx-web/list.wgsl", "sdk.lock.json"):
+    path = scene / name
+    original = path.read_bytes() if path.exists() else None
+    path.write_bytes(b"changed")
+    failure = subprocess.run(audit, capture_output=True, text=True)
+    assert failure.returncode and name in failure.stderr, failure.stderr
+    if original is None:
+        path.unlink()
+    else:
+        path.write_bytes(original)
 with tarfile.open(extended) as tar:
     changed = {e.name.removeprefix("bloodsport/"): tar.extractfile(e).read() for e in tar}
 changed.pop("SHA256SUMS")

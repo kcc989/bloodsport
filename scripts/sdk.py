@@ -33,6 +33,8 @@ SOLVER = "backends/physics-rapier"
 TRIANGLE = ["backends/gfx-web/triangle.js", "backends/gfx-wgpu/triangle.h",
             "backends/gfx-wgpu/capture.h", "vendor/bloodshot/src/linux/compute_instance.h",
             "vendor/bloodshot/src/linux/geometry.wgsl.inc"]
+INDEXED = ["backends/gfx-web/list.js", "backends/gfx-web/list.wgsl",
+           "backends/gfx-wgpu/list.h", "backends/gfx-wgpu/resources.h"]
 RUST = [f"{SOLVER}/{name}" for name in ("Cargo.toml", "Cargo.lock", "reuse.json", "src/lib.rs")]
 
 
@@ -40,8 +42,9 @@ def hosts(files):
     """Describe only the explicit native/WASM source adapters in format 2."""
     rust = sorted(set(RUST) | {name for name in files if name.startswith(SOLVER + "/src/")
                               and name.endswith(".rs")})
+    graphics = TRIANGLE + (INDEXED if any(p in files for p in INDEXED) else [])
     return {key: {path: hashlib.sha256(files[path]).hexdigest() for path in paths}
-            for key, paths in (("gfx", TRIANGLE), ("physics", rust))}
+            for key, paths in (("gfx", graphics), ("physics", rust))}
 
 
 def git(*args):
@@ -137,7 +140,26 @@ def install(archive, dest, names):
         target = dest / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-    print(json.dumps([f"{dest.name}/{member}" for member in members]))
+    return [f"{dest.name}/{member}" for member in members]
+
+
+def audit(archive, dest, names):
+    """Compare installed sources and graph to a fresh selection from a trusted archive."""
+    if not dest.is_dir() or dest.is_symlink():
+        raise ValueError("expected an installed SDK directory")
+    with tempfile.TemporaryDirectory() as stage:
+        expected = Path(stage) / "sdk"
+        install(archive, expected, names)
+        paths = {p.relative_to(expected) for p in expected.rglob("*") if p.is_file()}
+        for p in dest.rglob("*"):
+            if p.is_symlink() or (p.is_file() and p.relative_to(dest) not in paths
+                                  and p.relative_to(dest).as_posix() != "packages/physics/native/libbloodsport_rapier.a"):
+                raise ValueError(f"unexpected installation entry: {p.relative_to(dest)}")
+        for path in sorted(paths):
+            target = dest / path
+            if not target.is_file() or target.read_bytes() != (expected / path).read_bytes():
+                raise ValueError(f"installed source or lock differs: {path}")
+        print((expected / "sdk.lock.json").read_text(), end="")
 
 
 def workspace(members=MEMBERS):
@@ -150,7 +172,7 @@ def pack(output, with_hosts=False):
     adapters = []
     if with_hosts:
         packages["physics"] = "packages/physics"
-        adapters = [*TRIANGLE, *RUST, SOLVER + "/src"]
+        adapters = [*TRIANGLE, *INDEXED, *RUST, SOLVER + "/src"]
     members = list(packages.values())
     snapshot = git("archive", "--format=tar", revision, *members, *NOTICES, *adapters)
     files = {}
@@ -185,17 +207,21 @@ def pack(output, with_hosts=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="local .tar.gz file")
-    parser.add_argument("--install", type=Path, help="install from archive into new directory")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--audit", type=Path, help="verify installed sources against archive and selection")
+    mode.add_argument("--install", type=Path, help="install from archive into new directory")
     parser.add_argument("--package", action="append", choices=sorted(PUBLIC | {"physics"}))
-    parser.add_argument("--with-hosts", action="store_true", help="include Rapier and triangle adapter sources")
+    parser.add_argument("--with-hosts", action="store_true", help="include Rapier and graphics adapter sources")
     args = parser.parse_args()
-    if args.with_hosts and args.install:
+    if args.with_hosts and (args.install or args.audit):
         parser.error("--with-hosts is a packing option")
-    if args.package and not args.install:
-        parser.error("--package requires --install")
+    if args.package and not (args.install or args.audit):
+        parser.error("--package requires --install or --audit")
     try:
         if args.install:
-            install(args.archive, args.install, args.package)
+            print(json.dumps(install(args.archive, args.install, args.package)))
+        elif args.audit:
+            audit(args.archive, args.audit, args.package)
         else:
             pack(args.archive, args.with_hosts)
     except (KeyError, OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
