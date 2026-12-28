@@ -3,10 +3,22 @@
 #include <math.h>
 #include <webgpu/wgpu.h>
 
+typedef enum { LitRGBA8, LitSRGB8, LitBGRA8 } LitFormat;
+typedef enum { LitNearest, LitLinear } LitFilter;
+typedef enum { LitClamp, LitRepeat } LitAddress;
+typedef enum { LitTwoSided, LitBack, LitFront } LitCull;
+typedef enum { LitOver, LitAdd } LitBlend;
+
 typedef struct {
   const void *rgba;
   uint32_t width, height;
   size_t bytes;
+  LitFormat format;
+  LitFilter filter;
+  LitAddress address;
+  LitCull cull;
+  LitBlend blend;
+  bool smooth, overlay, coverage;
 } LitAtlas;
 
 typedef struct {
@@ -20,7 +32,11 @@ static inline bool lit_readback_allowed(LitBudget limits, uint32_t w, uint32_t h
 // Owns GPU resources. Caller borrows the output attachment and decides when
 // to finish and submit the encoder. The ABI is packages/gfx/lit.blood.
 typedef struct {
-  WGPURenderPipeline sun, color;
+  WGPURenderPipeline sun, color, translucent;
+  WGPUBindGroup particles;
+  WGPUSampler sampler;
+  bool smooth, coverage;
+  WGPUQuerySet timestamps; // borrowed, optional six pass-boundary queries
   WGPUComputePipeline skin;
   WGPUBindGroup caster, surface, deform;
   WGPUBuffer rows, palette;
@@ -32,6 +48,9 @@ typedef struct {
 } LitPass;
 
 static void lit_close(LitPass *p) {
+  if (p->particles) wgpuBindGroupRelease(p->particles);
+  if (p->translucent) wgpuRenderPipelineRelease(p->translucent);
+  if (p->sampler) wgpuSamplerRelease(p->sampler);
   if (p->deform) wgpuBindGroupRelease(p->deform);
   if (p->skin) wgpuComputePipelineRelease(p->skin);
   if (p->rows) wgpuBufferRelease(p->rows);
@@ -70,7 +89,8 @@ static WGPUBuffer lit_buffer(WGPUDevice device, size_t bytes, WGPUBufferUsage us
 
 static WGPUBindGroup lit_bind(WGPUDevice device, LitPass *p, bool shadow) {
   WGPUBindGroupEntry entries[] = {
-    WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT
+    WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
+    WGPU_BIND_GROUP_ENTRY_INIT
   };
   entries[0].binding = 0;
   entries[0].buffer = p->constants;
@@ -80,10 +100,12 @@ static WGPUBindGroup lit_bind(WGPUDevice device, LitPass *p, bool shadow) {
   entries[2].textureView = p->shadow;
   entries[3].binding = 6;
   entries[3].textureView = p->atlas;
+  entries[4].binding = 7;
+  entries[4].sampler = p->sampler;
   WGPUBindGroupDescriptor bg = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
   bg.layout = wgpuRenderPipelineGetBindGroupLayout(shadow ? p->sun : p->color, 0);
   if (!bg.layout) return NULL;
-  bg.entryCount = shadow ? 2 : 4;
+  bg.entryCount = shadow ? 2 : 5;
   bg.entries = entries;
   WGPUBindGroup group = wgpuDeviceCreateBindGroup(device, &bg);
   wgpuBindGroupLayoutRelease(bg.layout);
@@ -128,12 +150,15 @@ static LitPass lit_material_open(WGPUDevice device, WGPUQueue queue, WGPUTexture
                         uint32_t shadow_size, const void *bind, size_t bind_bytes, uint32_t joints,
                         LitAtlas atlas, LitBudget limits) {
   LitPass p = {0};
+  if ((unsigned)atlas.format > LitBGRA8 || (unsigned)atlas.filter > LitLinear ||
+      (unsigned)atlas.address > LitRepeat || (unsigned)atlas.cull > LitFront ||
+      (unsigned)atlas.blend > LitAdd || (atlas.smooth && !joints)) return p;
   if (shadow_size < 256 || shadow_size > 2048 || (shadow_size & (shadow_size-1))) return p;
   if (joints && (!bind || joints > 64 || bind_bytes != 48ull*stride ||
       bind_bytes > (128ull<<20) || 48ull*capacity*joints > (128ull<<20) ||
       (uint64_t)stride*capacity > 65535*64)) return p;
   if (!w || !h || !stride || !capacity || !indices || !count || count%3 || tail%3 ||
-      count > UINT32_MAX - tail || (uint64_t)stride*capacity + receivers > (1u<<23)) return p;
+      count > UINT32_MAX - tail || (uint64_t)stride*capacity*(atlas.smooth ? 2 : 1) + receivers > (1u<<23)) return p;
   // Immutable bind rows must never address a neighboring instance palette.
   if (joints) for (uint32_t i=0; i<stride; ++i) {
     const unsigned char *row = (const unsigned char *)bind + 48ull*i;
@@ -145,6 +170,7 @@ static LitPass lit_material_open(WGPUDevice device, WGPUQueue queue, WGPUTexture
     double total = 0;
     for (unsigned j=0; j<4; ++j) {
       if (j < 3 && !isfinite(position[j])) return p;
+      if (atlas.smooth && j<3) ids[j] &= 65535;
       if (ids[j] >= joints || !(weights[j] >= 0 && weights[j] <= 1)) return p;
       total += weights[j];
     }
@@ -172,6 +198,8 @@ static LitPass lit_material_open(WGPUDevice device, WGPUQueue queue, WGPUTexture
   ds.depthCompare = WGPUCompareFunction_Less;
   WGPURenderPipelineDescriptor pd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
   pd.depthStencil = &ds;
+  pd.primitive.cullMode = atlas.cull == LitBack ? WGPUCullMode_Back :
+                          atlas.cull == LitFront ? WGPUCullMode_Front : WGPUCullMode_None;
   pd.vertex.module = module;
   pd.vertex.entryPoint = (WGPUStringView){"caster", WGPU_STRLEN};
   p.sun = wgpuDeviceCreateRenderPipeline(device, &pd);
@@ -184,18 +212,65 @@ static LitPass lit_material_open(WGPUDevice device, WGPUQueue queue, WGPUTexture
   fs.targets = &output;
   pd.vertex.entryPoint = (WGPUStringView){"surface", WGPU_STRLEN};
   pd.fragment = &fs;
+  WGPUConstantEntry diagnostic = WGPU_CONSTANT_ENTRY_INIT;
+  WGPUBlendState additive = WGPU_BLEND_STATE_INIT;
+  if (atlas.coverage) {
+    p.coverage = true;
+    diagnostic.key = (WGPUStringView){"coverage", WGPU_STRLEN};
+    diagnostic.value = 1;
+    fs.constants = &diagnostic;
+    fs.constantCount = 1;
+    additive.color.srcFactor = additive.color.dstFactor = WGPUBlendFactor_One;
+    output.blend = &additive;
+    ds.depthCompare = WGPUCompareFunction_Always;
+    ds.depthWriteEnabled = WGPUOptionalBool_False;
+  }
   p.color = wgpuDeviceCreateRenderPipeline(device, &pd);
+  fs.constantCount = 0;
+  fs.constants = NULL;
+  p.smooth = atlas.smooth;
+  if (p.smooth) {
+    pd.primitive.cullMode = WGPUCullMode_None;
+    ds.depthWriteEnabled = WGPUOptionalBool_False;
+    ds.depthCompare = atlas.overlay ? WGPUCompareFunction_Always : WGPUCompareFunction_LessEqual;
+    WGPUBlendState blend = WGPU_BLEND_STATE_INIT;
+    blend.color.srcFactor = blend.alpha.srcFactor = WGPUBlendFactor_One;
+    blend.color.dstFactor = atlas.blend == LitAdd ? WGPUBlendFactor_One : WGPUBlendFactor_OneMinusSrcAlpha;
+    blend.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+    output.blend = &blend;
+    pd.vertex.entryPoint = (WGPUStringView){"streak", WGPU_STRLEN};
+    fs.entryPoint = (WGPUStringView){"glow", WGPU_STRLEN};
+    p.translucent = wgpuDeviceCreateRenderPipeline(device, &pd);
+  }
   p.stride = stride;
   p.capacity = capacity;
   p.joints = joints;
   p.shadow = lit_depth(device, shadow_size, shadow_size, true);
   p.depth = lit_depth(device, w, h, false);
-  p.vertices = lit_buffer(device, 16ull*(stride*capacity + receivers), WGPUBufferUsage_Storage);
-  p.constants = lit_buffer(device, 112, WGPUBufferUsage_Uniform);
+  p.vertices = lit_buffer(device, 16ull*(stride*capacity*(p.smooth ? 2 : 1) + receivers), WGPUBufferUsage_Storage);
+  p.constants = lit_buffer(device, 3232, WGPUBufferUsage_Uniform);
   p.indices = lit_buffer(device, 4ull*(count+tail), WGPUBufferUsage_Index);
   WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
   td.size = (WGPUExtent3D){atlas.width, atlas.height, 1};
-  td.format = WGPUTextureFormat_RGBA8Unorm;
+  td.format = atlas.format == LitSRGB8 ? WGPUTextureFormat_RGBA8UnormSrgb :
+              atlas.format == LitBGRA8 ? WGPUTextureFormat_BGRA8Unorm : WGPUTextureFormat_RGBA8Unorm;
+  WGPUSamplerDescriptor sd = WGPU_SAMPLER_DESCRIPTOR_INIT;
+  sd.minFilter = sd.magFilter = atlas.filter == LitLinear ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest;
+  sd.addressModeU = sd.addressModeV = atlas.address == LitRepeat ? WGPUAddressMode_Repeat : WGPUAddressMode_ClampToEdge;
+  p.sampler = wgpuDeviceCreateSampler(device, &sd);
+  if (p.translucent) {
+    WGPUBindGroupEntry entry = WGPU_BIND_GROUP_ENTRY_INIT;
+    entry.binding = 0;
+    entry.buffer = p.constants;
+    WGPUBindGroupDescriptor bg = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    bg.layout = wgpuRenderPipelineGetBindGroupLayout(p.translucent, 0);
+    bg.entryCount = 1;
+    bg.entries = &entry;
+    if (bg.layout) {
+      p.particles = wgpuDeviceCreateBindGroup(device, &bg);
+      wgpuBindGroupLayoutRelease(bg.layout);
+    }
+  }
   td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
   WGPUTexture tex = wgpuDeviceCreateTexture(device, &td);
   if (tex) {
@@ -209,11 +284,11 @@ static LitPass lit_material_open(WGPUDevice device, WGPUQueue queue, WGPUTexture
   }
   p.initial_bytes = initial;
   p.frame_limit = limits.frame;
-  if (p.atlas && p.shadow && p.depth && p.sun && p.color && p.vertices && p.constants && p.indices) {
+  if (p.sampler && p.atlas && p.shadow && p.depth && p.sun && p.color && p.vertices && p.constants && p.indices) {
     p.caster = lit_bind(device, &p, true);
     p.surface = lit_bind(device, &p, false);
   }
-  bool ready = p.caster && p.surface &&
+  bool ready = (!p.smooth || p.particles) && p.caster && p.surface &&
     (!joints || lit_compute(device, queue, &p, module, bind, joints));
   wgpuShaderModuleRelease(module);
   if (!ready) {
@@ -239,12 +314,20 @@ static inline LitPass lit_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFo
 
 // Split recording allows profiling or reusing a completed pose. Upload and
 // submit before overwriting the slot. The caller owns ordering between stages.
-typedef struct { uint32_t instances; bool shadows; } LitDraw;
+typedef struct { uint32_t instances, strips; bool shadows; } LitDraw;
 
 static bool lit_upload(LitPass *p, WGPUQueue queue, LitDraw *draw, const void *constants, size_t bytes,
                        const void *vertices, size_t vertex_bytes,
                        const void *palette, size_t palette_bytes) {
-  if (!p->surface || !draw || !constants || bytes != 112 || !vertices) return false;
+  if (!p->surface || !draw || !constants || bytes < 112 || !vertices) return false;
+  float mode;
+  memcpy(&mode, (const unsigned char *)constants+92, 4);
+  uint32_t strips = 0;
+  if (p->smooth) {
+    if (mode != 1 || bytes < 160) return false;
+    memcpy(&strips, (const unsigned char *)constants+156, 4);
+    if (strips > 64 || bytes != 160+48*strips) return false;
+  } else if (mode != 0 || bytes != 112) return false;
   uint32_t layout[4];
   memcpy(layout, (const unsigned char *)constants+96, sizeof layout);
   uint32_t n = layout[1];
@@ -253,7 +336,7 @@ static bool lit_upload(LitPass *p, WGPUQueue queue, LitDraw *draw, const void *c
       (p->skin && (!palette || palette_bytes != 48ull*n*p->joints))) return false;
   size_t cost = bytes + vertex_bytes + (p->skin ? palette_bytes : 0);
   if (cost > p->frame_limit) return false;
-  *draw = (LitDraw){n, layout[2] != 0};
+  *draw = (LitDraw){n, strips, layout[2] != 0};
   p->frame_bytes = cost;
   wgpuQueueWriteBuffer(queue, p->constants, 0, constants, bytes);
   if (vertex_bytes) wgpuQueueWriteBuffer(queue, p->vertices,
@@ -266,7 +349,13 @@ static bool lit_deform(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw) {
   uint32_t n = draw.instances;
   if (!p->surface || n > p->capacity) return false;
   if (n && p->skin) {
-    WGPUComputePassEncoder compute = wgpuCommandEncoderBeginComputePass(encoder, NULL);
+    WGPUComputePassDescriptor desc = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
+    WGPUPassTimestampWrites ts = WGPU_PASS_TIMESTAMP_WRITES_INIT;
+    ts.querySet = p->timestamps;
+    ts.beginningOfPassWriteIndex = 0;
+    ts.endOfPassWriteIndex = 1;
+    if (p->timestamps) desc.timestampWrites = &ts;
+    WGPUComputePassEncoder compute = wgpuCommandEncoderBeginComputePass(encoder, &desc);
     if (!compute) return false;
     wgpuComputePassEncoderSetPipeline(compute, p->skin);
     wgpuComputePassEncoderSetBindGroup(compute, 0, p->deform, 0, NULL);
@@ -291,9 +380,14 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
   color.view = target;
   color.loadOp = WGPULoadOp_Clear;
   color.storeOp = WGPUStoreOp_Store;
-  color.clearValue = (WGPUColor){0.05,0.085,0.15,1};
+  color.clearValue = p->coverage ? (WGPUColor){0,0,0,0} : (WGPUColor){0.05,0.085,0.15,1};
   WGPURenderPassDescriptor rp = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
   rp.depthStencilAttachment = &depth;
+  WGPUPassTimestampWrites ts = WGPU_PASS_TIMESTAMP_WRITES_INIT;
+  ts.querySet = p->timestamps;
+  ts.beginningOfPassWriteIndex = shadow ? 2 : 4;
+  ts.endOfPassWriteIndex = ts.beginningOfPassWriteIndex + 1;
+  if (p->timestamps) rp.timestampWrites = &ts;
   if (!shadow) {
     rp.colorAttachmentCount = 1;
     rp.colorAttachments = &color;
@@ -304,8 +398,13 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
   wgpuRenderPassEncoderSetBindGroup(pass, 0, shadow ? p->caster : p->surface, 0, NULL);
   wgpuRenderPassEncoderSetIndexBuffer(pass, p->indices, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
   if (n) wgpuRenderPassEncoderDrawIndexed(pass, p->count, n, 0, 0, 0);
-  if (!shadow && p->tail)
+  if (!shadow && !p->coverage && p->tail)
     wgpuRenderPassEncoderDrawIndexed(pass, p->tail, 1, p->count, (int32_t)p->stride*((int32_t)n-1), 0);
+  if (!shadow && !p->coverage && p->particles && draw.strips && draw.strips <= 64) {
+    wgpuRenderPassEncoderSetPipeline(pass, p->translucent);
+    wgpuRenderPassEncoderSetBindGroup(pass, 0, p->particles, 0, NULL);
+    wgpuRenderPassEncoderDraw(pass, 6, draw.strips, 0, 0);
+  }
   wgpuRenderPassEncoderEnd(pass);
   wgpuRenderPassEncoderRelease(pass);
   return true;

@@ -55,7 +55,7 @@ static WGPUInstance example_instance(void) {
   return instance;
 }
 
-static Capture example_device(WGPUInstance instance, WGPUSurface surface) {
+static Capture example_device_options(WGPUInstance instance, WGPUSurface surface, bool timer) {
   WGPURequestAdapterOptions options = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
   options.compatibleSurface = surface;
   // wgpu-native 29 resolves adapter and device requests synchronously.
@@ -71,7 +71,13 @@ static Capture example_device(WGPUInstance instance, WGPUSurface surface) {
          info.adapterType == WGPUAdapterType_IntegratedGPU ? "integrated" : "unknown");
   wgpuAdapterInfoFreeMembers(info);
   WGPUDevice device = NULL;
-  wgpuAdapterRequestDevice(adapter, NULL, (WGPURequestDeviceCallbackInfo){
+  WGPUDeviceDescriptor desc = WGPU_DEVICE_DESCRIPTOR_INIT;
+  WGPUFeatureName feature = WGPUFeatureName_TimestampQuery;
+  if (timer && wgpuAdapterHasFeature(adapter, feature)) {
+    desc.requiredFeatureCount = 1;
+    desc.requiredFeatures = &feature;
+  }
+  wgpuAdapterRequestDevice(adapter, &desc, (WGPURequestDeviceCallbackInfo){
     .mode = WGPUCallbackMode_AllowSpontaneous, .callback = device_ready, .userdata1 = &device});
   CHECK(device);
   WGPUQueue queue = wgpuDeviceGetQueue(device);
@@ -79,9 +85,13 @@ static Capture example_device(WGPUInstance instance, WGPUSurface surface) {
   return (Capture){.instance=instance, .adapter=adapter, .device=device, .queue=queue};
 }
 
-static inline Capture capture_open(uint32_t width, uint32_t height) {
+static inline Capture example_device(WGPUInstance instance, WGPUSurface surface) {
+  return example_device_options(instance, surface, false);
+}
+
+static inline Capture capture_open_options(uint32_t width, uint32_t height, bool timer) {
   CHECK(width && height && width % 64 == 0);
-  Capture c = example_device(example_instance(), NULL);
+  Capture c = example_device_options(example_instance(), NULL, timer);
   WGPUDevice device = c.device;
   WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
   td.size = (WGPUExtent3D){width, height, 1};
@@ -99,6 +109,10 @@ static inline Capture capture_open(uint32_t width, uint32_t height) {
   c.width = width;
   c.height = height;
   return c;
+}
+
+static inline Capture capture_open(uint32_t width, uint32_t height) {
+  return capture_open_options(width, height, false);
 }
 
 static inline const unsigned char *capture_read(Capture c, WGPUCommandEncoder enc) {

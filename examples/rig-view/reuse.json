@@ -36,5 +36,10 @@
     "offline_tools": "NumPy 2.3.5, Pillow 13.0.0, meshoptimizer 0.2.30a0 (MIT)",
     "benchmark": "evidence/character.json"
   },
-  "limits": ["software Vulkan", "no isolated GPU timestamp measurements", "no physical display", "no allocation counters"]
+  "studio": {
+    "benchmark": "evidence/studio.json",
+    "clock": "wgpu-native timestamp queries on SwiftShader CPU adapter, 1 ns/tick",
+    "apple": "arm64 macOS 15 binary cross-linked with wgpu-native v29.0.1.1, no on-device run"
+  },
+  "limits": ["software Vulkan", "no hardware GPU measurements", "no physical display", "no allocation counters"]
 }

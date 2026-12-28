@@ -98,6 +98,12 @@ try:
     move(720)
     left = capture("left")
     changed(right, left, 10000)
+    if os.environ.get("RIG_STUDIO") == "1":
+        for letter in "dpt":
+            key(ord(letter))
+            changed(left, capture(f"without-{letter}"), 500)
+            key(ord(letter))
+        assert left.tobytes() == capture("restored").tobytes()
     key(ord("s"))
     if not weston:
         wait_for("Survey crew | Scrub | 1 rig | shadows off | 960x540")

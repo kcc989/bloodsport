@@ -1,5 +1,7 @@
 # Survey crew
 
+See [Studio](STUDIO.md) for skinned normals, point lighting, particles, pass timestamps and the Apple Silicon benchmark.
+
 See the [CC0 humanoid, material API and stage profile](CHARACTER.md) for the textured path.
 
 A two-second GLB animation with 11 joints, 10 rotation tracks, inverse binds,

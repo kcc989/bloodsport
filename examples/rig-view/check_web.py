@@ -17,6 +17,8 @@ shadow = 512 if "--low" in sys.argv else 1024
 mesh = "preview" if "--preview" in sys.argv else "shell" if shell else "robot"
 if "--knight" in sys.argv:
     mesh = "knight-low" if "--lod" in sys.argv else "knight"
+if "--studio" in sys.argv:
+    mesh = "studio"
 skin = "cpu" if cpu else "gpu"
 handler = partial(SimpleHTTPRequestHandler, directory=str(out / "web"))
 out = out / f"{mesh}-{skin}-{shadow}"
@@ -54,6 +56,8 @@ with sync_playwright() as playwright:
           };
         }""")
     query = "mesh=shell&lod=1" if mesh == "preview" else f"mesh={mesh}"
+    if "--variant" in sys.argv:
+        query += "&bgra&overlay&blend=add&cull=back"
     page.goto(f"http://127.0.0.1:{server.server_port}/?{query}&skin={skin}&shadow={shadow}&probe")
     page.wait_for_function("!document.querySelector('footer').innerText.includes('Loading')")
     print(browser.version, page.locator("footer").inner_text())
@@ -66,6 +70,12 @@ with sync_playwright() as playwright:
         page.wait_for_timeout(450)
         page.screenshot(path=out / f"{name}.png")
     page.keyboard.press("s")
+    if mesh == "studio":
+        for key in "dpt":
+            page.keyboard.press(key)
+            page.wait_for_timeout(450)
+            page.screenshot(path=out / f"without-{key}.png")
+            page.keyboard.press(key)
     for n in (1, 10, 50):
         page.get_by_role("button", name=str(n), exact=True).click()
         page.wait_for_timeout(550)
@@ -77,6 +87,10 @@ with sync_playwright() as playwright:
     for a, b in [("left", "right"), ("left", "flat"), ("1", "10"), ("10", "50")]:
         hist = ImageChops.difference(image(a), image(b)).convert("L").histogram()
         assert sum(hist[16:]) > 2000, (a, b)
+    if mesh == "studio":
+        for key in "dpt":
+            delta = ImageChops.difference(image("left"), image(f"without-{key}"))
+            assert sum(delta.convert("L").histogram()[16:]) > 500, key
     if "--compare" in sys.argv:
         for i, name in enumerate(["rest", "right", "left", "flat", "10", "50"]):
             count = name if i >= 4 else "1"
