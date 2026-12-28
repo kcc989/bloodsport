@@ -88,7 +88,14 @@ def main():
         samples = array.array("h",(round(pcm[i]*32767) for i in range(2*n)))
         audio = base64.b64encode(wav_bytes(samples,2)).decode("ascii")
         scenes.append(dict(name=name,points=points,length=length,wav=audio))
-    model = dict(scenes=scenes,listener=args.listener,cost=args.cost)
+    dry = c.CDLL(str(library)).bs_dry
+    dry.restype = c.c_uint64
+    dry.argtypes = [c.c_char_p,c.c_size_t,c.POINTER(c.c_float),c.c_size_t]
+    if dry(data,len(data),pcm,len(pcm)) != n:
+        parser.error("Could not prepare dry stereo clip")
+    model = dict(scenes=scenes,listener=args.listener,cost=args.cost,echo=args.echo,
+                 dry=base64.b64encode(c.string_at(pcm,n*8)).decode("ascii"),
+                 wasm=base64.b64encode((root/"target/soundwalk.wasm").read_bytes()).decode("ascii"))
     html = (here/"player.html").read_text().replace("__DATA__",json.dumps(model,allow_nan=False))
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(html)

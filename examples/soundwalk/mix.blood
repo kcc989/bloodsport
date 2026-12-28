@@ -1,0 +1,54 @@
+namespace soundwalk
+
+priv fn point(meta: [f32], i: u64) -> bloodsport.audio.Position {
+    bloodsport.audio.Position { x:meta[1+2*i], z:meta[2+2*i] }
+}
+
+priv fn span(a: bloodsport.audio.Position, b: bloodsport.audio.Position) -> f32 {
+    let dx = b.x-a.x
+    let dz = b.z-a.z
+    std.f32.sqrt(dx*dx+dz*dz)
+}
+
+/// Stereo dry clip at 48 kHz. The app supplies the listener and source polyline.
+priv fn mix(samples: [f32], cfg: [f32], meta: [f32], mut pcm: [f32]) -> u64 {
+    if cfg.len() != 8 || meta.len() < 5 || samples.len()%2 != 0 || samples.len() > pcm.len() { return 0 }
+    if !std.f32.is_finite(meta[0]) || meta[0] < 2.0 || meta[0] > 32.0 { return 0 }
+    let n = meta[0].to_u64()
+    if n.to_f32() != meta[0] || 1+2*n > meta.len() { return 0 }
+    let frames = samples.len()/2
+    let length: f32 = 0.0
+    for i in 1..n { length += span(point(meta,i-1),point(meta,i)) }
+    if !std.f32.is_finite(length) || length <= 0.0 { return 0 }
+    let ear = bloodsport.audio.Listener { position: bloodsport.audio.Position { x: cfg[4], z: cfg[5] } }
+    let .Some(delay) = bloodsport.audio.delay(145.0,0.3) else { return 0 }
+    let .Some(filter) = bloodsport.audio.bus_filter(48000,.LowPass,8000.0,0.707) else { return 0 }
+    let bus = audio.Buffer.silent(48000,128)
+    let at: u64 = 0
+    let segment: u64 = 1
+    let start: f32 = 0.0
+    while at < frames {
+        let along = length*at.to_f32()/frames.to_f32()
+        while segment+1 < n && along > start + span(point(meta,segment-1),point(meta,segment)) {
+            start += span(point(meta,segment-1),point(meta,segment))
+            segment += 1
+        }
+        let p = point(meta,segment-1)
+        let q = point(meta,segment)
+        let phase = (along-start)/std.num.max(0.00001,span(p,q))
+        let pos = bloodsport.audio.Position { x: p.x+phase*(q.x-p.x), z: p.z+phase*(q.z-p.z) }
+        let emitter = bloodsport.audio.Emitter { position:pos, reference_distance:2.0 }
+        let .Some(gain) = bloodsport.audio.gain_at(ear,emitter) else { return 0 }
+        let count = std.num.min(128u64,frames-at)
+        for j in 0..128 {
+            let sample: f32 = if j < count { (samples[2*(at+j)]+samples[2*(at+j)+1])*0.25 } else { 0.0 }
+            bus.samples[2*j] = sample*gain.left
+            bus.samples[2*j+1] = sample*gain.right
+        }
+        let hz = 1800.0 + 4000.0*(gain.left+gain.right)
+        if !filter.tune(hz,0.707) || !filter.process(mut bus,1.0) || !delay.process(mut bus,cfg[7]) { return 0 }
+        for j in 0..count*2 { pcm[at*2+j] = audio.clamp_f32(bus.samples[j],-1.0,1.0) }
+        at += count
+    }
+    frames
+}
