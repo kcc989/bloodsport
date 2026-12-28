@@ -1,5 +1,8 @@
 # Compare two motion presets
 
+[Compare render schedules](CADENCE.md) to separate fixed simulation timing
+from the first frame showing a response.
+
 Use [the tuning lab](TUNING.md#run-the-comparison) to decide which
 measurements to change before testing controls with players. Chromium
 renders both runs. Linux replays the same Blood simulation and can export
