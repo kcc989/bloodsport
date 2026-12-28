@@ -96,13 +96,20 @@ def build(folder, config, out, native=False, tests=False):
             raise ValueError("web directory cannot contain symlinks")
         shutil.copytree(public, out, dirs_exist_ok=True)
     work = folder
-    if native and config["solver"]:
+    markers = bool((config.get("audit") or {}).get("subphases"))
+    if native and (config["solver"] or markers):
         # Remove WASM-only linker flags in a disposable workspace.
         work = out / "stage"
         for path in ("app", "sdk" if kit_solver else "packages"):
             shutil.copytree(folder / path, work / path, ignore=shutil.ignore_patterns("native"))
         shutil.copy(folder / "workspace.blood", work)
         shutil.copy(work / "app/package.native", work / "app/package.blood")
+    if native and markers:
+        lib = work / "app/native"
+        lib.mkdir()
+        subprocess.run([os.environ.get("BLOOD_CC", "clang"), "-O2", "-fPIC", "-c", "markers.c",
+                        "-o", "native/markers.o"], cwd=work / "app", check=True, stdout=sys.stderr)
+        subprocess.run(["ar", "rcsD", "libbs_markers.a", "markers.o"], cwd=lib, check=True, stdout=sys.stderr)
     if config["solver"]:
         solver = folder / "sdk" / SOLVER if kit_solver else folder / "solver"
         default = folder / "target" if kit_solver else solver / "target"

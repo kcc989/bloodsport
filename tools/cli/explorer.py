@@ -117,11 +117,24 @@ async def trial(browser, url, commands, contract, capture=None, profile=None, re
                 capture.update(frame, index=i, tick=row[contract["tick"]])
             elif monitor:
                 # Transfer only the registered numeric observations and progress counters.
-                row = await page.evaluate("""([cmd, names]) => {
-                    const step = window.bloodsport.step(cmd);
-                    if (!step || !names.every(k => Number.isFinite(step[k]))) return null;
-                    return Object.fromEntries(names.map(k => [k, step[k]]));
-                }""", [cmd, list(monitor.fields)])
+                row, marks = await page.evaluate("""([cmd, names, count]) => {
+                    const stamps = [];
+                    let bad = false;
+                    if (count) window.bloodsportMark = slot => {
+                        if (bad || slot !== stamps.length || slot >= count) {
+                            bad = true;
+                            return 0;
+                        }
+                        stamps.push(performance.now());
+                        return 1;
+                    };
+                    let step;
+                    try { step = window.bloodsport.step(cmd); }
+                    finally { if (count) delete window.bloodsportMark; }
+                    if (!step || !names.every(k => Number.isFinite(step[k]))) return [null, []];
+                    const marks = bad ? [] : stamps.map(t => Math.round((t - stamps[0]) * 1e6));
+                    return [Object.fromEntries(names.map(k => [k, step[k]])), marks];
+                }""", [cmd, list(monitor.fields), profile["markers"] if profile else 0])
                 if errors:
                     monitor.fail("browser_error")
                 monitor.confirm(i, row)
@@ -147,6 +160,8 @@ async def trial(browser, url, commands, contract, capture=None, profile=None, re
                 profile["samples"].append(dict(index=i, case=profile["case"],
                     input_ns=dispatched-start, step_roundtrip_ns=stepped-dispatched,
                     validate_ns=perf_counter_ns()-stepped))
+                if monitor:
+                    profile["samples"][-1]["marks"] = marks
             if result["failure"]:
                 break
         if monitor:

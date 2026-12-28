@@ -1,0 +1,16 @@
+namespace draw
+
+pub extern service Probe {
+    fn mark(slot: u32) -> u32 = "bs_profile_mark"
+    fn sample(slot: u32) -> u64 = "bs_profile_sample"
+}
+
+@export("bs_profile_read")
+pub fn read(slot: u32) -> u64 {
+    provide { Probe } { return Probe.sample(slot) }
+}
+
+@export("bs_profile_point")
+pub fn mark(slot: u32) {
+    provide { Probe } { let accepted = Probe.mark(slot) }
+}
