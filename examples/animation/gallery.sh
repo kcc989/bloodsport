@@ -1,36 +1,47 @@
 #!/usr/bin/env bash
+# Offline by default. Optionally retain a self-contained, editable project.
 set -euo pipefail
+if [[ ${1:-} == --project ]]; then
+    : "${2:?Supply a new project directory}"
+    mkdir "$2"
+    project=$(cd "$2" && pwd)
+    shift 2
+else
+    project=$(mktemp -d)
+    trap 'rm -rf "$project"' EXIT
+fi
 cd "$(dirname "$0")/../.."
 root=$PWD
-blood=${BLOOD:-$root/.tools/blood/blood}
-if [[ ! -x $blood ]]; then blood=$(command -v blood); fi
-blood=$(realpath "$blood")
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+export PATH="$root/.tools/blood:$PATH"
 sdk=$root/scripts/sdk.py
 src=$root/examples/animation/gallery
-python3 "$sdk" "$tmp/sdk.tar.gz" --with-hosts
-mkdir "$tmp/consumer"
-cd "$tmp/consumer"
-args=(--package assets --package animation --package gfx)
-python3 "$sdk" ../sdk.tar.gz --install sdk "${args[@]}" > members.json
-python3 "$sdk" ../sdk.tar.gz --audit sdk "${args[@]}"
-mkdir app web
+python3 scripts/conformance/gallery-assets.py --offline
+cd "$project"
+args=(--package assets --package animation --package gfx --gfx-adapter mesh)
+python3 "$sdk" sdk.tar.gz --with-hosts
+python3 "$sdk" sdk.tar.gz --install sdk "${args[@]}" > members.json
+python3 "$sdk" sdk.tar.gz --audit sdk "${args[@]}" > audit.json
+mkdir app
 cp "$src/app.blood.in" app/app.blood
-cp sdk/backends/gfx-web/mesh.{js,wgsl} "$src"/{index.html,gallery.js} web/
+cp "$src"/{index.html,gallery.js,run.py,native.py,build.sh} .
+sed -n '/^## Image credits/,$p' "$src/README.md" > CREDITS.md
 cp "$root"/target/assets/{CesiumMan,Fox,AnimatedMorphCube,MorphPrimitivesTest}.glb .
-grep -E '  (CesiumMan|Fox)\.glb$' "$root/examples/assets/rigs/samples.sha256" | sha256sum -c -
-sha256sum -c "$root/examples/animation/morph/samples.sha256"
+grep -E '  (CesiumMan|Fox)\.glb$' "$root/examples/assets/rigs/samples.sha256" > samples.sha256
+cat "$root/examples/animation/morph/samples.sha256" >> samples.sha256
 python3 - <<'PY'
 import json
+lock = json.load(open("audit.json"))
+if (set(lock["packages"]) != {"gfx","assets","animation","bloodshot"}
+        or set(lock["hosts"]) != {"gfx","assets"}
+        or set(lock["hosts"]["gfx"]) != {"backends/gfx-web/mesh.js","backends/gfx-web/mesh.wgsl"}
+        or any(p["allow_ffi"] or p["caps"] for p in lock["packages"].values())):
+    raise SystemExit("unexpected gallery dependencies")
 members = ["app"]+json.load(open("members.json"))
 open("workspace.blood","w").write('Workspace {toolchain:"0.0.25",members:'+json.dumps(members)+'}')
 PY
 echo 'Package {name:"gallery",ffi:Ffi {symbols:["cook","sample","retain_clip","release_clip"]},
  deps:[Dep {name:"animation"},Dep {name:"assets"},Dep {name:"bloodshot"},Dep {name:"gfx"}]}' >app/package.blood
-"$blood" check
-"$blood" test
-"$blood" build gallery --emit cdylib -o gallery.so
-sed -i 's/Ffi {symbols/Ffi {common: Link {ld_flags:["--export-memory"]},symbols/' app/package.blood
-"$blood" build gallery --target wasm32-unknown-unknown --emit cdylib -o web/gallery.wasm
-python3 "$src/run.py" "$root/target/gallery.png" "$@"
+./build.sh "$@"
+python3 "$sdk" sdk.tar.gz --audit sdk "${args[@]}" | cmp - audit.json
+cp gallery.png "$root/target/gallery.png"
+if [[ ${1:-} == --native ]]; then cp gallery-native.png "$root/target/gallery-native.png"; fi

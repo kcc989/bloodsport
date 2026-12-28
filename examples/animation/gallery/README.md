@@ -28,6 +28,40 @@ and builds a separate workspace outside the checkout. The workspace member
 list comes from the installer. The app explicitly depends on bloodshot
 for the public mesh, selection and transform types.
 
+## Keep an editable project
+
+The [optional fetcher](../../../scripts/conformance/gallery-assets.py)
+downloads just the four [credited samples](#image-credits) at the pinned
+revision, checks their SHA-256 hashes before writing and refuses to
+overwrite mismatches. Skip the fetch if the files are already present.
+The gallery runner itself stays offline. Use the Linux prerequisites
+above, then run from the repository root.
+
+```sh
+scripts/bootstrap.sh
+export PATH="$PWD/.tools/blood:$PATH"
+python3 scripts/conformance/gallery-assets.py
+project=$(mktemp -d)/gallery
+examples/animation/gallery.sh --project "$project"
+cd "$project"
+./build.sh
+./build.sh --serve
+```
+
+Visit [the local player](http://127.0.0.1:8028/) and use Ctrl+C to stop.
+For native and browser checks together use `./build.sh --native` with
+the wgpu and Vulkan setup above. Edit `app/app.blood` or `gallery.js`
+inside the retained project. Each rebuild checks the samples and SDK,
+compiles a fresh native library and WASM module in temporary storage,
+and keeps the resulting captures beside the application. The live player
+serves the cooked web files from a loopback address. The source GLBs
+and the local kit archive remain outside the web root.
+
+The lock in `audit.json` must contain exactly four Blood packages and
+only `mesh.js` and `mesh.wgsl` for graphics. No physics, window loop,
+or optional world storage is installed. `CREDITS.md` travels with the
+project. The local kit has no project-wide redistribution license.
+
 ## Adapt the app
 
 1. Set the node, primitive and optional clip in [prepare](app.blood.in).

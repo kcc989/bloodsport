@@ -6,7 +6,7 @@ root=$PWD
 export PATH="$root/.tools/blood:$PATH"
 project=$(mktemp -d)
 trap 'rm -rf "$project"' EXIT
-args=(--package gfx --package assets --package animation)
+args=(--package gfx --gfx-adapter lit --package assets --package animation)
 python3 scripts/sdk.py "$project/kit.tar.gz" --with-hosts
 python3 scripts/sdk.py "$project/kit.tar.gz" --install "$project/sdk" "${args[@]}" > "$project/installed.json"
 python3 scripts/sdk.py "$project/kit.tar.gz" --audit "$project/sdk" "${args[@]}" > "$project/audit.json"
