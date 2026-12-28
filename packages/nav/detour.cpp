@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <DetourNavMeshBuilder.h>
 #include <DetourNavMeshQuery.h>
+#include <DetourNode.h>
 #include <cstdint>
 #include <vector>
 
@@ -33,6 +34,9 @@ struct Mesh {
     std::vector<uint8_t> recipe;
 
     bool prepare(int count) {
+        // DetourNavMeshQuery::findPath keys nodes by (polyRef, crossSide).
+        // A weighted tiled route can visit one polygon from multiple sides.
+        if (tiles > 1) count *= DT_MAX_STATES_PER_NODE;
         corridor.resize(count);
         corners.resize(3 * (count + 3));
         kinds.resize(count + 3);
