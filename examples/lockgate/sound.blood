@@ -62,13 +62,26 @@ priv fn script(tick:u64,mut control:[f32]) {
 @export("lockgate_queue")
 pub fn queue(initial:u32,ceiling:u32,pending:u32,played:u32,missed:u32,mut state:[u32]) -> i32 {
     if initial<2 || ceiling>8 || initial>ceiling || state.len()!=2 { return -1 }
-    let p=bloodsport.audio.QueuePolicy {
-        block:960,minimum:initial*960,maximum:ceiling*960,
-        reserve:if initial==2 {480} else {1440},boost:1920,stable_frames:96000
-    }
+    let p=policy(initial,ceiling)
     let prior=bloodsport.audio.QueueBudget {target:state[0],stable:state[1]}
     let .Some(h)=p.observe(prior,pending,played,missed) else {return -1}
     state[0]=h.budget.target
     state[1]=h.budget.stable
     h.refill_blocks.to_i32()
+}
+
+/// One-shot lookahead for the load sample. 140 ms includes a 45 ms margin.
+@export("lockgate_cover")
+pub fn cover(pending:u32) -> i32 {
+    let p=policy(4,8)
+    let .Some(c)=p.cover(pending,6720) else {return -1}
+    if c.shortfall>0 {return -1}
+    c.blocks.to_i32()
+}
+
+priv fn policy(initial:u32,ceiling:u32) -> bloodsport.audio.QueuePolicy {
+    bloodsport.audio.QueuePolicy {
+        block:960,minimum:initial*960,maximum:ceiling*960,
+        reserve:if initial==2 {480} else {1440},boost:1920,stable_frames:96000
+    }
 }

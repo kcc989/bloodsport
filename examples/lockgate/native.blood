@@ -169,3 +169,67 @@ priv fn probe(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position) 
     let .Found(n)=r.mesh.route(bloodsport.nav.Filter {radius:0.5},a,b,mut r.out) else {return 0}
     n
 }
+
+/// Real SDL queue with the same adaptive policy as the web load sample.
+/// The disk driver lets the harness verify silent frames after device close.
+@export("lockgate_load")
+pub fn load(guarded:bool,pcm:[f32],mut metrics:[f32]) -> bool needs {audio_sdl.Host,Timer,physics.Solver,bloodsport.nav.Detour} {
+    if pcm.len()!=288000 || metrics.len()!=8 {return false}
+    let .Some(device)=audio_sdl.open() else {return false}
+    defer {let _=device.close()}
+    if !(device.submit(pcm[1920..3840]) is .Queued) || !(device.reset() is .Discarded(960)) {return false}
+    let p=policy(4,8)
+    let budget=bloodsport.audio.QueueBudget {target:3840}
+    let junction_stats=Vec.filled(18,0.0f32)
+    let previous:u32=0
+    let peak:u32=0
+    let sum:u32=0
+    let block:u64=0
+    let job:u64=0
+    let runs:u64=0
+    while block<150 {
+        let pending=device.frames()
+        if pending<0 || pending.to_u32()>previous || !(device.state() is .Playing || device.state() is .Paused) {return false}
+        // SDL queue mode reports depth only. A zero depth cannot tell us
+        // how long the device was empty. Check missed frames from disk.
+        let .Some(h)=p.observe(budget,pending.to_u32(),previous-pending.to_u32(),0) else {return false}
+        previous=pending.to_u32()
+        budget=h.budget
+        if h.refill_blocks==0 {Timer.sleep(2); continue}
+        let busy=block==16+job*30
+        let extra:u32=0
+        if busy && guarded {
+            let .Some(c)=p.cover(previous+960,6720) else {return false}
+            if c.shortfall>0 {return false}
+            extra=c.blocks
+        }
+        for _ in 0..(1+extra.to_u64()) {
+            if block>=150 || !(device.submit(pcm[block*1920..block*1920+1920]) is .Queued) {return false}
+            previous+=960
+            peak=std.num.max(peak,previous)
+            sum+=previous
+            block+=1
+            if block==4 && !device.resume() {return false}
+        }
+        if busy {
+            let start=std.perf.now_ns()
+            loop {
+                if !simulate_junction(0,8,8,4,0.45,false,0,mut junction_stats) || junction_stats[0]!=8.0 {return false}
+                runs+=1
+                let elapsed=std.perf.now_ns()-start
+                if elapsed>=95000000 {metrics[job]=elapsed.to_f32()/1000000.0; break}
+            }
+            job+=1
+        }
+    }
+    for _ in 0..1000 {
+        if device.frames()==0 {
+            metrics[5]=peak.to_f32()
+            metrics[6]=sum.to_f32()/7200.0
+            metrics[7]=runs.to_f32()
+            return job==5
+        }
+        Timer.sleep(2)
+    }
+    false
+}

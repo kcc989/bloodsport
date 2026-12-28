@@ -101,7 +101,17 @@ async function play(){
     if(!ok && !stopped)throw Error("Simulation or stream failed");
     const deadline=performance.now()+3000;
     while(!stopped && stream.stats().pending && performance.now()<deadline)await sleep(3);
+    if(stopped){
+      // Fence the old producer before closing the node. Count the played
+      // prefix and the exact queued tail, even for a split 960-frame block.
+      let timer;
+      try{
+        const timeout=new Promise(resolve=>{timer=setTimeout(()=>resolve(false),3000)});
+        if(!await Promise.race([stream.reset(),timeout]))throw Error("Stop acknowledgement failed");
+      }finally{clearTimeout(timer)}
+    }
     const stats=stream.stats();
+    if(stats.consumed+stats.discarded!==ticks*blockFrames)throw Error("Unaccounted PCM frames");
     if(!stopped && (stats.state!=="started" || stats.consumed!==960000))throw Error("Incomplete stream");
     last.meanQueuedMs=ticks?sum/(48*ticks):0;
     const sorted=costs.subarray(0,ticks).sort();
@@ -109,7 +119,7 @@ async function play(){
     last.maxms=sorted[ticks-1];
     last.endBytes=engine.api.memory.buffer.byteLength;
     Object.assign(last,{...stats,...stream.health(),peak,opens,metrics:[...view(engine.stats,10)],stopped});
-    $("report").textContent=(stopped?"Stopped":"Complete")+" · "+stats.consumed+" frames consumed · "+last.meanQueuedMs.toFixed(1)+" ms mean queued · "+peak+" peak queued · "+stats.underruns+" missed frames · "+last.resumed+"/"+last.gaps+" gaps recovered · longest "+last.longestGapMs.toFixed(1)+" ms";
+    $("report").textContent=(stopped?"Stopped":"Complete")+" · "+stats.consumed+" frames consumed · "+stats.discarded+" discarded · "+last.meanQueuedMs.toFixed(1)+" ms mean queued · "+peak+" peak queued · "+stats.underruns+" missed frames · "+last.resumed+"/"+last.gaps+" gaps recovered · longest "+last.longestGapMs.toFixed(1)+" ms";
   }catch(error){
     last.error=String(error);
     $("report").textContent=last.error;

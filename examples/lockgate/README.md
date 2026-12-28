@@ -142,6 +142,56 @@ mean queue depth. The longest gap increased in the first pair. The test
 checks frame accounting, bounded queue depth and recovery, without
 assuming any timing improvement or measuring speaker latency.
 
+### Advance buffering for scheduled work
+
+After `examples/lockgate/build.sh`, run
+`python3 examples/lockgate/load.py --repeat 3`. This separate workload
+uses three seconds of known spatial gravel PCM from the Blood demo.
+It inserts 15 single-frame transients around the work boundaries. A
+nonzero right-channel frame ID lets the harness distinguish missed
+frames from quiet source samples. Every trial resets a primed 960-frame
+block, then starts a new sequence and verifies all 144,000 stereo frames
+in order. The diagnostic signal goes to the SDL disk driver and a
+Chromium silent sink with a downstream verification worklet.
+
+After submitting blocks 16, 46, 76, 106 and 136, the producer runs
+complete eight-body Rapier junction simulations with Detour routing
+and avoidance until at least 95 ms have elapsed. Chromium also paints
+a canvas from the recorded trace after each simulation. Output continues
+on a separate thread. Actual job counts and durations vary. The harness
+never uses busy waits to simulate this work.
+
+Both producers use an 80–160 ms adaptive target. For the second trial
+of each pair, the caller additionally asks QueuePolicy.cover for enough
+whole blocks to reach 140 ms immediately before each job. Normal refill
+resumes afterward. Outside the load sample, the interactive player
+continues to generate audio one tick at a time because it needs current
+controls. Stop now waits for a reset acknowledgement and reports the
+exact discarded tail before releasing the stream. The live check stops
+and restarts playback and reconciles consumed plus discarded frames
+against all submissions.
+
+Three alternating pairs on Linux x86-64 and Chromium 156 gave these
+results. Queue times are mean producer estimates immediately after
+submission. The missed-frame counts measure internal silence between
+source frames, excluding device startup and final padding.
+
+| Sink | Policy | Mean queued ms by run | Missed frames by run |
+| --- | --- | --- | --- |
+| SDL disk | Reactive | 128.8, 129.1, 128.4 | 1,600, 1,600, 2,112 |
+| SDL disk | With cover | 81.6, 81.2, 81.2 | 2,368, 0, 0 |
+| Chromium | Reactive | 110.7, 130.0, 109.0 | 3,840, 1,408, 1,408 |
+| Chromium | With cover | 82.6, 82.6, 82.6 | 0, 0, 0 |
+
+All reactive SDL runs first starved after frame count 16,320. The first
+covered SDL trial still ran out after 135,360 frames during a job that
+lasted 231 ms. The producer cannot guarantee uninterrupted playback when
+the job outlasts its reserve. Advance buffering raises latency around a
+known job but can avoid a prolonged adaptive increase after a miss.
+SDL queue depth alone cannot measure silence. The harness inspects the
+disk bytes. Chromium checks reported gap offsets and counts against the
+downstream PCM. Neither test measures physical device output or latency.
+
 ## What the caller controls
 
 - simulation.blood.in is shared between builds. The only substitution
