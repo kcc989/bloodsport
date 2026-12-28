@@ -53,16 +53,62 @@ def error(err):
         note("invalid_request", str(err))
 
 
+def reproduce(args, project):
+    """Reconstruct only known local arguments. Never copy an app message into argv."""
+    cmd = [CLI, args.command]
+    if args.command == "replay":
+        cmd.extend([args.trace.absolute(), "--from-tick", str(args.from_tick)])
+    if project:
+        cmd.extend(["--project", project])
+    elif args.command == "run":
+        cmd.append("--example=" + args.example)
+    if not project and getattr(args, "adapter", None):
+        cmd.extend(["--adapter", args.adapter.absolute()])
+    if getattr(args, "isolated", False):
+        cmd.append("--isolated")
+    if getattr(args, "timeout_ms", None) is not None:
+        cmd.extend(["--timeout-ms", str(args.timeout_ms)])
+    if args.command == "run" and args.inputs:
+        cmd.extend(["--inputs", args.inputs.absolute()])
+    if args.command == "audit":
+        cmd.extend(["--backend", args.backend, "--output", str(args.output.absolute()) + ".retry"])
+        for name in ("against", "replay", "recheck"):
+            if path := getattr(args, name):
+                cmd.extend(["--" + name, path.absolute()])
+        for seed in args.seed or []:
+            cmd.extend(["--seed", str(seed)])
+        for name in ("steps", "budget"):
+            if getattr(args, name) is not None:
+                cmd.extend(["--" + name, str(getattr(args, name))])
+    if args.command == "fuzz":
+        cmd.extend(["--seed", str(args.seed), "--steps", str(args.steps), "--cases", str(args.cases)])
+    if args.command in ("test", "play"):
+        cmd.append("--scenario=" + args.scenario)
+    if args.command == "play":
+        cmd.extend(["--suite", args.suite.absolute()])
+        if args.assertions:
+            cmd.extend(["--assertions", args.assertions.absolute()])
+    if args.command == "reduce":
+        cmd.extend(["--bundle", args.bundle.absolute(), "--attempts", str(args.attempts),
+                    "--output", str(args.output.absolute()) + ".retry"])
+    return cmd
+
+
 def recovery(args, result):
     code, info = result["code"], result["details"]
     project = result.get("project")
+    runtime = code in ("application_crash", "application_exit", "application_timeout", "output_limit",
+                       "malformed_stream", "browser_error")
+    if runtime and args.command in ("run", "replay", "audit", "fuzz", "test", "play", "reduce"):
+        yield reproduce(args, project)
+        return
     if code in ("missing_package", "invalid_kit"):
         archive = str(args.directory.absolute()) + ".repacked.tar.gz"
         yield [sys.executable, CLI.parents[2] / "scripts/sdk.py", archive, *info["pack_flags"]]
         yield [CLI, "new", args.directory.absolute(), "--template", args.template, "--kit", archive]
-    if code == "replay_diverged" and args.command == "diagnose":
+    if (runtime or code == "replay_diverged") and args.command == "diagnose":
         yield [CLI, "diagnose", args.baseline.absolute(), args.candidate.absolute(),
-               "--inputs", args.output.absolute() / "inputs.json",
+               "--inputs", args.inputs.absolute() if runtime else args.output.absolute() / "inputs.json",
                *("--select=" + name for name in args.select),
                *("--tolerance=" + item for item in args.tolerance),
                *(["--pixels"] if args.pixels else []),
@@ -76,7 +122,7 @@ def recovery(args, result):
         yield [CLI, "build", *local, "--target", info["backend"], "--output",
                str(args.build.absolute()) + ".rebuilt"]
     elif code == "replay_diverged" and args.command == "replay":
-        yield [CLI, "replay", args.trace.absolute(), *local, "--from-tick", str(args.from_tick)]
+        yield reproduce(args, project)
     elif code in ("invariant_failed", "replay_diverged") and info.get("case"):
         for operation in ("replay", "recheck"):
             yield [CLI, "audit", *local, "--backend", args.backend, "--" + operation, info["case"],

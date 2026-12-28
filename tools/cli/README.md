@@ -77,6 +77,68 @@ Run `python3 tools/cli/test_diagnostics.py` with the physics and browser
 toolchains to exercise recovery on all six starters, including deliberate
 compiler errors, native and browser invariant replay and damaged builds.
 
+## Bound an application trial
+
+```sh
+cli="$PWD/tools/cli/bloodsport"
+lab=$(mktemp -d)
+"$cli" new "$lab/app" --template observable
+"$cli" --diagnostics "$lab/run.json" run --project "$lab/app" --isolated \
+  --timeout-ms 1500 --record "$lab/trace.json"
+"$cli" --diagnostics "$lab/check.json" replay "$lab/trace.json" \
+  --project "$lab/app" --from-tick 1 --timeout-ms 1500
+```
+
+`run`, `replay` and `audit` accept 100–120000 ms per trial. See
+`describe.trial_limits` for adapter caps. The deadline covers a child execution
+or a controlled page trial. Compilation, browser startup, teardown and other
+trials in a suite are separate. A slow consumer of CLI output can also delay
+the command. Defaults are 30 seconds for headless adapters and 3 seconds for
+native audits. Controlled browser audits default to 20 seconds. Use
+`audit --project APP --backend web --steps 3 --output NEW --timeout-ms 4000`
+for a finite registered browser exercise. Interactive web serving stays open.
+For raw native programs, specifying the timeout selects a noninteractive
+trial with empty stdin. Without it plain native programs retain terminal I/O.
+
+| Diagnostic code | What to inspect |
+| --- | --- |
+| `application_crash` | Native signal number or a crashed browser page |
+| `application_exit` | Nonzero child exit status |
+| `application_timeout` | Trial deadline, including a process still running after closing its pipes |
+| `output_limit` | Offending channel and byte limit |
+| `malformed_stream` | First incomplete, invalid or unexpected response |
+| `browser_error` | Controlled page or host exception |
+
+`details.last_confirmed_tick` is the zero-based input index of the last fully
+validated response in this invocation. It is null before any response is
+confirmed. A timeout can occur after the final valid row. An absent tick
+cannot establish which instruction or input caused the fault. The numbered
+audit seed and trial input count help distinguish repeated samples. Review
+`recovery` before running the argv against the same local project, executable
+and inputs. Retries omit recording and live streams. Collect fresh evidence
+separately after a repair. An interrupted run leaves no successful trace.
+
+Native adapter output is drained incrementally. Trial caps are 64 MiB stdout,
+1 MiB stderr and 16 MiB per line. Native stdio search and audit use 16 MiB
+stdout, reduction uses 32 MiB, and the controlled native audit driver uses
+256 KiB. Compiler diagnostics remain available. Child stderr is counted and
+discarded. Failure details exclude response payloads, snapshots, stderr and
+page messages. A requested live stream can still print its subscribed values.
+Browser audits transfer only registered numeric invariant fields and progress
+counters for each response. Full local recordings may be private.
+
+Linux launches each supervised child in a fresh session. The CLI keeps its
+leader unreaped until cleanup, kills remaining members of that process group
+on every exit and reaps the leader. A controlled browser audit owns and closes
+a separate Chromium instance. These limits require trusted programs. They
+cannot contain a program that creates a separate session, limit file writes
+or cap application memory. The native replay driver now emits individual
+audit observations, changing its identity. Regenerate older exact native
+saves with the current driver.
+
+Run `python3 tools/cli/test_lifecycle.py` for the external crash, timeout,
+stream corruption, output flood, cleanup and repaired-run exercise.
+
 ## Discover packages and contracts
 
 ```sh
