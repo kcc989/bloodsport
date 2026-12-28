@@ -1,0 +1,103 @@
+/// Compounds on bodies that move.
+namespace bbox3d
+
+priv fn turned(axis: Vec3, angle: f32, p: Vec3) -> Transform { Transform { p: p, q: Quat.from_axis_angle(axis, angle) } }
+
+/// Two boxes of 1 by 1 by 1 at the ends of a bar, all of one density.
+priv fn dumbbell() -> Compound fails { std.NotFound } {
+    let b = CompoundBuilder.new()
+    b.add_hull(Hull.from_box(0.5, 0.5, 0.5), Transform { p: Vec3.new(-2.0, 0.0, 0.0) }, SurfaceMaterial { friction: 0.1 })
+    b.add_hull(Hull.from_box(0.5, 0.5, 0.5), turned(Vec3.new(1.0, 0.0, 0.0), 0.5 * PI, Vec3.new(2.0, 0.0, 0.0)), SurfaceMaterial { friction: 0.9 })
+    b.add_hull(Hull.from_box(1.5, 0.1, 0.1), Transform {}, SurfaceMaterial {})
+    (move b).build().get()?
+}
+
+test "the parts of a compound give the mass of the whole" {
+    let w = World.new(WorldDef {})?
+    let body = w.create_body(BodyDef { body_type: .Dynamic })?
+    let shapes = w.create_compound_parts(body, ShapeDef { density: 100.0, user_data: 7 }, dumbbell()?)?
+    assert shapes.len() == 3
+    for s in shapes { assert w.shape_user_data(s)? == 7 && w.shape_body(s)? == body }
+    assert w.shape_material(shapes[0])?.friction == 0.1 && w.shape_material(shapes[1])?.friction == 0.9
+    let m = w.body_mass_data(body)?
+    // Two of 100, and a bar of 12.
+    assert abs_f32(m.mass - 212.0) < 0.01 && m.center.length() < 0.0001
+    let bar = 12.0
+    let along = 2.0 * 100.0 / 6.0 + bar * 0.08 / 12.0
+    let across = 2.0 * (100.0 / 6.0 + 100.0 * 4.0) + bar * (9.0 + 0.04) / 12.0
+    assert abs_f32(m.inertia.cx.x - along) < 0.02 && abs_f32(m.inertia.cy.y - across) < 0.1 && abs_f32(m.inertia.cz.z - across) < 0.1
+
+    // Without one end the center moves to the other.
+    w.destroy_shape(shapes[0], true)?
+    assert w.body_mass_data(body)?.center.x > 1.7
+}
+
+test "compounds that move rest on a mesh and on each other" {
+    let w = World.new(WorldDef {})?
+    let ground = w.create_body(BodyDef {})?
+    let _ = w.create_mesh(ground, ShapeDef {}, made(Mesh.from_grid(20, 20, 1.0, 1, true)), Vec3.ONE)?
+    let ids: Vec<BodyId> = []
+    for i in 0..4 {
+        let body = w.create_body(BodyDef { body_type: .Dynamic, position: Pos.new(0.0, 0.6 + 1.05 * i.to_f32(), 0.0) })?
+        let _ = w.create_compound_parts(body, ShapeDef {}, dumbbell()?)?
+        ids.push(body)
+    }
+    for _i in 0..400 { w.step(1.0 / 60.0, 4)? }
+    assert w.find_fault() is .None
+    for i in 0..4u64 {
+        let p = w.body_position(ids[i])?.to_vec3()
+        assert abs_f32(p.y - (0.5 + i.to_f32())) < 0.05 && abs_f32(p.x) < 0.05
+        assert !w.is_body_awake(ids[i])?
+    }
+}
+
+test "a compound with a mesh and round children turns with its body" {
+    let b = CompoundBuilder.new()
+    let half_turn = turned(Vec3.new(0.0, 0.0, 1.0), PI, Vec3.new(0.0, -1.0, 0.0))
+    b.add_mesh(made(Mesh.from_grid(4, 4, 1.0, 2, true)), half_turn, Vec3.new(1.0, 1.0, -1.0), [SurfaceMaterial { friction: 0.2 }, SurfaceMaterial { friction: 0.7 }])
+    b.add_sphere(Sphere { center: Vec3.new(1.0, 0.0, 0.0), radius: 0.25 }, SurfaceMaterial { restitution: 0.3 })
+    b.add_capsule(Capsule { center1: Vec3.new(-1.0, 0.0, 0.0), center2: Vec3.new(-1.0, 1.0, 0.0), radius: 0.2 }, SurfaceMaterial {})
+    let whole = (move b).build().get()?
+    let w = World.new(WorldDef { gravity: Vec3.ZERO })?
+    let moving = w.create_body(BodyDef { body_type: .Dynamic, angular_velocity: Vec3.new(0.0, 1.0, 0.0) })?
+    let shapes = w.create_compound_parts(moving, ShapeDef {}, whole)?
+    assert shapes.len() == 3
+    // The compound says the same as its parts, from all sides.
+    let still = w.create_compound(w.create_body(BodyDef { position: Pos.new(100.0, 0.0, 0.0) })?, ShapeDef {}, whole)?
+    let hits: i32 = 0
+    for i in 0..400 {
+        let x = (i % 20).to_f32() * 0.21 - 2.0
+        let z = (i / 20).to_f32() * 0.21 - 2.0
+        for down in [true, false] {
+            let from = Pos.new(x, if down { 5.0 } else { -5.0 }, z)
+            let way = Vec3.new(0.0, if down { -10.0 } else { 10.0 }, 0.0)
+            let a = w.cast_ray_closest(from, way, QueryFilter {})?
+            let c = w.cast_ray_closest(Pos.new(x + 100.0, if down { 5.0 } else { -5.0 }, z), way, QueryFilter {})?
+            assert (a is .None) == (c is .None)
+            if a is .Some(p) && c is .Some(q) {
+                assert abs_f32(p.fraction - q.fraction) < 0.0001 && p.normal.sub(q.normal).length() < 0.001 && w.shape_body(q.shape)? == w.shape_body(still)?
+                hits += 1
+            }
+        }
+    }
+    assert hits > 300
+}
+
+test "a compound that cannot be put on a body leaves nothing" {
+    let w = World.new(WorldDef {})?
+    let body = w.create_body(BodyDef { body_type: .Dynamic })?
+    let whole = dumbbell()?
+    assert (try { w.create_compound_parts(body, ShapeDef { density: -1.0 }, whole)? }).is_err()
+    assert (try { w.create_compound_parts(body, ShapeDef {}, Compound {})? }).is_err()
+    assert w.shape_count(body)? == 0
+}
+
+test "the parts of a compound are in a recording" {
+    let w = World.new(WorldDef {})?
+    w.start_recording()
+    let _ = w.create_hull(w.create_body(BodyDef {})?, ShapeDef {}, Hull.from_box(50.0, 1.0, 50.0))?
+    let _ = w.create_compound_parts(w.create_body(BodyDef { body_type: .Dynamic, position: Pos.new(0.0, 4.0, 0.0), angular_velocity: Vec3.new(1.0, 2.0, 3.0) })?, ShapeDef {}, dumbbell()?)?
+    run_steps(mut w, 90)?
+    let .Some(data) = w.stop_recording() else { return assert(false) }
+    assert is_good(data)?
+}
