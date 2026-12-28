@@ -91,6 +91,9 @@ a per-vertex bound.
 [at the pinned revision](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models)
 are RiggedSimple and CesiumMan, © 2017 Cesium,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The logo in CesiumMan is © 2015 Cesium and subject to its
+[separate trademark notice](https://github.com/KhronosGroup/glTF-Sample-Assets/blob/6927e3f720516e33929f0361d564a2c075f4b3d2/LICENSES/LicenseRef-LegalMark-Cesium.txt).
+The model license grants no independent right to reuse that mark.
 The test generates cooked derivatives and changes material JSON locally
 for rejection checks. No fixture binaries ship in the source kit.
 
@@ -102,7 +105,8 @@ cooker, then audits the installed tree before and after the run. Supply
 `target/assets/RiggedSimple.glb` from the pinned Khronos
 [GLB](https://github.com/KhronosGroup/glTF-Sample-Assets/raw/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/RiggedSimple/glTF-Binary/RiggedSimple.glb)
 and `target/Knight.glb` from [KayKit Adventurers 1.0](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/blob/672074b73ba276876a19e8816ecdc5241817ab47/addons/kaykit_character_pack_adventures/Characters/gltf/Knight.glb).
-The latter model, animations and texture are by Kay Lousberg, CC0.
+The latter model, animations and texture are by Kay Lousberg,
+[CC0 1.0](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/blob/672074b73ba276876a19e8816ecdc5241817ab47/LICENSE.txt).
 The runner checks both hashes. Install NumPy, Pillow and Python wgpu
 0.31.1 in addition to the prerequisites above.
 
