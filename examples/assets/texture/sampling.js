@@ -1,3 +1,4 @@
+import {selectedLevels} from "./levels.js";
 import {commandDevice} from "./commands.js";
 
 function bilinear(data,offset,w,h,u,v,c,srgb) {
@@ -23,6 +24,7 @@ async function run() {
   const device=await adapter.requestDevice();
   console.log("WebGPU",adapter.info.description||adapter.info.architecture);
   const shader=await (await fetch("sampling.wgsl")).text();
+  await selectedLevels(device,app,shader);
   const cases=await (await fetch("cases.json")).json();
   for(const {name,info,size,count,digest,native} of cases) {
     const resources=[];

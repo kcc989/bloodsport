@@ -1,0 +1,166 @@
+namespace assets
+
+/// Level zero is the original plane. Offsets are also valid when slicing a
+/// tightly packed upload at cook time to create independent transport files.
+@derive(Copy)
+pub struct MipSpan {
+    pub width:u32
+    pub height:u32
+    pub offset:u64
+    pub bytes:u64
+}
+
+@derive(std.Json)
+pub struct MipIndex {
+    pub schema:u32
+    pub width:u32
+    pub height:u32
+    pub encoding:str
+    pub cutoff:u32
+    pub hashes:Vec<str>
+}
+
+priv fn check_index(m:MipIndex) fails { bloodshot.Error } {
+    let layout = mip_layout(m.width,m.height)?
+    let cutout = m.encoding=="linear-cutout"
+    if m.schema!=1 || m.hashes.len()!=layout.levels.to_u64() ||
+        !(cutout || m.encoding=="linear-straight" || m.encoding=="srgb-straight" || m.encoding=="xyz-normal") ||
+        (cutout && (m.cutoff==0 || m.cutoff>255)) || (!cutout && m.cutoff!=0) {
+        fail bloodshot.Error { kind:.Verify,detail:"mip index: invalid schema, levels or interpretation" }
+    }
+    for hash in m.hashes.view_of() {
+        if !digest_text(hash) { fail bloodshot.Error { kind:.Verify,detail:"mip index: invalid digest" } }
+    }
+}
+
+priv fn span_at(width:u32,height:u32,level:u64) -> MipSpan {
+    let w = width
+    let h = height
+    let offset = 0u64
+    for i in 0..level {
+        offset += w.to_u64()*h.to_u64()*4
+        if w>1 { w = w/2 }
+        if h>1 { h = h/2 }
+    }
+    MipSpan { width:w,height:h,offset,bytes:w.to_u64()*h.to_u64()*4 }
+}
+
+pub fn mip_span(m:MipIndex,level:u64) -> MipSpan fails { bloodshot.Error } {
+    check_index(m)?
+    if level>=m.hashes.len() { fail bloodshot.Error { kind:.Verify,detail:"mip index: invalid level" } }
+    span_at(m.width,m.height,level)
+}
+
+/// Encode a sidecar. Keep the payload unchanged. Pin the exact JSON digest
+/// in application build metadata before making this revision available.
+pub fn encode_mips(width:u32,height:u32,encoding:str,cutoff:u32,packed:[u8]) -> Vec<u8>
+    fails { bloodshot.Error } {
+    let layout = mip_layout(width,height)?
+    if packed.len!=layout.bytes { fail bloodshot.Error { kind:.Verify,detail:"mip index: wrong chain length" } }
+    let m = MipIndex { schema:1,width,height,encoding:encoding.clone(),cutoff,hashes:[] }
+    for i in 0..layout.levels.to_u64() {
+        let span = span_at(width,height,i)
+        m.hashes.push(digest(packed[span.offset..span.offset+span.bytes]))
+    }
+    check_index(m)?
+    let text = std.bytes.Bytes.new()
+    text.push_str(std.json.encode(m))
+    std.bytes.Bytes.into_vec(move text)
+}
+
+pub fn read_mips(json:[u8],expected_sha256:str) -> MipIndex fails { bloodshot.Error } {
+    if json.len==0 || json.len>4096 || digest(json)!=expected_sha256 {
+        fail bloodshot.Error { kind:.Verify,detail:"mip index: unrecognized metadata" }
+    }
+    let m = try { std.json.decode_bytes<MipIndex>(json)? }
+        catch { std.json.Bad { .. }=>fail bloodshot.Error { kind:.Verify,detail:"mip index: malformed JSON" } }
+    check_index(m)?
+    m
+}
+
+/// Slot IDs equal mip IDs. Catalog offsets are relative to their own level.
+pub fn mip_catalog(m:MipIndex,budget:u64,chunk:u64) -> Catalog fails { CatalogError,bloodshot.Error } {
+    check_index(m)?
+    let resources:Vec<Resource> = []
+    for i in 0..m.hashes.len() {
+        let span = span_at(m.width,m.height,i)
+        resources.push(Resource { bytes:span.bytes,sha256:m.hashes[i].clone() })
+    }
+    catalog(resources.view_of(),budget,chunk)?
+}
+
+test "mip index verifies metadata, exposes only complete levels and isolates corrupt refinements" {
+    let bytes = [1u8;72]
+    let json = encode_mips(5,3,"linear-cutout",90,bytes)?
+    let m = read_mips(json.view_of(),digest(json.view_of()))?
+    assert m.cutoff==90 && m.encoding=="linear-cutout" && m.hashes.len()==3
+    let span = mip_span(m,1)?
+    assert span.width==2 && span.height==1 && span.offset==60 && span.bytes==8
+    let c = mip_catalog(m,12,4)?
+    let over = try { let _ = c.load(0)?; false } catch { CatalogError.Budget=>true,_=>false }
+    assert over
+    let coarse = c.load(2)?
+    let fine = c.load(1)?
+    let .Some(r) = c.request(coarse) else { assert false; return }
+    assert c.supply(r,bytes[68..72]) && c.status(coarse)==.Ready
+    let .Some(a) = c.request(fine) else { assert false; return }
+    assert c.supply(a,bytes[60..64])
+    let early = try { let _ = c.take(fine)?; false } catch { CatalogError.NotReady=>true,_=>false }
+    assert early && c.status(fine)==.Loading
+    let .Some(b) = c.request(fine) else { assert false; return }
+    assert c.supply(b,[0u8;4]) && c.status(fine)==.Corrupt
+    assert c.status(coarse)==.Ready && c.reserved()==4
+    let published = c.take(coarse)?
+    assert published.len()==4 && c.reserved()==0
+    assert c.release(fine)
+    let next = c.load(1)?
+    assert !c.supply(b,bytes[64..68]) && c.cancel(next)
+    assert c.release(next)
+    let retry = c.load(1)?
+    assert !c.supply(a,bytes[60..64])
+    for i in 0u64..2u64 {
+        let .Some(piece) = c.request(retry) else { assert false; return }
+        let offset = span.offset+piece.offset
+        assert c.supply(piece,bytes[offset..offset+piece.limit])
+    }
+    assert c.status(retry)==.Ready
+    let refined = c.take(retry)?
+    assert std.bytes.eq(refined.view_of(),bytes[60..68]) && c.reserved()==0
+    let bad = try { let _ = read_mips(json.view_of(),digest(bytes))?; false }
+        catch { bloodshot.Error { .. }=>true }
+    assert bad
+    m.schema = 2
+    let unknown = try { let _ = mip_catalog(m,100,4)?; false }
+        catch { bloodshot.Error { .. }=>true,_=>false }
+    assert unknown
+}
+
+/// Verify a caller-owned complete level before upload. Catalog users
+/// already get this check in supply() and may take ready bytes directly.
+pub fn verify_mip(m:MipIndex,level:u64,bytes:[u8]) -> MipSpan fails { bloodshot.Error } {
+    let span = mip_span(m,level)?
+    if bytes.len!=span.bytes || digest(bytes)!=m.hashes[level] {
+        fail bloodshot.Error { kind:.Verify,detail:"mip index: incomplete or corrupt level" }
+    }
+    span
+}
+
+test "mip interpretation and odd chain round trip reject malformed metadata" {
+    let chain = [42u8;32]
+    for fmt in ["srgb-straight","linear-straight","xyz-normal"] {
+        let json = encode_mips(5,1,fmt,0,chain)?
+        let m = read_mips(json.view_of(),digest(json.view_of()))?
+        assert m.encoding==fmt
+        let last = verify_mip(m,2,chain[28..32])?
+        assert last.width==1 && last.height==1 && last.offset==28
+        let short = try { let _ = verify_mip(m,1,chain[20..27])?; false }
+            catch { bloodshot.Error { .. }=>true }
+        assert short
+    }
+    let wrong = try { let _ = encode_mips(5,1,"xyz-normal",128,chain)?; false }
+        catch { bloodshot.Error { .. }=>true }
+    assert wrong
+    let invalid = try { let _ = encode_mips(5,1,"linear-cutout",0,chain)?; false }
+        catch { bloodshot.Error { .. }=>true }
+    assert invalid
+}
