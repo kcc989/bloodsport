@@ -1221,6 +1221,50 @@ Native includes baking one mesh per batch. Chromium reuses an adopted mesh.
 The batch excludes physics and repeats the same short request, so it
 measures the recovery query path in isolation from the moving-gate trial.
 
+## Obstructed retreat
+
+Run `python3 examples/lockgate/retreat.py` after the Lockgate build.
+A second kinematic box moves from Z 3 to Z 5 at X 13.58 while the dynamic
+capsule brakes for the front gate. At tick 40 the capsule stops at X 14.18,
+its corridor retired. The front gate continues along Z at 4 units/s, clear
+of the retreat footprint in X. The rear box stops in the direct return path.
+Optional side panels close either side. The floor, gravity and 20 ms ticks
+with four Rapier substeps remain active.
+
+The application passes up to eight ordered lateral offsets and a budget of
+up to 24 capsule casts. Zero requests a straight retreat. Any other offset
+requests a lateral move, a reverse move to X 13 and a lateral return to
+Z 5. Each leg takes 60 ticks with bounded acceleration from rest to rest.
+Each cast covers an entire segment against the stationary rear box and
+panels. This works because motion along each axis is monotone and those
+obstacles remain stationary through the forecast. Moving or rotating them
+during a leg would require new predictions and collision checks.
+
+| Result | Meaning |
+|---|---|
+| 1 Selected | The first fully tested clear option in caller order |
+| 2 UnableToRecover | Every submitted option had a confirmed obstruction |
+| 3 InsufficientForecast | No clear option found and at least one trajectory extended beyond known poses |
+| 4 BudgetExhausted | Too few remaining casts to check the next complete trajectory |
+
+Backend errors fail the call separately. The last three outcomes leave the
+body stopped and the passage unacknowledged. They make no global claim
+about unsubmitted routes. Only an explicit test override drives a rejected
+straight retreat. A successful return retracts the panels, releases the rear
+box and waits 60 ticks before requesting a fresh journey. The body crosses
+in 202 more ticks. No step resets its pose.
+
+The Linux replay matched Chromium within 0.001 for all 14 measurements in
+11 cases with five exact repeats per backend. Four detours needed 3–6 casts
+and finished without obstacle contact in 482 ticks including braking. Six
+other cases stayed stopped at tick 40, two per non-success outcome. The
+forced straight retreat hit the rear box at tick 59. Median whole-run times
+across successful cases ranged from 21.45 to 37.41 ms native and 21.3 to
+32.4 ms Chromium. Closing both sides rejected all three options in five
+casts and took 4.69 ms native and 1.3 ms Chromium. Native includes mesh
+baking and Chromium reuses the adopted mesh. Timings include physics and
+therefore depend heavily on how long the trial runs.
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.

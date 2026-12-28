@@ -545,3 +545,30 @@ pub fn SpeedLimits.stop_distance(l:SpeedLimits,current:f32,dt:f32,budget:u32) ->
     }
     .None
 }
+
+/// Symmetric signed translation from rest to rest over two equal ramps.
+/// Sample once per tick before stepping. Each leg includes a final zero.
+@derive(Copy)
+pub struct RestLeg {
+    priv increment:f32
+    priv ramp:u32
+}
+
+pub fn SpeedLimits.rest_leg(l:SpeedLimits,distance:f32,dt:f32,ramp:u32) -> Option<RestLeg> {
+    if ramp==0 || ramp>0x7fffffff || !std.f32.is_finite(distance) ||
+        l.advance(0.0,0.0,dt) is .None {return .None}
+    // The two ramps have integer weights 1..N and N-1..0, summing to N².
+    let n=ramp.to_f64()
+    let dv=distance.to_f64()/(dt.to_f64()*n*n)
+    let magnitude=dv.abs()
+    if magnitude*n>l.speed.to_f64() || magnitude>l.acceleration.to_f64()*dt.to_f64() {return .None}
+    let increment=dv.to_f32()
+    if distance!=0.0 && increment==0.0 {return .None}
+    .Some(RestLeg {increment,ramp})
+}
+
+pub fn RestLeg.velocity(leg:RestLeg,tick:u32) -> Option<f32> {
+    if tick>=2*leg.ramp {return .None}
+    let weight=if tick<leg.ramp {tick+1} else {2*leg.ramp-tick-1}
+    .Some(leg.increment*weight.to_f32())
+}
