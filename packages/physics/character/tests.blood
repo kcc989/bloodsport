@@ -171,3 +171,40 @@ test "sole probes follow global up on a non-Y plane and sample heightfield gradi
         assert std.f32.abs(terrain[0].get()?.height-terrain[1].get()?.height-0.5)<0.001 && w.close()
     }
 }
+
+test "bounded snap is explicit, updates all travel fields and rejects upward motion" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:-0.6 },shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:2.0 } } }).get()?
+        let shape = physics.Capsule { radius:0.25,half_segment:0.75,snap:0.9 }
+        let state = State { center:physics.Vector { y:1.01 } }
+        for limit in [0.0f32,0.3,0.39] {
+            let miss = advance(w,shape.clone(),state.clone(),Intent { snap_limit:.Some(limit) },0.1,0.7).get()?
+            assert miss.support==.Airborne && miss.snapped==0.0 && miss.next.center.y==1.01
+        }
+        let input = Intent { snap_limit:.Some(0.41) }
+        let hit = advance(w,shape.clone(),state.clone(),input.clone(),0.1,0.7).get()?
+        assert hit.support==.Walkable && hit.movement.grounded && std.f32.abs(hit.snapped-0.4)<0.001
+        assert std.f32.abs(hit.next.center.y-0.61)<0.001 && std.f32.abs(hit.actual_velocity.y+4.0)<0.01
+        assert std.f32.abs(hit.residual.y-hit.snapped)<0.0001 && hit.next.velocity.y==0.0
+        assert advance(w,shape.clone(),state.clone(),input.clone(),0.1,0.3) is .None
+        state.velocity.y=1.0
+        let rising = advance(w,shape,state,input,0.1,0.7).get()?
+        assert rising.snapped==0.0 && rising.support==.Airborne && w.frame()==0 && w.close()
+    }
+}
+
+test "ground attachment ignores sensors and refuses a steep first hit" {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let slope = w.add(physics.Description { motion:.Fixed,shape:.Heightfield { rows:2,columns:2,heights:[0.0,2.0,0.0,2.0],scale:physics.Vector { x:4.0,y:1.0,z:4.0 } } }).get()?
+        let shape = physics.Capsule { radius:0.25,half_segment:0.75,climb_angle:0.2 }
+        let p = State { center:physics.Vector { x:0.3,y:2.6,z:0.4 } }
+        let input = Intent { snap_limit:.Some(0.65) }
+        let f = advance(w,shape.clone(),p.clone(),input.clone(),0.1,0.8).get()?
+        assert f.snapped==0.0 && !f.probe.get()?.walkable && w.remove(slope)
+        let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:1.2 },sensor:true,shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:2.0 } } }).get()?
+        let miss = advance(w,shape,p,input,0.1,0.8).get()?
+        assert miss.snapped==0.0 && miss.probe is .None && miss.support==.Airborne && w.close()
+    }
+}
