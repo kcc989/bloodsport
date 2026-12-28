@@ -50,10 +50,10 @@ class ReportTest(unittest.TestCase):
         for r in runs:
             del r["p95_ranges"]
         self.assertEqual(len(runs), 5)
-        self.assertEqual(combine(runs)["p95_ranges"], data["p95_ranges"])
+        self.assertEqual(combine(runs, modes=data['p95_ranges'])["p95_ranges"], data["p95_ranges"])
         runs[3]["final_sha256"] = "changed"
         with self.assertRaisesRegex(ValueError, "final state"):
-            combine(runs)
+            combine(runs, modes=data["p95_ranges"])
 
     def test_backend_and_measurements(self):
         with self.assertRaisesRegex(ValueError, "non-Apple"):

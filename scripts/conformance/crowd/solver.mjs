@@ -1,5 +1,8 @@
 // Every client has separate Blood and solver memories. Count the actual
 // imports used by the application and export trusted save bytes after timing.
+export const modes = ["scalar","spatial","bulk","vectors"];
+export const crossings = [201,152,52,126];
+
 export function bridge(solver) {
   const env = {};
   let calls = 0;

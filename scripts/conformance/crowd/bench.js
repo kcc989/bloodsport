@@ -1,4 +1,4 @@
-import {bridge,reader} from "./solver.mjs";
+import {bridge,reader,modes} from "./solver.mjs";
 import {litTarget} from "./lit.js";
 
 const canvas = document.querySelector("canvas"), status = document.querySelector("output");
@@ -78,7 +78,7 @@ async function main() {
   requireValue(Number.isInteger(count) && count >= 3 && count <= 1100, "frames must be 3–1100");
   const quality = params.get("quality") ?? "reference", mode = params.get("mode") ?? "scalar";
   const profiles = JSON.parse(new TextDecoder().decode(await load("profiles.json")));
-  requireValue(Object.hasOwn(profiles,quality) && ["scalar","spatial","bulk"].includes(mode), "unsupported preset");
+  requireValue(Object.hasOwn(profiles,quality) && modes.includes(mode), "unsupported preset");
   const {width,height,shadow} = profiles[quality];
   document.querySelector("p").textContent = "50 dynamic bodies · 41 joints each · 60 Hz simulation · "+
     width+" × "+height+" · "+shadow+"² shadows · "+mode;
@@ -121,7 +121,7 @@ async function main() {
       nv,50,ni,4,{joints:nj,bind:block(bind,nv*48),shadowSize:shadow,
         atlas:{width:1024,height:1024,rgba:await load("knight.rgba")}});
     meterData = meter(device);
-    const sample = reader(host,app,state,travel,["scalar","spatial","bulk"].indexOf(mode));
+    const sample = reader(host,app,state,travel,modes.indexOf(mode));
     const samples = [];
     const captures = [];
     for (let tick = 0; tick < warmup + count + 1; tick++) {
