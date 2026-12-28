@@ -5,7 +5,7 @@ $ErrorActionPreference = "Stop"
 $exe = (Resolve-Path -LiteralPath $Probe).Path
 if ($Desktop) {
     $bin = Split-Path -Parent $exe
-    foreach ($name in @("present.exe","SDL2.dll","wgpu_native.dll")) {
+    foreach ($name in @("present.exe","SDL2.dll")) {
         $path = Join-Path $bin $name
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) {
             throw "Missing x64 desktop dependency $path"
