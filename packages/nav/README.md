@@ -248,3 +248,19 @@ and detour activity. One Linux release run peaked at 280 of 1,024 lines,
 with extra turns on all 100 blocked frames. The 480 Blood steps averaged
 89 µs including edge extraction, 16 routes, steering and contact response.
 Rendering and topology changes are outside the timer.
+
+### Local surface movement
+
+Call `mesh.slide(filter,start,proposed,mut out)` after choosing a short
+movement step. On Found(1), out[0] is the constrained XYZ position.
+Detour moveAlongSurface searches connected polygons from the projected
+start, respecting the flag masks. closestPointOnPoly samples the reached
+polygon for height. Filter radius limits start projection only. Narrow
+it to avoid snapping the start to a nearby layer. Off-mesh transitions
+remain a separate application decision.
+
+This query fits local adjustments. Its visited polygon budget is 64.
+Long moves can stop short and travel around obstacles within Detour's
+search neighborhood. Use route queries to choose destinations and physics
+for continuous collision. Replan when an obstacle retires a handle.
+A stale mesh returns Closed without touching the output buffer.

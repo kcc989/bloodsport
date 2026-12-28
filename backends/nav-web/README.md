@@ -228,3 +228,9 @@ enabled and strip cost 20. The ground produced 82 edges, 10 arrivals and
 0.254 ms per step. The ramp produced 50 edges, 24 arrivals and 0.142 ms
 per step. Goals reverse on arrival. All 11,520 requests returned routes.
 Timing includes canvas command submission and excludes display refresh.
+
+Mesh.slide accepts two XYZ triples and writes a single constrained XYZ.
+It shares native slide semantics and the 64-polygon visited budget. The
+Crossings viewer submits the old and proposed positions after steering,
+then accepts the result on the final reachable polygon. The browser
+binding allocates temporary WebIDL storage for the visited list.

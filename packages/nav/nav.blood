@@ -18,6 +18,7 @@ pub struct Grid {
 pub const MAX_SIDE: u32 = 64
 
 pub extern service Detour {
+    fn slide(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, mut out: [Position]) -> i32 = "bs_detour_slide"
     fn debug(key: u64, include_mask: u16, exclude_mask: u16, mut out: [DebugLine]) -> i32 = "bs_detour_debug"
     fn surfaces(config: Bake, xyz: [f32], indices: [u32], links: [Link], surfaces: [Surface]) -> u64 = "bs_detour_surfaces"
     fn detail(key: u64, include_mask: u16, exclude_mask: u16, radius: f32, start: Position, goal: Position, crossings: i32, costs: [f32], mut out: [Corner]) -> i32 = "bs_detour_detail"
@@ -241,4 +242,10 @@ pub fn debug_route(points: [Position], tag: u32, mut out: [DebugLine]) -> Path {
     if out.len() < n { return .BufferTooSmall }
     for i in 0..n { out[i] = DebugLine { a:points[i], b:points[i+1], kind:2, tag } }
     .Found(n)
+}
+
+/// Constrain a short proposed XZ move to reachable ground, sampling height
+/// on the final polygon. Radius controls start projection only.
+pub fn Mesh.slide(m: Mesh, f: Filter, start: Position, goal: Position, mut out: [Position]) -> Path needs { Detour } {
+    result_of(Detour.slide(m.key,f.include_flags,f.exclude_flags,f.radius,start,goal,mut out))
 }
