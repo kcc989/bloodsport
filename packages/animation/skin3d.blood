@@ -31,7 +31,26 @@ priv fn sample_key(asset: bloodshot.SkinAsset, id: u64, seconds: f32)
     }
     let a = track.keys[low]
     let b = track.keys[high]
-    if track.step { return a }
+    if track.step || seconds == a.time { return a }
+    if track.slopes.len() != 0 {
+        if track.slopes.len() != n { fail SkinError.Track }
+        let left = [a.value.x,a.value.y,a.value.z,a.w]
+        let right = [b.value.x,b.value.y,b.value.z,b.w]
+        let result = [0.0f32;4]
+        let width = if track.rotation { 4u64 } else { 3u64 }
+        for k in 0..width {
+            result[k] = bloodshot.skin_hermite(seconds,a.time,b.time,left[k],right[k],
+                track.slopes[low].outgoing[k],track.slopes[high].incoming[k])
+            if !std.f32.is_finite(result[k]) { fail SkinError.Track }
+        }
+        let v = bloodshot.v3(result[0],result[1],result[2])
+        if !track.rotation { return bloodshot.SkinKey { time: seconds, value: v } }
+        // Cubic rotations interpolate signed XYZW components. No hemisphere flip.
+        let norm = v.dot(v)+result[3]*result[3]
+        if !std.f32.is_finite(norm) || norm <= 1.0e-20 { fail SkinError.Track }
+        let inv = 1.0f32/std.f32.sqrt(norm)
+        return bloodshot.SkinKey { time: seconds, value: v.mul(inv), w: result[3]*inv }
+    }
     let t = (seconds-a.time)/(b.time-a.time)
     if track.rotation {
         let q = quat(a).slerp(quat(b), t)
