@@ -11,6 +11,9 @@ static int test_display_mode(int index, SDL_DisplayMode *out) {
     if (no_mode) { out->w = 999; return -1; }
     return SDL_GetCurrentDisplayMode(index,out);
 }
+static uint64_t fake_time;
+static uint64_t ticks(void) { return fake_time ? fake_time : SDL_GetTicks64(); }
+#define SDL_GetTicks64 ticks
 #define SDL_GetCurrentDisplayMode test_display_mode
 #define SDL_GetKeyboardFocus focus
 #define SDL_SetRelativeMouseMode relative
@@ -52,6 +55,13 @@ int main(void) {
         uint32_t a = bs_window_open(100, 100), b = bs_window_open(200, 200);
         int32_t words[12];
         assert(a && b);
+        fake_time = 900;
+        assert(bs_window_now_ns()==900000000);
+        fake_time = 800;
+        assert(bs_window_now_ns()==900000000);
+        fake_time = 901;
+        assert(bs_window_now_ns()==901000000);
+        fake_time = 0;
         while (bs_window_poll_any(words, 6)) {}
         focused = bs_window_borrow(a);
         no_mode = 1;
