@@ -148,6 +148,55 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     assert page.locator("#graph").input_value()=="Custom" and current()==before
     page.select_option("#model","CesiumMan")
     assert max(abs(x-y) for x,y in zip(current(),eased["CesiumMan"],strict=True))<1e-5
+    # Author a masked blend, then round-trip it via the public graph loader.
+    page.select_option("#model","Run")
+    page.select_option("#graph","Blend")
+    slider("weight",100,"change")
+    slider("frame",32,"input")
+    for node,amount in [(6,100),(7,0),(15,50)]:
+        page.select_option("#node",str(node))
+        slider("influence",amount,"input")
+        page.click("#apply")
+        assert page.locator("#message").inner_text()=="Compiled local mask"
+    masked = current()
+    with page.expect_download() as download:
+        page.click("#saveGraph")
+    graph = download.value.path().read_bytes()
+    manifest = json.loads(graph)
+    assert manifest==json.loads(Path(__file__).with_name("fox-mask.json").read_text())
+    page.screenshot(path=Path(sys.argv[1]).with_name("mask.png"))
+    page.click("#inherit")
+    assert current()!=masked
+    upload(graph)
+    page.get_by_text("Loaded local graph").wait_for()
+    assert current()==masked
+    page.select_option("#model","Walk")
+    assert page.locator("#graph").input_value()=="Custom"
+    page.select_option("#model","CesiumMan")
+    assert page.locator("#graph").input_value()=="Blend"
+    upload(graph)
+    page.get_by_text("Invalid graph",exact=False).wait_for()
+    assert current()==expected["CesiumMan"]
+    page.select_option("#model","Run")
+    page.select_option("#graph","Custom")
+    assert current()==masked
+    for bad_rules in [manifest["rules"]*2,[{"node":26,"row":0,"weight":1}],
+                      [{"node":0,"row":1,"weight":1}],[{"node":0,"row":0,"weight":1.01}]]:
+        invalid = json.dumps(dict(manifest,rules=bad_rules)).encode()
+        assert evaluate(invalid)==0
+    assert evaluate(graph)==duration
+    # Compare native GLB and browser external-buffer sampling at the same weight.
+    slider("weight",50,"change")
+    assert max(abs(x-y) for x,y in zip(current(),other,strict=True))<1e-5
+    # All excluded root branches stay at the first pose. The right hand and
+    # tail tip move. This distinguishes real masks from display-only coloring.
+    for j in [3,4,5,18,19,20,21,22,23,24,25]:
+        for f in range(61):
+            at=(26*f+j)*4
+            assert masked[at:at+3]==masked[4*j:4*j+3]
+    for j in [11,17]:
+        assert any(abs(masked[(26*f+j)*4+k]-masked[4*j+k])>.01 for f in range(61) for k in range(3))
+    print("Verified subtree overrides, exclusions, rig binding and graph round trip")
     print("Verified external skin parity", list(expected))
     assert not errors,errors
     browser.close()

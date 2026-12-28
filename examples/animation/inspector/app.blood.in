@@ -3,10 +3,18 @@ namespace pose_view
 @derive(std.Json)
 priv struct Program { schema:u32, ops:Vec<animation.PoseOp> }
 
-priv fn bake(graph:[animation.PoseOp], data:[u8], bin:[u8], external:bool, index:u32, weight:f32, mut rows:[f32]) -> f32
+@derive(std.Json)
+priv struct MaskedProgram {
+    schema:u32
+    ops:Vec<animation.PoseOp>
+    rig:u32
+    rules:Vec<animation.MaskRule>
+}
+
+priv fn bake(graph:[animation.PoseOp], rules:[animation.MaskRule], data:[u8], bin:[u8], external:bool, index:u32, weight:f32, mut rows:[f32]) -> f32
     fails { bloodshot.Error,animation.SkinError } {
     let layout = animation.pose_layout(graph,2)?
-    if layout.scratch > 18 || layout.parameters != 1 || layout.mask_rows != 0 { return 0.0 }
+    if layout.scratch > 18 || layout.parameters != 1 || layout.mask_rows > 4 || rules.len>64 { return 0.0 }
     let n = if index < 2 { 22u64 } else { 26u64 }
     if index > 4 || rows.len != 61*n*4 { return 0.0 }
     let mesh = if index == 0 { 2u64 } else { 1u64 }
@@ -22,11 +30,14 @@ priv fn bake(graph:[animation.PoseOp], data:[u8], bin:[u8], external:bool, index
     let scratch = [empty;18]
     let world = [bloodshot.Transform3D {};26]
     let palette = [bloodshot.Transform3D {};24]
+    let masks = [0.0f32;104]
+    let size = n*layout.mask_rows
     let before = std.perf.heap_allocs()
+    animation.compile_masks(asset,rules,mut masks[0..size])?
     animation.sample_locals(asset,0.0,mut bank[0..n])?
     for i in 0u64..61u64 {
         animation.sample_locals(asset,duration*(i.to_f32()/60.0),mut bank[n..2*n])?
-        animation.pose_graph(graph,bank[0..2*n],[weight],[],mut scratch,mut pose[0..n])?
+        animation.pose_graph(graph,bank[0..2*n],[weight],masks[0..size],mut scratch,mut pose[0..n])?
         animation.pose_skin(asset,pose,mut world,mut palette)?
         for j in 0u64..n {
             let offset = (i*n+j)*4
@@ -44,7 +55,7 @@ priv fn bake(graph:[animation.PoseOp], data:[u8], bin:[u8], external:bool, index
 
 @export("sample_graph")
 pub fn sample_graph(data:[u8], index:u32, weight:f32, mut rows:[f32]) -> f32 {
-    try { bake([animation.PoseOp { base:0,layer:1,parameter:0 }],data,[],false,index,weight,mut rows)? } catch { _ => 0.0f32 }
+    try { bake([animation.PoseOp { base:0,layer:1,parameter:0 }],[],data,[],false,index,weight,mut rows)? } catch { _ => 0.0f32 }
 }
 
 priv fn edit(mut pairs:[u32], count:u32, frame:u32, id:u32, erase:u32) -> u32 fails { animation.SkinError } {
@@ -70,7 +81,7 @@ pub fn edit_events(mut pairs:[u32], count:u32, frame:u32, id:u32, erase:u32) -> 
 
 @export("sample_external")
 pub fn sample_external(json:[u8], bin:[u8], index:u32, weight:f32, mut rows:[f32]) -> f32 {
-    try { bake([animation.PoseOp { base:0,layer:1,parameter:0 }],json,bin,true,index,weight,mut rows)? } catch { _ => 0.0f32 }
+    try { bake([animation.PoseOp { base:0,layer:1,parameter:0 }],[],json,bin,true,index,weight,mut rows)? } catch { _ => 0.0f32 }
 }
 
 /// Application-owned JSON. Both GLB and explicitly supplied BIN are local.
@@ -78,6 +89,17 @@ pub fn sample_external(json:[u8], bin:[u8], index:u32, weight:f32, mut rows:[f32
 pub fn sample_program(program:[u8], data:[u8], bin:[u8], index:u32, weight:f32, mut rows:[f32]) -> f32 {
     if program.len == 0 || program.len > 4096 { return 0.0 }
     let doc = try { std.json.decode_bytes<Program>(program)? } catch { _ => return 0.0 }
+    if doc.schema==2 {
+        let m = try { std.json.decode_bytes<MaskedProgram>(program)? } catch { _ => return 0.0 }
+        let rig = if index<2 { index } else { 2u32 }
+        if m.rig!=rig { return 0.0 }
+        let masked = false
+        for op in m.ops.view_of() { if op.mask is .Some(_) { masked = true } }
+        if !masked { return 0.0 }
+        return try { bake(m.ops.view_of(),m.rules.view_of(),data,bin,bin.len>0,index,weight,mut rows)? }
+            catch { _ => 0.0f32 }
+    }
     if doc.schema != 1 { return 0.0 }
-    try { bake(doc.ops.view_of(),data,bin,bin.len>0,index,weight,mut rows)? } catch { _ => 0.0f32 }
+    for op in doc.ops.view_of() { if op.mask is .Some(_) { return 0.0 } }
+    try { bake(doc.ops.view_of(),[],data,bin,bin.len>0,index,weight,mut rows)? } catch { _ => 0.0f32 }
 }

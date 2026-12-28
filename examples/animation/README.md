@@ -426,11 +426,30 @@ into slot 3. This squares the translation weight. Rotations use the
 existing quaternion blend at each operation.
 
 **Load graph** reads local JSON with no upload. Start with either example.
-The inspector accepts schema 1 and one to sixteen `PoseOp` entries
-in `ops`, up to 4,096 bytes total. Use parameter 0 and a null mask.
+The inspector accepts one to sixteen `PoseOp` entries in `ops`, up to
+4,096 bytes total. Use parameter 0. Schema 1 requires a null mask.
 A null reference selects blending. An earlier reference slot selects
 an additive difference. Future slots and cycles are rejected. An invalid
 file leaves the previous graph active. Custom selection lasts until reload.
+
+For a local blend mask, choose a node and percentage, then **Set subtree**.
+The first edit assigns row 0 to the last operation. **Inherit** removes
+an override. The nearest explicit ancestor wins, with zero outside all
+selected subtrees. A zero-weight joint can still move in world space
+when a parent moves. **Save graph** exports the graph and its rules.
+Try **Load graph** with [fox-mask.json](inspector/fox-mask.json) on Fox
+Run. The forelegs blend at full strength, the tail at half strength
+and the hind legs stay in their initial pose.
+
+![Fox Run with nested local weight overrides](inspector/mask.png)
+
+Schema 2 adds `rig` (0 CesiumMan, 1 RiggedFigure, 2 Fox) and up to 64
+`rules` of the form `{"row":0,"node":15,"weight":0.5}`. These IDs refer
+to the pinned fixtures. At least one operation must reference a mask.
+Set operation mask indices in JSON to use up to four rows. The editor
+shows the selected row, marking explicit overrides with an asterisk.
+Run `examples/animation/inspector.sh --installed` to audit and test the
+packaged SDK, including native and browser graph replay.
 
 Applications can derive `std.Json` for their own documents containing
 `Vec<animation.PoseOp>`. At import, call
@@ -438,7 +457,10 @@ Applications can derive `std.Json` for their own documents containing
 `scratch`, `parameters` and `mask_rows` against application budgets.
 Scratch counts LocalPose elements, independent of skeleton size. Each
 mask row has one f32 per node. Check multiplication against capacity
-before allocating the flat bank. The runtime evaluator also checks
+before allocating the flat bank. Use `animation.compile_masks` to fill it
+once per graph or rig change, then pass it to `animation.pose_graph`.
+The compiler uses caller storage and rejects duplicate row/node pairs,
+invalid topology and weights outside [0,1]. Discard the bank on error. The runtime evaluator also checks
 indices, weights and mask values. The two-source and single-parameter
 limits belong to this example.
 

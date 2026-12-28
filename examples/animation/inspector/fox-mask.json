@@ -1,0 +1,12 @@
+{
+  "schema": 2,
+  "rig": 2,
+  "ops": [
+    {"base": 0, "layer": 1, "reference": null, "parameter": 0, "mask": 0}
+  ],
+  "rules": [
+    {"row": 0, "node": 6, "weight": 1},
+    {"row": 0, "node": 7, "weight": 0},
+    {"row": 0, "node": 15, "weight": 0.5}
+  ]
+}

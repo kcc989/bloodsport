@@ -1,0 +1,79 @@
+namespace animation
+
+/// Weight at a subtree root in one mask bank row. Descendants inherit the
+/// nearest explicit ancestor. Unspecified roots get zero.
+@derive(Copy,std.Json)
+pub struct MaskRule {
+    pub row:u64
+    pub node:u64
+    pub weight:f32
+}
+
+/// Compile once when a graph changes. Size out to pose_layout.mask_rows
+/// times the node count. Input order is immaterial. Discard out on failure.
+@budget(max_heap_allocs: 0)
+pub fn compile_masks(asset:bloodshot.SkinAsset, rules:[MaskRule], mut out:[f32]) fails { SkinError } {
+    let n = asset.nodes.len()
+    if n==0 || asset.order.len()!=n { fail SkinError.Hierarchy }
+    if out.len%n!=0 { fail SkinError.Output }
+    if out.len==0 {
+        if rules.len!=0 { fail SkinError.Output }
+        return
+    }
+    // Use the first row temporarily to verify every parent precedes its
+    // children, including nodes with an explicit override.
+    for i in 0..n { out[i] = -1.0 }
+    for i in asset.order {
+        if i>=n || out[i]>=0.0 { fail SkinError.Hierarchy }
+        if asset.nodes[i].parent is .Some(p) {
+            if p>=n || out[p]<0.0 { fail SkinError.Hierarchy }
+        }
+        out[i] = 0.0
+    }
+    let count = out.len/n
+    for i in 0..out.len { out[i] = -1.0 }
+    for rule in rules {
+        if rule.row>=count { fail SkinError.Output }
+        if rule.node>=n { fail SkinError.Hierarchy }
+        if !(rule.weight>=0.0 && rule.weight<=1.0) { fail SkinError.Influence }
+        let i = rule.row*n+rule.node
+        if out[i]>=0.0 { fail SkinError.Track }
+        out[i] = rule.weight
+    }
+    for i in asset.order {
+        for row in 0..count {
+            let at = row*n+i
+            let inherited = 0.0f32
+            if asset.nodes[i].parent is .Some(parent) {
+                inherited = out[row*n+parent]
+            }
+            if out[at]<0.0 { out[at] = inherited }
+        }
+    }
+}
+
+test "two independent mask rows, nested exclusions, overrides and invalid weights" {
+    let node = bloodshot.SkinNode { local:bloodshot.Transform3D {} }
+    let child = node
+    child.parent = .Some(2)
+    let leaf = node
+    leaf.parent = .Some(0)
+    let rig = bloodshot.SkinAsset {
+        mesh:bloodshot.Mesh3D {}, order:[2,0,1,3], tangents:[], influences:[], tracks:[]
+        joints:[bloodshot.SkinJoint { node:1 }],nodes:[child,leaf,node,node]
+    }
+    let a = MaskRule { row:0,node:2,weight:0.75 }
+    let b = MaskRule { row:0,node:1,weight:0.0 }
+    let c = MaskRule { row:1,node:0,weight:0.5 }
+    let out = [1.0f32;8]
+    compile_masks(rig,[b,c,a],mut out)?
+    assert out[0]==0.75 && out[1]==0.0 && out[2]==0.75 && out[3]==0.0
+    assert out[4]==0.5 && out[5]==0.5 && out[6]==0.0 && out[7]==0.0
+    let duplicate = try { compile_masks(rig,[a,b,a],mut out)?; false } catch { SkinError.Track=>true,_=>false }
+    assert duplicate
+    let short = try { compile_masks(rig,[c],mut out[0..4])?; false } catch { SkinError.Output=>true,_=>false }
+    assert short
+    c.weight = std.f32.from_bits(0x7fc00000)
+    let bad = try { compile_masks(rig,[c],mut out)?; false } catch { SkinError.Influence=>true,_=>false }
+    assert bad
+}

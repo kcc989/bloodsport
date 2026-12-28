@@ -17,6 +17,9 @@ article{padding:0;justify-content:space-between}b,output{color:#66e1c6;font-vari
 hr{width:100%;border:0;border-top:1px solid #325162;margin:12px 0}
 #list{overflow:auto;flex:1;margin-top:10px}#list article{padding:3px}#list button{font-size:14px}
 #status{color:#ffbe68}footer{font-size:13px;margin-top:16px}#time{width:175px}
+#node{width:220px}#row{width:105px}#strength{width:55px;text-align:right}
+#mask article{margin-top:6px}#mask button,#mask select{font-size:14px}
+#inherit:disabled{opacity:.5}#summary{margin:6px 0}#saveGraph{color:#66e1c6}
 </style>
 <header><h1>Pose inspector</h1><select id="model"><option>CesiumMan</option><option>RiggedFigure</option><option value="Survey">Fox · Survey</option><option value="Walk">Fox · Walk</option><option value="Run">Fox · Run</option></select></header>
 <main>
@@ -28,6 +31,11 @@ hr{width:100%;border:0;border-top:1px solid #325162;margin:12px 0}
 <article><span>0 · First pose</span><span>1 · Clip sample</span><b id="result"></b></article>
 <p id="summary">22 nodes · 19 joints · 61 samples</p>
 <article>Weight <input id="weight" aria-label="Blend weight" type="range" value="100"><output id="mix"></output></article>
+<div id="mask">
+<article><select id="node" aria-label="Subtree root"></select><select id="row" aria-label="Mask row"></select></article>
+<article><input id="influence" type="range" aria-label="Subtree influence"><output id="strength"></output><button id="apply">Set subtree</button></article>
+<article><small id="ruleCount"></small><button id="inherit">Inherit</button><button id="saveGraph">Save graph</button></article>
+</div>
 <hr>
 <h2>Clip events</h2>
 <article><label>ID <input type="number" id="id" value="1" min="0" max="4294967295"></label><button id="add">Add at cursor</button></article>
