@@ -656,6 +656,53 @@ most the sum of the other two. Undo with `clear_extra_mass`. Use
 `impulse_at` for a world-space impulse at a world-space point, or
 `apply_torque_impulse` for angular impulse in N·m·s.
 
+### Change one collider's mass
+
+Use `w.collider_mass(collider)` for an individual contribution in kg.
+A massless probe returns `.Some(0.0)`. An expired handle returns `.None`.
+For a dynamic body, change either the primary or a child in place.
+
+```blood
+let primary = w.collider_at(body,0).get()?
+if !w.set_collider_mass(primary,.Kilograms { value:2.0 }) { return false }
+if !w.set_collider_mass(payload,.Density { value:600.0 }) { return false }
+let updated = w.mass_properties(body).get()?
+```
+
+Each call accepts [1e-6, 1e6] kg or kg/m³. Zero density remains available
+when creating child probes. Invalid amounts, stale or foreign handles and
+non-dynamic owners return false before mutation. Success wakes the owner
+and recomputes mass, center and inertia from all colliders plus any extra
+mass. A subsequent impulse uses the new properties immediately. Rapier
+retains the collider handle, groups, active contact rules and geometry.
+Geometry shared with another collider is unaffected.
+
+The body origin, orientation, COM velocity and angular velocity stay
+unchanged at the edit. The world COM can shift. Linear momentum, angular
+momentum, kinetic energy and velocity at a particular world point can
+therefore change. Apply any compensating impulses explicitly. Recompute
+forces that depend on the lever arm. A previous torque stays accumulated.
+Save the new mass configuration in your application when recreating
+from descriptions. Solver checkpoints retain it.
+
+[The ballast example](../../examples/physics/ballast.blood) uses two
+1 m cubes 2 m apart. With 2 kg and 6 kg the local COM is at x = 1.5 m
+and the moment about z is 22/3 kg·m². Before stepping, impulses of 8 N·s
+and 22/3 N·m·s produce changes of 1 m/s and 1 rad/s. A sensor pair keeps
+its original key through the edit and ends on body removal.
+
+Run `examples/physics/verify.sh --web` followed by
+`CHROMIUM=/usr/bin/chromium python3 examples/physics/browser_test.py`.
+The [driver](../../examples/physics/ballast.py) compares 256 alternating
+1 kg and 6 kg edits with removing and reattaching the shared child.
+Both paths include world setup, handle checks, a 120 Hz step per edit
+and cleanup. It reports medians over 12 measured runs per path after
+two warmups. These timings include simulation and host overhead.
+One x86-64 Linux run measured 0.72 ms in place versus 1.03 ms rebuilt
+for 256 edits. Chromium measured 1.10 ms versus 1.75 ms on the same host.
+Treat them as fixture observations. Recomputing mass scales with the
+number and complexity of shapes attached to the edited body.
+
 ### Sustained forces and motion
 
 Use `add_force_at(body, force, point)` with a world-space force in N

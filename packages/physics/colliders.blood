@@ -130,3 +130,17 @@ pub fn World.cached_normal_impulse(w:World,a:Collider,b:Collider) -> Option<f32>
     if !std.f32.is_finite(value) { return .None }
     .Some(value)
 }
+
+/// The individual collider contribution in kilograms, excluding body-level extra mass.
+pub fn World.collider_mass(w:World,c:Collider) -> Option<f32> needs { Solver } {
+    let value = std.f32.from_bits(Solver.child_mass(w.id,c.body.id,c.token))
+    if !std.f32.is_finite(value) { return .None }
+    .Some(value)
+}
+
+/// Change one dynamic collider in place, retaining body pose and COM/angular velocities.
+pub fn World.set_collider_mass(w:World,c:Collider,mass:Mass) -> bool needs { Solver } {
+    let amount = match mass { .Density { value } => value, .Kilograms { value } => value }
+    let fixed = match mass { .Density { .. } => 0u32, .Kilograms { .. } => 1u32 }
+    Solver.set_child_mass(w.id,c.body.id,c.token,amount,fixed)!=0
+}
