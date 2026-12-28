@@ -14,6 +14,8 @@ from threading import Thread
 from adapters import canonical
 from diagnose import digest, write
 import explorer
+import diagnostics
+from portable_build import WASM
 from host_diagnosis import DRIVER
 import parity
 import portable
@@ -25,7 +27,31 @@ WEB_FILES = ("index.html", "controls.js", "host.js", "scene.wasm", "solver.wasm"
 FILES = ("solver.bin", "state.json", "inputs.json", "observations.json")
 
 
+def verify_receipt(build, backend, config):
+    """Check only fixed local paths. A receipt detects drift, not malicious builds."""
+    native = backend == "native"
+    target = platform.machine() + "-linux" if native else WASM
+    path = build / "solver-build.json"
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+            raise ValueError("expected a local solver-build.json")
+        data = json.loads(path.read_bytes())
+        if data["target"] != target or data["kit"] != config["kit"]:
+            raise ValueError("solver-build.json target or source kit differs")
+        for role, name in (("application", "libscene.so" if native else "scene.wasm"),
+                           ("solver", "libbloodsport_rapier.a" if native else "solver.wasm")):
+            path = build / name
+            if (path.is_symlink() or not path.is_file()
+                    or data[role] != dict(name=name, sha256=digest(path))):
+                raise ValueError(f"{name} missing or differs from solver-build.json")
+    except (ValueError, OSError, KeyError, TypeError, RecursionError) as err:
+        raise diagnostics.failure("stale_artifact", f"invalid physics build: {err}",
+                                  backend=backend, artifact=path.name) from err
+
+
 def identity(build, backend, config):
+    if "kit" in config:
+        verify_receipt(build, backend, config)
     paths = ["libscene.so"] if backend == "native" else WEB_FILES
     if (not build.is_dir() or any((build / name).is_symlink() or not (build / name).is_file() for name in paths)
             or backend == "web" and any(p.is_symlink() for p in build.rglob("*"))):

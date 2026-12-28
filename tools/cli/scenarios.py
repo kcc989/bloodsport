@@ -1,5 +1,6 @@
 """Optional application-declared stream contracts and reproducible input cases."""
 import adapters
+import diagnostics
 import hashlib
 import json
 from pathlib import Path
@@ -108,7 +109,9 @@ def check(config, name, trace):
 def summarize(name, trace, checks):
     for row in checks:
         if not row["pass"]:
-            raise ValueError(f"{name}: {row['stream']} mismatch at tick {row['tick']}")
+            message = f"{name}: {row['stream']} mismatch at tick {row['tick']}"
+            raise diagnostics.failure("scenario_failed", message, scenario=name, stream=row["stream"],
+                                      tick=row["tick"], rule=row["rule"])
     return dict(scenario=name, ticks=len(trace["ticks"]), assertions=len(checks),
                 final_state=trace["ticks"][-1]["state_hash"])
 

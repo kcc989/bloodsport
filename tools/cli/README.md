@@ -29,6 +29,52 @@ with one command, filtered observations and optional checkpoint images.
 [Rewind a physics save](REWIND.md) in a fresh Linux process or browser
 and try a different sequence of inputs from the same checkpoint.
 
+## Report failures to an agent
+
+Put `--diagnostics NEW.json` **before** the command. Keep the compiler's
+stdout and stderr alongside it for the complete original messages.
+
+```sh
+cli="$PWD/tools/cli/bloodsport"
+work=$(mktemp -d)
+"$cli" new "$work/app"
+"$cli" --diagnostics "$work/result.json" build --project "$work/app" --target web --output "$work/out"
+cat "$work/result.json"
+# This starter uses native stdio. The report suggests this retry.
+"$cli" build --project "$work/app" --target native --output "$work/out"
+"$work/out/starter"
+```
+
+The sidecar uses `bloodsport.diagnostics.1` (see `describe`). It includes
+`command`, original absolute `project` when selected, numeric `exit`,
+`code`, `details`, optional `message` and an ordered `recovery` list of argv
+arrays. Review suggestions before running them. They can build or run
+local code and assume a trusted checkout, project and unused output names.
+The CLI never executes recovery commands itself. Keep reports local as
+they may contain file paths, probe results or error text.
+
+| Code | How to use the result |
+| --- | --- |
+| `missing_package`, `invalid_kit` | Check requested packages and pack flags. Repack from the intended trusted checkout revision, then create a new app. |
+| `probe_failed`, `missing_file` | Repair the named dependency or file and repeat the probe. |
+| `compiler_failed` | Read the tool, operation and exit status. Fix the original compiler diagnostic, then repeat the checks and the original command. |
+| `unsupported_host`, `unsupported_capability` | Choose a supported target or inspect the app registration. |
+| `invalid_json` | Look at the line and column. A malformed run input also includes its path and a syntax check. |
+| `scenario_failed` | Inspect the stream, assertion rule and tick. Run the named case again after repair. |
+| `invariant_failed` | Read the first failing seed and report. For a saved candidate case, replay before edits and recheck after repair. A successful reproduction still exits 1. A failed reference gets no invented replay case. |
+| `stale_artifact` | For source-kit physics `rewind` and native `seek`, rebuild into a fresh folder and update `--build`. The receipt checks the kit, target and application/solver bytes. It cannot authenticate a build or detect source edits since compilation. |
+
+Success uses `ok`. Other errors may return `invalid_request`,
+`process_failed` or `command_failed`. The sidecar preserves existing exit
+codes, including audit's 2 for invalid requests. It is created exclusively
+after argument parsing and filled when the command finishes. Parsing errors,
+an unavailable report path or a killed process can leave no usable report.
+Use a separate path outside the project, input and output trees.
+
+Run `python3 tools/cli/test_diagnostics.py` with the physics and browser
+toolchains to exercise recovery on all six starters, including deliberate
+compiler errors, native and browser invariant replay and damaged builds.
+
 ## Discover packages and contracts
 
 ```sh

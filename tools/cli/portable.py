@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 import hosts
+import diagnostics
 from portable_build import RUST, SOLVER, WASM, build, verify
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -89,6 +90,8 @@ def doctor(config, folder=None):
     print(json.dumps(dict(ok=ok, tools=checks, platform=platform.system(),
                           runtime="WebGPU browser required, untested" if web else "native")))
     if not ok:
+        diagnostics.note("probe_failed", "Repair failed dependencies and repeat doctor.",
+                         tools={k: v["detail"] for k, v in checks.items() if not v["ok"]})
         raise SystemExit(1)
 
 

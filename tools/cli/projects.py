@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 import adapters
+import diagnostics
 import portable
 import sessions
 import scenarios
@@ -141,7 +142,7 @@ def isolate(folder, tmp):
         if (relative.is_absolute() or relative.as_posix() != name or not relative.parts
                 or any(part.startswith(".") for part in relative.parts)
                 or path.resolve() != path or not path.is_file()):
-            raise ValueError("only regular relative project files can be isolated")
+            raise ValueError(f"only regular relative project files can be isolated: {name}")
         total += path.stat().st_size
         if total > 128 * 1024 * 1024:
             raise ValueError("isolated project exceeds 128 MiB")
@@ -237,19 +238,24 @@ def prepare(args, tmp):
             raise SystemExit(audit.run(args, tmp))
         except (ValueError, TypeError, KeyError, OSError, ImportError, RecursionError,
                 subprocess.SubprocessError) as err:
+            diagnostics.error(err)
             print(f"bloodsport audit: {err}", file=sys.stderr)
             raise SystemExit(2)
     folder = args.project.resolve(strict=True)
     config = registration(folder)
     name = config["name"]
+
+    def unsupported(message):
+        return diagnostics.failure("unsupported_capability", message, protocol=config["protocol"])
+
     if args.command == "seek" and config["protocol"] == portable.PROTOCOL:
         import seek_physics
         return seek_physics.run(args, config)
     if args.command == "seek" and args.build:
-        raise ValueError("--build requires a physics project")
+        raise unsupported("--build requires a physics project")
     if args.command == "seek" and (config["protocol"] != adapters.FORMAT
                                    or "search" not in config or "trace_schema" not in config):
-        raise ValueError("expected registered actions and observations in a v2 project")
+        raise unsupported("expected registered actions and observations in a v2 project")
     if args.command == "describe":
         print(json.dumps(config))
         return
@@ -258,17 +264,17 @@ def prepare(args, tmp):
     web = config["protocol"] == portable.PROTOCOL
     if args.command == "live":
         if not web or "inspector" not in config or "reload" not in config:
-            raise ValueError("expected inspector and reload registrations")
+            raise unsupported("expected inspector and reload registrations")
         import live
         return live.run(args, folder, config, tmp)
     if args.command == "reproduce":
         if not web or "explorer" not in config:
-            raise ValueError("project requires a browser explorer registration")
+            raise unsupported("project requires a browser explorer registration")
         import reproduce
         raise SystemExit(reproduce.run(args, folder, config, tmp))
     if args.command == "explore":
         if not web or "explorer" not in config:
-            raise ValueError("project requires a browser explorer registration")
+            raise unsupported("project requires a browser explorer registration")
         import explorer
         raise SystemExit(explorer.main(args, folder, config, tmp))
     if args.command == "build":
@@ -279,7 +285,7 @@ def prepare(args, tmp):
             portable.build(folder, config, tmp / "build", args.target == "native")
         else:
             if args.target == "web":
-                raise ValueError("program requires native stdio")
+                raise diagnostics.failure("unsupported_host", "program requires native stdio", supported="native")
             (tmp / "build").mkdir()
             subprocess.run(["blood", "build", config["entry"], "-o", tmp / "build" / name],
                            cwd=folder, check=True, stdout=sys.stderr)
@@ -290,7 +296,7 @@ def prepare(args, tmp):
         if args.command == "test" and not args.scenario:
             return portable.build(folder, config, tmp / "tests", native=True, tests=True)
         if args.command != "run" or args.inputs or args.live or args.record:
-            raise ValueError("web host supports check, test, build and interactive run")
+            raise unsupported("web host supports check, test, build and interactive run")
         portable.build(folder, config, tmp / "web")
         return portable.serve(tmp / "web", args.port, folder / "web/content.json" if "reload" in config else None)
     case = getattr(args, "scenario", None)
@@ -312,7 +318,7 @@ def prepare(args, tmp):
                 raise ValueError("native benchmark takes no input file")
             return benchmark(binary, config, None, args.repeat, folder)
         if args.command != "run" or args.record or args.live or args.inputs:
-            raise ValueError("this program exposes no replay or inspection hooks")
+            raise unsupported("this program exposes no replay or inspection hooks")
         subprocess.run([binary], cwd=folder, check=True)
         return
     if args.command == "seek":
@@ -322,7 +328,7 @@ def prepare(args, tmp):
         if name in ("custom-world", "platformer", "dispatch"):
             raise ValueError("project name collides with a built-in")
         if "trace_schema" not in config or ("reload" if args.command == "session" else "fuzz") not in config:
-            raise ValueError("project must register a trace schema and the requested capability")
+            raise unsupported("project must register a trace schema and the requested capability")
         if args.command == "session":
             return sessions.session(args, config, binary)
         return sessions.fuzz(args, config, binary)

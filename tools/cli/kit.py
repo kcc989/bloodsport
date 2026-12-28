@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 
+import diagnostics
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
 # Only import trusted checkout code, never scripts from a queried workspace.
@@ -49,7 +51,20 @@ def install(folder, archive, dependencies, graphics):
         selection.extend(["--gfx-adapter", "triangle"])
     dest = folder / "sdk"
     command = [sys.executable, SCRIPTS / "sdk.py", archive]
-    members = json.loads(subprocess.check_output([*command, "--install", dest, *selection]))
+    run = subprocess.run([*command, "--install", dest, *selection], capture_output=True)
+    sys.stderr.buffer.write(run.stderr)
+    if run.returncode:
+        lines = run.stderr.decode(errors="replace").strip().splitlines()
+        message = lines[-1] if lines else "install failed"
+        requested = [names[path] for path in dependencies]
+        flags = {flag for name in requested for flag in options(name)}
+        if graphics:
+            flags.add("--with-hosts")
+        missing = [name for name in requested if repr(name) in message and "package unavailable" in message]
+        diagnostics.note("missing_package" if missing else "invalid_kit", message,
+                         missing=missing, requested=requested, pack_flags=sorted(flags))
+        run.check_returncode()
+    members = json.loads(run.stdout)
     lock = json.loads(subprocess.check_output([*command, "--audit", dest, *selection]))
     provenance = {k: lock[k] for k in ("revision", "archive_sha256", "requested")}
     if "physics" in lock["requested"]:

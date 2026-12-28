@@ -9,6 +9,12 @@ Work from a trusted Bloodsport checkout. Keep the CLI location stable
 when creating external workspaces. Read `tools/cli/README.md` for protocols
 and `docs/SDK.md` for the foundation source kit and host obligations.
 
+For machine-readable failures put `--diagnostics NEW.json` before the
+subcommand and retain both compiler streams. Inspect `code`, `exit` and
+`details` first. Review recovery argv against the trusted host and project
+before running anything. Reproduce a saved invariant failure before editing,
+then recheck the same case. See the CLI README for examples.
+
 ## Identify the smallest working dependency set
 
 ```sh
