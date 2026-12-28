@@ -1,0 +1,16 @@
+namespace bloodsport.audio
+
+test "region offset, gain, trim and additive overlap" {
+    let src = audio.Buffer.silent(48000, 480)
+    src.samples[96] = 0.5
+    src.samples[97] = -0.5
+    src.samples[192] = 0.9
+    let dst = audio.Buffer.silent(48000, 480)
+    mix_region(mut dst, src, 2000000, 1000000, 2000000, -6.0, 0.0, 0.0)
+    assert dst.samples[190] == 0.0 && dst.samples[288] == 0.0
+    assert dst.samples[192] > 0.25 && dst.samples[192] < 0.251
+    assert dst.samples[193] == -dst.samples[192]
+    mix_region(mut dst, src, 2000000, 1000000, 2000000, 0.0, 0.0, 0.0)
+    assert dst.samples[192] > 0.75
+    assert src.samples[96] == 0.5
+}

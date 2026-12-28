@@ -1,0 +1,5 @@
+Package {
+    name: "bloodsport.audio"
+    caps: [.Fs]
+    deps: [Dep { name: "audio", caps: [.Fs] }]
+}

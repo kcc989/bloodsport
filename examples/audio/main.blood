@@ -1,0 +1,15 @@
+namespace audio_demo
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { audio.Error, std.sys.IoError } {
+    let src = audio.Buffer.silent(24000, 2400)
+    src.samples[1200] = 0.5
+    src.samples[1201] = -0.25
+    let dst = audio.Buffer.silent(48000, 9600)
+    let t = std.perf.now_ns()
+    bloodsport.audio.mix_region(mut dst, src, 50000000, 0, 100000000, -6.0, 1.0, 1.0)
+    let ns = std.perf.now_ns() - t
+    assert dst.all_finite()
+    assert dst.samples[7200] > 0.2 && dst.samples[7201] < -0.1
+    audio.write_wav_i16("output.wav", dst)?
+    std.sys.Stdio.write_out("Mixed 2400 frames at 24 kHz into 48 kHz in ${ns} ns\n")?
+}
