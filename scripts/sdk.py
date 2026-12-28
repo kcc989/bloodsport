@@ -32,8 +32,14 @@ NOTICES += ["vendor/bloodshot.lock", "packages/audio/LICENSE", "packages/audio/r
             "backends/bloodshot-core/sources.sha256", "vendor/patches/scalar.patch"]
 
 
-NATIVE_PACKAGES = {"physics": "packages/physics", "bloodsport.nav": "packages/nav"}
-HOST_PACKAGES = {**NATIVE_PACKAGES, "character": "packages/physics/character"}
+WEB_ADAPTERS = {
+    "nav_web": ["backends/nav-web/" + name for name in
+                ("host.mjs", "package.json", "package-lock.json", "reuse.json")],
+    "platform_web": ["backends/platform-web/host.js"],
+}
+FFI_PACKAGES = {"physics": "packages/physics", "bloodsport.nav": "packages/nav",
+                "nav_web": "backends/nav-web", "platform_web": "backends/platform-web"}
+HOST_PACKAGES = {**FFI_PACKAGES, "character": "packages/physics/character"}
 COMBINED = {"sensing": "packages/physics/sensing"}
 NAV = ["packages/nav/" + name for name in ("detour.cpp", "avoidance.cpp", "build.sh",
        "reuse.json", "bake.hpp", "snapshot.hpp", "package.web")]
@@ -72,6 +78,13 @@ def hosts(files):
                 raise ValueError(f"incomplete graphics host: {sorted(missing)}")
             graphics.extend(family)
     groups = {"gfx": graphics, "physics": rust}
+    for key, paths in WEB_ADAPTERS.items():
+        # Older host kits include steering.mjs without the query adapter.
+        if FFI_PACKAGES[key] + "/package.blood" in files:
+            missing = set(paths).difference(files)
+            if missing:
+                raise ValueError(f"incomplete {key} adapter: {sorted(missing)}")
+            groups[key] = paths
     if TEXTURE in files:
         groups["assets"] = [TEXTURE]
     if any(p in files for p in AUDIO_WEB):
@@ -118,7 +131,7 @@ def describe(files, packages=PACKAGES):
             [blood, "--json", "pkg", "info", name], cwd=stage)) for name in packages)
         check(graph)
         for name, expected in packages.items():
-            if graph[name]["path"] != expected or graph[name]["allow_ffi"] != (name in NATIVE_PACKAGES):
+            if graph[name]["path"] != expected or graph[name]["allow_ffi"] != (name in FFI_PACKAGES):
                 raise ValueError(f"unexpected source or FFI requirement for {name}")
         return graph
 
@@ -259,6 +272,8 @@ def pack(output, with_hosts=False, with_extras=False):
         if with_extras:
             packages.update(COMBINED)
         adapters += [*AUDIO_WEB, *NAV, *TRIANGLE, READBACK, TEXTURE, *RUST, SOLVER + "/src"]
+        for family in WEB_ADAPTERS.values():
+            adapters.extend(family)
         for family in GRAPHICS:
             adapters.extend(family)
     members = list(packages.values())
@@ -303,7 +318,7 @@ if __name__ == "__main__":
     mode.add_argument("--audit", type=Path, help="verify installed sources against archive and selection")
     mode.add_argument("--install", type=Path, help="install from archive into new directory")
     parser.add_argument("--package", action="append", choices=sorted(PUBLIC | set(HOST_PACKAGES) | set(EXTRAS) | set(COMBINED)))
-    parser.add_argument("--with-hosts", action="store_true", help="include Rapier, Detour, Web Audio and graphics adapter sources")
+    parser.add_argument("--with-hosts", action="store_true", help="include Rapier, Detour, browser navigation, platform, audio and graphics adapter sources")
     parser.add_argument("--with-extras", action="store_true", help="include independently selectable clock, action, replay, inspector and world helpers")
     args = parser.parse_args()
     if (args.with_hosts or args.with_extras) and (args.install or args.audit):
