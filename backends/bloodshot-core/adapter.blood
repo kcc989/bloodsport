@@ -54,3 +54,10 @@ test "round trip indexed GLB through skin encoder and mesh decoder" {
         catch { Error { .. } => true }
     assert rejected
 }
+
+/// Apply the inverse linear part to a world-space displacement.
+pub fn local_delta(parent: Transform3D, delta: V3) -> Option<V3> {
+    let inverse = vp_invert3(parent.x,parent.y,parent.z)
+    if !inverse.ok { return .None }
+    .Some(vp_apply_inv(inverse,delta))
+}

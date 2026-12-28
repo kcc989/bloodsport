@@ -77,6 +77,23 @@ doc = dict(asset=dict(version="2.0"), buffers=[dict(byteLength=len(blob))],
            bufferViews=views, accessors=accessors, meshes=[dict(primitives=[primitive])],
            nodes=nodes, skins=[skin], animations=[dict(samplers=samplers, channels=channels)],
            scenes=[dict(nodes=[0,17])], scene=0)
+if "--pair" in sys.argv[2:]:
+    # Append a second independently animated chain under a scaled, rotated
+    # parent. The mesh, inverse binds, and sampler buffers are shared.
+    nodes.append(dict(mesh=0, skin=1))
+    for node in nodes[1:18]:
+        copy = node.copy()
+        if "children" in copy:
+            copy["children"] = [child+18 for child in copy["children"]]
+        nodes.append(copy)
+    nodes.append(dict(children=[35], translation=[3, 0, 0],
+                      rotation=[0, 0, math.sqrt(0.5), math.sqrt(0.5)], scale=[1, 0.75, 1]))
+    doc["scenes"][0]["nodes"].extend([18, 36])
+    doc["skins"].append(dict(joints=list(range(35, 18, -1)),
+                             inverseBindMatrices=skin["inverseBindMatrices"]))
+    second = [dict(sampler=c["sampler"], target=dict(node=c["target"]["node"]+18,
+                                                     path=c["target"]["path"])) for c in channels]
+    doc["animations"].append(dict(samplers=samplers, channels=second))
 data = json.dumps(doc, separators=(",", ":")).encode()
 data += b" " * (-len(data) % 4)
 Path(sys.argv[1]).write_bytes(struct.pack("<4sIII4s", b"glTF", 2, len(data)+len(blob)+28,

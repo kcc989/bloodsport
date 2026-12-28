@@ -1,0 +1,26 @@
+namespace bloodshot
+
+@derive(Copy)
+priv struct Mat3Inv {
+    ok: bool
+    r0: V3
+    r1: V3
+    r2: V3
+}
+
+priv fn vp_invert3(x: V3, y: V3, z: V3) -> Mat3Inv {
+    let c0 = y.cross(z)
+    let c1 = z.cross(x)
+    let c2 = x.cross(y)
+    let det = x.dot(c0)
+    if std.f32.abs(det) < 1.0e-12 || !std.f32.is_finite(det) {
+        let z0 = v3(0.0, 0.0, 0.0)
+        return Mat3Inv { ok: false, r0: z0, r1: z0, r2: z0 }
+    }
+    let inv = 1.0 / det
+    Mat3Inv { ok: true, r0: c0.mul(inv), r1: c1.mul(inv), r2: c2.mul(inv) }
+}
+
+priv fn vp_apply_inv(inv: Mat3Inv, v: V3) -> V3 {
+    v3(inv.r0.dot(v), inv.r1.dot(v), inv.r2.dot(v))
+}

@@ -1,0 +1,42 @@
+namespace skin_demo
+
+/// Verify two independently timed skins before benchmarking the single mesh.
+/// Match the first ring of chain B to the last ring of A using their actual
+/// skinned vertices, including both world-space joint transforms.
+priv fn check_pair() needs { std.sys.Fs }
+    fails { std.sys.IoError, bloodshot.Error, animation.SkinError } {
+    let bytes = std.sys.Fs.read("pair.glb")?
+    let skins = assets.load_skins(bytes.view_of(),[
+        bloodshot.SkinSelection { node:0, clip:.Some(0) },
+        bloodshot.SkinSelection { node:18, clip:.Some(1) }
+    ])?
+    assert skins.len() == 2 && skins[1].mesh.positions.len() == 10280
+    let a = [bloodshot.Transform3D {};37]
+    let b = [bloodshot.Transform3D {};37]
+    let source = [bloodshot.Transform3D {};17]
+    let follower = [bloodshot.Transform3D {};17]
+    let locals = [animation.LocalPose { translation: bloodshot.v3(0.0,0.0,0.0) };37]
+    let zero = bloodshot.v3(0.0,0.0,0.0)
+    let offset = bloodshot.Transform3D.at(bloodshot.v3(0.0,0.268,0.0))
+    let tip = animation.Socket { node:1, offset }
+    let base = animation.Socket { node:35, offset }
+    let positions: Vec<bloodshot.V3> = Vec.with_capacity(10280)
+    for i in 0..10280 { positions.push(zero) }
+    let before = std.perf.heap_allocs()
+    for frame in 0u64..121u64 {
+        let seconds = frame.to_f32()/30.0
+        animation.sample_skin(skins[0],seconds,mut a,mut source)?
+        let goal = animation.socket_world(tip,a)?.origin
+        animation.skin_positions(skins[0].mesh.positions.view_of(),skins[0].influences.view_of(),
+            source,mut positions.items.slice_mut(0,10280))?
+        assert positions[10240].sub(goal).length() < 0.00001
+        animation.sample_locals(skins[1],4.0-seconds,mut locals)?
+        animation.pose_skin(skins[1],locals,mut b,mut follower)?
+        animation.pin_socket(skins[1],base,goal,1.0,b,mut locals)?
+        animation.pose_skin(skins[1],locals,mut b,mut follower)?
+        animation.skin_positions(skins[1].mesh.positions.view_of(),skins[1].influences.view_of(),
+            follower,mut positions.items.slice_mut(0,10280))?
+        assert positions[0].sub(goal).length() < 0.00001
+    }
+    assert std.perf.heap_allocs() == before
+}

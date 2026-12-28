@@ -103,6 +103,7 @@ priv fn measure(asset: bloodshot.SkinAsset, count: u64, prepared: bool)
 
 pub fn main() needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio }
     fails { std.sys.IoError, bloodshot.Error, animation.SkinError } {
+    check_pair()?
     let bytes = std.sys.Fs.read("coil.glb")?
     let asset = assets.load_skin(bytes.view_of(),0,0,.Some(0))?
     for count in [1u64,10u64,50u64] { measure(asset,count,false)?; measure(asset,count,true)? }

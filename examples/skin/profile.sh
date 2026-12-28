@@ -14,6 +14,7 @@ cp examples/skin/frame.blood "$stage/profile/"
 cd "$stage"
 echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core", "animation", "assets", "gfx", "profile"] }' > workspace.blood
 python3 "$root/examples/skin/fixture.py" coil.glb
+python3 "$root/examples/skin/fixture.py" pair.glb --pair
 "$blood" check
 "$blood" build skin_demo.main -o measure
 ./measure > "$root/target/skin/times.csv"

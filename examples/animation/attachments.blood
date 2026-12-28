@@ -1,0 +1,67 @@
+namespace demo
+
+/// Two skinned nodes reference the same mesh with independent skeletons.
+/// Move a socket on the second hierarchy to the animated tip of the first.
+priv fn check_sockets() fails { bloodshot.Error, animation.SkinError } {
+    let data = hinge_document(false,false,true,false,true)
+    let choices = [
+        bloodshot.SkinSelection { node: 2, clip: .Some(0) },
+        bloodshot.SkinSelection { node: 5 }
+    ]
+    let skins = assets.load_skins(data.view_of(),choices)?
+    assert skins.len() == 2 && skins[0].duration == 2.0 && skins[1].duration == 0.0
+    assert skins[0].joints[1].node == 0 && skins[1].joints[1].node == 4
+    let driver = animation.Socket { node: 0, offset: bloodshot.Transform3D.at(bloodshot.v3(1.0,0.0,0.0)) }
+    let follower = animation.Socket { node: 4, offset: bloodshot.Transform3D.at(bloodshot.v3(0.0,1.0,0.0)) }
+    let source = [bloodshot.Transform3D {};6]
+    let world = [bloodshot.Transform3D {};6]
+    let palette = [bloodshot.Transform3D {};2]
+    let locals = [animation.LocalPose { translation: bloodshot.v3(0.0,0.0,0.0) };6]
+    let before = std.perf.heap_allocs()
+    for frame in 0u64..121u64 {
+        let time = frame.to_f32()/60.0
+        animation.sample_skin(skins[0],time,mut source,mut palette)?
+        let goal = animation.socket_world(driver,source)?.origin
+        animation.sample_locals(skins[1],time,mut locals)?
+        animation.pose_skin(skins[1],locals,mut world,mut palette)?
+        let start = animation.socket_world(follower,world)?
+        assert start.origin.sub(bloodshot.v3(3.0,2.0,0.0)).length() < 0.00001
+        let weight = if frame % 2 == 0 { 1.0f32 } else { 0.5f32 }
+        animation.pin_socket(skins[1],follower,goal,weight,world,mut locals)?
+        animation.pose_skin(skins[1],locals,mut world,mut palette)?
+        let moved = animation.socket_world(follower,world)?
+        assert moved.origin.sub(start.origin.lerp(goal,weight)).length() < 0.00001
+        assert moved.x.sub(start.x).length() < 0.00001
+        assert animation.socket_world(driver,source)?.origin.sub(goal).length() < 0.00001
+        // The second joint's inverse bind subtracts one unit along X.
+        assert palette[1].point(bloodshot.v3(1.0,1.0,0.0)).sub(moved.origin).length() < 0.00001
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+test "two skins follow the same socket in world space under nonuniform parent scale" {
+    check_sockets()?
+}
+
+test "batch refuses an invalid final request and pin rejects a singular parent" {
+    let data = hinge_document(false,false,true,false,true)
+    let invalid = try {
+        let _ = assets.load_skins(data.view_of(),[
+            bloodshot.SkinSelection { node:2 },bloodshot.SkinSelection { node:5, part: 9 }
+        ])?
+        false
+    } catch { bloodshot.Error { .. } => true }
+    assert invalid
+    let asset = assets.load_skin(data.view_of(),5,0,.None)?
+    let world = [bloodshot.Transform3D {};6]
+    let palette = [bloodshot.Transform3D {};2]
+    let locals = [animation.LocalPose { translation: bloodshot.v3(0.0,0.0,0.0) };6]
+    animation.sample_locals(asset,0.0,mut locals)?
+    locals[3].scale.z = 0.0
+    animation.pose_skin(asset,locals,mut world,mut palette)?
+    let bad = try {
+        animation.pin_socket(asset,animation.Socket { node:4 },bloodshot.v3(0.0,0.0,1.0),1.0,world,mut locals)?
+        false
+    } catch { animation.SkinError.Geometry => true, _ => false }
+    assert bad && locals[4].translation.x == 1.0
+}

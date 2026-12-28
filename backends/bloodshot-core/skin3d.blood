@@ -202,10 +202,34 @@ priv fn skin_joints(doc: GlbRoot, bin: [u8], skin: BindingSkin) -> Vec<SkinJoint
     joints
 }
 
+priv fn binding_root(json: [u8]) -> BindingRoot fails { Error } {
+    try { std.json.decode_bytes<BindingRoot>(json)? }
+        catch { std.json.Bad { .. } => fail invalid("skin: missing skin metadata") }
+}
+
 pub fn read_skin(data: [u8], node: u64, part: u64, clip: Option<u64>) -> SkinAsset fails { Error } {
     let (doc, start) = glb_document(data)?
-    let meta = try { std.json.decode_bytes<BindingRoot>(data[20..start-8])? }
-        catch { std.json.Bad { .. } => fail invalid("skin: missing skin metadata") }
+    let meta = binding_root(data[20..start-8])?
+    selected_skin(doc,meta,data[start..start+doc.buffers[0].byteLength],node,part,clip)?
+}
+
+@derive(Copy)
+pub struct SkinSelection { pub node: u64, pub part: u64 = 0, pub clip: Option<u64> = .None }
+
+/// Parse document metadata once. The outputs own independent storage.
+pub fn read_skins(data: [u8], selections: [SkinSelection]) -> Vec<SkinAsset> fails { Error } {
+    let (doc, start) = glb_document(data)?
+    let meta = binding_root(data[20..start-8])?
+    let bin = data[start..start+doc.buffers[0].byteLength]
+    let result: Vec<SkinAsset> = []
+    for choice in selections {
+        result.push(selected_skin(doc,meta,bin,choice.node,choice.part,choice.clip)?)
+    }
+    result
+}
+
+priv fn selected_skin(doc: GlbRoot, meta: BindingRoot, bin: [u8], node: u64, part: u64,
+    clip: Option<u64>) -> SkinAsset fails { Error } {
     if meta.extensionsRequired.len() > 0 || node >= doc.nodes.len() { fail invalid("skin: missing node or required extension") }
     let mesh_id = if doc.nodes[node].mesh is .Some(m) { m } else { fail invalid("skin: missing mesh") }
     let skin_id = if doc.nodes[node].skin is .Some(s) { s } else { fail invalid("skin: missing skin") }
@@ -214,7 +238,6 @@ pub fn read_skin(data: [u8], node: u64, part: u64, clip: Option<u64>) -> SkinAss
         doc.meshes[mesh_id].primitives[part].mode != 4 { fail invalid("skin: invalid primitive or skin") }
     let a = meta.meshes[mesh_id].primitives[part].attributes
     if a.JOINTS_1 is .Some(_) || a.WEIGHTS_1 is .Some(_) { fail invalid("skin: only four influences supported") }
-    let bin = data[start..start+doc.buffers[0].byteLength]
     let nodes = skin_nodes(doc)?
     let joints = skin_joints(doc, bin, meta.skins[skin_id])?
     let mesh = glb_triangles(doc, bin, doc.meshes[mesh_id].primitives[part])?
