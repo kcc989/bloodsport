@@ -2,6 +2,9 @@
 #include <stdbool.h>
 #include <SDL2/SDL.h>
 #include "window.h"
+#if defined(SDL_VIDEO_DRIVER_COCOA)
+#include <SDL2/SDL_metal.h>
+#endif
 #include <string.h>
 
 enum { MAX_WINDOWS = 16, QUEUE_SIZE = 512 };
@@ -12,6 +15,9 @@ typedef struct {
 
 typedef struct {
     SDL_Window *window;
+#if defined(SDL_VIDEO_DRIVER_COCOA)
+    SDL_MetalView metal;
+#endif
     uint32_t id, sdl_id;
     int hidden;
     size_t head, count;
@@ -34,6 +40,22 @@ SDL_Window *bs_window_borrow(uint32_t id) {
     Slot *s = lookup(id);
     return s ? s->window : NULL;
 }
+
+// wgpu owns the device. SDL owns one view per live window and lends its layer.
+#if defined(SDL_VIDEO_DRIVER_COCOA)
+void *bs_window_metal_layer(uint32_t id) {
+    Slot *s = lookup(id);
+    if (!s) return NULL;
+    if (!s->metal) s->metal = SDL_Metal_CreateView(s->window);
+    if (!s->metal) return NULL;
+    void *layer = SDL_Metal_GetLayer(s->metal);
+    if (!layer) {
+        SDL_Metal_DestroyView(s->metal);
+        s->metal = NULL;
+    }
+    return layer;
+}
+#endif
 
 static Slot *by_sdl(uint32_t id) {
     if (!id) return NULL;
@@ -111,6 +133,9 @@ void bs_window_close(uint32_t id) {
     Slot *s = lookup(id);
     if (!s) return;
     if (capture_owner == id) bs_window_capture(id, 0);
+#if defined(SDL_VIDEO_DRIVER_COCOA)
+    if (s->metal) SDL_Metal_DestroyView(s->metal);
+#endif
     SDL_DestroyWindow(s->window);
     memset(s, 0, sizeof *s);
     if (--live) return;
