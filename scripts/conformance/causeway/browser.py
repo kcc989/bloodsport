@@ -82,14 +82,17 @@ def probe(page, count):
     first, second = [(ROOT/name).read_bytes() for name in ("normal.txt", "express.txt")]
     reports = {}
     try:
-        for mode, chunk, steps in (("ok", 2, 2), ("slow", 1, 4), ("corrupt", 2, 2), ("malformed", 2, 2),
-                                  ("missing", 2, 2)):
+        cases = [("ok", 2, 2), ("slow", 1, 4), ("corrupt", 2, 2),
+                 ("malformed", 2, 2), ("missing", 2, 2)]
+        cases.extend(("ok", 2, i) for i in range(1, 9) if i != 2)
+        for mode, chunk, steps in cases:
+            label = f"substeps_{steps}" if mode == "ok" and steps != 2 else mode
             valid = mode in {"ok", "slow"}
             result = run(pace="ok" if valid else mode, chunk=chunk, steps=steps)
             n, raw = simulate(first, second if valid else b"speed=9\n", chunk=chunk, substeps=steps)
             data = bytes(page.evaluate("n=>trip.trace(n)", result["ticks"]))
             rows, stats = inspect_trace(result["ticks"], data, chunk, valid)
-            assert (n, raw) == (result["ticks"], data), f"trace mismatch for {mode}"
+            assert (n, raw) == (result["ticks"], data), f"trace mismatch for {label}"
             assert result["tiles"] == 8 and result["peakCache"] > 0
             assert result["digest"] == stats["trace_sha256"]
             expected = [[1, 0, 0, chunk, 206, True]] + [
@@ -97,11 +100,14 @@ def probe(page, count):
             if mode in {"missing", "malformed"}:
                 expected[-1][-2:] = [404 if mode == "missing" else 206, False]
             assert result["receipts"] == expected
-            reports[mode] = dict(stats, receipts=result["receipts"], peak_cache_bytes=result["peakCache"],
-                                 supported_swaps=sum(row[6] == 1 and row[7] == 4 for row in rows),
-                                 max_center_y_m=max(row[1] for row in rows))
+            reports[label] = dict(
+                stats, substeps=steps, receipts=result["receipts"], peak_cache_bytes=result["peakCache"],
+                supported_swaps=sum(row[6] == 1 and row[7] == 4 for row in rows),
+                below_deck_mm=max(0, 250-min(row[1] for row in rows)*1000),
+                clearance_mm=max(0, max(row[1] for row in rows)*1000-250))
             if mode == "ok":
-                assert reports[mode]["supported_swaps"] == 6
+                assert reports[label]["supported_swaps"] == 6
+            if label == "ok":
                 baseline = result
         assert run(stale=True)["ticks"] == -19
         assert run(damage=True)["ticks"] == -18
