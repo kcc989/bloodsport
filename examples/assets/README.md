@@ -114,6 +114,22 @@ temporary workspace for this run only.
 | Fox | 1 | 1,728 | 26 / 24 | Survey, Walk, Run, left leg IK, generated normals |
 | RecursiveSkeletons | 10 and 923 | 40 each | 924 / 10 | 840 tracks, first and last of 84 skins |
 
+### Companion deformation checks
+
+The optional [morph harness](../animation/morph/README.md) uses a separate
+[hash list](../animation/morph/samples.sha256) with source and license links
+in its README. Run `examples/animation/morph.sh` with the two original GLBs.
+Derived bindings and buffer layouts are created locally for the test.
+
+| Source | Selection | Verified output | Limits |
+| --- | --- | --- | --- |
+| AnimatedMorphCube | Node 0, primitive 0, clip 0 | Two LINEAR targets, 24 positions, normals and tangent deltas, three indexed views | Compute reference uses WASM weights |
+| AnimatedMorphCube derivative | Added one-joint binding, 72 clip times | Morph before rotation, dense and sparse GLB, two-buffer glTF, three native BMAS snapshots restored in WASM | Static pose cache, no animated morph serialization |
+| MorphPrimitivesTest | Node 1, primitives 0 and 1 | Default 0.5 weight, 21 and 9 vertices, two base colors, embedded JPEG payload | No texture sampling check in this harness |
+| CesiumMan, RiggedFigure and Fox | Five clips in the [inspector](../animation/inspector/) | GLB and one external buffer, 61 samples per clip, event editing and export | Skeleton projection, fixed graph |
+
+### Skeletal benchmark
+
 [Native code](rigs/main.blood) uses eight explicit phases per case. It
 checks for actual vertex motion and zero heap allocations during sampling,
 retargeting and solves. Loading and preparing comparison records allocate.
