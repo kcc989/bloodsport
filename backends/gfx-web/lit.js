@@ -88,7 +88,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       morph.byteLength>max || capacity*targets*4>max || device.limits.maxStorageBuffersPerShaderStage<5 ||
       device.limits.maxBindingsPerBindGroup<10 || !morph.every(Number.isFinite)))
     throw RangeError("Invalid morph storage");
-  if (frames) for (let i=6;i<7*stride;i+=7)
+  if (frames && morph) for (let i=6;i<7*stride;i+=7)
     if (Math.abs(morph[i])!==1) throw RangeError("Invalid tangent handedness");
   const cost = (morph?.byteLength ?? 0) + indices.byteLength + (joints ? bind.length : 0) + rgba.length;
   const tail = indices.length - casterCount;
