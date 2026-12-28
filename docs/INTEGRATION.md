@@ -23,6 +23,22 @@ include portable tests in `scripts/check.sh`.
 | examples/{animation,audio,audio-sdl,courier,custom-world,draw,hello,mesh,nav,physics,platform-only,platform-only/replay,platformer,rig-view,skin} | Application-owned entry points |
 | vendor/blood/pkg/audio | Pinned upstream dependency of the audio adapter |
 
+## Resolve dependencies
+
+With the pinned compiler on PATH, run `python3 scripts/package_graph.py`
+for the registered Blood workspace or append one or more package names
+for their transitive dependencies. For example, `python3 scripts/package_graph.py courier`
+lists the application and seven dependencies. Output includes the version,
+path, dependencies, capabilities and FFI flag that Blood reports. This
+uses the CLI's package discovery and excludes alternate host manifests,
+system libraries and generated browser glue.
+
+The check rejects a dependency from a public package, adapter or vendored
+library to an example, optional extra or tool, including through another
+package. The [local installer](SDK.md) narrows this further to six portable
+public roots. The consumer grants the capabilities it uses and remains
+responsible for the host, world and loop.
+
 ## Host boundaries
 
 These rules apply to new public host ABIs. Existing experimental entry
