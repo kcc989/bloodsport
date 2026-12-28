@@ -1,0 +1,24 @@
+namespace bloodshot
+
+priv fn perf_skin_quaternions(rotation: [PerfMat3], count: u64, joints: u64) -> Vec<[f64; 4]> {
+    let out: Vec<[f64; 4]> = Vec.with_capacity(count * joints)
+    for i in 0u64..(count * joints) { out.push(pm3_to_quat_xyzw(rotation[i])) }
+    for joint in 0u64..joints {
+        for frame in 1u64..count {
+            let prev = out[(frame - 1u64) * joints + joint]
+            let cur = out[frame * joints + joint]
+            let dot = cur[0] * prev[0] + cur[1] * prev[1] + cur[2] * prev[2] + cur[3] * prev[3]
+            if dot < 0.0 {
+                out[frame * joints + joint] = [-cur[0], -cur[1], -cur[2], -cur[3]]
+            }
+        }
+    }
+    out
+}
+
+priv fn perf_skin_mat_finite(m: PerfMat3) -> bool {
+    for k in 0u64..9u64 {
+        if !std.f64.is_finite(m.m[k]) { return false }
+    }
+    true
+}

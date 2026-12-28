@@ -1,0 +1,9 @@
+namespace assets
+
+/// Request a local mesh primitive from caller-provided GLB bytes.
+@derive(Copy)
+pub struct Primitive { pub mesh: u64 = 0, pub part: u64 = 0 }
+
+pub fn load_glb(bytes: [u8], key: Primitive) -> bloodshot.Mesh3D fails { bloodshot.Error } {
+    bloodshot.read_primitive(bytes, key.mesh, key.part)?
+}

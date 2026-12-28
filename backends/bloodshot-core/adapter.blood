@@ -1,0 +1,56 @@
+namespace bloodshot
+
+@derive(Copy)
+pub enum ErrorKind { Io }
+pub struct Error { pub kind: ErrorKind, pub detail: str }
+priv fn err(kind: ErrorKind, detail: str) -> Error { Error { kind, detail: detail.clone() } }
+
+/// Decode one local triangle primitive. Other primitives and scene metadata are ignored.
+pub fn read_primitive(data: [u8], mesh: u64, part: u64) -> Mesh3D fails { Error } {
+    let (doc, start) = glb_document(data)?
+    if mesh >= doc.meshes.len() || part >= doc.meshes[mesh].primitives.len() {
+        fail err(ErrorKind.Io, "glTF: missing primitive")
+    }
+    let prim = doc.meshes[mesh].primitives[part]
+    if prim.mode != 4 { fail err(ErrorKind.Io, "glTF: expected TRIANGLES") }
+    glb_triangles(doc, data[start..start + doc.buffers[0].byteLength], prim)?
+}
+
+/// Rotation keys in frame-major order. The caller supplies orthonormal rotations.
+pub fn rotation_keys(rotations: [PerfMat3], joints: u64) -> Vec<[f64; 4]> fails { PerfError } {
+    if joints == 0 || rotations.len == 0 || rotations.len % joints != 0 {
+        fail PerfError { detail: "expected complete frames" }
+    }
+    for r in rotations {
+        if !perf_skin_mat_finite(r) { fail PerfError { detail: "invalid rotation" } }
+    }
+    perf_skin_quaternions(rotations, rotations.len / joints, joints)
+}
+
+test "skin rotation keys keep each joint on a continuous quaternion hemisphere" {
+    let rotations = [
+        PerfMat3 { m: [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0] },
+        PerfMat3 {},
+        PerfMat3 { m: [-1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0] },
+        PerfMat3 {}
+    ]
+    let keys = rotation_keys(rotations, 2)?
+    assert keys.len() == 4
+    assert keys[0][2] * keys[2][2] > 0.0
+    assert keys[1][3] == 1.0 && keys[3][3] == 1.0
+}
+
+test "round trip indexed GLB through skin encoder and mesh decoder" {
+    let glb = perf_skin_glb_new()
+    let positions = [0.0f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+    let _ = perf_skin_glb_add_f32(mut glb, positions, 3, true, PERF_SKIN_ARRAY_BUFFER)?
+    let _ = perf_skin_glb_add_indices(mut glb, [0u64, 1, 2], true, PERF_SKIN_ELEMENT_BUFFER)?
+    let data = perf_skin_glb_finish(mut glb, "{\"asset\":{\"version\":\"2.0\"},\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1}]}]")?
+    let mesh = read_primitive(data.view_of(), 0, 0)?
+    assert mesh.indices[2] == 2u32
+    assert mesh.normals[0].z == 1.0f32
+    data[data.len() - 4] = 3u8
+    let rejected = try { let _ = read_primitive(data.view_of(), 0, 0)?; false }
+        catch { Error { .. } => true }
+    assert rejected
+}
