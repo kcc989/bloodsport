@@ -1,5 +1,7 @@
 # Survey crew
 
+See [visibility and palette compaction](COMPACT.md) for shadow-safe selection and native/browser measurements at 50, 200 and 1,000 animated instances.
+
 See [surface materials](MATERIALS.md) for GGX and stepped diffuse shading, normal mapping, index range overrides and GPU device recreation.
 
 See [surface frames](FRAMES.md) for GPU normal and tangent offsets under nonuniform scale. See [morph targets](MORPH.md) for per-instance shape weights, CPU comparison, GPU readback and the standalone SDK test.

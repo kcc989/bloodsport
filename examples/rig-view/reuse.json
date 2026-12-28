@@ -97,6 +97,12 @@
       }
     }
   },
+  "visibility": {
+    "source": "CC0 KayKit Knight position morph fixture and Bloodshot-backed animation.sample_skin and animation.skin_positions",
+    "method": "Enclose each discrete deformed pose. Stable palette compaction before upload retains the camera and shadow volumes.",
+    "benchmark": "evidence/compact.json",
+    "scope": "SwiftShader only. Compare full and compacted draws under the same camera and animation phases. See COMPACT.md."
+  },
   "frames": {
     "source": "The CC0 character above with generated tangent axes, normal and tangent morph deltas and nonuniform reflected inverse binds from knight.py --frames",
     "method": "Port packages/animation/skin3d.blood skin_frames to backends/gfx-web/lit.wgsl. Retain the Blood CPU path as the oracle.",
