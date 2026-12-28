@@ -1,0 +1,68 @@
+namespace field
+
+/// Independent input stream. Caller can replace words 64..2624 before setup.
+@export("dust_seed")
+pub fn seed(mut data:[u32],salt:u32) -> u32 {
+    if data.len<2624 { return 0 }
+    for i in 0..2560 { data[64+i]=i.to_u32()^salt }
+    1
+}
+
+@export("dust_plan")
+pub fn dust(mut ops:[gfx.Command],mut data:[u32],phase:u32,x:u32,y:u32,radius:u32,tick:u32,count:u32,bc:u32) -> u32 {
+    if ops.len<24 || data.len<2624 || x>=512 || y>=320 || radius>1024 || count>2560 || phase>2 { return 0 }
+    if phase==0 {
+        let xy=[-1.0f32,-1.0,1.0,-1.0,1.0,1.0,-1.0,1.0]
+        for i in 0..8 { data[8+i]=xy[i].to_bits() }
+        let ix=[0u32,1,2,0,2,3]
+        for i in 0..6 { data[16+i]=ix[i] }
+        ops[0]=gfx.buffer(1,gfx.BufferDesc {bytes:32,uniform:true})
+        ops[1]=gfx.buffer(2,gfx.BufferDesc {bytes:10240})
+        ops[2]=gfx.buffer(3,gfx.BufferDesc {bytes:40960})
+        ops[3]=gfx.indirect_buffer(4,12)
+        ops[4]=gfx.indirect_buffer(5,36)
+        ops[5]=gfx.vertex_buffer(6,32)
+        ops[6]=gfx.index_buffer(7,24)
+        if bc!=0 {
+            data[24]=65535
+            data[25]=0x44444444
+            ops[7]=gfx.bc1_texture(8,gfx.BC1Texture {width:4,height:4,source:96})
+        } else {
+            for i in 0..16 { data[24+i]=if i%2==0 {0xffffffffu32} else {0xff000000u32} }
+            ops[7]=gfx.texture(8,gfx.TextureDesc {width:4,height:4,source:96})
+        }
+        ops[8]=gfx.compute_pipeline(9,0)
+        ops[9]=gfx.typed_group(10,gfx.BindDesc {pipeline:9,resources:[1,4,5,0]},[.Uniform,.Indirect,.Indirect,.Empty])
+        ops[10]=gfx.compute_pipeline(11,1)
+        ops[11]=gfx.typed_group(12,gfx.BindDesc {pipeline:11,resources:[1,2,3,5]},[.Uniform,.Storage,.Storage,.Indirect])
+        ops[12]=gfx.render_pipeline(13,2)
+        ops[13]=gfx.typed_group(14,gfx.BindDesc {pipeline:13,resources:[3,8,0,0]},[.Storage,.Sample2D,.Empty,.Empty])
+        ops[14]=gfx.indexed_pipeline(15,gfx.IndexedPipeline {shader:3,layout:gfx.VertexLayout {stride:8,first:2},depth:false})
+        ops[15]=gfx.typed_group(16,gfx.BindDesc {pipeline:15,resources:[3,0,0,0]},[.Storage,.Empty,.Empty,.Empty])
+        ops[16]=gfx.upload(2,0,256,10240)
+        ops[17]=gfx.upload(6,0,32,32)
+        ops[18]=gfx.upload(7,0,64,24)
+        ops[19]=gfx.finish()
+        return 20
+    }
+    if phase==2 {
+        for i in 0..16 { ops[i]=gfx.dispose(16-i.to_u32()) }
+        ops[16]=gfx.finish()
+        return 17
+    }
+    data[0]=x
+    data[1]=y
+    data[2]=radius
+    data[3]=tick%256
+    data[4]=count
+    for i in 5..8 { data[i]=0 }
+    ops[0]=gfx.upload(1,0,0,32)
+    ops[1]=gfx.dispatch(gfx.Dispatch {group:10,x:1})
+    ops[2]=gfx.dispatch_indirect(12,gfx.Indirect {buffer:4})
+    ops[3]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {clear:0x0c172aff}})
+    ops[4]=gfx.draw_indirect(14,gfx.Indirect {buffer:5})
+    ops[5]=gfx.draw_indexed_indirect(gfx.IndexedIndirect {group:16,vertices:6,indices:7},gfx.Indirect {buffer:5,offset:16})
+    ops[6]=gfx.end_pass()
+    ops[7]=gfx.finish_at(512,320)
+    8
+}

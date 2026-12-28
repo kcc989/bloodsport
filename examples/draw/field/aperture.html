@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Aperture</title>
+<link rel="icon" href="data:,">
+<style>
+body {background:#08101f;color:#fff3d3;font:14px system-ui;margin:0}
+main {width:min(512px,96vw);margin:24px auto}
+header,footer {display:flex;gap:10px;align-items:center;margin:14px 0}
+h1 {font:italic 34px/42px Georgia;margin:0 auto 0 0}
+canvas {display:block;width:100%;cursor:crosshair}
+button,select {border:1px solid #3c81ba;border-radius:5px;background:#0c172a;color:inherit;padding:6px 10px}
+output {color:#f79273;margin-right:auto}
+</style>
+<main>
+<header><h1>Aperture</h1><button id="step">Step</button>
+<select id="count" aria-label="Candidates"><option>2560</option><option>769</option><option>0</option></select>
+<button id="all">Full field</button></header>
+<canvas width="512" height="320" aria-label="Click to move the aperture"></canvas>
+<footer><output>Loading</output><button id="save">Arguments</button></footer>
+Click to move the aperture. Step changes the seed for the next frame.
+</main>
+<script type="module" src="aperture.js"></script>
