@@ -99,7 +99,7 @@ generation under the publication lock after any suspension.
 
 ## Overlapping local deliveries
 
-The final run keeps a single world alive while two requests are in flight.
+Each asynchronous run keeps one world alive while two requests are in flight.
 [delivery.py](delivery.py) drives the same schedule on Linux and Chromium.
 Native file reads run on two worker threads. Each reads the first file and
 waits on an event before reading the second. In Chromium both requests use
@@ -115,9 +115,10 @@ record. Never copy it or edit its fields. Only the simulation thread calls
 these exports. The browser and native builds use their own ABI layouts.
 The native adapter uses the public Detour service directly to retain a scalar
 mesh key. The example checks creation-order body keys before looking up the
-primary colliders. Its three-body ordering assumes no external body edits.
+primary colliders. Its four-body ordering assumes no external body edits.
 
-1. Open the world with the complete recipe. Request before dispatching I/O.
+1. Open the world with the complete recipe. Choose the floor policy before
+   the first request. Request before dispatching I/O.
    A nonzero ticket supersedes older work. Zero means no new request. At most
    two tickets can be outstanding. Cancel revokes authority immediately but
    the request still occupies a slot until completion. Never recycle tickets.
@@ -136,8 +137,48 @@ primary colliders. Its three-body ordering assumes no external body edits.
    and −2 means stop the session due to an invariant failure. No rollback is
    available after solver acceptance. Drain all workers before shutdown.
 
-Eight pairs complete newer-first. Each pair spans four ticks with both
+In each default run eight pairs complete newer-first. Each pair spans four ticks with both
 requests outstanding and four more with the older one pending. Four newer
 requests publish, two are canceled and two are short. All eight older replies
 are stale. The test compares all 64 post-step heights across hosts, checks
 the expected revision on every tick, and rejects reused publication tokens.
+
+### Sustained contact and lifetime comparison
+
+Run `examples/physics/regions/run.sh --web --stress` to repeat the schedule
+32 times per policy. Each policy sees 2,048 ticks and 512 requests. Of these,
+128 publish, 64 are canceled, 64 deliver truncated bytes and 256 arrive late.
+The driver also retries old tickets after subsequent requests occupy both
+slots. The first ball settles. A second ball receives 3 m/s upward velocity
+every 64 ticks and must rise and land each time.
+
+The default policy replaces both bodies. Calling `region_policy` with 1
+retains the body under both probes and replaces only the other tile. This
+fixture can do that because cell zero always has exactly the same collision
+geometry, transform, groups and material. Any application allowing changes
+to these inputs must compare them before choosing reuse. Both modes still
+assemble the complete candidate and stage a fresh navigation mesh.
+
+`region_sample` checks the active contact graph against the two probes and
+the current floor. The driver compares graph membership with begin/end
+transitions per probe. A begin and an end may occur in one tick. Removal
+events must identify the retired floor. Handles are compared within each
+session. Only the normalized trace crosses hosts, including step number,
+revision, both heights, active pairs, begins, ends and removals. Each mode
+must match exactly between native and Chromium. Different contact histories
+can produce different heights between modes.
+
+Every sampled world must have four bodies, one collider each, and zero
+caller-held shape resources. Installed colliders still hold their geometry.
+During publication a second navigation mesh can coexist with the old one.
+The browser tracks adopted meshes explicitly and requires one at each sample
+and zero at teardown. Both hosts verify retirement by querying old mesh keys,
+including after shutdown. The driver retains a bounded trace and key sets for
+the duration of this test. These are logical resource checks. They do not
+measure allocator capacity or prove absence of native heap leaks.
+
+An isolated run matched all 4,096 asynchronous ticks per host across the
+two policies. Both runs used 129 successive mesh keys each. Full replacement
+used 258 distinct floor body keys and produced 127 removal events for the
+resting probe. Reuse used 130 floor keys and produced zero such removals.
+The first swap preceded landing, explaining the 127 removals in 128 swaps.

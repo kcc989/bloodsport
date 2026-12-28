@@ -29,6 +29,12 @@ priv fn valid(w:physics.World,state:Window) -> bool needs { physics.Solver,NAV_S
 // would violate the backend contract, so fail the whole fixture in that case.
 priv fn publish(w:physics.World,bytes:[u8],shape:physics.ShapeResource,previous:Option<Window>,
     expected:u32,cell:u32,budget:u32) -> Option<Window> needs { physics.Solver,NAV_SERVICES } fails { std.NotFound } {
+    publish_selected(w,bytes,shape,previous,expected,cell,budget,false)?
+}
+
+// Reuse is valid only for this fixture's immutable cell-zero collision box.
+priv fn publish_selected(w:physics.World,bytes:[u8],shape:physics.ShapeResource,previous:Option<Window>,
+    expected:u32,cell:u32,budget:u32,keep:bool) -> Option<Window> needs { physics.Solver,NAV_SERVICES } fails { std.NotFound } {
     if cell<1 || cell>2 || expected==0xffffffff { return .None }
     let a:Option<physics.Body> = .None
     let b:Option<physics.Body> = .None
@@ -48,7 +54,14 @@ priv fn publish(w:physics.World,bytes:[u8],shape:physics.ShapeResource,previous:
         physics.Placement { position:physics.Vector { x:2.0,y:-0.25,z:2.0 },replace:a },
         physics.Placement { position:physics.Vector { x:center(cell),y:-0.25,z:2.0 },replace:b }
     ]
-    let .Some(ids) = w.publish_instances(physics.InstanceTemplate { motion:.Fixed,shape,membership:1 },items) else {
+    let template=physics.InstanceTemplate { motion:.Fixed,shape,membership:1 }
+    if keep {
+        let .Some(old)=previous else { let _=retire(nav); return .None }
+        let .Some(ids)=w.publish_instances(template,items[1..2]) else { let _=retire(nav); return .None }
+        let right=Tile { cell,body:ids[0],collider:w.collider_at(ids[0],0).get()? }
+        return .Some(Window { revision:expected+1,nav,left:old.left,right })
+    }
+    let .Some(ids) = w.publish_instances(template,items) else {
         let _=retire(nav)
         return .None
     }

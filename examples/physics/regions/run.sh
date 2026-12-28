@@ -42,7 +42,7 @@ PKG
 }
 configure native packages/nav bloodsport.nav ''
 blood build regions --emit cdylib -o regions.so
-if [[ ${1:-} == --web ]]; then
+if [[ " $* " == *" --web "* ]]; then
     cargo build --release --locked --manifest-path "$manifest" --target wasm32-unknown-unknown
     cp target/wasm32-unknown-unknown/release/bloodsport_rapier.wasm solver.wasm
     configure web backends/nav-web nav_web 'common: Link { ld_flags:["--allow-undefined","--export-memory"] }'
