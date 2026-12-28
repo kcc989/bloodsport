@@ -72,8 +72,8 @@ def check_timeline(samples, plan, suite, score):
         raise ValueError("invalid public sweep timeline or final score")
 
 
-def execute(argv, payload=b""):
-    with lifecycle.trial([CLI, *argv], payload, None, lifecycle.Progress(60000), limit=4 << 20) as lines:
+def execute(argv, payload=b"", cwd=None, timeout=60000):
+    with lifecycle.trial([CLI, *argv], payload, cwd, lifecycle.Progress(timeout), limit=4 << 20) as lines:
         for _ in lines:
             pass
 
@@ -82,8 +82,9 @@ def checkpoint(trace):
     return sha([trace["initial"], trace["ticks"][0]["state_hash"], trace["ticks"][0]["streams"]])
 
 
-def probe(adapter, suite, spec, plan):
-    data = adapters.execute_adapter(adapter, suite["name"], [spec["setup"]], schema=suite["trace_schema"])
+def probe(adapter, suite, spec, plan, cwd=None, timeout=30000):
+    data = adapters.execute_adapter(adapter, suite["name"], [spec["setup"]], schema=suite["trace_schema"],
+                                    cwd=cwd, timeout_ms=timeout)
     fields = {item["stream"]: item["value"] for item in data["ticks"][0]["streams"]}
     key = suite["trace_schema"]["identities"][spec["object"]]
     if fields[key] != plan["generation"] or fields[spec["field"]] != spec["baseline"]:
@@ -102,6 +103,10 @@ def rank(plan, rows):
     return [dict(preset=k, mean=float(score)) for k, score in scores]
 
 
+def observation_digest(views):
+    return sha([[r["input_hash"], r["state_hash"], r["fields"]] for r in views])
+
+
 def results_digest(rows):
     return sha([{k: v for k, v in row.items() if k != "frames"} for row in rows])
 
@@ -117,6 +122,34 @@ def receipt(plan):
             or plan["sha256"] != sha(pin)):
         raise ValueError("invalid sweep receipt")
     return pin
+
+
+def trial_run(adapter, registration, folder, spec, plan, name, actions, baseline, provenance, binding,
+              index, cwd=None, timeout=60000):
+    commands = [dict(input=spec["setup"]), dict(op="tune", preset=name, after=0,
+                generation=plan["generation"]), *(dict(input=x) for x in actions)]
+    payload = "".join(canonical(c)+"\n" for c in commands).encode()
+    try:
+        execute(["record", "--allow-tuning", "--adapter", adapter, "--suite", registration,
+                 "--output", folder], payload, cwd, timeout)
+        path = folder / "trace.json"
+        trace = read(path, 16 << 20)
+        execute(["replay", path, "--adapter", adapter, "--allow-tuning"], cwd=cwd, timeout=timeout)
+    except lifecycle.Failure as err:
+        raise ValueError(f"trial {index} failed recording or exact replay ({err.reason})") from err
+    views = public_objects.history(trace, spec["object"])["rows"]
+    if (len(views) != len(commands) or any(r["generation"] != plan["generation"] for r in views)
+            or views[0]["fields"][spec["field"]] != spec["baseline"]):
+        raise ValueError("sweep target changed or baseline was not restored")
+    start, build = checkpoint(trace), sha(trace.get("provenance"))
+    if (start != baseline or build != provenance or trace["adapter_sha256"] != binding["adapter_sha256"]):
+        raise ValueError("sweep baseline or player provenance changed")
+    score = views[-1]["fields"][plan["metric"]]
+    if not abs(score) <= 2**53-1:
+        raise ValueError("metric outside supported range")
+    if trace["inputs"] != [spec["setup"], name, *actions]:
+        raise ValueError("unexpected trial inputs")
+    return trace, views, score
 
 
 def run(args):
@@ -151,29 +184,11 @@ def run(args):
             actions = audit.generate({"inputs": spec["corpus"]}, seed, plan["steps"])
             for name in plan["candidates"]:
                 index = len(rows)
-                commands = [dict(input=spec["setup"]), dict(op="tune", preset=name, after=0,
-                            generation=plan["generation"]), *(dict(input=x) for x in actions)]
-                payload = "".join(canonical(c)+"\n" for c in commands).encode()
                 with tempfile.TemporaryDirectory(dir=stage) as trial:
                     folder = Path(trial) / "record"
-                    try:
-                        execute(["record", "--allow-tuning", "--adapter", adapter, "--suite", registration,
-                                 "--output", folder], payload)
-                        path = folder / "trace.json"
-                        trace = read(path, 16 << 20)
-                        execute(["replay", path, "--adapter", adapter, "--allow-tuning"])
-                    except lifecycle.Failure as err:
-                        raise ValueError(f"trial {index} failed recording or exact replay ({err.reason})") from err
-                    views = public_objects.history(trace, spec["object"])["rows"]
-                    if (len(views) != len(commands) or any(r["generation"] != plan["generation"] for r in views)
-                            or views[0]["fields"][spec["field"]] != spec["baseline"]):
-                        raise ValueError("sweep target changed or baseline was not restored")
-                    start, build = checkpoint(trace), sha(trace.get("provenance"))
-                    if (start != baseline or build != provenance or trace["adapter_sha256"] != binding["adapter_sha256"]):
-                        raise ValueError("sweep baseline or player provenance changed")
-                    score = views[-1]["fields"][plan["metric"]]
-                    if not abs(score) <= 2**53-1:
-                        raise ValueError("metric outside supported range")
+                    trace, views, score = trial_run(adapter, registration, folder, spec, plan, name, actions,
+                                                    baseline, provenance, binding, index)
+                    path = folder / "trace.json"
                     frames = []
                     for tick in plan["frames"]:
                         image = visible_pixels(film.decode(folder / f"{tick:04d}.png", views[tick]["frame_sha256"]))
@@ -183,8 +198,7 @@ def run(args):
                     if args.private_traces:
                         shutil.copyfile(path, out / f"{index:02d}.trace.json")
                     rows.append(dict(seed=seed, preset=name, value=score, frames=frames,
-                                     inputs_sha256=sha(trace["inputs"]), result_sha256=sha([
-                                         [r["input_hash"], r["state_hash"], r["fields"]] for r in views])))
+                                     inputs_sha256=sha(trace["inputs"]), result_sha256=observation_digest(views)))
                     if "timeline" in spec:
                         samples = [{k: view["fields"][k] for k in spec["timeline"]} for view in views]
                         check_timeline(samples, plan, suite, score)

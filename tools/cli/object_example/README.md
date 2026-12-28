@@ -284,3 +284,56 @@ differs at tick 2 and returns to the original score after `left`.
 Seed 5 first differs at tick 3, the final action. The mean increases
 by 27 px. Compact's public values match on both seeds because the
 absolute margin error is unchanged, even as its pixels change.
+
+## Reduce a paired divergence
+
+Use the two timeline directories above and the same trusted adapter
+in each build root. Reduction launches both applications locally.
+Keep the registration, original evidence and builds available.
+
+```sh
+set -- --sweeps old/timeline new/timeline --roots old new \
+  --suite "$demo/timeline-suite.json" --adapter "$demo/sweep-native" \
+  --allow-tuning --preset medium --seed 5 --attempts 4
+"$cli" reduce "$@" --output short
+"$cli" reduce "$@" --verify short/reduction.json --output repeat
+cmp short/reduction.json repeat/reduction.json
+```
+
+Use `sweep-web` with Chromium recordings. Each root must expose the
+same files as when recording. The adapter, registration, setup and
+declared build provenance must agree with the original receipts. A
+repaired build needs its own sweep. Compare that with the reference
+to verify the repair.
+
+The CLI fixes setup and the registered preset. It regenerates the selected
+seed's 1–6 ordinary corpus actions, then uses the audit reducer to try
+nonempty subsequences in increasing length and source-index order.
+`kept` gives zero-based indices into those ordinary actions. A match
+requires the same first public and first metric action names and changed
+values on both sides, plus both exact final scores. Tick positions may
+move. A trial with no public difference cannot be reduced. This describes
+one seed and preset within a sweep. Other seeds and the full ranking
+are outside the reduction.
+
+All trials run through record and exact replay on each side, including
+a fresh source check and a final repetition. A failed action assertion,
+timeout or replay error stops the search. Use trusted, session-local
+adapters. Each record, replay or setup probe has a 30-second default
+limit (`--timeout-ms` accepts 1–60000). The search budget is 0–8 pairs
+(default 4), excluding the source and confirmation pairs. Every pair
+runs two records and two replays. Four setup probes bracket the search.
+
+`shortest_verified` refers only to ordered nonempty subsequences of
+the original ordinary actions with fixed setup and preset. When the
+budget runs out before proving a shortest match, the report retains
+the full sequence and sets this flag to false. The output contains
+public differences, selected indices, scores and evidence digests.
+Private recordings stay in temporary directories. Verification repeats
+the search against the supplied sources and checks the entire result.
+A reduced sequence provides a reproduction, without establishing cause.
+
+Run `python3 tools/cli/test_sweep_reduce.py` for the external two-host
+fixture. Seed 5 keeps only `near` and moves the divergence from tick 3
+to tick 2. Seed 0 needs both `near` and `left` to preserve its temporary
+difference and equal final scores.

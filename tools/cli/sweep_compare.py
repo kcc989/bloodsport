@@ -70,6 +70,7 @@ def load(folder, suite_path):
             or sweep.results_digest(rows) != binding["results_sha256"]):
         raise ValueError("sweep scores differ from receipt")
     identity = dict(receipt_sha256=sha(receipt), suite_sha256=sha(suite),
+                    baseline_sha256=binding["baseline_sha256"],
                     provenance_sha256=binding["provenance_sha256"], adapter_sha256=binding["adapter_sha256"],
                     timeline=spec.get("timeline", []), object=spec["object"], generation=plan["generation"],
                     metric=plan["metric"], definition={k: metric[k] for k in ("kind", "type", "per_tick")},
