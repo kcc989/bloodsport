@@ -21,6 +21,9 @@ class Workspace(unittest.TestCase):
             for name in registry["templates"]:
                 folder = Path(temp) / name
                 config = json.loads(call("new", name, "--template", name))
+                # Both starter templates can run without the optional world package.
+                self.assertFalse((folder / "extras/world").exists())
+                self.assertNotIn("bs_world", (folder / "app/package.blood").read_text())
                 self.assertEqual(config, json.loads(call("describe", "--project", name)))
                 call("new", name, "--template", name, ok=False)
                 call("check", "--project", name)

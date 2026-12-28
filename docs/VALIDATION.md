@@ -8,6 +8,24 @@ The full script defaults to a 900-second GNU timeout. Override it with `BLOODSPO
 The default job also typechecks the alternate browser manifests in isolation
 so renamed physics services are caught without a Rust build.
 
+## Recorded runs
+
+The manual checks below ran on Debian 13 x86-64 with the versions listed
+in the reproduction instructions. Each row names the tested source tree.
+Elapsed times include compilation and local device emulation. Dependencies
+and compiler caches can be warm. Browser graphics used SwiftShader.
+
+| Revision | Command | Observed result |
+| --- | --- | --- |
+| [6c149b6](https://github.com/kcc989/bloodsport/commit/6c149b6c5b01c59ec37b8ae3f902ecb94f7bedf6) | `scripts/full.sh` | Passed in 265 s on a clean Git tree with warm caches. The final Blood pass reported 94 passes (31 executed and 63 cached), no skips or refusals. The Relay gate and delivery, standalone templates, native and browser rig comparisons, and 240-step checkpoint continuation in separate processes passed. |
+| [19c19c9](https://github.com/kcc989/bloodsport/commit/19c19c96fea766568df6b0e086edcc5885771973) | `scripts/full.sh` | Passed in 400 s. Final Blood pass reported 83 passes, including 55 cached results. Six rig scenes matched native readback within one RGB level. Browser physics passed 10,000 paired replay steps and 240 restored steps. |
+| [8cb45dd](https://github.com/kcc989/bloodsport/commit/8cb45dd3ea61a9dd57b108c5cb1d176ea1a8a40c) | [Pull request job](https://github.com/kcc989/bloodsport/actions/runs/52220104627) | Default checks passed in 73 s. Heavy host checks remain manual. |
+
+The minimal starter imports the clock helper. The observable starter uses
+replay and inspection. Both run outside the repository without the optional
+world package. The independent package check excludes examples, extras
+and tools from its temporary SDK workspace.
+
 ## Reproduce the manual suite
 
 Start with the [default prerequisites](../README.md) and Linux x86-64.
@@ -48,7 +66,7 @@ Each browser test uses a disposable local fixture.
 | Rig batches | `examples/rig-view/build.sh`, `examples/rig-view/native.sh`, then `python3 examples/rig-view/check_web.py --compare` | Lit 1, 10 and 50 instance poses with shadows. Compares native readback with browser scene pixels. |
 | Independent projects | `python3 tools/cli/test_projects.py` | CLI creates each template outside the SDK checkout, then checks, tests and benchmarks it. The native example has no replay dependency. |
 | Input | `python3 scripts/check-platform.py` | Chromium key edges, focus, touch, resize, pointer lock and shutdown. Physical controller hardware untested. |
-| Audio | `examples/audio-sdl/run.sh`, `BLOOD_SOURCE="$PWD/vendor/blood" examples/audio/run.sh`, then `python3 examples/audio/browser.py` | SDL dummy and disk drivers, native stereo PCM and offline Web Audio gain and stop. No speakers or latency measurement. |
+| Audio | `examples/audio-sdl/run.sh`, `BLOOD_SOURCE="$PWD/vendor/blood" examples/audio/run.sh`, then `python3 examples/audio/browser.py` | SDL dummy and disk drivers, native stereo PCM, offline Web Audio gain and stop, and a streamed buffer test that intentionally exercises underruns. No speakers or latency measurement. |
 | Physics | `examples/physics/verify.sh --web`, then `python3 examples/physics/browser_test.py` | Native Rapier and Chromium WASM replay. Paired runs check repeatability within each target. No cross-platform bitwise guarantee. |
 
 The manual suite also builds the indexed GLB example and runs
