@@ -1446,6 +1446,90 @@ checks, path inspection and physical stepping. Browser module loading
 and result transfer are outside the interval. Mode order alternates.
 These totals do not isolate the cost of a claim or guarantee a speedup.
 
+## Separating route costs from physics
+
+After the Lockgate build, run `python3 examples/lockgate/transfer.py`.
+For a paired comparison with the previous browser host, run from a
+checkout with the #475 merge in its history.
+
+```sh
+git show 748703a6a7734f302a1d17924bca1aec89d92b0b:backends/nav-web/host.mjs > target/previous-host.mjs
+python3 examples/lockgate/transfer.py --previous-host target/previous-host.mjs
+```
+
+Only pass trusted JavaScript. The comparison loads the supplied module in
+a separate local Chromium page. Both pages run the current Blood WASM
+application with identical recipes. The measured interval covers adopting
+the new mesh, checking candidates and retiring the old generation. It
+excludes Recast rasterization and browser setup.
+
+The browser host now remembers at most one verified outgoing edge for each
+ground polygon during one synchronous publication. An alternate next
+reference requires a new portal check. Filters and the funnel between
+the actual endpoints are checked per route. No verification record lives
+past that swap. A successful claim preserves validity of the projected
+route. Replan for a new preference or an optimality requirement.
+
+### Paired measurements
+
+The app alternates the mode order across eight repetitions on each deck
+after warmup. Every mode must reproduce the fresh bake's route points and
+final body poses. Mode 0 rebuilds 16 columns and replans all routes.
+Mode 1 patches six columns and replans all routes. Mode 2 patches six,
+attempts 200 claims and replans the 100 misses. The app also checks old
+handle retirement and two ineligible probes. All times below are median
+milliseconds across 16 runs per mode in one Linux and Chromium 156 trial.
+
+| Host and mode | Update | Claim | Replan | Inspect funnel | All navigation | Physics |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux 0 | 4.397 | — | 0.394 | 0.054 | 4.926 | 12.595 |
+| Linux 1 | 1.742 | — | 0.334 | 0.048 | 2.354 | 11.910 |
+| Linux 2 | 2.107 | 0.012 | 0.188 | 0.047 | 2.437 | 12.380 |
+| Chromium 0 | 6.45 | — | 1.60 | 0.60 | 8.90 | 14.25 |
+| Chromium 1 | 3.20 | — | 1.90 | 0.50 | 5.60 | 15.50 |
+| Chromium 2 | 3.45 | below resolution | 0.80 | 0.55 | 5.00 | 13.80 |
+
+Update includes candidate verification for mode 2. Navigation includes the
+stale-handle probes. Each column is summarized independently. Physics
+includes velocity assignment, 50 solver steps with two substeps per step
+and pose reads. These intervals exclude initial creation and planning.
+The native clock uses monotonic microseconds. Browser timings use
+`performance.now()`, so a short batch can fall below clock resolution.
+An estimate of verification overhead subtracts paired mode 1 publication
+from mode 2 in Chromium. Native uses the entire paired update difference,
+which also includes rasterization noise. Either estimate can be negative.
+
+The estimated verification cost was 0.37 ms native and 0.70 ms in
+Chromium. Relative to patching with full replanning, the paired navigation
+difference for selective transfer was +0.25 ms native (faster in 7 of 16)
+and −0.30 ms in Chromium (faster in 11 of 16). On these short routes,
+selective transfer did not consistently save time.
+
+Against the #475 host, median Chromium publication time fell from 2.00 to
+0.95 ms over 24 alternating pairs after warmup. The paired median difference
+was −0.95 ms. The new host was faster in 21 pairs. Both produced identical
+route and body traces. These timings depend on path overlap and host load.
+
+### Converging on one exit
+
+Fifty distant lower-deck bodies aim for the same 0.1 m exit radius at
+4 m/s. The application removes arrivals. The other bodies follow the
+separated-lane schedule above or hold when blocked. The test checks both
+decks and all three update modes against the same fresh-bake oracle.
+It samples Rapier contact state after each 20 ms step, counting unordered
+pairs among the fifty once per step. A continuing contact counts again
+on the next step. Contacts wholly between samples can be missed.
+
+| Caller release policy | Arrivals | Worst release wait | Longest travel after release | Last arrival | Pair-contact samples |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All together | 50 | 0 s | 3.12 s | 3.12 s | 5,897 |
+| One every two steps | 50 | 1.96 s | 3.08 s | 5.04 s | 0 |
+
+Both hosts agreed in these runs. Metering trades later release and total
+completion for fewer contacts here. No scheduling rule is built into
+navigation. The shared-case physics interval includes the application's
+steering, proximity checks, contact sampling and removal.
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.

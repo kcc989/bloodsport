@@ -486,12 +486,13 @@ priv fn terrain_routes(key:u32,data:[u8]) -> Option<Routes> needs {bloodsport.na
     .Some(Routes {mesh,paths:[],input:Vec.filled(1,p),out:Vec.filled(32,p),info:Vec.filled(1,bloodsport.nav.Passage {entry:p,exit:p})})
 }
 
-priv fn terrain_update(mut r:Routes,data:[u8],selective:bool) -> bool needs {bloodsport.nav.Detour} {
-    let result=if selective {r.mesh.replace_heights_selective(data,6)} else {bloodsport.nav.restore(data)}
+priv fn terrain_update(mut r:Routes,data:[u8],mode:u32) -> bool needs {bloodsport.nav.Detour} {
+    let result=if mode==2 {r.mesh.replace_heights_selective(data,6)}
+        else if mode==1 {r.mesh.replace_heights(data,6)} else {bloodsport.nav.restore(data)}
     let .Some(next)=result else {return false}
-    if !selective {let _=r.mesh.close()}
+    if mode==0 {let _=r.mesh.close()}
     r.mesh=next
-    next.rasterized()==(if selective {6} else {16})
+    next.rasterized()==(if mode>0 {6} else {16})
 }
 
 priv fn terrain_exceptions(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> bool needs {bloodsport.nav.Detour} {
@@ -504,10 +505,7 @@ priv fn terrain_exceptions(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.n
     true
 }
 
-priv fn terrain_claim(mut r:Routes,i:u64) -> bool needs {bloodsport.nav.Detour} {
-    let old=r.paths[i]
-    carry(mut r,i) && r.mesh.carry(old) is .None
-}
+priv fn terrain_us() -> u64 {std.perf.now_ns()/1000}
 
 priv fn terrain_line(mut r:Routes,i:u64,mut line:[f32]) -> bool needs {bloodsport.nav.Detour} {
     let empty:Vec<bloodsport.nav.Position>=[]

@@ -488,6 +488,16 @@ pub fn job(key:u32,count:u32,spike:u32,mut stats:[f32]) -> bool needs { physics.
 @export("lockgate_terrain")
 pub fn terrain(key:u32,base:[u8],change:[u8],selective:bool,mut trace:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE PATCH} {
     if trace.len()!=1802 {return false}
+    let profile=Vec.filled(12,0.0f32)
+    terrain_profile(key,base,change,if selective {2} else {0},0,mut trace,mut profile)
+}
+
+/// Mode 0 rebuilds, 1 patches then replans, 2 patches and attempts claims.
+/// Shared 0 keeps lanes, 1 converges immediately, 2 meters the same traffic.
+@export("lockgate_terrain_profile")
+pub fn terrain_profile(key:u32,base:[u8],change:[u8],mode:u32,shared:u32,mut trace:[f32],mut profile:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE PATCH} {
+    if mode>2 || shared>2 || trace.len()!=1802 || profile.len()!=12 {return false}
+    for i in 0..12 {profile[i]=0.0}
     let .Some(r)=terrain_routes(key,base) else {return false}
     defer {close(r)}
     let .Some(world)=physics.World.create(physics.Vector {}) else {return false}
@@ -501,6 +511,7 @@ pub fn terrain(key:u32,base:[u8],change:[u8],selective:bool,mut trace:[f32]) -> 
         let a=at(x,z)
         let b=at(x+12.0,z)
         if i%100>=50 {a.y=5.0+x*0.125; b.y=a.y+1.5}
+        if shared>0 && i>=100 && i<150 {b.z=4.0}
         if !ground(mut r,i,a,b) {return false}
         starts.push(a)
         ends.push(b)
@@ -509,38 +520,117 @@ pub fn terrain(key:u32,base:[u8],change:[u8],selective:bool,mut trace:[f32]) -> 
         }) else {return false}
         bodies.push(body)
     }
-    if !terrain_exceptions(mut r,starts[100],ends[100]) || !terrain_update(mut r,change,selective) {return false}
-    for i in 200..202 {
-        if !inspect(mut r,i,true) || carry(mut r,i) {return false}
-    }
+    if !terrain_exceptions(mut r,starts[100],ends[100]) {return false}
+    let ready=Vec.filled(200,false)
+    let t=terrain_us()
+    if !terrain_update(mut r,change,mode) {return false}
+    profile[0]=(terrain_us()-t).to_f32()
+    t=terrain_us()
+    for i in 0..202 {if !inspect(mut r,i,true) {return false}}
+    for i in 200..202 {if carry(mut r,i) {return false}}
+    profile[1]=(terrain_us()-t).to_f32()
     let kept=0u32
+    if mode==2 {
+        t=terrain_us()
+        for i in 0..200 {
+            ready[i]=carry(mut r,i)
+            if ready[i]!=(i>=100) {return false}
+            if ready[i] {kept+=1}
+        }
+        profile[2]=(terrain_us()-t).to_f32()
+    }
+    t=terrain_us()
+    for i in 0..200 {
+        if !ready[i] {ready[i]=ground(mut r,i,starts[i],ends[i])}
+    }
+    profile[3]=(terrain_us()-t).to_f32()
+    t=terrain_us()
+    for i in 0..200 {
+        let offset=9*i
+        if ready[i] {
+            if !terrain_line(mut r,i,mut trace[offset..offset+6]) {return false}
+        } else {
+            for j in 0..6 {trace[offset+j]=0.0}
+        }
+    }
+    profile[4]=(terrain_us()-t).to_f32()
+    t=terrain_us()
     let moving=0u32
     for i in 0..200 {
-        if !inspect(mut r,i,true) {return false}
-        if selective && i>=100 {
-            if !terrain_claim(mut r,i) {return false}
-            kept+=1
-        } else {
-            if carry(mut r,i) {return false}
-            if !ground(mut r,i,starts[i],ends[i]) {
-                for j in 0..6 {trace[9*i+j]=0.0}
-                continue
-            }
-        }
+        if !ready[i] {continue}
+        moving+=1
+        if shared>0 && i>=100 && i<150 {continue}
         let offset=9*i
-        if !terrain_line(mut r,i,mut trace[offset..offset+6]) {return false}
         let v=physics.Vector {x:trace[offset+3]-starts[i].x,y:trace[offset+4]-starts[i].y,z:trace[offset+5]-starts[i].z}
         if !world.set_velocity(bodies[i],v) {return false}
-        moving+=1
     }
-    for _ in 0..50 {if !world.step(0.02,2) {return false}}
+    if shared==0 {
+        for _ in 0..50 {if !world.step(0.02,2) {return false}}
+    } else if !converge(world,bodies,shared,mut trace,mut profile) {return false}
     for i in 0..200 {
+        if shared>0 && i>=100 && i<150 {continue}
         let .Some(p)=world.position(bodies[i]) else {return false}
         trace[9*i+6]=p.x
         trace[9*i+7]=p.y
         trace[9*i+8]=p.z
     }
+    profile[5]=(terrain_us()-t).to_f32()
     trace[1800]=kept.to_f32()
     trace[1801]=moving.to_f32()
+    true
+}
+
+/// Fifty lower-deck bodies share one exit. The caller retires arrivals.
+/// Contacts are sampled after each step, once per unordered pair.
+priv fn converge(world:physics.World,bodies:[physics.Body],shared:u32,mut trace:[f32],mut profile:[f32]) -> bool needs {physics.Solver} {
+    let done=Vec.filled(50,false)
+    let poses=Vec.filled(50,physics.Vector {})
+    let stride:u64=if shared==1 {0} else {2}
+    for tick in 0..320 {
+        if tick==50 {
+            for i in 0..200 {
+                if (i<100 || i>=150) && !world.set_velocity(bodies[i],physics.Vector {}) {return false}
+            }
+        }
+        for i in 0..50 {
+            if done[i] || tick<i*stride {continue}
+            let .Some(p)=world.position(bodies[100+i]) else {return false}
+            let dx=trace[9*(100+i)+3]-p.x
+            let dz=trace[9*(100+i)+5]-p.z
+            let speed=4.0/std.num.max(0.08f32,std.f32.sqrt(dx*dx+dz*dz))
+            if !world.set_velocity(bodies[100+i],physics.Vector {x:dx*speed,z:dz*speed}) {return false}
+        }
+        if !world.step(0.02,2) {return false}
+        for i in 0..50 {
+            if done[i] {continue}
+            let .Some(p)=world.position(bodies[100+i]) else {return false}
+            poses[i]=p.clone()
+            for j in 0..i {
+                if done[j] || (p.x-poses[j].x).abs()>0.12 || (p.z-poses[j].z).abs()>0.12 {continue}
+                if world.pair(bodies[100+i],bodies[100+j])==.Contact {profile[10]+=1.0}
+            }
+        }
+        for i in 0..50 {
+            if done[i] {continue}
+            let p=poses[i]
+            let dx=p.x-30.0
+            let dz=p.z-4.0
+            if dx*dx+dz*dz>0.01 && tick<319 {continue}
+            if dx*dx+dz*dz<=0.01 {
+                profile[6]+=1.0
+                profile[7]=(tick+1).to_f32()
+                profile[8]=std.num.max(profile[8],(tick+1-i*stride).to_f32())
+                profile[9]=std.num.max(profile[9],(i*stride).to_f32())
+            }
+            let k=9*(100+i)+6
+            trace[k]=p.x
+            trace[k+1]=p.y
+            trace[k+2]=p.z
+            if !world.remove(bodies[100+i]) {return false}
+            done[i]=true
+        }
+        profile[11]=(tick+1).to_f32()
+        if profile[6]==50.0 {break}
+    }
     true
 }
