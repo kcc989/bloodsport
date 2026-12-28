@@ -1,5 +1,6 @@
 namespace physics
 
+@derive(Copy)
 pub struct Transition {
     pub first: Body
     pub second: Body
@@ -12,59 +13,35 @@ pub struct Transition {
 }
 
 /// Copy the most recent successful step's events. Reading does not drain them.
-pub fn World.events(w: World) -> Vec<Transition> needs { Solver } {
-    event_prefix(w,Solver.event(w.id,0,0))
-}
-
-priv fn event_prefix(w:World,n:u32) -> Vec<Transition> needs { Solver } {
-    let events = Vec.with_capacity<Transition>(n.to_u64())
-    for i in 0u32..n {
-        let flags = Solver.event(w.id, i, 4)
-        let first = Body { id: Solver.event(w.id, i, 1) }
-        let second = Body { id: Solver.event(w.id, i, 2) }
-        events.push(Transition {
-            first
-            second
-            left: Collider { body: first, token: Solver.token(w.id, i, 2) }
-            right: Collider { body: second, token: Solver.token(w.id, i, 3) }
-            substep: Solver.event(w.id, i, 3)
-            began: (flags & 1) != 0
-            sensor: (flags & 2) != 0
-            removed: (flags & 4) != 0
-        })
-    }
-    events
-}
+pub fn World.events(w: World) -> Vec<Transition> { w.look({ s => .Some(s.events.clone()) }) ?? [] }
 
 /// Accumulate a world-space center-of-mass force until explicitly cleared.
-pub fn World.add_force(w: World, body: Body, force: Vector) -> bool needs { Solver } {
-    Solver.push(w.id, body.id, 0, force.x, force.y, force.z) != 0
-}
+pub fn World.add_force(w: World, body: Body, force: Vector) -> bool { w.edit({ mut s => s.push(body, .Force, force) }) }
 
-pub fn World.apply_impulse(w: World, body: Body, impulse: Vector) -> bool needs { Solver } {
-    Solver.push(w.id, body.id, 1, impulse.x, impulse.y, impulse.z) != 0
-}
+pub fn World.apply_impulse(w: World, body: Body, impulse: Vector) -> bool { w.edit({ mut s => s.push(body, .Impulse, impulse) }) }
 
-pub fn World.clear_forces(w: World, body: Body) -> bool needs { Solver } {
-    Solver.push(w.id, body.id, 2, 0.0, 0.0, 0.0) != 0
-}
+pub fn World.clear_forces(w: World, body: Body) -> bool { w.edit({ mut s => s.clear_loads(body, true, false) }) }
 
 @derive(Eq, Copy)
-pub struct Joint { priv id: u32 }
+pub struct Joint { priv world: u64, priv id: u32 }
+@derive(Copy)
 pub enum Constraint { Fixed, Spherical }
 
 /// Anchors are relative to the two local body frames.
-pub fn World.attach(w: World, a: Body, b: Body, kind: Constraint, left: Vector, right: Vector) -> Option<Joint> needs { Solver } {
-    let code = match kind { .Fixed => 0u32, .Spherical => 1u32 }
-    let key = Solver.joint(w.id, a.id, b.id, code, left.x, left.y, left.z, right.x, right.y, right.z)
-    if key == 0 { return .None }
-    .Some(Joint { id: key })
+pub fn World.attach(w: World, a: Body, b: Body, kind: Constraint, left: Vector, right: Vector) -> Option<Joint> {
+    let link: Link = match kind { .Fixed => .Fixed { left, right }, .Spherical => .Spherical { left, right } }
+    w.make({ mut s => s.link(a, b, link) })
 }
 
-pub fn World.detach(w: World, joint: Joint) -> bool needs { Solver } {
-    Solver.detach(w.id, joint.id) != 0
+pub fn World.detach(w: World, joint: Joint) -> bool {
+    w.edit({ mut s =>
+        let .Some(j) = s.joint_row(joint) else { return false }
+        s.remove_joint(j)
+        true
+    })
 }
 
+@derive(Copy)
 pub struct SweepHit {
     pub status: CastStatus = .Converged
     pub point: Vector = Vector {}
@@ -81,112 +58,117 @@ pub enum QueryShape {
     CapsuleY { radius: f32, half_segment: f32 }
 }
 
-priv fn query(w: World, p: Vector, shape: QueryShape, delta: Vector, filter: Filter, overlap: u32) -> i32 needs { Solver } {
-    query_batch(w,p,shape,delta,filter,overlap,0)
-}
-
-priv fn query_batch(w: World,p: Vector,shape: QueryShape,delta: Vector,filter: Filter,overlap:u32,count:u32) -> i32 needs { Solver } {
-    let d = match shape {
-        .Convex { points } => {
-            if points.len() > 4096 || Solver.geometry(w.id, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) == 0 || !upload(w, points) { return -1 }
-            Input { kind: 3, dims: Vector { x: 1.0 } }
-        }
-        .Ball { radius } => Input { kind: 0, dims: Vector { x: radius } }
-        .Box { half } => Input { kind: 1, dims: Vector { x: half.x, y: half.y, z: half.z } }
-        .CapsuleY { radius, half_segment } => Input { kind: 2, dims: Vector { x: radius, y: half_segment } }
-    }
-    if count>0 {
-        return Solver.moving_query(w.id, p.x, p.y, p.z, d.dims.x, delta.x, delta.y, delta.z, filter.mask, count,
-        filter.membership, if filter.sensors { 1u32 } else { 0u32 }, excluded(filter), d.kind, d.dims.y, d.dims.z)
-    }
-    Solver.query_shape(w.id, p.x, p.y, p.z, d.dims.x, delta.x, delta.y, delta.z, filter.mask, overlap,
-        filter.membership, if filter.sensors { 1u32 } else { 0u32 }, excluded(filter), d.kind, d.dims.y, d.dims.z)
+/// The colliders that touch a shape at a place, as rows.
+priv fn Sim.overlap(s: Sim, p: Vector, shape: QueryShape, filter: Filter) -> Option<Vec<u64>> {
+    let .Some(f) = s.sieve(filter) else { return .None }
+    let .Some(cloud) = query_cloud(shape) else { return .None }
+    if !finite_position(p) { return .None }
+    .Some(s.touched(cloud, bbox3d.WorldTransform { p: place(p) }, f))
 }
 
 /// Report all overlaps in creation order. The result owns its storage.
-pub fn World.overlap_ball(w: World, p: Vector, radius: f32, mask: u32) -> Option<Vec<Body>> needs { Solver } {
+pub fn World.overlap_ball(w: World, p: Vector, radius: f32, mask: u32) -> Option<Vec<Body>> {
     w.filtered_overlap_ball(p, radius, Filter { mask })
 }
 
-pub fn World.filtered_overlap_ball(w: World, p: Vector, radius: f32, filter: Filter) -> Option<Vec<Body>> needs { Solver } {
+pub fn World.filtered_overlap_ball(w: World, p: Vector, radius: f32, filter: Filter) -> Option<Vec<Body>> {
     w.overlap(p, .Ball { radius }, filter)
 }
 
-pub fn World.overlap(w: World, p: Vector, shape: QueryShape, filter: Filter) -> Option<Vec<Body>> needs { Solver } {
-    let n = query(w, p, shape, Vector {}, filter, 1)
-    if n < 0 { return .None }
-    let bodies = Vec.with_capacity<Body>(n.to_u64())
-    for i in 0u32..n.to_u32() {
-        let id = Solver.hit(w.id, i, 0)
-        if bodies.len() == 0 || bodies[bodies.len() - 1].id != id { bodies.push(Body { id }) }
-    }
-    .Some(move bodies)
+pub fn World.overlap(w: World, p: Vector, shape: QueryShape, filter: Filter) -> Option<Vec<Body>> {
+    w.look({ s =>
+        let .Some(rows) = s.overlap(p, shape, filter) else { return .None }
+        let bodies: Vec<Body> = []
+        for i in rows {
+            let body = s.handle(i).body
+            if bodies.is_empty() || bodies[bodies.len() - 1] != body { bodies.push(body) }
+        }
+        .Some(move bodies)
+    })
 }
 
 /// Sweep by displacement, ordered by travel distance and then creation order.
-pub fn World.sweep_ball(w: World, p: Vector, radius: f32, delta: Vector, mask: u32) -> Option<Vec<SweepHit>> needs { Solver } {
+pub fn World.sweep_ball(w: World, p: Vector, radius: f32, delta: Vector, mask: u32) -> Option<Vec<SweepHit>> {
     w.filtered_sweep_ball(p, radius, delta, Filter { mask })
 }
 
-pub fn World.filtered_sweep_ball(w: World, p: Vector, radius: f32, delta: Vector, filter: Filter) -> Option<Vec<SweepHit>> needs { Solver } {
+pub fn World.filtered_sweep_ball(w: World, p: Vector, radius: f32, delta: Vector, filter: Filter) -> Option<Vec<SweepHit>> {
     w.sweep(p, .Ball { radius }, delta, filter)
 }
 
-pub fn World.sweep(w: World, p: Vector, shape: QueryShape, delta: Vector, filter: Filter) -> Option<Vec<SweepHit>> needs { Solver } {
-    let n = query(w, p, shape, delta, filter, 0)
-    read_sweep(w,n)
+pub fn World.sweep(w: World, p: Vector, shape: QueryShape, delta: Vector, filter: Filter) -> Option<Vec<SweepHit>> {
+    let .Some(cloud) = query_cloud(shape) else { return .None }
+    w.look({ s => s.sweep(p, cloud, delta, filter) })
 }
 
-priv fn read_sweep(w: World, n: i32) -> Option<Vec<SweepHit>> needs { Solver } {
-    if n < 0 { return .None }
-    let hits = Vec.with_capacity<SweepHit>(n.to_u64())
-    for i in 0u32..n.to_u32() {
-        let body = Body { id: Solver.hit(w.id, i, 0) }
-        let status = Solver.hit(w.id,i,11)
-        hits.push(SweepHit {
-            status:if status==0 { .Failed } else { cast_status(status-1) }
-            point: Vector { x: std.f32.from_bits(Solver.hit(w.id,i,5)), y: std.f32.from_bits(Solver.hit(w.id,i,6)), z: std.f32.from_bits(Solver.hit(w.id,i,7)) }
-            body
-            collider: Collider { body, token: Solver.token(w.id, i, 1) }
-            distance: std.f32.from_bits(Solver.hit(w.id, i, 1))
-            normal: Vector {
-                x: std.f32.from_bits(Solver.hit(w.id, i, 2))
-                y: std.f32.from_bits(Solver.hit(w.id, i, 3))
-                z: std.f32.from_bits(Solver.hit(w.id, i, 4))
-            }
-        })
-    }
-    .Some(move hits)
+/// A cast without turning. It has to go somewhere.
+priv fn plain_cast(p: Vector, cloud: Cloud, delta: Vector) -> Option<Cast> {
+    if !finite_position(p) || !finite_position(delta) || !(vec3(delta).length_squared() > 0.0000000000000001) { return .None }
+    .Some(Cast.new(cloud, bbox3d.WorldTransform { p: place(p) }, vec3(delta), bbox3d.Vec3.ZERO))
 }
 
-pub struct Translation { pub body:Body, pub delta:Vector }
+priv fn Sim.sweep(s: Sim, p: Vector, cloud: Cloud, delta: Vector, filter: Filter) -> Option<Vec<SweepHit>> {
+    let .Some(f) = s.sieve(filter) else { return .None }
+    let .Some(cast) = plain_cast(p, cloud, delta) else { return .None }
+    let length = vec3(delta).length()
+    let hits = s.meetings(cast, f)
+    .Some(hits.map({ m => s.sweep_hit(m, length) }))
+}
 
+priv fn Sim.sweep_hit(s: Sim, m: Meeting, length: f32) -> SweepHit {
+    let collider = s.handle(m.place)
+    SweepHit { status: m.status, point: vector(m.point), collider, body: collider.body, distance: m.fraction * length, normal: vector(m.normal) }
+}
+
+@derive(Copy)
+pub struct Translation { pub body: Body, pub delta: Vector }
+
+@derive(Copy)
 pub struct MovingHit {
-    pub hit:SweepHit
-    pub fraction:f32
-    pub overlap_only:bool
-    pub target_index:u32
+    pub hit: SweepHit
+    pub fraction: f32
+    pub overlap_only: bool
+    pub target_index: u32
 }
 
 /// Query listed bodies at their current poses over one shared translation
 /// interval. No stepping. Sort by time, target index, then collider token.
-pub fn World.sweep_moving(w:World,p:Vector,shape:QueryShape,delta:Vector,targets:[Translation],filter:Filter)
-    -> Option<Vec<MovingHit>> needs { Solver } {
-    if targets.len==0 || targets.len>4096 { return .None }
-    for i in 0u64..targets.len {
-        let d = targets[i].delta
-        if Solver.translation(w.id,i.to_u32(),targets[i].body.id,d.x,d.y,d.z)==0 { return .None }
-    }
-    let n = query_batch(w,p,shape,delta,filter,0,targets.len.to_u32())
-    let .Some(hits) = read_sweep(w,n) else { return .None }
-    let timed = Vec.with_capacity<MovingHit>(hits.len())
-    for i in 0u32..n.to_u32() {
-        timed.push(MovingHit {
-            hit:hits[i.to_u64()].clone()
-            fraction:std.f32.from_bits(Solver.hit(w.id,i,8))
-            overlap_only:Solver.hit(w.id,i,9)!=0
-            target_index:Solver.hit(w.id,i,10)
-        })
-    }
-    .Some(move timed)
+pub fn World.sweep_moving(w: World, p: Vector, shape: QueryShape, delta: Vector, targets: [Translation], filter: Filter) -> Option<Vec<MovingHit>> {
+    if targets.len() == 0 || targets.len() > 4096 { return .None }
+    let .Some(cloud) = query_cloud(shape) else { return .None }
+    w.look({ s =>
+        let .Some(f) = s.sieve(filter) else { return .None }
+        if !finite_position(p) || !finite_position(delta) { return .None }
+        let length = vec3(delta).length()
+        let seen: std.Set<u32> = std.Set.new()
+        let hits: Vec<Meeting> = []
+        for k in 0..targets.len() {
+            let t = targets[k]
+            let .Some(i) = s.body_row(t.body) else { return .None }
+            if !finite_position(t.delta) || !seen.insert(t.body.id) { return .None }
+            // Seen from the target it stands still, and the shape goes the rest of the way.
+            let way = vec3(delta).sub(vec3(t.delta))
+            let cast = Cast.new(cloud, bbox3d.WorldTransform { p: place(p) }, way, bbox3d.Vec3.ZERO)
+            let size = cast.size()
+            let still = way.length() <= 0.00000001
+            let own: Vec<Meeting> = []
+            for token in s.bodies[i].colliders {
+                let .Some(at) = s.token_place(token) else { continue }
+                for shape in s.colliders[at].shapes {
+                    if s.sifted(shape, f) is .None || !(match try { s.engine.shape_filter(shape)? } { .Ok(g) => g.accepts(f.filter), .Err(_) => false }) { continue }
+                    let .Ok(met) = try { s.meet_shape(cast, shape, size)? } else { continue }
+                    let .Some(m) = met else { continue }
+                    if still {
+                        if own.all({ h => h.place != at }) { own.push(Meeting { place: at, target: k.to_u32(), still, point: bbox3d.Vec3.ZERO, normal: bbox3d.Vec3.ZERO, ..m }) }
+                        continue
+                    }
+                    let on = vec3(t.delta).scale(m.fraction)
+                    add_meeting(mut own, Meeting { place: at, target: k.to_u32(), point: m.point.add(on), moving: m.moving.add(on), ..m }, vec3(p))
+                }
+            }
+            hits.append(mut own)
+        }
+        s.sort_meetings(mut hits)
+        .Some(hits.map({ m => MovingHit { hit: s.sweep_hit(m, length), fraction: m.fraction, overlap_only: m.still, target_index: m.target } }))
+    })
 }

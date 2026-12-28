@@ -90,6 +90,54 @@ priv fn torque_of(w: World, joint: i32) -> Vec3 {
     }
 }
 
+/// What the rows of a joint did in the last sub-step, which is where the next step starts from. Those along the axis of the joint are apart.
+@derive(Copy)
+pub struct JointImpulses {
+    /// In the world, on the second body.
+    pub linear: Vec3 = Vec3.ZERO,
+    pub angular: Vec3 = Vec3.ZERO,
+    /// Below zero at the upper limit.
+    pub limit: f32 = 0.0,
+    pub motor: f32 = 0.0,
+    pub spring: f32 = 0.0,
+}
+
+/// The impulses of a joint. For a hinge, a slider and a distance joint the parts along the axis are in `limit`, `motor` and `spring` only.
+pub fn World.joint_impulses(w: World, id: JointId) -> JointImpulses fails { WorldError } {
+    let joint = joint_index(w, id)?
+    let sim = w.joints.sims[joint.to_u64()]
+    let at = sim.slot.to_u64()
+    let q = w.sim_at(sim.body_a).transform.q.mul(sim.local_frame_a.q)
+    match sim.joint_type {
+        .Revolute => {
+            let j = w.joints.revolutes.items[at]
+            JointImpulses {
+                linear: j.linear_impulse, angular: j.perp_x.scale(j.perp_impulse.x).add(j.perp_y.scale(j.perp_impulse.y)), limit: j.lower_impulse - j.upper_impulse,
+                motor: j.motor_impulse, spring: j.spring_impulse,
+            }
+        }
+        .Prismatic => {
+            let j = w.joints.prismatics.items[at]
+            JointImpulses {
+                linear: q.rotate(Vec3.new(0.0, j.perp_impulse.x, j.perp_impulse.y)), angular: j.angular_impulse, limit: j.lower_impulse - j.upper_impulse,
+                motor: j.motor_impulse, spring: j.spring_impulse,
+            }
+        }
+        .Distance => {
+            let j = w.joints.distances.items[at]
+            let soft = j.enable_spring
+            JointImpulses {
+                linear: if soft { Vec3.ZERO } else { joint_offset(w, joint).normalize().scale(j.impulse) }, limit: j.lower_impulse - j.upper_impulse,
+                motor: j.motor_impulse, spring: if soft { j.impulse } else { 0.0 },
+            }
+        }
+        _ => {
+            if w.inv_h == 0.0 { return JointImpulses {} }
+            JointImpulses { linear: force_of(w, joint).scale(1.0 / w.inv_h), angular: torque_of(w, joint).scale(1.0 / w.inv_h) }
+        }
+    }
+}
+
 /// How far the points that a joint should hold together are from it, in meters. Zero for one that only pushes.
 pub fn World.joint_linear_separation(w: World, id: JointId) -> f32 fails { WorldError } {
     let joint = joint_index(w, id)?

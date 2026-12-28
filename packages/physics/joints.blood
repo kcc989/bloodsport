@@ -1,0 +1,311 @@
+/// Joints as the engine has them. A motor here asks for an acceleration, whatever the bodies weigh, and a spring between two points for a force.
+namespace physics
+
+priv struct JointRow {
+    id: u32
+    engine: bbox3d.JointId
+    first: u32
+    second: u32
+    link: Link
+}
+
+/// Nearly a half turn, which is as far as the limit of a hinge can be.
+priv const WHOLE_TURN: f32 = 3.11
+priv const TAU: f32 = 6.2831855
+
+priv fn Sim.joint_place(s: Sim, id: u32) -> Option<u64> {
+    let (low, high) = (0u64, s.joints.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if s.joints[mid].id < id { low = mid + 1 } else { high = mid }
+    }
+    if low < s.joints.len() && s.joints[low].id == id { .Some(low) } else { .None }
+}
+
+priv fn Sim.joint_row(s: Sim, j: Joint) -> Option<u64> { if j.world == s.key { s.joint_place(j.id) } else { .None } }
+
+priv fn frame_at(anchor: Vector, q: bbox3d.Quat) -> bbox3d.Transform { bbox3d.Transform { p: vec3(anchor), q } }
+
+priv fn is_length(v: f32) -> bool { v >= 0.000001 && v <= 1000000.0 }
+priv fn Spring.is_valid(k: Spring) -> bool {
+    is_length(k.rest_length) && is_length(k.stiffness) && k.damping >= 0.0 && k.damping <= 1000000.0 && is_length(k.maximum_force)
+}
+
+/// Joins two bodies. One of them has to be dynamic, and the second one for a spring.
+priv fn Sim.link(mut s: Sim, a: Body, b: Body, link: Link) -> Option<Joint> {
+    let .Some(i) = s.body_row(a) else { return .None }
+    let .Some(k) = s.body_row(b) else { return .None }
+    if a == b || !(s.is_dynamic(i) || s.is_dynamic(k)) || s.next_id == std.u32.MAX { return .None }
+    let (left, right, contacts) = match link {
+        .Fixed { left, right } => (left, right, true)
+        .Spherical { left, right } => (left, right, true)
+        .Spring { joint } => {
+            if !joint.spring.is_valid() || !s.is_dynamic(k) { return .None }
+            (joint.left_anchor, joint.right_anchor, joint.contacts)
+        }
+        .Rope { joint } => {
+            if !is_length(joint.maximum_length) { return .None }
+            (joint.left_anchor, joint.right_anchor, joint.contacts)
+        }
+        .Axis { joint, .. } => (joint.left_anchor, joint.right_anchor, joint.contacts)
+    }
+    if !finite_position(left) || !finite_position(right) { return .None }
+    let turn = bbox3d.Quat.IDENTITY
+    if link is .Axis { joint, .. } {
+        let axis = vec3(joint.axis)
+        if !finite_position(joint.axis) || !(axis.length() > 0.00000001) { return .None }
+        let from = match joint.kind { .Hinge => bbox3d.Vec3.AXIS_Z, .Slider => bbox3d.Vec3.AXIS_X }
+        turn = bbox3d.Quat.between_unit_vectors(from, axis.scale(1.0 / axis.length()))
+    }
+    let base = bbox3d.JointDef {
+        body_a: s.bodies[i].engine, body_b: s.bodies[k].engine, local_frame_a: frame_at(left, turn), local_frame_b: frame_at(right, turn), collide_connected: contacts,
+    }
+    let made = try {
+        match link {
+            .Fixed { .. } => s.engine.create_weld_joint(bbox3d.WeldJointDef { base })?
+            .Spherical { .. } => s.engine.create_spherical_joint(bbox3d.SphericalJointDef { base })?
+            .Axis { joint, .. } => match joint.kind {
+                .Hinge => s.engine.create_revolute_joint(bbox3d.RevoluteJointDef { base })?
+                .Slider => s.engine.create_prismatic_joint(bbox3d.PrismaticJointDef { base })?
+            }
+            .Spring { joint } => s.engine.create_distance_joint(bbox3d.DistanceJointDef { base, length: least_length(joint.spring.rest_length), enable_spring: true })?
+            // Without a spring of its own, only the limit is left.
+            .Rope { joint } => s.engine.create_distance_joint(bbox3d.DistanceJointDef {
+                base, length: least_length(joint.maximum_length), enable_spring: true, enable_limit: true, min_length: 0.0, max_length: least_length(joint.maximum_length) })?
+        }
+    }
+    let .Ok(engine) = made else { return .None }
+    let id = s.next_id
+    s.next_id += 1
+    s.joints.push(JointRow { id, engine, first: a.id, second: b.id, link })
+    s.bodies[i].joints.push(id)
+    s.bodies[k].joints.push(id)
+    let j = s.joints.len() - 1
+    let ok = match link {
+        .Spring { .. } => {
+            s.driven.push(id)
+            true
+        }
+        .Axis { limits, motor, .. } => (limits is .None || s.set_limits(Joint { world: s.key, id }, limits)) && (motor is .Off || s.set_motor(Joint { world: s.key, id }, motor))
+        _ => true
+    }
+    if !ok {
+        s.remove_joint(j)
+        return .None
+    }
+    s.wake_joint(j)
+    .Some(Joint { world: s.key, id })
+}
+
+/// The engine has no lengths below this.
+priv fn least_length(v: f32) -> f32 { std.num.max(v, 0.005) }
+
+priv fn Sim.wake_joint(mut s: Sim, j: u64) { let _ = try { s.engine.wake_joint_bodies(s.joints[j].engine)? } }
+
+priv fn Sim.remove_joint(mut s: Sim, j: u64) {
+    let (id, first, second) = (s.joints[j].id, s.joints[j].first, s.joints[j].second)
+    let _ = try { s.engine.destroy_joint(s.joints[j].engine, true)? }
+    for body in [first, second] { if s.body_place(body) is .Some(i) { drop_id(mut s.bodies[i].joints, id) } }
+    drop_id(mut s.driven, id)
+    s.joints.retain({ row => row.id != id })
+}
+
+priv fn Sim.set_limits(mut s: Sim, joint: Joint, limits: Option<Limits>) -> bool {
+    let .Some(j) = s.joint_row(joint) else { return false }
+    let .Axis { joint: axis, motor, .. } = s.joints[j].link else { return false }
+    let id = s.joints[j].engine
+    let done = try {
+        if limits is .Some(l) {
+            if !(l.minimum <= l.maximum) || !(std.f32.abs(l.minimum) <= 1000000.0) || !(std.f32.abs(l.maximum) <= 1000000.0) { return false }
+            match axis.kind {
+                .Hinge => {
+                    if std.num.max(std.f32.abs(l.minimum), std.f32.abs(l.maximum)) > 3.1415927 { return false }
+                    s.engine.set_revolute_limits(id, l.minimum, l.maximum)?
+                    // One that lets it go all around is none.
+                    s.engine.enable_revolute_limit(id, l.minimum > -WHOLE_TURN || l.maximum < WHOLE_TURN)?
+                }
+                .Slider => {
+                    s.engine.set_prismatic_limits(id, l.minimum, l.maximum)?
+                    s.engine.enable_prismatic_limit(id, true)?
+                }
+            }
+        } else {
+            match axis.kind {
+                .Hinge => s.engine.enable_revolute_limit(id, false)?
+                .Slider => s.engine.enable_prismatic_limit(id, false)?
+            }
+        }
+    }
+    if done.is_err() { return false }
+    s.joints[j].link = .Axis { joint: axis, limits, motor }
+    s.wake_joint(j)
+    true
+}
+
+priv fn Motor.is_valid(m: Motor, kind: AxisKind) -> bool {
+    let bounded = { v: f32 => std.f32.abs(v) <= 1000000.0 }
+    match m {
+        .Off => true
+        .Velocity { speed, gain, maximum } => bounded(speed) && bounded(gain) && bounded(maximum) && gain > 0.0 && maximum > 0.0
+        .Position { target, stiffness, damping, maximum } => {
+            let near = kind is .Slider || std.f32.abs(target) <= 3.1415927
+            bounded(target) && bounded(stiffness) && bounded(damping) && bounded(maximum) && stiffness > 0.0 && damping >= 0.0 && maximum > 0.0 && near
+        }
+    }
+}
+
+priv fn Sim.set_motor(mut s: Sim, joint: Joint, motor: Motor) -> bool {
+    let .Some(j) = s.joint_row(joint) else { return false }
+    let .Axis { joint: axis, limits, .. } = s.joints[j].link else { return false }
+    if !motor.is_valid(axis.kind) { return false }
+    let id = s.joints[j].engine
+    let done = try {
+        match axis.kind {
+            .Hinge => {
+                s.engine.enable_revolute_motor(id, motor is .Velocity { .. })?
+                s.engine.enable_revolute_spring(id, motor is .Position { .. })?
+                if motor is .Position { target, stiffness, damping, maximum } {
+                    let (hertz, ratio) = tuning(stiffness, damping)
+                    s.engine.set_revolute_spring_hertz(id, hertz)?
+                    s.engine.set_revolute_spring_damping_ratio(id, ratio)?
+                    s.engine.set_revolute_target_angle(id, target)?
+                    s.engine.set_max_revolute_spring_torque(id, maximum)?
+                }
+            }
+            .Slider => {
+                s.engine.enable_prismatic_motor(id, motor is .Velocity { .. })?
+                s.engine.enable_prismatic_spring(id, motor is .Position { .. })?
+                if motor is .Position { target, stiffness, damping, .. } {
+                    let (hertz, ratio) = tuning(stiffness, damping)
+                    s.engine.set_prismatic_spring_hertz(id, hertz)?
+                    s.engine.set_prismatic_spring_damping_ratio(id, ratio)?
+                    s.engine.set_prismatic_target_translation(id, target)?
+                }
+            }
+        }
+    }
+    if done.is_err() { return false }
+    s.joints[j].link = .Axis { joint: axis, limits, motor }
+    // The engine does the spring of a hinge alone. The others need a look before each step.
+    let own = s.joints[j].id
+    if motor is .Off || (motor is .Position { .. } && axis.kind is .Hinge) { drop_id(mut s.driven, own) } else { note_id(mut s.driven, own) }
+    s.wake_joint(j)
+    true
+}
+
+/// A spring as the engine takes it, from its stiffness and its damping for a mass of one.
+priv fn tuning(stiffness: f32, damping: f32) -> (f32, f32) {
+    let omega = std.f32.sqrt(stiffness)
+    (omega / TAU, 0.5 * damping / omega)
+}
+
+/// How a joint moves along what it leaves free, and the mass that it moves.
+@derive(Copy)
+priv struct Travel { place: f32, speed: f32, mass: f32 }
+
+/// The points and the directions of a joint in the world.
+@derive(Copy)
+priv struct Reach { a: u64, b: u64, between: bbox3d.Vec3, axis: bbox3d.Vec3 }
+
+priv fn Sim.reach(s: Sim, j: u64) -> Option<Reach> {
+    let row = s.joints[j]
+    let .Some(a) = s.body_place(row.first) else { return .None }
+    let .Some(b) = s.body_place(row.second) else { return .None }
+    let (left, right, axis) = match row.link {
+        .Fixed { left, right } => (left, right, Vector {})
+        .Spherical { left, right } => (left, right, Vector {})
+        .Spring { joint } => (joint.left_anchor, joint.right_anchor, Vector {})
+        .Rope { joint } => (joint.left_anchor, joint.right_anchor, Vector {})
+        .Axis { joint, .. } => (joint.left_anchor, joint.right_anchor, joint.axis)
+    }
+    let (from, to) = (s.pose(a), s.pose(b))
+    .Some(Reach { a, b, between: to.point(vec3(right)).sub(from.point(vec3(left))), axis: from.q.rotate(vec3(axis)).normalize() })
+}
+
+priv fn Sim.coordinate(s: Sim, j: u64) -> Option<f32> {
+    match s.joints[j].link {
+        .Fixed { .. } => .None
+        .Spherical { .. } => .None
+        .Axis { joint, .. } => match joint.kind {
+            .Hinge => (try { s.engine.revolute_angle(s.joints[j].engine)? }).ok()
+            .Slider => match s.reach(j) { .Some(r) => .Some(r.between.dot(r.axis)), .None => .None }
+        }
+        _ => match s.reach(j) { .Some(r) => .Some(r.between.length()), .None => .None }
+    }
+}
+
+/// How two points move apart along a direction, and how heavy that is.
+priv fn Sim.travel_along(s: Sim, r: Reach, way: bbox3d.Vec3, right: Vector) -> Travel fails { bbox3d.WorldError } {
+    let (a, b) = (s.bodies[r.a].engine, s.bodies[r.b].engine)
+    // Both see the same point, where the second body is held.
+    let point = s.pose(r.b).point(vec3(right))
+    let (from_a, from_b) = (point.sub(s.engine.body_world_center(a)?), point.sub(s.engine.body_world_center(b)?))
+    let (turn_a, turn_b) = (from_a.cross(way), from_b.cross(way))
+    let inverse = s.engine.body_inverse_mass(a)? + s.engine.body_inverse_mass(b)? + s.engine.body_world_inverse_inertia(a)?.mul_vec(turn_a).dot(turn_a) +
+        s.engine.body_world_inverse_inertia(b)?.mul_vec(turn_b).dot(turn_b)
+    let speed = s.engine.body_linear_velocity(b)?.add(s.engine.body_angular_velocity(b)?.cross(from_b))
+        .sub(s.engine.body_linear_velocity(a)?.add(s.engine.body_angular_velocity(a)?.cross(from_a)))
+    Travel { place: r.between.dot(way), speed: speed.dot(way), mass: if inverse > 0.0 { 1.0 / inverse } else { 0.0 } }
+}
+
+/// Sets what the engine cannot follow alone: a motor that pushes harder the farther it is from its speed, a slider whose spring has a greatest force,
+/// and a spring whose stiffness is a force and not an acceleration.
+priv fn Sim.drive_joints(mut s: Sim, dt: f32) {
+    for n in 0..s.driven.len() {
+        let .Some(j) = s.joint_place(s.driven[n]) else { continue }
+        let _ = try { s.drive_joint(j, dt)? }
+    }
+}
+
+priv fn Sim.drive_joint(mut s: Sim, j: u64, dt: f32) fails { bbox3d.WorldError } {
+    let id = s.joints[j].engine
+    if !s.engine.is_joint_awake(id)? { return }
+    let .Some(r) = s.reach(j) else { return }
+    match s.joints[j].link {
+        .Spring { joint } => {
+            let way = r.between.normalize()
+            if way == bbox3d.Vec3.ZERO { way = bbox3d.Vec3.AXIS_Y }
+            let mass = s.travel_along(r, way, joint.right_anchor)?.mass
+            if !(mass > 0.0) { return }
+            let k = joint.spring
+            let (hertz, ratio) = tuning(k.stiffness / mass, k.damping / mass)
+            s.engine.set_distance_length(id, least_length(k.rest_length))?
+            s.engine.set_distance_spring_hertz(id, hertz)?
+            s.engine.set_distance_spring_damping_ratio(id, ratio)?
+            s.engine.set_distance_spring_force_range(id, -k.maximum_force, k.maximum_force)?
+        }
+        .Axis { joint, motor, .. } => match joint.kind {
+            .Hinge => {
+                let .Velocity { speed, gain, maximum } = motor else { return }
+                let (a, b) = (s.bodies[r.a].engine, s.bodies[r.b].engine)
+                let inverse = s.engine.body_world_inverse_inertia(a)?.add(s.engine.body_world_inverse_inertia(b)?).mul_vec(r.axis).dot(r.axis)
+                if !(inverse > 0.0) { return }
+                let now = s.engine.body_angular_velocity(b)?.sub(s.engine.body_angular_velocity(a)?).dot(r.axis)
+                s.engine.set_revolute_motor_speed(id, speed)?
+                s.engine.set_max_revolute_motor_torque(id, std.num.min(std.f32.abs(speed - now) * gain / (1.0 + gain * dt) / inverse, maximum))?
+            }
+            .Slider => {
+                let t = s.travel_along(r, r.axis, joint.right_anchor)?
+                match motor {
+                    .Off => ()
+                    .Velocity { speed, gain, maximum } => {
+                        s.engine.set_prismatic_motor_speed(id, speed)?
+                        s.engine.set_max_prismatic_motor_force(id, std.num.min(std.f32.abs(speed - t.speed) * gain / (1.0 + gain * dt) * t.mass, maximum))?
+                    }
+                    .Position { target, stiffness, damping, maximum } => {
+                        let force = t.mass * (stiffness * (target - t.place) - damping * t.speed) / (1.0 + damping * dt + stiffness * dt * dt)
+                        let too_hard = std.f32.abs(force) > maximum
+                        s.engine.enable_prismatic_spring(id, !too_hard)?
+                        s.engine.enable_prismatic_motor(id, too_hard)?
+                        if too_hard {
+                            // Always slower than this, and so it pushes as hard as it may.
+                            s.engine.set_prismatic_motor_speed(id, if force > 0.0 { 100000.0 } else { -100000.0 })?
+                            s.engine.set_max_prismatic_motor_force(id, maximum)?
+                        }
+                    }
+                }
+            }
+        }
+        _ => ()
+    }
+}

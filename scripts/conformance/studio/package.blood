@@ -5,7 +5,7 @@ Package {
         Dep { name: "input" }
         Dep { name: "animation" }
         Dep { name: "assets" }
-        Dep { name: "physics", allow_ffi: true }
+        Dep { name: "physics", caps: [.Scheduler] }
         Dep { name: "gfx" }
         Dep { name: "bloodshot" }
         Dep { name: "bloodsport.audio", caps: [.Fs] }

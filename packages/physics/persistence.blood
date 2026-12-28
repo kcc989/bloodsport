@@ -1,101 +1,397 @@
+/// A world as bytes: what this package keeps beside the engine, the shapes, and the engine itself. A world that was read goes on to the last bit as the
+/// one that was saved, on every machine. Stored shapes and prepared casts belong to the application, and are not in it.
 namespace physics
 
-/// Serialize this world's solver state. The application owns the bytes and disk I/O.
-pub fn World.save_bytes(w: World) -> Option<Vec<u8>> needs { Solver } {
-    let n = Solver.encode(w.id)
-    if n == 0 { return .None }
-    let bytes = Vec.with_capacity<u8>(n.to_u64())
-    let i = 0u32
-    while i < n {
-        let word = Solver.read_word(i)
-        for k in 0u32..4u32 {
-            if i + k < n { bytes.push(((word >> (8u32 * k)) & 255u32).to_u8()) }
-        }
-        i = i + 4
-    }
-    .Some(move bytes)
-}
+/// Serialize this world's state. The application owns the bytes and disk I/O.
+pub fn World.save_bytes(w: World) -> Option<Vec<u8>> { w.look({ s => s.encode() }) }
 
 @derive(Eq, Copy)
 pub enum SaveStatus {
-    Ok, Size, Signature, Backend, Length, Checksum, Schema, Target, Payload, Exhausted
+    Ok
+    /// Too short, or longer than 64 MiB.
+    Size
+    /// Not a save.
+    Signature
+    /// Of another version.
+    Version
+    Length, Checksum, Payload
 }
 
+@derive(Copy)
 pub struct SaveInfo {
     pub status: SaveStatus
     pub version: u32
-    pub target: u32
-    pub reader_target: u32
-    pub stores_settings: bool
-    pub stores_rules: bool
-    pub pending_refresh: bool
 }
 
+@derive(Copy)
 pub struct SaveLoad {
     pub status: SaveStatus
     pub world: Option<World>
 }
 
-priv fn save_status(code:u32) -> SaveStatus {
-    match code {
-        0 => .Ok, 1 => .Size, 2 => .Signature, 3 => .Backend, 4 => .Length,
-        5 => .Checksum, 6 => .Schema, 7 => .Target, 9 => .Exhausted, _ => .Payload
-    }
+priv const SAVE_MAGIC: u32 = 0x57505342
+priv const SAVE_HEAD: u64 = 20
+priv const MOST_SAVE: u64 = 67108864
+
+/// Check envelope and checksum only, without reading what is in it.
+pub fn inspect_save(bytes: [u8]) -> SaveInfo {
+    let info = { status: SaveStatus => SaveInfo { status, version: if bytes.len() >= SAVE_HEAD { word_at(bytes, 4) } else { 0 } } }
+    if bytes.len() < SAVE_HEAD || bytes.len() > MOST_SAVE { return info(.Size) }
+    if word_at(bytes, 0) != SAVE_MAGIC { return info(.Signature) }
+    if word_at(bytes, 4) != CHECKPOINT_VERSION { return info(.Version) }
+    if word_at(bytes, 8).to_u64() != bytes.len() - SAVE_HEAD { return info(.Length) }
+    let sum = checksum(bytes[SAVE_HEAD..])
+    if word_at(bytes, 12) != (sum & 0xffffffff).to_u32() || word_at(bytes, 16) != (sum >> 32).to_u32() { return info(.Checksum) }
+    info(.Ok)
 }
 
-priv fn stage_save(bytes:[u8]) -> bool needs { Solver } {
-    if bytes.len()>16777216 || Solver.begin_bytes(bytes.len().to_u32())==0 { return false }
-    let i = 0u64
-    while i < bytes.len() {
-        let word = 0u32
-        for k in 0u64..4u64 {
-            if i + k < bytes.len() { word = word | (bytes[i + k].to_u32() << (8u32 * k.to_u32())) }
-        }
-        Solver.write_word(i.to_u32(), word)
-        i = i + 4
-    }
-    true
-}
-
-/// Check envelope and checksum only, without deserializing the solver payload.
-/// Capabilities describe a recognized schema, not the presence of individual rules.
-pub fn inspect_save(bytes:[u8]) -> SaveInfo needs { Solver } {
-    let staged = stage_save(bytes)
-    let status = if staged { save_status(Solver.save_info(0)) } else { SaveStatus.Size }
-    let version = if staged { Solver.save_info(1) } else { 0u32 }
-    let target = if staged { Solver.save_info(2) } else { 0u32 }
-    let known = status==.Ok || status==.Target
-    SaveInfo {
-        status, version, target, reader_target:Solver.save_info(3)
-        stores_settings:known && version>=0x00160002
-        stores_rules:known && version>=0x00160003
-        pending_refresh:known && (version==0x00160004 || (version==0x00160005 && Solver.save_info(4)==1))
-    }
+priv fn checksum(bytes: [u8]) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for b in bytes { h = (h ^ b.to_u64()).wrapping_mul(0x100000001b3) }
+    h
 }
 
 /// Trusted local files only. Success transfers ownership of a new world.
-pub fn World.load_checked(bytes:[u8]) -> SaveLoad needs { Solver } {
-    if !stage_save(bytes) { return SaveLoad { status:.Size,world:.None } }
-    let result = Solver.decode_checked()
-    let key = (result&0xffffffffu64).to_u32()
-    if key==0 { return SaveLoad { status:save_status((result>>32).to_u32()),world:.None } }
-    SaveLoad { status:.Ok,world:.Some(World { id:key }) }
+pub fn World.load_checked(bytes: [u8]) -> SaveLoad {
+    let status = inspect_save(bytes).status
+    if status != .Ok { return SaveLoad { status, world: .None } }
+    let world: Option<World> = match decode_sim(bytes) { .Ok(s) => keep_world(move s), .Err(_) => .None }
+    SaveLoad { status: if world is .None { .Payload } else { .Ok }, world }
 }
 
 /// Only load trusted local saves. The checksum detects accidental damage.
-pub fn World.load_bytes(bytes: [u8]) -> Option<World> needs { Solver } {
-    World.load_checked(bytes).world
-}
+pub fn World.load_bytes(bytes: [u8]) -> Option<World> { World.load_checked(bytes).world }
 
 /// Zero-based live body ordinal in creation order, stable across an immediate round trip.
-pub fn World.body_at(w: World, index: u32) -> Option<Body> needs { Solver } {
-    let key = Solver.at(w.id, index, 0)
-    if key == 0 { return .None }
-    .Some(Body { id: key })
+pub fn World.body_at(w: World, index: u32) -> Option<Body> {
+    w.look({ s => if index.to_u64() < s.bodies.len() { .Some(s.body_handle(s.bodies[index.to_u64()].id)) } else { .None } })
 }
 
-pub fn World.joint_at(w: World, index: u32) -> Option<Joint> needs { Solver } {
-    let key = Solver.at(w.id, index, 1)
-    if key == 0 { return .None }
-    .Some(Joint { id: key })
+pub fn World.joint_at(w: World, index: u32) -> Option<Joint> {
+    w.look({ s => if index.to_u64() < s.joints.len() { .Some(Joint { world: s.key, id: s.joints[index.to_u64()].id }) } else { .None } })
+}
+
+// Writing.
+
+priv fn put_long(mut out: Vec<u8>, v: u64) {
+    put_word(mut out, (v & 0xffffffff).to_u32())
+    put_word(mut out, (v >> 32).to_u32())
+}
+
+priv fn put_flag(mut out: Vec<u8>, v: bool) { put_word(mut out, if v { 1 } else { 0 }) }
+priv fn put_float(mut out: Vec<u8>, v: f32) { put_word(mut out, v.to_bits()) }
+
+/// All ids of the engine are alike.
+priv fn put_id(mut out: Vec<u8>, index: i32, generation: u16) {
+    put_word(mut out, index.to_u32())
+    put_word(mut out, generation.to_u32())
+}
+
+priv fn put_ids(mut out: Vec<u8>, ids: [u32]) {
+    put_word(mut out, ids.len().to_u32())
+    for id in ids { put_word(mut out, id) }
+}
+
+priv fn put_tokens(mut out: Vec<u8>, tokens: [u64]) {
+    put_word(mut out, tokens.len().to_u32())
+    for t in tokens { put_long(mut out, t) }
+}
+
+priv fn put_mass(mut out: Vec<u8>, m: bbox3d.MassData) {
+    put_float(mut out, m.mass)
+    for v in [m.center, m.inertia.cx, m.inertia.cy, m.inertia.cz] { put_vec(mut out, vector(v)) }
+}
+
+priv fn put_bytes(mut out: Vec<u8>, bytes: [u8]) {
+    put_word(mut out, bytes.len().to_u32())
+    for b in bytes { out.push(b) }
+}
+
+priv fn put_motion(mut out: Vec<u8>, m: Motion) { put_word(mut out, match m { .Fixed => 0, .Dynamic => 1, .Kinematic => 2, .PositionKinematic => 3 }) }
+
+priv fn put_groups(mut out: Vec<u8>, g: Groups) {
+    put_word(mut out, g.membership)
+    put_word(mut out, g.mask)
+}
+
+priv fn put_body(mut out: Vec<u8>, b: BodyRow) {
+    put_word(mut out, b.id)
+    put_id(mut out, b.engine.index1, b.engine.generation)
+    put_motion(mut out, b.motion)
+    put_flag(mut out, b.ccd)
+    put_tokens(mut out, b.colliders[..])
+    put_ids(mut out, b.joints[..])
+    put_vec(mut out, vector(b.force))
+    put_vec(mut out, vector(b.torque))
+    put_flag(mut out, b.extra is .Some(_))
+    if b.extra is .Some(m) { put_mass(mut out, m) }
+    put_flag(mut out, b.target is .Some(_))
+    if b.target is .Some(t) {
+        put_vec(mut out, point_of(t.p))
+        put_q(mut out, rotation_of(t.q))
+    }
+}
+
+priv fn put_collider(mut out: Vec<u8>, c: ColliderRow) {
+    put_long(mut out, c.token)
+    put_word(mut out, c.body)
+    put_word(mut out, c.shapes.len().to_u32())
+    for s in c.shapes { put_id(mut out, s.index1, s.generation) }
+    put_word(mut out, match c.kind { .Ball => 0, .Box => 1, .CapsuleY => 2, .Convex => 3, .Mesh => 4, .Heightfield => 5, .Compound => 6 })
+    put_mass(mut out, c.unit)
+    put_vec(mut out, vector(c.local.p))
+    put_q(mut out, rotation_of(c.local.q))
+    for v in [c.friction, c.restitution, c.amount] { put_float(mut out, v) }
+    put_flag(mut out, c.fixed)
+    put_flag(mut out, c.sensor)
+    put_groups(mut out, c.groups)
+    put_groups(mut out, c.solver)
+    put_long(mut out, c.revision)
+    put_tokens(mut out, c.partners[..])
+}
+
+priv fn Sim.encode(s: Sim) -> Option<Vec<u8>> {
+    let table = bbox3d.GeometryTable.new()
+    let image = std.bytes.Bytes.new()
+    s.engine.save_state(mut table, mut image)
+    let shapes = std.bytes.Bytes.new()
+    table.write_bytes(mut shapes)
+    if image.len() + shapes.len() > MOST_SAVE { return .None }
+
+    let out: Vec<u8> = Vec.with_capacity<u8>(image.len() + shapes.len() + 4096)
+    put_word(mut out, SAVE_MAGIC)
+    put_word(mut out, CHECKPOINT_VERSION)
+    for _ in 0..3u32 { put_word(mut out, 0) }
+    let set = s.settings
+    for n in [set.iterations, set.pgs_iterations, set.stabilization_iterations, set.extra_friction_iterations, set.max_ccd_substeps, s.next_id] { put_word(mut out, n) }
+    put_long(mut out, s.next_token)
+    put_word(mut out, s.bodies.len().to_u32())
+    for b in s.bodies { put_body(mut out, b) }
+    put_word(mut out, s.colliders.len().to_u32())
+    for c in s.colliders { put_collider(mut out, c) }
+    put_word(mut out, s.joints.len().to_u32())
+    for j in s.joints {
+        put_word(mut out, j.id)
+        put_id(mut out, j.engine.index1, j.engine.generation)
+        put_word(mut out, j.first)
+        put_word(mut out, j.second)
+        put_link(mut out, j.link)
+    }
+    put_word(mut out, s.rules.len().to_u32())
+    for r in s.rules {
+        for n in [r.low, r.high, r.surface] { put_long(mut out, n) }
+        put_float(mut out, r.friction)
+        put_float(mut out, r.restitution)
+        put_vec(mut out, vector(r.velocity))
+    }
+    let keys: Vec<PairKey> = Vec.with_capacity<PairKey>(s.pairs.len())
+    for (key, _) in s.pairs { keys.push(key) }
+    keys.sort_by(compare_keys)
+    put_word(mut out, keys.len().to_u32())
+    for key in keys {
+        let row = s.pairs.get_cloned(key) ?? PairRow {}
+        put_key(mut out, key)
+        put_word(mut out, row.count.to_u32())
+        put_flag(mut out, row.active)
+        put_flag(mut out, row.sensor)
+    }
+    put_word(mut out, s.changed.len().to_u32())
+    for key in s.changed { put_key(mut out, key) }
+    put_word(mut out, s.ended.len().to_u32())
+    for e in s.ended {
+        for n in [e.first.id, e.second.id, e.substep] { put_word(mut out, n) }
+        put_long(mut out, e.left.token)
+        put_long(mut out, e.right.token)
+        put_flag(mut out, e.sensor)
+    }
+    for list in [s.aimed[..], s.followed[..], s.loaded[..], s.driven[..]] { put_ids(mut out, list) }
+    put_bytes(mut out, shapes.view_of())
+    put_bytes(mut out, image.view_of())
+
+    if out.len() > MOST_SAVE { return .None }
+    let sum = checksum(out[SAVE_HEAD..])
+    let head: Vec<u8> = []
+    for n in [(out.len() - SAVE_HEAD).to_u32(), (sum & 0xffffffff).to_u32(), (sum >> 32).to_u32()] { put_word(mut head, n) }
+    for i in 0..12u64 { out[8 + i] = head[i] }
+    .Some(move out)
+}
+
+priv fn put_key(mut out: Vec<u8>, key: PairKey) {
+    put_long(mut out, key.low)
+    put_long(mut out, key.high)
+}
+
+priv fn compare_keys(a: PairKey, b: PairKey) -> std.Ordering { if a.low != b.low { a.low.cmp(b.low) } else { a.high.cmp(b.high) } }
+
+// Reading.
+
+priv fn take_long(data: [u8], mut i: u64) -> u64 fails { std.NotFound } {
+    let low = take_word(data, mut i)?.to_u64()
+    low | (take_word(data, mut i)?.to_u64() << 32)
+}
+
+priv fn take_flag(data: [u8], mut i: u64) -> bool fails { std.NotFound } { take_word(data, mut i)? != 0 }
+
+/// How many of something with at least `size` bytes follow.
+priv fn take_count(data: [u8], mut i: u64, size: u64) -> u64 fails { std.NotFound } {
+    let n = take_word(data, mut i)?.to_u64()
+    if n * size > data.len() - i { fail std.NotFound {} }
+    n
+}
+
+priv fn take_id(data: [u8], mut i: u64) -> (i32, u16) fails { std.NotFound } {
+    let index = take_word(data, mut i)?.to_i32()
+    (index, (take_word(data, mut i)? & 0xffff).to_u16())
+}
+
+priv fn take_ids(data: [u8], mut i: u64) -> Vec<u32> fails { std.NotFound } {
+    let list: Vec<u32> = []
+    for _ in 0..take_count(data, mut i, 4)? { list.push(take_word(data, mut i)?) }
+    list
+}
+
+priv fn take_tokens(data: [u8], mut i: u64) -> Vec<u64> fails { std.NotFound } {
+    let list: Vec<u64> = []
+    for _ in 0..take_count(data, mut i, 8)? { list.push(take_long(data, mut i)?) }
+    list
+}
+
+priv fn take_mass(data: [u8], mut i: u64) -> bbox3d.MassData fails { std.NotFound } {
+    let mass = take_float(data, mut i)?
+    let center = vec3(take_vec(data, mut i)?)
+    let cx = vec3(take_vec(data, mut i)?)
+    let cy = vec3(take_vec(data, mut i)?)
+    let cz = vec3(take_vec(data, mut i)?)
+    bbox3d.MassData { mass, center, inertia: bbox3d.Matrix3 { cx, cy, cz } }
+}
+
+priv fn take_bytes(data: [u8], mut i: u64) -> [u8] from { data } fails { std.NotFound } {
+    let n = take_count(data, mut i, 1)?
+    let at = i
+    i += n
+    data[at..at + n]
+}
+
+priv fn take_turn(data: [u8], mut i: u64) -> bbox3d.Quat fails { std.NotFound } {
+    let q = take_q(data, mut i)?
+    bbox3d.Quat.new(q.x, q.y, q.z, q.w)
+}
+
+priv fn take_motion(data: [u8], mut i: u64) -> Motion fails { std.NotFound } {
+    match take_word(data, mut i)? { 0 => .Fixed, 1 => .Dynamic, 2 => .Kinematic, 3 => .PositionKinematic, _ => fail std.NotFound {} }
+}
+
+priv fn take_groups(data: [u8], mut i: u64) -> Groups fails { std.NotFound } {
+    let membership = take_word(data, mut i)?
+    Groups { membership, mask: take_word(data, mut i)? }
+}
+
+priv fn take_key(data: [u8], mut i: u64) -> PairKey fails { std.NotFound } {
+    let low = take_long(data, mut i)?
+    PairKey { low, high: take_long(data, mut i)? }
+}
+
+priv fn take_body(data: [u8], mut i: u64) -> BodyRow fails { std.NotFound } {
+    let id = take_word(data, mut i)?
+    let (index1, generation) = take_id(data, mut i)?
+    let motion = take_motion(data, mut i)?
+    let row = BodyRow { id, engine: bbox3d.BodyId { index1, generation }, motion, ccd: take_flag(data, mut i)? }
+    row.colliders = take_tokens(data, mut i)?
+    row.joints = take_ids(data, mut i)?
+    row.force = vec3(take_vec(data, mut i)?)
+    row.torque = vec3(take_vec(data, mut i)?)
+    if take_flag(data, mut i)? { row.extra = .Some(take_mass(data, mut i)?) }
+    if take_flag(data, mut i)? {
+        let p = place(take_vec(data, mut i)?)
+        row.target = .Some(bbox3d.WorldTransform { p, q: take_turn(data, mut i)? })
+    }
+    if row.colliders.is_empty() { fail std.NotFound {} }
+    row
+}
+
+priv fn take_collider(data: [u8], mut i: u64) -> ColliderRow fails { std.NotFound } {
+    let token = take_long(data, mut i)?
+    let body = take_word(data, mut i)?
+    let shapes: Vec<bbox3d.ShapeId> = []
+    for _ in 0..take_count(data, mut i, 8)? {
+        let (index1, generation) = take_id(data, mut i)?
+        shapes.push(bbox3d.ShapeId { index1, generation })
+    }
+    let kind: ShapeKind = match take_word(data, mut i)? {
+        0 => .Ball, 1 => .Box, 2 => .CapsuleY, 3 => .Convex, 4 => .Mesh, 5 => .Heightfield, 6 => .Compound, _ => fail std.NotFound {}
+    }
+    let unit = take_mass(data, mut i)?
+    let p = vec3(take_vec(data, mut i)?)
+    let local = bbox3d.Transform { p, q: take_turn(data, mut i)? }
+    let friction = take_float(data, mut i)?
+    let restitution = take_float(data, mut i)?
+    let amount = take_float(data, mut i)?
+    let fixed = take_flag(data, mut i)?
+    let sensor = take_flag(data, mut i)?
+    let groups = take_groups(data, mut i)?
+    let solver = take_groups(data, mut i)?
+    let revision = take_long(data, mut i)?
+    ColliderRow {
+        token, body, shapes: move shapes, kind, unit, local, friction, restitution, amount, fixed, sensor, groups, solver, revision,
+        partners: take_tokens(data, mut i)?,
+    }
+}
+
+/// The world in a save, whose head was looked at before.
+priv fn decode_sim(data: [u8]) -> Sim fails { std.NotFound } {
+    let i = SAVE_HEAD
+    let .Some(engine) = new_engine(Vector {}) else { fail std.NotFound {} }
+    let s = Sim { engine: move engine }
+    let numbers: [u32; 5] = [0; 5]
+    for k in 0..5u64 { numbers[k] = take_word(data, mut i)? }
+    s.settings = SolverSettings {
+        iterations: numbers[0], pgs_iterations: numbers[1], stabilization_iterations: numbers[2], extra_friction_iterations: numbers[3], max_ccd_substeps: numbers[4],
+    }
+    if !s.settings.is_valid() { fail std.NotFound {} }
+    s.next_id = take_word(data, mut i)?
+    s.next_token = take_long(data, mut i)?
+    for _ in 0..take_count(data, mut i, 64)? { s.bodies.push(take_body(data, mut i)?) }
+    for _ in 0..take_count(data, mut i, 128)? { s.colliders.push(take_collider(data, mut i)?) }
+    for _ in 0..take_count(data, mut i, 40)? {
+        let id = take_word(data, mut i)?
+        let (index1, generation) = take_id(data, mut i)?
+        let first = take_word(data, mut i)?
+        let second = take_word(data, mut i)?
+        s.joints.push(JointRow { id, engine: bbox3d.JointId { index1, generation }, first, second, link: take_link(data, mut i)? })
+    }
+    for _ in 0..take_count(data, mut i, 44)? {
+        let low = take_long(data, mut i)?
+        let high = take_long(data, mut i)?
+        let surface = take_long(data, mut i)?
+        let friction = take_float(data, mut i)?
+        let restitution = take_float(data, mut i)?
+        s.rules.push(RuleRow { low, high, surface, friction, restitution, velocity: vec3(take_vec(data, mut i)?) })
+    }
+    for _ in 0..take_count(data, mut i, 28)? {
+        let key = take_key(data, mut i)?
+        let count = take_word(data, mut i)?.to_i32()
+        let active = take_flag(data, mut i)?
+        s.pairs.insert(key, PairRow { count, active, sensor: take_flag(data, mut i)? })
+    }
+    for _ in 0..take_count(data, mut i, 16)? { s.changed.push(take_key(data, mut i)?) }
+    for _ in 0..take_count(data, mut i, 32)? {
+        let first = Body { world: 0, id: take_word(data, mut i)? }
+        let second = Body { world: 0, id: take_word(data, mut i)? }
+        let substep = take_word(data, mut i)?
+        let left = Collider { body: first, token: take_long(data, mut i)? }
+        let right = Collider { body: second, token: take_long(data, mut i)? }
+        s.ended.push(Transition { first, second, left, right, substep, began: false, sensor: take_flag(data, mut i)?, removed: true })
+    }
+    s.aimed = take_ids(data, mut i)?
+    s.followed = take_ids(data, mut i)?
+    s.loaded = take_ids(data, mut i)?
+    s.driven = take_ids(data, mut i)?
+    let shapes = take_bytes(data, mut i)?
+    let image = take_bytes(data, mut i)?
+    let loaded = try {
+        let table = bbox3d.GeometryTable.from_bytes(shapes)?
+        s.engine.load_state(mut table, image)?
+    }
+    if loaded.is_err() || i != data.len() { fail std.NotFound {} }
+    s
 }

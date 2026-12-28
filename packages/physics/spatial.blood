@@ -1,6 +1,8 @@
 namespace physics
 
+@derive(Copy)
 pub struct Bounds { pub minimum: Vector, pub maximum: Vector }
+@derive(Copy)
 pub struct SpatialSample {
     pub collider: Collider
     pub position: Vector
@@ -8,45 +10,77 @@ pub struct SpatialSample {
     pub bounds: Bounds
 }
 
-priv fn collect_samples(w: World, bounds: Bounds, f: Filter, all: u32) -> Option<Vec<SpatialSample>> needs { Solver } {
-    let a = bounds.minimum
-    let b = bounds.maximum
-    let count = Solver.spatial(w.id, all, a.x, a.y, a.z, b.x, b.y, b.z, f.mask, f.membership,
-        if f.sensors { 1u32 } else { 0u32 }, excluded(f))
-    if count < 0 { return .None }
-    let rows = Vec.with_capacity<SpatialSample>(count.to_u64())
-    for i in 0u32..count.to_u32() {
-        let p = Solver.sample(w.id, i, 1)
-        let yz = Solver.sample(w.id, i, 2)
-        let xy = Solver.sample(w.id, i, 3)
-        let zw = Solver.sample(w.id, i, 4)
-        let lo = Solver.sample(w.id, i, 5)
-        let mid = Solver.sample(w.id, i, 6)
-        let hi = Solver.sample(w.id, i, 7)
-        rows.push(SpatialSample {
-            collider: Collider { body: Body { id: (p & 0xffffffffu64).to_u32() }, token: Solver.sample(w.id, i, 0) }
-            position: Vector { x: top(p), y: bottom(yz), z: top(yz) }
-            rotation: Rotation { x: bottom(xy), y: top(xy), z: bottom(zw), w: top(zw) }
-            bounds: Bounds {
-                minimum: Vector { x: bottom(lo), y: top(lo), z: bottom(mid) }
-                maximum: Vector { x: top(mid), y: bottom(hi), z: top(hi) }
-            }
-        })
-    }
-    .Some(move rows)
-}
-
 /// World-space collider poses and AABBs in creation order, then token order.
-pub fn World.collider_poses(w: World, filter: Filter) -> Option<Vec<SpatialSample>> needs { Solver } {
-    collect_samples(w, Bounds { minimum: Vector {}, maximum: Vector {} }, filter, 1)
+pub fn World.collider_poses(w: World, filter: Filter) -> Option<Vec<SpatialSample>> {
+    w.look({ s =>
+        let .Some(f) = s.sieve(filter) else { return .None }
+        let rows: Vec<u64> = []
+        for i in 0..s.colliders.len() {
+            let c = s.colliders[i]
+            if c.body == f.skip || (c.sensor && !f.sensors) || (c.groups.membership & filter.mask) == 0 || (c.groups.mask & filter.membership) == 0 { continue }
+            rows.push(i)
+        }
+        rows.sort_by({ a, b => compare_rows(s, a, b) })
+        .Some(rows.map({ i => s.sample(i) }))
+    })
 }
 
 /// Inclusive AABB candidates for an application-defined narrow phase.
-pub fn World.candidates(w: World, bounds: Bounds, filter: Filter) -> Option<Vec<SpatialSample>> needs { Solver } {
-    collect_samples(w, bounds, filter, 0)
+pub fn World.candidates(w: World, bounds: Bounds, filter: Filter) -> Option<Vec<SpatialSample>> {
+    w.look({ s =>
+        let .Some(f) = s.sieve(filter) else { return .None }
+        let (a, b) = (bounds.minimum, bounds.maximum)
+        if !finite_position(a) || !finite_position(b) || a.x > b.x || a.y > b.y || a.z > b.z { return .None }
+        let box = bbox3d.AABB { lower_bound: vec3(a), upper_bound: vec3(b) }
+        let rows: Vec<u64> = []
+        let _ = try {
+            s.engine.overlap_aabb(box, f.filter, { shape =>
+                if s.sifted(shape, f) is .Some(i) && !rows.contains(i) { rows.push(i) }
+                true
+            })?
+        }
+        rows.sort_by({ a, b => compare_rows(s, a, b) })
+        let samples: Vec<SpatialSample> = Vec.with_capacity<SpatialSample>(rows.len())
+        for i in rows { if s.box_of(i).overlaps(box) { samples.push(s.sample(i)) } }
+        .Some(move samples)
+    })
 }
 
-pub fn World.select<T>(w: World, bounds: Bounds, filter: Filter, context: T, accepts: fn(T, SpatialSample) -> bool) -> Option<Vec<Collider>> needs { Solver } {
+/// The box around all shapes of a collider.
+priv fn Sim.box_of(s: Sim, i: u64) -> bbox3d.AABB {
+    let box = bbox3d.AABB.EMPTY
+    let _ = try {
+        let at = if s.body_place(s.colliders[i].body) is .Some(b) { s.pose(b) } else { bbox3d.WorldTransform {} }
+        for shape in s.colliders[i].shapes { box = box.union(s.shape_box(shape, at.relative_to(bbox3d.Pos.ZERO))?) }
+    }
+    box
+}
+
+/// The box around a shape. That of the engine has some room in it.
+priv fn Sim.shape_box(s: Sim, shape: bbox3d.ShapeId, at: bbox3d.Transform) -> bbox3d.AABB fails { bbox3d.WorldError } {
+    match s.engine.shape_geometry(shape)? {
+        .Sphere { sphere } => bbox3d.AABB.from_points([at.point(sphere.center)], sphere.radius)
+        .Capsule { capsule } => bbox3d.AABB.from_points([at.point(capsule.center1), at.point(capsule.center2)], capsule.radius)
+        .Hull { .. } => {
+            let box = bbox3d.AABB.EMPTY
+            if s.engine.shape_hull(shape)? is .Some(hull) { for p in hull.points { box = box.add_point(at.point(p)) } }
+            box
+        }
+        .Mesh { .. } => {
+            let box = bbox3d.AABB.EMPTY
+            if s.engine.shape_mesh(shape)? is .Some(mesh) { for v in mesh.vertices { box = box.add_point(at.point(v)) } }
+            box
+        }
+        _ => s.engine.shape_aabb(shape)?
+    }
+}
+
+priv fn Sim.sample(s: Sim, i: u64) -> SpatialSample {
+    let at = if s.body_place(s.colliders[i].body) is .Some(b) { s.pose(b).mul(s.colliders[i].local) } else { bbox3d.WorldTransform {} }
+    SpatialSample { collider: s.handle(i), position: point_of(at.p), rotation: rotation_of(at.q), bounds: bounds_of(s.box_of(i)) }
+}
+
+pub fn World.select<T>(w: World, bounds: Bounds, filter: Filter, context: T, accepts: fn(T, SpatialSample) -> bool) -> Option<Vec<Collider>> {
     try {
         let rows = w.candidates(bounds, filter).get()?
         let selected = Vec.with_capacity<Collider>(rows.len())
@@ -59,7 +93,7 @@ pub fn World.select<T>(w: World, bounds: Bounds, filter: Filter, context: T, acc
 
 /// Stable across begin/end, including delayed removal and exact checkpoint restores.
 /// Scope to one simulation lineage. Recontacts reuse the same pair key.
-@derive(Eq, Copy)
+@derive(Eq, Hash, Copy)
 pub struct PairKey { pub low: u64, pub high: u64 }
 
 pub fn Transition.key(e: Transition) -> PairKey {
@@ -74,45 +108,34 @@ pub fn Collider.pair_key(left:Collider,right:Collider) -> PairKey {
 }
 
 /// One-based successful step sequence. Zero before first step, on restore or after close.
-pub fn World.frame(w: World) -> u64 needs { Solver } {
-    Solver.frame(w.id)
+pub fn World.frame(w: World) -> u64 {
+    w.look({ s => .Some(s.frame) }) ?? 0
 }
 
 priv fn finite_sample(v: Vector) -> bool {
     std.f32.is_finite(v.x) && std.f32.is_finite(v.y) && std.f32.is_finite(v.z)
 }
 
-// Three independent scalar packets per pair. No shared staging cursor.
-priv fn read_samples(w: World, bodies: [Body], mut out: [Vector], mode: u32) -> bool needs { Solver } {
-    if out.len() < bodies.len() { return false }
-    if bodies.len() == 0 { return World.from_host_token(w.id) is .Some(_) }
-    let i = 0u64
-    while i < bodies.len() {
-        let a = bodies[i].id
-        let pair = i+1 < bodies.len()
-        let b = if pair { bodies[i+1].id } else { a }
-        let xy = Solver.vectors(w.id,a,a,mode)
-        let zz = Solver.vectors(w.id,a,b,mode+2)
-        let first = Vector { x:bottom(xy),y:top(xy),z:bottom(zz) }
-        if !finite_sample(first) { return false }
-        if pair {
-            let other = Solver.vectors(w.id,b,b,mode)
-            let second = Vector { x:bottom(other),y:top(other),z:top(zz) }
-            if !finite_sample(second) { return false }
-            out[i+1] = second
-        }
-        out[i] = first
-        i += 2
-    }
-    true
-}
-
 /// Body origins in input order. Discard the output on failure (a prefix may be written).
-pub fn World.positions_into(w: World, bodies: [Body], mut out: [Vector]) -> bool needs { Solver } {
-    read_samples(w,bodies,mut out,0)
+pub fn World.positions_into(w: World, bodies: [Body], mut out: [Vector]) -> bool {
+    if out.len() < bodies.len() { return false }
+    w.edit({ mut s =>
+        for k in 0..bodies.len() {
+            let .Some(i) = s.body_row(bodies[k]) else { return false }
+            out[k] = point_of(s.pose(i).p)
+        }
+        true
+    })
 }
 
 /// Linear velocities in input order. Discard the output on failure (a prefix may be written).
-pub fn World.velocities_into(w: World, bodies: [Body], mut out: [Vector]) -> bool needs { Solver } {
-    read_samples(w,bodies,mut out,1)
+pub fn World.velocities_into(w: World, bodies: [Body], mut out: [Vector]) -> bool {
+    if out.len() < bodies.len() { return false }
+    w.edit({ mut s =>
+        for k in 0..bodies.len() {
+            let .Some(v) = s.velocity(bodies[k]) else { return false }
+            out[k] = v
+        }
+        true
+    })
 }

@@ -1,20 +1,31 @@
 namespace physics
 
 /// PositionKinematic target for the next successful World.step.
-pub fn World.set_target(w: World, body: Body, p: Vector, q: Rotation) -> bool needs { Solver } {
-    Solver.target(w.id, body.id, p.x, p.y, p.z, q.x, q.y, q.z, q.w) != 0
+pub fn World.set_target(w: World, body: Body, p: Vector, q: Rotation) -> bool {
+    w.edit({ mut s =>
+        let .Some(i) = s.body_row(body) else { return false }
+        let .Some(turn) = unit_rotation(q) else { return false }
+        if s.bodies[i].motion != .PositionKinematic || !finite_position(p) { return false }
+        s.bodies[i].target = .Some(bbox3d.WorldTransform { p: place(p), q: turn })
+        note_id(mut s.aimed, body.id)
+        true
+    })
 }
 
-pub fn World.set_ccd(w: World, body: Body, enabled: bool) -> bool needs { Solver } {
-    Solver.ccd(w.id, body.id, if enabled { 2u32 } else { 1u32 }) != 0
+/// Continuous collision against bodies that move. That against what stands still is always on.
+pub fn World.set_ccd(w: World, body: Body, enabled: bool) -> bool {
+    w.edit({ mut s =>
+        let .Some(i) = s.dynamic_row(body) else { return false }
+        s.bodies[i].ccd = enabled
+        (try { s.engine.set_bullet(s.bodies[i].engine, enabled)? }).is_ok()
+    })
 }
 
-pub fn World.ccd_enabled(w: World, body: Body) -> Option<bool> needs { Solver } {
-    let value = Solver.ccd(w.id, body.id, 0)
-    if value == 0 { return .None }
-    .Some(value == 2)
+pub fn World.ccd_enabled(w: World, body: Body) -> Option<bool> {
+    w.look({ s => match s.dynamic_row(body) { .Some(i) => .Some(s.bodies[i].ccd), .None => .None } })
 }
 
+@derive(Copy)
 pub struct MassProperties {
     pub mass: f32
     pub center: Vector
@@ -22,48 +33,62 @@ pub struct MassProperties {
     pub frame: Rotation
 }
 
-pub fn World.mass_properties(w: World, body: Body) -> Option<MassProperties> needs { Solver } {
-    try {
-        .Some(MassProperties {
-            mass: w.mass(body).get()?
-            center: read_vector(w, body, 14).get()?
-            principal: read_vector(w, body, 17).get()?
-            frame: Rotation {
-                x: Solver.component(w.id, body.id, 20)
-                y: Solver.component(w.id, body.id, 21)
-                z: Solver.component(w.id, body.id, 22)
-                w: Solver.component(w.id, body.id, 23)
-            }
-        })
-    } catch { std.NotFound {} => .None }
+pub fn World.mass_properties(w: World, body: Body) -> Option<MassProperties> {
+    w.look({ s =>
+        let .Some(i) = s.body_row(body) else { return .None }
+        let m = s.body_mass(i)
+        let (principal, frame) = principal_axes(m.inertia)
+        .Some(MassProperties { mass: m.mass, center: vector(m.center), principal: vector(principal), frame: rotation_of(frame) })
+    })
 }
 
 /// Replace the extra mass contribution. Its inertia axes align with the local frame.
-pub fn World.set_extra_mass(w: World, body: Body, kg: f32, center: Vector, inertia: Vector) -> bool needs { Solver } {
-    Solver.mass_props(w.id, body.id, kg, center.x, center.y, center.z, inertia.x, inertia.y, inertia.z, 0) != 0
+pub fn World.set_extra_mass(w: World, body: Body, kg: f32, center: Vector, inertia: Vector) -> bool {
+    w.edit({ mut s =>
+        let .Some(i) = s.dynamic_row(body) else { return false }
+        let n = inertia
+        if !finite_position(center) || !is_amount(kg) || !is_amount(n.x) || !is_amount(n.y) || !is_amount(n.z) { return false }
+        // No body can be harder to turn about one axis than about the two others together.
+        if n.x > n.y + n.z || n.y > n.x + n.z || n.z > n.x + n.y { return false }
+        s.bodies[i].extra = .Some(bbox3d.MassData { mass: kg, center: vec3(center), inertia: bbox3d.Matrix3.diagonal(n.x, n.y, n.z) })
+        s.weigh(i)
+        s.wake(i)
+        true
+    })
 }
 
-pub fn World.clear_extra_mass(w: World, body: Body) -> bool needs { Solver } {
-    Solver.mass_props(w.id, body.id, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1) != 0
+pub fn World.clear_extra_mass(w: World, body: Body) -> bool {
+    w.edit({ mut s =>
+        let .Some(i) = s.dynamic_row(body) else { return false }
+        s.bodies[i].extra = .None
+        s.weigh(i)
+        s.wake(i)
+        true
+    })
 }
 
-pub fn World.apply_torque_impulse(w: World, body: Body, impulse: Vector) -> bool needs { Solver } {
-    Solver.push(w.id, body.id, 3, impulse.x, impulse.y, impulse.z) != 0
+pub fn World.apply_torque_impulse(w: World, body: Body, impulse: Vector) -> bool { w.edit({ mut s => s.push(body, .TorqueImpulse, impulse) }) }
+
+pub fn World.apply_impulse_at(w: World, body: Body, impulse: Vector, point: Vector) -> bool {
+    w.edit({ mut s =>
+        let .Some(i) = s.dynamic_row(body) else { return false }
+        if !finite_position(impulse) || !finite_position(point) { return false }
+        (try { s.engine.apply_linear_impulse(s.bodies[i].engine, vec3(impulse), place(point), true)? }).is_ok()
+    })
 }
 
-pub fn World.impulse_at(w: World, body: Body, impulse: Vector, point: Vector) -> bool needs { Solver } {
-    Solver.impulse_at(w.id, body.id, impulse.x, impulse.y, impulse.z, point.x, point.y, point.z) != 0
-}
-
+@derive(Copy)
 pub struct Pose { pub position: Vector, pub rotation: Rotation }
 
 /// Interpolate from caller-owned previous state to the current pose without stepping.
-pub fn World.interpolate(w: World, body: Body, previous: BodyState, alpha: f32) -> Option<Pose> needs { Solver } {
-    let p = previous.position
-    let q = previous.rotation
-    if Solver.blend(w.id,body.id,p.x,p.y,p.z,q.x,q.y,q.z,q.w,alpha) == 0 { return .None }
-    .Some(Pose {
-        position: Vector { x: Solver.blended(w.id,0), y: Solver.blended(w.id,1), z: Solver.blended(w.id,2) }
-        rotation: Rotation { x: Solver.blended(w.id,3), y: Solver.blended(w.id,4), z: Solver.blended(w.id,5), w: Solver.blended(w.id,6) }
+pub fn World.interpolate(w: World, body: Body, previous: BodyState, alpha: f32) -> Option<Pose> {
+    w.look({ s =>
+        let .Some(i) = s.body_row(body) else { return .None }
+        let .Some(q) = unit_rotation(previous.rotation) else { return .None }
+        if !finite_position(previous.position) || !(alpha >= 0.0 && alpha <= 1.0) { return .None }
+        let from = bbox3d.WorldTransform { p: place(previous.position), q }
+        let to = s.pose(i)
+        let at = if alpha == 0.0 { from } else if alpha == 1.0 { to } else { blend(from, to, alpha) }
+        .Some(Pose { position: point_of(at.p), rotation: rotation_of(at.q) })
     })
 }

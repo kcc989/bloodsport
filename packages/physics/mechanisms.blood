@@ -1,7 +1,8 @@
 namespace physics
 
-/// Values match Rapier's default integration parameters.
-@derive(Eq)
+/// How exactly a step is solved. More iterations are more exact and take more time. The other numbers belong to solvers that this one replaced:
+/// they are checked and kept, so that a scene which has them stays as it is, and do nothing.
+@derive(Eq, Copy)
 pub struct SolverSettings {
     pub iterations: u32 = 4
     pub pgs_iterations: u32 = 1
@@ -10,86 +11,67 @@ pub struct SolverSettings {
     pub max_ccd_substeps: u32 = 1
 }
 
-pub fn World.configure(w: World, s: SolverSettings) -> bool needs { Solver } {
-    Solver.configure(w.id, s.iterations, s.pgs_iterations, s.stabilization_iterations,
-        s.extra_friction_iterations, s.max_ccd_substeps) != 0
+priv fn SolverSettings.is_valid(s: SolverSettings) -> bool {
+    s.iterations >= 1 && s.iterations <= 64 && s.pgs_iterations >= 1 && s.pgs_iterations <= 32 && s.stabilization_iterations <= 32 && s.extra_friction_iterations <= 32 &&
+        s.max_ccd_substeps >= 1 && s.max_ccd_substeps <= 32
 }
 
-pub fn World.settings(w: World) -> Option<SolverSettings> needs { Solver } {
-    let iterations = Solver.setting(w.id, 0)
-    if iterations == 0 { return .None }
-    .Some(SolverSettings {
-        iterations
-        pgs_iterations: Solver.setting(w.id, 1)
-        stabilization_iterations: Solver.setting(w.id, 2)
-        extra_friction_iterations: Solver.setting(w.id, 3)
-        max_ccd_substeps: Solver.setting(w.id, 4)
+pub fn World.configure(w: World, s: SolverSettings) -> bool {
+    if !s.is_valid() { return false }
+    w.edit({ mut sim =>
+        sim.settings = s
+        true
     })
 }
 
-/// Local request only. Rapier uses the maximum request in a connected island.
-pub fn World.extra_iterations(w: World, body: Body) -> Option<u32> needs { Solver } {
-    let value = Solver.extra_iterations(w.id,body.id,0,0)
-    if value == 0 { return .None }
-    .Some(value-1)
-}
+pub fn World.settings(w: World) -> Option<SolverSettings> { w.look({ s => .Some(s.settings) }) }
 
-/// Request 0–64 extra iterations on a dynamic body without explicitly waking it.
-pub fn World.set_extra_iterations(w: World, body: Body, count: u32) -> bool needs { Solver } {
-    Solver.extra_iterations(w.id,body.id,1,count) != 0
-}
-
+@derive(Copy)
 pub struct Activation {
     pub asleep: bool
     pub automatic_sleep: bool
 }
 
-pub fn World.activation(w: World, body: Body) -> Option<Activation> needs { Solver } {
-    activation_from_flags(Solver.activation(w.id,body.id,0))
-}
+pub fn World.activation(w: World, body: Body) -> Option<Activation> { w.look({ s => s.activation(body) }) }
 
-priv fn activation_from_flags(flags:u32) -> Option<Activation> {
-    if flags == 0 { return .None }
-    .Some(Activation { asleep: (flags & 2) != 0, automatic_sleep: (flags & 4) != 0 })
+priv fn Sim.activation(s: Sim, body: Body) -> Option<Activation> {
+    let .Some(i) = s.dynamic_row(body) else { return .None }
+    let read = try { Activation { asleep: !s.engine.is_body_awake(s.bodies[i].engine)?, automatic_sleep: s.engine.is_sleep_enabled(s.bodies[i].engine)? } }
+    read.ok()
 }
 
 /// One result per input, including None for stale or non-dynamic bodies.
 /// A closed world or short output returns false before touching the output.
-pub fn World.activations_into(w:World,bodies:[Body],mut out:[Option<Activation>]) -> bool needs { Solver } {
-    if out.len()<bodies.len() || World.from_host_token(w.id) is .None { return false }
-    let i = 0u64
-    while i+8<=bodies.len() {
-        let packet = Solver.activation8(w.id,bodies[i].id,bodies[i+1].id,bodies[i+2].id,bodies[i+3].id,
-            bodies[i+4].id,bodies[i+5].id,bodies[i+6].id,bodies[i+7].id)
-        for j in 0u64..8u64 { out[i+j]=activation_from_flags((packet>>(4*j.to_u32()))&15) }
-        i=i+8
-    }
-    if i<bodies.len() {
-        let ids = [0u32;8]
-        for j in 0u64..8u64 {
-            if i+j<bodies.len() { ids[j]=bodies[i+j].id }
-        }
-        let packet = Solver.activation8(w.id,ids[0],ids[1],ids[2],ids[3],ids[4],ids[5],ids[6],ids[7])
-        for j in 0u64..8u64 {
-            if i+j<bodies.len() { out[i+j]=activation_from_flags((packet>>(4*j.to_u32()))&15) }
-        }
-    }
-    true
+pub fn World.activations_into(w: World, bodies: [Body], mut out: [Option<Activation>]) -> bool {
+    if out.len() < bodies.len() { return false }
+    w.edit({ mut s =>
+        for i in 0..bodies.len() { out[i] = s.activation(bodies[i]) }
+        true
+    })
 }
 
-pub fn World.sleep(w: World, body: Body) -> bool needs { Solver } {
-    Solver.activation(w.id, body.id, 1) != 0
+/// Put a body to sleep, and what it touches or is joined to.
+pub fn World.sleep(w: World, body: Body) -> bool { w.edit({ mut s => s.set_awake(body, false) }) }
+
+pub fn World.wake(w: World, body: Body) -> bool { w.edit({ mut s => s.set_awake(body, true) }) }
+
+priv fn Sim.set_awake(mut s: Sim, body: Body, on: bool) -> bool {
+    let .Some(i) = s.dynamic_row(body) else { return false }
+    (try { s.engine.set_awake(s.bodies[i].engine, on)? }).is_ok()
 }
 
-pub fn World.wake(w: World, body: Body) -> bool needs { Solver } {
-    Solver.activation(w.id, body.id, 2) != 0
+pub fn World.set_auto_sleep(w: World, body: Body, enabled: bool) -> bool {
+    w.edit({ mut s =>
+        let .Some(i) = s.dynamic_row(body) else { return false }
+        let done = try { s.engine.enable_body_sleep(s.bodies[i].engine, enabled)? }
+        s.wake(i)
+        done.is_ok()
+    })
 }
 
-pub fn World.set_auto_sleep(w: World, body: Body, enabled: bool) -> bool needs { Solver } {
-    Solver.activation(w.id, body.id, if enabled { 3u32 } else { 4u32 }) != 0
-}
-
+@derive(Copy)
 pub enum AxisKind { Hinge, Slider }
+@derive(Copy)
 pub struct AxisJoint {
     pub kind: AxisKind
     pub axis: Vector
@@ -98,86 +80,46 @@ pub struct AxisJoint {
     pub contacts: bool = false
 }
 
+@derive(Copy)
 pub enum Motor {
     Off
     Velocity { speed: f32, gain: f32, maximum: f32 }
     Position { target: f32, stiffness: f32, damping: f32, maximum: f32 }
 }
 
-pub fn World.attach_axis(w: World, a: Body, b: Body, joint: AxisJoint) -> Option<Joint> needs { Solver } {
-    let kind = match joint.kind { .Hinge => 0u32, .Slider => 1u32 }
-    let axis = joint.axis
-    let left = joint.left_anchor
-    let right = joint.right_anchor
-    let key = Solver.axis_joint(w.id, a.id, b.id, kind, axis.x, axis.y, axis.z,
-        left.x, left.y, left.z, right.x, right.y, right.z, if joint.contacts { 1u32 } else { 0u32 })
-    if key == 0 { return .None }
-    .Some(Joint { id: key })
+/// A joint that lets one thing happen: turning about an axis, or sliding along it.
+pub fn World.attach_axis(w: World, a: Body, b: Body, joint: AxisJoint) -> Option<Joint> {
+    w.make({ mut s => s.link(a, b, .Axis { joint, limits: .None, motor: .Off }) })
 }
 
-pub fn World.set_limits(w: World, joint: Joint, minimum: f32, maximum: f32) -> bool needs { Solver } {
-    Solver.drive(w.id, joint.id, 1, minimum, maximum, 0.0, 0.0) != 0
+pub fn World.set_limits(w: World, joint: Joint, minimum: f32, maximum: f32) -> bool {
+    w.edit({ mut s => s.set_limits(joint, .Some(Limits { minimum, maximum })) })
 }
 
-pub fn World.clear_limits(w: World, joint: Joint) -> bool needs { Solver } {
-    Solver.drive(w.id, joint.id, 0, 0.0, 0.0, 0.0, 0.0) != 0
-}
+pub fn World.clear_limits(w: World, joint: Joint) -> bool { w.edit({ mut s => s.set_limits(joint, .None) }) }
 
-priv struct Drive {
-    op:u32
-    a:f32 = 0.0
-    b:f32 = 0.0
-    c:f32 = 0.0
-    d:f32 = 0.0
-}
-
-priv fn encode_motor(motor:Motor) -> Drive {
-    match motor {
-        .Off => Drive { op:2 }
-        .Velocity { speed, gain, maximum } => Drive { op:3, a:speed, b:gain, d:maximum }
-        .Position { target, stiffness, damping, maximum } => Drive { op:4, a:target, b:stiffness, c:damping, d:maximum }
-    }
-}
-
-pub fn World.set_motor(w: World, joint: Joint, motor: Motor) -> bool needs { Solver } {
-    let m = encode_motor(motor)
-    Solver.drive(w.id,joint.id,m.op,m.a,m.b,m.c,m.d) != 0
-}
+pub fn World.set_motor(w: World, joint: Joint, motor: Motor) -> bool { w.edit({ mut s => s.set_motor(joint, motor) }) }
 
 /// Broadcast one motor setting in input order. False if any entry failed.
 /// Short output rejects the whole call. Otherwise successful edits remain applied.
-pub fn World.set_motors(w:World, joints:[Joint], motor:Motor, mut accepted:[bool]) -> bool needs { Solver } {
-    let n = joints.len()
-    if accepted.len()<n { return false }
-    if n==0 { return World.from_host_token(w.id) is .Some(_) }
-    let m = encode_motor(motor)
-    let ok = true
-    let i = 0u64
-    while i<n {
-        let a = joints[i].id
-        let b = if i+1<n { joints[i+1].id } else { 0u32 }
-        let c = if i+2<n { joints[i+2].id } else { 0u32 }
-        let d = if i+3<n { joints[i+3].id } else { 0u32 }
-        let flags = Solver.drive4(w.id,a,b,c,d,m.op,m.a,m.b,m.c,m.d)
-        for j in 0u64..4u64 {
-            if i+j<n {
-                let applied = (flags & (1u32 << j.to_u32()))!=0
-                accepted[i+j] = applied
-                if !applied { ok=false }
-            }
+pub fn World.set_motors(w: World, joints: [Joint], motor: Motor, mut accepted: [bool]) -> bool {
+    if accepted.len() < joints.len() { return false }
+    w.edit({ mut s =>
+        let ok = true
+        for i in 0..joints.len() {
+            accepted[i] = s.set_motor(joints[i], motor)
+            if !accepted[i] { ok = false }
         }
-        i += 4
-    }
-    ok
+        ok
+    })
 }
 
 /// Hinge angle in radians, signed slider travel or spring and rope anchor distance in meters.
-pub fn World.coordinate(w: World, joint: Joint) -> Option<f32> needs { Solver } {
-    let value = Solver.coordinate(w.id, joint.id)
-    if !std.f32.is_finite(value) { return .None }
-    .Some(value)
+pub fn World.coordinate(w: World, joint: Joint) -> Option<f32> {
+    w.look({ s => match s.joint_row(joint) { .Some(j) => s.coordinate(j), .None => .None } })
 }
 
+@derive(Copy)
 pub struct JointInfo {
     pub first:Body
     pub second:Body
@@ -186,71 +128,39 @@ pub struct JointInfo {
 
 /// Live configuration using the same Link variants as a portable scene.
 /// Endpoints keep attachment order and use handles from this world.
-pub fn World.joint_info(w:World,j:Joint) -> Option<JointInfo> needs { Solver } {
-    let ids = Solver.joint_info(w.id,j.id,0)
-    if ids==0 { return .None }
-    let flags = Solver.joint_info(w.id,j.id,1)
-    let tag = flags & 7
-    if tag==5 {
-        let .Some(s) = w.spring_info(j) else { return .None }
-        return .Some(JointInfo { first:s.first,second:s.second,link:.Spring { joint:s.joint } })
-    }
-    if tag==6 {
-        let .Some(r) = w.rope_info(j) else { return .None }
-        return .Some(JointInfo { first:r.first,second:r.second,link:.Rope { joint:r.joint } })
-    }
-    if tag==0 || tag>4 { return .None }
-    let a = Solver.joint_info(w.id,j.id,2)
-    let b = Solver.joint_info(w.id,j.id,3)
-    let c = Solver.joint_info(w.id,j.id,4)
-    let left = Vector { x:bottom(a),y:top(a),z:bottom(b) }
-    let right = Vector { x:top(b),y:bottom(c),z:top(c) }
-    let link:Link = if tag==1 { .Fixed { left,right } } else if tag==2 { .Spherical { left,right } } else {
-        let xy = Solver.joint_info(w.id,j.id,5)
-        let axis = Vector { x:bottom(xy),y:top(xy),z:bottom(Solver.joint_info(w.id,j.id,6)) }
-        let kind:AxisKind = if tag==3 { .Hinge } else { .Slider }
-        let joint = AxisJoint { kind,axis,left_anchor:left,right_anchor:right,contacts:(flags & 8)!=0 }
-        let limits:Option<Limits> = .None
-        if (flags & 16)!=0 {
-            let l = Solver.joint_info(w.id,j.id,7)
-            limits=.Some(Limits { minimum:bottom(l),maximum:top(l) })
-        }
-        let motor = Motor.Off
-        if (flags & 96)!=0 {
-            let target = Solver.joint_info(w.id,j.id,8)
-            let gains = Solver.joint_info(w.id,j.id,9)
-            let maximum = bottom(Solver.joint_info(w.id,j.id,10))
-            if (flags & 32)!=0 {
-                motor=.Velocity { speed:top(target),gain:top(gains),maximum }
-            } else {
-                motor=.Position { target:bottom(target),stiffness:bottom(gains),damping:top(gains),maximum }
-            }
-        }
-        .Axis { joint,limits,motor }
-    }
-    .Some(JointInfo { first:Body { id:(ids & 0xffffffff).to_u32() },second:Body { id:(ids >> 32u64).to_u32() },link })
+pub fn World.joint_info(w: World, j: Joint) -> Option<JointInfo> {
+    w.look({ s =>
+        let .Some(i) = s.joint_row(j) else { return .None }
+        .Some(JointInfo { first: s.body_handle(s.joints[i].first), second: s.body_handle(s.joints[i].second), link: s.joints[i].link })
+    })
 }
 
-/// Cached Rapier row impulses in solver order. The last internal solve
-/// writes these values. They are not accumulated over a world step.
+/// What the joint did in the last internal solve of a step. They are not
+/// accumulated over the step. Vectors are in the local frame of the first body.
+@derive(Copy)
 pub struct JointImpulses {
-    pub linear:Vector
-    pub angular:Vector
-    pub limit:Option<f32>
-    pub motor:Option<f32>
+    pub linear: Vector
+    pub angular: Vector
+    pub limit: Option<f32>
+    pub motor: Option<f32>
 }
 
-pub fn World.joint_impulses(w:World,j:Joint) -> Option<JointImpulses> needs { Solver } {
-    let flags = Solver.joint_info(w.id,j.id,15)
-    if flags==0 { return .None }
-    let a = Solver.joint_info(w.id,j.id,11)
-    let b = Solver.joint_info(w.id,j.id,12)
-    let c = Solver.joint_info(w.id,j.id,13)
-    let d = Solver.joint_info(w.id,j.id,14)
-    let linear = Vector { x:bottom(a),y:top(a),z:bottom(b) }
-    let angular = Vector { x:top(b),y:bottom(c),z:top(c) }
-    if !finite_sample(linear) || !finite_sample(angular) || !std.f32.is_finite(bottom(d)) || !std.f32.is_finite(top(d)) { return .None }
-    .Some(JointImpulses { linear,angular,
-        limit:if (flags&2)!=0 { .Some(bottom(d)) } else { .None },
-        motor:if (flags&4)!=0 { .Some(top(d)) } else { .None } })
+pub fn World.joint_impulses(w: World, j: Joint) -> Option<JointImpulses> {
+    w.look({ s =>
+        let .Some(i) = s.joint_row(j) else { return .None }
+        let row = s.joints[i]
+        let .Some(first) = s.body_place(row.first) else { return .None }
+        let .Ok(m) = try { s.engine.joint_impulses(row.engine)? } else { return .None }
+        let q = s.pose(first).q
+        let (has_limit, has_motor) = match row.link {
+            .Axis { limits, motor, .. } => (limits is .Some(_), !(motor is .Off))
+            .Spring { .. } => (false, true)
+            .Rope { .. } => (true, false)
+            _ => (false, false)
+        }
+        .Some(JointImpulses {
+            linear: vector(q.inv_rotate(m.linear)), angular: vector(q.inv_rotate(m.angular)), limit: if has_limit { .Some(m.limit) } else { .None },
+            motor: if has_motor { .Some(m.motor + m.spring) } else { .None },
+        })
+    })
 }

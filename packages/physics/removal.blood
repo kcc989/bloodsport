@@ -2,17 +2,17 @@ namespace physics
 
 /// Remove 1–4096 distinct live bodies in caller order. Stale, foreign or
 /// duplicate handles reject the whole list. Events arrive on the next step.
-pub fn World.remove_bodies(w:World,bodies:[Body]) -> bool needs { Solver } {
-    if bodies.len()==0 || bodies.len()>4096 { return false }
-    let i = 0u64
-    while i<bodies.len() {
-        let ids = [0u32;8]
-        for j in 0u64..8u64 {
-            if i+j<bodies.len() { ids[j]=bodies[i+j].id }
+pub fn World.remove_bodies(w: World, bodies: [Body]) -> bool {
+    if bodies.len() == 0 || bodies.len() > 4096 { return false }
+    w.edit({ mut s =>
+        let ids: Vec<u32> = Vec.with_capacity<u32>(bodies.len())
+        let seen: std.Set<u32> = std.Set.new()
+        for b in bodies {
+            if s.body_row(b) is .None || !seen.insert(b.id) { return false }
+            ids.push(b.id)
         }
-        if Solver.remove8(w.id,bodies.len().to_u32(),i.to_u32(),ids[0],ids[1],ids[2],ids[3],
-            ids[4],ids[5],ids[6],ids[7])==0 { return false }
-        i+=8
-    }
-    true
+        for id in ids { if s.body_place(id) is .Some(i) { s.remove_body(i) } }
+        s.forget(ids[..])
+        true
+    })
 }

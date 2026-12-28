@@ -34,6 +34,8 @@ pub struct CharacterHit {
     pub point: Pos = Pos {},
     /// It goes to the character.
     pub normal: Vec3 = Vec3.ZERO,
+    /// How far the character had come when it met this.
+    pub applied: Vec3 = Vec3.ZERO,
 }
 
 pub struct CharacterMove {
@@ -274,7 +276,7 @@ priv fn on_ledge(walk: Walk) -> bool {
 /// Notes what stopped the character.
 priv fn note_walk_hit(mut walk: Walk, shape: ShapeId, point: Vec3, normal: Vec3) {
     for h in walk.out.hits { if h.shape == shape && h.normal.dot(normal) > 0.99 { return } }
-    walk.out.hits.push(CharacterHit { shape: shape, point: walk.origin.offset(point), normal: normal })
+    walk.out.hits.push(CharacterHit { shape: shape, point: walk.origin.offset(point), normal: normal, applied: walk.at })
 }
 
 /// Moves along `way` until something is as near as the gap. Gives how much of the way that was, and what stopped it.

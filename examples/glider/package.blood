@@ -1,7 +1,9 @@
 Package {
     name: "glider"
+    caps: [.Scheduler]
+    test_caps: [.Scheduler]
     deps: [
-        Dep { name: "physics", allow_ffi: true }
+        Dep { name: "physics", caps: [.Scheduler] }
         Dep { name: "animation" }
         Dep { name: "bloodshot" }
         Dep { name: "gfx" }

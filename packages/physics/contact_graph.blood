@@ -1,5 +1,6 @@
 namespace physics
 
+@derive(Copy)
 pub struct GraphQuery {
     pub incident:Option<Collider> = .None
     pub sensors:bool = true
@@ -27,27 +28,39 @@ pub struct ContactGraph {
     pub truncated:bool
 }
 
-/// Active narrow-phase pairs with live endpoints, sorted by PairKey.
+/// Active pairs with live endpoints, sorted by PairKey.
 /// Zero limit counts only. For a full manifold call contacts(left,right).
-pub fn World.contact_graph(w:World,q:GraphQuery) -> Option<ContactGraph> needs { Solver } {
-    let c = match q.incident { .Some(h) => h, .None => Collider { body:Body { id:0 },token:0 } }
-    let code = Solver.contact_graph(w.id,c.body.id,c.token,if q.sensors { 1u32 } else { 0u32 },q.limit)
-    if code==0 { return .None }
-    let total = (code>>32u64).to_u32()
-    let count = (code&0xffffffffu64).to_u32()-1
-    let rows = Vec.with_capacity<ContactEdge>(count.to_u64())
-    for i in 0u32..count {
-        let owners = Solver.contact_edge(w.id,i,2)
-        let data = Solver.contact_edge(w.id,i,3)
-        let left = Body { id:(owners&0xffffffffu64).to_u32() }
-        let right = Body { id:(owners>>32u64).to_u32() }
-        rows.push(ContactEdge {
-            left:Collider { body:left,token:Solver.contact_edge(w.id,i,0) }
-            right:Collider { body:right,token:Solver.contact_edge(w.id,i,1) }
-            sensor:(data&0x80000000u64)!=0
-            points:(data&0x7fffffffu64).to_u32()
-            cached_impulse:top(data)
-        })
-    }
-    .Some(ContactGraph { frame:w.frame(),total,edges:move rows,truncated:total>count })
+pub fn World.contact_graph(w: World, q: GraphQuery) -> Option<ContactGraph> {
+    if q.limit > 65536 { return .None }
+    w.look({ s =>
+        let keys: Vec<(PairKey, bool)> = []
+        if q.incident is .Some(c) {
+            let .Some(i) = s.collider_row(c) else { return .None }
+            for other in s.colliders[i].partners {
+                let key = if c.token < other { PairKey { low: c.token, high: other } } else { PairKey { low: other, high: c.token } }
+                if s.pairs.get_cloned(key) is .Some(row) && row.active && (q.sensors || !row.sensor) { keys.push((key, row.sensor)) }
+            }
+        } else {
+            for (key, row) in s.pairs { if row.active && (q.sensors || !row.sensor) { keys.push((key, row.sensor)) } }
+        }
+        let total = keys.len().to_u32()
+        keys.sort_by({ a, b => if a.0.low != b.0.low { a.0.low.cmp(b.0.low) } else { a.0.high.cmp(b.0.high) } })
+        let count = std.num.min(keys.len(), q.limit.to_u64())
+        let rows: Vec<ContactEdge> = Vec.with_capacity<ContactEdge>(count)
+        for n in 0..count {
+            let (key, sensor) = keys[n]
+            let .Some(i) = s.token_place(key.low) else { continue }
+            let .Some(k) = s.token_place(key.high) else { continue }
+            let points = 0u32
+            let sum: f32 = 0.0
+            if !sensor {
+                s.touch(i, k, { _p, impulse =>
+                    points += 1
+                    sum += impulse
+                })
+            }
+            rows.push(ContactEdge { left: s.handle(i), right: s.handle(k), sensor, points, cached_impulse: sum })
+        }
+        .Some(ContactGraph { frame: s.frame, total, truncated: total.to_u64() > rows.len(), edges: move rows })
+    })
 }

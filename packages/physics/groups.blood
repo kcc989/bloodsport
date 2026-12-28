@@ -1,5 +1,6 @@
 namespace physics
 
+@derive(Copy)
 pub enum Layer { Collision, Solver }
 
 @derive(Eq, Copy)
@@ -8,33 +9,65 @@ pub struct Groups {
     pub mask: u32 = 0xffffffff
 }
 
-priv fn layer_code(layer: Layer) -> u32 {
-    match layer { .Collision => 0u32, .Solver => 1u32 }
+pub fn World.groups(w: World, c: Collider, layer: Layer) -> Option<Groups> {
+    w.look({ s =>
+        let .Some(i) = s.collider_row(c) else { return .None }
+        .Some(match layer { .Collision => s.colliders[i].groups, .Solver => s.colliders[i].solver })
+    })
 }
 
-pub fn World.groups(w: World, c: Collider, layer: Layer) -> Option<Groups> needs { Solver } {
-    let code = layer_code(layer)
-    let m = Solver.groups(w.id, c.body.id, c.token, code, 0, 0, 0)
-    if m == 0 { return .None }
-    let f = Solver.groups(w.id, c.body.id, c.token, code, 1, 0, 0)
-    .Some(Groups { membership: (m & 0xffffffffu64).to_u32(), mask: (f & 0xffffffffu64).to_u32() })
-}
-
-pub fn World.set_groups(w: World, c: Collider, layer: Layer, g: Groups) -> bool needs { Solver } {
-    Solver.groups(w.id, c.body.id, c.token, layer_code(layer), 2, g.membership, g.mask) != 0
+pub fn World.set_groups(w: World, c: Collider, layer: Layer, g: Groups) -> bool {
+    w.edit({ mut s =>
+        let .Some(i) = s.collider_row(c) else { return false }
+        let shapes = s.colliders[i].shapes.clone()
+        let done = try {
+            for shape in shapes {
+                match layer {
+                    .Collision => s.engine.set_filter(shape, engine_filter(g), true)?
+                    // The engine takes a filter that lets all through for none at all.
+                    .Solver => s.engine.set_push_filter(shape, if is_open(g) { bbox3d.Filter {} } else { engine_filter(g) })?
+                }
+            }
+        }
+        match layer { .Collision => { s.colliders[i].groups = g }, .Solver => { s.colliders[i].solver = g } }
+        if s.body_place(c.body.id) is .Some(b) { s.wake(b) }
+        done.is_ok()
+    })
 }
 
 /// Preserve the last solved velocity, cancel pending targets and start dynamic motion.
-pub fn World.release_motion(w: World, body: Body) -> bool needs { Solver } {
-    Solver.release_motion(w.id, body.id) != 0
+pub fn World.release_motion(w: World, body: Body) -> bool {
+    w.edit({ mut s =>
+        let .Some(i) = s.body_row(body) else { return false }
+        let motion = s.bodies[i].motion
+        if motion != .Kinematic && motion != .PositionKinematic { return false }
+        if !(s.body_mass(i).mass > 0.0) { return false }
+        let id = s.bodies[i].engine
+        let done = try {
+            let (v, r) = (s.engine.body_linear_velocity(id)?, s.engine.body_angular_velocity(id)?)
+            s.engine.set_body_type(id, .Dynamic)?
+            s.bodies[i].motion = .Dynamic
+            s.weigh(i)
+            s.engine.set_bullet(id, s.bodies[i].ccd)?
+            s.engine.set_awake(id, true)?
+            s.engine.set_linear_velocity(id, v)?
+            s.engine.set_angular_velocity(id, r)?
+        }
+        s.bodies[i].target = .None
+        drop_id(mut s.aimed, body.id)
+        drop_id(mut s.followed, body.id)
+        // Pairs that did not count do now.
+        for token in s.bodies[i].colliders {
+            let .Some(k) = s.token_place(token) else { continue }
+            for other in s.colliders[k].partners { s.changed.push(if token < other { PairKey { low: token, high: other } } else { PairKey { low: other, high: token } }) }
+        }
+        done.is_ok()
+    })
 }
 
-/// Copy the latest event list, then fold it into caller-owned state outside Rapier.
-pub fn World.fold_events<T: std.Clone>(w: World, initial: T, visit: fn(T, Transition) -> T) -> T needs { Solver } {
+/// Copy the latest event list, then fold it into caller-owned state outside the world.
+pub fn World.fold_events<T: std.Clone>(w: World, initial: T, visit: fn(T, Transition) -> T) -> T {
     let state = initial.clone()
-    let events = w.events()
-    for i in 0u64..events.len() {
-        state = visit(state, events[i].clone())
-    }
+    for e in w.events() { state = visit(state, e) }
     move state
 }
