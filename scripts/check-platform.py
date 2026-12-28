@@ -14,14 +14,15 @@ with tempfile.TemporaryDirectory() as directory:
     stage = Path(directory)
     shutil.copy(root / "examples/platform-only/index.html", stage)
     shutil.copy(root / "backends/platform-web/host.js", stage)
-    subprocess.run(["blood", "build", "platform_web.button", "--emit", "cdylib",
+    subprocess.run(["blood", "build", "platform_web", "--emit", "cdylib",
                     "--target", "wasm32-unknown-unknown", "-o", stage / "button.wasm"],
                    cwd=root, check=True)
     handler = partial(SimpleHTTPRequestHandler, directory=directory)
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            subprocess.run([sys.executable, root / "examples/platform-only/tests/browser.py"],
-                           env={**os.environ, "PORT": str(server.server_port)}, check=True)
+            for test in ("browser.py", "transfer.py"):
+                subprocess.run([sys.executable, root / "examples/platform-only/tests" / test],
+                               env={**os.environ, "PORT": str(server.server_port)}, check=True)
         finally:
             server.shutdown()
