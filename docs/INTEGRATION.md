@@ -15,11 +15,11 @@ include portable tests in `scripts/check.sh`.
 | Path | Role |
 | --- | --- |
 | packages/{animation,assets,audio,gfx,input,nav,physics,platform} | Public interfaces and typed services |
-| backends/{bloodshot-core,headless,platform-native,platform-web} | Blood implementations and host glue |
+| backends/{audio-sdl,bloodshot-core,headless,platform-native,platform-web} | Blood implementations and host glue |
 | backends/physics-rapier | Locked Rust implementation built separately |
 | extras/{action,clock,replay,world} | Opt-in helpers |
 | tools/{cli,cli/dispatch,inspector} | Headless runner and trace inspection |
-| examples/{animation,audio,custom-world,draw,hello,nav,physics,platform-only,platformer} | Application-owned entry points |
+| examples/{animation,audio,audio-sdl,custom-world,draw,hello,nav,physics,platform-only,platformer} | Application-owned entry points |
 | vendor/blood/pkg/audio | Pinned upstream dependency of the audio adapter |
 
 ## Host boundaries
@@ -64,9 +64,11 @@ examples/platform-only/proof.sh test
 examples/animation/run.sh
 examples/nav/run.sh
 BLOOD_SOURCE="$PWD/vendor/blood" examples/audio/run.sh
+examples/audio-sdl/run.sh
 examples/physics/verify.sh
 ```
 
+SDL audio requires SDL2 development files and uses the dummy and disk drivers.
 Physics requires Rust and Cargo and builds Rapier separately. The native
 platform example additionally needs SDL2 and a display for its native mode.
 Node WASM checks do not verify browser behavior.
