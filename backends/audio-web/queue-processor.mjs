@@ -18,9 +18,21 @@ class StereoQueue extends AudioWorkletProcessor {
     this.traceBase = 0;
     this.delivered = this.emptyQuanta = this.partialQuanta = 0;
     this.firstGapAt = this.lastGapAt = null;
+    this.input = this.port;
     this.port.onmessage = ({ data }) => {
+      if (data?.producer && this.input === this.port) {
+        this.input = data.producer;
+        this.input.onmessage = this.port.onmessage;
+        return;
+      }
+      if (this.closed) return;
       if (data === null) {
         this.closed = true;
+        if (this.input !== this.port) {
+          this.input.postMessage(null);
+          this.input.close();
+          this.port.postMessage(null);
+        }
         this.port.close();
       } else if (data === "reset") {
         // Earlier consumption reports are ordered before this acknowledgement.
@@ -32,16 +44,18 @@ class StereoQueue extends AudioWorkletProcessor {
         if (this.openGap) ++this.cancelled;
         this.openGap = 0;
         this.report(0);
-        this.port.postMessage("reset");
+        this.input.postMessage("reset");
       } else if (data === "timeline" && this.trace) {
-        this.port.postMessage({timeline:this.trace, accepted:this.accepted, base:this.traceBase});
+        this.input.postMessage({timeline:this.trace, accepted:this.accepted, base:this.traceBase});
       } else if (data === "sync") {
         this.report(0);
-        this.port.postMessage("sync");
+        this.input.postMessage("sync");
       } else if (typeof data === "number") {
         this.startFrame = data;
       } else {
         const samples = data.last ?? data;
+        if (!(samples instanceof Float32Array) || samples.length % 2 ||
+            samples.length > this.ring.length - this.used) throw new RangeError("Invalid PCM block");
         if (data.last) this.final = true;
         if (this.trace) {
           const at = 3 * this.accepted++;
@@ -62,7 +76,7 @@ class StereoQueue extends AudioWorkletProcessor {
   }
 
   report(count, end = -1) {
-    this.port.postMessage([count, this.missed, this.gaps, this.resumed,
+    this.input.postMessage([count, this.missed, this.gaps, this.resumed,
       this.cancelled, this.openGap, this.longest, this.emptyQuanta, this.partialQuanta,
       this.firstGapAt, this.lastGapAt, end]);
     this.missed = 0;

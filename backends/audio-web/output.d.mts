@@ -76,3 +76,17 @@ export interface Stream {
 }
 export function openStream(context: BaseAudioContext, capacity: number, destination?: AudioNode, traceBlocks?: number):
   Promise<Stream>;
+
+export interface ProducerEndpoint {
+  readonly port: MessagePort;
+  readonly control: MessagePort;
+  readonly capacity: number;
+  readonly sampleRate: number;
+}
+export interface WorkerProducer extends Omit<Stream, "timeline" | "refill" | "start"> {
+  start(at?: number): boolean;
+  refill(target: number, block: number): ReturnType<Stream["refill"]>;
+}
+export function openWorkerStream(context: BaseAudioContext, capacity: number, destination?: AudioNode):
+  Promise<{readonly endpoint: ProducerEndpoint; close(): boolean}>;
+export function bindProducer(endpoint: ProducerEndpoint): WorkerProducer;
