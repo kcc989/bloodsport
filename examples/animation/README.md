@@ -633,3 +633,62 @@ on a single rig, excluding most decode, IK and rendering cost.
 On this Linux run the estimates were 2.19 µs native and 4.71 µs in
 Chromium WASM, with zero observed output difference. The sample loop
 checks that heap allocation counts remain unchanged.
+
+### Twist sharing and joint limits
+
+![Indexed Knight arm with an added 1.4 radian roll, shared roll and limited roll](inspector/twist.png)
+
+Use the same assets and `--mapping` test above. To scrub the deformed
+mesh, open `/mapping.html?twist` with `--serve-mapping`. The original
+CesiumMan clip is selected initially. The capture explicitly adds 1.4
+radians of roll to the retargeted forearm to make the difference easier
+to see. Blood skins the 486 vertices of KayKit Knight's left arm. The
+browser draws its 594 indexed triangles with flat shading in Canvas.
+Motion adapted from CesiumMan © 2017 Cesium, CC BY 4.0. Knight by Kay
+Lousberg, CC0. Source links and pinned inputs are listed above.
+
+Use `animation.swing_twist(rest,current,axis)` on unit local quaternions.
+The unit axis is expressed in the joint's rest frame. The decomposition
+is `inverse(rest) * current = swing * twist`. Twist is signed in radians
+on the shortest arc. Equivalent quaternion signs give the same choice
+at a half turn. If the squared norm of the quaternion's scalar and
+axial projection is at most 1e-12, twist is ambiguous. The result flags
+`singular`, reports zero twist and retains the rotation as swing. The
+stateless result can jump across the ±π branch cut. Callers handling
+continuous revolutions should track unwrapped phase separately.
+
+* `animation.limit_joint` accepts a circular swing cone in [0,π] and a
+  signed twist interval inside [−π,π] containing zero. Use the original
+  rest rotation even after retargeting. This keeps rest admissible.
+* `animation.spread_twist` takes contiguous parent-to-child `TwistShare`
+  entries. Nonnegative weights must sum to one within 1e-5. Start from
+  a freshly sampled pose each frame. The first joint drives the roll.
+  The axis follows each original child rotation, preserving existing
+  bends and the chain's final orientation. Supply positive uniform
+  scales. Static matrix links are rejected. A bent chain can shift
+  the tip and any children attached to an intermediate node.
+* The example uses local +Y, sharing 25% to forearm, 50% to wrist and
+  25% to hand. The last panel limits the driver to 0.15 radians of
+  swing and ±0.10 radians of twist before sharing. Applications may
+  clamp each individual joint after sharing instead. This can sacrifice
+  endpoint orientation. Recheck limits and reach after any IK pass.
+
+Maximum changes against the same retargeted input over 61 samples are
+in model units, except basis error which measures the larger Euclidean
+difference between corresponding hand X and Y columns.
+
+| Input and operation | Hand position | Hand basis | Vertex displacement |
+| --- | ---: | ---: | ---: |
+| Original, shared | 0.000214 | 2.26e-7 | 0.02514 |
+| Original, limited then shared | 0.06752 | 0.21777 | 0.10863 |
+| Added roll, shared | 0.00158 | 4.51e-7 | 0.17609 |
+| Added roll, limited then shared | 0.06424 | 1.37836 | 0.24311 |
+
+The test compares all vertices, indices, driver angles and hand samples
+across native Blood and Chromium WASM with tolerance 1e-5. The hot loop
+checks unchanged heap allocation counts. Nine paired runs with one and
+256 iterations estimate the incremental cost of one three-node spread,
+three rotation resets and one driver clamp per sample. This differential
+measurement excludes most loading, skinning and drawing work.
+On this Linux run the median estimates were 0.46 µs native and 0.60 µs
+in Chromium WASM. Both inputs matched exactly across the two builds.

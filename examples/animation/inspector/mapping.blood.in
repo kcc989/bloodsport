@@ -179,3 +179,97 @@ pub fn sample_chains(json:[u8],a:[u8],b:[u8],repeats:u32,strength:f32,mut out:[f
     let doc = try { std.json.decode_bytes<Correspondence>(json)? } catch { _=>return 0 }
     try { chains(doc,a,b,repeats,strength,mut out)? } catch { _=>0u32 }
 }
+
+// Deform the actual indexed Knight left arm. The output starts with
+// triangle indices followed by 61 samples of three comparison panels.
+priv fn twist_mesh(doc:Correspondence,a:[u8],b:[u8],repeats:u32,roll:f32,mut out:[f32]) -> u32
+    fails { bloodshot.Error,animation.SkinError } {
+    let pairs = doc.pairs.view_of()
+    let q = doc.orientation.view_of()
+    if doc.schema!=1 || q.len!=4 || pairs.len!=18 || out.len!=1782+61*3*(486*3+11) ||
+        repeats==0 || repeats>256 || !(roll>=-3.14 && roll<=3.14) { return 0 }
+    let source = assets.load_skin(a,2,0,.Some(0))?
+    let target = assets.load_skin(b,50,0,.None)?
+    if source.nodes.len()!=22 || target.nodes.len()!=57 || target.mesh.positions.len()!=486 ||
+        target.mesh.indices.len()!=1782 { return 0 }
+    let empty = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
+    let src = [empty;22]
+    let rest = [empty;57]
+    let sample = [empty;22]
+    let pose = [empty;57]
+    let world = [bloodshot.Transform3D {};57]
+    let palette = [bloodshot.Transform3D {};41]
+    let vertices = [bloodshot.v3(0.0,0.0,0.0);486]
+    let links = [animation.RetargetLink { source:0,target:0 };18]
+    let orientation = bloodshot.RigidQuat { x:q[0],y:q[1],z:q[2],w:q[3] }
+    let axis = bloodshot.v3(0.0,1.0,0.0)
+    let limit = animation.JointLimit { axis,swing:0.15,low:-0.1,high:0.1 }
+    let shares = [animation.TwistShare { node:8,weight:0.25 },
+        animation.TwistShare { node:7,weight:0.5 },animation.TwistShare { node:6,weight:0.25 }]
+    let before = std.perf.heap_allocs()
+    for i in 0..22 {
+        let n = source.nodes[i]
+        src[i] = animation.LocalPose { translation:n.local.origin,rotation:n.rotation,scale:n.scale }
+    }
+    animation.sample_locals(target,0.0,mut rest)?
+    animation.bind_bones(source,target,pairs,orientation,doc.units,mut links)?
+    for i in 0..1782 { out[i] = target.mesh.indices[i].to_f32() }
+    let add = bloodshot.RigidQuat { y:std.f32.sin(roll*0.5),w:std.f32.cos(roll*0.5) }
+    for tick in 0u64..61u64 {
+        animation.sample_locals(source,source.duration*(tick.to_f32()/60.0),mut sample)?
+        animation.retarget(src,sample,rest,links,mut pose)?
+        pose[8].rotation = pose[8].rotation.mul(add)
+        let arm = pose[8].rotation
+        let wrist = pose[7].rotation
+        let hand = pose[6].rotation
+        for panel in 0u64..3u64 {
+            if panel==1 {
+                for _ in 0..repeats.to_u64() {
+                    pose[8].rotation = arm
+                    pose[7].rotation = wrist
+                    pose[6].rotation = hand
+                    let _ = animation.spread_twist(target,shares,axis,mut pose)?
+                }
+            }
+            if panel==2 {
+                for _ in 0..repeats.to_u64() {
+                    pose[8].rotation = animation.limit_joint(rest[8].rotation,arm,limit)?
+                }
+                // Limit the original driver first, then share its remaining twist.
+                pose[7].rotation = wrist
+                pose[6].rotation = hand
+                let _ = animation.spread_twist(target,shares,axis,mut pose)?
+            }
+            animation.pose_skin(target,pose,mut world,mut palette)?
+            animation.skin_positions(target.mesh.positions.view_of(),target.influences.view_of(),palette,mut vertices)?
+            let k = 1782+(tick*3+panel)*(486*3+11)
+            let tip = world[6]
+            let state = animation.swing_twist(rest[8].rotation,pose[8].rotation,axis)?
+            out[k] = state.angle
+            out[k+1] = state.twist
+            out[k+2] = tip.origin.x
+            out[k+3] = tip.origin.y
+            out[k+4] = tip.origin.z
+            out[k+5] = tip.x.x
+            out[k+6] = tip.x.y
+            out[k+7] = tip.x.z
+            out[k+8] = tip.y.x
+            out[k+9] = tip.y.y
+            out[k+10] = tip.y.z
+            for j in 0u64..486u64 {
+                out[k+11+j*3] = vertices[j].x
+                out[k+12+j*3] = vertices[j].y
+                out[k+13+j*3] = vertices[j].z
+            }
+        }
+    }
+    assert std.perf.heap_allocs()==before
+    486
+}
+
+@export("sample_twist")
+pub fn sample_twist(json:[u8],a:[u8],b:[u8],repeats:u32,roll:f32,mut out:[f32]) -> u32 {
+    if json.len==0 || json.len>4096 { return 0 }
+    let doc = try { std.json.decode_bytes<Correspondence>(json)? } catch { _=>return 0 }
+    try { twist_mesh(doc,a,b,repeats,roll,mut out)? } catch { _=>0u32 }
+}

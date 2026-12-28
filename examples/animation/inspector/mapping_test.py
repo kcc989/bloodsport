@@ -1,3 +1,4 @@
+import base64
 import ctypes as c
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -80,6 +81,37 @@ for nodes in ([6,13],[23,27]):
     print("Tips",nodes,"mean",mean,"worst",worst,"axis discrepancy",axes)
     assert mean[0]>mean[1]>mean[2] and worst[2]<1e-5
     assert axes[0]>.1 and max(axes[1:])<1e-5
+twist = c.CDLL("./view.so").sample_twist
+twist.argtypes = chains.argtypes
+arm = np.zeros(1782+61*3*1469,dtype=np.float32)
+def deform(repeats, roll):
+    return twist(mapping,len(mapping),a,len(a),b,len(b),repeats,roll,arm.ctypes.data,arm.size)
+
+
+assert deform(1,float("nan"))==0 and deform(257,0)==0
+timings = []
+for _ in range(9):
+    start = perf_counter_ns()
+    assert deform(1,0)==486
+    mid = perf_counter_ns()
+    assert deform(256,0)==486
+    timings.append(((perf_counter_ns()-mid)-(mid-start))/(255*61*1000))
+print("Native spread and limit median µs",np.median(timings))
+arms = []
+for roll in [0,1.4]:
+    assert deform(1,roll)==486 and np.isfinite(arm).all()
+    arms.append(arm.copy())
+    assert arm[:1782].min()>=0 and arm[:1782].max()<486
+    mesh = arm[1782:].reshape(61,3,1469)
+    assert abs(mesh[:,1,1]-.25*mesh[:,0,1]).max()<1e-5
+    assert mesh[:,2,0].max()<=.15001 and abs(mesh[:,2,1]).max()<=.02501
+    delta = mesh-mesh[:,0:1]
+    tip = np.linalg.norm(delta[:,:,2:5],axis=-1).max(axis=0)
+    axes = np.linalg.norm(delta[:,:,5:11].reshape(61,3,2,3),axis=-1).max(axis=(0,2))
+    moved = np.linalg.norm(delta[:,:,11:].reshape(61,3,486,3),axis=-1).max(axis=(0,2))
+    print("Roll",roll,"max position",tip,"max basis",axes,"max vertex",moved)
+    assert axes[1]<1e-5 and tip[1]<.002 and moved[1]>.01
+    assert tip[2]>.05 and axes[2]>.1
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
     Thread(target=server.serve_forever,daemon=True).start()
     browser = p.chromium.launch(executable_path="/usr/bin/chromium")
@@ -108,4 +140,20 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     print("Skipped joints max native/WASM error",error)
     assert error<1e-5
     page.screenshot(path=Path(sys.argv[1]).with_name("chains.png"))
+    page.goto(f"http://127.0.0.1:{server.server_port}/mapping.html?twist&bench")
+    page.wait_for_function("!!window.arm")
+    for roll,native in zip(["0","1.4"],arms):
+        if roll!="0":
+            page.select_option("select",roll)
+        encoded = page.evaluate("""()=>{
+            const bytes=new Uint8Array(window.arm.buffer);
+            let raw="";
+            for(let i=0;i<bytes.length;i+=8192) raw+=String.fromCharCode(...bytes.subarray(i,i+8192));
+            return btoa(raw);
+        }""")
+        observed = np.frombuffer(base64.b64decode(encoded),dtype="<f4")
+        error = abs(observed-native).max()
+        print("Arm native/WASM max error",roll,error)
+        assert error<1e-5
+    page.screenshot(path=Path(sys.argv[1]).with_name("twist.png"))
     browser.close()
