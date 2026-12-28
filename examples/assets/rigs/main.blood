@@ -1,0 +1,152 @@
+namespace asset_demo
+
+priv fn orientations(rig:bloodshot.SkinAsset, mut out:[bloodshot.RigidQuat]) {
+    for i in rig.order {
+        let node = rig.nodes[i]
+        let q = node.rotation
+        if node.matrix {
+            // Both assets use -90 degrees around X for their Z-up root.
+            // CesiumMan also has a -90 degree Z basis at node 1.
+            assert i == 0 || i == 1
+            q = if i == 0 { bloodshot.RigidQuat { x:-0.70710678,w:0.70710678 } }
+                else { bloodshot.RigidQuat { z:-0.70710678,w:0.70710678 } }
+            let basis = q.to_transform(node.local.origin)
+            assert basis.x.sub(node.local.x).length() < 0.00001
+            assert basis.y.sub(node.local.y).length() < 0.00001
+            assert basis.z.sub(node.local.z).length() < 0.00001
+        }
+        out[i] = if node.parent is .Some(p) { out[p].mul(q).normalized() } else { q }
+    }
+}
+
+priv fn solve(world:[bloodshot.Transform3D], first:u64) fails { bloodshot.RigError } {
+    let hip = world[first].origin
+    let knee = world[first+1].origin
+    let foot = world[first+2].origin
+    let upper = knee.sub(hip).length()
+    let lower = foot.sub(knee).length()
+    let pole = hip.add(bloodshot.v3(0.0,0.0,1.0))
+    let result = animation.reach3d(hip,foot,pole,upper,lower,bloodshot.TwoBoneOptions {})?
+    assert result.end.sub(foot).length() < (upper+lower)*0.00001
+}
+
+/// File layout for the compute check only. Bind records, both palette strides,
+/// and the native reference outputs are contiguous and little endian.
+priv fn emit(name:str, asset:bloodshot.SkinAsset, matrices:[bloodshot.Transform3D])
+    needs { std.sys.Fs, std.sys.Stdio } fails { animation.SkinError,std.sys.IoError } {
+    let n = asset.mesh.positions.len()
+    let joints = asset.joints.len()
+    let count = matrices.len/joints
+    let bind:Vec<animation.BindVertex> = []
+    for i in 0..n {
+        bind.push(animation.BindVertex { position:[0.0;4],normal:[0.0;4],joints:[0u32;4],weights:[0.0;4] })
+    }
+    animation.pack_bind(asset,mut bind.items.slice_mut(0,n))?
+    let out = std.bytes.Bytes.new()
+    for v in [n,joints,count] { out.push_u32_le(v.to_u32()) }
+    for v in bind {
+        for x in v.position { out.push_u32_le(x.to_bits()) }
+        for x in v.normal { out.push_u32_le(x.to_bits()) }
+        for j in v.joints { out.push_u32_le(j) }
+        for w in v.weights { out.push_u32_le(w.to_bits()) }
+    }
+    let packed = [animation.JointMatrix { columns:[0.0;16] };192]
+    animation.pack_palette(matrices,mut packed)?
+    for i in 0..matrices.len {
+        for x in packed[i].columns { out.push_u32_le(x.to_bits()) }
+    }
+    for i in 0..matrices.len {
+        for row in animation.compact_joint(packed[i])? {
+            for x in row { out.push_u32_le(x.to_bits()) }
+        }
+    }
+    let moved = false
+    for frame in 0..count {
+        let palette = matrices[frame*joints..(frame+1)*joints]
+        for i in 0..n {
+            let map = animation.surface_map(asset.influences[i],palette)?
+            let p = map.model.point(asset.mesh.positions[i])
+            let a = animation.surface_normal(map,asset.mesh.normals[i])?
+            if frame > 0 {
+                let first = animation.surface_map(asset.influences[i],matrices[0..joints])?
+                if p.sub(first.model.point(asset.mesh.positions[i])).length() > 0.00001 { moved = true }
+            }
+            for x in [p.x,p.y,p.z,a.x,a.y,a.z,0.0f32,0.0] { out.push_u32_le(x.to_bits()) }
+        }
+    }
+    assert moved
+    std.sys.Fs.write_atomic("$name.bin",out.view_of())?
+    std.sys.Stdio.write_out("$name nodes=${asset.nodes.len()} joints=$joints vertices=$n samples=$count\n")?
+}
+
+priv fn sampled(name:str, rig:bloodshot.SkinAsset, leg:u64)
+    needs { std.sys.Fs,std.sys.Stdio } fails { std.sys.IoError,animation.SkinError,bloodshot.RigError } {
+    let world = [bloodshot.Transform3D {};924]
+    let palette = [bloodshot.Transform3D {};192]
+    let j = rig.joints.len()
+    let before = std.perf.heap_allocs()
+    for i in 0u64..8u64 {
+        animation.sample_skin(rig,i.to_f32()*rig.duration/8.0,mut world,mut palette[i*j..(i+1)*j])?
+        if leg != 0 { solve(world,leg)? }
+    }
+    assert std.perf.heap_allocs() == before
+    emit(name,rig,palette[0..8*j])?
+}
+
+priv fn transfer(source:bloodshot.SkinAsset, target:bloodshot.SkinAsset,
+    a:bloodshot.SkinAsset, b:bloodshot.SkinAsset)
+    needs { std.sys.Fs,std.sys.Stdio } fails { std.sys.IoError,animation.SkinError,bloodshot.RigError } {
+    let from = [bloodshot.RigidQuat {};22]
+    let to = [bloodshot.RigidQuat {};22]
+    orientations(a,mut from)
+    orientations(b,mut to)
+    let links = [animation.RetargetLink { source:0,target:0 };19]
+    for i in 0..19 {
+        // These two files order corresponding torso, leg, arm and neck nodes
+        // consecutively. The source uses node 3 where the target uses 2.
+        links[i] = animation.RetargetLink { source:i+3,target:i+2,
+            joint_axes:to[i+2].conjugate().mul(from[i+3]).normalized() }
+    }
+    let empty = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
+    let rest = [empty;22]
+    let neutral = [empty;22]
+    let pose = [empty;22]
+    let mapped = [empty;22]
+    let other = [empty;22]
+    let mixed = [empty;22]
+    let world = [bloodshot.Transform3D {};22]
+    let palette = [bloodshot.Transform3D {};152]
+    animation.sample_locals(a,0.0,mut rest)?
+    animation.sample_locals(b,0.0,mut neutral)?
+    let before = std.perf.heap_allocs()
+    for i in 0u64..8u64 {
+        let t = i.to_f32()*source.duration/8.0
+        animation.sample_locals(source,t,mut pose)?
+        animation.retarget(rest,pose,neutral,links,mut mapped)?
+        animation.sample_locals(target,animation.synchronize(t,source.duration,target.duration)?,mut other)?
+        animation.blend_locals(other,mapped,i.to_f32()/7.0,[],mut mixed)?
+        animation.pose_skin(target,mixed,mut world,mut palette[i*19..(i+1)*19])?
+        solve(world,3)?
+    }
+    assert std.perf.heap_allocs() == before
+    emit("transfer",target,palette)?
+}
+
+pub fn main() needs { std.sys.Fs,std.sys.Stdio }
+    fails { std.sys.IoError,bloodshot.Error,animation.SkinError,bloodshot.RigError } {
+    let figure = std.sys.Fs.read("RiggedFigure.glb")?
+    let man = std.sys.Fs.read("CesiumMan.glb")?
+    let a = assets.load_skin(man.view_of(),2,0,.Some(0))?
+    let b = assets.load_skin(figure.view_of(),1,0,.Some(0))?
+    sampled("man",a,4)?
+    sampled("figure",b,3)?
+    transfer(a,b,assets.load_skin(man.view_of(),2,0,.None)?,assets.load_skin(figure.view_of(),1,0,.None)?)?
+    let fox = std.sys.Fs.read("Fox.glb")?
+    for i in 0..3 { sampled("fox$i",assets.load_skin(fox.view_of(),1,0,.Some(i))?,18)? }
+    let recursive = std.sys.Fs.read("RecursiveSkeletons.glb")?
+    for i in [10u64,923u64] {
+        let rig = assets.load_skin(recursive.view_of(),i,0,.Some(0))?
+        assert rig.nodes.len() == 924 && rig.tracks.len() == 840
+        sampled("tree$i",rig,0)?
+    }
+}
