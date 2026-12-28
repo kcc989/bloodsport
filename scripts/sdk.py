@@ -57,6 +57,12 @@ MESH = ["backends/gfx-web/mesh.js", "backends/gfx-web/mesh.wgsl"]
 POST = ["backends/gfx-web/post.js", "backends/gfx-wgpu/post.h"]
 LIT_NATIVE = ["backends/gfx-wgpu/lit.h"]
 SHADOW = ["packages/gfx/shadow.wgsl"]
+EFFECT_INPUTS = ["vendor/bloodshot/src/" + path for path in
+                 ("sim/particles/system.blood", "sim/particles/particles_tests.blood",
+                  "core/luma.blood", "mac/shaders/particle.metal.inc")]
+EFFECT_RECORD = "packages/gfx/effects.sources.json"
+EFFECTS = ["packages/gfx/particles.wgsl", "packages/gfx/decal.wgsl",
+           "packages/gfx/extract_particles.py", *EFFECT_INPUTS]
 TEXTURE = "packages/assets/cook_texture.py"
 COMMANDS = ["backends/gfx-web/commands.js", "backends/gfx-wgpu/commands.h"]
 GRAPHICS = (INDEXED, COMMANDS, LIT, MESH, POST, LIT_NATIVE, SHADOW)
@@ -77,6 +83,18 @@ def hosts(files):
             if missing:
                 raise ValueError(f"incomplete graphics host: {sorted(missing)}")
             graphics.extend(family)
+    if any(path in files for path in [*EFFECTS, EFFECT_RECORD]):
+        missing = set([*EFFECTS, EFFECT_RECORD, *SHADOW]).difference(files)
+        if missing:
+            raise ValueError(f"incomplete effects host: {sorted(missing)}")
+        metadata = json.loads(files[EFFECT_RECORD])
+        pins = dict(line.split("=", 1) for line in files["vendor/bloodshot.lock"].decode().splitlines())
+        expected = {"vendor/bloodshot/" + item["path"]: item["sha256"]
+                    for item in metadata["components"]}
+        if (metadata["revision"] != pins["revision"] or metadata["license"] != pins["license"]
+                or expected != {path: hashlib.sha256(files[path]).hexdigest() for path in EFFECT_INPUTS}):
+            raise ValueError("effects provenance mismatch")
+        graphics.extend([*EFFECTS, EFFECT_RECORD])
     groups = {"gfx": graphics, "physics": rust}
     for key, paths in WEB_ADAPTERS.items():
         # Older host kits include steering.mjs without the query adapter.
@@ -271,7 +289,7 @@ def pack(output, with_hosts=False, with_extras=False):
         packages.update(HOST_PACKAGES)
         if with_extras:
             packages.update(COMBINED)
-        adapters += [*AUDIO_WEB, *NAV, *TRIANGLE, READBACK, TEXTURE, *RUST, SOLVER + "/src"]
+        adapters += [*AUDIO_WEB, *NAV, *EFFECTS, *TRIANGLE, READBACK, TEXTURE, *RUST, SOLVER + "/src"]
         for family in WEB_ADAPTERS.values():
             adapters.extend(family)
         for family in GRAPHICS:
@@ -291,6 +309,17 @@ def pack(output, with_hosts=False, with_extras=False):
     blood = dict(sources(files, members))
     files = {name: data for name, data in files.items() if not name.endswith(".blood")}
     files.update(blood)
+    if with_hosts:
+        # These are provenance inputs to the extractor, outside any Blood
+        # package. Preserve them separately from the compiler's source graph.
+        for path in EFFECT_INPUTS:
+            if path.endswith(".blood"):
+                files[path] = git("show", f"{revision}:{path}")
+        record = json.loads(git("show", f"{revision}:examples/draw/reuse.json"))
+        selected = {key: record[key] for key in ("upstream", "revision", "license", "notices")}
+        selected["components"] = [item for item in record["components"]
+                                  if "vendor/bloodshot/" + item["path"] in EFFECT_INPUTS]
+        files[EFFECT_RECORD] = json.dumps(selected, sort_keys=True, indent=2).encode() + b"\n"
     files["workspace.blood"] = workspace(members)
     files["SOURCE.txt"] = (
         f"https://github.com/kcc989/bloodsport/tree/{revision}\n"
