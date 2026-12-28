@@ -24,7 +24,12 @@ def inventory():
                                  browser_transport="loopback"),
                 pack_flags=["--with-hosts","--with-extras"],
                 starter=["tools/cli/bloodsport","new","APP","--kit","KIT","--recorder"],
-                check=["python3","controls.py","--status"])
+                check=["python3","controls.py","--status"],
+                walkthrough=dict(guide="tools/cli/recording/README.md#compare-a-live-take-with-a-replay",
+                                 live=["python3","controls.py","--host","native","--save","take.json",
+                                       "--evidence","frames"],
+                                 replay=["python3","controls.py","--replay","take.json","--evidence","rebuilt"],
+                                 replay_host="offline_native", field="level"))
 
 
 def status():

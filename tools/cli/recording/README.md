@@ -8,7 +8,7 @@ use the minimal starter. The plain starter stays unchanged without
 Only `packages` contains compiler-derived Blood symbols.
 
 ```sh
-cli=tools/cli/bloodsport
+cli="$PWD/tools/cli/bloodsport"
 "$cli" describe
 "$cli" api --guide --package bs_clock --symbol bs_clock.advance
 lab=$(mktemp -d)
@@ -36,10 +36,66 @@ Chromium. Focus the window, press Enter, hold Space to charge and hold
 Up simultaneously to boost. Release both, then press Enter to save.
 
 ```sh
-python3 controls.py --host native --save take.json --evidence frames > live.json
+python3 controls.py --host native --save take.json --evidence frames > baseline.json
 python3 controls.py --replay take.json --verify frames > replay.json
-cmp live.json replay.json
+cmp baseline.json replay.json
 ```
+
+### Compare a live take with a replay
+
+Stay in the generated app directory. The `Map` in `controls.py` translates
+Space and Up to `charge` and `boost`. The Blood function `advance` owns the
+rules. In `meter_host.py`, `Observer` records the resulting integer `level`
+and the RGB digest at each completed tick. Both paths use this contract.
+
+1. Keep the successful `baseline.json`, `take.json` and `frames/` above.
+   For a display-free alternative, create the baseline from
+   the sample in a fresh app after the sample commands above.
+
+   ```sh
+   cp sample.json take.json
+   python3 controls.py --replay take.json --evidence frames > baseline.json
+   ```
+
+2. Rebuild and render the same tape offline. Save a new directory.
+   This runs all 40 native steps, including any after the live stop.
+   The replay labels `frames.json` with `source` set to `offline-native-rgb`.
+   The compact timeline only identifies the native host. Retain the full
+   frame receipt to distinguish a replay from an SDL session.
+   `--verify` checks existing evidence. Keep each pin from the
+   producing command separately from its frame directory.
+
+   ```sh
+   python3 controls.py --replay take.json --evidence rebuilt > rebuilt.json
+   timeline_pin() { python3 -c 'import json,sys; print(json.load(sys.stdin)["timeline_sha256"])' < "$1"; }
+   A=$(timeline_pin baseline.json)
+   B=$(timeline_pin rebuilt.json)
+   "$cli" inspect frames --timeline --receipt "$A" --select level --ticks 0:0 > first.json
+   last=$(python3 -c 'import json; print(min(31,json.load(open("first.json"))["total"]-1))')
+   "$cli" inspect frames --timeline --receipt "$A" --select level --ticks "0:$last" \
+     --against rebuilt --against-receipt "$B" --compare-frames
+   ```
+
+3. Expect JSON `status: match` through `last`. The read-only CLI checks
+   up to 32 observed steps per request. For a 40-step baseline repeat
+   with `--ticks 32:39`. A second manual take can yield `incompatible`
+   because event ticks differ. Use the original tape.
+
+For a predictable difference, use the sample baseline. In
+`app/main.blood` temporarily change `batch.ticks * 3` to `batch.ticks * 4`.
+Run the following and then restore the multiplier to 3.
+
+```sh
+python3 controls.py --replay take.json --evidence changed > changed.json
+"$cli" inspect frames --timeline --receipt "$A" --select level --ticks 0:31 \
+  --against changed --against-receipt "$(timeline_pin changed.json)" --compare-frames
+```
+
+Expect `different` at tick 6. The first boosted step takes level 4 to
+7 in the baseline and 8 in the edited build. RGB first differs at the
+same tick. After restoring the file, run `python3 controls.py --replay
+take.json --verify frames`. Manual timings vary and a take without
+overlapping actions will never exercise the multiplier.
 
 ### What the meter verifies
 
@@ -51,7 +107,7 @@ must include at least two complete ticks. Late changes to displayed input,
 loss of focus and overruns discard the take. Restart with Enter in a fresh
 session. No window or input is needed for later verification.
 
-The CLI computes all 40 levels with the stdio driver and compares the
+The starter computes all 40 levels with the stdio driver and compares the
 observed prefix against a freshly built native view. Only the prefix
 rendered before Stop can have live evidence. Omit `--evidence` to keep
 frame data in memory only. With that option, `frames/frames.json` lists
@@ -224,7 +280,7 @@ artifact. From the meter app directory, with `cli` set to the checkout's
 absolute `tools/cli/bloodsport` path, run:
 
 ```sh
-pin=$(python3 -c 'import json; print(json.load(open("live.json"))["timeline_sha256"])')
+pin=$(python3 -c 'import json; print(json.load(open("baseline.json"))["timeline_sha256"])')
 "$cli" inspect frames --timeline --receipt "$pin" --select level --ticks 0:1
 ```
 

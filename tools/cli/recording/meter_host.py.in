@@ -58,6 +58,19 @@ def meter():
     return Observer("meter.live.1",{"level":"integer"},rate=20,ticks=40,rgb=(136,32))
 
 
+def render(tmp, inputs):
+    """Replay the full tape offscreen. The same independent checks gate publication."""
+    step = native(tmp)
+    public = meter()
+    observed = []
+    level = 0
+    for tick,mask in enumerate(inputs):
+        level,rgb = step(level,mask,tick)
+        public.sample(tick,{"level":level},capture=lambda:rgb)
+        observed.append((mask,level,rgb))
+    return observed,public
+
+
 def capture(mapping, host, tmp, masks):
     titles = ("Meter | Enter to record", "Meter | Space to charge | Up to boost | Enter to stop",
               "Meter | Full | Enter to save")
@@ -123,7 +136,7 @@ def provenance():
             subprocess.check_output(["blood","--version"],cwd=ROOT,text=True,timeout=10).strip())
 
 
-def compare(inputs, levels, digest, host, observed, dest, saved, build):
+def compare(inputs, levels, digest, host, observed, dest, saved, build, *, offline=False):
     if saved:
         path = saved/"frames.json"
         if saved.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_size > 16384:
@@ -133,6 +146,9 @@ def compare(inputs, levels, digest, host, observed, dest, saved, build):
             raise Divergence("invalid_receipt")
         host = lock.get("host")
         if host not in ("native","browser") or lock.get("actions_sha256") != digest:
+            raise Divergence("invalid_receipt")
+        offline = lock.get("source") == "offline-native-rgb"
+        if offline and (host != "native" or len(lock["frames"]) != len(inputs)):
             raise Divergence("invalid_receipt")
         expected_files = {"frames.json",*(f"{i}.ppm" for i in range(len(lock["frames"])))}
         if "timeline_sha256" in lock:
@@ -155,7 +171,7 @@ def compare(inputs, levels, digest, host, observed, dest, saved, build):
     else:
         observed,public = observed
     report = dict(format="meter.frames.1",host=host,actions_sha256=digest,frames=[],
-                  rate_hz=20,source="app-rgb",width=136,height=32)
+                  rate_hz=20,source="offline-native-rgb" if offline else "app-rgb",width=136,height=32)
     with tempfile.TemporaryDirectory() as folder:
         step = native(Path(folder))
         prior = 0
