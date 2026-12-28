@@ -1,5 +1,7 @@
 # Headless 3D physics
 
+See the [coverage and gap matrix](COVERAGE.md) for fixtures and limits.
+
 Run `examples/physics/verify.sh --web` from the repository root. The script
 builds the locked Rapier archive, runs the native replay benchmark, stages a
 two-package Blood workspace, checks and tests it, runs the Linux consumer
@@ -614,6 +616,34 @@ bounds.
 Exact checkpoints and same-build disk saves preserve these settings
 and user loads. BodyState and BPSC omit them. Reapply them after
 recreation when needed.
+
+### Reading body vectors in bulk
+
+Use one slot per requested body, including duplicates. Reuse arrays across
+steps. For example, given two live bodies and a world in a function that
+provides `physics.Solver` and returns a boolean, read both origins and
+linear velocities before issuing commands.
+
+```blood
+let bodies = [a,b]
+let positions = [physics.Vector {},physics.Vector {}]
+let velocities = [physics.Vector {},physics.Vector {}]
+if !world.positions_into(bodies,mut positions)
+    || !world.velocities_into(bodies,mut velocities) { return false }
+```
+
+Both calls preserve request order and leave unused output slots untouched.
+An undersized output fails before any write. Empty input validates the world.
+Discard results on false since a stale or foreign handle or a nonfinite
+component can fail after earlier pairs have been written. Positions are
+world-space body origins in meters. Velocities are linear m/s at the center
+of mass. Read both before mutating the world to sample one instant.
+
+Each pair uses three 64-bit foreign returns carrying six exact f32 values.
+An odd last body uses two returns. Four bodies thus need six calls in place
+of twelve per field. This counts calls only. The
+[save consumer](../../examples/physics/disk.blood) checks an odd batch
+against scalar reads during replay.
 
 ### Command packets
 

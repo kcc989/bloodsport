@@ -1383,3 +1383,27 @@ test "equal offset masses shift the moment arm from the body origin" {
         assert w.close()
     }
 }
+
+test "vector packets retain input order and reject stale keys and short buffers" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let other = World.create(Vector {}).get()?
+        let a = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.5 },position:Vector { x:-1.0,y:2.5,z:3.0 } }).get()?
+        let b = w.add(Description { motion:.Kinematic,shape:.Ball { radius:0.5 },position:Vector { x:4.0,y:5.0,z:-6.0 } }).get()?
+        assert w.set_velocity(a,Vector { x:1.5,y:2.0,z:-3.0 })
+        assert w.set_velocity(b,Vector { x:-2.5,y:-4.0,z:6.0 })
+        let empty:Vec<Body> = []
+        let rows = [Vector { y:77.0 },Vector {},Vector {},Vector { y:77.0 }]
+        assert w.positions_into(empty,mut rows)
+        assert !w.positions_into([a,b,b,a,a],mut rows) && rows[0].y==77.0
+        assert w.positions_into([b,a,b],mut rows) && rows[3].y==77.0
+        assert rows[0].x==4.0 && rows[0].y==5.0 && rows[0].z== -6.0
+        assert rows[1].x== -1.0 && rows[1].y==2.5 && rows[1].z==3.0 && rows[2].z== -6.0
+        assert w.velocities_into([a,b,a],mut rows) && rows[3].y==77.0
+        assert rows[0].x==1.5 && rows[0].y==2.0 && rows[0].z== -3.0
+        assert rows[1].x== -2.5 && rows[1].y== -4.0 && rows[1].z==6.0 && rows[2].x==1.5
+        assert !other.positions_into([a],mut rows) && other.close()
+        assert w.remove(b) && !w.positions_into([a,b],mut rows) && !w.velocities_into([a,a,b],mut rows)
+        assert w.close() && !w.positions_into([a],mut rows) && !w.velocities_into(empty,mut rows)
+    }
+}

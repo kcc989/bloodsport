@@ -72,3 +72,42 @@ pub fn Transition.key(e: Transition) -> PairKey {
 pub fn World.frame(w: World) -> u64 needs { Solver } {
     Solver.frame(w.id)
 }
+
+priv fn finite_sample(v: Vector) -> bool {
+    std.f32.is_finite(v.x) && std.f32.is_finite(v.y) && std.f32.is_finite(v.z)
+}
+
+// Three independent scalar packets per pair. No shared staging cursor.
+priv fn read_samples(w: World, bodies: [Body], mut out: [Vector], mode: u32) -> bool needs { Solver } {
+    if out.len() < bodies.len() { return false }
+    if bodies.len() == 0 { return World.from_host_token(w.id) is .Some(_) }
+    let i = 0u64
+    while i < bodies.len() {
+        let a = bodies[i].id
+        let pair = i+1 < bodies.len()
+        let b = if pair { bodies[i+1].id } else { a }
+        let xy = Solver.vectors(w.id,a,a,mode)
+        let zz = Solver.vectors(w.id,a,b,mode+2)
+        let first = Vector { x:bottom(xy),y:top(xy),z:bottom(zz) }
+        if !finite_sample(first) { return false }
+        if pair {
+            let other = Solver.vectors(w.id,b,b,mode)
+            let second = Vector { x:bottom(other),y:top(other),z:top(zz) }
+            if !finite_sample(second) { return false }
+            out[i+1] = second
+        }
+        out[i] = first
+        i += 2
+    }
+    true
+}
+
+/// Body origins in input order. Discard the output on failure (a prefix may be written).
+pub fn World.positions_into(w: World, bodies: [Body], mut out: [Vector]) -> bool needs { Solver } {
+    read_samples(w,bodies,mut out,0)
+}
+
+/// Linear velocities in input order. Discard the output on failure (a prefix may be written).
+pub fn World.velocities_into(w: World, bodies: [Body], mut out: [Vector]) -> bool needs { Solver } {
+    read_samples(w,bodies,mut out,1)
+}

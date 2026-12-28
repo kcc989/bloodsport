@@ -1,6 +1,31 @@
 //! Fixed-width packets avoid foreign memory access across two WASM instances.
 use super::{bounded, bsp_filtered_ray, with};
 use rapier3d::prelude::*;
+// mode bit 0 selects linear velocity, bit 1 selects Z/Z instead of X/Y.
+// A NaN sentinel distinguishes a stale key from a vector of all zeroes.
+#[no_mangle]
+pub extern "C" fn bsp_vectors(w: u32, a: u32, b: u32, mode: u32) -> u64 {
+    with(w, |s| {
+        let read = |key| {
+            let body = s.bodies.get(s.ids.get(&key)?.0)?;
+            Some(if mode & 1 == 0 {
+                body.translation()
+            } else {
+                body.linvel()
+            })
+        };
+        let first = read(a)?;
+        let (lo, hi) = match mode {
+            0 | 1 => (first.x, first.y),
+            2 | 3 => (first.z, read(b)?.z),
+            _ => return None,
+        };
+        Some(Some(
+            u64::from(lo.to_bits()) | (u64::from(hi.to_bits()) << 32),
+        ))
+    })
+    .unwrap_or(0x7fc000007fc00000)
+}
 
 #[no_mangle]
 pub extern "C" fn bsp_commands4(
