@@ -17,3 +17,33 @@ pub fn upload(bytes:[u8],mut out:[u8]) -> u32 {
         catch { bloodshot.Error { .. }=>return 0 }
     layout.levels
 }
+
+@export("validate_mips")
+pub fn validate_mips(mut slots:[gfx.Command],ops:[gfx.Command],bytes:u32,shaders:u32) -> u32 {
+    if gfx.validate_commands(mut slots,ops,bytes,shaders) { 1 } else { 0 }
+}
+
+/// Input descriptor is atlas width, height, tile x, y, width, height,
+/// extrusion, filter (0 linear, 1 sRGB, 2 normal).
+@export("sample_tile")
+pub fn sample_tile(info:[u32],base:[u8],mut out:[u8],mut ops:[gfx.Command]) -> u32 {
+    if info.len!=8 || info[7]>2 || ops.len<7 { return 0 }
+    let tile = assets.MipTile { x:info[2],y:info[3],width:info[4],height:info[5],padding:info[6] }
+    let mode = if info[7]==0 { assets.MipFilter.Linear } else if info[7]==1 { assets.MipFilter.SRGB }
+        else { assets.MipFilter.Normal }
+    let before = std.perf.heap_allocs()
+    let layout = try { assets.tile_mips(info[0],info[1],base,tile,mode,mut out)? }
+        catch { bloodshot.Error { .. }=>return 0 }
+    assert before==std.perf.heap_allocs()
+    let chain = gfx.MipChain { width:tile.width+2*tile.padding,height:tile.height+2*tile.padding,
+        levels:layout.levels,format:if info[7]==1 { .SRGB8 } else { .RGBA8 } }
+    ops[0] = gfx.buffer(1,gfx.BufferDesc { bytes:layout.levels*80 })
+    ops[1] = gfx.sampled_texture(2,chain)
+    ops[2] = gfx.sampler(3,gfx.SamplerDesc { linear:true })
+    ops[3] = gfx.compute_pipeline(4,0)
+    ops[4] = gfx.typed_group(5,gfx.BindDesc {pipeline:4,resources:[1,2,3,0]},
+        [.Storage,.Sample2D,.Sampler,.Empty])
+    ops[5] = gfx.dispatch(gfx.Dispatch { group:5,x:layout.levels })
+    ops[6] = gfx.finish()
+    layout.levels
+}

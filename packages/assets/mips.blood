@@ -63,6 +63,65 @@ pub fn rgba_mips(width:u32,height:u32,base:[u8],srgb:bool,mut out:[u8])
         fail bloodshot.Error { kind:.Verify,detail:"mips: invalid storage" }
     }
     for i in 0..base.len { out[i] = base[i] }
+    reduce_levels(w,h,layout,srgb,false,mut out)
+}
+
+@derive(Copy,Eq)
+pub enum MipFilter { Linear, SRGB, Normal }
+
+/// One input rectangle. Padding is extruded on all sides of the isolated output.
+@derive(Copy)
+pub struct MipTile {
+    pub x:u32 = 0
+    pub y:u32 = 0
+    pub width:u32
+    pub height:u32
+    pub padding:u32 = 0
+}
+
+pub fn tile_layout(tile:MipTile) -> MipLayout fails { bloodshot.Error } {
+    if tile.width==0 || tile.height==0 || tile.width>8192 || tile.height>8192 || tile.padding>4095 {
+        fail bloodshot.Error { kind:.Verify,detail:"mips: invalid tile extent" }
+    }
+    mip_layout(tile.width+2*tile.padding,tile.height+2*tile.padding)?
+}
+
+priv fn edge(i:u64,pad:u64,size:u64) -> u64 {
+    if i<pad { 0u64 } else if i-pad>=size { size-1 } else { i-pad }
+}
+
+/// Extract a single independent plane. Keep input and output distinct.
+/// Normal mode accepts signed XYZ encoded as linear UNORM8 RGB. Alpha is
+/// independent scalar data. The base level preserves the source bytes.
+@budget(max_heap_allocs: 0)
+pub fn tile_mips(width:u32,height:u32,base:[u8],tile:MipTile,filter:MipFilter,mut out:[u8])
+    -> MipLayout fails { bloodshot.Error } {
+    let _ = mip_layout(width,height)?
+    let layout = tile_layout(tile)?
+    let stride = width.to_u64()
+    if base.len!=stride*height.to_u64()*4 || out.len<layout.bytes ||
+        tile.x>width || tile.width>width-tile.x || tile.y>height || tile.height>height-tile.y {
+        fail bloodshot.Error { kind:.Verify,detail:"mips: invalid tile bounds or storage" }
+    }
+    let pad = tile.padding.to_u64()
+    let w = tile.width.to_u64()+2*pad
+    let h = tile.height.to_u64()+2*pad
+    for y in 0..h {
+        let j = tile.y.to_u64()+edge(y,pad,tile.height.to_u64())
+        for x in 0..w {
+            let i = tile.x.to_u64()+edge(x,pad,tile.width.to_u64())
+            let src = (j*stride+i)*4
+            let dst = (y*w+x)*4
+            for c in 0u64..4u64 { out[dst+c] = base[src+c] }
+        }
+    }
+    reduce_levels(w,h,layout,filter==.SRGB,filter==.Normal,mut out)
+}
+
+priv fn reduce_levels(width:u64,height:u64,layout:MipLayout,srgb:bool,normal:bool,mut out:[u8])
+    -> MipLayout {
+    let w = width
+    let h = height
     if layout.levels==1 { return layout }
     let decode = [0.0f64;256]
     let thresholds = [0.0f64;255]
@@ -85,17 +144,47 @@ pub fn rgba_mips(width:u32,height:u32,base:[u8],srgb:bool,mut out:[u8])
                     let dy = coverage(j,y,h,ny)
                     for i in x*w/nx..((x+1)*w+nx-1)/nx {
                         let k = start+(j*w+i)*4
-                        let weight = dy*coverage(i,x,w,nx)*out[k+3].to_u64()
+                        let area = dy*coverage(i,x,w,nx)
+                        let weight = area*out[k+3].to_u64()
                         alpha += weight
-                        for c in 0u64..3u64 {
-                            rgb[c] += weight.to_f64()*decode[out[k+c].to_u64()]
+                        if normal {
+                            let a = 2.0*out[k].to_f64()-255.0
+                            let b = 2.0*out[k+1].to_f64()-255.0
+                            let c = 2.0*out[k+2].to_f64()-255.0
+                            let len2 = a*a+b*b+c*c
+                            if len2<=3.0 {
+                                // All channels quantize to the central two codes.
+                                rgb[2] += area.to_f64()
+                            } else {
+                                let scale = area.to_f64()/std.f64.sqrt(len2)
+                                rgb[0] += a*scale
+                                rgb[1] += b*scale
+                                rgb[2] += c*scale
+                            }
+                        } else {
+                            for c in 0u64..3u64 {
+                                rgb[c] += weight.to_f64()*decode[out[k+c].to_u64()]
+                            }
                         }
                     }
                 }
                 let dst = next+(y*nx+x)*4
                 out[dst+3] = ((alpha+w*h/2)/(w*h)).to_u8()
-                for c in 0u64..3u64 {
-                    out[dst+c] = if out[dst+3]==0 { 0u8 } else { encoded(rgb[c]/alpha.to_f64(),thresholds) }
+                if normal {
+                    let length = std.f64.sqrt(rgb[0]*rgb[0]+rgb[1]*rgb[1]+rgb[2]*rgb[2])
+                    if length<=1.0e-8*(w*h).to_f64() {
+                        out[dst] = 128
+                        out[dst+1] = 128
+                        out[dst+2] = 255
+                    } else {
+                        for c in 0u64..3u64 {
+                            out[dst+c] = (128.0+127.5*(rgb[c]/length)).to_u32().to_u8()
+                        }
+                    }
+                } else {
+                    for c in 0u64..3u64 {
+                        out[dst+c] = if out[dst+3]==0 { 0u8 } else { encoded(rgb[c]/alpha.to_f64(),thresholds) }
+                    }
                 }
             }
         }
@@ -141,4 +230,31 @@ test "mip bounds, transparent edges, odd rectangles and caller storage" {
     assert layout.bytes==72 && out[72]==123
     assert out[61]==0 && out[63]==0 && out[64]==255 && out[65]==0 && out[67]==34
     assert out[68]==255 && out[69]==0 && out[71]==17
+}
+
+test "normal reduction handles cancellation, neutral codes and independent alpha" {
+    let tile = MipTile { width:2,height:1 }
+    let out = [0u8;12]
+    for input in [[255u8,128,128,0,0,127,127,255],[127u8,128,127,0,128,127,128,255]] {
+        let _ = tile_mips(2,1,input,tile,.Normal,mut out)?
+        assert out[8]==128 && out[9]==128 && out[10]==255 && out[11]==128
+    }
+    let _ = tile_mips(2,1,[255u8,128,128,0,128,255,128,255],tile,.Normal,mut out)?
+    assert out[8]==218 && out[9]==218 && out[10]==128 && out[11]==128
+}
+
+test "isolated plane never reads adjacent tiles and rejects overflow" {
+    let atlas = [255u8,0,0,255,0,0,255,255]
+    let tile = MipTile { width:1,height:1,padding:1 }
+    let out = [0u8;40]
+    let layout = tile_mips(2,1,atlas,tile,.SRGB,mut out)?
+    assert layout.bytes==40 && layout.levels==2
+    for i in 0..10 { assert out[i*4]==255 && out[i*4+2]==0 }
+    tile.x = 1
+    let _ = tile_mips(2,1,atlas,tile,.Linear,mut out)?
+    for i in 0..10 { assert out[i*4]==0 && out[i*4+2]==255 }
+    tile.x = 0xffffffff
+    let bad = try { let _ = tile_mips(2,1,atlas,tile,.Normal,mut out)?; false }
+        catch { bloodshot.Error { .. }=>true }
+    assert bad
 }

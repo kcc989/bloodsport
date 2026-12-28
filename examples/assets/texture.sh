@@ -15,7 +15,7 @@ cp examples/assets/texture/main.blood "$stage/demo/"
 cd "$stage"
 echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core", "assets", "gfx", "demo", "bridge"] }' > workspace.blood
 echo 'Package { name:"texture_demo", entry:"texture_demo.main", caps:[.Fs,.Stdio], deps:[Dep {name:"gfx"},Dep {name:"assets"},Dep {name:"bloodshot"}] }' > demo/package.blood
-echo 'Package { name:"texture_bridge", deps:[Dep {name:"assets"},Dep {name:"bloodshot"}], ffi:Ffi {symbols:["verify_bmas","mip_upload"]} }' > bridge/package.blood
+echo 'Package { name:"texture_bridge", deps:[Dep {name:"gfx"},Dep {name:"assets"},Dep {name:"bloodshot"}], ffi:Ffi {symbols:["verify_bmas","mip_upload","sample_tile","validate_mips"]} }' > bridge/package.blood
 "$blood" check
 "$blood" test
 "$blood" build texture_demo.main -o inspect
@@ -25,11 +25,26 @@ python3 assets/cook_texture.py white.jpg jpeg
 ./inspect
 "$blood" build texture_bridge --target wasm32-unknown-unknown --emit cdylib -o reader.wasm
 node "$root/examples/assets/texture/check.mjs"
-if [[ ${1:-} == --box ]]; then
+if [[ ${1:-} == --box || ${1:-} == --sample ]]; then
     cp "$root/target/assets/BoxTextured.glb" .
     grep '  BoxTextured.glb$' "$root/examples/assets/samples.sha256" | sha256sum -c -
     ./inspect
     python3 assets/cook_texture.py embedded.png box
     ./inspect
     node "$root/examples/assets/texture/check.mjs" --box
+fi
+
+if [[ ${1:-} == --sample ]]; then
+    cp "$root/target/assets/NormalTangentTest_Normal.png" .
+    echo "9cebea6c513ddfb1f5f5c761c08bca1468d2283a3cd9772bba3a57e484862ead  NormalTangentTest_Normal.png" | sha256sum -c -
+    python3 assets/cook_texture.py NormalTangentTest_Normal.png normal
+    "$blood" build texture_bridge --emit cdylib --emit-header reader.h -o libreader.so
+    wgpu=${WGPU_HOME:-$root/.tools/wgpu-v29.0.1.1}
+    export LD_LIBRARY_PATH="$PWD:$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    clang -std=c2x -O2 -shared -fPIC -I. -I"$wgpu/include" -I"$root/backends/gfx-wgpu" \
+        -I"$root/vendor/bloodshot/src/linux" "$root/examples/assets/texture/sampling.c" \
+        -L. -lreader -L"$wgpu/lib" -lwgpu_native -o sample.so
+    mkdir web
+    cp reader.wasm "$root"/backends/gfx-web/{commands,readback}.js "$root"/examples/assets/texture/sampling.{js,wgsl} web/
+    python3 "$root/examples/assets/texture/sampling.py"
 fi
