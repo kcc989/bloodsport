@@ -41,7 +41,7 @@ def run(folder):
         summary["clients"][name] = dict(packages=sorted(packages), hosts=sorted(hosts), sha256=files)
 
     invoke(240, root / "examples/assets/client.sh", archive, folder / "cooked")
-    record("cooked", folder / "cooked/client", {"assets", "animation", "bloodshot"}, set(),
+    record("cooked", folder / "cooked/client", {"assets", "animation", "bloodshot"}, {"assets"},
            ["sample", "web/reader.wasm", "web/native.json", "web/manifest.json"])
     invoke(300, python, here / "audio.py", folder / "audio", "--archive", archive)
     record("audio", folder / "audio", {"audio", "bloodsport.audio"}, {"bloodsport.audio"},

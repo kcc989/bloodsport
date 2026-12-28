@@ -47,6 +47,9 @@ for name in ("clock", "action", "world", "replay"):
     install(extras, name, ["bs_" + name])
     assert (stage / name / "extras/replay/LICENSE.bloodshot").exists() == (name == "replay")
     assert not (stage / name / "packages").exists()
+install(extras, "inspector", ["bs_inspector"])
+assert not (stage / "inspector/extras").exists()
+assert (stage / "inspector/tools/inspector/observe.blood").is_file()
 subprocess.run([sys.executable, sdk, extras, "--install", stage / "ordinary"], check=True)
 assert not (stage / "ordinary/extras").exists()
 combined = stage / "combined.tar.gz"
@@ -73,6 +76,10 @@ for path in (extended, repeat):
 assert extended.read_bytes() == repeat.read_bytes()
 install(extended, "no-actions", ["sensing"], "--with-extras")
 install(extended, "implicit", [], "require explicit")
+install(extended, "images", ["assets"])
+assert (stage / "images/packages/assets/cook_texture.py").is_file()
+assert not (stage / "rig/packages/assets/cook_texture.py").exists()
+assert not (stage / "images/backends/gfx-web").exists()
 install(extended, "only-input", ["input"])
 assert not (stage / "only-input/backends").exists()
 install(archive, "no-nav", ["bloodsport.nav"], "package unavailable")
@@ -109,6 +116,9 @@ assert (scene / "backends/gfx-wgpu/list.h").is_file()
 assert (scene / "backends/gfx-wgpu/commands.h").is_file()
 assert (scene / "backends/gfx-web/commands.js").is_file()
 assert (scene / "backends/gfx-web/readback.js").is_file()
+for path in ("backends/gfx-wgpu/lit.h", "backends/gfx-wgpu/post.h",
+             "backends/gfx-web/post.js", "backends/gfx-web/mesh.wgsl", "packages/gfx/shadow.wgsl"):
+    assert (scene / path).is_file()
 assert (scene / "backends/gfx-web/lit.js").is_file()
 assert (scene / "backends/gfx-web/lit.wgsl").is_file()
 audit = [sys.executable, sdk, extended, "--audit", scene, "--package", "animation",
@@ -146,6 +156,13 @@ for suffix in ("js", "wgsl"):
         raise AssertionError("incomplete lit adapter accepted")
 # Retain archives from before the lit adapter was an option.
 partial.pop("backends/gfx-web/lit.js")
+try:
+    hosts(partial)
+except ValueError as error:
+    assert "lit.wgsl" in str(error)
+else:
+    raise AssertionError("missing embedded lit shader accepted")
+partial.pop("backends/gfx-wgpu/lit.h")
 assert "backends/gfx-web/lit.js" not in hosts(partial)["gfx"]
 changed["backends/physics-rapier/Cargo.lock"] += b"# drift"
 changed["SHA256SUMS"] = hashes(changed)

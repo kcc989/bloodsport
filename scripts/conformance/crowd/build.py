@@ -31,7 +31,7 @@ def build(out):
     run(sys.executable, sdk, archive, "--install", kit, *args)
     run(sys.executable, sdk, archive, "--audit", kit, *args)
     lock = json.loads((kit / "sdk.lock.json").read_text())
-    if set(lock["packages"]) != {*names, "bloodshot"} or set(lock["hosts"]) != {"physics", "gfx"}:
+    if set(lock["packages"]) != {*names, "bloodshot"} or set(lock["hosts"]) != {"physics", "gfx", "assets"}:
         raise ValueError("unexpected client dependencies")
     members = ["app"] + ["sdk/" + p["path"] for p in lock["packages"].values()]
     (out / "workspace.blood").write_text(
