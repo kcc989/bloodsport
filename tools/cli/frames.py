@@ -115,8 +115,8 @@ def capture(output, source, renderer=None, minimum=1, backend=None):
         print(json.dumps(manifest))
 
 
-def load(directory):
-    data = json.loads((directory / "manifest.json").read_text())
+def load(directory, raw=None):
+    data = json.loads(raw if raw is not None else (directory / "manifest.json").read_bytes())
     dimensions(data["size"])
     if (data["format"] not in (LEGACY, FORMAT)
             or (data["format"] == LEGACY and data["size"] != list(native_draw.SIZE))
@@ -127,34 +127,41 @@ def load(directory):
     return data
 
 
-def compare(left, right, tolerance=0):
-    if not 0 <= tolerance <= 255:
-        raise ValueError("expected a channel tolerance in 0..255")
-    a, b = load(left), load(right)
+def compare(left, right, tolerance=0, edge=0, mask=None, output=None):
+    import visual
+    if not 0 <= tolerance <= 8 or not 0 <= edge <= 8:
+        raise ValueError("expected tolerances in 0..8")
+    if edge and edge <= tolerance:
+        raise ValueError("edge tolerance must exceed channel tolerance")
+    manifests = [(path / "manifest.json").read_bytes() for path in (left, right)]
+    a, b = (load(path, raw) for path, raw in zip((left, right), manifests))
     if a["size"] != b["size"]:
         raise ValueError("capture dimensions differ")
     if a["inputs_sha256"] != b["inputs_sha256"]:
         raise ValueError("input sequences differ, rerun capture with --inputs baseline/manifest.json")
-    changes = []
-    peak = 0
+    size = tuple(a["size"])
+    included = visual.coverage(mask, size)
+    if output:
+        output.mkdir(parents=True)
+    sources = [dict(manifest_sha256=digest(raw), renderer=data.get("renderer"),
+                    provenance=data.get("provenance"), adapter_sha256=data.get("adapter_sha256"))
+               for raw, data in zip(manifests, (a, b))]
+    rows = []
     for i, (x, y) in enumerate(zip(a["frames"], b["frames"], strict=True)):
-        before = decode(left, x["rgba_sha256"], tuple(a["size"]))
-        after = decode(right, y["rgba_sha256"], tuple(a["size"]))
-        if before != after:
-            from PIL import Image, ImageChops
-            size = tuple(a["size"])
-            delta = ImageChops.difference(Image.frombytes("RGBA", size, before),
-                                          Image.frombytes("RGBA", size, after))
-            maximum = max(hi for _, hi in delta.getextrema())
-            peak = max(peak, maximum)
-            if maximum <= tolerance:
-                continue
-            r, g, blue, alpha = delta.split()
-            mask = ImageChops.lighter(ImageChops.lighter(r, g), ImageChops.lighter(blue, alpha))
-            count = sum(mask.histogram()[tolerance+1:])
-            first = next(j for j, value in enumerate(mask.tobytes()) if value > tolerance)
-            changes.append(dict(frame=i, changed_pixels=count, max_channel_delta=maximum,
-                                first_pixel=[first % size[0], first // size[0]]))
-    print(json.dumps(dict(frames=len(a["frames"]), differences=changes,
-                          channel_tolerance=tolerance, max_channel_delta=peak)))
+        before = decode(left, x["rgba_sha256"], size)
+        after = decode(right, y["rgba_sha256"], size)
+        path = output / f"{i:04d}.png" if output else None
+        metrics = visual.analyze(before, after, included, tolerance, edge, path)
+        rows.append(dict(frame=i, baseline=x["rgba_sha256"], candidate=y["rgba_sha256"], **metrics))
+    changes = [row for row in rows if row["changed_pixels"]]
+    report = dict(format="bloodsport.visual.v1", frames=len(rows), size=size,
+                  inputs_sha256=a["inputs_sha256"], baseline=sources[0], candidate=sources[1],
+                  mask_sha256=digest(included.tobytes()) if mask else None,
+                  channel_tolerance=tolerance, edge_tolerance=edge,
+                  edge_contrast=visual.CONTRAST, edge_fraction=1/visual.EDGE_DENOMINATOR,
+                  max_channel_delta=max(row["max_channel_delta"] for row in rows),
+                  metrics=rows, differences=changes)
+    if output:
+        (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(report))
     return int(bool(changes))
