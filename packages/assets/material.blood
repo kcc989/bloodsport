@@ -84,3 +84,19 @@ pub fn load_manifest_mesh(m:SkinManifest,mesh:[u8]) -> bloodshot.Mesh3D fails { 
     if mesh.len!=m.mesh_bytes || digest(mesh)!=m.mesh_sha256 { fail surface_error("skin: mesh artifact mismatch") }
     load_mesh(mesh)?
 }
+
+/// Link a trusted offline texture manifest to the encoded base image.
+/// This does not need the original PNG/JPEG at runtime. Check the artifact
+/// digest through Catalog, then validate its BMAS header with load_texture.
+pub fn read_skin_texture(info:SkinMaterial,json:[u8]) -> TextureManifest fails { bloodshot.Error } {
+    if !info.has_uv0 || info.image_format=="none" || json.len>4096 {
+        fail surface_error("skin texture: absent map or oversized manifest")
+    }
+    let m=try { std.json.decode_bytes<TextureManifest>(json)? }
+        catch { _=>fail surface_error("skin texture: invalid JSON") }
+    if m.schema!=1 || m.width==0 || m.height==0 || m.width>8192 || m.height>8192 ||
+        m.width.to_u64()*m.height.to_u64()>16777216 || m.decoder.len==0 ||
+        m.source_sha256!=info.image_sha256 || m.dependency_sha256!=source_key(m.source_sha256,m.decoder) ||
+        !digest_text(m.artifact_sha256) { fail surface_error("skin texture: stale dependency or invalid layout") }
+    move m
+}
