@@ -60,6 +60,9 @@ with identical solver saves and pixel checks at a fixed quality.
 
 ## Play Relay
 
+[Build a standalone, editable Relay project](scripts/conformance/relay)
+to try the browser SDK outside this checkout.
+
 [Relay](examples/relay/README.md) combines keyboard and touch controls, a Detour route, Rapier contact and jumping, a skinned robot, WebGPU shadows and optional sound. The application owns the rules and clock.
 
 ## Compose a small application

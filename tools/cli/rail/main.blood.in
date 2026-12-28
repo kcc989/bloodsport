@@ -1,0 +1,44 @@
+namespace rail
+
+priv const SCHEMA: str = "rail.v1"
+
+@derive(std.Json)
+priv struct Step {
+    checkpoint: bs_replay.Checkpoint
+    snapshot: bs_replay.Snapshot
+    streams: Vec<bs_inspector.Observation>
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let req = std.json.decode<bs_replay.Request>(std.sys.Stdio.read_all_bytes(1048576)?.to_str()?)?
+    if req.start > 64 || req.commands.len() > 64 - req.start { return }
+    let train = start()
+    if req.snapshot is .Some(saved) {
+        if bs_replay.restore<World>(saved, SCHEMA)? is .Some(restored) {
+            train = restored
+        } else { return }
+    }
+    if train.block > 12 || train.carry >= 100 || train.stops > req.start * 4 { return }
+    if (train.block == 0 && train.returning) || (train.block == 12 && !train.returning) { return }
+    let initial = bs_replay.state_hash(bs_replay.save(SCHEMA, train))
+    std.sys.Stdio.write_out("${std.json.encode(initial)}\n")?
+    let previous = req.previous
+    for i in 0..req.commands.len() {
+        let tick = req.start + i
+        let input = std.json.decode<Input>(req.commands[i])?
+        if input.elapsed_ms > 1000 { return }
+        let dropped = advance(mut train, input)
+        let snapshot = bs_replay.save(SCHEMA, train)
+        let checkpoint = bs_replay.record_json(previous, tick, req.commands[i], snapshot)
+        previous = checkpoint.input_hash
+        let streams = [
+            bs_inspector.counter("train.block", tick, train.block.to_i64()),
+            bs_inspector.counter("signal.waits", tick, train.stops.to_i64()),
+            bs_inspector.counter("clock.dropped", tick, dropped.to_i64()),
+            bs_inspector.event("train.returning", tick, train.returning),
+            bs_inspector.event("display.pixels", tick, pixels(train.block, input.green)),
+        ].to_vec()
+        let row = Step { checkpoint, snapshot, streams }
+        std.sys.Stdio.write_out("${std.json.encode(row)}\n")?
+    }
+}

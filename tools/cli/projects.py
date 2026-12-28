@@ -18,7 +18,7 @@ import sessions
 import scenarios
 
 ROOT = Path(__file__).resolve().parents[2]
-TEMPLATES = ("minimal", "observable", "decisions", *portable.HOSTS)
+TEMPLATES = ("minimal", "observable", "decisions", "rail", *portable.HOSTS)
 CONFIG = "bloodsport.json"
 MINIMAL = """namespace starter
 
@@ -44,6 +44,16 @@ def create(folder, template):
     app.mkdir()
     if template in portable.HOSTS:
         dependencies, config = portable.create(folder, template)
+    elif template == "rail":
+        dependencies = ["extras/clock", "extras/replay", "tools/inspector"]
+        source = Path(__file__).with_name("rail")
+        for name in ("world", "main", "draw"):
+            shutil.copyfile(source / (name + ".blood.in"), app / (name + ".blood"))
+        (app / "package.blood").write_text(
+            'Package { name: "rail", entry: "rail.main", caps: [.Stdio], '
+            'deps: [Dep { name: "bs_clock" }, Dep { name: "bs_replay" }, Dep { name: "bs_inspector" }] }\n')
+        config = json.loads((source / "project.json").read_text())
+        config["inputs"] = config["scenarios"]["crossing"]["inputs"]
     elif template == "decisions":
         dependencies = ["extras/action", "extras/replay", "tools/inspector"]
         source = ROOT / "examples/custom-world/routing"
@@ -136,6 +146,8 @@ def registration(folder):
             or not re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", data["entry"])
             or data["protocol"] not in ("native", adapters.FORMAT)):
         raise ValueError("invalid local program registration")
+    if "max_inputs" in data and (type(data["max_inputs"]) is not int or not 1 <= data["max_inputs"] <= 100000):
+        raise ValueError("expected max_inputs in 1..100000")
     if "trace_schema" in data:
         if data["protocol"] != adapters.FORMAT:
             raise ValueError("trace schema requires an observable project")
@@ -279,7 +291,7 @@ def prepare(args, tmp):
             return sessions.session(args, config, binary)
         return sessions.fuzz(args, config, binary)
     if args.command == "test":
-        return scenarios.run_case(config, case, binary, args.record, args.on_failure, cwd=folder)
+        return scenarios.run_case(config, case, binary, args.record, args.on_failure, args.evidence, cwd=folder)
     if args.command == "bench":
         if not case:
             inputs = json.loads(args.inputs.read_text()) if args.inputs else config["inputs"]

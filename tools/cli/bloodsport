@@ -99,6 +99,9 @@ def main():
     api.add_argument("--workspace", type=Path, default=ROOT)
     api.add_argument("--package")
     api.add_argument("--symbol")
+    api.add_argument("--search", help="case-insensitive public symbol, signature or documentation text")
+    api.add_argument("--examples", action="store_true", help="list workspace examples and direct dependencies")
+    api.add_argument("--limit", type=int, default=25, help="maximum search results, 1..200")
     schema = subs.add_parser("schema", help="list or emit JSON Schemas")
     schema.add_argument("--project", type=Path)
     schema.add_argument("name", nargs="?")
@@ -160,6 +163,7 @@ def main():
         if cmd == "test":
             action.add_argument("--scenario")
             action.add_argument("--record", type=Path, help="save a scenario trace before checking assertions")
+            action.add_argument("--evidence", type=Path, help="new project scenario timeline and optional frames")
             action.add_argument("--on-failure", type=Path, help="new folder for failed scenario assertions")
     run = subs.add_parser("run", help="execute a registered application")
     run.add_argument("--port", type=int, default=0, help="web loopback port (default ephemeral)")
@@ -260,7 +264,7 @@ def main():
     play.add_argument("--record", type=Path)
     play.add_argument("--on-failure", type=Path, help="new folder for a failed assertion bundle")
     args = parser.parse_args()
-    if args.command == "test" and (args.record or args.on_failure) and not args.scenario:
+    if args.command == "test" and (args.record or args.on_failure or args.evidence) and not args.scenario:
         parser.error("scenario recording requires --scenario")
     if args.command == "export-repro":
         import repro_kit
@@ -309,7 +313,8 @@ def main():
                     if name in registrations:
                         raise ValueError("duplicate recording player")
                     registrations[name] = path.name
-        print(json.dumps(dict(discovery=["api", "schema"], browser_protocol="bloodsport.browser.1",
+        print(json.dumps(dict(discovery=["api", "schema"], api_filters=["search", "examples", "package", "symbol"],
+                              browser_protocol="bloodsport.browser.1",
                               inspector_protocol="bloodsport.inspector.1",
                               pixel_protocol="bloodsport.failure-pixels.1",
                               repro_protocol="bloodsport.repro-kit.1", profile_limit=128, templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
@@ -367,6 +372,9 @@ def main():
                 commands = adapters.DEMO
             else:
                 raise ValueError("external example requires --inputs")
+            if config:
+                scenarios.validate_count(config, commands)
+
             def observe(row):
                 if args.live == row["stream"]:
                     print(json.dumps(row), flush=True)
@@ -376,11 +384,18 @@ def main():
             if args.live and not any(row["stream"] == args.live for tick in result["ticks"]
                                      for row in tick["streams"]):
                 raise ValueError("no observations in requested live stream")
+            if config and "indexed_frame" in config:
+                result["indexed_frame"] = config["indexed_frame"]
             if args.record:
                 with args.record.open("x") as file:
                     json.dump(result, file)
             if not args.live:
-                print(json.dumps(result["ticks"][-1]))
+                last = result["ticks"][-1]
+                if config and "indexed_frame" in config:
+                    stream = config["indexed_frame"]["stream"]
+                    last = dict(last, streams=[s for s in last["streams"] if s["stream"] != stream],
+                                captured_stream=stream)
+                print(json.dumps(last))
             return
         trace = json.loads(args.trace.read_text())
         app = trace["example"]
@@ -421,6 +436,10 @@ def main():
             scenarios.validate_schema(schema)
         if config and trace.get("trace_schema") != schema:
             raise ValueError("trace schema differs from project registration")
+        if config:
+            scenarios.validate_count(config, trace["inputs"])
+            if adapters.canonical(trace.get("indexed_frame")) != adapters.canonical(config.get("indexed_frame")):
+                raise ValueError("indexed_frame differs from project registration")
         start = args.from_tick
         if not 0 <= start < len(ticks) or (legacy and start):
             raise ValueError("no resume checkpoint for requested tick")

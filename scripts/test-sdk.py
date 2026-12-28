@@ -83,6 +83,16 @@ assert not (stage / "images/backends/gfx-web").exists()
 install(extended, "only-input", ["input"])
 assert not (stage / "only-input/backends").exists()
 install(archive, "no-nav", ["bloodsport.nav"], "package unavailable")
+install(archive, "no-web", ["nav_web"], "--with-hosts")
+install(extended, "browser-nav", ["nav_web"])
+webnav = stage / "browser-nav/backends/nav-web"
+assert (webnav / "host.mjs").is_file()
+assert (webnav / "package-lock.json").is_file()
+assert not (webnav / "steering.mjs").exists()
+assert not (stage / "browser-nav/packages").exists()
+install(extended, "browser-events", ["platform_web"])
+assert (stage / "browser-events/backends/platform-web/host.js").is_file()
+assert not (stage / "browser-events/backends/nav-web").exists()
 install(extended, "web-sound", ["bloodsport.audio"])
 web_audio = stage / "web-sound/backends/audio-web"
 assert (web_audio / "output.mjs").is_file()
@@ -137,6 +147,16 @@ for name in ("packages/gfx/shadow.blood", "backends/gfx-web/list.wgsl", "sdk.loc
 with tarfile.open(extended) as tar:
     changed = {e.name.removeprefix("bloodsport/"): tar.extractfile(e).read() for e in tar}
 changed.pop("SHA256SUMS")
+for adapter, path in [("nav_web", "backends/nav-web/package-lock.json"),
+                      ("platform_web", "backends/platform-web/host.js")]:
+    partial = changed.copy()
+    partial.pop(path)
+    try:
+        hosts(partial)
+    except ValueError as error:
+        assert f"incomplete {adapter} adapter" in str(error)
+    else:
+        raise AssertionError(f"missing {path} accepted")
 partial = changed.copy()
 partial.pop("backends/gfx-web/readback.js")
 try:

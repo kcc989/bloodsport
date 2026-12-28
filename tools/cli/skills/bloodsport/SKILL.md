@@ -15,8 +15,16 @@ and `docs/SDK.md` for the foundation source kit and host obligations.
 cli="$PWD/tools/cli/bloodsport"
 "$cli" describe
 "$cli" api
+"$cli" api --search bs_clock.advance --limit 3
+"$cli" api --examples --package bs_clock
 "$cli" api --package input --symbol input.decode
 ```
+
+Search returns public signatures, docs and direct example consumers of
+matched packages. Verify actual use in source. For a standalone observable
+world, follow [Night Rail](../../rail/README.md). Use `test --scenario crossing
+--evidence DIR` to collect a timeline, then inspect `train.block` and replay
+from the first divergent input before editing the loop.
 
 Run `api --workspace DIR` against the actual kit or app to discover available
 packages. Inspect each selected package with `--package NAME`. Read `deps`,

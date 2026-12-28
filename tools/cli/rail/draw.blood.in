@@ -1,0 +1,57 @@
+/// Palette indices, row-major. The application draws every pixel.
+namespace rail
+
+priv fn color(x: u64, y: u64, left: u64, green: bool) -> u32 {
+    // Electric shuttle, lit windows, wheels and track.
+    if x >= left && x < left + 16 {
+        let u = x - left
+        if y >= 32 && y < 39 && (y > 32 || (u > 0 && u < 15)) {
+            if y == 37 { return 6 }
+            if y == 34 || y == 35 {
+                if u % 4 == 1 || u % 4 == 2 { return 9 }
+            }
+            return 5
+        }
+        if y == 39 && (u == 2 || u == 3 || u == 12 || u == 13) { return 0 }
+    }
+    if y == 40 { return 4 }
+    if y == 41 || (y > 41 && x % 21 < 3) { return 0 }
+    if y > 41 {
+        if y % 3 == 0 && (x + y * 13) % 19 < 8 { return 3 }
+        return 1
+    }
+    if x >= 57 && x <= 61 && y >= 23 && y <= 28 {
+        if x > 57 && x < 61 && y > 23 && y < 27 {
+            if green { return 7 }
+            return 8
+        }
+        return 0
+    }
+    if x == 59 && y > 28 { return 0 }
+    // Harbour skyline, moon and stars.
+    let tower = x / 8
+    if y >= 23 + (tower * 7) % 12 && x % 8 != 7 {
+        if x % 3 == 0 && y % 4 == 1 && (tower + y) % 3 != 0 { return 10 }
+        return 1
+    }
+    if y >= 30 { return 3 }
+    let dx = x.to_i64() - 88
+    let dy = y.to_i64() - 13
+    if dx*dx + dy*dy < 40 { return 9 }
+    if (x * 31 + y * 47 + x*y) % 157 == 1 { return 4 }
+    if y >= 17 { return 2 }
+    0
+}
+
+pub fn pixels(block: u64, green: bool) -> Vec<u32> {
+    let data: Vec<u32> = []
+    for y in 0u64..54 {
+        for x in 0u64..108 { data.push(color(x, y, 4 + block*7, green)) }
+    }
+    data
+}
+
+test "the signal changes the frame" {
+    assert pixels(0, false)[25*108+59] == 8
+    assert pixels(0, true)[25*108+59] == 7
+}
