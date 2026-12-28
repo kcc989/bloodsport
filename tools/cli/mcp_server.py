@@ -1,6 +1,7 @@
 """Explicitly selected, read-only recording views on local MCP stdio."""
 import argparse
 import io
+import hashlib
 import json
 import re
 import subprocess
@@ -14,6 +15,7 @@ from mcp.types import ToolAnnotations
 sys.dont_write_bytecode = True
 import adapters
 import frames
+import film
 import recordings
 
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False,
@@ -84,6 +86,43 @@ def capture_view(directory, pictures):
     return dict(size=size, unique=len(seen), frames=rows), seen
 
 
+def session_view(directory, pictures, allowed):
+    # Only fixed names. Never resolve links, filenames or paths supplied by a manifest.
+    trace = directory / "trace.json"
+    checks = directory / "checks.json"
+    if (directory.is_symlink() or trace.is_symlink() or checks.is_symlink()
+            or not checks.is_file() or checks.stat().st_size > 16 * 1024**2):
+        raise ValueError("expected local session files")
+    data = trace_view(trace, allowed)
+    count = len(data[0])
+    manifest = json.loads(checks.read_bytes())
+    digests = manifest["screenshots_sha256"]
+    if (count > 64 or type(digests) is not dict
+            or set(digests) != {f"{i:04d}.png" for i in range(count)}):
+        raise ValueError("expected 1..64 recorded screenshots")
+    failures = set()
+    for row in manifest["assertions"]:
+        if (type(row["pass"]) is not bool or type(row["tick"]) is not int
+                or not 0 <= row["tick"] < count):
+            raise ValueError("invalid check summary")
+        if not row["pass"]:
+            failures.add(row["tick"])
+    seen, rows = {}, []
+    for i in range(count):
+        name = f"{i:04d}.png"
+        image = film.decode(directory / name, digests[name])
+        sha = hashlib.sha256(image.tobytes()).hexdigest()
+        rows.append(dict(rgba_sha256=sha, size=image.size, failed=i in failures))
+        if sha not in seen:
+            seen[sha] = None
+            if pictures:
+                image.thumbnail((256, 256))
+                buffer = io.BytesIO()
+                image.save(buffer, format="PNG")
+                seen[sha] = buffer.getvalue()
+    return data, (dict(unique=len(seen), frames=rows, failed_ticks=sorted(failures)), seen)
+
+
 def view(items, alias):
     if alias not in items:
         raise ValueError("unknown registration")
@@ -96,22 +135,29 @@ def server(args):
     registry = json.loads(subprocess.check_output([sys.executable, "-B", cli, "describe"]))
     files = selected(args.trace)
     folders = selected(args.capture)
-    allowed = {name: set() for name in files}
+    sessions = selected(args.session)
+    if sessions.keys() & (files.keys() | folders.keys()):
+        raise ValueError("session aliases must be unique")
+    allowed = {name: set() for name in files.keys() | sessions.keys()}
     for spec in args.stream:
         name, sep, stream = spec.partition("=")
         if not sep or not stream:
             raise ValueError("expected trace=stream")
         view(allowed, name).add(stream)
-    if not set(args.preview) <= folders.keys():
+    if not set(args.preview) <= folders.keys() | sessions.keys():
         raise ValueError("unknown preview alias")
     traces = {name: trace_view(path, allowed[name]) for name, path in files.items()}
     captures = {name: capture_view(path, name in args.preview) for name, path in folders.items()}
+    for name, folder in sessions.items():
+        traces[name], captures[name] = session_view(folder, name in args.preview, allowed[name])
     mcp = FastMCP("bloodsport-recordings", log_level="WARNING")
 
     @mcp.tool(annotations=READ)
     def capabilities() -> dict[str, Any]:
         """List SDK CLI registrations and the recording aliases exposed in this session."""
         return dict(cli=registry,
+                    sessions={k: dict(failed_ticks=captures[k][0]["failed_ticks"],
+                                      unique=captures[k][0]["unique"]) for k in sessions},
                     traces={k: dict(ticks=len(v[0]), streams=sorted(v[1])) for k, v in traces.items()},
                     captures={k: dict(frames=len(v[0]["frames"]), previews=k in args.preview)
                               for k, v in captures.items()})
@@ -145,7 +191,8 @@ def server(args):
         data = view(captures, capture)[0]
         if not 0 <= index < len(data["frames"]):
             raise ValueError("frame out of range")
-        return dict(size=data["size"], unique=data["unique"], **data["frames"][index])
+        row = data["frames"][index]
+        return dict({"size": data.get("size"), "unique": data["unique"]}, **row)
 
     @mcp.tool(annotations=READ, structured_output=False)
     def thumbnail(capture: str, index: int) -> Image:
@@ -161,6 +208,6 @@ def server(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for flag in ("trace", "capture", "stream", "preview"):
+    for flag in ("trace", "capture", "stream", "preview", "session"):
         parser.add_argument("--" + flag, action="append", default=[])
     server(parser.parse_args()).run(transport="stdio")

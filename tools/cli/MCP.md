@@ -57,3 +57,29 @@ Recorded hash agreement cannot prove a replay was executed. To run an actual
 simulation use the [CLI replay command](README.md) with a trusted program.
 The client test launches a fresh server, initializes the session, lists tools,
 checks all five calls and tests registration boundaries against a Blood trace.
+
+## Open a recorded play session
+
+After [recording a terrain sequence](players/README.md#record-physics-and-rendered-frames-together),
+add the following arguments at startup. Each `--session` registers the same
+alias for trace comparison and verified frame retrieval.
+
+```sh
+python3 tools/cli/mcp_server.py \
+  --session ball=target/flight-native --session browser=target/flight-web \
+  --stream ball=pose.y --preview browser
+```
+
+Call `capabilities` first. Inspect `sessions.ball.failed_ticks` and
+`sessions.ball.unique`. Use `replay_difference` with baseline `ball` and
+candidate `browser` for exact hash comparison. For values, call
+`observations` with trace `ball` and stream `pose.y`. For the corresponding
+browser frame, use `frame` or `thumbnail` with capture `browser` and the
+same action index. Session frames expose decoded digest, size, unique count
+and whether any recorded check failed at that action. They exclude timings.
+
+The server loads fixed local `trace.json`, `checks.json` and 1–64 numbered
+PNGs. Each must match the recorded file digest. Register completed, trusted
+sessions only. The manifest is supplied by the operator and cannot attest
+to the origin of the recording. Stream values and thumbnails remain opt-in.
+The server exposes no input commands, output paths or live tuning controls.

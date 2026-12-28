@@ -48,7 +48,8 @@ def frame_hash(image):
     return hashlib.sha256(data).hexdigest()
 
 
-def capture(proc, app, schema, actions, folder, condition):
+def capture(proc, app, schema, actions, folder, condition, sequence, args):
+    requests = []
     frames = {}
     wire = receive(proc)
     if not adapters.valid_hash(json.loads(wire)):
@@ -56,8 +57,15 @@ def capture(proc, app, schema, actions, folder, condition):
     inputs, expected = [], []
     trace = last = None
     send(event="ready", protocol="bloodsport.record.1", actions=list(actions), limit=64, schema=schema["id"])
-    while len(inputs) < 64:
-        line = sys.stdin.buffer.readline(65537)
+    if sequence:
+        from PIL import Image
+        Image.init()
+    origin = time.monotonic_ns()
+    while len(inputs) < (args.frames or 64):
+        if sequence:
+            line = adapters.canonical(dict(input=sequence[1 if inputs else 0]))
+        else:
+            line = sys.stdin.buffer.readline(65537)
         if not line:
             break
         if len(line) > 65536:
@@ -89,10 +97,23 @@ def capture(proc, app, schema, actions, folder, condition):
                 raise ValueError("session assigns assertion ticks")
             scenarios.validate_assertion(dict(rule, tick=i), {"inputs": inputs}, schema)
             expected.append(dict(rule, tick=i))
+        if sequence:
+            remaining = origin + i * 10**9 // args.fps - time.monotonic_ns()
+            if remaining > 0:
+                time.sleep(remaining / 1e9)
+        start = time.monotonic_ns()
         proc.stdin.write(adapters.canonical(action).encode() + b"\n")
         proc.stdin.flush()
-        wire += receive(proc)
-        trace = adapters.read_trace(BytesIO(wire), app, inputs, 0, None, None, None, schema)
+        response = receive(proc)
+        requests.append((start-origin, time.monotonic_ns()-origin))
+        if i == 0:
+            trace = adapters.read_trace(BytesIO(wire + response), app, inputs, 0, None, None, None, schema)
+        else:
+            step = json.loads(response)
+            if "provenance" in step:
+                raise ValueError("expected build metadata on first response only")
+            previous = trace["ticks"][-1]["snapshot"]["schema"]
+            trace["ticks"].append(adapters.read_step(step, i, previous, schema))
         sample = trace["ticks"][-1]
         image = folder / f"{i:04d}.png"
         frames[image] = frame_hash(image)
@@ -107,7 +128,7 @@ def capture(proc, app, schema, actions, folder, condition):
             break
     if trace is None:
         raise ValueError("session ended without inputs")
-    return trace, dict(inputs=inputs, expect=expected), frames
+    return trace, dict(inputs=inputs, expect=expected), frames, requests
 
 
 def run(args, reserved):
@@ -125,6 +146,14 @@ def run(args, reserved):
                 raise ValueError("session assigns assertion ticks")
             scenarios.validate_assertion(dict(rule, tick=0), {"inputs": [name]}, schema)
     rule = recordings.condition(args.breakpoint, schema)
+    sequence = None
+    if args.frames is not None or args.fps is not None or args.require_cadence:
+        if args.frames is None or not 1 <= args.frames <= 64 or args.fps is None:
+            raise ValueError("use --fps with --frames 1..64")
+        sequence = config.get("record_sequence", {}).get(str(args.fps))
+        if (type(sequence) is not list or len(sequence) != 2
+                or any(type(action) is not str or action not in actions for action in sequence)):
+            raise ValueError("no registered sequence for this rate")
     binary = args.adapter.resolve(strict=True)
     identity = hashlib.sha256(binary.read_bytes()).hexdigest()
     args.output.mkdir(parents=True)
@@ -132,7 +161,8 @@ def run(args, reserved):
     with subprocess.Popen([binary, "--interactive"], env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
-            trace, case, frames = capture(proc, app, schema, actions, args.output, rule)
+            trace, case, frames, requests = capture(proc, app, schema, actions, args.output,
+                                                     rule, sequence, args)
         finally:
             proc.stdin.close()
             try:
@@ -163,5 +193,10 @@ def run(args, reserved):
         hit = final if recordings.matches(trace, final, rule) else None
         summary["breakpoint_tick"] = hit
         (args.output / "breakpoint.json").write_text(adapters.canonical(dict(rule=rule, tick=hit)) + "\n")
+    if sequence:
+        import film
+        summary["sequence"] = film.write(args.output, requests, trace, args.fps, args.frames)
     send(event="finished", **summary)
+    if args.require_cadence and not summary["sequence"]["all_slots_met"]:
+        return 1
     return int(bool(failed))
