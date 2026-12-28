@@ -2,7 +2,7 @@ namespace field
 
 // Seed four disjoint ranges with the existing Bloodshot sampler. Depth
 // has its own units so scale Z velocity after the isotropic launch.
-priv fn mist(mut data:[u32],x:u32,chart:bool) -> bool {
+priv fn mist(mut data:[u32],x:u32,chart:bool,world:bool) -> bool {
     let particles=[gfx.ParticleInst.zero();128]
     let scratch=[0u32;2052]
     let sizes=[95.0f32,63.0,21.0,4.5]
@@ -19,32 +19,51 @@ priv fn mist(mut data:[u32],x:u32,chart:bool) -> bool {
             color:gfx.ParticleGradient.flat(colors[b])}
         let count=try { emitter.eval_into(0,mut particles)? } catch { _ => return false }
         if count!=128 || !gfx.pack_particles(mut scratch,gfx.ParticleView {width:640,height:384},particles,8208) { return false }
-        for j in 0..2048 { data[24+2048*b+j]=scratch[4+j] }
+        for j in 0..2048 { data[36+2048*b+j]=scratch[4+j] }
         for j in 0..128 {
-            let i=24+2048*b+16*j
+            let i=36+2048*b+16*j
             data[i+6]=(std.f32.from_bits(data[i+6])*0.004).to_bits()
             data[i+13]=b.to_u32()
+            if world {
+                data[i]=((std.f32.from_bits(data[i])-320.0)*0.01).to_bits()
+                data[i+1]=((227.0-std.f32.from_bits(data[i+1]))*0.01).to_bits()
+                for k in 3..6 {
+                    let factor=if k==5 {-0.01f32} else {0.01f32}
+                    data[i+k]=(std.f32.from_bits(data[i+k])*factor).to_bits()
+                }
+            }
+        }
+    }
+    if world {
+        // Off-axis sentinels straddle both clip planes at the initial camera.
+        let depths=[-1.0f32,0.0,0.99,1.0,1.125,1.25,9.0,9.01]
+        for k in 0..8 {
+            let i=36+k*16
+            data[i]=20.0f32.to_bits()
+            data[i+2]=depths[k].to_bits()
         }
     }
     if chart {
         // A single fully covered white disc over a known linear-depth ramp.
-        data[24]=320.0f32.to_bits()
-        data[25]=192.0f32.to_bits()
-        data[26]=4.0f32.to_bits()
-        data[27]=1024.0f32.to_bits()
-        for j in 32..36 { data[j]=1.0f32.to_bits() }
+        data[36]=320.0f32.to_bits()
+        data[37]=192.0f32.to_bits()
+        data[38]=4.0f32.to_bits()
+        data[39]=1024.0f32.to_bits()
+        for j in 44..48 { data[j]=1.0f32.to_bits() }
     }
     true
 }
 
 @export("vesper_plan")
 pub fn vesper(mut ops:[gfx.Command],mut data:[u32],phase:u32,x:u32,reset:u32,steps:u32,mode:u32) -> u32 {
-    if ops.len<40 || data.len<8216 || phase>3 || x>=640 || reset>1 || steps>24 || mode>6 { return 0 }
+    let world=mode>=7
+    if ops.len<40 || data.len<8228 || phase>4 || x>=640 || reset>1 || steps>24 || mode>9 ||
+       (phase==4 && !world) { return 0 }
     if phase==0 {
         ops[0]=gfx.buffer(1,gfx.BufferDesc {bytes:32768})
         ops[1]=gfx.buffer(2,gfx.BufferDesc {bytes:32,uniform:true})
         ops[2]=gfx.buffer(3,gfx.BufferDesc {bytes:32,uniform:true})
-        ops[3]=gfx.buffer(4,gfx.BufferDesc {bytes:16,uniform:true})
+        ops[3]=gfx.buffer(4,gfx.BufferDesc {bytes:if world {80u32} else {16u32},uniform:true})
         ops[4]=gfx.hdr_texture(5,640,384)
         ops[5]=gfx.depth_texture(6,640,384)
         ops[6]=gfx.compute_pipeline(7,0)
@@ -52,39 +71,69 @@ pub fn vesper(mut ops:[gfx.Command],mut data:[u32],phase:u32,x:u32,reset:u32,ste
         ops[8]=gfx.pass_pipeline(9,gfx.PassPipeline {shader:1,offscreen:true,hdr:true,depth:true})
         ops[9]=gfx.typed_group(10,gfx.BindDesc {pipeline:9,resources:[4,0,0,0]},[.Uniform,.Empty,.Empty,.Empty])
         ops[10]=gfx.pass_pipeline(11,gfx.PassPipeline {shader:2,offscreen:true,hdr:true,premultiplied:true})
-        ops[11]=gfx.typed_group(12,gfx.BindDesc {pipeline:11,resources:[6,1,3,0]},[.Depth,.Storage,.Uniform,.Empty])
+        if world {
+            ops[11]=gfx.buffer(12,gfx.BufferDesc {bytes:32768})
+        } else {
+            ops[11]=gfx.typed_group(12,gfx.BindDesc {pipeline:11,resources:[6,1,3,0]},[.Depth,.Storage,.Uniform,.Empty])
+        }
         ops[12]=gfx.render_pipeline(13,3)
         ops[13]=gfx.typed_group(14,gfx.BindDesc {pipeline:13,resources:[5,0,0,0]},[.HDR2D,.Empty,.Empty,.Empty])
+        if world {
+            ops[14]=gfx.compute_pipeline(15,4)
+            ops[15]=gfx.typed_group(16,gfx.BindDesc {pipeline:15,resources:[4,1,12,0]},[.Uniform,.Storage,.Storage,.Empty])
+            ops[16]=gfx.typed_group(17,gfx.BindDesc {pipeline:11,resources:[6,12,3,0]},[.Depth,.Storage,.Uniform,.Empty])
+            ops[17]=gfx.finish()
+            return 18
+        }
         ops[14]=gfx.finish()
         return 15
     }
     if phase==3 {
-        for i in 0..14 { ops[i]=gfx.dispose(14-i.to_u32()) }
-        ops[14]=gfx.finish()
-        return 15
+        let total=if world {17u32} else {14u32}
+        for i in 0..total.to_u64() { ops[i]=gfx.dispose(total-i.to_u32()) }
+        ops[total.to_u64()]=gfx.finish()
+        return total+1
     }
     let chart=mode>=2 && mode<=5
     if chart && (steps!=0 || reset==0) { return 0 }
     let n=0u64
     if reset==1 {
-        if !mist(mut data,x,chart) { return 0 }
-        ops[n]=gfx.upload(1,0,96,32768)
+        if !mist(mut data,if world {320u32} else {x},chart,world) { return 0 }
+        ops[n]=gfx.upload(1,0,144,32768)
         n+=1
     }
     let count=if chart {1u32} else {509u32}
     if phase==1 {
-        data[16]=mode
-        for j in 17..20 { data[j]=0 }
-        ops[n]=gfx.upload(4,0,64,16)
-        ops[n+1]=gfx.soft_particle_style(mut data,32,3,gfx.SoftParticles {
-            near:1.0,far:9.0,perspective:mode==3 || mode==5,reversed:mode==4 || mode==5,
-            distance:if chart {1.0} else if mode==1 {0.0} else {0.64},
+        if !world {
+            data[16]=mode
+            for j in 17..20 { data[j]=0 }
+            ops[n]=gfx.upload(4,0,64,16)
+            n+=1
+        }
+        ops[n]=gfx.soft_particle_style(mut data,32,3,gfx.SoftParticles {
+            near:1.0,far:9.0,perspective:world || mode==3 || mode==5,reversed:mode==4 || mode==5,
+            distance:if chart {1.0} else if mode==1 || mode==8 {0.0} else {0.64},
             feather:if chart {0.0} else {0.93},fade_in_s:if chart {0.0} else {0.2},
             fade_out_s:if chart {0.0} else {0.65}})
-        n+=2
+        n+=1
+    }
+    let project=gfx.Command {}
+    if world && phase!=2 {
+        let offset=x.to_f32()-320.0
+        let yaw=offset/480.0
+        let c=1.0f32/std.f32.sqrt(1.0+yaw*yaw)
+        let z=offset*0.004
+        let view=gfx.BillboardView {width:640,height:384,near_fade:0.25,camera:gfx.Camera {
+            right:[c,0.0,c*yaw,1.2],up:[0.0,1.0,0.0,2.0],
+            forward:[-yaw*c,0.0,c,1.0],eye:[yaw*(4.0-z),0.0,z,9.0]}}
+        if gfx.project_particles(mut data,mut ops[n..40],64,4,16,count,512,view)!=2 { return 0 }
+        // Keep uploads before all dispatches, then project the updated state.
+        project=ops[n+1]
+        n+=1
     }
     if steps>0 {
         let s=gfx.ParticleStep {seconds:0.125,drag:0.62,acceleration:[23.0,85.0,0.11]}
+        if world { s.acceleration=[0.23,-0.85,0.11] }
         if gfx.particle_step(mut data,mut ops[n..40],0,2,8,count,512,s)!=2 { return 0 }
         n+=2
         for j in 1..steps.to_u64() {
@@ -92,7 +141,11 @@ pub fn vesper(mut ops:[gfx.Command],mut data:[u32],phase:u32,x:u32,reset:u32,ste
             n+=1
         }
     }
-    if phase==2 {
+    if project.code!=0 {
+        ops[n]=project
+        n+=1
+    }
+    if phase==2 || phase==4 {
         ops[n]=gfx.finish()
         return n.to_u32()+1
     }
@@ -100,9 +153,9 @@ pub fn vesper(mut ops:[gfx.Command],mut data:[u32],phase:u32,x:u32,reset:u32,ste
     ops[n+1]=gfx.render(gfx.Render {group:10,vertices:3})
     ops[n+2]=gfx.end_pass()
     n+=3
-    if mode!=6 {
+    if mode!=6 && mode!=9 {
         ops[n]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:5,load:true}})
-        ops[n+1]=gfx.soft_particle_draw(12,count,512,640,384)
+        ops[n+1]=gfx.soft_particle_draw(if world {17u32} else {12u32},count,512,640,384)
         ops[n+2]=gfx.end_pass()
         n+=3
     }

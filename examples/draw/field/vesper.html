@@ -6,6 +6,7 @@
 body {margin:0;background:#111029;color:#dad6ee;font:14px system-ui}
 main {width:640px;margin:16px auto}
 header,section {display:flex;align-items:center;gap:10px}
+a {color:#95dee6}
 strong {letter-spacing:.28em;color:#ffe2a8}
 output {margin-left:auto;font-variant-numeric:tabular-nums}
 canvas {display:block;margin:12px 0;cursor:crosshair}
@@ -13,7 +14,7 @@ button,select {background:#262647;color:inherit;border:1px solid #58587a;padding
 input {accent-color:#ffe2a8;flex:auto}
 </style>
 <main inert>
-<header><strong>VESPER</strong> Click the lake to move the plume <output>Loading</output></header>
+<header><strong>VESPER</strong> <span>Click the lake to move the plume</span> <a href="?world">Orrery ↗</a> <output>Loading</output></header>
 <canvas width="640" height="384" aria-label="A luminous plume rising between basalt banks"></canvas>
 <section>
 <button id="play">Play</button><button id="step">Step</button><button id="reset">Reset</button>
