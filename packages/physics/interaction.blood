@@ -13,7 +13,10 @@ pub struct Transition {
 
 /// Copy the most recent successful step's events. Reading does not drain them.
 pub fn World.events(w: World) -> Vec<Transition> needs { Solver } {
-    let n = Solver.event(w.id, 0, 0)
+    event_prefix(w,Solver.event(w.id,0,0))
+}
+
+priv fn event_prefix(w:World,n:u32) -> Vec<Transition> needs { Solver } {
     let events = Vec.with_capacity<Transition>(n.to_u64())
     for i in 0u32..n {
         let flags = Solver.event(w.id, i, 4)
