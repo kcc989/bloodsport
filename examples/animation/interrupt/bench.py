@@ -16,6 +16,8 @@ lib = c.CDLL("./fades.so")
 span = [c.c_void_p,c.c_size_t]
 lib.open_player.argtypes = span
 lib.open_player.restype = c.c_uint64
+lib.open_human.argtypes = span
+lib.open_human.restype = c.c_uint64
 lib.close_player.argtypes = [c.c_uint64]
 lib.close_player.restype = None
 lib.step_player.argtypes = [c.c_uint64]+[c.c_uint]*4+span*3
@@ -28,17 +30,18 @@ sequence += [0,1,2]*32+[0]*50
 (web/"sequence.json").write_text(json.dumps(sequence))
 
 def trace(mode, flags=3, repeat=False):
-    key = lib.open_player(raw,len(raw))
+    key = (lib.open_human if mode>=10 else lib.open_player)(raw,len(raw))
     assert key
-    rows = np.empty((len(sequence),91 if mode>=4 else 89 if mode==3 else 82),np.float32)
+    width = [82,82,82,89,91,91,91,91,94,94,265,265][mode]
+    solver = [0,1,2,2,3,4,3,4,5,5,4,5][mode]
+    rows = np.empty((len(sequence),width),np.float32)
     mesh = np.empty((1728,3),np.float32)
     costs = []
     switches = []
     for tick, (clip,row) in enumerate(zip(sequence,rows),1):
-        draw = tick==132
+        draw = tick==132 and mode<10
         args = (row.ctypes.data,row.size,mesh.ctypes.data,mesh.size if draw else 0)
         args = ((supports[tick-1].ctypes.data,10) if mode>=3 else (None,0))+args
-        solver = mode-3 if mode>=6 else mode-1 if mode>=3 else mode
         if tick==142:
             assert not lib.step_player(key,tick+1,clip,solver,flags,*args)
             assert not lib.step_player(key,tick,3,solver,flags,*args)
@@ -64,9 +67,9 @@ switch = np.flatnonzero(np.diff(sequence))+1
 # Independently interpolate the fixture's translation keys at both ends.
 end = 20+struct.unpack_from("<I",raw,12)[0]
 doc = json.loads(raw[20:end])
-def track(clip,rate=120):
+def track(clip,rate=120,node=4):
     sampler, = [clip["samplers"][ch["sampler"]] for ch in clip["channels"]
-                if ch["target"]=={"node":4,"path":"translation"}]
+                if ch["target"]=={"node":node,"path":"translation"}]
     assert sampler.get("interpolation","LINEAR")=="LINEAR"
     def values(field,n):
         a = doc["accessors"][sampler[field]]
@@ -140,7 +143,36 @@ print("drop",solved[:,82].max(),"switch step",norm(np.diff(placed,axis=0))[switc
       "release step",norm(np.diff(placed,axis=0))[np.diff(supports[:,:,4],axis=0).min(axis=1)<0].max())
 
 half_ticks = [track(a,240) for a in doc["animations"]]
-for mode in [4,5,6,7]:
+# Change matching modes mid-Walk over three loops. The entry policy owns
+# the half-rate timestamp until the clip actually changes.
+key = lib.open_player(raw,len(raw))
+assert key
+for i in range(510):
+    solver,width = [(5,94),(2,89),(3,91),(4,91)][i%4]
+    row = np.empty(width,np.float32)
+    args = (key,i+1,1,solver,3,supports[80].ctypes.data,10,row.ctypes.data,width,None,0)
+    assert lib.step_player(*args)
+    if i==0: offset = int(row[90])*2
+    phase = (offset+i)%170
+    assert row[78]==int(phase==0)+2*int(phase==29)
+    assert np.allclose(row[79:82],half_ticks[1][phase],atol=.00002)
+    assert not lib.step_player(*args)
+lib.close_player(key)
+
+extra = [10,11] if (web/"Knight.glb").exists() else []
+for mode in [4,5,8,6,7,9]+extra:
+    if mode==10:
+        raw = (web/"Knight.glb").read_bytes()
+        end = 20+struct.unpack_from("<I",raw,12)[0]
+        doc = json.loads(raw[20:end])
+        half_ticks = [track(doc["animations"][a],240,49) for a in [36,72,48]]
+        supports[:,:,:3]*=.01
+        supports[:,:,1]+=.045
+        supports[:,0,0]=.07
+        supports[:,1,0]=-.07
+        supports.tofile(web/"human.bin")
+        side=np.array([.13,-.13])
+        goals=supports[:,:,:3]+np.stack([side*np.cos(theta),np.full_like(theta,.1),-side*np.sin(theta)],axis=2)
     if mode==6:
         supports[:,:,4]=0
         for k in range(0,len(sequence),60):
@@ -154,26 +186,35 @@ for mode in [4,5,6,7]:
     assert np.array_equal(replay,trace(mode,repeat=True))
     shifted = replay[:,90]
     assert np.all(shifted==np.floor(shifted))
-    assert np.count_nonzero(shifted[switch])>0 if mode%2 else not shifted.any()
+    if mode in [4,6]: assert not shifted.any()
+    if mode in [8,9,11]:
+        accepted = replay[:,91]==1
+        fallback = replay[:,91]==-1
+        print("accepted / fallback",accepted.sum(),fallback.sum())
+        assert accepted.any()
+        if mode==9: assert fallback.any()
+        assert np.all(np.isin(np.flatnonzero(accepted|fallback),switch))
+        assert not np.any(replay[accepted,92:94]>[30,400])
+        assert np.all((replay[fallback,92:94]>[30,400]).any(axis=1))
     for i,clip in enumerate(sequence):
         if i==0 or i in switch: age=0
         else: assert shifted[i]==shifted[i-1]
         stride = 1 if clip==1 else 2
-        period = len(tracks[clip])
+        period = len(half_ticks[clip])//2
         phase = (int(shifted[i])*2+age*stride)%(2*period)
         assert abs(replay[i,89]-phase/240)<.000001
         assert min(shifted[i],period-shifted[i])<=66
         assert np.allclose(replay[i,79:82],half_ticks[clip][phase:phase+stride].sum(axis=0),atol=.00002)
         assert replay[i,78]==int(phase==0)+2*int(phase<30<=phase+stride)
         age+=1
-    joints = replay[:,:78].reshape(-1,26,3)
-    diff = joints[:,[21,25]]-goals
+    joints = replay[:,94:].reshape(-1,57,3) if mode>=10 else replay[:,:78].reshape(-1,26,3)
+    diff = joints[:,[23,27] if mode>=10 else [21,25]]-goals
     residual = norm(diff)[held]
     missed = (replay[:,[85,88]][held]>=.001).sum()
     assert np.allclose(residual,replay[:,[84,87]][held],atol=.0001)
     speeds = norm(np.diff(diff,axis=0))[held[1:]&held[:-1]]*120
     jumps = norm(np.diff(joints,axis=0))[switch-1].max(axis=1)
-    assert missed=={4:127,5:127,6:32,7:24}[mode]
+    if mode<8: assert missed=={4:127,5:127,6:32,7:24}[mode]
     print("held",held.sum())
     print("phase",mode,"selected",np.count_nonzero(shifted[switch]),"unreachable",missed)
     for label,v in zip(["raw","after","speed","drop","jump"],[replay[:,[83,86]][held],residual,speeds,replay[:,82],jumps]):
@@ -227,6 +268,26 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(Handler,directory=web)) as serv
     page.wait_for_timeout(145)
     page.click("#pause")
     page.screenshot(path="phase.png")
+    assert not errors,errors
+    page.click("text=Compare motion limits")
+    page.wait_for_function("document.querySelector('output').textContent.length>0")
+    page.click("text=Walk")
+    page.wait_for_function("/Accepted|Fallback/.test(document.querySelector('aside').textContent)")
+    page.wait_for_timeout(215)
+    page.click("#pause")
+    page.screenshot(path="limits.png")
+    if extra:
+        page.goto(f"http://127.0.0.1:{server.server_port}/?human")
+        page.wait_for_function("document.querySelector('output').textContent.length>0")
+        page.click("#pause")
+        print("Knight",page.evaluate("verify()"))
+        page.click("text=Run")
+        page.click("#pause")
+        page.wait_for_timeout(370)
+        page.click("text=Walk")
+        page.wait_for_timeout(150)
+        page.click("#pause")
+        page.screenshot(path="human.png")
     assert not errors,errors
     browser.close()
     server.shutdown()

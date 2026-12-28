@@ -48,6 +48,64 @@ pub struct PhaseMatch {
 @budget(max_heap_allocs: 0)
 pub fn select_phase(query:PhaseQuery, samples:[PhaseSample], windows:[SupportWindow],
     goals:[PhaseGoal]) -> Option<PhaseMatch> fails { SkinError } {
+    let .Some(result) = select_limited_phase(query,samples,windows,goals,[],.None)? else { return .None }
+    .Some(result.best)
+}
+
+@derive(Copy)
+pub struct PhaseMotion {
+    pub travel:f32 = 0.0
+    pub velocity_change:f32 = 0.0
+}
+
+@derive(Copy)
+pub struct PhaseLimits {
+    pub max_travel:f32
+    pub max_velocity_change:f32
+    pub travel_weight:f32 = 0.0
+    pub velocity_weight:f32 = 0.0
+}
+
+@derive(Copy)
+pub struct PhaseDecision {
+    pub best:PhaseMatch
+    pub fallback:bool
+}
+
+/// Compare point positions and finite-difference velocities in the same
+/// frame. The two intervals can differ with playback rate.
+@budget(max_heap_allocs: 0)
+pub fn phase_motion(previous:bloodshot.V3, current:bloodshot.V3, source_dt:f32,
+    incoming:bloodshot.V3, next:bloodshot.V3, destination_dt:f32) -> PhaseMotion fails { SkinError } {
+    if !(source_dt>0.0 && destination_dt>0.0 && std.f32.is_finite(source_dt) &&
+        std.f32.is_finite(destination_dt)) { fail SkinError.Time }
+    let a = current.sub(previous).mul(1.0/source_dt)
+    let b = next.sub(incoming).mul(1.0/destination_dt)
+    let travel = incoming.sub(current).length()
+    let change = b.sub(a).length()
+    if !std.f32.is_finite(travel) || !std.f32.is_finite(change) { fail SkinError.Geometry }
+    PhaseMotion { travel,velocity_change:change }
+}
+
+/// Return the cheapest admissible sample, including motion penalties.
+/// If only motion limits exclude all candidates, return the ordinary
+/// phase match flagged as a fallback. Time and pose bounds remain hard.
+/// Reject a flagged match if the application's motion limits are mandatory.
+@budget(max_heap_allocs: 0)
+pub fn select_limited_phase(query:PhaseQuery, samples:[PhaseSample], windows:[SupportWindow],
+    goals:[PhaseGoal], motion:[PhaseMotion], limits:Option<PhaseLimits>)
+    -> Option<PhaseDecision> fails { SkinError } {
+    if limits is .Some(b) {
+        if motion.len!=samples.len { fail SkinError.Output }
+        for value in [b.max_travel,b.max_velocity_change,b.travel_weight,b.velocity_weight] {
+            if !(value>=0.0 && std.f32.is_finite(value)) { fail SkinError.Influence }
+        }
+        for m in motion {
+            if !(m.travel>=0.0 && m.velocity_change>=0.0 && std.f32.is_finite(m.travel) &&
+                std.f32.is_finite(m.velocity_change)) { fail SkinError.Geometry }
+        }
+    } else if motion.len!=0 { fail SkinError.Output }
+    let ordinary:Option<PhaseMatch> = .None
     let d = query.duration
     if !(std.f32.is_finite(d) && d>0.0 && query.preferred>=0.0 && query.preferred<d &&
         std.f32.is_finite(query.max_shift) && query.max_shift>=0.0) { fail SkinError.Time }
@@ -88,10 +146,22 @@ pub fn select_phase(query:PhaseQuery, samples:[PhaseSample], windows:[SupportWin
         }
         let score = query.pose_weight*s.pose_cost+query.time_weight*distance+query.support_weight*missing
         if !std.f32.is_finite(score) { fail SkinError.Influence }
+        let candidate = PhaseMatch { index:i,distance,missing,score }
+        if limits is .Some(b) {
+            let replace = true
+            if ordinary is .Some(r) { replace = score<r.score }
+            if replace { ordinary = .Some(candidate) }
+            let m = motion[i]
+            if m.travel>b.max_travel || m.velocity_change>b.max_velocity_change { continue }
+            score += b.travel_weight*m.travel+b.velocity_weight*m.velocity_change
+            if !std.f32.is_finite(score) { fail SkinError.Influence }
+        }
         if best is .Some(old) { if old.score<=score { continue } }
         best = .Some(PhaseMatch { index:i,distance,missing,score })
     }
-    best
+    if best is .Some(value) { return .Some(PhaseDecision { best:value,fallback:false }) }
+    if ordinary is .Some(value) { return .Some(PhaseDecision { best:value,fallback:true }) }
+    .None
 }
 
 test "support windows wrap, ties are stable and hard bounds may reject every sample" {
@@ -118,4 +188,29 @@ test "support windows wrap, ties are stable and hard bounds may reject every sam
     w.leave.id = 4
     let invalid = try { let _ = select_phase(q,samples,[w],goals)?; false } catch { SkinError.Track=>true,_=>false }
     assert invalid
+}
+
+test "motion bounds, penalties and explicit fallback preserve hard exclusions" {
+    let x = bloodshot.v3(1.0,0.0,0.0)
+    let m = phase_motion(x,x.mul(2.0),0.5,x.mul(4.0),x.mul(3.0),0.25)?
+    assert m.travel==2.0 && m.velocity_change==6.0
+    let samples = [PhaseSample { time:0.0,pose_cost:1.0 },PhaseSample { time:0.25,pose_cost:2.0 }]
+    let q = PhaseQuery { duration:1.0,preferred:0.0,max_shift:0.5,max_pose_cost:2.0,
+        pose_weight:1.0,time_weight:0.0,support_weight:0.0 }
+    let b = PhaseLimits { max_travel:2.0,max_velocity_change:6.0,velocity_weight:1.0 }
+    let motion = [m,PhaseMotion { travel:1.0 }]
+    let .Some(a) = select_limited_phase(q,samples,[],[],motion,.Some(b))? else { assert false; return }
+    assert a.best.index==1 && !a.fallback
+    b.velocity_weight = 0.0
+    b.max_velocity_change = 5.0
+    let .Some(c) = select_limited_phase(q,samples,[],[],motion,.Some(b))? else { assert false; return }
+    assert c.best.index==1 && !c.fallback
+    b.max_travel = 0.5
+    let .Some(d) = select_limited_phase(q,samples,[],[],motion,.Some(b))? else { assert false; return }
+    assert d.best.index==0 && d.fallback
+    q.max_pose_cost = 0.0
+    assert select_limited_phase(q,samples,[],[],motion,.Some(b))? is .None
+    let bad = try { let _ = select_limited_phase(q,samples,[],[],[m],.Some(b))?; false }
+        catch { SkinError.Output=>true,_=>false }
+    assert bad
 }
