@@ -91,3 +91,62 @@ are RiggedSimple and CesiumMan, © 2017 Cesium,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 The test generates cooked derivatives and changes material JSON locally
 for rejection checks. No fixture binaries ship in the source kit.
+
+## Render the cooked base image
+
+Run `examples/assets/import/render.sh` for a second, offline application
+test. It builds a fresh host kit, installs the mesh adapter and texture
+cooker, then audits the installed tree before and after the run. Supply
+`target/assets/RiggedSimple.glb` from the pinned Khronos
+[GLB](https://github.com/KhronosGroup/glTF-Sample-Assets/raw/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/RiggedSimple/glTF-Binary/RiggedSimple.glb)
+and `target/Knight.glb` from [KayKit Adventurers 1.0](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/blob/672074b73ba276876a19e8816ecdc5241817ab47/addons/kaykit_character_pack_adventures/Characters/gltf/Knight.glb).
+The latter model, animations and texture are by Kay Lousberg, CC0.
+The runner checks both hashes. Install NumPy, Pillow and Python wgpu
+0.31.1 in addition to the prerequisites above.
+
+```sh
+# Optional Linux software adapter used for the recorded comparison
+export WGPU_BACKEND_TYPE=Vulkan
+export VK_ICD_FILENAMES=/usr/lib/chromium/vk_swiftshader_icd.json
+examples/assets/import/render.sh
+```
+
+| RiggedSimple, clip 0 | Knight, Running_A |
+| --- | --- |
+| ![Green two-joint skinned mesh](render/import-RiggedSimple-0.png) | ![Textured Knight in stride](render/import-Knight-0.png) |
+| ![Bent mesh after sampling](render/import-RiggedSimple-1.png) | ![Second Knight stride](render/import-Knight-1.png) |
+
+The [host](render/render.py) cooks the six Knight nodes 50–55 at clip 48.
+Each selection keeps its own mesh, clip and material metadata. It verifies
+the shared base image hash and tint before batching. The installed
+`cook_texture.cook` decodes one embedded PNG to BMAS RGBA8 and a texture
+manifest. Neither GLB nor PNG is served to Chromium. The image-free
+RiggedSimple draw uses the authored green tint with a neutral white
+texel and requests no texture files.
+
+[Blood](render/draw.blood) reads the material and links its encoded
+image hash to the texture manifest through `assets.read_skin_texture`.
+The manifests are trusted inputs. A staging catalog accepts at most
+32 KiB per supply and checks the full artifact digest. The host supplies
+already-fetched data, so the chunk limit does not bound network transfers
+or total memory. Only a matching BMAS layout and dimensions allow the
+new pixels to replace the caller's committed buffer. Missing, truncated
+and corrupt candidates leave both the previous pixels and the visible
+target intact. Native checks also reject stale image dependencies and a
+textured material without UV0.
+
+The [browser](render/view.js) uses the installed `meshTarget` and updates
+skinned positions, inverse-transpose normals and top-first UV0 at two
+times. The [native harness](render/gpu.py) uses the same mesh shader.
+The test writes four Chromium captures under `target/import-*.png`,
+checks a vertex probe per frame and compares the complete captures to
+native readback. This basic shader applies diffuse light and tint directly
+to normalized texture values with nearest clamp sampling. It does not
+implement linear-light glTF shading, metallic-roughness, sampler fidelity
+or transparent materials. The app reloads each rig per sample and retains
+the uploaded texture. No frame-rate claim follows from this test.
+
+In the SwiftShader comparison the first three frames matched exactly.
+The second Knight frame differed by one channel level at one pixel.
+Between poses, 7,360 RiggedSimple pixels and 18,199 Knight pixels changed
+by more than 12 levels in at least one RGB channel.

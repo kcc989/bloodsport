@@ -1,0 +1,72 @@
+namespace reader
+
+/// The staging catalog owns candidate bytes. Committed pixels stay intact on
+/// missing, truncated, stale, corrupt or incompatible replacements.
+priv fn publish(manifest:[u8],material:[u8],texture:[u8],candidate:[u8],mut rgba:[u8])
+    -> u32 fails { bloodshot.Error,assets.CatalogError } {
+    let info=assets.read_skin_material(material,assets.read_manifest(manifest)?)?
+    if info.image_format=="none" {
+        if texture.len!=0 || candidate.len!=0 || rgba.len!=4 { return 0 }
+        for i in 0..4 { rgba[i]=255 }
+        return 1
+    }
+    let t=assets.read_skin_texture(info,texture)?
+    let bytes=t.width.to_u64()*t.height.to_u64()*4
+    if rgba.len!=bytes || candidate.len>bytes+64 { return 0 }
+    let c=assets.catalog([assets.Resource {bytes:bytes+64,sha256:t.artifact_sha256.clone()}],16777280,32768)?
+    let h=c.load(0)?
+    while c.request(h) is .Some(r) {
+        if r.offset>=candidate.len {
+            assert c.missing(r) && c.release(h) && c.reserved()==0
+            return 0
+        }
+        let end=if candidate.len-r.offset<r.limit { candidate.len } else { r.offset+r.limit }
+        assert c.supply(r,candidate[r.offset..end])
+    }
+    if c.status(h)!=.Ready {
+        assert c.release(h) && c.reserved()==0
+        return 0
+    }
+    let blob=c.take(h)?
+    let view=assets.load_texture(blob.view_of())?
+    if view.width!=t.width || view.height!=t.height || view.length!=bytes { return 0 }
+    for i in 0..bytes { rgba[i]=blob[view.offset+i] }
+    1
+}
+
+@export("publish_base")
+pub fn publish_base(manifest:[u8],material:[u8],texture:[u8],candidate:[u8],mut rgba:[u8]) -> u32 {
+    try { publish(manifest,material,texture,candidate,mut rgba)? } catch { _=>0u32 }
+}
+
+priv fn frame(manifest:[u8],material:[u8],mesh:[u8],clip:[u8],seconds:f32,
+    mut vertices:[f32],mut indices:[u32]) -> u32 fails { bloodshot.Error,animation.SkinError } {
+    let info=assets.read_skin_material(material,assets.read_manifest(manifest)?)?
+    let rig=assets.load_manifest_skin(manifest,mesh,clip)?
+    let n=rig.mesh.positions.len()
+    let joints=rig.joints.len()
+    let nodes=rig.nodes.len()
+    if vertices.len!=n*8 || indices.len!=rig.mesh.indices.len() { return 0 }
+    let world:Vec<bloodshot.Transform3D> = Vec.with_capacity(nodes)
+    let palette:Vec<bloodshot.Transform3D> = Vec.with_capacity(joints)
+    for i in 0..nodes { world.push(bloodshot.Transform3D {}) }
+    for i in 0..joints { palette.push(bloodshot.Transform3D {}) }
+    animation.sample_skin(rig,seconds,mut world.items.slice_mut(0,nodes),mut palette.items.slice_mut(0,joints))?
+    for i in 0..n {
+        let map=animation.surface_map(rig.influences[i],palette.view_of())?
+        let p=map.model.point(rig.mesh.positions[i])
+        let a=animation.surface_normal(map,rig.mesh.normals[i])?
+        let uv=rig.mesh.uvs[i]
+        let row=[p.x,p.y,p.z,a.x,a.y,a.z,if info.has_uv0 { uv.u } else { 0.0 },
+            if info.has_uv0 { 1.0-uv.v } else { 0.0 }]
+        for k in 0..8 { vertices[i*8+k]=row[k] }
+    }
+    for i in 0..indices.len { indices[i]=rig.mesh.indices[i] }
+    1
+}
+
+@export("draw_skin")
+pub fn draw_skin(manifest:[u8],material:[u8],mesh:[u8],clip:[u8],seconds:f32,
+    mut vertices:[f32],mut indices:[u32]) -> u32 {
+    try { frame(manifest,material,mesh,clip,seconds,mut vertices,mut indices)? } catch { _=>0u32 }
+}
