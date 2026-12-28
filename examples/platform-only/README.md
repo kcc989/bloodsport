@@ -656,6 +656,8 @@ within one task and checks four early drains, all edges and the next press.
 
 ### Controller inventory, replay and callback timing
 
+See [optional controller feedback](feedback/README.md) for per-device vibration and cancellation.
+
 Call `platform_native.controllers(handle, mut ids)` after draining native
 events. A caller-owned array of eight u32 entries covers every controller
 opened by the SDL pump. Ready reports the number written. NeedSlots reports
