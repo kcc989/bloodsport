@@ -26,6 +26,10 @@ def signature(result):
 
 
 def run(args):
+    if args.visual_only:
+        args.pixels = True
+    elif args.mask or args.channel_tolerance:
+        raise ValueError("mask and channel tolerance require --visual-only")
     budget = 4 if args.attempts is None else args.attempts
     timeout = 30000 if args.timeout_ms is None else args.timeout_ms
     if not (args.allow_tuning and args.roots and args.suite and args.preset and args.seed is not None):
@@ -61,7 +65,12 @@ def run(args):
                 raise ValueError("reduction edge tolerance differs")
     source = [s[1][key] for s in sides]
     original = outcome(source, plan["metric"])
-    if not original["first_public"]:
+    policy = None
+    if args.visual_only:
+        if original["first_public"]:
+            raise ValueError("visual-only requires matching public observations")
+        policy = sweep_pixels.visual_policy(args, source)
+    elif not original["first_public"]:
         raise ValueError("no public divergence for this trial")
     suite = read(args.suite, 1 << 20)
     spec = suite["record_sweep"]
@@ -77,6 +86,9 @@ def run(args):
     report = dict(format=FORMAT, seed=args.seed, preset=args.preset, metric=plan["metric"],
                   baseline=identities[0], candidate=identities[1], original=original,
                   inputs_sha256=source[0]["inputs_sha256"], budget=budget, timeout_ms=timeout)
+    if policy:
+        report.update(format="bloodsport.sweep-visual.1", policy=policy[1])
+        del report["budget"]
     if args.verify and any(canonical(expected.get(k)) != canonical(v) for k, v in report.items()):
         raise ValueError("reduction source or settings changed")
 
@@ -100,15 +112,20 @@ def run(args):
                 sweep.check_timeline(samples, dict(plan, steps=len(actions)), suite, value)
                 rows.append(dict(actions=trace["inputs"], timeline=samples, value=value,
                                  captures=[v["frame_sha256"] for v in views],
+                                 renderer=trace["provenance"].get("renderer"),
                                  result_sha256=sweep.observation_digest(views)))
             if args.pixels and stage is not None:
+                if policy:
+                    report["renderer_sha256"] = sweep_pixels.renderer_pin(rows)
                 report["pixels"] = sweep_pixels.capture(stage, Path(tmp), rows, source, indices, plan,
-                                                        args.edge_tolerance)
+                                                        args.edge_tolerance, policy)
+                if policy:
+                    report["diagnosis"] = sweep_pixels.diagnosis(report["pixels"]["frames"], rows[0]["actions"])
         return outcome(rows, plan["metric"])
 
     check_builds()
     full = list(range(len(inputs)))
-    if canonical(run_pair(full)) != canonical(original):
+    if not policy and canonical(run_pair(full)) != canonical(original):
         raise ValueError("fresh pair differs from source evidence")
     accepted = original
     trials = []
@@ -122,16 +139,20 @@ def run(args):
             accepted = pair
         return match
 
-    kept, attempts, complete = audit.minimize(len(inputs), budget, accepts)
+    kept = full
+    if not policy:
+        kept, attempts, complete = audit.minimize(len(inputs), budget, accepts)
     with TemporaryDirectory(dir=args.output.parent) as tmp:
         stage = Path(tmp)/"proof"
         stage.mkdir(mode=0o700)
         if canonical(run_pair(kept, stage)) != canonical(accepted):
             raise ValueError("reduced pair failed fresh confirmation")
         check_builds()
-        report.update(kept=kept, reduced=accepted, attempts=attempts, trials=trials, shortest_verified=complete,
-                      scope="nonempty ordered subsequences after fixed setup and preset",
-                      reduced_inputs_sha256=sha([spec["setup"], args.preset, *[inputs[i] for i in kept]]))
+        report.update(kept=kept)
+        if not policy:
+            report.update(reduced=accepted, attempts=attempts, trials=trials, shortest_verified=complete,
+                          scope="nonempty ordered subsequences after fixed setup and preset",
+                          reduced_inputs_sha256=sha([spec["setup"], args.preset, *[inputs[i] for i in kept]]))
         if args.verify and canonical(report) != canonical(expected):
             raise ValueError("reduction replay differs from receipt")
         report["sha256"] = sha(report)
