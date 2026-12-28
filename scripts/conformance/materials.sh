@@ -14,7 +14,8 @@ if [[ -z ${WGPU_HOME:-} ]]; then
     WGPU_HOME=$root/.tools/wgpu-v29.0.1.1
     [[ -d $WGPU_HOME ]] || "$root/scripts/wgpu.sh"
 fi
-export WGPU_HOME=$(realpath "$WGPU_HOME")
+WGPU_HOME=$(realpath "$WGPU_HOME")
+export WGPU_HOME
 [[ -x $root/.tools/blood/blood ]] || "$root/scripts/bootstrap.sh"
 export PATH="$root/.tools/blood:$PATH"
 export BLOOD="$root/.tools/blood/blood"
@@ -59,7 +60,9 @@ fi
 blood check
 blood build texture_bridge --emit cdylib --emit-header reader.h -o libreader.so
 blood build texture_bridge --target wasm32-unknown-unknown --emit cdylib -o web/reader.wasm
-bash examples/assets/paint/run.sh "$PWD" "$WGPU_HOME"
+# Retry transient HTTP failures while retaining the upstream size and hash checks.
+curl() { command curl --retry 3 --retry-max-time 45 "$@"; }
+(source examples/assets/paint/run.sh "$PWD" "$WGPU_HOME")
 # Cache only files that passed the sample hash checks for later offline edits.
 while read -r digest file; do
     cp -- "$file" target/assets/tangent/
