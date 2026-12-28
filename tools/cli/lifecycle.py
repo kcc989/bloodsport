@@ -4,6 +4,7 @@ import os
 import selectors
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -123,3 +124,7 @@ def trial(argv, payload, cwd, progress, env=None, limit=OUTPUT):
                     os.killpg(proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+                except PermissionError:
+                    # macOS reports EPERM when only the unreaped leader remains.
+                    if sys.platform != "darwin":
+                        raise
