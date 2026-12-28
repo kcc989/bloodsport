@@ -34,6 +34,13 @@ with ThreadingHTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler) as http, sy
       const absent = run(missing);
       const loaded = run(clip);
       const poses = Array.from(new Float32Array(app.memory.buffer,out,4));
+      const zMesh = await read("mesh.bmas.zlib"), zClip = await read("clip.bmas.zlib");
+      const compressed = () => app.sample_zlib(...manifest,...zMesh,...zClip,out,4);
+      new Float32Array(app.memory.buffer,out,4).fill(0);
+      if (compressed() !== 1 || !new Float32Array(app.memory.buffer,out,4).every((x,i) => poses[i] === x))
+        throw Error("compressed pose mismatch");
+      new Uint8Array(app.memory.buffer)[zMesh[0]+zMesh[1]-1] ^= 1;
+      if (compressed() !== 0) throw Error("corrupt zlib checksum accepted");
       new Uint8Array(app.memory.buffer)[clip[0]+100] ^= 1;
       const corrupt = run(clip);
       for (const [ptr,size] of [...buffers,[out,16]]) app.blood_free(ptr,size);

@@ -189,3 +189,38 @@ automatic directory search.
 With Pillow installed, run `python3 examples/assets/check_reuse.py`
 to compare cold and reused outputs. The test changes the GLB, selection,
 atlas color and sampler and exercises corrupt, missing and malformed files.
+
+## Optional lossless transfer compression
+
+Pass `--zlib` to `examples/assets/cook.py` to emit `mesh.bmas.zlib`
+and `clip.bmas.zlib` alongside the original records. Each is one RFC 1950
+stream encoded in 64 KiB chunks at level 6. The manifest still describes
+the original bytes. A cache hit also writes fresh streams on request.
+
+The caller chooses the representation explicitly. For a compressed record,
+call `assets.inflate_record(packed, raw, limit)` with an `assets.Resource`
+built from the trusted original byte count and SHA-256. The independent
+limit bounds the decoded length. Cap the input before buffering it and
+budget the combined records separately. The API rejects inputs over 257 MiB
+or decoded lengths over 256 MiB per record. Following the pinned Bloodshot
+`src/project/media/probe.blood` approach, it uses Blood's bounded
+`std.compress.deflate.inflate_zlib_consumed_into` and checks exact
+consumption and output size. It rejects trailing data, truncation, digest
+mismatches and oversized output. Pass both verified, inflated records to
+`assets.load_cooked_skin` for typed structural and link validation.
+
+The optional transfer saves bytes at the cost of synchronous decompression
+and temporary raw storage. For cancellable loads, complete bounded transport
+and check the handle generation before starting inflate. The synchronous
+call itself has no cancellation point. Do not inflate again when a transport
+has already decoded a content encoding.
+
+| Selection | Mesh raw / zlib bytes | Clip raw / zlib bytes |
+| --- | ---: | ---: |
+| Generated coil, node 0 clip 0 | 574,784 / 168,399 | 497,468 / 44,970 |
+| Fox, node 1 clip 1 | 62,272 / 21,973 | 65,912 / 10,505 |
+| CesiumMan, node 2 clip 0 | 160,864 / 85,641 | 162,636 / 57,095 |
+
+These sizes used Python zlib 1.3.2. Compressed bytes may differ with codec
+versions. The [external client](client.sh) compares the coil's four sampled
+values with and without compression in native Blood and Chromium WASM.

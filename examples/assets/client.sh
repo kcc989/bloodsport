@@ -13,7 +13,7 @@ mkdir "$stage/client"
 python3 scripts/sdk.py "$stage/kit.tar.gz" --install "$stage/client/sdk" --package assets --package animation > "$stage/members.json"
 cp -R examples/assets/client/{reader,native} "$stage/client"
 python3 examples/skin/fixture.py "$stage/input.glb"
-python3 examples/assets/cook.py "$stage/input.glb" "$stage/client/web" --node 0 --clip 0
+python3 examples/assets/cook.py "$stage/input.glb" "$stage/client/web" --node 0 --clip 0 --zlib
 cd "$stage/client"
 python3 - <<'PY'
 import json

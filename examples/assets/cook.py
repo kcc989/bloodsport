@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
 
 root = Path(__file__).resolve().parents[2]
 
@@ -21,6 +22,7 @@ def main():
     parser.add_argument("--texture", type=Path, help="optional caller-selected PNG or JPEG base color")
     parser.add_argument("--filter", choices=("nearest", "linear"), help="atlas sampler (default nearest)")
     parser.add_argument("--reuse", type=Path, help="trusted previous output to check for current skin and texture")
+    parser.add_argument("--zlib", action="store_true", help="also emit standard zlib streams for mesh and clip")
     args = parser.parse_args()
     if args.filter and not args.texture:
         parser.error("--filter requires --texture")
@@ -61,6 +63,17 @@ def main():
             if args.reuse:
                 command += ["--reuse", args.reuse]
             subprocess.run(command, check=True)
+        records = ["mesh.bmas", "clip.bmas", "manifest.json"]
+        if args.zlib:
+            for name in ("mesh.bmas", "clip.bmas"):
+                if (stage / name).stat().st_size > 256 << 20:
+                    parser.error("Compressed path supports at most 256 MiB per raw record")
+                encoder = zlib.compressobj(6)
+                with (stage / name).open("rb") as source, (stage / (name+".zlib")).open("wb") as out:
+                    while chunk := source.read(65536):
+                        out.write(encoder.compress(chunk))
+                    out.write(encoder.flush())
+                records.append(name+".zlib")
         args.output.mkdir()
         if args.texture:
             color = stage / "base-color"
@@ -71,7 +84,7 @@ def main():
             (args.output / "material.json").write_text(json.dumps(material, sort_keys=True)+"\n")
             shutil.copyfile(color / "texture.bmas", args.output / "texture.bmas")
             shutil.copyfile(color / "manifest.json", args.output / "texture-manifest.json")
-        for name in ("mesh.bmas", "clip.bmas", "manifest.json"):
+        for name in records:
             shutil.copyfile(stage / name, args.output / name)
 
 
