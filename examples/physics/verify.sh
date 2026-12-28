@@ -30,6 +30,7 @@ echo 'Workspace { members: ["examples/physics", "packages/physics"] }' > "$stage
 )
 python3 "$demo/query_replay.py" "$stage/drop.so" "$stage"
 python3 "$demo/articulated.py" "$stage/drop.so" "$stage/articulated.bin"
+python3 "$demo/ballast.py" "$stage/drop.so"
 python3 "$demo/disk_test.py" "$stage/drop.so"
 mkdir -p "$CARGO_TARGET_DIR/sandbox"
 cp "$stage/drop.so" "$CARGO_TARGET_DIR/sandbox/"

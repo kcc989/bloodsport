@@ -1,0 +1,73 @@
+namespace drop_demo
+
+priv fn ballast(w:physics.World,rebuild:bool,count:u32,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let cube = w.store_shape(.Box { half:physics.Vector { x:0.5,y:0.5,z:0.5 } }).get()?
+    let b = w.add(physics.Description { motion:.Dynamic,shape:.Shared { resource:cube },
+        material:physics.Material { mass:.Kilograms { value:2.0 } } }).get()?
+    let base = w.collider_at(b,0).get()?
+    let offset = physics.Vector { x:2.0 }
+    let child = w.add_collider(b,physics.Attachment { shape:.Shared { resource:cube },offset:offset.clone() }).get()?
+    if count==1 {
+        // A sensor intersects only the child across the update.
+        let _ = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.2 },
+            position:offset.clone(),sensor:true }).get()?
+    }
+    if !w.set_velocity(b,physics.Vector { x:1.0 }) || !w.step(0.1,1)
+        || !w.set_angular_velocity(b,physics.Vector { z:0.5 }) { return false }
+    let first = w.events()
+    if count==1 && (first.len()!=1 || !first[0].began) { return false }
+    for i in 0u32..count {
+        let mass = physics.Mass.Kilograms { value:if i%2==0 { 6.0 } else { 1.0 } }
+        if rebuild {
+            let old = child
+            if !w.remove_collider(old) { return false }
+            child=w.add_collider(b,physics.Attachment { shape:.Shared { resource:cube },offset:offset.clone(),
+                material:physics.Material { mass } }).get()?
+            if child==old || w.collider_mass(old) is .Some(_) { return false }
+        } else {
+            if !w.set_collider_mass(child,mass) || w.collider_at(b,1).get()?!=child { return false }
+        }
+        if i==0 {
+            let state = w.capture(b).get()?
+            let props = w.mass_properties(b).get()?
+            out[0]=state.position.x
+            out[1]=state.linear.x
+            out[2]=state.angular.z
+            out[3]=props.mass
+            out[4]=props.center.x
+            out[5]=w.center_of_mass(b).get()?.x
+            // Two unit cubes, Izz = 8/6 + 2*1.5² + 6*0.5².
+            if !w.apply_impulse(b,physics.Vector { y:8.0 })
+                || !w.apply_torque_impulse(b,physics.Vector { z:7.3333335 }) { return false }
+            out[6]=w.velocity(b).get()?.y
+            out[7]=w.angular_velocity(b).get()?.z
+        }
+        if !w.step(1.0/120.0,1) { return false }
+    }
+    if w.collider_at(b,0).get()?!=base || !w.release_shape(cube) { return false }
+    out[8]=w.collider_mass(child).get()?
+    out[9]=w.mass(b).get()?
+    out[10]=w.center_of_mass(b).get()?.x
+    out[11]=w.center_of_mass(b).get()?.y
+    if count==1 && !rebuild && w.events().len()!=0 { return false }
+    if !w.remove(b) || w.collider_mass(child) is .Some(_) || w.set_collider_mass(base,.Density { value:2.0 }) { return false }
+    if count==1 && !rebuild {
+        if !w.step(0.01,1) { return false }
+        let stop = w.events()
+        if stop.len()!=1 || stop[0].began || !stop[0].removed || stop[0].key()!=first[0].key() { return false }
+    }
+    true
+}
+
+@export("ballast_run")
+pub fn ballast_run(mode:u32,count:u32,mut out:[f32]) -> u32 {
+    if mode>1 || count==0 || count>4096 || out.len()!=12 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let ok = try { ballast(w,mode==1,count,mut out)? } catch { _ => false }
+            if !w.close() || !ok { return 0 }
+            count
+        } catch { _ => 0u32 }
+    }
+}

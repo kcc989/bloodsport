@@ -31,6 +31,8 @@ pub extern service Solver {
     fn impulse_at(w: u32, key: u32, x: f32, y: f32, z: f32, px: f32, py: f32, pz: f32) -> u32 = "bsp_impulse_at"
     fn child(w: u32, key: u32, shape: u32, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32, a: f32, b: f32, c: f32, sensor: u32, membership: u32, mask: u32, rows: u32, cols: u32, friction: f32, restitution: f32, amount: f32, fixed: u32) -> u64 = "bsp_child"
     fn collider_at(w: u32, key: u32, index: u32) -> u64 = "bsp_collider_at"
+    fn child_mass(w:u32,key:u32,token:u64) -> u32 = "bsp_child_mass"
+    fn set_child_mass(w:u32,key:u32,token:u64,amount:f32,fixed:u32) -> u32 = "bsp_set_child_mass"
     fn remove_child(w: u32, key: u32, token: u64) -> u32 = "bsp_remove_child"
     fn contacts(w: u32, a: u32, left: u64, b: u32, right: u64) -> i32 = "bsp_contacts"
     fn contact(w: u32, index: u32, field: u32) -> u32 = "bsp_contact"

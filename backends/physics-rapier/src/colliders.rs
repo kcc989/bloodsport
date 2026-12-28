@@ -226,3 +226,40 @@ pub extern "C" fn bsp_normal_impulse(w: u32, a: u32, first: u64, b: u32, second:
     })
     .unwrap_or(f32::NAN)
 }
+
+/// Return mass in kg as bits, reserving a NaN for invalid handles (zero is valid).
+#[no_mangle]
+pub extern "C" fn bsp_child_mass(w: u32, key: u32, token: u64) -> u32 {
+    with(w, |s| {
+        let h = s.resolve(key, token)?;
+        Some(Some(s.shapes[h].mass().to_bits()))
+    })
+    .unwrap_or(f32::NAN.to_bits())
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_set_child_mass(
+    w: u32,
+    key: u32,
+    token: u64,
+    amount: f32,
+    fixed_mass: u32,
+) -> u32 {
+    with(w, |s| {
+        let h = s.resolve(key, token)?;
+        let parent = s.ids[&key].0;
+        if !s.bodies[parent].is_dynamic() || !(1e-6..=1e6).contains(&amount) || fixed_mass > 1 {
+            return None;
+        }
+        if fixed_mass == 0 {
+            s.shapes[h].set_density(amount);
+        } else {
+            s.shapes[h].set_mass(amount);
+        }
+        // A caller can apply an impulse before the next pipeline update.
+        let body = &mut s.bodies[parent];
+        body.recompute_mass_properties_from_colliders(&s.shapes);
+        body.wake_up(true);
+        Some(1)
+    })
+}
