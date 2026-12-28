@@ -1,0 +1,55 @@
+namespace demo
+
+priv fn compare_cook(data:[u8]) fails { bloodshot.Error, animation.SkinError } {
+    let key = bloodshot.SkinSelection { node:2,clip:.Some(0) }
+    let pair = assets.cook_skin(data,key)?
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(std.json.encode(assets.skin_manifest(data,key,pair)))
+    let m = assets.read_manifest(bytes.view_of())?
+    assert assets.current_skin(m,data,key)
+    assert !assets.current_skin(m,data,bloodshot.SkinSelection { node:2 })
+    let source = assets.load_skin(data,2,0,.Some(0))?
+    let cooked = assets.load_manifest_skin(bytes.view_of(),pair.mesh.view_of(),pair.clip.view_of())?
+    let mesh = assets.load_mesh(pair.mesh.view_of())?
+    assert mesh.positions.len() == 3 && cooked.duration == source.duration
+    let world = [bloodshot.Transform3D {};3]
+    let palette = [bloodshot.Transform3D {};2]
+    let a = [bloodshot.v3(0.0,0.0,0.0);3]
+    let b = a
+    for i in 0u64..121u64 {
+        let t = i.to_f32()/60.0
+        animation.sample_skin(source,t,mut world,mut palette)?
+        animation.skin_positions(source.mesh.positions.view_of(),source.influences.view_of(),palette,mut a)?
+        animation.sample_skin(cooked,t,mut world,mut palette)?
+        animation.skin_positions(cooked.mesh.positions.view_of(),cooked.influences.view_of(),palette,mut b)?
+        for k in 0..3 { assert a[k].sub(b[k]).length() == 0.0 }
+    }
+}
+
+priv fn check_cook() fails { bloodshot.Error, animation.SkinError } {
+    let linear = hinge()
+    let step = hinge_variant(true,false)
+    let cubic = hinge_data(false,false,true,false)
+    compare_cook(linear.view_of())?
+    compare_cook(step.view_of())?
+    compare_cook(cubic.view_of())?
+}
+
+test "cooked LINEAR STEP and CUBICSPLINE channels preserve sampled vertices" {
+    check_cook()?
+}
+
+test "even resealed bad hierarchy, weights, key counts and times are rejected" {
+    let data = hinge()
+    let pair = assets.cook_skin(data.view_of(),bloodshot.SkinSelection { node:2,clip:.Some(0) })?
+    // Prefix 120, three 52-byte nodes, two 52-byte joints, three 32-byte rows.
+    for index in [100u64,124,276,380,396,476,488,512] {
+        let bad = pair.clip.clone()
+        for k in 0..4 { bad[index+k] = 255u8 }
+        let hash = std.crypto.sha256(bad[64..bad.len()])
+        for k in 0..32 { bad[k+32] = hash[k] }
+        let rejected = try { let _ = assets.load_cooked_skin(pair.mesh.view_of(),bad.view_of())?; false }
+            catch { bloodshot.Error { .. } => true }
+        assert rejected
+    }
+}

@@ -3,6 +3,7 @@ namespace bloodshot
 priv const BMAS_VERSION: u16 = 1u16
 priv const BMAS_HEADER_BYTES: u64 = 64
 priv const BMAS_MAX_BYTES: u64 = 1_073_741_824
+priv const BMAS_VERTEX_BYTES: u64 = 32
 
 /// Payload kind recorded in a `.bmas` v1 header.
 @derive(Copy, Eq)

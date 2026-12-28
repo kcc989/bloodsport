@@ -136,17 +136,42 @@ pub fn main() needs { std.sys.Fs,std.sys.Stdio }
     fails { std.sys.IoError,bloodshot.Error,animation.SkinError,bloodshot.RigError } {
     let figure = std.sys.Fs.read("RiggedFigure.glb")?
     let man = std.sys.Fs.read("CesiumMan.glb")?
-    let a = assets.load_skin(man.view_of(),2,0,.Some(0))?
-    let b = assets.load_skin(figure.view_of(),1,0,.Some(0))?
+    let a = roundtrip(man.view_of(),2,0,.Some(0))?
+    let b = roundtrip(figure.view_of(),1,0,.Some(0))?
     sampled("man",a,4)?
     sampled("figure",b,3)?
-    transfer(a,b,assets.load_skin(man.view_of(),2,0,.None)?,assets.load_skin(figure.view_of(),1,0,.None)?)?
+    transfer(a,b,roundtrip(man.view_of(),2,0,.None)?,roundtrip(figure.view_of(),1,0,.None)?)?
     let fox = std.sys.Fs.read("Fox.glb")?
-    for i in 0..3 { sampled("fox$i",assets.load_skin(fox.view_of(),1,0,.Some(i))?,18)? }
+    for i in 0..3 { sampled("fox$i",roundtrip(fox.view_of(),1,0,.Some(i))?,18)? }
     let recursive = std.sys.Fs.read("RecursiveSkeletons.glb")?
     for i in [10u64,923u64] {
-        let rig = assets.load_skin(recursive.view_of(),i,0,.Some(0))?
+        let rig = roundtrip(recursive.view_of(),i,0,.Some(0))?
         assert rig.nodes.len() == 924 && rig.tracks.len() == 840
         sampled("tree$i",rig,0)?
     }
+}
+
+/// The files below are regenerated in memory. Compare sampled palettes
+/// exactly before feeding the cooked inputs into the normal rig tests.
+priv fn roundtrip(bytes:[u8], node:u64, part:u64, clip:Option<u64>)
+    -> bloodshot.SkinAsset fails { animation.SkinError,bloodshot.Error } {
+    let key = bloodshot.SkinSelection { node,part,clip }
+    let source = assets.load_skin(bytes,node,part,clip)?
+    let pair = assets.cook_skin(bytes,key)?
+    let cooked = assets.load_cooked_skin(pair.mesh.view_of(),pair.clip.view_of())?
+    let world = [bloodshot.Transform3D {};924]
+    let a = [bloodshot.Transform3D {};24]
+    let b = [bloodshot.Transform3D {};24]
+    assert source.duration == cooked.duration
+    for i in 0u64..9u64 {
+        let t = source.duration*i.to_f32()/8.0
+        animation.sample_skin(source,t,mut world,mut a)?
+        animation.sample_skin(cooked,t,mut world,mut b)?
+        for j in 0..source.joints.len() {
+            assert a[j].origin.sub(b[j].origin).length() == 0.0
+            assert a[j].x.sub(b[j].x).length() == 0.0 && a[j].y.sub(b[j].y).length() == 0.0
+            assert a[j].z.sub(b[j].z).length() == 0.0
+        }
+    }
+    cooked
 }

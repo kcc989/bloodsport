@@ -1,7 +1,7 @@
 namespace bloodshot
 
 @derive(Copy)
-pub enum ErrorKind { Io }
+pub enum ErrorKind { Io, Verify, Cache }
 pub struct Error { pub kind: ErrorKind, pub detail: str }
 priv fn err(kind: ErrorKind, detail: str) -> Error { Error { kind, detail: detail.clone() } }
 
