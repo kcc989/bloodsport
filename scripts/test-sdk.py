@@ -38,7 +38,31 @@ install(archive, "consumer/sdk", ["input"], "already exists")
 install(archive, "rig", ["assets", "animation", "assets"])
 install(archive, "math", ["bs_math"])
 install(archive, "sound", ["bloodsport.audio"])
-install(archive, "bad", ["physics"], "invalid choice")
+install(archive, "bad", ["physics"], "package unavailable")
+extended = stage / "hosts.tar.gz"
+repeat = stage / "repeat-hosts.tar.gz"
+for path in (extended, repeat):
+    subprocess.run([sys.executable, sdk, path, "--with-hosts"], check=True)
+assert extended.read_bytes() == repeat.read_bytes()
+install(extended, "implicit", [], "require explicit")
+install(extended, "only-input", ["input"])
+assert not (stage / "only-input/backends").exists()
+install(extended, "scene", ["physics", "animation", "gfx"])
+scene = stage / "scene"
+assert (scene / "backends/physics-rapier/Cargo.lock").is_file()
+assert (scene / "backends/gfx-wgpu/triangle.h").is_file()
+assert not (scene / "packages/audio").exists()
+with tarfile.open(extended) as tar:
+    changed = {e.name.removeprefix("bloodsport/"): tar.extractfile(e).read() for e in tar}
+changed.pop("SHA256SUMS")
+changed["backends/physics-rapier/Cargo.lock"] += b"# drift"
+changed["SHA256SUMS"] = hashes(changed)
+with tarfile.open(repeat, "w:gz") as tar:
+    for path, data in changed.items():
+        item = tarfile.TarInfo("bloodsport/" + path)
+        item.size = len(data)
+        tar.addfile(item, io.BytesIO(data))
+install(repeat, "drift", ["physics"], "host source lock mismatch")
 with tarfile.open(archive) as tar:
     files = {entry.name.removeprefix("bloodsport/"): tar.extractfile(entry).read() for entry in tar}
 files.pop("SHA256SUMS")
