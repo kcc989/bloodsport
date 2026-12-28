@@ -123,6 +123,15 @@ can briefly leave the deck at a seam. To test refusal, run
 `python3 "$lab/causeway/run.py" --changes 1`. Expect exit 2 after the
 application verifies the old route and removes the staged body.
 
+To compare the same loop in Chromium, add the
+[optional browser dependencies](../scripts/conformance/causeway#compare-with-chromium).
+Use a new project and keep the JSON report.
+
+```sh
+scripts/conformance/causeway/install.sh "$lab/paired" --web
+python3 "$lab/paired/browser.py" --soak 100 > "$lab/paired/soak.json"
+```
+
 ## Graphics prerequisites
 
 For either graphics path add unzip, the Vulkan loader and a Vulkan ICD,
