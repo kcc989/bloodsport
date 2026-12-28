@@ -63,7 +63,7 @@ export async function test(recipes = []) {
     const second = build();
     check(api.bs_web_nav_close(key) === 0 && search(key, endpoints) === -4, "stale");
     check(search(second, endpoints) === count, "replacement");
-    return { meanUs, corners, tiled: await tiled(host, api, input, out, recipes) };
+    return { meanUs, corners, local: await localized(host, api, search, out), tiled: await tiled(host, api, input, out, recipes) };
   } finally {
     host.closeAll();
     api.blood_free(input, 24);
@@ -157,7 +157,7 @@ async function tiled(host, api, input, out, recipes) {
     check(api.bs_web_nav_close(two), "close bidirectional");
     let recipeMs;
     if (recipes.length) {
-      const { bakeRecipe } = await import("./recipe.mjs");
+      const { bakeRecipe, recipeCache } = await import("./recipe.mjs");
       const [open, closed] = recipes.map(r => Uint8Array.from(r));
       const bad = open.slice();
       bad[144] = 99;
@@ -169,16 +169,76 @@ async function tiled(host, api, input, out, recipes) {
         check(refused, "invalid BSN1 accepted");
       }
       const started = performance.now();
-      const source = host.adopt(bakeRecipe(open));
+      const cache = recipeCache();
+      const source = host.adopt(cache.bake(open));
+      check(cache.stats().rasterized === 3, "cold build");
       verify(source, false);
       check(route(source, true) === 0 && route(source, false, 2) === 0, "portable filter");
-      const updated = host.replace(source, bakeRecipe(closed));
+      const updated = host.replace(source, cache.bake(closed));
+      check(cache.stats().rasterized === 2, "two seam tiles");
+      let failed = false;
+      try { cache.bake(detached).destroy(); } catch { failed = true; }
+      check(failed && cache.stats().rasterized === 2, "failed bake preserved cache");
       check(route(source) === -4 && route(updated) === 0, "portable blocker");
-      check(api.bs_web_nav_close(updated), "portable close");
+      const reopened = host.replace(updated, cache.bake(open));
+      check(cache.stats().rasterized === 2, "retained link tile");
+      verify(reopened, false);
+      check(api.bs_web_nav_close(reopened), "portable close");
       recipeMs = performance.now() - started;
     }
     return { bakeMs, meanUs, replaceMs, bytes: saved.byteLength, recipes: recipes.length, recipeMs };
   } finally {
     api.blood_free(ptr, 16);
   }
+}
+
+// Same flat 8 by 8 tile grid and obstacle sequence as nav_demo.updates.
+async function localized(host, api, search, out) {
+  const { bakeRecipe, recipeCache } = await import("./recipe.mjs");
+  function fixture(x) {
+    const bytes = new Uint8Array(x ? 144 : 120);
+    const view = new DataView(bytes.buffer);
+    let p = 0;
+    function word(v) { view.setUint32(p,v,true); p+=4; }
+    function scalar(v) { view.setFloat32(p,v,true); p+=4; }
+    [0x314e5342,12,6,0,x ? 1 : 0].forEach(word);
+    [0.25,0.125,45].forEach(scalar);
+    [32,4,1,1].forEach(word);
+    [0,0,0, 0,0,64, 64,0,64, 64,0,0].forEach(scalar);
+    [0,1,2,0,2,3].forEach(word);
+    if (x) [x,-1,27,x+2,1,29].forEach(scalar);
+    return bytes;
+  }
+  const cache = recipeCache();
+  let key = host.adopt(cache.bake(fixture(0)));
+  check(cache.stats().rasterized === 64, "initial grid");
+  let localMs = 0, fullMs = 0;
+  for (let step = 0; step < 12; ++step) {
+    const phase = step%4;
+    const encoded = fixture([27,27,31,0][phase]);
+    const old = key;
+    let t = performance.now();
+    key = host.replace(old, cache.bake(encoded));
+    localMs += performance.now()-t;
+    check(cache.stats().rasterized === [1,0,2,2][phase], "dirty tiles");
+    check(search(old, [2,0,28]) === -4, "stale patch");
+    t = performance.now();
+    const reference = host.adopt(bakeRecipe(encoded));
+    fullMs += performance.now()-t;
+    for (let z = 4; z < 64; z+=8) {
+      const endpoints = [2,0,z, 62,0,z];
+      const n = search(key, endpoints);
+      check(n >= 2 && (n > 2) === (z === 28 && phase !== 3), "detour");
+      const path = new Float32Array(api.memory.buffer, out, 3*n).slice();
+      check(search(reference, endpoints) === n, "fresh path count");
+      const fresh = new Float32Array(api.memory.buffer, out, 3*n);
+      check(path.every((v,i) => fresh[i] === v), "fresh path coordinates");
+    }
+    check(api.bs_web_nav_close(reference), "reference close");
+  }
+  const { bytes } = cache.stats();
+  cache.clear();
+  check(!cache.stats().bytes && search(key, [2,0,28,62,0,28]) === 2, "independent lifetime");
+  check(api.bs_web_nav_close(key), "last close");
+  return { localMs: localMs/12, fullMs: fullMs/12, bytes, routes: 96 };
 }

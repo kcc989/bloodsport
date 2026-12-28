@@ -113,8 +113,30 @@ core dependency as the host. After Recast init, pass trusted native
 the returned mesh to host.adopt or host.replace. Handle thrown errors
 before replacing the old handle.
 
-BSN1 describes geometry and settings. Browser rebuilding is synchronous,
+BSN1 describes geometry and settings. The default bakeRecipe is synchronous,
 reprocesses all tiles and uses a different upstream Recast revision.
 Rounding and generator defaults can produce different polygons for other
 scenes. Keep authoritative gameplay decisions with the application.
 The JS host snapshot remains an upstream binary for same-version use only.
+
+### Local obstacle updates
+
+For repeated BSN1 edits create a `recipeCache()` and call `cache.bake(bytes)`
+for each generation. Transfer the result to host.adopt or host.replace only
+after success. Old meshes and cache storage have independent lifetimes.
+`cache.clear()` drops the source prefix and pre-link tile bytes.
+`cache.stats()` reports rasterized count, total tile slots and retained
+binary bytes, excluding JS objects, mask strings and the live WASM mesh.
+
+Any geometry, settings or link edit invalidates every tile. Obstacle changes
+rerasterize tiles intersecting an added or removed box in XZ, including a
+conservative margin for agent radius, tile borders and rounding. Every build
+still copies geometry, rebuilds the triangle index, and relinks Detour tiles.
+Failed builds do not publish partial cache entries. A cache is scoped to the
+loaded Recast build and must never be persisted as a portable recipe.
+
+One Chromium 156 run of `examples/nav-web/portable.sh` averaged 2.52 ms
+for cached replacement versus 48.2 ms for a fresh build and adoption over
+12 edits on a 64-tile surface. Placement, repeat, seam move and removal
+rebuilt 1, 0, 2 and 2 tiles respectively. All 96 routes matched fresh
+queries exactly. The final cache held 34,904 bytes of binary data.

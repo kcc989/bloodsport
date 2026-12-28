@@ -6,7 +6,16 @@ source = Path("node_modules/@recast-navigation/generators/dist/index.mjs").read_
 if hashlib.sha256(source).hexdigest() != "e28fd815e0b9a3dfbc31144aaecb45ccffe09e2512db0fc00f94a0d6d16d0aa6":
     raise SystemExit("Unexpected Recast generator version")
 text = source.decode()
+call = "generateTileNavMeshData(verticesArray, trianglesArray, rcConfig, chunkyTriMesh, tile, generatorOptions, keepIntermediates, buildContext)"
 edits = [
+    ("const result = " + call + ";",
+     "const build = () => " + call + ";\n      const result = generatorConfig.buildTile ? generatorConfig.buildTile(tile, build) : build();"),
+    ("        if (statusFailed(addTileResult.status)) {",
+     """        if (!statusFailed(addTileResult.status)) {
+          // Detour now owns the bytes. Release just the WebIDL wrapper.
+          result.data.raw.isView = true;
+          Raw.destroy(result.data.raw);
+        } else {"""),
     ("offMeshConnections: generatorConfig.offMeshConnections,",
      "blockers: generatorConfig.blockers, offMeshConnections: generatorConfig.offMeshConnections,"),
     ("  if (!erodeWalkableArea(buildContext, tileConfig.walkableRadius, compactHeightfield)) {",

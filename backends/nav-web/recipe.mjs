@@ -1,11 +1,33 @@
 // Read the native BSN1 geometry recipe. Never deserialize native Detour bytes.
+import { UnsignedCharArray } from "recast-navigation";
 import { generateTiledNavMesh } from "./recipe-generator.mjs";
 
 function requireValid(ok) {
   if (!ok) throw new RangeError("Invalid BSN1 navigation recipe");
 }
 
-export function bakeRecipe(bytes) {
+export function bakeRecipe(bytes) { return bake(bytes, null); }
+
+// One cache per caller. Keep a single immutable source prefix and pristine
+// pre-link bytes for each tile. The caller owns all returned Detour meshes.
+export function recipeCache() {
+  const state = { prefix: null, tiles: new Map(), rasterized: 0 };
+  return Object.freeze({
+    bake(bytes) { return bake(bytes, state); },
+    stats() {
+      let bytes = state.prefix?.length ?? 0;
+      for (const tile of state.tiles.values()) bytes += tile.data?.length ?? 0;
+      return { rasterized: state.rasterized, tiles: state.tiles.size, bytes };
+    },
+    clear() {
+      state.prefix = null;
+      state.tiles.clear();
+      state.rasterized = 0;
+    },
+  });
+}
+
+function bake(bytes, state) {
   requireValid(bytes instanceof Uint8Array && bytes.length >= 48);
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let pos = 0;
@@ -52,14 +74,39 @@ export function bakeRecipe(bytes) {
     ids.add(userId);
     return { startPosition, endPosition, radius, flags, bidirectional: !!both, userId };
   });
+  const prefix = state && new Uint8Array(bytes.subarray(0, pos));
+  if (state) prefix.fill(0, 16, 20); // Ignore the variable blocker count.
+  const reuse = state?.prefix?.length === pos && prefix.every((v,i) => v === state.prefix[i]);
   const blockers = Array.from({length:boxes}, () => {
     const low = [scalar(), scalar(), scalar()], high = [scalar(), scalar(), scalar()];
     requireValid(low.every((v,i) => v < high[i]));
     return { low, high };
   });
+  const next = new Map();
+  let rasterized = 0;
+  function buildTile(tile, build) {
+    // Include Recast border, integer truncation near negative bounds and
+    // one extra cell for float rounding. Overlap is conservative in XZ.
+    const pad = (walkableRadius + 5) * cs;
+    const affects = b => b.high[0] >= tile.bmin[0]-pad && b.low[0] <= tile.bmax[0]+pad &&
+      b.high[2] >= tile.bmin[2]-pad && b.low[2] <= tile.bmax[2]+pad;
+    const mask = [...new Set(blockers.filter(affects).map(b => JSON.stringify(b)))].sort().join(";");
+    const key = tile.x + "," + tile.y;
+    const cached = reuse && state.tiles.get(key);
+    if (cached && cached.mask === mask) {
+      next.set(key, cached);
+      const data = cached.data && new UnsignedCharArray();
+      if (data) data.copy(cached.data);
+      return { success: true, data, intermediates: { x: tile.x, y: tile.y } };
+    }
+    ++rasterized;
+    const result = build();
+    if (result.success) next.set(key, { mask, data: result.data?.toTypedArray() });
+    return result;
+  }
   const result = generateTiledNavMesh(xyz, indices, {
     cs, ch, walkableSlopeAngle, tileSize, walkableHeight, walkableClimb, walkableRadius,
-    offMeshConnections, blockers, minRegionArea: 0, mergeRegionArea: 0, maxSimplificationError: 0.1,
+    buildTile: state ? buildTile : undefined, offMeshConnections, blockers, minRegionArea: 0, mergeRegionArea: 0, maxSimplificationError: 0.1,
   });
   if (!result.success) throw new Error(result.error);
   const mesh = result.navMesh;
@@ -82,6 +129,7 @@ export function bakeRecipe(bytes) {
       }
     }
     requireValid(!ids.size && polygons > 0 && polygons <= 4096);
+    if (state) Object.assign(state, { prefix, tiles: next, rasterized });
     return mesh;
   } catch (error) {
     mesh.destroy();
