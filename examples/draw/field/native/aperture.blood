@@ -7,7 +7,7 @@ fn native_aperture(mut f: Field) needs { Native } fails { Failed } {
     let features = f.capture.device.features()
     let has_bc = features.contains(bgpu_types.Features.TEXTURE_COMPRESSION_BC)
     let has_timer = features.contains(bgpu_types.Features.TIMESTAMP_QUERY)
-    say("BC1 $has_bc timestamps $has_timer")
+    say("BC1 ${bit(has_bc)} timestamps ${bit(has_timer)}")
     f.load(["prepare", "compact", "halo", "spark"])?
     let plain = f.dust_frames(false, has_timer, [])?
     if has_bc { let _ = f.dust_frames(true, false, plain)? }
@@ -97,3 +97,5 @@ priv fn Field.wrong_entry_point(mut f: Field) needs { Native } fails { Failed } 
     let .Some(e) = error else { fail Failed { what: "a wrong entry point was accepted" } }
     std.sys.Stdio.eprintln("Expected diagnostic ${e.text()}")
 }
+
+priv fn bit(is_on: bool) -> u32 { if is_on { 1 } else { 0 } }

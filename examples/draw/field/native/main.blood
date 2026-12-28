@@ -1,17 +1,26 @@
 /// Runs one field demo on the native GPU: `field DEMO SHADER_DIR...`. It writes its images to the current folder.
+///
+/// `field soak SHADER_DIR...` runs the first demo once for each line on standard input, and answers with `done`.
 namespace field
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
         let name = std.sys.Env.arg(0) ?? ""
         try {
-            demo(name)?
+            if name == "soak" { while next_cycle() { demo("native")? } } else { demo(name)? }
             0
         } catch { Failed { what } => {
             std.sys.Stdio.eprintln("Failed: $name: $what")
             1
         } }
     } }
+}
+
+/// Tells the parent that a cycle ended, or that the first can start, and waits for its answer.
+priv fn next_cycle() -> bool needs { Native } {
+    say("done")
+    let line = std.bytes.Bytes.with_capacity(16)
+    (std.sys.Stdio.read_in(mut line) ?? 0) != 0
 }
 
 /// Opens the target that the demo wants, and closes it on every path.

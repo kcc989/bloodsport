@@ -1,6 +1,6 @@
 namespace field
 
-/// The C and WebAssembly interface of the plans. Blood programs call the plans themselves.
+// The C and WebAssembly interface of the plans. Blood programs call the plans themselves.
 
 @export("dust_seed")
 pub fn export_dust_seed(mut data:[u32],salt:u32) -> u32 {
