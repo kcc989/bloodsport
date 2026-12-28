@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bloodsport · Launch</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing:border-box }
+  body { color:#e9f0fa; background:#0d1120; font:16px system-ui; margin:0 auto; max-width:950px; padding:4vh 5vw }
+  header, footer { display:flex; align-items:center; justify-content:space-between; gap:1rem }
+  h1 { font-size:clamp(24px,4vw,40px); letter-spacing:-.04em; margin:.4em 0 }
+  output { color:#b0fdc7; font:14px monospace }
+  canvas { display:block; width:100%; height:55vh; border-radius:12px; touch-action:none; outline-color:#70e1bb }
+  p { color:#b9c7dc; line-height:1.6 }
+  button { cursor:pointer; font:inherit; border:1px solid #708299; border-radius:6px; color:inherit; padding:.5rem 1rem; background:transparent }
+</style>
+<header><h1>Launch</h1><output>Loading…</output></header>
+<canvas tabindex="0" aria-label="Launch a triangle from the floor"></canvas>
+<footer><p>Press Space, click or tap to launch after landing. Blur to pause.</p><button disabled>Stop</button></footer>
+<script type="module">
+import {attach, Kind} from "./host.js";
+import {triangleTarget} from "./triangle.js";
+const canvas = document.querySelector("canvas");
+const status = document.querySelector("output");
+const stopButton = document.querySelector("button");
+
+async function load(url, imports = {}) {
+  const {instance} = await WebAssembly.instantiateStreaming(fetch(url), imports);
+  instance.exports.__wasm_call_ctors?.();
+  return instance.exports;
+}
+
+async function run() {
+  const solver = await load("./solver.wasm");
+  const app = await load("./scene.wasm", {env:solver});
+  if (app.launch_version?.() !== 65536) throw Error("Incompatible scene ABI");
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) throw Error("WebGPU adapter unavailable");
+  const device = await adapter.requestDevice();
+  let target, ptr = 0, opened = false, detach, request, stopped = false;
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    cancelAnimationFrame(request);
+    window.removeEventListener("pagehide", stop);
+    stopButton.removeEventListener("click", stop);
+    detach?.();
+    const ok = !opened || app.launch_close(ptr, 2) === 1;
+    if (ptr) app.blood_free(ptr, 80);
+    target?.close();
+    device.destroy();
+    stopButton.disabled = true;
+    status.textContent = ok ? "Stopped" : "Close failed";
+  }
+  function fail(error) {
+    if (stopped) return;
+    stop();
+    status.textContent = error.message;
+    console.error(error);
+  }
+  try {
+    device.addEventListener("uncapturederror", event => fail(event.error));
+    device.lost.then(fail);
+    const code = await (await fetch("./geometry.wgsl.inc")).text();
+    target = await triangleTarget(canvas, device, code);
+    if (stopped) { target.close(); return; }
+    ptr = app.blood_alloc(80, 16) >>> 0;
+    if (!ptr) throw Error("Allocation failed");
+    new Uint32Array(app.memory.buffer, ptr, 2).fill(0);
+    opened = app.launch_open(ptr, 2) === 1;
+    if (!opened) throw Error("World creation failed");
+    const events = [];
+    detach = attach(canvas, event => events.push(event));
+    window.addEventListener("pagehide", stop, {once:true});
+    stopButton.disabled = false;
+    stopButton.addEventListener("click", stop);
+    canvas.focus();
+    let active = false, held = 0, previous, debt = 0, tick = 0;
+    function frame(now) {
+      try {
+        let jump = 0, dirty = previous === undefined && tick === 0;
+        detach.pollPads();
+        for (const event of events) {
+          const {kind, a, t_ns} = event;
+          if (kind === Kind.Resize || kind === Kind.Blur) dirty = true;
+          if (kind === Kind.Focus || kind === Kind.Blur) {
+            active = kind === Kind.Focus;
+            previous = undefined;
+            debt = jump = 0;
+          }
+          if (kind === Kind.Down || kind === Kind.Up || kind === Kind.Blur) {
+            const bits = app.launch_key(held, kind, a, t_ns);
+            held = bits & 1;
+            jump |= bits >> 1;
+          }
+          if (kind === Kind.TouchDown || (kind === Kind.MouseDown && a === 1)
+              || (kind === Kind.PadDown && a === 0)) jump = 1;
+        }
+        events.length = 0;
+        const width = canvas.clientWidth, height = canvas.clientHeight;
+        const running = active && width > 0 && height > 0;
+        if (!running) debt = jump = 0;
+        else debt += Math.max(0, now - (previous ?? now)) * 0.06;
+        previous = running ? now : undefined;
+        const steps = Math.min(8, Math.floor(debt));
+        debt -= Math.floor(debt);
+        if (!running && !dirty) {
+          request = requestAnimationFrame(frame);
+          return;
+        }
+        const count = app.launch_frame(ptr, 2, ptr + 16, 1, width, height, steps, jump);
+        if (count < 0) throw Error("Scene failed " + count);
+        if (count) target.submit(width, height, new Uint8Array(app.memory.buffer, ptr + 16, 64));
+        tick += steps;
+        status.textContent = running ? "Tick " + tick : "Paused";
+        status.dataset.tick = tick;
+        request = requestAnimationFrame(frame);
+      } catch (error) { fail(error); }
+    }
+    request = requestAnimationFrame(frame);
+  } catch (error) { fail(error); }
+}
+run().catch(error => { status.textContent = error.message; console.error(error); });
+</script>
+</html>

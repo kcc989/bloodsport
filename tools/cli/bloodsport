@@ -110,14 +110,16 @@ def main():
 
     capture = subs.add_parser("capture")
     capture.add_argument("--output", type=Path, required=True)
-    capture.add_argument("--inputs", type=Path, help="pointer pairs JSON or prior manifest.json")
+    capture.add_argument("--inputs", type=Path, help="JSON frame inputs or prior manifest.json")
+    capture.add_argument("--renderer", type=Path, help="trusted RGBA8 sequence adapter executable")
+    capture.add_argument("--min-unique", type=int, default=1, help="require distinct decoded frames")
     compare = subs.add_parser("compare")
     compare.add_argument("baseline", type=Path)
     compare.add_argument("candidate", type=Path)
 
     args = parser.parse_args()
     if args.command == "capture":
-        frames.capture(args.output, args.inputs)
+        frames.capture(args.output, args.inputs, args.renderer, args.min_unique)
         return
     if args.command == "compare":
         sys.exit(frames.compare(args.baseline, args.candidate))

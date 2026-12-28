@@ -1,0 +1,8 @@
+Package {
+    name: "nav_web"
+    caps: []
+    ffi: Ffi {
+        symbols: ["bs_web_nav_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

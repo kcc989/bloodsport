@@ -1,0 +1,46 @@
+namespace nav_web
+
+pub extern service Browser {
+    fn search(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32]) -> i32 = "bs_web_nav_search"
+    fn release(key: u32) -> i32 = "bs_web_nav_release"
+}
+
+@derive(Copy)
+pub struct Mesh {
+    pub key: u32
+}
+
+@derive(Copy)
+pub struct Filter {
+    pub include_flags: u32 = 65535
+    pub exclude_flags: u32 = 0
+    pub radius: f32 = 1.0
+}
+
+/// One XYZ triple requests projection, two request a complete path.
+pub fn Mesh.search(m: Mesh, filter: Filter, endpoints: [f32], mut out: [f32]) -> i32 needs { Browser } {
+    if endpoints.len() != 3 && endpoints.len() != 6 { return -1 }
+    if out.len() % 3 != 0 || filter.include_flags > 65535 || filter.exclude_flags > 65535 { return -1 }
+    if !std.f32.is_finite(filter.radius) || filter.radius < 0.0 || filter.radius > 65535.0 { return -1 }
+    for v in endpoints {
+        if !std.f32.is_finite(v) || v.abs() > 131070.0 { return -1 }
+    }
+    Browser.search(m.key, filter.include_flags, filter.exclude_flags, filter.radius, endpoints, mut out)
+}
+
+pub fn Mesh.close(m: Mesh) -> bool needs { Browser } {
+    Browser.release(m.key) != 0
+}
+
+@export("bs_web_nav_query")
+pub fn query(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32]) -> i32 needs { Browser } {
+    let mesh = Mesh { key }
+    let filter = Filter { include_flags: include_mask, exclude_flags: exclude_mask, radius }
+    mesh.search(filter, endpoints, mut out)
+}
+
+@export("bs_web_nav_close")
+pub fn close(key: u32) -> i32 needs { Browser } {
+    let mesh = Mesh { key }
+    if mesh.close() { 1 } else { 0 }
+}
