@@ -7,10 +7,10 @@ scripts/bootstrap.sh
 examples/animation/run.sh
 ```
 
-The runner verifies source hashes and exact excerpts, stages the three packages
+The runner verifies source hashes and exact excerpts, stages the four packages
 and example in a temporary Blood 0.0.25 workspace, runs check and test, then
 builds and runs a native executable. Set BLOOD to an absolute compiler path to
-override the bootstrapped tool. The root workspace only picks up the backend.
+override the bootstrapped tool. The isolated workspace needs no other SDK packages.
 To use the API in another workspace include backends/bloodshot-core (package
 bloodshot), packages/animation and/or packages/assets as members. Declare
 the corresponding dependencies as in [package.blood](package.blood).
@@ -78,7 +78,10 @@ its own output slices. The bind data and topology are shared.
 `animation.write_xy` writes model-space XY in vertex order, two contiguous
 float32 components per vertex (stride 8 bytes). Use the original triangle
 list with these positions. The caller chooses projection, index format,
-upload and submission. There is no graphics dependency or rendered result.
+upload and submission. The example projects the final strip frame to pixels and
+submits 4, 40 or 200 binding-4 triangle records through gfx.submit, verifying
+the output after timing. The animation package has no graphics dependency.
+There is no GPU upload or rendered result in this proof.
 
 On the same CPU and compiler as above, 10,000 frames of sampling, deformation
 and XY packing averaged 104 / 1,026 / 5,322 ns per frame at 1 / 10 / 50
