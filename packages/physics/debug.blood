@@ -24,7 +24,15 @@ pub struct Wireframe {
 
 /// World-space bounds for culling and shape metadata for styling.
 pub fn World.collider(w: World, body: Body) -> Option<ColliderInfo> needs { Solver } {
-    let kind = match Solver.bounds(w.id, body.id, 0) {
+    describe(w, body, 0)
+}
+
+pub fn World.collider_info(w: World, collider: Collider) -> Option<ColliderInfo> needs { Solver } {
+    describe(w, collider.body, collider.token)
+}
+
+priv fn describe(w: World, body: Body, token: u64) -> Option<ColliderInfo> needs { Solver } {
+    let kind = match Solver.bounds(w.id, body.id, token, 0) {
         1 => ShapeKind.Ball
         2 => ShapeKind.Box
         3 => ShapeKind.CapsuleY
@@ -37,17 +45,17 @@ pub fn World.collider(w: World, body: Body) -> Option<ColliderInfo> needs { Solv
     .Some(ColliderInfo {
         kind
         minimum: Vector {
-            x: std.f32.from_bits(Solver.bounds(w.id, body.id, 1))
-            y: std.f32.from_bits(Solver.bounds(w.id, body.id, 2))
-            z: std.f32.from_bits(Solver.bounds(w.id, body.id, 3))
+            x: std.f32.from_bits(Solver.bounds(w.id, body.id, token, 1))
+            y: std.f32.from_bits(Solver.bounds(w.id, body.id, token, 2))
+            z: std.f32.from_bits(Solver.bounds(w.id, body.id, token, 3))
         }
         maximum: Vector {
-            x: std.f32.from_bits(Solver.bounds(w.id, body.id, 4))
-            y: std.f32.from_bits(Solver.bounds(w.id, body.id, 5))
-            z: std.f32.from_bits(Solver.bounds(w.id, body.id, 6))
+            x: std.f32.from_bits(Solver.bounds(w.id, body.id, token, 4))
+            y: std.f32.from_bits(Solver.bounds(w.id, body.id, token, 5))
+            z: std.f32.from_bits(Solver.bounds(w.id, body.id, token, 6))
         }
-        sensor: Solver.bounds(w.id, body.id, 7) != 0
-        membership: Solver.bounds(w.id, body.id, 8)
+        sensor: Solver.bounds(w.id, body.id, token, 7) != 0
+        membership: Solver.bounds(w.id, body.id, token, 8)
     })
 }
 

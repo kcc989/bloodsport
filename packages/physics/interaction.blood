@@ -3,6 +3,8 @@ namespace physics
 pub struct Transition {
     pub first: Body
     pub second: Body
+    pub left: Collider
+    pub right: Collider
     pub substep: u32
     pub began: bool
     pub sensor: bool
@@ -15,9 +17,13 @@ pub fn World.events(w: World) -> Vec<Transition> needs { Solver } {
     let events = Vec.with_capacity<Transition>(n.to_u64())
     for i in 0u32..n {
         let flags = Solver.event(w.id, i, 4)
+        let first = Body { id: Solver.event(w.id, i, 1) }
+        let second = Body { id: Solver.event(w.id, i, 2) }
         events.push(Transition {
-            first: Body { id: Solver.event(w.id, i, 1) }
-            second: Body { id: Solver.event(w.id, i, 2) }
+            first
+            second
+            left: Collider { body: first, token: Solver.token(w.id, i, 2) }
+            right: Collider { body: second, token: Solver.token(w.id, i, 3) }
             substep: Solver.event(w.id, i, 3)
             began: (flags & 1) != 0
             sensor: (flags & 2) != 0
@@ -57,12 +63,14 @@ pub fn World.detach(w: World, joint: Joint) -> bool needs { Solver } {
 }
 
 pub struct SweepHit {
+    pub collider: Collider
     pub body: Body
     pub distance: f32
     pub normal: Vector
 }
 
 pub enum QueryShape {
+    Convex { points: Vec<Vector> }
     Ball { radius: f32 }
     Box { half: Vector }
     CapsuleY { radius: f32, half_segment: f32 }
@@ -70,6 +78,10 @@ pub enum QueryShape {
 
 priv fn query(w: World, p: Vector, shape: QueryShape, delta: Vector, filter: Filter, overlap: u32) -> i32 needs { Solver } {
     let d = match shape {
+        .Convex { points } => {
+            if points.len() > 4096 || Solver.geometry(w.id, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) == 0 || !upload(w, points) { return -1 }
+            Input { kind: 3, dims: Vector { x: 1.0 } }
+        }
         .Ball { radius } => Input { kind: 0, dims: Vector { x: radius } }
         .Box { half } => Input { kind: 1, dims: Vector { x: half.x, y: half.y, z: half.z } }
         .CapsuleY { radius, half_segment } => Input { kind: 2, dims: Vector { x: radius, y: half_segment } }
@@ -92,7 +104,8 @@ pub fn World.overlap(w: World, p: Vector, shape: QueryShape, filter: Filter) -> 
     if n < 0 { return .None }
     let bodies = Vec.with_capacity<Body>(n.to_u64())
     for i in 0u32..n.to_u32() {
-        bodies.push(Body { id: Solver.hit(w.id, i, 0) })
+        let id = Solver.hit(w.id, i, 0)
+        if bodies.len() == 0 || bodies[bodies.len() - 1].id != id { bodies.push(Body { id }) }
     }
     .Some(move bodies)
 }
@@ -111,8 +124,10 @@ pub fn World.sweep(w: World, p: Vector, shape: QueryShape, delta: Vector, filter
     if n < 0 { return .None }
     let hits = Vec.with_capacity<SweepHit>(n.to_u64())
     for i in 0u32..n.to_u32() {
+        let body = Body { id: Solver.hit(w.id, i, 0) }
         hits.push(SweepHit {
-            body: Body { id: Solver.hit(w.id, i, 0) }
+            body
+            collider: Collider { body, token: Solver.token(w.id, i, 1) }
             distance: std.f32.from_bits(Solver.hit(w.id, i, 1))
             normal: Vector {
                 x: std.f32.from_bits(Solver.hit(w.id, i, 2))

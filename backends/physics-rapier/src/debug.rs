@@ -79,8 +79,17 @@ pub extern "C" fn bsp_line(w: u32, i: u32, field: u32) -> u32 {
 
 #[no_mangle]
 pub extern "C" fn bsp_bounds(w: u32, key: u32, field: u32) -> u32 {
+    bsp_shape_bounds(w, key, 0, field)
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_shape_bounds(w: u32, key: u32, token: u64, field: u32) -> u32 {
     with(w, |s| {
-        let co = &s.shapes[s.ids.get(&key)?.1];
+        let co = &s.shapes[if token == 0 {
+            s.ids.get(&key)?.1
+        } else {
+            s.resolve(key, token)?
+        }];
         Some(match field {
             0 => match co.shape().shape_type() {
                 ShapeType::Ball => 1,

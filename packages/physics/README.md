@@ -26,7 +26,7 @@ all copies. Identifiers are never reused within the instance. At exhaustion,
 creation fails. Invalid handles return None, false or Pair.Invalid.
 
 Distances use meters, time uses seconds. Choose gravity and up axis.
-A body owns one collider with an explicit shape and material.
+Every body starts with one primary collider.
 Use radii and half extents in [0.001, 10000]. Coordinates, gravity, velocities
 and ray inputs must have magnitude at most 1e6 per component. Use 1–256
 substeps, each lasting 1e-6 to 1 second. Kinematics are velocity driven.
@@ -112,6 +112,33 @@ recorded frames in the browser. The display clock never advances physics.
   exclusion invalidates the query. Rays return world-space normals. For
   rays starting inside, use the zero distance and ignore the normal.
 
+## Multiple colliders and contacts
+
+`w.add_collider(body, attachment)` adds an independent shape with a local
+offset, normalized xyzw rotation, material, sensor flag and collision
+groups. Child density may be zero for massless probes. Removing a child
+recomputes mass and invalidates its handle. The primary collider stays
+until the body is removed. `w.collider(body)` describes that primary shape.
+Use `w.collider_info(handle)` for any collider. Use `collider_at(body, 0)`
+for the primary handle. Later ordinals can change on removal. Reacquire
+handles from the restored body after a checkpoint or disk load.
+
+Ray and sweep hits include the collider handle. Sweeps report each
+collider, ordered by travel distance, body creation and collider token.
+`overlap` returns distinct bodies. `overlap_colliders` returns all hits.
+Transitions are per collider pair with left/right handles corresponding
+to first/second bodies. One body pair can generate multiple transitions.
+For matching bodies the event order uses collider tokens, then Rapier
+emission order. `pair` gives solid contact priority over sensor overlap.
+
+`w.contacts(left, right)` returns owned solver points grouped by manifold
+index, world-space positions, normals directed from left to right,
+signed separation and effective friction and restitution. Negative
+separation means penetration. The last solved state can differ from a
+newly teleported pose. A sensor or a separated pair returns an empty
+vector. An invalid handle returns None. See
+[the shared fixture](../../examples/physics/contacts.blood).
+
 ## Interactions and result ordering
 
 - Dynamic bodies accept center-of-mass impulses (N·s) and additive forces
@@ -137,7 +164,9 @@ recorded frames in the browser. The display clock never advances physics.
 
 Use `w.overlap(center, shape, filter)` or
 `w.sweep(center, shape, displacement, filter)` with QueryShape.Ball,
-Box (axis-aligned half extents) or CapsuleY. The sphere convenience
+Box (axis-aligned half extents), CapsuleY or Convex. Convex queries
+rebuild a hull from 4–4096 local points each call. Use the input points
+to specify the orientation. The sweep translates without rotating. The sphere convenience
 methods use the same pipeline. A conservative swept bounding box selects
 candidates from the Rapier query tree. Parry performs the exact shape
 tests. Results are sorted after traversal so index order does not affect
