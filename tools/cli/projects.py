@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import adapters
+import scenarios
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATES = ("minimal", "observable")
@@ -50,7 +51,8 @@ def create(folder, template):
         for path in (ROOT / "tools/cli/dispatch").glob("*.blood"):
             shutil.copyfile(path, app / path.name)
         config = dict(name="my-queue", entry="bs_dispatch.main", protocol=adapters.FORMAT,
-                      inputs=adapters.DEMO)
+                      inputs=adapters.DEMO, trace_schema=scenarios.QUEUE_SCHEMA,
+                      scenarios=scenarios.QUEUE_CASES)
     for dep in dependencies:
         dest = folder / dep
         dest.mkdir(parents=True)
@@ -71,13 +73,21 @@ def registration(folder):
             or not re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", data["entry"])
             or data["protocol"] not in ("native", adapters.FORMAT)):
         raise ValueError("invalid local program registration")
+    if "trace_schema" in data:
+        if data["protocol"] != adapters.FORMAT:
+            raise ValueError("trace schema requires an observable project")
+        scenarios.validate_schema(data["trace_schema"])
+    if "scenarios" in data and "trace_schema" not in data:
+        raise ValueError("scenarios require a trace schema")
     return data
 
 
-def benchmark(binary, name, commands, repeats, cwd):
+def benchmark(binary, config, commands, repeats, cwd, case=None):
     """Measure complete processes after warmup, outside compilation and validation."""
     if not 1 <= repeats <= 100:
         raise ValueError("expected 1..100 repetitions")
+    name = config["name"]
+    verified = None
     payload = b""
     if commands is not None:
         if type(commands) is not list or not 1 <= len(commands) <= 100000:
@@ -95,19 +105,23 @@ def benchmark(binary, name, commands, repeats, cwd):
         elapsed = time.perf_counter_ns() - start
         if not i:
             if commands is not None:
-                adapters.read_trace(BytesIO(data), name, commands, 0, None, None, None)
+                trace = adapters.read_trace(BytesIO(data), name, commands, 0, None, None, None,
+                                            config.get("trace_schema"))
+                if case:
+                    verified = scenarios.check(config, case, trace)
             baseline = hashlib.sha256(data).hexdigest()
         else:
             if hashlib.sha256(data).hexdigest() != baseline:
                 raise ValueError(f"output changed on measured run {i}")
             times.append(elapsed)
-    print(json.dumps(dict(name=name, system=platform.platform(), machine=platform.machine(),
+    print(json.dumps(dict(name=name, verified=verified, system=platform.platform(), machine=platform.machine(),
                           blood=subprocess.check_output(["blood", "--version"], text=True, cwd=cwd).strip(),
                           scope="native process including startup and stdio",
                           binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
                           input_sha256=hashlib.sha256(payload).hexdigest(),
                           stdout_sha256=baseline, samples_ns=times,
-                          median_ns=statistics.median(times))))
+                          median_ns=statistics.median(times),
+                          p95_ns=sorted(times)[(95 * len(times) - 1) // 100])))
 
 
 def prepare(args, tmp):
@@ -117,7 +131,12 @@ def prepare(args, tmp):
     if args.command == "describe":
         print(json.dumps(config))
         return
-    if args.command in ("check", "test"):
+    case = getattr(args, "scenario", None)
+    if case and (config["protocol"] != adapters.FORMAT or getattr(args, "inputs", None)):
+        raise ValueError("scenario requires an observable project and supplies its own inputs")
+    if case:
+        inputs = scenarios.select(config, case)["inputs"]
+    if args.command in ("check", "test") and not case:
         subprocess.run(["blood", args.command], cwd=folder, check=True)
         return
     if getattr(args, "adapter", None) or getattr(args, "example", None):
@@ -129,14 +148,19 @@ def prepare(args, tmp):
         if args.command == "bench":
             if args.inputs:
                 raise ValueError("native benchmark takes no input file")
-            return benchmark(binary, name, None, args.repeat, folder)
+            return benchmark(binary, config, None, args.repeat, folder)
         if args.command != "run" or args.record or args.live or args.inputs:
             raise ValueError("this program exposes no replay or inspection hooks")
         subprocess.run([binary], cwd=folder, check=True)
         return
+    if args.command == "test":
+        result = adapters.execute_adapter(binary, name, inputs, cwd=folder, schema=config["trace_schema"])
+        print(json.dumps(scenarios.check(config, case, result)))
+        return
     if args.command == "bench":
-        inputs = json.loads(args.inputs.read_text()) if args.inputs else config["inputs"]
+        if not case:
+            inputs = json.loads(args.inputs.read_text()) if args.inputs else config["inputs"]
         if inputs is None:
             raise ValueError("expected an array of commands")
-        return benchmark(binary, name, inputs, args.repeat, folder)
+        return benchmark(binary, config, inputs, args.repeat, folder, case)
     return config, binary

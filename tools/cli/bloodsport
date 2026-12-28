@@ -71,7 +71,7 @@ def execute(directory, app, commands):
     return dict(format=FORMAT, example=app, inputs=commands, ticks=ticks)
 
 
-def launch(directory, app, commands, adapter, start=0, prior=None, observe=None, cwd=None):
+def launch(directory, app, commands, adapter, start=0, prior=None, observe=None, cwd=None, schema=None):
     if app in APPS or app == "dispatch":
         if adapter:
             raise ValueError("choose a distinct name for an external adapter")
@@ -84,7 +84,7 @@ def launch(directory, app, commands, adapter, start=0, prior=None, observe=None,
         adapter = directory / "dispatch"
     elif not adapter:
         raise ValueError("external example requires an explicit --adapter executable")
-    return adapters.execute_adapter(adapter, app, commands, start, prior, observe, cwd)
+    return adapters.execute_adapter(adapter, app, commands, start, prior, observe, cwd, schema)
 
 
 def main():
@@ -98,9 +98,12 @@ def main():
     bench.add_argument("--project", type=Path, required=True)
     bench.add_argument("--repeat", type=int, default=5)
     bench.add_argument("--inputs", type=Path)
+    bench.add_argument("--scenario")
     for cmd in ("check", "test"):
-        subs.add_parser(cmd, help=f"{cmd} built-ins or an independent project").add_argument(
-            "--project", type=Path)
+        action = subs.add_parser(cmd, help=f"{cmd} built-ins or an independent project")
+        action.add_argument("--project", type=Path)
+        if cmd == "test":
+            action.add_argument("--scenario")
     run = subs.add_parser("run", help="execute a registered application")
     source = run.add_mutually_exclusive_group(required=True)
     source.add_argument("--example")
@@ -119,6 +122,7 @@ def main():
     inspect.add_argument("trace", type=Path)
     mode = inspect.add_mutually_exclusive_group(required=True)
     mode.add_argument("--stream")
+    mode.add_argument("--schema", action="store_true")
     mode.add_argument("--list", action="store_true")
     mode.add_argument("--snapshot", type=int, help="show post-tick snapshot")
     inspect.add_argument("--ticks", default="0:99999", help="inclusive start:end")
@@ -133,6 +137,8 @@ def main():
     compare.add_argument("candidate", type=Path)
 
     args = parser.parse_args()
+    if getattr(args, "scenario", None) is not None and (not args.scenario or not args.project):
+        parser.error("a named scenario requires --project")
     if args.command == "new":
         return projects.create(args.directory, args.template)
     if args.command == "describe" and not args.project:
@@ -159,6 +165,7 @@ def main():
             if config["name"] in (*APPS, "dispatch"):
                 raise ValueError("project name collides with a built-in")
 
+        schema = config.get("trace_schema") if config else None
         if args.command in ("check", "test"):
             stage(directory, [*APPS, "dispatch"])
             blood(directory, args.command)
@@ -180,7 +187,7 @@ def main():
                     print(json.dumps(row), flush=True)
 
             result = launch(directory, app, commands, args.adapter,
-                            observe=observe if args.live else None, cwd=cwd)
+                            observe=observe if args.live else None, cwd=cwd, schema=schema)
             if args.live and not any(row["stream"] == args.live for tick in result["ticks"]
                                      for row in tick["streams"]):
                 raise ValueError("no observations in requested live stream")
@@ -200,6 +207,11 @@ def main():
             raise ValueError("unsupported format or example")
         ticks = recordings.ticks(trace)
         if args.command == "inspect":
+            if args.schema:
+                if not trace.get("trace_schema"):
+                    raise ValueError("no registered trace schema")
+                print(json.dumps(trace["trace_schema"]))
+                return
             if args.snapshot is not None:
                 if legacy or not 0 <= args.snapshot < len(ticks):
                     raise ValueError("no snapshot at requested tick")
@@ -215,11 +227,13 @@ def main():
             for sample in samples:
                 print(json.dumps(sample))
             return
+        if config and trace.get("trace_schema") != schema:
+            raise ValueError("trace schema differs from project registration")
         start = args.from_tick
         if not 0 <= start < len(ticks) or (legacy and start):
             raise ValueError("no resume checkpoint for requested tick")
         result = launch(directory, app, trace["inputs"], args.adapter, start,
-                        ticks[start - 1] if start else None, cwd=cwd)
+                        ticks[start - 1] if start else None, cwd=cwd, schema=schema)
         if not legacy and not start and adapters.canonical(trace["initial"]) != adapters.canonical(result["initial"]):
             raise ValueError("initial state hash mismatch")
         fields = ("sample",) if legacy else ("snapshot", "streams")

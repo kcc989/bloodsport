@@ -48,7 +48,7 @@ def observations(rows, tick):
         yield dict(stream=row["stream"], tick=tick, kind=row["kind"], value=value)
 
 
-def execute_adapter(binary, app, commands, start=0, prior=None, observe=None, cwd=None):
+def execute_adapter(binary, app, commands, start=0, prior=None, observe=None, cwd=None, schema=None):
     if type(commands) is not list or not 1 <= len(commands) <= 100_000:
         raise ValueError("expected 1..100000 commands")
     previous = {"lo": 0, "hi": 0}
@@ -72,7 +72,7 @@ def execute_adapter(binary, app, commands, start=0, prior=None, observe=None, cw
         with subprocess.Popen([binary.resolve(strict=True)], stdin=request_file, cwd=cwd,
                               stdout=subprocess.PIPE) as proc:
             try:
-                result = read_trace(proc.stdout, app, commands, start, prior, snapshot, observe)
+                result = read_trace(proc.stdout, app, commands, start, prior, snapshot, observe, schema)
                 if proc.wait():
                     raise subprocess.CalledProcessError(proc.returncode, proc.args)
                 return result
@@ -81,7 +81,7 @@ def execute_adapter(binary, app, commands, start=0, prior=None, observe=None, cw
                 raise
 
 
-def read_trace(lines, app, commands, start, prior, snapshot, observe):
+def read_trace(lines, app, commands, start, prior, snapshot, observe, contract=None):
     first = lines.readline()
     if not first:
         raise ValueError("adapter rejected request")
@@ -105,9 +105,15 @@ def read_trace(lines, app, commands, start, prior, snapshot, observe):
         schema = snapshot["schema"]
         ticks.append(dict(checkpoint, snapshot=snapshot,
                           streams=list(observations(step["streams"], i))))
+        if contract:
+            from scenarios import validate_tick
+            validate_tick(contract, ticks[-1])
         if observe:
             for row in ticks[-1]["streams"]:
                 observe(row)
     if len(ticks) != len(commands) - start:
         raise ValueError("incomplete adapter trace")
-    return dict(format=FORMAT, example=app, inputs=commands, ticks=ticks, initial=initial)
+    result = dict(format=FORMAT, example=app, inputs=commands, ticks=ticks, initial=initial)
+    if contract:
+        result["trace_schema"] = contract
+    return result
