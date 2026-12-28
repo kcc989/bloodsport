@@ -77,10 +77,15 @@ priv fn bind_rows(skin:bloodshot.SkinAsset,mut data:[u32]) -> bool {
     true
 }
 
-// Orthographic three-quarter view. Linear depth is 4 * clip Z.
-priv fn camera(frame:u32) -> [f32;16] {
-    [0.27f32,0.0,0.056,0.0, 0.0,0.69,0.0,0.0, 0.36,0.0,-0.042,0.0,
-        -0.42+frame.to_f32()*0.055, -0.80,0.5,1.0]
+// Orthographic three-quarter view. Linear depth is near + 4 * clip Z.
+priv fn camera(frame:u32,mirror:bool) -> [f32;16] {
+    let sign=if mirror { -1.0f32 } else { 1.0f32 }
+    // Sweep the WebGPU z=0 near plane through the running pose. Reflection
+    // reverses winding. The color and motion pipelines both keep both sides.
+    let phase=if frame<8 {frame} else {16-frame}
+    let near=if mirror {1.65f32+phase.to_f32()*0.055} else {0.0f32}
+    [sign*0.27,0.0,0.056,0.0, 0.0,0.69,0.0,0.0, sign*0.36,0.0,-0.042,0.0,
+        sign*(-0.42+frame.to_f32()*0.055),-0.80,0.5-near*0.25,1.0]
 }
 
 // Clip sample times belong to the caller. The previous pose must correspond
@@ -89,7 +94,7 @@ priv fn camera(frame:u32) -> [f32;16] {
 pub fn plan(key:u64,mut ops:[gfx.Command],mut data:[u32],mut rows:[f32],phase:u32,
     frame:u32,prior:u32,generation:u32,old_generation:u32,parity:u32,mode:u32,route:u32) -> u32 {
     let gpu=route==1
-    if ops.len<40 || route>1 || data.len<(if gpu {57036u64} else {22356u64}) || phase>2 || frame>15 || prior>15 || mode>4 ||
+    if ops.len<40 || route>1 || data.len<(if gpu {57036u64} else {22356u64}) || phase>2 || frame>15 || prior>15 || mode>5 ||
         (rows.len!=0 && rows.len!=984) { return 0 }
     let .Some(rig)=std.hot.try_box_take<Runner>(key) else { return 0 }
     defer { std.hot.box_put<Runner>(key,move rig) }
@@ -125,8 +130,8 @@ pub fn plan(key:u64,mut ops:[gfx.Command],mut data:[u32],mut rows:[f32],phase:u3
     let depth=[0.224f32,0.0,-0.168,2.0]
     ops[2]=gfx.motion_upload(mut data,21,48,gfx.MotionView {width:640,height:384,
         current_generation:generation,previous_generation:old_generation},
-        camera(frame),camera(old),depth,depth)
-    let count=field.mesh_draw(mut ops,mut data,2,parity,mode,cut,12444)
+        camera(frame,mode==5),camera(old,mode==5),depth,depth)
+    let count=field.mesh_draw(mut ops,mut data,2,parity,if mode==5 {3} else {mode},cut,12444)
     if !gpu || count==0 { return count }
     // All queue writes precede compute. Insert before the first pass.
     let first=3u64

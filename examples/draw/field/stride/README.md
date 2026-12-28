@@ -69,7 +69,8 @@ device loss and automatic recovery are outside this example.
   Blue stores previous depth times 96 and had p99 depth error .00543.
   **29 samples exceeded one pixel**, 23 near a depth discontinuity
   (3×3 depth range above .02). Maximum X/Y error was 31/28 pixels.
-  The remaining discrepancies are unresolved.
+  A fixed-point replay explains these differences on the tested adapter.
+  See [coverage and clipping](#coverage-and-clipping).
 * This comparison uses no jitter or neighborhood clipping, history
   weight .8 and depth tolerance .01 + .01 times predicted depth.
   Against fresh linear RGB decoded from the display, mean frame RMSE on
@@ -83,7 +84,7 @@ device loss and automatic recovery are outside this example.
   was .000115 pixels or less. Across 16 native frames the two skinning
   routes produced identical 8-bit motion displays, including the same
   outliers. Paired history differed by one code in 11 RGB channels.
-* All 80 Chromium captures were within one RGB code of native. Release
+* All 112 Chromium captures were within one RGB code of native. Release
   took 27 handles to zero on CPU and 32 to zero on GPU. Chromium tracked
   ten textures across two devices per route. Buffer creates and destroys
   balanced at ten for CPU and 32 for GPU, including 16 staging buffers
@@ -148,3 +149,63 @@ Median wall time per copy was 6.47 μs, and per dispatch plus copy it was
 routes ran sequentially on shared CPUs. Their opposite timing trends
 do not establish a general frame-time win. Hardware GPU timing remains
 unmeasured.
+
+## Coverage and clipping
+
+The continuous reference evaluates triangle edges at pixel centers using
+double-precision projected positions. A sample inside a back triangle can
+lie just outside a foreground edge. A small change to raster coverage
+can therefore change which moving surface supplies the vector, even when
+the sample is far inside the first triangle.
+
+The [reference](reference.py) also tests a fixed grid using integer edge
+equations, winding-aware top-left ownership and nearest-depth selection.
+It rounds current screen XY to sixteenths of a pixel before evaluating
+the interpolation planes. Previous projections remain unsnapped. This is
+an empirical SwiftShader model. Other adapters can have different subpixel
+precision. To require the measured fit after the native captures, run
+
+```sh
+python3 examples/draw/field/stride/reference.py --swiftshader
+```
+
+On all 16 original frames the fixed model matched the foreground mask.
+On the **same 332,930 samples** as the continuous model, the maximum
+component error fell to .516 pixels including the whole-pixel display
+rounding. Every one of the 29 original outliers changed predicted surface.
+26 switched triangles and three became stationary background. For example,
+at frame 12, pixel (406, 317), continuous coverage selected triangle 3323
+with motion (−30.98, −27.92), while the fixed model and rendered output
+both gave background motion (0, 0). The test writes
+`target/stride/coverage.json` with frame, X, Y, continuous triangle,
+fixed triangle (−1 for background) and fixed maximum XY error per original
+outlier. Triangle IDs are CPU predictions. The GPU comparison uses motion,
+depth and coverage, without an explicit GPU triangle ID attachment.
+
+### Mirrored near clip
+
+![Reflected pose with previously clipped samples in black](evidence/mirrored-cut.png)
+
+Choose **Mirrored near clip** and step through the sequence. Both views
+reflect clip X, reversing winding with culling disabled. Linear near depth
+moves from 1.65 to 2.09 at frame 8, then recedes. Each pose uses its own
+near plane. The current clip Z is (linear depth − near) / 4. The pass
+keeps linear depth independent of this change. Blue is stationary
+background. Black marks a visible point with no valid previous projection.
+
+The independent continuous check compares interpolated current depth
+to the plane at each pixel. It uses a .002 depth guard at both cuts and
+requires all three current barycentric weights above .06 when evaluating
+motion. Of 44,853 predicted invalid previous projections, all were rejected.
+Of 231,306 predicted valid ones, nine were black and 51 had a motion
+component error above one pixel. These counts include samples where
+different surfaces win coverage.
+
+The fixed replay clips triangle coverage before snapping and uses the
+original triangle's snapped interpolation planes for depth and previous
+position. Across the moving frames it matched both the foreground and
+validity masks. Maximum component error over 349,009 retained projections
+was .827 pixels. All 32 mirrored Chromium captures matched native RGB
+exactly across CPU and GPU skinning. These checks cover an orthographic
+reflection and a moving near plane. They do not test eye-plane crossings
+or establish whole-frame performance.
