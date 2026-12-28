@@ -1,0 +1,23 @@
+namespace platform_web
+
+@export("bs_web_record_version")
+pub fn record_version() -> u32 { 65536u32 }
+
+@export("bs_web_record_begin")
+pub fn record_begin(mut dst: [u8]) -> i32 {
+    if input.begin_recording(mut dst) { 16 } else { -2 }
+}
+
+@export("bs_web_record_append")
+pub fn record_append(mut dst: [u8], source: u32, kind: i32, a: i32, b: i32,
+                     device: u64, stamp: u64) -> i32 {
+    if dst.len() < 16 { return -2 }
+    if dst.len() > 2147483647u64 { return -1 }
+    if input.decode(kind, a, b, device, stamp) is .Some(event) {
+        let size = input.record(mut dst, source, event)
+        if size > 0 { return size.to_i32() }
+        let count = std.bytes.load_u32_le(dst, 8)
+        if count.to_u64() * 32 + 48 > dst.len() { return -2 }
+    }
+    -1
+}

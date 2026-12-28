@@ -52,3 +52,31 @@ test "reject backward clocks, preserve tied events" {
     assert ordered([a, b, c])
     assert !ordered([a, c, b])
 }
+
+/// Validate the file once with input.recording_count, then borrow it through playback.
+pub fn poll_recorded(data: [u8], mut cursor: u32, clock: platform.Clock) -> Option<input.Recorded> {
+    if input.recorded(data, cursor) is .Some(item) {
+        if item.event.t_ns <= clock.now_ns {
+            cursor += 1
+            return .Some(item)
+        }
+    }
+    .None
+}
+
+test "transfer playback waits for the timestamp and preserves tied order across sources" {
+    let bytes: [u8; 80] = [0; 80]
+    assert input.begin_recording(mut bytes)
+    assert input.record(mut bytes, 3, input.Event { kind: .Down, t_ns: 2u64 }) == 48
+    assert input.record(mut bytes, 8, input.Event { kind: .Up, t_ns: 2u64 }) == 80
+    let cursor = 0u32
+    let clock = platform.Clock {}
+    assert poll_recorded(bytes, mut cursor, clock) is .None
+    assert platform.advance(mut clock, 2u64)
+    for source in [3u32, 8u32] {
+        if poll_recorded(bytes, mut cursor, clock) is .Some(item) {
+            assert item.source == source
+        } else { assert false }
+    }
+    assert poll_recorded(bytes, mut cursor, clock) is .None
+}

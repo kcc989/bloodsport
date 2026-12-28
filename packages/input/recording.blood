@@ -1,0 +1,141 @@
+namespace input
+
+/// BSIR v1, little endian. Source is a caller-defined logical channel, never an OS handle.
+@derive(Copy)
+pub struct Recorded {
+    source: u32
+    event: Event
+}
+
+pub fn tag(kind: Kind) -> u32 {
+    match kind {
+        .Down => 1
+        .Up => 2
+        .Motion => 3
+        .Blur => 4
+        .Focus => 5
+        .Resize => 6
+        .Close => 7
+        .Relative => 8
+        .MouseDown => 9
+        .MouseUp => 10
+        .TouchDown => 11
+        .TouchMove => 12
+        .TouchUp => 13
+        .PadAxis => 14
+        .PadDown => 15
+        .PadUp => 16
+        .PadAdded => 17
+        .PadRemoved => 18
+        .Capture => 19
+    }
+}
+
+pub fn begin_recording(mut dst: [u8]) -> bool {
+    if dst.len() < 16 { return false }
+    std.bytes.store_u32_le_slice(mut dst, 0, 0x52495342u32)
+    std.bytes.store_u32_le_slice(mut dst, 4, 0x10000u32)
+    std.bytes.store_u64_le_slice(mut dst, 8, 0u64)
+    true
+}
+
+priv fn valid_header(data: [u8]) -> bool {
+    data.len() >= 16 && std.bytes.load_u32_le(data, 0) == 0x52495342u32 &&
+        std.bytes.load_u32_le(data, 4) == 0x10000u32 &&
+        std.bytes.load_u32_le(data, 12) == 0u32
+}
+
+/// Only append to a caller-owned buffer initialized by begin_recording.
+/// Returns the used byte count or zero without mutation on failure.
+pub fn record(mut dst: [u8], source: u32, event: Event) -> u64 {
+    if !valid_header(dst) { return 0 }
+    let n = std.bytes.load_u32_le(dst, 8)
+    let off = 16u64 + n.to_u64() * 32u64
+    if n == 0xffffffffu32 || off + 32 > dst.len() { return 0 }
+    if n != 0 && event.t_ns < std.bytes.load_u64_le(dst, off - 32) { return 0 }
+    std.bytes.store_u64_le_slice(mut dst, off, event.t_ns)
+    std.bytes.store_u64_le_slice(mut dst, off + 8, event.device)
+    std.bytes.store_u32_le_slice(mut dst, off + 16, source)
+    std.bytes.store_u32_le_slice(mut dst, off + 20, tag(event.kind))
+    std.bytes.store_u32_le_slice(mut dst, off + 24, event.a.to_u32())
+    std.bytes.store_u32_le_slice(mut dst, off + 28, event.b.to_u32())
+    std.bytes.store_u32_le_slice(mut dst, 8, n + 1)
+    off + 32
+}
+
+/// Validate the entire used prefix before applying any event.
+pub fn recording_count(data: [u8]) -> Option<u32> {
+    if !valid_header(data) { return .None }
+    let count = std.bytes.load_u32_le(data, 8)
+    if data.len() != 16u64 + count.to_u64() * 32u64 { return .None }
+    let previous = 0u64
+    for i in 0..count.to_u64() {
+        let off = 16u64 + i * 32u64
+        let stamp = std.bytes.load_u64_le(data, off)
+        let code = std.bytes.load_u32_le(data, off + 20)
+        if code < 1 || code > 19 || stamp < previous { return .None }
+        previous = stamp
+    }
+    .Some(count)
+}
+
+/// O(1) access after validation. Keep the recording immutable during playback.
+pub fn recorded(data: [u8], index: u32) -> Option<Recorded> {
+    if !valid_header(data) || index >= std.bytes.load_u32_le(data, 8) { return .None }
+    let off = 16u64 + index.to_u64() * 32u64
+    if off + 32 > data.len() { return .None }
+    let kind = std.bytes.load_i32_le(data, off + 20)
+    let a = std.bytes.load_i32_le(data, off + 24)
+    let b = std.bytes.load_i32_le(data, off + 28)
+    let device = std.bytes.load_u64_le(data, off + 8)
+    let stamp = std.bytes.load_u64_le(data, off)
+    if decode(kind, a, b, device, stamp) is .Some(event) {
+        return .Some(Recorded { source: std.bytes.load_u32_le(data, off + 16), event: event })
+    }
+    .None
+}
+
+test "recording validates before playback, retains ties and all 64 bits" {
+    let bytes: [u8; 80] = [0; 80]
+    assert begin_recording(mut bytes)
+    let motion = Event { kind: .Relative, a: -3, b: 77,
+        device: 0xffffffffffffffffu64, t_ns: 9007199254740993u64 }
+    assert record(mut bytes, 42, motion) == 48
+    assert record(mut bytes, 7, Event { kind: .Blur, t_ns: 1u64 }) == 0
+    assert record(mut bytes, 7, motion) == 80
+    assert record(mut bytes, 7, motion) == 0
+    if recording_count(bytes) is .Some(n) { assert n == 2 } else { assert false }
+    if recorded(bytes, 0) is .Some(entry) {
+        assert entry.event.a == -3 && entry.event.b == 77 && entry.source == 42
+        assert entry.event.t_ns == motion.t_ns && entry.event.device == motion.device
+    } else { assert false }
+    assert recorded(bytes, 2) is .None
+    assert recording_count(bytes[0..79]) is .None
+    bytes[68] = 20
+    assert recording_count(bytes) is .None
+    bytes[68] = 8
+    bytes[48] = 0
+    assert recording_count(bytes) is .None
+}
+
+test "all wire tags survive a round trip and malformed framing fails" {
+    let bytes: [u8; 48] = [0; 48]
+    assert !begin_recording(mut bytes[0..15])
+    for i in 1..20 {
+        assert begin_recording(mut bytes)
+        if decode(i.to_i32(), 0, 0, 0u64, 0u64) is .Some(event) {
+            assert record(mut bytes, 0, event) == 48
+            if recorded(bytes, 0) is .Some(item) {
+                assert item.event.kind == event.kind
+            } else { assert false }
+        } else { assert false }
+    }
+    bytes[4] = 1
+    assert recording_count(bytes) is .None
+    bytes[4] = 0
+    bytes[12] = 1
+    assert recording_count(bytes) is .None
+    bytes[12] = 0
+    std.bytes.store_u32_le_slice(mut bytes, 8, 0xffffffffu32)
+    assert recording_count(bytes) is .None
+}

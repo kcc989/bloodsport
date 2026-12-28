@@ -1,0 +1,22 @@
+namespace input_playback
+
+pub enum BadRecording { Invalid }
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, BadRecording } {
+    let file = std.sys.Stdio.read_all_bytes(16777216)?
+    let data = file.view_of()
+    if input.recording_count(data) is .Some(count) {
+        let clock = platform.Clock {}
+        let cursor = 0u32
+        let button = input.Button { code: 44 }
+        while cursor < count {
+            if input.recorded(data, cursor) is .Some(next) {
+                if !platform.advance(mut clock, next.event.t_ns) { fail BadRecording.Invalid }
+                while headless.poll_recorded(data, mut cursor, clock) is .Some(item) {
+                    if item.source == 1 { input.sample(mut button, item.event) }
+                }
+            } else { fail BadRecording.Invalid }
+        }
+        std.sys.Stdio.write_out("Events $cursor · Presses ${button.presses} · Releases ${button.releases} · End ${clock.now_ns} ns\n")?
+    } else { fail BadRecording.Invalid }
+}

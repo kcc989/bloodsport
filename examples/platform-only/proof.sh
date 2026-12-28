@@ -14,7 +14,8 @@ Workspace {
     toolchain: "0.0.25"
     members: [
         "packages/platform", "packages/input", "backends/headless",
-        "backends/platform-native", "backends/platform-web", "examples/platform-only"
+        "backends/platform-native", "backends/platform-web", "examples/platform-only",
+        "examples/platform-only/replay"
     ]
 }
 WORKSPACE
@@ -23,6 +24,10 @@ case "${1:-test}" in
         blood check
         blood test
         ;;
+    replay)
+        blood build input_playback.main -o "$work/replay" >&2
+        "$work/replay"
+        ;;
     native)
         blood build platform_only.main -o "$work/probe"
         "$work/probe"
@@ -30,8 +35,8 @@ case "${1:-test}" in
     web)
         mkdir public
         cp examples/platform-only/index.html backends/platform-web/host.js public/
-        blood build platform_web.button --emit cdylib --target wasm32-unknown-unknown -o public/button.wasm
+        blood build platform_web --emit cdylib --target wasm32-unknown-unknown -o public/button.wasm
         python3 -m http.server "${PORT:-8080}" --directory public --bind 127.0.0.1
         ;;
-    *) echo "Usage: $0 [test|native|web]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [test|native|web|replay]" >&2; exit 2 ;;
 esac

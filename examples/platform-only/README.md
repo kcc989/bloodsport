@@ -1,6 +1,6 @@
 # Platform and input proof
 
-Run from the repo root with Blood 0.0.25. The script stages six packages in
+Run from the repo root with Blood 0.0.25. The script stages the platform packages and a nested input playback fixture in
 a temporary workspace. The foundation registry uses `packages/input`,
 `packages/platform`, `backends/headless`, `backends/platform-native`,
 `backends/platform-web` and `examples/platform-only`.
@@ -149,3 +149,51 @@ a click to capture, switching applications to release capture, and Escape
 to report the resized logical dimensions. Linux x86-64 was tested. macOS
 compilation, Cocoa events and Retina scaling have not been verified. The
 optional wgpu surface bridge is X11/Wayland only. It has no Metal layer.
+
+## Pacing and transferable input
+
+The native probe calls `platform.pacer(epoch_ns, 120)`, polls the window and
+then calls `platform.pace(mut pacer, now_ns)`. Use the same monotonic clock
+for both values. The returned wait targets the next strictly future deadline
+with integer nanosecond rounding. The period count includes missed deadlines.
+The host decides whether to sleep, skip work, or replace the pacer on resume.
+Rates outside 1–1000 Hz or backward samples return None. This helper leaves
+simulation policy to the application.
+
+Run `examples/platform-only/proof.sh web` and choose **Record input** on the
+local page. Focus stays on the canvas. Press and release Space or try a rapid
+tap. **Save recording** downloads input.bsir. Capture is opt-in and local.
+This fixture records canvas keys including repeats, pointer events, gamepad
+samples, focus and resize. It saves the valid prefix on stop or after 65,536
+events. Review recordings before sharing. To play the saved file and inspect
+the Space transitions on logical channel 1, run
+
+```sh
+examples/platform-only/proof.sh replay < ~/Downloads/input.bsir
+```
+
+The independent native Blood consumer under `examples/platform-only/replay`
+reads up to 16 MiB from stdin. It validates the whole file before playback
+and advances a fake clock through recorded times without sleeping. To test
+the transfer with the local server running and Playwright installed, run
+`CHROMIUM=/usr/bin/chromium python3 examples/platform-only/tests/transfer.py`.
+This drives Chromium, downloads the actual WASM output, checks the native
+result and rejects a truncated file.
+
+### BSIR version 1.0
+
+All fields are little-endian. The 16-byte header consists of ASCII BSIR,
+u32 version 0x00010000, u32 event count and a reserved zero u32. Every
+32-byte event stores u64 time in nanoseconds relative to recording start,
+u64 device, u32 application-defined source, u32 input tag, i32 a and i32 b.
+Assign stable channel numbers instead of transient window handles. Times
+must be nondecreasing. File order breaks ties. Integers stay full precision
+through WASM BigInt arguments. Only write the used byte prefix.
+
+Call `input.begin_recording` on caller-owned bytes. `input.record` returns
+the updated length or zero without changing the buffer on failure. Call
+`input.recording_count` on received bytes before using `input.recorded` or
+`headless.poll_recorded`. Keep bytes immutable through playback. The web
+bridge negotiates version 1.0 with `bs_web_record_version` before borrowing
+a byte slice from its own WASM allocator. Its begin and append calls return
+used bytes, −1 on invalid event or time, and −2 on insufficient capacity.

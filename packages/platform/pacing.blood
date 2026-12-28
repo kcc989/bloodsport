@@ -1,0 +1,65 @@
+namespace platform
+
+/// Presentation deadlines anchored at the caller's monotonic epoch. Replace on resume.
+@derive(Copy)
+pub struct Pacer {
+    priv epoch_ns: u64
+    priv hz: u32
+    priv last_ns: u64 = 0u64
+    priv periods: u64 = 0u64
+}
+
+@derive(Copy)
+pub struct Deadline {
+    wait_ns: u64
+    elapsed_periods: u64
+}
+
+/// Return the wait to the next strictly future deadline and periods since the last poll.
+/// Split whole seconds from the remainder so even a u64 timestamp cannot overflow.
+pub fn pace(mut pacer: Pacer, now_ns: u64) -> Option<Deadline> {
+    if pacer.hz == 0 || pacer.hz > 1000 || now_ns < pacer.epoch_ns || now_ns < pacer.last_ns {
+        return .None
+    }
+    let second = 1000000000u64
+    let hz = pacer.hz.to_u64()
+    let elapsed = now_ns - pacer.epoch_ns
+    let scaled = (elapsed % second) * hz
+    let count = (elapsed / second) * hz + scaled / second
+    if count < pacer.periods { return .None }
+    let due = count - pacer.periods
+    pacer.periods = count
+    pacer.last_ns = now_ns
+    let wait = (second - (scaled % second) + hz - 1u64) / hz
+    .Some { value: Deadline { wait_ns: wait, elapsed_periods: due } }
+}
+
+test "60 Hz has no cumulative integer rounding drift across skips" {
+    let p = Pacer { epoch_ns: 42u64, hz: 60 }
+    let now = 42u64
+    for i in 0..60 {
+        if pace(mut p, now) is .Some(step) {
+            if i > 0 { assert step.elapsed_periods == 1u64 }
+            now += step.wait_ns
+        } else { assert false }
+    }
+    assert now == 1000000042u64
+    assert pace(mut p, 0u64) is .None
+    if pace(mut p, now + 1000000000u64) is .Some(step) {
+        assert step.elapsed_periods == 61u64
+        assert step.wait_ns == 16666667u64
+    } else { assert false }
+}
+
+test "invalid rate and early polls" {
+    let p = Pacer { epoch_ns: 0u64, hz: 0 }
+    assert pace(mut p, 0u64) is .None
+    let valid = Pacer { epoch_ns: 0u64, hz: 120 }
+    if pace(mut valid, 100u64) is .Some(d) {
+        assert d.elapsed_periods == 0u64 && d.wait_ns == 8333234u64
+    } else { assert false }
+}
+
+pub fn pacer(epoch_ns: u64, hz: u32) -> Pacer {
+    Pacer { epoch_ns: epoch_ns, hz: hz }
+}
