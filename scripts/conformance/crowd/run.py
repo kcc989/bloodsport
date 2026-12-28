@@ -16,6 +16,10 @@ from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
 
+PROFILES = json.loads(Path(__file__).with_name("profiles.json").read_text())
+CALLS = {"scalar": 201, "spatial": 152}
+
+
 class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
@@ -28,11 +32,12 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def summarize(report, frames, apple):
+def summarize(report, frames, apple, quality="reference", mode="scalar"):
     rows = report["samples"]
     require(report["count"] == len(rows) == frames, "incomplete run")
-    require((report["width"], report["height"], report["shadow"]) == (2560, 1440, 1024),
-            "wrong resolution")
+    require(report.get("quality", "reference") == quality
+            and all(report[k] == v for k, v in PROFILES[quality].items()), "wrong quality")
+    require(report.get("mode", "scalar") == mode, "wrong solver mode")
     adapter = report["adapter"]
     if apple:
         require(adapter["vendor"].lower() == "apple" and not adapter.get("isFallbackAdapter"),
@@ -41,7 +46,7 @@ def summarize(report, frames, apple):
         require(adapter["architecture"] == "swiftshader", "software backend not verified")
     for row in rows:
         require(all(math.isfinite(x) and x >= 0 for x in row.values()), "invalid measurement")
-        require(row["solver_calls"] == 201 and row["writes"] == 3 and row["bytes"] == 98576,
+        require(row["solver_calls"] == CALLS[mode] and row["writes"] == 3 and row["bytes"] == 98576,
                 "unexpected bridge or upload count")
     summary = {}
     for name in rows[0]:
@@ -53,7 +58,7 @@ def summarize(report, frames, apple):
     return summary
 
 
-def run(folder, frames, apple, output):
+def run(folder, frames, apple, output, quality, mode):
     require(3 <= frames <= 1100, "frames must be 3–1100")
     if apple:
         require((platform.system(), platform.machine()) == ("Darwin", "arm64"),
@@ -76,10 +81,10 @@ def run(folder, frames, apple, output):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-        url = f"http://127.0.0.1:{server.server_port}/?frames={frames}"
+        url = f"http://127.0.0.1:{server.server_port}/?frames={frames}&quality={quality}&mode={mode}"
         page.goto(url + ("&apple" if apple else ""))
-        page.evaluate("""() => window.done.then(
-            result => { window.result = result; }, error => { window.error = String(error); }) && true""")
+        page.evaluate("""() => { window.done.then(
+            result => { window.result = result; }, error => { window.error = String(error); }); }""")
         page.wait_for_function("window.result || window.error", timeout=600_000)
         if page.evaluate("window.error"):
             raise RuntimeError(page.evaluate("window.error"))
@@ -89,12 +94,16 @@ def run(folder, frames, apple, output):
         report.update(browser=browser.version, system=platform.platform(), build=build)
         browser.close()
         server.shutdown()
-    report["summary"] = summarize(report, frames, apple)
+    report["summary"] = summarize(report, frames, apple, quality, mode)
+    state = base64.b64decode(result["save"], validate=True)
+    require(state.startswith(b"BSPORT\0"), "missing Rapier save")
+    (output / "state.bin").write_bytes(state)
+    report["state_sha256"] = sha256(state).hexdigest()
     images = []
     for name, data in zip(["start.png", "end.png"], result["captures"], strict=True):
         png = base64.b64decode(data.split(",", 1)[1], validate=True)
         image = Image.open(io.BytesIO(png)).convert("RGB")
-        require(image.size == (2560, 1440) and image.getcolors(32) is None,
+        require(image.size == (report["width"], report["height"]) and image.getcolors(32) is None,
                 "empty capture or unexpected image")
         images.append(image)
         (output / name).write_bytes(png)
@@ -102,7 +111,27 @@ def run(folder, frames, apple, output):
     report["changed_pixels"] = sum(diff.histogram()[8:])
     require(report["changed_pixels"] > 10000, "motion missing")
     (output / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
-    print(json.dumps(report["summary"], indent=2))
+    print(mode, quality, json.dumps(report["summary"], indent=2))
+    return report
+
+
+def compare(folder, frames, apple, output, quality):
+    output.mkdir()
+    scalar, spatial = (run(folder, frames, apple, output / mode, quality, mode) for mode in CALLS)
+    for key in ("adapter", "browser", "build", "warmup", "count", "quality"):
+        require(scalar[key] == spatial[key], "inconsistent " + key)
+    def pair(name):
+        return [(output / mode / name).read_bytes() for mode in CALLS]
+    a, b = pair("state.bin")
+    require(a == b, "different final solver state")
+    for name in ("start.png", "end.png"):
+        left, right = (Image.open(io.BytesIO(data)).convert("RGBA") for data in pair(name))
+        require(left.tobytes() == right.tobytes(), "different pixels in " + name)
+    result = {key: scalar[key] for key in ("build", "adapter", "browser", "system", "quality",
+              "count", "warmup", "changed_pixels", "state_sha256")}
+    result.update(state_bytes=len(a), scalar=scalar["summary"], spatial=spatial["summary"])
+    (output / "comparison.json").write_text(json.dumps(result, indent=2) + "\n")
+    print("Identical initial and final RGBA captures and final solver bytes", result["state_sha256"])
 
 
 if __name__ == "__main__":
@@ -111,5 +140,11 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--frames", type=int, default=60)
     parser.add_argument("--apple", action="store_true")
+    parser.add_argument("--quality", choices=PROFILES, default="reference")
+    parser.add_argument("--mode", choices=[*CALLS, "compare"], default="scalar")
     args = parser.parse_args()
-    run(args.folder.resolve(), args.frames, args.apple, args.output.resolve())
+    params = (args.folder.resolve(), args.frames, args.apple, args.output.resolve(), args.quality)
+    if args.mode == "compare":
+        compare(*params)
+    else:
+        run(*params, args.mode)

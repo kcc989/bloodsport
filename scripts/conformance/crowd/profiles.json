@@ -1,0 +1,6 @@
+{
+  "preview":   {"width": 1280, "height": 720,  "shadow": 512},
+  "standard":  {"width": 1920, "height": 1080, "shadow": 1024},
+  "reference": {"width": 2560, "height": 1440, "shadow": 1024},
+  "fine":      {"width": 2560, "height": 1440, "shadow": 2048}
+}

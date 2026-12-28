@@ -22,6 +22,7 @@ PACKAGES = {"animation": "packages/animation", "assets": "packages/assets",
             "bloodshot": "backends/bloodshot-core", "audio": "vendor/blood/pkg/audio",
             "bs_math": "packages/math", "bs_scene": "packages/scene"}
 EXTRAS = {"bs_" + name: "extras/" + name for name in ("clock", "action", "replay", "world")}
+EXTRAS["bs_inspector"] = "tools/inspector"
 REPLAY_LICENSE = "extras/replay/LICENSE.bloodshot"
 PUBLIC = set(PACKAGES) - {"bloodshot", "audio"}
 MEMBERS = list(PACKAGES.values())
@@ -46,7 +47,13 @@ TRIANGLE = ["backends/gfx-web/triangle.js", "backends/gfx-wgpu/triangle.h",
 INDEXED = ["backends/gfx-web/list.js", "backends/gfx-web/list.wgsl",
            "backends/gfx-wgpu/list.h", "backends/gfx-wgpu/resources.h"]
 LIT = ["backends/gfx-web/lit.js", "backends/gfx-web/lit.wgsl"]
+MESH = ["backends/gfx-web/mesh.js", "backends/gfx-web/mesh.wgsl"]
+POST = ["backends/gfx-web/post.js", "backends/gfx-wgpu/post.h"]
+LIT_NATIVE = ["backends/gfx-wgpu/lit.h"]
+SHADOW = ["packages/gfx/shadow.wgsl"]
+TEXTURE = "packages/assets/cook_texture.py"
 COMMANDS = ["backends/gfx-web/commands.js", "backends/gfx-wgpu/commands.h"]
+GRAPHICS = (INDEXED, COMMANDS, LIT, MESH, POST, LIT_NATIVE, SHADOW)
 READBACK = "backends/gfx-web/readback.js"
 RUST = [f"{SOLVER}/{name}" for name in ("Cargo.toml", "Cargo.lock", "reuse.json", "src/lib.rs")]
 
@@ -58,13 +65,15 @@ def hosts(files):
     # Earlier format 2 archives shipped only the triangle adapter. Each
     # later family is optional as a unit, so partial source lists fail.
     graphics = TRIANGLE.copy()
-    for family in (INDEXED, COMMANDS, LIT):
+    for family in GRAPHICS:
         if any(p in files for p in family):
             missing = set(family).difference(files)
             if missing:
                 raise ValueError(f"incomplete graphics host: {sorted(missing)}")
             graphics.extend(family)
     groups = {"gfx": graphics, "physics": rust}
+    if TEXTURE in files:
+        groups["assets"] = [TEXTURE]
     if any(p in files for p in AUDIO_WEB):
         groups["bloodsport.audio"] = AUDIO_WEB
     if "packages/nav/package.blood" in files or any(p in files for p in NAV):
@@ -73,7 +82,12 @@ def hosts(files):
         graphics.append(READBACK)
     # Check sibling ES imports against the explicit source list, including
     # archives made before command readback was a separate module.
+    filenames = {Path(path).name for path in graphics}
     for path in graphics:
+        if path.endswith(".h"):
+            for source in re.findall(r'^\s*#(?:include|embed)\s+"([^"]+)"', files[path].decode(), re.M):
+                if source not in filenames:
+                    raise ValueError(f"unpackaged graphics header dependency: {path} requires {source}")
         if path.endswith(".js"):
             for source in re.findall(r"""(?:from|import)\s*["']\./([^"']+)["']""", files[path].decode()):
                 if "backends/gfx-web/" + source not in graphics:
@@ -154,7 +168,9 @@ def install(archive, dest, names):
     if any(path + "/package.blood" in files for path in EXTRAS.values()):
         if REPLAY_LICENSE not in files:
             raise ValueError("missing replay license")
-        packages.update(EXTRAS)
+        # The first optional kits predate the independent trace writer.
+        packages.update({key: path for key, path in EXTRAS.items()
+                         if key != "bs_inspector" or path + "/package.blood" in files})
     if lock["format"] == 2:
         if not names:
             raise ValueError("host kits require explicit --package selection")
@@ -242,7 +258,9 @@ def pack(output, with_hosts=False, with_extras=False):
         packages.update(HOST_PACKAGES)
         if with_extras:
             packages.update(COMBINED)
-        adapters += [*AUDIO_WEB, *NAV, *TRIANGLE, *INDEXED, *COMMANDS, *LIT, READBACK, *RUST, SOLVER + "/src"]
+        adapters += [*AUDIO_WEB, *NAV, *TRIANGLE, READBACK, TEXTURE, *RUST, SOLVER + "/src"]
+        for family in GRAPHICS:
+            adapters.extend(family)
     members = list(packages.values())
     snapshot = git("archive", "--format=tar", revision, *members, *NOTICES, *adapters)
     files = {}
@@ -286,7 +304,7 @@ if __name__ == "__main__":
     mode.add_argument("--install", type=Path, help="install from archive into new directory")
     parser.add_argument("--package", action="append", choices=sorted(PUBLIC | set(HOST_PACKAGES) | set(EXTRAS) | set(COMBINED)))
     parser.add_argument("--with-hosts", action="store_true", help="include Rapier, Detour, Web Audio and graphics adapter sources")
-    parser.add_argument("--with-extras", action="store_true", help="include independently selectable clock, action, replay and world helpers")
+    parser.add_argument("--with-extras", action="store_true", help="include independently selectable clock, action, replay, inspector and world helpers")
     args = parser.parse_args()
     if (args.with_hosts or args.with_extras) and (args.install or args.audit):
         parser.error("--with-hosts and --with-extras are packing options")

@@ -24,7 +24,8 @@ work=$(mktemp -d)
 demo=scripts/conformance/crowd
 python3 "$demo/build.py" "$work/project"
 node "$demo/verify.mjs" "$work/project"
-timeout 660s python3 "$demo/run.py" "$work/project" "$work/results" --frames 60
+node "$demo/paired.mjs" "$work/project" "$work/cpu.json"
+python3 "$demo/run.py" "$work/project" "$work/results" --frames 30 --mode compare --quality reference
 ```
 
 Use a new destination for each build or measurement. The SDK comes from
@@ -32,7 +33,10 @@ committed HEAD. The application sources and instrumentation come from the
 working tree. The build hashes all web artifacts and stores the SDK revision
 and archive digest in `build.json`. The runner verifies these inputs, starts
 a loopback server, requires the requested backend and saves `report.json`,
-`start.png` and `end.png`. Frame counts from 3 to 1,100 are supported with a
+`state.bin`, `start.png` and `end.png` per mode. Compare runs scalar then
+spatial and requires identical saves and decoded pixels at each endpoint
+before writing `comparison.json`. Use `--mode scalar` (default) or
+`--mode spatial` for a single run. Frame counts from 3 to 1,100 are supported with a
 ten-minute browser limit. A short run checks functionality only.
 
 The [existing importer](../../../examples/rig-view/knight.py) downloads the
@@ -46,11 +50,24 @@ Running_A loop uses 120 cached poses with staggered phases. The benchmark
 includes palette assembly and compute skinning. Clip decoding and baking
 happen at startup.
 
+### Fixed quality
+
+| Preset | Color | Shadow map |
+| --- | --- | --- |
+| preview | 1280 × 720 | 512² |
+| standard | 1920 × 1080 | 1024² |
+| reference (default) | 2560 × 1440 | 1024² |
+| fine | 2560 × 1440 | 2048² |
+
+[Profiles](profiles.json) change only render dimensions and shadow resolution.
+Mesh, pose cache, materials and simulation tick stay fixed. Compare timing
+within one preset. Only the two 1440p configurations exercise the target size.
+
 ## Apple Silicon hardware run
 
 This local entry point is **unverified on macOS**. Use a clean native arm64
 shell on an Apple Silicon Mac, local Google Chrome with WebGPU timestamp
-queries, Git, Xcode command line tools, Python 3.12, rustup and a current
+queries, Git, Node 22+, Xcode command line tools, Python 3.12, rustup and a current
 stable Rust. Set up the Python environment once, then run from the root.
 
 ```sh
@@ -58,12 +75,12 @@ python3 -m venv .tools/crowd-venv
 source .tools/crowd-venv/bin/activate
 python3 -m pip install numpy==2.3.5 Pillow==13.0.0 playwright==1.62.0
 rustup target add wasm32-unknown-unknown
-scripts/conformance/crowd/apple.sh "$PWD/target/crowd-apple"
+scripts/conformance/crowd/apple.sh "$PWD/target/crowd-apple" reference
 ```
 
 The script bootstraps the pinned Blood release, records the chip and
 toolchain in `environment.txt`, and launches a visible Chrome window with
-a fresh browser context. Keep it in the foreground. It collects 600 frames
+a fresh browser context. Keep it in the foreground. It records the paired Node run in `cpu.json`, collects 600 frames per mode
 under `measurement/` and rejects non-Apple and fallback adapters. It never
 sets SwiftShader flags. Check the chip name before comparing with the M4 Pro
 target. Browser WebGPU timing precision may be reduced. This measures a
@@ -80,10 +97,13 @@ separate tests. Results stay local.
   There are no body-to-body collisions or ragdolls in this fixture.
 * Browser wall time covers solver calls, pose assembly and command encoding
   in separate intervals. Simulation spans the first two intervals. Each
-  solver import passes through a counting wrapper. There are 201 calls per
-  frame for one step, 50 contacts and 150 position components. Three calls
-  from JS to Blood update physics, assemble the pose batch and place roots.
-  Counter reads and the setup calls are outside these three calls.
+  solver import passes through a counting wrapper. The scalar path makes 201 calls
+  per tick for one step, 50 contacts and 150 position components. Spatial
+  takes 152 calls for one step, one snapshot, 50 contacts and 100 packed
+  samples. The snapshot excludes the floor. Each collider sits at its
+  body's origin, and the app checks owner IDs. This shortcut requires
+  that layout. Four JS calls advance, read, assemble and place the poses.
+  Setup and counter reads are separate.
 * A timestamp query pair brackets each WebGPU pass. The runner resolves
   and maps six timestamps per frame before proceeding. Synchronized time
   includes submission, scheduling and readback. It cannot measure presented
@@ -126,3 +146,37 @@ zero Blood heap allocations. Rust recorded 642 requests across the run
 Simulation fell below the 4 ms p95 target on this run. The software frame
 time exceeded 16.67 ms by a wide margin, with the color pass the largest
 cost. Physical GPU performance, native bridge cost and 60 FPS remain open.
+
+## Paired position reads
+
+[Node 24 on Linux](paired-linux.json) alternated which of two independent
+WASM worlds ran first on every tick. Both used the same artifacts from
+[5a1692e](https://github.com/kcc989/bloodsport/commit/5a1692ee0a36adc2aa437615e8831556f5ab38e6).
+The initial save, every travel array, runner record and 98,400-byte palette,
+and the final 66,708-byte Rapier save matched byte for byte over 1,200
+steps. The final save SHA-256 was
+`f3aa7b75f5729841ba3a8d914acfd60f20a2b091c4a6fe2afe44758c8afa3778`.
+Checks ran outside the timed regions. Timing excluded 120 warmup ticks.
+
+| CPU stage, µs | Scalar median | Scalar p95 | Spatial median | Spatial p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Step | 158.853 | 394.232 | 156.785 | 395.422 |
+| Contacts and positions | 21.165 | 61.029 | 19.018 | 75.767 |
+| Palette assembly and roots | 33.408 | 136.183 | 33.145 | 156.941 |
+| Combined | 223.527 | 531.113 | 221.733 | 560.891 |
+
+Both modes had zero Blood allocations and 10 Rust requests at p95. The
+snapshot eliminated 49 calls but also gathered collider bounds and
+returned packed 64-bit fields. Read p95 increased in this run. Scalar
+remains the default. This shared host also ran service checks. Repeat
+on target hardware before choosing a path.
+
+[Chromium on SwiftShader](paired-web.json) ran 12 warmup and 30 measured
+frames per mode at reference quality, plus an endpoint capture. Both
+modes produced identical initial and final RGBA images and the same
+65,212-byte save. Between endpoints 232,517 pixels changed. Scalar and
+spatial simulation p95 were 4.140 and 2.745 ms. Synchronized p95 was
+1,487.46 and 5,201.62 ms respectively. These sequential runs overlapped
+other integration work at low scheduling priority. Use this result to
+check correctness only. The software timings cannot distinguish a renderer
+regression from contention or predict hardware throughput.

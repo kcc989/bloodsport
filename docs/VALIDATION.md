@@ -18,6 +18,10 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 
 | Revision | Command | Observed result |
 | --- | --- | --- |
+| [c6d4c8a](https://github.com/kcc989/bloodsport/commit/c6d4c8a05f33c9fcc769b70c5e4e24ffc6ea141c) | `scripts/full.sh` | Passed in 695 s. All 194 default and 250 final Blood tests executed with zero skips or refusals. All 12 Rust tests passed. Native and browser controller traces, sandbox recovery, CLI templates, platform runner and Relay passed. |
+| [30a43a3](https://github.com/kcc989/bloodsport/commit/30a43a3ae9c6377d5e71ce786b45d65cc2f79b1d) | [Two selective installs](SDK.md#build-two-clients-from-one-archive) | Platformer ran 18 tests and the buffered jump trace. Graphics ran 51 tests, texture decoding, C packet checks, native shader syntax checks and Chromium cube rendering. |
+| [5a1692e](https://github.com/kcc989/bloodsport/commit/5a1692ee0a36adc2aa437615e8831556f5ab38e6) | [Paired Crossing](../scripts/conformance/crowd#paired-position-reads) | Identical runner data and palettes for 1,200 steps, identical final solver bytes, and identical browser endpoint pixels with 201 and 152 calls. |
+| [1e4c86d](https://github.com/kcc989/bloodsport/commit/1e4c86d4d51e826bae7eb7e20ca6bdd489d8e1a1) | [Graphics starter iteration](../scripts/conformance/evidence/iteration.json) | 20 live tuning changes, 117.207 ms p95. Crossing standard and fine each passed a three-frame spatial smoke check with identical saves. |
 | [07dfc1f](https://github.com/kcc989/bloodsport/commit/07dfc1fa4afd5c901e1371af9352845c78fa3cfb) | [Optional packages](SDK.md#select-helpers-independently) and Crossing smoke check | Isolated clock, action, replay and world installations executed 3, 7, 2 and 5 tests. The browser build matched all eight Crossing artifact digests from 3daeaed and passed three timed frames. Node checked 1,200 steps and 2,460,000 joint translations. |
 | [eae68e8](https://github.com/kcc989/bloodsport/commit/eae68e8908bddbaa058763ea9b5ef6b14651c91e) | `scripts/check-sdk.sh` and [sensing client](../scripts/conformance/sensing.sh) | Portable and host archive pairs were byte-identical within each format. All 11 clock and action tests and the WASM boundary checks passed. Two sensing tests passed. All 507 native scans matched the analytic oracle and Chromium reproduced the traces within 1e-5. |
 | [3daeaed](https://github.com/kcc989/bloodsport/commit/3daeaedd562148a27f59c1edeb6e3d75b53f5d01) | [Crossing](../scripts/conformance/crowd) | 50 animated instances with 50 dynamic bodies at 1440p. Across 60 measured frames the p95 simulation was 1.950 ms. The synchronized frame took 989.635 ms at p95 on SwiftShader. |
@@ -162,34 +166,37 @@ The manual suite also builds the indexed GLB example and runs
 packets. The indexed renderer runs in WebGPU. macOS, Windows, Safari and
 Firefox are outside this matrix.
 
-## Open acceptance checks
+## Measure iteration
 
-Prioritize the following [specification targets](SPEC.md#12-acceptance-criteria-and-performance-targets)
-when validating a release candidate.
-
-1. Run [Crossing on Apple Silicon](../scripts/conformance/crowd#apple-silicon-hardware-run)
-   and separately measure native presentation at 1440p with one and
-   50 characters. The integrated software test meets the 4 ms simulation
-   threshold on its recorded run. It misses the frame budget and leaves
-   the Apple M4 Pro target unverified. The 201 scalar solver calls per tick
-   are a candidate for batching if profiling shows bridge overhead.
-2. Combine resize and loss recovery with a hardware soak and measure
-   driver allocations. The [lifetime tests](../scripts/conformance/LIFETIME.md)
-   track repeated creation and release at a fixed size. The indexed test
-   deliberately destroys the browser device in a separate run. Native
-   teardown is orderly. Physical driver failure remains untested.
-3. Instrument input through presentation under load and count distinct
-   captured frames. Event queue times and packet replay do not measure
-   visible feedback latency or sustained capture rate.
-4. Exercise the source kits on additional platforms and audit native
-   dependencies before distribution. Original SDK licensing is undecided.
+With Blood, Node and the browser dependencies above, run
+`python3 scripts/conformance/iteration.py "$(mktemp -d)/iteration.json"`.
+This creates a temporary graphics starter with a new compiler cache and
+times three public CLI builds, including packaging. In the [recorded run](../scripts/conformance/evidence/iteration.json)
+the cold build took 71.749 s. An unchanged build took 0.514 s and a
+source edit took 1.160 s. Only the edited WASM digest changed.
+The test then wrote 20 alternating scales to the tuning file and requested
+each reload through one live CLI process. Each acknowledgement had to show
+the next revision, a later frame and the expected radius. The longest
+write-to-reply interval was 175.463 ms. These times include concurrent
+build load and exclude display latency and the initial toolchain download.
 
 ## Which evidence applies to a release
 
-| Spec area | Evidence available | Remaining check |
+The [acceptance targets](SPEC.md#12-acceptance-criteria-and-performance-targets)
+apply to specific fixtures and platforms. These observations cover Linux
+x86-64. Original SDK licensing remains undecided.
+
+| Fixture | Evidence | Remaining check |
 | --- | --- | --- |
-| Independent composition | [Service clients](../scripts/conformance/SERVICES.md), [optional helpers](SDK.md#select-helpers-independently) and [custom world](../examples/custom-world) | Repeat selected installations on other operating systems. |
-| Physics and replay | Same-backend 10,000-step runs, checkpoint restoration and sensor queries | Confirm the intended shipping backend, version and settings. |
-| Character motion | [Two-rig foot tests](../examples/animation/lock) and [Crossing](../scripts/conformance/crowd) | Report attachment and planted-foot RMS on representative clips. The crowd uses cached poses and spherical colliders. |
-| Rendering and cleanup | Browser pass timestamps, [teardown](../scripts/conformance/LIFETIME.md) and device recreation | Measure physical driver memory and end-to-end presentation. |
-| Input, capture and iteration | Input edges and recorded trajectories, sampled images and CI times | Measure input-to-display latency, distinct capture rate and warm tuning reload under the same load. |
+| Minimal graphics | Native and browser readback, resize and cleanup on software adapters | Repeat on physical devices. |
+| Independent use | Physics-only and graphics-only CLI templates ran without a world package. | Check additional host platforms. |
+| Custom world | [Custom storage](../examples/custom-world) and [optional slot storage](SDK.md#build-two-clients-from-one-archive) run application-owned updates. | Exercise larger application data sets. |
+| Physics | Same-backend 10,000-step replay, restored continuation, collision, filter, CCD, query and destruction tests, plus [sensor traces](../scripts/conformance/sensing.sh) | Revalidate for every shipping solver version and settings. |
+| Animation | [Two rigs](../examples/animation/lock#observations) had reachable corrected peak errors of 1.95e-7 and 1.43e-7 m. Unreachable transfers retained large residuals. | Measure reference attachment error (2 cm), planted-foot RMS (3 cm) and invalid transforms across representative blended clips. |
+| Single character | Skinned samples and software captures | Test 1440p on Apple M4 Pro at fixed quality for 60 Hz, p95 ≤16.67 ms and the 120 Hz stretch goal. |
+| 50 characters and bodies | [Crossing](../scripts/conformance/crowd) separates CPU, GPU passes, bridge calls and allocations. The 60-frame simulation p95 was 1.950 ms. A later loaded scalar run exceeded 4 ms. Software missed 60 Hz. | Run the [Apple comparison](../scripts/conformance/crowd#apple-silicon-hardware-run) and measure native presentation separately. |
+| Input | Interactive controls, input edges and replay | Measure event-to-visible-response within two display frames under load. |
+| Capture | Sampled image parity and [distinct-image and deadline checks](../tools/cli/players/README.md#pipeline-terrain-canvas-readback) | Verify sustained 30 and 60 distinct frames per second on the reference workload. |
+| Resource lifetime | [1,800.406 s browser soak](../scripts/conformance/LIFETIME.md), 1,603 releases, separate 200 native cycles and indexed device recreation | Combine resize and loss with a hardware soak. Track driver memory and process residency. |
+| Iteration | [Warm tuning](#measure-iteration) stayed below 3 s across 20 changes. Cold and incremental CLI builds measured separately. | Check representative larger projects. |
+| Merge checks | [Core job](https://github.com/kcc989/bloodsport/actions/runs/52234535907) passed in 75 s. The full suite and soak run manually. | Monitor the two-minute budget as packages grow. |

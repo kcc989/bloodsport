@@ -1,0 +1,142 @@
+{
+  "revision": "1e4c86d4d51e826bae7eb7e20ca6bdd489d8e1a1",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "builds": {
+    "cold": {
+      "ms": 71749.472337,
+      "sha256": "b1effe46a3b6f9044112191dbe8ec8e46a7caf7b8bf70b8f731c231e3f2c7856"
+    },
+    "unchanged": {
+      "ms": 513.525709,
+      "sha256": "b1effe46a3b6f9044112191dbe8ec8e46a7caf7b8bf70b8f731c231e3f2c7856"
+    },
+    "edited": {
+      "ms": 1159.99308,
+      "sha256": "5cb7408e966b66a53115d3f83294a030a4f4f4b832aa71dbaa4aa323656f4fef"
+    }
+  },
+  "reloads": [
+    {
+      "ms": 117.20681,
+      "revision": 1,
+      "frame": 6,
+      "radius": 64
+    },
+    {
+      "ms": 43.311656,
+      "revision": 2,
+      "frame": 9,
+      "radius": 128
+    },
+    {
+      "ms": 32.771733,
+      "revision": 3,
+      "frame": 11,
+      "radius": 64
+    },
+    {
+      "ms": 31.869778,
+      "revision": 4,
+      "frame": 13,
+      "radius": 128
+    },
+    {
+      "ms": 65.283293,
+      "revision": 5,
+      "frame": 17,
+      "radius": 64
+    },
+    {
+      "ms": 36.360315,
+      "revision": 6,
+      "frame": 19,
+      "radius": 128
+    },
+    {
+      "ms": 30.100642,
+      "revision": 7,
+      "frame": 21,
+      "radius": 64
+    },
+    {
+      "ms": 36.394483,
+      "revision": 8,
+      "frame": 22,
+      "radius": 128
+    },
+    {
+      "ms": 46.176291,
+      "revision": 9,
+      "frame": 25,
+      "radius": 64
+    },
+    {
+      "ms": 33.497489,
+      "revision": 10,
+      "frame": 28,
+      "radius": 128
+    },
+    {
+      "ms": 20.533556,
+      "revision": 11,
+      "frame": 29,
+      "radius": 64
+    },
+    {
+      "ms": 40.666623,
+      "revision": 12,
+      "frame": 31,
+      "radius": 128
+    },
+    {
+      "ms": 175.462749,
+      "revision": 13,
+      "frame": 35,
+      "radius": 64
+    },
+    {
+      "ms": 37.10423,
+      "revision": 14,
+      "frame": 39,
+      "radius": 128
+    },
+    {
+      "ms": 31.435762,
+      "revision": 15,
+      "frame": 41,
+      "radius": 64
+    },
+    {
+      "ms": 30.90007,
+      "revision": 16,
+      "frame": 43,
+      "radius": 128
+    },
+    {
+      "ms": 34.764675,
+      "revision": 17,
+      "frame": 45,
+      "radius": 64
+    },
+    {
+      "ms": 34.618176,
+      "revision": 18,
+      "frame": 47,
+      "radius": 128
+    },
+    {
+      "ms": 26.246352,
+      "revision": 19,
+      "frame": 49,
+      "radius": 64
+    },
+    {
+      "ms": 40.526416,
+      "revision": 20,
+      "frame": 50,
+      "radius": 128
+    }
+  ],
+  "p95_ms": 117.20681,
+  "max_ms": 175.462749
+}
