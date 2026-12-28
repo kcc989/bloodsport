@@ -44,3 +44,14 @@ The native fixture also compiles examples/audio-sdl/events.c with a C11
 compiler. It injects SDL events, including removal on a worker thread, checks
 that the event remains queued and verifies detachment, loss and reopening.
 This tests the SDL event path without physically disconnecting a device.
+
+Use `device.refill(target, block)` on the application thread to ask how many
+whole blocks can be submitted up to a chosen queue depth. Both arguments use
+stereo frames. Ready(0) means wait for drain. Invalid, Lost and Closed are
+distinct. This is an advisory snapshot. Always handle submission failure,
+including removal between the query and submit. SDL queued frames exclude
+hardware buffers and cannot establish audible playback.
+
+The disk proof primes four blocks, resumes and feeds another 28 as space
+appears. One run drained 16,384 frames in 326 ms on the virtual driver.
+The capture checks exact 512-frame spacing, side and amplitude of every pulse.

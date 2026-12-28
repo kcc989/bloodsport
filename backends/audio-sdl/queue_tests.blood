@@ -5,11 +5,15 @@ test "paused capacity, malformed data and stale device" {
         let .Some(d) = open() else { assert false; return }
         assert open() is .None
         assert d.state() is .Paused
+        assert d.refill(2048, 512) is .Ready(4)
+        assert d.refill(512, 0) is .Invalid && d.refill(48001, 512) is .Invalid
+        assert d.refill(1000, 512) is .Ready(1)
         assert d.outputs_changed() is .Some(false)
         assert d.submit([0.0]) is .InvalidSamples
         assert d.submit([1.1, 0.0]) is .InvalidSamples
         let full: Vec<f32> = Vec.filled(96000, 0.0)
         assert d.submit(full) is .Queued
+        assert d.refill(2048, 512) is .Ready(0)
         assert d.submit([0.0, 0.0]) is .Full
         assert d.clear() && d.frames() == 0
         assert d.resume() && d.state() is .Playing
@@ -19,6 +23,7 @@ test "paused capacity, malformed data and stale device" {
         assert d.submit([0.0, 0.0]) is .Closed
         assert !d.resume() && d.frames() == -1
         assert d.state() is .Closed && !d.clear()
+        assert d.refill(2048, 512) is .Closed
         assert d.outputs_changed() is .None
         assert next.close()
     }

@@ -1,0 +1,45 @@
+export type OutputSink = string | { type: "none" };
+export type DeviceState = AudioContextState | "interrupted";
+export interface DeviceCapabilities {
+  readonly sampleRate: number;
+  readonly state: DeviceState;
+  readonly scheduledGain: true;
+  readonly scheduledStop: true;
+  readonly streaming: boolean;
+  readonly deviceSelection: boolean;
+  readonly sink: OutputSink | null;
+  readonly baseLatency: number | null;
+  readonly outputLatency: number | null;
+}
+export function capabilities(context: BaseAudioContext): DeviceCapabilities;
+export function observeDevice(context: BaseAudioContext,
+  listener: (info: DeviceCapabilities, event: "statechange" | "sinkchange" | "devicechange") => void
+): () => void;
+export function selectDevice(context: AudioContext, sink: OutputSink):
+  Promise<"closed" | "unsupported" | "selected">;
+
+export interface Voice {
+  readonly ended: boolean;
+  setGain(value: number, when: number): boolean;
+  stop(when: number): boolean;
+}
+export function play(context: BaseAudioContext, buffer: AudioBuffer, at: number,
+  gain?: number, destination?: AudioNode): Voice;
+
+export interface QueueStats {
+  state: "ready" | "started" | "failed" | "closed";
+  consumed: number;
+  underruns: number;
+  pending: number;
+  available: number;
+}
+export interface Stream {
+  sync(): Promise<boolean>;
+  stats(): QueueStats;
+  refill(target: number, block: number): number | "invalid" | "failed" | "closed";
+  push(samples: Float32Array): boolean;
+  start(at: number): boolean;
+  close(): boolean;
+}
+export function openStream(context: BaseAudioContext, capacity: number, destination?: AudioNode):
+  Promise<Stream>;

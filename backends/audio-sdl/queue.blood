@@ -74,3 +74,25 @@ pub fn Device.outputs_changed(d: Device) -> Option<bool> needs { Host } {
 }
 
 pub fn Device.clear(d: Device) -> bool needs { Host } { Host.clear(d.id) == 0 }
+
+pub enum Refill {
+    Ready(u32),
+    Invalid,
+    Closed,
+    Lost,
+}
+
+/// Snapshot of complete blocks that fit below an application-chosen target.
+/// Paused devices may be primed. No waiting, scheduling or implicit submission.
+pub fn Device.refill(d: Device, target: u32, block: u32) -> Refill needs { Host } {
+    if block == 0 || block > target || target > QUEUE_FRAMES { return .Invalid }
+    match d.state() {
+        .Closed => { return .Closed },
+        .Lost => { return .Lost },
+        _ => {},
+    }
+    let pending = d.frames()
+    if pending < 0 { return .Closed }
+    if pending.to_u32() >= target { return .Ready(0) }
+    .Ready((target - pending.to_u32()) / block)
+}

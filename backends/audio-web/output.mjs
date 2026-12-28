@@ -153,7 +153,14 @@ export async function openStream(context, capacity, destination = context.destin
         node.port.postMessage("sync");
       });
     },
+    refill(target, block) {
+      if (!Number.isSafeInteger(target) || !Number.isSafeInteger(block) ||
+          block < 1 || block > target || target > capacity) return "invalid";
+      if (!usable()) return state;
+      return Math.max(0, Math.floor((target - pending) / block));
+    },
     stats() {
+      usable();
       return { state, consumed, underruns, pending, available: active() ? capacity - pending : 0 };
     },
     push(samples) {

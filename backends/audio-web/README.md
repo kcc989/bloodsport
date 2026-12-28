@@ -68,3 +68,16 @@ The browser fixture checks a 4096-frame offline render with start at frame
 156.0.8078.79, Xeon Platinum 8573C. It exercises a live silent sink and
 state events. Selection failure uses an injected NotFoundError. Physical
 hotplug, speaker latency and real permission prompts remain unverified.
+
+`output.d.mts` describes device notifications, asynchronous output selection,
+voices and stream states for TypeScript consumers. The queue's
+`refill(target, block)` returns the whole blocks needed up to a target queue
+depth or "invalid", "closed" or "failed". Units are stereo frames. Pending
+includes in-flight messages until consumption is acknowledged, so the count
+is conservative. A suspended context can still be primed. The caller chooses
+when to retry, resume or stop. No timer is created by the adapter.
+
+The live Chromium 156 silent-sink proof acknowledged 16,384 frames at 48 kHz
+in 340.7 ms with no missed frames reported through the last consumption
+message. This measures queue drain. The separate offline proof checks exact
+PCM, deliberate starvation and recovery. Neither test measures speakers.
