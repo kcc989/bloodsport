@@ -50,5 +50,18 @@ priv fn contacts(w: physics.World) -> bool needs { physics.Solver } fails { std.
     if !pending.close() || !matches { return false }
     let stopped = w.events()
     if stopped.len() == 0 || stopped[0].right != child || !stopped[0].removed { return false }
-    w.remove(body) && w.remove(floor)
+    // Read the previous manifold with current velocities, including rotation.
+    if !w.set_velocity(body,physics.Vector { x:2.0,y:1.0 }) || !w.set_angular_velocity(body,physics.Vector { y:1.0 }) { return false }
+    let center = w.position(body).get()?
+    let rows = w.contact_motion(left,right).get()?
+    let flipped = w.contact_motion(right,left).get()?
+    if rows.len()<2 || rows.len()!=flipped.len() { return false }
+    for i in 0u64..rows.len() {
+        let r = rows[i]
+        let q = flipped[i]
+        if (r.separation_speed-1.0).abs()>0.001 || (r.separation_speed-q.separation_speed).abs()>0.001
+            || (r.slip.x-2.0-r.contact.point.z+center.z).abs()>0.001 || (r.slip.z+r.contact.point.x-center.x).abs()>0.001
+            || (r.slip.x+q.slip.x).abs()>0.001 || (r.slip.z+q.slip.z).abs()>0.001 { return false }
+    }
+    w.remove(body) && (w.contact_motion(left,right) is .None) && w.remove(floor)
 }

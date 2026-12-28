@@ -1,0 +1,77 @@
+namespace motion_demo
+
+priv fn write_velocity(mut out:[f32],i:u64,v:physics.Vector) {
+    out[i]=v.x
+    out[i+1]=v.y
+    out[i+2]=v.z
+}
+
+priv fn clip_once(v:physics.Vector,p:character.VelocityPlane) -> physics.Vector fails { std.NotFound } {
+    character.impact(v,p.surface,p.normal,0.0,0.0).get()?.outgoing
+}
+
+// Capture three contact planes from a fixed approach. Evaluate independent
+// next-velocity proposals at this instant. No automatic solver feedback.
+priv fn corner(w:physics.World,speed:f32,scale:f32,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let wall = physics.Shape.Box { half:physics.Vector { x:0.1,y:4.0,z:4.0 } }
+    let side = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { x:-0.36 },shape:wall.clone() }).get()?
+    let angle = w.add(physics.Description { motion:.Fixed,shape:wall }).get()?
+    let base = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { y:-1.21 },
+        shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:4.0 } } }).get()?
+    if !w.set_state(angle,physics.BodyState { position:physics.Vector { x:0.216,z:-0.288 },
+        rotation:physics.Rotation { x:0.0,y:-0.894427,z:0.0,w:0.4472135 },
+        linear:physics.Vector {},angular:physics.Vector {} }) { return false }
+    if !w.set_velocity(side,physics.Vector { x:speed }) || !w.set_velocity(base,physics.Vector { y:0.25*speed }) { return false }
+    let trace = w.trace_capsule(physics.Capsule { radius:0.25,half_segment:0.75 },
+        physics.Vector { x:0.5,y:0.5,z:1.0 },physics.Vector { x:-1.0,y:-1.0,z:-2.0 },0.25).get()?
+    let bodies = [side,angle,base]
+    let planes = Vec.with_capacity<character.VelocityPlane>(3)
+    for i in 0u64..3u64 {
+        // One converged sample per known planar face, close to the endpoint.
+        for j in 0u64..trace.samples.len() {
+            let h = trace.samples[j]
+            let d = trace.movement.displacement
+            if h.collider.owner()!=bodies[i] || h.status!=.Some(.Converged)
+                || (h.applied.x-d.x).abs()>0.005 || (h.applied.y-d.y).abs()>0.005 || (h.applied.z-d.z).abs()>0.005 { continue }
+            write_velocity(mut out,9*i,h.normal)
+            write_velocity(mut out,9*i+3,h.surface_velocity)
+            write_velocity(mut out,9*i+6,h.point)
+            planes.push(character.VelocityPlane { normal:h.normal.clone(),surface:h.surface_velocity.clone() })
+            break
+        }
+    }
+    if planes.len()!=3 { return false }
+    let v = physics.Vector { x:-4.0*scale,y:-4.0*scale,z:-8.0*scale }
+    let p = character.project_velocity(v,planes).get()?
+    write_velocity(mut out,27,v)
+    write_velocity(mut out,30,p.velocity)
+    out[33]=p.max_inward
+    out[34]=trace.samples.len().to_f32()
+    write_velocity(mut out,35,trace.movement.displacement)
+    let order = [0u64,1,2,2,1,0,1,2,0,0,2,1,2,0,1,1,0,2]
+    for i in 0u64..6u64 {
+        let a = planes[order[3*i]]
+        let b = planes[order[3*i+1]]
+        let c = planes[order[3*i+2]]
+        let sequential = clip_once(clip_once(clip_once(v,a)?,b)?,c)?
+        write_velocity(mut out,38+3*i,sequential)
+        let q = character.project_velocity(v,[a.clone(),b.clone(),c.clone()]).get()?.velocity
+        if p.velocity.x.to_bits()!=q.x.to_bits() || p.velocity.y.to_bits()!=q.y.to_bits() || p.velocity.z.to_bits()!=q.z.to_bits() { return false }
+    }
+    let again = character.project_velocity(p.velocity,planes).get()?.velocity
+    write_velocity(mut out,56,again)
+    w.frame()==0
+}
+
+@export("corner_sample")
+pub fn corner_sample(speed:f32,scale:f32,mut out:[f32]) -> u32 {
+    if out.len()!=59 || !(speed>=0.0 && speed<=2.0 && scale>=0.0 && scale<=1.0) { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let ok = try { corner(w,speed,scale,mut out)? } catch { _ => false }
+            if !w.close() || !ok { return 0 }
+            1u32
+        } catch { _ => 0u32 }
+    }
+}

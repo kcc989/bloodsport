@@ -109,6 +109,28 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             page.locator("#play").click()
             assert not errors, errors
             print("1470 impact frames repeated and matched, barrier, impulse, ledge and landing controls passed")
+            page.goto(f"http://127.0.0.1:{server.server_port}/corner.html?test")
+            page.wait_for_function("window.cornerSample !== undefined")
+            error = page.evaluate("""async () => {
+                const cases = await (await fetch("corner.json")).json()
+                let worst = 0
+                for (const [s,k,ref] of cases) {
+                    const a = cornerSample(s,k), b = cornerSample(s,k)
+                    a.forEach((v,i) => {
+                        if (!Number.isFinite(v) || v !== b[i]) throw Error("unstable contact")
+                        worst = Math.max(worst,Math.abs(v-ref[i]))
+                    })
+                }
+                return worst
+            }""")
+            assert error < .0001, error
+            assert "-3.84" in page.inner_text("#result")
+            page.locator("#order").select_option("CBA")
+            assert "-4.80" in page.inner_text("#result")
+            page.locator("#side").fill("2")
+            page.locator("#gain").fill("0")
+            assert "3.25" in page.inner_text("#result") and not errors, errors
+            print("81 repeated corner cases, maximum native/browser error", error)
             browser.close()
     finally:
         server.shutdown()

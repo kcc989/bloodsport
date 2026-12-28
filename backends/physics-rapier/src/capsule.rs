@@ -5,10 +5,19 @@ use rapier3d::{
     prelude::*,
 };
 
+struct Sample {
+    body: u32,
+    collider: ColliderHandle,
+    normal: Vector<Real>,
+    point: Vector<Real>,
+    applied: Vector<Real>,
+    status: u32,
+}
+
 #[derive(Default)]
 pub(super) struct Motion {
     delta: Vector<Real>,
-    contacts: Vec<(u32, Vector<Real>)>,
+    contacts: Vec<Sample>,
 }
 
 #[no_mangle]
@@ -108,7 +117,7 @@ pub extern "C" fn bsp_capsule_interaction(
         s.motion.contacts.clear();
         // Avoid accumulating GJK normal error while sliding on an isolated flat face.
         if mass == 0. {
-            if let Some((body, delta)) = supported_slide(
+            if let Some(sample) = supported_slide(
                 s,
                 &filter,
                 *up,
@@ -118,8 +127,8 @@ pub extern "C" fn bsp_capsule_interaction(
                 half,
                 offset,
             ) {
-                s.motion.contacts.push((body, *up));
-                s.motion.delta = delta;
+                s.motion.delta = sample.applied;
+                s.motion.contacts.push(sample);
                 return Some(3);
             }
         }
@@ -137,10 +146,14 @@ pub extern "C" fn bsp_capsule_interaction(
                 if mass > 0. {
                     collisions.push(hit);
                 }
-                s.motion.contacts.push((
-                    s.shapes[hit.handle].user_data as u32,
-                    hit.hit.normal1.into_inner(),
-                ));
+                s.motion.contacts.push(Sample {
+                    body: s.shapes[hit.handle].user_data as u32,
+                    collider: hit.handle,
+                    normal: hit.hit.normal1.into_inner(),
+                    point: hit.hit.witness1.coords,
+                    applied: hit.translation_applied,
+                    status: super::prepared::cast_status(hit.hit.status),
+                });
             },
         );
         if !collisions.is_empty() {
@@ -166,8 +179,19 @@ pub extern "C" fn bsp_motion(w: u32, index: u32, field: u32) -> u32 {
         Some(match field {
             0..=2 => s.motion.delta[field as usize].to_bits(),
             3 => s.motion.contacts.len() as u32,
-            4 => s.motion.contacts.get(index as usize)?.0,
-            5..=7 => s.motion.contacts.get(index as usize)?.1[(field - 5) as usize].to_bits(),
+            4 => s.motion.contacts.get(index as usize)?.body,
+            5..=7 => s.motion.contacts.get(index as usize)?.normal[(field - 5) as usize].to_bits(),
+            8 | 9 => {
+                (super::colliders::token(s.motion.contacts.get(index as usize)?.collider)
+                    >> (32 * (field - 8))) as u32
+            }
+            10..=12 => {
+                s.motion.contacts.get(index as usize)?.point[(field - 10) as usize].to_bits()
+            }
+            13..=15 => {
+                s.motion.contacts.get(index as usize)?.applied[(field - 13) as usize].to_bits()
+            }
+            16 => s.motion.contacts.get(index as usize)?.status,
             _ => return None,
         })
     })
@@ -307,7 +331,7 @@ fn supported_slide(
     radius: Real,
     half: Real,
     offset: Real,
-) -> Option<(u32, Vector<Real>)> {
+) -> Option<Sample> {
     let down = -up.dot(&requested);
     if down <= 0.0 {
         return None;
@@ -329,14 +353,14 @@ fn supported_slide(
                     multiple = true;
                     return false;
                 }
-                candidate = Some(c);
+                candidate = Some((*handle, c));
             }
             true
         });
     if multiple {
         return None;
     }
-    let c = candidate?;
+    let (collider, c) = candidate?;
     if s.bodies[c.parent()?].is_kinematic() {
         return None;
     }
@@ -359,5 +383,16 @@ fn supported_slide(
     if gap < 0. || gap > offset + 1e-5 || gap - offset > down {
         return None;
     }
-    Some((c.user_data as u32, tangent - up * (gap - offset).max(0.)))
+    // The isolated face shortcut reports an endpoint on the support,
+    // not a cast witness. Preserve the distinction in the public trace.
+    let mut face = b;
+    face[axis] = sign * extents[axis];
+    Some(Sample {
+        body: c.user_data as u32,
+        collider,
+        normal: up,
+        point: (pose * face).coords,
+        applied: tangent - up * (gap - offset).max(0.),
+        status: 4,
+    })
 }

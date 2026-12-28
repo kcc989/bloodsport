@@ -25,15 +25,16 @@ echo 'Workspace { members: ["packages/physics","packages/physics/character","exa
 )
 out="$target/locomotion"
 mkdir -p "$out"
-cp "$stage/motion.so" examples/physics/character/{lab,impact}.py "$out/"
+cp "$stage/motion.so" examples/physics/character/{lab,impact,corner}.py "$out/"
 python3 "$out/lab.py" "$stage/trace.json"
 python3 "$out/impact.py" "$stage/impact.json"
+python3 "$out/corner.py" "$stage/corner.json"
 printf '0\n120 0 0 8 1\nquit\n' | python3 "$out/lab.py" | grep 'wall True'
 if [[ ${1:-} == --web ]]; then
   cargo build --locked --release --target wasm32-unknown-unknown --manifest-path "$manifest"
   mkdir -p "$stage/web"
   cp "$target/wasm32-unknown-unknown/release/bloodsport_rapier.wasm" "$stage/web/solver.wasm"
-  cp "$stage/trace.json" "$stage/impact.json" examples/physics/character/{index,impact}.html "$stage/web/"
+  cp "$stage/trace.json" "$stage/impact.json" "$stage/corner.json" examples/physics/character/{index,impact,corner}.html "$stage/web/"
   cd "$stage"
   sed -i 's/Ffi { symbols/Ffi { common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }, symbols/' examples/physics/character/package.blood
   blood build motion_demo --target wasm32-unknown-unknown --emit cdylib -o web/motion.wasm

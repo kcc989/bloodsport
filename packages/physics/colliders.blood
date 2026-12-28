@@ -90,3 +90,34 @@ pub fn World.overlap_colliders(w: World, center: Vector, shape: QueryShape, filt
 }
 
 pub fn Collider.owner(collider: Collider) -> Body { collider.body }
+
+pub struct ContactMotion {
+    pub contact: Contact
+    pub first_velocity: Vector
+    pub second_velocity: Vector
+    pub separation_speed: f32
+    pub slip: Vector
+}
+
+/// Current rigid velocities at each contact point from the last step.
+/// Positive separation speed means moving apart. Excludes conveyor policy.
+pub fn World.contact_motion(w:World,a:Collider,b:Collider) -> Option<Vec<ContactMotion>> needs { Solver } {
+    try {
+        let points = w.contacts(a,b).get()?
+        let rows = Vec.with_capacity<ContactMotion>(points.len())
+        for i in 0u64..points.len() {
+            let c = points[i]
+            let left = w.velocity_at(a.owner(),c.point).get()?
+            let right = w.velocity_at(b.owner(),c.point).get()?
+            let n = c.normal
+            let x = right.x-left.x
+            let y = right.y-left.y
+            let z = right.z-left.z
+            let speed = x*n.x+y*n.y+z*n.z
+            let slip = Vector { x:x-speed*n.x,y:y-speed*n.y,z:z-speed*n.z }
+            if !std.f32.is_finite(speed) || !finite_sample(slip) { return .None }
+            rows.push(ContactMotion { contact:c.clone(),first_velocity:left,second_velocity:right,separation_speed:speed,slip })
+        }
+        .Some(move rows)
+    } catch { std.NotFound {} => .None }
+}

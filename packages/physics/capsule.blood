@@ -85,3 +85,48 @@ pub fn World.sweep_capsule(w: World, shape: Capsule, center: Vector, delta: Vect
         up.x,up.y,up.z,delta.x,delta.y,delta.z,shape.mask)
     read_sweep(w,n)
 }
+
+pub struct CapsuleContact {
+    pub collider: Collider
+    pub normal: Vector
+    pub point: Vector
+    pub surface_velocity: Vector
+    pub applied: Vector
+    /// None means the isolated flat support path, sampled at the endpoint.
+    pub status: Option<CastStatus>
+}
+
+pub struct CapsuleTrace {
+    pub movement: Movement
+    pub samples: Vec<CapsuleContact>
+}
+
+priv fn motion_vector(w:World,i:u32,field:u32) -> Vector needs { Solver } {
+    Vector { x:std.f32.from_bits(Solver.motion(w.id,i,field)),
+        y:std.f32.from_bits(Solver.motion(w.id,i,field+1)),
+        z:std.f32.from_bits(Solver.motion(w.id,i,field+2)) }
+}
+
+/// Same non-pushing move, with owned evidence in controller callback order.
+/// Each witness is from its own leg of the path. Earlier surfaces may be clear at the end.
+pub fn World.trace_capsule(w:World,shape:Capsule,center:Vector,desired:Vector,seconds:f32) -> Option<CapsuleTrace> needs { Solver } {
+    try {
+        let movement = w.move_capsule(shape,center,desired,seconds).get()?
+        let samples = Vec.with_capacity<CapsuleContact>(movement.contacts.len())
+        for j in 0u64..movement.contacts.len() {
+            let i = j.to_u32()
+            let obstacle = movement.contacts[j]
+            let token = Solver.motion(w.id,i,8).to_u64() | (Solver.motion(w.id,i,9).to_u64()<<32u64)
+            let point = motion_vector(w,i,10)
+            let applied = motion_vector(w,i,13)
+            let code = Solver.motion(w.id,i,16)
+            if token==0 || !finite_sample(point) || !finite_sample(applied) || !finite_sample(obstacle.normal) { return .None }
+            let surface_velocity = w.velocity_at(obstacle.body,point).get()?
+            if !finite_sample(surface_velocity) { return .None }
+            samples.push(CapsuleContact { collider:Collider { body:obstacle.body,token },
+                normal:obstacle.normal.clone(),point,surface_velocity,applied,
+                status:if code==4 { .None } else { .Some(cast_status(code)) } })
+        }
+        .Some(CapsuleTrace { movement:move movement,samples:move samples })
+    } catch { std.NotFound {} => .None }
+}
