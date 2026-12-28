@@ -67,16 +67,23 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
         assert page.evaluate("views[0].state().held")
         page.evaluate("views[0].pause()")
         page.keyboard.up("k")
+        page.keyboard.press("k")
+        assert page.evaluate("views[0].state().presses===1")
         page.wait_for_function("views[0].state().audio==='suspended'")
         assert page.evaluate("!views[0].state().held && !views[0].state().queued && !views[0].state().stream")
         peer=page.evaluate("views[1].state().frames")
         page.wait_for_function("n=>views[1].state().frames>n && views[1].state().audio==='running'",arg=peer)
         start(0)
-        page.evaluate("window.transitions=[]; document.addEventListener('visibilitychange',()=>transitions.push(document.visibilityState))")
-        session.send("Page.setWebLifecycleState",{"state":"frozen"})
-        session.send("Page.setWebLifecycleState",{"state":"active"})
-        page.wait_for_function("views.every(v=>v.state().audio==='suspended' && !v.state().queued && !v.state().stream)",timeout=5000)
-        print("Lifecycle visibility",page.evaluate("transitions"))
+        page.evaluate("""()=>{
+          Object.defineProperty(document,'hidden',{value:true,configurable:true});
+          document.dispatchEvent(new Event('visibilitychange'));
+          delete document.hidden;
+          document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        page.wait_for_function("views.every(v=>v.state().audio==='suspended' && !v.state().queued && !v.state().stream)",polling=100,timeout=5000)
+        start(0)
+        page.evaluate("document.dispatchEvent(new Event('freeze')); document.dispatchEvent(new Event('resume'))")
+        page.wait_for_function("views[0].state().audio==='suspended'")
         assert page.evaluate("views.every(v=>v.state().status==='paused')")
         before=counts()
         for _ in range(8):

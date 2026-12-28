@@ -34,6 +34,7 @@ export function cooperate(api,canvas,config,notify,open=openStream) {
       if(id!==ticket || signal.aborted) return;
       frame=null;
       if(view.suspended()) return pause("background");
+      if(view.state().full) return pause("Input log full");
       const beat=view.beat(epoch);
       if(beat!==last && draw()) {
         frames++;

@@ -120,3 +120,10 @@ pauses a view on SDL focus loss and resets the queue only when the last
 active view pauses. Background broadcasts reach both windows. Synthetic
 events and dummy video/audio exercise 16 transitions and stale frame
 checks. No physical output or audible latency is measured.
+
+The installed Chromium probe uses real keyboard events and AudioWorklet
+streams, synthetic visibility and freeze/resume notifications, and a
+delayed test stream for the startup race. Eight audio resumes returned
+the page listener count to its baseline of 87 after collection. The
+probe also invokes an obsolete animation callback after another resume.
+This does not exercise OS background throttling or mobile suspension.
