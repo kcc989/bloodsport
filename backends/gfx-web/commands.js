@@ -8,7 +8,7 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
   if (!slots) throw Error("No command table");
   new Uint8Array(app.memory.buffer,slots,2048).fill(0);
   const resources=new Map(), shaders=[...sources];
-  let closed=false,reading=false,checking=false;
+  let closed=false,reading=false,checking=false,compilations=null;
   const capabilities=Object.freeze({bc1:device.features.has("texture-compression-bc"),
     timestamps:device.features.has("timestamp-query"),firstInstance:device.features.has("indirect-first-instance")});
   function drop(id) {
@@ -85,13 +85,17 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
             break;
           }
           case 4: case 5: {
-            const module=device.createShaderModule({label,code:shaders[a]});
+            const module=device.createShaderModule({label:label+" shader "+a,code:shaders[a]});
+            if (compilations) compilations.push(module.getCompilationInfo().then(info=>
+              Array.from(info.messages,m=>({command:i,resource:id,shader:a,type:m.type,
+                line:m.lineNum,column:m.linePos,offset:m.offset,length:m.length,message:m.message})),
+              error=>[{command:i,resource:id,shader:a,type:"error",message:error.message}]));
             dynamic=code===5 && (e&32) ? [f?16*(f&65535):16,16*(f>>>16)].filter(Boolean) : null;
             const layout=dynamic ? device.createPipelineLayout({bindGroupLayouts:[
               device.createBindGroupLayout({entries:dynamic.map((minBindingSize,binding)=>({binding,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,
                 buffer:{type:"uniform",hasDynamicOffset:true,minBindingSize}}))})]}) : "auto";
             const color={format:e&8?"rgba8unorm":format,blend:e&4?{
-              color:{srcFactor:"src-alpha",dstFactor:"one-minus-src-alpha"},
+              color:{srcFactor:e&4096?"one":"src-alpha",dstFactor:"one-minus-src-alpha"},
               alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha"}}:undefined};
             const stencil=e&384?{compare:e&128?"always":"equal",passOp:e&128?"replace":"keep"}:undefined;
             object=code===4 ? device.createComputePipeline({label,layout:"auto",compute:{module,entryPoint:"cs"}}) :
@@ -100,7 +104,7 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
                   (lanes,i)=>({format:lanes===1?"float32":"float32x"+lanes,offset:i*c*4,shaderLocation:i}))}]:[]},
                 primitive:{cullMode:e&2?"back":"none"},
                 multisample:{count:e&64?4:1},
-                depthStencil:e&1?{format:stencil?"depth24plus-stencil8":depthFormats[e>>>10],
+                depthStencil:e&1?{format:stencil?"depth24plus-stencil8":depthFormats[(e>>>10)&3],
                   stencilFront:stencil,stencilBack:stencil,stencilWriteMask:e&128?255:0,
                   depthWriteEnabled:true,depthCompare:"less"}:undefined,
                 fragment:e&512?undefined:{module,entryPoint:"fs",targets:e&16?[color,color]:[color]}});
@@ -213,16 +217,20 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
     const scopes=["internal","out-of-memory","validation"];
     for (const name of scopes) device.pushErrorScope(name);
     let ok=false,failure;
+    const pending=[];
+    compilations=pending;
     try {ok=submit(...args);} catch (error) {failure=error;}
+    compilations=null;
     checking=true;
     try {
       const errors=await Promise.all(scopes.map(()=>device.popErrorScope()));
-      const error=failure || errors.find(Boolean);
+      const diagnostics=(await Promise.all(pending)).flat();
+      const error=failure || errors.find(Boolean) || diagnostics.find(d=>d.type==="error");
       if (error) {
         close();
-        return {ok:false,stage:"device",message:error.message};
+        return {ok:false,stage:"device",message:error.message,diagnostics};
       }
-      return ok?{ok:true}:{ok:false,stage:"preflight",message:"Invalid batch, unsupported format or insufficient query range"};
+      return ok?{ok:true,diagnostics}:{ok:false,stage:"preflight",message:"Invalid batch, unsupported format or insufficient query range"};
     } catch (error) {
       close();
       return {ok:false,stage:"scope",message:error.message};

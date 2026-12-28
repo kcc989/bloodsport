@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Silk</title>
+<link rel="icon" href="data:,">
+<style>
+body{background:#081520;color:#fbe6c7;font:14px system-ui;margin:0}
+main{width:min(512px,96vw);margin:14px auto}
+header,footer,nav{display:flex;gap:10px;align-items:center}
+header{height:56px}nav,footer{margin-top:12px}h1{font:italic 36px Georgia;margin:0 auto 0 0}
+button{color:inherit;background:none;border:1px solid #51868f;border-radius:6px;padding:6px 12px}
+button[aria-pressed=true]{background:#204b59}input{flex:1;accent-color:#ffbb76}
+canvas{width:100%;display:block;cursor:crosshair}output{font:13px monospace;color:#ffbe89}
+</style>
+<main>
+<header><h1>Silk</h1><output>Loading</output><button id="save">Records</button></header>
+<canvas width="512" height="320" aria-label="Move the emitter and lamp"></canvas>
+<footer><button id="play">Play</button><input id="time" type="range" min="0" max="3000" value="1100" aria-label="Milliseconds"><button id="reset">Reset</button></footer>
+<nav><button data-flag="1">Emitter</button><button data-flag="2">Trails</button><button data-flag="4">Decal</button><button data-flag="8">Shadows</button></nav>
+</main>
+<script type="module" src="silk.js"></script>

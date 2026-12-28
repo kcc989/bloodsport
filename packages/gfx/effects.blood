@@ -1,0 +1,75 @@
+namespace gfx
+
+/// One 128-lane stable compaction group. Split larger streams in draw order.
+pub const PARTICLE_BATCH: u32 = 128
+pub struct ParticleView { pub width:u32, pub height:u32, pub streak_s:f32 = 0.0 }
+
+/// First four words are a uniform. The remaining prefix is a storage upload.
+/// The caller controls the sample time, destination capacity and upload budget.
+pub fn pack_particles(mut dst:[u32],view:ParticleView,src:[ParticleInst],budget:u32) -> bool {
+    if src.len>PARTICLE_BATCH.to_u64() || view.width==0 || view.height==0 ||
+        view.width>8192 || view.height>8192 || !(view.streak_s>=0.0 && view.streak_s<=60.0) { return false }
+    let words=4+16*src.len
+    if dst.len<words || budget.to_u64()<words*4 { return false }
+    dst[0]=view.width.to_f32().to_bits()
+    dst[1]=view.height.to_f32().to_bits()
+    dst[2]=view.streak_s.to_bits()
+    dst[3]=src.len.to_u32()
+    for i in 0..src.len {
+        let p=src[i]
+        let start=4+16*i
+        let pos=std.simd.f32x4.to_array(p.position_size)
+        let vel=std.simd.f32x4.to_array(p.velocity_rotation)
+        let rgba=std.simd.f32x4.to_array(p.rgba)
+        for j in 0..4 {
+            dst[start+j]=pos[j].to_bits()
+            dst[start+4+j]=vel[j].to_bits()
+            dst[start+8+j]=rgba[j].to_bits()
+        }
+        dst[start+12]=(p.index&0xffffffff).to_u32()
+        dst[start+13]=(p.index>>32u64).to_u32()
+        dst[start+14]=p.age_s.to_bits()
+        dst[start+15]=p.life_s.to_bits()
+    }
+    true
+}
+
+/// A rectangular texture projected onto the application's 2D receiver plane.
+pub struct Decal {
+    pub center:[f32;2]
+    pub size:[f32;2]
+    pub radians:f32 = 0.0
+    pub opacity:f32 = 1.0
+}
+pub fn pack_decal(mut dst:[u32],d:Decal) -> bool {
+    if dst.len<8 || !(d.opacity>=0.0 && d.opacity<=1.0) ||
+        !std.f32.is_finite(d.radians) { return false }
+    for i in 0..2 {
+        if !std.f32.is_finite(d.center[i]) || !(d.size[i]>=0.0001 && d.size[i]<=1.0e7) { return false }
+    }
+    for i in 0..2 {
+        dst[i]=d.center[i].to_bits()
+        dst[i+2]=(1.0f32/d.size[i]).to_bits()
+    }
+    dst[4]=std.f32.cos(d.radians).to_bits()
+    dst[5]=std.f32.sin(d.radians).to_bits()
+    dst[6]=d.opacity.to_bits()
+    dst[7]=0
+    true
+}
+
+test "particle upload bounds, high birth bits and decal parameters" {
+    let data=[42u32;20]
+    let p=ParticleInst.zero()
+    p.index=0x12345678abcdef00
+    let view=ParticleView {width:8,height:4}
+    assert !pack_particles(mut data,view,[p],79) && data[0]==42
+    assert !pack_particles(mut data,view,[p;129],9000) && data[0]==42
+    assert pack_particles(mut data,view,[p],80)
+    assert data[3]==1 && data[16]==0xabcdef00 && data[17]==0x12345678
+    assert pack_particles(mut data,view,[],16) && data[3]==0
+    let decal=Decal {center:[2.0,4.0],size:[8.0,16.0]}
+    assert pack_decal(mut data,decal) && data[2]==0.125f32.to_bits()
+    decal.opacity=std.f32.NAN
+    assert !pack_decal(mut data,decal) && data[6]==1.0f32.to_bits()
+}

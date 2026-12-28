@@ -5,6 +5,30 @@
   "notices": ["vendor/bloodshot/LICENSE", "vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
   "components": [
     {
+      "path": "src/sim/particles/system.blood",
+      "sha256": "b0f33c26e7fef9a74b59e86b95b547daf8a594f84baa55b00d8560fdb1b3d665",
+      "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
+      "method": "Hash-checked extraction into gfx/particles.blood. Preserve deterministic windows, sampling, ballistic drag and capacity. Omit UI and external forces."
+    },
+    {
+      "path": "src/sim/particles/particles_tests.blood",
+      "sha256": "c269548fec773e76a5346a473518256f4c735f189cf33f4164a6613bb24f50b4",
+      "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
+      "method": "Adapt the first eleven stateless particle tests with integer nanosecond conversions in place of film clock helpers."
+    },
+    {
+      "path": "src/core/luma.blood",
+      "sha256": "7c8a8bbcd49216eb848d99e4fa1c2c5b53af3cf29deaa0afddcc1217dee0df66",
+      "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
+      "method": "Extract linear-light mix_color with the independent ParticleColor record."
+    },
+    {
+      "path": "src/mac/shaders/particle.metal.inc",
+      "sha256": "19a6e7d41129c41ba775c5a67ae67f413a89ac9ba49146c8ee122ff5da264ab6",
+      "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
+      "method": "Adapt the velocity axis and antialias coverage to premultiplied WGSL capsule streaks. Stable workgroup compaction and planar decals are original."
+    },
+    {
       "path": "src/shading/stamps/shader_registry.blood",
       "sha256": "326e933025c9c51e3f56636d392d5232423056906ff5cbeb22924df4e9434b34",
       "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
@@ -56,6 +80,8 @@
       "scope": "Native Linux SwiftShader software Vulkan, wgpu-native 29.0.1.1. CPU planning and encode through submit, device timestamps for two compute passes and one render pass. Readback outside measured passes.",
       "proof": "Six independent CPU reference images and argument blocks matched native and Chromium across BC1 and RGBA. Four llvmpipe SDL states matched exactly."
     },
+    "silk": "Eight Chromium SwiftShader captures and visible streams matched wgpu-native SwiftShader. Includes WASM emitter evaluation, packing and preflight at 1100 to 7490 ms, no GPU work.",
+    "silk_batch_mean_ns_per_frame": {"p50":10649.719,"p95":19228.555,"p99":41777.428},
     "canopy": "15 SwiftShader visible states and downloads matched native. Three depth formats, five states each. Mesa llvmpipe SDL keyboard test had maximum channel difference 1 across four states. Planning times below include validation, no GPU work.",
     "canopy_15_draws_batch_mean_ns_per_frame": {"p50":985.856,"p95":1747.644,"p99":3668.177},
     "canopy_15_instances_batch_mean_ns_per_frame": {"p50":290.458,"p95":615.016,"p99":1412.528},

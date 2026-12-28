@@ -50,7 +50,8 @@ pub fn finish_at(width:u32,height:u32) -> Command {
 
 priv fn layout_ok(p:Command) -> bool {
     let a=p.args
-    let format=a[4]>>10u32
+    if a[4]>=8192 || ((a[4]&4096)!=0 && (a[4]&4)==0) { return false }
+    let format=(a[4]>>10u32)&3
     if format>2 || (format!=0 && (a[4]&385)!=1) || (a[4]&384)==384 { return false }
     if (a[4]&512)!=0 && (a[4]&477)!=9 { return false }
     if ((a[4]&64)!=0 && ((a[4]&24)!=8 || ((a[4]&1)!=0 && (a[4]&384)==0))) ||

@@ -3,6 +3,7 @@
 #include <webgpu/wgpu.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 typedef uint32_t (*GfxStream)(gfx_Command *,size_t,const gfx_Command *,size_t,const uint8_t *,size_t,uint32_t);
@@ -118,15 +119,20 @@ static inline WGPURenderPassEncoder gfx_begin_render(GfxCommands *ctx,WGPUComman
   return wgpuCommandEncoderBeginRenderPass(enc,&d);
 }
 
-static inline bool gfx_make_pipeline(GfxCommands *ctx,GfxObject *obj,WGPUStringView code,bool compute,const uint32_t *a) {
+static inline bool gfx_make_pipeline(GfxCommands *ctx,GfxObject *obj,WGPUStringView code,bool compute,const uint32_t *a,uint32_t id) {
+  char label[64];
+  snprintf(label,sizeof label,"gfx %u shader %u",id,a[0]);
+  WGPUStringView name={label,strlen(label)};
   WGPUShaderSourceWGSL source=WGPU_SHADER_SOURCE_WGSL_INIT;
   source.code=code;
   WGPUShaderModuleDescriptor md=WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+  md.label=name;
   md.nextInChain=&source.chain;
   WGPUShaderModule module=wgpuDeviceCreateShaderModule(ctx->device,&md);
   if (!module) return false;
   if (compute) {
     WGPUComputePipelineDescriptor d=WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
+    d.label=name;
     d.compute.module=module;
     d.compute.entryPoint=(WGPUStringView){"cs",2};
     obj->compute=wgpuDeviceCreateComputePipeline(ctx->device,&d);
@@ -138,6 +144,7 @@ static inline bool gfx_make_pipeline(GfxCommands *ctx,GfxObject *obj,WGPUStringV
     frag.entryPoint=(WGPUStringView){"fs",2};
     frag.targetCount=(a[4]&16)?2:1;
     WGPURenderPipelineDescriptor d=WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    d.label=name;
     d.vertex.module=module;
     d.vertex.entryPoint=(WGPUStringView){"vs",2};
     WGPUVertexAttribute attrs[2]={WGPU_VERTEX_ATTRIBUTE_INIT,WGPU_VERTEX_ATTRIBUTE_INIT};
@@ -156,7 +163,7 @@ static inline bool gfx_make_pipeline(GfxCommands *ctx,GfxObject *obj,WGPUStringV
       d.vertex.buffers=&layout;
     }
     WGPUDepthStencilState depth=WGPU_DEPTH_STENCIL_STATE_INIT;
-    depth.format=gfx_depth_format(a[4]>>10);
+    depth.format=gfx_depth_format((a[4]>>10)&3);
     depth.depthWriteEnabled=WGPUOptionalBool_True;
     depth.depthCompare=WGPUCompareFunction_Less;
     if (a[4]&384) {
@@ -171,7 +178,7 @@ static inline bool gfx_make_pipeline(GfxCommands *ctx,GfxObject *obj,WGPUStringV
     if (a[4]&1) d.depthStencil=&depth;
     if (a[4]&2) d.primitive.cullMode=WGPUCullMode_Back;
     WGPUBlendState blend=WGPU_BLEND_STATE_INIT;
-    blend.color.srcFactor=WGPUBlendFactor_SrcAlpha;
+    blend.color.srcFactor=(a[4]&4096)?WGPUBlendFactor_One:WGPUBlendFactor_SrcAlpha;
     blend.alpha.srcFactor=WGPUBlendFactor_One;
     blend.color.dstFactor=blend.alpha.dstFactor=WGPUBlendFactor_OneMinusSrcAlpha;
     if (a[4]&4) color.blend=&blend;
@@ -322,7 +329,7 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
         break;
       }
       case 4: case 5:
-        if (!gfx_make_pipeline(ctx,obj,shaders[a[0]],code==4,a)) goto fail;
+        if (!gfx_make_pipeline(ctx,obj,shaders[a[0]],code==4,a,ops[i].id)) goto fail;
         break;
       case 6:
         if (!gfx_make_group(ctx,obj,a)) goto fail;

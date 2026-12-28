@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 root=$PWD
+python3 packages/gfx/extract_particles.py | cmp - packages/gfx/particles.blood
 demo=examples/draw/field
 out=$root/target/field
 export PATH="$root/.tools/blood:$PATH"
@@ -15,4 +16,4 @@ echo 'Workspace {toolchain:"0.0.25",members:["gfx","field"]}' >"$stage/workspace
 (cd "$stage" && blood check && blood test &&
  blood build field --target wasm32-unknown-unknown --emit cdylib -o "$out/web/field.wasm" &&
  blood build field --emit cdylib --emit-header "$out/field.h" -o "$out/libfield.so")
-cp "$demo"/{*.wgsl,index.html,app.js,tiles.html,tiles.js,graph.html,graph.js,press.html,press.js,canopy.html,canopy.js,aperture.html,aperture.js} packages/gfx/shadow.wgsl backends/gfx-web/{commands,readback}.js "$out/web/"
+cp "$demo"/{*.wgsl,index.html,app.js,tiles.html,tiles.js,graph.html,graph.js,press.html,press.js,canopy.html,canopy.js,aperture.html,aperture.js,silk.html,silk.js} packages/gfx/{shadow,particles,decal}.wgsl backends/gfx-web/{commands,readback}.js "$out/web/"
