@@ -52,6 +52,14 @@ static inline bool lit_readback_allowed(LitBudget limits, uint32_t w, uint32_t h
   return w && h && (uint64_t)w*h <= limits.readback/4;
 }
 
+// Split recording allows profiling or reusing a completed pose. Upload and
+// submit before overwriting the slot. The caller owns ordering between stages.
+typedef struct { uint32_t instances, strips; bool shadows; uint32_t parts, ends[8];
+  // Optional shared-vertex index LOD. The first fine_instances use the
+  // prefix, the remainder use the suffix in both camera and shadow passes.
+  uint32_t fine_indices, fine_instances;
+} LitDraw;
+
 // Owns GPU resources. Caller borrows the output attachment and decides when
 // to finish and submit the encoder. The ABI is packages/gfx/lit.blood.
 typedef struct {
@@ -66,6 +74,9 @@ typedef struct {
   uint32_t targets;
   uint32_t joints;
   WGPUTextureView shadow, depth, atlas, normal, metallic_roughness, emissive;
+  LitDraw retained;
+  bool can_redraw;
+  WGPUQueue upload_queue; // borrowed with owner
   WGPUDevice owner; // borrowed for the lifetime of the pass
   size_t initial_bytes, frame_bytes, frame_limit;
   WGPUBuffer constants, vertices, indices;
@@ -109,6 +120,7 @@ static inline bool lit_resize(LitPass *p,WGPUDevice device,uint32_t width,uint32
   if (!next) return false;
   wgpuTextureViewRelease(p->depth);
   p->depth=next;
+  p->can_redraw=false;
   return true;
 }
 
@@ -377,6 +389,7 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
     p.emissive=lit_map_upload(device,queue,maps[2],WGPUTextureFormat_RGBA8UnormSrgb);
   }
   p.owner=device;
+  p.upload_queue=queue;
   p.initial_bytes = initial;
   p.frame_limit = limits.frame;
   if ((!atlas.normal || (p.normal && p.metallic_roughness && p.emissive)) && p.sampler && p.atlas && p.shadow && p.depth && p.sun && p.color && p.vertices && p.constants && p.indices) {
@@ -415,14 +428,6 @@ static inline LitPass lit_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFo
       receivers, shadow_size, bind, bind_bytes, joints, (LitAtlas){&white,1,1,4},
       (LitBudget){SIZE_MAX,SIZE_MAX,0});
 }
-
-// Split recording allows profiling or reusing a completed pose. Upload and
-// submit before overwriting the slot. The caller owns ordering between stages.
-typedef struct { uint32_t instances, strips; bool shadows; uint32_t parts, ends[8];
-  // Optional shared-vertex index LOD. The first fine_instances use the
-  // prefix, the remainder use the suffix in both camera and shadow passes.
-  uint32_t fine_indices, fine_instances;
-} LitDraw;
 
 static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const void *constants, size_t bytes,
                        const void *vertices, size_t vertex_bytes,
@@ -474,6 +479,7 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
   pending.instances=n;
   pending.strips=strips;
   pending.shadows=layout[2]!=0;
+  p->can_redraw=false;
   *draw=pending;
   p->frame_bytes = cost;
   wgpuQueueWriteBuffer(queue, p->constants, 0, constants, bytes);
@@ -506,6 +512,7 @@ static inline bool lit_frame_range(const LitPass *p, LitDraw draw, uint64_t budg
 static bool lit_deform(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw) {
   uint32_t n = draw.instances;
   if (!p->surface || n > p->capacity) return false;
+  p->can_redraw=false;
   if (n && p->skin) {
     WGPUComputePassDescriptor desc = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
     WGPUPassTimestampWrites ts = WGPU_PASS_TIMESTAMP_WRITES_INIT;
@@ -532,6 +539,7 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
     if (p->normal || !draw.fine_indices || draw.fine_indices>=p->count ||
         draw.fine_indices%3 || draw.fine_instances>n) return false;
   }
+  if (shadow) p->can_redraw=false;
   if (shadow && (!n || !draw.shadows)) return true;
   if (p->normal) {
     if (!draw.parts || draw.parts>8 || draw.ends[draw.parts-1]!=p->count) return false;
@@ -588,14 +596,39 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
   return true;
 }
 
+// Call after upload, then submit this encoder before any subsequent queue
+// write to the slot. A discarded encoder must be followed by a full record.
+static inline bool lit_record(LitPass *p,WGPUCommandEncoder enc,LitDraw draw,WGPUTextureView target) {
+  if (!p || !enc || !target || !lit_deform(p,enc,draw) ||
+      !lit_draw(p,enc,draw,true,NULL) || !lit_draw(p,enc,draw,false,target)) return false;
+  p->retained=draw;
+  p->can_redraw=true;
+  return true;
+}
+
+// Reuse the last recorded geometry, materials and shadow map. The application
+// guarantees the camera move preserves visibility, LOD and transparency order.
+static inline bool lit_redraw(LitPass *p,WGPUQueue queue,WGPUCommandEncoder enc,WGPUTextureView target,
+                              const void *camera,size_t bytes) {
+  if (!p || !p->can_redraw || !queue || queue!=p->upload_queue || !enc || !target ||
+      !camera || bytes!=64 || bytes>p->frame_limit) return false;
+  float v[16];
+  memcpy(v,camera,sizeof v);
+  for (unsigned i=0;i<16;i++) if (!isfinite(v[i])) return false;
+  if (v[11]<=0 || v[15]<=v[11]) return false;
+  if (!lit_draw(p,enc,p->retained,false,target)) return false;
+  wgpuQueueWriteBuffer(queue,p->constants,0,camera,bytes);
+  p->frame_bytes=bytes;
+  return true;
+}
+
 static bool lit_encode(LitPass *p, WGPUQueue queue, WGPUCommandEncoder encoder,
                        WGPUTextureView target, const void *constants, size_t bytes,
                        const void *vertices, size_t vertex_bytes,
                        const void *palette, size_t palette_bytes) {
   LitDraw draw;
   return target && lit_upload(p, queue, &draw, constants, bytes, vertices, vertex_bytes, palette, palette_bytes)
-      && lit_deform(p, encoder, draw) && lit_draw(p, encoder, draw, true, NULL)
-      && lit_draw(p, encoder, draw, false, target);
+      && lit_record(p,encoder,draw,target);
 }
 
 // Application-owned fixed slots. A revision identifies the mesh, material,

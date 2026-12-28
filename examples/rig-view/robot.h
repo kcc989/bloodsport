@@ -161,8 +161,7 @@ static bool encode(LitPass *pass, Capture c, WGPUCommandEncoder enc, WGPUTexture
     LitDraw draw;
     return lit_upload_morph(pass,c.queue,&draw,paint ? (void *)&surface_packet : (const void *)view,paint ? 448 : sizeof(*view),vertices,64,joints,
              view->instances*nj*48ull,weights,view->instances*2) &&
-           lit_deform(pass,enc,draw) && lit_draw(pass,enc,draw,true,NULL) &&
-           lit_draw(pass,enc,draw,false,output);
+           lit_record(pass,enc,draw,output);
   }
   return lit_encode(pass, c.queue, enc, output, studio ? (void *)&lights : (void *)view,
       studio ? light_bytes : sizeof(*view), vertices,

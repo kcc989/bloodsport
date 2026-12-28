@@ -27,4 +27,4 @@ fi
 cd "$root"
 python3 examples/rig-view/fixture.py > "$out/web/robot.glb"
 python3 examples/skin/fixture.py "$out/web/shell.glb"
-cp examples/rig-view/{index.html,app.js,compact.html,compact.js} backends/gfx-web/lit.{js,wgsl} vendor/bloodshot/{LICENSE,THIRD-PARTY-NOTICES.md} "$out/web/"
+cp examples/rig-view/{index.html,app.js,compact.html,compact.js,dense.js} backends/gfx-web/lit.{js,wgsl} vendor/bloodshot/{LICENSE,THIRD-PARTY-NOTICES.md} "$out/web/"

@@ -22,7 +22,7 @@ pub fn compact(poses:[Pose],curves:[f32],phases:[gfx.Sphere],mut spheres:[gfx.Sp
     mut ids:[u32],mut joints:[gfx.Joint],mut weights:[f32],mut view:[gfx.LitView],
     count:u32,nearby:u32,tick:u32,enable:u32) -> u32 {
     let n=count.to_u64()
-    if (count!=50 && count!=200 && count!=1000) || enable>2 || nearby>count || nearby>50 || poses.len!=120*41 ||
+    if (count!=50 && count!=200 && count!=1000) || enable>2 || nearby>count || poses.len!=120*41 ||
         curves.len!=240 || phases.len!=120 || spheres.len<n || ids.len<n ||
         joints.len<n*41 || weights.len<n*2 || view.len==0 { return 0 }
     let center=bloodshot.v3(0.0,0.21,0.0)
@@ -34,13 +34,18 @@ pub fn compact(poses:[Pose],curves:[f32],phases:[gfx.Sphere],mut spheres:[gfx.Sp
         forward:[f.x,f.y,f.z,0.1],eye:[eye.x,eye.y,eye.z,30.0]}
     view[0]=gfx.LitView {camera,sun:[-0.6,1.0,0.55,4.0],focus:[0.0,0.21,0.0,0.0],
         stride:3716,instances:count,shadows:1,joints:41}
-    let size=0.21f32
+    let columns=if nearby>200 { 40u64 } else if nearby>50 { 20u64 } else { 10u64 }
+    let rows=(nearby.to_u64()+columns-1)/columns
+    let size=if nearby<=50 { 0.21f32 } else { 2.1f32/columns.to_f32() }
     for i in 0..n {
         // Interleave offscreen rows. First extra row is a shadow-only candidate.
         let slot=(i*37)%n
         let phase=(tick.to_u64()+i*17)%120
-        let origin=if slot<nearby.to_u64() {
+        let origin=if slot<nearby.to_u64() && nearby<=50 {
             bloodshot.v3(((slot%10).to_f32()-4.5)*0.46,0.0,((slot/10).to_f32()-2.0)*0.55)
+        } else if slot<nearby.to_u64() {
+            bloodshot.v3(((slot%columns).to_f32()-(columns-1).to_f32()*0.5)*2.2*size,0.0,
+                ((slot/columns).to_f32()-(rows-1).to_f32()*0.5)*2.6*size)
         } else if slot==nearby.to_u64() && nearby!=0 {
             bloodshot.v3(-1.5,3.1,0.5)
         } else {

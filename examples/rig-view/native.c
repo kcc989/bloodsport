@@ -38,9 +38,11 @@ static void profile(Capture c, LitPass *pass, unsigned n) {
 
 #include "timer.h"
 #include "compact.h"
+#include "dense.h"
 
 int main(int argc, char **argv) {
   if (argc==2 && !strcmp(argv[1],"--compact")) { load_rig(); return compact_bench(); }
+  if (argc==2 && !strcmp(argv[1],"--dense")) { load_rig(); return dense_bench(); }
   if (argc==2 && !strcmp(argv[1],"--dynamic")) { load_rig(); return dynamic_bench(); }
   bool bench = argc == 2 && !strcmp(argv[1], "--bench");
   bool stream = argc == 2 && !strcmp(argv[1], "--stream");
@@ -209,6 +211,15 @@ int main(int argc, char **argv) {
         } else snprintf(path, sizeof path, "%s/rig-%u-%u.rgba", prefix, n, step);
         FILE *image = fopen(path, "wb");
         CHECK(image && fwrite(pixels, 1, W*H*4, image) == W*H*4 && fclose(image) == 0);
+        if (!stream && (paint || studio) && n==1 && step==2) {
+          // Preserve the complete range list and translucent strip order.
+          static unsigned char original[W*H*4];
+          memcpy(original,pixels,sizeof original);
+          wgpuBufferUnmap(c.readback);
+          WGPUCommandEncoder again=wgpuDeviceCreateCommandEncoder(c.device,NULL);
+          CHECK(lit_redraw(pass,c.queue,again,c.view,&constants.camera,64));
+          CHECK(!memcmp(original,capture_read(c,again),sizeof original));
+        }
         wgpuBufferUnmap(c.readback);
       }
     }

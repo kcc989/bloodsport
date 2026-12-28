@@ -162,10 +162,23 @@ function session() {
       } catch (error) { label.textContent=error.message; }
     },options);
     status();
+    let pausedFrame=null, probeRedraw=false;
     function pump(ms) {
       try {
         if (playing) tick = Math.floor(ms * 0.06) % frames;
         const w = canvas.clientWidth, h = canvas.clientHeight, n = (gpu ? 0 : nv * count) + 4;
+        // The scene is deterministic while paused. No GPU work is needed
+        // until an input, material, camera or viewport changes.
+        const key=playing?null:[w,h,tick,count,x,pan,shadows,flags].join("/");
+        if (key!==null && pausedFrame===key) {
+          if (probeRedraw) {
+            target.redraw(new Uint8Array(app.memory.buffer,view,64));
+            probeRedraw=false;
+          }
+          request=requestAnimationFrame(pump);
+          return;
+        }
+        pausedFrame=null;
         const args = [bind, nv, poses, frames*nj, vertices, n, view, 1, joints, gpu ? 50*nj : 1, tick, count, w, h, x, shadows, gpu, pan];
         if (morph ? app.rig_morph_batch(...args,curves,240,weights,100) : app.rig_batch(...args)) {
           const bytes = paint ? app.rig_finish(view,1,lighting,1,flags) : studio ? app.rig_lights(view,1,lighting,1,tick,flags) : 112;
@@ -176,6 +189,10 @@ function session() {
             new Uint8Array(mem, vertices, ((gpu ? 0 : visible*nv)+4)*16),
             gpu ? new Uint8Array(mem, joints, visible*nj*48) : null,
             morph ? new Float32Array(mem,weights,visible*2) : null);
+          if (w && h) {
+            pausedFrame=key;
+            probeRedraw=key!==null && params.has("probe");
+          }
         } else if (w && h) throw Error("Skinning failed");
         request = requestAnimationFrame(pump);
       } catch (error) { close(error); }

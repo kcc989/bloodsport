@@ -212,6 +212,36 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       {binding:7, resource:sampler}, ...(normal ? [
         {binding:10,resource:lease.detail.createView()}, {binding:11,resource:lease.mr.createView()},
         {binding:12,resource:lease.glow.createView()}] : [])]});
+  function render(encoder,shadows,{n,ends,lod,strips}) {
+    const pass = encoder.beginRenderPass({
+      colorAttachments: shadows ? [] : [{view: context.getCurrentTexture().createView(),
+        loadOp: "clear", storeOp: "store", clearValue: [0.05, 0.085, 0.15, 1]}],
+      depthStencilAttachment: {view: shadows ? lightView : depth.createView(),
+        depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: shadows ? "store" : "discard"},
+    });
+    pass.setPipeline(shadows ? sun : color);
+    pass.setBindGroup(0, shadows ? caster : surface);
+    pass.setIndexBuffer(index, "uint32");
+    if (n && lod) {
+      const {fineIndices,fineInstances}=lod;
+      if (fineInstances) pass.drawIndexed(fineIndices,fineInstances);
+      if (fineInstances<n) pass.drawIndexed(casterCount-fineIndices,n-fineInstances,fineIndices,0,fineInstances);
+    } else if (n && !shadows && normal) {
+      let first=0;
+      for(let i=0;i<ends.length;i++) {
+        pass.drawIndexed(ends[i]-first,n,first,0,i*n);
+        first=ends[i];
+      }
+    } else if (n) pass.drawIndexed(casterCount, n);
+    if (!shadows && tail) pass.drawIndexed(tail, 1, casterCount, stride * (n - 1));
+    if (!shadows && strips) {
+      pass.setPipeline(translucent);
+      pass.setBindGroup(0, particles);
+      pass.draw(6, strips);
+    }
+    pass.end();
+  }
+  let retained=null;
   let depth, closed = false, reading = false, active = 0;
   return {
     initialBytes: lease.hit ? 0 : cost,
@@ -267,6 +297,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
         depth?.destroy();
         depth=next;
       }
+      retained=null;
       device.queue.writeBuffer(view, 0, constants);
       // CPU frame stream = active LitVertex rows, receiver rows, then
       // normal/padding and tangent/handedness float4 pairs. The shader
@@ -287,38 +318,29 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
         pass.dispatchWorkgroups(Math.ceil(n * stride / 64));
         pass.end();
       }
-      for (const shadows of [true, false]) {
-        if (shadows && (!n || !header.getUint32(104, true))) continue;
-        const pass = encoder.beginRenderPass({
-          colorAttachments: shadows ? [] : [{view: context.getCurrentTexture().createView(),
-            loadOp: "clear", storeOp: "store", clearValue: [0.05, 0.085, 0.15, 1]}],
-          depthStencilAttachment: {view: shadows ? lightView : depth.createView(),
-            depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: shadows ? "store" : "discard"},
-        });
-        pass.setPipeline(shadows ? sun : color);
-        pass.setBindGroup(0, shadows ? caster : surface);
-        pass.setIndexBuffer(index, "uint32");
-        if (n && lod) {
-          const {fineIndices,fineInstances}=lod;
-          if (fineInstances) pass.drawIndexed(fineIndices,fineInstances);
-          if (fineInstances<n) pass.drawIndexed(casterCount-fineIndices,n-fineInstances,fineIndices,0,fineInstances);
-        } else if (n && !shadows && normal) {
-          let first=0;
-          for(let i=0;i<ends.length;i++) {
-            pass.drawIndexed(ends[i]-first,n,first,0,i*n);
-            first=ends[i];
-          }
-        } else if (n) pass.drawIndexed(casterCount, n);
-        if (!shadows && tail) pass.drawIndexed(tail, 1, casterCount, stride * (n - 1));
-        if (!shadows && strips) {
-          pass.setPipeline(translucent);
-          pass.setBindGroup(0, particles);
-          pass.draw(6, strips);
-        }
-        pass.end();
-      }
+      const packet={n,ends,strips,lod:lod && {fineIndices:lod.fineIndices,fineInstances:lod.fineInstances}};
+      if (n && header.getUint32(104,true)) render(encoder,true,packet);
+      render(encoder,false,packet);
       device.queue.submit([encoder.finish()]);
+      retained=packet;
       active = n*stride;
+      return true;
+    },
+    // Camera-only submission. Caller ensures the same list, draw order,
+    // pose, light projection, material table and output size remain valid.
+    redraw(camera) {
+      if (closed || !retained || canvas.width!==depth.width || canvas.height!==depth.height)
+        throw Error("No retained frame at this size");
+      if (!(camera instanceof Uint8Array) || camera.length!==64 || frameLimit<64)
+        throw RangeError("Expected 64 camera bytes");
+      const data=new DataView(camera.buffer,camera.byteOffset,64);
+      for(let i=0;i<64;i+=4) if (!Number.isFinite(data.getFloat32(i,true))) throw RangeError("Invalid camera");
+      if (data.getFloat32(44,true)<=0 || data.getFloat32(60,true)<=data.getFloat32(44,true))
+        throw RangeError("Invalid camera clip range");
+      const encoder=device.createCommandEncoder();
+      render(encoder,false,retained);
+      device.queue.writeBuffer(view,0,camera);
+      device.queue.submit([encoder.finish()]);
       return true;
     },
     // Snapshot the last submitted instance prefix. Queue the copy before
@@ -345,6 +367,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
     close() {
       if (closed) return;
       closed = true;
+      retained=null;
       context.unconfigure();
       depth?.destroy();
       lease.release();
