@@ -23,5 +23,5 @@ host="$sdk/backends/platform-native"
 mkdir public
 cp "$sdk/backends/platform-web/host.js" "$base/index.html" public/
 blood build runner --target wasm32-unknown-unknown --emit cdylib -o public/runner.wasm
-xvfb-run -a env SDL_VIDEODRIVER=x11 ./local >native.txt
+xvfb-run -a -s "-screen 0 1024x768x24" env SDL_VIDEODRIVER=x11 ./local >native.txt
 python3 "$base/check.py"

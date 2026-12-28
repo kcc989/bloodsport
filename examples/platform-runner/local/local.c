@@ -68,7 +68,11 @@ int main(void) {
     used = bs_runner_begin(raw,sizeof raw);
     window = bs_window_open(320,200);
     uint32_t other = bs_window_open(160,100);
-    assert(used && window && other);
+    assert(used);
+    if (!window || !other) {
+        fprintf(stderr,"Opening SDL windows failed: %s\n", SDL_GetError());
+        return 1;
+    }
     focus(window);
     SDL_Joystick *a = connect_pad(), *b = connect_pad();
     join(a,SDL_CONTROLLER_BUTTON_START);
