@@ -1,0 +1,45 @@
+namespace platform_services
+
+priv fn actions(handle:platform_native.Handle)
+    needs { platform_native.Host,platform_native.Clipboard,std.sys.Clock } {
+    if !platform_native.set_title(handle,"C copy sample | P inspect paste | Esc exit") { return }
+    let sample = [66u8,83,32,226,156,147]
+    let dst = [0u8;1024]
+    while true {
+        while platform_native.poll_any() is .Some(item) {
+            let e = item.event
+            if e.kind is .Close || (e.kind is .Down && e.a==41) { return }
+            if !(e.kind is .Down) || (e.a!=6 && e.a!=19) { continue }
+            let result = if e.a==6 { platform_native.copy_text(handle,sample) }
+                else { platform_native.paste_text(handle,mut dst) }
+            let title = match result {
+                .Ready(n) => {
+                    if e.a==6 { "Sample copied" }
+                    else {
+                        let same = n==sample.len()
+                        if same {
+                            for i in 0..n { if sample[i]!=dst[i] { same = false } }
+                        }
+                        if same { "Sample matched" } else { "Different text" }
+                    }
+                }
+                .NeedBytes(_) => "Paste exceeds local buffer"
+                .Rejected(_) => "Clipboard unavailable"
+            }
+            std.mem.volatile_zero(mut dst)
+            if !platform_native.set_title(handle,title) { return }
+        }
+        std.sys.Clock.sleep(std.time.nanos(8000000u64))
+    }
+}
+
+pub enum Error { Unavailable }
+
+pub fn main() needs { std.sys.Clock } fails { Error } {
+    provide { platform_native.Host, platform_native.Clipboard } {
+        let .Some(window) = platform_native.create(platform.WindowConfig {width:520,height:180})
+            else { fail Error.Unavailable }
+        actions(window)
+        platform_native.close(move window)
+    }
+}

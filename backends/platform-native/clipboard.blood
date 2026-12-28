@@ -1,0 +1,20 @@
+namespace platform_native
+
+/// A separate effect. Providing Host alone grants no clipboard operations.
+pub extern service Clipboard {
+    fn read(id:u32,mut dst:[u8]) -> i64 = "bs_window_clip_read"
+    fn write(id:u32,bytes:[u8]) -> i64 = "bs_window_clip_write"
+}
+
+pub fn copy_text(window:Handle,bytes:[u8]) -> platform.ClipResult needs { Clipboard } {
+    if platform.clip_text(bytes) is .Rejected(error) { return .Rejected { reason:error } }
+    let result = Clipboard.write(window.id,bytes)
+    if result>=0 && result.to_u64()!=bytes.len() { return .Rejected { reason:.Failed } }
+    platform.clip_result(result,bytes.len())
+}
+
+pub fn paste_text(window:Handle,mut dst:[u8]) -> platform.ClipResult needs { Clipboard } {
+    let result = platform.clip_result(Clipboard.read(window.id,mut dst),dst.len())
+    if result is .Ready(n) { return platform.clip_text(dst[0..n]) }
+    result
+}

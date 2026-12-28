@@ -1,0 +1,52 @@
+namespace platform
+
+/// Clipboard text is UTF-8 without embedded NUL. Only Ready permits use
+/// of the indicated prefix. Never assume a second read sees identical text.
+@derive(Copy, Eq)
+pub enum ClipError { Failed,Invalid,Denied,Closed,Unsupported,Busy,TooLarge }
+
+pub enum ClipResult {
+    Ready { used:u64 }
+    NeedBytes { size:u64 }
+    Rejected { reason:ClipError }
+}
+
+pub fn clip_result(status:i64,capacity:u64) -> ClipResult {
+    if status>=0 && status<=65536 && status.to_u64()<=capacity {
+        return .Ready { used:status.to_u64() }
+    }
+    if status< -16 && status>= -65552 {
+        let size = (-(status+16i64)).to_u64()
+        if size>capacity { return .NeedBytes { size } }
+    }
+    let reason:ClipError = match status {
+        -2 => .Invalid
+        -4 => .Denied
+        -5 => .Closed
+        -6 => .Unsupported
+        -7 => .Busy
+        -9 => .TooLarge
+        _ => .Failed
+    }
+    .Rejected { reason }
+}
+
+pub fn clip_text(bytes:[u8]) -> ClipResult {
+    if bytes.len()>65536 { return .Rejected { reason:.TooLarge } }
+    if !std.bytes.is_valid_utf8(bytes) { return .Rejected { reason:.Invalid } }
+    for i in 0..bytes.len() {
+        if bytes[i]==0 { return .Rejected { reason:.Invalid } }
+    }
+    .Ready { used:bytes.len() }
+}
+
+test "clipboard results reject invalid lengths, malformed text and embedded NUL" {
+    assert clip_result(0,0) is .Ready
+    assert clip_result(5,4) is .Rejected
+    assert clip_result(-21,4) is .NeedBytes
+    assert clip_result(-21,5) is .Rejected
+    assert clip_result(-65553,0) is .Rejected
+    assert clip_text([0xc0u8,0x80]) is .Rejected
+    assert clip_text([1u8,0,2]) is .Rejected
+    if clip_result(-4,0) is .Rejected(error) { assert error is .Denied } else { assert false }
+}

@@ -195,6 +195,7 @@ with sync_playwright() as playwright:
         window.pointerHost = attach(el, () => {});
         el.addEventListener("pointerdown", e => window.tracked = e.pointerId, {once:true});
     }""")
+    page.locator("canvas").scroll_into_view_if_needed()
     box = page.locator("canvas").bounding_box()
     page.mouse.move(box["x"] + 15, box["y"] + 12)
     page.mouse.down()
@@ -227,4 +228,50 @@ with sync_playwright() as playwright:
     }""")
     other.close()
     assert not errors, errors
+    if os.getenv("BS_TEST_CLIPBOARD") == "1":
+        # Disposable headless context on loopback only. Never inspect pre-existing text.
+        origin = "http://127.0.0.1:" + os.getenv("PORT", "8080")
+        context = browser.new_context()
+        context.grant_permissions(["clipboard-read","clipboard-write"],origin=origin)
+        demo = context.new_page()
+        demo.on("pageerror",lambda error:errors.append(str(error)))
+        demo.goto(origin)
+        demo.wait_for_function("document.querySelector('#copySample').onclick !== null")
+        def status(text):
+            demo.wait_for_function("s=>document.querySelector('#clipStatus').textContent===s",arg=text)
+        demo.click("#copySample")
+        status("Sample copied")
+        demo.click("#inspectPaste")
+        status("Sample matched")
+        demo.evaluate("document.querySelector('#inspectPaste').click()")
+        status("Clipboard permission denied")
+        demo.evaluate("""() => {
+            window.calls=0;
+            Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
+                readText(){ calls++; return Promise.resolve("é".repeat(513)) }
+            }});
+        }""")
+        demo.click("#inspectPaste")
+        status("Paste too large")
+        demo.evaluate("()=>{navigator.clipboard.readText=()=>Promise.reject(new DOMException('Denied','NotAllowedError'))}")
+        demo.click("#inspectPaste")
+        status("Clipboard permission denied")
+        demo.evaluate("""async()=>{
+            const {attachClipboard}=await import("./host.js");
+            const adapter=attachClipboard();
+            window.results=[];
+            navigator.clipboard.readText=()=>new Promise(resolve=>window.complete=resolve);
+            document.querySelector("#inspectPaste").onclick=async e=>{
+                const pending=adapter.read(e,32);
+                results.push((await adapter.read(e,32)).status);
+                adapter.close();
+                complete("discard");
+                results.push((await pending).status);
+            };
+        }""")
+        demo.click("#inspectPaste")
+        demo.wait_for_function("results.join(',')==='-7,-5'")
+        assert not errors,errors
+        context.close()
+        print("Clipboard sample, activation, denial, size, busy and close passed")
     browser.close()

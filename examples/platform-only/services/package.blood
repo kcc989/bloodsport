@@ -1,0 +1,6 @@
+Package {
+    name:"platform_services"
+    entry:"platform_services.main"
+    deps:[Dep {name:"platform_native",allow_ffi:true},Dep {name:"platform"}]
+    caps:[.Clock]
+}
