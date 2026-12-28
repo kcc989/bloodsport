@@ -1,0 +1,40 @@
+namespace physics
+
+pub enum Layer { Collision, Solver }
+
+@derive(Eq, Copy)
+pub struct Groups {
+    pub membership: u32 = 0xffffffff
+    pub mask: u32 = 0xffffffff
+}
+
+priv fn layer_code(layer: Layer) -> u32 {
+    match layer { .Collision => 0u32, .Solver => 1u32 }
+}
+
+pub fn World.groups(w: World, c: Collider, layer: Layer) -> Option<Groups> needs { Solver } {
+    let code = layer_code(layer)
+    let m = Solver.groups(w.id, c.body.id, c.token, code, 0, 0, 0)
+    if m == 0 { return .None }
+    let f = Solver.groups(w.id, c.body.id, c.token, code, 1, 0, 0)
+    .Some(Groups { membership: (m & 0xffffffffu64).to_u32(), mask: (f & 0xffffffffu64).to_u32() })
+}
+
+pub fn World.set_groups(w: World, c: Collider, layer: Layer, g: Groups) -> bool needs { Solver } {
+    Solver.groups(w.id, c.body.id, c.token, layer_code(layer), 2, g.membership, g.mask) != 0
+}
+
+/// Preserve the last solved velocity, cancel pending targets and start dynamic motion.
+pub fn World.release_motion(w: World, body: Body) -> bool needs { Solver } {
+    Solver.release_motion(w.id, body.id) != 0
+}
+
+/// Copy the latest event list, then fold it into caller-owned state outside Rapier.
+pub fn World.fold_events<T: std.Clone>(w: World, initial: T, visit: fn(T, Transition) -> T) -> T needs { Solver } {
+    let state = initial.clone()
+    let events = w.events()
+    for i in 0u64..events.len() {
+        state = visit(state, events[i].clone())
+    }
+    move state
+}

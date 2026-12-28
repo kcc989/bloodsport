@@ -146,3 +146,36 @@ pub extern "C" fn bsp_state(
         Some(1)
     })
 }
+
+#[cfg(test)]
+#[test]
+fn repeated_create_restore_teardown() {
+    use crate::{bsp_add, bsp_close, bsp_remove, bsp_step, bsp_world};
+    let mut last = 0;
+    for _ in 0..2048 {
+        let w = bsp_world(0., -9.81, 0.);
+        assert_ne!(w, 0);
+        let b = bsp_add(w, 1, 0, 0., 1., 0., 0.5, 0., 0., 0, 0, 1, 1);
+        assert_ne!(b, 0);
+        assert_eq!(bsp_remove(w, last), 0);
+        assert_eq!(bsp_step(w, f32::NAN, 1), 0);
+        assert_eq!(bsp_step(w, 0.01, 1), 1);
+        assert_eq!(bsp_save(w, VERSION + 1), 0);
+        let save = bsp_save(w, VERSION);
+        assert_ne!(save, 0);
+        assert_eq!(bsp_close(w), 1);
+        assert_eq!(bsp_close(w), 0);
+        let copy = bsp_restore(save, VERSION);
+        assert_ne!(copy, 0);
+        assert_eq!(bsp_release(save), 1);
+        assert_eq!(bsp_restore(save, VERSION), 0);
+        assert_eq!(bsp_release(save), 0);
+        assert_eq!(bsp_remove(copy, b), 0);
+        last = bsp_rebind(copy, b);
+        assert_ne!(last, 0);
+        assert_eq!(bsp_remove(copy, last), 1);
+        assert_eq!(bsp_close(copy), 1);
+    }
+    WORLDS.with(|all| assert!(all.borrow().is_empty()));
+    SAVES.with(|all| assert!(all.borrow().is_empty()));
+}

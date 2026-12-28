@@ -25,6 +25,14 @@
     },
     "contact1024_cold_step_ns": 5980059,
     "sensor1024_30_substeps_ns": 26872249,
+    "paired_profile": {
+      "fixture": "examples/physics/workload.blood",
+      "browser": "Chromium 156.0.8078.79 headless",
+      "warmup": 10, "frames": 60, "percentiles": [50, 95],
+      "50": {"native_ns": [72195, 181245], "browser_ms": [0.270, 3.680]},
+      "500": {"native_ns": [780207, 1329251], "browser_ms": [1.300, 1.965]},
+      "4096": {"native_ns": [7999546, 8923701], "browser_ms": [12.135, 14.375]}
+    },
     "blood_application": {
       "fixture": "examples/physics/bench.blood.in",
       "warmup": 10, "frames": 60, "target": "x86_64-unknown-linux-gnu",

@@ -39,3 +39,34 @@ priv fn chain(w: physics.World) -> bool needs { physics.Solver } fails { std.Not
     if !w.step(0.3, 36) || w.position(end).get()?.y >= p.y { return false }
     w.remove(root) && w.remove(end)
 }
+
+priv fn begins(n: u32, event: physics.Transition) -> u32 {
+    if event.began { return n + 1 }
+    n
+}
+
+// Drive two linked bodies from authored poses, then release both to gravity.
+priv fn handoff(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let a = w.add(physics.Description {
+        motion: .PositionKinematic, shape: .Ball { radius: 0.2 }, position: physics.Vector { y: 2.0 }
+    }).get()?
+    let b = w.add(physics.Description {
+        motion: .PositionKinematic, shape: .Ball { radius: 0.2 }, position: physics.Vector { y: 1.0 }
+    }).get()?
+    let rotation = physics.Rotation { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+    if !w.set_target(a, physics.Vector { x: 0.5, y: 2.0 }, rotation.clone()) { return false }
+    if !w.set_target(b, physics.Vector { x: 0.5, y: 1.0 }, rotation) || !w.step(0.5, 30) { return false }
+    if !w.release_motion(a) { return false }
+    let joint = w.attach(a, b, .Spherical, physics.Vector { y: -0.5 }, physics.Vector { y: 0.5 }).get()?
+    if !w.release_motion(b) || w.release_motion(b) { return false }
+    let floor = w.add(physics.Description {
+        motion: .Fixed, shape: .Box { half: physics.Vector { x: 5.0, y: 0.5, z: 5.0 } }, position: physics.Vector { y: -0.5 }
+    }).get()?
+    let foot = w.collider_at(b, 0).get()?
+    if !w.set_groups(foot, .Solver, physics.Groups { mask: 0 }) { return false }
+    if !w.step(0.45, 54) { return false }
+    let p = w.position(b).get()?
+    assert p.x > 0.9 && p.y < 0.1 && w.fold_events(0u32, begins) == 1
+    assert std.f32.abs(w.position(a).get()?.y - p.y - 1.0) < 0.005
+    w.detach(joint) && w.remove(a) && w.remove(b) && w.remove(floor)
+}

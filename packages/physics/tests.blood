@@ -725,3 +725,43 @@ test "all-hit queries sort by travel before creation and reject malformed reques
         assert w.close()
     }
 }
+
+priv fn count_event(n: u64, e: Transition) -> u64 {
+    if e.began { return n + 1 }
+    n
+}
+
+test "solver group filtering preserves contact reports while collision filtering removes pairs" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let floor = w.add(Description { motion: .Fixed, shape: .Box { half: Vector { x: 3.0, y: 0.5, z: 3.0 } } }).get()?
+        let body = w.add(Description { motion: .Dynamic, position: Vector { y: 0.9 }, shape: .Ball { radius: 0.5 } }).get()?
+        let c = w.collider_at(body, 0).get()?
+        let off = Groups { membership: 0, mask: 0 }
+        assert w.set_groups(c, .Solver, off) && w.groups(c, .Solver) == .Some(off)
+        assert w.set_velocity(body, Vector { y: -1.0 }) && w.step(0.01, 1)
+        assert w.pair(body, floor) == .Contact && w.velocity(body).get()?.y == -1.0
+        assert w.fold_events(0u64, count_event) == 1 && w.events().len() == 1
+        assert w.set_groups(c, .Solver, Groups {}) && w.step(0.01, 1)
+        assert w.velocity(body).get()?.y > -0.1
+        assert w.set_groups(c, .Collision, off) && w.step(0.01, 1)
+        assert w.pair(body, floor) != .Contact
+        assert w.remove(body) && w.groups(c, .Collision) == .None && !w.set_groups(c, .Solver, off)
+        assert w.close()
+    }
+}
+
+test "release cancels pending poses and retains last solved velocity and handles" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let k = w.add(Description { motion: .PositionKinematic, shape: .Ball { radius: 0.1 } }).get()?
+        let c = w.collider_at(k, 0).get()?
+        let q = Rotation { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+        assert w.set_target(k, Vector { x: 1.0 }, q.clone()) && w.step(0.5, 10)
+        assert w.set_target(k, Vector { x: 50.0 }, q.clone()) && w.release_motion(k)
+        assert !w.set_target(k, Vector {}, q) && !w.release_motion(k)
+        assert w.step(0.5, 10) && std.f32.abs(w.position(k).get()?.x - 2.0) < 0.001
+        assert w.collider_at(k, 0) == .Some(c) && w.set_ccd(k, true)
+        assert w.remove(k) && !w.release_motion(k) && w.close()
+    }
+}

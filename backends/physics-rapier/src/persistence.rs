@@ -209,3 +209,27 @@ fn schema_one_reads_with_original_defaults() {
     assert_eq!(params.num_solver_iterations.get(), 4);
     assert_eq!(params.max_ccd_substeps, 1);
 }
+
+#[cfg(test)]
+#[test]
+fn boundary_lengths_and_invalid_staging() {
+    assert_eq!(bsp_begin_bytes(HEADER as u32 - 1), 0);
+    assert_eq!(bsp_begin_bytes(LIMIT as u32), 1);
+    bsp_write_word(LIMIT as u32 - 1, 0xaabbccdd);
+    assert_eq!(bsp_read_word(LIMIT as u32 - 1), 0xdd);
+    bsp_write_word(u32::MAX, 123);
+    assert_eq!(bsp_read_word(u32::MAX), 0);
+    assert_eq!(bsp_decode(), 0);
+    for n in [0, LIMIT as u32 + 1, u32::MAX] {
+        assert_eq!(bsp_begin_bytes(n), 0);
+        assert_eq!(bsp_decode(), 0);
+    }
+    // Exercise every truncation and every one-bit byte mutation of a real envelope.
+    let data = encode(&World::default()).unwrap();
+    for i in 0..data.len() {
+        assert!(decode(&data[..i]).is_none());
+        let mut damaged = data.clone();
+        damaged[i] ^= 1;
+        assert!(decode(&damaged).is_none());
+    }
+}

@@ -106,3 +106,20 @@ pub extern "C" fn bsp_impulse_at(
         Some(1)
     })
 }
+
+#[no_mangle]
+pub extern "C" fn bsp_release_motion(w: u32, key: u32) -> u32 {
+    with(w, |s| {
+        let body = &mut s.bodies[s.ids.get(&key)?.0];
+        if !body.is_kinematic() || body.mass() <= 0. || !body.mass().is_finite() {
+            return None;
+        }
+        // Discard any unconsumed pose target, preserving the last solved twist.
+        let pose = *body.position();
+        body.set_position(pose, true);
+        s.targets.remove(&key);
+        body.set_body_type(RigidBodyType::Dynamic, true);
+        body.recompute_mass_properties_from_colliders(&s.shapes);
+        Some(1)
+    })
+}
