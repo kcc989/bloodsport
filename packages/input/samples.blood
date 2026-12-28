@@ -1,0 +1,125 @@
+namespace input
+
+@derive(Copy, Eq)
+pub enum SampleResult { Applied, Ignored, OutOfOrder, Overflow, Invalid }
+
+/// One window. Relative motion and absolute coordinates have distinct units.
+@derive(Copy)
+pub struct Pointer {
+    positioned: bool = false
+    x: i32 = 0
+    y: i32 = 0
+    dx: i32 = 0
+    dy: i32 = 0
+    last_ns: u64 = 0u64
+}
+
+priv fn fits_delta(total: i32, delta: i32) -> bool {
+    if delta > 0 { return total <= 2147483647 - delta }
+    if delta < 0 { return total >= (-2147483647 - 1) - delta }
+    true
+}
+
+/// On overflow consume and clear the pending delta, then retry the same event.
+pub fn sample_pointer(mut state: Pointer, event: Event) -> SampleResult {
+    if event.t_ns < state.last_ns { return .OutOfOrder }
+    if event.kind is .Motion {
+        state.x = event.a
+        state.y = event.b
+        state.positioned = true
+    } else if event.kind is .Relative {
+        if !fits_delta(state.dx, event.a) || !fits_delta(state.dy, event.b) { return .Overflow }
+        state.dx += event.a
+        state.dy += event.b
+        state.positioned = false
+    } else if event.kind is .Blur || event.kind is .Close || event.kind is .Capture {
+        state.positioned = false
+    } else { return .Ignored }
+    state.last_ns = event.t_ns
+    .Applied
+}
+
+pub fn reset_motion(mut state: Pointer) {
+    state.dx = 0
+    state.dy = 0
+}
+
+/// A single physical stick axis. Extrema cover actual reports in this interval.
+@derive(Copy)
+pub struct Stick {
+    device: u64
+    axis: i32
+    known: bool = false
+    value: i32 = 0
+    reports: u64 = 0u64
+    low: i32 = 0
+    high: i32 = 0
+    last_ns: u64 = 0u64
+}
+
+pub fn reset_range(mut state: Stick) {
+    state.reports = 0u64
+    state.low = 0
+    state.high = 0
+}
+
+pub fn sample_stick(mut state: Stick, event: Event) -> SampleResult {
+    if state.axis < 0 || state.axis > 3 { return .Invalid }
+    if event.kind is .Blur || event.kind is .Close ||
+        (event.device == state.device && (event.kind is .PadRemoved || event.kind is .PadAdded)) {
+        if event.t_ns < state.last_ns { return .OutOfOrder }
+        state.known = false
+        state.value = 0
+    } else if event.kind is .PadAxis && event.device == state.device && event.a == state.axis {
+        if event.t_ns < state.last_ns { return .OutOfOrder }
+        if event.b < -32767 || event.b > 32767 { return .Invalid }
+        if state.reports == 18446744073709551615u64 { return .Overflow }
+        state.known = true
+        state.value = event.b
+        if state.reports == 0 || state.low > event.b { state.low = event.b }
+        if state.reports == 0 || state.high < event.b { state.high = event.b }
+        state.reports += 1u64
+    } else { return .Ignored }
+    state.last_ns = event.t_ns
+    .Applied
+}
+
+test "pointer deltas are atomic and retryable across interval boundaries" {
+    let p = Pointer {}
+    assert sample_pointer(mut p, Event {kind:.Motion,a:7,b:3,t_ns:1u64}) is .Applied
+    assert p.positioned && p.x == 7 && p.y == 3
+    assert sample_pointer(mut p, Event {kind:.Relative,a:1,b:-2147483647,t_ns:2u64}) is .Applied
+    let e = Event {kind:.Relative,a:2,b:-2,t_ns:3u64}
+    assert sample_pointer(mut p, e) is .Overflow
+    assert !p.positioned && p.dx == 1 && p.dy == -2147483647 && p.last_ns == 2
+    reset_motion(mut p)
+    assert sample_pointer(mut p, e) is .Applied
+    assert sample_pointer(mut p, Event {kind:.Relative,a:2147483647,t_ns:3u64}) is .Overflow
+    assert sample_pointer(mut p, Event {kind:.Motion,t_ns:2u64}) is .OutOfOrder
+    assert sample_pointer(mut p, Event {kind:.Motion,t_ns:3u64}) is .Applied
+    assert sample_pointer(mut p, Event {kind:.Blur,t_ns:3u64}) is .Applied
+    assert !p.positioned && p.dx == 2 && p.dy == -2
+}
+
+test "stick retains excursions but forgets held value on lifecycle changes" {
+    let s = Stick {device:2u64,axis:0}
+    let e = Event {kind:.PadAxis,device:2u64,b:100,t_ns:1u64}
+    assert sample_stick(mut s,e) is .Applied
+    assert s.low == 100 && s.high == 100
+    e.b = -200
+    assert sample_stick(mut s,e) is .Applied
+    e.b = -32768
+    assert sample_stick(mut s,e) is .Invalid
+    assert sample_stick(mut s,Event {kind:.PadRemoved,device:1u64,t_ns:2u64}) is .Ignored
+    assert s.value == -200 && s.known && s.reports == 2
+    assert sample_stick(mut s,Event {kind:.PadRemoved,device:2u64,t_ns:2u64}) is .Applied
+    assert !s.known && s.value == 0 && s.low == -200 && s.high == 100
+    assert sample_stick(mut s,e) is .OutOfOrder
+    e.b = 7
+    e.t_ns = 3u64
+    assert sample_stick(mut s,e) is .Applied
+    reset_range(mut s)
+    assert s.known && s.value == 7 && s.reports == 0
+    assert sample_stick(mut s,Event {kind:.Close,t_ns:4u64}) is .Applied
+    assert !s.known
+}

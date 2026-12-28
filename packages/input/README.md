@@ -1,0 +1,57 @@
+# Input
+
+Add `Dep { name: "input" }` to a Blood package. No host capability is required.
+Keep one set of mutable state per source. Feed each event once, including
+lifecycle changes. Preserve insertion order when nanosecond timestamps tie.
+
+## From events to one application tick
+
+1. Drain the host into caller-owned storage. Use `queue`, `enqueue` and
+   `pop_due` for a clock domain. On `Full`, retain the rejected event and
+   retry after draining. For a live source, `enqueue_live` can return
+   `Dispatch`. Process its oldest event immediately. The new arrival is
+   already queued.
+2. Route by window or recording source before sampling. For a single key
+   use `Button` and `sample`. For chords or alternatives use `Action`,
+   `Binding` and `map_action`. Context zero stays active. Call
+   `select_context` on context changes even with no new input.
+   Blur and close release held controls.
+3. Read counts before calling `reset_edges` or `reset_action`. A press and
+   release between ticks both count. For their precise order keep the events.
+
+## Continuous controls
+
+`sample_pointer` updates a `Pointer` from absolute motion in window coordinates
+or accumulates signed relative motion in host units. Read x and y only while
+`positioned` is true. Relative motion, capture changes, blur and close invalidate
+the position. Read dx and dy once per interval and call `reset_motion`.
+If either sum would overflow i32, neither changes. Consume the accumulated
+motion, reset it and retry that event before advancing other state.
+
+`sample_stick` tracks one `Stick { device: 1u64, axis: 0 }` selected by the
+application. Axes 0 through 3 accept values from -32767 through 32767.
+`known` distinguishes a centered stick from a missing reading. Blur, close
+and matching device removal or addition clear the current reading. The low
+and high reports survive until `reset_range`. Check `reports > 0` before
+reading the range. Reset at reconnect if intervals must exclude old devices.
+
+Both samplers return `Applied` on success and keep the last applied timestamp.
+Other results leave state intact. Use the queue to enforce order across all
+event kinds. See [control profiles](../../examples/platform-runner/CONTROLS.md)
+for device slots and threshold bindings.
+
+## Replay a local recording
+
+Run `examples/platform-only/proof.sh web`, record canvas movement and save
+the download. From a second shell at the repository root run
+
+```sh
+examples/platform-only/proof.sh samples < input.bsir
+```
+
+The [standalone Blood program](../../examples/platform-only/replay/main.blood)
+reads at most 16 MiB from stdin. It treats the whole recording as one sample
+interval for source 1 and controller 1, axis 0. It fails on an invalid stream
+or sample overflow. The ordinary `replay` mode prints only the action summary.
+See the [host provenance](../../examples/platform-only/reuse.json) for the
+upstream event conventions. These samplers have no viewer dependency.
