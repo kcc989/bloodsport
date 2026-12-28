@@ -64,6 +64,30 @@ priv struct RestFrame {
     scale:f32
 }
 
+// Static glTF ancestors may use affine matrices. Select a large quaternion
+// component and verify reconstruction to reject shear and reflections.
+priv fn matrix_axes(m:bloodshot.Transform3D, scale:f32) -> bloodshot.RigidQuat fails { SkinError } {
+    if !std.f32.is_finite(scale) || scale<=0.0 { fail SkinError.Geometry }
+    let x = m.x.mul(1.0/scale)
+    let y = m.y.mul(1.0/scale)
+    let z = m.z.mul(1.0/scale)
+    let trace = x.x+y.y+z.z
+    let q = if trace>0.0 {
+        bloodshot.RigidQuat { x:y.z-z.y, y:z.x-x.z, z:x.y-y.x, w:1.0+trace }
+    } else if x.x>=y.y && x.x>=z.z {
+        bloodshot.RigidQuat { x:1.0+x.x-y.y-z.z, y:x.y+y.x, z:x.z+z.x, w:y.z-z.y }
+    } else if y.y>=z.z {
+        bloodshot.RigidQuat { x:x.y+y.x, y:1.0+y.y-x.x-z.z, z:y.z+z.y, w:z.x-x.z }
+    } else {
+        bloodshot.RigidQuat { x:x.z+z.x, y:y.z+z.y, z:1.0+z.z-x.x-y.y, w:x.y-y.x }
+    }
+    let r = q.normalized()
+    let t = r.to_transform(m.origin)
+    if !(t.x.sub(x).length()<=0.0001 && t.y.sub(y).length()<=0.0001 &&
+        t.z.sub(z).length()<=0.0001) { fail SkinError.Geometry }
+    r
+}
+
 priv fn rest_frame(asset:bloodshot.SkinAsset, id:u64) -> RestFrame fails { SkinError } {
     let parent = bloodshot.RigidQuat {}
     let scale = 1.0f32
@@ -72,12 +96,19 @@ priv fn rest_frame(asset:bloodshot.SkinAsset, id:u64) -> RestFrame fails { SkinE
         if index>=asset.nodes.len() { fail SkinError.Hierarchy }
         let node = asset.nodes[index]
         let s = node.scale
-        if node.matrix || !finite(node.local.origin) || !unit_rotation(node.rotation) ||
+        let rotation = node.rotation
+        if node.matrix {
+            if i==0 { fail SkinError.Geometry }
+            let factor = node.local.x.length()
+            rotation = matrix_axes(node.local,factor)?
+            s = bloodshot.v3(factor,factor,factor)
+        }
+        if !finite(node.local.origin) || !unit_rotation(rotation) ||
             !finite(s) || s.x<=0.0 || (s.y-s.x).abs()>s.x*0.0001 || (s.z-s.x).abs()>s.x*0.0001 {
             fail SkinError.Geometry
         }
         if i>0 {
-            parent = node.rotation.mul(parent).normalized()
+            parent = rotation.mul(parent).normalized()
             scale *= s.x
             if !std.f32.is_finite(scale) || scale<=0.0 { fail SkinError.Geometry }
         }
@@ -149,4 +180,20 @@ test "rest frame conversion uses parent scale, model axes and target rest" {
     assert out[0].translation.x == -200.0 && (out[0].rotation.x+0.6).abs()<0.0001
     let bad = try { bind_bones(a,b,[pair],turn,0.0,mut links)?; false } catch { SkinError.Geometry=>true,_=>false }
     assert bad
+}
+
+test "matrix ancestor accepts scaled half turns and rejects reflection and shear" {
+    let m = bloodshot.Transform3D {}
+    m.x.x = -2.0
+    m.y.y = -2.0
+    m.z.z = 2.0
+    let q = matrix_axes(m,2.0)?
+    assert q.z.abs()==1.0
+    m.z.z = -2.0
+    let mirror = try { let _ = matrix_axes(m,2.0)?; false } catch { SkinError.Geometry=>true,_=>false }
+    assert mirror
+    m.z.z = 2.0
+    m.y.x = 0.01
+    let shear = try { let _ = matrix_axes(m,2.0)?; false } catch { SkinError.Geometry=>true,_=>false }
+    assert shear
 }
