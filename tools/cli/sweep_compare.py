@@ -29,8 +29,11 @@ def load(folder, suite_path):
         raise ValueError("expected a local sweep directory")
     suite = read(suite_path, 1 << 20)
     report = read(folder / "report.json", 1 << 20)
-    receipt = read(folder / "receipt.json", 65536)
-    binding = sweep.receipt(receipt)
+    try:
+        receipt = read(folder / "receipt.json", 65536)
+        binding = sweep.receipt(receipt)
+    except (OSError, KeyError, ValueError, TypeError) as err:
+        raise ValueError("missing or invalid sweep receipt") from err
     if binding["suite_sha256"] != sha(suite):
         raise ValueError("suite differs from recorded registration")
     if receipt.get("evidence_sha256") != sha([binding, report]):
@@ -45,10 +48,16 @@ def load(folder, suite_path):
         raise ValueError("invalid sweep report")
     indexed = {}
     for index, row in enumerate(rows):
+        if type(row) is not dict:
+            raise ValueError("invalid sweep trial")
         seed = plan["seeds"][index // len(plan["candidates"])]
         name = plan["candidates"][index % len(plan["candidates"])]
         inputs = [spec["setup"], name, *audit.generate({"inputs": spec["corpus"]}, seed, plan["steps"])]
-        if (set(row) != {"seed", "preset", "inputs_sha256", "result_sha256", "value", "frames"}
+        keys = {"seed", "preset", "inputs_sha256", "result_sha256", "value", "frames"}
+        if "timeline" in spec:
+            keys.add("timeline")
+            sweep.check_timeline(row.get("timeline"), plan, suite, row["value"])
+        if (set(row) != keys
                 or type(row["seed"]) is not int or (seed, name) != (row["seed"], row["preset"])
                 or row["inputs_sha256"] != sha(inputs) or not re.fullmatch("[0-9a-f]{64}", row["result_sha256"])
                 or type(row["value"]) not in scenarios.TYPES[metric["type"]] or abs(row["value"]) >= 2**53
@@ -56,12 +65,13 @@ def load(folder, suite_path):
             raise ValueError("invalid trial or regenerated inputs differ")
         for tick, item in zip(plan["frames"], row["frames"]):
             verify_frame(folder, index, tick, item)
-        indexed[seed, name] = row
+        indexed[seed, name] = dict(row, actions=inputs)
     if (canonical(sweep.rank(plan, rows)) != canonical(report["ranking"])
             or sweep.results_digest(rows) != binding["results_sha256"]):
         raise ValueError("sweep scores differ from receipt")
     identity = dict(receipt_sha256=sha(receipt), suite_sha256=sha(suite),
                     provenance_sha256=binding["provenance_sha256"], adapter_sha256=binding["adapter_sha256"],
+                    timeline=spec.get("timeline", []), object=spec["object"], generation=plan["generation"],
                     metric=plan["metric"], definition={k: metric[k] for k in ("kind", "type", "per_tick")},
                     metric_sha256=sha(metric), revision=plan["revision"], direction=plan["direction"])
     return plan, indexed, identity
@@ -69,6 +79,22 @@ def load(folder, suite_path):
 
 def delta(old, new):
     return float(Fraction(str(new)) - Fraction(str(old)))
+
+
+def divergence(x, y, metric):
+    first = first_metric = None
+    for tick, (a, b) in enumerate(zip(x["timeline"], y["timeline"])):
+        changes = {key: dict(baseline=a[key], candidate=b[key], delta=delta(a[key], b[key]))
+                   for key in sorted(a) if a[key] != b[key]}
+        if not changes:
+            continue
+        event = dict(tick=tick, action=x["actions"][tick], changes=changes)
+        if first is None:
+            first = event
+        if metric in changes:
+            first_metric = event
+            break
+    return dict(first_public=first, first_metric=first_metric)
 
 
 def compare(left, right):
@@ -102,6 +128,8 @@ def compare(left, right):
         trials.append(dict(seed=key[0], preset=key[1], inputs_sha256=x["inputs_sha256"],
                            baseline=x["value"], candidate=y["value"], delta=delta(x["value"], y["value"]),
                            observation_changed=x["result_sha256"] != y["result_sha256"], frames=frames))
+        if old["timeline"]:
+            trials[-1].update(divergence(x, y, old["metric"]))
     means = []
     for name in sorted(a["candidates"]):
         group = [r for r in trials if r["preset"] == name]

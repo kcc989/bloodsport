@@ -51,7 +51,25 @@ def validate(plan, suite):
     if (type(inputs) is not list or not 1 <= len(inputs) <= 32 or len(set(inputs)) != len(inputs)
             or any(action not in actions or action in presets for action in [spec["setup"], *inputs])):
         raise ValueError("invalid registered sweep inputs")
+    if "timeline" in spec:
+        fields = spec["timeline"]
+        if (type(fields) is not list or not 1 <= len(fields) <= 4 or len(set(fields)) != len(fields)
+                or metric not in fields or any(not public_objects.name_ok(a) for a in [spec["setup"], *inputs])
+                or any(key not in objects[label] or schema["streams"][key]["type"] not in ("integer", "number")
+                       for key in fields)):
+            raise ValueError("timeline requires named inputs and 1..4 public numeric fields including the metric")
     return spec
+
+
+def check_timeline(samples, plan, suite, score):
+    fields = suite["record_sweep"]["timeline"]
+    streams = suite["trace_schema"]["streams"]
+    if (type(samples) is not list or len(samples) != plan["steps"] + 2
+            or any(type(row) is not dict or set(row) != set(fields)
+                   or any(type(v) not in scenarios.TYPES[streams[k]["type"]] or not abs(v) < 2**53
+                          for k, v in row.items()) for row in samples)
+            or canonical(samples[-1][plan["metric"]]) != canonical(score)):
+        raise ValueError("invalid public sweep timeline or final score")
 
 
 def execute(argv, payload=b""):
@@ -167,6 +185,10 @@ def run(args):
                     rows.append(dict(seed=seed, preset=name, value=score, frames=frames,
                                      inputs_sha256=sha(trace["inputs"]), result_sha256=sha([
                                          [r["input_hash"], r["state_hash"], r["fields"]] for r in views])))
+                    if "timeline" in spec:
+                        samples = [{k: view["fields"][k] for k in spec["timeline"]} for view in views]
+                        check_timeline(samples, plan, suite, score)
+                        rows[-1]["timeline"] = samples
         # A fresh final process must also return the exact initial observation.
         if (probe(adapter, suite, spec, plan) != (baseline, provenance)
                 or file_sha(adapter.read_bytes()) != binding["adapter_sha256"]):
