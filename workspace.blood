@@ -38,6 +38,7 @@ Workspace {
         "packages/physics",
         "packages/platform",
         "packages/scene",
+        "tools/cli/app",
         "tools/cli/dispatch",
         "tools/inspector",
         "vendor/blood/pkg/audio",

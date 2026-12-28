@@ -1,0 +1,81 @@
+/// The developer commands that no longer need Python. `tools/cli/bloodsport` starts this program
+/// for them and the Python program for the others.
+namespace bs_cli
+
+/// Bloodsport developer commands.
+@derive(cli.Command)
+priv struct Options {
+    @cli.Command(help: "Save the command outcome to a new JSON file", value_name: "NEW.json")
+    diagnostics: Option<str>,
+    command: Verb,
+}
+
+@derive(cli.Command)
+priv enum Verb {
+    /// Query Blood packages and public symbols
+    Api {
+        @cli.Command(help: "Workspace root, by default this checkout", value_name: "DIR")
+        workspace: Option<str>,
+        @cli.Command(help: "Show one package, or filter a search or the examples")
+        package: Option<str>,
+        @cli.Command(help: "Show one public symbol of --package")
+        symbol: Option<str>,
+        @cli.Command(help: "Case-insensitive public symbol, signature or documentation text")
+        search: Option<str>,
+        @cli.Command(help: "List workspace examples and direct dependencies")
+        examples: bool,
+        @cli.Command(help: "Maximum search results, 1..200", default: "25")
+        limit: u64,
+        @cli.Command(help: "Show package capabilities, checks and documented hosts (needs Python)")
+        guide: bool,
+    },
+}
+
+/// Runs one command and returns the JSON document for standard output.
+priv fn answer(verb: Verb) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    match verb {
+        .Api { workspace, package, symbol, search, examples, limit, guide } => {
+            if guide { fail problem("use --guide through tools/cli/bloodsport") }
+            let root = open_workspace(workspace)?
+            api(root, Query {
+                package: package.clone(), symbol: symbol.clone(), search: search.clone(), examples, limit,
+            })?
+        },
+    }
+}
+
+priv fn name(verb: Verb) -> str {
+    match verb { .Api { .. } => "api" }
+}
+
+priv fn run(options: Options) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    if options.diagnostics is .Some(path) { create_report(path)? }
+    let outcome = try answer(options.command)
+    let status: u8 = 0
+    let saved = success_report(name(options.command))
+    match outcome {
+        .Ok(text) => std.sys.Stdio.write_out("$text\n")?,
+        .Err(why) => {
+            status = 1
+            saved = failure_report(name(options.command), why)
+            std.sys.Stdio.eprintln("bloodsport: ${why.message}")
+        },
+    }
+    if options.diagnostics is .Some(path) { save_report(path, saved)? }
+    status
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let options = cli.parse<Options>(std.os.args())?
+            run(options)?
+        } catch {
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("bloodsport: $path: ${kind.message()}")
+                1
+            },
+            u => cli.report(u),
+        }
+    }
+}

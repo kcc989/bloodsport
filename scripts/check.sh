@@ -18,7 +18,7 @@ python3 scripts/check-web-manifests.py
 # Keep Cargo and display servers optional. Typecheck the whole registry above.
 "$blood" test backends/{bloodshot-core,headless,platform-web} \
     examples/{animation,audio,courier,custom-world,draw,hello,mesh,nav,platformer,probe} extras \
-    packages/{animation,assets,audio,gfx,input,math,nav,platform,scene} tools/cli/dispatch tools/inspector vendor/blood/pkg/audio
+    packages/{animation,assets,audio,gfx,input,math,nav,platform,scene} tools/cli/{app,dispatch} tools/inspector vendor/blood/pkg/audio
 "$blood" run nav_demo.main
 "$blood" run courier.main
 "$blood" run demo.main
@@ -33,3 +33,4 @@ target/check
 node examples/hello/check.mjs target/phase.wasm
 # Each CLI run stages only the selected application's dependencies.
 python3 tools/cli/test_cli.py
+python3 tools/cli/test_api.py

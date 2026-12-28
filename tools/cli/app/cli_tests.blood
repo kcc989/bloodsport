@@ -1,0 +1,68 @@
+namespace bs_cli
+
+test "a manifest names its package once, before its dependencies" {
+    let manifest = """
+        // rename: "no"
+        Package { name : "bs_clock", deps: [Dep { name: "other" }] }
+        """
+    assert manifest_name(manifest) == Option.Some("bs_clock")
+    assert manifest_name("Package { filename: \"x\" }") == Option.None
+    assert manifest_name("Package { name: \"../x\" }") == Option.None
+    assert manifest_name("Package { name: \"open") == Option.None
+    assert manifest_name("") == Option.None
+}
+
+test "package names cannot become compiler options or paths" {
+    assert is_package_name("bloodsport.audio")
+    assert is_package_name("ui-kit_2")
+    assert !is_package_name("--db")
+    assert !is_package_name("a/b")
+    assert !is_package_name("")
+}
+
+test "the nearest package owns a module" {
+    let paths: Map<str, str> = Map.new()
+    paths.insert("packages/physics", "physics")
+    paths.insert("packages/physics/rig", "physical_pose")
+    assert owner(paths, "packages/physics/world/joints") == Option.Some("physics")
+    assert owner(paths, "packages/physics/rig") == Option.Some("physical_pose")
+    assert owner(paths, "packages/phys") == Option.None
+}
+
+priv fn hit(name: str) -> Hit {
+    Hit { package: "input", name: name.clone(), signature: "", file: "", doc: .None }
+}
+
+test "exact names come first, then partial names, then text matches" {
+    let hits: Vec<Hit> = [hit("input.b"), hit("input.Decode.z"), hit("input.a"), hit("input.decode")]
+    order(mut hits, "input.decode")
+    assert [h.name.clone() for h in hits] == ["input.decode", "input.Decode.z", "input.a", "input.b"]
+}
+
+test "a package lives in the nearest folder with a manifest" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w/packages/nav/deep")?
+        std.sys.write_text("/w/packages/nav/package.blood", "")?
+        assert package_folder("/w", "packages/nav/deep")? == "packages/nav"
+        assert package_folder("/w", "examples/none")? == ""
+    }
+}
+
+test "a refused compiler answer keeps its reason" {
+    assert reason("{\"ok\":false,\"error\":\"no such package\"}") == "no such package"
+    assert reason(" plain text\n") == "plain text"
+}
+
+test "a report is new and complete" {
+    provide { std.sys.MemFs } {
+        create_report("report.json")?
+        let again = try create_report("report.json")
+        assert again.is_err()
+        save_report("report.json", failure_report("api", problem("bad request")))?
+        let saved = std.json.Value.parse(std.sys.Fs.read_text("report.json")?)?
+        assert text(saved, "format") == "bloodsport.diagnostics.1"
+        assert text(saved, "code") == "invalid_request"
+        assert text(saved, "message") == "bad request"
+        assert number(saved, "exit") == 1
+    }
+}
