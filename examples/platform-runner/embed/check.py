@@ -54,6 +54,67 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
         expect("lost / 0")
         page.get_by_text("Retry K").click()
         expect("1 / 0")
+        page.goto(f"http://127.0.0.1:{server.server_port}/cooperate.html?test")
+        page.wait_for_function("!!window.views")
+        sections=page.locator("section")
+        def start(i):
+            sections.nth(i).get_by_text("Resume with audio").click()
+            page.wait_for_function("i=>views[i].state().stream && views[i].state().frames>0",arg=i,timeout=5000)
+        start(0)
+        start(1)
+        sections.first.locator("canvas").click()
+        page.keyboard.down("k")
+        assert page.evaluate("views[0].state().held")
+        page.evaluate("views[0].pause()")
+        page.keyboard.up("k")
+        page.wait_for_function("views[0].state().audio==='suspended'")
+        assert page.evaluate("!views[0].state().held && !views[0].state().queued && !views[0].state().stream")
+        peer=page.evaluate("views[1].state().frames")
+        page.wait_for_function("n=>views[1].state().frames>n && views[1].state().audio==='running'",arg=peer)
+        start(0)
+        page.evaluate("window.transitions=[]; document.addEventListener('visibilitychange',()=>transitions.push(document.visibilityState))")
+        session.send("Page.setWebLifecycleState",{"state":"frozen"})
+        session.send("Page.setWebLifecycleState",{"state":"active"})
+        page.wait_for_function("views.every(v=>v.state().audio==='suspended' && !v.state().queued && !v.state().stream)",timeout=5000)
+        print("Lifecycle visibility",page.evaluate("transitions"))
+        assert page.evaluate("views.every(v=>v.state().status==='paused')")
+        before=counts()
+        for _ in range(8):
+            start(0)
+            page.evaluate("views[0].pause()")
+            page.wait_for_function("views[0].state().audio==='suspended'")
+        after=counts()
+        print("Cooperative listeners",before,after)
+        assert before==after
+        page.evaluate("Promise.all(views.map(v=>v.close()))")
+        print(page.evaluate("""async ()=>{
+          const {cooperate}=await import('./cooperate.js');
+          const api=(await WebAssembly.instantiateStreaming(fetch('./pulse.wasm'))).instance.exports;
+          let release,ready,closed=0;
+          const barrier=new Promise(resolve=>ready=resolve);
+          const v=cooperate(api,document.querySelector('canvas'),'K4',()=>{},async ()=>{
+            ready();
+            await new Promise(resolve=>release=resolve);
+            return {close(){closed++}};
+          });
+          const p=v.resume(true);
+          await barrier;
+          v.pause();
+          if(await v.resume()) throw Error('unbounded startup');
+          release();
+          if(await p || closed!==1 || v.state().queued) throw Error('late stream');
+          const raf=window.requestAnimationFrame;
+          let stale;
+          window.requestAnimationFrame=cb=>{stale=cb;return raf(cb)};
+          await v.resume();
+          window.requestAnimationFrame=raf;
+          v.pause();
+          await v.resume();
+          stale();
+          if(v.state().frames!==0 || !v.state().queued) throw Error('stale frame');
+          await v.close();
+          return 'late audio and frame rejected';
+        }"""))
         assert not errors,errors
         browser.close()
     server.shutdown()
