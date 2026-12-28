@@ -4,6 +4,7 @@ import delivery
 import os
 from pathlib import Path
 import sys
+import subprocess
 from time import perf_counter
 from struct import pack
 from zlib import crc32
@@ -26,6 +27,18 @@ def author():
 
 def native(manifest):
     app = c.CDLL("./regions.so")
+    app.blood_thread_leave.restype = None
+    assert app.blood_thread_enter() == 0
+    try:
+        return session(app, manifest)
+    finally:
+        app.blood_thread_leave()
+        if delivery.MEMORY:
+            print("after leave", delivery.linux_memory())
+            print("after trim attempt", delivery.linux_memory(trim=True))
+
+
+def session(app, manifest):
     app.floor_recipe.argtypes = [c.c_void_p, c.c_size_t]
     app.region_run.argtypes = app.floor_recipe.argtypes * 2
     app.region_run.restype = c.c_uint32
@@ -55,7 +68,23 @@ def native(manifest):
     assert key and app.region_steps(key)
     end = perf_counter()
     assert app.region_close(key) and not app.region_steps(key)
-    return list(buf[:n]), original, (list(trace), (ready-start)*1000, (end-ready)*1000), [delivery.native(app, buf, n, crcs, keep) for keep in (0, 1)]
+
+    def run(_):
+        return [delivery.native(app, buf, n, crcs, keep) for keep in (0, 1)]
+
+    if delivery.MEMORY:
+        # Separate processes keep instrumentation out of the RSS baseline.
+        # Limit the glibc override to the comparison child.
+        for name, binary, env in [
+            ("inherited allocator", "./control", None),
+            ("no tcache", "./control", {**os.environ, "GLIBC_TUNABLES": "glibc.malloc.tcache_count=0"}),
+            ("LeakSanitizer", "./leak", None),
+        ]:
+            print(name, flush=True)
+            subprocess.run([binary], input=bytes(crcs)+payload, env=env, check=True)
+            print(name, "128 sessions passed", flush=True)
+    scheduled = delivery.repeated(run, delivery.linux_memory)
+    return list(buf[:n]), original, (list(trace), (ready-start)*1000, (end-ready)*1000), scheduled
 
 
 def browser(recipe, manifest):
@@ -120,5 +149,5 @@ if "--web" in sys.argv:
     report("Chromium chunks", *web_chunks)
     assert result[0] == web[0] == web_chunks[0]
     assert scheduled == web_scheduled
-    print("Matched asynchronous ticks per host", sum(map(len, scheduled)))
+    print("Matched asynchronous ticks per host", delivery.PAIRS*sum(map(len, scheduled)))
     print("64 matching heights, 192 original and 512 chunk rejections per host")

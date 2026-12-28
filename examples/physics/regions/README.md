@@ -182,3 +182,55 @@ two policies. Both runs used 129 successive mesh keys each. Full replacement
 used 258 distinct floor body keys and produced 127 removal events for the
 resting probe. Reuse used 130 floor keys and produced zero such removals.
 The first swap preceded landing, explaining the 127 removals in 128 swaps.
+
+### Distinguishing retained capacity from live resources
+
+Use `examples/physics/regions/run.sh --web --memory` on Linux with GCC,
+LeakSanitizer, glibc 2.33+ and readable `/proc/self/smaps_rollup`. Omit
+`--web` for the native checks alone. Run normally with assertions enabled.
+The memory pass uses eight fresh pairs of sessions in one process per host,
+each with 512 ticks per policy. Every trace must match the first pair. The
+driver discards subsequent trace buffers before sampling. Adding `--stress`
+raises each session to 2,048 ticks.
+
+The standard memory run covers 8,192 asynchronous ticks, 2,048 deliveries,
+512 accepted replacements, 512 canceled or truncated replies and 1,024
+late replies per host. All handle, ownership and contact checks from the
+stress run remain active. The host samples memory after both worlds close
+and the worker queues drain. Figures are bytes.
+
+* On Linux, RSS includes the Python driver, threads, trace storage and
+  mapped code. The host collects Python cycles first. The glibc mallinfo2
+  fields report arena bytes in use, free arena space and mapped allocations.
+  Thread caches can appear in use. The final trim attempts to release free
+  pages. Only the memory test requests this trim.
+* In Chromium the driver reads linear memory byte lengths for Blood,
+  Rapier and Recast after freeing the delivery buffers. These values record
+  capacity. A stable value can hide growth inside reserved memory. JS heap
+  and browser-process RSS are outside this measurement.
+
+[memory.c](memory.c) runs the same native chunk entry point directly in
+three separate child processes. Each repeats the synchronous 64-replacement
+fixture 128 times, compares the traces byte for byte, advances 240 more
+steps per session and verifies that closed world keys fail. One child uses
+the inherited allocator settings. Another disables the glibc thread cache
+for that child alone. The third uses GCC LeakSanitizer on the host to detect
+unreachable intercepted allocations at exit. This check does not cover every
+allocation inside custom pools or prove that all reachable objects are needed.
+
+The native caller pairs `blood_thread_enter` with `blood_thread_leave` on
+the calling thread after all worlds close. During diagnosis, omitting leave
+produced two 264-byte allocations in Blood runtime block creation at exit
+after 1, 8, 32 and 128 sessions. Adding leave cleared the report without
+changing the solver. Worker threads never call Blood.
+
+In an x86-64 Linux source-kit run, native driver RSS rose from 15,880,192
+bytes after pair four to 15,892,480 after pair eight. In the separate C
+control, RSS grew by 20 KiB between sessions 16 and 128 while arena bytes
+in use plus free space stayed at 299,008. With the thread cache disabled
+RSS held at 4,091,904 and arena bytes in use held at 118,144 over that
+interval. The sanitizer reported no leaks after cleanup. This is consistent
+with allocator retention in the control. The small Python driver variation
+has no single established cause. All eight Chromium samples measured
+1,114,112 bytes for Blood, 1,245,184 for Rapier and 67,108,864 for Recast.
+Memory values vary by build and host.

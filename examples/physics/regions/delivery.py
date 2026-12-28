@@ -7,7 +7,47 @@ from time import monotonic
 from struct import pack, unpack
 import sys
 
-CYCLES = 32 if "--stress" in sys.argv else 1
+MEMORY = "--memory" in sys.argv
+PAIRS = 8 if MEMORY else 1
+CYCLES = 32 if "--stress" in sys.argv else (8 if MEMORY else 1)
+
+
+def repeated(run, sample):
+    # Retain exactly one reference pair. Later traces are discarded before
+    # sampling, so history never grows with the number of sessions.
+    reference = None
+    for i in range(PAIRS):
+        current = run(i)
+        if reference is None:
+            reference = current
+        else:
+            assert current == reference
+        del current
+        if MEMORY:
+            print("after pair", i+1, sample(), flush=True)
+    return reference
+
+
+class Info(c.Structure):
+    _fields_ = [(name, c.c_size_t) for name in (
+        "arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks",
+        "fsmblks", "uordblks", "fordblks", "keepcost")]
+
+
+def linux_memory(trim=False):
+    import gc
+    gc.collect()
+    libc = c.CDLL(None)
+    if trim and hasattr(libc, "malloc_trim"):
+        libc.malloc_trim(c.c_size_t(0))
+    result = {}
+    if hasattr(libc, "mallinfo2"):
+        libc.mallinfo2.restype = Info
+        info = libc.mallinfo2()
+        result.update(allocated=info.uordblks, free=info.fordblks, mapped=info.hblkhd)
+    fields = Path("/proc/self/smaps_rollup").read_text().splitlines()
+    result["rss"] = next(int(line.split()[1])*1024 for line in fields if line.startswith("Rss:"))
+    return result
 
 
 def exercise(call, start, complete, keep):
@@ -166,9 +206,14 @@ def browser(page, pending):
         route.fulfill(body=data[:-1] if bad else data, content_type="application/octet-stream")
         call("complete", ticket)
 
-    full = exercise(call, start, complete, 0)
-    call("again")
-    stable = exercise(call, start, complete, 1)
-    assert not pending
-    call("free")
-    return [full, stable]
+    capacity = {}
+
+    def run(i):
+        full = exercise(call, start, complete, 0)
+        call("again")
+        stable = exercise(call, start, complete, 1)
+        assert not pending
+        capacity.update(call("free" if i+1 == PAIRS else "again"))
+        return [full, stable]
+
+    return repeated(run, lambda: capacity)
