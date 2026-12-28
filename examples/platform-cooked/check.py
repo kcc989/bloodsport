@@ -341,7 +341,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
             assert page.locator("progress").evaluate("p=>p.value===0")
     select()
     page.locator("#load").click()
-    expect(expected)
+    expect("Unchanged" if render else expected)
     assert not errors, errors
     assert set(requests) <= {origin + name for name in ("", "inspect.js", "host.js", "reader.wasm", "preview.js", "list.wgsl", "list.js", "favicon.ico")}, requests
     browser.close()

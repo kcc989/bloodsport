@@ -205,6 +205,22 @@ a revert or a write after the last check. A validated set can therefore
 lag the newest files. Pins still apply on every poll. Change a pin only
 from a trusted source. GPU device loss can still stop presentation.
 
+### Choose a staging budget
+
+Use **R** for the original one-pull cadence. For an individual Linux poll
+press **V** to allow up to four 64 KiB pulls between presentation yields.
+The WebGPU viewer offers the same opt-in checkbox. The choice is captured
+at the start of each attempt. File workers, JSPI suspension and timing stay
+under application control. No automatic polls are added.
+
+With four pulls enabled, an exact match to the live manifest allows a
+[validation-only pass](web/web.blood). Both files must still pass their
+full hashes, lengths and EOF checks. The [retain operation](web/batch.blood)
+consumes the ticket and verifies that the manifest still matches. It
+cannot advance the generation. This reuses just the displayed rig and
+mesh. There is no history of previous builds. A changed manifest takes
+the full decode and upload path. See [timings and limits](TIMING.md).
+
 ### Application loop and ownership
 
 The [Blood frame function](web/preview.blood) and the [catalog receiver](web/web.blood)
@@ -220,9 +236,9 @@ Integration. Neither renderer opens an asset by path.
    clock describes presentation, separate from the [input recording format](../platform-only/README.md).
 2. The [SDL loop](native/window.c) polls events, handles resize and presents
    through a window surface while the worker reads. The synchronous Blood
-   pull calls back into this pump, consuming at most one chunk per iteration.
+   pull calls back into this pump, yielding after each pull by default.
    The [browser loop](web/preview.js) uses requestAnimationFrame and a
-   separate WASM instance for rendering. The loader yields between chunks.
+   separate WASM instance for rendering. The loader yields between groups of pulls.
    Background tabs may throttle the animation callbacks and delay loading.
 3. After validation, `animation.sample_skin` evaluates every tick of the
    clip at 60 Hz. The host retains bind vertices and packed joint matrices.
@@ -230,7 +246,7 @@ Integration. Neither renderer opens an asset by path.
    updates the existing XYZ buffer. The vertex and index limits are 65,536
    and 196,608. The clip must fit 256 nodes, 128 joints, 30 seconds and
    32,768 total joint matrices. Length rounds up to a whole tick. A rest
-   pose lasts one tick. Each load reserves about 7.5 MiB of host output
+   pose lasts one tick. Each full load reserves about 7.5 MiB of host output
    storage in addition to catalog, decoded rig and device memory. During
    replacement, the previous clip retains its own storage. Hashing, decoding,
    palette sampling and upload are synchronous. Cancel applies to reads.
@@ -273,7 +289,9 @@ native graphics headers and SDL adapter. It cooks a [second local fixture](varia
 with half the radius and reversed joint rotations. At tick 60 the tests
 compare pixels through an unchanged poll, a mid-read manifest replacement,
 a mixed mesh and clip, cancellation and a complete replacement. Both hosts
-reported revisions `1 1 1 1 1 2`. Only the last attempt changed the image.
+remained at revision 1 until the complete replacement at revision 2.
+Restoring the original files advanced to revision 3 and reproduced the
+original pixels.
 The browser test uses real origin-private files with a simulated directory
 picker and a simulated permission lapse. It does not verify system dialogs.
 
