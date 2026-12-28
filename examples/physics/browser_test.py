@@ -21,6 +21,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             page.wait_for_function("!document.querySelector('output').textContent.startsWith('Loading')")
             result = page.inner_text("output")
             print(browser.version, result)
+            print(page.evaluate(pathlib.Path(__file__).with_name("gather.js").read_text()))
             scrub = page.get_by_role("slider")
             scrub.fill("44")
             assert float(page.inner_text("#angle").split()[0]) > 0.60
