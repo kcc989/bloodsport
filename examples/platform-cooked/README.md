@@ -145,11 +145,15 @@ Use `examples/platform-cooked/run.sh installed-check` to run the same tests
 against a locally packed, installed and audited SDK. The script selects
 assets, animation, indexed graphics and platform_web with their dependencies.
 The archive excludes platform-native, so this check stages that SDL adapter
-from the checkout. The offline fixture generator also runs from the checkout.
+from the checkout. Use the same revision as the archive and copy the full
+`backends/platform-native` directory, including C sources and headers.
+Supply SDL2 headers and libraries separately on the build host. The offline
+fixture generator also runs from the checkout.
 
 The Linux x86-64 run with Chromium 156 used 574,784 mesh bytes and 497,468
 clip bytes. Browser and native results matched. This is a correctness check.
-Other browsers and macOS were not exercised. Windows file access is unsupported.
+Other browsers and macOS were not exercised. The [Windows reader](../platform-only/WINDOWS-FILES.md) was cross-linked
+separately. This example has no verified Windows build.
 
 ## Play a verified clip
 
@@ -218,7 +222,7 @@ Integration. Neither renderer opens an asset by path.
 | JSPI available, WebGPU unavailable | Metadata inspection remains available |
 | No WebAssembly.Suspending or promising | File selection disabled with an explicit compatibility message |
 | Device or surface loss | Browser stops preview and requests reload. Native exits on unrecoverable surface errors |
-| Windows and macOS | Window build script targets Linux. Windows transport is unsupported. No Mac runtime test |
+| Windows and macOS | Window build script targets Linux. Windows reads cross-linked only. No Mac runtime test |
 
 Run `examples/platform-cooked/run.sh render-check` with the dependencies
 above plus Xvfb, xauth, xwininfo, XTest, Pillow and a Vulkan driver. The
