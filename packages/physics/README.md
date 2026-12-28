@@ -473,6 +473,21 @@ the collider and moving witness on the hull. Check status before interpreting
 geometry. InitialOverlap can have ambiguous witnesses, and OutOfIterations
 or Failed reports an approximation. Unsupported pairs fail the query.
 
+For an isolated target, `w.retry_hull(hull, path, filter, [0.8, 0.7])`
+first runs the original query. Only a single Failed or OutOfIterations
+result triggers another cast. Each caller-selected prefix scales both
+spin and translation from the original start. Supply at most eight finite
+fractions strictly between zero and one. Empty prefixes disable retries.
+Invalid input or a failed original query returns None.
+
+The returned HullTrial includes the number of attempts and the original
+hits unless a prefix yields one Converged hit at a positive time against
+the same collider. Its fraction is mapped back to the full interval.
+A shorter miss cannot erase an unresolved result. Multiple hits and
+initial overlaps pass through unchanged. A changed parameterization can
+alter numerical convergence. A retry supplies candidate geometry, not a
+proof of first contact or clearance. See the [rotating wall audit](../../examples/physics/character/ENDURANCE.md#rotating-wall-audit).
+
 `w.ray_hits(rays, filter)` returns a flat vector with input index, collider,
 distance in meters, world point and world normal. Each ray is solid and
 reports the first hit per collider. An inside start can have distance zero

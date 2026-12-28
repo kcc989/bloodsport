@@ -151,3 +151,100 @@ schedule crossed the center plane at the sampled positions. The casts
 check specified paths only. Internal substeps and the actual accelerated
 or post-impact paths have no continuous clearance proof. Keep scheduling
 application-specific, particularly when trajectory or event timing matters.
+
+## Rotating wall audit
+
+Run `ROTATION_AUDIT=1 examples/physics/character/verify.sh --web` to add
+seven 2,048-tick traces to the normal replay. [The audit](rotation.py)
+checks 256 variable-schedule launches per trace. It adds angular
+velocity, wall tilt, wall position and cast outcome to the arrival data.
+Each target checks the physics bounds independently and the runner
+prints whether the recordings match byte for byte.
+
+### Separating cast failure from CCD clamping
+
+The original split run had 213 converged casts and 43 Failed statuses.
+All 43 had a returned hit. None was an empty query or a time at an
+endpoint. A temporary Linux build logged failure branches in Parry
+0.17.6 `src/query/nonlinear_shape_cast/nonlinear_shape_cast_support_map_support_map.rs`.
+Restricting the log to the 256 explicit hull casts excluded internal
+CCD queries. In 41 cases the closest points routine returned Intersecting
+after the start time. In two, the witness difference was too small to
+normalize at the default epsilon. Both branches return Failed. The
+instrumented recording matched the original bytes. The shipped backend
+uses the unmodified dependency.
+
+The experiment first keeps the launch and cast schedule
+unchanged and disables CCD **only after** the short contact step or
+fallback, restoring it at each launch. This diagnostic leaves every
+initial prediction unchanged.
+
+For launch 233 (zero-based, tick 1864) the fallback ran in both cases.
+Y at tick 1871 changed from 1.194 to 2.344 m with CCD disabled after
+arrival. The finer reference reached 2.321 m. The original split run
+still reported 18.30 m/s along Y. Rapier 0.22.0
+`src/dynamics/ccd/ccd_solver.rs::clamp_motions` integrates the next pose
+for a shortened interval at predicted impact. Repeated clipping can
+reduce travel along the face even when speed stays high. Turning CCD
+off risks missed collisions. The other runs keep it enabled.
+
+The bounded run applies `travel_substeps` to the remaining time and
+later ticks using current speed plus 3 m/s and 4 cm of travel per step.
+This limits the distance a single clamp can discard. The retry run also
+calls `retry_hull` with 80% and 70% prefixes. Both linear displacement
+and rotation are scaled to trace the same initial path. Of the 43
+failures, 33 converged on the first retry and 10 on the second, for
+309 total casts. The app retains the dense fallback for unresolved
+predictions. No SDK setting or body velocity is changed by the query.
+
+### Independent checks
+
+On launch the sphere travels parallel to X until contact. Let t be
+normalized time, h tick length, x and a the starting wall X and angle,
+and dx and da their changes. Bisection solves
+
+```text
+(x + 1 + t (dx − 200 h)) cos(a + t da) − 0.11 = 0
+```
+
+The gap changes sign and decreases throughout this fixture. Normal
+closing from translation exceeds 197 m/s and the angular term is below
+3 m/s. The independently computed first face crossing and every accepted
+cast time agreed within 0.47 µs. This check covers the ideal pre-impact
+motion. It does not bound the integrated post-impact path.
+
+For a uniform radius 0.1 m sphere the rotational contribution to
+energy per kg is 0.002 ω². A tangential impulse at the contact point
+changes tangent velocity by 0.04 times the Z spin change. The audit
+compares that relation at launch-tick end using the impact tangent.
+Further interactions with the turning wall can also affect the result.
+The 95th-percentile residual was 0.0643 m/s for split and 0.0014 m/s
+with retries. Corresponding relative point slip was 0.177 and 0.091 m/s.
+Peak combined kinetic energy was 319.30 and 319.42 J/kg respectively,
+compared with 20,000 J/kg at launch. These are dissipative contacts.
+
+### Cost and reference sensitivity
+
+The two fine runs divide the first 6.25 ms into four or eight calls
+with 256 outer steps each and use 24 or 48 steps for the remaining
+duration and following ticks. Differences are XY distances at each
+eight-tick endpoint versus the finer run. Depth is sampled at call
+boundaries. Timings cover a single exported call per trace, excluding
+browser transfer. They are illustrative and depend on host load.
+
+| Schedule | Outer steps | Median / p95 difference (m) | Peak depth (mm) | Linux / Chromium (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Travel budget | 68528 | 0.057 / 0.299 | 22.02 | 262 / 393 |
+| Original split | 13482 | 0.058 / 0.869 | 13.80 | 55 / 82 |
+| Diagnostic CCD off after arrival | 13482 | 0.039 / 0.260 | 13.87 | 51 / 71 |
+| Bounded after arrival | 26122 | 0.035 / 0.260 | 3.89 | 100 / 147 |
+| Bounded with retries | 15242 | 0.034 / 0.257 | 2.57 | 194 / 165 |
+| Fine | 311296 | 0.004 / 0.135 | 1.51 | 993 / 1459 |
+| Finer comparison | 622592 | — | 0.52 | 2303 / 3996 |
+
+The fine runs differed by up to 0.295 m and their peak energies were
+320.17 and 342.85 J/kg. Their p95 slip also rose from 2.77 to 3.11 m/s.
+The finer solution is a sensitivity check. Its own convergence is
+uncertain, especially in the tail. The strongest evidence here is the
+controlled change in CCD scheduling and the independent first-contact
+calculation. No run proves continuous clearance.

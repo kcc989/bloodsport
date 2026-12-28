@@ -127,3 +127,38 @@ pub fn World.ray_hits(w: World, rays: [Ray], filter: Filter) -> Option<Vec<RayHi
     }
     .Some(move results)
 }
+
+pub struct HullTrial {
+    /// Original results unless the same single collider converged on retry.
+    pub hits:Vec<Impact>
+    pub attempts:u32
+}
+
+/// Retry a single unresolved cast on caller-selected prefixes. Both angular
+/// and linear displacement shrink by the same factor. Report full-path time.
+/// A miss on a shorter interval cannot clear the original failure.
+pub fn World.retry_hull(w:World,hull:Hull,path:Path,filter:Filter,prefixes:[f32]) -> Option<HullTrial> needs { Solver } {
+    if prefixes.len>8 { return .None }
+    for i in 0u64..prefixes.len {
+        if !(prefixes[i]>0.0 && prefixes[i]<1.0) { return .None }
+    }
+    let .Some(original) = w.cast_hull(hull,path,filter) else { return .None }
+    let attempts = 1u32
+    if original.len()==1 && (original[0].status==.Failed || original[0].status==.OutOfIterations) {
+        let d = path.delta
+        let s = path.spin
+        for i in 0u64..prefixes.len {
+            let t = prefixes[i]
+            let short = Path { origin:path.origin.clone(),rotation:path.rotation.clone(),
+                delta:Vector { x:d.x*t,y:d.y*t,z:d.z*t },spin:Vector { x:s.x*t,y:s.y*t,z:s.z*t } }
+            attempts+=1
+            let .Some(rows) = w.cast_hull(hull,short,filter) else { continue }
+            if rows.len()!=1 || rows[0].collider!=original[0].collider || rows[0].status!=.Converged
+                || !(rows[0].fraction>0.0 && rows[0].fraction<=1.0) { continue }
+            let hit = rows[0].clone()
+            hit.fraction*=t
+            if hit.fraction>0.0 { return .Some(HullTrial { hits:[hit],attempts }) }
+        }
+    }
+    .Some(HullTrial { hits:move original,attempts })
+}
