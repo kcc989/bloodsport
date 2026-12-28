@@ -21,6 +21,8 @@ PACKAGES = {"animation": "packages/animation", "assets": "packages/assets",
             "input": "packages/input", "platform": "packages/platform",
             "bloodshot": "backends/bloodshot-core", "audio": "vendor/blood/pkg/audio",
             "bs_math": "packages/math", "bs_scene": "packages/scene"}
+EXTRAS = {"bs_" + name: "extras/" + name for name in ("clock", "action", "replay", "world")}
+REPLAY_LICENSE = "extras/replay/LICENSE.bloodshot"
 PUBLIC = set(PACKAGES) - {"bloodshot", "audio"}
 MEMBERS = list(PACKAGES.values())
 NOTICES = [f"vendor/{name}/{file}" for name in ("blood", "bloodshot")
@@ -57,6 +59,9 @@ def hosts(files):
     graphics = TRIANGLE.copy()
     for family in (INDEXED, COMMANDS, LIT):
         if any(p in files for p in family):
+            missing = set(family).difference(files)
+            if missing:
+                raise ValueError(f"incomplete graphics host: {sorted(missing)}")
             graphics.extend(family)
     groups = {"gfx": graphics, "physics": rust}
     if any(p in files for p in AUDIO_WEB):
@@ -145,6 +150,10 @@ def install(archive, dest, names):
                 if key not in ("bs_math", "bs_scene") or path + "/package.blood" in files}
     if not isinstance(lock, dict) or lock.get("format") not in (1, 2):
         raise ValueError("incompatible kit format")
+    if any(path + "/package.blood" in files for path in EXTRAS.values()):
+        if REPLAY_LICENSE not in files:
+            raise ValueError("missing replay license")
+        packages.update(EXTRAS)
     if lock["format"] == 2:
         if not names:
             raise ValueError("host kits require explicit --package selection")
@@ -166,13 +175,21 @@ def install(archive, dest, names):
         raise ValueError("kit graph differs from compiler metadata")
     roots = sorted(set(names or PUBLIC.intersection(graph)))
     if set(roots) - graph.keys():
-        raise ValueError("package unavailable in this kit (physics, character and bloodsport.nav require a compatible --with-hosts archive)")
+        missing = sorted(set(roots) - graph.keys())
+        options = []
+        if EXTRAS.keys() & set(missing):
+            options.append("--with-extras")
+        if HOST_PACKAGES.keys() & set(missing):
+            options.append("--with-hosts")
+        raise ValueError(f"package unavailable in this kit: {missing}. Repack with {' '.join(options)}")
     chosen = resolve(graph, roots)
     members = [info["path"] for info in chosen.values()]
     selected = {name: files[name] for name in NOTICES + ["SOURCE.txt"]
                 if not name.startswith(("packages/", "backends/"))
                 or name.startswith(tuple(m + "/" for m in members))}
     selected.update(sources(files, members))
+    if "bs_replay" in chosen:
+        selected[REPLAY_LICENSE] = files[REPLAY_LICENSE]
     if "hosts" in lock and lock["format"] == 2:
         lock["hosts"] = {key: paths for key, paths in lock["hosts"].items() if key in chosen}
         for paths in lock["hosts"].values():
@@ -210,13 +227,16 @@ def workspace(members=MEMBERS):
     return ('Workspace { toolchain: "' + VERSION + '", members: ' + json.dumps(members) + ' }\n').encode()
 
 
-def pack(output, with_hosts=False):
+def pack(output, with_hosts=False, with_extras=False):
     revision = git("rev-parse", "HEAD").decode().strip()
     packages = PACKAGES.copy()
     adapters = []
+    if with_extras:
+        packages.update(EXTRAS)
+        adapters.append(REPLAY_LICENSE)
     if with_hosts:
         packages.update(HOST_PACKAGES)
-        adapters = [*AUDIO_WEB, *NAV, *TRIANGLE, *INDEXED, *COMMANDS, *LIT, READBACK, *RUST, SOLVER + "/src"]
+        adapters += [*AUDIO_WEB, *NAV, *TRIANGLE, *INDEXED, *COMMANDS, *LIT, READBACK, *RUST, SOLVER + "/src"]
     members = list(packages.values())
     snapshot = git("archive", "--format=tar", revision, *members, *NOTICES, *adapters)
     files = {}
@@ -258,11 +278,12 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--audit", type=Path, help="verify installed sources against archive and selection")
     mode.add_argument("--install", type=Path, help="install from archive into new directory")
-    parser.add_argument("--package", action="append", choices=sorted(PUBLIC | set(HOST_PACKAGES)))
+    parser.add_argument("--package", action="append", choices=sorted(PUBLIC | set(HOST_PACKAGES) | set(EXTRAS)))
     parser.add_argument("--with-hosts", action="store_true", help="include Rapier, Detour, Web Audio and graphics adapter sources")
+    parser.add_argument("--with-extras", action="store_true", help="include independently selectable clock, action, replay and world helpers")
     args = parser.parse_args()
-    if args.with_hosts and (args.install or args.audit):
-        parser.error("--with-hosts is a packing option")
+    if (args.with_hosts or args.with_extras) and (args.install or args.audit):
+        parser.error("--with-hosts and --with-extras are packing options")
     if args.package and not (args.install or args.audit):
         parser.error("--package requires --install or --audit")
     try:
@@ -271,6 +292,6 @@ if __name__ == "__main__":
         elif args.audit:
             audit(args.archive, args.audit, args.package)
         else:
-            pack(args.archive, args.with_hosts)
+            pack(args.archive, args.with_hosts, args.with_extras)
     except (KeyError, OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
