@@ -1,0 +1,63 @@
+namespace animation
+
+/// Caller-selected plane and reference frame. All inputs are displacements
+/// over the same interval in the same coordinates (never velocities).
+@derive(Copy)
+pub struct TravelFeedback {
+    pub relative:bloodshot.V3
+    pub remaining:bloodshot.V3
+    pub progress:f32
+}
+
+/// Project actual motion relative to the support onto the requested travel.
+/// Slide perpendicular to the request contributes no progress. The caller
+/// chooses whether and how the clamped fraction affects the animation graph.
+@budget(max_heap_allocs: 0)
+pub fn travel_feedback(requested:bloodshot.V3, actual:bloodshot.V3,
+    carry:bloodshot.V3, normal:bloodshot.V3) -> TravelFeedback fails { SkinError } {
+    let norm = normal.length()
+    if !finite(requested) || !finite(actual) || !finite(carry) ||
+        !(norm > 0.000001) || !std.f32.is_finite(norm) { fail SkinError.Geometry }
+    let up = normal.mul(1.0/norm)
+    let desired = requested.sub(up.mul(requested.dot(up)))
+    let shift = actual.sub(carry)
+    let relative = shift.sub(up.mul(shift.dot(up)))
+    let remaining = desired.sub(relative)
+    let denominator = desired.dot(desired)
+    let projected = relative.dot(desired)
+    if !finite(relative) || !finite(remaining) || !std.f32.is_finite(denominator) ||
+        !std.f32.is_finite(projected) { fail SkinError.Geometry }
+    let progress = if denominator <= 0.000000000001 || projected <= 0.0 { 0.0f32 }
+        else if projected >= denominator { 1.0f32 } else { projected/denominator }
+    TravelFeedback { relative,remaining,progress }
+}
+
+test "travel discounts transport, slide and vertical correction" {
+    let z = bloodshot.v3(0.0,0.0,0.0)
+    let up = bloodshot.v3(0.0,3.0,0.0)
+    let request = bloodshot.v3(2.0,0.0,0.0)
+    let carry = bloodshot.v3(3.0,0.0,-1.0)
+    let r = travel_feedback(request,bloodshot.v3(4.0,1.0,2.0),carry,up)?
+    assert r.progress == 0.5 && r.relative.y == 0.0 && r.remaining.z == -3.0
+    assert travel_feedback(request,carry,carry,up)?.progress == 0.0
+    assert travel_feedback(request,request.mul(-1.0),z,up)?.progress == 0.0
+    assert travel_feedback(request,request.mul(2.0),z,up)?.progress == 1.0
+    assert travel_feedback(up,request,z,up)?.progress == 0.0
+    let invalid = try { let _ = travel_feedback(request,request,z,z)?; false } catch { _ => true }
+    assert invalid
+}
+
+test "travel follows the contact plane and reports unscaled residual slip" {
+    let slope = bloodshot.v3(0.0,1.0,-1.0)
+    let forward = bloodshot.v3(0.0,1.0,1.0)
+    let carry = bloodshot.v3(0.2,0.1,-0.3)
+    let actual = forward.mul(0.5).add(carry).add(slope.mul(0.3))
+    let r = travel_feedback(forward,actual,carry,slope)?
+    assert (r.progress-0.5).abs() < 0.00001
+    assert r.remaining.sub(forward.mul(0.5)).length() < 0.00001
+    let invalid = try {
+        let _ = travel_feedback(bloodshot.v3(std.f32.from_bits(0x7f800000u32),0.0,0.0),actual,carry,slope)?
+        false
+    } catch { _ => true }
+    assert invalid
+}

@@ -308,3 +308,48 @@ A separate parent-axis rotation converts translation deltas. Travel defaults
 to zero to preserve bone lengths. Set a nonnegative ratio for root or
 sliding motion. The application chooses correspondences, rest axes and
 transition weights. No name matching or inferred proportions are used.
+
+### Support-relative travel
+
+`animation.travel_feedback(requested, actual, carry, normal)` takes
+three displacement vectors in the same coordinates over the same time
+interval and a nonzero plane normal. Exclude the support motion from
+`requested` and include it in the resolved `actual`. The caller decides
+how to measure `carry`. For a rotating platform use a finite point delta
+at the capsule, since the center velocity alone misses rotation.
+
+The returned `relative` is actual minus carry projected onto the plane.
+`remaining` is the planar request minus relative travel, including any
+lateral error. `progress` is the fraction along the request, clamped to
+[0,1]. Backward movement or a projected request of at most 1e-6 units
+gives zero. This allocation-free operation has no physics dependency.
+
+The optional Linux [support application](support.blood.in) composes the
+animation package with the locked Rapier backend. Supply Blood 0.0.25,
+Cargo with the locked dependencies cached, and the two [pinned biped
+files](../assets/README.md#animated-import-matrix) under `target/assets`.
+Run `examples/animation/support.sh`. It uses Cargo offline and checks
+both asset hashes. No files are downloaded by this command.
+
+The application owns two separate worlds, each with a moving dynamic deck
+under zero gravity and a fixed wall. It probes a walkable support with
+`World.ground`, steps at 60 Hz, obtains `World.point_delta`, and supplies
+separate root and support deltas to [`character.advance`](../../packages/physics/character/README.md).
+The example adds the dynamic support delta once.
+Rapier can apply kinematic friction automatically. Adding the same carry
+again on a kinematic deck can move a capsule too far.
+
+Both source clips are in place. The example authors a 1 m/s forward
+track, adds the projected hip displacement below the file's static
+coordinate transform, and compensates that component in the local pose.
+The resolved fraction advances the clip clock, controls a smoothed
+subtree blend to rest and selects marker intervals. Those choices belong
+to the application. It samples an actual skin palette each tick and
+checks movement, marker order and zero allocations for the animation
+portion. Solver queries and setup can allocate.
+
+Over 120 ticks each biped advanced about 0.99 m before the wall and
+followed 0.50 m of lateral deck travel. Both measured 60 blocked ticks.
+CesiumMan reached 0.996 s of clip time and RiggedFigure reached 0.992 s.
+Only the 0.25 s marker fired. This checks native pose and physics data
+without rendering, foot locking or automated gait matching.
