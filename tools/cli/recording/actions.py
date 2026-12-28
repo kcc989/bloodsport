@@ -1,4 +1,5 @@
 """Bounded digital input for app-defined action maps on the SDK's platform wire."""
+import json
 import re
 
 # Deliberately exclude typing keys, shortcuts and the start/cancel controls.
@@ -27,6 +28,29 @@ class Map:
     def record(self, events):
         return dict(format=FORMAT, schema=self.schema, actions=self.names, rate=self.rate,
                     ticks=self.ticks, events=events)
+
+    def encode(self, data):
+        self.validate(data)
+        return json.dumps(data, sort_keys=True, indent=2).encode() + b"\n"
+
+    def read(self, path):
+        require(path.is_file() and not path.is_symlink(), "expected a regular action tape")
+        with path.open("rb") as source:
+            return self.decode(source.read(16385))
+
+    def decode(self, raw):
+        def unique(pairs):
+            result = dict(pairs)
+            require(len(result) == len(pairs), "duplicate action field")
+            return result
+
+        require(type(raw) is bytes and len(raw) <= 16384, "expected at most 16 KiB")
+        try:
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+        except RecursionError:
+            raise ValueError("invalid action nesting") from None
+        self.validate(data)
+        return data
 
     def validate(self, data):
         require(type(data) is dict and type(data.get("rate")) is int and type(data.get("ticks")) is int

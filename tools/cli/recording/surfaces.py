@@ -16,7 +16,8 @@ from . import actions
 from .actions import require
 from .activation import activation
 
-PLATFORM = Path(__file__).resolve().parents[3] / "backends"
+ROOT = Path(__file__).resolve().parents[3]
+PLATFORM = (ROOT / "sdk" if (ROOT / "recorder.json").is_file() else ROOT) / "backends"
 
 
 def drive(mapping, poll, draw, titles, verify=None):

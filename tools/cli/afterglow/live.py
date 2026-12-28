@@ -110,7 +110,7 @@ def capture(app, dest, host, mapping):
         require(build == receipt["build"], "installed build changed during recording")
         for name, data in zip(("motion.bin", "impact.f32"), raw, strict=True):
             require(data == (result / name).read_bytes(), f"live output differs in {name}")
-        write(result / "actions.json", take.record())
+        (result / "actions.json").write_bytes(mapping.encode(take.record()))
         summary = dict(actions_sha256=sha(result / "actions.json"), format="afterglow.live.2",
                        origin=host, rate_hz=mapping.rate, transitions=len(take.events),
                        stop_tick=take.tick(take.stop), receipt_sha256=sha(result / "receipt.json"),
@@ -122,7 +122,7 @@ def capture(app, dest, host, mapping):
 
 def replay(app, dest, source, mapping):
     summary = tape.read(source / "live.json", 1024)
-    data = tape.read(source / "actions.json", 16384)
+    data = mapping.read(source / "actions.json")
     receipt = tape.read(source / "receipt.json", 16384)
     require(type(summary) is dict and type(receipt) is dict and summary.keys() == {
                 "format", "actions_sha256", "origin", "rate_hz", "transitions", "stop_tick",

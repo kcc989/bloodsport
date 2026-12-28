@@ -9,7 +9,7 @@ import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "players"))
-from launch_window import private_display
+from private_display import private_display
 
 
 def exercise(self, argv, result, name, active, steps, lose_focus=False):

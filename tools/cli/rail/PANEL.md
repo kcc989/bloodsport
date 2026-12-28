@@ -1,5 +1,7 @@
 # Drive Night Rail and verify a take
 
+[Install this adapter outside the checkout](../recording/README.md#run-both-optional-examples) with the shared recorder.
+
 Use the [SDK toolchain](../../../docs/SDK.md) with Blood 0.0.25, Python
 3.11+, Pillow, Playwright, system Chromium (`CHROMIUM` overrides
 `/usr/bin/chromium`), Clang with C23 and SDL2 development headers.
