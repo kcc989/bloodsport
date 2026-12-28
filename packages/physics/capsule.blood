@@ -29,9 +29,19 @@ pub struct Movement {
 
 /// Resolve displacement without creating a body, applying gravity or stepping.
 pub fn World.move_capsule(w: World, shape: Capsule, center: Vector, desired: Vector, seconds: f32) -> Option<Movement> needs { Solver } {
+    resolve_capsule(w, shape, center, desired, seconds, 0.0)
+}
+
+/// Resolve motion and immediately transfer Rapier collision impulses to dynamic obstacles.
+pub fn World.push_capsule(w: World, shape: Capsule, center: Vector, desired: Vector, seconds: f32, mass: f32) -> Option<Movement> needs { Solver } {
+    if mass <= 0.0 { return .None }
+    resolve_capsule(w, shape, center, desired, seconds, mass)
+}
+
+priv fn resolve_capsule(w: World, shape: Capsule, center: Vector, desired: Vector, seconds: f32, mass: f32) -> Option<Movement> needs { Solver } {
     let flags = Solver.capsule(w.id, center.x, center.y, center.z, desired.x, desired.y, desired.z,
         seconds, shape.radius, shape.half_segment, shape.up.x, shape.up.y, shape.up.z, shape.offset,
-        shape.step_height, shape.step_width, shape.snap, shape.climb_angle, shape.slide_angle, shape.mask)
+        shape.step_height, shape.step_width, shape.snap, shape.climb_angle, shape.slide_angle, shape.mask, mass)
     if flags == 0 { return .None }
     let count = Solver.motion(w.id, 0, 3)
     let contacts = Vec.with_capacity<Obstacle>(count.to_u64())

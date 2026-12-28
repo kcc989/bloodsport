@@ -109,6 +109,21 @@ the capsule above the surface. Include downward motion when appropriate
 to settle onto it. See the curb test in [tests.blood](tests.blood) and the
 landing fixture in [replay.blood](../../examples/physics/replay.blood).
 
+**Explicit obstacle response.** Call `push_capsule` in place of
+`move_capsule` with a final mass argument in [1e-6, 1e6] kg to apply
+Rapier's approximate collision impulses to nearby dynamic bodies. This
+changes their velocities immediately. Their positions advance only on
+`step`. Repeating the call can apply further impulses. Use `move_capsule`
+for previews. A kinematic platform can contribute its tangential motion
+to the returned displacement during ground contact. Use the same movement
+duration and step duration to keep the two paths synchronized.
+
+The [controller fixture](../../examples/physics/controller.blood) checks a
+moving platform, a dynamic obstacle and a 30-degree ramp on both targets.
+The native suite additionally checks that the same ramp can support a
+capsule with a higher slope limit, pushing is opt-in and a 0.3 m curb can
+be climbed with automatic stepping enabled.
+
 ## Scope and measurements
 
 [Audit and pinned measurements](../../backends/physics-rapier/reuse.json)
