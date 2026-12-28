@@ -106,9 +106,12 @@ int main(void) {
         assert(SDL_PushEvent(&finger) == 1 && bs_window_poll(a, words, 5));
         assert(words[0] == 12 && words[1] == 99 && words[2] == -1);
         empty();
+        assert(bs_window_confine(a,1)==-2 && bs_window_confine(b,1)==-3);
+        assert(bs_window_confine(a,2)==-1 && bs_window_confine(a,0)==1);
         assert(!bs_window_suspended(a) && bs_window_capture(a, 1));
         assert(bs_window_hide_cursor(a,1));
         assert(bs_window_pointer_state(a)==3 && !(bs_window_pointer_state(b)&2));
+        assert(bs_window_confine(a,1)==-5);
         assert(!bs_window_capture(b,0));
         assert(!bs_window_text_region(a,1,2,3,4));
         assert(bs_window_text(a, 1));
@@ -169,6 +172,7 @@ int main(void) {
         fail_unlock = 1;
         bs_window_close(a);
         assert(bs_window_pointer_state(a)==-1);
+        assert(bs_window_confine(a,1)==-4);
         while (bs_window_poll_any(words, 6)) {}
         focused = bs_window_borrow(b);
         assert(bs_window_suspended(a) && bs_window_capture(b, 1));

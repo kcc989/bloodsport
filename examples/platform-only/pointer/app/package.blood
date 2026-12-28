@@ -1,0 +1,6 @@
+Package {
+    name:"pointer_probe"
+    entry:"pointer_probe.main"
+    caps:[.Clock]
+    deps:[Dep {name:"platform_native",allow_ffi:true}, Dep {name:"platform"}, Dep {name:"input"}]
+}
