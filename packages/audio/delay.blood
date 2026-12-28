@@ -1,0 +1,29 @@
+namespace bloodsport.audio
+
+/// Blood's stereo ping-pong delay, fixed 48 kHz. Allocate once per send bus.
+pub struct Delay {
+    priv core: bloodsport.audio.dsp.PingPongDelay
+}
+
+pub fn delay(ms: f32, feedback: f32) -> Option<Delay> {
+    if !(ms >= 20.0 && ms <= 1300.0 && feedback >= 0.0 && feedback <= 0.82) { return .None }
+    .Some(Delay { core: bloodsport.audio.dsp.PingPongDelay.new(ms, feedback) })
+}
+
+pub fn Delay.reset(mut d: Delay) { d.core.reset() }
+
+/// Zero wet advances the tail. Invalid input leaves the bus and delay unchanged.
+pub fn Delay.process(mut d: Delay, mut bus: audio.Buffer, wet: f32) -> bool {
+    if bus.sample_rate != 48000 || bus.samples.len()%2 != 0 || !(wet >= 0.0 && wet <= 1.0) { return false }
+    for sample in bus.samples {
+        if !(sample.abs() <= 32.0) { return false }
+    }
+    for i in 0..bus.frames() {
+        let a = bus.samples[2*i]
+        let b = bus.samples[2*i+1]
+        let (l,r) = d.core.step(a,b)
+        bus.samples[2*i] = a*(1.0-wet) + wet*l
+        bus.samples[2*i+1] = b*(1.0-wet) + wet*r
+    }
+    true
+}

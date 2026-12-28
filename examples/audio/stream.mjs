@@ -35,7 +35,7 @@ async function voices() {
       check(output.getChannelData(0)[i] === value && output.getChannelData(1)[i] === -0.5 * value,
             "voice output frame " + i);
     }
-    return meanUs;
+    return { overlapMeanUs: meanUs, spatialMaxError: await playback(api) };
   } finally {
     stream.close();
     api.blood_free(ptr, 64);
@@ -43,7 +43,7 @@ async function voices() {
 }
 
 export async function testStream() {
-  const overlapMeanUs = await voices();
+  const { overlapMeanUs, spatialMaxError } = await voices();
   const missing = new DOMException("Unavailable output", "NotFoundError");
   const unavailable = { setSinkId: async () => { throw missing; } };
   let failed = false;
@@ -103,7 +103,7 @@ export async function testStream() {
     check(count === changes.length, "unsubscribe");
     await live.close();
     check(await selectDevice(live, "") === "closed", "closed selection");
-    return { elapsed, first, selection, overlapMeanUs, realtime };
+    return { elapsed, first, selection, overlapMeanUs, spatialMaxError, realtime };
   } finally {
     if (live.state !== "closed") await live.close();
   }
@@ -141,5 +141,33 @@ async function pump(live) {
   } finally {
     queue.close();
     check(queue.refill(2048, 512) === "closed", "closed refill");
+  }
+}
+
+async function playback(api) {
+  const native = new DataView(await (await fetch("./spatial.wav")).arrayBuffer());
+  const ctx = new OfflineAudioContext(2, 4096, 48000);
+  const queue = await openStream(ctx, 4096);
+  const ptr = api.blood_alloc(32768, 16);
+  try {
+    check(ptr && api.bs_spatial_app(ptr, 8192), "spatial scene render");
+    const samples = new Float32Array(api.memory.buffer, ptr, 8192);
+    for (let i = 0; i < 8192; i += 1024)
+      check(queue.push(samples.subarray(i, i+1024)), "bus output");
+    check(queue.start(0) && await queue.sync(), "scene start");
+    const output = await ctx.startRendering();
+    let max = 0;
+    for (let ch = 0; ch < 2; ++ch) {
+      const pcm = output.getChannelData(ch);
+      for (let i = 0; i < 4096; ++i) {
+        const reference = native.getFloat32(44 + 4*(2*i+ch), true);
+        max = Math.max(max, Math.abs(pcm[i]-reference));
+      }
+    }
+    check(max < 0.000002, "native/wasm spatial PCM " + max);
+    return max;
+  } finally {
+    queue.close();
+    api.blood_free(ptr, 32768);
   }
 }
