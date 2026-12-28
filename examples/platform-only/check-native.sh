@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Portable SDL development check. No project-wide dependency installation.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cc=${CC:-clang}
+if [[ $(uname -s) == Darwin && -z ${SDL_PREFIX:-} ]]; then
+    SDL_PREFIX=$(brew --prefix sdl2)
+fi
+if [[ -n ${SDL_PREFIX:-} ]]; then
+    # Blood runs the compiler with a sanitized environment. Keep SDL flags local.
+    printf '#!/bin/bash\nexec %q -I%q -L%q -Qunused-arguments "$@"\n' \
+        "$(command -v "$cc")" "$SDL_PREFIX/include" "$SDL_PREFIX/lib" > "$work/clang"
+    chmod +x "$work/clang"
+    export BLOOD_CC="$work/clang"
+    cc=$BLOOD_CC
+fi
+host=backends/platform-native
+tests=examples/platform-only/tests
+"$cc" -std=c11 -Wall -Wextra -Werror -I"$host" "$tests/windows.c" "$host/window.c" -lSDL2 -o "$work/windows"
+"$cc" -std=c11 -Wall -Wextra -Werror "$tests/controller.c" -lSDL2 -o "$work/controller"
+SDL_VIDEODRIVER=dummy "$work/windows"
+SDL_VIDEODRIVER=dummy "$work/controller"
+examples/platform-only/proof.sh test
+if [[ ${1:-} == --window ]]; then
+    examples/platform-only/proof.sh native
+fi

@@ -2,7 +2,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Internal SDL bridge. IDs borrow the live, single-window host on the main thread.
+// Internal SDL bridge. Opaque IDs are never recycled. Borrow on the main thread.
+struct SDL_Window;
+struct SDL_Window *bs_window_borrow(uint32_t id);
+uint32_t bs_window_create(int32_t width, int32_t height, uint32_t flags);
+uint64_t bs_window_poll_any(int32_t *words, size_t count);
 uint32_t bs_window_open(int32_t width, int32_t height);
 void bs_window_close(uint32_t id);
 uint64_t bs_window_now_ns(void);

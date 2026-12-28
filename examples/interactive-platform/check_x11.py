@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import time
+import sys
 
 from PIL import ImageGrab
 
@@ -63,9 +64,39 @@ def observe(window, low, high):
     raise AssertionError((low, high, y))
 
 
-proc = subprocess.Popen([Path(__file__).with_name("native.sh")], stdout=subprocess.PIPE, text=True,
-                        env={**os.environ, "SDL_VIDEODRIVER": "x11"})
-try:
+def verify_pair():
+    right = wait_for("Right | Space to jump | 400x300")
+    left = wait_for("Left | Paused | 400x300")
+    observe(right, .824, .84)
+    time.sleep(.2)
+    baseline = center(left)
+    key(0x20)
+    observe(right, .08, .55)
+    assert center(left) == baseline
+    x.XSetInputFocus(d, left[0], 2, 0)
+    x.XSync(d, 0)
+    wait_for("Right | Paused | 400x300")
+    wait_for("Left | Space to jump | 400x300")
+    observe(left, .824, .84)
+    time.sleep(.15)
+    key(0x20)
+    observe(left, .08, .55)
+    key(0xff1b)
+    deadline = time.monotonic() + 5
+    while find_window("Left | Space to jump | 400x300"):
+        assert time.monotonic() < deadline
+        time.sleep(.02)
+    x.XSetInputFocus(d, right[0], 2, 0)
+    x.XSync(d, 0)
+    wait_for("Right | Space to jump | 400x300")
+    observe(right, .824, .84)
+    time.sleep(.15)
+    key(0x20)
+    observe(right, .08, .55)
+    key(0xff1b)
+
+
+def verify_single():
     win = wait_for("Launch | Space to jump | 640x400")
     x.XSetInputFocus(d, win[0], 2, 0)
     x.XSync(d, 0)
@@ -95,10 +126,26 @@ try:
     x.XSync(d, 0)
     observe(win, .08, .55)
     key(0xff1b)
+
+
+pair = sys.argv[1:] == ["--pair"]
+command = [Path(__file__).with_name("native.sh")]
+# Keep dependency compilation outside the window startup timeout.
+subprocess.run(command + ["--build"], check=True)
+native = Path(__file__).resolve().parents[2] / "target/interactive-platform/native"
+libs = f"{native}:{os.environ['WGPU_HOME']}/lib:" + os.getenv("LD_LIBRARY_PATH", "")
+proc = subprocess.Popen([native / "launch"] + (["--pair"] if pair else []),
+                        stdout=subprocess.PIPE, text=True,
+                        env={**os.environ, "SDL_VIDEODRIVER": "x11", "LD_LIBRARY_PATH": libs.rstrip(":")})
+try:
+    if pair:
+        verify_pair()
+    else:
+        verify_single()
     out = proc.communicate(timeout=10)[0]
     print(out)
     assert proc.returncode == 0 and out.endswith("Stopped\n")
-    assert not find_window("Launch | Space to jump | 512x320")
+    assert not find_window("Right | Space to jump | 400x300" if pair else "Launch | Space to jump | 512x320")
 finally:
     if proc.poll() is None:
         proc.terminate()

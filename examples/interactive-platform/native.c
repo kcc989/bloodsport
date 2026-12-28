@@ -116,69 +116,103 @@ static bool draw(DisplayHost *host, uint32_t w, uint32_t h, const gfx_Triangle *
     return ok;
 }
 
-static bool run(DisplayHost *host, uint32_t id, uint32_t ids[2]) {
-    SDL_Window *window = SDL_GetWindowFromID(id);
-    bool active = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
-    bool dirty = true;
-    uint32_t held = 0;
-    uint64_t debt = 0, previous = bs_window_now_ns(), ticks = 0;
-    for (;;) {
-        int32_t words[5];
-        uint64_t stamp;
-        bool jump = false;
-        while ((stamp = bs_window_poll(id, words, 5))) {
-            int tag = words[0], code = words[1];
-            if (tag == 7 || (tag == 1 && code == SDL_SCANCODE_ESCAPE)) return true;
-            if (tag == 4 || tag == 5) {
-                active = tag == 5;
-                dirty = true;
-                debt = 0;
-                previous = bs_window_now_ns();
-                jump = false;
-            }
-            if (tag == 6) dirty = true;
-            if (tag == 1 || tag == 2 || tag == 4) {
-                uint32_t bits = launch_key(held, tag, code, stamp - 1);
-                held = bits & 1;
-                jump |= bits >> 1;
-            }
-            if ((tag == 9 && code == 1) || tag == 11 || (tag == 15 && code == 0)) jump = true;
-        }
-        int width, height;
-        SDL_GetWindowSizeInPixels(window, &width, &height);
-        bool visible = width > 0 && height > 0 && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED);
-        uint64_t now = bs_window_now_ns();
-        debt = active && visible ? debt + (now - previous) * 60 : 0;
-        previous = now;
-        if (!visible || (!active && !dirty && host->config.width)) { SDL_Delay(8); continue; }
-        unsigned steps = (unsigned)SDL_min(debt / 1000000000ULL, 8ULL);
-        debt %= 1000000000ULL;
-        gfx_Triangle record;
-        if (launch_frame(ids, 2, &record, 1, width, height, steps, active && jump) != 1 ||
-            blood_last_trap_code() || !draw(host, width, height, &record)) return false;
-        ticks += steps;
-        if (dirty) {
-            char title[96];
-            snprintf(title, sizeof title, "Launch | %s | %dx%d", active ? "Space to jump" : "Paused", width, height);
-            SDL_SetWindowTitle(window, title);
-            printf("%s | tick %llu\n", title, (unsigned long long)ticks);
-            dirty = false;
-        }
-        SDL_Delay(1);
-    }
+typedef struct {
+    DisplayHost host;
+    uint32_t id, ids[2], held;
+    uint64_t debt, previous, ticks;
+    bool active, dirty, jump;
+    const char *name;
+} Scene;
+
+static bool open_scene(Scene *s, const char *name, int width, int height, int left) {
+    s->id = bs_window_open(width, height);
+    if (!s->id) { fprintf(stderr, "%s\n", SDL_GetError()); return false; }
+    SDL_Window *window = bs_window_borrow(s->id);
+    if (left >= 0) SDL_SetWindowPosition(window, left, 100);
+    s->name = name;
+    s->active = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    s->dirty = true;
+    s->previous = bs_window_now_ns();
+    return setup(&s->host, s->id) && launch_open(s->ids, 2) == 1;
 }
 
-int main(void) {
+static bool close_scene(Scene *s) {
+    if (!s->id) return true;
+    bool ok = !s->ids[0] || launch_close(s->ids, 2) == 1;
+    release(&s->host);
+    bs_window_close(s->id);
+    *s = (Scene){0};
+    return ok;
+}
+
+static bool dispatch(Scene *s, int tag, int code, uint64_t stamp) {
+    if (tag == 7 || (tag == 1 && code == SDL_SCANCODE_ESCAPE)) return close_scene(s);
+    if (tag == 4 || tag == 5) {
+        s->active = tag == 5;
+        s->dirty = true;
+        s->debt = 0;
+        s->previous = bs_window_now_ns();
+        s->jump = false;
+    }
+    if (tag == 6) s->dirty = true;
+    if (tag == 1 || tag == 2 || tag == 4) {
+        uint32_t bits = launch_key(s->held, tag, code, stamp);
+        s->held = bits & 1;
+        s->jump |= bits >> 1;
+    }
+    if ((tag == 9 && code == 1) || tag == 11 || (tag == 15 && code == 0)) s->jump = true;
+    return true;
+}
+
+static bool update(Scene *s) {
+    int32_t metrics[12];
+    if (!bs_window_metrics(s->id, metrics, 12)) return false;
+    int width = metrics[7], height = metrics[8];
+    bool visible = width > 0 && height > 0;
+    uint64_t now = bs_window_now_ns();
+    s->debt = s->active && visible ? s->debt + (now - s->previous) * 60 : 0;
+    s->previous = now;
+    bool jump = s->active && s->jump;
+    s->jump = false;
+    if (!visible || (!s->active && !s->dirty && s->host.config.width)) return true;
+    unsigned steps = (unsigned)SDL_min(s->debt / 1000000000ULL, 8ULL);
+    s->debt %= 1000000000ULL;
+    gfx_Triangle record;
+    if (launch_frame(s->ids, 2, &record, 1, width, height, steps, jump) != 1 ||
+        blood_last_trap_code() || !draw(&s->host, width, height, &record)) return false;
+    s->ticks += steps;
+    if (s->dirty) {
+        char title[96];
+        snprintf(title, sizeof title, "%s | %s | %dx%d", s->name,
+                 s->active ? "Space to jump" : "Paused", width, height);
+        SDL_SetWindowTitle(bs_window_borrow(s->id), title);
+        printf("%s | tick %llu\n", title, (unsigned long long)s->ticks);
+        s->dirty = false;
+    }
+    return true;
+}
+
+int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
-    if (launch_version() != 65536) return 1;
-    uint32_t id = bs_window_open(640, 400);
-    if (!id) { fprintf(stderr, "%s\n", SDL_GetError()); return 1; }
-    DisplayHost host = {0};
-    uint32_t ids[2] = {0};
-    bool ok = setup(&host, id) && launch_open(ids, 2) == 1 && run(&host, id, ids);
-    if (ids[0] && launch_close(ids, 2) != 1) ok = false;
-    release(&host);
-    bs_window_close(id);
+    bool pair = argc == 2 && !strcmp(argv[1], "--pair");
+    if (launch_version() != 65536 || (argc > 1 && !pair)) return 1;
+    Scene a = {0}, b = {0};
+    bool ok = pair ? open_scene(&a, "Left", 400, 300, 50) &&
+                     open_scene(&b, "Right", 400, 300, 540)
+                   : open_scene(&a, "Launch", 640, 400, -1);
+    while (ok && (a.id || b.id)) {
+        int32_t words[6];
+        uint64_t stamp;
+        while (ok && (stamp = bs_window_poll_any(words, 6))) {
+            Scene *s = (uint32_t)words[5] == a.id ? &a : &b;
+            ok = s->id == (uint32_t)words[5] && dispatch(s, words[0], words[1], stamp - 1);
+        }
+        if (ok && a.id) ok = update(&a);
+        if (ok && b.id) ok = update(&b);
+        SDL_Delay(a.active || b.active ? 1 : 8);
+    }
+    if (!close_scene(&a)) ok = false;
+    if (!close_scene(&b)) ok = false;
     if (ok) puts("Stopped");
     else fprintf(stderr, "Launch failed on native GPU or scene boundary\n");
     return ok ? 0 : 1;
