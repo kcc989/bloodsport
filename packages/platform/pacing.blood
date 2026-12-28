@@ -63,3 +63,69 @@ test "invalid rate and early polls" {
 pub fn pacer(epoch_ns: u64, hz: u32) -> Pacer {
     Pacer { epoch_ns: epoch_ns, hz: hz }
 }
+
+/// Application-owned fixed-step work for one observation. Time runs through
+/// the newest due period. The oldest excess periods are explicitly skipped.
+@derive(Copy)
+pub struct Steps {
+    priv epoch_ns: u64
+    priv hz: u64
+    priv through: u64
+    count: u64
+    skipped: u64
+    wait_ns: u64
+    /// Elapsed fraction of the next period in billionths.
+    phase: u32
+}
+
+/// Use a separate Pacer for each simulation or presentation rate. A zero
+/// budget is invalid and consumes no time. Rebase with pacer() on resume.
+pub fn plan_steps(mut timer: Pacer, now_ns: u64, budget: u32) -> Option<Steps> {
+    if budget == 0 { return .None }
+    if pace(mut timer, now_ns) is .Some(d) {
+        let hz = timer.hz.to_u64()
+        let second = 1000000000u64
+        let phase = (((now_ns - timer.epoch_ns) % second) * hz) % second
+        let count = if d.elapsed_periods < budget.to_u64() { d.elapsed_periods } else { budget.to_u64() }
+        return .Some { value: Steps {
+            epoch_ns: timer.epoch_ns, hz: hz, through: timer.periods
+            count: count, skipped: d.elapsed_periods - count
+            wait_ns: d.wait_ns, phase: phase.to_u32()
+        } }
+    }
+    .None
+}
+
+/// Inclusive input cutoff for a zero-based step in this batch. Split whole
+/// seconds before scaling. Every returned deadline is at or before now_ns.
+pub fn step_ns(batch: Steps, index: u64) -> Option<u64> {
+    if index >= batch.count { return .None }
+    let period = batch.through - batch.count + index + 1u64
+    let second = 1000000000u64
+    let whole = (period / batch.hz) * second
+    let rest = ((period % batch.hz) * second + batch.hz - 1u64) / batch.hz
+    .Some { value: batch.epoch_ns + whole + rest }
+}
+
+test "bounded catch-up reports skipped work and exact rational deadlines" {
+    let timer = pacer(11u64, 60)
+    assert plan_steps(mut timer, 1000000011u64, 0) is .None
+    if plan_steps(mut timer, 1000000011u64, 3) is .Some(batch) {
+        assert batch.count == 3u64 && batch.skipped == 57u64 && batch.phase == 0
+        assert batch.wait_ns == 16666667u64
+        if step_ns(batch, 0u64) is .Some(t) { assert t == 966666678u64 } else { assert false }
+        if step_ns(batch, 2u64) is .Some(t) { assert t == 1000000011u64 } else { assert false }
+        assert step_ns(batch, 3u64) is .None
+    } else { assert false }
+    assert plan_steps(mut timer, 10u64, 1) is .None
+    if plan_steps(mut timer, 1010000011u64, 3) is .Some(batch) {
+        assert batch.count == 0u64 && batch.phase == 600000000
+    } else { assert false }
+}
+
+test "step cutoffs at the clock limit do not overflow" {
+    let timer = pacer(0u64, 1000)
+    if plan_steps(mut timer, 0xffffffffffffffffu64, 1) is .Some(batch) {
+        if step_ns(batch, 0u64) is .Some(t) { assert t == 18446744073709000000u64 } else { assert false }
+    } else { assert false }
+}

@@ -80,3 +80,29 @@ test "transfer playback waits for the timestamp and preserves tied order across 
     }
     assert poll_recorded(bytes, mut cursor, clock) is .None
 }
+
+test "application batches due events without losing cross-device chords on a stall" {
+    let queue = input.queue()
+    let e = input.Event { kind: .Down, a: 44, t_ns: 1u64 }
+    let slots: [input.Event; 3] = [e; 3]
+    let pad = input.Event { kind: .PadDown, a: 0, device: 7u64, t_ns: 300000000u64 }
+    let gone = input.Event { kind: .PadRemoved, device: 7u64, t_ns: 300000001u64 }
+    for event in [e, pad, gone] { assert input.enqueue(mut queue, mut slots, event) is .Accepted }
+    let action = input.Action { id: 2 }
+    let bindings: [input.Binding; 1] = [input.Binding {
+        action: 2, first: .Key { code: 44 }, second: .Some { value: .Pad { device: 7u64, button: 0 } }
+    }]
+    let timer = platform.pacer(0u64, 10)
+    if platform.plan_steps(mut timer, 400000000u64, 2) is .Some(batch) {
+        assert batch.skipped == 2u64 && batch.count == 2u64
+        for i in 0..batch.count {
+            if platform.step_ns(batch, i) is .Some(deadline) {
+                while input.pop_due(mut queue, slots, deadline) is .Some(event) {
+                    assert input.map_action(mut action, mut bindings, 0, event)
+                }
+                assert action.held == (i == 0u64)
+            } else { assert false }
+        }
+    } else { assert false }
+    assert action.presses == 1u64 && action.releases == 1u64
+}

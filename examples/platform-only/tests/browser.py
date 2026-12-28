@@ -33,6 +33,17 @@ with sync_playwright() as playwright:
 
     status("Active")
     status("Queue p95 bin")
+    # The browser cannot schedule a frame during this synchronous burst.
+    page.locator("canvas").evaluate("""canvas => {
+        for (let i = 0; i < 513; i++) {
+            for (const type of ["keydown", "keyup"])
+                canvas.dispatchEvent(new KeyboardEvent(type, {code:"Space"}));
+        }
+    }""")
+    expect("Presses 516 · Releases 516")
+    status("Early drains 4")
+    page.keyboard.press("Space")
+    expect("Presses 517 · Releases 517")
     page.keyboard.press("h")
     status("Hidden")
     page.keyboard.press("h")
