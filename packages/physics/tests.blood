@@ -1408,3 +1408,25 @@ test "vector packets retain input order and reject stale keys and short buffers"
         assert w.close() && !w.positions_into([a],mut rows) && !w.velocities_into(empty,mut rows)
     }
 }
+
+test "restore keeps one ordered identity for all pending end events of a removed body" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let old = w.add(Description { motion:.Fixed, sensor:true, shape:.Ball { radius:1.0 } }).get()?
+        let _ = w.add_collider(old,Attachment { sensor:true, shape:.Ball { radius:0.75 } }).get()?
+        let ball = w.add(Description { motion:.Dynamic, shape:.Ball { radius:0.2 } }).get()?
+        assert w.step(0.01,1) && w.events().len()==2 && w.remove(old)
+        let save = w.checkpoint().get()?
+        let copy = save.restore().get()?
+        let live = copy.restored_body(ball).get()?
+        assert copy.restored_body(old) is .None
+        assert w.step(0.01,1) && copy.step(0.01,1)
+        let source = w.events()
+        let ends = copy.events()
+        assert ends.len()==2 && source.len()==2
+        assert ends[0].second==live && ends[1].second==live
+        assert ends[0].first==ends[1].first && copy.position(ends[0].first) is .None
+        assert ends[0].key()==source[0].key() && ends[1].key()==source[1].key()
+        assert save.release() && copy.close() && w.close()
+    }
+}

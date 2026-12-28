@@ -117,6 +117,38 @@ sources to run the existing native and Chromium example. It needs the
 With Blood on PATH and `CHROMIUM` set to your Chromium executable, run
 `scripts/conformance/sensing.sh "$(mktemp -d)/scanner"`.
 
+## Install just the graphics adapters you use
+
+`--package gfx` continues to install all available graphics sources in a
+host kit. For a smaller installation add one or more `--gfx-adapter`
+arguments to both install and audit. Order and repeated names do not
+change the result. An unavailable selection fails before installation.
+This narrows the host files only. The Blood package remains intact.
+
+```sh
+work=$(mktemp -d)
+python3 scripts/sdk.py "$work/hosts.tar.gz" --with-hosts
+python3 scripts/sdk.py "$work/hosts.tar.gz" --install "$work/sdk" \
+  --package gfx --gfx-adapter commands --gfx-adapter effects
+python3 scripts/sdk.py "$work/hosts.tar.gz" --audit "$work/sdk" \
+  --package gfx --gfx-adapter effects --gfx-adapter commands
+```
+
+| Selection | Installed host sources | Consumer |
+| --- | --- | --- |
+| `commands` | Native and web command execution, capture and readback | [Signal Field](../scripts/conformance/README.md#compute-and-rendering-commands) |
+| `effects` | Particle, decal and shadow WGSL, sampler regeneration inputs | [Silk](../examples/draw/field/SILK.md) uses this with commands |
+| `mesh` | Browser mesh JS and WGSL only | [Installed gallery](../examples/animation/gallery#keep-an-editable-project) |
+| `lit` | Native and web skinning, morphs, lighting, shared resources and capture | [Morph frames](../examples/rig-view/FRAMES.md) |
+| `indexed` | Native and web indexed lists, shared resources and capture | Indexed rendering |
+| `post` | Native and web post-processing, capture and readback | Full-screen passes |
+| `triangle` | Native and web triangles, geometry and capture | Minimal draws |
+
+The lock records the selected names in `gfx_adapters` and the exact
+paths and digests in `hosts.gfx`. An audit with different choices fails.
+Only host kits can supply these files. Portable installs still work with
+the same Blood code and a renderer you supply.
+
 ## Build two clients from one archive
 
 The [catalog script](../scripts/conformance/catalog.sh) creates two editable

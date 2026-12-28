@@ -27,6 +27,11 @@ and inspect `report.json` for the first changed path and verified resume
 point. Keep each trace with its own project. See the
 [queue migration](../../DIAGNOSE.md) for an event-only failure.
 
+For generated graphics or physics projects, inspect `diagnose.hosts` and
+project `diagnosis`. Start with exact values. Give coordinates an explicit
+allowance only when justified. Check the separate visual metrics before
+claiming raster agreement. See the [host exercise](../../DIAGNOSE.md#compare-a-browser-host-with-linux).
+
 For a complete regression exercise, run the [Harbour Line walkthrough](../../rail/DEBUG.md).
 Use repeated `--select STREAM` on timeline or breakpoint inspection to keep
 large event payloads out of the response. The original trace stays intact.

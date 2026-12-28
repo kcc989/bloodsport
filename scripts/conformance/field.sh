@@ -9,15 +9,18 @@ root=$PWD
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 kit=$stage/hosts.tar.gz
+selection=(--package gfx --gfx-adapter commands --gfx-adapter effects)
 timeout 60s python3 scripts/sdk.py "$kit" --with-hosts
-timeout 60s python3 scripts/sdk.py "$kit" --install "$stage/sdk" --package gfx
-timeout 60s python3 scripts/sdk.py "$kit" --audit "$stage/sdk" --package gfx > "$stage/lock.json"
+timeout 60s python3 scripts/sdk.py "$kit" --install "$stage/sdk" "${selection[@]}"
+timeout 60s python3 scripts/sdk.py "$kit" --audit "$stage/sdk" "${selection[@]}" > "$stage/lock.json"
 python3 - "$stage/lock.json" <<'PY'
 import json, sys
 from pathlib import Path
 lock = json.loads(Path(sys.argv[1]).read_text())
 if set(lock["packages"]) != {"gfx"} or set(lock["hosts"]) != {"gfx"}:
     raise SystemExit("unexpected graphics dependency")
+if lock["gfx_adapters"] != ["commands","effects"] or "backends/gfx-web/lit.js" in lock["hosts"]["gfx"]:
+    raise SystemExit("unexpected graphics adapters")
 PY
 # The field scripts locate the SDK relative to their own example directory.
 mkdir -p "$stage/project/examples/draw"
@@ -29,5 +32,5 @@ cd "$stage/project"
 timeout 120s examples/draw/field/build.sh
 timeout 60s examples/draw/field/native.sh
 timeout 90s python3 examples/draw/field/check.py
-timeout 60s python3 "$root/scripts/sdk.py" "$kit" --audit "$stage/sdk" --package gfx > "$stage/after.json"
+timeout 60s python3 "$root/scripts/sdk.py" "$kit" --audit "$stage/sdk" "${selection[@]}" > "$stage/after.json"
 cmp "$stage/lock.json" "$stage/after.json"

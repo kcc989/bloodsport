@@ -110,7 +110,7 @@ export function attach(canvas, emit, config = null) {
     pointers.clear();
     contacts.clear();
   };
-  let parked = false, frozen = false, requesting = false;
+  let parked = false, frozen = false, request = null;
   const suspended = () => options.signal.aborted || parked || frozen || document.hidden;
   let sequence = 0, last = 0n, focused = false, locked = false;
   const send = (kind, a = 0, b = 0, device = 0) => {
@@ -120,6 +120,7 @@ export function attach(canvas, emit, config = null) {
     emit({ kind, a, b, device, t_ns: last, sequence: sequence++ });
   };
   const unlock = () => {
+    if (request) request.cancelled = true;
     if (document.pointerLockElement === canvas) document.exitPointerLock();
   };
   const focus = () => {
@@ -152,15 +153,19 @@ export function attach(canvas, emit, config = null) {
   }, options);
   document.addEventListener("pointerlockchange", () => {
     const next = document.pointerLockElement === canvas;
+    if (next) {
+      const cancelled = request?.cancelled || !focused;
+      request = null;
+      if (cancelled) { unlock(); return; }
+    }
     if (locked === next) return;
     locked = next;
-    requesting = false;
-    if (locked && !focused) unlock();
     send(Kind.Capture, Number(locked));
   }, options);
   document.addEventListener("pointerlockerror", () => {
-    if (requesting) send(Kind.Capture, -1);
-    requesting = false;
+    const failed = request && !request.cancelled;
+    request = null;
+    if (failed) send(Kind.Capture, -1);
   }, options);
   for (const [type, kind] of [["keydown", Kind.Down], ["keyup", Kind.Up]]) {
     canvas.addEventListener(type, event => {
@@ -275,16 +280,27 @@ export function attach(canvas, emit, config = null) {
       Number(document.fullscreenElement === canvas),
       Number(locked || getComputedStyle(canvas).cursor === "none"));
   };
-  detach.capture = async () => {
-    if (!focused || options.signal.aborted || !capabilities(canvas).capture) return false;
+  // Shared platform.pointer_state bits. The CSS preference survives pointer lock.
+  detach.pointerState = () => options.signal.aborted ? -1 :
+    Number(getComputedStyle(canvas).cursor === "none") | (locked ? 2 : request ? 4 : 0);
+  detach.capture = async (gesture = null) => {
+    if (gesture !== null && (!gesture.isTrusted || gesture.currentTarget !== canvas)) return false;
+    if (!focused || suspended() || request || !capabilities(canvas).capture) return false;
+    if (locked) return true;
+    const token = request = {cancelled:false};
     try {
-      requesting = true;
       await canvas.requestPointerLock();
-      if (options.signal.aborted || !focused) { unlock(); return false; }
-      return true;
+      if (token.cancelled || options.signal.aborted || !focused) {
+        if (request === token || options.signal.aborted) unlock();
+        return false;
+      }
+      // A void-returning host acknowledges later via pointerlockchange.
+      return request === token || locked;
     } catch {
-      if (requesting) send(Kind.Capture, -1);
-      requesting = false;
+      if (request === token) {
+        request = null;
+        if (!token.cancelled) send(Kind.Capture, -1);
+      }
       return false;
     }
   };

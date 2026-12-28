@@ -67,6 +67,16 @@ TEXTURE = "packages/assets/cook_texture.py"
 COMMANDS = ["backends/gfx-web/commands.js", "backends/gfx-wgpu/commands.h"]
 GRAPHICS = (INDEXED, COMMANDS, LIT, MESH, POST, LIT_NATIVE, SHADOW)
 READBACK = "backends/gfx-web/readback.js"
+CAPTURE = ["backends/gfx-wgpu/capture.h", "vendor/bloodshot/src/linux/compute_instance.h"]
+GFX_ADAPTERS = {
+    "triangle": TRIANGLE,
+    "commands": [*COMMANDS, READBACK, *CAPTURE],
+    "indexed": [*INDEXED, *CAPTURE],
+    "lit": [*LIT, *LIT_NATIVE, "backends/gfx-wgpu/resources.h", *CAPTURE],
+    "mesh": MESH,
+    "post": [*POST, READBACK, *CAPTURE],
+    "effects": [*EFFECTS, EFFECT_RECORD, *SHADOW],
+}
 RUST = [f"{SOLVER}/{name}" for name in ("Cargo.toml", "Cargo.lock", "reuse.json", "src/lib.rs")]
 
 
@@ -114,6 +124,12 @@ def hosts(files):
         groups["bloodsport.nav"] = NAV
     if READBACK in files:
         graphics.append(READBACK)
+    check_graphics(files, graphics)
+    return {key: {path: hashlib.sha256(files[path]).hexdigest() for path in paths}
+            for key, paths in groups.items()}
+
+
+def check_graphics(files, graphics):
     # Check sibling ES imports against the explicit source list, including
     # archives made before command readback was a separate module.
     filenames = {Path(path).name for path in graphics}
@@ -126,8 +142,6 @@ def hosts(files):
             for source in re.findall(r"""(?:from|import)\s*["']\./([^"']+)["']""", files[path].decode()):
                 if "backends/gfx-web/" + source not in graphics:
                     raise ValueError(f"unpackaged graphics import: {path} requires {source}")
-    return {key: {path: hashlib.sha256(files[path]).hexdigest() for path in paths}
-            for key, paths in groups.items()}
 
 
 def git(*args):
@@ -175,7 +189,7 @@ def sources(files, members):
                 break
 
 
-def install(archive, dest, names):
+def install(archive, dest, names, gfx_adapters=None):
     """Install into a new directory only. Never rewrite the caller's workspace."""
     if dest.exists() or dest.is_symlink():
         raise ValueError(f"destination already exists: {dest}")
@@ -244,6 +258,16 @@ def install(archive, dest, names):
     selected.update(sources(files, members))
     if "bs_replay" in chosen:
         selected[REPLAY_LICENSE] = files[REPLAY_LICENSE]
+    if gfx_adapters:
+        if "gfx" not in roots or "gfx" not in lock.get("hosts", {}) or lock["format"] != 2:
+            raise ValueError("--gfx-adapter requires --package gfx and a --with-hosts archive")
+        lock["gfx_adapters"] = sorted(set(gfx_adapters))
+        paths = {path for name in gfx_adapters for path in GFX_ADAPTERS[name]}
+        available = lock["hosts"]["gfx"]
+        if paths - available.keys():
+            raise ValueError(f"graphics sources unavailable in this kit: {sorted(paths - available.keys())}")
+        check_graphics(files, paths)
+        lock["hosts"]["gfx"] = {path: available[path] for path in sorted(paths)}
     if "hosts" in lock and lock["format"] == 2:
         lock["hosts"] = {key: paths for key, paths in lock["hosts"].items() if key in chosen}
         for paths in lock["hosts"].values():
@@ -259,13 +283,13 @@ def install(archive, dest, names):
     return [f"{dest.name}/{member}" for member in members]
 
 
-def audit(archive, dest, names):
+def audit(archive, dest, names, gfx_adapters=None):
     """Compare installed sources and graph to a fresh selection from a trusted archive."""
     if not dest.is_dir() or dest.is_symlink():
         raise ValueError("expected an installed SDK directory")
     with tempfile.TemporaryDirectory() as stage:
         expected = Path(stage) / "sdk"
-        install(archive, expected, names)
+        install(archive, expected, names, gfx_adapters)
         paths = {p.relative_to(expected) for p in expected.rglob("*") if p.is_file()}
         for p in dest.rglob("*"):
             if p.is_symlink() or (not p.is_dir() and p.relative_to(dest) not in paths):
@@ -346,19 +370,23 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--audit", type=Path, help="verify installed sources against archive and selection")
     mode.add_argument("--install", type=Path, help="install from archive into new directory")
+    parser.add_argument("--gfx-adapter", action="append", choices=sorted(GFX_ADAPTERS),
+                        help="select a graphics host family with --package gfx (repeatable)")
     parser.add_argument("--package", action="append", choices=sorted(PUBLIC | set(HOST_PACKAGES) | set(EXTRAS) | set(COMBINED)))
     parser.add_argument("--with-hosts", action="store_true", help="include Rapier, Detour, browser navigation, platform, audio and graphics adapter sources")
     parser.add_argument("--with-extras", action="store_true", help="include independently selectable clock, action, replay, inspector and world helpers")
     args = parser.parse_args()
     if (args.with_hosts or args.with_extras) and (args.install or args.audit):
         parser.error("--with-hosts and --with-extras are packing options")
+    if args.gfx_adapter and not (args.install or args.audit):
+        parser.error("--gfx-adapter requires --install or --audit")
     if args.package and not (args.install or args.audit):
         parser.error("--package requires --install or --audit")
     try:
         if args.install:
-            print(json.dumps(install(args.archive, args.install, args.package)))
+            print(json.dumps(install(args.archive, args.install, args.package, args.gfx_adapter)))
         elif args.audit:
-            audit(args.archive, args.audit, args.package)
+            audit(args.archive, args.audit, args.package, args.gfx_adapter)
         else:
             pack(args.archive, args.with_hosts, args.with_extras)
     except (KeyError, OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:

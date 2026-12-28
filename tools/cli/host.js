@@ -103,6 +103,27 @@ export function register({app, adapter, target, canvas, solver, ptr, pointer, re
   if (controlled) window.bloodsport = {
     renderer: adapter.info.description || adapter.info.architecture || adapter.info.vendor || "unknown",
     record: () => Array.from(submitted),
+    savePointer() {
+      if (solver) throw Error("Pointer ABI required");
+      return {snapshot, frames, scale, generation,
+        pointer:[pointer()?.clientX ?? 320, pointer()?.clientY ?? 200]};
+    },
+    checkpoint(saved) {
+      if (saved) {
+        if (solver || frames || saved.snapshot !== snapshot ||
+            !Number.isInteger(saved.frames) || saved.frames < 1 ||
+            !Number.isInteger(saved.generation) || saved.generation < 0 ||
+            !Number.isFinite(saved.scale) || saved.scale < .25 || saved.scale > 1.25 ||
+            saved.pointer.length !== 2 || !saved.pointer.every(Number.isFinite))
+          throw Error("Invalid pointer checkpoint");
+        frames = saved.frames;
+        generation = saved.generation;
+        scale = saved.scale;
+        resetPointer({clientX:saved.pointer[0], clientY:saved.pointer[1]});
+      }
+      restore();
+      return {snapshot, frames};
+    },
     step(command) {
       if ("content" in command) apply(command.content);
       forced = command.steps;

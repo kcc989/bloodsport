@@ -297,6 +297,36 @@ Mean wait from request to departure was 43.53 / 47.98 seconds, including
 the closure. Worst sampled overlap was about 18 mm. Test the policy with
 your own agent sizes, routes, arrival rates and latency budgets.
 
+### Comparing admission policies after reopening
+
+The application export `lockgate_dispatch(key,replacement,count,bonus,mode,stats)`
+takes the same 33-float output as `lockgate_recover`. Mode 0 keeps the
+above policy. Mode 1 changes three settings at step 340. Stage at X 12.5,
+rank candidates at X ≥ 12.4 within squared distance 0.4 of the departure
+and expire reservations after ten steps. Both modes preserve lateral
+positions while staging. A trial that drew waiting bodies toward the
+center jammed with 200 bodies.
+
+The paired runs in access.py keep the same arrival schedule, priority
+bonus of 25 steps, gates, topology change, physics and steering. Tests
+compare the closure and drain counters before comparing the policies.
+The pairs below give Linux / Chromium results. Wait includes the closure
+and ends on entry to the link. Contact samples can count the same pair
+on successive steps.
+
+| Bodies | Mode | Worst wait (s) | Mean wait (s) | Pair contacts | Min center distance (mm) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 0 | 49.24 / 49.12 | 20.25 / 20.16 | 25,346 / 25,344 | 284 / 285 |
+| 50 | 1 | 47.20 / 46.64 | 18.38 / 18.16 | 23,185 / 23,141 | 284 / 285 |
+| 200 | 0 | 113.88 / 120.76 | 43.53 / 47.98 | 312,446 / 350,216 | 282 / 282 |
+| 200 | 1 | 104.68 / 101.44 | 37.90 / 35.36 | 278,085 / 260,699 | 281 / 282 |
+
+All requests completed. With 200 bodies the shorter reservation raised
+expirations to 152 / 134. Minimum native spacing fell by 1.4 mm. The test
+requires fewer contacts and lower worst and mean waits, minimum sampled
+spacing above 275 mm and at most 5 mm regression. The 300 mm bodies still
+overlap at times. These are observations for two finite arrival schedules.
+
 ## Congested approach benchmark
 
 After the build run `python3 examples/lockgate/crowd.py`. It calls the

@@ -83,3 +83,19 @@ PNGs. Each must match the recorded file digest. Register completed, trusted
 sessions only. The manifest is supplied by the operator and cannot attest
 to the origin of the recording. Stream values and thumbnails remain opt-in.
 The server exposes no input commands, output paths or live tuning controls.
+
+### Inspect a cross-host diagnosis
+
+From the SDK checkout, choose the two saved traces and grant access only
+to the required stream. Replace `DIR` with a [diagnosis](DIAGNOSE.md)
+output folder.
+
+```sh
+python3 tools/cli/mcp_server.py --trace web=DIR/baseline.json \
+  --trace linux=DIR/candidate.json --stream web=radius --stream linux=radius
+```
+
+Call `observations` for each alias with `stream="radius"`, `start=2`,
+`count=1` to read the third per-input sample. Use the CLI report for
+tolerance-aware verdicts. The MCP hash comparison sees all observation
+hashes and has no tolerance policy. No project or input execution is exposed.
