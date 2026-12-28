@@ -101,3 +101,10 @@ each 16-word draw, indices 4–15 hold three affine rows. The checker compares
 all float words within 0.001, checks draw and index integers exactly, and
 rejects out-of-range geometry. This is a fixed conformance fixture, not
 an instance limit on the renderer.
+
+The [indexed report](mobile/report.json) records the complete artifact
+hashes from commit `fab6a8138c965442c1d85882f8b51fb48232d3f5` on the
+[Debian software-rendering setup](../../docs/VALIDATION.md). Both 120-frame
+scenarios matched byte for byte across Linux and WASM. The two 640×400
+captures matched exactly, including after device recreation at ticks 12
+and 47. The captures used SwiftShader on both sides.

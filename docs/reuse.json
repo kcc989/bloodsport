@@ -50,9 +50,9 @@
       "limits": "Software Vulkan comparisons. Optional CC0 character download is separate."
     },
     {
-      "paths": ["packages/platform", "packages/input", "backends/headless", "backends/platform-web", "backends/platform-native", "examples/platform-only"],
+      "paths": ["packages/platform", "packages/input", "backends/headless", "backends/platform-web", "backends/platform-native", "examples/platform-only", "examples/platform-cooked"],
       "method": "Adopt viewer polling conventions only. Isolate SDL, DOM and synthetic input from retained UI.",
-      "records": ["examples/platform-only/reuse.json"],
+      "records": ["examples/platform-only/reuse.json", "examples/platform-cooked/README.md"],
       "benchmark": "node examples/platform-only/tests/bench.mjs",
       "limits": "No physical controller measurement."
     },
