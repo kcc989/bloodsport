@@ -15,7 +15,7 @@ cp examples/assets/texture/main.blood "$stage/demo/"
 cd "$stage"
 echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core", "assets", "gfx", "demo", "bridge"] }' > workspace.blood
 echo 'Package { name:"texture_demo", entry:"texture_demo.main", caps:[.Fs,.Stdio], deps:[Dep {name:"gfx"},Dep {name:"assets"},Dep {name:"bloodshot"}] }' > demo/package.blood
-echo 'Package { name:"texture_bridge", deps:[Dep {name:"gfx"},Dep {name:"assets"},Dep {name:"bloodshot"}], ffi:Ffi {symbols:["verify_bmas","mip_upload","sample_tile","validate_mips","card_plan","selected_plan","color_plan","compute_plan","quad_plan"]} }' > bridge/package.blood
+echo 'Package { name:"texture_bridge", deps:[Dep {name:"gfx"},Dep {name:"assets"},Dep {name:"bloodshot"}], ffi:Ffi {symbols:["verify_bmas","mip_upload","sample_tile","validate_mips","card_plan","selected_plan","color_plan","compute_plan","quad_plan","multi_plan"]} }' > bridge/package.blood
 "$blood" check
 "$blood" test
 "$blood" build texture_demo.main -o inspect
@@ -52,6 +52,11 @@ if [[ ${1:-} == --sample || ${1:-} == --transform ]]; then
     if [[ ${1:-} == --transform ]]; then
         cp "$root"/examples/assets/transform/{quad.js,quad.wgsl} web/
         (cd web
+         if [[ -f "$root/target/assets/uv/MultiUVTest.glb" ]]; then
+             cp "$root/target/assets/uv/MultiUVTest.glb" .
+         else
+             curl -fsSL --max-filesize 1048576 "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/MultiUVTest/glTF-Binary/MultiUVTest.glb" -o MultiUVTest.glb
+         fi
          for file in TextureTransformTest.{gltf,bin} Arrow.png UV.png; do
              if [[ -f "$root/target/assets/uv/$file" ]]; then
                  cp "$root/target/assets/uv/$file" .

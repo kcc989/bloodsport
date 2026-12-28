@@ -17,6 +17,8 @@ for row in (here / "sources.sha256").read_text().splitlines():
 
 
 GLTF_EDITS = [
+    ('POSITION: u64, NORMAL: Option<u64>, TEXCOORD_0: Option<u64>',
+     'POSITION: u64, NORMAL: Option<u64>, TEXCOORD_0: Option<u64>, TEXCOORD_1: Option<u64>'),
     (
         '@derive(Copy, std.Json)\npriv struct GlbTextureInfo { index: u64, texCoord: u64 = 0, scale: f32 = 1.0, strength: f32 = 1.0 }',
         '@derive(std.Json)\npriv struct GlbTextureInfo { index: u64, texCoord: u64 = 0, scale: f32 = 1.0, strength: f32 = 1.0, extensions: Option<UVExtensions> }',
