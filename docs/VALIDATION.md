@@ -17,9 +17,30 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 
 | Revision | Command | Observed result |
 | --- | --- | --- |
+| [70575fc](https://github.com/kcc989/bloodsport/commit/70575fcac07a577996f6c041e94664b6e34c2ae8) | `scripts/full.sh` | Passed in 481 s. All 92 default Blood tests executed. The final workspace pass reported 124 passes (47 executed, 77 cached), zero skips or refusals. Eight Rust tests passed. |
+| [770269f](https://github.com/kcc989/bloodsport/commit/770269f5f52cdaa9706a986d18b856348495da4b) | [Default CI job](https://github.com/kcc989/bloodsport/actions/runs/52223321151) | Passed in 59 s. |
 | [6c149b6](https://github.com/kcc989/bloodsport/commit/6c149b6c5b01c59ec37b8ae3f902ecb94f7bedf6) | `scripts/full.sh` | Passed in 265 s on a clean Git tree with warm caches. The final Blood pass reported 94 passes (31 executed and 63 cached), no skips or refusals. The Relay gate and delivery, standalone templates, native and browser rig comparisons, and 240-step checkpoint continuation in separate processes passed. |
 | [19c19c9](https://github.com/kcc989/bloodsport/commit/19c19c96fea766568df6b0e086edcc5885771973) | `scripts/full.sh` | Passed in 400 s. Final Blood pass reported 83 passes, including 55 cached results. Six rig scenes matched native readback within one RGB level. Browser physics passed 10,000 paired replay steps and 240 restored steps. |
 | [8cb45dd](https://github.com/kcc989/bloodsport/commit/8cb45dd3ea61a9dd57b108c5cb1d176ea1a8a40c) | [Pull request job](https://github.com/kcc989/bloodsport/actions/runs/52220104627) | Default checks passed in 73 s. Heavy host checks remain manual. |
+
+The 70575fc run used a clean worktree, fresh native and WASM build outputs
+and the verified Linux wgpu-native zip. Bootstrap and a hello smoke run
+preceded timing. Cargo and npm could reuse downloaded sources. Both source
+kit builds produced SHA-256
+`9de738c49d59557ee3a6d83efb0b15d5ad6dc391458a7dac6bb41dc2ba0c2584`.
+The isolated platform client, all four CLI templates, six native/browser rig
+comparisons within one RGB level, input transfer and Relay delivery
+passed. Both physics targets passed 10,000 paired replay steps and 240
+restored steps. Rust warned about deprecated `AtomicU32::fetch_update`.
+
+Separate checks after that run included static scene inspection at
+[cfd755b](https://github.com/kcc989/bloodsport/commit/cfd755b39ba492f596c1c3d2259fc438c816a150)
+with `examples/assets/run.sh`. A raw download returned HTTP 503, so the two
+GLBs came from the GitHub contents API at the same pinned revision. Both
+digests matched, 22 Blood tests passed and eight invalid scenes were
+rejected. The [reuse index](reuse.json) covered 42 directories at
+[b719bb2](https://github.com/kcc989/bloodsport/commit/b719bb22bf8c065d8aa7abfd7581dd53513008cc).
+That revision also passed the `input.decode` lookup in the [SDK guide](SDK.md).
 
 The minimal starter imports the clock helper. The observable starter uses
 replay and inspection. Both run outside the repository without the optional
