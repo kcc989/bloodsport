@@ -4,10 +4,13 @@ cd "$(dirname "$0")/.."
 blood=$(realpath "${BLOOD:-.tools/blood/blood}")
 export PATH="$(dirname "$blood"):$PATH"
 scripts/vendor.sh
+python3 scripts/check-reuse.py
 python3 packages/math/extract.py | cmp - packages/math/upstream.blood
 python3 backends/bloodshot-core/verify.py
 (cd vendor/blood/pkg/audio/core && shasum -a 256 -c ../../../../../packages/audio/core.sha256)
 packages/audio/extract.sh | cmp - packages/audio/region.blood
+BLOOD_SOURCE="$PWD/vendor/blood/extract" packages/audio/extract-ring.sh | cmp - packages/audio/ring.blood
+BLOOD_SOURCE="$PWD/vendor/blood/extract" packages/audio/extract-curve.sh | cmp - packages/audio/curve.blood
 packages/nav/build.sh
 mkdir -p target
 "$blood" check
