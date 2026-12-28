@@ -24,3 +24,16 @@ with tempfile.TemporaryDirectory() as tmp:
         'Workspace { toolchain: "0.0.25", members: ' + json.dumps(members) + ' }\n')
     subprocess.run(["blood", "check"], cwd=stage, check=True)
     subprocess.run(["blood", "run", "courier.main"], cwd=stage, check=True)
+
+# Resolve every public package without examples, tools, or optional extras.
+# Blood checks declared grants and dependencies using its own manifest parser.
+core = sorted(p.parent.relative_to(root).as_posix()
+              for p in (root / "packages").glob("*/package.blood"))
+core += ["backends/bloodshot-core", "vendor/blood/pkg/audio"]
+with tempfile.TemporaryDirectory() as core_dir:
+    for member in core:
+        shutil.copytree(root / member, Path(core_dir) / member,
+                        ignore=shutil.ignore_patterns(".build", ".blood", "native", "lib"))
+    (Path(core_dir) / "workspace.blood").write_text(
+        'Workspace { toolchain: "0.0.25", members: ' + json.dumps(core) + ' }\n')
+    subprocess.run(["blood", "check"], cwd=core_dir, check=True)

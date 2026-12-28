@@ -29,6 +29,18 @@ For a single native run after bootstrap use
 .tools/blood/blood run hello.main
 ```
 
+## Compose a small application
+
+After the default check, run `.tools/blood/blood run courier.main`.
+The [courier example](examples/courier/main.blood) owns a five-tick loop.
+It polls timestamped input, advances along a Detour route while a button is
+held, samples a Bloodshot bone at application time and writes a triangle
+per tick. Release pauses both position and pose. Assertions check the pause
+and arrival. The example produces draw records without opening a window.
+
+See the [validation matrix](docs/VALIDATION.md) for the manual native and
+Chromium suite, including the separate GPU, audio and physics requirements.
+
 ## Workspace conventions
 
 - Add each independent library at `packages/<name>/package.blood`, each
@@ -40,6 +52,6 @@ For a single native run after bootstrap use
 - Check [Bloodshot](vendor/bloodshot/src) and Blood packages before writing
   new code. Record source paths, adaptations, license, tests and measurements
   in the ledger. Keep upstream files intact.
-- The development package `bloodshot` exposes the extracted scalar helpers.
+- The development package `bloodshot` exposes extracted scalar, geometry and rig helpers.
   Its namespace is internal to the adapter layer. The hello fixture exercises
   it directly while SDK public interfaces are under development.
