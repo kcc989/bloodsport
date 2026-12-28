@@ -47,15 +47,54 @@ pub fn crowd_open(mut runners: [Runner]) -> u32 {
 @export("crowd_step")
 pub fn crowd_step(mut runners: [Runner], tick: u32, mut travel: [f32]) -> u32 {
     if runners.len != 50 || travel.len < 50 || tick > 1200 { return 0 }
+    if crowd_advance(runners) == 0 { return 0 }
+    crowd_read(mut runners,tick,mut travel,0)
+}
+
+@export("crowd_advance")
+pub fn crowd_advance(runners: [Runner]) -> u32 {
+    if runners.len != 50 || runners[0].world == 0 { return 0 }
+    provide { physics.Solver } {
+        physics.Solver.step(runners[0].world,1.0/60.0,1)
+    }
+}
+
+@export("crowd_encode")
+pub fn crowd_encode(runners: [Runner]) -> u32 {
+    if runners.len != 50 || runners[0].world == 0 { return 0 }
+    provide { physics.Solver } {
+        physics.Solver.encode(runners[0].world)
+    }
+}
+
+@export("crowd_read")
+pub fn crowd_read(mut runners: [Runner], tick: u32, mut travel: [f32], mode: u32) -> u32 {
+    if runners.len != 50 || travel.len < 50 || tick > 1200 || mode > 1 { return 0 }
     provide { physics.Solver } {
         let w = runners[0].world
-        if physics.Solver.step(w,1.0/60.0,1) == 0 { return 0 }
+        if w == 0 { return 0 }
+        // Each runner has one primary collider at the body origin. Gather
+        // those 50, excluding the floor, in the solver's creation order.
+        if mode == 1 && physics.Solver.spatial(w,1,0.0,0.0,0.0,0.0,0.0,0.0,
+            1,1,0,runners[0].floor) != 50 { return 0 }
         for i in 0..50 {
             let body = runners[i].body
             if physics.Solver.pair(w,body,runners[i].floor) != 2 { return 0 }
-            let x = physics.Solver.component(w,body,0)
-            let y = physics.Solver.component(w,body,1)
-            let z = physics.Solver.component(w,body,2)
+            let x = 0.0f32
+            let y = 0.0f32
+            let z = 0.0f32
+            if mode == 1 {
+                let p = physics.Solver.sample(w,i.to_u32(),1)
+                let yz = physics.Solver.sample(w,i.to_u32(),2)
+                if (p & 0xffffffffu64).to_u32() != body { return 0 }
+                x = std.f32.from_bits((p >> 32u64).to_u32())
+                y = std.f32.from_bits((yz & 0xffffffffu64).to_u32())
+                z = std.f32.from_bits((yz >> 32u64).to_u32())
+            } else {
+                x = physics.Solver.component(w,body,0)
+                y = physics.Solver.component(w,body,1)
+                z = physics.Solver.component(w,body,2)
+            }
             if !std.f32.is_finite(x+y+z) { return 0 }
             travel[i] = z-row_z(i)
             // Subtract camera travel and the starting grid in rig_batch.

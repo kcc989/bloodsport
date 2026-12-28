@@ -1,3 +1,4 @@
+import {bridge} from "./solver.mjs";
 import {litTarget} from "./lit.js";
 
 const canvas = document.querySelector("canvas"), status = document.querySelector("output");
@@ -75,20 +76,23 @@ function meter(device) {
 
 async function main() {
   requireValue(Number.isInteger(count) && count >= 3 && count <= 1100, "frames must be 3–1100");
+  const quality = params.get("quality") ?? "reference", mode = params.get("mode") ?? "scalar";
+  const profiles = JSON.parse(new TextDecoder().decode(await load("profiles.json")));
+  requireValue(Object.hasOwn(profiles,quality) && ["scalar","spatial"].includes(mode), "unsupported preset");
+  const {width,height,shadow} = profiles[quality];
+  document.querySelector("p").textContent = "50 dynamic bodies · 41 joints each · 60 Hz simulation · "+
+    width+" × "+height+" · "+shadow+"² shadows · "+mode;
   const adapter = await navigator.gpu?.requestAdapter();
   requireValue(adapter?.features.has("timestamp-query"), "WebGPU timestamp-query required");
   const {vendor, architecture, description, device:gpuName, isFallbackAdapter} = adapter.info;
   if (params.has("apple")) requireValue(/apple/i.test(vendor) && !isFallbackAdapter,
     "Apple GPU required. Software and other vendors are excluded.");
   const device = await adapter.requestDevice({requiredFeatures:["timestamp-query"]});
-  let failure, calls = 0, target, meterData, started = false;
+  let failure, target, meterData, started = false;
   device.addEventListener("uncapturederror", event => failure = event.error);
   const solver = (await WebAssembly.instantiate(await load("solver.wasm"))).instance.exports;
-  const env = {};
-  for (const [name,fn] of Object.entries(solver)) {
-    if (name.startsWith("bsp_")) env[name] = (...args) => { calls++; return fn(...args); };
-  }
-  const app = (await WebAssembly.instantiate(await load("app.wasm"), {env})).instance.exports;
+  const host = bridge(solver);
+  const app = (await WebAssembly.instantiate(await load("app.wasm"), {env:host.env})).instance.exports;
   app.__wasm_call_ctors?.();
   const blocks = [];
   function alloc(size) {
@@ -114,7 +118,7 @@ async function main() {
     requireValue(nv === 3716 && ni === 4148*3 && nj === 41, "unexpected geometry");
     const code = new TextDecoder().decode(await load("lit.wgsl"));
     target = await litTarget(canvas,device,code,new Uint32Array(app.memory.buffer,indices,ni+6),
-      nv,50,ni,4,{joints:nj,bind:block(bind,nv*48),shadowSize:1024,
+      nv,50,ni,4,{joints:nj,bind:block(bind,nv*48),shadowSize:shadow,
         atlas:{width:1024,height:1024,rgba:await load("knight.rgba")}});
     meterData = meter(device);
     const samples = [];
@@ -123,18 +127,20 @@ async function main() {
       const capture = tick === 0 || tick === warmup+count;
       const before = app.crowd_allocs(), rust = solver.crowd_requests();
       const memory = app.memory.buffer.byteLength + solver.memory.buffer.byteLength;
-      calls = 0;
+      host.reset();
       meterData.reset();
       const start = now();
-      requireValue(app.crowd_step(state,50,tick,travel,50), "contact or solver failure");
+      requireValue(app.crowd_advance(state,50), "solver failure");
+      const advanced = now();
+      requireValue(app.crowd_read(state,50,tick,travel,50,Number(mode === "spatial")), "contact or gather failure");
       const stepped = now();
       // Sample 120 cached poses at the authored 0.8 s period.
       requireValue(app.rig_batch(bind,nv,poses,120*nj,vertices,4,view,1,joints,50*nj,
-        Math.floor(tick*2.5)%120,50,2560,1440,0.24,1,1,0), "pose batch");
+        Math.floor(tick*2.5)%120,50,width,height,0.24,1,1,0), "pose batch");
       requireValue(app.crowd_place(state,50,joints,50*nj), "root placement");
       const posed = now();
       requireValue(new Uint32Array(app.memory.buffer,view+100,1)[0] === 50, "unexpected culling");
-      target.submit(2560,1440,block(view,112),block(vertices,64),block(joints,50*nj*48));
+      target.submit(width,height,block(view,112),block(vertices,64),block(joints,50*nj*48));
       const submitted = now();
       if (capture) captures.push(canvas.toDataURL());
       const gpu = await meterData.read();
@@ -146,20 +152,24 @@ async function main() {
         requireValue(Math.abs(progress[i]-expected)<0.02, "unexpected body travel");
       }
       if (tick >= warmup && !capture) {
-        samples.push({...gpu, physics_ms:stepped-start, pose_ms:posed-stepped,
+        samples.push({...gpu, step_ms:advanced-start, read_ms:stepped-advanced,
+          physics_ms:stepped-start, pose_ms:posed-stepped,
           simulation_ms:posed-start, encode_submit_ms:submitted-posed, synchronized_ms:end-start,
-          solver_calls:calls, blood_allocs:Number(app.crowd_allocs()-before),
+          solver_calls:host.calls, blood_allocs:Number(app.crowd_allocs()-before),
           rust_requests:solver.crowd_requests()-rust,
           wasm_growth:app.memory.buffer.byteLength+solver.memory.buffer.byteLength-memory});
       }
       if (tick%10 === 0) status.textContent = "Step "+(tick+1)+" / "+(warmup+count+1);
     }
     const report = {adapter:{vendor,architecture,description,gpuName,isFallbackAdapter},
-      count,warmup,width:2560,height:1440,shadow:1024,vertices:nv,triangles:ni/3,joints:nj,
+      count,warmup,width,height,shadow,mode,quality,vertices:nv,triangles:ni/3,joints:nj,
       initial_bytes:target.initialBytes, samples};
     status.textContent = "Completed "+count+" timed frames";
     document.querySelector("pre").textContent = JSON.stringify(samples.at(-1),null,2);
-    return {report,captures};
+    const bytes = host.save(app,state);
+    let binary = "";
+    for (let i=0; i<bytes.length; i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192));
+    return {report,captures,save:btoa(binary)};
   } finally {
     meterData?.close();
     target?.close();
