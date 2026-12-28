@@ -85,6 +85,38 @@ and PCM references. It compares the samples submitted to the worklet
 and checks its consumption counters. Only SDL's disk test examines actual
 device output bytes. No physical speakers were tested.
 
+### Choosing a queue profile
+
+The live page and `live.py --profile low|balanced|reliable` offer three
+starting points. Low latency and Reliability use fixed 40 and 160 ms
+targets respectively. Balanced keeps the defaults described above.
+Editing depth or adaptation switches the browser to Custom. For native
+custom depths pass `--blocks` instead of a profile.
+
+Run `python3 examples/lockgate/profiles.py browser` or
+`python3 examples/lockgate/profiles.py sdl` after building. Each alternates
+the fixed profiles three times (six 20-second plays). Use `--repeat N` to
+adjust the count. Browser runs select the actual profile control and check
+all arrivals and consumption. SDL uses temporary disk captures, comparing
+every sample with the reference while allowing silent boundary quanta.
+These are stress measurements. A nonexact capture is reported in the
+output so later trials still run. Use check-disk.py for a strict check.
+
+On one shared Linux host both commands ran concurrently. Each Chromium
+156 trial consumed 960,000 stereo frames. Underruns measure additional
+silence while waiting for data. SDL disk matches count entire gap-free
+reference sequences. They do not imply audible playback.
+
+| Queue | Mean queued after submit by trial (ms) | Chromium missed frames by trial | SDL disk exact by trial |
+| --- | --- | --- | --- |
+| Low latency | 39.32, 39.32, 39.32 | 2,304, 11,200, 19,200 | yes, no, no |
+| Reliability | 158.78, 158.78, 158.78 | 30,720, 0, 0 | yes, yes, yes |
+
+The deeper queue had fewer affected trials but the largest single gap.
+These profiles control buffering and cannot guarantee uninterrupted
+playback under scheduler contention. Use measured misses on the target
+system when tuning responsiveness.
+
 ## What the caller controls
 
 - simulation.blood.in is shared between builds. The only substitution
