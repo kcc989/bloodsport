@@ -28,17 +28,24 @@ priv fn receive(mut session:skin_stream.Session) -> i32 needs { Files } {
     let result = 1i32
     for slot in 0u64..2u64 {
         while true {
+            let .Some(q) = session.next(slot) else { return -15 }
             let n = Files.pull(slot.to_u32(),session.size(slot),mut scratch.slice_mut(0,65536))
             let state = platform.transfer_result(n,65536)
             if state is .Chunk(used) {
-                if session.chunk(slot,scratch.view_of()[0..used]) { continue }
+                if session.chunk(q,scratch.view_of()[0..used]) { continue }
                 result = -1
             } else {
-                result = session.end(slot,state)
+                result = session.end(q,state)
             }
             break
         }
         if result != 1 { break }
     }
     result
+}
+
+
+@export("bs_local_pin")
+pub fn pin(manifest:[u8], expected:[u8]) -> i32 {
+    if skin_stream.matches_manifest(manifest,expected) { 1 } else { 0 }
 }

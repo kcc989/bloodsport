@@ -22,6 +22,7 @@ static bool sample(Clip *clip, uint32_t tick) {
 
 typedef struct {
     Clip *clip;
+    const char *pin;
     bool paused, report, pause_key;
     int32_t last_tick;
     uint32_t window, root, request;
@@ -167,8 +168,13 @@ static void load(Viewer *v) {
     int64_t size=bs_files_read(v->root,(const uint8_t *)"manifest.json",13,manifest,sizeof manifest);
     v->cancel=v->reload=false;
     loading=v;
-    int result=size>0 ? bs_local_preview(manifest,size,out,5,
-        pending->bind,65536,pending->poses,32768,indices,196608) : -2;
+    int result = -2;
+    if (size>0) {
+        if (v->pin && !bs_local_pin(manifest,size,(const uint8_t *)v->pin,strlen(v->pin)))
+            result = -14;
+        else result = bs_local_preview(manifest,size,out,5,
+            pending->bind,65536,pending->poses,32768,indices,196608);
+    }
     loading=NULL;
     if (v->request) {
         CHECK(bs_files_release(v->request)==1);
@@ -198,8 +204,10 @@ static void load(Viewer *v) {
     fflush(stdout);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc>2) return 2;
     Viewer v={0};
+    if (argc==2) v.pin=argv[1];
     int64_t root=bs_files_root((const uint8_t *)".",1);
     CHECK(root>0);
     v.root=(uint32_t)root;

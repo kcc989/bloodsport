@@ -3,17 +3,20 @@ import {startSelected, readSelected} from "./host.js";
 import {preview} from "./preview.js";
 
 const field = document.querySelector("#files");
+const pin = document.querySelector("#pin");
 const load = document.querySelector("#load");
 const cancel = document.querySelector("#cancel");
 const progress = document.querySelector("progress");
 const status = document.querySelector("output");
 const errors = new Map([[-1,"Read failed"],[-2,"Invalid manifest or budget exceeded"],
   [-3,"Incomplete file"],[-8,"Cancelled"],[-9,"File exceeds declared size"],
-  [-10,"Content mismatch"],[-11,"Invalid cooked data"],[-12,"Exceeds preview limits"]]);
+  [-10,"Content mismatch"],[-11,"Invalid cooked data"],[-12,"Exceeds preview limits"],
+  [-13,"Source changed"],[-15,"Stale request"]]);
 
 // A fresh instance per inspection keeps suspended calls isolated. No WASM
 // memory view, catalog reference or OS path crosses an asynchronous boundary.
-async function inspect(module, manifest, pair, signal, renderer) {
+async function inspect(module, manifest, pair, signal, renderer, expected) {
+  if (expected && !/^[0-9a-f]{64}$/.test(expected)) return "Invalid manifest digest";
   const meta = await readSelected(manifest, 4096, signal);
   if (signal.aborted) return "Cancelled";
   if (meta.status <= 0) return "Invalid manifest";
@@ -47,7 +50,7 @@ async function inspect(module, manifest, pair, signal, renderer) {
   const lanes = 196608, maxVertices = 65536, maxMatrices = 32768;
   const header = 32 + (renderer ? (maxVertices+maxMatrices)*64 + lanes*8 : 0);
   let transferred = false;
-  const size = meta.status + header;
+  const size = meta.status + header + (expected ? 64 : 0);
   const ptr = app.blood_alloc(size, 16) >>> 0;
   if (!ptr) return "Allocation failed";
   signal.addEventListener("abort", abort, {once:true});
@@ -55,6 +58,11 @@ async function inspect(module, manifest, pair, signal, renderer) {
     const bind = ptr+32, poses = bind+maxVertices*64;
     const xyz = poses+maxMatrices*64, indices = xyz+lanes*4;
     new Uint8Array(app.memory.buffer, ptr + header, meta.status).set(meta.bytes);
+    if (expected) {
+      const offset = ptr + header + meta.status;
+      new Uint8Array(app.memory.buffer,offset,64).set(new TextEncoder().encode(expected));
+      if (app.bs_local_pin(ptr+header,meta.status,offset,64) !== 1) return "Manifest mismatch";
+    }
     const args = [ptr+header,meta.status,ptr,5];
     const result = renderer ?
       await WebAssembly.promising(app.bs_local_preview)(...args,bind,maxVertices,poses,maxMatrices,indices,lanes) :
@@ -85,7 +93,7 @@ async function inspect(module, manifest, pair, signal, renderer) {
 
 async function setup() {
   if (!WebAssembly.Suspending || !WebAssembly.promising) {
-    field.disabled = true;
+    field.disabled = pin.disabled = true;
     status.textContent = "This example needs WebAssembly JS Promise Integration.";
     return;
   }
@@ -98,6 +106,7 @@ async function setup() {
     active?.abort();
     active = null;
     cancel.disabled = true;
+    pin.disabled = false;
     progress.value = 0;
     files = ["manifest.json","mesh.bmas","clip.bmas"].map(name =>
       Array.from(field.files).find(f => f.name === name));
@@ -108,20 +117,20 @@ async function setup() {
   cancel.onclick = () => active?.abort();
   load.onclick = async () => {
     const request = active = new AbortController();
-    load.disabled = true;
+    load.disabled = pin.disabled = true;
     cancel.disabled = false;
     progress.max = files[1].size + files[2].size || 1;
     progress.value = 0;
     status.textContent = "Reading…";
     let message;
-    try { message = await inspect(module, files[0], files.slice(1), request.signal, renderer?.active ? renderer : null); }
+    try { message = await inspect(module, files[0], files.slice(1), request.signal, renderer?.active ? renderer : null, pin.value); }
     catch (error) { console.error(error); message = "Load failed"; }
     if (active !== request) return;
     active = null;
     cancel.disabled = true;
     status.textContent = message;
     load.textContent = "Restart";
-    load.disabled = false;
+    load.disabled = pin.disabled = false;
   };
   addEventListener("pagehide", () => active?.abort());
   if (field.files.length) field.onchange();
