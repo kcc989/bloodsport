@@ -67,3 +67,51 @@ Xvfb. It also tests two canvas preferences, a simulated scale change,
 CSS priority, an untrusted gesture and an externally acquired browser
 pointer lock. These tests observe SDL and browser state, not the physical
 cursor's appearance.
+
+## Recording and keyboard focus
+
+A focus event is a cancellation signal. It cannot establish consent to
+start, continue or publish a recording. Keep an application-owned armed
+flag and a generation for pending callbacks. Require explicit start, stop
+and cancel controls. Clear the flag and advance the generation on cancel,
+blur, suspension, close or input loss. Never restart on focus gain. Drain
+events, check the latest snapshot and reject stale results before using
+them. A snapshot alone can miss an entire focus round trip.
+
+* On SDL, drain `platform_native.poll_any()` and inspect each live
+  `platform_native.metrics(window)` snapshot. Treat missing state,
+  suspension or a false `focused` flag as grounds to cancel. Release
+  relative mode with `capture(window,false)` if this view acquired it.
+  Cancelling a recording and releasing a pointer grab are distinct.
+* On web, call `host.refreshFocus()` at the application's boundary.
+  It synchronously reconciles cached focus with the active canvas,
+  document focus and suspension. A change runs the usual transition
+  handlers including blur cleanup. Repeated calls without changes emit
+  nothing. It returns false after detach. Read `host.metrics()[9]` for
+  the last observed bit without dispatch. The [fixture](focus.html)
+  shows explicit cancellation while DOM focus remains true.
+* Browser automation can emulate a focused document even after X11
+  transfers keyboard focus. In that case neither polling nor listening
+  for blur reveals the switch. Keep a visible cancel control and a
+  bounded recording duration. When testing real window activation with
+  headed Playwright Chromium, explicitly disable focus emulation on the
+  page session before arming, as in [focus.py](focus.py).
+
+```python
+session = page.context.new_cdp_session(page)
+session.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
+```
+
+The installed check uses a separate Xvfb display. It queries X11 focus
+after each transfer to a second window. With emulation disabled Chromium
+reported a window blur. With it enabled the canvas remained eligible and
+the app cancelled directly. Another case suppresses an element blur and
+reconciles it exactly once. The [SDL probe](focus.c) compares per-window
+events, keyboard ownership, SDL flags and surface metrics. It discards a
+window event in a disposable process to test snapshot cancellation. Do
+not flush the SDL queue in production.
+
+Use `WESTON_CHECK=1 ./run.sh --installed-check` in this directory to add
+two SDL windows under nested Weston with its X11 backend and kiosk shell.
+The compositor controls activation. The probe reports the observed
+handoff without forcing it. No physical desktop or hardware was tested.
