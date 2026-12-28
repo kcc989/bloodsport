@@ -88,6 +88,7 @@ def guide(root, args):
     if args.symbol and not args.package:
         raise ValueError("use --symbol with --package")
     inventory = packages(root)
+    graph = kit.sdk.index(inventory)
     grouped = {p["name"]: [] for p in inventory}
     for name, entry in signatures(root, inventory):
         if not args.symbol or entry["name"] == args.symbol:
@@ -114,12 +115,18 @@ def guide(root, args):
                 listed = result["listed"]
             elif result.get("refusals") == [{"name": "", "why": "no matching tests"}]:
                 listed = 0
+        try:
+            closure = kit.sdk.resolve(graph, [name])
+            ffi = [dep for dep, details in closure.items() if details["allow_ffi"]]
+        except ValueError:
+            ffi = None  # External dependencies can be absent from a workspace map.
         if listed:
             checks.append(["blood", "test", "./" + path, "--list"])
-            if not item["allow_ffi"]:
+            if ffi == []:
                 checks.append(["blood", "test", "./" + path])
         row = dict(package=name, path=path, deps=item["deps"], caps=item["caps"],
-                   allow_ffi=item["allow_ffi"], listed_tests=listed, checks=checks, matches=len(symbols),
+                   allow_ffi=item["allow_ffi"], ffi_packages=ffi, listed_tests=listed,
+                   checks=checks, matches=len(symbols),
                    symbols=symbols[:args.limit if args.package else 1],
                    examples=examples(root, inventory, name))
         if (root / path / "README.md").is_file():

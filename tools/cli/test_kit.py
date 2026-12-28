@@ -39,7 +39,7 @@ class Guide(unittest.TestCase):
         for package in packages.values():
             self.assertIsNotNone(package["listed_tests"], package["package"])
             self.assertEqual(len(package["checks"]),
-                             1 if not package["listed_tests"] else 2 if package["allow_ffi"] else 3)
+                             1 if not package["listed_tests"] else 2 if package["ffi_packages"] != [] else 3)
         for name, symbol in (("bs_clock", "bs_clock.advance"), ("physics", "physics.World.commands")):
             api = ("api", "--package", name, "--symbol", symbol)
             direct = self.cli(*api)["symbols"]
@@ -54,6 +54,13 @@ class Guide(unittest.TestCase):
             subprocess.run([sys.executable, SDK, name, *args], cwd=self.root, check=True)
         pack("core")
         pack("all", "--with-extras", "--with-hosts")
+        subprocess.run(["tar", "xzf", "all"], cwd=self.root, check=True)
+        nested = self.cli("api", "--guide", "--workspace", "bloodsport", "--package", "sensing")
+        row = nested["packages"][0]
+        self.assertFalse(row["allow_ffi"])
+        self.assertEqual(row["ffi_packages"], ["physics"])
+        self.assertEqual(len(row["checks"]), 2)
+        self.assertTrue(all(s["file"].startswith("packages/physics/sensing/") for s in row["symbols"]))
         for template in ("minimal", "observable", "decisions", "rail", "graphics"):
             create = ("new", template, "--template", template, "--kit")
             self.cli(*create, "core", error="--with-" if template != "graphics" else "host")

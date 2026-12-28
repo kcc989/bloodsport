@@ -35,7 +35,9 @@ It includes limits and bootstrap-only targets. It does not probe hardware.
 
 `listed_tests` comes from Blood's local test listing. Zero means no matching
 tests. Null means the listing was unavailable. The guide omits direct test
-execution for FFI packages that may require separate link inputs. Discovery
+execution when any package in the dependency chain needs FFI or the
+workspace graph is incomplete. Check `ffi_packages` for those packages
+(null for an unresolved chain). Discovery
 does not run tests or verify a link. Run the listed commands in the selected
 workspace and exercise your target.
 
