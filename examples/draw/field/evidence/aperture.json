@@ -1,0 +1,40 @@
+{
+  "workload": "aperture",
+  "adapter": "SwiftShader Device (Subzero)",
+  "device_type": "cpu",
+  "bc1": true,
+  "timestamp_query": true,
+  "resources": 16,
+  "candidates": 2560,
+  "width": 512,
+  "height": 320,
+  "warmup": 5,
+  "samples": 25,
+  "stage_ns": {
+    "plan": {
+      "p50": 2805,
+      "p95": 362356,
+      "max": 371951
+    },
+    "encode_submit": {
+      "p50": 168755,
+      "p95": 18795474,
+      "max": 19952080
+    },
+    "prepare": {
+      "p50": 31197,
+      "p95": 1857192,
+      "max": 2096713
+    },
+    "compact": {
+      "p50": 99450,
+      "p95": 2127363,
+      "max": 3254079
+    },
+    "render": {
+      "p50": 10871099,
+      "p95": 51703508,
+      "max": 54228817
+    }
+  }
+}

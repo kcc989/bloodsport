@@ -5,11 +5,12 @@ root=$PWD
 wgpu=$(realpath "${WGPU_HOME:?Use wgpu-native 29 release prefix}")
 cd target/field
 export LD_LIBRARY_PATH="$PWD:$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-apps=(native tiles graph press canopy)
+apps=(native tiles graph press canopy aperture)
+if [[ ${1:-} == --measure-aperture ]]; then apps=(aperture); fi
 extra=()
 args=()
-if [[ ${1:-} == --canopy ]]; then args=(--canopy); fi
-if [[ ${1:-} == --window || ${1:-} == --canopy ]]; then
+if [[ ${1:-} == --canopy || ${1:-} == --aperture ]]; then args=("$1"); fi
+if [[ ${1:-} == --window || ${#args[@]} -gt 0 ]]; then
   platform=$root/backends/platform-native
   apps=(window)
   extra=(-I"$platform" "$platform/window.c" -lSDL2)
