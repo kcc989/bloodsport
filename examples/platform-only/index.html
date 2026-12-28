@@ -23,8 +23,10 @@
 <p><button id="copySample">Copy BS ✓</button>
 <button id="inspectPaste">Check for sample in clipboard</button></p>
 <p id="clipStatus" role="status">Paste checks at most 1024 UTF-8 bytes. Text stays local.</p>
+<p><label>Selection test <input id="editor" type="text" maxlength="256" autocomplete="off" spellcheck="false"></label></p>
+<p id="range" role="status">Type or select text. Leaving the field clears it.</p>
 <script type="module">
-import { attach, eventQueue, capabilities, viewport, Kind, readSelected, attachClipboard } from "./host.js";
+import { attach, attachText, eventQueue, capabilities, viewport, Kind, readSelected, attachClipboard } from "./host.js";
 const canvas = document.querySelector("canvas");
 const context = canvas.getContext("2d");
 const output = document.querySelector("output");
@@ -39,6 +41,43 @@ const perFrame = budget("batch", queueLimit);
 const queue = eventQueue(queueLimit);
 let earlyDrains = 0;
 const app = instance.exports;
+const editor = document.querySelector("#editor");
+const rangeStatus = document.querySelector("#range");
+const textLife = new AbortController();
+const observe = attachText(editor, () => queueMicrotask(showSelection));
+function showSelection() {
+  const selection = observe.selection();
+  if (!selection) return;
+  if (selection.composing) { rangeStatus.textContent = "Composing"; return; }
+  const value = editor.value;
+  if (value.length > 256 || /[\uD800-\uDFFF]/u.test(value)) {
+    rangeStatus.textContent = "Invalid or oversized text";
+    return;
+  }
+  const bytes = new TextEncoder().encode(value);
+  const p = app.blood_alloc(1032,16) >>> 0;
+  if (!p) { rangeStatus.textContent = "Selection unavailable"; return; }
+  try {
+    new Uint8Array(app.memory.buffer,p,bytes.length).set(bytes);
+    if (app.bs_web_text_range(p,bytes.length,selection.anchor,selection.caret,p+1024,2)!==1) {
+      rangeStatus.textContent = "Selection splits a character";
+      return;
+    }
+    const [anchor,caret] = new Uint32Array(app.memory.buffer,p+1024,2);
+    rangeStatus.textContent = "UTF-8 bytes · Anchor "+anchor+" · Caret "+caret;
+  } finally {
+    new Uint8Array(app.memory.buffer,p,bytes.length).fill(0);
+    app.blood_free(p,1032);
+  }
+}
+function clearEditor() {
+  editor.value="";
+  rangeStatus.textContent="Selection cleared";
+}
+for (const type of ["input","select","focus","selectionchange"])
+  editor.addEventListener(type,showSelection,{signal:textLife.signal});
+editor.addEventListener("blur",clearEditor,{signal:textLife.signal});
+window.addEventListener("pagehide",clearEditor,{signal:textLife.signal});
 const clipboard = attachClipboard();
 const clipStatus = document.querySelector("#clipStatus");
 const copySample = document.querySelector("#copySample");
@@ -280,6 +319,10 @@ function frame() {
     if (discarded) status.textContent += " · Discarded at stop " + discarded;
     detach();
     clipboard.close();
+    textLife.abort();
+    observe();
+    clearEditor();
+    editor.disabled=true;
     copySample.disabled = inspectPaste.disabled = true;
     app.blood_free(delays, bins * 8);
     finish("Stopped");

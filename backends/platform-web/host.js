@@ -400,40 +400,58 @@ export function attach(canvas, emit, config = null, {coalesced = false} = {}) {
 // focus stay with the DOM. Only transient insertions are forwarded, never the
 // existing value of the control. Use the DOM input event for full editor state.
 export function attachText(field, emit) {
-  if (!(field instanceof HTMLTextAreaElement ||
-        field instanceof HTMLInputElement && field.type === "text")) {
-    throw new TypeError("Expected a textarea or text input");
-  }
+  const textField = () => field instanceof HTMLTextAreaElement ||
+    field instanceof HTMLInputElement && field.type === "text";
+  if (!textField()) throw new TypeError("Expected a textarea or text input");
   const lifetime = new AbortController();
   const options = { signal: lifetime.signal };
-  let composing = false;
+  let composing = false, parked = false, last = 0n;
+  const active = () => !lifetime.signal.aborted && !parked && textField() &&
+    !field.disabled && !field.readOnly && field.isConnected && !document.hidden &&
+    document.hasFocus() && field.matches(":focus");
   const send = (kind, text) => {
-    if (!lifetime.signal.aborted)
-      emit({kind, text, t_ns: BigInt(Math.round(performance.now() * 1e6))});
+    if (options.signal.aborted) return;
+    const now = BigInt(Math.round(performance.now() * 1e6));
+    if (now > last) last = now;
+    emit({kind, text, t_ns:last});
+  };
+  const cancel = () => {
+    if (!composing) return;
+    composing = false;
+    send("preedit", "");
   };
   field.addEventListener("compositionstart", () => {
-    composing = true;
+    composing = active();
   }, options);
   field.addEventListener("compositionupdate", event => {
+    if (!active()) { cancel(); return; }
     if (composing) send("preedit", event.data);
   }, options);
   field.addEventListener("compositionend", event => {
     if (!composing) return;
-    composing = false;
-    send("preedit", "");
-    if (event.data) send("commit", event.data);
+    cancel();
+    if (active() && event.data) send("commit", event.data);
   }, options);
   field.addEventListener("input", event => {
+    if (!active()) { cancel(); return; }
     if (!composing && !event.isComposing && event.inputType !== "insertFromComposition" &&
-        event.data && event.inputType.startsWith("insert")) send("commit", event.data);
+        event.data && event.inputType?.startsWith("insert")) send("commit", event.data);
   }, options);
-  field.addEventListener("blur", () => {
-    if (composing) {
-      composing = false;
-      send("preedit", "");
-    }
-  }, options);
-  return () => lifetime.abort();
+  field.addEventListener("blur", cancel, options);
+  window.addEventListener("blur", cancel, options);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) cancel(); }, options);
+  window.addEventListener("pagehide", () => { parked = true; cancel(); }, options);
+  window.addEventListener("pageshow", () => { parked = false; }, options);
+  const detach = () => { composing = false; lifetime.abort(); };
+  // No value read. The caller chooses whether to snapshot the same field.
+  detach.selection = () => {
+    if (!active()) return null;
+    const start = field.selectionStart, end = field.selectionEnd;
+    if (start === null || end === null) return null;
+    return field.selectionDirection === "backward"
+      ? {anchor:end,caret:start,composing} : {anchor:start,caret:end,composing};
+  };
+  return detach;
 }
 
 // One request per explicitly granted File. Pull one chunk at a time so a slow

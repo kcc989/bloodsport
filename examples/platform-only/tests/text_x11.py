@@ -56,6 +56,22 @@ try:
     wait("Text 0 bytes")
     key(ord("h"))
     wait("Text 1 bytes")
+    key(ord("i"))
+    wait("Text 2 bytes")
+    key(0xffbf)  # F2 selects all
+    wait("Selected 2 bytes")
+    key(ord("q"))
+    wait("Text 1 bytes")
+    key(0xffbf)
+    wait("Selected 1 bytes")
+    x.XSetInputFocus(display, 1, 2, 0)
+    x.XSync(display, 0)
+    wait("Paused")
+    x.XSetInputFocus(display, window, 2, 0)
+    x.XSync(display, 0)
+    wait("Action up")
+    key(ord("t"))
+    wait("Text 0 bytes")
     key(0xff0d)  # Return
     wait("Action up")
     for shortcut, title in [("h", "Cursor hidden"), ("f", "Fullscreen")]:

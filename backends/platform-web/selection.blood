@@ -1,0 +1,12 @@
+namespace platform_web
+
+/// Browser anchor and caret count UTF-16 units. The caller passes a UTF-8
+/// snapshot of its own field and receives two directional byte offsets.
+@export("bs_web_text_range")
+pub fn text_range(bytes:[u8],anchor:u32,caret:u32,mut offsets:[u32]) -> i32 {
+    if offsets.len()!=2 || bytes.len()>0xffffffffu64 { return -2 }
+    let .Some(r) = input.text_range(bytes,.Utf16,anchor.to_u64(),caret.to_u64()) else { return -2 }
+    offsets[0] = r.anchor.to_u32()
+    offsets[1] = r.caret.to_u32()
+    1
+}
