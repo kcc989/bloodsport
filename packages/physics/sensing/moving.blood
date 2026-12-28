@@ -1,0 +1,93 @@
+namespace sensing
+
+pub struct Target {
+    pub body: physics.Body
+    pub delta: physics.Vector
+}
+
+pub struct Crossing {
+    pub hit: physics.SweepHit
+    pub fraction: f32
+    pub overlap_only: bool
+}
+
+pub struct Timed<K> {
+    pub key: K
+    pub tick: u64
+    pub crossing: Crossing
+}
+
+priv fn length(d:physics.Vector) -> f32 fails { ScanError } {
+    if !(d.x.abs()<=1000000.0 && d.y.abs()<=1000000.0 && d.z.abs()<=1000000.0) { fail ScanError.Query }
+    std.f32.sqrt(d.x*d.x+d.y*d.y+d.z*d.z)
+}
+
+// Keep one winning crossing per identity. Equal times retain target list
+// order and the solver's collider order, including after a replacement.
+priv fn retain<K:std.Copy + std.Eq>(gate:Gate<K>, mut pending:Vec<Timed<K>>, item:Timed<K>) fails { ScanError } {
+    for i in 0u64..gate.seen.len() { if gate.seen[i]==item.key { return } }
+    let slot = pending.len()
+    for i in 0u64..pending.len() {
+        if pending[i].key==item.key {
+            if pending[i].crossing.fraction<=item.crossing.fraction { return }
+            slot=i
+            break
+        }
+    }
+    if slot==pending.len() {
+        if gate.seen.len()+pending.len()>=gate.capacity { fail ScanError.Capacity }
+        pending.push(item.clone())
+    }
+    while slot>0 && pending[slot-1].crossing.fraction>item.crossing.fraction {
+        pending[slot]=pending[slot-1].clone()
+        slot-=1
+    }
+    pending[slot]=item.clone()
+}
+
+/// Bodies must be at segment start. All translations share the same interval.
+pub fn scan_moving<K:std.Copy + std.Eq,T>(mut gate:Gate<K>, tick:u64, shape:physics.QueryShape,
+    start:physics.Vector, delta:physics.Vector, targets:[Target], filter:physics.Filter,
+    context:T, classify:fn(T,Crossing)->Option<K>) -> Vec<Timed<K>> needs { physics.Solver } fails { ScanError } {
+    let pending:Vec<Timed<K>> = []
+    if !bs_action.active(gate.window,tick) { return move pending }
+    if targets.len==0 || targets.len>256 { fail ScanError.Query }
+    let travel = length(delta)?
+    for i in 0u64..targets.len {
+        let body = targets[i].body
+        for j in 0u64..i { if targets[j].body==body { fail ScanError.Query } }
+        if gate.world.position(body) is .None { fail ScanError.Query }
+        let d = targets[i].delta
+        let _ = length(d)?
+        let v = physics.Vector { x:delta.x-d.x,y:delta.y-d.y,z:delta.z-d.z }
+        let relative = length(v)?
+        if relative<=0.00000001 {
+            let .Some(ids) = gate.world.overlap_colliders(start,shape,filter) else { fail ScanError.Query }
+            for j in 0u64..ids.len() {
+                if ids[j].owner()==body {
+                    let hit = physics.SweepHit { body,collider:ids[j],distance:0.0,normal:physics.Vector {} }
+                    let c = Crossing { hit,fraction:0.0,overlap_only:true }
+                    if classify(context,c) is .Some(key) {
+                        retain(gate,mut pending,Timed<K> { key,tick,crossing:c })?
+                    }
+                }
+            }
+        } else {
+            let .Some(hits) = gate.world.sweep(start,shape,v,filter) else { fail ScanError.Query }
+            for j in 0u64..hits.len() {
+                if hits[j].body==body {
+                    let f = std.f32.min(1.0,hits[j].distance/relative)
+                    let p = hits[j].point
+                    let point = physics.Vector { x:p.x+f*d.x,y:p.y+f*d.y,z:p.z+f*d.z }
+                    let hit = physics.SweepHit { body,collider:hits[j].collider,normal:hits[j].normal,point,distance:travel*f }
+                    let c = Crossing { hit,fraction:f,overlap_only:false }
+                    if classify(context,c) is .Some(key) {
+                        retain(gate,mut pending,Timed<K> { key,tick,crossing:c })?
+                    }
+                }
+            }
+        }
+    }
+    for i in 0u64..pending.len() { gate.seen.push(pending[i].key.clone()) }
+    move pending
+}

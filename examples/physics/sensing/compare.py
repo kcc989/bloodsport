@@ -9,9 +9,9 @@ import threading
 lib = c.CDLL(str(Path("scan.so").resolve()))
 lib.scan_trace.argtypes = [c.c_uint32]*3+[c.c_void_p,c.c_size_t]
 out = (c.c_float*60)()
-assert lib.scan_trace(3,0,0,out,60)==-1 and lib.scan_trace(0,0,0,out,59)==-1
+assert lib.scan_trace(4,0,0,out,60)==-1 and lib.scan_trace(0,0,0,out,59)==-1
 raw = bytearray()
-for mode in range(3):
+for mode in range(4):
     for start in range(13):
         for width in range(13):
             n = lib.scan_trace(mode,start,width,out,60)
@@ -22,16 +22,22 @@ for mode in range(3):
                 assert active==(start<=tick<start+width)
                 expected = 0
                 for i,plane in enumerate((1,2,4,5)):
-                    if active and min(x,y)<plane<max(x,y) and (mode!=2 or y<x):
+                    rate = (.055 if i<2 else -.075) if mode==3 else 0
+                    plane += rate*(x-.25)
+                    velocity = (y-x)*rate
+                    if active and min(x,y-velocity)<plane<max(x,y-velocity) and (mode!=2 or y<x):
                         label = (i//2 if mode==1 else i)+1
                         if label not in keys:
                             keys.add(label)
                             expected = label
-                            assert abs(point-(plane+(.01 if y<x else -.01)))<.001
+                            direction = y-x
+                            fraction = (plane-x-.11*direction)/(direction-velocity)
+                            assert 0<fraction<1
+                            assert abs(point-(plane+fraction*velocity-.01*direction))<.001
                 assert key==expected and (key or point==0)
             assert n==len(keys)
             raw.extend(bytes(out))
-print("507 native scans matched analytic crossing order and surface points")
+print("676 native scans matched analytic crossing order and surface points")
 if not Path("web").is_dir():
     raise SystemExit(0)
 from playwright.sync_api import sync_playwright
@@ -47,8 +53,10 @@ with http.server.ThreadingHTTPServer(("127.0.0.1",0),handler) as server:
             errors=[]
             page.on("pageerror",lambda e:errors.append(str(e)))
             page.goto(f"http://127.0.0.1:{server.server_port}/?test")
-            page.wait_for_function("document.body.dataset.count==='507'")
+            page.wait_for_function("document.body.dataset.count==='676'")
             assert page.inner_text("#total")=="4"
+            page.locator("#mode").select_option("3")
+            assert page.inner_text("#total")=="4" and "1.03 m" in page.inner_text("#status")
             page.locator("#mode").select_option("1")
             assert page.inner_text("#total")=="2"
             page.locator("#mode").select_option("2")
@@ -59,7 +67,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1",0),handler) as server:
             page.locator("#tick").fill("11")
             assert "key 1" in page.inner_text("#status")
             assert not errors, errors
-            print("507 Chromium traces matched native within 1e-5, controls passed")
+            print("676 Chromium traces matched native within 1e-5, controls passed")
             browser.close()
     finally:
         server.shutdown()

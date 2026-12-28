@@ -20,7 +20,7 @@ button:hover{border-color:#8ce7d1}footer{margin:24px 0}#total{color:#ffbd79;font
 <header><h1>Sensor crossings</h1><div><output id="total">…</output> distinct keys</div></header>
 <p>A sphere crosses four thin sensors and returns. Each colored pair belongs to one frame. Choose which crossings to keep.</p>
 <section>
-<label>Observation rule<select id="mode"><option value="0">Once per sensor</option><option value="1">Once per frame</option><option value="2">Return path only</option></select></label>
+<label>Observation rule<select id="mode"><option value="0">Once per sensor</option><option value="1">Once per frame</option><option value="2">Return path only</option><option value="3">Moving frames</option></select></label>
 <label>Window start <output id="from"></output><input id="start" type="range" min="0" max="12" value="0"></label>
 <label>Duration <output id="duration"></output><input id="width" type="range" min="0" max="12" value="12"></label>
 </section>
@@ -51,7 +51,10 @@ function draw(){
   function dot(x,y,r,c){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=c;ctx.fill()}
   ctx.clearRect(0,0,860,320)
   box(64,122,725,2,dark)
-  for(const [i,v] of [1,2,4,5].entries()){
+  for(const [i,base] of [1,2,4,5].entries()){
+    const rate=+$('mode').value===3?(i<2?.055:-.075):0
+    const v=base+rate*(a-.25)
+    if(rate)box(x(v+rate*(b-a))-2,68,4,108,gray)
     const color=i<2?mint:orange
     box(x(v)-2,68,4,108,color)
     label((i<2?'A':'B')+(i%2+1),x(v),52,color)
@@ -68,6 +71,7 @@ function draw(){
     label(trace[k+3]?'● '+trace[k+3]:'—',u+29,242,trace[k+3]?mint:gray)
     label(i,u+29,289,i===t?white:gray)
   }
+  if(+$('mode').value===3)label('Gray lines show frame positions at tick end',430,195,gray)
   $('status').textContent='Tick '+t+' · '+(!on?'Outside window':key?'key '+key+' at X '+point.toFixed(2)+' m':'No new key')
 }
 function update(){
@@ -90,7 +94,7 @@ $('play').onclick=()=>{
 if(location.search==='?test'){
   const native=new Float32Array(await(await fetch('reference.bin')).arrayBuffer())
   let i=0
-  for(let m=0;m<3;m++)for(let a=0;a<=12;a++)for(let n=0;n<=12;n++){
+  for(let m=0;m<4;m++)for(let a=0;a<=12;a++)for(let n=0;n<=12;n++){
     const [count,data]=scan(m,a,n)
     if(!data.every((v,j)=>Math.abs(v-native[i*60+j])<1e-5))throw Error('Trace mismatch '+i)
     if(count!==data.filter((v,j)=>j%5===3&&v!==0).length)throw Error('Count mismatch')

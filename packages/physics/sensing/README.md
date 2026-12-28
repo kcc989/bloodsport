@@ -37,8 +37,41 @@ retention only. Query failure and capacity overflow fail the entire call
 without recording any new keys. Keep prior observations and handle failure
 explicitly. A larger gate requires replay to recover its earlier keys.
 
+## Moving targets
+
+Choose **Moving frames** in the scanner to translate the two frames at
+different speeds. The colored lines show the start of a tick and the gray
+lines show its end. The accepted point lies on the moving plane at impact.
+
+Call `scan_moving` with 1–256 distinct live Target bodies at their **start**
+poses. Give the probe and every target a world-space displacement over
+the same interval. Include stationary bodies explicitly with a zero delta.
+Only listed bodies participate. Apply the motions separately after scanning.
+For example, a stationary probe with a ball approaching from 3 m away at
+10 m per tick and a combined radius of 0.5 m reports fraction 0.25 and
+probe distance zero.
+
+The classifier receives a Crossing. Its hit point includes target travel
+up to the contact fraction. Its distance measures probe travel. For relative
+travel at most 1e-8 m the helper uses an overlap query. Those records set
+overlap_only, have fraction zero and supply zero vectors for point and
+normal. Avoid using a sweep's initial penetration as a precise surface
+witness. Results retain the earliest accepted crossing per key, ordered by
+fraction, then target list order, then collider order. Earlier successful
+calls still take precedence. Duplicate or stale targets fail the active
+scan atomically. As with scan, inactive ticks skip validation.
+
+Use this for small candidate lists. Each target incurs one world query
+with the relative translation and the supplied filter. The helper does
+linear insertion into the bounded pending list. Probe, target and relative
+displacement components must each stay within ±1e6 m. Rotating geometry,
+accelerating motion and unknown intervening solver trajectories require
+separate handling. The helper assumes fixed orientations and straight paths.
+
+## Verification
+
 Run `examples/physics/sensing/verify.sh --web` from the repository root
 with Blood, Rust, Playwright and Chromium available. Serve the printed
 directory over HTTP to try the controls. The test checks native crossing
-order and contact points against geometry and compares all 507 start,
+order and contact points against geometry and compares all 676 start,
 duration and classifier combinations with Chromium within 1e-5.
