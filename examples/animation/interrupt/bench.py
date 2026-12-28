@@ -18,7 +18,7 @@ lib.open_player.argtypes = span
 lib.open_player.restype = c.c_uint64
 lib.close_player.argtypes = [c.c_uint64]
 lib.close_player.restype = None
-lib.step_player.argtypes = [c.c_uint64]+[c.c_uint]*4+span*2
+lib.step_player.argtypes = [c.c_uint64]+[c.c_uint]*4+span*3
 lib.step_player.restype = c.c_uint
 raw = (web/"Fox.glb").read_bytes()
 
@@ -27,25 +27,27 @@ sequence = np.repeat([0,2,1,0,2,1,2,0,1,2,0,1], [80,44,9,5,19,192,51,6,13,45,34,
 sequence += [0,1,2]*32+[0]*50
 (web/"sequence.json").write_text(json.dumps(sequence))
 
-def trace(mode, flags=3):
+def trace(mode, flags=3, repeat=False):
     key = lib.open_player(raw,len(raw))
     assert key
-    rows = np.empty((len(sequence),82),np.float32)
+    rows = np.empty((len(sequence),89 if mode==3 else 82),np.float32)
     mesh = np.empty((1728,3),np.float32)
     costs = []
     for tick, (clip,row) in enumerate(zip(sequence,rows),1):
         draw = tick==132
         args = (row.ctypes.data,row.size,mesh.ctypes.data,mesh.size if draw else 0)
+        args = ((supports[tick-1].ctypes.data,10) if mode==3 else (None,0))+args
+        solver = min(2,mode)
         if tick==142:
-            assert not lib.step_player(key,tick+1,clip,mode,flags,*args)
-            assert not lib.step_player(key,tick,3,mode,flags,*args)
+            assert not lib.step_player(key,tick+1,clip,solver,flags,*args)
+            assert not lib.step_player(key,tick,3,solver,flags,*args)
         start = perf_counter_ns()
-        assert lib.step_player(key,tick,clip,mode,flags,*args)
+        assert lib.step_player(key,tick,clip,solver,flags,*args)
         if not draw: costs.append((perf_counter_ns()-start)/1000)
-        if draw and flags==3: mesh.tofile(web/f"mesh{mode}.bin")
+        if draw and flags==3 and not repeat: mesh.tofile(web/f"mesh{mode}.bin")
     lib.close_player(key)
-    assert not lib.step_player(key,tick+1,0,mode,flags,*args)
-    if flags==3:
+    assert not lib.step_player(key,tick+1,0,solver,flags,*args)
+    if flags==3 and not repeat:
         print("native us",mode,np.percentile(costs,[50,95,99]))
         rows.tofile(web/f"trace{mode}.bin")
     return rows
@@ -93,6 +95,47 @@ for metric in (jump, velocity, feet):
     print(np.percentile(metric,[50,95,100],axis=tuple(range(1,metric.ndim))).T)
 print("interruptions",len(switch),"root range",np.ptp(rows[0][:,79:],axis=0))
 assert jump[2].mean()<jump[0].mean() and velocity[2].mean()<velocity[1].mean()
+# Two independent supports. Slew a deliberately impossible target out and back.
+t = np.arange(len(sequence))
+supports = np.zeros((len(t),2,5),np.float32)
+for j in range(2):
+    supports[:,j,1] = 1.5*np.sin(t*.018+j)
+    supports[:,j,2] = 2*np.cos(t*.023+j)
+    supports[:,j,3] = .04*np.sin(t*.014+j)
+    for lo,hi in [(52,150),(205,353),(532,667)]:
+        u = np.clip(np.minimum(t-lo-j*3,hi-t-j*3)/12,0,1)
+        supports[:,j,4] += u*u*(3-2*u)
+supports[:,1,2] -= np.clip(60-np.abs(t-280),0,50)
+supports.tofile(web/"supports.bin")
+solved = trace(3)
+assert np.array_equal(solved,trace(3,repeat=True))
+assert np.array_equal(solved[:,78:82],rows[2][:,78:82])
+assert solved[:,82].max()<=5 and np.abs(np.diff(solved[:,82])).max()<=.50001
+assert np.array_equal(solved[-20:,:78],rows[2][-20:,:78])
+placed = solved[:,:78].reshape(-1,26,3)
+side = np.array([7,-7])
+theta = supports[:,:,3]
+goals = supports[:,:,:3]+np.stack([side*np.cos(theta)-32*np.sin(theta),
+    np.ones_like(theta),-side*np.sin(theta)-32*np.cos(theta)],axis=2)
+before = positions[2][:,[21,25]]-goals
+after = placed[:,[21,25]]-goals
+assert np.allclose(norm(after),solved[:,[84,87]],atol=.0001)
+assert np.allclose(norm(before),solved[:,[83,86]],atol=.0001)
+held = supports[:,:,4]==1
+deficit = solved[:,[85,88]]
+assert np.allclose(norm(after)[held],deficit[held],atol=.002)
+assert np.any(held & (deficit>30))
+assert norm(after)[held & (deficit<.001)].max()<.001
+assert norm(np.diff(placed,axis=0))[switch-1].max()<3
+assert norm(np.diff(placed,axis=0))[np.diff(supports[:,:,4],axis=0).min(axis=1)<0].max()<3
+for mask in (held, held & (deficit<.001),held & (deficit>=.001)):
+    print("foot samples",mask.sum())
+    for v in (before,after):
+        both = mask[1:] & mask[:-1]
+        print("peak error, relative speed",norm(v)[mask].max(),norm(np.diff(v,axis=0))[both].max()*120)
+print("drop",solved[:,82].max(),"switch step",norm(np.diff(placed,axis=0))[switch-1].max(),
+      "release step",norm(np.diff(placed,axis=0))[np.diff(supports[:,:,4],axis=0).min(axis=1)<0].max())
+
 class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Cross-Origin-Opener-Policy","same-origin")
@@ -119,5 +162,19 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(Handler,directory=web)) as serv
     page.click("#pause")
     page.screenshot(path="comparison.png")
     assert page.inner_text("#pause")=="Play" and not errors,errors
+    page.click("text=Compare planted feet")
+    page.wait_for_function("document.querySelector('aside').textContent.includes('Weight 1.00')")
+    page.click("text=Run")
+    page.wait_for_timeout(310)
+    page.click("text=Walk")
+    page.wait_for_timeout(65)
+    page.click("#pause")
+    page.screenshot(path="contacts.png")
+    page.check("input >> nth=1")
+    page.click("#pause")
+    page.wait_for_function("parseFloat(document.querySelector('aside').textContent.split('/').pop())>1")
+    page.uncheck("input >> nth=0")
+    page.wait_for_function("document.querySelector('aside').textContent.includes('Weight 0.00')")
+    assert not errors,errors
     browser.close()
     server.shutdown()

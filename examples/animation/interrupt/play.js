@@ -4,23 +4,27 @@ app.__wasm_call_ctors?.();
 const read = async name => (await fetch(name)).arrayBuffer();
 const raw = await read("Fox.glb");
 const data = app.blood_alloc(raw.byteLength,16)>>>0;
-const result = app.blood_alloc(82*4,16)>>>0;
+const result = app.blood_alloc(89*4,16)>>>0;
 const mesh = app.blood_alloc(5184*4,16)>>>0;
-check(data && result && mesh);
+const input = app.blood_alloc(40,16)>>>0;
+check(data && result && mesh && input);
 new Uint8Array(app.memory.buffer,data,raw.byteLength).set(new Uint8Array(raw));
 function open() {
   const key = app.open_player(data,raw.byteLength);
   check(key);
   return key;
 }
-function step(key,tick,clip,mode,draw) {
-  check(app.step_player(key,tick,clip,mode,3,result,82,mesh,draw?5184:0));
+function step(key,tick,clip,mode,draw,frames) {
+  if (frames) new Float32Array(app.memory.buffer,input,10).set(frames);
+  check(app.step_player(key,tick,clip,Math.min(mode,2),3,input,frames?10:0,result,frames?89:82,mesh,draw?5184:0));
 }
 const points = () => new Float32Array(app.memory.buffer,mesh,5184);
 window.verify = async () => {
   const sequence = await (await fetch("sequence.json")).json();
   const report = [];
-  for (const mode of [0,1,2]) {
+  const supports = new Float32Array(await read("supports.bin"));
+  for (const mode of [0,1,2,3]) {
+    const width = mode===3?89:82;
     const rows = new Float32Array(await read("trace"+mode+".bin"));
     const ref = new Float32Array(await read("mesh"+mode+".bin"));
     const key = open();
@@ -34,15 +38,15 @@ window.verify = async () => {
       const player = run===0?key:open();
       const start = performance.now();
       for (let i=0;i<sequence.length;i++) {
-        step(player,i+1,sequence[i],mode,run===0 && i===131);
+        step(player,i+1,sequence[i],mode,run===0 && i===131,mode===3?supports.subarray(i*10,i*10+10):null);
         if (run===0) {
-          compare(new Float32Array(app.memory.buffer,result,82),rows.subarray(i*82,i*82+82));
+          compare(new Float32Array(app.memory.buffer,result,width),rows.subarray(i*width,i*width+width));
           if (i===131) compare(points(),ref);
         }
       }
       if (run) times.push((performance.now()-start)*1000/sequence.length);
       app.close_player(player);
-      check(!app.step_player(player,1,0,mode,3,result,82,mesh,0));
+      check(!app.step_player(player,1,0,mode,3,0,0,result,82,mesh,0));
     }
     check(peak<0.001 && app.memory.buffer.byteLength===size);
     report.push({mode,peak,us:times.sort((a,b)=>a-b)[5]});
@@ -98,6 +102,23 @@ gl.bufferData(gl.ARRAY_BUFFER,5184*4,gl.DYNAMIC_DRAW);
 gl.enableVertexAttribArray(0);
 gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
 const players=[open(),open()];
+const feet=new URLSearchParams(location.search).has("feet");
+const inputs=document.querySelectorAll("input");
+const status=document.querySelector("aside");
+let phase=0;
+if (feet) {
+  document.querySelector("h1").textContent="Hold a moving support";
+  document.querySelector("section").innerHTML="<b>Velocity carry</b><b>Same fade + hind foot targets</b>";
+  document.querySelector("fieldset").hidden=false;
+  document.querySelector("a").href="./";
+  document.querySelector("a").textContent="Compare against cuts";
+}
+function support(t) {
+  phase=Math.max(0,Math.min(12,phase+(inputs[0].checked?1:-1)));
+  const u=phase/12, w=u*u*(3-2*u);
+  return [0,1.5*Math.sin(t*.018),2*Math.cos(t*.023),.04*Math.sin(t*.014),w,
+          0,1.5*Math.sin(t*.018+1),2*Math.cos(t*.023+1)-(inputs[1].checked?50:0),.04*Math.sin(t*.014+1),w];
+}
 const controls = [...document.querySelectorAll("button")];
 const label = document.querySelector("output");
 let tick=0, clip=0, paused=false, last=performance.now(), due=1;
@@ -120,7 +141,14 @@ function animate(now) {
     const draw=due<1;
     if (draw) gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
     for (let j=0;j<2;j++) {
-      step(players[j],tick,clip,j*2,draw);
+      const frames=feet && j===1?support(tick):null;
+      step(players[j],tick,clip,feet?2:j*2,draw,frames);
+      if (frames && draw) {
+        const row=new Float32Array(app.memory.buffer,result,89);
+        status.textContent="Weight "+frames[4].toFixed(2)+"   ·   Drop "+row[82].toFixed(2)+
+          "   ·   Foot errors "+row[84].toFixed(3)+" / "+row[87].toFixed(3)+
+          "   ·   Beyond reach "+row[85].toFixed(2)+" / "+row[88].toFixed(2);
+      }
       if (draw) {
         gl.viewport(j*720,0,720,434);
         gl.bufferSubData(gl.ARRAY_BUFFER,0,points());

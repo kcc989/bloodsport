@@ -1,0 +1,137 @@
+namespace animation
+
+/// Point target in a caller-supplied support frame. Pole is in unshifted
+/// model space. Use disjoint two-link chains ending at the tip node origin.
+@derive(Copy)
+pub struct FootTarget {
+    pub upper:u64
+    pub lower:u64
+    pub tip:u64
+    pub support:bloodshot.Transform3D
+    pub anchor:bloodshot.V3
+    pub pole:bloodshot.V3
+    pub weight:f32
+}
+
+@derive(Copy)
+pub struct RootDrop {
+    pub up:bloodshot.V3
+    pub previous:f32
+    pub cap:f32
+    pub speed:f32
+    pub elapsed:f32
+}
+
+@derive(Copy)
+pub struct FootResidual {
+    pub before:f32 = 0.0
+    pub after:f32 = 0.0
+    pub unreachable:f32 = 0.0
+}
+
+/// Post-process a copy of a blended pose and its matching pose_skin output.
+/// Apply the returned drop along negative up in the model transform once.
+/// Do not feed solved rotations or translation back into the blend history.
+/// Discard output buffers on failure. Targets and poles use model units.
+@budget(max_heap_allocs: 0)
+pub fn plant_feet(asset:bloodshot.SkinAsset, targets:[FootTarget], root:RootDrop,
+    mut pose:[LocalPose], mut world:[bloodshot.Transform3D], mut palette:[bloodshot.Transform3D],
+    mut errors:[FootResidual]) -> f32 fails { SkinError,bloodshot.RigError } {
+    let n = asset.nodes.len()
+    if pose.len<n || world.len<n || palette.len<asset.joints.len() || errors.len<targets.len {
+        fail SkinError.Output
+    }
+    if !((root.up.dot(root.up)-1.0).abs()<0.0001) { fail SkinError.Geometry }
+    let request = 0.0f32
+    for i in 0..targets.len {
+        let f = targets[i]
+        if !(f.weight>=0.0 && f.weight<=1.0) { fail SkinError.Influence }
+        if f.upper>=n || f.lower>=n || f.tip>=n { fail SkinError.Hierarchy }
+        let .Some(a) = asset.nodes[f.lower].parent else { fail SkinError.Hierarchy }
+        let .Some(b) = asset.nodes[f.tip].parent else { fail SkinError.Hierarchy }
+        if a!=f.upper || b!=f.lower { fail SkinError.Hierarchy }
+        // A solve must not move another limb's root. Reject overlapping
+        // branches even when only one of their targets is currently active.
+        let ancestor = f.upper
+        for depth in 0..n {
+            for j in 0..targets.len {
+                if j!=i && targets[j].upper==ancestor { fail SkinError.Hierarchy }
+            }
+            let .Some(next) = asset.nodes[ancestor].parent else { break }
+            if next>=n || depth+1==n { fail SkinError.Hierarchy }
+            ancestor = next
+        }
+        let goal = f.support.point(f.anchor)
+        if !finite(goal) || !finite(f.pole) { fail SkinError.Geometry }
+        let start = world[f.upper].origin
+        let knee = world[f.lower].origin
+        let end = world[f.tip].origin
+        let reach = knee.sub(start).length()+end.sub(knee).length()
+        let drop = reach_drop(start,goal,root.up,reach)?
+        request = std.f32.max(request,drop*f.weight)
+        errors[i] = FootResidual { before:end.sub(goal).length() }
+    }
+    let drop = limited_drop(root.previous,request,root.cap,root.speed,root.elapsed)?
+    let offset = root.up.mul(drop)
+    for f in targets {
+        if f.weight==0.0 { continue }
+        let ids = [f.upper,f.lower,f.tip]
+        let raw = [pose[f.upper].rotation,pose[f.lower].rotation,pose[f.tip].rotation]
+        let limb = Limb { upper:f.upper,lower:f.lower,tip:Socket { node:f.tip } }
+        let _ = plant(asset,limb,f.support.point(f.anchor).add(offset),f.pole,mut pose,mut world,mut palette)?
+        if f.weight<1.0 {
+            for j in 0..3 {
+                pose[ids[j]].rotation = raw[j].slerp(pose[ids[j]].rotation,f.weight)
+            }
+            pose_skin(asset,pose,mut world,mut palette)?
+        }
+    }
+    for i in 0..targets.len {
+        let f = targets[i]
+        let start = world[f.upper].origin
+        let knee = world[f.lower].origin
+        let end = world[f.tip].origin
+        let a = knee.sub(start).length()
+        let b = end.sub(knee).length()
+        let goal = f.support.point(f.anchor).add(offset)
+        let d = goal.sub(start).length()
+        errors[i].after = end.sub(goal).length()
+        errors[i].unreachable = std.f32.max(0.0,std.f32.max(d-(a+b),(a-b).abs()-d))
+    }
+    drop
+}
+
+test "moving frame, inner reach, and release with residual drop" {
+    let zero = bloodshot.v3(0.0,0.0,0.0)
+    let x = bloodshot.v3(1.0,0.0,0.0)
+    let y = bloodshot.v3(0.0,1.0,0.0)
+    let asset = bloodshot.SkinAsset {
+        mesh:bloodshot.Mesh3D {},order:[0,1,2],tangents:[],influences:[],tracks:[]
+        joints:[bloodshot.SkinJoint { node:2 }]
+        nodes:[bloodshot.SkinNode { local:bloodshot.Transform3D {} },
+            bloodshot.SkinNode { local:bloodshot.Transform3D.at(x.mul(2.0)),parent:.Some(0) },
+            bloodshot.SkinNode { local:bloodshot.Transform3D.at(x),parent:.Some(1) }]
+    }
+    let pose = [LocalPose { translation:zero };3]
+    let world = [bloodshot.Transform3D {};3]
+    let palette = [bloodshot.Transform3D {};1]
+    let errors = [FootResidual {}]
+    let foot = FootTarget { upper:0,lower:1,tip:2,support:bloodshot.Transform3D.at(x.mul(-0.5)),
+        anchor:x,pole:y,weight:1.0 }
+    let root = RootDrop { up:y,previous:0.0,cap:1.0,speed:1.0,elapsed:0.25 }
+    sample_locals(asset,0.0,mut pose)?
+    pose_skin(asset,pose,mut world,mut palette)?
+    let _ = plant_feet(asset,[foot],root,mut pose,mut world,mut palette,mut errors)?
+    assert (errors[0].after-0.5).abs()<0.0001 && (errors[0].unreachable-0.5).abs()<0.0001
+    foot.weight = 0.0
+    root.previous = 0.5
+    assert plant_feet(asset,[foot],root,mut pose,mut world,mut palette,mut errors)? == 0.25
+    let pair = [FootResidual {};2]
+    let overlap = try { let _ = plant_feet(asset,[foot,foot],root,mut pose,mut world,mut palette,mut pair)?; false }
+        catch { SkinError.Hierarchy=>true,_=>false }
+    assert overlap
+    foot.weight = 1.1
+    let bad = try { let _ = plant_feet(asset,[foot],root,mut pose,mut world,mut palette,mut errors)?; false }
+        catch { SkinError.Influence=>true,_=>false }
+    assert bad
+}

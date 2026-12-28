@@ -8,6 +8,7 @@ priv struct Player {
     current:[animation.LocalPose;26]
     prior:[animation.LocalPose;26]
     anchor:[animation.LocalPose;26]
+    drop:f32 = 0.0
     tick:u32 = 0
     clip:u32 = 0
     age:u32 = 0
@@ -47,9 +48,22 @@ priv fn sample(asset:bloodshot.SkinAsset, start:f32, end:f32, restart:bool, flag
     output[81] = d.z
 }
 
-priv fn step(mut p:Player, tick:u32, clip:u32, mode:u32, flags:u32,
-    mut output:[f32], mut mesh:[f32]) fails { animation.SkinError } {
-    if tick==0 || tick-1!=p.tick || clip>2 || mode>2 || flags>3 || output.len!=82 ||
+// Per support the caller supplies translation, yaw in radians and weight.
+priv fn foot(row:[f32], tip:u64, start:bloodshot.V3) -> animation.FootTarget {
+    let c = std.f32.cos(row[3])
+    let s = std.f32.sin(row[3])
+    let frame = bloodshot.Transform3D { origin:bloodshot.v3(row[0],row[1],row[2]),
+        x:bloodshot.v3(c,0.0,-s),z:bloodshot.v3(s,0.0,c) }
+    let side = if tip==21 { 7.0f32 } else { -7.0f32 }
+    animation.FootTarget { upper:tip-2,lower:tip-1,tip,support:frame,
+        anchor:bloodshot.v3(side,1.0,-32.0),pole:start.add(bloodshot.v3(0.0,0.0,-50.0)),weight:row[4] }
+}
+
+priv fn step(mut p:Player, tick:u32, clip:u32, mode:u32, flags:u32, supports:[f32],
+    mut output:[f32], mut mesh:[f32]) fails { animation.SkinError,bloodshot.RigError } {
+    let width = if supports.len==0 { 82u64 } else { 89u64 }
+    if tick==0 || tick-1!=p.tick || clip>2 || mode>2 || flags>3 || output.len!=width ||
+        (supports.len!=0 && supports.len!=10) ||
         (mesh.len!=0 && mesh.len!=5184) { fail animation.SkinError.Output }
     let changed = p.clip!=clip
     let age = if changed { 0u32 } else { p.age }
@@ -72,9 +86,24 @@ priv fn step(mut p:Player, tick:u32, clip:u32, mode:u32, flags:u32,
     let world = [bloodshot.Transform3D {};26]
     let palette = [bloodshot.Transform3D {};24]
     animation.pose_skin(p.survey,shown,mut world,mut palette)?
+    let drop = 0.0f32
+    if supports.len!=0 {
+        let corrected = shown
+        let feet = [foot(supports[0..5],21,world[19].origin),foot(supports[5..10],25,world[23].origin)]
+        let root = animation.RootDrop { up:bloodshot.v3(0.0,1.0,0.0),previous:p.drop,
+            cap:5.0,speed:60.0,elapsed:1.0/120.0 }
+        let errors = [animation.FootResidual {};2]
+        drop = animation.plant_feet(p.survey,feet,root,mut corrected,mut world,mut palette,mut errors)?
+        output[82] = drop
+        for j in 0..2 {
+            output[83+j*3] = errors[j].before
+            output[84+j*3] = errors[j].after
+            output[85+j*3] = errors[j].unreachable
+        }
+    }
     for i in 0..26 {
         output[i*3] = world[i].origin.x
-        output[i*3+1] = world[i].origin.y
+        output[i*3+1] = world[i].origin.y-drop
         output[i*3+2] = world[i].origin.z
     }
     if mesh.len>0 {
@@ -82,7 +111,7 @@ priv fn step(mut p:Player, tick:u32, clip:u32, mode:u32, flags:u32,
         animation.skin_positions(p.survey.mesh.positions.view_of(),p.survey.influences.view_of(),palette,mut points)?
         for i in 0..1728 {
             mesh[i*3] = points[i].x
-            mesh[i*3+1] = points[i].y
+            mesh[i*3+1] = points[i].y-drop
             mesh[i*3+2] = points[i].z
         }
     }
@@ -90,6 +119,7 @@ priv fn step(mut p:Player, tick:u32, clip:u32, mode:u32, flags:u32,
     p.anchor = anchor
     p.previous = p.current
     p.current = shown
+    p.drop = drop
     p.tick = tick
     p.age = age+1
     p.switching = age<29 && (changed || p.switching)
@@ -97,10 +127,10 @@ priv fn step(mut p:Player, tick:u32, clip:u32, mode:u32, flags:u32,
 }
 
 @export("step_player")
-pub fn step_player(key:u64, tick:u32, clip:u32, mode:u32, flags:u32, mut output:[f32], mut mesh:[f32]) -> u32 {
+pub fn step_player(key:u64, tick:u32, clip:u32, mode:u32, flags:u32, supports:[f32], mut output:[f32], mut mesh:[f32]) -> u32 {
     let before = std.perf.heap_allocs()
     defer { assert before == std.perf.heap_allocs() }
     let .Some(p) = std.hot.try_box_take<Player>(key) else { return 0 }
     defer { std.hot.box_put<Player>(key,move p) }
-    try { step(mut p,tick,clip,mode,flags,mut output,mut mesh)?; 1u32 } catch { _=>0u32 }
+    try { step(mut p,tick,clip,mode,flags,supports,mut output,mut mesh)?; 1u32 } catch { _=>0u32 }
 }
