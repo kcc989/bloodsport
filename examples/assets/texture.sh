@@ -15,7 +15,7 @@ cp examples/assets/texture/main.blood "$stage/demo/"
 cd "$stage"
 echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core", "assets", "gfx", "demo", "bridge"] }' > workspace.blood
 echo 'Package { name:"texture_demo", entry:"texture_demo.main", caps:[.Fs,.Stdio], deps:[Dep {name:"gfx"},Dep {name:"assets"},Dep {name:"bloodshot"}] }' > demo/package.blood
-echo 'Package { name:"texture_bridge", deps:[Dep {name:"gfx"},Dep {name:"assets"},Dep {name:"bloodshot"}], ffi:Ffi {symbols:["verify_bmas","mip_upload","sample_tile","validate_mips"]} }' > bridge/package.blood
+echo 'Package { name:"texture_bridge", deps:[Dep {name:"gfx"},Dep {name:"assets"},Dep {name:"bloodshot"}], ffi:Ffi {symbols:["verify_bmas","mip_upload","sample_tile","validate_mips","card_plan"]} }' > bridge/package.blood
 "$blood" check
 "$blood" test
 "$blood" build texture_demo.main -o inspect
@@ -45,6 +45,6 @@ if [[ ${1:-} == --sample ]]; then
         -I"$root/vendor/bloodshot/src/linux" "$root/examples/assets/texture/sampling.c" \
         -L. -lreader -L"$wgpu/lib" -lwgpu_native -o sample.so
     mkdir web
-    cp reader.wasm "$root"/backends/gfx-web/{commands,readback}.js "$root"/examples/assets/texture/sampling.{js,wgsl} web/
-    python3 "$root/examples/assets/texture/sampling.py"
+    cp reader.wasm "$root"/backends/gfx-web/{commands,readback}.js "$root"/examples/assets/texture/{sampling.js,sampling.wgsl,card.wgsl} web/
+    python3 "$root/examples/assets/texture/sampling.py" "$root/target/coverage.png"
 fi

@@ -176,3 +176,74 @@ The NumPy reduction check used the previous quantized level as input.
 Its worst difference was one code on the 2048×2048 normal texture and
 zero on BoxTextured and the synthetic fixtures. These are software
 Vulkan results. No physical GPU performance was measured.
+
+## Optional cutout coverage
+
+![Pass masks from raw and coverage-adjusted foliage mip levels](../../examples/assets/texture/coverage.png)
+
+For binary alpha testing, first build the complete color chain with
+`rgba_mips(...,false,...)` or `tile_mips(...,.Linear,...)` from **linear,
+straight-alpha** RGBA8 bytes. Call `assets.preserve_cutout` once on that
+exact output slice. The raw builders never apply coverage correction.
+
+```blood
+let report = [assets.CutoutLevel {};14]
+let policy = assets.CutoutPolicy { threshold:128,alpha:.Straight,grid:128 }
+let layout = assets.preserve_cutout(width,height,policy,mut packed,mut report)?
+```
+
+* Set the byte threshold from 1 to 255. A bilinear sample passes at
+  `alpha >= threshold / 255`. Use the same cutoff in the shader. A
+  threshold of 128 is slightly above 0.5. The square grid ranges from
+  1 to 512 pixel centers per side, default 128. It covers the whole
+  plane including any padding. For an interior-only target, isolate
+  the tile without padding and use clamp-to-edge.
+* `.Straight` specifies the **input**. For an already premultiplied
+  linear chain, select `.Premultiplied`. All RGB codes must then be
+  at most alpha. The pass always emits **premultiplied linear RGBA8**,
+  including level zero. It rescales RGB with alpha, clears all channels
+  at zero opacity and never promotes a zero-alpha texel. This prevents
+  hidden RGB from leaking across filtered cutout edges. Upload as
+  `.RGBA8`, sample, discard below cutoff and divide sampled RGB by
+  sampled alpha for opaque shading. Use premultiplied blending if
+  retaining alpha. Decode sRGB colors to linear before this workflow.
+  Do not run this on normal maps or apply it twice.
+* Each report gives `before` and `after` pass counts out of `grid²`
+  and the chosen multiplier `gain / 256`. The base alpha stays unchanged.
+  Each smaller level is fitted separately by bounded binary search
+  over gains from 0 to 8 inclusive. It projects the quantized alpha
+  after scaling and clipping, retaining the original gain if coverage
+  cannot improve. Rebuild from fresh raw bytes when settings change.
+  Include the threshold, grid, alpha mode and algorithm version in
+  application cache keys.
+* This is an allocation-free CPU cooking step. It targets projected area
+  at integer mip levels with bilinear filtering. It cannot restore the
+  original silhouette, guarantee fractional LOD or arbitrary views,
+  or represent partial coverage with one constant texel. Read the
+  residual counts before choosing a maximum LOD or fade policy.
+
+The `--sample` check above also generates an original synthetic foliage
+card with magenta RGB hidden under transparent pixels. It compares the
+search with an independent NumPy projection and tests the GPU pass mask
+and sampled color through [WGSL](../../examples/assets/texture/card.wgsl).
+The screenshot shows the two binary masks tinted for comparison.
+
+| Mip side | Raw pass count | Adjusted pass count |
+| ---: | ---: | ---: |
+| 128 | 4386 | 4386 |
+| 64 | 4380 | 4382 |
+| 32 | 4548 | 4384 |
+| 16 | 4708 | 4410 |
+| 8 | 4674 | 4340 |
+| 4 | 2304 | 4362 |
+| 2 | 0 | 4352 |
+| 1 | 0 | 0 |
+
+Each row measures 16,384 projected samples at cutoff 128. At 2×2 the
+adjusted mip had two passing texel centers yet 26.56% projected coverage,
+close to the 26.77% base. The independent 93×93 grid measured 2,232
+passing samples versus 2,306 at the base and zero on the raw 2×2 mip.
+At 1×1 both versions missed the entire card. Native wgpu and Chromium
+WebGPU matched byte for byte on SwiftShader, with zero pass-mask
+differences against the CPU reference across 262,144 samples. The
+corrected chain and filtered readback contained no red-channel leakage.

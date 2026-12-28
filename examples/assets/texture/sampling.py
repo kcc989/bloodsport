@@ -4,6 +4,8 @@ from functools import partial
 from hashlib import sha256
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import sys
+from card import check_card
 from pathlib import Path
 from threading import Thread
 
@@ -113,6 +115,7 @@ atlas[1,2] = [128,255,128,255]
 atlas[:,5:] = [0,127,127,255]
 check("vectors",atlas,2,(0,0,5,3),1)
 check("opposing",np.array([[[255,128,128,0],[0,127,127,255]]],np.uint8),2)
+Path("web/cards.json").write_text(json.dumps(check_card(sample)))
 Path("web/cases.json").write_text(json.dumps(cases))
 Path("web/index.html").write_text('<link rel="icon" href="data:,"><script type="module" src="sampling.js"></script>')
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
@@ -126,4 +129,5 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     page.wait_for_function("window.result!==undefined",timeout=90000)
     result = page.evaluate("window.result")
     assert result=="ok",result
+    page.locator("canvas").screenshot(path=sys.argv[1])
     browser.close()
