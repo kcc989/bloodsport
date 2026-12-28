@@ -6,10 +6,21 @@ extern service Timer {
 
 @export("profile_scene")
 pub fn profile_scene(count: u32) -> u32 {
-    if count != 50 && count != 500 && count != 4096 { return 0 }
+    if count != 50 && count != 500 && count != 4096 && count != 97 { return 0 }
     provide { physics.Solver, Timer } {
         try {
             let w = physics.World.create(physics.Vector { y: -9.81 }).get()?
+            if count == 97 {
+                let scene = make_mixed(w)?
+                for frame in 0u64..70u64 {
+                    Timer.mark(0)
+                    Timer.mark(1)
+                    mixed_frame(w, scene, frame)?
+                    Timer.mark(2)
+                }
+                if !w.close() { return 0 }
+                return 70
+            }
             let bodies = setup_scene(w, count.to_u64())?
             for frame in 0u64..70u64 {
                 Timer.mark(0)

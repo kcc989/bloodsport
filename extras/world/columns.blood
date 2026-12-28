@@ -1,0 +1,87 @@
+namespace bs_world
+
+/// Optional component values keyed by IDs from one shared Slots pool.
+pub struct Column<T> {
+    tags: Vec<u64>
+    data: Vec<Option<T>>
+}
+
+pub fn column<T: std.Copy>() -> Column<T> {
+    Column<T> { tags: [], data: [] }
+}
+
+/// Insert or replace a component on a live ID only.
+pub fn attach<T: std.Copy>(pool: Slots, mut col: Column<T>, id: Id, value: T) -> bool {
+    if !alive(pool, id) { return false }
+    while col.tags.len() <= id.slot {
+        col.tags.push(0)
+        col.data.push(.None)
+    }
+    col.tags[id.slot] = id.generation
+    col.data[id.slot] = .Some(value)
+    true
+}
+
+priv fn present<T: std.Copy>(col: Column<T>, id: Id) -> bool {
+    id.slot < col.tags.len() && col.tags[id.slot] == id.generation
+}
+
+/// Release invalidates every component immediately, even after slot reuse.
+pub fn component<T: std.Copy>(pool: Slots, col: Column<T>, id: Id) -> Option<T> {
+    if !alive(pool, id) || !present(col, id) { return .None }
+    col.data[id.slot]
+}
+
+/// Clear one value while retaining the ID and its other components.
+pub fn detach<T: std.Copy>(pool: Slots, mut col: Column<T>, id: Id) -> bool {
+    if !alive(pool, id) || !present(col, id) { return false }
+    col.tags[id.slot] = 0
+    col.data[id.slot] = .None
+    true
+}
+
+/// Snapshot current members in ascending slot order. No insertion-order dependency.
+pub fn members<T: std.Copy>(pool: Slots, col: Column<T>) -> Vec<Id> {
+    let result: Vec<Id> = []
+    for i in 0..col.tags.len() {
+        let id = Id { slot: i, generation: col.tags[i] }
+        if alive(pool, id) { result.push(id) }
+    }
+    result
+}
+
+/// Snapshot IDs with both components. Call component again when processing an ID.
+pub fn join<A: std.Copy, B: std.Copy>(pool: Slots, a: Column<A>, b: Column<B>) -> Vec<Id> {
+    let result: Vec<Id> = []
+    for i in 0..std.num.min<u64>(a.tags.len(), b.tags.len()) {
+        let id = Id { slot: i, generation: a.tags[i] }
+        if alive(pool, id) && present(b, id) { result.push(id) }
+    }
+    result
+}
+
+test "join is stable across holes, removals and generation reuse" {
+    let pool = empty()
+    let a = allocate(mut pool)
+    let b = allocate(mut pool)
+    let c = allocate(mut pool)
+    let pos = column<i64>()
+    let enabled = column<bool>()
+    assert attach(pool, mut pos, c, -3i64)
+    assert attach(pool, mut pos, a, 2i64)
+    assert attach(pool, mut enabled, c, true)
+    assert attach(pool, mut enabled, b, false)
+    assert attach(pool, mut enabled, a, false)
+    let ids = join(pool, pos, enabled)
+    assert ids.len() == 2 && ids[0] == a && ids[1] == c
+    assert detach(pool, mut enabled, c) && !detach(pool, mut enabled, c)
+    assert members(pool, pos).len() == 2 && join(pool, pos, enabled).len() == 1
+    assert release(mut pool, a)
+    let fresh = allocate(mut pool)
+    assert fresh.slot == a.slot && component(pool, pos, fresh) is .None
+    assert !attach(pool, mut pos, ids[0], 0i64)
+    assert attach(pool, mut pos, fresh, 7i64)
+    assert !detach(pool, mut pos, a)
+    assert join(pool, pos, enabled).len() == 0
+    assert (component(pool, pos, fresh) ?? 0) == 7
+}

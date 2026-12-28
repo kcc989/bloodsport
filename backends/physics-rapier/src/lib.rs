@@ -12,6 +12,7 @@ mod motion;
 mod persistence;
 mod prepared;
 mod spatial;
+mod surface;
 use interaction::{Events, Sweep, Transition};
 use std::{
     cell::RefCell,
@@ -34,6 +35,8 @@ struct World {
     spatial: Vec<spatial::Sample>,
     #[serde(skip)]
     frame: u64,
+    #[serde(skip)]
+    rules: surface::Rules,
     #[serde(skip)]
     targets: BTreeMap<u32, (RigidBodyHandle, Isometry<Real>, Isometry<Real>)>,
     #[serde(skip)]
@@ -67,6 +70,8 @@ struct World {
     brute_force: bool,
     #[serde(skip)]
     motion: capsule::Motion,
+    #[serde(skip)]
+    blend: Isometry<Real>,
     multibody: MultibodyJointSet,
     ccd: CCDSolver,
     #[serde(skip)]
@@ -221,6 +226,7 @@ pub extern "C" fn bsp_remove(w: u32, key: u32) -> u32 {
         // Rapier reports stopped pairs on the following simulation step.
         for collider in s.bodies[h].colliders() {
             s.removed.insert(collider.into_raw_parts(), key);
+            s.rules.forget(*collider);
         }
         s.bodies.remove(
             h,
@@ -271,7 +277,7 @@ pub extern "C" fn bsp_step(w: u32, seconds: f32, count: u32) -> u32 {
                 &mut s.multibody,
                 &mut s.ccd,
                 None,
-                &(),
+                &s.rules,
                 &events,
             );
             events.save(s, substep);

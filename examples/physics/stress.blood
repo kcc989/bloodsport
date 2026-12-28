@@ -1,0 +1,57 @@
+namespace drop_demo
+
+/// External consumer. Each target runs the same commands through the Blood package.
+priv fn stress(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let wall = w.add(physics.Description { motion: .Fixed,
+        shape: .Box { half: physics.Vector { x: 0.005,y: 20.0,z: 2.0 } } }).get()?
+    let balls = Vec.with_capacity<physics.Body>(32)
+    for i in 0u64..32u64 {
+        let dir = if i%2 == 0 { 1.0f32 } else { -1.0f32 }
+        let b = w.add(physics.Description { motion: .Dynamic, ccd: true,
+            shape: .Ball { radius: 0.05 }, position: physics.Vector { x: -dir*2.0, y: i.to_f32()-16.0 } }).get()?
+        if !w.set_velocity(b,physics.Vector { x: dir*(300.0+i.to_f32()*25.0) }) { return false }
+        balls.push(b)
+    }
+    if !w.step(0.02,1) { return false }
+    for i in 0u64..32u64 {
+        let dir = if i%2 == 0 { 1.0f32 } else { -1.0f32 }
+        let x = w.position(balls[i]).get()?.x * dir
+        assert x > -0.15 && x < 0.0
+        if !w.remove(balls[i]) { return false }
+    }
+    if !w.remove(wall) { return false }
+    let floor = w.add(physics.Description { motion: .Fixed,
+        shape: .Box { half: physics.Vector { x: 4.0,y: 0.5,z: 4.0 } }, position: physics.Vector { y: -0.5 } }).get()?
+    let box = w.add(physics.Description { motion: .Dynamic, position: physics.Vector { y: 0.49 },
+        shape: .Box { half: physics.Vector { x: 0.5,y: 0.5,z: 0.5 } } }).get()?
+    let f = w.collider_at(floor,0).get()?
+    let c = w.collider_at(box,0).get()?
+    if !w.set_locks(box,physics.AxisLocks { z: true, rotation_z: true }) { return false }
+    let start = w.capture(box).get()?
+    if !w.set_contact_rule(f,c,physics.ContactRule { friction: 1.1, restitution: 0.0, surface_velocity: physics.Vector { x: 1.0 } }) { return false }
+    if !w.step(0.4,48) { return false }
+    let middle = w.interpolate(box,start,0.5).get()?
+    assert middle.position.x > 0.1 && middle.position.x < 0.2
+    let data = w.save_bytes().get()?
+    let copy = physics.World.load_bytes(data).get()?
+    let same = try {
+        let b = copy.body_at(1).get()?
+        copy.step(0.1,12) && w.step(0.1,12) && copy.position(b).get()?.x.to_bits() == w.position(box).get()?.x.to_bits()
+    } catch { std.NotFound {} => false }
+    if !copy.close() || !same || !w.clear_contact_rule(f,c) { return false }
+    for i in 0u64..600u64 {
+        if !w.step(1.0/60.0,1) { return false }
+        if i >= 120 {
+            assert w.pair(floor,box) == .Contact && w.events().len() == 0
+            assert std.f32.abs(w.position(box).get()?.y - 0.5) < 0.01
+            assert std.f32.abs(w.velocity(box).get()?.y) < 0.001
+        }
+    }
+    if !w.remove(box) { return false }
+    let scan = w.sweep_capsule(physics.Capsule { radius: 0.4, half_segment: 0.6 },physics.Vector { y: 2.0 },physics.Vector { y: -3.0 }).get()?
+    assert scan.len() == 1 && scan[0].body == floor && std.f32.abs(scan[0].distance-1.0) < 0.001
+    let correction = w.recover_capsule(physics.Capsule { radius: 0.4, half_segment: 0.6 },
+        physics.Vector { y: 0.87 },0.5,4).get()?
+    assert std.f32.abs(correction.y-0.14) < 0.001
+    w.remove(floor)
+}

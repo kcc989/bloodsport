@@ -66,3 +66,22 @@ priv fn resolve_capsule(w: World, shape: Capsule, center: Vector, desired: Vecto
         contacts: move contacts
     })
 }
+
+/// Return an optional correction without applying it. None if the budget is exhausted.
+pub fn World.recover_capsule(w: World, shape: Capsule, center: Vector, distance: f32, iterations: u32) -> Option<Vector> needs { Solver } {
+    let up = shape.up
+    if Solver.recover(w.id,center.x,center.y,center.z,shape.radius,shape.half_segment,up.x,up.y,up.z,shape.offset,shape.mask,distance,iterations) == 0 { return .None }
+    .Some(Vector {
+        x: std.f32.from_bits(Solver.motion(w.id,0,0))
+        y: std.f32.from_bits(Solver.motion(w.id,0,1))
+        z: std.f32.from_bits(Solver.motion(w.id,0,2))
+    })
+}
+
+/// Cast the hard capsule without applying offset, steps, sliding, push or ground snap.
+pub fn World.sweep_capsule(w: World, shape: Capsule, center: Vector, delta: Vector) -> Option<Vec<SweepHit>> needs { Solver } {
+    let up = shape.up
+    let n = Solver.sweep_capsule(w.id,center.x,center.y,center.z,shape.radius,shape.half_segment,
+        up.x,up.y,up.z,delta.x,delta.y,delta.z,shape.mask)
+    read_sweep(w,n)
+}

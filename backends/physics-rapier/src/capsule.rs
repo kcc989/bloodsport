@@ -155,3 +155,93 @@ pub extern "C" fn bsp_motion(w: u32, index: u32, field: u32) -> u32 {
         })
     })
 }
+
+// Depenetrate explicitly before motion. Each iteration chooses the deepest
+// contact, breaking ties by collider generation/slot. Never move a real body.
+#[no_mangle]
+pub extern "C" fn bsp_recover(
+    w: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    r: f32,
+    h: f32,
+    ux: f32,
+    uy: f32,
+    uz: f32,
+    offset: f32,
+    mask: u32,
+    limit: f32,
+    iterations: u32,
+) -> u32 {
+    with(w, |s| {
+        if !bounded(&[x, y, z, ux, uy, uz, limit])
+            || limit <= 0.
+            || !(1..=32).contains(&iterations)
+            || !(0.001..=10000.).contains(&r)
+            || !(0.001..=10000.).contains(&h)
+            || !(1e-5..r).contains(&offset)
+        {
+            return None;
+        }
+        let end = Point::from(vector![ux, uy, uz].try_normalize(1e-8)? * h);
+        let capsule = Capsule::new(-end, end, r);
+        let filter = super::prepared::filter(s, mask, u32::MAX, 0, 0)?;
+        if s.dirty {
+            s.query.update(&s.shapes);
+            s.dirty = false;
+        }
+        let mut delta = Vector::zeros();
+        let mut spent = 0.;
+        for attempt in 0..=iterations {
+            let position = vector![x, y, z] + delta;
+            if !bounded(position.as_slice()) {
+                return None;
+            }
+            let pose = Isometry::translation(position.x, position.y, position.z);
+            let bounds = capsule.compute_aabb(&pose).loosened(offset);
+            s.candidates.clear();
+            s.query.colliders_with_aabb_intersecting_aabb(&bounds, |h| {
+                s.candidates.push(*h);
+                true
+            });
+            s.candidates
+                .sort_unstable_by_key(|c| super::colliders::token(*c));
+            let mut depth = 0.;
+            let mut normal = Vector::zeros();
+            for &id in &s.candidates {
+                let co = &s.shapes[id];
+                if !filter.test(&s.bodies, id, co) {
+                    continue;
+                }
+                if let Some(contact) = rapier3d::parry::query::contact(
+                    co.position(),
+                    co.shape(),
+                    &pose,
+                    &capsule,
+                    offset,
+                )
+                .ok()?
+                {
+                    if !contact.dist.is_finite() {
+                        return None;
+                    }
+                    if -contact.dist > depth {
+                        depth = -contact.dist;
+                        normal = *contact.normal1;
+                    }
+                }
+            }
+            if depth == 0. {
+                s.motion.delta = delta;
+                return Some(attempt + 1);
+            }
+            spent += depth + offset;
+            if attempt == iterations || spent > limit {
+                return None;
+            }
+            delta += normal * (depth + offset);
+        }
+        None
+    })
+}

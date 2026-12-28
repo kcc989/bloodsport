@@ -55,6 +55,33 @@ with TemporaryDirectory() as tmp, sync_playwright() as runner:
             assert sum(abs(l) for l,r in tail) < sum(abs(r) for l,r in tail)
         mixes.append(raw)
     assert lengths[0] == 12 < lengths[1] < lengths[2] and len(set(mixes)) == 3
+    page.wait_for_function("!$('controls').disabled")
+    stats = page.evaluate("""()=>{
+      let maxError=0;
+      const mixes=data.scenes.map(scene=>{
+        const start=performance.now();
+        const mixed=mixer(scene.points,data.listener);
+        const time=performance.now()-start;
+        const reference=new Int16Array(decode(scene.wav).buffer,44);
+        const samples=new Int16Array(mixed.buffer,44);
+        for(let i=0;i<samples.length;i++)maxError=Math.max(maxError,Math.abs(reference[i]-samples[i]));
+        return time;
+      });
+      const start=performance.now();
+      for(let i=0;i<24;i++) mixer(current.points,[i%16,i%12]);
+      return {maxError,mixes,meanMs:(performance.now()-start)/24};
+    }""")
+    print("WASM compared with native", stats)
+    assert stats["maxError"] <= 1
+    page.locator("svg").click(position={"x":40,"y":100})
+    page.wait_for_function("audio.readyState>=2 && !audio.paused && audio.currentTime>=.2")
+    assert page.evaluate("$('x').valueAsNumber<2 && $('status').textContent.includes('WASM')")
+    with page.expect_download() as download:
+        page.get_by_text("Save WAV").click()
+    assert download.value.path().read_bytes() not in mixes
+    page.get_by_label("Reverse route").check()
+    page.wait_for_function("audio.readyState>=2 && !audio.paused && audio.currentTime>=.2")
+    assert page.evaluate("path[0][0]===14 && path.at(-1)[0]===2")
     page.evaluate("audio.pause(); audio.currentTime=4")
     page.wait_for_function("Math.abs(Number(dot.transform.baseVal.getItem(0).matrix.e)-8)<0.4")
     page.set_viewport_size({"width":375,"height":800})

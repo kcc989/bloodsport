@@ -33,7 +33,7 @@ PROFILE = """async () => {
         return instance.exports;
     }
     const rows = [];
-    for (const count of [50, 500, 4096]) {
+    for (const count of [50, 500, 4096, 97]) {
         const times = [];
         const solver = await load("solver");
         const app = await load("profile", {...solver, profile_mark(phase) {

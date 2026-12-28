@@ -1,0 +1,57 @@
+namespace bs_world
+
+/// An application decides when to commit and which components to initialize.
+pub struct Pending {
+    retiring: Vec<Id>
+    births: u64
+}
+
+pub struct Changes {
+    pub removed: Vec<Id>
+    pub created: Vec<Id>
+    pub rejected: u64
+}
+
+pub fn pending() -> Pending { Pending { retiring: [], births: 0 } }
+
+pub fn defer_release(mut queue: Pending, id: Id) { queue.retiring.push(id) }
+
+/// Returns the index in the created list of the next commit.
+pub fn defer_spawn(mut queue: Pending) -> u64 {
+    let index = queue.births
+    queue.births += 1
+    index
+}
+
+/// Release in request order, then allocate in request order. Duplicates and
+/// stale IDs count as rejected. A second commit without requests is empty.
+pub fn commit(mut pool: Slots, mut queue: Pending) -> Changes {
+    let result = Changes { removed: [], created: [], rejected: 0 }
+    for id in queue.retiring {
+        if release(mut pool, id) {
+            result.removed.push(id)
+        } else {
+            result.rejected += 1
+        }
+    }
+    queue.retiring.clear()
+    for _ in 0..queue.births { result.created.push(allocate(mut pool)) }
+    queue.births = 0
+    result
+}
+
+test "deferred releases precede allocation and cannot delete the next generation" {
+    let pool = empty()
+    let first = allocate(mut pool)
+    let queue = pending()
+    assert defer_spawn(mut queue) == 0
+    defer_release(mut queue, first)
+    defer_release(mut queue, first)
+    assert alive(pool, first)
+    let changes = commit(mut pool, mut queue)
+    assert changes.rejected == 1 && changes.removed.len() == 1 && changes.removed[0] == first
+    assert changes.created.len() == 1 && changes.created[0].slot == first.slot
+    assert !alive(pool, first) && alive(pool, changes.created[0])
+    let none = commit(mut pool, mut queue)
+    assert none.created.len() == 0 && none.removed.len() == 0 && none.rejected == 0
+}

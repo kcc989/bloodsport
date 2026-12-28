@@ -1,0 +1,9 @@
+Package {
+    name: "soundwalk"
+    caps: [.Fs]
+    ffi: Ffi { symbols: ["bs_mix_walk"] }
+    deps: [
+        Dep { name: "audio", caps: [.Fs] }
+        Dep { name: "bloodsport.audio", caps: [.Fs] }
+    ]
+}

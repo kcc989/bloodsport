@@ -12,6 +12,8 @@ h1{font:normal clamp(40px,6vw,80px)/1 Georgia,serif;margin:.15em 0}p{color:#c6d7
 svg{width:100%;border-radius:18px;background:#e6ead7;display:block}
 button,a{font:inherit;color:inherit;cursor:pointer}button{background:transparent;border:1px solid #64887d;border-radius:8px;display:flex;justify-content:space-between;width:100%;padding:.72em 1em;margin:.5em 0}
 button[aria-pressed=true]{background:#e8fa97;color:#123331;border-color:transparent}audio{width:100%;margin:1em 0}
+fieldset{border:0;padding:0;margin:.5em 0}input{accent-color:#e8fa97;vertical-align:middle}
+label{display:inline-block;font-size:.9em}input[type=range]{width:7em}legend{color:#9dd8ba}
 footer{font-size:14px;flex-wrap:wrap}i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px}
 a{text-underline-offset:4px}strong{font-weight:500}#info{min-height:3em}
 @media(max-width:700px){main{max-width:470px;margin:1.3em auto}section{display:block;margin:1em 0}svg{margin-bottom:1.5em}header{font-size:10px}}
@@ -19,7 +21,7 @@ a{text-underline-offset:4px}strong{font-weight:500}#info{min-height:3em}
 <main>
 <header><span>Bloodsport / Soundwalk</span><span>48 kHz · Stereo</span></header>
 <section>
-<svg viewBox="-1 -1 18 14" role="img" aria-label="Overhead courtyard with a moving sound source and fixed listener">
+<svg viewBox="-1 -1 18 14" role="img" aria-label="Overhead courtyard with a moving sound source and movable listener">
 <defs>
 <pattern id="grid" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1 0H0V1" fill="none" stroke="#b4c5ad" stroke-width=".045"/></pattern>
 <pattern id="hatch" width=".35" height=".35" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V.35" stroke="#bc674a" stroke-width=".14"/></pattern>
@@ -33,7 +35,13 @@ a{text-underline-offset:4px}strong{font-weight:500}#info{min-height:3em}
 </svg>
 <div><small>Courtyard · 16 × 12 m</small><h1>Soundwalk</h1>
 <p>Listen on headphones. Switch routes during playback to compare how the same sound moves past you.</p>
-<nav aria-label="Route"></nav><audio controls preload="auto"></audio>
+<nav aria-label="Route"></nav>
+<fieldset id="controls" disabled>
+<legend id="status">Loading spatial mixer…</legend>
+<label>X <input type="range" id="x" min="0" max="16" step=".1"></label>
+<label>Z <input type="range" id="z" min="0" max="12" step=".1"></label>
+<label><input type="checkbox" id="reverse"> Reverse route</label>
+</fieldset><audio controls preload="auto"></audio>
 <footer><span><i style="background:#ed643e"></i>Source &nbsp; ◉ Listener</span><a id="save">Save WAV</a></footer>
 <p id="info" aria-live="polite"></p></div>
 </section>
@@ -41,7 +49,45 @@ a{text-underline-offset:4px}strong{font-weight:500}#info{min-height:3em}
 <script>
 const data=__DATA__;
 const $=id=>document.getElementById(id), audio=document.querySelector("audio");
-let current, url;
+let current, url, mixer, path, moved=false;
+const decode=b64=>Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
+async function init(){
+ const {instance}=await WebAssembly.instantiate(decode(data.wasm));
+ const api=instance.exports;
+ api.__wasm_call_ctors?.();
+ const dry=decode(data.dry), size=dry.length;
+ const alloc=n=>api.blood_alloc(n,16)>>>0;
+ const src=alloc(size), dst=alloc(size), cfg=alloc(32), meta=alloc(260);
+ if(!src||!dst||!cfg||!meta)throw Error("allocation");
+ new Uint8Array(api.memory.buffer,src,size).set(dry);
+ const header=decode(data.scenes[0].wav.slice(0,60)).slice(0,44);
+ mixer=(points,listener)=>{
+  new Float32Array(api.memory.buffer,cfg,8).set([...points[0],...points.at(-1),...listener,data.cost,data.echo]);
+  new Float32Array(api.memory.buffer,meta,65).set([points.length,...points.flat()]);
+  const frames=api.bs_mix_walk(src,size/4,cfg,8,meta,65,dst,size/4);
+  if(Number(frames)!==size/8)throw Error("mix");
+  const pcm=new Float32Array(api.memory.buffer,dst,size/4);
+  const wav=new Uint8Array(44+size/2);
+  wav.set(header);
+  const out=new Int16Array(wav.buffer,44);
+  for(let i=0;i<pcm.length;i++)out[i]=Math.round(pcm[i]*32767);
+  return wav;
+ };
+ $("controls").disabled=false;
+ $("status").textContent="Place listener on map or adjust X and Z";
+ document.querySelector("svg").style.cursor="crosshair";
+}
+$("x").value=data.listener[0];
+$("z").value=data.listener[1];
+$("controls").onchange=e=>{if(e?.target!==$("reverse"))moved=true;select(data.scenes.indexOf(current),true)};
+document.querySelector("svg").onclick=e=>{
+ if(!mixer)return;
+ const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(e.currentTarget.getScreenCTM().inverse());
+ $("x").value=p.x;
+ $("z").value=p.y;
+ $("controls").onchange();
+};
+init().catch(()=>{$("status").textContent="Native mixes only · WebAssembly unavailable"});
 const buttons=data.scenes.map((s,i)=>{
  const b=document.createElement("button");
  const text=document.createElement("strong");
@@ -53,14 +99,33 @@ const buttons=data.scenes.map((s,i)=>{
 });
 function place(id,p){$(id).setAttribute("transform","translate("+p.join(" ")+")")}
 place("ear",data.listener);
-function select(i){
+function select(i,force=false){
  const scene=data.scenes[i];
- if(scene===current)return;
+ if(!force&&scene===current)return;
+ path=scene.points.slice();
+ if(mixer&&$("reverse").checked)path.reverse();
+ const listener=moved ? [$("x").valueAsNumber,$("z").valueAsNumber] : data.listener;
+ let bytes;
+ if(mixer){
+  const start=performance.now();
+  try{
+   bytes=mixer(path,listener);
+   place("ear",listener);
+   $("status").textContent="Listener "+listener.join(", ")+" · "+(performance.now()-start).toFixed(1)+" ms in WASM + PCM";
+  }catch{
+   mixer=null;
+   $("controls").disabled=true;
+   $("status").textContent="Native mixes only · Remix failed";
+   path=scene.points;
+   place("ear",data.listener);
+  }
+ }
+ if(!bytes)bytes=decode(scene.wav);
  const t=audio.currentTime, resume=!audio.paused;
  current=scene;
  buttons.forEach((b,j)=>b.setAttribute("aria-pressed",i===j));
- $("line").setAttribute("points",scene.points.map(p=>p.join(",")).join(" "));
- place("finish",scene.points.at(-1));
+ $("line").setAttribute("points",path.map(p=>p.join(",")).join(" "));
+ place("finish",path.at(-1));
  $("zone").setAttribute("fill",["#92ab91","#efa737","url(#hatch)"][i]);
  $("zone").setAttribute("height",i===2?9.5:8);
  $("zone").setAttribute("opacity",i===2?1:.45);
@@ -68,19 +133,19 @@ function select(i){
  "Crossing the ochre strip costs "+data.cost+" times as much per metre as the surrounding ground.",
  "The hatched barrier closes the middle of the courtyard. The route follows the remaining walkable surface."][i];
  if(url) URL.revokeObjectURL(url);
- const bytes=Uint8Array.from(atob(scene.wav),c=>c.charCodeAt(0));
+
  url=URL.createObjectURL(new Blob([bytes],{type:"audio/wav"}));
  audio.src=url;
  $("save").href=url;
  $("save").download="soundwalk-"+(i+1)+".wav";
  audio.onloadedmetadata=()=>{if(current===scene){audio.currentTime=t<audio.duration?t:0;draw()}};
- place("dot",scene.points[0]);
+ place("dot",path[0]);
  if(resume) audio.play().catch(()=>{});
 }
 function draw(){
  if(!Number.isFinite(audio.duration))return;
  let remaining=current.length*audio.currentTime/audio.duration;
- const path=current.points;
+
  for(let i=1;i<path.length;++i){
   const [x,z]=path[i-1],dx=path[i][0]-x,dz=path[i][1]-z,d=Math.hypot(dx,dz);
   if(remaining<=d||i===path.length-1){

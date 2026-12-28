@@ -36,3 +36,34 @@ tools/cli/bloodsport test
 tools/cli/bloodsport run --example platformer --record target/player.json
 tools/cli/bloodsport replay target/player.json
 ```
+
+## Share handles across component types
+
+Use a single `Slots` with any number of `Column<T>` values. Each column
+belongs to that pool for its lifetime. Never reset or swap the pool without
+also discarding its columns. IDs carry a slot and generation, no pool identity.
+
+1. Use `allocate` to create a live ID. `attach` inserts or replaces a value.
+   `detach` clears only that column. `release` invalidates the ID in all
+   columns, including those the caller did not visit.
+2. `members` snapshots IDs with one component. `join` snapshots IDs with
+   both, including zero and false values. Both return ascending slot order.
+   For a third condition read `component` on each returned ID. Recheck
+   after structural edits because a snapshot can contain expired IDs.
+3. For a stable update phase, collect `defer_release` and `defer_spawn`
+   requests in a `pending()` queue. Call `commit` at your chosen boundary.
+   All releases happen first in request order. Stale or repeated requests
+   increment `rejected`. Allocation then uses the most recently freed slot
+   first. Use each spawn ticket to index `created` and initialize components.
+   `removed` contains the successfully retired IDs in release order.
+   Save any final values you need before committing.
+
+Each column stores copyable values and generation tags through its highest
+attached slot. A released value remains allocated until overwritten but
+cannot be read through the column. Queries scan up to that high-water mark
+(the shorter column for a join) and allocate an ID vector for the results.
+Use the lower-level pool with your own layout for sparse high-index data.
+
+See the standalone [conveyor](../../examples/custom-world/conveyor) for
+a two-column update, ordered delivery events, deferred replacement and
+a caller-controlled clock.
