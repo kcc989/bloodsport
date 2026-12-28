@@ -1,0 +1,53 @@
+namespace drop_demo
+
+priv fn oscillator(w:physics.World,mode:u32,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let a = w.add(physics.Description { motion:if mode==0 { .Fixed } else { .Dynamic },
+        shape:.Ball { radius:0.1 },material:physics.Material { mass:.Kilograms { value:2.0 } } }).get()?
+    let b = w.add(physics.Description { motion:.Dynamic,
+        position:if mode==0 { physics.Vector { x:1.8,y:2.4 } } else { physics.Vector { x:0.6,y:0.8 } },
+        shape:.Ball { radius:0.1 },material:physics.Material { mass:.Kilograms { value:2.0 } } }).get()?
+    let spring = physics.Spring { rest_length:2.0,stiffness:72.0,damping:6.0,maximum_force:1000.0 }
+    let j = w.attach_spring(a,b,physics.SpringJoint { spring }).get()?
+    for i in 0u64..240u64 {
+        if !w.step(1.0/120.0,1) { return 2 }
+        rows[3*i]=w.coordinate(j).get()?
+        rows[3*i+1]=w.position(a).get()?.x
+        rows[3*i+2]=w.position(b).get()?.x
+    }
+    let next = physics.Spring { rest_length:3.0,stiffness:100.0,damping:10.0,maximum_force:4.0 }
+    if !w.set_spring(j,next) { return 3 }
+    let data = w.save_bytes().get()?
+    let copy = physics.World.load_bytes(data).get()?
+    let ok = try {
+        let link = copy.joint_at(0).get()?
+        let info = copy.spring_info(link).get()?
+        let same = info.first==copy.body_at(0).get()? && info.second==copy.body_at(1).get()? &&
+            info.joint.spring.rest_length==3.0 && info.joint.spring.maximum_force==4.0 &&
+            info.joint.spring.stiffness==100.0 && info.joint.spring.damping==10.0 && copy.spring_info(j) is .None
+        for i in 0u64..60u64 {
+            let before = w.velocity(b).get()?
+            if !w.step(1.0/120.0,1) || !copy.step(1.0/120.0,1) { same=false }
+            let d = w.coordinate(j).get()?
+            let after = w.velocity(b).get()?
+            if d.to_bits()!=copy.coordinate(link).get()?.to_bits() ||
+                after.x.to_bits()!=copy.velocity(info.second).get()?.x.to_bits() { same=false }
+            rows[720+2*i]=d
+            rows[721+2*i]=240.0*((after.x-before.x)*0.6+(after.y-before.y)*0.8)
+        }
+        same && copy.remove(info.second) && copy.spring_info(link) is .None && !copy.set_spring(link,next)
+    } catch { _ => false }
+    if !copy.close() || !ok || !w.detach(j) || w.coordinate(j) is .Some { return 4 }
+    1
+}
+
+@export("spring_trial")
+pub fn spring_trial(mode:u32,mut rows:[f32]) -> u32 {
+    if mode>1 || rows.len()!=840 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let code = try { oscillator(w,mode,mut rows)? } catch { _ => 12u32 }
+            if w.close() { code } else { 13u32 }
+        } catch { _ => 0u32 }
+    }
+}

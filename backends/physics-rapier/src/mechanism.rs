@@ -1,4 +1,4 @@
-//! Explicit per-world tuning and single-axis constraints.
+//! Explicit per-world tuning and mechanical constraints.
 use super::{bounded, id, with};
 use rapier3d::prelude::*;
 use std::num::NonZeroUsize;
@@ -177,6 +177,78 @@ pub extern "C" fn bsp_axis_joint(
     })
 }
 
+fn spring(data: &GenericJoint) -> bool {
+    data.locked_axes.is_empty()
+        && data.coupled_axes == JointAxesMask::LIN_AXES
+        && data
+            .motor(JointAxis::LinX)
+            .is_some_and(|m| m.model == MotorModel::ForceBased)
+}
+
+fn valid_spring(rest: f32, k: f32, d: f32, cap: f32) -> bool {
+    bounded(&[rest, k, d, cap]) && rest >= 1e-6 && k >= 1e-6 && d >= 0. && cap >= 1e-6
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_spring(
+    w: u32,
+    a: u32,
+    b: u32,
+    ax: f32,
+    ay: f32,
+    az: f32,
+    bx: f32,
+    by: f32,
+    bz: f32,
+    contacts: u32,
+    rest: f32,
+    k: f32,
+    d: f32,
+    cap: f32,
+) -> u32 {
+    with(w, |s| {
+        let left = s.ids.get(&a)?.0;
+        let right = s.ids.get(&b)?.0;
+        // The 0.22 one-body solver calls GenericJoint::flip for a
+        // nondynamic second body. It negates even radial motor targets.
+        if a == b
+            || !s.bodies[right].is_dynamic()
+            || contacts > 1
+            || !bounded(&[ax, ay, az, bx, by, bz])
+            || !valid_spring(rest, k, d, cap)
+        {
+            return None;
+        }
+        let mut joint = SpringJoint::new(rest, k, d).data;
+        joint
+            .set_local_anchor1(point![ax, ay, az])
+            .set_local_anchor2(point![bx, by, bz])
+            .set_contacts_enabled(contacts != 0)
+            .set_motor_max_force(JointAxis::LinX, cap);
+        let key = id()?;
+        s.links
+            .insert(key, s.joints.insert(left, right, joint, true));
+        Some(key)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_retune_spring(w: u32, key: u32, rest: f32, k: f32, d: f32, cap: f32) -> u32 {
+    with(w, |s| {
+        let handle = *s.links.get(&key)?;
+        if !valid_spring(rest, k, d, cap) || !spring(&s.joints.get(handle)?.data) {
+            return None;
+        }
+        let j = s.joints.get_mut(handle)?;
+        j.data
+            .set_motor_position(JointAxis::LinX, rest, k, d)
+            .set_motor_max_force(JointAxis::LinX, cap);
+        s.bodies[j.body1].wake_up(true);
+        s.bodies[j.body2].wake_up(true);
+        Some(1)
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn bsp_drive(w: u32, key: u32, op: u32, a: f32, b: f32, c: f32, d: f32) -> u32 {
     with(w, |s| drive(s, key, op, a, b, c, d))
@@ -256,6 +328,11 @@ pub extern "C" fn bsp_coordinate(w: u32, key: u32) -> f32 {
         if let Some(hinge) = j.data.as_revolute() {
             return Some(Some(hinge.angle(a.rotation(), b.rotation())));
         }
+        if spring(&j.data) {
+            let delta =
+                b.position() * j.data.local_anchor2() - a.position() * j.data.local_anchor1();
+            return Some(Some(delta.norm()));
+        }
         let slider = j.data.as_prismatic()?;
         let displacement =
             b.position() * slider.local_anchor2() - a.position() * slider.local_anchor1();
@@ -289,6 +366,8 @@ pub extern "C" fn bsp_joint_info(w: u32, key: u32, field: u32) -> u64 {
             (1, None)
         } else if data.as_spherical().is_some() {
             (2, None)
+        } else if spring(data) {
+            (5, Some(JointAxis::LinX))
         } else {
             return None;
         };
