@@ -159,14 +159,17 @@ packet errors. That test imports Pillow and Playwright but opens no devices.
 
 ## Compute and rendering commands
 
-Run `scripts/conformance/field.sh` with the Linux graphics prerequisites
+Run `scripts/conformance/field.sh` with NumPy, the Linux graphics prerequisites
 and Chromium at `/usr/bin/chromium`. It packs and audits a fresh graphics-only
-installation with `--gfx-adapter commands --gfx-adapter effects`.
+installation with `--gfx-adapter commands --gfx-adapter effects --gfx-adapter bloom`.
 A separate temporary workspace contains the existing
 [Signal Field](../../examples/draw/field) applications and links only the
 installed packages, adapters and pinned vendor files. The applications own
 their pass order, palette and scene shaders. The kit provides the reusable
-shadow, particle and decal WGSL. Its existing scripts compile Blood
+shadow, particle, decal and [scene-linear bloom](../../examples/draw/field/ORBIT.md)
+WGSL. Orbit loads five bloom files and the shared shadow shader from the
+installation, checks the scene and compares the glow to a NumPy calibration.
+The application scripts compile Blood
 to Linux and WASM using the installed command adapters. They compare native
 and browser output after movement and two resource rebuilds, check samples
 against a CPU reference and count browser buffer and texture destruction.
