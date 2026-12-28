@@ -57,3 +57,18 @@ priv fn script(tick:u64,mut control:[f32]) {
     control[2]=if tick>=150 && tick<285 { 0.85 } else { 0.0 }
     control[3]=if tick>=285 { 1.0 } else { 0.0 }
 }
+
+/// App policy for the browser producer. Both state words are in sample frames.
+@export("lockgate_queue")
+pub fn queue(initial:u32,ceiling:u32,pending:u32,played:u32,missed:u32,mut state:[u32]) -> i32 {
+    if initial<2 || ceiling>8 || initial>ceiling || state.len()!=2 { return -1 }
+    let p=bloodsport.audio.QueuePolicy {
+        block:960,minimum:initial*960,maximum:ceiling*960,
+        reserve:if initial==2 {480} else {1440},boost:1920,stable_frames:96000
+    }
+    let prior=bloodsport.audio.QueueBudget {target:state[0],stable:state[1]}
+    let .Some(h)=p.observe(prior,pending,played,missed) else {return -1}
+    state[0]=h.budget.target
+    state[1]=h.budget.stable
+    h.refill_blocks.to_i32()
+}
