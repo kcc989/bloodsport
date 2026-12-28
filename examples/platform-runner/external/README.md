@@ -2,9 +2,25 @@
 
 ## First run
 
-Try the same action on Linux or in Chromium. Pulse counts presses and
-releases from keyboard, touch or a controller and pauses its beat on blur.
-The application owns the binding, beat rate, loop and choice to export.
+**Already have the page open?** Choose **Use K4**. Press and release K
+twice or tap the strip twice on a touchscreen. **2/2** means two presses
+and two releases. The moving bars show time, so you can play at any pace.
+A mouse click only focuses the strip. A touch also triggers the action.
+You can use the preset without selecting a file or granting save access.
+
+| To do this | Linux window | Chromium |
+| --- | --- | --- |
+| Pause until you choose to continue | Space changes the title to Suspended | Choose **Pause** |
+| Continue after an explicit pause | Press Space again | Choose **Resume** |
+| Continue after ordinary focus loss | Focus the window | Focus the strip |
+| Finish | Escape closes live mode or commits a recording in record mode | Export first if desired. **Stop** discards the session. Reload to restart. |
+
+Both pauses reset the beat to zero. Counts continue across pauses, with
+one release added if the action was held. Use explicit pause before
+switching apps if you need to stay paused. Some environments mask
+focus changes.
+
+### Developer setup
 
 From a Bloodsport checkout with Bash and Blood 0.0.25 on PATH, choose a
 new destination. Staging copies local sources into a self-contained
@@ -22,18 +38,17 @@ blood check
 | Chromium | WASM toolchain, Python 3, Canvas 2D | `./run.sh web` |
 | No display | Native compiler and an existing recording | [Run headless replay](#run-without-a-display-or-native-sdk) |
 
-In Chromium, open http://127.0.0.1:8080 and choose **Use K4** or select
-the staged `pulse.cfg`.
-Linux loads it directly. With the window or strip focused, tap **K** twice.
-Look for **2/2** in the title or strip. Escape closes Linux live mode
-without writing a recording. **Stop** discards the browser session.
+On Linux, `live` reads the staged `pulse.cfg`. The title shows your counts.
+For the web, leave the server running and open http://127.0.0.1:8080 on
+the same machine. If the port is busy use `PORT=8123 ./run.sh web` and
+open http://127.0.0.1:8123. Ctrl+C stops the server. Opening the HTML
+directly bypasses the build and HTTP server required to load the WASM.
 
 To remap the action, run `printf J6 > second.cfg` in the staged directory.
 Run `./run.sh live second.cfg` or reload the page and select that file.
-J now triggers the action at six beats per second. The default `K4` maps K at four.
-Do not add a trailing newline. Use the browser route if SDL cannot open
-a window. If FileReader is missing, **Use K4** still works. Neither
-route needs save permission for a live session.
+J triggers the action. The beat moves six times per second. Use exactly
+two bytes without a trailing newline. If SDL cannot open a display, use
+the web route. The browser file selectors require FileReader.
 
 ### Touch and controller controls
 
@@ -44,12 +59,15 @@ route needs save permission for a live session.
 - The first input owns a press until release, cancellation, disconnect
   or blur. Overlapping presses are ignored. Press again after release.
   The browser ignores pad buttons already down on its first focused poll.
-- **Pause** in Chromium or Space on Linux holds the pause across focus
-  changes. Use **Resume** or Space to restart. Ordinary blur pauses until
-  the next focus. Both pauses release held input and reset the beat.
 - The strip fits its CSS container and samples display scale up to 3×.
-  To try portrait and landscape locally, use Chromium device emulation
-  on the loopback page. The development server binds only to localhost.
+  To reproduce the mobile check, open Chromium DevTools, turn on the
+  device toolbar and choose a touch-enabled viewport at 360 × 740 with
+  device scale 2. Reload, start K4, tap the strip and rotate to landscape.
+  Check that the counts survive rotation and controls fit without sideways
+  scrolling. The loopback URL only works on the machine running the server.
+- Verified on Linux x86-64 with Xvfb, SDL virtual devices and Chromium
+  emulation. Physical touchscreens and controllers, Android, iOS, Safari,
+  native macOS and Windows have no runtime verification here.
 
 ## Start from a host archive
 
@@ -105,14 +123,21 @@ failure the session is lost. Use a fresh name for the next run.
 ./run.sh web
 ```
 
-Visit http://127.0.0.1:8080 and select the staged pulse.cfg. Only public/
-is served. Focus the strip and press K. **Download** requests a new file.
+Open the local page and choose **Use K4** or select the staged `pulse.cfg`.
+Only `public/` is served. Focus the strip and press K. **Download**
+requests a new file.
 **Save as…** requires a supported secure-context picker and user activation.
 The browser may offer to replace an existing file. **Replay** checks a
 selected file in scratch storage without changing the live counts. **Stop**
 discards live input and releases the host, file requests and WASM allocation.
-Reload to start over. Move a download under the staged directory to use
-the native replay command. The app never uploads selected files.
+The app never uploads selected files. After downloading, put the file
+in the staged directory as `pulse.bsic`. For a K4 session either command
+below should print the same press and release counts.
+
+```sh
+./run.sh replay pulse.cfg pulse.bsic
+./run.sh headless K4 exact < pulse.bsic
+```
 
 ## Adapt the app
 
@@ -135,8 +160,8 @@ the native replay command. The app never uploads selected files.
   focus changes. Touch coordinates and device IDs stay out of exports.
   The app uses the configured key's scancode as its source ID. It accepts those four event tags and
   validates every payload before replay. Up to 256 events fit in 8,208
-  bytes. At capacity native closes, saving only in record mode. The browser freezes the log
-  for export. A snapshot ending mid-press can have unequal counts.
+  bytes. At capacity native closes, saving only in record mode. The browser freezes
+  the log for export. A snapshot ending mid-press can have unequal counts.
 - The browser copies the used prefix before calling `input.finish_checked`.
   The native loop finalizes after closing. Both rebase to zero and append
   a 12-byte BSIC trailer. `input.checked_prefix` checks CRC-32, framing and
@@ -146,8 +171,11 @@ the native replay command. The app never uploads selected files.
 
 ## Repeat the integration test
 
-Use Linux with Xvfb, xauth, xwininfo, libXtst, Python Playwright and
-Chromium installed. Set CHROMIUM to the browser executable if needed.
+For a full staged workspace use Linux with both build toolchains above,
+Xvfb, xauth, xwininfo, libXtst, Python Playwright and Chromium. The test
+exercises record mode, so its working directory needs the filesystem
+support described under [Record on Linux](#record-on-linux). Set CHROMIUM
+to the browser executable if needed.
 
 ```sh
 CHROMIUM=/usr/bin/chromium ./run.sh check
