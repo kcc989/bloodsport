@@ -1,0 +1,101 @@
+namespace motion_demo
+
+// One application-owned scenario. Speed control, impulse timing, contact
+// selection and the decision to carry the capsule are all local to this lab.
+priv fn transitions(w:physics.World,fast:u32,horizontal:f32,vertical:f32,air:f32,friction:f32,bounce:f32,
+    mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:-4.0,y:-0.2 },
+        shape:.Box { half:physics.Vector { x:3.0,y:0.2,z:3.0 } } }).get()?
+    let wall = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:-3.0,y:2.0 },
+        shape:.Box { half:physics.Vector { x:0.01,y:2.0,z:3.0 } } }).get()?
+    let deck = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { x:9.0,y:-0.7 },
+        shape:.Box { half:physics.Vector { x:12.0,y:0.2,z:5.0 } } }).get()?
+    if !w.set_velocity(deck,physics.Vector { z:0.4 }) { return false }
+    let floor = w.collider_at(deck,0).get()?
+    let shape = physics.Capsule { radius:0.25,half_segment:0.75 }
+    let dt = 1.0f32/60.0
+    let state = character.State { center:physics.Vector { x:-1.5,y:1.01 } }
+    let grounded = true
+    let riding = false
+    let struck = false
+    for i in 0u64..210u64 {
+        let before = state.center
+        let carry = physics.Vector {}
+        if riding {
+            let anchor = character.anchor(w,floor,before).get()?
+            if !w.step(dt,1) { return false }
+            carry = anchor.travel(w,physics.Vector {}).get()?.carry
+        } else if !w.step(dt,1) { return false }
+        let response = if grounded {
+            character.AxisResponse { acceleration:12.0,friction }
+        } else { character.AxisResponse { acceleration:air,friction:0.0 } }
+        let target = if i<45 { -4.0f32 } else if i<120 { 3.0f32 } else { 0.0f32 }
+        state.velocity = character.axis_velocity(state.velocity,physics.Vector { x:1.0 },shape.up,target,0.0,response,response,dt).get()?
+        if fast==1 && i==0 {
+            state.velocity=character.impulse_velocity(state.velocity,physics.Vector { x:-480.0 },2.0).get()?
+        }
+        if i==45 {
+            state.velocity=character.impulse_velocity(state.velocity,physics.Vector { x:horizontal,y:vertical },2.0).get()?
+        }
+        let incident = state.velocity.clone()
+        incident.y-=9.81*dt
+        let input = character.Intent { gravity:physics.Vector { y:-9.81 },support_delta:carry.clone(),snap_limit:.Some(0.0) }
+        let tick = character.advance(w,shape.clone(),state,input,dt,0.2).get()?
+        let closing = 0.0f32
+        let normal = 0.0f32
+        for j in 0u64..tick.movement.contacts.len() {
+            let c = tick.movement.contacts[j]
+            if c.body==wall && c.normal.x>0.9 {
+                let hit = character.impact(incident,physics.Vector {},c.normal,bounce,0.0).get()?
+                closing = hit.closing_speed
+                normal = c.normal.x
+                // Only reflect the first wall hit. Preserve ground/ceiling clipping.
+                if !struck {
+                    tick.next.velocity.x=hit.outgoing.x
+                    struck=true
+                }
+            }
+        }
+        let landed = !grounded && tick.support==.Walkable
+        grounded=tick.support==.Walkable
+        riding=false
+        if tick.probe is .Some(g) { riding=grounded && g.hit.collider==floor }
+        let k = i*18
+        let p = tick.next.center
+        rows[k]=p.x
+        rows[k+1]=p.y
+        rows[k+2]=p.z
+        rows[k+3]=tick.requested.x
+        rows[k+4]=tick.movement.displacement.x
+        rows[k+5]=tick.requested.y
+        rows[k+6]=tick.movement.displacement.y
+        rows[k+7]=tick.requested.z
+        rows[k+8]=tick.movement.displacement.z
+        rows[k+9]=incident.x
+        rows[k+10]=incident.y
+        rows[k+11]=tick.next.velocity.x
+        rows[k+12]=tick.next.velocity.y
+        rows[k+13]=if riding { 2.0f32 } else if grounded { 1.0f32 } else { 0.0f32 }
+        rows[k+14]=closing
+        rows[k+15]=normal
+        rows[k+16]=if landed { -incident.y } else { 0.0f32 }
+        rows[k+17]=w.position(deck).get()?.z
+        state=tick.next
+    }
+    true
+}
+
+@export("impact_trace")
+pub fn impact_trace(fast:u32,horizontal:f32,vertical:f32,air:f32,friction:f32,bounce:f32,mut rows:[f32]) -> u32 {
+    if rows.len()!=3780 || fast>1 || !(horizontal>=6.0 && horizontal<=14.0 && vertical>=0.0 && vertical<=12.0
+        && air>=0.0 && air<=10.0 && friction>=3.0 && friction<=15.0 && bounce>=0.0 && bounce<=0.75)
+        || (fast==1 && bounce!=0.0) { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let ok = try { transitions(w,fast,horizontal,vertical,air,friction,bounce,mut rows)? } catch { _ => false }
+            if !w.close() || !ok { return 0 }
+            210u32
+        } catch { _ => 0u32 }
+    }
+}

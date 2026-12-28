@@ -296,3 +296,26 @@ test "rest respects new handles, moving ground and intentional motion" {
         assert w.frame()==0 && w.close() && advance_rest(w,shape,s,g,0.01,0.2,fresh) is .None
     }
 }
+
+test "impulse is a single velocity change in world coordinates with bounded output" {
+    let v = physics.Vector { x:-2.0,z:1.0 }
+    let j = physics.Vector { x:6.0,y:8.0 }
+    let r = impulse_velocity(v,j,2.0).get()?
+    assert r.x==1.0 && r.y==4.0 && r.z==1.0
+    assert impulse_velocity(v,j,0.0) is .None && impulse_velocity(v,j,0.000001) is .None
+    assert impulse_velocity(v,physics.Vector { z:std.f32.from_bits(0x7fc00000u32) },2.0) is .None
+}
+
+test "impact uses a moving surface frame and leaves separating velocities unchanged" {
+    let v = physics.Vector { x:-3.0,y:4.0,z:5.0 }
+    let surface = physics.Vector { x:1.0,z:1.0 }
+    let n = physics.Vector { x:2.0 }
+    let hit = impact(v,surface,n,0.5,0.25).get()?
+    assert hit.closing_speed==4.0 && hit.outgoing.x==3.0 && hit.outgoing.y==3.0 && hit.outgoing.z==4.0
+    let exit = impact(hit.outgoing,surface,n,1.0,1.0).get()?
+    assert exit.closing_speed==0.0 && exit.outgoing.x==3.0 && exit.outgoing.y==3.0
+    let oblique = impact(physics.Vector { x:-2.0 },physics.Vector {},physics.Vector { x:1.0,y:1.0 },0.0,0.0).get()?
+    assert (oblique.outgoing.x+1.0).abs()<0.00001 && (oblique.outgoing.y-1.0).abs()<0.00001
+    assert impact(v,surface,physics.Vector {},0.0,0.0) is .None
+    assert impact(v,surface,n,-0.01,0.0) is .None && impact(v,surface,n,0.0,1.01) is .None
+}

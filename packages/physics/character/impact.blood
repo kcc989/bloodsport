@@ -1,0 +1,30 @@
+namespace character
+
+/// One explicit external impulse in N·s. The virtual mass belongs to the caller.
+pub fn impulse_velocity(velocity:physics.Vector,impulse:physics.Vector,kg:f32) -> Option<physics.Vector> {
+    if !bounded(velocity) || !bounded(impulse) || !(kg>=0.000001 && kg<=1000000.0) { return .None }
+    let next = plus(velocity,scale(impulse,1.0/kg))
+    if !bounded(next) { return .None }
+    .Some(next)
+}
+
+pub struct Impact {
+    pub closing_speed:f32
+    pub outgoing:physics.Vector
+}
+
+/// One caller-selected contact. The outward normal points toward the capsule.
+/// Restitution scales rebound speed and tangent_loss removes a fraction of slip.
+pub fn impact(incident:physics.Vector,surface:physics.Vector,normal:physics.Vector,
+    restitution:f32,tangent_loss:f32) -> Option<Impact> {
+    if !bounded(incident) || !bounded(surface) || !bounded(normal)
+        || !(restitution>=0.0 && restitution<=1.0 && tangent_loss>=0.0 && tangent_loss<=1.0) { return .None }
+    let .Some(n) = direction(normal) else { return .None }
+    let relative = plus(incident,scale(surface,-1.0))
+    let speed = -dot(relative,n)
+    if speed<=0.0 { return .Some(Impact { closing_speed:0.0,outgoing:incident.clone() }) }
+    let tangent = plus(relative,scale(n,speed))
+    let outgoing = plus(surface,plus(scale(n,restitution*speed),scale(tangent,1.0-tangent_loss)))
+    if !bounded(outgoing) { return .None }
+    .Some(Impact { closing_speed:speed,outgoing })
+}
