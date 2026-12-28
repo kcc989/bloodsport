@@ -159,6 +159,8 @@ def main():
         action.add_argument("--isolated", action="store_true", help="stage declared project sources")
         if cmd == "test":
             action.add_argument("--scenario")
+            action.add_argument("--record", type=Path, help="save a scenario trace before checking assertions")
+            action.add_argument("--on-failure", type=Path, help="new folder for failed scenario assertions")
     run = subs.add_parser("run", help="execute a registered application")
     run.add_argument("--port", type=int, default=0, help="web loopback port (default ephemeral)")
     source = run.add_mutually_exclusive_group(required=True)
@@ -225,6 +227,8 @@ def main():
     play.add_argument("--record", type=Path)
     play.add_argument("--on-failure", type=Path, help="new folder for a failed assertion bundle")
     args = parser.parse_args()
+    if args.command == "test" and (args.record or args.on_failure) and not args.scenario:
+        parser.error("scenario recording requires --scenario")
     if args.command == "export-repro":
         import repro_kit
         return repro_kit.export(args)

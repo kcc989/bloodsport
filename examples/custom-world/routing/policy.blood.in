@@ -1,0 +1,94 @@
+namespace routing
+
+// All eligibility and scoring decisions belong to this application.
+@derive(std.Json)
+priv struct Reading {
+    station: u64
+    tick: u64
+    free: u32
+    delay: u32
+}
+
+@derive(std.Json)
+priv struct Request {
+    now: u64
+    readings: Vec<Reading>
+}
+
+@derive(std.Json)
+priv struct Policy {
+    max_age: u64
+    capacity_weight: u32
+    delay_weight: u32
+}
+
+@derive(std.Json)
+priv struct Evaluation {
+    station: u64
+    reason: str
+    utility: Option<i64>
+}
+
+@derive(std.Json)
+priv struct Decision {
+    now: u64
+    station: Option<u64>
+    score: Option<i64>
+    changed_mode: bool
+}
+
+@derive(Copy, Eq)
+priv enum Mode { Waiting, Routing }
+
+priv fn decide(mut mode: Mode, request: Request, policy: Policy, mut audit: Vec<Evaluation>) -> Decision {
+    let options: Vec<bs_action.Score> = []
+    for row in request.readings {
+        let sample = bs_action.Observation<u32> { source: row.station, tick: row.tick, value: row.free }
+        let utility: Option<i64> = .None
+        let reason = if sample.tick > request.now { "future" }
+            else if !bs_action.fresh(sample, request.now, policy.max_age) { "stale" }
+            else if sample.value == 0 { "full" }
+            else {
+                let score = policy.capacity_weight.to_i64() * sample.value.to_i64() -
+                            policy.delay_weight.to_i64() * row.delay.to_i64()
+                options.push(bs_action.Score { key: sample.source, utility: score })
+                utility = .Some(score)
+                "eligible"
+            }
+        audit.push(Evaluation { station: row.station, reason: reason.clone(), utility })
+    }
+    let choice = bs_action.choose(options)
+    let rules: [bs_action.Rule<Mode, bool>; 2] = [
+        bs_action.Rule<Mode, bool> { source: .Waiting, event: true, target: .Routing },
+        bs_action.Rule<Mode, bool> { source: .Routing, event: false, target: .Waiting }
+    ]
+    let changed_mode = bs_action.react(mut mode, choice is .Some(_), rules)
+    let station: Option<u64> = .None
+    let score: Option<i64> = .None
+    if choice is .Some(winner) {
+        station = .Some(winner.key)
+        score = .Some(winner.utility)
+    }
+    Decision { now: request.now, station, score, changed_mode }
+}
+
+test "the application can change its weights without changing the available observations" {
+    let request = Request { now: 9, readings: [
+        Reading { station: 8, tick: 8, free: 2, delay: 14 },
+        Reading { station: 7, tick: 8, free: 1, delay: 9 }
+    ] }
+    let mode = Mode.Waiting
+    let audit: Vec<Evaluation> = []
+    let policy = Policy { max_age: 2, capacity_weight: 5, delay_weight: 1 }
+    let first = decide(mut mode, request, policy, mut audit)
+    assert (first.station ?? 0) == 7 && first.changed_mode
+    assert audit.len() == 2 && (audit[0].utility ?? 0) == -4
+    audit.clear()
+    policy.capacity_weight = 6
+    let second = decide(mut mode, request, policy, mut audit)
+    assert (second.station ?? 0) == 8 && !second.changed_mode
+    policy.max_age = 0
+    audit.clear()
+    let last = decide(mut mode, request, policy, mut audit)
+    assert last.station is .None && last.changed_mode && audit[0].reason == "stale"
+}

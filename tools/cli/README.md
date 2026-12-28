@@ -91,7 +91,19 @@ sources, dependency manifests and relevant license files. They have no SDK
 path references. Edit `app/main.blood` and run `blood check` or `blood test`
 in the generated workspace. The minimal example depends only on a clock.
 The observable example includes the typed replay and inspector packages.
+The [decisions template](../../examples/custom-world/routing/README.md#audit-decisions-under-different-policies)
+adds caller-defined scoring, an ordered audit and state restoration.
 Copies are snapshots and do not track future SDK changes.
+
+For a registered native scenario, `test --project DIR --scenario NAME`
+accepts `--record NEW.json` and `--on-failure NEW_DIR`. Recording saves
+the complete validated trace before checking assertions. Only an assertion
+failure creates the failure directory. Open `timeline.html` locally or read
+`checks.json`. Replay the trace to check determinism. To recheck the saved
+assertions, build a trusted adapter with `build --project DIR --output BIN`
+and run `play --adapter BIN/PROGRAM --suite NEW_DIR/case.json --scenario NAME`.
+The saved case contains inputs, schema and expectations. Review it before
+sharing.
 
 Register an existing trusted Blood workspace by adding `bloodsport.json` at
 its root. Use a non-built-in name starting with a letter, followed by letters,
