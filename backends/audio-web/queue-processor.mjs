@@ -41,10 +41,11 @@ class StereoQueue extends AudioWorkletProcessor {
         if (!this.slots || this.cues.length >= this.slots) throw new RangeError("Transient overflow");
         data.played = 0;
         data.applied = null;
-        const now = this.delivered - this.traceBase;
+        data.renderFrame = null;
+        const now = data.clock === "context" ? currentFrame : this.delivered - this.traceBase;
         data.received = now;
         if (data.generation !== this.generation) this.receipt(data, "stale");
-        else if (this.final && !this.used) this.receipt(data, "ended");
+        else if (data.clock === "source" && this.final && !this.used) this.receipt(data, "ended");
         else if (data.frame < now && data.late === "drop") this.receipt(data, "dropped");
         else this.cues.push(data);
       } else if (data === "reset") {
@@ -91,7 +92,8 @@ class StereoQueue extends AudioWorkletProcessor {
   }
 
   receipt(cue, status) {
-    this.port.postMessage({id:cue.id, status, received:cue.received, applied:cue.applied, played:cue.played});
+    this.port.postMessage({id:cue.id, clock:cue.clock, status, received:cue.received,
+      applied:cue.applied, renderFrame:cue.renderFrame, played:cue.played});
   }
 
   clearCues(status) {
@@ -99,29 +101,39 @@ class StereoQueue extends AudioWorkletProcessor {
     this.cues.length = 0;
   }
 
-  // Cue time advances with source consumption, including across ring wraps.
-  // Keep submission order for overlapping Float32 adds. Clamp only once.
+  // Source cues see only consumed PCM. Context cues see the full quantum.
+  // Preserve submission order across both clocks and clamp the sum once.
   mixCues(left, right, first, count) {
-    const start = this.delivered - this.traceBase;
     let kept = 0;
     for (let i = 0; i < this.cues.length; ++i) {
       const cue = this.cues[i];
-      let j = Math.max(0, cue.frame - start);
-      if (j < count) {
-        cue.applied ??= start + j;
-        while (j < count && 2 * cue.played < cue.clip.length) {
-          left[first+j] += cue.clip[2*cue.played];
-          right[first+j] += cue.clip[2*cue.played+1];
+      const absolute = cue.clock === "context";
+      const start = absolute ? currentFrame : this.delivered - this.traceBase;
+      const offset = absolute ? 0 : first;
+      const span = absolute ? left.length : count;
+      const relative = Math.max(0, cue.frame - start);
+      if (relative < span) {
+        if (!cue.played && cue.frame < start && cue.late === "drop") {
+          this.receipt(cue, "dropped");
+          continue;
+        }
+        let j = offset + relative;
+        cue.applied ??= start + relative;
+        cue.renderFrame ??= currentFrame + j;
+        while (j < offset + span && 2 * cue.played < cue.clip.length) {
+          left[j] += cue.clip[2*cue.played];
+          right[j] += cue.clip[2*cue.played+1];
           ++cue.played;
           ++j;
         }
       }
       if (2 * cue.played === cue.clip.length)
         this.receipt(cue, cue.applied === cue.frame ? "exact" : "late");
+      else if (!absolute && this.final && !this.used) this.receipt(cue, "ended");
       else this.cues[kept++] = cue;
     }
     this.cues.length = kept;
-    for (let i = first; i < first + count; ++i) {
+    for (let i = 0; i < left.length; ++i) {
       left[i] = Math.max(-1, Math.min(1, left[i]));
       right[i] = Math.max(-1, Math.min(1, right[i]));
     }
@@ -138,7 +150,10 @@ class StereoQueue extends AudioWorkletProcessor {
     if (this.closed) return false;
     const left = outputs[0][0], right = outputs[0][1];
     const first = Math.max(0, this.startFrame - currentFrame);
-    if (first >= left.length) return true;
+    if (first >= left.length) {
+      if (this.cues.length) this.mixCues(left, right, 0, 0);
+      return true;
+    }
     const count = Math.min(this.used / 2, left.length - first);
     for (let i = 0; i < count; ++i) {
       left[first+i] = this.ring[this.head];
@@ -161,8 +176,7 @@ class StereoQueue extends AudioWorkletProcessor {
         ++this.next;
       }
     }
-    if (this.cues.length && count) this.mixCues(left, right, first, count);
-    if (this.cues.length && this.final && !this.used) this.clearCues("ended");
+    if (this.cues.length) this.mixCues(left, right, first, count);
     this.delivered += count;
     if (tail) {
       if (count || first) ++this.partialQuanta;

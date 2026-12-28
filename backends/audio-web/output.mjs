@@ -140,11 +140,12 @@ export async function openWorkerStream(context, capacity, destination = context.
   const pending = new Map();
   let lastId = -1;
   // The page owns cue IDs. Reserve space before copying or posting PCM.
-  function transient({id, generation, frame, late, samples}) {
+  function transient({id, generation, frame, late, samples, clock = "source"}) {
     if (closed || context.state === "closed") return "closed";
     if (!Number.isSafeInteger(id) || id < 0 ||
         !Number.isSafeInteger(generation) || generation < 1 ||
         !Number.isSafeInteger(frame) || frame < 0 ||
+        (clock !== "source" && clock !== "context") ||
         (late !== "drop" && late !== "next") ||
         !(samples instanceof Float32Array) || !samples.length ||
         samples.length % 2 || samples.length > 8192 ||
@@ -156,8 +157,8 @@ export async function openWorkerStream(context, capacity, destination = context.
     const clip = new Float32Array(samples);
     for (const value of clip) if (!(Math.abs(value) <= 1)) return "invalid";
     return new Promise(resolve => {
-      pending.set(id, resolve);
-      node.port.postMessage({id, generation, frame, late, clip}, [clip.buffer]);
+      pending.set(id, {clock, resolve});
+      node.port.postMessage({id, generation, frame, late, clock, clip}, [clip.buffer]);
     });
   }
   const {port1, port2} = new MessageChannel();
@@ -167,7 +168,9 @@ export async function openWorkerStream(context, capacity, destination = context.
   function finish(reason) {
     if (closed) return false;
     closed = true;
-    for (const [id, resolve] of pending) resolve({id, status:"unconfirmed", received:null, applied:null, played:null});
+    for (const [id, {clock, resolve}] of pending) {
+      resolve({id, clock, status:"unconfirmed", received:null, applied:null, renderFrame:null, played:null});
+    }
     pending.clear();
     control.port1.postMessage(reason);
     control.port1.close();
@@ -185,7 +188,7 @@ export async function openWorkerStream(context, capacity, destination = context.
   node.onprocessorerror = () => finish("failed");
   node.port.onmessage = ({data}) => {
     if (data === null) { close(); return; }
-    pending.get(data.id)?.(data);
+    pending.get(data.id)?.resolve(data);
     pending.delete(data.id);
   };
   try {
