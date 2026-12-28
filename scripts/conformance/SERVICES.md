@@ -94,3 +94,22 @@ and artifact digests. The output directory retains clients and reports for
 inspection. Generated binaries are for local validation. The checks do not
 assert cross-machine binary reproducibility, hardware latency or redistribution
 rights. Review [dependencies and notices](../../docs/REUSE.md).
+
+## Recorded Linux and Chromium results
+
+[All four clients](evidence/services.json) used the kit and sources from
+`3268b1c664262cf5291fd9cfa3260d5117937c47` on Debian 13 x86-64. With warm
+caches the run took 103.3 seconds. Chromium was 156.0.8078.79. The graphics
+tests used SwiftShader. Pilot used the WASI SDK 25 steering kernel.
+
+| Client | Measured result |
+| --- | --- |
+| Cooked animation | 42 Blood tests passed. Native and browser sample heights differed by at most 4.3e-9 on the 10,280-vertex fixture. Both compressed and raw payload checks passed. |
+| Audio | 14 Blood tests passed. The 48 kHz stereo peak was at frame 3,600. Offline Web Audio and streamed buffer tests passed. |
+| [Edges](evidence/edges.json) | 270 triangle records and three captures matched. Pointer previews matched at the center and two clamped edges. |
+| [Pilot](evidence/pilot.json) | 360 positions and contact flags matched. The direct trajectory produced 45 contact steps. Steering produced none. |
+
+For independent source attribution, see the [upstream inventory](../../docs/REUSE.md).
+Edges and Pilot supply application policy. The original input queue, renderer,
+Detour binding, Rapier wrapper, asset reader and mixer are used through their
+installed APIs. The archive contains no proprietary application data.

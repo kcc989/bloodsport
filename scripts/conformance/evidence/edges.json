@@ -1,0 +1,63 @@
+{
+  "app": "edges",
+  "revision": "3268b1c664262cf5291fd9cfa3260d5117937c47",
+  "archive": "7c05e5b95e5dc1c132477e63fbae3f991d0e205368c63f1b9395f8e7a78cac63",
+  "frames": 90,
+  "scenarios": [
+    {
+      "label": "Hold and release",
+      "tick": 50,
+      "max_rgb": 0,
+      "max_xy": 0,
+      "native": "77175343847c7816202b6d7700bdde4066f81749af1cb3a254a7a890271d4911",
+      "wasm": "77175343847c7816202b6d7700bdde4066f81749af1cb3a254a7a890271d4911"
+    },
+    {
+      "label": "Tap between steps",
+      "tick": 30,
+      "max_rgb": 0,
+      "max_xy": 0,
+      "native": "3476b292d435b34b56e390eebf2e8d25efdb7a070956de27a1d0c16191c35968",
+      "wasm": "3476b292d435b34b56e390eebf2e8d25efdb7a070956de27a1d0c16191c35968"
+    },
+    {
+      "label": "Focus lost",
+      "tick": 25,
+      "max_rgb": 0,
+      "max_xy": 0,
+      "native": "7c99ad00067c03a05491826f42b708736ad971f0d5e197a5c4a377e147515c7d",
+      "wasm": "7c99ad00067c03a05491826f42b708736ad971f0d5e197a5c4a377e147515c7d"
+    }
+  ],
+  "sha256": {
+    "libtrace.so": "501eb79f99b824a1f42d809543829fd4721c3414ed3f1a997e7dced4a82706f0",
+    "web/app.wasm": "03e9a70fce933b2deb4732984e00d1b10bec13894205604c831ed8c70924c2ce",
+    "web/conformance.json": "e8f17f9a92b1be4dfdab29eb97a1a3c2ecc4d3524d6e11a8c82689539b85f761",
+    "sdk/sdk.lock.json": "b55ec8a63a402ebc40d7f383ba1632e5df3730145573307a657ef5ef1fe78fe1",
+    "capture": "f628fecf9d72e4eed9b5b944c11bd139a5e46cc733022ddd4a257a44dab9bb25",
+    "web/index.html": "741b149592b0b576d01b1bcc7ea5492f40959f2381b8a27af071aed411eda14b",
+    "trace.h": "2036767065ff8942df53ec8bde78d2b8260b9144b4062515a8a464fb31326f9c",
+    "web/triangle.js": "103c6b3bb40a96bcbf3808938443bbe0592af66bbc6edb0e7e077427b1d3ffd2",
+    "web/geometry.wgsl.inc": "3a927d88de09e3fcb6652aa606f37624eaed7938d4f798443af058b1c9679f2c"
+  },
+  "browser": "156.0.8078.79",
+  "adapter": "swiftshader",
+  "native_adapter": [
+    "Adapter SwiftShader Device (Subzero)",
+    "Type cpu"
+  ],
+  "pointer_tips": [
+    [
+      323,
+      130
+    ],
+    [
+      43,
+      325
+    ],
+    [
+      597,
+      12
+    ]
+  ]
+}

@@ -132,7 +132,7 @@ capability grants and dependencies as JSON. Use `--workspace` for a
 different project.
 
 These are experimental APIs. Click a package to inspect source, types and
-tests. The first eight directories are in the default kit. Physics and navigation
+tests. The first eight directories are in the default kit. Physics, the optional [character helper](INTEGRATION.md#nested-package-boundaries) and navigation
 are available through the optional host kit.
 
 | Package name | Selected calls | Dependencies and host obligations |

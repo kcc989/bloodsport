@@ -1,0 +1,71 @@
+{
+  "revision": "3268b1c664262cf5291fd9cfa3260d5117937c47",
+  "archive": "7c05e5b95e5dc1c132477e63fbae3f991d0e205368c63f1b9395f8e7a78cac63",
+  "clients": {
+    "cooked": {
+      "packages": [
+        "animation",
+        "assets",
+        "bloodshot"
+      ],
+      "hosts": [],
+      "sha256": {
+        "sdk/sdk.lock.json": "ba8e372a6cef1f95e27249d4c6169c9859a109e7675ddad0d72eaeeecc10d093",
+        "sample": "b15c43dc53760ab81e7d3f82325788b3398523ab3796978acb507b108fbcecf8",
+        "web/reader.wasm": "a06b4c0e234b8970ce1331cf143e77b77df0e4e531a2e3a3374ec21e50beb576",
+        "web/native.json": "6c277aa022ce08ae4455778d69fafa0f0302bdc492d04e3e90a8dbfabfee10dc",
+        "web/manifest.json": "954db23ddec405ea613c12c5ceecced17f874769cdfdd0c301eba9e5f9b27f11"
+      }
+    },
+    "audio": {
+      "packages": [
+        "audio",
+        "bloodsport.audio"
+      ],
+      "hosts": [
+        "bloodsport.audio"
+      ],
+      "sha256": {
+        "sdk/sdk.lock.json": "41062d166d1ae6d4c90fddda29f6833ef5a162863df34d4e6765e8567542108a",
+        "sdk/target/mix": "88fd15690589bd53b1c955af0253fb67631089a8c97bd9d5cbc50f18d278f190",
+        "sdk/target/voices.wasm": "f37184be42d2f398da975e580c0d61a5a9c870b80ce9aa0ff213e8380b7ca7eb",
+        "sdk/target/audio.wav": "ceaf9ef64ce90837f807b5ddb146ac2dee65629be9799ee81fa989cc6ca79b01",
+        "sdk/target/spatial.wav": "ef7c633e6c0a91d7e1be39b52126a3450a008ad9eef48352be740ef0916d2525"
+      }
+    },
+    "edges": {
+      "packages": [
+        "gfx",
+        "input"
+      ],
+      "hosts": [
+        "gfx"
+      ],
+      "sha256": {
+        "sdk/sdk.lock.json": "b55ec8a63a402ebc40d7f383ba1632e5df3730145573307a657ef5ef1fe78fe1",
+        "libtrace.so": "501eb79f99b824a1f42d809543829fd4721c3414ed3f1a997e7dced4a82706f0",
+        "web/app.wasm": "03e9a70fce933b2deb4732984e00d1b10bec13894205604c831ed8c70924c2ce",
+        "report.json": "92932ad845b8ce6490c3df25951e8fca4c76d5f789c74e22fc7ce84f27da1ef5"
+      }
+    },
+    "pilot": {
+      "packages": [
+        "bloodsport.nav",
+        "physics"
+      ],
+      "hosts": [
+        "bloodsport.nav",
+        "physics"
+      ],
+      "sha256": {
+        "sdk/sdk.lock.json": "7bcf1a0b290a668cd716cc69b9d1ea5defb6167fa3cddf5cfa21906991486161",
+        "libtrace.so": "f5b256c6fff1ae8c14588f3aa121856f15bfccef7874f5bdaa4cbddf96e158d1",
+        "web/app.wasm": "ff355eb884338a86aaea2f548eb63de27dc5c2d60c6799bf72b64e79b53881ff",
+        "web/solver.wasm": "aa05cbab5629fdfe9512cea7e142ad2c2e6089668fddcb3bf1b28b8b29eb53d8",
+        "web/avoid.wasm": "6d2259eb2692c6e5a63a14e7fb5b3acbd9c5f00122b518e4cc17d535dedd0df1",
+        "report.json": "be875afb905d43d051b6a8982dfd096239f6a72335f43b8d14f360ca10e4e44a"
+      }
+    }
+  },
+  "elapsed_seconds": 103.3
+}
