@@ -1,0 +1,80 @@
+"""Drive only the dedicated Xvfb created by check-headless.sh --x11."""
+import ctypes as c
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+
+if not os.environ.get("DISPLAY") or os.getenv("PLATFORM_XVFB") != os.environ["DISPLAY"]:
+    raise SystemExit("Run check-headless.sh --x11 in a dedicated Xvfb")
+x = c.CDLL("libX11.so.6")
+test = c.CDLL("libXtst.so.6")
+x.XOpenDisplay.restype = c.c_void_p
+display = c.c_void_p(x.XOpenDisplay(None))
+assert display
+
+
+def wait(title):
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        if app.poll() is not None:
+            raise RuntimeError(app.stdout.read())
+        listing = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True)
+        match = re.search(r'(0x[0-9a-f]+) "' + re.escape(title) + '"', listing)
+        if match:
+            print(title)
+            return int(match[1], 16)
+        time.sleep(.05)
+    raise AssertionError(title)
+
+
+def key(symbol, states=(1, 0)):
+    code = x.XKeysymToKeycode(display, symbol)
+    assert code
+    for state in states:
+        test.XTestFakeKeyEvent(display, code, state, 0)
+    x.XSync(display, 0)
+
+
+proof = Path(__file__).resolve().parents[1] / "proof.sh"
+app = subprocess.Popen([proof, "native"], stdout=subprocess.PIPE, text=True,
+                       env={**os.environ, "SDL_VIDEODRIVER":"x11"})
+try:
+    window = wait("Space up")
+    x.XSetInputFocus(display, window, 2, 0)
+    x.XResizeWindow(display, window, 620, 320)
+    key(ord("t"))
+    wait("Text 0 bytes")
+    key(ord("h"))
+    wait("Text 1 bytes")
+    key(0xff0d)  # Return
+    wait("Space up")
+    for shortcut, title in [("h", "Cursor hidden"), ("f", "Fullscreen")]:
+        key(ord(shortcut))
+        wait(title)
+        key(ord(shortcut))
+        wait("Space up")
+    key(32, (1,))
+    wait("Space down")
+    key(32, (0,))
+    wait("Space up")
+    test.XTestFakeMotionEvent(display, 0, 512, 384, 0)
+    for state in (1, 0):
+        test.XTestFakeButtonEvent(display, 1, state, 0)
+    x.XSync(display, 0)
+    wait("Captured")
+    x.XSetInputFocus(display, 1, 2, 0)
+    x.XSync(display, 0)
+    wait("Paused")
+    x.XSetInputFocus(display, window, 2, 0)
+    x.XSync(display, 0)
+    wait("Space up")
+    key(0xff1b)
+    output = app.communicate(timeout=10)[0]
+    assert app.returncode == 0 and "Closed at 620x320" in output, output
+finally:
+    if app.poll() is None:
+        app.terminate()
+        app.wait(timeout=10)
+    x.XCloseDisplay(display)

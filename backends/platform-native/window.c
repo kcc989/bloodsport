@@ -11,6 +11,7 @@ enum { MAX_WINDOWS = 16, QUEUE_SIZE = 512 };
 typedef struct {
     uint64_t stamp, serial;
     int32_t words[5];
+    char *text;
 } Record;
 
 typedef struct {
@@ -26,7 +27,7 @@ typedef struct {
 
 static Slot slots[MAX_WINDOWS];
 static unsigned live;
-static uint32_t next_id = 1, capture_owner;
+static uint32_t next_id = 1, capture_owner, text_owner;
 static uint64_t serial;
 
 static Slot *lookup(uint32_t id) {
@@ -129,9 +130,28 @@ uint32_t bs_window_devices(uint32_t id) {
            (SDL_ShowCursor(SDL_QUERY) >= 0 ? 8u : 0u);
 }
 
+// SDL text input is process-wide. Only the focused window may opt in.
+uint32_t bs_window_text(uint32_t id, uint32_t enable) {
+    Slot *s = lookup(id);
+    if (!s || enable > 1 || (text_owner && text_owner != id)) return 0;
+    if (enable) {
+        if (SDL_GetKeyboardFocus() != s->window) return 0;
+        SDL_StartTextInput();
+        if (!SDL_IsTextInputActive()) return 0;
+        text_owner = id;
+    } else if (text_owner == id) {
+        SDL_StopTextInput();
+        text_owner = 0;
+    }
+    return 1;
+}
+
 void bs_window_close(uint32_t id) {
     Slot *s = lookup(id);
     if (!s) return;
+    if (text_owner == id) bs_window_text(id, 0);
+    for (size_t i = 0; i < s->count; ++i)
+        SDL_free(s->queue[(s->head + i) % QUEUE_SIZE].text);
     if (capture_owner == id) bs_window_capture(id, 0);
 #if defined(SDL_VIDEO_DRIVER_COCOA)
     if (s->metal) SDL_Metal_DestroyView(s->metal);
@@ -170,7 +190,40 @@ static int pump(void) {
         bool broadcast = false;
         int32_t kind, a = 0, b = 0;
         uint64_t device = 0;
+        char *text = NULL;
         switch (e.type) {
+        case SDL_DROPFILE:
+        case SDL_DROPTEXT:
+            SDL_free(e.drop.file);
+            continue;
+        case SDL_TEXTINPUT:
+        case SDL_TEXTEDITING:
+            target = by_sdl(e.type == SDL_TEXTINPUT ? e.text.windowID : e.edit.windowID);
+            if (!target || text_owner != target->id) continue;
+            if (e.type == SDL_TEXTINPUT) {
+                kind = 20;
+                text = SDL_strdup(e.text.text);
+            } else {
+                kind = 21;
+                text = SDL_strdup(e.edit.text);
+                a = e.edit.start;
+                b = e.edit.length;
+            }
+            if (!text) kind = 22;
+            break;
+#if SDL_VERSION_ATLEAST(2, 0, 22)
+        case SDL_TEXTEDITING_EXT:
+            target = by_sdl(e.editExt.windowID);
+            if (!target || text_owner != target->id) {
+                SDL_free(e.editExt.text);
+                continue;
+            }
+            text = e.editExt.text;
+            kind = text ? 21 : 22;
+            a = e.editExt.start;
+            b = e.editExt.length;
+            break;
+#endif
         case SDL_QUIT: broadcast = true; kind = 7; break;
         case SDL_KEYDOWN:
         case SDL_KEYUP:
@@ -247,6 +300,7 @@ static int pump(void) {
             if (!target) continue;
             switch (e.window.event) {
             case SDL_WINDOWEVENT_FOCUS_LOST:
+                if (text_owner == target->id) bs_window_text(target->id, 0);
                 if (capture_owner == target->id) bs_window_capture(target->id, 0);
                 if (!SDL_GetKeyboardFocus()) SDL_ShowCursor(initial_cursor);
                 kind = 4;
@@ -274,6 +328,7 @@ static int pump(void) {
         }
         if (!target && !broadcast) continue;
         Record record = {0};
+        record.text = text;
         int32_t *words = record.words;
         words[0] = kind;
         words[1] = a;
@@ -300,20 +355,32 @@ static int pump(void) {
 static uint64_t pop(Slot *s, int32_t *words) {
     const Record *record = &s->queue[s->head];
     memcpy(words, record->words, sizeof record->words);
+    if (record->text) SDL_free(record->text);
     s->head = (s->head + 1) % QUEUE_SIZE;
     --s->count;
     return record->stamp;
 }
 
+uint32_t bs_window_discard_text(uint32_t id) {
+    Slot *s = lookup(id);
+    if (!s || !s->count || !s->queue[s->head].text) return 0;
+    int32_t words[5];
+    pop(s, words);
+    return 1;
+}
+
 uint64_t bs_window_poll(uint32_t id, int32_t *words, size_t count) {
     Slot *s = lookup(id);
     if (!s || !words || count < 5) return 0;
-    while (!s->count && pump()) {}
-    return s->count ? pop(s, words) : 0;
+    for (;;) {
+        while (!s->count && pump()) {}
+        if (!s->count) return 0;
+        uint64_t stamp = pop(s, words);
+        if (words[0] < 20) return stamp;
+    }
 }
 
-uint64_t bs_window_poll_any(int32_t *words, size_t count) {
-    if (!live || !words || count < 6) return 0;
+static uint64_t next_event(int32_t *words, uint8_t *bytes, size_t capacity, bool include_text) {
     for (;;) {
         Slot *first = NULL;
         for (size_t i = 0; i < MAX_WINDOWS; ++i) {
@@ -323,10 +390,38 @@ uint64_t bs_window_poll_any(int32_t *words, size_t count) {
         }
         if (first) {
             words[5] = (int32_t)first->id;
-            return pop(first, words);
+            const Record *r = &first->queue[first->head];
+            if (include_text && r->text) {
+                size_t n = strlen(r->text);
+                if (n > INT32_MAX) {
+                    uint64_t stamp = pop(first, words);
+                    words[0] = 22;
+                    return stamp;
+                }
+                words[6] = (int32_t)n;
+                if (n > capacity) {
+                    words[0] = 23; // required length, retry without consuming
+                    return r->stamp;
+                }
+                if (n) memcpy(bytes, r->text, n);
+            }
+            uint64_t stamp = pop(first, words);
+            if (include_text || words[0] < 20) return stamp;
+            continue;
         }
         if (!pump()) return 0;
     }
+}
+
+uint64_t bs_window_poll_any(int32_t *words, size_t count) {
+    if (!live || !words || count < 6) return 0;
+    return next_event(words, NULL, 0, false);
+}
+
+uint64_t bs_window_poll_entry(int32_t *words, size_t count, uint8_t *bytes, size_t capacity) {
+    if (!live || !words || count < 7 || (!bytes && capacity)) return 0;
+    words[6] = 0;
+    return next_event(words, bytes, capacity, true);
 }
 
 uint32_t bs_window_metrics(uint32_t id, int32_t *words, size_t count) {

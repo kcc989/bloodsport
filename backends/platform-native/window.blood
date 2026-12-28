@@ -1,6 +1,9 @@
 namespace platform_native
 
 pub extern service Host {
+    fn discard_text(id: u32) -> u32 = "bs_window_discard_text"
+    fn text(id: u32, enabled: u32) -> u32 = "bs_window_text"
+    fn poll_entry(mut words: [i32], mut bytes: [u8]) -> u64 = "bs_window_poll_entry"
     fn metrics(id: u32, mut words: [i32]) -> u32 = "bs_window_metrics"
     fn fullscreen(id: u32, enabled: u32) -> u32 = "bs_window_fullscreen"
     fn hide_cursor(id: u32, hidden: u32) -> u32 = "bs_window_hide_cursor"
@@ -107,4 +110,51 @@ pub fn poll_any() -> Option<Routed> needs { Host } {
         return .Some { value: Routed { owner: words[5].to_u32(), event: event } }
     }
     .None
+}
+
+/// Text is transient and never enters a BSIR recording.
+pub fn text_input(handle: Handle, enabled: bool) -> bool needs { Host } {
+    Host.text(handle.id, if enabled { 1u32 } else { 0u32 }) == 1u32
+}
+
+/// After NeedBytes a bounded caller may discard the pending text for this window.
+pub fn discard_text(handle: Handle) -> bool needs { Host } {
+    Host.discard_text(handle.id) == 1u32
+}
+
+pub enum Entry {
+    Physical { item: Routed }
+    Commit { size: i32 }
+    Preedit { size: i32, start: i32, length: i32 }
+    NeedBytes { size: i32 }
+    Unavailable
+}
+
+pub struct Message {
+    priv owner: u32
+    t_ns: u64
+    entry: Entry
+}
+
+pub fn addressed_to(message: Message, handle: Handle) -> bool { message.owner == handle.id }
+
+/// Drain this instead of poll_any if any window accepts text. NeedBytes leaves
+/// the same event at the head of the queue. The caller supplies UTF-8 storage.
+pub fn poll_entry(mut bytes: [u8]) -> Option<Message> needs { Host } {
+    let words: [i32; 7] = [0; 7]
+    let stamp = Host.poll_entry(mut words, mut bytes)
+    if stamp == 0u64 { return .None }
+    let owner = words[5].to_u32()
+    let device = words[3].to_u32().to_u64() | (words[4].to_u32().to_u64() << 32u64)
+    let entry: Entry = match words[0] {
+        20 => .Commit { size: words[6] }
+        21 => .Preedit { size: words[6], start: words[1], length: words[2] }
+        22 => .Unavailable
+        23 => .NeedBytes { size: words[6] }
+        _ => match input.decode(words[0], words[1], words[2], device, stamp - 1u64) {
+            .Some(event) => .Physical { item: Routed { owner: owner, event: event } }
+            .None => return .None
+        }
+    }
+    .Some { value: Message { owner: owner, t_ns: stamp - 1u64, entry: entry } }
 }
