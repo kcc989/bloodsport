@@ -1,5 +1,7 @@
 # Platform
 
+[Start a standalone Linux or Chromium app](../../examples/platform-runner/external/README.md#first-run) with a local binding, focus pause and optional export.
+
 [Check platform capabilities and reproduce the installed suite](../../examples/platform-only/contract/README.md#installed-suite).
 
 See [recoverable configuration](../../examples/platform-runner/settings/README.md) for caller-owned staging, validation and selected-file publication.

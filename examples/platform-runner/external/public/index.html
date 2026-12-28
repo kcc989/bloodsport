@@ -11,7 +11,7 @@ button,input::file-selector-button{border:0;border-radius:.4rem;padding:.6rem;ba
 button:disabled{opacity:.5}output{display:block;font:18px monospace;margin:1rem 0}
 </style>
 <h1>Pulse</h1>
-<p>Select pulse.cfg. Focus the strip and press the configured key. Leaving the strip pauses the beat and releases held input.</p>
+<p>Select pulse.cfg, then press the displayed key twice (K by default). To remap, use a two-byte file like J6 for J at six beats per second. Leaving the strip pauses the beat. Export is optional.</p>
 <label>Config <input id="config" type="file" disabled></label>
 <canvas aria-label="Input strip" tabindex="0"></canvas>
 <output id="live">Choose a config</output>

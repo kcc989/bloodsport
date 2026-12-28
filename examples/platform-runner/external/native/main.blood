@@ -48,14 +48,23 @@ priv fn run(handle:platform_native.Handle,config:[u8],mut log:[u8]) -> u32
     0
 }
 
+// Both modes close the window before reporting results or touching the output.
+priv fn session(config:[u8],mut log:[u8]) -> u32 needs { platform_native.Host,std.sys.Clock } {
+    let .Some(handle) = platform_native.create(platform.WindowConfig {width:560,height:220}) else { return 0 }
+    let used = run(handle,config,mut log)
+    platform_native.close(move handle)
+    used
+}
+
 pub fn main() needs { std.sys.Env,std.sys.Stdio,std.sys.Clock } fails { Error,std.sys.IoError } {
     let args = std.os.args_bytes()
     if args.len()==1 && std.bytes.eq(args[0].view_of(),b"timing") { provide {platform_native.Host} { timing()? }; return }
-    if args.len()!=3 { fail Error.Usage }
+    let live = args.len()==2 && std.bytes.eq(args[0].view_of(),b"live")
+    if !live && args.len()!=3 { fail Error.Usage }
     let config = [0u8;2]
     let file = [0u8;8220]
     let replay = std.bytes.eq(args[0].view_of(),b"replay")
-    if !replay && !std.bytes.eq(args[0].view_of(),b"record") { fail Error.Usage }
+    if !live && !replay && !std.bytes.eq(args[0].view_of(),b"record") { fail Error.Usage }
     provide { platform_native.AssetFiles } {
         if load(args[1].view_of(),mut config)!=2 || pulse.key(config)<0 {
             std.sys.Stdio.write_err_bytes("Expected a relative config containing two bytes, e.g. K4.\n")?
@@ -76,6 +85,19 @@ pub fn main() needs { std.sys.Env,std.sys.Stdio,std.sys.Clock } fails { Error,st
             return
         }
     }
+    if live {
+        provide { platform_native.Host } {
+            let used = session(config,mut file[0..8208])
+            if used==0 {
+                std.sys.Stdio.write_err_bytes("Pulse session unavailable. Check the SDL display and keyboard.\n")?
+                fail Error.Window
+            }
+            let totals = [0u32;3]
+            if pulse.score(config,file[0..used.to_u64()],0,mut totals)!=1 { fail Error.InvalidSession }
+            std.sys.Stdio.write_out("Live ${totals[0]}/${totals[1]} · No recording saved\n")?
+        }
+        return
+    }
     provide { platform_native.SavePicker,platform_native.SaveOutput,platform_native.Host } {
         if !platform_native.export_routes().create_new {
             std.sys.Stdio.write_err_bytes("This host does not support create-only export.\n")?
@@ -85,12 +107,12 @@ pub fn main() needs { std.sys.Env,std.sys.Stdio,std.sys.Clock } fails { Error,st
             std.sys.Stdio.write_err_bytes("Choose a fresh absolute path in a writable directory with anonymous file support.\n")?
             fail Error.Destination
         }
-        let .Some(handle) = platform_native.create(platform.WindowConfig {width:560,height:220}) else {
+        let used = session(config,mut file[0..8208])
+        if used==0 {
             let discarded = platform_native.discard_output(move target)
+            std.sys.Stdio.write_err_bytes("Pulse session unavailable. Check the SDL display and keyboard.\n")?
             fail Error.Window
         }
-        let used = run(handle,config,mut file[0..8208])
-        platform_native.close(move handle)
         let n = pulse.finish(mut file,used).to_u64()
         if n==0 {
             let discarded = platform_native.discard_output(move target)

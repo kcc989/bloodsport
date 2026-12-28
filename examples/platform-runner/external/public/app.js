@@ -36,8 +36,8 @@ function render() {
   frame=requestAnimationFrame(render);
 }
 
-cfg.disabled=typeof FileReader!=="function";
-if (cfg.disabled) notice.textContent="Local file reads unavailable";
+cfg.disabled=!ctx || typeof FileReader!=="function";
+if (cfg.disabled) live.textContent=!ctx ? "Canvas 2D unavailable" : "Local file reads unavailable";
 cfg.onchange=async () => {
   if (!cfg.files.length) return;
   cfg.disabled=true;
@@ -50,9 +50,11 @@ cfg.onchange=async () => {
     return;
   }
   letter=String.fromCharCode(key+61);
-  notice.textContent="Recording "+letter+" at "+String.fromCharCode(selected.bytes[1])+" Hz";
+  const destination=routes.save_picker ? "Save as available" :
+    routes.download ? "Download available" : "In memory only";
+  notice.textContent=letter+" at "+String.fromCharCode(selected.bytes[1])+" Hz · "+destination;
   used=api.pulse_begin(log,8208);
-  host=attach(canvas,receive);
+  host=attach(canvas,receive,null,{keyCodes:["Key"+letter]});
   $("download").disabled=!routes.download;
   $("save").disabled=!routes.save_picker;
   replay.disabled=false;

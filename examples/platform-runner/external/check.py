@@ -31,12 +31,16 @@ def validate(data):
     assert [row[4] for row in rows if row[3] == 1] == [14, 14]
 
 
-def record(path, timing=False):
+def record(path, timing=False, live=False):
     x, xt = c.CDLL("libX11.so.6"), c.CDLL("libXtst.so.6")
     x.XOpenDisplay.restype = c.c_void_p
     display = c.c_void_p(x.XOpenDisplay(None))
     assert display
-    command = ["./pulse-app","timing"] if timing else ["./pulse-app","record","pulse.cfg",str(path.resolve())]
+    command = ["./pulse-app","record",config,str(path.resolve())]
+    if timing:
+        command = ["./pulse-app","timing"]
+    elif live:
+        command = ["./pulse-app","live",remap]
     app = sp.Popen(command,
                    env={**os.environ,"SDL_VIDEODRIVER":"x11"}, stdout=sp.PIPE, stderr=sp.PIPE)
 
@@ -85,6 +89,15 @@ def record(path, timing=False):
         window = wait("(?:Paused|Live)")
         focus(window)
         wait("Live · 0/0 · Beat [1-9]")
+        if live:
+            key(ord("k"))
+            key(ord("j"))
+            wait("Live · 1/1")
+            key(0xff1b)
+            stdout,stderr = app.communicate(timeout=5)
+            assert app.returncode==0 and b"Live 1/1" in stdout and b"No recording saved" in stdout,stderr
+            assert not path.exists()
+            return
         key(ord("j"))
         key(ord("k"),(1,))
         wait("Live · 1/0")
@@ -109,7 +122,7 @@ def record(path, timing=False):
 
 
 def replay(path, valid=True):
-    run = sp.run(["./pulse-app","replay","pulse.cfg",str(path)],capture_output=True,timeout=5)
+    run = sp.run(["./pulse-app","replay",config,str(path)],capture_output=True,timeout=5)
     for schedule in ("exact", "10ms"):
         headless = sp.run(["./pulse-replay","K4",schedule], input=path.read_bytes(),
                           capture_output=True,timeout=5)
@@ -126,6 +139,17 @@ def replay(path, valid=True):
 with tempfile.TemporaryDirectory(dir=".") as tmp:
     folder = Path(tmp).resolve().relative_to(Path.cwd())
     native, web = folder/"native.bsic", folder/"web.bsic"
+    # Keep the developer's pulse.cfg independent of the conformance fixtures.
+    config,remap = folder/"default.cfg",folder/"remap.cfg"
+    config.write_bytes(b"K4")
+    remap.write_bytes(b"J6")
+    for mode, message in [(["live",config],b"SDL display"),
+                          (["live","../pulse.cfg"],b"relative config"),
+                          (["record",config,"relative.bsic"],b"absolute path")]:
+        bad = sp.run(["./pulse-app",*mode],timeout=5,capture_output=True,
+                     env={**os.environ,"SDL_VIDEODRIVER":"missing-driver"})
+        assert bad.returncode and message in bad.stderr,bad
+    record(native,live=True)
     trace=record(native,timing=True)
     record(native)
     replay(native)
@@ -148,7 +172,7 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         page.wait_for_function("!document.querySelector('#config').disabled")
         page.set_input_files("#config", {"name":"bad","mimeType":"text/plain","buffer":b"K40"})
         page.get_by_text("Expected one uppercase",exact=False).wait_for()
-        page.set_input_files("#config","pulse.cfg")
+        page.set_input_files("#config",config)
         page.get_by_text(re.compile(r"K · Live · 0/0 · Beat [1-9]")).wait_for()
         page.keyboard.press("j")
         page.keyboard.down("k")
@@ -189,11 +213,25 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         page.add_init_script("Object.defineProperty(window,'showSaveFilePicker',{value:undefined})")
         page.reload()
         page.wait_for_function("!document.querySelector('#config').disabled")
-        page.set_input_files("#config","pulse.cfg")
+        page.set_input_files("#config",config)
         page.wait_for_function("!document.querySelector('#download').disabled")
         assert page.is_disabled("#save")
         page.click("#stop")
         verify_timing(page,trace)
+        page.add_init_script("URL.createObjectURL=undefined")
+        page.reload()
+        page.wait_for_function("!document.querySelector('#config').disabled")
+        page.set_input_files("#config",remap)
+        page.get_by_text("In memory only",exact=False).wait_for()
+        assert page.is_disabled("#save") and page.is_disabled("#download")
+        page.keyboard.press("k")
+        page.keyboard.press("j")
+        page.get_by_text("J · Live · 1/1",exact=False).wait_for()
+        page.click("#stop")
+        page.add_init_script("window.FileReader=undefined")
+        page.reload()
+        page.get_by_text("Local file reads unavailable").wait_for()
+        assert page.is_disabled("#config")
         assert not errors,errors
         browser.close()
         server.shutdown()
