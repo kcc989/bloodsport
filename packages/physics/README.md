@@ -283,6 +283,9 @@ are unwanted. This API does not add custom collision response to Rapier.
   Ordering is by substep, then the two creation orders, then Rapier emission
   order for repeated transitions of one pair. Removing a touching body
   emits its end event on the next step with the old, now invalid handle.
+  Saving between removal and that step preserves creation order and gives
+  all removed colliders of one body the same invalid owner in the copy.
+  Detached children of a surviving body use its new live handle.
 - `transition.key()` is an ordered pair of collider slot/generation tokens.
   It survives removal of both bodies and exact restores within a simulation
   lineage. It identifies the pair, so a later recontact uses the same key.
