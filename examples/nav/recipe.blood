@@ -3,7 +3,9 @@ namespace nav_demo
 /// Produce public BSN1 bytes for the browser parity fixture.
 @export("bs_nav_recipe")
 pub fn recipe(blocked: u32, mut bytes: [u8]) -> u32 needs { bloodsport.nav.Detour } {
-    if blocked == 2 { return layered(mut bytes) }
+    if blocked == 2 { return layered(45.0,mut bytes) }
+    if blocked == 3 { return layered(13.0,mut bytes) }
+    if blocked == 4 { return layered(15.0,mut bytes) }
     let xyz: Vec<f32> = [
         0.0,0.0,0.0, 0.0,0.0,4.0, 14.0,0.0,4.0, 14.0,0.0,0.0,
         18.0,0.0,0.0, 18.0,0.0,4.0, 24.0,0.0,4.0, 24.0,0.0,0.0,
@@ -29,7 +31,7 @@ pub fn recipe(blocked: u32, mut bytes: [u8]) -> u32 needs { bloodsport.nav.Detou
     saved.len().to_u32()
 }
 
-priv fn layered(mut bytes: [u8]) -> u32 needs { bloodsport.nav.Detour } {
+priv fn layered(slope: f32,mut bytes: [u8]) -> u32 needs { bloodsport.nav.Detour } {
     // Three contiguous floor strips, an alternate path behind them,
     // and an overlapping elevated ramp that rises four units.
     let xyz: Vec<f32> = [
@@ -44,7 +46,7 @@ priv fn layered(mut bytes: [u8]) -> u32 needs { bloodsport.nav.Detour } {
     let ramp = bloodsport.nav.Surface { area: 2, flags: 4 }
     let tags: Vec<bloodsport.nav.Surface> = [ground,ground,mud,mud,ground,ground,ground,ground,ramp,ramp]
     let links: Vec<bloodsport.nav.Link> = []
-    let .Some(mesh) = bloodsport.nav.bake_surfaces(bloodsport.nav.Bake {}, xyz, tris, links, tags) else { return 0 }
+    let .Some(mesh) = bloodsport.nav.bake_surfaces(bloodsport.nav.Bake {slope}, xyz, tris, links, tags) else { return 0 }
     defer { let _ = mesh.close() }
     let .Some(saved) = mesh.snapshot() else { return 0 }
     if bytes.len() < saved.len() { return 0 }
@@ -58,4 +60,25 @@ pub fn native_lines(bytes: [u8], mask: u16, mut lines: [bloodsport.nav.DebugLine
     defer { let _ = mesh.close() }
     let .Found(n) = mesh.debug(bloodsport.nav.Filter { include_flags:mask },mut lines) else { return -2 }
     n.to_i32()
+}
+
+/// Sample both storeys at identical XZ, including the tile seam at X=8.
+@export("bs_nav_profile")
+pub fn profile(bytes: [u8], mut heights: [f32]) -> bool needs { bloodsport.nav.Detour } {
+    if heights.len()!=98 { return false }
+    let .Some(mesh)=bloodsport.nav.restore(bytes) else { return false }
+    defer { let _=mesh.close() }
+    let out=Vec.filled(1,bloodsport.nav.Position {x:0.0,y:0.0,z:0.0})
+    for i in 0..49 {
+        let x=2.0+i.to_f32()*0.25
+        for level in 0..2 {
+            let filter=bloodsport.nav.Filter {include_flags:if level==0 {3} else {4},radius:0.5}
+            let point=bloodsport.nav.Position {x,y:if level==0 {0.0} else {5.0+0.25*x},z:4.0}
+            let hit=mesh.nearest(filter,point,mut out)
+            if hit is .Found(1) { heights[i*2+level]=out[0].y }
+            else if hit is .Unreachable { heights[i*2+level]=-1.0 }
+            else { return false }
+        }
+    }
+    true
 }

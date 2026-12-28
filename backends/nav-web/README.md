@@ -189,6 +189,20 @@ Chromium 156 verified four area corners across a strip, a detour at cost
 termination on the lower floor. The 16,384-node query budget allows four
 entry states for each of the 4,096 polygons admitted by recipe loading.
 
+The portable demo also tests slope filtering on the same authored ramp
+(rise 4 over run 16, about 14.04°). Run `examples/nav-web/portable.sh`.
+The native Blood demo emits BSN2 recipes with limits of 13° and 15°,
+then restores each and samples the floor and ramp at 49 XZ locations
+spaced 0.25 units apart, including the seam at X=8. The lower floor
+remains walkable in both cases. At 13° no upper projection succeeds.
+At 15° every upper height must be within two height cells of the plane.
+
+Chromium rebuilds in order 13°, 15°, 13° through a single recipe cache.
+Each change must rerasterize every tile. All 294 queries matched the
+native hit status and projected heights within 0.0001 units in Chromium
+156. This exercises a tagged inclined plane above a floor. Use your own
+geometry to check steps, winding, clearance and agent dimensions.
+
 ### Debug overlays and the Crossings viewer
 
 Mesh.debug writes the native 32-byte DebugLine layout, six XYZ floats

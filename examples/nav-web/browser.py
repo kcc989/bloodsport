@@ -37,15 +37,30 @@ def serve(route):
 
 recipes = []
 reference = []
+profiles = []
 if library := os.environ.get("BS_NAV_RECIPE_LIB"):
     build = c.CDLL(library).bs_nav_recipe
     build.argtypes = [c.c_uint32, c.POINTER(c.c_uint8), c.c_size_t]
     build.restype = c.c_uint32
     buf = (c.c_uint8 * 512)()
-    for blocked in (0, 1, 2):
+    for blocked in range(5):
         size = build(blocked, buf, len(buf))
-        assert size == (232, 256, 376)[blocked]
+        assert size == (232, 256, 376, 376, 376)[blocked]
         recipes.append(buf[:size])
+        if blocked in (3,4):
+            sample = c.CDLL(library).bs_nav_profile
+            sample.argtypes = [c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
+            sample.restype = c.c_bool
+            heights = (c.c_float*98)()
+            assert sample(buf,size,heights,len(heights))
+            for i in range(49):
+                assert 0 <= heights[i*2] <= .25
+                upper = heights[i*2+1]
+                if blocked == 3:
+                    assert upper == -1
+                else:
+                    assert abs(upper-(5.5+i/16)) <= .25
+            profiles.append(list(heights))
         lines = c.CDLL(library).bs_nav_lines
         lines.argtypes = [c.c_void_p,c.c_size_t,c.c_uint16,c.c_void_p,c.c_size_t]
         output = (c.c_uint32*(1024*8))()
@@ -59,5 +74,5 @@ with sync_playwright() as runner:
     page = browser.new_page()
     page.route("**/*", serve)
     page.goto("https://nav.test/")
-    print(browser.version, page.evaluate("async r => (await import('./proof.mjs')).test(...r)", [recipes,reference]))
+    print(browser.version, page.evaluate("async r => (await import('./proof.mjs')).test(...r)", [recipes,reference,profiles]))
     browser.close()
