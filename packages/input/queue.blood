@@ -1,0 +1,63 @@
+namespace input
+
+/// One FIFO per clock domain. Keep the same caller-owned storage for its lifetime.
+pub struct Queue {
+    priv head: u64 = 0u64
+    priv used: u64 = 0u64
+    priv capacity: u64 = 0u64
+    priv latest: u64 = 0u64
+    priv peak: u64 = 0u64
+}
+
+@derive(Copy, Eq)
+pub enum Push { Accepted, Full, OutOfOrder, InvalidStorage }
+
+pub fn pending(queue: Queue) -> u64 { queue.used }
+pub fn high_water(queue: Queue) -> u64 { queue.peak }
+
+/// A rejected push never overwrites or coalesces an earlier event.
+pub fn enqueue(mut queue: Queue, mut slots: [Event], event: Event) -> Push {
+    if slots.len() == 0 || (queue.capacity != 0 && queue.capacity != slots.len()) { return .InvalidStorage }
+    if event.t_ns < queue.latest { return .OutOfOrder }
+    if queue.used == slots.len() { return .Full }
+    queue.capacity = slots.len()
+    slots[(queue.head + queue.used) % queue.capacity] = event
+    queue.latest = event.t_ns
+    queue.used += 1u64
+    if queue.used > queue.peak { queue.peak = queue.used }
+    .Accepted
+}
+
+/// Leave future events queued. Equal timestamps retain insertion order.
+pub fn pop_due(mut queue: Queue, slots: [Event], now_ns: u64) -> Option<Event> {
+    if queue.used == 0 || queue.capacity != slots.len() { return .None }
+    let event = slots[queue.head]
+    if event.t_ns > now_ns { return .None }
+    queue.head = (queue.head + 1u64) % queue.capacity
+    queue.used -= 1u64
+    .Some(event)
+}
+
+test "wrap, backpressure, tied delivery, clock order and changed capacity" {
+    let queue = Queue {}
+    let e = Event { kind: .Down, a: 4, t_ns: 7u64 }
+    let slots: [Event; 2] = [e; 2]
+    assert enqueue(mut queue, mut slots[0..0], e) is .InvalidStorage
+    assert enqueue(mut queue, mut slots, e) is .Accepted
+    let up = Event { kind: .Up, a: 4, t_ns: 7u64 }
+    assert enqueue(mut queue, mut slots, up) is .Accepted
+    assert enqueue(mut queue, mut slots, e) is .Full
+    assert pop_due(mut queue, slots, 6u64) is .None
+    assert pop_due(mut queue, slots[0..1], 7u64) is .None
+    assert pending(queue) == 2u64
+    if pop_due(mut queue, slots, 7u64) is .Some(first) {
+        assert first.kind is .Down
+    } else { assert false }
+    assert enqueue(mut queue, mut slots, e) is .Accepted
+    if pop_due(mut queue, slots, 7u64) is .Some(second) {
+        assert second.kind is .Up
+    } else { assert false }
+    assert pop_due(mut queue, slots, 7u64) is .Some
+    assert enqueue(mut queue, mut slots, Event { kind: .Blur, t_ns: 1u64 }) is .OutOfOrder
+    assert pending(queue) == 0u64 && high_water(queue) == 2u64
+}

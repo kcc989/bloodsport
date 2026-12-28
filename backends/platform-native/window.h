@@ -21,3 +21,4 @@ uint32_t bs_window_text(uint32_t id, uint32_t enable);
 uint64_t bs_window_poll_entry(int32_t *words, size_t count, uint8_t *bytes, size_t capacity);
 uint32_t bs_window_discard_text(uint32_t id);
 uint32_t bs_window_suspended(uint32_t id);
+int32_t bs_window_monitor(uint32_t id, int32_t index, int32_t *words, size_t count);

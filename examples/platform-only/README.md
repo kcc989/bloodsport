@@ -357,3 +357,38 @@ clang -std=c23 -Wall -Werror -Ibackends/platform-native -Ibackends/gfx-wgpu \
 LD_LIBRARY_PATH="$WGPU_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
   SDL_VIDEODRIVER=x11 xvfb-run -a target/present
 ```
+
+## Monitor queries, event buffers and delivery delay
+
+Use `platform_native.monitor(handle, -1)` for the current display. Query a
+specific SDL monitor by its zero-based index. Read the count again after
+a display change. The snapshot includes the current mode and usable desktop
+dimensions. Zero usable dimensions or refresh rate mean unavailable.
+`host.monitor()` on the browser returns a status and seven words for
+`platform.monitor_result` (index, count, width, height, refresh rate, usable
+width and height). The baseline Screen API reports index −1 and count zero.
+Only the current screen is available. Requesting another screen returns
+Unsupported without prompting. Results are Available (1), Unsupported (0),
+InvalidIndex (−2) or Failed (−1). Both examples continue without a display
+snapshot if a query fails.
+
+To defer delivery, allocate an `input.Queue {}` and a nonempty Event array.
+Pass the same storage to `input.enqueue(mut queue, mut slots, event)` and
+`input.pop_due(mut queue, slots, now_ns)` throughout the queue lifetime.
+Full rejects the push without changing stored events. Drain before retrying
+or handle backpressure explicitly. InvalidStorage rejects a change of length.
+Keep events in one clock domain. OutOfOrder rejects earlier timestamps even
+after a drain. Use a fresh queue to rewind. Read pending and high_water for
+the current and peak lengths.
+
+For delivery timing, pass a zeroed u32 histogram to platform.observe_delay
+and query platform.delay_ms with a percentile from 1 to 100. Bins span
+one millisecond and the last catches larger values. The probes use 251 bins
+and report the lower bound of the nearest-rank p95 bin. A future timestamp,
+invalid storage or saturated bin rejects the observation. Native timing
+runs from SDL's event timestamp to Blood dispatch. Browser timing runs from
+the DOM handler to the application frame. Both include scheduling delays
+and initial events. They exclude rendering, display scanout and physical
+device lag. A software smoke run including fullscreen switches reported
+105 ms in Xvfb and 14 ms at the last Chromium status sample. These short,
+different workloads cannot establish a hardware latency budget.

@@ -1,6 +1,7 @@
 namespace platform_native
 
 pub extern service Host {
+    fn monitor(id: u32, index: i32, mut words: [i32]) -> i32 = "bs_window_monitor"
     fn discard_text(id: u32) -> u32 = "bs_window_discard_text"
     fn text(id: u32, enabled: u32) -> u32 = "bs_window_text"
     fn poll_entry(mut words: [i32], mut bytes: [u8]) -> u64 = "bs_window_poll_entry"
@@ -163,4 +164,11 @@ pub fn poll_entry(mut bytes: [u8]) -> Option<Message> needs { Host } {
         }
     }
     .Some { value: Message { owner: owner, t_ns: stamp - 1u64, entry: entry } }
+}
+
+/// Use -1 for the display containing the window.
+pub fn monitor(handle: Handle, index: i32) -> platform.MonitorResult needs { Host } {
+    let words: [i32; 7] = [0; 7]
+    let status = Host.monitor(handle.id, index, mut words)
+    platform.monitor_result(status, words)
 }

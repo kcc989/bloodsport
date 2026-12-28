@@ -1,0 +1,43 @@
+namespace platform
+
+/// Dimensions use host display coordinates. Browser displays have no public
+/// enumeration index, count or refresh rate in the baseline Screen API.
+@derive(Copy)
+pub struct Monitor {
+    display: Display
+    usable_width: i32
+    usable_height: i32
+}
+
+pub enum MonitorResult {
+    Available { monitor: Monitor }
+    Unsupported
+    InvalidIndex
+    Failed
+}
+
+pub fn monitor_result(status: i32, words: [i32]) -> MonitorResult {
+    if status == 0 { return .Unsupported }
+    if status == -2 { return .InvalidIndex }
+    if status != 1 || words.len() != 7 { return .Failed }
+    if words[0] < -1 || words[0] >= words[1] || words[1] < 0 ||
+        (words[0] == -1 && words[1] != 0) || words[2] <= 0 || words[3] <= 0 ||
+        words[4] < 0 || words[5] < 0 || words[6] < 0 { return .Failed }
+    .Available { monitor: Monitor {
+        display: Display { index: words[0], count: words[1], width: words[2],
+            height: words[3], refresh_hz: words[4] }
+        usable_width: words[5], usable_height: words[6]
+    } }
+}
+
+test "unknown browser display enumeration and capability errors are explicit" {
+    let words: [i32; 7] = [-1, 0, 1280, 720, 0, 1280, 680]
+    assert monitor_result(1, words) is .Available
+    assert monitor_result(0, words) is .Unsupported
+    assert monitor_result(-2, words) is .InvalidIndex
+    assert monitor_result(1, words[0..6]) is .Failed
+    words[0] = 0
+    assert monitor_result(1, words) is .Failed
+    words[1] = 1
+    assert monitor_result(1, words) is .Available
+}

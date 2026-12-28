@@ -100,3 +100,14 @@ test "web action state coalesces overlapping holds" {
     assert map_keys(44, 13, 14, 3, 4, 0, 0u64) == 32
     assert map_keys(44, 13, 14, 8, 4, 0, 0u64) == -1
 }
+
+@export("bs_web_delay")
+pub fn observe_delay(mut bins: [u32], stamp: u64, now: u64) -> i32 {
+    if platform.observe_delay(mut bins, stamp, now) { 1 } else { 0 }
+}
+
+@export("bs_web_percentile_ms")
+pub fn percentile_ms(bins: [u32], rank: u32) -> i32 {
+    if platform.delay_ms(bins, rank) is .Some(ms) { return ms.to_i32() }
+    -1
+}

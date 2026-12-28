@@ -21,6 +21,13 @@ int main(void) {
     assert(!bs_window_metrics(id, snapshot, 11));
     assert(!bs_window_metrics(id, NULL, 12));
     assert(bs_window_metrics(id, snapshot, 12));
+    int32_t monitor[7];
+    assert(bs_window_monitor(id, -1, monitor, 7) == 1);
+    assert(monitor[0] == snapshot[0] && monitor[1] == snapshot[1]);
+    assert(bs_window_monitor(id, monitor[0], monitor, 7) == 1);
+    assert(bs_window_monitor(id, monitor[1], monitor, 7) == -2);
+    assert(bs_window_monitor(id, -2, monitor, 7) == -2);
+    assert(bs_window_monitor(id, 0, monitor, 6) == -1);
     assert(snapshot[0] >= 0 && snapshot[0] < snapshot[1]);
     assert(snapshot[5] == 320 && snapshot[6] == 240);
     assert(bs_window_hide_cursor(id, 1));
@@ -46,6 +53,7 @@ int main(void) {
     assert(drain(id, 18, 0, 0) == 1);
     bs_window_close(id);
     assert(!bs_window_devices(id));
+    assert(bs_window_monitor(id, -1, monitor, 7) == -1);
     assert(!bs_window_metrics(id, snapshot, 12));
     assert(!bs_window_hide_cursor(id, 1));
     assert(!bs_window_fullscreen(id, 1));
