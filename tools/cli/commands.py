@@ -306,10 +306,7 @@ def dispatch(args, parser):
         if args.sweep:
             import sweep
             return sweep.run(args)
-        if args.private_traces:
-            raise ValueError("--private-traces requires --sweep")
-        import record
-        sys.exit(record.run(args, BUILTINS))
+        raise ValueError("start this command through tools/cli/bloodsport")
     if args.command == "reduce":
         if args.group_budget is not None and args.batch_limit is None:
             raise ValueError("--group-budget requires --batch-limit")

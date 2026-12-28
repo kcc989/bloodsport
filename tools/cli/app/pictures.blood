@@ -23,6 +23,27 @@ priv fn read_picture(path: str, receipt: str) -> Picture needs { std.sys.Fs } fa
     decode_png(content.view_of())?
 }
 
+/// Checks the size and the checksums of a PNG picture without decoding its pixels.
+priv fn check_png(source: [u8]) fails { Problem } {
+    let broken = "damaged PNG picture"
+    let mark: Vec<u8> = [0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n']
+    if source.len() < 33 || source[0..8] != mark[0..8] { fail problem("expected a PNG picture") }
+    let width = std.bytes.load_u32_be(source, 16).to_u64()
+    let height = std.bytes.load_u32_be(source, 20).to_u64()
+    if width < 1 || height < 1 || width * height > MAX_PICTURE_PIXELS { fail problem("oversized PNG") }
+    let at: u64 = 8
+    while at + 12 <= source.len() {
+        let size = std.bytes.load_u32_be(source, at).to_u64()
+        if size > source.len() - at - 12 { fail problem(broken) }
+        let body = source[(at + 4)..(at + 8 + size)]
+        if std.hash.crc32(body) != std.bytes.load_u32_be(source, at + 8 + size) { fail problem(broken) }
+        let last = body[0] == 'I' && body[1] == 'E' && body[2] == 'N' && body[3] == 'D'
+        if last { return }
+        at += size + 12
+    }
+    fail problem(broken)
+}
+
 /// Decodes a still picture without interlace: eight bits for each channel, or gray with fewer bits.
 priv fn decode_png(source: [u8]) -> Picture fails { Problem } {
     let broken = "damaged PNG picture"

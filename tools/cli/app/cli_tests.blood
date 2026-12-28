@@ -131,13 +131,13 @@ test "Python keeps the forms that did not move" {
             "diagnose /traced /hosts --select s --inputs i --output o",
             "audit --project /traced --output o --seed 1 --seed 2", "audit --project /traced --output o --backend web",
             "reduce --bundle f --adapter a --output o", "schema inputs --project /web", "sample --adapter a --backend b --inputs i --output o",
-            "compare a b --edge-tolerance 5", "capture --renderer r --inputs i --output o", "capture --backend b --output o", "capture --output o",
+            "compare a b --edge-tolerance 5", "capture --renderer r --inputs i --output o", "record --adapter a --suite s --output o", "capture --backend b --output o", "capture --output o",
             "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /new.json --object o", "replay /tuned.json --allow-tuning", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
             "api --guide", "new app --kit k", "new app --template physics", "describe",
             "test --project /web", "test --isolated --project /web", "doctor --project /web", "seek --project /web --objective o --output r", "diagnose /hosts /hosts --select s --inputs i --output o", "bench --project /web", "run --project /web",
-            "reduce --sweeps a b --adapter x --output o", "compare --sweeps a b c d", "audit --project /web --output o", "audit --project /traced --output o --runtime",
+            "reduce --sweeps a b --adapter x --output o", "compare --sweeps a b c d", "record --adapter a --suite s --output o --allow-tuning --sweep p", "audit --project /web --output o", "audit --project /traced --output o --runtime",
             "build --project /web --output o", "inspect /web --timeline",
         ] { assert route(line.split(" ")) == PYTHON }
     }
@@ -650,4 +650,71 @@ test "a mask hides changes and a capture must match its digests" {
         save_new_in("/bad", "manifest.json", wrong.encode())?
         assert (try { read_manifest("/bad")?.digest } catch { why => why.message.clone() }) == "invalid capture metadata"
     }
+}
+
+priv fn meter_suite() -> std.json.Value fails { Problem } {
+    parse(r#"{"name":"meter","record_pipeline":["fast"],"record_sequence":{"30":["reset","up"]},"record_actions":{
+        "reset":[{"stream":"level","values":[0]}],"up":[{"stream":"level","within":[0,9]}],"full":[{"stream":"level","values":[9]}]},
+        "trace_schema":{"id":"meter.v1","streams":{"level":{"kind":"event","type":"integer","per_tick":true}},
+        "objects":{"meter":["level"]},"presets":{"full":{"stream":"level","value":9}}}}"#)?
+}
+
+priv fn meter_options() -> RecordOptions {
+    RecordOptions {
+        adapter: "", suite: "", output: "", name: "session", breakpoint: .None, fps: .None, frames: .None, require_cadence: false,
+        pipeline: .None, offline: false, inputs: .None, allow_tuning: false,
+    }
+}
+
+priv fn session_refusal(config: std.json.Value, options: RecordOptions) -> str needs { std.sys.Fs } {
+    try {
+        let _ = open_session(config, options)?
+        ""
+    } catch { why => why.message.clone() }
+}
+
+test "a recording has a registered sequence or takes requests" {
+    provide { std.sys.MemFs } {
+        let config = meter_suite()?
+        let options = meter_options()
+        let session = open_session(config, options)?
+        assert session.sequence.is_empty() && session.depth == 1
+        let order = order_of(session, parse(r#"{"input":"up","expect":[{"stream":"level","values":[1]}]}"#)?)?
+        assert order.action == "up" && order.expect.len() == 1 && order.confirm == 0
+        assert (try { order_of(session, parse(r#"{"input":"full"}"#)?)?.action } catch { why => why.message.clone() })
+            == "use an explicit tune operation for presets"
+
+        options.frames = .Some(3)
+        assert session_refusal(config, options) == "use --fps with --frames 1..64 or --inputs"
+        options.fps = .Some(60)
+        assert session_refusal(config, options) == "no registered sequence for this rate"
+        options.fps = .Some(30)
+        assert open_session(config, options)?.sequence == ["reset", "up", "up"]
+        options.pipeline = .Some(3)
+        assert open_session(config, options)?.depth == 3
+        options.breakpoint = .Some(r#"{"stream":"level","values":[1]}"#)
+        assert session_refusal(config, options) == "breakpoints need single input delivery"
+    }
+}
+
+test "a player response is one line of limited size" {
+    let link = Link {}
+    link.pending.push_str("{}\n[1")
+    assert take_reply(mut link)? == Option.Some("{}")
+    assert take_reply(mut link)? is .None
+    link.pending.push_str("]\n")
+    assert take_reply(mut link)? == Option.Some("[1]") && link.pending.len() == 0
+    for _ in 0..MAX_REPLY { link.pending.push_str(" ") }
+    assert (try { take_reply(mut link)? ?? "" } catch { why => why.message.clone() }) == "expected one player response up to 256 KiB"
+}
+
+test "a damaged picture is refused before it is recorded" {
+    let picture = encode_png(20, 20, true, half_white())
+    check_png(picture.view_of())?
+    let bytes = picture.view_of().to_vec()
+    bytes[45] = bytes[45] ^ 1
+    assert (try {
+        check_png(bytes)?
+        ""
+    } catch { why => why.message.clone() }) == "damaged PNG picture"
 }

@@ -56,17 +56,6 @@ def verify(trace):
     return registration(schema)
 
 
-def snapshot(trace, label, index):
-    view = history(trace, label)
-    if type(index) is not int or not 0 <= index < len(view["rows"]):
-        raise ValueError("expected a recorded tick")
-    result = dict(view["rows"][index])
-    result.pop("frame_sha256")
-    if result["generation"] is None:
-        result.pop("generation")
-    return result
-
-
 def project(trace, label, index, names):
     schema = trace["trace_schema"]
     row = trace["ticks"][index]
@@ -164,12 +153,3 @@ def difference(view, before, after, component=None, properties=None, generation=
 
     return dict(object=a["object"], component=component, properties=properties, identity=status,
                 before=endpoint(a), after=endpoint(b), changes=changes, schema_sha256=a["schema_sha256"])
-
-
-def compare_frames(trace, directory, name, before, after, component=None, properties=None, generation=None):
-    import film
-    result = difference(history(trace, name), before, after, component, properties, generation)
-    for endpoint in (result["before"], result["after"]):
-        image = film.decode(directory / f"{endpoint['tick']:04d}.png", endpoint["frame_sha256"])
-        endpoint["rgba_sha256"] = hashlib.sha256(image.tobytes()).hexdigest()
-    return result
