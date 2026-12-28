@@ -67,9 +67,17 @@ pub fn crowd_encode(runners: [Runner]) -> u32 {
     }
 }
 
+// Export IDs explicitly. The host does not depend on Runner layout.
+@export("crowd_ids")
+pub fn crowd_ids(runners: [Runner], mut ids: [u32]) -> u32 {
+    if runners.len != 50 || ids.len != 50 || runners[0].world == 0 { return 0 }
+    for i in 0..50 { ids[i] = runners[i].body }
+    runners[0].world
+}
+
 @export("crowd_read")
 pub fn crowd_read(mut runners: [Runner], tick: u32, mut travel: [f32], mode: u32) -> u32 {
-    if runners.len != 50 || travel.len < 50 || tick > 1200 || mode > 1 { return 0 }
+    if runners.len != 50 || travel.len < 50 || tick > 1200 || mode > 2 || (mode == 2 && travel.len != 200) { return 0 }
     provide { physics.Solver } {
         let w = runners[0].world
         if w == 0 { return 0 }
@@ -83,7 +91,13 @@ pub fn crowd_read(mut runners: [Runner], tick: u32, mut travel: [f32], mode: u32
             let x = 0.0f32
             let y = 0.0f32
             let z = 0.0f32
-            if mode == 1 {
+            if mode == 2 {
+                // The first 50 floats return travel. The remaining 150 are
+                // a synchronous host copy of body positions in runner order.
+                x = travel[50+3*i]
+                y = travel[51+3*i]
+                z = travel[52+3*i]
+            } else if mode == 1 {
                 let p = physics.Solver.sample(w,i.to_u32(),1)
                 let yz = physics.Solver.sample(w,i.to_u32(),2)
                 if (p & 0xffffffffu64).to_u32() != body { return 0 }

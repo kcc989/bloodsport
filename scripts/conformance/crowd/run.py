@@ -17,7 +17,7 @@ from playwright.sync_api import sync_playwright
 
 
 PROFILES = json.loads(Path(__file__).with_name("profiles.json").read_text())
-CALLS = {"scalar": 201, "spatial": 152}
+CALLS = {"scalar": 201, "spatial": 152, "bulk": 52}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -117,19 +117,22 @@ def run(folder, frames, apple, output, quality, mode):
 
 def compare(folder, frames, apple, output, quality):
     output.mkdir()
-    scalar, spatial = (run(folder, frames, apple, output / mode, quality, mode) for mode in CALLS)
-    for key in ("adapter", "browser", "build", "warmup", "count", "quality"):
-        require(scalar[key] == spatial[key], "inconsistent " + key)
-    def pair(name):
-        return [(output / mode / name).read_bytes() for mode in CALLS]
-    a, b = pair("state.bin")
-    require(a == b, "different final solver state")
-    for name in ("start.png", "end.png"):
-        left, right = (Image.open(io.BytesIO(data)).convert("RGBA") for data in pair(name))
-        require(left.tobytes() == right.tobytes(), "different pixels in " + name)
+    reports = {mode: run(folder, frames, apple, output / mode, quality, mode) for mode in CALLS}
+    scalar = reports["scalar"]
+    save = (output / "scalar/state.bin").read_bytes()
+    for mode, other in reports.items():
+        if mode == "scalar":
+            continue
+        for key in ("adapter", "browser", "build", "warmup", "count", "quality"):
+            require(scalar[key] == other[key], "inconsistent " + key)
+        require(save == (output / mode / "state.bin").read_bytes(), "different final solver state")
+        for name in ("start.png", "end.png"):
+            with Image.open(output / "scalar" / name) as left, Image.open(output / mode / name) as right:
+                require(left.convert("RGBA").tobytes() == right.convert("RGBA").tobytes(),
+                        "different pixels in " + name)
     result = {key: scalar[key] for key in ("build", "adapter", "browser", "system", "quality",
               "count", "warmup", "changed_pixels", "state_sha256")}
-    result.update(state_bytes=len(a), scalar=scalar["summary"], spatial=spatial["summary"])
+    result.update(state_bytes=len(save), **{k: r["summary"] for k, r in reports.items()})
     (output / "comparison.json").write_text(json.dumps(result, indent=2) + "\n")
     print("Identical initial and final RGBA captures and final solver bytes", result["state_sha256"])
 

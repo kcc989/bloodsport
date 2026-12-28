@@ -52,8 +52,9 @@ def build(out):
     solver = out / "instrumented"
     shutil.copytree(kit / "backends/physics-rapier", solver)
     shutil.copy(here / "alloc.rs", solver / "src/crowd_alloc.rs")
+    shutil.copy(here / "positions.rs", solver / "src/crossing.rs")
     with (solver / "src/lib.rs").open("a") as f:
-        f.write("\nmod crowd_alloc;\n")
+        f.write("\nmod crowd_alloc; mod crossing;\n")
     target = Path(os.environ.get("CARGO_TARGET_DIR", out / "cargo")).resolve()
     run("cargo", "build", "--target", wasm, "--release", "--locked", "--target-dir", target, cwd=solver)
     shutil.copy(target / wasm / "release/bloodsport_rapier.wasm", web / "solver.wasm")
