@@ -61,21 +61,28 @@ def setup(page, recipes):
           return current;
         }
       });
-      const ptr=engine.alloc(1802),stats=engine.alloc(12);
+      const ptr=engine.alloc(1802),stats=engine.alloc(213),pairs=engine.alloc(400);
       const read=(p,n)=>[...new Float32Array(engine.api.memory.buffer,p,n)];
-      window.measure=([id,mode,shared])=>{
+      window.measure=([id,mode,shared,spans])=>{
         publication=0;
         cache=recipeCache();
         change=data[id];
-        current=engine.updateHeights(source,0,data[0],16);
+        current=engine.updateHeights(source,0,data[0],64);
         try{
+          if(spans){
+            if(spans.length!==400)throw Error("Expected 200 routes");
+            new Float32Array(engine.api.memory.buffer,pairs,400).set(spans);
+            if(!engine.api.lockgate_terrain_spans(current,0,0,0,0,mode,shared,pairs,400,ptr,1802,stats,213))
+              throw Error("Span replay failed");
+            return [read(ptr,1802),read(stats,213),publication];
+          }
           if(!engine.api.lockgate_terrain_profile(current,0,0,0,0,mode,shared,ptr,1802,stats,12))
             throw Error("Terrain run failed");
           return [read(ptr,1802),read(stats,12),publication];
         }finally{engine.api.lockgate_chunk_close(current);cache.clear()}
       };
       window.finish=()=>engine.close();
-    }""", [list(x) for x in recipes[:3]])
+    }""", [list(x) for x in recipes])
 
 
 def measure(page, recipes, shared, repeats):
