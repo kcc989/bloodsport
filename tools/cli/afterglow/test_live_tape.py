@@ -22,18 +22,19 @@ APP = None
 
 class Timing(unittest.TestCase):
     def test_epoch(self):
-        take = live.Take()
+        take = live.actions.Recorder(live.controls(live.DEFAULT))
         origin = 9_000_000_000_000
         for kind, key, delta in [(1,44,-200), (2,44,-100), (1,40,0), (1,40,50), (2,40,90),
                                  (1,44,16_666_667), (1,44,20_000_000), (1,40,100_000_000)]:
             take.event(kind, key, origin+delta)
-        self.assertEqual(take.events, [dict(tick=1, space=True), dict(tick=6, space=False)])
+        self.assertEqual(live.project(take.mapping, take.record())["events"],
+                         [dict(tick=1, space=True), dict(tick=6, space=False)])
         take.event(1,44,origin+200_000_000)
         self.assertEqual(len(take.events), 2)
         self.assertEqual(take.tick(origin+16_666_666), 0)
 
     def test_bounds(self):
-        take = live.Take()
+        take = live.actions.Recorder(live.controls(live.DEFAULT))
         take.event(1,40,100)
         take.event(2,40,101)
         take.event(1,44,2_000_000_100)
@@ -42,11 +43,27 @@ class Timing(unittest.TestCase):
         self.assertEqual(take.tick(take.stop), 120)
         for kind, code, stamp, error in [(4,0,200,"focus loss"), (2,44,201,"same-tick"),
                                          (2,44,99,"nonmonotonic"), (1,41,201,"cancelled")]:
-            sample = live.Take()
+            sample = live.actions.Recorder(live.controls(live.DEFAULT))
             sample.event(1,40,100)
             sample.event(1,44,200)
             with self.assertRaisesRegex(ValueError, error):
                 sample.event(kind, code, stamp)
+
+
+    def test_other_contract(self):
+        mapping = live.actions.Map("editor.2", {"select": "ArrowLeft", "drag": "ArrowUp"}, 30, 90)
+        take = live.actions.Recorder(mapping)
+        for event in [(1,40,0), (2,40,5), (1,80,100), (1,82,200), (1,40,100000000)]:
+            take.event(*event)
+        events = mapping.validate(take.record())
+        self.assertEqual([e["tick"] for e in events], [0, 0, 3, 3])
+        for invalid in (dict(schema="other"), dict(rate=True), dict(ticks=4097),
+                        dict(events=events*17), dict(events=[dict(events[0], action="secret")])):
+            with self.assertRaises(ValueError):
+                mapping.validate(dict(take.record(), **invalid))
+        for binding in ("KeyA", "Enter", "Escape", "ArrowUp"):
+            with self.assertRaises(ValueError):
+                live.controls({"mark": binding, "jump": "ArrowUp"})
 
 
 class Interaction(unittest.TestCase):
@@ -59,10 +76,18 @@ class Interaction(unittest.TestCase):
 
     def verify(self, host):
         meta = json.loads((self.result/"live.json").read_bytes())
-        self.assertEqual((meta["origin"], meta["transitions"]), (host, 2))
+        self.assertEqual((meta["origin"], meta["transitions"]), (host, 4))
         self.assertTrue(meta["verified_live_buffers"])
         tape = json.loads((self.result/"tape.json").read_bytes())
         first, last = tape["events"]
+        data = json.loads((self.result/"actions.json").read_bytes())
+        self.assertEqual([e["action"] for e in data["events"]], ["jump","jump","mark","mark"])
+        mark = data["events"][2]["tick"]
+        self.assertEqual(tape["frames"], [mark])
+        for side in ("native", "browser"):
+            self.assertTrue((self.result/f"{side}-{mark}.png").is_file())
+        for event in data["events"]:
+            self.assertEqual(event.keys(), {"tick", "action", "held"})
         self.assertEqual(tape.keys(), {"events", "frames", "format"})
         for row in tape["events"]:
             self.assertEqual(row.keys(), {"space", "tick"})
@@ -70,12 +95,28 @@ class Interaction(unittest.TestCase):
         self.assertTrue(0 < first["tick"] < last["tick"] <= meta["stop_tick"])
         self.assertEqual(meta["landing"], first["tick"]+32)
         replay = self.result.parent/"replay"
-        result = subprocess.run([sys.executable, HERE/"tape.py", APP, replay, "--replay", self.result],
+        result = subprocess.run([sys.executable, HERE/"live.py", APP, replay, "--replay", self.result],
                                 capture_output=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)["verified_replay"])
         for name in ("motion.bin", "impact.f32", "receipt.json"):
             self.assertEqual((self.result/name).read_bytes(), (replay/name).read_bytes())
+
+        original = (self.result/"actions.json").read_bytes()
+        data["events"][0]["tick"] += 1
+        (self.result/"actions.json").write_text(json.dumps(data))
+        invalid = replay.parent / "invalid"
+        proc = subprocess.run([sys.executable, HERE/"live.py", APP, invalid, "--replay", self.result],
+                              capture_output=True, timeout=15)
+        self.assertIn(b"stale live capture", proc.stderr)
+        self.assertFalse(invalid.exists())
+        (self.result/"actions.json").write_bytes(original)
+        meta["stop_tick"] = 0
+        original = (self.result/"live.json").read_bytes()
+        (self.result/"live.json").write_text(json.dumps(meta))
+        with self.assertRaisesRegex(ValueError, "stop boundary"):
+            live.replay(APP, invalid, self.result, live.controls(live.DEFAULT))
+        (self.result/"live.json").write_bytes(original)
 
     def test_browser(self):
         self.interact("browser")
@@ -84,13 +125,15 @@ class Interaction(unittest.TestCase):
         self.interact("native")
 
     def test_focus_loss(self):
+        self.interact("browser", lose_focus="tab")
         for host in ("native", "browser"):
             with self.subTest(host=host):
                 self.interact(host, lose_focus=True)
 
     def interact(self, host, lose_focus=False):
         with patch.dict(os.environ), private_display() as display:
-            proc = subprocess.Popen([sys.executable, HERE/"live.py", APP, self.result, "--host", host])
+            flags = ["--bindings", HERE/"arrows.json"] if host == "native" else []
+            proc = subprocess.Popen([sys.executable, HERE/"live.py", APP, self.result, "--host", host, *flags])
             x, xt = c.CDLL("libX11.so.6"), c.CDLL("libXtst.so.6")
             x.XOpenDisplay.restype = c.c_void_p
             # Prevent Xlib's default process exit from bypassing display cleanup.
@@ -109,7 +152,15 @@ class Interaction(unittest.TestCase):
                     self.assertIsNone(proc.poll())
                     time.sleep(.03)
                 self.assertTrue(found)
-                x.XSetInputFocus(d, int(found[1],16), 2, 0)
+                window = int(found[1], 16)
+                root = x.XDefaultRootWindow(d)
+                target = x.XCreateSimpleWindow(d, root, 0, 0, 40, 40, 0, 0, 0)
+                x.XMapWindow(d, target)
+                for focus in (window, target, window):
+                    x.XSetInputFocus(d, focus, 2, 0)
+                    x.XSync(d, 0)
+                    time.sleep(.09)
+
                 def key_event(key, state):
                     code = x.XKeysymToKeycode(d, key)
                     xt.XTestFakeKeyEvent(d, code, state, 0)
@@ -118,27 +169,25 @@ class Interaction(unittest.TestCase):
                 key_event(0xff0d, 1)
                 key_event(0xff0d, 0)
                 deadline = time.monotonic()+6
-                while "Afterglow | Space to jump" not in subprocess.check_output(
+                while " to jump | " not in subprocess.check_output(
                         ["xwininfo", "-root", "-tree"], text=True, timeout=3):
                     self.assertLess(time.monotonic(), deadline)
                     time.sleep(.03)
                 commands = [(0x71,.02)]
                 if not lose_focus:
-                    commands.extend([(0x20,.11), (0xff0d,.02)])
+                    jump, mark = (0xff52, 0xff51) if flags else (0x20, 0xff53)
+                    commands.extend([(jump,.11), (mark,.11), (0xff0d,.02)])
                 for key, delay in commands:
                     key_event(key, 1)
                     time.sleep(delay)
                     key_event(key, 0)
                     time.sleep(.16)
                 if lose_focus:
-                    if host == "browser":
+                    if lose_focus == "tab":
                         # Move keyboard focus from the canvas to the next control.
                         key_event(0xff09, 1)
                         key_event(0xff09, 0)
                     else:
-                        root = x.XDefaultRootWindow(d)
-                        target = x.XCreateSimpleWindow(d, root, 0, 0, 40, 40, 0, 0, 0)
-                        x.XMapWindow(d, target)
                         x.XSetInputFocus(d, target, 2, 0)
                         x.XSync(d, 0)
                     self.assertEqual(proc.wait(timeout=12), 1)
