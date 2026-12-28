@@ -29,13 +29,14 @@ priv fn measure(count: u64, joints: u64) needs { std.sys.Clock, std.sys.Stdio }
 }
 
 pub fn main() needs { std.sys.Clock, std.sys.Stdio }
-    fails { std.sys.IoError, bloodshot.RigError, bloodshot.Error } {
+    fails { std.sys.IoError, bloodshot.RigError, bloodshot.PuppetError, bloodshot.Error } {
     let data = triangle()
     let mesh = assets.load_glb(data.view_of(), assets.Primitive {})?
     assert mesh.positions.len() == 3 && mesh.normals[2].z == 1.0f32
     let (_, wrist) = animation.reach(bloodshot.RigPoint {}, bloodshot.RigPoint { x: 5.0 },
         3.0, 4.0, bloodshot.TwoBoneOptions {})?
     assert (wrist.tip.x - 5.0).abs() < 1.0e-10
+    for count in [1u64, 10u64, 50u64] { measure_strip(count)? }
     for joints in [2u64, 22u64] {
         measure(1, joints)?
         measure(10, joints)?

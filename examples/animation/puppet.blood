@@ -1,0 +1,53 @@
+namespace demo
+
+/// A two-link strip with four bone pins and two free vertices. Each instance
+/// retains its own pose, deformation and packed float32x2 positions.
+priv fn measure_strip(count: u64) needs { std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, bloodshot.RigError, bloodshot.PuppetError } {
+    let links = [bloodshot.Bone { length: 1.0 }; 2]
+    let bind = [bloodshot.BonePose {}; 2]
+    bloodshot.rig_fk(bloodshot.RigPoint {}, links, mut bind)?
+    let points = [
+        bind[0].head, bind[0].tip, bind[1].tip,
+        bloodshot.RigPoint { y: 0.25 }, bloodshot.RigPoint { x: 1.0, y: 0.25 },
+        bloodshot.RigPoint { x: 2.0, y: 0.25 }
+    ]
+    let triangles = [
+        bloodshot.PuppetTriangle { a: 0, b: 1, c: 3 },
+        bloodshot.PuppetTriangle { a: 3, b: 1, c: 4 },
+        bloodshot.PuppetTriangle { a: 1, b: 2, c: 4 },
+        bloodshot.PuppetTriangle { a: 4, b: 2, c: 5 }
+    ]
+    let pins = [
+        bloodshot.PuppetPin { vertex: 0, driver: .Bone { index: 0 } },
+        bloodshot.PuppetPin { vertex: 1, driver: .Bone { index: 0 } },
+        bloodshot.PuppetPin { vertex: 2, driver: .Bone { index: 1 } },
+        bloodshot.PuppetPin { vertex: 5, driver: .Bone { index: 1 } }
+    ]
+    let mesh = animation.bind_puppet(points, triangles, pins, bind)?
+    let clip = animation.Clip { times: [0.0, 1.0], radians: [0.0, 0.0, 0.5, -1.0] }
+    let scratch = [bloodshot.Bone { length: 0.0 }; 2]
+    let poses = [bloodshot.BonePose {}; 100]
+    let vertices = [bloodshot.RigPoint {}; 300]
+    let xy = [0.0f32; 600]
+    let checksum = 0.0f64
+    let start = std.sys.Clock.now()
+    for frame in 0u64..10000u64 {
+        for i in 0..count {
+            let phase = (frame + i) % 120
+            let time = if phase <= 60 { phase } else { 120 - phase }
+            animation.sample(bloodshot.RigPoint { x: i.to_f64() }, links, clip,
+                time.to_f64() / 60.0, 1.0, mut scratch, mut poses[2*i..2*i+2])?
+            animation.deform(mesh, [], poses[2*i..2*i+2], mut vertices[6*i..6*i+6])?
+            animation.write_xy(vertices[6*i..6*i+6], mut xy[12*i..12*i+12])?
+            checksum += xy[12*i+9].to_f64()
+        }
+    }
+    let ns = (std.sys.Clock.now() - start) / 10000
+    for i in 0..count {
+        assert xy[12*i] == i.to_f32()
+        assert vertices[6*i+2] == poses[2*i+1].tip
+        assert xy[12*i+9] == vertices[6*i+4].y.to_f32()
+    }
+    std.sys.Stdio.write_out("strip rigs=$count mean_ns_per_frame=$ns checksum=$checksum\n")?
+}
