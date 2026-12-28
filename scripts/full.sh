@@ -13,6 +13,7 @@ export CHROMIUM=${CHROMIUM:-/usr/bin/chromium}
 python3 scripts/workspace.py | cmp - workspace.blood
 scripts/check.sh
 python3 scripts/check-independent.py
+scripts/check-sdk.sh
 python3 tools/cli/test_adapter.py
 python3 tools/cli/test_projects.py
 examples/audio-sdl/run.sh
