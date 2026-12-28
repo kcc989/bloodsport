@@ -54,7 +54,7 @@ priv fn write3(mut dst:[f32], i:u64, p:bloodshot.V3) {
     dst[i+2]=p.z
 }
 
-priv fn solve(rows:[f32], mut dst:[f32], mode:u32) -> u32 fails { animation.SkinError,bloodshot.RigError } {
+priv fn solve(rows:[f32], mut dst:[f32], mode:u32, mut mesh:[f32]) -> u32 fails { animation.SkinError,bloodshot.RigError } {
     let zero = bloodshot.v3(0.0,0.0,0.0)
     let up = bloodshot.v3(0.0,1.0,0.0)
     let link = bloodshot.Transform3D.at(up.mul(-0.48))
@@ -76,12 +76,23 @@ priv fn solve(rows:[f32], mut dst:[f32], mode:u32) -> u32 fails { animation.Skin
     let residual = [animation.FootResidual {};2]
     let goals = [animation.FootTarget { upper:0,lower:1,tip:2,support:bloodshot.Transform3D {},
         anchor:zero,pole:zero,weight:0.0 };2]
+    let pins = [bloodshot.RigidQuat {};2]
+    let orientations = [bloodshot.RigidQuat {};2]
+    let turning = mesh.len>0
+    let bind = [zero;160]
+    let weights = [bloodshot.Influence { joints:[0u64;4],weights:[0.0;4] };160]
+    if turning { robot(mut bind,mut weights) }
     let drop = 0.0f32
     for t in 0..240 {
         let i = t*6
         let base = t*40
         let root = bloodshot.v3(rows[i],rows[i+1]+0.902,rows[i+2])
         let deck = bloodshot.Transform3D.at(bloodshot.v3(rows[i+3],0.0,0.0))
+        let rot = bloodshot.RigidQuat {}
+        if turning {
+            rot = bloodshot.RigidQuat { y:rows[1440+i],w:rows[1441+i] }
+            deck = rot.to_transform(zero)
+        }
         let yaw = rows[i+5]*0.5
         let q = bloodshot.RigidQuat { y:std.f32.sin(yaw),w:std.f32.cos(yaw) }
         let frame = q.to_transform(root)
@@ -95,15 +106,26 @@ priv fn solve(rows:[f32], mut dst:[f32], mode:u32) -> u32 fails { animation.Skin
             pose[j].translation = root.add(frame.x.mul(side))
             pose[j].rotation = q.mul(bloodshot.RigidQuat { x:-std.f32.sin(bend*0.5),w:std.f32.cos(bend*0.5) })
             pose[j+1].rotation = bloodshot.RigidQuat { x:std.f32.sin(bend),w:std.f32.cos(bend) }
-            let fade = animation.contact_fade(phases[leg],phase<21,rows[i+4]==1.0,1.0/60.0,0.05)?
+            let probe = 1442+i+leg*2
+            let supported = if turning { rows[probe]==1.0 } else { rows[i+4]==1.0 }
+            let fade = animation.contact_fade(phases[leg],phase<21,supported,1.0/60.0,0.05)?
             phases[leg] = fade.phase
             if fade.acquire {
                 anchors[leg] = pose[j].translation.sub(deck.origin)
-                anchors[leg].y = 0.0
+                if turning {
+                    let p = anchors[leg]
+                    anchors[leg] = bloodshot.v3(p.dot(deck.x),rows[probe+1],p.dot(deck.z))
+                } else { anchors[leg].y = 0.0 }
                 world_pins[leg] = deck.point(anchors[leg])
+                pins[leg] = rot.conjugate().mul(q).normalized()
             }
+            orientations[leg] = if mode==3 {
+                q.slerp(rot.mul(pins[leg]).normalized(),fade.weight)
+            } else { q }
+            let pin = world_pins[leg].sub(deck.origin)
+            let local = bloodshot.v3(pin.dot(deck.x),pin.dot(deck.y),pin.dot(deck.z))
             goals[leg] = animation.FootTarget { upper:j,lower:j+1,tip:j+2,support:deck,
-                anchor:if mode==2 { world_pins[leg].sub(deck.origin) } else { anchors[leg] },
+                anchor:if mode==2 { local } else { anchors[leg] },
                 pole:pose[j].translation.add(frame.z),weight:fade.weight }
         }
         animation.pose_skin(asset,pose,mut world,mut palette)?
@@ -111,6 +133,7 @@ priv fn solve(rows:[f32], mut dst:[f32], mode:u32) -> u32 fails { animation.Skin
             let limit = animation.RootDrop { up,previous:drop,cap:0.05,speed:0.6,elapsed:1.0/60.0 }
             drop = animation.plant_feet(asset,goals,limit,mut pose,mut world,mut palette,mut residual)?
         }
+        if turning { skin(frame,orientations,world,drop,bind,weights,mut mesh[t*480..t*480+480])? }
         for leg in 0..2 {
             let o = base+leg*20
             for joint in 0..3 { write3(mut dst,o+joint*3,world[leg*3+joint].origin.sub(up.mul(drop))) }
@@ -133,5 +156,6 @@ priv fn solve(rows:[f32], mut dst:[f32], mode:u32) -> u32 fails { animation.Skin
 @export("stride_pose")
 pub fn evaluate(rows:[f32], mut dst:[f32], mode:u32) -> u32 {
     if rows.len<1440 || dst.len<9600 || mode>2 { return 0 }
-    try { solve(rows,mut dst,mode)? } catch { _ => 0u32 }
+    let empty = [0.0f32]
+    try { solve(rows,mut dst,mode,mut empty[0..0])? } catch { _ => 0u32 }
 }

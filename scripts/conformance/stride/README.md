@@ -1,7 +1,7 @@
 # Stride · Articulated feet on a moving support
 
 Use this external lab to measure horizontal foot drift with a translating
-floor. The application owns the gait, support decisions, transform history
+floor. The [rotating-deck test](TURN.md) adds per-foot probes and a skinned robot. The application owns the gait, support decisions, transform history
 and fixed 60 Hz clock. The installed project uses just `physics`,
 `animation` and its `bloodshot` dependency. Rapier is the sole host.
 
@@ -24,7 +24,7 @@ cd ../my-stride
 python3 -m http.server 8080 --bind 127.0.0.1 --directory web
 ```
 
-Open [Stride](http://127.0.0.1:8080/) and select Overreach. At tick 232
+Open [Stride](http://127.0.0.1:8080/) and select Overreach. Follow the skinned robot link to inspect the rotating case. At tick 232
 the target ring moves away from the straight leg. Select Jump to see the
 rings disappear during flight. The slider moves through the pose records.
 The two panels show the same motion with forward kinematics (FK) and with
@@ -32,9 +32,9 @@ inverse kinematics (IK) anchored to the moving deck. The readout includes
 a third solve deliberately pinned to a fixed world point.
 
 Stop the server with Ctrl+C. The installer already built and tested both
-targets. Inspect `report.json`, the ten PNGs, `trace.h` and `audit.json`.
+targets. Inspect `report.json`, `turn.json`, the PNGs, `trace.h` and `audit.json`.
 Change the movement, contact window or drop limit in `app/main.blood`.
-From the new directory run `python3 rebuild.py && python3 check.py` to
+From the new directory run `python3 rebuild.py && python3 check.py && python3 turn.py` to
 verify changes independently of the checkout. Update the expected motion
 in the test if you change the experiment. The app ABI is version 1.0.
 Call `stride_motion` with 1,440 writable floats. Pass those six floats per
@@ -75,7 +75,7 @@ recomputes geometric errors independently from the actual joint positions.
   overhead and amortized setup. Browser timestamps have limited resolution.
   No rendering or screenshot time enters the measurements.
 
-## Scope
+## Translating fixture scope
 
 A point on each leg is constrained. The fixture does not model heel and
 toe roll, separate foot collision shapes, moving stairs, rotating supports,
