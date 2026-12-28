@@ -5,7 +5,7 @@ root=$(cd "$base/../../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 sdk=$root
-if [[ ${1:-} == --installed-check ]]; then
+if [[ ${1:-} == --installed-check || ${1:-} == --installed-soak ]]; then
     sdk=$work/sdk
     selection=(--package platform_native --package platform_web --package audio_sdl --package bloodsport.audio --package gfx --gfx-adapter indexed)
     python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --with-hosts
@@ -29,7 +29,12 @@ cp "$sdk/backends/platform-web/host.js" "$base"/{index.html,app.js,probe.js,gpu.
 cp "$sdk"/backends/gfx-web/list.{js,wgsl} public/
 cp "$sdk"/backends/audio-web/{output,queue-processor}.mjs public/
 blood build pulse_bridge --target wasm32-unknown-unknown --emit cdylib -o public/pulse.wasm
-if [[ ${1:-} == --web ]]; then
+if [[ ${1:-} == --installed-soak ]]; then
+    cp "$base/soak.js" public/
+    "${CC:-cc}" -O2 -Wall -Wextra -Werror -I. -I"$host" "$base/soak.c" "$host/window.c" "$host/files.c" libpulse.a -lSDL2 -lm -lpthread -ldl -o soak
+    xvfb-run -a -n "$((300 + $$ % 10000))" -s "-screen 0 1024x768x24 -noreset" \
+        env SDL_VIDEODRIVER=x11 SDL_FRAMEBUFFER_ACCELERATION=0 python3 "$base/soak.py"
+elif [[ ${1:-} == --web ]]; then
     python3 -m http.server "${PORT:-8080}" --bind 127.0.0.1 --directory public
 else
     python3 "$base/check.py"
