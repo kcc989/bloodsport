@@ -7,7 +7,7 @@ priv struct PatchValues { bufferView:u64, byteOffset:u64 = 0 }
 @derive(std.Json)
 priv struct PositionPatch { count:u64, indices:PatchIndices, values:PatchValues }
 @derive(std.Json)
-priv struct PatchAccessor { sparse:Option<PositionPatch> }
+priv struct PatchAccessor { bufferView:Option<u64>, sparse:Option<PositionPatch> }
 @derive(std.Json)
 priv struct PatchDocument { accessors:Vec<PatchAccessor> }
 
@@ -36,7 +36,16 @@ priv fn static_mesh(mut doc: GlbRoot, json: [u8], bin: [u8], mesh_id: u64, part:
         catch { std.json.Bad { .. } => fail invalid("sparse: invalid document") }
     let patch = if patches.accessors[id].sparse is .Some(p) { p } else { fail invalid("sparse: missing patch") }
     doc.accessors[id].sparse = .None
-    let n = glb_stream(doc,id,"VEC3",bin.len)?.count
+    let base = if patches.accessors[id].bufferView is .None {
+        let a = doc.accessors[id]
+        // Bound expansion independently of the sparse input byte length.
+        if a.type != "VEC3" || a.componentType != 5126 || a.normalized ||
+            a.byteOffset != 0 || a.count == 0 || a.count > 1048576 {
+            fail invalid("sparse: invalid or oversized zero base")
+        }
+        GlbStream { start:0, count:a.count, channels:3, bytes:0, step:0 }
+    } else { glb_stream(doc,id,"VEC3",bin.len)? }
+    let n = base.count
     if patch.count == 0 || patch.count > n { fail invalid("sparse: invalid count") }
     let ids = patch.indices
     let width = if ids.componentType == 5121 { 1u64 } else if ids.componentType == 5123 { 2u64 }
@@ -44,7 +53,7 @@ priv fn static_mesh(mut doc: GlbRoot, json: [u8], bin: [u8], mesh_id: u64, part:
     let keys = patch_start(doc,ids.bufferView,ids.byteOffset,patch.count,width,width,bin.len)?
     let v = patch.values
     let values = patch_start(doc,v.bufferView,v.byteOffset,patch.count,12,4,bin.len)?
-    let mesh = glb_triangles(doc,bin,prim)?
+    let mesh = triangles_from_stream(doc,bin,prim,base)?
     let next = 0u64
     for i in 0..patch.count {
         let k = glb_uint(bin,keys+i*width,width)

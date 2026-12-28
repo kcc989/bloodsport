@@ -8,7 +8,7 @@ priv struct GlbBuffer { byteLength: u64, uri: Option<str> }
 priv struct GlbView { buffer: u64, byteOffset: u64 = 0, byteLength: u64, byteStride: u64 = 0 }
 @derive(std.Json)
 priv struct GlbAccessor {
-    bufferView: u64, byteOffset: u64 = 0, componentType: u64, count: u64
+    bufferView: u64 = 18446744073709551615, byteOffset: u64 = 0, componentType: u64, count: u64
     type: str
     normalized: bool = false
     sparse: Option<std.json.Value>
@@ -175,6 +175,10 @@ priv fn glb_vec(data: [u8], a: GlbStream, i: u64) -> V3 fails { Error } {
 
 priv fn glb_triangles(doc: GlbRoot, data: [u8], prim: GlbPrimitive) -> Mesh3D fails { Error } {
     let pos = glb_stream(doc,prim.attributes.POSITION,"VEC3",data.len)?
+    triangles_from_stream(doc,data,prim,pos)?
+}
+
+priv fn triangles_from_stream(doc: GlbRoot, data: [u8], prim: GlbPrimitive, pos: GlbStream) -> Mesh3D fails { Error } {
     let n = pos.count
     let normal = if prim.attributes.NORMAL is .Some(k) { glb_stream(doc,k,"VEC3",data.len)? } else { pos }
     let uv = if prim.attributes.TEXCOORD_0 is .Some(k) { glb_stream(doc,k,"VEC2",data.len)? } else { pos }
@@ -196,7 +200,8 @@ priv fn glb_triangles(doc: GlbRoot, data: [u8], prim: GlbPrimitive) -> Mesh3D fa
             u = glb_float(data,at,uv.bytes)?
             v = 1.0-glb_float(data,at+uv.bytes,uv.bytes)?
         }
-        mesh.vertex(glb_vec(data,pos,i)?,axis,u,v)
+        let point = if pos.bytes == 0 { v3(0.0,0.0,0.0) } else { glb_vec(data,pos,i)? }
+        mesh.vertex(point,axis,u,v)
     }
     if has_indices {
         for i in 0..ix.count {
