@@ -10,24 +10,22 @@ the intended SDK. See the [integration contract](docs/INTEGRATION.md) for packag
 ## Run the first example
 
 Use Linux x86-64 with Git, Bash, curl, tar, shasum, patch, Clang 19, LLD
-plus Node.js 22 or newer, Python 3.10+, ar and a C++17 compiler. From the repository root run
+and Python 3.10+. For the full default checks also install Node.js 22 or newer, ar and a C++17 compiler. From the repository root run
 
 ```sh
 scripts/bootstrap.sh
-scripts/check.sh
+export PATH="$PWD/.tools/blood:$PATH"
+blood run hello.main
 ```
 
 Bootstrap downloads Blood 0.0.25 and verifies its release checksum before
-extracting it under `.tools/blood`. The check verifies source hashes and the
+extracting it under `.tools/blood`.
+For [a standalone application and the package API matrix](docs/SDK.md),
+run `scripts/check-sdk.sh`. To check the development checkout instead,
+run `scripts/check.sh`. This verifies source hashes and the
 adapter patch, fetches pinned Detour v1.6.0 on first use, checks the entire workspace and runs the default tests. Physics runtime tests require the separate Cargo build described in the integration contract.
 It also sends five frame numbers through a C caller and a Node WebAssembly
 caller. Both hosts expect normalized phases of `[0, 0, 0.25, 1, 1]`.
-
-For a single native run after bootstrap use
-
-```sh
-.tools/blood/blood run hello.main
-```
 
 ## Play Relay
 
