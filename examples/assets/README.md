@@ -386,9 +386,10 @@ as [the paint example](#shading-imported-material-ranges). The runner
 uses [hash-pinned inputs](mask/samples.sha256) from `target/assets/mask`
 or the fixed Khronos URLs. It writes `target/cutout.png`.
 
-![Cutout card over a blue wall with projected shadows](mask/cutout.png)
+![Red cutout card with blue sunlight and moving green spotlight shadows](mask/cutout.png)
 
-The [Blood example](mask/material.blood) reads the MASK material of mesh 2
+The upper six views show directional light alone. The lower six add a
+moving green spotlight. The [Blood example](mask/material.blood) reads the MASK material of mesh 2
 and resolves the exact base texture of
 [CompareAlphaCoverage](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/CompareAlphaCoverage)
 by Eric Chadwick and DGG, © 2024 Public, CC0. The model's glTF logo
@@ -405,8 +406,8 @@ Discarded fragments must reveal the wall and let sunlight through.
 | Missing cutoff defaults to 0.5, 20,950 | Base alpha factor 0.35 at cutoff 0.2, 20,235 |
 | Cutoff 1.1, zero | Explicit 128² box-filtered level at 0.2, 26,118 |
 
-[CPU checks](mask/check.py) independently project all six 512×256 images,
-compare every pass/fail decision and invert each of nine shadow-filter
+[CPU checks](mask/check.py) independently project all twelve 512×256 images,
+compare every directional pass/fail decision and invert each of nine shadow-filter
 taps onto the card. A fractional light focus avoids ambiguous nearest
 sample boundaries. On SwiftShader the receiver's blue channel matched
 the reference exactly, including 8,350 shadowed pixels in the authored
@@ -416,6 +417,24 @@ The 128² control illustrates coverage drift from averaging alpha. It
 uses a diagnostic byte average and manual level selection. For separate
 coverage-preserving mip tests run `examples/assets/texture.sh --sample`.
 Physical GPUs and automatic mip selection were not tested.
+
+For the lower six views, read left to right in groups of three. Each
+group uses three spotlight positions, first with the 1024² source then
+with the 128² level. The emitter points down −Z. Its 4:1 cone radius to
+depth ratio spans eight source texels per shadow texel at the card.
+The test uses translations of 320 and 512 source texels and offsets
+the initial center to avoid nearest-filter ties. These positions test
+repeatable sampling. Arbitrary subtexel motion can still shimmer.
+
+The CPU reference projects each receiver sample into the perspective
+tile and traces nine shadow taps back onto the card. It evaluates cone
+falloff, distance attenuation, stepped diffuse lighting and display
+encoding independently. Each position had 24,410 visible receiver pixels
+with some spotlight shadow at 1024² and 23,797 at 128². Maximum green
+error was one level. The directional blue channel stayed byte-identical.
+Both adapters rejected spot packets before target migration. After the
+rebuild they replayed the first spotlight position and returned to the
+directional frame without changing a pixel.
 
 Route MASK through [gfx.cutout_frame](../../packages/gfx/cutout.blood)
 with `factor=f.base[3]` and `cutoff=f.alpha_cutoff`. Use a zero cutoff for

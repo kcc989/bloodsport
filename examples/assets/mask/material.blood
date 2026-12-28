@@ -29,3 +29,16 @@ pub fn mask_plan(json:[u8],bin:[u8],mut packet:[gfx.CutoutFrame]) -> u32 {
     if packet.len!=1 { return 0 }
     try { mask_scene(json,bin,mut packet)? } catch { _=>0 }
 }
+
+// Keep directional illumination in blue and isolate the moving cone in green.
+@export("mask_spot")
+pub fn mask_spot(base:[gfx.CutoutFrame],step:u32,mut out:[gfx.SpotCutoutFrame]) -> u32 {
+    if base.len!=1 || step>2 { return 0 }
+    let frame=base[0]
+    frame.materials.sun[1]=0.0
+    frame.materials.rows[1][1]=1.0
+    let t=step.to_f32()
+    let lamp=gfx.LocalLight {position:[-4.0-0.46875*t+5.0/4096.0,(t-1.0)*0.75+1.0/4096.0,2.5],
+        intensity:[0.0,128.0,0.0],inner_cos:0.7,outer_cos:0.242535625}
+    gfx.spot_cutout_frame(mut out,[frame],[lamp],gfx.SpotShadow {lamp:0,near:0.1,far:16.0,bias:0.005})
+}

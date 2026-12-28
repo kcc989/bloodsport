@@ -31,27 +31,64 @@ async function run() {
     for(let i=0;i<6;i++) {
       const json=put(await bytes(i+".json"));
       const n=app.mask_plan(...json,...bin,ptr,1);
-      const expected=await bytes(i+".frame"),packet=new Uint8Array(app.memory.buffer,ptr,n);
+      const expected=await bytes(i+".frame"),packet=new Uint8Array(app.memory.buffer,ptr,n).slice();
       if(n!==608||packet.some((v,k)=>v!==expected[k])) throw Error("Cutout packet mismatch");
       const surface=document.createElement("canvas");
       const width=i===5?128:1024;
-      const target=await litTarget(surface,device,code,indices,8,1,12,0,{
+      const options={
         bind,morph,joints:1,frames:true,cutouts:true,shadowSize:1024,
         normal:{width:1,height:1,rgba:new Uint8Array([255,255,255,255])},
         atlas:{width,height:width,rgba:await bytes(width+".rgba"),format:"rgba8unorm-srgb"},
         initialLimit:16<<20,frameLimit:2048
-      });
+      };
+      const open=spotShadow=>litTarget(surface,device,code,indices,8,1,12,0,{...options,spotShadow});
+      let target=await open(false);
+      const submit=data=>target.submit(512,256,data,new Uint8Array(),palette,new Float32Array([0]));
+      function reject(data) {
+        try { submit(data); throw Error("Malformed frame accepted"); }
+        catch(e) { if(!(e instanceof RangeError)) throw e; }
+      }
+      const moving=i===0||i===5;
+      const sequence=[];
       try {
-        const submit=data=>target.submit(512,256,data,new Uint8Array(),palette,new Float32Array([0]));
         const invalid=packet.slice();
         new DataView(invalid.buffer).setFloat32(576,NaN,true);
-        for(const bad of [invalid,packet.slice(0,604)]) {
-          try { submit(bad); throw Error("Malformed frame accepted"); }
-          catch(e) { if(!(e instanceof RangeError)) throw e; }
+        reject(invalid);
+        reject(packet.slice(0,604));
+        if(moving) {
+          const expected=await bytes(i+".spots");
+          const [dst]=put(new Uint8Array(1440));
+          for(let step=0;step<3;step++) {
+            if(app.mask_spot(ptr,1,step,dst,1)!==1440) throw Error("Spot frame rejected");
+            const row=new Uint8Array(app.memory.buffer,dst,1440).slice();
+            if(row.some((v,k)=>v!==expected[step*1440+k])) throw Error("Spot packet mismatch");
+            sequence.push(row);
+          }
+          reject(sequence[0]);
         }
         if(!submit(packet)) throw Error("Frame rejected");
         canvas.drawImage(surface,(i%2)*512,Math.floor(i/2)*256);
         await device.queue.onSubmittedWorkDone();
+      } finally { target.close(); }
+      if(!moving) continue;
+      // Rebuild with two tiles on the same device and canvas. Reuse the
+      // dual target across the light sweep, rewind and directional return.
+      target=await open(true);
+      try {
+        const invalid=sequence[0].slice();
+        new DataView(invalid.buffer).setFloat32(1408,-1,true);
+        reject(invalid);
+        reject(sequence[0].slice(0,1376));
+        for(let step=0;step<5;step++) {
+          if(!submit(step===4?packet:sequence[step%3])) throw Error("Spot submit failed");
+          const index=step===4 ? i : (i===0?6:9)+step%3;
+          const x=index%2*512,y=Math.floor(index/2)*256;
+          const before=step>=3?canvas.getImageData(x,y,512,256).data:null;
+          canvas.drawImage(surface,x,y);
+          if(before && canvas.getImageData(x,y,512,256).data.some((v,k)=>v!==before[k]))
+            throw Error("Replay mismatch");
+          await device.queue.onSubmittedWorkDone();
+        }
       } finally { target.close(); }
     }
   } finally {
