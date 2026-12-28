@@ -37,7 +37,9 @@ def install(source, web, physics):
     content = dict(schema="triangle.content.1", snapshot=snapshot, fields=dict(scale=1))
     (web / "content.json").write_text(json.dumps(content, indent=2) + "\n")
     corpus.append(dict(steps=1, content=dict(content, fields=dict(scale=.5))))
-    return dict(reload=dict(schema=content["schema"], snapshot=snapshot, fields=dict(scale="number"),
+    return dict(inspector=dict(protocol="bloodsport.inspector.1", tunables=["scale"],
+                               observations=["frame", "radius", "x", "y"], reload=True),
+                reload=dict(schema=content["schema"], snapshot=snapshot, fields=dict(scale="number"),
                        bounds=dict(scale=[.25, 1.25])),
                 explorer=dict(protocol="bloodsport.browser.1", corpus=corpus,
                               native="launch.v1" if physics else "pointer.v1",

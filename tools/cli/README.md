@@ -44,8 +44,9 @@ stdout. The command uses only Python's standard library.
 | `inputs` | App command array from the project's single-command `input_schema` or browser explorer registration |
 | `observation` | One decoded row from a registered trace schema |
 | `content` | Reload payload with the registered snapshot ID, field names, types and any numeric bounds |
+| `inspector` | Registered live requests before session permissions and revision checks |
 
-The last three depend on the project. Keep `input_schema` self-contained
+The last four depend on the project. Keep `input_schema` self-contained
 and update it when changing the Blood decoder. Treat schema files as
 structural checks. The application and runner still enforce constraints
 such as a queue's total capacity, tick order, hash equality and per-tick
@@ -681,3 +682,77 @@ in 1–16384. The driver receives a JSON object on stdin with `abi`
 fresh build), `commands` and `surfaces` (ordered width and height pairs).
 Write one JSON array of observation maps to stdout, one per command.
 Keep diagnostics on stderr. Build and run only trusted local code.
+
+## Local live inspection
+
+Run a trusted, newly generated graphics or physics application in a fresh
+headless Chromium instance through Playwright. Use the same Chromium and
+SwiftShader setup as `explore`. The inspector uses a private stdio channel.
+It opens no HTTP listener, allows no user-supplied script or executable,
+and serves browser GETs from the temporary site via request interception.
+It runs your application code and build tools, so use a trusted workspace.
+
+```sh
+cli=tools/cli/bloodsport
+tmp=$(mktemp -d)
+$cli new "$tmp/app" --template graphics
+$cli schema inspector --project "$tmp/app"
+echo '{"op":"get"}' | $cli live --project "$tmp/app"
+$cli live --project "$tmp/app" --allow-tuning --allow-reload <<'JSON'
+{"op":"get"}
+{"op":"set","revision":0,"fields":{"scale":0.5}}
+{"op":"reload","revision":1}
+JSON
+```
+
+The first response advertises enabled operations, numeric bounds, state
+and schemas. Send one JSON object per line, at most 64 KiB. The application
+keeps running between requests. Use the latest `state.revision` to edit.
+A successful set changes only in-memory state. Reload reads the one fixed
+file `web/content.json` and requires matching content and snapshot IDs.
+No paths are accepted in requests. Both operations wait for an observation
+of the new revision. The starter's radius changes from 144 to 72 pixels
+and returns to 144 after reload. The host disables the R shortcut during
+inspection. EOF ends the session. Any rejected request results in a nonzero
+exit at EOF, even if later requests succeed. A disconnect may leave an
+unconfirmed edit. Inspect a fresh session before continuing.
+
+To register a custom host, add both of these members to `bloodsport.json`
+and implement the matching operations in your own web entry point.
+
+```json
+{
+  "reload": {
+    "schema": "triangle.content.1",
+    "snapshot": "pointer.1",
+    "fields": {"scale":"number"},
+    "bounds": {"scale":[0.25,1.25]}
+  },
+  "inspector": {
+    "protocol": "bloodsport.inspector.1",
+    "observations": ["frame","radius","x","y"],
+    "tunables": ["scale"],
+    "reload": true
+  }
+}
+```
+
+Register up to 64 numeric observations and 64 tunables. Tunables must
+exactly match the registered content fields and bounds. Choose `number`
+or `integer`. Set `inspector.reload` to false to prohibit file reloads.
+Session flags cannot expand the app's registration.
+
+Only when `window.__bloodsportLocalInspector` is present, expose
+`window.bloodsportInspector.read()`. Return null while waiting for a
+completed frame, then return `{schema,snapshot,revision,fields,observations}`.
+Project only public numeric observations. If the host opts into writing
+and the marker's `write` flag is true, also implement
+`commit(revision, data)`. Verify revision, schema IDs, fields and restored
+state before swapping. Return false on rejection. On success increment
+revision exactly once, return true, and defer `read()` until the new state
+has been rendered. See the generated `web/controls.js` for an example.
+The marker controls local host behavior and is not an authentication
+mechanism. Keep secrets out of browser code and observations.
+
+Run `python3 tools/cli/test_live.py` for the external project proofs.
+The [recording MCP server](MCP.md) has no live command or tunable access.

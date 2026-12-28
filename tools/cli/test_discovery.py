@@ -69,6 +69,13 @@ class Discovery(unittest.TestCase):
             inputs.validate(cfg["explorer"]["corpus"])
             with self.assertRaises(ValidationError):
                 inputs.validate([dict(steps=10)])
+            inspector = self.validator("inspector", app)
+            inspector.validate(dict(op="set", revision=0, fields=dict(scale=.5)))
+            inspector.validate(dict(op="reload", revision=1))
+            with self.assertRaises(ValidationError):
+                inspector.validate(dict(op="get", script="unused"))
+            with self.assertRaises(ValidationError):
+                inspector.validate(dict(op="set", revision=0, fields=dict(other=2)))
             content = self.validator("content", app)
             data = json.loads((self.root / app / "web/content.json").read_text())
             content.validate(data)
