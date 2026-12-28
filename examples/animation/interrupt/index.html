@@ -12,12 +12,18 @@ button { border:1px solid #62707b; color:inherit; background:none; padding:10px 
 button:hover,button[aria-pressed=true] { background:#a7ded2; color:#111821 }
 output { margin-left:auto }
 p { color:#bec6cd }
+a,aside { color:#a7ded2 }
+fieldset { margin:18px 0; border:1px solid #62707b }
+aside { font:15px monospace; margin-top:8px }
 </style>
 <small>BLOODSPORT &nbsp; / &nbsp; ANIMATION LAB</small>
 <h1>Interrupt a moving pose</h1>
 <section><b>Cut</b><b>250 ms fade · 45 ms velocity carry</b></section>
 <canvas width="1440" height="434"></canvas>
 <nav><button id="pause">Pause</button><button>Survey</button><button>Walk</button><button>Run</button><output></output></nav>
+<fieldset hidden><label><input type="checkbox" checked> Hold both feet</label>
+<label><input type="checkbox"> Move right target out of reach</label><aside></aside></fieldset>
+<a href="?feet">Compare planted feet</a>
 <p>Switch clips during a fade to restart from the visible pose. Both sides follow the same destination clock at 120 Hz.</p>
 <small>Fox · PixelMannen (CC0) · animation by tomkranis, glTF by AsoboStudio and scurest (CC BY 4.0)</small>
 <script type="module" src="play.js"></script></html>
