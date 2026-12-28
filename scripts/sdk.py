@@ -67,6 +67,8 @@ MESH = ["backends/gfx-web/mesh.js", "backends/gfx-web/mesh.wgsl"]
 POST = ["backends/gfx-web/post.js", "backends/gfx-wgpu/post.h"]
 LIT_NATIVE = ["backends/gfx-wgpu/lit.h"]
 SHADOW = ["packages/gfx/shadow.wgsl"]
+BLOOM = ["packages/gfx/bloom" + suffix + ".wgsl"
+         for suffix in ("", "_extract", "_reduce", "_expand", "_grade")]
 EFFECT_INPUTS = ["vendor/bloodshot/src/" + path for path in
                  ("sim/particles/system.blood", "sim/particles/particles_tests.blood",
                   "core/luma.blood", "mac/shaders/particle.metal.inc")]
@@ -75,7 +77,7 @@ EFFECTS = ["packages/gfx/particles.wgsl", "packages/gfx/decal.wgsl",
            "packages/gfx/extract_particles.py", *EFFECT_INPUTS]
 TEXTURE = "packages/assets/cook_texture.py"
 COMMANDS = ["backends/gfx-web/commands.js", "backends/gfx-wgpu/commands.h"]
-GRAPHICS = (INDEXED, COMMANDS, LIT, MESH, POST, LIT_NATIVE, SHADOW)
+GRAPHICS = (INDEXED, COMMANDS, LIT, MESH, POST, LIT_NATIVE, SHADOW, BLOOM)
 READBACK = "backends/gfx-web/readback.js"
 CAPTURE = ["backends/gfx-wgpu/capture.h", "vendor/bloodshot/src/linux/compute_instance.h"]
 GFX_ADAPTERS = {
@@ -85,6 +87,7 @@ GFX_ADAPTERS = {
     "lit": [*LIT, *LIT_NATIVE, "backends/gfx-wgpu/resources.h", *CAPTURE],
     "mesh": MESH,
     "post": [*POST, READBACK, *CAPTURE],
+    "bloom": [*BLOOM, *SHADOW],
     "effects": [*EFFECTS, EFFECT_RECORD, *SHADOW],
 }
 RUST = [f"{SOLVER}/{name}" for name in ("Cargo.toml", "Cargo.lock", "reuse.json", "src/lib.rs")]
@@ -103,6 +106,8 @@ def hosts(files):
             if missing:
                 raise ValueError(f"incomplete graphics host: {sorted(missing)}")
             graphics.extend(family)
+    if BLOOM[0] in files and SHADOW[0] not in files:
+        raise ValueError("incomplete bloom host: missing shared shadow shader")
     if any(path in files for path in [*EFFECTS, EFFECT_RECORD]):
         missing = {*EFFECTS, EFFECT_RECORD, *SHADOW}.difference(files)
         if missing:

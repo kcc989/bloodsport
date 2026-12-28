@@ -7,7 +7,7 @@ import sys
 import tarfile
 
 from package_graph import check, resolve
-from sdk import GFX_ADAPTERS, NAV_RECIPES, EFFECT_INPUTS, EFFECT_RECORD, EFFECTS, hashes, hosts, sources
+from sdk import BLOOM, GFX_ADAPTERS, NAV_RECIPES, EFFECT_INPUTS, EFFECT_RECORD, EFFECTS, hashes, hosts, sources
 
 stage = Path(sys.argv[1])
 graph = json.loads((stage / "graph.json").read_text())
@@ -214,6 +214,22 @@ for name in ("packages/gfx/shadow.blood", "backends/gfx-web/list.wgsl", "sdk.loc
 with tarfile.open(extended) as tar:
     changed = {e.name.removeprefix("bloodsport/"): tar.extractfile(e).read() for e in tar}
 changed.pop("SHA256SUMS")
+# A previous format 2 kit with no bloom sources is still usable. Partial
+# chains cannot be assembled, including a missing shared grade dependency.
+assert set(BLOOM) == {path for path in tracked
+                      if path.startswith("packages/gfx/bloom") and path.endswith(".wgsl")}
+before_bloom = {key: value for key, value in changed.items() if key not in BLOOM}
+assert not set(BLOOM).intersection(hosts(before_bloom)["gfx"])
+for path in GFX_ADAPTERS["bloom"]:
+    partial = changed.copy()
+    partial.pop(path)
+    try:
+        hosts(partial)
+    except ValueError as error:
+        assert "incomplete" in str(error)
+    else:
+        raise AssertionError(f"missing {path} accepted")
+    assert (scene / path).is_file() and not (stage / "ordinary" / path).exists()
 legacy = changed.copy()
 for path in [*EFFECTS, EFFECT_RECORD]:
     legacy.pop(path)
