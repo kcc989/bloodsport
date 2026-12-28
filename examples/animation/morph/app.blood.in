@@ -91,3 +91,66 @@ pub fn prepared(data:[u8], payload:[u8], split:u64, limit:u64, times:[f32], mut 
         batch(file,times,mut out)?
     } catch { _ => 0u32 }
 }
+
+priv fn freeze(data:[u8], t:f32, mut out:[u8]) -> u32 fails { bloodshot.Error,animation.SkinError } {
+    let source = assets.prepare_glb(data,65536)?
+    let (skin,morph) = source.morph_skin(0,0,.Some(0))?
+    let mesh = source.mesh(0,0)?
+    let world = [bloodshot.Transform3D {};2]
+    let palette = [bloodshot.Transform3D {};1]
+    let weights = [0.0f32;2]
+    let tangents = [[0.0f32;4];24]
+    let p = [bloodshot.v3(0.0,0.0,0.0);24]
+    let normals = p
+    if morph.vertices != 24 || morph.targets.len() != 2 { return 0 }
+    let before = std.perf.heap_allocs()
+    animation.sample_skin(skin,t,mut world,mut palette)?
+    animation.morph_weights(morph,t,mut weights)?
+    animation.morph_surface(skin,morph,weights,palette,mut p,mut normals,mut tangents[0..0])?
+    assert std.perf.heap_allocs() == before
+    for i in 0..24 {
+        mesh.positions[i] = p[i]
+        mesh.normals[i] = normals[i]
+    }
+    let cooked = assets.cook_mesh(mesh)?
+    if cooked.len() > out.len { return 0 }
+    for i in 0..cooked.len() { out[i] = cooked[i] }
+    cooked.len().to_u32()
+}
+
+@export("snapshot")
+pub fn snapshot(data:[u8], time:f32, mut out:[u8]) -> u32 {
+    try { freeze(data,time,mut out)? } catch { _ => 0u32 }
+}
+
+@export("restore")
+pub fn restore(data:[u8], mut vertices:[f32], mut indices:[u32]) -> u32 {
+    try {
+        let mesh = assets.load_mesh(data)?
+        if mesh.positions.len()*8 != vertices.len || mesh.indices.len() != indices.len { return 0 }
+        for i in 0..mesh.positions.len() {
+            let p = mesh.positions[i]
+            let n = mesh.normals[i]
+            let uv = mesh.uvs[i]
+            let row = [p.x,p.y,p.z,n.x,n.y,n.z,uv.u,uv.v]
+            for k in 0..8 { vertices[i*8+k] = row[k] }
+        }
+        for i in 0..indices.len { indices[i] = mesh.indices[i] }
+        1u32
+    } catch { _ => 0u32 }
+}
+
+@export("image")
+pub fn image(data:[u8], part:u64, mut out:[u8], mut base:[f32]) -> u32 {
+    if base.len != 4 { return 0 }
+    try {
+        let file = assets.prepare_glb(data,65536)?
+        let mat = file.material(1,part)?
+        let .Some(range) = mat.image else { return 0 }
+        let payload = file.image_bytes(range)?
+        if payload.len() > out.len { return 0 }
+        for i in 0..4 { base[i] = mat.base[i] }
+        for i in 0..payload.len() { out[i] = payload[i] }
+        payload.len().to_u32()
+    } catch { _ => 0u32 }
+}

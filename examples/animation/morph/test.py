@@ -120,17 +120,29 @@ assert peak<2e-6
 
 from sparse import test_prepared
 test_prepared(bound,binary,encode,sample,reference,web)
+from snapshot import snapshots
+snapshots(web,parts,sample,reference,read(9))
 
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
     Thread(target=server.serve_forever,daemon=True).start()
     browser = p.chromium.launch(executable_path="/usr/bin/chromium",args=[
         "--enable-unsafe-webgpu","--enable-features=Vulkan","--use-vulkan=swiftshader",
         "--use-angle=swiftshader","--enable-unsafe-swiftshader"])
-    page = browser.new_page(viewport={"width":1112,"height":535})
+    page = browser.new_page(viewport={"width":1112,"height":978})
     page.goto(f"http://127.0.0.1:{server.server_port}/")
     result = page.evaluate("async () => (await import('./check.js')).check()")
     print(result)
     assert result["wasmError"]<2e-6 and result["gpuError"]<2e-6
+    from io import BytesIO
+    from PIL import Image, ImageChops
+    shots = [Image.open(BytesIO(c.screenshot())).convert("RGB") for c in page.locator("canvas").all()]
+    assert len(shots)==6
+    for i in [0,3]:
+        for j in [1,2]:
+            delta = ImageChops.difference(shots[i],shots[i+j])
+            changed = sum(max(pixel)>16 for pixel in delta.get_flattened_data())
+            assert changed>1000
+            print("changed pixels",i,i+j,changed)
     page.screenshot(path=sys.argv[1])
     page.evaluate("closeDemo()")
     browser.close()
