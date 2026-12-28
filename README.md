@@ -33,6 +33,8 @@ caller. Both hosts expect normalized phases of `[0, 0, 0.25, 1, 1]`.
 
 ## Compose a small application
 
+Use [the project CLI](tools/cli/README.md) to create a minimal, observable, graphics or physics workspace. For optional native libraries and browser testing see the [Debian setup](docs/VALIDATION.md#reproduce-the-manual-suite).
+
 After the default check, run `.tools/blood/blood run courier.main`.
 The [courier example](examples/courier/main.blood) owns a five-tick loop.
 It polls timestamped input, advances along a Detour route while a button is
