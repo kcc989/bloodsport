@@ -164,6 +164,39 @@ pub extern "C" fn bsp_sphere(
     mask: u32,
     overlap: u32,
 ) -> i32 {
+    bsp_filtered_sphere(
+        w,
+        x,
+        y,
+        z,
+        radius,
+        dx,
+        dy,
+        dz,
+        mask,
+        overlap,
+        u32::MAX,
+        1,
+        0,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_filtered_sphere(
+    w: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    radius: f32,
+    dx: f32,
+    dy: f32,
+    dz: f32,
+    mask: u32,
+    overlap: u32,
+    membership: u32,
+    sensors: u32,
+    exclude: u32,
+) -> i32 {
     with(w, |s| {
         s.hits.clear();
         if !bounded(&[x, y, z, dx, dy, dz]) || !(0.001..=10000.).contains(&radius) {
@@ -172,14 +205,23 @@ pub extern "C" fn bsp_sphere(
         let pos = Isometry::translation(x, y, z);
         let ball = Ball::new(radius);
         let delta = vector![dx, dy, dz];
-        let filter = InteractionGroups::new(Group::ALL, Group::from_bits_retain(mask));
+        if exclude != 0 {
+            s.ids.get(&exclude)?;
+        }
+        let filter = InteractionGroups::new(
+            Group::from_bits_retain(membership),
+            Group::from_bits_retain(mask),
+        );
         let length = delta.norm();
         if overlap == 0 && length <= 1e-8 {
             return None;
         }
         for (&body, &(_, h)) in &s.ids {
             let co = &s.shapes[h];
-            if !filter.test(co.collision_groups()) {
+            if body == exclude
+                || (sensors == 0 && co.is_sensor())
+                || !filter.test(co.collision_groups())
+            {
                 continue;
             }
             if overlap != 0 {

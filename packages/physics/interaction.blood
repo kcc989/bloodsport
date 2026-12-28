@@ -64,7 +64,11 @@ pub struct SweepHit {
 
 /// Report all overlaps in creation order. The result owns its storage.
 pub fn World.overlap_ball(w: World, p: Vector, radius: f32, mask: u32) -> Option<Vec<Body>> needs { Solver } {
-    let n = Solver.sphere(w.id, p.x, p.y, p.z, radius, 0.0, 0.0, 0.0, mask, 1)
+    w.filtered_overlap_ball(p, radius, Filter { mask })
+}
+
+pub fn World.filtered_overlap_ball(w: World, p: Vector, radius: f32, filter: Filter) -> Option<Vec<Body>> needs { Solver } {
+    let n = Solver.sphere(w.id, p.x, p.y, p.z, radius, 0.0, 0.0, 0.0, filter.mask, 1, filter.membership, if filter.sensors { 1u32 } else { 0u32 }, excluded(filter))
     if n < 0 { return .None }
     let bodies = Vec.with_capacity<Body>(n.to_u64())
     for i in 0u32..n.to_u32() {
@@ -75,7 +79,11 @@ pub fn World.overlap_ball(w: World, p: Vector, radius: f32, mask: u32) -> Option
 
 /// Sweep by displacement, ordered by travel distance and then creation order.
 pub fn World.sweep_ball(w: World, p: Vector, radius: f32, delta: Vector, mask: u32) -> Option<Vec<SweepHit>> needs { Solver } {
-    let n = Solver.sphere(w.id, p.x, p.y, p.z, radius, delta.x, delta.y, delta.z, mask, 0)
+    w.filtered_sweep_ball(p, radius, delta, Filter { mask })
+}
+
+pub fn World.filtered_sweep_ball(w: World, p: Vector, radius: f32, delta: Vector, filter: Filter) -> Option<Vec<SweepHit>> needs { Solver } {
+    let n = Solver.sphere(w.id, p.x, p.y, p.z, radius, delta.x, delta.y, delta.z, filter.mask, 0, filter.membership, if filter.sensors { 1u32 } else { 0u32 }, excluded(filter))
     if n < 0 { return .None }
     let hits = Vec.with_capacity<SweepHit>(n.to_u64())
     for i in 0u32..n.to_u32() {
