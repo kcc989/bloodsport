@@ -1,0 +1,614 @@
+/// `bloodsport record`: a session with an interactive player. Each action gives one tick and one
+/// picture. The caller sends the actions on standard input, or a fixed sequence supplies them.
+namespace bs_cli
+
+priv const MAX_ACTIONS: u64 = 64
+/// Most checks for one input, and most checks that an action registers.
+priv const MAX_CHECKS: u64 = 64
+priv const MAX_QUERIES: u64 = 256
+priv const MAX_REQUEST: u64 = 65_536
+priv const MAX_REPLY: u64 = 262_144
+priv const SECOND: u64 = 1_000_000_000
+priv const REPLY_TIME: u64 = 45 * SECOND
+/// The time that a player gets to end after its last action.
+priv const END_TIME: u64 = 10 * SECOND
+/// A longer wait would hold up a stop signal.
+priv const LONGEST_WAIT: u64 = 50_000_000
+
+priv struct RecordOptions {
+    adapter: str,
+    suite: str,
+    output: str,
+    name: str,
+    breakpoint: Option<str>,
+    fps: Option<u64>,
+    frames: Option<i64>,
+    require_cadence: bool,
+    pipeline: Option<u64>,
+    offline: bool,
+    inputs: Option<str>,
+    allow_tuning: bool,
+}
+
+/// The registration of an application and what this session does with it.
+priv struct Recorder {
+    app: str,
+    schema: std.json.Value,
+    /// The assertions of each action.
+    actions: std.json.Value,
+    has_objects: bool,
+    presets: std.json.Value,
+    allow_tuning: bool,
+    rule: Option<std.json.Value>,
+    /// The actions of a fixed sequence. Empty: the caller sends them.
+    sequence: Vec<str>,
+    fps: u64,
+    /// Most actions that the player can have at the same time.
+    depth: u64,
+    offline: bool,
+    /// The folder of the pictures.
+    folder: str,
+}
+
+/// The ticks until now.
+priv struct Take {
+    inputs: Vec<std.json.Value> = [],
+    expect: Vec<std.json.Value> = [],
+    found: Recording = Recording { initial: .Null },
+    /// The digest of each picture.
+    frames: Vec<str> = [],
+    /// When each action went out and when its answer was complete, from the start of the session.
+    times: Vec<(u64, u64)> = [],
+    last: std.json.Value = .Null,
+}
+
+/// The lines to and from the player.
+priv struct Link {
+    pending: std.bytes.Bytes = std.bytes.Bytes.new(),
+    origin: u64 = 0,
+    queue: Vec<str> = [],
+    sent: Vec<u64> = [],
+}
+
+/// One action of the caller, with more assertions for its tick.
+priv struct Order {
+    action: str,
+    expect: Vec<std.json.Value> = [],
+    /// How many of the last assertions must hold for the session to go on.
+    confirm: u64 = 0,
+}
+
+/// Records a session, saves its evidence and prints one JSON line for each event.
+priv fn record_session(options: RecordOptions) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let config = read_json(resolve(options.suite)?)?
+    let session = open_session(config, options)?
+    let program = resolve(options.adapter)?
+    if options.pipeline.is_some() && !lists_name(config, "record_pipeline", std.path.file_name(program) ?? "") {
+        fail problem("player does not register pipelined delivery")
+    }
+    let identity = file_digest(program)?
+    if exists(options.output)? { fail problem("choose a new folder for the recording") }
+    make_folder(options.output)?
+    session.folder = resolve(options.output)?
+    let take = Take {}
+    run_player(program, session, mut take)?
+    if file_digest(program)? != identity { fail problem("player changed during recording") }
+    for i in 0..take.frames.len() {
+        if picture_digest(std.path.join(session.folder, picture_name(i)))? != take.frames[i] {
+            fail problem("player changed a recorded frame")
+        }
+    }
+    let trace = trace_of(session, take, [("adapter_sha256", word(identity)), ("scenario", word(options.name))])?
+    for (label, _) in members_of(session.schema, "identities")? { let _ = object_history(trace, label)? }
+    let case = facts([("inputs", array(take.inputs)), ("expect", array(take.expect))])
+    let suite = facts([
+        ("name", word(session.app)), ("trace_schema", session.schema.clone()), ("scenarios", facts([(options.name.clone(), case)])),
+    ])
+    let checks = evaluate(array(take.expect), take.found.ticks)?
+    show(session.folder, trace, suite, checks)?
+    let failures: u64 = 0
+    for row in checks {
+        if row.pass { continue }
+        if failures == 0 {
+            let error = "${options.name}: ${row.stream} mismatch at tick ${row.tick}"
+            save_line(session, "failure.json", facts([
+                ("scenario", word(options.name)), ("error", word(error)), ("adapter_sha256", word(identity)),
+            ]))?
+        }
+        failures += 1
+    }
+    let summary: Vec<(str, std.json.Value)> = [
+        ("event", word("finished")), ("inputs", count(take.inputs.len())), ("assertions", count(checks.len())), ("failures", count(failures)),
+    ]
+    if session.rule is .Some(rule) {
+        let final_tick = take.found.ticks.len() - 1
+        let hit: std.json.Value = if stops_at(rule, take.found.ticks[final_tick])? { count(final_tick) } else { .Null }
+        save_line(session, "breakpoint.json", facts([("rule", without(rule, "tick")), ("tick", hit.clone())]))?
+        summary.push(("breakpoint_tick", hit))
+    }
+    let met = true
+    if !session.sequence.is_empty() {
+        let report = measure_sequence(session, take)?
+        if report.get_view("all_slots_met") is .Some(flag) { met = flag.as_bool() ?? false }
+        summary.push(("sequence", report))
+    }
+    say(canonical(facts(summary)))?
+    if failures > 0 || (options.require_cadence && !met) { fail negative() }
+}
+
+/// Checks the registration and the options. Nothing runs before this is done.
+priv fn open_session(config: std.json.Value, options: RecordOptions) -> Recorder needs { std.sys.Fs } fails { Problem } {
+    let app = text(config, "name")
+    let schema = member(config, "trace_schema")?
+    let actions = member(config, "record_actions")?
+    check_schema(schema)?
+    if app == "" || example_inputs(app).is_some() || std.text.trim(options.name) == "" || !actions.is_object()
+        || actions.len() < 1 || actions.len() > MAX_ACTIONS {
+        fail problem("expected application and registered actions")
+    }
+    for (action, rules) in members_of(config, "record_actions")? {
+        if action == "" || std.text.char_count(action) > 64 || !rules.is_array() || rules.len() < 1 || rules.len() > MAX_CHECKS {
+            fail problem("register 1..$MAX_CHECKS expectations per named action")
+        }
+        let listed = list_of(rules)?
+        for i in 0..listed.len() { let _ = assertion_at(listed[i], 0, schema)? }
+    }
+    check_objects(schema)?
+    let presets = members_of(schema, "presets")?
+    for (action, _) in presets {
+        if actions.get_view(action).is_none() { fail problem("presets must bind registered actions to public object fields") }
+    }
+    let rule: Option<std.json.Value> = .None
+    if options.breakpoint is .Some(source) { rule = .Some(breakpoint(parse(source)?, schema)?) }
+    if options.offline && options.require_cadence { fail problem("offline capture has no live deadlines") }
+    if options.pipeline.is_some() && rule.is_some() { fail problem("breakpoints need single input delivery") }
+    let sequence = planned_actions(config, options)?
+    for action in sequence {
+        for (preset, _) in presets { if action == preset { fail problem("tuning requires explicit interactive commands") } }
+    }
+    Recorder {
+        app, schema: schema.to_owned(), actions: actions.to_owned(), has_objects: !members_of(schema, "objects")?.is_empty(),
+        presets: facts(presets), allow_tuning: options.allow_tuning, rule, sequence, fps: options.fps ?? 0,
+        depth: options.pipeline ?? 1, offline: options.offline, folder: "",
+    }
+}
+
+/// The actions of a fixed sequence. None when the caller sends them.
+priv fn planned_actions(config: std.json.Value, options: RecordOptions) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
+    let given: Vec<str> = []
+    if options.inputs is .Some(path) {
+        let source = resolve(path)?
+        let size = try { std.sys.Fs.stat(source)? } catch { e => fail unusable(e) }
+        if options.frames.is_some() || !(size.kind is .File) || size.len > MAX_REQUEST {
+            fail problem("use a bounded input array without --frames")
+        }
+        let found = registered_actions(config, read_json(source)?) ?? []
+        if found.is_empty() || found.len() > MAX_ACTIONS { fail problem("expected 1..$MAX_ACTIONS registered action names") }
+        given = found
+    }
+    let paced = options.frames.is_some() || options.require_cadence || options.pipeline.is_some() || options.offline
+    if given.is_empty() && !paced && options.fps.is_none() { return given }
+    let total = options.frames ?? given.len().to_i64()
+    let .Some(fps) = options.fps else { fail problem("use --fps with --frames 1..$MAX_ACTIONS or --inputs") }
+    if total < 1 || total > MAX_ACTIONS.to_i64() { fail problem("use --fps with --frames 1..$MAX_ACTIONS or --inputs") }
+    if !given.is_empty() { return given }
+    let pair: Vec<str> = []
+    if config.get_view("record_sequence") is .Some(rates) {
+        if rates.get_view("$fps") is .Some(listed) { pair = registered_actions(config, listed) ?? [] }
+    }
+    if pair.len() != 2 { fail problem("no registered sequence for this rate") }
+    for i in 0..total.to_u64() { given.push(pair[std.num.min(i, 1)].clone()) }
+    given
+}
+
+/// The action names in `value`, or `.None` if one of them is not registered.
+priv fn registered_actions(config: std.json.Value, value: std.json.Value) -> Option<Vec<str>> {
+    let .List { items } = value else { return .None }
+    let .Some(actions) = config.get_view("record_actions") else { return .None }
+    let out: Vec<str> = []
+    for i in 0..items.len() {
+        let .Some(action) = items[i].as_str() else { return .None }
+        if actions.get_view(action).is_none() { return .None }
+        out.push(action)
+    }
+    .Some(out)
+}
+
+/// Whether the list under `key` has `name`.
+priv fn lists_name(config: std.json.Value, key: str, name: str) -> bool {
+    if config.get_view(key) is .Some(.List { items }) {
+        for i in 0..items.len() { if items[i].as_str() == Option.Some(name.clone()) { return true } }
+    }
+    false
+}
+
+/// `rule` as an assertion for `tick`.
+priv fn assertion_at(rule: std.json.Value, tick: u64, schema: std.json.Value) -> std.json.Value fails { Problem } {
+    if !rule.is_object() || rule.get_view("tick").is_some() { fail problem("session assigns assertion ticks") }
+    let full = with_member(rule, "tick", count(tick))
+    check_assertion(full, tick + 1, schema)?
+    full
+}
+
+/// A copy of `object` that does not have `key`.
+priv fn without(object: std.json.Value, key: str) -> std.json.Value {
+    let rows: Vec<(str, std.json.Value)> = []
+    if object is .Object { keys, values } {
+        for i in 0..keys.len() { if keys[i] != key { rows.push((keys[i].clone(), values[i].clone())) } }
+    }
+    facts(rows)
+}
+
+priv fn save_line(session: Recorder, name: str, value: std.json.Value) needs { std.sys.Fs } fails { Problem } {
+    save_new(std.path.join(session.folder, name), "${canonical(value)}\n")?
+}
+
+/// Starts the player, runs the session and waits for the end of the player. A player can have a
+/// browser or a window, so it gets time to close it, also after a failure.
+priv fn run_player(program: str, session: Recorder, mut take: Take) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let command = std.sys.command(program)
+    if session.depth > 1 {
+        std.sys.arg(mut command, "--pipeline")
+        std.sys.arg(mut command, "${session.depth}")
+    } else { std.sys.arg(mut command, "--interactive") }
+    command.env = .Some(trial_environment(.Some(session.folder.clone())))
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    let child = try { std.sys.spawn_io(command, options)? } catch { e => fail unusable(e) }
+    let link = Link {}
+    let outcome = try drive(mut child, mut link, session, mut take, watcher)
+    child.close_stdin()
+    let ended = try child.wait_within(END_TIME)
+    let extra = try child.read_stdout_within(mut link.pending, 0)
+    child.abort()
+    outcome?
+    let clean = ended is .Ok(.Some(.Code(0)))
+    if extra is .Err(why) { if !(why.kind is .TimedOut) { fail unusable(why) } }
+    if !clean || link.pending.len() > 0 { fail problem("player did not finish cleanly") }
+}
+
+/// Plays the actions of the sequence or of the caller.
+priv fn drive(mut child: std.sys.IoChild, mut link: Link, session: Recorder, mut take: Take, watcher: std.sys.SignalWatcher) needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Poll, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let greeting = parse(first_reply(mut child, mut link, watcher)?)?
+    if !is_hash(greeting) { fail problem("invalid player handshake") }
+    take.found.initial = greeting
+    let names: Vec<std.json.Value> = []
+    if session.actions is .Object { keys, .. } {
+        for i in 0..keys.len() { if session.presets.get_view(keys[i]).is_none() { names.push(word(keys[i])) } }
+    }
+    let ready: Vec<(str, std.json.Value)> = [
+        ("event", word("ready")), ("protocol", word("bloodsport.record.1")), ("actions", array(names)),
+        ("limit", count(MAX_ACTIONS)), ("schema", member(session.schema, "id")?.to_owned()),
+    ]
+    if session.has_objects {
+        ready.push(("objects", member(session.schema, "objects")?.to_owned()))
+        ready.push(("presets", if session.allow_tuning { session.presets.clone() } else { facts([]) }))
+    }
+    say(canonical(facts(ready)))?
+    link.queue = [canonical(word(action)) for action in session.sequence]
+    link.origin = std.sys.Clock.now()
+    if session.sequence.is_empty() { return obey(mut child, mut link, session, mut take, watcher)? }
+    for action in session.sequence {
+        if play_action(mut child, mut link, session, mut take, Order { action: action.clone() }, watcher)? { break }
+    }
+}
+
+/// Reads requests from standard input until the caller finishes, or a tick ends the session.
+priv fn obey(mut child: std.sys.IoChild, mut link: Link, session: Recorder, mut take: Take, watcher: std.sys.SignalWatcher) needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Poll, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let poller = try { std.sys.Poll.open()? } catch { e => fail unusable(e) }
+    defer close_poller(mut poller)?
+    let polls = watch_input(mut poller)
+    let pending = std.bytes.Bytes.new()
+    let queries: u64 = 0
+    while take.inputs.len() < MAX_ACTIONS {
+        let .Some(line) = next_command(mut pending, mut poller, polls, watcher)? else { break }
+        if line.len() >= MAX_REQUEST { fail problem("request exceeds 64 KiB") }
+        let request = parse(line)?
+        let operation = text(request, "op")
+        if operation == "finish" && request.len() == 1 { break }
+        let order: Option<Order> = .None
+        if request.get_view("op").is_some() {
+            queries += 1
+            if queries > MAX_QUERIES { fail problem("session command limit exceeded") }
+            if operation == "tune" { order = .Some(tuning(session, take, request)?) }
+            else {
+                say(canonical(answer_query(session, take, request)?))?
+                continue
+            }
+        }
+        if play_action(mut child, mut link, session, mut take, order ?? order_of(session, request)?, watcher)? { break }
+    }
+    if take.inputs.is_empty() { fail problem("session ended without inputs") }
+}
+
+/// Whether `request` has all the names of `required` and no others than those of `optional`.
+priv fn has_shape(request: std.json.Value, required: Vec<str>, optional: Vec<str>) -> bool {
+    let .Object { keys, .. } = request else { return false }
+    for name in required { if request.get_view(name).is_none() { return false } }
+    for i in 0..keys.len() { if !required.contains(keys[i]) && !optional.contains(keys[i]) { return false } }
+    true
+}
+
+/// A request for one registered action.
+priv fn order_of(session: Recorder, request: std.json.Value) -> Order fails { Problem } {
+    let wrong = "expected a registered input, get or finish"
+    let action = text(request, "input")
+    if session.presets.get_view(action).is_some() { fail problem("use an explicit tune operation for presets") }
+    if !has_shape(request, ["input"], ["expect"]) || session.actions.get_view(action).is_none() { fail problem(wrong) }
+    let expect: Vec<std.json.Value> = []
+    if request.get_view("expect") is .Some(rules) {
+        let .List { items } = rules else { fail problem(wrong) }
+        for i in 0..items.len() { expect.push(items[i].clone()) }
+    }
+    Order { action, expect }
+}
+
+/// A preset for the object that the latest tick shows. Its tick must confirm the new value.
+priv fn tuning(session: Recorder, take: Take, request: std.json.Value) -> Order fails { Problem } {
+    let action = text(request, "preset")
+    let latest = take.inputs.len() > 0 && whole(request, "after") == Option.Some(take.inputs.len() - 1)
+    let wrong = "expected enabled registered preset after the latest tick"
+    if !session.allow_tuning || !latest || !has_shape(request, ["op", "preset", "after"], ["generation"]) { fail problem(wrong) }
+    let .Some(preset) = session.presets.get_view(action) else { fail problem(wrong) }
+    let expect: Vec<std.json.Value> = []
+    if optional(preset, "object") is .Some(target) {
+        let history = object_history(trace_of(session, take, [])?, target)?
+        let current = history.rows[history.rows.len() - 1].generation ?? 0
+        if current == 0 || whole(request, "generation") != Option.Some(current) { fail problem("stale or absent tuning target") }
+        expect.push(facts([("stream", word(history.identity ?? "")), ("values", array([count(current)]))]))
+    } else if request.get_view("generation").is_some() { fail problem("preset does not register a generation") }
+    expect.push(facts([
+        ("stream", member(preset, "stream")?.to_owned()), ("values", array([member(preset, "value")?.to_owned()])),
+    ]))
+    Order { action, confirm: expect.len(), expect }
+}
+
+/// The answer to a request that plays no action.
+priv fn answer_query(session: Recorder, take: Take, request: std.json.Value) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
+    let ticks = take.inputs.len()
+    match text(request, "op") {
+        "get" => if request.len() == 1 { return facts([("event", word("latest")), ("sample", take.last.clone())]) },
+        "snapshot" => if has_shape(request, ["op", "tick"], []) {
+            let tick = whole(request, "tick") ?? ticks
+            if tick >= ticks { fail problem("expected an already recorded tick") }
+            return facts([
+                ("event", word("snapshot")), ("tick", count(tick)), ("snapshot", member(take.found.ticks[tick], "snapshot")?.to_owned()),
+            ])
+        },
+        "object" => if has_shape(request, ["op", "name", "tick"], []) {
+            let tick = whole(request, "tick") ?? ticks
+            if tick >= ticks { fail problem("expected a recorded tick") }
+            let view = parse(object_lines(trace_of(session, take, [])?, text(request, "name"), tick, tick + 1)?[0])?
+            return with_member(with_member(view, "event", word("object")), "frame_sha256", word(take.frames[tick]))
+        },
+        "diff" => {
+            if ticks == 0 || !has_shape(request, ["op", "name", "before", "after"], ["component", "properties", "generation"]) {
+                fail problem("expected a bounded recorded object diff")
+            }
+            let change = ObjectChange { name: text(request, "name"), component: .None, select: [], generation: .None }
+            if given_member(request, "component") is .Some(value) { change.component = .Some(value.as_str() ?? "") }
+            if given_member(request, "properties") is .Some(value) {
+                let .Some(names) = public_names(value) else { fail problem("select 1..16 distinct public properties in this component") }
+                change.select = names
+            }
+            if given_member(request, "generation") is .Some(value) { change.generation = .Some((value.as_u64() ?? 0).to_i64()) }
+            let before = whole(request, "before") ?? ticks
+            let after = whole(request, "after") ?? ticks
+            let trace = trace_of(session, take, [])?
+            return with_member(parse(object_change(trace, session.folder, change, before, after)?)?, "event", word("diff"))
+        },
+        _ => {},
+    }
+    fail problem("expected a registered input, get or finish")
+}
+
+/// The value under `key`, unless it is absent or null.
+priv fn given_member(request: std.json.Value, key: str) -> Option<std.json.Value> {
+    if request.get_view(key) is .Some(value) { if !value.is_null() { return .Some(value.to_owned()) } }
+    .None
+}
+
+/// The trace of the ticks until now. `more` comes last.
+priv fn trace_of(session: Recorder, take: Take, move more: Vec<(str, std.json.Value)>) -> std.json.Value fails { Problem } {
+    let source = Source { name: session.app.clone(), folder: "", entry: .None, path: "", config: .None }
+    if session.has_objects { more.push(("object_schema_sha256", word(digest_of(std.bytes.of_str(canonical(session.schema)))?))) }
+    document(source, session_trial(session, array(take.inputs)), take.found, move more)
+}
+
+priv fn session_trial(session: Recorder, move inputs: std.json.Value) -> Trial {
+    Trial { inputs, schema: .Some(session.schema.clone()), timeout_ms: 0 }
+}
+
+/// Plays one action, checks its tick and its picture, and prints them. True when the session must end.
+priv fn play_action(mut child: std.sys.IoChild, mut link: Link, session: Recorder, mut take: Take, order: Order, watcher: std.sys.SignalWatcher) -> bool needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let tick = take.inputs.len()
+    let registered = list_of(member(session.actions, order.action)?)?
+    if registered.len() + order.expect.len() > MAX_CHECKS { fail problem("expected up to $MAX_CHECKS checks per input") }
+    let rules: Vec<std.json.Value> = []
+    for i in 0..registered.len() { rules.push(assertion_at(registered[i], tick, session.schema)?) }
+    for rule in order.expect { rules.push(assertion_at(rule, tick, session.schema)?) }
+    if session.sequence.is_empty() { link.queue.push(canonical(word(order.action))) }
+    let line = next_reply(mut child, mut link, session, tick, watcher)?
+    take.times.push((link.sent[tick], std.sys.Clock.now() - link.origin))
+    let state: Option<str> = .None
+    if tick > 0 { state = .Some(text(member(take.found.ticks[tick - 1], "snapshot")?, "schema")) }
+    let sample = accept(line, tick, session_trial(session, .Null), state, mut take.found)?
+    let picture = picture_name(tick)
+    let digest = picture_digest(std.path.join(session.folder, picture))?
+    if session.has_objects { sample = with_member(sample, "frame_sha256", word(digest)) }
+    take.found.ticks.push(sample.clone())
+    take.inputs.push(word(order.action))
+    take.frames.push(digest.clone())
+    let checks = evaluate(array(rules), take.found.ticks)?
+    take.expect.append_move(move rules)
+    let last: Vec<(str, std.json.Value)> = [
+        ("tick", count(tick)), ("action", word(order.action)), ("observations", member(sample, "streams")?.to_owned()),
+        ("checks", array([finding_row(row) for row in checks])), ("state_hash", member(sample, "state_hash")?.to_owned()),
+        ("frame", word(picture)), ("frame_sha256", word(digest)),
+    ]
+    let ends = false
+    if session.rule is .Some(rule) {
+        ends = stops_at(rule, sample)?
+        last.push(("breakpoint", .Bool { value: ends }))
+    }
+    take.last = facts(last)
+    say(canonical(facts([("event", word("sample")), ("sample", take.last.clone())])))?
+    // A preset that did not work is evidence, so no action follows it.
+    for i in (checks.len() - order.confirm)..checks.len() { if !checks[i].pass { ends = true } }
+    ends
+}
+
+/// Whether the breakpoint `rule` holds in one tick.
+priv fn stops_at(rule: std.json.Value, sample: std.json.Value) -> bool fails { Problem } {
+    holds(rule, values_of(sample, text(rule, "stream"))?)?
+}
+
+/// The line that a player writes before its first action.
+priv fn first_reply(mut child: std.sys.IoChild, mut link: Link, watcher: std.sys.SignalWatcher) -> str needs {
+    std.sys.Clock, std.sys.Signals
+} fails { Problem } {
+    let deadline = std.sys.Clock.now() + REPLY_TIME
+    while true {
+        if take_reply(mut link)? is .Some(line) {
+            if link.pending.len() > 0 { fail problem("unexpected player response") }
+            return line
+        }
+        let now = std.sys.Clock.now()
+        if now >= deadline { fail problem("player response timed out") }
+        read_more(mut child, mut link, deadline - now, watcher)?
+    }
+    ""
+}
+
+/// The answer to action `index`. Sends the actions of the queue at their times meanwhile, but never
+/// more than the player can have at the same time.
+priv fn next_reply(mut child: std.sys.IoChild, mut link: Link, session: Recorder, index: u64, watcher: std.sys.SignalWatcher) -> str needs {
+    std.sys.Clock, std.sys.Signals
+} fails { Problem } {
+    let last = std.num.min(index + session.depth, link.queue.len())
+    while true {
+        if take_reply(mut link)? is .Some(line) {
+            let excess = link.pending.len() > 0 && link.sent.len() == index + 1
+            if index >= link.sent.len() || excess { fail problem("unexpected player response") }
+            return line
+        }
+        let now = std.sys.Clock.now() - link.origin
+        let left = REPLY_TIME
+        if index < link.sent.len() {
+            let age = now - link.sent[index]
+            if age >= REPLY_TIME { fail problem("player response timed out") }
+            left = REPLY_TIME - age
+        }
+        let next = link.sent.len()
+        if next < last {
+            let due = if session.offline || session.fps == 0 { 0 } else { next * SECOND / session.fps }
+            if now >= due {
+                link.sent.push(now)
+                try { child.write_all(std.bytes.of_str("${link.queue[next]}\n"))? } catch { e => fail unusable(e) }
+                continue
+            }
+            left = std.num.min(left, due - now)
+        }
+        read_more(mut child, mut link, left, watcher)?
+    }
+    ""
+}
+
+/// Takes the first complete line from the output of the player.
+priv fn take_reply(mut link: Link) -> Option<str> fails { Problem } {
+    let bytes = link.pending.view_of()
+    let size: u64 = 0
+    while size < bytes.len() && bytes[size] != '\n' { size += 1 }
+    if size >= MAX_REPLY { fail problem("expected one player response up to 256 KiB") }
+    if size == bytes.len() { return .None }
+    .Some(take_line(mut link.pending, size, 1))
+}
+
+/// Waits at most `left` nanoseconds for output of the player.
+priv fn read_more(mut child: std.sys.IoChild, mut link: Link, left: u64, watcher: std.sys.SignalWatcher) needs { std.sys.Signals } fails { Problem } {
+    let stop = try { std.sys.Signals.try_recv(watcher)? } catch { e => fail unusable(e) }
+    if stop is .Some(signal) { fail interrupted(signal) }
+    let pause = std.num.min(left, LONGEST_WAIT)
+    let read: Option<u64> = try { .Some(child.read_stdout_within(mut link.pending, pause)?) } catch { e => no_data(e)? }
+    if read == Option.Some(0) { fail problem("the player ended before its response was complete") }
+}
+
+/// The digest of a picture that the player saved.
+priv fn picture_digest(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let missing = "expected one bounded screenshot per action"
+    if !is_regular(path) { fail problem(missing) }
+    let content = try { std.sys.Fs.read_regular_bounded_nofollow(path, MAX_PICTURE_BYTES)? } catch {
+        std.sys.IoError { .. } => fail problem(missing),
+    }
+    check_png(content.view_of())?
+    digest_of(content.view_of())?
+}
+
+/// Saves the delivery times and the pixel digests of a sequence. Returns them without the list of frames.
+priv fn measure_sequence(session: Recorder, take: Take) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
+    let total = take.times.len()
+    let frames: Vec<std.json.Value> = []
+    let different: Set<str> = Set.new()
+    let latencies: Vec<u64> = []
+    let late: u64 = 0
+    let gap: u64 = 0
+    let previous: u64 = 0
+    for i in 0..total {
+        let (start, end) = take.times[i]
+        let picture = read_picture(std.path.join(session.folder, picture_name(i)), take.frames[i])?
+        let digest = digest_of(picture.rgba)?
+        different.insert("${picture.width}x${picture.height} $digest")
+        latencies.push(end - start)
+        gap = std.num.max(gap, end - previous)
+        previous = end
+        let row: Vec<(str, std.json.Value)> = [
+            ("tick", count(i)), ("size", array([count(picture.width), count(picture.height)])), ("png_sha256", word(take.frames[i])),
+            ("rgba_sha256", word(digest)), ("start_ns", count(start)), ("received_ns", count(end)), ("latency_ns", count(end - start)),
+            ("state_hash", member(take.found.ticks[i], "state_hash")?.to_owned()),
+            ("input_hash", member(take.found.ticks[i], "input_hash")?.to_owned()),
+        ]
+        if !session.offline {
+            let deadline = (i + 1) * SECOND / session.fps
+            if end > deadline { late += 1 }
+            row.push(("deadline_ns", count(deadline)))
+            row.push(("late_ns", count(if end > deadline { end - deadline } else { 0 })))
+        }
+        frames.push(facts(row))
+    }
+    latencies.sort()
+    let report: Vec<(str, std.json.Value)> = [
+        ("format", word("bloodsport.sequence.1")), ("requested_frames", count(session.sequence.len())), ("pipeline", count(session.depth)),
+        ("scope", word("first request through final player PNG acknowledgement")), ("elapsed_ns", count(previous)),
+        ("distinct_frames", count(different.len())), ("latency_p50_ns", count(latencies[(total - 1) / 2])),
+        ("latency_p95_ns", count(latencies[(95 * total - 1) / 100])),
+        ("trace_sha256", word(file_digest(std.path.join(session.folder, "trace.json"))?)),
+    ]
+    if session.offline { report.append_move([("mode", word("offline")), ("plan_fps", count(session.fps))]) }
+    else {
+        // The window includes the full slot of the last frame, also when its answer came early.
+        let duration = std.num.max(previous, (total * SECOND + session.fps - 1) / session.fps)
+        report.append_move([
+            ("mode", word("live")), ("requested_fps", count(session.fps)), ("rate_window_ns", count(duration)),
+            ("delivered_per_second", per_second(total, duration)), ("max_gap_ns", count(gap)), ("distinct_per_second", per_second(different.len(), duration)),
+            ("late_frames", count(late)), ("all_slots_met", .Bool { value: different.len() == session.sequence.len() && late == 0 }),
+        ])
+    }
+    let summary = facts(report)
+    save_line(session, "sequence.json", with_member(summary, "frames", array(frames)))?
+    summary
+}
+
+priv fn per_second(frames: u64, duration: u64) -> std.json.Value {
+    std.json.Value.from_f64(frames.to_f64() * SECOND.to_f64() / duration.to_f64())
+}

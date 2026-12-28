@@ -26,27 +26,3 @@ def samples(trace, lo, hi, stream=None):
                 raise ValueError("observation tick mismatch")
             if stream is None or sample["stream"] == stream:
                 yield sample
-
-
-def condition(raw, schema):
-    """Breakpoints use the same data-only predicate as a single play assertion."""
-    import json
-    import scenarios
-
-    if raw is None:
-        return None
-    if not schema:
-        raise ValueError("breakpoints require a registered trace schema")
-    scenarios.validate_schema(schema)
-    rule = json.loads(raw)
-    if type(rule) is not dict or "tick" in rule:
-        raise ValueError("expected a JSON assertion without tick")
-    scenarios.validate_assertion(dict(rule, tick=0), {"inputs": [None]}, schema)
-    return rule
-
-
-def matches(trace, index, rule):
-    import scenarios
-
-    case = dict(inputs=trace["inputs"], expect=[dict(rule, tick=index)])
-    return scenarios.evaluate(case, trace["trace_schema"], trace)[0]["pass"]

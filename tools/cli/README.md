@@ -38,6 +38,7 @@ with its linker:
 | `audit` | Observable projects | Browser projects, `--runtime` with its options |
 | `diagnose` | Observable projects, `--recorded` | Two projects with browser and native hosts |
 | `compare` | Captures | `--sweeps` with its options |
+| `record` | Sessions and sequences | `--sweep` with its options |
 | `reduce` | `--bundle` | `--sweeps` with its options |
 | `replay`, `fuzz`, `session`, `play` | All | None |
 | `diff`, `summarize`, `scenario`, `sample`, `schema`, `capture` | All | None |
