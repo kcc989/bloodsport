@@ -1,0 +1,11 @@
+[package]
+name = "bloodsport_rapier"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+rapier3d = { version = "=0.22.0", features = ["enhanced-determinism"] }

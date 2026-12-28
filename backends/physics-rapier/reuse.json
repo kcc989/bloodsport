@@ -1,0 +1,30 @@
+{
+  "audit": {
+    "source": "https://github.com/anomalyco/bloodshot",
+    "commit": "9cd73ba4589f3d5d78c5d4eebfe2b875b3bdcc96",
+    "license": "MIT",
+    "paths": ["src/sim/rigid/world.blood", "src/sim/rigid/types.blood", "src/sim/rigid/rigid_tests.blood"],
+    "integration": "source review only",
+    "available": ["explicit step with internally chosen substeps", "joints", "impulses", "baked contact tracks"],
+    "missing_public_world_operations": ["remove body safely", "ray cast", "sensor pair query"],
+    "benchmark": null
+  },
+  "backend": {
+    "source": "https://crates.io/crates/rapier3d/0.22.0",
+    "license": "Apache-2.0",
+    "lock": "Cargo.lock",
+    "paths": ["src/pipeline/physics_pipeline.rs", "src/pipeline/query_pipeline/mod.rs", "src/geometry/narrow_phase.rs"],
+    "integration": "scalar C ABI, native static library or separate WASM module",
+    "features": ["default", "enhanced-determinism"],
+    "tested_targets": ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"],
+    "benchmark": {
+      "fixture": "tests::physics50",
+      "target": "x86_64-unknown-linux-gnu",
+      "compiler": "rustc 1.90.0",
+      "profile": "release",
+      "cpu": "Intel Xeon Platinum 8573C",
+      "steps": 10000,
+      "step_ns": {"p50": 26315, "p95": 53340, "p99": 157119}
+    }
+  }
+}
