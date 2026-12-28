@@ -58,6 +58,8 @@ struct World {
     #[serde(skip)]
     hits: Vec<Sweep>,
     #[serde(skip)]
+    translations: BTreeMap<u32, (u32, Vector<Real>)>,
+    #[serde(skip)]
     contacts: Vec<colliders::PointSample>,
     #[serde(skip)]
     ray_token: u64,

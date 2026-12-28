@@ -43,7 +43,7 @@ Choose **Moving frames** in the scanner to translate the two frames at
 different speeds. The colored lines show the start of a tick and the gray
 lines show its end. The accepted point lies on the moving plane at impact.
 
-Call `scan_moving` with 1–256 distinct live Target bodies at their **start**
+Call `scan_moving` with 1–4096 distinct live Target bodies at their **start**
 poses. Give the probe and every target a world-space displacement over
 the same interval. Include stationary bodies explicitly with a zero delta.
 Only listed bodies participate. Apply the motions separately after scanning.
@@ -51,7 +51,7 @@ For example, a stationary probe with a ball approaching from 3 m away at
 10 m per tick and a combined radius of 0.5 m reports fraction 0.25 and
 probe distance zero.
 
-The classifier receives a Crossing. Its hit point includes target travel
+The classifier receives a Crossing with a zero-based target_index. Its hit point includes target travel
 up to the contact fraction. Its distance measures probe travel. For relative
 travel at most 1e-8 m the helper uses an overlap query. Those records set
 overlap_only, have fraction zero and supply zero vectors for point and
@@ -61,9 +61,17 @@ fraction, then target list order, then collider order. Earlier successful
 calls still take precedence. Duplicate or stale targets fail the active
 scan atomically. As with scan, inactive ticks skip validation.
 
-Use this for small candidate lists. Each target incurs one world query
-with the relative translation and the supplied filter. The helper does
-linear insertion into the bounded pending list. Probe, target and relative
+The underlying World.sweep_moving accepts physics.Translation rows and
+returns all MovingHit records in contact order without deduplication.
+The backend stages one scalar call per target, builds the probe once and
+checks each listed child against the probe's swept bounds in its parent's
+frame. With fixed orientations, each coordinate varies linearly, so the
+endpoint bounds enclose all intermediate poses. A small floating-point pad
+retains boundary candidates. Only Rapier shape tests can produce hits.
+The solver orders by impact fraction directly, including for stationary
+probes. The gate checks keys linearly, which can dominate dense results.
+
+Probe, target and relative
 displacement components must each stay within ±1e6 m. Rotating geometry,
 accelerating motion and unknown intervening solver trajectories require
 separate handling. The helper assumes fixed orientations and straight paths.
@@ -75,3 +83,26 @@ with Blood, Rust, Playwright and Chromium available. Serve the printed
 directory over HTTP to try the controls. The test checks native crossing
 order and contact points against geometry and compares all 676 start,
 duration and classifier combinations with Chromium within 1e-5.
+
+### Moving field profile
+
+The same command benchmarks [field_scan](../../../examples/physics/sensing/profile.blood)
+on prebuilt worlds. Each host call extracts collider poses, builds target
+motions, opens a gate, scans and writes ordered indices, times and points.
+The host checks the output after timing. One in eight spheres intersects.
+Another eighth passes the bounds test at a corner but misses geometrically.
+The remaining spheres are distant. An independent relative-motion formula
+checks every returned index and witness, including a grouped-key pass.
+
+Measured on a shared Xeon Platinum 8573C with Chromium 156 and native
+Linux. Values are milliseconds per scan, median / p95 across 31 samples
+after six warmups. Samples average multiple calls for timer resolution.
+
+| Targets | Contacts | Calls per sample | Native | Chromium |
+|---:|---:|---:|---:|---:|
+| 50 | 7 | 32 | 0.010 / 0.018 | 0.028 / 0.050 |
+| 500 | 63 | 4 | 0.133 / 0.154 | 0.275 / 0.375 |
+| 4096 | 512 | 1 | 1.612 / 2.207 | 1.900 / 2.300 |
+
+These figures exclude world creation, stepping and rendering. The fixture
+uses one collider per body. More children or a higher hit rate increase cost.
