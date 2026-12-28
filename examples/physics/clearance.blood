@@ -1,0 +1,99 @@
+namespace drop_demo
+
+// The proposed box is long on local X, which points along world Y.
+priv fn probe_shape() -> physics.Shape {
+    physics.Shape.Box { half:physics.Vector { x:1.0,y:0.1,z:0.1 } }
+}
+
+priv fn check_motion(w:physics.World,c:physics.Collider,moving:physics.Body,sensor:physics.Body,p:physics.ShapePlan)
+    -> bool needs { physics.Solver } fails { std.NotFound } {
+    let solids = physics.Clearance { filter:physics.Filter { sensors:false } }
+    if w.shape_clear(p,solids)!=.Some(true) || w.shape_clear(p,physics.Clearance {})!=.Some(false) { return false }
+    let mass = w.mass(c.owner()).get()?
+    // The obstacle goes from a 1 mm gap to a 1 mm overlap.
+    if !w.step(0.02,1) || w.replace_if_clear(p,solids)!=.Some(false) { return false }
+    if w.mass(c.owner()).get()?!=mass || w.collider_info(c).get()?.kind!=.Ball { return false }
+    let hits = w.shape_blockers(p,physics.Clearance {}).get()?
+    if hits.len()!=2 || hits[0].owner()!=moving || hits[1].owner()!=sensor { return false }
+    let masks = physics.Clearance { filter:physics.Filter { membership:2,mask:4 } }
+    if w.shape_clear(p,masks)!=.Some(false) { return false }
+    if w.shape_clear(p,physics.Clearance { filter:physics.Filter { membership:1,mask:4 } })!=.Some(true) { return false }
+    if w.shape_clear(p,physics.Clearance { filter:physics.Filter { mask:8,sensors:false } })!=.Some(true) { return false }
+    let ignore = physics.Clearance { filter:physics.Filter { sensors:false,exclude:.Some(moving) } }
+    if w.shape_clear(p,ignore)!=.Some(true) || !w.remove(moving) || w.shape_clear(p,ignore) is .Some(_) { return false }
+    w.replace_if_clear(p,solids)==.Some(true) && w.collider_info(c).get()?.kind==.Box
+        && w.replace_if_clear(p,solids) is .None
+}
+
+priv fn moving_clearance(w:physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let b = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.2 } }).get()?
+    let c = w.add_collider(b,physics.Attachment { shape:.Ball { radius:0.01 },
+        offset:physics.Vector { x:0.25 },rotation:physics.Rotation { x:0.0,y:0.0,z:0.70710677,w:0.70710677 } }).get()?
+    let moving = w.add(physics.Description { motion:.Kinematic,shape:.Ball { radius:0.1 },membership:4,mask:2,
+        position:physics.Vector { x:0.25,y:1.101 } }).get()?
+    let sensor = w.add(physics.Description { motion:.Fixed,sensor:true,shape:.Ball { radius:0.05 },membership:8,
+        position:physics.Vector { x:0.25,y:-0.8 } }).get()?
+    // Inside the expanded box AABB, outside its rounded corner distance.
+    let _ = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.1 },
+        position:physics.Vector { x:0.43,y:1.08 } }).get()?
+    if w.store_shape(.Ball { radius:-1.0 }) is .Some(_) { return false }
+    if !w.set_velocity(moving,physics.Vector { y:-0.1 }) { return false }
+    let box = w.store_shape(probe_shape()).get()?
+    let p = w.plan_shape(c,box).get()?
+    let all = w.shape_blockers(p,physics.Clearance { include_siblings:true }).get()?
+    if all.len()!=2 || all[0].owner()!=b || all[1].owner()!=sensor { return false }
+    let saved = w.checkpoint().get()?
+    let copy = saved.restore().get()?
+    let replay = try {
+        let attached = copy.collider_at(copy.restored_body(b).get()?,1).get()?
+        let fresh = copy.store_shape(probe_shape()).get()?
+        let next = copy.plan_shape(attached,fresh).get()?
+        copy.shape_clear(p,physics.Clearance {}) is .None
+            && check_motion(copy,attached,copy.restored_body(moving).get()?,copy.restored_body(sensor).get()?,next)?
+    } catch { _ => false }
+    if !copy.close() || !saved.release() || !replay || !check_motion(w,c,moving,sensor,p)? { return false }
+    let big = w.store_shape(.Ball { radius:1.0 }).get()?
+    let plan = w.plan_shape(c,big).get()?
+    // Direct replacement still permits intentional overlap.
+    w.shape_clear(plan,physics.Clearance {})==.Some(false) && w.replace_shape(c,big)
+        && w.shape_clear(plan,physics.Clearance {}) is .None
+}
+
+priv fn crowd_clearance(w:physics.World,n:u32,batched:bool) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let shape = w.store_shape(.Ball { radius:0.4 }).get()?
+    let plans = Vec.with_capacity<physics.ShapePlan>(n.to_u64())
+    for i in 0u32..n {
+        let position = physics.Vector { x:2.0*i.to_f32() }
+        let b = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.1 },position:position.clone() }).get()?
+        let c = w.collider_at(b,0).get()?
+        plans.push(w.plan_shape(c,shape).get()?)
+        let _ = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.1 },
+            position:physics.Vector { x:position.x,y:if i%3==0 { 0.49 } else { 0.51 } } }).get()?
+    }
+    let options = physics.Clearance {}
+    for _ in 0u32..32u32 {
+        if batched {
+            let results = w.shape_clear_many(plans,options)
+            if results.len()!=plans.len() { return false }
+            for i in 0u64..plans.len() { if results[i]!=.Some(i%3!=0) { return false } }
+        } else {
+            for i in 0u64..plans.len() { if w.shape_clear(plans[i],options)!=.Some(i%3!=0) { return false } }
+        }
+    }
+    true
+}
+
+@export("clearance_check")
+pub fn clearance_check(n:u32,mode:u32) -> u32 {
+    if n>4096 || mode>1 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let ok = try {
+                if n==0 { moving_clearance(w)? } else { crowd_clearance(w,n,mode==1)? }
+            } catch { _ => false }
+            if !w.close() || !ok { return 0 }
+            1u32
+        } catch { _ => 0u32 }
+    }
+}

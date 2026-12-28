@@ -2,6 +2,7 @@
 use rapier3d::prelude::*;
 mod batch;
 mod capsule;
+mod clearance;
 mod checkpoint;
 mod colliders;
 mod debug;
@@ -28,6 +29,10 @@ struct World {
     settings: mechanism::Settings,
     #[serde(skip)]
     resources: BTreeMap<u32, geometry::Stored>,
+    #[serde(skip)]
+    revisions: BTreeMap<u64, u64>,
+    #[serde(skip)]
+    blockers: Vec<(u32, u64)>,
     #[serde(skip)]
     hulls: BTreeMap<u32, SharedShape>,
     #[serde(skip)]
@@ -232,6 +237,7 @@ pub extern "C" fn bsp_remove(w: u32, key: u32) -> u32 {
         for collider in s.bodies[h].colliders() {
             s.removed.insert(collider.into_raw_parts(), key);
             s.rules.forget(*collider);
+            s.revisions.remove(&colliders::token(*collider));
         }
         s.bodies.remove(
             h,

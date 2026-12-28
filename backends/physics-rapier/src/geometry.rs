@@ -271,50 +271,68 @@ fn store_capacity_and_shared_allocation_lifetime() {
 
 #[no_mangle]
 pub extern "C" fn bsp_replace_shape(w: u32, key: u32, token: u64, resource: u32) -> u32 {
-    with(w, |s| {
-        let h = s.resolve(key, token)?;
-        let parent = s.ids[&key].0;
-        let stored = s.resources.get(&resource)?;
-        if stored.terrain && !s.bodies[parent].is_fixed() {
-            return None;
+    with(w, |s| replace(s, key, token, resource))
+}
+
+pub(super) fn replacement(
+    s: &super::World,
+    key: u32,
+    token: u64,
+    resource: u32,
+) -> Option<(ColliderHandle, &SharedShape, u64)> {
+    let h = s.resolve(key, token)?;
+    let stored = s.resources.get(&resource)?;
+    if stored.terrain && !s.bodies[s.ids[&key].0].is_fixed() {
+        return None;
+    }
+    Some((
+        h,
+        &stored.shape,
+        s.revisions.get(&token).copied().unwrap_or(1),
+    ))
+}
+
+pub(super) fn replace(s: &mut super::World, key: u32, token: u64, resource: u32) -> Option<u32> {
+    let (h, shape, version) = replacement(s, key, token, resource)?;
+    let next = version.checked_add(1)?;
+    let parent = s.ids[&key].0;
+    let last = *s.bodies[parent].colliders().last()?;
+    let old = s.shapes[h].shape();
+    let local = s.shapes[h].position_wrt_parent()?;
+    let reach = |shape: &dyn Shape| {
+        let sphere = shape.compute_bounding_sphere(local);
+        sphere.center.coords.norm() + sphere.radius
+    };
+    let refresh = !s.bodies[parent].is_fixed()
+        && (shape.ccd_thickness() < old.ccd_thickness() || reach(&**shape) > reach(old));
+    let shape = shape.clone();
+    s.shapes[h].set_shape(shape);
+    // Rapier 0.22 caches CCD thickness and angular reach on attachment only.
+    // Reattach without removing the collider from its arena. Moving directly
+    // between parents preserves its local pose (detaching to None loses it).
+    // Its cached min thickness and max reach remain conservative otherwise.
+    if refresh {
+        let staging = s.bodies.insert(RigidBodyBuilder::fixed());
+        s.shapes.set_parent(h, Some(staging), &mut s.bodies);
+        s.shapes.set_parent(h, Some(parent), &mut s.bodies);
+        // RigidBody::remove_collider_internal uses swap_remove. Undo its
+        // permutation to preserve every ordinal, including primary slot 0.
+        if last != h {
+            s.shapes.set_parent(last, Some(staging), &mut s.bodies);
+            s.shapes.set_parent(last, Some(parent), &mut s.bodies);
         }
-        let last = *s.bodies[parent].colliders().last()?;
-        let old = s.shapes[h].shape();
-        let local = s.shapes[h].position_wrt_parent()?;
-        let reach = |shape: &dyn Shape| {
-            let sphere = shape.compute_bounding_sphere(local);
-            sphere.center.coords.norm() + sphere.radius
-        };
-        let refresh = !s.bodies[parent].is_fixed()
-            && (stored.shape.ccd_thickness() < old.ccd_thickness()
-                || reach(&*stored.shape) > reach(old));
-        s.shapes[h].set_shape(stored.shape.clone());
-        // Rapier 0.22 caches CCD thickness and angular reach on attachment only.
-        // Reattach without removing the collider from its arena. Moving directly
-        // between parents preserves its local pose (detaching to None loses it).
-        // Its cached min thickness and max reach remain conservative otherwise.
-        if refresh {
-            let staging = s.bodies.insert(RigidBodyBuilder::fixed());
-            s.shapes.set_parent(h, Some(staging), &mut s.bodies);
-            s.shapes.set_parent(h, Some(parent), &mut s.bodies);
-            // RigidBody::remove_collider_internal uses swap_remove. Undo its
-            // permutation to preserve every ordinal, including primary slot 0.
-            if last != h {
-                s.shapes.set_parent(last, Some(staging), &mut s.bodies);
-                s.shapes.set_parent(last, Some(parent), &mut s.bodies);
-            }
-            s.bodies.remove(
-                staging,
-                &mut s.islands,
-                &mut s.shapes,
-                &mut s.joints,
-                &mut s.multibody,
-                false,
-            );
-        }
-        s.bodies[parent].recompute_mass_properties_from_colliders(&s.shapes);
-        s.bodies[parent].wake_up(true);
-        s.dirty = true;
-        Some(1)
-    })
+        s.bodies.remove(
+            staging,
+            &mut s.islands,
+            &mut s.shapes,
+            &mut s.joints,
+            &mut s.multibody,
+            false,
+        );
+    }
+    s.bodies[parent].recompute_mass_properties_from_colliders(&s.shapes);
+    s.bodies[parent].wake_up(true);
+    s.dirty = true;
+    s.revisions.insert(token, next);
+    Some(1)
 }

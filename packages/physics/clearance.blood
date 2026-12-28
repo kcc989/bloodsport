@@ -1,0 +1,85 @@
+namespace physics
+
+/// Opaque identity of one replacement and the geometry it would supersede.
+@derive(Eq, Copy)
+pub struct ShapePlan {
+    priv collider:Collider
+    priv resource:ShapeResource
+    priv revision:u64
+}
+
+pub struct Clearance {
+    pub filter:Filter = Filter {}
+    pub include_siblings:bool = false
+}
+
+pub fn World.plan_shape(w:World,c:Collider,r:ShapeResource) -> Option<ShapePlan> needs { Solver } {
+    let revision = Solver.plan_shape(w.id,c.body.id,c.token,r.id)
+    if revision==0 { return .None }
+    .Some(ShapePlan { collider:c,resource:r,revision })
+}
+
+priv fn clearance_flags(options:Clearance) -> u32 {
+    let sensors = if options.filter.sensors { 1u32 } else { 0u32 }
+    if options.include_siblings { sensors+2 } else { sensors }
+}
+
+priv fn inspect_shape(w:World,p:ShapePlan,options:Clearance,mode:u32) -> u32 needs { Solver } {
+    let c = p.collider
+    let f = options.filter
+    Solver.shape_probe(w.id,c.body.id,c.token,p.resource.id,p.revision,
+        f.mask,f.membership,clearance_flags(options),excluded(f),mode)
+}
+
+priv fn clearance_result(status:u32) -> Option<bool> {
+    match status { 1 => .Some(true), 2 => .Some(false), _ => .None }
+}
+
+/// Instantaneous overlap at the current collider pose. None means invalid.
+pub fn World.shape_clear(w:World,p:ShapePlan,options:Clearance) -> Option<bool> needs { Solver } {
+    clearance_result(inspect_shape(w,p,options,0))
+}
+
+/// Recheck current overlaps and replace only when clear, within one solver call.
+pub fn World.replace_if_clear(w:World,p:ShapePlan,options:Clearance) -> Option<bool> needs { Solver } {
+    clearance_result(inspect_shape(w,p,options,2))
+}
+
+/// All matching colliders in body creation order, then collider token order.
+pub fn World.shape_blockers(w:World,p:ShapePlan,options:Clearance) -> Option<Vec<Collider>> needs { Solver } {
+    let status = inspect_shape(w,p,options,1)
+    if status==0 { return .None }
+    let n = status-1
+    let rows = Vec.with_capacity<Collider>(n.to_u64())
+    for i in 0u32..n {
+        let body = Body { id:Solver.shape_blocker(w.id,i,0).to_u32() }
+        rows.push(Collider { body,token:Solver.shape_blocker(w.id,i,1) })
+    }
+    .Some(move rows)
+}
+
+/// Independent checks in input order against the current world.
+pub fn World.shape_clear_many(w:World,plans:[ShapePlan],options:Clearance) -> Vec<Option<bool>> needs { Solver } {
+    let rows = Vec.with_capacity<Option<bool>>(plans.len())
+    let empty = ShapePlan { collider:Collider { body:Body { id:0 },token:0 },resource:ShapeResource { id:0 },revision:0 }
+    let flags = clearance_flags(options)
+    let f = options.filter
+    let skip = excluded(f)
+    let i = 0u64
+    while i<plans.len() {
+        let a = plans[i]
+        let b = if i+1<plans.len() { plans[i+1] } else { empty }
+        let c = if i+2<plans.len() { plans[i+2] } else { empty }
+        let d = if i+3<plans.len() { plans[i+3] } else { empty }
+        let bits = Solver.shape_probe4(w.id,f.mask,f.membership,flags,skip,
+            a.collider.body.id,a.collider.token,a.resource.id,a.revision,
+            b.collider.body.id,b.collider.token,b.resource.id,b.revision,
+            c.collider.body.id,c.collider.token,c.resource.id,c.revision,
+            d.collider.body.id,d.collider.token,d.resource.id,d.revision)
+        for j in 0u64..4u64 {
+            if i+j<plans.len() { rows.push(clearance_result((bits>>(2*j.to_u32()))&3)) }
+        }
+        i=i+4
+    }
+    rows
+}
