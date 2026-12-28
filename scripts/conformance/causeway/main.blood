@@ -1,0 +1,140 @@
+namespace causeway
+
+// This application chooses a 40 m causeway divided into five 8 m sections.
+priv fn slab(index:u32) -> physics.Placement {
+    physics.Placement {position:physics.Vector {x:4.0+index.to_f32()*8.0,y:-0.5,z:4.0}}
+}
+
+priv fn point(x:f32) -> bloodsport.nav.Position {
+    bloodsport.nav.Position {x,y:0.125,z:4.0}
+}
+
+priv fn cell(index:u32) -> bloodsport.nav.TileCoord {
+    bloodsport.nav.TileCoord {x:index,z:0}
+}
+
+priv fn plan(m:bloodsport.nav.Mesh,start:bloodsport.nav.Position,left:u32,back:bool)
+    -> Option<bloodsport.nav.Corridor> needs { bloodsport.nav.Detour } {
+    let end=point(8.0*left.to_f32()+if back {2.0} else {14.0})
+    let costs:Vec<f32>=[]
+    m.plan(bloodsport.nav.Filter {radius:0.6},start,end,costs)
+}
+
+// Positive results count trace rows. Negative results identify bounded refusals.
+priv fn travel(recipe:[u8],first:[u8],next:[u8],bytes:u32,chunk:u32,changes:u32,bodies:u32,substeps:u32,mut trace:[f32])
+    -> i32 needs { physics.Solver,bloodsport.nav.Detour } fails { assets.CatalogError,std.NotFound } {
+    let catalog=assets.catalog([
+        assets.Resource {bytes:8,sha256:"7ab30f63a81396f0a8a91103783229919bc2ff65ec979b660297f89e1ebde039"},
+        assets.Resource {bytes:8,sha256:"f78476bfce4ba5fc92896ccf6bf65fa1a848ff146c6f05428f9bfa13ec14c57d"}
+    ],bytes.to_u64(),chunk.to_u64())?
+    let initial=catalog.load(0)?
+    while catalog.request(initial) is .Some(r) {
+        if !catalog.supply(r,first[r.offset..r.offset+r.limit]) {return -5}
+    }
+    if catalog.status(initial)!=.Ready {return -5}
+    let original=catalog.take(initial)?
+    let speed=(original[6]-48u8).to_f32()
+    // Simulate a cancelled transfer, then schedule one replacement range per tick.
+    let old=catalog.load(1)?
+    let late=catalog.request(old).get()?
+    if !catalog.cancel(old) || !catalog.release(old) {return -6}
+    let pending=catalog.load(1)?
+    if catalog.supply(late,next[0..late.limit]) || catalog.status(old)!=.Stale {return -6}
+
+    let mesh=bloodsport.nav.restore_tiles(recipe,[cell(0),cell(1)],2).get()?
+    defer {let _=mesh.close()}
+    let w=physics.World.create(physics.Vector {y:-9.81}).get()?
+    defer {let _=w.close()}
+    let actor=w.add(physics.Description {motion:.Dynamic,position:physics.Vector {x:2.0,y:0.25,z:4.0},
+        shape:.Ball {radius:0.25},material:physics.Material {friction:0.0}}).get()?
+    let shape=w.store_shape(.Box {half:physics.Vector {x:4.0,y:0.5,z:4.0}}).get()?
+    let deck=physics.InstanceTemplate {shape,motion:.Fixed}
+    let initial_deck=w.publish_instances(deck,[slab(0),slab(1)]).get()?
+    let a=initial_deck[0]
+    let b=initial_deck[1]
+    let left=0u32
+    let back=false
+    let path=plan(mesh,point(2.0),left,back).get()?
+    let out=Vec.filled(8,point(0.0))
+    for i in 0u64..1200u64 {
+        if i>=40 && catalog.request(pending) is .Some(r) {
+            if !catalog.supply(r,next[r.offset..r.offset+r.limit]) {return -6}
+            if catalog.status(pending)==.Ready {
+                let replacement=catalog.take(pending)?
+                speed=(replacement[6]-48u8).to_f32()
+            } else if catalog.status(pending)==.Corrupt {
+                if !catalog.release(pending) {return -6}
+            }
+        }
+        let p=w.position(actor).get()?
+        let here=bloodsport.nav.Position {x:p.x,y:p.y-0.125,z:p.z}
+        if !back && p.x>=37.8 {
+            if !path.close() {return -8}
+            back=true
+            path=plan(mesh,here,left,back).get()?
+        }
+        let swap=if back {left>0 && p.x<=left.to_f32()*8.0+6.0}
+                 else {left<3 && p.x>=left.to_f32()*8.0+10.0}
+        if swap {
+            if bodies<4 {return -3}
+            let dest=if back {left-1} else {left+1}
+            let added=w.publish_instances(deck,[slab(if back {dest} else {dest+1})]).get()?
+            let fresh=added[0]
+            if w.body_at(3).get()?!=fresh || w.body_at(4) is .Some(_) {return -14}
+            let .Some(revised)=mesh.stream([cell(dest),cell(dest+1)],changes) else {
+                // A refused publication must leave the old corridor and support live.
+                if !w.remove(fresh) || w.position(fresh) is .Some(_) ||
+                    !(path.follow([here],mut out) is .Found(2)) ||
+                    w.position(a) is .None || w.position(b) is .None {return -9}
+                return -4
+            }
+            mesh=revised
+            let evicted=if back {b} else {a}
+            if !w.remove_bodies([evicted]) || w.position(evicted) is .Some(_) ||
+                mesh.rasterized()!=1 || !(path.follow([here],mut out) is .Closed) {return -10}
+            if back {b=a; a=fresh} else {a=b; b=fresh}
+            left=dest
+            path=plan(mesh,here,left,back).get()?
+        }
+        if !(path.follow([here],mut out) is .Found(2)) {return -11}
+        let dx=out[1].x-p.x
+        if (back && dx>=0.0) || (!back && dx<=0.0) {return -12}
+        let v=w.velocity(actor).get()?
+        if !w.set_velocity(actor,physics.Vector {x:if dx<0.0 {-speed} else {speed},y:v.y}) ||
+            !w.step(1.0/60.0,substeps) {return -13}
+        let after=w.position(actor).get()?
+        let n=i*8
+        trace[n]=after.x
+        trace[n+1]=after.y
+        trace[n+2]=out[1].x
+        trace[n+3]=speed
+        trace[n+4]=left.to_f32()
+        trace[n+5]=catalog.reserved().to_f32()
+        trace[n+6]=if w.pair(actor,a)==.Contact || w.pair(actor,b)==.Contact {1.0} else {0.0}
+        trace[n+7]=if swap {4.0} else {3.0}
+        if mesh.tiles()!=2 || w.body_at(2) is .None || w.body_at(3) is .Some(_) {return -14}
+        if back && after.x<=2.15 {
+            if !path.close() || !w.remove_bodies([actor,a,b]) || w.body_at(0) is .Some(_) ||
+                !w.release_shape(shape) || catalog.reserved()!=0 {return -15}
+            return (i+1).to_i32()
+        }
+    }
+    -16
+}
+
+@export("crossing")
+pub fn crossing(files:[u8],crc:[u32],space:u32,first:[u8],next:[u8],bytes:u32,chunk:u32,changes:u32,bodies:u32,substeps:u32,mut trace:[f32]) -> i32 {
+    if first.len!=8 || next.len!=8 || trace.len<9600 || chunk==0 || changes>64 || bodies<3 || substeps==0 || substeps>8 {return -1}
+    if files.len!=700 || crc.len!=5 {return -18}
+    let specs:Vec<bloodsport.nav.ChunkSpec>=[]
+    for i in 0u64..5u64 {
+        specs.push(bloodsport.nav.ChunkSpec {id:i.to_u32()+1,bytes:140,crc:crc[i]})
+    }
+    // Allocate only the exact 5 × 140 − 5 × 60 + 48 bytes needed by this input.
+    let recipe=Vec.filled<u8>(std.num.min(space,448u32).to_u64(),0)
+    let .Ready(n)=bloodsport.nav.assemble_chunks(1,1,1,specs,files,mut recipe) else {return -18}
+    provide {physics.Solver,bloodsport.nav.Detour} {
+        try {travel(recipe[0..n],first,next,bytes,chunk,changes,bodies,substeps,mut trace)?}
+        catch {assets.CatalogError.Budget => -2, _ => -17}
+    }
+}
