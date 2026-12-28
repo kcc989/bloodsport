@@ -10,6 +10,7 @@ mod interaction;
 mod mechanism;
 mod motion;
 mod persistence;
+mod prepared;
 use interaction::{Events, Sweep, Transition};
 use std::{
     cell::RefCell,
@@ -22,6 +23,10 @@ struct World {
     gravity: Vector<Real>,
     #[serde(skip)]
     settings: mechanism::Settings,
+    #[serde(skip)]
+    hulls: BTreeMap<u32, SharedShape>,
+    #[serde(skip)]
+    details: Vec<prepared::Detail>,
     #[serde(skip)]
     targets: BTreeMap<u32, (RigidBodyHandle, Isometry<Real>, Isometry<Real>)>,
     #[serde(skip)]

@@ -661,3 +661,67 @@ test "CCD ignores a filtered thin obstacle but stops at the next one" {
         assert w.remove(wall) && w.close()
     }
 }
+
+test "prepared hulls survive body removal but never restoration or release" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let h = w.prepare_hull([Vector {}, Vector { x: 1.0 }, Vector { y: 1.0 }, Vector { z: 1.0 }]).get()?
+        let path = Path { origin: Vector { x: -3.0 }, delta: Vector { x: 6.0 } }
+        let b = w.add(Description { motion: .Fixed, shape: .Box { half: Vector { x: 0.5, y: 2.0, z: 2.0 } } }).get()?
+        let hits = w.cast_hull(h, path.clone(), Filter {}).get()?
+        assert hits.len() == 1 && hits[0].status == .Converged
+        assert std.f32.abs(hits[0].fraction - 0.25) < 0.001
+        assert std.f32.abs(hits[0].point.x + 0.5) < 0.001
+        assert std.f32.abs(hits[0].moving.x + 0.5) < 0.001
+        assert hits[0].normal.x < -0.99
+        let bytes = w.save_bytes().get()?
+        let other = World.load_bytes(bytes).get()?
+        assert (match other.cast_hull(h, path.clone(), Filter {}) { .None => true, .Some(_) => false })
+        assert !other.release_hull(h) && other.close()
+        assert w.remove(b) && (match w.collider_info(hits[0].collider) { .None => true, .Some(_) => false })
+        assert w.cast_hull(h, path.clone(), Filter {}).get()?.len() == 0
+        assert w.release_hull(h) && !w.release_hull(h)
+        assert (match w.cast_hull(h, path.clone(), Filter {}) { .None => true, .Some(_) => false }) && w.close()
+    }
+}
+
+test "ray hits retain ties, child identity and filtered sensor semantics" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let b = w.add(Description { motion: .Fixed, shape: .Ball { radius: 1.0 } }).get()?
+        let c = w.add_collider(b, Attachment { shape: .Ball { radius: 1.0 }, sensor: true }).get()?
+        let r = Ray { origin: Vector { x: -3.0 }, direction: Vector { x: 2.0 }, limit: 10.0 }
+        let rays: Vec<Ray> = [r.clone(), r.clone(), r]
+        let hits = w.ray_hits(rays, Filter {}).get()?
+        assert hits.len() == 6 && hits[5].index == 2 && hits[1].collider == c
+        assert hits[0].distance == 2.0 && hits[0].normal.x == -1.0 && hits[0].point.x == -1.0
+        assert w.ray_hits(rays, Filter { sensors: false }).get()?.len() == 3
+        assert w.ray_hits(rays, Filter { exclude: .Some(b) }).get()?.len() == 0
+        assert w.remove_collider(c) && w.ray_hits(rays, Filter {}).get()?.len() == 3
+        assert w.remove(b) && (match w.ray_hits(rays, Filter { exclude: .Some(b) }) { .None => true, .Some(_) => false })
+        assert w.ray_hits(rays, Filter {}).get()?.len() == 0 && w.close()
+    }
+}
+
+test "all-hit queries sort by travel before creation and reject malformed requests" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let far = w.add(Description { motion: .Fixed, shape: .Ball { radius: 0.5 }, position: Vector { x: 5.0 }, membership: 2 }).get()?
+        let near = w.add(Description { motion: .Fixed, shape: .Ball { radius: 0.5 }, position: Vector { x: 2.0 }, membership: 1 }).get()?
+        let h = w.prepare_hull([Vector {}, Vector { x: 1.0 }, Vector { y: 1.0 }, Vector { z: 1.0 }]).get()?
+        let path = Path { delta: Vector { x: 8.0 } }
+        let hits = w.cast_hull(h, path.clone(), Filter {}).get()?
+        assert hits.len() == 2 && hits[0].collider.owner() == near && hits[1].collider.owner() == far
+        assert hits[0].fraction < hits[1].fraction
+        let filtered = w.cast_hull(h, path, Filter { mask: 2 }).get()?
+        assert filtered.len() == 1 && filtered[0].collider.owner() == far
+        assert (match w.cast_hull(h, Path { spin: Vector { x: 3.2 } }, Filter {}) { .None => true, .Some(_) => false })
+        let r = Ray { origin: Vector {}, direction: Vector { x: 1.0 }, limit: 8.0 }
+        let valid: Vec<Ray> = [r.clone()]
+        let ordered = w.ray_hits(valid, Filter {}).get()?
+        assert ordered.len() == 2 && ordered[0].collider.owner() == near && ordered[1].collider.owner() == far
+        let malformed: Vec<Ray> = [r, Ray { origin: Vector {}, direction: Vector {}, limit: 8.0 }]
+        assert (match w.ray_hits(malformed, Filter {}) { .None => true, .Some(_) => false })
+        assert w.close()
+    }
+}

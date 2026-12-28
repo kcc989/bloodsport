@@ -1,0 +1,41 @@
+namespace drop_demo
+
+priv fn prepared(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let body = w.add(physics.Description {
+        motion: .Fixed, shape: .Ball { radius: 0.2 }, position: physics.Vector { x: 1.4, y: 1.4 }
+    }).get()?
+    let hull = w.prepare_hull([
+        physics.Vector { x: 1.9, y: -0.1, z: -0.1 },
+        physics.Vector { x: 1.9, y: 0.1, z: -0.1 },
+        physics.Vector { x: 2.1, z: -0.1 },
+        physics.Vector { x: 2.0, z: 0.1 }
+    ]).get()?
+    // Neither endpoint overlaps. The hull crosses the ball at about 40 degrees.
+    let hits = w.cast_hull(hull, physics.Path { spin: physics.Vector { z: 1.570796 } }, physics.Filter {}).get()?
+    assert hits.len() == 1 && hits[0].collider.owner() == body
+    assert hits[0].fraction > 0.35 && hits[0].fraction < 0.5
+    assert std.f32.abs(hits[0].moving.x - hits[0].point.x) < 0.005
+    assert std.f32.abs(hits[0].moving.y - hits[0].point.y) < 0.005
+    let rays: Vec<physics.Ray> = [
+        physics.Ray { origin: physics.Vector {}, direction: physics.Vector { x: 1.0 }, limit: 4.0 },
+        physics.Ray { origin: physics.Vector { y: 1.4 }, direction: physics.Vector { x: 1.0 }, limit: 4.0 }
+    ]
+    let all = w.ray_hits(rays, physics.Filter {}).get()?
+    assert all.len() == 1 && all[0].index == 1 && all[0].collider == hits[0].collider
+    assert std.f32.abs(all[0].point.x - 1.2) < 0.001
+    w.release_hull(hull) && w.remove(body)
+}
+
+priv fn chain(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let root = w.add(physics.Description { motion: .Fixed, shape: .Ball { radius: 0.1 }, position: physics.Vector { y: 2.0 } }).get()?
+    let link = w.add(physics.Description { motion: .Dynamic, shape: .CapsuleY { radius: 0.1, half_segment: 0.3 }, position: physics.Vector { y: 1.0 } }).get()?
+    let end = w.add(physics.Description { motion: .Dynamic, shape: .Ball { radius: 0.2 }, position: physics.Vector {} }).get()?
+    let a = w.attach(root, link, .Spherical, physics.Vector { y: -0.5 }, physics.Vector { y: 0.5 }).get()?
+    let b = w.attach(link, end, .Spherical, physics.Vector { y: -0.5 }, physics.Vector { y: 0.5 }).get()?
+    if !w.set_velocity(end, physics.Vector { x: 2.0 }) || !w.step(0.2, 24) { return false }
+    let p = w.position(end).get()?
+    assert p.x > 0.1 && p.y > -0.05
+    if !w.remove(link) || w.detach(a) || w.detach(b) { return false }
+    if !w.step(0.3, 36) || w.position(end).get()?.y >= p.y { return false }
+    w.remove(root) && w.remove(end)
+}

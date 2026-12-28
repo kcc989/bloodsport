@@ -1,0 +1,243 @@
+//! Owned hulls and scratch results are query resources, excluded from snapshots.
+use super::{bounded, colliders::token, id, with, World};
+use rapier3d::{
+    na::{Quaternion, UnitQuaternion},
+    parry::query::{
+        cast_shapes, cast_shapes_nonlinear, NonlinearRigidMotion, ShapeCastOptions, ShapeCastStatus,
+    },
+    prelude::*,
+};
+
+pub(super) struct Detail {
+    body: u32,
+    collider: u64,
+    t: f32,
+    normal: Vector<Real>,
+    point: Point<Real>,
+    moving: Point<Real>,
+    status: u32,
+}
+fn order(hits: &mut [Detail]) {
+    hits.sort_unstable_by(|a, b| {
+        a.t.total_cmp(&b.t)
+            .then(a.body.cmp(&b.body))
+            .then(a.collider.cmp(&b.collider))
+    });
+}
+fn filter(
+    s: &World,
+    mask: u32,
+    membership: u32,
+    sensors: u32,
+    exclude: u32,
+) -> Option<QueryFilter<'static>> {
+    let mut f = QueryFilter::default().groups(InteractionGroups::new(
+        Group::from_bits_retain(membership),
+        Group::from_bits_retain(mask),
+    ));
+    if sensors == 0 {
+        f = f.exclude_sensors();
+    }
+    if exclude != 0 {
+        f = f.exclude_rigid_body(s.ids.get(&exclude)?.0);
+    }
+    Some(f)
+}
+#[no_mangle]
+pub extern "C" fn bsp_hull(w: u32, key: u32) -> u32 {
+    with(w, |s| {
+        if key != 0 {
+            return s.hulls.remove(&key).map(|_| 1);
+        }
+        let shape = std::mem::take(&mut s.geometry)
+            .build(3, 1, 0., 0., 0., 0, 0)?
+            .build();
+        let k = id()?;
+        s.hulls.insert(k, shape.shared_shape().clone());
+        Some(k)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_cast_hull(
+    w: u32,
+    key: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    qx: f32,
+    qy: f32,
+    qz: f32,
+    qw: f32,
+    dx: f32,
+    dy: f32,
+    dz: f32,
+    ax: f32,
+    ay: f32,
+    az: f32,
+    mask: u32,
+    membership: u32,
+    sensors: u32,
+    exclude: u32,
+) -> i32 {
+    with(w, |s| {
+        s.details.clear();
+        if !bounded(&[x, y, z, qx, qy, qz, qw, dx, dy, dz, ax, ay, az]) {
+            return None;
+        }
+        let shape = s.hulls.get(&key)?;
+        let rot = UnitQuaternion::try_new(Quaternion::new(qw, qx, qy, qz), 1e-8)?;
+        let pose = Isometry::from_parts(vector![x, y, z].into(), rot);
+        let delta = vector![dx, dy, dz];
+        let spin = vector![ax, ay, az];
+        if spin.norm() > std::f32::consts::PI || (spin == Vector::zeros() && delta.norm() <= 1e-8) {
+            return None;
+        }
+        let motion = NonlinearRigidMotion::new(pose, Point::origin(), delta, spin);
+        let f = filter(s, mask, membership, sensors, exclude)?;
+        if s.dirty {
+            s.query.update(&s.shapes);
+            s.dirty = false;
+        }
+        // Include the entire rotation arc, including eccentric hulls.
+        let local = shape.compute_local_aabb();
+        let radius = local.mins.coords.abs().sup(&local.maxs.coords.abs()).norm();
+        let pad = Vector::repeat(
+            radius
+                + 8. * f32::EPSILON * (1. + radius + delta.amax() + pose.translation.vector.amax()),
+        );
+        let p = point![x, y, z];
+        let bounds = Aabb::new(p.inf(&(p + delta)) - pad, p.sup(&(p + delta)) + pad);
+        s.candidates.clear();
+        s.query.colliders_with_aabb_intersecting_aabb(&bounds, |h| {
+            s.candidates.push(*h);
+            true
+        });
+        for &h in &s.candidates {
+            let co = &s.shapes[h];
+            if !f.test(&s.bodies, h, co) {
+                continue;
+            }
+            let result = if spin == Vector::zeros() {
+                cast_shapes(
+                    co.position(),
+                    &Vector::zeros(),
+                    co.shape(),
+                    &pose,
+                    &delta,
+                    shape.as_ref(),
+                    ShapeCastOptions::with_max_time_of_impact(1.),
+                )
+            } else {
+                cast_shapes_nonlinear(
+                    &NonlinearRigidMotion::constant_position(*co.position()),
+                    co.shape(),
+                    &motion,
+                    shape.as_ref(),
+                    0.,
+                    1.,
+                    true,
+                )
+            };
+            if let Some(hit) = result.ok()? {
+                let t = hit.time_of_impact;
+                s.details.push(Detail {
+                    body: co.user_data as u32,
+                    collider: token(h),
+                    t,
+                    normal: co.position().rotation * hit.normal1.into_inner(),
+                    point: co.position() * hit.witness1,
+                    moving: motion.position_at_time(t) * hit.witness2,
+                    status: match hit.status {
+                        ShapeCastStatus::Converged => 0,
+                        ShapeCastStatus::PenetratingOrWithinTargetDist => 1,
+                        ShapeCastStatus::OutOfIterations => 2,
+                        ShapeCastStatus::Failed => 3,
+                    },
+                });
+            }
+        }
+        order(&mut s.details);
+        Some(i32::try_from(s.details.len()).ok())
+    })
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_all_rays(
+    w: u32,
+    mask: u32,
+    membership: u32,
+    sensors: u32,
+    exclude: u32,
+    count: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    dx: f32,
+    dy: f32,
+    dz: f32,
+    max: f32,
+    u: f32,
+    v: f32,
+    r: f32,
+    du: f32,
+    dv: f32,
+    dr: f32,
+    limit: f32,
+) -> u64 {
+    with(w, |s| {
+        s.details.clear();
+        let f = filter(s, mask, membership, sensors, exclude)?;
+        if s.dirty {
+            s.query.update(&s.shapes);
+            s.dirty = false;
+        }
+        let mut counts = 0;
+        for (i, [x, y, z, a, b, c, m]) in [[x, y, z, dx, dy, dz, max], [u, v, r, du, dv, dr, limit]]
+            .into_iter()
+            .take(count as usize)
+            .enumerate()
+        {
+            if !bounded(&[x, y, z, a, b, c, m]) || m < 0. {
+                return None;
+            }
+            let ray = Ray::new(point![x, y, z], vector![a, b, c].try_normalize(1e-8)?);
+            let start = s.details.len();
+            s.query
+                .intersections_with_ray(&s.bodies, &s.shapes, &ray, m, true, f, |h, hit| {
+                    let point = ray.point_at(hit.time_of_impact);
+                    s.details.push(Detail {
+                        body: s.shapes[h].user_data as u32,
+                        collider: token(h),
+                        t: hit.time_of_impact,
+                        normal: hit.normal,
+                        point,
+                        moving: point,
+                        status: 0,
+                    });
+                    true
+                });
+            order(&mut s.details[start..]);
+            counts |= ((s.details.len() - start + 1) as u64) << (32 * i);
+        }
+        Some(counts)
+    })
+}
+#[no_mangle]
+pub extern "C" fn bsp_detail(w: u32, i: u32, field: u32) -> u64 {
+    with(w, |s| {
+        let h = s.details.get(i as usize)?;
+        let pack = |a: u32, b: u32| u64::from(a) | (u64::from(b) << 32);
+        Some(match field {
+            0 => h.collider,
+            1 => pack(h.body, h.t.to_bits()),
+            2 => pack(h.normal.x.to_bits(), h.normal.y.to_bits()),
+            3 => pack(h.normal.z.to_bits(), h.point.x.to_bits()),
+            4 => pack(h.point.y.to_bits(), h.point.z.to_bits()),
+            5 => pack(h.moving.x.to_bits(), h.moving.y.to_bits()),
+            6 => pack(h.moving.z.to_bits(), h.status),
+            _ => return None,
+        })
+    })
+}

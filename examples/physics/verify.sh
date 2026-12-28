@@ -29,6 +29,10 @@ echo 'Workspace { members: ["examples/physics", "packages/physics"] }' > "$stage
   echo "Native drop and 10000 paired replay steps passed"
 )
 python3 "$demo/disk_test.py" "$stage/drop.so"
+cp "$demo/bench.blood.in" "$stage/$demo/main.blood"
+(cd "$stage" && blood build drop_demo.main -o bench)
+python3 "$demo/benchmark.py" "$stage/bench"
+cp "$demo/main.blood" "$stage/$demo/main.blood"
 if [[ ${1:-} == --web ]]; then
   cargo build --release --locked --target wasm32-unknown-unknown --manifest-path "$backend/Cargo.toml"
   cp "$demo/package.web" "$stage/$demo/package.blood"

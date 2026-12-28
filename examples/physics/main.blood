@@ -5,6 +5,7 @@ priv fn simulate(w: physics.World) -> f32 needs { physics.Solver } fails { std.N
     if !geometry(w)? { return -1.0 }
     if !controller(w)? { return -1.0 }
     if !branch_test(w)? { return -1.0 }
+    if !prepared(w)? || !chain(w)? { return -1.0 }
     if !trajectory(w)? { return -1.0 }
     let floor = w.add(physics.Description {
         motion: .Fixed

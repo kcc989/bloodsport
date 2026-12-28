@@ -1,0 +1,58 @@
+namespace drop_demo
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {
+    provide { physics.Solver } {
+        measure(50)?
+        measure(500)?
+        measure(4096)?
+    }
+}
+
+priv fn measure(n: u64) needs { physics.Solver, std.sys.Stdio } fails { std.sys.IoError, std.NotFound } {
+    let w = physics.World.create(physics.Vector { y: -9.81 }).get()?
+    let floor = w.add(physics.Description {
+        motion: .Fixed, shape: .Box { half: physics.Vector { x: 100.0, y: 0.5, z: 100.0 } },
+        position: physics.Vector { x: 60.0, y: -0.5, z: 60.0 }, membership: 1, mask: 3
+    }).get()?
+    let bodies = Vec.with_capacity<physics.Body>(n)
+    for i in 0u64..n {
+        bodies.push(w.add(physics.Description {
+            motion: .Dynamic, shape: .Ball { radius: 0.5 },
+            position: physics.Vector { x: (i % 64).to_f32() * 2.0, y: 0.49, z: (i / 64).to_f32() * 2.0 },
+            membership: 2, mask: 3
+        }).get()?)
+    }
+    let samples = Vec.with_capacity<u64>(60)
+    let calls = Vec.with_capacity<u64>(60)
+    for frame in 0u64..70u64 {
+        let before = std.perf.now_ns()
+        for i in 0u64..n { assert w.ccd_enabled(bodies[i]) == .Some(false) }
+        let elapsed = std.perf.now_ns() - before
+        let t = std.perf.now_ns()
+        let impulse: f32 = if frame % 2 == 0 { 0.01 } else { -0.01 }
+        let actions = Vec.with_capacity<physics.Command>(n)
+        let rays = Vec.with_capacity<physics.Ray>(n)
+        for i in 0u64..n {
+            actions.push(physics.Command { body: bodies[i], value: physics.Vector { x: impulse } })
+            rays.push(physics.Ray {
+                origin: physics.Vector { x: (i % 64).to_f32() * 2.0, y: 2.0, z: (i / 64).to_f32() * 2.0 }
+                direction: physics.Vector { y: -1.0 }, limit: 3.0
+            })
+        }
+        let accepted = w.commands(.Impulse, actions)
+        assert w.step(1.0 / 60.0, 1)
+        let hits = w.ray_bodies(rays, physics.Filter { mask: 2, membership: 1, sensors: false })
+        for i in 0u64..n { assert accepted[i] && hits[i] == .Some(bodies[i]) }
+        let ns = std.perf.now_ns() - t
+        if frame >= 10 {
+            samples.push(ns)
+            calls.push(elapsed)
+        }
+    }
+    assert w.remove(floor) && w.close()
+    for i in 0u64..60u64 {
+        let ns = samples[i]
+        let batch = calls[i]
+        std.sys.Stdio.write_out("${n} ${ns} ${batch}\n")?
+    }
+}
