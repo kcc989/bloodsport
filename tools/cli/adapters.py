@@ -1,5 +1,6 @@
 """Snapshot adapter transport. Only the caller can register an executable."""
 import json
+import os
 import subprocess
 import tempfile
 
@@ -68,14 +69,18 @@ def request_bytes(commands, start=0, prior=None):
     return payload
 
 
-def execute_adapter(binary, app, commands, start=0, prior=None, observe=None, cwd=None, schema=None):
+def execute_adapter(binary, app, commands, start=0, prior=None, observe=None, cwd=None, schema=None, evidence=None):
+    env = os.environ.copy()
+    env.pop("BLOODSPORT_PLAY_FRAMES", None)
+    if evidence:
+        env["BLOODSPORT_PLAY_FRAMES"] = str(evidence.resolve())
     payload = request_bytes(commands, start, prior)
     snapshot = prior["snapshot"] if start else None
     # File-backed stdin avoids a deadlock if the app emits before reading all commands.
     with tempfile.TemporaryFile() as request_file:
         request_file.write(payload)
         request_file.seek(0)
-        with subprocess.Popen([binary.resolve(strict=True)], stdin=request_file, cwd=cwd,
+        with subprocess.Popen([binary.resolve(strict=True)], stdin=request_file, cwd=cwd, env=env,
                               stdout=subprocess.PIPE) as proc:
             try:
                 result = read_trace(proc.stdout, app, commands, start, prior, snapshot, observe, schema)

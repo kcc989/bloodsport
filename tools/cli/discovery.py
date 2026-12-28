@@ -90,7 +90,12 @@ COMMAND = dict(obj(steps=number(1, 8)), additionalProperties=False)
 COMMAND["properties"].update(key=dict(const="Space"), click=dict(type="boolean"),
                              move=dict(type="array", prefixItems=[number(0, 639), number(0, 399)],
                                        minItems=2, maxItems=2), content={}, input={})
-SCHEMAS = {"request": REQUEST, "trace": TRACE, "browser-inputs": array(COMMAND, 128, 1)}
+ASSERTION = dict(oneOf=[
+    dict(obj(tick=number(0, 99999), stream=STRING, values=dict(type="array")), additionalProperties=False),
+    dict(obj(tick=number(0, 99999), stream=STRING, within=array(dict(type="number"), 2, 2)),
+         additionalProperties=False)])
+SCHEMAS = {"play-assertions": dict(type="array", items=ASSERTION, minItems=1),
+           "request": REQUEST, "trace": TRACE, "browser-inputs": array(COMMAND, 128, 1)}
 
 
 def schema(args):

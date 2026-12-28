@@ -1,0 +1,24 @@
+{
+  "name": "launch-window",
+  "trace_schema": {
+    "id": "launch.x11.v1",
+    "streams": {
+      "window.status": {"kind":"event", "type":"string", "per_tick":true},
+      "window.position": {"kind":"event", "type":"string", "per_tick":true},
+      "window.width": {"kind":"event", "type":"integer", "per_tick":true}
+    }
+  },
+  "scenarios": {
+    "jump": {
+      "inputs": ["settle", "space", "pause", "resume", "click", "stop"],
+      "expect": [
+        {"tick":0, "stream":"window.position", "values":["ground"]},
+        {"tick":1, "stream":"window.position", "values":["air"]},
+        {"tick":2, "stream":"window.status", "values":["Paused"]},
+        {"tick":3, "stream":"window.position", "values":["ground"]},
+        {"tick":4, "stream":"window.position", "values":["air"]},
+        {"tick":5, "stream":"window.status", "values":["Stopped"]}
+      ]
+    }
+  }
+}

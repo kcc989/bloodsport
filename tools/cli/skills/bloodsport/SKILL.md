@@ -107,3 +107,13 @@ physics variant. Inspect the reduced commands and numeric evidence for
 sensitive values. Verify a trusted extraction with
 `python3 -I run.py result.json` in a fresh directory. Report any missing
 dependency or changed behavior. Keep private projects and captures local.
+
+## Reproduce a playable failure
+
+Read `tools/cli/players/README.md` for the Linux and browser prerequisites.
+Use `describe` to list players and `schema play-assertions` to validate
+additional checks. Use an explicitly trusted adapter with `play --evidence`
+and a new output directory. Follow the first failure in `timeline.html`,
+inspect `checks.json`, then run `play` with the saved `case.json`. A successful
+`replay` proves repeatability even when the expected behavior is wrong.
+Review local screenshots and observations before sharing.

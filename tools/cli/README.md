@@ -39,6 +39,7 @@ stdout. The command uses only Python's standard library.
 | Name | Value being described |
 | --- | --- |
 | `request` | V2 stdin request with JSON-encoded command strings |
+| `play-assertions` | Extra exact or numeric checks for playable scenarios |
 | `trace` | Entire recorded v2 replay including decoded stream values |
 | `browser-inputs` | Generic array of explorer commands |
 | `inputs` | App command array from the project's single-command `input_schema` or browser explorer registration |
@@ -382,7 +383,10 @@ inputs, toolchains and host conditions for comparisons.
 
 See [backend comparison and report aggregation](PARITY.md) for native/browser sampling, tolerance rules and rig captures.
 
-## Drive playable browser scenarios
+## Drive playable scenarios
+
+See the [player guide](players/README.md) for private Linux window input,
+browser screenshots, HTML failure timelines and additional app assertions.
 
 `play` launches only the adapter named on the command line. The suite contains
 a name, a trace schema, application commands and assertions in the same format
