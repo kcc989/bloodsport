@@ -40,8 +40,9 @@ these examples. They inspect at most 1,024 UTF-8 bytes.
   synchronously during a trusted click or nonrepeating keydown in a
   focused secure document with transient user activation. Await the
   result. The browser controls permission. A second concurrent request
-  returns Busy. Close on teardown. Blur, hiding the page or closing the
-  adapter invalidates pending results. Closing cannot reverse an OS write.
+  returns Busy. Close on teardown. Blur, hiding the page, freeze or closing the
+  adapter invalidates pending results. A frozen or parked page cannot
+  start requests. Resuming does not replay them. Closing cannot reverse an OS write.
 * Text must be UTF-8 without embedded NUL, at most 65,536 bytes. The
   limit bounds delivered bytes. SDL and browsers may materialize larger
   values internally before this check. Empty text is valid. The system

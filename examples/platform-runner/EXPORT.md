@@ -83,11 +83,15 @@ reuse the WASM buffer. Save As requires a secure context. The user can
 choose an existing file and authorize replacement in the browser dialog.
 The Save As path retains no handle after completion.
 
-`cancel()` invalidates the current picker transaction. Page hide also
-invalidates it. `close()` invalidates work, detaches listeners and revokes
+`cancel()` invalidates the current picker transaction. Page hide and freeze also
+invalidate it and clear the selected handle. New requests require a
+live page and another gesture. Picker blur alone does not revoke a save.
+`close()` invalidates work, detaches listeners and revokes
 remaining object URLs. Cancellation cannot dismiss an OS dialog, interrupt
 a stalled browser promise or reverse a commit already submitted to
-`writer.close()`. Before commit, invalidated writes are aborted when
+`writer.close()`. The adapter reports the submitted close result,
+even if it fails after cancellation.
+Before commit, invalidated writes are aborted when
 the current operation settles. A browser may already have created an
 empty file when a new name was chosen. The adapter rejects concurrent
 requests with Busy. A new attempt requires a fresh gesture.
