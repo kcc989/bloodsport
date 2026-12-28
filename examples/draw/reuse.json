@@ -44,7 +44,7 @@
       "path": "src/sim/particles/system.blood",
       "sha256": "b0f33c26e7fef9a74b59e86b95b547daf8a594f84baa55b00d8560fdb1b3d665",
       "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
-      "method": "Hash-checked extraction into gfx/particles.blood. Preserve deterministic windows, sampling, ballistic drag and capacity. Omit UI and external forces."
+      "method": "Hash-checked extraction into gfx/particles.blood. Preserve deterministic windows, sampling, ballistic drag and capacity. Also use particle_motion for the in-place GPU step coefficients in soft.blood. Omit UI and external forces."
     },
     {
       "path": "src/sim/particles/particles_tests.blood",
@@ -62,7 +62,7 @@
       "path": "src/mac/shaders/particle.metal.inc",
       "sha256": "19a6e7d41129c41ba775c5a67ae67f413a89ac9ba49146c8ee122ff5da264ab6",
       "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
-      "method": "Adapt the velocity axis and antialias coverage to premultiplied WGSL capsule streaks. Stable workgroup compaction and planar decals are original."
+      "method": "Adapt the velocity axis and antialias coverage to premultiplied WGSL capsule streaks and disc coverage to particle_soft.wgsl. Stable workgroup compaction and planar decals are original."
     },
     {
       "path": "src/shading/stamps/shader_registry.blood",

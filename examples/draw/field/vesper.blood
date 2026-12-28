@@ -1,0 +1,112 @@
+namespace field
+
+// Seed four disjoint ranges with the existing Bloodshot sampler. Depth
+// has its own units so scale Z velocity after the isotropic launch.
+priv fn mist(mut data:[u32],x:u32,chart:bool) -> bool {
+    let particles=[gfx.ParticleInst.zero();128]
+    let scratch=[0u32;2052]
+    let sizes=[95.0f32,63.0,21.0,4.5]
+    let colors=[gfx.ParticleColor {r:0.26,g:0.52,b:1.0,a:0.075},
+        gfx.ParticleColor {r:1.0,g:0.32,b:0.49,a:0.15},
+        gfx.ParticleColor {r:1.0,g:0.56,b:0.29,a:0.2},
+        gfx.ParticleColor {r:1.0,g:0.92,b:0.55,a:0.99}]
+    for b in 0..4 {
+        let emitter=gfx.ParticleSystem {seed:51+b,burst:128,
+            origin:gfx.ParticleVec3 {x:x.to_f32(),y:304.0,z:4.0},
+            shape:.Box {half:gfx.ParticleVec3 {x:46.0,y:12.0,z:0.33}},
+            speed:175.0+15.0*b.to_f32(),speed_random:0.54,spread_deg:36.0,
+            life_ns:2600000000,life_random:0.6,size:gfx.ParticleCurve.flat(sizes[b]),
+            color:gfx.ParticleGradient.flat(colors[b])}
+        let count=try { emitter.eval_into(0,mut particles)? } catch { _ => return false }
+        if count!=128 || !gfx.pack_particles(mut scratch,gfx.ParticleView {width:640,height:384},particles,8208) { return false }
+        for j in 0..2048 { data[24+2048*b+j]=scratch[4+j] }
+        for j in 0..128 {
+            let i=24+2048*b+16*j
+            data[i+6]=(std.f32.from_bits(data[i+6])*0.004).to_bits()
+            data[i+13]=b.to_u32()
+        }
+    }
+    if chart {
+        // A single fully covered white disc over a known linear-depth ramp.
+        data[24]=320.0f32.to_bits()
+        data[25]=192.0f32.to_bits()
+        data[26]=4.0f32.to_bits()
+        data[27]=1024.0f32.to_bits()
+        for j in 32..36 { data[j]=1.0f32.to_bits() }
+    }
+    true
+}
+
+@export("vesper_plan")
+pub fn vesper(mut ops:[gfx.Command],mut data:[u32],phase:u32,x:u32,reset:u32,steps:u32,mode:u32) -> u32 {
+    if ops.len<40 || data.len<8216 || phase>3 || x>=640 || reset>1 || steps>24 || mode>6 { return 0 }
+    if phase==0 {
+        ops[0]=gfx.buffer(1,gfx.BufferDesc {bytes:32768})
+        ops[1]=gfx.buffer(2,gfx.BufferDesc {bytes:32,uniform:true})
+        ops[2]=gfx.buffer(3,gfx.BufferDesc {bytes:32,uniform:true})
+        ops[3]=gfx.buffer(4,gfx.BufferDesc {bytes:16,uniform:true})
+        ops[4]=gfx.hdr_texture(5,640,384)
+        ops[5]=gfx.depth_texture(6,640,384)
+        ops[6]=gfx.compute_pipeline(7,0)
+        ops[7]=gfx.typed_group(8,gfx.BindDesc {pipeline:7,resources:[2,1,0,0]},[.Uniform,.Storage,.Empty,.Empty])
+        ops[8]=gfx.pass_pipeline(9,gfx.PassPipeline {shader:1,offscreen:true,hdr:true,depth:true})
+        ops[9]=gfx.typed_group(10,gfx.BindDesc {pipeline:9,resources:[4,0,0,0]},[.Uniform,.Empty,.Empty,.Empty])
+        ops[10]=gfx.pass_pipeline(11,gfx.PassPipeline {shader:2,offscreen:true,hdr:true,premultiplied:true})
+        ops[11]=gfx.typed_group(12,gfx.BindDesc {pipeline:11,resources:[6,1,3,0]},[.Depth,.Storage,.Uniform,.Empty])
+        ops[12]=gfx.render_pipeline(13,3)
+        ops[13]=gfx.typed_group(14,gfx.BindDesc {pipeline:13,resources:[5,0,0,0]},[.HDR2D,.Empty,.Empty,.Empty])
+        ops[14]=gfx.finish()
+        return 15
+    }
+    if phase==3 {
+        for i in 0..14 { ops[i]=gfx.dispose(14-i.to_u32()) }
+        ops[14]=gfx.finish()
+        return 15
+    }
+    let chart=mode>=2 && mode<=5
+    if chart && (steps!=0 || reset==0) { return 0 }
+    let n=0u64
+    if reset==1 {
+        if !mist(mut data,x,chart) { return 0 }
+        ops[n]=gfx.upload(1,0,96,32768)
+        n+=1
+    }
+    let count=if chart {1u32} else {509u32}
+    if phase==1 {
+        data[16]=mode
+        for j in 17..20 { data[j]=0 }
+        ops[n]=gfx.upload(4,0,64,16)
+        ops[n+1]=gfx.soft_particle_style(mut data,32,3,gfx.SoftParticles {
+            near:1.0,far:9.0,perspective:mode==3 || mode==5,reversed:mode==4 || mode==5,
+            distance:if chart {1.0} else if mode==1 {0.0} else {0.64},
+            feather:if chart {0.0} else {0.93},fade_in_s:if chart {0.0} else {0.2},
+            fade_out_s:if chart {0.0} else {0.65}})
+        n+=2
+    }
+    if steps>0 {
+        let s=gfx.ParticleStep {seconds:0.125,drag:0.62,acceleration:[23.0,85.0,0.11]}
+        if gfx.particle_step(mut data,mut ops[n..40],0,2,8,count,512,s)!=2 { return 0 }
+        n+=2
+        for j in 1..steps.to_u64() {
+            ops[n]=ops[n-1]
+            n+=1
+        }
+    }
+    if phase==2 {
+        ops[n]=gfx.finish()
+        return n.to_u32()+1
+    }
+    ops[n]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:5},depth:gfx.DepthAttachment {target:6}})
+    ops[n+1]=gfx.render(gfx.Render {group:10,vertices:3})
+    ops[n+2]=gfx.end_pass()
+    n+=3
+    if mode!=6 {
+        ops[n]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:5,load:true}})
+        ops[n+1]=gfx.soft_particle_draw(12,count,512,640,384)
+        ops[n+2]=gfx.end_pass()
+        n+=3
+    }
+    ops[n]=gfx.render_matched(gfx.Render {group:14,vertices:3},640,384)
+    ops[n+1]=gfx.finish_at(640,384)
+    n.to_u32()+2
+}

@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Vesper · Soft particles</title>
+<style>
+body {margin:0;background:#111029;color:#dad6ee;font:14px system-ui}
+main {width:640px;margin:16px auto}
+header,section {display:flex;align-items:center;gap:10px}
+strong {letter-spacing:.28em;color:#ffe2a8}
+output {margin-left:auto;font-variant-numeric:tabular-nums}
+canvas {display:block;margin:12px 0;cursor:crosshair}
+button,select {background:#262647;color:inherit;border:1px solid #58587a;padding:6px 10px;border-radius:5px;cursor:pointer}
+input {accent-color:#ffe2a8;flex:auto}
+</style>
+<main inert>
+<header><strong>VESPER</strong> Click the lake to move the plume <output>Loading</output></header>
+<canvas width="640" height="384" aria-label="A luminous plume rising between basalt banks"></canvas>
+<section>
+<button id="play">Play</button><button id="step">Step</button><button id="reset">Reset</button>
+<input type="range" id="time" min="0" max="24" value="8" aria-label="Simulation tick">
+<select id="mode" aria-label="Depth mode">
+<option value="0">Soft</option><option value="1">Hard</option><option value="6">Landscape</option>
+<optgroup label="Calibration">
+<option value="2">Orthographic</option><option value="3">Perspective</option>
+<option value="4">Reverse ortho</option><option value="5">Reverse perspective</option>
+</optgroup></select>
+</section>
+</main>
+<script type="module" src="vesper.js"></script>

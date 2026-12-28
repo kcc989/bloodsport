@@ -1,0 +1,88 @@
+namespace gfx
+
+/// Positions and acceleration use pixels for XY and linear view depth for Z.
+/// Capacity is in 64-byte ParticleInst records. The caller owns all births.
+pub struct ParticleStep {
+    pub seconds:f32
+    pub drag:f32 = 0.0
+    pub acceleration:[f32;3] = [0.0;3]
+}
+
+pub struct SoftParticles {
+    pub near:f32
+    pub far:f32
+    pub perspective:bool = false
+    pub reversed:bool = false
+    pub distance:f32 = 0.0
+    pub feather:f32 = 0.0
+    pub fade_in_s:f32 = 0.0
+    pub fade_out_s:f32 = 0.0
+}
+
+priv fn soft_range(count:u32,capacity:u32) -> bool {
+    count>0 && count<=capacity && capacity<=2097152
+}
+
+/// Emit the constant-force step and a single bounded dispatch. The same
+/// integrated motion coefficients as the seekable Bloodshot sampler.
+pub fn particle_step(mut data:[u32],mut ops:[Command],offset:u32,uniform:u32,group:u32,
+    count:u32,capacity:u32,s:ParticleStep) -> u32 {
+    let base=(offset/4).to_u64()
+    if ops.len<2 || offset%4!=0 || base+8>data.len || uniform%64==0 || group%64==0 ||
+        !soft_range(count,capacity) || !(s.seconds>=0.0 && s.seconds<=1.0 &&
+        s.drag>=0.0 && s.drag<=1.0e7) { return 0 }
+    for a in s.acceleration { if !(a.abs()<=1.0e7) { return 0 } }
+    let (a,b,decay)=particle_motion(s.seconds.to_f64(),s.drag.to_f64())
+    data[base]=a.to_bits()
+    data[base+1]=b.to_bits()
+    data[base+2]=decay.to_bits()
+    data[base+3]=s.seconds.to_bits()
+    for j in 0..3 { data[base+4+j]=s.acceleration[j].to_bits() }
+    data[base+7]=count
+    ops[0]=upload(uniform,0,offset,32)
+    ops[1]=dispatch(Dispatch {group,x:(count+63)/64})
+    2
+}
+
+/// Bind a stored depth plane separately from the active color attachment.
+/// Distance zero uses hard depth rejection. Feather is a fraction of radius.
+pub fn soft_particle_style(mut data:[u32],offset:u32,uniform:u32,s:SoftParticles) -> Command {
+    let i=(offset/4).to_u64()
+    if offset%4!=0 || i+8>data.len || uniform%64==0 ||
+       !(s.near>=0.0 && s.far>s.near && s.far<=1.0e7 && (!s.perspective || s.near>=0.00001) &&
+         s.feather>=0.0 && s.feather<=1.0) { return Command {} }
+    for x in [s.distance,s.fade_in_s,s.fade_out_s] { if !(x>=0.0 && x<=1.0e7) { return Command {} } }
+    data[i]=s.near.to_bits()
+    data[i+1]=s.far.to_bits()
+    data[i+2]=s.distance.to_bits()
+    data[i+3]=(if s.perspective {1u32} else {0u32})+(if s.reversed {2u32} else {0u32})
+    data[i+4]=s.feather.to_bits()
+    data[i+5]=s.fade_in_s.to_bits()
+    data[i+6]=s.fade_out_s.to_bits()
+    data[i+7]=0
+    upload(uniform,0,offset,32)
+}
+
+pub fn soft_particle_draw(group:u32,count:u32,capacity:u32,width:u32,height:u32) -> Command {
+    if !soft_range(count,capacity) { return Command {} }
+    render_matched(Render {group,vertices:6,instances:count},width,height)
+}
+
+test "particle step and depth settings reject invalid budgets without mutation" {
+    let data=[17u32;16]
+    let ops=[Command {};2]
+    let s=ParticleStep {seconds:0.5}
+    assert particle_step(mut data,mut ops,0,2,3,65,64,s)==0
+    assert particle_step(mut data,mut ops,0,2,3,0,64,s)==0
+    s.drag=std.f32.NAN
+    assert particle_step(mut data,mut ops,0,2,3,65,65,s)==0 && data[0]==17
+    s.drag=0.0
+    assert particle_step(mut data,mut ops,0,2,3,65,65,s)==2
+    assert ops[1].args[0]==2 && data[7]==65
+    assert data[0]==0.5f32.to_bits() && data[1]==0.125f32.to_bits() && data[2]==1.0f32.to_bits()
+    let v=SoftParticles {near:0.0,far:9.0,perspective:true,reversed:true}
+    assert soft_particle_style(mut data,32,2,v).code==0 && data[8]==17
+    v.near=1.0
+    assert soft_particle_style(mut data,32,2,v).code==7 && data[11]==3
+    assert soft_particle_draw(4,1,0,640,384).code==0
+}

@@ -145,6 +145,8 @@ with sync_playwright() as p:
     span_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
     import transit_test
     transit_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
+    import vesper_test
+    vesper_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
     assert not errors,errors
     browser.close()
 server.shutdown()
