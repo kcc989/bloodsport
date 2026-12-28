@@ -67,6 +67,8 @@ def reproduce(args, project, *, pinned=False):
     """Reconstruct only known local arguments. Never copy an app message into argv."""
     cmd = [CLI, args.command]
     if args.command == "replay":
+        if args.allow_tuning:
+            cmd.append("--allow-tuning")
         cmd.extend([args.trace.absolute(), "--from-tick", str(args.from_tick)])
     if project:
         cmd.extend(["--project", project])

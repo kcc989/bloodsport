@@ -877,6 +877,9 @@ Keep diagnostics on stderr. Build and run only trusted local code.
 
 ## Local live inspection
 
+For historical component views and replayable tuning on native and browser
+hosts, see [public object recording](object_example/README.md).
+
 Run a trusted, newly generated graphics or physics application in a fresh
 headless Chromium instance through Playwright. Use the same Chromium and
 SwiftShader setup as `explore`. The inspector uses a private stdio channel.
