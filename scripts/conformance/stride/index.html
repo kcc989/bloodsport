@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stride · Support-relative foot placement</title>
+<link rel="icon" href="data:,">
+<style>
+body{margin:auto;padding:6vh 4vw;max-width:880px;background:#0d1925;color:#f6f4e9;font:16px system-ui}
+h1{font-size:clamp(30px,5vw,54px);letter-spacing:-.04em;margin:8px 0 20px}
+header,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+small,output{color:#a4c1d0;letter-spacing:.05em;font:14px monospace}
+canvas{width:100%;border-radius:14px;background:#142638;margin:12px 0}
+button,select{border:1px solid #50647b;border-radius:10px;background:#20394f;color:inherit;font:inherit;padding:9px 16px}
+input{flex:1;accent-color:#68e4c6}p{line-height:1.6;color:#b8cddd}b{color:#ffb263}b+b{color:#68e4c6}
+</style>
+<header><small>STRIDE / SUPPORT FRAME</small><output>Preparing</output></header>
+<h1>Two feet on a moving deck</h1>
+<nav><b>Forward kinematics</b><b>Anchored IK</b></nav>
+<canvas width="880" height="400" aria-label="Leg poses before and after two-link foot placement"></canvas>
+<footer><button>Play</button><input type="range" min="0" max="239" value="16" aria-label="Tick">
+<select aria-label="Motion"><option>Travel</option><option>Reversal</option><option>Turn</option><option>Jump</option><option>Overreach</option></select></footer>
+<p id="drift"></p>
+<p>White rings mark full-weight anchors. Red lines show remaining error.
+The camera follows the hips. Grid marks move with the deck.</p>
+<script type="module">
+const load = async (name, imports={}) => {
+  const {instance} = await WebAssembly.instantiateStreaming(fetch(name+".wasm"),imports);
+  instance.exports.__wasm_call_ctors?.();
+  return instance.exports;
+};
+const solver = await load("solver"), app = await load("app",{env:solver});
+if (app.stride_abi()!==65536) throw Error("ABI mismatch");
+function run(repeats) {
+  const ptr = app.blood_alloc(44160,16)>>>0, out = ptr+5760;
+  if (!ptr) throw Error("Allocation failed");
+  try {
+    if (app.stride_motion(ptr,1439) || app.stride_pose(ptr,1440,out,9599,0) ||
+        app.stride_pose(ptr,1440,out,9600,3)) throw Error("Invalid capacity or mode accepted");
+    const times = [], traces = [];
+    for (let mode=-1; mode<=2; ++mode) {
+      const samples = [];
+      for (let i=0; i<=repeats; ++i) {
+        const start = performance.now();
+        const n = mode<0 ? app.stride_motion(ptr,1440) : app.stride_pose(ptr,1440,out,9600,mode);
+        if (i) samples.push((performance.now()-start)*1000/240);
+        if (n!==240) throw Error("Short trace "+mode);
+      }
+      times.push(samples);
+      if (mode>=0) traces.push(Array.from(new Float32Array(app.memory.buffer,out,9600)));
+    }
+    return {times,traces};
+  } finally { app.blood_free(ptr,44160); }
+}
+const {traces} = run(1);
+const find = name=>document.querySelector(name);
+const ctx = find("canvas").getContext("2d"), slider = find("input"), menu = find("select");
+function line(a,b,color,width) {
+  ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b);
+  ctx.strokeStyle=color; ctx.lineWidth=width; ctx.stroke();
+}
+function dot(a,r,color) {
+  ctx.beginPath(); ctx.arc(...a,r,0,2*Math.PI); ctx.fillStyle=color; ctx.fill();
+}
+function show(t) {
+  slider.value=t;
+  menu.selectedIndex=Math.floor(t/48);
+  ctx.fillStyle="#142638"; ctx.fillRect(0,0,880,400);
+  ctx.lineCap="round";
+  for (let side=0; side<2; ++side) {
+    const row=traces[side].slice(40*t,40*t+40), x=220+440*side;
+    const point = i=>[x+226*(row[i]-row[18]+0.43*(row[i+2]-row[19])),
+                          320-226*(row[i+1]+0.16*(row[i+2]-row[19]))];
+    ctx.save(); ctx.beginPath(); ctx.rect(x-220,0,440,400); ctx.clip();
+    for (let j=-12; j<=12; ++j) {
+      const u=x+226*(0.5*j+row[16]-row[18]);
+      line([u-120,365],[u+120,275],"#35516a",2);
+    }
+    line([x-220,320],[x+220,320],"#53768b",2);
+    line(point(0),point(20),"#cedae7",10);
+    for (const i of [0,20]) {
+      const color = side ? (i ? "#68e4c6":"#32897f") : (i ? "#ffb263":"#b06741");
+      for (const k of [i,i+3]) line(point(k),point(k+3),color,13);
+      for (const k of [i,i+3,i+6]) dot(point(k),9,color);
+      if (row[i+12]===1) {
+        line(point(i+6),point(i+9),"#ff6767",3);
+        ctx.strokeStyle="white"; ctx.lineWidth=2; ctx.beginPath();
+        ctx.arc(...point(i+9),13,0,2*Math.PI); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+  line([440,0],[440,400],"#0d1925",4);
+  const drifts = traces.map(trace=>{
+    const r=trace.slice(40*t,40*t+40);
+    const d=[0,20].filter(i=>r[i+12]===1).map(i=>Math.hypot(r[i+6]-r[i+9],r[i+8]-r[i+11]));
+    return d.length ? (1000*Math.max(...d)).toFixed(1)+" mm" : "—";
+  });
+  find("#drift").textContent="Horizontal drift · FK "+drifts[0]+" · Deck IK "+drifts[1]+" · Fixed-world IK "+drifts[2];
+  find("output").textContent="Tick "+t+" / 239 · "+(traces[0][40*t+17]?"Contact":"Airborne");
+}
+let timer;
+function pause() { clearInterval(timer); timer=null; find("button").textContent="Play"; }
+find("button").onclick=()=>{
+  if (timer) return pause();
+  find("button").textContent="Pause";
+  timer=setInterval(()=>show((+slider.value+1)%240),1000/60);
+};
+slider.oninput=()=>{pause();show(+slider.value);};
+menu.onchange=()=>{pause();show([16,54,118,164,232][menu.selectedIndex]);};
+window.addEventListener("pagehide",pause);
+show(+slider.value);
+window.stride={show,run,traces};
+</script>
+</html>

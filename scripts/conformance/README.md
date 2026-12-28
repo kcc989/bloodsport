@@ -2,6 +2,7 @@
 
 For [cooked animation, audio, input and steering clients](SERVICES.md),
 see the separate four-application service matrix.
+[Stride](stride) compares native and browser foot placement on moving supports with a standalone physics and animation install.
 
 [Build and edit Glider](../../examples/glider/README.md) from one
 local source kit. To test another trusted app, supply its directory as

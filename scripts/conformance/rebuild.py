@@ -14,6 +14,7 @@ def run(*args, **options):
 def compile_targets(project, config, graph_check=None):
     name = config["name"]
     steering = config.get("profile") == "steering"
+    locomotion = config.get("profile") == "locomotion"
     sdk, web = project / "sdk", project / "web"
     run("blood", "check", cwd=project)
     wasm = "wasm32-unknown-unknown"
@@ -29,13 +30,29 @@ def compile_targets(project, config, graph_check=None):
         target = Path(os.environ.get("CARGO_TARGET_DIR", project / "cargo")).resolve()
         cargo = ["cargo", "build", "--locked", "--release", "--target-dir", target]
         run(*cargo, cwd=solver)
-        native = sdk / "packages/physics/native"
-        native.mkdir(exist_ok=True)
-        shutil.copy(target / "release/libbloodsport_rapier.a", native)
+        if not locomotion:
+            native = sdk / "packages/physics/native"
+            native.mkdir(exist_ok=True)
+            shutil.copy(target / "release/libbloodsport_rapier.a", native)
         run(*cargo, "--target", wasm, cwd=solver)
         shutil.copyfile(target / wasm / "release/bloodsport_rapier.wasm", web / "solver.wasm")
-    run("blood", "build", name, "--emit", "cdylib", "--emit-header", "trace.h",
-        "-o", "libtrace.so", cwd=project)
+    native_build = ["blood", "build", name, "--emit", "cdylib", "--emit-header", "trace.h",
+                    "-o", "libtrace.so"]
+    if locomotion:
+        # Leave every installed SDK entry unchanged for the post-build audit.
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            shutil.copy(project / "workspace.blood", stage)
+            shutil.copytree(project / "app", stage / "app")
+            shutil.copytree(sdk, stage / "sdk")
+            native = stage / "sdk/packages/physics/native"
+            native.mkdir(exist_ok=True)
+            shutil.copy(target / "release/libbloodsport_rapier.a", native)
+            run(*native_build, cwd=stage)
+            for output in ("trace.h", "libtrace.so"):
+                shutil.copy(stage / output, project)
+    else:
+        run(*native_build, cwd=project)
     if steering or (project / "app/package.web").is_file():
         # Never expose web linker flags to a native build, even on interruption.
         with tempfile.TemporaryDirectory() as directory:
@@ -54,7 +71,7 @@ def compile_targets(project, config, graph_check=None):
     else:
         run("blood", "build", name, "--target", wasm, "--emit", "cdylib",
             "-o", "web/app.wasm", cwd=project)
-    if steering:
+    if steering or locomotion:
         return
     wgpu = Path(os.environ["WGPU_HOME"]).resolve()
     shader = sdk / "vendor/bloodshot/src/linux"

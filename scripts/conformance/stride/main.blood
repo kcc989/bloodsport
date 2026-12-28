@@ -1,0 +1,137 @@
+namespace stride
+
+@export("stride_abi")
+pub fn abi() -> u32 { 65536 }
+
+// Five 48-tick intervals. The deck reverses independently of the root.
+priv fn simulate(w:physics.World, mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let deck = w.add(physics.Description { motion:.Kinematic
+        shape:.Box { half:physics.Vector { x:8.0,y:0.2,z:4.0 } }
+        position:physics.Vector { y:-0.2 }
+    }).get()?
+    let body = w.add(physics.Description { motion:.Dynamic
+        shape:.Ball { radius:0.2 }, position:physics.Vector { y:0.2 }
+        material:physics.Material { friction:0.0 }
+    }).get()?
+    for t in 0..240 {
+        let speed = if t<96 { 0.6f32 } else { -0.45f32 }
+        let dx = if t<48 { 0.7f32 } else if t<96 {
+            if (t/8)%2==0 { -1.2f32 } else { 1.2f32 }
+        } else if t<144 { 0.0f32 } else if t<192 { -0.6f32 } else { 3.5f32 }
+        let dz = if t>=96 && t<144 { 0.45f32 } else { 0.0f32 }
+        let vy = if t==150 { 2.3f32 } else { w.velocity(body).get()?.y }
+        if !w.set_velocity(deck,physics.Vector { x:speed }) ||
+           !w.set_velocity(body,physics.Vector { x:speed+dx,y:vy,z:dz }) ||
+           !w.step(1.0/60.0,1) { return 0 }
+        let p = w.position(body).get()?
+        let base = w.position(deck).get()?
+        let pair = w.pair(body,deck)
+        if pair==.Invalid || pair==.Sensor { return 0 }
+        let i = t*6
+        rows[i] = p.x
+        rows[i+1] = p.y-0.2
+        rows[i+2] = p.z
+        rows[i+3] = base.x
+        rows[i+4] = if pair==.Contact { 1.0 } else { 0.0 }
+        rows[i+5] = std.f32.clamp((t.to_f32()-96.0)/47.0,0.0,1.0)*3.14159265
+    }
+    240
+}
+
+@export("stride_motion")
+pub fn motion(mut rows:[f32]) -> u32 {
+    if rows.len<1440 { return 0 }
+    provide { physics.Solver } {
+        let .Some(w) = physics.World.create(physics.Vector { y:-9.81 }) else { return 0 }
+        let n = try { simulate(w,mut rows)? } catch { _ => 0u32 }
+        if w.close() { n } else { 0 }
+    }
+}
+
+priv fn write3(mut dst:[f32], i:u64, p:bloodshot.V3) {
+    dst[i]=p.x
+    dst[i+1]=p.y
+    dst[i+2]=p.z
+}
+
+priv fn solve(rows:[f32], mut dst:[f32], mode:u32) -> u32 fails { animation.SkinError,bloodshot.RigError } {
+    let zero = bloodshot.v3(0.0,0.0,0.0)
+    let up = bloodshot.v3(0.0,1.0,0.0)
+    let link = bloodshot.Transform3D.at(up.mul(-0.48))
+    let hip = bloodshot.SkinNode { local:bloodshot.Transform3D {} }
+    let asset = bloodshot.SkinAsset { mesh:bloodshot.Mesh3D {},order:[0,1,2,3,4,5]
+        tangents:[],influences:[],tracks:[]
+        joints:[bloodshot.SkinJoint { node:2 },bloodshot.SkinJoint { node:5 }]
+        nodes:[hip,bloodshot.SkinNode { local:link,parent:.Some(0) },
+            bloodshot.SkinNode { local:link,parent:.Some(1) },
+            hip,bloodshot.SkinNode { local:link,parent:.Some(3) },
+            bloodshot.SkinNode { local:link,parent:.Some(4) }]
+    }
+    let pose = [animation.LocalPose { translation:zero };6]
+    let world = [bloodshot.Transform3D {};6]
+    let palette = [bloodshot.Transform3D {};2]
+    let phases = [0.0f32;2]
+    let anchors = [zero;2]
+    let world_pins = [zero;2]
+    let residual = [animation.FootResidual {};2]
+    let goals = [animation.FootTarget { upper:0,lower:1,tip:2,support:bloodshot.Transform3D {},
+        anchor:zero,pole:zero,weight:0.0 };2]
+    let drop = 0.0f32
+    for t in 0..240 {
+        let i = t*6
+        let base = t*40
+        let root = bloodshot.v3(rows[i],rows[i+1]+0.902,rows[i+2])
+        let deck = bloodshot.Transform3D.at(bloodshot.v3(rows[i+3],0.0,0.0))
+        let yaw = rows[i+5]*0.5
+        let q = bloodshot.RigidQuat { y:std.f32.sin(yaw),w:std.f32.cos(yaw) }
+        let frame = q.to_transform(root)
+        animation.sample_locals(asset,0.0,mut pose)?
+        for leg in 0..2 {
+            let j = leg*3
+            let side = if leg==0 { -0.13f32 } else { 0.13f32 }
+            let phase = (t+leg*18)%36
+            let swing = if phase<21 { 0.0f32 } else { std.f32.sin((phase.to_f32()-21.0)*0.20943951) }
+            let bend = 0.35+swing*0.25
+            pose[j].translation = root.add(frame.x.mul(side))
+            pose[j].rotation = q.mul(bloodshot.RigidQuat { x:-std.f32.sin(bend*0.5),w:std.f32.cos(bend*0.5) })
+            pose[j+1].rotation = bloodshot.RigidQuat { x:std.f32.sin(bend),w:std.f32.cos(bend) }
+            let fade = animation.contact_fade(phases[leg],phase<21,rows[i+4]==1.0,1.0/60.0,0.05)?
+            phases[leg] = fade.phase
+            if fade.acquire {
+                anchors[leg] = pose[j].translation.sub(deck.origin)
+                anchors[leg].y = 0.0
+                world_pins[leg] = deck.point(anchors[leg])
+            }
+            goals[leg] = animation.FootTarget { upper:j,lower:j+1,tip:j+2,support:deck,
+                anchor:if mode==2 { world_pins[leg].sub(deck.origin) } else { anchors[leg] },
+                pole:pose[j].translation.add(frame.z),weight:fade.weight }
+        }
+        animation.pose_skin(asset,pose,mut world,mut palette)?
+        if mode!=0 {
+            let limit = animation.RootDrop { up,previous:drop,cap:0.05,speed:0.6,elapsed:1.0/60.0 }
+            drop = animation.plant_feet(asset,goals,limit,mut pose,mut world,mut palette,mut residual)?
+        }
+        for leg in 0..2 {
+            let o = base+leg*20
+            for joint in 0..3 { write3(mut dst,o+joint*3,world[leg*3+joint].origin.sub(up.mul(drop))) }
+            write3(mut dst,o+9,deck.point(anchors[leg]))
+            dst[o+12] = goals[leg].weight
+            dst[o+13] = residual[leg].unreachable
+            dst[o+14] = drop
+            dst[o+15] = residual[leg].after
+            dst[o+16] = rows[i+3]
+            dst[o+17] = rows[i+4]
+            dst[o+18] = root.x
+            dst[o+19] = root.z
+        }
+    }
+    240
+}
+
+/// 0 raw FK, 1 deck-local IK, 2 deliberately fixed-world IK.
+/// Always emit the true moving target for independent error measurement.
+@export("stride_pose")
+pub fn evaluate(rows:[f32], mut dst:[f32], mode:u32) -> u32 {
+    if rows.len<1440 || dst.len<9600 || mode>2 { return 0 }
+    try { solve(rows,mut dst,mode)? } catch { _ => 0u32 }
+}
