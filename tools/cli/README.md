@@ -77,6 +77,11 @@ Run `python3 tools/cli/test_diagnostics.py` with the physics and browser
 toolchains to exercise recovery on all six starters, including deliberate
 compiler errors, native and browser invariant replay and damaged builds.
 
+[Reduce a supervised failure](AUDIT.md#reduce-supervised-runtime-failures)
+with `audit --runtime` to reproduce a registered app fault from a seeded
+sequence. Timeouts and inconsistent outcomes produce diagnostic reports
+without a verified replay case.
+
 ## Bound an application trial
 
 ```sh
