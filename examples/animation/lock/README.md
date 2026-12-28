@@ -102,7 +102,7 @@ Native and browser traces and geometry matched exactly.
 
 ![RiggedFigure after changing decks](RiggedFigure-transfer.png)
 
-The last pair of runs keeps both signals on for zero-based ticks 0–15.
+The transfer pair of runs keeps both signals on for zero-based ticks 0–15.
 At tick 5 the application removes the rotating deck. The filtered rays
 miss on ticks 5 and 6. A new flat deck at −140 mm moving at (−0.22, 0,
 −0.25) m/s appears at tick 7. The app supplies distinct generation tokens
@@ -124,6 +124,33 @@ contact or request a change to the actor's motion.
 | --- | ---: | ---: | ---: | ---: |
 | CesiumMan | 477.27 | 196.92 | 2.80e-7 | 13407 |
 | RiggedFigure | 157.24 | 99.66 | 3.02e-7 | 8107 |
+
+## Simultaneous contacts on separate decks
+
+![CesiumMan with separate supports](CesiumMan-split.png)
+
+![RiggedFigure with separate supports](RiggedFigure-split.png)
+
+The final trial places one moving box under each initial socket. The
+surfaces are 30 mm above and 110 mm below zero. They move at +0.2 and
+−0.3 m/s along X for CesiumMan and Z for RiggedFigure. The application
+checks each ray's body identity and compares every carried anchor to the
+expected displacement within 10 µm. Both anchors stay active together
+through tick 18. The fixture asserts zero Blood heap allocations during
+pose sampling and correction, excluding world creation and stepping.
+
+The A and B labels mark the start of each priority window. Until tick 8
+the right foot has priority for the shared visual root. The left takes
+priority thereafter. Both limbs keep their own fade weights. The helper
+`requested_drop` ignores zero-weight requests, mixes ties at the highest
+priority and fades partial influence. `limited_drop` then enforces the
+same 40 mm and 0.6 m/s bounds. The high residuals below are measured
+unreachable goals. This test does not move the physical controller.
+
+| Rig | Raw peak mm | Remaining mm | Changed pixels | Native vs WASM max difference |
+| --- | ---: | ---: | ---: | ---: |
+| CesiumMan | 485.27 | 205.30 | 12991 | 0 |
+| RiggedFigure | 148.49 | 108.26 | 9847 | 0 |
 
 ## Attribution
 
