@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Indexed mesh page adapter, following examples/mesh/check_web.py."""
+import io
+import json
+import sys
+import time
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+from PIL import Image
+from playwright.sync_api import sync_playwright
+
+web = Path(__file__).resolve().parents[3] / "target/mesh/web"
+if not (web / "mesh.wasm").is_file():
+    sys.exit("run examples/mesh/build.sh first")
+
+request = json.load(sys.stdin)
+size = [800, 540]
+for point in request["inputs"]:
+    if (type(point) is not list or len(point) != 2
+            or any(type(n) is not int or not 0 <= n < limit for n, limit in zip(point, size))):
+        sys.exit("mesh expects [x,y] pixel pairs inside 800x540")
+
+durations = []
+handler = partial(SimpleHTTPRequestHandler, directory=str(web))
+with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as playwright:
+    Thread(target=server.serve_forever, daemon=True).start()
+    browser = playwright.chromium.launch(executable_path="/usr/bin/chromium", args=[
+        "--enable-unsafe-webgpu", "--enable-features=Vulkan",
+        "--use-vulkan=swiftshader", "--use-angle=vulkan", "--enable-unsafe-swiftshader",
+    ])
+    page = browser.new_page(viewport={"width": size[0], "height": size[1]})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(f"http://127.0.0.1:{server.server_port}/")
+    page.wait_for_function("document.querySelector('footer').innerText.includes('WebGPU /')")
+    label = page.locator("footer").inner_text()
+    for i, point in enumerate(request["inputs"]):
+        start = time.perf_counter_ns()
+        page.mouse.move(*point)
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(1))))")
+        png = page.screenshot()
+        durations.append(time.perf_counter_ns() - start)
+        if errors or page.locator("footer").inner_text() != label:
+            sys.exit(f"mesh rendering failed: {errors}")
+        with Image.open(io.BytesIO(png)) as image:
+            if image.size != tuple(size):
+                sys.exit("unexpected page size")
+            Path(f"{i:04d}.rgba").write_bytes(image.convert("RGBA").tobytes())
+    renderer = f"Chromium {browser.version} / {label.split('WebGPU / ')[-1]}"
+    browser.close()
+    server.shutdown()
+
+print(json.dumps(dict(format=request["format"], inputs_sha256=request["inputs_sha256"],
+                      size=size, renderer=renderer, adapter_type="software (SwiftShader requested)",
+                      timing="pointer movement through two animation callbacks and page PNG screenshot",
+                      durations_ns=durations)))

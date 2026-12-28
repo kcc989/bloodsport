@@ -175,3 +175,45 @@ batch. It verifies the simulation replay, rerenders the manifest inputs and
 compares decoded pixels. The output directory contains the simulation trace,
 positions, and both capture directories. The reference software run produced
 counts 2, 1, 2, 0 and four distinct frames with zero replay differences.
+
+## Register a renderer
+
+Use an explicit executable with `capture --renderer PATH --inputs FILE`.
+The launcher runs this trusted program once for the whole sequence in a fresh
+working directory. A manifest never selects an executable. The default remains
+the native draw adapter. Both produce v2 manifests. Comparison still accepts
+v1 draw captures. The CLI uses the renderer's reported dimensions and timing
+description. It compares pixels and inputs independently of timing or renderer.
+
+* Read one JSON object from stdin. The `format` is `bloodsport.capture.rgba8.v2`.
+  The `inputs` array has 1–256 application-defined JSON values, one per frame.
+  `inputs_sha256` hashes their compact, sorted-key, ASCII-escaped JSON.
+* Write tightly packed top-to-bottom RGBA8 bytes to `0000.rgba`, `0001.rgba`
+  and so on. Use fixed dimensions up to 8192 per side and 16,777,216 pixels.
+  Reserve 4 × width × height bytes per frame plus PNG space.
+* Emit a single JSON object on stdout echoing `format` and `inputs_sha256`,
+  plus `size` as [width, height], nonempty strings `renderer`, `adapter_type`
+  and `timing`, and `durations_ns` with one positive integer per frame.
+  Send diagnostics to stderr. Return nonzero on failure.
+* Use `--min-unique N` to fail publication when fewer than N distinct raw
+  pixel hashes survive lossless PNG decoding. The default is one.
+  Run `python3 tools/cli/test_renderer.py` for transport tests.
+
+### Indexed mesh replay
+
+Follow the [mesh prerequisites](../../examples/mesh/README.md) including
+Playwright, Pillow and Chromium. The included adapter captures the composed
+800×540 page with its labels and the real WebGPU mesh, using SwiftShader.
+Timing covers pointer movement through two animation callbacks and screenshot.
+
+```sh
+examples/mesh/build.sh
+tools/cli/bloodsport capture --renderer tools/cli/renderers/mesh --inputs tools/cli/renderers/orbit.json --min-unique 2 --output target/orbit
+tools/cli/bloodsport capture --renderer tools/cli/renderers/mesh --inputs target/orbit/manifest.json --output target/repeat
+tools/cli/bloodsport compare target/orbit target/repeat
+```
+
+On Linux Chromium 156.0.8078.79 with SwiftShader, the front, left and front
+sequence produced two unique decoded images and three identical frame pairs
+on replay. This measures software rendering. Browser fonts, compositor and
+renderer versions can change pixel results.
