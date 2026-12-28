@@ -244,3 +244,72 @@ that reduces seed 2 to `arm` and `go` at original indices 2 and 4, an
 independent Chromium app, a signal-abort fixture, stale process state and
 intermittent deadlines. The test runs real processes and also checks
 altered signatures, stale sources and repaired rechecks.
+
+## Compare two builds on the same registered actions
+
+Use two trusted, independent source trees. The CLI stages and rebuilds
+both on one backend, then starts a fresh supervised trial for each sample.
+The action file is a JSON array of 1–32 **names** from the application's
+`audit.inputs`. No commands or executable paths come from the receipt.
+
+```sh
+cli="$PWD/tools/cli/bloodsport"
+lab=$(mktemp -d)
+"$cli" new "$lab/old" --template graphics
+cp -R "$lab/old" "$lab/new"
+cd "$lab"
+printf '%s\n' '["sample0","sample1","sample2"]' > drive.json
+"$cli" audit --runtime --against old --project new --actions drive.json --output clean
+# Edit new/app/lib.blood, keeping the registration compatible.
+"$cli" --diagnostics comparison.json audit --runtime --against old --project new \
+  --actions clean/actions.json --pin clean/receipt.json --output edited
+```
+
+Use `--backend web` on **both** invocations for Chromium. Produce separate
+native and browser receipts. To compare different hosts directly see
+[diagnose](DIAGNOSE.md). Choose a single optional `--seed` for applications
+that declare a seed field. This mode uses the exact action order in the file.
+For automatic input generation and minimization omit `--against` and
+`--actions`.
+
+Read `report.json` or stdout. `first_divergence.tick` is a zero-based input
+position. It names the action and changed fields with their old and new
+digests, or the first missing public response. A missing response locates
+the observed boundary only. An exit after the last response has no new tick.
+`results.candidate.violation_tick` identifies the first failed invariant,
+which can be later than the first changed observation. Only registered
+invariant fields participate. A matching result says nothing about private
+state or unobserved behavior.
+
+| Verdict | Meaning |
+| --- | --- |
+| `matched` (0) | Both pass with the same public evidence and no requested timing separation detected. |
+| `behavioral_regression` (1) | The reference passes and the candidate repeatedly violates a rule or fails after confirmed progress. |
+| `behavior_changed` (1) | Both pass but a public field changed. Review whether the change was intended. |
+| `performance_only` (1) | Public behavior matches and all timing samples separate by the requested margin. Check `candidate_timing` for faster or slower. |
+| `schema_changed`, `environment_mismatch`, `stale_receipt` (2) | The registration, host or pinned evidence differs. Restore compatibility before drawing conclusions. |
+| `runtime_timeout`, `runtime_unstable`, `runtime_unconfirmed`, `reference_failed` (2) | Inconclusive. No new reference receipt is issued. |
+
+Use `--diagnostics NEW.json` for typed early errors. After a difference, the
+suggested retry reads the saved action file and reference receipt. A receipt
+binds the input names, seed, deadline, contract, source and built-file hashes,
+reference observations, platform and tool identities. Web checks also record
+the browser version and a digest of the reported renderer. Pinning allows
+candidate edits for repair, and rejects a different build for unchanged
+candidate sources. A changed reference requires a new comparison baseline.
+Checksums detect drift. They cannot authenticate projects or establish
+identical physical hardware, load or scheduler behavior.
+
+The default is three trials per side in alternating order. Use
+`--retries 1..3` for two to four. Add `--timing-ms 150` for an explicit
+whole-sequence margin with at least three trials on each side. Native samples
+include process startup, transport and validation. Web samples cover the
+controlled action loop after page setup. Inspect the individual
+`samples_ns` values. This small comparison cannot establish sustained
+performance or a frame-rate target. Per-trial deadlines are 100–20000 ms,
+excluding compilation and browser startup. Use only trusted apps.
+
+`python3 tools/cli/test_runtime_pair.py` exercises a fault at input 2 and
+a repaired replay on both backends. It also tests a changed compiler,
+invalid receipt, changed registration, timeout, missing response and a
+deliberately delayed browser host with unchanged public fields.

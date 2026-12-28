@@ -82,6 +82,9 @@ async def trial(browser, url, commands, contract, capture=None, profile=None, re
         await page.goto(url + "?controlled=1")
         await page.wait_for_function("() => !!window.bloodsport", timeout=8000)
         result["renderer"] = await page.evaluate("String(window.bloodsport.renderer).slice(0,256)")
+        if monitor:
+            monitor.application.info.update(browser=browser.version, renderer=result["renderer"])
+            measuring = perf_counter_ns()
         tick = 0
         for i, cmd in enumerate(commands):
             if saved and i < restore_at:
@@ -146,6 +149,8 @@ async def trial(browser, url, commands, contract, capture=None, profile=None, re
                     validate_ns=perf_counter_ns()-stepped))
             if result["failure"]:
                 break
+        if monitor:
+            monitor.application.actions_ns = perf_counter_ns() - measuring
         if errors:
             result["failure"] = dict(kind="browser", message=errors[0])
 

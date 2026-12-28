@@ -63,7 +63,7 @@ def error(err):
         note("invalid_request", str(err))
 
 
-def reproduce(args, project):
+def reproduce(args, project, *, pinned=False):
     """Reconstruct only known local arguments. Never copy an app message into argv."""
     cmd = [CLI, args.command]
     if args.command == "replay":
@@ -85,6 +85,12 @@ def reproduce(args, project):
             cmd.append("--runtime")
             if args.retries is not None:
                 cmd.extend(["--retries", str(args.retries)])
+            if args.actions:
+                cmd.extend(["--actions", args.output.absolute() / "actions.json" if pinned else args.actions.absolute()])
+                if pinned or args.pin:
+                    cmd.extend(["--pin", args.output.absolute() / "receipt.json" if pinned else args.pin.absolute()])
+                if args.timing_ms is not None:
+                    cmd.extend(["--timing-ms", str(args.timing_ms)])
         cmd.extend(["--backend", args.backend, "--output", str(args.output.absolute()) + ".retry"])
         for name in ("against", "replay", "recheck"):
             if path := getattr(args, name):
@@ -113,6 +119,9 @@ def recovery(args, result):
     project = result.get("project")
     runtime = code in ("application_crash", "application_exit", "application_timeout", "output_limit",
                        "malformed_stream", "browser_error")
+    if code in ("behavioral_regression", "behavior_changed", "performance_only"):
+        yield reproduce(args, project, pinned=True)
+        return
     if args.command == "audit" and args.runtime and info.get("case"):
         for operation in ("replay", "recheck"):
             yield [CLI, "audit", "--runtime", "--project", project, "--backend", args.backend,

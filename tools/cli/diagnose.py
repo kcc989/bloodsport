@@ -77,6 +77,11 @@ def project(tick, selected):
     return values
 
 
+def changed_fields(left, right, selected, tolerances=None):
+    return {name: diff for name in selected
+            if (diff := parity.difference(left[name], right[name], (tolerances or {}).get(name, 0)))}
+
+
 def compare(traces, selected, tolerances=None):
     """Stream order is independent. Repeated observations within a stream stay ordered."""
     first = None
@@ -88,13 +93,10 @@ def compare(traces, selected, tolerances=None):
         values = [project(tick, selected) for tick in pair]
         for result in values:
             seen.update(name for name, observations in result.items() if observations)
-        changes = {}
-        for name in selected:
-            diff = parity.difference(values[0][name], values[1][name], (tolerances or {}).get(name, 0))
-            if diff:
-                changes[name] = diff
-                if first is None:
-                    first = dict(tick=i, stream=name, difference=diff)
+        changes = changed_fields(*values, selected, tolerances)
+        if changes and first is None:
+            name = next(iter(changes))
+            first = dict(tick=i, stream=name, difference=changes[name])
         rows.append(dict(tick=i, baseline=values[0], candidate=values[1], changes=changes))
     if seen != set(selected):
         raise ValueError("no observations on either side for " + ", ".join(sorted(set(selected)-seen)))
