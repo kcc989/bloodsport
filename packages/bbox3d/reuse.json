@@ -20,7 +20,9 @@
     "Locks: a body can be kept from moving along, or turning about, any axes of the world",
     "World.fits, blockers and body_fits ask if a shape has room, and cast_shape_at_moving sweeps against moving targets",
     "Contact rules for two shapes: friction, restitution, a moving surface, and a side that is not solid",
-    "A second filter for each shape: two that touch and do not push have events and go through each other"
+    "A second filter for each shape: two that touch and do not push have events and go through each other",
+    "World.create_compound_parts puts the children of a compound on a body that moves",
+    "A character that walks, climbs steps and slopes, stays on the ground and pushes bodies"
   ],
   "tests": "blood test packages/bbox3d"
 }

@@ -24,8 +24,23 @@ Know these rules when you come from Rapier:
 - `cast_ray_first` hits a shape that the ray starts in and the back of a triangle,
   as Rapier does. `cast_ray_closest` hits neither.
 - A ray hits sensors.
-- Triangle meshes have no mass. Height fields and compounds are only for static bodies.
+- Triangle meshes have no mass. Height fields and compounds are only for static
+  bodies. `create_compound_parts` puts each child of a compound on a body that moves.
+- `set_filter` says what a shape touches, and `set_push_filter` what it pushes. Two
+  shapes that touch and do not push still have contact events.
+- `BodyDef.locks` and `set_locks` lock axes of the world.
 - Contacts are soft, so a tall stack sinks a little. More substeps and a higher
   `contact_hertz` make it stiffer.
+
+These are for what one often needs in a game:
+
+| Task | Function |
+| --- | --- |
+| Walk, climb steps and slopes, stay on the ground | `move_character` |
+| The same, and push bodies | `push_with_character` |
+| Take a character out of what it overlaps | `free_character` |
+| Ask if there is room | `fits`, `blockers`, `body_fits` |
+| Sweep against targets that move | `cast_shape_at_moving` |
+| Conveyor, one-way platform, friction of one pair | `set_contact_rule` |
 
 Run `blood test packages/bbox3d` to test it.

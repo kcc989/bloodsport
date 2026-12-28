@@ -11,11 +11,11 @@ pub struct PlaceOptions {
     pub sensors: bool = false
 }
 
-priv fn World.is_in_place(w: World, shape: Shape, skip: i32, options: PlaceOptions) -> bool {
+pub fn World.is_in_place(w: World, shape: Shape, skip: i32, options: PlaceOptions) -> bool {
     shape.body != skip && (options.sensors || shape.sensor_index == NONE) && shape.filter.accepts(options.filter)
 }
 
-priv fn World.skipped_body(w: World, options: PlaceOptions) -> i32 fails { WorldError } { if options.skip is .Some(id) { w.body_index(id)? } else { NONE } }
+pub fn World.skipped_body(w: World, options: PlaceOptions) -> i32 fails { WorldError } { if options.skip is .Some(id) { w.body_index(id)? } else { NONE } }
 
 /// Tells `f` of each shape that overlaps or touches a proxy that is put at `at`. `f` says whether to go on.
 pub fn World.overlap_placed(w: World, at: WorldTransform, proxy: ShapeProxy, options: PlaceOptions, f: |ShapeId| -> bool) fails { WorldError } {
