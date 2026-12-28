@@ -1,0 +1,70 @@
+namespace animation
+
+/// Stable, ascending ordinary phase scores. The caller sizes the shortlist
+/// to cap later expensive solves. No sorting or mutation of the input list.
+@budget(max_heap_allocs: 0)
+pub fn shortlist_phases(query:PhaseQuery, samples:[PhaseSample], windows:[SupportWindow],
+    goals:[PhaseGoal], mut out:[PhaseMatch]) -> u64 fails { SkinError } {
+    if out.len==0 { fail SkinError.Output }
+    let count = 0u64
+    if samples.len==0 { let _ = select_phase(query,[],windows,goals)? }
+    for i in 0..samples.len {
+        let .Some(entry) = select_phase(query,samples[i..i+1],windows,goals)? else { continue }
+        entry.index = i
+        let at = count
+        while at>0 && out[at-1].score>entry.score {
+            if at<out.len { out[at] = out[at-1] }
+            at -= 1
+        }
+        if at<out.len { out[at] = entry }
+        if count<out.len { count += 1 }
+    }
+    count
+}
+
+@derive(Copy)
+pub struct ContactProjection {
+    pub travel:f32
+    pub deficit:f32
+    pub drop:f32
+}
+
+/// Solve one projected stance on scratch buffers using the same plant_feet
+/// path as playback. Supply fresh pose_skin output and previous node origins
+/// including the previously applied visual shift. Travel covers all nodes.
+/// Deficit covers fully weighted points only, excluding intentional release.
+@budget(max_heap_allocs: 0)
+pub fn project_contacts(asset:bloodshot.SkinAsset, targets:[FootTarget], root:RootDrop,
+    previous:[bloodshot.V3], mut pose:[LocalPose], mut world:[bloodshot.Transform3D],
+    mut palette:[bloodshot.Transform3D], mut errors:[FootResidual])
+    -> ContactProjection fails { SkinError,bloodshot.RigError } {
+    let n = asset.nodes.len()
+    if previous.len<n { fail SkinError.Output }
+    let drop = plant_feet(asset,targets,root,mut pose,mut world,mut palette,mut errors)?
+    let shift = root.up.mul(drop)
+    let travel = 0.0f32
+    let deficit = 0.0f32
+    for i in 0..n {
+        let distance = world[i].origin.sub(shift).sub(previous[i]).length()
+        if !std.f32.is_finite(distance) { fail SkinError.Geometry }
+        travel = std.f32.max(travel,distance)
+    }
+    for j in 0..targets.len {
+        if targets[j].weight==1.0 { deficit = std.f32.max(deficit,errors[j].unreachable) }
+    }
+    ContactProjection { travel,deficit,drop }
+}
+
+test "bounded shortlist retains earliest ties and skips inadmissible times" {
+    let q = PhaseQuery { duration:1.0,preferred:0.0,max_shift:0.25,max_pose_cost:5.0,
+        pose_weight:1.0,time_weight:0.0,support_weight:1.0 }
+    let samples = [PhaseSample { time:0.5,pose_cost:0.0 }, PhaseSample { time:0.9,pose_cost:2.0 },
+        PhaseSample { time:0.0,pose_cost:2.0 },PhaseSample { time:0.1,pose_cost:1.0 }]
+    let out = [PhaseMatch { index:0,distance:0.0,missing:0.0,score:0.0 };2]
+    assert shortlist_phases(q,samples,[],[],mut out)?==2
+    assert out[0].index==3 && out[1].index==1
+    assert shortlist_phases(q,samples[0..1],[],[],mut out)?==0
+    let tiny = try { let _ = shortlist_phases(q,samples,[],[],mut out[0..0])?; false }
+        catch { SkinError.Output=>true,_=>false }
+    assert tiny
+}

@@ -31,6 +31,7 @@ priv fn prepare(asset:bloodshot.SkinAsset,period:u32,stride:u32,human:bool) -> F
 
 priv struct Player {
     human:bool
+    positions:[bloodshot.V3;57]
     walk_features:Features
     run_features:Features
     survey:bloodshot.SkinAsset
@@ -67,7 +68,12 @@ priv fn open_rig(data:[u8],human:bool) -> u64 {
     try { animation.sample_locals(survey,0.0,mut rest)? } catch { _=>return 0 }
     let walk_features = try { prepare(walk,if human {128u32} else {85u32},1,human)? } catch { _=>return 0 }
     let run_features = try { prepare(run,if human {96u32} else {139u32},2,human)? } catch { _=>return 0 }
-    let player = Player { human,walk_features,run_features, survey:move survey,walk:move walk,run:move run,
+    let world = [bloodshot.Transform3D {};57]
+    let palette = [bloodshot.Transform3D {};41]
+    try { animation.pose_skin(survey,rest,mut world,mut palette)? } catch { _=>return 0 }
+    let positions = [bloodshot.v3(0.0,0.0,0.0);57]
+    for j in 0..survey.nodes.len() { positions[j] = world[j].origin }
+    let player = Player { human,positions,walk_features,run_features, survey:move survey,walk:move walk,run:move run,
         previous:rest,current:rest,prior:rest,anchor:rest }
     match std.hot.try_box_new_shared<Player>(move player) { .Ok(key)=>key,.Err(_)=>0 }
 }
@@ -108,6 +114,35 @@ priv fn foot(row:[f32], tip:u64, start:bloodshot.V3) -> animation.FootTarget {
         anchor:bloodshot.v3(side,1.0,-32.0),pole:start.add(bloodshot.v3(0.0,0.0,-50.0)),weight:row[4] }
 }
 
+priv fn feet_at(human:bool, supports:[f32], world:[bloodshot.Transform3D]) -> [animation.FootTarget;2] {
+    if human { return [foot(supports[0..5],23,world[25].origin),foot(supports[5..10],27,world[29].origin)] }
+    [foot(supports[0..5],21,world[19].origin),foot(supports[5..10],25,world[23].origin)]
+}
+
+priv fn correction(human:bool, previous:f32, elapsed:f32) -> animation.RootDrop {
+    animation.RootDrop { up:bloodshot.v3(0.0,1.0,0.0),previous,
+        cap:if human {0.10f32} else {5.0f32},speed:if human {1.2f32} else {60.0f32},elapsed }
+}
+
+priv fn preview(asset:bloodshot.SkinAsset, seconds:f32, tick:f32, supports:[f32],
+    current:[animation.LocalPose], previous:[animation.LocalPose], positions:[bloodshot.V3],
+    drop:f32) -> animation.ContactProjection fails { animation.SkinError,bloodshot.RigError } {
+    let n = asset.nodes.len()
+    let human = n==57
+    let target = [current[0];57]
+    let shown = target
+    animation.sample_locals(asset,seconds,mut target)?
+    let fade = animation.PoseFade { elapsed:tick/120.0,duration:0.25,carry:0.045,history_dt:1.0/120.0 }
+    animation.fade_locals(previous[0..n],current[0..n],target[0..n],fade,mut shown[0..n])?
+    let world = [bloodshot.Transform3D {};57]
+    let palette = [bloodshot.Transform3D {};41]
+    animation.pose_skin(asset,shown,mut world,mut palette)?
+    let feet = feet_at(human,supports,world)
+    let root = correction(human,drop,fade.elapsed)
+    let errors = [animation.FootResidual {};2]
+    animation.project_contacts(asset,feet,root,positions,mut shown,mut world,mut palette,mut errors)?
+}
+
 priv fn window(id:u64,a:f32,b:f32) -> animation.SupportWindow {
     animation.SupportWindow { enter:animation.Marker { id,time:a/120.0 },
         leave:animation.Marker { id,time:b/120.0 } }
@@ -116,7 +151,9 @@ priv fn window(id:u64,a:f32,b:f32) -> animation.SupportWindow {
 // Compare the projected pose twenty ticks into the transition. Both supports
 // are held at their current frames for scoring. Their future motion is unknown.
 priv fn choose(asset:bloodshot.SkinAsset, table:Features, clip:u32, period:u32, stride:u32, supports:[f32],
-    current:[animation.LocalPose], previous:[animation.LocalPose], limited:bool, mut output:[f32]) -> u32 fails { animation.SkinError } {
+    current:[animation.LocalPose], previous:[animation.LocalPose], mode:u32, positions:[bloodshot.V3], drop:f32,
+    mut output:[f32]) -> u32 fails { animation.SkinError,bloodshot.RigError } {
+    let limited = mode==5
     if supports[4]+supports[9]<=0.0 || clip==0 { return 0 }
     let human = asset.nodes.len()==57
     let unit = if human {0.01f32} else {1.0f32}
@@ -157,6 +194,43 @@ priv fn choose(asset:bloodshot.SkinAsset, table:Features, clip:u32, period:u32, 
     let query = animation.PhaseQuery { duration:period.to_f32()/120.0,preferred:lead.to_f32()/120.0,
         max_shift:0.55,max_pose_cost:500.0,pose_weight:1.0,time_weight:12.0,support_weight:12.0 }
     let count = if human { 0u64 } else { 2u64 }
+    if mode==6 {
+        let list = [animation.PhaseMatch { index:0,distance:0.0,missing:0.0,score:0.0 };4]
+        let size = animation.shortlist_phases(query,samples,windows[0..count],goals[0..count],mut list)?
+        if size==0 { return 0 }
+        // Extra diagnostics occupy the tail, after the optional human skeleton.
+        let base = output.len-6
+        for i in 0..size {
+            let k = list[i].index
+            let first_time = (table.starts[k]*2+stride).to_f32()/240.0
+            let first = preview(asset,first_time,1.0,supports,current,previous,positions,drop)?
+            output[base] += 1.0
+            if i==0 {
+                output[91] = -1.0
+                output[92] = first.travel
+                output[93] = first.deficit
+                output[base+2] = first.drop
+                output[base+3] = -1.0
+                output[base+4] = -1.0
+            }
+            if first.travel>3.0*unit || first.deficit>0.001 { continue }
+            let future = if supports.len==20 { 10u64 } else { 0u64 }
+            let later = preview(asset,table.times[k],20.0,supports[future..future+10],current,previous,positions,drop)?
+            output[base+1] += 1.0
+            if i==0 || later.deficit<=0.001 {
+                output[base+3] = later.travel
+                output[base+4] = later.deficit
+                output[base+5] = later.drop
+            }
+            if later.deficit>0.001 { continue }
+            output[91] = 1.0
+            output[92] = first.travel
+            output[93] = first.deficit
+            output[base+2] = first.drop
+            return table.starts[k]
+        }
+        return table.starts[list[0].index]
+    }
     if !limited {
         let .Some(best) = animation.select_phase(query,samples,windows[0..count],goals[0..count])? else { return 0 }
         return table.starts[best.index]
@@ -174,9 +248,11 @@ priv fn choose(asset:bloodshot.SkinAsset, table:Features, clip:u32, period:u32, 
 
 priv fn step(mut p:Player, tick:u32, clip:u32, mode:u32, flags:u32, supports:[f32],
     mut output:[f32], mut mesh:[f32]) fails { animation.SkinError,bloodshot.RigError } {
-    let width = if p.human { 265u64 } else if mode==5 { 94u64 } else if mode>=3 { 91u64 } else if supports.len==0 { 82u64 } else { 89u64 }
-    if tick==0 || tick-1!=p.tick || clip>2 || mode>5 || (p.human && (mode<4 || mesh.len>0)) || (mode>=3 && supports.len!=10) || flags>3 || output.len!=width ||
-        (supports.len!=0 && supports.len!=10) ||
+    let width = if mode==6 { if p.human { 271u64 } else { 100u64 } }
+        else if p.human { 265u64 } else if mode==5 { 94u64 } else if mode>=3 { 91u64 } else if supports.len==0 { 82u64 } else { 89u64 }
+    let forecast = mode==6 && supports.len==20
+    if tick==0 || tick-1!=p.tick || clip>2 || mode>6 || (p.human && (mode<4 || mesh.len>0)) || (mode>=3 && supports.len!=10 && !forecast) || flags>3 || output.len!=width ||
+        (supports.len!=0 && supports.len!=10 && !forecast) ||
         (mesh.len!=0 && mesh.len!=5184) { fail animation.SkinError.Output }
     let changed = p.clip!=clip
     let age = if changed { 0u32 } else { p.age }
@@ -187,9 +263,10 @@ priv fn step(mut p:Player, tick:u32, clip:u32, mode:u32, flags:u32, supports:[f3
     let stride = if changed { if mode>=3 && clip==1 { 1u32 } else { 2u32 } } else { p.stride }
     let offset = if changed { 0u32 } else { p.offset }
     if width>=94 { for i in 91..94 { output[i] = 0.0 } }
+    if mode==6 { for i in width-6..width { output[i] = 0.0 } }
     if changed && mode>=4 {
-        if clip==1 { offset = choose(p.walk,p.walk_features,clip,period,stride,supports,p.current,p.previous,mode==5,mut output)? }
-        if clip==2 { offset = choose(p.run,p.run_features,clip,period,stride,supports,p.current,p.previous,mode==5,mut output)? }
+        if clip==1 { offset = choose(p.walk,p.walk_features,clip,period,stride,supports,p.current,p.previous,mode,p.positions,p.drop,mut output)? }
+        if clip==2 { offset = choose(p.run,p.run_features,clip,period,stride,supports,p.current,p.previous,mode,p.positions,p.drop,mut output)? }
     }
     let frame = (age%(period*2)*stride+offset*2)%(period*2)
     let start = frame.to_f32()/240.0
@@ -217,10 +294,8 @@ priv fn step(mut p:Player, tick:u32, clip:u32, mode:u32, flags:u32, supports:[f3
     let drop = 0.0f32
     if supports.len!=0 {
         let corrected = shown
-        let feet = if p.human { [foot(supports[0..5],23,world[25].origin),foot(supports[5..10],27,world[29].origin)] }
-            else { [foot(supports[0..5],21,world[19].origin),foot(supports[5..10],25,world[23].origin)] }
-        let root = animation.RootDrop { up:bloodshot.v3(0.0,1.0,0.0),previous:p.drop,
-            cap:if p.human {0.10f32} else {5.0f32},speed:if p.human {1.2f32} else {60.0f32},elapsed:1.0/120.0 }
+        let feet = feet_at(p.human,supports,world)
+        let root = correction(p.human,p.drop,1.0/120.0)
         let errors = [animation.FootResidual {};2]
         drop = animation.plant_feet(p.survey,feet,root,mut corrected,mut world,mut palette,mut errors)?
         output[82] = drop
@@ -250,6 +325,10 @@ priv fn step(mut p:Player, tick:u32, clip:u32, mode:u32, flags:u32, supports:[f3
             mesh[i*3+1] = points[i].y-drop
             mesh[i*3+2] = points[i].z
         }
+    }
+    for j in 0..p.survey.nodes.len() {
+        p.positions[j] = world[j].origin
+        p.positions[j].y -= drop
     }
     p.prior = prior
     p.anchor = anchor

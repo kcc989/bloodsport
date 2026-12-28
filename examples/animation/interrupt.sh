@@ -37,5 +37,5 @@ if [[ ${1:-} == --knight ]]; then
 fi
 python3 "$src/bench.py"
 mkdir -p "$root/target/interrupt"
-cp web/{index.html,play.js,Fox.glb,fades.wasm} comparison.png contacts.png phase.png limits.png "$root/target/interrupt/"
+cp web/{index.html,play.js,Fox.glb,fades.wasm} comparison.png contacts.png phase.png limits.png project.png "$root/target/interrupt/"
 if [[ -f web/Knight.glb ]]; then cp web/Knight.glb human.png "$root/target/interrupt/"; fi

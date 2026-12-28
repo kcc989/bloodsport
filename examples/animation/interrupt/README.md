@@ -278,3 +278,81 @@ Chromium 156 matched every native output row in this run. The first
 humanoid reopen sequence grew linear memory by 192 KiB before stabilizing.
 The runner checks that memory stays constant during each playback and
 across repeated warm opens. These CPU timings exclude loading and drawing.
+
+## Bounded IK preview
+
+![Fox Run with the ordinary and projected start times on a descending support](project.png)
+
+Choose **Preview contacts** or open `/?project` after running the example.
+Select a drop, then switch to Run or Walk. The cyan line shows platform
+height. The solver constrains the foot joint origins. The mesh may extend
+below the line. Reload for a fresh descent. Use `/?human&project` with
+the optional Knight build. The Fox screenshot uses the same credits above.
+
+1. Rank the 16 cached feature samples with `shortlist_phases`. A caller
+   buffer of four matches bounds the expensive search. Stable ties preserve
+   input order. The application uses the ordinary phase costs from above.
+2. Sample the destination, run the actual fade and compose its skin in
+   scratch. Pass the result to `project_contacts` with the previous
+   displayed node origins, including visual root shift. The helper runs
+   `plant_feet` and measures maximum post-IK node displacement, full-weight
+   reach deficit and root drop. Preview owns no timeline or marker cursor.
+3. Skip the later solve for any first step over three normalized units or
+   full-weight deficit above 0.001 model units. Otherwise repeat at tick 20
+   from the same outgoing history, optionally using caller-supplied support
+   frames and contact weights at that tick. Accept the first candidate
+   whose tick-20 deficit is at most 0.001. This takes at most eight solves.
+4. If none qualifies, display **Fallback** and use the ordinary top-ranked
+   phase. A bounded search cannot establish that every phase is impossible.
+   Empty shortlists restart at zero. The SDK leaves both policies to callers.
+
+### What the projection predicted
+
+On the original 708-tick traces, selected first-step peak travel, root drop
+and full-weight deficit matched playback exactly. Holding supports fixed
+made the largest tick-20 travel errors 0.005 Fox units and 0.116 Knight
+units. Supplying the scheduled frames reduced both to zero on this run.
+Only two dual-support and five alternating-support switches per applicable
+trace survived to tick 20 with a later prediction. Most rapid switches
+interrupted the fade earlier.
+
+The original traces selected the same phases as ordinary matching. The
+Fox dual case accepted 68 of 68 searches. Each alternating case accepted
+70 of 71, with four first-step rejections and one fallback. The remaining
+switches skipped search. Projection added CPU work with no improvement
+in those traces. For independent timing, compare native median switch
+cost below. The ten Chromium replays include non-switch ticks.
+
+| Ordinary → projected with current supports | Native µs/switch | Chromium µs/tick |
+|---|---:|---:|
+| Fox dual | 15.02 → 33.27 | 10.30 → 12.85 |
+| Fox alternating | 13.78 → 28.72 | 10.28 → 12.62 |
+| Knight alternating | 24.04 → 56.01 | 21.04 → 24.99 |
+
+### Announced platform motion
+
+A second test gives both feet a known linear descent over 19 intervals,
+starting on the switch after 80 idle ticks. Nine drops from 0 to 16
+normalized units in increments of two give 540 foot samples per clip
+and policy over the next 30 ticks. The table counts geometric misses
+of at least 0.001 model units, including fallbacks.
+
+| Clip | Ordinary misses | Projected misses | Fallbacks / 9 |
+|---|---:|---:|---:|
+| Fox Walk | 196 | 196 | 4 |
+| Fox Run | 112 | 63 | 2 |
+| Knight Walking_A | 0 | 0 | 0 |
+| Knight Running_A | 98 | 98 | 1 |
+
+Only Fox Run improved. On three Fox Walk descents the predicted tick-20
+pose passed but actual reach failed. The preview applies the root speed
+limit once over the horizon. Playback integrates a different request each
+tick. The largest Walk root-drop discrepancy was 1.3135 units and peak
+node travel prediction error was 0.2552. Applications requiring feasibility
+throughout the interval need a trajectory check including intermediate
+support and root states.
+
+The installed runner compares all native and Chromium output rows, including
+the descent sweeps, and checks for allocations inside every Blood step.
+No measured differences, Blood heap allocations during playback or linear
+memory growth inside replay loops were observed in the measured run.
