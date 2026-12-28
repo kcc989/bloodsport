@@ -11,6 +11,19 @@ async function run() {
     ["city","tram","transit","velocity","temporal","shadow","encode"]
       .map(async name=>(await fetch(name+".wgsl")).text()));
   const sources=[city+tram+scene,tram+velocity,resolve,transfer+encode];
+  const params=new URLSearchParams(location.search),flight=params.has("flight");
+  if(flight) {
+    sources.push(...await Promise.all(["paper","motion","arrows"].map(async name=>(await fetch(name+".wgsl")).text())));
+    document.querySelector("strong").textContent="FLIGHT";
+    document.title="Flight · Paired mesh poses";
+    canvas.setAttribute("aria-label","Folded paper bird above the bridge");
+    document.querySelector("p").textContent="Watch the wings. Frame 8 changes the mesh and resets history.";
+    const link=document.querySelector("a");
+    link.href="transit.html";
+    link.textContent="Return to the tram →";
+    const labels=["Current pose","Paired poses","No depth rejection","Motion vectors","Rigid only"];
+    for(const option of mode.options) option.textContent=labels[+option.value];
+  }
   const adapter=await navigator.gpu.requestAdapter(),device=await adapter.requestDevice();
   const l=device.limits;
   if(l.maxTextureDimension2D<640 || l.maxSampledTexturesPerShaderStage<3 ||
@@ -20,9 +33,9 @@ async function run() {
   }
   const context=canvas.getContext("webgpu"),format=navigator.gpu.getPreferredCanvasFormat();
   context.configure({device,format});
-  const ops=app.blood_alloc(768,16)>>>0,data=app.blood_alloc(48,16)>>>0;
+  const ops=app.blood_alloc(1024,16)>>>0,data=app.blood_alloc(528,16)>>>0;
   let commands,scale=2,frame=0,ready=false,closed=false,raf=0;
-  const plan=(phase,cut=0)=>app.transit_plan(ops,24,data,12,phase,scale,frame,+mode.value,cut);
+  const plan=(phase,cut=0)=>(flight?app.flight_plan:app.transit_plan)(ops,32,data,132,phase,scale,frame,+mode.value,cut);
   function pause() {
     cancelAnimationFrame(raf);
     raf=0;
@@ -40,14 +53,14 @@ async function run() {
     pause();
     try {release();}
     finally {
-      if(ops) app.blood_free(ops,768);
-      if(data) app.blood_free(data,48);
+      if(ops) app.blood_free(ops,1024);
+      if(data) app.blood_free(data,528);
       context.unconfigure();
       device.destroy();
     }
   }
   function draw(cut=0) {
-    if(!commands.submit(ops,plan(1,cut),data,48,context.getCurrentTexture().createView(),canvas.width,canvas.height))
+    if(!commands.submit(ops,plan(1,cut),data,528,context.getCurrentTexture().createView(),canvas.width,canvas.height))
       throw Error("Transit frame rejected");
     output.textContent="Frame "+frame+" · "+canvas.width+" px · "+commands.live+" resources";
   }
@@ -60,7 +73,7 @@ async function run() {
     canvas.height=192*scale;
     size.textContent=scale===2?"320 px":"640 px";
     commands=commandDevice(device,format,app,app.tile_validate,sources,true);
-    const result=await commands.submitChecked(ops,plan(0),data,48,null);
+    const result=await commands.submitChecked(ops,plan(0),data,528,null);
     if(!result.ok) throw Error(result.message+JSON.stringify(result.diagnostics));
     ready=true;
     draw(1);
@@ -93,7 +106,7 @@ async function run() {
     mode.onchange=document.querySelector("#restart").onclick=()=>{pause();frame=0;draw(1);};
     document.querySelector("#reset").onclick=()=>{pause();draw(1);};
     size.onclick=()=>build(3-scale).catch(fail);
-    if(location.search==="?measure") {
+    if(params.has("measure")) {
       const samples=[];
       main.inert=true;
       for(const state of [0,1]) {

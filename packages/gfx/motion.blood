@@ -1,0 +1,71 @@
+namespace gfx
+
+/// Interleave current and corresponding previous object-space XYZ positions.
+/// For rigid geometry both attributes contain the same local point.
+pub fn motion_layout() -> VertexLayout {
+    VertexLayout {stride:24,first:3,second:3}
+}
+
+@derive(Copy)
+pub struct MotionView {
+    pub width:u32
+    pub height:u32
+    /// Applied raster displacement in target pixels, positive right and down.
+    pub jitter_x:f32 = 0.0
+    pub jitter_y:f32 = 0.0
+    pub confidence:f32 = 1.0
+    /// Change the generation on cuts, topology changes and device rebuilds.
+    pub current_generation:u32
+    pub previous_generation:u32
+}
+
+/// Column-major unjittered local-to-clip transforms. Depth rows map a
+/// homogeneous object position to positive linear view depth. On reset
+/// previous inputs are ignored and may be empty.
+pub fn motion_upload(mut data:[u32],buffer_id:u32,offset:u32,v:MotionView,
+    current:[f32],previous:[f32],current_depth:[f32],previous_depth:[f32]) -> Command {
+    let base=(offset/4).to_u64()
+    let valid=v.previous_generation!=0 && v.previous_generation==v.current_generation
+    if offset%4!=0 || buffer_id%64==0 || base+48>data.len || current.len!=16 || current_depth.len!=4 ||
+       (valid && (previous.len!=16 || previous_depth.len!=4)) ||
+       v.width==0 || v.height==0 || v.width>8192 || v.height>8192 ||
+       !(v.confidence>=0.0 && v.confidence<=1.0 && v.jitter_x>= -1.0 && v.jitter_x<=1.0 &&
+         v.jitter_y>= -1.0 && v.jitter_y<=1.0) { return Command {} }
+    let words=[0u32;48]
+    for i in 0..16 {
+        words[i]=current[i].to_bits()
+        words[i+16]=if valid { previous[i].to_bits() } else { words[i] }
+    }
+    for i in 0..4 {
+        words[i+32]=current_depth[i].to_bits()
+        words[i+36]=if valid { previous_depth[i].to_bits() } else { words[i+32] }
+    }
+    for i in 0..40 {
+        if (words[i]&0x7f800000)==0x7f800000 { return Command {} }
+    }
+    words[40]=v.width.to_f32().to_bits()
+    words[41]=v.height.to_f32().to_bits()
+    words[42]=v.jitter_x.to_bits()
+    words[43]=v.jitter_y.to_bits()
+    words[44]=if valid { v.confidence.to_bits() } else {0}
+    for i in 0..48 { data[base+i]=words[i] }
+    upload(buffer_id,0,offset,192)
+}
+
+test "motion transforms reset on generation changes and reject invalid pairs atomically" {
+    let words=[42u32;49]
+    let m=[1.0f32;16]
+    let z=[0.0f32,0.0,1.0,0.0]
+    let v=MotionView {width:320,height:192,current_generation:3,previous_generation:3}
+    assert motion_upload(mut words,1,4,v,m,[],z,[]).code==0
+    assert words[1]==42
+    v.previous_generation=2
+    assert motion_upload(mut words,1,4,v,m,[],z,[]).code==7
+    assert words[45]==0 && words[0]==42
+    v.previous_generation=3
+    assert motion_upload(mut words,1,4,v,m,m,z,z).code==7
+    assert words[45]==1.0f32.to_bits()
+    m[2]=std.f32.NAN
+    assert motion_upload(mut words,1,4,v,m,m,z,z).code==0
+    assert words[3]==1.0f32.to_bits()
+}

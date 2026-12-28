@@ -26,4 +26,5 @@ for app in "${apps[@]}"; do
   -I"$root/vendor/bloodshot/src/linux" -I"$root/backends/gfx-wgpu" \
   "$root/examples/draw/field/$app.c" "${extra[@]}" -L. -lfield -L"$wgpu/lib" -lwgpu_native -o "$app"
   "./$app" "${args[@]}"
+  if [[ $app == transit ]]; then ./transit flight; fi
 done

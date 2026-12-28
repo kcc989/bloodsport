@@ -8,7 +8,7 @@
       "path": "src/mac/shaders/pathtrace_svgf.metal.inc",
       "sha256": "9819320cb3e3fce516510a62185a245edc60b1ebfc4808229525999c5fc242bd",
       "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
-      "method": "Adapt motion_vectors prior-minus-current projection, predicted depth and confidence convention to packages/gfx/temporal.wgsl. Transit supplies analytic motion for the reference test."
+      "method": "Adapt motion_vectors prior-minus-current projection, predicted depth and confidence convention to packages/gfx/temporal.wgsl. Transit supplies analytic motion. Flight reprojects paired morphed mesh vertices in packages/gfx/motion.wgsl and compares against a CPU raster."
     },
     {
       "path": "src/mac/pathtrace_exec_mac.m",
