@@ -17,6 +17,7 @@ for row in (here / "sources.sha256").read_text().splitlines():
 
 
 GLTF_EDITS = [
+    ('    alphaMode: Option<str>', '    alphaMode: Option<str>\n    alphaCutoff: f32 = 0.5'),
     ('POSITION: u64, NORMAL: Option<u64>, TEXCOORD_0: Option<u64>',
      'POSITION: u64, NORMAL: Option<u64>, TEXCOORD_0: Option<u64>, TEXCOORD_1: Option<u64>'),
     (

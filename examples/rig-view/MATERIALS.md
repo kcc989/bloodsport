@@ -91,7 +91,7 @@ atlas UVs and sampler, all instances use the same range assignments.
 Native optional maps are `LitMap {rgba,width,height,bytes}`. Browser maps take
 `{rgba,width,height,format}` with Uint8Array pixels. Omit either of the last
 two maps to upload a white 1×1 neutral texel. The last two channels follow the
-glTF convention. All alpha is unused.
+glTF convention. Default opaque draws ignore alpha.
 Set `base_map`, `metallic_roughness_map` or `emissive_map` false per
 SurfaceMaterial to bypass the corresponding factors’ texture modulation. The three disabled flags occupy bits 4–6
 of the numeric style field after the low four band bits. The ABI remains
@@ -145,3 +145,30 @@ Initial upload was 5,334,744 bytes. Each frame uploads 448 bytes of parameters,
 64 bytes of receiver vertices and 1,976 bytes per visible instance for
 41 joints and two weights. [Timing and upstream sources](reuse.json) cover
 software rendering only. Hardware performance remains unmeasured.
+
+
+## Directional cutouts
+
+Enable `LitAtlas.cutouts=true` on native or `cutouts:true` on the web
+when opening a directional surface target. Use the normal frame and sRGB
+base atlas inputs. Both hosts require this option for the cutout packet.
+The original opaque target and its packet sizes stay unchanged.
+
+1. Build a valid `gfx.material_frame`. Wrap it with
+   `gfx.cutout_frame(mut out,materials,tests)` and one `gfx.AlphaTest`
+   per material range. The wrapper returns zero on invalid inputs and
+   leaves the previous output intact. Success returns 608 bytes, the
+   544-byte material layout tagged 3.5 followed by eight float32 factors
+   and eight float32 cutoffs. Unused slots are cleared.
+2. Set factor in [0,1] and a finite nonnegative cutoff. Both passes keep
+   a fragment when `factor * sampledAlpha >= cutoff`. Alpha is straight
+   linear coverage. Disabling `base_map` uses one for sampled alpha.
+   A zero cutoff keeps every fragment. A cutoff above one rejects all.
+3. Submit the packet through the normal lit API. The depth-only shadow
+   pass now draws once per material range and samples the same texture,
+   UVs, sampler and explicit level zero as the camera pass. Allow for
+   extra fragment work and shadow draw calls.
+
+This option supports directional lighting without fog, spot shadows or
+local lights. It has no blending or vertex alpha. See the
+[CC0 glTF test](../assets/README.md#directional-alpha-cutouts).

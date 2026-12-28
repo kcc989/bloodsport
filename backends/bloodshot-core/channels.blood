@@ -97,7 +97,7 @@ pub fn PreparedGltf.texture_channel(file:PreparedGltf,mesh:u64,part:u64,kind:Tex
 pub enum AlphaMode { Opaque, Mask, Blend }
 
 /// Linear glTF factors exist even when the matching texture is absent.
-/// Alpha mode is reported for routing. This query does not load alphaCutoff.
+/// Apply the cutoff only for MASK, after multiplying base alpha.
 @derive(Copy)
 pub struct CoreFactors {
     pub base:[f32;4] = [1.0;4]
@@ -106,6 +106,7 @@ pub struct CoreFactors {
     pub emissive:[f32;3] = [0.0;3]
     pub emissive_strength:f32 = 1.0
     pub alpha:AlphaMode = .Opaque
+    pub alpha_cutoff:f32 = 0.5
     pub double_sided:bool = false
     pub occlusion:bool = false
 }
@@ -119,7 +120,11 @@ pub fn PreparedGltf.core_factors(file:PreparedGltf,mesh:u64,part:u64) -> CoreFac
     let m = file.doc.materials[id]
     let out = CoreFactors { emissive_strength:gltf_emission_gain(m)?,double_sided:m.doubleSided,occlusion:m.occlusionTexture is .Some(_) }
     if m.alphaMode is .Some(mode) {
-        if mode=="MASK" { out.alpha = .Mask } else if mode=="BLEND" { out.alpha = .Blend }
+        if mode=="MASK" {
+            if !(m.alphaCutoff>=0.0 && std.f32.is_finite(m.alphaCutoff)) { fail invalid("factors: invalid alpha cutoff") }
+            out.alpha = .Mask
+            out.alpha_cutoff = m.alphaCutoff
+        } else if mode=="BLEND" { out.alpha = .Blend }
         else if mode!="OPAQUE" { fail invalid("factors: invalid alpha mode") }
     }
     if m.pbrMetallicRoughness is .Some(p) {

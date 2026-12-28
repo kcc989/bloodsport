@@ -282,7 +282,7 @@ The runner reads metadata only for this sample and does not render the logo.
 
 1. Read `file.core_factors(mesh,part)?` for linear multipliers even when
    textures are absent, plus alpha mode, double-sided and occlusion flags.
-   This query omits alpha cutoff. Load each needed texture with
+   For MASK, `alpha_cutoff` defaults to 0.5. Load each needed texture with
    `file.texture_channel(mesh,part,kind)?` and validate its binding.
 2. The [Blood client](paint/paint.blood) regenerates corner tangents
    against the final normal UVs, packs the common UVs to two 15-bit
@@ -372,12 +372,59 @@ pixels behind culled triangles, excluding samples within 1/16 pixel of a
 visible edge for rasterization precision. The first six captures were
 byte-identical to the previous two-sided draw without culling.
 
-**Opacity limits.** The adapter rejects MASK and BLEND. Lit surfaces
+**Opacity limits.** The opaque adapter rejects MASK and BLEND. Lit surfaces
 write opaque depth. The separate glow pass blends sprites and cannot
 supply material alpha coverage or glTF transparency ordering. Cutouts
 need a matching discard rule in color and shadow passes. Transparent
 overlap needs a separate compositing strategy, since primitive submission
 order alone cannot correctly sort intersecting surfaces.
+
+## Directional alpha cutouts
+
+Run `examples/assets/texture.sh --cutout` with the same prerequisites
+as [the paint example](#shading-imported-material-ranges). The runner
+uses [hash-pinned inputs](mask/samples.sha256) from `target/assets/mask`
+or the fixed Khronos URLs. It writes `target/cutout.png`.
+
+![Cutout card over a blue wall with projected shadows](mask/cutout.png)
+
+The [Blood example](mask/material.blood) reads the MASK material of mesh 2
+and resolves the exact base texture of
+[CompareAlphaCoverage](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/CompareAlphaCoverage)
+by Eric Chadwick and DGG, © 2024 Public, CC0. The model's glTF logo
+© 2017 Khronos Group is subject to
+[trademark terms](https://github.com/KhronosGroup/glTF-Sample-Assets/blob/6927e3f720516e33929f0361d564a2c075f4b3d2/LICENSES/LicenseRef-LegalMark-Khronos.txt).
+Only the fur base texture is used. The diagnostic geometry and red/blue
+lighting isolate coverage and depth rather than reproduce the model scene.
+A red card draws first. The blue receiver behind it draws second.
+Discarded fragments must reveal the wall and let sunlight through.
+
+| Left | Right |
+| --- | --- |
+| Authored cutoff 0.2, 24,077 passing pixels | Opaque control, 36,864 |
+| Missing cutoff defaults to 0.5, 20,950 | Base alpha factor 0.35 at cutoff 0.2, 20,235 |
+| Cutoff 1.1, zero | Explicit 128² box-filtered level at 0.2, 26,118 |
+
+[CPU checks](mask/check.py) independently project all six 512×256 images,
+compare every pass/fail decision and invert each of nine shadow-filter
+taps onto the card. A fractional light focus avoids ambiguous nearest
+sample boundaries. On SwiftShader the receiver's blue channel matched
+the reference exactly, including 8,350 shadowed pixels in the authored
+case. Chromium matched native RGB and WASM matched native packets byte
+for byte. The authored case includes 41 samples exactly at the threshold.
+The 128² control illustrates coverage drift from averaging alpha. It
+uses a diagnostic byte average and manual level selection. For separate
+coverage-preserving mip tests run `examples/assets/texture.sh --sample`.
+Physical GPUs and automatic mip selection were not tested.
+
+Route MASK through [gfx.cutout_frame](../../packages/gfx/cutout.blood)
+with `factor=f.base[3]` and `cutoff=f.alpha_cutoff`. Use a zero cutoff for
+opaque ranges. The [lit adapter contract](../rig-view/MATERIALS.md#directional-cutouts)
+describes the required host options. BLEND is rejected. Discard writes
+no depth, while passing pixels write opaque depth. This provides no
+partial transparency, sorting or order-independent compositing. The
+card is front-facing and static. Reflected winding and per-vertex color
+alpha require separate preparation.
 
 ## Sources and validation
 
