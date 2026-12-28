@@ -9,6 +9,10 @@ pub struct SurfaceMaterial {
     pub normal_scale:f32 = 1.0
     pub normal_repeat:f32 = 1.0
     pub bands:u32 = 0
+    /// False uses the constant factor without sampling that channel.
+    pub base_map:bool = true
+    pub metallic_roughness_map:bool = true
+    pub emissive_map:bool = true
     pub emission:[f32;3] = [0.0;3]
 }
 
@@ -80,8 +84,13 @@ pub fn material_frame(mut out:[MaterialFrame],view:LitView,light:SunLight,
     for i in 0..parts.len {
         let m=parts[i].material
         end+=parts[i].indices
+        // Keep the original low nibble for bands. Zero flags retain all maps.
+        let style=m.bands
+        if !m.base_map { style+=16 }
+        if !m.metallic_roughness_map { style+=32 }
+        if !m.emissive_map { style+=64 }
         out[0].rows[i]=[m.tint[0],m.tint[1],m.tint[2],m.metallic,
-            m.roughness,m.normal_scale,m.normal_repeat,m.bands.to_f32(),
+            m.roughness,m.normal_scale,m.normal_repeat,style.to_f32(),
             m.emission[0],m.emission[1],m.emission[2],end.to_f32()]
     }
     160+48*parts.len.to_u32()
@@ -103,7 +112,10 @@ test "material partition rejection preserves the previous packet" {
     let light=SunLight {irradiance:[1.0;3],ambient:[0.0;3]}
     let out=[MaterialFrame {view:view,sun:z,shadow:z,ambient:[0.0;3],count:0,rows:[[0.0f32;12];8]}]
     let part=MaterialRange {indices:3,material:SurfaceMaterial {}}
-    assert material_frame(mut out,view,light,6,[part,part])==256
+    let other=MaterialRange {indices:3,material:SurfaceMaterial {bands:4,base_map:false,
+        metallic_roughness_map:false,emissive_map:false}}
+    assert material_frame(mut out,view,light,6,[part,other])==256
+    assert out[0].rows[0][7]==0.0 && out[0].rows[1][7]==116.0
     assert material_frame(mut out,view,light,6,[part])==0
     assert material_frame(mut out,view,light,3,[part,part])==0
     assert material_frame(mut out,view,light,4,[MaterialRange {indices:4,material:SurfaceMaterial {}}])==0

@@ -124,7 +124,7 @@ with sync_playwright() as playwright:
             page.screenshot(path=out / f"without-{key}.png")
             page.keyboard.press(key)
     if mesh=="paint":
-        for key in "nm":
+        for key in "nmgebq":
             page.keyboard.press(key)
             page.wait_for_timeout(550)
             page.screenshot(path=out/f"override-{key}.png")
@@ -148,11 +148,21 @@ with sync_playwright() as playwright:
             assert sum(delta.convert("L").histogram()[16:]) > 500, key
     if mesh=="paint":
         assert image("restored").tobytes()==image("left").tobytes()
-        for k,key in enumerate("nm"):
+        for k,key in enumerate("nmgebq"):
             sample=image(f"override-{key}")
             delta=ImageChops.difference(sample,image("left"))
             print(key,"changed",sum(delta.convert("L").histogram()[4:]))
             assert sum(delta.convert("L").histogram()[4:])>500
+            if key in "geb":
+                assert delta.getbbox()[3]<250 and sum(delta.convert("L").histogram()[4:])>5000
+            if key=="q":
+                # Fully lit by a single known emission texel. Decode, tone-map and encode.
+                def reference(v):
+                    linear=((v/255+0.055)/1.055)**2.4
+                    return round(255*(1.055*(linear/(1+linear))**(1/2.4)-0.055))
+                rgb=tuple(map(reference,(128,64,32)))
+                pixels=sample.crop((424,30,524,195)).getcolors(16500)
+                assert sum(n for n,c in pixels if max(abs(x-y) for x,y in zip(c,rgb))<=1)>14000,rgb
             if key=="m":
                 assert delta.getbbox()[3]<250 and sum(delta.convert("L").histogram()[4:])>20000
             if "--compare" in sys.argv:
@@ -201,13 +211,39 @@ with sync_playwright() as playwright:
         page.screenshot(path=out/"rebuilt.png")
         assert image("rebuilt").tobytes()==image("left").tobytes()
         now=page.evaluate("stats")
+        assert old["textures"]==6
         assert old["buffers"]==now["buffers"] and old["textures"]==now["textures"],(old,now)
         end=page.evaluate("""()=>{dispatchEvent(new PageTransitionEvent("pagehide"));return stats;}""")
         print("lifetime",old,now,end)
         assert end==dict(devices=2,closed=2,buffers=0,textures=0)
         page.evaluate(r"""async()=>{
-          const {litTarget}=await import("./lit.js");
+          const {litTarget,checkSurfaceLimits,litShader}=await import("./lit.js");
           const device=await (await navigator.gpu.requestAdapter()).requestDevice();
+          const {maxSampledTexturesPerShaderStage,maxBindingsPerBindGroup,maxStorageBuffersPerShaderStage}=device.limits;
+          console.log("paint device limits",maxSampledTexturesPerShaderStage,maxBindingsPerBindGroup,maxStorageBuffersPerShaderStage);
+          checkSurfaceLimits(device.limits);
+          async function reject(fn,why) {
+            try { await fn(); } catch(e) { if (e.message.includes(why)) return; throw e; }
+            throw Error("Expected "+why);
+          }
+          await reject(()=>checkSurfaceLimits({maxBindingsPerBindGroup:13,maxSampledTexturesPerShaderStage:4}),"maxSampledTextures");
+          await reject(()=>litShader("data:text/html,<html>"),"Expected WGSL");
+          const bind=new Uint8Array(144), morph=new Float32Array(48);
+          for (let i=0;i<3;i++) {
+            new DataView(bind.buffer).setFloat32(i*48+28,1,true);
+            morph[7*i+6]=1;
+          }
+          const normal={width:1,height:1,rgba:new Uint8Array([128,128,255,255])};
+          const code=await litShader();
+          const open=opts=>litTarget(document.createElement("canvas"),device,code,
+            new Uint32Array([0,1,2]),3,1,3,0,{bind,joints:1,frames:true,morph,normal,
+              atlas:{...normal,format:"rgba8unorm-srgb"},...opts});
+          await reject(()=>open({metallicRoughness:{...normal,format:"rgba8unorm-srgb"}}),"metallicRoughness");
+          await reject(()=>open({emissive:{...normal,format:"rgba8unorm"}}),"emissive");
+          await reject(()=>open({emissive:{...normal,width:2}}),"emissive");
+          const fallback=await open({});
+          if (fallback.initialBytes!==364) throw Error("Missing fallback bytes "+fallback.initialBytes);
+          fallback.close();
           try {
             await litTarget(document.createElement("canvas"),device,"@vertex fn broken() {\nlet x = ; }",
               new Uint32Array([0,1,2]),3,1,3,0);

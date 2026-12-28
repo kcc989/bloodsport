@@ -58,11 +58,20 @@ int main(int argc, char **argv) {
   CHECK(pass);
   if (morph) {
     CHECK(!timer && !stages && pass->targets==2);
-    CHECK(pass->initial_bytes==sizeof pixels+(paint ? sizeof detail : 0)+4*(ni+6)+nv*(48+(directions ? 100 : 24)));
+    CHECK(pass->initial_bytes==sizeof pixels+(paint ? sizeof detail+sizeof rough_map+sizeof emission_map : 0)+4*(ni+6)+nv*(48+(directions ? 100 : 24)));
     CHECK(prepare(&constants,30,1,W,H,0,true,0));
     LitDraw draw;
     if (paint) {
+      WGPULimits caps=WGPU_LIMITS_INIT;
+      CHECK(wgpuDeviceGetLimits(c.device,&caps)==WGPUStatus_Success);
+      fprintf(stderr,"lit paint sampled textures %u, bindings %u, storage %u\n",
+          caps.maxSampledTexturesPerShaderStage,caps.maxBindingsPerBindGroup,caps.maxStorageBuffersPerShaderStage);
+      caps.maxSampledTexturesPerShaderStage=4;
+      CHECK(lit_surface_limits(&caps));
       gfx_MaterialFrame malformed=surface_packet;
+      malformed.rows[0][7]=129;
+      CHECK(!lit_upload_morph(pass,c.queue,&draw,&malformed,448,vertices,64,joints,48*nj,weights,2));
+      malformed=surface_packet;
       malformed.sun_1[3]=NAN;
       CHECK(!lit_upload_morph(pass,c.queue,&draw,&malformed,448,vertices,64,joints,48*nj,weights,2));
       malformed=surface_packet;
@@ -92,7 +101,7 @@ int main(int argc, char **argv) {
   pass->frame_limit = limits.frame;
   CHECK(!lit_readback_allowed(limits, W, H+1));
   const unsigned batches[] = {1,10,50};
-  const unsigned ticks[] = {0,30,90,90,90,90};
+  const unsigned ticks[] = {0,30,90,90,90,90,90,90,90,90};
   if (timer) {
     CHECK(gpu);
     measure_passes(c, pass);
@@ -114,10 +123,10 @@ int main(int argc, char **argv) {
       profile(c, pass, n);
       continue;
     }
-    for (unsigned step=0; step<(stream ? samples : bench ? 50 : coverage ? 3 : paint && n==1 ? 6 : 4); ++step) {
+    for (unsigned step=0; step<(stream ? samples : bench ? 50 : coverage ? 3 : paint && n==1 ? 10 : 4); ++step) {
       unsigned tick = bench || stream ? step : ticks[step]*(frames/120);
       unsigned shadows = bench || step!=3;
-      if (paint && !bench && !stream) finish_flags = step>=4 ? step-3 : 0;
+      if (paint && !bench && !stream) finish_flags = step>=4 ? 1u<<(step-4) : 0;
       if (stream) {
         CHECK(scanf("%4u%4u%4u", &n, &tick, &shadows) == 3);
         CHECK((n == 1 || n == 10 || n == 50) && tick < frames && shadows <= 1);

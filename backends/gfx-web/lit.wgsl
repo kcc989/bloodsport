@@ -276,6 +276,9 @@ fn reflectance(base:vec3f,n:vec3f,l:vec3f,v:vec3f,metal:f32,rough:f32)->vec3f {
 fn encode_color(c:vec3f)->vec3f {
     return select(1.055*pow(c,vec3f(1.0/2.4))-0.055,12.92*c,c<=vec3f(0.0031308));
 }
+@group(0) @binding(11) var metallicRoughness: texture_2d<f32>;
+@group(0) @binding(12) var emissive: texture_2d<f32>;
+
 @fragment fn paint(in: Surface) -> @location(0) vec4f {
     let l=normalize(view.sun.xyz);
     var n=normalize(cross(dpdy(in.world),dpdx(in.world)));
@@ -290,11 +293,19 @@ fn encode_color(c:vec3f)->vec3f {
     var emission=vec3f(0);
     if (in.slot<view.count) {
         let row=view.strips[in.slot];
-        base=row.a.rgb*textureSampleLevel(atlas,filtering,in.uv,0.).rgb;
+        let style=u32(row.b.w);
+        bands=f32(style & 15u);
+        base=row.a.rgb;
+        if ((style & 16u)==0u) { base*=textureSampleLevel(atlas,filtering,in.uv,0.).rgb; }
         metal=row.a.w;
         rough=row.b.x;
-        bands=row.b.w;
+        if ((style & 32u)==0u) {
+            let mr=textureSampleLevel(metallicRoughness,filtering,in.uv,0.).bg;
+            metal*=mr.x;
+            rough*=mr.y;
+        }
         emission=row.color.rgb;
+        if ((style & 64u)==0u) { emission*=textureSampleLevel(emissive,filtering,in.uv,0.).rgb; }
         let axis=in.tangent.xyz-n*dot(n,in.tangent.xyz);
         if (row.b.y>0. && dot(axis,axis)>1e-6 && abs(in.tangent.w)>0.001) {
             let t=normalize(axis);

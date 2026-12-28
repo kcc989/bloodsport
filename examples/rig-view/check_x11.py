@@ -20,7 +20,13 @@ assert d
 
 
 def find_window(title):
-    listing = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True)
+    try:
+        listing = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        # A transient SDL window can disappear while xwininfo walks the tree.
+        if "Bad Window" in error.stderr and proc.poll() is None:
+            return None
+        raise
     match = re.search(r'(0x[0-9a-f]+) "' + re.escape(title) + r'".*? (\d+)x(\d+)\+(\d+)\+(\d+)', listing)
     if match:
         return tuple(int(v, 0) for v in match.groups())
@@ -55,10 +61,17 @@ def key(sym):
 out = Path(__file__).resolve().parents[2] / "target/rig-view"
 
 
-def capture(name):
+def capture(name, expected=None):
     _, w, h, left, top = win
     time.sleep(.85 if os.environ.get("RIG_SHELL") == "1" else .35)
-    image = ImageGrab.grab(xdisplay=display).crop((left, top, left+w, top+h))
+    deadline=time.monotonic()+10
+    while True:
+        image = ImageGrab.grab(xdisplay=display).crop((left, top, left+w, top+h))
+        if expected is None or image.tobytes()==expected.tobytes():
+            break
+        if time.monotonic()>=deadline:
+            raise AssertionError(f"{name} never presented the expected frame")
+        time.sleep(.1)
     prefix = "wayland" if weston else "window"
     image.save(out / f"{prefix}-{name}.png")
     if name != "culled":
@@ -66,9 +79,9 @@ def capture(name):
     return image
 
 
-def changed(a, b, minimum):
+def changed(a, b, minimum, threshold=16):
     histogram = ImageChops.difference(a, b).convert("L").histogram()
-    assert sum(histogram[16:]) > minimum, sum(histogram[16:])
+    assert sum(histogram[threshold:]) > minimum, sum(histogram[threshold:])
 
 
 def move(px):
@@ -99,9 +112,9 @@ try:
     left = capture("left")
     changed(right, left, 10000)
     if os.environ.get("RIG_PAINT") == "1":
-        for letter in "nm":
+        for letter in "nmgebq":
             key(ord(letter))
-            changed(left,capture("finish-"+letter),500)
+            changed(left,capture("finish-"+letter),4000,4)
             key(ord(letter))
         assert left.tobytes()==capture("original").tobytes()
         key(ord("r"))
@@ -127,7 +140,7 @@ try:
         key(0xff53)  # Right
     changed(crowd, capture("culled"), 15000)
     key(0xff50)  # Home
-    assert crowd.tobytes() == capture("home").tobytes()
+    capture("home",expected=crowd)
     if not weston:
         x.XResizeWindow(d, win[0], 640, 400)
         x.XSync(d, 0)

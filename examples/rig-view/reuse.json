@@ -107,14 +107,14 @@
     "p99": [161.080513,582.848944,1230.92404]
   },
   "materials": {
-    "source": "CC0 KayKit Knight above. Six original part ranges, four example finishes and a generated linear tangent map on the frames fixture.",
+    "source": "CC0 KayKit Knight above. Original base color and six mesh ranges, four example finishes, generated linear normal and metallic-roughness maps and sRGB emission in knight.py --paint.",
     "benchmark": "RIG_LOW=1 RIG_PAINT=1 examples/rig-view/native.sh --bench",
     "scope": "960x540 SwiftShader software Vulkan, 512 shadow on a shared cloud machine. 10 warmup then 40 measured samples per 1, 10 and 50 instances. Nearest-rank milliseconds through blocking queue completion. Stage p95s are independent.",
-    "p50": [71.69156,178.750358,344.050351],
-    "p95": [103.027261,419.657754,929.334196],
-    "p99": [130.414073,569.4859,1102.84757],
-    "prepare_p95": [0.009744,0.116306,0.067092],
-    "encode_submit_p95": [1.071986,4.28582,4.986946]
+    "p50": [93.359694, 221.630592, 304.365844],
+    "p95": [160.963536, 320.825614, 446.022534],
+    "p99": [215.215223, 479.047778, 570.516842],
+    "prepare_p95": [0.041072, 0.056635, 0.602708],
+    "encode_submit_p95": [1.618559, 4.304087, 5.642651]
   },
   "studio": {
     "benchmark": "evidence/studio.json",

@@ -1,4 +1,4 @@
-import {litTarget, litCache} from "./lit.js";
+import {litTarget, litCache, litShader} from "./lit.js";
 
 const canvas = document.querySelector("canvas"), label = document.querySelector("footer");
 function session() {
@@ -60,7 +60,7 @@ function session() {
       new Uint8Array(app.memory.buffer,ptr,data.length).set(data);
       return [ptr,data.length];
     }
-    let atlas, normal=null, linear = studio || paint;
+    let atlas, normal=null, metallicRoughness=null, emissive=null, linear = studio || paint;
     if (cooked) {
       const files = await Promise.all(["manifest.json","mesh.bmas","clip.bmas","texture.bmas","material.json"].map(
         (file,i)=>bytes("./cooked/"+file,[4096,1<<20,1<<20,4194368,4096][i])));
@@ -76,6 +76,8 @@ function session() {
     }
     if (paint) {
       atlas.format="rgba8unorm-srgb";
+      metallicRoughness={width:256,height:256,format:"rgba8unorm",rgba:await bytes("./metal-rough.rgba",256*256*4)};
+      emissive={width:256,height:256,format:"rgba8unorm-srgb",rgba:await bytes("./emissive.rgba",256*256*4)};
       normal={width:64,height:64,rgba:await bytes("./detail.rgba",16384)};
     }
     if (studio && params.has("bgra")) {
@@ -96,10 +98,10 @@ function session() {
     const lighting = studio ? alloc(3232) : paint ? alloc(544) : 0;
     let flags = paint ? 0 : 7;
     cache = litCache(device, 1);
-    const shader = await (await fetch("./lit.wgsl")).text();
+    const shader = await litShader();
     const open = initialLimit => litTarget(canvas, device, shader,
       new Uint32Array(app.memory.buffer, indices, ni+6), nv, 50, ni, 4, {
-        frames: directions, normal,
+        frames: directions, normal, metallicRoughness, emissive,
         morph: morph ? new Float32Array(app.memory.buffer,offsets,nv*lanes) : null,
         smooth: studio, filter: linear ? "linear" : "nearest",
         cull: params.get("cull") ?? "none", blend: params.get("blend") ?? "over",
@@ -127,7 +129,7 @@ function session() {
     }, options);
     const status = () => {
       label.textContent = (playing ? "Move to orbit · Click to scrub" : "Move to scrub · Click to play") +
-        (paint ? " · N detail · M finish · R rebuild" : "") + (gpu ? " · GPU skin" : " · CPU skin") + " · S shadows " + (shadows ? "on" : "off") + " · " + (adapter.info.architecture || adapter.info.vendor);
+        (paint ? " · N M G E B maps · R rebuild" : "") + (gpu ? " · GPU skin" : " · CPU skin") + " · S shadows " + (shadows ? "on" : "off") + " · " + (adapter.info.architecture || adapter.info.vendor);
     };
     canvas.addEventListener("click", () => { playing = !playing; status(); }, options);
     canvas.addEventListener("pointermove", e => {
@@ -144,7 +146,7 @@ function session() {
         session();
         return;
       }
-      if (paint && !e.repeat) flags ^= ({KeyN:1,KeyM:2}[e.code] ?? 0);
+      if (paint && !e.repeat) flags ^= ({KeyN:1,KeyM:2,KeyG:4,KeyE:8,KeyB:16,KeyQ:32}[e.code] ?? 0);
       if (e.code === "Home") pan = 0;
       if (e.code === "KeyS" && !e.repeat) { shadows = !shadows; status(); }
     }, options);
