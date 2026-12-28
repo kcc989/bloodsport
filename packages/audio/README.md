@@ -283,3 +283,24 @@ listener, a separate SpatialSend per emitter and normalized mono blocks.
 
 See [Gravel Yard](../../examples/yard/README.md) for a standalone example
 with the same four source states and bus logic in native and browser builds.
+
+### Ownership and queue boundaries
+
+Use [the installed proximity consumer](../../examples/audio/proximity/README.md)
+to build just navigation and audio on Linux and WASM. It passes positions
+and mono samples into an application-owned mixer and checks the delayed
+tail after sources leave range. No solver or renderer is required.
+
+For live use, reserve output room before advancing input cursors or
+mixing. Keep one SpatialSend per source and one SpatialBus per independent
+effect tail. Reset the outgoing send when recycling a source slot. A bus
+reset affects every source sharing its history. At 48 kHz choose a delay
+from 20 to 1,300 ms, feedback from 0 through 0.82, and wet blend from 0
+through 1. A zero wet blend still advances the delay. Feed empty mixes
+through finish to render tails. After a failed submission retain the
+rendered block for retry so effects and playback cursors advance once.
+
+The [Web Audio adapter](../../backends/audio-web/README.md) tracks queue
+depth and contiguous gaps. A successful play or resume only confirms
+queue activity. Use gap counters alongside the chosen block size and
+queue target. Device and acoustic latency require separate measurements.
