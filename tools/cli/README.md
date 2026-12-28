@@ -40,9 +40,8 @@ with its linker:
 | `compare` | Captures | `--sweeps` with its options |
 | `record` | Sessions and sequences | `--sweep` with its options |
 | `reduce` | `--bundle` | `--sweeps` with its options |
-| `replay`, `fuzz`, `session`, `play` | All | None |
-| `diff`, `summarize`, `scenario`, `sample`, `schema`, `capture` | All | None |
-| `inspect` | Saved traces | Recorder directories |
+| `replay`, `inspect`, `fuzz`, `session`, `play` | All | None |
+| `diff`, `summarize`, `scenario`, `sample`, `schema`, `capture`, `export-session`, `manifolds` | All | None |
 
 All other commands are in [`commands.py`](commands.py). Both programs use the
 same command line, exit codes and `--diagnostics` report. The launcher asks the

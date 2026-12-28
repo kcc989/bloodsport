@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as directory:
     caps: [.Scheduler]
     deps: [Dep { name: "physics", caps: [.Scheduler] }]
     ffi: Ffi {
-        symbols: ["sandbox_*", "terrain_read"]
+        symbols: ["sandbox_open", "sandbox_control", "sandbox_lines", "sandbox_joint", "sandbox_loads", "terrain_read"]
     }
 }
 ''')

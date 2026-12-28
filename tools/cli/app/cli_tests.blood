@@ -131,14 +131,15 @@ test "Python keeps the forms that did not move" {
             "diagnose /traced /hosts --select s --inputs i --output o",
             "audit --project /traced --output o --seed 1 --seed 2", "audit --project /traced --output o --backend web",
             "reduce --bundle f --adapter a --output o", "schema inputs --project /web", "sample --adapter a --backend b --inputs i --output o",
-            "compare a b --edge-tolerance 5", "capture --renderer r --inputs i --output o", "record --adapter a --suite s --output o", "capture --backend b --output o", "capture --output o",
-            "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /new.json --object o", "replay /tuned.json --allow-tuning", "inspect /new.json --timeline --select a --select b",
+            "compare a b --edge-tolerance 5", "capture --renderer r --inputs i --output o", "record --adapter a --suite s --output o",
+            "export-session --session s --output o", "manifolds a b --graph g --output o", "capture --backend b --output o", "capture --output o",
+            "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /web --timeline --receipt r --select s", "inspect /new.json --object o", "replay /tuned.json --allow-tuning", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
             "api --guide", "new app --kit k", "new app --template physics", "describe",
             "test --project /web", "test --isolated --project /web", "doctor --project /web", "seek --project /web --objective o --output r", "diagnose /hosts /hosts --select s --inputs i --output o", "bench --project /web", "run --project /web",
             "reduce --sweeps a b --adapter x --output o", "compare --sweeps a b c d", "record --adapter a --suite s --output o --allow-tuning --sweep p", "audit --project /web --output o", "audit --project /traced --output o --runtime",
-            "build --project /web --output o", "inspect /web --timeline",
+            "build --project /web --output o",
         ] { assert route(line.split(" ")) == PYTHON }
     }
 }
@@ -717,4 +718,78 @@ test "a damaged picture is refused before it is recorded" {
         check_png(bytes)?
         ""
     } catch { why => why.message.clone() }) == "damaged PNG picture"
+}
+
+priv fn contact(x: f64) -> std.json.Value {
+    facts([(field.clone(), std.json.Value.from_f64(if field == "x" { x } else { 0.0 })) for field in point_fields()])
+}
+
+priv fn contact_tick(groups: Vec<Vec<f64>>) -> std.json.Value {
+    let total: u64 = 0
+    for group in groups { total += group.len() }
+    let patches = array([array([contact(x) for x in group]) for group in groups])
+    facts([("tick", count(0)), ("streams", array([
+        facts([("stream", word("contact.manifolds")), ("value", patches)]), facts([("stream", word("contact.count")), ("value", count(total))]),
+    ]))])
+}
+
+test "contacts agree in any order, and each point has its own partner" {
+    let left = contact_groups(contact_tick([[1.0, 2.0], [5.0]]))?
+    let moved = contact_groups(contact_tick([[5.0], [2.0, 1.0]]))?
+    assert contacts_equal(left, moved) && contacts_agree(left, moved, 0.0)
+    // The nearest partner of 1.0 is 1.4, but then 2.0 has none.
+    let near_by = contact_groups(contact_tick([[1.4, 0.4], [5.0]]))?
+    assert !contacts_agree(left, near_by, 0.0) && contacts_agree(left, near_by, 0.7)
+    let far = contact_groups(contact_tick([[1.4, 1.4], [6.0]]))?
+    assert !contacts_agree(left, far, 0.7)
+    let refused = try { "${contact_groups(contact_tick([[1.0], []]))?.len()}" } catch { why => why.message.clone() }
+    assert refused == "invalid contact cardinality or frame"
+}
+
+test "an export has no hidden colors and no unnamed actions" {
+    let pixels: Vec<u8> = [9, 8, 7, 0, 9, 8, 7, 1]
+    clear_hidden(mut pixels)
+    assert pixels == [0, 0, 0, 0, 9, 8, 7, 1]
+    let suite = parse(r#"{"name":"a","trace_schema":{},"record_actions":{"go":[]}}"#)?
+    check_inputs(parse(r#"{"example":"a","trace_schema":{},"inputs":["go","go"]}"#)?, suite)?
+    let refused = try {
+        check_inputs(parse(r#"{"example":"a","trace_schema":{},"inputs":["go","secret"]}"#)?, suite)?
+        ""
+    } catch { why => why.message.clone() }
+    assert refused == "session does not match named actions in selected suite"
+}
+
+priv fn saved_meter(folder: str, levels: Vec<u64>) -> str needs { std.sys.Fs } fails { Problem } {
+    let rows = [facts([
+        ("tick", count(i)), ("end_ns", count(((i + 1) * SECOND + 59) / 60)), ("values", facts([("level", count(levels[i]))])),
+    ]) for i in 0..levels.len()]
+    let report = canonical(facts([
+        ("format", word(OBSERVATIONS_FORMAT)), ("schema", word("meter.1")), ("fields", facts([("level", word("integer"))])),
+        ("rate_hz", count(60)), ("ticks", count(40)), ("rgb", .Null), ("actions_sha256", word(digest_of(std.bytes.of_str("tape"))?)),
+        ("rows", array(rows)),
+    ]))
+    let source = word(digest_of(std.bytes.of_str("source"))?)
+    let receipt = canonical(facts([
+        ("format", word(TIMELINE_FORMAT)), ("host", word("native")), ("sources_sha256", source.clone()), ("compiler_sha256", source),
+        ("observations_sha256", word(digest_of(std.bytes.of_str(report))?)),
+    ]))
+    save_new_in(folder, "observations.json", report)?
+    save_new_in(folder, "timeline.json", receipt)?
+    digest_of(std.bytes.of_str(receipt))?
+}
+
+test "a recorder folder needs its receipt, and two folders show their first difference" {
+    provide { std.sys.MemFs } {
+        let first = saved_meter("/first", [0, 1, 2])?
+        let second = saved_meter("/second", [0, 1, 3])?
+        let view = TimelineView { folder: "/first", receipt: first, against: .None, fields: ["level"], ticks: "1:2", frames: false }
+        let page = parse(show_timeline(view)?)?
+        assert whole(page, "total") == Option.Some(3) && list_of(member(page, "rows")?)?.len() == 2
+        view.against = .Some(("/second", second))
+        let found = parse(show_timeline(view)?)?
+        assert text(found, "status") == "different" && whole(found, "first_tick") == Option.Some(2)
+        view.against = .Some(("/second", view.receipt.clone()))
+        assert (try { show_timeline(view)? } catch { why => why.message.clone() }) == "invalid timeline, receipt or provenance"
+    }
+    assert repeats_key(parse(r#"[{"a":1,"b":{"c":1,"c":1}}]"#)?) && !repeats_key(parse(r#"[{"a":1},{"a":1}]"#)?)
 }

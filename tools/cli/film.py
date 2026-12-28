@@ -1,6 +1,17 @@
-"""Read recorded frames. app/record.blood measures their delivery."""
+"""Read the files of recordings. app/record.blood and app/export.blood write them."""
 import hashlib
 from io import BytesIO
+import json
+
+
+def read(path, limit):
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= limit:
+        raise ValueError("expected a bounded local session file")
+    return json.loads(path.read_bytes())
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
 
 
 def decode(path, digest):
@@ -17,3 +28,10 @@ def decode(path, digest):
         pixels = image.convert("RGBA")
         pixels.info.clear()
         return pixels
+
+
+def visible_pixels(image):
+    from PIL import Image
+    clean = Image.new("RGBA", image.size)
+    clean.alpha_composite(image)
+    return clean

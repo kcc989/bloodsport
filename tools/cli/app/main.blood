@@ -202,6 +202,32 @@ priv enum Verb {
         @cli.Command(help: "Name of the new scenario", default: "session")
         name: str,
     },
+    /// Export the metadata of a recording, and its actions and pictures on request
+    ExportSession {
+        @cli.Command(help: "Folder of a recording", value_name: "DIR")
+        session: str,
+        @cli.Command(help: "New folder for the export", value_name: "NEW")
+        output: str,
+        @cli.Command(help: "Include the actions if this suite names all of them", value_name: "SUITE.json")
+        inputs_from: Option<str>,
+        @cli.Command(help: "Include new copies of the visible pictures")
+        include_frames: bool,
+    },
+    /// Compare the solver contacts of two recordings with the same inputs
+    Manifolds {
+        @cli.Command(positional: true, help: "Saved trace")
+        baseline: str,
+        @cli.Command(positional: true, help: "Saved trace to compare with it")
+        candidate: str,
+        @cli.Command(help: "File name of the physics scene in the provenance of the traces")
+        graph: str,
+        @cli.Command(help: "New folder for the report and the page", value_name: "NEW")
+        output: str,
+        @cli.Command(help: "Absolute tolerance for each number of a point", default: "0", allow_hyphen_values: true)
+        atol: str,
+        @cli.Command(help: "Compare the pose too, with this absolute tolerance", allow_hyphen_values: true)
+        pose_atol: Option<str>,
+    },
     /// Save a picture for each input of a renderer
     Capture {
         @cli.Command(help: "Trusted program that draws the pictures. By default the native draw example")
@@ -387,7 +413,7 @@ priv enum Verb {
     },
     /// Read a saved trace
     Inspect {
-        @cli.Command(positional: true, help: "Saved trace, or a recorder directory (Python)")
+        @cli.Command(positional: true, help: "Saved trace, or a recorder folder with --receipt")
         trace: str,
         @cli.Command(help: "Show the observations of one stream")
         stream: Option<str>,
@@ -413,13 +439,13 @@ priv enum Verb {
         component: Option<str>,
         @cli.Command(help: "Require the same live generation in --diff", allow_hyphen_values: true)
         generation: Option<i64>,
-        @cli.Command(help: "Compare a second recorder directory (Python)")
+        @cli.Command(help: "Compare a second recorder folder")
         against: Option<str>,
-        @cli.Command(help: "Trusted SHA-256 of the second timeline receipt (Python)")
+        @cli.Command(help: "Trusted SHA-256 of timeline.json in the second folder")
         against_receipt: Option<str>,
-        @cli.Command(help: "Compare recorded RGB digests too (Python)")
+        @cli.Command(help: "Compare the digests of the recorded pictures too")
         compare_frames: bool,
-        @cli.Command(help: "Trusted SHA-256 of a recorder directory (Python)")
+        @cli.Command(help: "Trusted SHA-256 of timeline.json in a recorder folder")
         receipt: Option<str>,
     },
 }
@@ -456,14 +482,10 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
         .Describe { project } => project.is_some(),
         .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
         .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
-        .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => true,
+        .Inspect { .. } | .ExportSession { .. } | .Manifolds { .. } | .Schema { .. } | .Sample { .. } | .Capture { .. } | .Compare { .. } => true,
         .Record { sweep, .. } => sweep.is_none(),
         .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
         .Doctor { .. } | .Build { .. } | .Bench { .. } | .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
-        .Inspect { trace, against, against_receipt, compare_frames, receipt, .. } => {
-            let recorder = against.is_some() || against_receipt.is_some() || compare_frames || receipt.is_some()
-            !recorder && !is_folder(trace)
-        },
     }
 }
 
@@ -489,6 +511,8 @@ priv fn name(verb: Verb) -> str {
         .Schema { .. } => "schema",
         .Sample { .. } => "sample",
         .Record { .. } => "record",
+        .ExportSession { .. } => "export-session",
+        .Manifolds { .. } => "manifolds",
         .Capture { .. } => "capture",
         .Compare { .. } => "compare",
         .Fuzz { .. } => "fuzz",
@@ -515,7 +539,7 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Audit { project, .. } => .Some(project.clone()),
         .Api { .. } | .New { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. } | .Scenario { .. }
             | .Play { .. } | .Diagnose { .. } | .Reduce { .. } | .Sample { .. }
-            | .Record { .. } | .Capture { .. } | .Compare { .. } => .None,
+            | .Record { .. } | .ExportSession { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => .None,
     }
 }
 
@@ -532,7 +556,7 @@ priv fn is_isolated(verb: Verb) -> bool {
         .Seek { isolated, .. } => isolated,
         .Api { .. } | .New { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. }
             | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } | .Reduce { .. }
-            | .Schema { .. } | .Sample { .. } | .Record { .. } | .Capture { .. } | .Compare { .. } => false,
+            | .Schema { .. } | .Sample { .. } | .Record { .. } | .ExportSession { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => false,
     }
 }
 
@@ -590,7 +614,7 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
         },
         .Api { .. } | .New { .. } | .Check { .. } | .Describe { .. } | .Doctor { .. } | .Bench { .. } | .Inspect { .. }
             | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. } | .Seek { .. }
-            | .Schema { .. } | .Sample { .. } | .Record { .. } | .Capture { .. } | .Compare { .. } => {},
+            | .Schema { .. } | .Sample { .. } | .Record { .. } | .ExportSession { .. } | .Manifolds { .. } | .Capture { .. } | .Compare { .. } => {},
     }
     if is_isolated(verb) { out.push("--isolated") }
     add_path(mut out, "--project", project_of(verb))?
@@ -701,6 +725,18 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             })?
             .None
         },
+        .ExportSession { session, output, inputs_from, include_frames } => .Some(export_session(ExportOptions {
+            session: session.clone(), output: output.clone(), inputs_from: inputs_from.clone(), include_frames,
+        })?),
+        .Manifolds { baseline, candidate, graph, output, atol, pose_atol } => {
+            let pose_tolerance: Option<f64> = .None
+            if pose_atol is .Some(given) { pose_tolerance = .Some(parse_tolerance(given)?) }
+            compare_manifolds(ManifoldOptions {
+                baseline: baseline.clone(), candidate: candidate.clone(), graph: graph.clone(), output: output.clone(),
+                tolerance: parse_tolerance(atol)?, pose_tolerance,
+            })?
+            .None
+        },
         .Capture { renderer, backend, inputs, output, min_unique } => {
             let wanted: Option<str> = if (backend ?? "") == "" { .None } else { backend.clone() }
             if wanted.is_some() && renderer.is_none() { fail problem("select a renderer for --backend") }
@@ -783,7 +819,27 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             converse(project ?? "", content, record)?
             .None
         },
-        .Inspect { trace, stream, object, schema, list, timeline, breakpoint, snapshot, select, ticks, diff, component, generation, .. } => {
+        .Inspect {
+            trace, stream, object, schema, list, timeline, breakpoint, snapshot, select, ticks, diff, component, generation, against,
+            against_receipt, compare_frames, receipt,
+        } => {
+            let paired = against.is_some() || against_receipt.is_some() || compare_frames
+            if receipt.is_some() || paired || is_folder(trace) {
+                let others = stream.is_some() || object.is_some() || schema || list || breakpoint.is_some() || snapshot.is_some()
+                if others && timeline { fail misuse("use --timeline alone for a recorder folder") }
+                if (receipt ?? "") == "" || !timeline || select.is_empty() || diff || generation.is_some() || component.is_some() {
+                    fail problem("use inspect DIR --timeline --receipt SHA --select FIELD --ticks START:END")
+                }
+                let second: Option<(str, str)> = .None
+                if paired {
+                    if (against ?? "") == "" || (against_receipt ?? "") == "" { fail problem("supply --against DIR and --against-receipt SHA") }
+                    second = .Some((against.clone() ?? "", against_receipt.clone() ?? ""))
+                }
+                return .Some(show_timeline(TimelineView {
+                    folder: trace.clone(), receipt: receipt.clone() ?? "", against: second, fields: select.clone(), ticks: ticks.clone(),
+                    frames: compare_frames,
+                })?)
+            }
             let view = View {
                 stream: stream.clone(), object: object.clone(), schema, list, timeline, breakpoint: breakpoint.clone(), snapshot,
                 select: select.clone(), ticks: ticks.clone(), diff, component: component.clone(), generation,

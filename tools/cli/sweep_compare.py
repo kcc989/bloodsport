@@ -8,7 +8,7 @@ import film
 from parity import sha
 import scenarios
 import sweep
-from session_export import read, sha as file_sha
+from film import read, sha as file_sha
 
 FORMAT = "bloodsport.sweep-compare.1"
 

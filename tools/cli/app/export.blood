@@ -1,0 +1,93 @@
+/// `bloodsport export-session`: the parts of a recording that are safe to share. By default this is
+/// metadata only: no actions, no pictures and no observations.
+namespace bs_cli
+
+priv struct ExportOptions { session: str, output: str, inputs_from: Option<str>, include_frames: bool }
+
+/// Reads a JSON file that is not a link and has at most `limit` bytes.
+priv fn read_session_file(path: str, limit: u64) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
+    let size = if is_regular(path) { try { std.sys.Fs.stat(path)?.len } catch { e => fail unusable(e) } } else { 0 }
+    if size < 1 || size > limit { fail problem("expected a bounded local session file") }
+    read_json(path)?
+}
+
+/// Hidden colors under zero alpha are not part of the visible picture.
+priv fn clear_hidden(mut rgba: Vec<u8>) {
+    for i in 0..(rgba.len() / 4) { if rgba[i * 4 + 3] == 0 { for k in 0..3 { rgba[i * 4 + k] = 0 } } }
+}
+
+/// The ticks with a failed assertion.
+priv fn failed_ticks(checks: std.json.Value, total: u64) -> Set<u64> fails { Problem } {
+    let out: Set<u64> = Set.new()
+    let rows = list_of(member(checks, "assertions")?)?
+    for i in 0..rows.len() {
+        let tick = whole(rows[i], "tick") ?? total
+        let pass = member(rows[i], "pass")?.as_bool()
+        if tick >= total || pass.is_none() { fail problem("invalid assertion metadata") }
+        if pass == Option.Some(false) { out.insert(tick) }
+    }
+    out
+}
+
+/// Writes the export folder, complete or not at all, and returns its summary.
+priv fn export_session(options: ExportOptions) -> str needs { std.sys.Fs } fails { Problem } {
+    let source = options.session.clone()
+    let kind = try { std.sys.Fs.stat(source)?.kind } catch { std.sys.IoError { .. } => std.sys.FileKind.Other }
+    if !(kind is .Dir) || exists(options.output)? { fail problem("use a local recording and a new export path") }
+    let trace = read_session_file(std.path.join(source, "trace.json"), 64 << 20)?
+    let checks = read_session_file(std.path.join(source, "checks.json"), 16 << 20)?
+    let total = saved_ticks(trace)?.len()
+    let receipts = member(checks, "screenshots_sha256")?
+    if total > MAX_FRAMES || receipts.len() != total { fail problem("expected one screenshot per action and up to $MAX_FRAMES actions") }
+    let failed = failed_ticks(checks, total)?
+    let files: Vec<(str, std.json.Value)> = []
+    let target = settled(options.output)?
+    let scratch = open_stage(target)?
+    defer scratch.close_quiet()
+    let folder = "${scratch.path()}/export"
+    make_folder(folder)?
+    if options.inputs_from is .Some(path) {
+        let inputs = member(trace, "inputs")?
+        check_inputs(trace, read_session_file(path, 1 << 20)?)?
+        let content = "${canonical(inputs)}\n"
+        save_new("$folder/inputs.json", content)?
+        files.push(("inputs.json", word(digest_of(std.bytes.of_str(content))?)))
+    }
+    let rows: Vec<std.json.Value> = []
+    let different: Set<str> = Set.new()
+    for i in 0..total {
+        let name = picture_name(i)
+        if receipts.get_view(name).is_none() { fail problem("expected one screenshot per action and up to $MAX_FRAMES actions") }
+        let picture = read_picture(std.path.join(source, name), text(receipts, name))?
+        clear_hidden(mut picture.rgba)
+        let digest = digest_of(picture.rgba)?
+        different.insert("${picture.width}x${picture.height} $digest")
+        rows.push(facts([
+            ("index", count(i)), ("size", array([count(picture.width), count(picture.height)])), ("rgba_sha256", word(digest)),
+            ("failed", .Bool { value: failed.contains(i) }),
+        ]))
+        if options.include_frames {
+            // A new file has none of the metadata of the old one.
+            let png = encode_png(picture.width, picture.height, true, picture.rgba)
+            save_new_bytes(std.path.join(folder, name), png.view_of())?
+            files.push((name, word(digest_of(png.view_of())?)))
+        }
+    }
+    save_new("$folder/manifest.json", "${canonical(facts([
+        ("format", word("bloodsport.session-export.1")), ("distinct_frames", count(different.len())), ("frames", array(rows)),
+        ("files_sha256", facts(files)),
+    ]))}\n")?
+    publish(folder, target)?
+    canonical(facts([("frames", count(total)), ("distinct_frames", count(different.len())), ("files", count(files.len()))]))
+}
+
+/// Inputs can be private, so each one must be an action that the suite names.
+priv fn check_inputs(trace: std.json.Value, suite: std.json.Value) fails { Problem } {
+    let wrong = "session does not match named actions in selected suite"
+    let same_app = same(member(suite, "name")?, member(trace, "example")?)
+    if !same_app || !same(member(suite, "trace_schema")?, member(trace, "trace_schema")?) { fail problem(wrong) }
+    if !member(suite, "record_actions")?.is_object() { fail problem(wrong) }
+    for action in registered_actions(suite, member(trace, "inputs")?) ?? [""] {
+        if action == "" || std.text.char_count(action) > 64 { fail problem(wrong) }
+    }
+}
