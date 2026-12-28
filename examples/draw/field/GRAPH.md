@@ -49,7 +49,7 @@ also work outside explicit passes with their original clear behavior.
   within [0,1]. A stored texture remains ready across submissions. A
   discarded result cannot be loaded, sampled or read back. The external
   surface can only be loaded after an earlier store in the same batch.
-* Match `pass_pipeline` flags to the active attachments. The dynamic
+* Match `pass_pipeline` flags to the active attachments. The default dynamic
   profile uses one vertex/fragment uniform at group 0 binding 0. Bind
   one buffer and use `uniform_offset` for a 16-byte window at a multiple
   of 256 bytes. Check device alignment and dynamic binding limits first.

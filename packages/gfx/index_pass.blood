@@ -50,10 +50,13 @@ pub fn finish_at(width:u32,height:u32) -> Command {
 
 priv fn layout_ok(p:Command) -> bool {
     let a=p.args
-    if a[4]>=64 || ((a[4]&16)!=0 && (a[4]&8)==0) || ((a[4]&32)!=0 && a[5]!=0) { return false }
-    if a[1]==0 { return a[2]==0 && a[3]==0 && a[5]==0 }
+    if a[4]>=384 || ((a[4]&64)!=0 && ((a[4]&24)!=8 || ((a[4]&1)!=0 && (a[4]&384)==0))) ||
+        ((a[4]&384)!=0 && ((a[4]&1)==0 || (a[4]&16)!=0)) || ((a[4]&16)!=0 && (a[4]&8)==0) { return false }
+    let dynamic=(a[4]&32)!=0
+    if dynamic && a[5]!=0 && ((a[5]&65535)==0 || (a[5]&65535)>4096 || (a[5]>>16u32)>4096) { return false }
+    if a[1]==0 { return a[2]==0 && a[3]==0 && (dynamic || a[5]==0) }
     a[1]<=2048 && a[1]%4==0 && a[2]>=1 && a[2]<=4 && a[3]<=4 &&
-        4*(a[2]+a[3])<=a[1] && a[5]<=1
+        4*(a[2]+a[3])<=a[1] && (dynamic || a[5]<=1)
 }
 
 priv fn check_indexed(table:[Command],op:Command,p:Command,end:Command) -> bool {
@@ -66,7 +69,7 @@ priv fn check_indexed(table:[Command],op:Command,p:Command,end:Command) -> bool 
         a[4]==0 || a[4]%3!=0 || a[4]>ix.args[0]/4 || a[5]==0 { return false }
     if (p.args[4]&1)==0 { return a[2]==0 }
     let depth=table[(a[2]%64).to_u64()]
-    depth.code==2 && depth.id==a[2] && depth.args[3]==2 &&
+    depth.code==2 && depth.id==a[2] && depth.args[3]==(if (p.args[4]&384)!=0 {5u32} else {2u32}) &&
         depth.args[0]==end.args[0] && depth.args[1]==end.args[1]
 }
 

@@ -128,12 +128,50 @@ static inline Capture capture_open(uint32_t width, uint32_t height) {
   return capture_open_options(width, height, false);
 }
 
+static inline const unsigned char *capture_map(Capture c,WGPUCommandEncoder enc,size_t bytes) {
+  WGPUBuffer readback=c.readback;
+  WGPUQueue queue=c.queue;
+  WGPUDevice device=c.device;
+  WGPUCommandBuffer commands = wgpuCommandEncoderFinish(enc, NULL);
+  wgpuQueueSubmit(queue, 1, &commands);
+  wgpuCommandBufferRelease(commands);
+  wgpuCommandEncoderRelease(enc);
+  bool ok = false;
+  wgpuBufferMapAsync(readback, WGPUMapMode_Read, 0, bytes, (WGPUBufferMapCallbackInfo){
+    .mode = WGPUCallbackMode_AllowSpontaneous, .callback = mapped, .userdata1 = &ok});
+  wgpuDevicePoll(device, true, NULL);
+  if (!ok) return NULL;
+  const unsigned char *pixels = wgpuBufferGetConstMappedRange(readback, 0, bytes);
+
+  return pixels; // unmap before reuse
+}
+
+static inline bool capture_buffer(Capture c,WGPUBuffer src,uint64_t offset,void *dst,size_t bytes,size_t budget) {
+  if (!src || !dst || !bytes || bytes>budget || (offset|bytes)%4 ||
+      !(wgpuBufferGetUsage(src)&WGPUBufferUsage_CopySrc) || offset>wgpuBufferGetSize(src) ||
+      bytes>wgpuBufferGetSize(src)-offset) return false;
+  WGPUBufferDescriptor d=WGPU_BUFFER_DESCRIPTOR_INIT;
+  d.usage=WGPUBufferUsage_CopyDst|WGPUBufferUsage_MapRead;
+  d.size=bytes;
+  c.readback=wgpuDeviceCreateBuffer(c.device,&d);
+  if (!c.readback) return false;
+  WGPUCommandEncoder enc=wgpuDeviceCreateCommandEncoder(c.device,NULL);
+  if (!enc) { wgpuBufferRelease(c.readback); return false; }
+  wgpuCommandEncoderCopyBufferToBuffer(enc,src,offset,c.readback,0,bytes);
+  const unsigned char *mapped_bytes=capture_map(c,enc,bytes);
+  bool ok=mapped_bytes!=NULL;
+  if (ok) {
+    memcpy(dst,mapped_bytes,bytes);
+    wgpuBufferUnmap(c.readback);
+  }
+  wgpuBufferRelease(c.readback);
+  return ok;
+}
+
 static inline const unsigned char *capture_read_padded(Capture c, WGPUCommandEncoder enc, uint32_t pitch) {
   CHECK(pitch%256==0 && pitch>=4ull*c.width);
   WGPUTexture texture = c.texture;
   WGPUBuffer readback = c.readback;
-  WGPUQueue queue = c.queue;
-  WGPUDevice device = c.device;
   WGPUExtent3D size = {c.width, c.height, 1};
   size_t bytes = (size_t)pitch * c.height;
   CHECK(wgpuBufferGetSize(readback)>=bytes);
@@ -143,18 +181,9 @@ static inline const unsigned char *capture_read_padded(Capture c, WGPUCommandEnc
   dst.buffer = readback;
   dst.layout.bytesPerRow = pitch;
   wgpuCommandEncoderCopyTextureToBuffer(enc, &src, &dst, &size);
-  WGPUCommandBuffer commands = wgpuCommandEncoderFinish(enc, NULL);
-  wgpuQueueSubmit(queue, 1, &commands);
-  wgpuCommandBufferRelease(commands);
-  wgpuCommandEncoderRelease(enc);
-  bool ok = false;
-  wgpuBufferMapAsync(readback, WGPUMapMode_Read, 0, bytes, (WGPUBufferMapCallbackInfo){
-    .mode = WGPUCallbackMode_AllowSpontaneous, .callback = mapped, .userdata1 = &ok});
-  wgpuDevicePoll(device, true, NULL);
-  CHECK(ok);
-  const unsigned char *pixels = wgpuBufferGetConstMappedRange(readback, 0, bytes);
+  const unsigned char *pixels=capture_map(c,enc,bytes);
   CHECK(pixels);
-  return pixels; // unmap before reuse
+  return pixels;
 }
 
 static inline const unsigned char *capture_read(Capture c, WGPUCommandEncoder enc) {

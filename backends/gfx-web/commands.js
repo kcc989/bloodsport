@@ -36,7 +36,7 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
     if (!(stream ? validate(slots,64,ptr,count,data,length,shaders.length) : validate(slots,64,ptr,count,length,shaders.length))) return false;
     const ops=new Uint32Array(app.memory.buffer,ptr,count*8);
     const bytes=new Uint8Array(app.memory.buffer,data,length);
-    let encoder,active,offset=0;
+    let encoder,active,offsets=[0,0];
     try {
       for (let i=0;i<count-1;i++) {
         const [code,id,a,b,c,d,e,f]=ops.subarray(i*8,i*8+8);
@@ -44,18 +44,30 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
         let object,binding,pipeline,dynamic=false;
         switch (code) {
           case 1:
-            object=device.createBuffer({label,size:a,usage:GPUBufferUsage.COPY_DST |
+            object=device.createBuffer({label,size:a,usage:GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC |
               [GPUBufferUsage.STORAGE,GPUBufferUsage.UNIFORM,GPUBufferUsage.VERTEX,GPUBufferUsage.INDEX][b]});
             binding={buffer:object};
             break;
-          case 2:
-            object=device.createTexture({label,size:[a,b],format:d===2?"depth32float":"rgba8unorm",
-              usage:d===2 ? GPUTextureUsage.RENDER_ATTACHMENT : GPUTextureUsage.TEXTURE_BINDING |
-                (d===3 ? GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC :
+          case 2: {
+            const levels=(e>>>8)+1,format=["rgba8unorm","bgra8unorm","rgba8unorm-srgb","r8unorm"][e&255];
+            object=device.createTexture({label,size:[a,b],mipLevelCount:levels,format:d===2?"depth32float":d===5?"depth24plus-stencil8":format,
+              sampleCount:d===4?4:d===5?c:1,
+              usage:d===2 || d>=4 ? GPUTextureUsage.RENDER_ATTACHMENT : GPUTextureUsage.TEXTURE_BINDING |
+                (d===3 ? GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST :
                  d===1 ? GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.COPY_SRC : GPUTextureUsage.COPY_DST)});
-            if (!d) device.queue.writeTexture({texture:object},bytes,{offset:c,bytesPerRow:a*4},[a,b]);
+            if (!d) {
+              let width=a,height=b,offset=c;
+              for (let mipLevel=0;mipLevel<levels;mipLevel++) {
+                const bytesPerRow=width*(format==="r8unorm"?1:4);
+                device.queue.writeTexture({texture:object,mipLevel},bytes,{offset,bytesPerRow},[width,height]);
+                offset+=bytesPerRow*height;
+                width=Math.max(1,width>>1);
+                height=Math.max(1,height>>1);
+              }
+            }
             binding=object.createView();
             break;
+          }
           case 3: {
             const filter=a ? "linear":"nearest", mode=b ? "repeat":"clamp-to-edge";
             object=binding=device.createSampler({label,magFilter:filter,minFilter:filter,addressModeU:mode,addressModeV:mode});
@@ -63,19 +75,23 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
           }
           case 4: case 5: {
             const module=device.createShaderModule({label,code:shaders[a]});
-            dynamic=code===5 && !!(e&32);
+            dynamic=code===5 && (e&32) ? [f?16*(f&65535):16,16*(f>>>16)].filter(Boolean) : null;
             const layout=dynamic ? device.createPipelineLayout({bindGroupLayouts:[
-              device.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,
-                buffer:{type:"uniform",hasDynamicOffset:true,minBindingSize:16}}]})]}) : "auto";
+              device.createBindGroupLayout({entries:dynamic.map((minBindingSize,binding)=>({binding,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,
+                buffer:{type:"uniform",hasDynamicOffset:true,minBindingSize}}))})]}) : "auto";
             const color={format:e&8?"rgba8unorm":format,blend:e&4?{
               color:{srcFactor:"src-alpha",dstFactor:"one-minus-src-alpha"},
               alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha"}}:undefined};
+            const stencil=e&384?{compare:e&128?"always":"equal",passOp:e&128?"replace":"keep"}:undefined;
             object=code===4 ? device.createComputePipeline({label,layout:"auto",compute:{module,entryPoint:"cs"}}) :
               device.createRenderPipeline({label,layout,
                 vertex:{module,entryPoint:"vs",buffers:b?[{arrayStride:b,attributes:[c,d].filter(Boolean).map(
                   (lanes,i)=>({format:lanes===1?"float32":"float32x"+lanes,offset:i*c*4,shaderLocation:i}))}]:[]},
                 primitive:{cullMode:e&2?"back":"none"},
-                depthStencil:e&1?{format:"depth32float",depthWriteEnabled:true,depthCompare:"less"}:undefined,
+                multisample:{count:e&64?4:1},
+                depthStencil:e&1?{format:stencil?"depth24plus-stencil8":"depth32float",
+                  stencilFront:stencil,stencilBack:stencil,stencilWriteMask:e&128?255:0,
+                  depthWriteEnabled:true,depthCompare:"less"}:undefined,
                 fragment:{module,entryPoint:"fs",targets:e&16?[color,color]:[color]}});
             break;
           }
@@ -83,7 +99,7 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
             pipeline=resources.get(a).object;
             dynamic=resources.get(a).dynamic;
             object=device.createBindGroup({label,layout:pipeline.getBindGroupLayout(f),
-              entries:[b,c,d,e].filter(Boolean).map((key,binding)=>({binding,resource:dynamic?{buffer:resources.get(key).object,size:16}:resources.get(key).binding}))});
+              entries:[b,c,d,e].filter(Boolean).map((key,binding)=>({binding,resource:dynamic?{buffer:resources.get(key).object,size:dynamic[binding]}:resources.get(key).binding}))});
             break;
           case 7:
             device.queue.writeBuffer(resources.get(id).object,a,bytes,b,c);
@@ -96,17 +112,32 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
               clearValue:[24,16,8,0].map(shift=>((rgba>>>shift)&255)/255),
             });
             const colorAttachments=[color(id,c,d)];
-            if (a) colorAttachments.push(color(a,c>>>2,e));
+            if (c&64) colorAttachments[0].resolveTarget=resources.get(a).binding;
+            else if (a) colorAttachments.push(color(a,c>>>2,e));
             active=encoder.beginRenderPass({colorAttachments,depthStencilAttachment:b?{
               view:resources.get(b).binding,depthClearValue:new Float32Array(new Uint32Array([f]).buffer)[0],
+              stencilLoadOp:c&128?(c&16?"load":"clear"):undefined,
+              stencilStoreOp:c&128?(c&32?"discard":"store"):undefined,stencilClearValue:c&128?e:0,
               depthLoadOp:c&16?"load":"clear",depthStoreOp:c&32?"discard":"store"}:undefined});
-            offset=0;
+            offsets=[0,0];
             continue;
           }
           case 14: active.end(); active=null; continue;
           case 15: active.setViewport(a,b,c,d,0,1); continue;
           case 16: active.setScissorRect(a,b,c,d); continue;
-          case 17: offset=id; continue;
+          case 17: offsets=[id,a]; continue;
+          case 20: active.setStencilReference(id); continue;
+          case 21: {
+            encoder??=device.createCommandEncoder();
+            const texture=resources.get(id).object;
+            encoder.copyTextureToTexture({texture},{texture:resources.get(a).object},[texture.width,texture.height]);
+            continue;
+          }
+          case 18: case 19:
+            encoder??=device.createCommandEncoder();
+            if (code===18) encoder.clearBuffer(resources.get(id).object,a,b);
+            else encoder.copyBufferToBuffer(resources.get(id).object,a,resources.get(c).object,d,b);
+            continue;
           case 8: case 9: case 12: {
             encoder??=device.createCommandEncoder();
             const group=resources.get(id);
@@ -116,7 +147,7 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
               colorAttachments:[{view:output,loadOp:"clear",storeOp:"store",
                 clearValue:code===12?[0,0,0,1]:[24,16,8,0].map(shift=>((c>>>shift)&255)/255)}]}));
             pass.setPipeline(group.pipeline);
-            pass.setBindGroup(0,group.object,group.dynamic?[offset]:[]);
+            pass.setBindGroup(0,group.object,group.dynamic?offsets.slice(0,group.dynamic.length):[]);
             if (code===8) pass.dispatchWorkgroups(a,b,c);
             else if (code===12) {
               if (d) pass.setBindGroup(1,resources.get(d).object);
@@ -145,5 +176,22 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
     try {return await readRGBA8(device,texture,limit);}
     finally {reading=false;}
   }
-  return {submit,close,read,get live(){return resources.size;}};
+  async function readBuffer(id,offset,size,limit) {
+    const src=resources.get(id)?.object;
+    if (closed || reading || !(src instanceof GPUBuffer)) throw Error("Buffer unavailable");
+    if (![offset,size,limit].every(Number.isSafeInteger) || offset<0 || size<=0 || offset%4 ||
+        size%4 || size>limit || offset>src.size-size) throw RangeError("Buffer read range");
+    const buffer=device.createBuffer({size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+    reading=true;
+    try {
+      const encoder=device.createCommandEncoder();
+      encoder.copyBufferToBuffer(src,offset,buffer,0,size);
+      device.queue.submit([encoder.finish()]);
+      await buffer.mapAsync(GPUMapMode.READ);
+      const result=new Uint8Array(buffer.getMappedRange()).slice();
+      buffer.unmap();
+      return result;
+    } finally {reading=false; buffer.destroy();}
+  }
+  return {submit,close,read,readBuffer,get live(){return resources.size;}};
 }
