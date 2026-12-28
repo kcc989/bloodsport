@@ -1,4 +1,4 @@
-import { init } from "recast-navigation";
+import { init, Raw } from "recast-navigation";
 import { navigationHost } from "./host.mjs";
 import { recipeCache } from "./recipe.mjs";
 
@@ -66,13 +66,13 @@ export async function run(bytes, manifest) {
     app.blood_free(crc, 20);
     app.blood_free(q, 256);
   }
-  installDelivery(app, live, bytes, manifest);
+  installDelivery(app, solver, live, bytes, manifest);
   return results;
 }
 
 // Playwright holds each second response until the driver releases it.
 // Only this main-thread dispatcher touches the session or solver.
-function installDelivery(app, live, bytes, manifest) {
+function installDelivery(app, solver, live, bytes, manifest) {
   const size = app.region_size();
   const state = app.blood_alloc(size, 16), p = app.blood_alloc(512, 16), crc = app.blood_alloc(12, 16);
   if (!state || !p || !crc || bytes.length > 512) throw Error("session allocation");
@@ -110,7 +110,13 @@ function installDelivery(app, live, bytes, manifest) {
       app.blood_free(p, 512);
       app.blood_free(crc, 12);
       delete window.delivery;
-      if (name === "again") installDelivery(app, live, bytes, manifest);
+      const capacity = {
+        blood: app.memory.buffer.byteLength,
+        rapier: solver.memory.buffer.byteLength,
+        recast: Raw.Module.HEAPU8.buffer.byteLength,
+      };
+      if (name === "again") installDelivery(app, solver, live, bytes, manifest);
+      return capacity;
     } else {
       return app["region_"+name](state, 1, id);
     }

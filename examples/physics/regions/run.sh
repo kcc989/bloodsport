@@ -8,7 +8,7 @@ selection=(--package physics --package bloodsport.nav --package nav_web)
 python3 scripts/sdk.py --with-hosts "$kit"
 python3 scripts/sdk.py --install "$dir/sdk" "${selection[@]}" "$kit"
 python3 scripts/sdk.py --audit "$dir/sdk" "${selection[@]}" "$kit"
-cp examples/physics/regions/*.{blood.in,py,mjs} "$dir/"
+cp examples/physics/regions/*.{blood.in,py,mjs,c} "$dir/"
 cd "$dir"
 export CARGO_TARGET_DIR="$dir/target"
 manifest=sdk/backends/physics-rapier/Cargo.toml
@@ -41,7 +41,11 @@ PKG
     blood check
 }
 configure native packages/nav bloodsport.nav ''
-blood build regions --emit cdylib -o regions.so
+blood build regions --emit cdylib --emit-header regions.h -o regions.so
+if [[ " $* " == *" --memory "* ]]; then
+    gcc -O2 -Wall -Wextra -Werror memory.c ./regions.so -o control
+    gcc -O2 -Wall -Wextra -Werror -DLEAK_CHECK -fsanitize=leak memory.c ./regions.so -o leak
+fi
 if [[ " $* " == *" --web "* ]]; then
     cargo build --release --locked --manifest-path "$manifest" --target wasm32-unknown-unknown
     cp target/wasm32-unknown-unknown/release/bloodsport_rapier.wasm solver.wasm
