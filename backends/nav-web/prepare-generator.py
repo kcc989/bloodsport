@@ -17,6 +17,20 @@ flags = """    if (polyMesh.areas(i) === 0) {
   navMeshCreateParams.setPolyMeshDetailCreateParams(polyMeshDetail);
   navMeshCreateParams.setWalkableHeight(tileConfig.walkableHeight * tileConfig.ch);"""
 edits = [
+    # 0.44.0 allocates owned WebIDL objects for each tiled build. Release
+    # them on success, empty tiles and failures (including budget refusal).
+    ("    if (ownsBuildContext) {", """    Raw.destroy(tileConfig);
+    if (ownsBuildContext) {"""),
+    ("    config: rcConfig,\n    tileWidth,", "    config: rcConfig, gridSize,\n    tileWidth,"),
+    ("""    trianglesArray.destroy();
+    if (keepIntermediates) return;
+    if (intermediates.chunkyTriMesh) {""", """    trianglesArray.destroy();
+    Raw.destroy(navMeshParams.raw);
+    Raw.destroy(gridSize);
+    Raw.destroy(rcConfig);
+    if (keepIntermediates) return;
+    if (intermediates.chunkyTriMesh) {"""),
+
     # A blocker can remove the last walkable span of a populated tile.
     # Follow the generator's existing empty-tile cleanup path in that case.
     ("    return failTileMesh('Failed to triangulate contours');\n  }",

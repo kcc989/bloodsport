@@ -590,6 +590,91 @@ sh examples/lockgate/build.sh
 python3 examples/lockgate/soak.py --cycles 2
 ```
 
+### Worker heap snapshots
+
+With the sample built, run
+`python3 examples/lockgate/worker_heap.py --limit 96`. It runs the same
+50-body selective topology job 96 times, requests idle recycling, then
+runs it another 96 times. Choose a lower limit to trade more frequent
+startup for a shorter retention window. Both workers must disappear
+from Chromium's target list after termination. The test checks that the
+replacement has a distinct target, request IDs continue, and all solver
+outputs except wall-clock timings match.
+
+At jobs 2, 12, 24, 48 and 96, the script samples worker heap usage,
+requests GC and samples again. It then collects a heap snapshot via
+CDP. The script discards the raw snapshot after counting wrappers and
+summing shallow node sizes. A size delta includes all nodes in a group.
+It does not establish a retaining path or measure total process memory.
+
+Before cleanup, snapshots between jobs 2 and 96 on Chromium 156 showed
+564 additional rcConfig wrappers and 376 each of RecastCalcGridSizeResult
+and dtNavMeshParams. Fixing generator ownership alone left an additional
+1,512 dtLink wrappers and 1,022 dtMeshTile wrappers in a repeat. The
+pinned WebIDL runtime caches JS views by address. The private job worker
+now drops those cache references after the solver has released all job
+paths. This requires exclusive ownership of the runtime. Applications
+sharing a Recast instance or retaining views across jobs must avoid
+evicting these entries.
+
+After both fixes the three owned types were absent at every sample.
+The eleven observed view types had at most one wrapper each, including
+address-zero sentinels. Engine heap readings after GC were as follows.
+
+| Worker | JS used at job 2 | JS used at job 96 | JS capacity at job 96 | Backing storage at each sample |
+|---|---:|---:|---:|---:|
+| Initial | 2,574,300 B | 2,664,704 B | 3,862,528 B | 1,539,642 B |
+| Replacement | 2,567,208 B | 2,658,052 B | 3,862,528 B | 1,539,642 B |
+
+The first worker still showed about 68 KB of additional shallow size in
+the code category. Some growth remains. Fixed WASM capacities (1.125,
+1.3125 and 64 MiB) describe reserved linear memory across jobs. These
+measurements cannot prove leak freedom or immediate OS reclamation.
+For a bounded lifetime, count successful jobs in the caller and request
+`session.recycle()` after the chosen limit and before reserving the next
+job. The profiler uses this policy explicitly. Cancellation and failures
+already retire their worker.
+
+### Attributing gaps under producer contention
+
+Run `python3 examples/lockgate/soak.py --cycles 4 --stall-ms 110`.
+The six fresh-worker jobs establish an unstressed reference. In each
+retained stream the page runs five bursts of eight-body Rapier/Detour
+simulations and canvas drawing, independently of the worker. Each burst
+finishes its last simulation after reaching the requested wall duration.
+The harness alternates cycles of ordinary adaptive buffering and explicit
+advance cover for the five known bursts. Choose 0–200 ms. Zero disables
+the extra load. The test keeps the same 7,680-frame ceiling.
+
+The monitor counts inserted frames at each exact source block boundary.
+Each burst records the last queued block, estimated queue depth, elapsed
+wall time, completed simulations and the advance of the audio context
+clock in frames. `silence` counts frames inserted at that burst's last
+submission boundary. The harness reports gaps elsewhere separately.
+The page sees consumption acknowledgments asynchronously and the audio
+clock updates in quanta. The difference between elapsed frames and
+reported queue depth only estimates exposure to a gap. Boundary matching
+does not identify OS scheduling delays or prove the cause of unrelated
+misses.
+
+Chromium 156, Linux x86-64, silent sink, 110 ms requested bursts.
+Each policy served 12 streams with the same six-case mix twice.
+
+| Policy | Median burst ms | Median queue at burst ms | Mean submission depth ms | Burst boundaries with gaps | Inserted frames |
+|---|---:|---:|---:|---:|---:|
+| Adaptive | 120.85 | 120 | 125.27 | 21 / 60 | 37,632 |
+| Adaptive with advance cover | 116.55 | 140 | 86.50 | 2 / 60 | 1,408 |
+
+All 39,040 inserted frames in stressed streams occurred at burst
+boundaries. In 17 bursts the audio clock advanced farther than the
+reported queue and all 17 had gaps. Six more gaps occurred even without
+that signal. Advance cover raised the queue ahead of each burst but
+allowed lower average depth over the full run. This policy needs advance
+knowledge of a heavy task. The six unstressed fresh streams separately
+inserted 1,920 frames. Their cause was unresolved. All 4,320,000 source
+frames across both groups matched in order. This virtual output test
+does not measure physical latency or establish real-time guarantees.
+
 ## What the caller controls
 
 - simulation.blood.in is shared between builds. The only substitution

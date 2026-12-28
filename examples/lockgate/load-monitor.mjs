@@ -6,6 +6,8 @@ class Monitor extends AudioWorkletProcessor {
     this.pcm=pcm;
     this.index=0;
     this.silence=0;
+    // One gap can begin at each 960-frame submission boundary.
+    this.gapFrames=new Uint32Array(150);
     this.first=null;
     this.last=null;
     this.starved=false;
@@ -21,6 +23,11 @@ class Monitor extends AudioWorkletProcessor {
             this.last=this.index/2;
             this.starved=true;
           }
+          if(this.index%1920){
+            this.port.postMessage({error:"Silence inside a submitted block"});
+            return false;
+          }
+          this.gapFrames[this.index/1920]++;
           this.silence++;
         }
         continue;
@@ -32,7 +39,7 @@ class Monitor extends AudioWorkletProcessor {
       }
       this.index+=2;
       if(this.index===this.pcm.length){
-        this.port.postMessage({frames:this.index/2,silence:this.silence,first:this.first,last:this.last});
+        this.port.postMessage({frames:this.index/2,silence:this.silence,gapFrames:this.gapFrames,first:this.first,last:this.last});
         return false;
       }
     }

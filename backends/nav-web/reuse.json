@@ -4,6 +4,8 @@
   "version": "0.44.0",
   "paths": [
     "packages/recast-navigation-wasm/src/NavMeshQuery.cpp",
+    "packages/recast-navigation-wasm/src/NavMesh.cpp",
+    "packages/recast-navigation-wasm/src/Recast.h",
     "packages/recast-navigation-wasm/build.sh",
     "packages/recast-navigation-core",
     "packages/recast-navigation-generators"
