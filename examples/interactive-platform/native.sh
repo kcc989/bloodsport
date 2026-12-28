@@ -25,11 +25,11 @@ shader=$root/vendor/bloodshot/src/linux/geometry.wgsl.inc
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/launch"
-# A Blood program cannot call an exported function, and its functions name the solver as a need.
-sed '/^@export/d;s/-> i32 {$/-> i32 needs { physics.Solver } {/' "$example/scene.blood" > "$stage/launch/scene.blood"
+# A Blood program cannot call an exported function.
+sed '/^@export/d' "$example/scene.blood" > "$stage/launch/scene.blood"
 cp "$example"/window/*.blood "$stage/launch/"
 bash "$root/backends/gfx-native/build.sh" "$out/launch" launch.main "$root"/packages/{gfx,input,platform} \
-    "$out/packages/physics" "$root"/backends/{platform-native,gfx-window} "$stage/launch"
+    "$out/packages/"{physics,bbox3d} "$root"/backends/{platform-native,gfx-window} "$stage/launch"
 rm -rf "$stage"
 if [[ ${1:-} == --build ]]; then exit 0; fi
 exec ./launch "$shader" "$@"

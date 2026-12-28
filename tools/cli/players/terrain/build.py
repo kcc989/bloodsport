@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as directory:
                                  'common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }')]:
         (app / "package.blood").write_text('''Package {
     name: "drop_demo"
-    deps: [Dep { name: "physics", allow_ffi: true }]
+    deps: [Dep { name: "physics", caps: [.Scheduler] }]
     ffi: Ffi {
         ''' + link + '''
         symbols: ["sandbox_open", "sandbox_control", "sandbox_lines", "terrain_read"]

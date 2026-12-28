@@ -37,7 +37,7 @@ for target in ("blood", "web"):
     link = 'common: Link {ld_flags:["--allow-undefined","--export-memory"]},' if target == "web" else ""
     Path("app/package." + target).write_text('''Package {
         name:"drop_demo"
-        deps:[Dep {name:"physics",allow_ffi:true}]
+        deps:[Dep {name:"physics",caps:[.Scheduler]}]
         ffi:Ffi {''' + link + '''symbols:["rope_trial","spring_trial","radial_*","rig_*","sample_rig"]}
     }
 ''')
