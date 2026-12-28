@@ -64,7 +64,7 @@ coverage adapted here. The [lake and rocks](ridge.wgsl) are original.
    and bindings when resizing, and reseed or restore on a new device.
 
 The discs have constant depth across each sprite. This supports screen-space
-effects over opaque surfaces. Project world coordinates externally and update
+effects over opaque surfaces. Use [Orrery](ORRERY.md) for GPU projection of world coordinates and update
 them for camera changes. The step does no world collision, sorting or emission.
 Layered transparency still depends on submission order. Each slot costs six
 vertex invocations even when retired. Reclaim dead ranges for long-lived pools.
