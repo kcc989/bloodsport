@@ -415,8 +415,9 @@ priv fn way_point(from: bbox3d.WorldTransform, to: bbox3d.WorldTransform, k: u32
 priv fn blend(from: bbox3d.WorldTransform, to: bbox3d.WorldTransform, t: f32) -> bbox3d.WorldTransform {
     let d = to.p.sub(from.p)
     let way = from.q.conjugate().mul(if from.q.dot(to.q) < 0.0 { to.q.neg() } else { to.q })
-    let (axis, angle) = way.axis_angle()
-    bbox3d.WorldTransform { p: from.p.offset(d.scale(t)), q: from.q.mul(bbox3d.Quat.from_axis_angle(axis, angle * t)).normalize() }
+    let part = way.v.length()
+    let turn = if part > 0.0 { turn_about(way.v.scale(1.0 / part), 2.0 * std.f32.atan2(part, way.s) * t) } else { bbox3d.Quat.IDENTITY }
+    bbox3d.WorldTransform { p: from.p.offset(d.scale(t)), q: from.q.mul(turn).normalize() }
 }
 
 fn Sim.aim(mut s: Sim, starts: [bbox3d.WorldTransform], k: u32, count: u32, dt: f32) {

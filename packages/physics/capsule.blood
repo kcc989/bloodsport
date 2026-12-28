@@ -33,7 +33,7 @@ pub struct Movement {
 pub fn World.move_capsule(w: World, shape: Capsule, center: Vector, desired: Vector, seconds: f32) -> Option<Movement> {
     w.look({ s =>
         let .Some(c) = shape.character(center, desired, seconds) else { return .None }
-        match try { s.engine.move_character(c, place(center), vec3(desired))? } { .Ok(m) => .Some(s.movement(m)), .Err(_) => .None }
+        match s.walk(c, place(center), vec3(desired), seconds) { .Some(m) => .Some(s.movement(m)), .None => .None }
     })
 }
 
@@ -42,7 +42,7 @@ pub fn World.push_capsule(w: World, shape: Capsule, center: Vector, desired: Vec
     if !is_amount(mass) { return .None }
     w.make({ mut s =>
         let .Some(c) = shape.character(center, desired, seconds) else { return .None }
-        match try { s.engine.push_with_character(c, place(center), vec3(desired), mass, seconds)? } { .Ok(m) => .Some(s.movement(m)), .Err(_) => .None }
+        match try { s.engine.push_with_character(c, place(center), vec3(desired).add(s.ride(c, place(center), vec3(desired), seconds)), mass, seconds)? } { .Ok(m) => .Some(s.movement(m)), .Err(_) => .None }
     })
 }
 
@@ -72,6 +72,30 @@ fn Capsule.character(c: Capsule, center: Vector, desired: Vector, seconds: f32) 
         climb_angle: c.climb_angle, slide_angle: c.slide_angle, places: bbox3d.PlaceOptions { filter: mask_filter(c.mask) },
     })
 }
+
+/// A move that a kinematic body under the character carries along.
+fn Sim.walk(s: Sim, c: bbox3d.Character, at: bbox3d.Pos, desired: bbox3d.Vec3, seconds: f32) -> Option<bbox3d.CharacterMove> {
+    let ride = s.ride(c, at, desired, seconds)
+    (try { s.engine.move_character(c, at, desired.add(ride))? }).ok()
+}
+
+/// How far the ground moves on in the time of a move, if it is a kinematic body: that under the character at the start, or else at the end.
+fn Sim.ride(s: Sim, c: bbox3d.Character, at: bbox3d.Pos, desired: bbox3d.Vec3, seconds: f32) -> bbox3d.Vec3 {
+    if !s.has_moving_ground() { return bbox3d.Vec3.ZERO }
+    for way in [bbox3d.Vec3.ZERO, desired] {
+        let .Ok(m) = try { s.engine.move_character(c, at, way)? } else { break }
+        let .Some(ground) = m.ground else { continue }
+        let .Some(i) = s.shape_row(ground) else { continue }
+        let .Some(b) = s.body_place(s.colliders[i].body) else { continue }
+        if s.bodies[b].motion == .Fixed || s.bodies[b].motion == .Dynamic { break }
+        let foot = at.offset(m.delta).offset(c.up.scale(-c.capsule.radius).add(if c.capsule.center1.dot(c.up) < 0.0 { c.capsule.center1 } else { c.capsule.center2 }))
+        let .Ok(v) = try { s.engine.world_point_velocity(s.bodies[b].engine, foot)? } else { break }
+        return v.scale(seconds)
+    }
+    bbox3d.Vec3.ZERO
+}
+
+fn Sim.has_moving_ground(s: Sim) -> bool { s.bodies.any({ b => b.motion == .Kinematic || b.motion == .PositionKinematic }) }
 
 fn Sim.movement(s: Sim, m: bbox3d.CharacterMove) -> Movement {
     let contacts: Vec<Obstacle> = Vec.with_capacity<Obstacle>(m.hits.len())
@@ -194,7 +218,7 @@ pub struct CapsuleTrace {
 pub fn World.trace_capsule(w: World, shape: Capsule, center: Vector, desired: Vector, seconds: f32) -> Option<CapsuleTrace> {
     w.look({ s =>
         let .Some(c) = shape.character(center, desired, seconds) else { return .None }
-        let .Ok(m) = try { s.engine.move_character(c, place(center), vec3(desired))? } else { return .None }
+        let .Some(m) = s.walk(c, place(center), vec3(desired), seconds) else { return .None }
         let samples: Vec<CapsuleContact> = Vec.with_capacity<CapsuleContact>(m.hits.len())
         for hit in m.hits {
             let .Some(i) = s.shape_row(hit.shape) else { continue }

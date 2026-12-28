@@ -104,7 +104,7 @@ fn Sim.touch(s: Sim, i: u64, k: u64, f: |Contact, f32| -> ()) {
                     for n in 0..m.point_count.to_u64() {
                         let p = m.points[n]
                         let point = vector(centers.add(p.anchor_a).add(p.anchor_b).scale(0.5))
-                        f(Contact { manifold: number, normal, point, separation: p.separation, friction, restitution }, p.normal_impulse)
+                        f(Contact { manifold: number, normal, point, separation: p.separation, friction, restitution }, p.total_normal_impulse)
                     }
                     number += 1
                 }
@@ -161,9 +161,8 @@ pub fn World.contact_motion(w:World,a:Collider,b:Collider) -> Option<Vec<Contact
     } catch { std.NotFound {} => .None }
 }
 
-/// Sum of normal impulse magnitudes in the cached active contact pair.
-/// Includes warm-start history and excludes friction. Never infer force by dividing by dt.
-/// Zero for valid colliders without active solver contact.
+/// Sum of the normal impulses between two colliders over the last internal
+/// step, without friction. Zero for valid colliders that do not touch.
 pub fn World.cached_normal_impulse(w: World, a: Collider, b: Collider) -> Option<f32> {
     w.look({ s =>
         let .Some(i) = s.collider_row(a) else { return .None }
@@ -252,23 +251,28 @@ fn Sim.freeze_mass(mut s: Sim, at: u64, masses: [bbox3d.MassData], policy: Rebak
     let id = s.bodies[at].engine
     let q = s.pose(at).q
     let .Ok((v, turn)) = try { (s.engine.body_linear_velocity(id)?, s.engine.body_angular_velocity(id)?) } else { return false }
+    if policy == .KeepMomentum {
+        // About the origin of the body, which stays where it is.
+        let p = q.inv_rotate(v).scale(old.mass)
+        let spin = old.inertia.mul_vec(q.inv_rotate(turn)).add(old.center.sub(new.center).cross(p))
+        v = q.rotate(p.scale(1.0 / new.mass))
+        turn = q.rotate(new.inertia.invert().mul_vec(spin))
+        if !finite_position(vector(v)) || !finite_position(vector(turn)) { return false }
+    }
     for token in s.bodies[at].colliders.clone() {
         let .Some(i) = s.token_place(token) else { continue }
         s.colliders[i].amount = 0.0
         s.colliders[i].fixed = false
     }
     s.bodies[at].extra = .Some(new)
+    s.wake(at)
     s.weigh(at)
     if policy == .KeepMomentum {
-        // About the origin of the body, which stays where it is.
-        let p = q.inv_rotate(v).scale(old.mass)
-        let spin = old.inertia.mul_vec(q.inv_rotate(turn)).add(old.center.sub(new.center).cross(p))
         let _ = try {
-            s.engine.set_linear_velocity(id, q.rotate(p.scale(1.0 / new.mass)))?
-            s.engine.set_angular_velocity(id, q.rotate(new.inertia.invert().mul_vec(spin)))?
+            s.engine.set_linear_velocity(id, v)?
+            s.engine.set_angular_velocity(id, turn)?
         }
     }
-    s.wake(at)
     true
 }
 

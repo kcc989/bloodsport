@@ -30,7 +30,7 @@ pub fn World.set_dynamics(w: World, b: Body, d: Dynamics) -> bool {
 
 pub fn World.dynamics(w: World, b: Body) -> Option<Dynamics> {
     w.look({ s =>
-        let .Some(i) = s.body_row(b) else { return .None }
+        let .Some(i) = s.dynamic_row(b) else { return .None }
         let id = s.bodies[i].engine
         let read = try {
             Dynamics {
@@ -115,7 +115,7 @@ pub fn World.clear_loads(w: World, b: Body) -> bool { w.edit({ mut s => s.clear_
 /// Persistent user loads only, excluding gravity, contacts and impulses.
 pub fn World.loads(w: World, b: Body) -> Option<Loads> {
     w.look({ s =>
-        let .Some(i) = s.body_row(b) else { return .None }
+        let .Some(i) = s.dynamic_row(b) else { return .None }
         .Some(Loads { force: vector(s.bodies[i].force), torque: vector(s.bodies[i].torque) })
     })
 }

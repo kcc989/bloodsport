@@ -164,7 +164,7 @@ fn Cast.turns(c: Cast) -> bool { c.spin != bbox3d.Vec3.ZERO }
 /// Where the cloud is at `t`, from where it began.
 fn Cast.pose(c: Cast, t: f32) -> bbox3d.Transform {
     if !c.turns() { return bbox3d.Transform { p: c.delta.scale(t), q: c.from.q } }
-    bbox3d.Transform { p: c.delta.scale(t), q: bbox3d.Quat.from_rotation_vector(c.spin.scale(t)).mul(c.from.q).normalize() }
+    bbox3d.Transform { p: c.delta.scale(t), q: turn_of(c.spin.scale(t)).mul(c.from.q).normalize() }
 }
 
 /// All that the cloud passes, from where it began.
@@ -209,6 +209,8 @@ fn Cast.size(c: Cast) -> bbox3d.Vec3 {
 fn Cast.advance(c: Cast, target: bbox3d.ShapeProxy) -> Option<Meeting> {
     let cache = bbox3d.SimplexCache {}
     let t: f32 = 0.0
+    // Of what touches, only the place is sure. The way from one to the other is what it was just before.
+    let normal = bbox3d.Vec3.ZERO
     let most: u32 = if c.turns() { 128 } else { 64 }
     for round in 0..most {
         let at = c.pose(t)
@@ -217,8 +219,9 @@ fn Cast.advance(c: Cast, target: bbox3d.ShapeProxy) -> Option<Meeting> {
         let near = 0.000002 * size
         if d.distance <= near {
             let status: CastStatus = if round == 0 { .InitialOverlap } else { .Converged }
-            return .Some(Meeting { fraction: t, point: d.point_a, moving: d.point_b, normal: d.normal, status })
+            return .Some(Meeting { fraction: t, point: d.point_a, moving: d.point_b, normal: if round == 0 { d.normal } else { normal }, status })
         }
+        normal = d.normal
         // How fast they can come together along the normal.
         let speed = -c.delta.dot(d.normal)
         if c.turns() { speed += c.spin.cross(d.normal).length() * c.reach }

@@ -104,6 +104,7 @@ pub fn World.set_motor(w: World, joint: Joint, motor: Motor) -> bool { w.edit({ 
 /// Short output rejects the whole call. Otherwise successful edits remain applied.
 pub fn World.set_motors(w: World, joints: [Joint], motor: Motor, mut accepted: [bool]) -> bool {
     if accepted.len() < joints.len() { return false }
+    for i in 0..joints.len() { accepted[i] = false }
     w.edit({ mut s =>
         let ok = true
         for i in 0..joints.len() {

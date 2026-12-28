@@ -18,6 +18,18 @@ priv fn unit_rotation(q: Rotation) -> Option<bbox3d.Quat> {
     .Some(bbox3d.Quat.new(q.x / n, q.y / n, q.z / n, q.w / n))
 }
 
+/// A turn about a unit axis. The engine is quicker at this and less exact.
+priv fn turn_about(axis: bbox3d.Vec3, angle: f32) -> bbox3d.Quat {
+    bbox3d.Quat { v: axis.scale(std.f32.sin(0.5 * angle)), s: std.f32.cos(0.5 * angle) }
+}
+
+/// The turn that a spin makes in the time of one.
+priv fn turn_of(spin: bbox3d.Vec3) -> bbox3d.Quat {
+    let angle = spin.length()
+    if !(angle > 0.0) { return bbox3d.Quat.IDENTITY }
+    turn_about(spin.scale(1.0 / angle), angle)
+}
+
 priv fn is_plain(t: bbox3d.Transform) -> bool { t == bbox3d.Transform.IDENTITY }
 
 pub enum Piece {
