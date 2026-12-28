@@ -132,7 +132,7 @@ This does not exercise OS background throttling or mobile suspension.
 
 Run from the repository root with the installed-check prerequisites
 above, Linux procfs, Xvfb and xauth. These commands use a freshly
-installed, audited SDK and a disposable read-only file. They require no
+installed, audited SDK and disposable read-only files. They require no
 user data, desktop or external service.
 
 ```sh
@@ -165,9 +165,36 @@ submissions. Extra peer-only draws during handoff are excluded. This
 measures API lifetimes and observable counts. No physical GPU fault,
 presentation timing, total heap or driver memory bound is inferred.
 
-The initial 256-cycle run took 129.5 seconds after build. Each host
-completed 6,144 paired frames. Linux reported nine descriptors and one
-thread at all warm checkpoints. Chromium reported 48 listeners with the
-peer live and 26 before and after the test, 1,114,112 WASM bytes, and
-513 devices created and released. Absolute counts and elapsed time vary
-by environment.
+### Delayed reloads
+
+The [soak bridge](reload/reload.blood) reuses the standalone
+[tuning validator](../../platform-only/transfer/tuning/tuning.blood)
+and platform.ReloadState. Its ticket source and two accepted bytes
+belong to the application and outlive every disposable view.
+
+Each cycle rejects a malformed color file. The app delivers a valid result
+after cancellation and resize (plus device recreation in Chromium), while a newer request is
+pending. Only the newer ticket can change the blue channel. A second
+cancelled result is delivered after the next mount or during final
+drain. The tests intentionally delay delivery at fixed frame boundaries,
+independent of disk speed. They read actual SDL surface and WebGPU canvas
+pixels to confirm the last accepted color survives until publication.
+
+| Check | Linux X11 | Chromium |
+| --- | --- | --- |
+| Capability | Require SDL controller support before attaching a virtual device | Require FileReader and WebGPU, simulate an unavailable adapter and explicitly retry |
+| Selected files | Private rooted worker reads | Playwright-selected File snapshots |
+| Cancellation | One held worker until the next mount | One deferred FileReader result until the next mount |
+| Rendering | Resize software window surfaces | Resize and recreate the indexed target on a new SwiftShader device |
+
+A cancelled reload ticket revokes publication only. The caller must
+still collect the result and release the transport. The separate large
+stream exercises transport cancellation. The browser uses four selected
+snapshots and never assumes that a File follows subsequent disk edits.
+
+In one installed run (183.6 seconds for both hosts together), each host
+completed 6,144 paired frames over 256 cycles, published 256 revisions
+and rejected 512 stale deliveries. Linux held 10 descriptors and two
+threads at warm checkpoints and returned to nine and one after drain.
+Chromium released all 513 devices, returned to 26 listeners and held
+WASM memory at 1,114,112 bytes. These counts describe this fixture.

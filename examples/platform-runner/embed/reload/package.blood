@@ -1,0 +1,5 @@
+Package {
+    name:"pulse_bridge"
+    deps:[Dep {name:"pulse"},Dep {name:"platform"},Dep {name:"tuning"}]
+    ffi:Ffi {symbols:["pulse_*"]}
+}

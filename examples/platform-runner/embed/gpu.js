@@ -14,11 +14,12 @@ async function build(device,code,format) {
     new Float32Array(draws.buffer,16).set([1,0,0,0, 0,1,0,0, 0,0,1,0]);
     return {
       close:list.close,
-      render(context,canvas,{held,presses}) {
+      render(context,canvas,{held,presses},blue) {
         if(!target.resize(canvas.width,canvas.height)) return false;
         pass[3]=canvas.height/canvas.width;
         pass[16]=Number(held);
         pass[17]=presses%2;
+        pass[18]=blue;
         const encoder=device.createCommandEncoder();
         list.encode(encoder,target,context.getCurrentTexture().createView(),pass,draws,meshes,materials);
         device.queue.submit([encoder.finish()]);
@@ -83,11 +84,11 @@ export function mountGPU(api,canvas,config,code,gpu=navigator.gpu) {
   return {
     signal,retry,
     state:()=>({...input.state(),status,detail,generation}),
-    frame(){
+    frame(blue=0.5){
       const ticket=generation;
       return ()=>{
         if(signal.aborted || ticket!==generation || status!=="ready") return false;
-        try { return active.renderer.render(active.context,canvas,input.state()); }
+        try { return active.renderer.render(active.context,canvas,input.state(),blue); }
         catch(error) { retire("failed",error.message); return false; }
       };
     },

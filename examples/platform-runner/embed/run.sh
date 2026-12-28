@@ -14,8 +14,16 @@ if [[ ${1:-} == --installed-check || ${1:-} == --installed-soak ]]; then
 fi
 cp -R "$sdk"/packages/{input,platform} "$work/"
 cp -R "$base"/../external/{bridge,model} "$work/"
+if [[ ${1:-} == --installed-soak ]]; then
+    cp -R "$base"/../../platform-only/transfer/tuning "$work/"
+    cp "$base"/reload/{package.blood,reload.blood} "$work/bridge/"
+fi
 cd "$work"
-echo 'Workspace {toolchain:"0.0.25",members:["input","platform","model","bridge"]}' >workspace.blood
+if [[ ${1:-} == --installed-soak ]]; then
+    echo 'Workspace {toolchain:"0.0.25",members:["input","platform","model","bridge","tuning"]}' >workspace.blood
+else
+    echo 'Workspace {toolchain:"0.0.25",members:["input","platform","model","bridge"]}' >workspace.blood
+fi
 blood check
 blood test
 blood build pulse_bridge --emit staticlib --emit-header pulse.h -o libpulse.a

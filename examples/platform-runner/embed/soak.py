@@ -14,6 +14,10 @@ if not 1<=cycles<=4096:
 sample=Path("sample")
 sample.write_bytes((bytes(range(256))*641)[:164001])
 sample.chmod(0o400)
+colors=[Path(name) for name in ("low","high","bad")]
+for path,value in zip(colors,(b"1\n",b"9\n",b"?\n")):
+    path.write_bytes(value)
+    path.chmod(0o400)
 start=time.monotonic()
 native=subprocess.Popen(["./soak",str(cycles)])
 try:
@@ -28,16 +32,16 @@ try:
             page.on("pageerror",lambda error: errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/?test")
             page.wait_for_function("!!window.fixture")
-            page.evaluate("document.body.insertAdjacentHTML('beforeend','<input type=file>')")
-            page.locator("input").set_input_files(sample)
+            page.evaluate("document.body.insertAdjacentHTML('beforeend','<input type=file multiple>')")
+            page.locator("input").set_input_files([sample,*colors])
             session=page.context.new_cdp_session(page)
             def listeners():
                 session.send("HeapProfiler.collectGarbage")
                 return session.send("Memory.getDOMCounters")["jsEventListeners"]
             baseline=listeners()
             page.evaluate("""async()=>{
-                const file=document.querySelector('input').files[0];
-                window.soak=await (await import('./soak.js')).setup(fixture,file);
+                const files=document.querySelector('input').files;
+                window.soak=await (await import('./soak.js')).setup(fixture,...files);
             }""")
             stable=None
             for index in range(0,cycles,16):

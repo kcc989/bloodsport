@@ -1,0 +1,25 @@
+namespace pulse_bridge
+
+// One app-owned reload state outlives the views using its accepted color.
+@export("pulse_size")
+pub fn state_size() -> u32 { std.mem.size_of<platform.ReloadState>().to_u32() }
+
+@export("pulse_request")
+pub fn request(mut state:[platform.ReloadState]) -> u64 {
+    if state.len()!=1 { return 0 }
+    let .Some(ticket) = platform.begin_reload(mut state[0]) else { return 0 }
+    ticket
+}
+
+@export("pulse_commit")
+pub fn commit(mut state:[platform.ReloadState],ticket:u64,status:i64,data:[u8],mut live:[u8]) -> i32 {
+    if state.len()!=1 { return -2 }
+    if status== -8 && platform.cancel_reload(mut state[0],ticket) { return -8 }
+    tuning.complete(mut state[0],ticket,platform.read_result(status,data.len()),data,mut live)
+}
+
+@export("pulse_revision")
+pub fn revision(state:[platform.ReloadState]) -> u64 {
+    if state.len()!=1 { return 0 }
+    platform.reload_generation(state[0])
+}
