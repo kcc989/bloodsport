@@ -26,13 +26,9 @@ const find = tag => document.querySelector(tag);
 const config = await (await fetch("./conformance.json")).json();
 const {frames, scenarios} = config;
 if (!Number.isInteger(frames) || frames < 1 || frames > 4096) throw Error("Invalid frame count");
-const load = async (file, imports = {}) => {
-  const {instance} = await WebAssembly.instantiateStreaming(fetch(file), imports);
-  instance.exports.__wasm_call_ctors?.();
-  return instance.exports;
-};
-const solver = config.packages.includes("physics") ? await load("solver.wasm") : {};
-const app = await load("app.wasm", {env: solver});
+const {instance} = await WebAssembly.instantiateStreaming(fetch("app.wasm"));
+const app = instance.exports;
+app.__wasm_call_ctors?.();
 const indexed = config.profile === "indexed";
 const stride = indexed ? 504 : 64;
 if ((app.trace_abi() >>> 16) !== (indexed ? 2 : 1) || (indexed && app.trace_size() !== stride)) throw Error("Unsupported trace ABI");

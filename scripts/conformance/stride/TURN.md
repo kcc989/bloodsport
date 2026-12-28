@@ -26,7 +26,7 @@ reach. The slider, play and pause controls operate on the recorded poses.
 Only the root sphere and the 12 × 0.76 m kinematic deck collide. At 60 Hz
 the caller sets the deck angular velocity and drives the root along an
 authored path. The deck reverses from +0.85 rad/s to −0.65 rad/s at tick
-96. The application reads the *actual* post-step rotation from Rapier.
+96. The application reads the *actual* post-step rotation from the world.
 
 Two filtered vertical rays exclude the sphere and sensors. Each starts
 0.30 m above the nominal floor level relative to the root and travels
@@ -76,6 +76,9 @@ original `stride_motion` and `stride_pose` interfaces are unchanged.
   warmup. These checks do not measure live heap bytes or prove leak freedom.
 
 ## Recorded limits
+
+Measurements that name Chromium 156 or an older commit are from the previous
+solver, Rapier. The current solver, bbox3d, gives slightly different numbers.
 
 [Linux x86-64 and Chromium 156](turn-reference.json) at
 `020f2c968360e066eb05cc68bfb11fdc106ef98c` matched all 502,080 output

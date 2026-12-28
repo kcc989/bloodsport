@@ -268,7 +268,6 @@ resize and rebake against a graph authored at the final size. The
 angular response, 180 steps of motion and identical native/browser bytes.
 
 Run `examples/physics/recipe_kit.sh --web` from a committed checkout to
-pack, install and audit just the physics selection, compile its Rapier
-host from source, and run the external Blood consumer on Linux and
+pack, install and audit just the physics selection, and run the external Blood consumer on Linux and
 Chromium. The script requires the same toolchains as the main verification
 script and uses a temporary workspace. Omit `--web` for native only.

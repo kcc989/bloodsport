@@ -1,10 +1,10 @@
 /// Shows the probe scene in a window. It reads the files in `web`.
 namespace mesh_demo
 
-bundle Windowed = { bgpu.Gpu, platform_native.Host, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, physics.Solver }
+bundle Windowed = { bgpu.Gpu, platform_native.Host, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs }
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    provide { std.Unsafe } { provide { bgpu.Gpu, platform_native.Host, std.Log.Null, physics.Solver } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, platform_native.Host, std.Log.Null } {
         let .Some(window) = platform_native.open(platform.Window { width: 960, height: 640 }) else {
             std.sys.Stdio.eprintln("Failed: no window")
             return 1
@@ -52,7 +52,7 @@ priv fn run(window: platform_native.Handle) needs { Windowed } fails { Failed } 
 }
 
 /// Starts the scene again.
-priv fn State.reset(mut s: State) needs { physics.Solver } fails { Failed } {
+priv fn State.reset(mut s: State) fails { Failed } {
     let bytes = [0u8; 328]
     expect(description(mut bytes) == 328, "no description of the scene")?
     if s.ids[0] != 0 { expect(close(mut s.ids) == 1, "the scene did not close")? }
@@ -160,7 +160,7 @@ priv fn State.title(s: State, width: u32, height: u32) -> str {
     "Probe | ${s.generation} | ${width}x$height | Tick ${s.tick} | Pick ${s.ids[5]} | $mesh $effect | $pace"
 }
 
-priv fn State.handle(mut s: State, e: input.Event, position: Option<platform.PointerSample>) needs { physics.Solver } fails { Failed } {
+priv fn State.handle(mut s: State, e: input.Event, position: Option<platform.PointerSample>) fails { Failed } {
     if e.kind is .MouseDown && e.a == 1 && position is .Some(p) && p.x >= 0 && p.y >= 0 && p.x < p.width && p.y < p.height {
         s.click = .Some([p.x.to_f32() / p.width.to_f32(), p.y.to_f32() / p.height.to_f32()])
     }

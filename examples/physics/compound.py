@@ -36,7 +36,7 @@ def browser(page,path):
             instance.exports.__wasm_call_ctors?.()
             return instance.exports
         }
-        const app=await load('drop',await load('solver'))
+        const app=await load('drop')
         const p=app.blood_alloc(375*4,16)
         if(!p) throw Error('allocation')
         const code=app.compound_trial(p,375)

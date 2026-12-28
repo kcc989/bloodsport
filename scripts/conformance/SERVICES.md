@@ -64,8 +64,7 @@ surface. The app clamps the marker inside the image. A short slice or other
 tag returns zero without writes. The checker compares real browser pointer
 moves with native packets and samples the visible triangle.
 
-For navigation, follow [Pilot's prerequisites](pilot/README.md), including
-the Rust WASM target. This client uses no GPU.
+For navigation, follow [Pilot's prerequisites](pilot/README.md). This client uses no GPU.
 
 ```sh
 python3 scripts/conformance/build.py scripts/conformance/pilot "$work/pilot" --archive "$work/host.tar.gz"
@@ -85,7 +84,7 @@ timeout. It installs and audits two separate projects from one host kit.
 The first selects only `bloodsport.nav` and exports five recipes using the
 native Blood demo. The second selects only `nav_web`, builds the browser
 module and loads those recipes in Chromium. Only demo inputs and the test
-harness come from the examples directory. No Rust solver is needed.
+harness come from the examples directory.
 
 Use `nav_web` only for a page without Blood game code. Pack with
 `--with-hosts` and install with `--package nav_web`. Follow the
@@ -133,5 +132,5 @@ tests used SwiftShader. Pilot then used a C++ steering kernel.
 
 For independent source attribution, see the [upstream inventory](../../docs/REUSE.md).
 Edges and Pilot supply application policy. The original input queue, renderer,
-navigation package, Rapier wrapper, asset reader and mixer are used through their
+navigation package, physics package, asset reader and mixer are used through their
 installed APIs. The archive contains no proprietary application data.

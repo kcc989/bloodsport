@@ -4,7 +4,7 @@ namespace stride
 pub fn abi() -> u32 { 65536 }
 
 // Five 48-tick intervals. The deck reverses independently of the root.
-priv fn simulate(w:physics.World, mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn simulate(w:physics.World, mut rows:[f32]) -> u32 fails { std.NotFound } {
     let deck = w.add(physics.Description { motion:.Kinematic
         shape:.Box { half:physics.Vector { x:8.0,y:0.2,z:4.0 } }
         position:physics.Vector { y:-0.2 }
@@ -41,11 +41,9 @@ priv fn simulate(w:physics.World, mut rows:[f32]) -> u32 needs { physics.Solver 
 @export("stride_motion")
 pub fn motion(mut rows:[f32]) -> u32 {
     if rows.len<1440 { return 0 }
-    provide { physics.Solver } {
-        let .Some(w) = physics.World.create(physics.Vector { y:-9.81 }) else { return 0 }
-        let n = try { simulate(w,mut rows)? } catch { _ => 0u32 }
-        if w.close() { n } else { 0 }
-    }
+    let .Some(w) = physics.World.create(physics.Vector { y:-9.81 }) else { return 0 }
+    let n = try { simulate(w,mut rows)? } catch { _ => 0u32 }
+    if w.close() { n } else { 0 }
 }
 
 priv fn write3(mut dst:[f32], i:u64, p:bloodshot.V3) {

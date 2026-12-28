@@ -17,7 +17,6 @@ mkdir "$project"/{app,web}
 cp -R "$here/native" "$project/"
 cp examples/rig-view/native/kit.blood "$project/native/"
 cp "$here"/{steps,steps_exports,package}.blood examples/rig-view/{main,batch}{,_exports}.blood "$project/app/"
-sed 's/Ffi {/Ffi { common: Link { ld_flags: ["--allow-undefined", "--export-memory"] },/' "$here/package.blood" >"$project/app/package.web"
 cp "$here"/{index.html,steps.js,conformance.json} "$project/web/"
 cp "$project/sdk/backends/gfx-web"/lit.{js,wgsl} "$project/web/"
 cp "$here"/check.py scripts/conformance/rebuild.py "$project/"

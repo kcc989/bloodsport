@@ -4,21 +4,18 @@ cd "$(dirname "$0")/../.."
 export PATH="$PWD/.tools/blood:$PATH"
 root=$PWD
 out=$root/target/relay
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/backends/physics-rapier/target}"
-cargo build --release --locked --target wasm32-unknown-unknown --manifest-path backends/physics-rapier/Cargo.toml
 mkdir -p "$out/web"
-cp "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/bloodsport_rapier.wasm" "$out/web/solver.wasm"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/app"
 cp examples/relay/package.web "$stage/app/package.blood"
 cp examples/relay/{mission,route}.blood examples/rig-view/main{,_exports}.blood "$stage/app"
-cp -R backends/bloodshot-core packages/{nav,bnav} "$stage/"
+cp -R backends/bloodshot-core packages/{nav,bnav,bbox3d} "$stage/"
 for pkg in assets animation gfx input physics; do
     mkdir "$stage/$pkg"
     cp packages/"$pkg"/*.blood "$stage/$pkg/"
 done
-echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core","assets","animation","gfx","input","physics","nav","bnav","app"] }' > "$stage/workspace.blood"
+echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core","assets","animation","gfx","input","bbox3d","physics","nav","bnav","app"] }' > "$stage/workspace.blood"
 (cd "$stage" && blood check && blood build rig_view --target wasm32-unknown-unknown --emit cdylib -o "$out/web/mission.wasm")
 cp examples/relay/{index.html,app.js} backends/gfx-web/lit.{js,wgsl} backends/platform-web/host.js \
     backends/audio-web/output.mjs vendor/bloodshot/{LICENSE,THIRD-PARTY-NOTICES.md} "$out/web/"

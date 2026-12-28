@@ -61,7 +61,7 @@ async function load(path,env={}){
   instance.exports.__wasm_call_ctors?.()
   return instance.exports
 }
-const app=await load('motion',await load('solver'))
+const app=await load('motion')
 const pos=app.blood_alloc(96,16),clip=app.blood_alloc(2640,16)
 if(!pos||!clip||app.stride_samples(clip,660)!==60)throw Error('Stride sampling failed')
 const samples=new Float32Array(app.memory.buffer,clip,660).slice()

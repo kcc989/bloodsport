@@ -1,6 +1,6 @@
 namespace drop_demo
 
-priv fn oscillator(w:physics.World,mode:u32,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn oscillator(w:physics.World,mode:u32,mut rows:[f32]) -> u32 fails { std.NotFound } {
     let a = w.add(physics.Description { motion:if mode==0 { .Fixed } else { .Dynamic },
         shape:.Ball { radius:0.1 },material:physics.Material { mass:.Kilograms { value:2.0 } } }).get()?
     let b = w.add(physics.Description { motion:.Dynamic,
@@ -43,11 +43,9 @@ priv fn oscillator(w:physics.World,mode:u32,mut rows:[f32]) -> u32 needs { physi
 @export("spring_trial")
 pub fn spring_trial(mode:u32,mut rows:[f32]) -> u32 {
     if mode>1 || rows.len()!=840 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let code = try { oscillator(w,mode,mut rows)? } catch { _ => 12u32 }
-            if w.close() { code } else { 13u32 }
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let code = try { oscillator(w,mode,mut rows)? } catch { _ => 12u32 }
+        if w.close() { code } else { 13u32 }
+    } catch { _ => 0u32 }
 }

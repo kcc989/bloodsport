@@ -119,7 +119,7 @@ pub fn Scene.decode(data: [u8]) -> Option<Scene> {
     .Some(move s)
 }
 
-pub fn Scene.instantiate(s: Scene) -> Option<World> needs { Solver } {
+pub fn Scene.instantiate(s: Scene) -> Option<World> {
     if !s.valid() { return .None }
     try {
         let w = World.create(s.gravity).get()?

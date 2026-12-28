@@ -2,7 +2,7 @@
 
 Pilot compares direct movement with local avoidance around a single post.
 Its [Blood loop](main.blood) owns two spheres and a 60 Hz clock. Navigation
-suggests an XZ velocity. The application passes that velocity to Rapier,
+suggests an XZ velocity. The application passes that velocity to physics,
 integrates one step and records position and contact status. The direct
 case bypasses steering. Each run creates and closes a fresh solver.
 
@@ -14,7 +14,7 @@ not run a separate simulation.
 ## Run an external build
 
 Use the [Linux tools](../../../docs/VALIDATION.md#reproduce-the-manual-suite)
-including Blood on PATH, Git, Rust with wasm32-unknown-unknown,
+including Blood on PATH, Git,
 Python Playwright and Chromium. This check needs no WebGPU or SDL.
 
 ```sh
@@ -38,13 +38,9 @@ for adapter paths and hashes. For manual builds pass
 `--package bloodsport.nav --package physics` to `scripts/sdk.py --install`
 with the archive path and a fresh destination.
 
-Navigation is Blood code and needs no build step of its own. Build Rapier
-with its included Cargo.lock. This needs network access or an existing cache.
-
-On Linux the caller links the solver archive using [package.blood](package.blood).
+Navigation and physics are Blood code and need no build step of their own.
 For WASM the builder temporarily selects [package.web](package.web), then
-restores the native manifest. The browser module imports only solver exports.
-The solver owns separate memory.
+restores the native manifest.
 
 ## Contract
 

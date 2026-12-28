@@ -16,33 +16,54 @@ pub struct Attachment {
     pub mask: u32 = 0xffffffff
 }
 
-pub fn World.add_collider(w: World, body: Body, desc: Attachment) -> Option<Collider> needs { Solver } {
-    let p = desc.offset
-    let q = desc.rotation
+pub fn World.add_collider(w: World, body: Body, desc: Attachment) -> Option<Collider> {
+    w.make({ mut s =>
+        match s.with_form(desc.shape, { mut s, form => s.add_collider(body, desc, form) }) { .Some(token) => .Some(Collider { body, token }), .None => .None }
+    })
+}
+
+fn Sim.add_collider(mut s: Sim, body: Body, desc: Attachment, form: Form) -> Option<u64> {
+    let .Some(at) = s.body_row(body) else { return .None }
+    let .Some(q) = unit_rotation(desc.rotation) else { return .None }
     let m = desc.material
-    let amount = match m.mass { .Density { value } => value, .Kilograms { value } => value }
-    let fixed = match m.mass { .Density { .. } => 0u32, .Kilograms { .. } => 1u32 }
-    let data = prepare(w, desc.shape)
-    if data.kind == 99 { return .None }
-    let d = data.dims
-    let token = Solver.child(w.id, body.id, data.kind, p.x, p.y, p.z, q.x, q.y, q.z, q.w,
-        d.x, d.y, d.z, if desc.sensor { 1u32 } else { 0u32 }, desc.membership, desc.mask,
-        data.rows, data.cols, m.friction, m.restitution, amount, fixed)
-    if token == 0 { return .None }
-    .Some(Collider { body, token })
+    let (amount, fixed) = amount_of(m.mass)
+    // One without a mass is for a body whose mass is set by hand.
+    if !finite_position(desc.offset) || !is_surface(m.friction, m.restitution) || !(is_amount(amount) || (amount == 0.0 && !fixed)) { return .None }
+    let row = ColliderRow {
+        token: s.next_token, body: body.id, kind: form.kind, unit: form.unit, local: bbox3d.Transform { p: vec3(desc.offset), q },
+        friction: m.friction, restitution: m.restitution, amount, fixed, sensor: desc.sensor, groups: Groups { membership: desc.membership, mask: desc.mask },
+    }
+    let .Some(token) = s.place_collider(at, move row, form) else { return .None }
+    s.weigh(at)
+    s.wake(at)
+    .Some(token)
 }
 
 /// Index zero is the original body collider. Other ordinals can change on removal.
-pub fn World.collider_at(w: World, body: Body, index: u32) -> Option<Collider> needs { Solver } {
-    let token = Solver.collider_at(w.id, body.id, index)
-    if token == 0 { return .None }
-    .Some(Collider { body, token })
+pub fn World.collider_at(w: World, body: Body, index: u32) -> Option<Collider> {
+    w.look({ s =>
+        let .Some(i) = s.body_row(body) else { return .None }
+        if index.to_u64() >= s.bodies[i].colliders.len() { return .None }
+        .Some(Collider { body, token: s.bodies[i].colliders[index.to_u64()] })
+    })
 }
 
-pub fn World.remove_collider(w: World, child: Collider) -> bool needs { Solver } {
-    Solver.remove_child(w.id, child.body.id, child.token) != 0
+pub fn World.remove_collider(w: World, child: Collider) -> bool {
+    w.edit({ mut s =>
+        let .Some(i) = s.collider_row(child) else { return false }
+        let .Some(at) = s.body_row(child.body) else { return false }
+        if s.bodies[at].colliders[0] == child.token { return false }
+        s.end_pairs(i)
+        for shape in s.colliders[i].shapes.clone() { let _ = try { s.engine.destroy_shape(shape, false)? } }
+        s.bodies[at].colliders.retain({ t => t != child.token })
+        s.colliders.retain({ c => c.token != child.token })
+        s.weigh(at)
+        s.wake(at)
+        true
+    })
 }
 
+@derive(Copy)
 pub struct Contact {
     pub manifold: u32
     pub normal: Vector
@@ -53,44 +74,62 @@ pub struct Contact {
 }
 
 /// Solver contacts in manifold order from the latest step. Normals point from a to b.
-pub fn World.contacts(w: World, a: Collider, b: Collider) -> Option<Vec<Contact>> needs { Solver } {
-    let n = Solver.contacts(w.id, a.body.id, a.token, b.body.id, b.token)
-    if n < 0 { return .None }
-    let points = Vec.with_capacity<Contact>(n.to_u64())
-    for i in 0u32..n.to_u32() {
-        points.push(Contact {
-            manifold: Solver.contact(w.id, i, 0)
-            normal: Vector {
-                x: std.f32.from_bits(Solver.contact(w.id, i, 1))
-                y: std.f32.from_bits(Solver.contact(w.id, i, 2))
-                z: std.f32.from_bits(Solver.contact(w.id, i, 3))
+pub fn World.contacts(w: World, a: Collider, b: Collider) -> Option<Vec<Contact>> {
+    w.look({ s =>
+        let .Some(i) = s.collider_row(a) else { return .None }
+        let .Some(k) = s.collider_row(b) else { return .None }
+        let points: Vec<Contact> = []
+        let _ = s.touch(i, k, { p, _impulse => points.push(p) })
+        .Some(move points)
+    })
+}
+
+/// Tells `f` of the points where two colliders touch, and of how hard they were pushed apart there.
+fn Sim.touch(s: Sim, i: u64, k: u64, f: |Contact, f32| -> ()) {
+    let (friction, restitution) = s.surface(i, k)
+    // From the one with fewer shapes, which has fewer contacts to look through.
+    let (few, many) = if s.colliders[i].shapes.len() <= s.colliders[k].shapes.len() { (i, k) } else { (k, i) }
+    let number = 0u32
+    let _ = try {
+        for shape in s.colliders[few].shapes {
+            for info in s.engine.shape_contacts(shape)? {
+                let is_first = info.shape_a == shape
+                let other = if is_first { info.shape_b } else { info.shape_a }
+                if s.engine.shape_user_data(other)? != s.colliders[many].token { continue }
+                let centers = s.engine.body_world_center(s.engine.shape_body(info.shape_a)?)?.to_vec3().add(s.engine.body_world_center(s.engine.shape_body(info.shape_b)?)?.to_vec3())
+                let away = is_first == (few == i)
+                for m in s.engine.contact_manifolds(info.id)? {
+                    if m.point_count == 0 { continue }
+                    let normal = vector(if away { m.normal } else { m.normal.neg() })
+                    for n in 0..m.point_count.to_u64() {
+                        let p = m.points[n]
+                        let point = vector(centers.add(p.anchor_a).add(p.anchor_b).scale(0.5))
+                        f(Contact { manifold: number, normal, point, separation: p.separation, friction, restitution }, p.total_normal_impulse)
+                    }
+                    number += 1
+                }
             }
-            point: Vector {
-                x: std.f32.from_bits(Solver.contact(w.id, i, 4))
-                y: std.f32.from_bits(Solver.contact(w.id, i, 5))
-                z: std.f32.from_bits(Solver.contact(w.id, i, 6))
-            }
-            separation: std.f32.from_bits(Solver.contact(w.id, i, 7))
-            friction: std.f32.from_bits(Solver.contact(w.id, i, 8))
-            restitution: std.f32.from_bits(Solver.contact(w.id, i, 9))
-        })
+        }
     }
-    .Some(move points)
+}
+
+/// How two colliders rub and bounce: as a rule for them says, or as the middle of their materials.
+fn Sim.surface(s: Sim, i: u64, k: u64) -> (f32, f32) {
+    if !s.rules.is_empty() && s.rule_place(s.colliders[i].token, s.colliders[k].token) is .Some(n) { return (s.rules[n].friction, s.rules[n].restitution) }
+    (0.5 * (s.colliders[i].friction + s.colliders[k].friction), 0.5 * (s.colliders[i].restitution + s.colliders[k].restitution))
 }
 
 /// Return each overlapping collider, even when multiple hits share a body.
-pub fn World.overlap_colliders(w: World, center: Vector, shape: QueryShape, filter: Filter) -> Option<Vec<Collider>> needs { Solver } {
-    let n = query(w, center, shape, Vector {}, filter, 1)
-    if n < 0 { return .None }
-    let hits = Vec.with_capacity<Collider>(n.to_u64())
-    for i in 0u32..n.to_u32() {
-        hits.push(Collider { body: Body { id: Solver.hit(w.id, i, 0) }, token: Solver.token(w.id, i, 1) })
-    }
-    .Some(move hits)
+pub fn World.overlap_colliders(w: World, center: Vector, shape: QueryShape, filter: Filter) -> Option<Vec<Collider>> {
+    w.look({ s =>
+        let .Some(rows) = s.overlap(center, shape, filter) else { return .None }
+        .Some(rows.map({ i => s.handle(i) }))
+    })
 }
 
 pub fn Collider.owner(collider: Collider) -> Body { collider.body }
 
+@derive(Copy)
 pub struct ContactMotion {
     pub contact: Contact
     pub first_velocity: Vector
@@ -101,7 +140,7 @@ pub struct ContactMotion {
 
 /// Current rigid velocities at each contact point from the last step.
 /// Positive separation speed means moving apart. Excludes conveyor policy.
-pub fn World.contact_motion(w:World,a:Collider,b:Collider) -> Option<Vec<ContactMotion>> needs { Solver } {
+pub fn World.contact_motion(w:World,a:Collider,b:Collider) -> Option<Vec<ContactMotion>> {
     try {
         let points = w.contacts(a,b).get()?
         let rows = Vec.with_capacity<ContactMotion>(points.len())
@@ -116,42 +155,57 @@ pub fn World.contact_motion(w:World,a:Collider,b:Collider) -> Option<Vec<Contact
             let speed = x*n.x+y*n.y+z*n.z
             let slip = Vector { x:x-speed*n.x,y:y-speed*n.y,z:z-speed*n.z }
             if !std.f32.is_finite(speed) || !finite_sample(slip) { return .None }
-            rows.push(ContactMotion { contact:c.clone(),first_velocity:left,second_velocity:right,separation_speed:speed,slip })
+            rows.push(ContactMotion { contact:c,first_velocity:left,second_velocity:right,separation_speed:speed,slip })
         }
         .Some(move rows)
     } catch { std.NotFound {} => .None }
 }
 
-/// Sum of normal impulse magnitudes in the cached active contact pair.
-/// Includes warm-start history and excludes friction. Never infer force by dividing by dt.
-/// Zero for valid colliders without active solver contact.
-pub fn World.cached_normal_impulse(w:World,a:Collider,b:Collider) -> Option<f32> needs { Solver } {
-    let value = Solver.normal_impulse(w.id,a.body.id,a.token,b.body.id,b.token)
-    if !std.f32.is_finite(value) { return .None }
-    .Some(value)
+/// Sum of the normal impulses between two colliders over the last internal
+/// step, without friction. Zero for valid colliders that do not touch.
+pub fn World.cached_normal_impulse(w: World, a: Collider, b: Collider) -> Option<f32> {
+    w.look({ s =>
+        let .Some(i) = s.collider_row(a) else { return .None }
+        let .Some(k) = s.collider_row(b) else { return .None }
+        let sum: f32 = 0.0
+        s.touch(i, k, { _p, impulse => sum += impulse })
+        .Some(sum)
+    })
 }
 
 /// The individual collider contribution in kilograms, excluding body-level extra mass.
-pub fn World.collider_mass(w:World,c:Collider) -> Option<f32> needs { Solver } {
-    let value = std.f32.from_bits(Solver.child_mass(w.id,c.body.id,c.token))
-    if !std.f32.is_finite(value) { return .None }
-    .Some(value)
+pub fn World.collider_mass(w: World, c: Collider) -> Option<f32> {
+    w.look({ s => match s.collider_row(c) { .Some(i) => .Some(s.colliders[i].mass().mass), .None => .None } })
 }
 
 /// Change one dynamic collider in place, retaining body pose and COM/angular velocities.
-pub fn World.set_collider_mass(w:World,c:Collider,mass:Mass) -> bool needs { Solver } {
-    let amount = match mass { .Density { value } => value, .Kilograms { value } => value }
-    let fixed = match mass { .Density { .. } => 0u32, .Kilograms { .. } => 1u32 }
-    Solver.set_child_mass(w.id,c.body.id,c.token,amount,fixed)!=0
+pub fn World.set_collider_mass(w: World, c: Collider, mass: Mass) -> bool {
+    let (amount, fixed) = amount_of(mass)
+    w.edit({ mut s =>
+        let .Some(i) = s.collider_row(c) else { return false }
+        let .Some(at) = s.dynamic_row(c.body) else { return false }
+        if !is_amount(amount) { return false }
+        s.colliders[i].amount = amount
+        s.colliders[i].fixed = fixed
+        s.weigh(at)
+        s.wake(at)
+        true
+    })
 }
 
 /// Consume collider mass settings once and freeze their combined tensor as
 /// body extra mass. Subsequent collider edits leave that contribution fixed.
 /// Requires a dynamic body with no existing extra mass setting.
-pub fn World.bake_inertia(w: World, body: Body) -> bool needs { Solver } {
-    Solver.bake_inertia(w.id, body.id) != 0
+pub fn World.bake_inertia(w: World, body: Body) -> bool {
+    w.edit({ mut s =>
+        let .Some(at) = s.dynamic_row(body) else { return false }
+        if s.bodies[at].extra is .Some(_) { return false }
+        let masses = s.collider_masses(at)
+        s.freeze_mass(at, masses[..], .KeepVelocity)
+    })
 }
 
+@derive(Copy, Eq)
 pub enum RebakePolicy { KeepVelocity, KeepMomentum }
 
 @derive(Copy)
@@ -159,28 +213,75 @@ pub struct MassEntry {
     priv collider: Collider
     priv revision: u64
     priv amount: f32
-    priv fixed: u32
+    priv fixed: bool
 }
 
 /// Bind an application-authored contribution to one current collider revision.
-pub fn World.mass_entry(w:World,c:Collider,mass:Mass) -> Option<MassEntry> needs { Solver } {
-    let revision = Solver.mass_revision(w.id,c.body.id,c.token)
-    if revision==0 { return .None }
-    let amount = match mass { .Density { value } => value, .Kilograms { value } => value }
-    let fixed = match mass { .Density { .. } => 0u32, .Kilograms { .. } => 1u32 }
-    if !(amount>=0.000001 && amount<=1000000.0) && !(fixed==0 && amount==0.0) { return .None }
-    .Some(MassEntry { collider:c,revision,amount,fixed })
+pub fn World.mass_entry(w: World, c: Collider, mass: Mass) -> Option<MassEntry> {
+    let (amount, fixed) = amount_of(mass)
+    if !is_amount(amount) && (fixed || amount != 0.0) { return .None }
+    w.look({ s => match s.collider_row(c) { .Some(i) => .Some(MassEntry { collider: c, revision: s.colliders[i].revision, amount, fixed }), .None => .None } })
 }
 
 /// Replace positive body extra mass on an otherwise massless dynamic assembly.
 /// Supply every collider in collider_at order. Failure leaves the body unchanged.
-pub fn World.rebake_inertia(w:World,b:Body,recipe:[MassEntry],policy:RebakePolicy) -> bool needs { Solver } {
-    if recipe.len()==0 || recipe.len()>4096 { return false }
-    for i in 0u64..recipe.len() {
-        let e = recipe[i]
-        let c = e.collider
-        if Solver.mass_entry(w.id,c.body.id,i.to_u32(),c.token,e.revision,e.amount,e.fixed)==0 { return false }
+pub fn World.rebake_inertia(w: World, b: Body, recipe: [MassEntry], policy: RebakePolicy) -> bool {
+    w.edit({ mut s =>
+        let .Some(at) = s.dynamic_row(b) else { return false }
+        let .Some(extra) = s.bodies[at].extra else { return false }
+        if !(extra.mass > 0.0) || recipe.len() != s.bodies[at].colliders.len() { return false }
+        let masses: Vec<bbox3d.MassData> = Vec.with_capacity<bbox3d.MassData>(recipe.len())
+        for k in 0..recipe.len() {
+            let e = recipe[k]
+            let .Some(i) = s.collider_row(e.collider) else { return false }
+            if e.collider.token != s.bodies[at].colliders[k] || e.revision != s.colliders[i].revision || s.colliders[i].mass().mass != 0.0 { return false }
+            let m = ColliderRow { amount: e.amount, fixed: e.fixed, ..s.colliders[i].clone() }.mass()
+            if m.mass > 0.0 { masses.push(m) }
+        }
+        s.freeze_mass(at, masses[..], policy)
+    })
+}
+
+/// Makes some masses the only mass of a body, whatever its colliders become. One that has no inertia about some axis cannot be used.
+fn Sim.freeze_mass(mut s: Sim, at: u64, masses: [bbox3d.MassData], policy: RebakePolicy) -> bool {
+    if masses.len() == 0 { return false }
+    let new = sum_mass(masses)
+    if !(new.mass > 0.0) || !new.center.is_valid() || !is_solid(new.inertia) { return false }
+    let old = s.body_mass(at)
+    let id = s.bodies[at].engine
+    let q = s.pose(at).q
+    let .Ok((v, turn)) = try { (s.engine.body_linear_velocity(id)?, s.engine.body_angular_velocity(id)?) } else { return false }
+    if policy == .KeepMomentum {
+        // About the origin of the body, which stays where it is.
+        let p = q.inv_rotate(v).scale(old.mass)
+        let spin = old.inertia.mul_vec(q.inv_rotate(turn)).add(old.center.sub(new.center).cross(p))
+        v = q.rotate(p.scale(1.0 / new.mass))
+        turn = q.rotate(new.inertia.invert().mul_vec(spin))
+        if !finite_position(vector(v)) || !finite_position(vector(turn)) { return false }
     }
-    let momentum = match policy { .KeepVelocity => 0u32, .KeepMomentum => 1u32 }
-    Solver.rebake(w.id,b.id,recipe.len().to_u32(),momentum)!=0
+    for token in s.bodies[at].colliders.clone() {
+        let .Some(i) = s.token_place(token) else { continue }
+        s.colliders[i].amount = 0.0
+        s.colliders[i].fixed = false
+    }
+    s.bodies[at].extra = .Some(new)
+    s.wake(at)
+    s.weigh(at)
+    if policy == .KeepMomentum {
+        let _ = try {
+            s.engine.set_linear_velocity(id, v)?
+            s.engine.set_angular_velocity(id, turn)?
+        }
+    }
+    true
+}
+
+/// Whether an inertia can be turned around, and gives a tensor that is right to 0.5 percent.
+priv fn is_solid(i: bbox3d.Matrix3) -> bool {
+    let (principal, _) = principal_axes(i)
+    if !(principal.x > 0.0) || !(principal.y > 0.0) || !(principal.z > 0.0) { return false }
+    let one = i.mul(i.invert())
+    let rest = [one.cx.sub(bbox3d.Vec3.AXIS_X), one.cy.sub(bbox3d.Vec3.AXIS_Y), one.cz.sub(bbox3d.Vec3.AXIS_Z)]
+    for v in rest { if !(v.abs().max_element() <= 0.005) { return false } }
+    true
 }

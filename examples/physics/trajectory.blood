@@ -1,6 +1,6 @@
 namespace drop_demo
 
-priv fn trajectory(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn trajectory(w: physics.World) -> bool fails { std.NotFound } {
     let wall = w.add(physics.Description {
         motion: .PositionKinematic, position: physics.Vector { x: -0.5 }
         shape: .Box { half: physics.Vector { x: 0.01, y: 2.0, z: 2.0 } }

@@ -1,10 +1,10 @@
-// Paired CPU timing with the same compiled WASM modules, clip and body setup.
+// Paired CPU timing with the same compiled WASM module, clip and body setup.
 // Usage: node paired.mjs PROJECT NEW_REPORT.json
 import {readFileSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
-import {bridge,reader,modes,crossings} from "./solver.mjs";
+import {modes,save} from "./world.mjs";
 
 const root = process.argv[2], output = process.argv[3];
 const build = JSON.parse(readFileSync(join(root,"build.json")));
@@ -14,17 +14,14 @@ function read(name) {
   assert.equal(hash(data),build.sha256[name],name);
   return data;
 }
-assert.equal(hash(readFileSync(new URL("solver.mjs",import.meta.url))),build.sha256["solver.mjs"]);
+assert.equal(hash(readFileSync(new URL("world.mjs",import.meta.url))),build.sha256["world.mjs"]);
 const mesh = read("knight.glb");
 const appModule = new WebAssembly.Module(read("app.wasm"));
-const physicsModule = new WebAssembly.Module(read("solver.wasm"));
 const n = 50, nj = 41, np = n*nj, nv = 3716, ticks = 1200, warmup = 120;
 const now = () => performance.now();
 
 function client(mode) {
-  const solver = new WebAssembly.Instance(physicsModule).exports;
-  const host = bridge(solver);
-  const app = new WebAssembly.Instance(appModule,{env:host.env}).exports;
+  const app = new WebAssembly.Instance(appModule).exports;
   app.__wasm_call_ctors?.();
   const blocks = [];
   function alloc(size) {
@@ -34,7 +31,7 @@ function client(mode) {
     return p;
   }
   const bytes = (p,len) => Buffer.from(app.memory.buffer,p,len);
-  const size = app.crowd_size(), state = alloc(size), travel = alloc(16*n);
+  const size = app.crowd_size(), state = alloc(size), travel = alloc(4*n);
   const source = alloc(mesh.length), bind = alloc(nv*48), poses = alloc(120*nj*48);
   const indices = alloc(65536*4), counts = alloc(16), view = alloc(112);
   const vertices = alloc(64), joints = alloc(np*48);
@@ -42,22 +39,19 @@ function client(mode) {
   assert.equal(app.crowd_open(state,n),1);
   bytes(source,mesh.length).set(mesh);
   assert.equal(app.rig_textured(source,mesh.length,50,bind,nv,poses,120*nj,indices,65536,counts,4,.8),1);
-  assert.equal(app.crowd_read(state,n,0,travel,n,2),0);
-  const sample = reader(host,app,state,travel,mode);
   const rows = [];
   return {
     rows,
-    save: () => host.save(app,state),
+    save: () => save(app,state),
     travel: () => bytes(travel,n*4),
     roots: () => bytes(state,size),
     palette: () => bytes(joints,np*48),
     step(tick) {
-      const blood = app.crowd_allocs(), rust = solver.crowd_requests();
-      host.reset();
+      const allocs = app.crowd_allocs();
       const t = now();
       const advanced = app.crowd_advance(state,n);
       const t1 = now();
-      const sampled = sample(tick);
+      const sampled = app.crowd_read(state,n,tick,travel,n,mode);
       const t2 = now();
       const pose = app.rig_batch(bind,nv,poses,120*nj,vertices,4,view,1,joints,np,
         Math.floor(tick*2.5)%120,n,2560,1440,.24,1,1,0);
@@ -65,10 +59,9 @@ function client(mode) {
       const t3 = now();
       assert.ok(advanced && sampled && pose && placed);
       assert.equal(bytes(view,112).readUInt32LE(100),n);
-      assert.equal(host.calls,crossings[mode]);
       if (tick >= warmup) rows.push({step_us:(t1-t)*1000, read_us:(t2-t1)*1000,
-        pose_us:(t3-t2)*1000, simulation_us:(t3-t)*1000, solver_calls:host.calls,
-        blood_allocs:Number(app.crowd_allocs()-blood), rust_requests:solver.crowd_requests()-rust});
+        pose_us:(t3-t2)*1000, simulation_us:(t3-t)*1000,
+        blood_allocs:Number(app.crowd_allocs()-allocs)});
     },
     close() {
       assert.equal(app.crowd_close(state,n),1);

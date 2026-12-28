@@ -50,7 +50,7 @@ fn Panel.close(mut p: Panel, d: bgpu.Device) needs { bgpu.Gpu } {
 }
 
 /// Steps the scene, draws one image and submits it. `ids` is the storage of the scene.
-fn Panel.draw(mut p: Panel, d: bgpu.Device, output: bgpu.TextureView, mut ids: [u32], look: Look) needs { bgpu.Gpu, std.Log, physics.Solver } fails { Failed } {
+fn Panel.draw(mut p: Panel, d: bgpu.Device, output: bgpu.TextureView, mut ids: [u32], look: Look) needs { bgpu.Gpu, std.Log } fails { Failed } {
     let (width, height) = (output.texture().width(), output.texture().height())
     let nothing: [f32; 4] = [0.0; 4]
     let pass = [gfx.DrawPass { camera: gfx.Camera { right: nothing, up: nothing, forward: nothing, eye: nothing }, clear: nothing, illumination: nothing }]

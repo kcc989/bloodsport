@@ -10,8 +10,7 @@ you scrub them or play at 60 frames per second.
 ## Build, test and capture in one command
 
 On Linux x86-64, install Git, curl, tar, unzip, shasum, coreutils, Clang
-and LLD 19, the Vulkan loader, Chromium, Rust with the
-`wasm32-unknown-unknown` target and Python with Pillow and Playwright.
+and LLD 19, the Vulkan loader, Chromium and Python with Pillow and Playwright.
 See [tested versions and installation commands](../../docs/VALIDATION.md#reproduce-the-manual-suite).
 Glider needs neither SDL nor Node. From the checkout root, choose a new
 directory outside the repository and run
@@ -24,8 +23,7 @@ The launcher installs the pinned Blood compiler and bgpu under
 `.tools/` on first use if absent. Set `WGPU_HOME` to reuse an existing
 Linux bgpu build. Set `CHROMIUM` if Chromium lives outside
 `/usr/bin/chromium`. Without an explicit Vulkan driver selection the
-launcher uses Chromium's SwiftShader ICD when present. Cargo fetches the
-locked Rapier dependencies on first use.
+launcher uses Chromium's SwiftShader ICD when present.
 
 The launcher builds both targets, tests the rules, runs the installed
 checker, then closes the temporary browser and server. Compare the four
@@ -50,7 +48,7 @@ export WGPU_HOME=${WGPU_HOME:-"$PWD/.tools/bgpu-v0.1.4"}
 ## Build an external application
 
 Use the [Linux host prerequisites](../../docs/VALIDATION.md#reproduce-the-manual-suite)
-including the Rust WASM target and the pinned bgpu prefix.
+including the pinned bgpu prefix.
 From the repository root run the following in one shell.
 
 ```sh
@@ -71,8 +69,7 @@ suitable for the machine. The native path renders offscreen.
 
 The build selects physics, animation and graphics with the triangle
 adapter. Animation pulls in Bloodshot. Glider also declares Bloodshot
-directly for its bone and pose types. It checks both app manifests, builds the locked solver
-from the installed Rust sources and returns a standalone project with
+directly for its bone and pose types. It checks both app manifests and returns a standalone project with
 `libtrace.so`, `trace.h`, `capture`, `sdk/sdk.lock.json` and the web bundle.
 Only serve the web subdirectory. The project is for trusted local evaluation.
 Original SDK distribution terms remain undecided.
@@ -114,8 +111,8 @@ Relaunch. Inspect `report.json` for the SDK revision, build hashes, adapters
 and maximum channel error. The revision identifies the SDK only. Keep your
 own changes to `app/` under version control.
 
-`rebuild.py` verifies the SDK checksums and rebuilds the locked Rust
-solver and both Blood targets. It uses the installed package selection.
+`rebuild.py` verifies the SDK checksums and rebuilds
+both Blood targets. It uses the installed package selection.
 For new dependencies, return to the installer with the revised application
 and a new destination. The WASM build uses `app/package.web` in a temporary copy of the
 workspace. Your native manifest stays in place.
@@ -125,7 +122,7 @@ workspace. Your native manifest stays in place.
 Reuse the archive to build a graphics-only application. After the one-command
 install use `work="$project"` for this step, as its archive is stored directly
 beside the installed app. This path uses no
-solver, Rust compilation, animation package or shared world.
+solver, animation package or shared world.
 
 ```sh
 python3 scripts/conformance/build.py scripts/conformance/minimal "$work/sweep" --archive "$work/kit.tar.gz"
@@ -138,7 +135,7 @@ independent application. The SDK has no dependency on either fixture.
 ## Recorded results
 
 The [Glider](evidence/glider.json) and [Sweep](evidence/sweep.json) reports
-used one SDK archive from commit `2f07a929291612c765923062d9ec8cb4821dfb0a`
+are from the previous solver, Rapier. They used one SDK archive from commit `2f07a929291612c765923062d9ec8cb4821dfb0a`
 and the application and harness sources in this example change. On Debian
 13 x86-64 with Blood 0.0.25, Rust 1.101.0, Clang 19, wgpu-native 29.0.1.1
 and Chromium 156.0.8078.79, the three trace digests matched across all

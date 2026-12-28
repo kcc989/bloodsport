@@ -90,7 +90,7 @@ def audit(page, lib):
             instance.exports.__wasm_call_ctors?.()
             return instance.exports
         }
-        const app = await load('motion', await load('solver'))
+        const app = await load('motion')
         const ptr = app.blood_alloc(size*4,16)
         window.rotation = scene => {
             const start = performance.now()

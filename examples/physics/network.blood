@@ -1,7 +1,7 @@
 namespace drop_demo
 
 // One collider per body and no slot reuse, so fixture tokens fit exactly in f32.
-priv fn stacks(w:physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn stacks(w:physics.World) -> bool fails { std.NotFound } {
     let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:6.0,y:-0.2 },
         shape:.Box { half:physics.Vector { x:6.0,y:0.2,z:1.0 } } }).get()?
     let cube = w.store_shape(.Box { half:physics.Vector { x:0.45,y:0.5,z:0.45 } }).get()?
@@ -23,101 +23,93 @@ priv fn stacks(w:physics.World) -> bool needs { physics.Solver } fails { std.Not
 }
 
 @export("network_open")
-pub fn network_open() -> u32 {
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
-            let ok = try { stacks(w)? } catch { _ => false }
-            if !ok { let _ = w.close()
-                return 0 }
-            w.host_token()
-        } catch { _ => 0u32 }
-    }
+pub fn network_open() -> u64 {
+    try {
+        let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
+        let ok = try { stacks(w)? } catch { _ => false }
+        if !ok { let _ = w.close()
+            return 0 }
+        w.host_token()
+    } catch { _ => 0u64 }
 }
 
 @export("network_close")
-pub fn network_close(id:u32) -> u32 {
-    provide { physics.Solver } {
-        try { if physics.World.from_host_token(id).get()?.close() { 1u32 } else { 0u32 } } catch { _ => 0u32 }
-    }
+pub fn network_close(id:u64) -> u32 {
+    try { if physics.World.from_host_token(id).get()?.close() { 1u32 } else { 0u32 } } catch { _ => 0u32 }
 }
 
 @export("network_dump")
-pub fn network_dump(id:u32,limit:u32,sensors:u32,focus:u32,mut out:[f32]) -> u32 {
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.from_host_token(id).get()?
-            let incident:Option<physics.Collider> = if focus==0 { .None } else { .Some(w.collider_at(w.body_at(focus-1).get()?,0).get()?) }
-            let g = w.contact_graph(physics.GraphQuery { limit,sensors:sensors!=0,incident }).get()?
-            let wire = w.debug_lines(if sensors==0 { 1u32 } else { 0xffffffffu32 },2048).get()?
-            let sensor_a = w.body_at(97).get()?
-            let sensor_b = w.body_at(98).get()?
-            let n = 4+14*g.edges.len()+5*wire.lines.len()
-            if n>out.len() || wire.truncated { return 0 }
-            out[0]=g.frame.to_f32()
-            out[1]=g.total.to_f32()
-            out[2]=g.edges.len().to_f32()
-            out[3]=wire.lines.len().to_f32()
-            let k = 4u64
-            for edge in g.edges {
-                let a = w.position(edge.left.owner()).get()?
-                let b = w.position(edge.right.owner()).get()?
-                out[k]=edge.key().low.to_f32()
-                out[k+1]=edge.key().high.to_f32()
-                out[k+2]=edge.points.to_f32()
-                out[k+3]=if edge.sensor { 1.0 } else { 0.0 }
-                out[k+4]=edge.cached_impulse
-                out[k+5]=a.x
-                out[k+6]=a.y
-                out[k+7]=b.x
-                out[k+8]=b.y
-                for j in 9u64..14u64 { out[k+j]=0.0 }
-                if !edge.sensor {
-                    let contacts = w.contacts(edge.left,edge.right).get()?
-                    if contacts.len()!=edge.points.to_u64() || contacts.len()==0
-                        || w.cached_normal_impulse(edge.left,edge.right).get()?!=edge.cached_impulse { return 0 }
-                    let p = contacts[0]
-                    out[k+9]=p.point.x
-                    out[k+10]=p.point.y
-                    out[k+11]=p.normal.x
-                    out[k+12]=p.normal.y
-                    out[k+13]=p.separation
-                }
-                k=k+14
+pub fn network_dump(id:u64,limit:u32,sensors:u32,focus:u32,mut out:[f32]) -> u32 {
+    try {
+        let w = physics.World.from_host_token(id).get()?
+        let incident:Option<physics.Collider> = if focus==0 { .None } else { .Some(w.collider_at(w.body_at(focus-1).get()?,0).get()?) }
+        let g = w.contact_graph(physics.GraphQuery { limit,sensors:sensors!=0,incident }).get()?
+        let wire = w.debug_lines(if sensors==0 { 1u32 } else { 0xffffffffu32 },2048).get()?
+        let sensor_a = w.body_at(97).get()?
+        let sensor_b = w.body_at(98).get()?
+        let n = 4+14*g.edges.len()+5*wire.lines.len()
+        if n>out.len() || wire.truncated { return 0 }
+        out[0]=g.frame.to_f32()
+        out[1]=g.total.to_f32()
+        out[2]=g.edges.len().to_f32()
+        out[3]=wire.lines.len().to_f32()
+        let k = 4u64
+        for edge in g.edges {
+            let a = w.position(edge.left.owner()).get()?
+            let b = w.position(edge.right.owner()).get()?
+            out[k]=edge.key().low.to_f32()
+            out[k+1]=edge.key().high.to_f32()
+            out[k+2]=edge.points.to_f32()
+            out[k+3]=if edge.sensor { 1.0 } else { 0.0 }
+            out[k+4]=edge.cached_impulse
+            out[k+5]=a.x
+            out[k+6]=a.y
+            out[k+7]=b.x
+            out[k+8]=b.y
+            for j in 9u64..14u64 { out[k+j]=0.0 }
+            if !edge.sensor {
+                let contacts = w.contacts(edge.left,edge.right).get()?
+                if contacts.len()!=edge.points.to_u64() || contacts.len()==0
+                    || w.cached_normal_impulse(edge.left,edge.right).get()?!=edge.cached_impulse { return 0 }
+                let p = contacts[0]
+                out[k+9]=p.point.x
+                out[k+10]=p.point.y
+                out[k+11]=p.normal.x
+                out[k+12]=p.normal.y
+                out[k+13]=p.separation
             }
-            for line in wire.lines {
-                out[k]=line.start.x
-                out[k+1]=line.start.y
-                out[k+2]=line.end.x
-                out[k+3]=line.end.y
-                out[k+4]=if line.body==sensor_a || line.body==sensor_b { 1.0 } else { 0.0 }
-                k=k+5
-            }
-            n.to_u32()
-        } catch { _ => 0u32 }
-    }
+            k=k+14
+        }
+        for line in wire.lines {
+            out[k]=line.start.x
+            out[k+1]=line.start.y
+            out[k+2]=line.end.x
+            out[k+3]=line.end.y
+            out[k+4]=if line.body==sensor_a || line.body==sensor_b { 1.0 } else { 0.0 }
+            k=k+5
+        }
+        n.to_u32()
+    } catch { _ => 0u32 }
 }
 
 @export("network_scan")
-pub fn network_scan(id:u32,mode:u32) -> u32 {
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.from_host_token(id).get()?
-            if mode==0 {
-                let bodies = Vec.with_capacity<physics.Body>(99)
-                for i in 0u32..99u32 { bodies.push(w.body_at(i).get()?) }
-                let total = 0u32
-                for i in 0u64..99u64 {
-                    for j in (i+1)..99u64 { if w.pair(bodies[i],bodies[j])!=.Separate { total=total+1 } }
-                }
-                return total
+pub fn network_scan(id:u64,mode:u32) -> u32 {
+    try {
+        let w = physics.World.from_host_token(id).get()?
+        if mode==0 {
+            let bodies = Vec.with_capacity<physics.Body>(99)
+            for i in 0u32..99u32 { bodies.push(w.body_at(i).get()?) }
+            let total = 0u32
+            for i in 0u64..99u64 {
+                for j in (i+1)..99u64 { if w.pair(bodies[i],bodies[j])!=.Separate { total=total+1 } }
             }
-            let q = if mode==1 { physics.GraphQuery {} } else {
-                if mode==2 { physics.GraphQuery { limit:16 } } else {
-                    physics.GraphQuery { incident:.Some(w.collider_at(w.body_at(13).get()?,0).get()?) }
-                }
+            return total
+        }
+        let q = if mode==1 { physics.GraphQuery {} } else {
+            if mode==2 { physics.GraphQuery { limit:16 } } else {
+                physics.GraphQuery { incident:.Some(w.collider_at(w.body_at(13).get()?,0).get()?) }
             }
-            w.contact_graph(q).get()?.total
-        } catch { _ => 0u32 }
-    }
+        }
+        w.contact_graph(q).get()?.total
+    } catch { _ => 0u32 }
 }

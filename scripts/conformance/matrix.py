@@ -15,7 +15,7 @@ fixtures = {
     "sweep": (here / "minimal", {"gfx"}),
     "edges": (here / "edges", {"gfx", "input"}),
     "mobile": (here / "mobile", {"bs_math", "bs_scene", "gfx"}),
-    "glider": (root / "examples/glider", {"animation", "bloodshot", "physics", "gfx"}),
+    "glider": (root / "examples/glider", {"animation", "bloodshot", "physics", "bbox3d", "gfx"}),
 }
 
 
@@ -48,8 +48,8 @@ def verify(folder, digest, revision):
                 or lock["archive_sha256"] != digest or report["archive"] != digest
                 or report["app"] != name):
             raise ValueError(f"{name}: mixed source revisions or archive digests")
-        if (set(lock["packages"]) != expected or set(lock["hosts"]) != expected & {"gfx", "physics"}
-                or any(p["caps"] or p["allow_ffi"] != (k == "physics")
+        if (set(lock["packages"]) != expected or set(lock["hosts"]) != expected & {"gfx"}
+                or any(p["allow_ffi"] or p["caps"] != (["Scheduler"] if k in ("physics", "bbox3d") else [])
                        for k, p in lock["packages"].items())):
             raise ValueError(f"{name}: dependency or grant mismatch")
         adapter = "indexed" if name == "mobile" else "triangle"
@@ -104,7 +104,6 @@ def main(folder):
     summary = verify(folder, digest, revision)
     summary["platform"] = dict(system=platform.system(), architecture=platform.machine(),
                                blood=subprocess.check_output(["blood", "--version"], text=True).strip(),
-                               rust=subprocess.check_output(["rustc", "-V"], text=True).strip(),
                                bgpu=(Path(os.environ["WGPU_HOME"]) / "bgpu-revision").read_text().strip())
     summary["elapsed_seconds"] = round(time.monotonic()-start, 1)
     output = json.dumps(summary, indent=2)

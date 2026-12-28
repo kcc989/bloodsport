@@ -22,7 +22,10 @@
     "Contact rules for two shapes: friction, restitution, a moving surface, and a side that is not solid",
     "A second filter for each shape: two that touch and do not push have events and go through each other",
     "World.create_compound_parts puts the children of a compound on a body that moves",
-    "A character that walks, climbs steps and slopes, stays on the ground and pushes bodies"
+    "A character that walks, climbs steps and slopes, stays on the ground and pushes bodies",
+    "Round shapes go over the joints between hulls without a hop or a stop, and do not sink when they roll",
+    "Friction acts at the right arm on bodies that turn, and the bias of stiff joints has a limit",
+    "World.joint_impulses, CharacterHit.applied and rays that meet triangles from both sides"
   ],
   "tests": "blood test packages/bbox3d"
 }

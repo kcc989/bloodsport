@@ -44,10 +44,8 @@ def environment(app):
     elif app.spec.get("subphases"):
         tools.append("ar")
     solver_tools = None
-    if app.config.get("solver"):
-        tools.extend(["cargo", "rustc"])
-        if "kit" in app.config:
-            solver_tools = json.loads((app.build / "solver-build.json").read_bytes())["tools"]
+    if app.config.get("solver") and "kit" in app.config:
+        solver_tools = json.loads((app.build / "solver-build.json").read_bytes())["tools"]
     return dict(backend=app.backend, os=platform.system(), arch=platform.machine(), solver_tools=solver_tools,
                 python=platform.python_version(), driver=app.info["driver_sha256"],
                 tools=[diagnose.tool(tool)[1] for tool in tools])

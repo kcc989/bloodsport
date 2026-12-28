@@ -654,9 +654,7 @@ It exports both targets using the installed project's own build script.
 The commands below use the checkout-based layout.
 
 Use Python 3.10+, Blood 0.0.25, Clang and wasm-ld (tested with LLVM 19).
-For physics also install Cargo, Rust and the wasm32-unknown-unknown standard
-library, e.g. with `rustup target add wasm32-unknown-unknown`. Cargo needs
-registry access on first use unless the locked crates are cached.
+Physics is Blood code and needs nothing more.
 
 ```sh
 cli=tools/cli/bloodsport
@@ -675,15 +673,14 @@ loopback URL in a WebGPU browser and move the pointer or press Space in
 the physics scene. Ctrl-C stops the server. Set `--port 8080` to pin the
 port. Only the built site is served. Everything under `web/` is public.
 `doctor` reports tool probes as JSON and exits nonzero for missing tools.
-It cannot predict linker compatibility, crate availability or GPU support.
+It cannot predict linker compatibility or GPU support.
 `test` runs native Blood tests and builds the Linux library. The optional
 `python3 tools/cli/test_portable.py` additionally needs Pillow, Playwright
 and Chromium (`CHROMIUM` overrides /usr/bin/chromium). It generates both
 apps outside the checkout and checks actual canvas pixels with SwiftShader.
 
 Web exports include the Bloodshot MIT shader, source revision and notices.
-The physics project ships the locked Rapier 0.22.0 bridge, its source
-audit and dependency metadata. Review third-party license obligations
+The physics project ships the source of the solver, bbox3d, with its license. Review third-party license obligations
 before redistribution. Native exports are Linux shared libraries and C
 headers for your host. Plain and observable projects export an executable
 instead. Output directories must be new.
@@ -705,13 +702,10 @@ header for C callers. Keep the browser event object and buffer lifetime in
 the host. Blood receives the value and decides its effect on drawing.
 No CLI registration executes shell commands.
 
-The physics starter uses `solver:true`. Its host instantiates `solver.wasm`
-first and passes the exports as `env` to `scene.wasm`. The application
-explicitly grants `physics.Solver` inside `app/scene.blood`, owns IDs and
-steps, and closes the world. Extend the locked bridge under `solver/src`
-and matching declarations in `packages/physics` together. Keep package
-dependencies and exported symbols in sync in `app/package.blood` (web)
-and `app/package.native` (Linux). The latter omits WASM linker flags.
+The physics starter has the same form. Its application owns IDs and steps in
+`app/scene.blood` and closes the world. The solver is part of `scene.wasm` and
+of the Linux library. Keep package dependencies in sync in `app/package.blood`
+(web) and `app/package.native` (Linux). The latter omits WASM linker flags.
 
 ## Reload tuning and content between commands
 
@@ -794,8 +788,8 @@ fetches its own content URL. Changes take effect on R, including the first
 load of a customized value. Reload attempts are serialized.
 
 The host checks the content and snapshot IDs before replacing state. Graphics
-copies the current pointer. Physics saves and restores a Rapier checkpoint
-(version 0x00160001), rebinds the moving body and compares position and
+copies the current pointer. Physics saves and restores a physics checkpoint,
+rebinds the moving body and compares position and
 linear velocity before closing the old world. Input state and accumulated
 time stay in the host. A rejected edit keeps the old state and scale.
 Inspect the canvas attributes `data-content` (successful generation) and
@@ -1021,15 +1015,15 @@ tick and timing scopes. Browser step and blocking PNG readback use browser
 milliseconds. Native encoder setup and blocking submission/readback use
 monotonic host nanoseconds. These are individual samples and imply no FPS.
 
-Recorded on Chromium SwiftShader and native CPU llvmpipe:
+Recorded on Chromium SwiftShader. The native side of the pointer case is CPU
+llvmpipe, that of the launch case is SwiftShader:
 
 | Evidence | Tick | Draw records | Strict RGBA result |
 | --- | ---: | --- | --- |
 | [Pointer](evidence/pixels/graphics/manifest.json) | 1 | Identical | All 256000 pixels match |
-| [Launch](evidence/pixels/physics/manifest.json) | 77 | Identical | [22 changed pixels](evidence/pixels/physics/diff.png) out of 126720, maximum channel delta 1 |
+| [Launch](evidence/pixels/physics/manifest.json) | 77 | Identical | All 126720 pixels match |
 
-The launch mismatch returns nonzero even though the same application
-assertion fired. Reproduce either saved frame using the corresponding
+Reproduce either saved frame using the corresponding
 `evidence/pixels/NAME` as the bundle with the registered ranges from
 `test_reproduce.py`. Run `python3 tools/cli/test_failure_pixels.py` to check
 reduction, the bounded profile, deliberate color drift and PNG tampering.
@@ -1052,7 +1046,7 @@ served web files. Use regular relative files under the project, including
 `workspace.blood`. Hidden paths, symlinks, traversal, more than 4096 files
 and projects above 128 MiB are rejected. The CLI stages checks, tests,
 runs, builds, replay, benchmarks, fuzz, exploration and reproduction this
-way on request. Cargo builds into a fresh target directory. Relative command
+way on request. Relative command
 arguments like `--record` still refer to the caller's directory.
 The staging directory is removed when the command exits. To change web
 content from the original folder while running, use a regular project run.
@@ -1075,15 +1069,13 @@ unzip -q "$tmp/case.zip" -d "$tmp/extracted"
 
 The exporter takes a reduced assertion directory, never a project tree.
 It regenerates a clean graphics or physics application from public
-[revision 16c04f9](https://github.com/kcc989/bloodsport/commit/16c04f98d551095fa9af5cfc69864a1cd1570388)
+[revision 9888ac4](https://github.com/kcc989/bloodsport/commit/9888ac422b4dbda4ac0d40f7b9204e48ddc333d5)
 using Git objects already in the checkout. A shallow clone must contain
 that revision. A separate native build must reproduce the same observations
 and assertion before the CLI writes a ZIP. The extracted runner verifies
 SHA-256 digests and stages only its declared files for another fresh build.
 It requires no Bloodsport checkout, browser or GPU on the receiving machine.
-Use Linux x86-64, Python 3.10+, Blood 0.0.25 and Clang. Physics also needs
-Cargo and the locked dependency cache or registry access. Set
-`CARGO_NET_OFFLINE=true` to enforce a cache-only build.
+Use Linux x86-64, Python 3.10+, Blood 0.0.25 and Clang.
 
 The archive includes reference sources, a Python runner, notices, reduced
 pointer and keyboard commands, numeric scale edits, assertion bounds and
@@ -1110,15 +1102,9 @@ All other assertion and observation checks still apply. The CLI retains
 strict `pixel_match` and reports `raster_accepted` separately. The rendered
 diff and measurements always show every changed pixel.
 
-At launch tick 77, replaying the same record using native wgpu with
-[SwiftShader](evidence/pixels/physics/swift.json) matched Chromium
-SwiftShader byte for byte. Switching only the native Vulkan implementation
-to [llvmpipe](evidence/pixels/physics/llvm.json) yielded 22 changes in
-126720 pixels. Eleven occurred away from contrast edges. Both accepted
-the explicit bounded mode (budget 31). Only SwiftShader passed exact mode.
-The driver choice affected this result. This experiment does not isolate
-which interpolation or conversion stage rounded differently or establish
-a hardware tolerance. To repeat on Linux set `VK_DRIVER_FILES` to the
+The recorded launch frame at tick 77 matched Chromium SwiftShader byte for byte
+with native SwiftShader. An earlier run with native llvmpipe changed 22 of 126720
+pixels by one level. Only bounded mode accepts that. To repeat on Linux set `VK_DRIVER_FILES` to the
 chosen Vulkan ICD manifest before each native replay. Chromium's bundled
 SwiftShader may need `BS_ALLOW_NONCOMPLIANT=1` for this test.
 

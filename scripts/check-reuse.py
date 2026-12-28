@@ -54,8 +54,4 @@ for path in sorted(records):
     require(path in tracked and (root / path).is_file(), f"Missing record {path}")
     if path.endswith("/reuse.json"):
         verify_pins(json.loads((root / path).read_text()), path)
-for lock_name in ("backends/physics-rapier/Cargo.lock",):
-    checksum = hashlib.sha256((root / lock_name).read_bytes()).hexdigest()
-    require(checksum in (root / "docs/DEPENDENCIES.md").read_text(),
-            f"Regenerate docs/DEPENDENCIES.md for {lock_name} with scripts/licenses.py")
 print(f"Verified reuse records for {len(indexed)} directories")

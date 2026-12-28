@@ -39,7 +39,7 @@ async function load(name,env={}){
   instance.exports.__wasm_call_ctors?.()
   return instance.exports
 }
-const app=await load('motion',await load('solver')),ptr=app.blood_alloc(7682*4,16)
+const app=await load('motion'),ptr=app.blood_alloc(7682*4,16)
 function trace(hz,mass,mode=0){
   const n=64*hz+(mode?2:0)
   if(!ptr||app.recovery_trace(hz,mass,mode,ptr,n)!==4*hz)throw Error('Pose trace rejected')

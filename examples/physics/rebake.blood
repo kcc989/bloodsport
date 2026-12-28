@@ -1,6 +1,6 @@
 namespace drop_demo
 
-priv fn resize(w:physics.World,mode:u32,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn resize(w:physics.World,mode:u32,mut rows:[f32]) -> u32 fails { std.NotFound } {
     let cube = physics.Vector { x:0.5,y:0.5,z:0.5 }
     let body = w.add(physics.Description { motion:.Dynamic,shape:.Box { half:cube.clone() } }).get()?
     let primary = w.collider_at(body,0).get()?
@@ -57,11 +57,9 @@ priv fn resize(w:physics.World,mode:u32,mut rows:[f32]) -> u32 needs { physics.S
 @export("rebake_trial")
 pub fn rebake_trial(mode:u32,mut rows:[f32]) -> u32 {
     if mode>1 || rows.len()!=68 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let code = try { resize(w,mode,mut rows)? } catch { _ => 12u32 }
-            if w.close() { code } else { 13u32 }
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let code = try { resize(w,mode,mut rows)? } catch { _ => 12u32 }
+        if w.close() { code } else { 13u32 }
+    } catch { _ => 0u32 }
 }

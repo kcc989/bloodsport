@@ -1,4 +1,4 @@
-"""Run a paired benchmark with fresh external projects, including real native Rapier."""
+"""Run a paired benchmark with fresh external projects, including the real native engine."""
 import json
 from pathlib import Path
 import statistics

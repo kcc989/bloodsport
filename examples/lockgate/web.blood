@@ -46,7 +46,7 @@ priv fn checkpoint(mut p:Pump,pcm:[f32],tick:u64) -> bool needs {Player} {
 /// Keep the solver and paths live across JSPI suspensions. Returning zero
 /// from a checkpoint drops the staged results and closes both via defer.
 @export("lockgate_batch")
-pub fn batch(count:u32,stride:u32,mut budget:[u32],mut stats:[f32]) -> bool needs {physics.Solver,Player} {
+pub fn batch(count:u32,stride:u32,mut budget:[u32],mut stats:[f32]) -> bool needs { Player } {
     let opts:Vec<u32> = []
     let out:Vec<u32> = []
     perform(count,stride,mut budget,opts,mut out,mut stats)
@@ -55,12 +55,12 @@ pub fn batch(count:u32,stride:u32,mut budget:[u32],mut stats:[f32]) -> bool need
 priv fn elapsed_us(p:Pump) -> u64 needs {Player} {Player.elapsed().to_u64()}
 
 @export("lockgate_timed")
-pub fn timed(count:u32,mut budget:[u32],options:[u32],mut output:[u32],mut stats:[f32]) -> bool needs {physics.Solver,Player} {
+pub fn timed(count:u32,mut budget:[u32],options:[u32],mut output:[u32],mut stats:[f32]) -> bool needs { Player } {
     if output.len()!=1000 || options.len()<5 {return false}
     perform(count,1,mut budget,options,mut output,mut stats)
 }
 
-priv fn perform(count:u32,stride:u32,mut budget:[u32],options:[u32],mut output:[u32],mut stats:[f32]) -> bool needs {physics.Solver,Player} {
+priv fn perform(count:u32,stride:u32,mut budget:[u32],options:[u32],mut output:[u32],mut stats:[f32]) -> bool needs { Player } {
     if stats.len()!=18 || budget.len()!=2 || stride>1000 {return false}
     let stage=Vec.filled(18,0.0f32)
     let pump=Pump {stride:stride.to_u64(),target:budget[0],stable:budget[1],counters:Vec.filled(3,0u32)}

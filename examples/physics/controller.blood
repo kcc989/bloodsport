@@ -1,6 +1,6 @@
 namespace drop_demo
 
-priv fn controller(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn controller(w: physics.World) -> bool fails { std.NotFound } {
     let shape = physics.Capsule { radius: 0.4, half_segment: 0.6 }
     let platform = w.add(physics.Description {
         motion: .Kinematic, position: physics.Vector { y: -0.5 }

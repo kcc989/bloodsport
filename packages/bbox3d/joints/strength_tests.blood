@@ -42,3 +42,41 @@ test "a chain holds together while it swings, also with a ball of forty times th
     assert worst < 0.1
     assert mean < 0.005
 }
+
+/// The highest speed in a chain of three bars that a strong spring in the first hinge swings to and fro against a post, over eight seconds.
+priv fn swung_bars(hertz: f32) -> f32 fails { WorldError } {
+    let w = World.new(WorldDef {})?
+    let before = w.create_body(BodyDef {})?
+    let post = w.create_body(BodyDef { position: Pos.new(1.2, -2.4, 0.0) })?
+    let _ = w.create_hull(post, ShapeDef {}, Hull.from_box(0.1, 0.6, 0.5))?
+    let bars: Vec<BodyId> = []
+    let joints: Vec<JointId> = []
+    for i in 0..3u64 {
+        let bar = w.create_body(BodyDef { body_type: .Dynamic, position: Pos.new(0.0, -0.5 - i.to_f32(), 0.0), enable_sleep: false })?
+        let _ = w.create_hull(bar, ShapeDef { density: 52.0 }, Hull.from_box(0.07, 0.49, 0.07))?
+        let first = i == 0
+        joints.push(w.create_revolute_joint(RevoluteJointDef {
+            base: JointDef {
+                body_a: before, body_b: bar, local_frame_a: Transform { p: Vec3.new(0.0, if first { 0.0 } else { -0.5 }, 0.0), q: Quat.IDENTITY },
+                local_frame_b: Transform { p: Vec3.new(0.0, 0.5, 0.0), q: Quat.IDENTITY },
+            },
+            enable_spring: true, hertz: if first { 5.5 } else { 3.9 }, damping_ratio: 0.7, max_spring_torque: if first { 80.0 } else { 18.0 },
+            enable_limit: true, lower_angle: if first { -0.7 } else { -0.55 }, upper_angle: if first { 0.7 } else { 0.55 },
+        })?)
+        bars.push(bar)
+        before = bar
+    }
+    let fastest = 0.0f32
+    for second in 0..8u64 {
+        w.set_revolute_target_angle(joints[0], if second % 2 == 0 { -1.0 } else { 1.0 })?
+        for _ in 0..hertz.to_u64() {
+            w.step(1.0 / hertz, 4)?
+            for bar in bars { fastest = max_f32(fastest, w.body_linear_velocity(bar)?.length()) }
+        }
+    }
+    fastest
+}
+
+test "stiff hinges give no energy to bars that swing and hit" {
+    for hertz in [30.0f32, 60.0, 90.0] { assert swung_bars(hertz)? < 15.0 }
+}

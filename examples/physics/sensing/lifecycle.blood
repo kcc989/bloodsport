@@ -2,7 +2,7 @@ namespace scan_demo
 
 // Host conformance fixture. Start with four parallel overlapping sensors.
 // Force every key into one bucket, then reuse the gate after each failure.
-priv fn exercise(w:physics.World) -> bool needs { physics.Solver } fails { std.NotFound,sensing.ScanError } {
+priv fn exercise(w:physics.World) -> bool fails { std.NotFound,sensing.ScanError } {
     let gate = sensing.open_indexed<u32>(w,bs_action.Window { start:0,duration:5 },3,same_bucket).get()?
     let targets:Vec<sensing.Target> = []
     let v = physics.Vector { x:8.0 }
@@ -39,8 +39,6 @@ priv fn exercise(w:physics.World) -> bool needs { physics.Solver } fails { std.N
 @export("gate_check")
 pub fn gate_check() -> u32 {
     let id = field_open(4,2)
-    provide { physics.Solver } {
-        let ok = try { exercise(physics.World.from_host_token(id).get()?)? } catch { _ => false }
-        if field_close(id)==1 && ok { 1u32 } else { 0u32 }
-    }
+    let ok = try { exercise(physics.World.from_host_token(id).get()?)? } catch { _ => false }
+    if field_close(id)==1 && ok { 1u32 } else { 0u32 }
 }

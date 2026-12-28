@@ -41,7 +41,7 @@ def browser(page,path):
             instance.exports.__wasm_call_ctors?.()
             return instance.exports
         }
-        const app=await load('drop',await load('solver'))
+        const app=await load('drop')
         const p=app.blood_alloc(512,16), q=app.blood_alloc(2172,16)
         if(!p||!q) throw Error('allocation')
         if(app.recipe_write(p,512)!==raw.length) throw Error('writer')
@@ -73,7 +73,7 @@ if __name__=='__main__':
             host=pw.chromium.launch(executable_path=os.getenv('CHROMIUM'))
             page=host.new_page()
             page.route('http://kit.test/',lambda r:r.fulfill(body='<html></html>',content_type='text/html'))
-            for name in ['drop.wasm','solver.wasm']:
+            for name in ['drop.wasm']:
                 page.route('http://kit.test/'+name,lambda r:r.fulfill(
                     body=path.with_name(r.request.url.split('/')[-1]).read_bytes(),content_type='application/wasm'))
             page.goto('http://kit.test/')

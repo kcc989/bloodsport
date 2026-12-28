@@ -31,7 +31,7 @@ pub fn scene_valid(data: [u8]) -> u32 {
     } catch { std.NotFound {} => 0u32 }
 }
 
-priv fn table_samples(w: physics.World, tilt: f32, mut out: [f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn table_samples(w: physics.World, tilt: f32, mut out: [f32]) -> u32 fails { std.NotFound } {
     let table = w.body_at(0).get()?
     if !w.set_target(table, physics.Vector {}, physics.Rotation { x: 0.0, y: 0.0, z: tilt, w: 1.0 }) { return 0 }
     for i in 0u64..120u64 {
@@ -54,16 +54,14 @@ priv fn table_samples(w: physics.World, tilt: f32, mut out: [f32]) -> u32 needs 
 @export("table_run")
 pub fn table_run(tilt: f32, mut out: [f32]) -> u32 {
     if out.len() < 960 || !(std.f32.abs(tilt) <= 0.12) { return 0 }
-    provide { physics.Solver } {
-        try {
-            let data = table_scene().encode().get()?
-            let scene = physics.Scene.decode(data).get()?
-            let w = scene.instantiate().get()?
-            let n = try { table_samples(w, tilt, mut out)? } catch { std.NotFound {} => 0u32 }
-            if !w.close() { return 0 }
-            n
-        } catch { std.NotFound {} => 0u32 }
-    }
+    try {
+        let data = table_scene().encode().get()?
+        let scene = physics.Scene.decode(data).get()?
+        let w = scene.instantiate().get()?
+        let n = try { table_samples(w, tilt, mut out)? } catch { std.NotFound {} => 0u32 }
+        if !w.close() { return 0 }
+        n
+    } catch { std.NotFound {} => 0u32 }
 }
 
 // An application-defined octahedron uses a conservative unit-box sensor.
@@ -73,7 +71,7 @@ priv fn in_octahedron(point: physics.Vector, row: physics.SpatialSample) -> bool
     std.f32.abs(point.x-p.x) + std.f32.abs(point.y-p.y) + std.f32.abs(point.z-p.z) <= 1.0
 }
 
-priv fn custom_query(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn custom_query(w: physics.World) -> bool fails { std.NotFound } {
     let proxy = w.add(physics.Description {
         motion: .Fixed, sensor: true, membership: 8
         shape: .Box { half: physics.Vector { x: 1.0, y: 1.0, z: 1.0 } }

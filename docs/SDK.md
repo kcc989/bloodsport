@@ -6,7 +6,7 @@ and two graphics builds.
 
 Start with Linux x86-64 and [bootstrap Blood](../README.md). For a
 source-only install, run the following in a fresh checkout. No GPU, SDL,
-Rust or npm download is needed for this path.
+npm download is needed for this path.
 
 ```sh
 export PATH="$PWD/.tools/blood:$PATH"
@@ -38,12 +38,12 @@ install use the [package matrix](#select-packages).
 | --- | --- | --- |
 | Learn one API without graphics | Run the platform client above, then [select a package](#select-packages) | Blood, Python and Linux build tools |
 | Check imported textures and ambient occlusion | [Materials](QUICKSTART.md#imported-materials) | Clang 19, bgpu, Chromium, NumPy, Playwright and Pillow |
-| Compare a native and web app after a rule change | [Glider](../examples/glider) | Rust with WASM, bgpu and Chromium |
-| Test a graphics-only project | [Sweep](../examples/glider#compare-a-second-application) | Same graphics tools, no Rust |
-| Explore a physics-only app | [CLI starter](../tools/cli#portable-application-starters) | Rust with WASM and a browser |
+| Compare a native and web app after a rule change | [Glider](../examples/glider) | bgpu and Chromium |
+| Test a graphics-only project | [Sweep](../examples/glider#compare-a-second-application) | Same graphics tools |
+| Explore a physics-only app | [CLI starter](../tools/cli#portable-application-starters) | A browser |
 | Build a lit, animated character with a physical jump and sound | [Afterglow](../scripts/conformance/studio) | Glider prerequisites plus NumPy |
-| Compare clip changes and planted boots | [Footwork](../scripts/conformance/steps) | Rust with WASM, bgpu, NumPy and Chromium |
-| Play a route with sound | [Relay](../scripts/conformance/relay) | Rust with WASM, Node and Chromium |
+| Compare clip changes and planted boots | [Footwork](../scripts/conformance/steps) | bgpu, NumPy and Chromium |
+| Play a route with sound | [Relay](../scripts/conformance/relay) | Node and Chromium |
 
 The [platform matrix](VALIDATION.md#platform-compatibility) links to the
 tested versions and identifies what each check exercises. These local
@@ -143,7 +143,7 @@ This adds `physics` and `bs_action` to the installation. Selecting
 `physics` alone omits both the helper and action package. The
 [scanner test](../scripts/conformance/sensing.sh) uses the installed
 sources to run the existing native and Chromium example. It needs the
-[Linux Rust and browser dependencies](VALIDATION.md#reproduce-the-manual-suite).
+[Linux and browser dependencies](VALIDATION.md#reproduce-the-manual-suite).
 With Blood on PATH and `CHROMIUM` set to your Chromium executable, run
 `scripts/conformance/sensing.sh "$(mktemp -d)/scanner"`.
 
@@ -257,8 +257,8 @@ and compare two independent applications from one archive. The
 [indexed conformance example](../scripts/conformance/README.md#indexed-draw-lists-and-recovery)
 tests recreating the device with a retained transform hierarchy packet.
 
-Add `--with-hosts` at pack time for texture cooking, graphics, Web Audio, SDL2 or
-Rapier. This produces a format 2 source archive. It requires explicit package selection on install.
+Add `--with-hosts` at pack time for texture cooking, graphics, Web Audio or
+SDL2. This produces a format 2 source archive. It requires explicit package selection on install.
 
 ```sh
 external=$(mktemp -d)
@@ -288,23 +288,18 @@ New graphics kits include the [command adapters](../scripts/conformance/README.m
 and the WebGPU lit renderer with its WGSL shader. The [Crossing benchmark](../scripts/conformance/crowd)
 adds `assets` to the selection above and loads a CC0 animated mesh. The
 benchmark, character, compiler and application rules stay outside the kit.
-Older format 2 kits retain their original adapter sets. Check the locked
-paths before using a new host API. The `physics`, `nav_web`,
+Older format 2 kits retain their original adapter sets. Kits from before bbox3d,
+with Rapier as a host, do not install with this version. Check the locked
+paths before using a new host API. The `nav_web`,
 `platform_web`, `platform_native` and `audio_sdl` packages
-require an explicit `allow_ffi: true` on their dependency. See the
+require an explicit `allow_ffi: true` on their dependency. `physics` needs `caps: [.Scheduler]` and no FFI. See the
 [Pilot application](../scripts/conformance/pilot/README.md) for a minimal
 pair of native and browser manifests. For a nested physics package, follow
 the [motion consumer](../examples/physics/character/package.blood) for
-relative source paths and transitive FFI grants.
+relative source paths and transitive grants.
 
-Build the solver from `sdk/backends/physics-rapier/Cargo.toml` using
-`cargo build --locked --release` in that directory. Copy
-`target/release/libbloodsport_rapier.a` under `sdk/packages/physics/native/`
-for Linux. For browsers add `--target wasm32-unknown-unknown` and import
-the resulting solver WASM exports into the application's `env` namespace.
-Each module owns separate memory. The source archive bundles neither
-Rust crates nor bgpu sources. The host zip, compiler, system
-libraries and browser remain [external prerequisites](VALIDATION.md).
+The source archive does not contain bgpu sources. The host zip, compiler,
+system libraries and browser remain [external prerequisites](VALIDATION.md).
 
 ## Use installed SDL sources
 
@@ -370,13 +365,13 @@ requires the helper world, a particular application or a loop.
 | [animation](../packages/animation) | `sample_locals`, `pack_palette`, `reach` | Also uses `bloodshot`. Supply pose storage and time. |
 | [bloodsport.audio](../packages/audio) | `mix_region`, `Ring.new` | Register `vendor/blood/pkg/audio` as `audio` and grant `.Fs` per manifest. Output devices are separate. |
 | [headless](../backends/headless) | `poll`, `poll_recorded` | Replay caller-supplied events with `platform` and `input`. No SDL dependency. |
-| [bbox3d](../packages/bbox3d) | `World.new`, `World.step`, `World.cast_ray` | Physics engine in Blood. Grant `.Scheduler`. No Rust and no host library. |
+| [bbox3d](../packages/bbox3d) | `World.new`, `World.step`, `World.cast_ray` | Physics engine in Blood. Grant `.Scheduler`. No host library. |
 | [platform_native](../backends/platform-native) | `create`, `poll_any`, `close` | SDL2 development files, `platform` and `input`. Includes native window, file and export sources. |
 | [audio_sdl](../backends/audio-sdl) | `open`, `Device.submit`, `Device.close` | Linux SDL2 output. Select `bloodsport.audio` separately for the mixer. |
 | [bloodsport.nav](../packages/nav) | `bake`, `Mesh.plan`, `avoid` | Navigation in Blood for native and browser. Also uses `bnav`. No host library. |
 | [nav_web](../backends/nav-web) | `bs_web_nav_restore`, `bs_web_nav_query` | Navigation for a page without Blood code. A Blood game uses `bloodsport.nav` in the browser too. |
 | [platform_web](../backends/platform-web) | `attach`, `Kind` | Browser events. Includes `platform` and `input`. Selecting those two alone omits the web adapter. |
-| [physics](../packages/physics) | `move_capsule`, `attach_spring`, `attach_rope`, `checkpoint`, `restore` | Rapier solver. Try the [standalone constraint checks](../scripts/conformance/README.md#physics-without-a-renderer) or `examples/physics/verify.sh` for native use. |
+| [physics](../packages/physics) | `move_capsule`, `attach_spring`, `attach_rope`, `checkpoint`, `restore` | Physics for games on bbox3d. Grant `.Scheduler`. Try the [standalone constraint checks](../scripts/conformance/README.md#physics-without-a-renderer) or `examples/physics/verify.sh` for native use. |
 | [character](../packages/physics/character) | `advance`, `axis_velocity`, `turn` | Select `character` in a host kit. Only physics is pulled in. [Run the installed tests](INTEGRATION.md#nested-package-boundaries). |
 | [physical_pose](../packages/physics/rig) | `bind`, `Rig.targets` | Body to skeleton mapping with `physics`, `animation` and `bloodshot`. No controller, asset loader or renderer required. |
 | [sensing](../packages/physics/sensing) | `open_indexed`, `scan` | Requires physics and the optional action window. Include both hosts and extras when packing. |

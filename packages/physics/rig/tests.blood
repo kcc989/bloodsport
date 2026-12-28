@@ -13,63 +13,59 @@ priv fn test_asset() -> bloodshot.SkinAsset {
 }
 
 test "offset and model rotations round trip with an unbound parent and child" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let body = w.add(physics.Description { motion:.PositionKinematic,shape:.Ball { radius:0.1 } }).get()?
-        let asset = test_asset()
-        let offset = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,1.0),
-            rotation:bloodshot.RigidQuat { y:0.70710677,w:0.70710677 } }
-        let b = Binding { node:0,body,offset }
-        let rig = bind(asset,[b]).get()?
-        let model = animation.LocalPose { translation:bloodshot.v3(3.0,2.0,1.0),
-            rotation:bloodshot.RigidQuat { z:0.70710677,w:0.70710677 } }
-        let local = animation.LocalPose { translation:bloodshot.v3(0.0,1.0,0.0),
-            rotation:bloodshot.RigidQuat { x:0.70710677,w:0.70710677 } }
-        let parent = animation.LocalPose { translation:bloodshot.v3(1.0,0.0,0.0) }
-        let locals = [local,parent,parent]
-        let target = rig.targets(model,locals).get()?
-        let p = target[0].pose
-        assert (p.position.x-3.0).abs()<0.00001 && (p.position.y-3.0).abs()<0.00001 && (p.position.z-1.0).abs()<0.00001
-        assert w.set_target(body,p.position,p.rotation) && w.step(0.1,1)
-        let out = rig.locals(w,model,[parent,parent,parent]).get()?
-        assert out[0].translation.sub(local.translation).length()<0.00001
-        assert (out[0].rotation.x.abs()-0.70710677).abs()<0.00001
-        assert out[1].translation.x==1.0 && out[2].translation.x==1.0
-        let world = [bloodshot.Transform3D {};3]
-        let palette = [bloodshot.Transform3D {};2]
-        animation.pose_skin(asset,out,mut world,mut palette)?
-        assert palette[0].origin.sub(bloodshot.v3(2.0,1.0,0.0)).length()<0.00001
-        assert w.remove(body) && rig.locals(w,model,locals) is .None
-        assert w.close()
-    }
+    let w = physics.World.create(physics.Vector {}).get()?
+    let body = w.add(physics.Description { motion:.PositionKinematic,shape:.Ball { radius:0.1 } }).get()?
+    let asset = test_asset()
+    let offset = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,1.0),
+        rotation:bloodshot.RigidQuat { y:0.70710677,w:0.70710677 } }
+    let b = Binding { node:0,body,offset }
+    let rig = bind(asset,[b]).get()?
+    let model = animation.LocalPose { translation:bloodshot.v3(3.0,2.0,1.0),
+        rotation:bloodshot.RigidQuat { z:0.70710677,w:0.70710677 } }
+    let local = animation.LocalPose { translation:bloodshot.v3(0.0,1.0,0.0),
+        rotation:bloodshot.RigidQuat { x:0.70710677,w:0.70710677 } }
+    let parent = animation.LocalPose { translation:bloodshot.v3(1.0,0.0,0.0) }
+    let locals = [local,parent,parent]
+    let target = rig.targets(model,locals).get()?
+    let p = target[0].pose
+    assert (p.position.x-3.0).abs()<0.00001 && (p.position.y-3.0).abs()<0.00001 && (p.position.z-1.0).abs()<0.00001
+    assert w.set_target(body,p.position,p.rotation) && w.step(0.1,1)
+    let out = rig.locals(w,model,[parent,parent,parent]).get()?
+    assert out[0].translation.sub(local.translation).length()<0.00001
+    assert (out[0].rotation.x.abs()-0.70710677).abs()<0.00001
+    assert out[1].translation.x==1.0 && out[2].translation.x==1.0
+    let world = [bloodshot.Transform3D {};3]
+    let palette = [bloodshot.Transform3D {};2]
+    animation.pose_skin(asset,out,mut world,mut palette)?
+    assert palette[0].origin.sub(bloodshot.v3(2.0,1.0,0.0)).length()<0.00001
+    assert w.remove(body) && rig.locals(w,model,locals) is .None
+    assert w.close()
 }
 
 test "reject ambiguous mapping, nonrigid poses, invalid topology and malformed input" {
-    provide { physics.Solver } {
-        let w = physics.World.create(physics.Vector {}).get()?
-        let a = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
-        let b = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
-        let asset = test_asset()
-        let id = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
-        let first = Binding { body:a,node:0,offset:id }
-        assert bind(asset,[first,Binding { body:b,node:0,offset:id }]) is .None
-        assert bind(asset,[first,Binding { body:a,node:1,offset:id }]) is .None
-        assert bind(asset,[Binding { body:a,node:3,offset:id }]) is .None
-        let rig = bind(asset,[first]).get()?
-        assert rig.targets(id,[id,id]) is .None
-        let bad = id
-        bad.scale.y=2.0
-        assert rig.targets(id,[id,bad,id]) is .None && rig.locals(w,id,[bad,id,id]) is .None
-        bad=id
-        bad.rotation.w=0.0
-        assert rig.targets(bad,[id,id,id]) is .None
-        asset.order[0]=0
-        assert bind(asset,[first]) is .None
-        asset.order[0]=1
-        asset.nodes[0].matrix=true
-        assert bind(asset,[first]) is .None
-        assert w.close()
-    }
+    let w = physics.World.create(physics.Vector {}).get()?
+    let a = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
+    let b = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
+    let asset = test_asset()
+    let id = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
+    let first = Binding { body:a,node:0,offset:id }
+    assert bind(asset,[first,Binding { body:b,node:0,offset:id }]) is .None
+    assert bind(asset,[first,Binding { body:a,node:1,offset:id }]) is .None
+    assert bind(asset,[Binding { body:a,node:3,offset:id }]) is .None
+    let rig = bind(asset,[first]).get()?
+    assert rig.targets(id,[id,id]) is .None
+    let bad = id
+    bad.scale.y=2.0
+    assert rig.targets(id,[id,bad,id]) is .None && rig.locals(w,id,[bad,id,id]) is .None
+    bad=id
+    bad.rotation.w=0.0
+    assert rig.targets(bad,[id,id,id]) is .None
+    asset.order[0]=0
+    assert bind(asset,[first]) is .None
+    asset.order[0]=1
+    asset.nodes[0].matrix=true
+    assert bind(asset,[first]) is .None
+    assert w.close()
 }
 
 test "world twist includes center offset and ignores quaternion signs" {

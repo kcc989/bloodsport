@@ -3,7 +3,7 @@ namespace workshop
 priv struct Arm { drive:physics.Joint, upper:physics.Body, lower:physics.Body }
 
 // Two one-metre links beside the travel lane. Anchors use body-local metres.
-priv fn arm(w:physics.World) -> Arm needs { physics.Solver } fails { std.NotFound } {
+priv fn arm(w:physics.World) -> Arm fails { std.NotFound } {
     let parent=w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.05 },
         position:physics.Vector { y:3.0,z:2.0 } }).get()?
     let links=Vec.with_capacity<physics.Body>(2)
@@ -27,7 +27,7 @@ priv fn arm(w:physics.World) -> Arm needs { physics.Solver } fails { std.NotFoun
 }
 
 // Only the barrier streams. The ground and the arm keep their identities.
-priv fn barrier(w:physics.World) -> physics.Body needs { physics.Solver } fails { std.NotFound } {
+priv fn barrier(w:physics.World) -> physics.Body fails { std.NotFound } {
     let shape=w.store_shape(.Box { half:physics.Vector { x:0.10,y:1.0,z:0.75 } }).get()?
     defer { let _=w.release_shape(shape) }
     let bodies=w.publish_instances(physics.InstanceTemplate { motion:.Fixed,shape },
@@ -35,7 +35,7 @@ priv fn barrier(w:physics.World) -> physics.Body needs { physics.Solver } fails 
     bodies[0]
 }
 
-priv fn simulate(w:physics.World,brake:f32,stream:bool,turn:f32,mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn simulate(w:physics.World,brake:f32,stream:bool,turn:f32,mut rows:[f32]) -> bool fails { std.NotFound } {
     let _=w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:-0.25 },
         shape:.Box { half:physics.Vector { x:16.0,y:0.25,z:4.0 } } }).get()?
     let rig=arm(w)?
@@ -93,7 +93,7 @@ priv fn simulate(w:physics.World,brake:f32,stream:bool,turn:f32,mut rows:[f32]) 
 }
 
 // Rotate a local (0,-0.5,0) anchor by the solver quaternion.
-priv fn endpoint(w:physics.World,body:physics.Body) -> physics.Vector needs { physics.Solver } fails { std.NotFound } {
+priv fn endpoint(w:physics.World,body:physics.Body) -> physics.Vector fails { std.NotFound } {
     let pose=w.capture(body).get()?
     let q=pose.rotation
     physics.Vector { x:pose.position.x-q.x*q.y+q.z*q.w,y:pose.position.y-0.5+q.x*q.x+q.z*q.z }
@@ -108,9 +108,7 @@ pub fn replay(brake:f32,stream:u32,mut rows:[f32]) -> u32 {
 @export("workshop_lab")
 pub fn lab(brake:f32,stream:u32,turn:f32,mut rows:[f32]) -> u32 {
     if rows.len()!=1200 && rows.len()!=3120 { return 0 }
-    provide { physics.Solver } {
-        let .Some(w)=physics.World.create(physics.Vector { y:-9.81 }) else { return 0 }
-        let ok=try { simulate(w,brake,stream==1,turn,mut rows)? } catch { _ => false }
-        if w.close() && ok { 240u32 } else { 0u32 }
-    }
+    let .Some(w)=physics.World.create(physics.Vector { y:-9.81 }) else { return 0 }
+    let ok=try { simulate(w,brake,stream==1,turn,mut rows)? } catch { _ => false }
+    if w.close() && ok { 240u32 } else { 0u32 }
 }

@@ -38,8 +38,8 @@ python3 scripts/check-platform.py
 examples/nav-web/run.sh
 examples/physics/verify.sh --web
 python3 examples/physics/browser_test.py
-CARGO_TARGET_DIR="$PWD/backends/physics-rapier/target" python3 tools/cli/test_portable.py
-CARGO_TARGET_DIR="$PWD/backends/physics-rapier/target" examples/interactive-platform/build.sh
+python3 tools/cli/test_portable.py
+examples/interactive-platform/build.sh
 node examples/interactive-platform/test.mjs
 python3 examples/interactive-platform/check_web.py
 examples/relay/build.sh

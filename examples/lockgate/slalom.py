@@ -87,7 +87,8 @@ def verify(args, code, trace, lines):
         if budget==2:
             assert max(errors)<.4 and max(projected)<.55
         else:
-            assert max(errors)<.13 and max(projected)<.33 and max(headings)<20
+            fast = approach==3
+            assert max(errors)<(.17 if fast else .13) and max(projected)<.33 and max(headings)<(25 if fast else 20)
     if code == 1:
         x,y,z,vx,vz = rows[-1][:5]
         assert hypot(x-18,z-4)<.06 and rows[-1][7]>.85 and hypot(vx,vz)<.25

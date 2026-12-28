@@ -1,44 +1,53 @@
 namespace physics
 
-pub const BACKEND: str = "rapier3d/0.22.0+enhanced-determinism"
-pub const CHECKPOINT_VERSION: u32 = 0x00160001
+/// Changes when a save of one version of the engine cannot be read by another.
+pub const CHECKPOINT_VERSION: u32 = 1
 
-/// A reusable, thread-local copy of Rapier solver state. Release explicitly.
-pub struct Checkpoint {
-    priv id: u32
-    pub version: u32
+/// A world as it was, to go back to as often as needed. Release explicitly.
+@derive(Copy, Eq)
+pub struct Checkpoint { priv key: u64 }
+
+/// Of which world it is, so that the handles of that world can be found again.
+priv struct Saved { origin: u64, ids: u32, data: Vec<u8> }
+
+pub fn World.checkpoint(w: World) -> Option<Checkpoint> {
+    let saved = w.look({ s =>
+        match s.encode() { .Some(data) => .Some(Saved { origin: s.key, ids: s.next_id, data: move data }), .None => .None }
+    })
+    let .Some(it) = saved else { return .None }
+    match std.hot.try_box_new<Saved>(move it) { .Ok(key) => .Some(Checkpoint { key }), .Err(_) => .None }
 }
 
-pub fn World.checkpoint(w: World) -> Option<Checkpoint> needs { Solver } {
-    let key = Solver.save(w.id, CHECKPOINT_VERSION)
-    if key == 0 { return .None }
-    .Some(Checkpoint { id: key, version: CHECKPOINT_VERSION })
-}
+pub fn Checkpoint.release(save: Checkpoint) -> bool { std.hot.try_box_drop<Saved>(save.key) }
 
-pub fn Checkpoint.release(save: Checkpoint) -> bool needs { Solver } {
-    Solver.release(save.id) != 0
-}
-
-pub fn Checkpoint.restore(save: Checkpoint) -> Option<World> needs { Solver } {
-    let key = Solver.restore(save.id, save.version)
-    if key == 0 { return .None }
-    .Some(World { id: key })
+pub fn Checkpoint.restore(save: Checkpoint) -> Option<World> {
+    let sim = std.hot.try_with_box<Saved, Option<Sim>>(save.key, { saved =>
+        match try { decode_sim(saved.data[..])? } {
+            .Ok(s) => {
+                s.origin = saved.origin
+                s.origin_ids = saved.ids
+                .Some(move s)
+            }
+            .Err(_) => .None
+        }
+    }) ?? Option<Sim>.None
+    match sim { .Some(s) => keep_world(move s), .None => .None }
 }
 
 /// Map a body from the source world into a fresh restoration.
-pub fn World.restored_body(w: World, old: Body) -> Option<Body> needs { Solver } {
-    let key = Solver.rebind(w.id, old.id)
-    if key == 0 { return .None }
-    .Some(Body { id: key })
+pub fn World.restored_body(w: World, old: Body) -> Option<Body> {
+    w.look({ s => if s.knows(old.world, old.id) && s.body_place(old.id) is .Some(_) { .Some(s.body_handle(old.id)) } else { .None } })
 }
 
-pub fn World.restored_joint(w: World, old: Joint) -> Option<Joint> needs { Solver } {
-    let key = Solver.rebind(w.id, old.id)
-    if key == 0 { return .None }
-    .Some(Joint { id: key })
+pub fn World.restored_joint(w: World, old: Joint) -> Option<Joint> {
+    w.look({ s => if s.knows(old.world, old.id) && s.joint_place(old.id) is .Some(_) { .Some(Joint { world: s.key, id: old.id }) } else { .None } })
 }
+
+/// Whether something was in the world that this one was restored from when it was saved.
+fn Sim.knows(s: Sim, world: u64, id: u32) -> bool { s.origin != 0 && world == s.origin && id < s.origin_ids }
 
 /// Pair this portable state with the application's original Description.
+@derive(Copy)
 pub struct BodyState {
     pub position: Vector
     pub rotation: Rotation
@@ -46,7 +55,7 @@ pub struct BodyState {
     pub angular: Vector
 }
 
-pub fn World.capture(w: World, body: Body) -> Option<BodyState> needs { Solver } {
+pub fn World.capture(w: World, body: Body) -> Option<BodyState> {
     try {
         .Some(BodyState {
             position: w.position(body).get()?
@@ -57,23 +66,32 @@ pub fn World.capture(w: World, body: Body) -> Option<BodyState> needs { Solver }
     } catch { std.NotFound {} => .None }
 }
 
-pub fn World.set_state(w: World, body: Body, state: BodyState) -> bool needs { Solver } {
-    let p = state.position
-    let q = state.rotation
-    let v = state.linear
-    let r = state.angular
-    Solver.state(w.id, body.id, p.x, p.y, p.z, q.x, q.y, q.z, q.w, v.x, v.y, v.z, r.x, r.y, r.z) != 0
-}
+/// Put a body somewhere with its speeds. It forgets a target that it had.
+pub fn World.set_state(w: World, body: Body, state: BodyState) -> bool { w.edit({ mut s => s.set_state(body, state) }) }
 
-pub fn World.recreate(w: World, desc: Description, state: BodyState) -> Option<Body> needs { Solver } {
-    match w.add(desc) {
-        .None => .None
-        .Some(body) => {
-            if !w.set_state(body, state) {
-                let _ = w.remove(body)
-                return .None
-            }
-            .Some(body)
+fn Sim.set_state(mut s: Sim, body: Body, state: BodyState) -> bool {
+    let .Some(i) = s.body_row(body) else { return false }
+    let .Some(q) = unit_rotation(state.rotation) else { return false }
+    let (v, turn) = (vec3(state.linear), vec3(state.angular))
+    if !finite_position(state.position) || !finite_position(state.linear) || !finite_position(state.angular) { return false }
+    if s.bodies[i].motion == .Fixed && (v != bbox3d.Vec3.ZERO || turn != bbox3d.Vec3.ZERO) { return false }
+    let id = s.bodies[i].engine
+    s.bodies[i].target = .None
+    drop_id(mut s.aimed, body.id)
+    let done = try {
+        s.engine.set_transform(id, place(state.position), q)?
+        if s.bodies[i].motion != .Fixed {
+            s.engine.set_awake(id, true)?
+            s.engine.set_linear_velocity(id, v)?
+            s.engine.set_angular_velocity(id, turn)?
         }
     }
+    done.is_ok()
+}
+
+pub fn World.recreate(w: World, desc: Description, state: BodyState) -> Option<Body> {
+    let .Some(body) = w.add(desc) else { return .None }
+    if w.set_state(body, state) { return .Some(body) }
+    let _ = w.remove(body)
+    .None
 }

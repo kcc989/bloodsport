@@ -6,20 +6,19 @@ for capsule motion, a hinged arm and optional scene streaming.
 See the [coverage and gap matrix](COVERAGE.md) for fixtures and limits.
 
 Run `examples/physics/verify.sh --web` from the repository root. The script
-builds the locked Rapier archive, runs the native replay benchmark, stages a
-two-package Blood workspace, checks and tests it, runs the Linux consumer
+builds a Blood workspace with physics and [bbox3d](../bbox3d), checks and
+tests it, runs the native replay benchmark and the Linux consumer,
 and builds the same drop test for the browser. Omit `--web` for native only.
 
-Tested with Blood 0.0.25, Clang and LLD 19.1.7 on x86-64 Linux, Rust 1.90.0
-with the wasm32-unknown-unknown target, and Chromium 156.0.8078.79.
+Tested with Blood 0.0.25, Clang and LLD 19 on x86-64 Linux and Chromium.
+The engine is Blood too: no other toolchain and no foreign library.
 For the browser, serve the generated files locally with
-`python3 -m http.server 7314 --bind 127.0.0.1 --directory backends/physics-rapier/target/web`.
+`python3 -m http.server 7314 --bind 127.0.0.1 --directory target/physics/web`.
 Open http://127.0.0.1:7314/ and expect PASS and a center height near 0.499 m.
 Follow the tilt table link or visit /table.html. Move the slope slider to
 resimulate two seconds, replay the sampled poses or toggle the bounds overlay.
-Both builds must find the ball by ray and confirm its floor contact. Each
-WASM module owns its memory. Only scalar values cross between instances.
-The web example manifest enables linker imports only for the WASM build.
+Both builds must find the ball by ray and confirm its floor contact. The
+WASM module contains the engine and needs no imports from a solver.
 
 ### Query replay
 
@@ -86,7 +85,7 @@ The native build also stages a terminal host with the same Blood entry
 points. Run `python3 examples/physics/sandbox.py` for the pendulum, or
 pass a .bpsc path. Try `step 15`, `push 2 0.05 0 0`, `step 15`, `reset`,
 then `quit`. For the rig, pass
-`backends/physics-rapier/target/sandbox/mechanism.bpsc` and use
+`target/physics/sandbox/mechanism.bpsc` and use
 `inspect 1`, `motor 0 -1.2`, `step 30`, `inspect 0` and `off 0`. The terminal
 renders the projected line list after each change. The browser canvas uses the same
 `World.debug_vertices` stream, with no renderer dependency in physics.
@@ -96,7 +95,7 @@ colliders and 8192 visible segments. Zero-membership colliders do not
 appear in the debug stream. Graphs with no visible lines or excessive debug
 geometry cannot be displayed. Keep workload budgets for your target.
 Treat scene authors as trusted. `host_token()` and `World.from_host_token`
-bridge the host's u32 world handle on its creating thread. Tokens are
+bridge the host's u64 world handle on its creating thread. Tokens are
 process-local identifiers, grant no security isolation and can coincide
 across separate WASM instances. Never persist or exchange them. Close
 worlds explicitly when replacing a scene.
@@ -104,10 +103,10 @@ worlds explicitly when replacing a scene.
 ## Consumer contract
 
 Add this package and your application to a Blood workspace. Grant the physics
-dependency `allow_ffi` and provide `physics.Solver` as in
-[the independent consumer](../../examples/physics/main.blood). Native consumers
-need the generated `native/libbloodsport_rapier.a`. Keep world creation,
-queries, stepping and explicit close on one thread and solver instance.
+dependency `.Scheduler` as in
+[the independent consumer](../../examples/physics/package.blood), and add
+`packages/bbox3d` to the workspace. No FFI grant and no library is needed. Keep world creation,
+queries, stepping and explicit close on one thread.
 Handles are opaque and copyable. Closing frees the whole world and invalidates
 all copies. Identifiers are never reused within the instance. At exhaustion,
 creation fails. Invalid handles return None, false or Pair.Invalid.
@@ -122,8 +121,20 @@ membership through their masks. Pair reports the final narrow-phase state
 from stepping, so transient substep contacts may be missed. Sensors report
 overlap without response. Rays normalize direction, include sensors, apply
 the supplied membership filter and return the closest solid hit, including
-distance zero from inside. A miss or invalid ray returns None. The first spatial query
-after geometry changes or stepping rebuilds the shared Rapier query index.
+distance zero from inside. A miss or invalid ray returns None.
+
+## What to know about contacts
+
+- Contacts are for shapes that are up to 20 mm apart, so that fast bodies stop
+  at the surface. `pair` is `.Contact` for these too. Use the separation of the
+  points if you must know whether two shapes really touch.
+- Contacts, their points and separations are from the start of the last
+  internal step. A landing shows one step after the body arrived.
+- Meshes and height fields are solid from the front of their triangles only.
+  Bodies rest about 5 mm above them, because a rounded skin prevents that
+  they catch on inner edges.
+- A command that wakes a body wakes all bodies that touch it or are jointed
+  to it.
 
 ## Solver settings and activation
 
@@ -132,29 +143,18 @@ to read back the current values. Invalid updates return false atomically.
 
 | Parameter | Default | Accepted | Meaning |
 | --- | ---: | ---: | --- |
-| iterations | 4 | 1–64 | Rapier solver iterations |
-| pgs_iterations | 1 | 1–32 | Internal projected Gauss–Seidel iterations |
-| stabilization_iterations | 2 | 0–32 | Internal stabilization iterations |
-| extra_friction_iterations | 0 | 0–32 | Additional friction iterations |
-| max_ccd_substeps | 1 | 1–32 | Internal CCD subdivision cap for bodies with CCD enabled |
+| iterations | 4 | 1–64 | Solver sub-steps of each outer step |
+| pgs_iterations | 1 | 1–32 | No effect. Kept for old scenes |
+| stabilization_iterations | 2 | 0–32 | No effect. Kept for old scenes |
+| extra_friction_iterations | 0 | 0–32 | No effect. Kept for old scenes |
+| max_ccd_substeps | 1 | 1–32 | No effect. Kept for old scenes |
 
 `w.step(seconds, substeps)` divides the caller's duration into equal outer
 steps. The caller still chooses the schedule. Each outer step uses the
 current settings. The event substep field indexes these outer steps only.
 
-For a dynamic body, `w.set_extra_iterations(body, count)` requests 0–64
-additional solver iterations. Zero clears the request and is the default.
-Out-of-range counts and invalid, fixed or kinematic bodies return false.
-`w.extra_iterations(body)` returns the local request or None. Rapier 0.22
-adds the largest request in each active solver island to the world count.
-Contacts and joints can therefore extend the cost to other bodies. Rapier
-may also group small components. Readback alone cannot tell you the
-effective iteration count of a particular constraint.
-
-Set this between steps. It leaves sleeping bodies asleep. Call `w.wake(body)`
-if the application needs immediate participation. Solver checkpoints and
-trusted same-target saves retain the request. Portable scene descriptions
-only carry world settings, so reapply local overrides after instantiation.
+There are no iterations for a single body: `iterations` of the world is the
+only setting that changes the result.
 See [the tuning profiles](../../examples/physics/endurance/#solver-tuning)
 for a comparison using driven hinges and stacked loads.
 
@@ -192,7 +192,7 @@ for an optional three-call schedule and its tradeoffs.
 `activation`, `sleep`, `wake` and `set_auto_sleep` operate on dynamic bodies.
 Sleep zeros linear and angular velocity. Forces, impulses, motors and
 contacts can wake bodies. Changing automatic sleep wakes the body and
-selects Rapier's default thresholds or disables automatic sleep. Check
+permits or prevents automatic sleep. Check
 `activation(body)` for both flags. Fixed, kinematic and stale handles
 return None for this query and false for the operations.
 
@@ -213,8 +213,7 @@ let remaining = w.rope_info(j).get()?.slack
 let changed = w.set_rope_length(j,2.25)
 ```
 
-Rapier 0.22.0 `src/dynamics/joint/rope_joint.rs` limits the distance
-between two anchors using a coupled linear limit. The bodies can move
+The joint limits the distance between two anchors. The bodies can move
 closer freely. To start with slack, choose a maximum length greater than
 the initial anchor separation. No motor, rope mass, links, wrapping or
 collision geometry are added. Specify two distinct live bodies with at
@@ -273,17 +272,14 @@ let separation = w.coordinate(j).get()?
 let tuned = w.set_spring(j,physics.Spring { rest_length:3.0,stiffness:100.0,damping:10.0,maximum_force:4.0 })
 ```
 
-Rapier 0.22.0 `src/dynamics/joint/spring_joint.rs` supplies the
-force-based coupled linear motor. The force acts along the current line
+The joint is a force-based linear spring. The force acts along the current line
 between anchors in both compression and extension. A spring permits
 sideways travel and rotation. Start with distinct anchor positions.
 At coincidence the solver has no radial direction. Integration is
 implicit and adds numerical damping even with zero authored damping.
 
 - Supply two distinct live bodies. **The second must be dynamic**.
-  Put a fixed or kinematic support first. The pinned one-body solver
-  calls `GenericJoint::flip` with a nondynamic second body, which
-  negates the radial target position. The adapter rejects this order.
+  Put a fixed or kinematic support first.
 - Optional `left_anchor` and `right_anchor` are body-local positions
   in meters, defaulting to the two origins. Set `contacts:true` to allow
   mutual collision. Rest length (m), stiffness (N/m) and maximum force
@@ -296,8 +292,7 @@ implicit and adds numerical damping even with zero authored damping.
 - Use `spring_info` to read the two handles and current configuration.
   `joint_info` returns a Spring link for portable reconstruction with
   [BPSC 4](GRAPH.md#version-4-spring-and-rope-links).
-  Checkpoints and same-build solver saves retain the spring using existing
-  Rapier fields. Use `restored_joint` or `joint_at` in the new world.
+  Checkpoints and saves retain the spring. Use `restored_joint` or `joint_at` in the new world.
   Detaching or removing an endpoint invalidates the joint.
 
 The [oscillator](../../examples/physics/spring.blood) starts stretched
@@ -324,8 +319,8 @@ use iterative constraints and may have small errors. Use `clear_limits`
 to remove them. `set_motor` takes Off, Velocity (speed, positive gain) or
 Position (target, positive stiffness, nonnegative damping). Both active
 modes require a positive maximum torque in N·m or force in N. Speeds are
-rad/s or m/s and position targets use the coordinate units. Rapier's
-default acceleration-based motor model applies. Inputs must be finite
+rad/s or m/s and position targets use the coordinate units. Gains
+act on acceleration, not on force. Inputs must be finite
 and bounded by 1e6 in magnitude. Valid changes wake both endpoints.
 Fixed and spherical joints reject these single-axis operations.
 
@@ -347,7 +342,7 @@ recorded frames in the browser. The display clock never advances physics.
 ## Geometry and material
 
 - Use Ball, Box or CapsuleY (radius plus half the vertical segment). Convex
-  accepts 4–4096 local points and builds a solid hull with Parry. Compound
+  accepts 4–4096 local points and builds a solid hull. Compound
   accepts up to 1024 local balls, boxes, oriented boxes and capsules.
   OrientedBox and Capsule normalize a nonzero xyzw quaternion. Rotate
   the capsule from its local Y axis. Overlapping parts
@@ -385,8 +380,8 @@ collider, ordered by travel distance, body creation and collider token.
 `overlap` returns distinct bodies. `overlap_colliders` returns all hits.
 Transitions are per collider pair with left/right handles corresponding
 to first/second bodies. One body pair can generate multiple transitions.
-For matching bodies the event order uses collider tokens, then Rapier
-emission order. `pair` gives solid contact priority over sensor overlap.
+For matching bodies the event order uses collider tokens, then the
+order in which the engine found them. `pair` gives solid contact priority over sensor overlap.
 
 `w.contacts(left, right)` returns owned solver points grouped by manifold
 index, world-space positions, normals directed from left to right,
@@ -407,7 +402,7 @@ readback while the manifold remains from the last step.
 
 ## Reusing collider geometry
 
-`world.store_shape(shape)` builds one immutable Rapier shape and returns
+`world.store_shape(shape)` builds one immutable shape and returns
 a ShapeResource. Use `.Shared { resource }` in a Description or Attachment
 to share its allocation. Each collider keeps independent material, groups,
 sensor flag and pose. `local_bounds(resource)` returns the untransformed
@@ -450,8 +445,7 @@ policy), sensor flag, CCD and collision groups are common to the batch.
 The shared resource must be live in this world. Terrain requires fixed
 motion. Use separate calls for different templates.
 
-The adapter stages up to four placements per foreign call and validates
-the entire request on the owning thread. Invalid positions, stale or
+The call validates the entire request on the owning thread. Invalid positions, stale or
 duplicate replacements, foreign handles, invalid material, unavailable
 geometry or ID exhaustion return None before removing or inserting any
 body. Each successful call reserves fresh IDs, retires the selected bodies
@@ -511,7 +505,7 @@ same shape and position creates new identities.
   together before querying to avoid repeated query pipeline rebuilds.
 - The solved contact graph omits removed endpoints and gains new pairs
   after stepping. Reading events still returns the last successful step.
-  Rapier reports removal exits on the next step. The world holds removed
+  The engine reports removal exits on the next step. The world holds removed
   identities until that step, so delaying it across many loads costs memory.
 - Exact saves preserve pending removal information. Save application
   membership separately and remap handles after restore.
@@ -568,7 +562,7 @@ resource handles or convex parts inside a compound.
 
 `cast_compound` accepts either an assembled resource or a stored primitive
 compound. It composes the path rotation with the child pose, queries the
-swept AABB of each part and calls Parry on the filtered candidates at
+swept AABB of each part and casts against the filtered candidates at
 their current poses. Supply a nonzero linear displacement and zero spin.
 This does not predict target motion. One earliest hit per target collider
 is returned in fraction, body and collider order. Exact ties on the same
@@ -579,15 +573,11 @@ solver results return None. Treat None as unknown clearance.
 
 All parts share one material, filter and sensor setting. Overlapping
 parts contribute independently to mass. Use multiple colliders for
-per-part settings. For a single compound the adapter sums rotated child
+per-part settings. For a single compound the engine sums rotated child
 tensors about their combined center using
-`I_child + m (|r|² Identity − r rᵀ)`. Parry 0.17.6 uses a plus sign for
-the outer product in `src/mass_properties/mass_properties.rs`, which
-inflated the rail-axis moment from about 0.153 to 11.26 kg·m² in this
-fixture. The adapter supplies the corrected tensor to Rapier on creation
-and edits, including existing primitive compounds. This correction does
-not change how Rapier subsequently combines separate colliders or extra
-mass contributions. Those offsets can still exhibit the upstream error. For independently
+`I_child + m (|r|² Identity − r rᵀ)`.
+The engine combines separate colliders in the same way.
+For independently
 authored colliders see [baking inertia](#baking-inertia).
 
 [The two-rail fixture](../../examples/physics/compound.blood) uses the same
@@ -635,29 +625,16 @@ not sweep an expanding or shrinking volume.
 - Save and restore preserve the attached geometry. Reacquire the body
   and collider in the new world and store new resources for future edits.
 
-On the next successful step, the adapter rebuilds cached solid contact
-pairs incident to edited geometry. Rapier 0.22 clears the workspace but
-Parry 0.17.6 can still reuse points from the previous box. The adapter
-uses Rapier's public graph change handler to transfer pairs to the
-intersection graph and back before solving. Sensor state is restored
-before any query or step. This discards warm starts on affected pairs.
+Contacts of the replaced shape end at once, and the next step finds those of
+the new one. Between the two, `pair` and `contacts` report no contact.
 An internal stop followed by the matching first start is suppressed.
-A real separation still produces an end. Existing sensor intersections
-and unrelated solid contacts retain their history.
+A real separation still produces an end. Unrelated contacts and sensor
+intersections retain their history.
 
-Rapier 0.22 records minimum CCD thickness and maximum angular reach in
-`RigidBodyColliders::attach_collider`. Calling `Collider::set_shape`
-alone left a downsized sphere with the old activation threshold in
-[the regression fixture](../../examples/physics/reshape.blood). A
-10 m radius became 0.01 m at x = −0.1 m before the first step. Moving at
-10 m/s over 20 ms carried the sphere to +0.1 m across a 2 mm wall.
-For a thinner or farther-reaching shape on a moving body, the adapter
-refreshes these bounds by reattaching through a temporary Rapier parent
-within the call. It restores the original slot order before returning.
-This works when CCD is enabled later too. The extrema can remain more
-conservative than a fresh build, increasing CCD work. The fixture checks
-the sphere stays on the approach side with CCD, including on checkpoint
-restore. Other speeds, rotations and timesteps need their own validation.
+[The regression fixture](../../examples/physics/reshape.blood) checks that a
+sphere made smaller, from 10 m to 0.01 m, does not go through a thin wall
+with CCD, including on checkpoint restore. Other speeds, rotations and
+timesteps need their own validation.
 
 The [ballast driver](../../examples/physics/ballast.py) also swaps an
 offset child between 1 m and 6 m depth at unit density. The xy section
@@ -697,7 +674,7 @@ let applied = world.replace_if_clear(p,options).get()?
 - Every check samples the current world pose, including the collider's
   rotation and offset. Movement leaves plans valid. A queued kinematic
   target takes effect only when stepped. The query uses the proposed
-  AABB to find candidates, then Parry intersection tests. This tests
+  AABB to find candidates, then exact intersection tests. This tests
   overlap **at that instant** with no extra margin or sweep. Precision
   near touching depends on the shapes and floating-point arithmetic.
 - `Clearance {}` includes sensors and uses the default all-groups
@@ -737,11 +714,10 @@ path. Choose according to the consumer's data layout and profile locally.
 
 `world.collider_poses(filter)` copies filtered collider transforms and bounds
 in body creation order, then collider token order. Child positions and
-rotations are in world space. The backend gathers once and packs eight
-scalar reads per row. The [tilt table](../../examples/physics/table.blood)
+rotations are in world space. The call reads all rows at once. The [tilt table](../../examples/physics/table.blood)
 uses these poses for rendering and draws the platform AABB for debugging.
 
-`world.candidates(bounds, filter)` uses the Rapier query tree and tests
+`world.candidates(bounds, filter)` uses the query tree of the engine and tests
 inclusive AABB intersections, including a point-sized box. Inverted,
 nonfinite or out-of-range bounds fail. `world.select(bounds, filter,
 context, accepts)` runs a Blood predicate on the copied candidates in
@@ -749,7 +725,7 @@ the same order. Give custom geometry a conservative proxy, for example a
 box sensor, then implement the exact test in the predicate. The example
 rejects a point inside a box but outside its inscribed octahedron.
 Sensors can generate events. Use a separate query world if those events
-are unwanted. This API does not add custom collision response to Rapier.
+are unwanted. This API does not add custom collision response.
 
 ## Inspect active contacts
 
@@ -768,7 +744,7 @@ for edge in graph.edges {
 
 - The query defaults to all live colliders, sensors included, with a
   4096-edge limit. An incident collider restricts the traversal to its
-  neighbors in Rapier. A stale or foreign incident handle, closed world
+  neighbors. A stale or foreign incident handle, closed world
   or limit over 65536 returns `.None`. Limit zero counts only.
 - The result owns its rows. `frame` follows `World.frame()`. `total` counts
   matching active pairs before truncation. `truncated` indicates an
@@ -798,7 +774,7 @@ Pick a box to isolate its contacts, toggle sensors or limit readback.
 [The Blood fixture](../../examples/physics/network.blood) lets 96 boxes
 settle vertically for 120 steps at 120 Hz. The 12 stacks have increasing
 mass per box and locks on horizontal translation and rotation. The
-inspector projects Rapier wireframes, marks two sensor bands and draws
+inspector projects collider wireframes, marks two sensor bands and draws
 one normal from the first solver point per solid pair. Arrow length
 uses the pair's cached impulse with a visual cap. The table lists the
 actual value. Only this fresh fixture uses small slot tokens as display
@@ -811,7 +787,7 @@ faces and compares Linux and Chromium dumps to 1e-5. Repeated reads
 must match exactly within a host.
 
 The native run writes the complete ordered edge dump to
-`backends/physics-rapier/target/network.json`. The browser test also
+`target/physics/network.json`. The browser test also
 selects a collider, hides sensors and checks truncation and reset.
 
 ![Contact inspector in Chromium](../../examples/physics/evidence/network.png)
@@ -923,8 +899,8 @@ in sign across runs. These timings exclude track extraction and rendering.
 - `events()` returns a copy of all begin/end transitions in the last
   successful step, including sensors. It returns an empty vector for a
   closed world. Substeps are zero-based. Pairs put the older body first.
-  Ordering is by substep, then the two creation orders, then Rapier emission
-  order for repeated transitions of one pair. Removing a touching body
+  Ordering is by substep, then the two creation orders, then the order of
+  the engine for repeated transitions of one pair. Removing a touching body
   emits its end event on the next step with the old, now invalid handle.
   Saving between removal and that step preserves creation order and gives
   all removed colliders of one body the same invalid owner in the copy.
@@ -945,7 +921,7 @@ in sign across runs. These timings exclude track extraction and rendering.
   and travel distances, nearest first with creation order breaking ties.
   Both include sensors, use the same masks as rays and return owned results. Invalid inputs return None. A valid miss is
   an empty vector. Use ray_hits or a sweep when ties matter. Single-hit
-  ray ties follow Rapier traversal order.
+  ray ties follow the traversal order of the tree.
 
 ### Pair-specific surface response
 
@@ -959,7 +935,7 @@ contact plane. Swapping arguments reverses relative motion. Friction,
 load and available time determine how closely the other body follows.
 Collision and solver masks still apply.
 
-Rapier runs a declarative hook with no foreign callback during the step.
+The engine applies the rule itself, with no callback during the step.
 Change rules between steps. Up to 4,096 unordered pairs can have rules
 per world. Setting an existing pair replaces its rule. Setting or clearing
 wakes both bodies. `w.clear_contact_rule(a,b)` accepts either order and
@@ -1000,7 +976,7 @@ the next step. Updating a collider wakes its parent.
 calls a Blood function of type `fn(T, Transition) -> T` for each one. It
 clones the initial value and returns the final state. No event is drained.
 Use a small accumulator and apply any resulting commands after the fold.
-The callback runs outside Rapier and has no solver capability. It cannot
+The callback runs outside the step and has no solver capability. It cannot
 veto a contact during the step.
 
 ### Releasing driven links
@@ -1021,8 +997,7 @@ Check `hit.status` before interpreting a SweepHit. The same CastStatus
 applies to regular, capsule, prepared hull and moving casts. Converged
 reports solver convergence within its numerical tolerance. InitialOverlap
 can have an ambiguous surface point or normal. OutOfIterations and Failed
-indicate approximate results. A missing status from an older adapter is
-treated as Failed. Rebuild the backend with the package. Hits remain in
+indicate approximate results. Hits remain in
 solver order so the application can decide how to handle uncertainty.
 
 Use `w.sweep_moving(center, shape, displacement, targets, filter)` for up to
@@ -1043,8 +1018,8 @@ Box (axis-aligned half extents), CapsuleY or Convex. Convex queries
 rebuild a hull from 4–4096 local points each call. Use the input points
 to specify the orientation. The sweep translates without rotating. The sphere convenience
 methods use the same pipeline. A conservative swept bounding box selects
-candidates from the Rapier query tree. Parry performs the exact shape
-tests. Results are sorted after traversal so index order does not affect
+candidates from the query tree. Then each gets the exact shape
+test. Results are sorted after traversal so index order does not affect
 ties. Large diagonal sweeps can still visit many candidates.
 
 ### Prepared hulls and all-hit rays
@@ -1070,7 +1045,7 @@ Path starts at origin with a normalized rotation. Delta is world displacement
 in meters. Spin is a world axis scaled by angle in radians about the moving
 local origin, up to π per query. A pure rotation is valid. With zero spin,
 supply more than 1e-8 m travel. Scene colliders stay at their current poses.
-Parry 0.17.6 performs linear or nonlinear shape casts. Each Impact includes
+The engine performs linear or turning shape casts. Each Impact includes
 a normalized time fraction, collider, outward world normal, world point on
 the collider and moving witness on the hull. Check status before interpreting
 geometry. InitialOverlap can have ambiguous witnesses, and OutOfIterations
@@ -1110,7 +1085,7 @@ only. Copied points survive removal, while removed collider handles go stale.
 
 Use `w.collider(body)` to get a shape kind, world-space axis-aligned
 bounds, membership bits and sensor flag. `w.debug_lines(mask, limit)`
-extracts an owned wireframe from Rapier's debug renderer. Each line
+extracts an owned wireframe of the colliders. Each line
 carries its body and two world-space endpoints. The mask selects body
 memberships independent of collision response. Set a limit of 1–262144
 segments and check `truncated` before assuming complete geometry. The
@@ -1119,14 +1094,13 @@ For a packed upload, `debug_vertices(mask, mut output)` writes complete
 XYZ XYZ segments into a caller-owned f32 slice. It returns a segment count
 and truncation flag. Pass room for at least one segment. Only the first
 6 × segments floats are written, up to the same 262144-segment cap. The
-binding copies scalar fields from Rapier into the batch without sharing
-pointers across WASM instances. Renderer order is backend-specific.
+order of the segments can change between versions.
 Use these segments for visualization, never for collision detection.
 
 ## Virtual capsule controller
 
-`World.move_capsule(shape, center, desired, seconds)` runs Rapier's
-KinematicCharacterController against the current scene. The application
+`World.move_capsule(shape, center, desired, seconds)` moves a
+capsule through the current scene. The application
 owns position and velocity. Pass a desired displacement in meters and
 add the returned displacement to the center. Gravity, input, acceleration,
 turning and drag belong to the caller. The query creates no rigid body,
@@ -1154,7 +1128,7 @@ step_width of space. A positive snap enables ground snapping. Both
 default to off. Invalid inputs return None.
 
 Movement includes grounding, slope sliding and an owned list of obstacle
-handles and world-space normals in Rapier sweep order. A surface can be
+handles and world-space normals in the order of the sweep. A surface can be
 hit more than once. A step can use some horizontal travel and briefly lift
 the capsule above the surface. Include downward motion when appropriate
 to settle onto it. See the curb test in [tests.blood](tests.blood) and the
@@ -1189,7 +1163,7 @@ For dynamic supports capture the body before stepping. After stepping,
 the old world point from the rigid pose change. Supply the old center
 for rigid carry or the witness for contact motion. Feed displacement
 through collision resolution. This measures a chord. Substep long turns
-to approximate the arc and sample the support again. Rapier already
+to approximate the arc and sample the support again. The engine already
 transfers kinematic platform motion in move_capsule. Avoid adding it twice.
 
 `w.resize_capsule(shape, center, new_half_segment)` returns a candidate
@@ -1200,7 +1174,7 @@ Only the hard capsule must fit. Radius and up remain unchanged.
 
 **Explicit obstacle response.** Call `push_capsule` in place of
 `move_capsule` with a final mass argument in [1e-6, 1e6] kg to apply
-Rapier's approximate collision impulses to nearby dynamic bodies. This
+approximate collision impulses to nearby dynamic bodies. This
 changes their velocities immediately. Their positions advance only on
 `step`. Repeating the call can apply further impulses. Use `move_capsule`
 for previews. A kinematic platform can contribute its tangential motion
@@ -1215,10 +1189,9 @@ be climbed with automatic stepping enabled.
 
 ## Scope and measurements
 
-[Audit and pinned measurements](../../backends/physics-rapier/reuse.json)
-record the Bloodshot API gaps and solver selection. Rapier provides both
-targets from one source and passed this subset. No comparative Jolt or
-Bloodshot timing was performed. Cargo.lock pins dependency checksums.
+The engine is [bbox3d](../bbox3d/README.md), a Blood rework of Box3D that is
+changed in this repository. [Its record](../bbox3d/reuse.json) lists the source
+and the changes.
 The native replay test compares position, linear velocity and quaternion
 bits on every step of two independent 50-box piles at 60 Hz with a velocity
 change every 100 steps. Timing covers one native step including sleeping
@@ -1239,7 +1212,7 @@ See [trajectory.blood](../../examples/physics/trajectory.blood) for a moving
 wall, a fast projectile and filtered queries. Call `set_target(body, p, q)`
 on a PositionKinematic before stepping. The last accepted target wins.
 Each substep advances translation linearly and orientation by spherical
-interpolation. Rapier derives velocity for contacts. A rejected step leaves
+interpolation. The engine derives velocity for contacts. A rejected step leaves
 the target pending. Without a new target the body holds its pose. Teleporting
 cancels the target. Portable BodyState carries the pose only for this mode,
 since velocity is derived. Checkpoints and disk saves retain pending targets.
@@ -1262,10 +1235,8 @@ most the sum of the other two. Undo with `clear_extra_mass`. Use
 
 For separate colliders on a dynamic body, optionally call
 `w.bake_inertia(body)` after assembling the body and before applying loads.
-The default Rapier 0.22.0 path adds the outer product in the parallel-axis
-shift. Two 1 kg unit cubes 2 m apart on X have a combined axial moment
-of 1/3 kg·m². The default reports 13/3 kg·m². A unit X torque impulse
-then yields 0.231 rad/s. Baking gives 3.000 rad/s.
+Baking gives the same tensor as the separate colliders have together. It is
+useful to keep that tensor while colliders change or lose their mass.
 
 Baking sums the current local tensors with each collider’s rotation,
 center and effective mass (including any positive-mass sensors). It
@@ -1277,18 +1248,13 @@ so changing inertia in motion can change angular momentum and energy.
 
 The call returns false without consuming mass settings for stale handles,
 non-dynamics, disabled colliders, existing extra mass, missing positive
-mass or unusable inertia. Rapier may diagonalize again when adding the
-body tensor to transformed zero-density colliders. Before committing,
-the adapter simulates this combination in body space and rejects any
-nonfinite or greater than 0.005 absolute entry in
-`I_requested × inverse(I_realized) − Identity`. This local numerical
-check gives no guarantee for later edits, world rotations or integration.
+mass or unusable inertia.
 
 - Shape changes and collider removal leave the baked contribution fixed.
-  Adding positive mass later uses the upstream combination again.
+  Adding positive mass later combines as usual.
 - `set_extra_mass` replaces the baked tensor. `clear_extra_mass` removes
   it and can leave the body massless. Keep the source settings to rebuild or rebake.
-- Exact checkpoints and same-build disk saves use existing Rapier fields.
+- Exact checkpoints and disk saves retain the result.
   For [BPSC 5](GRAPH.md#version-5-authored-mass-recipes), retain source
   collider masses and set `GraphBody.bake_inertia` to true. Instantiation
   recomputes the tensor once from the authored shapes and materials.
@@ -1323,7 +1289,7 @@ Choose the policy explicitly between simulation steps.
   angular velocity. A moving center can change individual point velocities.
 - `.KeepMomentum` retains linear momentum P and angular momentum about the
   unchanged body origin. In body axes, new spin is old spin plus
-  `(oldCenter − newCenter) × P`. The adapter solves for angular velocity
+  `(oldCenter − newCenter) × P`. The world solves for angular velocity
   using the realized inverse tensor and transforms the result back to
   world axes. This uses f32 precision. Results outside ±1e6 per velocity
   component or nonfinite results fail. Neither policy preserves kinetic
@@ -1337,7 +1303,7 @@ and positive extra mass. **Rebaking replaces the entire extra mass slot**,
 including any manually installed ballast. The solver stores no provenance
 marker. A new positive-mass collider blocks this workflow.
 
-The adapter validates the full recipe and computes the new motion before
+The call validates the full recipe and computes the new motion before
 committing. A failed rebake leaves the body as it was at the call, including
 any earlier geometry edits. Use a checkpoint before replacement if both
 edits must roll back together. Exact saves carry the realized body state
@@ -1367,7 +1333,7 @@ Each call accepts [1e-6, 1e6] kg or kg/m³. Zero density remains available
 when creating child probes. Invalid amounts, stale or foreign handles and
 non-dynamic owners return false before mutation. Success wakes the owner
 and recomputes mass, center and inertia from all colliders plus any extra
-mass. A subsequent impulse uses the new properties immediately. Rapier
+mass. A subsequent impulse uses the new properties immediately. The world
 retains the collider handle, groups, active contact rules and geometry.
 Geometry shared with another collider is unaffected.
 
@@ -1400,7 +1366,7 @@ number and complexity of shapes attached to the edited body.
 ### Sustained forces and motion
 
 Use `add_force_at(body, force, point)` with a world-space force in N
-and a world-space point in meters. Rapier adds the force and evaluates
+and a world-space point in meters. The world adds the force and evaluates
 `(point - center_of_mass) × force` once, at the current pose. Attached
 colliders and extra mass can shift this center away from the origin.
 `add_torque` adds a world-space torque in N·m. These contributions
@@ -1473,10 +1439,8 @@ scalar arguments and copy results without exposing pointers.
 
 ### Reading constraint loads
 
-`w.joint_impulses(joint)` reads the cached Rapier constraint rows.
-The linear (N·s) and angular (N·m·s) triples use solver row order.
-These are individual signed coefficients in the joint solver basis.
-Do not interpret them as world-space vectors or as a net wrench.
+`w.joint_impulses(joint)` reads the impulses of the last solver sub-step.
+The linear (N·s) and angular (N·m·s) triples are in the frame of the first body.
 `limit` and `motor` are separate signed scalar channels when enabled.
 They use angular units on a hinge and linear units on a slider.
 Fixed and spherical joints have neither channel. A removed joint,
@@ -1487,28 +1451,17 @@ magnitudes across manifold points for an active collider pair. It excludes
 friction. Reversing the pair preserves the scalar. A valid pair without
 active contact returns zero. Stale or foreign colliders return None.
 
-Read immediately after stepping an awake mechanism. Both queries read
-solver caches. Sleeping, editing, teleporting or restoring a world can
-leave older values in place. Neither query collects intermediate steps
-or supplies a timestamp. They have **different time bases** in the
-pinned Rapier 0.22.0 solver.
+Read immediately after stepping an awake mechanism. Sleeping, editing,
+teleporting or restoring a world can leave older values in place. Neither
+query supplies a timestamp. They have **different time bases**.
 
-- Joint rows contain the final internal solve. With no CCD subdivision
-  or extra body iterations, its duration is seconds / outer steps /
-  iterations. A capped motor's absolute row is bounded by its maximum
-  force or torque times this duration.
-- The normal cache includes the contact accumulator and warm-start
-  history. Dividing it by the frame duration can give a misleading
-  force. In a settled 2 kg, 10 m/s² calibration with a 10 ms outer
-  step, the fixed joint's vertical row magnitude was 0.2 / iterations.
-  The contact cache read 0.2 + 0.2 / iterations N·s at 1, 4 and 8
-  iterations. Other contact histories can yield different
-  values.
+- Joint values are of the last sub-step. Its duration is seconds / outer
+  steps / iterations. A capped motor is bounded by its maximum force or
+  torque times this duration.
+- `cached_normal_impulse` is the sum over the last outer step, whose
+  duration is seconds / outer steps.
 
-For implementation details see Rapier's `src/dynamics/solver/island_solver.rs`,
-`joint_constraint/joint_velocity_constraint.rs` and
-`contact_constraint/one_body_constraint.rs` under the solver directory,
-plus `src/geometry/contact_pair.rs`. The [load fixture](../../examples/physics/ARTICULATED.md)
+The [load fixture](../../examples/physics/ARTICULATED.md)
 compares sustained loading, overshoot and an application-defined release.
 
 ### Driving groups of joints
@@ -1537,7 +1490,7 @@ must fail on that copy.
 
 For mechanisms, terrain and solver settings see [BPSC 2–5 scene graphs](GRAPH.md).
 For portable primitive authoring data see [the BPSC format](SCENE.md).
-It is independent of the backend-specific checkpoints described below.
+It is independent of the checkpoints described below.
 
 **Portable recreation.** Keep the original Description and your own stable
 identifier for each body. `world.capture(body)` returns BodyState with
@@ -1550,9 +1503,9 @@ forces, joints and sleep state. Setting state wakes a dynamic body while
 retaining existing forces and constraints. Scene queries see the new pose
 immediately. Pair state reflects the last solver step.
 
-**Rapier checkpoint.** `world.checkpoint()` saves an independent, thread-local
-copy of the pinned solver state including gravity, bodies, broad and narrow
-phase, joints, sleep state, forces, CCD and pending collider removals.
+**Checkpoint.** `world.checkpoint()` saves an independent, thread-local
+copy of the state of the world: gravity, bodies, contacts, joints, sleep
+state, forces and pending collider removals.
 `save.restore()` makes a new world every time, even after the original closes.
 Use `copy.restored_body(source_body)` and `copy.restored_joint(source_joint)`
 to obtain fresh handles. Old handles fail directly in the new world.
@@ -1561,14 +1514,11 @@ The checkpoint does not retain previous event output, query scratch or
 application data. Rebuild the application's body mapping and keep the input
 stream, step duration and substep schedule alongside any replay.
 
-The adapter checks version 0x00160001 (Rapier 0.22.0 with enhanced
-determinism, schema 1). Record `physics.BACKEND` and
-`physics.CHECKPOINT_VERSION` with the application replay. The checkpoint
-is an in-memory handle scoped to this solver instance. Use the separate byte API below for disk saves. Linux and Chromium each test
-restoring twice, rejecting foreign handles and comparing 240 subsequent
-steps against an active contact simulation by vertical position and
-velocity bits and pair state.
-
+Record `physics.CHECKPOINT_VERSION` with the application replay. The checkpoint
+is an in-memory handle. Use the separate byte API below for disk saves.
+Linux and Chromium each test restoring twice, rejecting foreign handles and
+comparing 240 subsequent steps against an active contact simulation by
+vertical position and velocity bits and pair state.
 
 ## Durable local saves
 
@@ -1580,60 +1530,37 @@ Use `body_at` and `joint_at` immediately after loading to reconstruct the
 mapping. Removing objects changes those ordinals. In-memory checkpoint
 rebind handles are deliberately unavailable after loading bytes.
 
-Use **trusted local files only**. The 16 MiB envelope carries a BSPORT
-signature, rapier3d/0.22.0+enhanced-determinism, disk version 0x00160002
-(0x00160003 with contact rules, 0x00160004 with pending contact refresh,
-0x00160005 with explicit compound inertia),
-architecture, total length, bounded fixed-width little-endian bincode data
-and CRC32. CRC detects accidental corruption. It provides no authentication.
-Rapier deserialization assumes valid internal structures. Do not accept
-arbitrary downloads or network payloads. Keep the same locked build and
-architecture. Disk schema 2 includes solver settings. Schema 3 additionally
-stores and validates contact rules. Schema 4 also records the generation
-and slot of solid colliders awaiting a contact refresh after replacement.
-Schema 5 prefixes the schema 4 data with a pending-refresh flag and
-original density or fixed-kilogram policies keyed by collider slot and
-generation. Rapier stores the explicit tensor in place of the original
-mass setting, so this metadata is needed for subsequent edits. When
-entering a compound from a regular collider, the adapter distinguishes
-the two policies by comparing two known volumes on a detached clone.
-Earlier readers reject unknown schemas. Legacy saves keep the tensors
-that were recorded until the application explicitly updates the shape
-or its mass. Original schema 1
-files load with the original defaults. Scratch and prior event outputs
-are excluded as with in-memory checkpoints.
+Use **trusted local files only**. A save starts with `BSPW`, the version,
+the length and a CRC32, and has at most 64 MiB. CRC detects accidental
+corruption. It provides no authentication. Do not accept arbitrary downloads
+or network payloads. A save has the solver settings, contact rules, joints and
+mass settings. It has no scratch data and no earlier events. Native x86-64
+and WASM gave the same bytes in the recorded tests, and each loads the save
+of the other. Saves of the earlier Rapier version do not load.
 
 ### Inspecting compatibility
 
 `physics.inspect_save(data)` checks the envelope and CRC without constructing
-a world. `SaveInfo.version` is the disk schema, independent of the in-memory
-checkpoint API. Compare `target` against `reader_target` (1 wasm32, 2 x86-64,
-3 aarch64, 0 unknown). Only interpret metadata after checking the status.
-`stores_settings`, `stores_rules` and `pending_refresh` describe recognized
-schemas for Ok or Target. Schema 4 includes the rules section even when empty.
-
-Use `physics.World.load_checked(data)` for a single validation and load.
-Its `SaveLoad.world` is Some only on Ok. Close that world when finished.
-`load_bytes` retains its existing Option interface. Rebuild the Blood client
-and native or WASM adapter together when adopting these APIs.
+a world, and gives a status and the version. `physics.World.load_checked(data)`
+validates and loads in one call. Its `SaveLoad.world` is Some only on Ok. Close
+that world when finished. `load_bytes` gives only the world, or None.
 
 | SaveStatus | Meaning |
 | --- | --- |
 | Ok | Inspection accepted the envelope, or a checked load created a world |
-| Size / Length | Outside the buffer limits or inconsistent declared length |
-| Signature / Backend | Missing BSPORT prefix or different backend tag |
+| Size | Too short, or over 64 MiB |
+| Signature | Not a save |
+| Version | Of another version of the format |
+| Length | Not as long as it says |
 | Checksum | CRC mismatch |
-| Schema / Target | Unknown disk version or incompatible architecture |
-| Payload | Invalid solver data, settings, references or failed handle rebinding |
-| Exhausted | No world ID available after rebinding |
+| Payload | Invalid content |
 
 A successful inspection alone cannot establish payload validity or identify
 the exact application build. Keep your build ID alongside the save if required.
-The reader rejects incompatible records without conversion. A portable
-SceneGraph must come from separately retained descriptions. Restore creates
-new body and joint handles. Shape resources and clearance revisions belong to
-the original world. Reacquire colliders, store fresh resources and plan again
-after a load. Never persist runtime handles as application IDs.
+A portable SceneGraph must come from separately retained descriptions. Restore
+creates new body and joint handles. Shape resources and clearance revisions
+belong to the original world. Reacquire colliders, store fresh resources and
+plan again after a load. Never persist runtime handles as application IDs.
 
 See [the recovery fixture](../../examples/physics/recovery/) for a measured
 comparison of previous and current readers, pending edits and cold scene
@@ -1649,65 +1576,33 @@ truncated and extended files. Chromium independently tests a second pair
 of WASM instances. See [the host fixture](../../examples/physics/disk.blood).
 
 
-## Query and event benchmark
-
-Run `examples/physics/verify.sh` to run the release Rust tests serially.
-On a Linux x86-64 Intel Xeon Platinum 8573C with Rust 1.90.0, query4096
-measured 512 filtered two-hit sphere sweeps over a 64×64 grid. Warm p50/p95
-were 388/480 ns indexed and 65,770/89,972 ns with a full scan. The first
-indexed query including tree construction took 354,834 ns. These times
-include reading hit fields in Rust. A separate scan comparison checked
-all hit fields for 288 queries before and after motion and removal.
-
-The same run measured 5.98 ms for a cold step starting 1,024 floor contacts,
-and 26.87 ms for 30 substeps recording 1,024 sensor enters and 1,024 exits.
-These whole-step figures include collision detection and solving.
-Measurements vary with workload and machine.
-
-## Dynamic packet benchmark
-
-Run `cargo test --release --locked --manifest-path backends/physics-rapier/Cargo.toml packet_scene -- --nocapture`.
-Each frame alternates the sign of a 0.01 N·s horizontal impulse per ball,
-steps 1/60 s against a shared floor, then checks a filtered downward ray
-per ball. The adapter timing covers the Rust packet entry points, simulation
-and hit checks. Blood FFI, browser and graphics costs are outside the timer.
-After 10 warmup frames, 60 samples on Linux x86-64, Xeon Platinum 8573C,
-rustc 1.90.0 release and Rapier 0.22.0 gave these per-frame times.
-
-| Dynamic bodies | Median (ms) | p95 (ms) |
-| ---: | ---: | ---: |
-| 50 | 0.072 | 0.095 |
-| 500 | 0.740 | 0.860 |
-| 4,096 | 7.545 | 13.977 |
-
 ## Native Blood application benchmark
 
 `examples/physics/verify.sh` builds [the timed entry point](../../examples/physics/bench.blood.in)
 in the isolated consumer and summarizes 60 measured frames after 10 warmups.
-It uses the same layout and workload as packet_scene. Each frame allocates
+Each frame allocates
 and extracts commands and rays from the application's body list, sends the
 commands, steps, requests closest bodies and checks all results. Setup,
 printing, rendering and teardown are outside the timer. A second timer
-measures one checked Blood `ccd_enabled` call per body, including the foreign
-call, handle lookup, option conversion, loop and assertion. This measures
-the real API path. It cannot isolate the ABI transition alone.
+measures one checked Blood `ccd_enabled` call per body, including the
+handle lookup, option conversion, loop and assertion.
 
 | Bodies | Frame median / p95 (ms) | Checked CCD median / p95 (ns per call) |
 | ---: | ---: | ---: |
-| 50 | 0.072 / 0.144 | 16.0 / 19.4 |
-| 500 | 0.792 / 0.969 | 33.2 / 41.2 |
-| 4,096 | 8.145 / 9.385 | 52.1 / 78.0 |
+| 50 | 0.039 / 0.055 | 311 / 339 |
+| 500 | 0.397 / 0.443 | 292 / 352 |
+| 4,096 | 3.984 / 4.443 | 303 / 328 |
 
-These are Linux x86-64 observations on the same CPU as the adapter run.
-Timing variation between runs precludes inferring isolated overhead by
-subtracting the two tables.
+These are observations of 28 December 2026 on a shared Linux x86-64 cloud
+host with four cores. One read finds the world by its key, so use the calls
+for many bodies, such as `activations_into`, in hot loops.
 
 ## Independent browser profile and cross-target checks
 
 Build with `examples/physics/verify.sh --web`, then run
 `CHROMIUM=/usr/bin/chromium python3 examples/physics/profile_browser.py`
 with Playwright. The local server enables cross-origin isolation for
-performance.now(). Each size gets fresh solver and consumer instances.
+performance.now(). Each size gets a fresh instance.
 The same [Blood workload](../../examples/physics/workload.blood) drives
 both native and WASM profiles. Timers include application command and ray
 extraction, stepping, filtered queries and checked results. Setup, the
@@ -1715,22 +1610,22 @@ separate CCD reads and rendering are outside the frame timer. The browser
 time includes the host timing marker boundary. The harness permits only
 the three listed sizes and the mixed and controller fixtures below, with 10 warmup frames and 60 measured frames each.
 
-| Bodies | Native median / p95 (ms) | Headless Chromium 156.0.8078.79 median / p95 (ms) |
+| Bodies | Native median / p95 (ms) | Headless Chromium 159 median / p95 (ms) |
 | ---: | ---: | ---: |
-| 50 | 0.072 / 0.181 | 0.270 / 3.680 |
-| 500 | 0.780 / 1.329 | 1.300 / 1.965 |
-| 4,096 | 8.000 / 8.924 | 12.135 / 14.375 |
+| 50 | 0.039 / 0.055 | 0.140 / 0.330 |
+| 500 | 0.397 / 0.443 | 0.695 / 0.920 |
+| 4,096 | 3.984 / 4.443 | 6.450 / 8.655 |
 
-The separate [mixed fixture](../../examples/physics/mixed.blood) originally measured
-**0.493 / 0.556 ms** native and **0.675 / 0.900 ms** Chromium (median /
+The separate [mixed fixture](../../examples/physics/mixed.blood) measured
+**0.118 / 0.154 ms** native and **0.530 / 0.865 ms** Chromium (median /
 p95, same sampling and host). Its 97 bodies include a floor, 32 capsule
 arms, 32 spherical loads and 32 boxes. Each timed frame updates 32 limited
 hinge motors, steps all 64 joints and 32 conveyor pairs twice at 1/120 s,
 extracts collider poses, and checks angles, contacts and identities.
-The last frame checks travel. These historical timings predate motor batching. There are no ray queries in this workload.
+The last frame checks travel. There are no ray queries in this workload.
 
 [128 virtual controllers](../../examples/physics/actors.blood) took
-**0.462 / 0.547 ms** native and **0.745 / 1.640 ms** Chromium (median /
+**0.489 / 0.601 ms** native and **0.645 / 0.765 ms** Chromium (median /
 p95). Each frame steps the world and advances each center horizontally
 by 3 cm, samples support and checks travel. Eight static strips share
 one stored box. There is no actor-to-actor collision, rendering or path
@@ -1744,7 +1639,7 @@ onto a level face only for a single solid box spanning the entire footprint
 and a nonpenetrating start within controller offset. The up axis must
 match a box axis to within 1e-6 per transverse component. Contact reports
 the supporting body and up normal. Push, kinematic platforms, competing
-colliders, slopes and edge crossings retain Rapier's full controller.
+colliders, slopes and edge crossings use the full controller.
 These other configurations do not inherit this error bound.
 
 The lab replay checks all 8,960 XYZ positions against analytic travel
@@ -1766,12 +1661,13 @@ fixture, without assuming a frame rate or a performance threshold.
 The web verification script also runs [compare.py](../../examples/physics/compare.py).
 Independent Linux and Node WASM simulations matched all 240 samples of ball height,
 vertical speed, event count, rotor X speed and rotor Z angular speed bit for bit. The script reports
-differences for future builds. Each target rejected the other's disk save.
+differences for future builds. Each target loaded the disk save of the other and
+continued it with the same 240 samples.
 Matching these fields in this scene gives no guarantee of general cross-build
 determinism or portable solver state. Browser replay checks remain independent.
 
-Release tests exercise 2,048 world and checkpoint lifecycles, including
+Tests exercise 2,048 world and checkpoint lifecycles, including
 stale handles and duplicate releases, and require both registries to end
-empty. The 16 MiB limit applies to byte saves. Live checkpoints are
+empty. The 64 MiB limit applies to byte saves. Live checkpoints are
 application-managed copies with no such limit. Tests also exercise oversized
 and truncated inputs and a one-bit change at every byte of a small save.

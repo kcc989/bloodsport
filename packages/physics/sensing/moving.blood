@@ -21,7 +21,7 @@ pub struct Timed<K> {
 /// Bodies must be at segment start. All translations share the same interval.
 pub fn scan_moving<K:std.Copy + std.Eq,T>(mut gate:Gate<K>, tick:u64, shape:physics.QueryShape,
     start:physics.Vector, delta:physics.Vector, targets:[Target], filter:physics.Filter,
-    context:T, classify:fn(T,Crossing)->Option<K>) -> Vec<Timed<K>> needs { physics.Solver } fails { ScanError } {
+    context:T, classify:fn(T,Crossing)->Option<K>) -> Vec<Timed<K>> fails { ScanError } {
     let pending:Vec<Timed<K>> = []
     if !bs_action.active(gate.window,tick) { return move pending }
     if targets.len==0 || targets.len>4096 { fail ScanError.Query }

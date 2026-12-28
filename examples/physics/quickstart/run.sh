@@ -12,18 +12,10 @@ cp examples/physics/quickstart/tune.blood.in "$work/app/tune.blood"
 cp examples/physics/quickstart/package.blood.in "$work/app/package.blood"
 cp examples/physics/quickstart/{cadence.py,pair.json,tune.html,tune.mjs,tune.py,replay.py,lab.py,render.py,index.html,lab.mjs} "$work/"
 cd "$work"
-echo 'Workspace { members: ["app","sdk/packages/physics","sdk/packages/physics/character"] }' >workspace.blood
-export CARGO_TARGET_DIR="$work/target"
-manifest=sdk/backends/physics-rapier/Cargo.toml
-cargo build --release --locked --manifest-path "$manifest"
-mkdir -p sdk/packages/physics/native
-cp target/release/libbloodsport_rapier.a sdk/packages/physics/native/
+echo 'Workspace { members: ["app","sdk/packages/bbox3d","sdk/packages/physics","sdk/packages/physics/character"] }' >workspace.blood
 blood check
 blood build workshop --emit cdylib -o workshop.so
 if [[ " $* " == *" --web "* ]]; then
-    cargo build --release --locked --manifest-path "$manifest" --target wasm32-unknown-unknown
-    cp target/wasm32-unknown-unknown/release/bloodsport_rapier.wasm solver.wasm
-    sed -i 's/ffi: Ffi {/ffi: Ffi { common: Link { ld_flags: ["--allow-undefined","--export-memory"] },/' app/package.blood
     blood build workshop --target wasm32-unknown-unknown --emit cdylib -o workshop.wasm
 fi
 python3 replay.py "$@"
@@ -36,7 +28,7 @@ if [[ " $* " == *" --lab "* ]]; then
         python3 render.py
         mkdir -p "$out/web"
         cp chromium-*.png "$out/"
-        cp index.html lab.mjs solver.wasm workshop.wasm "$out/web/"
+        cp index.html lab.mjs workshop.wasm "$out/web/"
         echo "Web lab ready in $out/web"
     fi
 fi
@@ -50,7 +42,7 @@ if [[ " $* " == *" --tune "* ]]; then
     if [[ -f workshop.wasm ]]; then
         mkdir -p "$out/web"
         cp pair.png tuning.png "$out/"
-        cp tune.html tune.mjs solver.wasm workshop.wasm "$out/web/"
+        cp tune.html tune.mjs workshop.wasm "$out/web/"
         echo "Tuning lab ready in $out/web/tune.html"
     fi
 fi

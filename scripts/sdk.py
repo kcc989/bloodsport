@@ -22,9 +22,12 @@ PACKAGES = {"animation": "packages/animation", "assets": "packages/assets",
             "bloodshot": "backends/bloodshot-core", "audio": "vendor/blood/pkg/audio",
             "bs_math": "packages/math", "bs_scene": "packages/scene",
             "headless": "backends/headless", "bbox3d": "packages/bbox3d",
-            "bloodsport.nav": "packages/nav", "bnav": "packages/bnav"}
+            "bloodsport.nav": "packages/nav", "bnav": "packages/bnav",
+            "physics": "packages/physics", "character": "packages/physics/character",
+            "physical_pose": "packages/physics/rig"}
 EXTRAS = {"bs_" + name: "extras/" + name for name in ("clock", "action", "replay", "world")}
 EXTRAS["bs_inspector"] = "tools/inspector"
+EXTRAS["sensing"] = "packages/physics/sensing"
 REPLAY_LICENSE = "extras/replay/LICENSE.bloodshot"
 PUBLIC = set(PACKAGES) - {"bloodshot", "audio", "bnav"}
 MEMBERS = list(PACKAGES.values())
@@ -45,15 +48,10 @@ PACKAGE_ADAPTERS = {
     "platform_web": ["backends/platform-web/host.js"],
 }
 FFI_PACKAGES = {"platform_native": "backends/platform-native", "audio_sdl": "backends/audio-sdl",
-                "physics": "packages/physics",
                 "nav_web": "backends/nav-web", "platform_web": "backends/platform-web"}
-HOST_PACKAGES = {**FFI_PACKAGES, "character": "packages/physics/character",
-                 "physical_pose": "packages/physics/rig"}
-COMBINED = {"sensing": "packages/physics/sensing"}
-SELECTABLE = PUBLIC | HOST_PACKAGES.keys() | EXTRAS.keys() | COMBINED.keys()
+SELECTABLE = PUBLIC | FFI_PACKAGES.keys() | EXTRAS.keys()
 AUDIO_WEB = ["backends/audio-web/" + name for name in
              ("output.mjs", "output.d.mts", "pcm16.mjs", "pcm16.d.mts", "queue-processor.mjs")]
-SOLVER = "backends/physics-rapier"
 TRIANGLE = ["backends/gfx-web/triangle.js", "vendor/bloodshot/src/linux/geometry.wgsl.inc"]
 INDEXED = ["backends/gfx-web/list.js", "backends/gfx-web/list.wgsl"]
 LIT = ["backends/gfx-web/lit.js", "backends/gfx-web/lit.wgsl"]
@@ -93,7 +91,6 @@ GFX_ADAPTERS = {
     "outline": ["packages/gfx/outline.wgsl", *SHADOW],
     "effects": [*EFFECTS, EFFECT_RECORD, *SHADOW],
 }
-RUST = [f"{SOLVER}/{name}" for name in ("Cargo.toml", "Cargo.lock", "reuse.json", "src/lib.rs")]
 
 
 def public_shaders(paths):
@@ -136,8 +133,6 @@ def adapters_for(available):
 
 def hosts(files):
     """Describe only the explicit native/WASM source adapters in format 2."""
-    rust = sorted(set(RUST) | {name for name in files if name.startswith(SOLVER + "/src/")
-                              and name.endswith(".rs")})
     # Earlier format 2 archives shipped only the triangle adapter. Each
     # later family is optional as a unit, so partial source lists fail.
     graphics = TRIANGLE.copy()
@@ -174,7 +169,7 @@ def hosts(files):
         if set(GFX_ADAPTERS["outline"]).difference(files):
             raise ValueError("incomplete outline host: missing outline or shadow shader")
     graphics.extend(sorted(set(public_shaders(files)).difference(graphics)))
-    groups = {"gfx": graphics, "physics": rust}
+    groups = {"gfx": graphics}
     for key, paths in PACKAGE_ADAPTERS.items():
         if FFI_PACKAGES[key] + "/package.blood" in files:
             missing = set(paths).difference(files)
@@ -266,7 +261,8 @@ def read_kit(archive):
     lock = json.loads(files["sdk.lock.json"])
     # Early kits predate these packages.
     packages = {key: path for key, path in PACKAGES.items()
-                if key not in ("bs_math", "bs_scene", "headless", "bbox3d", "bloodsport.nav", "bnav")
+                if key not in ("bs_math", "bs_scene", "headless", "bbox3d", "bloodsport.nav", "bnav",
+                               "physics", "character", "physical_pose")
                 or path + "/package.blood" in files}
     if not isinstance(lock, dict) or lock.get("format") not in (1, 2):
         raise ValueError("incompatible kit format")
@@ -275,15 +271,9 @@ def read_kit(archive):
             raise ValueError("missing replay license")
         # The first optional kits predate the independent trace writer.
         packages.update({key: path for key, path in EXTRAS.items()
-                         if key != "bs_inspector" or path + "/package.blood" in files})
+                         if key not in ("bs_inspector", "sensing") or path + "/package.blood" in files})
     if lock["format"] == 2:
-        for name, path in HOST_PACKAGES.items():
-            # Early archives could contain an unregistered nested manifest.
-            if name in ("character", "physical_pose") and name not in lock.get("packages", {}):
-                continue
-            if name == "physics" or path + "/package.blood" in files:
-                packages[name] = path
-        for name, path in COMBINED.items():
+        for name, path in FFI_PACKAGES.items():
             if path + "/package.blood" in files:
                 packages[name] = path
         if lock.get("hosts") != hosts(files):
@@ -324,9 +314,9 @@ def install(archive, dest, names, gfx_adapters=None):
     if set(roots) - graph.keys():
         missing = sorted(set(roots) - graph.keys())
         options = []
-        if (EXTRAS.keys() | COMBINED.keys()).intersection(missing):
+        if EXTRAS.keys() & set(missing):
             options.append("--with-extras")
-        if (HOST_PACKAGES.keys() | COMBINED.keys()).intersection(missing):
+        if FFI_PACKAGES.keys() & set(missing):
             options.append("--with-hosts")
         advice = "with " + " ".join(options) if options else "from a newer checkout"
         raise ValueError(f"package unavailable in this kit: {missing}. Repack {advice}")
@@ -399,10 +389,8 @@ def pack(output, with_hosts=False, with_extras=False):
         packages.update(EXTRAS)
         adapters.append(REPLAY_LICENSE)
     if with_hosts:
-        packages.update(HOST_PACKAGES)
-        if with_extras:
-            packages.update(COMBINED)
-        adapters += [*AUDIO_WEB, *EFFECTS, *TRIANGLE, LINEAR, READBACK, TEXTURE, *RUST, SOLVER + "/src"]
+        packages.update(FFI_PACKAGES)
+        adapters += [*AUDIO_WEB, *EFFECTS, *TRIANGLE, LINEAR, READBACK, TEXTURE]
         for family in PACKAGE_ADAPTERS.values():
             adapters.extend(family)
         for family in GRAPHICS:
@@ -470,7 +458,7 @@ if __name__ == "__main__":
     parser.add_argument("--gfx-adapter", action="append", choices=sorted([*GFX_ADAPTERS, "shaders"]),
                         help="select a graphics host family with --package gfx (repeatable)")
     parser.add_argument("--package", action="append", choices=sorted(SELECTABLE))
-    parser.add_argument("--with-hosts", action="store_true", help="include Rapier, browser navigation, platform, audio and graphics adapter sources")
+    parser.add_argument("--with-hosts", action="store_true", help="include browser navigation, platform, audio and graphics adapter sources")
     parser.add_argument("--with-extras", action="store_true", help="include independently selectable clock, action, replay, inspector and world helpers")
     args = parser.parse_args()
     if (args.with_hosts or args.with_extras) and (args.install or args.audit or args.inventory):

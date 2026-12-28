@@ -1,11 +1,7 @@
 Package {
     name: "physics"
-    version: "0.1.0"
-    ffi: Ffi {
-        symbols: ["bsp_*"]
-        linux: Link {
-            lib_dirs: ["native"]
-            libs: ["bloodsport_rapier", "gcc_s", "pthread", "dl", "m"]
-        }
-    }
+    version: "0.2.0"
+    caps: [.Scheduler]
+    test_caps: [.Scheduler]
+    deps: [Dep { name: "bbox3d", source: .Path { path: "../bbox3d" }, caps: [.Scheduler] }]
 }

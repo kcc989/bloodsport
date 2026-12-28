@@ -59,7 +59,7 @@ def compare(page, lib, base):
             instance.exports.__wasm_call_ctors?.()
             return instance.exports
         }
-        const app=await load('drop',await load('solver')), ptr=app.blood_alloc(48,16)
+        const app=await load('drop'), ptr=app.blood_alloc(48,16)
         if(base) for(const scenario of [0,1,2]){
             if(app.shape_check(scenario)!==1) throw Error('shape check '+scenario)
         }

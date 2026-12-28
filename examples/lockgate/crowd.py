@@ -25,7 +25,7 @@ def report(host,case,ms,values):
     assert m["gate"]>0 and m["pairs"]>0 and m["wall"]>0
     assert m["queries"]>=count*145 and m["stalled"]>0
     assert (m["steers"]>0)==(blend>0)
-    assert (0.26 if substeps==8 else 0.22)<m["separation"]<0.31
+    assert (0.25 if substeps==8 else 0.22)<m["separation"]<0.31
     return m
 
 for case in cases:

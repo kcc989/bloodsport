@@ -21,7 +21,7 @@ from record import NATIVE_HOST, observe, sha, write
 HOST = "a4bab7b714a620708e86efe41153e49358bb8bdb3b17a7f7eef4ec6c16455d85"
 FORMAT = "afterglow.tape.1"
 RECEIPT = "afterglow.replay.1"
-WEB = ("app.wasm", "solver.wasm", "index.html", "studio.js", "commands.js", "readback.js",
+WEB = ("app.wasm", "index.html", "studio.js", "commands.js", "readback.js",
        "knight.rgba", "knight.glb", "scene.wgsl", "display.wgsl", "shadow.wgsl", "outline.wgsl")
 
 

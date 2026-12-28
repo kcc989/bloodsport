@@ -6,7 +6,7 @@ async function load(name, imports = {}) {
   instance.exports.__wasm_call_ctors?.();
   return instance.exports;
 }
-const app = await load('drop', {env: await load('solver')});
+const app = await load('drop');
 const capacity = 1024 * 1024, count = 1200;
 const buffer = app.blood_alloc(capacity, 16);
 const trace = app.blood_alloc(count * 4, 16);
@@ -22,18 +22,14 @@ if (action === 'write') {
   const data = readFileSync(path);
   const n = data.length;
   memory(buffer, n).set(data);
-  if (action === "reject") {
+  assert.equal(app.snapshot_read(buffer, n, trace, count), 1);
+  assert.deepEqual(result(), readFileSync(path + '.trace'));
+  for (const i of [0, 45, Math.floor(n / 2), n - 1]) {
+    memory(buffer, n)[i] ^= 1;
     assert.equal(app.snapshot_read(buffer, n, trace, count), 0);
-  } else {
-    assert.equal(app.snapshot_read(buffer, n, trace, count), 1);
-    assert.deepEqual(result(), readFileSync(path + '.trace'));
-    for (const i of [0, 45, Math.floor(n / 2), n - 1]) {
-      memory(buffer, n)[i] ^= 1;
-      assert.equal(app.snapshot_read(buffer, n, trace, count), 0);
-      memory(buffer, n)[i] ^= 1;
-    }
-    for (const length of [0, n - 1, n + 1]) assert.equal(app.snapshot_read(buffer, length, trace, count), 0);
+    memory(buffer, n)[i] ^= 1;
   }
+  for (const length of [0, n - 1, n + 1]) assert.equal(app.snapshot_read(buffer, length, trace, count), 0);
 }
 app.blood_free(trace, count * 4);
 app.blood_free(buffer, capacity);

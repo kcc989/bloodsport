@@ -1,15 +1,14 @@
 # Launch
 
 A browser application combining the platform event queue, Blood input edges,
-a persistent Rapier world and the Bloodshot triangle pipeline. Press Space,
+a persistent physics world and the Bloodshot triangle pipeline. Press Space,
 tap the canvas, click or press the first standard gamepad button to launch
 after landing. Focus another control to pause. Return focus to resume.
 Stop releases the scene, frame callback, input listeners and GPU resources.
 
 ## Run from the repository root
 
-Use Blood 0.0.25, Clang and wasm-ld 19, Cargo and Rust with the
-`wasm32-unknown-unknown` target installed. The example stages its web-only
+Use Blood 0.0.25, and Clang and wasm-ld 19. The example stages its web-only
 linker manifest and the existing `packages/{gfx,input,physics}` members under
 `target/interactive-platform`. No root workspace change is needed. The
 additional host modules are `backends/platform-web/host.js` and

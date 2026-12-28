@@ -12,7 +12,7 @@ play recorded samples and do not change the 60 Hz simulation.
 
 ## What changes
 
-The application reuses one 240-tick Rapier trace. Both modes keep the
+The application reuses one 240-tick physics trace. Both modes keep the
 same body motion, root collision flags, per-foot rays, anchor positions,
 stance weights, release times and visual root drop. The test compares all
 eight vertices of each fully weighted shoe against the original, including
@@ -41,6 +41,9 @@ actual motion after solving. The original goal remains the reference for
 every error even when the commanded target changes.
 
 ## Trace and observations
+
+Measurements that name Chromium 156 or an older commit are from the previous
+solver, Rapier. The current solver, bbox3d, gives slightly different numbers.
 
 Run `python3 turn.py` in the external project. The checker compares every
 native and browser float byte for byte, then writes `release.csv` with

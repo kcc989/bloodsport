@@ -45,7 +45,7 @@ restarts the experiment.
 
 * [Install](install.sh) selects `input`, `physics`, `assets`, `animation`
   and `gfx` with the lit adapter. The only additional dependency is
-  `bloodshot`. Rust and bgpu remain separate host requirements.
+  `bloodshot`. bgpu remains a separate host requirement.
 * [Cook](cook.py) reuses the [rig importer](../../../examples/rig-view/knight.py)
   and its SHA-256 check. It uses a local `target/Knight.glb` if present or
   downloads the pinned [CC0 KayKit Knight by Kay Lousberg](../../../examples/rig-view/CHARACTER.md).
@@ -53,7 +53,7 @@ restarts the experiment.
   from that same file. The six-part mesh has 3,716 vertices and 41 joints.
   Node IDs and leg ranges here belong to that asset alone.
 * [Drive](steps.blood) applies the jump edge through `input.sample` and
-  commands velocity in Rapier. It reads back the root and the translating
+  commands velocity in the physics package. It reads back the root and the translating
   deck. Walking, running and reversing share a normalized phase. At every
   clip change the application freezes the previous pre-IK pose and calls
   `animation.fade_locals` for nine ticks. Corrections never feed into the

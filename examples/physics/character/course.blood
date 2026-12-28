@@ -1,6 +1,6 @@
 namespace motion_demo
 
-priv fn course(w: physics.World, mode: u32, mut out: [f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn course(w: physics.World, mode: u32, mut out: [f32]) -> bool fails { std.NotFound } {
     for i in 0u64..out.len() { out[i]=0.0 }
     out[1] = 1.01
     out[20] = if mode==7 { 0.45f32 } else { -1.0f32 }
@@ -39,159 +39,151 @@ priv fn course(w: physics.World, mode: u32, mut out: [f32]) -> bool needs { phys
 }
 
 @export("course_open")
-pub fn course_open(mode: u32, mut out: [f32]) -> u32 {
+pub fn course_open(mode: u32, mut out: [f32]) -> u64 {
     if out.len()!=24 || mode>7 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let ok = try { course(w,mode,mut out)? } catch { _ => false }
-            if !ok { let _ = w.close(); return 0 }
-            w.host_token()
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let ok = try { course(w,mode,mut out)? } catch { _ => false }
+        if !ok { let _ = w.close(); return 0 }
+        w.host_token()
+    } catch { _ => 0u64 }
 }
 
 @export("course_close")
-pub fn course_close(id: u32) -> u32 {
-    provide { physics.Solver } {
-        try { if physics.World.from_host_token(id).get()?.close() { 1u32 } else { 0u32 } } catch { _ => 0u32 }
-    }
+pub fn course_close(id: u64) -> u32 {
+    try { if physics.World.from_host_token(id).get()?.close() { 1u32 } else { 0u32 } } catch { _ => 0u32 }
 }
 
 // Hosts select targets, gain, phase and whether to combine root and steering.
 @export("course_tick")
-pub fn course_tick(id: u32, x: f32,z: f32,limit: f32,root: f32, mut out: [f32]) -> u32 {
+pub fn course_tick(id: u64, x: f32,z: f32,limit: f32,root: f32, mut out: [f32]) -> u32 {
     if out.len()!=24 || !(std.f32.abs(root)<=0.2) { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.from_host_token(id).get()?
-            let state = character.State { center: physics.Vector { x:out[0],y:out[1],z:out[2] },velocity: physics.Vector { x:out[3],y:out[4],z:out[5] } }
-            let shape = physics.Capsule { radius:0.25,half_segment:0.75,snap:0.25,step_height:0.3,step_width:0.35 }
-            let dt = 1.0f32/60.0
-            let acceleration = character.steer(state.velocity.clone(),physics.Vector { x,z },shape.up.clone(),limit,dt).get()?
-            // Simulate a discontinuous support change before capturing carry.
-            // The host may authorize attachment only on the first unsupported tick.
-            let drop = out[20]>=0.0
-            if drop {
-                if out[20]>0.9 { return 0 }
-                let frame = w.frame()
-                if frame==29 || frame==89 {
-                    let body = w.body_at(0).get()?
-                    let deck = w.capture(body).get()?
-                    deck.position.y = if frame==29 { -0.6f32 } else { -1.4f32 }
-                    if !w.set_state(body,deck) { return 0 }
-                    out[21]=deck.position.y+0.2
+    try {
+        let w = physics.World.from_host_token(id).get()?
+        let state = character.State { center: physics.Vector { x:out[0],y:out[1],z:out[2] },velocity: physics.Vector { x:out[3],y:out[4],z:out[5] } }
+        let shape = physics.Capsule { radius:0.25,half_segment:0.75,snap:0.25,step_height:0.3,step_width:0.35 }
+        let dt = 1.0f32/60.0
+        let acceleration = character.steer(state.velocity.clone(),physics.Vector { x,z },shape.up.clone(),limit,dt).get()?
+        // Simulate a discontinuous support change before capturing carry.
+        // The host may authorize attachment only on the first unsupported tick.
+        let drop = out[20]>=0.0
+        if drop {
+            if out[20]>0.9 { return 0 }
+            let frame = w.frame()
+            if frame==29 || frame==89 {
+                let body = w.body_at(0).get()?
+                let deck = w.capture(body).get()?
+                deck.position.y = if frame==29 { -0.6f32 } else { -1.4f32 }
+                if !w.set_state(body,deck) { return 0 }
+                out[21]=deck.position.y+0.2
+            }
+        }
+        let ground = w.ground(shape.clone(),state.center.clone(),0.02)
+        let support: Option<character.Anchor> = match ground {
+            .Some(g) => if g.walkable { character.anchor(w,g.hit.collider,state.center.clone()) } else { .None }
+            .None => .None
+        }
+        if !w.step(dt,2) { return 0 }
+        let carry = match support {
+            .Some(a) => a.travel(w,physics.Vector {}).get()?.carry
+            .None => physics.Vector {}
+        }
+        let input = character.Intent { acceleration,gravity: physics.Vector { y:-9.81 },
+            root_delta: physics.Vector { x:root },support_delta: carry.clone() }
+        // Approve only the two static treads in this example. Keep the
+        // previous lift while crossing the lip at a small per-tick speed.
+        let previous = out[19]
+        out[19]=0.0
+        if w.body_at(2) is .Some(last) && (support is .Some(_) || previous>0.0) && state.velocity.y<=0.0 {
+            let delta = physics.Vector { x:root+(state.velocity.x+input.acceleration.x*dt)*dt,z:(state.velocity.z+input.acceleration.z*dt)*dt }
+            if character.probe_step(w,shape.clone(),state.center.clone(),delta) is .Some(step) {
+                let number = if step.collider.owner()==last { 2.0f32 } else if step.collider.owner()==w.body_at(1).get()? { 1.0f32 } else { 0.0f32 }
+                if number>0.0 && ((step.lift.y>0.0 && support is .Some(_)) || (number==previous && support is .None)) {
+                    state.center=step.raised
+                    state.velocity.y=0.0
+                    input.gravity.y=0.0
+                    shape.snap=0.0
+                    out[19]=number
                 }
             }
-            let ground = w.ground(shape.clone(),state.center.clone(),0.02)
-            let support: Option<character.Anchor> = match ground {
-                .Some(g) => if g.walkable { character.anchor(w,g.hit.collider,state.center.clone()) } else { .None }
-                .None => .None
-            }
-            if !w.step(dt,2) { return 0 }
-            let carry = match support {
-                .Some(a) => a.travel(w,physics.Vector {}).get()?.carry
-                .None => physics.Vector {}
-            }
-            let input = character.Intent { acceleration,gravity: physics.Vector { y:-9.81 },
-                root_delta: physics.Vector { x:root },support_delta: carry.clone() }
-            // Approve only the two static treads in this example. Keep the
-            // previous lift while crossing the lip at a small per-tick speed.
-            let previous = out[19]
-            out[19]=0.0
-            if w.body_at(2) is .Some(last) && (support is .Some(_) || previous>0.0) && state.velocity.y<=0.0 {
-                let delta = physics.Vector { x:root+(state.velocity.x+input.acceleration.x*dt)*dt,z:(state.velocity.z+input.acceleration.z*dt)*dt }
-                if character.probe_step(w,shape.clone(),state.center.clone(),delta) is .Some(step) {
-                    let number = if step.collider.owner()==last { 2.0f32 } else if step.collider.owner()==w.body_at(1).get()? { 1.0f32 } else { 0.0f32 }
-                    if number>0.0 && ((step.lift.y>0.0 && support is .Some(_)) || (number==previous && support is .None)) {
-                        state.center=step.raised
-                        state.velocity.y=0.0
-                        input.gravity.y=0.0
-                        shape.snap=0.0
-                        out[19]=number
-                    }
-                }
-            }
-            if drop {
-                input.snap_limit=.Some(if out[9]==1.0 { out[20] } else { 0.0f32 })
-            }
-            let report = character.advance_root(w,shape,state,input,dt,if drop { 1.0f32 } else { 0.15f32 }).get()?
-            let f = report.tick
-            let p = f.next.center
-            let v = f.next.velocity
-            out[22]=f.snapped
-            out[23]=if f.support==.Airborne { out[23]+1.0 } else { 0.0f32 }
-            out[0]=p.x
-            out[1]=p.y
-            out[2]=p.z
-            out[3]=v.x
-            out[4]=v.y
-            out[5]=v.z
-            out[6]=root
-            out[7]=report.achieved.x
-            out[8]=report.residual.x
-            out[9]=match f.support { .Walkable => 1.0f32,.Steep => 2.0f32,.Airborne => 0.0f32 }
-            out[10]=f.movement.displacement.x
-            out[11]=f.movement.displacement.z
-            out[12]=carry.x
-            out[13]=carry.z
-            let body = w.body_at(0).get()?
-            out[14]=w.rotation(body).get()?.y
-            out[15]=0.0
-            for i in 0u64..f.movement.contacts.len() {
-                if std.f32.abs(f.movement.contacts[i].normal.x)>0.9 { out[15]=1.0 }
-            }
-            let travel = match support {
-                .Some(a) => a.travel(w,f.movement.displacement.clone()).get()?.relative
-                .None => f.movement.displacement.clone()
-            }
-            out[16]=travel.x
-            out[17]=travel.z
-            let normal = match f.probe {
-                .Some(g) => bloodshot.v3(g.hit.normal.x,g.hit.normal.y,g.hit.normal.z)
-                .None => bloodshot.v3(0.0,1.0,0.0)
-            }
-            let d = f.movement.displacement
-            out[18]=animation.travel_feedback(bloodshot.v3(f.requested.x-carry.x,0.0,f.requested.z-carry.z),
-                bloodshot.v3(d.x,d.y,d.z),bloodshot.v3(carry.x,carry.y,carry.z),normal)?.progress
-            1u32
-        } catch { _ => 0u32 }
-    }
+        }
+        if drop {
+            input.snap_limit=.Some(if out[9]==1.0 { out[20] } else { 0.0f32 })
+        }
+        let report = character.advance_root(w,shape,state,input,dt,if drop { 1.0f32 } else { 0.15f32 }).get()?
+        let f = report.tick
+        let p = f.next.center
+        let v = f.next.velocity
+        out[22]=f.snapped
+        out[23]=if f.support==.Airborne { out[23]+1.0 } else { 0.0f32 }
+        out[0]=p.x
+        out[1]=p.y
+        out[2]=p.z
+        out[3]=v.x
+        out[4]=v.y
+        out[5]=v.z
+        out[6]=root
+        out[7]=report.achieved.x
+        out[8]=report.residual.x
+        out[9]=match f.support { .Walkable => 1.0f32,.Steep => 2.0f32,.Airborne => 0.0f32 }
+        out[10]=f.movement.displacement.x
+        out[11]=f.movement.displacement.z
+        out[12]=carry.x
+        out[13]=carry.z
+        let body = w.body_at(0).get()?
+        out[14]=w.rotation(body).get()?.y
+        out[15]=0.0
+        for i in 0u64..f.movement.contacts.len() {
+            if std.f32.abs(f.movement.contacts[i].normal.x)>0.9 { out[15]=1.0 }
+        }
+        let travel = match support {
+            .Some(a) => a.travel(w,f.movement.displacement.clone()).get()?.relative
+            .None => f.movement.displacement.clone()
+        }
+        out[16]=travel.x
+        out[17]=travel.z
+        let normal = match f.probe {
+            .Some(g) => bloodshot.v3(g.hit.normal.x,g.hit.normal.y,g.hit.normal.z)
+            .None => bloodshot.v3(0.0,1.0,0.0)
+        }
+        let d = f.movement.displacement
+        out[18]=animation.travel_feedback(bloodshot.v3(f.requested.x-carry.x,0.0,f.requested.z-carry.z),
+            bloodshot.v3(d.x,d.y,d.z),bloodshot.v3(carry.x,carry.y,carry.z),normal)?.progress
+        1u32
+    } catch { _ => 0u32 }
 }
 
 // One host call advances 128 caller-owned states. Each uses 4 floats (x,y,z,vx).
 // Even actors request an additional sampled stride, odd actors steer only.
 @export("course_batch")
-pub fn course_batch(id:u32,frame:u32,samples:[f32],mut data:[f32]) -> u32 {
+pub fn course_batch(id:u64,frame:u32,samples:[f32],mut data:[f32]) -> u32 {
     if frame>=70 || samples.len()!=660 || data.len()!=512 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.from_host_token(id).get()?
-            let shape = physics.Capsule { radius:0.25,half_segment:0.75 }
-            let dt = 1.0f32/60.0
-            if !w.step(dt,1) { return 0 }
-            for i in 0u64..128u64 {
-                let j = i*4
-                if frame==0 {
-                    data[j] = -3.0+(i%16).to_f32()*0.15
-                    data[j+1] = 1.01
-                    data[j+2] = (i/16).to_f32()*0.7-2.45
-                    data[j+3] = 0.0
-                }
-                let state = character.State { center: physics.Vector { x:data[j],y:data[j+1],z:data[j+2] },velocity: physics.Vector { x:data[j+3] } }
-                let speed = if frame<35 { 0.5f32 } else { 0.0f32 }
-                let acceleration = character.steer(state.velocity.clone(),physics.Vector { x:speed },shape.up.clone(),4.0,dt).get()?
-                let root = if i%2==0 { samples[((frame.to_u64()+i)%60)*11] } else { 0.0f32 }
-                let input = character.Intent { acceleration,gravity:physics.Vector { y:-9.81 },root_delta:physics.Vector { x:root } }
-                let f = character.advance_root(w,shape.clone(),state,input,dt,0.15).get()?
-                if f.tick.support!=.Walkable || std.f32.abs(f.achieved.x-root)>0.00001 { return 0 }
-                let p = f.tick.next.center
-                data[j] = p.x
-                data[j+1] = p.y
-                data[j+2] = p.z
-                data[j+3] = f.tick.next.velocity.x
+    try {
+        let w = physics.World.from_host_token(id).get()?
+        let shape = physics.Capsule { radius:0.25,half_segment:0.75 }
+        let dt = 1.0f32/60.0
+        if !w.step(dt,1) { return 0 }
+        for i in 0u64..128u64 {
+            let j = i*4
+            if frame==0 {
+                data[j] = -3.0+(i%16).to_f32()*0.15
+                data[j+1] = 1.01
+                data[j+2] = (i/16).to_f32()*0.7-2.45
+                data[j+3] = 0.0
             }
-            128u32
-        } catch { _ => 0u32 }
-    }
+            let state = character.State { center: physics.Vector { x:data[j],y:data[j+1],z:data[j+2] },velocity: physics.Vector { x:data[j+3] } }
+            let speed = if frame<35 { 0.5f32 } else { 0.0f32 }
+            let acceleration = character.steer(state.velocity.clone(),physics.Vector { x:speed },shape.up.clone(),4.0,dt).get()?
+            let root = if i%2==0 { samples[((frame.to_u64()+i)%60)*11] } else { 0.0f32 }
+            let input = character.Intent { acceleration,gravity:physics.Vector { y:-9.81 },root_delta:physics.Vector { x:root } }
+            let f = character.advance_root(w,shape.clone(),state,input,dt,0.15).get()?
+            if f.tick.support!=.Walkable || std.f32.abs(f.achieved.x-root)>0.00001 { return 0 }
+            let p = f.tick.next.center
+            data[j] = p.x
+            data[j+1] = p.y
+            data[j+2] = p.z
+            data[j+3] = f.tick.next.velocity.x
+        }
+        128u32
+    } catch { _ => 0u32 }
 }

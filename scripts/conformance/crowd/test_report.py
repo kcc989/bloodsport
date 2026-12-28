@@ -44,20 +44,18 @@ class ReportTest(unittest.TestCase):
         for row in rows:
             self.assertAlmostEqual(row["physics_ms"] + row["pose_ms"], row["simulation_ms"])
             self.assertGreaterEqual(row["synchronized_ms"], row["simulation_ms"] + row["encode_submit_ms"])
-        self.assertEqual(sum(row["rust_requests"] for row in rows), 642)
-        self.assertEqual(sum(row["wasm_growth"] for row in rows), 65536)
+        for key in ("blood_allocs", "buffers", "textures", "wasm_growth"):
+            self.assertEqual(sum(row[key] for row in rows), 0)
 
     def test_quality_and_mode(self):
         case = self.data
-        case.update(PROFILES["preview"], quality="preview", mode="spatial")
-        for row in case["samples"]:
-            row["solver_calls"] = 152
-        summarize(case, 60, False, "preview", "spatial")
-        with self.assertRaisesRegex(ValueError, "wrong solver"):
+        case.update(PROFILES["preview"], quality="preview", mode="bulk")
+        summarize(case, 60, False, "preview", "bulk")
+        with self.assertRaisesRegex(ValueError, "wrong read mode"):
             summarize(case, 60, False, "preview", "scalar")
         case["shadow"] *= 2
         with self.assertRaisesRegex(ValueError, "wrong quality"):
-            summarize(case, 60, False, "preview", "spatial")
+            summarize(case, 60, False, "preview", "bulk")
 
     def test_selection_receipts(self):
         def read(name):
@@ -77,7 +75,6 @@ class ReportTest(unittest.TestCase):
             n = 200 if scene == "all" else 50
             self.assertEqual(row["totals"]["bytes"], timing["count"] * (176 + n * 41 * 48))
             self.assertEqual(row["summary"]["active"]["max"], n)
-            self.assertEqual(row["summary"]["solver_calls"]["max"], 202)
             for key in ("start.png", "end.png"):
                 self.assertEqual(row["changed_pixels"][key] > 0, scene == "tiered")
 
@@ -85,11 +82,11 @@ class ReportTest(unittest.TestCase):
         case = self.data
         case.update(mode="bulk", bodies=200, scene="compact")
         for row in case["samples"]:
-            row.update(active=50, solver_calls=202, selection_ms=0, palette_ms=row["pose_ms"])
+            row.update(active=50, selection_ms=0, palette_ms=row["pose_ms"])
         summarize(case, 60, False, mode="bulk", scene="compact")
         for field, value, reason in (
             ("active", 200, "submission"), ("selection_ms", 1, "pose time"),
-            ("bytes", 393776, "upload"), ("solver_calls", 52, "bridge")
+            ("bytes", 393776, "upload")
         ):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, reason):
                 bad = copy.deepcopy(case)
@@ -102,60 +99,27 @@ class ReportTest(unittest.TestCase):
             row.update(active=200, bytes=393776)
         summarize(case, 60, False, mode="bulk", scene="all")
 
-    def test_bulk(self):
-        case = self.data
-        case["mode"] = "bulk"
-        for row in case["samples"]:
-            row["solver_calls"] = 52
-        summarize(case, 60, False, mode="bulk")
-        case["samples"][5]["solver_calls"] = 51
-        with self.assertRaisesRegex(ValueError, "bridge"):
-            summarize(case, 60, False, mode="bulk")
-
-    def test_gather_receipt(self):
-        def read(name):
-            return json.loads(Path(__file__).with_name(name).read_text())
-
-        cpu, browser, single = map(read, ("vectors-linux.json", "vectors-web.json", "gather-reference.json"))
+    def test_reads(self):
+        cpu, browser = [json.loads(Path(__file__).with_name(name).read_text()) for name in ("cpu.json", "reads.json")]
         self.assertEqual(cpu["build"], browser["build"])
-        self.assertEqual(single["build"], browser["build"])
-        self.assertEqual(single["mode"], "bulk")
-        self.assertEqual(single["count"], 60)
-        self.assertEqual(single["totals"]["bytes"], single["count"] * 98576)
-        for mode, count in zip(MODES, (201, 152, 52, 126), strict=True):
-            self.assertEqual(browser[mode]["solver_calls"]["max"], count)
+        self.assertEqual(self.data["build"], browser["build"])
+        self.assertEqual(self.data["state_sha256"], browser["state_sha256"])
+        self.assertEqual(self.data["summary"], browser["scalar"])
+        for mode in MODES:
             self.assertEqual(browser[mode]["blood_allocs"]["max"], 0)
+        self.assertEqual(browser["pixels_from_scalar"], {"bulk": {"start.png": 0, "end.png": 0}})
 
-    def test_vector_counts(self):
-        self.data["mode"] = "vectors"
-        for row in self.data["samples"]:
-            row["solver_calls"] = 126
-        summarize(self.data, 60, False, mode="vectors")
-        self.data["samples"][0]["solver_calls"] = 201
-        with self.assertRaisesRegex(ValueError, "bridge"):
-            summarize(self.data, 60, False, mode="vectors")
-
-    def test_four_modes(self):
-        data = json.loads(Path(__file__).with_name("vectors-linux.json").read_text())
+    def test_repeat(self):
+        data = json.loads(Path(__file__).with_name("cpu.json").read_text())
         samples = data.pop("runs")
         ranges = data.pop("p95_ranges")
         self.assertEqual(set(ranges), set(MODES))
         self.assertEqual(len(samples), 5)
-        self.assertEqual(combine([dict(**data, **s) for s in samples])["p95_ranges"], ranges)
-        for sample in samples:
-            self.assertEqual(sample["vectors"]["solver_calls"]["max"], 126)
-
-    def test_repeat(self):
-        data = json.loads(Path(__file__).with_name("bulk-linux.json").read_text())
-        samples = data.pop("runs")
         runs = [dict(**data, **s) for s in samples]
-        for r in runs:
-            del r["p95_ranges"]
-        self.assertEqual(len(runs), 5)
-        self.assertEqual(combine(runs, modes=data["p95_ranges"])["p95_ranges"], data["p95_ranges"])
+        self.assertEqual(combine(runs)["p95_ranges"], ranges)
         runs[3]["final_sha256"] = "changed"
         with self.assertRaisesRegex(ValueError, "final state"):
-            combine(runs, modes=data["p95_ranges"])
+            combine(runs)
 
     def test_backend_and_measurements(self):
         with self.assertRaisesRegex(ValueError, "non-Apple"):
@@ -163,7 +127,7 @@ class ReportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete"):
             summarize(self.data, 61, False)
         for field, value in (("color_ms", 0), ("physics_ms", float("nan")),
-                             ("bytes", 0), ("solver_calls", 1)):
+                             ("bytes", 0), ("writes", 1)):
             bad = copy.deepcopy(self.data)
             for row in bad["samples"]:
                 row[field] = value

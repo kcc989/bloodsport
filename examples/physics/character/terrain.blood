@@ -16,7 +16,7 @@ priv fn leg_asset() -> bloodshot.SkinAsset {
 // The sample walks along +X. Sweep the two knee lanes, then sample ground
 // beneath each authored target. The animation package solves both leg chains.
 priv fn terrain(w: physics.World, phase: u32, samples:[f32], state:[f32], mut out:[f32])
-    needs { physics.Solver } fails { std.NotFound,bloodshot.RigError,animation.SkinError } {
+    fails { std.NotFound,bloodshot.RigError,animation.SkinError } {
     for i in 0u64..out.len() { out[i]=0.0 }
     let p = physics.Vector { x:state[0],y:state[1],z:state[2] }
     let clearance = 1.0f32
@@ -100,12 +100,10 @@ priv fn terrain(w: physics.World, phase: u32, samples:[f32], state:[f32], mut ou
 }
 
 @export("terrain_pose")
-pub fn terrain_pose(id:u32,phase:u32,samples:[f32],state:[f32],mut out:[f32]) -> u32 {
+pub fn terrain_pose(id:u64,phase:u32,samples:[f32],state:[f32],mut out:[f32]) -> u32 {
     if phase>=60 || samples.len()!=660 || state.len()!=24 || out.len()!=32 { return 0 }
-    provide { physics.Solver } {
-        try {
-            terrain(physics.World.from_host_token(id).get()?,phase,samples,state,mut out)?
-            1u32
-        } catch { _ => 0u32 }
-    }
+    try {
+        terrain(physics.World.from_host_token(id).get()?,phase,samples,state,mut out)?
+        1u32
+    } catch { _ => 0u32 }
 }

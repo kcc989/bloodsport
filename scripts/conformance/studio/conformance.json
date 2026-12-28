@@ -1,1 +1,1 @@
-{"name":"studio","profile":"locomotion","packages":["input","animation","assets","physics","gfx","bloodshot","bloodsport.audio","audio"]}
+{"name":"studio","profile":"locomotion","packages":["input","animation","assets","physics","bbox3d","gfx","bloodshot","bloodsport.audio","audio"]}

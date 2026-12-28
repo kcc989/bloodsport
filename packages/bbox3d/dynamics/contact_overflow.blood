@@ -38,6 +38,8 @@ pub struct OverflowContact {
     priv softness: Softness = Softness {},
     priv rolling_mass: Matrix3 = Matrix3 {},
     priv friction: f32 = 0.0, priv restitution: f32 = 0.0, priv rolling_resistance: f32 = 0.0,
+    /// Of a sphere or a capsule, and 0 for any other shape.
+    priv radius_a: f32 = 0.0, priv radius_b: f32 = 0.0,
 }
 
 /// The velocities of the two bodies of a contact while it is solved, and how they moved in the step.
@@ -69,8 +71,10 @@ priv fn store_pair<B: MovingBodies>(mut states: B, shared: [SharedState], c: Ove
 
 /// How far apart a point is now.
 @inline
-priv fn separation_now(p: Pair, normal: Vec3, cp: OverflowPoint) -> f32 {
-    p.dp.add(p.dq_b.rotate(cp.r_b).sub(p.dq_a.rotate(cp.r_a))).dot(normal) + cp.base_separation
+priv fn separation_now(p: Pair, c: OverflowContact, normal: Vec3, cp: OverflowPoint) -> f32 {
+    // As in `Driftx8.new`.
+    let round = c.radius_a * (p.dq_a.rotate(normal).dot(normal) - 1.0) + c.radius_b * (p.dq_b.rotate(normal).dot(normal) - 1.0)
+    p.dp.add(p.dq_b.rotate(cp.r_b).sub(p.dq_a.rotate(cp.r_a))).dot(normal) + round + cp.base_separation
 }
 
 @inline
@@ -92,13 +96,13 @@ priv fn apply_angular(mut p: Pair, c: OverflowContact, impulse: Vec3) {
 
 /// Fills `cs` and `ms` from the contacts `ids`. Says whether any of them can bounce.
 pub fn prepare_overflow(mut cs: Vec<OverflowContact>, mut ms: Vec<OverflowManifold>, ids: [i32], surfaces: [ContactSurface],
-    mut contact_sims: [ContactSim], mut pool: ManifoldPool, sims: [BodySim], static_sims: [BodySim], states: [BodyState], step: ContactStep, warm: f32) -> bool {
+    mut contact_sims: [ContactSim], shapes: [RoundShape], mut pool: ManifoldPool, sims: [BodySim], static_sims: [BodySim], states: [BodyState], step: ContactStep, warm: f32) -> bool {
     cs.clear()
     ms.clear()
     let any_restitution = false
     for id in ids {
         let at = id.to_u64()
-        prepare_recycled_contact(surfaces[at], mut contact_sims[at], mut pool, sims, static_sims)
+        let turned = prepare_recycled_contact(surfaces[at], mut contact_sims[at], shapes, mut pool, sims, static_sims)
         let surface = surfaces[at]
         let contact = contact_sims[at]
         let index_a = awake_index_of_code(contact.sim_code_a)
@@ -108,6 +112,7 @@ pub fn prepare_overflow(mut cs: Vec<OverflowContact>, mut ms: Vec<OverflowManifo
             contact: id, start: count_of(ms), count: surface.manifold_count, index_a: index_a, index_b: index_b,
             softness: if contact.flags & CONTACT_STATIC != 0 { step.static_softness } else { step.contact_softness },
             friction: surface.friction, restitution: surface.restitution, rolling_resistance: surface.rolling_resistance,
+            radius_a: shapes[contact.shape_a.to_u64()].radius(), radius_b: shapes[contact.shape_b.to_u64()].radius(),
         }
         if index_a != NONE {
             c.inv_mass_a = sims[index_a.to_u64()].inv_mass
@@ -129,14 +134,15 @@ pub fn prepare_overflow(mut cs: Vec<OverflowContact>, mut ms: Vec<OverflowManifo
         any_restitution = any_restitution || bounces
 
         for i in 0..surface.manifold_count {
-            ms.push(prepare_manifold(c, surface.tangent_velocity, mut pool.all[(surface.manifold_start + i).to_u64()], pair, floor, warm, bounces || hits, hits))
+            ms.push(prepare_manifold(c, surface.tangent_velocity, mut pool.all[(surface.manifold_start + i).to_u64()], pair, floor, warm, bounces || hits, hits, turned))
         }
         cs.push(c)
     }
     any_restitution
 }
 
-priv fn prepare_manifold(c: OverflowContact, surface: Vec3, mut m: Manifold, pair: Pair, floor: f32, warm: f32, sample: bool, hits: bool) -> OverflowManifold {
+priv fn prepare_manifold(c: OverflowContact, surface: Vec3, mut m: Manifold, pair: Pair, floor: f32, warm: f32, sample: bool, hits: bool,
+    turned: Option<Recycled>) -> OverflowManifold {
     let inv_tau = 1.0 / SPECULATIVE_DISTANCE
     let normal = m.normal
     let tangent1 = normal.perp()
@@ -177,6 +183,13 @@ priv fn prepare_manifold(c: OverflowContact, surface: Vec3, mut m: Manifold, pai
     out.center_a = center_a
     out.center_b = center_b
     for j in 0..m.point_count.to_u64() { out.points[j].lever_arm = out.points[j].r_a.distance(center_a) }
+    if turned is .Some(t) {
+        // As in `prepare_manifold_x8`.
+        center_a = t.matrix_a.mul_vec(center_a)
+        center_b = t.matrix_b.mul_vec(center_b)
+        out.center_a = center_a
+        out.center_b = center_b
+    }
 
     let rt_a1 = center_a.cross(tangent1)
     let rt_a2 = center_a.cross(tangent2)
@@ -238,7 +251,7 @@ priv fn push_manifold(mut p: Pair, c: OverflowContact, mut m: OverflowManifold, 
     let normal = m.normal
     for j in 0..m.point_count.to_u64() {
         let cp = m.points[j]
-        let s = separation_now(p, normal, cp)
+        let s = separation_now(p, c, normal, cp)
         let bias = s * step.inv_h
         let mass_scale: f32 = 1.0
         let impulse_scale: f32 = 0.0
@@ -269,7 +282,7 @@ priv fn solve_manifold(mut p: Pair, c: OverflowContact, mut m: OverflowManifold,
     let total_twist: f32 = 0.0
     for j in 0..m.point_count.to_u64() {
         let cp = m.points[j]
-        let s = separation_now(p, normal, cp)
+        let s = separation_now(p, c, normal, cp)
         let bias = if s > 0.0 { s * inv_h } else { 0.0 }
         let vn = relative_velocity(p, cp.r_a, cp.r_b).dot(normal)
         let new = max_f32(cp.normal_impulse + -cp.normal_mass * (vn + bias), 0.0)
@@ -330,7 +343,7 @@ priv fn bounce_manifold(mut p: Pair, c: OverflowContact, mut m: OverflowManifold
         let armed = c.restitution > 0.0 && cp.relative_velocity < -step.restitution_threshold && compression > 0.0
         let bias = c.restitution * cp.relative_velocity
         if !armed {
-            let s = separation_now(p, normal, cp)
+            let s = separation_now(p, c, normal, cp)
             bias = if s > 0.0 { s * step.inv_h } else { 0.0 }
         }
         let vn = relative_velocity(p, cp.r_a, cp.r_b).dot(normal)

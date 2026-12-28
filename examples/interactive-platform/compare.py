@@ -53,7 +53,7 @@ def chromium(port, frames=frames):
                 instance.exports.__wasm_call_ctors?.();
                 return instance.exports;
             }
-            const app = await load("scene.wasm", {env:await load("solver.wasm")});
+            const app = await load("scene.wasm");
             if (app.launch_version() !== 65536) throw Error("Version");
             const ptr = app.blood_alloc(80, 16);
             if (!ptr) throw Error("Allocation");

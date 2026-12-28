@@ -35,8 +35,7 @@ PROFILE = """async () => {
     const rows = [];
     for (const count of [50, 500, 4096, 97, 128]) {
         const times = [];
-        const solver = await load("solver");
-        const app = await load("profile", {...solver, profile_mark(phase) {
+        const app = await load("profile", {profile_mark(phase) {
             const t = performance.now();
             if (phase !== times.length % 3) throw Error("invalid marker");
             times.push(t);
@@ -52,7 +51,7 @@ PROFILE = """async () => {
     return rows;
 }"""
 
-web = Path(__file__).resolve().parents[2] / "backends/physics-rapier/target/web"
+web = Path(__file__).resolve().parents[2] / "target/physics/web"
 handler = functools.partial(Handler, directory=str(web))
 with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()

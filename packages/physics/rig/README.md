@@ -4,7 +4,7 @@
 and Bloodshot's quaternion and transform operations. The base physics
 package has no animation dependency. See [the consumer manifest](../../../examples/physics/character/package.blood)
 and [its staged build](../../../examples/physics/character/verify.sh)
-for workspace membership and the physics FFI grant.
+for workspace membership.
 
 ## Frame convention
 
@@ -127,7 +127,7 @@ In `handoff.html`, compare **Motor recovery** and **Passive control**.
 Both estimate release velocities at 1 s, then switch to 120 Hz solver
 substeps at 2 s with targets sampled at the selected outer rate. The
 driven run eases each measured hinge coordinate to its held authored
-target over 1 s with cubic smoothstep. This example uses Rapier position
+target over 1 s with cubic smoothstep. This example uses position
 motors with stiffness 50000, damping 4000 and maximum 300. These gains
 are specific to this rig and stepping schedule. The world stays dynamic
 through the display fade. At 4 s the skeleton exactly reaches the clip,

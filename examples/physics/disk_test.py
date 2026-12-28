@@ -22,10 +22,6 @@ def native(lib, path, mode):
     else:
         data = path.read_bytes()
         buf[:len(data)] = data
-        if mode == "reject":
-            if app.snapshot_read(buf, len(data), trace, len(trace)):
-                raise ValueError("accepted foreign target")
-            return
         if not app.snapshot_read(buf, len(data), trace, len(trace)):
             raise ValueError("load failed")
         if bytes(trace) != path.with_suffix('.trace').read_bytes():

@@ -1,5 +1,7 @@
 Package {
     name: "stride"
-    deps: [Dep { name: "bloodshot" }, Dep { name: "animation" }, Dep { name: "physics", allow_ffi: true }]
+    caps: [.Scheduler]
+    test_caps: [.Scheduler]
+    deps: [Dep { name: "bloodshot" }, Dep { name: "animation" }, Dep { name: "physics", caps: [.Scheduler] }]
     ffi: Ffi { symbols: ["stride_*"] }
 }

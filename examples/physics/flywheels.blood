@@ -2,7 +2,7 @@ namespace drop_demo
 
 /// Two pinned spheres with Izz = 0.2 and 1 kg m². The same torque must
 /// give a fivefold difference in angular acceleration.
-priv fn flywheels(w:physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn flywheels(w:physics.World) -> bool fails { std.NotFound } {
     let anchor = w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.1 } }).get()?
     let wheels = Vec.with_capacity<physics.Body>(2)
     let hinges = Vec.with_capacity<physics.Joint>(2)

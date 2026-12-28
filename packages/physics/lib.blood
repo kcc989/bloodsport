@@ -1,131 +1,38 @@
 namespace physics
 
-pub extern service Solver {
-    fn point_delta(w: u32,key: u32,x: f32,y: f32,z: f32,qx: f32,qy: f32,qz: f32,qw: f32,px: f32,py: f32,pz: f32) -> u32 = "bsp_point_delta"
-    fn sweep_capsule(w: u32, x: f32, y: f32, z: f32, radius: f32, half: f32, ux: f32, uy: f32, uz: f32, dx: f32, dy: f32, dz: f32, mask: u32) -> i32 = "bsp_sweep_capsule"
-    fn recover(w: u32, x: f32, y: f32, z: f32, r: f32, h: f32, ux: f32, uy: f32, uz: f32, offset: f32, mask: u32, limit: f32, iterations: u32) -> u32 = "bsp_recover"
-    fn blend(w: u32, key: u32, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32, t: f32) -> u32 = "bsp_blend"
-    fn blended(w: u32, index: u32) -> f32 = "bsp_blended"
-    fn modify(w: u32, first: u32, left: u64, second: u32, right: u64, clear: u32, friction: f32, restitution: f32, x: f32, y: f32, z: f32) -> u32 = "bsp_override"
-    fn locks(w: u32, key: u32, mask: u32) -> u32 = "bsp_locks"
-    fn at_point(w: u32, key: u32, x: f32, y: f32, z: f32, axis: u32) -> f32 = "bsp_at_point"
-    fn replace_shape(w:u32,key:u32,token:u64,resource:u32) -> u32 = "bsp_replace_shape"
-    fn plan_shape(w:u32,key:u32,t:u64,r:u32) -> u64 = "bsp_plan_shape"
-    fn shape_probe(w:u32,key:u32,t:u64,r:u32,version:u64,mask:u32,membership:u32,flags:u32,exclude:u32,mode:u32) -> u32 = "bsp_shape_probe"
-    fn shape_blocker(w:u32,i:u32,field:u32) -> u64 = "bsp_shape_blocker"
-    fn shape_probe4(w:u32,mask:u32,membership:u32,flags:u32,exclude:u32,a:u32,at:u64,ar:u32,av:u64,b:u32,bt:u64,br:u32,bv:u64,c:u32,ct:u64,cr:u32,cv:u64,d:u32,dt:u64,dr:u32,dv:u64) -> u32 = "bsp_shape_probe4"
-    fn resource_part(w:u32,key:u32,x:f32,y:f32,z:f32,qx:f32,qy:f32,qz:f32,qw:f32) -> u32 = "bsp_resource_part"
-    fn cast_compound(w:u32,key:u32,x:f32,y:f32,z:f32,qx:f32,qy:f32,qz:f32,qw:f32,dx:f32,dy:f32,dz:f32,mask:u32,membership:u32,sensors:u32,exclude:u32) -> i32 = "bsp_cast_compound"
-    fn store_shape(w: u32, shape: u32, a: f32, b: f32, c: f32, rows: u32, cols: u32) -> u32 = "bsp_store_shape"
-    fn resource(w: u32, key: u32, op: u32) -> u32 = "bsp_resource"
-    fn spatial(w: u32, all: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32, mask: u32, membership: u32, sensors: u32, exclude: u32) -> i32 = "bsp_spatial"
-    fn sample(w: u32, index: u32, field: u32) -> u64 = "bsp_sample"
-    fn frame(w: u32) -> u64 = "bsp_frame"
-    fn groups(w: u32, parent: u32, token: u64, solver: u32, op: u32, membership: u32, mask: u32) -> u64 = "bsp_groups"
-    fn release_motion(w: u32, key: u32) -> u32 = "bsp_release_motion"
-    fn hull(w: u32, key: u32) -> u32 = "bsp_hull"
-    fn detail(w: u32, i: u32, field: u32) -> u64 = "bsp_detail"
-    fn cast_hull(w: u32, key: u32, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32, dx: f32, dy: f32, dz: f32, ax: f32, ay: f32, az: f32, mask: u32, membership: u32, sensors: u32, exclude: u32) -> i32 = "bsp_cast_hull"
-    fn all_rays(w: u32, mask: u32, membership: u32, sensors: u32, exclude: u32, count: u32, ax: f32, ay: f32, az: f32, adx: f32, ady: f32, adz: f32, al: f32, bx: f32, by: f32, bz: f32, bdx: f32, bdy: f32, bdz: f32, bl: f32) -> u64 = "bsp_all_rays"
-    fn commands4(w: u32, op: u32, a: u32, ax: f32, ay: f32, az: f32, b: u32, bx: f32, by: f32, bz: f32, c: u32, cx: f32, cy: f32, cz: f32, d: u32, dx: f32, dy: f32, dz: f32) -> u32 = "bsp_commands4"
-    fn rays2(w: u32, mask: u32, membership: u32, sensors: u32, exclude: u32, ax: f32, ay: f32, az: f32, adx: f32, ady: f32, adz: f32, al: f32, bx: f32, by: f32, bz: f32, bdx: f32, bdy: f32, bdz: f32, bl: f32) -> u64 = "bsp_rays2"
-    fn target(w: u32, key: u32, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32) -> u32 = "bsp_target"
-    fn mass_props(w: u32, key: u32, mass: f32, x: f32, y: f32, z: f32, ix: f32, iy: f32, iz: f32, clear: u32) -> u32 = "bsp_mass_props"
-    fn ccd(w: u32, key: u32, mode: u32) -> u32 = "bsp_ccd"
-    fn force_at(w:u32,key:u32,x:f32,y:f32,z:f32,px:f32,py:f32,pz:f32) -> u32 = "bsp_force_at"
-    fn angular_velocity(w:u32,key:u32,x:f32,y:f32,z:f32) -> u32 = "bsp_angular_velocity"
-    fn dynamics(w:u32,key:u32,linear:f32,angular:f32,gravity:f32) -> u32 = "bsp_dynamics"
-    fn impulse_at(w: u32, key: u32, x: f32, y: f32, z: f32, px: f32, py: f32, pz: f32) -> u32 = "bsp_impulse_at"
-    fn child(w: u32, key: u32, shape: u32, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32, a: f32, b: f32, c: f32, sensor: u32, membership: u32, mask: u32, rows: u32, cols: u32, friction: f32, restitution: f32, amount: f32, fixed: u32) -> u64 = "bsp_child"
-    fn collider_at(w: u32, key: u32, index: u32) -> u64 = "bsp_collider_at"
-    fn child_mass(w:u32,key:u32,token:u64) -> u32 = "bsp_child_mass"
-    fn set_child_mass(w:u32,key:u32,token:u64,amount:f32,fixed:u32) -> u32 = "bsp_set_child_mass"
-    fn mass_revision(w:u32,key:u32,token:u64) -> u64 = "bsp_mass_revision"
-    fn mass_entry(w:u32,key:u32,index:u32,token:u64,revision:u64,amount:f32,fixed:u32) -> u32 = "bsp_mass_entry"
-    fn rebake(w:u32,key:u32,count:u32,momentum:u32) -> u32 = "bsp_rebake"
-    fn bake_inertia(w: u32, key: u32) -> u32 = "bsp_bake_inertia"
-    fn remove_child(w: u32, key: u32, token: u64) -> u32 = "bsp_remove_child"
-    fn contact_graph(w:u32,owner:u32,focus:u64,sensors:u32,limit:u32) -> u64 = "bsp_contact_graph"
-    fn contact_edge(w:u32,i:u32,field:u32) -> u64 = "bsp_contact_edge"
-    fn contacts(w: u32, a: u32, left: u64, b: u32, right: u64) -> i32 = "bsp_contacts"
-    fn contact(w: u32, index: u32, field: u32) -> u32 = "bsp_contact"
-    fn token(w: u32, index: u32, field: u32) -> u64 = "bsp_result_token"
-    fn part(w: u32, kind: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32, qx: f32, qy: f32, qz: f32, qw: f32) -> u32 = "bsp_part"
-    fn configure(w: u32, iterations: u32, pgs: u32, stabilize: u32, friction: u32, ccd: u32) -> u32 = "bsp_configure"
-    fn setting(w: u32, index: u32) -> u32 = "bsp_setting"
-    fn extra_iterations(w: u32, body: u32, write: u32, count: u32) -> u32 = "bsp_extra_iterations"
-    fn activation8(w:u32,a:u32,b:u32,c:u32,d:u32,e:u32,f:u32,g:u32,h:u32) -> u32 = "bsp_activation8"
-    fn activation(w: u32, body: u32, op: u32) -> u32 = "bsp_activation"
-    fn rope(w:u32,a:u32,b:u32,ax:f32,ay:f32,az:f32,bx:f32,by:f32,bz:f32,contacts:u32,length:f32) -> u32 = "bsp_rope"
-    fn rope_length(w:u32,key:u32,length:f32) -> u32 = "bsp_rope_length"
-    fn spring(w:u32,a:u32,b:u32,ax:f32,ay:f32,az:f32,bx:f32,by:f32,bz:f32,contacts:u32,rest:f32,k:f32,d:f32,cap:f32) -> u32 = "bsp_spring"
-    fn retune_spring(w:u32,key:u32,rest:f32,k:f32,d:f32,cap:f32) -> u32 = "bsp_retune_spring"
-    fn axis_joint(w: u32, a: u32, b: u32, kind: u32, x: f32, y: f32, z: f32, ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, contacts: u32) -> u32 = "bsp_axis_joint"
-    fn drive4(w:u32, j0:u32, j1:u32, j2:u32, j3:u32, op:u32, a:f32, b:f32, c:f32, d:f32) -> u32 = "bsp_drive4"
-    fn drive(w: u32, joint: u32, op: u32, a: f32, b: f32, c: f32, d: f32) -> u32 = "bsp_drive"
-    fn coordinate(w: u32, joint: u32) -> f32 = "bsp_coordinate"
-    fn joint_info(w:u32,key:u32,field:u32) -> u64 = "bsp_joint_info"
-    fn normal_impulse(w:u32,a:u32,first:u64,b:u32,second:u64) -> f32 = "bsp_normal_impulse"
-    fn lines(w: u32, mask: u32, limit: u32) -> u32 = "bsp_lines"
-    fn line(w: u32, i: u32, field: u32) -> u32 = "bsp_line"
-    fn bounds(w: u32, body: u32, token: u64, field: u32) -> u32 = "bsp_shape_bounds"
-    fn encode(w: u32) -> u32 = "bsp_encode"
-    fn read_word(i: u32) -> u32 = "bsp_read_word"
-    fn begin_bytes(n: u32) -> u32 = "bsp_begin_bytes"
-    fn write_word(i: u32, word: u32) = "bsp_write_word"
-    fn save_info(field:u32) -> u32 = "bsp_save_info"
-    fn decode_checked() -> u64 = "bsp_decode_checked"
-    fn at(w: u32, i: u32, joint: u32) -> u32 = "bsp_at"
-    fn save(w: u32, version: u32) -> u32 = "bsp_save"
-    fn release(key: u32) -> u32 = "bsp_release"
-    fn restore(key: u32, version: u32) -> u32 = "bsp_restore"
-    fn rebind(w: u32, old: u32) -> u32 = "bsp_rebind"
-    fn state(w: u32, key: u32, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32, vx: f32, vy: f32, vz: f32, wx: f32, wy: f32, wz: f32) -> u32 = "bsp_state"
-    fn create(x: f32, y: f32, z: f32) -> u32 = "bsp_world"
-    fn close(w: u32) -> u32 = "bsp_close"
-    fn place4(w:u32,offset:u32,count:u32,a:u32,ax:f32,ay:f32,az:f32,b:u32,bx:f32,by:f32,bz:f32,c:u32,cx:f32,cy:f32,cz:f32,d:u32,dx:f32,dy:f32,dz:f32) -> u32 = "bsp_place4"
-    fn publish(w:u32,count:u32,resource:u32,kind:u32,sensor:u32,ccd:u32,membership:u32,mask:u32,friction:f32,restitution:f32,amount:f32,fixed_mass:u32) -> u32 = "bsp_publish"
-    fn insert(w: u32, kind: u32, shape: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32, sensor: u32, ccd: u32, membership: u32, mask: u32, rows: u32, cols: u32, friction: f32, restitution: f32, amount: f32, fixed_mass: u32) -> u32 = "bsp_insert"
-    fn geometry(w: u32, op: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32) -> u32 = "bsp_geometry"
-    fn triangle(w: u32, a: u32, b: u32, c: u32) -> u32 = "bsp_triangle"
-    fn remove8(w:u32,total:u32,offset:u32,a:u32,b:u32,c:u32,d:u32,e:u32,f:u32,g:u32,h:u32) -> u32 = "bsp_remove8"
-    fn remove(w: u32, key: u32) -> u32 = "bsp_remove"
-    fn step(w: u32, seconds: f32, count: u32) -> u32 = "bsp_step"
-    fn pair(w: u32, a: u32, b: u32) -> u32 = "bsp_pair"
-    fn velocity(w: u32, key: u32, x: f32, y: f32, z: f32) -> u32 = "bsp_velocity"
-    fn component(w: u32, key: u32, axis: u32) -> f32 = "bsp_component"
-    fn vectors(w: u32, a: u32, b: u32, mode: u32) -> u64 = "bsp_vectors"
-    fn ray(w: u32, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, limit: f32, mask: u32, membership: u32, sensors: u32, exclude: u32) -> u64 = "bsp_filtered_ray"
-    fn normal(w: u32, axis: u32) -> f32 = "bsp_normal"
-    fn event(w: u32, index: u32, field: u32) -> u32 = "bsp_event"
-    fn push(w: u32, key: u32, mode: u32, x: f32, y: f32, z: f32) -> u32 = "bsp_push"
-    fn joint(w: u32, a: u32, b: u32, kind: u32, ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32) -> u32 = "bsp_joint"
-    fn detach(w: u32, key: u32) -> u32 = "bsp_detach"
-    fn query_shape(w: u32, x: f32, y: f32, z: f32, radius: f32, dx: f32, dy: f32, dz: f32, mask: u32, overlap: u32, membership: u32, sensors: u32, exclude: u32, kind: u32, b: f32, c: f32) -> i32 = "bsp_query_shape"
-    fn moving_query(w: u32, x: f32, y: f32, z: f32, radius: f32, dx: f32, dy: f32, dz: f32, mask: u32, count: u32, membership: u32, sensors: u32, exclude: u32, kind: u32, b: f32, c: f32) -> i32 = "bsp_moving_query"
-    fn translation(w:u32,index:u32,body:u32,x:f32,y:f32,z:f32) -> u32 = "bsp_translation"
-    fn hit(w: u32, index: u32, field: u32) -> u32 = "bsp_hit"
-    fn capsule(w: u32, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, seconds: f32, radius: f32, half: f32, ux: f32, uy: f32, uz: f32, offset: f32, step: f32, width: f32, snap: f32, climb: f32, slide: f32, mask: u32, mass: f32) -> u32 = "bsp_capsule_interaction"
-    fn motion(w: u32, index: u32, field: u32) -> u32 = "bsp_motion"
-}
-
+/// A world of bodies. This is a key to it: a copy is the same world, and after `World.close` all of them are stale.
 @derive(Copy)
-pub struct World { priv id: u32 }
+pub struct World { priv key: u64 }
+/// A body of one world. A stale one, or that of another world, is refused everywhere.
 @derive(Eq, Copy)
-pub struct Body { priv id: u32 }
+pub struct Body { priv world: u64, priv id: u32 }
+@derive(Copy, Eq)
 pub struct Vector {
     pub x: f32 = 0.0
     pub y: f32 = 0.0
     pub z: f32 = 0.0
 }
+@derive(Copy, Eq)
 pub enum Motion { Fixed, Dynamic, Kinematic, PositionKinematic }
+@derive(Copy, Eq)
+pub struct Rotation {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub w: f32
+}
+
+@derive(Copy)
 pub enum Mass { Density { value: f32 }, Kilograms { value: f32 } }
+@derive(Copy)
 pub struct Material {
     pub friction: f32 = 0.5
     pub restitution: f32 = 0.0
     pub mass: Mass = .Density { value: 1.0 }
 }
+@derive(Copy)
 pub struct Triangle { pub a: u32, pub b: u32, pub c: u32 }
+@derive(Copy)
 pub enum Part {
     Ball { center: Vector, radius: f32 }
     Box { center: Vector, half: Vector }
@@ -154,6 +61,7 @@ pub struct Description {
     pub membership: u32 = 0xffffffff
     pub mask: u32 = 0xffffffff
 }
+@derive(Copy)
 pub struct Filter {
     pub membership: u32 = 0xffffffff
     pub mask: u32 = 0xffffffff
@@ -161,10 +69,7 @@ pub struct Filter {
     pub exclude: Option<Body> = .None
 }
 
-priv fn excluded(f: Filter) -> u32 {
-    match f.exclude { .None => 0u32, .Some(body) => body.id }
-}
-
+@derive(Copy)
 pub struct Hit {
     pub collider: Collider
     pub normal: Vector = Vector {}
@@ -172,94 +77,92 @@ pub struct Hit {
     pub distance: f32
 }
 
-pub fn World.create(gravity: Vector) -> Option<World> needs { Solver } {
-    let id = Solver.create(gravity.x, gravity.y, gravity.z)
-    if id == 0 { return .None }
-    .Some(World { id })
+pub fn World.create(gravity: Vector) -> Option<World> {
+    if !finite_position(gravity) { return .None }
+    let .Some(engine) = new_engine(gravity) else { return .None }
+    keep_world(Sim { engine })
 }
 
-pub fn World.close(w: World) -> bool needs { Solver } {
-    Solver.close(w.id) != 0
-}
+pub fn World.close(w: World) -> bool { std.hot.try_box_drop<Sim>(w.key) }
 
-pub fn World.add(w: World, desc: Description) -> Option<Body> needs { Solver } {
-    let kind = match desc.motion { .Fixed => 0u32, .Dynamic => 1u32, .Kinematic => 2u32, .PositionKinematic => 3u32 }
-    let p = desc.position
-    let sensor = if desc.sensor { 1u32 } else { 0u32 }
-    let ccd = if desc.ccd { 1u32 } else { 0u32 }
+pub fn World.add(w: World, desc: Description) -> Option<Body> {
     let m = desc.material
-    let amount = match m.mass { .Density { value } => value, .Kilograms { value } => value }
-    let fixed = match m.mass { .Density { .. } => 0u32, .Kilograms { .. } => 1u32 }
-    let data = prepare(w, desc.shape)
-    if data.kind == 99 { return .None }
-    let d = data.dims
-    let key = Solver.insert(w.id, kind, data.kind, p.x, p.y, p.z, d.x, d.y, d.z, sensor, ccd,
-        desc.membership, desc.mask, data.rows, data.cols, m.friction, m.restitution, amount, fixed)
-    if key == 0 { return .None }
-    .Some(Body { id: key })
-}
-
-pub fn World.remove(w: World, body: Body) -> bool needs { Solver } {
-    Solver.remove(w.id, body.id) != 0
-}
-
-pub fn World.step(w: World, seconds: f32, substeps: u32) -> bool needs { Solver } {
-    Solver.step(w.id, seconds, substeps) != 0
-}
-
-pub fn World.pair(w: World, a: Body, b: Body) -> Pair needs { Solver } {
-    match Solver.pair(w.id, a.id, b.id) {
-        1 => .Separate
-        2 => .Contact
-        3 => .Sensor
-        _ => .Invalid
+    let (amount, fixed) = amount_of(m.mass)
+    let new = NewBody {
+        motion: desc.motion, position: desc.position, sensor: desc.sensor, ccd: desc.ccd, friction: m.friction, restitution: m.restitution, amount, fixed,
+        groups: Groups { membership: desc.membership, mask: desc.mask },
     }
+    w.make({ mut s =>
+        match s.with_form(desc.shape, { mut s, form => s.add_body(new, form) }) { .Some(id) => .Some(s.body_handle(id)), .None => .None }
+    })
 }
 
-pub fn World.set_velocity(w: World, body: Body, v: Vector) -> bool needs { Solver } {
-    Solver.velocity(w.id, body.id, v.x, v.y, v.z) != 0
+pub fn World.remove(w: World, body: Body) -> bool {
+    w.edit({ mut s =>
+        let .Some(i) = s.body_row(body) else { return false }
+        s.remove_body(i)
+        s.forget([body.id])
+        true
+    })
 }
 
-priv fn read_vector(w: World, body: Body, index: u32) -> Option<Vector> needs { Solver } {
-    let x = Solver.component(w.id, body.id, index)
-    if !std.f32.is_finite(x) { return .None }
-    .Some(Vector { x, y: Solver.component(w.id, body.id, index + 1), z: Solver.component(w.id, body.id, index + 2) })
+pub fn World.step(w: World, seconds: f32, substeps: u32) -> bool { w.edit({ mut s => s.step(seconds, substeps) }) }
+
+pub fn World.pair(w: World, a: Body, b: Body) -> Pair {
+    let found = w.look({ s =>
+        let .Some(i) = s.body_row(a) else { return .None }
+        if s.body_row(b) is .None || a == b { return .None }
+        let best = Pair.Separate
+        for token in s.bodies[i].colliders {
+            let .Some(k) = s.token_place(token) else { continue }
+            for other in s.colliders[k].partners {
+                let .Some(m) = s.token_place(other) else { continue }
+                if s.colliders[m].body != b.id { continue }
+                let .Some(row) = s.pairs.get_cloned(s.handle(k).pair_key(s.handle(m))) else { continue }
+                if !row.active { continue }
+                if !row.sensor { return .Some(Pair.Contact) }
+                best = .Sensor
+            }
+        }
+        .Some(best)
+    })
+    found ?? .Invalid
 }
 
-pub fn World.position(w: World, body: Body) -> Option<Vector> needs { Solver } {
-    read_vector(w, body, 0)
+pub fn World.set_velocity(w: World, body: Body, v: Vector) -> bool { w.edit({ mut s => s.set_velocity(body, v) }) }
+
+fn Sim.set_velocity(mut s: Sim, body: Body, v: Vector) -> bool {
+    let .Some(i) = s.body_row(body) else { return false }
+    if !finite_position(v) || s.bodies[i].motion == .Fixed || s.bodies[i].motion == .PositionKinematic { return false }
+    s.wake(i)
+    (try { s.engine.set_linear_velocity(s.bodies[i].engine, vec3(v))? }).is_ok()
 }
 
-pub fn World.velocity(w: World, body: Body) -> Option<Vector> needs { Solver } {
-    read_vector(w, body, 3)
+pub fn World.position(w: World, body: Body) -> Option<Vector> {
+    w.look({ s => match s.body_row(body) { .Some(i) => .Some(point_of(s.pose(i).p)), .None => .None } })
 }
 
-pub fn World.ray(w: World, origin: Vector, direction: Vector, limit: f32, mask: u32) -> Option<Hit> needs { Solver } {
+pub fn World.rotation(w: World, body: Body) -> Option<Rotation> {
+    w.look({ s => match s.body_row(body) { .Some(i) => .Some(rotation_of(s.pose(i).q)), .None => .None } })
+}
+
+pub fn World.velocity(w: World, body: Body) -> Option<Vector> { w.look({ s => s.velocity(body) }) }
+
+fn Sim.velocity(s: Sim, body: Body) -> Option<Vector> {
+    let .Some(i) = s.body_row(body) else { return .None }
+    match try { s.engine.body_linear_velocity(s.bodies[i].engine)? } { .Ok(v) => .Some(vector(v)), .Err(_) => .None }
+}
+
+pub fn World.ray(w: World, origin: Vector, direction: Vector, limit: f32, mask: u32) -> Option<Hit> {
     w.filtered_ray(origin, direction, limit, Filter { mask })
 }
 
-pub fn World.filtered_ray(w: World, origin: Vector, direction: Vector, limit: f32, filter: Filter) -> Option<Hit> needs { Solver } {
-    let bits = Solver.ray(w.id, origin.x, origin.y, origin.z, direction.x, direction.y, direction.z, limit, filter.mask, filter.membership, if filter.sensors { 1u32 } else { 0u32 }, excluded(filter))
-    if bits == 0 { return .None }
-    let normal = Vector { x: Solver.normal(w.id, 0), y: Solver.normal(w.id, 1), z: Solver.normal(w.id, 2) }
-    let body = Body { id: (bits >> 32u64).to_u32() }
-    .Some(Hit { normal, body, collider: Collider { body, token: Solver.token(w.id, 0, 0) }, distance: std.f32.from_bits((bits & 0xffffffffu64).to_u32()) })
-}
-
-pub struct Rotation {
-    pub x: f32
-    pub y: f32
-    pub z: f32
-    pub w: f32
-}
-
-pub fn World.rotation(w: World, body: Body) -> Option<Rotation> needs { Solver } {
-    let x = Solver.component(w.id, body.id, 6)
-    if !std.f32.is_finite(x) { return .None }
-    .Some(Rotation {
-        x
-        y: Solver.component(w.id, body.id, 7)
-        z: Solver.component(w.id, body.id, 8)
-        w: Solver.component(w.id, body.id, 9)
+pub fn World.filtered_ray(w: World, origin: Vector, direction: Vector, limit: f32, filter: Filter) -> Option<Hit> {
+    w.look({ s =>
+        let .Some(f) = s.sieve(filter) else { return .None }
+        let .Some(way) = ray_way(origin, direction, limit) else { return .None }
+        let .Some(hit) = s.first_on_ray(origin, way, limit, f) else { return .None }
+        let collider = s.handle(hit.place)
+        .Some(Hit { normal: vector(hit.normal), body: collider.body, collider, distance: hit.distance })
     })
 }

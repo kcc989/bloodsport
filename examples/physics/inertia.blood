@@ -1,6 +1,6 @@
 namespace drop_demo
 
-priv fn tensor(w:physics.World,mode:u32,mut rows:[f32]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn tensor(w:physics.World,mode:u32,mut rows:[f32]) -> u32 fails { std.NotFound } {
     let sample = mode/2
     let bake = mode%2==1
     let cube = physics.Vector { x:0.5,y:0.5,z:0.5 }
@@ -62,11 +62,9 @@ priv fn tensor(w:physics.World,mode:u32,mut rows:[f32]) -> u32 needs { physics.S
 @export("inertia_trial")
 pub fn inertia_trial(mode:u32,mut rows:[f32]) -> u32 {
     if rows.len()!=17 || mode>=6 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let code = try { tensor(w,mode,mut rows)? } catch { _ => 12u32 }
-            if w.close() { code } else { 13u32 }
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let code = try { tensor(w,mode,mut rows)? } catch { _ => 12u32 }
+        if w.close() { code } else { 13u32 }
+    } catch { _ => 0u32 }
 }

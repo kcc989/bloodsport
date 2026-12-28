@@ -1,6 +1,6 @@
 namespace drop_demo
 
-priv fn setup_scene(w: physics.World, n: u64) -> Vec<physics.Body> needs { physics.Solver } fails { std.NotFound } {
+priv fn setup_scene(w: physics.World, n: u64) -> Vec<physics.Body> fails { std.NotFound } {
     let floor = w.add(physics.Description {
         motion: .Fixed, shape: .Box { half: physics.Vector { x: 100.0, y: 0.5, z: 100.0 } },
         position: physics.Vector { x: 60.0, y: -0.5, z: 60.0 }, membership: 1, mask: 3
@@ -16,7 +16,7 @@ priv fn setup_scene(w: physics.World, n: u64) -> Vec<physics.Body> needs { physi
     return move bodies
 }
 
-priv fn simulate_frame(w: physics.World, bodies: [physics.Body], frame: u64) needs { physics.Solver } {
+priv fn simulate_frame(w: physics.World, bodies: [physics.Body], frame: u64) {
     let n = bodies.len()
     let impulse: f32 = if frame % 2 == 0 { 0.01 } else { -0.01 }
     let actions = Vec.with_capacity<physics.Command>(n)
@@ -34,6 +34,6 @@ priv fn simulate_frame(w: physics.World, bodies: [physics.Body], frame: u64) nee
     for i in 0u64..n { assert accepted[i] && hits[i] == .Some(bodies[i]) }
 }
 
-priv fn checked_calls(w: physics.World, bodies: [physics.Body]) needs { physics.Solver } {
+priv fn checked_calls(w: physics.World, bodies: [physics.Body]) {
     for i in 0u64..bodies.len() { assert w.ccd_enabled(bodies[i]) == .Some(false) }
 }

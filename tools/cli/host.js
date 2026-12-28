@@ -1,39 +1,36 @@
 // Generated app code. The ordinary loop and controlled mode share one frame function.
-export function register({app, adapter, target, canvas, solver, ptr, clock, setClock, pointer, resetPointer}) {
+export function register({app, adapter, target, canvas, ptr, clock, setClock, pointer, resetPointer}) {
   const controlled = new URLSearchParams(location.search).has("controlled");
   const inspector = !controlled && window.__bloodsportLocalInspector;
-  const snapshot = solver ? "launch.1.rapier.00160001" : "pointer.1";
-  const version = 0x00160001;
+  const physics = ptr !== undefined;
+  const snapshot = physics ? "launch.1.bbox3d.1" : "pointer.1";
   let closed = false, scale = 1, generation = 0, frames = 0, next, last, submitted, forced = 0;
   function restore() {
-    if (!solver) {
+    if (!physics) {
       const saved = pointer();
       if (saved && ![saved.clientX, saved.clientY].every(Number.isFinite)) throw Error("Bad pointer");
       resetPointer(saved && {clientX:saved.clientX, clientY:saved.clientY});
       return;
     }
     if (app.launch_version() !== 65536) throw Error("Scene ABI mismatch");
-    const ids = new Uint32Array(app.memory.buffer, ptr, 2);
-    const [old, body] = ids;
-    const save = solver.bsp_save(old, version);
-    if (!save) throw Error("Checkpoint rejected");
-    let world = 0;
+    const copy = app.blood_alloc(8, 16) >>> 0;
+    if (!copy) throw Error("Checkpoint allocation failed");
+    let open = false;
     try {
-      world = solver.bsp_restore(save, version);
-      if (!world) throw Error("Restore rejected");
-      const fresh = solver.bsp_rebind(world, body);
-      if (!fresh) throw Error("Body missing");
+      open = app.launch_resume(ptr, 2, copy, 2) === 1;
+      if (!open) throw Error("Restore rejected");
       for (let axis = 0; axis < 6; axis++) {
-        const before = solver.bsp_component(old, body, axis);
-        if (!Number.isFinite(before) || before !== solver.bsp_component(world, fresh, axis))
+        const before = app.launch_component(ptr, 2, axis);
+        if (!Number.isFinite(before) || before !== app.launch_component(copy, 2, axis))
           throw Error("Restored motion differs");
       }
-      if (!solver.bsp_close(old)) throw Error("Cannot retire world");
-      ids.set([world, fresh]);
-      world = 0;
+      if (app.launch_close(ptr, 2) !== 1) throw Error("Cannot retire world");
+      const words = new Uint32Array(app.memory.buffer);
+      words.copyWithin(ptr / 4, copy / 4, copy / 4 + 2);
+      open = false;
     } finally {
-      if (world) solver.bsp_close(world);
-      solver.bsp_release(save);
+      if (open) app.launch_close(copy, 2);
+      app.blood_free(copy, 8);
     }
   }
   function apply(data) {
@@ -72,12 +69,9 @@ export function register({app, adapter, target, canvas, solver, ptr, clock, setC
     const copy = bytes.slice();
     const xy = new Float32Array(copy.buffer, 0, 6);
     const x = xy[0], y = (xy[1] + xy[3]) / 2;
-    const expectedX = solver ? w / 2 : pointer()?.clientX ?? w / 2;
+    const expectedX = physics ? w / 2 : pointer()?.clientX ?? w / 2;
     let expectedY = pointer?.()?.clientY ?? h / 2;
-    if (solver) {
-      const [world, body] = new Uint32Array(app.memory.buffer, ptr, 2);
-      expectedY = h * .9 - solver.bsp_component(world, body, 1) * Math.min(w,h) * .28;
-    }
+    if (physics) expectedY = h * .9 - app.launch_height(ptr, 2) * Math.min(w,h) * .28;
     for (let i=0; i<6; i+=2) {
       xy[i] = x + (xy[i] - x) * scale;
       xy[i+1] = y + (xy[i+1] - y) * scale;
@@ -104,7 +98,7 @@ export function register({app, adapter, target, canvas, solver, ptr, clock, setC
     renderer: adapter.info.description || adapter.info.architecture || adapter.info.vendor || "unknown",
     record: () => Array.from(submitted),
     savePointer() {
-      if (solver) throw Error("Pointer ABI required");
+      if (physics) throw Error("Pointer ABI required");
       return {snapshot, frames, scale, generation,
         pointer:[pointer()?.clientX ?? 320, pointer()?.clientY ?? 200]};
     },
@@ -112,7 +106,7 @@ export function register({app, adapter, target, canvas, solver, ptr, clock, setC
       return Array.from({length:14}, (_, axis) => app.launch_component(ptr, 2, axis));
     },
     saveSolver() {
-      if (!solver || !frames) throw Error("No solver checkpoint available");
+      if (!physics || !frames) throw Error("No solver checkpoint available");
       const capacity = 1048576;
       const p = app.blood_alloc(capacity, 16) >>> 0;
       if (!p) throw Error("Save allocation failed");
@@ -127,7 +121,7 @@ export function register({app, adapter, target, canvas, solver, ptr, clock, setC
       } finally { app.blood_free(p, capacity); }
     },
     checkpoint(saved) {
-      if (saved && solver) {
+      if (saved && physics) {
         if (frames || saved.snapshot !== snapshot || saved.data.length > 1398104)
           throw Error("Incompatible solver save");
         const raw = atob(saved.data);
@@ -146,7 +140,7 @@ export function register({app, adapter, target, canvas, solver, ptr, clock, setC
         return {snapshot, frames};
       }
       if (saved) {
-        if (solver || frames || saved.snapshot !== snapshot ||
+        if (physics || frames || saved.snapshot !== snapshot ||
             !Number.isInteger(saved.frames) || saved.frames < 1 ||
             !Number.isInteger(saved.generation) || saved.generation < 0 ||
             !Number.isFinite(saved.scale) || saved.scale < .25 || saved.scale > 1.25 ||

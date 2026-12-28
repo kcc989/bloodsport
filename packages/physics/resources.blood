@@ -1,62 +1,97 @@
 namespace physics
 
 @derive(Eq, Copy)
-pub struct ShapeResource { priv id: u32 }
+pub struct ShapeResource { priv world: u64, priv id: u32 }
 
-/// Build once. Each Shape.Shared instance retains a reference to the immutable geometry.
-pub fn World.store_shape(w: World, shape: Shape) -> Option<ShapeResource> needs { Solver } {
-    let data = prepare(w,shape)
-    if data.kind > 6 { return .None }
-    let d = data.dims
-    let id = Solver.store_shape(w.id,data.kind,d.x,d.y,d.z,data.rows,data.cols)
-    if id == 0 { return .None }
-    .Some(ShapeResource { id })
+/// Build once. Bodies made with it keep their shape when it is released.
+pub fn World.store_shape(w: World, shape: Shape) -> Option<ShapeResource> {
+    if shape is .Shared { .. } { return .None }
+    let .Some(form) = form_of(shape) else { return .None }
+    w.make({ mut s => s.store(form.clone()) })
 }
 
-pub fn World.release_shape(w: World, resource: ShapeResource) -> bool needs { Solver } {
-    Solver.resource(w.id,resource.id,1) != 0
+fn Sim.store(mut s: Sim, move form: Form) -> Option<ShapeResource> {
+    if s.resources.len() >= 4096 || s.next_id == std.u32.MAX { return .None }
+    let id = s.next_id
+    s.next_id += 1
+    s.resources.push(ResourceRow { id, form: move form })
+    .Some(ShapeResource { world: s.key, id })
 }
 
-pub fn World.stored_shapes(w: World) -> Option<u32> needs { Solver } {
-    let n = Solver.resource(w.id,0,0)
-    if n == 0 { return .None }
-    .Some(n-1)
-}
-
-pub fn World.local_bounds(w: World, resource: ShapeResource) -> Option<Bounds> needs { Solver } {
-    let k = resource.id
-    if Solver.resource(w.id,k,8) == 0 { return .None }
-    .Some(Bounds {
-        minimum: Vector {
-            x: std.f32.from_bits(Solver.resource(w.id,k,2))
-            y: std.f32.from_bits(Solver.resource(w.id,k,3))
-            z: std.f32.from_bits(Solver.resource(w.id,k,4))
-        }
-        maximum: Vector {
-            x: std.f32.from_bits(Solver.resource(w.id,k,5))
-            y: std.f32.from_bits(Solver.resource(w.id,k,6))
-            z: std.f32.from_bits(Solver.resource(w.id,k,7))
-        }
+pub fn World.release_shape(w: World, resource: ShapeResource) -> bool {
+    w.edit({ mut s =>
+        if s.resource_row(resource) is .None { return false }
+        s.resources.retain({ r => r.id != resource.id })
+        true
     })
 }
 
-/// For a native or WASM host that owns the solver instance and calls on one thread.
-pub fn World.host_token(w: World) -> u32 { w.id }
+pub fn World.stored_shapes(w: World) -> Option<u32> { w.look({ s => .Some(s.resources.len().to_u32()) }) }
 
-pub fn World.from_host_token(id: u32) -> Option<World> needs { Solver } {
-    if Solver.resource(id,0,0) == 0 { return .None }
-    .Some(World { id })
+pub fn World.local_bounds(w: World, resource: ShapeResource) -> Option<Bounds> {
+    w.look({ s =>
+        let .Some(i) = s.resource_row(resource) else { return .None }
+        .Some(bounds_of(Form.bounds(s.resources[i].form, bbox3d.Transform.IDENTITY)))
+    })
 }
 
-/// Opaque body key for host-side gather binding. Binding validates world and lifetime.
+priv fn bounds_of(b: bbox3d.AABB) -> Bounds { Bounds { minimum: vector(b.lower_bound), maximum: vector(b.upper_bound) } }
+
+/// For a host that keeps a world between calls: a number for it, and the way back.
+pub fn World.host_token(w: World) -> u64 { w.key }
+
+pub fn World.from_host_token(key: u64) -> Option<World> {
+    let w = World { key }
+    if w.edit({ mut _s => true }) { .Some(w) } else { .None }
+}
+
+/// The number of a body in its world. No other body of that world ever has it.
 pub fn Body.host_token(body: Body) -> u32 { body.id }
 
 /// Replace geometry between steps using a live resource from this world.
-pub fn World.replace_shape(w:World,c:Collider,resource:ShapeResource) -> bool needs { Solver } {
-    Solver.replace_shape(w.id,c.body.id,c.token,resource.id)!=0
+pub fn World.replace_shape(w: World, c: Collider, resource: ShapeResource) -> bool { w.edit({ mut s => s.replace_shape(c, resource) }) }
+
+/// The rows of a collider and of a shape that it can get.
+fn Sim.replacement(s: Sim, c: Collider, r: ShapeResource) -> Option<(u64, u64)> {
+    let .Some(i) = s.collider_row(c) else { return .None }
+    let .Some(k) = s.resource_row(r) else { return .None }
+    let .Some(at) = s.body_row(c.body) else { return .None }
+    if s.resources[k].form.is_terrain() && s.bodies[at].motion != .Fixed { return .None }
+    .Some((i, k))
+}
+
+fn Sim.replace_shape(mut s: Sim, c: Collider, r: ShapeResource) -> bool {
+    let .Some((i, k)) = s.replacement(c, r) else { return false }
+    let .Some(at) = s.body_row(c.body) else { return false }
+    let form = std.mem.replace(mut s.resources[k].form, Form {})
+    let row = std.mem.replace(mut s.colliders[i].shapes, [])
+    let made = s.make_shapes(s.bodies[at].engine, s.colliders[i], form)
+    let (kind, unit) = (form.kind, form.unit)
+    s.resources[k].form = move form
+    let .Some(shapes) = made else {
+        s.colliders[i].shapes = move row
+        return false
+    }
+    // What touched the old ones wakes up. The pairs stay until the next step has seen the new ones.
+    for shape in row { let _ = try { s.engine.destroy_shape(shape, false)? } }
+    s.colliders[i].shapes = move shapes
+    s.colliders[i].kind = kind
+    s.colliders[i].unit = unit
+    s.colliders[i].revision += 1
+    let own = s.handle(i)
+    for token in s.colliders[i].partners.clone() {
+        let key = if own.token < token { PairKey { low: own.token, high: token } } else { PairKey { low: token, high: own.token } }
+        if s.pairs.get_cloned(key) is .Some(pair) { s.pairs.insert(key, PairRow { count: 0, ..pair }) }
+        s.changed.push(key)
+    }
+    if !s.rules.is_empty() { s.renew_rules(i) }
+    s.weigh(at)
+    s.wake(at)
+    true
 }
 
 /// A rigid child pose relative to the compound origin. Resource must be convex.
+@derive(Copy)
 pub struct ShapeInstance {
     pub resource: ShapeResource
     pub position: Vector = Vector {}
@@ -65,22 +100,23 @@ pub struct ShapeInstance {
 
 /// Assemble 1–1024 stored primitives or convex hulls into a reusable shape.
 /// Each occurrence contributes independently to mass, even if children overlap.
-pub fn World.store_compound(w:World,parts:[ShapeInstance]) -> Option<ShapeResource> needs { Solver } {
-    if parts.len()==0 || parts.len()>1024 { return .None }
-    if Solver.geometry(w.id,0,0.0,0.0,0.0,0.0,0.0,0.0)==0 { return .None }
-    for i in 0u64..parts.len() {
-        let p = parts[i].position
-        let q = parts[i].rotation
-        if Solver.resource_part(w.id,parts[i].resource.id,p.x,p.y,p.z,q.x,q.y,q.z,q.w)==0 {
-            let _ = Solver.geometry(w.id,0,0.0,0.0,0.0,0.0,0.0,0.0)
-            return .None
+pub fn World.store_compound(w: World, parts: [ShapeInstance]) -> Option<ShapeResource> {
+    if parts.len() == 0 || parts.len() > 1024 { return .None }
+    w.make({ mut s =>
+        let pieces: Vec<Piece> = Vec.with_capacity<Piece>(parts.len())
+        for part in parts {
+            let .Some(i) = s.resource_row(part.resource) else { return .None }
+            let .Some(q) = unit_rotation(part.rotation) else { return .None }
+            if !finite_position(part.position) || s.resources[i].form.pieces.len() != 1 || s.resources[i].form.kind == .Compound || !s.resources[i].form.pieces[0].is_convex() { return .None }
+            let .Some(piece) = s.resources[i].form.pieces[0].placed(bbox3d.Transform { p: vec3(part.position), q }) else { return .None }
+            pieces.push(move piece)
         }
-    }
-    let id = Solver.store_shape(w.id,6,0.0,0.0,0.0,0,0)
-    if id==0 { return .None }
-    .Some(ShapeResource { id })
+        let .Some(form) = compound_form(move pieces) else { return .None }
+        s.store(move form)
+    })
 }
 
+@derive(Copy)
 pub struct CompoundImpact {
     pub part: u32
     pub impact: Impact
@@ -88,17 +124,21 @@ pub struct CompoundImpact {
 
 /// Translate a stored compound at a fixed orientation. One earliest hit per
 /// target collider, with the zero-based moving part ordinal. Spin is rejected.
-pub fn World.cast_compound(w:World,resource:ShapeResource,path:Path,filter:Filter) -> Option<Vec<CompoundImpact>> needs { Solver } {
-    if path.spin.x!=0.0 || path.spin.y!=0.0 || path.spin.z!=0.0 { return .None }
-    let p = path.origin
-    let q = path.rotation
-    let d = path.delta
-    let n = Solver.cast_compound(w.id,resource.id,p.x,p.y,p.z,q.x,q.y,q.z,q.w,d.x,d.y,d.z,
-        filter.mask,filter.membership,if filter.sensors { 1u32 } else { 0u32 },excluded(filter))
-    if n<0 { return .None }
-    let hits = Vec.with_capacity<CompoundImpact>(n.to_u64())
-    for i in 0u32..n.to_u32() {
-        hits.push(CompoundImpact { part:Solver.detail(w.id,i,7).to_u32(),impact:read_impact(w,i) })
-    }
-    .Some(move hits)
+pub fn World.cast_compound(w: World, resource: ShapeResource, path: Path, filter: Filter) -> Option<Vec<CompoundImpact>> {
+    if vec3(path.spin) != bbox3d.Vec3.ZERO { return .None }
+    w.look({ s =>
+        let .Some(f) = s.sieve(filter) else { return .None }
+        let .Some(i) = s.resource_row(resource) else { return .None }
+        let .Some(q) = unit_rotation(path.rotation) else { return .None }
+        let form = s.resources[i].form
+        if form.kind != .Compound || !finite_position(path.origin) || !finite_position(path.delta) || !(vec3(path.delta).length() > 0.00000001) { return .None }
+        let hits: Vec<Meeting> = []
+        for part in 0..form.pieces.len() {
+            let .Some(cloud) = form.pieces[part].cloud() else { continue }
+            let cast = Cast.new(cloud, bbox3d.WorldTransform { p: place(path.origin), q }, vec3(path.delta), bbox3d.Vec3.ZERO)
+            for m in s.meetings(cast, f) { add_meeting(mut hits, Meeting { part: part.to_u32(), ..m }, bbox3d.Vec3.ZERO) }
+        }
+        s.sort_meetings(mut hits)
+        .Some(hits.map({ m => CompoundImpact { part: m.part, impact: s.impact(m) } }))
+    })
 }

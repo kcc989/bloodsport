@@ -4,14 +4,14 @@ import math
 from pathlib import Path
 import sys
 
-root = Path(__file__).resolve().parents[2] / 'backends/physics-rapier/target/sandbox'
+root = Path(__file__).resolve().parents[2] / 'target/physics/sandbox'
 lib = c.CDLL(str(root/'drop.so'))
 lib.sandbox_open.argtypes = [c.c_void_p,c.c_size_t]
-lib.sandbox_open.restype = c.c_uint32
-lib.sandbox_control.argtypes = [c.c_uint32]*3 + [c.c_float]*3
-lib.sandbox_joint.argtypes = [c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t]
+lib.sandbox_open.restype = c.c_uint64
+lib.sandbox_control.argtypes = [c.c_uint64]+[c.c_uint32]*2 + [c.c_float]*3
+lib.sandbox_joint.argtypes = [c.c_uint64,c.c_uint32,c.c_void_p,c.c_size_t]
 lib.sandbox_loads.argtypes = lib.sandbox_joint.argtypes
-lib.sandbox_lines.argtypes = [c.c_uint32,c.c_void_p,c.c_size_t]
+lib.sandbox_lines.argtypes = [c.c_uint64,c.c_void_p,c.c_size_t]
 vertices = (c.c_float * (8192*6))()
 
 

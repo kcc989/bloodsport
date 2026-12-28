@@ -91,14 +91,14 @@ priv fn prepare_colors(mut w: World, warm: f32) -> bool {
             let first = 8 * (i - range.start)
             for lane in 0..std.num.min(8u64, ids.len - first) { lanes[lane] = ids[first + lane] }
             let from = RunSources {
-                surfaces: w.contact_surfaces[..], contact_sims: w.contact_sims[..], manifolds: w.manifolds.all[..], bodies: w.step.solver_bodies[..],
+                surfaces: w.contact_surfaces[..], contact_sims: w.contact_sims[..], shapes: w.round_shapes[..], manifolds: w.manifolds.all[..], bodies: w.step.solver_bodies[..],
                 static_sims: w.sets[fixed].sims[..], states: w.sets[awake].states[..],
             }
             if prepare_group(mut w.step.wide[i], mut w.step.wide_rest[i], mut w.step.warm_starts[i], lanes, from, w.step.outdated, warm) { any = true }
         }
     }
     let sources = RunSources {
-        surfaces: w.contact_surfaces[..], contact_sims: w.contact_sims[..], manifolds: w.manifolds.all[..], bodies: w.step.solver_bodies[..],
+        surfaces: w.contact_surfaces[..], contact_sims: w.contact_sims[..], shapes: w.round_shapes[..], manifolds: w.manifolds.all[..], bodies: w.step.solver_bodies[..],
         static_sims: w.sets[fixed].sims[..], states: w.sets[awake].states[..],
     }
     if prepare_runs(mut w.step.runs, sources, w.step.outdated, warm) { any = true }
@@ -129,7 +129,7 @@ pub fn solve_constraints<H: StepHooks>(mut w: World, mut hooks: H, t: StepTimes)
     prepare_joints(mut w, joint_step)
     prepare_bodies(mut w.step.solver_bodies, mut w.step.motions, mut w.step.gyroscopes, mut w.step.held, w.sets[awake].sims, w.gravity, t.h)
     let any_restitution = prepare_colors(mut w, warm)
-    if prepare_overflow(mut w.step.overflow, mut w.step.overflow_manifolds, w.graph.colors[overflow].others, w.contact_surfaces, mut w.contact_sims, mut w.manifolds,
+    if prepare_overflow(mut w.step.overflow, mut w.step.overflow_manifolds, w.graph.colors[overflow].others, w.contact_surfaces, mut w.contact_sims, w.round_shapes, mut w.manifolds,
         w.sets[awake].sims, w.sets[fixed].sims, w.sets[awake].states, k, warm) { any_restitution = true }
 
     w.step.velocities.clear()

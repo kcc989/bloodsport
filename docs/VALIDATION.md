@@ -10,7 +10,7 @@ publish a site or require a display.
 The full script defaults to a 900-second GNU timeout. Use `BLOODSPORT_FULL_TIMEOUT=1500s scripts/full.sh` for a slower or shared build host.
 The default job verifies the reuse index, compares pinned audio extractions and
 typechecks the alternate browser manifests in isolation
-so renamed physics services are caught without a Rust build.
+so renamed physics services are caught.
 
 ## Platform compatibility
 
@@ -20,17 +20,15 @@ working window each need separate verification.
 
 | Host | Exercised path | How to repeat | Limit |
 | --- | --- | --- | --- |
-| Debian 13 x86-64, native | Blood shared libraries, Rapier and offscreen bgpu Vulkan | [Glider](../examples/glider), [four installed clients](../scripts/conformance/README.md#run-the-selection-matrix) | SwiftShader CPU adapter. No presentation timing. |
-| Chromium 156 on that host | WASM application and solver, WebGPU playback, input and readback | Same four clients, [Relay](../scripts/conformance/relay) for Web Audio and navigation | Headless SwiftShader. Other browsers and actual audio hardware need separate runs. |
+| Debian 13 x86-64, native | Blood shared libraries, physics and offscreen bgpu Vulkan | [Glider](../examples/glider), [four installed clients](../scripts/conformance/README.md#run-the-selection-matrix) | SwiftShader CPU adapter. No presentation timing. |
+| Chromium 156 on that host | WASM application, WebGPU playback, input and readback | Same four clients, [Relay](../scripts/conformance/relay) for Web Audio and navigation | Headless SwiftShader. Other browsers and actual audio hardware need separate runs. |
 | Linux x86-64 without a display | Native headless programs, SDL disk output, Node WASM and replay | `scripts/full.sh` with Chromium and software Vulkan installed | A display server is unnecessary. SDL window tests are separate. |
 | Linux arm64 | Bootstrap recognizes a compiler archive | `scripts/bootstrap.sh` | Neither the archived compiler nor the native suite was verified here. |
 | macOS arm64 | Bootstrap recognizes a compiler archive. [Apple browser benchmark](../scripts/conformance/crowd#apple-silicon-hardware-run) is available. | Use the linked hardware procedure on a compatible Mac | Native Metal presentation, audio, input and M4 Pro timing remain open. Linux link settings and shared libraries are platform-specific. |
 
 The [source ledger](REUSE.md) identifies the pinned Bloodshot source,
 notices and modifications. Run `scripts/vendor.sh` and
-`python3 scripts/check-reuse.py` from the root. With Cargo installed,
-`python3 scripts/licenses.py | cmp - docs/DEPENDENCIES.md` also checks
-the locked package metadata against the documented declarations.
+`python3 scripts/check-reuse.py` from the root.
 
 ## Check an installation
 
@@ -42,21 +40,24 @@ in `scripts/full.sh`. The rest are independent manual checks.
 | Command from the checkout | Native Linux | Chromium | Extra requirements and limits |
 | --- | --- | --- | --- |
 | `scripts/check-sdk.sh` | Platform-only consumer, clock and action windows | Node runs the WASM test | Python, Blood and Node. Checks archive inventory, dependencies and rejection cases. |
-| `examples/glider/run.sh ../my-glider` | Input, Rapier, triangle readback | Same scene and replay | [Glider prerequisites](../examples/glider). Keeps the project. |
+| `examples/glider/run.sh ../my-glider` | Input, physics, triangle readback | Same scene and replay | [Glider prerequisites](../examples/glider). Keeps the project. |
 | `scripts/conformance/sdl.sh` | SDL disk queue, dummy lifecycle, headless input replay | No browser run | SDL2 development files. No physical output, focus or pointer lock. |
 | [Installed hosts](SDK.md#use-installed-sdl-sources) | Pulse in Xvfb, Lockgate reference | Replay and navigation workers | SDL2 and Xvfb. No hardware timing. |
 | `scripts/conformance/studio/install.sh ../my-studio` | Offscreen HDR, outline, stereo PCM | Editable jumps and Web Audio | [Afterglow](../scripts/conformance/studio) uses the same Knight and six SDK capabilities. |
 | `scripts/conformance/steps/install.sh ../my-footwork` | CPU and GPU skinning | Same tape with editable jump | [Footwork](../scripts/conformance/steps) uses the CC0 Knight, NumPy and lit renderer. |
 | `scripts/conformance/causeway/install.sh ../my-causeway --web` | Route swaps, body staging and verified asset reload | Concurrent geometry requests and HTTP ranges | [Causeway](../scripts/conformance/causeway#compare-with-chromium) needs JSPI. Omit `--web` for a native-only install. |
-| [Radial constraints](../scripts/conformance/README.md#physics-without-a-renderer) | Solver-only spring, rope and portable scene | Same cases in WASM | Cargo, WASM target, Chromium and Playwright. No renderer. |
+| [Radial constraints](../scripts/conformance/README.md#physics-without-a-renderer) | Solver-only spring, rope and portable scene | Same cases in WASM | Chromium and Playwright. No renderer. |
 | [Field gallery](../scripts/conformance/README.md#compute-and-rendering-commands) | Commands and public shaders | Paired motion vectors, resizes and history resets | NumPy, Pillow, Playwright, Chromium and bgpu. Morph poses only in Flight. |
 | [Skinned motion](../scripts/conformance/skinned-motion.sh) | Paired CPU and compute skinning, motion vectors and a NumPy projection | Canvas comparison and device recreation | Same graphics tools, CC0 Knight. No physics or world package. |
 | [Materials](QUICKSTART.md#imported-materials) | Render imported glTF ranges | Compare packed maps and shaded captures | Same graphics tools. Separate assets and lit graphics install. |
-| `scripts/conformance/pose.sh` | Analytic retarget test and articulated bodies | Physical handoff and controller traces | Cargo with WASM target, Playwright. Builds Rapier from locked source. No renderer. |
+| `scripts/conformance/pose.sh` | Analytic retarget test and articulated bodies | Physical handoff and controller traces | Playwright. No renderer. |
 | `examples/animation/inspector.sh --mapping` | Rig mapping and twist reference | Mapping, masks, twist, arm deformation | NumPy and [four pinned assets](../examples/animation/README.md#cross-rig-masks-and-rest-frame-transfer). Unmapped joints remain an application decision. |
 | `examples/rig-view/morph.sh --spot` or `--many` | Lit readback | Lit readback and device rebuild | NumPy, bgpu, [CC0 Knight](../examples/rig-view/CHARACTER.md). Separate [shadow](../examples/rig-view/SPOT.md) and [light selection](../examples/rig-view/MANY.md) comparisons. |
 
 ## Recorded runs
+
+Rows from before bbox3d replaced Rapier name its Rust tests and times.
+They belong to the revision in their row.
 
 The manual checks below ran on Debian 13 x86-64 with the versions listed
 in the reproduction instructions. Each row names the tested source tree.
@@ -264,17 +265,17 @@ and tools from its temporary SDK workspace.
 
 Start with the [default prerequisites](../README.md) and Linux x86-64.
 The verification environment used Debian 13, Blood 0.0.25, Clang and LLD
-19.1.7, SDL2 2.32.4 development files, Rust and Cargo 1.101.0, Node 24.22.3,
+19.1.7, SDL2 2.32.4 development files, Node 24.22.3,
 Playwright 1.62.0, Pillow 13.0.0 and Chromium 156.0.8078.79 at
-`/usr/bin/chromium`. Install the Rust `wasm32-unknown-unknown` target.
+`/usr/bin/chromium`.
 The optional `scripts/bgpu.sh` installer compiles the
 [pinned native graphics library](../examples/draw/README.md#native-offscreen-check)
 with the bootstrapped Blood. It needs network access on first use. The native Vulkan
 loader needs an ICD. The tested software path used Chromium's SwiftShader.
 
 For a Debian 13 development host, install the following system packages
-with your package manager. Ensure Node 22+ and rustup are on PATH
-separately. The Rust commands below set the version for this shell. The
+with your package manager. Ensure Node 22+ is on PATH
+separately. The
 Python environment lives outside the checkout. Use Python 3.11+ for
 the pinned Pillow wheel.
 
@@ -282,8 +283,6 @@ the pinned Pillow wheel.
 sudo apt-get install build-essential git curl ca-certificates patch libdigest-sha-perl \
   clang-19 lld-19 python3-venv libsdl2-dev libvulkan1 chromium unzip
 export PATH="/usr/lib/llvm-19/bin:$PATH"
-rustup toolchain install 1.101.0 --profile minimal --target wasm32-unknown-unknown
-export RUSTUP_TOOLCHAIN=1.101.0
 python3 -m venv "$HOME/.venvs/bloodsport"
 . "$HOME/.venvs/bloodsport/bin/activate"
 python3 -m pip install playwright==1.62.0 Pillow==13.0.0
@@ -298,8 +297,7 @@ Use an installed Vulkan ICD if the Chromium package omits SwiftShader.
 `scripts/full.sh` does not require a native window. A real desktop or virtual
 display is needed for the separate SDL window tests. The bootstrap script
 also recognizes Linux arm64 and macOS arm64 compiler archives. The native
-integration commands and installer here target Linux x86-64 only. The first run downloads
-the Cargo dependencies. Run from a clean tree
+integration commands and installer here target Linux x86-64 only. Run from a clean tree
 with the Blood cache outside the repository. For individual commands below,
 use `export PATH="$PWD/.tools/blood:$PATH"` and the same host environment.
 Each browser test uses a disposable local fixture.
@@ -312,7 +310,7 @@ Each browser test uses a disposable local fixture.
 | External source kits | [Run the standalone matrix](../scripts/conformance/README.md#run-the-selection-matrix) | Four external Linux and WASM applications with distinct dependency sets and selected graphics adapters. Indexed recovery after explicit device destruction. Separate from `scripts/full.sh`. |
 | Navigation and animation | `blood run nav_demo.main` and `blood run demo.main` after default checks | Obstacle routing, disc avoidance, replanning, Bloodshot poses, deformation and caller-owned draw records. |
 | Browser navigation | `examples/nav-web/run.sh` | All functions of the navigation module under Chromium. `portable.sh` compares them with a native program. |
-| Combined scene | `examples/interactive-platform/build.sh`, `node examples/interactive-platform/test.mjs`, then `python3 examples/interactive-platform/check_web.py` | Rapier with keyboard, pause, resize, touch and WebGPU canvas checks. No physical controller or display. |
+| Combined scene | `examples/interactive-platform/build.sh`, `node examples/interactive-platform/test.mjs`, then `python3 examples/interactive-platform/check_web.py` | Physics with keyboard, pause, resize, touch and WebGPU canvas checks. No physical controller or display. |
 | Relay | `examples/relay/build.sh` and `python3 examples/relay/check_web.py` | U-shaped planned route, physical jump, application gate, skinned rendering, optional Web Audio source scheduling and reset. |
 | Replay | `python3 tools/cli/test_cli.py` and `python3 tools/cli/test_adapter.py` | Native record, restore, inspection and mismatch handling. |
 | Native graphics | `examples/draw/build.sh`, then `python3 tools/cli/test_capture.py` | bgpu offscreen readback and comparison on software Vulkan. No physical GPU timing or window presentation. |
@@ -326,7 +324,7 @@ Each browser test uses a disposable local fixture.
 | Graphics and physics starters | `python3 tools/cli/test_portable.py` | Build native and web exports in temporary projects. Check exported native symbols and Chromium canvas response to input. |
 | Input | `python3 scripts/check-platform.py` | Chromium key edges, focus, touch, resize, pointer lock and shutdown. Physical controller hardware untested. |
 | Audio | `examples/audio-sdl/run.sh`, `BLOOD_SOURCE="$PWD/vendor/blood" examples/audio/run.sh`, then `python3 examples/audio/browser.py` | SDL dummy and disk drivers, native stereo PCM, offline Web Audio gain and stop, and a streamed buffer test that intentionally exercises underruns. No speakers or latency measurement. |
-| Physics | `examples/physics/verify.sh --web`, then `python3 examples/physics/browser_test.py` | Native Rapier and Chromium WASM replay. Paired runs check repeatability within each target. No cross-platform bitwise guarantee. |
+| Physics | `examples/physics/verify.sh --web`, then `python3 examples/physics/browser_test.py` | Native and Chromium WASM replay. Paired runs check repeatability within each target. The recorded saves are the same bytes on both targets, on this host only. |
 
 The manual suite also builds the indexed GLB example and runs
 `python3 examples/mesh/check_web.py`. Its native path validates decoded

@@ -1,0 +1,524 @@
+/// The state behind a `World`: the engine, and what the engine does not keep. A `World` is only a key to it, and so it can be copied.
+namespace physics
+
+/// Rows are in the order in which they were made, and their numbers only go up. So a number is found by halving, and all that goes over them has
+/// the same order everywhere.
+pub struct BodyRow {
+    id: u32
+    engine: bbox3d.BodyId
+    motion: Motion
+    ccd: bool = false
+    /// The first one is that of the body itself.
+    colliders: Vec<u64> = []
+    joints: Vec<u32> = []
+    /// Act in every step until they are cleared.
+    force: bbox3d.Vec3 = bbox3d.Vec3 {}
+    torque: bbox3d.Vec3 = bbox3d.Vec3 {}
+    /// Mass on top of that of the colliders.
+    extra: Option<bbox3d.MassData> = .None
+    target: Option<bbox3d.WorldTransform> = .None
+}
+
+pub struct ColliderRow {
+    token: u64
+    body: u32
+    shapes: Vec<bbox3d.ShapeId> = []
+    kind: ShapeKind
+    /// Its mass at a density of one, from its own origin.
+    unit: bbox3d.MassData
+    local: bbox3d.Transform = bbox3d.Transform {}
+    friction: f32
+    restitution: f32
+    amount: f32
+    /// The amount is in kilograms, and not a density.
+    fixed: bool
+    sensor: bool
+    groups: Groups = Groups {}
+    solver: Groups = Groups {}
+    /// Goes up when its shape or its mass changes.
+    revision: u64 = 1
+    /// The colliders with which it has a pair.
+    partners: Vec<u64> = []
+}
+
+priv struct ResourceRow { id: u32, form: Form }
+
+/// Two colliders whose shapes touch. How many of their shapes do, and whether that was told.
+@derive(Copy)
+priv struct PairRow { count: i32 = 0, active: bool = false, sensor: bool = false }
+
+@derive(Copy)
+priv struct RuleRow { low: u64, high: u64, surface: u64, friction: f32, restitution: f32, velocity: bbox3d.Vec3 }
+
+/// Not for applications: it is public only so that the files of this package can call its functions.
+pub struct Sim {
+    /// Of the box that this is in.
+    key: u64 = 0
+    engine: bbox3d.World
+    settings: SolverSettings = SolverSettings {}
+    bodies: Vec<BodyRow> = []
+    colliders: Vec<ColliderRow> = []
+    joints: Vec<JointRow> = []
+    resources: Vec<ResourceRow> = []
+    /// Prepared for casts.
+    casts: Vec<ResourceRow> = []
+    rules: Vec<RuleRow> = []
+    pairs: std.Map<PairKey, PairRow> = std.Map.new()
+    /// The pairs that may have changed since events were told.
+    changed: Vec<PairKey> = []
+    /// Of the last step.
+    events: Vec<Transition> = []
+    /// What ended when something was removed. The next step tells it.
+    ended: Vec<Transition> = []
+    /// Bodies with a target, those that followed one in the last step, and those with a force or a torque.
+    aimed: Vec<u32> = []
+    followed: Vec<u32> = []
+    loaded: Vec<u32> = []
+    driven: Vec<u32> = []
+    frame: u64 = 0
+    /// Of bodies, joints and stored shapes, and of colliders.
+    next_id: u32 = 1
+    next_token: u64 = 1
+    /// A world that was restored knows the handles of the one it came from, up to this number.
+    origin: u64 = 0
+    origin_ids: u32 = 0
+}
+
+priv struct Mixing {}
+
+impl bbox3d.StepHooks for Mixing {
+    fn mix_friction(mut self_: Mixing, friction_a: f32, material_a: u64, friction_b: f32, material_b: u64) -> f32 { 0.5 * (friction_a + friction_b) }
+    fn mix_restitution(mut self_: Mixing, restitution_a: f32, material_a: u64, restitution_b: f32, material_b: u64) -> f32 { 0.5 * (restitution_a + restitution_b) }
+}
+
+// The door to it. Nothing in a closure may use the same world by its key.
+
+fn World.look<R>(w: World, f: |Sim| -> Option<R>) -> Option<R> { std.hot.try_with_box<Sim, Option<R>>(w.key, f) ?? Option<R>.None }
+fn World.make<R>(w: World, f: |mut Sim| -> Option<R>) -> Option<R> { std.hot.try_with_box_mut<Sim, Option<R>>(w.key, f) ?? Option<R>.None }
+fn World.edit(w: World, f: |mut Sim| -> bool) -> bool { std.hot.try_with_box_mut<Sim, bool>(w.key, f) ?? false }
+
+priv fn keep_world(move s: Sim) -> Option<World> {
+    match std.hot.try_box_new<Sim>(move s) {
+        .Ok(key) => {
+            let _ = std.hot.try_with_box_mut<Sim, ()>(key, { mut s =>
+                s.key = key
+                // Those of a save know no world yet.
+                for e in mut s.ended {
+                    let (first, second) = (Body { world: key, id: e.first.id }, Body { world: key, id: e.second.id })
+                    e = Transition { first, second, left: Collider { body: first, token: e.left.token }, right: Collider { body: second, token: e.right.token }, ..e }
+                }
+            })
+            .Some(World { key })
+        }
+        .Err(_) => .None
+    }
+}
+
+priv fn new_engine(gravity: Vector) -> Option<bbox3d.World> {
+    match try { bbox3d.World.new(bbox3d.WorldDef { gravity: vec3(gravity) })? } { .Ok(e) => .Some(e), .Err(_) => .None }
+}
+
+// Finding rows.
+
+fn Sim.body_place(s: Sim, id: u32) -> Option<u64> {
+    let (low, high) = (0u64, s.bodies.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if s.bodies[mid].id < id { low = mid + 1 } else { high = mid }
+    }
+    if low < s.bodies.len() && s.bodies[low].id == id { .Some(low) } else { .None }
+}
+
+fn Sim.token_place(s: Sim, token: u64) -> Option<u64> {
+    let (low, high) = (0u64, s.colliders.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if s.colliders[mid].token < token { low = mid + 1 } else { high = mid }
+    }
+    if low < s.colliders.len() && s.colliders[low].token == token { .Some(low) } else { .None }
+}
+
+fn Sim.body_row(s: Sim, b: Body) -> Option<u64> { if b.world == s.key { s.body_place(b.id) } else { .None } }
+
+fn Sim.collider_row(s: Sim, c: Collider) -> Option<u64> {
+    let .Some(i) = s.token_place(c.token) else { return .None }
+    if c.body.world == s.key && s.colliders[i].body == c.body.id { .Some(i) } else { .None }
+}
+
+fn Sim.body_handle(s: Sim, id: u32) -> Body { Body { world: s.key, id } }
+fn Sim.handle(s: Sim, i: u64) -> Collider { Collider { body: s.body_handle(s.colliders[i].body), token: s.colliders[i].token } }
+
+fn Sim.is_dynamic(s: Sim, i: u64) -> bool { s.bodies[i].motion == .Dynamic }
+
+/// The collider that has an engine shape.
+fn Sim.shape_row(s: Sim, shape: bbox3d.ShapeId) -> Option<u64> {
+    match try { s.engine.shape_user_data(shape)? } { .Ok(token) => s.token_place(token), .Err(_) => .None }
+}
+
+fn Sim.pose(s: Sim, i: u64) -> bbox3d.WorldTransform { (try { s.engine.body_transform(s.bodies[i].engine)? }).ok() ?? bbox3d.WorldTransform {} }
+
+priv fn drop_id(mut list: Vec<u32>, id: u32) { list.retain({ x => x != id }) }
+priv fn note_id(mut list: Vec<u32>, id: u32) { if !list.contains(id) { list.push(id) } }
+
+// Limits.
+
+priv fn is_amount(value: f32) -> bool { value >= 0.000001 && value <= 1000000.0 }
+priv fn amount_of(m: Mass) -> (f32, bool) { match m { .Density { value } => (value, false), .Kilograms { value } => (value, true) } }
+priv fn is_surface(friction: f32, restitution: f32) -> bool { friction >= 0.0 && friction <= 100.0 && restitution >= 0.0 && restitution <= 1.0 }
+
+// Bodies and colliders.
+
+priv fn engine_type(m: Motion) -> bbox3d.BodyType { match m { .Fixed => .Static, .Dynamic => .Dynamic, _ => .Kinematic } }
+priv fn engine_filter(g: Groups) -> bbox3d.Filter { bbox3d.Filter { category_bits: g.membership.to_u64(), mask_bits: g.mask.to_u64() } }
+priv fn is_open(g: Groups) -> bool { g.membership == 0xffffffff && g.mask == 0xffffffff }
+
+/// Makes the engine shapes of a collider, all or none.
+fn Sim.make_shapes(mut s: Sim, body: bbox3d.BodyId, row: ColliderRow, form: Form) -> Option<Vec<bbox3d.ShapeId>> {
+    let made: Vec<bbox3d.ShapeId> = Vec.with_capacity<bbox3d.ShapeId>(form.pieces.len())
+    let def = bbox3d.ShapeDef {
+        user_data: row.token, density: 0.0, filter: engine_filter(row.groups), is_sensor: row.sensor,
+        material: bbox3d.SurfaceMaterial { friction: row.friction, restitution: row.restitution },
+        enable_sensor_events: true, enable_contact_events: !row.sensor, update_body_mass: false,
+    }
+    let ok = true
+    for piece in form.pieces {
+        let shape = if is_plain(row.local) { s.make_shape(body, def, piece) } else {
+            match piece.placed(row.local) { .Some(p) => s.make_shape(body, def, p), .None => Option<bbox3d.ShapeId>.None }
+        }
+        let .Some(id) = shape else {
+            ok = false
+            break
+        }
+        made.push(id)
+        if !is_open(row.solver) { let _ = try { s.engine.set_push_filter(id, engine_filter(row.solver))? } }
+    }
+    if !ok {
+        for id in made { let _ = try { s.engine.destroy_shape(id, false)? } }
+        return .None
+    }
+    .Some(move made)
+}
+
+fn Sim.make_shape(mut s: Sim, body: bbox3d.BodyId, def: bbox3d.ShapeDef, piece: Piece) -> Option<bbox3d.ShapeId> {
+    let made = try {
+        match piece {
+            .Ball { center, radius } => s.engine.create_sphere(body, def, bbox3d.Sphere { center, radius })?
+            .Capsule { capsule } => s.engine.create_capsule(body, def, capsule)?
+            .Hull { hull } => s.engine.create_hull(body, def, hull)?
+            .Mesh { mesh } => s.engine.create_mesh(body, def, mesh, bbox3d.Vec3.ONE)?
+        }
+    }
+    made.ok()
+}
+
+/// Puts a collider on a body. Its mass is not counted yet.
+fn Sim.place_collider(mut s: Sim, at: u64, move row: ColliderRow, form: Form) -> Option<u64> {
+    if form.is_terrain() && s.bodies[at].motion != .Fixed { return .None }
+    let .Some(shapes) = s.make_shapes(s.bodies[at].engine, row, form) else { return .None }
+    row.shapes = move shapes
+    let token = row.token
+    s.next_token += 1
+    s.bodies[at].colliders.push(token)
+    s.colliders.push(move row)
+    .Some(token)
+}
+
+/// Calls `f` with the form of a shape, which can be a stored one.
+fn Sim.with_form<R>(mut s: Sim, shape: Shape, f: |mut Sim, Form| -> Option<R>) -> Option<R> {
+    if shape is .Shared { resource } {
+        let .Some(i) = s.resource_row(resource) else { return .None }
+        // Out of the list while the world changes, and back after that.
+        let form = std.mem.replace(mut s.resources[i].form, Form {})
+        let out = f(mut s, form)
+        s.resources[i].form = move form
+        return move out
+    }
+    let .Some(form) = form_of(shape) else { return .None }
+    f(mut s, form)
+}
+
+fn Sim.resource_row(s: Sim, r: ShapeResource) -> Option<u64> { if r.world == s.key { row_of(s.resources[..], r.id) } else { .None } }
+
+priv fn row_of(rows: [ResourceRow], id: u32) -> Option<u64> {
+    let (low, high) = (0u64, rows.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if rows[mid].id < id { low = mid + 1 } else { high = mid }
+    }
+    if low < rows.len() && rows[low].id == id { .Some(low) } else { .None }
+}
+
+/// What a new body is, without its shape.
+@derive(Copy)
+pub struct NewBody {
+    motion: Motion, position: Vector, sensor: bool, ccd: bool, groups: Groups, friction: f32, restitution: f32, amount: f32, fixed: bool,
+}
+
+fn NewBody.is_valid(n: NewBody) -> bool { finite_position(n.position) && is_surface(n.friction, n.restitution) && is_amount(n.amount) }
+
+fn Sim.add_body(mut s: Sim, n: NewBody, form: Form) -> Option<u32> {
+    if !n.is_valid() || (form.is_terrain() && n.motion != .Fixed) || s.next_id == std.u32.MAX { return .None }
+    let id = s.next_id
+    let made = try {
+        s.engine.create_body(bbox3d.BodyDef {
+            body_type: engine_type(n.motion), position: place(n.position), user_data: id.to_u64(), is_bullet: n.ccd && n.motion == .Dynamic,
+        })?
+    }
+    let .Ok(engine) = made else { return .None }
+    s.next_id += 1
+    s.bodies.push(BodyRow { id, engine, motion: n.motion, ccd: n.ccd })
+    let at = s.bodies.len() - 1
+    let row = ColliderRow {
+        token: s.next_token, body: id, kind: form.kind, unit: form.unit, friction: n.friction, restitution: n.restitution, amount: n.amount,
+        fixed: n.fixed, sensor: n.sensor, groups: n.groups,
+    }
+    if s.place_collider(at, move row, form) is .None {
+        let _ = try { s.engine.destroy_body(engine)? }
+        let _ = try { s.bodies.pop()? }
+        return .None
+    }
+    s.weigh(at)
+    .Some(id)
+}
+
+/// The mass of one collider, from the origin of its body.
+fn ColliderRow.mass(c: ColliderRow) -> bbox3d.MassData {
+    let m = c.unit
+    if !(m.mass > 0.0) { return bbox3d.MassData {} }
+    let by = if c.fixed { c.amount / m.mass } else { c.amount }
+    if by == 0.0 { return bbox3d.MassData {} }
+    let own = bbox3d.MassData { mass: if c.fixed { c.amount } else { m.mass * by }, center: m.center, inertia: m.inertia.scale(by) }
+    move_mass(own, c.local)
+}
+
+fn Sim.collider_masses(s: Sim, at: u64) -> Vec<bbox3d.MassData> {
+    let items: Vec<bbox3d.MassData> = Vec.with_capacity<bbox3d.MassData>(s.bodies[at].colliders.len() + 1)
+    for token in s.bodies[at].colliders {
+        if s.token_place(token) is .Some(i) {
+            let m = s.colliders[i].mass()
+            if m.mass > 0.0 { items.push(m) }
+        }
+    }
+    items
+}
+
+/// The whole mass of a body, about its own center and from its origin.
+fn Sim.body_mass(s: Sim, at: u64) -> bbox3d.MassData {
+    let items = s.collider_masses(at)
+    if s.bodies[at].extra is .Some(extra) { items.push(extra) }
+    if items.is_empty() { return bbox3d.MassData {} }
+    sum_mass(items[..])
+}
+
+/// Gives the engine the mass of a body. Its center of mass moves on as fast as before.
+fn Sim.weigh(mut s: Sim, at: u64) {
+    if s.bodies[at].motion != .Dynamic { return }
+    let id = s.bodies[at].engine
+    let data = s.body_mass(at)
+    let _ = try {
+        let v = s.engine.body_linear_velocity(id)?
+        s.engine.set_mass_data(id, data)?
+        if s.engine.is_body_awake(id)? { s.engine.set_linear_velocity(id, v)? }
+    }
+}
+
+fn Sim.wake(mut s: Sim, at: u64) { let _ = try { s.engine.set_awake(s.bodies[at].engine, true)? } }
+
+/// Ends the pairs of a collider that is going away. The next step tells of those that were active.
+fn Sim.end_pairs(mut s: Sim, i: u64) {
+    let partners = std.mem.take(mut s.colliders[i].partners)
+    let own = s.handle(i)
+    for token in partners {
+        let .Some(k) = s.token_place(token) else { continue }
+        let other = s.handle(k)
+        s.colliders[k].partners.retain({ t => t != own.token })
+        let key = own.pair_key(other)
+        if s.pairs.remove(key) is .Some(row) && row.active {
+            let (left, right) = if own.token < other.token { (own, other) } else { (other, own) }
+            s.ended.push(Transition { first: left.body, second: right.body, left, right, substep: 0, began: false, sensor: row.sensor, removed: true })
+        }
+    }
+    if !s.rules.is_empty() { s.rules.retain({ r => r.low != own.token && r.high != own.token }) }
+}
+
+fn Sim.remove_body(mut s: Sim, at: u64) {
+    let id = s.bodies[at].id
+    let joints = std.mem.take(mut s.bodies[at].joints)
+    for joint in joints { if s.joint_place(joint) is .Some(j) { s.remove_joint(j) } }
+    for token in s.bodies[at].colliders.clone() { if s.token_place(token) is .Some(i) { s.end_pairs(i) } }
+    let _ = try { s.engine.destroy_body(s.bodies[at].engine)? }
+    drop_id(mut s.aimed, id)
+    drop_id(mut s.followed, id)
+    drop_id(mut s.loaded, id)
+}
+
+/// Takes out the rows of bodies that are gone.
+fn Sim.forget(mut s: Sim, gone: [u32]) {
+    if gone.len() == 1 {
+        let id = gone[0]
+        s.bodies.retain({ b => b.id != id })
+        s.colliders.retain({ c => c.body != id })
+        return
+    }
+    let ids: std.Set<u32> = std.Set.new()
+    for id in gone { let _ = ids.insert(id) }
+    s.bodies.retain({ b => !ids.contains(b.id) })
+    s.colliders.retain({ c => !ids.contains(c.body) })
+}
+
+// Steps.
+
+fn Sim.step(mut s: Sim, seconds: f32, count: u32) -> bool {
+    if count < 1 || count > 256 || !std.f32.is_finite(seconds) { return false }
+    let dt = seconds / count.to_f32()
+    if !(dt >= 0.000001 && dt <= 1.0) { return false }
+
+    s.events = std.mem.take(mut s.ended)
+    // However they were removed.
+    s.events.sort_by({ a, b => compare_keys(a.key(), b.key()) })
+    // Those without a new target stop.
+    for id in std.mem.take(mut s.followed) {
+        if s.aimed.contains(id) { continue }
+        if s.body_place(id) is .Some(i) {
+            let _ = try {
+                s.engine.set_linear_velocity(s.bodies[i].engine, bbox3d.Vec3.ZERO)?
+                s.engine.set_angular_velocity(s.bodies[i].engine, bbox3d.Vec3.ZERO)?
+            }
+        }
+    }
+    let starts: Vec<bbox3d.WorldTransform> = []
+    for id in s.aimed { starts.push(if s.body_place(id) is .Some(i) { s.pose(i) } else { bbox3d.WorldTransform {} }) }
+
+    let ok = true
+    for k in 1..count + 1 {
+        s.aim(starts[..], k, count, dt)
+        s.push_loads()
+        s.drive_joints(dt)
+        let hooks = Mixing {}
+        if (try { s.engine.step_with(mut hooks, dt, s.settings.iterations.to_i32())? }).is_err() {
+            ok = false
+            break
+        }
+        s.arrive(starts[..], k, count)
+        s.tell(k - 1)
+    }
+    for id in s.aimed { if s.body_place(id) is .Some(i) { s.bodies[i].target = .None } }
+    s.followed = std.mem.take(mut s.aimed)
+    if ok { s.frame += 1 }
+    ok
+}
+
+/// Where a body with a target is after `k` of `count` parts of a step.
+priv fn way_point(from: bbox3d.WorldTransform, to: bbox3d.WorldTransform, k: u32, count: u32) -> bbox3d.WorldTransform {
+    if k >= count { return to }
+    blend(from, to, k.to_f32() / count.to_f32())
+}
+
+priv fn blend(from: bbox3d.WorldTransform, to: bbox3d.WorldTransform, t: f32) -> bbox3d.WorldTransform {
+    let d = to.p.sub(from.p)
+    let way = from.q.conjugate().mul(if from.q.dot(to.q) < 0.0 { to.q.neg() } else { to.q })
+    let part = way.v.length()
+    let turn = if part > 0.0 { turn_about(way.v.scale(1.0 / part), 2.0 * std.f32.atan2(part, way.s) * t) } else { bbox3d.Quat.IDENTITY }
+    bbox3d.WorldTransform { p: from.p.offset(d.scale(t)), q: from.q.mul(turn).normalize() }
+}
+
+fn Sim.aim(mut s: Sim, starts: [bbox3d.WorldTransform], k: u32, count: u32, dt: f32) {
+    for j in 0..s.aimed.len() {
+        let .Some(i) = s.body_place(s.aimed[j]) else { continue }
+        let .Some(target) = s.bodies[i].target else { continue }
+        let _ = try { s.engine.set_target_transform(s.bodies[i].engine, way_point(starts[j], target, k, count), dt, true)? }
+    }
+}
+
+/// The engine turns by small steps, and so a body that follows a target ends up near it. This puts it there.
+fn Sim.arrive(mut s: Sim, starts: [bbox3d.WorldTransform], k: u32, count: u32) {
+    for j in 0..s.aimed.len() {
+        let .Some(i) = s.body_place(s.aimed[j]) else { continue }
+        let .Some(target) = s.bodies[i].target else { continue }
+        let at = way_point(starts[j], target, k, count)
+        let _ = try { s.engine.set_transform(s.bodies[i].engine, at.p, at.q)? }
+    }
+}
+
+/// A force of the engine lasts one step.
+fn Sim.push_loads(mut s: Sim) {
+    for j in 0..s.loaded.len() {
+        let .Some(i) = s.body_place(s.loaded[j]) else { continue }
+        let id = s.bodies[i].engine
+        let _ = try {
+            s.engine.apply_force_to_center(id, s.bodies[i].force, false)?
+            s.engine.apply_torque(id, s.bodies[i].torque, false)?
+        }
+    }
+}
+
+/// Counts what began and what ended in a step of the engine, and tells of the pairs for which that made a difference.
+fn Sim.tell(mut s: Sim, substep: u32) {
+    let began: Vec<(u64, u64, bool)> = []
+    let ended: Vec<(u64, u64)> = []
+    for e in s.engine.contact_end_events() { if s.tokens_of(e.shape_a, e.shape_b) is .Some(t) { ended.push(t) } }
+    for e in s.engine.sensor_end_events() { if s.tokens_of(e.sensor, e.visitor) is .Some(t) { ended.push(t) } }
+    for e in s.engine.contact_begin_events() { if s.tokens_of(e.shape_a, e.shape_b) is .Some(t) { began.push((t.0, t.1, false)) } }
+    for e in s.engine.sensor_begin_events() { if s.tokens_of(e.sensor, e.visitor) is .Some(t) { began.push((t.0, t.1, true)) } }
+    for (a, b) in ended { s.count_pair(a, b, -1, false) }
+    for (a, b, sensor) in began { s.count_pair(a, b, 1, sensor) }
+    if s.changed.is_empty() { return }
+
+    let keys = std.mem.take(mut s.changed)
+    keys.sort_by(compare_keys)
+    let last = PairKey { low: 0, high: 0 }
+    for key in keys {
+        if key == last { continue }
+        last = key
+        s.settle_pair(key, substep)
+    }
+}
+
+fn Sim.tokens_of(s: Sim, a: bbox3d.ShapeId, b: bbox3d.ShapeId) -> Option<(u64, u64)> {
+    match try { (s.engine.shape_user_data(a)?, s.engine.shape_user_data(b)?) } { .Ok(t) => .Some(t), .Err(_) => .None }
+}
+
+fn Sim.count_pair(mut s: Sim, a: u64, b: u64, by: i32, sensor: bool) {
+    let key = if a < b { PairKey { low: a, high: b } } else { PairKey { low: b, high: a } }
+    let row = PairRow {}
+    if s.pairs.get_cloned(key) is .Some(r) { row = r } else {
+        if by < 0 { return }
+        let .Some(i) = s.token_place(a) else { return }
+        let .Some(k) = s.token_place(b) else { return }
+        if s.colliders[i].body == s.colliders[k].body { return }
+        row.sensor = sensor
+        s.colliders[i].partners.push(b)
+        s.colliders[k].partners.push(a)
+    }
+    // A shape that was replaced leaves nothing to count down from.
+    row.count = std.num.max(row.count + by, 0)
+    s.pairs.insert(key, row)
+    s.changed.push(key)
+}
+
+/// A pair is told of when one of its bodies is dynamic.
+fn Sim.counts(s: Sim, i: u64, k: u64) -> bool {
+    for body in [s.colliders[i].body, s.colliders[k].body] {
+        if s.body_place(body) is .Some(b) && s.is_dynamic(b) { return true }
+    }
+    false
+}
+
+fn Sim.settle_pair(mut s: Sim, key: PairKey, substep: u32) {
+    let .Some(row) = s.pairs.get_cloned(key) else { return }
+    let .Some(i) = s.token_place(key.low) else { return }
+    let .Some(k) = s.token_place(key.high) else { return }
+    let active = row.count > 0 && s.counts(i, k)
+    if active != row.active {
+        let (left, right) = (s.handle(i), s.handle(k))
+        s.events.push(Transition { first: left.body, second: right.body, left, right, substep, began: active, sensor: row.sensor, removed: false })
+    }
+    if row.count > 0 {
+        row.active = active
+        s.pairs.insert(key, row)
+        return
+    }
+    let _ = s.pairs.remove(key)
+    s.colliders[i].partners.retain({ t => t != key.high })
+    s.colliders[k].partners.retain({ t => t != key.low })
+}

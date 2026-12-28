@@ -1,66 +1,12 @@
 namespace physics
 
-priv struct Input {
-    kind: u32 = 99
-    dims: Vector = Vector {}
-    rows: u32 = 0
-    cols: u32 = 0
+pub fn World.mass(w: World, body: Body) -> Option<f32> {
+    w.look({ s => match s.body_row(body) { .Some(i) => .Some(s.body_mass(i).mass), .None => .None } })
 }
 
-priv fn upload(w: World, points: Vec<Vector>) -> bool needs { Solver } {
-    for i in 0u64..points.len() {
-        let p = points[i]
-        if Solver.geometry(w.id, 1, p.x, p.y, p.z, 0.0, 0.0, 0.0) == 0 { return false }
-    }
-    true
-}
+pub fn World.angular_velocity(w: World, body: Body) -> Option<Vector> { w.look({ s => s.angular_velocity(body) }) }
 
-priv fn prepare(w: World, shape: Shape) -> Input needs { Solver } {
-    if Solver.geometry(w.id, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) == 0 { return Input {} }
-    match shape {
-        .Shared { resource } => Input { kind: 7, rows: resource.id }
-        .Ball { radius } => Input { kind: 0, dims: Vector { x: radius } }
-        .Box { half } => Input { kind: 1, dims: Vector { x: half.x, y: half.y, z: half.z } }
-        .CapsuleY { radius, half_segment } => Input { kind: 2, dims: Vector { x: radius, y: half_segment } }
-        .Convex { points } => {
-            if points.len() > 4096 || !upload(w, points) { return Input {} }
-            Input { kind: 3 }
-        }
-        .Mesh { vertices, triangles } => {
-            if !upload(w, vertices) { return Input {} }
-            for i in 0u64..triangles.len() {
-                let t = triangles[i]
-                if Solver.triangle(w.id, t.a, t.b, t.c) == 0 { return Input {} }
-            }
-            Input { kind: 4 }
-        }
-        .Heightfield { rows, columns, heights, scale } => {
-            for i in 0u64..heights.len() {
-                if Solver.geometry(w.id, 2, heights[i], 0.0, 0.0, 0.0, 0.0, 0.0) == 0 { return Input {} }
-            }
-            Input { kind: 5, rows, cols: columns, dims: Vector { x: scale.x, y: scale.y, z: scale.z } }
-        }
-        .Compound { parts } => {
-            for i in 0u64..parts.len() {
-                let ok = match parts[i] {
-                    .Ball { center, radius } => Solver.geometry(w.id, 3, center.x, center.y, center.z, radius, 0.0, 0.0)
-                    .Box { center, half } => Solver.geometry(w.id, 4, center.x, center.y, center.z, half.x, half.y, half.z)
-                    .OrientedBox { center, half, rotation } => Solver.part(w.id, 0, center.x, center.y, center.z, half.x, half.y, half.z, rotation.x, rotation.y, rotation.z, rotation.w)
-                    .Capsule { center, radius, half_segment, rotation } => Solver.part(w.id, 1, center.x, center.y, center.z, radius, half_segment, 0.0, rotation.x, rotation.y, rotation.z, rotation.w)
-                }
-                if ok == 0 { return Input {} }
-            }
-            Input { kind: 6 }
-        }
-    }
-}
-
-pub fn World.mass(w: World, body: Body) -> Option<f32> needs { Solver } {
-    let value = Solver.component(w.id, body.id, 10)
-    if !std.f32.is_finite(value) { return .None }
-    .Some(value)
-}
-
-pub fn World.angular_velocity(w: World, body: Body) -> Option<Vector> needs { Solver } {
-    read_vector(w, body, 11)
+fn Sim.angular_velocity(s: Sim, body: Body) -> Option<Vector> {
+    let .Some(i) = s.body_row(body) else { return .None }
+    match try { s.engine.body_angular_velocity(s.bodies[i].engine)? } { .Ok(v) => .Some(vector(v)), .Err(_) => .None }
 }

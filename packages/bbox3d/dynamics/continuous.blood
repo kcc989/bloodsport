@@ -43,6 +43,17 @@ priv fn sphere_clears_hull(h: Hull, a: Sweep, b: Sweep, sphere: Sphere) -> bool 
     false
 }
 
+/// Whether something round only passes an edge of a hull, as when it rolls to the next of two boxes and lies a little lower than its top. To stop it
+/// there would take most of its way in this step. `normal` is where the hull is met.
+priv fn passes_edge(h: Hull, shape: Geometry, a: Sweep, b: Sweep, normal: Vec3) -> bool {
+    if !is_on_edge(h, a.transform(1.0).q.inv_rotate(normal)) { return false }
+    let ends = shape.core_points()
+    for t in [1.0f32, 0.5] {
+        if gap_after(h, ends, shape.radius(), a.transform(t).inv_mul(b.transform(t)), Vec3.ZERO) < -EDGE_DEPTH { return false }
+    }
+    true
+}
+
 /// When a fast shape, which is convex, meets another, if that is before `fraction`, or else `fraction`. A sensor stops nothing and goes to `found`.
 priv fn impact_fraction<H: StepHooks>(w: World, mut hooks: H, mut found: Swept, fast: i32, fast_sweep: Sweep, base: Pos, other: i32, fraction: f32) -> f32 {
     if other == fast { return fraction }
@@ -80,6 +91,8 @@ priv fn impact_fraction<H: StepHooks>(w: World, mut hooks: H, mut found: Swept, 
         return fraction
     }
     if !(0.0 < output.fraction && output.fraction < fraction) { return fraction }
+    if shape_a.geometry is .Hull { hull } && shape_b.geometry.is_round() &&
+        passes_edge(solids.hulls.items[hull.to_u64()], shape_b.geometry, sweep_a, fast_sweep, output.normal) { return fraction }
     if !w.pair_settings.stops_sweep(other, fast, output.normal) { return fraction }
     if either & SHAPE_PRE_SOLVE_EVENTS != 0 && !hooks.pre_solve(w.shape_id(other), w.shape_id(fast), base.offset(output.point), output.normal) {
         return fraction

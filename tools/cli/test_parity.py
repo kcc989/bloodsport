@@ -1,4 +1,4 @@
-"""End-to-end sampling and diagnostic tests, independent of graphics or Rust."""
+"""End-to-end sampling and diagnostic tests, independent of graphics."""
 import json
 import subprocess
 import tempfile

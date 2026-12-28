@@ -17,7 +17,7 @@ priv fn pack(rig:bloodshot.SkinAsset, runs:[animation.SkinRun], palette:[bloodsh
 }
 
 priv fn stance(w:physics.World, rig:bloodshot.SkinAsset, hip:u64, runs:[animation.SkinRun],
-    mut trace:[f32], mut vertices:[gfx.Vertex]) needs { physics.Solver }
+    mut trace:[f32], mut vertices:[gfx.Vertex]) 
     fails { std.NotFound,animation.SkinError,bloodshot.RigError } {
     let deck = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { y:-0.2 },
         shape:.Box { half:physics.Vector { x:5.0,y:0.2,z:3.0 } } }).get()?
@@ -116,7 +116,7 @@ priv fn stance(w:physics.World, rig:bloodshot.SkinAsset, hip:u64, runs:[animatio
 }
 
 priv fn run(data:[u8], index:u32, repeats:u32, mut trace:[f32], mut vertices:[gfx.Vertex], mut indices:[u32])
-    -> u32 needs { physics.Solver }
+    -> u32 
     fails { std.NotFound,bloodshot.Error,animation.SkinError,bloodshot.RigError } {
     if index > 7 || repeats == 0 || repeats > 100 || trace.len < 200 || (index >= 2 && trace.len < 240) { return 0 }
     let rig = assets.load_skin(data,2-index.to_u64()%2,0,.Some(0))?
@@ -140,7 +140,5 @@ priv fn run(data:[u8], index:u32, repeats:u32, mut trace:[f32], mut vertices:[gf
 
 @export("lock_trace")
 pub fn exported(data:[u8], index:u32, repeats:u32, mut trace:[f32], mut vertices:[gfx.Vertex], mut indices:[u32]) -> u32 {
-    provide { physics.Solver } {
-        try { run(data,index,repeats,mut trace,mut vertices,mut indices)? } catch { _ => 0u32 }
-    }
+    try { run(data,index,repeats,mut trace,mut vertices,mut indices)? } catch { _ => 0u32 }
 }

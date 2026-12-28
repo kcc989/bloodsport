@@ -19,7 +19,7 @@ python3 scripts/sdk.py "$kit" --with-hosts
 python3 scripts/sdk.py "$kit" --install "$project/sdk" "${args[@]}"
 mkdir -p "$project/app" "$project/examples/relay"
 cp examples/relay/package.web "$project/app/package.blood"
-cp scripts/conformance/relay/support.blood examples/relay/{mission,route}.blood examples/rig-view/main{,_exports}.blood "$project/app"
+cp scripts/conformance/relay/{support,pressure}.blood examples/relay/{mission,route}.blood examples/rig-view/main{,_exports}.blood "$project/app"
 cp scripts/conformance/relay/{pressure.js,pressure.html,pressure.py} "$project/examples/relay"
 cp examples/relay/{app.js,index.html,check_web.py} "$project/examples/relay"
 cp examples/rig-view/fixture.py scripts/conformance/relay/{build.sh,abi.mjs} "$project"
@@ -30,13 +30,13 @@ import sys
 
 folder = Path(sys.argv[1])
 lock = json.loads((folder / "sdk/sdk.lock.json").read_text())
-hosts = {"physics", "assets", "gfx", "platform_web", "bloodsport.audio"}
+roots = {"physics", "assets", "gfx", "platform_web", "bloodsport.audio"}
 packages = lock["packages"]
-if set(lock["hosts"]) != hosts or set(packages) != hosts | {"animation", "audio", "input", "platform", "bloodshot", "bloodsport.nav", "bnav"}:
+if set(lock["hosts"]) != roots - {"physics"} or set(packages) != roots | {"bbox3d", "animation", "audio", "input", "platform", "bloodshot", "bloodsport.nav", "bnav"}:
     raise ValueError("unexpected SDK dependencies")
 for name, package in packages.items():
-    caps = ["Fs"] if name in {"audio", "bloodsport.audio"} else []
-    if package["caps"] != caps or package["allow_ffi"] != (name in {"physics", "platform_web"}):
+    caps = {"audio": ["Fs"], "bloodsport.audio": ["Fs"], "physics": ["Scheduler"], "bbox3d": ["Scheduler"]}.get(name, [])
+    if package["caps"] != caps or package["allow_ffi"] != (name == "platform_web"):
         raise ValueError(f"unexpected grants for {name}")
 members = ["app", *("sdk/" + pkg["path"] for pkg in packages.values())]
 (folder / "workspace.blood").write_text(

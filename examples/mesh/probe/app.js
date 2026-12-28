@@ -17,13 +17,13 @@ function stop(error) {
   device?.destroy();
   if (error) {status.textContent=error.message; console.error(error);}
 }
-const load=async (name,env={})=>{
-  const {instance}=await WebAssembly.instantiateStreaming(fetch(name),{env});
+const load=async name=>{
+  const {instance}=await WebAssembly.instantiateStreaming(fetch(name));
   instance.exports.__wasm_call_ctors?.();
   return instance.exports;
 };
 async function main() {
-  app=await load("app.wasm",await load("solver.wasm"));
+  app=await load("app.wasm");
   const bytes=await (await fetch("cube.glb")).arrayBuffer();
   function alloc(size) {
     const ptr=app.blood_alloc(size,16)>>>0;

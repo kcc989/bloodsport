@@ -51,7 +51,7 @@ async function load(name,env={}){
   instance.exports.__wasm_call_ctors?.()
   return instance.exports
 }
-const app=await load('motion',await load('solver')),ptr=app.blood_alloc(59*4,16)
+const app=await load('motion'),ptr=app.blood_alloc(59*4,16)
 function sample(s,k){
   if(!ptr||app.corner_sample(s,k,ptr,59)!==1)throw Error('Corner rejected')
   return Array.from(new Float32Array(app.memory.buffer,ptr,59))

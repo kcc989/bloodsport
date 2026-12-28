@@ -9,7 +9,7 @@ packages without adopting the sample's rules or an ECS.
 | [Minimal app](#minimal-app) | `bs_clock` | Change one input and rebuild a native binary |
 | [Replay a bug](#replay-a-bug) | `bs_replay`, `bs_inspector` | Identify the exact tick and affected observations |
 | [Stream a route](#stream-a-route) | `physics`, `bloodsport.nav`, `assets` | Change a live speed setting while moving a body over two resident tiles |
-| [Imported materials](#imported-materials) | `assets`, `gfx` with `lit` | Compare a CPU reference with two graphics hosts, without Rust |
+| [Imported materials](#imported-materials) | `assets`, `gfx` with `lit` | Compare a CPU reference with two graphics hosts |
 | [Full sample](#full-sample) | `input`, `physics`, `assets`, `animation`, `bloodsport.audio`, `gfx` with `commands` and `outline` | Play a skinned clip and compare jump timing, captures and sound |
 
 ## Set up once
@@ -39,7 +39,7 @@ for other combinations.
 ## Minimal app
 
 The minimal and replay templates use optional helper packages, included
-by `--with-extras`. Neither needs a browser, Rust, SDL or GPU.
+by `--with-extras`. Neither needs a browser, SDL or GPU.
 
 ```sh
 python3 scripts/sdk.py "$lab/kit.tar.gz" --with-extras
@@ -108,8 +108,7 @@ For interactive breakpoints and filtered observations, try
 ## Stream a route
 
 [Causeway](../scripts/conformance/causeway) runs without a graphics host.
-Install Rust with Cargo. The first build fetches locked Cargo
-dependencies. From the setup shell, run
+From the setup shell, run
 
 ```sh
 scripts/conformance/causeway/install.sh "$lab/causeway"
@@ -144,8 +143,6 @@ For either graphics path add unzip, the Vulkan loader and a Vulkan ICD,
 Chromium at `/usr/bin/chromium`, and **Python 3.11+** for the pinned
 Pillow and NumPy wheels.
 Both launchers can build the pinned bgpu 0.1.4 native graphics library.
-The full sample also needs Cargo and Rust with the
-`wasm32-unknown-unknown` target.
 
 ```sh
 python3 -m venv "$lab/venv"
@@ -187,12 +184,10 @@ masked materials and rejects blended ones.
 
 ## Full sample
 
-With rustup available, install the Rust target and build
-[Afterglow](../scripts/conformance/studio). Allow time for the first
-Cargo build and the [CC0 Knight download](../examples/rig-view/CHARACTER.md).
+Build [Afterglow](../scripts/conformance/studio). Allow time for the
+[CC0 Knight download](../examples/rig-view/CHARACTER.md).
 
 ```sh
-rustup target add wasm32-unknown-unknown
 scripts/conformance/studio/install.sh "$lab/studio"
 ```
 

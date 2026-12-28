@@ -21,7 +21,7 @@ pub struct FootSample {
 
 /// One result per point, nearest solid surface only. A miss is an empty slot.
 /// No pose selection, interpolation, snapping or state mutation.
-pub fn sample_feet(w: physics.World, soles: [physics.Vector], probe: FootProbe) -> Option<Vec<Option<FootSample>>> needs { physics.Solver } {
+pub fn sample_feet(w: physics.World, soles: [physics.Vector], probe: FootProbe) -> Option<Vec<Option<FootSample>>> {
     let length = std.f32.sqrt(dot(probe.up,probe.up))
     let span = probe.above+probe.below
     if soles.len()>256 || !bounded(probe.up) || length<=0.00000001 || !(probe.above>=0.0 && probe.below>=0.0 && span>0.0 && span<=1000000.0 && probe.max_angle>=0.0 && probe.max_angle<=1.5707964) { return .None }
@@ -69,7 +69,7 @@ pub struct SupportTravel {
 }
 
 /// Capture before stepping. Choose the center for body carry or a foot point for slip.
-pub fn anchor(w: physics.World, collider: physics.Collider, point: physics.Vector) -> Option<Anchor> needs { physics.Solver } {
+pub fn anchor(w: physics.World, collider: physics.Collider, point: physics.Vector) -> Option<Anchor> {
     if !bounded(point) { return .None }
     try {
         if w.collider_info(collider).get()?.sensor { return .None }
@@ -78,7 +78,7 @@ pub fn anchor(w: physics.World, collider: physics.Collider, point: physics.Vecto
 }
 
 /// Compare actual displacement since capture with that of the same material point.
-pub fn Anchor.travel(a: Anchor, w: physics.World, displacement: physics.Vector) -> Option<SupportTravel> needs { physics.Solver } {
+pub fn Anchor.travel(a: Anchor, w: physics.World, displacement: physics.Vector) -> Option<SupportTravel> {
     if !bounded(displacement) { return .None }
     try {
         let _ = w.collider_info(a.collider).get()?
@@ -95,7 +95,7 @@ pub struct StepSample {
 
 /// Probe a level tread along short planar travel. Use only from a grounded
 /// start or while finishing the same step. The caller approves the collider.
-pub fn probe_step(w:physics.World, shape:physics.Capsule, center:physics.Vector, travel:physics.Vector) -> Option<StepSample> needs { physics.Solver } {
+pub fn probe_step(w:physics.World, shape:physics.Capsule, center:physics.Vector, travel:physics.Vector) -> Option<StepSample> {
     if !bounded(center) || !bounded(travel) || !bounded(shape.up) || !(shape.step_height>0.0 && shape.step_height<=10000.0 && shape.step_width>0.0 && shape.step_width<=10000.0 && shape.offset>=0.00001 && shape.offset<shape.radius) { return .None }
     let n = std.f32.sqrt(dot(shape.up,shape.up))
     if n<=0.00000001 { return .None }

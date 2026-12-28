@@ -6,11 +6,11 @@ Package {
         Dep { name: "bloodshot" }
         Dep { name: "assets" }
         Dep { name: "gfx" }
-        Dep { name: "physics", allow_ffi: true }
+        Dep { name: "physics", caps: [.Scheduler] }
         Dep { name: "gfx_native", caps: [.Env], allow_ffi: true }
         Dep { name: "bgpu", caps: [.Env], allow_ffi: true }
         Dep { name: "bgpu_types", caps: [.Env] }
     ]
-    caps: [.Env, .Fs, .Stdio]
+    caps: [.Env, .Fs, .Stdio, .Scheduler]
     ffi: Ffi {}
 }

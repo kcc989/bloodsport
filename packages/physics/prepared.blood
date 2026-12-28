@@ -1,33 +1,43 @@
 namespace physics
 
 @derive(Eq, Copy)
-pub struct Hull { priv id: u32 }
+pub struct Hull { priv world: u64, priv id: u32 }
 
-pub fn World.prepare_hull(w: World, points: Vec<Vector>) -> Option<Hull> needs { Solver } {
-    if points.len() < 4 || points.len() > 4096 { return .None }
-    if Solver.geometry(w.id, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) == 0 || !upload(w, points) { return .None }
-    let id = Solver.hull(w.id, 0)
-    if id == 0 { return .None }
-    .Some(Hull { id })
+/// Build a convex shape once for many casts.
+pub fn World.prepare_hull(w: World, points: Vec<Vector>) -> Option<Hull> {
+    let .Some(hull) = hull_of(points[..]) else { return .None }
+    let form = one_piece(.Convex, .Hull { hull })
+    w.make({ mut s => s.prepare(form.clone()) })
+}
+
+fn Sim.prepare(mut s: Sim, move form: Form) -> Option<Hull> {
+    if s.casts.len() >= 4096 || s.next_id == std.u32.MAX { return .None }
+    let id = s.next_id
+    s.next_id += 1
+    s.casts.push(ResourceRow { id, form: move form })
+    .Some(Hull { world: s.key, id })
 }
 
 /// Retain an independent prepared query handle for a stored convex shape.
-pub fn World.prepare_cast(w:World, resource:ShapeResource) -> Option<Hull> needs { Solver } {
-    let key = Solver.resource(w.id,resource.id,9)
-    if key==0 { return .None }
-    .Some(Hull { id:key })
+pub fn World.prepare_cast(w: World, resource: ShapeResource) -> Option<Hull> {
+    w.make({ mut s =>
+        let .Some(i) = s.resource_row(resource) else { return .None }
+        if s.resources[i].form.kind == .Compound || !s.resources[i].form.pieces[0].is_convex() { return .None }
+        s.prepare(s.resources[i].form.clone())
+    })
 }
 
-pub fn World.prepared_casts(w:World) -> Option<u32> needs { Solver } {
-    let count = Solver.resource(w.id,0,10)
-    if count==0 { return .None }
-    .Some(count-1)
+pub fn World.prepared_casts(w: World) -> Option<u32> { w.look({ s => .Some(s.casts.len().to_u32()) }) }
+
+pub fn World.release_hull(w: World, hull: Hull) -> bool {
+    w.edit({ mut s =>
+        if hull.world != s.key || row_of(s.casts[..], hull.id) is .None { return false }
+        s.casts.retain({ r => r.id != hull.id })
+        true
+    })
 }
 
-pub fn World.release_hull(w: World, hull: Hull) -> bool needs { Solver } {
-    Solver.hull(w.id, hull.id) != 0
-}
-
+@derive(Copy)
 pub struct Path {
     pub origin: Vector = Vector {}
     pub rotation: Rotation = Rotation { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
@@ -38,10 +48,7 @@ pub struct Path {
 @derive(Eq, Copy)
 pub enum CastStatus { Converged, InitialOverlap, OutOfIterations, Failed }
 
-priv fn cast_status(status:u32) -> CastStatus {
-    if status==0 { .Converged } else if status==1 { .InitialOverlap } else if status==2 { .OutOfIterations } else { .Failed }
-}
-
+@derive(Copy)
 pub struct Impact {
     pub collider: Collider
     pub fraction: f32
@@ -51,6 +58,7 @@ pub struct Impact {
     pub status: CastStatus
 }
 
+@derive(Copy)
 pub struct RayHit {
     pub index: u64
     pub collider: Collider
@@ -59,77 +67,40 @@ pub struct RayHit {
     pub normal: Vector
 }
 
-priv fn bottom(v: u64) -> f32 { std.f32.from_bits((v & 0xffffffffu64).to_u32()) }
-priv fn top(v: u64) -> f32 { std.f32.from_bits((v >> 32u64).to_u32()) }
-
-priv fn read_hit(w: World, i: u32, index: u64) -> RayHit needs { Solver } {
-    let data = Solver.detail(w.id, i, 1)
-    let a = Solver.detail(w.id, i, 2)
-    let b = Solver.detail(w.id, i, 3)
-    let c = Solver.detail(w.id, i, 4)
-    RayHit {
-        index
-        collider: Collider { body: Body { id: (data & 0xffffffffu64).to_u32() }, token: Solver.detail(w.id, i, 0) }
-        distance: top(data)
-        normal: Vector { x: bottom(a), y: top(a), z: bottom(b) }
-        point: Vector { x: top(b), y: bottom(c), z: top(c) }
-    }
+fn Sim.impact(s: Sim, m: Meeting) -> Impact {
+    Impact { collider: s.handle(m.place), fraction: m.fraction, point: vector(m.point), moving: vector(m.moving), normal: vector(m.normal), status: m.status }
 }
 
-priv fn read_impact(w:World,i:u32) -> Impact needs { Solver } {
-    let hit = read_hit(w, i, 0)
-    let xy = Solver.detail(w.id, i, 5)
-    let zs = Solver.detail(w.id, i, 6)
-    let status = (zs >> 32u64).to_u32()
-    let code = cast_status(status)
-    Impact {
-        collider: hit.collider, fraction: hit.distance, point: hit.point, normal: hit.normal, status: code
-        moving: Vector { x: bottom(xy), y: top(xy), z: bottom(zs) }
-    }
-}
-
-pub fn World.cast_hull(w: World, hull: Hull, path: Path, filter: Filter) -> Option<Vec<Impact>> needs { Solver } {
-    let p = path.origin
-    let q = path.rotation
-    let d = path.delta
-    let a = path.spin
-    let n = Solver.cast_hull(w.id, hull.id, p.x, p.y, p.z, q.x, q.y, q.z, q.w, d.x, d.y, d.z, a.x, a.y, a.z,
-        filter.mask, filter.membership, if filter.sensors { 1u32 } else { 0u32 }, excluded(filter))
-    if n < 0 { return .None }
-    let results = Vec.with_capacity<Impact>(n.to_u64())
-    for i in 0u32..n.to_u32() {
-        results.push(read_impact(w,i))
-    }
-    .Some(move results)
+/// Move and turn a prepared shape along a path. One entry for each collider that it meets, the first one first.
+pub fn World.cast_hull(w: World, hull: Hull, path: Path, filter: Filter) -> Option<Vec<Impact>> {
+    w.look({ s =>
+        let .Some(f) = s.sieve(filter) else { return .None }
+        if hull.world != s.key { return .None }
+        let .Some(i) = row_of(s.casts[..], hull.id) else { return .None }
+        let .Some(q) = unit_rotation(path.rotation) else { return .None }
+        if !finite_position(path.origin) || !finite_position(path.delta) || !finite_position(path.spin) { return .None }
+        let (delta, spin) = (vec3(path.delta), vec3(path.spin))
+        if spin.length() > 3.1415927 || !(delta.length() > 0.00000001 || spin.length() > 0.00000001) { return .None }
+        let .Some(cloud) = s.casts[i].form.pieces[0].cloud() else { return .None }
+        let hits = s.meetings(Cast.new(cloud, bbox3d.WorldTransform { p: place(path.origin), q }, delta, spin), f)
+        .Some(hits.map({ m => s.impact(m) }))
+    })
 }
 
 /// Flat, ordered by ray index, then distance, body and collider. One entry per struck collider.
-pub fn World.ray_hits(w: World, rays: [Ray], filter: Filter) -> Option<Vec<RayHit>> needs { Solver } {
-    // Nonempty packets validate these handles in the backend.
-    if rays.len()==0 {
-        if World.from_host_token(w.id) is .None { return .None }
-        if filter.exclude is .Some(body) {
-            if w.position(body) is .None { return .None }
+pub fn World.ray_hits(w: World, rays: [Ray], filter: Filter) -> Option<Vec<RayHit>> {
+    w.look({ s =>
+        let .Some(f) = s.sieve(filter) else { return .None }
+        let results: Vec<RayHit> = []
+        for index in 0..rays.len() {
+            let r = rays[index]
+            let .Some(way) = ray_way(r.origin, r.direction, r.limit) else { return .None }
+            for h in s.all_on_ray(r.origin, way, r.limit, f) {
+                results.push(RayHit { index, collider: s.handle(h.place), distance: h.distance, normal: vector(h.normal), point: point_of(h.point) })
+            }
         }
-    }
-    let results = Vec.with_capacity<RayHit>(rays.len())
-    let i = 0u64
-    while i < rays.len() {
-        let a = rays[i]
-        let count = if i + 1 < rays.len() { 2u32 } else { 1u32 }
-        let b = if count == 2 { rays[i + 1] } else { a }
-        let pair = Solver.all_rays(w.id, filter.mask, filter.membership, if filter.sensors { 1u32 } else { 0u32 }, excluded(filter), count,
-            a.origin.x, a.origin.y, a.origin.z, a.direction.x, a.direction.y, a.direction.z, a.limit,
-            b.origin.x, b.origin.y, b.origin.z, b.direction.x, b.direction.y, b.direction.z, b.limit)
-        if pair == 0 { return .None }
-        let first = (pair & 0xffffffffu64) - 1
-        let second = if count == 2 { (pair >> 32u64) - 1 } else { 0u64 }
-        for j in 0u64..(first + second) {
-            results.push(read_hit(w, j.to_u32(), if j < first { i } else { i + 1 }))
-        }
-        i = i + 2
-    }
-    .Some(move results)
+        .Some(move results)
+    })
 }
 
 pub struct HullTrial {
@@ -141,7 +112,7 @@ pub struct HullTrial {
 /// Retry a single unresolved cast on caller-selected prefixes. Both angular
 /// and linear displacement shrink by the same factor. Report full-path time.
 /// A miss on a shorter interval cannot clear the original failure.
-pub fn World.retry_hull(w:World,hull:Hull,path:Path,filter:Filter,prefixes:[f32]) -> Option<HullTrial> needs { Solver } {
+pub fn World.retry_hull(w:World,hull:Hull,path:Path,filter:Filter,prefixes:[f32]) -> Option<HullTrial> {
     if prefixes.len>8 { return .None }
     for i in 0u64..prefixes.len {
         if !(prefixes[i]>0.0 && prefixes[i]<1.0) { return .None }

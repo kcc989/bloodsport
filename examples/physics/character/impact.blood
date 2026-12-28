@@ -3,7 +3,7 @@ namespace motion_demo
 // One application-owned scenario. Speed control, impulse timing, contact
 // selection and the decision to carry the capsule are all local to this lab.
 priv fn transitions(w:physics.World,fast:u32,horizontal:f32,vertical:f32,air:f32,friction:f32,bounce:f32,
-    mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    mut rows:[f32]) -> bool fails { std.NotFound } {
     let _ = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:-4.0,y:-0.2 },
         shape:.Box { half:physics.Vector { x:3.0,y:0.2,z:3.0 } } }).get()?
     let wall = w.add(physics.Description { motion:.Fixed,position:physics.Vector { x:-3.0,y:2.0 },
@@ -90,12 +90,10 @@ pub fn impact_trace(fast:u32,horizontal:f32,vertical:f32,air:f32,friction:f32,bo
     if rows.len()!=3780 || fast>1 || !(horizontal>=6.0 && horizontal<=14.0 && vertical>=0.0 && vertical<=12.0
         && air>=0.0 && air<=10.0 && friction>=3.0 && friction<=15.0 && bounce>=0.0 && bounce<=0.75)
         || (fast==1 && bounce!=0.0) { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let ok = try { transitions(w,fast,horizontal,vertical,air,friction,bounce,mut rows)? } catch { _ => false }
-            if !w.close() || !ok { return 0 }
-            210u32
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let ok = try { transitions(w,fast,horizontal,vertical,air,friction,bounce,mut rows)? } catch { _ => false }
+        if !w.close() || !ok { return 0 }
+        210u32
+    } catch { _ => 0u32 }
 }

@@ -33,7 +33,8 @@ pub fn World.cast_ray(w: World, origin: Pos, translation: Vec3, filter: QueryFil
 }
 
 @inline
-priv fn World.cast_ray_at_sides(
+/// As `World.cast_ray`. With `both_sides` the triangles of meshes and height fields are met from behind too.
+pub fn World.cast_ray_at_sides(
     w: World, origin: Pos, translation: Vec3, filter: QueryFilter, both_sides: bool, f: |RayHit| -> f32,
 ) -> TreeStats fails { WorldError } {
     if !origin.is_valid() || !translation.is_valid() { fail .InvalidInput }

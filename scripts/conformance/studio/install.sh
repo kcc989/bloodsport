@@ -26,7 +26,7 @@ python3 "$sdk" "$kit" --install "$project/sdk" "${roots[@]}"
 python3 "$sdk" "$kit" --audit "$project/sdk" "${roots[@]}" > "$project/audit.json"
 mkdir "$project"/{app,web}
 cp -R "$here/native" "$project/"
-cp "$here"/*.blood "$here"/package.web "$project/app/"
+cp "$here"/*.blood "$project/app/"
 cp "$here"/{index.html,studio.js,scene.wgsl,display.wgsl,conformance.json} "$project/web/"
 cp "$here"/{check.py,sources.sha256} scripts/conformance/rebuild.py "$project/"
 cp "$project/sdk/backends/gfx-web"/{commands,readback}.js "$project/web/"

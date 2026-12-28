@@ -1,5 +1,6 @@
 namespace physics
 
+@derive(Copy)
 pub struct RopeJoint {
     pub maximum_length:f32
     pub left_anchor:Vector = Vector {}
@@ -7,6 +8,7 @@ pub struct RopeJoint {
     pub contacts:bool = false
 }
 
+@derive(Copy)
 pub struct RopeInfo {
     pub first:Body
     pub second:Body
@@ -17,33 +19,26 @@ pub struct RopeInfo {
 }
 
 /// Limit separation without a radial motor. At least one endpoint must be dynamic.
-pub fn World.attach_rope(w:World,a:Body,b:Body,joint:RopeJoint) -> Option<Joint> needs { Solver } {
-    let p = joint.left_anchor
-    let q = joint.right_anchor
-    let key = Solver.rope(w.id,a.id,b.id,p.x,p.y,p.z,q.x,q.y,q.z,if joint.contacts { 1u32 } else { 0u32 },
-        joint.maximum_length)
-    if key==0 { return .None }
-    .Some(Joint { id:key })
-}
+pub fn World.attach_rope(w: World, a: Body, b: Body, joint: RopeJoint) -> Option<Joint> { w.make({ mut s => s.link(a, b, .Rope { joint }) }) }
 
 /// Set a new positive limit and wake both endpoints. Correction occurs on step.
-pub fn World.set_rope_length(w:World,j:Joint,maximum_length:f32) -> bool needs { Solver } {
-    Solver.rope_length(w.id,j.id,maximum_length)!=0
+pub fn World.set_rope_length(w: World, j: Joint, maximum_length: f32) -> bool {
+    w.edit({ mut s =>
+        let .Some(i) = s.joint_row(j) else { return false }
+        let .Rope { joint } = s.joints[i].link else { return false }
+        if !is_length(maximum_length) { return false }
+        if (try { s.engine.set_distance_length_range(s.joints[i].engine, 0.0, least_length(maximum_length))? }).is_err() { return false }
+        s.joints[i].link = .Rope { joint: RopeJoint { maximum_length, ..joint } }
+        s.wake_joint(i)
+        true
+    })
 }
 
-pub fn World.rope_info(w:World,j:Joint) -> Option<RopeInfo> needs { Solver } {
-    let flags = Solver.joint_info(w.id,j.id,1)
-    if (flags & 7)!=6 { return .None }
-    let ids = Solver.joint_info(w.id,j.id,0)
-    if ids==0 { return .None }
-    let a = Solver.joint_info(w.id,j.id,2)
-    let b = Solver.joint_info(w.id,j.id,3)
-    let c = Solver.joint_info(w.id,j.id,4)
-    let limit = top(Solver.joint_info(w.id,j.id,7))
-    let distance = Solver.coordinate(w.id,j.id)
-    if !std.f32.is_finite(distance) { return .None }
-    .Some(RopeInfo { first:Body { id:(ids & 0xffffffff).to_u32() },second:Body { id:(ids >> 32u64).to_u32() },
-        distance,slack:limit-distance,joint:RopeJoint { maximum_length:limit,
-            left_anchor:Vector { x:bottom(a),y:top(a),z:bottom(b) },
-            right_anchor:Vector { x:top(b),y:bottom(c),z:top(c) },contacts:(flags & 8)!=0 } })
+pub fn World.rope_info(w: World, j: Joint) -> Option<RopeInfo> {
+    w.look({ s =>
+        let .Some(i) = s.joint_row(j) else { return .None }
+        let .Rope { joint } = s.joints[i].link else { return .None }
+        let .Some(distance) = s.coordinate(i) else { return .None }
+        .Some(RopeInfo { first: s.body_handle(s.joints[i].first), second: s.body_handle(s.joints[i].second), joint, distance, slack: joint.maximum_length - distance })
+    })
 }

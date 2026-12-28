@@ -6,9 +6,6 @@ test -f sdk/sdk.lock.json
 (cd sdk && sha256sum --quiet -c SHA256SUMS)
 web=$PWD/target/relay/web
 mkdir -p "$web"
-cargo build --locked --release --manifest-path sdk/backends/physics-rapier/Cargo.toml \
-    --target wasm32-unknown-unknown --target-dir "${CARGO_TARGET_DIR:-$PWD/target/cargo}"
-cp "${CARGO_TARGET_DIR:-$PWD/target/cargo}/wasm32-unknown-unknown/release/bloodsport_rapier.wasm" "$web/solver.wasm"
 blood check
 blood build rig_view --target wasm32-unknown-unknown --emit cdylib -o "$web/mission.wasm"
 cp sdk/backends/platform-web/host.js sdk/backends/audio-web/output.mjs \

@@ -28,7 +28,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
                     instance.exports.__wasm_call_ctors?.();
                     return instance.exports;
                 }
-                const app = await load('motion.wasm', await load('solver.wasm'));
+                const app = await load('motion.wasm');
                 return app.root_trace();
             }""")
             browser_replay(page, lib)
@@ -59,7 +59,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             assert "Frame 1 " in page.inner_text("#metrics")
             page.locator("#mode").select_option("5")
             page.locator("#cycle").click()
-            assert "1.400 m achieved" in page.inner_text("#metrics")
+            assert "1.399 m achieved" in page.inner_text("#metrics")
             assert "Sole height" in page.inner_text("#feet")
             page.locator("#mode").select_option("6")
             page.locator("#cycle").click()
@@ -74,11 +74,11 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             assert "Air ticks 1" in page.inner_text("#feedback")
             assert "Stop 0.483 m in 0.500 s · Turn 1.000 s" in page.inner_text("#braking")
             page.locator("#grade").select_option("1")
-            assert "Stop 0.517 m" in page.inner_text("#braking")
-            assert "3.27 mm" in page.inner_text("#braking")
+            assert "Stop 0.514 m" in page.inner_text("#braking")
+            assert "0.00 mm" in page.inner_text("#braking")
             page.locator("#rest").select_option("1")
-            assert "Stop 0.517 m" in page.inner_text("#braking") and "0.00 mm" in page.inner_text("#braking")
-            assert "gravity 3.27 mm · With hold 0.00 mm" in page.inner_text("#drift")
+            assert "Stop 0.514 m" in page.inner_text("#braking") and "0.00 mm" in page.inner_text("#braking")
+            assert "gravity 0.00 mm · With hold 0.00 mm" in page.inner_text("#drift")
             page.locator("#grade").select_option("0")
             page.locator("#drag").fill("2")
             page.locator("#rate").fill("180")

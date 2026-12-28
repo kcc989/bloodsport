@@ -10,11 +10,9 @@ RGBA8 rows starting at the top left. Reset restores the initial camera and world
 
 ## Run
 
-Use Linux x86-64 with the root Blood bootstrap, Python 3, Clang and LLD 19,
-Rust with the wasm32-unknown-unknown target (tested with 1.91.1), and Cargo.
-The build stages an isolated Blood workspace and builds the locked Rapier
-backend twice. See [dependencies](../reuse.json) and [Rapier license and
-audit](../../../backends/physics-rapier/reuse.json). This is a local development
+Use Linux x86-64 with the root Blood bootstrap, Python 3, Clang and LLD 19.
+The build stages an isolated Blood workspace. See [dependencies](../reuse.json)
+and the [physics engine](../../../packages/bbox3d/README.md). This is a local development
 build. Include third-party licenses when distributing binaries.
 
 ```sh
@@ -63,7 +61,7 @@ target and checks the 256-byte row-aligned staging budget (32 MiB here).
 
 On Linux SwiftShader, seven native frames matched visible browser pixels
 exactly inside x [0,960), y [72,580), excluding controls. The center hit
-selected key 3. Eight steps moved 41,778 pixels. Removing the 36 Rapier
+selected key 3. Eight steps moved 41,778 pixels. Removing the 36 collider
 segments changed 7,098 pixels. Switching from contour to plain changed
 487,680 pixels with a fixed camera. The browser's 960×640 download matched
 native raw and plain RGBA8 byte for byte. Tests also cover reset, miss,

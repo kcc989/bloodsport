@@ -1,6 +1,6 @@
 namespace motion_demo
 
-priv fn measure_drive(w:physics.World,slope:u32,hold:u32,accel:f32,friction:f32,drag:f32,rate:f32,mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn measure_drive(w:physics.World,slope:u32,hold:u32,accel:f32,friction:f32,drag:f32,rate:f32,mut rows:[f32]) -> bool fails { std.NotFound } {
     let initial = [0.0f32;24]
     if !course(w,if slope==1 { 2u32 } else { 7u32 },mut initial)? { return false }
     let track = w.collider_at(w.body_at(0).get()?,0).get()?
@@ -49,12 +49,10 @@ pub fn drive_trace(slope:u32,accel:f32,friction:f32,drag:f32,rate:f32,mut rows:[
 @export("drive_policy")
 pub fn drive_policy(slope:u32,hold:u32,accel:f32,friction:f32,drag:f32,rate:f32,mut rows:[f32]) -> u32 {
     if rows.len()!=1260 || slope>1 || hold>1 || !(accel>=1.0 && accel<=10.0 && friction>=2.0 && friction<=10.0 && drag>=0.0 && drag<=3.0 && rate>=0.8 && rate<=6.3) { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector {}).get()?
-            let ok = try { measure_drive(w,slope,hold,accel,friction,drag,rate,mut rows)? } catch { _ => false }
-            if !w.close() || !ok { return 0 }
-            180u32
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector {}).get()?
+        let ok = try { measure_drive(w,slope,hold,accel,friction,drag,rate,mut rows)? } catch { _ => false }
+        if !w.close() || !ok { return 0 }
+        180u32
+    } catch { _ => 0u32 }
 }

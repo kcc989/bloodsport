@@ -3,7 +3,7 @@
 /// support plane, turn the body around Y and leave airborne motion alone.
 priv fn corner_drive(w:physics.World,body:physics.Body,v:physics.Vector,n:physics.Vector,
                      dx:f32,dz:f32,d:f32,approach:f32,limits:bloodsport.nav.SpeedLimits,
-                     fx:f32,fz:f32) -> Option<f32> needs {physics.Solver} {
+                     fx:f32,fz:f32) -> Option<f32> {
     if n.y==0.0 {return .Some(0.0)}
     let reserve=std.num.max(0.25f32,limits.acceleration-3.0)
     let cap=std.f32.sqrt(approach*approach+2.0*reserve*d)
@@ -30,7 +30,7 @@ priv fn corner_drive(w:physics.World,body:physics.Body,v:physics.Vector,n:physic
 @export("lockgate_slalom")
 pub fn slalom(bytes:[u8],data:[u8],after:f32,radius:f32,approach:f32,
               acceleration:f32,budget:u32,mut trace:[f32],mut lines:[f32])
-              -> i32 needs {physics.Solver} {
+              -> i32 {
     if trace.len()!=16000 || lines.len()!=384 || budget>2 || !(after.abs()<=0.25 &&
        radius>=0.0 && radius<=2.0 && approach>=0.0 && approach<=3.0 &&
        acceleration>=1.0 && acceleration<=20.0) {return 0}

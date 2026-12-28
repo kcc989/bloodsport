@@ -50,9 +50,9 @@ pub fn JointBase.new(id: i32, sim: JointSim, body_a: Body, body_b: Body, sim_a: 
 
 /// A joint that holds two points together can be much stiffer than others while it carries little, and has to give way under a heavy load:
 /// there the rows of a sub-step do not converge, and one that is stiff would tear a chain apart. This is how much stiffer it gets at most, the most
-/// that the sub-steps let it be, and the speed that it can give its bodies in a sub-step before it gives way, in meters per second.
+/// that the sub-steps let it be (from about 0.55, hinges with strong springs gain energy), and the speed that it can give its bodies in a sub-step before it gives way, in meters per second.
 pub const LIGHT_STIFFNESS: f32 = 10.0 / 3.0
-pub const MAX_STIFFNESS: f32 = 0.85
+pub const MAX_STIFFNESS: f32 = 0.4
 pub const LIGHT_PUSH: f32 = 25.0
 
 /// Sets how stiff a joint is that gave `push` in the sub-step before.

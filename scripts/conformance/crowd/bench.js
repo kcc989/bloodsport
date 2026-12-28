@@ -1,4 +1,4 @@
-import {bridge,reader,modes} from "./solver.mjs";
+import {modes,save} from "./world.mjs";
 import {litTarget} from "./lit.js";
 
 const canvas = document.querySelector("canvas"), status = document.querySelector("output");
@@ -99,9 +99,7 @@ async function main() {
   const device = await adapter.requestDevice({requiredFeatures:["timestamp-query"]});
   let failure, target, meterData, started = false;
   device.addEventListener("uncapturederror", event => failure = event.error);
-  const solver = (await WebAssembly.instantiate(await load("solver.wasm"))).instance.exports;
-  const host = bridge(solver);
-  const app = (await WebAssembly.instantiate(await load("app.wasm"), {env:host.env})).instance.exports;
+  const app = (await WebAssembly.instantiate(await load("app.wasm"))).instance.exports;
   app.__wasm_call_ctors?.();
   const blocks = [];
   function alloc(size) {
@@ -111,13 +109,13 @@ async function main() {
     return p;
   }
   const block = (p,n) => new Uint8Array(app.memory.buffer,p,n);
-  const size = app.crowd_size()*(n/50), state = alloc(size), travel = alloc(n*16);
+  const size = app.crowd_size()*(n/50), state = alloc(size), travel = alloc(n*4);
   const ids = scaled ? alloc(n*4) : 0;
   let key = 0n;
   block(state,size).fill(0);
   try {
     started = !!app.crowd_open(state,n);
-    requireValue(started && solver.crowd_requests() > 0, "solver setup");
+    requireValue(started, "world setup");
     const mesh = await load("knight.glb"), source = alloc(mesh.length);
     const bind = alloc(10280*48), poses = alloc(120*64*48), indices = alloc(65536*4), counts = alloc(16);
     const view = alloc(112), vertices = alloc(64), joints = alloc(n*41*48);
@@ -140,19 +138,16 @@ async function main() {
       nv,n,ni,4,{joints:nj,bind:block(bind,nv*48),shadowSize:shadow,
         atlas:{width:1024,height:1024,rgba:await load("knight.rgba")}});
     meterData = meter(device);
-    const sample = reader(host,app,state,travel,modes.indexOf(mode),n);
     const samples = [];
     const captures = [], inputs = [];
     for (let tick = 0; tick < warmup + count + 1; tick++) {
       const capture = tick === 0 || tick === warmup+count;
-      const before = app.crowd_allocs(), rust = solver.crowd_requests();
-      const memory = app.memory.buffer.byteLength + solver.memory.buffer.byteLength;
-      host.reset();
+      const before = app.crowd_allocs(), memory = app.memory.buffer.byteLength;
       meterData.reset();
       const start = now();
       requireValue(app.crowd_advance(state,n), "solver failure");
       const advanced = now();
-      requireValue(sample(tick), "contact or gather failure");
+      requireValue(app.crowd_read(state,n,tick,travel,n,modes.indexOf(mode)), "contact or position failure");
       const stepped = now();
       let active = 50, selected = stepped;
       if (scaled) {
@@ -196,9 +191,7 @@ async function main() {
           palette_ms:posed-selected} : {}), step_ms:advanced-start, read_ms:stepped-advanced,
           physics_ms:stepped-start, pose_ms:posed-stepped,
           simulation_ms:posed-start, encode_submit_ms:submitted-posed, synchronized_ms:end-start,
-          solver_calls:host.calls, blood_allocs:Number(app.crowd_allocs()-before),
-          rust_requests:solver.crowd_requests()-rust,
-          wasm_growth:app.memory.buffer.byteLength+solver.memory.buffer.byteLength-memory});
+          blood_allocs:Number(app.crowd_allocs()-before), wasm_growth:app.memory.buffer.byteLength-memory});
       }
       if (tick%10 === 0) status.textContent = "Step "+(tick+1)+" / "+(warmup+count+1);
     }
@@ -207,7 +200,7 @@ async function main() {
       initial_bytes:target.initialBytes, inputs_sha256:inputs, samples};
     status.textContent = "Completed "+count+" timed frames";
     document.querySelector("pre").textContent = JSON.stringify(samples.at(-1),null,2);
-    const bytes = host.save(app,state,n);
+    const bytes = save(app,state,n);
     let binary = "";
     for (let i=0; i<bytes.length; i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192));
     return {report,captures,save:btoa(binary)};

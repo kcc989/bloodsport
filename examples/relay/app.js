@@ -94,8 +94,7 @@ async function sound() {
 }
 
 async function start() {
-  const solver = await load("./solver.wasm");
-  app = await load("./mission.wasm", {env:solver});
+  app = await load("./mission.wasm");
   requireOk(app.relay_abi() === 65536, "Unsupported relay ABI");
   const points = route(app);
   const adapter = await navigator.gpu?.requestAdapter();
@@ -200,7 +199,7 @@ async function start() {
         while (debt >= 1 && running) {
           const corner = slots()[2], hops = slots()[4];
           const result = app.relay_step(state,5,path,size,Number(jump));
-          requireOk(result > 0,"Solver step failed");
+          requireOk(result > 0,"Physics step failed");
           jump = false;
           debt -= 1;
           if (corner !== slots()[2] || hops !== slots()[4]) click();

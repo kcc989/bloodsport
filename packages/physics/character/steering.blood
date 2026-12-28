@@ -23,7 +23,7 @@ pub struct RootFeedback {
 
 /// Compare identical read-only queries with and without the root request.
 /// Includes any change in sliding or stepping caused by the added request.
-pub fn advance_root(w: physics.World, shape: physics.Capsule, state: State, input: Intent, seconds: f32, reach: f32) -> Option<RootFeedback> needs { physics.Solver } {
+pub fn advance_root(w: physics.World, shape: physics.Capsule, state: State, input: Intent, seconds: f32, reach: f32) -> Option<RootFeedback> {
     try {
         if input.root_delta.x==0.0 && input.root_delta.y==0.0 && input.root_delta.z==0.0 {
             let tick = advance(w,shape,state,input,seconds,reach).get()?

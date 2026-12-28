@@ -1,18 +1,82 @@
 namespace physics
 
+@derive(Copy)
 pub struct ContactRule {
     pub friction: f32
     pub restitution: f32
     pub surface_velocity: Vector = Vector {}
 }
 
-pub fn World.set_contact_rule(w: World, surface: Collider, other: Collider, rule: ContactRule) -> bool needs { Solver } {
-    let v = rule.surface_velocity
-    Solver.modify(w.id,surface.body.id,surface.token,other.body.id,other.token,0,rule.friction,rule.restitution,v.x,v.y,v.z) != 0
+/// Set how two colliders of different bodies meet, whatever their materials say.
+pub fn World.set_contact_rule(w: World, surface: Collider, other: Collider, rule: ContactRule) -> bool {
+    w.edit({ mut s =>
+        let .Some((i, k)) = s.solid_pair(surface, other) else { return false }
+        if !is_surface(rule.friction, rule.restitution) || !finite_position(rule.surface_velocity) { return false }
+        let row = RuleRow {
+            low: std.num.min(surface.token, other.token), high: std.num.max(surface.token, other.token), surface: surface.token,
+            friction: rule.friction, restitution: rule.restitution, velocity: vec3(rule.surface_velocity),
+        }
+        let at = s.rule_place(surface.token, other.token)
+        if at is .None && s.rules.len() >= 4096 { return false }
+        if !s.apply_rule(row, i, k) { return false }
+        if at is .Some(n) { s.rules[n] = row } else { s.rules.push(row) }
+        s.wake_pair(i, k)
+        true
+    })
 }
 
-pub fn World.clear_contact_rule(w: World, a: Collider, b: Collider) -> bool needs { Solver } {
-    Solver.modify(w.id,a.body.id,a.token,b.body.id,b.token,1,0.0,0.0,0.0,0.0,0.0) != 0
+pub fn World.clear_contact_rule(w: World, a: Collider, b: Collider) -> bool {
+    w.edit({ mut s =>
+        let .Some((i, k)) = s.solid_pair(a, b) else { return false }
+        let .Some(at) = s.rule_place(a.token, b.token) else { return false }
+        for x in s.colliders[i].shapes.clone() {
+            for y in s.colliders[k].shapes.clone() { let _ = try { s.engine.clear_contact_rule(x, y)? } }
+        }
+        let _ = try { s.rules.swap_remove(at)? }
+        s.wake_pair(i, k)
+        true
+    })
+}
+
+/// The rows of two colliders of different bodies that are no sensors.
+fn Sim.solid_pair(s: Sim, a: Collider, b: Collider) -> Option<(u64, u64)> {
+    let .Some(i) = s.collider_row(a) else { return .None }
+    let .Some(k) = s.collider_row(b) else { return .None }
+    if a.body == b.body || s.colliders[i].sensor || s.colliders[k].sensor { return .None }
+    .Some((i, k))
+}
+
+fn Sim.rule_place(s: Sim, a: u64, b: u64) -> Option<u64> {
+    let (low, high) = (std.num.min(a, b), std.num.max(a, b))
+    for n in 0..s.rules.len() { if s.rules[n].low == low && s.rules[n].high == high { return .Some(n) } }
+    .None
+}
+
+/// Gives a rule to all shapes of two colliders. Together they can have at most 4096 pairs.
+fn Sim.apply_rule(mut s: Sim, rule: RuleRow, i: u64, k: u64) -> bool {
+    let (a, b) = if s.colliders[i].token == rule.surface { (i, k) } else { (k, i) }
+    if s.colliders[a].shapes.len() * s.colliders[b].shapes.len() > 4096 { return false }
+    let own = bbox3d.ContactRule { friction: .Some(rule.friction), restitution: .Some(rule.restitution), surface_velocity: rule.velocity }
+    let done = try {
+        for x in s.colliders[a].shapes.clone() {
+            for y in s.colliders[b].shapes.clone() { s.engine.set_contact_rule(x, y, own)? }
+        }
+    }
+    done.is_ok()
+}
+
+/// Gives the rules of a collider to its new shapes.
+fn Sim.renew_rules(mut s: Sim, i: u64) {
+    let token = s.colliders[i].token
+    for n in 0..s.rules.len() {
+        let rule = s.rules[n]
+        if rule.low != token && rule.high != token { continue }
+        if s.token_place(if rule.low == token { rule.high } else { rule.low }) is .Some(k) { let _ = s.apply_rule(rule, i, k) }
+    }
+}
+
+fn Sim.wake_pair(mut s: Sim, i: u64, k: u64) {
+    for body in [s.colliders[i].body, s.colliders[k].body] { if s.body_place(body) is .Some(b) { s.wake(b) } }
 }
 
 @derive(Eq, Copy)
@@ -25,22 +89,51 @@ pub struct AxisLocks {
     pub rotation_z: bool = false
 }
 
-priv fn bit(on: bool, mask: u32) -> u32 { if on { mask } else { 0u32 } }
-
-pub fn World.set_locks(w: World, b: Body, locks: AxisLocks) -> bool needs { Solver } {
-    let mask = bit(locks.x,1) | bit(locks.y,2) | bit(locks.z,4) | bit(locks.rotation_x,8) | bit(locks.rotation_y,16) | bit(locks.rotation_z,32)
-    Solver.locks(w.id,b.id,mask) != 0
+/// Lock world axes of a dynamic body and stop its motion along them.
+pub fn World.set_locks(w: World, b: Body, locks: AxisLocks) -> bool {
+    w.edit({ mut s =>
+        let .Some(i) = s.dynamic_row(b) else { return false }
+        let id = s.bodies[i].engine
+        s.wake(i)
+        let done = try {
+            s.engine.set_locks(id, bbox3d.Locks {
+                linear_x: locks.x, linear_y: locks.y, linear_z: locks.z, angular_x: locks.rotation_x, angular_y: locks.rotation_y, angular_z: locks.rotation_z })?
+            let (v, r) = (s.engine.body_linear_velocity(id)?, s.engine.body_angular_velocity(id)?)
+            if locks.x { v.x = 0.0 }
+            if locks.y { v.y = 0.0 }
+            if locks.z { v.z = 0.0 }
+            if locks.rotation_x { r.x = 0.0 }
+            if locks.rotation_y { r.y = 0.0 }
+            if locks.rotation_z { r.z = 0.0 }
+            s.engine.set_linear_velocity(id, v)?
+            s.engine.set_angular_velocity(id, r)?
+        }
+        done.is_ok()
+    })
 }
 
-pub fn World.locks(w: World, b: Body) -> Option<AxisLocks> needs { Solver } {
-    let n = Solver.locks(w.id,b.id,64)
-    if n == 0 { return .None }
-    let m = n-1
-    .Some(AxisLocks { x: (m&1)!=0, y: (m&2)!=0, z: (m&4)!=0, rotation_x: (m&8)!=0, rotation_y: (m&16)!=0, rotation_z: (m&32)!=0 })
+pub fn World.locks(w: World, b: Body) -> Option<AxisLocks> {
+    w.look({ s =>
+        let .Some(i) = s.dynamic_row(b) else { return .None }
+        let .Ok(l) = try { s.engine.locks(s.bodies[i].engine)? } else { return .None }
+        .Some(AxisLocks { x: l.linear_x, y: l.linear_y, z: l.linear_z, rotation_x: l.angular_x, rotation_y: l.angular_y, rotation_z: l.angular_z })
+    })
 }
 
-pub fn World.velocity_at(w: World, b: Body, p: Vector) -> Option<Vector> needs { Solver } {
-    let x = Solver.at_point(w.id,b.id,p.x,p.y,p.z,0)
-    if !std.f32.is_finite(x) { return .None }
-    .Some(Vector { x, y: Solver.at_point(w.id,b.id,p.x,p.y,p.z,1), z: Solver.at_point(w.id,b.id,p.x,p.y,p.z,2) })
+fn Sim.dynamic_row(s: Sim, b: Body) -> Option<u64> {
+    let .Some(i) = s.body_row(b) else { return .None }
+    if s.is_dynamic(i) { .Some(i) } else { .None }
 }
+
+pub fn World.velocity_at(w: World, b: Body, p: Vector) -> Option<Vector> { w.look({ s => s.velocity_at(b, p) }) }
+
+fn Sim.velocity_at(s: Sim, b: Body, p: Vector) -> Option<Vector> {
+    let .Some(i) = s.body_row(b) else { return .None }
+    if !finite_position(p) { return .None }
+    let id = s.bodies[i].engine
+    let v = try { s.engine.body_linear_velocity(id)?.add(s.engine.body_angular_velocity(id)?.cross(place(p).sub(s.center_of(i)))) }
+    match v { .Ok(v) => .Some(vector(v)), .Err(_) => .None }
+}
+
+/// The center of mass in the world. The engine has none for a body that is not dynamic.
+fn Sim.center_of(s: Sim, i: u64) -> bbox3d.Pos { s.pose(i).point(s.body_mass(i).center) }

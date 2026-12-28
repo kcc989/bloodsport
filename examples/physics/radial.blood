@@ -33,7 +33,7 @@ priv fn radial_graph(edited:bool) -> physics.SceneGraph {
     }
 }
 
-priv fn edited_bytes(w:physics.World,mut out:[u8]) -> u32 needs { physics.Solver } fails { std.NotFound } {
+priv fn edited_bytes(w:physics.World,mut out:[u8]) -> u32 fails { std.NotFound } {
     let b = w.body_at(1).get()?
     let primary = w.collider_at(b,0).get()?
     let replacement = w.store_shape(block(true)).get()?
@@ -54,16 +54,14 @@ priv fn edited_bytes(w:physics.World,mut out:[u8]) -> u32 needs { physics.Solver
 
 @export("radial_write")
 pub fn radial_write(mut out:[u8]) -> u32 {
-    provide { physics.Solver } {
-        try {
-            let w = radial_graph(false).instantiate().get()?
-            let n = try { edited_bytes(w,mut out)? } catch { _ => 0u32 }
-            if w.close() { n } else { 0u32 }
-        } catch { _ => 0u32 }
-    }
+    try {
+        let w = radial_graph(false).instantiate().get()?
+        let n = try { edited_bytes(w,mut out)? } catch { _ => 0u32 }
+        if w.close() { n } else { 0u32 }
+    } catch { _ => 0u32 }
 }
 
-priv fn trace_radial(w:physics.World,reference:physics.World,fresh:physics.World,mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn trace_radial(w:physics.World,reference:physics.World,fresh:physics.World,mut rows:[f32]) -> bool fails { std.NotFound } {
     let b = w.body_at(1).get()?
     let c = reference.body_at(1).get()?
     let reset = fresh.body_at(1).get()?
@@ -92,21 +90,19 @@ priv fn trace_radial(w:physics.World,reference:physics.World,fresh:physics.World
 @export("radial_load")
 pub fn radial_load(bytes:[u8],mut rows:[f32]) -> u32 {
     if rows.len()!=960 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let graph = physics.SceneGraph.decode(bytes).get()?
-            let expected = radial_graph(true).encode().get()?
-            if expected.len()!=bytes.len() { return 0 }
-            for i in 0u64..bytes.len() { if bytes[i]!=expected[i] { return 0 } }
-            let w = graph.instantiate().get()?
-            let .Some(other) = radial_graph(true).instantiate() else { let _ = w.close(); return 0 }
-            let ok = try {
-                let fresh = graph.instantiate().get()?
-                let same = try { trace_radial(w,other,fresh,mut rows)? } catch { _ => false }
-                fresh.close() && same
-            } catch { _ => false }
-            let closed = other.close()
-            if w.close() && closed && ok { 1u32 } else { 0u32 }
-        } catch { _ => 0u32 }
-    }
+    try {
+        let graph = physics.SceneGraph.decode(bytes).get()?
+        let expected = radial_graph(true).encode().get()?
+        if expected.len()!=bytes.len() { return 0 }
+        for i in 0u64..bytes.len() { if bytes[i]!=expected[i] { return 0 } }
+        let w = graph.instantiate().get()?
+        let .Some(other) = radial_graph(true).instantiate() else { let _ = w.close(); return 0 }
+        let ok = try {
+            let fresh = graph.instantiate().get()?
+            let same = try { trace_radial(w,other,fresh,mut rows)? } catch { _ => false }
+            fresh.close() && same
+        } catch { _ => false }
+        let closed = other.close()
+        if w.close() && closed && ok { 1u32 } else { 0u32 }
+    } catch { _ => 0u32 }
 }

@@ -14,15 +14,10 @@ out=$(cd "$out" && pwd)
 scripts/bootstrap.sh
 export PATH="$PWD/.tools/blood:$PATH"
 python3 -c 'import numpy, PIL, playwright.sync_api'
-rustup target list --installed | grep -qx wasm32-unknown-unknown || {
-    echo 'Install the WASM target with rustup target add wasm32-unknown-unknown' >&2
-    exit 2
-}
 {
     sw_vers
     sysctl -n machdep.cpu.brand_string
     blood --version
-    rustc --version
     node --version
     python3 --version
     git rev-parse HEAD

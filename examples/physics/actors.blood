@@ -1,6 +1,6 @@
 namespace drop_demo
 
-priv fn make_actors(w: physics.World) -> Vec<physics.Vector> needs { physics.Solver } fails { std.NotFound } {
+priv fn make_actors(w: physics.World) -> Vec<physics.Vector> fails { std.NotFound } {
     let tile = w.store_shape(.Box { half: physics.Vector { x: 12.0,y: 0.2,z: 1.0 } }).get()?
     let positions = Vec.with_capacity<physics.Vector>(128)
     for row in 0u64..8u64 {
@@ -14,7 +14,7 @@ priv fn make_actors(w: physics.World) -> Vec<physics.Vector> needs { physics.Sol
     move positions
 }
 
-priv fn actors_frame(w: physics.World, mut positions: [physics.Vector], frame: u64) needs { physics.Solver } fails { std.NotFound } {
+priv fn actors_frame(w: physics.World, mut positions: [physics.Vector], frame: u64) fails { std.NotFound } {
     assert w.step(1.0/60.0,1)
     let shape = physics.Capsule { radius: 0.25,half_segment: 0.75,snap: 0.2,step_height: 0.3 }
     for i in 0u64..positions.len() {
@@ -31,7 +31,7 @@ priv fn actors_frame(w: physics.World, mut positions: [physics.Vector], frame: u
 
 // Preserve the exact 128-controller profile fixture with additional sustained downward input.
 // Each trace contains 70 frames in actor order, three world coordinates per sample.
-priv fn record_slide(w: physics.World, mut out: [f32]) needs { physics.Solver } fails { std.NotFound } {
+priv fn record_slide(w: physics.World, mut out: [f32]) fails { std.NotFound } {
     let positions = make_actors(w)?
     let shape = physics.Capsule { radius: 0.25,half_segment: 0.75,snap: 0.2,step_height: 0.3 }
     for frame in 0u64..70u64 {
@@ -55,12 +55,10 @@ priv fn record_slide(w: physics.World, mut out: [f32]) needs { physics.Solver } 
 @export("slide_trace")
 pub fn slide_trace(mut out: [f32]) -> u32 {
     if out.len() != 26880 { return 0 }
-    provide { physics.Solver } {
-        try {
-            let w = physics.World.create(physics.Vector { y: -9.81 }).get()?
-            let ok = try { record_slide(w,mut out)?; true } catch { std.NotFound {} => false }
-            if !w.close() || !ok { return 0 }
-            8960u32
-        } catch { std.NotFound {} => 0u32 }
-    }
+    try {
+        let w = physics.World.create(physics.Vector { y: -9.81 }).get()?
+        let ok = try { record_slide(w,mut out)?; true } catch { std.NotFound {} => false }
+        if !w.close() || !ok { return 0 }
+        8960u32
+    } catch { std.NotFound {} => 0u32 }
 }

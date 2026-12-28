@@ -28,18 +28,17 @@ cp examples/physics/{rope,spring,radial}.py scripts/conformance/{rebuild,check_r
 import json
 from pathlib import Path
 kit = json.loads(Path("before.json").read_text())
-assert set(kit["packages"]) == set(kit["hosts"]) == {"physics"}
+assert set(kit["packages"]) == {"physics", "bbox3d"} and not kit["hosts"]
 config = dict(name="drop_demo", packages=["physics"], profile="radial")
 Path("web/conformance.json").write_text(json.dumps(config))
 Path("workspace.blood").write_text('Workspace {toolchain:"' + kit["toolchain"] +
-                                   '",members:["app","sdk/packages/physics"]}\n')
-for target in ("blood", "web"):
-    link = 'common: Link {ld_flags:["--allow-undefined","--export-memory"]},' if target == "web" else ""
-    Path("app/package." + target).write_text('''Package {
-        name:"drop_demo"
-        deps:[Dep {name:"physics",allow_ffi:true}]
-        ffi:Ffi {''' + link + '''symbols:["rope_trial","spring_trial","radial_*","rig_*","sample_rig"]}
-    }
+                                   '",members:["app","sdk/packages/physics","sdk/packages/bbox3d"]}\n')
+Path("app/package.blood").write_text('''Package {
+    name:"drop_demo"
+    caps:[.Scheduler]
+    deps:[Dep {name:"physics",caps:[.Scheduler]}]
+    ffi:Ffi {symbols:["rope_trial","spring_trial","radial_*","rig_*","sample_rig"]}
+}
 ''')
 PY
     timeout 720s python3 rebuild.py

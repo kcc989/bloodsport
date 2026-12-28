@@ -9,7 +9,7 @@ comparison, failed trial and repair.
 ## Run the exercise
 
 Use a trusted Linux x86-64 checkout. Follow the [physics prerequisites](PHYSICS.md)
-for Blood, LLVM 19 and Rust 1.95.0 with wasm32-unknown-unknown. Also install
+for Blood and LLVM 19. Also install
 the Vulkan loader and a working Vulkan driver, Chromium, Python Playwright,
 Pillow and unzip. Set `CHROMIUM` for a browser outside `/usr/bin/chromium`.
 From the checkout, build the pinned bgpu host if needed, or set
@@ -30,8 +30,7 @@ The runner packs the host sources with `scripts/sdk.py --with-hosts`, runs
 the installation to `working/`. It keeps both editable projects. Diagnosis
 uses the checkout CLI, a temporary loopback server, a controlled Chromium
 canvas and offscreen Linux readback. Each comparison rebuilds both isolated
-projects, including locked solver builds. Allow several minutes. The first
-Cargo build may need network access.
+projects. Allow several minutes.
 
 ## Read the evidence
 
@@ -103,7 +102,7 @@ for supported adapters and checkpoint limits.
 One Linux x86-64 run used kit revision `4d250c58`, Blood 0.0.25,
 Chromium 156 with SwiftShader and wgpu-native 29.0.1.1 with llvmpipe.
 Both renderers used software. These are elapsed command times including
-compilation and host startup with cached Cargo downloads. Concurrent work
+compilation and host startup. Concurrent work
 varied during the run. Use `commands[].seconds` for your machine.
 
 | Step | Seconds | First observed difference | Changed pixels |

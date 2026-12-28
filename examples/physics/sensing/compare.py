@@ -57,20 +57,29 @@ def oracle(n, dense, divisor):
 def verify(n, dense, divisor, values):
     expected = oracle(n,dense,divisor)
     assert len(values)==4*len(expected)
-    for j,(index,f,x) in enumerate(expected):
+    # Rounding decides the order of hits at the same fraction.
+    first = {index//divisor:(f,x) for index,f,x in expected}
+    before = 0
+    for j in range(len(expected)):
         k,t,p,left = values[4*j:4*j+4]
+        k = int(k)
+        f,x = first.pop(k//divisor)
+        own = 0 if dense==2 else (6+k%53)/(72+k%7)
+        assert t>=before and abs(own-f)<1e-5 and abs(t-f)<1e-5 and abs(p-x)<1e-4, (n,divisor,j,k,f,t,p,x)
         assert abs(left-8*(1-f))<1e-4
-        assert k==index and abs(t-f)<1e-5 and abs(p-x)<1e-4, (n,divisor,j,index,k,f,t,p,x)
+        before = t
 
 def report(host,n,samples):
     ms = sorted(samples)
     print(f"{host} {n} targets, 31 samples p50 {ms[15]:.3f} p95 {ms[29]:.3f} ms")
 
-lib.field_scan.argtypes=[c.c_uint32,c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t]
+lib.field_scan.argtypes=[c.c_uint64,c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t]
 profiles=[(h,d,n) for h,d in [(1,0),(0,1),(1,1),(1,2)] for n in (50,500,4096)]
 packet=(c.c_float*16384)()
 assert lib.gate_check()==1
 assert lib.field_open(4097,0)==0
+lib.field_open.restype=c.c_uint64
+lib.field_close.argtypes=[c.c_uint64]
 for indexed,dense,n in profiles:
     world=lib.field_open(n,dense)
     assert world

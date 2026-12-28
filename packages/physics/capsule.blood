@@ -2,6 +2,7 @@ namespace physics
 
 /// A virtual capsule centered on the caller's position.
 /// Total height = 2 * (half_segment + radius). Slope angles are radians.
+@derive(Copy)
 pub struct Capsule {
     pub radius: f32
     pub half_segment: f32
@@ -15,6 +16,7 @@ pub struct Capsule {
     pub mask: u32 = 0xffffffff
 }
 
+@derive(Copy)
 pub struct Obstacle {
     pub body: Body
     pub normal: Vector
@@ -28,72 +30,182 @@ pub struct Movement {
 }
 
 /// Resolve displacement without creating a body, applying gravity or stepping.
-pub fn World.move_capsule(w: World, shape: Capsule, center: Vector, desired: Vector, seconds: f32) -> Option<Movement> needs { Solver } {
-    resolve_capsule(w, shape, center, desired, seconds, 0.0)
-}
-
-/// Resolve motion and immediately transfer Rapier collision impulses to dynamic obstacles.
-pub fn World.push_capsule(w: World, shape: Capsule, center: Vector, desired: Vector, seconds: f32, mass: f32) -> Option<Movement> needs { Solver } {
-    if mass <= 0.0 { return .None }
-    resolve_capsule(w, shape, center, desired, seconds, mass)
-}
-
-priv fn resolve_capsule(w: World, shape: Capsule, center: Vector, desired: Vector, seconds: f32, mass: f32) -> Option<Movement> needs { Solver } {
-    let flags = Solver.capsule(w.id, center.x, center.y, center.z, desired.x, desired.y, desired.z,
-        seconds, shape.radius, shape.half_segment, shape.up.x, shape.up.y, shape.up.z, shape.offset,
-        shape.step_height, shape.step_width, shape.snap, shape.climb_angle, shape.slide_angle, shape.mask, mass)
-    if flags == 0 { return .None }
-    let count = Solver.motion(w.id, 0, 3)
-    let contacts = Vec.with_capacity<Obstacle>(count.to_u64())
-    for i in 0u32..count {
-        contacts.push(Obstacle {
-            body: Body { id: Solver.motion(w.id, i, 4) }
-            normal: Vector {
-                x: std.f32.from_bits(Solver.motion(w.id, i, 5))
-                y: std.f32.from_bits(Solver.motion(w.id, i, 6))
-                z: std.f32.from_bits(Solver.motion(w.id, i, 7))
-            }
-        })
-    }
-    .Some(Movement {
-        displacement: Vector {
-            x: std.f32.from_bits(Solver.motion(w.id, 0, 0))
-            y: std.f32.from_bits(Solver.motion(w.id, 0, 1))
-            z: std.f32.from_bits(Solver.motion(w.id, 0, 2))
-        }
-        grounded: (flags & 2) != 0
-        sliding_down_slope: (flags & 4) != 0
-        contacts: move contacts
+pub fn World.move_capsule(w: World, shape: Capsule, center: Vector, desired: Vector, seconds: f32) -> Option<Movement> {
+    w.look({ s =>
+        let .Some(c) = shape.character(center, desired, seconds) else { return .None }
+        match s.walk(c, place(center), vec3(desired), seconds) { .Some(m) => .Some(s.movement(m)), .None => .None }
     })
+}
+
+/// Resolve motion and immediately give the dynamic bodies in the way the push of a character with this mass.
+pub fn World.push_capsule(w: World, shape: Capsule, center: Vector, desired: Vector, seconds: f32, mass: f32) -> Option<Movement> {
+    if !is_amount(mass) { return .None }
+    w.make({ mut s =>
+        let .Some(c) = shape.character(center, desired, seconds) else { return .None }
+        match try { s.engine.push_with_character(c, place(center), vec3(desired).add(s.ride(c, place(center), vec3(desired), seconds)), mass, seconds)? } { .Ok(m) => .Some(s.movement(m)), .Err(_) => .None }
+    })
+}
+
+priv const QUARTER_TURN: f32 = 1.5707964
+
+/// A capsule as a segment around its middle. The direction of `up` counts, and not its length.
+fn Capsule.solid(c: Capsule) -> Option<bbox3d.Capsule> {
+    let .Some(up) = unit_up(c) else { return .None }
+    if !dimension(c.radius) || !dimension(c.half_segment) { return .None }
+    let end = vec3(up).scale(c.half_segment)
+    .Some(bbox3d.Capsule { center1: end.neg(), center2: end, radius: c.radius })
+}
+
+priv fn mask_filter(mask: u32) -> bbox3d.QueryFilter { bbox3d.QueryFilter { category_bits: 0xffffffff, mask_bits: mask.to_u64() } }
+
+fn Capsule.has_offset(c: Capsule) -> bool { c.offset >= 0.00001 && c.offset < c.radius }
+
+fn Capsule.character(c: Capsule, center: Vector, desired: Vector, seconds: f32) -> Option<bbox3d.Character> {
+    let .Some(capsule) = c.solid() else { return .None }
+    let .Some(up) = unit_up(c) else { return .None }
+    let ok = finite_position(center) && finite_position(desired) && seconds >= 0.000001 && seconds <= 1.0 && c.has_offset() &&
+        c.step_height >= 0.0 && c.step_height <= 1000000.0 && c.step_width > 0.0 && c.step_width <= 1000000.0 && c.snap >= 0.0 && c.snap <= 1000000.0 &&
+        c.slide_angle >= 0.0 && c.slide_angle <= QUARTER_TURN && c.climb_angle >= 0.0 && c.climb_angle <= c.slide_angle
+    if !ok { return .None }
+    .Some(bbox3d.Character {
+        capsule, up: vec3(up), gap: std.num.max(c.offset, bbox3d.LINEAR_SLOP), step_height: c.step_height, step_width: c.step_width, snap: c.snap,
+        climb_angle: c.climb_angle, slide_angle: c.slide_angle, places: bbox3d.PlaceOptions { filter: mask_filter(c.mask) },
+    })
+}
+
+/// A move that a kinematic body under the character carries along.
+fn Sim.walk(s: Sim, c: bbox3d.Character, at: bbox3d.Pos, desired: bbox3d.Vec3, seconds: f32) -> Option<bbox3d.CharacterMove> {
+    let ride = s.ride(c, at, desired, seconds)
+    (try { s.engine.move_character(c, at, desired.add(ride))? }).ok()
+}
+
+/// How far the ground moves on in the time of a move, if it is a kinematic body: that under the character at the start, or else at the end.
+fn Sim.ride(s: Sim, c: bbox3d.Character, at: bbox3d.Pos, desired: bbox3d.Vec3, seconds: f32) -> bbox3d.Vec3 {
+    if !s.has_moving_ground() { return bbox3d.Vec3.ZERO }
+    for way in [bbox3d.Vec3.ZERO, desired] {
+        let .Ok(m) = try { s.engine.move_character(c, at, way)? } else { break }
+        let .Some(ground) = m.ground else { continue }
+        let .Some(i) = s.shape_row(ground) else { continue }
+        let .Some(b) = s.body_place(s.colliders[i].body) else { continue }
+        if s.bodies[b].motion == .Fixed || s.bodies[b].motion == .Dynamic { break }
+        let foot = at.offset(m.delta).offset(c.up.scale(-c.capsule.radius).add(if c.capsule.center1.dot(c.up) < 0.0 { c.capsule.center1 } else { c.capsule.center2 }))
+        let .Ok(v) = try { s.engine.world_point_velocity(s.bodies[b].engine, foot)? } else { break }
+        return v.scale(seconds)
+    }
+    bbox3d.Vec3.ZERO
+}
+
+fn Sim.has_moving_ground(s: Sim) -> bool { s.bodies.any({ b => b.motion == .Kinematic || b.motion == .PositionKinematic }) }
+
+fn Sim.movement(s: Sim, m: bbox3d.CharacterMove) -> Movement {
+    let contacts: Vec<Obstacle> = Vec.with_capacity<Obstacle>(m.hits.len())
+    for hit in m.hits { if s.shape_row(hit.shape) is .Some(i) { contacts.push(Obstacle { body: s.handle(i).body, normal: vector(hit.normal) }) } }
+    Movement { displacement: vector(m.delta), grounded: m.is_grounded, sliding_down_slope: m.is_sliding, contacts: move contacts }
 }
 
 /// Return an optional correction without applying it. None if the budget is exhausted.
-pub fn World.recover_capsule(w: World, shape: Capsule, center: Vector, distance: f32, iterations: u32) -> Option<Vector> needs { Solver } {
-    let up = shape.up
-    if Solver.recover(w.id,center.x,center.y,center.z,shape.radius,shape.half_segment,up.x,up.y,up.z,shape.offset,shape.mask,distance,iterations) == 0 { return .None }
-    .Some(Vector {
-        x: std.f32.from_bits(Solver.motion(w.id,0,0))
-        y: std.f32.from_bits(Solver.motion(w.id,0,1))
-        z: std.f32.from_bits(Solver.motion(w.id,0,2))
+pub fn World.recover_capsule(w: World, shape: Capsule, center: Vector, distance: f32, iterations: u32) -> Option<Vector> {
+    w.look({ s =>
+        let .Some(capsule) = shape.solid() else { return .None }
+        if !finite_position(center) || !shape.has_offset() || !(distance > 0.0 && distance <= 1000000.0) || iterations < 1 || iterations > 32 { return .None }
+        let moved = bbox3d.Vec3.ZERO
+        let spent: f32 = 0.0
+        for round in 0..iterations + 1 {
+            let at = vec3(center).add(moved)
+            if !finite_position(vector(at)) { return .None }
+            let now = bbox3d.Capsule { center1: at.add(capsule.center1), center2: at.add(capsule.center2), radius: capsule.radius }
+            let .Some(push) = s.deepest(now, shape.offset, mask_filter(shape.mask)) else { return .Some(vector(moved)) }
+            spent += push.depth + shape.offset
+            if round == iterations || spent > distance { return .None }
+            moved = moved.mul_add(push.depth + shape.offset, push.normal)
+        }
+        .None
     })
 }
 
-/// Cast the hard capsule without applying offset, steps, sliding, push or ground snap.
-pub fn World.sweep_capsule(w: World, shape: Capsule, center: Vector, delta: Vector) -> Option<Vec<SweepHit>> needs { Solver } {
-    let up = shape.up
-    let n = Solver.sweep_capsule(w.id,center.x,center.y,center.z,shape.radius,shape.half_segment,
-        up.x,up.y,up.z,delta.x,delta.y,delta.z,shape.mask)
-    read_sweep(w,n)
+/// How deep a capsule is in something, and the shortest way out.
+@derive(Copy)
+priv struct Overlap { depth: f32, normal: bbox3d.Vec3 }
+
+fn Sim.deepest(s: Sim, c: bbox3d.Capsule, room: f32, filter: bbox3d.QueryFilter) -> Option<Overlap> {
+    let found: Vec<(u64, bbox3d.ShapeId)> = []
+    let _ = try {
+        s.engine.overlap_aabb(bbox3d.AABB.from_points([c.center1, c.center2], c.radius + room), filter, { shape =>
+            if s.shape_row(shape) is .Some(i) && !s.colliders[i].sensor { found.push((s.colliders[i].token, shape)) }
+            true
+        })?
+    }
+    found.sort_by({ a, b => a.0.cmp(b.0) })
+    let best = Overlap { depth: 0.0, normal: bbox3d.Vec3.ZERO }
+    for (_, shape) in found {
+        if (try { s.overlap_with(shape, c)? }) is .Ok(o) && o.depth > best.depth { best = o }
+    }
+    if best.depth > 0.0 { .Some(best) } else { .None }
 }
 
+fn Sim.overlap_with(s: Sim, shape: bbox3d.ShapeId, c: bbox3d.Capsule) -> Overlap fails { bbox3d.WorldError } {
+    let at = s.engine.body_transform(s.engine.shape_body(shape)?)?.relative_to(bbox3d.Pos.ZERO)
+    match s.engine.shape_geometry(shape)? {
+        .Sphere { sphere } => overlap_of([at.point(sphere.center)], sphere.radius, c)
+        .Capsule { capsule } => overlap_of([at.point(capsule.center1), at.point(capsule.center2)], capsule.radius, c)
+        .Hull { .. } => {
+            let .Some(hull) = s.engine.shape_hull(shape)? else { return Overlap { depth: 0.0, normal: bbox3d.Vec3.ZERO } }
+            let points: Vec<bbox3d.Vec3> = hull.points.map({ p => at.point(p) })
+            let o = overlap_of(points[..], 0.0, c)
+            if o.normal != bbox3d.Vec3.ZERO { return o }
+            // Its middle line is in the hull: out through the nearest face.
+            let out = Overlap { depth: std.f32.MAX, normal: bbox3d.Vec3.ZERO }
+            let (a, b) = (at.inv_point(c.center1), at.inv_point(c.center2))
+            for plane in hull.planes {
+                let depth = c.radius - std.num.min(plane.normal.dot(a), plane.normal.dot(b)) + plane.offset
+                if depth < out.depth { out = Overlap { depth, normal: at.q.rotate(plane.normal) } }
+            }
+            out
+        }
+        .Mesh { scale, .. } => {
+            let best = Overlap { depth: 0.0, normal: bbox3d.Vec3.ZERO }
+            let .Some(mesh) = s.engine.shape_mesh(shape)? else { return best }
+            mesh.query(scale, bbox3d.AABB.from_points([c.center1, c.center2], c.radius).transform(at.invert()), { v1, v2, v3, _triangle =>
+                let corners: [bbox3d.Vec3; 3] = [at.point(v1), at.point(v2), at.point(v3)]
+                let o = overlap_of(corners, 0.0, c)
+                if o.normal == bbox3d.Vec3.ZERO {
+                    let n = corners[1].sub(corners[0]).cross(corners[2].sub(corners[0])).normalize()
+                    if n.dot(c.center1.add(c.center2).scale(0.5).sub(corners[0])) < 0.0 { n = n.neg() }
+                    let near = std.num.min(n.dot(c.center1.sub(corners[0])), n.dot(c.center2.sub(corners[0])))
+                    o = Overlap { depth: c.radius - near, normal: n }
+                }
+                if o.depth > best.depth { best = o }
+                true
+            })
+            best
+        }
+        _ => Overlap { depth: 0.0, normal: bbox3d.Vec3.ZERO }
+    }
+}
+
+/// Of points that are not around the middle line of the capsule. If they are, the normal is zero.
+priv fn overlap_of(points: [bbox3d.Vec3], radius: f32, c: bbox3d.Capsule) -> Overlap {
+    let cache = bbox3d.SimplexCache {}
+    let d = bbox3d.shape_distance(bbox3d.ShapeProxy.new(points, 0.0), bbox3d.ShapeProxy.new([c.center1, c.center2], 0.0), bbox3d.Transform.IDENTITY, false, mut cache)
+    if d.distance <= 0.00001 { return Overlap { depth: radius + c.radius, normal: bbox3d.Vec3.ZERO } }
+    Overlap { depth: radius + c.radius - d.distance, normal: d.normal }
+}
+
+/// Cast the hard capsule without applying offset, steps, sliding, push or ground snap.
+pub fn World.sweep_capsule(w: World, shape: Capsule, center: Vector, delta: Vector) -> Option<Vec<SweepHit>> {
+    let .Some(c) = shape.solid() else { return .None }
+    let cloud = Cloud { points: [c.center1, c.center2], radius: c.radius }
+    w.look({ s => s.sweep(center, cloud, delta, Filter { mask: shape.mask, sensors: false }) })
+}
+
+@derive(Copy)
 pub struct CapsuleContact {
     pub collider: Collider
     pub normal: Vector
     pub point: Vector
     pub surface_velocity: Vector
+    /// How far the capsule had come.
     pub applied: Vector
-    /// None means the isolated flat support path, sampled at the endpoint.
-    pub status: Option<CastStatus>
 }
 
 pub struct CapsuleTrace {
@@ -101,32 +213,22 @@ pub struct CapsuleTrace {
     pub samples: Vec<CapsuleContact>
 }
 
-priv fn motion_vector(w:World,i:u32,field:u32) -> Vector needs { Solver } {
-    Vector { x:std.f32.from_bits(Solver.motion(w.id,i,field)),
-        y:std.f32.from_bits(Solver.motion(w.id,i,field+1)),
-        z:std.f32.from_bits(Solver.motion(w.id,i,field+2)) }
-}
-
-/// Same non-pushing move, with owned evidence in controller callback order.
+/// Same non-pushing move, with owned evidence in the order in which it was met.
 /// Each witness is from its own leg of the path. Earlier surfaces may be clear at the end.
-pub fn World.trace_capsule(w:World,shape:Capsule,center:Vector,desired:Vector,seconds:f32) -> Option<CapsuleTrace> needs { Solver } {
-    try {
-        let movement = w.move_capsule(shape,center,desired,seconds).get()?
-        let samples = Vec.with_capacity<CapsuleContact>(movement.contacts.len())
-        for j in 0u64..movement.contacts.len() {
-            let i = j.to_u32()
-            let obstacle = movement.contacts[j]
-            let token = Solver.motion(w.id,i,8).to_u64() | (Solver.motion(w.id,i,9).to_u64()<<32u64)
-            let point = motion_vector(w,i,10)
-            let applied = motion_vector(w,i,13)
-            let code = Solver.motion(w.id,i,16)
-            if token==0 || !finite_sample(point) || !finite_sample(applied) || !finite_sample(obstacle.normal) { return .None }
-            let surface_velocity = w.velocity_at(obstacle.body,point).get()?
-            if !finite_sample(surface_velocity) { return .None }
-            samples.push(CapsuleContact { collider:Collider { body:obstacle.body,token },
-                normal:obstacle.normal.clone(),point,surface_velocity,applied,
-                status:if code==4 { .None } else { .Some(cast_status(code)) } })
+pub fn World.trace_capsule(w: World, shape: Capsule, center: Vector, desired: Vector, seconds: f32) -> Option<CapsuleTrace> {
+    w.look({ s =>
+        let .Some(c) = shape.character(center, desired, seconds) else { return .None }
+        let .Some(m) = s.walk(c, place(center), vec3(desired), seconds) else { return .None }
+        let samples: Vec<CapsuleContact> = Vec.with_capacity<CapsuleContact>(m.hits.len())
+        for hit in m.hits {
+            let .Some(i) = s.shape_row(hit.shape) else { continue }
+            let collider = s.handle(i)
+            let point = point_of(hit.point)
+            let .Some(at) = s.body_row(collider.body) else { continue }
+            let .Ok(v) = try { s.engine.world_point_velocity(s.bodies[at].engine, hit.point)? } else { return .None }
+            if !finite_sample(point) || !finite_sample(vector(hit.applied)) || !finite_sample(vector(v)) { return .None }
+            samples.push(CapsuleContact { collider, normal: vector(hit.normal), point, surface_velocity: vector(v), applied: vector(hit.applied) })
         }
-        .Some(CapsuleTrace { movement:move movement,samples:move samples })
-    } catch { std.NotFound {} => .None }
+        .Some(CapsuleTrace { movement: s.movement(m), samples: move samples })
+    })
 }

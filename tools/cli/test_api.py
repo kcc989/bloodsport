@@ -25,7 +25,8 @@ class Api(unittest.TestCase):
         packages = {p["name"]: p for p in self.call("api")["packages"]}
         self.assertEqual(list(packages), sorted(packages))
         self.assertEqual(packages["input"]["source"], dict(kind="workspace", path="packages/input"))
-        self.assertTrue(packages["physics"]["allow_ffi"])
+        self.assertFalse(packages["physics"]["allow_ffi"])
+        self.assertTrue(packages["platform_native"]["allow_ffi"])
 
         found = self.call("api", "--search", " BS_clock.Advance ", "--limit", "1")
         self.assertEqual([s["name"] for s in found["symbols"]], ["bs_clock.advance"])

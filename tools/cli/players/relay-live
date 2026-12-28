@@ -13,7 +13,7 @@ WEB = HERE.parents[2] / "target/relay/web"
 
 def provenance(version):
     files = [HERE / "browser.py", HERE / "transport.py"]
-    files.extend(WEB / name for name in ("index.html", "app.js", "mission.wasm", "solver.wasm",
+    files.extend(WEB / name for name in ("index.html", "app.js", "mission.wasm",
                                         "robot.glb", "lit.wgsl", "lit.js", "host.js",
                                         "output.mjs"))
     hashes = {}
