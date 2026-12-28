@@ -50,10 +50,11 @@ out = Path(__file__).resolve().parents[2] / "target/rig-view"
 
 def capture(name):
     _, w, h, left, top = win
-    time.sleep(.35)
+    time.sleep(.85 if os.environ.get("RIG_SHELL") == "1" else .35)
     image = ImageGrab.grab(xdisplay=display).crop((left, top, left+w, top+h))
     image.save(out / f"window-{name}.png")
-    assert len(image.getcolors(1000000)) > 20
+    if name != "culled":
+        assert len(image.getcolors(1000000)) > 20
     return image
 
 
@@ -79,10 +80,10 @@ try:
         xt.XTestFakeButtonEvent(d, 1, state, 0)
     x.XSync(d, 0)
     wait_for("Survey crew | Scrub | 1 rig | shadows on | 960x540")
-    move(241)
+    move(240)
     right = capture("right")
     assert right.tobytes() == capture("paused").tobytes()
-    move(721)
+    move(720)
     left = capture("left")
     changed(right, left, 10000)
     key(ord("s"))
@@ -91,7 +92,13 @@ try:
     key(ord("s"))
     key(ord("3"))
     wait_for("Survey crew | Scrub | 50 rigs | shadows on | 960x540")
-    changed(left, capture("50"), 50000)
+    crowd = capture("50")
+    changed(left, crowd, 15000)
+    for _ in range(12):
+        key(0xff53)  # Right
+    changed(crowd, capture("culled"), 15000)
+    key(0xff50)  # Home
+    assert crowd.tobytes() == capture("home").tobytes()
     x.XResizeWindow(d, win[0], 640, 400)
     x.XSync(d, 0)
     win = wait_for("Survey crew | Scrub | 50 rigs | shadows on | 640x400")

@@ -21,4 +21,5 @@ echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core","assets","anim
 "$blood" build rig_view --emit cdylib --emit-header "$out/rig.h" -o "$out/librig.so"
 cd "$root"
 python3 examples/rig-view/fixture.py > "$out/web/robot.glb"
+python3 examples/skin/fixture.py "$out/web/shell.glb"
 cp examples/rig-view/{index.html,app.js} backends/gfx-web/lit.{js,wgsl} vendor/bloodshot/{LICENSE,THIRD-PARTY-NOTICES.md} "$out/web/"

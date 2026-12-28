@@ -1,0 +1,35 @@
+namespace rig_view
+
+/// GPU mode writes only compacted palettes and receiver vertices. CPU mode
+/// supplies the identical transforms to animation.skin_positions.
+@export("rig_batch")
+pub fn batch(bind: [Bind], poses: [Pose], mut vertices: [gfx.LitVertex], mut view: [gfx.LitView],
+    mut joints: [gfx.Joint], tick: u32, count: u32, width: u32, height: u32, x: f32,
+    shadows: u32, gpu: u32, pan: f32) -> u32 {
+    batch_frame(bind, poses, mut vertices, mut view, mut joints, tick, count, width, height, x, shadows, gpu, pan)
+}
+
+/// The authored shell has 257 rings of 40 vertices. Select every fourth
+/// ring and every other radial sample before uploading. No joint remapping.
+@export("rig_preview")
+pub fn preview(mut bind: [Bind], mut indices: [u32], mut counts: [u32]) -> u32 {
+    if counts.len < 3 || counts[0] != 10280 || counts[1] != 61440 || counts[2] != 17 ||
+        bind.len < 10280 || indices.len < 61446 { return 0 }
+    for row in 0..65 {
+        for col in 0..20 {
+            let i = row*20+col
+            bind[i] = bind[row*160+col*2]
+            if row < 64 {
+                let a = i.to_u32()
+                let b = (row*20+(col+1)%20).to_u32()
+                let cell = [a,b,a+20,b,b+20,a+20]
+                for k in 0..6 { indices[i*6+k] = cell[k] }
+            }
+        }
+    }
+    let ground = [1300u32,1301,1302,1300,1302,1303]
+    for k in 0..6 { indices[7680+k] = ground[k] }
+    counts[0] = 1300
+    counts[1] = 7680
+    1
+}

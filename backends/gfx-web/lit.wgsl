@@ -37,7 +37,7 @@ struct Surface {
 }
 fn visibility(p: vec3f) -> f32 {
     let q = light_clip(p);
-    if (view.draw.z == 0u || any(abs(q.xy) >= vec2f(0.995)) || q.z < 0.0 || q.z > 1.0) {
+    if (view.draw.y == 0u || view.draw.z == 0u || any(abs(q.xy) >= vec2f(1.0 - 4.0 / f32(textureDimensions(shadow).x))) || q.z < 0.0 || q.z > 1.0) {
         return 1.0;
     }
     let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
@@ -57,4 +57,37 @@ fn visibility(p: vec3f) -> f32 {
     let lit = 0.46 + 0.7 * diffuse * visibility(in.world + 0.012*n);
     let fog = smoothstep(2.0, 6.3, length(in.world.xz));
     return vec4f(mix(in.albedo * lit, vec3f(0.05, 0.085, 0.15), fog), 1);
+}
+
+// Immutable 48-byte bind rows and compacted affine palettes. One compute
+// invocation per vertex, shared by camera and light indexed draws.
+struct Bind {
+    position: vec3f,
+    joints: array<u32,4>,
+    weights: array<f32,4>,
+    rgb: u32,
+}
+struct Joint { x: vec4f, y: vec4f, z: vec4f }
+@group(0) @binding(3) var<storage,read> rows: array<Bind>;
+@group(0) @binding(4) var<storage,read> palette: array<Joint>;
+@group(0) @binding(5) var<storage,read_write> skinned: array<Vertex>;
+
+@compute @workgroup_size(64)
+fn skin(@builtin(global_invocation_id) id: vec3u) {
+    let i = id.x;
+    if (i >= view.draw.x * view.draw.y) { return; }
+    let row = rows[i % view.draw.x];
+    let base = (i / view.draw.x) * view.draw.w;
+    let p = vec4f(row.position, 1);
+    var result = vec3f(0);
+    var total = 0.0;
+    for (var j = 0u; j < 4u; j++) {
+        let w = row.weights[j];
+        if (w > 0.0) {
+            let m = palette[base + row.joints[j]];
+            result += vec3f(dot(m.x,p), dot(m.y,p), dot(m.z,p)) * w;
+            total += w;
+        }
+    }
+    skinned[i] = Vertex(result / total, row.rgb);
 }
