@@ -112,3 +112,43 @@ impl Geometry {
         }
     }
 }
+
+#[no_mangle]
+pub extern "C" fn bsp_part(
+    w: u32,
+    kind: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    a: f32,
+    b: f32,
+    c: f32,
+    qx: f32,
+    qy: f32,
+    qz: f32,
+    qw: f32,
+) -> u32 {
+    with(w, |s| {
+        if !bounded(&[x, y, z, a, b, c, qx, qy, qz, qw])
+            || !length(a)
+            || !length(b)
+            || s.geometry.parts.len() >= 1024
+        {
+            return None;
+        }
+        let shape = match kind {
+            0 if length(c) => SharedShape::cuboid(a, b, c),
+            1 => SharedShape::capsule_y(b, a),
+            _ => return None,
+        };
+        let rotation = rapier3d::na::UnitQuaternion::try_new(
+            rapier3d::na::Quaternion::new(qw, qx, qy, qz),
+            1e-8,
+        )?;
+        s.geometry.parts.push((
+            Isometry::from_parts(vector![x, y, z].into(), rotation),
+            shape,
+        ));
+        Some(1)
+    })
+}

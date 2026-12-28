@@ -38,11 +38,62 @@ the supplied membership filter and return the closest solid hit, including
 distance zero from inside. A miss or invalid ray returns None. The first spatial query
 after geometry changes or stepping rebuilds the shared Rapier query index.
 
+## Solver settings and activation
+
+Call `w.configure(SolverSettings { ... })` between steps. Use `w.settings()`
+to read back the current values. Invalid updates return false atomically.
+
+| Parameter | Default | Accepted | Meaning |
+| --- | ---: | ---: | --- |
+| iterations | 4 | 1–64 | Rapier solver iterations |
+| pgs_iterations | 1 | 1–32 | Internal projected Gauss–Seidel iterations |
+| stabilization_iterations | 2 | 0–32 | Internal stabilization iterations |
+| extra_friction_iterations | 0 | 0–32 | Additional friction iterations |
+| max_ccd_substeps | 1 | 1–32 | Internal CCD subdivision cap for bodies with CCD enabled |
+
+`w.step(seconds, substeps)` divides the caller's duration into equal outer
+steps. The caller still chooses the schedule. Each outer step uses the
+current settings. The event substep field indexes these outer steps only.
+
+`activation`, `sleep`, `wake` and `set_auto_sleep` operate on dynamic bodies.
+Sleep zeros linear and angular velocity. Forces, impulses, motors and
+contacts can wake bodies. Changing automatic sleep wakes the body and
+selects Rapier's default thresholds or disables automatic sleep. Check
+`activation(body)` for both flags. Fixed, kinematic and stale handles
+return None for this query and false for the operations.
+
+## Hinges and sliders
+
+`w.attach_axis(a, b, AxisJoint { ... })` joins two distinct live bodies,
+at least one dynamic. Anchors are local positions. The same nonzero axis
+is normalized in both local frames. Align the starting frames accordingly.
+Connected bodies default to no mutual contacts. Set contacts to true to
+allow them. Removing either body invalidates its attached joints.
+
+`w.coordinate(joint)` returns a signed hinge angle in radians (wrapped
+at ±π) or slider displacement in meters along the first body's joint axis.
+`set_limits` accepts an ordered interval, within ±π for hinges. Limits
+use iterative constraints and may have small errors. Use `clear_limits`
+to remove them. `set_motor` takes Off, Velocity (speed, positive gain) or
+Position (target, positive stiffness, nonnegative damping). Both active
+modes require a positive maximum torque in N·m or force in N. Speeds are
+rad/s or m/s and position targets use the coordinate units. Rapier's
+default acceleration-based motor model applies. Inputs must be finite
+and bounded by 1e6 in magnitude. Valid changes wake both endpoints.
+Fixed and spherical joints reject these single-axis operations.
+
+[The rig example](../../examples/physics/rig.blood) drives a hinge and linear
+stage through two reversals, saves both and checks the resumed coordinates.
+Linux and Chromium run the same Blood function. Play or scrub the 180
+recorded frames in the browser. The display clock never advances physics.
+
 ## Geometry and material
 
 - Use Ball, Box or CapsuleY (radius plus half the vertical segment). Convex
   accepts 4–4096 local points and builds a solid hull with Parry. Compound
-  accepts up to 1024 translated local balls and boxes. Overlapping parts
+  accepts up to 1024 local balls, boxes, oriented boxes and capsules.
+  OrientedBox and Capsule normalize a nonzero xyzw quaternion. Rotate
+  the capsule from its local Y axis. Overlapping parts
   contribute independently to mass.
 - Mesh and Heightfield are fixed terrain. Use zero-based vertex indices for
   nondegenerate triangles. Heights are row-major with at least two rows
@@ -99,6 +150,12 @@ carries its body and two world-space endpoints. The mask selects body
 memberships independent of collision response. Set a limit of 1–262144
 segments and check `truncated` before assuming complete geometry. The
 limit bounds output storage, not the cost of tessellating a large shape.
+For a packed upload, `debug_vertices(mask, mut output)` writes complete
+XYZ XYZ segments into a caller-owned f32 slice. It returns a segment count
+and truncation flag. Pass room for at least one segment. Only the first
+6 × segments floats are written, up to the same 262144-segment cap. The
+binding copies scalar fields from Rapier into the batch without sharing
+pointers across WASM instances. Renderer order is backend-specific.
 Use these segments for visualization, never for collision detection.
 
 ## Virtual capsule controller
@@ -206,12 +263,13 @@ mapping. Removing objects changes those ordinals. In-memory checkpoint
 rebind handles are deliberately unavailable after loading bytes.
 
 Use **trusted local files only**. The 16 MiB envelope carries a BSPORT
-signature, rapier3d/0.22.0+enhanced-determinism, version 0x00160001,
+signature, rapier3d/0.22.0+enhanced-determinism, disk version 0x00160002,
 architecture, total length, bounded fixed-width little-endian bincode data
 and CRC32. CRC detects accidental corruption. It provides no authentication.
 Rapier deserialization assumes valid internal structures. Do not accept
 arbitrary downloads or network payloads. Keep the same locked build and
-architecture. There is no schema migration. Scratch and prior event outputs
+architecture. Disk schema 2 includes solver settings. Original schema 1
+files load with the original defaults. Scratch and prior event outputs
 are excluded as with in-memory checkpoints.
 
 The verification script needs Python 3 and, for web builds, Node. It writes

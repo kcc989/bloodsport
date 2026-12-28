@@ -5,6 +5,7 @@ mod checkpoint;
 mod debug;
 mod geometry;
 mod interaction;
+mod mechanism;
 mod persistence;
 use interaction::{Events, Sweep, Transition};
 use std::{
@@ -16,6 +17,8 @@ use std::{
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct World {
     gravity: Vector<Real>,
+    #[serde(skip)]
+    settings: mechanism::Settings,
     #[serde(skip)]
     geometry: geometry::Geometry,
     #[serde(skip)]
@@ -218,10 +221,7 @@ pub extern "C" fn bsp_step(w: u32, seconds: f32, count: u32) -> u32 {
         if !(1e-6..=1.).contains(&dt) {
             return None;
         }
-        let params = IntegrationParameters {
-            dt,
-            ..Default::default()
-        };
+        let params = s.settings.params(dt);
         s.transitions.clear();
         let mut events = Events::default();
         for substep in 0..count {

@@ -1,9 +1,103 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
-<title>Bloodsport · physics drop test</title>
-<h1>Sphere on a floor</h1>
-<output>Loading…</output>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Bloodsport · joint motion</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #10171d; color: #edf3f6; font: 16px/1.5 system-ui,sans-serif }
+  main { width: min(900px,92%); margin: 5vh auto }
+  header, section, footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap: 16px }
+  small, label, output, strong, #frame { font: 14px/1.5 ui-monospace,monospace }
+  small { color:#96b4be; letter-spacing:.13em; text-transform:uppercase }
+  h1 { font-size:clamp(28px,4vw,44px); line-height:1.1; margin:10px 0 18px; letter-spacing:-.04em }
+  strong { font-weight:600; font-size: 19px }
+  canvas { width:100%; height:auto; display:block; background:#15232d; border:1px solid #365061; border-radius:12px }
+  section { padding:18px 0; gap:25px }
+  input { flex:1; min-width:80px; accent-color:#62e2c8 }
+  button { width:94px; background:#62e2c8; border:0; border-radius:7px; font:600 16px system-ui; color:#091a22; padding:10px; cursor:pointer }
+  #angle { color:#ffb772 } #travel { color:#62e2c8 }
+  output { color:#b1c6ce; display:block; margin-top:18px; border-top:1px solid #365061; padding-top:14px }
+  footer { color:#9bb4bf; font-size:14px }
+</style>
+<main>
+  <small>Bloodsport / Rapier 3D</small>
+  <header>
+    <h1>Joint motion</h1>
+    <label>Hinge <strong id="angle">—</strong></label>
+    <label>Slider <strong id="travel">—</strong></label>
+  </header>
+  <canvas width="1440" height="824" aria-label="Wireframe of a rotating arm and a linear carriage"></canvas>
+  <section>
+    <button disabled>Play</button>
+    <input type="range" min="0" max="179" value="0" aria-label="Simulation frame" disabled>
+    <span id="frame">000 / 180</span>
+  </section>
+  <footer><span>Scrub the recorded motion to inspect either joint.</span><span>60 Hz · 2 substeps per frame</span></footer>
+  <output>Loading…</output>
+</main>
 <script type="module">
+  function rig(app) {
+    const size = 65160 * 4;
+    const ptr = app.blood_alloc(size, 16);
+    if (!ptr) throw new Error("rig allocation failed");
+    let frames;
+    try {
+      if (app.sample_rig(ptr, size / 4) !== 180) throw new Error("joint conformance failed");
+      frames = new Float32Array(app.memory.buffer, ptr, size / 4).slice();
+    } finally { app.blood_free(ptr, size); }
+    const ctx = document.querySelector("canvas").getContext("2d");
+    const button = document.querySelector("button"), slider = document.querySelector("input");
+    button.disabled = slider.disabled = false;
+    let clock;
+    function draw(i) {
+      slider.value = i;
+      const sample = 362 * i;
+      document.querySelector("#angle").textContent = frames[sample].toFixed(2) + " rad";
+      document.querySelector("#travel").textContent = frames[sample+1].toFixed(2) + " m";
+      document.querySelector("#frame").textContent = String(i+1).padStart(3,"0") + " / 180";
+      ctx.clearRect(0,0,1440,824);
+      ctx.strokeStyle = "#223845";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x=0; x<1440; x+=60) { ctx.moveTo(x,0); ctx.lineTo(x,824); }
+      for (let y=0; y<824; y+=60) { ctx.moveTo(0,y); ctx.lineTo(1440,y); }
+      ctx.stroke();
+      // Oblique projection of Rapier's world-space XYZ line-list.
+      for (let line=0; line<60; line++) {
+        ctx.strokeStyle = line < 24 ? "#92adb9" : line < 48 ? "#ffb772" : "#62e2c8";
+        ctx.lineWidth = line < 24 ? 3 : 4;
+        ctx.beginPath();
+        for (let end=0; end<2; end++) {
+          const k=sample+2+line*6+end*3;
+          const x=720+244*(frames[k]+0.36*frames[k+2]);
+          const y=458-244*(frames[k+1]+0.25*frames[k+2]);
+          if (end) ctx.lineTo(x,y); else ctx.moveTo(x,y);
+        }
+        ctx.stroke();
+      }
+    }
+    function pause() {
+      cancelAnimationFrame(clock);
+      clock = undefined;
+      button.textContent = "Play";
+    }
+    button.onclick = () => {
+      if (clock !== undefined) return pause();
+      const start = performance.now();
+      const from = slider.valueAsNumber === 179 ? 0 : slider.valueAsNumber;
+      button.textContent = "Pause";
+      function tick(t) {
+        const i = Math.min(179, from + Math.floor(Math.max(0,t-start)*0.06));
+        draw(i);
+        if (i === 179) pause(); else clock = requestAnimationFrame(tick);
+      }
+      clock = requestAnimationFrame(tick);
+    };
+    slider.oninput = () => { pause(); draw(slider.valueAsNumber); };
+    draw(44);
+  }
   const result = document.querySelector("output");
   async function load(path, imports = {}) {
     const response = await fetch(path);
@@ -15,6 +109,7 @@
   try {
     const solver = await load("solver.wasm");
     const app = await load("drop.wasm", { env: solver });
+    rig(app);
     const y = app.drop_test();
     if (!(y > 0.48 && y < 0.51)) throw new Error("unexpected center height " + y);
     const n = app.replay_test();
@@ -38,7 +133,7 @@
     if (!actual.every((v, i) => v === expected[i])) throw new Error("continuation changed");
     restored.blood_free(data, size);
     restored.blood_free(output, 2880);
-    result.textContent = "PASS · center height after 120 steps = " + y + " m · " + n + " paired replay steps · 240 restored steps";
+    result.textContent = "PASS · center height after 120 steps = " + y.toFixed(5) + " m · " + n + " paired replay steps · 240 restored steps";
   } catch (error) {
     result.textContent = "FAIL · " + error;
     throw error;

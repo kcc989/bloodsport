@@ -434,3 +434,101 @@ test "box and capsule queries use full extents and preserve body ordering" {
         assert w.close()
     }
 }
+
+test "settings survive checkpoints and files while invalid changes are atomic" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        assert w.settings().get()? == SolverSettings {}
+        let config = SolverSettings { iterations: 9, pgs_iterations: 2, stabilization_iterations: 3, extra_friction_iterations: 1, max_ccd_substeps: 4 }
+        assert w.configure(config)
+        assert !w.configure(SolverSettings { iterations: 0 }) && w.settings().get()? == config
+        assert !w.configure(SolverSettings { max_ccd_substeps: 33 })
+        let save = w.checkpoint().get()?
+        let copy = save.restore().get()?
+        let bytes = w.save_bytes().get()?
+        let loaded = World.load_bytes(bytes).get()?
+        assert copy.settings().get()? == config && loaded.settings().get()? == config
+        assert w.close() && copy.close() && loaded.close() && save.release()
+    }
+}
+
+test "automatic sleeping, manual wake, impulses and invalid handles" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let body = w.add(Description { motion: .Dynamic, shape: .Ball { radius: 0.5 } }).get()?
+        assert w.step(3.0, 180) && w.activation(body).get()?.asleep
+        assert w.wake(body) && !w.activation(body).get()?.asleep
+        assert w.set_velocity(body, Vector { x: 3.0 }) && w.sleep(body)
+        assert w.activation(body).get()?.asleep && w.velocity(body).get()?.x == 0.0
+        assert w.apply_impulse(body, Vector { x: 1.0 }) && !w.activation(body).get()?.asleep
+        assert w.set_velocity(body, Vector {}) && w.set_auto_sleep(body, false)
+        assert w.step(3.0, 180) && !w.activation(body).get()?.asleep
+        assert w.set_auto_sleep(body, true) && w.activation(body).get()?.automatic_sleep
+        assert w.remove(body) && !w.sleep(body) && !w.wake(body)
+        assert w.close()
+    }
+}
+
+test "hinge and slider stops, motor reversal, joint cleanup on body removal" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let anchor = w.add(Description { motion: .Fixed, shape: .Ball { radius: 0.1 } }).get()?
+        assert !w.sleep(anchor)
+        let arm = w.add(Description { motion: .Dynamic, shape: .Box { half: Vector { x: 1.0, y: 0.1, z: 0.1 } } }).get()?
+        assert w.attach_axis(anchor, arm, AxisJoint { kind: .Hinge, axis: Vector {} }) == .None
+        let hinge = w.attach_axis(anchor, arm, AxisJoint { kind: .Hinge, axis: Vector { z: 2.0 } }).get()?
+        assert !w.set_limits(hinge, 0.5, -0.5) && !w.set_limits(hinge, -4.0, 4.0)
+        assert w.set_limits(hinge, -0.5, 0.5)
+        assert w.set_motor(hinge, .Velocity { speed: 2.0, gain: 50.0, maximum: 10.0 })
+        assert w.step(1.0, 120)
+        assert std.f32.abs(w.coordinate(hinge).get()? - 0.5) < 0.03
+        assert w.set_motor(hinge, .Position { target: -0.25, stiffness: 150.0, damping: 25.0, maximum: 10.0 })
+        assert w.step(1.5, 180)
+        assert std.f32.abs(w.coordinate(hinge).get()? + 0.25) < 0.02
+        assert w.set_motor(hinge, .Off) && w.clear_limits(hinge)
+        assert w.remove(arm) && !w.set_motor(hinge, .Off)
+        let carriage = w.add(Description { motion: .Dynamic, shape: .Ball { radius: 0.25 } }).get()?
+        let slider = w.attach_axis(anchor, carriage, AxisJoint { kind: .Slider, axis: Vector { x: 1.0 } }).get()?
+        assert w.set_limits(slider, -1.0, 1.0) && w.set_motor(slider, .Velocity { speed: 2.0, gain: 50.0, maximum: 10.0 })
+        assert w.step(1.0, 120)
+        assert std.f32.abs(w.coordinate(slider).get()? - 1.0) < 0.03
+        assert w.remove(anchor) && !w.detach(slider) && !w.detach(hinge)
+        assert w.close()
+    }
+}
+
+test "compound removal preserves stopped events across slot reuse" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let desc = Description { motion: .Fixed, sensor: true, shape: .Compound { parts: [
+            .Capsule { center: Vector {}, radius: 0.2, half_segment: 1.0,
+                rotation: Rotation { x: 0.0, y: 0.0, z: 1.0, w: 1.0 } },
+            .OrientedBox { center: Vector { x: 3.0 }, half: Vector { x: 0.1, y: 1.0, z: 0.1 },
+                rotation: Rotation { x: 0.0, y: 0.0, z: 1.0, w: 1.0 } }
+        ] } }
+        let sensor = w.add(desc).get()?
+        let ball = w.add(Description { motion: .Dynamic, shape: .Ball { radius: 0.1 }, position: Vector { x: 1.0 } }).get()?
+        assert w.step(0.01, 1) && w.pair(sensor, ball) == .Sensor
+        assert w.remove(sensor) && w.remove(ball)
+        let replacement = w.add(desc).get()?
+        assert replacement != sensor && w.step(0.01, 1)
+        let events = w.events()
+        assert events.len() == 1 && !events[0].began && events[0].removed
+        assert events[0].first == sensor && events[0].second == ball
+        assert w.collider(replacement).get()?.maximum.x > 3.99
+        assert w.close()
+    }
+}
+
+test "vertex readback keeps incomplete segment and tail untouched" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let body = w.add(Description { motion: .Fixed, shape: .Box { half: Vector { x: 1.0, y: 1.0, z: 1.0 } } }).get()?
+        let buffer = Vec.filled<f32>(11, 42.0)
+        let batch = w.debug_vertices(1, mut buffer).get()?
+        assert batch.truncated && batch.segments == 1
+        for i in 0u64..6u64 { assert std.f32.abs(buffer[i]) == 1.0 }
+        for i in 6u64..11u64 { assert buffer[i] == 42.0 }
+        assert w.remove(body) && w.close()
+    }
+}

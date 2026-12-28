@@ -4,6 +4,7 @@ use bincode::Options;
 use std::cell::RefCell;
 
 const MAGIC: &[u8] = b"BSPORT\0rapier3d/0.22.0+enhanced-determinism\0";
+const DISK_VERSION: u32 = 0x0016_0002;
 const LIMIT: usize = 16 * 1024 * 1024;
 const HEADER: usize = MAGIC.len() + 16;
 thread_local! { static DATA:RefCell<Vec<u8>>=const {RefCell::new(Vec::new())}; }
@@ -33,10 +34,10 @@ fn encode(s: &World) -> Option<Vec<u8>> {
         return None;
     }
     let mut bytes = MAGIC.to_vec();
-    bytes.extend(VERSION.to_le_bytes());
+    bytes.extend(DISK_VERSION.to_le_bytes());
     bytes.extend(target().to_le_bytes());
     bytes.extend(0u32.to_le_bytes());
-    codec().serialize_into(&mut bytes, s).ok()?;
+    codec().serialize_into(&mut bytes, &(s.settings, s)).ok()?;
     let len = u32::try_from(bytes.len() + 4).ok()?;
     bytes[HEADER - 8..HEADER - 4].copy_from_slice(&len.to_le_bytes());
     bytes.extend(crc32fast::hash(&bytes).to_le_bytes());
@@ -49,14 +50,26 @@ fn decode(bytes: &[u8]) -> Option<World> {
     }
     let word = |offset: usize| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
     let end = bytes.len() - 4;
-    if word(MAGIC.len()) != VERSION
-        || word(MAGIC.len() + 4) != target()
+    if word(MAGIC.len() + 4) != target()
         || word(MAGIC.len() + 8) as usize != bytes.len()
         || word(end) != crc32fast::hash(&bytes[..end])
     {
         return None;
     }
-    let mut s: World = codec().deserialize(&bytes[HEADER - 4..end]).ok()?;
+    let payload = &bytes[HEADER - 4..end];
+    let mut s: World = match word(MAGIC.len()) {
+        VERSION => codec().deserialize(payload).ok()?,
+        DISK_VERSION => {
+            let (settings, mut s): (super::mechanism::Settings, World) =
+                codec().deserialize(payload).ok()?;
+            if !settings.valid() {
+                return None;
+            }
+            s.settings = settings;
+            s
+        }
+        _ => return None,
+    };
     if s.ids.len() != s.bodies.len()
         || s.ids.len() != s.shapes.len()
         || s.links.len() != s.joints.len()
@@ -170,4 +183,22 @@ mod tests {
             assert!(decode(&bytes).is_none());
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn schema_one_reads_with_original_defaults() {
+    let mut bytes = MAGIC.to_vec();
+    bytes.extend(VERSION.to_le_bytes());
+    bytes.extend(target().to_le_bytes());
+    bytes.extend(0u32.to_le_bytes());
+    codec()
+        .serialize_into(&mut bytes, &World::default())
+        .unwrap();
+    let n = (bytes.len() + 4) as u32;
+    bytes[HEADER - 8..HEADER - 4].copy_from_slice(&n.to_le_bytes());
+    bytes.extend(crc32fast::hash(&bytes).to_le_bytes());
+    let params = decode(&bytes).unwrap().settings.params(0.01);
+    assert_eq!(params.num_solver_iterations.get(), 4);
+    assert_eq!(params.max_ccd_substeps, 1);
 }
