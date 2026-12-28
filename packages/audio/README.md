@@ -200,3 +200,33 @@ The caller owns I/O, decoder tasks and backpressure.
 
 See `examples/audio-sdl/pipe.sh` for a streaming FFmpeg producer and
 `examples/audio/browser.py` for the WebAssembly reader and AudioWorklet.
+
+### Choosing attenuation and source direction
+
+Listener.right is the positive pan axis in world coordinates. The mixer
+normalizes it. Rotate it with the listener. Vertical components contribute
+to both pan and distance. Emitter.forward points out of the source and
+rear_gain controls the back lobe. The default rear_gain of one is
+omnidirectional. With a lower value in [0, 1], supply a nonzero forward
+vector. Head-on gain is one, side gain is (1 + rear_gain)/2, and rear gain
+is rear_gain. Between them gain varies linearly with the cosine of the
+angle toward the listener. Coincident positions use unity directivity.
+
+Choose Emitter.attenuation per source. For distance d and positive reference
+radius r, Uniform stays at one. Inverse (default) uses r/max(r,d).
+InverseSquare squares that amplitude. Linear(far) is unity through r and
+falls to zero at far, which must exceed r. These amplitude policies combine
+with gain_db, directional gain, stereo balance and voice automation.
+
+### Stereo filters
+
+`bus_filter(rate, mode, hz, q)` wraps two independent Blood Cytomic SVFs.
+Choose LowPass, HighPass, BandPass or Notch. Accepted rates are 8–192 kHz,
+cutoff 12 Hz through 0.42 times the rate, and Q 0.5–8. Use tune between
+blocks to preserve histories. Use reset for a discontinuity. process takes
+a linear wet fraction [0, 1] and updates the filter even at zero wet.
+Reject input peaks over 32 before processing. Leave headroom for resonance.
+A release run of examples/audio/run.sh measured 5,784 ns per 128-frame
+block for clearing, retuning, filtering and stereo delay. Blood reported
+zero additional heap allocations over 10,000 blocks after setup. Chromium
+and native matched across all 4,096 frames of the directional playback demo.

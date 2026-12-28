@@ -2,6 +2,7 @@ namespace audio_demo
 
 pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { audio.Error, std.sys.IoError } {
     verify_voices()?
+    measure_effects()?
     let playback = audio.Buffer.silent(48000, 4096)
     let start = std.perf.now_ns()
     assert render_app(mut playback.samples)

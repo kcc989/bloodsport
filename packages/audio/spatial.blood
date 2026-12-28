@@ -14,8 +14,19 @@ pub struct Listener {
 }
 
 @derive(Copy)
+pub enum Attenuation {
+    Uniform,
+    Inverse,
+    InverseSquare,
+    Linear(f32),
+}
+
+@derive(Copy)
 pub struct Emitter {
     pub position: Position = Position {}
+    pub attenuation: Attenuation = .Inverse
+    pub forward: Position = Position { z: 1.0 }
+    pub rear_gain: f32 = 1.0
     pub reference_distance: f32 = 1.0
     pub gain_db: f32 = 0.0
 }
@@ -26,7 +37,7 @@ pub struct StereoGain {
     pub right: f32
 }
 
-/// Inverse distance beyond the reference radius. Upstream panning has unity center gain.
+/// Listener right controls pan. Emitter forward controls optional directivity.
 pub fn gain_at(listener: Listener, emitter: Emitter) -> Option<StereoGain> {
     let x = emitter.position.x - listener.position.x
     let y = emitter.position.y - listener.position.y
@@ -43,7 +54,29 @@ pub fn gain_at(listener: Listener, emitter: Emitter) -> Option<StereoGain> {
         (x/distance)*(r.x/axis) + (y/distance)*(r.y/axis) + (z/distance)*(r.z/axis)
     }
     let (left, right) = audio.equal_power_pan(pan)
-    let scale = audio.db_to_lin(emitter.gain_db) * (near / std.num.max(near, distance))
+    let inverse = near / std.num.max(near, distance)
+    let falloff = match emitter.attenuation {
+        .Uniform => 1.0f32,
+        .Inverse => inverse,
+        .InverseSquare => inverse*inverse,
+        .Linear(far) => {
+            if !std.f32.is_finite(far) || far <= near { return .None }
+            (far - audio.clamp_f32(distance, near, far)) / (far - near)
+        },
+    }
+    let rear = emitter.rear_gain
+    if !(rear >= 0.0 && rear <= 1.0) { return .None }
+    let facing: f32 = 1.0
+    if rear < 1.0 {
+        let f = emitter.forward
+        let len = std.f32.sqrt(f.x*f.x + f.y*f.y + f.z*f.z)
+        if !std.f32.is_finite(len) || len <= 0.0 { return .None }
+        if distance > 0.0 {
+            let dot = -((x/distance)*(f.x/len) + (y/distance)*(f.y/len) + (z/distance)*(f.z/len))
+            facing = rear + (1.0-rear)*0.5*(1.0 + audio.clamp_f32(dot,-1.0,1.0))
+        }
+    }
+    let scale = audio.db_to_lin(emitter.gain_db) * falloff * facing
     .Some(StereoGain { left: left*scale, right: right*scale })
 }
 
