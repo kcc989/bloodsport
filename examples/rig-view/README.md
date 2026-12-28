@@ -1,5 +1,7 @@
 # Survey crew
 
+See [shared local poses](MOVING.md) for animated crowds with repeated deformation inputs.
+
 See [camera redraw](DENSE.md) for paused scenes, stage timings and full versus retained submissions.
 
 See [continuous pose bounds](DYNAMIC.md) for blended poses, moving cameras, mixed geometry detail and adaptive selection.

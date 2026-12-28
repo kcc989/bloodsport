@@ -23,9 +23,20 @@ fn light_clip(p: vec3f) -> vec4f {
     let rel = (p - view.focus.xyz) / view.sun.w;
     return vec4f(dot(rel, right), dot(rel, up), 0.5 - dot(rel, sun)*0.5, 1);
 }
+// For translated poses the position buffer contains local poses, then
+// one Placement per actor, then optional receivers. Receivers use a
+// base vertex after both arrays and are already in world coordinates.
+fn actor_vertex(i:u32,k:u32,actorIndex:u32) -> Vertex {
+    if (view.focus.w == -1.0 && i < view.draw.x) {
+        let actor = vertices[view.draw.x * view.draw.y + actorIndex];
+        let local = vertices[actor.rgb * view.draw.x + i];
+        return Vertex(local.position + actor.position, local.rgb);
+    }
+    return vertices[k * view.draw.x + i];
+}
 @vertex fn caster(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32)
         -> @builtin(position) vec4f {
-    return light_clip(vertices[k * view.draw.x + i].position);
+    return light_clip(actor_vertex(i,k,k).position);
 }
 struct Surface {
     @builtin(position) clip: vec4f,
@@ -49,7 +60,7 @@ fn project(p: vec3f) -> vec4f {
 @vertex fn surface(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Surface {
     let count=max(1u,view.draw.y);
     let k=instance%count;
-    let vertex = vertices[k * view.draw.x + i];
+    let vertex = actor_vertex(i,k,instance);
     var normal = vec3f(0);
     if (view.focus.w == 1.0 && k*view.draw.x+i < view.draw.x*view.draw.y) {
         normal = vertices[arrayLength(&vertices)-1u-(k*view.draw.x+i)].position;

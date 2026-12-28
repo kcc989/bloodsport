@@ -8,6 +8,15 @@ pub struct LitVertex {
     pub rgb: u32
 }
 
+/// One translated instance of an already skinned local pose. The pose
+/// index selects a row of the active palette and morph tables.
+@repr(C)
+@derive(Copy)
+pub struct Placement {
+    pub translation: [f32; 3]
+    pub pose: u32
+}
+
 /// Parameters shared by the light and camera passes. Columns are padded
 /// to vec4. The shadow volume is centered on the optical target.
 @repr(C)
@@ -15,7 +24,7 @@ pub struct LitVertex {
 pub struct LitView {
     pub camera: Camera
     pub sun: [f32; 4]
-    /// XYZ is the shadow center. W selects flat (0), Lighting (1), morph frames (2) or materials (3).
+    /// XYZ is the shadow center. W selects translated poses (-1), flat (0), Lighting (1), morph frames (2) or materials (3).
     pub focus: [f32; 4]
     pub stride: u32
     pub instances: u32
@@ -24,6 +33,7 @@ pub struct LitView {
 }
 
 test "lit pass storage and uniform ABI" {
+    assert std.mem.size_of<Placement>() == 16
     assert std.mem.size_of<LitVertex>() == 16
     assert std.mem.size_of<LitView>() == 112
 }
