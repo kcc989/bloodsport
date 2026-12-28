@@ -81,6 +81,12 @@ def sample(request):
                 tick += 1
             x, y = record[0], (record[1] + record[3]) / 2
             radius = y - F32(y + (record[1] - y) * scale).value
+            if request.get("capture") and i == len(request["commands"])-1:
+                for offset in range(0, 6, 2):
+                    record[offset] = x + (record[offset] - x) * scale
+                    record[offset+1] = y + (record[offset+1] - y) * scale
+                with open(request["capture"], "xb") as output:
+                    output.write(bytes(record))
             error = max(abs(x - expected_x), abs(y - expected_y))
             row = dict(frame=i+1, tick=tick, width=w, height=h, x=x, y=y, radius=radius,
                        error=error, generation=generation, scale=scale)

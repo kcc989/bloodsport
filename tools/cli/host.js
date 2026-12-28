@@ -4,7 +4,7 @@ export function register({app, adapter, target, canvas, solver, ptr, pointer, re
   const inspector = !controlled && window.__bloodsportLocalInspector;
   const snapshot = solver ? "launch.1.rapier.00160001" : "pointer.1";
   const version = 0x00160001;
-  let closed = false, scale = 1, generation = 0, frames = 0, next, last, forced = 0;
+  let closed = false, scale = 1, generation = 0, frames = 0, next, last, submitted, forced = 0;
   function restore() {
     if (!solver) {
       const saved = pointer();
@@ -83,6 +83,7 @@ export function register({app, adapter, target, canvas, solver, ptr, pointer, re
       xy[i+1] = y + (xy[i+1] - y) * scale;
     }
     submit(w, h, copy);
+    if (controlled) submitted = copy;
     last = {frame:++frames, width:w, height:h, x, y, radius:y-xy[1], error:Math.max(Math.abs(x-expectedX),
             Math.abs(y-expectedY)), scale, generation};
   };
@@ -101,6 +102,7 @@ export function register({app, adapter, target, canvas, solver, ptr, pointer, re
   }
   if (controlled) window.bloodsport = {
     renderer: adapter.info.description || adapter.info.architecture || adapter.info.vendor || "unknown",
+    record: () => Array.from(submitted),
     step(command) {
       if ("content" in command) apply(command.content);
       forced = command.steps;

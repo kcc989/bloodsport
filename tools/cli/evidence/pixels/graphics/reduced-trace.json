@@ -1,0 +1,1 @@
+{"failure":{"actual":500,"expected":[0,400],"kind":"range","stream":"x"},"index":0,"renderer":"swiftshader","rows":[{"error":0,"frame":1,"generation":0,"height":400,"radius":144,"scale":1,"tick":1,"width":640,"x":500,"y":150}]}

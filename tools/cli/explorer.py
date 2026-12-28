@@ -5,6 +5,7 @@ import json
 import math
 import os
 from threading import Thread
+from time import perf_counter_ns
 
 import adapters
 import portable
@@ -26,6 +27,10 @@ def validate(config, args):
     if (not 1 <= args.cases <= 16 or not 1 <= args.steps <= 128
             or not 0 <= args.shrink <= 12 or args.seed is not None and not 0 <= args.seed < 2**64):
         raise ValueError("expected 1..16 cases, 1..128 steps, u64 seed, 0..12 shrink attempts")
+    if not 0 <= args.profile_frames <= 128:
+        raise ValueError("expected 0..128 profiled frames")
+    if args.capture_failure and not args.on_failure:
+        raise ValueError("capture requires --on-failure")
     if args.on_failure and args.on_failure.exists():
         raise ValueError("failure output already exists")
     corpus = json.loads(args.inputs.read_text()) if args.inputs else contract["corpus"]
@@ -60,7 +65,7 @@ def check(contract, row, frame, tick):
             return dict(kind="range", stream=name, expected=[lo, hi], actual=v)
 
 
-async def trial(browser, url, commands, contract):
+async def trial(browser, url, commands, contract, capture=None, profile=None):
     from playwright.async_api import Error
     page = await browser.new_page(viewport={"width": 640, "height": 400})
     rows, errors = [], []
@@ -73,6 +78,7 @@ async def trial(browser, url, commands, contract):
         result["renderer"] = await page.evaluate("window.bloodsport.renderer")
         tick = 0
         for i, cmd in enumerate(commands):
+            start = perf_counter_ns()
             result["index"] = i
             if "move" in cmd:
                 await page.mouse.move(*cmd["move"])
@@ -80,13 +86,32 @@ async def trial(browser, url, commands, contract):
                 await page.locator("canvas").click()
             if cmd.get("key"):
                 await page.keyboard.press(cmd["key"])
-            row = await page.evaluate("cmd => window.bloodsport.step(cmd)", cmd)
+            dispatched = perf_counter_ns()
+            if capture is not None and i == len(commands)-1:
+                frame = await page.evaluate("""cmd => {
+                    const start = performance.now();
+                    const row = window.bloodsport.step(cmd);
+                    const rendered = performance.now();
+                    const canvas = document.querySelector("canvas");
+                    if (canvas.width > 2048 || canvas.height > 2048) throw Error("surface too large");
+                    const image = canvas.toDataURL("image/png").split(",")[1];
+                    return {row, image, record:window.bloodsport.record?.(), phases_ms:{step:rendered-start, readback_png:performance.now()-rendered}};
+                }""", cmd)
+                row = frame.pop("row")
+                capture.update(frame, index=i, tick=row[contract["tick"]])
+            else:
+                row = await page.evaluate("cmd => window.bloodsport.step(cmd)", cmd)
+            stepped = perf_counter_ns()
             if not isinstance(row, dict):
                 raise ValueError("expected an observation map")
             adapters.canonical(row)
             rows.append(row)
             tick += cmd["steps"]
             result["failure"] = check(contract, row, i+1, tick)
+            if profile is not None and len(profile["samples"]) < profile["limit"]:
+                profile["samples"].append(dict(index=i, case=profile["case"],
+                    input_ns=dispatched-start, step_roundtrip_ns=stepped-dispatched,
+                    validate_ns=perf_counter_ns()-stepped))
             if result["failure"]:
                 break
         if errors:
@@ -103,8 +128,8 @@ async def trial(browser, url, commands, contract):
     return result
 
 
-async def verify(browser, url, commands, contract):
-    first = await trial(browser, url, commands, contract)
+async def verify(browser, url, commands, contract, profile=None):
+    first = await trial(browser, url, commands, contract, profile=profile)
     if first["failure"]:
         return first
     second = await trial(browser, url, commands, contract)
@@ -121,6 +146,7 @@ async def shrink(commands, result, budget, run):
     failure = result["failure"]
     if failure["kind"] not in ("progress", "range"):
         return commands, result, 0
+    commands = commands[:result["index"]+1]
     attempts = 0
     size = len(commands) // 2
     while size and attempts < budget:
@@ -132,7 +158,7 @@ async def shrink(commands, result, budget, run):
             candidate = await run(shorter)
             other = candidate["failure"]
             if other and (other["kind"], other.get("stream")) == (failure["kind"], failure["stream"]):
-                commands, result = shorter, candidate
+                commands, result = shorter[:candidate["index"]+1], candidate
                 break
         else:
             size //= 2
@@ -147,6 +173,9 @@ async def explore(args, config, batches, site, url):
     report = dict(project=config["name"], seed=args.seed, contract=contract,
                   files={str(f.relative_to(site)): hashlib.sha256(f.read_bytes()).hexdigest()
                          for f in sorted(site.rglob("*")) if f.is_file()}, cases=[])
+    profile = dict(limit=args.profile_frames, samples=[]) if args.profile_frames else None
+    if profile:
+        report["profile"] = profile
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
             args=["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader",
@@ -155,7 +184,9 @@ async def explore(args, config, batches, site, url):
         for case, commands in enumerate(batches):
             async def run(inputs):
                 return await verify(browser, url, inputs, contract)
-            result = await run(commands)
+            if profile:
+                profile["case"] = case
+            result = await verify(browser, url, commands, contract, profile=profile)
             digest = lambda data: hashlib.sha256(adapters.canonical(data).encode()).hexdigest()
             report["cases"].append(dict(index=case, steps=len(commands), inputs=digest(commands),
                                         observations=digest(result["rows"]), renderer=result.get("renderer")))
@@ -166,6 +197,18 @@ async def explore(args, config, batches, site, url):
                               reduced_sha256=digest(reduced), proof_sha256=digest(proof))
                 if args.on_failure:
                     args.on_failure.mkdir(parents=True)
+                    if args.capture_failure and proof["failure"]["kind"] in ("range", "progress"):
+                        import failure_pixels
+                        capture = dict(proof=report["proof_sha256"])
+                        again = await trial(browser, url, reduced, contract, capture)
+                        if digest(again) == digest(proof) and "image" in capture:
+                            try:
+                                report["capture"] = failure_pixels.save_browser(
+                                    capture, proof["rows"][-1], args.on_failure)
+                            except (ValueError, OSError, ImportError) as exc:
+                                report["capture_error"] = str(exc)
+                        else:
+                            report["capture_error"] = "assertion changed during readback"
                     for key, value in (("report", report), ("inputs", commands), ("trace", result),
                                        ("reduced", reduced), ("reduced-trace", proof)):
                         (args.on_failure / (key + ".json")).write_text(adapters.canonical(value) + "\n")

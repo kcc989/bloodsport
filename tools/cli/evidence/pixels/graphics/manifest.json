@@ -1,0 +1,76 @@
+{
+  "format": "bloodsport.failure-pixels.1",
+  "size": [
+    640,
+    400
+  ],
+  "browser": {
+    "format": "bloodsport.failure-pixels.1",
+    "index": 0,
+    "phases_ms": {
+      "readback_png": 127.09999999962747,
+      "step": 1.2000000001862645
+    },
+    "png_sha256": "97f8b455da74f3e33f651c40246211a6e5a8a23f52cb3cf0a26c03451a837d06",
+    "proof": "b7727974a0c32cb83e5a34e1d4f8c8f8be54f71c076b73dc21b2296b7579e8e1",
+    "record_sha256": "e0176f2eb852226f6f3c39225eb6e585ceb0df57b606ed9f949ba6e1630c6550",
+    "rgba_sha256": "5d66bf320419a5eb3b846667c2d168c1051294f93ccf744639fb58d38853d9e6",
+    "tick": 1,
+    "version": "156.0.8078.79",
+    "renderer": "swiftshader",
+    "files": {
+      "LICENSE": "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021",
+      "SOURCE.txt": "4f2d3099d423c433dcbd5f5c60a11f2e788cd8d9b7b7b3f33828a12a34ab50f4",
+      "THIRD-PARTY-NOTICES.md": "2b8d303515da7ad3e5da10f58609a150a6c5589e6baef1c54d969ef27ad15f45",
+      "content.json": "03ff2c74270ccc4fe2afc1db92cf9794207ebc43802f717c2db5e9cbc4c728d3",
+      "controls.js": "89a2a4b9aa995dc94ee392b4de3d05694d94ba957f742df284443203c4c8e157",
+      "draw.wasm": "b1effe46a3b6f9044112191dbe8ec8e46a7caf7b8bf70b8f731c231e3f2c7856",
+      "geometry.wgsl.inc": "3a927d88de09e3fcb6652aa606f37624eaed7938d4f798443af058b1c9679f2c",
+      "index.html": "5f8d24a7be8ae01b8a4f4778db79c976eb83030d8182d4d65787c738c4c26634",
+      "triangle.js": "103c6b3bb40a96bcbf3808938443bbe0592af66bbc6edb0e7e077427b1d3ffd2"
+    }
+  },
+  "native": {
+    "renderer": "llvmpipe (LLVM 19.1.7, 256 bits)",
+    "adapter_type": "cpu",
+    "wgpu": "v29.0.1.1",
+    "files": {
+      "readback": "53e7c09cfc65da3a3e3bcd825c3a8d7a7bd536c72f5e58adf7fbc720ee8a90fe",
+      "libwgpu_native.so": "be0d8270dd9d78e1039eeb413ee21be8a89776a752e56d6b0f57eefbbc2d749c",
+      "geometry.wgsl.inc": "3a927d88de09e3fcb6652aa606f37624eaed7938d4f798443af058b1c9679f2c",
+      "triangle.h": "8e669a81ee8c851d16faf21ba5483aab773a3abaf99858c67f0028bdc5581cfa",
+      "capture.h": "1509f61a07c83b49f7809d1f2747e61467a891ae57b5343b83bad1e893e666db",
+      "compute_instance.h": "bfc55b1ee1499cf1ef4001667a0595916316164e2f5344b29b8434246bd120dd",
+      "failure.c": "bb687cb2103104d1b92b9c0388fb127a5ca738c7840a030cff200491ed2656cf"
+    },
+    "record_sha256": "e0176f2eb852226f6f3c39225eb6e585ceb0df57b606ed9f949ba6e1630c6550",
+    "phases_ns": {
+      "encode": 32888,
+      "submit_and_readback": 6636645
+    },
+    "rgba_sha256": "5d66bf320419a5eb3b846667c2d168c1051294f93ccf744639fb58d38853d9e6",
+    "build": "8cbaa953e40d3fe0fc099a3b868df49885c8774b1b1fc70b3460b01ca5a1fb2d",
+    "driver": "b6e1fe72bb9bc97035478c3ac7a21411539fba0e2b2083f89b66731ec698c7b2",
+    "tick": 1
+  },
+  "index": 0,
+  "tick": 1,
+  "inputs": "0ead1cca2b20f2acdfaa71e26dc59a7055ee346e8e6897a7913424c27ce6c085",
+  "exact": true,
+  "metrics": {
+    "included_pixels": 256000,
+    "masked_changes": 0,
+    "exact_changes": 0,
+    "max_channel_delta": 0,
+    "included_peak": 0,
+    "mean_max_delta": 0.0,
+    "edge_pixels": 0,
+    "interior_pixels": 0,
+    "edge_budget": 0,
+    "accepted_edges": 0,
+    "changed_pixels": 0,
+    "bounds": null,
+    "first_pixel": null
+  },
+  "analyze_ns": 14179612
+}

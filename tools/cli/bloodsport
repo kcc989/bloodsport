@@ -111,6 +111,7 @@ def main():
     repro.add_argument("--bundle", type=Path, required=True)
     repro.add_argument("--output", type=Path, required=True)
     repro.add_argument("--atol", type=float, default=0)
+    repro.add_argument("--pixels", type=Path, help="new directory for strict failure readback")
     repro.add_argument("--adapter", type=Path, help="explicit trusted native driver")
     explore = subs.add_parser("explore", help="exercise a controlled browser host twice per case")
     explore.add_argument("--project", type=Path, required=True)
@@ -120,6 +121,8 @@ def main():
     explore.add_argument("--cases", type=int, default=2)
     explore.add_argument("--steps", type=int, default=16)
     explore.add_argument("--shrink", type=int, default=4)
+    explore.add_argument("--profile-frames", type=int, default=0, help="time the first 1..128 input frames")
+    explore.add_argument("--capture-failure", action="store_true", help="read back the reduced assertion frame")
     explore.add_argument("--on-failure", type=Path)
     session = subs.add_parser("session", help="resume each line with application-registered content")
     session.add_argument("--project", type=Path, required=True)
@@ -222,7 +225,10 @@ def main():
     if args.command == "new":
         return projects.create(args.directory, args.template)
     if args.command == "describe" and not args.project:
-        print(json.dumps(dict(discovery=["api", "schema"], templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
+        print(json.dumps(dict(discovery=["api", "schema"], browser_protocol="bloodsport.browser.1",
+                              inspector_protocol="bloodsport.inspector.1",
+                              pixel_protocol="bloodsport.failure-pixels.1",
+                              profile_limit=128, templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
                               project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
                               players=sorted(path.stem for path in
                                              Path(__file__).with_name("players").glob("*.json")),
