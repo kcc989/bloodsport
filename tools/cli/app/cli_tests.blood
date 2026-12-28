@@ -129,11 +129,13 @@ test "Python keeps the forms that did not move" {
             "test --project /traced --scenario s --evidence e --on-failure f", "play --adapter a --suite s --scenario n",
             "seek --project /traced --objective o --output r --interactive", "diagnose --recorded a b --select s --inputs i --output o",
             "diagnose /traced /hosts --select s --inputs i --output o",
+            "audit --project /traced --output o --seed 1 --seed 2", "audit --project /traced --output o --backend web",
             "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
             "api --guide", "new app --kit k", "new app --template physics", "describe",
             "test --project /web", "test --isolated --project /web", "doctor --project /web", "seek --project /web --objective o --output r", "diagnose /hosts /hosts --select s --inputs i --output o", "bench --project /web", "run --project /web",
+            "audit --project /web --output o", "audit --project /traced --output o --runtime",
             "build --project /web --output o", "run --project /native --timeout-ms 500", "replay /tuned.json", "inspect /new.json --object o", "inspect /web --timeline",
         ] { assert route(line.split(" ")) == PYTHON }
     }
@@ -413,4 +415,51 @@ test "a comparison of builds keeps the order of repeated values" {
 
 test "Python and this program give a record the same hash" {
     assert canonical(fingerprint(RECORD_FORMAT)) == "{\"hi\":4014436358749770536,\"lo\":10360351880107130703}"
+}
+
+priv const AUDIT_TEXT: str = r#"{"name":"app","protocol":"bloodsport.headless.v2","entry":"app.main","trace_schema":{"id":"s","streams":{
+    "x":{"kind":"counter","type":"integer","per_tick":true},"e":{"kind":"event","type":"string"}}},
+    "audit":{"protocol":"bloodsport.audit.1","seed_field":"seed","inputs":{"wait":{"n":0},"go":{"n":1},"stop":{"n":2}},
+    "invariants":{"low":{"stream":"x","within":[0,5]}}}}"#
+
+test "an audit needs one typed value of a registered stream at each step" {
+    let terms = audit_registration(parse(AUDIT_TEXT)?)?
+    // Failure files hold this key. Read by Python from the same registration.
+    assert terms.key == "72e31fb99033d9131f82ed47e903884ad22a15751337c7be4119ba5ec204bf09"
+    for (from, to) in [
+        ("audit.1", "audit.2"), ("\"seed_field\":\"seed\"", "\"seed_field\":\"n\""), ("\"seed_field\":\"seed\"", "\"phases\":{\"step\":\"a\"}"),
+        ("\"wait\":", "\"a b\":"), ("\"within\":[0,5]", "\"within\":[5,0]"), ("\"within\":[0,5]", "\"values\":[\"1\"]"),
+        ("\"within\":[0,5]", "\"values\":[1,1]"), ("\"x\",\"within\":[0,5]", "\"e\",\"values\":[\"1\"]"), ("\"within\":[0,5]", "\"tick\":0,\"within\":[0,5]"),
+    ] {
+        let changed = parse(std.text.replace(AUDIT_TEXT, from, to))?
+        let code = try { let _ = audit_registration(changed)?; "" } catch { Problem { code, .. } => code.clone() }
+        assert code == "invalid_schema"
+    }
+}
+
+test "Python and this program choose the same inputs for a seed" {
+    // From sha256(["bloodsport.audit.1", seed, index]) modulo the number of names, read by Python.
+    let names: Vec<str> = ["go", "stop", "wait"]
+    assert seeded(names, 0, 6) == ["go", "wait", "stop", "stop", "go", "stop"]
+    assert seeded(names, 18446744073709551615, 6) == ["stop", "stop", "wait", "wait", "stop", "go"]
+}
+
+test "a reduction tries the parts of the inputs in order" {
+    let indices: Vec<u64> = [0, 1]
+    let seen: Vec<str> = []
+    while true {
+        seen.push("${indices[0]}${indices[1]}")
+        if !next_choice(mut indices, 4) { break }
+    }
+    assert seen == ["01", "02", "03", "12", "13", "23"]
+}
+
+test "an audit names the first changed step and its streams" {
+    let trace = parse(r#"{"ticks":[{"streams":[{"stream":"b","value":1},{"stream":"a","value":2}]},{"streams":[{"stream":"b","value":3},{"stream":"a","value":2}]}]}"#)?
+    let streams: Vec<str> = ["a", "b"]
+    let frames = array([word(std.enc.base64_str(bytes, .Standard)) for bytes in step_digests(trace, streams)?])
+    let saved = facts([("indices", parse("[2,5]")?), ("frames", frames)])
+    assert first_change(saved, trace, streams)?.is_empty()
+    let changed = parse(std.text.replace(trace.encode(), "3", "4"))?
+    assert canonical(facts(first_change(saved, changed, streams)?)) == r#"{"source_index":5,"streams":["b"],"tick":1}"#
 }

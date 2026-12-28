@@ -22,8 +22,11 @@ def create(root):
     package.write_text(manifest)
     (app / "package.native").write_text("".join(
         line for line in manifest.splitlines(True) if "common: Link" not in line))
+    # Only an exported function can call the exported marker, so the frame function is the export here.
+    (app / "exports.blood").unlink()
     source = app / "lib.blood"
-    source.write_text(source.read_text().replace("    let r =", "    mark(0)\n    let r =")
+    source.write_text(source.read_text().replace("pub fn frame(", '@export("draw_frame")\npub fn frame(')
+                      .replace("    let r =", "    mark(0)\n    let r =")
                       .replace("    gfx.submit(", "    mark(1)\n    mark(2)\n    let sent = gfx.submit(")
                       .replace("    })\n", "    })\n    mark(3)\n    sent\n"))
     web = root / "web/index.html"
@@ -37,6 +40,7 @@ def create(root):
     config = json.loads(path.read_bytes())
     config["audit"].update(phases={"step": "draw"}, subphases=[
         {"label": "radius", "kind": "work"}, {"label": "submit", "kind": "work"}])
+    config["isolated_sources"].remove("app/exports.blood")
     config["isolated_sources"].extend(["app/markers.c", "app/markers.blood", "app/package.native"])
     path.write_text(json.dumps(config, indent=2) + "\n")
 

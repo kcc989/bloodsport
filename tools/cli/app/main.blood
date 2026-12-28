@@ -198,6 +198,41 @@ priv enum Verb {
         @cli.Command(help: "Verify the folder of a saved run")
         replay: Option<str>,
     },
+    /// Check registered properties over seeded suites and reduce failures. Browser projects: Python
+    Audit {
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: str,
+        @cli.Command(help: "native or web", default: "native")
+        backend: str,
+        @cli.Command(help: "New folder for the results", value_name: "NEW")
+        output: str,
+        @cli.Command(help: "Reduce a repeatable supervised failure on one seed (Python)")
+        runtime: bool,
+        @cli.Command(help: "Runtime pair: 1..32 registered input names (Python)")
+        actions: Option<str>,
+        @cli.Command(help: "Runtime pair: check a prior reference receipt (Python)")
+        pin: Option<str>,
+        @cli.Command(help: "Runtime pair: minimum separation of all samples (Python)", allow_hyphen_values: true)
+        timing_ms: Option<i64>,
+        @cli.Command(help: "Apply --timing-ms to registered phases (Python)")
+        profile_phases: bool,
+        @cli.Command(help: "More runtime confirmations for each proof, 1..3 (Python)", allow_hyphen_values: true)
+        retries: Option<i64>,
+        @cli.Command(help: "Unsigned 64-bit number that selects the inputs, repeatable", allow_hyphen_values: true)
+        seed: Vec<str>,
+        @cli.Command(help: "Inputs in each suite, 1..32, by default 8", allow_hyphen_values: true)
+        steps: Option<i64>,
+        @cli.Command(help: "Most reductions for each failing seed, 0..64, by default 8", allow_hyphen_values: true)
+        budget: Option<i64>,
+        @cli.Command(help: "Limit for each application trial, 100..120000 ms")
+        timeout_ms: Option<u64>,
+        @cli.Command(help: "Trusted reference project with the same registration", value_name: "DIR")
+        against: Option<str>,
+        @cli.Command(help: "Require the same recorded failure")
+        replay: Option<str>,
+        @cli.Command(help: "Test a recorded failure on a changed project")
+        recheck: Option<str>,
+    },
     /// Build two projects, or read two records, and compare selected observations
     Diagnose {
         @cli.Command(positional: true, help: "Project directory, or a record with --recorded")
@@ -339,6 +374,7 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
         .Describe { project } => project.is_some(),
         .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
         .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } => true,
+        .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
         .Doctor { .. } | .Build { .. } | .Bench { .. } | .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
         .Inspect { trace, object, diff, component, generation, against, against_receipt, compare_frames, receipt, .. } => {
             let objects = object.is_some() || diff || component.is_some() || generation.is_some()
@@ -365,6 +401,7 @@ priv fn name(verb: Verb) -> str {
         .Scenario { .. } => "scenario",
         .Diagnose { .. } => "diagnose",
         .Seek { .. } => "seek",
+        .Audit { .. } => "audit",
         .Fuzz { .. } => "fuzz",
         .Session { .. } => "session",
         .Play { .. } => "play",
@@ -385,6 +422,7 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Fuzz { project, .. } => .Some(project.clone()),
         .Session { project, .. } => .Some(project.clone()),
         .Seek { project, .. } => .Some(project.clone()),
+        .Audit { project, .. } => .Some(project.clone()),
         .Api { .. } | .New { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. } | .Scenario { .. }
             | .Play { .. } | .Diagnose { .. } => .None,
     }
@@ -402,7 +440,7 @@ priv fn is_isolated(verb: Verb) -> bool {
         .Fuzz { isolated, .. } => isolated,
         .Seek { isolated, .. } => isolated,
         .Api { .. } | .New { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. }
-            | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } => false,
+            | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } => false,
     }
 }
 
@@ -427,6 +465,16 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
         .Fuzz { seed, cases, steps, timeout_ms, .. } => out.append_move([
             "--seed", seed.clone(), "--cases", "$cases", "--steps", "$steps", "--timeout-ms", "$timeout_ms",
         ]),
+        .Audit { backend, output, against, replay, recheck, seed, steps, budget, timeout_ms, .. } => {
+            if timeout_ms is .Some(limit) { out.append_move(["--timeout-ms", "$limit"]) }
+            out.append_move(["--backend", backend.clone(), "--output", "${absolute(output)?}.retry"])
+            add_path(mut out, "--against", against)?
+            add_path(mut out, "--replay", replay)?
+            add_path(mut out, "--recheck", recheck)?
+            for number in seed { out.append_move(["--seed", number.clone()]) }
+            if steps is .Some(number) { out.append_move(["--steps", "$number"]) }
+            if budget is .Some(number) { out.append_move(["--budget", "$number"]) }
+        },
         .Diagnose { baseline, candidate, recorded, select, tolerance, pixels, inputs, output } => {
             out.append_move([absolute(baseline)?, absolute(candidate)?])
             if recorded { out.push("--recorded") }
@@ -559,6 +607,21 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             })?
             .None
         },
+        .Audit { backend, output, actions, pin, timing_ms, profile_phases, retries, seed, steps, budget, timeout_ms, against, replay: saved, recheck, .. } => {
+            if backend != "native" && backend != "web" { fail misuse("use --backend native or --backend web") }
+            if count_true([against.is_some(), saved.is_some(), recheck.is_some()]) > 1 {
+                fail misuse("use one of --against, --replay and --recheck")
+            }
+            if actions.is_some() || pin.is_some() || timing_ms.is_some() || profile_phases || retries.is_some() {
+                fail misuse("--actions, --pin, --profile-phases, --timing-ms and --retries require --runtime")
+            }
+            if backend == "web" { fail misuse("web audits require a controlled host") }
+            audit(project ?? "", AuditOptions {
+                against: against.clone(), replay: saved.clone(), recheck: recheck.clone(), seeds: seed.clone(), steps, budget,
+                timeout_ms, output: output.clone(),
+            })?
+            .None
+        },
         .Diagnose { baseline, candidate, recorded, select, tolerance, pixels, inputs, output } => {
             if select.is_empty() { fail misuse("select one or more streams with --select") }
             if pixels || !tolerance.is_empty() {
@@ -623,7 +686,8 @@ priv fn run(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.
             stopped = why.signal
             let cli = "$root/tools/cli/bloodsport"
             saved = failure_report(command, project, why, cli, repeated(cli, options.command)?)
-            if why.message != "" && !why.printed { std.sys.Stdio.eprintln("bloodsport: ${why.message}") }
+            let speaker = if command == "audit" { "bloodsport audit" } else { "bloodsport" }
+            if why.message != "" && !why.printed { std.sys.Stdio.eprintln("$speaker: ${why.message}") }
         },
     }
     if options.diagnostics is .Some(path) { save_report(path, saved)? }

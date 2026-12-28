@@ -187,13 +187,18 @@ priv fn show_page(folder: str, trace: std.json.Value, suite: std.json.Value, che
         if is_regular(picture) { pictures.push((picture_name(i), word(file_digest(picture)?))) }
     }
     let page = timeline_page(trace, checks, [name.clone() for (name, _) in pictures], hidden)?
-    let rows = [facts([
-        ("tick", count(row.tick)), ("stream", word(row.stream)), ("rule", word(row.rule)),
-        ("expected", row.expected.clone()), ("actual", row.actual.clone()), ("pass", .Bool { value: row.pass }),
-    ]) for row in checks]
+    let rows = [finding_row(row) for row in checks]
     save_new("$folder/case.json", pretty(suite)?)?
     save_new("$folder/checks.json", pretty(facts([("assertions", array(rows)), ("screenshots_sha256", facts(pictures))]))?)?
     save_new("$folder/timeline.html", page)?
+}
+
+/// The saved form of a finding.
+priv fn finding_row(row: Finding) -> std.json.Value {
+    facts([
+        ("tick", count(row.tick)), ("stream", word(row.stream)), ("rule", word(row.rule)),
+        ("expected", row.expected.clone()), ("actual", row.actual.clone()), ("pass", .Bool { value: row.pass }),
+    ])
 }
 
 /// The name of a picture, with four or more digits.
