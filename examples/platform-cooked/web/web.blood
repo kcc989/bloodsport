@@ -6,6 +6,13 @@ pub extern service Files {
 
 @export("bs_local_load")
 pub fn load(manifest:[u8], mut out:[u32]) -> i32 needs { Files } {
+    let xyz = [0.0f32]
+    let indices = [0u32]
+    receive(manifest,mut out,mut xyz[0..0],mut indices[0..0])
+}
+
+@export("bs_local_preview")
+pub fn receive(manifest:[u8], mut out:[u32], mut xyz:[f32], mut indices:[u32]) -> i32 needs { Files } {
     let session = try { skin_stream.open(manifest)? } catch { _ => return -2 }
     let scratch = std.bytes.Bytes.zeroed(65536)
     let result = 1i32
@@ -23,7 +30,10 @@ pub fn load(manifest:[u8], mut out:[u32]) -> i32 needs { Files } {
         }
         if result != 1 { break }
     }
-    if result == 1 { result = session.decode(mut out) }
+    if result == 1 {
+        if xyz.len == 0 { result = session.decode(mut out) }
+        else { result = pose(session,mut out,mut xyz,mut indices) }
+    }
     session.close()
     result
 }

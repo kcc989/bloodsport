@@ -1,6 +1,6 @@
 Package {
     name:"stream_web"
-    deps:[Dep {name:"skin_stream"}, Dep {name:"platform"}]
+    deps:[Dep {name:"skin_stream"}, Dep {name:"platform"}, Dep {name:"gfx"}, Dep {name:"animation"}, Dep {name:"assets"}, Dep {name:"bloodshot"}]
     ffi:Ffi {
         symbols:["bs_local_*"]
         common:Link {ld_flags:["--allow-undefined"]}
