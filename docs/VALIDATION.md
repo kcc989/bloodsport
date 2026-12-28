@@ -9,7 +9,7 @@ publish a site or require a display.
 
 Start with the [default prerequisites](../README.md) and Linux x86-64.
 The verification environment used Debian 13, Blood 0.0.25, Clang and LLD
-19.1.7, SDL2 2.32.4 development files, Rust and Cargo 1.101.0, Node 24.22.3,
+19.1.7, SDL2 2.32.4 development files, Rust and Cargo 1.101.0, Node 24.22.3 with npm 11.19.1,
 Playwright 1.62.0, Pillow 13.0.0 and Chromium 156.0.8078.79 at
 `/usr/bin/chromium`. Install the Rust `wasm32-unknown-unknown` target.
 Extract [wgpu-native 29.0.1.1](../examples/draw/README.md#native-offscreen-check)
@@ -35,6 +35,8 @@ Each browser test uses a disposable local fixture.
 | --- | --- | --- |
 | Composition | `scripts/check.sh`, then `python3 scripts/check-independent.py` | Native courier loop in an eight-member workspace. All public packages typecheck together without extras, tools, examples or a global world. This does not establish independent distribution. |
 | Navigation and animation | `blood run nav_demo.main` and `blood run demo.main` after default checks | Detour obstacle route, Bloodshot poses, deformation and caller-owned draw records. No crowd simulation. |
+| Browser navigation | `examples/nav-web/run.sh` | Locked npm dependencies, local Recast bake and Detour WASM corner queries under Chromium. |
+| Combined scene | `examples/interactive-platform/build.sh`, `node examples/interactive-platform/test.mjs`, then `python3 examples/interactive-platform/check_web.py` | Rapier with keyboard, pause, resize, touch and WebGPU canvas checks. No physical controller or display. |
 | Replay | `python3 tools/cli/test_cli.py` and `python3 tools/cli/test_adapter.py` | Native record, restore, inspection and mismatch handling. |
 | Native graphics | `examples/draw/build.sh`, then `python3 tools/cli/test_capture.py` | wgpu-native offscreen readback and comparison on software Vulkan. No physical GPU timing or window presentation. |
 | Browser graphics | `python3 examples/draw/check_web.py` after draw build | WebGPU canvas pixel checks and pointer movement in Chromium. |

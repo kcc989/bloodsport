@@ -4,6 +4,7 @@ Workspace {
         "backends/audio-sdl",
         "backends/bloodshot-core",
         "backends/headless",
+        "backends/nav-web",
         "backends/platform-native",
         "backends/platform-web",
         "examples/animation",

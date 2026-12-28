@@ -15,7 +15,7 @@ include portable tests in `scripts/check.sh`.
 | Path | Role |
 | --- | --- |
 | packages/{animation,assets,audio,gfx,input,nav,physics,platform} | Public interfaces and typed services |
-| backends/{audio-sdl,bloodshot-core,headless,platform-native,platform-web} | Blood implementations and host glue |
+| backends/{audio-sdl,bloodshot-core,headless,nav-web,platform-native,platform-web} | Blood implementations and host glue |
 | backends/physics-rapier | Locked Rust implementation built separately |
 | extras/{action,clock,replay,world} | Opt-in helpers |
 | tools/{cli,cli/dispatch,inspector} | Headless runner and trace inspection |

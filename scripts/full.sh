@@ -15,10 +15,15 @@ BLOOD_SOURCE="$PWD/vendor/blood" examples/audio/run.sh
 python3 examples/audio/browser.py
 examples/draw/build.sh
 python3 tools/cli/test_capture.py
+python3 tools/cli/test_renderer.py
 python3 examples/draw/check_web.py
 examples/mesh/build.sh
 python3 examples/mesh/check_web.py
 python3 scripts/check-platform.py
+examples/nav-web/run.sh
 examples/physics/verify.sh --web
 python3 examples/physics/browser_test.py
+CARGO_TARGET_DIR="$PWD/backends/physics-rapier/target" examples/interactive-platform/build.sh
+node examples/interactive-platform/test.mjs
+python3 examples/interactive-platform/check_web.py
 SDL_AUDIODRIVER=dummy "$BLOOD" test
