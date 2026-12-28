@@ -1,0 +1,49 @@
+namespace platform_native
+
+pub extern service Host {
+    fn now_ns() -> u64 = "bs_window_now_ns"
+    fn open(width: i32, height: i32) -> u32 = "bs_window_open"
+    fn poll(id: u32, mut words: [i32]) -> u64 = "bs_window_poll"
+    fn close(id: u32) = "bs_window_close"
+    fn title(id: u32, bytes: [u8]) -> u32 = "bs_window_title"
+}
+
+pub fn capabilities() -> platform.Capabilities {
+    platform.Capabilities { window: true, keyboard: true, pointer: true }
+}
+
+pub struct Handle {
+    priv id: u32
+}
+
+pub fn open(window: platform.Window) -> Option<Handle> needs { Host } {
+    let id = Host.open(window.width, window.height)
+    if id == 0u32 { return .None }
+    .Some { value: Handle { id: id } }
+}
+
+pub fn close(move handle: Handle) needs { Host } {
+    Host.close(handle.id)
+}
+
+pub fn poll(handle: Handle) -> Option<input.Event> needs { Host } {
+    let words: [i32; 3] = [0, 0, 0]
+    let stamp = Host.poll(handle.id, mut words)
+    if stamp == 0u64 { return .None }
+    let kind: input.Kind = match words[0] {
+        1 => .Down
+        2 => .Up
+        3 => .Motion
+        4 => .Blur
+        5 => .Focus
+        6 => .Resize
+        _ => .Close
+    }
+    .Some { value: input.Event { kind: kind, a: words[1], b: words[2], t_ns: stamp - 1u64 } }
+}
+
+pub fn set_title(handle: Handle, title: str) -> bool needs { Host } {
+    let bytes = std.bytes.Bytes.with_capacity(title.len)
+    bytes.push_str(title)
+    Host.title(handle.id, bytes.view_of()) == 1u32
+}

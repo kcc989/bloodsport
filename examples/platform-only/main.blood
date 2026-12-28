@@ -1,0 +1,39 @@
+namespace platform_only
+
+priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs { std.sys.Clock, platform_native.Host } {
+    let button = input.Button { code: 44 }
+    let clock = platform.Clock {}
+    if !platform_native.set_title(handle, "Space up") { window.closed = true }
+    while !window.closed {
+        input.reset_edges(mut button)
+        while platform_native.poll(handle) is .Some(event) {
+            input.sample(mut button, event)
+            if event.kind is .Close || (event.kind is .Down && event.a == 41) {
+                window.closed = true
+            }
+            if event.kind is .Resize { window.width = event.a; window.height = event.b }
+            if event.kind is .Focus { window.focused = true }
+            if event.kind is .Blur { window.focused = false }
+        }
+        if !platform.advance(mut clock, platform_native.Host.now_ns()) { window.closed = true }
+        if button.presses + button.releases > 0u64 {
+            if !platform_native.set_title(handle, if button.held { "Space down" } else { "Space up" }) {
+                window.closed = true
+            }
+        }
+        std.sys.Clock.sleep(std.time.nanos(8_000_000u64))
+    }
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    provide { platform_native.Host } {
+        let window = platform.Window { width: 480, height: 300 }
+        if platform_native.open(window) is .Some(handle) {
+            run(handle, mut window)
+            platform_native.close(move handle)
+            std.sys.Stdio.write_out("Closed at ${window.width}x${window.height}\n")?
+        } else {
+            std.sys.Stdio.write_out("Window unavailable\n")?
+        }
+    }
+}

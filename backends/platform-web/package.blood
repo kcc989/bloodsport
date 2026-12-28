@@ -1,0 +1,9 @@
+Package {
+    name: "platform_web"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "platform" }
+        Dep { name: "input" }
+    ]
+    ffi: Ffi { symbols: ["bs_web_*"] }
+}

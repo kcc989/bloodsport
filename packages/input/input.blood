@@ -1,0 +1,36 @@
+namespace input
+
+@derive(Copy, Eq)
+pub enum Kind { Down, Up, Motion, Blur, Focus, Resize, Close }
+
+@derive(Copy)
+pub struct Event {
+    kind: Kind
+    a: i32 = 0
+    b: i32 = 0
+    t_ns: u64
+}
+
+/// One caller-selected physical key. Edge counters reset only at an application boundary.
+@derive(Copy)
+pub struct Button {
+    code: i32
+    held: bool = false
+    presses: u64 = 0u64
+    releases: u64 = 0u64
+}
+
+pub fn sample(mut button: Button, event: Event) {
+    if event.kind is .Blur || (event.kind is .Up && event.a == button.code) {
+        if button.held { button.releases += 1u64 }
+        button.held = false
+    } else if event.kind is .Down && event.a == button.code && !button.held {
+        button.held = true
+        button.presses += 1u64
+    }
+}
+
+pub fn reset_edges(mut button: Button) {
+    button.presses = 0u64
+    button.releases = 0u64
+}

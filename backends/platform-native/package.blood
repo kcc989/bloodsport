@@ -1,0 +1,13 @@
+Package {
+    name: "platform_native"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "platform" }
+        Dep { name: "input" }
+    ]
+    ffi: Ffi {
+        symbols: ["bs_window_*"]
+        linux: Link { c_sources: ["window.c"], libs: ["SDL2"] }
+        macos: Link { c_sources: ["window.c"], libs: ["SDL2"] }
+    }
+}

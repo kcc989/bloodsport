@@ -1,0 +1,36 @@
+namespace platform_web
+
+pub fn capabilities() -> platform.Capabilities {
+    platform.Capabilities { window: true, keyboard: true, pointer: true }
+}
+
+/// Browser bridge, one DOM transition per invocation. Return bits held/pressed/released.
+/// The caller keeps its own state and passes the previous held bit, never the edge bits.
+@export("bs_web_button")
+pub fn button(code: i32, held: i32, kind: i32, key: i32, t_ns: u64) -> i32 {
+    let transition: input.Kind = match kind {
+        1 => .Down
+        2 => .Up
+        4 => .Blur
+        _ => return -1
+    }
+    let state = input.Button { code: code, held: held != 0 }
+    input.sample(mut state, input.Event { kind: transition, a: key, t_ns: t_ns })
+    if state.presses > 0u64 { return 3 }
+    if state.releases > 0u64 { return 4 }
+    if state.held { 1 } else { 0 }
+}
+
+test "browser sends every transition through shared input" {
+    assert button(44, 0, 1, 44, 0u64) == 3
+    assert button(44, 1, 1, 44, 0u64) == 1
+    assert button(44, 1, 2, 42, 0u64) == 1
+    assert button(44, 1, 4, 0, 0u64) == 4
+    assert button(44, 0, 9, 0, 0u64) == -1
+}
+
+test "browser reports unsupported host services" {
+    assert platform.support(capabilities(), .Keyboard) is .Available
+    assert platform.support(capabilities(), .Filesystem) is .Unsupported
+    assert platform.support(capabilities(), .Capture) is .Unsupported
+}
