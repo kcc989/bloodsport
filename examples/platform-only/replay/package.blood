@@ -1,0 +1,10 @@
+Package {
+    name: "input_playback"
+    entry: "input_playback.main"
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "input" }
+        Dep { name: "headless" }
+        Dep { name: "platform" }
+    ]
+}

@@ -8,6 +8,7 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs {
     let toggle_f = input.Button { code: 9 }
     let toggle_h = input.Button { code: 11 }
     let clock = platform.Clock {}
+    let pacer = platform.pacer(std.sys.Clock.now(), 120)
     if !platform_native.set_title(handle, "Space up") { window.closed = true }
     while !window.closed {
         let was_full = full
@@ -58,7 +59,9 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window) needs {
                 window.closed = true
             }
         }
-        std.sys.Clock.sleep(std.time.nanos(8_000_000u64))
+        if platform.pace(mut pacer, std.sys.Clock.now()) is .Some(deadline) {
+            std.sys.Clock.sleep(std.time.nanos(deadline.wait_ns))
+        } else { window.closed = true }
     }
 }
 

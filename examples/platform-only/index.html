@@ -6,6 +6,7 @@
 <style>
   body { max-width: 42rem; margin: 8vh auto; padding: 1rem; background: #101725; color: #f5f7fb; font: 18px system-ui }
   canvas { touch-action: none; width: 100%; height: 12rem; border-radius: .5rem; outline-color: #97fdd4 }
+  button { margin-top:1rem; padding:.6rem 1rem; border:0; border-radius:.4rem; background:#97fdd4; color:#101725; font:inherit; cursor:pointer }
   output { display: block; margin-top: 1rem; font: 16px monospace }
 </style>
 <h1>Input probe</h1>
@@ -13,6 +14,7 @@
 <canvas tabindex="0" aria-label="Space key state"></canvas>
 <p id="status"></p>
 <output>Loading Blood WASM…</output>
+<button id="record" hidden>Record input</button> <span id="note"></span>
 <script type="module">
 import { attach, Kind } from "./host.js";
 const canvas = document.querySelector("canvas");
@@ -20,7 +22,45 @@ const context = canvas.getContext("2d");
 const output = document.querySelector("output");
 const { instance } = await WebAssembly.instantiateStreaming(fetch("./button.wasm"));
 const queue = [];
-const detach = attach(canvas, event => queue.push(event));
+const app = instance.exports;
+const record = document.querySelector("#record");
+const note = document.querySelector("#note");
+const capacity = 16 + 32 * 65536;
+let ptr = 0, used = 0, origin = 0n;
+function finish(message) {
+  if (!ptr) return;
+  const data = new Blob([new Uint8Array(app.memory.buffer, ptr, used)], {type:"application/octet-stream"});
+  app.blood_free(ptr, capacity);
+  ptr = 0;
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(data);
+  link.download = "input.bsir";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  record.textContent = "Record input";
+  note.textContent = message + " · " + ((used - 16) / 32) + " events";
+}
+if (app.bs_web_record_version?.() === 65536) {
+  record.hidden = false;
+  record.onclick = () => {
+    if (ptr) { finish("Saved"); return; }
+    ptr = app.blood_alloc(capacity, 8) >>> 0;
+    if (!ptr) { note.textContent = "Allocation failed"; return; }
+    used = app.bs_web_record_begin(ptr, capacity);
+    origin = BigInt(Math.round(performance.now() * 1e6));
+    record.textContent = "Save recording";
+    note.textContent = "Recording canvas input locally";
+    canvas.focus();
+  };
+}
+const detach = attach(canvas, event => {
+  queue.push(event);
+  if (!ptr) return;
+  const {kind, a, b, device, t_ns} = event;
+  const size = app.bs_web_record_append(ptr, capacity, 1, kind, a, b, BigInt(device), t_ns - origin);
+  if (size > 0) used = size;
+  else finish(size === -2 ? "Capacity reached" : "Invalid event");
+});
 const status = document.querySelector("#status");
 let active = false, relative = 0, taps = 0, locked = false, last = 0n, next = 0;
 function control(event) {
@@ -67,6 +107,8 @@ function frame() {
   else {
     canvas.removeEventListener("keydown", control);
     detach();
+    finish("Stopped");
+    record.disabled = true;
   }
 }
 requestAnimationFrame(frame);
