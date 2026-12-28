@@ -8,18 +8,36 @@
     "properties":{"green":{"type":"boolean"},"elapsed_ms":{"type":"integer","minimum":0,"maximum":1000}}
   },
   "trace_schema": {
-    "id":"rail.observations.v1",
+    "id":"rail.observations.v2",
     "streams":{
       "train.block":{"kind":"counter","type":"integer","per_tick":true},
       "signal.waits":{"kind":"counter","type":"integer","per_tick":true},
       "clock.dropped":{"kind":"counter","type":"integer","per_tick":true},
       "train.returning":{"kind":"event","type":"boolean","per_tick":true},
+      "controls.legal":{"kind":"event","type":"array","per_tick":true},
       "display.pixels":{"kind":"event","type":"array","per_tick":true}
     }
   },
   "indexed_frame":{
     "stream":"display.pixels","size":[108,54],"scale":6,
     "palette":["11162d","1c2a49","3e416d","796697","e8c6ac","fdf0ce","ee6d4b","4beab0","ff475d","ffce65","dc916b"]
+  },
+  "search":{
+    "protocol":"bloodsport.search.1",
+    "initial":["creep","approach"],
+    "legal":"controls.legal",
+    "observe":["train.block","train.returning","signal.waits"],
+    "actions":{
+      "creep":{"elapsed_ms":100,"green":false},
+      "approach":{"elapsed_ms":300,"green":false},
+      "hold":{"elapsed_ms":100,"green":false},
+      "clear":{"elapsed_ms":100,"green":true},
+      "cruise":{"elapsed_ms":300,"green":true}
+    },
+    "objectives":{
+      "turnaround":[{"stream":"train.returning","values":[true]},{"stream":"signal.waits","values":[1]}],
+      "signal":[{"stream":"train.block","values":[5]}]
+    }
   },
   "scenarios":{
     "crossing":{

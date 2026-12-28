@@ -40,6 +40,8 @@ def write(folder, trace, case, checks, image_stream=None):
             images[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
             html.append(f'<img src="{path.name}" alt="View after input {i}">')
         html.append(f"<h2>{i} · {escape(canonical(trace['inputs'][i]))}</h2>")
+        if "legal" in tick:
+            html.append(f"<p>Next legal actions · <code>{escape(canonical(tick['legal']))}</code></p>")
         for obs in tick["streams"]:
             if obs["stream"] == image_stream:
                 continue
