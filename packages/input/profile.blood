@@ -1,0 +1,74 @@
+namespace input
+
+/// BSIP 1.0 keyboard row. Zero in the secondary column means no chord.
+/// Device IDs and pressed state are deliberately absent.
+@derive(Copy)
+pub struct KeyRow {
+    action: u32
+    context: u32 = 0
+    primary: i32
+    secondary: i32 = 0
+}
+
+pub fn key_mapping(row: KeyRow) -> Option<Binding> {
+    if row.primary < 1 || row.primary > 511 || row.secondary < 0 ||
+       row.secondary > 511 || row.primary == row.secondary { return .None }
+    let binding = key_binding(row.action,row.primary)
+    binding.context = row.context
+    if row.secondary != 0 { binding.second = .Some { value:.Key { code:row.secondary } } }
+    .Some(binding)
+}
+
+/// Encode 1..64 rows to an exact-size output. Failure leaves output unchanged.
+pub fn save_keys(rows:[KeyRow],mut data:[u8]) -> bool {
+    if rows.len() == 0 || rows.len() > 64 || data.len() != 8 + rows.len()*16 { return false }
+    for i in 0..rows.len() {
+        if key_mapping(rows[i]) is .None { return false }
+    }
+    std.bytes.store_u32_le_slice(mut data,0,0x50495342u32)
+    std.bytes.store_u32_le_slice(mut data,4,65536u32)
+    for i in 0..rows.len() {
+        let p = 8u64 + i*16
+        std.bytes.store_u32_le_slice(mut data,p,rows[i].action)
+        std.bytes.store_u32_le_slice(mut data,p+4,rows[i].context)
+        std.bytes.store_u32_le_slice(mut data,p+8,rows[i].primary.to_u32())
+        std.bytes.store_u32_le_slice(mut data,p+12,rows[i].secondary.to_u32())
+    }
+    true
+}
+
+priv fn read_row(data:[u8],p:u64) -> KeyRow {
+    KeyRow { action:std.bytes.load_u32_le(data,p),context:std.bytes.load_u32_le(data,p+4),
+        primary:std.bytes.load_i32_le(data,p+8),secondary:std.bytes.load_i32_le(data,p+12) }
+}
+
+/// Require exactly the requested number of bindings. Validate before committing.
+pub fn load_keys(data:[u8],mut rows:[KeyRow]) -> bool {
+    if rows.len() == 0 || rows.len() > 64 || data.len() != 8 + rows.len()*16 ||
+        std.bytes.load_u32_le(data,0) != 0x50495342u32 ||
+        std.bytes.load_u32_le(data,4) != 65536u32 { return false }
+    for i in 0..rows.len() {
+        if key_mapping(read_row(data,8u64+i*16)) is .None { return false }
+    }
+    for i in 0..rows.len() { rows[i] = read_row(data,8u64+i*16) }
+    true
+}
+
+test "keyboard profiles reject malformed chords atomically" {
+    let rows = [KeyRow {action:3,primary:44},KeyRow {action:2,context:5,primary:13,secondary:14}]
+    let data:[u8;40] = [0;40]
+    assert save_keys(rows,mut data)
+    rows[0].primary = 9
+    data[36] = 13
+    assert !load_keys(data,mut rows) && rows[0].primary == 9
+    data[36] = 14
+    assert !load_keys(data[0..39],mut rows)
+    assert load_keys(data,mut rows) && rows[0].primary == 44
+    if key_mapping(rows[1]) is .Some(b) {
+        assert b.context == 5 && b.second is .Some(_) && !b.first_down
+    } else { assert false }
+    rows[1].primary = 512
+    assert !save_keys(rows,mut data) && data[32] == 13
+    data[6] = 2
+    assert !load_keys(data,mut rows)
+}

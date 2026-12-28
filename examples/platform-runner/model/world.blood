@@ -1,0 +1,55 @@
+namespace runner
+
+/// This app accepts two specific actions, one single key and one chord.
+priv fn supported(code:i32) -> bool { (code >= 4 && code <= 29) || code == 44 }
+
+pub fn save(mut data:[u8],key:i32,a:i32,b:i32) -> bool {
+    if !supported(key) || !supported(a) || !supported(b) { return false }
+    let rows = [input.KeyRow {action:1,primary:key},input.KeyRow {action:2,primary:a,secondary:b}]
+    input.save_keys(rows,mut data)
+}
+
+pub fn read(data:[u8],mut keys:[i32]) -> bool {
+    let rows = [input.KeyRow {action:0,primary:0};2]
+    if keys.len()!=3 || !input.load_keys(data,mut rows) || rows[0].action!=1 ||
+        rows[1].action!=2 || rows[0].context!=0 || rows[1].context!=0 ||
+        rows[0].secondary!=0 || !supported(rows[0].primary) ||
+        !supported(rows[1].primary) || !supported(rows[1].secondary) { return false }
+    keys[0] = rows[0].primary
+    keys[1] = rows[1].primary
+    keys[2] = rows[1].secondary
+    true
+}
+
+pub fn begin(mut data:[u8]) -> bool { input.begin_recording(mut data) }
+
+/// Ignore pointer motion and resize for this keyboard-only recording.
+pub fn append(mut data:[u8],source:u32,kind:i32,key:i32,time:u64) -> u32 {
+    let .Some(event) = input.decode(kind,key,0,0u64,time) else { return 0 }
+    input.record(mut data,source,event).to_u32()
+}
+
+/// The score is the number of action edges, independent of frame cadence.
+pub fn score(profile:[u8],data:[u8],source:u32) -> i32 {
+    let keys:[i32;3] = [0;3]
+    if !read(profile,mut keys) || data.len()>16400 || source<1 || source>2 { return -1 }
+    let bindings = [input.key_binding(1,keys[0]),input.key_chord(2,keys[1],keys[2])]
+    let .Some(result) = input.replay_action(data,source,0xffffffffffffffffu64,source,0,mut bindings)
+        else { return -1 }
+    result.action.presses.to_i32()
+}
+
+test "interleaved worlds never complete another world's chord or carry a key across blur" {
+    let profile:[u8;40] = [0;40]
+    let data:[u8;208] = [0;208]
+    assert save(mut profile,4,5,6) && begin(mut data)
+    assert append(mut data,2,1,5,0u64)==48
+    assert append(mut data,1,1,6,0u64)==80
+    assert append(mut data,2,4,0,1u64)==112
+    assert append(mut data,2,1,6,2u64)==144
+    assert score(profile,data[0..144],2)==0
+    assert append(mut data,1,1,4,3u64)==176
+    assert append(mut data,2,1,5,4u64)==208
+    assert score(profile,data,1)==1 && score(profile,data,2)==1
+    assert !save(mut profile,41,5,6)
+}
