@@ -2,7 +2,7 @@ Package {
     name: "bloodsport.nav"
     caps: []
     ffi: .Some { value: Ffi {
-        symbols: ["bs_detour_heights","bs_detour_window","bs_detour_areas","bs_detour_carry","bs_detour_selective","bs_detour_retarget","bs_detour_journey","bs_detour_passage","bs_detour_ack","bs_detour_plan","bs_detour_follow","bs_detour_forget","bs_detour_slide","bs_detour_debug", "bs_detour_detail", "bs_detour_surfaces", "bs_detour_path", "bs_detour_create", "bs_detour_destroy", "bs_detour_search", "bs_detour_snapshot", "bs_detour_restore", "bs_detour_obstacles", "bs_detour_limited", "bs_detour_bake", "bs_detour_rasterized", "bs_detour_tiles", "bs_detour_marked", "bs_detour_avoid"]
+        symbols: ["bs_detour_keep_heights","bs_detour_heights","bs_detour_window","bs_detour_areas","bs_detour_carry","bs_detour_selective","bs_detour_retarget","bs_detour_journey","bs_detour_passage","bs_detour_ack","bs_detour_plan","bs_detour_follow","bs_detour_forget","bs_detour_slide","bs_detour_debug", "bs_detour_detail", "bs_detour_surfaces", "bs_detour_path", "bs_detour_create", "bs_detour_destroy", "bs_detour_search", "bs_detour_snapshot", "bs_detour_restore", "bs_detour_obstacles", "bs_detour_limited", "bs_detour_bake", "bs_detour_rasterized", "bs_detour_tiles", "bs_detour_marked", "bs_detour_avoid"]
         linux: Link { lib_dirs: ["lib"], libs: ["bs_detour", "stdc++", "m"] }
     } }
 }

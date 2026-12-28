@@ -357,6 +357,10 @@ export function navigationHost(memory) {
 
   return {
     adopt,
+    // After adoption the host owns cleanup, including a failed portal check.
+    discardCandidate(mesh) {
+      if (!adopted.has(mesh)) mesh.destroy();
+    },
     replaceSelective(key,mesh,cache) {
       const old=meshes.get(key);
       if (!old || old.closed?.size) return 0;

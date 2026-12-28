@@ -178,3 +178,29 @@ test "height patch rejects incompatible seams and retires corridors only on comm
         assert same.rasterized()==0 && same.close()
     }
 }
+
+test "selective height claims expire after one generation and reject linked recipes" {
+    provide { Detour } {
+        let xyz:Vec<f32>=[0.0,0.0,0.0, 0.0,0.0,8.0, 16.0,0.0,8.0, 16.0,0.0,0.0]
+        let links:Vec<Link>=[]
+        let tags=Vec.filled(2,Surface {area:1,flags:1})
+        let .Some(mesh)=bake_surfaces(Bake {},xyz,[0,1,2,0,2,3],links,tags) else {assert false; return}
+        let .Some(bytes)=mesh.snapshot() else {assert false; return}
+        let a=Position {x:2.0,y:0.125,z:4.0}
+        let b=Position {x:14.0,y:0.125,z:4.0}
+        let link=Link {entry:Position {x:6.0,y:0.125,z:4.0},exit:Position {x:10.0,y:0.125,z:4.0},id:4}
+        let .Some(other)=bake_surfaces(Bake {},xyz,[0,1,2,0,2,3],[link],tags) else {assert false; return}
+        let .Some(linked)=other.snapshot() else {assert false; return}
+        assert other.close()
+        let costs:Vec<f32>=[]
+        let .Some(route)=mesh.plan(Filter {},a,b,costs) else {assert false; return}
+        let .Some(skipped)=mesh.plan(Filter {},a,b,costs) else {assert false; return}
+        assert mesh.replace_heights_selective(linked,64) is .None
+        let .Some(next)=mesh.replace_heights_selective(bytes,0) else {assert false; return}
+        let .Some(fresh)=next.carry(route) else {assert false; return}
+        assert next.carry(route) is .None && !route.close()
+        let .Some(last)=next.replace_heights_selective(bytes,0) else {assert false; return}
+        assert last.carry(skipped) is .None && last.carry(route) is .None
+        assert last.carry(fresh) is .Some(_) && last.close()
+    }
+}

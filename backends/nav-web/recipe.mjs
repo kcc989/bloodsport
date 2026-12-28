@@ -14,12 +14,20 @@ export function recipeCache() {
   const state = { prefix: null, tiles: new Map(), rasterized: 0 };
   let lineage = new WeakMap();
   let live = null;
+  function remember(mesh,tiles) {
+    lineage.set(mesh,new Map([...tiles].map(([k,v]) => [k,v.token])));
+  }
+  function shared(previous,next) {
+    const a=lineage.get(previous), b=lineage.get(next);
+    if (!a || !b) return [];
+    return [...a.keys()].filter(k => a.get(k) === b.get(k)).map(k => k.split(",").map(Number));
+  }
   return Object.freeze({
     bake(bytes, budget = 64) {
       const mesh = bake(bytes, state, budget);
       live = null;
       // Keep provenance without retaining previous generations of tile data.
-      lineage.set(mesh,new Map([...state.tiles].map(([k,v]) => [k,v.token])));
+      remember(mesh,state.tiles);
       return mesh;
     },
     // Build against a scratch cache. Publish bytes and mesh together.
@@ -50,23 +58,26 @@ export function recipeCache() {
     },
     // First call starts a fully resident series. Subsequent calls require
     // the exact published handle. Never mix a partial stream into this cache.
-    heights(host,key,bytes,budget) {
+    heights(host,key,bytes,budget,selective=false) {
+      requireValid(typeof selective==="boolean");
       if (live ? !live.heights || live.host!==host || live.key!==key : key!==0 || state.prefix) return 0;
       const candidate={...state};
       const mesh=bake(bytes,candidate,budget,null,true);
       let fresh;
-      try { fresh=key ? host.replace(key,mesh) : host.adopt(mesh); }
-      finally { if (!fresh) mesh.destroy(); }
+      try {
+        remember(mesh,candidate.tiles);
+        if (!key) fresh=host.adopt(mesh);
+        else if (selective) fresh=host.replaceSelective(key,mesh,{shared});
+        else fresh=host.replace(key,mesh);
+      } finally {
+        if (!fresh) host.discardCandidate(mesh);
+      }
       if (!fresh) return 0;
       Object.assign(state,candidate);
       live={host,key:fresh,heights:true};
       return fresh;
     },
-    shared(previous,next) {
-      const a=lineage.get(previous), b=lineage.get(next);
-      if (!a || !b) return [];
-      return [...a.keys()].filter(k => a.get(k) === b.get(k)).map(k => k.split(",").map(Number));
-    },
+    shared,
     stats() {
       let bytes = state.prefix?.length ?? 0;
       for (const tile of state.tiles.values()) bytes += tile.data?.length ?? 0;
