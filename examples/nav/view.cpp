@@ -1,4 +1,4 @@
-// Minimal SDL2 consumer of native Blood line lists. No Detour includes.
+// Minimal SDL2 consumer of native Blood line lists.
 #include <SDL2/SDL.h>
 #include <algorithm>
 #include <array>

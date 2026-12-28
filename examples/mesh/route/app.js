@@ -7,8 +7,8 @@ let current, generation = 0, stopped = false, progress = 0.25, orbit = 0, debug 
 const read = async path => (await fetch(path)).arrayBuffer();
 
 async function main() {
-  const [instance,glb,route,code] = await Promise.all([
-    WebAssembly.instantiateStreaming(fetch("map.wasm")),read("cube.glb"),read("path.bin"),
+  const [instance,glb,code] = await Promise.all([
+    WebAssembly.instantiateStreaming(fetch("map.wasm")),read("cube.glb"),
     fetch("list.wgsl").then(r=>r.text()),
   ]);
   const app = instance.instance.exports;
@@ -20,12 +20,13 @@ async function main() {
     blocks.push([p,n]);
     return p;
   }
-  const input=alloc(glb.byteLength), path=alloc(route.byteLength), positions=alloc(360);
+  const input=alloc(glb.byteLength), path=alloc(256), positions=alloc(360);
   const indices=alloc(240), colors=alloc(112), pass=alloc(96), draws=alloc(82*64), lines=alloc(768);
   const f32 = (p,n)=>new Float32Array(app.memory.buffer,p,n);
   const u32 = (p,n)=>new Uint32Array(app.memory.buffer,p,n);
   new Uint8Array(app.memory.buffer,input,glb.byteLength).set(new Uint8Array(glb));
-  new Uint8Array(app.memory.buffer,path,route.byteLength).set(new Uint8Array(route));
+  const length=app.map_path(path,64);
+  if (!length) throw Error("No path");
   if (!app.map_setup(input,glb.byteLength,positions,90,indices,60,colors,7)) throw Error("Mesh import");
   const format = navigator.gpu.getPreferredCanvasFormat();
   function close() {
@@ -112,10 +113,10 @@ async function main() {
           context.configure({device,format});
           Object.assign(state,{w,h});
         }
-        const n=app.map_frame(path,route.byteLength/4,pass,1,draws,82,lines,192,w,h,progress,orbit,debug);
+        const n=app.map_frame(path,length,pass,1,draws,82,lines,192,w,h,progress,orbit,debug);
         if (!n) throw Error("Rejected frame");
         if (debug && !state.uploaded) {
-          meshes[2].update(f32(lines,6*(route.byteLength/8-1)));
+          meshes[2].update(f32(lines,6*(length/2-1)));
           state.uploaded=true;
         }
         const enc=device.createCommandEncoder();

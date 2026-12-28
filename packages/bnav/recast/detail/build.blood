@@ -1,0 +1,271 @@
+// Modified port of RecastMeshDetail.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+priv const DETAIL_MAX_VERTS: u64 = 127
+priv const DETAIL_MAX_TRIS: u64 = 255
+priv const DETAIL_EDGE_SAMPLES: u64 = 32
+
+// Where the detail data of one polygon starts. The corners of the polygon come
+// first in its local vertex numbers and are not stored again.
+@derive(Copy)
+priv struct DetailPart {
+    vert_base: u64
+    tri_base: u64
+    tri_count: u64
+}
+
+// Each triangle holds three local vertex numbers and its edge flags. Bits 0, 2
+// and 4 mark an edge on the polygon boundary.
+priv struct DetailMesh {
+    verts: Vec<Pos> = []
+    tris: Vec<[u8; 4]> = []
+    parts: Vec<DetailPart> = []
+    low: f32 = std.f32.MAX
+    high: f32 = -3.4028235e38
+}
+
+@derive(Copy)
+priv struct DetailSample {
+    x: i32
+    z: i32
+    y: i32
+    used: bool = false
+}
+
+priv struct DetailScratch {
+    patch: HeightPatch = HeightPatch {}
+    queue: Vec<PatchSeed> = []
+    points: Vec<Pos> = []
+    hull: Vec<u64> = []
+    tris: Vec<[u64; 3]> = []
+    edges: Vec<DetailEdge> = []
+    samples: Vec<DetailSample> = []
+    line: Vec<Pos> = []
+    keep: Vec<u64> = []
+}
+
+// Squared distance to a segment in three dimensions.
+priv fn space_distance(p: Pos, a: Pos, b: Pos) -> f32 {
+    let ab = b.sub(a)
+    let d = ab.dot(ab)
+    let t = ab.dot(p.sub(a))
+    if d > 0.0 { t /= d }
+    if t < 0.0 { t = 0.0 } else if t > 1.0 { t = 1.0 }
+    let diff = a.add(ab.scale(t)).sub(p)
+    diff.dot(diff)
+}
+
+// Squared distance to a segment in XZ. The parameter is exact at both ends.
+priv fn flat_segment_distance(p: Pos, a: Pos, b: Pos) -> f32 {
+    let ab = b.sub(a)
+    let d = dot_xz(ab, ab)
+    let t = dot_xz(ab, p.sub(a))
+    if d > 0.0 { t /= d }
+    if t < 0.0 { t = 0.0 } else if t > 1.0 { t = 1.0 }
+    let diff = a.add(ab.scale(t)).sub(p)
+    dot_xz(diff, diff)
+}
+
+// The vertical distance to the triangles that cover a point in XZ.
+priv fn surface_error(p: Pos, points: [Pos], tris: [[u64; 3]]) -> Option<f32> {
+    let best = std.f32.MAX
+    for t in tris {
+        let a = points[t[0]]
+        let v0 = points[t[2]].sub(a)
+        let v1 = points[t[1]].sub(a)
+        let v2 = p.sub(a)
+        let d00 = dot_xz(v0, v0)
+        let d01 = dot_xz(v0, v1)
+        let d02 = dot_xz(v0, v2)
+        let d11 = dot_xz(v1, v1)
+        let d12 = dot_xz(v1, v2)
+        let inverse = 1.0f32 / (d00 * d11 - d01 * d01)
+        let u = (d11 * d02 - d01 * d12) * inverse
+        let v = (d00 * d12 - d01 * d02) * inverse
+        if u >= -1e-4 && v >= -1e-4 && u + v <= 1.0001 {
+            best = best.min((a.y + v0.y * u + v1.y * v - p.y).abs())
+        }
+    }
+    if best == std.f32.MAX { .None } else { .Some(best) }
+}
+
+// Signed squared distance to the outline. A point inside is negative.
+priv fn outline_distance(corners: [Pos], p: Pos) -> f32 {
+    let best = std.f32.MAX
+    let inside = false
+    let b = corners[corners.len() - 1]
+    for a in corners {
+        if (a.z > p.z) != (b.z > p.z) && p.x < (b.x - a.x) * (p.z - a.z) / (b.z - a.z) + a.x {
+            inside = !inside
+        }
+        best = best.min(flat_segment_distance(p, b, a))
+        b = a
+    }
+    if inside { -best } else { best }
+}
+
+priv fn smallest_extent(corners: [Pos]) -> f32 {
+    let best = std.f32.MAX
+    let n = corners.len()
+    for i in 0..n {
+        let k = poly_next(i, n)
+        let far = 0.0f32
+        for j in 0..n {
+            if j != i && j != k { far = far.max(flat_segment_distance(corners[j], corners[i], corners[k])) }
+        }
+        best = best.min(far)
+    }
+    best.sqrt()
+}
+
+// Break the shift between the samples and the voxel grid.
+priv fn jitter(i: u64, prime: u64) -> f32 { ((i * prime) & 0xffff).to_f32() / 65535.0 * 2.0 - 1.0 }
+
+// Sample one edge and keep the points that describe its height. Two polygons that
+// share the edge must sample it in the same order or a seam appears.
+priv fn sample_edge(mut s: DetailScratch, config: BuildConfig, from_index: u64, to_index: u64, radius: i32) {
+    let a = s.points[from_index]
+    let b = s.points[to_index]
+    let swapped = if (a.x - b.x).abs() < 1e-6 { a.z > b.z } else { a.x > b.x }
+    if swapped { std.mem.swap(mut a, mut b) }
+    let ch = config.cell_height
+    let along = b.sub(a)
+    let n = 1 + ((along.x * along.x + along.z * along.z).sqrt() / config.detail_sample_distance).floor().to_u64()
+    if n >= DETAIL_EDGE_SAMPLES { n = DETAIL_EDGE_SAMPLES - 1 }
+    if s.points.len() + n >= DETAIL_MAX_VERTS { n = DETAIL_MAX_VERTS - 1 - s.points.len() }
+    s.hull.push(from_index)
+    if n == 0 { return }
+    s.line.clear()
+    for k in 0..=n {
+        let p = a.add(along.scale(k.to_f32() / n.to_f32()))
+        p.y = patch_height(s.patch, p, config, radius).to_f32() * ch
+        s.line.push(p)
+    }
+    s.keep.clear()
+    s.keep.push(0)
+    s.keep.push(n)
+    let limit = config.detail_max_error * config.detail_max_error
+    let k = 0u64
+    while k + 1 < s.keep.len() {
+        let lo = s.keep[k]
+        let hi = s.keep[k + 1]
+        let worst = 0.0f32
+        let at = 0u64
+        for m in lo + 1..hi {
+            let d = space_distance(s.line[m], s.line[lo], s.line[hi])
+            if d > worst {
+                worst = d
+                at = m
+            }
+        }
+        if at != 0 && worst > limit {
+            s.keep.push(at)
+            for m in k + 2..s.keep.len() { s.keep.swap(m, k + 1) }
+        } else {
+            k += 1
+        }
+    }
+    for i in 1..s.keep.len() - 1 {
+        let pick = if swapped { s.keep[s.keep.len() - 1 - i] } else { s.keep[i] }
+        s.hull.push(s.points.len())
+        s.points.push(s.line[pick])
+    }
+}
+
+priv fn sample_inside(mut s: DetailScratch, config: BuildConfig, corners: [Pos], radius: i32) {
+    let step = config.detail_sample_distance
+    let first = corners[0]
+    let box = Bounds { min: first, max: first }
+    for p in corners { include_point(mut box, p) }
+    let middle = (box.max.y + box.min.y) * 0.5
+    s.samples.clear()
+    for z in (box.min.z / step).floor().to_i32()..(box.max.z / step).ceil().to_i32() {
+        for x in (box.min.x / step).floor().to_i32()..(box.max.x / step).ceil().to_i32() {
+            let p = Pos.new(x.to_f32() * step, middle, z.to_f32() * step)
+            // Recast compares a squared distance with a length here.
+            if outline_distance(corners, p) > -step / 2.0 { continue }
+            s.samples.push(DetailSample { x, z, y: patch_height(s.patch, p, config, radius) })
+        }
+    }
+    for _ in 0..s.samples.len() {
+        if s.points.len() >= DETAIL_MAX_VERTS || s.tris.is_empty() { break }
+        let worst = 0.0f32
+        let best: Option<u64> = .None
+        let point = Pos {}
+        for i in 0..s.samples.len() {
+            let at = s.samples[i]
+            if at.used { continue }
+            let p = Pos.new(at.x.to_f32() * step + jitter(i, 0x8da6b343) * config.cell_size * 0.1,
+                            at.y.to_f32() * config.cell_height,
+                            at.z.to_f32() * step + jitter(i, 0xd8163841) * config.cell_size * 0.1)
+            let .Some(d) = surface_error(p, s.points, s.tris) else { continue }
+            if d > worst {
+                worst = d
+                best = .Some(i)
+                point = p
+            }
+        }
+        if worst <= config.detail_max_error { break }
+        let .Some(i) = best else { break }
+        s.samples[i].used = true
+        s.points.push(point)
+        triangulate_points(s.points, s.hull, mut s.tris, mut s.edges)
+    }
+}
+
+priv fn on_hull(hull: [u64], a: u64, b: u64) -> bool {
+    if a >= hull.len() || b >= hull.len() { return false }
+    for i in 0..hull.len() {
+        if hull[i] == b && hull[poly_prev(i, hull.len())] == a { return true }
+    }
+    false
+}
+
+/// Follow the height of the voxels inside each polygon with a finer triangle mesh.
+priv fn build_detail(mesh: PolyMesh, field: CompactField, config: BuildConfig, origin: Pos)
+        -> DetailMesh fails { BuildError } {
+    let detail = DetailMesh {}
+    let s = DetailScratch {}
+    let corners: Vec<Pos> = []
+    let ch = config.cell_height
+    let radius = std.num.max(1, config.max_simplification_error.ceil().to_i32())
+    let lift = Pos.new(origin.x, origin.y + ch, origin.z)
+    for poly in mesh.polys {
+        corners.clear()
+        s.points.clear()
+        s.hull.clear()
+        for i in poly.verts {
+            let v = mesh.verts[i]
+            let p = Pos.new(v.x.to_f32() * config.cell_size, v.y.to_f32() * ch, v.z.to_f32() * config.cell_size)
+            corners.push(p)
+            s.points.push(p)
+        }
+        let n = corners.len()
+        frame_patch(mut s.patch, field, mesh, poly)
+        sample_patch(mut s.patch, field, mesh, poly, config.border_size, mut s.queue)?
+        for i in 0..n { sample_edge(mut s, config, poly_prev(i, n), i, radius) }
+        triangulate_outline(s.points, s.hull, n, mut s.tris)
+        if smallest_extent(corners) >= config.detail_sample_distance * 2.0 {
+            sample_inside(mut s, config, corners, radius)
+        }
+        if s.tris.len() > DETAIL_MAX_TRIS { s.tris.truncate(DETAIL_MAX_TRIS) }
+
+        detail.parts.push(DetailPart {
+            vert_base: detail.verts.len(), tri_base: detail.tris.len(), tri_count: s.tris.len()
+        })
+        for i in 0..s.points.len() {
+            let p = s.points[i].add(lift)
+            detail.low = detail.low.min(p.y)
+            detail.high = detail.high.max(p.y)
+            if i >= n { detail.verts.push(p) }
+        }
+        for t in s.tris {
+            let flags = 0u8
+            if on_hull(s.hull, t[0], t[1]) { flags |= 1 }
+            if on_hull(s.hull, t[1], t[2]) { flags |= 4 }
+            if on_hull(s.hull, t[2], t[0]) { flags |= 16 }
+            detail.tris.push([t[0].to_u8(), t[1].to_u8(), t[2].to_u8(), flags])
+        }
+    }
+    detail
+}

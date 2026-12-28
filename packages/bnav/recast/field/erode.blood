@@ -1,0 +1,45 @@
+// Modified port of RecastArea.cpp. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+// A cardinal step costs two and a diagonal costs three. Distances start at
+// 255, so taking the minimum in i32 saturates without overflowing a byte.
+priv fn erosion_step(spans: [CompactSpan], mut distance: Vec<i32>, i: u64, direction: u64) {
+    let neighbor = spans[i].con[direction]
+    if neighbor == NO_SPAN { return }
+    let best = std.num.min(distance[i], distance[neighbor] + 2)
+    let diagonal = spans[neighbor].con[(direction + 3) % 4]
+    if diagonal != NO_SPAN {
+        best = std.num.min(best, distance[diagonal] + 3)
+    }
+    distance[i] = best
+}
+
+priv fn erode_walkable_area(mut field: CompactField, radius: i32) {
+    let distance = Vec.filled(field.spans.len(), 255i32)
+    for i in 0..field.spans.len() {
+        let span = field.spans[i]
+        for neighbor in span.con {
+            if span.area == 0 || neighbor == NO_SPAN || field.spans[neighbor].area == 0 {
+                distance[i] = 0
+                break
+            }
+        }
+    }
+
+    // Compact spans are already in row, column, then layer order.
+    for i in 0..field.spans.len() {
+        erosion_step(field.spans, mut distance, i, 0)
+        erosion_step(field.spans, mut distance, i, 3)
+    }
+    // Reverse the cells but still visit layers from bottom to top.
+    for offset in 0..field.cells.len() {
+        let cell = field.cells[field.cells.len() - 1 - offset]
+        for i in cell.index..cell.index + cell.count {
+            erosion_step(field.spans, mut distance, i, 2)
+            erosion_step(field.spans, mut distance, i, 1)
+        }
+    }
+    for i in 0..field.spans.len() {
+        if distance[i] < radius * 2 { field.spans[i].area = 0 }
+    }
+}

@@ -1,17 +1,9 @@
 {
-  "url": "https://github.com/recastnavigation/recastnavigation",
-  "revision": "6dc1667f580357e8a2154c28b7867bea7e8ad3a7",
-  "version": "1.6.0",
-  "license": "Zlib",
-  "paths": ["Recast/Include", "Recast/Source", "Detour/Include", "Detour/Source", "DetourCrowd/Include/DetourObstacleAvoidance.h", "DetourCrowd/Source/DetourObstacleAvoidance.cpp", "DetourCrowd/Source/DetourCrowd.cpp", "DetourCrowd/Include/DetourPathCorridor.h", "DetourCrowd/Source/DetourPathCorridor.cpp", "License.txt"],
-  "binding": "C++17 static archive via Blood extern service",
-  "target": "linux-x86_64",
+  "engine": "packages/bnav",
+  "record": "packages/bnav/reuse.json",
+  "replaces": "Recast Navigation 1.6.0 (Zlib) in C++, and recast-navigation-js 0.44.0 in the browser",
   "benchmark": "examples/nav/run.sh",
-  "baseline": "24443 ns build, 1405 ns mean of 10000 ten-triangle routes, 1546 ns mean of 1000 six-cell grid builds + queries, Xeon Platinum 8573C, Blood 0.0.25 release, g++ -O2",
-  "tiled_baseline": "727396 ns Recast bake of four triangles into three tiles, 1456 ns mean of 10000 marked routes with one link, same host and flags",
-  "avoidance_baseline": "3256 ns mean of 100 two-disc steps including both queries and integration, same host and flags",
-  "rebuild_baseline": "488571 ns mean of 100 full three-tile updates plus route check, same host and flags",
-  "local_baseline": "776191 ns mean localized updates vs 29624744 ns mean restore across 64 tiles, 40 edits, same host and flags",
+  "baseline": "Medians of 5 runs in turn with the old C++ build on one shared Linux host, C++ to Blood. Inclined mesh build 27 to 43 us, route 1.20 to 1.13 us, 3-tile bake 612 to 500 us, local update of 64 tiles 479 to 500 us, full restore 18.6 to 18.2 ms, two-disc step 2.3 to 1.5 us, 200-disc step 198 to 151 us, retained move 295 to 390 ns. Blood 0.0.25 release, g++ -O2. Runs on this host differ by up to 1.7 times.",
   "neighbor_index": {
     "source": "https://github.com/anomalyco/bloodshot",
     "revision": "9cd73ba4589f3d5d78c5d4eebfe2b875b3bdcc96",
@@ -21,5 +13,5 @@
     "adaptation": "ParticleHash bucket chains, signed cell coordinates, exact cell tags and power-of-two sizing adapted to fixed XZ slots with ordered nearest queries",
     "benchmark": "python3 examples/lockgate/bridge.py"
   },
-  "limitations": "bounded synchronous rasterization with full Detour relinking, serialized searches, native recipes only"
+  "limitations": "synchronous bakes, all links of a mesh are made again on each update, a mesh belongs to one thread"
 }

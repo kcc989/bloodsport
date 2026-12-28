@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 
 folder=Path(__file__).resolve().parents[2]/"target/lockgate"
 crowd=c.CDLL(str(folder/"run.so")).lockgate_exits
-crowd.argtypes=[c.c_uint32,c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t]
+crowd.argtypes=[c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t]
 crowd.restype=c.c_bool
 output=(c.c_float*31)()
 cases=[(n,limit) for n in (50,200) for limit in (2,4,8)]
@@ -46,11 +46,11 @@ def report(host,case,ms,values):
 
 for case in cases:
     start=perf_counter()
-    assert crowd(0,*case,output,31),case
+    assert crowd(*case,output,31),case
     native[case]=report("native",case,1000*(perf_counter()-start),list(output))
-assert not crowd(0,201,8,output,31)
-assert not crowd(0,50,1,output,31)
-assert not crowd(0,50,4,output,30)
+assert not crowd(201,8,output,31)
+assert not crowd(50,1,output,31)
+assert not crowd(50,4,output,30)
 
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=folder)) as server, sync_playwright() as runner:
     Thread(target=server.serve_forever,daemon=True).start()
@@ -60,13 +60,11 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     for case in cases:
         result=page.evaluate("""async ([n,limit])=>{
             const {create}=await import('./engine.mjs');
-            const {api,key,alloc,close}=await create();
-            try{
-                const ptr=alloc(31);
-                const t=performance.now();
-                if(!api.lockgate_exits(key,n,limit,ptr,31))throw Error('Crowd failed');
-                return [performance.now()-t,...new Float32Array(api.memory.buffer,ptr,31)];
-            }finally{close()}
+            const {api,alloc}=await create();
+            const ptr=alloc(31);
+            const t=performance.now();
+            if(!api.lockgate_exits(n,limit,ptr,31))throw Error('Crowd failed');
+            return [performance.now()-t,...new Float32Array(api.memory.buffer,ptr,31)];
         }""",list(case))
         m=report("browser",case,result[0],result[1:])
         ref=native[case]

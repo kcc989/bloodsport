@@ -1,6 +1,6 @@
 namespace nav_demo
 
-// Example-specific contact projection, independent of Detour. Resolve the
+// Example-specific contact projection, independent of the navigation package. Resolve the
 // minimum translation against a square and split disc corrections equally.
 priv fn contacts(mut actors: [bloodsport.nav.Motion], blocked: bool) -> u64 {
     let corrections: u64 = 0
@@ -44,7 +44,7 @@ priv fn contacts(mut actors: [bloodsport.nav.Motion], blocked: bool) -> u64 {
 // Four incoming groups share an intersection. Their caller changes the
 // obstacle snapshot between steps and owns all integration and response.
 @export("bs_cross")
-pub fn cross(mut trace: [f32], response: u32) -> bool needs { bloodsport.nav.Detour } {
+pub fn cross(mut trace: [f32], response: u32) -> bool {
     if trace.len() != 480*33 { return false }
     let scene = intersection()
     for frame in 0..480 {
@@ -102,7 +102,7 @@ priv fn intersection() -> Intersection {
         suggestions: move suggestions, walls: move walls }
 }
 
-priv fn advance(mut scene: Intersection, blocked: bool, response: bool) -> Option<u64> needs { bloodsport.nav.Detour } {
+priv fn advance(mut scene: Intersection, blocked: bool, response: bool) -> Option<u64> {
     let edges: u64 = if blocked { 4 } else { 0 }
     let settings = bloodsport.nav.Avoidance { speed: 1.0, horizon: 1.5 }
     for i in 0..16 {

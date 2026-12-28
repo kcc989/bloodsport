@@ -1,0 +1,45 @@
+// Modified port of RecastRegion.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+priv fn paint_region_border(mut field: CompactField, x0: u64, x1: u64, z0: u64, z1: u64, id: i32) {
+    for z in z0..z1 {
+        for x in x0..x1 {
+            let cell = field.cells[x + z * field.width]
+            for i in cell.index..cell.index + cell.count {
+                if field.spans[i].area != 0 { field.spans[i].reg = id | BORDER_REG }
+            }
+        }
+    }
+}
+
+priv fn build_regions(mut field: CompactField, config: BuildConfig) fails { BuildError } {
+    field.max_regions = 0
+    field.max_distance = 0
+    field.dist.clear()
+    if field.spans.is_empty() { return }
+    for span in mut field.spans { span.reg = 0 }
+
+    let border = config.border_size.to_u64()
+    let first: i32 = 1
+    if border > 0 {
+        let w = field.width
+        let h = field.height
+        let bw = if border < w { border } else { w }
+        let bh = if border < h { border } else { h }
+        // The last two strips own the corners.
+        paint_region_border(mut field, 0, bw, 0, h, 1)
+        paint_region_border(mut field, w - bw, w, 0, h, 2)
+        paint_region_border(mut field, 0, w, 0, bh, 3)
+        paint_region_border(mut field, 0, w, h - bh, h, 4)
+        first = 5
+    }
+
+    let next = match config.partition {
+        .Watershed => {
+            build_region_distances(mut field)
+            partition_watershed(mut field, first)?
+        }
+        .Monotone => partition_monotone(mut field, border, first)?
+    }
+    filter_regions(mut field, next, config)?
+}

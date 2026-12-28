@@ -14,8 +14,9 @@ async function fetchBytes(url,size){
 
 export async function run(manifest,windows){
   const engine=await create();
-  const {api,alloc,adoptRecipe}=engine;
+  const {api,alloc,pack}=engine;
   const specs=alloc(15),input=alloc(275),out=alloc(212),path=alloc(96),stats=alloc(9);
+  const slots=[alloc(2),alloc(2)];
   const bytes=(ptr,n)=>new Uint8Array(api.memory.buffer,ptr,n);
   const floats=(ptr,n)=>[...new Float32Array(api.memory.buffer,ptr,n)];
   const results=[];
@@ -24,7 +25,7 @@ export async function run(manifest,windows){
     const routes=[];
     let n;
     for(const upper of [1,0]){
-      n=api.lockgate_chunk_query(live,upper,path,96);
+      n=api.lockgate_chunk_query(live,1,upper,path,96);
       routes.push([n,floats(path,3*(n < -10000 ? -10000-n : Math.max(n,0)))]);
     }
     if(n>0)check(api.lockgate_drive(.2,1.4,path,3*n,stats,9));
@@ -69,16 +70,16 @@ export async function run(manifest,windows){
         check(used>0);
         recipe=bytes(out,used).slice();
       }
-      const next=adoptRecipe(recipe);
-      check(next);
+      const next=slots[index%2];
+      check(api.lockgate_chunk_open(...pack(recipe),next,1));
       const previous=live;
       live=next;
       if(previous){
-        check(api.lockgate_chunk_close(previous));
-        check(api.lockgate_chunk_query(previous,0,path,96)===-4);
+        check(api.lockgate_chunk_close(previous,1));
+        check(api.lockgate_chunk_query(previous,1,0,path,96)===-4);
       }
       results.push([performance.now()-start,inspect(),engine.memoryBytes()]);
     }
     return results;
-  }finally{engine.close()}
+  }finally{if(live)api.lockgate_chunk_close(live,1)}
 }

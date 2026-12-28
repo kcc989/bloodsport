@@ -1,0 +1,29 @@
+namespace bnav
+
+test "a ray visits passable polygons in order and reports a wall normal" {
+    let mesh = square_mesh(["..#."])?
+    let filter = QueryFilter {}
+    let start = mesh.nearest(on_floor(0.5, 0.5), Pos {}, filter).get()?
+    let a = mesh.raycast(start, on_floor(1.75, 0.5), filter)?
+    assert !a.hit && a.t == 1.0 && a.cost == 1.25
+    assert a.polys.len() == 2 && a.normal.length() == 0.0
+    let b = mesh.raycast(start, on_floor(3.5, 0.5), filter)?
+    assert b.hit && b.t == 0.5 && b.normal.x == -1.0 && b.cost == 1.5
+    assert mesh.set_poly_flags(a.polys[1], 0)
+    let c = mesh.raycast(start, on_floor(1.5, 0.5), filter)?
+    assert c.hit && c.t == 0.5 && c.polys.len() == 1
+}
+
+test "ray cost accounts for height, area rates and zero-length casts" {
+    let mesh = square_mesh([".."])?
+    let filter = QueryFilter {}
+    let p = mesh.nearest(on_floor(0.5, 0.5), Pos {}, filter).get()?
+    assert mesh.set_poly_area(p.poly, 2)
+    filter.area_costs[2] = 3.0
+    assert mesh.raycast(p, on_floor(1.5, 0.5), filter)?.cost == 2.0
+    assert mesh.raycast(p, Pos.new(0.5, 2.0, 0.5), filter)?.cost == 6.0
+    let zero = mesh.raycast(p, p.pos, filter)?
+    assert !zero.hit && zero.cost == 0.0 && zero.polys.len() == 1
+    let edge = mesh.raycast(p, on_floor(0.5, 1.0), filter)?
+    assert !edge.hit && edge.t == 1.0
+}

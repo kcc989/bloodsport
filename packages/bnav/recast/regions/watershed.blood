@@ -1,0 +1,204 @@
+// Modified port of RecastRegion.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+priv const WATERSHED_LEVELS: u64 = 8
+priv const WATERSHED_EXPANSIONS: u64 = 8
+
+// Test edge and corner contacts in Recast order. A border on the edge skips
+// that direction, while a border reached around the corner counts as a conflict.
+priv fn watershed_conflict(spans: [CompactSpan], i: u64, id: i32) -> bool {
+    let area = spans[i].area
+    for dir in 0..4 {
+        let j = spans[i].con[dir]
+        if j == NO_SPAN || spans[j].area != area { continue }
+        let edge = spans[j].reg
+        if (edge & BORDER_REG) != 0 { continue }
+        if edge != 0 && edge != id { return true }
+
+        let k = spans[j].con[(dir + 1) & 3]
+        if k == NO_SPAN || spans[k].area != area { continue }
+        let corner = spans[k].reg
+        if corner != 0 && corner != id { return true }
+    }
+    false
+}
+
+priv fn flood_watershed(mut field: CompactField, mut depth: Vec<i32>, mut stack: Vec<u64>,
+    seed: u64, level: i32, id: i32) -> bool {
+    let area = field.spans[seed].area
+    let floor = if level >= 2 { level - 2 } else { 0 }
+    stack.push(seed)
+    field.spans[seed].reg = id
+    depth[seed] = 0
+    let accepted = false
+    while stack.try_pop() is .Some(i) {
+        if watershed_conflict(field.spans, i, id) {
+            field.spans[i].reg = 0
+            continue
+        }
+        accepted = true
+        let connections = field.spans[i].con
+        for j in connections {
+            if j == NO_SPAN || field.spans[j].area != area { continue }
+            if field.dist[j] >= floor && field.spans[j].reg == 0 {
+                field.spans[j].reg = id
+                depth[j] = 0
+                stack.push(j)
+            }
+        }
+    }
+    accepted
+}
+
+@derive(Copy)
+priv struct WatershedClaim {
+    index: u64
+    id: i32
+    depth: i32
+}
+
+priv fn watershed_claim(spans: [CompactSpan], depth: [i32], i: u64) -> WatershedClaim {
+    let best = WatershedClaim { index: i, id: 0, depth: 0xffff }
+    for j in spans[i].con {
+        if j == NO_SPAN || spans[j].area != spans[i].area { continue }
+        let id = spans[j].reg
+        if id > 0 && (id & BORDER_REG) == 0 && depth[j] + 2 < best.depth {
+            best.id = id
+            best.depth = depth[j] + 2
+        }
+    }
+    best
+}
+
+@derive(Copy)
+priv struct WatershedLink {
+    index: u64
+    next: u64
+}
+
+// At level zero there is no iteration cap. Once the normal eight sweeps
+// run out, only spans pointing at a newly claimed neighbor can change.
+// Store incoming links explicitly because connections can be one-way.
+priv fn finish_watershed_expansion(mut field: CompactField, mut depth: Vec<i32>,
+    candidates: [u64], mut claims: Vec<WatershedClaim>) {
+    let heads: Vec<u64> = Vec.filled(field.spans.len(), 0)
+    let links: Vec<WatershedLink> = []
+    for i in candidates {
+        for j in field.spans[i].con {
+            if j == NO_SPAN || field.spans[j].area != field.spans[i].area { continue }
+            links.push(WatershedLink { index: i, next: heads[j] })
+            heads[j] = links.len()
+        }
+    }
+
+    let frontier: Vec<u64> = []
+    while !claims.is_empty() {
+        frontier.clear()
+        for claim in claims {
+            field.spans[claim.index].reg = claim.id
+            depth[claim.index] = claim.depth
+            frontier.push(claim.index)
+        }
+        claims.clear()
+        for j in frontier {
+            let link = heads[j]
+            while link != 0 {
+                let i = links[link - 1].index
+                link = links[link - 1].next
+                // A positive depth marks an already claimed or queued span.
+                if depth[i] != 0 { continue }
+                let best = watershed_claim(field.spans, depth, i)
+                if best.id != 0 {
+                    depth[i] = best.depth
+                    claims.push(best)
+                }
+            }
+        }
+    }
+}
+
+// Apply claims together so a sweep grows each region by at most one edge.
+// The surviving candidates stay in their original order for the next flood.
+priv fn expand_watershed(mut field: CompactField, mut depth: Vec<i32>, mut candidates: Vec<u64>,
+    mut claims: Vec<WatershedClaim>, level: i32) {
+    let iteration: u64 = 0
+    while !candidates.is_empty() {
+        claims.clear()
+        let kept: u64 = 0
+        for k in 0..candidates.len() {
+            let i = candidates[k]
+            if field.spans[i].reg != 0 { continue }
+            let best = watershed_claim(field.spans, depth, i)
+            if best.id != 0 {
+                claims.push(best)
+            } else {
+                candidates[kept] = i
+                kept += 1
+            }
+        }
+        candidates.truncate(kept)
+        if claims.is_empty() { break }
+        iteration += 1
+        if level == 0 && iteration == WATERSHED_EXPANSIONS && kept > 0 {
+            finish_watershed_expansion(mut field, mut depth, candidates, mut claims)
+            break
+        }
+        for claim in claims {
+            field.spans[claim.index].reg = claim.id
+            depth[claim.index] = claim.depth
+        }
+        if level > 0 && iteration >= WATERSHED_EXPANSIONS { break }
+    }
+}
+
+priv fn sort_watershed_levels(field: CompactField, level: i32, mut levels: Vec<Vec<u64>>) {
+    for bucket in mut levels { bucket.clear() }
+    for cell in field.cells {
+        for i in cell.index..cell.index + cell.count {
+            if field.spans[i].area == 0 || field.spans[i].reg != 0 { continue }
+            let offset = (level >> 1) - (field.dist[i] >> 1)
+            let bucket = if offset < 0 { 0 } else { offset.to_u64() }
+            if bucket < levels.len() { levels[bucket].push(i) }
+        }
+    }
+}
+
+priv fn partition_watershed(mut field: CompactField, first: i32) -> i32 fails { BuildError } {
+    let depth: Vec<i32> = Vec.filled(field.spans.len(), 0)
+    let stack: Vec<u64> = []
+    let claims: Vec<WatershedClaim> = []
+    let levels: Vec<Vec<u64>> = Vec.from_fn(WATERSHED_LEVELS) { _ => [] }
+    let next = first
+    let level = (field.max_distance + 1) & ~1
+    let bucket: u64 = 0
+    while level > 0 {
+        level -= 2
+        if bucket == 0 {
+            sort_watershed_levels(field, level, mut levels)
+        } else {
+            // Append the previous level's leftovers after the newly exposed spans.
+            for k in 0..levels[bucket - 1].len() {
+                let i = levels[bucket - 1][k]
+                if field.spans[i].reg == 0 { levels[bucket].push(i) }
+            }
+        }
+        expand_watershed(mut field, mut depth, mut levels[bucket], mut claims, level)
+        for i in levels[bucket] {
+            if field.spans[i].reg != 0 { continue }
+            if next >= BORDER_REG {
+                if watershed_conflict(field.spans, i, 0) { continue }
+                fail BuildError.LimitExceeded
+            }
+            if flood_watershed(mut field, mut depth, mut stack, i, level, next) { next += 1 }
+        }
+        bucket = (bucket + 1) % WATERSHED_LEVELS
+    }
+
+    // This final pass only grows existing regions. If the peak was zero,
+    // the loop above never seeded a watershed.
+    for i in 0..field.spans.len() {
+        if field.spans[i].area != 0 && field.spans[i].reg == 0 { stack.push(i) }
+    }
+    expand_watershed(mut field, mut depth, mut stack, mut claims, 0)
+    next
+}

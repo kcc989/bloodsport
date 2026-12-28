@@ -1,7 +1,7 @@
 namespace nav_demo
 
 /// A four-metre square on the XZ plane. Motion and goals belong to the app.
-priv fn walk() -> bool needs {bloodsport.nav.Detour} {
+priv fn walk() -> bool {
     let xyz: Vec<u16> = [0,0,0, 0,0,4, 4,0,4, 4,0,0]
     let .Some(mesh) = bloodsport.nav.build(xyz,[0,1,2,0,2,3],[1,1]) else {return false}
     defer {let _ = mesh.close()}
@@ -26,9 +26,7 @@ priv fn walk() -> bool needs {bloodsport.nav.Detour} {
 }
 
 pub fn main() needs {std.sys.Stdio} fails {std.sys.IoError} {
-    provide {bloodsport.nav.Detour} {
-        let ok = walk()
-        assert ok
-        std.sys.Stdio.write_out("Detour round trip verified. Aim X 2.0, remaining 2.5 m.\n")?
-    }
+    let ok = walk()
+    assert ok
+    std.sys.Stdio.write_out("Round trip verified. Aim X 2.0, remaining 2.5 m.\n")?
 }

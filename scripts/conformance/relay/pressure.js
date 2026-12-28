@@ -192,7 +192,7 @@ button.onclick = async () => {
   canvas.focus();
   label.textContent = "Running";
   try {
-    const result = await pressure(app,solver,await route(),()=>angle);
+    const result = await pressure(app,solver,route(app),()=>angle);
     check(!previous || previous===result.trace,"Replay diverged");
     label.textContent = previous ? "Matched" : "Complete";
     previous = result.trace;

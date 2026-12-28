@@ -32,6 +32,7 @@ Workspace {
         "packages/assets",
         "packages/audio",
         "packages/bbox3d",
+        "packages/bnav",
         "packages/gfx",
         "packages/input",
         "packages/math",

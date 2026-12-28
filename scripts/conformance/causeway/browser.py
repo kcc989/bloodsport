@@ -8,18 +8,6 @@ from threading import Thread
 from playwright.sync_api import sync_playwright
 from run import ROOT, CRC, FILES, simulate, inspect_trace
 
-DIST = "node_modules/@recast-navigation"
-IMPORTS = {
-    "recast-navigation": "/core", "@recast-navigation/core": "/core",
-    "@recast-navigation/generators": "/generators", "@recast-navigation/wasm": "/wasm",
-}
-MODULES = {
-    "/core": f"{DIST}/core/dist/index.mjs",
-    "/generators": f"{DIST}/generators/dist/index.mjs",
-    "/wasm": f"{DIST}/wasm/dist/recast-navigation.wasm-compat.js",
-    **{"/"+name: name for name in ("trip.mjs", "host.mjs", "recipe.mjs", "recipe-generator.mjs")},
-}
-
 
 class Server(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -36,10 +24,9 @@ class Server(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/":
-            header = '<script type="importmap">'+json.dumps(dict(imports=IMPORTS))+'</script>'
-            self.reply(header.encode(), "text/html")
-        elif self.path in MODULES:
-            self.reply((ROOT/"web"/MODULES[self.path]).read_bytes(), "text/javascript")
+            self.reply(b"<!doctype html>", "text/html")
+        elif self.path == "/trip.mjs":
+            self.reply((ROOT/"web/trip.mjs").read_bytes(), "text/javascript")
         elif self.path in ("/trip.wasm", "/solver.wasm"):
             self.reply((ROOT/"web"/self.path[1:]).read_bytes(), "application/wasm")
         elif self.path == "/manifest.json":
@@ -100,7 +87,6 @@ def probe(page, count, concurrent):
             data = bytes(page.evaluate("n=>trip.trace(n)", result["ticks"]))
             rows, stats = inspect_trace(result["ticks"], data, chunk, valid)
             assert (n, raw) == (result["ticks"], data), f"trace mismatch for {label}"
-            assert result["tiles"] == 8 and result["peakCache"] > 0
             assert result["digest"] == stats["trace_sha256"]
             expected = [[1, 0, 0, chunk, 206, True]] + [
                 [2, 40+i//chunk, i, chunk, 206, True] for i in range(0, 8, chunk)]
@@ -108,7 +94,7 @@ def probe(page, count, concurrent):
                 expected[-1][-2:] = [404 if mode == "missing" else 206, False]
             assert result["receipts"] == expected
             reports[label] = dict(
-                stats, substeps=steps, receipts=result["receipts"], peak_cache_bytes=result["peakCache"],
+                stats, substeps=steps, receipts=result["receipts"],
                 supported_swaps=sum(row[6] == 1 and row[7] == 4 for row in rows),
                 below_deck_mm=max(0, 250-min(row[1] for row in rows)*1000),
                 clearance_mm=max(0, max(row[1] for row in rows)*1000-250))
@@ -119,7 +105,7 @@ def probe(page, count, concurrent):
         assert run(stale=True)["ticks"] == -19
         assert run(damage=True)["ticks"] == -18
         refused = run(changes=1)
-        assert refused["ticks"] == -4 and refused["tiles"] == 2
+        assert refused["ticks"] == -4
         assert run() == baseline
         samples = [measure(0)]
         for start in range(0, count, 25):
@@ -163,7 +149,6 @@ def paired(page, run, measure, count):
         expirations += expired
         target = "late" if expired else mode
         assert outcome["digest"] == cases[target]["trace_sha256"]
-        assert outcome["tiles"] == 8
         yields.append(outcome["yieldMs"])
         durations.append(outcome["tripMs"])
         if i%25 == 0 or i == count:

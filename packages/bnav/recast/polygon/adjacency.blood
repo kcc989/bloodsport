@@ -1,0 +1,69 @@
+// Adapted from RecastMesh.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+@derive(Copy)
+priv struct MeshEdge {
+    end: u64
+    poly: u64
+    edge: u64
+    next: Option<u64>
+}
+
+priv fn portal_side(a: ContourVertex, b: ContourVertex, width: i32, height: i32) -> i32 {
+    if a.x == 0 && b.x == 0 { return BORDER_REG }
+    if a.z == height && b.z == height { return BORDER_REG | 1 }
+    if a.x == width && b.x == width { return BORDER_REG | 2 }
+    if a.z == 0 && b.z == 0 { return BORDER_REG | 3 }
+    NULL_INDEX
+}
+
+priv fn link_mesh_edges(mut mesh: PolyMesh, portals: bool, width: i32, height: i32,
+    mut budget: u64) fails { BuildError } {
+    let first = Vec.filled<Option<u64>>(mesh.verts.len(), .None)
+    let edges: Vec<MeshEdge> = []
+    // Store ascending edges newest first, then consume them in reverse-edge order.
+    for i in 0..mesh.polys.len() {
+        let n = mesh.polys[i].verts.len()
+        mesh.polys[i].neighbors = Vec.filled<i32>(n, NULL_INDEX)
+        for j in 0..n {
+            let a = mesh.polys[i].verts[j]
+            let b = mesh.polys[i].verts[poly_next(j, n)]
+            if a < b {
+                let edge = MeshEdge { end: b, poly: i, edge: j, next: first[a] }
+                first[a] = .Some(edges.len())
+                edges.push(edge)
+            }
+        }
+    }
+    for i in 0..mesh.polys.len() {
+        let n = mesh.polys[i].verts.len()
+        for j in 0..n {
+            let a = mesh.polys[i].verts[j]
+            let b = mesh.polys[i].verts[poly_next(j, n)]
+            if a <= b { continue }
+            let at = first[b]
+            while at is .Some(k) {
+                spend_mesh_work(mut budget, 1)?
+                let edge = edges[k]
+                if edge.end == a && mesh.polys[edge.poly].neighbors[edge.edge] == NULL_INDEX {
+                    if edge.poly != i {
+                        mesh.polys[edge.poly].neighbors[edge.edge] = i.to_i32()
+                        mesh.polys[i].neighbors[j] = edge.poly.to_i32()
+                    }
+                    break
+                }
+                at = edge.next
+            }
+        }
+    }
+    if portals {
+        for poly in mut mesh.polys {
+            for j in 0..poly.verts.len() {
+                if poly.neighbors[j] != NULL_INDEX { continue }
+                let a = mesh.verts[poly.verts[j]]
+                let b = mesh.verts[poly.verts[poly_next(j, poly.verts.len())]]
+                poly.neighbors[j] = portal_side(a, b, width, height)
+            }
+        }
+    }
+}

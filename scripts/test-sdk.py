@@ -7,7 +7,7 @@ import sys
 import tarfile
 
 from package_graph import check, resolve
-from sdk import (BLOOM, LINEAR, GFX_ADAPTERS, NAV_RECIPES, EFFECT_INPUTS, EFFECT_RECORD,
+from sdk import (BLOOM, LINEAR, GFX_ADAPTERS, EFFECT_INPUTS, EFFECT_RECORD,
                  EFFECTS, adapters_for, hashes, hosts, public_shaders, shader_sources, sources)
 
 stage = Path(sys.argv[1])
@@ -70,7 +70,7 @@ assert portable["hosts"] == [] and portable["gfx_adapters"] == []
 assert "headless" in portable["selectable"] and "physics" not in portable["selectable"]
 report = inventory(combined)
 packages = report["packages"]
-assert set(report["selectable"]) == packages.keys() - {"audio", "bloodshot"}
+assert set(report["selectable"]) == packages.keys() - {"audio", "bloodshot", "bnav"}
 assert set(report["gfx_adapters"]) == {*GFX_ADAPTERS, "shaders"}
 assert {"platform_native", "audio_sdl", "physics"} <= set(report["hosts"])
 tracked = subprocess.check_output(["git", "ls-files", "packages", "backends", "extras", "tools/inspector"],
@@ -106,18 +106,16 @@ assert not (stage / "rig/packages/assets/cook_texture.py").exists()
 assert not (stage / "images/backends/gfx-web").exists()
 install(extended, "only-input", ["input"])
 assert not (stage / "only-input/backends").exists()
-install(archive, "no-nav", ["bloodsport.nav"], "package unavailable")
+install(archive, "navigation", ["bloodsport.nav"])
+nav = stage / "navigation"
+assert (nav / "packages/bnav/THIRD-PARTY-NOTICES.md").is_file()
+assert not (nav / "backends").exists()
+assert not (stage / "math/packages/bnav").exists()
 install(archive, "no-web", ["nav_web"], "--with-hosts")
 install(extended, "browser-nav", ["nav_web"])
-webnav = stage / "browser-nav/backends/nav-web"
-assert (webnav / "host.mjs").is_file()
-assert (webnav / "package-lock.json").is_file()
-for path in NAV_RECIPES:
-    assert (stage / "browser-nav" / path).is_file()
-    assert not (stage / "ordinary" / path).exists()
-assert not (webnav / "recipe-generator.mjs").exists()
-assert not (webnav / "steering.mjs").exists()
-assert not (stage / "browser-nav/packages").exists()
+assert (stage / "browser-nav/backends/nav-web/exports.blood").is_file()
+assert (stage / "browser-nav/packages/bnav/LICENSE").is_file()
+assert json.loads((stage / "browser-nav/sdk.lock.json").read_text())["hosts"] == {}
 install(extended, "browser-events", ["platform_web"])
 assert (stage / "browser-events/backends/platform-web/host.js").is_file()
 assert not (stage / "browser-events/backends/nav-web").exists()
@@ -127,13 +125,6 @@ assert (web_audio / "output.mjs").is_file()
 assert (web_audio / "queue-processor.mjs").is_file()
 assert not (stage / "sound/backends/audio-web").exists()
 assert not (stage / "web-sound/backends/gfx-web").exists()
-install(extended, "detour", ["bloodsport.nav"])
-nav = stage / "detour"
-assert (nav / "packages/nav/detour.cpp").is_file()
-assert (nav / "backends/nav-web/steering.mjs").is_file()
-assert not (nav / "backends/physics-rapier").exists()
-assert not any((nav / path).exists() for path in NAV_RECIPES)
-assert set(json.loads((nav / "sdk.lock.json").read_text())["hosts"]) == {"bloodsport.nav"}
 nested = {"root/package.blood": b"", "root/core/x.blood": b"", "root/other/package.blood": b"",
           "root/other/deep/x.blood": b""}
 assert set(dict(sources(nested, ["root"]))) == {"root/package.blood", "root/core/x.blood"}
@@ -281,11 +272,7 @@ for path in EFFECT_INPUTS:
         assert "effects provenance mismatch" in str(error)
     else:
         raise AssertionError(f"changed input {path} accepted")
-queries = {k: v for k, v in changed.items() if k not in NAV_RECIPES}
-assert set(hosts(queries)["nav_web"]) == set(hosts(changed)["nav_web"]) - set(NAV_RECIPES)
-for adapter, path in [*(("nav_web", path) for path in NAV_RECIPES),
-                      ("nav_web", "backends/nav-web/package-lock.json"),
-                      ("platform_native", "backends/platform-native/files_windows.h"),
+for adapter, path in [("platform_native", "backends/platform-native/files_windows.h"),
                       ("audio_sdl", "backends/audio-sdl/queue.c"),
                       ("platform_web", "backends/platform-web/host.js")]:
     partial = changed.copy()
@@ -340,7 +327,8 @@ with tarfile.open(archive) as tar:
     files = {entry.name.removeprefix("bloodsport/"): tar.extractfile(entry).read() for entry in tar}
 files.pop("SHA256SUMS")
 assert json.loads(files["sdk.lock.json"])["packages"] == resolve(
-    graph, ["headless", "bs_scene", "bs_math", "platform", "input", "gfx", "assets", "animation", "bloodsport.audio", "bbox3d"])
+    graph, ["headless", "bs_scene", "bs_math", "platform", "input", "gfx", "assets", "animation", "bloodsport.audio",
+            "bbox3d", "bloodsport.nav"])
 for problem, message in [("toolchain", "incompatible"), ("graph", "differs"),
                          ("digest", "checksum"), ("../escape", "invalid kit member")]:
     broken = files.copy()

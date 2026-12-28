@@ -50,13 +50,13 @@ copyright, license and applicable notice files when reusing those sources.
 Resolve the license for new project code with its owners before publishing
 a package. Recheck obligations for each linked binary, shader and web bundle.
 
-[Locked dependency declarations](DEPENDENCIES.md) cover Cargo and npm
+[Locked dependency declarations](DEPENDENCIES.md) cover Cargo
 including transitive packages. These are metadata checks, not a legal
 clearance or a complete inventory of the host operating system. In particular
 `unicode-ident` also declares Unicode-3.0. Compilers, browser, GPU driver,
 Playwright and Pillow are external development tools. See the
-[verified versions](VALIDATION.md). The kit excludes compiled code and npm
-and Cargo artifacts.
+[verified versions](VALIDATION.md). The kit excludes compiled code and Cargo
+artifacts.
 
 The separate [asset inspection example](../examples/assets/README.md)
 fetches the Khronos BoxTextured (Cesium, CC BY 4.0, logo trademark terms)
@@ -71,7 +71,7 @@ stay outside the Git tree and source kit.
 | Graphics and draw | Bloodshot MIT WGSL and Linux compute setup. Native bgpu 0.1.4 (MIT), a Blood port of wgpu, is external. Browser uses WebGPU. | [Shader paths and hashes](../examples/draw/reuse.json), [native library](../examples/draw/README.md#native-offscreen-check), [rig scenes](../examples/rig-view/reuse.json) |
 | Audio | Bloodshot MIT mixer and Blood MIT core, ring and automation extracts. SDL2 2.32.4 (Zlib) via the system library or browser Web Audio. | [Extraction paths and timings](../packages/audio/reuse.json), [SDL](../backends/audio-sdl/reuse.json) |
 | Platform, input and headless | Bloodshot viewer conventions informed the event boundary. No viewer runtime. Native SDL2 2.32.4 (Zlib), browser DOM or scripted host. | [Inspected paths, ABI and timing](../examples/platform-only/reuse.json) |
-| Navigation | Recast, Detour and DetourCrowd 1.6.0 (Zlib) fetched for C++ and steering. Web queries use recast-navigation 0.44.0 (MIT) with a separate Recast fork (Zlib). | [Native paths](../packages/nav/reuse.json), [web revisions and measurements](../backends/nav-web/reuse.json) |
+| Navigation | [bnav](https://github.com/Joseluk/bnav) (MIT), a Blood port of Recast, Detour and DetourCrowd (Zlib). Copied into the repository and changed here. | [Source and changes](../packages/bnav/reuse.json), [license](../packages/bnav/LICENSE), [notices](../packages/bnav/THIRD-PARTY-NOTICES.md), [measurements](../packages/nav/reuse.json) |
 | bbox3d | [bbox3d](https://github.com/Joseluk/bbox3d) (MIT), a Blood rework of Box3D (MIT). Copied into the repository to be changed here. | [Source and changes](../packages/bbox3d/reuse.json), [license](../packages/bbox3d/LICENSE), [notices](../packages/bbox3d/THIRD-PARTY-NOTICES.md) |
 | Physics | Reviewed Bloodshot rigid simulation. Rapier 3D 0.22.0 (Apache-2.0) supplies missing queries and body management through local bindings. | [Source review and timings](../backends/physics-rapier/reuse.json), [lock](../backends/physics-rapier/Cargo.lock) |
 | Replay, CLI and inspector | Replay hash adapted from Bloodshot `src/host/capture/frame_hash.blood` (MIT). New local tracing, template and inspection code. | [License copy](../extras/replay/LICENSE.bloodshot), [source digest and CLI measurements](../tools/cli/README.md) |

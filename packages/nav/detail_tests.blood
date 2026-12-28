@@ -1,155 +1,147 @@
 namespace bloodsport.nav
 
 test "stacked ramp, area preferences, crossings, partial paths and recipe preservation" {
-    provide { Detour } {
-        // Three contiguous floor strips, an alternate path behind them,
-        // and an overlapping elevated ramp that rises four units.
-        let xyz: Vec<f32> = [
-            0.0,0.0,0.0, 0.0,0.0,8.0, 6.0,0.0,8.0, 6.0,0.0,0.0,
-            10.0,0.0,8.0, 10.0,0.0,0.0, 16.0,0.0,8.0, 16.0,0.0,0.0,
-            0.0,0.0,12.0, 16.0,0.0,12.0,
-            0.0,5.0,0.0, 0.0,5.0,8.0, 16.0,9.0,8.0, 16.0,9.0,0.0,
-        ]
-        let tris: Vec<u32> = [0,1,2,0,2,3, 3,2,4,3,4,5, 5,4,6,5,6,7, 1,8,9,1,9,6, 10,11,12,10,12,13]
-        let ground = Surface {}
-        let mud = Surface { area: 1, flags: 2 }
-        let ramp = Surface { area: 2, flags: 4 }
-        let tags: Vec<Surface> = [ground,ground,mud,mud,ground,ground,ground,ground,ramp,ramp]
-        let links: Vec<Link> = []
-        assert bake_surfaces(Bake {}, xyz, tris, links, [mud]) is .None
-        tags[2].flags = 4
-        assert bake_surfaces(Bake {}, xyz, tris, links, tags) is .None
-        tags[2] = mud
-        let .Some(m) = bake_surfaces(Bake {}, xyz, tris, links, tags) else { assert false; return }
-        let f = Filter { radius: 0.5 }
-        let a = Position { x: 2.0, y: 0.0, z: 4.0 }
-        let b = Position { x: 14.0, y: 0.0, z: 4.0 }
-        let top = Position { x: 2.0, y: 5.5, z: 4.0 }
-        let far = Position { x: 14.0, y: 8.5, z: 4.0 }
-        let path = Vec.filled(32, Corner { point:a })
-        let simple = Vec.filled(32, a)
-        let defaults: Vec<f32> = []
-        let upper = Position { x:7.9,y:7.0,z:4.0 }
-        let lower = Position { x:8.4,y:0.0,z:4.0 }
-        assert m.slide(f,upper,lower,mut simple) is .Found(1)
-        assert (simple[0].x-8.4).abs()<0.01 && simple[0].y>7.0
-        let west = Position { x:5.5,y:0.0,z:4.0 }
-        let east = Position { x:6.5,y:0.0,z:4.0 }
-        assert m.slide(Filter { radius:0.5, include_flags:1 },west,east,mut simple) is .Found(1)
-        assert simple[0].x<=6.25
-        assert m.slide(f,west,east,mut simple) is .Found(1) && simple[0].x==6.5
-        assert m.detail(f, a, b, .Turns, [0.1], mut path) is .Invalid
-        assert m.detail(f, a, b, .Turns, defaults, mut path) is .Complete(2)
-        assert path[0].kind == 1 && path[1].kind == 2
-        let .Complete(n) = m.detail(f, a, b, .Areas, defaults, mut path) else { assert false; return }
-        assert n == 4 && path[1].area == 1 && path[2].area == 0
-        let .Complete(all) = m.detail(f, a, b, .All, defaults, mut path) else { assert false; return }
-        assert all > n
-        let .Complete(detour) = m.detail(f, a, b, .Areas, [1.0,20.0], mut path) else { assert false; return }
-        assert detour >= 3 && path[1].point.z >= 8.0
-        for i in 0..detour { assert path[i].area == 0 }
-        let avoid = Filter { radius: 0.5, exclude_flags: 2 }
-        assert m.detail(avoid, a, b, .Turns, defaults, mut path) is .Complete(_)
-        assert path[1].point.z >= 8.0
-        assert m.detail(f, top, far, .All, defaults, mut path) is .Complete(_)
-        assert path[0].area == 2 && path[0].point.y > 5.0 && path[1].point.y > 6.0
-        assert m.route(f, a, far, mut simple) is .Unreachable
-        let .Partial(k) = m.detail(f, a, far, .Turns, defaults, mut path) else { assert false; return }
-        assert path[k-1].point.y < 1.0
-        let tiny = Vec.filled(1, Corner { point:a, kind: 99 })
-        assert m.detail(f, a, b, .All, defaults, mut tiny) is .BufferTooSmall
-        assert tiny[0].kind == 99
-        let .Some(prior)=m.plan(f,a,b,defaults) else {assert false; return}
-        assert m.closed_areas([1,1]) is .None && m.closed_areas([63]) is .None
-        assert m.closed_areas([62]) is .None && m.route(f,a,b,mut simple) is .Found(2)
-        let .Some(blocked)=m.closed_areas([1]) else {assert false; return}
-        let none:Vec<u32>=[]
-        let boxes:Vec<Blocker>=[]
-        assert m.closed_areas(none) is .None && !m.close() && !prior.close()
-        assert blocked.rasterized()==0 && blocked.snapshot() is .None
-        assert blocked.obstacles_selective(boxes,0) is .None
-        assert blocked.route(f,a,b,mut simple) is .Found(_) && simple[1].z>=8.0
-        assert blocked.route(f,top,far,mut simple) is .Found(_)
-        let .Some(upperClosed)=blocked.closed_areas([2]) else {assert false; return}
-        assert upperClosed.route(f,top,far,mut simple) is .Unreachable
-        assert upperClosed.route(f,a,b,mut simple) is .Found(2)
-        let .Some(both)=upperClosed.closed_areas([1,2]) else {assert false; return}
-        assert both.route(f,top,far,mut simple) is .Unreachable
-        assert both.route(f,a,b,mut simple) is .Found(_) && simple[1].z>=8.0
-        assert both.closed_areas([63]) is .None && both.snapshot() is .None
-        let .Some(open)=both.closed_areas(none) else {assert false; return}
-        m=open
-        assert m.route(Filter {include_flags:4,radius:0.5},top,far,mut simple) is .Found(_)
-        let .Some(bytes) = m.snapshot() else { assert false; return }
-        assert bytes[3] == 50 && m.close()
-        let .Some(copy) = restore(bytes) else { assert false; return }
-        let empty: Vec<Blocker> = []
-        let .Some(expensive)=copy.plan(f,a,b,[1.0,20.0]) else {assert false; return}
-        let .Some(patch) = copy.obstacles_selective(empty,0) else { assert false; return }
-        assert patch.carry(expensive) is .None
-        let .Some(cheap)=patch.plan(f,a,b,defaults) else {assert false; return}
-        let observe:Vec<Position> = []
-        assert cheap.follow(observe,mut simple) is .Found(2)
-        assert patch.detail(f, a, b, .Areas, defaults, mut path) is .Complete(4)
-        assert path[1].area == 1 && patch.close()
-    }
+    // Three contiguous floor strips, an alternate path behind them,
+    // and an overlapping elevated ramp that rises four units.
+    let xyz: Vec<f32> = [
+        0.0,0.0,0.0, 0.0,0.0,8.0, 6.0,0.0,8.0, 6.0,0.0,0.0,
+        10.0,0.0,8.0, 10.0,0.0,0.0, 16.0,0.0,8.0, 16.0,0.0,0.0,
+        0.0,0.0,12.0, 16.0,0.0,12.0,
+        0.0,5.0,0.0, 0.0,5.0,8.0, 16.0,9.0,8.0, 16.0,9.0,0.0,
+    ]
+    let tris: Vec<u32> = [0,1,2,0,2,3, 3,2,4,3,4,5, 5,4,6,5,6,7, 1,8,9,1,9,6, 10,11,12,10,12,13]
+    let ground = Surface {}
+    let mud = Surface { area: 1, flags: 2 }
+    let ramp = Surface { area: 2, flags: 4 }
+    let tags: Vec<Surface> = [ground,ground,mud,mud,ground,ground,ground,ground,ramp,ramp]
+    let links: Vec<Link> = []
+    assert bake_surfaces(Bake {}, xyz, tris, links, [mud]) is .None
+    tags[2].flags = 4
+    assert bake_surfaces(Bake {}, xyz, tris, links, tags) is .None
+    tags[2] = mud
+    let .Some(m) = bake_surfaces(Bake {}, xyz, tris, links, tags) else { assert false; return }
+    let f = Filter { radius: 0.5 }
+    let a = Position { x: 2.0, y: 0.0, z: 4.0 }
+    let b = Position { x: 14.0, y: 0.0, z: 4.0 }
+    let top = Position { x: 2.0, y: 5.5, z: 4.0 }
+    let far = Position { x: 14.0, y: 8.5, z: 4.0 }
+    let path = Vec.filled(32, Corner { point:a })
+    let simple = Vec.filled(32, a)
+    let defaults: Vec<f32> = []
+    let upper = Position { x:7.9,y:7.0,z:4.0 }
+    let lower = Position { x:8.4,y:0.0,z:4.0 }
+    assert m.slide(f,upper,lower,mut simple) is .Found(1)
+    assert (simple[0].x-8.4).abs()<0.01 && simple[0].y>7.0
+    let west = Position { x:5.5,y:0.0,z:4.0 }
+    let east = Position { x:6.5,y:0.0,z:4.0 }
+    assert m.slide(Filter { radius:0.5, include_flags:1 },west,east,mut simple) is .Found(1)
+    assert simple[0].x<=6.25
+    assert m.slide(f,west,east,mut simple) is .Found(1) && simple[0].x==6.5
+    assert m.detail(f, a, b, .Turns, [0.1], mut path) is .Invalid
+    assert m.detail(f, a, b, .Turns, defaults, mut path) is .Complete(2)
+    assert path[0].kind == 1 && path[1].kind == 2
+    let .Complete(n) = m.detail(f, a, b, .Areas, defaults, mut path) else { assert false; return }
+    assert n == 4 && path[1].area == 1 && path[2].area == 0
+    let .Complete(all) = m.detail(f, a, b, .All, defaults, mut path) else { assert false; return }
+    assert all > n
+    let .Complete(detour) = m.detail(f, a, b, .Areas, [1.0,20.0], mut path) else { assert false; return }
+    assert detour >= 3 && path[1].point.z >= 8.0
+    for i in 0..detour { assert path[i].area == 0 }
+    let avoid = Filter { radius: 0.5, exclude_flags: 2 }
+    assert m.detail(avoid, a, b, .Turns, defaults, mut path) is .Complete(_)
+    assert path[1].point.z >= 8.0
+    assert m.detail(f, top, far, .All, defaults, mut path) is .Complete(_)
+    assert path[0].area == 2 && path[0].point.y > 5.0 && path[1].point.y > 6.0
+    assert m.route(f, a, far, mut simple) is .Unreachable
+    let .Partial(k) = m.detail(f, a, far, .Turns, defaults, mut path) else { assert false; return }
+    assert path[k-1].point.y < 1.0
+    let tiny = Vec.filled(1, Corner { point:a, kind: 99 })
+    assert m.detail(f, a, b, .All, defaults, mut tiny) is .BufferTooSmall
+    assert tiny[0].kind == 99
+    let .Some(prior)=m.plan(f,a,b,defaults) else {assert false; return}
+    assert m.closed_areas([1,1]) is .None && m.closed_areas([63]) is .None
+    assert m.closed_areas([62]) is .None && m.route(f,a,b,mut simple) is .Found(2)
+    let .Some(blocked)=m.closed_areas([1]) else {assert false; return}
+    let none:Vec<u32>=[]
+    let boxes:Vec<Blocker>=[]
+    assert m.closed_areas(none) is .None && !m.close() && !prior.close()
+    assert blocked.rasterized()==0 && blocked.snapshot() is .None
+    assert blocked.obstacles_selective(boxes,0) is .None
+    assert blocked.route(f,a,b,mut simple) is .Found(_) && simple[1].z>=8.0
+    assert blocked.route(f,top,far,mut simple) is .Found(_)
+    let .Some(upperClosed)=blocked.closed_areas([2]) else {assert false; return}
+    assert upperClosed.route(f,top,far,mut simple) is .Unreachable
+    assert upperClosed.route(f,a,b,mut simple) is .Found(2)
+    let .Some(both)=upperClosed.closed_areas([1,2]) else {assert false; return}
+    assert both.route(f,top,far,mut simple) is .Unreachable
+    assert both.route(f,a,b,mut simple) is .Found(_) && simple[1].z>=8.0
+    assert both.closed_areas([63]) is .None && both.snapshot() is .None
+    let .Some(open)=both.closed_areas(none) else {assert false; return}
+    m=open
+    assert m.route(Filter {include_flags:4,radius:0.5},top,far,mut simple) is .Found(_)
+    let .Some(bytes) = m.snapshot() else { assert false; return }
+    assert bytes[3] == 50 && m.close()
+    let .Some(copy) = restore(bytes) else { assert false; return }
+    let empty: Vec<Blocker> = []
+    let .Some(expensive)=copy.plan(f,a,b,[1.0,20.0]) else {assert false; return}
+    let .Some(patch) = copy.obstacles_selective(empty,0) else { assert false; return }
+    assert patch.carry(expensive) is .None
+    let .Some(cheap)=patch.plan(f,a,b,defaults) else {assert false; return}
+    let observe:Vec<Position> = []
+    assert cheap.follow(observe,mut simple) is .Found(2)
+    assert patch.detail(f, a, b, .Areas, defaults, mut path) is .Complete(4)
+    assert path[1].area == 1 && patch.close()
 }
 
 test "crossing tiles from different sides can visit more nodes than polygons" {
-    provide { Detour } {
-        let xyz: Vec<f32> = [
-            0.0,0.0,0.0, 0.0,0.0,8.0, 6.0,0.0,8.0, 6.0,0.0,0.0,
-            10.0,0.0,8.0, 10.0,0.0,0.0, 16.0,0.0,8.0, 16.0,0.0,0.0,
-            0.0,0.0,12.0, 16.0,0.0,12.0,
-        ]
-        let tris: Vec<u32> = [0,1,2,0,2,3, 3,2,4,3,4,5, 5,4,6,5,6,7, 1,8,9,1,9,6]
-        let g = Surface {}
-        let wet = Surface { area:1, flags:2 }
-        let links: Vec<Link> = []
-        let .Some(m) = bake_surfaces(Bake {},xyz,tris,links,[g,g,wet,wet,g,g,g,g]) else { assert false; return }
-        let a = Position { x:2.0, y:0.125, z:4.0 }
-        let b = Position { x:14.0, y:0.125, z:4.0 }
-        let path = Vec.filled(16, Corner { point:a })
-        let .Complete(n) = m.detail(Filter {radius:0.25},a,b,.Turns,[1.0,8.0],mut path) else { assert false; return }
-        assert n > 2 && path[1].point.z >= 8.0 && m.close()
-    }
+    let xyz: Vec<f32> = [
+        0.0,0.0,0.0, 0.0,0.0,8.0, 6.0,0.0,8.0, 6.0,0.0,0.0,
+        10.0,0.0,8.0, 10.0,0.0,0.0, 16.0,0.0,8.0, 16.0,0.0,0.0,
+        0.0,0.0,12.0, 16.0,0.0,12.0,
+    ]
+    let tris: Vec<u32> = [0,1,2,0,2,3, 3,2,4,3,4,5, 5,4,6,5,6,7, 1,8,9,1,9,6]
+    let g = Surface {}
+    let wet = Surface { area:1, flags:2 }
+    let links: Vec<Link> = []
+    let .Some(m) = bake_surfaces(Bake {},xyz,tris,links,[g,g,wet,wet,g,g,g,g]) else { assert false; return }
+    let a = Position { x:2.0, y:0.125, z:4.0 }
+    let b = Position { x:14.0, y:0.125, z:4.0 }
+    let path = Vec.filled(16, Corner { point:a })
+    let .Complete(n) = m.detail(Filter {radius:0.25},a,b,.Turns,[1.0,8.0],mut path) else { assert false; return }
+    assert n > 2 && path[1].point.z >= 8.0 && m.close()
 }
 
 test "debug edges follow filters, caller capacity and generation" {
-    provide { Detour } {
-        let .Some(m) = build([0,0,0,0,0,4,4,0,4,4,0,0],[0,1,2,0,2,3],[1,2]) else { assert false; return }
-        let p = Position { x:0.0,y:0.0,z:0.0 }
-        let blank = DebugLine { a:p,b:p,tag:99 }
-        let lines = Vec.filled(6,blank)
-        assert m.debug(Filter { include_flags:0 },mut lines) is .Found(0)
-        assert m.debug(Filter {},mut lines[0..5]) is .BufferTooSmall
-        assert lines[0].tag == 99
-        assert m.debug(Filter {},mut lines) is .Found(6)
-        let portals: u32 = 0
-        for line in lines { if line.kind == 1 { portals += 1 } }
-        assert portals == 2
-        assert m.debug(Filter { exclude_flags:2 },mut lines) is .Found(3)
-        for i in 0..3 { assert lines[i].kind == 0 }
-        assert debug_route([p,p,p],4,mut lines[0..1]) is .BufferTooSmall
-        assert lines[0].kind == 0
-        assert debug_route([p,p,p],4,mut lines) is .Found(2)
-        assert lines[1].tag == 4 && lines[1].kind == 2
-        assert m.close() && m.debug(Filter {},mut lines) is .Closed
-    }
+    let .Some(m) = build([0,0,0,0,0,4,4,0,4,4,0,0],[0,1,2,0,2,3],[1,2]) else { assert false; return }
+    let p = Position { x:0.0,y:0.0,z:0.0 }
+    let blank = DebugLine { a:p,b:p,tag:99 }
+    let lines = Vec.filled(6,blank)
+    assert m.debug(Filter { include_flags:0 },mut lines) is .Found(0)
+    assert m.debug(Filter {},mut lines[0..5]) is .BufferTooSmall
+    assert lines[0].tag == 99
+    assert m.debug(Filter {},mut lines) is .Found(6)
+    let portals: u32 = 0
+    for line in lines { if line.kind == 1 { portals += 1 } }
+    assert portals == 2
+    assert m.debug(Filter { exclude_flags:2 },mut lines) is .Found(3)
+    for i in 0..3 { assert lines[i].kind == 0 }
+    assert debug_route([p,p,p],4,mut lines[0..1]) is .BufferTooSmall
+    assert lines[0].kind == 0
+    assert debug_route([p,p,p],4,mut lines) is .Found(2)
+    assert lines[1].tag == 4 && lines[1].kind == 2
+    assert m.close() && m.debug(Filter {},mut lines) is .Closed
 }
 
 test "surface motion stays on the reachable side of a gap" {
-    provide { Detour } {
-        let .Some(m) = build([0,0,0,0,0,4,4,0,4,4,0,0,5,0,0,5,0,4,9,0,4,9,0,0],
-            [0,1,2,0,2,3,4,5,6,4,6,7],[1,1,1,1]) else { assert false; return }
-        let a = Position { x:3.75,y:0.0,z:2.0 }
-        let b = Position { x:5.25,y:0.0,z:2.0 }
-        let out = Vec.filled(1,a)
-        assert m.nearest(Filter {},b,mut out) is .Found(1) && out[0].x == 5.25
-        assert m.slide(Filter {},a,b,mut out) is .Found(1)
-        assert out[0].x == 4.0 && out[0].z == 2.0
-        assert m.slide(Filter { include_flags:0 },a,b,mut out) is .Unreachable
-        assert m.close() && m.slide(Filter {},a,b,mut out) is .Closed
-        assert out[0].x == 4.0
-    }
+    let .Some(m) = build([0,0,0,0,0,4,4,0,4,4,0,0,5,0,0,5,0,4,9,0,4,9,0,0],
+        [0,1,2,0,2,3,4,5,6,4,6,7],[1,1,1,1]) else { assert false; return }
+    let a = Position { x:3.75,y:0.0,z:2.0 }
+    let b = Position { x:5.25,y:0.0,z:2.0 }
+    let out = Vec.filled(1,a)
+    assert m.nearest(Filter {},b,mut out) is .Found(1) && out[0].x == 5.25
+    assert m.slide(Filter {},a,b,mut out) is .Found(1)
+    assert out[0].x == 4.0 && out[0].z == 2.0
+    assert m.slide(Filter { include_flags:0 },a,b,mut out) is .Unreachable
+    assert m.close() && m.slide(Filter {},a,b,mut out) is .Closed
+    assert out[0].x == 4.0
 }

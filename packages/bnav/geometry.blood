@@ -1,0 +1,67 @@
+// Adapted from Recast.h and DetourCommon.h in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+/// A world-space point or displacement. Y is up. Navigation takes place in XZ.
+@derive(Copy, Show)
+pub struct Pos {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+}
+
+pub fn Pos.new(x: f32, y: f32, z: f32) -> Pos { Pos { x, y, z } }
+
+pub fn Pos.add(a: Pos, b: Pos) -> Pos { Pos.new(a.x + b.x, a.y + b.y, a.z + b.z) }
+
+pub fn Pos.sub(a: Pos, b: Pos) -> Pos { Pos.new(a.x - b.x, a.y - b.y, a.z - b.z) }
+
+pub fn Pos.scale(a: Pos, s: f32) -> Pos { Pos.new(a.x * s, a.y * s, a.z * s) }
+
+pub fn Pos.dot(a: Pos, b: Pos) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+pub fn Pos.cross(a: Pos, b: Pos) -> Pos {
+    Pos.new(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+
+pub fn Pos.length(a: Pos) -> f32 { a.dot(a).sqrt() }
+
+pub fn Pos.distance(a: Pos, b: Pos) -> f32 { a.sub(b).length() }
+
+pub fn Pos.lerp(a: Pos, b: Pos, t: f32) -> Pos { a.add(b.sub(a).scale(t)) }
+
+pub fn Pos.is_finite(a: Pos) -> bool { a.x.is_finite() && a.y.is_finite() && a.z.is_finite() }
+
+/// An axis-aligned box in world units.
+@derive(Copy, Show)
+pub struct Bounds {
+    pub min: Pos
+    pub max: Pos
+}
+
+/// Recast reserves zero for solid, unwalkable geometry.
+pub const WALKABLE_AREA: u8 = 63
+
+/// Wind the vertices so that a walkable surface has an upward normal.
+/// An area of zero still contributes solid spans.
+@derive(Copy, Show)
+pub struct Triangle {
+    pub a: Pos
+    pub b: Pos
+    pub c: Pos
+    pub area: u8 = WALKABLE_AREA
+}
+
+pub fn Triangle.new(a: Pos, b: Pos, c: Pos) -> Triangle { Triangle { a, b, c } }
+
+priv fn valid_pos(p: Pos) -> bool {
+    p.is_finite() && p.x.abs() <= 1e8 && p.y.abs() <= 1e8 && p.z.abs() <= 1e8
+}
+
+priv fn include_point(mut box: Bounds, p: Pos) {
+    box.min.x = box.min.x.min(p.x)
+    box.min.y = box.min.y.min(p.y)
+    box.min.z = box.min.z.min(p.z)
+    box.max.x = box.max.x.max(p.x)
+    box.max.y = box.max.y.max(p.y)
+    box.max.z = box.max.z.max(p.z)
+}

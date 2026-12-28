@@ -6,6 +6,7 @@ Package {
         Dep { name: "bloodshot" }
         Dep { name: "assets" }
         Dep { name: "gfx" }
+        Dep { name: "bloodsport.nav" }
         Dep { name: "gfx_native", caps: [.Env], allow_ffi: true }
         Dep { name: "bgpu", caps: [.Env], allow_ffi: true }
         Dep { name: "bgpu_types", caps: [.Env] }

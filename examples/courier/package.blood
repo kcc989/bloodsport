@@ -6,7 +6,7 @@ Package {
         Dep { name: "input" }
         Dep { name: "platform" }
         Dep { name: "headless" }
-        Dep { name: "bloodsport.nav", allow_ffi: true }
+        Dep { name: "bloodsport.nav" }
         Dep { name: "bloodshot" }
         Dep { name: "animation" }
         Dep { name: "gfx" }

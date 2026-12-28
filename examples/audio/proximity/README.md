@@ -1,17 +1,14 @@
 # Proximity mix from an installed SDK
 
 Run `examples/audio/proximity/run.sh` from a checkout with Blood 0.0.25
-(set BLOOD to the compiler), Clang and LLD 19, a C++17 compiler, ar, Git,
-Python 3.10+, Playwright and Chromium. Use Linux x86-64. The native archive
-build fetches the pinned Recast checkout unless RECAST_SOURCE points to
-a clean local copy. No physical sound output or graphics is required.
+(set BLOOD to the compiler), Clang and LLD 19, Git,
+Python 3.10+, Playwright and Chromium. Use Linux x86-64. No physical sound output or graphics is required.
 
 The script packs the committed SDK with host sources and installs
 `bloodsport.nav` and `bloodsport.audio` into a temporary workspace. The
-only transitive Blood package is upstream `audio`. It checks that physics
-and graphics were excluded. The installed native navigation manifest
-links the Detour archive. The browser uses package.web. This sample uses
-only the pure neighbor index, so its WASM module needs zero host imports.
+transitive Blood packages are `bnav` and upstream `audio`. It checks that physics
+and graphics were excluded. The browser build uses package.web. The WASM module
+needs zero host imports.
 
 To use your own SDK archive, create an independent directory and run
 the install command from your checkout, replacing both paths.

@@ -1,0 +1,4 @@
+namespace mesh_demo
+
+@export("map_path")
+pub fn export_map_path(mut out: [f32]) -> u32 { find_path(mut out) }

@@ -1,0 +1,61 @@
+namespace bnav
+
+// A ridge along Z, 1.5 high at x = 8.
+priv fn ridge() -> Vec<Triangle> {
+    let line: [(f32, f32); 3] = [(0.0, 0.0), (8.0, 1.5), (16.0, 0.0)]
+    let tris: Vec<Triangle> = []
+    for i in 0..2 {
+        let a = Pos.new(line[i].0, line[i].1, 0.0)
+        let b = Pos.new(line[i].0, line[i].1, 12.0)
+        let c = Pos.new(line[i + 1].0, line[i + 1].1, 12.0)
+        let d = Pos.new(line[i + 1].0, line[i + 1].1, 0.0)
+        tris.push(Triangle { a, b, c })
+        tris.push(Triangle { a, b: c, c: d })
+    }
+    tris
+}
+
+priv fn worst_height_error(mesh: NavMesh) -> f32 {
+    let worst = 0.0f32
+    for i in 1..31 {
+        let x = i.to_f32() * 0.5
+        let expected = if x < 8.0 { x * 0.1875 } else { (16.0 - x) * 0.1875 }
+        let hit = mesh.nearest(Pos.new(x, expected, 6.0), Pos.new(0.6, 3.0, 0.6), QueryFilter {})
+        let .Some(p) = hit else { return 100.0 }
+        worst = worst.max((p.pos.y - expected).abs())
+    }
+    worst
+}
+
+test "height samples follow a ridge that flat polygons cut off" {
+    let config = BuildConfig { cell_height: 0.1, walkable_height: 18, walkable_climb: 4 }
+    let flat = worst_height_error(NavMesh.build(ridge(), config)?)
+    config.detail_sample_distance = 1.5
+    config.detail_max_error = 0.1
+    let detailed = worst_height_error(NavMesh.build(ridge(), config)?)
+    assert detailed <= 0.3 && flat > detailed * 2.0
+}
+
+test "detail settings must be finite and positive" {
+    assert (try NavMesh.build(ridge(), BuildConfig { detail_sample_distance: -1.0 })) is .Err(.InvalidConfig)
+    assert (try NavMesh.build(ridge(), BuildConfig { detail_sample_distance: 1.0, detail_max_error: -1.0 }))
+        is .Err(.InvalidConfig)
+}
+
+test "a blocked box removes ground around it and leaves other heights alone" {
+    let tris: Vec<Triangle> = []
+    add_floor(mut tris, 0.0, 0.0, 16.0, 12.0, 0.0, WALKABLE_AREA)
+    let box = Bounds { min: Pos.new(6.0, -1.0, 2.0), max: Pos.new(10.0, 1.0, 8.0) }
+    let config = scene_config()
+    let mesh = NavMesh.from_tile(Tile.build_blocked(tris, [box], config)?)
+    let filter = QueryFilter {}
+    assert mesh.nearest(on_floor(8.0, 5.0), search_box(), filter).is_none()
+    let path = mesh.route(on_floor(2.0, 6.0), on_floor(14.0, 6.0), search_box(), filter)?
+    assert path.corridor.complete && path.corners.len() > 2
+    box.min.y = 3.0
+    box.max.y = 5.0
+    let clear = NavMesh.from_tile(Tile.build_blocked(tris, [box], config)?)
+    assert clear.nearest(on_floor(8.0, 5.0), search_box(), filter).is_some()
+    box.max.x = 0.0 / 0.0
+    assert (try Tile.build_blocked(tris, [box], config)) is .Err(.InvalidGeometry)
+}

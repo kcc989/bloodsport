@@ -1,0 +1,229 @@
+// Modified port of RecastRegion.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+priv struct RegionGroup {
+    count: i32 = 0
+    area: u8 = 0
+    visited: bool = false
+    overlap: bool = false
+    neighbors: Vec<u64> = []
+    floors: Vec<u64> = []
+}
+
+priv fn region_across(spans: [CompactSpan], i: u64, dir: u64) -> u64 {
+    let j = spans[i].con[dir]
+    if j == NO_SPAN { 0 } else { spans[j].reg.to_u64() }
+}
+
+priv fn dedup_region_ring(mut ring: Vec<u64>) {
+    ring.dedup()
+    let n = ring.len()
+    if n > 1 && ring[0] == ring[n - 1] { ring.truncate(n - 1) }
+}
+
+// Record runs of neighbors in winding order, including walls (zero) and tile
+// borders. A second contact with the same region can prevent a later merge.
+priv fn trace_region_ring(spans: [CompactSpan], start: u64, side: u64, mut ring: Vec<u64>) fails { BuildError } {
+    let i = start
+    let dir = side
+    let current = region_across(spans, i, dir)
+    ring.push(current)
+    // Keep Recast's walk limit, but never merge from a truncated contour.
+    // A repeated state on a smaller field also proves the walk cannot close.
+    let states = spans.len() * 4
+    for step in 1..40_000 {
+        if step > states { break }
+        let across = region_across(spans, i, dir)
+        if across != spans[i].reg.to_u64() {
+            if across != current {
+                current = across
+                ring.push(across)
+            }
+            dir = (dir + 1) & 3
+        } else {
+            i = spans[i].con[dir]
+            dir = (dir + 3) & 3
+        }
+        if i == start && dir == side {
+            dedup_region_ring(mut ring)
+            return
+        }
+    }
+    fail BuildError.LimitExceeded
+}
+
+priv fn collect_region_groups(field: CompactField, mut groups: Vec<RegionGroup>) fails { BuildError } {
+    for cell in field.cells {
+        let end = cell.index + cell.count
+        for i in cell.index..end {
+            let id = field.spans[i].reg.to_u64()
+            if id == 0 || id >= groups.len() { continue }
+            groups[id].count += 1
+            for j in cell.index..end {
+                if j == i { continue }
+                let floor = field.spans[j].reg.to_u64()
+                if floor == 0 || floor >= groups.len() { continue }
+                if floor == id { groups[id].overlap = true }
+                if !groups[id].floors.contains(floor) { groups[id].floors.push(floor) }
+            }
+            if !groups[id].neighbors.is_empty() { continue }
+            groups[id].area = field.spans[i].area
+            for dir in 0..4 {
+                if region_across(field.spans, i, dir) != id {
+                    trace_region_ring(field.spans, i, dir, mut groups[id].neighbors)?
+                    break
+                }
+            }
+        }
+    }
+}
+
+// Prune whole connected components, even when their area types differ.
+// A component touching a painted border may continue into the next tile.
+priv fn prune_region_groups(mut groups: Vec<RegionGroup>, mut parents: Vec<u64>, minimum: i32) {
+    if minimum == 0 { return }
+    let stack: Vec<u64> = []
+    let component: Vec<u64> = []
+    for id in 1..groups.len() {
+        if groups[id].count == 0 || groups[id].visited { continue }
+        let count: i32 = 0
+        let touches_border = false
+        component.clear()
+        groups[id].visited = true
+        stack.push(id)
+        while stack.try_pop() is .Some(i) {
+            count += groups[i].count
+            component.push(i)
+            for k in 0..groups[i].neighbors.len() {
+                let j = groups[i].neighbors[k]
+                if (j & BORDER_REG.to_u64()) != 0 {
+                    touches_border = true
+                } else if j != 0 && !groups[j].visited {
+                    groups[j].visited = true
+                    stack.push(j)
+                }
+            }
+        }
+        if count < minimum && !touches_border {
+            for i in component {
+                groups[i].count = 0
+                parents[i] = 0
+            }
+        }
+    }
+}
+
+// Each successful merge points one live group at another. Resolve the old
+// ids only when reading a neighborhood instead of rescanning every group.
+priv fn region_root(mut parents: Vec<u64>, id: u64) -> u64 {
+    let root = id
+    while root != parents[root] {
+        let parent = parents[root]
+        parents[root] = parents[parent]
+        root = parents[root]
+    }
+    root
+}
+
+priv fn update_region_neighbors(mut group: RegionGroup, mut parents: Vec<u64>) {
+    for id in mut group.neighbors {
+        if id < parents.len() && parents[id] != 0 { id = region_root(mut parents, id) }
+    }
+    dedup_region_ring(mut group.neighbors)
+    for id in mut group.floors {
+        if parents[id] != 0 { id = region_root(mut parents, id) }
+    }
+}
+
+priv fn can_join_region(group: RegionGroup, other: u64) -> bool {
+    let found = false
+    for id in group.neighbors {
+        if id != other { continue }
+        if found { return false }
+        found = true
+    }
+    !group.floors.contains(other)
+}
+
+priv fn append_region_arc(ring: [u64], start: u64, mut joined: Vec<u64>) {
+    for offset in 1..ring.len() { joined.push(ring[(start + offset) % ring.len()]) }
+}
+
+priv fn join_region_groups(mut groups: Vec<RegionGroup>, target: u64, source: u64) -> bool {
+    // The chosen neighbor may lack a reciprocal edge on its own outer contour.
+    let a = groups[target].neighbors.index_of(source) catch { NotFound {} => return false }
+    let b = groups[source].neighbors.index_of(target) catch { NotFound {} => return false }
+    let joined: Vec<u64> = []
+    append_region_arc(groups[target].neighbors, a, mut joined)
+    append_region_arc(groups[source].neighbors, b, mut joined)
+    dedup_region_ring(mut joined)
+    groups[target].neighbors = move joined
+    for k in 0..groups[source].floors.len() {
+        let floor = groups[source].floors[k]
+        if !groups[target].floors.contains(floor) { groups[target].floors.push(floor) }
+    }
+    let count = groups[source].count
+    groups[target].count += count
+    groups[source].count = 0
+    groups[source].neighbors.clear()
+    true
+}
+
+priv fn merge_region_groups(mut groups: Vec<RegionGroup>, mut parents: Vec<u64>, threshold: i32) {
+    let changed = true
+    while changed {
+        changed = false
+        for i in 1..groups.len() {
+            if groups[i].count == 0 || groups[i].overlap { continue }
+            update_region_neighbors(mut groups[i], mut parents)
+            if groups[i].count > threshold && groups[i].neighbors.contains(0) { continue }
+
+            let smallest: i32 = 0xfffffff
+            let target = i
+            for k in 0..groups[i].neighbors.len() {
+                let j = groups[i].neighbors[k]
+                if j == 0 || j >= groups.len() || groups[j].overlap || groups[j].count == 0 { continue }
+                if groups[j].count >= smallest || groups[j].area != groups[i].area { continue }
+                if !can_join_region(groups[i], j) { continue }
+                update_region_neighbors(mut groups[j], mut parents)
+                if can_join_region(groups[j], i) {
+                    smallest = groups[j].count
+                    target = j
+                }
+            }
+            if target != i && join_region_groups(mut groups, target, i) {
+                parents[i] = target
+                changed = true
+            }
+        }
+    }
+}
+
+priv fn filter_regions(mut field: CompactField, next: i32, config: BuildConfig) fails { BuildError } {
+    // Recast includes the unused next id and the slots reserved for the border
+    // in the table it renumbers. Keep these slots even when they have no spans.
+    let n = next.to_u64() + 1
+    let groups = Vec.from_fn(n) { _ => RegionGroup {} }
+    let parents = Vec.from_fn(n) { i => i }
+    collect_region_groups(field, mut groups)?
+    prune_region_groups(mut groups, mut parents, config.min_region_area)
+    merge_region_groups(mut groups, mut parents, config.merge_region_area)
+
+    // Assign the new id at the first occurrence of each surviving root.
+    let mapping: Vec<i32> = Vec.filled(n, 0)
+    let count: i32 = 0
+    for i in 1..n {
+        if i >= BORDER_REG.to_u64() { break }
+        let root = region_root(mut parents, i)
+        if root == 0 { continue }
+        if mapping[root] == 0 {
+            count += 1
+            mapping[root] = count
+        }
+        mapping[i] = mapping[root]
+    }
+    field.max_regions = count
+    for span in mut field.spans {
+        if (span.reg & BORDER_REG) == 0 { span.reg = mapping[span.reg.to_u64()] }
+    }
+}

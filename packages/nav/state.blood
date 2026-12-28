@@ -1,0 +1,666 @@
+namespace bloodsport.nav
+
+priv const MAX_CORRIDORS: u64 = 256
+priv const MAX_CORRIDOR_POLYGONS: u64 = 1024
+
+// One mesh generation. The process owns it through a generation-tagged key, so a stale
+// Mesh or Corridor can only be refused.
+priv struct State {
+    mesh: bnav.NavMesh
+    query: bnav.Query
+    tiles: i32 = 1
+    rasterized: i32 = 0
+    // Only a tiled bake has a recipe and cells.
+    recipe: Option<Recipe> = .None
+    layout: Option<Layout> = .None
+    cells: Vec<Option<BakedCell>> = []
+    closed: bool = false
+    ground: Vec<Ground> = []
+    // Ids increase along the list.
+    lanes: Vec<Lane> = []
+    last_lane: i32 = 0
+    // Corridors of the generation before this one that are still correct.
+    parent: u64 = 0
+    candidates: Vec<Lane> = []
+    corners: Vec<bnav.Corner> = []
+    visited: Vec<bnav.PolyRef> = []
+    path: Vec<bnav.PolyRef> = []
+}
+
+// Lists that queries reuse. Most queries then need no allocation, not even the first one.
+priv fn reserve(mut s: State) {
+    s.corners = Vec.with_capacity(64)
+    s.visited = Vec.with_capacity(64)
+    s.path = Vec.with_capacity(256)
+}
+
+// Exclusive use of a state. It is linear, so the state always goes back.
+priv linear struct OpenState {
+    lease: std.hot.BoxLease<State>
+    state: State
+}
+
+priv fn open_state(key: u64) -> Option<OpenState> {
+    match move std.hot.try_box_lease<State>(key, std.hot.box_key<State>()) {
+        .Claimed { value } => {
+            let (lease, state) = move value
+            .Some(OpenState { lease: move lease, state: move state })
+        },
+        .Invalid => .None,
+        .Busy => .None,
+    }
+}
+
+priv fn close_state(move open: OpenState) {
+    let OpenState { lease, state } = move open
+    std.hot.box_restore<State>(move lease, move state)
+}
+
+@derive(Copy)
+priv struct Ground {
+    id: bnav.PolyRef
+    area: u8
+    flags: u16
+}
+
+// A corridor. Polygons before `leg` lead to the next jump, or to the end without one.
+priv struct Lane {
+    id: i32
+    filter: bnav.QueryFilter
+    pos: bnav.Pos
+    end: bnav.Pos
+    path: Vec<bnav.PolyRef>
+    transferable: bool
+    leg: u64 = 0
+    link: u32 = 0
+    departure: bnav.Pos = bnav.Pos { x: 0.0, y: 0.0, z: 0.0 }
+    arrival: bnav.Pos = bnav.Pos { x: 0.0, y: 0.0, z: 0.0 }
+}
+
+priv enum LanePlan { Ready(i32), Unreachable, Invalid, Closed, Full, PendingPassage, BackendError }
+
+priv enum Search {
+    Found { corridor: bnav.Corridor, start: bnav.NavPoint, goal: bnav.NavPoint },
+    Unreachable,
+    Invalid,
+    Failed,
+}
+
+priv enum Snap { Found(bnav.NavPoint), Missing, Invalid }
+
+priv fn in_range(p: Position) -> bool { p.x.abs() <= 131070.0 && p.y.abs() <= 131070.0 && p.z.abs() <= 131070.0 }
+
+priv fn set_budget(mut q: bnav.Query, polygons: u64, tiles: i32) {
+    // A search in a tiled mesh can visit one polygon from more than one side.
+    let nodes = if tiles > 1 { polygons * 4 } else { polygons }
+    let _ = try q.set_limit(std.num.clamp(nodes, 8, 65535))
+}
+
+priv fn query_filter(f: Filter, costs: [f32]) -> Option<bnav.QueryFilter> {
+    if costs.len() > 64 { return .None }
+    let filter = bnav.QueryFilter { include_flags: f.include_flags, exclude_flags: f.exclude_flags }
+    for i in 0..costs.len() {
+        if !(costs[i] >= 1.0 && costs[i] <= 10000.0) { return .None }
+        filter.area_costs[i] = costs[i]
+    }
+    .Some(filter)
+}
+
+// The nearest ground that is within the radius in three dimensions.
+priv fn snap(mesh: bnav.NavMesh, filter: bnav.QueryFilter, p: Position, radius: f32) -> Snap {
+    if !(radius >= 0.0 && radius <= 65535.0) || !in_range(p) { return .Invalid }
+    let .Some(hit) = mesh.nearest(world(p), bnav.Pos.new(radius, radius, radius), filter) else { return .Missing }
+    let d = hit.pos.sub(world(p))
+    if d.dot(d) <= radius * radius { .Found(hit) } else { .Missing }
+}
+
+priv fn search(mut s: State, filter: bnav.QueryFilter, radius: f32, start: Position, goal: Position) -> Search {
+    let a = match snap(s.mesh, filter, start, radius) { .Found(p) => p, .Missing => return .Unreachable, .Invalid => return .Invalid }
+    let b = match snap(s.mesh, filter, goal, radius) { .Found(p) => p, .Missing => return .Unreachable, .Invalid => return .Invalid }
+    let found = try s.query.find_path(s.mesh, a, b, filter)
+    match move found {
+        .Ok(corridor) => if corridor.out_of_nodes { .Failed } else { .Found { corridor: move corridor, start: a, goal: b } },
+        .Err(_) => .Failed,
+    }
+}
+
+// Pull the path tight into the corner list of the state.
+priv fn pull(mut s: State, start: bnav.Pos, goal: bnav.Pos, path: [bnav.PolyRef], mode: bnav.Crossings) -> bool {
+    let done = try s.query.straight_path(s.mesh, start, goal, path, mode, mut s.corners)
+    done is .Ok(_)
+}
+
+priv fn grid_path(grid: Grid, flags: [u16], start: Point, goal: Point, mut out: [Point]) -> Path {
+    let w = grid.width.to_u64()
+    let h = grid.height.to_u64()
+    if w == 0 || h == 0 || w > 64 || h > 64 || flags.len() != w * h { return .Invalid }
+    let width = w.to_f32()
+    let depth = h.to_f32()
+    if !(start.x >= 0.0 && start.z >= 0.0 && start.x < width && start.z < depth &&
+         goal.x >= 0.0 && goal.z >= 0.0 && goal.x < width && goal.z < depth) { return .Invalid }
+    let verts = Vec.with_capacity<bnav.Pos>((w + 1) * (h + 1))
+    let quads = Vec.with_capacity<u16>(4 * w * h)
+    for z in 0..=h {
+        for x in 0..=w { verts.push(bnav.Pos.new(x.to_f32(), 0.0, z.to_f32())) }
+    }
+    for z in 0..h {
+        for x in 0..w {
+            let v = z * (w + 1) + x
+            for i in [v, v + w + 1, v + w + 2, v + 1] { quads.push(i.to_u16()) }
+        }
+    }
+    let bounds = bnav.Bounds { min: bnav.Pos {}, max: bnav.Pos.new(width, 1.0, depth) }
+    let built = try bnav.Tile.from_polygons(verts, 4, quads, flags, bounds, 0.0)
+    let .Ok(tile) = move built else { return .BackendError }
+    let mesh = bnav.NavMesh.from_tile(move tile)
+    let filter = bnav.QueryFilter { include_flags: grid.include_flags, exclude_flags: grid.exclude_flags }
+    // A cell owns its low edges, so choose the end polygons by cell and not by distance.
+    let home = bnav.TileCoord {}
+    let .Some(first) = mesh.poly_ref(home, start.z.to_u64() * w + start.x.to_u64()) else { return .BackendError }
+    let .Some(last) = mesh.poly_ref(home, goal.z.to_u64() * w + goal.x.to_u64()) else { return .BackendError }
+    if !mesh.passes(first, filter) || !mesh.passes(last, filter) { return .Unreachable }
+    let a = bnav.NavPoint { poly: first, pos: bnav.Pos.new(start.x, 0.0, start.z) }
+    let b = bnav.NavPoint { poly: last, pos: bnav.Pos.new(goal.x, 0.0, goal.z) }
+    let query = bnav.Query.default()
+    set_budget(mut query, w * h, 1)
+    let found = try query.find_path(mesh, a, b, filter)
+    let .Ok(corridor) = move found else { return .BackendError }
+    if corridor.out_of_nodes { return .BackendError }
+    if !corridor.complete { return .Unreachable }
+    let pulled = try mesh.straight_path(a.pos, b.pos, corridor.polys, .Turns)
+    let .Ok(corners) = move pulled else { return .BackendError }
+    if corners.len() > out.len() { return .BufferTooSmall }
+    for i in 0..corners.len() { out[i] = Point { x: corners[i].pos.x, z: corners[i].pos.z } }
+    .Found(corners.len())
+}
+
+priv fn polygon_state(xyz: [u16], triangles: [u16], flags: [u16]) -> Option<State> {
+    if flags.is_empty() || flags.len() > MAX_POLYGONS || triangles.len() != flags.len() * 3 ||
+       xyz.len() < 9 || xyz.len() > 4096 * 9 || xyz.len() % 3 != 0 { return .None }
+    let verts = Vec.with_capacity<bnav.Pos>(xyz.len() / 3)
+    let max = bnav.Pos {}
+    for i in 0..xyz.len() / 3 {
+        let p = bnav.Pos.new(xyz[3 * i].to_f32(), xyz[3 * i + 1].to_f32(), xyz[3 * i + 2].to_f32())
+        max = bnav.Pos.new(max.x.max(p.x + 1.0), max.y.max(p.y + 1.0), max.z.max(p.z + 1.0))
+        verts.push(p)
+    }
+    let built = try bnav.Tile.from_polygons(verts, 3, triangles, flags, bnav.Bounds { min: bnav.Pos {}, max }, 0.0)
+    let .Ok(tile) = move built else { return .None }
+    let s = State { mesh: bnav.NavMesh.from_tile(move tile), query: bnav.Query.default() }
+    reserve(mut s)
+    set_budget(mut s.query, flags.len(), 1)
+    .Some(move s)
+}
+
+priv fn bake_recipe(move recipe: Recipe) -> Option<Mesh> {
+    let .Some(layout) = check_recipe(recipe) else { return .None }
+    bake_plan(move recipe, layout, CellPlan { active: [true; 64] }, 64)
+}
+
+priv fn bake_window(move recipe: Recipe, cells: [TileCoord], changes: u32) -> Option<Mesh> {
+    let .Some(layout) = check_recipe(recipe) else { return .None }
+    let empty: Vec<Option<BakedCell>> = []
+    let .Some(plan) = window_plan(layout, empty, cells, changes) else { return .None }
+    bake_plan(move recipe, layout, plan, changes)
+}
+
+priv fn bake_plan(move recipe: Recipe, layout: Layout, plan: CellPlan, budget: u32) -> Option<Mesh> {
+    let empty: Vec<Option<BakedCell>> = []
+    let .Some(next) = assemble(recipe, recipe.boxes, layout, empty, plan, budget) else { return .None }
+    let s = State {
+        mesh: move next.mesh, query: bnav.Query.default(), recipe: .Some(move recipe), layout: .Some(layout),
+        rasterized: next.rasterized
+    }
+    reserve(mut s)
+    keep_cells(mut s, move next.cells)
+    .Some(Mesh { key: std.hot.box_new<State>(move s) })
+}
+
+// Take the new cells, keep the unchanged ones and fit the search to the new mesh.
+priv fn keep_cells(mut s: State, move next: Vec<NextCell>) {
+    let cells: Vec<Option<BakedCell>> = []
+    let i = 0u64
+    for cell in move next {
+        match move cell {
+            .Vacant => cells.push(.None),
+            .Fresh(baked) => cells.push(.Some(move baked)),
+            .Keep => cells.push(std.mem.replace(mut s.cells[i], .None)),
+        }
+        i += 1
+    }
+    s.cells = move cells
+    s.tiles = s.mesh.tile_count().to_i32()
+    s.ground.clear()
+    set_budget(mut s.query, s.mesh.poly_count(), s.tiles)
+}
+
+priv fn window_plan(layout: Layout, prior: [Option<BakedCell>], cells: [TileCoord], changes: u32) -> Option<CellPlan> {
+    if cells.is_empty() || cells.len() > 64 || changes > 64 { return .None }
+    let plan = CellPlan {}
+    for c in cells {
+        if c.x.to_u64() >= layout.width || c.z.to_u64() >= layout.depth { return .None }
+        let i = c.z.to_u64() * layout.width + c.x.to_u64()
+        if plan.active[i] { return .None }
+        plan.active[i] = true
+    }
+    let count = 0u32
+    for i in 0..layout.width * layout.depth {
+        if plan.active[i] != (i < prior.len() && prior[i].is_some()) { count += 1 }
+    }
+    if count > changes { return .None }
+    .Some(plan)
+}
+
+// The cells that are resident now. An edit must not activate other cells.
+priv fn resident(cells: [Option<BakedCell>]) -> CellPlan {
+    let plan = CellPlan {}
+    for i in 0..cells.len() { plan.active[i] = cells[i].is_some() }
+    plan
+}
+
+// Give the state a new key. Every handle to the old key is closed.
+priv fn publish(m: Mesh, move next: Assembly, move edit: Edit, selective: bool) -> Option<Mesh> {
+    let .Some(s) = std.hot.try_box_into_inner<State>(m.key) else { return .None }
+    let kept: Vec<bool> = []
+    for cell in next.cells { kept.push(cell is .Keep) }
+    let lanes = std.mem.replace(mut s.lanes, [])
+    s.candidates.clear()
+    s.parent = 0
+    if selective && s.layout is .Some(layout) {
+        s.parent = m.key
+        for lane in move lanes {
+            if still_direct(s.mesh, next.mesh, mut s.query, lane, kept, layout.width, mut s.corners) {
+                s.candidates.push(move lane)
+            }
+        }
+    }
+    match move edit {
+        .Boxes(boxes) => {
+            if std.mem.replace(mut s.recipe, .None) is .Some(recipe) {
+                recipe.boxes = move boxes
+                s.recipe = .Some(move recipe)
+            }
+        },
+        .Recipe(recipe) => { s.recipe = .Some(move recipe) },
+        .Nothing => {},
+    }
+    s.mesh = move next.mesh
+    s.rasterized = next.rasterized
+    keep_cells(mut s, move next.cells)
+    .Some(Mesh { key: std.hot.box_new<State>(move s) })
+}
+
+priv enum Edit { Boxes(Vec<Blocker>), Recipe(Recipe), Nothing }
+
+// True if a corridor is still one straight walk over unchanged ground. A new mesh can give an
+// old polygon number to other ground, so compare the tiles as well as the numbers.
+priv fn still_direct(old: bnav.NavMesh, next: bnav.NavMesh, mut query: bnav.Query, lane: Lane, kept: [bool],
+                     width: u64, mut corners: Vec<bnav.Corner>) -> bool {
+    if !lane.transferable || lane.link != 0 || lane.leg != lane.path.len() { return false }
+    for i in 0..lane.path.len() {
+        let id = lane.path[i]
+        if !next.passes(id, lane.filter) || next.jump(id).is_some() { return false }
+        let .Some(coord) = next.tile_coord(id) else { return false }
+        let cell = coord.z.to_u64() * width + coord.x.to_u64()
+        if cell >= kept.len() || !kept[cell] { return false }
+        let .Some(before) = old.poly_ref(coord, 0) else { return false }
+        let .Some(after) = next.poly_ref(coord, 0) else { return false }
+        if before != after { return false }
+        if i + 1 < lane.path.len() && next.portal(id, lane.path[i + 1]).is_none() { return false }
+    }
+    let pulled = try query.straight_path(next, lane.pos, lane.end, lane.path, .Turns, mut corners)
+    pulled is .Ok(_) && corners.len() <= 2
+}
+
+priv fn replace_boxes(m: Mesh, boxes: [Blocker], budget: u32, selective: bool) -> Option<Mesh> {
+    if budget > 64 || !valid_boxes(boxes) { return .None }
+    let next = std.hot.try_with_box<State, Option<Assembly>>(m.key, { s =>
+        if s.closed { return .None }
+        let .Some(recipe) = s.recipe else { return .None }
+        let .Some(layout) = s.layout else { return .None }
+        assemble(recipe, boxes, layout, s.cells, resident(s.cells), budget)
+    }) ?? .None
+    let .Some(assembly) = move next else { return .None }
+    publish(m, move assembly, .Boxes(boxes.to_vec()), selective)
+}
+
+priv fn move_window(m: Mesh, cells: [TileCoord], changes: u32) -> Option<Mesh> {
+    let next = std.hot.try_with_box<State, Option<Assembly>>(m.key, { s =>
+        if s.closed { return .None }
+        let .Some(recipe) = s.recipe else { return .None }
+        let .Some(layout) = s.layout else { return .None }
+        let .Some(plan) = window_plan(layout, s.cells, cells, changes) else { return .None }
+        assemble(recipe, recipe.boxes, layout, s.cells, plan, changes)
+    }) ?? .None
+    let .Some(assembly) = move next else { return .None }
+    publish(m, move assembly, .Nothing, false)
+}
+
+priv fn change_heights(m: Mesh, bytes: [u8], budget: u32, selective: bool) -> Option<Mesh> {
+    if budget > 64 { return .None }
+    let .Some(after) = decode(bytes) else { return .None }
+    let .Some(layout) = check_recipe(after) else { return .None }
+    let next = std.hot.try_with_box<State, Option<Assembly>>(m.key, { s =>
+        if s.closed { return .None }
+        let .Some(before) = s.recipe else { return .None }
+        let .Some(old) = s.layout else { return .None }
+        if old.low.y != layout.low.y || old.high.y != layout.high.y { return .None }
+        for cell in s.cells { if cell.is_none() { return .None } }
+        let plan = resident(s.cells)
+        if !mark_heights(before, after, layout, mut plan, budget) { return .None }
+        assemble(after, after.boxes, layout, s.cells, plan, budget)
+    }) ?? .None
+    let .Some(assembly) = move next else { return .None }
+    publish(m, move assembly, .Recipe(move after), selective)
+}
+
+priv fn close_areas(m: Mesh, closed: [u32]) -> Option<Mesh> {
+    if closed.len() > 63 { return .None }
+    let shut: [bool; 64] = [false; 64]
+    for area in closed {
+        if area >= 63 || shut[area.to_u64()] { return .None }
+        shut[area.to_u64()] = true
+    }
+    let done = std.hot.try_with_box_mut<State, bool>(m.key, { mut s =>
+        if s.ground.is_empty() {
+            for id in s.mesh.ground() {
+                if s.mesh.poly_info(id) is .Some(info) { s.ground.push(Ground { id, area: info.area, flags: info.flags }) }
+            }
+        }
+        let present: [bool; 64] = [false; 64]
+        for g in s.ground { present[g.area.to_u64()] = true }
+        for i in 0..64 { if shut[i] && !present[i] { return false } }
+        for g in s.ground { let _ = s.mesh.set_poly_flags(g.id, if shut[g.area.to_u64()] { 0 } else { g.flags }) }
+        true
+    }) ?? false
+    if !done { return .None }
+    let .Some(s) = std.hot.try_box_into_inner<State>(m.key) else { return .None }
+    s.closed = !closed.is_empty()
+    s.lanes.clear()
+    s.candidates.clear()
+    s.parent = 0
+    s.rasterized = 0
+    .Some(Mesh { key: std.hot.box_new<State>(move s) })
+}
+
+priv fn snapshot_of(s: State) -> Option<Vec<u8>> {
+    if s.closed { return .None }
+    for cell in s.cells { if cell.is_none() { return .None } }
+    let .Some(recipe) = s.recipe else { return .None }
+    .Some(encode(recipe))
+}
+
+priv fn nearest_in(mut s: State, f: Filter, p: Position, mut out: [Position]) -> Path {
+    let filter = bnav.QueryFilter { include_flags: f.include_flags, exclude_flags: f.exclude_flags }
+    match snap(s.mesh, filter, p, f.radius) {
+        .Invalid => .Invalid,
+        .Missing => .Unreachable,
+        .Found(hit) => {
+            if out.is_empty() { return .BufferTooSmall }
+            out[0] = position(hit.pos)
+            .Found(1)
+        },
+    }
+}
+
+// Leave the corners of a complete route in the state.
+priv fn find_route(mut s: State, f: Filter, start: Position, goal: Position) -> Path {
+    let filter = bnav.QueryFilter { include_flags: f.include_flags, exclude_flags: f.exclude_flags }
+    match search(mut s, filter, f.radius, start, goal) {
+        .Invalid => .Invalid,
+        .Unreachable => .Unreachable,
+        .Failed => .BackendError,
+        .Found { corridor, start: a, goal: b } => {
+            if !corridor.complete { return .Unreachable }
+            if !pull(mut s, a.pos, b.pos, corridor.polys, .Turns) { return .BackendError }
+            .Found(s.corners.len())
+        },
+    }
+}
+
+priv fn route_in(mut s: State, f: Filter, start: Position, goal: Position, mut out: [Position]) -> Path {
+    let found = find_route(mut s, f, start, goal)
+    if found is .Found(n) {
+        if n > out.len() { return .BufferTooSmall }
+        for i in 0..n { out[i] = position(s.corners[i].pos) }
+    }
+    found
+}
+
+priv fn marked_in(mut s: State, f: Filter, start: Position, goal: Position, mut out: [Position], mut marks: [u32]) -> Path {
+    let found = find_route(mut s, f, start, goal)
+    if found is .Found(n) {
+        if n > out.len() || n > marks.len() { return .BufferTooSmall }
+        for i in 0..n {
+            out[i] = position(s.corners[i].pos)
+            marks[i] = link_at(s.mesh, s.corners[i])
+        }
+    }
+    found
+}
+
+priv fn link_at(mesh: bnav.NavMesh, corner: bnav.Corner) -> u32 {
+    if corner.kind != .Jump { return 0 }
+    let .Some(id) = corner.poly else { return 0 }
+    let .Some(jump) = mesh.jump(id) else { return 0 }
+    jump.id
+}
+
+priv fn detail_in(mut s: State, f: Filter, start: Position, goal: Position, crossings: Crossings, costs: [f32],
+                  mut out: [Corner]) -> Route {
+    let .Some(filter) = query_filter(f, costs) else { return .Invalid }
+    match search(mut s, filter, f.radius, start, goal) {
+        .Invalid => .Invalid,
+        .Unreachable => .Unreachable,
+        .Failed => .BackendError,
+        .Found { corridor, start: a, goal: b } => {
+            let reached = corridor.polys[corridor.polys.len() - 1]
+            let target = b.pos
+            if !corridor.complete {
+                let .Some(p) = s.mesh.closest_point(reached, b.pos) else { return .BackendError }
+                target = p
+            }
+            let mode: bnav.Crossings = match crossings { .Turns => .Turns, .Areas => .Areas, .All => .All }
+            if !pull(mut s, a.pos, target, corridor.polys, mode) { return .BackendError }
+            let n = s.corners.len()
+            if n > out.len() { return .BufferTooSmall }
+            for i in 0..n {
+                let c = s.corners[i]
+                let area = 0u32
+                if s.mesh.poly_info(c.poly ?? reached) is .Some(info) { area = info.area.to_u32() }
+                let kind: u32 = match c.kind { .Turn => 0, .Start => 1, .End => 2, .Jump => 4 }
+                out[i] = Corner { point: position(c.pos), kind, area, link: link_at(s.mesh, c) }
+            }
+            if corridor.complete { .Complete(n) } else { .Partial(n) }
+        },
+    }
+}
+
+priv fn debug_in(s: State, f: Filter, mut out: [DebugLine]) -> Path {
+    let filter = bnav.QueryFilter { include_flags: f.include_flags, exclude_flags: f.exclude_flags }
+    let lines: Vec<DebugLine> = []
+    let edges: Vec<bnav.EdgeSegment> = []
+    for id in s.mesh.ground() {
+        if !s.mesh.passes(id, filter) { continue }
+        let .Some(info) = s.mesh.poly_info(id) else { continue }
+        edges.clear()
+        let listed = try s.mesh.edge_segments(id, filter, mut edges)
+        if listed is .Err(_) { return .BackendError }
+        for e in edges {
+            lines.push(DebugLine {
+                a: position(e.a), b: position(e.b), kind: if e.next.is_some() { 1 } else { 0 }, tag: info.area.to_u32()
+            })
+        }
+    }
+    if lines.len() > out.len() { return .BufferTooSmall }
+    for i in 0..lines.len() { out[i] = lines[i] }
+    .Found(lines.len())
+}
+
+priv fn slide_in(mut s: State, f: Filter, start: Position, goal: Position, mut out: [Position]) -> Path {
+    if out.is_empty() { return .BufferTooSmall }
+    if !in_range(goal) { return .Invalid }
+    let filter = bnav.QueryFilter { include_flags: f.include_flags, exclude_flags: f.exclude_flags }
+    let from_point = match snap(s.mesh, filter, start, f.radius) { .Found(p) => p, .Missing => return .Unreachable, .Invalid => return .Invalid }
+    let moved = try s.query.move_along(s.mesh, from_point, world(goal), filter, mut s.visited)
+    let .Ok(p) = moved else { return .BackendError }
+    // Use the polygon that the move reached. A new search could jump a gap or a floor.
+    let .Some(surface) = s.mesh.closest_point(s.visited[s.visited.len() - 1], p) else { return .BackendError }
+    out[0] = position(surface)
+    .Found(1)
+}
+
+priv fn lane_index(lanes: [Lane], id: i32) -> Option<u64> {
+    let lo = 0u64
+    let hi = lanes.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if lanes[mid].id == id { return .Some(mid) }
+        if lanes[mid].id < id { lo = mid + 1 } else { hi = mid }
+    }
+    .None
+}
+
+// The walk up to the next jump. Link is zero if the path has no jump.
+@derive(Copy)
+priv struct Leg {
+    link: u32 = 0
+    count: u64
+    departure: bnav.Pos = bnav.Pos {}
+    arrival: bnav.Pos = bnav.Pos {}
+}
+
+// None means that the path starts or ends on a jump.
+priv fn first_leg(mesh: bnav.NavMesh, path: [bnav.PolyRef]) -> Option<Leg> {
+    for i in 0..path.len() {
+        let .Some(jump) = mesh.jump(path[i]) else { continue }
+        if i == 0 || i + 1 >= path.len() || jump.id == 0 { return .None }
+        let .Some(ends) = mesh.jump_ends(path[i - 1], path[i]) else { return .None }
+        return .Some(Leg { link: jump.id, count: i, departure: ends.0, arrival: ends.1 })
+    }
+    .Some(Leg { count: path.len() })
+}
+
+priv fn start_leg(mut lane: Lane, leg: Leg) {
+    lane.link = leg.link
+    lane.leg = leg.count
+    lane.departure = leg.departure
+    lane.arrival = leg.arrival
+}
+
+// Plan a new corridor, or replace the one with the given id.
+priv fn plan_in(mut s: State, jumps: bool, replace: i32, f: Filter, start: Position, goal: Position, costs: [f32]) -> LanePlan {
+    if costs.len() > 64 { return .Invalid }
+    let slot: Option<u64> = .None
+    if replace != 0 {
+        slot = lane_index(s.lanes, replace)
+        let .Some(i) = slot else { return .Closed }
+        if s.lanes[i].link != 0 { return .PendingPassage }
+    } else {
+        if s.lanes.len() >= MAX_CORRIDORS { return .Full }
+        if s.last_lane == std.i32.MAX { return .BackendError }
+    }
+    let .Some(filter) = query_filter(f, costs) else { return .Invalid }
+    match search(mut s, filter, f.radius, start, goal) {
+        .Invalid => .Invalid,
+        .Unreachable => .Unreachable,
+        .Failed => .BackendError,
+        .Found { corridor, start: a, goal: b } => {
+            if !corridor.complete { return .Unreachable }
+            if corridor.polys.len() > MAX_CORRIDOR_POLYGONS { return .BackendError }
+            let id = if replace != 0 { replace } else { s.last_lane + 1 }
+            // Spare space lets the path change shape without a new allocation.
+            let path = Vec.with_capacity<bnav.PolyRef>(corridor.polys.len() + 16)
+            for p in corridor.polys { path.push(p) }
+            let lane = Lane {
+                id, filter: move filter, pos: a.pos, end: b.pos, path: move path,
+                transferable: !jumps && costs.is_empty()
+            }
+            let .Some(leg) = first_leg(s.mesh, lane.path) else { return .BackendError }
+            start_leg(mut lane, leg)
+            if !jumps && lane.link != 0 { return .Unreachable }
+            if slot is .Some(i) {
+                s.lanes[i] = move lane
+            } else {
+                s.last_lane = id
+                s.lanes.push(move lane)
+            }
+            .Ready(id)
+        },
+    }
+}
+
+priv fn carry_in(mut s: State, parent: u64, id: i32) -> i32 {
+    if parent == 0 || s.parent != parent || s.lanes.len() >= MAX_CORRIDORS || s.last_lane == std.i32.MAX { return 0 }
+    let .Some(i) = lane_index(s.candidates, id) else { return 0 }
+    let .Some(lane) = s.candidates.try_remove(i) else { return 0 }
+    s.last_lane += 1
+    lane.id = s.last_lane
+    s.lanes.push(move lane)
+    s.last_lane
+}
+
+priv fn forget_in(mut s: State, id: i32) -> bool {
+    let .Some(i) = lane_index(s.lanes, id) else { return false }
+    s.lanes.try_remove(i).is_some()
+}
+
+priv fn passage_in(s: State, id: i32, mut out: [Passage]) -> Path {
+    let .Some(i) = lane_index(s.lanes, id) else { return .Closed }
+    if out.is_empty() { return .BufferTooSmall }
+    let lane = s.lanes[i]
+    let entry = position(if lane.link != 0 { lane.departure } else { lane.end })
+    let exit = position(if lane.link != 0 { lane.arrival } else { lane.end })
+    out[0] = Passage { entry, exit, id: lane.link, polygons: lane.leg.to_u32() }
+    .Found(1)
+}
+
+priv fn acknowledge_in(mut s: State, id: i32, link: u32, tolerance: f32) -> Path {
+    let .Some(i) = lane_index(s.lanes, id) else { return .Closed }
+    if !(tolerance >= 0.0 && tolerance <= 65535.0) { return .Invalid }
+    if link == 0 || s.lanes[i].link != link || s.lanes[i].leg != 1 { return .Unreachable }
+    let d = s.lanes[i].departure.sub(s.lanes[i].pos)
+    if d.dot(d) > tolerance * tolerance { return .Unreachable }
+    let .Some(leg) = first_leg(s.mesh, s.lanes[i].path[2..]) else { return .BackendError }
+    s.lanes[i].path.drop_front(2)
+    s.lanes[i].pos = s.lanes[i].arrival
+    start_leg(mut s.lanes[i], leg)
+    .Found(1)
+}
+
+// Move the start of a corridor and list the corners of the current leg. Work on copies, so
+// that a short output or a failed move changes nothing.
+priv fn follow_in(mut s: State, id: i32, proposed: [Position], mut out: [Position]) -> Path {
+    let .Some(i) = lane_index(s.lanes, id) else { return .Closed }
+    if proposed.len() > 1 { return .Invalid }
+    let leg = s.lanes[i].leg
+    let total = s.lanes[i].path.len()
+    s.path.clear()
+    for k in 0..leg { s.path.push(s.lanes[i].path[k]) }
+    let pos = s.lanes[i].pos
+    if !proposed.is_empty() {
+        if !in_range(proposed[0]) { return .Invalid }
+        let from_point = bnav.NavPoint { poly: s.path[0], pos }
+        let moved = try s.query.move_along(s.mesh, from_point, world(proposed[0]), s.lanes[i].filter, mut s.visited)
+        let .Ok(p) = moved else { return .BackendError }
+        bnav.merge_moved_start(mut s.path, s.visited)
+        if s.path.len() + total - leg > MAX_CORRIDOR_POLYGONS || s.path[0] != s.visited[s.visited.len() - 1] { return .BackendError }
+        let .Some(surface) = s.mesh.closest_point(s.path[0], p) else { return .BackendError }
+        pos = surface
+    }
+    let target = if s.lanes[i].link != 0 { s.lanes[i].departure } else { s.lanes[i].end }
+    let pulled = try s.query.straight_path(s.mesh, pos, target, s.path, .Turns, mut s.corners)
+    if pulled is .Err(_) { return .BackendError }
+    let n = s.corners.len()
+    if n > out.len() { return .BufferTooSmall }
+    for k in 0..n { out[k] = position(s.corners[k].pos) }
+    if !proposed.is_empty() {
+        let next_leg = s.path.len()
+        for k in leg..total { s.path.push(s.lanes[i].path[k]) }
+        s.lanes[i].path.clear()
+        for p in s.path { s.lanes[i].path.push(p) }
+        s.lanes[i].pos = pos
+        s.lanes[i].leg = next_leg
+    }
+    .Found(n)
+}

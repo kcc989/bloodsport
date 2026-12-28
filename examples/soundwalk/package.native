@@ -5,6 +5,6 @@ Package {
     deps: [
         Dep { name: "audio", caps: [.Fs] }
         Dep { name: "bloodsport.audio", caps: [.Fs] }
-        Dep { name: "bloodsport.nav", allow_ffi: true }
+        Dep { name: "bloodsport.nav" }
     ]
 }

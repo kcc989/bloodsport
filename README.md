@@ -14,7 +14,7 @@ animated scene with physics and audio. The commands below run in this checkout.
 ## Run the first example
 
 Use Linux x86-64 with Git, Bash, curl, tar, shasum, patch, Clang 19, LLD
-and Python 3.10+. For the full default checks also install Node.js 22 or newer, ar and a C++17 compiler. From the repository root run
+and Python 3.10+. For the full default checks also install Node.js 22 or newer. From the repository root run
 
 ```sh
 scripts/bootstrap.sh
@@ -29,7 +29,7 @@ run `scripts/check-sdk.sh`. The [two-client walkthrough](docs/SDK.md#build-two-c
 uses separate installs for a headless platformer and a textured asset and mesh test.
 To check the development checkout instead,
 run `scripts/check.sh`. This verifies source hashes and the
-adapter patch, fetches pinned Detour v1.6.0 on first use, checks the entire workspace and runs the default tests. Physics runtime tests require the separate Cargo build described in the integration contract.
+adapter patch, checks the entire workspace and runs the default tests. Physics runtime tests require the separate Cargo build described in the integration contract.
 It also sends five frame numbers through a C caller and a Node WebAssembly
 caller. Both hosts expect normalized phases of `[0, 0, 0.25, 1, 1]`.
 
@@ -85,7 +85,7 @@ with identical solver saves and pixel checks at a fixed quality.
 [Build a standalone, editable Relay project](scripts/conformance/relay)
 to try the browser SDK outside this checkout.
 
-[Relay](examples/relay/README.md) combines keyboard and touch controls, a Detour route, Rapier contact and jumping, a skinned robot, WebGPU shadows and optional sound. The application owns the rules and clock.
+[Relay](examples/relay/README.md) combines keyboard and touch controls, a planned route, Rapier contact and jumping, a skinned robot, WebGPU shadows and optional sound. The application owns the rules and clock.
 
 ## Play Topple
 
@@ -97,7 +97,7 @@ Use [the project CLI](tools/cli/README.md) to create a minimal, observable, grap
 
 After the default check, run `.tools/blood/blood run courier.main`.
 The [courier example](examples/courier/main.blood) owns a five-tick loop.
-It polls timestamped input, advances along a Detour route while a button is
+It polls timestamped input, advances along a planned route while a button is
 held, samples a Bloodshot bone at application time and writes a triangle
 per tick. Release pauses both position and pose. Assertions check the pause
 and arrival. The example produces draw records without opening a window.

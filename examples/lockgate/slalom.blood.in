@@ -28,13 +28,13 @@ priv fn corner_drive(w:physics.World,body:physics.Body,v:physics.Vector,n:physic
 /// A snapshot of up to 32 corners per revision drives the cursor. Keep
 /// following the measured pose on the live corridor as a separate check.
 @export("lockgate_slalom")
-pub fn slalom(key:u32,bytes:[u8],next_key:u32,data:[u8],after:f32,radius:f32,approach:f32,
+pub fn slalom(bytes:[u8],data:[u8],after:f32,radius:f32,approach:f32,
               acceleration:f32,budget:u32,mut trace:[f32],mut lines:[f32])
-              -> i32 needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+              -> i32 needs {physics.Solver} {
     if trace.len()!=16000 || lines.len()!=384 || budget>2 || !(after.abs()<=0.25 &&
        radius>=0.0 && radius<=2.0 && approach>=0.0 && approach<=3.0 &&
        acceleration>=1.0 && acceleration<=20.0) {return 0}
-    let .Some(r)=terrain_routes(key,bytes) else {return 0}
+    let .Some(r)=terrain_routes(bytes) else {return 0}
     defer {close(r)}
     let a=bloodsport.nav.Position {x:2.0,y:0.25,z:4.0}
     let goal=bloodsport.nav.Position {x:18.0,y:2.25,z:4.0}
@@ -75,7 +75,7 @@ pub fn slalom(key:u32,bytes:[u8],next_key:u32,data:[u8],after:f32,radius:f32,app
         let fz=2.0*(q.x*q.z-q.w*q.y)
         let foot=bloodsport.nav.Position {x:p.x,y:p.y-0.7,z:p.z}
         if !swapped && budget>=1 && p.x>=6.25 {
-            if exchange(w,mut floors,mut r,[foot],0.125,after,next_key,data,1)!=1 {return 0}
+            if exchange(w,mut floors,mut r,[foot],0.125,after,data,1)!=1 {return 0}
             swapped=true
             offset+=96
             count=terrain_path(mut r,0,mut lines[offset..offset+96])

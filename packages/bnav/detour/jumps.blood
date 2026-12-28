@@ -1,0 +1,167 @@
+// Modified port of DetourNavMeshBuilder.cpp and DetourNavMesh.cpp in Recast Navigation.
+// See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+/// A link between two points that an agent crosses in its own way, such as a jump, a
+/// ladder or a door. Radius is the horizontal snap distance at both ends.
+@derive(Copy, Show)
+pub struct Jump {
+    pub entry: Pos
+    pub exit: Pos
+    pub radius: f32 = 0.5
+    pub flags: u16 = 1
+    pub area: u8 = 0
+    pub both_ways: bool = false
+    /// A caller's number. The mesh does not use it.
+    pub id: u32 = 0
+}
+
+@derive(Copy)
+priv struct TileJump {
+    jump: Jump
+    // The side of the tile that the exit is on, or 0xff if it is in the tile.
+    side: u8
+}
+
+priv fn is_jump(poly: Poly) -> bool { poly.count == 2 }
+
+priv fn exit_side(p: Pos, box: Bounds) -> u8 {
+    let x = if p.x >= box.max.x { 1i32 } else if p.x < box.min.x { -1i32 } else { 0i32 }
+    let z = if p.z >= box.max.z { 1i32 } else if p.z < box.min.z { -1i32 } else { 0i32 }
+    match (x, z) {
+        (1, 0) => 0
+        (1, 1) => 1
+        (0, 1) => 2
+        (-1, 1) => 3
+        (-1, 0) => 4
+        (-1, -1) => 5
+        (0, -1) => 6
+        (1, -1) => 7
+        _ => 0xff
+    }
+}
+
+/// Store the jumps that start in this tile and return their count. Add jumps before the
+/// tile goes into a mesh. An exit can be in this tile or in one of the eight around it.
+pub fn Tile.add_jumps(mut tile: Tile, jumps: [Jump]) -> u64 fails { BuildError } {
+    let added = 0u64
+    for j in jumps {
+        if !valid_pos(j.entry) || !valid_pos(j.exit) || !j.radius.is_finite() || j.radius <= 0.0 || j.radius > 1e8 ||
+           j.area > WALKABLE_AREA { fail .InvalidGeometry }
+        if tile.ground == 0 || exit_side(j.entry, tile.bounds) != 0xff ||
+           j.entry.y < tile.low - tile.climb || j.entry.y > tile.high + tile.climb { continue }
+        let v = tile.verts.len()
+        if v + 2 >= 0xffff || tile.polys.len() + 1 >= 0x8000 { fail .LimitExceeded }
+        let poly = Poly { count: 2, flags: j.flags, area: j.area, reg: 0, bounds: Bounds { min: j.entry, max: j.entry } }
+        include_point(mut poly.bounds, j.exit)
+        poly.verts[0] = v.to_u16()
+        poly.verts[1] = (v + 1).to_u16()
+        tile.verts.push(j.entry)
+        tile.verts.push(j.exit)
+        tile.polys.push(move poly)
+        tile.jumps.push(TileJump { jump: j, side: exit_side(j.exit, tile.bounds) })
+        added += 1
+    }
+    added
+}
+
+pub fn Tile.jump_count(tile: Tile) -> u64 { tile.jumps.len() }
+
+// The nearest ground in one tile, only if it is within the radius of the jump.
+priv fn jump_landing(mesh: NavMesh, slot: u64, p: Pos, radius: f32, climb: f32) -> Option<NavPoint> {
+    let item = mesh.tiles[slot]
+    let half = Pos.new(radius, climb, radius)
+    let box = Bounds { min: p.sub(half), max: p.add(half) }
+    let best = std.f32.MAX
+    let nearest: Option<NavPoint> = .None
+    for i in 0..item.data.ground {
+        let poly = item.data.polys[i]
+        if !bounds_overlap(poly.bounds, box) { continue }
+        let hit = project_poly(item.data, poly, p)
+        let d = snap_cost(item.data, p, hit)
+        if d < best {
+            best = d
+            nearest = .Some(NavPoint { poly: poly_id(slot, item.salt, i), pos: hit.0 })
+        }
+    }
+    let .Some(found) = nearest else { return .None }
+    let dx = found.pos.x - p.x
+    let dz = found.pos.z - p.z
+    if dx * dx + dz * dz > radius * radius { .None } else { nearest }
+}
+
+priv fn connect_jump(mut mesh: NavMesh, slot: u64, index: u64, end: u8, landing: NavPoint, side: u8, back: Option<u8>) {
+    let id = poly_id(slot, mesh.tiles[slot].salt, index)
+    let v = mesh.tiles[slot].data.polys[index].verts[end.to_u64()].to_u64()
+    mesh.tiles[slot].data.verts[v] = landing.pos
+    prepend_link(mut mesh.tiles[slot].data.polys[index].links,
+                 Link { to: landing.poly, edge: end, side, lo: 0, hi: 0 })
+    if back is .Some(from_side) {
+        prepend_link(mut mesh.tiles[landing.poly.tile.to_u64()].data.polys[landing.poly.index()].links,
+                     Link { to: id, edge: 0xff, side: from_side, lo: 0, hi: 0 })
+    }
+}
+
+priv fn connect_jump_starts(mut mesh: NavMesh, slot: u64) {
+    let ground = mesh.tiles[slot].data.ground
+    for i in 0..mesh.tiles[slot].data.jumps.len() {
+        let jump = mesh.tiles[slot].data.jumps[i].jump
+        let climb = mesh.tiles[slot].data.climb
+        let .Some(landing) = jump_landing(mesh, slot, jump.entry, jump.radius, climb) else { continue }
+        connect_jump(mut mesh, slot, ground + i, 0, landing, 0xff, .Some(0xff))
+    }
+}
+
+// Connect jumps from one tile that land in another. Side is where the source tile is, seen
+// from the landing tile, or 0xff if both are the same tile.
+priv fn connect_jump_ends(mut mesh: NavMesh, land: u64, source: u64, side: u8) {
+    let toward: u8 = if side == 0xff { 0xff } else { side ^ 4 }
+    let ground = mesh.tiles[source].data.ground
+    for i in 0..mesh.tiles[source].data.jumps.len() {
+        let item = mesh.tiles[source].data.jumps[i]
+        // A jump whose entry touches no ground stays unconnected.
+        if item.side != toward || mesh.tiles[source].data.polys[ground + i].links.is_empty() { continue }
+        let climb = mesh.tiles[source].data.climb
+        let .Some(landing) = jump_landing(mesh, land, item.jump.exit, item.jump.radius, climb) else { continue }
+        connect_jump(mut mesh, source, ground + i, 1, landing, toward, if item.jump.both_ways { .Some(side) } else { .None })
+    }
+}
+
+/// Every jump in the mesh, connected or not.
+pub fn NavMesh.jumps(mesh: NavMesh) -> Vec<PolyRef> {
+    let result: Vec<PolyRef> = []
+    for slot in mesh.locations.values_view() {
+        let tile = mesh.tiles[slot].data
+        for i in tile.ground..tile.polys.len() { result.push(poly_id(slot, mesh.tiles[slot].salt, i)) }
+    }
+    result
+}
+
+/// The jump that a reference names, or None for ground.
+pub fn NavMesh.jump(mesh: NavMesh, id: PolyRef) -> Option<Jump> {
+    if !mesh.is_valid(id) { return .None }
+    let tile = mesh.tiles[id.tile.to_u64()].data
+    if id.index() < tile.ground { return .None }
+    .Some(tile.jumps[id.index() - tile.ground].jump)
+}
+
+/// The departure and arrival points of a jump that is entered from another polygon.
+pub fn NavMesh.jump_ends(mesh: NavMesh, previous: PolyRef, id: PolyRef) -> Option<(Pos, Pos)> {
+    if mesh.jump(id).is_none() { return .None }
+    let tile = mesh.tiles[id.tile.to_u64()].data
+    let poly = tile.polys[id.index()]
+    let a = vertex(tile, poly, 0)
+    let b = vertex(tile, poly, 1)
+    for link in poly.links {
+        if link.edge == 0 { return if link.to == previous { .Some((a, b)) } else { .Some((b, a)) } }
+    }
+    .Some((a, b))
+}
+
+/// True if both ends of the jump touch ground in the mesh.
+pub fn NavMesh.jump_connected(mesh: NavMesh, id: PolyRef) -> bool {
+    if mesh.jump(id).is_none() { return false }
+    let ends = 0u8
+    for link in poly_at(mesh, id).links { ends |= link.edge + 1 }
+    ends == 3
+}

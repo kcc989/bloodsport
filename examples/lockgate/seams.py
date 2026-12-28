@@ -134,7 +134,6 @@ def main():
             assert not body
         else:
             assert body[2] and body[6] >= body[5]-2 and body[7:] == [0, 0]
-    print("Peak browser cache bytes", max(row[3] for row in actual))
     for name, runs in (("native", ref), ("Chromium", actual)):
         print(name, "median ms 6/16 columns vs full", *(median(row[i] for row in runs[1:]) for i in (1, 2)))
 

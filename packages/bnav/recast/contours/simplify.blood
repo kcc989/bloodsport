@@ -1,0 +1,137 @@
+// Adapted from RecastContour.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+priv fn contour_before(a: ContourVertex, b: ContourVertex) -> bool {
+    a.x < b.x || (a.x == b.x && a.z < b.z)
+}
+
+priv fn same_contour_point(a: ContourVertex, b: ContourVertex) -> bool { a.x == b.x && a.z == b.z }
+
+priv fn contour_distance_sq(a: ContourVertex, b: ContourVertex) -> i64 {
+    let dx = (b.x - a.x).to_i64()
+    let dz = (b.z - a.z).to_i64()
+    dx * dx + dz * dz
+}
+
+priv fn contour_deviation_sq(p: ContourVertex, a: ContourVertex, b: ContourVertex) -> f32 {
+    let vx = (b.x - a.x).to_f32()
+    let vz = (b.z - a.z).to_f32()
+    let dx = (p.x - a.x).to_f32()
+    let dz = (p.z - a.z).to_f32()
+    let length_sq = vx * vx + vz * vz
+    let t = vx * dx + vz * dz
+    if length_sq > 0.0 { t /= length_sq }
+    t = t.clamp(0.0, 1.0)
+    dx = a.x.to_f32() + t * vx - p.x.to_f32()
+    dz = a.z.to_f32() + t * vz - p.z.to_f32()
+    dx * dx + dz * dz
+}
+
+priv fn contour_seeds(points: Vec<ContourVertex>) -> Vec<u64> {
+    let seeds: Vec<u64> = []
+    let mask = CONTOUR_REG_MASK | AREA_BORDER
+    if points.any({ p => (p.flags & CONTOUR_REG_MASK) != 0 }) {
+        for i in 0..points.len() {
+            let next = (i + 1) % points.len()
+            if (points[i].flags & mask) != (points[next].flags & mask) { seeds.push(i) }
+        }
+    }
+    if seeds.len() == 0 {
+        let low: u64 = 0
+        let high: u64 = 0
+        for i in 1..points.len() {
+            if contour_before(points[i], points[low]) { low = i }
+            if contour_before(points[high], points[i]) { high = i }
+        }
+        seeds.push(low)
+        seeds.push(high)
+    }
+    seeds
+}
+
+// Traversing both sides of an area boundary in lexicographic order resolves
+// equal deviations to the same point, even when the contours run opposite ways.
+priv fn contour_split(points: Vec<ContourVertex>, a: u64, b: u64, error_sq: f32) -> Option<u64> {
+    let n = points.len()
+    let forward = contour_before(points[a], points[b])
+    let start = if forward { a } else { b }
+    let end = if forward { b } else { a }
+    let step = if forward { 1 } else { n - 1 }
+    let i = (start + step) % n
+    let flags = points[i].flags
+    if (flags & CONTOUR_REG_MASK) != 0 && (flags & AREA_BORDER) == 0 { return .None }
+    let best = error_sq
+    let split: Option<u64> = .None
+    while i != end {
+        let d = contour_deviation_sq(points[i], points[start], points[end])
+        if d > best {
+            best = d
+            split = .Some(i)
+        }
+        i = (i + step) % n
+    }
+    split
+}
+
+// RC_CONTOUR_TESS_WALL_EDGES. Round odd spans toward the lower endpoint.
+priv fn wall_split(points: Vec<ContourVertex>, a: u64, b: u64, limit_sq: i64) -> Option<u64> {
+    let n = points.len()
+    if (points[(a + 1) % n].flags & CONTOUR_REG_MASK) != 0 { return .None }
+    if contour_distance_sq(points[a], points[b]) <= limit_sq { return .None }
+    let count = (b + n - a) % n
+    if count <= 1 { return .None }
+    let offset = if contour_before(points[a], points[b]) { count / 2 } else { (count + 1) / 2 }
+    .Some((a + offset) % n)
+}
+
+// Visit the left half of every split first, as in Recast's insertion loop.
+// A stack of pending endpoints avoids moving the tail after each insertion.
+priv fn refine_contour(points: Vec<ContourVertex>, move pending: Vec<u64>, error_sq: f32,
+                       wall_limit_sq: i64) -> Vec<u64> fails { BuildError } {
+    let selected: Vec<u64> = []
+    let a = pending[0]
+    pending.push(a)
+    pending.reverse()
+    pending.truncate(pending.len() - 1)
+    while pending.len() > 0 {
+        if selected.len() + pending.len() >= 0xfffe { fail BuildError.LimitExceeded }
+        let b = pending[pending.len() - 1]
+        let split = if wall_limit_sq > 0 {
+            wall_split(points, a, b, wall_limit_sq)
+        } else {
+            contour_split(points, a, b, error_sq)
+        }
+        if split is .Some(i) {
+            pending.push(i)
+        } else {
+            selected.push(a)
+            a = b
+            pending.truncate(pending.len() - 1)
+        }
+    }
+    selected
+}
+
+priv fn simplify_contour(points: Vec<ContourVertex>, config: BuildConfig) -> Vec<ContourVertex> fails { BuildError } {
+    let error = config.max_simplification_error
+    let indices = refine_contour(points, contour_seeds(points), error * error, 0)?
+    let limit = config.max_edge_len.to_i64()
+    if limit > 0 { indices = refine_contour(points, move indices, 0.0, limit * limit)? }
+
+    let verts: Vec<ContourVertex> = Vec.with_capacity(indices.len())
+    for i in 0..indices.len() {
+        let j = indices[i]
+        let p = points[j]
+        if same_contour_point(p, points[indices[(i + 1) % indices.len()]]) { continue }
+        // The raw flag describes the incoming edge. The mesh needs the outgoing
+        // neighbor and area flag, while the border flag stays on this vertex.
+        let edge = points[(j + 1) % points.len()].flags & (CONTOUR_REG_MASK | AREA_BORDER)
+        verts.push(ContourVertex {
+            x: p.x - config.border_size
+            y: p.y
+            z: p.z - config.border_size
+            flags: edge | (p.flags & BORDER_VERTEX)
+        })
+    }
+    verts
+}
