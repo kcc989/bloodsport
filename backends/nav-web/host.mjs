@@ -318,19 +318,29 @@ export function navigationHost(memory) {
     }
   }
 
-  function direct(entry,lane,tiles) {
+  function direct(entry,lane,tiles,checked) {
     if (!lane.transferable || lane.link) return false;
     for (let i=0; i<lane.path.length; i++) {
-      const {tileIndex,tilePolygonIndex}=entry.mesh.decodePolyId(lane.path[i]);
-      const tile=tiles.get(tileIndex);
-      if (!tile) return false;
-      const p=tile.polys(tilePolygonIndex);
-      if (p.getType() || !(p.flags() & lane.include) || p.flags() & lane.exclude) return false;
-      if (i+1<lane.path.length) {
-        let k=p.firstLink()>>>0;
-        while (k!==0xffffffff && tile.links(k).ref()!==lane.path[i+1]) k=tile.links(k).next()>>>0;
-        if (k===0xffffffff) return false;
+      const ref=lane.path[i], next=lane.path[i+1];
+      // Remember one verified directed edge per polygon for this swap only.
+      // Different filters still check flags. A divergent suffix must verify
+      // its own portal. Endpoints always go through the funnel below.
+      let cell=checked.get(ref);
+      if (!cell || (next!==undefined && cell.next!==next)) {
+        const {tileIndex,tilePolygonIndex}=entry.mesh.decodePolyId(ref);
+        const tile=tiles.get(tileIndex);
+        if (!tile) return false;
+        const p=tile.polys(tilePolygonIndex);
+        if (p.getType()) return false;
+        if (next!==undefined) {
+          let k=p.firstLink()>>>0;
+          while (k!==0xffffffff && tile.links(k).ref()!==next) k=tile.links(k).next()>>>0;
+          if (k===0xffffffff) return false;
+        }
+        cell={flags:p.flags(),next};
+        checked.set(ref,cell);
       }
+      if (!(cell.flags & lane.include) || cell.flags & lane.exclude) return false;
     }
     const result=entry.query.findStraightPath(lane.pos,lane.end,lane.path,{maxStraightPathPoints:3});
     try {
@@ -374,8 +384,9 @@ export function navigationHost(memory) {
       try {
         entry.parent=key;
         entry.candidates=new Map();
+        const checked=new Map();
         for (const [id,lane] of old.routes)
-          if (direct(entry,lane,tiles)) entry.candidates.set(id,lane);
+          if (direct(entry,lane,tiles,checked)) entry.candidates.set(id,lane);
       } catch (error) { release(fresh); throw error; }
       release(key);
       return fresh;
