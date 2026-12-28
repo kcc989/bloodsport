@@ -411,11 +411,35 @@ Blood 0.0.25 and Python 3. Without `--serve`, the same script runs Blood
 tests, native sampling and a Chromium control test via Python Playwright, Pillow 12.1+
 and `/usr/bin/chromium`. The screenshot goes to `target/pose-inspector.png`.
 
-The [example](inspector/app.blood.in) inspects one fixed graph. It blends
+The [example](inspector/app.blood.in) loads authored graphs. The default blends
 a clip's first pose and the selected sample in local space, then draws
 projected world-space links from the composed hierarchy. Set Weight to
 zero to isolate slot 0 or one to isolate slot 1. Playback and event
 placement use 61 equally spaced samples including both endpoints.
+
+Select **Blend** or **Ease in** and compare at half weight. The
+[blend graph](inspector/blend.json) mixes source slots 0 and 1 into
+slot 2. [Ease in](inspector/ease.json) blends slots 0 and 2 again
+into slot 3. This squares the translation weight. Rotations use the
+existing quaternion blend at each operation.
+
+**Load graph** reads local JSON with no upload. Start with either example.
+The inspector accepts schema 1 and one to sixteen `PoseOp` entries
+in `ops`, up to 4,096 bytes total. Use parameter 0 and a null mask.
+A null reference selects blending. An earlier reference slot selects
+an additive difference. Future slots and cycles are rejected. An invalid
+file leaves the previous graph active. Custom selection lasts until reload.
+
+Applications can derive `std.Json` for their own documents containing
+`Vec<animation.PoseOp>`. At import, call
+`animation.pose_layout(ops,source_count)` and check the returned
+`scratch`, `parameters` and `mask_rows` against application budgets.
+Scratch counts LocalPose elements, independent of skeleton size. Each
+mask row has one f32 per node. Check multiplication against capacity
+before allocating the flat bank. The runtime evaluator also checks
+indices, weights and mask values. The two-source and single-parameter
+limits belong to this example.
+
 Select a numeric ID and **Add at cursor**. Click an event to seek or
 remove individual occurrences. **Export JSON** saves a sorted array
 of `{time,id}` objects in clip seconds. Each clip retains its own list
@@ -431,9 +455,9 @@ this view are unsigned 32-bit integers. The package accepts 64-bit IDs.
 ![Walk clip with separate authoring state](inspector/walk.png)
 
 The page retains three source buffers and a copy of the current sampled
-graph. It rebakes on model or weight changes and frees temporary WASM
+graph. It rebakes on graph, model or weight changes and frees temporary WASM
 buffers in finally blocks. The app selects clip 0 for the two humanoids
-and clip 0, 1 or 2 for Fox. The fixed graph accepts the 22 and 26 node
+and clip 0, 1 or 2 for Fox. The inspector accepts the 22 and 26 node
 layouts. It fits the skeleton projection to the sampled motion bounds.
 
 The [marker CLI](inspector/markers.py) checks the same JSON produced by
@@ -453,8 +477,8 @@ batches of 25 clip changes, requesting garbage collection before each
 browser heap reading. The measurements cover the page and WASM linear
 memory. They exclude GPU and whole-process memory.
 In this run, WASM capacity held at 2,031,616 bytes. JavaScript used heap
-rose from 2,284,920 to 2,294,184 bytes and was flat for the final three
-readings. Backing storage held at 683,007 bytes.
+rose from 2,291,260 to 2,295,136 bytes over five
+readings. Backing storage held at 684,967 bytes.
 
 Motion © 2017 Cesium, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 The humanoid skeleton projection adapts the [two original sources](lock/README.md#attribution).

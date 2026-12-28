@@ -3,8 +3,9 @@ const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d");
 const external = new URLSearchParams(location.search).has("external");
 const files = ["CesiumMan","RiggedFigure","Fox"];
 const read = file=>fetch(file).then(r=>r.arrayBuffer());
-const [wasm,...clips] = await Promise.all([
+const [wasm,blend,ease,...clips] = await Promise.all([
   WebAssembly.instantiateStreaming(fetch("view.wasm"),{env:{}}),
+  read("blend.json"),read("ease.json"),
   ...files.map(name=>read(name+(external?".gltf":".glb"))),
   ...(external?files.map(name=>read(name+".bin")):[])
 ]);
@@ -21,7 +22,11 @@ function buffer(bytes,fn) {
   if (!ptr) throw Error("Allocation failed");
   try { return fn(ptr); } finally { api.blood_free(ptr,bytes); }
 }
-function sample() {
+const programs=[blend,ease];
+let selected=0;
+function sample(program=programs[selected]) {
+  const ops=JSON.parse(new TextDecoder().decode(program)).ops;
+  if(!Array.isArray(ops)) throw Error("Missing graph operations");
   const data = clips[Math.min(2,model())], weight = Number($("weight").value)/100;
   const fox = model()>=2;
   nodes = fox?26:22;
@@ -30,14 +35,18 @@ function sample() {
     "Motion © 2017 Cesium · CC BY 4.0 · Adapted skeleton view";
   buffer(data.byteLength,input=>buffer(61*nodes*4*4,out=>{
     new Uint8Array(api.memory.buffer,input,data.byteLength).set(new Uint8Array(data));
-    if (external) {
-      const bin = clips[files.length+Math.min(2,model())];
-      duration = buffer(bin.byteLength,p=>{
+    const next = buffer(program.byteLength,g=>{
+      new Uint8Array(api.memory.buffer,g,program.byteLength).set(new Uint8Array(program));
+      const run=(p,n)=>api.sample_program(g,program.byteLength,input,data.byteLength,p,n,model(),weight,out,61*nodes*4);
+      if(!external) return run(0,0);
+      const bin=clips[files.length+Math.min(2,model())];
+      return buffer(bin.byteLength,p=>{
         new Uint8Array(api.memory.buffer,p,bin.byteLength).set(new Uint8Array(bin));
-        return api.sample_external(input,data.byteLength,p,bin.byteLength,model(),weight,out,61*nodes*4);
+        return run(p,bin.byteLength);
       });
-    } else duration = api.sample_graph(input,data.byteLength,model(),weight,out,61*nodes*4);
-    if (!(duration>0)) throw Error("Invalid graph");
+    });
+    if (!(next>0)) throw Error("Invalid graph");
+    duration=next;
     rows = new Float32Array(api.memory.buffer,out,61*nodes*4).slice();
   }));
   const xs=[], ys=[];
@@ -50,6 +59,7 @@ function sample() {
   const [x0,x1] = bounds(xs), [y0,y1] = bounds(ys);
   cx=(x0+x1)/2;cy=(y0+y1)/2;
   scale=Math.min(510/(x1-x0),370/(y1-y0));
+  $("result").textContent="→ Slot "+(1+ops.length);
   $("mix").value = weight.toFixed(2);
   events();
   draw();
@@ -126,6 +136,30 @@ $("play").onclick = ()=>{
   start=performance.now()-(frame()%60)*duration*1000/60;
   $("play").textContent="Pause";
   raf=requestAnimationFrame(tick);
+};
+$("graph").onchange=()=>{
+  pause();
+  selected=$("graph").selectedIndex;
+  $("message").textContent="";
+  sample();
+};
+$("load").onclick=()=>$("file").click();
+$("file").onchange=async()=>{
+  const file=$("file").files[0];
+  $("file").value="";
+  if(!file) return;
+  try {
+    if(!file.size||file.size>4096) throw Error("Graph size");
+    const data=await file.arrayBuffer();
+    pause();
+    sample(data);
+    programs[2]=data;
+    $("graph").options[2]=new Option("Custom");
+    $("graph").selectedIndex=selected=2;
+    $("message").textContent="Loaded local graph";
+  } catch {
+    $("message").textContent="Invalid graph · previous graph retained";
+  }
 };
 $("weight").onchange = $("model").onchange = ()=>{pause();sample();};
 $("frame").oninput = ()=>{pause();draw();};

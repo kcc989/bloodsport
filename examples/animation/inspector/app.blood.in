@@ -1,7 +1,12 @@
 namespace pose_view
 
-priv fn bake(data:[u8], bin:[u8], external:bool, index:u32, weight:f32, mut rows:[f32]) -> f32
+@derive(std.Json)
+priv struct Program { schema:u32, ops:Vec<animation.PoseOp> }
+
+priv fn bake(graph:[animation.PoseOp], data:[u8], bin:[u8], external:bool, index:u32, weight:f32, mut rows:[f32]) -> f32
     fails { bloodshot.Error,animation.SkinError } {
+    let layout = animation.pose_layout(graph,2)?
+    if layout.scratch > 18 || layout.parameters != 1 || layout.mask_rows != 0 { return 0.0 }
     let n = if index < 2 { 22u64 } else { 26u64 }
     if index > 4 || rows.len != 61*n*4 { return 0.0 }
     let mesh = if index == 0 { 2u64 } else { 1u64 }
@@ -14,10 +19,9 @@ priv fn bake(data:[u8], bin:[u8], external:bool, index:u32, weight:f32, mut rows
     let empty = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
     let bank = [empty;52]
     let pose = [empty;26]
-    let scratch = [empty;3]
+    let scratch = [empty;18]
     let world = [bloodshot.Transform3D {};26]
     let palette = [bloodshot.Transform3D {};24]
-    let graph = [animation.PoseOp { base:0,layer:1,parameter:0 }]
     let before = std.perf.heap_allocs()
     animation.sample_locals(asset,0.0,mut bank[0..n])?
     for i in 0u64..61u64 {
@@ -40,7 +44,7 @@ priv fn bake(data:[u8], bin:[u8], external:bool, index:u32, weight:f32, mut rows
 
 @export("sample_graph")
 pub fn sample_graph(data:[u8], index:u32, weight:f32, mut rows:[f32]) -> f32 {
-    try { bake(data,[],false,index,weight,mut rows)? } catch { _ => 0.0f32 }
+    try { bake([animation.PoseOp { base:0,layer:1,parameter:0 }],data,[],false,index,weight,mut rows)? } catch { _ => 0.0f32 }
 }
 
 priv fn edit(mut pairs:[u32], count:u32, frame:u32, id:u32, erase:u32) -> u32 fails { animation.SkinError } {
@@ -66,5 +70,14 @@ pub fn edit_events(mut pairs:[u32], count:u32, frame:u32, id:u32, erase:u32) -> 
 
 @export("sample_external")
 pub fn sample_external(json:[u8], bin:[u8], index:u32, weight:f32, mut rows:[f32]) -> f32 {
-    try { bake(json,bin,true,index,weight,mut rows)? } catch { _ => 0.0f32 }
+    try { bake([animation.PoseOp { base:0,layer:1,parameter:0 }],json,bin,true,index,weight,mut rows)? } catch { _ => 0.0f32 }
+}
+
+/// Application-owned JSON. Both GLB and explicitly supplied BIN are local.
+@export("sample_program")
+pub fn sample_program(program:[u8], data:[u8], bin:[u8], index:u32, weight:f32, mut rows:[f32]) -> f32 {
+    if program.len == 0 || program.len > 4096 { return 0.0 }
+    let doc = try { std.json.decode_bytes<Program>(program)? } catch { _ => return 0.0 }
+    if doc.schema != 1 { return 0.0 }
+    try { bake(doc.ops.view_of(),data,bin,bin.len>0,index,weight,mut rows)? } catch { _ => 0.0f32 }
 }
