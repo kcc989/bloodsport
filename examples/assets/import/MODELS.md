@@ -13,8 +13,10 @@ python3 model.py /path/to/model.glb --clip 0 --select 2:0 --export character
 ```
 
 [Setup](setup.sh) builds a host kit from committed HEAD. To use an
-existing kit, pass its absolute path as the second argument. The resulting
-directory runs independently. The app uses only assets, animation,
+existing kit, pass its absolute path as the second argument. Use
+`python3 scripts/sdk.py /tmp/kit.tar.gz --with-hosts` to include the
+offline image decoder. The resulting directory runs independently.
+The app uses only assets, animation,
 Bloodshot core and the offline texture cooker. No graphics device, network,
 external file resolver or repository checkout is needed for import.
 
@@ -26,7 +28,9 @@ external file resolver or repository checkout is needed for import.
   Inventory alone does not establish compatibility.
 - **Probe** with `--clip 0` or `--clip rest` to run the actual installed
   cooker. Select by **node index and zero-based primitive index**.
-  Repeat `--select` to combine parts. Omitting it checks every mesh
+  Repeat `--select` to combine parts. Use the IDs in the inventory.
+  The example `2:0` selects RiggedSimple’s cylinder. Omitting `--select`
+  checks every mesh
   primitive in file order across all scenes, including unskinned nodes.
   Each part reports `supported`, `unsupported` with a reason, or
   `unselected`. The report describes cooking only.
@@ -56,9 +60,29 @@ materials. The [lit viewer](README.md#caller-ordered-opaque-materials)
 accepts one shared textured material or up to eight opaque factor-only
 ranges.
 
-The profile accepts opaque skinned triangles, up to four influences,
-optional facial weights, embedded PNG/JPEG, identity UV0 and linear repeat.
-AO must share the metallic-roughness texture. The [full profile](README.md#full-eight-mesh-rig-and-facial-animation)
+## Check material compatibility
+
+The CLI uses the schema 3 skin bundle cooker for opaque triangles with up
+to four influences per vertex and optional morph weights. These are the
+conditions to check before exporting.
+
+| Input | Supported | Rejected |
+| --- | --- | --- |
+| Material | Default material or OPAQUE core factors | MASK, BLEND, material extensions such as unlit, required extensions |
+| Images | Embedded PNG or JPEG | URI references |
+| UVs | Identity UV0, including an explicit identity transform | UV1 sampling or a rotated, offset or scaled UV mapping |
+| Sampler | Repeat, linear minification and magnification (9729), or unspecified filters | Clamp, mirror, nearest or mipmap filters |
+| Maps | Optional base, normal, metallic-roughness and emissive maps | Standalone AO or AO using a different texture index from metallic-roughness |
+
+The pinned **CesiumMan** and **Knight** GLBs use minification filters
+9986 and 9987 respectively. The CLI rejects both. The older
+[base-image example](README.md#profile-and-checks) handles CesiumMan
+without a filtering guarantee. The [Knight preview](README.md#compare-the-installed-lit-and-diffuse-renderers)
+explicitly opts into level-zero sampling. Neither example changes the
+CLI policy. See the [mannequin example](README.md#caller-ordered-opaque-materials)
+for a three-part export that needs `--white-limit .009` with clip 5.
+
+The [full profile](README.md#full-eight-mesh-rig-and-facial-animation)
 explains tint error, tangents and morph ordering. The CLI limits source
 size to 64 MiB and checks up to 256 parts per invocation. These limits do
 not bound total decoded memory or disk use. External JSON glTF, standalone
