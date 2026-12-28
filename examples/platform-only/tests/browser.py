@@ -101,6 +101,54 @@ with sync_playwright() as playwright:
             throw Error("Detached display controls");
     }""")
     page.evaluate("""async () => {
+        const {attach, Kind} = await import("./host.js");
+        const el = document.querySelector("canvas");
+        el.focus();
+        const first = {index:0,id:"a",connected:true,mapping:"standard",axes:[],buttons:[{pressed:true}]};
+        const second = {...first,index:3,id:"b"};
+        let devices = [first,null,null,second], failure = "";
+        Object.defineProperty(navigator,"getGamepads",{configurable:true,value(){
+            if (failure) throw new DOMException("fixture",failure);
+            return devices;
+        }});
+        const events = [], ids = new Uint32Array([77,77]);
+        const host = attach(el,e=>{if (e.kind>=14 && e.kind<=18) events.push([e.kind,e.device])});
+        const drop = gamepad => window.dispatchEvent(Object.assign(new Event("gamepaddisconnected"),{gamepad}));
+        try {
+            if (!host.pollPads() || host.controllers(ids.subarray(0,1))!==2 || ids[0]!==77)
+                throw Error("Partial device list");
+            devices[0] = {...first,id:"replacement"};
+            host.pollPads();
+            drop(first);
+            if (host.controllers(ids)!==2 || ids.slice().sort().join()!=="0,3") throw Error("Stale disconnect");
+            drop(second);
+            devices[3] = null;
+            if (host.controllers(ids)!==1 || ids[0]!==0) throw Error("Disconnected wrong pad");
+            if (events.flat().join()!==[17,0,15,0,17,3,15,3,18,0,17,0,15,0,18,3].join())
+                throw Error("Multi-pad events "+events);
+            for (const [name,status] of [["InvalidStateError",-1],["NotAllowedError",-3]]) {
+                failure = name;
+                if (host.pollPads() || host.controllers(ids)!==status || events.at(-1).join()!=="18,0")
+                    throw Error("Access transition "+name);
+                failure = "";
+                if (!host.pollPads() || host.controllers(ids)!==1) throw Error("Retry");
+            }
+            const screenProperty = Object.getOwnPropertyDescriptor(window,"screen");
+            try {
+                Object.defineProperty(window,"screen",{configurable:true,value:null});
+                const words = host.metrics();
+                if (host.monitor().status!==0 || words[2] || words[3] || words[7]!==el.width)
+                    throw Error("Missing monitor lost framebuffer");
+            } finally { Object.defineProperty(window,"screen",screenProperty); }
+        } finally {
+            host();
+            delete navigator.getGamepads;
+        }
+        const count = events.length;
+        drop(devices[0]);
+        if (count!==events.length || host.pollPads() || host.controllers(ids)!==-4) throw Error("Late input");
+    }""")
+    page.evaluate("""async () => {
         const {attach, attachText, Kind} = await import("./host.js");
         const canvas = document.querySelector("canvas");
         canvas.focus();

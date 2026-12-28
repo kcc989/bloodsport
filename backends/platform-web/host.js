@@ -149,7 +149,9 @@ export function attach(canvas, emit, config = null) {
   document.addEventListener("resume", () => { frozen = false; visibility(); }, options);
   // Identical models can reconnect at the same index between frame samples.
   window.addEventListener("gamepaddisconnected", event => {
-    if (pads.delete(event.gamepad.index)) send(Kind.PadRemoved, 0, 0, event.gamepad.index);
+    const {index,id} = event.gamepad;
+    // A new model may already occupy the slot when an old disconnect arrives.
+    if (pads.get(index)?.name === id && pads.delete(index)) send(Kind.PadRemoved, 0, 0, index);
   }, options);
   document.addEventListener("pointerlockchange", () => {
     const next = document.pointerLockElement === canvas;
@@ -274,8 +276,8 @@ export function attach(canvas, emit, config = null) {
   };
   detach.suspended = suspended;
   detach.metrics = () => {
-    if (options.signal.aborted || !capabilities(canvas).display) return null;
-    return Int32Array.of(-1, 0, screen.width, screen.height, 0, canvas.clientWidth,
+    if (options.signal.aborted) return null;
+    return Int32Array.of(-1, 0, window.screen?.width || 0, window.screen?.height || 0, 0, canvas.clientWidth,
       canvas.clientHeight, suspended() ? 0 : canvas.width, suspended() ? 0 : canvas.height, Number(focused),
       Number(document.fullscreenElement === canvas),
       Number(locked || getComputedStyle(canvas).cursor === "none"));
@@ -323,17 +325,18 @@ export function attach(canvas, emit, config = null) {
       samplePads(pads, [], send);
       return false;
     }
-    try {
-      const devices = navigator.getGamepads();
-      padAccess = 0;
-      samplePads(pads, devices, send);
-    }
+    let devices;
+    try { devices = navigator.getGamepads(); }
     catch (error) {
-      if (error.name !== "SecurityError") throw error;
-      padAccess = -3;
+      if (error.name === "SecurityError" || error.name === "NotAllowedError") padAccess = -3;
+      else if (error.name === "InvalidStateError") padAccess = -1;
+      else throw error;
       samplePads(pads, [], send);
       return false;
     }
+    // A consumer callback throwing a DOMException is not a host permission error.
+    padAccess = 0;
+    samplePads(pads, devices, send);
     return true;
   };
   return detach;

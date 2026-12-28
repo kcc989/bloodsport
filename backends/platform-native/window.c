@@ -570,8 +570,14 @@ uint32_t bs_window_metrics(uint32_t id, int32_t *words, size_t count) {
     if (!window || !words || count != 12) return 0;
     int index = SDL_GetWindowDisplayIndex(window);
     int displays = SDL_GetNumVideoDisplays();
-    SDL_DisplayMode mode;
-    if (index < 0 || index >= displays || SDL_GetCurrentDisplayMode(index, &mode)) return 0;
+    SDL_DisplayMode mode = {0};
+    // Display hotplug can invalidate the index between calls. Window dimensions
+    // still belong to the live window and must remain available for rendering.
+    if (index < 0 || index >= displays || SDL_GetCurrentDisplayMode(index, &mode)) {
+        index = -1;
+        displays = 0;
+        mode = (SDL_DisplayMode){0};
+    }
     uint32_t flags = SDL_GetWindowFlags(window);
     int w, h, pw, ph;
     SDL_GetWindowSize(window, &w, &h);
