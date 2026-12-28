@@ -95,3 +95,25 @@ SDL audio requires SDL2 development files and uses the dummy and disk drivers.
 Physics requires Rust and Cargo and builds Rapier separately. The native
 platform example additionally needs SDL2 and a display for its native mode.
 Node WASM checks do not verify browser behavior.
+
+## Nested package boundaries
+
+The nearest enclosing `package.blood` owns a source file, including
+files in subdirectories without their own manifests. Selecting a parent
+directory never grants all its optional child packages. For example,
+`--package physics` excludes the [character helper](../packages/physics/character).
+To use it explicitly, first pack a local archive with `--with-hosts`.
+
+```sh
+dest=$(mktemp -d)
+python3 scripts/sdk.py "$dest/kit.tar.gz" --with-hosts
+python3 scripts/sdk.py "$dest/kit.tar.gz" --install "$dest/sdk" --package character
+```
+
+The installer returns the paths to `physics` and `character`, plus Rapier
+sources in the installation. It does not register either in your project.
+Include both returned members in your workspace and grant FFI on the
+dependencies as in the [motion consumer](../examples/physics/character/package.blood).
+The character package is optional and stays out of the default checkout
+registry. The host archive includes the helper source. The installer
+selects it only by an explicit request or dependency.
