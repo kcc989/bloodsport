@@ -1,0 +1,510 @@
+/// Runs `gfx` command batches on a native GPU through bgpu.
+namespace gfx_native
+
+priv const NO_BYTES: [u8; 0] = []
+
+/// The device resources behind one table slot.
+@derive(Copy)
+priv struct Object {
+    buffer: Option<bgpu.Buffer> = .None
+    texture: Option<bgpu.Texture> = .None
+    view: Option<bgpu.TextureView> = .None
+    sampler: Option<bgpu.Sampler> = .None
+    compute: Option<bgpu.ComputePipeline> = .None
+    render: Option<bgpu.RenderPipeline> = .None
+    group: Option<bgpu.BindGroup> = .None
+    /// The byte size of each uniform window with a dynamic offset. Zero is unused.
+    windows: [u32; 2] = [0; 2]
+}
+
+/// One table of `gfx` handles and its device resources. Use it with one device.
+pub struct Commands {
+    /// The format of the output view that [[Commands.issue]] gets.
+    pub format: bgpu_types.TextureFormat
+    /// The pixel extent of the output view.
+    pub width: u32
+    pub height: u32
+    /// An optional set of timestamps. Each pass writes two.
+    pub timestamps: Option<bgpu.QuerySet> = .None
+    priv slots: [gfx.Command; 64] = [gfx.Command {}; 64]
+    priv objects: [Object; 64] = [Object {}; 64]
+    priv live: u32 = 0
+    priv used: u32 = 0
+}
+
+/// An empty table for an output of this format and pixel extent.
+pub fn Commands.new(format: bgpu_types.TextureFormat, width: u32, height: u32) -> Commands { Commands { format, width, height } }
+
+/// How many resources the table holds.
+pub fn Commands.live(c: Commands) -> u32 { c.live }
+/// How many timestamps the last batch wrote.
+pub fn Commands.stamps(c: Commands) -> u32 { c.used }
+
+priv fn slot(id: u32) -> u64 { (id % 64).to_u64() }
+
+/// Frees every resource and empties the table.
+pub fn Commands.close(mut c: Commands, d: bgpu.Device) needs { bgpu.Gpu } {
+    for i in 0..64 {
+        release(d, c.objects[i])
+        c.objects[i] = Object {}
+        c.slots[i] = gfx.Command {}
+    }
+    c.live = 0
+    c.used = 0
+}
+
+priv fn release(d: bgpu.Device, o: Object) needs { bgpu.Gpu } {
+    if o.group is .Some(x) { d.drop(x) }
+    if o.compute is .Some(x) { d.drop(x) }
+    if o.render is .Some(x) { d.drop(x) }
+    if o.sampler is .Some(x) { d.drop(x) }
+    if o.view is .Some(x) { d.drop(x) }
+    if o.texture is .Some(x) { d.drop(x) }
+    if o.buffer is .Some(x) { d.drop(x) }
+}
+
+/// Checks a whole batch, then records and submits it. A refused batch changes nothing.
+///
+/// `shaders` holds WGSL by the shader index of the pipeline commands. A batch that draws to the surface needs `output`.
+/// Driver errors go to the device's error scope. Close the table after one.
+pub fn Commands.issue(mut c: Commands, d: bgpu.Device, ops: [gfx.Command], payload: [u8], shaders: [str], output: Option<bgpu.TextureView> = .None) -> bool needs { bgpu.Gpu, std.Log } {
+    if !c.accepts(d, ops, output is .Some) { return false }
+    if !gfx.validate_stream(mut c.slots, ops, payload, shaders.len().to_u32()) { return false }
+    c.used = 0
+    // Validation puts setup, uploads and disposal before all recorded work.
+    let end = ops.len() - 1
+    let i = 0u64
+    while i < end && is_setup(ops[i].code) {
+        c.set_up(d, ops[i], payload, shaders)
+        i += 1
+    }
+    if i == end { return true }
+    let encoder = d.create_command_encoder()
+    while i < end {
+        if ops[i].code == 13 {
+            i = c.record_pass(mut encoder, ops, i, output)
+        } else {
+            c.record(mut encoder, ops[i], output)
+            i += 1
+        }
+    }
+    let _ = d.submit([encoder.finish()])
+    true
+}
+
+priv fn is_setup(code: u32) -> bool { code <= 7 || code == 10 }
+
+/// What `gfx` cannot check, because it depends on the device or the output.
+priv fn Commands.accepts(c: Commands, d: bgpu.Device, ops: [gfx.Command], has_output: bool) -> bool {
+    if ops.is_empty() || ops.len() > 4096 { return false }
+    let features = d.features()
+    let in_pass = false
+    let offscreen = false
+    let queries = 0u32
+    for op in ops {
+        let code = op.code
+        let is_bc = code == 2 && op.args[3] == 0 && (op.args[4] == 4 || op.args[4] == 5)
+        if is_bc && !features.contains(bgpu_types.Features.TEXTURE_COMPRESSION_BC) { return false }
+        if code == 8 || code == 24 || code == 13 || (!in_pass && (code == 9 || code == 12)) { queries += 2 }
+        if code == 13 {
+            in_pass = true
+            offscreen = op.id != 0
+        }
+        if code == 14 {
+            in_pass = false
+            offscreen = false
+        }
+        if !has_output && !offscreen && (code == 9 || code == 12 || code == 13) { return false }
+    }
+    if c.timestamps is .Some(set) {
+        if !features.contains(bgpu_types.Features.TIMESTAMP_QUERY) || set.ty() != bgpu_types.QueryType.Timestamp || queries > set.count() { return false }
+    }
+    let extent = ops[ops.len() - 1].args
+    (extent[0] == 0 && extent[1] == 0) || (extent[0] == c.width && extent[1] == c.height)
+}
+
+priv fn Commands.set_up(mut c: Commands, d: bgpu.Device, op: gfx.Command, payload: [u8], shaders: [str]) needs { bgpu.Gpu, std.Log } {
+    let a = op.args
+    let k = slot(op.id)
+    if op.code == 7 {
+        d.write_buffer(buffer_at(c.objects, op.id), a[0].to_u64(), payload[a[1].to_u64()..a[1].to_u64() + a[2].to_u64()])
+        return
+    }
+    if op.code == 10 {
+        release(d, c.objects[k])
+        c.objects[k] = Object {}
+        c.live -= 1
+        return
+    }
+    c.objects[k] = match op.code {
+        1 => Object { buffer: .Some(make_buffer(d, a)) },
+        2 => make_texture(d, a, payload),
+        3 => Object { sampler: .Some(make_sampler(d, a)) },
+        4 => make_compute(d, op, shaders),
+        5 => make_render(d, op, shaders, c.format),
+        _ => Object { group: .Some(make_group(d, c.objects, a)) },
+    }
+    c.live += 1
+}
+
+/// What a slot must hold after validation. It stops the program otherwise.
+priv fn held<T>(move x: Option<T>) -> T {
+    let .Some(v) = move x else {
+        assert false
+        return held(.None)
+    }
+    v
+}
+priv fn buffer_at(objects: [Object], id: u32) -> bgpu.Buffer { held(objects[slot(id)].buffer) }
+priv fn view_at(objects: [Object], id: u32) -> bgpu.TextureView { held(objects[slot(id)].view) }
+priv fn group_at(objects: [Object], id: u32) -> bgpu.BindGroup { held(objects[slot(id)].group) }
+
+priv fn make_buffer(d: bgpu.Device, a: [u32; 6]) -> bgpu.Buffer needs { bgpu.Gpu, std.Log } {
+    let role = match a[1] {
+        0 => bgpu_types.BufferUsages.STORAGE,
+        1 => bgpu_types.BufferUsages.UNIFORM,
+        2 => bgpu_types.BufferUsages.VERTEX,
+        3 => bgpu_types.BufferUsages.INDEX,
+        _ => bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.INDIRECT,
+    }
+    d.create_buffer(size: a[0].to_u64(), usage: role | bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.COPY_SRC)
+}
+
+priv fn depth_format(code: u32) -> bgpu_types.TextureFormat {
+    match code {
+        1 => .Depth16Unorm,
+        2 => .Depth24Plus,
+        _ => .Depth32Float,
+    }
+}
+
+priv fn color_format(code: u32) -> bgpu_types.TextureFormat {
+    match code {
+        0 => .Rgba8Unorm,
+        1 => .Bgra8Unorm,
+        2 => .Rgba8UnormSrgb,
+        3 => .R8Unorm,
+        4 => .Bc1RgbaUnorm,
+        5 => .Bc1RgbaUnormSrgb,
+        _ => .Rgba16Float,
+    }
+}
+
+priv fn texture_usage(kind: u32, format: u32) -> u32 {
+    let attached = bgpu_types.TextureUsages.RENDER_ATTACHMENT
+    let bound = bgpu_types.TextureUsages.TEXTURE_BINDING
+    if kind == 2 || format == 6 { return attached | bound }
+    if kind >= 4 { return attached }
+    if kind == 3 { return bound | attached | bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.COPY_DST }
+    if kind == 1 { return bound | bgpu_types.TextureUsages.STORAGE_BINDING | bgpu_types.TextureUsages.COPY_SRC }
+    bound | bgpu_types.TextureUsages.COPY_DST
+}
+
+priv fn make_texture(d: bgpu.Device, a: [u32; 6], payload: [u8]) -> Object needs { bgpu.Gpu, std.Log } {
+    let kind = a[3]
+    let levels = 1 + ((a[4] >> 8) & 255)
+    let format = if kind == 2 { depth_format(a[2]) } else if kind == 5 { bgpu_types.TextureFormat.Depth24PlusStencil8 } else { color_format(a[4] & 255) }
+    let size = bgpu_types.Extent3d { width: a[0], height: a[1], depth_or_array_layers: 1 + ((a[4] >> 16) & 255) }
+    let texture = d.create_texture(
+        size: size,
+        mip_level_count: levels,
+        sample_count: if kind == 4 { 4 } else if kind == 5 { a[2] } else { 1 },
+        format: format,
+        usage: texture_usage(kind, a[4]),
+    )
+    let dimension: bgpu_types.TextureViewDimension = match a[4] >> 24 {
+        2 => .Cube,
+        1 => .D2Array,
+        _ => .D2,
+    }
+    let view = d.create_view(texture, dimension: .Some(dimension))
+    if kind == 0 { write_levels(d, texture, a, levels, size, payload) }
+    Object { texture: .Some(texture), view: .Some(view) }
+}
+
+/// Copies tightly packed mip levels from the payload.
+priv fn write_levels(d: bgpu.Device, texture: bgpu.Texture, a: [u32; 6], levels: u32, size: bgpu_types.Extent3d, payload: [u8]) needs { bgpu.Gpu, std.Log } {
+    let is_bc = a[4] == 4 || a[4] == 5
+    let extent = size
+    let at = a[2].to_u64()
+    for level in 0..levels {
+        let row = if is_bc { extent.width / 4 * 8 } else if (a[4] & 255) == 3 { extent.width } else { extent.width * 4 }
+        let rows = if is_bc { extent.height / 4 } else { extent.height }
+        let bytes = row.to_u64() * rows.to_u64() * extent.depth_or_array_layers.to_u64()
+        d.write_texture(
+            bgpu_types.TexelCopyTextureInfo { texture, mip_level: level },
+            payload[at..at + bytes],
+            bgpu_types.TexelCopyBufferLayout { bytes_per_row: .Some(row), rows_per_image: .Some(rows) },
+            extent,
+        )
+        at += bytes
+        extent.width = std.num.max(extent.width / 2, 1)
+        extent.height = std.num.max(extent.height / 2, 1)
+    }
+}
+
+priv fn make_sampler(d: bgpu.Device, a: [u32; 6]) -> bgpu.Sampler needs { bgpu.Gpu, std.Log } {
+    let compare: Option<bgpu_types.CompareFunction> = match a[2] {
+        1 => .Some(.Never),
+        2 => .Some(.Less),
+        3 => .Some(.Equal),
+        4 => .Some(.LessEqual),
+        5 => .Some(.Greater),
+        6 => .Some(.NotEqual),
+        7 => .Some(.GreaterEqual),
+        8 => .Some(.Always),
+        _ => .None,
+    }
+    let filter: bgpu_types.FilterMode = if a[0] != 0 { .Linear } else { .Nearest }
+    let address: bgpu_types.AddressMode = if a[1] != 0 { .Repeat } else { .ClampToEdge }
+    d.create_sampler(mag_filter: filter, min_filter: filter, address_mode_u: address, address_mode_v: address, compare: compare)
+}
+
+priv fn make_module(d: bgpu.Device, op: gfx.Command, shaders: [str]) -> bgpu.ShaderModule needs { bgpu.Gpu } {
+    d.create_shader_module(label: "gfx ${op.id} shader ${op.args[0]}", source: .Wgsl(shaders[op.args[0].to_u64()]))
+}
+
+priv fn make_compute(d: bgpu.Device, op: gfx.Command, shaders: [str]) -> Object needs { bgpu.Gpu, std.Log } {
+    let module = make_module(d, op, shaders)
+    let pipeline = d.create_compute_pipeline(label: "gfx ${op.id} shader ${op.args[0]}", module: module, entry_point: "cs")
+    d.drop(module)
+    Object { compute: .Some(pipeline) }
+}
+
+priv fn vertex_format(floats: u32) -> bgpu_types.VertexFormat {
+    match floats {
+        1 => .Float32,
+        2 => .Float32x2,
+        3 => .Float32x3,
+        _ => .Float32x4,
+    }
+}
+
+priv fn depth_state(bits: u32) -> bgpu_types.DepthStencilState {
+    let state = bgpu_types.DepthStencilState { format: depth_format((bits >> 10) & 3), depth_write_enabled: .Some(true), depth_compare: .Some(.Less) }
+    if (bits & 384) != 0 {
+        let is_mask = (bits & 128) != 0
+        let face = bgpu_types.StencilFaceState { compare: if is_mask { .Always } else { .Equal }, pass_op: if is_mask { .Replace } else { .Keep } }
+        state.format = .Depth24PlusStencil8
+        state.stencil = bgpu_types.StencilState { front: face, back: face, read_mask: 255, write_mask: if is_mask { 255 } else { 0 } }
+    }
+    state
+}
+
+priv fn blend_state(bits: u32) -> bgpu_types.BlendState {
+    let over = bgpu_types.BlendComponent { src_factor: .One, dst_factor: .OneMinusSrcAlpha }
+    let color = over
+    if (bits & 4096) == 0 { color.src_factor = .SrcAlpha }
+    bgpu_types.BlendState { color, alpha: over }
+}
+
+/// A layout with a dynamic offset for each uniform window.
+priv fn window_layout(d: bgpu.Device, windows: [u32; 2]) -> bgpu.PipelineLayout needs { bgpu.Gpu, std.Log } {
+    let entries: Vec<bgpu_types.BindGroupLayoutEntry> = []
+    for i in 0..2 {
+        if windows[i] == 0 { break }
+        entries.push(bgpu_types.BindGroupLayoutEntry {
+            binding: i.to_u32(),
+            visibility: bgpu_types.ShaderStages.VERTEX_FRAGMENT,
+            ty: .Buffer { ty: .Uniform, has_dynamic_offset: true, min_binding_size: .Some(windows[i].to_u64()) },
+        })
+    }
+    let group = d.create_bind_group_layout(entries: entries)
+    let layout = d.create_pipeline_layout(bind_group_layouts: [.Some(group)])
+    d.drop(group)
+    layout
+}
+
+priv fn make_render(d: bgpu.Device, op: gfx.Command, shaders: [str], surface: bgpu_types.TextureFormat) -> Object needs { bgpu.Gpu, std.Log } {
+    let a = op.args
+    let bits = a[4]
+    let module = make_module(d, op, shaders)
+    let windows = [0u32; 2]
+    let layout: Option<bgpu.PipelineLayout> = .None
+    if (bits & 32) != 0 {
+        windows[0] = if a[5] != 0 { 16 * (a[5] & 65535) } else { 16 }
+        windows[1] = 16 * (a[5] >> 16)
+        layout = .Some(window_layout(d, windows))
+    }
+    let attributes: Vec<bgpu_types.VertexAttribute> = []
+    let buffers: Vec<Option<bgpu_core.VertexBufferLayout>> = []
+    if a[1] != 0 {
+        attributes.push(bgpu_types.VertexAttribute { format: vertex_format(a[2]), offset: 0, shader_location: 0 })
+        if a[3] != 0 { attributes.push(bgpu_types.VertexAttribute { format: vertex_format(a[3]), offset: 4 * a[2].to_u64(), shader_location: 1 }) }
+        buffers.push(.Some(bgpu_core.VertexBufferLayout { array_stride: a[1].to_u64(), attributes }))
+    }
+    let blend: Option<bgpu_types.BlendState> = if (bits & 4) != 0 { .Some(blend_state(bits)) } else { .None }
+    let format = if (bits & 8192) != 0 { bgpu_types.TextureFormat.Rgba16Float } else if (bits & 8) != 0 { bgpu_types.TextureFormat.Rgba8Unorm } else { surface }
+    let targets: Vec<Option<bgpu_types.ColorTargetState>> = [.Some(bgpu_types.ColorTargetState { format, blend })]
+    if (bits & 16) != 0 { targets.push(.Some(bgpu_types.ColorTargetState { format: .Rgba8Unorm, blend })) }
+    let fragment: Option<bgpu.FragmentState> = if (bits & 512) == 0 { .Some(bgpu.FragmentState { module, entry_point: "fs", targets: move targets }) } else { .None }
+    let pipeline = d.create_render_pipeline(
+        label: "gfx ${op.id} shader ${a[0]}",
+        layout: layout,
+        vertex: bgpu.VertexState { module, entry_point: "vs", buffers: move buffers },
+        fragment: move fragment,
+        primitive: bgpu_types.PrimitiveState { cull_mode: if (bits & 2) != 0 { .Some(.Back) } else { .None } },
+        depth_stencil: if (bits & 1) != 0 { .Some(depth_state(bits)) } else { .None },
+        multisample: bgpu_types.MultisampleState { count: if (bits & 64) != 0 { 4 } else { 1 } },
+    )
+    if layout is .Some(l) { d.drop(l) }
+    d.drop(module)
+    Object { render: .Some(pipeline), windows }
+}
+
+priv fn make_group(d: bgpu.Device, objects: [Object], a: [u32; 6]) -> bgpu.BindGroup needs { bgpu.Gpu, std.Log } {
+    let p = objects[slot(a[0])]
+    let layout = if p.compute is .Some(c) { d.get_bind_group_layout(c, 0) } else { d.get_bind_group_layout(held(p.render), a[5] & 1) }
+    let entries: Vec<bgpu.BindGroupEntry> = []
+    for j in 0..4 {
+        if a[j + 1] == 0 { break }
+        let r = objects[slot(a[j + 1])]
+        let resource: bgpu.BindingResource = if r.buffer is .Some(buffer) {
+            let window = if j < 2 { p.windows[j] } else { 0 }
+            .Buffer(bgpu.BufferBinding { buffer, size: if window != 0 { .Some(window.to_u64()) } else { .None } })
+        } else if r.view is .Some(v) { .TextureView(v) } else { .Sampler(held(r.sampler)) }
+        entries.push(bgpu.BindGroupEntry { binding: j.to_u32(), resource })
+    }
+    let group = d.create_bind_group(layout: layout, entries: entries)
+    d.drop(layout)
+    group
+}
+
+priv fn Commands.stamp(mut c: Commands) -> Option<bgpu.PassTimestampWrites> {
+    let .Some(query_set) = c.timestamps else { return .None }
+    let first = c.used
+    c.used += 2
+    .Some(bgpu.PassTimestampWrites { query_set, beginning_of_pass_write_index: .Some(first), end_of_pass_write_index: .Some(first + 1) })
+}
+
+/// Records a command outside an explicit pass.
+priv fn Commands.record(mut c: Commands, mut e: bgpu.CommandEncoder, op: gfx.Command, output: Option<bgpu.TextureView>) needs { bgpu.Gpu, std.Log } {
+    let a = op.args
+    match op.code {
+        8 | 24 => {
+            let timestamp_writes = c.stamp()
+            let pipeline = held(c.objects[slot(c.slots[slot(op.id)].args[0])].compute)
+            let pass = e.begin_compute_pass(timestamp_writes: timestamp_writes)
+            pass.set_pipeline(pipeline)
+            pass.set_bind_group(0, group_at(c.objects, op.id))
+            if op.code == 24 {
+                pass.dispatch_workgroups_indirect(buffer_at(c.objects, a[4]), a[5].to_u64())
+            } else {
+                pass.dispatch_workgroups(a[0], a[1], a[2])
+            }
+            pass.end(mut e)
+        }
+        18 => e.clear_buffer(buffer_at(c.objects, op.id), a[0].to_u64(), .Some(a[1].to_u64())),
+        19 => e.copy_buffer_to_buffer(buffer_at(c.objects, op.id), a[0].to_u64(), buffer_at(c.objects, a[2]), a[3].to_u64(), .Some(a[1].to_u64())),
+        21 => {
+            let source = view_at(c.objects, op.id).texture()
+            let target = view_at(c.objects, a[0]).texture()
+            let size = bgpu_types.Extent3d { width: source.width(), height: source.height() }
+            e.copy_texture_to_texture(source.as_image_copy(), target.as_image_copy(), size)
+        }
+        _ => {
+            // A draw outside a pass clears the output and discards its depth.
+            let indexed = op.code == 12
+            let one = 0x3f800000u32
+            let implicit = gfx.Command { code: 13, args: [0, if indexed { a[2] } else { 0 }, 32, if indexed { 255 } else { a[2] }, 0, one] }
+            let pass = c.begin_render(mut e, implicit, output)
+            c.draw(mut pass, op, [0; 2])
+            pass.end(mut e)
+        }
+    }
+}
+
+/// Records from a pass's begin command to its end command. Gives the index after it.
+priv fn Commands.record_pass(mut c: Commands, mut e: bgpu.CommandEncoder, ops: [gfx.Command], begin: u64, output: Option<bgpu.TextureView>) -> u64 needs { bgpu.Gpu, std.Log } {
+    let pass = c.begin_render(mut e, ops[begin], output)
+    let offsets = [0u32; 2]
+    let i = begin + 1
+    while ops[i].code != 14 {
+        let op = ops[i]
+        let a = op.args
+        match op.code {
+            15 => pass.set_viewport(a[0].to_f32(), a[1].to_f32(), a[2].to_f32(), a[3].to_f32(), 0.0, 1.0),
+            16 => pass.set_scissor_rect(a[0], a[1], a[2], a[3]),
+            17 => { offsets = [op.id, a[0]] }
+            20 => pass.set_stencil_reference(op.id),
+            _ => c.draw(mut pass, op, offsets),
+        }
+        i += 1
+    }
+    pass.end(mut e)
+    i + 1
+}
+
+priv fn channel(c: u32, shift: u32) -> f64 { ((c >> shift) & 255).to_f64() / 255.0 }
+
+priv fn Commands.begin_render(mut c: Commands, mut e: bgpu.CommandEncoder, op: gfx.Command, output: Option<bgpu.TextureView>) -> bgpu.RenderPass {
+    let a = op.args
+    let bits = a[2]
+    let resolves = (bits & 64) != 0
+    let count = if (bits & 256) != 0 { 0u32 } else if a[0] != 0 && !resolves { 2 } else { 1 }
+    let colors: Vec<Option<bgpu.RenderPassColorAttachment>> = []
+    for i in 0..count {
+        let id = if i == 0 { op.id } else { a[0] }
+        let flags = bits >> (2 * i)
+        let clear = a[(3 + i).to_u64()]
+        let color = bgpu_types.Color { r: channel(clear, 24), g: channel(clear, 16), b: channel(clear, 8), a: channel(clear, 0) }
+        let view = if id != 0 { view_at(c.objects, id) } else { held(output) }
+        colors.push(.Some(bgpu.RenderPassColorAttachment {
+            view
+            resolve_target: if resolves { .Some(view_at(c.objects, a[0])) } else { .None }
+            ops: bgpu_types.Operations { load: if (flags & 1) != 0 { .Load } else { .Clear(color) }, store: if (flags & 2) != 0 { .Discard } else { .Store } }
+        }))
+    }
+    let depth: Option<bgpu.RenderPassDepthStencilAttachment> = .None
+    if a[1] != 0 {
+        let loads = (bits & 16) != 0
+        let store: bgpu_types.StoreOp = if (bits & 32) != 0 { .Discard } else { .Store }
+        let stencil_ops: Option<bgpu_types.Operations<u32>> = .None
+        if (bits & 128) != 0 { stencil_ops = .Some(bgpu_types.Operations { load: if loads { .Load } else { .Clear(a[4]) }, store }) }
+        depth = .Some(bgpu.RenderPassDepthStencilAttachment {
+            view: view_at(c.objects, a[1])
+            depth_ops: .Some(bgpu_types.Operations { load: if loads { .Load } else { .Clear(f32.from_bits(a[5])) }, store })
+            stencil_ops
+        })
+    }
+    let timestamp_writes = c.stamp()
+    e.begin_render_pass(bgpu.RenderPassDescriptor { color_attachments: colors, depth_stencil_attachment: depth, timestamp_writes })
+}
+
+priv fn Commands.draw(c: Commands, mut pass: bgpu.RenderPass, op: gfx.Command, offsets: [u32; 2]) {
+    let a = op.args
+    let p = c.objects[slot(c.slots[slot(op.id)].args[0])]
+    let dynamic = if p.windows[1] != 0 { 2u64 } else if p.windows[0] != 0 { 1 } else { 0 }
+    pass.set_pipeline(held(p.render))
+    pass.set_bind_group(0, group_at(c.objects, op.id), offsets[0..dynamic])
+    let indexed = op.code == 12 || op.code == 23
+    if indexed {
+        if a[3] != 0 { pass.set_bind_group(1, group_at(c.objects, a[3])) }
+        pass.set_vertex_buffer(0, buffer_at(c.objects, a[0]))
+        pass.set_index_buffer(buffer_at(c.objects, a[1]), .Uint32)
+    }
+    match op.code {
+        23 => pass.draw_indexed_indirect(buffer_at(c.objects, a[4]), a[5].to_u64()),
+        22 => pass.draw_indirect(buffer_at(c.objects, a[4]), a[5].to_u64()),
+        12 => pass.draw_indexed(0..a[4].to_u64(), 0, 0..a[5].to_u64()),
+        _ => pass.draw(0..a[0].to_u64(), 0..a[1].to_u64()),
+    }
+}
+
+/// The RGBA8 color target `id`, if it holds a stored render result.
+pub fn Commands.color_source(c: Commands, id: u32) -> Option<bgpu.Texture> {
+    let s = c.slots[slot(id)]
+    if s.id == id && s.code == 2 && s.args[3] == 3 && s.args[4] == 0 && s.args[5] != 0 { c.objects[slot(id)].texture } else { .None }
+}
+
+/// The storage texture `id`, if a dispatch wrote it.
+pub fn Commands.storage_source(c: Commands, id: u32) -> Option<bgpu.Texture> {
+    let s = c.slots[slot(id)]
+    if s.id == id && s.code == 2 && s.args[3] == 1 && s.args[5] != 0 { c.objects[slot(id)].texture } else { .None }
+}
+
+/// The buffer `id`. A stale handle gives none.
+pub fn Commands.buffer_source(c: Commands, id: u32) -> Option<bgpu.Buffer> {
+    let s = c.slots[slot(id)]
+    if s.id == id && s.code == 1 { c.objects[slot(id)].buffer } else { .None }
+}

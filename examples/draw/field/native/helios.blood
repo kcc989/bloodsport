@@ -1,0 +1,65 @@
+namespace field
+
+/// Steps, selected body, light, bloom gain and particle mode.
+priv const HELIOS: [[u32; 5]; 10] = [
+    [8, 2, 100, 65, 2], [8, 0, 100, 65, 2], [8, 1, 100, 65, 2], [8, 2, 100, 0, 2], [8, 2, 0, 65, 2],
+    [8, 2, 100, 65, 1], [8, 2, 100, 65, 0], [8, 0, 100, 0, 0], [15, 2, 100, 65, 2], [24, 2, 100, 65, 2],
+]
+
+fn native_helios(mut f: Field) needs { Native } fails { Failed } {
+    f.begin(80, 8256)
+    f.load([
+        "helios", "selection", "particle_step", "particle_project", "particle_order", "particle_soft", "bloom bloom_extract",
+        "bloom bloom_reduce", "bloom bloom_expand", "shadow bloom bloom_grade", "meter",
+    ])?
+    f.helios_pass(0, 1, [0, 0, 0, 0, 0])?
+    f.expect_live(47)?
+    for i in 0..10 {
+        let p = HELIOS[i]
+        f.helios_pass(1, 1, p)?
+        save("helios-$i.rgba", f.screen()?)?
+        if i == 0 { save("helios-0.ids", f.color(3)?)? }
+        if p[4] == 2 { save("helios-$i.args", f.buffer(14, 2032)?)? }
+        f.helios_pass(2, 0, [0, 0, 0, 0, 0])?
+        save("helios-$i.pairs", f.buffer(46, 640 * 384 * 16)?)?
+    }
+    // The same cases again, through retained passes.
+    for i in 0..10 {
+        f.helios_pass(if i == 0 || i == 4 || i == 5 { 1 } else { 4 }, 1, HELIOS[i])?
+        save("helios-$i.reuse", f.screen()?)?
+        if i == 0 {
+            f.helios_pass(5, 0, [0, 2, 100, 0, 2])?
+            save("helios-3.grade", f.screen()?)?
+        }
+    }
+    f.helios_timing()?
+    f.helios_pass(3, 1, [0, 0, 0, 0, 0])?
+    f.expect_live(0)?
+}
+
+priv fn Field.helios_pass(mut f: Field, phase: u32, reset: u32, p: [u32; 5]) needs { Native } fails { Failed } {
+    let n = helios(mut f.ops, mut f.data, phase, reset, p[0], p[1], p[2], p[3], p[4])
+    f.run(n, if reset != 0 { 8256 } else { 64 }, phase == 1 || phase >= 4)?
+}
+
+priv fn Field.helios_time(mut f: Field, phase: u32, p: [u32; 5]) -> u64 needs { Native } fails { Failed } {
+    let start = std.perf.now_ns()
+    f.helios_pass(phase, 0, p)?
+    f.wait()?
+    std.perf.now_ns() - start
+}
+
+/// Times a full frame and a frame with retained passes in alternating order, from the same poses, and then the grade alone.
+priv fn Field.helios_timing(mut f: Field) needs { Native } fails { Failed } {
+    for i in 0u32..13 {
+        for j in 0u32..2 {
+            let phase: u32 = if (i + j) % 2 != 0 { 4 } else { 1 }
+            f.helios_pass(1, 1, [i + 2, 2, 100, 65, 2])?
+            f.wait()?
+            let t = f.helios_time(phase, [1, 2, 100, 65, 2])?
+            if i != 0 { say("helios phase $phase ${ms(t)}") }
+        }
+        let t = f.helios_time(5, [0, 2, 100, i * 10, 2])?
+        if i != 0 { say("helios phase 5 ${ms(t)}") }
+    }
+}

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build the pinned native graphics library from its Blood sources under .tools.
+# Build the pinned native graphics library from its Blood sources under .tools,
+# and keep the sources that Blood programs use directly.
 # bgpu keeps the C interface and library name of wgpu-native 29.0.1.1.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,11 +15,11 @@ revision=b8861d39cbf95a7ef74e9306b3cf249878486115
 digest=2d579ebc85cfaaeb0cbdae8d638070f6b114cd6b20fbc01de7bedb5364466ed5
 prefix=$root/.tools/bgpu-$version
 report() { printf 'export WGPU_HOME=%q\n' "$prefix"; }
-if [[ -f $prefix/lib/$library && $(cat "$prefix/bgpu-revision" 2>/dev/null) == "$revision" ]]; then
+if [[ -f $prefix/lib/$library && -d $prefix/packages && $(cat "$prefix/bgpu-revision" 2>/dev/null) == "$revision" ]]; then
     report
     exit 0
 fi
-[[ ! -e $prefix ]] || { echo "Unexpected files in $prefix. Move them away and run this again." >&2; exit 1; }
+[[ ! -e $prefix ]] || { echo "Unexpected or older files in $prefix. Move them away and run this again." >&2; exit 1; }
 blood=${BLOOD:-$root/.tools/blood/blood}
 [[ -x $blood ]] || { echo 'Run scripts/bootstrap.sh first' >&2; exit 1; }
 blood=$(realpath "$blood")
@@ -42,6 +43,9 @@ if [[ $library == *.dylib ]]; then
     install_name_tool -id "@rpath/$library" "$stage/host/lib/$library"
     codesign --force --sign - "$stage/host/lib/$library"
 fi
+# Blood programs compile these packages into themselves.
+mkdir "$stage/host/packages"
+cp -R "$stage/source/pkg/"{bgpu,bgpu-core,bgpu-d3d12,bgpu-gl,bgpu-hal,bgpu-metal,bgpu-types,bgpu-vk,bnaga} "$stage/host/packages/"
 cp "$stage/source/"{LICENSE,THIRD-PARTY-NOTICES.md} "$stage/host/"
 echo "$revision" > "$stage/host/bgpu-revision"
 mv "$stage/host" "$prefix"

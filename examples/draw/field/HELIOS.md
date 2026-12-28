@@ -23,7 +23,7 @@ one-second view above. All artwork is original shader geometry.
 ## How to compose the passes
 
 The [Blood application](helios.blood) creates and releases its own handles.
-[Browser](helios.js) and [native](helios.c) hosts supply shader source
+[Browser](helios.js) and [native](native/helios.blood) hosts supply shader source
 and the output view. One command packet covers each frame.
 
 1. Upload the camera, style, light strength and grade before recording

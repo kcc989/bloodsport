@@ -1,0 +1,31 @@
+namespace field
+
+fn native_glow(mut f: Field) needs { Native } fails { Failed } {
+    expect_silk_limits(f)?
+    let l = f.capture.device.limits()
+    expect(l.max_storage_buffer_binding_size >= 2621440 && l.max_color_attachment_bytes_per_sample >= 8, "device limits")?
+    f.load([
+        "caster", "shadow decal silk", "particles", "shadow glow", "bloom bloom_extract", "bloom bloom_reduce",
+        "bloom bloom_expand", "bloom bloom_linear", "meter",
+    ])?
+    let states = [[1u32, 1100, 55, 100], [2, 1100, 55, 50], [2, 1100, 0, 100], [1, 1550, 55, 100]]
+    for level in 1u32..4 {
+        f.begin(64, 2068)
+        f.run(glow_plan(mut f.ops, mut f.data, 0, level, 0, 0, 0), 2068, false)?
+        f.expect_live(31 + 4 * level)?
+        for i in 0..4 {
+            let p = states[i]
+            f.run(glow_plan(mut f.ops, mut f.data, p[0], level, p[1], p[2], p[3]), 2068, true)?
+            save("glow-$level-$i.rgba", f.screen()?)?
+            f.run(glow_plan(mut f.ops, mut f.data, 3, level, 0, 0, 0), 2068, false)?
+            save("glow-$level-$i.pairs", f.buffer(25, 512 * 320 * 16)?)?
+        }
+        let n = glow_plan(mut f.ops, mut f.data, 5, level, 1550, 55, 100)
+        for j in 0..11 {
+            let t = f.time(n, 2068, true)?
+            if j != 0 { say("glow $level ${ms(t)}") }
+        }
+        f.run(glow_plan(mut f.ops, mut f.data, 4, level, 0, 0, 0), 0, false)?
+        f.expect_live(0)?
+    }
+}

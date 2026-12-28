@@ -2,7 +2,6 @@ namespace field
 
 /// The application supplies an absolute time in milliseconds, emitter
 /// location and material switches. No state is retained between samples.
-@export("silk_plan")
 pub fn silk(mut ops:[gfx.Command],mut data:[u32],phase:u32,ms:u32,x:u32,y:u32,flags:u32) -> u32 {
     silk_scene(mut ops,mut data,phase,ms,x,y,flags,false)
 }
