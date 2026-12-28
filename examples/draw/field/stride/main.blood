@@ -22,18 +22,23 @@ pub fn open(data:[u8]) -> u64 {
 @export("stride_close")
 pub fn close(key:u64) { let _=std.hot.try_box_drop<Runner>(key) }
 
-priv fn pose(skin:bloodshot.SkinAsset,t:f32,mut data:[u32],lane:u64,mut rows:[f32]) fails {animation.SkinError} {
+priv fn pose(skin:bloodshot.SkinAsset,t:f32,mut data:[u32],lane:u64,mut rows:[f32],gpu:bool) fails {animation.SkinError} {
     let world=[bloodshot.Transform3D {};128]
     let palette=[bloodshot.Transform3D {};41]
     animation.sample_skin(skin,t,mut world,mut palette)?
-    if rows.len==492 {
+    if rows.len==492 || gpu {
         for j in 0..41 {
             let m=animation.joint_rows(palette[j])?
             for r in 0..3 {
-                for c in 0..4 { rows[j*12+r*4+c]=m[r][c] }
+                for c in 0..4 {
+                    let k=j*12+r*4+c
+                    if rows.len==492 { rows[k]=m[r][c] }
+                    if gpu { data[60+(lane/3)*492+k]=m[r][c].to_bits() }
+                }
             }
         }
     }
+    if gpu { return }
     let positions=skin.mesh.positions.view_of()
     let influences=skin.influences.view_of()
     let out=[bloodshot.v3(0.0,0.0,0.0);256]
@@ -51,6 +56,27 @@ priv fn pose(skin:bloodshot.SkinAsset,t:f32,mut data:[u32],lane:u64,mut rows:[f3
     }
 }
 
+priv fn bind_rows(skin:bloodshot.SkinAsset,mut data:[u32]) -> bool {
+    for i in 0..3716 {
+        let p=skin.mesh.positions[i]
+        let row=skin.influences[i]
+        let base=12444+12*i
+        data[base]=p.x.to_bits()
+        data[base+1]=p.y.to_bits()
+        data[base+2]=p.z.to_bits()
+        let sum=0.0f32
+        for k in 0..4 {
+            if row.joints[k]>=41 || !(row.weights[k]>=0.0 && row.weights[k]<=1.0) { return false }
+            sum+=row.weights[k]
+            data[base+3+k]=row.joints[k].to_u32()
+            data[base+7+k]=row.weights[k].to_bits()
+        }
+        if (sum-1.0).abs()>0.0001 { return false }
+        data[base+11]=0
+    }
+    true
+}
+
 // Orthographic three-quarter view. Linear depth is 4 * clip Z.
 priv fn camera(frame:u32) -> [f32;16] {
     [0.27f32,0.0,0.056,0.0, 0.0,0.69,0.0,0.0, 0.36,0.0,-0.042,0.0,
@@ -61,29 +87,55 @@ priv fn camera(frame:u32) -> [f32;16] {
 // to the last presented image. Rows is optional CPU reference storage.
 @export("stride_plan")
 pub fn plan(key:u64,mut ops:[gfx.Command],mut data:[u32],mut rows:[f32],phase:u32,
-    frame:u32,prior:u32,generation:u32,old_generation:u32,parity:u32,mode:u32) -> u32 {
-    if ops.len<32 || data.len<22356 || phase>2 || frame>15 || prior>15 || mode>4 ||
+    frame:u32,prior:u32,generation:u32,old_generation:u32,parity:u32,mode:u32,route:u32) -> u32 {
+    let gpu=route==1
+    if ops.len<40 || route>1 || data.len<(if gpu {57036u64} else {22356u64}) || phase>2 || frame>15 || prior>15 || mode>4 ||
         (rows.len!=0 && rows.len!=984) { return 0 }
     let .Some(rig)=std.hot.try_box_take<Runner>(key) else { return 0 }
     defer { std.hot.box_put<Runner>(key,move rig) }
+    let mesh=gfx.MotionSkin {bind:28,palettes:29,output:30,pipeline:31,group:32,vertices:3716,joints:41}
     if phase==0 {
         for i in 0..12444 { data[i]=rig.skin.mesh.indices[i] }
     }
-    if phase!=1 { return field.mesh_setup(mut ops,mut data,phase,2,3716,12444) }
+    if phase!=1 {
+        let count=field.mesh_setup(mut ops,mut data,phase,2,3716,12444)
+        if !gpu || count==0 { return count }
+        let tail=count.to_u64()-1
+        if phase==0 {
+            if !bind_rows(rig.skin,mut data) || gfx.motion_skin_create(mut ops[tail..40],mesh,7)!=5 { return 0 }
+            ops[tail+5]=gfx.upload(mesh.bind,0,49776,178368)
+            ops[tail+6]=gfx.finish()
+            return count+6
+        }
+        if gfx.motion_skin_release(mut ops[tail..40],mesh)!=5 { return 0 }
+        ops[tail+5]=gfx.finish()
+        return count+5
+    }
     let cut=old_generation==0 || generation!=old_generation
     let old=if cut {frame} else {prior}
     let split=rows.len/2
     try {
-        pose(rig.skin,frame.to_f32()*0.05,mut data,0,mut rows[0..split])?
-        pose(rig.skin,(if mode==4 {frame} else {old}).to_f32()*0.05,mut data,3,mut rows[split..split*2])?
+        pose(rig.skin,frame.to_f32()*0.05,mut data,0,mut rows[0..split],gpu)?
+        pose(rig.skin,(if mode==4 {frame} else {old}).to_f32()*0.05,mut data,3,mut rows[split..split*2],gpu)?
     } catch { _ => return 0 }
     for i in 0..8 { data[i]=0 }
     data[0]=1.0f32.to_bits()
     ops[0]=gfx.upload(5,0,0,32)
-    ops[1]=gfx.upload(18,0,240,89184)
+    ops[1]=if gpu { gfx.upload(mesh.palettes,0,240,3936) } else { gfx.upload(18,0,240,89184) }
     let depth=[0.224f32,0.0,-0.168,2.0]
     ops[2]=gfx.motion_upload(mut data,21,48,gfx.MotionView {width:640,height:384,
         current_generation:generation,previous_generation:old_generation},
         camera(frame),camera(old),depth,depth)
-    field.mesh_draw(mut ops,mut data,2,parity,mode,cut,12444)
+    let count=field.mesh_draw(mut ops,mut data,2,parity,mode,cut,12444)
+    if !gpu || count==0 { return count }
+    // All queue writes precede compute. Insert before the first pass.
+    let first=3u64
+    while first<count.to_u64() && ops[first].code==7 { first+=1 }
+    let i=count.to_u64()
+    while i>first {
+        i-=1
+        ops[i+2]=ops[i]
+    }
+    if gfx.motion_skin_dispatch(mut ops[first..first+2],mesh,18)!=2 { return 0 }
+    count+2
 }

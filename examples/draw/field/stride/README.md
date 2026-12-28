@@ -24,7 +24,7 @@ python3 examples/draw/field/stride/check.py
 python3 -m http.server 8765 --bind 127.0.0.1 --directory target/stride/web
 ```
 
-Open [Stride](http://127.0.0.1:8765/). Step through the 16 poses or play
+Open [CPU skinning](http://127.0.0.1:8765/) or [GPU skinning](http://127.0.0.1:8765/?gpu). Step through the 16 poses or play
 at 80 ms per step. Samples are 50 ms apart in clip time. Compare the arms
 and feet with **Rigid only**, which applies the prior object transform
 to today's skeleton. Try **Recreate device** mid-stride.
@@ -33,10 +33,10 @@ to today's skeleton. Try **Recreate device** mid-stride.
 
 The [Blood application](main.blood) holds the loaded mesh on the CPU.
 It passes explicit current and prior clip samples to
-`animation.sample_skin`, then uses `animation.skin_positions` with each
-41-joint palette. Both passes use the same 3,716 vertices and 4,148 indexed
-triangles. Each vertex carries two local XYZ positions. The application
-uploads the paired stream and both unjittered object-to-clip transforms.
+`animation.sample_skin`, then uses `animation.skin_positions` on the CPU
+or uploads two 41-joint palettes for compute skinning. Both passes use the same 3,716 vertices and 4,148 indexed
+triangles. Each vertex carries two local XYZ positions. Both routes
+use the same paired stream and unjittered object-to-clip transforms.
 The orthographic camera uses positive linear depth in alpha.
 [Flight](../FLIGHT.md) supplies the shared draw schedule, including
 [mesh motion](../../../../packages/gfx/motion.wgsl) and
@@ -77,16 +77,74 @@ device loss and automatic recovery are outside this example.
   depth rejection. On measured newly exposed background, paired RMSE
   fell from .3502 without rejection to zero with rejection. Lighting
   changes, nearby surfaces and silhouette errors can still leave trails.
-* All 40 visible Chromium comparisons were within one RGB code of native.
-  Both hosts released 27 handles per device. Chromium counted ten created
-  and destroyed textures and ten created and destroyed buffers across
-  both devices.
+* The readback of the actual GPU vertex buffer on native and Chromium
+  differed from CPU skinning by at most 5.97e-8 per component. The largest
+  vertex motion discrepancy against projected double-precision poses
+  was .000115 pixels or less. Across 16 native frames the two skinning
+  routes produced identical 8-bit motion displays, including the same
+  outliers. Paired history differed by one code in 11 RGB channels.
+* All 80 Chromium captures were within one RGB code of native. Release
+  took 27 handles to zero on CPU and 32 to zero on GPU. Chromium tracked
+  ten textures across two devices per route. Buffer creates and destroys
+  balanced at ten for CPU and 32 for GPU, including 16 staging buffers
+  for vertex checks.
 
-At 640×384, the app uploads 89,424 bytes per frame and 49,776 bytes of
-indices at creation. Both timing modes include both CPU skin evaluations.
-The paired pass adds a second background and geometry draw plus a resolve.
-For 15 non-initial samples per mode, Linux SwiftShader median frame time
-went from 23.6 to 68.3 ms native and 33.3 to 93.4 ms Chromium. Native
-paired planning including palette export took .183 ms median. These wall
-times include queue completion and exclude readback. Shared CPU load can
-change them substantially. GPU skinning and physical hardware were untested.
+## Using the compute pass
+
+[Blood helpers](../../../../packages/gfx/motion_skin.blood) ·
+[WGSL](../../../../packages/gfx/motion_skin.wgsl)
+
+1. Allocate a separate vertex buffer with `gfx.motion_layout()` and
+   24 bytes per vertex. Supply five distinct handles and the exact mesh
+   dimensions in `gfx.MotionSkin`. Append `gfx.motion_skin_create` with
+   the shader index. Check the returned command count. Zero indicates
+   invalid arguments or insufficient command space.
+2. Upload the immutable bind stream once. It matches the lit renderer's
+   48-byte bind ABI. Each row contains three f32 position components, four
+   u32 joint indices (low 16 bits), four f32 weights and one ignored color
+   word. Validate finite positions and transforms, every index in range
+   and nonnegative weights summing to one within .0001. Invalid influences
+   can collapse vertices to zero in the shader. Reject them before drawing.
+3. Upload current then previous `gfx.Joint` palettes in one storage buffer.
+   Each joint contains three affine rows of four f32 components, including
+   translation in W. On invalidation duplicate the current palette and
+   reset both motion and history. For topology changes dispose the old
+   resources and rebind the new mesh.
+4. After all uploads and before rendering, append
+   `gfx.motion_skin_dispatch`. It schedules one thread per vertex in
+   groups of 64 and a storage-to-vertex copy. Both draws use that vertex
+   buffer. No readback is needed for rendering.
+5. Use `gfx.motion_skin_release` for the five handles and dispose the
+   vertex buffer separately. Keep the descriptor unchanged throughout.
+   Check stream validation and device errors on submission.
+
+The pass needs three storage bindings, 64 compute invocations per group
+and enough storage binding space for each allocation. The portable
+command limit is 128 MiB per buffer, allowing up to 2,796,202 vertices
+and 65,536 joints. Respect any lower adapter limits. The pass supports
+linear blend skinning on one mesh. It does not compute morph offsets,
+normals or tangents.
+
+## Transfer and timing
+
+The [native script](native.sh) and [Chromium test](check.py) exercise both
+routes. For 3,716 vertices the GPU route adds 178,368 immutable bind bytes
+at creation. Both routes upload 49,776 index bytes once. Per paired frame
+the CPU route uploads 89,184 position bytes plus 240 uniform bytes. The
+GPU route uploads 3,936 palette bytes plus the same uniforms, a 95.3%
+reduction. It still copies 89,184 bytes on device.
+
+| 640×384 paired history | CPU skin | Compute skin |
+|---|---:|---:|
+| Native planning including reference rows | .111 ms | .044 ms |
+| Native total | 32.4 ms | 49.5 ms |
+| Chromium total | 96.8 ms | 63.4 ms |
+
+Linux SwiftShader medians cover 15 non-initial frames per route from
+planning through queue completion. They exclude readback. A separate
+native measurement repeated 32 commands or command pairs per submission.
+Median wall time per copy was 6.47 μs, and per dispatch plus copy it was
+1.01 ms. These include submission and synchronization overhead. The two
+routes ran sequentially on shared CPUs. Their opposite timing trends
+do not establish a general frame-time win. Hardware GPU timing remains
+unmeasured.

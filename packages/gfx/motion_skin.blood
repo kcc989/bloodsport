@@ -1,0 +1,83 @@
+namespace gfx
+
+/// Resources for one mesh. Upload immutable 48-byte bind records once,
+/// then two consecutive palettes of 48-byte Joint rows per dispatch.
+@derive(Copy)
+pub struct MotionSkin {
+    pub bind:u32
+    pub palettes:u32
+    pub output:u32
+    pub pipeline:u32
+    pub group:u32
+    pub vertices:u32
+    pub joints:u32
+}
+
+priv fn valid_motion_skin(d:MotionSkin) -> bool {
+    // 128 MiB per buffer, low 16 bits of each joint lane, 64 threads per group.
+    if d.vertices==0 || d.vertices>134217728/48 || d.joints==0 || d.joints>65536 { return false }
+    let ids=[d.bind,d.palettes,d.output,d.pipeline,d.group]
+    for i in 0..5 {
+        if ids[i]%64==0 { return false }
+        for j in 0..i { if ids[j]%64==ids[i]%64 { return false } }
+    }
+    true
+}
+
+pub fn motion_skin_create(mut ops:[Command],d:MotionSkin,shader:u32) -> u32 {
+    if ops.len<5 || !valid_motion_skin(d) { return 0 }
+    ops[0]=buffer(d.bind,BufferDesc {bytes:d.vertices*48})
+    ops[1]=buffer(d.palettes,BufferDesc {bytes:d.joints*96})
+    ops[2]=buffer(d.output,BufferDesc {bytes:d.vertices*24})
+    ops[3]=compute_pipeline(d.pipeline,shader)
+    ops[4]=typed_group(d.group,BindDesc {pipeline:d.pipeline,resources:[d.bind,d.palettes,d.output,0]},
+        [.Storage,.Storage,.Storage,.Empty])
+    5
+}
+
+/// Append after all uploads and before either render pass. The destination
+/// is a caller-owned vertex buffer with motion_layout() and the same count.
+pub fn motion_skin_dispatch(mut ops:[Command],d:MotionSkin,vertex:u32) -> u32 {
+    if ops.len<2 || !valid_motion_skin(d) || vertex%64==0 { return 0 }
+    for id in [d.bind,d.palettes,d.output,d.pipeline,d.group] {
+        if id%64==vertex%64 { return 0 }
+    }
+    ops[0]=dispatch(Dispatch {group:d.group,x:(d.vertices+63)/64})
+    ops[1]=copy_buffer(BufferRange {buffer:d.output,bytes:d.vertices*24},vertex,0)
+    2
+}
+
+pub fn motion_skin_release(mut ops:[Command],d:MotionSkin) -> u32 {
+    if ops.len<5 || !valid_motion_skin(d) { return 0 }
+    let ids=[d.group,d.pipeline,d.output,d.palettes,d.bind]
+    for i in 0..5 { ops[i]=dispose(ids[i]) }
+    5
+}
+
+test "paired skin uses bounded immutable storage, explicit copy and releases dependencies" {
+    let d=MotionSkin {bind:1,palettes:2,output:3,pipeline:4,group:5,vertices:65,joints:41}
+    let ops=[Command {};9]
+    let slots=[Command {};64]
+    assert motion_skin_create(mut ops,d,0)==5
+    assert ops[0].args[0]==3120 && ops[1].args[0]==3936 && ops[2].args[0]==1560
+    ops[5]=vertex_buffer(6,1556)
+    assert motion_skin_dispatch(mut ops[6..8],d,6)==2 && ops[6].args[0]==2
+    ops[8]=finish()
+    assert !validate_stream(mut slots,ops,[],1)
+    ops[5]=vertex_buffer(6,1560)
+    assert validate_stream(mut slots,ops,[],1)
+    assert motion_skin_release(mut ops,d)==5
+    ops[5]=dispose(6)
+    ops[6]=finish()
+    assert validate_stream(mut slots,ops[0..7],[],0)
+    assert !validate_stream(mut slots,ops[0..7],[],0)
+    assert motion_skin_dispatch(mut ops,d,67)==0
+    d.bind=66
+    assert motion_skin_create(mut ops,d,0)==0
+    d.bind=1
+    d.vertices=2796203
+    assert motion_skin_create(mut ops,d,0)==0
+    d.vertices=65
+    d.joints=65537
+    assert motion_skin_create(mut ops,d,0)==0
+}

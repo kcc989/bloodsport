@@ -32,6 +32,13 @@ def skin(frame):
     actual=np.fromfile(out/f"pose-{frame}.bin","<f4").reshape(3716,2,3)
     assert abs(actual-poses).max()<2e-6
     errors.append(abs(actual-poses).max())
+    gpu=np.fromfile(out/f"palette-pose-{frame}.bin","<f4").reshape(3716,2,3)
+    before=max(frame-1,0)
+    def velocity(p):
+        return project(p[:,1],before)-project(p[:,0],frame)
+    paired.append([abs(gpu-actual).max(),abs(gpu-poses).max(),
+                   abs(velocity(gpu)-velocity(poses)).max()])
+    if frame==0: assert np.array_equal(gpu[:,0],gpu[:,1])
     return poses
 
 
@@ -75,8 +82,8 @@ def raster(poses,k):
     return z,margin,motion
 
 
-def read(mode,k):
-    return np.fromfile(out/f"stride-{mode}-{k}.rgba",np.uint8).reshape(384,640,4)[:,:,:3].astype(float)
+def read(mode,k,route="stride"):
+    return np.fromfile(out/f"{route}-{mode}-{k}.rgba",np.uint8).reshape(384,640,4)[:,:,:3].astype(float)
 
 
 def linear(c):
@@ -84,6 +91,8 @@ def linear(c):
     return np.where(c<=.04045,c/12.92,((c+.055)/1.055)**2.4)
 
 
+paired=[]
+changes=np.zeros(5,int)
 errors=[]
 diffs=[]
 large=edges=0
@@ -96,9 +105,13 @@ for k in range(16):
         assert np.array_equal(pair[:,1],last)
     last=pair[:,0]
     z,margin,motion=raster(pair,k)
-    raw=read(3,k)
+    for mode in range(5):
+        delta=abs(read(mode,k)-read(mode,k,"palette"))
+        changes[mode]+=np.count_nonzero(delta)
+        assert delta.max()<=1
+    raw=read(3,k,"palette")
     coverage.append(np.count_nonzero((z<8)!=(raw[:,:,2]<255)))
-    rgb=[linear(read(mode,k)) for mode in (0,1,2,4)]
+    rgb=[linear(read(mode,k,"palette")) for mode in (0,1,2,4)]
     inside=margin>.06
     if not k:
         assert all(np.array_equal(v,rgb[0]) for v in rgb)
@@ -117,6 +130,9 @@ for k in range(16):
             stats.append([np.sqrt(np.mean((v[pixels]-rgb[0][pixels])**2)) for v in rgb[1:]])
     was_inside=inside
 err=np.concatenate(diffs)
+print("palette maximums vs CPU, float64, projected float64",np.max(paired,axis=0))
+print("changed channel counts",changes)
+assert np.all(np.max(paired,axis=0)<[2e-6,2e-6,.001])
 print("vertex max",max(errors),"mask disagreement",coverage)
 print(len(err),"motion samples, mean",err.mean(axis=0),"p99",np.percentile(err,99,axis=0),"max",err.max(axis=0))
 print("uncovered",np.mean(ghost,axis=0),"visible",np.mean(body,axis=0))
