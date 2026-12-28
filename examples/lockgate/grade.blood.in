@@ -55,19 +55,21 @@ pub fn publish_grade(key:u32,bytes:[u8],slope:f32,next_key:u32,data:[u8],grade_a
     run_grade(key,bytes,slope,3.0,10.0,0.0,0,mut trace,next_key,data,grade_after,mode,mut report)
 }
 
-priv fn exchange(w:physics.World,mut floors:[physics.Body],mut r:Routes,foot:bloodsport.nav.Position,
+priv fn exchange(w:physics.World,mut floors:[physics.Body],mut r:Routes,feet:[bloodsport.nav.Position],
                  slope:f32,after:f32,key:u32,data:[u8],mode:u32) -> u32 needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
-    if foot.x+0.2>=8.0 {return 4}
+    for foot in feet {if foot.x+0.2>=8.0 {return 4}}
     let .Some(candidate)=terrain_routes(key,data) else {return 0}
-    let goal=bloodsport.nav.Position {x:18.0,y:8.0*slope+10.0*after,z:4.0}
-    if !ground(mut candidate,0,foot,goal) {
-        if !retire_grade(mut candidate) {return 0}
-        return 3
-    }
-    let line=Vec.filled(6,0.0f32)
-    if !terrain_line(mut candidate,0,mut line) || (line[4]-goal.y).abs()>0.3 {
-        let _=retire_grade(mut candidate)
-        return 0
+    for i in 0..feet.len() {
+        let goal=bloodsport.nav.Position {x:18.0,y:8.0*slope+10.0*after,z:if feet.len()==1 {4.0} else {lane(i)}}
+        if !ground(mut candidate,i,feet[i],goal) {
+            if !retire_grade(mut candidate) {return 0}
+            return 3
+        }
+        let line=Vec.filled(6,0.0f32)
+        if !terrain_line(mut candidate,i,mut line) || (line[4]-goal.y).abs()>0.3 {
+            let _=retire_grade(mut candidate)
+            return 0
+        }
     }
     let .Some(shape)=w.store_shape(ramp(after,0.0,6.0)) else {
         let _=retire_grade(mut candidate)
@@ -154,7 +156,7 @@ priv fn run_grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:
         if mode!=0 && tick==(if mode==4 {140u64} else {30u64}) {
             let .Some(left)=w.collider_at(floors[1],0) else {return 0}
             let .Some(right)=w.collider_at(floors[2],0) else {return 0}
-            let outcome=exchange(w,mut floors,mut r,foot,slope,after,next_key,data,mode)
+            let outcome=exchange(w,mut floors,mut r,[foot],slope,after,next_key,data,mode)
             if outcome==0 || !inspect(mut r,0,false) {return 0}
             if outcome==1 {active=after}
             if (w.collider_mass(left) is .Some)!=(outcome!=1) ||
@@ -186,41 +188,8 @@ priv fn run_grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:
         if baseline {
             if !w.set_velocity(body,physics.Vector {x:requested}) {return 0}
         } else if normal.y>0.0 {
-            let norm=std.f32.sqrt(normal.y*normal.y+normal.x*normal.x)
-            let tx=normal.y/norm
-            let ty= -normal.x/norm
-            let dx=0.0f32
-            let dy=0.0f32
-            let dz=0.0f32
-            if scenario==3 {
-                let current=tx*v.x+ty*v.y
-                let .Some(next)=limits.advance(current,requested,0.02) else {return 0}
-                delta_speed=next-current
-                dx=tx*delta_speed
-                dy=ty*delta_speed
-            } else {
-                // Request a stopping envelope with gravity reserve on the
-                // descent. Bound the whole tangential change, including Z.
-                let reserve=std.num.max(0.25f32,traction-3.0)
-                let cap=std.num.min(speed,std.f32.sqrt(2.0*reserve*distance.abs()))
-                let goal=if wait>0.0 {0.0} else {std.num.max(-cap,std.num.min(cap,distance*5.0))}
-                let lateral=std.num.max(-1.0f32,std.num.min(1.0f32,(route.target.z-p.z)*5.0))
-                dx=tx*goal-v.x
-                dy=ty*goal-v.y
-                dz=lateral-v.z
-                let dot=dx*normal.x+dy*normal.y+dz*normal.z
-                dx-=dot*normal.x
-                dy-=dot*normal.y
-                dz-=dot*normal.z
-                let change=std.f32.sqrt(dx*dx+dy*dy+dz*dz)
-                let .Some(amount)=limits.advance(0.0,change,0.02) else {return 0}
-                let factor=amount/std.num.max(change,0.000001f32)
-                dx*=factor
-                dy*=factor
-                dz*=factor
-                delta_speed=amount
-            }
-            if !w.set_velocity(body,physics.Vector {x:v.x+dx,y:v.y+dy,z:v.z+dz}) {return 0}
+            let .Some(change)=grade_drive(w,body,normal,v,distance,route.target.z-p.z,limits,requested,wait>0.0,scenario==3) else {return 0}
+            delta_speed=change
         }
         if !w.step(0.02,2) || !support_normal(w,floors,missing,body,actor,mut normal) {return 0}
         let .Some(q)=w.position(body) else {return 0}
@@ -245,3 +214,49 @@ priv fn run_grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:
     }
     3
 }
+
+priv fn grade_drive(w:physics.World,body:physics.Body,normal:physics.Vector,v:physics.Vector,distance:f32,
+              lateral_error:f32,limits:bloodsport.nav.SpeedLimits,requested:f32,wait:bool,axial:bool)
+              -> Option<f32> needs {physics.Solver} {
+    let speed=limits.speed
+    let traction=limits.acceleration
+    let delta_speed=0.0f32
+    let norm=std.f32.sqrt(normal.y*normal.y+normal.x*normal.x)
+    let tx=normal.y/norm
+    let ty= -normal.x/norm
+    let dx=0.0f32
+    let dy=0.0f32
+    let dz=0.0f32
+    if axial {
+        let current=tx*v.x+ty*v.y
+        let .Some(next)=limits.advance(current,requested,0.02) else {return .None}
+        delta_speed=next-current
+        dx=tx*delta_speed
+        dy=ty*delta_speed
+    } else {
+        // Request a stopping envelope with gravity reserve on the
+        // descent. Bound the whole tangential change, including Z.
+        let reserve=std.num.max(0.25f32,traction-3.0)
+        let cap=std.num.min(speed,std.f32.sqrt(2.0*reserve*distance.abs()))
+        let goal=if wait {0.0} else {std.num.max(-cap,std.num.min(cap,distance*5.0))}
+        let lateral=std.num.max(-1.0f32,std.num.min(1.0f32,lateral_error*5.0))
+        dx=tx*goal-v.x
+        dy=ty*goal-v.y
+        dz=lateral-v.z
+        let dot=dx*normal.x+dy*normal.y+dz*normal.z
+        dx-=dot*normal.x
+        dy-=dot*normal.y
+        dz-=dot*normal.z
+        let change=std.f32.sqrt(dx*dx+dy*dy+dz*dz)
+        let .Some(amount)=limits.advance(0.0,change,0.02) else {return .None}
+        let factor=amount/std.num.max(change,0.000001f32)
+        dx*=factor
+        dy*=factor
+        dz*=factor
+        delta_speed=amount
+    }
+    if !w.set_velocity(body,physics.Vector {x:v.x+dx,y:v.y+dy,z:v.z+dz}) {return .None}
+    .Some(delta_speed)
+}
+
+priv fn lane(i:u64) -> f32 {2.0+i.to_f32()*2.0}

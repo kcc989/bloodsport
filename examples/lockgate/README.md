@@ -1723,6 +1723,55 @@ rollback. The occupancy test uses one capsule moving forward on this strip.
 The example assumes matching authored inputs and does not validate arbitrary
 geometry, evacuate occupied panels or establish continuous support.
 
+### Repeated edits with occupied panels
+
+Run `python3 examples/lockgate/shuttle.py` after building Lockgate. One
+simulation thread owns three dynamic capsules, their corridors and all
+panels for up to 2,400 steps of 20 ms. Each capsule follows a straight
+lane at a nominal 3, 2.5 or 2 m/s with the same support, traction and
+gravity controller as the single-capsule example. The three bodies remain
+in the same world throughout the run.
+
+At each group arrival the app requests one grade change and retargets all
+three corridors back toward x = 3. At each poll it defers while any capsule
+extends to x = 8 or beyond. This conservative test covers all three upright
+capsules on this strip. The first vacant poll deliberately submits a duplicate
+replacement handle. Both old colliders and the return routes must stay
+usable. The app retries with a separate candidate at the next poll. It
+stages a new outbound corridor for every measured pose before publishing
+either change (+12.5% to +25%, then −12.5%). Each successful swap checks
+all three retired corridors for closure before the next movement command.
+
+The caller sets the poll cadence, request lifetime and corner lookahead.
+Expiry wins over a simultaneous poll and ends the trial without publishing.
+Chromium stages four distinct meshes up front, including a disposable one
+for the failed batch. Linux builds each candidate on demand. The driver
+checks remaining browser mesh handles at teardown. Exclusive ownership
+must span the whole swap. A post-commit invariant failure stops simulation
+without cross-system rollback.
+
+| Poll interval in steps | First edit wait including retry | Second edit wait | Final arrival step | Supported samples per capsule |
+| ---: | ---: | ---: | ---: | --- |
+| 1 | 261 | 263 | 1,552 | 1,500 / 1,509 / 1,529 |
+| 10 | 270 | 270 | 1,584 | 1,530 / 1,542 / 1,561 |
+| 50 | 350 | 300 | 1,800 | 1,747 / 1,747 / 1,773 |
+
+Waits are simulated steps. Samples include the initial pose. All three
+runs observed one, two and three occupants during deferral. The separate
+lanes produced zero sampled capsule pair contacts. These runs measure
+occupancy and floor support, with no crowd avoidance challenge.
+
+On this unobstructed strip, a 0.75 m lookahead keeps the longitudinal
+drive aimed at the destination when an intermediate corner is near or
+behind the capsule. This shortcut assumes clear straight lanes and would
+be unsafe around obstacles. With lookahead disabled, one capsule settled
+near x = 8 and the request expired after 800 steps. A 100-step deadline
+expired with all three still on the ramp. A 270-step deadline at cadence
+10 expired exactly when a rejected batch was due for retry. Native and
+Chromium matched on every trace field in all six cases (test tolerance
+below 0.001). The test checks support at arrival and counts contact
+samples, without assuming continuous support.
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.
