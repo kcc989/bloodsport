@@ -147,6 +147,16 @@ for name in ("packages/gfx/shadow.blood", "backends/gfx-web/list.wgsl", "sdk.loc
 with tarfile.open(extended) as tar:
     changed = {e.name.removeprefix("bloodsport/"): tar.extractfile(e).read() for e in tar}
 changed.pop("SHA256SUMS")
+for adapter, path in [("nav_web", "backends/nav-web/package-lock.json"),
+                      ("platform_web", "backends/platform-web/host.js")]:
+    partial = changed.copy()
+    partial.pop(path)
+    try:
+        hosts(partial)
+    except ValueError as error:
+        assert f"incomplete {adapter} adapter" in str(error)
+    else:
+        raise AssertionError(f"missing {path} accepted")
 partial = changed.copy()
 partial.pop("backends/gfx-web/readback.js")
 try:

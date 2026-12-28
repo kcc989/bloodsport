@@ -18,6 +18,7 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 
 | Revision | Command | Observed result |
 | --- | --- | --- |
+| [b18be6e](https://github.com/kcc989/bloodsport/commit/b18be6e5a9a230548c3b8945f4b9e8fda75be4c0) | [External Relay](../scripts/conformance/relay) and [module digests](../scripts/conformance/evidence/relay-external.json) | The editable install passed Blood check, three WASM builds, a rejected wrong solver signature and the Chromium route, controls, audio cue, image and teardown checks. |
 | [c6d4c8a](https://github.com/kcc989/bloodsport/commit/c6d4c8a05f33c9fcc769b70c5e4e24ffc6ea141c) | `scripts/full.sh` | Passed in 695 s. All 194 default and 250 final Blood tests executed with zero skips or refusals. All 12 Rust tests passed. Native and browser controller traces, sandbox recovery, CLI templates, platform runner and Relay passed. |
 | [30a43a3](https://github.com/kcc989/bloodsport/commit/30a43a3ae9c6377d5e71ce786b45d65cc2f79b1d) | [Two selective installs](SDK.md#build-two-clients-from-one-archive) | Platformer ran 18 tests and the buffered jump trace. Graphics ran 51 tests, texture decoding, C packet checks, native shader syntax checks and Chromium cube rendering. |
 | [5a1692e](https://github.com/kcc989/bloodsport/commit/5a1692ee0a36adc2aa437615e8831556f5ab38e6) | [Paired Crossing](../scripts/conformance/crowd#paired-position-reads) | Identical runner data and palettes for 1,200 steps, identical final solver bytes, and identical browser endpoint pixels with 201 and 152 calls. |
@@ -189,7 +190,7 @@ x86-64. Original SDK licensing remains undecided.
 | Fixture | Evidence | Remaining check |
 | --- | --- | --- |
 | Minimal graphics | Native and browser readback, resize and cleanup on software adapters | Repeat on physical devices. |
-| Independent use | Physics-only and graphics-only CLI templates ran without a world package. | Check additional host platforms. |
+| Independent use | Physics-only and graphics-only CLI templates plus [external Relay](../scripts/conformance/relay) ran without a world package. | Check additional host platforms. |
 | Custom world | [Custom storage](../examples/custom-world) and [optional slot storage](SDK.md#build-two-clients-from-one-archive) run application-owned updates. | Exercise larger application data sets. |
 | Physics | Same-backend 10,000-step replay, restored continuation, collision, filter, CCD, query and destruction tests, plus [sensor traces](../scripts/conformance/sensing.sh) | Revalidate for every shipping solver version and settings. |
 | Animation | [Two rigs](../examples/animation/lock#observations) had reachable corrected peak errors of 1.95e-7 and 1.43e-7 m. Unreachable transfers retained large residuals. | Measure reference attachment error (2 cm), planted-foot RMS (3 cm) and invalid transforms across representative blended clips. |
