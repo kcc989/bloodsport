@@ -1,8 +1,11 @@
 // Runs in the AudioWorkletGlobalScope. The producer reserves space before
 // posting, so pending messages plus unread frames never exceed capacity.
 class StereoQueue extends AudioWorkletProcessor {
-  constructor({ processorOptions: { capacity, traceBlocks=0 } }) {
+  constructor({ processorOptions: { capacity, traceBlocks=0, transientSlots=0 } }) {
     super();
+    this.generation = 1;
+    this.slots = transientSlots;
+    this.cues = [];
     this.ring = new Float32Array(capacity * 2);
     // Relative source offsets and absolute render-frame timestamps.
     this.trace = traceBlocks ? new Float64Array(traceBlocks * 3) : null;
@@ -34,7 +37,19 @@ class StereoQueue extends AudioWorkletProcessor {
           this.port.postMessage(null);
         }
         this.port.close();
+      } else if (data.clip) {
+        if (!this.slots || this.cues.length >= this.slots) throw new RangeError("Transient overflow");
+        data.played = 0;
+        data.applied = null;
+        const now = this.delivered - this.traceBase;
+        data.received = now;
+        if (data.generation !== this.generation) this.receipt(data, "stale");
+        else if (this.final && !this.used) this.receipt(data, "ended");
+        else if (data.frame < now && data.late === "drop") this.receipt(data, "dropped");
+        else this.cues.push(data);
       } else if (data === "reset") {
+        this.clearCues("cancelled");
+        ++this.generation;
         // Earlier consumption reports are ordered before this acknowledgement.
         this.head = this.used = 0;
         this.accepted = this.next = 0;
@@ -75,6 +90,43 @@ class StereoQueue extends AudioWorkletProcessor {
     };
   }
 
+  receipt(cue, status) {
+    this.port.postMessage({id:cue.id, status, received:cue.received, applied:cue.applied, played:cue.played});
+  }
+
+  clearCues(status) {
+    for (let i = 0; i < this.cues.length; ++i) this.receipt(this.cues[i], status);
+    this.cues.length = 0;
+  }
+
+  // Cue time advances with source consumption, including across ring wraps.
+  // Keep submission order for overlapping Float32 adds. Clamp only once.
+  mixCues(left, right, first, count) {
+    const start = this.delivered - this.traceBase;
+    let kept = 0;
+    for (let i = 0; i < this.cues.length; ++i) {
+      const cue = this.cues[i];
+      let j = Math.max(0, cue.frame - start);
+      if (j < count) {
+        cue.applied ??= start + j;
+        while (j < count && 2 * cue.played < cue.clip.length) {
+          left[first+j] += cue.clip[2*cue.played];
+          right[first+j] += cue.clip[2*cue.played+1];
+          ++cue.played;
+          ++j;
+        }
+      }
+      if (2 * cue.played === cue.clip.length)
+        this.receipt(cue, cue.applied === cue.frame ? "exact" : "late");
+      else this.cues[kept++] = cue;
+    }
+    this.cues.length = kept;
+    for (let i = first; i < first + count; ++i) {
+      left[i] = Math.max(-1, Math.min(1, left[i]));
+      right[i] = Math.max(-1, Math.min(1, right[i]));
+    }
+  }
+
   report(count, end = -1) {
     this.input.postMessage([count, this.missed, this.gaps, this.resumed,
       this.cancelled, this.openGap, this.longest, this.emptyQuanta, this.partialQuanta,
@@ -109,6 +161,8 @@ class StereoQueue extends AudioWorkletProcessor {
         ++this.next;
       }
     }
+    if (this.cues.length && count) this.mixCues(left, right, first, count);
+    if (this.cues.length && this.final && !this.used) this.clearCues("ended");
     this.delivered += count;
     if (tail) {
       if (count || first) ++this.partialQuanta;

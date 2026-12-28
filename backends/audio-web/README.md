@@ -302,3 +302,58 @@ threads. The application must also cancel outstanding decoder work.
 See [Lockgate's producer comparison](../../examples/lockgate/README.md#isolating-the-pcm-producer)
 for a finite example. Workers can still miss deadlines under contention.
 Control changes sent from a blocked page also arrive late.
+
+### Optional transient lane
+
+For short stereo cues, reserve 1–16 slots with the fourth argument to
+`openWorkerStream`. Zero disables the lane and preserves the existing
+worker path. The caller chooses the destination bus, stereo gains, clip
+data, source-frame target and late policy. This page-side method adds
+PCM in the worklet after the buffered worker mix and before the selected
+destination. It does not revise the worker's spatial sends or effects.
+
+```js
+const owner = await openWorkerStream(context, 3840, effectsBus, 4);
+// Transfer owner.endpoint to the PCM worker as above. After priming:
+const receipt = owner.transient({
+  id: 41, generation: 1, frame: 16037, late: "drop", samples: stereoClip
+});
+if (receipt === "disabled" || receipt === "full") {
+  // Optionally route this command through the buffered producer instead.
+} else if (typeof receipt === "string") {
+  console.warn(receipt);
+} else {
+  console.log(await receipt);
+}
+```
+
+- Supply 1–4,096 interleaved stereo frames at the context sample rate
+  as a Float32Array in [-1,1]. The method copies accepted samples.
+  Pending transfers, scheduled clips, playing clips and undelivered
+  receipts all reserve slots. At most 512 KiB of accepted PCM payload
+  can be outstanding at once. Browser message overhead is additional.
+- Use a fresh, strictly increasing nonnegative safe integer ID for every
+  attempt, including across resets. Old IDs return `duplicate`. Even
+  `full` and `disabled` consume the ID so a cue diverted to a fallback
+  cannot be posted again. Other synchronous refusals are `invalid` and
+  `closed`. Once a promise is returned, do not send a second copy.
+- Generation starts at 1. After a successful producer reset use the next
+  generation and restart the source frame count at zero. Have the worker
+  tell the page when the reset is acknowledged. Messages on the cue and
+  producer ports can arrive in either order. Wrong generations resolve
+  as `stale`. Reset terminates queued and active cues as `cancelled`.
+- Frame numbers are zero-based source positions. Silence inserted by
+  an underrun delays cues with the source. `late: "next"` starts an
+  overdue cue at the next source frame. `"drop"` skips it. The worklet
+  adds overlapping cues in submission order using Float32 accumulation,
+  then clamps each mixed channel to [-1,1] once. Reserve headroom to
+  avoid hard clipping. Downstream gain or mixing can still exceed unity.
+- A receipt reports `received` (source cursor on arrival), `applied`
+  (first mixed source frame or null) and `played` (frames mixed).
+  Completed cues report `exact` or `late`. Other outcomes include
+  `dropped`, `ended` for a truncated or unreachable cue at final drain,
+  and `unconfirmed` with null counters if teardown wins. Silence on
+  an unfinished stream does not finish a cue. Reset or close it explicitly.
+
+For measured behavior and the native comparison, see
+[Lockgate](../../examples/lockgate/README.md#comparing-transient-routes).

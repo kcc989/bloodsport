@@ -93,7 +93,9 @@ export async function selectDevice(context, sink) {
 }
 
 const modules = new WeakMap();
-async function queueNode(context, capacity, traceBlocks) {
+async function queueNode(context, capacity, traceBlocks, transientSlots = 0) {
+  if (!Number.isInteger(transientSlots) || transientSlots < 0 || transientSlots > 16)
+    throw new RangeError("Transient capacity must be 0–16 slots");
   if (!Number.isInteger(traceBlocks) || traceBlocks < 0 || traceBlocks > 4096)
     throw new RangeError("Trace capacity must be 0–4096 blocks");
   if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 1048576)
@@ -111,7 +113,7 @@ async function queueNode(context, capacity, traceBlocks) {
   if (context.state === "closed") throw new Error("Audio context closed");
   return new AudioWorkletNode(context, "bloodsport-stereo-queue", {
     numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
-    processorOptions: { capacity, traceBlocks },
+    processorOptions: { capacity, traceBlocks, transientSlots },
   });
 }
 
@@ -133,8 +135,31 @@ export async function openStream(context, capacity, destination = context.destin
 
 // Transfer only the endpoint to the caller's dedicated worker. The page
 // retains the graph and can tear it down even if the worker is killed.
-export async function openWorkerStream(context, capacity, destination = context.destination) {
-  const node = await queueNode(context, capacity, 0);
+export async function openWorkerStream(context, capacity, destination = context.destination, transientSlots = 0) {
+  const node = await queueNode(context, capacity, 0, transientSlots);
+  const pending = new Map();
+  let lastId = -1;
+  // The page owns cue IDs. Reserve space before copying or posting PCM.
+  function transient({id, generation, frame, late, samples}) {
+    if (closed || context.state === "closed") return "closed";
+    if (!Number.isSafeInteger(id) || id < 0 ||
+        !Number.isSafeInteger(generation) || generation < 1 ||
+        !Number.isSafeInteger(frame) || frame < 0 ||
+        (late !== "drop" && late !== "next") ||
+        !(samples instanceof Float32Array) || !samples.length ||
+        samples.length % 2 || samples.length > 8192 ||
+        !Number.isSafeInteger(frame + samples.length / 2)) return "invalid";
+    if (id <= lastId) return "duplicate";
+    lastId = id;
+    if (!transientSlots) return "disabled";
+    if (pending.size >= transientSlots) return "full";
+    const clip = new Float32Array(samples);
+    for (const value of clip) if (!(Math.abs(value) <= 1)) return "invalid";
+    return new Promise(resolve => {
+      pending.set(id, resolve);
+      node.port.postMessage({id, generation, frame, late, clip}, [clip.buffer]);
+    });
+  }
   const {port1, port2} = new MessageChannel();
   // Cancellation must reach the worker even after the context has stopped.
   const control = new MessageChannel();
@@ -142,6 +167,8 @@ export async function openWorkerStream(context, capacity, destination = context.
   function finish(reason) {
     if (closed) return false;
     closed = true;
+    for (const [id, resolve] of pending) resolve({id, status:"unconfirmed", received:null, applied:null, played:null});
+    pending.clear();
     control.port1.postMessage(reason);
     control.port1.close();
     context.removeEventListener("statechange", onState);
@@ -156,7 +183,11 @@ export async function openWorkerStream(context, capacity, destination = context.
   function onState() { if (context.state === "closed") close(); }
   context.addEventListener("statechange", onState);
   node.onprocessorerror = () => finish("failed");
-  node.port.onmessage = close;
+  node.port.onmessage = ({data}) => {
+    if (data === null) { close(); return; }
+    pending.get(data.id)?.(data);
+    pending.delete(data.id);
+  };
   try {
     node.port.postMessage({producer:port1}, [port1]);
     node.connect(destination);
@@ -166,7 +197,7 @@ export async function openWorkerStream(context, capacity, destination = context.
     close();
     throw error;
   }
-  return Object.freeze({endpoint:Object.freeze({port:port2, control:control.port2, capacity, sampleRate:context.sampleRate}), close});
+  return Object.freeze({endpoint:Object.freeze({port:port2, control:control.port2, capacity, sampleRate:context.sampleRate}), transient, close});
 }
 
 const bound = new WeakSet();

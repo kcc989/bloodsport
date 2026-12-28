@@ -90,11 +90,75 @@ async function workerSeek() {
   }
 }
 
+async function transientLane() {
+  const ctx = new OfflineAudioContext(2, 512, 48000);
+  let rejected = false;
+  try { await openWorkerStream(ctx, 512, ctx.destination, 17); }
+  catch (e) { rejected = e instanceof RangeError; }
+  check(rejected, "slot bound");
+  const owner = await openWorkerStream(ctx, 512, ctx.destination, 4);
+  const stream = bindProducer(owner.endpoint);
+  const cue = (id, generation, frame, samples, late = "next") =>
+    owner.transient({id, generation, frame, samples, late});
+  const pulse = Float32Array.of(1,-1);
+  try {
+    check(cue(0,1,0,new Float32Array(8194)) === "invalid", "clip length bound");
+    check(cue(0,1,0,Float32Array.of(NaN,0)) === "invalid", "invalid clip");
+    const clip = new Float32Array(512).fill(.5);
+    const a = cue(1,1,120,clip);
+    clip.fill(-.125);
+    const b = cue(2,1,120,clip);
+    const c = cue(3,1,122,pulse);
+    check(cue(3,1,122,pulse) === "duplicate", "duplicate admission");
+    // A rejected epoch on the same port fences the earlier scheduled clips.
+    const stale = cue(4,2,0,pulse);
+    check(cue(5,1,0,pulse) === "full" && cue(5,1,0,pulse) === "duplicate", "in-flight bound");
+    check((await stale).status === "stale", "future epoch");
+    check(stream.push(new Float32Array(1024).fill(.75)) && stream.start() &&
+      await stream.sync(), "prime lane");
+    const suspend = ctx.suspend(256 / 48000);
+    const render = ctx.startRendering();
+    await suspend;
+    check(await stream.reset(), "cancel active cues");
+    for (const event of await Promise.all([a,b])) {
+      check(event.status === "cancelled" && event.played === 136 &&
+        event.applied === 120, "split clip cancelled");
+    }
+    check((await c).status === "exact", "overlap");
+    check((await cue(6,1,0,pulse)).status === "stale", "previous epoch");
+    const tail = cue(7,2,254,new Float32Array(8).fill(-1));
+    const future = cue(8,2,300,pulse);
+    const offset = cue(9,2,17,pulse);
+    check((await cue(10,1,0,pulse)).status === "stale", "restart fence");
+    check(stream.push(new Float32Array(512).fill(-.25), true) &&
+      stream.start() && await stream.sync(), "restart lane");
+    await ctx.resume();
+    const output = await render;
+    const partial = await tail;
+    check(partial.status === "ended" && partial.played === 2 &&
+      (await future).played === 0 && (await offset).applied === 17, "finite tail");
+    for (let channel=0; channel<2; ++channel) {
+      const data = output.getChannelData(channel);
+      for (let i=0; i<512; ++i) {
+        let expected = i<120 ? .75 : i<256 ? 1 : i<510 ? -.25 : -1;
+        // .75 + .5 - .125 - 1 = .125. Early clamping would give -.125.
+        if (i===122 && channel===1) expected = .125;
+        if (i===273) expected = channel===0 ? .75 : -1;
+        check(data[i] === expected, "mixed channel "+channel+" frame "+i);
+      }
+    }
+  } finally { owner.close(); stream.close(); }
+}
+
 async function lifecycle() {
   const ctx = new AudioContext({ sampleRate: 48000, sinkId: {type:"none"} });
   try {
     for (const stopContext of [false, true]) {
-      const owner = await openWorkerStream(ctx, 128);
+      const owner = await openWorkerStream(ctx, 128, ctx.destination, stopContext ? 1 : 0);
+      const request = {id:1, generation:1, frame:128, late:"next", samples:Float32Array.of(.25,-.25)};
+      const ticket = owner.transient(request);
+      check(stopContext ? ticket instanceof Promise : ticket==="disabled", "optional lane");
+      check(owner.transient(request)==="duplicate", "one route per ID");
       const stream = bindProducer(owner.endpoint);
       let refused = false;
       try { bindProducer(owner.endpoint); } catch (e) { refused = e instanceof TypeError; }
@@ -107,6 +171,8 @@ async function lifecycle() {
       if (stopContext) await ctx.close();
       else check(owner.close(), "owner close");
       check(!await wait && stream.stats().state === "closed", "cancel pending worker");
+      if (stopContext) check((await ticket).status==="unconfirmed", "teardown receipt");
+      check(owner.transient({...request,id:2})==="closed", "closed lane");
       check(!stream.push(block) && !owner.close() && !stream.close(), "stale worker");
     }
   } finally {
@@ -115,6 +181,7 @@ async function lifecycle() {
 }
 
 export async function testStream() {
+  await transientLane();
   await workerSeek();
   await lifecycle();
   const { overlapMeanUs, spatialMaxError } = await voices();

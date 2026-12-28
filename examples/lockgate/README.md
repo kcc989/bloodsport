@@ -870,6 +870,54 @@ guarantee gapless playback. Use a longer lead for predictable cues.
 For unpredictable cues the application chooses how much backlog and
 lateness to tolerate. These offsets exclude device and speaker latency.
 
+### Comparing transient routes
+
+Run `python3 examples/lockgate/controls.py --lanes --repeat 2` after
+the build. This uses the same live simulation, reference clock and lead
+times as the previous experiment. A three-frame stereo cue is now
+additive on the application master. Position and volume still travel
+to the PCM worker. The page independently requests a transient with
+the same target and late policy. That cue can play even if the worker
+has already committed the spatial mix and drops the spatial update.
+
+In the direct arm, four [transient slots](../../backends/audio-web/README.md#optional-transient-lane)
+let the worklet mix into already buffered audio. In the buffered arm
+the lane is disabled and the application routes synchronous refusal
+to the worker. The worker never repeats an accepted direct cue. The
+monitor checks onset count and position, including inserted silence.
+Native Blood replays each spatial command and then adds each applied
+cue to the result. This fixture places its buffered cues wholly inside
+a block. Direct clips may span render quanta. The first channel
+deliberately reaches unity before addition to exercise saturation.
+
+Linux, Chromium 156 with a silent sink. Four streams per row combine
+two `next` runs and two `drop` runs in alternating route order. Each row
+has 48 cue targets. Source hits count cues at the requested source frame.
+Render hits also require zero accumulated gap delay at that frame.
+Mean and worst excess compare the detected render onset to the caller
+target in ms, excluding dropped cues. The last column totals inserted
+stereo frames.
+
+| Page stalls | Cap | Route | Source hits | Render hits | Drops | Mean ms | Worst ms | Silence |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| None | 40 ms | Buffered | 47 | 34 | 0 | 2.94 | 48.00 | 3,136 |
+| None | 40 ms | Direct | 48 | 33 | 0 | 2.17 | 29.33 | 1,472 |
+| None | 80 ms | Buffered | 24 | 24 | 12 | 5.72 | 17.15 | 0 |
+| None | 80 ms | Direct | 48 | 48 | 0 | 0 | 0 | 0 |
+| 110 ms | 40 ms | Buffered | 32 | 28 | 8 | 10.50 | 77.15 | 1,536 |
+| 110 ms | 40 ms | Direct | 40 | 28 | 4 | 10.68 | 75.81 | 1,472 |
+| 110 ms | 80 ms | Buffered | 16 | 16 | 16 | 27.32 | 117.15 | 0 |
+| 110 ms | 80 ms | Direct | 40 | 40 | 4 | 4.53 | 57.15 | 0 |
+
+All 4,608,000 source frames matched native replay, including 138 clipped
+channel samples. All 340 detected cues matched their predicted onsets
+and 44 were dropped. At 80 ms under stalls, the direct path recovered
+24 render deadlines. At 40 ms it improved source placement but left
+the same render hit count under stalls. A source-relative cue cannot
+recover time lost to underruns, or arrive before the page posts it.
+These shared-host comparisons measure software output, with no physical
+device latency or timing guarantee.
+
 ## What the caller controls
 
 - simulation.blood.in is shared between builds. The only substitution
