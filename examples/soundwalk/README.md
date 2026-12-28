@@ -3,8 +3,12 @@
 Make a portable listening comparison from a local WAV. Blood bakes a
 16 × 12 metre courtyard, routes a moving source and renders the stereo
 mix along each route. The resulting HTML contains all three mixes and
-the overhead map. Open it locally, press play, switch routes without
-restarting and download the active mix as a WAV. No server is needed.
+the overhead map. Press play, switch routes without restarting and
+download the active mix as a WAV. Browsers that restrict local files
+can use the [loopback instructions](#independence-and-checks).
+
+For smaller standalone programs see [the first route](../nav/README.md)
+and [the first mix](../audio/README.md).
 
 ## Build and run
 
@@ -58,7 +62,9 @@ audio. The browser does not need the native library.
 With Playwright and Chromium installed, run
 `python3 examples/soundwalk/check.py` after building. It tests playback,
 switching, seeking, compact layout, exported channel balance and reuse
-of a downloaded WAV as input.
+of a downloaded WAV as input. It verifies that manual stop and natural
+completion close the live context and that replay starts at frame zero
+with a fresh context.
 
 If your browser disallows file URLs, generate into a dedicated folder and
 serve it on loopback. This is also how the Chromium check loads the page.

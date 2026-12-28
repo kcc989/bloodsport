@@ -1,0 +1,34 @@
+namespace nav_demo
+
+/// A four-metre square on the XZ plane. Motion and goals belong to the app.
+priv fn walk() -> bool needs {bloodsport.nav.Detour} {
+    let xyz: Vec<u16> = [0,0,0, 0,0,4, 4,0,4, 4,0,0]
+    let .Some(mesh) = bloodsport.nav.build(xyz,[0,1,2,0,2,3],[1,1]) else {return false}
+    defer {let _ = mesh.close()}
+    let start = bloodsport.nav.Position {x:0.5,y:0.0,z:2.0}
+    let goal = bloodsport.nav.Position {x:3.5,y:0.0,z:2.0}
+    let filter = bloodsport.nav.Filter {}
+    let costs: Vec<f32> = []
+    let corners = Vec.filled(8,start)
+    let .Ready(route) = mesh.try_plan(filter,start,goal,costs) else {return false}
+    // Feed a measured position, then ask for an aim one metre farther on.
+    let pose = bloodsport.nav.Position {x:1.0,y:0.0,z:2.0}
+    let .Found(n) = route.follow([pose],mut corners) else {return false}
+    let .Some(step) = bloodsport.nav.progress(corners[0..n],1.0) else {return false}
+    if step.remaining!=2.5 || step.aim.x!=2.0 || !route.close() {return false}
+
+    // The same mesh can accept a new goal. The retired handle stays invalid.
+    let .Ready(back) = mesh.try_plan(filter,goal,start,costs) else {return false}
+    let inspect: Vec<bloodsport.nav.Position> = []
+    if !(route.follow(inspect,mut corners) is .Closed) {return false}
+    let .Found(count) = back.follow(inspect,mut corners) else {return false}
+    count==2 && corners[1].x==start.x && back.close()
+}
+
+pub fn main() needs {std.sys.Stdio} fails {std.sys.IoError} {
+    provide {bloodsport.nav.Detour} {
+        let ok = walk()
+        assert ok
+        std.sys.Stdio.write_out("Detour round trip verified. Aim X 2.0, remaining 2.5 m.\n")?
+    }
+}
