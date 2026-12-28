@@ -397,6 +397,11 @@ See [backend comparison and report aggregation](PARITY.md) for native/browser sa
 
 ## Drive playable scenarios
 
+Use [live recording](players/README.md#record-live-actions) to drive a trusted
+player one input at a time with `bloodsport record`. Inspect each sample and
+screenshot before deciding the next input, then reuse the exported suite with
+`play`. Run `describe` for registered interactive players.
+
 See the [player guide](players/README.md) for private Linux window input,
 browser screenshots, HTML failure timelines and additional app assertions.
 
