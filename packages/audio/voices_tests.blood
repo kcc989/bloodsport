@@ -57,3 +57,26 @@ test "bounded automation queue reuses consumed slots" {
     assert m.automate(v, 8, 0, 0.0, .Step)
     assert m.mix(8, mut bus) && bus.samples[0] == 0.25
 }
+
+test "routed block preflight, listener rejection and slot reset" {
+    let .Some(m) = mixer(1, 0, 1, clip_bank()) else { assert false; return }
+    let .Some(v) = m.play(0, 0, 1.0) else { assert false; return }
+    assert m.place(v, .Some(Emitter { position: Position { x: 1.0 } }))
+    assert !m.listen(Listener { right: Position {} })
+    assert !m.place(v, .Some(Emitter { reference_distance: 0.0 }))
+    assert m.route(v, 1) && !m.route(v, MAX_BUSES)
+    let buses: Vec<audio.Buffer> = [audio.Buffer.silent(48000, 2), audio.Buffer.silent(44100, 2)]
+    assert !m.mix(0, mut buses[0]) && !m.mix_buses(0, mut buses)
+    assert m.frame() == 0 && buses[0].samples[0] == 0.0 && buses[1].samples[0] == 0.0
+    buses[1].sample_rate = 48000
+    assert m.mix_buses(0, mut buses)
+    assert buses[0].samples[1] == 0.0 && buses[1].samples[1] < -0.17
+    assert !saturate(mut buses[1], 1.0, 2.0)
+    assert saturate(mut buses[1], 16.0, 1.0)
+    assert buses[1].samples[1] >= -1.0 && buses[1].samples[1] < -0.98
+    assert m.stop(v, 2)
+    let .Some(next) = m.play(0, 2, 1.0) else { assert false; return }
+    assert !m.route(v, 0) && !m.place(v, .None) && m.live(next)
+    assert m.mix(2, mut buses[0])
+    assert buses[0].samples[0] == 0.25 && buses[0].samples[1] == -0.125
+}
