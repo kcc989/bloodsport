@@ -195,3 +195,86 @@ other streams and hashes are checked separately by replay.
 Open `timeline.html` for the first failed input and the expected and
 observed contact groups. `comparison.json` retains trace digests, build
 provenance, exact versus accepted status and the selected tolerance.
+
+## Record live actions
+
+Use the web dependencies above and build Relay. Run from a checkout on
+Linux with a new output directory. The player opens one local headless
+Chromium session. You can type the JSON lines individually or pipe them
+from a program that reads each response before choosing the next action.
+
+```sh
+examples/relay/build.sh
+cli=tools/cli/bloodsport
+player=tools/cli/players/relay-live
+"$cli" record --adapter "$player" --suite "$player.json" --output target/trip <<'JSON'
+{"input":"observe"}
+{"input":"route"}
+{"input":"pause"}
+{"op":"get"}
+{"input":"resume"}
+{"input":"key-jump","expect":[{"stream":"mission.jumps","values":[1]}]}
+{"input":"reset"}
+{"op":"finish"}
+JSON
+"$cli" inspect target/trip/trace.json --stream mission.status
+"$cli" replay target/trip/trace.json --adapter "$player"
+"$cli" play --adapter "$player" --suite target/trip/case.json --scenario session
+python3 tools/cli/test_record.py
+```
+
+The first stdout line announces `ready`, protocol `bloodsport.record.1`,
+schema, actions and limit. Keep stderr separate. Each input returns one
+`sample` with observations, checks, state hash, PNG filename and SHA-256.
+`get` reads the latest cached sample, initially null. Use `observe` for a
+fresh frame. Only inputs advance the action index. Finish explicitly or
+close stdin after at least one input. The 64th input ends the session
+automatically. Wait for `finished` and process exit before consuming files.
+
+Relay exposes its own milestones. Space starts the route and pauses at the
+crossing, Resume continues, J or the Jump button delivers the parcel, and
+Reset returns to Ready. A request in the wrong state reports
+`action.accepted=false`. No game state is injected. Compare `mission.tick`
+across pause and resume to verify the simulation stayed still. Replay
+compares the recorded semantic state at these checkpoints. It starts from
+the beginning and does not compare pixels, timing or driver identity.
+
+### Diagnose a failing check
+
+Use a fresh directory and replace the key-jump line with
+`{"input":"jump","expect":[{"stream":"mission.jumps","values":[2]}]}`.
+The real button generates one jump. The failing sample returns immediately,
+so you can inspect it or keep recording before finishing. Expect exit 1,
+`failure.json` and a first-failure link in `timeline.html`. Compare expected
+and actual values in `checks.json`. Use the same two commands above with
+the new directory. Replay should verify the trace and play should fail
+the saved check. Use `--name` to change the default scenario name `session`.
+
+The timeline links to local screenshots. Check their hashes against
+`checks.json`. The Relay trace records Chromium version, requested
+SwiftShader configuration, adapter digest and hashes of runtime files.
+`profile.json` separates action-to-observation time from screenshot time.
+These durations include host waits and cannot establish GPU throughput.
+Review captures before sharing. Invalid requests and player errors abort
+the session and can leave partial output. Discard incomplete directories.
+
+### Register another application
+
+1. Write a sibling suite like [relay-live.json](relay-live.json). Give it
+   a unique application name and a typed `trace_schema`. Map each named
+   input in `record_actions` to one or more checks without ticks. The
+   controller assigns ticks and appends optional per-input checks. Allow
+   up to 64 actions, 64 checks per input and 64 KiB per request.
+2. Pass your trusted executable explicitly. The CLI launches it with
+   `--interactive`. Flush the initial hash and then consume one canonical
+   JSON string per line until EOF. For each command, save a numbered PNG
+   under `BLOODSPORT_PLAY_FRAMES` before flushing the standard adapter
+   checkpoint, snapshot and streams as one line. Each response has a
+   45 second deadline and 256 KiB limit. Each PNG must stay unchanged,
+   at most 8 MiB and 16,777,216 pixels. The controller uses Pillow.
+3. Keep the batch path for play and replay. Use the same observation
+   function for both paths, as in [relay-live](relay-live) and
+   [browser.py](browser.py). Wait for application-defined stable states
+   before sampling. Scripts can discover bundled registrations via
+   `describe` under `record_players`. External projects pass their own
+   paths directly. Recording is a local CLI operation outside read-only MCP.

@@ -1,0 +1,149 @@
+"""A local JSON-lines controller for an explicitly selected interactive player."""
+import hashlib
+from io import BytesIO
+import json
+import os
+import select
+import subprocess
+import sys
+import time
+
+import adapters
+import scenarios
+import timeline
+
+
+def send(**data):
+    print(adapters.canonical(data), flush=True)
+
+
+def receive(proc):
+    deadline = time.monotonic() + 45
+    line = bytearray()
+    while len(line) < 262144:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([proc.stdout], [], [], remaining)[0]:
+            raise ValueError("player response timed out")
+        chunk = os.read(proc.stdout.fileno(), 262144 - len(line))
+        if not chunk:
+            break
+        line.extend(chunk)
+        if b"\n" in chunk:
+            if line.count(b"\n") == 1 and line.endswith(b"\n"):
+                return bytes(line)
+            break
+    raise ValueError("expected one player response up to 256 KiB")
+
+
+def frame_hash(image):
+    from PIL import Image
+    if image.is_symlink() or not image.is_file() or image.stat().st_size > 8 * 1024 * 1024:
+        raise ValueError("expected one bounded screenshot per action")
+    data = image.read_bytes()
+    with Image.open(BytesIO(data), formats=["PNG"]) as shot:
+        if shot.width * shot.height > 16777216:
+            raise ValueError("oversized PNG")
+        shot.verify()
+    return hashlib.sha256(data).hexdigest()
+
+
+def capture(proc, app, schema, actions, folder):
+    frames = {}
+    wire = receive(proc)
+    if not adapters.valid_hash(json.loads(wire)):
+        raise ValueError("invalid player handshake")
+    inputs, expected = [], []
+    trace = last = None
+    send(event="ready", protocol="bloodsport.record.1", actions=list(actions), limit=64, schema=schema["id"])
+    while len(inputs) < 64:
+        line = sys.stdin.buffer.readline(65537)
+        if not line:
+            break
+        if len(line) > 65536:
+            raise ValueError("request exceeds 64 KiB")
+        request = json.loads(line)
+        if request == {"op": "finish"}:
+            break
+        if request == {"op": "get"}:
+            send(event="latest", sample=last)
+            continue
+        if (type(request) is not dict or set(request) - {"expect"} != {"input"}
+                or type(request["input"]) is not str or request["input"] not in actions
+                or type(request.get("expect", [])) is not list):
+            raise ValueError("expected a registered input, get or finish")
+        action = request["input"]
+        i = len(inputs)
+        inputs.append(action)
+        rules = actions[action] + request.get("expect", [])
+        if len(rules) > 64:
+            raise ValueError("expected up to 64 checks per input")
+        for rule in rules:
+            if type(rule) is not dict or "tick" in rule:
+                raise ValueError("session assigns assertion ticks")
+            scenarios.validate_assertion(dict(rule, tick=i), {"inputs": inputs}, schema)
+            expected.append(dict(rule, tick=i))
+        proc.stdin.write(adapters.canonical(action).encode() + b"\n")
+        proc.stdin.flush()
+        wire += receive(proc)
+        trace = adapters.read_trace(BytesIO(wire), app, inputs, 0, None, None, None, schema)
+        sample = trace["ticks"][-1]
+        image = folder / f"{i:04d}.png"
+        frames[image] = frame_hash(image)
+        checks = scenarios.evaluate(dict(inputs=inputs, expect=expected[-len(rules):]), schema, trace)
+        last = dict(tick=i, action=action, observations=sample["streams"], checks=checks,
+                    state_hash=sample["state_hash"], frame=image.name,
+                    frame_sha256=frames[image])
+        send(event="sample", sample=last)
+    if trace is None:
+        raise ValueError("session ended without inputs")
+    return trace, dict(inputs=inputs, expect=expected), frames
+
+
+def run(args, reserved):
+    config = json.loads(args.suite.read_bytes())
+    app, schema, actions = config["name"], config["trace_schema"], config["record_actions"]
+    scenarios.validate_schema(schema)
+    if (not isinstance(app, str) or app in reserved or not app or not args.name.strip()
+            or type(actions) is not dict or not 1 <= len(actions) <= 64):
+        raise ValueError("expected application and registered actions")
+    for name, rules in actions.items():
+        if (not name or len(name) > 64 or type(rules) is not list or not 1 <= len(rules) <= 64):
+            raise ValueError("register 1..64 expectations per named action")
+        for rule in rules:
+            if type(rule) is not dict or "tick" in rule:
+                raise ValueError("session assigns assertion ticks")
+            scenarios.validate_assertion(dict(rule, tick=0), {"inputs": [name]}, schema)
+    binary = args.adapter.resolve(strict=True)
+    identity = hashlib.sha256(binary.read_bytes()).hexdigest()
+    args.output.mkdir(parents=True)
+    env = dict(os.environ, BLOODSPORT_PLAY_FRAMES=str(args.output.resolve()))
+    with subprocess.Popen([binary, "--interactive"], env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        try:
+            trace, case, frames = capture(proc, app, schema, actions, args.output)
+        finally:
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        if proc.returncode or proc.stdout.read(1):
+            raise ValueError("player did not finish cleanly")
+    if hashlib.sha256(binary.read_bytes()).hexdigest() != identity:
+        raise ValueError("player changed during recording")
+    for image, digest in frames.items():
+        if frame_hash(image) != digest:
+            raise ValueError("player changed a recorded frame")
+    trace.update(adapter_sha256=identity, scenario=args.name)
+    suite = dict(name=app, trace_schema=schema, scenarios={args.name: case})
+    checks = scenarios.evaluate(case, schema, trace)
+    timeline.write(args.output, trace, suite, checks)
+    failed = [check for check in checks if not check["pass"]]
+    if failed:
+        row = failed[0]
+        error = f"{args.name}: {row['stream']} mismatch at tick {row['tick']}"
+        details = dict(scenario=args.name, error=error, adapter_sha256=identity)
+        (args.output / "failure.json").write_text(adapters.canonical(details) + "\n")
+    send(event="finished", inputs=len(case["inputs"]), assertions=len(checks), failures=len(failed))
+    return int(bool(failed))
