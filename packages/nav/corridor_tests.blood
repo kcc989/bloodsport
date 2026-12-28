@@ -105,3 +105,23 @@ test "speed limits bound reversals, overspeed recovery and discrete braking" {
     limits.acceleration= -1.0
     assert limits.advance(0.0,1.0,0.25) is .None
 }
+
+test "fixed tick rest legs reject impossible speed or acceleration budgets" {
+    let l=SpeedLimits {speed:2.0,acceleration:4.0}
+    let leg=l.rest_leg(-1.0,0.125,4).get()?
+    let sum=0.0f32
+    let last=0.0f32
+    for i in 0u32..8 {
+        let v=leg.velocity(i).get()?
+        assert (v-last).abs()<=0.5 && v.abs()<=2.0
+        sum+=v*0.125
+        last=v
+    }
+    assert sum == -1.0 && last==0.0 && leg.velocity(8) is .None
+    assert l.rest_leg(1.1,0.125,4) is .None && l.rest_leg(1.0,0.125,0) is .None
+    l.speed=3.0
+    assert l.rest_leg(1.1,0.125,4) is .None
+    l.acceleration=8.0
+    l.speed=1.0
+    assert l.rest_leg(1.0,0.125,4) is .None
+}

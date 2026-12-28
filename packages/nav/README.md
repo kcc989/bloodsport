@@ -591,3 +591,19 @@ This estimate excludes reaction delay, contacts and external forces.
 [Lockgate braking](../../examples/lockgate/README.md#braking-and-recovery)
 compares forecasts to measured Rapier motion. The application owns the
 speed target, cancellation, retreat and subsequent replan.
+
+### Scheduled moves between stops
+
+Use `limits.rest_leg(distance,dt,ramp)` to request a signed displacement
+over exactly `2*ramp` fixed ticks. This optional scalar helper assumes
+initial rest. Apply `leg.velocity(tick)` before each step starting at tick
+zero. The speed weights rise from 1 through ramp then fall from ramp−1 to
+zero. Their sum is ramp². An infeasible peak speed or acceleration,
+invalid input or unrepresentable nonzero increment returns None. Velocity
+returns None outside the leg. Both operations use constant time and space.
+
+Treat dimensions as f32 values, allow rounding tolerance and check measured
+poses. For a vector speed limit use the signed velocity along a unit direction.
+The [obstructed retreat](../../examples/lockgate/README.md#obstructed-retreat)
+uses one axis at a time. The caller checks the path, chooses alternatives
+and decides how to respond when none is available.
