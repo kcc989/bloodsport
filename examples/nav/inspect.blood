@@ -1,0 +1,49 @@
+namespace nav_demo
+
+/// The sample app owns the handle, actor buffer and line list. Commands
+/// 0 initialize, 1 advance, 2 place barrier, 3 remove barrier, 4 close.
+@export("bs_inspect")
+pub fn inspect_step(command: u32, blocked: u32, mut handle: [bloodsport.nav.Mesh], mut actors: [bloodsport.nav.Motion], mut lines: [bloodsport.nav.DebugLine]) -> i32 needs { bloodsport.nav.Detour } {
+    if handle.len() != 1 || actors.len() != 16 || command > 4 { return -1 }
+    if command == 4 { return if handle[0].close() { 0 } else { -4 } }
+    let scene = intersection()
+    if command == 0 {
+        if handle[0].tiles() != 0 { return -1 }
+        let floor: Vec<f32> = [-16.0,0.0,-16.0, -16.0,0.0,16.0, 16.0,0.0,16.0, 16.0,0.0,-16.0]
+        let links: Vec<bloodsport.nav.Link> = []
+        let .Some(mesh) = bloodsport.nav.bake(bloodsport.nav.Bake {},floor,[0,1,2,0,2,3],links) else { return -3 }
+        handle[0] = mesh
+        for i in 0..16 { actors[i] = scene.actors[i] }
+        return 0
+    }
+    if command == 2 || command == 3 {
+        let box = bloodsport.nav.Blocker {
+            low: bloodsport.nav.Position { x:-0.85,y:-1.0,z:-0.85 }
+            high: bloodsport.nav.Position { x:0.85,y:1.0,z:0.85 }
+        }
+        let empty: Vec<bloodsport.nav.Blocker> = []
+        let next = if command == 2 { handle[0].obstacles([box]) } else { handle[0].obstacles(empty) }
+        let .Some(mesh) = next else { return -3 }
+        handle[0] = mesh
+        return 0
+    }
+    let filter = bloodsport.nav.Filter { radius:1.0 }
+    let .Found(used) = handle[0].debug(filter,mut lines) else { return -2 }
+    let point = bloodsport.nav.Position { x:0.0,y:0.125,z:0.0 }
+    let path = Vec.filled(16,point)
+    let capacity = lines.len()
+    for i in 0..16 {
+        scene.actors[i] = actors[i]
+        let p = actors[i].position
+        let q = scene.goals[i]
+        let a = bloodsport.nav.Position { x:p.x,y:0.125,z:p.z }
+        let b = bloodsport.nav.Position { x:q.x,y:0.125,z:q.z }
+        let .Found(n) = handle[0].route(filter,a,b,mut path) else { return -3 }
+        let .Found(written) = bloodsport.nav.debug_route(path[0..n],i.to_u32(),mut lines[used..capacity]) else { return -2 }
+        used += written
+        if n > 2 { scene.targets[i] = bloodsport.nav.Point { x:path[1].x,z:path[1].z } }
+    }
+    let .Some(_) = advance(mut scene,blocked != 0,true) else { return -3 }
+    for i in 0..16 { actors[i] = scene.actors[i] }
+    used.to_i32()
+}

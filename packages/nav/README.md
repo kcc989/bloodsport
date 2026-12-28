@@ -213,3 +213,38 @@ All sixteen discs were within 2.5 units of the junction simultaneously and
 all arrived within 0.15 units. Minimum sampled pair gap was 0.001 and the
 minimum obstacle gap was 0.118. Contact projection cannot guarantee
 continuous separation between steps.
+
+### Drawing live routes
+
+On Linux, pass a caller-owned slice of DebugLine to `mesh.debug(filter,
+mut lines)`. A successful Found count includes all ground polygon edges
+accepted by the flag masks. Radius has no effect. Kind 0 marks a wall
+and kind 1 a traversable portal. Tag is the originating polygon area.
+The adapter calls Detour 1.6.0 getPolyWallSegments from
+Detour/Source/DetourNavMeshQuery.cpp to split edges at tile boundaries.
+Each side of a portal emits its own segment. Off-mesh connections are
+excluded from this ground overlay. Use marked routes for link IDs.
+
+Each record occupies 32 bytes in C layout, two XYZ float positions followed
+by unsigned 32-bit kind and tag. The adapter counts and fills under one
+generation lock with bounded stack storage. It returns BufferTooSmall
+before writing if capacity is insufficient. Reuse the list until the
+mesh or masks change. Pass the remaining slice to `debug_route` with
+a position slice and a caller-selected ID to write kind 2 segments.
+Neither helper allocates a result buffer or requires a renderer.
+
+Run `examples/nav/view.sh` with the native prerequisites and SDL2
+development headers. Space pauses, N advances one paused step, Tab
+selects an actor, P hides portals and Escape exits. The example redraws
+routes for the pre-integration positions on each step. It replaces the
+mesh twice and highlights the current actor in yellow. The 16-disc
+application owns the simulation and retains all state across calls.
+The standalone SDL consumer needs no Detour headers.
+
+For headless verification run
+`SDL_VIDEODRIVER=dummy examples/nav/view.sh --check`. This checks a
+pixel at the barrier center before and after removal, stale disposal,
+and detour activity. One Linux release run peaked at 280 of 1,024 lines,
+with extra turns on all 100 blocked frames. The 480 Blood steps averaged
+89 µs including edge extraction, 16 routes, steering and contact response.
+Rendering and topology changes are outside the timer.
