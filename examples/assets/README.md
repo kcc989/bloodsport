@@ -67,3 +67,52 @@ lists [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 The test checks the three displaced positions in the original JSON and
 binary, generates GLBs with each index width and rejects fifteen malformed
 patches. All conversions stay in the temporary directory.
+
+## Animated import matrix
+
+Run `examples/assets/rigs.sh` for the native checks. Add `--web` to compare
+native positions and normals with the two [WebGPU compute paths](../skin/parity.wgsl).
+This option uses the Chromium and Python setup from the [skin example](../skin/README.md).
+The test checks sample hashes before parsing and deletes temporary pose records
+on exit. The browser receives only records and shader code through intercepted
+routes. It does not render any sample artwork. Use the same offline cache
+directory as the static checks.
+
+| Pinned GLB | Selected nodes | Mesh vertices | Nodes / joints per selected skin | Checked motion |
+| --- | --- | ---: | ---: | --- |
+| CesiumMan | 2 | 3,273 | 22 / 19 | Clip 0, right leg IK, retarget source |
+| RiggedFigure | 1 | 370 | 22 / 19 | Clip 0, right leg IK, retarget destination |
+| Fox | 1 | 1,728 | 26 / 24 | Survey, Walk, Run, left leg IK, generated normals |
+| RecursiveSkeletons | 10 and 923 | 40 each | 924 / 10 | 840 tracks, first and last of 84 skins |
+
+[Native code](rigs/main.blood) uses eight explicit phases per case. It
+checks for actual vertex motion and zero heap allocations during sampling,
+retargeting and solves. Loading and preparing comparison records allocate.
+The biped transfer uses separate unanimated rest loads, 19 explicit node
+correspondences, verified matrix-root axes and a synchronized crossfade.
+The IK check reconstructs a sampled ankle from measured link lengths and
+a supplied pole. It checks reach, without replacing the clip's joint pose.
+This tests pose arithmetic, without establishing visual quality or automatic
+retargeting. The recursive file exercises a large hierarchy with small
+meshes. It does not exercise simultaneous drawing of all 84 skins.
+
+For both 48- and 64-byte palette strides, Chromium 156 SwiftShader matched
+native positions exactly across the eight cases. The largest normal error
+was 2.3842e-7. The component threshold is 1e-5. This is software compute
+evidence. No hardware performance measurement is included.
+
+All four files come from the same pinned Khronos collection
+([hashes](rigs/samples.sha256)). Attribution follows the linked sample
+READMEs. All pose and palette conversions are local test data.
+
+* [CesiumMan](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/CesiumMan)
+  and [RiggedFigure](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/RiggedFigure)
+  © 2017 Cesium, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+  The Cesium logo retains the sample's trademark terms.
+* [Fox](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/Fox)
+  model by PixelMannen (2014, CC0), rig and animation by tomkranis
+  (2014, CC BY 4.0), glTF conversion by AsoboStudio and scurest
+  (2017, CC BY 4.0).
+* [RecursiveSkeletons](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/RecursiveSkeletons)
+  © 2021 SharpGLTF, Vicente Penades, CC BY 4.0. Its legal metadata also
+  credits Cesium (2017, CC BY 4.0).
