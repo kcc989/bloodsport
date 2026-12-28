@@ -13,7 +13,7 @@ python3 scripts/sdk.py "$project/kit.tar.gz" --audit "$project/sdk" "${args[@]}"
 demo=examples/rig-view
 out=target/rig-view
 mkdir -p "$project/$demo" "$project/$out/web"
-cp "$demo"/*.{blood,c,h} "$demo"/{app.js,index.html,compact.js,compact.html,dense.js,check_compact.py,check_dense.py,lamp_reference.py,check_spot.py,check_many.py,knight.py,native.sh,check_web.py} "$project/$demo/"
+cp "$demo"/*.{blood,c,h} "$demo"/{app.js,index.html,compact.js,compact.html,dense.js,check_compact.py,check_dense.py,lamp_reference.py,check_spot.py,check_many.py,check_full.py,knight.py,native.sh,check_web.py} "$project/$demo/"
 if [[ -f target/Knight.glb ]]; then cp target/Knight.glb "$project/target/"; fi
 cd "$project"
 python3 - <<'PY'
@@ -34,11 +34,15 @@ cp "$demo"/{index.html,app.js,compact.html,compact.js,dense.js} backends/gfx-web
 mode=morph
 if [[ ${1:-} == --frames ]]; then mode=frames; export RIG_FRAMES=1; fi
 if [[ ${1:-} == --paint ]]; then mode=paint; export RIG_PAINT=1; fi
-if [[ ${1:-} == --many ]]; then
+if [[ ${1:-} == --many || ${1:-} == --full ]]; then
   python3 "$demo/knight.py" --paint
   mkdir -p "$out/many"
   RIG_PAINT=1 RIG_LOW=1 "$demo/native.sh" --many | tee "$out/many/native.txt"
   python3 -u "$demo/check_many.py"
+  if [[ ${1:-} == --full ]]; then
+    RIG_PAINT=1 RIG_LOW=1 RIG_FULL=1 "$demo/native.sh" --full | tee "$out/many/full.txt"
+    python3 -u "$demo/check_full.py"
+  fi
   mkdir -p "$root/$out"
   cp -R "$out/many" "$root/$out/"
   exit

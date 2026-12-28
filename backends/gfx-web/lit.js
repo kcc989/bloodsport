@@ -54,6 +54,13 @@ export function checkSurfaceLimits(limits) {
   }
 }
 
+export function checkFullLimits(limits) {
+  checkSurfaceLimits(limits);
+  for (const [name,need] of Object.entries({maxBindingsPerBindGroup:14,
+      maxUniformBuffersPerShaderStage:2,maxUniformBufferBindingSize:11520,maxBufferSize:11520}))
+    if (!(limits[name]>=need)) throw RangeError("gfx full lights requires "+name+" >= "+need+", got "+limits[name]);
+}
+
 function validateLights(header,base,count) {
   for (let i=0;i<count;i++) {
     const q=Array.from({length:12},(_,j)=>header.getFloat32(base+i*48+j*4,true));
@@ -66,7 +73,7 @@ function validateLights(header,base,count) {
 }
 
 export async function litTarget(canvas, device, code, indices, stride, capacity, casterCount, receivers,
-    {bind = null, normal = null, metallicRoughness = null, emissive = null, joints = 0, morph = null, shadowSize = 1024, spotShadow = false, cache = null, revision = "default",
+    {bind = null, normal = null, metallicRoughness = null, emissive = null, joints = 0, morph = null, shadowSize = 1024, spotShadow = false, fullLights = false, cache = null, revision = "default",
      atlas = {width: 1, height: 1, rgba: new Uint8Array([255,255,255,255])},
      frames = false, smooth = false, filter = "nearest", address = "clamp-to-edge", cull = "none",
      blend = "over", overlay = false,
@@ -87,6 +94,8 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       !indices.subarray(casterCount).every(i => i >= stride && i < stride + receivers) ||
       16 * (stride * capacity * (frames ? 3 : smooth ? 2 : 1) + receivers) > max || indices.byteLength > device.limits.maxBufferSize)
     throw RangeError("Invalid draw ranges");
+  if (typeof fullLights!=="boolean" || (fullLights && !normal)) throw RangeError("Full lights require material maps");
+  if (fullLights) checkFullLimits(device.limits);
   if (typeof spotShadow!=="boolean" || (spotShadow && (!normal || 2*shadowSize>device.limits.maxTextureDimension2D)))
     throw RangeError("Invalid spot atlas");
   if (![256, 512, 1024, 2048].includes(shadowSize) ||
@@ -157,7 +166,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
   if (error) throw Error(error.message);
   const pipeline = (name, depth) => device.createRenderPipelineAsync({
     layout: "auto", primitive: {cullMode: cull}, vertex: {module, entryPoint: name},
-    fragment: depth ? undefined : {module, entryPoint: normal ? "paint" : "shade", targets: [{format}]},
+    fragment: depth ? undefined : {module, entryPoint: fullLights ? "paint_full" : normal ? "paint" : "shade", targets: [{format}]},
     depthStencil: {format: "depth32float", depthWriteEnabled: true, depthCompare: "less"},
   });
   const [sun, color] = await Promise.all([pipeline("caster", true), pipeline("surface", false)]);
@@ -199,6 +208,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       mr:upload(metallicRoughness,"rgba8unorm"), glow:upload(emissive,"rgba8unorm-srgb")};
   });
   const {index, rows, colorMap} = lease;
+  const additional=fullLights ? buffer(11520,GPUBufferUsage.UNIFORM) : null;
   const view = buffer(3232, GPUBufferUsage.UNIFORM);
   const particles = smooth ? device.createBindGroup({layout: translucent.getBindGroupLayout(0),
     entries: [{binding:0, resource:{buffer:view}}]}) : null;
@@ -224,7 +234,8 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
     entries: [...entries, {binding: 2, resource: lightView}, {binding: 6, resource: colorMap.createView()},
       {binding:7, resource:sampler}, ...(normal ? [
         {binding:10,resource:lease.detail.createView()}, {binding:11,resource:lease.mr.createView()},
-        {binding:12,resource:lease.glow.createView()}] : [])]});
+        {binding:12,resource:lease.glow.createView()}] : []),
+      ...(additional ? [{binding:13,resource:{buffer:additional}}] : [])]});
   function render(encoder,shadows,{n,ends,lod,strips,placed,sky,spot}) {
     const pass = encoder.beginRenderPass({
       colorAttachments: shadows ? [] : [{view: context.getCurrentTexture().createView(),
@@ -292,18 +303,26 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
         }
       }
       const ends=[];
-      let spot=false;
+      let spot=false,extra=0;
       let sky=[0.05,0.085,0.15,1];
       if (normal) {
         const mode=header.getFloat32(92,true);
         const groups=mode===9 || mode===10 || mode===11 || mode===12;
-        spot=mode===7 || mode===8 || mode===11 || mode===12;
-        const air=mode===4 || mode===6 || mode===8 || mode===10 || mode===12;
-        const lamps=mode===5 || mode===6 || groups || spot;
+        const full=mode===13 || mode===14 || mode===15 || mode===16;
+        spot=mode===7 || mode===8 || mode===11 || mode===12 || mode===15 || mode===16;
+        const air=mode===4 || mode===6 || mode===8 || mode===10 || mode===12 || mode===14 || mode===16;
+        const lamps=mode===5 || mode===6 || groups || full || spot;
         if (lamps) {
           if (constants.length<592) throw RangeError("Invalid lamp size");
-          const count=header.getFloat32(136,true);
-          if (!Number.isInteger(count) || count<0 || count>16 || constants.length!==(groups?2944:spot?1376:592+48*count))
+          let count=header.getFloat32(136,true);
+          if (!Number.isInteger(count) || count<0 || count>(full?256:16)) throw RangeError("Invalid lamp count");
+          if (full) {
+            if (!additional) throw RangeError("Full lights disabled");
+            extra=48*Math.max(0,count-16);
+            count=Math.min(16,count);
+            if (constants.length!==1376+extra) throw RangeError("Invalid full light size");
+            validateLights(header,1376,extra/48);
+          } else if (constants.length!==(groups?2944:spot?1376:592+48*count))
             throw RangeError("Invalid lamp count");
           const slot=header.getFloat32(140,true);
           if (spot) {
@@ -384,7 +403,12 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
         depth=next;
       }
       retained=null;
-      device.queue.writeBuffer(view, 0, constants);
+      if (extra) {
+        device.queue.writeBuffer(view,0,constants.subarray(0,1376));
+        device.queue.writeBuffer(additional,0,constants.subarray(1376));
+      } else {
+        device.queue.writeBuffer(view, 0, constants);
+      }
       // CPU frame stream = active LitVertex rows, receiver rows, then
       // normal/padding and tangent/handedness float4 pairs. The shader
       // addresses these pairs relative to the end of the capacity buffer.
@@ -458,7 +482,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       depth?.destroy();
       lease.release();
       if (!cache) pool.evict(revision);
-      for (const resource of [coefficients, palette, shadow, positions, view]) resource?.destroy();
+      for (const resource of [coefficients, palette, shadow, positions, view, additional]) resource?.destroy();
     },
   };
 }

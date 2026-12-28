@@ -35,7 +35,7 @@ fn actor_vertex(i:u32,k:u32,actorIndex:u32) -> Vertex {
     return vertices[k * view.draw.x + i];
 }
 fn has_spot()->bool {
-    return view.focus.w==7. || view.focus.w==8. || view.focus.w>=11.;
+    return view.focus.w==7. || view.focus.w==8. || view.focus.w==11. || view.focus.w==12. || view.focus.w>=15.;
 }
 // Physical cone angle and outgoing axis follow the pointFlux packet.
 fn spot_clip(p:vec3f)->vec4f {
@@ -370,7 +370,18 @@ fn material_direct(base:vec3f,n:vec3f,l:vec3f,eye:vec3f,metal:f32,rough:f32,band
     return reflectance(base,n,l,eye,metal,rough);
 }
 
-@fragment fn paint(in: Surface) -> @location(0) vec4f {
+struct PaintState {
+    base:vec3f, n:vec3f, eye:vec3f,
+    metal:f32, rough:f32, bands:f32, radiance:vec3f, spot:f32,
+}
+fn incident(s:PaintState,world:vec3f,lamp:Strip,mask:f32)->vec3f {
+    let to=lamp.a.xyz-world;
+    let d2=dot(to,to);
+    if (d2<=1.e-12 || dot(to,s.n)<=0.) { return vec3f(0); }
+    let dir=to*inverseSqrt(d2);
+    return material_direct(s.base,s.n,dir,s.eye,s.metal,s.rough,s.bands)*point_flux(lamp,-dir,d2)*mask;
+}
+fn paint_base(in:Surface)->PaintState {
     let l=normalize(view.sun.xyz);
     var n=normalize(cross(dpdy(in.world),dpdx(in.world)));
     if (dot(in.normal,in.normal)>1e-5) { n=normalize(in.normal); }
@@ -407,16 +418,16 @@ fn material_direct(base:vec3f,n:vec3f,l:vec3f,eye:vec3f,metal:f32,rough:f32,band
     }
     let eye=normalize(view.eye.xyz-in.world);
     let direct=material_direct(base,n,l,eye,metal,rough,bands);
-    var radiance=direct*visibilityFactor*view.directional.rgb+view.radiance*base+emission;
+    let radiance=direct*visibilityFactor*view.directional.rgb+view.radiance*base+emission;
     var spot=1.;
-    if (has_spot()) {
-        spot=spot_visibility(in.world);
-        if (view.strips[25].a.w==1.) { return vec4f(vec3f(spot),1); }
-    }
+    if (has_spot()) { spot=spot_visibility(in.world); }
+    var state=PaintState(base,n,eye,metal,rough,bands,radiance,spot);
     if (view.focus.w>=5.) {
         var start=9u;
         var lampCount=u32(view.point.z);
-        if (view.focus.w>=9.) {
+        if (view.focus.w>=13.) {
+            lampCount=min(lampCount,16u);
+        } else if (view.focus.w>=9.) {
             let lists=vec4u(view.strips[25].b);
             let bit=1u<<in.slot;
             if ((lists.x&bit)!=0u) { start=26u; lampCount=lists.y; }
@@ -424,15 +435,16 @@ fn material_direct(base:vec3f,n:vec3f,l:vec3f,eye:vec3f,metal:f32,rough:f32,band
         }
         for (var i=0u;i<lampCount;i++) {
             let lamp=view.strips[start+i];
-            let to=lamp.a.xyz-in.world;
-            let d2=dot(to,to);
-            if (d2<=1.e-12 || dot(to,n)<=0.) { continue; }
-            let dir=to*inverseSqrt(d2);
-            let flux=point_flux(lamp,-dir,d2)*select(1.,spot,i==u32(view.point.w));
-            radiance+=material_direct(base,n,dir,eye,metal,rough,bands)*flux;
+            state.radiance+=incident(state,in.world,lamp,select(1.,spot,i==u32(view.point.w)));
         }
     }
-    if (view.focus.w==4. || view.focus.w==6. || view.focus.w==8. || view.focus.w==10. || view.focus.w==12.) {
+    return state;
+}
+
+fn paint_output(in:Surface,state:PaintState)->vec4f {
+    if (has_spot() && view.strips[25].a.w==1.) { return vec4f(vec3f(state.spot),1); }
+    let radiance=state.radiance;
+    if (view.focus.w>=4. && (u32(view.focus.w)&1u)==0u) {
         let fog=view.strips[8];
         let alpha=height_opacity(in.world,fog.a,fog.b.w);
         let scene=mix(radiance,fog.b.rgb,alpha);
@@ -444,4 +456,21 @@ fn material_direct(base:vec3f,n:vec3f,l:vec3f,eye:vec3f,metal:f32,rough:f32,band
     let haze=vec3f(0.003936,0.007851,0.019607);
     let rgb=mix(x/(1.+x),haze,smoothstep(2.,6.3,length(in.world.xz)));
     return vec4f(encode_color(rgb),1);
+}
+
+@fragment fn paint(in:Surface)->@location(0) vec4f {
+    return paint_output(in,paint_base(in));
+}
+
+// Only this entry point statically uses binding 13. The initial 16 rows
+// include the optional shadowed cone, promoted to the first row by Blood.
+@group(0) @binding(13) var<uniform> additional:array<Strip,240>;
+@fragment fn paint_full(in:Surface)->@location(0) vec4f {
+    var state=paint_base(in);
+    if (view.focus.w>=13.) {
+        for (var i=16u;i<u32(view.point.z);i++) {
+            state.radiance+=incident(state,in.world,additional[i-16u],1.);
+        }
+    }
+    return paint_output(in,state);
 }

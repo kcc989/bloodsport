@@ -96,8 +96,8 @@ halved it in the second. A single highlight in pose A still got worse.
 The ranking bounds incoming illumination and cannot predict the
 view-dependent specular response. If missing an individual glint or
 preserving exact light continuity is unacceptable, evaluate all relevant
-sources. The wider reference is a diagnostic and the production lit
-adapter remains limited to 16 sources per fragment.
+sources. The [optional full path](FULL.md) evaluates up to 256 local lights.
+The default and grouped paths retain their 16-source per-fragment limit.
 
 ## Cost
 

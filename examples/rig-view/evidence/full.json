@@ -1,0 +1,91 @@
+{
+  "64": {
+    "transfer": 5720,
+    "native_cpu_us": [
+      2.81769,
+      4.8567,
+      1.77671,
+      1.93725
+    ],
+    "native_ms": [
+      449.69817,
+      336.831827,
+      310.187556,
+      291.269657
+    ],
+    "captures": {
+      "0": {
+        "native_peak": 0,
+        "reference_peak": 0,
+        "reference_mae": 0.0
+      },
+      "1": {
+        "native_peak": 0,
+        "reference_peak": 0,
+        "reference_mae": 0.0
+      },
+      "2": {
+        "native_peak": 0
+      },
+      "4": {
+        "native_peak": 0
+      },
+      "3": {
+        "native_peak": 0
+      }
+    },
+    "shared16_ms": {
+      "native_queue_ms": 230.049,
+      "browser_median_ms": 292.1
+    },
+    "browser_ms": [
+      874.5,
+      584.2,
+      731.7,
+      577.4
+    ]
+  },
+  "256": {
+    "transfer": 14936,
+    "native_cpu_us": [
+      15.12541,
+      5.08549,
+      10.37313,
+      7.35108
+    ],
+    "native_ms": [
+      1177.611342,
+      1542.696057,
+      1307.562109,
+      1500.313146
+    ],
+    "captures": {
+      "0": {
+        "native_peak": 0,
+        "reference_peak": 0,
+        "reference_mae": 0.0
+      },
+      "1": {
+        "native_peak": 0,
+        "reference_peak": 0,
+        "reference_mae": 0.0
+      }
+    },
+    "shared16_ms": {
+      "native_queue_ms": 290.991,
+      "browser_median_ms": 285.05
+    },
+    "browser_ms": [
+      2480.8,
+      2105,
+      1597.3,
+      2425.2
+    ]
+  },
+  "chromium": "156.0.8078.79",
+  "closed": {
+    "buffers": 0,
+    "textures": 0,
+    "devices": 0
+  }
+}

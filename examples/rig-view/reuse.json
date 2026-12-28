@@ -139,6 +139,12 @@
     "p95": [112.284777,374.122967,755.403488],
     "p99": [161.080513,582.848944,1230.92404]
   },
+  "full_lighting": {
+    "source": "Same pinned pointFlux, opaque surface BRDF, analytic fog, CC0 Knight and spotlight projection as the bounded lists.",
+    "method": "Compare opt-in two-uniform single-pass rendering with the separate all-source wide-uniform test shader. Capture both hosts and test cleanup and limit failures.",
+    "benchmark": "evidence/full.json",
+    "scope": "512x288, 64 and 256 sources. Native and Chromium software Vulkan. See FULL.md."
+  },
   "receivers": {
     "source": "Same pinned pointFlux, CC0 Knight, material ranges and spotlight as selection. Existing lit uniform and draws.",
     "method": "Check discrete posed triangle bounds and CPU list selection, compare global and grouped lists against a wide Chromium reference and measure pixels with channel error above 40.",

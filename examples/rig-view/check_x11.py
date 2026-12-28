@@ -136,6 +136,12 @@ try:
         key(ord("c"))
         small=capture("many-64-4",previous=spot,threshold=4,minimum=3000)
         changed(spot,small,3000,4)
+        if os.environ.get("RIG_FULL")=="1":
+            key(ord("a"))
+            full=capture("full-64",previous=small,threshold=4,minimum=3000)
+            changed(small,full,3000,4)
+            key(ord("a"))
+            capture("full-reset",expected=small)
         key(ord("l"))
         medium=capture("many-64-16",previous=small,threshold=4,minimum=3000)
         changed(small,medium,3000,4)

@@ -337,7 +337,7 @@ with sync_playwright() as playwright:
         print("lifetime",old,now,end)
         assert end==dict(devices=2,closed=2,buffers=0,textures=0)
         page.evaluate(r"""async()=>{
-          const {litTarget,checkSurfaceLimits,litShader}=await import("./lit.js");
+          const {litTarget,checkSurfaceLimits,checkFullLimits,litShader}=await import("./lit.js");
           const device=await (await navigator.gpu.requestAdapter()).requestDevice();
           const {maxSampledTexturesPerShaderStage,maxBindingsPerBindGroup,maxStorageBuffersPerShaderStage}=device.limits;
           console.log("paint device limits",maxSampledTexturesPerShaderStage,maxBindingsPerBindGroup,maxStorageBuffersPerShaderStage);
@@ -382,7 +382,23 @@ with sync_playwright() as playwright:
           config.setFloat32(92,7,true);
           config.setFloat32(136,1,true);
           await reject(()=>fallback.submit(8,8,shadow,new Uint8Array()),"Invalid spot slot");
+          const full=new Uint8Array(1424);
+          const fullView=new DataView(full.buffer);
+          fullView.setFloat32(92,13,true);
+          fullView.setFloat32(136,17,true);
+          await reject(()=>fallback.submit(8,8,full,new Uint8Array()),"Full lights disabled");
           fallback.close();
+          checkFullLimits(device.limits);
+          await reject(()=>checkFullLimits({maxBindingsPerBindGroup:14,maxSampledTexturesPerShaderStage:5,
+            maxSamplersPerShaderStage:1,maxUniformBufferBindingSize:11519,maxStorageBuffersPerShaderStage:5,
+            maxComputeInvocationsPerWorkgroup:64,maxComputeWorkgroupSizeX:64,maxUniformBuffersPerShaderStage:2}),
+            "maxUniformBufferBindingSize");
+          const bank=await open({fullLights:true});
+          await reject(()=>bank.submit(8,8,full.subarray(0,1376),new Uint8Array()),"Invalid full light size");
+          await reject(()=>bank.submit(8,8,full,new Uint8Array()),"Invalid lamp row");
+          fullView.setFloat32(136,257,true);
+          await reject(()=>bank.submit(8,8,full,new Uint8Array()),"Invalid lamp count");
+          bank.close();
           const dual=await open({spotShadow:true});
           await reject(()=>dual.submit(8,8,shadow,new Uint8Array()),"Invalid spot projection");
           config.setFloat32(140,1,true);

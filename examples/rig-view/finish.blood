@@ -166,3 +166,14 @@ pub fn receivers(frame:[gfx.MaterialFrame],mut out:[gfx.ReceiverFrame],flags:u32
     } else { .None }
     gfx.receiver_frame(mut out,packets,[12,51],shadow)
 }
+
+@export("rig_full")
+pub fn full(frame:[gfx.MaterialFrame],mut out:[gfx.FullFrame],flags:u32) -> u32 {
+    let source=[warm_spot(flags);256]
+    let n=stage_sources(mut source,flags)
+    let shadow:Option<gfx.SpotShadow> = if flags&16384==0 {
+        .Some(gfx.SpotShadow {lamp:n.to_u32()-1,near:0.25,far:12.0,bias:0.023,debug:flags&8192!=0})
+    } else { .None }
+    let air:Option<gfx.HeightFog> = if flags&192!=0 { .Some(profile(flags)) } else { .None }
+    gfx.full_frame(mut out,frame,source[0..n],air,shadow)
+}
