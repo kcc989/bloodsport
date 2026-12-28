@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Manual Linux validation, including optional hosts. Never run in default CI.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+: "${WGPU_HOME:?Set WGPU_HOME to the extracted wgpu-native release prefix}"
+export BLOOD=$(realpath "${BLOOD:-.tools/blood/blood}")
+export PATH="$(dirname "$BLOOD"):$PATH"
+export CHROMIUM=${CHROMIUM:-/usr/bin/chromium}
+python3 scripts/workspace.py | cmp - workspace.blood
+scripts/check.sh
+python3 scripts/check-independent.py
+python3 tools/cli/test_adapter.py
+examples/audio-sdl/run.sh
+BLOOD_SOURCE="$PWD/vendor/blood" examples/audio/run.sh
+python3 examples/audio/browser.py
+examples/draw/build.sh
+python3 tools/cli/test_capture.py
+python3 examples/draw/check_web.py
+examples/mesh/build.sh
+python3 examples/mesh/check_web.py
+python3 scripts/check-platform.py
+examples/physics/verify.sh --web
+python3 examples/physics/browser_test.py
+SDL_AUDIODRIVER=dummy "$BLOOD" test

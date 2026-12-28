@@ -1,0 +1,54 @@
+namespace courier
+
+/// Application policy: advance one corner per held tick, pause on release.
+priv fn deliver() -> u64 needs { bloodsport.nav.Detour } fails { bloodshot.RigError } {
+    let grid = bloodsport.nav.Grid { width: 3, height: 2 }
+    let flags: Vec<u16> = [1, 0, 1, 1, 1, 1]
+    let start = bloodsport.nav.Point { x: 0.5, z: 0.5 }
+    let goal = bloodsport.nav.Point { x: 2.5, z: 0.5 }
+    let route = Vec.filled(8, start)
+    assert bloodsport.nav.path(grid, flags, start, goal, mut route) is .Found(4)
+
+    let events = [
+        input.Event { kind: .Down, a: 44, t_ns: 100000000 },
+        input.Event { kind: .Up, a: 44, t_ns: 200000000 },
+        input.Event { kind: .Down, a: 44, t_ns: 300000000 }
+    ]
+    let cursor = 0u64
+    let clock = platform.Clock {}
+    let go = input.Button { code: 44 }
+    let corner = 0u64
+    let bind = [bloodshot.Bone { length: 8.0 }]
+    let scratch = bind
+    let pose = [bloodshot.BonePose {}]
+    let clip = animation.Clip { times: [0.0, 0.3], radians: [0.0, std.f64.PI / 2.0] }
+    let draws = [gfx.Triangle { xy: [0.0; 6], ink: [1.0; 12] }; 5]
+    for tick in 0..5 {
+        assert platform.advance(mut clock, tick * 100000000)
+        while headless.poll(events, mut cursor, clock) is .Some(event) {
+            input.sample(mut go, event)
+        }
+        if go.held && corner < 3 { corner += 1 }
+        let x = route[corner].x * 64.0
+        let y = route[corner].z * 64.0
+        let root = bloodshot.RigPoint { x: x.to_f64(), y: y.to_f64() }
+        animation.sample(root, bind, clip, corner.to_f64() / 10.0, 1.0, mut scratch, mut pose)?
+        let tip = pose[0].tip
+        let marker = gfx.Triangle {
+            xy: [x-3.0, y+3.0, x+3.0, y-3.0, tip.x.to_f32(), tip.y.to_f32()]
+            ink: [1.0; 12]
+        }
+        assert gfx.submit(mut draws[tick..tick+1], 192, 128, marker) == 1
+    }
+    assert draws[1].xy == draws[2].xy
+    assert draws[4].xy[4] == 160.0 && draws[4].xy[5] == 40.0
+    assert corner == 3 && go.presses == 2 && cursor == 3
+    draws.len()
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, bloodshot.RigError } {
+    provide { bloodsport.nav.Detour } {
+        let count = deliver()?
+        std.sys.Stdio.write_out("Courier arrived after $count ticks with one pause\n")?
+    }
+}
