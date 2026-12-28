@@ -1,1 +1,1 @@
-{"name":"rig_view","packages":["input","animation","assets","physics","gfx","bloodshot"],"profile":"locomotion"}
+{"name":"rig_view","packages":["input","animation","assets","physics","bbox3d","gfx","bloodshot"],"profile":"locomotion"}

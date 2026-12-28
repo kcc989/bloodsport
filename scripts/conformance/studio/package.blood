@@ -1,6 +1,6 @@
 Package {
     name: "studio"
-    caps: [.Fs]
+    caps: [.Fs, .Scheduler]
     deps: [
         Dep { name: "input" }
         Dep { name: "animation" }

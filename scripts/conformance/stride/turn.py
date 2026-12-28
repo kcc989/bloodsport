@@ -152,9 +152,9 @@ def transitions(data):
                 assert math.dist(mesh[i:i+3],skin[i:i+3]) < 1e-5
         for j in (o,o+3):
             assert abs(math.dist(limited[j:j+3],limited[j+3:j+6])-0.48)<1e-5
-    # A ray can recover before the sphere contacts the deck.
+    # A ray can recover before the sphere contacts the deck. Contacts are those from the start of a tick.
     assert not rows[175*6+1442] and rows[176*6+1442]
-    assert not rows[176*6+4] and rows[177*6+4]
+    assert not rows[177*6+4] and rows[178*6+4]
     def window(pose,vertices,begin,end):
         tip, sole, knee, penetration, reach, miss, drift, raised = [], [], [], [], [], [], [], []
         for t in range(begin,end):
