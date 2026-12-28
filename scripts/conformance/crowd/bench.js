@@ -1,4 +1,4 @@
-import {bridge} from "./solver.mjs";
+import {bridge,reader} from "./solver.mjs";
 import {litTarget} from "./lit.js";
 
 const canvas = document.querySelector("canvas"), status = document.querySelector("output");
@@ -78,7 +78,7 @@ async function main() {
   requireValue(Number.isInteger(count) && count >= 3 && count <= 1100, "frames must be 3–1100");
   const quality = params.get("quality") ?? "reference", mode = params.get("mode") ?? "scalar";
   const profiles = JSON.parse(new TextDecoder().decode(await load("profiles.json")));
-  requireValue(Object.hasOwn(profiles,quality) && ["scalar","spatial"].includes(mode), "unsupported preset");
+  requireValue(Object.hasOwn(profiles,quality) && ["scalar","spatial","bulk"].includes(mode), "unsupported preset");
   const {width,height,shadow} = profiles[quality];
   document.querySelector("p").textContent = "50 dynamic bodies · 41 joints each · 60 Hz simulation · "+
     width+" × "+height+" · "+shadow+"² shadows · "+mode;
@@ -102,7 +102,7 @@ async function main() {
     return p;
   }
   const block = (p,n) => new Uint8Array(app.memory.buffer,p,n);
-  const size = app.crowd_size(), state = alloc(size), travel = alloc(200);
+  const size = app.crowd_size(), state = alloc(size), travel = alloc(800);
   block(state,size).fill(0);
   try {
     started = !!app.crowd_open(state,50);
@@ -121,6 +121,7 @@ async function main() {
       nv,50,ni,4,{joints:nj,bind:block(bind,nv*48),shadowSize:shadow,
         atlas:{width:1024,height:1024,rgba:await load("knight.rgba")}});
     meterData = meter(device);
+    const sample = reader(host,app,state,travel,["scalar","spatial","bulk"].indexOf(mode));
     const samples = [];
     const captures = [];
     for (let tick = 0; tick < warmup + count + 1; tick++) {
@@ -132,7 +133,7 @@ async function main() {
       const start = now();
       requireValue(app.crowd_advance(state,50), "solver failure");
       const advanced = now();
-      requireValue(app.crowd_read(state,50,tick,travel,50,Number(mode === "spatial")), "contact or gather failure");
+      requireValue(sample(tick), "contact or gather failure");
       const stepped = now();
       // Sample 120 cached poses at the authored 0.8 s period.
       requireValue(app.rig_batch(bind,nv,poses,120*nj,vertices,4,view,1,joints,50*nj,

@@ -4,7 +4,7 @@ import {readFileSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
-import {bridge} from "./solver.mjs";
+import {bridge,reader} from "./solver.mjs";
 
 const root = process.argv[2], output = process.argv[3];
 const build = JSON.parse(readFileSync(join(root,"build.json")));
@@ -34,7 +34,7 @@ function client(mode) {
     return p;
   }
   const bytes = (p,len) => Buffer.from(app.memory.buffer,p,len);
-  const size = app.crowd_size(), state = alloc(size), travel = alloc(4*n);
+  const size = app.crowd_size(), state = alloc(size), travel = alloc(16*n);
   const source = alloc(mesh.length), bind = alloc(nv*48), poses = alloc(120*nj*48);
   const indices = alloc(65536*4), counts = alloc(16), view = alloc(112);
   const vertices = alloc(64), joints = alloc(np*48);
@@ -43,6 +43,7 @@ function client(mode) {
   bytes(source,mesh.length).set(mesh);
   assert.equal(app.rig_textured(source,mesh.length,50,bind,nv,poses,120*nj,indices,65536,counts,4,.8),1);
   assert.equal(app.crowd_read(state,n,0,travel,n,2),0);
+  const sample = reader(host,app,state,travel,mode);
   const rows = [];
   return {
     rows,
@@ -56,7 +57,7 @@ function client(mode) {
       const t = now();
       const advanced = app.crowd_advance(state,n);
       const t1 = now();
-      const sampled = app.crowd_read(state,n,tick,travel,n,mode);
+      const sampled = sample(tick);
       const t2 = now();
       const pose = app.rig_batch(bind,nv,poses,120*nj,vertices,4,view,1,joints,np,
         Math.floor(tick*2.5)%120,n,2560,1440,.24,1,1,0);
@@ -64,7 +65,7 @@ function client(mode) {
       const t3 = now();
       assert.ok(advanced && sampled && pose && placed);
       assert.equal(bytes(view,112).readUInt32LE(100),n);
-      assert.equal(host.calls,mode ? 152 : 201);
+      assert.equal(host.calls,[201,152,52][mode]);
       if (tick >= warmup) rows.push({step_us:(t1-t)*1000, read_us:(t2-t1)*1000,
         pose_us:(t3-t2)*1000, simulation_us:(t3-t)*1000, solver_calls:host.calls,
         blood_allocs:Number(app.crowd_allocs()-blood), rust_requests:solver.crowd_requests()-rust});
@@ -86,28 +87,28 @@ function summarize(rows) {
   return stats;
 }
 
-const scalar = client(0), spatial = client(1);
-const equal = (a,b,label) => assert.ok(Buffer.from(a).equals(b),label);
+const clients = [client(0),client(1),client(2)];
+const [scalar, spatial, bulk] = clients;
+function compare(field,label) {
+  const first = Buffer.from(scalar[field]());
+  for (const other of [spatial,bulk]) assert.ok(first.equals(other[field]()),label);
+  return first;
+}
 try {
-  const initial = scalar.save();
-  equal(initial,spatial.save(),"initial save");
+  const initial = compare("save","initial save");
   for (let tick=0; tick<ticks; tick++) {
-    // Balance first-run effects. Leave all comparisons outside the timers.
-    (tick%2 ? scalar : spatial).step(tick);
-    (tick%2 ? spatial : scalar).step(tick);
-    equal(scalar.travel(),spatial.travel(),"travel at "+tick);
-    equal(scalar.roots(),spatial.roots(),"runner data at "+tick);
-    equal(scalar.palette(),spatial.palette(),"palette at "+tick);
+    // Rotate execution order. Leave all comparisons outside the timers.
+    for (let i=0;i<3;i++) clients[(tick+i)%3].step(tick);
+    for (const field of ["travel","roots","palette"]) compare(field,field+" at "+tick);
   }
-  const final = scalar.save();
-  equal(final,spatial.save(),"final save");
+  const final = compare("save","final save");
   assert.notEqual(hash(initial),hash(final));
   const report = {build, node:process.version, platform:process.platform, arch:process.arch,
     ticks,warmup,initial_sha256:hash(initial),final_sha256:hash(final),final_bytes:final.length,
-    palette_sha256:hash(scalar.palette()), scalar:summarize(scalar.rows),spatial:summarize(spatial.rows)};
+    palette_sha256:hash(scalar.palette()), scalar:summarize(scalar.rows),spatial:summarize(spatial.rows),
+    bulk:summarize(bulk.rows)};
   writeFileSync(output,JSON.stringify(report,null,2)+"\n",{flag:"wx"});
-  console.log(report.final_sha256,report.scalar,report.spatial);
+  console.log(report.final_sha256,report.scalar,report.spatial,report.bulk);
 } finally {
-  scalar.close();
-  spatial.close();
+  for (const c of clients) c.close();
 }

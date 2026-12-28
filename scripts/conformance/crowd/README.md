@@ -24,7 +24,7 @@ work=$(mktemp -d)
 demo=scripts/conformance/crowd
 python3 "$demo/build.py" "$work/project"
 node "$demo/verify.mjs" "$work/project"
-node "$demo/paired.mjs" "$work/project" "$work/cpu.json"
+python3 "$demo/repeat.py" "$work/project" "$work/cpu.json"
 python3 "$demo/run.py" "$work/project" "$work/results" --frames 30 --mode compare --quality reference
 ```
 
@@ -33,10 +33,10 @@ committed HEAD. The application sources and instrumentation come from the
 working tree. The build hashes all web artifacts and stores the SDK revision
 and archive digest in `build.json`. The runner verifies these inputs, starts
 a loopback server, requires the requested backend and saves `report.json`,
-`state.bin`, `start.png` and `end.png` per mode. Compare runs scalar then
-spatial and requires identical saves and decoded pixels at each endpoint
-before writing `comparison.json`. Use `--mode scalar` (default) or
-`--mode spatial` for a single run. Frame counts from 3 to 1,100 are supported with a
+`state.bin`, `start.png` and `end.png` per mode. Compare runs scalar, spatial and
+bulk. It requires identical saves and decoded pixels at each endpoint
+before writing `comparison.json`. Use `--mode scalar` (default),
+`--mode spatial` or `--mode bulk` for a single run. Frame counts from 3 to 1,100 are supported with a
 ten-minute browser limit. A short run checks functionality only.
 
 The [existing importer](../../../examples/rig-view/knight.py) downloads the
@@ -80,7 +80,8 @@ scripts/conformance/crowd/apple.sh "$PWD/target/crowd-apple" reference
 
 The script bootstraps the pinned Blood release, records the chip and
 toolchain in `environment.txt`, and launches a visible Chrome window with
-a fresh browser context. Keep it in the foreground. It records the paired Node run in `cpu.json`, collects 600 frames per mode
+a fresh browser context. Keep it in the foreground. It records five Node runs in
+`cpu.json`, collects 600 frames per mode
 under `measurement/` and rejects non-Apple and fallback adapters. It never
 sets SwiftShader flags. Check the chip name before comparing with the M4 Pro
 target. Browser WebGPU timing precision may be reduced. This measures a
@@ -102,7 +103,9 @@ separate tests. Results stay local.
   takes 152 calls for one step, one snapshot, 50 contacts and 100 packed
   samples. The snapshot excludes the floor. Each collider sits at its
   body's origin, and the app checks owner IDs. This shortcut requires
-  that layout. Four JS calls advance, read, assemble and place the poses.
+  that layout. Bulk makes 52 calls for one step, 50 contacts and one
+  position transfer. Four JS calls into Blood advance, read, assemble
+  and place the poses.
   Setup and counter reads are separate.
 * A timestamp query pair brackets each WebGPU pass. The runner resolves
   and maps six timestamps per frame before proceeding. Synchronized time
@@ -146,6 +149,74 @@ zero Blood heap allocations. Rust recorded 642 requests across the run
 Simulation fell below the 4 ms p95 target on this run. The software frame
 time exceeded 16.67 ms by a wide margin, with the color pass the largest
 cost. Physical GPU performance, native bridge cost and 60 FPS remain open.
+
+## Body position batch
+
+The [experimental adapter](positions.rs) lives in the benchmark. The build
+adds it only to the instrumented solver copy. It uses the public
+`bsp_component` function 150 times inside WASM and sends the results to
+the app with one bridge call and a 600-byte copy per tick. This isolates
+boundary costs. A general solver-native gather could also reduce repeated
+body lookups. The installed SDK and the scalar default remain unchanged.
+
+Each app owns a separate solver instance. The [host](solver.mjs) requires
+Crossing ABI 1.0, asks Blood for the world and 50 body IDs, and binds
+those IDs in order before timing. Rebind all slots when changing worlds.
+After each step, `crossing_positions(world,50)` returns a borrowed,
+four-byte-aligned WASM32 offset to 50 little-endian float32 XYZ triples
+in metres. The host immediately copies those bytes into a dedicated
+region in Blood memory before calling any other solver function. The
+two instances never exchange raw pointers. Zero indicates failure.
+Missing or stale handles, an invalid count or a nonfinite coordinate
+leave the previous result intact. The test covers reversed ordering,
+a bad last ID, lengths 0, 49 and 51, and reads after close.
+
+The [CPU comparison](paired.mjs) rotates which of the three worlds steps
+first, verifies all 1,200 runner and palette updates byte for byte, and
+checks identical initial and final solver saves. It excludes 120 warmup
+ticks and times the complete read, including both per-tick views and
+the copy. The [repeat runner](repeat.py) launches five fresh Node
+processes and rejects any change in inputs, runtime version or final
+state. It reports the median and range of per-process p95 values.
+Use `node scripts/conformance/crowd/paired.mjs PROJECT NEW.json` for
+one diagnostic run.
+
+### Measured batch results
+
+The [five-run CPU report](bulk-linux.json) and [browser comparison](bulk-web.json)
+use the same [ba77189](https://github.com/kcc989/bloodsport/commit/ba771891dfcd1508d092050a771c2878ad983606)
+artifacts. On Linux with Node 24.22.3 the bulk read had the lowest p95
+in each of the five trials. The full simulation ranges overlapped. All
+three modes recorded zero Blood heap allocations and 10 Rust requests
+at p95. Each run ended with the same 66,708-byte solver save, SHA-256
+`f3aa7b75f5729841ba3a8d914acfd60f20a2b091c4a6fe2afe44758c8afa3778`.
+
+| Median of five CPU p95 values, µs | Scalar | Spatial | Bulk |
+| --- | ---: | ---: | ---: |
+| Solver crossings per tick (count) | 201 | 152 | 52 |
+| Step | 267.679 | 262.090 | 241.666 |
+| Contacts and positions | 32.300 | 38.257 | 19.526 |
+| Pose and placement | 70.239 | 58.791 | 71.325 |
+| Combined | 378.083 | 367.392 | 326.112 |
+
+Chromium 156 with SwiftShader ran each mode sequentially for 30 timed
+frames at reference quality. The endpoint captures matched exactly
+across modes, with 232,517 pixels changing between start and finish.
+All three 65,212-byte saves matched. Each frame still uploaded 98,576
+bytes to WebGPU. The extra 600-byte copy stays on the CPU.
+
+| Browser p95, ms | Scalar | Spatial | Bulk |
+| --- | ---: | ---: | ---: |
+| Contacts and positions | 0.180 | 0.075 | 0.165 |
+| Simulation | 5.110 | 1.285 | 3.560 |
+| Skinning | 35.652 | 32.277 | 41.002 |
+| Shadows | 91.997 | 68.984 | 161.442 |
+| Color | 747.073 | 676.746 | 956.893 |
+| Synchronized frame | 1045.820 | 828.035 | 1253.905 |
+
+The sequential browser results varied even for unchanged GPU passes.
+Keep scalar as the default pending target-device profiling. Test a
+solver-owned gather before adopting any new public API.
 
 ## Paired position reads
 

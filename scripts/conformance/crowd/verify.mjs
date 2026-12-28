@@ -14,6 +14,28 @@ assert.equal(app.crowd_open(state,49),0);
 assert.equal(app.crowd_open(state,50),1);
 assert.equal(app.crowd_open(state,50),0);
 assert.equal(app.crowd_step(state,50,0,travel,49),0);
+assert.equal(solver.crossing_abi(),65536);
+assert.equal(app.crowd_ids(state,50,travel,49),0);
+const world = app.crowd_ids(state,50,travel,50);
+assert.ok(world);
+const ids = Array.from(new Uint32Array(app.memory.buffer,travel,50));
+assert.equal(solver.crossing_bind(50,ids[0]),0);
+assert.equal(solver.crossing_bind(0,0),0);
+assert.equal(solver.crossing_positions(world,50),0);
+for (let i=0;i<50;i++) assert.equal(solver.crossing_bind(i,ids[49-i]),1);
+for (const count of [0,49,51]) assert.equal(solver.crossing_positions(world,count),0);
+const ptr = solver.crossing_positions(world,50) >>> 0;
+assert.ok(ptr);
+const snapshot = () => Array.from(new Float32Array(solver.memory.buffer,ptr,150));
+const initial = snapshot();
+assert.deepEqual(initial,ids.slice().reverse().flatMap(id =>
+  [0,1,2].map(axis=>solver.bsp_component(world,id,axis))));
+assert.equal(solver.crossing_bind(0,ids[0]),1);
+assert.equal(solver.crossing_bind(49,0xffffffff),1);
+assert.equal(solver.crossing_positions(world,50),0);
+assert.deepEqual(snapshot(),initial);
+assert.equal(solver.crossing_bind(49,ids[0]),1);
+assert.equal(app.crowd_read(state,50,0,travel,50,2),0);
 assert.equal(app.crowd_place(state,50,joints,2049),0);
 for (let tick=0; tick<1200; tick++) {
   assert.equal(app.crowd_step(state,50,tick,travel,50),1);
@@ -36,6 +58,8 @@ for (let tick=0; tick<1200; tick++) {
 }
 assert.equal(app.crowd_close(state,50),1);
 assert.equal(app.crowd_close(state,50),0);
+assert.equal(solver.crossing_positions(world,50),0);
+assert.deepEqual(snapshot(),initial);
 assert.equal(app.crowd_step(state,50,0,travel,50),0);
 for (const [p,n] of [[joints,bytes],[travel,200],[state,size]]) app.blood_free(p,n);
 console.log("1,200 contact steps and 2,460,000 palette translations passed");

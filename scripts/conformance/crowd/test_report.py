@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import unittest
 
+from repeat import combine
 from run import PROFILES, summarize
 
 
@@ -31,6 +32,28 @@ class ReportTest(unittest.TestCase):
         case["shadow"] *= 2
         with self.assertRaisesRegex(ValueError, "wrong quality"):
             summarize(case, 60, False, "preview", "spatial")
+
+    def test_bulk(self):
+        case = self.data
+        case["mode"] = "bulk"
+        for row in case["samples"]:
+            row["solver_calls"] = 52
+        summarize(case, 60, False, mode="bulk")
+        case["samples"][5]["solver_calls"] = 51
+        with self.assertRaisesRegex(ValueError, "bridge"):
+            summarize(case, 60, False, mode="bulk")
+
+    def test_repeat(self):
+        data = json.loads(Path(__file__).with_name("bulk-linux.json").read_text())
+        samples = data.pop("runs")
+        runs = [dict(**data, **s) for s in samples]
+        for r in runs:
+            del r["p95_ranges"]
+        self.assertEqual(len(runs), 5)
+        self.assertEqual(combine(runs)["p95_ranges"], data["p95_ranges"])
+        runs[3]["final_sha256"] = "changed"
+        with self.assertRaisesRegex(ValueError, "final state"):
+            combine(runs)
 
     def test_backend_and_measurements(self):
         with self.assertRaisesRegex(ValueError, "non-Apple"):

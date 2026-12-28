@@ -27,5 +27,5 @@ rustup target list --installed | grep -qx wasm32-unknown-unknown || {
     git rev-parse HEAD
 } | tee "$out/environment.txt"
 python3 scripts/conformance/crowd/build.py "$out/project"
-node scripts/conformance/crowd/paired.mjs "$out/project" "$out/cpu.json"
+python3 scripts/conformance/crowd/repeat.py "$out/project" "$out/cpu.json"
 python3 scripts/conformance/crowd/run.py "$out/project" "$out/measurement" --apple --frames 600 --mode compare --quality "${2:-reference}"
