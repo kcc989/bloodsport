@@ -2,6 +2,7 @@ namespace asset_demo
 
 pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, bloodshot.Error } {
     check_sparse()?
+    check_uri()?
     let box = std.sys.Fs.read("BoxTextured.glb")?
     let scene = assets.load_scene(box.view_of(),.None)?
     assert scene.len() == 1 && scene[0].node == 1 && scene[0].world.y.z == -1.0
@@ -106,4 +107,20 @@ priv fn check_sparse() needs { std.sys.Fs } fails { std.sys.IoError, bloodshot.E
     let nan = try { let _ = assets.load_external_mesh(doc.view_of(),uri,bin.view_of(),key)?; false }
         catch { bloodshot.Error { .. } => true }
     assert nan
+}
+
+priv fn check_uri() needs { std.sys.Fs } fails { std.sys.IoError,bloodshot.Error } {
+    let doc = std.sys.Fs.read("BoxTextured.gltf")?
+    let bin = std.sys.Fs.read("BoxTextured0.bin")?
+    let parts = assets.load_external_scene(doc.view_of(),"BoxTextured0.bin",bin.view_of(),.None)?
+    assert parts.len() == 1 && parts[0].image is .None
+    if parts[0].external is .Some(ref) {
+        let uri = assets.image_uri(doc.view_of(),ref)?
+        // Literal allowlist. Never pass an arbitrary URI to the filesystem.
+        assert uri == "CesiumLogoFlat.png"
+        let png = std.sys.Fs.read("CesiumLogoFlat.png")?
+        assert std.bytes.load_u32_le(png.view_of(),0) == 0x474e5089u32
+    } else { assert false }
+    let mesh = assets.load_external_mesh(doc.view_of(),"BoxTextured0.bin",bin.view_of(),assets.Primitive {})?
+    assert mesh.positions.len() == 24 && mesh.indices.len() == 36
 }

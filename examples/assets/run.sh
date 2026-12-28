@@ -17,7 +17,8 @@ echo 'Package { name:"asset_demo", entry:"asset_demo.main", caps:[.Fs,.Stdio], d
 "$blood" check
 "$blood" test
 "$blood" build asset_demo.main -o inspect
-for path in BoxTextured/glTF-Binary/BoxTextured.glb BoxVertexColors/glTF-Binary/BoxVertexColors.glb \
+for path in BoxTextured/glTF/{BoxTextured.gltf,BoxTextured0.bin,CesiumLogoFlat.png} \
+    BoxTextured/glTF-Binary/BoxTextured.glb BoxVertexColors/glTF-Binary/BoxVertexColors.glb \
     SimpleSparseAccessor/glTF/SimpleSparseAccessor.{gltf,bin}; do
     name=${path##*/}
     if [[ -f "$root/target/assets/$name" ]]; then

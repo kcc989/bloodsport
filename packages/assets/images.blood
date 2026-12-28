@@ -1,0 +1,6 @@
+namespace assets
+
+/// Returns untrusted metadata only. Resolve through an application allowlist.
+pub fn image_uri(document:[u8], image:bloodshot.ImageRef) -> str fails { bloodshot.Error } {
+    bloodshot.image_name_at(document,image.source)?
+}

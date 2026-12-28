@@ -1,4 +1,4 @@
-"""Verify source excerpts and explicit sparse adapter substitutions against the vendored Bloodshot snapshot."""
+"""Verify source excerpts and explicit glTF adapter substitutions against the vendored Bloodshot snapshot."""
 import hashlib
 import sys
 from pathlib import Path
@@ -16,7 +16,9 @@ for row in (here / "sources.sha256").read_text().splitlines():
     sources[Path(path).stem] = data.decode().splitlines(keepends=True)
 
 
-SPARSE_EDITS = [
+GLTF_EDITS = [
+    ('priv struct GlbImage { bufferView: u64, mimeType: str, uri: Option<str> }',
+     'priv struct GlbImage { bufferView: Option<u64>, mimeType: str = "", uri: Option<str> }'),
     (
         '    bufferView: u64, byteOffset: u64 = 0, componentType:',
         '    bufferView: u64 = 18446744073709551615, byteOffset: u64 = 0, componentType:',
@@ -38,10 +40,10 @@ def extract(name, *ranges):
     parts = ["".join(lines[start - 1:end]) for start, end in ranges]
     expected = "\n".join(parts)
     if name == "gltf3d":
-        # Optional accessor view, explicit stream injection, implicit zero base.
-        for old, new in SPARSE_EDITS:
+        # Optional image fields and accessor view, explicit stream injection, implicit zero base.
+        for old, new in GLTF_EDITS:
             if expected.count(old) != 1:
-                sys.exit("Review glTF sparse adapter against upstream")
+                sys.exit("Review glTF adapter against upstream")
             expected = expected.replace(old, new)
     if (core / (name + ".blood")).read_bytes() != expected.encode():
         sys.exit(f"Source excerpt changed: {name}")
@@ -70,7 +72,10 @@ for start, end in [(15,16), (82,86)]:
 
 # Preserve Bloodshot's image checks while returning a byte range to the caller.
 scene = (here / "scene.blood").read_text()
-if "".join(sources["gltf3d"][165:179]) not in scene:
+image_checks = "".join(sources["gltf3d"][165:179])
+image_checks = image_checks.replace("    let image = doc.images[source]\n", "")
+image_checks = image_checks.replace("image.bufferView", "view_id")
+if image_checks not in scene:
     sys.exit("Source excerpt changed: embedded image validation")
 if "".join(sources["gltf3d"][623:629]) not in scene:
     sys.exit("Source excerpt changed: external glTF buffer matching")

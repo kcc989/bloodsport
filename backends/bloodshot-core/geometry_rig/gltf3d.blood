@@ -24,7 +24,7 @@ priv struct GlbPrimitive { attributes: GlbAttributes, indices: Option<u64>, mate
 @derive(std.Json)
 priv struct GlbMesh { primitives: Vec<GlbPrimitive> }
 @derive(std.Json)
-priv struct GlbImage { bufferView: u64, mimeType: str, uri: Option<str> }
+priv struct GlbImage { bufferView: Option<u64>, mimeType: str = "", uri: Option<str> }
 @derive(Copy, std.Json)
 priv struct GlbTexture { source: u64, sampler: Option<u64> }
 @derive(Copy, std.Json)
