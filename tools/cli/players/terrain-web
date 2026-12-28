@@ -43,6 +43,13 @@ def step(page, action):
     return observation(frame, count, values, action.get("full", False))
 
 
+if sys.argv[1:2] == ["--pipeline"]:
+    import asyncio
+    from canvas_pipe import run
+    asyncio.run(run(int(sys.argv[2])))
+    sys.exit(0)
+
+
 contract = "terrain.contacts.v2" if sys.argv[1:] == ["--interactive"] else schema
 play(BUILD, contract, setup, step, (1240, 920), "sandbox.html",
      lambda version: dict(provenance(version), renderer="Chromium sandbox canvas"), interactive=True)

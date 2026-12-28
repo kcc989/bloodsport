@@ -221,6 +221,11 @@ def main():
     contacts.add_argument("--atol", type=float, default=0.0, help="absolute per-field tolerance")
     summary = subs.add_parser("summarize", help="group benchmark and sampling reports by configuration")
     summary.add_argument("reports", type=Path, nargs="+")
+    export = subs.add_parser("export-session", help="export verified session metadata with optional reviewed data")
+    export.add_argument("--session", type=Path, required=True)
+    export.add_argument("--output", type=Path, required=True)
+    export.add_argument("--inputs-from", type=Path, help="include named actions validated against this suite")
+    export.add_argument("--include-frames", action="store_true", help="include rebuilt application PNGs")
     record_cmd = subs.add_parser("record", help="drive a trusted interactive player over local JSON lines")
     record_cmd.add_argument("--adapter", type=Path, required=True)
     record_cmd.add_argument("--suite", type=Path, required=True)
@@ -230,6 +235,9 @@ def main():
     record_cmd.add_argument("--frames", type=int, help="request 1..64 application frames with --fps")
     record_cmd.add_argument("--require-cadence", action="store_true",
                             help="fail if any requested slot is late, missing or repeats pixels")
+    record_cmd.add_argument("--pipeline", type=int, choices=(2,3,4), help="bounded in-flight player requests")
+    record_cmd.add_argument("--offline", action="store_true", help="run a fixed sequence without pacing")
+    record_cmd.add_argument("--inputs", type=Path, help="JSON array of registered action names")
     record_cmd.add_argument("--name", default="session")
     reduce = subs.add_parser("reduce", help="reduce an exactly reproducible native assertion failure")
     reduce.add_argument("--bundle", type=Path, required=True)
@@ -261,6 +269,9 @@ def main():
         import discovery
         print(json.dumps(discovery.api(args) if args.command == "api" else discovery.schema(args)))
         return
+    if args.command == "export-session":
+        import session_export
+        return session_export.export(args)
     if args.command == "record":
         import record
         sys.exit(record.run(args, (*APPS, "dispatch")))
@@ -289,8 +300,10 @@ def main():
         return projects.create(args.directory, args.template)
     if args.command == "describe" and not args.project:
         registrations = {}
+        pipelined = []
         for path in Path(__file__).with_name("players").glob("*.json"):
             suite = json.loads(path.read_bytes())
+            pipelined.extend(suite.get("record_pipeline", []))
             if "record_actions" in suite:
                 for name in suite.get("record_players", [path.stem]):
                     if name in registrations:
@@ -303,6 +316,7 @@ def main():
                               project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
                               play_profile="bloodsport.play-profile.1",
                               record_protocol="bloodsport.record.1", sequence_protocol="bloodsport.sequence.1",
+                              pipeline_players=sorted(pipelined), session_export="bloodsport.session-export.1",
                               record_players=sorted(registrations), record_suites=registrations,
                               players=sorted(path.name for path in
                                              Path(__file__).with_name("players").iterdir()
