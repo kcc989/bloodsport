@@ -49,6 +49,12 @@ install(extended, "implicit", [], "require explicit")
 install(extended, "only-input", ["input"])
 assert not (stage / "only-input/backends").exists()
 install(archive, "no-nav", ["bloodsport.nav"], "package unavailable")
+install(extended, "web-sound", ["bloodsport.audio"])
+web_audio = stage / "web-sound/backends/audio-web"
+assert (web_audio / "output.mjs").is_file()
+assert (web_audio / "queue-processor.mjs").is_file()
+assert not (stage / "sound/backends/audio-web").exists()
+assert not (stage / "web-sound/backends/gfx-web").exists()
 install(extended, "detour", ["bloodsport.nav"])
 nav = stage / "detour"
 assert (nav / "packages/nav/detour.cpp").is_file()
