@@ -1,0 +1,63 @@
+namespace assets
+
+priv fn repeats(map:bloodshot.ChannelMap) -> bool {
+    if map.external is .Some(e) { return e.wrap_u is .Repeat && e.wrap_v is .Repeat }
+    if map.image is .Some(i) { return i.wrap_u is .Repeat && i.wrap_v is .Repeat }
+    false
+}
+
+// Require an integral translation in texels, without rounding a near miss.
+priv fn orm_offset(offset:f32,size:u64) -> u64 fails { bloodshot.Error } {
+    if !(offset>=-1.0 && offset<=1.0) {
+        fail bloodshot.Error {kind:.Verify,detail:"ORM: offset outside one tile"}
+    }
+    let n = std.f32.abs(offset).to_f64()*size.to_f64()
+    let pixels = n.to_u64()
+    if pixels.to_f64()!=n {
+        fail bloodshot.Error {kind:.Verify,detail:"ORM: fractional texel offset"}
+    }
+    if offset<0.0 { size-pixels } else { pixels }
+}
+
+/// Exact repeat-addressed level-zero bake. Both linear RGBA8 sources
+/// must have the supplied extent. Output must be distinct from inputs.
+/// Validation finishes before writing. Keep strength in the material.
+pub fn repack_orm(mr:bloodshot.ChannelMap,ao:bloodshot.ChannelMap,width:u64,height:u64,
+    metallic_roughness:[u8],occlusion:[u8],mut out:[u8]) fails { bloodshot.Error } {
+    if width==0 || height==0 || width>16384 || height>16384 ||
+        out.len!=width*height*4 || metallic_roughness.len!=out.len || occlusion.len!=out.len {
+        fail bloodshot.Error {kind:.Verify,detail:"ORM: expected equal RGBA8 extents"}
+    }
+    if mr.channel!=.MetallicRoughness || ao.channel!=.Occlusion || mr.srgb || ao.srgb ||
+        mr.material!=ao.material || mr.coord_set!=ao.coord_set || !repeats(mr) || !repeats(ao) {
+        fail bloodshot.Error {kind:.Verify,detail:"ORM: incompatible slots, UV set or wrap"}
+    }
+    let a=mr.transform
+    let b=ao.transform
+    if a.u[0]!=1.0 || a.u[1]!=0.0 || a.u[2]!=0.0 || a.v[0]!=0.0 || a.v[1]!=1.0 || a.v[2]!=0.0 ||
+        std.f32.abs(b.u[0])!=1.0 || std.f32.abs(b.v[1])!=1.0 || b.u[1]!=0.0 || b.v[0]!=0.0 {
+        fail bloodshot.Error {kind:.Verify,detail:"ORM: unsupported transform"}
+    }
+    let dx=orm_offset(b.u[2],width)?
+    let dy=orm_offset(b.v[2],height)?
+    for y in 0..height {
+        let row=(dy+if b.v[1]<0.0 { height-1-y } else { y })%height
+        for x in 0..width {
+            let col=(dx+if b.u[0]<0.0 { width-1-x } else { x })%width
+            let i=4*(y*width+x)
+            out[i]=occlusion[4*(row*width+col)]
+            for k in 1..4 { out[i+k]=metallic_roughness[i+k] }
+        }
+    }
+}
+
+test "ORM flips separate linear AO on a 3x1 grid and preserves GBA" {
+    let image=bloodshot.ImageRef {source:0,wrap_u:.Repeat,wrap_v:.Repeat}
+    let mr=bloodshot.ChannelMap {channel:.MetallicRoughness,material:0,texture:0,coord_set:0,
+        transform:bloodshot.BaseUV {},srgb:false,image:.None,external:.Some(image),uvs:[]}
+    let ao=bloodshot.ChannelMap {channel:.Occlusion,material:0,texture:1,coord_set:0,
+        transform:bloodshot.BaseUV {u:[-1.0,0.0,1.0]},srgb:false,image:.None,external:.Some(image),uvs:[]}
+    let out=[0u8;12]
+    repack_orm(mr,ao,3,1,[42u8;12],[1u8,0,0,0,2,0,0,0,3,0,0,0],mut out)?
+    assert out[0]==3 && out[4]==2 && out[8]==1 && out[1]==42 && out[6]==42 && out[11]==42
+}

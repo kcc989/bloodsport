@@ -59,7 +59,9 @@ def shade(material,maps,uv,p,n,t):
     lit = [3,2.8,2.6]*direct+emissive
     ambient = [.14,.16,.18]*base
     strength = material["occlusionTexture"].get("strength",1)
-    attenuation = 1+strength*(orm[:,:1]-1)
+    transform = material["occlusionTexture"].get("extensions",{}).get("KHR_texture_transform",{})
+    ao_uv = uv*transform.get("scale",[1,1])+transform.get("offset",[0,0])
+    attenuation = 1+strength*(sample(maps[2],ao_uv)[:,:1]-1)
     return display(lit+ambient),display(lit+ambient*attenuation)
 
 
