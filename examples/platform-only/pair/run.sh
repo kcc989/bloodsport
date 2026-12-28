@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+base=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$base/../../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+sdk=$root
+if [[ ${1:-} == --installed-check ]]; then
+    sdk=$work/sdk
+    selection=(--package platform_native --package platform_web)
+    python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --with-hosts
+    python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --install "$sdk" "${selection[@]}"
+    python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --audit "$sdk" "${selection[@]}"
+fi
+cp -R "$sdk/packages/input" "$base/app" "$work/"
+cd "$work"
+echo 'Workspace {toolchain:"0.0.25",members:["input","app"]}' >workspace.blood
+blood check
+blood test
+blood build pair_demo --emit staticlib --emit-header pair.h -o libpair.a
+host="$sdk/backends/platform-native"
+"${CC:-cc}" -Wall -Wextra -Werror -I. -I"$host" "$base/native.c" "$host/window.c" libpair.a -lSDL2 -lm -lpthread -ldl -o probe
+SDL_VIDEODRIVER=dummy ./probe >native.bsir
+./probe replay <native.bsir
+mkdir public
+cp "$sdk/backends/platform-web/host.js" "$base/index.html" public/
+blood build pair_demo --target wasm32-unknown-unknown --emit cdylib -o public/pair.wasm
+if [[ ${1:-} == --web ]]; then
+    python3 -m http.server "${PORT:-8080}" --bind 127.0.0.1 --directory public
+else
+    python3 "$base/check.py"
+fi

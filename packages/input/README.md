@@ -121,8 +121,8 @@ i32 minimum to i32 maximum. Keep unit policy in the app. See the standalone
 Use one `Touches` and an initially empty array such as `[input.Contact {};16]`
 per window. Keep the same slots across ticks. `sample_touches` identifies
 active contacts by event device, including ID zero. Read active x and y in
-logical window coordinates. `started_ns` and `last_ns` identify the current
-contact lifetime. A duplicate active down returns Invalid. Late moves and
+logical window coordinates. `lifetime` advances on each accepted down
+and survives counter resets, even when IDs and timestamps repeat. A duplicate active down returns Invalid. Late moves and
 ups after cancellation are ignored. A full array returns Overflow with no
 mutation. Grow storage by copying existing slots and retry the event.
 
@@ -137,6 +137,26 @@ the sampler. Contextual touch bindings release on cancellation.
 caller-owned contact scratch space. Discard scratch after failure. Read the
 [example and host limits](../../examples/platform-only/GESTURES.md) before
 exchanging recordings.
+
+## Pan, pinch and rotation
+
+Use `sample_touches_at(mut state,mut slots,event,revision)` in place of
+`sample_touches` when the coordinate transform can change. The original
+entry point uses revision zero. Advance the revision before delivering
+events in a new coordinate system. Preserve that boundary during replay.
+Use `touch_pair(slots,first_id,second_id,revision)` for two distinct active
+contacts sampled in that revision. Other contacts never replace them.
+Discard the baseline when the pair disappears or the stream restarts.
+
+Compare snapshots from the same stream with `pair_delta(start,current)`.
+It returns None for changed ordered IDs, contact lifetimes, revisions,
+backward timestamps or coordinates outside ±1,000,000,000. Divide
+`twice_dx` and `twice_dy` by two for centroid displacement. For nonzero
+spans, scale is `sqrt(after_sq / before_sq)` using real division and
+rotation is `atan2(cross,dot)`, positive clockwise in a y-down space.
+Coincident contacts still permit pan. Keep thresholds, smoothing and
+gesture selection in the app. The [two-contact example](../../examples/platform-only/pair/README.md)
+compares native and browser replay before any floating-point conversion.
 
 ## Sharing one window between controllers
 
