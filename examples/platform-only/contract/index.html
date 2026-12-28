@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Installed host contract</title>
+<canvas tabindex="0"></canvas>
+<script type="module">
+import {attach,capabilities,scancode,Kind} from "./host.js";
+const {instance:{exports:api}}=await WebAssembly.instantiateStreaming(fetch("./host.wasm"));
+const c=document.querySelector("canvas");
+function check(ok,label) { if(!ok) throw Error(label); }
+const keyCodes=["Digit1","Digit0","Enter","Backspace","ShiftLeft","ControlRight","F1","Home","KeyQ"];
+const expected=[30,39,40,42,225,228,58,74,20];
+check(keyCodes.every((code,i)=>scancode(code)===expected[i]),"physical keys");
+check(scancode("Unidentified")===null,"unknown");
+let rejected=false;
+try { attach(c,()=>{},null,{keyCodes:["KeyQ","Unknown"]}); }
+catch(error) { rejected=error instanceof RangeError; }
+check(rejected,"invalid configuration");
+function allowed(code) {
+  return c.dispatchEvent(new KeyboardEvent("keydown",{code,cancelable:true}));
+}
+c.focus();
+const baseline=attach(c,()=>{});
+check(allowed("Digit1") && allowed("Tab") && !allowed("KeyQ"),"default bindings");
+baseline();
+const trace=[];
+let held=0;
+const host=attach(c,e=>{
+  if(e.kind!==Kind.Down && e.kind!==Kind.Up) return;
+  const bits=api.bs_web_button(e.a,held,e.kind,e.a,e.t_ns);
+  trace.push([e.a,bits]);
+  held=bits&1;
+},null,{keyCodes});
+keyCodes.length=0;
+check(allowed("Tab") && allowed("KeyK"),"unselected keys");
+check(host.metrics().length===12 && host.monitor().words.length===7,"metrics");
+check(host.monitor(-2).status===-2 && host.monitor(0).status===0,"monitor");
+check(host.confine(false)===1 && host.confine(true)===-2 && host.confine(0)===-1,"confinement");
+check(host.hideCursor("false")===-1 && !c.style.cursor,"invalid cursor");
+check(host.hideCursor(true)===1 && host.restoreCursor()===1 && !c.style.cursor,"cursor");
+check(await host.requestFullscreen(false)===1,"windowed");
+c.requestFullscreen=true;
+c.requestPointerLock=true;
+check(!capabilities(c).capture && !capabilities(c).fullscreen,"non-callable methods");
+check(await host.requestFullscreen(true)===0 && !await host.capture(),"unavailable");
+const ids=Uint32Array.of(999);
+Object.defineProperty(navigator,"getGamepads",{configurable:true,value:undefined});
+check(!host.pollPads() && host.controllers(ids)===-2,"absent");
+Object.defineProperty(navigator,"getGamepads",{configurable:true,value:()=>{throw new DOMException("","SecurityError")}});
+check(!host.pollPads() && host.controllers(ids)===-3 && ids[0]===999,"denied");
+delete navigator.getGamepads;
+check(host.pollPads() && host.controllers(ids)===0,"empty");
+window.contract={trace,async close(){
+  host();
+  check(host.controllers(ids)===-4 && host.confine(false)===-4 &&
+    await host.requestFullscreen(false)===-4 && host.metrics()===null,"closed");
+}};
+</script>

@@ -38,7 +38,8 @@ Web needs Clang with wasm32, wasm-ld and Python 3. Visit
 http://127.0.0.1:8080/ while the command runs. Focus the canvas and use
 Space and Escape. The JS application drains its own queue each frame and
 calls the Blood WASM reducer for every key or blur event. The bridge maps
-Space, Escape, arrows and A–Z. Browser timestamps use performance.now() in
+Space, Escape, arrows and A–Z by default. See the [installed host contract](contract/README.md)
+for explicit physical key selection and capability results. Browser timestamps use performance.now() in
 nanoseconds. Resize and pointer coordinates use CSS pixels.
 
 Optional checks with the web command running in another terminal use

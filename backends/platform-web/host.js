@@ -10,12 +10,48 @@ const keys = new Map([["Space", 44], ["Escape", 41], ["ArrowRight", 79],
   ["ArrowLeft", 80], ["ArrowDown", 81], ["ArrowUp", 82]]);
 for (let i = 0; i < 26; i++) keys.set("Key" + String.fromCharCode(65 + i), 4 + i);
 
+// Physical KeyboardEvent.code names, using SDL_Scancode values on the wire.
+// Keep the default subset stable. Extra keys (including Tab) require opt-in.
+const physical = new Map(keys);
+function range(first, codes) {
+  codes.forEach((code,i)=>physical.set(code,first+i));
+}
+range(30,Array.from("1234567890",n=>"Digit"+n));
+range(40,["Enter","Escape","Backspace","Tab","Space","Minus","Equal","BracketLeft",
+  "BracketRight","Backslash"]);
+range(51,["Semicolon","Quote","Backquote","Comma","Period","Slash","CapsLock"]);
+range(58,Array.from({length:12},(_,i)=>"F"+(i+1)));
+range(70,["PrintScreen","ScrollLock","Pause","Insert","Home","PageUp","Delete","End",
+  "PageDown","ArrowRight","ArrowLeft","ArrowDown","ArrowUp","NumLock","NumpadDivide",
+  "NumpadMultiply","NumpadSubtract","NumpadAdd","NumpadEnter"]);
+range(89,Array.from("1234567890",n=>"Numpad"+n));
+range(99,["NumpadDecimal","IntlBackslash","ContextMenu","Power","NumpadEqual"]);
+range(104,Array.from({length:12},(_,i)=>"F"+(i+13)));
+range(224,["ControlLeft","ShiftLeft","AltLeft","MetaLeft","ControlRight","ShiftRight",
+  "AltRight","MetaRight"]);
+
+export function scancode(code) {
+  return physical.get(code) ?? null;
+}
+
+function selectKeys(codes) {
+  if (codes===undefined) return keys;
+  if (!Array.isArray(codes)) throw new TypeError("Expected an array of KeyboardEvent codes");
+  const selected=new Map();
+  for (const code of codes) {
+    const value=scancode(code);
+    if (value===null) throw new RangeError("Unknown physical key");
+    selected.set(code,value);
+  }
+  return selected;
+}
+
 export function capabilities(canvas) {
   return {
     display: !!window.screen,
     cursor: !!canvas.style,
-    fullscreen: !!document.fullscreenEnabled && !!canvas.requestFullscreen && !!document.exitFullscreen,
-    capture: !!canvas.requestPointerLock && !!document.exitPointerLock,
+    fullscreen: !!document.fullscreenEnabled && typeof canvas.requestFullscreen==="function" && typeof document.exitFullscreen==="function",
+    capture: typeof canvas.requestPointerLock==="function" && typeof document.exitPointerLock==="function",
     gamepad: typeof navigator.getGamepads === "function",
     wheel: typeof window.WheelEvent === "function" && "onwheel" in canvas,
     visualViewport: !!window.visualViewport,
@@ -24,7 +60,7 @@ export function capabilities(canvas) {
     pointerCapture: typeof canvas.setPointerCapture === "function" &&
       typeof canvas.releasePointerCapture === "function",
     observeResize: typeof window.ResizeObserver === "function",
-    touch: !!window.PointerEvent && navigator.maxTouchPoints > 0,
+    touch: typeof window.PointerEvent==="function" && navigator.maxTouchPoints > 0,
   };
 }
 
@@ -138,10 +174,11 @@ export function attach(canvas, emit, config = null, options = {}) {
         throw new RangeError("Invalid logical canvas size");
     }
   }
+  const keyMap = selectKeys(options.keyCodes);
   const lifetime = new AbortController();
   mounted.add(canvas);
   try {
-    return mount(canvas,emit,config,options,lifetime);
+    return mount(canvas,emit,config,options,lifetime,keyMap);
   } catch (error) {
     lifetime.abort();
     mounted.delete(canvas);
@@ -149,7 +186,7 @@ export function attach(canvas, emit, config = null, options = {}) {
   }
 }
 
-function mount(canvas, emit, config, {coalesced=false, positions=false, manageSize=true}, lifetime) {
+function mount(canvas, emit, config, {coalesced=false, positions=false, manageSize=true}, lifetime, keyMap) {
   // The application can keep exclusive control of both CSS and backing pixels.
   // For configured canvases restore only dimensions still owned at teardown.
   const hadStyle = canvas.hasAttribute("style");
@@ -354,7 +391,7 @@ function mount(canvas, emit, config, {coalesced=false, positions=false, manageSi
   }, options);
   for (const [type, kind] of [["keydown", Kind.Down], ["keyup", Kind.Up]]) {
     canvas.addEventListener(type, event => {
-      const code = keys.get(event.code);
+      const code = keyMap.get(event.code);
       if (!focused || code === undefined) return;
       event.preventDefault();
       send(kind, code);
@@ -477,7 +514,7 @@ function mount(canvas, emit, config, {coalesced=false, positions=false, manageSi
   // Keep the original 1 applied, 0 unsupported, -1 failed interface.
   detach.fullscreen = async enabled => Math.max(-1,await detach.requestFullscreen(enabled));
   detach.hideCursor = hidden => {
-    if (options.signal.aborted) return -1;
+    if (options.signal.aborted || typeof hidden!=="boolean") return -1;
     if (!capabilities(canvas).cursor) return 0;
     if (!cursorOwned()) cursorOverride = {
       value:canvas.style.cursor,priority:canvas.style.getPropertyPriority("cursor")
@@ -523,7 +560,8 @@ function mount(canvas, emit, config, {coalesced=false, positions=false, manageSi
   };
   // Shared platform.pointer_state bits. The CSS preference survives pointer lock.
   // Pointer capture tracks drags outside the canvas. It cannot confine a cursor.
-  detach.confine = enabled => options.signal.aborted ? -4 : enabled ? -2 : 1;
+  detach.confine = enabled => options.signal.aborted ? -4 :
+    typeof enabled!=="boolean" ? -1 : enabled ? -2 : 1;
   detach.pointerState = () => options.signal.aborted ? -1 :
     Number(getComputedStyle(canvas).cursor === "none") | (releasing ? 4 : locked ? 2 : request ? 4 : 0);
   detach.capture = async (gesture = null) => {
