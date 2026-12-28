@@ -1,0 +1,87 @@
+/// What the offscreen program and the window share.
+namespace rig_view
+
+struct Failed { what: str }
+
+fn expect(is_right: bool, what: str) fails { Failed } { if !is_right { fail Failed { what: what.clone() } } }
+
+fn say(text: str) needs { std.sys.Stdio } fails { Failed } {
+    try { std.sys.Stdio.write_out("$text\n")? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot write the output" } }
+}
+
+/// The numbers in the standard input.
+fn read_numbers() -> Vec<u32> needs { std.sys.Stdio } fails { Failed } {
+    let input = try {
+        let bytes = std.sys.Stdio.read_all_bytes(1 << 16)?
+        std.slice.to_vec(bytes.view_of()).into_str()?
+    } catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Failed { what: "cannot read the input" } }
+    let out: Vec<u32> = []
+    for word in input.split_whitespace() { out.push(try { std.num.parse_u32(word)? } catch { _ => fail Failed { what: "$word is not a number" } }) }
+    out
+}
+
+fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
+    try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot read $path" } }
+}
+
+fn save(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Failed } {
+    try { std.sys.Fs.write(path, bytes)? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot write $path" } }
+}
+
+fn is_set(name: str) -> bool needs { std.sys.Env } { (std.sys.Env.var(name) ?? "") == "1" }
+
+/// Milliseconds with six decimals.
+fn ms(ns: u64) -> str { std.text.fmt_f64_fixed(ns.to_f64() / 1000000.0, 6) }
+
+fn describe(a: bgpu.Adapter) needs { std.sys.Stdio } fails { Failed } {
+    let info = a.get_info()
+    let kind = match info.device_type {
+        .Cpu => "cpu"
+        .DiscreteGpu => "discrete"
+        .IntegratedGpu => "integrated"
+        _ => "unknown"
+    }
+    say("Adapter ${info.name}\nType $kind")?
+}
+
+/// Opens an offscreen target and prints the adapter.
+fn open_capture(width: u32, height: u32, wants_ticks: bool = false) -> gfx_native.Capture needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Stdio } fails { Failed } {
+    let wanted = if wants_ticks { bgpu_types.Features.TIMESTAMP_QUERY } else { bgpu_types.Features {} }
+    let c = try { gfx_native.Capture.open(width, height, wanted)? } catch { bgpu.Error { message, .. } => fail Failed { what: move message } }
+    match try { describe(c.adapter)? } {
+        .Ok(_) => move c
+        .Err(e) => {
+            c.close()
+            fail e
+        }
+    }
+}
+
+fn submit(c: gfx_native.Capture, move e: bgpu.CommandEncoder) needs { bgpu.Gpu, std.Log } { let _ = c.device.submit([e.finish()]) }
+
+/// Submits, waits, and gives the time.
+fn finish_at(c: gfx_native.Capture, move e: bgpu.CommandEncoder) -> u64 needs { bgpu.Gpu, std.Log } fails { Failed } {
+    submit(c, move e)
+    try { c.wait()? } catch { bgpu.Error { message, .. } => fail Failed { what: move message } }
+    std.perf.now_ns()
+}
+
+/// The image of the target.
+fn read_image(c: gfx_native.Capture) -> Vec<u8> needs { bgpu.Gpu, std.Log } fails { Failed } {
+    try { c.read_rgba8(c.texture(), 4 << 20)? } catch { bgpu.Error { message, .. } => fail Failed { what: move message } }
+}
+
+fn read_buffer(c: gfx_native.Capture, source: bgpu.Buffer, offset: u64, bytes: u64) -> Vec<u8> needs { bgpu.Gpu, std.Log } fails { Failed } {
+    try { c.read_buffer(source, offset, bytes, 64 << 20)? } catch { bgpu.Error { message, .. } => fail Failed { what: move message } }
+}
+
+fn float_at(bytes: [u8], at: u64) -> f32 {
+    f32.from_bits(bytes[at].to_u32() | (bytes[at + 1].to_u32() << 8) | (bytes[at + 2].to_u32() << 16) | (bytes[at + 3].to_u32() << 24))
+}
+
+/// A copy of a packet with another float at a byte offset.
+fn changed(packet: Vec<u8>, at: u64, value: f32) -> Vec<u8> {
+    let out = packet.clone()
+    out.put_u32_le(at, value.to_bits())
+    out
+}

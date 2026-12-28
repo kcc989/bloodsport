@@ -1,6 +1,7 @@
 namespace platform_native
 
 pub extern service Host {
+    fn native(id: u32, mut words: [u64]) -> u32 = "bs_window_native"
     fn controllers(id:u32, mut ids:[u32]) -> i32 = "bs_window_controllers"
     fn rumble(id:u32,device:u32,op:u32,strong:u32,weak:u32,ms:u32) -> i32 = "bs_window_rumble"
     fn monitor(id: u32, index: i32, mut words: [i32]) -> i32 = "bs_window_monitor"
@@ -62,6 +63,28 @@ pub fn open(window: platform.Window) -> Option<Handle> needs { Host } {
 
 pub fn close(move handle: Handle) needs { Host } {
     Host.close(handle.id)
+}
+
+/// A window as its system names it. The addresses are good until the window closes.
+@derive(Copy)
+pub enum NativeWindow {
+    /// An `NSView` with a Metal layer.
+    Cocoa { view_address: u64 }
+    Win32 { instance: u64, window: u64 }
+    Xlib { display: u64, screen: i32, window: u64 }
+    Wayland { display: u64, surface: u64 }
+}
+
+/// For a graphics library that makes a surface of the window. None if the video driver has no such window.
+pub fn native_window(handle: Handle) -> Option<NativeWindow> needs { Host } {
+    let words = [0u64; 3]
+    match Host.native(handle.id, mut words) {
+        1 => .Some(.Cocoa { view_address: words[1] })
+        2 => .Some(.Win32 { instance: words[0], window: words[1] })
+        3 => .Some(.Xlib { display: words[0], screen: words[2].to_i32(), window: words[1] })
+        4 => .Some(.Wayland { display: words[0], surface: words[1] })
+        _ => .None
+    }
 }
 
 pub fn devices(handle: Handle) -> platform.Capabilities needs { Host } {

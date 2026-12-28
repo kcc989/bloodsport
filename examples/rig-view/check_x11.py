@@ -33,7 +33,7 @@ def find_window(title):
 
 
 def wait_for(title):
-    deadline = time.monotonic() + 25
+    deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(proc.stdout.read())

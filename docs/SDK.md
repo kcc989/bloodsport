@@ -167,6 +167,7 @@ python3 scripts/sdk.py "$work/hosts.tar.gz" --audit "$work/sdk" \
 | Selection | Installed host sources | Consumer |
 | --- | --- | --- |
 | `native` | Native commands, triangles, indexed lists, lit characters, post-processing, capture and readback in Blood. For lit characters, also select `lit` for the shader. It needs the bgpu packages in your workspace | [Route inspector](../examples/mesh/route/native.sh) |
+| `window` | The `native` files, and a device that draws in a window. Also select the `platform_native` package | [Rig window](../examples/rig-view/window/window.blood) |
 | `commands` | C and web command execution, capture and readback | [Signal Field](../scripts/conformance/README.md#compute-and-rendering-commands) |
 | `shaders` | All public WGSL in the archive, including effects provenance when present | [Field gallery](../scripts/conformance/README.md#compute-and-rendering-commands) uses this with commands |
 | `outline` | Depth contours and shadow transfer WGSL | [Beacon](../examples/draw/field/INK.md) uses this with commands |

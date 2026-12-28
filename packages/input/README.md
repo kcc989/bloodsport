@@ -8,6 +8,9 @@ lifecycle changes. Preserve insertion order when nanosecond timestamps tie.
 
 ## From events to one application tick
 
+Key events carry the place of the key. [keys.blood](keys.blood) names the codes,
+such as `input.KEY_SPACE`.
+
 1. Drain the host into caller-owned storage. Use `queue`, `enqueue` and
    `pop_due` for a clock domain. On `Full`, retain the rejected event and
    retry after draining. For a live source, `enqueue_live` can return

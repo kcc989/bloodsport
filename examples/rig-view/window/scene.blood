@@ -1,0 +1,116 @@
+namespace rig_view
+
+/// The rig, and what the keys and the pointer change.
+struct Scene {
+    rig: Rig
+    is_playing: bool = true
+    has_shadows: bool = true
+    is_shadow_key_down: bool = false
+    orbit: f32 = 0.36
+    pan: f32 = 0.0
+    count: u32 = 1
+    tick: u32 = 0
+    /// Time that no tick has used yet, in 60ths of a nanosecond.
+    debt: u64 = 0
+    title: str = ""
+}
+
+/// The last frame of the plain scene.
+///
+/// Its floor and light never change, and the order of its poses is fixed while the view shows every instance. So a frame
+/// with the same pose can keep the shadows and the vertices, and one with the same view needs only new joints. Other
+/// scenes always upload everything.
+struct History {
+    is_valid: bool = false
+    count: u32 = 0
+    tick: u32 = 0
+    shadows: u32 = 0
+    packet: Vec<u8> = []
+}
+
+/// Adds the time that has passed. True if the pose changed.
+fn Scene.advance(mut s: Scene, ns: u64) -> bool {
+    if s.is_playing { s.debt += ns * 60 }
+    let ticks = s.debt / 1000000000
+    s.debt = s.debt % 1000000000
+    s.tick = ((s.tick.to_u64() + ticks) % s.rig.phases.to_u64()).to_u32()
+    ticks != 0
+}
+
+/// Draws one frame and submits it.
+fn Scene.draw(mut s: Scene, mut history: History, mut pass: gfx_native.LitPass, d: bgpu.Device, output: bgpu.TextureView, width: u32, height: u32) -> bool needs { bgpu.Gpu, std.Log } {
+    if !s.rig.prepare(s.tick, s.count, Shot { width, height, orbit: s.orbit, shadows: s.has_shadows, pan: s.pan }) { return false }
+    let r: view Rig = s.rig
+    let shadows = r.view[0].shadows
+    let is_plain = r.is_gpu && !r.is_studio && !r.has_morphs && r.view[0].instances == s.count
+    let can_keep = is_plain && history.is_valid && pass.can_redraw() && history.count == s.count
+    let e = d.create_command_encoder()
+    let is_recorded = if can_keep && history.shadows == shadows && history.tick == s.tick {
+        pass.redraw(d, mut e, output, gfx.row_bytes([r.view[0].camera]))
+    } else if can_keep && history.packet == r.packet {
+        pass.repose(d, mut e, output, r.joint_bytes())
+    } else { r.record_on(mut pass, d, mut e, output) }
+    let _ = d.submit([e.finish()])
+    history = History { is_valid: is_recorded && is_plain, count: s.count, tick: s.tick, shadows, packet: r.packet.clone() }
+    is_recorded
+}
+
+fn Scene.set_title(mut s: Scene, window: platform_native.Handle, width: u32, height: u32) needs { platform_native.Host } {
+    let title = "Survey crew | ${if s.is_playing { "Orbit" } else { "Scrub" }} | ${s.count} rig${if s.count == 1 { "" } else { "s" }} | shadows ${if s.has_shadows { "on" } else { "off" }} | ${width}x$height"
+    if title == s.title { return }
+    let _ = platform_native.set_title(window, title)
+    s.title = title
+}
+
+fn Scene.handle(mut s: Scene, e: input.Event, window: platform_native.Handle) needs { platform_native.Host } {
+    if e.kind is .Blur || (e.kind is .Up && e.a == input.KEY_S) { s.is_shadow_key_down = false }
+    if e.kind is .MouseDown && e.a == 1 { s.is_playing = !s.is_playing }
+    if e.kind is .Motion && platform_native.metrics(window) is .Some(size) && size.width > 0 {
+        let u = (e.a.to_f32() / size.width.to_f32()).clamp(0.0, 1.0)
+        if s.is_playing { s.orbit = 2.0 * u - 1.0 } else { s.tick = (s.rig.phases.to_f32() * u).to_u32() % s.rig.phases }
+    }
+    if !(e.kind is .Down) { return }
+    if e.a == input.KEY_S && !s.is_shadow_key_down {
+        s.has_shadows = !s.has_shadows
+        s.is_shadow_key_down = true
+    }
+    if s.rig.is_paint { s.rig.flags = paint_key(s.rig.flags, e.a, s.rig.has_full_lights) }
+    if s.rig.is_studio {
+        if e.a == input.KEY_D { s.rig.light_flags = s.rig.light_flags ^ 1 }
+        if e.a == input.KEY_P { s.rig.light_flags = s.rig.light_flags ^ 2 }
+        if e.a == input.KEY_T { s.rig.light_flags = s.rig.light_flags ^ 4 }
+    }
+    if e.a == input.KEY_1 { s.count = 1 }
+    if e.a == input.KEY_2 { s.count = 10 }
+    if e.a == input.KEY_3 { s.count = 50 }
+    if e.a == input.KEY_LEFT { s.pan = std.num.max(-12.0, s.pan - 1.0) }
+    if e.a == input.KEY_RIGHT { s.pan = std.num.min(12.0, s.pan + 1.0) }
+    if e.a == input.KEY_HOME { s.pan = 0.0 }
+}
+
+/// The light and material bits after a key. finish.blood gives their meaning.
+priv fn paint_key(flags: u32, code: i32, has_full_lights: bool) -> u32 {
+    let f = flags
+    if code == input.KEY_T { f = (f & 255) | (if f >= 2048 { 0u32 } else { 2816 }) }
+    if f >= 2048 {
+        if code == input.KEY_A && f >= 32768 && has_full_lights { f = f ^ 262144 }
+        if code == input.KEY_I && f >= 32768 && (f & 262144) == 0 { f = f ^ 131072 }
+        if code == input.KEY_C { f = (f & 32767) | (if (f & 65536) != 0 { 0u32 } else if (f & 32768) != 0 { (f & 262144) | 65536 } else { 32768 }) }
+        if code == input.KEY_Y { f = f ^ 4096 }
+        if code == input.KEY_D { f = f ^ 8192 }
+        if code == input.KEY_U { f = f ^ 16384 }
+        if code == input.KEY_L {
+            let next: u32 = match (f >> 8) & 7 { 2 => 3, 3 => 5, _ => 2 }
+            f = (f & ~1792u32) | (next << 8)
+        }
+    } else if code == input.KEY_L { f = (f + 256) % 1536 }
+    if code == input.KEY_F { f = (f & ~128u32) ^ 64 }
+    if code == input.KEY_H { f = (f & ~64u32) ^ 128 }
+    if code == input.KEY_M { f = f ^ 2 }
+    if code == input.KEY_G { f = f ^ 4 }
+    if code == input.KEY_E { f = f ^ 8 }
+    if code == input.KEY_B { f = f ^ 16 }
+    if code == input.KEY_Q { f = f ^ 32 }
+    if code == input.KEY_N { f = f ^ 1 }
+    f
+}

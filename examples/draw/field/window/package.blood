@@ -1,0 +1,17 @@
+/// The demos that run in a window, as a native program. native.sh stages it with the field package's sources.
+Package {
+    name: "field"
+    entry: "field.main"
+    deps: [
+        Dep { name: "gfx" }
+        Dep { name: "input" }
+        Dep { name: "platform" }
+        Dep { name: "platform_native", allow_ffi: true }
+        Dep { name: "gfx_native", caps: [.Env], allow_ffi: true }
+        Dep { name: "gfx_window", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Env, .Fs, .Stdio, .Clock]
+    ffi: Ffi {}
+}

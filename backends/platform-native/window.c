@@ -4,6 +4,7 @@
 #define SDL_MAIN_HANDLED
 #endif
 #include <SDL2/SDL.h>
+#include <SDL2/SDL_syswm.h>
 #include "window.h"
 #if defined(SDL_VIDEO_DRIVER_COCOA)
 #include <SDL2/SDL_metal.h>
@@ -72,6 +73,46 @@ void *bs_window_metal_layer(uint32_t id) {
     return layer;
 }
 #endif
+
+// The window as its system names it, for a graphics library that makes a surface
+// of it. The kinds are 1 Cocoa, 2 Win32, 3 Xlib and 4 Wayland.
+uint32_t bs_window_native(uint32_t id, uint64_t *words, size_t count) {
+    Slot *s = lookup(id);
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (!s || !words || count != 3 || !SDL_GetWindowWMInfo(s->window, &info)) return 0;
+    memset(words, 0, 3 * sizeof *words);
+#if defined(SDL_VIDEO_DRIVER_COCOA)
+    if (info.subsystem == SDL_SYSWM_COCOA) {
+        if (!bs_window_metal_layer(id)) return 0;
+        words[1] = (uintptr_t)s->metal;
+        return 1;
+    }
+#endif
+#if defined(SDL_VIDEO_DRIVER_WINDOWS)
+    if (info.subsystem == SDL_SYSWM_WINDOWS) {
+        words[0] = (uintptr_t)info.info.win.hinstance;
+        words[1] = (uintptr_t)info.info.win.window;
+        return words[0] && words[1] ? 2 : 0;
+    }
+#endif
+#if defined(SDL_VIDEO_DRIVER_X11)
+    if (info.subsystem == SDL_SYSWM_X11) {
+        words[0] = (uintptr_t)info.info.x11.display;
+        words[1] = info.info.x11.window;
+        words[2] = (uint32_t)DefaultScreen(info.info.x11.display);
+        return 3;
+    }
+#endif
+#if defined(SDL_VIDEO_DRIVER_WAYLAND)
+    if (info.subsystem == SDL_SYSWM_WAYLAND) {
+        words[0] = (uintptr_t)info.info.wl.display;
+        words[1] = (uintptr_t)info.info.wl.surface;
+        return 4;
+    }
+#endif
+    return 0;
+}
 
 static Slot *by_sdl(uint32_t id) {
     if (!id) return NULL;

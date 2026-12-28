@@ -20,7 +20,6 @@ fi
 out=$root/target/rig-view
 library=librig.so
 if [[ $(uname -s) == Darwin ]]; then library=librig.dylib; fi
-if [[ ${1:-} == --metal ]]; then out=$root/target/rig-view-metal; fi
 mkdir -p "$out"/web
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
@@ -31,12 +30,8 @@ cd "$stage"
 echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core","assets","animation","gfx","demo"] }' > workspace.blood
 "$blood" check
 "$blood" test
-if [[ ${1:-} == --metal ]]; then
-  "$blood" build rig_view --target macos-arm64 --emit cdylib --emit-header "$out/rig.h" -o "$out/librig.dylib"
-else
-  "$blood" build rig_view --target wasm32-unknown-unknown --emit cdylib -o "$out/web/rig.wasm"
-  "$blood" build rig_view --emit cdylib --emit-header "$out/rig.h" -o "$out/$library"
-fi
+"$blood" build rig_view --target wasm32-unknown-unknown --emit cdylib -o "$out/web/rig.wasm"
+"$blood" build rig_view --emit cdylib --emit-header "$out/rig.h" -o "$out/$library"
 cd "$root"
 python3 examples/rig-view/fixture.py > "$out/web/robot.glb"
 python3 examples/skin/fixture.py "$out/web/shell.glb"

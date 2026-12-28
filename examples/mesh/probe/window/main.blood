@@ -1,0 +1,182 @@
+/// Shows the probe scene in a window. It reads the files in `web`.
+namespace mesh_demo
+
+bundle Windowed = { bgpu.Gpu, platform_native.Host, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, physics.Solver }
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, platform_native.Host, std.Log.Null, physics.Solver } {
+        let .Some(window) = platform_native.open(platform.Window { width: 960, height: 640 }) else {
+            std.sys.Stdio.eprintln("Failed: no window")
+            return 1
+        }
+        let done = try { run(window)? }
+        platform_native.close(move window)
+        try {
+            done?
+            0
+        } catch { Failed { what } => {
+            std.sys.Stdio.eprintln("Failed: $what")
+            1
+        } }
+    } }
+}
+
+/// What stays when the device is made again.
+struct State {
+    ids: [u32; 6] = [0; 6]
+    orbit: f32 = 0.0
+    /// Where the next image has a click, as parts of the window.
+    click: Option<[f32; 2]> = .None
+    wire: bool = true
+    has_effect: bool = true
+    is_playing: bool = false
+    /// Write the next image to a file.
+    is_saving: bool = false
+    generation: u32 = 1
+    /// Steps of the scene that ran, and those for the next image.
+    tick: u64 = 0
+    pending: u32 = 0
+    /// Time that no step has used yet, in 60ths of a nanosecond.
+    debt: u64 = 0
+}
+
+@derive(Copy, Eq) enum Next { Quit, Restart }
+
+priv fn run(window: platform_native.Handle) needs { Windowed } fails { Failed } {
+    let state = State {}
+    state.reset()?
+    let done = try { state.run_devices(window)? }
+    let is_closed = close(mut state.ids) == 1
+    done?
+    expect(is_closed, "the scene did not close")?
+}
+
+/// Starts the scene again.
+priv fn State.reset(mut s: State) needs { physics.Solver } fails { Failed } {
+    let bytes = [0u8; 328]
+    expect(description(mut bytes) == 328, "no description of the scene")?
+    if s.ids[0] != 0 { expect(close(mut s.ids) == 1, "the scene did not close")? }
+    expect(open(bytes, mut s.ids) == 1, "the scene did not open")?
+    s.orbit = 0.0
+    s.click = .None
+    s.is_playing = false
+    s.debt = 0
+    s.tick = 0
+    s.pending = 0
+}
+
+priv fn State.run_devices(mut state: State, window: platform_native.Handle) needs { Windowed } fails { Failed } {
+    while true {
+        let screen = match move try { gfx_window.Screen.open(window)? } {
+            .Ok(s) => move s
+            .Err(e) => fail Failed { what: e.text() }
+        }
+        let next = try { show(window, mut screen, mut state)? }
+        screen.close()
+        if next? == .Quit { return }
+        state.generation += 1
+    }
+}
+
+/// Handles events and draws, until the window closes or the device must be made again.
+priv fn show(window: platform_native.Handle, mut screen: gfx_window.Screen, mut state: State) -> Next needs { Windowed } fails { Failed } {
+    let panel = Panel.open(screen.gpu.device, screen.format())?
+    let next = try { panel.show(window, mut screen, mut state)? }
+    panel.close(screen.gpu.device)
+    next?
+}
+
+priv fn Panel.show(mut p: Panel, window: platform_native.Handle, mut screen: gfx_window.Screen, mut state: State) -> Next needs { Windowed } fails { Failed } {
+    let next: Option<Next> = .None
+    let is_dirty = true
+    let last = std.perf.now_ns()
+    while next is .None {
+        while platform_native.poll_any() is .Some(item) {
+            let e = item.event
+            if e.kind is .Close || (e.kind is .Down && e.a == input.KEY_ESCAPE) { return .Quit }
+            if e.kind is .Down && e.a == input.KEY_F5 { return .Restart }
+            state.handle(e, item.position)?
+            is_dirty = true
+        }
+        let size = gfx_window.visible_size(window)
+        let now = std.perf.now_ns()
+        if state.is_playing && size is .Some {
+            state.debt += std.num.min(now - last, 100000000) * 60
+            state.pending = std.num.min(8, state.pending.to_u64() + state.debt / 1000000000).to_u32()
+            state.debt = state.debt % 1000000000
+            if state.pending != 0 { is_dirty = true }
+        }
+        last = now
+        let .Some(s) = size else {
+            std.time.sleep(std.time.millis(8))
+            continue
+        }
+        let (width, height) = (s.pixel_width.to_u32(), s.pixel_height.to_u32())
+        if !is_dirty && screen.fits(width, height) {
+            std.time.sleep(std.time.millis(8))
+            continue
+        }
+        match move try { screen.next(width, height)? } {
+            .Ok(frame) => {
+                let output = screen.gpu.device.create_view(frame.texture())
+                let look = state.look(width, height)
+                let drawn = try { p.draw(screen.gpu.device, output, mut state.ids, look)? }
+                screen.show(move frame)
+                drawn?
+                state.tick += state.pending.to_u64()
+                state.pending = 0
+                state.click = .None
+                if state.is_saving {
+                    p.save_image(screen.gpu)?
+                    state.is_saving = false
+                }
+                let _ = platform_native.set_title(window, state.title(width, height))
+                is_dirty = false
+            }
+            .Err(.Timeout | .Occluded | .Outdated) => {}
+            .Err(.Lost) => next = .Some(.Restart)
+            .Err(.Validation) => fail Failed { what: "the window gave no frame" }
+        }
+    }
+    next ?? .Quit
+}
+
+/// Writes the image before the edge filter to `snapshot.rgba`. It never reads the image in the window.
+priv fn Panel.save_image(p: Panel, gpu: gfx_native.Capture) needs { Windowed } fails { Failed } {
+    let .Some(image) = p.post.view() else { fail Failed { what: "no image" } }
+    let pixels = try { gpu.read_rgba8(image.texture(), 32 << 20)? } catch { e => fail Failed { what: "no snapshot: ${e.text()}" } }
+    try { std.sys.Fs.write("snapshot.rgba", pixels)? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot write snapshot.rgba" } }
+}
+
+priv fn State.look(s: State, width: u32, height: u32) -> Look {
+    let click: Option<[f32; 2]> = if s.click is .Some(at) { .Some([at[0] * width.to_f32(), at[1] * height.to_f32()]) } else { .None }
+    Look { orbit: s.orbit, ticks: s.pending, click, wire: s.wire, effect: if s.has_effect { 1 } else { 0 } }
+}
+
+priv fn State.title(s: State, width: u32, height: u32) -> str {
+    let mesh = if s.wire { "wire" } else { "solid" }
+    let effect = if s.has_effect { "contour" } else { "plain" }
+    let pace = if s.is_playing { "playing" } else { "paused" }
+    "Probe | ${s.generation} | ${width}x$height | Tick ${s.tick} | Pick ${s.ids[5]} | $mesh $effect | $pace"
+}
+
+priv fn State.handle(mut s: State, e: input.Event, position: Option<platform.PointerSample>) needs { physics.Solver } fails { Failed } {
+    if e.kind is .MouseDown && e.a == 1 && position is .Some(p) && p.x >= 0 && p.y >= 0 && p.x < p.width && p.y < p.height {
+        s.click = .Some([p.x.to_f32() / p.width.to_f32(), p.y.to_f32() / p.height.to_f32()])
+    }
+    if !(e.kind is .Down) { return }
+    if e.a == input.KEY_R { s.reset()? }
+    if e.a == input.KEY_W { s.wire = !s.wire }
+    if e.a == input.KEY_C { s.has_effect = !s.has_effect }
+    if e.a == input.KEY_S { s.is_saving = true }
+    if e.a == input.KEY_SPACE {
+        s.is_playing = !s.is_playing
+        s.debt = 0
+    }
+    if e.a == input.KEY_N {
+        s.is_playing = false
+        if s.pending < 8 { s.pending += 1 }
+    }
+    if e.a == input.KEY_RIGHT { s.orbit = std.num.min(1.0, s.orbit + 0.25) }
+    if e.a == input.KEY_LEFT { s.orbit = std.num.max(-1.0, s.orbit - 0.25) }
+}

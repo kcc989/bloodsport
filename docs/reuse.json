@@ -43,7 +43,7 @@
       "limits": "No physical device latency measurement."
     },
     {
-      "paths": ["packages/gfx", "backends/gfx-web", "backends/gfx-wgpu", "backends/gfx-native", "examples/draw", "examples/rig-view"],
+      "paths": ["packages/gfx", "backends/gfx-web", "backends/gfx-wgpu", "backends/gfx-native", "backends/gfx-window", "examples/draw", "examples/rig-view"],
       "method": "Reuse triangle shader and instance setup. Implement independent raster, skin and shadow passes on WebGPU and wgpu-native.",
       "records": ["examples/draw/reuse.json", "examples/rig-view/reuse.json"],
       "benchmark": "node examples/draw/bench.mjs",
