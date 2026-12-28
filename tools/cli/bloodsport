@@ -12,6 +12,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 import adapters
 import diagnose
+import diagnostics
 import frames
 import projects
 import parity
@@ -93,6 +94,7 @@ def launch(directory, app, commands, adapter, start=0, prior=None, observe=None,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--diagnostics", type=Path, metavar="NEW.json", help="save command outcome and recovery argv")
     subs = parser.add_subparsers(dest="command", required=True)
     new = subs.add_parser("new", help="create an independent Blood workspace")
     new.add_argument("directory", type=Path)
@@ -317,6 +319,11 @@ def main():
     play.add_argument("--record", type=Path)
     play.add_argument("--on-failure", type=Path, help="new folder for a failed assertion bundle")
     args = parser.parse_args()
+    with diagnostics.report(args):
+        return dispatch(args, parser)
+
+
+def dispatch(args, parser):
     if args.command == "test" and (args.record or args.on_failure or args.evidence) and not args.scenario:
         parser.error("scenario recording requires --scenario")
     if args.command == "export-repro":
@@ -379,7 +386,7 @@ def main():
                               inspector_protocol="bloodsport.inspector.1",
                               pixel_protocol="bloodsport.failure-pixels.1",
                               repro_protocol="bloodsport.repro-kit.1", profile_limit=128, templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
-                              kit_templates=projects.TEMPLATES,
+                              kit_templates=projects.TEMPLATES, diagnostics=diagnostics.FORMAT,
                               project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
                               play_profile="bloodsport.play-profile.1",
                               record_protocol="bloodsport.record.1", sequence_protocol="bloodsport.sequence.1",
@@ -436,7 +443,12 @@ def main():
         if args.command == "run":
             app = config["name"] if config else args.example
             if args.inputs:
-                commands = json.loads(args.inputs.read_text())
+                try:
+                    commands = json.loads(args.inputs.read_text())
+                except json.JSONDecodeError as err:
+                    diagnostics.note("invalid_json", err.msg, line=err.lineno, column=err.colno,
+                                     path=args.inputs.absolute())
+                    raise
             elif config:
                 commands = config["inputs"]
             elif app in APPS:

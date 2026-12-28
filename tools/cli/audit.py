@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import adapters
+import diagnostics
 from adapters import canonical
 from diagnose import digest, write
 import host_diagnosis
@@ -270,4 +271,15 @@ def run(args, tmp):
     write(out / "report.json", report)
     shutil.copytree(out, args.output)
     print(canonical(report))
-    return int(any(r["status"] != "passed" for r in report["results"]))
+    for row in report["results"]:
+        if row["status"] == "passed":
+            continue
+        reference = row["status"] == "reference_failed"
+        failure = row["reference_failed"][0] if reference else row["first"]
+        case = None if reference else replay or args.output / str(row["seed"]) / "failure.json"
+        diagnostics.note("invariant_failed", "Inspect the timeline and verify the repair with --recheck.",
+                         seed=row["seed"], status=row["status"], invariant=failure,
+                         tick=None if reference else row["first_tick"], case=case.absolute() if case else None,
+                         report=(args.output / "report.json").absolute())
+        return 1
+    return 0
