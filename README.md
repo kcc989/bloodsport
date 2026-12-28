@@ -98,8 +98,9 @@ held, samples a Bloodshot bone at application time and writes a triangle
 per tick. Release pauses both position and pose. Assertions check the pause
 and arrival. The example produces draw records without opening a window.
 
-See the [validation matrix](docs/VALIDATION.md) for the manual native and
-Chromium suite, including the separate GPU, audio and physics requirements.
+The [integration handoff](docs/HANDOFF.md) lists tested revisions and
+commands. See the [validation matrix](docs/VALIDATION.md) for the manual
+native and Chromium suite, including GPU, audio and physics requirements.
 
 ## Workspace conventions
 
