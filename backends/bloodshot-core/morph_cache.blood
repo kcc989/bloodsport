@@ -1,0 +1,125 @@
+namespace bloodshot
+
+/// MRP1 supplements an unchanged BMAS mesh or an ordinary mesh/CLP1 pair.
+/// The clip is empty when no skin was selected.
+pub struct CookedMorph { pub mesh:Vec<u8>, pub clip:Vec<u8>, pub morph:Vec<u8> }
+
+priv fn encode_morph(asset:MorphAsset, linked:[u8], skinned:bool) -> Vec<u8> fails { Error } {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b"MRP1")
+    out.push_bytes(std.crypto.sha256(linked))
+    out.push_u32_le(if skinned { 1u32 } else { 0u32 })
+    out.push_u32_le(asset.vertices.to_u32())
+    out.push_u32_le(asset.targets.len().to_u32())
+    out.push_u32_le(asset.times.len().to_u32())
+    out.push_u32_le(if asset.step { 1u32 } else if asset.cubic { 2u32 } else { 0u32 })
+    for i in 0..asset.targets.len() {
+        let t = asset.targets[i]
+        let mask = 0u32
+        if t.positions.len() > 0 { mask += 1 }
+        if t.normals.len() > 0 { mask += 2 }
+        if t.tangents.len() > 0 { mask += 4 }
+        out.push_u32_le(mask)
+        out.push_u32_le(asset.weights[i].to_bits())
+        for v in t.positions { put_axis(mut out,v) }
+        for v in t.normals { put_axis(mut out,v) }
+        for v in t.tangents { put_axis(mut out,v) }
+    }
+    for x in asset.times { out.push_u32_le(x.to_bits()) }
+    for x in asset.values { out.push_u32_le(x.to_bits()) }
+    let blob = bmas_encode(.Blob,0u32,0u32,0u32,0u32,out.view_of())?
+    std.bytes.Bytes.into_vec(move blob)
+}
+
+/// Cook from the validated selection. Never trust caller-authored vector lengths.
+pub fn PreparedGltf.cook_morph(file:PreparedGltf, key:SkinSelection) -> CookedMorph fails { Error } {
+    if key.node >= file.doc.nodes.len() { fail invalid("morph: missing node") }
+    if file.doc.nodes[key.node].skin is .Some(_) {
+        let (skin,morph) = file.morph_skin(key.node,key.part,key.clip)?
+        let pair = encode_validated_skin(skin)?
+        let record = encode_morph(morph,pair.clip.view_of(),true)?
+        return CookedMorph { mesh:move pair.mesh,clip:move pair.clip,morph:move record }
+    }
+    let .Some(index) = file.doc.nodes[key.node].mesh else { fail invalid("morph: missing mesh") }
+    let morph = file.morph(key.node,key.part,key.clip)?
+    let mesh = encode_mesh(file.mesh(index,key.part)?)?
+    let record = encode_morph(morph,mesh.view_of(),false)?
+    CookedMorph { mesh:move mesh,clip:[],morph:move record }
+}
+
+priv fn axes(data:[u8], mut at:u64, count:u64, present:bool) -> Vec<V3> fails { Error } {
+    if !present { return [] }
+    codec_need(data,at,count*12,"morph vectors")?
+    let out = Vec.with_capacity<V3>(count)
+    for i in 0..count { out.push(axis_key(data,mut at)?) }
+    move out
+}
+
+priv fn decode_morph(data:[u8], linked:[u8], vertices:u64, skinned:bool) -> MorphAsset fails { Error } {
+    let .Some(h) = bmas_verify(data,.Blob) else { fail invalid("morph: corrupt BMAS") }
+    if h.dim0 != 0 || h.dim1 != 0 || h.dim2 != 0 || h.format != 0 || h.payload_len < 56 ||
+        !std.bytes.eq(data[64..68],b"MRP1") || !std.bytes.eq(data[68..100],std.crypto.sha256(linked)) {
+        fail invalid("morph: version or dependency mismatch")
+    }
+    let at = 100u64
+    let flag = word(data,mut at)?
+    let n = word(data,mut at)?
+    let targets = word(data,mut at)?
+    let frames = word(data,mut at)?
+    let mode = word(data,mut at)?
+    if flag > 1 || (flag == 1) != skinned || n != vertices || n == 0 ||
+        targets == 0 || targets > 256 || n*targets > 4194304 || mode > 2 ||
+        (mode == 2 && frames < 2) || (frames == 0 && mode != 0) {
+        fail invalid("morph: invalid dimensions or flags")
+    }
+    let values = frames*targets*(if mode == 2 { 3u64 } else { 1u64 })
+    if values > 16777216 { fail invalid("morph: weight budget") }
+    let keys = (frames+values)*4
+    codec_need(data,at,targets*(8+12*n)+keys,"morph records")?
+    let out = MorphAsset { vertices:n,targets:[],weights:[],times:[],values:[],step:mode==1,cubic:mode==2 }
+    for i in 0..targets {
+        let mask = word(data,mut at)?
+        if mask == 0 || mask > 7 { fail invalid("morph: invalid target mask") }
+        out.weights.push(scalar_key(data,mut at)?)
+        let positions = axes(data,mut at,n,(mask & 1u64) != 0)?
+        let normals = axes(data,mut at,n,(mask & 2u64) != 0)?
+        let tangents = axes(data,mut at,n,(mask & 4u64) != 0)?
+        out.targets.push(MorphTarget { positions:move positions,normals:move normals,tangents:move tangents })
+    }
+    if data.len-at != keys { fail invalid("morph: trailing bytes or truncated keys") }
+    out.times = Vec.with_capacity<f32>(frames)
+    out.values = Vec.with_capacity<f32>(values)
+    for i in 0..frames {
+        let t = scalar_key(data,mut at)?
+        if t < 0.0 || (i > 0 && out.times[i-1] >= t) { fail invalid("morph: invalid time") }
+        out.times.push(t)
+    }
+    for i in 0..values { out.values.push(scalar_key(data,mut at)?) }
+    move out
+}
+
+pub fn restore_morph(mesh:[u8], record:[u8]) -> (Mesh3D,MorphAsset) fails { Error } {
+    let .Some(base) = decode_mesh(mesh) else { fail invalid("morph: invalid mesh") }
+    let morph = decode_morph(record,mesh,base.positions.len(),false)?
+    (move base,move morph)
+}
+
+pub fn restore_morph_skin(mesh:[u8], clip:[u8], record:[u8]) -> (SkinAsset,MorphAsset) fails { Error } {
+    let skin = decode_pair(mesh,clip)?
+    let morph = decode_morph(record,clip,skin.mesh.positions.len(),true)?
+    (move skin,move morph)
+}
+
+test "MRP1 preserves signed defaults and cubic triplets, binds role and companion" {
+    let target = MorphTarget { positions:[],normals:[v3(0.25,0.0,0.0)],tangents:[] }
+    let source = MorphAsset { vertices:1,targets:[move target],weights:[-0.5],times:[0.0,2.0],
+        values:[0.0,1.5,0.25,-0.75,0.0,0.0],cubic:true }
+    let blob = encode_morph(source,b"one",false)?
+    let restored = decode_morph(blob.view_of(),b"one",1,false)?
+    assert restored.cubic && !restored.step && restored.weights[0] == -0.5
+    assert restored.targets[0].positions.len() == 0 && restored.targets[0].normals[0].x == 0.25
+    for i in 0..6 { assert restored.values[i].to_bits() == source.values[i].to_bits() }
+    let wrong = try { let _ = decode_morph(blob.view_of(),b"two",1,false)?; false } catch { _ => true }
+    let role = try { let _ = decode_morph(blob.view_of(),b"one",1,true)?; false } catch { _ => true }
+    assert wrong && role
+}

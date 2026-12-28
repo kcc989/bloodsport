@@ -11,12 +11,13 @@ cp -R packages/{assets,animation} backends/bloodshot-core "$stage/"
 src=$root/examples/animation/morph
 mkdir "$stage/app" "$stage/web"
 cp "$src/app.blood.in" "$stage/app/app.blood"
+cp "$src/cache.blood.in" "$stage/app/cache.blood"
 cp target/assets/{AnimatedMorphCube,MorphPrimitivesTest}.glb "$stage/web/"
 cp backends/gfx-web/mesh.{js,wgsl} "$src"/{check.js,morph.wgsl,index.html} "$stage/web/"
 cd "$stage"
 (cd web && sha256sum -c "$src/samples.sha256")
 echo 'Workspace {toolchain:"0.0.25", members:["assets","animation","bloodshot-core","app"]}' >workspace.blood
-echo 'Package {name:"morph_view",ffi:Ffi {symbols:["deform","prepared","snapshot","restore","image"]},
+echo 'Package {name:"morph_view",ffi:Ffi {symbols:["deform","cook_record","frames","prepared","snapshot","restore","image"]},
  deps:[Dep {name:"animation"},Dep {name:"assets"},Dep {name:"bloodshot"}]}' >app/package.blood
 "$blood" check
 "$blood" test

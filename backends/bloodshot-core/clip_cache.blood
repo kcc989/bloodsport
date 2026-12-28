@@ -15,6 +15,10 @@ priv fn put_frame(mut out:std.bytes.Bytes, frame:Transform3D) {
 /// and write nodes in evaluation order so parents are validated in one pass.
 pub fn cook_selection(data:[u8], key:SkinSelection) -> CookedPair fails { Error } {
     let rig = read_skin(data,key.node,key.part,key.clip)?
+    encode_validated_skin(rig)?
+}
+
+priv fn encode_validated_skin(rig:SkinAsset) -> CookedPair fails { Error } {
     let mesh = encode_mesh(rig.mesh)?
     let out = std.bytes.Bytes.new()
     out.push_bytes(b"CLP1")

@@ -1,0 +1,68 @@
+namespace morph_view
+
+priv fn cook_record(data:[u8], mut bytes:[u8], mut lengths:[u32]) -> u32 fails { bloodshot.Error } {
+    let source = assets.prepare_glb(data,65536)?
+    let set = assets.cook_morph(source,bloodshot.SkinSelection { node:0,clip:.Some(0) })?
+    if lengths.len != 3 || set.mesh.len()+set.clip.len()+set.morph.len() > bytes.len { return 0 }
+    lengths[0] = set.mesh.len().to_u32()
+    lengths[1] = set.clip.len().to_u32()
+    lengths[2] = set.morph.len().to_u32()
+    let at = 0u64
+    for x in set.mesh { bytes[at] = x; at += 1 }
+    for x in set.clip { bytes[at] = x; at += 1 }
+    for x in set.morph { bytes[at] = x; at += 1 }
+    at.to_u32()
+}
+
+@export("cook_record")
+pub fn emit(data:[u8], mut bytes:[u8], mut lengths:[u32]) -> u32 {
+    try { cook_record(data,mut bytes,mut lengths)? } catch { _ => 0u32 }
+}
+
+/// Decode once per batch. Layout per frame is XYZ then normal XYZ per vertex.
+priv fn frames(mesh:[u8], clip:[u8], record:[u8], times:[f32], mut out:[f32]) -> u32
+    fails { bloodshot.Error,animation.SkinError } {
+    if out.len != times.len*144 { return 0 }
+    let weights = [0.0f32;2]
+    let p = [bloodshot.v3(0.0,0.0,0.0);24]
+    let n = p
+    let world = [bloodshot.Transform3D {};2]
+    let palette = [bloodshot.Transform3D {};1]
+    let unused = [[0.0f32;4];1]
+    if clip.len == 0 {
+        let (base,morph) = assets.load_cooked_morph(mesh,record)?
+        if morph.vertices != 24 || morph.targets.len() != 2 { return 0 }
+        let before = std.perf.heap_allocs()
+        for i in 0..times.len {
+            animation.morph_weights(morph,times[i],mut weights)?
+            animation.morph_vectors(morph,.Position,weights,base.positions.view_of(),mut p)?
+            animation.morph_vectors(morph,.Normal,weights,base.normals.view_of(),mut n)?
+            store_frame(p,n,mut out[i*144..(i+1)*144])
+        }
+        assert std.perf.heap_allocs() == before
+    } else {
+        let (skin,morph) = assets.load_cooked_morph_skin(mesh,clip,record)?
+        if morph.vertices != 24 || morph.targets.len() != 2 { return 0 }
+        let before = std.perf.heap_allocs()
+        for i in 0..times.len {
+            animation.sample_skin(skin,times[i],mut world,mut palette)?
+            animation.morph_weights(morph,times[i],mut weights)?
+            animation.morph_surface(skin,morph,weights,palette,mut p,mut n,mut unused[0..0])?
+            store_frame(p,n,mut out[i*144..(i+1)*144])
+        }
+        assert std.perf.heap_allocs() == before
+    }
+    1
+}
+
+priv fn store_frame(p:[bloodshot.V3], n:[bloodshot.V3], mut out:[f32]) {
+    for j in 0..24 {
+        let row = [p[j].x,p[j].y,p[j].z,n[j].x,n[j].y,n[j].z]
+        for k in 0..6 { out[6*j+k] = row[k] }
+    }
+}
+
+@export("frames")
+pub fn restore_frames(mesh:[u8], clip:[u8], record:[u8], times:[f32], mut out:[f32]) -> u32 {
+    try { frames(mesh,clip,record,times,mut out)? } catch { _ => 0u32 }
+}
