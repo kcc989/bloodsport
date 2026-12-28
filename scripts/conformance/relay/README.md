@@ -15,7 +15,6 @@ build inputs. Choose a fresh project directory each time.
 ```sh
 scripts/bootstrap.sh
 export PATH="$PWD/.tools/blood:$PATH"
-rustup target add wasm32-unknown-unknown
 python3 -m venv .tools/relay-venv
 source .tools/relay-venv/bin/activate
 python3 -m pip install Pillow==13.0.0 playwright==1.62.0
