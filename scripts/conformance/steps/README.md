@@ -85,6 +85,10 @@ restarts the experiment.
   every pose palette and trace, then reads the actual skinned vertex buffers
   on both targets at ticks 26–27, 34, 44, 70, 97 and 104–108. It checks them against
   CPU deformation and restores camera travel to verify both sole markers.
+  Before the timed calls, the native host tries all 120 single jump edits
+  in coordinated mode. It checks for finite traces, input agreement and
+  marker continuity while a plant still has weight. The browser test
+  inserts a jump at tick 12 and checks that reset restores the trace.
 
 ## What the measurements mean
 
