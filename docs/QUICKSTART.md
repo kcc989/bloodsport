@@ -8,6 +8,7 @@ packages without adopting the sample's rules or an ECS.
 | --- | --- | --- |
 | [Minimal app](#minimal-app) | `bs_clock` | Change one input and rebuild a native binary |
 | [Replay a bug](#replay-a-bug) | `bs_replay`, `bs_inspector` | Identify the exact tick and affected observations |
+| [Stream a route](#stream-a-route) | `physics`, `bloodsport.nav`, `assets` | Change a live speed setting while moving a body over two resident tiles |
 | [Imported materials](#imported-materials) | `assets`, `gfx` with `lit` | Compare a CPU reference with two graphics hosts, without Rust |
 | [Full sample](#full-sample) | `input`, `physics`, `assets`, `animation`, `bloodsport.audio`, `gfx` with `commands` and `outline` | Play a skinned clip and compare jump timing, captures and sound |
 
@@ -104,6 +105,24 @@ python3 scripts/sdk.py "$lab/kit.tar.gz" --audit "$lab/queue/sdk" \
 For interactive breakpoints and filtered observations, try
 [debugging Night Rail](../tools/cli/rail/DEBUG.md).
 
+## Stream a route
+
+[Causeway](../scripts/conformance/causeway) runs without a graphics host.
+Install Rust with Cargo and a C++17 compiler. The first build fetches
+Recast and locked Cargo dependencies. From the setup shell, run
+
+```sh
+scripts/conformance/causeway/install.sh "$lab/causeway"
+python3 "$lab/causeway/run.py" --chunk 1 --substeps 4 --trace "$lab/trip.csv"
+```
+
+The application replaces a two-tile window six times. Look for
+`replacement_tick` 47 with one byte delivered per tick instead of 43 with
+two. Inspect `contact` in the CSV separately from forward progress. The ball
+can briefly leave the deck at a seam. To test refusal, run
+`python3 "$lab/causeway/run.py" --changes 1`. Expect exit 2 after the
+application verifies the old route and removes the staged body.
+
 ## Graphics prerequisites
 
 For either graphics path add unzip, the Vulkan loader and a Vulkan ICD,
@@ -181,3 +200,16 @@ the running clip continues through the jump. Native checks use offscreen
 rendering and PCM samples. The [recorded runs](VALIDATION.md#recorded-runs)
 used software graphics. They establish neither hardware frame rates nor
 physical audio output, macOS compatibility or per-foot collision.
+
+## Measure a combined scene
+
+For a separate 50-character, 50-body workload, follow the
+[Crossing prerequisites](../scripts/conformance/crowd#reproduce-on-linux)
+and run `python3 scripts/conformance/crowd/suite.py "$lab/crossing"`.
+The short Linux run checks state and captures on SwiftShader. For physical
+Apple Silicon, use the [hardware setup](../scripts/conformance/crowd#apple-silicon-hardware-run)
+and `scripts/conformance/crowd/apple.sh ../crossing-apple reference`
+on that machine. The reference profile requests 600 measured frames per
+mode at 1440p. Read simulation and GPU pass timings separately in
+`summary.md`. The synchronized time includes readback and cannot establish
+display cadence.

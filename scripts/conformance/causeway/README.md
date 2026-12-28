@@ -84,3 +84,13 @@ corrupt replacement. `--stress` also runs 100 replays, 100 refused swaps
 and all 128 combinations of range sizes, substep counts and replacement
 validity. This exercise checks repeated teardown through the public APIs.
 It does not measure allocator residency or replace a long soak.
+
+## Observed on Linux
+
+In the [recorded run](../../../docs/VALIDATION.md#recorded-runs), all six
+swap ticks reported contact. Across the whole trip, 695 of 731 ticks did.
+The two longest gaps lasted 11 ticks each, starting near 16 m and 8 m on
+the return leg. The center reached 0.291 m above the deck for a 0.25 m
+radius. The corridor remained usable. This example tests caller-managed
+residency and rollback. A character requiring continuous ground support
+would need a separate seam and contact policy.
