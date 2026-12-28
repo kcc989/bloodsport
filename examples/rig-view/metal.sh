@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Apple Silicon indexed scene. Supply a local SDL2.framework and wgpu-native 29 prefix.
+# Apple Silicon indexed scene. Supply a local SDL2.framework and the prefix from scripts/bgpu.sh.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
 sdk=$(cd "${RIG_SDK:-$root}" && pwd)
 out=$root/target/rig-view-metal
 platform=$sdk/backends/platform-native
-wgpu=$(cd "${WGPU_HOME:?Set WGPU_HOME to wgpu-macos-aarch64-release}" && pwd)
+wgpu=$(cd "${WGPU_HOME:?Set WGPU_HOME to the prefix from scripts/bgpu.sh}" && pwd)
 benchmark=false
 if [[ ${1:-} == --benchmark || ${1:-} == --benchmark-build ]]; then
     benchmark=true

@@ -24,7 +24,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory target/probe/web
 
 Open http://127.0.0.1:8765 with WebGPU enabled. On the
 browser, after device loss, reload the page to restart. For native offscreen
-capture set WGPU_HOME to the [wgpu-native prefix](../../draw/README.md).
+capture set WGPU_HOME to the [bgpu prefix](../../draw/README.md).
 The pixel check uses Python Playwright, Pillow and /usr/bin/chromium.
 For exact replication use SwiftShader for both hosts.
 

@@ -41,7 +41,7 @@ if [[ ${1:-} == --sample ]]; then
 fi
 if [[ ${1:-} == --sample || ${1:-} == --transform || ${1:-} == --tangent || ${1:-} == --blend || ${1:-} == --paint || ${1:-} == --cutout ]]; then
     "$blood" build texture_bridge --emit cdylib --emit-header reader.h -o libreader.so
-    wgpu=${WGPU_HOME:-$root/.tools/wgpu-v29.0.1.1}
+    wgpu=${WGPU_HOME:-$root/.tools/bgpu-v0.1.4}
     export LD_LIBRARY_PATH="$PWD:$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     clang -std=c2x -O2 -shared -fPIC -I. -I"$wgpu/include" -I"$root/backends/gfx-wgpu" \
         -I"$root/vendor/bloodshot/src/linux" "$root/examples/assets/texture/sampling.c" \

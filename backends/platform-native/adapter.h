@@ -1,5 +1,5 @@
 #pragma once
-// Optional wgpu-native 29 queries. Borrow the caller's live instance/adapter.
+// Optional bgpu queries. Borrow the caller's live instance/adapter.
 // The native enumeration ABI has no output capacity, so only request counts.
 // The caller picks its adapter using its surface and device requirements.
 #include <webgpu/wgpu.h>

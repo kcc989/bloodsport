@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 : "${RIG_SDK:?Set RIG_SDK to the installed kit with animation, assets and gfx lit hosts}"
-: "${WGPU_HOME:?Set WGPU_HOME to the local wgpu-native 29 prefix}"
+: "${WGPU_HOME:?Set WGPU_HOME to the prefix from scripts/bgpu.sh}"
 case "${1:-}" in
     --allow-software|--require-hardware) ;;
     *) echo "Usage: $0 --require-hardware|--allow-software" >&2; exit 2 ;;

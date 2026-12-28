@@ -1,6 +1,6 @@
 # Desktop capability checks
 
-These local probes exercise the SDL adapter and its wgpu-native surface bridge.
+These local probes exercise the SDL adapter and its bgpu surface bridge.
 They use only disposable file fixtures and a window. Run as a normal user in
 a logged-in session. No downloads, driver changes, elevation, clipboard access
 or global input automation are required. Use trusted local dependencies.
@@ -56,13 +56,13 @@ or change system policy to get a pass. The optional Blood application
 ## Apple Silicon
 
 Use Apple Clang with C2x support, macOS development headers, SDL2.framework
-2.32.4 and wgpu-native 29.0.1.1 from the
-[Metal build inputs](../rig-view/reuse.json). Set both paths to extracted
-directories. The script links against their local paths.
+2.32.4 from the [Metal build inputs](../rig-view/reuse.json) and the
+library that `scripts/bgpu.sh` builds. The script links against their local paths.
 
 ```sh
 export SDL_FRAMEWORKS=/path/to/frameworks  # contains SDL2.framework
-export WGPU_HOME=/path/to/wgpu-macos-aarch64-release
+scripts/bgpu.sh
+export WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
 examples/platform-only/check-desktop.sh --interactive
 ```
 
@@ -75,7 +75,7 @@ an SDL library prefix instead of the framework.
 
 ## Linux and Chromium
 
-Set WGPU_HOME to the Linux x86-64 wgpu-native 29.0.1.1 prefix and use
+Set WGPU_HOME to the prefix from `scripts/bgpu.sh` and use
 Clang 19 and SDL2 development headers. Run the interactive command above
 or use the following from the repository root with Xvfb, xauth, xwininfo,
 libXtst, a working Vulkan adapter, Blood 0.0.25, Node, Python and Playwright.

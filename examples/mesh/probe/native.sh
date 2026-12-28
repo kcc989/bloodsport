@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 root=$PWD
-wgpu=$(realpath "${WGPU_HOME:?Use wgpu-native 29 release prefix}")
+wgpu=$(realpath "${WGPU_HOME:?Use the prefix from scripts/bgpu.sh}")
 cd target/probe
 app=native
 extra=()

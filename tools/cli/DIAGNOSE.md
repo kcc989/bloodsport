@@ -109,7 +109,7 @@ cd "$work/Radii"
 
 This opt-in exercise needs Linux, Blood 0.0.25, LLVM 19 with wasm-ld,
 Playwright, Chromium (`CHROMIUM` or /usr/bin/chromium), Pillow and
-[wgpu-native v29.0.1.1](../../examples/draw/README.md) in `WGPU_HOME`.
+[bgpu v0.1.4](../../examples/draw/README.md) in `WGPU_HOME`.
 It creates independent graphics projects, changes the radius rule only
 when x exceeds 400, verifies the first mismatch at input 2, reads the
 native radius through `inspect`, and applies and checks the repair. It

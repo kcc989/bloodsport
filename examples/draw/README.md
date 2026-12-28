@@ -20,15 +20,16 @@ lost device stops the demo with a message. Reload to recreate the device.
 
 ## Native offscreen check
 
-Set `WGPU_HOME` to an absolute prefix containing `include/webgpu` and `lib`.
-For the tested Linux x86-64 configuration, unpack
-[wgpu-native v29.0.1.1](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1)
-(`wgpu-linux-x86_64-release.zip`, SHA-256
-`95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a`).
-This external dependency is not redistributed.
+The native library is [bgpu 0.1.4](https://github.com/Joseluk/bgpu/tree/v0.1.4)
+(MIT), a Blood port of wgpu. It has the C interface and library name of
+wgpu-native 29.0.1.1. `scripts/bgpu.sh` compiles it from commit
+`b8861d39cbf95a7ef74e9306b3cf249878486115` with the bootstrapped Blood, on
+Linux x86-64 or a Mac with Apple silicon. This external dependency is not
+redistributed.
 
 ```sh
-WGPU_HOME=/absolute/path/to/wgpu examples/draw/build.sh
+scripts/bgpu.sh
+WGPU_HOME="$PWD/.tools/bgpu-v0.1.4" examples/draw/build.sh
 ```
 
 This also builds the same application as a native shared library, checks a

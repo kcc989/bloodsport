@@ -17,7 +17,7 @@ from transport import emit
 
 ROOT = Path(__file__).resolve().parents[3]
 NATIVE = ROOT / "target/interactive-platform/native"
-GPU = Path(os.environ.get("WGPU_HOME", ROOT / ".tools/wgpu-v29.0.1.1"))
+GPU = Path(os.environ.get("WGPU_HOME", ROOT / ".tools/bgpu-v0.1.4"))
 
 
 def run(display, proc, request, shared):

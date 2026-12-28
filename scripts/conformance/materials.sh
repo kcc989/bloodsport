@@ -12,8 +12,8 @@ root=$(cd "$(dirname "$0")/../.." && pwd -P)
 python3 -c 'import numpy, PIL, playwright.sync_api'
 [[ ! -d /usr/lib/llvm-19/bin ]] || export PATH="/usr/lib/llvm-19/bin:$PATH"
 if [[ -z ${WGPU_HOME:-} ]]; then
-    WGPU_HOME=$root/.tools/wgpu-v29.0.1.1
-    [[ -d $WGPU_HOME ]] || "$root/scripts/wgpu.sh"
+    WGPU_HOME=$root/.tools/bgpu-v0.1.4
+    [[ -d $WGPU_HOME ]] || "$root/scripts/bgpu.sh"
 fi
 WGPU_HOME=$(realpath "$WGPU_HOME")
 export WGPU_HOME
@@ -67,7 +67,7 @@ printf '#!/usr/bin/env bash\nfixture=%q\ncache=%q\n' "$fixture" "$cache" >build.
 cat >>build.sh <<'BUILD'
 set -euo pipefail
 cd "$(dirname "$0")"
-: "${WGPU_HOME:?Set WGPU_HOME to the wgpu-native 29.0.1.1 Linux prefix}"
+: "${WGPU_HOME:?Set WGPU_HOME to the the prefix from scripts/bgpu.sh}"
 export LD_LIBRARY_PATH="$WGPU_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 if [[ -z ${VK_ICD_FILENAMES:-} && -z ${VK_DRIVER_FILES:-} && -f /usr/lib/chromium/vk_swiftshader_icd.json ]]; then
     export VK_ICD_FILENAMES=/usr/lib/chromium/vk_swiftshader_icd.json
