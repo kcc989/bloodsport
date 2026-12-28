@@ -1,0 +1,80 @@
+/// `bloodsport sample`: record the ordered snapshots of one backend of an application.
+namespace bs_cli
+
+priv struct SampleOptions { adapter: str, backend: str, inputs: str, output: str }
+
+/// Runs a trusted program with `message` on standard input and returns its output. It has no time
+/// limit, because a backend can be a browser or a slow device. Its errors go to the caller.
+priv fn consult(program: str, message: str, watcher: std.sys.SignalWatcher) -> str needs {
+    std.sys.Clock, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    let child = try { std.sys.spawn_io(std.sys.command(program), options)? } catch { e => fail unusable(e) }
+    let state = progress(message, 0)
+    let outcome = try exchange_all(mut child, mut state, watcher)
+    if outcome is .Err(_) {
+        child.abort()
+        let _ = outcome?
+        fail problem("the adapter stopped")
+    }
+    let exit = finish(move child)?
+    if outcome? is .Some(stop) { fail interrupted(stop) }
+    if exit != 0 {
+        fail Problem {
+            message: "the adapter ended with exit $exit", code: "process_failed",
+            details: facts([("tool", word("adapter")), ("tool_exit", std.json.Value.from_i64(exit))]),
+        }
+    }
+    try { state.pending.to_str()? } catch { std.Malformed { .. } => fail problem("adapter response is not UTF-8") }
+}
+
+/// Sends the request and reads all output. Returns the last stop signal that came meanwhile.
+priv fn exchange_all(mut child: std.sys.IoChild, mut state: Progress, watcher: std.sys.SignalWatcher) -> Option<std.sys.Signal> needs {
+    std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let signal: Option<std.sys.Signal> = .None
+    while true {
+        send_request(mut child, mut state)?
+        let pause = if state.writes { 1_000_000 } else { 50_000_000 }
+        let read: Option<u64> = try { .Some(child.read_stdout_within(mut state.pending, pause)?) } catch { e => no_data(e)? }
+        if receive(child, true, watcher)? is .Some(stop) { signal = .Some(stop) }
+        if read == Option.Some(0) { break }
+    }
+    signal
+}
+
+/// Asks the adapter for a snapshot after each input, checks the answer and saves it.
+priv fn take_samples(options: SampleOptions) -> str needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals
+} fails { Problem } {
+    let inputs = read_json(resolve(options.inputs)?)?
+    if inputs.is_object() {
+        check_samples(inputs)?
+        inputs = member(inputs, "inputs")?.to_owned()
+    }
+    if !inputs.is_array() || inputs.len() < 1 || inputs.len() > MAX_TICKS { fail problem("expected 1..$MAX_TICKS ordered inputs") }
+    if exists(options.output)? { fail problem("choose a new output file") }
+    let program = resolve(options.adapter)?
+    let digest = digest_value(inputs)?
+    let message = canonical(facts([
+        ("format", word(SAMPLES_FORMAT)), ("inputs", inputs.clone()), ("backend", word(options.backend)), ("inputs_sha256", word(digest)),
+    ]))
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let started = std.sys.Clock.now()
+    let report = parse(consult(program, message, watcher)?)?
+    let elapsed = std.sys.Clock.now() - started
+    if text(report, "inputs_sha256") != digest || text(report, "format") != SAMPLES_FORMAT
+        || text(member(report, "provenance")?, "backend") != options.backend {
+        fail problem("adapter response does not match request")
+    }
+    for (key, value) in [
+        ("inputs", inputs.clone()), ("snapshots_sha256", word(digest_value(member(report, "snapshots")?)?)), ("process_ns", count(elapsed)),
+        ("host", word(answer_of("uname", ["-srm"], ".")?)), ("adapter_sha256", word(file_digest(program)?)),
+    ] { report = with_member(report, key, value) }
+    check_samples(report)?
+    save_new(options.output, "${canonical(report)}\n")?
+    let summary: Vec<(str, std.json.Value)> = [("ticks", count(inputs.len()))]
+    for key in ["schema", "provenance", "inputs_sha256", "snapshots_sha256", "process_ns"] { summary.push((key.clone(), member(report, key)?.to_owned())) }
+    facts(summary).encode()
+}
