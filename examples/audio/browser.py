@@ -19,6 +19,8 @@ with sync_playwright() as runner:
         "queue-processor.mjs": root / "backends/audio-web/queue-processor.mjs",
         "voices.wasm": root / "target/voices.wasm",
         "stream.mjs": root / "examples/audio/stream.mjs",
+        "pcm16.mjs": root / "backends/audio-web/pcm16.mjs",
+        "audio.wav": root / "target/audio.wav",
         "spatial.wav": root / "target/spatial.wav",
     }
 

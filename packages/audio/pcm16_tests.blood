@@ -1,0 +1,26 @@
+namespace bloodsport.audio
+
+test "Stereo16 accepts every partition and rejects a short destination atomically" {
+    let input: Vec<u8> = [0,128,255,127, 0,64,0,192, 1,0,255,255]
+    let expected: Vec<f32> = [-1.0,32767.0/32768.0,0.5,-0.5,1.0/32768.0,-1.0/32768.0]
+    let output: Vec<f32> = Vec.filled(6, 0.0)
+    for a in 0..13 {
+        for b in a..13 {
+            let reader = stereo16()
+            for j in 0..6 { output[j] = 3.0 }
+            assert reader.decode(input[0..a], mut output) is .Some(_)
+            assert reader.aligned() == (a%4 == 0)
+            assert reader.decode(input[a..b], mut output[(a/4)*2..6]) is .Some(_)
+            assert reader.decode(input[b..12], mut output[(b/4)*2..6]) is .Some(_)
+            assert reader.aligned()
+            for i in 0..6 { assert expected[i] == output[i] }
+        }
+    }
+    let reader = stereo16()
+    assert reader.decode(input[0..3], mut output) is .Some(0)
+    output[0] = 4.0
+    assert reader.decode(input[3..12], mut output[0..4]) is .None && output[0] == 4.0
+    assert !reader.aligned()
+    assert reader.decode(input[3..12], mut output) is .Some(3) && reader.aligned()
+    assert output[0] == -1.0
+}

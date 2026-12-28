@@ -7,3 +7,13 @@ pub fn decode(bytes: [u8], mut out: [f32]) -> u64 {
     for i in 0..clip.samples.len() { out[i] = clip.samples[i] }
     clip.frames()
 }
+
+/// The browser caller keeps one zero-initialized, eight-byte reader per stream.
+@export("bs_pcm_chunk")
+pub fn chunk(mut state: bloodsport.audio.Stereo16, bytes: [u8], mut out: [f32]) -> i32 {
+    let .Some(n) = state.decode(bytes, mut out) else { return -1 }
+    n.to_i32()
+}
+
+@export("bs_pcm_aligned")
+pub fn aligned(mut state: bloodsport.audio.Stereo16) -> bool { state.aligned() }

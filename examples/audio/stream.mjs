@@ -1,3 +1,4 @@
+import { decodeStereo16 } from "./pcm16.mjs";
 import { capabilities, observeDevice, openStream, selectDevice } from "./output.mjs";
 
 function check(ok, label) {
@@ -35,6 +36,7 @@ async function voices() {
       check(output.getChannelData(0)[i] === value && output.getChannelData(1)[i] === -0.5 * value,
             "voice output frame " + i);
     }
+    await chunked(api);
     return { overlapMeanUs: meanUs, spatialMaxError: await playback(api) };
   } finally {
     stream.close();
@@ -169,5 +171,49 @@ async function playback(api) {
   } finally {
     queue.close();
     api.blood_free(ptr, 32768);
+  }
+}
+
+async function chunked(api) {
+  // The fixture is a canonical 44-byte-header PCM16 WAV. Production sources
+  // supply raw interleaved bytes at the context's rate.
+  const raw = new Uint8Array(await (await fetch("./audio.wav")).arrayBuffer(), 44);
+  const frames = raw.length/4;
+  const ctx = new OfflineAudioContext(2, frames, 48000);
+  const queue = await openStream(ctx, frames);
+  let freed = 0;
+  const bridge = {
+    memory: api.memory, blood_alloc: api.blood_alloc, bs_pcm_chunk: api.bs_pcm_chunk,
+    bs_pcm_aligned: api.bs_pcm_aligned,
+    blood_free(...args) { ++freed; api.blood_free(...args); },
+  };
+  try {
+    let rejected = false;
+    try {
+      for await (const _ of decodeStereo16(bridge, [raw.subarray(0,7)])) { /* incomplete */ }
+    } catch (e) { rejected = e instanceof RangeError; }
+    check(rejected && freed === 1, "partial frame cleanup");
+    for await (const _ of decodeStereo16(bridge, [raw])) break;
+    check(freed === 2, "consumer stop cleanup");
+    const source = new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < raw.length; i += 3071) controller.enqueue(raw.subarray(i, i+3071));
+        controller.close();
+      },
+    });
+    for await (const pcm of decodeStereo16(bridge, source)) {
+      check(pcm.length <= 1024 && queue.push(pcm), "stream chunk");
+    }
+    check(freed === 3 && queue.stats().pending === frames, "complete stream");
+    check(queue.start(0) && await queue.sync(), "chunk start");
+    const rendered = await ctx.startRendering();
+    const data = new DataView(raw.buffer, raw.byteOffset, raw.length);
+    for (let ch = 0; ch < 2; ++ch) {
+      const samples = rendered.getChannelData(ch);
+      for (let i = 0; i < frames; ++i)
+        check(samples[i] === data.getInt16(i*4 + ch*2, true)/32768, "chunked PCM " + i);
+    }
+  } finally {
+    queue.close();
   }
 }

@@ -81,3 +81,17 @@ The live Chromium 156 silent-sink proof acknowledged 16,384 frames at 48 kHz
 in 340.7 ms with no missed frames reported through the last consumption
 message. This measures queue drain. The separate offline proof checks exact
 PCM, deliberate starvation and recovery. Neither test measures speakers.
+
+`decodeStereo16(api, chunks)` in pcm16.mjs is a pull-based async generator
+for raw stereo PCM16LE bytes, e.g. from a ReadableStream. Use the Blood
+exports in examples/audio/import.blood plus the WASM allocator. Supply
+ordinary JS byte arrays outside WASM memory. Each yielded Float32Array owns
+up to 512 frames. Queue at the source rate and retry the same block when
+space becomes available before requesting another. Stop iteration on output
+failure. The generator releases scratch storage on completion, exception and
+consumer break. An incomplete final frame raises RangeError.
+
+The browser proof feeds 3,071-byte chunks through Blood and compares all
+9,600 frames rendered by an OfflineAudioContext against the original bytes.
+It checks cleanup on all three exit paths. This adapter handles fragmented
+PCM, while compressed sources need an upstream decoder.
