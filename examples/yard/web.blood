@@ -1,0 +1,30 @@
+namespace yard
+
+@export("yard_open")
+pub fn create() -> u64 {
+    let .Some(y)=prepare() else { return 0 }
+    match std.hot.try_box_new_shared<Yard>(move y) {
+        .Ok(key)=>key,
+        .Err(_)=>0,
+    }
+}
+
+@export("yard_mix")
+pub fn mix(key:u64, block:u32, ear:f32, wet:f32, mut out:[f32]) -> bool {
+    let .Some(y)=std.hot.try_box_take<Yard>(key) else { return false }
+    defer { std.hot.box_put<Yard>(key,move y) }
+    render(mut y,block,ear,wet,mut out)
+}
+
+@export("yard_reset")
+pub fn rewind(key:u64) -> bool {
+    let .Some(y)=std.hot.try_box_take<Yard>(key) else { return false }
+    defer { std.hot.box_put<Yard>(key,move y) }
+    reset(mut y)
+    true
+}
+
+@export("yard_close")
+pub fn close(key:u64) {
+    let _=std.hot.try_box_drop<Yard>(key)
+}

@@ -1,0 +1,64 @@
+namespace bloodsport.audio
+
+/// Optional fixed-size stereo direct and echo bus. Source state belongs to
+/// the caller. Begin and finish delimit exactly one block.
+pub struct SpatialBus {
+    priv direct: audio.Buffer
+    priv echo: audio.Buffer
+    priv filter: BusFilter
+    priv effect: Delay
+    priv active: bool = false
+}
+
+pub fn spatial_bus(frames: u64, cutoff: f32, delay_ms: f32, feedback: f32) -> Option<SpatialBus> {
+    if frames==0 || frames>16384 { return .None }
+    let .Some(filter)=bus_filter(48000,.LowPass,cutoff,0.707) else { return .None }
+    let .Some(effect)=delay(delay_ms,feedback) else { return .None }
+    .Some(SpatialBus {
+        direct:audio.Buffer.silent(48000,frames), echo:audio.Buffer.silent(48000,frames),
+        filter:move filter, effect:move effect
+    })
+}
+
+pub fn SpatialBus.begin(mut b: SpatialBus) -> bool {
+    if b.active { return false }
+    for i in 0..b.direct.samples.len() {
+        b.direct.samples[i]=0.0
+        b.echo.samples[i]=0.0
+    }
+    b.active=true
+    true
+}
+
+pub fn SpatialBus.add(mut b: SpatialBus, mut state: SpatialSend, listener: Listener, emitter: Emitter, routing: Routing, mono: [f32]) -> bool {
+    if !b.active { return false }
+    state.mix(listener,emitter,routing,mono,mut b.direct,mut b.echo) is .Some(_)
+}
+
+pub fn SpatialBus.finish(mut b: SpatialBus, wet: f32, mut stereo: [f32]) -> bool {
+    if !b.active || !(wet>=0.0 && wet<=1.0) || stereo.len()!=b.direct.samples.len() { return false }
+    // Validate both accumulated buses before either effect advances.
+    for i in 0..stereo.len() {
+        if !(b.direct.samples[i].abs()<=32.0 && b.echo.samples[i].abs()<=32.0) { return false }
+    }
+    if !b.filter.process(mut b.direct,1.0) || !b.effect.process(mut b.echo,1.0) { return false }
+    for i in 0..stereo.len() {
+        stereo[i]=audio.clamp_f32(b.direct.samples[i]*(1.0-wet)+b.echo.samples[i]*wet,-1.0,1.0)
+    }
+    b.active=false
+    true
+}
+
+/// Abandon any partial mix and erase all tails. Preserve allocated storage.
+pub fn SpatialBus.reset(mut b: SpatialBus) {
+    b.active=false
+    b.filter.reset()
+    b.effect.reset()
+}
+
+pub fn SpatialSend.reset(mut s: SpatialSend) {
+    s.dry_l=0.0
+    s.dry_r=0.0
+    s.wet_l=0.0
+    s.wet_r=0.0
+}
