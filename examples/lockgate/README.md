@@ -1171,6 +1171,56 @@ and all casts. Native bakes each mesh and Chromium reuses one adopted mesh.
 Tick and collision counts differ by case, so these timings cannot isolate
 the marginal cost of a sweep.
 
+## Braking and recovery
+
+Run `python3 examples/lockgate/braking.py` after the Lockgate build.
+The moving-gate fixture starts the box at Z 2. It travels at 1 unit/s,
+accelerates abruptly to 4 at tick 20, stops across the crossing at tick
+53 and resumes at 3 at tick 90. The caller samples the current gate
+velocity and extrapolates it for each forecast. The dynamic capsule enters
+at its cruise speed. Gravity and floor contact stay active throughout.
+
+On a predicted collision the app retires the corridor, verifies that stale
+acknowledgement fails and applies bounded braking. Cancellation ends the
+trial at rest. Recovery instead reverses to the original entry, waits for
+an observation of the departing gate beyond Z 5.5 and plans again from
+the measured position. Only a completed passage advances the replacement
+corridor. The body changes horizontal velocity by at most acceleration ×
+0.02 per tick. The application caps the trial at 400 ticks and ends on
+first gate contact. Each forward forecast uses one moving capsule sweep.
+A retreat here has a clear floor behind the body and no second obstacle.
+
+| Speed | Acceleration | Horizon ms | Interval ms | Predicted stop distance | Outcome |
+|---:|---:|---:|---:|---:|---|
+| 2 | 5 | 600 | 20 | 0.38 | Recovered in 221 ticks |
+| 2 | 5 | 600 | 100 | 0.38 | Recovered in 223 ticks |
+| 2 | 5 | 600 | 300 | 0.38 | Recovered in 235 ticks |
+| 2 | 5 | 600 | 700 | 0.38 | Contact at tick 48 |
+| 2 | 5 | 200 | 20 | 0.38 | Contact at tick 48 |
+| 2 | 2 | 600 | 20 | 0.98 | Contact at tick 49 |
+| 2 | 4 | 600 | 20 | 0.48 | Recovered in 233 ticks |
+| 2 | 8 | 600 | 20 | 0.2304 | Recovered in 213 ticks |
+| 1.5 | 5 | 600 | 20 | 0.21 | Recovered in 249 ticks |
+
+Tick counts include the first step. The default cancellation control stopped
+at X 14.18 after 40 ticks without a replacement or acknowledgement. A faster
+2.5-unit/s control happened to pass before the gate arrived. These outcomes
+depend on the relative timing. The forecasts use a constant cruise velocity
+and cannot anticipate a later change in gate motion. The stopping distance
+starts when braking is commanded. It excludes time spent awaiting an update.
+Only uninterrupted stops are compared to the predicted distance.
+
+Linux native and Chromium matched all 17 reported values within 0.001
+across 11 cases with five exact repeats on each backend. Uninterrupted
+stopping distances matched within 0.001. For the first row the median
+whole trial took 16.0 ms native and 22.7 ms Chromium. The harness also
+replayed the last recovered entry pose in seven batches of 512 plan,
+passage, follow and retire cycles. Median throughput was 143,335 cycles/s
+native and 49,709 Chromium. Each batch holds one live corridor at a time.
+Native includes baking one mesh per batch. Chromium reuses an adopted mesh.
+The batch excludes physics and repeats the same short request, so it
+measures the recovery query path in isolation from the moving-gate trial.
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.

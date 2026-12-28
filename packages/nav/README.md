@@ -571,3 +571,23 @@ the baked clearance or tests that a body fits through an authored link.
 Check contacts in the application's own physics integration, especially
 near voxel boundaries. The [Lockgate clearance test](../../examples/lockgate/README.md#capsule-clearance-profiles)
 compares four size choices against real Rapier bodies.
+
+### Optional signed speed limits
+
+`SpeedLimits {speed,acceleration}` takes positive finite magnitudes in world
+units per second and units per second squared. `limits.advance(current,
+requested,dt)` limits the requested signed speed, then changes measured
+speed by at most acceleration × dt. An existing overspeed state can take
+several steps to settle. Pass a positive step duration in seconds.
+
+`limits.stop_distance(current,dt,budget)` sums travel magnitudes while
+requesting zero until stopped. Each fixed step applies the new velocity
+before integrating position. Include the final zero-speed step in the
+budget. Both helpers return None on invalid inputs. The distance helper
+also returns None on exhausted budget, overflow or stalled progress. Work
+is linear in steps up to the caller's budget with constant scratch space.
+This estimate excludes reaction delay, contacts and external forces.
+
+[Lockgate braking](../../examples/lockgate/README.md#braking-and-recovery)
+compares forecasts to measured Rapier motion. The application owns the
+speed target, cancellation, retreat and subsequent replan.
