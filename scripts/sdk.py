@@ -78,7 +78,8 @@ COMMANDS = ["backends/gfx-web/commands.js", "backends/gfx-wgpu/commands.h"]
 # A Blood package that needs bgpu's packages beside it. It is not a workspace member here,
 # and an install gets it only when it names the adapter.
 NATIVE = ["backends/gfx-native/" + name for name in (
-    "package.blood", "capture.blood", "commands.blood", "list.blood", "post.blood", "triangle.blood", "build.sh")]
+    "package.blood", "capture.blood", "commands.blood", "list.blood", "lit.blood", "lit_packet.blood", "post.blood",
+    "triangle.blood", "build.sh")]
 GRAPHICS = (INDEXED, COMMANDS, LIT, MESH, POST, LIT_NATIVE, NATIVE, SHADOW, BLOOM)
 READBACK = "backends/gfx-web/readback.js"
 CAPTURE = ["backends/gfx-wgpu/capture.h", "vendor/bloodshot/src/linux/compute_instance.h"]

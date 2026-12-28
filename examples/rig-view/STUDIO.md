@@ -36,14 +36,14 @@ The optional X11 proof in the README accepts `RIG_STUDIO=1 RIG_LOW=1`.
 
 ## Reusable API
 
-| Setting | Native LitAtlas | Web litTarget |
+| Setting | Native LitStyle | Web litTarget |
 | --- | --- | --- |
-| Packed texture | LitRGBA8, LitSRGB8, LitBGRA8 | atlas.format rgba8unorm, rgba8unorm-srgb, bgra8unorm |
-| Sampling | LitNearest, LitLinear | filter nearest, linear |
-| Address U and V | LitClamp, LitRepeat | address clamp-to-edge, repeat |
-| Cull camera and light | LitTwoSided, LitBack, LitFront | cull none, back, front |
-| Premultiplied strip blend | LitOver, LitAdd | blend over, add |
-| Strip depth | overlay false, true | overlay false, true |
+| Packed texture | format .Rgba8, .Srgb8, .Bgra8 | atlas.format rgba8unorm, rgba8unorm-srgb, bgra8unorm |
+| Sampling | filter .Nearest, .Linear | filter nearest, linear |
+| Address U and V | address .ClampToEdge, .Repeat | address clamp-to-edge, repeat |
+| Cull camera and light | cull .None, .Some(.Back), .Some(.Front) | cull none, back, front |
+| Premultiplied strip blend | blend .Over, .Add | blend over, add |
+| Strip depth | is_overlay false, true | overlay false, true |
 
 All formats require four tightly packed bytes per pixel. sRGB input uses
 the device's automatic decode. Output encoding depends on the selected
@@ -62,7 +62,7 @@ joints. Nonuniform scaling would need inverse-transpose transforms. The
 normal scratch area adds 16 bytes per vertex per instance on the device.
 
 Provide `gfx.Lighting` with view.focus.w set to 1 as the constants for
-`lit_encode` or `submit`. Send exactly 160 + 48 × count bytes. The other
+`LitPass.encode` or `submit`. Send exactly 160 + 48 × count bytes. The other
 path retains its 112-byte LitView with focus.w zero. Set view.sun to a
 nonzero world direction toward the light and a positive shadow extent.
 directional stores RGB intensity and ambient strength. point stores world
@@ -103,16 +103,14 @@ SwiftShader software Vulkan, 512² shadow map, two-sided RGBA8.
 ## Apple Silicon benchmark
 
 Use macOS 15+ arm64, Blood 0.0.25 on PATH, LLVM Clang 19 on PATH, Xcode
-command line tools and the extracted wgpu-native v29.0.1.1 macOS aarch64
-release. This offscreen benchmark does not require SDL. Omit RIG_STUDIO
+command line tools and the prefix from `scripts/bgpu.sh`. This offscreen benchmark does not require SDL. Omit RIG_STUDIO
 to benchmark the generated robot without optional Python packages.
 
 ```sh
-export WGPU_HOME=/absolute/path/to/wgpu-macos-aarch64-release
-RIG_STUDIO=1 RIG_LOW=1 examples/rig-view/metal.sh --benchmark
+export WGPU_HOME="$PWD/.tools/bgpu-v0.1.4"
+examples/rig-view/build.sh
+RIG_STUDIO=1 RIG_LOW=1 examples/rig-view/native.sh --timer
 ```
 
-Check adapter and type in the output. Raw samples are saved in
-`target/rig-view-metal/timer.log`. The executable and Blood library were
-cross-linked on Linux for arm64 using the [existing cross-check](README.md)
-with `--benchmark-build` and no SDL. Execution on Metal remains unverified.
+Check adapter and type in the output, and save it to keep the raw samples.
+RIG_STUDIO needs the files that `knight.py` makes.

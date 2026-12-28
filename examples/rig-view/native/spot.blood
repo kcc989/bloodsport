@@ -1,0 +1,58 @@
+/// The shadowed lamp. check_spot.py compares the debug mask with its own projection of the pose.
+namespace rig_view
+
+priv const STAGE: u32 = 2048
+priv const FOUR: u32 = 2816
+priv const MIRROR: u32 = 4096
+priv const DEBUG: u32 = 8192
+priv const BYPASS: u32 = 16384
+
+fn run_spot(mut r: Rig) needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    expect(r.is_paint && r.shadow_size == 512, "the lamp test needs the painted character and a small shadow map")?
+    let frames = [
+        ("left.rgba", FOUR, 90u32)
+        ("mask-left.rgba", FOUR + DEBUG, 90)
+        ("mask-right.rgba", FOUR + DEBUG + MIRROR, 90)
+        ("right.rgba", FOUR + MIRROR, 90)
+        ("mask-step.rgba", FOUR + DEBUG + MIRROR, 0)
+        ("step.rgba", FOUR + MIRROR, 0)
+        ("fog.rgba", FOUR + MIRROR + 64, 0)
+        ("bypass.rgba", FOUR + BYPASS, 90)
+        ("off.rgba", FOUR + BYPASS, 90)
+    ]
+    save("spot/indices.bin", bgpu.bytes_of(r.indices[0..r.index_count.to_u64()]))?
+    let c = open_capture(WIDTH, HEIGHT)?
+    let done = try {
+        let pass = r.open_pass(c.device, WIDTH, HEIGHT)?
+        for i in 0..9 {
+            let (name, flags, tick) = frames[i]
+            r.flags = flags
+            expect(r.prepare(tick, 1, shadows: name != "off.rgba"), "no frame")?
+            if i == 0 {
+                expect(!r.offers(mut pass, c.device, changed(r.packet, 1360, 0.0)), "a near plane of zero was taken")?
+                expect(!r.offers(mut pass, c.device, changed(r.packet, 1372, 2.0)), "an unknown debug mode was taken")?
+            }
+            let _ = r.draw(mut pass, c)?
+            let image = read_image(c)?
+            save("spot/$name", image)?
+            r.redraw(mut pass, c)?
+            expect(read_image(c)? == image, "the redraw is different")?
+            if i == 0 || i == 4 {
+                let xyz: Vec<f32> = Vec.filled(ROWS * 10, 0.0)
+                expect(reference(r.data, tick, mut xyz) == r.vertex_count, "no reference pose")?
+                save("spot/pose-$tick.bin", bgpu.bytes_of(xyz[0..3 * r.vertex_count.to_u64()]))?
+            }
+        }
+        for (count, preset) in [(1u32, 2u32), (4, 3), (16, 5)] { for sample in 0..7u32 { for side in 0..2u32 {
+            let has_shadow = (sample + side) % 2
+            r.flags = STAGE + 256 * preset + (if has_shadow == 1 { 0 } else { BYPASS })
+            expect(r.prepare(90, 1), "no frame")?
+            let start = std.perf.now_ns()
+            let end = r.draw(mut pass, c)?
+            if sample != 0 { say("spot $count $sample $has_shadow ${ms(end - start)}")? }
+        } } }
+        pass.close(c.device)
+    }
+    c.close()
+    done?
+}

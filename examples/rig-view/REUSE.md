@@ -22,7 +22,7 @@ camera-independent light projection, draw order and level of detail.
 
 First submit a complete frame. To change only joint matrices, call
 `target.repose(transforms)` with a Uint8Array or record
-`lit_repose(&pass, queue, encoder, output, joints, bytes)` and submit.
+`pass.repose(device, mut encoder, output, palette)` and submit.
 Supply exactly the active nonempty palette in the original instance order.
 The same device, output size and format, draw layout, receiver data,
 lighting, material ranges, morph weights and placement must remain valid.

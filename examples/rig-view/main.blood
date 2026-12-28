@@ -22,7 +22,6 @@ priv fn pack(v: bloodshot.V3) -> [f32; 3] { [v.x, v.y, v.z] }
 priv fn vec(v: [f32; 3]) -> bloodshot.V3 { bloodshot.v3(v[0], v[1], v[2]) }
 
 /// Sample once at 60 Hz. The robot has a two-second clip and the shell four.
-@export("rig_load")
 pub fn load(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
     mut indices: [u32], mut counts: [u32]) -> u32 {
     load_batch(data, node, mut bind, mut poses, mut indices, mut counts, false, 2.0, false)
@@ -45,7 +44,6 @@ pub struct AtlasMaterial {
 
 // The example's cooked material is a single 1024-square base color atlas.
 // Return its verified byte offset. The caller retains the BMAS storage.
-@export("rig_cooked")
 pub fn cooked(manifest:[u8], mesh:[u8], clip:[u8], texture:[u8], material:[u8],
     mut bind:[Bind], mut poses:[Pose], mut indices:[u32], mut counts:[u32]) -> u32 {
     if material.len > 4096 || texture.len != 4194368 || counts.len < 4 { return 0 }
@@ -113,7 +111,6 @@ priv fn pack_mesh(asset:bloodshot.SkinAsset, mut bind:[Bind], mut indices:[u32],
     1
 }
 
-@export("rig_frame")
 pub fn frame(bind: [Bind], poses: [Pose], mut vertices: [gfx.LitVertex], mut view: [gfx.LitView],
     tick: u32, count: u32, width: u32, height: u32, x: f32, shadows: u32) -> u32 {
     let scratch = [gfx.Joint { x: [0.0; 4], y: [0.0; 4], z: [0.0; 4] }]

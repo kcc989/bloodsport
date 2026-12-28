@@ -32,9 +32,9 @@ when paused.
 * On the browser, issue a successful `target.submit(...)` and then pass the
   first 64 bytes of a Blood `gfx.LitView` as a Uint8Array to `target.redraw`.
   This writes the camera and submits the color pass.
-* On native, upload and use `lit_record` (or the combined `lit_encode`), then
+* On native, upload and use `LitPass.record` (or the combined `LitPass.encode`), then
   finish and submit the encoder. Call
-  `lit_redraw(&pass, queue, encoder, output, &view.camera, 64)` and submit
+  `pass.redraw(device, mut encoder, output, camera)` and submit
   each encoder before writing the same slot again. Keep the original device
   and queue alive. A discarded encoder requires a fresh full update.
 * Redraw keeps the same instance order, LOD split, material ranges, light,

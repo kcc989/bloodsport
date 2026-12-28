@@ -19,7 +19,7 @@ python3 scripts/sdk.py "$kit" --with-hosts
 python3 scripts/sdk.py "$kit" --install "$project/sdk" "${args[@]}"
 mkdir -p "$project/app" "$project/examples/relay"
 cp examples/relay/package.web "$project/app/package.blood"
-cp scripts/conformance/relay/support.blood examples/relay/{mission,route}.blood examples/rig-view/main.blood "$project/app"
+cp scripts/conformance/relay/support.blood examples/relay/{mission,route}.blood examples/rig-view/main{,_exports}.blood "$project/app"
 cp scripts/conformance/relay/{pressure.js,pressure.html,pressure.py} "$project/examples/relay"
 cp examples/relay/{app.js,index.html,check_web.py} "$project/examples/relay"
 cp examples/rig-view/fixture.py scripts/conformance/relay/{build.sh,abi.mjs} "$project"
