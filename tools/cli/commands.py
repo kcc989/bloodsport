@@ -299,7 +299,7 @@ def main():
 
 
 def dispatch(args, parser):
-    if args.command in ("diff", "summarize", "scenario", "fuzz", "session", "play"):
+    if args.command in ("diff", "summarize", "scenario", "fuzz", "session", "play", "sample", "schema"):
         raise ValueError("start this command through tools/cli/bloodsport")
     if (args.command in ("run", "replay", "audit") and args.timeout_ms is not None
             and not 100 <= args.timeout_ms <= 120000):
@@ -309,9 +309,9 @@ def dispatch(args, parser):
     if args.command == "export-repro":
         import repro_kit
         return repro_kit.export(args)
-    if args.command in ("api", "schema"):
+    if args.command == "api":
         import discovery
-        print(json.dumps(discovery.guide(args) if args.command == "api" else discovery.schema(args)))
+        print(json.dumps(discovery.guide(args)))
         return
     if args.command == "export-session":
         import session_export
@@ -337,8 +337,6 @@ def dispatch(args, parser):
     if args.command == "manifolds":
         import manifolds
         sys.exit(manifolds.compare(args))
-    if args.command == "sample":
-        return parity.sample(args.adapter, args.backend, args.inputs, args.output)
     if args.command == "rewind":
         import rewind
         return rewind.run(args)

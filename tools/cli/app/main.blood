@@ -153,6 +153,24 @@ priv enum Verb {
         @cli.Command(help: "Work on a copy of the declared project sources")
         isolated: bool,
     },
+    /// List or print JSON Schemas of messages, files and projects
+    Schema {
+        @cli.Command(positional: true, help: "Schema to print, by default the list of names")
+        name: Option<str>,
+        @cli.Command(help: "Project directory", value_name: "DIR")
+        project: Option<str>,
+    },
+    /// Record the ordered observations of one application backend
+    Sample {
+        @cli.Command(help: "Trusted program that answers one JSON request")
+        adapter: str,
+        @cli.Command(help: "Backend that the program must use")
+        backend: str,
+        @cli.Command(help: "JSON array of inputs, or saved samples that have them")
+        inputs: str,
+        @cli.Command(help: "New file for the samples", value_name: "NEW.json")
+        output: str,
+    },
     /// Compare sampled inputs and state at every tick
     Diff {
         @cli.Command(positional: true, help: "Saved samples")
@@ -389,6 +407,7 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
         .Describe { project } => project.is_some(),
         .Diagnose { baseline, candidate, recorded, .. } => recorded || !(has_hosts(baseline) && has_hosts(candidate)),
         .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } | .Reduce { .. } => true,
+        .Schema { .. } | .Sample { .. } => true,
         .Audit { runtime, .. } => !runtime && !(peek(project_of(verb)) is .Some(.Browser)),
         .Doctor { .. } | .Build { .. } | .Bench { .. } | .Seek { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
         .Inspect { trace, object, diff, component, generation, against, against_receipt, compare_frames, receipt, .. } => {
@@ -418,6 +437,8 @@ priv fn name(verb: Verb) -> str {
         .Seek { .. } => "seek",
         .Audit { .. } => "audit",
         .Reduce { .. } => "reduce",
+        .Schema { .. } => "schema",
+        .Sample { .. } => "sample",
         .Fuzz { .. } => "fuzz",
         .Session { .. } => "session",
         .Play { .. } => "play",
@@ -432,6 +453,7 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Run { project, .. } => project.clone(),
         .Replay { project, .. } => project.clone(),
         .Describe { project } => project.clone(),
+        .Schema { project, .. } => project.clone(),
         .Doctor { project } => .Some(project.clone()),
         .Build { project, .. } => .Some(project.clone()),
         .Bench { project, .. } => .Some(project.clone()),
@@ -440,7 +462,7 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Seek { project, .. } => .Some(project.clone()),
         .Audit { project, .. } => .Some(project.clone()),
         .Api { .. } | .New { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. } | .Scenario { .. }
-            | .Play { .. } | .Diagnose { .. } | .Reduce { .. } => .None,
+            | .Play { .. } | .Diagnose { .. } | .Reduce { .. } | .Sample { .. } => .None,
     }
 }
 
@@ -456,7 +478,8 @@ priv fn is_isolated(verb: Verb) -> bool {
         .Fuzz { isolated, .. } => isolated,
         .Seek { isolated, .. } => isolated,
         .Api { .. } | .New { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. }
-            | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } | .Reduce { .. } => false,
+            | .Scenario { .. } | .Session { .. } | .Play { .. } | .Diagnose { .. } | .Audit { .. } | .Reduce { .. }
+            | .Schema { .. } | .Sample { .. } => false,
     }
 }
 
@@ -512,7 +535,8 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
             add_path(mut out, "--assertions", assertions)?
         },
         .Api { .. } | .New { .. } | .Check { .. } | .Describe { .. } | .Doctor { .. } | .Bench { .. } | .Inspect { .. }
-            | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. } | .Seek { .. } => {},
+            | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. } | .Seek { .. }
+            | .Schema { .. } | .Sample { .. } => {},
     }
     if is_isolated(verb) { out.push("--isolated") }
     add_path(mut out, "--project", project_of(verb))?
@@ -606,6 +630,10 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
         .Bench { repeat, inputs, scenario, .. } => {
             .Some(bench(project ?? "", BenchOptions { repeat, inputs: inputs.clone(), scenario: scenario.clone() })?)
         },
+        .Schema { name: chosen, .. } => .Some(schema_text(project, chosen)?),
+        .Sample { adapter, backend, inputs, output } => .Some(take_samples(SampleOptions {
+            adapter: adapter.clone(), backend: backend.clone(), inputs: inputs.clone(), output: output.clone(),
+        })?),
         .Diff { baseline, candidate, atol } => {
             diff(baseline, candidate, atol)?
             .None
