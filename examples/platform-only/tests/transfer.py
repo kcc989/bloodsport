@@ -30,6 +30,7 @@ with sync_playwright() as playwright:
     field = page.get_by_label("Inspect local recording")
     field.set_input_files(saved.value.path())
     page.get_by_text(f"Loaded {(len(data)-16)//32} events · Presses 3 · Releases 3", exact=True).wait_for(timeout=5000)
+    page.get_by_text("Touch downs, ups, cancels 0, 0, 0", exact=False).wait_for(timeout=4000)
     field.set_input_files({"name":"bad.bsir", "mimeType":"application/octet-stream", "buffer":data[:-1]})
     page.get_by_text("Invalid recording", exact=True).wait_for(timeout=5000)
     page.evaluate("""async () => {
@@ -103,6 +104,8 @@ with sync_playwright() as playwright:
         } finally { app.blood_free(ptr,192); }
     }""")
     print("WASM replayed tied keyboard and controller events across a disconnect")
+    from gestures import verify_gestures
+    verify_gestures(browser, page.url, proof)
     browser.close()
 if os.getenv("BS_NATIVE_FILES") == "1":
     with tempfile.TemporaryDirectory() as directory:

@@ -1,0 +1,220 @@
+namespace input
+
+/// Signed 1/256 units, positive right and down. No implicit conversion between units.
+@derive(Copy, Eq)
+pub enum WheelUnit { Pixel, Line, Page, Step }
+
+@derive(Copy)
+pub struct Wheel {
+    unit: WheelUnit
+    dx: i32 = 0
+    dy: i32 = 0
+    last_ns: u64 = 0u64
+}
+
+pub fn wheel_unit(kind: Kind) -> Option<WheelUnit> {
+    match kind {
+        .WheelPixel => .Some(.Pixel)
+        .WheelLine => .Some(.Line)
+        .WheelPage => .Some(.Page)
+        .WheelStep => .Some(.Step)
+        _ => .None
+    }
+}
+
+pub fn sample_wheel(mut wheel: Wheel, event: Event) -> SampleResult {
+    let .Some(unit) = wheel_unit(event.kind) else { return .Ignored }
+    if unit != wheel.unit { return .Ignored }
+    if event.t_ns < wheel.last_ns { return .OutOfOrder }
+    if !fits_delta(wheel.dx,event.a) || !fits_delta(wheel.dy,event.b) { return .Overflow }
+    wheel.dx += event.a
+    wheel.dy += event.b
+    wheel.last_ns = event.t_ns
+    .Applied
+}
+
+pub fn reset_wheel(mut wheel: Wheel) {
+    wheel.dx = 0
+    wheel.dy = 0
+}
+
+/// One signed impulse per matching event. Set context to zero for all contexts.
+@derive(Copy)
+pub struct WheelBinding {
+    action: u32
+    context: u32 = 0
+    unit: WheelUnit
+    horizontal: bool = false
+    invert: bool = false
+}
+
+@derive(Copy)
+pub struct Impulse { action: u32, amount: i32, t_ns: u64 }
+
+pub fn map_wheel(binding: WheelBinding, context: u32, event: Event) -> Option<Impulse> {
+    let .Some(unit) = wheel_unit(event.kind) else { return .None }
+    if unit != binding.unit || (binding.context != 0 && binding.context != context) { return .None }
+    let delta = if binding.horizontal { event.a } else { event.b }
+    if delta == 0 { return .None }
+    let amount = if !binding.invert { delta } else if delta == (-2147483647 - 1) { 2147483647 } else { -delta }
+    .Some(Impulse {action:binding.action,amount,t_ns:event.t_ns})
+}
+
+/// A slot is reusable after release. Preserve exact history separately in the event stream.
+@derive(Copy)
+pub struct Contact {
+    active: bool = false
+    id: u64 = 0u64
+    x: i32 = 0
+    y: i32 = 0
+    started_ns: u64 = 0u64
+    last_ns: u64 = 0u64
+}
+
+@derive(Copy)
+pub struct Touches {
+    presses: u64 = 0u64
+    releases: u64 = 0u64
+    cancels: u64 = 0u64
+    last_ns: u64 = 0u64
+}
+
+pub fn reset_touches(mut state: Touches) {
+    state.presses = 0u64
+    state.releases = 0u64
+    state.cancels = 0u64
+}
+
+pub fn sample_touches(mut state: Touches, mut slots: [Contact], e: Event) -> SampleResult {
+    let end = e.kind is .Blur || e.kind is .Close
+    if !end && !(e.kind is .TouchDown || e.kind is .TouchMove ||
+        e.kind is .TouchUp || e.kind is .TouchCancel) { return .Ignored }
+    if e.t_ns < state.last_ns { return .OutOfOrder }
+    let free = slots.len()
+    let active = 0u64
+    for i in 0..slots.len() {
+        if !slots[i].active {
+            if free == slots.len() { free = i }
+        } else if end {
+            active += 1u64
+        } else if slots[i].id == e.device {
+            if e.kind is .TouchDown { return .Invalid }
+            if e.kind is .TouchCancel {
+                if state.cancels == 0xffffffffffffffffu64 { return .Overflow }
+                state.cancels += 1u64
+            } else {
+                if e.kind is .TouchUp {
+                    if state.releases == 0xffffffffffffffffu64 { return .Overflow }
+                    state.releases += 1u64
+                }
+                slots[i].x = e.a
+                slots[i].y = e.b
+            }
+            slots[i].active = e.kind is .TouchMove
+            slots[i].last_ns = e.t_ns
+            state.last_ns = e.t_ns
+            return .Applied
+        }
+    }
+    if end {
+        if state.cancels > 0xffffffffffffffffu64 - active { return .Overflow }
+        for i in 0..slots.len() {
+            if slots[i].active {
+                slots[i].active = false
+                slots[i].last_ns = e.t_ns
+            }
+        }
+        state.cancels += active
+    } else {
+        if !(e.kind is .TouchDown) { return .Ignored }
+        if free == slots.len() || state.presses == 0xffffffffffffffffu64 { return .Overflow }
+        slots[free] = Contact {active:true,id:e.device,x:e.a,y:e.b,started_ns:e.t_ns,last_ns:e.t_ns}
+        state.presses += 1u64
+    }
+    state.last_ns = e.t_ns
+    .Applied
+}
+
+test "independent units and contextual scroll impulses" {
+    let w = Wheel {unit:.Line}
+    let b = WheelBinding {action:7,context:2,unit:.Line,invert:true}
+    let e = Event {kind:.WheelLine,a:1,b:-128,t_ns:5u64}
+    assert map_wheel(b,1,e) is .None
+    let .Some(v) = map_wheel(b,2,e) else { assert false; return }
+    assert v.amount == 128 && v.t_ns == 5 && v.action == 7
+    assert sample_wheel(mut w,e) is .Applied
+    e.kind = .WheelStep
+    assert sample_wheel(mut w,e) is .Ignored
+    e.kind = .WheelLine
+    e.a = 2147483647
+    assert sample_wheel(mut w,e) is .Overflow
+    assert w.dx == 1 && w.dy == -128
+    reset_wheel(mut w)
+    e.t_ns = 4u64
+    assert sample_wheel(mut w,e) is .OutOfOrder
+}
+
+test "bounded contact slots preserve ties, reuse, cancellation and focus" {
+    let s = Touches {}
+    let slots = [Contact {};2]
+    let e = Event {kind:.TouchDown,device:0u64,t_ns:3u64}
+    assert sample_touches(mut s,mut slots,e) is .Applied
+    assert sample_touches(mut s,mut slots,e) is .Invalid
+    e.device = 9u64
+    assert sample_touches(mut s,mut slots,e) is .Applied
+    e.device = 2u64
+    assert sample_touches(mut s,mut slots,e) is .Overflow
+    assert s.presses == 2
+    reset_touches(mut s)
+    e.device = 9u64
+    e.kind = .TouchMove
+    e.a = 13
+    assert sample_touches(mut s,mut slots,e) is .Applied
+    e.kind = .TouchCancel
+    e.a = 0
+    assert sample_touches(mut s,mut slots,e) is .Applied
+    assert slots[1].x == 13 && !slots[1].active && slots[0].active
+    e.kind = .TouchUp
+    assert sample_touches(mut s,mut slots,e) is .Ignored
+    e.kind = .TouchDown
+    assert sample_touches(mut s,mut slots,e) is .Applied
+    e.kind = .TouchUp
+    assert sample_touches(mut s,mut slots,e) is .Applied
+    e.kind = .Blur
+    assert sample_touches(mut s,mut slots,e) is .Applied
+    assert s.presses == 1 && s.cancels == 2 && s.releases == 1 && !slots[0].active
+    e.t_ns = 1u64
+    assert sample_touches(mut s,mut slots,e) is .OutOfOrder
+}
+
+/// Replay a prefix from scratch. The caller supplies scratch contact slots.
+/// Discard scratch on failure. A successful result includes every unit separately.
+@derive(Copy)
+pub struct Gestures {
+    touches: Touches = Touches {}
+    pixels: Wheel = Wheel {unit:.Pixel}
+    lines: Wheel = Wheel {unit:.Line}
+    pages: Wheel = Wheel {unit:.Page}
+    steps: Wheel = Wheel {unit:.Step}
+}
+
+pub fn replay_gestures(data:[u8],source:u32,through:u64,mut scratch:[Contact]) -> Option<Gestures> {
+    let .Some(count) = recording_count(data) else { return .None }
+    for i in 0..scratch.len() { scratch[i] = Contact {} }
+    let g = Gestures {}
+    for i in 0..count.to_u64() {
+        let .Some(row) = recorded(data,i.to_u32()) else { return .None }
+        if row.event.t_ns > through { break }
+        if row.source != source { continue }
+        let e = row.event
+        let status = match e.kind {
+            .WheelPixel => sample_wheel(mut g.pixels,e)
+            .WheelLine => sample_wheel(mut g.lines,e)
+            .WheelPage => sample_wheel(mut g.pages,e)
+            .WheelStep => sample_wheel(mut g.steps,e)
+            _ => sample_touches(mut g.touches,mut scratch,e)
+        }
+        if !(status is .Applied || status is .Ignored) { return .None }
+    }
+    .Some(g)
+}

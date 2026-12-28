@@ -50,3 +50,15 @@ priv fn report(data:[u8],source:u32,through:u64,mut bindings:[input.Binding],mut
     totals[2] = result.action.releases.to_u32()
     1
 }
+
+/// 8 signed wheel totals, then touch downs, ups and cancellations.
+@export("bs_web_record_gestures")
+pub fn record_gestures(data:[u8],source:u32,through:u64,mut totals:[i32]) -> i32 {
+    if totals.len() != 11 || data.len() > 16777216 { return -1 }
+    let contacts = [input.Contact {};16]
+    let .Some(g) = input.replay_gestures(data,source,through,mut contacts) else { return -1 }
+    let report = [g.pixels.dx,g.pixels.dy,g.lines.dx,g.lines.dy,g.pages.dx,g.pages.dy,
+        g.steps.dx,g.steps.dy,g.touches.presses.to_i32(),g.touches.releases.to_i32(),g.touches.cancels.to_i32()]
+    for i in 0..11 { totals[i] = report[i] }
+    1
+}

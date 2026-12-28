@@ -52,6 +52,22 @@ pub fn runtime(capture: bool, gamepad: bool, touch: bool, display: bool,
     caps
 }
 
+/// Apply per-canvas browser detection instead of assuming pointer or wheel support.
+pub fn pointer_features(base:platform.Capabilities,pointer:bool,wheel:bool) -> platform.Capabilities {
+    let caps = base
+    caps.pointer = pointer
+    caps.wheel = wheel
+    if !pointer { caps.touch = false }
+    caps
+}
+
+test "wheel detection is independent of pointer events" {
+    let caps = pointer_features(devices(false,false,true),false,true)
+    assert platform.support(caps,.Touch) is .Unsupported
+    assert platform.support(caps,.Pointer) is .Unsupported
+    assert platform.support(caps,.Wheel) is .Available
+}
+
 pub fn control(result: i32) -> platform.Control {
     match result {
         1 => .Applied

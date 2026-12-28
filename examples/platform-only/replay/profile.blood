@@ -1,0 +1,31 @@
+namespace input_playback
+
+/// App policy. The first contact activates a second context until release or cancellation.
+/// Each context maps vertical pixel scroll to a different action.
+priv fn profile(data:[u8]) needs { std.sys.Stdio } fails { std.sys.IoError, BadRecording } {
+    let .Some(count) = input.recording_count(data) else { fail BadRecording.Invalid }
+    let rows = [
+        input.WheelBinding {action:1,context:1,unit:.Pixel},
+        input.WheelBinding {action:2,context:2,unit:.Pixel,invert:true}
+    ]
+    let modifier = input.Action {id:3}
+    let bindings = [input.Binding {action:3,first:.Touch {contact:0u64}}]
+    let normal = 0u64
+    let modified = 0u64
+    for i in 0..count.to_u64() {
+        let .Some(row) = input.recorded(data,i.to_u32()) else { fail BadRecording.Invalid }
+        if row.source != 1 { continue }
+        let e = row.event
+        if !modifier.held && e.kind is .TouchDown {
+            bindings[0].first = .Touch {contact:e.device}
+        }
+        if !input.map_action(mut modifier,mut bindings,0,e) { fail BadRecording.Invalid }
+        let context = if modifier.held { 2u32 } else { 1u32 }
+        for j in 0..rows.len() {
+            if input.map_wheel(rows[j],context,e) is .Some(pulse) {
+                if pulse.action == 1 { normal += 1u64 } else { modified += 1u64 }
+            }
+        }
+    }
+    std.sys.Stdio.write_out("Normal $normal · Modified $modified\n")?
+}

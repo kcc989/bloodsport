@@ -1,5 +1,7 @@
 # Platform and input proof
 
+See [wheel and multi-touch playback](GESTURES.md) for sampling, new BSIR tags and mobile viewport diagnostics.
+
 See the [platform service matrix and clipboard example](SERVICES.md).
 
 Run from the repo root with Blood 0.0.25. The script stages the platform packages and a nested input playback fixture in

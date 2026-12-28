@@ -9,12 +9,23 @@ priv fn accepted(result: input.SampleResult) -> bool {
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, BadRecording } {
     let args = std.os.args_bytes()
     let inspect = args.len() == 1 && std.bytes.eq(args[0].view_of(),b"--samples")
-    if !inspect && args.len() != 0 { fail BadRecording.Usage }
+    let gestures = args.len() == 1 && std.bytes.eq(args[0].view_of(),b"--gestures")
+    let actions = args.len() == 1 && std.bytes.eq(args[0].view_of(),b"--actions")
+    if !actions && !gestures && !inspect && args.len() != 0 { fail BadRecording.Usage }
     let pointer = input.Pointer {}
     let stick = input.Stick {device:1u64,axis:0}
     let moves = 0u64
     let file = std.sys.Stdio.read_all_bytes(16777216)?
     let data = file.view_of()
+    if actions { profile(data)?; return }
+    if gestures {
+        let contacts = [input.Contact {};16]
+        let .Some(g) = input.replay_gestures(data,1,0xffffffffffffffffu64,mut contacts) else {
+            fail BadRecording.Invalid
+        }
+        std.sys.Stdio.write_out("${g.pixels.dx},${g.pixels.dy},${g.lines.dx},${g.lines.dy},${g.pages.dx},${g.pages.dy},${g.steps.dx},${g.steps.dy},${g.touches.presses},${g.touches.releases},${g.touches.cancels}\n")?
+        return
+    }
     if input.recording_count(data) is .Some(count) {
         let clock = platform.Clock {}
         let cursor = 0u32

@@ -10,6 +10,15 @@
 #endif
 #include <string.h>
 
+// Signed 1/256 steps. Clamp before conversion, round ties away from zero.
+static int32_t wheel_units(double steps) {
+    double v = steps * 256.0;
+    if (v != v) return 0;
+    if (v >= INT32_MAX) return INT32_MAX;
+    if (v <= INT32_MIN) return INT32_MIN;
+    return (int32_t)(v < 0 ? v - 0.5 : v + 0.5);
+}
+
 enum { MAX_WINDOWS = 16, QUEUE_SIZE = 512 };
 typedef struct {
     uint64_t stamp, serial;
@@ -330,6 +339,18 @@ static int pump(void) {
                 b = e.motion.y;
             }
             break;
+        case SDL_MOUSEWHEEL: {
+            target = by_sdl(e.wheel.windowID);
+            if (!target || e.wheel.which == SDL_TOUCH_MOUSEID) continue;
+            double sign = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0 : 1.0;
+            // SDL 2.0.18+ provides fractional steps. Also accept integer-only injected events.
+            double x = e.wheel.preciseX ? e.wheel.preciseX : e.wheel.x;
+            double y = e.wheel.preciseY ? e.wheel.preciseY : e.wheel.y;
+            a = wheel_units(x * sign);
+            b = wheel_units(-y * sign);
+            kind = 27;
+            break;
+        }
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
             target = by_sdl(e.button.windowID);
@@ -443,7 +464,7 @@ static int pump(void) {
             }
         }
         if (!target && !broadcast) continue;
-        if (target && suspended(target) && (kind <= 3 || (kind >= 8 && kind <= 16))) continue;
+        if (target && suspended(target) && (kind <= 3 || (kind >= 8 && kind <= 16) || kind == 27)) continue;
         Record record = {0};
         record.text = text;
         int32_t *words = record.words;
@@ -490,7 +511,7 @@ uint64_t bs_window_poll(uint32_t id, int32_t *words, size_t count) {
         while (!s->count && pump()) {}
         if (!s->count) return 0;
         uint64_t stamp = pop(s, words);
-        if (words[0] < 20) return stamp;
+        if (words[0] < 20 || words[0] >= 24) return stamp;
     }
 }
 
@@ -520,7 +541,7 @@ static uint64_t next_event(int32_t *words, uint8_t *bytes, size_t capacity, bool
                 if (n) memcpy(bytes, r->text, n);
             }
             uint64_t stamp = pop(first, words);
-            if (include_text || words[0] < 20) return stamp;
+            if (include_text || words[0] < 20 || words[0] >= 24) return stamp;
             continue;
         }
         if (!pump()) return 0;

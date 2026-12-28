@@ -4,6 +4,7 @@ export const Kind = Object.freeze({
   Relative: 8, MouseDown: 9, MouseUp: 10, TouchDown: 11, TouchMove: 12,
   TouchUp: 13, PadAxis: 14, PadDown: 15, PadUp: 16, PadAdded: 17,
   PadRemoved: 18, Capture: 19,
+  WheelPixel: 24, WheelLine: 25, WheelPage: 26, WheelStep: 27, TouchCancel: 28,
 });
 const keys = new Map([["Space", 44], ["Escape", 41], ["ArrowRight", 79],
   ["ArrowLeft", 80], ["ArrowDown", 81], ["ArrowUp", 82]]);
@@ -16,12 +17,29 @@ export function capabilities(canvas) {
     fullscreen: !!document.fullscreenEnabled && !!canvas.requestFullscreen && !!document.exitFullscreen,
     capture: !!canvas.requestPointerLock && !!document.exitPointerLock,
     gamepad: typeof navigator.getGamepads === "function",
+    wheel: typeof window.WheelEvent === "function" && "onwheel" in canvas,
+    visualViewport: !!window.visualViewport,
+    maxTouchPoints: navigator.maxTouchPoints || 0,
     pointer: typeof window.PointerEvent === "function",
     pointerCapture: typeof canvas.setPointerCapture === "function" &&
       typeof canvas.releasePointerCapture === "function",
     observeResize: typeof window.ResizeObserver === "function",
     touch: !!window.PointerEvent && navigator.maxTouchPoints > 0,
   };
+}
+
+// CSS pixels. Query at the application's frame boundary after zoom or keyboard changes.
+export function viewport() {
+  const v = window.visualViewport;
+  return { width: v?.width ?? window.innerWidth, height: v?.height ?? window.innerHeight,
+    left: v?.offsetLeft ?? 0, top: v?.offsetTop ?? 0, scale: v?.scale ?? 1,
+    visual: !!v };
+}
+
+function wheelUnits(delta) {
+  if (!Number.isFinite(delta)) return 0;
+  return Math.max(-2147483648, Math.min(2147483647,
+    Math.sign(delta) * Math.round(Math.abs(delta) * 256)));
 }
 
 // Sample standard controllers once at the caller's frame boundary. No implicit loop.
@@ -155,8 +173,13 @@ export function attach(canvas, emit, config = null) {
   canvas.addEventListener("lostpointercapture", event => {
     pointers.delete(event.pointerId);
     if (contacts.delete(event.pointerId) && focused)
-      send(Kind.TouchUp, Math.floor(event.offsetX), Math.floor(event.offsetY), event.pointerId);
+      send(Kind.TouchCancel, Math.floor(event.offsetX), Math.floor(event.offsetY), event.pointerId);
   }, options);
+  canvas.addEventListener("wheel", event => {
+    if (!focused || suspended() || event.ctrlKey) return;
+    const kind = [Kind.WheelPixel, Kind.WheelLine, Kind.WheelPage][event.deltaMode];
+    if (kind) send(kind, wheelUnits(event.deltaX), wheelUnits(event.deltaY));
+  }, { ...options, passive: true });
   for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
     canvas.addEventListener(type, event => {
       if (type === "pointerdown") canvas.focus();
@@ -172,7 +195,7 @@ export function attach(canvas, emit, config = null) {
           if (type === "pointermove") send(Kind.TouchMove, x, y, id);
           else {
             contacts.delete(id);
-            send(Kind.TouchUp, x, y, id);
+            send(type === "pointercancel" ? Kind.TouchCancel : Kind.TouchUp, x, y, id);
           }
         }
       } else if (type === "pointermove") {
