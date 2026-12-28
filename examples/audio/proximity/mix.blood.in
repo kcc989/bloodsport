@@ -1,0 +1,42 @@
+namespace proximity
+
+/// The host supplies 8 emitter XZ pairs, 64 listener XZ pairs and 64 mono
+/// blocks of 128 samples. Keep at most two nearby sources per block.
+@export("proximity_mix")
+pub fn mix(points:[f32],path:[f32],input:[f32],wet:f32,mut pcm:[f32],mut selected:[u32]) -> bool {
+    if points.len()!=16 || path.len()!=128 || input.len()!=8192 ||
+       pcm.len()!=16384 || selected.len()!=64 || !(wet>=0.0 && wet<=1.0) { return false }
+    let .Some(grid)=bloodsport.nav.neighbor_index(9,3.0) else { return false }
+    let .Some(bus)=bloodsport.audio.spatial_bus(128,5400.0,30.0,0.25) else { return false }
+    let sends=Vec.filled(8,bloodsport.audio.spatial_send())
+    let hits=Vec.filled(2,bloodsport.nav.Neighbor {})
+    for tick in 0..64 {
+        let x=path[tick*2]
+        let z=path[tick*2+1]
+        grid.clear()
+        if !grid.insert(8,bloodsport.nav.Point {x,z}) { return false }
+        for i in 0..8 {
+            if !grid.insert(i,bloodsport.nav.Point {x:points[2*i],z:points[2*i+1]}) { return false }
+        }
+        let .Some(near)=grid.nearest(8,mut hits) else { return false }
+        let ear=bloodsport.audio.Listener {
+            position:bloodsport.audio.Position {x,z}
+            right:bloodsport.audio.Position {x:1.0}
+        }
+        selected[tick]=0
+        if !bus.begin() { return false }
+        for j in 0..near.written {
+            let i=hits[j].slot
+            let source=bloodsport.audio.Emitter {
+                position:bloodsport.audio.Position {x:points[2*i],z:points[2*i+1]}
+            }
+            selected[tick]=selected[tick] | (1u32 << i.to_u32())
+            if !bus.add(mut sends[i],ear,source,bloodsport.audio.Routing {send:0.5},input[tick*128..tick*128+128]) { return false }
+        }
+        for i in 0..8 {
+            if (selected[tick] & (1u32 << i.to_u32()))==0 { sends[i].reset() }
+        }
+        if !bus.finish(wet,mut pcm[tick*256..tick*256+256]) { return false }
+    }
+    true
+}
