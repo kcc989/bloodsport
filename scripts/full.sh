@@ -11,6 +11,7 @@ export BLOOD=$(realpath "${BLOOD:-.tools/blood/blood}")
 export PATH="$(dirname "$BLOOD"):$PATH"
 export CHROMIUM=${CHROMIUM:-/usr/bin/chromium}
 python3 scripts/workspace.py | cmp - workspace.blood
+python3 scripts/check-reuse.py
 scripts/check.sh
 python3 scripts/check-independent.py
 scripts/check-sdk.sh
