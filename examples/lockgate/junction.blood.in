@@ -16,13 +16,13 @@ pub fn exits(key:u32,count:u32,limit:u32,mut stats:[f32]) -> bool needs { physic
 /// Compare the same obstruction with and without incremental tile changes.
 @export("lockgate_works")
 pub fn works_run(key:u32,count:u32,limit:u32,mode:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE PATCH } {
-    if count<50 || limit<4 || mode<1 || mode>2 {return false}
+    if count<50 || limit<4 || mode<1 || mode>3 {return false}
     simulate_junction(key,count,6,limit,0.45,false,mode,mut stats)
 }
 
 priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,changing:bool,works:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE PATCH } {
     if count<8 || count>200 || interval<6 || interval>20 || limit<1 || limit>8 ||
-       !(blend>=0.0 && blend<=1.0) || stats.len()!=(if changing {31u64} else if works>0 {40u64} else {18u64}) {return false}
+       !(blend>=0.0 && blend<=1.0) || stats.len()!=(if changing {31u64} else if works==3 {42u64} else if works>0 {40u64} else {18u64}) {return false}
     let n=count.to_u64()
     let .Some(world)=physics.World.create(physics.Vector {}) else {return false}
     defer {let _=world.close()}
@@ -79,6 +79,8 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
     let previous=Vec.filled(n,at(0.0,0.0))
     let different:u64=0
     let same:u64=0
+    let kept_close:u64=0
+    let kept_open:u64=0
     let stale:u64=0
     let restored:u64=0
     let max_pause:u64=0
@@ -108,17 +110,22 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
             let base=if block {20u64} else {24u64}
             stats[base]=0.0
             stats[base+1]=0.0
-            if works==2 {
+            if works>=2 {
                 // Failed zero-budget candidate must leave every live path usable.
-                if !patch(mut routes,block,0,mut stats[base..base+2]) {return false}
+                if !patch(mut routes,block,0,works==3,mut stats[base..base+2]) {return false}
                 for i in 0..bodies.len() {
                     if !done[i] && !inspect(mut routes,i,false) {return false}
                 }
-                if !patch(mut routes,block,1,mut stats[base..base+2]) {return false}
+                if !patch(mut routes,block,1,works==3,mut stats[base..base+2]) {return false}
                 for i in 0..bodies.len() {
                     if done[i] {continue}
                     if !inspect(mut routes,i,true) {return false}
                     stale+=1
+                    if works==3 && carry(mut routes,i) {
+                        if !inspect(mut routes,i,false) {return false}
+                        if block {kept_close+=1} else {kept_open+=1}
+                        continue
+                    }
                     rebuilding[i]=true
                     if !(queue.submit(bloodsport.nav.RouteRequest {slot:i,revision:tick}) is .Added) {return false}
                 }
@@ -269,7 +276,7 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
                 if x*x+z*z>0.01 {different+=1} else {same+=1}
                 compare[i]=false
             }
-            if works==2 {previous[i]=waypoint.target}
+            if works>=2 {previous[i]=waypoint.target}
             queries+=1
             if waypoint.corners>2 {detours+=1}
             let x=waypoint.target.x-p.x
@@ -332,6 +339,10 @@ priv fn simulate_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,cha
     stats[16]=detours.to_f32()
     stats[17]=routes.paths.len().to_f32()
     if works>0 {
+        if works==3 {
+            stats[40]=kept_close.to_f32()
+            stats[41]=kept_open.to_f32()
+        }
         stats[28]=stale.to_f32()
         stats[29]=restored.to_f32()
         stats[30]=max_pause.to_f32()

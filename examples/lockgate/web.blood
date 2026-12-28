@@ -42,7 +42,7 @@ priv fn close(r:Routes) needs { nav_web.Browser } {
 }
 
 pub extern service Player {
-    fn patch(key:u32,blocked:u32,budget:u32,mut metrics:[f32]) -> u32 = "lockgate_patch"
+    fn patch(key:u32,blocked:u32,budget:u32,selective:u32,mut metrics:[f32]) -> u32 = "lockgate_patch"
     fn prepare(tick:u32,mut control:[f32]) -> i32 = "lockgate_prepare"
     fn submit(tick:u32,block:[f32]) -> i32 = "lockgate_submit"
 }
@@ -84,12 +84,19 @@ priv fn change_exit(mut r:Routes,i:u64,a:bloodsport.nav.Position,b:bloodsport.na
         (r.info[0].bx-expected.x).abs()<0.01 && (r.info[0].bz-expected.z).abs()<0.01
 }
 
-priv fn patch(mut r:Routes,blocked:bool,budget:u32,mut metrics:[f32]) -> bool needs {Player} {
-    let next=Player.patch(r.key,if blocked {1} else {0},budget,mut metrics)
+priv fn patch(mut r:Routes,blocked:bool,budget:u32,selective:bool,mut metrics:[f32]) -> bool needs {Player} {
+    let next=Player.patch(r.key,if blocked {1} else {0},budget,if selective {1} else {0},mut metrics)
     if next==0 {return budget==0}
     r.previous=r.key
     r.key=next
     budget==1 && metrics[1]==1.0
+}
+
+priv fn carry(mut r:Routes,i:u64) -> bool needs {nav_web.Browser} {
+    let id=nav_web.Browser.carry(r.key,r.previous,r.paths[i])
+    if id<=0 {return false}
+    r.paths[i]=id
+    true
 }
 
 priv fn inspect(mut r:Routes,i:u64,stale:bool) -> bool needs {nav_web.Browser} {

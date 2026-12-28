@@ -18,12 +18,13 @@ export async function create(callbacks={},works=false){
   const solver=await load("solver.wasm");
   const cache=recipeCache();
   let open,blocked;
-  function patch(key,closed,budget,ptr,n){
+  function patch(key,closed,budget,selective,ptr,n){
     if(!blocked||n!==2)throw Error("Missing incremental recipe or metrics");
     const output=new Float32Array(api.memory.buffer,ptr,2);
     const start=performance.now();
     try {
-      const next=nav.replace(key,cache.bake(closed?blocked:open,budget));
+      const mesh=cache.bake(closed?blocked:open,budget);
+      const next=selective?nav.replaceSelective(key,mesh,cache):nav.replace(key,mesh);
       output[0]=(performance.now()-start)*1000;
       output[1]=cache.stats().rasterized;
       return next;
