@@ -125,6 +125,9 @@ def exercise(browser, name, module, symbol):
                 report = json.loads(run.stdout)
                 assert report["failure"]["stream"] == "x" and report["reduced_length"] == 1
                 assert json.loads((Path(temp) / dest / "reduced.json").read_text()) == commands[-1:]
+            repro = json.loads(cli("reproduce", "--project", name, "--bundle", "failure",
+                                   "--output", "native.json"))
+            assert repro["reproduced"] and repro["difference"] is None
 
 
 if __name__ == "__main__":

@@ -626,3 +626,58 @@ For range and progress failures, `--shrink` allows 0–12 chunk deletions
 may have further reductions. Other failures retain the original sequence.
 These reports belong to the browser explorer and are separate from
 v2 replay files and the read-only MCP interface.
+
+## Reproduce a browser assertion on Linux
+
+`reproduce` rebuilds a trusted local project as a Linux shared library,
+drives the reduced browser commands in an isolated process, then runs
+the same registered progress and range checks. It compares observations
+up to and including the failure. Exit zero means **the failure reproduced**.
+A native pass, another assertion, differing observations, malformed output,
+a crash or a 20-second driver timeout returns nonzero. The command uses
+recorded browser evidence and needs no local browser to replay it.
+
+From the checkout root, reproduce the [intentional pointer failure](evidence/reproduce/graphics/report.json):
+
+```sh
+cli=tools/cli/bloodsport
+tmp=$(mktemp -d)
+$cli new "$tmp/app" --template graphics
+python3 - "$tmp/app/bloodsport.json" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+data = json.loads(path.read_text())
+data["explorer"]["ranges"]["x"] = [0, 400]
+path.write_text(json.dumps(data))
+PY
+$cli reproduce --project "$tmp/app" --bundle tools/cli/evidence/reproduce/graphics \
+    --output "$tmp/native.json"
+```
+
+The browser reached x=500. The explorer reduced four commands to one.
+The [physics fixture](evidence/reproduce/physics/native.json) deliberately
+requires radius 12–200. It preserves the entire launch sequence with
+`--shrink 0` so replay must cross a mid-flight checkpoint and scale change.
+Run `python3 tools/cli/test_reproduce.py` for both fixtures plus a modified
+native implementation and a tampered input test. Generate a fresh bundle
+with `explore --on-failure DIR`. Use only new assertion bundles with surface
+dimensions and reduction digests. The digests detect accidental edits and
+cannot authenticate a bundle.
+
+The starter drivers compare submitted geometry and simulation state.
+They do not present native pixels or replay wall-clock browser scheduling.
+Every field must match exactly by default. With `--atol 0.005`, only
+top-level numeric fields listed in `explorer.coordinates` and registered in
+`ranges` may differ by up to 0.005 pixels (hard maximum 0.01). Frame, tick
+and the failing stream and index remain exact. The report includes both
+traces, driver and build digests, renderer and first difference.
+
+Independent hosts can supply a trusted executable explicitly with
+`--adapter PATH`. The CLI never chooses an executable path from the
+bundle or project. Register the same observation contract for both
+backends. Each browser observation supplies integer `width` and `height`
+in 1–16384. The driver receives a JSON object on stdin with `abi`
+(the application's `explorer.native` ID), `library` (absolute path to the
+fresh build), `commands` and `surfaces` (ordered width and height pairs).
+Write one JSON array of observation maps to stdout, one per command.
+Keep diagnostics on stderr. Build and run only trusted local code.

@@ -82,7 +82,7 @@ export function register({app, adapter, target, canvas, solver, ptr, pointer, re
       xy[i+1] = y + (xy[i+1] - y) * scale;
     }
     submit(w, h, copy);
-    last = {frame:++frames, x, y, radius:y-xy[1], error:Math.max(Math.abs(x-expectedX),
+    last = {frame:++frames, width:w, height:h, x, y, radius:y-xy[1], error:Math.max(Math.abs(x-expectedX),
             Math.abs(y-expectedY)), scale, generation};
   };
   if (controlled) window.bloodsport = {
