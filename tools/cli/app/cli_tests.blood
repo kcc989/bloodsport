@@ -131,13 +131,13 @@ test "Python keeps the forms that did not move" {
             "diagnose /traced /hosts --select s --inputs i --output o",
             "audit --project /traced --output o --seed 1 --seed 2", "audit --project /traced --output o --backend web",
             "reduce --bundle f --adapter a --output o", "schema inputs --project /web", "sample --adapter a --backend b --inputs i --output o",
-            "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /new.json --timeline --select a --select b",
+            "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /new.json --object o", "replay /tuned.json --allow-tuning", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
             "api --guide", "new app --kit k", "new app --template physics", "describe",
             "test --project /web", "test --isolated --project /web", "doctor --project /web", "seek --project /web --objective o --output r", "diagnose /hosts /hosts --select s --inputs i --output o", "bench --project /web", "run --project /web",
             "reduce --sweeps a b --adapter x --output o", "audit --project /web --output o", "audit --project /traced --output o --runtime",
-            "build --project /web --output o", "run --project /native --timeout-ms 500", "replay /tuned.json", "inspect /new.json --object o", "inspect /web --timeline",
+            "build --project /web --output o", "run --project /native --timeout-ms 500", "inspect /web --timeline",
         ] { assert route(line.split(" ")) == PYTHON }
     }
 }
@@ -188,15 +188,25 @@ priv fn saved_trace(values: Vec<str>) -> std.json.Value fails { Problem } {
 }
 
 priv fn shown(trace: std.json.Value, view: View) -> str {
-    try { std.text.join(inspect(trace, view)?, "|") } catch { why => why.message.clone() }
+    provide { std.sys.MemFs } { shown_from("/", trace, view) }
+}
+
+priv fn shown_from(folder: str, trace: std.json.Value, view: View) -> str needs { std.sys.Fs } {
+    try { std.text.join(inspect(trace, folder, view)?, "|") } catch { why => why.message.clone() }
+}
+
+/// A view that shows nothing yet.
+priv fn all_ticks() -> View {
+    View {
+        stream: .None, object: .None, schema: false, list: false, timeline: false, breakpoint: .None, snapshot: .None,
+        select: [], ticks: "0:99999", diff: false, component: .None, generation: .None,
+    }
 }
 
 test "a breakpoint shows the first tick that satisfies it" {
     let trace = saved_trace(["1", "5", "9"])?
-    let view = View {
-        stream: .None, schema: false, list: false, timeline: false, snapshot: .None, select: [], ticks: "0:99999",
-        breakpoint: .Some(r#"{"stream":"n","within":[4,20]}"#),
-    }
+    let view = all_ticks()
+    view.breakpoint = .Some(r#"{"stream":"n","within":[4,20]}"#)
     assert shown(trace, view).contains("\"tick\":1,") || shown(trace, view).contains("\"tick\":1}")
     view.ticks = "2:2"
     assert shown(trace, view).contains("\"value\":9")
@@ -209,6 +219,87 @@ test "a breakpoint shows the first tick that satisfies it" {
     assert shown(trace, view) == "[\"n\"]"
     view.ticks = "2:1"
     assert shown(trace, view) == "invalid tick interval"
+}
+
+/// A trace of one object: its identity and its size at each tick, and the digests of the pictures.
+priv fn object_trace(rows: Vec<(u64, str)>, pictures: Vec<str>) -> std.json.Value fails { Problem } {
+    let schema = parse(r#"{"id":"o","objects":{"box":["box.id","box.size","box.x"]},"identities":{"box":"box.id"},
+        "components":{"box":{"shape":["box.size"]}},"presets":{"grow":{"object":"box","stream":"box.size","value":2.5}},
+        "streams":{"box.id":{"kind":"event","type":"integer","per_tick":true},
+        "box.size":{"kind":"event","type":"number","per_tick":true},"box.x":{"kind":"event","type":"integer","per_tick":true}}}"#)?
+    let hash = facts([("lo", count(1)), ("hi", count(2))])
+    let ticks: Vec<std.json.Value> = []
+    for i in 0..rows.len() {
+        let (id, size) = rows[i]
+        let streams: Vec<std.json.Value> = []
+        for (name, value) in [("box.id", count(id)), ("box.size", parse(size)?), ("box.x", count(7))] {
+            streams.push(facts([("stream", word(name)), ("tick", count(i)), ("kind", word("event")), ("value", value.clone())]))
+        }
+        let picture = if i < pictures.len() { word(pictures[i]) } else { std.json.Value.Null }
+        ticks.push(facts([
+            ("tick", count(i)), ("input_hash", hash.clone()), ("state_hash", hash.clone()), ("streams", array(streams)), ("frame_sha256", picture),
+        ]))
+    }
+    facts([
+        ("format", word(TRACE_FORMAT)), ("example", word("app")), ("inputs", array([word("grow") for _ in rows])), ("ticks", array(ticks)),
+        ("trace_schema", schema.clone()), ("object_schema_sha256", word(digest_of(std.bytes.of_str(canonical(schema)))?)),
+    ])
+}
+
+test "an object shows its fields, or only its identity while it is absent" {
+    let trace = object_trace([(1, "1.5"), (0, "0"), (2, "3")], [])?
+    let view = all_ticks()
+    view.object = .Some("box")
+    let lines = shown(trace, view).split("|")
+    assert lines.len() == 3
+    assert lines[0].contains(r#""fields":{"box.id":1,"box.size":1.5,"box.x":7},"generation":1,"#)
+    assert lines[1].contains(r#""fields":{"box.id":0},"generation":0,"#)
+    view.object = .Some("cat")
+    assert shown(trace, view) == "expected one public object and 1..64 frames"
+    view.object = .Some("box")
+    view.generation = .Some(1)
+    assert shown(trace, view) == "use --object NAME --diff --ticks A:B"
+    view.generation = .None
+    assert shown(object_trace([(2, "1"), (1, "1")], [])?, view) == "stale or reused object generation"
+    assert shown(with_member(trace, "object_schema_sha256", word("0")), view) == "changed or missing object schema receipt"
+}
+
+test "recorded presets need permission" {
+    let trace = object_trace([(1, "1")], [])?
+    check_tuning(trace, true)?
+    let refused = try { check_tuning(trace, false)?; "" } catch { why => why.message.clone() }
+    assert refused == "recorded presets require --allow-tuning"
+}
+
+test "an object change lists the fields that differ and reads both pictures" {
+    provide { std.sys.MemFs } {
+        let frame = Frame { stream: "p", width: 2, height: 1, scale: 1, palette: [1, 2, 3, 40, 50, 60] }
+        std.sys.Fs.make_dir_all("/run")?
+        let receipts: Vec<str> = []
+        for (name, indices) in [("/run/0000.png", (0u8, 1u8)), ("/run/0001.png", (1, 0)), ("/run/0002.png", (1, 1))] {
+            let picture = png(frame, [indices.0, indices.1])
+            save_new_bytes(name, picture.view_of())?
+            receipts.push(digest_of(picture.view_of())?)
+        }
+        assert read_picture("/run/0000.png", receipts[0])?.rgba == [1u8, 2, 3, 255, 40, 50, 60, 255]
+        let trace = object_trace([(1, "1.5"), (1, "2.5"), (2, "2.5")], receipts)?
+        let view = all_ticks()
+        view.object = .Some("box")
+        view.diff = true
+        view.ticks = "0:1"
+        assert shown_from("/run", trace, view).contains(r#""changes":{"box.size":{"after":2.5,"before":1.5}},"component":null,"identity":"same","#)
+        view.component = .Some("shape")
+        view.select = ["box.x"]
+        assert shown_from("/run", trace, view) == "select 1..16 distinct public properties in this component"
+        view.select = []
+        view.ticks = "0:2"
+        assert shown_from("/run", trace, view).contains(r#""changes":{},"component":"shape","identity":"recreated","#)
+        view.generation = .Some(1)
+        assert shown_from("/run", trace, view) == "stale or absent object generation"
+        view.generation = .None
+        receipts[2] = receipts[0].clone()
+        assert shown_from("/run", object_trace([(1, "1"), (1, "1"), (1, "1")], receipts)?, view) == "recorded frame digest mismatch"
+    }
 }
 
 test "a comparison names the streams that changed" {

@@ -34,15 +34,6 @@ def validate_tick(schema, tick):
             raise ValueError(f"missing stream {name} at tick {tick['tick']}")
 
 
-def select(config, name):
-    case = config.get("scenarios", {}).get(name)
-    if not case or not isinstance(case["expect"], list) or not case["expect"]:
-        raise ValueError("expected a registered scenario with assertions")
-    if not isinstance(case["inputs"], list) or not 1 <= len(case["inputs"]) <= 100000:
-        raise ValueError("invalid scenario commands")
-    return case
-
-
 def validate_assertion(row, case, contract):
     if (not isinstance(row, dict) or set(row) not in ({"tick", "stream", "values"}, {"tick", "stream", "within"})
             or type(row["tick"]) is not int or not 0 <= row["tick"] < len(case["inputs"])
@@ -75,9 +66,3 @@ def evaluate(case, contract, trace):
         checks.append({"tick":i, "stream":stream, "rule":rule,
                        "expected":expected, "actual":actual, "pass":ok})
     return checks
-
-
-def validate_count(config, commands):
-    limit = config.get("max_inputs", 100000)
-    if type(commands) is not list or not 1 <= len(commands) <= limit:
-        raise ValueError(f"expected 1..{limit} inputs")

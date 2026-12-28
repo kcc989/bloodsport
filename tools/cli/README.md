@@ -32,16 +32,15 @@ with its linker:
 | `check` | Built-in examples and projects | None |
 | `test` | Built-in examples and projects, `--scenario` with its options | Browser projects |
 | `run` | Native and observable projects, built-in examples, `--adapter` | Browser projects, `--timeout-ms` for a native project |
-| `replay` | Saved traces | Traces with presets or public objects |
 | `describe` | `--project` | The list of all registrations |
 | `doctor`, `build`, `bench` | Native and observable projects | Browser projects |
 | `seek` | Native and observable projects | Browser projects |
 | `audit` | Observable projects | Browser projects, `--runtime` with its options |
 | `diagnose` | Observable projects, `--recorded` | Two projects with browser and native hosts |
 | `reduce` | `--bundle` | `--sweeps` with its options |
-| `fuzz`, `session`, `play` | All | None |
+| `replay`, `fuzz`, `session`, `play` | All | None |
 | `diff`, `summarize`, `scenario`, `sample`, `schema` | All | None |
-| `inspect` | Saved traces | `--object` with its options, recorder directories |
+| `inspect` | Saved traces | Recorder directories |
 
 All other commands are in [`commands.py`](commands.py). Both programs use the
 same command line, exit codes and `--diagnostics` report. The launcher asks the
