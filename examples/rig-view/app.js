@@ -29,7 +29,8 @@ async function start() {
   app.__wasm_call_ctors?.();
   const params = new URLSearchParams(location.search);
   const shell = params.get("mesh") === "shell", gpu = params.get("skin") !== "cpu";
-  const morph = params.get("mesh") === "morph";
+  const directions = params.get("mesh") === "frames";
+  const morph = directions || params.get("mesh") === "morph";
   if (morph && !gpu) throw Error("Morph needs compute skinning");
   const cooked = params.get("mesh") === "cooked";
   const studio = cooked || params.get("mesh") === "studio";
@@ -38,11 +39,12 @@ async function start() {
   const shadowSize = Number(params.get("shadow") ?? 1024);
   const frames = shell ? 240 : 120, limit = shell || knight ? 10280 : 2048;
   if (shell) document.querySelector("header").lastChild.textContent = "Flex study";
-  if (knight) document.querySelector("header").lastChild.textContent = morph ? "KayKit / Shape" : "KayKit / Run";
+  if (knight) document.querySelector("header").lastChild.textContent = directions ? "KayKit / Surface frames" : morph ? "KayKit / Shape" : "KayKit / Run";
   const name = studio ? "knight" : knight ? params.get("mesh") : shell ? "shell" : "robot";
   const bind = alloc(limit*48), poses = alloc(frames*64*48);
   const indices = alloc(65536*4), counts = alloc(16), view = alloc(112);
-  const offsets = morph ? alloc(limit*24) : 0, curves = morph ? alloc(960) : 0, weights = morph ? alloc(400) : 0;
+  const lanes = directions ? 25 : 6;
+  const offsets = morph ? alloc(limit*lanes*4) : 0, curves = morph ? alloc(960) : 0, weights = morph ? alloc(400) : 0;
   const destination = [bind, limit, poses, frames*64, indices, 65536, counts, 4];
   async function bytes(path, limit) {
     const response = await fetch(path);
@@ -66,7 +68,7 @@ async function start() {
     atlas = {width:1024,height:1024,rgba:files[3].subarray(offset)};
   } else {
     const args = [...stage(await bytes("./"+name+".glb",1<<20)), knight ? 50 : shell ? 0 : 11,...destination];
-    if (!(morph ? app.rig_morph(...args,offsets,limit*6,curves,240) : knight ? (studio ? app.rig_smooth : app.rig_textured)(...args, 0.8) : app.rig_load(...args)))
+    if (!(morph ? app.rig_morph(...args,offsets,limit*lanes,curves,240) : knight ? (studio ? app.rig_smooth : app.rig_textured)(...args, 0.8) : app.rig_load(...args)))
       throw Error("Rig load failed");
     if (knight) atlas = {width:1024,height:1024,rgba:await bytes("./knight.rgba",4<<20)};
   }
@@ -91,7 +93,8 @@ async function start() {
   const shader = await (await fetch("./lit.wgsl")).text();
   const open = initialLimit => litTarget(canvas, device, shader,
     new Uint32Array(app.memory.buffer, indices, ni+6), nv, 50, ni, 4, {
-      morph: morph ? new Float32Array(app.memory.buffer,offsets,nv*6) : null,
+      frames: directions,
+      morph: morph ? new Float32Array(app.memory.buffer,offsets,nv*lanes) : null,
       smooth: studio, filter: linear ? "linear" : "nearest",
       cull: params.get("cull") ?? "none", blend: params.get("blend") ?? "over",
       address: params.has("bgra") ? "repeat" : "clamp-to-edge",
@@ -134,7 +137,7 @@ async function start() {
   if (morph) window.addEventListener("keydown", async e => {
     if (e.code !== "KeyV" || e.repeat || playing) return;
     try {
-      const snapshot = await target.readVertices(nv*50*16);
+      const snapshot = await target.readVertices(nv*50*(directions ? 48 : 16),directions);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([snapshot]));
       a.download = "vertices.bin";
@@ -151,6 +154,7 @@ async function start() {
       if (morph ? app.rig_morph_batch(...args,curves,240,weights,100) : app.rig_batch(...args)) {
         const bytes = studio ? app.rig_lights(view,1,lighting,1,tick,flags) : 112;
         const mem = app.memory.buffer;
+        if (directions) new Float32Array(mem,view+92,1)[0]=2;
         const visible = new Uint32Array(mem, view + 100, 1)[0];
         target.submit(w, h, new Uint8Array(mem, studio ? lighting : view, bytes),
           new Uint8Array(mem, vertices, ((gpu ? 0 : visible*nv)+4)*16),

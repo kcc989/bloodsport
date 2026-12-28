@@ -15,6 +15,7 @@ pub struct LitVertex {
 pub struct LitView {
     pub camera: Camera
     pub sun: [f32; 4]
+    /// XYZ is the shadow center. W selects flat (0), Lighting (1) or morph frames (2).
     pub focus: [f32; 4]
     pub stride: u32
     pub instances: u32
@@ -97,7 +98,7 @@ pub struct Streak {
     pub color: [f32; 4]
 }
 
-/// Extended frame. focus.w selects this layout. Send the 160-byte prefix
+/// Extended frame. focus.w = 1 selects this layout. Send the 160-byte prefix
 /// plus the active streaks, ordered from far to near for source-over blending.
 @repr(C)
 @derive(Copy)
@@ -162,4 +163,28 @@ test "morph budgets reject an undersized binding, huge dispatch and oversize tra
     assert morph_layout(3716,2,41,50,2972799) is .None
     assert morph_layout(1,257,1,1,134217728) is .None
     assert morph_layout(0xffffffff,1,1,0xffffffff,134217728) is .None
+}
+
+/// Full frames add seven base floats and nine floats per target per vertex.
+/// Each deformed vertex also owns a normal and a tangent record in the tail.
+pub fn morph_frame_layout(vertices:u32, targets:u32, joints:u32, capacity:u32,
+    max_binding_bytes:u64) -> Option<MorphLayout> {
+    if morph_layout(vertices,targets,joints,capacity,max_binding_bytes) is .Some(layout) {
+        let result=layout
+        result.offset_bytes=vertices.to_u64()*(7+9*targets.to_u64())*4
+        result.vertex_bytes=layout.vertex_bytes*3
+        for bytes in [result.offset_bytes,result.vertex_bytes] {
+            if bytes>max_binding_bytes || bytes>134217728 { return .None }
+        }
+        return .Some(result)
+    }
+    .None
+}
+
+test "frame tail and dense XYZ streams use separate binding limits" {
+    if morph_frame_layout(3716,2,41,50,8918400) is .Some(m) {
+        assert m.vertex_bytes==8918400 && m.offset_bytes==371600 && m.workgroups==2904
+    } else { assert false }
+    assert morph_frame_layout(3716,2,41,50,8918399) is .None
+    assert morph_frame_layout(3716,2,41,1,371599) is .None
 }

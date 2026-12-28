@@ -10,12 +10,34 @@ pub fn morph(data:[u8], node:u32, mut bind:[Bind], mut poses:[Pose], mut indices
     let n = shape.vertices
     if gfx.morph_layout(n.to_u32(),2,skin.joints.len().to_u32(),50,134217728) is .None { return 0 }
     if shape.targets.len()!=2 || n!=skin.mesh.positions.len() || curves.len<240 || deltas.len<6*n { return 0 }
+    let frames=skin.tangents.len()!=0
+    if frames {
+        if gfx.morph_frame_layout(n.to_u32(),2,skin.joints.len().to_u32(),50,134217728) is .None ||
+            skin.tangents.len()!=n || skin.mesh.normals.len()!=n || deltas.len<25*n { return 0 }
+        for i in 0..n {
+            let normal=pack(skin.mesh.normals[i])
+            for j in 0..3 { deltas[i*7+j]=normal[j] }
+            for j in 0..4 { deltas[i*7+3+j]=skin.tangents[i][j] }
+        }
+    }
     for t in 0..2 {
         let points=shape.targets[t].positions.view_of()
-        if points.len!=n { return 0 }
+        if points.len!=n || (frames && (shape.targets[t].normals.len()!=n ||
+            shape.targets[t].tangents.len()!=n)) { return 0 }
         for i in 0..n {
             let v=pack(points[i])
-            for j in 0..3 { deltas[(t*n+i)*3+j]=v[j] }
+            if frames {
+                let base=7*n+(t*n+i)*9
+                let normal=pack(shape.targets[t].normals[i])
+                let tangent=pack(shape.targets[t].tangents[i])
+                for j in 0..3 {
+                    deltas[base+j]=v[j]
+                    deltas[base+3+j]=normal[j]
+                    deltas[base+6+j]=tangent[j]
+                }
+            } else {
+                for j in 0..3 { deltas[(t*n+i)*3+j]=v[j] }
+            }
         }
     }
     for i in 0..120 {
@@ -55,6 +77,29 @@ pub fn reference(data:[u8],tick:u32,mut xyz:[f32]) -> u32 {
     for i in 0..n {
         let p=pack(out[i])
         for j in 0..3 { xyz[3*i+j]=p[j] }
+    }
+    if skin.tangents.len()!=0 {
+        if xyz.len<10*n || skin.tangents.len()!=n { return 0 }
+        let base=[bloodshot.v3(0.0,0.0,0.0);4096]
+        let normals=base
+        let tangents=[[0.0f32;4];4096]
+        let result=tangents
+        for i in 0..n {
+            let t=skin.tangents[i]
+            base[i]=bloodshot.v3(t[0],t[1],t[2])
+        }
+        try {
+            animation.morph_vectors(shape,.Normal,w,skin.mesh.normals.view_of(),mut normals)?
+            animation.morph_vectors(shape,.Tangent,w,base[0..n],mut local)?
+            for i in 0..n { tangents[i]=[local[i].x,local[i].y,local[i].z,skin.tangents[i][3]] }
+            animation.skin_frames(normals[0..n],tangents[0..n],skin.influences.view_of(),
+                palette[0..skin.joints.len()],mut out,mut result)?
+        } catch { _ => return 0 }
+        for i in 0..n {
+            let normal=pack(out[i])
+            for j in 0..3 { xyz[n*3+i*7+j]=normal[j] }
+            for j in 0..4 { xyz[n*3+i*7+3+j]=result[i][j] }
+        }
     }
     n.to_u32()
 }
