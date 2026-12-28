@@ -1,0 +1,26 @@
+namespace rig_view
+
+/// Bake the three walkable strips and write XZ corners for the course.
+/// Both stations sit in the back row. Return the corner count, or zero.
+@export("relay_route")
+pub fn relay_route(mut out: [f32]) -> u32 {
+    let xyz: Vec<f32> = [
+        0.0,0.0,0.0, 0.0,0.0,6.0, 4.0,0.0,6.0, 4.0,0.0,0.0,
+        8.0,0.0,0.0, 8.0,0.0,6.0, 12.0,0.0,6.0, 12.0,0.0,0.0,
+        0.0,0.0,6.0, 0.0,0.0,10.0, 12.0,0.0,10.0, 12.0,0.0,6.0,
+    ]
+    let links: Vec<bloodsport.nav.Link> = []
+    let .Some(mesh) = bloodsport.nav.bake(bloodsport.nav.Bake {}, xyz,
+        [0,1,2,0,2,3, 4,5,6,4,6,7, 8,9,10,8,10,11], links) else { return 0 }
+    defer { let _ = mesh.close() }
+    let start = bloodsport.nav.Position { x: 2.0, y: 0.0, z: 2.0 }
+    let goal = bloodsport.nav.Position { x: 10.0, y: 0.0, z: 2.0 }
+    let corners = Vec.filled(32, start)
+    let .Found(n) = mesh.route(bloodsport.nav.Filter {}, start, goal, mut corners) else { return 0 }
+    if 2 * n > out.len() { return 0 }
+    for i in 0..n {
+        out[2 * i] = (corners[i].x - 6.0) * 0.36
+        out[2 * i + 1] = (corners[i].z - 4.0) * 0.36
+    }
+    n.to_u32()
+}

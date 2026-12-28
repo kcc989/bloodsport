@@ -15,7 +15,6 @@ mkdir "$out"
 kit=$out/kit.tar.gz
 selection=(--package physics --package bloodsport.nav --package assets)
 if [[ ${2:-} == --web ]]; then
-    selection+=(--package nav_web)
     cp scripts/conformance/causeway/{browser.py,browser.blood.in,trip.mjs,build-web.sh} "$out/"
 fi
 python3 scripts/sdk.py "$kit" --with-hosts
@@ -26,15 +25,13 @@ mkdir "$out/app"
 cp scripts/conformance/causeway/*.blood "$out/app/"
 cp scripts/conformance/causeway/{build.sh,check_hosts.py,overlap.py,run.py,normal.txt,express.txt} "$out/"
 cd "$out"
-python3 - "${2:-}" <<'PY'
+python3 - <<'PY'
 from pathlib import Path
 import json
-import sys
-web = {"nav_web"} if sys.argv[1] == "--web" else set()
 lock = json.loads(Path("before.json").read_text())
-assert set(lock["packages"]) == {"physics", "bloodsport.nav", "assets", "bloodshot"} | web
-assert set(lock["hosts"]) == {"physics", "bloodsport.nav", "assets"} | web
-assert {name for name, pkg in lock["packages"].items() if pkg["allow_ffi"]} == {"physics", "bloodsport.nav"} | web
+assert set(lock["packages"]) == {"physics", "bloodsport.nav", "bnav", "assets", "bloodshot"}
+assert set(lock["hosts"]) == {"physics", "assets"}
+assert {name for name, pkg in lock["packages"].items() if pkg["allow_ffi"]} == {"physics"}
 assert not any(pkg["caps"] for pkg in lock["packages"].values())
 members = ["app"] + ["sdk/" + p["path"] for p in lock["packages"].values()]
 Path("workspace.blood").write_text('Workspace {toolchain:"'+lock["toolchain"]+'",members:'+json.dumps(members)+'}\n')

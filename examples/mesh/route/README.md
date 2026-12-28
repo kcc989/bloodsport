@@ -1,4 +1,4 @@
-# Inspect a Detour route
+# Inspect a navigation route
 
 ![Visible Chromium page](evidence/start.png)
 
@@ -13,10 +13,9 @@ package is needed.
 ## Run
 
 After `scripts/bootstrap.sh`, use Linux x86-64 with Clang 19, LLD, Python
-3, Git, C++17 and ar. Building fetches the pinned
-[Detour sources](../../../packages/nav/reuse.json) on first use. The
-existing SDK navigation bridge computes eight corners around two barriers.
-Both hosts read the same binary path. No Detour library ships to the browser.
+3 and Git. The [navigation package](../../../packages/nav/README.md)
+finds a path with eight corners around two barriers. Both hosts call the
+same Blood function, `map_path`.
 The GLB uses the same [Bloodshot-backed decoder](../main.blood) as the
 indexed cube. See [reuse details](../reuse.json).
 
@@ -68,7 +67,7 @@ drawList and supply the text of list.wgsl. No method submits a queue.
    pass the first `6 * batch.segments` floats produced by
    [physics.World.debug_vertices](../../../packages/physics/debug.blood).
    This shape is compatible with the physics API. The rendered data here
-   comes from Detour.
+   comes from the navigation package.
 2. Each 16-byte Solid stores RGB and an unlit fraction. The shader uses
    world-space face derivatives for flat lighting. Lines are unlit.
    The 96-byte DrawPass stores a perspective Camera, RGBA clear value,

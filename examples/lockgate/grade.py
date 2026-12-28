@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 from chunks import folder, lib, span
 
 grade = lib.lockgate_grade
-grade.argtypes = [c.c_uint32]+span+[c.c_float]*4+[c.c_uint32]+span
+grade.argtypes = span+[c.c_float]*4+[c.c_uint32]+span
 grade.restype = c.c_int
 
 
@@ -47,7 +47,7 @@ def cases():
 def native(case):
     data = recipe(case[1])
     trace = (c.c_float*7200)()
-    result = grade(0, data, len(data), *case[1:], trace, len(trace))
+    result = grade(data, len(data), *case[1:], trace, len(trace))
     return result, list(trace)
 
 
@@ -116,29 +116,23 @@ def main():
     with session() as page:
         page.evaluate("""async ()=>{
           const {create}=await import("./engine.mjs");
-          const {api,adoptRecipe,alloc,close}=await create();
+          const {api,pack,alloc}=await create();
           const p=alloc(7200);
           window.replay=([data,args])=>{
-            const key=adoptRecipe(Uint8Array.from(data));
+            const recipe=pack(data);
             const view=()=>new Float32Array(api.memory.buffer,p,7200);
             view().fill(0);
-            try{
-              const status=api.lockgate_grade(key,0,0,...args,p,7200);
-              return [status,[...view()]];
-            }finally{api.lockgate_chunk_close(key)}
+            const status=api.lockgate_grade(...recipe,...args,p,7200);
+            return [status,[...view()]];
           };
-          window.finish=close;
         }""")
-        try:
-            for case in cases():
-                code, ref = native(case)
-                rows = verify(case, code, ref)
-                status, web = page.evaluate("args=>window.replay(args)", [list(recipe(case[1])), case[1:]])
-                verify(case, status, web)
-                assert code == status and max(abs(a-b) for a,b in zip(ref, web, strict=True)) < .001, case
-                show(case, code, rows)
-        finally:
-            page.evaluate("()=>window.finish()")
+        for case in cases():
+            code, ref = native(case)
+            rows = verify(case, code, ref)
+            status, web = page.evaluate("args=>window.replay(args)", [list(recipe(case[1])), case[1:]])
+            verify(case, status, web)
+            assert code == status and max(abs(a-b) for a,b in zip(ref, web, strict=True)) < .001, case
+            show(case, code, rows)
 
 
 if __name__ == "__main__":

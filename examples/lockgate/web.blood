@@ -1,116 +1,26 @@
 namespace lockgate
 
-priv struct Routes {
-    link:u32=71
-    key:u32
-    previous:u32=0
-    paths:Vec<i32>
-    input:Vec<f32>
-    out:Vec<f32>
-    info:Vec<nav_web.Passage>
-}
-
-priv fn paths(key:u32) -> Option<Routes> {
-    let info=nav_web.Passage {ax:0.0,ay:0.0,az:0.0,bx:0.0,by:0.0,bz:0.0,id:0,polygons:0}
-    .Some(Routes {key,paths:[],input:Vec.filled(3,0.0f32),out:Vec.filled(96,0.0f32),info:Vec.filled(1,info)})
-}
-
-priv fn plan(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> bool needs { nav_web.Browser } {
-    let costs:Vec<f32> = []
-    let id=nav_web.Browser.journey(r.key,65535,0,0.5,[a.x,a.y,a.z,b.x,b.y,b.z],costs)
-    if id<=0 { return false }
-    r.paths.push(id)
-    nav_web.Browser.passage(r.key,id,mut r.info)==1 && r.info[0].id==r.link && r.info[0].ax==13.0 && r.info[0].bx==17.0
-}
-
-priv fn aim(mut r:Routes,i:u64,p:bloodsport.nav.Position) -> Option<Waypoint> needs { nav_web.Browser } {
-    r.input[0]=p.x
-    r.input[1]=p.y
-    r.input[2]=p.z
-    let n=nav_web.Browser.follow(r.key,r.paths[i],r.input,mut r.out)
-    if n<=0 { return .None }
-    let j:u64=if n>1 {3} else {0}
-    .Some(Waypoint {pos:at(r.out[0],r.out[2]),target:at(r.out[j],r.out[j+2]),corners:n.to_u64()})
-}
-
-priv fn ack(r:Routes,i:u64) -> bool needs { nav_web.Browser } {
-    nav_web.Browser.ack(r.key,r.paths[i],r.link,0.2)==1
-}
-
-priv fn close(r:Routes) needs { nav_web.Browser } {
-    for id in r.paths { let _=nav_web.Browser.forget(r.key,id) }
-}
-
 pub extern service Player {
     fn elapsed() -> u32 = "lockgate_elapsed"
     fn checkpoint(tick:u32,mut counters:[u32]) -> i32 = "lockgate_checkpoint"
     fn topup(blocks:u32) -> i32 = "lockgate_topup"
-    fn patch(key:u32,blocked:u32,budget:u32,selective:u32,mut metrics:[f32]) -> u32 = "lockgate_patch"
     fn prepare(tick:u32,mut control:[f32]) -> i32 = "lockgate_prepare"
     fn submit(tick:u32,block:[f32]) -> i32 = "lockgate_submit"
 }
 
 priv fn start_audio() -> u64 { 1 }
+
 priv fn stop_audio(sink:u64) {}
+
 priv fn prepare(sink:u64,blocks:u32,tick:u64,mut control:[f32]) -> bool needs { Player } {
     Player.prepare(tick.to_u32(),mut control)==1
 }
+
 priv fn submit(sink:u64,blocks:u32,tick:u64,block:[f32]) -> bool needs { Player } {
     Player.submit(tick.to_u32(),block)==1
 }
+
 priv fn drain(sink:u64) -> bool { true }
-
-priv fn renew(mut r:Routes,key:u32) -> bool needs { nav_web.Browser } {
-    let old=r.key
-    let id=r.paths[0]
-    if key==old || nav_web.Browser.release(old)==0 { return false }
-    r.key=key
-    r.link=72
-    r.paths.clear()
-    nav_web.Browser.passage(old,id,mut r.info)==-4
-}
-
-priv fn ground(mut r:Routes,i:u64,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> bool needs { nav_web.Browser } {
-    let costs:Vec<f32> = []
-    let id=nav_web.Browser.plan(r.key,65535,0,if i==r.paths.len() {0.5} else {0.85},[a.x,a.y,a.z,b.x,b.y,b.z],costs)
-    if id<=0 {return false}
-    if i==r.paths.len() {r.paths.push(id)} else {r.paths[i]=id}
-    true
-}
-
-priv fn change_exit(mut r:Routes,i:u64,a:bloodsport.nav.Position,b:bloodsport.nav.Position,expected:bloodsport.nav.Position,reject:bool) -> bool needs { nav_web.Browser } {
-    let costs:Vec<f32> = []
-    let id=r.paths[i]
-    let result=nav_web.Browser.retarget(r.key,id,65535,0,0.7,[a.x,a.y,a.z,b.x,b.y,b.z],costs)
-    if result!=(if reject {0} else {id}) {return false}
-    nav_web.Browser.passage(r.key,id,mut r.info)==1 && r.info[0].id==0 &&
-        (r.info[0].bx-expected.x).abs()<0.01 && (r.info[0].bz-expected.z).abs()<0.01
-}
-
-priv fn patch(mut r:Routes,blocked:bool,budget:u32,selective:bool,mut metrics:[f32]) -> bool needs {Player} {
-    let next=Player.patch(r.key,if blocked {1} else {0},budget,if selective {1} else {0},mut metrics)
-    if next==0 {return budget==0}
-    r.previous=r.key
-    r.key=next
-    budget==1 && metrics[1]==1.0
-}
-
-priv fn carry(mut r:Routes,i:u64) -> bool needs {nav_web.Browser} {
-    let id=nav_web.Browser.carry(r.key,r.previous,r.paths[i])
-    if id<=0 {return false}
-    r.paths[i]=id
-    true
-}
-
-priv fn inspect(mut r:Routes,i:u64,stale:bool) -> bool needs {nav_web.Browser} {
-    let state=nav_web.Browser.passage(if stale {r.previous} else {r.key},r.paths[i],mut r.info)
-    if stale {state == -4} else {state==1}
-}
-
-priv fn probe(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> u64 needs {nav_web.Browser} {
-    let n=nav_web.Browser.search(r.key,65535,0,0.5,[a.x,a.y,a.z,b.x,b.y,b.z],mut r.out)
-    if n<=0 {0} else {n.to_u64()}
-}
 
 priv struct Pump {
     schedule:Schedule=Schedule {}
@@ -136,21 +46,21 @@ priv fn checkpoint(mut p:Pump,pcm:[f32],tick:u64) -> bool needs {Player} {
 /// Keep the solver and paths live across JSPI suspensions. Returning zero
 /// from a checkpoint drops the staged results and closes both via defer.
 @export("lockgate_batch")
-pub fn batch(key:u32,count:u32,stride:u32,mut budget:[u32],mut stats:[f32]) -> bool needs {physics.Solver,nav_web.Browser,Player} {
+pub fn batch(count:u32,stride:u32,mut budget:[u32],mut stats:[f32]) -> bool needs {physics.Solver,Player} {
     let opts:Vec<u32> = []
     let out:Vec<u32> = []
-    perform(key,count,stride,mut budget,opts,mut out,mut stats)
+    perform(count,stride,mut budget,opts,mut out,mut stats)
 }
 
 priv fn elapsed_us(p:Pump) -> u64 needs {Player} {Player.elapsed().to_u64()}
 
 @export("lockgate_timed")
-pub fn timed(key:u32,count:u32,mut budget:[u32],options:[u32],mut output:[u32],mut stats:[f32]) -> bool needs {physics.Solver,nav_web.Browser,Player} {
+pub fn timed(count:u32,mut budget:[u32],options:[u32],mut output:[u32],mut stats:[f32]) -> bool needs {physics.Solver,Player} {
     if output.len()!=1000 || options.len()<5 {return false}
-    perform(key,count,1,mut budget,options,mut output,mut stats)
+    perform(count,1,mut budget,options,mut output,mut stats)
 }
 
-priv fn perform(key:u32,count:u32,stride:u32,mut budget:[u32],options:[u32],mut output:[u32],mut stats:[f32]) -> bool needs {physics.Solver,nav_web.Browser,Player} {
+priv fn perform(count:u32,stride:u32,mut budget:[u32],options:[u32],mut output:[u32],mut stats:[f32]) -> bool needs {physics.Solver,Player} {
     if stats.len()!=18 || budget.len()!=2 || stride>1000 {return false}
     let stage=Vec.filled(18,0.0f32)
     let pump=Pump {stride:stride.to_u64(),target:budget[0],stable:budget[1],counters:Vec.filled(3,0u32)}
@@ -161,7 +71,7 @@ priv fn perform(key:u32,count:u32,stride:u32,mut budget:[u32],options:[u32],mut 
         pump.pending=(grant-1).to_u32()
     }
     let pcm:Vec<f32> = []
-    if !run_junction(key,count,8,4,0.45,false,0,mut pump,pcm,mut stage) || stage[0]!=count.to_f32() {return false}
+    if !run_junction(count,8,4,0.45,false,0,mut pump,pcm,mut stage) || stage[0]!=count.to_f32() {return false}
     if !publish(pump.schedule,stage[2].to_u32(),mut output) {return false}
     budget[0]=pump.target
     budget[1]=pump.stable
@@ -169,83 +79,4 @@ priv fn perform(key:u32,count:u32,stride:u32,mut budget:[u32],options:[u32],mut 
     true
 }
 
-@export("lockgate_profile_route")
-pub fn profile_route(key:u32,repeat:u32,mut out:[f32]) -> i32 needs { nav_web.Browser } {
-    if repeat<1 || repeat>10000 || out.len()!=96 {return -1}
-    let endpoints:Vec<f32>=[2.0,0.125,4.0,16.0,0.125,4.0]
-    let count=0i32
-    for _ in 0..repeat.to_u64() {
-        count=nav_web.Browser.search(key,65535,0,0.25,endpoints,mut out)
-        if count<1 {return -1}
-    }
-    count
-}
-
-priv fn passage(r:Routes) -> bloodsport.nav.Passage {
-    let p=r.info[0]
-    bloodsport.nav.Passage {
-        id:p.id,polygons:p.polygons,
-        entry:bloodsport.nav.Position {x:p.ax,y:p.ay,z:p.az},
-        exit:bloodsport.nav.Position {x:p.bx,y:p.by,z:p.bz}
-    }
-}
-
-priv fn cancel_first(r:Routes) -> bool needs {nav_web.Browser} {
-    nav_web.Browser.forget(r.key,r.paths[0])==1 && !ack(r,0)
-}
-
-priv fn retire(r:Routes,i:u64) -> bool needs {nav_web.Browser} {
-    nav_web.Browser.forget(r.key,r.paths[i])==1
-}
-
-@export("lockgate_chunk_query")
-pub fn chunk_query(key:u32,upper:u32,mut path:[f32]) -> i32 needs {nav_web.Browser} {
-    let p:Vec<f32>=[2.0,if upper==1 {5.25} else {0.0},4.0,16.0,if upper==1 {7.0} else {0.0},4.0]
-    let costs:Vec<f32>=[]
-    let meta=Vec.filled(96,0u32)
-    nav_web.Browser.detail(key,65535,0,0.4,p,mut path,mut meta,0,costs)
-}
-
-@export("lockgate_chunk_close")
-pub fn chunk_close(key:u32) -> bool needs {nav_web.Browser} {nav_web.Browser.release(key)!=0}
-
-priv fn terrain_routes(key:u32,data:[u8]) -> Option<Routes> {paths(key)}
-
-priv fn terrain_update(mut r:Routes,data:[u8],mode:u32) -> bool needs {Player} {
-    let metrics=Vec.filled(2,0.0f32)
-    let next=Player.patch(r.key,mode,6,if mode==2 {1} else {0},mut metrics)
-    if next==0 {return false}
-    r.previous=r.key
-    r.key=next
-    true
-}
-
-priv fn terrain_exceptions(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> bool needs {nav_web.Browser} {
-    let points:Vec<f32>=[a.x,a.y,a.z,b.x,b.y,b.z]
-    let empty:Vec<f32>=[]
-    let weighted=nav_web.Browser.plan(r.key,65535,0,0.5,points,[2.0])
-    let journey=nav_web.Browser.journey(r.key,65535,0,0.5,points,empty)
-    if weighted<=0 || journey<=0 {return false}
-    r.paths.push(weighted)
-    r.paths.push(journey)
-    true
-}
-
-priv fn terrain_us() -> u64 needs {Player} {Player.elapsed().to_u64()}
-
-priv fn terrain_line(mut r:Routes,i:u64,mut line:[f32]) -> bool needs {nav_web.Browser} {
-    terrain_path(mut r,i,mut line)==2
-}
-
-priv fn terrain_path(mut r:Routes,i:u64,mut line:[f32]) -> u64 needs {nav_web.Browser} {
-    let empty:Vec<f32>=[]
-    let n=nav_web.Browser.follow(r.key,r.paths[i],empty,mut line)
-    if n<=0 {0} else {n.to_u64()}
-}
-
-priv fn retire_grade(mut r:Routes) -> bool needs {nav_web.Browser} {
-    r.previous=r.key
-    if nav_web.Browser.release(r.key)==0 {return false}
-    for i in 0..r.paths.len() {if !inspect(mut r,i,true) {return false}}
-    true
-}
+priv fn micros() -> u64 needs {Player} {Player.elapsed().to_u64()}

@@ -79,7 +79,7 @@ export async function trial({depth,stall,late,route="original"}){
             check(data.generation===2 && !outstanding.size);
             check(send({generation:1,target:12000,late}));
             job=reserved.start();
-            run=WebAssembly.promising(engine.api.lockgate_run)(engine.key,2,
+            run=WebAssembly.promising(engine.api.lockgate_run)(2,
               engine.data,20000,engine.stats,10);
             run.catch(reject);
           }else if(data.tick){
@@ -120,7 +120,6 @@ export async function trial({depth,stall,late,route="original"}){
     jobs.close();
     wake?.();
     await run?.catch(()=>{});
-    engine?.close();
     sink?.port.close();
     sink?.disconnect();
     await context.close();

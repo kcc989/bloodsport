@@ -38,7 +38,6 @@ export async function createProducer(){
     },
     close(){
       if(busy)throw Error("Busy");
-      if(!closed)shared.engine.close();
       shared=null;
       closed=true;
     }
@@ -88,7 +87,7 @@ async function play(guarded,batch,shared){
     }
   }:{};
   const engine=shared?.engine??await create(callbacks);
-  const {api,key,alloc}=engine;
+  const {api,alloc}=engine;
   const size=batch?.topology?42:18;
   const budget=shared?.budget??alloc(2),stats=shared?.stats??alloc(size);
   const state=()=>new Uint32Array(api.memory.buffer,budget,2);
@@ -102,8 +101,8 @@ async function play(guarded,batch,shared){
     traceView().fill(0xffffffff);
   }
   const run=()=>options
-    ?WebAssembly.promising(api.lockgate_timed)(key,batch.count,budget,2,config,options.length,output,1000,stats,18)
-    :WebAssembly.promising(api.lockgate_batch)(key,batch.count,batch.stride,budget,2,stats,18);
+    ?WebAssembly.promising(api.lockgate_timed)(batch.count,budget,2,config,options.length,output,1000,stats,18)
+    :WebAssembly.promising(api.lockgate_batch)(batch.count,batch.stride,budget,2,stats,18);
   const context=new AudioContext({sampleRate:48000,sinkId:{type:"none"}});
   let stream,sink,timeout,worker,pendingJob,profile;
   const jobsHost=batch?.isolated?(batch.session??createJobs()):null;
@@ -189,7 +188,7 @@ async function play(guarded,batch,shared){
         const queued=stream.stats().pending;
         let steps=0;
         do{
-          check(api.lockgate_junction(key,8,8,4,.45,shared.scratch,18));
+          check(api.lockgate_junction(8,8,4,.45,shared.scratch,18));
           paint(trace,i,2+i*.02,1);
           ++steps;
         }while(performance.now()-start<batch.stallMs);
@@ -217,7 +216,7 @@ async function play(guarded,batch,shared){
       }else if(busy){
         const start=performance.now();
         do {
-          check(api.lockgate_junction(key,8,8,4,.45,stats,18));
+          check(api.lockgate_junction(8,8,4,.45,stats,18));
           check(new Float32Array(api.memory.buffer,stats,18)[0]===8);
           paint(trace,i,2+i*.02,1);
           runs++;
@@ -276,6 +275,5 @@ async function play(guarded,batch,shared){
     sink?.port.close();
     sink?.disconnect();
     await context.close();
-    if(!shared)engine.close();
   }
 }

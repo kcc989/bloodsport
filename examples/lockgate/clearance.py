@@ -91,43 +91,34 @@ with ThreadingHTTPServer(("127.0.0.1",0),handler) as server,sync_playwright() as
         ref=native(radius,height)
         actual=page.evaluate("""async ([r,h,repeat])=>{
           const {create}=await import("./engine.mjs");
-          const engine=await create();
-          try{
-            const {api,alloc,adoptRecipe}=engine;
-            const base=new Uint8Array(await (await fetch("clearance.bsn")).arrayBuffer());
-            const ptr=alloc(base.length/4),path=alloc(96),out=alloc(9);
-            const view=(p,n)=>new Float32Array(api.memory.buffer,p,n);
-            const bytes=()=>new Uint8Array(api.memory.buffer,ptr,base.length);
-            bytes().set(base);
-            if(!api.lockgate_variant(r,h,ptr,base.length))throw Error("Invalid size");
-            const recipe=bytes().slice();
-            const samples=[];
-            let n;
-            for(let i=0;i<5;i++){
-              const start=performance.now();
-              const key=adoptRecipe(recipe);
-              n=api.lockgate_profile_route(key,repeat,path,96);
-              samples.push(performance.now()-start);
-              if(n<2||n>32)throw Error("Incomplete route "+n);
-            }
-            if(r<.3){
-              const {recipeCache}=await import("./recipe.mjs");
-              const cache=recipeCache(), original=view(path,3*n).slice();
-              const split=engine.streamRecipe(cache,0,recipe,[[0,0],[2,0]],2);
-              if(!split || api.lockgate_profile_route(split,1,path,96)!==-1)throw Error("gap");
-              const row=engine.streamRecipe(cache,split,recipe,[[0,0],[1,0],[2,0]],1);
-              if(!row || cache.stats().rasterized!==1 || api.lockgate_profile_route(row,1,path,96)!==n ||
-                 !view(path,3*n).every((v,i)=>v===original[i]))throw Error("streamed corners");
-              cache.clear();
-            }
-            function move(count,height){
-              if(!api.lockgate_drive(r,height,path,3*count,out,9))throw Error("Physics failed");
-              return [...view(out,9)];
-            }
-            const corners=[...view(path,3*n)],stats=move(n,h),tall=move(n,2.1);
-            view(path,96).set(corners.slice(-3),3);
-            return {corners,stats,tall,direct:move(2,h),recipe:[...recipe],ms:samples.sort((a,b)=>a-b)[2]};
-          }finally{engine.close()}
+          const {api,alloc,pack}=await create();
+          const base=new Uint8Array(await (await fetch("clearance.bsn")).arrayBuffer());
+          const ptr=alloc(base.length/4),path=alloc(96),out=alloc(9);
+          const view=(p,n)=>new Float32Array(api.memory.buffer,p,n);
+          const bytes=()=>new Uint8Array(api.memory.buffer,ptr,base.length);
+          bytes().set(base);
+          if(!api.lockgate_variant(r,h,ptr,base.length))throw Error("Invalid size");
+          const recipe=bytes().slice();
+          const samples=[];
+          let n;
+          for(let i=0;i<5;i++){
+            const start=performance.now();
+            n=api.lockgate_profile_route(...pack(recipe),repeat,path,96);
+            samples.push(performance.now()-start);
+            if(n<2||n>32)throw Error("Incomplete route "+n);
+          }
+          if(r<.3){
+            const original=view(path,3*n).slice();
+            if(api.lockgate_profile_stream(...pack(recipe),path,96)!==n ||
+               !view(path,3*n).every((v,i)=>v===original[i]))throw Error("streamed corners");
+          }
+          function move(count,height){
+            if(!api.lockgate_drive(r,height,path,3*count,out,9))throw Error("Physics failed");
+            return [...view(out,9)];
+          }
+          const corners=[...view(path,3*n)],stats=move(n,h),tall=move(n,2.1);
+          view(path,96).set(corners.slice(-3),3);
+          return {corners,stats,tall,direct:move(2,h),recipe:[...recipe],ms:samples.sort((a,b)=>a-b)[2]};
         }""",[radius,height,repeat])
         cost=verify(index,radius,height,ref)
         assert abs(cost-verify(index,radius,height,actual))<1e-4

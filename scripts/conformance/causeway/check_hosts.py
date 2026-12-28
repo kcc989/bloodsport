@@ -24,4 +24,3 @@ def check(package, prefix, library):
 
 if __name__ == "__main__":
     check("physics", "bsp_", "native/libbloodsport_rapier.a")
-    check("nav", "bs_detour_", "lib/libbs_detour.a")

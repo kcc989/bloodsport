@@ -5,7 +5,7 @@ from struct import pack
 from grade import lib, session, span
 
 run = lib.lockgate_slalom
-run.argtypes = ([c.c_uint32]+span)*2+[c.c_float]*4+[c.c_uint32]+span*2
+run.argtypes = span*2+[c.c_float]*4+[c.c_uint32]+span*2
 run.restype = c.c_int
 
 
@@ -26,7 +26,7 @@ def native(args):
     base, next_mesh = recipe(.125), recipe(args[0])
     trace = (c.c_float*16000)()
     lines = (c.c_float*384)()
-    code = run(0,base,len(base),0,next_mesh,len(next_mesh),*args,trace,len(trace),lines,len(lines))
+    code = run(base,len(base),next_mesh,len(next_mesh),*args,trace,len(trace),lines,len(lines))
     return code,list(trace),list(lines)
 
 
@@ -106,34 +106,25 @@ def main():
     with session() as page:
         page.evaluate("""async ()=>{
           const {create}=await import("./engine.mjs");
-          const {api,adoptRecipe,alloc,close}=await create();
+          const {api,pack,alloc}=await create();
           const p=alloc(16384);
           window.slalom=([base,next,args])=>{
-            const key=adoptRecipe(Uint8Array.from(base)), staged=adoptRecipe(Uint8Array.from(next));
+            const recipes=pack(base,next);
             const view=()=>new Float32Array(api.memory.buffer,p,16384);
             view().fill(0);
-            try{
-              const status=api.lockgate_slalom(key,0,0,staged,0,0,...args,p,16000,p+64000,384);
-              return [status,[...view()]];
-            }finally{
-              const live=!!api.lockgate_chunk_close(key), unused=!!api.lockgate_chunk_close(staged);
-              if(live!==(!args[1]||!args[4])||!unused) throw new Error("mesh lifetime");
-            }
+            const status=api.lockgate_slalom(...recipes,...args,p,16000,p+64000,384);
+            return [status,[...view()]];
           };
-          window.finish=close;
         }""")
-        try:
-            for args in cases():
-                code, trace, lines = native(args)
-                status, web = page.evaluate("args=>window.slalom(args)",
-                    [list(recipe(.125)),list(recipe(args[0])),args])
-                error = max(abs(a-b) for a,b in zip(trace+lines,web,strict=True))
-                print(args,code,status,"max error",error,flush=True)
-                assert code==status and error<.001
-                verify(args,code,trace,lines)
-                assert all(map(isfinite,web))
-        finally:
-            page.evaluate("()=>window.finish()")
+        for args in cases():
+            code, trace, lines = native(args)
+            status, web = page.evaluate("args=>window.slalom(args)",
+                [list(recipe(.125)),list(recipe(args[0])),args])
+            error = max(abs(a-b) for a,b in zip(trace+lines,web,strict=True))
+            print(args,code,status,"max error",error,flush=True)
+            assert code==status and error<.001
+            verify(args,code,trace,lines)
+            assert all(map(isfinite,web))
 
 
 if __name__ == "__main__":

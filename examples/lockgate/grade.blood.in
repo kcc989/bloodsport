@@ -38,10 +38,10 @@ priv fn support_normal(w:physics.World,floors:[physics.Body],missing:bool,body:p
 /// Zero traction selects the zero-gravity baseline. Positive traction enables
 /// the gravity run. Lookahead is an optional app policy in metres.
 @export("lockgate_grade")
-pub fn grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,scenario:u32,
-             mut trace:[f32]) -> i32 needs {physics.Solver ROUTE} {
+pub fn grade(bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,scenario:u32,
+             mut trace:[f32]) -> i32 needs {physics.Solver} {
     let report:Vec<f32>=[]
-    run_grade(key,bytes,slope,speed,traction,lookahead,scenario,mut trace,0,bytes,slope,0,mut report)
+    run_grade(bytes,slope,speed,traction,lookahead,scenario,mut trace,bytes,slope,0,mut report)
 }
 
 /// Mode 1 requests a change, 2 duplicates a replacement handle, 3 supplies
@@ -49,16 +49,16 @@ pub fn grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,s
 /// Stage the candidate separately. Only the simulation thread can observe
 /// either binding during publication. A failed invariant after commit is fatal.
 @export("lockgate_publish_grade")
-pub fn publish_grade(key:u32,bytes:[u8],slope:f32,next_key:u32,data:[u8],grade_after:f32,mode:u32,
-                     mut trace:[f32],mut report:[f32]) -> i32 needs {physics.Solver ROUTE} {
+pub fn publish_grade(bytes:[u8],slope:f32,data:[u8],grade_after:f32,mode:u32,
+                     mut trace:[f32],mut report:[f32]) -> i32 needs {physics.Solver} {
     if mode<1 || mode>4 || report.len()!=5 || !(grade_after.abs()<=0.25) {return 0}
-    run_grade(key,bytes,slope,3.0,10.0,0.0,0,mut trace,next_key,data,grade_after,mode,mut report)
+    run_grade(bytes,slope,3.0,10.0,0.0,0,mut trace,data,grade_after,mode,mut report)
 }
 
 priv fn exchange(w:physics.World,mut floors:[physics.Body],mut r:Routes,feet:[bloodsport.nav.Position],
-                 slope:f32,after:f32,key:u32,data:[u8],mode:u32) -> u32 needs {physics.Solver ROUTE} {
+                 slope:f32,after:f32,data:[u8],mode:u32) -> u32 needs {physics.Solver} {
     for foot in feet {if foot.x+0.2>=8.0 {return 4}}
-    let .Some(candidate)=terrain_routes(key,data) else {return 0}
+    let .Some(candidate)=terrain_routes(data) else {return 0}
     for i in 0..feet.len() {
         let goal=bloodsport.nav.Position {x:18.0,y:8.0*slope+10.0*after,z:if feet.len()==1 {4.0} else {lane(i)}}
         if !ground(mut candidate,i,feet[i],goal) {
@@ -99,12 +99,12 @@ priv fn exchange(w:physics.World,mut floors:[physics.Body],mut r:Routes,feet:[bl
     1
 }
 
-priv fn run_grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,scenario:u32,
-                  mut trace:[f32],next_key:u32,data:[u8],after:f32,mode:u32,mut report:[f32])
-                  -> i32 needs {physics.Solver ROUTE} {
+priv fn run_grade(bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,scenario:u32,
+                  mut trace:[f32],data:[u8],after:f32,mode:u32,mut report:[f32])
+                  -> i32 needs {physics.Solver} {
     if trace.len()!=7200 || !(slope.abs()<=0.25 && speed>=1.0 && speed<=5.0 &&
         traction>=0.0 && traction<=20.0 && lookahead>=0.0 && lookahead<=2.0) || scenario>4 {return 0}
-    let .Some(r)=terrain_routes(key,bytes) else {return 0}
+    let .Some(r)=terrain_routes(bytes) else {return 0}
     defer {close(r)}
     let a=bloodsport.nav.Position {x:2.0,y:slope*2.0,z:4.0}
     let b=bloodsport.nav.Position {x:18.0,y:slope*18.0,z:4.0}
@@ -157,7 +157,7 @@ priv fn run_grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:
         if mode!=0 && tick==(if mode==4 {140u64} else {30u64}) {
             let .Some(left)=w.collider_at(floors[1],0) else {return 0}
             let .Some(right)=w.collider_at(floors[2],0) else {return 0}
-            let outcome=exchange(w,mut floors,mut r,[foot],slope,after,next_key,data,mode)
+            let outcome=exchange(w,mut floors,mut r,[foot],slope,after,data,mode)
             if outcome==0 || !inspect(mut r,0,false) {return 0}
             if outcome==1 {active=after}
             if (w.collider_mass(left) is .Some)!=(outcome!=1) ||

@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 
 folder=Path(__file__).resolve().parents[2]/"target/lockgate"
 crowd=c.CDLL(str(folder/"run.so")).lockgate_junction
-crowd.argtypes=[c.c_uint32,c.c_uint32,c.c_uint32,c.c_uint32,c.c_float,c.c_void_p,c.c_size_t]
+crowd.argtypes=[c.c_uint32,c.c_uint32,c.c_uint32,c.c_float,c.c_void_p,c.c_size_t]
 crowd.restype=c.c_bool
 output=(c.c_float*18)()
 cases=[(50,8,4,.45),(200,8,8,0),(200,8,8,.45),(200,8,4,.45),(200,12,2,.45),
@@ -41,12 +41,12 @@ def report(host,case,ms,values):
 
 for case in cases:
     start=perf_counter()
-    assert crowd(0,*case,output,18),case
+    assert crowd(*case,output,18),case
     native[case]=report("native",case,1000*(perf_counter()-start),list(output))
-assert not crowd(0,201,8,4,.45,output,18)
-assert not crowd(0,16,0,4,.45,output,18)
-assert not crowd(0,16,8,0,.45,output,18)
-assert not crowd(0,16,8,4,float("nan"),output,18)
+assert not crowd(201,8,4,.45,output,18)
+assert not crowd(16,0,4,.45,output,18)
+assert not crowd(16,8,0,.45,output,18)
+assert not crowd(16,8,4,float("nan"),output,18)
 
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=folder)) as server, sync_playwright() as runner:
     Thread(target=server.serve_forever,daemon=True).start()
@@ -56,13 +56,11 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     for case in cases:
         result=page.evaluate("""async ([n,interval,limit,blend])=>{
             const {create}=await import('./engine.mjs');
-            const {api,key,alloc,close}=await create();
-            try{
-                const ptr=alloc(18);
-                const t=performance.now();
-                if(!api.lockgate_junction(key,n,interval,limit,blend,ptr,18))throw Error('Crowd failed');
-                return [performance.now()-t,...new Float32Array(api.memory.buffer,ptr,18)];
-            }finally{close()}
+            const {api,alloc}=await create();
+            const ptr=alloc(18);
+            const t=performance.now();
+            if(!api.lockgate_junction(n,interval,limit,blend,ptr,18))throw Error('Crowd failed');
+            return [performance.now()-t,...new Float32Array(api.memory.buffer,ptr,18)];
         }""",list(case))
         m=report("browser",case,result[0],result[1:])
         ref=native[case]

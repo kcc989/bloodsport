@@ -40,7 +40,7 @@ priv fn fly(world: physics.World, mut output: [f32], steer: bool) -> u32
     180
 }
 
-/// The caller selects direct movement or Detour steering. Each run owns its solver.
+/// The caller selects direct movement or crowd steering. Each run owns its solver.
 @export("pilot_run")
 pub fn run(mut output: [f32], mode: u32) -> u32 {
     if output.len < 540 || mode > 1 { return 0 }

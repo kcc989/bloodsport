@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright
 
 folder = Path(__file__).resolve().parents[2] / "target/lockgate"
 run = c.CDLL(str(folder / "run.so")).lockgate_moving
-run.argtypes = [c.c_uint32, c.c_float, c.c_float, c.c_uint32, c.c_uint32, c.c_void_p, c.c_size_t]
+run.argtypes = [c.c_float, c.c_float, c.c_uint32, c.c_uint32, c.c_void_p, c.c_size_t]
 run.restype = c.c_bool
 
 
@@ -21,7 +21,7 @@ def native(args):
     reference = None
     for _ in range(7):
         start = perf_counter()
-        assert run(0, *args, stats, 12)
+        assert run(*args, stats, 12)
         times.append((perf_counter() - start) * 1000)
         if reference is None:
             reference = list(stats)
@@ -53,14 +53,13 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
     page.evaluate("""async () => {
       const {create}=await import("./engine.mjs");
       const engine=await create();
-      const {api,key,alloc}=engine, out=alloc(12);
-      window.release=engine.close;
+      const {api,alloc}=engine, out=alloc(12);
       window.cross=args=>{
         const times=[];
         let reference;
         for(let i=0;i<7;i++){
           const start=performance.now();
-          if(!api.lockgate_moving(key,...args,out,12))throw Error("moving");
+          if(!api.lockgate_moving(...args,out,12))throw Error("moving");
           times.push(performance.now()-start);
           const stats=new Float32Array(api.memory.buffer,out,12);
           reference??=[...stats];
@@ -81,6 +80,5 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
                 verify(case, speed, result)
             assert all(abs(a-b) < .001 for a,b in zip(ref, web, strict=True)), (ref, web)
             print(case, speed, [round(x, 5) for x in ref], "ms", round(ms, 3), round(web_ms, 3), flush=True)
-    page.evaluate("()=>release()")
     browser.close()
     server.shutdown()

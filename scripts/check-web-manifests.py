@@ -10,13 +10,13 @@ root = Path(__file__).resolve().parents[1]
 members = ["packages/gfx", "packages/input", "packages/physics",
            "packages/assets", "packages/animation", "backends/bloodshot-core",
            "examples/physics", "examples/glider", "examples/interactive-platform", "examples/relay",
-           "packages/math", "examples/topple"]
+           "packages/math", "examples/topple", "packages/nav", "packages/bnav"]
 with tempfile.TemporaryDirectory() as tmp:
     stage = Path(tmp)
     for member in members:
         source = root / member
         target = stage / member
-        if member == "backends/bloodshot-core":
+        if member in ("backends/bloodshot-core", "packages/bnav"):
             shutil.copytree(source, target)
             continue
         target.mkdir(parents=True)

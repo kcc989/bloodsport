@@ -1,0 +1,23 @@
+namespace mesh_demo
+
+/// Find a path around two barriers on a 7 by 5 grid. Write XZ corners and
+/// return the float count, or zero.
+@export("map_path")
+pub fn map_path(mut out: [f32]) -> u32 {
+    let cells = Vec.filled(35, 1u16)
+    for z in 0..5 {
+        for x in 0..7 {
+            if (x == 2 && z > 0) || (x == 4 && z < 4) { cells[z * 7 + x] = 0 }
+        }
+    }
+    let corners = Vec.filled(32, bloodsport.nav.Point { x: 0.0, z: 0.0 })
+    let result = bloodsport.nav.path(bloodsport.nav.Grid { width: 7, height: 5 }, cells,
+        bloodsport.nav.Point { x: 0.5, z: 3.5 }, bloodsport.nav.Point { x: 6.5, z: 1.5 }, mut corners)
+    let .Found(n) = result else { return 0 }
+    if 2 * n > out.len() { return 0 }
+    for i in 0..n {
+        out[2 * i] = corners[i].x
+        out[2 * i + 1] = corners[i].z
+    }
+    (2 * n).to_u32()
+}

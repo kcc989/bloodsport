@@ -2,31 +2,6 @@ namespace causeway
 
 priv const REPLACEMENT_BYTES:u64=8
 
-priv fn cell(index:u32) -> bloodsport.nav.TileCoord {
-    bloodsport.nav.TileCoord {x:index,z:0}
-}
-
-priv fn plan(m:bloodsport.nav.Mesh,start:bloodsport.nav.Position,end:bloodsport.nav.Position)
-    -> Option<bloodsport.nav.Corridor> {
-    let costs:Vec<f32>=[]
-    m.plan(bloodsport.nav.Filter {radius:0.6},start,end,costs)
-}
-
-
-priv fn window(current:Option<bloodsport.nav.Mesh>,recipe:[u8],left:u32,changes:u32)
-    -> Option<bloodsport.nav.Mesh> {
-    let cells=[cell(left),cell(left+1)]
-    let .Some(m)=current else {return bloodsport.nav.restore_tiles(recipe,cells,changes)}
-    m.stream(cells,changes)
-}
-
-priv fn advance(path:bloodsport.nav.Corridor,here:bloodsport.nav.Position,mut out:[bloodsport.nav.Position])
-    -> i32 {
-    match path.follow([here],mut out) {
-        .Found(2) => 2, .Closed => -4, _ => -1
-    }
-}
-
 priv fn supply_range(mut catalog:assets.Catalog,r:assets.Request,next:[u8],tick:u32) -> bool {
     catalog.supply(r,next[r.offset..r.offset+r.limit])
 }

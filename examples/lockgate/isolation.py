@@ -34,6 +34,5 @@ with ThreadingHTTPServer(("127.0.0.1",0),handler) as server, sync_playwright() a
                     summary=r.pop("summary")
                     assert reference==summary and r["peakMs"]<=depth/48
                     print(json.dumps(dict(**case,**r)),flush=True)
-    page.evaluate("()=>proof.close()")
     browser.close()
     server.shutdown()

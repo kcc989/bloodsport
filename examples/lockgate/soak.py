@@ -45,7 +45,7 @@ def native():
     for case in cases*2:
         count,topology=case
         run=lib.lockgate_works if topology else lib.lockgate_job
-        args=[0,count,4,3] if topology else [0,count,spike]
+        args=[count,4,3] if topology else [count,spike]
         run.argtypes=[c.c_uint32]*len(args)+[c.c_void_p,c.c_size_t]
         run.restype=c.c_bool
         out=(c.c_float*(42 if topology else 18))()
