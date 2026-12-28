@@ -132,3 +132,73 @@ tick-132 mesh exactly in this run. Native median / p95 rose from 6.74 / 9.83
 to 8.41 / 13.14 µs and Chromium replay averages from 6.33 to 9.75 µs using
 the timing method above, including inactive windows. The second screenshot
 uses the same Fox credits and license as the first.
+
+## Optional destination phase search
+
+![Fox Run entered at zero and at tick 130 of 139](phase.png)
+
+Choose **Compare phase selection**. Both sides use the same 250 ms carry
+fade, moving supports and bounded IK. Walk advances at half speed, Run and
+Survey at full speed. Only the right side chooses a different starting
+timestamp. The screenshot uses the same Fox credits and license above.
+
+`animation.select_phase` accepts an explicit list of candidate times and
+nonnegative pose costs. Pair each support channel's caller-authored enter
+and leave markers in a `SupportWindow`. Entry is inclusive, exit exclusive,
+and reversed windows wrap. A matching channel counts once per goal even
+with overlapping windows. Missing windows match no goals. For each candidate
+within the maximum circular time shift and pose cost, minimize the sum of
+
+- pose cost times `pose_weight`
+- circular distance from the preferred time in seconds times `time_weight`
+- sum of unmatched goal weights times `support_weight`
+
+The first tied candidate wins. Empty or entirely rejected lists return
+`.None`. The application chooses the fallback, number of candidates and
+when to search. Work scales with samples × goals × windows. The function
+does no sampling, allocation or clock updates itself.
+
+The Fox asset has **no authored contact labels**. For this example we
+inspected hind-foot origins below three model units and supplied approximate
+windows in ticks at 120 Hz. Walk uses [62,9) and [82,50) for nodes 21 and 25.
+Run uses [132,22) and [9,40). Low height alone does not establish contact.
+Survey, inactive supports and rejected searches use zero. At load, the
+consumer stores six joint positions for each of 16 evenly spaced candidate
+starts per locomotion clip, evaluated 20 simulation ticks after entry.
+Rebuild those features if the rate or prediction horizon changes. The
+displayed mesh always uses the current sampled clip and fade.
+
+At each switch, score the projected pose against current support points,
+holding their frames fixed for prediction. Each leg contributes its contact
+weight times (foot distance + four times outer overreach) plus 0.2 times
+distance to the previous pre-IK foot. Time and missing-support weights are
+both 12, pose weight is one, maximum shift is 0.55 seconds and the pose cost
+limit is 500. Start the destination clock immediately at the selected offset.
+Skipped intervals emit no events. The test checks marker crossings and
+parent-local hip deltas against independently interpolated GLB keys.
+
+### Tradeoffs in the 708-tick replay
+
+Each cell compares restarting at zero with selecting a phase. Both
+schedules use the same 108 switches. The first repeats the two-support
+challenge above at the new rates. The second alternates hind feet every
+60 ticks with ten-tick ramps and removes the impossible platform excursion.
+
+| Metric | Two supports | Alternating |
+|---|---:|---:|
+| Nonzero starts | 0 → 36 | 0 → 70 |
+| Unreachable full-weight samples | 127 → 127 of 606 | 32 → 24 of 489 |
+| Mean foot error before IK | 15.280 → 15.047 | 12.417 → 14.179 |
+| Mean foot error after IK | 2.432 → 2.432 | 0.115 → 0.038 |
+| Peak support-relative speed | 114.06 → 114.06 | 39.61 → 55.07 |
+| Mean visual root drop | 0.887 → 0.825 | 0.723 → 0.758 |
+| Peak first-tick node travel | 2.561 → 2.332 | 4.796 → 6.254 |
+| Native median switch µs | 10.41 → 13.07 | 10.30 → 12.15 |
+| Chromium mean tick µs, upper median replay | 8.82 → 9.53 | 9.00 → 9.63 |
+
+The alternating example traded greater peak travel and speed for lower
+average solved error. The two-support example could not resolve an
+impossible platform offset. Phase search cannot guarantee reachable poses
+or smoothness. The drop cap remained five throughout. All four native traces
+matched exact repeats and Chromium on this run, including the sampled mesh.
+Timing excludes preparation and drawing.

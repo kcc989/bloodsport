@@ -1,0 +1,121 @@
+namespace animation
+
+/// Caller-paired contact markers, inclusive at entry and exclusive at exit.
+/// Matching IDs name a support channel. A reversed interval crosses the seam.
+@derive(Copy)
+pub struct SupportWindow {
+    pub enter:Marker
+    pub leave:Marker
+}
+
+@derive(Copy)
+pub struct PhaseGoal {
+    pub id:u64
+    pub weight:f32
+}
+
+/// Pose cost can include joint distance, predicted reach or other motion
+/// features supplied by the application. Time is in clip seconds.
+@derive(Copy)
+pub struct PhaseSample {
+    pub time:f32
+    pub pose_cost:f32
+}
+
+@derive(Copy)
+pub struct PhaseQuery {
+    pub duration:f32
+    pub preferred:f32
+    pub max_shift:f32
+    pub max_pose_cost:f32
+    pub pose_weight:f32
+    pub time_weight:f32
+    pub support_weight:f32
+}
+
+@derive(Copy)
+pub struct PhaseMatch {
+    pub index:u64
+    pub distance:f32
+    pub missing:f32
+    pub score:f32
+}
+
+/// Rank the caller's bounded candidate list. Missing support is the sum of
+/// unmatched goal weights. Distance is the shorter circular time difference.
+/// A tie keeps the earliest candidate in input order. None means no candidate
+/// met the hard bounds. Empty metadata supplies no evidence for any support.
+@budget(max_heap_allocs: 0)
+pub fn select_phase(query:PhaseQuery, samples:[PhaseSample], windows:[SupportWindow],
+    goals:[PhaseGoal]) -> Option<PhaseMatch> fails { SkinError } {
+    let d = query.duration
+    if !(std.f32.is_finite(d) && d>0.0 && query.preferred>=0.0 && query.preferred<d &&
+        std.f32.is_finite(query.max_shift) && query.max_shift>=0.0) { fail SkinError.Time }
+    for value in [query.max_pose_cost,query.pose_weight,query.time_weight,query.support_weight] {
+        if !(value>=0.0 && std.f32.is_finite(value)) { fail SkinError.Influence }
+    }
+    for w in windows {
+        let a = w.enter.time
+        let b = w.leave.time
+        if !(w.enter.id==w.leave.id && a>=0.0 && a<d && b>=0.0 && b<=d && a!=b) {
+            fail SkinError.Track
+        }
+    }
+    for g in goals {
+        if !(g.weight>=0.0 && std.f32.is_finite(g.weight)) { fail SkinError.Influence }
+    }
+    let best:Option<PhaseMatch> = .None
+    for i in 0..samples.len {
+        let s = samples[i]
+        if !(s.time>=0.0 && s.time<d) { fail SkinError.Time }
+        if !(s.pose_cost>=0.0 && std.f32.is_finite(s.pose_cost)) { fail SkinError.Influence }
+        let delta = (s.time-query.preferred).abs()
+        let distance = std.f32.min(delta,d-delta)
+        if distance>query.max_shift || s.pose_cost>query.max_pose_cost { continue }
+        let missing = 0.0f32
+        for g in goals {
+            let found = false
+            for w in windows {
+                if w.enter.id!=g.id { continue }
+                let a = w.enter.time
+                let b = w.leave.time
+                if (a<b && s.time>=a && s.time<b) || (a>b && (s.time>=a || s.time<b)) {
+                    found = true
+                    break
+                }
+            }
+            if !found { missing += g.weight }
+        }
+        let score = query.pose_weight*s.pose_cost+query.time_weight*distance+query.support_weight*missing
+        if !std.f32.is_finite(score) { fail SkinError.Influence }
+        if best is .Some(old) { if old.score<=score { continue } }
+        best = .Some(PhaseMatch { index:i,distance,missing,score })
+    }
+    best
+}
+
+test "support windows wrap, ties are stable and hard bounds may reject every sample" {
+    let w = SupportWindow { enter:Marker { time:0.75,id:7 },leave:Marker { time:0.25,id:7 } }
+    let goals = [PhaseGoal { id:7,weight:0.5 }]
+    let samples = [PhaseSample { time:0.25,pose_cost:0.0 },PhaseSample { time:0.75,pose_cost:0.1 },
+        PhaseSample { time:0.0,pose_cost:0.3 }]
+    let q = PhaseQuery { duration:1.0,preferred:0.125,max_shift:0.5,max_pose_cost:1.0,
+        pose_weight:1.0,time_weight:0.0,support_weight:1.0 }
+    let .Some(a) = select_phase(q,samples,[w,w],goals)? else { assert false; return }
+    assert a.index==1 && a.missing==0.0 && a.distance==0.375
+    q.max_shift = 0.125
+    let .Some(b) = select_phase(q,samples,[w],goals)? else { assert false; return }
+    assert b.index==2
+    q.support_weight = 0.0
+    q.pose_weight = 0.0
+    let .Some(c) = select_phase(q,samples,[],goals)? else { assert false; return }
+    assert c.index==0 && c.missing==0.5
+    q.max_shift = 0.0
+    assert select_phase(q,samples,[w],goals)? is .None
+    q.preferred = 0.0
+    q.max_pose_cost = 0.2
+    assert select_phase(q,samples,[w],goals)? is .None
+    w.leave.id = 4
+    let invalid = try { let _ = select_phase(q,samples,[w],goals)?; false } catch { SkinError.Track=>true,_=>false }
+    assert invalid
+}

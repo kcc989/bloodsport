@@ -30,25 +30,28 @@ sequence += [0,1,2]*32+[0]*50
 def trace(mode, flags=3, repeat=False):
     key = lib.open_player(raw,len(raw))
     assert key
-    rows = np.empty((len(sequence),89 if mode==3 else 82),np.float32)
+    rows = np.empty((len(sequence),91 if mode>=4 else 89 if mode==3 else 82),np.float32)
     mesh = np.empty((1728,3),np.float32)
     costs = []
+    switches = []
     for tick, (clip,row) in enumerate(zip(sequence,rows),1):
         draw = tick==132
         args = (row.ctypes.data,row.size,mesh.ctypes.data,mesh.size if draw else 0)
-        args = ((supports[tick-1].ctypes.data,10) if mode==3 else (None,0))+args
-        solver = min(2,mode)
+        args = ((supports[tick-1].ctypes.data,10) if mode>=3 else (None,0))+args
+        solver = mode-3 if mode>=6 else mode-1 if mode>=3 else mode
         if tick==142:
             assert not lib.step_player(key,tick+1,clip,solver,flags,*args)
             assert not lib.step_player(key,tick,3,solver,flags,*args)
         start = perf_counter_ns()
         assert lib.step_player(key,tick,clip,solver,flags,*args)
-        if not draw: costs.append((perf_counter_ns()-start)/1000)
+        if not draw:
+            costs.append((perf_counter_ns()-start)/1000)
+            if tick>1 and sequence[tick-2]!=clip: switches.append(costs[-1])
         if draw and flags==3 and not repeat: mesh.tofile(web/f"mesh{mode}.bin")
     lib.close_player(key)
     assert not lib.step_player(key,tick+1,0,solver,flags,*args)
     if flags==3 and not repeat:
-        print("native us",mode,np.percentile(costs,[50,95,99]))
+        print("native us",mode,np.percentile(costs,[50,95,99]),"switch",np.percentile(switches,[50,95]))
         rows.tofile(web/f"trace{mode}.bin")
     return rows
 
@@ -61,7 +64,7 @@ switch = np.flatnonzero(np.diff(sequence))+1
 # Independently interpolate the fixture's translation keys at both ends.
 end = 20+struct.unpack_from("<I",raw,12)[0]
 doc = json.loads(raw[20:end])
-def track(clip):
+def track(clip,rate=120):
     sampler, = [clip["samplers"][ch["sampler"]] for ch in clip["channels"]
                 if ch["target"]=={"node":4,"path":"translation"}]
     assert sampler.get("interpolation","LINEAR")=="LINEAR"
@@ -71,7 +74,7 @@ def track(clip):
         offset = end+8+view.get("byteOffset",0)+a.get("byteOffset",0)
         return np.frombuffer(raw,"<f4",a["count"]*n,offset).reshape(-1,n)
     keys = values("input",1).ravel()
-    t = np.arange(round(keys[-1]*120)+1)/120
+    t = np.arange(round(keys[-1]*rate)+1)/rate
     return np.diff([np.interp(t,keys,c) for c in values("output",3).T]).T
 
 tracks = [track(a) for a in doc["animations"]]
@@ -136,6 +139,46 @@ for mask in (held, held & (deficit<.001),held & (deficit>=.001)):
 print("drop",solved[:,82].max(),"switch step",norm(np.diff(placed,axis=0))[switch-1].max(),
       "release step",norm(np.diff(placed,axis=0))[np.diff(supports[:,:,4],axis=0).min(axis=1)<0].max())
 
+half_ticks = [track(a,240) for a in doc["animations"]]
+for mode in [4,5,6,7]:
+    if mode==6:
+        supports[:,:,4]=0
+        for k in range(0,len(sequence),60):
+            u=np.clip(np.minimum(t-k,k+60-t)/10,0,1)
+            supports[:,(k//60)%2,4]+=u*u*(3-2*u)
+        supports[:,1,2]=2*np.cos(t*.023+1)
+        held=supports[:,:,4]==1
+        goals[:,:,2]=supports[:,:,2]-side*np.sin(theta)-32*np.cos(theta)
+        supports.tofile(web/"alternating.bin")
+    replay = trace(mode)
+    assert np.array_equal(replay,trace(mode,repeat=True))
+    shifted = replay[:,90]
+    assert np.all(shifted==np.floor(shifted))
+    assert np.count_nonzero(shifted[switch])>0 if mode%2 else not shifted.any()
+    for i,clip in enumerate(sequence):
+        if i==0 or i in switch: age=0
+        else: assert shifted[i]==shifted[i-1]
+        stride = 1 if clip==1 else 2
+        period = len(tracks[clip])
+        phase = (int(shifted[i])*2+age*stride)%(2*period)
+        assert abs(replay[i,89]-phase/240)<.000001
+        assert min(shifted[i],period-shifted[i])<=66
+        assert np.allclose(replay[i,79:82],half_ticks[clip][phase:phase+stride].sum(axis=0),atol=.00002)
+        assert replay[i,78]==int(phase==0)+2*int(phase<30<=phase+stride)
+        age+=1
+    joints = replay[:,:78].reshape(-1,26,3)
+    diff = joints[:,[21,25]]-goals
+    residual = norm(diff)[held]
+    missed = (replay[:,[85,88]][held]>=.001).sum()
+    assert np.allclose(residual,replay[:,[84,87]][held],atol=.0001)
+    speeds = norm(np.diff(diff,axis=0))[held[1:]&held[:-1]]*120
+    jumps = norm(np.diff(joints,axis=0))[switch-1].max(axis=1)
+    assert missed=={4:127,5:127,6:32,7:24}[mode]
+    print("held",held.sum())
+    print("phase",mode,"selected",np.count_nonzero(shifted[switch]),"unreachable",missed)
+    for label,v in zip(["raw","after","speed","drop","jump"],[replay[:,[83,86]][held],residual,speeds,replay[:,82],jumps]):
+        print(label,v.mean(),np.percentile(v,[95,100]))
+
 class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Cross-Origin-Opener-Policy","same-origin")
@@ -175,6 +218,15 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(Handler,directory=web)) as serv
     page.wait_for_function("parseFloat(document.querySelector('aside').textContent.split('/').pop())>1")
     page.uncheck("input >> nth=0")
     page.wait_for_function("document.querySelector('aside').textContent.includes('Weight 0.00')")
+    assert not errors,errors
+    page.click("text=Compare phase selection")
+    page.wait_for_function("document.querySelector('aside').textContent.includes('Start')")
+    page.click("text=Walk")
+    page.wait_for_timeout(260)
+    page.click("text=Run")
+    page.wait_for_timeout(145)
+    page.click("#pause")
+    page.screenshot(path="phase.png")
     assert not errors,errors
     browser.close()
     server.shutdown()

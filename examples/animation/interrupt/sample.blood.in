@@ -1,6 +1,29 @@
 namespace fades
 
+// Six positions per phase suffice for this consumer's scoring function.
+@derive(Copy)
+priv struct Features {
+    starts:[u32;16]
+    times:[f32;16]
+    points:[bloodshot.V3;96]
+}
+
+priv fn prepare(asset:bloodshot.SkinAsset,period:u32,stride:u32) -> Features fails { animation.SkinError } {
+    let table = Features { starts:[0u32;16],times:[0.0f32;16],points:[bloodshot.v3(0.0,0.0,0.0);96] }
+    let palette = [bloodshot.Transform3D {};24]
+    let world = [bloodshot.Transform3D {};26]
+    for i in 0..16 {
+        table.starts[i] = i.to_u32()*period/16
+        table.times[i] = ((table.starts[i]+stride*10)%period).to_f32()/120.0
+        animation.sample_skin(asset,table.times[i],mut world,mut palette)?
+        for j in 0..6 { table.points[i*6+j] = world[19+j+j/3].origin }
+    }
+    table
+}
+
 priv struct Player {
+    walk_features:Features
+    run_features:Features
     survey:bloodshot.SkinAsset
     walk:bloodshot.SkinAsset
     run:bloodshot.SkinAsset
@@ -12,6 +35,7 @@ priv struct Player {
     tick:u32 = 0
     clip:u32 = 0
     age:u32 = 0
+    offset:u32 = 0
     switching:bool = false
 }
 
@@ -23,7 +47,9 @@ pub fn open_player(data:[u8]) -> u64 {
     if survey.nodes.len()!=26 || survey.joints.len()!=24 || survey.mesh.positions.len()!=1728 { return 0 }
     let rest = [animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) };26]
     try { animation.sample_locals(survey,0.0,mut rest)? } catch { _=>return 0 }
-    let player = Player { survey:move survey,walk:move walk,run:move run,
+    let walk_features = try { prepare(walk,85,1)? } catch { _=>return 0 }
+    let run_features = try { prepare(run,139,2)? } catch { _=>return 0 }
+    let player = Player { walk_features,run_features, survey:move survey,walk:move walk,run:move run,
         previous:rest,current:rest,prior:rest,anchor:rest }
     match std.hot.try_box_new_shared<Player>(move player) { .Ok(key)=>key,.Err(_)=>0 }
 }
@@ -59,18 +85,70 @@ priv fn foot(row:[f32], tip:u64, start:bloodshot.V3) -> animation.FootTarget {
         anchor:bloodshot.v3(side,1.0,-32.0),pole:start.add(bloodshot.v3(0.0,0.0,-50.0)),weight:row[4] }
 }
 
+priv fn window(id:u64,a:f32,b:f32) -> animation.SupportWindow {
+    animation.SupportWindow { enter:animation.Marker { id,time:a/120.0 },
+        leave:animation.Marker { id,time:b/120.0 } }
+}
+
+// Compare the projected pose twenty ticks into the transition. Both supports
+// are held at their current frames for scoring. Their future motion is unknown.
+priv fn choose(asset:bloodshot.SkinAsset, table:Features, clip:u32, period:u32, stride:u32, supports:[f32],
+    current:[animation.LocalPose]) -> u32 fails { animation.SkinError } {
+    if supports[4]+supports[9]<=0.0 || clip==0 { return 0 }
+    let windows = if clip==1 { [window(21,62.0,9.0),window(25,82.0,50.0)] }
+        else { [window(21,132.0,22.0),window(25,9.0,40.0)] }
+    let goals = [animation.PhaseGoal { id:21,weight:supports[4] },animation.PhaseGoal { id:25,weight:supports[9] }]
+    let samples = [animation.PhaseSample { time:0.0,pose_cost:0.0 };16]
+    let palette = [bloodshot.Transform3D {};24]
+    let now = [bloodshot.Transform3D {};26]
+    animation.pose_skin(asset,current,mut now,mut palette)?
+    let lead = stride*10
+    for i in 0..16 {
+        let time = table.times[i]
+        let cost = 0.0f32
+        for j in 0..2 {
+            let foot_id = 21u64+j*4
+            let at = i*6+j*3
+            let start = table.points[at]
+            let f = foot(supports[j*5..j*5+5],foot_id,start)
+            let goal = f.support.point(f.anchor)
+            let end = table.points[at+2]
+            let knee = table.points[at+1]
+            let reach = knee.sub(start).length()+end.sub(knee).length()
+            let miss = std.f32.max(0.0,start.sub(goal).length()-reach)
+            cost += f.weight*(end.sub(goal).length()+4.0*miss)+0.2*end.sub(now[foot_id].origin).length()
+        }
+        samples[i] = animation.PhaseSample { time,pose_cost:cost }
+    }
+    let query = animation.PhaseQuery { duration:period.to_f32()/120.0,preferred:lead.to_f32()/120.0,
+        max_shift:0.55,max_pose_cost:500.0,pose_weight:1.0,time_weight:12.0,support_weight:12.0 }
+    let .Some(best) = animation.select_phase(query,samples,windows,goals)? else { return 0 }
+    table.starts[best.index]
+}
+
 priv fn step(mut p:Player, tick:u32, clip:u32, mode:u32, flags:u32, supports:[f32],
     mut output:[f32], mut mesh:[f32]) fails { animation.SkinError,bloodshot.RigError } {
-    let width = if supports.len==0 { 82u64 } else { 89u64 }
-    if tick==0 || tick-1!=p.tick || clip>2 || mode>2 || flags>3 || output.len!=width ||
+    let width = if mode>=3 { 91u64 } else if supports.len==0 { 82u64 } else { 89u64 }
+    if tick==0 || tick-1!=p.tick || clip>2 || mode>4 || (mode>=3 && supports.len!=10) || flags>3 || output.len!=width ||
         (supports.len!=0 && supports.len!=10) ||
         (mesh.len!=0 && mesh.len!=5184) { fail animation.SkinError.Output }
     let changed = p.clip!=clip
     let age = if changed { 0u32 } else { p.age }
     let cycle = [410u32,85,139]
-    let frame = age%cycle[clip.to_u64()]
-    let start = frame.to_f32()/120.0
-    let end = (frame+1).to_f32()/120.0
+    let period = cycle[clip.to_u64()]
+    let stride = if mode>=3 && clip==1 { 1u32 } else { 2u32 }
+    let offset = if changed { 0u32 } else { p.offset }
+    if changed && mode==4 {
+        if clip==1 { offset = choose(p.walk,p.walk_features,clip,period,stride,supports,p.current)? }
+        if clip==2 { offset = choose(p.run,p.run_features,clip,period,stride,supports,p.current)? }
+    }
+    let frame = (age%(period*2)*stride+offset*2)%(period*2)
+    let start = frame.to_f32()/240.0
+    let end = (frame+stride).to_f32()/240.0
+    if mode>=3 {
+        output[89] = start
+        output[90] = offset.to_f32()
+    }
     let target = p.current
     if clip==0 { sample(p.survey,start,end,frame==0,flags,mut target,mut output)? }
     else if clip==1 { sample(p.walk,start,end,frame==0,flags,mut target,mut output)? }
@@ -80,7 +158,7 @@ priv fn step(mut p:Player, tick:u32, clip:u32, mode:u32, flags:u32, supports:[f3
     let anchor = if changed { p.current } else { p.anchor }
     if mode!=0 && age<30 && (changed || p.switching) {
         let fade = animation.PoseFade { elapsed:(age+1).to_f32()/120.0,duration:0.25,
-            carry:if mode==2 { 0.045f32 } else { 0.0f32 },history_dt:1.0/120.0 }
+            carry:if mode>=2 { 0.045f32 } else { 0.0f32 },history_dt:1.0/120.0 }
         animation.fade_locals(prior,anchor,target,fade,mut shown)?
     }
     let world = [bloodshot.Transform3D {};26]
@@ -121,6 +199,7 @@ priv fn step(mut p:Player, tick:u32, clip:u32, mode:u32, flags:u32, supports:[f3
     p.current = shown
     p.drop = drop
     p.tick = tick
+    p.offset = offset
     p.age = age+1
     p.switching = age<29 && (changed || p.switching)
     p.clip = clip
