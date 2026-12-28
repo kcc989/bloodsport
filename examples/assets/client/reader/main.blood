@@ -1,0 +1,61 @@
+namespace reader
+
+/// Application transport. The SDK knows only offsets, lengths and digests.
+/// Empty input represents a failed file request or early EOF.
+priv fn feed(mut c:assets.Catalog, h:assets.Handle, bytes:[u8]) -> u32 {
+    while c.request(h) is .Some(r) {
+        if r.offset >= bytes.len {
+            assert c.missing(r) && c.status(h) == .Missing
+            return 2
+        }
+        let end = if bytes.len-r.offset < r.limit { bytes.len } else { r.offset+r.limit }
+        assert c.supply(r,bytes[r.offset..end])
+    }
+    if c.status(h) == .Ready { 1u32 } else { 3u32 }
+}
+
+priv fn sample(manifest:[u8], mesh:[u8], clip:[u8], mut result:[f32]) -> u32
+    fails { bloodshot.Error,assets.CatalogError,animation.SkinError } {
+    let m = assets.read_manifest(manifest)?
+    if result.len < 4 { return 0 }
+    if mesh.len > m.mesh_bytes || clip.len > m.clip_bytes { return 3 }
+    let c = assets.skin_catalog(m,2097152,16384)?
+    let abandoned = c.load(0)?
+    let .Some(old) = c.request(abandoned) else { return 0 }
+    assert c.cancel(abandoned) && c.release(abandoned)
+    let a = c.load(0)?
+    let b = c.load(1)?
+    assert !c.supply(old,[0u8]) && c.status(a) == .Loading
+    let left = feed(mut c,a,mesh)
+    let right = feed(mut c,b,clip)
+    if left != 1 || right != 1 {
+        assert c.release(a) && c.release(b) && c.reserved() == 0
+        return if left != 1 { left } else { right }
+    }
+    let rig = c.skin(a,b)?
+    assert c.release(a) && c.release(b) && c.reserved() == 0
+    if rig.mesh.positions.len() != 10280 || rig.nodes.len() != 18 || rig.joints.len() != 17 { return 0 }
+    let world = [bloodshot.Transform3D {};18]
+    let palette = [bloodshot.Transform3D {};17]
+    let out:Vec<bloodshot.V3> = Vec.with_capacity(10280)
+    for i in 0..10280 { out.push(bloodshot.v3(0.0,0.0,0.0)) }
+    let times = [0.0f32,1.0,3.0,1.0]
+    let before = std.perf.heap_allocs()
+    for i in 0..4 {
+        animation.sample_skin(rig,times[i],mut world,mut palette)?
+        animation.skin_positions(rig.mesh.positions.view_of(),rig.influences.view_of(),
+            palette,mut out.items.slice_mut(0,10280))?
+        result[i] = out[2560].y
+    }
+    assert std.perf.heap_allocs() == before
+    if result[1] > result[0]+0.3 && result[2] < result[0]-0.3 && result[1] == result[3] { 1u32 } else { 0u32 }
+}
+
+pub fn run(manifest:[u8], mesh:[u8], clip:[u8], mut result:[f32]) -> u32 {
+    try { sample(manifest,mesh,clip,mut result)? } catch { _ => 0u32 }
+}
+
+@export("sample_cooked")
+pub fn exported(manifest:[u8], mesh:[u8], clip:[u8], mut result:[f32]) -> u32 {
+    run(manifest,mesh,clip,mut result)
+}

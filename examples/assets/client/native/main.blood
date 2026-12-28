@@ -1,0 +1,15 @@
+namespace player
+
+pub fn main() needs { std.sys.Fs,std.sys.Stdio } fails { std.sys.IoError } {
+    let manifest = std.sys.Fs.read("manifest.json")?
+    let mesh = std.sys.Fs.read("mesh.bmas")?
+    let clip = std.sys.Fs.read("clip.bmas")?
+    let out = [0.0f32;4]
+    let missing = try { std.sys.Fs.read("missing.bmas")? } catch { _ => [] }
+    assert reader.run(manifest.view_of(),mesh.view_of(),missing.view_of(),mut out) == 2
+    assert reader.run(manifest.view_of(),mesh.view_of(),clip.view_of(),mut out) == 1
+    std.sys.Stdio.write_out("[${out[0]},${out[1]},${out[2]},${out[3]}]\n")?
+    mesh[64] = mesh[64]^1u8
+    assert reader.run(manifest.view_of(),mesh.view_of(),clip.view_of(),mut out) == 3
+    assert reader.run(b"{}",mesh.view_of(),clip.view_of(),mut out) == 0
+}
