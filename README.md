@@ -7,6 +7,10 @@ ECS or host framework.
 This is an early feasibility build. The [specification](docs/SPEC.md) describes
 the intended SDK. See the [integration contract](docs/INTEGRATION.md) for package paths, host ABI rules and independent checks. The [reuse ledger](docs/REUSE.md) records upstream sources.
 
+**Building your own project?** Follow the [independent quickstart](docs/QUICKSTART.md)
+to edit a one-package clock app, find a replay mismatch or build a lit,
+animated scene with physics and audio. The commands below run in this checkout.
+
 ## Run the first example
 
 Use Linux x86-64 with Git, Bash, curl, tar, shasum, patch, Clang 19, LLD

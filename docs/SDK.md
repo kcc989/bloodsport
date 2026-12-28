@@ -1,5 +1,8 @@
 # Use Bloodsport from another workspace
 
+For an editable project, use the [quickstart](QUICKSTART.md). It includes
+a minimal native app, a replay debugging exercise and two graphics builds.
+
 Start with Linux x86-64 and [bootstrap Blood](../README.md). For a
 source-only install, run the following in a fresh checkout. No GPU, SDL,
 Rust, npm or Recast download is needed for this path.
@@ -33,6 +36,7 @@ install use the [package matrix](#select-packages).
 | Goal | Start here | Extra requirements |
 | --- | --- | --- |
 | Learn one API without graphics | Run the platform client above, then [select a package](#select-packages) | Blood, Python and Linux build tools |
+| Check imported textures and ambient occlusion | [Materials](QUICKSTART.md#imported-materials) | Clang 19, wgpu-native, Chromium, NumPy, Playwright and Pillow |
 | Compare a native and web app after a rule change | [Glider](../examples/glider) | Rust with WASM, wgpu-native and Chromium |
 | Test a graphics-only project | [Sweep](../examples/glider#compare-a-second-application) | Same graphics tools, no Rust |
 | Explore a physics-only app | [CLI starter](../tools/cli#portable-application-starters) | Rust with WASM and a browser |
