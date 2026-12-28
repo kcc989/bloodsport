@@ -7,7 +7,25 @@ if hashlib.sha256(source).hexdigest() != "e28fd815e0b9a3dfbc31144aaecb45ccffe09e
     raise SystemExit("Unexpected Recast generator version")
 text = source.decode()
 call = "generateTileNavMeshData(verticesArray, trianglesArray, rcConfig, chunkyTriMesh, tile, generatorOptions, keepIntermediates, buildContext)"
+raster = "    const success = rasterizeTriangles(buildContext, positions, indices.size, nodeTrianglesArray, triangleAreasArray, nNodeTris, heightfield, tileConfig.walkableClimb);"
+flags = """    if (polyMesh.areas(i) === 0) {
+      polyMesh.setFlags(i, 1);
+    }
+  }
+  const navMeshCreateParams = new NavMeshCreateParams();
+  navMeshCreateParams.setPolyMeshCreateParams(polyMesh);
+  navMeshCreateParams.setPolyMeshDetailCreateParams(polyMeshDetail);
+  navMeshCreateParams.setWalkableHeight(tileConfig.walkableHeight * tileConfig.ch);"""
 edits = [
+    (raster, """    if (options.areas) {
+      for (let t = 0; t < nNodeTris; ++t) {
+        const j = t * 3;
+        const area = options.areas.get([nodeTrianglesArray.get(j), nodeTrianglesArray.get(j+1), nodeTrianglesArray.get(j+2)].join(","));
+        if (area && triangleAreasArray.get(t)) triangleAreasArray.set(t, area);
+      }
+    }
+""" + raster),
+    (flags, "    polyMesh.setFlags(i, options.permissions[polyMesh.areas(i)]);" + flags[flags.index("\n  }"):]),
     ("const result = " + call + ";",
      "const build = () => " + call + ";\n      const result = generatorConfig.buildTile ? generatorConfig.buildTile(tile, build) : build();"),
     ("        if (statusFailed(addTileResult.status)) {",
@@ -17,7 +35,7 @@ edits = [
           Raw.destroy(result.data.raw);
         } else {"""),
     ("offMeshConnections: generatorConfig.offMeshConnections,",
-     "blockers: generatorConfig.blockers, offMeshConnections: generatorConfig.offMeshConnections,"),
+     "areas: generatorConfig.areas, permissions: generatorConfig.permissions, blockers: generatorConfig.blockers, offMeshConnections: generatorConfig.offMeshConnections,"),
     ("  if (!erodeWalkableArea(buildContext, tileConfig.walkableRadius, compactHeightfield)) {",
      """  for (const box of options.blockers ?? [])
     markBoxArea(buildContext, box.low, box.high, 0, compactHeightfield);

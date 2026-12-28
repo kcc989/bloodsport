@@ -3,6 +3,7 @@ namespace nav_demo
 /// Produce public BSN1 bytes for the browser parity fixture.
 @export("bs_nav_recipe")
 pub fn recipe(blocked: u32, mut bytes: [u8]) -> u32 needs { bloodsport.nav.Detour } {
+    if blocked == 2 { return layered(mut bytes) }
     let xyz: Vec<f32> = [
         0.0,0.0,0.0, 0.0,0.0,4.0, 14.0,0.0,4.0, 14.0,0.0,0.0,
         18.0,0.0,0.0, 18.0,0.0,4.0, 24.0,0.0,4.0, 24.0,0.0,0.0,
@@ -21,6 +22,29 @@ pub fn recipe(blocked: u32, mut bytes: [u8]) -> u32 needs { bloodsport.nav.Detou
         let .Some(split) = mesh.obstacles([box]) else { let _ = mesh.close(); return 0 }
         mesh = split
     }
+    defer { let _ = mesh.close() }
+    let .Some(saved) = mesh.snapshot() else { return 0 }
+    if bytes.len() < saved.len() { return 0 }
+    for i in 0..saved.len() { bytes[i] = saved[i] }
+    saved.len().to_u32()
+}
+
+priv fn layered(mut bytes: [u8]) -> u32 needs { bloodsport.nav.Detour } {
+    // Three contiguous floor strips, an alternate path behind them,
+    // and an overlapping elevated ramp that rises four units.
+    let xyz: Vec<f32> = [
+        0.0,0.0,0.0, 0.0,0.0,8.0, 6.0,0.0,8.0, 6.0,0.0,0.0,
+        10.0,0.0,8.0, 10.0,0.0,0.0, 16.0,0.0,8.0, 16.0,0.0,0.0,
+        0.0,0.0,12.0, 16.0,0.0,12.0,
+        0.0,5.0,0.0, 0.0,5.0,8.0, 16.0,9.0,8.0, 16.0,9.0,0.0,
+    ]
+    let tris: Vec<u32> = [0,1,2,0,2,3, 3,2,4,3,4,5, 5,4,6,5,6,7, 1,8,9,1,9,6, 10,11,12,10,12,13]
+    let ground = bloodsport.nav.Surface {}
+    let mud = bloodsport.nav.Surface { area: 1, flags: 2 }
+    let ramp = bloodsport.nav.Surface { area: 2, flags: 4 }
+    let tags: Vec<bloodsport.nav.Surface> = [ground,ground,mud,mud,ground,ground,ground,ground,ramp,ramp]
+    let links: Vec<bloodsport.nav.Link> = []
+    let .Some(mesh) = bloodsport.nav.bake_surfaces(bloodsport.nav.Bake {}, xyz, tris, links, tags) else { return 0 }
     defer { let _ = mesh.close() }
     let .Some(saved) = mesh.snapshot() else { return 0 }
     if bytes.len() < saved.len() { return 0 }

@@ -10,10 +10,10 @@ export function navigationHost(memory) {
   function adopt(mesh) {
     if (adopted.has(mesh)) throw new Error("Mesh already transferred");
     if (next > 0xffffffff) throw new Error("Mesh keys exhausted");
-    const query = new NavMeshQuery(mesh, { maxNodes: 4096 });
+    const query = new NavMeshQuery(mesh, { maxNodes: 16384 });
     const key = next++;
     adopted.add(mesh);
-    meshes.set(key, { mesh, query });
+    meshes.set(key, { mesh, query, costs: 0 });
     return key;
   }
 
@@ -29,12 +29,19 @@ export function navigationHost(memory) {
     return 1;
   }
 
-  function search(key, include, exclude, radius, ptr, length, dest, capacity, markPtr, markCount) {
+  function search(key, include, exclude, radius, ptr, length, dest, capacity, markPtr, markCount, crossings, costPtr, costCount = 0) {
     const entry = meshes.get(key >>> 0);
     if (!entry) return -4;
     const { query } = entry;
     query.defaultFilter.includeFlags = include;
     query.defaultFilter.excludeFlags = exclude;
+    const detailed = crossings !== undefined;
+    if (entry.costs || costCount) {
+      const costs = new Float32Array(memory().buffer, costPtr >>> 0, costCount);
+      for (let i = 0; i < Math.max(entry.costs, costCount); i++)
+        query.defaultFilter.setAreaCost(i, costs[i] ?? 1);
+      entry.costs = costCount;
+    }
     const input = new Float32Array(memory().buffer, ptr >>> 0, length);
     function nearest(i) {
       const point = { x: input[i], y: input[i + 1], z: input[i + 2] };
@@ -58,28 +65,42 @@ export function navigationHost(memory) {
     const b = nearest(3);
     if (!b) return 0;
     const corridor = query.findPath(a.nearestRef, b.nearestRef,
-      a.nearestPoint, b.nearestPoint, { maxPathPolys: 4096 });
+      a.nearestPoint, b.nearestPoint, { maxPathPolys: 16384 });
     try {
       const { polys, status } = corridor;
       if (!corridor.success || status & (Detour.DT_BUFFER_TOO_SMALL | Detour.DT_OUT_OF_NODES)) return -3;
-      if (!polys.size || status & Detour.DT_PARTIAL_RESULT || polys.get(polys.size - 1) !== b.nearestRef) return 0;
-      const result = query.findStraightPath(a.nearestPoint, b.nearestPoint, polys,
-        { maxStraightPathPoints: polys.size + 3 });
+      if (!polys.size) return 0;
+      const last = polys.get(polys.size - 1);
+      const partial = !!(status & Detour.DT_PARTIAL_RESULT) || last !== b.nearestRef;
+      let end = b.nearestPoint;
+      if (partial) {
+        if (!detailed) return 0;
+        const hit = query.closestPointOnPoly(last, end);
+        if (!hit.success) return -3;
+        end = hit.closestPoint;
+      }
+      const result = query.findStraightPath(a.nearestPoint, end, polys,
+        { maxStraightPathPoints: polys.size + 3, straightPathOptions: crossings ?? 0 });
       try {
         if (!result.success || result.status & (Detour.DT_BUFFER_TOO_SMALL | Detour.DT_PARTIAL_RESULT)) return -3;
         const count = result.straightPathCount;
-        if (count * 3 > capacity || (markCount && count > markCount)) return -2;
+        if (count * 3 > capacity || (markCount && count * (detailed ? 3 : 1) > markCount)) return -2;
         if (markCount) {
           const marks = new Uint32Array(memory().buffer, markPtr >>> 0, markCount);
           for (let i = 0; i < count; ++i) {
             const link = result.straightPathFlags.get(i) & Detour.DT_STRAIGHTPATH_OFFMESH_CONNECTION;
-            marks[i] = link
+            const id = link
               ? entry.mesh.getOffMeshConnectionByRef(result.straightPathRefs.get(i)).userId()
               : 0;
+            if (detailed) {
+              marks[i*3] = result.straightPathFlags.get(i);
+              marks[i*3+1] = entry.mesh.getPolyArea(result.straightPathRefs.get(i) || last).area;
+              marks[i*3+2] = id;
+            } else marks[i] = id;
           }
         }
         for (let i = 0; i < count * 3; ++i) output[i] = result.straightPath.get(i);
-        return count;
+        return partial ? -10000-count : count;
       } finally {
         result.straightPath.destroy();
         result.straightPathFlags.destroy();
@@ -104,7 +125,7 @@ export function navigationHost(memory) {
       const entry = meshes.get(key);
       return entry ? exportNavMesh(entry.mesh) : null;
     },
-    imports: { bs_web_nav_search: search, bs_web_nav_marked: search, bs_web_nav_release: release },
+    imports: { bs_web_nav_search: search, bs_web_nav_marked: search, bs_web_nav_detail: search, bs_web_nav_release: release },
     closeAll() { for (const key of meshes.keys()) release(key); },
   };
 }

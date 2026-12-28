@@ -158,7 +158,7 @@ async function tiled(host, api, input, out, recipes) {
     let recipeMs;
     if (recipes.length) {
       const { bakeRecipe, recipeCache } = await import("./recipe.mjs");
-      const [open, closed] = recipes.map(r => Uint8Array.from(r));
+      const [open, closed, layered] = recipes.map(r => Uint8Array.from(r));
       const bad = open.slice();
       bad[144] = 99;
       const detached = open.slice();
@@ -184,6 +184,7 @@ async function tiled(host, api, input, out, recipes) {
       check(cache.stats().rasterized === 2, "retained link tile");
       verify(reopened, false);
       check(api.bs_web_nav_close(reopened), "portable close");
+      layers(host, api, input, out, cache, layered);
       recipeMs = performance.now() - started;
     }
     return { bakeMs, meanUs, replaceMs, bytes: saved.byteLength, recipes: recipes.length, recipeMs };
@@ -241,4 +242,48 @@ async function localized(host, api, search, out) {
   check(!cache.stats().bytes && search(key, [2,0,28,62,0,28]) === 2, "independent lifetime");
   check(api.bs_web_nav_close(key), "last close");
   return { localMs: localMs/12, fullMs: fullMs/12, bytes, routes: 96 };
+}
+
+function layers(host, api, input, out, cache, bytes) {
+  const meta = api.blood_alloc(384, 16), costs = api.blood_alloc(8, 16);
+  const key = host.adopt(cache.bake(bytes));
+  try {
+    const src = new Float32Array(api.memory.buffer, input, 6);
+    const dst = new Float32Array(api.memory.buffer, out, 96);
+    const data = new Uint32Array(api.memory.buffer, meta, 96);
+    const detail = (mode, weight = 1, exclude = 0, capacity = 96) => {
+      new Float32Array(api.memory.buffer, costs, 2).set([1, weight]);
+      return api.bs_web_nav_detail_query(key, 65535, exclude, .5, input, 6, out, 96,
+        meta, capacity, mode, costs, weight === 1 ? 0 : 2);
+    };
+    const simple = () => api.bs_web_nav_query(key, 65535, 0, .5, input, 6, out, 96);
+    src.set([2,0,4, 14,0,4]);
+    check(detail(0, .1) === -1 && detail(3) === -1, "invalid cost or mode");
+    check(detail(0) === 2 && data[0] === 1 && data[3] === 2, "turns");
+    check(detail(1) === 4 && data[4] === 1 && data[7] === 0, "mud boundaries");
+    check(detail(2) > 4, "all crossings");
+    data[0] = 99;
+    check(detail(2,1,0,3) === -2 && data[0] === 99, "short metadata");
+    check(detail(1,20) >= 3 && dst[5] >= 8, "weighted detour");
+    check(simple() === 2, "legacy clears costs");
+    check(detail(0,1,2) >= 3 && dst[5] >= 8, "flag exclusion");
+    src.set([2,5.5,4, 14,8.5,4]);
+    check(detail(2) >= 2 && data[1] === 2 && dst[1] > 5 && dst[4] > 6, "ramp");
+    src[1] = 0;
+    const n = -10000-detail(0);
+    check(n > 0 && dst[3*n-2] < 1 && simple() === 0, "clamped partial");
+    const changed = bytes.slice();
+    changed[changed.length-4] = 63;
+    let rejected = false;
+    try { cache.bake(changed).destroy(); } catch { rejected = true; }
+    check(rejected, "reserved area");
+    changed.set(bytes);
+    for (const offset of [6, 2]) changed[changed.length-offset] = 8;
+    cache.bake(changed).destroy();
+    check(cache.stats().rasterized === cache.stats().tiles, "retag invalidates tiles");
+  } finally {
+    api.bs_web_nav_close(key);
+    api.blood_free(meta, 384);
+    api.blood_free(costs, 8);
+  }
 }

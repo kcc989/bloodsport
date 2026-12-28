@@ -3,6 +3,7 @@ namespace nav_web
 pub extern service Browser {
     fn search(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32]) -> i32 = "bs_web_nav_search"
     fn marked(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32], mut marks: [u32]) -> i32 = "bs_web_nav_marked"
+    fn detail(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32], mut metadata: [u32], crossings: u32, costs: [f32]) -> i32 = "bs_web_nav_detail"
     fn release(key: u32) -> i32 = "bs_web_nav_release"
 }
 
@@ -63,4 +64,22 @@ pub fn marked_query(key: u32, include_mask: u32, exclude_mask: u32, radius: f32,
     let mesh = Mesh { key }
     let filter = Filter { include_flags: include_mask, exclude_flags: exclude_mask, radius }
     mesh.marked(filter, endpoints, mut out, mut marks)
+}
+
+/// Write one kind/area/link triple for each XYZ. Partial paths return -10000-count.
+pub fn Mesh.detail(m: Mesh, filter: Filter, endpoints: [f32], crossings: u32, costs: [f32], mut out: [f32], mut metadata: [u32]) -> i32 needs { Browser } {
+    if endpoints.len() != 6 || !valid(filter, endpoints, out.len()) { return -1 }
+    if crossings > 2 || costs.len() > 64 || metadata.len() % 3 != 0 { return -1 }
+    if metadata.len() == 0 { return -2 }
+    for cost in costs {
+        if !std.f32.is_finite(cost) || cost < 1.0 || cost > 10000.0 { return -1 }
+    }
+    Browser.detail(m.key, filter.include_flags, filter.exclude_flags, filter.radius, endpoints, mut out, mut metadata, crossings, costs)
+}
+
+@export("bs_web_nav_detail_query")
+pub fn detail_query(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], mut out: [f32], mut metadata: [u32], crossings: u32, costs: [f32]) -> i32 needs { Browser } {
+    let mesh = Mesh { key }
+    let filter = Filter { include_flags: include_mask, exclude_flags: exclude_mask, radius }
+    mesh.detail(filter, endpoints, crossings, costs, mut out, mut metadata)
 }
