@@ -30,6 +30,7 @@ NOTICES += ["vendor/bloodshot.lock", "packages/audio/LICENSE", "packages/audio/r
 
 
 NATIVE_PACKAGES = {"physics": "packages/physics", "bloodsport.nav": "packages/nav"}
+HOST_PACKAGES = {**NATIVE_PACKAGES, "character": "packages/physics/character"}
 NAV = ["packages/nav/" + name for name in ("detour.cpp", "avoidance.cpp", "build.sh",
        "reuse.json", "bake.hpp", "snapshot.hpp", "package.web")]
 NAV += ["backends/nav-web/build-steering.sh", "backends/nav-web/steering.mjs"]
@@ -106,6 +107,19 @@ def hashes(files):
                    for name, data in sorted(files.items())).encode()
 
 
+def sources(files, members):
+    """A nested manifest starts a new package even when its parent is selected."""
+    selected = set(members)
+    for name, data in files.items():
+        if not name.endswith(".blood"):
+            continue
+        for directory in Path(name).parents:
+            if (directory / "package.blood").as_posix() in files:
+                if directory.as_posix() in selected:
+                    yield name, data
+                break
+
+
 def install(archive, dest, names):
     """Install into a new directory only. Never rewrite the caller's workspace."""
     if dest.exists() or dest.is_symlink():
@@ -133,7 +147,10 @@ def install(archive, dest, names):
     if lock["format"] == 2:
         if not names:
             raise ValueError("host kits require explicit --package selection")
-        for name, path in NATIVE_PACKAGES.items():
+        for name, path in HOST_PACKAGES.items():
+            # Early archives could contain an unregistered nested manifest.
+            if name == "character" and name not in lock.get("packages", {}):
+                continue
             if name == "physics" or path + "/package.blood" in files:
                 packages[name] = path
         if lock.get("hosts") != hosts(files):
@@ -148,15 +165,13 @@ def install(archive, dest, names):
         raise ValueError("kit graph differs from compiler metadata")
     roots = sorted(set(names or PUBLIC.intersection(graph)))
     if set(roots) - graph.keys():
-        raise ValueError("package unavailable in this kit (physics and bloodsport.nav require a compatible --with-hosts archive)")
+        raise ValueError("package unavailable in this kit (physics, character and bloodsport.nav require a compatible --with-hosts archive)")
     chosen = resolve(graph, roots)
     members = [info["path"] for info in chosen.values()]
     selected = {name: files[name] for name in NOTICES + ["SOURCE.txt"]
                 if not name.startswith(("packages/", "backends/"))
                 or name.startswith(tuple(m + "/" for m in members))}
-    for name, data in files.items():
-        if name.endswith(".blood") and name.startswith(tuple(m + "/" for m in members)):
-            selected[name] = data
+    selected.update(sources(files, members))
     if "hosts" in lock and lock["format"] == 2:
         lock["hosts"] = {key: paths for key, paths in lock["hosts"].items() if key in chosen}
         for paths in lock["hosts"].values():
@@ -199,7 +214,7 @@ def pack(output, with_hosts=False):
     packages = PACKAGES.copy()
     adapters = []
     if with_hosts:
-        packages.update(NATIVE_PACKAGES)
+        packages.update(HOST_PACKAGES)
         adapters = [*AUDIO_WEB, *NAV, *TRIANGLE, *INDEXED, *COMMANDS, READBACK, *RUST, SOLVER + "/src"]
     members = list(packages.values())
     snapshot = git("archive", "--format=tar", revision, *members, *NOTICES, *adapters)
@@ -212,6 +227,10 @@ def pack(output, with_hosts=False):
     for required in NOTICES + [m + "/package.blood" for m in members]:
         if required not in files:
             raise ValueError(f"missing {required}")
+    # Exclude unregistered child packages from the archive itself.
+    blood = dict(sources(files, members))
+    files = {name: data for name, data in files.items() if not name.endswith(".blood")}
+    files.update(blood)
     files["workspace.blood"] = workspace(members)
     files["SOURCE.txt"] = (
         f"https://github.com/kcc989/bloodsport/tree/{revision}\n"
@@ -238,7 +257,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--audit", type=Path, help="verify installed sources against archive and selection")
     mode.add_argument("--install", type=Path, help="install from archive into new directory")
-    parser.add_argument("--package", action="append", choices=sorted(PUBLIC | set(NATIVE_PACKAGES)))
+    parser.add_argument("--package", action="append", choices=sorted(PUBLIC | set(HOST_PACKAGES)))
     parser.add_argument("--with-hosts", action="store_true", help="include Rapier, Detour, Web Audio and graphics adapter sources")
     args = parser.parse_args()
     if args.with_hosts and (args.install or args.audit):
