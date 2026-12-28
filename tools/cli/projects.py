@@ -13,6 +13,7 @@ from pathlib import Path
 
 import adapters
 import portable
+import sessions
 import scenarios
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -55,7 +56,14 @@ def create(folder, template):
             shutil.copyfile(path, app / path.name)
         config = dict(name="my-queue", entry="bs_dispatch.main", protocol=adapters.FORMAT,
                       inputs=adapters.DEMO, trace_schema=scenarios.QUEUE_SCHEMA,
-                      scenarios=scenarios.QUEUE_CASES)
+                      scenarios=scenarios.QUEUE_CASES,
+                      reload=dict(schema="queue.content.v1", snapshot="dispatch.v1",
+                                  fields=dict(advance="integer")),
+                      fuzz=dict(corpus=[dict(advance=1, delays=[1]), dict(advance=3, delays=[]),
+                                        dict(advance=2, delays=[0, 3])],
+                                progress=dict(stream="queue.interval", window=4)))
+        content = dict(schema="queue.content.v1", snapshot="dispatch.v1", fields=dict(advance=1))
+        (folder / "content.json").write_text(json.dumps(content, indent=2) + "\n")
     for dep in dependencies:
         dest = folder / dep
         dest.mkdir(parents=True)
@@ -98,13 +106,7 @@ def benchmark(binary, config, commands, repeats, cwd, case=None):
     verified = None
     payload = b""
     if commands is not None:
-        if type(commands) is not list or not 1 <= len(commands) <= 100000:
-            raise ValueError("expected an array of 1..100000 commands")
-        request = dict(start=0, previous=dict(lo=0, hi=0), snapshot=None,
-                       commands=[adapters.canonical(c) for c in commands])
-        payload = adapters.canonical(request).encode()
-        if len(payload) > 16 * 1024 * 1024:
-            raise ValueError("adapter request exceeds 16 MiB")
+        payload = adapters.request_bytes(commands)
     times = []
     baseline = None
     for i in range(repeats + 1):
@@ -186,6 +188,14 @@ def prepare(args, tmp):
             raise ValueError("this program exposes no replay or inspection hooks")
         subprocess.run([binary], cwd=folder, check=True)
         return
+    if args.command in ("session", "fuzz"):
+        if name in ("custom-world", "platformer", "dispatch"):
+            raise ValueError("project name collides with a built-in")
+        if "trace_schema" not in config or ("reload" if args.command == "session" else "fuzz") not in config:
+            raise ValueError("project must register a trace schema and the requested capability")
+        if args.command == "session":
+            return sessions.session(args, config, binary)
+        return sessions.fuzz(args, config, binary)
     if args.command == "test":
         result = adapters.execute_adapter(binary, name, inputs, cwd=folder, schema=config["trace_schema"])
         print(json.dumps(scenarios.check(config, case, result)))
