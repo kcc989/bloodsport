@@ -166,3 +166,41 @@ to the Linux library. Each side runs its own Blood build.
 - `manifest.json` hashes the output files. Review the application state
   and inputs before sharing. The browser serves the staged web build
   temporarily on loopback. No remote service or new MCP tool is needed.
+
+## Compare recorded observations
+
+Use this mode when an app already owns its runner. Produce two JSON files
+with the same input tape. Save the input array separately as `tape.json`.
+For a complete example see [Afterglow](afterglow/README.md).
+
+```json
+{
+  "format": "bloodsport.observations.1",
+  "trace_schema": {
+    "id": "meter.1",
+    "streams": {"level": {"kind": "event", "type": "number", "per_tick": true}}
+  },
+  "inputs": [{"delta": 4}, {"delta": -1}],
+  "rows": [{"level": 4}, {"level": 3}]
+}
+```
+
+```sh
+tools/cli/bloodsport diagnose --recorded before.json after.json \
+  --inputs tape.json --select level --output evidence
+tools/cli/bloodsport inspect evidence/candidate.json --stream level --ticks 1:1
+```
+
+Each record is limited to 16 MiB and 1–4,096 inputs. Use a stable schema
+ID and one typed event per registered field per input. The CLI validates
+the entire row shape and compares 1–32 selected streams exactly, including
+JSON value types. Keep inputs, schema names and selected values public.
+The report includes the records' digests, the full input tape and only the
+selected observations. Keep original records and their build receipts for
+provenance. Digests alone cannot authenticate an application.
+
+This mode runs no build, replay or restore. The hashes and snapshot payloads
+in its inspectable traces cover selected observations only. The report has
+`backend: recorded` and `resume_from: null`. Use the application's own host
+to collect new evidence. Coordinate tolerances and `--pixels` belong to
+live host comparisons.

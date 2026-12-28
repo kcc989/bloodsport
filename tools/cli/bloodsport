@@ -276,6 +276,8 @@ def main():
     rewind.add_argument("--at", type=int, help="zero-based first input to replay")
     rewind.add_argument("--branch", type=Path, help="replacement suffix after exact verification")
     diagnosis = subs.add_parser("diagnose", help="build two trusted projects and compare selected observations")
+    diagnosis.add_argument("--recorded", action="store_true",
+                           help="compare two public observation records without building or running code")
     diagnosis.add_argument("baseline", type=Path)
     diagnosis.add_argument("candidate", type=Path)
     diagnosis.add_argument("--select", required=True, action="append", metavar="STREAM",
@@ -474,7 +476,7 @@ def dispatch(args, parser):
                                           abi="launch.v1", max_inputs=128, max_bytes=1048576),
                               diagnose=dict(format=diagnose.FORMAT, project_protocol=adapters.FORMAT,
                                             backend="native-stdio", max_inputs=diagnose.LIMIT,
-                                            comparison="exact per selected stream",
+                                            comparison="exact per selected stream", recorded=diagnose.RECORDED,
                                             hosts=dict(protocol="bloodsport.host-diagnosis.1", max_inputs=128,
                                                        pairs=["pointer.v1", "launch.v1"], coordinate_atol_max=.01)),
                               sample_protocol=parity.FORMAT, samplers=sorted(

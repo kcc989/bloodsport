@@ -19,7 +19,6 @@ import parity
 import portable
 import projects
 import scenarios
-from players.transport import fingerprint
 
 FORMAT = "bloodsport.host-diagnosis.1"
 DRIVER = Path(__file__).with_name("replay_host.py")
@@ -61,23 +60,8 @@ def allowances(items, selected, configs):
 def trace(config, commands, values):
     # These are observations for inspect/MCP, never serialized solver worlds.
     schema = registration(config)["trace_schema"]
-    initial = previous = fingerprint(FORMAT)
-    ticks = []
-    for i, (command, row) in enumerate(zip(commands, values, strict=True)):
-        streams = []
-        for name, rule in schema["streams"].items():
-            value = row[name]
-            if rule["type"] == "number" and type(value) in (int, float):
-                value = float(value)
-            streams.append(dict(tick=i, stream=name, kind="event", value=value))
-        previous = fingerprint(canonical(previous) + canonical(command))
-        payload = canonical(row)
-        tick = dict(tick=i, streams=streams, input_hash=previous, state_hash=fingerprint(payload),
-                    snapshot=dict(schema="host.observations.1", payload=payload))
-        scenarios.validate_tick(schema, tick)
-        ticks.append(tick)
-    return dict(format=adapters.FORMAT, example=config["name"], inputs=commands, ticks=ticks,
-                initial=initial, trace_schema=schema, replay="diagnose-prefix")
+    return diagnose.observation_trace(config["name"], schema, commands, values, FORMAT,
+                                      "host.observations.1", "diagnose-prefix")
 
 
 async def browser_pair(url, commands, configs, measure_native, selected, tolerances, pixels):

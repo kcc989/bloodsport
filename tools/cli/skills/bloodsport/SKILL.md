@@ -35,6 +35,13 @@ cli="$PWD/tools/cli/bloodsport"
 "$cli" api --package input --symbol input.decode
 ```
 
+When the app has its own conformance host, use
+[recorded diagnosis](../../DIAGNOSE.md#compare-recorded-observations).
+Preserve the original evidence receipts. Compare the same input tape and
+public stream names with `diagnose --recorded`. Run the application's
+recorder again to verify the fix. See [Afterglow](../../afterglow/README.md)
+for motion, stereo PCM and paired renderer captures.
+
 When comparing revisions, read `describe` → `diagnose` and inspect both
 projects' observation schemas. Select events as well as counters. Run
 `diagnose BASE CANDIDATE --inputs drive.json --select STREAM --output NEW`
