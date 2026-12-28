@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Remap and restore</title>
+<link rel="icon" href="data:,">
+<style>
+body{max-width:36rem;margin:10vh auto;padding:1rem;background:#142036;color:#eef7ff;font:18px/1.5 system-ui}
+button,select{padding:.6rem .9rem;border:0;border-radius:.4rem;background:#98ead5;color:#102336;font:inherit}
+button:disabled{opacity:.55}output{display:block;padding:1rem 0;color:#ffd697}
+section{padding:1rem;background:#20304a;border-radius:.6rem}
+</style>
+<h1>Remap and restore</h1>
+<p>Choose a key and press it to test the action. Changes stay in this tab until you save a copy.</p>
+<fieldset disabled>
+<legend>Action binding</legend>
+<label>Key <select></select></label> <span id="hits">0 hits</span>
+<p><button id="save">Save as…</button> <button id="download">Download copy</button></p>
+<label>Restore a copy <input id="load" type="file" accept=".bsc"></label>
+</fieldset>
+<output role="status">Starting…</output>
+<section id="base">No confirmed copy</section>
+<script type="module">
+import {attachExports,readSelected} from "./host.js";
+const {instance:{exports:api}}=await WebAssembly.instantiateStreaming(fetch("./settings.wasm"));
+const find=s=>document.querySelector(s), key=find("select"), load=find("#load");
+const save=find("#save"), download=find("#download"), controls=find("fieldset");
+const status=find("output"), target=attachExports();
+for(let i=4;i<=29;i++)key.add(new Option(String.fromCharCode(i+61),i));
+const old=api.blood_alloc(392,16)>>>0, next=old+184, info=next+184;
+if(!old)throw Error("Allocation failed");
+const bytes=(p,n)=>new Uint8Array(api.memory.buffer,p,n);
+let used=0, hits=0, active=true, operation=null;
+function ready(){
+  const routes=target.routes();
+  save.disabled=!routes.save_picker;
+  download.disabled=!routes.download;
+  controls.disabled=false;
+}
+function install(n){
+  const code=api.bs_settings_restore(next,n,info,3);
+  if(code<0)return false;
+  const [generation,recovered]=new BigUint64Array(api.memory.buffer,info,3);
+  bytes(old,n).set(bytes(next,n));
+  used=n;key.value=code;
+  find("#base").textContent=(recovered?"Recovered":"Ready")+" generation "+generation+" key "+key.selectedOptions[0].text;
+  return true;
+}
+function message(n){
+  return ({"-10":"Download requested. Restore the downloaded copy to confirm it.",
+    "-4":"Permission denied.","-8":"Cancelled.","-6":"Unavailable."})[n]||"Save failed.";
+}
+async function write(event){
+  if(!api.bs_settings_save(old,used,+key.value,next,184)){status.textContent="Invalid settings.";return}
+  const data=bytes(next,184);
+  controls.disabled=true;
+  const n=event.currentTarget===download ? target.download(event,"keys.bsc",data)
+    : await target.saveAs(event,"keys.bsc",data);
+  if(!active)return;
+  status.textContent=n===184 && install(n)?"Saved.":message(n);
+  ready();
+}
+save.onclick=download.onclick=write;
+load.onchange=async()=>{
+  const file=load.files[0];
+  if(!file)return;
+  controls.disabled=true;
+  operation=new AbortController();
+  const result=await readSelected(file,184,operation.signal);
+  operation=null;
+  if(!active)return;
+  if(result.status>0)bytes(next,result.status).set(result.bytes);
+  status.textContent=result.status>0 && install(result.status)?"Restored.":
+    result.status===-4?"Permission denied.":"Invalid or incomplete copy. Binding unchanged.";
+  load.value="";
+  ready();
+};
+window.addEventListener("keydown",e=>{
+  if(!controls.disabled && !e.repeat && e.code==="Key"+key.selectedOptions[0].text)
+    find("#hits").textContent=(++hits)+" hits";
+});
+window.addEventListener("pagehide",e=>{
+  operation?.abort();
+  if(!e.persisted){active=false;target.close();api.blood_free(old,392)}
+});
+ready();
+status.textContent=save.disabled?"Save picker unavailable.":"Ready.";
+</script>
+</html>

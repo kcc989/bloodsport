@@ -1,5 +1,7 @@
 # Platform
 
+See [recoverable configuration](../../examples/platform-runner/settings/README.md) for caller-owned staging, validation and selected-file publication.
+
 [Build an independent reader and connect a live host](EXTERNAL.md).
 
 Add `Dep { name: "platform" }` for portable data types, clocks, scheduling and

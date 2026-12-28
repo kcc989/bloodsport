@@ -1,5 +1,7 @@
 # Two worlds, one event pump
 
+For a smaller standalone app that persists one key with recovery, see [Save and restore one binding](settings/README.md).
+
 For a separate application workspace with no repository dependency, see [Pulse](external/README.md).
 
 Copy this example to start an application with two independently focused

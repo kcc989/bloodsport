@@ -1,0 +1,5 @@
+Package {
+    name:"settings"
+    deps:[Dep {name:"platform"},Dep {name:"input"}]
+    ffi:Ffi {symbols:["bs_settings_*"]}
+}

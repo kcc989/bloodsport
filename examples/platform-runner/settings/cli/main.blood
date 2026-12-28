@@ -1,0 +1,82 @@
+namespace settings_cli
+
+pub enum Error { Usage, Invalid, Exists, Denied, Unavailable, Changed, Failed }
+
+priv fn report(reason:platform.SaveError) fails { Error } {
+    match reason {
+        .Exists => fail Error.Exists
+        .Denied => fail Error.Denied
+        .Unsupported => fail Error.Unavailable
+        _ => fail Error.Failed
+    }
+}
+
+pub fn main() needs {std.sys.Stdio,std.sys.Env} fails {std.sys.IoError,Error} {
+    let args = std.os.args_bytes()
+    if args.len()==1 {
+        let export = std.bytes.eq(args[0].view_of(),b"profile")
+        if !export && !std.bytes.eq(args[0].view_of(),b"restore") { fail Error.Usage }
+        let file = std.sys.Stdio.read_all_bytes(185)?
+        let info = [0u64;3]
+        let code = settings.restore(file.view_of(),mut info)
+        if code<0 { fail Error.Invalid }
+        if export {
+            let start = info[2]
+            std.sys.Stdio.write_out(file.view_of()[start..start+68])?
+        } else {
+            let status = if info[1]==1 { "Recovered" } else { "Ready" }
+            let letter = [code.to_u8()+61u8]
+            std.sys.Stdio.write_out("$status generation ${info[0]} key ")?
+            std.sys.Stdio.write_out(letter)?
+            std.sys.Stdio.write_out("\n")?
+        }
+        return
+    }
+    let migrating = args.len()==2 && std.bytes.eq(args[0].view_of(),b"migrate")
+    if (!migrating && args.len()!=3) || !std.bytes.ends_with(args[1].view_of(),b".bsc") { fail Error.Usage }
+    let code = 0i32
+    if !migrating {
+        let key = args[2].view_of()
+        if key.len()!=1 { fail Error.Usage }
+        code = key[0].to_i32()-61
+    }
+    let image = [0u8;184]
+    if migrating || std.bytes.eq(args[0].view_of(),b"new") {
+        if migrating {
+            let legacy = std.sys.Stdio.read_all_bytes(25)?
+            if !settings.migrate(legacy.view_of(),mut image) { fail Error.Invalid }
+        } else if !settings.save(.None,code,mut image) { fail Error.Invalid }
+        provide {platform_native.SavePicker,platform_native.SaveOutput} {
+            match platform_native.select_new(args[1].view_of()) {
+                .Rejected {reason} => report(reason)?
+                .Selected {target} => {
+                    match platform_native.save_new(move target,image) {
+                        .Saved {..} => std.sys.Stdio.write_out("Created\n")?
+                        .Rejected {reason} => report(reason)?
+                        .DownloadRequested => fail Error.Failed
+                    }
+                }
+            }
+        }
+    } else if std.bytes.eq(args[0].view_of(),b"update") {
+        provide {platform_native.ReplacePicker,platform_native.ReplaceOutput} {
+            let old = [0u8;184]
+            match platform_native.select_existing(args[1].view_of(),mut old) {
+                .Rejected {reason} => report(reason)?
+                .Changed => fail Error.Changed
+                .Selected {target,used} => {
+                    if !settings.save(.Some(old[0..used]),code,mut image) {
+                        let discarded = platform_native.discard_replacement(move target)
+                        fail Error.Invalid
+                    }
+                    match platform_native.replace_existing(move target,image) {
+                        .Replaced {..} => std.sys.Stdio.write_out("Updated\n")?
+                        .Changed => fail Error.Changed
+                        .Rejected {reason} => report(reason)?
+                        .CleanupRequired => std.sys.Stdio.write_err_bytes("Committed. Inspect .bs-stage- files before continuing.\n")?
+                    }
+                }
+            }
+        }
+    } else { fail Error.Usage }
+}
