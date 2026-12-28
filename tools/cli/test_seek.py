@@ -1,4 +1,4 @@
-"""Run the public named-action CLI in external Blood projects. Requires Pillow for Rail."""
+"""Run the public named-action CLI in external Blood projects."""
 import hashlib
 import json
 from pathlib import Path

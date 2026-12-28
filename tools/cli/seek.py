@@ -1,4 +1,4 @@
-"""Local named-action search. Policies receive public observations and legal names only."""
+"""Named-action search for physics projects. Others are in Blood. Policies receive public observations and legal names only."""
 from collections import deque
 from html import escape
 import json
@@ -71,19 +71,6 @@ def project(config, rule, goals, tick):
     if len(canonical(public)) > 16384:
         raise ValueError("public step exceeds 16 KiB")
     return public
-
-
-def play(binary, config, folder, rule, goals, actions, prior=None, save=False):
-    start = len(actions)-1 if prior else 0
-    commands = [rule["actions"][name] for name in actions]
-    trace = stdio(binary, config, folder, commands, start, prior)
-    saved = None
-    if save:
-        tick = trace["ticks"][-1]
-        if tick["snapshot"]["schema"] != rule["checkpoint"]:
-            raise ValueError("incompatible checkpoint schema")
-        saved = {k: tick[k] for k in ("tick", "snapshot", "state_hash", "input_hash")}
-    return [project(config, rule, goals, tick) for tick in trace["ticks"]], trace, saved
 
 
 def stdio(binary, config, folder, commands, start=0, prior=None, timeout_ms=3000, observe=None):
@@ -228,7 +215,7 @@ def index(report):
     return "\n".join(html)
 
 
-def run(args, config, binary, host=None):
+def run(args, config, binary, host):
     rule, goals = contract(config, args.objective)
     if args.checkpoint and (type(rule.get("checkpoint")) is not str or not rule["checkpoint"]):
         raise ValueError("register a checkpoint schema before enabling restore")
@@ -236,8 +223,6 @@ def run(args, config, binary, host=None):
         raise ValueError("choose a new search output")
     if not 1 <= args.steps <= min(config.get("max_inputs", 32), 32) or not 1 <= args.budget <= 128:
         raise ValueError("expected 1..32 steps within app limit and 1..128 transitions")
-    if args.capture and "indexed_frame" not in config:
-        raise ValueError("capture requires an indexed_frame registration")
     expected = replay_source(args.replay) if args.replay else None
     actions = expected["inputs"] if expected is not None else None
     if args.actions:
@@ -263,13 +248,11 @@ def run(args, config, binary, host=None):
         send(event="ready", objective=args.objective, conditions=goals, limit=min(args.steps, args.budget))
     results, measurements = [], []
     build_hash = digest(binary)
-    driver_hash = host.identity if host else digest(Path(__file__).with_name("adapters.py"))
+    driver_hash = host.identity
     identity = [registration, build_hash, driver_hash]
 
     def execute(path, prior, save):
-        if host:
-            return host.execute(path, prior, save, goals)
-        return play(binary, config, args.project, rule, goals, path, prior, save)
+        return host.execute(path, prior, save, goals)
 
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
@@ -277,27 +260,22 @@ def run(args, config, binary, host=None):
             folder = out / str(i)
             folder.mkdir()
             trial = Trials(execute, args.checkpoint, identity)
-            if host:
-                host.count = 0
+            host.count = 0
             started = time.perf_counter_ns()
 
             (path, history), trials, reason = search(policy, seed, rule["initial"], args.steps,
                                                     args.budget, trial, actions)
-            if host:
-                host.close()
+            host.close()
             elapsed = time.perf_counter_ns() - started
             measurements.append(dict(index=i, elapsed_ns=elapsed, explored_paths=len(trials),
                                      distinct_public_steps=len({canonical(t["result"]) for t in trials}),
-                                     processes=host.count if host else len(trials),
+                                     processes=host.count,
                                      restored=trial.restores, executed_inputs=trial.inputs))
-            verified, raw, _ = execute(path, None, False)
+            verified, _, _ = execute(path, None, False)
             public = dict(format=FORMAT, example=config["name"], scenario=args.objective,
                           registration_sha256=registration, inputs=path, ticks=verified)
             if canonical(history) != canonical(verified) or expected is not None and canonical(expected) != canonical(public):
                 raise ValueError("public replay differs from the recorded action path")
-            if args.capture:
-                import indexed
-                indexed.capture(folder, raw, config["indexed_frame"])
             case = dict(inputs=path, expect=[dict(g, tick=len(path)-1) for g in goals])
             checks = scenarios.evaluate(case, config["trace_schema"], public)
             timeline.write(folder, public, case, checks)

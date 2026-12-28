@@ -71,6 +71,24 @@ priv fn settled(path: str) -> str needs { std.sys.Fs } fails { Problem } {
     if tail == "" { found } else { std.path.join(found, tail) }
 }
 
+/// An empty folder for a result that must appear complete or not at all. It is near `target`, so that
+/// the result can move there.
+priv fn open_stage(target: str) -> std.r#test.TempDir needs { std.sys.Fs } fails { Problem } {
+    let near = target.clone()
+    while !exists(near)? { near = std.path.parent(near) ?? "/" }
+    try { std.r#test.TempDir.new_in(near, "bloodsport")? } catch { e => fail unusable(e) }
+}
+
+/// Moves the finished folder `staged` to `target`.
+priv fn publish(staged: str, target: str) needs { std.sys.Fs } fails { Problem } {
+    make_folder(std.path.parent(target) ?? "/")?
+    try { std.sys.Fs.rename(staged, target)? } catch { e => fail unusable(e) }
+}
+
+priv fn make_folder(path: str) needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.make_dir_all(path)? } catch { e => fail unusable(e) }
+}
+
 /// Writes a new file in `folder`, and creates the folder first if it is not there.
 priv fn save_new_in(folder: str, name: str, content: str) needs { std.sys.Fs } fails { Problem } {
     try { std.sys.Fs.make_dir_all(folder)? } catch { e => fail unusable(e) }

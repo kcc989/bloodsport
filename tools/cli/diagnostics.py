@@ -146,7 +146,6 @@ def recovery(args, result):
         yield [CLI, "new", args.directory.absolute(), "--template", args.template, "--kit", archive]
     if (runtime or code == "replay_diverged") and args.command == "diagnose":
         yield [CLI, "diagnose", args.baseline.absolute(), args.candidate.absolute(),
-               *(["--recorded"] if args.recorded else []),
                "--inputs", args.inputs.absolute() if runtime else args.output.absolute() / "inputs.json",
                *("--select=" + name for name in args.select),
                *("--tolerance=" + item for item in args.tolerance),
