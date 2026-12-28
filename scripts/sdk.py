@@ -124,6 +124,12 @@ def hosts(files):
         groups["bloodsport.nav"] = NAV
     if READBACK in files:
         graphics.append(READBACK)
+    check_graphics(files, graphics)
+    return {key: {path: hashlib.sha256(files[path]).hexdigest() for path in paths}
+            for key, paths in groups.items()}
+
+
+def check_graphics(files, graphics):
     # Check sibling ES imports against the explicit source list, including
     # archives made before command readback was a separate module.
     filenames = {Path(path).name for path in graphics}
@@ -136,8 +142,6 @@ def hosts(files):
             for source in re.findall(r"""(?:from|import)\s*["']\./([^"']+)["']""", files[path].decode()):
                 if "backends/gfx-web/" + source not in graphics:
                     raise ValueError(f"unpackaged graphics import: {path} requires {source}")
-    return {key: {path: hashlib.sha256(files[path]).hexdigest() for path in paths}
-            for key, paths in groups.items()}
 
 
 def git(*args):
@@ -262,6 +266,7 @@ def install(archive, dest, names, gfx_adapters=None):
         available = lock["hosts"]["gfx"]
         if paths - available.keys():
             raise ValueError(f"graphics sources unavailable in this kit: {sorted(paths - available.keys())}")
+        check_graphics(files, paths)
         lock["hosts"]["gfx"] = {path: available[path] for path in sorted(paths)}
     if "hosts" in lock and lock["format"] == 2:
         lock["hosts"] = {key: paths for key, paths in lock["hosts"].items() if key in chosen}

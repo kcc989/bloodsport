@@ -7,7 +7,7 @@ import sys
 import tarfile
 
 from package_graph import check, resolve
-from sdk import EFFECT_INPUTS, EFFECT_RECORD, EFFECTS, hashes, hosts, sources
+from sdk import GFX_ADAPTERS, EFFECT_INPUTS, EFFECT_RECORD, EFFECTS, hashes, hosts, sources
 
 stage = Path(sys.argv[1])
 graph = json.loads((stage / "graph.json").read_text())
@@ -115,6 +115,32 @@ graph["character"] = dict(path="packages/physics/character", version="0.1.0",
 install(extended, "controller", ["character"])
 assert (stage / "controller/packages/physics/character/lib.blood").is_file()
 assert set(json.loads((stage / "controller/sdk.lock.json").read_text())["hosts"]) == {"physics"}
+# Adapter requests are repeatable, order-independent and audited as part
+# of the selection. Keep the plain --package gfx path backward compatible.
+for name, paths in GFX_ADAPTERS.items():
+    target = stage / ("gfx-" + name)
+    flags = ["--package", "gfx", "--gfx-adapter", name]
+    subprocess.run([sys.executable, sdk, extended, "--install", target, *flags],
+                   check=True, stdout=subprocess.DEVNULL)
+    lock = json.loads((target / "sdk.lock.json").read_text())
+    assert lock["gfx_adapters"] == [name]
+    assert set(lock["hosts"]["gfx"]) == set(paths)
+    assert all((target / path).is_file() for path in paths)
+    assert set(lock["packages"]) == {"gfx"}
+mixed = stage / "gfx-combined"
+flags = ["--package", "gfx", "--gfx-adapter", "commands", "--gfx-adapter", "post"]
+subprocess.run([sys.executable, sdk, extended, "--install", mixed, *flags],
+               check=True, stdout=subprocess.DEVNULL)
+checked = subprocess.check_output([sys.executable, sdk, extended, "--audit", mixed,
+                                   *flags[:2], *flags[-2:], *flags[2:]])
+assert json.loads(checked)["gfx_adapters"] == ["commands", "post"]
+for source, options in [(extended, ["--audit", mixed, *flags[:-2]]),
+                        (extended, ["--install", stage / "wrong-root", "--package", "assets",
+                                    "--gfx-adapter", "mesh"]),
+                        (archive, ["--install", stage / "portable-host", *flags]),
+                        (stage / "invalid-pack.tar.gz", ["--gfx-adapter", "mesh"])]:
+    failure = subprocess.run([sys.executable, sdk, source, *options], capture_output=True, text=True)
+    assert failure.returncode and "error:" in failure.stderr, failure
 install(extended, "scene", ["physics", "animation", "gfx"])
 scene = stage / "scene"
 assert not (scene / "packages/physics/character").exists()
