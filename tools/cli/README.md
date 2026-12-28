@@ -30,12 +30,12 @@ with its linker:
 | `api` | Packages, examples, search and symbols | `--guide` |
 | `new` | `minimal`, `observable`, `decisions` and `rail` | `graphics`, `physics`, `--kit`, `--recorder` |
 | `check` | Built-in examples and projects | None |
-| `test` | Built-in examples and projects, `--scenario` and `--record` | Browser projects, `--evidence`, `--on-failure` |
+| `test` | Built-in examples and projects, `--scenario` with its options | Browser projects |
 | `run` | Native and observable projects, built-in examples, `--adapter` | Browser projects, `--timeout-ms` for a native project |
 | `replay` | Saved traces | Traces with presets or public objects |
 | `describe` | `--project` | The list of all registrations |
 | `doctor`, `build`, `bench` | Native and observable projects | Browser projects |
-| `fuzz`, `session` | All | None |
+| `fuzz`, `session`, `play` | All | None |
 | `diff`, `summarize`, `scenario` | All | None |
 | `inspect` | Saved traces | `--object` with its options, recorder directories |
 

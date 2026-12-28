@@ -158,7 +158,7 @@ def prepare(args, tmp):
                                    or "search" not in config or "trace_schema" not in config):
         raise unsupported("expected registered actions and observations in a v2 project")
     web = config["protocol"] == portable.PROTOCOL
-    if args.command == "describe" or args.command in ("doctor", "build", "bench") and not web:
+    if args.command == "describe" or args.command in ("doctor", "build", "bench", "test") and not web:
         raise ValueError("start this command through tools/cli/bloodsport")
     if args.command == "doctor":
         return portable.doctor(config, folder)
@@ -194,9 +194,6 @@ def prepare(args, tmp):
             raise unsupported("use audit --backend web for bounded browser trials")
         portable.build(folder, config, tmp / "web")
         return portable.serve(tmp / "web", args.port, folder / "web/content.json" if "reload" in config else None)
-    case = getattr(args, "scenario", None)
-    if case and (config["protocol"] != adapters.FORMAT or getattr(args, "inputs", None)):
-        raise ValueError("scenario requires an observable project and supplies its own inputs")
     if getattr(args, "adapter", None) or getattr(args, "example", None):
         raise ValueError("project supplies its own entry point")
     binary = (tmp / "program").resolve()
@@ -212,6 +209,4 @@ def prepare(args, tmp):
     if args.command == "seek":
         import seek
         return seek.run(args, config, binary)
-    if args.command == "test":
-        return scenarios.run_case(config, case, binary, args.record, args.on_failure, args.evidence, cwd=folder)
     return config, binary

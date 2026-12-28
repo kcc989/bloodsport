@@ -125,11 +125,12 @@ test "Python keeps the forms that did not move" {
             "run --example platformer", "replay /old.json", "check --isolated --project /web", "run --isolated",
             "replay /new.json --isolated", "describe --project /web", "doctor --project /native", "bench --project /missing",
             "build --project /traced --output o", "fuzz --project /traced --seed 1", "diff a b", "summarize a b",
+            "test --project /traced --scenario s --evidence e --on-failure f", "play --adapter a --suite s --scenario n",
             "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
             "api --guide", "new app --kit k", "new app --template physics", "describe",
-            "test --project /web", "test --isolated --project /web", "doctor --project /web", "bench --project /web", "test --project /traced --scenario s --evidence e", "run --project /web",
+            "test --project /web", "test --isolated --project /web", "doctor --project /web", "bench --project /web", "run --project /web",
             "build --project /web --output o", "run --project /native --timeout-ms 500", "replay /tuned.json", "inspect /new.json --object o", "inspect /web --timeline",
         ] { assert route(line.split(" ")) == PYTHON }
     }
@@ -296,5 +297,65 @@ test "content completes a command but cannot replace its fields" {
         write_text("/content", r#"{"schema":"c.1","snapshot":"s.1","fields":{"advance":2.5}}"#)?
         let refused = try { let _ = with_content("/content", rule, parse("{}")?)?; false } catch { Problem { .. } => true }
         assert refused
+    }
+}
+
+test "a picture repeats each palette color for its scale" {
+    let frame = frame_from(parse(r#"{"stream":"p","size":[2,1],"scale":2,"palette":["ff0000","0000FF"]}"#)?)?
+    let file = png(frame, [1, 0])
+    let bytes = file.view_of()
+    assert bytes[0..8] == [0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n']
+    // Width 4, height 2, eight bits, RGB. The checksum is that of other PNG writers.
+    assert bytes[8..33] == [0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 4, 0, 0, 0, 2, 8, 2, 0, 0, 0, 0xf0, 0xca, 0xea, 0x34]
+    let size = bytes[36].to_u64()
+    let line: Vec<u8> = [0, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 0, 0]
+    let pixels = line.clone()
+    pixels.append_move(line)
+    assert std.compress.deflate.inflate_zlib(bytes[41..41 + size], std.compress.deflate.Options.default())? == pixels
+    for broken in [
+        r#"{"stream":"p","size":[2,1],"scale":17,"palette":["ff0000"]}"#,
+        r#"{"stream":"p","size":[0,1],"scale":1,"palette":["ff0000"]}"#,
+        r#"{"stream":"p","size":[1024,1024],"scale":3,"palette":["ff0000"]}"#,
+        r#"{"stream":"p","size":[2,1],"scale":1,"palette":["ff000g"]}"#,
+        r#"{"stream":"p","size":[2,1],"scale":1,"palette":[]}"#,
+    ] {
+        let config = parse(broken)?
+        let refused = try { let _ = frame_from(config)?; false } catch { Problem { .. } => true }
+        assert refused
+    }
+}
+
+test "an evidence folder escapes the text of the application" {
+    provide { std.sys.MemFs } {
+        let trace = parse(r#"{"example":"<app>","scenario":"a&b","inputs":["<i>"],
+            "ticks":[{"streams":[{"stream":"s","value":"'\""}]}]}"#)?
+        let checks = evaluate(parse(r#"[{"tick":0,"stream":"s","values":["<b>"]}]"#)?, [parse(
+            r#"{"streams":[{"stream":"s","value":"'\""}]}"#)?])?
+        std.sys.Fs.make_dir_all("/out")?
+        write_text("/out/0000.png", "picture")?
+        show("/out", trace, parse("{}")?, checks)?
+        let page = read_text("/out/timeline.html")?
+        for part in [
+            "<h1>&lt;app&gt; / a&amp;b</h1>", "1 inputs · 1 checks · 1 failures", "href=\"#t0\">First failure at input 0<",
+            "<h2>0 · &quot;&lt;i&gt;&quot;</h2>", "<code>&quot;&#x27;\\&quot;&quot;</code>", "src=\"0000.png\"",
+            "<p class=\"fail\">Fail · s · values [&quot;&lt;b&gt;&quot;]</p>",
+        ] { assert page.contains(part) }
+        let saved = read_json("/out/checks.json")?
+        assert member(saved, "screenshots_sha256")?.get_view("0000.png").is_some()
+        let row = list_of(member(saved, "assertions")?)?[0].clone()
+        assert canonical(row) == r#"{"actual":["'\""],"expected":["<b>"],"pass":false,"rule":"values","stream":"s","tick":0}"#
+    }
+}
+
+test "outputs are new and apart from each other" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work/old")?
+        let places = new_outputs(Outputs { record: .Some("/work/a"), evidence: .Some("/work/ab"), on_failure: .Some("/work/x/../c/d") })?
+        assert places.on_failure == Option.Some("/work/c/d")
+        for (record, evidence) in [("/work/a", "/work/a"), ("/work/a/b", "/work/a"), ("/work/a", "/work/a/b"), ("/work/old", "/work/a")] {
+            let outputs = Outputs { record: .Some(record.clone()), evidence: .Some(evidence.clone()) }
+            let refused = try { let _ = new_outputs(outputs)?; false } catch { Problem { .. } => true }
+            assert refused
+        }
     }
 }

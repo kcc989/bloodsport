@@ -112,7 +112,7 @@ priv fn bench(path: str, options: BenchOptions) -> str needs {
     let trial = Trial { inputs, schema: schema_of(source), timeout_ms: BENCH_MS }
     let first = measure(program, source, message, trial, !native, watcher)?
     let verified: std.json.Value = .Null
-    if expect is .Some(rows) { verified = verdict(options.scenario ?? "", rows, first.ticks)? }
+    if expect is .Some(rows) { verified = verdict(options.scenario ?? "", evaluate(rows, first.ticks)?, first.ticks)? }
     let times: Vec<u64> = []
     for i in 1..(options.repeat.to_u64() + 1) {
         let next = measure(program, source, message, trial, false, watcher)?
@@ -139,7 +139,7 @@ priv struct Measure { elapsed: u64, digest: str, size: u64, ticks: Vec<std.json.
 priv fn measure(program: str, source: Source, message: str, trial: Trial, checked: bool, watcher: std.sys.SignalWatcher) -> Measure needs {
     std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
 } fails { Problem } {
-    let environment = trial_environment()
+    let environment = trial_environment(.None)
     let start = std.sys.Clock.now()
     let state = progress(message, trial.timeout_ms)
     let child = start_trial(program, source.folder, environment)?

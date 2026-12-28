@@ -29,6 +29,8 @@ priv struct Trial {
     live: Option<str> = .None,
     timeout_ms: u64,
     digest: bool = false,
+    /// The folder in which the program saves a picture of each tick, if it can.
+    frames: Option<str> = .None,
 }
 
 priv const QUEUE: str = "dispatch"
@@ -87,7 +89,11 @@ priv fn launch(root: str, source: Source, trial: Trial) -> Recording needs {
 } fails { Problem } {
     let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
     defer close_watcher(move watcher)?
-    let .Some(entry) = source.entry else { return execute(source.path, source, trial, watcher)? }
+    let .Some(entry) = source.entry else {
+        let found = execute(source.path, source, trial, watcher)?
+        if trial.digest { found.digest = file_digest(source.path)? }
+        return found
+    }
     let scratch = open_scratch()?
     defer scratch.close_quiet()
     let workspace = source.path.clone()
@@ -107,7 +113,7 @@ priv fn execute(program: str, source: Source, trial: Trial, watcher: std.sys.Sig
 } fails { Problem } {
     let older = is_older_example(source.name)
     let message = if older { canonical(trial.inputs) } else { request(trial.inputs, trial.start, trial.prior)? }
-    let environment = trial_environment()
+    let environment = trial_environment(trial.frames)
     let state = progress(message, trial.timeout_ms)
     let child = start_trial(program, source.folder, environment)?
     let outcome = if older { try collect_older(mut child, mut state, trial, watcher) }
@@ -116,10 +122,11 @@ priv fn execute(program: str, source: Source, trial: Trial, watcher: std.sys.Sig
     outcome?
 }
 
-/// This process's environment without the request to save frames, which belongs to another command.
-priv fn trial_environment() -> Vec<str> needs { std.sys.Env } {
+/// This process's environment, with a request to save pictures only when this command wants them.
+priv fn trial_environment(frames: Option<str>) -> Vec<str> needs { std.sys.Env } {
     let out: Vec<str> = []
     for (key, value) in std.sys.Env.vars() { if key != "BLOODSPORT_PLAY_FRAMES" { out.push("$key=$value") } }
+    if frames is .Some(folder) { out.push("BLOODSPORT_PLAY_FRAMES=$folder") }
     out
 }
 
@@ -302,39 +309,6 @@ priv fn without_frame(sample: std.json.Value, stream: str) -> std.json.Value fai
     out.push(("streams", array(kept)))
     out.push(("captured_stream", word(stream)))
     facts(out)
-}
-
-/// Runs one registered scenario, saves its trace, then checks its assertions.
-priv fn run_scenario(root: str, source: Source, name: str, record: Option<str>) -> str needs {
-    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
-} fails { Problem } {
-    let (inputs, expect) = prepared_scenario(source, name)?
-    if record is .Some(path) { if exists(path)? { fail problem("choose new, disjoint output paths") } }
-    let trial = Trial { inputs, schema: schema_of(source), timeout_ms: DEFAULT_MS, digest: true }
-    let found = launch(root, source, trial)?
-    if record is .Some(path) {
-        save_trace(path, document(source, trial, found, [("scenario", word(name)), ("adapter_sha256", word(found.digest))]))?
-    }
-    verdict(name, expect, found.ticks)?.encode()
-}
-
-/// The summary of a scenario that holds.
-priv fn verdict(name: str, expect: std.json.Value, ticks: Vec<std.json.Value>) -> std.json.Value fails { Problem } {
-    for finding in evaluate(expect, ticks)? {
-        if !finding.pass {
-            fail Problem {
-                message: "$name: ${finding.stream} mismatch at tick ${finding.tick}", code: "scenario_failed",
-                details: facts([
-                    ("scenario", word(name)), ("stream", word(finding.stream)), ("tick", count(finding.tick)),
-                    ("rule", word(finding.rule)),
-                ]),
-            }
-        }
-    }
-    facts([
-        ("scenario", word(name)), ("ticks", count(ticks.len())), ("assertions", count(list_of(expect)?.len())),
-        ("final_state", member(ticks[ticks.len() - 1], "state_hash")?.to_owned()),
-    ])
 }
 
 /// The inputs and the checked assertions of a registered scenario.

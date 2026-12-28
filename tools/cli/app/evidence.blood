@@ -1,0 +1,260 @@
+/// `bloodsport play` and `test --scenario`: one scenario, its assertions, and local files that show it.
+namespace bs_cli
+
+/// The new files and folders of a scenario.
+priv struct Outputs {
+    /// The trace, saved before the assertions are checked.
+    record: Option<str> = .None,
+    /// A folder with the timeline, the trace and a picture of each tick.
+    evidence: Option<str> = .None,
+    /// The same folder without the pictures of the program, only for a failed assertion.
+    on_failure: Option<str> = .None,
+}
+
+priv struct PlayOptions {
+    adapter: str,
+    suite: str,
+    scenario: str,
+    /// A JSON list of assertions to check after those of the suite.
+    assertions: Option<str>,
+    outputs: Outputs,
+}
+
+/// Most ticks that a folder shows.
+priv const MAX_FRAMES: u64 = 64
+
+/// The page has no scripts and loads only its own images. The text of an application is escaped.
+priv const PAGE_HEAD: str = r#"<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'">
+<title>Play timeline</title>
+<style>
+body{background:#101823;color:#f1f4f8;max-width:68rem;margin:auto;padding:2rem;font:16px/1.5 system-ui}
+article{border-top:1px solid #52647a;padding:1rem 0;overflow:auto}
+img{float:right;width:42%;margin:0 0 1rem 2rem;border-radius:6px}
+h1,h2{line-height:1.25;overflow-wrap:anywhere}code,p{overflow-wrap:anywhere}
+.fail{color:#ffada6}.pass{color:#8be7c2}p{margin:.5rem 0}
+@media(max-width:700px){img{width:100%;float:none;margin:auto}}
+</style>
+"#
+
+/// Runs a scenario of a suite file with a program of the caller. The suite supplies data only.
+priv fn play(root: str, options: PlayOptions) -> str needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let config = read_json(resolve(options.suite)?)?
+    let label = text(config, "name")
+    if label == "" || example_inputs(label).is_some() { fail problem("use a distinct application name") }
+    check_schema(member(config, "trace_schema")?)?
+    if options.assertions is .Some(path) {
+        let extra = read_json(resolve(path)?)?
+        if !extra.is_array() || extra.len() == 0 { fail problem("expected an additional assertion list") }
+        let (_, expect) = scenario_named(config, options.scenario)?
+        let rows: Vec<std.json.Value> = []
+        for list in [expect, extra] {
+            let found = list_of(list)?
+            for i in 0..found.len() { rows.push(found[i].clone()) }
+        }
+        let case = with_member(member(member(config, "scenarios")?, options.scenario)?, "expect", array(rows))
+        config = with_member(config, "scenarios", facts([(options.scenario.clone(), case)]))
+    }
+    let source = Source { name: label, folder: "", entry: .None, path: resolve(options.adapter)?, config: .Some(config) }
+    run_scenario(root, source, options.scenario, options.outputs)?
+}
+
+/// A copy of `object` in which `key` has `value`.
+priv fn with_member(object: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let rows: Vec<(str, std.json.Value)> = []
+    if object is .Object { keys, values } {
+        for i in 0..keys.len() { if keys[i] != key { rows.push((keys[i].clone(), values[i].clone())) } }
+    }
+    rows.push((key.clone(), value.clone()))
+    facts(rows)
+}
+
+/// The absolute paths of new outputs. None of them can be inside another.
+priv fn new_outputs(outputs: Outputs) -> Outputs needs { std.sys.Fs } fails { Problem } {
+    let taken: Vec<str> = []
+    Outputs {
+        record: new_place(outputs.record, mut taken)?, evidence: new_place(outputs.evidence, mut taken)?,
+        on_failure: new_place(outputs.on_failure, mut taken)?,
+    }
+}
+
+/// Adds the absolute form of `path` to `taken` if it is new and apart from the others.
+priv fn new_place(path: Option<str>, mut taken: Vec<str>) -> Option<str> needs { std.sys.Fs } fails { Problem } {
+    let .Some(given) = path else { return .None }
+    let place = settled(given)?
+    let overlaps = exists(place)?
+    for other in taken {
+        if place == other || place.starts_with("$other/") || other.starts_with("$place/") { overlaps = true }
+    }
+    if overlaps { fail problem("choose new, disjoint output paths") }
+    taken.push(place.clone())
+    .Some(place)
+}
+
+/// Runs one registered scenario, saves the outputs that the caller wants, then checks its assertions.
+priv fn run_scenario(root: str, source: Source, name: str, outputs: Outputs) -> str needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let (inputs, expect) = prepared_scenario(source, name)?
+    let places = new_outputs(outputs)?
+    if places.evidence is .Some(folder) {
+        if list_of(inputs)?.len() > MAX_FRAMES { fail problem("play evidence is bounded to $MAX_FRAMES input actions") }
+        make_folder(folder)?
+    }
+    let trial = Trial {
+        inputs, schema: schema_of(source), timeout_ms: DEFAULT_MS, digest: true, frames: places.evidence.clone(),
+    }
+    let found = launch(root, source, trial)?
+    let trace = document(source, trial, found, [("scenario", word(name)), ("adapter_sha256", word(found.digest))])
+    let checks = evaluate(expect, found.ticks)?
+    let suite = suite_of(source, name)?
+    if places.evidence is .Some(folder) { show(folder, trace, suite, checks)? }
+    if places.record is .Some(path) { save_trace(path, trace)? }
+    let outcome = try verdict(name, checks, found.ticks)
+    if outcome is .Err(why) {
+        if places.on_failure is .Some(folder) { save_failure(folder, trace, suite, checks, why)? }
+    }
+    outcome?.encode()
+}
+
+priv fn make_folder(path: str) needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.make_dir_all(path)? } catch { e => fail unusable(e) }
+}
+
+/// The part of a registration that repeats scenario `name` with `play`.
+priv fn suite_of(source: Source, name: str) -> std.json.Value fails { Problem } {
+    let config = source.config.clone() ?? .Null
+    let case = member(member(config, "scenarios")?, name)?.to_owned()
+    let rows: Vec<(str, std.json.Value)> = [
+        ("name", word(source.name)), ("trace_schema", member(config, "trace_schema")?.to_owned()),
+        ("scenarios", facts([(name.clone(), case)])),
+    ]
+    if config.get_view("indexed_frame") is .Some(frame) { rows.push(("indexed_frame", frame.to_owned())) }
+    facts(rows)
+}
+
+/// The summary of a scenario that holds.
+priv fn verdict(name: str, checks: Vec<Finding>, ticks: Vec<std.json.Value>) -> std.json.Value fails { Problem } {
+    for finding in checks {
+        if finding.pass { continue }
+        fail Problem {
+            message: "$name: ${finding.stream} mismatch at tick ${finding.tick}", code: "scenario_failed",
+            details: facts([
+                ("scenario", word(name)), ("stream", word(finding.stream)), ("tick", count(finding.tick)),
+                ("rule", word(finding.rule)),
+            ]),
+        }
+    }
+    facts([
+        ("scenario", word(name)), ("ticks", count(ticks.len())), ("assertions", count(checks.len())),
+        ("final_state", member(ticks[ticks.len() - 1], "state_hash")?.to_owned()),
+    ])
+}
+
+/// Saves a complete failure folder, or none.
+priv fn save_failure(folder: str, trace: std.json.Value, suite: std.json.Value, checks: Vec<Finding>, why: Problem) needs {
+    std.sys.Fs
+} fails { Problem } {
+    let above = std.path.parent(folder) ?? "/"
+    make_folder(above)?
+    let scratch = try { std.r#test.TempDir.new_in(above, "bloodsport")? } catch { e => fail unusable(e) }
+    defer scratch.close_quiet()
+    let staged = "${scratch.path()}/failure"
+    make_folder(staged)?
+    show(staged, trace, suite, checks)?
+    save_new("$staged/failure.json", canonical(facts([
+        ("scenario", member(trace, "scenario")?.to_owned()), ("error", word(why.message)),
+        ("adapter_sha256", member(trace, "adapter_sha256")?.to_owned()),
+    ])))?
+    try { std.sys.Fs.rename(staged, folder)? } catch { e => fail unusable(e) }
+}
+
+/// Writes the timeline page and its data in `folder`, which can have pictures of the program.
+priv fn show(folder: str, trace: std.json.Value, suite: std.json.Value, checks: Vec<Finding>) needs { std.sys.Fs } fails { Problem } {
+    let hidden = ""
+    if trace.get_view("indexed_frame") is .Some(frame) {
+        draw_frames(folder, trace, frame)?
+        hidden = text(frame, "stream")
+    }
+    let pictures: Vec<(str, std.json.Value)> = []
+    let ticks = list_of(member(trace, "ticks")?)?
+    for i in 0..ticks.len() {
+        let picture = std.path.join(folder, picture_name(i))
+        if is_regular(picture) { pictures.push((picture_name(i), word(file_digest(picture)?))) }
+    }
+    let page = timeline_page(trace, checks, [name.clone() for (name, _) in pictures], hidden)?
+    let rows = [facts([
+        ("tick", count(row.tick)), ("stream", word(row.stream)), ("rule", word(row.rule)),
+        ("expected", row.expected.clone()), ("actual", row.actual.clone()), ("pass", .Bool { value: row.pass }),
+    ]) for row in checks]
+    save_new("$folder/trace.json", pretty(trace)?)?
+    save_new("$folder/case.json", pretty(suite)?)?
+    save_new("$folder/checks.json", pretty(facts([("assertions", array(rows)), ("screenshots_sha256", facts(pictures))]))?)?
+    save_new("$folder/timeline.html", page)?
+}
+
+/// The name of a picture, with four or more digits.
+priv fn picture_name(tick: u64) -> str {
+    let digits = "$tick"
+    while digits.len() < 4 { digits = "0$digits" }
+    "$digits.png"
+}
+
+/// Whether `path` is a file and not a link.
+priv fn is_regular(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.kind is .File } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn pretty(value: std.json.Value) -> str fails { Problem } {
+    let out = try { std.json.format_pretty(value.encode())? } catch { std.json.Bad { .. } => fail problem("cannot write JSON") }
+    "$out\n"
+}
+
+/// Text for a page: no character of it can start a tag, an entity or the end of an attribute.
+priv fn escaped(content: str) -> str {
+    let out = std.text.replace(content, "&", "&amp;")
+    for (from, to) in [("<", "&lt;"), (">", "&gt;"), ("\"", "&quot;"), ("'", "&#x27;")] { out = std.text.replace(out, from, to) }
+    out
+}
+
+/// A page with one article for each tick. The stream `hidden` is too large to show.
+priv fn timeline_page(trace: std.json.Value, checks: Vec<Finding>, pictures: Vec<str>, hidden: str) -> str fails { Problem } {
+    let ticks = list_of(member(trace, "ticks")?)?
+    let inputs = list_of(member(trace, "inputs")?)?
+    let failures: u64 = 0
+    let first = ticks.len()
+    for row in checks {
+        if !row.pass {
+            failures += 1
+            first = std.num.min(first, row.tick)
+        }
+    }
+    let lines: Vec<str> = [
+        PAGE_HEAD.clone(), "<h1>${escaped("${text(trace, "example")} / ${text(trace, "scenario")}")}</h1>",
+        "<p>${ticks.len()} inputs · ${checks.len()} checks · $failures failures</p>",
+    ]
+    if failures > 0 { lines.push("<a class=\"fail\" href=\"#t$first\">First failure at input $first</a>") }
+    for i in 0..ticks.len() {
+        lines.push("<article id=\"t$i\">")
+        if pictures.contains(picture_name(i)) { lines.push("<img src=\"${picture_name(i)}\" alt=\"View after input $i\">") }
+        lines.push("<h2>$i · ${escaped(canonical(inputs[i]))}</h2>")
+        let rows = list_of(member(ticks[i], "streams")?)?
+        for j in 0..rows.len() {
+            let stream = text(rows[j], "stream")
+            if stream == hidden { continue }
+            lines.push("<p>${escaped(stream)} <code>${escaped(canonical(member(rows[j], "value")?))}</code></p>")
+        }
+        for row in checks {
+            if row.tick != i { continue }
+            let (label, class) = if row.pass { ("Pass", "pass") } else { ("Fail", "fail") }
+            let line = "$label · ${row.stream} · ${row.rule} ${canonical(row.expected)}"
+            lines.push("<p class=\"$class\">${escaped(line)}</p>")
+        }
+        lines.push("</article>")
+    }
+    std.text.join(lines, "\n")
+}

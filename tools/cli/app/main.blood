@@ -59,9 +59,26 @@ priv enum Verb {
         scenario: Option<str>,
         @cli.Command(help: "Save a scenario trace before checking assertions")
         record: Option<str>,
-        @cli.Command(help: "New project scenario timeline and optional frames (Python)")
+        @cli.Command(help: "New project scenario timeline and optional frames")
         evidence: Option<str>,
-        @cli.Command(help: "New folder for failed scenario assertions (Python)")
+        @cli.Command(help: "New folder for failed scenario assertions")
+        on_failure: Option<str>,
+    },
+    /// Drive a trusted program through a scenario of a suite file
+    Play {
+        @cli.Command(help: "Trusted external v2 program")
+        adapter: str,
+        @cli.Command(help: "JSON file with the name, trace_schema and scenarios of the application")
+        suite: str,
+        @cli.Command(help: "Scenario of the suite")
+        scenario: str,
+        @cli.Command(help: "New folder with the timeline, the trace and the frames of the program", value_name: "NEW")
+        evidence: Option<str>,
+        @cli.Command(help: "JSON list of more assertions to check")
+        assertions: Option<str>,
+        @cli.Command(help: "Save the trace before checking assertions")
+        record: Option<str>,
+        @cli.Command(help: "New folder for failed scenario assertions", value_name: "NEW")
         on_failure: Option<str>,
     },
     /// Run a registered application
@@ -254,10 +271,7 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
             kit.is_none() && !recorder && !web
         },
         .Check { .. } => true,
-        .Test { project, evidence, on_failure, .. } => {
-            let web = peek(project) is .Some(.Browser)
-            evidence.is_none() && on_failure.is_none() && !web
-        },
+        .Test { project, .. } => !(peek(project) is .Some(.Browser)),
         .Run { project, timeout_ms, .. } => {
             let kind = peek(project)
             let web = kind is .Some(.Browser)
@@ -267,7 +281,7 @@ priv fn is_moved(verb: Verb) -> bool needs { std.sys.Fs } {
         },
         .Replay { trace, allow_tuning, .. } => !allow_tuning && !is_python_trace(trace),
         .Describe { project } => project.is_some(),
-        .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } => true,
+        .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Fuzz { .. } | .Session { .. } | .Play { .. } => true,
         .Doctor { .. } | .Build { .. } | .Bench { .. } => !(peek(project_of(verb)) is .Some(.Browser)),
         .Inspect { trace, object, diff, component, generation, against, against_receipt, compare_frames, receipt, .. } => {
             let objects = object.is_some() || diff || component.is_some() || generation.is_some()
@@ -294,6 +308,7 @@ priv fn name(verb: Verb) -> str {
         .Scenario { .. } => "scenario",
         .Fuzz { .. } => "fuzz",
         .Session { .. } => "session",
+        .Play { .. } => "play",
         .Inspect { .. } => "inspect",
     }
 }
@@ -310,7 +325,8 @@ priv fn project_of(verb: Verb) -> Option<str> {
         .Bench { project, .. } => .Some(project.clone()),
         .Fuzz { project, .. } => .Some(project.clone()),
         .Session { project, .. } => .Some(project.clone()),
-        .Api { .. } | .New { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. } | .Scenario { .. } => .None,
+        .Api { .. } | .New { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. } | .Scenario { .. }
+            | .Play { .. } => .None,
     }
 }
 
@@ -325,7 +341,7 @@ priv fn is_isolated(verb: Verb) -> bool {
         .Bench { isolated, .. } => isolated,
         .Fuzz { isolated, .. } => isolated,
         .Api { .. } | .New { .. } | .Describe { .. } | .Doctor { .. } | .Inspect { .. } | .Diff { .. } | .Summarize { .. }
-            | .Scenario { .. } | .Session { .. } => false,
+            | .Scenario { .. } | .Session { .. } | .Play { .. } => false,
     }
 }
 
@@ -350,6 +366,10 @@ priv fn repeated(cli: str, verb: Verb) -> Vec<str> needs { std.sys.Fs } fails { 
         .Fuzz { seed, cases, steps, timeout_ms, .. } => out.append_move([
             "--seed", seed.clone(), "--cases", "$cases", "--steps", "$steps", "--timeout-ms", "$timeout_ms",
         ]),
+        .Play { adapter, suite, scenario, assertions, .. } => {
+            out.append_move(["--adapter", absolute(adapter)?, "--suite", absolute(suite)?, "--scenario=$scenario"])
+            add_path(mut out, "--assertions", assertions)?
+        },
         .Api { .. } | .New { .. } | .Check { .. } | .Describe { .. } | .Doctor { .. } | .Bench { .. } | .Inspect { .. }
             | .Diff { .. } | .Summarize { .. } | .Scenario { .. } | .Session { .. } => {},
     }
@@ -396,15 +416,22 @@ priv fn answer(root: str, verb: Verb, project: Option<str>) -> Option<str> needs
             verify(root, "check", project)?
             .None
         },
-        .Test { scenario, record, .. } => {
+        .Test { scenario, record, evidence, on_failure, .. } => {
             if scenario is .Some(chosen) {
                 if project.is_none() || chosen == "" { fail misuse("a named scenario requires --project") }
-                return .Some(run_scenario(root, find_source(root, project, "", .None)?, chosen, record)?)
+                let outputs = Outputs { record: record.clone(), evidence: evidence.clone(), on_failure: on_failure.clone() }
+                return .Some(run_scenario(root, find_source(root, project, "", .None)?, chosen, outputs)?)
             }
-            if record.is_some() { fail misuse("scenario recording requires --scenario") }
+            if record.is_some() || evidence.is_some() || on_failure.is_some() {
+                fail misuse("scenario recording requires --scenario")
+            }
             verify(root, "test", project)?
             .None
         },
+        .Play { adapter, suite, scenario, evidence, assertions, record, on_failure } => .Some(play(root, PlayOptions {
+            adapter: adapter.clone(), suite: suite.clone(), scenario: scenario.clone(), assertions: assertions.clone(),
+            outputs: Outputs { record: record.clone(), evidence: evidence.clone(), on_failure: on_failure.clone() },
+        })?),
         .Run { example, inputs, record, live, adapter, timeout_ms, .. } => {
             if project.is_some() == example.is_some() { fail misuse("use one of --project and --example") }
             if project is .Some(folder) && peek(project) is .Some(.Native) {

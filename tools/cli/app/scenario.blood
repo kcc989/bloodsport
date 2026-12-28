@@ -2,7 +2,15 @@
 namespace bs_cli
 
 /// One `expect` row and its result.
-priv struct Finding { tick: u64, stream: str, rule: str, pass: bool }
+priv struct Finding {
+    tick: u64,
+    stream: str,
+    /// `values` or `within`.
+    rule: str,
+    expected: std.json.Value,
+    actual: std.json.Value,
+    pass: bool,
+}
 
 /// Checks a row: a tick below `ticks`, a registered stream, and either `values` or `within`.
 priv fn check_assertion(row: std.json.Value, ticks: u64, schema: std.json.Value) fails { Problem } {
@@ -37,8 +45,8 @@ priv fn values_of(sample: std.json.Value, stream: str) -> std.json.Value fails {
     array(out)
 }
 
-priv fn holds(row: std.json.Value, sample: std.json.Value) -> bool fails { Problem } {
-    let actual = values_of(sample, text(row, "stream"))?
+/// Whether `actual`, the values of the stream of `row` in one tick, satisfies `row`.
+priv fn holds(row: std.json.Value, actual: std.json.Value) -> bool fails { Problem } {
     if row.get_view("within") is .Some(bounds) {
         let (low, high) = range_of(bounds)?
         let found = list_of(actual)?
@@ -67,7 +75,10 @@ priv fn evaluate(expect: std.json.Value, ticks: Vec<std.json.Value>) -> Vec<Find
     for i in 0..rows.len() {
         let tick = whole(rows[i], "tick") ?? 0
         let rule = if rows[i].get_view("within").is_some() { "within" } else { "values" }
-        out.push(Finding { tick, stream: text(rows[i], "stream"), rule, pass: holds(rows[i], ticks[tick])? })
+        let stream = text(rows[i], "stream")
+        let actual = values_of(ticks[tick], stream)?
+        let pass = holds(rows[i], actual)?
+        out.push(Finding { tick, stream, rule, expected: member(rows[i], rule)?.to_owned(), actual, pass })
     }
     out
 }

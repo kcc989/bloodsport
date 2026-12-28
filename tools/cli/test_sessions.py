@@ -54,6 +54,12 @@ class Sessions(unittest.TestCase):
         self.assertIn("verified 1 ticks", self.call("replay", "trace", "--project", "queue",
                                                    "--from-tick", "1"))
 
+    def test_no_commands(self):
+        ended = subprocess.run([CLI, "session", "--project", "queue", "--content", "queue/content.json"], input="",
+                               cwd=self.folder, text=True, capture_output=True, timeout=60)
+        self.assertEqual(ended.returncode, 1)
+        self.assertIn("expected one JSON command on each line", ended.stderr)
+
     def test_runtime_schema(self):
         args = [CLI, "session", "--project", "queue", "--content", "queue/content.json",
                 "--record", "trace"]

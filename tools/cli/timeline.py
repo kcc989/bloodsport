@@ -21,7 +21,7 @@ h1,h2{line-height:1.25;overflow-wrap:anywhere}code,p{overflow-wrap:anywhere}
 """
 
 
-def write(folder, trace, case, checks, image_stream=None):
+def write(folder, trace, case, checks):
     failures = [row for row in checks if not row["pass"]]
     title = f"{trace['example']} / {trace['scenario']}"
     html = [HEADER, f"<h1>{escape(title)}</h1>",
@@ -43,8 +43,6 @@ def write(folder, trace, case, checks, image_stream=None):
         if "legal" in tick:
             html.append(f"<p>Next legal actions · <code>{escape(canonical(tick['legal']))}</code></p>")
         for obs in tick["streams"]:
-            if obs["stream"] == image_stream:
-                continue
             html.append(f"<p>{escape(obs['stream'])} <code>{escape(canonical(obs['value']))}</code></p>")
         for row in by_tick.get(i, []):
             label = "Pass" if row["pass"] else "Fail"
