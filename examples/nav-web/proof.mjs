@@ -154,6 +154,8 @@ async function tiled(host, api, input, out, recipes) {
     const replaceMs = performance.now() - begin;
     const two = host.replace(restored, build(true));
     verify(two, true);
+    const queue=crossings(api,input,out,two);
+    verify(two,true);
     check(route(key) === -4, "stale marked path");
     check(api.bs_web_nav_close(two), "close bidirectional");
     let recipeMs;
@@ -175,7 +177,14 @@ async function tiled(host, api, input, out, recipes) {
       check(cache.stats().rasterized === 3, "cold build");
       verify(source, false);
       check(route(source, true) === 0 && route(source, false, 2) === 0, "portable filter");
+      const endpoints=new Float32Array(api.memory.buffer,input,6);
+      endpoints.set([2,0,2,22,0,2]);
+      const pending=api.bs_web_nav_journey_query(source,65535,0,.25,input,6,input,0);
+      check(pending>0 && api.bs_web_nav_plan_query(source,65535,0,.25,input,6,input,0)===0,"opt-in links");
       const updated = host.replace(source, cache.bake(closed));
+      check(api.bs_web_nav_ack_query(source,pending,42,.1)===-4,"stale acknowledgement");
+      const recover=k=>api.bs_web_nav_recover_query(source,pending,k,65535,0,.25,input,6,input,0);
+      check(recover(updated)===0,"blocked recovery");
       check(cache.stats().rasterized === 2, "two seam tiles");
       let failed = false;
       try { cache.bake(detached).destroy(); } catch { failed = true; }
@@ -183,13 +192,16 @@ async function tiled(host, api, input, out, recipes) {
       check(route(source) === -4 && route(updated) === 0, "portable blocker");
       const reopened = host.replace(updated, cache.bake(open));
       check(cache.stats().rasterized === 2, "retained link tile");
+      endpoints.set([10,0,2,22,0,2]);
+      const fresh=recover(reopened);
+      check(fresh>0 && api.bs_web_nav_forget_query(reopened,fresh),"recovered displaced actor");
       verify(reopened, false);
       check(api.bs_web_nav_close(reopened), "portable close");
       const timing=layers(host, api, input, out, cache, layered);
       recipeMs = { timing, total: performance.now()-started };
 
     }
-    return { bakeMs, meanUs, replaceMs, bytes: saved.byteLength, recipes: recipes.length, recipeMs };
+    return { queue, bakeMs, meanUs, replaceMs, bytes: saved.byteLength, recipes: recipes.length, recipeMs };
   } finally {
     api.blood_free(ptr, 16);
   }
@@ -347,4 +359,62 @@ async function verifyLines(host,api,recipes,reference){
       check(api.bs_web_nav_close(id) && api.bs_web_nav_lines(id,1,0,ptr,1024)===-4,"stale lines");
     }
   } finally { api.blood_free(ptr,32768); }
+}
+
+function crossings(api,input,out,key) {
+  const endpoints=new Float32Array(api.memory.buffer,input,6);
+  const path=new Float32Array(api.memory.buffer,out,96);
+  const info=api.blood_alloc(32,16);
+  const data=new Uint32Array(api.memory.buffer,info,8);
+  const xyz=new Float32Array(api.memory.buffer,info,6);
+  const inspect=id=>api.bs_web_nav_passage_query(key,id,info,1);
+  const ack=(id,link=42)=>api.bs_web_nav_ack_query(key,id,link,.05);
+  const follow=(id,n=0)=>api.bs_web_nav_follow_query(key,id,input,n,out,96);
+  const riders=[];
+  try {
+    for(let i=0;i<12;i++){
+      const reverse=i%2===1;
+      const start=reverse?22:2;
+      const goal=reverse?2:22;
+      endpoints.set([start,0,2,goal,0,2]);
+      const id=api.bs_web_nav_journey_query(key,65535,0,.25,input,6,input,0);
+      check(id>0 && inspect(id)===1 && data[6]===42 && data[7]>0,"passage");
+      check(xyz[0]===(reverse?19:13) && xyz[3]===(reverse?13:19),"oriented endpoints");
+      check(!ack(id) && follow(id)===2 && path[3]===xyz[0],"premature boarding");
+      check(!api.bs_web_nav_recover_query(key,id,key,1,0,.25,input,6,input,0) && inspect(id)===1,"preserve on failure");
+      riders.push({id,x:start,goal,entry:xyz[0],exit:xyz[3],done:false});
+    }
+    // Application-owned single cabin. Queueing and a 15-tick journey are
+    // sample policy. Waiting actors remain on their departure polygon.
+    const waiting=[];
+    let cabin=null, arrived=0, peak=0;
+    const start=performance.now();
+    for(let tick=0;tick<500 && arrived<12;tick++){
+      for(const r of riders){
+        if(r.done || r.queued)continue;
+        const target=r.crossed?r.goal:r.entry;
+        r.x+=Math.max(-.25,Math.min(.25,target-r.x));
+        endpoints.set([r.x,.125,2]);
+        const n=follow(r.id,3);
+        check(n>0 && path[0]===r.x && path[3*n-3]===target,"ground leg");
+        if(r.x===target){
+          if(r.crossed){r.done=true;arrived++}
+          else{r.queued=true;waiting.push(r)}
+        }
+      }
+      peak=Math.max(peak,waiting.length);
+      if(!cabin && waiting.length)cabin={r:waiting.shift(),end:tick+15};
+      if(cabin && tick===cabin.end){
+        const {r}=cabin;
+        check(!ack(r.id,41) && ack(r.id)===1 && !ack(r.id),"exactly once");
+        check(inspect(r.id)===1 && data[6]===0 && follow(r.id)===2 && path[0]===r.exit,"arrival");
+        r.x=r.exit;r.crossed=true;r.queued=false;cabin=null;
+      }
+    }
+    check(arrived===12 && peak>=6,"crossing queue");
+    return {arrived,peak,ms:performance.now()-start};
+  } finally {
+    for(const r of riders)api.bs_web_nav_forget_query(key,r.id);
+    api.blood_free(info,32);
+  }
 }

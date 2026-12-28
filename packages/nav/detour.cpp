@@ -21,6 +21,10 @@ struct TileBake {
 using TileSet = std::vector<std::shared_ptr<const TileBake>>;
 
 struct Lane {
+    int leg;
+    unsigned link;
+    float departure[3], arrival[3];
+
     dtQueryFilter filter;
     float pos[3], end[3];
     dtPolyRef path[1024];
@@ -413,9 +417,24 @@ extern "C" int32_t bs_detour_slide(uint64_t key, uint16_t include, uint16_t excl
 
 #include <DetourPathCorridor.h>
 
-// Ground corridors belong to the exact mesh generation that issued the ID.
+static bool nextLeg(Mesh& m, Lane& lane) {
+    lane.link=0;
+    lane.leg=lane.count;
+    for (int i=0;i<lane.count;++i) {
+        const auto* link=m.mesh.getOffMeshConnectionByRef(lane.path[i]);
+        if (!link) continue;
+        if (i==0 || i+1>=lane.count || !link->userId) return false;
+        lane.link=link->userId;
+        lane.leg=i;
+        return dtStatusSucceed(m.mesh.getOffMeshConnectionPolyEndPoints(
+            lane.path[i-1],lane.path[i],lane.departure,lane.arrival));
+    }
+    return true;
+}
+
+// Corridors belong to the exact mesh generation that issued the ID.
 // Stage moves separately so short output and failed queries cannot advance it.
-extern "C" int bs_detour_plan(uint64_t key, uint16_t include, uint16_t exclude, float radius,
+static int plan(bool allowLinks, uint64_t key, uint16_t include, uint16_t exclude, float radius,
     const Position* a, const Position* b, const float* costs, size_t length) noexcept try {
     std::lock_guard<std::mutex> lock(gate);
     auto slot = lookup(key);
@@ -438,11 +457,61 @@ extern "C" int bs_detour_plan(uint64_t key, uint16_t include, uint16_t exclude, 
     auto status = m.query.findPath(start,end,lane.pos,lane.end,&lane.filter,lane.path,&lane.count,1024);
     if (dtStatusFailed(status) || status & (DT_BUFFER_TOO_SMALL|DT_OUT_OF_NODES)) return -3;
     if (!lane.count || lane.path[lane.count-1]!=end || status & DT_PARTIAL_RESULT) return 0;
-    for (int i=0;i<lane.count;++i)
-        if (m.mesh.getOffMeshConnectionByRef(lane.path[i])) return 0;
+    if (!nextLeg(m,lane)) return -3;
+    if (!allowLinks && lane.link) return 0;
     m.routes.emplace(++m.lastRoute,lane);
     return m.lastRoute;
 } catch (...) { return -3; }
+
+extern "C" int bs_detour_plan(uint64_t key, uint16_t include, uint16_t exclude, float radius,
+    const Position* a, const Position* b, const float* costs, size_t length) {
+    return plan(false,key,include,exclude,radius,a,b,costs,length);
+}
+
+extern "C" int bs_detour_journey(uint64_t key, uint16_t include, uint16_t exclude, float radius,
+    const Position* a, const Position* b, const float* costs, size_t length) {
+    return plan(true,key,include,exclude,radius,a,b,costs,length);
+}
+
+struct Passage { Position entry, exit; uint32_t id, polygons; };
+
+extern "C" int bs_detour_passage(uint64_t key, int id, Passage* out, size_t capacity) {
+    std::lock_guard<std::mutex> lock(gate);
+    auto slot=lookup(key);
+    if (!slot) return -4;
+    auto it=slot->mesh->routes.find(id);
+    if (it==slot->mesh->routes.end()) return -4;
+    if (!capacity || !out) return -2;
+    const auto& lane=it->second;
+    const auto* a=lane.link ? lane.departure : lane.end;
+    const auto* b=lane.link ? lane.arrival : lane.end;
+    out[0]={{a[0],a[1],a[2]},{b[0],b[1],b[2]},lane.link,uint32_t(lane.leg)};
+    return 1;
+}
+
+extern "C" int bs_detour_ack(uint64_t key, int id, uint32_t link, float tolerance) {
+    std::lock_guard<std::mutex> lock(gate);
+    auto slot=lookup(key);
+    if (!slot) return -4;
+    auto it=slot->mesh->routes.find(id);
+    if (it==slot->mesh->routes.end()) return -4;
+    if (!(tolerance>=0 && tolerance<=65535)) return -1;
+    Lane& lane=it->second;
+    if (!link || lane.link!=link || lane.leg!=1) return 0;
+    float d2=0;
+    for (int i=0;i<3;i++) {
+        float d=lane.departure[i]-lane.pos[i];
+        d2+=d*d;
+    }
+    if (d2>tolerance*tolerance) return 0;
+    Lane staged=lane;
+    staged.count-=2;
+    std::copy_n(lane.path+2,staged.count,staged.path);
+    std::copy_n(lane.arrival,3,staged.pos);
+    if (!nextLeg(*slot->mesh,staged)) return -3;
+    lane=staged;
+    return 1;
+}
 
 extern "C" int bs_detour_follow(uint64_t key, int id, const Position* next, size_t n,
                                Position* out, size_t capacity) {
@@ -455,7 +524,7 @@ extern "C" int bs_detour_follow(uint64_t key, int id, const Position* next, size
     if (n>1 || (n && !next) || (capacity && !out)) return -1;
     auto& lane = it->second;
     dtPolyRef path[1088];
-    int count = lane.count;
+    int count = lane.leg;
     std::copy_n(lane.path,count,path);
     float pos[3];
     std::copy_n(lane.pos,3,pos);
@@ -467,19 +536,22 @@ extern "C" int bs_detour_follow(uint64_t key, int id, const Position* next, size
         auto status = m.query.moveAlongSurface(path[0],pos,dest,&lane.filter,result,visited,&seen,64);
         if (dtStatusFailed(status) || status & DT_STATUS_DETAIL_MASK || !seen) return -3;
         count = dtMergeCorridorStartMoved(path,count,1088,visited,seen);
-        if (count>1024 || path[0]!=visited[seen-1]) return -3;
+        if (count+lane.count-lane.leg>1024 || path[0]!=visited[seen-1]) return -3;
         if (dtStatusFailed(m.query.closestPointOnPoly(path[0],result,pos,nullptr))) return -3;
     }
     int corners=0;
     float xyz[1027*3];
-    auto status=m.query.findStraightPath(pos,lane.end,path,count,xyz,nullptr,nullptr,&corners,1027);
+    auto status=m.query.findStraightPath(pos,lane.link ? lane.departure : lane.end,path,count,xyz,nullptr,nullptr,&corners,1027);
     if (dtStatusFailed(status) || status & DT_STATUS_DETAIL_MASK || !corners) return -3;
     if (size_t(corners)>capacity) return -2;
     for (int i=0;i<corners;++i) out[i]={xyz[3*i],xyz[3*i+1],xyz[3*i+2]};
     if (n) {
         std::copy_n(pos,3,lane.pos);
-        std::copy_n(path,count,lane.path);
-        lane.count=count;
+        const int tail=lane.count-lane.leg;
+        std::copy_n(lane.path+lane.leg,tail,path+count);
+        std::copy_n(path,count+tail,lane.path);
+        lane.count=count+tail;
+        lane.leg=count;
     }
     return corners;
 }
