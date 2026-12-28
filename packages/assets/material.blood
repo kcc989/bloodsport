@@ -1,0 +1,86 @@
+namespace assets
+
+/// Optional companion to a trusted skin manifest. Opaque core factors,
+/// original UV0 provenance and optional repeat-addressed sRGB base image.
+@derive(std.Json)
+pub struct SkinMaterial {
+    pub schema:u32
+    pub dependency_sha256:str
+    pub mesh_sha256:str
+    pub material:Option<u64>
+    pub has_uv0:bool
+    pub base:Vec<f32>
+    pub metallic:f32
+    pub roughness:f32
+    pub emissive:Vec<f32>
+    pub double_sided:bool
+    pub image_format:str
+    pub image_bytes:u64
+    pub image_sha256:str
+}
+
+pub struct CookedMaterial { pub info:SkinMaterial, pub image:Vec<u8> }
+
+priv fn surface_error(detail:str) -> bloodshot.Error {
+    bloodshot.Error {kind:.Verify,detail:detail.clone()}
+}
+
+/// Use the same source and selection as cook_skin. No file access or decoding.
+pub fn cook_skin_material(source:[u8],m:SkinManifest,budget:u64) -> CookedMaterial fails { bloodshot.Error } {
+    let key=bloodshot.SkinSelection {node:m.node,part:m.part,clip:m.clip}
+    if !current_skin(m,source,key) { fail surface_error("skin material: stale source") }
+    let file=prepare_glb(source,budget)?
+    let part=file.material(m.node,m.part)?
+    let uv=file.skin_uv0(part.mesh,m.part)?
+    let f=file.core_factors(part.mesh,m.part)?
+    if f.alpha!=.Opaque { fail surface_error("skin material: only OPAQUE supported") }
+    if part.external is .Some(_) { fail surface_error("skin material: embedded images only") }
+    let image:Vec<u8> = []
+    let format="none"
+    if part.image is .Some(range) {
+        let t=part.base_uv
+        if !(range.wrap_u is .Repeat && range.wrap_v is .Repeat) ||
+            t.u[0]!=1.0 || t.u[1]!=0.0 || t.u[2]!=0.0 || t.v[0]!=0.0 || t.v[1]!=1.0 || t.v[2]!=0.0 {
+            fail surface_error("skin material: requires repeat and identity UV0")
+        }
+        image=file.image_bytes(range)?
+        format=if range.png { "png" } else { "jpeg" }
+    }
+    let info=SkinMaterial {schema:1,dependency_sha256:m.dependency_sha256.clone(),mesh_sha256:m.mesh_sha256.clone(),
+        material:part.material,has_uv0:uv,base:[f.base[0],f.base[1],f.base[2],f.base[3]],
+        metallic:f.metallic,roughness:f.roughness,emissive:[f.emissive[0],f.emissive[1],f.emissive[2]],
+        double_sided:f.double_sided,image_format:format,image_bytes:image.len(),image_sha256:digest(image.view_of())}
+    CookedMaterial {info:move info,image:move image}
+}
+
+/// Both manifests must come from a trusted catalog. Check their linkage
+/// before requesting an optional image, mesh or animation from transport.
+pub fn read_skin_material(json:[u8],m:SkinManifest) -> SkinMaterial fails { bloodshot.Error } {
+    if json.len>4096 { fail surface_error("skin material: oversized manifest") }
+    let info=try { std.json.decode_bytes<SkinMaterial>(json)? }
+        catch { _=>fail surface_error("skin material: invalid JSON") }
+    if info.schema!=1 || info.dependency_sha256!=m.dependency_sha256 || info.mesh_sha256!=m.mesh_sha256 ||
+        info.base.len()!=4 || info.emissive.len()!=3 || !digest_text(info.image_sha256) {
+        fail surface_error("skin material: invalid schema or selection")
+    }
+    for x in [info.base[0],info.base[1],info.base[2],info.base[3],info.metallic,info.roughness,
+        info.emissive[0],info.emissive[1],info.emissive[2]] {
+        if !(x>=0.0 && x<=1.0) { fail surface_error("skin material: invalid factor") }
+    }
+    if info.image_format=="none" {
+        if info.image_bytes!=0 || info.image_sha256!=digest(b"") { fail surface_error("skin material: unexpected image") }
+    } else if !info.has_uv0 || info.image_bytes==0 || !(info.image_format=="png" || info.image_format=="jpeg") {
+        fail surface_error("skin material: invalid image descriptor")
+    }
+    move info
+}
+
+pub fn verify_skin_image(info:SkinMaterial,encoded:[u8]) -> bool {
+    info.image_bytes==encoded.len && digest(encoded)==info.image_sha256
+}
+
+/// Load only the bind mesh. A caller may request the clip later.
+pub fn load_manifest_mesh(m:SkinManifest,mesh:[u8]) -> bloodshot.Mesh3D fails { bloodshot.Error } {
+    if mesh.len!=m.mesh_bytes || digest(mesh)!=m.mesh_sha256 { fail surface_error("skin: mesh artifact mismatch") }
+    load_mesh(mesh)?
+}

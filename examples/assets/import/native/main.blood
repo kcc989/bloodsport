@@ -1,0 +1,41 @@
+namespace importer
+
+@derive(std.Json)
+priv struct Request { node:u64,part:u64,clip:Option<u64> }
+
+priv fn export_files() needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,bloodshot.Error} {
+    let glb=std.sys.Fs.read("source.glb")?
+    let request=std.sys.Fs.read("request.json")?
+    let key=try { std.json.decode_bytes<Request>(request.view_of())? }
+        catch { _=>fail bloodshot.Error {kind:.Verify,detail:"invalid request"} }
+    let pick=bloodshot.SkinSelection {node:key.node,part:key.part,clip:key.clip}
+    let pair=assets.cook_skin(glb.view_of(),pick)?
+    let m=assets.skin_manifest(glb.view_of(),pick,pair)
+    let surface=assets.cook_skin_material(glb.view_of(),m,8388608)?
+    let a=std.bytes.Bytes.new()
+    let b=std.bytes.Bytes.new()
+    a.push_str(std.json.encode(m))
+    b.push_str(std.json.encode(surface.info))
+    let result=[0.0f32;6]
+    assert reader.run(a.view_of(),b.view_of(),pair.mesh.view_of(),b"",b"",0.0,mut result)==1
+    for seconds in [0.0f32,0.37,0.8] {
+        assert reader.run(a.view_of(),b.view_of(),pair.mesh.view_of(),pair.clip.view_of(),
+            surface.image.view_of(),seconds,mut result)==2
+        std.sys.Stdio.write_out("[${result[0]},${result[1]},${result[2]},${result[3]},${result[4]},${result[5]}]\n")?
+    }
+    std.sys.Fs.write_atomic("mesh.bmas",pair.mesh.view_of())?
+    std.sys.Fs.write_atomic("clip.bmas",pair.clip.view_of())?
+    if surface.image.len()!=0 { std.sys.Fs.write_atomic("base.image",surface.image.view_of())? }
+    std.sys.Fs.write_atomic("material.json",b.view_of())?
+    std.sys.Fs.write_atomic("manifest.json",a.view_of())?
+}
+
+pub fn main() needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,bloodshot.Error} {
+    try { export_files()? } catch {
+        bloodshot.Error {kind,detail} => {
+            std.sys.Stdio.write_out("Import rejected: $detail\n")?
+            fail bloodshot.Error {kind,detail}
+        }
+        std.sys.IoError {..} => fail bloodshot.Error {kind:.Io,detail:"file access failed"}
+    }
+}
