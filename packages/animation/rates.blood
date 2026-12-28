@@ -1,0 +1,104 @@
+namespace animation
+
+/// Immutable, shared visual palette samples. Excludes world placement, clocks,
+/// root motion, events and morph channels. The final sample includes duration.
+pub struct PaletteSamples {
+    priv samples:Vec<bloodshot.Transform3D>
+    priv duration:f32
+    priv intervals:u64
+    priv width:u64
+}
+
+/// Build once per clip. max_entries bounds the total transform count.
+/// Affine interpolation cannot preserve step changes. Keep those clips exact.
+pub fn bake_palettes(skin:bloodshot.SkinAsset, duration:f32, intervals:u64,
+    max_entries:u64, mut world:[bloodshot.Transform3D]) -> PaletteSamples fails { SkinError } {
+    if !(duration > 0.0 && std.f32.is_finite(duration)) || intervals == 0 || intervals > 16777216 {
+        fail SkinError.Time
+    }
+    let width = skin.joints.len()
+    if width == 0 || intervals+1 > max_entries/width || world.len < skin.nodes.len() {
+        fail SkinError.Output
+    }
+    for track in skin.tracks.view_of() { if track.step { fail SkinError.Track } }
+    let total = (intervals+1)*width
+    let samples = Vec.with_capacity<bloodshot.Transform3D>(total)
+    for i in 0..total { samples.push(bloodshot.Transform3D {}) }
+    for i in 0..(intervals+1) {
+        let seconds = duration*(i.to_f32()/intervals.to_f32())
+        sample_skin(skin,seconds,mut world,mut samples.items.slice_mut(i*width,(i+1)*width))?
+    }
+    PaletteSamples { samples:move samples,duration,intervals,width }
+}
+
+/// Sample at an explicit clip-local time. stride selects every Nth row
+/// and must divide the interval count. Interpolated matrices may shear
+/// or collapse during large rotations. Use sample_skin for exact motion.
+@budget(max_heap_allocs: 0)
+pub fn palette_at(table:PaletteSamples, seconds:f32, stride:u64,
+    mut out:[bloodshot.Transform3D]) fails { SkinError } {
+    if !(seconds >= 0.0 && seconds <= table.duration) || stride == 0 ||
+        stride > table.intervals || table.intervals%stride != 0 { fail SkinError.Time }
+    let n = table.width
+    if out.len < n { fail SkinError.Output }
+    let steps = table.intervals/stride
+    let phase = (seconds/table.duration)*steps.to_f32()
+    let row = phase.to_u64()
+    let start = row*stride*n
+    let t = phase-row.to_f32()
+    if t == 0.0 || row == steps {
+        for j in 0..n { out[j] = table.samples[start+j] }
+        return
+    }
+    for j in 0..n {
+        let a = table.samples[start+j]
+        let b = table.samples[start+stride*n+j]
+        let m = bloodshot.Transform3D {
+            x:a.x.lerp(b.x,t),y:a.y.lerp(b.y,t),z:a.z.lerp(b.z,t),origin:a.origin.lerp(b.origin,t)
+        }
+        if !valid(m) { fail SkinError.Geometry }
+        out[j] = m
+    }
+}
+
+test "caller selects exact boundaries and coarser interpolation on the same table" {
+    let first = bloodshot.Transform3D {}
+    let middle = bloodshot.Transform3D.at(bloodshot.v3(4.0,0.0,0.0))
+    let table = PaletteSamples { samples:[first,middle,first],duration:1.0,intervals:2,width:1 }
+    let out = [first]
+    palette_at(table,0.25,1,mut out)?
+    assert out[0].origin.x == 2.0
+    palette_at(table,0.5,1,mut out)?
+    assert out[0].origin.x == 4.0
+    palette_at(table,0.5,2,mut out)?
+    assert out[0].origin.x == 0.0
+    palette_at(table,1.0,2,mut out)?
+    assert out[0].origin.x == 0.0
+    for stride in [0u64,3] {
+        let bad = try { palette_at(table,0.5,stride,mut out)?; false } catch { SkinError.Time => true,_ => false }
+        assert bad
+    }
+    let invalid = try { palette_at(table,std.f32.from_bits(0x7fc00000),1,mut out)?; false }
+        catch { SkinError.Time => true,_ => false }
+    assert invalid
+}
+
+test "baking respects caller capacity and declines discontinuous tracks" {
+    let skin = bloodshot.SkinAsset {
+        nodes:[bloodshot.SkinNode { local:bloodshot.Transform3D {} }],order:[0u64]
+        joints:[bloodshot.SkinJoint { node:0 }],mesh:bloodshot.Mesh3D {}
+        tangents:[],influences:[],tracks:[]
+    }
+    let world = [bloodshot.Transform3D {}]
+    let small = try { let _ = bake_palettes(skin,1.0,2,2,mut world)?; false }
+        catch { SkinError.Output => true,_ => false }
+    assert small
+    let table = bake_palettes(skin,1.0,2,3,mut world)?
+    let out = [bloodshot.Transform3D {}]
+    palette_at(table,1.0,2,mut out)?
+    assert out[0].x.x == 1.0
+    skin.tracks.push(bloodshot.SkinTrack { node:0,rotation:false,scale:false,step:true,keys:[] })
+    let step = try { let _ = bake_palettes(skin,1.0,2,3,mut world)?; false }
+        catch { SkinError.Track => true,_ => false }
+    assert step
+}
