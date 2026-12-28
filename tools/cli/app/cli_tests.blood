@@ -131,7 +131,8 @@ test "Python keeps the forms that did not move" {
             "diagnose /traced /hosts --select s --inputs i --output o",
             "audit --project /traced --output o --seed 1 --seed 2", "audit --project /traced --output o --backend web",
             "reduce --bundle f --adapter a --output o", "schema inputs --project /web", "sample --adapter a --backend b --inputs i --output o",
-            "compare a b --edge-tolerance 5", "capture --renderer r --inputs i --output o", "record --adapter a --suite s --output o", "capture --backend b --output o", "capture --output o",
+            "compare a b --edge-tolerance 5", "capture --renderer r --inputs i --output o", "record --adapter a --suite s --output o",
+            "export-session --session s --output o", "manifolds a b --graph g --output o", "capture --backend b --output o", "capture --output o",
             "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /new.json --object o", "replay /tuned.json --allow-tuning", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
@@ -717,4 +718,43 @@ test "a damaged picture is refused before it is recorded" {
         check_png(bytes)?
         ""
     } catch { why => why.message.clone() }) == "damaged PNG picture"
+}
+
+priv fn contact(x: f64) -> std.json.Value {
+    facts([(field.clone(), std.json.Value.from_f64(if field == "x" { x } else { 0.0 })) for field in point_fields()])
+}
+
+priv fn contact_tick(groups: Vec<Vec<f64>>) -> std.json.Value {
+    let total: u64 = 0
+    for group in groups { total += group.len() }
+    let patches = array([array([contact(x) for x in group]) for group in groups])
+    facts([("tick", count(0)), ("streams", array([
+        facts([("stream", word("contact.manifolds")), ("value", patches)]), facts([("stream", word("contact.count")), ("value", count(total))]),
+    ]))])
+}
+
+test "contacts agree in any order, and each point has its own partner" {
+    let left = contact_groups(contact_tick([[1.0, 2.0], [5.0]]))?
+    let moved = contact_groups(contact_tick([[5.0], [2.0, 1.0]]))?
+    assert contacts_equal(left, moved) && contacts_agree(left, moved, 0.0)
+    // The nearest partner of 1.0 is 1.4, but then 2.0 has none.
+    let near_by = contact_groups(contact_tick([[1.4, 0.4], [5.0]]))?
+    assert !contacts_agree(left, near_by, 0.0) && contacts_agree(left, near_by, 0.7)
+    let far = contact_groups(contact_tick([[1.4, 1.4], [6.0]]))?
+    assert !contacts_agree(left, far, 0.7)
+    let refused = try { "${contact_groups(contact_tick([[1.0], []]))?.len()}" } catch { why => why.message.clone() }
+    assert refused == "invalid contact cardinality or frame"
+}
+
+test "an export has no hidden colors and no unnamed actions" {
+    let pixels: Vec<u8> = [9, 8, 7, 0, 9, 8, 7, 1]
+    clear_hidden(mut pixels)
+    assert pixels == [0, 0, 0, 0, 9, 8, 7, 1]
+    let suite = parse(r#"{"name":"a","trace_schema":{},"record_actions":{"go":[]}}"#)?
+    check_inputs(parse(r#"{"example":"a","trace_schema":{},"inputs":["go","go"]}"#)?, suite)?
+    let refused = try {
+        check_inputs(parse(r#"{"example":"a","trace_schema":{},"inputs":["go","secret"]}"#)?, suite)?
+        ""
+    } catch { why => why.message.clone() }
+    assert refused == "session does not match named actions in selected suite"
 }

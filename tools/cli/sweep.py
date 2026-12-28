@@ -13,7 +13,7 @@ import lifecycle
 from parity import sha
 import public_objects
 import scenarios
-from session_export import read, visible_pixels, sha as file_sha
+from film import read, visible_pixels, sha as file_sha
 
 FORMAT = "bloodsport.sweep.1"
 CLI = Path(__file__).with_name("bloodsport")

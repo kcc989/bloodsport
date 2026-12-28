@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 
 from adapters import canonical
 from parity import sha
-from session_export import read
+from film import read
 import sweep_pixels
 import sweep_reduce
 

@@ -7,7 +7,7 @@ from PIL import Image, ImageOps
 from adapters import canonical
 from parity import sha as digest
 import film
-from session_export import sha, visible_pixels
+from film import sha, visible_pixels
 import visual
 
 

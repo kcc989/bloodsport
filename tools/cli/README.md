@@ -41,7 +41,7 @@ with its linker:
 | `record` | Sessions and sequences | `--sweep` with its options |
 | `reduce` | `--bundle` | `--sweeps` with its options |
 | `replay`, `fuzz`, `session`, `play` | All | None |
-| `diff`, `summarize`, `scenario`, `sample`, `schema`, `capture` | All | None |
+| `diff`, `summarize`, `scenario`, `sample`, `schema`, `capture`, `export-session`, `manifolds` | All | None |
 | `inspect` | Saved traces | Recorder directories |
 
 All other commands are in [`commands.py`](commands.py). Both programs use the

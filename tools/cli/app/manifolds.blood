@@ -1,0 +1,290 @@
+/// `bloodsport manifolds`: compare the solver contacts of two recordings with the same inputs. The
+/// order of groups and points has no meaning, and points have no lasting identity.
+namespace bs_cli
+
+priv struct ManifoldOptions { baseline: str, candidate: str, graph: str, output: str, tolerance: f64, pose_tolerance: Option<f64> }
+
+/// Coordinates are 32-bit in the solver.
+priv const LARGEST_COORDINATE: f64 = 3.41e38
+priv const MAX_CONTACTS: u64 = 64
+
+/// One contact point, with its numbers in the order of `point_fields`.
+priv struct ContactPoint { numbers: Vec<f64>, saved: std.json.Value }
+
+/// The contacts and the pose of one tick.
+priv struct Contacts {
+    frame: u64,
+    groups: Vec<Vec<ContactPoint>>,
+    /// Empty when the pose is not compared.
+    pose: Vec<(str, std.json.Value)>,
+}
+
+priv struct ContactRecording {
+    /// What must be the same in both recordings.
+    identity: std.json.Value,
+    source: std.json.Value,
+    inputs: std.json.Value,
+    ticks: Vec<Contacts>,
+}
+
+priv fn point_fields() -> Vec<str> { ["x", "y", "z", "nx", "ny", "nz", "separation", "friction", "restitution"] }
+
+/// The number in `value`, if the solver can have it.
+priv fn coordinate(value: std.json.Value) -> Option<f64> {
+    if !value.is_number() { return .None }
+    let .Some(number) = value.as_f64() else { return .None }
+    if number >= 0.0 - LARGEST_COORDINATE && number <= LARGEST_COORDINATE { .Some(number) } else { .None }
+}
+
+/// The one value of `stream` in a tick.
+priv fn single_value(tick: std.json.Value, stream: str) -> std.json.Value fails { Problem } {
+    let values = values_of(tick, stream)?
+    if values.len() != 1 { fail problem("expected one $stream at input ${whole(tick, "tick") ?? 0}") }
+    list_of(values)?[0].clone()
+}
+
+priv fn order_of_numbers(a: Vec<f64>, b: Vec<f64>) -> std.Ordering {
+    for i in 0..std.num.min(a.len(), b.len()) {
+        if a[i] < b[i] { return .Less }
+        if a[i] > b[i] { return .Greater }
+    }
+    a.len().cmp(b.len())
+}
+
+priv fn order_of_groups(a: Vec<ContactPoint>, b: Vec<ContactPoint>) -> std.Ordering {
+    for i in 0..std.num.min(a.len(), b.len()) {
+        let order = order_of_numbers(a[i].numbers, b[i].numbers)
+        if !(order is .Equal) { return order }
+    }
+    a.len().cmp(b.len())
+}
+
+/// The contact groups of a tick in a fixed order.
+priv fn contact_groups(tick: std.json.Value) -> Vec<Vec<ContactPoint>> fails { Problem } {
+    let wrong = "invalid contact cardinality or frame"
+    let patches = single_value(tick, "contact.manifolds")?
+    let total = single_value(tick, "contact.count")?.as_u64() ?? MAX_CONTACTS + 1
+    let .List { items: listed } = patches else { fail problem(wrong) }
+    let out: Vec<Vec<ContactPoint>> = []
+    let found: u64 = 0
+    for i in 0..listed.len() {
+        let .List { items: points } = listed[i] else { fail problem(wrong) }
+        if points.len() == 0 { fail problem(wrong) }
+        found += points.len()
+        let group: Vec<ContactPoint> = []
+        for k in 0..points.len() {
+            let numbers: Vec<f64> = []
+            for field in point_fields() {
+                let number: Option<f64> = if points[k].get_view(field) is .Some(value) { coordinate(value) } else { .None }
+                if number is .Some(value) { numbers.push(value) }
+            }
+            if points[k].len() != 9 || numbers.len() != 9 { fail problem("invalid contact point") }
+            group.push(ContactPoint { numbers, saved: points[k].clone() })
+        }
+        group.sort_by { a, b => order_of_numbers(a.numbers, b.numbers) }
+        out.push(group)
+    }
+    if total > MAX_CONTACTS || found != total { fail problem(wrong) }
+    out.sort_by { a, b => order_of_groups(a, b) }
+    out
+}
+
+priv fn read_contacts(path: str, graph: str, with_pose: bool) -> ContactRecording needs { std.sys.Fs } fails { Problem } {
+    let place = resolve(path)?
+    let trace = read_json(place)?
+    let rows = saved_ticks(trace)?
+    let origin = member(trace, "provenance")?
+    let scene = text(member(origin, "sha256")?, graph)
+    if text(trace, "format") != TRACE_FORMAT || !is_digest(scene) || rows.len() > MAX_FRAMES {
+        fail problem("expected a graph digest and 1..$MAX_FRAMES play observations")
+    }
+    let ticks: Vec<Contacts> = []
+    for i in 0..rows.len() {
+        let .Some(frame) = single_value(rows[i], "sim.frame")?.as_u64() else { fail problem("invalid contact cardinality or frame") }
+        let pose: Vec<(str, std.json.Value)> = []
+        if with_pose {
+            for axis in ["x", "y", "z", "qx", "qy", "qz", "qw"] {
+                let stream = "pose.$axis"
+                let value = single_value(rows[i], stream)?
+                if coordinate(value).is_none() { fail problem("expected one finite $stream at input $i") }
+                pose.push((stream, value))
+            }
+        }
+        ticks.push(Contacts { frame, groups: contact_groups(rows[i])?, pose })
+    }
+    let inputs = member(trace, "inputs")?.to_owned()
+    ContactRecording {
+        identity: facts([
+            ("graph", word(scene)), ("example", member(trace, "example")?.to_owned()),
+            ("schema", member(member(trace, "trace_schema")?, "id")?.to_owned()), ("inputs", inputs.clone()),
+        ]),
+        source: facts([
+            ("trace_sha256", word(file_digest(place)?)), ("adapter_sha256", member(trace, "adapter_sha256")?.to_owned()),
+            ("provenance", origin.to_owned()),
+        ]),
+        inputs, ticks,
+    }
+}
+
+/// Whether each row of `edges` can get its own column. A greedy choice of the nearest match can miss a solution.
+priv fn all_paired(edges: Vec<Vec<u64>>) -> bool {
+    let owners: Map<u64, u64> = Map.new()
+    for i in 0..edges.len() {
+        let seen: Set<u64> = Set.new()
+        if !pair_row(edges, i, mut owners, mut seen) { return false }
+    }
+    true
+}
+
+priv fn pair_row(edges: Vec<Vec<u64>>, row: u64, mut owners: Map<u64, u64>, mut seen: Set<u64>) -> bool {
+    for column in edges[row] {
+        if seen.contains(column) { continue }
+        seen.insert(column)
+        let owner = owners.get(column) ?? edges.len()
+        if owner < edges.len() && !pair_row(edges, owner, mut owners, mut seen) { continue }
+        owners.insert(column, row)
+        return true
+    }
+    false
+}
+
+priv fn near(a: ContactPoint, b: ContactPoint, tolerance: f64) -> bool {
+    for i in 0..a.numbers.len() {
+        let delta = a.numbers[i] - b.numbers[i]
+        if delta > tolerance || delta < 0.0 - tolerance { return false }
+    }
+    true
+}
+
+priv fn groups_agree(left: Vec<ContactPoint>, right: Vec<ContactPoint>, tolerance: f64) -> bool {
+    if left.len() != right.len() { return false }
+    let edges: Vec<Vec<u64>> = []
+    for a in left {
+        let row: Vec<u64> = []
+        for j in 0..right.len() { if near(a, right[j], tolerance) { row.push(j) } }
+        edges.push(row)
+    }
+    all_paired(edges)
+}
+
+/// Whether the groups of two ticks are the same. Both sides are in the fixed order.
+priv fn contacts_equal(left: Vec<Vec<ContactPoint>>, right: Vec<Vec<ContactPoint>>) -> bool {
+    if left.len() != right.len() { return false }
+    for i in 0..left.len() { if !(order_of_groups(left[i], right[i]) is .Equal) { return false } }
+    true
+}
+
+/// Whether the groups pair up with all points within `tolerance`.
+priv fn contacts_agree(left: Vec<Vec<ContactPoint>>, right: Vec<Vec<ContactPoint>>, tolerance: f64) -> bool {
+    if contacts_equal(left, right) { return true }
+    if tolerance == 0.0 || left.len() != right.len() { return false }
+    let edges: Vec<Vec<u64>> = []
+    for a in left {
+        let row: Vec<u64> = []
+        for j in 0..right.len() { if groups_agree(a, right[j], tolerance) { row.push(j) } }
+        edges.push(row)
+    }
+    all_paired(edges)
+}
+
+priv fn saved_groups(groups: Vec<Vec<ContactPoint>>) -> std.json.Value {
+    array([array([point.saved.clone() for point in group]) for group in groups])
+}
+
+/// The pose components that differ, each with its distance.
+priv fn pose_errors(left: Vec<(str, std.json.Value)>, right: Vec<(str, std.json.Value)>) -> Vec<(str, std.json.Value, f64)> {
+    let out: Vec<(str, std.json.Value, f64)> = []
+    for i in 0..left.len() {
+        let (stream, expected) = left[i]
+        let actual = right[i].1
+        let delta = (expected.as_f64() ?? 0.0) - (actual.as_f64() ?? 0.0)
+        if delta == 0.0 { continue }
+        let distance = if delta < 0.0 { 0.0 - delta } else { delta }
+        let shown = if is_integer(expected) && is_integer(actual) { count(distance.to_u64()) } else { std.json.Value.from_f64(distance) }
+        out.push((stream.clone(), facts([
+            ("expected", expected.clone()), ("actual", actual.clone()), ("absolute_error", shown),
+        ]), distance))
+    }
+    out
+}
+
+/// Compares two recordings, saves a report and a page, and prints a summary.
+priv fn compare_manifolds(options: ManifoldOptions) needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    let with_pose = options.pose_tolerance.is_some()
+    let left = read_contacts(options.baseline, options.graph, with_pose)?
+    let right = read_contacts(options.candidate, options.graph, with_pose)?
+    if !same(left.identity, right.identity) { fail problem("graph, application, schema or input mismatch") }
+    if exists(options.output)? { fail problem("choose a new folder for the comparison") }
+    let limit = options.pose_tolerance ?? 0.0
+    let inputs = list_of(left.inputs)?
+    let rows: Vec<std.json.Value> = []
+    let articles: Vec<str> = []
+    let first: Option<u64> = .None
+    let all_exact = true
+    for i in 0..left.ticks.len() {
+        let old = left.ticks[i]
+        let new = right.ticks[i]
+        let errors = pose_errors(old.pose, new.pose)
+        let equal = contacts_equal(old.groups, new.groups)
+        let exact = old.frame == new.frame && equal && errors.is_empty()
+        let accepted = old.frame == new.frame && contacts_agree(old.groups, new.groups, options.tolerance)
+        for (_, _, distance) in errors { if distance > limit { accepted = false } }
+        all_exact = all_exact && exact
+        if !accepted && first is .None { first = .Some(i) }
+        let points: u64 = 0
+        for group in old.groups { points += group.len() }
+        let row: Vec<(str, std.json.Value)> = [
+            ("tick", count(i)), ("frame", count(old.frame)), ("candidate_frame", count(new.frame)), ("accepted", .Bool { value: accepted }),
+            ("exact", .Bool { value: exact }), ("points", count(points)), ("groups", count(old.groups.len())), ("command", inputs[i].clone()),
+        ]
+        let label = if exact { "Exact" } else if accepted { "Within tolerance" } else { "Mismatch" }
+        articles.push("<article id=\"t$i\"><h2 class=\"${if accepted { "pass" } else { "fail" }}\">Input $i · $label</h2>")
+        articles.push("<p>Frame ${old.frame} / ${new.frame} · $points reference points</p><code>${escaped(canonical(inputs[i]))}</code>")
+        if !errors.is_empty() {
+            let pose = facts([(stream.clone(), found.clone()) for (stream, found, _) in errors])
+            articles.push(listing(pose)?)
+            row.push(("pose", pose))
+        }
+        if !equal {
+            for (key, heading, groups) in [("expected", "Expected", old.groups.clone()), ("actual", "Observed", new.groups.clone())] {
+                let saved = saved_groups(groups)
+                articles.push("<h3>$heading</h3>${listing(saved)?}")
+                row.push((key.clone(), saved))
+            }
+        }
+        articles.push("</article>")
+        rows.push(facts(row))
+    }
+    let failure: std.json.Value = if first is .Some(tick) { count(tick) } else { .Null }
+    let pose_limit: std.json.Value = if options.pose_tolerance is .Some(value) { std.json.Value.from_f64(value) } else { .Null }
+    let tolerance = std.json.Value.from_f64(options.tolerance)
+    let page: Vec<str> = [PAGE_HEAD.clone(), "<h1>Contact comparison</h1>"]
+    if first is .Some(tick) { page.push("<a class=\"fail\" href=\"#t$tick\">First failure at input $tick</a>") }
+    page.push("<p>Absolute tolerance ${canonical(tolerance)}</p>")
+    if with_pose { page.push("<p>Absolute tolerance per pose component ${canonical(pose_limit)}</p>") }
+    page.append_move(move articles)
+    let report = facts([
+        ("graph", word(options.graph)), ("baseline", left.source.clone()), ("candidate", right.source.clone()), ("atol", tolerance),
+        ("pose_atol", pose_limit), ("first_failure", failure.clone()), ("exact", .Bool { value: all_exact }), ("ticks", array(rows)),
+    ])
+    let target = settled(options.output)?
+    let scratch = open_stage(target)?
+    defer scratch.close_quiet()
+    let folder = "${scratch.path()}/comparison"
+    save_new_in(folder, "timeline.html", std.text.join(page, "\n"))?
+    save_new_in(folder, "comparison.json", "${canonical(report)}\n")?
+    publish(folder, target)?
+    say(facts([("ticks", count(left.ticks.len())), ("exact", .Bool { value: all_exact }), ("first_failure", failure)]).encode())?
+    if first.is_some() { fail negative() }
+}
+
+/// A value on more than one line of a page.
+priv fn listing(value: std.json.Value) -> str fails { Problem } { "<pre>${escaped(pretty(value)?.trim())}</pre>" }
+
+/// A tolerance of the command line.
+priv fn parse_tolerance(content: str) -> f64 fails { Problem } {
+    let wrong = "expected a finite nonnegative tolerance"
+    let value = try { std.num.parse_f64(content)? } catch { std.Malformed { .. } => fail problem(wrong) }
+    if !value.is_finite() || value < 0.0 { fail problem(wrong) }
+    value
+}

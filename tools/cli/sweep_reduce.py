@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import audit
 from adapters import canonical
 from parity import sha
-from session_export import read, sha as file_sha
+from film import read, sha as file_sha
 import sweep
 import sweep_compare
 

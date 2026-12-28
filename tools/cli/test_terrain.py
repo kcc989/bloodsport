@@ -12,12 +12,6 @@ BUILD = CLI.parents[2] / "target/terrain-probe"
 
 
 class Terrain(unittest.TestCase):
-    def test_overlap(self):
-        from manifolds import matches
-        # First item can use either candidate but second must use the first.
-        self.assertTrue(matches([0, 1], [0, -1], lambda a, b: abs(a - b) <= 1))
-        self.assertFalse(matches([1, 1], [1, 5], lambda a, b: abs(a - b) <= 1))
-
     def test_measurements(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
