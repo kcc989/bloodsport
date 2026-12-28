@@ -217,6 +217,7 @@ def main():
     run.add_argument("--live", metavar="STREAM", help="emit selected observations immediately as JSON lines")
     replay = subs.add_parser("replay")
     replay.add_argument("trace", type=Path)
+    replay.add_argument("--allow-tuning", action="store_true", help="replay recorded preset actions")
     for command in (describe, replay):
         command.add_argument("--project", type=Path)
     replay.add_argument("--from-tick", type=int, default=0, help="first tick to execute")
@@ -230,6 +231,7 @@ def main():
     inspect.add_argument("trace", type=Path)
     mode = inspect.add_mutually_exclusive_group(required=True)
     mode.add_argument("--stream")
+    mode.add_argument("--object", help="project one registered public object at each selected tick")
     mode.add_argument("--schema", action="store_true")
     mode.add_argument("--list", action="store_true")
     mode.add_argument("--timeline", action="store_true", help="one compact record per action")
@@ -308,6 +310,7 @@ def main():
     record_cmd.add_argument("--pipeline", type=int, choices=(2,3,4), help="bounded in-flight player requests")
     record_cmd.add_argument("--offline", action="store_true", help="run a fixed sequence without pacing")
     record_cmd.add_argument("--inputs", type=Path, help="JSON array of registered action names")
+    record_cmd.add_argument("--allow-tuning", action="store_true", help="allow registered interactive presets")
     record_cmd.add_argument("--name", default="session")
     reduce = subs.add_parser("reduce", help="reduce an exactly reproducible native assertion failure")
     reduce.add_argument("--bundle", type=Path, required=True)
@@ -406,7 +409,7 @@ def dispatch(args, parser):
                                                 line_bytes=lifecycle.LINE),
                               project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
                               play_profile="bloodsport.play-profile.1",
-                              record_protocol="bloodsport.record.1", sequence_protocol="bloodsport.sequence.1",
+                              record_protocol="bloodsport.record.1", public_objects=dict(limit=16, fields=16, presets=32), sequence_protocol="bloodsport.sequence.1",
                               pipeline_players=sorted(pipelined), session_export="bloodsport.session-export.1",
                               record_players=sorted(registrations), record_suites=registrations,
                               players=sorted(path.name for path in
@@ -531,6 +534,13 @@ def dispatch(args, parser):
                 print(json.dumps(ticks[args.snapshot]["snapshot"]))
                 return
             lo, hi = map(int, args.ticks.split(":"))
+            if args.object is not None:
+                import public_objects
+                if legacy or not 0 <= lo <= hi or lo >= len(ticks) or min(hi+1, len(ticks))-lo > 64:
+                    raise ValueError("select 1..64 recorded v2 ticks")
+                for index in range(lo, min(hi+1, len(ticks))):
+                    print(adapters.canonical(public_objects.snapshot(trace, args.object, index)))
+                return
             if args.timeline or args.breakpoint is not None:
                 for row in recordings.timeline(trace, lo, hi, args.breakpoint):
                     if args.select:
@@ -555,6 +565,11 @@ def dispatch(args, parser):
             scenarios.validate_count(config, trace["inputs"])
             if adapters.canonical(trace.get("indexed_frame")) != adapters.canonical(config.get("indexed_frame")):
                 raise ValueError("indexed_frame differs from project registration")
+        if "object_schema_sha256" in trace or schema and schema.get("presets"):
+            import public_objects
+            _, presets = public_objects.verify(trace)
+            if not args.allow_tuning and any(name in presets for name in trace["inputs"]):
+                raise ValueError("recorded presets require --allow-tuning")
         start = args.from_tick
         if not 0 <= start < len(ticks) or (legacy and start):
             raise ValueError("no resume checkpoint for requested tick")

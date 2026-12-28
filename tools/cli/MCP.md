@@ -99,3 +99,23 @@ Call `observations` for each alias with `stream="radius"`, `start=2`,
 `count=1` to read the third per-input sample. Use the CLI report for
 tolerance-aware verdicts. The MCP hash comparison sees all observation
 hashes and has no tolerance policy. No project or input execution is exposed.
+
+## Share a public object
+
+After the [independent app exercise](object_example/README.md), add these
+arguments to the local server. Use an absolute path to a completed recording.
+
+```text
+--session lab=/path/to/native
+--stream lab=shape.radius
+--stream lab=shape.scale
+--object lab=shape
+```
+
+The server adds the read-only `public_snapshot` tool only when an object
+is selected. Every member stream must also be selected at startup.
+`capabilities` lists enabled names under `sessions.lab.objects`.
+Call `public_snapshot` with `{"session":"lab","name":"shape","tick":1}`
+to retrieve the projected fields, tick, schema digest, checkpoint hashes
+and decoded frame digest. A PNG preview needs separate permission.
+No raw replay snapshot, tuning operation or live channel is exposed.

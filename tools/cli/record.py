@@ -11,6 +11,7 @@ import time
 import adapters
 import scenarios
 import recordings
+import public_objects
 import timeline
 
 
@@ -87,7 +88,11 @@ def capture(proc, app, schema, actions, folder, condition, sequence, args):
         raise ValueError("invalid player handshake")
     inputs, expected = [], []
     trace = last = None
-    send(event="ready", protocol="bloodsport.record.1", actions=list(actions), limit=64, schema=schema["id"])
+    objects, presets = public_objects.registration(schema, actions)
+    options = dict(objects=objects, presets=presets if args.allow_tuning else {}) if objects else {}
+    send(event="ready", protocol="bloodsport.record.1", actions=[a for a in actions if a not in presets],
+         limit=64, schema=schema["id"], **options)
+    queries = 0
     if sequence:
         from PIL import Image
         Image.init()
@@ -106,6 +111,25 @@ def capture(proc, app, schema, actions, folder, condition, sequence, args):
         request = json.loads(line)
         if request == {"op": "finish"}:
             break
+        if type(request) is dict and "op" in request:
+            queries += 1
+            if queries > 256:
+                raise ValueError("session command limit exceeded")
+            if request["op"] == "object" and set(request) == {"op", "name", "tick"}:
+                if not trace:
+                    raise ValueError("no recorded tick")
+                view = public_objects.snapshot(trace, request["name"], request["tick"])
+                send(event="object", **view, frame_sha256=frames[folder / f"{request['tick']:04d}.png"])
+                continue
+            if request["op"] == "tune":
+                if (not args.allow_tuning or set(request) != {"op", "preset", "after"}
+                        or type(request["after"]) is not int or not inputs or request["after"] != len(inputs)-1
+                        or request["preset"] not in presets):
+                    raise ValueError("expected enabled registered preset after the latest tick")
+                preset = presets[request["preset"]]
+                request = dict(input=request["preset"], expect=[dict(stream=preset["stream"], values=[preset["value"]])])
+        elif type(request) is dict and request.get("input") in presets:
+            raise ValueError("use an explicit tune operation for presets")
         if request == {"op": "get"}:
             send(event="latest", sample=last)
             continue
@@ -145,6 +169,8 @@ def capture(proc, app, schema, actions, folder, condition, sequence, args):
             requests.append((start-origin, time.monotonic_ns()-origin))
         if i == 0:
             trace = adapters.read_trace(BytesIO(wire + response), app, inputs, 0, None, None, None, schema)
+            if objects:
+                trace["object_schema_sha256"] = public_objects.digest(schema)
         else:
             step = json.loads(response)
             if "provenance" in step:
@@ -161,6 +187,8 @@ def capture(proc, app, schema, actions, folder, condition, sequence, args):
         if condition is not None:
             last["breakpoint"] = recordings.matches(trace, i, condition)
         send(event="sample", sample=last)
+        if action in presets and not checks[-1]["pass"]:
+            break  # Preserve failure evidence without dispatching further actions.
         if last.get("breakpoint"):
             break
     if trace is None:
@@ -182,6 +210,7 @@ def run(args, reserved):
             if type(rule) is not dict or "tick" in rule:
                 raise ValueError("session assigns assertion ticks")
             scenarios.validate_assertion(dict(rule, tick=0), {"inputs": [name]}, schema)
+    public_objects.registration(schema, actions)
     rule = recordings.condition(args.breakpoint, schema)
     sequence = None
     if args.offline and args.require_cadence:
@@ -205,6 +234,8 @@ def run(args, reserved):
                     or any(type(action) is not str or action not in actions for action in pair)):
                 raise ValueError("no registered sequence for this rate")
             sequence = [pair[0]] + [pair[1]] * (args.frames - 1)
+    if sequence and set(sequence).intersection(schema.get("presets", {})):
+        raise ValueError("tuning requires explicit interactive commands")
     binary = args.adapter.resolve(strict=True)
     if args.pipeline and binary.name not in config.get("record_pipeline", []):
         raise ValueError("player does not register pipelined delivery")

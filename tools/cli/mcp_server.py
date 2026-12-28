@@ -17,6 +17,7 @@ import adapters
 import frames
 import film
 import recordings
+import public_objects
 
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False,
                        idempotentHint=True, openWorldHint=False)
@@ -38,7 +39,7 @@ def fingerprint(value):
     return f"{value['hi']:016x}{value['lo']:016x}"
 
 
-def trace_view(path, allowed):
+def trace_view(path, allowed, objects=()):
     if not path.is_file() or path.stat().st_size > 64 * 1024 * 1024:
         raise ValueError("trace must be a regular file up to 64 MiB")
     data = json.loads(path.read_bytes())
@@ -54,7 +55,16 @@ def trace_view(path, allowed):
             streams[row["stream"]].append(item)
     if not all(streams.values()):
         raise ValueError("requested stream was not recorded")
-    return keys, streams
+    views = {}
+    if objects:
+        if not 1 <= len(keys) <= 64:
+            raise ValueError("expected a bounded interactive recording")
+        labels, _ = public_objects.registration(data["trace_schema"])
+        for label in objects:
+            if label not in labels or not set(labels[label]) <= allowed:
+                raise ValueError("object needs explicit stream permissions for all fields")
+            views[label] = [public_objects.snapshot(data, label, i) for i in range(len(keys))]
+    return keys, streams, views
 
 
 def capture_view(directory, pictures):
@@ -86,14 +96,14 @@ def capture_view(directory, pictures):
     return dict(size=size, unique=len(seen), frames=rows), seen
 
 
-def session_view(directory, pictures, allowed):
+def session_view(directory, pictures, allowed, objects=()):
     # Only fixed names. Never resolve links, filenames or paths supplied by a manifest.
     trace = directory / "trace.json"
     checks = directory / "checks.json"
     if (directory.is_symlink() or trace.is_symlink() or checks.is_symlink()
             or not checks.is_file() or checks.stat().st_size > 16 * 1024**2):
         raise ValueError("expected local session files")
-    data = trace_view(trace, allowed)
+    data = trace_view(trace, allowed, objects)
     count = len(data[0])
     manifest = json.loads(checks.read_bytes())
     digests = manifest["screenshots_sha256"]
@@ -139,6 +149,12 @@ def server(args):
     if sessions.keys() & (files.keys() | folders.keys()):
         raise ValueError("session aliases must be unique")
     allowed = {name: set() for name in files.keys() | sessions.keys()}
+    objects = {name: set() for name in sessions}
+    for entry in args.object:
+        alias, sep, label = entry.partition("=")
+        if not sep or not public_objects.name_ok(label):
+            raise ValueError("expected session=object")
+        view(objects, alias).add(label)
     for spec in args.stream:
         name, sep, stream = spec.partition("=")
         if not sep or not stream:
@@ -149,7 +165,7 @@ def server(args):
     traces = {name: trace_view(path, allowed[name]) for name, path in files.items()}
     captures = {name: capture_view(path, name in args.preview) for name, path in folders.items()}
     for name, folder in sessions.items():
-        traces[name], captures[name] = session_view(folder, name in args.preview, allowed[name])
+        traces[name], captures[name] = session_view(folder, name in args.preview, allowed[name], objects[name])
     mcp = FastMCP("bloodsport-recordings", log_level="WARNING")
 
     @mcp.tool(annotations=READ)
@@ -157,7 +173,7 @@ def server(args):
         """List SDK CLI registrations and the recording aliases exposed in this session."""
         return dict(cli=registry,
                     sessions={k: dict(failed_ticks=captures[k][0]["failed_ticks"],
-                                      unique=captures[k][0]["unique"]) for k in sessions},
+                                      unique=captures[k][0]["unique"], objects=sorted(objects[k])) for k in sessions},
                     traces={k: dict(ticks=len(v[0]), streams=sorted(v[1])) for k, v in traces.items()},
                     captures={k: dict(frames=len(v[0]["frames"]), previews=k in args.preview)
                               for k, v in captures.items()})
@@ -203,11 +219,20 @@ def server(args):
             raise ValueError("previews disabled")
         return Image(data=png, format="png")
 
+    if any(objects.values()):
+        @mcp.tool(annotations=READ)
+        def public_snapshot(session: str, name: str, tick: int) -> dict[str, Any]:
+            """Project registered per-tick scalar fields and checkpoint hashes, without raw snapshots."""
+            rows = view(view(traces, session)[2], name)
+            if not 0 <= tick < len(rows):
+                raise ValueError("tick out of range")
+            return dict(rows[tick], rgba_sha256=captures[session][0]["frames"][tick]["rgba_sha256"])
+
     return mcp
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for flag in ("trace", "capture", "stream", "preview", "session"):
+    for flag in ("trace", "capture", "stream", "preview", "session", "object"):
         parser.add_argument("--" + flag, action="append", default=[])
     server(parser.parse_args()).run(transport="stdio")

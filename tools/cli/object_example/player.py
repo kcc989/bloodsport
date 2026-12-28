@@ -1,0 +1,82 @@
+"""Two local hosts for an external Blood graphics project, no network listener."""
+from base64 import b64decode
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import failure_pixels
+import live
+import replay_host
+from players.transport import emit
+
+SIZE = (640, 400)
+
+
+def command(action):
+    if action in ("left", "right"):
+        return dict(steps=1, move=[180 if action == "left" else 460, 200])
+    scale = {"compact": .5, "full": 1}[action]
+    return dict(steps=1, content=dict(schema="triangle.content.1", snapshot="pointer.1", fields=dict(scale=scale)))
+
+
+def values(row):
+    return {"shape.radius": round(row["radius"]), "shape.scale": row["scale"], "cursor.x": round(row["x"])}
+
+
+def native(request):
+    from PIL import Image
+    library = Path("native-build/libdraw.so").resolve(strict=True)
+    history, state = [], None
+
+    def step(action):
+        nonlocal state
+        history.append(command(action))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "geometry.bin"
+            sample = replay_host.sample(dict(abi="pointer.v1", library=str(library), commands=history,
+                surfaces=[SIZE]*len(history), save_pointer=True, saved=state, restore_at=len(history)-1,
+                capture=path))
+            state = sample["checkpoints"][-1]
+            data = path.read_bytes()
+        def capture(dest):
+            with tempfile.TemporaryDirectory() as tmp:
+                raw, _ = failure_pixels.render(Path(tmp), Path.cwd() / "app", data, SIZE)
+                Image.frombytes("RGBA", SIZE, raw).save(dest)
+        return values(sample["rows"][0]), capture
+
+    emit("pointer.lab.1", request, step, dict(host="native", binary=hashlib.sha256(library.read_bytes()).hexdigest()))
+
+
+def web(request):
+    from playwright.sync_api import sync_playwright
+    site = Path("web-build").resolve(strict=True)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
+            args=["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader",
+                  "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        ctx = browser.new_context(viewport=dict(width=SIZE[0], height=SIZE[1]), service_workers="block")
+        ctx.route("**/*", lambda route: live.route_local(route, site))
+        page = ctx.new_page()
+        page.goto(live.ORIGIN + "/?controlled=1")
+        page.wait_for_function("() => !!window.bloodsport", timeout=8000)
+        def step(action):
+            cmd = command(action)
+            if "move" in cmd:
+                page.mouse.move(*cmd["move"])
+            row, png = page.evaluate("""cmd => [window.bloodsport.step(cmd),
+                document.querySelector('canvas').toDataURL().split(',')[1]]""", cmd)
+            return values(row), lambda path: path.write_bytes(b64decode(png, validate=True))
+        emit("pointer.lab.1", request, step, dict(host="Chromium " + browser.version,
+            binary=hashlib.sha256((site / "draw.wasm").read_bytes()).hexdigest()))
+        browser.close()
+
+
+def main(host):
+    request = dict(commands=(line.strip() for line in sys.stdin)) if sys.argv[1:] == ["--interactive"] else json.load(sys.stdin)
+    if request.get("start") or request.get("snapshot"):
+        raise ValueError("replay from tick zero")
+    (native if host == "native" else web)(request)
