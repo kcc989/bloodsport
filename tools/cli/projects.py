@@ -2,6 +2,7 @@
 from io import BytesIO
 import hashlib
 import json
+import os
 import platform
 import re
 import shutil
@@ -76,9 +77,42 @@ def create(folder, template):
     members = json.dumps(["app", *dependencies])
     (folder / "workspace.blood").write_text(
         'Workspace { toolchain: "0.0.25", members: ' + members + ' }\n')
+    config["isolated_sources"] = sorted(p.relative_to(folder).as_posix()
+                                        for p in folder.rglob("*") if p.is_file())
     (folder / CONFIG).write_text(json.dumps(config, indent=2) + "\n")
     (folder / ".gitignore").write_text(".blood/\nsolver/target/\n")
     print(json.dumps(config))
+
+
+def isolate(folder, tmp):
+    root = folder.resolve(strict=True)
+    target = tmp / "isolated"
+    if (root / CONFIG).is_symlink():
+        raise ValueError("expected a local project manifest")
+    data = registration(root)
+    sources = data.get("isolated_sources")
+    if (not isinstance(sources, list) or not 1 <= len(sources) <= 4096
+            or "workspace.blood" not in sources or CONFIG in sources):
+        raise ValueError("register 1..4096 isolated_sources including workspace.blood")
+    target.mkdir()
+    total = 0
+    for name in [CONFIG, *sources]:
+        if type(name) is not str:
+            raise ValueError("invalid source name")
+        relative = Path(name)
+        path = root / relative
+        if (relative.is_absolute() or relative.as_posix() != name or not relative.parts
+                or any(part.startswith(".") for part in relative.parts)
+                or path.resolve() != path or not path.is_file()):
+            raise ValueError("only regular relative project files can be isolated")
+        total += path.stat().st_size
+        if total > 128 * 1024 * 1024:
+            raise ValueError("isolated project exceeds 128 MiB")
+        dest = target / relative
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, dest)
+    os.environ["CARGO_TARGET_DIR"] = str(tmp / "cargo")
+    return target
 
 
 def registration(folder):

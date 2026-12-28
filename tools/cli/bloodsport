@@ -102,6 +102,10 @@ def main():
     schema = subs.add_parser("schema", help="list or emit JSON Schemas")
     schema.add_argument("--project", type=Path)
     schema.add_argument("name", nargs="?")
+    kit = subs.add_parser("export-repro", help="verify and export a sanitized standalone native case")
+    kit.add_argument("--bundle", type=Path, required=True)
+    kit.add_argument("--template", choices=["graphics", "physics"], required=True)
+    kit.add_argument("--output", type=Path, required=True)
     live = subs.add_parser("live", help="inspect a local browser app over standard input")
     live.add_argument("--project", type=Path, required=True)
     live.add_argument("--allow-tuning", action="store_true")
@@ -150,6 +154,7 @@ def main():
     for cmd in ("check", "test"):
         action = subs.add_parser(cmd, help=f"{cmd} built-ins or an independent project")
         action.add_argument("--project", type=Path)
+        action.add_argument("--isolated", action="store_true", help="stage declared project sources")
         if cmd == "test":
             action.add_argument("--scenario")
     run = subs.add_parser("run", help="execute a registered application")
@@ -167,6 +172,8 @@ def main():
     replay.add_argument("--from-tick", type=int, default=0, help="first tick to execute")
     for command in (run, replay):
         command.add_argument("--adapter", type=Path, help="trusted external v2 program")
+    for command in (run, replay, build, bench, fuzz, explore, repro):
+        command.add_argument("--isolated", action="store_true", help="stage declared project sources")
     inspect = subs.add_parser("inspect")
     inspect.add_argument("trace", type=Path)
     mode = inspect.add_mutually_exclusive_group(required=True)
@@ -208,6 +215,9 @@ def main():
     play.add_argument("--record", type=Path)
     play.add_argument("--on-failure", type=Path, help="new folder for a failed assertion bundle")
     args = parser.parse_args()
+    if args.command == "export-repro":
+        import repro_kit
+        return repro_kit.export(args)
     if args.command in ("api", "schema"):
         import discovery
         print(json.dumps(discovery.api(args) if args.command == "api" else discovery.schema(args)))
@@ -228,7 +238,7 @@ def main():
         print(json.dumps(dict(discovery=["api", "schema"], browser_protocol="bloodsport.browser.1",
                               inspector_protocol="bloodsport.inspector.1",
                               pixel_protocol="bloodsport.failure-pixels.1",
-                              profile_limit=128, templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
+                              repro_protocol="bloodsport.repro-kit.1", profile_limit=128, templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
                               project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
                               players=sorted(path.stem for path in
                                              Path(__file__).with_name("players").glob("*.json")),
@@ -249,6 +259,10 @@ def main():
         directory = Path(tmp)
         config = None
         cwd = getattr(args, "project", None)
+        if getattr(args, "isolated", False):
+            if not cwd:
+                raise ValueError("isolated execution requires --project")
+            args.project = cwd = projects.isolate(cwd, directory)
         if cwd:
             prepared = projects.prepare(args, directory)
             if prepared is None:

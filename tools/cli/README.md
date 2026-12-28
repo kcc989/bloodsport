@@ -808,3 +808,69 @@ assertion fired. Reproduce either saved frame using the corresponding
 `evidence/pixels/NAME` as the bundle with the registered ranges from
 `test_reproduce.py`. Run `python3 tools/cli/test_failure_pixels.py` to check
 reduction, the bounded profile, deliberate color drift and PNG tampering.
+
+## Isolate a project build
+
+```sh
+cli=tools/cli/bloodsport
+tmp=$(mktemp -d)
+$cli new "$tmp/app" --template observable
+$cli test --project "$tmp/app" --isolated --scenario deadlines
+$cli run --project "$tmp/app" --isolated --record "$tmp/trace.json"
+$cli replay --project "$tmp/app" --isolated "$tmp/trace.json"
+```
+
+`--isolated` copies the project registration and only its declared
+`isolated_sources` to a temporary directory. New projects list their
+initial sources. Add newly required paths explicitly, including publicly
+served web files. Use regular relative files under the project, including
+`workspace.blood`. Hidden paths, symlinks, traversal, more than 4096 files
+and projects above 128 MiB are rejected. The CLI stages checks, tests,
+runs, builds, replay, benchmarks, fuzz, exploration and reproduction this
+way on request. Cargo builds into a fresh target directory. Relative command
+arguments like `--record` still refer to the caller's directory.
+The staging directory is removed when the command exits. To change web
+content from the original folder while running, use a regular project run.
+
+Use this to detect undeclared dependencies in a trusted application. Processes
+still have local permissions, environment variables, tools, compiler caches
+and any network access granted to the caller. This option provides no security
+sandbox for untrusted code.
+
+## Export a standalone native reproduction
+
+```sh
+cli=tools/cli/bloodsport
+tmp=$(mktemp -d)
+$cli export-repro --template graphics --bundle tools/cli/evidence/pixels/graphics \
+  --output "$tmp/case.zip"
+unzip -q "$tmp/case.zip" -d "$tmp/extracted"
+(cd "$tmp/extracted" && python3 -I run.py result.json)
+```
+
+The exporter takes a reduced assertion directory, never a project tree.
+It regenerates a clean graphics or physics application from public
+[revision 16c04f9](https://github.com/kcc989/bloodsport/commit/16c04f98d551095fa9af5cfc69864a1cd1570388)
+using Git objects already in the checkout. A shallow clone must contain
+that revision. A separate native build must reproduce the same observations
+and assertion before the CLI writes a ZIP. The extracted runner verifies
+SHA-256 digests and stages only its declared files for another fresh build.
+It requires no Bloodsport checkout, browser or GPU on the receiving machine.
+Use Linux x86-64, Python 3.10+, Blood 0.0.25 and Clang. Physics also needs
+Cargo and the locked dependency cache or registry access. Set
+`CARGO_NET_OFFLINE=true` to enforce a cache-only build.
+
+The archive includes reference sources, a Python runner, notices, reduced
+pointer and keyboard commands, numeric scale edits, assertion bounds and
+numeric starter observations. It drops project names, raw app code, private
+snapshots, paths from the case, driver descriptions, screenshots, profile
+data, environment variables and logs. Custom `input` payloads and unsupported
+content are rejected. A case needing custom app behavior may fail validation.
+Review the remaining inputs and numbers for sensitive information before
+sharing. The kit reproduces the native assertion, not the visual comparison.
+Treat source archives as executable code. Digests detect changes but cannot
+authenticate an untrusted archive. Local evaluation only, subject to the
+[SDK licensing notes](../../docs/SDK.md).
+
+`python3 tools/cli/test_repro_kit.py` checks isolated workflows, extraction,
+repeatable ZIP bytes, digest failures, redaction canaries and unsafe inputs.
