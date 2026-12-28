@@ -1,0 +1,29 @@
+namespace bs_action
+
+@derive(Copy, Eq)
+pub enum Phase { Idle, Pressed, Held, Released }
+
+/// Compare consecutive mapped action samples. The caller chooses the sampling boundary.
+pub fn phase(previous: bool, current: bool) -> Phase {
+    if previous { return if current { .Held } else { .Released } }
+    if current { .Pressed } else { .Idle }
+}
+
+/// Commit an app-selected transition only from its expected source state.
+pub fn transition<T: std.Copy + std.Eq>(mut current: T, expected: T, target: T) -> bool {
+    if current != expected || current == target { return false }
+    current = target.clone()
+    true
+}
+
+test "held samples do not repeat edges and stale transitions have no effect" {
+    assert phase(false, false) == .Idle
+    assert phase(false, true) == .Pressed
+    assert phase(true, true) == .Held
+    assert phase(true, false) == .Released
+    let state = 0u64
+    assert transition(mut state, 0u64, 1u64)
+    assert !transition(mut state, 0u64, 2u64)
+    assert !transition(mut state, 1u64, 1u64)
+    assert state == 1
+}
