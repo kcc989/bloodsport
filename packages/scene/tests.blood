@@ -1,0 +1,47 @@
+namespace bs_scene
+
+test "shared ancestors, roots, and reparenting under nonuniform scale" {
+    let a = bs_math.Transform3D.at(bs_math.v3(1.0, 2.0, -3.0))
+    let b = a.yaw(0.8).scaled(2.0, 3.0, 0.5)
+    let world = [a; 5]
+    let work = [44i32; 5]
+    assert resolve([2, -1, 1, 2, -1], [a,b,a,b,a], mut world, mut work)
+    assert world[0].origin.distance(b.compose(a).compose(a).origin) < 0.0001
+    assert world[3].origin.distance(b.compose(a).compose(b).origin) < 0.0001
+    assert world[4].origin.distance(a.origin) < 0.0001
+    if relative_to(world[0], world[3]) is .Some(local) {
+        let moved = world[3].compose(local)
+        assert moved.origin.distance(world[0].origin) < 0.0001
+        assert moved.point(a.origin).distance(world[0].point(a.origin)) < 0.0001
+    } else { assert false }
+    assert relative_to(a, b.scaled(0.0, 1.0, 1.0)) is .None
+}
+
+test "cycles, bad links, short storage and nonfinite transforms" {
+    let local = [bs_math.Transform3D {}; 3]
+    let world = local
+    let work = [0i32; 3]
+    let empty = work
+    assert resolve(empty[0..0], local[0..0], mut world, mut work)
+    assert !resolve([1,2,1], local, mut world, mut work)
+    assert !resolve([0,-1,1], local, mut world, mut work)
+    assert !resolve([-2,-1,1], local, mut world, mut work)
+    assert !resolve([-1,3,1], local, mut world, mut work)
+    assert !resolve([-1,0,1], local, mut world, mut work[0..2])
+    assert !resolve([-1,0,1], local, mut world[0..2], mut work)
+    local[0].x.x = 1.0e30
+    local[1].x.x = 1.0e30
+    assert !resolve([-1,0,1], local, mut world, mut work)
+    local[0].x.x = std.f32.NAN
+    assert !resolve([-1,-1,-1], local, mut world, mut work)
+}
+
+test "deep child-first chain" {
+    let local = [bs_math.Transform3D.at(bs_math.v3(1.0,0.0,0.0)); 2048]
+    let world = local
+    let work = [0i32; 2048]
+    let parents = [-1i32; 2048]
+    for i in 0..2047 { parents[i] = i.to_i32()+1 }
+    assert resolve(parents, local, mut world, mut work)
+    assert world[0].origin.x == 2048.0
+}
