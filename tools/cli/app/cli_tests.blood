@@ -130,12 +130,13 @@ test "Python keeps the forms that did not move" {
             "seek --project /traced --objective o --output r --interactive", "diagnose --recorded a b --select s --inputs i --output o",
             "diagnose /traced /hosts --select s --inputs i --output o",
             "audit --project /traced --output o --seed 1 --seed 2", "audit --project /traced --output o --backend web",
+            "reduce --bundle f --adapter a --output o",
             "session --project /traced --content c", "scenario t --name n --stream s --output o", "inspect /old.json --list", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
             "api --guide", "new app --kit k", "new app --template physics", "describe",
             "test --project /web", "test --isolated --project /web", "doctor --project /web", "seek --project /web --objective o --output r", "diagnose /hosts /hosts --select s --inputs i --output o", "bench --project /web", "run --project /web",
-            "audit --project /web --output o", "audit --project /traced --output o --runtime",
+            "reduce --sweeps a b --adapter x --output o", "audit --project /web --output o", "audit --project /traced --output o --runtime",
             "build --project /web --output o", "run --project /native --timeout-ms 500", "replay /tuned.json", "inspect /new.json --object o", "inspect /web --timeline",
         ] { assert route(line.split(" ")) == PYTHON }
     }
@@ -462,4 +463,21 @@ test "an audit names the first changed step and its streams" {
     assert first_change(saved, trace, streams)?.is_empty()
     let changed = parse(std.text.replace(trace.encode(), "3", "4"))?
     assert canonical(facts(first_change(saved, changed, streams)?)) == r#"{"source_index":5,"streams":["b"],"tick":1}"#
+}
+
+test "a shorter case keeps the assertions of the commands that are left" {
+    let checks: Vec<Finding> = [Finding { tick: 2, stream: "x", rule: "values", expected: parse("[1]")?, actual: parse("[3]")?, pass: false }]
+    let trace = parse(r#"{"ticks":[{"streams":[]},{"streams":[]},{"streams":[{"stream":"x","tick":2,"value":3}]}]}"#)?
+    let failure = Failure {
+        source: Source { name: "app", folder: "", entry: .None, path: "", config: .None }, schema: .Null, scenario: "s", inputs: parse("[7,8,9]")?,
+        expect: parse(r#"[{"tick":2,"stream":"x","values":[1]},{"tick":1,"stream":"x","values":[]}]"#)?, digest: "", trace, checks, pinned: 2, timeout_ms: 1,
+    }
+    let (inputs, expect) = shortened_case(failure, [0, 2])?
+    assert inputs.encode() == "[7,9]"
+    assert expect.encode() == r#"[{"tick":1,"stream":"x","values":[1]}]"#
+    let same_fault = r#"{"ticks":[{"streams":[]},{"streams":[{"stream":"x","tick":1,"value":3}]}]}"#
+    assert keeps_failure(failure, [0, 2], parse(same_fault)?)?
+    // Another wrong value, and another build, are not the same failure.
+    assert !keeps_failure(failure, [0, 2], parse(std.text.replace(same_fault, ":3", ":4"))?)?
+    assert !keeps_failure(failure, [0, 2], parse(std.text.replace(same_fault, "{\"ticks\"", "{\"provenance\":{},\"ticks\""))?)?
 }
