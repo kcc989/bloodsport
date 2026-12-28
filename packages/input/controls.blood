@@ -1,6 +1,6 @@
 namespace input
 
-/// BSIP 2.0. Slots are application-defined logical channels (1..8).
+/// BSIP 2.0 and 2.1. Slots are application-defined logical channels (1..8).
 /// Axis thresholds are signed fractions of the range outside the deadzone.
 @derive(Copy)
 pub enum Control {
@@ -16,6 +16,9 @@ pub struct ControlRow {
     context:u32 = 0
     first:Control
     second:Option<Control> = .None
+    sequence_ms:u32 = 0
+    first_release:i32 = 0
+    second_release:i32 = 0
 }
 
 /// Translate a signed normalized threshold back to an inclusive raw cutoff.
@@ -60,14 +63,28 @@ priv fn identity(c:Control) -> u32 {
     }
 }
 
+priv fn release_cutoff(c:Control,level:i32) -> Option<i32> {
+    if level==0 { return .Some(0) }
+    let .Axis {deadzone,threshold,..} = c else { return .None }
+    let .Some(on) = axis_cutoff(deadzone,threshold) else { return .None }
+    let .Some(off) = axis_cutoff(deadzone,level) else { return .None }
+    if on>0 && off>0 && off<on { return .Some(off) }
+    if on<0 && off<0 && off>on { return .Some(off) }
+    .None
+}
+
 pub fn control_mapping(row:ControlRow) -> Option<Binding> {
     let .Some(first) = trigger(row.first) else { return .None }
-    let result = Binding {action:row.action,context:row.context,first}
+    let .Some(low) = release_cutoff(row.first,row.first_release) else { return .None }
+    let result = Binding {action:row.action,context:row.context,first,
+        first_release:low,sequence_ms:row.sequence_ms}
     if row.second is .Some(other) {
         let .Some(second) = trigger(other) else { return .None }
-        if identity(row.first)==identity(other) { return .None }
+        let .Some(other_low) = release_cutoff(other,row.second_release) else { return .None }
+        result.second_release = other_low
+        if row.sequence_ms==0 && identity(row.first)==identity(other) { return .None }
         result.second = .Some(second)
-    }
+    } else if row.sequence_ms!=0 || row.second_release!=0 { return .None }
     .Some(result)
 }
 
@@ -86,18 +103,27 @@ priv fn write_control(mut data:[u8],p:u64,c:Option<Control>) {
 }
 
 pub fn save_controls(rows:[ControlRow],mut data:[u8]) -> bool {
-    if rows.len()==0 || rows.len()>64 || data.len()!=8+rows.len()*48 { return false }
+    if rows.len()==0 || rows.len()>64 { return false }
+    let stride = if data.len()==8+rows.len()*60 { 60u64 } else { 48u64 }
+    if data.len()!=8+stride*rows.len() { return false }
     for i in 0..rows.len() {
-        if control_mapping(rows[i]) is .None { return false }
+        let row = rows[i]
+        if stride==48 && (row.sequence_ms!=0 || row.first_release!=0 || row.second_release!=0) { return false }
+        if control_mapping(row) is .None { return false }
     }
     std.bytes.store_u32_le_slice(mut data,0,0x50495342u32)
-    std.bytes.store_u32_le_slice(mut data,4,131072u32)
+    std.bytes.store_u32_le_slice(mut data,4,if stride==60 { 131073u32 } else { 131072u32 })
     for i in 0..rows.len() {
-        let p = 8u64+i*48
+        let p = 8u64+i*stride
         std.bytes.store_u32_le_slice(mut data,p,rows[i].action)
         std.bytes.store_u32_le_slice(mut data,p+4,rows[i].context)
         write_control(mut data,p+8,.Some(rows[i].first))
         write_control(mut data,p+28,rows[i].second)
+        if stride==60 {
+            std.bytes.store_u32_le_slice(mut data,p+48,rows[i].sequence_ms)
+            std.bytes.store_u32_le_slice(mut data,p+52,rows[i].first_release.to_u32())
+            std.bytes.store_u32_le_slice(mut data,p+56,rows[i].second_release.to_u32())
+        }
     }
     true
 }
@@ -119,7 +145,7 @@ priv fn read_control(data:[u8],p:u64) -> Option<Control> {
     }
 }
 
-priv fn control_row(data:[u8],p:u64) -> Option<ControlRow> {
+priv fn control_row(data:[u8],p:u64,stride:u64) -> Option<ControlRow> {
     let .Some(first) = read_control(data,p+8) else { return .None }
     let second = read_control(data,p+28)
     if second is .None {
@@ -127,20 +153,28 @@ priv fn control_row(data:[u8],p:u64) -> Option<ControlRow> {
     }
     let row = ControlRow {action:std.bytes.load_u32_le(data,p),
         context:std.bytes.load_u32_le(data,p+4),first,second}
+    if stride==60 {
+        row.sequence_ms = std.bytes.load_u32_le(data,p+48)
+        row.first_release = std.bytes.load_i32_le(data,p+52)
+        row.second_release = std.bytes.load_i32_le(data,p+56)
+    }
     if control_mapping(row) is .None { return .None }
     .Some(row)
 }
 
 /// No partial updates, no allocations and no live device handles in the file.
 pub fn load_controls(data:[u8],mut rows:[ControlRow]) -> bool {
-    if rows.len()==0 || rows.len()>64 || data.len()!=8+rows.len()*48 ||
-       std.bytes.load_u32_le(data,0)!=0x50495342u32 ||
-       std.bytes.load_u32_le(data,4)!=131072u32 { return false }
+    if rows.len()==0 || rows.len()>64 || data.len()<8 ||
+       std.bytes.load_u32_le(data,0)!=0x50495342u32 { return false }
+    let version = std.bytes.load_u32_le(data,4)
+    if version!=131072 && version!=131073 { return false }
+    let stride = if version==131073 { 60u64 } else { 48u64 }
+    if data.len()!=8+rows.len()*stride { return false }
     for i in 0..rows.len() {
-        if control_row(data,8u64+i*48) is .None { return false }
+        if control_row(data,8u64+i*stride,stride) is .None { return false }
     }
     for i in 0..rows.len() {
-        if control_row(data,8u64+i*48) is .Some(row) { rows[i] = row }
+        if control_row(data,8u64+i*stride,stride) is .Some(row) { rows[i] = row }
     }
     true
 }
@@ -238,4 +272,40 @@ test "inclusive remapped cutoffs preserve signed endpoints" {
             assert (p-deadzone-1)*32767<level*(32767-deadzone)
         }
     }
+}
+
+test "2.1 sequence round trip, atomic rejection and no silent downgrade" {
+    let row = ControlRow {action:3,first:.Key {code:4},sequence_ms:100,
+        second:.Some {value:.Axis {slot:2,axis:0,deadzone:4095,threshold: -16384}},second_release: -8192}
+    let rows = [row;2]
+    let data = [0u8;128]
+    assert !save_controls(rows,mut data[0..104]) && data[0]==0
+    assert save_controls(rows,mut data) && data[4]==1
+    rows[0].sequence_ms = 99
+    data[127] = 0
+    assert !load_controls(data,mut rows) && rows[0].sequence_ms==99
+    data[127] = 255
+    assert load_controls(data,mut rows) && rows[0].sequence_ms==100 && rows[1].second_release== -8192
+    assert !load_controls(data[0..104],mut rows)
+    rows[1].first_release = 1
+    assert !save_controls(rows,mut data)
+    rows[1] = row
+    rows[1].second_release = -16384
+    assert !save_controls(rows,mut data)
+    rows[1].second = .None
+    rows[1].second_release = 0
+    assert !save_controls(rows,mut data)
+}
+
+test "axis aliases respect hysteresis and reset after disconnect" {
+    let row = ControlRow {action:3,first:.Axis {slot:1,axis:0,deadzone:4095,threshold: -16384},first_release: -8192}
+    let .Some(binding) = control_mapping(row) else { assert false; return }
+    let bindings = [binding]
+    let action = Action {id:3}
+    for raw in [-18431i32,-18432,-18431,-11264,-11263,-18432] {
+        assert map_action(mut action,mut bindings,0,Event {kind:.PadAxis,device:1u64,b:raw,t_ns:1u64})
+    }
+    assert action.held && action.presses==2 && action.releases==1
+    assert map_action(mut action,mut bindings,0,Event {kind:.PadRemoved,device:1u64,t_ns:1u64})
+    assert !action.held && action.releases==2
 }

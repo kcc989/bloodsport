@@ -22,6 +22,28 @@ lifecycle changes. Preserve insertion order when nanosecond timestamps tie.
 3. Read counts before calling `reset_edges` or `reset_action`. A press and
    release between ticks both count. For their precise order keep the events.
 
+## Runtime remapping
+
+Use `ControlRow` with two controls and `sequence_ms` to require ordered
+presses within an inclusive deadline. Zero keeps the existing chord behavior.
+Set `first_release` or `second_release` for per-axis hysteresis. Build each
+binding with `control_mapping` before installing it. The [profile contract](../../examples/platform-runner/CONTROLS.md#bsip-21)
+specifies units, validation and the handling of repeated presses.
+
+Call `switch_context(mut action, mut bindings, context, stamp)` on each
+action before delivering input to a new context when the UI needs a
+fresh press. This releases outgoing actions and blocks held controls
+until released. Global aliases remain live. Use `select_context` instead
+if an already-held key should immediately engage a newly enabled chord.
+Both invalidate timed sequences in contexts that the caller leaves.
+
+Keep each action and its binding storage together. The mapper owns their
+latch and epoch fields. On remap, validate the replacement first, send Blur
+to old actions to collect releases, then install fresh bindings. When
+recovering from known event loss, clear held state with a lifecycle event
+and mark the gap in your own recording metadata. A missing event cannot
+be inferred from a clock gap.
+
 ## Continuous controls
 
 `sample_pointer` updates a `Pointer` from absolute motion in window coordinates

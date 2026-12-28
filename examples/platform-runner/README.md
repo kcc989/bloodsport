@@ -37,6 +37,30 @@ To create a new Linux file with relative timestamps, use
 covers no-replacement writes, browser downloads, Save As, cancellation and
 the headless fake. The separate [replacement command](EXPORT.md#replace-an-existing-recording-explicitly) requires a valid existing recording. The web app always exports a relative snapshot.
 
+## Switch contexts while running
+
+```sh
+./run.sh context > contexts.bsip
+./run.sh native contexts.bsip > context.bsir
+./run.sh replay contexts.bsip context.bsir
+```
+
+Press A then B within 400 ms. Hold B and press ↑ to switch to chord
+mode. Release B, then hold B and tap A. This should score twice and
+release twice in the focused window. Each view has independent mode
+and input state. Press Start on a controller to enable the global stick
+alias. The sequence and chord work without a controller.
+
+On the web, choose two distinct chord keys and select **Apply contexts &
+reset**, or load contexts.bsip. Adjust the sequence window (1–5,000 ms),
+deadzone, press threshold and release threshold before applying. Download
+bindings and recording together. Both the inspector and headless replay
+report North followed by South, each as four numbers in order — presses,
+mode (1 sequence or 2 chord), releases and held (0 or 1). For the steps
+above in North expect `2 2 2 0`. The [application model](model/context.blood)
+reconstructs mode from recorded Up-arrow edges, preserving tied timestamps.
+Escape becomes a Close event in this mode.
+
 ## Assign a controller
 
 ```sh
@@ -107,7 +131,7 @@ The standalone members are model (runner), native (runner_native), replay
 and SDK mapper, pacer and recording code. No new upstream files or game assets.
 
 
-See [portable controls](CONTROLS.md) for the BSIP 2.0 contract and host
+See [portable controls](CONTROLS.md) for the BSIP 2.0 and 2.1 contracts and host
 integration notes. The check drives the Blood native app using XTest
 keyboard and mouse events. A second two-window driver uses SDL virtual
 controllers and an SDL mouse event. Python frames its routed trace as

@@ -28,7 +28,7 @@ def save(button, path):
     return Path(path).read_bytes()
 
 
-def native(mixed=False):
+def native(mixed=False, contexts=False):
     x = c.CDLL("libX11.so.6")
     xt = c.CDLL("libXtst.so.6")
     x.XOpenDisplay.restype = c.c_void_p
@@ -61,16 +61,33 @@ def native(mixed=False):
             xt.XTestFakeKeyEvent(d,code,down,0)
         x.XSync(d,0)
     try:
-        n, s = wait("North 0"), wait("South 0")
+        suffix = " Sequence" if contexts else ""
+        n, s = wait("North 0"+suffix), wait("South 0"+suffix)
         focus(n)
-        key(32)
-        key(ord("a"))
-        assert wait("North 0" if mixed else "North 1")==n
+        if contexts:
+            key(ord("a"))
+            key(ord("b"),(1,))
+            wait("North 1 Sequence")
+            key(0xff52)  # Up
+            wait("North 1 Chord")
+            key(ord("b"),(0,))
+            time.sleep(.06)  # Separate X11 up/down timestamps from autorepeat.
+            key(ord("b"),(1,))
+            key(ord("a"))
+            key(ord("b"),(0,))
+            wait("North 2 Chord")
+        else:
+            key(32)
+            key(ord("a"))
+            assert wait("North 0" if mixed else "North 1")==n
         key(0xff1b)
         time.sleep(.12)
         assert hex(n)+' "North' not in sp.check_output(["xwininfo","-root","-tree"],text=True)
         focus(s)
-        if mixed:
+        if contexts:
+            key(ord("b"))
+            key(ord("a"))
+        elif mixed:
             x.XWarpPointer(d,0,s,0,0,0,0,80,80)
             for down in (1,0):
                 xt.XTestFakeButtonEvent(d,1,down,0)
@@ -351,6 +368,52 @@ with sync_playwright() as pw:
     page.get_by_text("North 2 South 1",exact=True).wait_for()
     print("SDL virtual pads and Chromium Gamepad fixture: claim, cutoff, chord, reconnect, replay passed")
     verify_exports(page,padlog,pointer)
+    page.reload()
+    page.wait_for_selector("canvas[data-score='0']")
+    for i,value in enumerate(["4","5"],1):
+        page.locator("select").nth(i).select_option(value)
+    page.click("#context")
+    profile=save("#save","context.bsip")
+    assert len(profile)==188 and profile==sp.check_output(["./replay"],input=b"\x03")
+    page.click("#apply")
+    page.set_input_files("#load","context.bsip")
+    page.get_by_text("Focus a panel and press Start",exact=True).wait_for()
+    north.click()
+    page.keyboard.press("a")
+    page.keyboard.down("b")
+    assert north.get_attribute("data-held")=="1"
+    page.keyboard.press("ArrowUp")
+    assert north.get_attribute("data-context")=="2" and north.get_attribute("data-held")=="0"
+    page.keyboard.up("b")
+    page.keyboard.down("b")
+    page.keyboard.press("a")
+    page.keyboard.up("b")
+    assert north.get_attribute("data-score")=="2"
+    live=save("#log","context.bsir")
+    expected="2 2 2 0\n0 1 0 0"
+    def parity(name,data,outcome):
+        assert replay(data)==outcome,(name,replay(data))
+        Path(name).write_bytes(data)
+        page.set_input_files("#inspect",name)
+        page.get_by_text(outcome.replace("\n"," / "),exact=True).wait_for(timeout=4000)
+    parity("from-web.bsir",live,expected)
+    parity("from-sdl.bsir",native(contexts=True),expected)
+    # Start, A then B, global axis held over a context switch, noise and release.
+    # A tied second-source sequence must not share state with the first.
+    events=[(1,15,9,0),(1,1,4,0),(1,2,4,0),(1,1,5,0),(1,14,0,18432),
+            (1,1,82,0),(1,14,0,18431),(1,14,0,11264),(1,2,5,0),(1,14,0,11263),
+            (1,14,0,18432),(1,18,0,0),(2,1,4,0),(2,1,5,0)]
+    tied=struct.pack("<4sIII",b"BSIR",65536,len(events),0)+b"".join(
+        struct.pack("<QQIIii",5,7 if tag>=14 else 0,src,tag,a,b) for src,tag,a,b in events)
+    parity("tied.bsir",tied,"2 2 2 0\n1 1 0 1")
+    parity("virtual.bsir",log,"2 1 2 0\n0 1 0 0")
+    malformed=bytearray(profile)
+    malformed[-8:-4]=struct.pack("<i",-100)
+    Path("bad-context.bsip").write_bytes(malformed)
+    page.set_input_files("#load","bad-context.bsip")
+    page.get_by_text("Invalid or oversized",exact=False).first.wait_for()
+    assert save("#save","unchanged.bsip")==profile
+    print("Sequence, chord switch, tied pad aliases, hysteresis and exact CLI/WASM parity passed")
     assert not errors,errors
     browser.close()
 server.shutdown()

@@ -27,6 +27,21 @@ pub fn read_pad(data:[u8],mut config:[i32]) -> bool {
     true
 }
 
+/// Route one physical controller into the shared logical slot policy.
+priv fn route_control(mut route:input.PadSlot,e:input.Event) -> Option<input.Event> {
+    if e.kind is .PadDown && e.a==9 {
+        return .Some(input.assign_pad(mut route,.Some(e.device),e.t_ns))
+    }
+    if e.kind is .PadDown || e.kind is .PadUp || e.kind is .PadAxis ||
+       e.kind is .PadRemoved || e.kind is .PadAdded {
+        return input.route_pad(mut route,e)
+    }
+    if e.kind is .Blur || e.kind is .Close {
+        let release = input.assign_pad(mut route,.None,e.t_ns)
+    }
+    .Some(e)
+}
+
 /// Replay claims alongside raw events so a controller can be replaced mid-session.
 /// Start claims this window until blur, disconnect or reassignment.
 pub fn pad_score(profile:[u8],data:[u8],source:u32) -> i32 {
@@ -44,16 +59,7 @@ pub fn pad_score(profile:[u8],data:[u8],source:u32) -> i32 {
     for i in 0u32..count {
         let .Some(item) = input.recorded(data,i) else { return -1 }
         if item.source!=source { continue }
-        let e = item.event
-        if e.kind is .PadDown && e.a==9 {
-            e = input.assign_pad(mut route,.Some(e.device),e.t_ns)
-        } else if e.kind is .PadDown || e.kind is .PadUp || e.kind is .PadAxis ||
-                  e.kind is .PadRemoved || e.kind is .PadAdded {
-            let .Some(mapped) = input.route_pad(mut route,e) else { continue }
-            e = mapped
-        } else if e.kind is .Blur || e.kind is .Close {
-            route = empty
-        }
+        let .Some(e) = route_control(mut route,item.event) else { continue }
         if !input.map_action(mut action,mut bindings,source,e) { return -1 }
     }
     action.presses.to_i32()

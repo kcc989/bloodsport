@@ -27,11 +27,12 @@ priv fn run(mut views:[View],profile:[u8],mut log:[u8]) -> u64
                     if !platform_native.belongs(item,handle) { continue }
                     let e = item.event
                     if e.kind is .Close || (e.kind is .Down && e.a == 41) {
+                        if profile.len()==188 { e = input.Event {kind:.Close,t_ns:e.t_ns} }
                         views[i].closing = true
                     } else if e.kind is .Focus || e.kind is .Blur {
                         views[i].focused = e.kind is .Focus
                     } else if !(e.kind is .Down || e.kind is .Up) {
-                        if profile.len()!=104 { continue }
+                        if profile.len()==40 { continue }
                         let tag = input.tag(e.kind)
                         if tag!=9 && tag!=10 && (tag<14 || tag>18) { continue }
                     }
@@ -54,9 +55,14 @@ priv fn run(mut views:[View],profile:[u8],mut log:[u8]) -> u64
                 if d.elapsed_periods>0 { views[i].frames += 1 }
                 wait = d.wait_ns
                 if views[i].dirty {
-                    let points = runner.score(profile,log[0..used],i.to_u32()+1)
+                    let summary = [0u32;3]
+                    let points = if profile.len()==188 {
+                        runner.context_score(profile,log[0..used],i.to_u32()+1,mut summary)
+                    } else { runner.score(profile,log[0..used],i.to_u32()+1) }
+                    if points<0 { return 0 }
                     let name = if i==0 { "North" } else { "South" }
-                    let title = "$name $points"
+                    let mode = if summary[0]==1 { "Sequence" } else { "Chord" }
+                    let title = if profile.len()==188 { "$name $points $mode" } else { "$name $points" }
                     if !platform_native.set_title(handle,title) { return 0 }
                     views[i].dirty = false
                 }
@@ -69,16 +75,21 @@ priv fn run(mut views:[View],profile:[u8],mut log:[u8]) -> u64
 }
 
 pub fn main() needs { std.sys.Stdio,std.sys.Clock } fails { std.sys.IoError,Error } {
-    let file = std.sys.Stdio.read_all_bytes(105)?
-    let profile:[u8;104] = [0;104]
+    let file = std.sys.Stdio.read_all_bytes(189)?
+    let profile:[u8;188] = [0;188]
     let size = 40u64
     let keys:[i32;3] = [0;3]
     if file.view_of().len()==0 {
         if !runner.save(mut profile[0..40],44,13,14) { fail Error.Invalid }
+    } else if file.view_of().len()==188 {
+        size = 188
+        let config = [0i32;6]
+        if runner.context_read(file.view_of(),mut config)!=1 { fail Error.Invalid }
+        for i in 0..size { profile[i] = file.view_of()[i] }
     } else if file.view_of().len()==104 {
         size = 104
         if !runner.read_pad(file.view_of(),mut keys) ||
-            !runner.save_pad(mut profile,keys[0],keys[1],keys[2]) { fail Error.Invalid }
+            !runner.save_pad(mut profile[0..104],keys[0],keys[1],keys[2]) { fail Error.Invalid }
     } else {
         if !runner.read(file.view_of(),mut keys) || !runner.save(mut profile[0..40],keys[0],keys[1],keys[2]) {
             fail Error.Invalid

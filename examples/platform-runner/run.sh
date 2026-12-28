@@ -28,7 +28,7 @@ profile() {
     [[ -f "$1" ]] || return 1
     local n
     n=$(wc -c < "$1")
-    [[ $n -eq 40 || $n -eq 104 ]]
+    [[ $n -eq 40 || $n -eq 104 || $n -eq 188 ]]
 }
 case ${1:-check} in
     replace)
@@ -39,6 +39,7 @@ case ${1:-check} in
         [[ $# == 2 ]] || exit 2
         build_save
         "$work/save" "$2" ;;
+    context) replay; printf '\003' | "$work/replay" ;;
     pad) replay; printf '\002' | "$work/replay" ;;
     native)
         native

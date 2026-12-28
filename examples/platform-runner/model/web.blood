@@ -55,3 +55,16 @@ pub fn web_relative(mut data:[u8]) -> i32 {
     if data.len()>16400 || input.rebase_recording(mut data,0u64) is .None { return -1 }
     1
 }
+
+@export("bs_runner_context_save")
+pub fn web_context_save(mut data:[u8],a:i32,b:i32,delay:u32,deadzone:i32,threshold:i32,release:i32) -> i32 {
+    context_save(mut data,a,b,delay,deadzone,threshold,release)
+}
+
+@export("bs_runner_context_read")
+pub fn web_context_read(data:[u8],mut config:[i32]) -> i32 { context_read(data,mut config) }
+
+@export("bs_runner_context")
+pub fn web_context(profile:[u8],data:[u8],source:u32,mut summary:[u32]) -> i32 {
+    context_score(profile,data,source,mut summary)
+}

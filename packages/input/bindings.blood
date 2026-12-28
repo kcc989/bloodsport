@@ -10,7 +10,7 @@ pub enum Trigger {
     Touch { contact: u64 }
 }
 
-/// Each binding is a single control or a two-control chord in either order.
+/// Bind one control, a chord or two rising edges within sequence_ms.
 /// Context 0 is always enabled. Keep the mutable bindings local to one input stream.
 @derive(Copy)
 pub struct Binding {
@@ -18,6 +18,15 @@ pub struct Binding {
     context: u32 = 0
     first: Trigger
     second: Option<Trigger> = .None
+    sequence_ms: u32 = 0
+    first_release: i32 = 0
+    second_release: i32 = 0
+    first_blocked: bool = false
+    second_blocked: bool = false
+    armed: bool = false
+    started: u64 = 0u64
+    complete: bool = false
+    epoch: u64 = 0u64
     first_down: bool = false
     second_down: bool = false
 }
@@ -25,6 +34,8 @@ pub struct Binding {
 @derive(Copy)
 pub struct Action {
     id: u32
+    selected: u32 = 0
+    epoch: u64 = 0u64
     held: bool = false
     presses: u64 = 0u64
     releases: u64 = 0u64
@@ -32,7 +43,7 @@ pub struct Action {
     sampled_ns: u64 = 0u64
 }
 
-priv fn update_trigger(source: Trigger, held: bool, e: Event) -> bool {
+priv fn update_trigger(source: Trigger, held: bool, release: i32, e: Event) -> bool {
     if e.kind is .Blur || e.kind is .Close { return false }
     match source {
         .Key { code } => {
@@ -50,6 +61,9 @@ priv fn update_trigger(source: Trigger, held: bool, e: Event) -> bool {
             if e.device != device { return held }
             if e.kind is .PadRemoved || e.kind is .PadAdded { return false }
             if e.kind is .PadAxis && e.a == axis {
+                if held && release != 0 {
+                    return (threshold > 0 && e.b >= release) || (threshold < 0 && e.b <= release)
+                }
                 return (threshold > 0 && e.b >= threshold) || (threshold < 0 && e.b <= threshold)
             }
         }
@@ -60,15 +74,48 @@ priv fn update_trigger(source: Trigger, held: bool, e: Event) -> bool {
     held
 }
 
+/// Clear all transient state when seeking or replacing a profile.
+pub fn clear_binding(mut binding: Binding) {
+    binding.first_down = false
+    binding.second_down = false
+    binding.first_blocked = false
+    binding.second_blocked = false
+    binding.armed = false
+    binding.started = 0u64
+    binding.complete = false
+    binding.epoch = 0u64
+}
+
+priv fn lost(trigger: Trigger, e: Event) -> bool {
+    if e.kind is .Blur || e.kind is .Close { return true }
+    if trigger is .Touch {contact} { return e.kind is .TouchCancel && contact==e.device }
+    if !(e.kind is .PadRemoved || e.kind is .PadAdded) { return false }
+    if trigger is .Pad {device,..} { return device==e.device }
+    if trigger is .Axis {device,..} { return device==e.device }
+    false
+}
+
+priv fn track_context(mut action: Action, context: u32) {
+    if action.selected!=context {
+        action.selected = context
+        action.epoch += 1u64
+    }
+}
+
 /// Alternate bindings for the same action are ORed before emitting an edge.
 /// A context change resamples held controls. Equal timestamps preserve call order.
 pub fn select_context(mut action: Action, bindings: [Binding], context: u32, stamp: u64) -> bool {
     if stamp < action.sampled_ns { return false }
+    track_context(mut action,context)
     let down = false
     for i in 0..bindings.len() {
         let b = bindings[i]
         if b.action != action.id || (b.context != 0 && b.context != context) { continue }
-        if b.first_down && (b.second is .None || b.second_down) { down = true; break }
+        if b.sequence_ms!=0 {
+            if b.complete && (b.context==0 || b.epoch==action.epoch) { down = true; break }
+            continue
+        }
+        if b.first_down && !b.first_blocked && (b.second is .None || (b.second_down && !b.second_blocked)) { down = true; break }
     }
     if down != action.held {
         action.changed_ns = stamp
@@ -79,15 +126,60 @@ pub fn select_context(mut action: Action, bindings: [Binding], context: u32, sta
     true
 }
 
+/// Opt into a fresh start on context changes. Global bindings stay active.
+pub fn switch_context(mut action: Action, mut bindings: [Binding], context: u32, stamp: u64) -> bool {
+    if stamp < action.sampled_ns { return false }
+    if action.selected!=context {
+        for i in 0..bindings.len() {
+            if bindings[i].action==action.id && bindings[i].context!=0 {
+                bindings[i].first_blocked = bindings[i].first_down
+                bindings[i].second_blocked = bindings[i].second_down
+                bindings[i].armed = false
+                bindings[i].complete = false
+            }
+        }
+    }
+    select_context(mut action,bindings,context,stamp)
+}
+
 pub fn map_action(mut action: Action, mut bindings: [Binding], context: u32, event: Event) -> bool {
     if event.t_ns < action.sampled_ns { return false }
+    track_context(mut action,context)
     for i in 0..bindings.len() {
         let b = bindings[i]
         if b.action != action.id { continue }
-        bindings[i].first_down = update_trigger(b.first, b.first_down, event)
-        if b.second is .Some(other) {
-            bindings[i].second_down = update_trigger(other, b.second_down, event)
+        if b.sequence_ms!=0 && b.context!=0 {
+            if b.epoch!=action.epoch {
+                b.epoch = action.epoch
+                b.armed = false
+                b.complete = false
+            }
         }
+        let first = update_trigger(b.first,b.first_down,b.first_release,event)
+        if b.second is .Some(other) {
+            let second = update_trigger(other,b.second_down,b.second_release,event)
+            if !second { b.second_blocked = false }
+            if b.sequence_ms!=0 && (b.context==0 || b.context==context) {
+                if lost(b.first,event) || lost(other,event) {
+                    b.armed = false
+                    b.complete = false
+                } else {
+                    if b.armed && (event.t_ns<b.started || event.t_ns-b.started>b.sequence_ms.to_u64()*1000000u64) { b.armed = false }
+                    if !second { b.complete = false }
+                    if second && !b.second_down && b.armed {
+                        b.complete = true
+                        b.armed = false
+                    } else if first && !b.first_down && !b.complete {
+                        b.armed = true
+                        b.started = event.t_ns
+                    }
+                }
+            }
+            b.second_down = second
+        }
+        if !first { b.first_blocked = false }
+        b.first_down = first
+        bindings[i] = b
     }
     select_context(mut action, bindings, context, event.t_ns)
 }
@@ -152,4 +244,45 @@ test "controller disconnects, signed axis thresholds, pointer aliases and contac
         assert a.held == (e.t_ns == 2u64 || e.t_ns == 5u64 || e.t_ns == 7u64)
     }
     assert !a.held && a.presses == 3u64 && a.releases == 3u64
+}
+
+test "double tap requires two rising edges and respects the inclusive deadline" {
+    let bindings = [key_chord(1,4,4)]
+    bindings[0].sequence_ms = 1
+    let action = Action {id:1}
+    let down = Event {kind:.Down,a:4,t_ns:0u64}
+    let up = Event {kind:.Up,a:4,t_ns:0u64}
+    assert map_action(mut action,mut bindings,1,down)
+    assert map_action(mut action,mut bindings,1,down) && !action.held
+    assert map_action(mut action,mut bindings,1,up)
+    down.t_ns = 1000001u64
+    assert map_action(mut action,mut bindings,1,down) && !action.held
+    up.t_ns = down.t_ns
+    assert map_action(mut action,mut bindings,1,up)
+    down.t_ns += 1000000u64
+    assert map_action(mut action,mut bindings,1,down) && action.held
+    assert map_action(mut action,mut bindings,1,Event {kind:.Blur,t_ns:down.t_ns})
+    assert !action.held && action.releases==1
+}
+
+test "context handoff blocks held repeats, cancels sequences and preserves global aliases" {
+    let bindings = [key_chord(1,4,5),key_chord(1,4,5),key_binding(1,6)]
+    bindings[0].sequence_ms = 10
+    bindings[0].context = 1
+    bindings[1].context = 2
+    let action = Action {id:1}
+    let down = Event {kind:.Down,a:4,t_ns:1u64}
+    let other = Event {kind:.Down,a:5,t_ns:1u64}
+    assert map_action(mut action,mut bindings,1,down)
+    assert !switch_context(mut action,mut bindings,2,0u64)
+    assert switch_context(mut action,mut bindings,2,1u64)
+    assert map_action(mut action,mut bindings,2,down)
+    assert map_action(mut action,mut bindings,2,other) && !action.held
+    assert switch_context(mut action,mut bindings,1,1u64)
+    assert map_action(mut action,mut bindings,1,Event {kind:.Up,a:5,t_ns:1u64})
+    assert map_action(mut action,mut bindings,1,other) && !action.held
+    assert map_action(mut action,mut bindings,1,Event {kind:.Down,a:6,t_ns:1u64})
+    assert switch_context(mut action,mut bindings,2,1u64) && action.held
+    assert map_action(mut action,mut bindings,2,Event {kind:.Close,t_ns:1u64})
+    assert !action.held && action.presses==1 && action.releases==1
 }

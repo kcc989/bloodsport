@@ -32,7 +32,8 @@ hardware. A different product could keep several slots per source.
 5. Context 0 is global. Other bindings participate only when selected.
    `input.select_context` resamples held controls without requiring a new
    event. If context changes depend on external UI, record those changes
-   alongside BSIR. This example instead derives context from the source.
+   alongside BSIR. The keyboard and pad profiles derive context from the source.
+   The timed profile uses a recorded Up-arrow press and `input.switch_context`.
    Keep polling independent of simulation and drawing. Browser
    `pollPads()` sees snapshots and cannot recover transitions between polls.
 
@@ -60,11 +61,46 @@ activate at or below the negated cutoff. This is a per-axis digital
 threshold with no hysteresis. Identical physical controls cannot form
 a chord. Multiple rows for the same action are alternatives.
 
-The example accepts exactly 104 bytes for two rows, or its original 40-byte
-keyboard file. The browser keyboard adapter currently translates letters,
+The example accepts 104 bytes for two rows, its original 40-byte keyboard
+file or the 188-byte context profile below. The browser keyboard adapter currently translates letters,
 arrows, Space and Escape. Applications must restrict their profiles to
 keys exposed by their chosen host. Touch contacts and pointer capture are
 transient and have no persistent binding in this format.
+
+## BSIP 2.1
+
+For sequences and hysteresis, give `save_controls` exactly 8 + 60 × count
+bytes, with 1–64 rows (3,848 bytes maximum). The header version becomes
+0x00020001. Each row keeps the 48-byte prefix and appends three little-endian
+fields. The loader validates every row before writing output. The 2.0 writer
+rejects any nonzero extension field, leaving the destination untouched.
+
+| Offset | Field | Meaning |
+| --- | --- | --- |
+| 48 | u32 sequence_ms | Zero for a single control or chord. Positive for a two-press sequence. |
+| 52 | i32 first_release | Signed normalized release level for the first axis or zero. |
+| 56 | i32 second_release | Same rule for the second control. |
+
+A sequence requires two rising edges in order. The first may remain held.
+Another first edge restarts the deadline. A repeat while down has no
+effect. Identical controls are allowed for double taps, which require
+an intervening release. Unrelated events do not interrupt progress.
+Completion at the exact deadline counts. Hold lasts until the second
+control releases. Blur, close, loss of a participating device and leaving
+the selected context cancel progress. Global rows span all contexts.
+
+A nonzero release level requires an axis with the same directional sign.
+Use the same deadzone transform as for activation. After rounding, the
+release cutoff must be strictly closer to center. A held axis remains
+active at equality. With deadzone 4095, press 16384 and release 8192,
+a raw 18432 activates, 11264 stays held and 11263 releases. A release
+level of zero retains the single threshold. Direct `Binding` construction
+uses raw cutoffs, so prefer validated `control_mapping` for imported data.
+
+The runner accepts three specific rows for its one action per view — a
+sequence, a chord with the same keys, and a global stick alias. Other apps
+choose their own IDs, remapping rules and slot policy. See the [live
+walkthrough](README.md#switch-contexts-while-running).
 
 ## Host support and remaining limits
 
