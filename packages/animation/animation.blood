@@ -1,0 +1,86 @@
+namespace animation
+
+/// Dense frame-major local angles in unwrapped radians. Times are seconds.
+pub struct Clip { pub times: Vec<f64>, pub radians: Vec<f64> }
+
+/// Clamp outside the authored interval. Scratch and output are caller-owned and
+/// may be partially updated on failure. A weight of zero uses bind angles.
+@budget(max_heap_allocs: 0)
+pub fn sample(root: bloodshot.RigPoint, bind: [bloodshot.Bone], clip: Clip,
+    seconds: f64, weight: f64, mut scratch: [bloodshot.Bone], mut out: [bloodshot.BonePose])
+    fails { bloodshot.RigError } {
+    let n = bind.len
+    let frames = clip.times.len()
+    if n == 0 || frames == 0 || clip.radians.len() % n != 0 || clip.radians.len() / n != frames ||
+        !std.f64.is_finite(seconds) || !(weight >= 0.0 && weight <= 1.0) {
+        fail bloodshot.RigError { kind: bloodshot.RigErrorKind.Options }
+    }
+    if scratch.len < n {
+        fail bloodshot.RigError { kind: bloodshot.RigErrorKind.Output, at: scratch.len }
+    }
+    let lo = 0u64
+    for i in 0..frames {
+        let time = clip.times[i]
+        if !(time.abs() <= 1.0e12) || (i > 0 && time <= clip.times[i - 1]) {
+            fail bloodshot.RigError { kind: bloodshot.RigErrorKind.Options, at: i }
+        }
+        if time <= seconds { lo = i }
+    }
+    let hi = if lo + 1 < frames { lo + 1 } else { lo }
+    let t = if hi == lo || seconds <= clip.times[lo] { 0.0 } else {
+        (seconds - clip.times[lo]) / (clip.times[hi] - clip.times[lo])
+    }
+    for i in 0..n {
+        let a = clip.radians[lo * n + i]
+        let b = clip.radians[hi * n + i]
+        let rest = bind[i].rest_rad
+        if !(a.abs() <= 1.0e12 && b.abs() <= 1.0e12 && rest.abs() <= 1.0e12) {
+            fail bloodshot.RigError { kind: bloodshot.RigErrorKind.Geometry, at: i }
+        }
+        scratch[i] = bind[i]
+        scratch[i].rest_rad = rest * (1.0 - weight) + (a * (1.0 - t) + b * t) * weight
+    }
+    bloodshot.rig_fk(root, scratch[0..n], mut out)?
+}
+
+pub fn reach(root: bloodshot.RigPoint, target: bloodshot.RigPoint, upper: f64, lower: f64,
+    options: bloodshot.TwoBoneOptions) -> (bloodshot.BonePose, bloodshot.BonePose)
+    fails { bloodshot.RigError } {
+    bloodshot.ik_two_bone(root, target, upper, lower, options)?
+}
+
+test "two rigs share scratch while retaining independent poses and application time" {
+    let arm = [bloodshot.Bone { length: 2.0 }, bloodshot.Bone { length: 1.0 }]
+    let lever = [bloodshot.Bone { length: 4.0 }]
+    let turn = Clip { times: [1.0, 3.0], radians: [0.0, 0.0, std.f64.PI, -std.f64.PI] }
+    let hold = Clip { times: [0.0], radians: [std.f64.PI] }
+    let a = [bloodshot.BonePose {}; 2]
+    let b = [bloodshot.BonePose {}; 1]
+    let work = [bloodshot.Bone { length: 0.0 }; 2]
+    sample(bloodshot.RigPoint {}, arm, turn, 2.0, 1.0, mut work, mut a)?
+    sample(bloodshot.RigPoint { x: 3.0 }, lever, hold, -1.0, 0.5, mut work, mut b)?
+    assert (a[1].tip.x - 1.0).abs() < 1.0e-10 && a[1].tip.y == 2.0
+    assert (b[0].tip.x - 3.0).abs() < 1.0e-10 && b[0].tip.y == 4.0
+    sample(bloodshot.RigPoint {}, arm, turn, 9.0, 1.0, mut work, mut a)?
+    assert a[1].tip.x == -1.0
+    sample(bloodshot.RigPoint {}, arm, turn, 0.0, 1.0, mut work, mut a)?
+    assert a[1].tip.x == 3.0 && b[0].tip.y == 4.0
+}
+
+test "reject ambiguous time, mismatched keys and insufficient scratch" {
+    let bind = [bloodshot.Bone { length: 1.0 }]
+    let work = [bloodshot.Bone { length: 0.0 }]
+    let poses = [bloodshot.BonePose {}]
+    let clip = Clip { times: [0.0, 0.0], radians: [0.0, 1.0] }
+    for i in 0..4 {
+        if i == 1 { clip.times[1] = 1.0 }
+        if i == 3 { clip.radians.push(1.0) }
+        let time = if i == 1 { std.f64.NAN } else { 0.0 }
+        let size = if i == 2 { 0u64 } else { 1u64 }
+        let refused = try {
+            sample(bloodshot.RigPoint {}, bind, clip, time, 1.0, mut work[0..size], mut poses)?
+            false
+        } catch { bloodshot.RigError { .. } => true }
+        assert refused
+    }
+}

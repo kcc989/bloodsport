@@ -1,0 +1,68 @@
+# Headless animation and mesh proof
+
+From the repository root, use the foundation prerequisites plus Python 3.
+
+```sh
+scripts/bootstrap.sh
+examples/animation/run.sh
+```
+
+The runner verifies source hashes and exact excerpts, stages the three packages
+and example in a temporary Blood 0.0.25 workspace, runs check and test, then
+builds and runs a native executable. Set BLOOD to an absolute compiler path to
+override the bootstrapped tool. The root workspace only picks up the backend.
+To use the API in another workspace include backends/bloodshot-core (package
+bloodshot), packages/animation and/or packages/assets as members. Declare
+the corresponding dependencies as in [package.blood](package.blood).
+
+## Contracts and limits
+
+- `animation.sample` takes a parent-first 2D hierarchy, dense clip, time in
+  seconds, bind-to-clip weight in [0,1], scratch and output. Keys are unwrapped
+  local radians. Samples clamp to endpoints and interpolate linearly. The
+  sampler validates all timestamps and the angles in the sampled interval.
+  Keep separate poses per rig. A tip is a model-space attachment point.
+  Each call scans the times and walks the bones, without heap allocation.
+- `animation.reach` solves two links with caller-selected bend, softness
+  and stretch. `bloodshot.rotation_keys` converts frame-major orthonormal
+  3D matrices to continuous xyzw quaternion keys for export. This is a
+  skin encoder primitive. Runtime vertex skinning, palettes and 3D clip
+  playback remain open.
+- `assets.load_glb` accepts application-owned bytes and a zero-based mesh and
+  primitive index. It returns an owned local triangle mesh with positions,
+  normals, bottom-left UVs and indices. Only the requested dense TRIANGLES
+  streams from one embedded buffer are decoded. Absent normals are generated.
+  Scene transforms, materials, colors, skin weights, animations and required
+  extensions are ignored. Use trusted, size-limited input. This is a subset
+  reader and cannot validate an entire asset. The independent demo triangle
+  and the indexed round-trip fixture are original test data.
+
+## Native sampling measurements
+
+One Linux x86-64 Xeon Platinum 8573C run, Blood 0.0.25 default build,
+Clang 19.1.7. Mean nanoseconds per application frame over 10,000 iterations,
+including phase calculation, interpolation, FK and tip checksum. Rig instances
+share a three-key clip, use independent root positions and phases and keep
+distinct output slices. Loading, IK, rendering and frame pacing are excluded.
+These figures characterize a short CPU loop, with no claim about graphics FPS.
+
+| Bones per chain | 1 rig | 10 rigs | 50 rigs |
+| --- | ---: | ---: | ---: |
+| 2 | 37 | 396 | 1,949 |
+| 22 | 268 | 2,728 | 13,780 |
+
+## Source record
+
+[Bloodshot](https://github.com/anomalyco/bloodshot/tree/9cd73ba4589f3d5d78c5d4eebfe2b875b3bdcc96)
+at [the repository pin](../../vendor/bloodshot.lock), copyright 2026 Anomaly,
+[MIT license](../../vendor/bloodshot/LICENSE) and
+[third-party notices](../../vendor/bloodshot/THIRD-PARTY-NOTICES.md).
+Keep those notices with redistributed sources.
+
+[Source hashes](../../backends/bloodshot-core/sources.sha256) and
+[extraction ranges](../../backends/bloodshot-core/verify.py) cover the complete
+rig/bones file with its six tests, matrix and skin rotation helpers, GLB
+accumulator, vector and mesh operations and glTF document, accessor and triangle
+decoders. Excerpts retain upstream symbols with blank lines between ranges.
+The separate adapter supplies the minimal error type and checked entry points.
+No film evaluator, host, asset files or package snapshot is needed.

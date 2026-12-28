@@ -1,0 +1,241 @@
+namespace bloodshot
+
+@derive(std.Json)
+priv struct GlbAsset { version: str }
+@derive(std.Json)
+priv struct GlbBuffer { byteLength: u64, uri: Option<str> }
+@derive(Copy, std.Json)
+priv struct GlbView { buffer: u64, byteOffset: u64 = 0, byteLength: u64, byteStride: u64 = 0 }
+@derive(std.Json)
+priv struct GlbAccessor {
+    bufferView: u64, byteOffset: u64 = 0, componentType: u64, count: u64
+    type: str
+    normalized: bool = false
+    sparse: Option<std.json.Value>
+}
+@derive(std.Json)
+priv struct GlbAttributes {
+    POSITION: u64, NORMAL: Option<u64>, TEXCOORD_0: Option<u64>
+    COLOR_0: Option<u64>, _GENERATED: Option<u64>
+}
+@derive(std.Json)
+priv struct GlbPrimitive { attributes: GlbAttributes, indices: Option<u64>, material: Option<u64>, mode: u64 = 4 }
+
+@derive(std.Json)
+priv struct GlbMesh { primitives: Vec<GlbPrimitive> }
+@derive(std.Json)
+priv struct GlbImage { bufferView: u64, mimeType: str, uri: Option<str> }
+@derive(Copy, std.Json)
+priv struct GlbTexture { source: u64, sampler: Option<u64> }
+@derive(Copy, std.Json)
+priv struct GlbSampler { wrapS: u64 = 10497, wrapT: u64 = 10497 }
+@derive(Copy, std.Json)
+priv struct GlbTextureInfo { index: u64, texCoord: u64 = 0, scale: f32 = 1.0, strength: f32 = 1.0 }
+@derive(std.Json)
+priv struct GlbPbr {
+    baseColorTexture: Option<GlbTextureInfo>
+    metallicRoughnessTexture: Option<GlbTextureInfo>
+    baseColorFactor: Option<Vec<f32>>
+    metallicFactor: f32 = 1.0, roughnessFactor: f32 = 1.0
+}
+@derive(Copy, std.Json)
+priv struct GlbTransmission { transmissionFactor: f32 = 0.0 }
+@derive(Copy, std.Json)
+priv struct GlbIor { ior: f32 = 1.5 }
+@derive(Copy, std.Json)
+priv struct GlbStrength { emissiveStrength: f32 = 1.0 }
+@derive(std.Json)
+priv struct GlbClearcoat {
+    clearcoatFactor: f32 = 0.0
+    clearcoatRoughnessFactor: f32 = 0.0
+    clearcoatRoughnessTexture: Option<GlbTextureInfo>
+    clearcoatNormalTexture: Option<GlbTextureInfo>
+}
+// KHR_materials_specular texture forms (specularTexture, specularColorTexture)
+// are not yet represented in Material3D and are ignored.
+@derive(std.Json)
+priv struct GlbSpecular {
+    specularFactor: f32 = 1.0
+    specularColorFactor: Option<Vec<f32>>
+}
+// KHR_materials_sheen texture forms (sheenColorTexture, sheenRoughnessTexture)
+// are not yet represented in Material3D and are ignored.
+@derive(std.Json)
+priv struct GlbSheen {
+    sheenColorFactor: Option<Vec<f32>>
+    sheenRoughnessFactor: f32 = 0.0
+}
+@derive(std.Json)
+priv struct GlbVolume {
+    thicknessFactor: f32 = 0.0
+    attenuationDistance: Option<f32>
+    attenuationColor: Option<Vec<f32>>
+}
+@derive(std.Json)
+priv struct GlbExtensions {
+    KHR_materials_transmission: Option<GlbTransmission>
+    KHR_materials_ior: Option<GlbIor>
+    KHR_materials_emissive_strength: Option<GlbStrength>
+    KHR_materials_clearcoat: Option<GlbClearcoat>
+    KHR_materials_specular: Option<GlbSpecular>
+    KHR_materials_sheen: Option<GlbSheen>
+    KHR_materials_volume: Option<GlbVolume>
+}
+@derive(std.Json)
+priv struct GlbMaterial {
+    alphaMode: Option<str>
+    doubleSided: bool = false
+    pbrMetallicRoughness: Option<GlbPbr>
+    normalTexture: Option<GlbTextureInfo>
+    occlusionTexture: Option<GlbTextureInfo>
+    emissiveTexture: Option<GlbTextureInfo>
+    emissiveFactor: Option<Vec<f32>>
+    extensions: Option<GlbExtensions>
+}
+@derive(std.Json)
+priv struct GlbNode {
+    name: str = ""
+    children: Vec<u64> = []
+    mesh: Option<u64>, skin: Option<u64>
+    matrix: Option<Vec<f32>>, translation: Option<Vec<f32>>
+    rotation: Option<Vec<f32>>, scale: Option<Vec<f32>>
+}
+@derive(std.Json)
+priv struct GlbScene { nodes: Vec<u64> = [] }
+@derive(std.Json)
+priv struct GlbRoot {
+    nodes: Vec<GlbNode> = [], scenes: Vec<GlbScene> = [], scene: Option<u64>
+    samplers: Vec<GlbSampler> = []
+    images: Vec<GlbImage> = [], textures: Vec<GlbTexture> = []
+    asset: GlbAsset, buffers: Vec<GlbBuffer>, bufferViews: Vec<GlbView>
+    accessors: Vec<GlbAccessor>, meshes: Vec<GlbMesh>, materials: Vec<GlbMaterial> = []
+}
+
+@derive(Copy)
+priv struct GlbStream { start: u64, step: u64, count: u64, bytes: u64, channels: u64 }
+priv fn glb_stream(doc: GlbRoot, id: u64, shape: str, size: u64) -> GlbStream fails { Error } {
+    if id >= doc.accessors.len() { fail err(ErrorKind.Io,"glTF: accessor index out of range") }
+    let a = doc.accessors[id]
+    let color = shape == "COLOR_0"
+    let valid = if color { a.type == "VEC3" || a.type == "VEC4" } else { a.type == shape }
+    if !valid || a.bufferView >= doc.bufferViews.len() || a.count == 0 ||
+        a.count > 16_777_216 || a.sparse is .Some(_) {
+        fail err(ErrorKind.Io,"glTF: invalid or sparse accessor")
+    }
+    let v = doc.bufferViews[a.bufferView]
+    let ct = a.componentType
+    let index = shape == "SCALAR"
+    let integer = ct == 5121 || ct == 5123
+    let bytes = if ct == 5121 { 1u64 } else if ct == 5123 { 2u64 } else { 4u64 }
+    let components = if index { 1u64 } else if shape == "VEC2" { 2u64 } else if a.type == "VEC4" { 4u64 } else { 3u64 }
+    let width = components*bytes
+    let step = if v.byteStride == 0 { width } else { v.byteStride }
+    if (index && ((!integer && ct != 5125) || a.normalized || v.byteStride != 0)) ||
+        (!index && !((ct == 5126 && !a.normalized) || ((shape == "VEC2" || color) && integer && a.normalized))) ||
+        (color && (a.byteOffset%4 != 0 || step%4 != 0)) ||
+        step < width || step > 252 || (v.byteStride != 0 && step%4 != 0) {
+        fail err(ErrorKind.Io,"glTF: invalid component type, normalization or stride")
+    }
+    if v.buffer != 0 || v.byteOffset > size || v.byteLength > size-v.byteOffset ||
+        a.byteOffset > v.byteLength || (a.count-1)*step+width > v.byteLength-a.byteOffset ||
+        (a.byteOffset+v.byteOffset)%bytes != 0 || a.byteOffset%bytes != 0 {
+        fail err(ErrorKind.Io,"glTF: accessor out of bounds or misaligned")
+    }
+    GlbStream { start: v.byteOffset+a.byteOffset, step, count: a.count, bytes, channels: components }
+}
+
+priv fn glb_uint(data: [u8], at: u64, bytes: u64) -> u64 {
+    if bytes == 4 { std.bytes.load_u32_le(data,at).to_u64() }
+    else if bytes == 2 { data[at].to_u64()+256*data[at+1].to_u64() }
+    else { data[at].to_u64() }
+}
+priv fn glb_float(data: [u8], at: u64, bytes: u64) -> f32 fails { Error } {
+    if bytes < 4 { return glb_uint(data,at,bytes).to_f32()/(if bytes == 1 { 255.0 } else { 65535.0 }) }
+    let f = std.f32.from_bits(std.bytes.load_u32_le(data,at))
+    if !std.f32.is_finite(f) { fail err(ErrorKind.Io,"glTF: non-finite attribute") }
+    f
+}
+priv fn glb_vec(data: [u8], a: GlbStream, i: u64) -> V3 fails { Error } {
+    let p = a.start+i*a.step
+    v3(glb_float(data,p,4)?,glb_float(data,p+4,4)?,glb_float(data,p+8,4)?)
+}
+
+priv fn glb_triangles(doc: GlbRoot, data: [u8], prim: GlbPrimitive) -> Mesh3D fails { Error } {
+    let pos = glb_stream(doc,prim.attributes.POSITION,"VEC3",data.len)?
+    let n = pos.count
+    let normal = if prim.attributes.NORMAL is .Some(k) { glb_stream(doc,k,"VEC3",data.len)? } else { pos }
+    let uv = if prim.attributes.TEXCOORD_0 is .Some(k) { glb_stream(doc,k,"VEC2",data.len)? } else { pos }
+    let ix = if prim.indices is .Some(k) { glb_stream(doc,k,"SCALAR",data.len)? } else { pos }
+    if normal.count != n || uv.count != n || ix.count%3 != 0 { fail err(ErrorKind.Io,"glTF: inconsistent primitive counts") }
+    let mesh = Mesh3D {}
+    mesh.positions.reserve(n)
+    mesh.normals.reserve(n)
+    mesh.uvs.reserve(n)
+    mesh.indices.reserve(ix.count)
+    let has_normal = prim.attributes.NORMAL is .Some(_)
+    let has_uv = prim.attributes.TEXCOORD_0 is .Some(_)
+    let has_indices = prim.indices is .Some(_)
+    for i in 0..n {
+        let axis = if has_normal { glb_vec(data,normal,i)?.unit() } else { v3(0.0,0.0,0.0) }
+        let u = 0.0f32; let v = 0.0f32
+        if has_uv {
+            let at = uv.start+i*uv.step
+            u = glb_float(data,at,uv.bytes)?
+            v = 1.0-glb_float(data,at+uv.bytes,uv.bytes)?
+        }
+        mesh.vertex(glb_vec(data,pos,i)?,axis,u,v)
+    }
+    if has_indices {
+        for i in 0..ix.count {
+            let k = glb_uint(data,ix.start+i*ix.step,ix.bytes)
+            if k >= n { fail err(ErrorKind.Io,"glTF: index outside primitive") }
+            mesh.indices.push(k.to_u32())
+        }
+    } else {
+        for i in 0..ix.count { mesh.indices.push(i.to_u32()) }
+    }
+    if prim.attributes.NORMAL is .None {
+        for i in 0..(ix.count/3) {
+            let a = mesh.indices[3*i].to_u64()
+            let b = mesh.indices[3*i+1].to_u64()
+            let c = mesh.indices[3*i+2].to_u64()
+            let p = mesh.positions[a]
+            let cross = mesh.positions[b].sub(p).cross(mesh.positions[c].sub(p))
+            for j in 0..3 {
+                let k = mesh.indices[3*i+j].to_u64()
+                mesh.normals[k] = mesh.normals[k].add(cross)
+            }
+        }
+        for i in 0..n { mesh.normals[i] = mesh.normals[i].unit() }
+    }
+    mesh
+}
+
+priv fn gltf_json(data: [u8]) -> GlbRoot fails { Error } {
+    let doc = try { std.json.decode_bytes<GlbRoot>(data)? } catch {
+        std.json.Bad { at, .. } => fail err(ErrorKind.Io,"glTF: invalid JSON at byte $at")
+    }
+    if doc.asset.version != "2.0" || doc.buffers.len() != 1 {
+        fail err(ErrorKind.Io,"glTF: expected one 2.0 buffer")
+    }
+    doc
+}
+
+// BIN offsets are relative to the chunk.
+priv fn glb_document(data: [u8]) -> (GlbRoot,u64) fails { Error } {
+    if data.len < 28 || std.bytes.load_u32_le(data,0) != 0x46546c67u32 ||
+        std.bytes.load_u32_le(data,4) != 2u32 || std.bytes.load_u32_le(data,8).to_u64() != data.len ||
+        std.bytes.load_u32_le(data,16) != 0x4e4f534au32 { fail err(ErrorKind.Io,"glTF: invalid GLB 2.0 header") }
+    let end = 20+std.bytes.load_u32_le(data,12).to_u64()
+    if end%4 != 0 || end+8 > data.len || std.bytes.load_u32_le(data,end+4) != 0x004e4942u32 {
+        fail err(ErrorKind.Io,"glTF: missing BIN chunk")
+    }
+    let len = std.bytes.load_u32_le(data,end).to_u64()
+    if len%4 != 0 || end+8+len != data.len { fail err(ErrorKind.Io,"glTF: invalid BIN size") }
+    let doc = gltf_json(data[20..end])?
+    if doc.buffers[0].uri is .Some(_) ||
+        doc.buffers[0].byteLength > len || len-doc.buffers[0].byteLength > 3 {
+        fail err(ErrorKind.Io,"glTF: expected one embedded 2.0 buffer")
+    }
+    (doc,end+8)
+}

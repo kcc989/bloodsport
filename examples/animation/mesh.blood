@@ -1,0 +1,39 @@
+namespace demo
+
+/// Independent, unindexed triangle fixture. No filesystem or network access.
+priv fn triangle() -> Vec<u8> {
+    let json = std.bytes.Bytes.new()
+    json.push_str("{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":36}],")
+    json.push_str("\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],")
+    json.push_str("\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"type\":\"VEC3\",\"count\":3,\"min\":[0,0,0],\"max\":[1,1,0]}],")
+    json.push_str("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]}")
+    while json.len() % 4 != 0 { json.push_byte(32u8) }
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("glTF")
+    bytes.push_u32_le(2u32)
+    bytes.push_u32_le((json.len() + 64).to_u32())
+    bytes.push_u32_le(json.len().to_u32())
+    bytes.push_str("JSON")
+    bytes.push_bytes(json.view_of())
+    bytes.push_u32_le(36u32)
+    bytes.push_u32_le(0x004e4942u32)
+    for i in 0..9 {
+        bytes.push_u32_le(if i == 3 || i == 7 { 0x3f800000u32 } else { 0u32 })
+    }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+test "reject truncated GLB, missing primitive and non-finite positions" {
+    let data = triangle()
+    for i in 0..3 {
+        let key = assets.Primitive { part: if i == 1 { 1u64 } else { 0u64 } }
+        let n = if i == 0 { data.len() - 1 } else { data.len() }
+        if i == 2 {
+            data[n-1] = 0x7fu8
+            data[n-2] = 0x80u8
+        }
+        let rejected = try { let _ = assets.load_glb(data[0..n], key)?; false }
+            catch { bloodshot.Error { .. } => true }
+        assert rejected
+    }
+}

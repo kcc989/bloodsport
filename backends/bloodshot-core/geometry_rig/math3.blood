@@ -1,0 +1,65 @@
+namespace bloodshot
+
+/// Error raised by pure-Blood performance modules.
+@derive(Eq, Show)
+pub struct PerfError {
+    pub detail: str
+}
+
+/// 3D vector in `f64` (metres, Y up, +X actor left, +Z forward in rig space).
+@derive(Copy, Eq, Show)
+pub struct PerfVec3 {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub z: f64 = 0.0
+}
+
+/// Row-major 3x3 matrix (`m[r * 3 + c]`). Default is the identity.
+@derive(Eq, Show)
+pub struct PerfMat3 {
+    pub m: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+}
+
+priv fn pm3_to_quat_xyzw(r: PerfMat3) -> [f64; 4] {
+    let m00 = r.m[0]
+    let m11 = r.m[4]
+    let m22 = r.m[8]
+    let tr = m00 + m11 + m22
+    let x = 0.0
+    let y = 0.0
+    let z = 0.0
+    let w = 1.0
+    if tr > 0.0 {
+        let s = std.f64.sqrt(tr + 1.0) * 2.0
+        w = 0.25 * s
+        x = (r.m[7] - r.m[5]) / s
+        y = (r.m[2] - r.m[6]) / s
+        z = (r.m[3] - r.m[1]) / s
+    } else if m00 > m11 && m00 > m22 {
+        let s = std.f64.sqrt(std.f64.max(1.0 + m00 - m11 - m22, 0.0)) * 2.0
+        if s > 0.0 {
+            w = (r.m[7] - r.m[5]) / s
+            x = 0.25 * s
+            y = (r.m[1] + r.m[3]) / s
+            z = (r.m[2] + r.m[6]) / s
+        }
+    } else if m11 > m22 {
+        let s = std.f64.sqrt(std.f64.max(1.0 + m11 - m00 - m22, 0.0)) * 2.0
+        if s > 0.0 {
+            w = (r.m[2] - r.m[6]) / s
+            x = (r.m[1] + r.m[3]) / s
+            y = 0.25 * s
+            z = (r.m[5] + r.m[7]) / s
+        }
+    } else {
+        let s = std.f64.sqrt(std.f64.max(1.0 + m22 - m00 - m11, 0.0)) * 2.0
+        if s > 0.0 {
+            w = (r.m[3] - r.m[1]) / s
+            x = (r.m[2] + r.m[6]) / s
+            y = (r.m[5] + r.m[7]) / s
+            z = 0.25 * s
+        }
+    }
+    let n = std.f64.sqrt(x * x + y * y + z * z + w * w)
+    if n > 0.0 { [x / n, y / n, z / n, w / n] } else { [0.0, 0.0, 0.0, 1.0] }
+}

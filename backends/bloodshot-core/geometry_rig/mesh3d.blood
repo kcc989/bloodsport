@@ -1,0 +1,18 @@
+namespace bloodshot
+
+@derive(Copy)
+pub struct UV3D { pub u: f32, pub v: f32 }
+/// Indexed triangle mesh in local space. Structurally implements `std.Clone`
+/// (`mesh.clone()` deep-copies all four buffers; Blood needs no `@derive(Clone)`).
+pub struct Mesh3D {
+    pub positions: Vec<V3> = []
+    pub normals: Vec<V3> = []
+    pub uvs: Vec<UV3D> = []
+    pub indices: Vec<u32> = []
+}
+
+pub fn Mesh3D.vertex(mut m: Mesh3D, p: V3, n: V3, u: f32, v: f32) {
+    m.positions.push(p)
+    m.normals.push(n)
+    m.uvs.push(UV3D { u, v })
+}

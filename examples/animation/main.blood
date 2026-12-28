@@ -1,0 +1,44 @@
+namespace demo
+
+/// The application controls each rig's phase and storage.
+priv fn measure(count: u64, joints: u64) needs { std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, bloodshot.RigError } {
+    let bind = [bloodshot.Bone { length: 1.0 }; 22]
+    let clip = animation.Clip { times: [0.0, 0.5, 1.0], radians: [] }
+    for key in 0..3 {
+        for joint in 0..joints {
+            let bend = if joint % 2 == 0 { 1.0f64 } else { -1.0f64 }
+            clip.radians.push(if key == 1 { bend } else { 0.0 })
+        }
+    }
+    let poses = [bloodshot.BonePose {}; 1100]
+    let work = [bloodshot.Bone { length: 0.0 }; 22]
+    let checksum = 0.0f64
+    let start = std.sys.Clock.now()
+    for frame in 0u64..10000u64 {
+        for i in 0u64..count {
+            let time = ((frame + i) % 60).to_f64() / 60.0
+            animation.sample(bloodshot.RigPoint { x: i.to_f64() }, bind[0..joints], clip, time, 1.0,
+                mut work, mut poses[joints*i..joints*(i+1)])?
+            checksum += poses[joints*(i+1)-1].tip.x
+        }
+    }
+    let ns = (std.sys.Clock.now() - start) / 10000
+    assert checksum > 0.0
+    std.sys.Stdio.write_out("joints=$joints rigs=$count mean_ns_per_frame=$ns checksum=$checksum\n")?
+}
+
+pub fn main() needs { std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, bloodshot.RigError, bloodshot.Error } {
+    let data = triangle()
+    let mesh = assets.load_glb(data.view_of(), assets.Primitive {})?
+    assert mesh.positions.len() == 3 && mesh.normals[2].z == 1.0f32
+    let (_, wrist) = animation.reach(bloodshot.RigPoint {}, bloodshot.RigPoint { x: 5.0 },
+        3.0, 4.0, bloodshot.TwoBoneOptions {})?
+    assert (wrist.tip.x - 5.0).abs() < 1.0e-10
+    for joints in [2u64, 22u64] {
+        measure(1, joints)?
+        measure(10, joints)?
+        measure(50, joints)?
+    }
+}
