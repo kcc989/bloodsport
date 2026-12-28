@@ -882,6 +882,7 @@ hosts, see [public object recording](object_example/README.md).
 Compare named settings with a [seeded preset sweep](object_example/README.md#sweep-registered-presets) using `record --sweep`. Use [compare --sweeps](object_example/README.md#compare-two-recorded-builds) to verify saved results across builds.
 Locate the [first changed public observation](object_example/README.md#find-the-first-public-difference) with a registered timeline.
 [Reduce and repeat a paired divergence](object_example/README.md#reduce-a-paired-divergence) with `reduce --sweeps`.
+[Inspect selected reduced frames](object_example/README.md#inspect-reduced-frame-differences) with `--pixels`.
 
 Run a trusted, newly generated graphics or physics application in a fresh
 headless Chromium instance through Playwright. Use the same Chromium and
