@@ -15,7 +15,7 @@ cp examples/assets/texture/main.blood "$stage/demo/"
 cd "$stage"
 echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core", "assets", "gfx", "demo", "bridge"] }' > workspace.blood
 echo 'Package { name:"texture_demo", entry:"texture_demo.main", caps:[.Fs,.Stdio], deps:[Dep {name:"gfx"},Dep {name:"assets"},Dep {name:"bloodshot"}] }' > demo/package.blood
-echo 'Package { name:"texture_bridge", deps:[Dep {name:"assets"},Dep {name:"bloodshot"}], ffi:Ffi {symbols:["verify_bmas"]} }' > bridge/package.blood
+echo 'Package { name:"texture_bridge", deps:[Dep {name:"assets"},Dep {name:"bloodshot"}], ffi:Ffi {symbols:["verify_bmas","mip_upload"]} }' > bridge/package.blood
 "$blood" check
 "$blood" test
 "$blood" build texture_demo.main -o inspect
@@ -31,4 +31,5 @@ if [[ ${1:-} == --box ]]; then
     ./inspect
     python3 assets/cook_texture.py embedded.png box
     ./inspect
+    node "$root/examples/assets/texture/check.mjs" --box
 fi
