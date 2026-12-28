@@ -1,0 +1,62 @@
+namespace motion_demo
+
+// Fixture-specific sampling. Only the verified KayKit export has this node layout.
+priv fn probe(w:physics.World,asset:bloodshot.SkinAsset,mut out:[f32])
+    -> bool needs { physics.Solver } fails { std.NotFound,animation.SkinError } {
+    if asset.nodes.len()!=57 { return false }
+    let model = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
+    let bindings = Vec.with_capacity<physical_pose.Binding>(9)
+    for node in [30u64,21,20,9,8,7,25,24,23] {
+        let body = w.add(physics.Description { motion:.PositionKinematic,shape:.Ball { radius:0.01 } }).get()?
+        bindings.push(physical_pose.Binding { node,body,offset:model })
+    }
+    let rig = physical_pose.bind(asset,bindings).get()?
+    let locals = [model;57]
+    let dt = 1.0f32/60.0
+    let history = Vec.with_capacity<physical_pose.Target>(9)
+    for tick in 0u64..2u64 {
+        animation.sample_locals(asset,0.2+tick.to_f32()*dt,mut locals)?
+        // Remove exporter rounding only. The bridge itself rejects any scaling.
+        for i in 0u64..57u64 {
+            let p = locals[i]
+            if !(p.scale.sub(model.scale).length()<0.00001) { return false }
+            locals[i]=animation.LocalPose { translation:p.translation,rotation:p.rotation }
+        }
+        let targets = rig.targets(model,locals).get()?
+        for row in targets {
+            if !w.set_target(row.body,row.pose.position,row.pose.rotation) { return false }
+        }
+        if !w.step(dt,1) { return false }
+        if tick==0 { history=move targets }
+    }
+    let mapped = rig.locals(w,model,locals).get()?
+    let current = rig.targets(model,mapped).get()?
+    let desired = rig.targets(model,locals).get()?
+    for i in 0u64..9u64 {
+        let row = current[i]
+        let state = physical_pose.estimate(history[i].pose,desired[i].pose,physics.Vector {},dt).get()?
+        let before = w.capture(row.body).get()?
+        if !w.release_motion(row.body) || !w.set_state(row.body,state) { return false }
+        let after = w.capture(row.body).get()?
+        let k = 4*i
+        out[k]=vec3(after.position).sub(vec3(row.pose.position)).length()
+        out[k+1]=vec3(after.linear).sub(vec3(before.linear)).length()
+        out[k+2]=vec3(after.angular).sub(vec3(before.angular)).length()
+        out[k+3]=vec3(after.angular).length()
+    }
+    true
+}
+
+@export("knight_probe")
+pub fn knight_probe(data:[u8],mut out:[f32]) -> u32 {
+    if out.len()!=36 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let asset = bloodshot.read_skin(data,50,0,.Some(0))?
+            let w = physics.World.create(physics.Vector {}).get()?
+            let ok = try { probe(w,asset,mut out)? } catch { _ => false }
+            if !w.close() || !ok { return 0 }
+            9u32
+        } catch { _ => 0u32 }
+    }
+}

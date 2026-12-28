@@ -71,3 +71,20 @@ test "reject ambiguous mapping, nonrigid poses, invalid topology and malformed i
         assert w.close()
     }
 }
+
+test "world twist includes center offset and ignores quaternion signs" {
+    let a = physics.Pose { position:physics.Vector {},rotation:physics.Rotation { x:0.70710677,y:0.0,z:0.0,w:0.70710677 } }
+    let b = physics.Pose { position:physics.Vector { y:2.0 },rotation:physics.Rotation { x:-0.5,y:-0.5,z:-0.5,w:-0.5 } }
+    let s = estimate(a,b,physics.Vector { x:1.0 },0.5).get()?
+    assert (s.linear.x+2.0).abs()<0.00001 && (s.linear.y-6.0).abs()<0.00001
+    assert (s.angular.z-3.141593).abs()<0.00001 && s.angular.x.abs()<0.00001 && s.angular.y.abs()<0.00001
+    let angle = hinge_target(a.rotation,b.rotation,physics.Vector { y:-2.0 }).get()?
+    assert (angle+1.570796).abs()<0.00001
+    assert hinge_target(a.rotation,b.rotation,physics.Vector { z:1.0 }) is .None
+    assert hinge_target(a.rotation,b.rotation,physics.Vector {}) is .None
+    assert estimate(a,b,physics.Vector {},0.0) is .None
+    assert estimate(a,b,physics.Vector {},0.000001) is .None
+    let half = physics.Pose { position:physics.Vector {},rotation:physics.Rotation { x:0.70710677,y:0.0,z:0.0,w:-0.70710677 } }
+    assert estimate(a,half,physics.Vector {},1.0) is .None
+    assert estimate(a,a,physics.Vector {},0.1).get()?.angular.x==0.0
+}

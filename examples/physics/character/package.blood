@@ -8,5 +8,5 @@ Package {
         Dep { name: "animation" }
         Dep { name: "bloodshot" }
     ]
-    ffi: Ffi { symbols: ["pose_trace","rotation_audit","endurance","corner_sample","impact_trace","rest_check","drive_trace","drive_policy","root_trace","course_open","course_close","course_tick","stride_samples","stride_pose","course_batch","terrain_pose"] }
+    ffi: Ffi { symbols: ["knight_probe","pose_trace","recovery_trace","rotation_audit","endurance","corner_sample","impact_trace","rest_check","drive_trace","drive_policy","root_trace","course_open","course_close","course_tick","stride_samples","stride_pose","course_batch","terrain_pose"] }
 }

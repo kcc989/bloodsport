@@ -24,7 +24,7 @@ priv fn linkage() -> bloodshot.SkinAsset {
 
 priv fn vec3(v:physics.Vector) -> bloodshot.V3 { bloodshot.v3(v.x,v.y,v.z) }
 
-priv fn handoff(w:physics.World,hz:u32,tip:f32,mut out:[f32])
+priv fn handoff(w:physics.World,hz:u32,tip:f32,mode:u32,mut out:[f32])
     -> bool needs { physics.Solver } fails { std.NotFound,animation.SkinError } {
     if !w.configure(physics.SolverSettings { iterations:12 }) { return false }
     let origin = physics.Vector { x:0.4,y:3.0 }
@@ -46,6 +46,12 @@ priv fn handoff(w:physics.World,hz:u32,tip:f32,mut out:[f32])
     let world = [bloodshot.Transform3D {};4]
     let palette = [bloodshot.Transform3D {};3]
     let dt = 1.0f32/hz.to_f32()
+    let hinges = Vec.with_capacity<physics.Joint>(3)
+    let start = [0.0f32;3]
+    let summary = 64*hz.to_u64()
+    let prior = [offset;4]
+    animation.sample_locals(asset,1.0-dt,mut prior)?
+    let history = rig.targets(model,prior).get()?
     for tick in 0u32..(4*hz) {
         let k = 16*tick.to_u64()
         let time = (tick+1).to_f32()/hz.to_f32()
@@ -56,22 +62,54 @@ priv fn handoff(w:physics.World,hz:u32,tip:f32,mut out:[f32])
                 if !w.set_target(row.body,row.pose.position,row.pose.rotation) { return false }
             }
         }
-        if !w.step(dt,1) { return false }
+        if mode==3 && tick>=2*hz {
+            // Ease the measured coordinates toward the animation over one second.
+            let targets = rig.targets(model,authored).get()?
+            let u = if time<3.0 { time-2.0 } else { 1.0f32 }
+            let blend = u*u*(3.0-2.0*u)
+            let left = physics.Rotation { x:0.0,y:0.0,z:0.0,w:1.0 }
+            for i in 0u64..3u64 {
+                if tick==2*hz { start[i]=w.coordinate(hinges[i]).get()? }
+                let right = targets[i].pose.rotation
+                let angle = physical_pose.hinge_target(left,right,physics.Vector { z:1.0 }).get()?
+                let target = start[i]+(angle-start[i])*blend
+                if !w.set_motor(hinges[i],.Position { target,stiffness:50000.0,damping:4000.0,maximum:300.0 }) { return false }
+                left=right.clone()
+            }
+        }
+        if !w.step(dt,if mode>=3 && tick>=2*hz { 120/hz } else { 1u32 }) { return false }
         if tick+1==hz {
             let previous = pivot
+            let targets = rig.targets(model,authored).get()?
+            let impulse = bloodshot.v3(0.0,0.0,0.0)
+            let spin = 0.0f32
             for b in bindings {
                 let before = w.capture(b.body).get()?
                 if !w.release_motion(b.body) { return false }
+                if mode!=0 {
+                    let state = physical_pose.estimate(history[b.node].pose,targets[b.node].pose,physics.Vector {},dt).get()?
+                    let v = if mode==2 { physics.Vector {} } else { state.linear.clone() }
+                    let omega = if mode==2 { physics.Vector {} } else { state.angular.clone() }
+                    if !w.set_velocity(b.body,v) || !w.set_angular_velocity(b.body,omega) { return false }
+                }
                 let after = w.capture(b.body).get()?
                 if vec3(before.position).sub(vec3(after.position)).length()>0.000001
-                    || vec3(before.linear).sub(vec3(after.linear)).length()>0.000001
-                    || vec3(before.angular).sub(vec3(after.angular)).length()>0.000001
+                    || mode==0 && vec3(before.linear).sub(vec3(after.linear)).length()>0.000001
+                    || mode==0 && vec3(before.angular).sub(vec3(after.angular)).length()>0.000001
                     || before.rotation.z!=after.rotation.z || before.rotation.w!=after.rotation.w { return false }
+                let mass = if b.node==2 { tip } else { 1.0f32 }
+                impulse=impulse.add(vec3(after.linear).sub(vec3(before.linear)).mul(mass))
+                spin=spin+(after.angular.z-before.angular.z)*mass*(0.98*0.98+0.14*0.14)/12.0
                 let hinge = w.attach_axis(previous,b.body,physics.AxisJoint { kind:.Hinge,axis:physics.Vector { z:1.0 },
                     left_anchor:physics.Vector { y:if b.node==0 { 0.0 } else { -0.5 } },
                     right_anchor:physics.Vector { y:0.5 } }).get()?
                 if !w.set_limits(hinge,-0.7,0.7) { return false }
+                hinges.push(hinge)
                 previous=b.body
+            }
+            if mode!=0 {
+                out[summary]=impulse.length()
+                out[summary+1]=spin.abs()
             }
         }
         let solved = rig.locals(w,model,authored).get()?
@@ -114,11 +152,18 @@ priv fn handoff(w:physics.World,hz:u32,tip:f32,mut out:[f32])
 
 @export("pose_trace")
 pub fn pose_trace(hz:u32,tip:f32,mut out:[f32]) -> u32 {
-    if (hz!=30 && hz!=60 && hz!=120) || !(tip>=0.5 && tip<=10.0) || out.len()!=64*hz.to_u64() { return 0 }
+    recovery_trace(hz,tip,0,mut out)
+}
+
+// 0 preserves solver velocity, 1 estimates, 2 clears, 3 drives recovery, 4 matches its stepping passively.
+@export("recovery_trace")
+pub fn recovery_trace(hz:u32,tip:f32,mode:u32,mut out:[f32]) -> u32 {
+    let extra = if mode==0 { 0u64 } else { 2u64 }
+    if mode>4 || (hz!=30 && hz!=60 && hz!=120) || !(tip>=0.5 && tip<=10.0) || out.len()!=64*hz.to_u64()+extra { return 0 }
     provide { physics.Solver } {
         try {
             let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
-            let ok = try { handoff(w,hz,tip,mut out)? } catch { _ => false }
+            let ok = try { handoff(w,hz,tip,mode,mut out)? } catch { _ => false }
             if !w.close() || !ok { return 0 }
             4*hz
         } catch { _ => 0u32 }
