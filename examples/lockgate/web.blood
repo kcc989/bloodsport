@@ -180,3 +180,16 @@ pub fn profile_route(key:u32,repeat:u32,mut out:[f32]) -> i32 needs { nav_web.Br
     }
     count
 }
+
+priv fn passage(r:Routes) -> bloodsport.nav.Passage {
+    let p=r.info[0]
+    bloodsport.nav.Passage {
+        id:p.id,polygons:p.polygons,
+        entry:bloodsport.nav.Position {x:p.ax,y:p.ay,z:p.az},
+        exit:bloodsport.nav.Position {x:p.bx,y:p.by,z:p.bz}
+    }
+}
+
+priv fn cancel_first(r:Routes) -> bool needs {nav_web.Browser} {
+    nav_web.Browser.forget(r.key,r.paths[0])==1 && !ack(r,0)
+}

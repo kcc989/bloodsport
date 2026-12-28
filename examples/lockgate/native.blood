@@ -408,3 +408,9 @@ pub fn profile_route(bytes:[u8],repeat:u32,mut out:[f32]) -> i32 needs { bloodsp
     }
     count.to_i32()
 }
+
+priv fn passage(r:Routes) -> bloodsport.nav.Passage {r.info[0]}
+
+priv fn cancel_first(r:Routes) -> bool needs {bloodsport.nav.Detour} {
+    r.paths[0].close() && !ack(r,0)
+}

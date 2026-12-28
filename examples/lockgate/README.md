@@ -1079,6 +1079,41 @@ route produced 649 ticks of lintel contact. None of those three controls
 arrived. Validate physical fit, margins and any off-mesh links for your own
 geometry and controller before sharing routes between bodies.
 
+## Off-mesh capsule sweeps
+
+Run `python3 examples/lockgate/connector.py` after the Lockgate build.
+Link 71 connects (13, 0.125, 5) to (17, 0.125, 5) in every case. A physical
+frame at X 15 leaves a 0.90-wide gap below a beam at Y 1.80. Both interior
+foot positions at X 14 and 16 are outside the frame. The middle sweep tests
+the space between them. A snapshot of three fixed colliders and the
+self-excluded dynamic body stays unchanged during the queries.
+
+| Radius | Height | Interior foot Y | Straight attempt | Forced contact ticks |
+|---:|---:|---:|---|---:|
+| 0.20 | 1.40 | 0.125 | clear | 0 |
+| 0.20 | 1.40 | 0.600 | beam | 34 |
+| 0.20 | 2.10 | 0.125 | beam | 34 |
+| 0.55 | 1.40 | 0.125 | side | 37 |
+
+The app cancels on any hit before moving. With a second trajectory it
+retires the rejected corridor, checks that stale acknowledgement fails,
+replans from the same entry and tests a bypass at Z 7.2 in the same world.
+The test also forces each rejected trajectory as a negative control.
+Only clear crossings can advance to the final ground leg. The body moves
+under velocity control in zero gravity for 50 ticks per segment at 20 ms
+per tick. An endpoint error above 0.005 on any axis stops traversal. This
+isolates shape clearance from support, gravity and jump mechanics.
+
+In a Linux release run, all three retries finished in 150 ticks without
+contact. Link IDs, endpoint X/Y, first hit travel, cast counts, contact ticks
+and acknowledgements matched Chromium to 0.0001. Each retry took two casts
+to reject and three to clear. Repeating each preflight 1,000 times for
+measurement gave 4.75–11.95 ms native and 3.6–21.5 ms Chromium across
+the three retry cases (median of five trials each). Each trial includes
+journey setup, one Rapier world, 5,000 sweeps and one crossing. Native also
+bakes the mesh while the browser reuses an adopted recipe. Collider count
+affects query cost. Use one repetition for normal operation.
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.
