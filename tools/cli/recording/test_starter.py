@@ -32,6 +32,11 @@ class Starter(unittest.TestCase):
         self.assertEqual(metadata["permissions"]["recording"],"inactive")
         self.assertFalse(metadata["local_probe"])
 
+    def difference(self, before, first, after, second, last):
+        return self.call(CLI,"inspect",before,"--timeline","--receipt",first["timeline_sha256"],
+                         "--against",after,"--against-receipt",second["timeline_sha256"],
+                         "--select","level","--ticks",f"0:{last}","--compare-frames")
+
     def test_recovery(self):
         subprocess.run([sys.executable,SDK,"partial","--with-extras"],cwd=self.root,check=True)
         self.call(CLI,"--diagnostics","err","new","source","--kit","partial","--recorder",status=1)
@@ -60,11 +65,26 @@ class Starter(unittest.TestCase):
         self.assertEqual(self.call(*run,"--sample","--save","input",status=1)["error"],"occupied")
         tape = self.root/"input"
         self.assertEqual(tape.stat().st_mode & 0o077,0)
+        walkthrough = status["walkthrough"]
+        self.assertEqual(walkthrough["replay_host"],"offline_native")
+        (self.root/"take.json").write_bytes((self.root/"input").read_bytes())
+        baseline = self.call(*run,"--replay","input","--evidence","baseline")
+        receipt = json.loads((self.root/"baseline/frames.json").read_bytes())
+        self.assertEqual((receipt["source"],len(receipt["frames"])),("offline-native-rgb",40))
+        self.assertEqual(self.call(*run,"--replay","input","--verify","baseline"),baseline)
+        self.assertEqual(self.call(*run,"--replay","input","--evidence","baseline",status=1)["error"],
+                         "occupied")
         main = self.root/"app/main.blood"
         main.write_text(main.read_text().replace("batch.ticks * 3","batch.ticks * 4"))
         changed = self.call(*run,"--replay","input")
         self.assertEqual(changed["levels"][-1],24)
         self.assertEqual(changed["actions_sha256"],sample["actions_sha256"])
+        candidate = self.call(sys.executable,*walkthrough["replay"][1:])
+        diff = self.difference("baseline",baseline,"rebuilt",candidate,31)
+        self.assertEqual(diff["status"],"different")
+        self.assertEqual(diff["first_field"],dict(tick=6,field="level",before=7,after=8))
+        self.assertEqual(diff["first_frame_tick"],6)
+        self.assertNotEqual(diff["baseline"]["sources_sha256"],diff["candidate"]["sources_sha256"])
         tape.write_bytes(tape.read_bytes().replace(b"meter.1",b"meter.2"))
         self.assertEqual(self.call(*run,"--replay","input",status=1)["error"],"invalid_input")
 
@@ -95,12 +115,19 @@ class Starter(unittest.TestCase):
             levels = replay["levels"]
             self.assertEqual(levels[-1],events[1]["tick"]-events[0]["tick"])
             receipt = json.loads((frames/"frames.json").read_bytes())
+            self.assertEqual(receipt["source"],"app-rgb")
             self.assertEqual(receipt["actions_sha256"],first["actions_sha256"])
             observations = receipt["frames"]
             self.assertTrue(3 <= len(observations) <= 40)
             self.assertEqual([o["level"] for o in observations],levels[:len(observations)])
             self.assertGreater(observations[-1]["level"],0)
             self.assertEqual(len(set(o["rgb_sha256"] for o in observations)),len(observations))
+            rebuilt = self.root/(host+"-rebuilt")
+            second = self.call(sys.executable,"-IS",script,"--replay",dest,"--evidence",rebuilt)
+            diff = self.difference(frames,first,rebuilt,second,min(31,len(observations)-1))
+            self.assertEqual(diff["status"],"match")
+            self.assertEqual((diff["baseline"]["host"],diff["candidate"]["host"]),(host,"native"))
+            self.assertEqual(diff["candidate"]["total"],40)
             image = frames/"2.ppm"
             rgb = image.read_bytes()
             image.write_bytes(rgb[:-1]+bytes([rgb[-1]^1]))
