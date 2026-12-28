@@ -14,6 +14,9 @@ breakpoint, checkpoint replay and a verified application patch.
 [Compare two application builds](DIAGNOSE.md) to find an event regression
 across a snapshot migration and resume each build from its own checkpoint.
 
+[Reproduce a browser versus Linux regression](DIAGNOSE.md#compare-a-browser-host-with-linux)
+with one command, filtered observations and optional checkpoint images.
+
 ## Discover packages and contracts
 
 ```sh

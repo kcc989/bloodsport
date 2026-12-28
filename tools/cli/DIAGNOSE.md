@@ -89,3 +89,74 @@ A failed restore or a changed suffix prevents publication of a verdict.
   contain full inputs, observations, opaque application state and any
   application-provided provenance. Review them before sharing. Diagnosis
   executes applications through the local CLI and adds no MCP mutation.
+
+## Compare a browser host with Linux
+
+For an end-to-end task from the checkout, run
+
+```sh
+cli="$PWD/tools/cli/bloodsport"
+work=$(mktemp -d)
+python3 tools/cli/debug_hosts.py "$work/Radii"
+cd "$work/Radii"
+```
+
+This opt-in exercise needs Linux, Blood 0.0.25, LLVM 19 with wasm-ld,
+Playwright, Chromium (`CHROMIUM` or /usr/bin/chromium), Pillow and
+[wgpu-native v29.0.1.1](../../examples/draw/README.md) in `WGPU_HOME`.
+It creates independent graphics projects, changes the radius rule only
+when x exceeds 400, verifies the first mismatch at input 2, reads the
+native radius through `inspect`, and applies and checks the repair. It
+also verifies that a small change fails exact comparison but passes an
+explicit 0.005 pixel radius allowance. Inspect `failure/timeline.html` and
+`repaired/timeline.html`. The script checks all manifest file digests.
+
+For your own trusted projects use `describe` → `diagnose.hosts` and
+`describe --project DIR` → `diagnosis` to find compatible registrations.
+The first project supplies the browser build. The second supplies the
+Linux library. Pass the same directory twice to check a single revision.
+
+```sh
+"$cli" diagnose baseline regression --inputs commands.json \
+  --select frame --select x --select radius --tolerance radius=0.005 \
+  --pixels --output rerun
+"$cli" inspect rerun/candidate.json --stream radius --ticks 2:2
+"$cli" diagnose baseline fixed --inputs rerun/inputs.json \
+  --select frame --select x --select radius --pixels --output verified
+```
+
+The first command should exit 1. The repaired run should exit 0.
+The command accepts 1–128 controlled actions from the generated
+`graphics` or `physics` projects with matching `pointer.v1` or `launch.v1`
+ABIs. The physics build also requires Rust with the wasm32-unknown-unknown
+target and locked Cargo dependencies. See `schema browser-inputs` and
+`explorer.corpus` in the project registration. Pointer commands take one
+step each. Use movement and click for pointer input, and Space or click
+to jump in the physics host. The adapter delivers browser input through
+Playwright and supplies the same actions and measured canvas dimensions
+to the Linux library. Each side runs its own Blood build.
+
+- Integer frame, tick and generation fields compare exactly. Registered
+  numeric coordinates compare exactly by default. Repeat `--tolerance`
+  once per selected coordinate for an absolute allowance up to 0.01
+  pixels. The timeline shows both values even for accepted discrepancies.
+- Pointer replay saves each host's pointer, scale, revision and frame
+  count in `checkpoint.json` and resumes the suffix in fresh hosts.
+  Physics reconstructs the prefix and exercises Rapier save, restore
+  and body rebinding in memory. Only the observations persist for physics.
+  Each host must reproduce its own observations exactly regardless of
+  cross-host tolerance. At index zero the check starts fresh.
+- `baseline.json` and `candidate.json` are observation traces for
+  `inspect` or the [read-only MCP server](MCP.md). Their state hashes
+  fingerprint the observed rows. To rerun, use `diagnose` with the saved
+  `inputs.json` and projects. These traces do not contain simulator saves.
+- `--pixels` renders the checkpoint input on WebGPU and wgpu-native,
+  saving both PNGs and a difference image. `report.json` → `pixels.exact`
+  and `pixels.metrics` record unmasked RGBA differences separately from
+  the semantic exit code. Check `pixel_exact` and `changed_pixels` in
+  stdout as well. Without this option Linux measures submitted
+  geometry only. The browser requests SwiftShader. Neither a successful
+  semantic comparison nor a particular driver implies identical pixels.
+- `manifest.json` hashes the output files. Review the application state
+  and inputs before sharing. The browser serves the staged web build
+  temporarily on loopback. No remote service or new MCP tool is needed.

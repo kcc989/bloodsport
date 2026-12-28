@@ -65,7 +65,7 @@ def check(contract, row, frame, tick):
             return dict(kind="range", stream=name, expected=[lo, hi], actual=v)
 
 
-async def trial(browser, url, commands, contract, capture=None, profile=None):
+async def trial(browser, url, commands, contract, capture=None, profile=None, restore_at=None, save_pointer=False, saved=None):
     from playwright.async_api import Error
     page = await browser.new_page(viewport={"width": 640, "height": 400})
     rows, errors = [], []
@@ -78,8 +78,13 @@ async def trial(browser, url, commands, contract, capture=None, profile=None):
         result["renderer"] = await page.evaluate("window.bloodsport.renderer")
         tick = 0
         for i, cmd in enumerate(commands):
+            if saved and i < restore_at:
+                tick += cmd["steps"]
+                continue
             start = perf_counter_ns()
             result["index"] = i
+            if i == restore_at:
+                result["restored"] = await page.evaluate("v => window.bloodsport.checkpoint(v)", saved)
             if "move" in cmd:
                 await page.mouse.move(*cmd["move"])
             if cmd.get("click"):
@@ -87,7 +92,7 @@ async def trial(browser, url, commands, contract, capture=None, profile=None):
             if cmd.get("key"):
                 await page.keyboard.press(cmd["key"])
             dispatched = perf_counter_ns()
-            if capture is not None and i == len(commands)-1:
+            if capture is not None and i == (restore_at if restore_at is not None else len(commands)-1):
                 frame = await page.evaluate("""cmd => {
                     const start = performance.now();
                     const row = window.bloodsport.step(cmd);
@@ -106,6 +111,8 @@ async def trial(browser, url, commands, contract, capture=None, profile=None):
                 raise ValueError("expected an observation map")
             adapters.canonical(row)
             rows.append(row)
+            if save_pointer:
+                result.setdefault("checkpoints", []).append(await page.evaluate("window.bloodsport.savePointer()"))
             tick += cmd["steps"]
             result["failure"] = check(contract, row, i+1, tick)
             if profile is not None and len(profile["samples"]) < profile["limit"]:

@@ -68,7 +68,7 @@ def contracts(configs, names):
     return selected
 
 
-def compare(traces, selected):
+def compare(traces, selected, tolerances=None):
     """Stream order is independent. Repeated observations within a stream stay ordered."""
     first = None
     rows = []
@@ -84,7 +84,7 @@ def compare(traces, selected):
                     seen.add(row["stream"])
         changes = {}
         for name in selected:
-            diff = parity.difference(values[0][name], values[1][name], 0)
+            diff = parity.difference(values[0][name], values[1][name], (tolerances or {}).get(name, 0))
             if diff:
                 changes[name] = diff
                 if first is None:
@@ -105,7 +105,13 @@ def display(value):
 def timeline(report, inputs, rows):
     first = report["first_divergence"]
     parts = [HEADER, "<h1>Selected observations</h1>",
-             "<p>Exact values per stream · each build replays its own state</p>"]
+             "<p>Each build replays its own state. Absolute tolerances (otherwise exact) · "
+             + display(report.get("tolerances", {})) + "</p>"]
+    if "pixels" in report:
+        changed = report["pixels"]["metrics"]["exact_changes"]
+        parts.append(f'<p>Input {report["resume_from"]} · {changed} changed pixels · browser, native and difference mask</p>')
+        for image in ("browser", "native", "diff"):
+            parts.append(f'<img style="float:none;width:31%;margin:0" src="{image}.png" alt="{image}">')
     if first:
         parts.append(f'<a class="fail" href="#t{first["tick"]}">First difference at input {first["tick"]}</a>')
     else:
@@ -115,6 +121,8 @@ def timeline(report, inputs, rows):
         parts.append(f'<article id="t{i}"><h2>{i} · {display(command)}</h2>')
         for name, value in row["baseline"].items():
             parts.append(f"<p>{escape(name)} · <code>{display(value)}</code></p>")
+            if name not in row["changes"] and canonical(value) != canonical(row["candidate"][name]):
+                parts.append(f'<p>Within tolerance · {display(row["candidate"][name])}</p>')
             if name in row["changes"]:
                 parts.append(f'<p class="fail">Candidate · <code>{display(row["candidate"][name])}</code></p>')
                 parts.append(f'<p class="fail">Difference · {display(row["changes"][name])}</p>')
@@ -140,6 +148,11 @@ def run(args, reserved):
             stage.mkdir()
             folders.append(projects.isolate(path, stage))
         configs = [projects.registration(folder) for folder in folders]
+        if all("diagnosis" in config for config in configs):
+            import host_diagnosis
+            return host_diagnosis.run(args, Path(tmp), folders, configs, inputs)
+        if args.tolerance or args.pixels:
+            raise ValueError("tolerances and pixels require two registered browser/native projects")
         for config in configs:
             if (config["protocol"] != adapters.FORMAT or "trace_schema" not in config
                     or config["name"] in reserved):
@@ -178,6 +191,16 @@ def run(args, reserved):
         write(out / "report.json", report)
         write(out / "observations.json", rows)
         (out / "timeline.html").write_text(timeline(report, inputs, rows))
-        shutil.copytree(out, args.output)
-        print(canonical({key: report[key] for key in ("format", "match", "ticks", "first_divergence", "resume_from")}))
-        return int(first is not None)
+        return publish(args.output, out, report)
+
+
+def publish(destination, out, report):
+    write(out / "manifest.json", dict(format="bloodsport.diagnosis-manifest.1",
+          files_sha256={p.name: digest(p) for p in out.iterdir() if p.is_file()}))
+    shutil.copytree(out, destination)
+    summary = {key: report[key] for key in ("format", "match", "ticks", "first_divergence", "resume_from")}
+    if "pixels" in report:
+        summary.update(pixel_exact=report["pixels"]["exact"],
+                       changed_pixels=report["pixels"]["metrics"]["exact_changes"])
+    print(canonical(summary))
+    return int(not report["match"])
