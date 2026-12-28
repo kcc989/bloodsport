@@ -218,6 +218,12 @@ def main():
     contacts.add_argument("--atol", type=float, default=0.0, help="absolute per-field tolerance")
     summary = subs.add_parser("summarize", help="group benchmark and sampling reports by configuration")
     summary.add_argument("reports", type=Path, nargs="+")
+    reduce = subs.add_parser("reduce", help="reduce an exactly reproducible native assertion failure")
+    reduce.add_argument("--bundle", type=Path, required=True)
+    reduce.add_argument("--adapter", type=Path, required=True, help="trusted matching native executable")
+    reduce.add_argument("--output", type=Path, required=True)
+    reduce.add_argument("--attempts", type=int, default=24)
+    reduce.add_argument("--timeout-ms", type=int, default=2000)
     draft = subs.add_parser("scenario", help="draft exact play assertions from selected trace streams")
     draft.add_argument("trace", type=Path)
     draft.add_argument("--name", required=True)
@@ -242,6 +248,12 @@ def main():
         import discovery
         print(json.dumps(discovery.api(args) if args.command == "api" else discovery.schema(args)))
         return
+    if args.command == "reduce":
+        import reduce_case
+        try:
+            return reduce_case.command(args)
+        except subprocess.TimeoutExpired:
+            raise ValueError("reduction trial timed out without proof") from None
     if args.command == "scenario":
         return scenarios.draft(args, (*APPS, "dispatch"))
     if args.command == "play":
