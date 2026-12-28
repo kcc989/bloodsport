@@ -1,0 +1,40 @@
+namespace field
+
+/// Keep the linear source across edits so grading never needs to rerender it.
+@export("orbit_plan")
+pub fn orbit_plan(mut ops:[gfx.Command],mut data:[u32],phase:u32,gain:u32,exposure:u32,chart:u32) -> u32 {
+    if ops.len<24 || data.len<8 || phase>4 || gain>200 || exposure>400 || chart>1 { return 0 }
+    let pass=gfx.Bloom {first:5,source:1,width:641,height:361,shader:1}
+    if phase==0 {
+        ops[0]=gfx.hdr_texture(1,641,361)
+        ops[1]=gfx.buffer(2,gfx.BufferDesc {bytes:16,uniform:true})
+        ops[2]=gfx.pass_pipeline(3,gfx.PassPipeline {shader:0,offscreen:true,hdr:true})
+        ops[3]=gfx.typed_group(4,gfx.BindDesc {pipeline:3,resources:[2,0,0,0]},[.Uniform,.Empty,.Empty,.Empty])
+        if gfx.bloom_setup(mut ops[4..21],pass,3500000)!=17 { return 0 }
+        ops[21]=gfx.finish()
+        return 22
+    }
+    if phase==3 {
+        if gfx.bloom_release(mut ops,pass)!=17 { return 0 }
+        for i in 0..4 { ops[17+i]=gfx.dispose(4-i.to_u32()) }
+        ops[21]=gfx.finish()
+        return 22
+    }
+    ops[0]=gfx.bloom_grade(mut data,pass,0,gfx.Grade {intensity:gain.to_f32()/100.0,exposure:exposure.to_f32()/100.0})
+    let n=1u64
+    if phase==1 {
+        data[4]=chart
+        ops[1]=gfx.upload(2,0,16,16)
+        ops[2]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:1}})
+        ops[3]=gfx.render(gfx.Render {group:4,vertices:3})
+        ops[4]=gfx.end_pass()
+        n=5
+    }
+    if phase==1 || phase==4 {
+        if gfx.bloom_filter(mut ops[n..n+15],pass)!=15 { return 0 }
+        n=n+15
+    }
+    ops[n]=gfx.bloom_present(pass)
+    ops[n+1]=gfx.finish_at(641,361)
+    n.to_u32()+2
+}

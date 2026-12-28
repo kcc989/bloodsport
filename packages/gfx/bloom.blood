@@ -1,0 +1,141 @@
+namespace gfx
+
+/// Caller reserves 17 consecutive handles within one generation. Shader
+/// indices starting at shader are extract, reduce, expand and grade.
+@derive(Copy)
+pub struct Bloom {
+    pub first:u32
+    pub source:u32
+    pub width:u32
+    pub height:u32
+    pub shader:u32
+}
+pub struct Grade {
+    pub threshold:f32 = 1.0
+    pub knee:f32 = 0.5
+    pub intensity:f32 = 0.35
+    pub exposure:f32 = 1.0
+}
+
+/// Logical attachment bytes excluding input, output and driver padding.
+pub fn bloom_bytes(w:u32,h:u32) -> u32 {
+    if w==0 || h==0 || w>8192 || h>8192 { return 0 }
+    8*(2*((w+1)/2)*((h+1)/2)+2*((w+3)/4)*((h+3)/4)+((w+7)/8)*((h+7)/8))
+}
+
+priv fn bloom_valid(d:Bloom) -> bool {
+    let slot=d.first%64
+    let src=d.source%64
+    slot>0 && slot<=47 && src!=0 && (src<slot || src>slot+16) &&
+        d.shader<=0xfffffffc && bloom_bytes(d.width,d.height)!=0
+}
+
+pub fn bloom_setup(mut ops:[Command],d:Bloom,budget:u32) -> u32 {
+    let size=bloom_bytes(d.width,d.height)
+    let b=d.first
+    if size>budget || ops.len<17 || !bloom_valid(d) { return 0 }
+    let scales=[2u32,4,8,4,2]
+    for i in 0..5 {
+        let s=scales[i]
+        ops[i]=hdr_texture(b+i.to_u32(),(d.width+s-1)/s,(d.height+s-1)/s)
+    }
+    ops[5]=sampler(b+5,SamplerDesc {linear:true})
+    ops[6]=buffer(b+6,BufferDesc {bytes:16,uniform:true})
+    for i in 0..3 {
+        ops[7+i]=pass_pipeline(b+7+i.to_u32(),PassPipeline {shader:d.shader+i.to_u32(),offscreen:true,hdr:true})
+    }
+    ops[10]=render_pipeline(b+10,d.shader+3)
+    ops[11]=typed_group(b+11,BindDesc {pipeline:b+7,resources:[d.source,b+6,0,0]},[.Sample2D,.Uniform,.Empty,.Empty])
+    for i in 0..2 {
+        let j=i.to_u32()
+        ops[12+i]=typed_group(b+12+j,BindDesc {pipeline:b+8,resources:[b+j,b+5,0,0]},[.Sample2D,.Sampler,.Empty,.Empty])
+        ops[14+i]=typed_group(b+14+j,BindDesc {pipeline:b+9,resources:[b+2+j,b+5,b+1-j,0]},[.Sample2D,.Sampler,.Sample2D,.Empty])
+    }
+    ops[16]=typed_group(b+16,BindDesc {pipeline:b+10,resources:[d.source,b+5,b+4,b+6]},[.Sample2D,.Sampler,.Sample2D,.Uniform])
+    17
+}
+
+/// Upload before opening any passes. Offset in bytes from start of payload.
+pub fn bloom_grade(mut payload:[u32],d:Bloom,offset:u32,g:Grade) -> Command {
+    let i=(offset/4).to_u64()
+    if !bloom_valid(d) || offset%4!=0 || i+4>payload.len || !(g.threshold>=0.0 && g.threshold<=65504.0 &&
+        g.knee>=0.0 && g.knee<=g.threshold && g.intensity>=0.0 && g.intensity<=64.0 &&
+        g.exposure>=0.0 && g.exposure<=65504.0) { return Command {} }
+    payload[i]=g.threshold.to_bits()
+    payload[i+1]=g.knee.to_bits()
+    payload[i+2]=g.intensity.to_bits()
+    payload[i+3]=g.exposure.to_bits()
+    upload(d.first+6,0,offset,16)
+}
+
+/// Append five passes. Sample first+4 directly for custom compositing,
+/// or draw group first+16 on a non-sRGB surface for Reinhard + sRGB.
+pub fn bloom_filter(mut ops:[Command],d:Bloom) -> u32 {
+    if !bloom_valid(d) || ops.len<15 { return 0 }
+    for i in 0..5 {
+        ops[3*i]=begin_pass(Attachments {color:ColorAttachment {target:d.first+i.to_u32()}})
+        ops[3*i+1]=render(Render {group:d.first+11+i.to_u32(),vertices:3})
+        ops[3*i+2]=end_pass()
+    }
+    15
+}
+
+/// Half-resolution linear light, available after bloom_filter.
+pub fn bloom_output(d:Bloom) -> u32 {
+    if !bloom_valid(d) { return 0 }
+    d.first+4
+}
+
+/// Draw the grade into a same-size non-sRGB surface. The grade is opaque.
+pub fn bloom_present(d:Bloom) -> Command {
+    if !bloom_valid(d) { return Command {} }
+    render(Render {group:d.first+16,vertices:3})
+}
+
+pub fn bloom_release(mut ops:[Command],d:Bloom) -> u32 {
+    if !bloom_valid(d) || ops.len<17 { return 0 }
+    for i in 0..17 { ops[i]=dispose(d.first+16-i.to_u32()) }
+    17
+}
+
+test "linear targets reject incompatible pipelines, copies and overspending" {
+    let slots=[Command {};64]
+    let done=finish()
+    let start=begin_pass(Attachments {color:ColorAttachment {target:1}})
+    let draw=render(Render {group:5,vertices:3})
+    assert validate_stream(mut slots,[hdr_texture(1,5,3),color_texture(2,5,3),
+        pass_pipeline(3,PassPipeline {shader:0,offscreen:true}),buffer(4,BufferDesc {bytes:16,uniform:true}),
+        bind_group(5,BindDesc {pipeline:3,resources:[4,0,0,0]}),done],[],1)
+    assert !validate_stream(mut slots,[start,draw,end_pass(),done],[],0)
+    assert !validate_stream(mut slots,[start,end_pass(),copy_texture(1,2),done],[],0)
+    assert !validate_stream(mut slots,[pass_pipeline(6,PassPipeline {shader:0,hdr:true}),done],[],1)
+    let d=Bloom {first:6,source:1,width:5,height:3,shader:0}
+    let ops=[Command {};18]
+    ops[17]=done
+    assert bloom_bytes(5,3)==136
+    assert bloom_output(d)==10
+    let bad=d
+    bad.first=48
+    assert bloom_release(mut ops,bad)==0
+    bad.first=1
+    assert bloom_setup(mut ops,bad,136)==0
+    assert !validate_stream(mut slots,[begin_pass(Attachments {color:ColorAttachment {target:2},
+        second:ColorAttachment {target:1}}),end_pass(),done],[],0)
+    assert !validate_stream(mut slots,[pass_pipeline(6,PassPipeline {
+        shader:0,offscreen:true,hdr:true,four_samples:true}),done],[],1)
+    assert bloom_setup(mut ops,d,135)==0
+    assert bloom_setup(mut ops,d,136)==17
+    assert validate_stream(mut slots,ops,[],4)
+    let data=[0u32;4]
+    assert bloom_grade(mut data,d,0,Grade {exposure:std.f32.NAN}).code==0
+    assert bloom_grade(mut data,d,4,Grade {}).code==0
+    assert bloom_release(mut ops,d)==17
+    assert validate_stream(mut slots,ops,[],0)
+    assert !validate_stream(mut slots,ops,[],0)
+    let rebuilt=d
+    rebuilt.first=70
+    assert bloom_setup(mut ops,rebuilt,136)==17
+    assert validate_stream(mut slots,ops,[],4)
+    assert bloom_release(mut ops,rebuilt)==17
+    assert validate_stream(mut slots,ops,[],0)
+}

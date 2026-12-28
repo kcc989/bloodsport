@@ -1,6 +1,6 @@
 namespace gfx
 
-/// Color zero selects the caller's surface. Nonzero targets are owned RGBA8.
+/// Color zero selects the caller's surface. Nonzero targets are owned RGBA8 or RGBA16Float.
 @derive(Copy)
 pub struct ColorAttachment {
     pub target:u32 = 0
@@ -32,6 +32,7 @@ pub struct PassPipeline {
     pub premultiplied:bool = false
     pub two_groups:bool = false
     pub offscreen:bool = false
+    pub hdr:bool = false
     pub dual:bool = false
     pub dynamic:bool = false
     pub four_samples:bool = false
@@ -40,12 +41,17 @@ pub struct PassPipeline {
 pub fn color_texture(id:u32,width:u32,height:u32) -> Command {
     Command {code:2,id,args:[width,height,0,3,0,0]}
 }
+/// Filterable, linear RGBA16Float render attachment, single sample.
+pub fn hdr_texture(id:u32,width:u32,height:u32) -> Command {
+    Command {code:2,id,args:[width,height,0,3,6,0]}
+}
 pub fn pass_pipeline(id:u32,d:PassPipeline) -> Command {
     if d.dynamic && d.two_groups { return Command {} }
     let p=indexed_pipeline(id,IndexedPipeline {shader:d.shader,layout:d.layout,depth:d.depth,
         cull_back:d.cull_back,alpha:d.alpha,two_groups:d.two_groups})
     if d.premultiplied { p.args[4]=p.args[4]|4100 }
     if d.offscreen { p.args[4]=p.args[4]|8 }
+    if d.hdr { p.args[4]=p.args[4]|8192 }
     if d.dual { p.args[4]=p.args[4]|16 }
     if d.dynamic { p.args[4]=p.args[4]|32 }
     if d.four_samples { p.args[4]=p.args[4]|64 }
@@ -91,6 +97,7 @@ priv fn transition(mut slots:[Command],pass:Command,w:u32,h:u32,enter:bool) -> b
             let k=(id%64).to_u64()
             let slot=slots[k]
             let kind=if i==2 {if stencil {5u32} else {2u32}} else if i==0 && resolve {4u32} else {3u32}
+            if kind==3 && slot.args[4]==6 && a[0]!=0 { return false }
             if kind==5 && slot.args[2]!=(if resolve {4u32} else {1u32}) { return false }
             if slot.id!=id || slot.code!=2 || slot.args[3]!=kind || slot.args[0]!=w || slot.args[1]!=h ||
                 (enter && (flags&1)!=0 && slot.args[5]==0) { return false }
