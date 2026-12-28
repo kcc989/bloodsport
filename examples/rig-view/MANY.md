@@ -12,13 +12,15 @@ to 64. Move to orbit, click to scrub, pan with the arrows and press D to
 inspect the selected key's shadow. At four slots the two large layouts
 select the same sources. Use sixteen slots to see the added bank of lights.
 
+Press **I** to test [separate lists per material range](RECEIVERS.md) on one actor.
+
 ## Use the selector
 
 The [Blood selector](../../packages/gfx/surface.blood) takes a slice of
 `LocalLight` values and a caller-defined world-space box. Use a box that
 encloses all relevant receivers for this submission, including animated
 extremes and the floor. The same function can run separately for different
-views or objects. Each regular material submission uses one list.
+views or objects. This example defaults to one list for all material ranges.
 
 ```blood
 let chosen=[gfx.LightSelection {}]
