@@ -45,6 +45,12 @@ def check(graph):
         closure = resolve(graph, [name])
         if package["path"].startswith(("packages/", "backends/", "vendor/")):
             for dep, info in closure.items():
+                # The explicitly selected sensing integration combines physics
+                # and action windows. Any core consumer of it still fails here
+                # when the consumer's own transitive closure reaches bs_action.
+                if (name == "sensing" and package["path"] == "packages/physics/sensing"
+                        and dep == "bs_action" and info["path"] == "extras/action"):
+                    continue
                 if info["path"].startswith(("examples/", "extras/", "tools/")):
                     raise ValueError(f"{name} requires optional component {dep}")
 

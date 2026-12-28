@@ -8,7 +8,7 @@ The packages share no mandatory world or scheduler.
 ## Run
 
 Use Linux x86-64, Blood 0.0.25 (set BLOOD to the compiler path), Clang
-and LLD 19, a C++17 compiler, ar, Git, Rust 1.90.0 with the
+and LLD 19, SDL2 development headers and libraries, a C++17 compiler, ar, Git, Rust 1.90.0 with the
 wasm32-unknown-unknown target, WASI SDK 25 (set WASI_SDK_PATH), npm and
 Python 3. Cargo and npm use the repository lockfiles. Recast is fetched
 and checked by packages/nav/build.sh unless RECAST_SOURCE points to the
@@ -29,10 +29,56 @@ or Face south and press Remix. The audio clock drives a replay of the
 browser's own simulation. Remix renders the whole clip and may interrupt
 playback. The native reference files are used only by the comparison test.
 
+## Live simulation and playback
+
+From the same build, select **Run live simulation** or open
+http://127.0.0.1:8100/live.html with WebAssembly JSPI and AudioWorklet
+support (tested on Chromium 156). Press Start. Move the listener, toggle
+Face south, change occlusion or open the gate before the scheduled time.
+Select Scripted listener to return to the moving reference. Stop discards
+pending audio. A new Start creates a fresh world, mesh, mixer and stream.
+Browsers without JSPI can still play the replay page.
+
+Run the same scripted crossing on the default SDL output with
+`python3 examples/lockgate/live.py`. For repeatable validation without
+physical speakers, use these commands from the repository root.
+
+```sh
+SDL_AUDIODRIVER=disk SDL_DISKAUDIOFILE="$PWD/target/lockgate/live.raw" python3 examples/lockgate/live.py
+python3 examples/lockgate/check-disk.py
+python3 examples/lockgate/check-live.py
+```
+
+Both hosts wait for queue space before the next physics step. Each step
+produces exactly 960 stereo frames from the latest poses and contact
+onsets. The listener moves from X 2 toward X 22, turns at tick 600 and
+has 85% direct occlusion on ticks 150 through 284. Occlusion is supplied
+by the application and leaves the echo send intact. Opening the physical
+gate early changes the contacts and trajectories. These choices live in
+the example, outside the navigation, audio and physics packages.
+
+The native host primes eight blocks (7,680 frames, 160 ms) with SDL
+paused, then waits in 2 ms increments with a timeout. An earlier four-block
+disk test had a gap under load. The disk check rejects any internal gap.
+The browser uses the existing AudioWorklet queue with an eight-block cap
+(7,680 frames, 160 ms) and starts four 128-frame quanta ahead. JSPI suspends
+the producer during backpressure. The canvas shows the latest generated
+pose, so sound can trail the display by queued audio plus device latency.
+A long main-thread stall can produce silence. The page reports frames
+consumed and missed. Neither queue provides a hardware latency guarantee.
+
+Live playback reuses a mono scratch block, one stereo output block, four
+send states and a spatial bus. The fixed 80,000-byte pose trace supports
+drawing trails and validation. No full clip is allocated by the live player.
+Web Audio copies each submitted block. The test alone fetches native trace
+and PCM references. It compares the samples submitted to the worklet
+and checks its consumption counters. Only SDL's disk test examines actual
+device output bytes. No physical speakers were tested.
+
 ## What the caller controls
 
 - simulation.blood.in is shared between builds. The only substitution
-  adds the browser navigation service to the effect list. Native and
+  selects native or browser services in the effect list. Native and
   browser route helpers translate the package APIs to a waypoint.
   Both use the same triangle recipe, wall, endpoint IDs and steer settings.
 - At 50 Hz the app reads a snapshot of every body before issuing velocity
@@ -80,11 +126,24 @@ difference was 2.99e-8. Rendering the native trace through the browser
 mixer matched exactly. Browser playback is checked through seeking and
 remixing, without physical speaker verification.
 
+In a live run, SDL disk output matched 960,000 stereo frames exactly
+after 512 leading silent frames. Chromium consumed all 960,000 frames,
+reported zero missed frames and reached 7,680 pending frames. Maximum
+absolute difference against native scripted PCM was 1.40e-9. The Blood
+WASM memory stayed at 1,703,936 bytes between ticks 4 and 999. This
+excludes JS, the worklet and the other WASM modules. Time from reading
+controls to queue submission, including simulation and mixing and
+excluding backpressure and painting, measured 1.8 ms at the 95th
+percentile and 49.3 ms maximum. A four-block browser run missed 384
+frames on the same host. A second Start with manual controls opened the
+gate at tick 15. The lead ball passed X 11 without gate contact before
+Stop released the stream at tick 304.
+
 ## Dependencies
 
 The demo consumes existing bindings without modifying the physics backend.
 See [Rapier 0.22.0](../../backends/physics-rapier/reuse.json),
 [Recast and Detour 1.6.0](../../packages/nav/reuse.json),
-[recast-navigation-js 0.44.0](../../backends/nav-web/reuse.json) and the
+[recast-navigation-js 0.44.0](../../backends/nav-web/reuse.json), [SDL](../../backends/audio-sdl/reuse.json) and the
 [Blood and Bloodshot audio provenance](../../packages/audio/reuse.json)
 for pinned versions, upstream files and licensing.

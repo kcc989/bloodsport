@@ -1,0 +1,18 @@
+Package {
+    name: "rig_view"
+    deps: [
+        Dep { name: "bloodshot" }
+        Dep { name: "assets" }
+        Dep { name: "animation" }
+        Dep { name: "gfx" }
+        Dep { name: "physics", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
+        symbols: [
+            "rig_load", "rig_frame", "rig_batch", "rig_preview", "rig_textured",
+            "rig_smooth", "rig_lights", "rig_cooked", "crowd_size", "crowd_open",
+            "crowd_step", "crowd_place", "crowd_close", "crowd_allocs"
+        ]
+    }
+}

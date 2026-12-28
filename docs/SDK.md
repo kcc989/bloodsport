@@ -73,6 +73,41 @@ upgrade, install into a sibling directory, compare locks, change the member
 paths and run your app tests. Package versions alone do not guarantee API
 or binary compatibility. Kits predating format 1 need repacking.
 
+## Select helpers independently
+
+Add `--with-extras` when packing to include four optional libraries. The
+normal eight-package installation stays unchanged until you explicitly
+select a helper. For example, the following installation contains only
+action windows and clock arithmetic.
+
+```sh
+work=$(mktemp -d)
+python3 scripts/sdk.py "$work/kit.tar.gz" --with-extras
+python3 scripts/sdk.py "$work/kit.tar.gz" --install "$work/sdk" \
+  --package bs_clock --package bs_action
+```
+
+| Optional package | Example use |
+| --- | --- |
+| [bs_clock](../extras/clock) | Bound catch-up ticks and retain fractional time with `advance`. |
+| [bs_action](../extras/action) | Accept an event once in a caller-defined `Window`. |
+| [bs_replay](../extras/replay) | Fold application-defined state into a diagnostic frame hash. Includes the Bloodshot license. |
+| [bs_world](../extras/world) | Allocate generation-checked slots for your own columns. |
+
+Each works without the other three. The [isolated test](../scripts/check-sdk.sh)
+uses a 10 ms clock and accepts one action in ticks 2–4. It checks the
+19, 20, 49 and 50 ms boundaries in native Blood and WASM.
+
+For the [swept sensor helper](../packages/physics/sensing), combine
+`--with-hosts --with-extras` at pack time and select `--package sensing`.
+This adds `physics` and `bs_action` to the installation. Selecting
+`physics` alone omits both the helper and action package. The
+[scanner test](../scripts/conformance/sensing.sh) uses the installed
+sources to run the existing native and Chromium example. It needs the
+[Linux Rust and browser dependencies](VALIDATION.md#reproduce-the-manual-suite).
+With Blood on PATH and `CHROMIUM` set to your Chromium executable, run
+`scripts/conformance/sensing.sh "$(mktemp -d)/scanner"`.
+
 ## Opt into host adapters
 
 Follow the [Glider walkthrough](../examples/glider/README.md) to build
@@ -107,7 +142,10 @@ and records its SHA-256. Selecting only `input` installs no hosts.
 Selecting `bloodsport.audio` adds the Web Audio modules and stream processor
 under `backends/audio-web`. The default kit includes the mixer without
 browser modules.
-New graphics kits include the [command adapters](../scripts/conformance/README.md#compute-and-rendering-commands).
+New graphics kits include the [command adapters](../scripts/conformance/README.md#compute-and-rendering-commands)
+and the WebGPU lit renderer with its WGSL shader. The [Crossing benchmark](../scripts/conformance/crowd)
+adds `assets` to the selection above and loads a CC0 animated mesh. The
+benchmark, character, compiler and application rules stay outside the kit.
 Older format 2 kits retain their original adapter sets. Check the locked
 paths before using a new host API. Both `physics` and `bloodsport.nav`
 require an explicit `allow_ffi: true` on their dependency. See the
@@ -151,7 +189,7 @@ are available through the optional host kit.
 The kit uses committed HEAD, even with local edits. It records the exact
 revision in SOURCE.txt and the payload hashes in SHA256SUMS. Use a fresh
 output path. The checksums detect accidental changes and do not authenticate
-a third-party archive. The kit omits examples, optional extras, compiled
+a third-party archive. The default kit omits examples, optional extras, compiled
 libraries, system drivers, tools and compiler. Format 2 includes selected
 adapter sources only. It is a local evaluation
 proof. No project-wide license for redistribution has been selected.

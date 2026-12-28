@@ -156,6 +156,12 @@ on SwiftShader. The browser created and destroyed six buffers and three
 textures over four submissions. This exercises explicit resource release
 within one device. The indexed profile tests device recreation separately.
 
+## Simulation and graphics together
+
+[Crossing](crowd) installs animation, assets, graphics and physics from a
+single host archive. It checks ground contacts, root motion, two canvas
+captures and timestamp queries at 2560 × 1440.
+
 ## Repeated teardown
 
 The [lifetime checks](LIFETIME.md) run Signal Field repeatedly in one Linux

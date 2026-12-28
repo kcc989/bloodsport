@@ -118,7 +118,7 @@ priv fn stance(w:physics.World, rig:bloodshot.SkinAsset, hip:u64, runs:[animatio
 priv fn run(data:[u8], index:u32, repeats:u32, mut trace:[f32], mut vertices:[gfx.Vertex], mut indices:[u32])
     -> u32 needs { physics.Solver }
     fails { std.NotFound,bloodshot.Error,animation.SkinError,bloodshot.RigError } {
-    if index > 5 || repeats == 0 || repeats > 100 || trace.len < 200 || (index >= 2 && trace.len < 240) { return 0 }
+    if index > 7 || repeats == 0 || repeats > 100 || trace.len < 200 || (index >= 2 && trace.len < 240) { return 0 }
     let rig = assets.load_skin(data,2-index.to_u64()%2,0,.Some(0))?
     if rig.nodes.len() != 22 || rig.joints.len() != 19 || rig.mesh.indices.len() > indices.len { return 0 }
     let runs = animation.skin_runs(rig.influences.view_of())
@@ -127,7 +127,7 @@ priv fn run(data:[u8], index:u32, repeats:u32, mut trace:[f32], mut vertices:[gf
         let w = physics.World.create(physics.Vector {}).get()?
         let ok = try {
             if index < 2 { stance(w,rig,3-index.to_u64(),runs.view_of(),mut trace,mut vertices)? } else {
-                terrain(w,rig,3-index.to_u64()%2,index >= 4,runs.view_of(),mut trace,mut vertices)?
+                terrain(w,rig,3-index.to_u64()%2,index >= 4 && index < 6,index >= 6,runs.view_of(),mut trace,mut vertices)?
             }
             true
         }
