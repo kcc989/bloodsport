@@ -150,3 +150,11 @@ command, policy and observation age. Reproduce with the saved case and the
 original scenario name. Avoid regenerating expectations from a failed run.
 Report the trace digest and selected input range. Compare benchmark workload,
 binary, input and output digests before attributing timing changes to code.
+
+For a native assertion failure with a matching standalone binary, try
+`reduce --bundle failed --adapter bin/station-router --output reduced`.
+Read `reduction.json` for the original indices and trial budget. Check that
+the application policy, failed value and relevant prior state still explain
+the issue. Replay the reduced trace, then run `play` with the reduced case
+and the original scenario name. Report the observed reduction and any
+unchanged history. Avoid claiming a globally minimal cause.

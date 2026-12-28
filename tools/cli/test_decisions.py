@@ -52,6 +52,42 @@ class Decisions(unittest.TestCase):
         self.assertIn("routing.choice mismatch at tick 1", error)
         self.call("test", "--on-failure", "invalid", code=2)
 
+    def test_reduce(self):
+        self.call("build", *self.project, "--output", "bin")
+        config = self.config
+        case = config["scenarios"]["weights"]
+        # Move the failure to tick 4. A direct jump to the failing input also
+        # breaks the assertion but changes changed_mode and is not equivalent.
+        case["inputs"][1]["policy"]["capacity_weight"] = 5
+        case["inputs"][:0] = [case["inputs"][2]] * 3
+        for rule in case["expect"]:
+            rule["tick"] += 3
+        (self.root / "suite").write_text(json.dumps(config))
+        adapter = "bin/station-router"
+        self.call("play", "--adapter", adapter, "--suite", "suite", "--scenario", "weights",
+                  "--on-failure", "failure", code=1)
+        args = ["reduce", "--adapter", adapter, "--bundle", "failure"]
+        report = json.loads(self.call(*args, "--output", "reduced"))
+        self.assertEqual(report["kept"], [3, 4])
+        self.assertEqual(report["reduced_tick"], 1)
+        reduced = self.root / "reduced"
+        saved = json.loads((reduced / "case.json").read_text())["scenarios"]["weights"]
+        self.assertEqual(saved["inputs"], case["inputs"][3:5])
+        self.assertEqual(saved["expect"][-1], dict(case["expect"][2], tick=1))
+        self.assertIn("verified 2", self.call("replay", "reduced/trace.json", "--adapter", adapter))
+        self.assertIn("routing.choice mismatch at tick 1", self.call(
+            "play", "--adapter", adapter, "--suite", "reduced/case.json", "--scenario", "weights", code=1))
+        limited = json.loads(self.call(*args, "--output", "limited", "--attempts", "1"))
+        self.assertEqual(limited["kept"], list(range(7)))
+        for change in (["--adapter", CLI], ["--attempts", "65"]):
+            self.call(*args, *change, "--output", "bad", code=1)
+        source = self.root / "failure/trace.json"
+        original = json.loads(source.read_text())
+        original["ticks"][4]["state_hash"]["lo"] ^= 1
+        source.write_text(json.dumps(original))
+        self.assertIn("did not replay exactly", self.call(*args, "--output", "bad", code=1))
+        self.assertFalse((self.root / "bad").exists())
+
     def test_generate(self):
         self.call("test", *self.project, "--scenario", "weights", "--record", "trace")
         trace = json.loads((self.root / "trace").read_text())
