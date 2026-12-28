@@ -84,6 +84,7 @@ int main(void) {
     assert(!bs_window_metrics(id, snapshot, 12));
     assert(!bs_window_hide_cursor(id, 1));
     assert(!bs_window_fullscreen(id, 1));
+    assert(bs_window_request_fullscreen(id, 1)==-4);
     bs_window_close(id);
     return 0;
 }

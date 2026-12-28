@@ -33,7 +33,7 @@ typedef struct {
 #endif
     uint32_t id, sdl_id;
     int hidden, event_width, event_height;
-    bool minimized, obscured;
+    bool minimized, obscured, owns_fullscreen;
     size_t head, count, peak;
     uint64_t stalls;
     Record queue[QUEUE_SIZE];
@@ -729,6 +729,7 @@ uint32_t bs_window_metrics(uint32_t id, int32_t *words, size_t count) {
         mode = (SDL_DisplayMode){0};
     }
     uint32_t flags = SDL_GetWindowFlags(window);
+    if (!(flags & SDL_WINDOW_FULLSCREEN)) lookup(id)->owns_fullscreen = false;
     int w, h, pw, ph;
     SDL_GetWindowSize(window, &w, &h);
 #if SDL_VERSION_ATLEAST(2, 26, 0)
@@ -748,10 +749,34 @@ uint32_t bs_window_metrics(uint32_t id, int32_t *words, size_t count) {
     return 1;
 }
 
+// SDL can report success for two desktop fullscreen windows on one output
+// while leaving one at its old size. Query current display indices on each call.
+int32_t bs_window_request_fullscreen(uint32_t id, uint32_t enabled) {
+    Slot *s = lookup(id);
+    if (!s) return -4;
+    if (enabled>1) return -1;
+    const bool active = (SDL_GetWindowFlags(s->window) & SDL_WINDOW_FULLSCREEN)!=0;
+    if (!active) s->owns_fullscreen = false;
+    if (active && !s->owns_fullscreen) return -5;
+    if (active==enabled) return 1;
+    if (enabled) {
+        int output = SDL_GetWindowDisplayIndex(s->window);
+        if (output<0) return 0;
+        for (size_t i=0;i<MAX_WINDOWS;++i) {
+            SDL_Window *other = slots[i].window;
+            if (!other || other==s->window || !(SDL_GetWindowFlags(other)&SDL_WINDOW_FULLSCREEN)) continue;
+            int index = SDL_GetWindowDisplayIndex(other);
+            if (index<0) return -1;
+            if (index==output) return -5;
+        }
+    }
+    if (SDL_SetWindowFullscreen(s->window,enabled ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0)) return -1;
+    s->owns_fullscreen = enabled!=0;
+    return 1;
+}
+
 uint32_t bs_window_fullscreen(uint32_t id, uint32_t enabled) {
-    SDL_Window *window = bs_window_borrow(id);
-    if (!window || enabled > 1) return 0;
-    return SDL_SetWindowFullscreen(window, enabled ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) == 0;
+    return bs_window_request_fullscreen(id,enabled)==1;
 }
 
 uint32_t bs_window_hide_cursor(uint32_t id, uint32_t hidden) {

@@ -1,0 +1,70 @@
+namespace fullscreen_probe
+
+priv fn pump() needs {platform_native.Host,std.sys.Clock} {
+    for tick in 0..20 {
+        while platform_native.poll_any() is .Some(_) {}
+        std.sys.Clock.sleep(std.time.nanos(5000000))
+    }
+}
+
+priv fn matches(w:platform_native.Handle,active:bool,width:i32,height:i32) -> bool needs {platform_native.Host,std.sys.Clock} {
+    for attempt in 0..10 {
+        let .Some(s) = platform_native.metrics(w) else { return false }
+        if s.fullscreen==active && s.width==width && s.height==height { return true }
+        pump()
+    }
+    false
+}
+
+priv fn check(a:platform_native.Handle,b:platform_native.Handle) -> i32 needs {platform_native.Host,std.sys.Clock} {
+    pump()
+    let .Some(initial) = platform_native.metrics(a) else { return -1 }
+    let width = initial.display.width
+    let height = initial.display.height
+    if initial.fullscreen {
+        // A kiosk compositor may make both windows fullscreen before any call.
+        if !(platform_native.request_fullscreen(a,false) is .Busy) ||
+           !(platform_native.request_fullscreen(b,true) is .Busy) { return -2 }
+        pump()
+        if matches(a,true,width,height) && matches(b,true,width,height) { return 2 }
+        return -3
+    }
+    if !matches(a,false,320,200) || !matches(b,false,440,300) { return -4 }
+    if !(platform_native.request_fullscreen(a,true) is .Applied) ||
+       !(platform_native.request_fullscreen(b,true) is .Busy) { return -5 }
+    pump()
+    if !matches(a,true,width,height) || !matches(b,false,440,300) { return -6 }
+    if !(platform_native.fullscreen(b,true) is .Failed) ||
+       !(platform_native.request_fullscreen(a,false) is .Applied) { return -7 }
+    pump()
+    if !matches(a,false,320,200) || !(platform_native.request_fullscreen(b,true) is .Applied) { return -8 }
+    pump()
+    if !matches(b,true,width,height) || !(platform_native.request_fullscreen(a,true) is .Busy) { return -9 }
+    1
+}
+
+pub enum Failure { Open, Test }
+pub fn main() needs {std.sys.Clock,std.sys.Stdio} fails {Failure,std.sys.IoError} {
+    provide {platform_native.Host} {
+        let .Some(a) = platform_native.open(platform.Window {width:320,height:200}) else {
+            std.sys.Stdio.write_out("Cannot open first window\n")?
+            fail Failure.Open
+        }
+        let .Some(b) = platform_native.open(platform.Window {width:440,height:300}) else {
+            platform_native.close(move a)
+            std.sys.Stdio.write_out("Cannot open second window\n")?
+            fail Failure.Open
+        }
+        let result = check(a,b)
+        platform_native.close(move b)
+        pump()
+        if result==1 && !(platform_native.request_fullscreen(a,true) is .Applied) { result = 0 }
+        platform_native.close(move a)
+        if result<=0 {
+            std.sys.Stdio.write_out("Fullscreen failure at stage $result\n")?
+            fail Failure.Test
+        }
+        if result==1 { std.sys.Stdio.write_out("Desktop enter, conflict, restore, handoff and close passed\n")? }
+        else { std.sys.Stdio.write_out("Externally managed fullscreen preserved\n")? }
+    }
+}
