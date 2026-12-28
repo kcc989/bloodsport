@@ -1,5 +1,11 @@
 """Optional application-declared stream contracts and reproducible input cases."""
 import adapters
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+
+import timeline
 
 QUEUE_SCHEMA = {
     "id": "queue.observations.v1",
@@ -96,20 +102,19 @@ def evaluate(case, contract, trace):
 
 def check(config, name, trace):
     case = select(config, name)
-    for row in evaluate(case, config["trace_schema"], trace):
+    return summarize(name, trace, evaluate(case, config["trace_schema"], trace))
+
+
+def summarize(name, trace, checks):
+    for row in checks:
         if not row["pass"]:
             raise ValueError(f"{name}: {row['stream']} mismatch at tick {row['tick']}")
-    return dict(scenario=name, ticks=len(trace["ticks"]), assertions=len(case["expect"]),
+    return dict(scenario=name, ticks=len(trace["ticks"]), assertions=len(checks),
                 final_state=trace["ticks"][-1]["state_hash"])
 
 
 def play(args, reserved):
     """The caller selects an executable. A suite supplies data only."""
-    import hashlib
-    import json
-    import tempfile
-    from pathlib import Path
-
     config = json.loads(args.suite.read_bytes())
     name = config["name"]
     if not isinstance(name, str) or not name or name in reserved:
@@ -117,44 +122,50 @@ def play(args, reserved):
     contract = config["trace_schema"]
     validate_schema(contract)
     case = select(config, args.scenario)
-    import timeline
     if args.assertions:
         extra = json.loads(args.assertions.read_bytes())
         if not isinstance(extra, list) or not extra:
             raise ValueError("expected an additional assertion list")
         case["expect"].extend(extra)
+    run_case(config, args.scenario, args.adapter, args.record, args.on_failure, args.evidence)
+
+
+def run_case(config, scenario, binary, record, on_failure, evidence=None, cwd=None):
+    name = config["name"]
+    contract = config["trace_schema"]
+    case = select(config, scenario)
     for row in case["expect"]:
         validate_assertion(row, case, contract)
-    paths = [p.resolve() for p in (args.record, args.on_failure, args.evidence) if p]
+    paths = [p.resolve() for p in (record, on_failure, evidence) if p]
     if any(p.exists() or any(q in p.parents for q in paths) for p in paths) or len(set(paths)) != len(paths):
         raise ValueError("choose new, disjoint output paths")
-    if args.evidence:
+    if evidence:
         if len(case["inputs"]) > 64:
             raise ValueError("play evidence is bounded to 64 input actions")
-        args.evidence.mkdir(parents=True)
-    trace = adapters.execute_adapter(args.adapter, name, case["inputs"], schema=contract,
-                                     evidence=args.evidence)
-    trace["scenario"] = args.scenario
-    trace["adapter_sha256"] = hashlib.sha256(args.adapter.read_bytes()).hexdigest()
-    suite = dict(name=name, trace_schema=contract, scenarios={args.scenario: case})
+        evidence.mkdir(parents=True)
+    trace = adapters.execute_adapter(binary, name, case["inputs"], schema=contract,
+                                     evidence=evidence, cwd=cwd)
+    trace["scenario"] = scenario
+    trace["adapter_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
+    suite = dict(name=name, trace_schema=contract, scenarios={scenario: case})
     checks = evaluate(case, contract, trace)
-    if args.evidence:
-        timeline.write(args.evidence, trace, suite, checks)
-    if args.record:
-        with args.record.open("x") as f:
+    if evidence:
+        timeline.write(evidence, trace, suite, checks)
+    if record:
+        with record.open("x") as f:
             json.dump(trace, f)
     try:
-        result = check(config, args.scenario, trace)
+        result = summarize(scenario, trace, checks)
     except ValueError as error:
-        if args.on_failure:
-            target = args.on_failure.resolve()
+        if on_failure:
+            target = on_failure.resolve()
             target.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
                 folder = Path(tmp) / "failure"
                 folder.mkdir()
                 timeline.write(folder, trace, suite, checks)
                 (folder / "failure.json").write_text(adapters.canonical(
-                    dict(scenario=args.scenario, error=str(error), adapter_sha256=trace["adapter_sha256"])))
+                    dict(scenario=scenario, error=str(error), adapter_sha256=trace["adapter_sha256"])))
                 folder.rename(target)
         raise
     print(json.dumps(result))

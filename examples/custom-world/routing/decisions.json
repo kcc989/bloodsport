@@ -1,0 +1,86 @@
+{
+  "name": "station-router",
+  "entry": "routing.main",
+  "protocol": "bloodsport.headless.v2",
+  "trace_schema": {
+    "id": "routing.audit.v1",
+    "streams": {
+      "routing.policy": {"kind":"event","type":"object","per_tick":true},
+      "routing.evaluations": {"kind":"event","type":"array","per_tick":true},
+      "routing.eligible": {"kind":"counter","type":"integer","per_tick":true},
+      "routing.rejected": {"kind":"counter","type":"integer","per_tick":true},
+      "routing.choice": {"kind":"event","type":"object","per_tick":true}
+    }
+  },
+  "scenarios": {
+    "weights": {
+      "inputs": [
+        {
+          "policy":{"max_age":2,"capacity_weight":5,"delay_weight":1},
+          "request":{"now":10,"readings":[
+            {"station":8,"tick":10,"free":2,"delay":14},
+            {"station":7,"tick":10,"free":1,"delay":9},
+            {"station":1,"tick":10,"free":0,"delay":0},
+            {"station":2,"tick":11,"free":3,"delay":0},
+            {"station":3,"tick":7,"free":4,"delay":0}
+          ]}
+        },
+        {
+          "policy":{"max_age":2,"capacity_weight":6,"delay_weight":1},
+          "request":{"now":10,"readings":[
+            {"station":8,"tick":10,"free":2,"delay":14},
+            {"station":7,"tick":10,"free":1,"delay":9},
+            {"station":1,"tick":10,"free":0,"delay":0},
+            {"station":2,"tick":11,"free":3,"delay":0},
+            {"station":3,"tick":7,"free":4,"delay":0}
+          ]}
+        },
+        {
+          "policy":{"max_age":2,"capacity_weight":6,"delay_weight":1},
+          "request":{"now":13,"readings":[{"station":8,"tick":10,"free":2,"delay":14}]}
+        },
+        {
+          "policy":{"max_age":2,"capacity_weight":6,"delay_weight":1},
+          "request":{"now":14,"readings":[{"station":8,"tick":12,"free":2,"delay":2}]}
+        }
+      ],
+      "expect": [
+        {"tick":0,"stream":"routing.evaluations","values":[[
+          {"station":8,"reason":"eligible","utility":-4},
+          {"station":7,"reason":"eligible","utility":-4},
+          {"station":1,"reason":"full","utility":null},
+          {"station":2,"reason":"future","utility":null},
+          {"station":3,"reason":"stale","utility":null}
+        ]]},
+        {"tick":0,"stream":"routing.choice","values":[{"now":10,"station":7,"score":-4,"changed_mode":true}]},
+        {"tick":1,"stream":"routing.choice","values":[{"now":10,"station":8,"score":-2,"changed_mode":false}]},
+        {"tick":2,"stream":"routing.choice","values":[{"now":13,"station":null,"score":null,"changed_mode":true}]},
+        {"tick":3,"stream":"routing.choice","values":[{"now":14,"station":8,"score":10,"changed_mode":true}]}
+      ]
+    }
+  },
+  "input_schema": {
+    "type":"object","required":["request","policy"],"additionalProperties":false,
+    "properties":{
+      "policy":{"type":"object","required":["max_age","capacity_weight","delay_weight"],"additionalProperties":false,
+        "properties":{
+          "max_age":{"type":"integer","minimum":0,"maximum":18446744073709551615},
+          "capacity_weight":{"type":"integer","minimum":0,"maximum":1000000},
+          "delay_weight":{"type":"integer","minimum":0,"maximum":1000000}
+        }},
+      "request":{"type":"object","required":["now","readings"],"additionalProperties":false,
+        "properties":{
+          "now":{"type":"integer","minimum":0,"maximum":18446744073709551615},
+          "readings":{"type":"array","maxItems":256,"items":{
+            "type":"object","required":["station","tick","free","delay"],"additionalProperties":false,
+            "properties":{
+              "station":{"type":"integer","minimum":0,"maximum":18446744073709551615},
+              "tick":{"type":"integer","minimum":0,"maximum":18446744073709551615},
+              "free":{"type":"integer","minimum":0,"maximum":4294967295},
+              "delay":{"type":"integer","minimum":0,"maximum":4294967295}
+            }
+          }}
+        }}
+    }
+  }
+}
