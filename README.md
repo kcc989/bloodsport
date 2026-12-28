@@ -34,7 +34,14 @@ caller. Both hosts expect normalized phases of `[0, 0, 0.25, 1, 1]`.
 [Build Glider, change a rule and compare captures](examples/glider) to
 try native Linux and browser targets together. The project keeps the
 application, selected SDK sources, rebuild script and tests in one new
-directory. The [compatibility matrix](docs/VALIDATION.md#platform-compatibility)
+directory. With the [Linux prerequisites](examples/glider#build-test-and-capture-in-one-command)
+installed, run
+
+```sh
+examples/glider/run.sh ../my-glider
+```
+
+The [compatibility matrix](docs/VALIDATION.md#platform-compatibility)
 distinguishes software rendering from hardware measurements.
 
 [Choose a standalone client](scripts/conformance/SERVICES.md) to try cooked animation,

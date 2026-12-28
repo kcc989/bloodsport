@@ -7,6 +7,46 @@ sets the base of a triangle. A one-bone Bloodshot clip moves its tip.
 One call produces all the draw records for a scenario. The browser lets
 you scrub them or play at 60 frames per second.
 
+## Build, test and capture in one command
+
+On Linux x86-64, install Git, curl, tar, unzip, shasum, coreutils, Clang
+and LLD 19, the Vulkan loader, Chromium, Rust with the
+`wasm32-unknown-unknown` target and Python with Pillow and Playwright.
+See [tested versions and installation commands](../../docs/VALIDATION.md#reproduce-the-manual-suite).
+Glider needs neither SDL nor Node. From the checkout root, choose a new
+directory outside the repository and run
+
+```sh
+examples/glider/run.sh ../my-glider
+```
+
+The launcher installs the pinned Blood compiler and wgpu-native under
+`.tools/` on first use if absent. Set `WGPU_HOME` to reuse an existing
+Linux wgpu-native installation. Set `CHROMIUM` if Chromium lives outside
+`/usr/bin/chromium`. Without an explicit Vulkan driver selection the
+launcher uses Chromium's SwiftShader ICD when present. Cargo fetches the
+locked Rapier dependencies on first use.
+
+The launcher builds both targets, tests the rules, runs the installed
+checker, then closes the temporary browser and server. Compare the four
+PNGs with `../my-glider/report.json` and inspect the dependencies in
+`../my-glider/sdk/sdk.lock.json`. To play the result, serve only its web
+directory.
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory ../my-glider/web
+```
+
+Open http://127.0.0.1:8000/ and stop the server before rebuilding.
+To [change the relaunch](#change-the-relaunch) directly, use these paths
+in the editing shell. Keep any existing Vulkan driver override.
+
+```sh
+project=$(realpath ../my-glider)
+export PATH="$PWD/.tools/blood:$PATH"
+export WGPU_HOME=${WGPU_HOME:-"$PWD/.tools/wgpu-v29.0.1.1"}
+```
+
 ## Build an external application
 
 Use the [Linux host prerequisites](../../docs/VALIDATION.md#reproduce-the-manual-suite)
@@ -17,9 +57,10 @@ From the repository root run the following in one shell.
 export PATH="$PWD/.tools/blood:$PATH"
 export WGPU_HOME="$PWD/.tools/wgpu-v29.0.1.1"
 work=$(mktemp -d)
+project="$work/glider"
 python3 scripts/sdk.py "$work/kit.tar.gz" --with-hosts
 timeout 420s python3 scripts/conformance/build.py examples/glider "$work/glider" --archive "$work/kit.tar.gz"
-(cd "$work/glider" && blood test app && timeout 120s python3 check.py .)
+(cd "$project" && blood test app && timeout 120s python3 check.py .)
 python3 -m http.server 8000 --bind 127.0.0.1 --directory "$work/glider/web"
 ```
 
@@ -46,7 +87,7 @@ horizontal speed after contact while keeping vertical motion unchanged.
 ```sh
 (
   set -e
-  cd "$work/glider"
+  cd "$project"
   cp browser-1.png before.png
   sed -i 's/x: 2.5, y: 5.5/x: 3.0, y: 5.5/' app/main.blood
   python3 rebuild.py
@@ -81,7 +122,9 @@ workspace. Your native manifest stays in place.
 
 ## Compare a second application
 
-Reuse the archive to build a graphics-only application. This path uses no
+Reuse the archive to build a graphics-only application. After the one-command
+install use `work="$project"` for this step, as its archive is stored directly
+beside the installed app. This path uses no
 solver, Rust compilation, animation package or shared world.
 
 ```sh
