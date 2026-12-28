@@ -59,6 +59,8 @@
     }
   ],
   "audit": {
+    "src/linux/outline.c": "Tessellates glyph outlines. The screen-space depth filter in gfx/outline.wgsl is original. Beacon reuses the existing Bloodshot transfer function from gfx/shadow.wgsl.",
+    "src/stage/effects/drop_shadow.blood": "Uses the source silhouette. A stored depth buffer is needed for contours between opaque surfaces in Beacon.",
     "src/host/ffi/particle_draw.blood": "ParticleQueue compacts CPU jobs into host-owned spans and hashes film jobs. The indirect example uses a caller seed stream and bounded WGSL atomic compaction without capture-host dependencies.",
     "src/host/commands/session.blood": "NDJSON film evaluator, capture shell and cached frame. No interactive presentation contract.",
     "src/scene/scene3d_abi.blood": "104-float scene records for path tracing are distinct from 64-byte UI triangles.",

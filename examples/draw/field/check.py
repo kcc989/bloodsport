@@ -137,6 +137,8 @@ with sync_playwright() as p:
     orbit_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
     import glow_test
     glow_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
+    import ink_test
+    ink_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
     assert not errors,errors
     browser.close()
 server.shutdown()
