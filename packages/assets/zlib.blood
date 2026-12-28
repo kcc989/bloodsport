@@ -1,0 +1,44 @@
+namespace assets
+
+/// One RFC 1950 stream, no concatenation. The caller supplies trusted raw
+/// length and digest plus an independent maximum for the decoded bytes.
+/// Follows pinned Bloodshot src/project/media/probe.blood's bounded inflate.
+pub fn inflate_record(packed:[u8], raw:Resource, limit:u64) -> Vec<u8> fails { bloodshot.Error } {
+    if raw.bytes == 0 || raw.bytes > limit || raw.bytes > 268435456 ||
+        raw.sha256.len != 64 || packed.len == 0 || packed.len > 269484032 {
+        fail bloodshot.Error { kind:.Verify,detail:"invalid compressed record limits" }
+    }
+    let data:Vec<u8> = []
+    let options = std.compress.deflate.Options {
+        max_out:raw.bytes, max_blocks:1000000, size_hint:raw.bytes
+    }
+    let result = try std.compress.deflate.inflate_zlib_consumed_into(packed,options,mut data)
+    let .Ok(info) = result else {
+        fail bloodshot.Error { kind:.Verify,detail:"invalid zlib stream" }
+    }
+    if info.consumed != packed.len || info.written != raw.bytes || digest(data.view_of()) != raw.sha256 {
+        fail bloodshot.Error { kind:.Verify,detail:"unexpected compressed record contents" }
+    }
+    data
+}
+
+priv fn rejected(packed:[u8], size:u64, hash:str, limit:u64) -> bool {
+    let res = Resource { bytes:size,sha256:hash.clone() }
+    try { let _ = inflate_record(packed,res,limit)?; false } catch { _ => true }
+}
+
+test "bounded inflate checks exact stream, size and hash" {
+    let source = [23u8;1024]
+    let z = std.compress.deflate.deflate_zlib_level(source,6)
+    let hash = digest(source)
+    let raw = Resource { bytes:1024,sha256:hash.clone() }
+    let data = inflate_record(z.view_of(),raw,1024)?
+    assert std.bytes.eq(data.view_of(),source)
+    assert rejected(z.view_of(),1024,hash,1023)
+    assert rejected(z.view_of(),1023,hash,1024)
+    assert rejected(z.view_of(),1025,hash,1025)
+    assert rejected(z.view_of(),1024,digest(b"different"),1024)
+    assert rejected(z[0..z.len()-1],1024,hash,1024)
+    z.push(0u8)
+    assert rejected(z.view_of(),1024,hash,1024)
+}
