@@ -53,7 +53,7 @@ pub fn read_material(bytes:[u8], mesh_sha256:str) -> AtlasMaterial fails { blood
     let m = try { std.json.decode_bytes<AtlasMaterial>(bytes)? }
         catch { std.json.Bad { .. } => fail bloodshot.Error { kind:.Verify,detail:"invalid material" } }
     if m.schema != 1 || (m.filter != "nearest" && m.filter != "linear") ||
-        mesh_sha256.len != 64 || m.mesh_sha256 != mesh_sha256 || m.texture_sha256.len != 64 {
+        !digest_text(mesh_sha256) || m.mesh_sha256 != mesh_sha256 || !digest_text(m.texture_sha256) {
         fail bloodshot.Error { kind:.Verify,detail:"invalid atlas binding" }
     }
     m

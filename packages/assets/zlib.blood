@@ -5,7 +5,7 @@ namespace assets
 /// Follows pinned Bloodshot src/project/media/probe.blood's bounded inflate.
 pub fn inflate_record(packed:[u8], raw:Resource, limit:u64) -> Vec<u8> fails { bloodshot.Error } {
     if raw.bytes == 0 || raw.bytes > limit || raw.bytes > 268435456 ||
-        raw.sha256.len != 64 || packed.len == 0 || packed.len > 269484032 {
+        !digest_text(raw.sha256) || packed.len == 0 || packed.len > 269484032 {
         fail bloodshot.Error { kind:.Verify,detail:"invalid compressed record limits" }
     }
     let data:Vec<u8> = []

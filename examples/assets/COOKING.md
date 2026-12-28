@@ -17,6 +17,11 @@ The host stages a small independent assets workspace. [Blood](cooker/main.blood)
 performs the import, writes both files and verifies them before publication.
 The same APIs work without the Python host.
 
+Schema 1 uses 64 lowercase hexadecimal digits for each SHA-256 digest.
+Metadata readers reject malformed digest text before payload loading.
+`assets.current_skin` checks source and selection freshness only. Use
+`assets.load_manifest_skin` to verify the actual payloads.
+
 * `mesh.bmas` uses Bloodshot's BMAS v1 mesh (eight float32 values per
   vertex and uint32 triangle indices). It can be shared between clips.
   `assets.cook_mesh` and `assets.load_mesh` work independently. UVs

@@ -14,7 +14,9 @@ pub struct PoseOp {
 
 /// Evaluate in authored order. Each source has out.len nodes in matching
 /// order. Scratch needs one LocalPose per source and operation, independent
-/// of skeleton size. The final operation supplies the output.
+/// of skeleton size. The final operation supplies the output. Graph structure,
+/// parameters and referenced masks are checked before writing any output.
+/// Errors in pose data during evaluation can still leave partial results.
 @budget(max_heap_allocs: 0)
 pub fn pose_graph(ops:[PoseOp], sources:[LocalPose], parameters:[f32], masks:[f32],
     mut scratch:[LocalPose], mut out:[LocalPose]) fails { SkinError } {
@@ -29,7 +31,12 @@ pub fn pose_graph(ops:[PoseOp], sources:[LocalPose], parameters:[f32], masks:[f3
         let slot = count+i
         if op.base >= slot || op.layer >= slot { fail SkinError.Hierarchy }
         if op.reference is .Some(r) { if r >= slot { fail SkinError.Hierarchy } }
-        if op.mask is .Some(m) { if m >= masks.len/n { fail SkinError.Output } }
+        if op.mask is .Some(m) {
+            if m >= masks.len/n { fail SkinError.Output }
+            for factor in masks[m*n..(m+1)*n] {
+                if !(factor >= 0.0 && factor <= 1.0) { fail SkinError.Influence }
+            }
+        }
         if op.parameter >= parameters.len { fail SkinError.Output }
         let weight = parameters[op.parameter]
         if !(weight >= 0.0 && weight <= 1.0) { fail SkinError.Influence }
@@ -39,11 +46,7 @@ pub fn pose_graph(ops:[PoseOp], sources:[LocalPose], parameters:[f32], masks:[f3
         for i in 0..ops.len {
             let op = ops[i]
             let t = parameters[op.parameter]
-            if op.mask is .Some(m) {
-                let factor = masks[m*n+j]
-                if !(factor >= 0.0 && factor <= 1.0) { fail SkinError.Influence }
-                t *= factor
-            }
+            if op.mask is .Some(m) { t *= masks[m*n+j] }
             let a = scratch[op.base]
             let b = scratch[op.layer]
             let result = [a]
@@ -76,4 +79,19 @@ test "graph mixes a pair then layers a masked difference with reusable slots" {
     let cycle = try { pose_graph(ops,sources,[0.5,0.0],masks,mut scratch,mut out)?; false }
         catch { SkinError.Hierarchy => true, _ => false }
     assert cycle
+}
+
+
+test "late invalid mask leaves destination and scratch intact" {
+    let a = LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
+    let b = LocalPose { translation:bloodshot.v3(2.0,0.0,0.0) }
+    let ops = [PoseOp { base:0,layer:1,parameter:0,mask:.Some(0) }]
+    let out = [a;2]
+    let scratch = [a;3]
+    let nan = std.f32.from_bits(0x7fc00000)
+    let invalid = try { pose_graph(ops,[a,a,b,b],[1.0],[1.0,nan],mut scratch,mut out)?; false }
+        catch { SkinError.Influence => true, _ => false }
+    assert invalid && out[0].translation.x == 0.0 && scratch[1].translation.x == 0.0
+    pose_graph(ops,[a,a,b,b],[1.0],[1.0,0.0,nan,nan],mut scratch,mut out)?
+    assert out[0].translation.x == 2.0 && out[1].translation.x == 0.0
 }

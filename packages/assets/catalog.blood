@@ -33,7 +33,7 @@ pub fn catalog(resources:[Resource], budget:u64, chunk:u64) -> Catalog fails { C
     if chunk == 0 || budget == 0 || resources.len > 65536 { fail CatalogError.Entry }
     let c = Catalog { entries:[], budget, chunk }
     for r in resources {
-        if r.bytes == 0 || r.bytes > 1073741824 || r.sha256.len != 64 { fail CatalogError.Entry }
+        if r.bytes == 0 || r.bytes > 1073741824 || !digest_text(r.sha256) { fail CatalogError.Entry }
         c.entries.push(Slot { size:r.bytes, hash:r.sha256.clone(), data:std.bytes.Bytes.new() })
     }
     c
@@ -159,4 +159,11 @@ test "late responses and releases cannot mutate a later load, and budget is retu
     let last = c.load(1)?
     while c.request(last) is .Some(r) { assert c.supply(r,data[0..r.limit]) }
     assert c.status(last) == .Corrupt && c.reserved() == 0 && c.release(last)
+}
+
+test "reject malformed digests before allocating catalog payloads" {
+    let hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeA"
+    let invalid = try { let _ = catalog([Resource { bytes:1,sha256:hash }],1,1)?; false }
+        catch { CatalogError.Entry => true, _ => false }
+    assert invalid
 }
