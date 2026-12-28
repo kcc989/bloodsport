@@ -1,0 +1,124 @@
+namespace bloodsport.nav
+
+// Adapted from Bloodshot src/sim/fluid/surface_kernel.blood, MIT,
+// Copyright (c) 2026 Anomaly. See vendor/bloodshot/LICENSE and reuse.json.
+// Use exact XZ cell tags and caller slots in place of 3D particle indices.
+@inline
+priv fn i64_bits(v: i64) -> u64 {
+    if v >= 0 { v.to_u64() } else { (-(v + 1)).to_u64() ^ 0xFFFF_FFFF_FFFF_FFFFu64 }
+}
+
+@inline @overflow(wrap)
+priv fn particle_cell_hash(x: i64, z: i64) -> u64 {
+    let hx = i64_bits(x) * 0x9E37_79B9_7F4A_7C15u64
+    let hz = i64_bits(z) * 0x94D0_49BB_1331_11EBu64
+    let h = hx ^ hz
+    h ^ (h >> 29)
+}
+
+@inline
+priv fn cell_coord(val: f64, inv_cell: f64) -> i64 {
+    let scaled = std.num.clamp<f64>(std.f64.floor(val * inv_cell), -4.0e18, 4.0e18)
+    scaled.to_i64()
+}
+
+priv fn next_pow2(n: u64) -> u64 {
+    let cap: u64 = 64
+    while cap < n && cap < (1u64 << 30) {
+        cap = cap << 1
+    }
+    cap
+}
+
+@derive(Copy)
+priv struct Cell {
+    x:i64 = 0
+    z:i64 = 0
+    p:Point
+    live:bool = false
+    next:u64 = 0
+}
+
+pub struct NeighborIndex {
+    priv buckets:Vec<u64>
+    priv cells:Vec<Cell>
+    priv inverse:f64
+    priv limit:f32
+}
+
+@derive(Copy)
+pub struct Neighbor {
+    pub slot:u64 = 0
+    pub squared:f32 = 0.0
+}
+
+pub struct Neighborhood {
+    pub written:u64
+    pub matches:u64
+    pub tested:u64
+}
+
+/// Allocate fixed storage once. Slot numbers can be sparse within capacity.
+pub fn neighbor_index(capacity:u64,radius:f32) -> Option<NeighborIndex> {
+    if capacity==0 || capacity>1048576 || !(radius>=0.001 && radius<=1000000.0) { return .None }
+    let empty=Cell {p:Point {x:0.0,z:0.0}}
+    .Some(NeighborIndex {
+        buckets:Vec.filled(next_pow2(capacity*2),capacity),
+        cells:Vec.filled(capacity,empty),
+        inverse:1.0/(radius.to_f64()*1.000001),
+        limit:radius*radius
+    })
+}
+
+pub fn NeighborIndex.clear(mut g:NeighborIndex) {
+    for i in 0..g.buckets.len() { g.buckets[i]=g.cells.len() }
+    for i in 0..g.cells.len() { g.cells[i].live=false }
+}
+
+pub fn NeighborIndex.insert(mut g:NeighborIndex,slot:u64,p:Point) -> bool {
+    if slot>=g.cells.len() || g.cells[slot].live || !(p.x.abs()<=1.0e7 && p.z.abs()<=1.0e7) { return false }
+    let x=cell_coord(p.x.to_f64(),g.inverse)
+    let z=cell_coord(p.z.to_f64(),g.inverse)
+    let bin=particle_cell_hash(x,z)&(g.buckets.len()-1)
+    g.cells[slot]=Cell {x,z,p,live:true,next:g.buckets[bin]}
+    g.buckets[bin]=slot
+    true
+}
+
+/// Closest matches ordered by squared distance, then ascending slot.
+/// Count every in-radius point except the subject even when out is short.
+pub fn NeighborIndex.nearest(g:NeighborIndex,slot:u64,mut out:[Neighbor]) -> Option<Neighborhood> {
+    if slot>=g.cells.len() || !g.cells[slot].live { return .None }
+    let c=g.cells[slot]
+    let used:u64=0
+    let matches:u64=0
+    let tested:u64=0
+    for row in 0..3 {
+        let z=c.z+row.to_i64()-1
+        for col in 0..3 {
+            let x=c.x+col.to_i64()-1
+            let bin=particle_cell_hash(x,z)&(g.buckets.len()-1)
+            let j=g.buckets[bin]
+            while j<g.cells.len() {
+                let id=j
+                let item=g.cells[id]
+                j=item.next
+                if id==slot || item.x!=x || item.z!=z { continue }
+                tested+=1
+                let dx=item.p.x-c.p.x
+                let dz=item.p.z-c.p.z
+                let d=dx*dx+dz*dz
+                if d>g.limit { continue }
+                matches+=1
+                let k=used
+                while k>0 && (out[k-1].squared>d || (out[k-1].squared==d && out[k-1].slot>id)) {
+                    if k<out.len() { out[k]=out[k-1] }
+                    k-=1
+                }
+                if k<out.len() { out[k]=Neighbor {slot:id,squared:d} }
+                if used<out.len() { used+=1 }
+            }
+        }
+    }
+    .Some(Neighborhood {written:used,matches,tested})
+}

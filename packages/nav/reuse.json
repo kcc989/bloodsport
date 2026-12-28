@@ -12,5 +12,14 @@
   "avoidance_baseline": "3256 ns mean of 100 two-disc steps including both queries and integration, same host and flags",
   "rebuild_baseline": "488571 ns mean of 100 full three-tile updates plus route check, same host and flags",
   "local_baseline": "776191 ns mean localized updates vs 29624744 ns mean restore across 64 tiles, 40 edits, same host and flags",
+  "neighbor_index": {
+    "source": "https://github.com/anomalyco/bloodshot",
+    "revision": "9cd73ba4589f3d5d78c5d4eebfe2b875b3bdcc96",
+    "path": "src/sim/fluid/surface_kernel.blood",
+    "license": "MIT",
+    "notice": "vendor/bloodshot/LICENSE",
+    "adaptation": "ParticleHash bucket chains, signed cell coordinates, exact cell tags and power-of-two sizing adapted to fixed XZ slots with ordered nearest queries",
+    "benchmark": "python3 examples/lockgate/bridge.py"
+  },
   "limitations": "bounded synchronous rasterization with full Detour relinking, serialized searches, native recipes only"
 }
