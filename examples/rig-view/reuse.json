@@ -12,6 +12,13 @@
   "targets": ["Linux x86-64 shared library", "wasm32-unknown-unknown"],
   "toolchain": "Blood 0.0.25 default build, Clang 19.1.7",
   "native": "wgpu-native v29.0.1.1 on SwiftShader Device (Subzero)",
+  "metal_cross_link": {
+    "target": "macos-arm64, macOS 15.0, compile and link only, no macOS runtime verification",
+    "tools": "Blood 0.0.25, Clang/LLD 19.1.7, Zig 0.14.1 libc",
+    "SDL2-2.32.4.dmg_sha256": "126d6f93a18e97b7b2714b8ab73fa455c12675e7874d72799cdce774686990e8",
+    "wgpu-macos-aarch64-release.zip_v29.0.1.1_sha256": "a5797a37b1adf720bcd5dcffb291edbbd5b7b14be0a3874c28e6393a655a7a3e"
+  },
+  "wayland": "Weston 14.0.2 kiosk shell, Pixman, X11 backend on Xvfb, SDL Wayland, llvmpipe",
   "window": "SDL 2.32.4, Xvfb 21.1.16, Mesa llvmpipe 25.0.7 software Vulkan via backends/platform-native/surface.h",
   "web": "Chromium 156.0.8078.79 WebGPU SwiftShader, Playwright 1.62.0, Pillow 13.0.0",
   "machine": "AMD EPYC 9V74 cloud guest",

@@ -146,9 +146,10 @@ SDL_VIDEODRIVER=cocoa examples/platform-only/check-native.sh --window
 
 Expect Space to change the title, F and H to toggle fullscreen and cursor,
 a click to capture, switching applications to release capture, and Escape
-to report the resized logical dimensions. Linux x86-64 was tested. macOS
-compilation, Cocoa events and Retina scaling have not been verified. The
-optional wgpu surface bridge is X11/Wayland only. It has no Metal layer.
+to report the resized logical dimensions. Linux x86-64 was tested. This probe,
+Cocoa events and Retina scaling remain unverified on macOS. The optional
+[wgpu surface bridge](../rig-view/README.md#apple-silicon-build) has a
+cross-linked Metal path alongside X11 and Wayland.
 
 ## Pacing and transferable input
 
