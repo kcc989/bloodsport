@@ -1615,3 +1615,50 @@ test "live mass changes retain primary, child, extras and checkpoint ownership" 
         assert !w.set_collider_mass(p,.Kilograms { value:1.0 })
     }
 }
+
+test "a downsized collider still activates CCD across a thin wall" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let wall = w.add(Description { motion:.Fixed,shape:.Box { half:Vector { x:0.001,y:1.0,z:1.0 } } }).get()?
+        let b = w.add(Description { motion:.Dynamic,position:Vector { x:-0.1 },ccd:true,
+            shape:.Ball { radius:10.0 },material:Material { mass:.Kilograms { value:1.0 } } }).get()?
+        let c = w.collider_at(b,0).get()?
+        let small = w.store_shape(.Ball { radius:0.01 }).get()?
+        assert w.replace_shape(c,small) && w.release_shape(small)
+        assert w.set_velocity(b,Vector { x:10.0 }) && w.step(0.02,1)
+        assert w.position(b).get()?.x<0.0
+        assert w.mass(b)==.Some(1.0) && w.ccd_enabled(b).get()? && w.remove(wall) && w.close()
+    }
+}
+
+test "geometry swaps keep offsets, primary slot, mass policy and owner across saves" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let b = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.5 },
+            material:Material { mass:.Kilograms { value:3.0 } } }).get()?
+        let p = w.collider_at(b,0).get()?
+        let a = w.add_collider(b,Attachment { shape:.Ball { radius:0.2 },offset:Vector { x:2.0 } }).get()?
+        let z = w.add_collider(b,Attachment { shape:.Ball { radius:0.2 },offset:Vector { z:3.0 },
+            material:Material { mass:.Density { value:0.0 } } }).get()?
+        let cube = w.store_shape(.Box { half:Vector { x:0.5,y:0.5,z:0.5 } }).get()?
+        let terrain = w.store_shape(.Heightfield { rows:2,columns:2,heights:[0.0,0.0,0.0,0.0],scale:Vector { x:1.0,y:1.0,z:1.0 } }).get()?
+        assert !w.replace_shape(p,terrain) && w.collider_info(p).get()?.kind==.Ball
+        assert w.replace_shape(p,cube) && w.replace_shape(a,cube)
+        assert w.collider_at(b,0)==.Some(p) && w.collider_at(b,1)==.Some(a) && w.collider_at(b,2)==.Some(z)
+        assert w.collider_info(z).get()?.maximum.z>3.19 && w.collider_info(a).get()?.maximum.x==2.5
+        assert w.mass(b)==.Some(4.0) && w.mass_properties(b).get()?.center.x==0.5
+        assert w.apply_torque_impulse(b,Vector { z:3.6666667 })
+        assert (w.angular_velocity(b).get()?.z-1.0).abs()<0.00001
+        let blob = w.save_bytes().get()?
+        let copy = World.load_bytes(blob).get()?
+        let other = copy.body_at(0).get()?
+        assert copy.mass(other)==.Some(4.0) && copy.collider(other).get()?.kind==.Box
+        assert !copy.replace_shape(copy.collider_at(other,0).get()?,cube)
+        assert w.step(0.01,1) && copy.step(0.01,1)
+        assert w.remove_collider(a) && !w.replace_shape(a,cube)
+        assert w.release_shape(cube) && !w.replace_shape(p,cube) && w.collider_mass(p)==.Some(3.0)
+        let fixed = w.add(Description { motion:.Fixed,shape:.Ball { radius:1.0 } }).get()?
+        assert w.replace_shape(w.collider_at(fixed,0).get()?,terrain) && w.collider(fixed).get()?.kind==.Heightfield
+        assert w.close() && copy.close() && !w.replace_shape(z,terrain)
+    }
+}

@@ -1,7 +1,9 @@
 namespace drop_demo
 
-priv fn ballast(w:physics.World,rebuild:bool,count:u32,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn ballast(w:physics.World,rebuild:bool,reshape:bool,count:u32,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
     let cube = w.store_shape(.Box { half:physics.Vector { x:0.5,y:0.5,z:0.5 } }).get()?
+    // An increased z extent changes mass at unit density but keeps the xy cross-section.
+    let long = if reshape { w.store_shape(.Box { half:physics.Vector { x:0.5,y:0.5,z:3.0 } }).get()? } else { cube }
     let b = w.add(physics.Description { motion:.Dynamic,shape:.Shared { resource:cube },
         material:physics.Material { mass:.Kilograms { value:2.0 } } }).get()?
     let base = w.collider_at(b,0).get()?
@@ -18,14 +20,16 @@ priv fn ballast(w:physics.World,rebuild:bool,count:u32,mut out:[f32]) -> bool ne
     if count==1 && (first.len()!=1 || !first[0].began) { return false }
     for i in 0u32..count {
         let mass = physics.Mass.Kilograms { value:if i%2==0 { 6.0 } else { 1.0 } }
+        let resource = if i%2==0 { long } else { cube }
         if rebuild {
             let old = child
             if !w.remove_collider(old) { return false }
-            child=w.add_collider(b,physics.Attachment { shape:.Shared { resource:cube },offset:offset.clone(),
-                material:physics.Material { mass } }).get()?
+            child=w.add_collider(b,physics.Attachment { shape:.Shared { resource },offset:offset.clone(),
+                material:if reshape { physics.Material {} } else { physics.Material { mass } } }).get()?
             if child==old || w.collider_mass(old) is .Some(_) { return false }
         } else {
-            if !w.set_collider_mass(child,mass) || w.collider_at(b,1).get()?!=child { return false }
+            let ok = if reshape { w.replace_shape(child,resource) } else { w.set_collider_mass(child,mass) }
+            if !ok || w.collider_at(b,1).get()?!=child { return false }
         }
         if i==0 {
             let state = w.capture(b).get()?
@@ -36,7 +40,7 @@ priv fn ballast(w:physics.World,rebuild:bool,count:u32,mut out:[f32]) -> bool ne
             out[3]=props.mass
             out[4]=props.center.x
             out[5]=w.center_of_mass(b).get()?.x
-            // Two unit cubes, Izz = 8/6 + 2*1.5² + 6*0.5².
+            // Two unit xy cross-sections, Izz = 8/6 + 2*1.5² + 6*0.5².
             if !w.apply_impulse(b,physics.Vector { y:8.0 })
                 || !w.apply_torque_impulse(b,physics.Vector { z:7.3333335 }) { return false }
             out[6]=w.velocity(b).get()?.y
@@ -45,6 +49,7 @@ priv fn ballast(w:physics.World,rebuild:bool,count:u32,mut out:[f32]) -> bool ne
         if !w.step(1.0/120.0,1) { return false }
     }
     if w.collider_at(b,0).get()?!=base || !w.release_shape(cube) { return false }
+    if reshape && !w.release_shape(long) { return false }
     out[8]=w.collider_mass(child).get()?
     out[9]=w.mass(b).get()?
     out[10]=w.center_of_mass(b).get()?.x
@@ -61,11 +66,11 @@ priv fn ballast(w:physics.World,rebuild:bool,count:u32,mut out:[f32]) -> bool ne
 
 @export("ballast_run")
 pub fn ballast_run(mode:u32,count:u32,mut out:[f32]) -> u32 {
-    if mode>1 || count==0 || count>4096 || out.len()!=12 { return 0 }
+    if mode>3 || count==0 || count>4096 || out.len()!=12 { return 0 }
     provide { physics.Solver } {
         try {
             let w = physics.World.create(physics.Vector {}).get()?
-            let ok = try { ballast(w,mode==1,count,mut out)? } catch { _ => false }
+            let ok = try { ballast(w,mode%2==1,mode>=2,count,mut out)? } catch { _ => false }
             if !w.close() || !ok { return 0 }
             count
         } catch { _ => 0u32 }

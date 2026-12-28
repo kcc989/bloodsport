@@ -268,3 +268,53 @@ fn store_capacity_and_shared_allocation_lifetime() {
     assert_eq!(bsp_remove(w, b), 1);
     assert_eq!(bsp_close(w), 1);
 }
+
+#[no_mangle]
+pub extern "C" fn bsp_replace_shape(w: u32, key: u32, token: u64, resource: u32) -> u32 {
+    with(w, |s| {
+        let h = s.resolve(key, token)?;
+        let parent = s.ids[&key].0;
+        let stored = s.resources.get(&resource)?;
+        if stored.terrain && !s.bodies[parent].is_fixed() {
+            return None;
+        }
+        let last = *s.bodies[parent].colliders().last()?;
+        let old = s.shapes[h].shape();
+        let local = s.shapes[h].position_wrt_parent()?;
+        let reach = |shape: &dyn Shape| {
+            let sphere = shape.compute_bounding_sphere(local);
+            sphere.center.coords.norm() + sphere.radius
+        };
+        let refresh = !s.bodies[parent].is_fixed()
+            && (stored.shape.ccd_thickness() < old.ccd_thickness()
+                || reach(&*stored.shape) > reach(old));
+        s.shapes[h].set_shape(stored.shape.clone());
+        // Rapier 0.22 caches CCD thickness and angular reach on attachment only.
+        // Reattach without removing the collider from its arena. Moving directly
+        // between parents preserves its local pose (detaching to None loses it).
+        // Its cached min thickness and max reach remain conservative otherwise.
+        if refresh {
+            let staging = s.bodies.insert(RigidBodyBuilder::fixed());
+            s.shapes.set_parent(h, Some(staging), &mut s.bodies);
+            s.shapes.set_parent(h, Some(parent), &mut s.bodies);
+            // RigidBody::remove_collider_internal uses swap_remove. Undo its
+            // permutation to preserve every ordinal, including primary slot 0.
+            if last != h {
+                s.shapes.set_parent(last, Some(staging), &mut s.bodies);
+                s.shapes.set_parent(last, Some(parent), &mut s.bodies);
+            }
+            s.bodies.remove(
+                staging,
+                &mut s.islands,
+                &mut s.shapes,
+                &mut s.joints,
+                &mut s.multibody,
+                false,
+            );
+        }
+        s.bodies[parent].recompute_mass_properties_from_colliders(&s.shapes);
+        s.bodies[parent].wake_up(true);
+        s.dirty = true;
+        Some(1)
+    })
+}
