@@ -9,9 +9,15 @@ blood=$(realpath "$blood")
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 kit=$stage/sdk.tar.gz
+case "${1:-}" in
+    --lit-base-level) export LIT_BASE_LEVEL=1 ;;
+    "") export LIT_BASE_LEVEL=0 ;;
+    *) echo "Usage: $0 [--lit-base-level]" >&2; exit 2 ;;
+esac
 src=$root/examples/assets/import
 python3 scripts/sdk.py "$kit" --with-hosts
 args=(--package assets --package animation --package gfx --gfx-adapter mesh)
+if ((LIT_BASE_LEVEL)); then args+=(--gfx-adapter lit); fi
 python3 scripts/sdk.py "$kit" --install "$stage/sdk" "${args[@]}" > "$stage/members.json"
 python3 scripts/sdk.py "$kit" --audit "$stage/sdk" "${args[@]}" > "$stage/audit.json"
 cp -R "$src"/{native,reader,render} "$stage/"
@@ -29,6 +35,16 @@ open("workspace.blood","w").write('Workspace {toolchain:"0.0.25",members:'+json.
 PY
 mkdir web
 cp sdk/backends/gfx-web/mesh.{js,wgsl} web/
+if ((LIT_BASE_LEVEL)); then
+    cp render/light.blood reader/
+    sed -i 's/deps:\[/deps:[Dep {name:"gfx"},/;s/"inspect_skin"/"inspect_skin","lit_skin"/' reader/package.blood
+    cp sdk/backends/gfx-web/lit.{js,wgsl} web/
+    wgpu=${WGPU_HOME:-$root/.tools/wgpu-v29.0.1.1}
+    clang -std=c23 -O2 -fPIC -shared --embed-dir=sdk/backends/gfx-web \
+        -Isdk/vendor/bloodshot/src/linux -Isdk/backends/gfx-wgpu -I"$wgpu/include" \
+        "$src/../paint/draw.c" -L"$wgpu/lib" -lwgpu_native -o paint.so
+    export LD_LIBRARY_PATH="$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
 "$blood" check
 "$blood" test
 "$blood" build importer.main -o cook

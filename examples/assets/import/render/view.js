@@ -57,17 +57,49 @@ export async function show(job) {
         vertices[i+k]=Math.fround(vertices[i+k]-job.center[k])*job.scale;
     }
     pose(job.times[0]);
-    const code=await (await fetch("mesh.wgsl")).text();
+    const lit=job.lit ? await import("./lit.js") : null;
+    const code=lit ? await lit.litShader() : await (await fetch("mesh.wgsl")).text();
+    const canvas=document.querySelector("canvas");
     const material={width:job.width,height:job.height,tint:new Float32Array(shared.base)};
-    target=await meshTarget(document.querySelector("canvas"),device,code,
+    if(!lit) target=await meshTarget(canvas,device,code,
       {vertices,indices,material,rgba:bytes(pixels)});
+    const drawLit=lit && makeLit();
+    function makeLit() {
+      const n=indices.length*(shared.double_sided?2:1);
+      const positions=allocate(vertices.byteLength), ids=allocate(indices.byteLength);
+      const camera=allocate(64), rows=allocate(48*n), frames=allocate(64*n), packet=allocate(544);
+      const sequential=Uint32Array.from({length:n},(_,i)=>i);
+      const identity=new Uint8Array(new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0]).buffer);
+      new Float32Array(app.memory.buffer,camera[0],16).set(job.camera);
+      return async ()=>{
+        bytes(positions).set(new Uint8Array(vertices.buffer));
+        bytes(ids).set(new Uint8Array(indices.buffer));
+        const [m,s]=records[0].input;
+        const length=app.lit_skin(...m,...s,positions[0],vertices.length,ids[0],indices.length,
+          camera[0],1,rows[0],12*n,frames[0],16*n,packet[0],1);
+        if(length!==208) throw Error("Invalid material packet");
+        target?.close();
+        target=await lit.litTarget(canvas,device,code,sequential,n,1,n,0,{
+          bind:bytes(rows),frames:true,joints:1,morph:new Float32Array(app.memory.buffer,frames[0],16*n),
+          shadowSize:1024,cull:"back",filter:"linear",address:"repeat",
+          atlas:{...material,rgba:bytes(pixels),format:"rgba8unorm-srgb"},
+          normal:{width:1,height:1,rgba:new Uint8Array([128,128,255,255])},
+          initialLimit:96<<20,frameLimit:2048
+        });
+        if(!target.submit(384,384,bytes(packet).subarray(0,length),new Uint8Array(),identity,new Float32Array([0])))
+          throw Error("Lit submit rejected");
+      };
+    }
     async function draw(row) {
       pose(job.times[row]);
       const offset=Math.floor(count/3)*8;
       if(job.samples[row].some((x,i)=>Math.abs(x-vertices[offset+i])>1e-5))
         throw Error("Position, normal or UV mismatch");
-      target.update(vertices);
-      target.submit(384,384,new Float32Array(job.camera));
+      if(lit) await drawLit();
+      else {
+        target.update(vertices);
+        target.submit(384,384,new Float32Array(job.camera));
+      }
       await device.queue.onSubmittedWorkDone();
     }
     function reject() {

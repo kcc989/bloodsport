@@ -150,3 +150,49 @@ In the SwiftShader comparison the first three frames matched exactly.
 The second Knight frame differed by one channel level at one pixel.
 Between poses, 7,360 RiggedSimple pixels and 18,199 Knight pixels changed
 by more than 12 levels in at least one RGB channel.
+
+## Compare the installed lit and diffuse renderers
+
+Run `examples/assets/import/render.sh --lit-base-level` with the inputs
+above, Clang with C23 embed support and wgpu-native v29.0.1.1 under
+`.tools/wgpu-v29.0.1.1` or `WGPU_HOME`. This installs both `mesh` and
+`lit` graphics adapters. The original command keeps its mesh-only setup.
+
+**Sampler choice.** Knight specifies LINEAR_MIPMAP_LINEAR (9987).
+The lit shader samples level zero. This flag explicitly permits replacing
+9987 with level-zero linear sampling for this preview. The host checks
+source samplers before cooking, since the cooked companion has no filter
+field. It rejects 9987 without that permission, nearest and mixed filters,
+non-repeat wrap, MASK and BLEND. Unspecified filters use linear sampling.
+The lit preview requires UV0 in [0,1], with identity transform.
+
+The [Blood material packer](render/light.blood) uses the same sampled
+pose and camera as the diffuse draw. It converts the verified linear
+tint, metallic, roughness and emission to `gfx.SurfaceMaterial`, then
+calls `gfx.material_frame`. The installed shader samples the base image
+as sRGB and applies directional GGX lighting, ambient light, a shadow
+map, exposure and display encoding. Knight's six parts share one material
+and use `assets.opaque_faces` to reverse back-face winding and normals.
+RiggedSimple has no base map. Neither asset supplies normal, ORM or
+emissive maps. The companion rejects these maps, so their sampling is
+disabled. See [the multi-map example](../README.md) for those channels.
+
+The [native capture](../paint/draw.c) shares the existing material test
+harness. Chromium uses the installed `litTarget`. Both pass pre-skinned
+geometry through the public surface-frame interface with one identity
+joint and zero morph weight. The test rebuilds immutable lit geometry for
+each capture. It checks replay after failed texture replacement, vertex
+samples, material packet factors, animated pixel changes and native/browser
+agreement. Lighting and texture filtering both differ from the diffuse
+preview. This is a visual comparison, not a throughput measurement.
+
+| Diffuse | Lit at the same time |
+| --- | --- |
+| ![Knight diffuse](render/import-Knight-0.png) | ![Knight lit](render/import-lit-Knight-0.png) |
+| ![Knight second pose](render/import-Knight-1.png) | ![Knight second pose lit](render/import-lit-Knight-1.png) |
+| ![RiggedSimple diffuse](render/import-RiggedSimple-1.png) | ![RiggedSimple lit](render/import-lit-RiggedSimple-1.png) |
+
+All four lit SwiftShader captures matched native and Chromium byte for
+byte. Knight's two lit poses differed at 16,402 pixels by more than 12
+levels in at least one channel. Against the corresponding diffuse frames,
+23,248 and 23,300 pixels differed by more than 20 levels.
