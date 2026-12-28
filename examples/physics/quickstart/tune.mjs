@@ -169,3 +169,35 @@ simulate();
 window.tuningTrace=()=>rows;
 window.referenceTrace=()=>reference;
 requestAnimationFrame(animate);
+
+// Offline comparison for cadence.py. The driver owns the timestamps and opens
+// a dedicated page. Each frame draws only the most recently completed tick.
+export function paintCadence(pair,times) {
+  restore(pair);
+  playing=false;
+  function run({kg,inertia,push,ground,air,brake,grade}) {
+    const count=39*rate, bytes=4*(count+times.length);
+    const ptr=app.blood_alloc(bytes,16);
+    if (!ptr) throw Error("Cadence allocation");
+    try {
+      const input=ptr+4*count;
+      new Uint32Array(app.memory.buffer,input,times.length).set(times);
+      const n=app.workshop_cadence(rate,kg,inertia,push,ground,air,brake,grade,
+        input,times.length,ptr,count);
+      if (n!==3*rate) throw Error("Incomplete cadence");
+      const data=new Float32Array(app.memory.buffer,ptr,count);
+      return Array.from({length:n},(_,i)=>Array.from(data.subarray(i*13,i*13+13)));
+    } finally { app.blood_free(ptr,bytes); }
+  }
+  reference=run(pair.reference);
+  rows=run(pair.current);
+  const presented=[];
+  let done=0;
+  for (const stamp of times.slice(3)) {
+    while (done<rows.length && rows[done][12]<=stamp) done++;
+    if (done) { frame=done-1; draw(); }
+    else c.clearRect(0,0,1050,290);
+    presented.push(done);
+  }
+  return {reference, current:rows, presented};
+}

@@ -10,7 +10,7 @@ mkdir "$work/app"
 cp examples/physics/quickstart/demo.blood.in "$work/app/demo.blood"
 cp examples/physics/quickstart/tune.blood.in "$work/app/tune.blood"
 cp examples/physics/quickstart/package.blood.in "$work/app/package.blood"
-cp examples/physics/quickstart/{pair.json,tune.html,tune.mjs,tune.py,replay.py,lab.py,render.py,index.html,lab.mjs} "$work/"
+cp examples/physics/quickstart/{cadence.py,pair.json,tune.html,tune.mjs,tune.py,replay.py,lab.py,render.py,index.html,lab.mjs} "$work/"
 cd "$work"
 echo 'Workspace { members: ["app","sdk/packages/physics","sdk/packages/physics/character"] }' >workspace.blood
 export CARGO_TARGET_DIR="$work/target"
@@ -41,9 +41,12 @@ if [[ " $* " == *" --lab "* ]]; then
     fi
 fi
 if [[ " $* " == *" --tune "* ]]; then
-    if [[ -f workshop.wasm ]]; then python3 tune.py --web; else python3 tune.py; fi
+    flags=()
+    if [[ -f workshop.wasm ]]; then flags+=(--web); fi
+    python3 tune.py "${flags[@]}"
+    python3 cadence.py "${flags[@]}"
     mkdir -p "$out"
-    cp tune.py pair.json workshop.so "$out/"
+    cp cadence.py tune.py pair.json workshop.so "$out/"
     if [[ -f workshop.wasm ]]; then
         mkdir -p "$out/web"
         cp pair.png tuning.png "$out/"
