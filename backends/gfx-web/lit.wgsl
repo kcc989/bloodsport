@@ -8,6 +8,8 @@ struct Vertex { position: vec3f, rgb: u32 }
 @group(0) @binding(1) var<storage,read> vertices: array<Vertex>;
 @group(0) @binding(2) var shadow: texture_depth_2d;
 
+@group(0) @binding(6) var atlas: texture_2d<f32>;
+
 fn light_clip(p: vec3f) -> vec4f {
     let sun = normalize(view.sun.xyz);
     let right = normalize(cross(vec3f(0,1,0), sun));
@@ -23,6 +25,8 @@ struct Surface {
     @builtin(position) clip: vec4f,
     @location(0) world: vec3f,
     @location(1) albedo: vec3f,
+    @location(2) uv: vec2f,
+    @location(3) @interpolate(flat) textured: u32,
 }
 @vertex fn surface(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32) -> Surface {
     let vertex = vertices[k * view.draw.x + i];
@@ -33,7 +37,9 @@ struct Surface {
     let clip = vec4f(dot(view.right.xyz, v) * view.right.w,
                      dot(view.up.xyz, v) * view.up.w,
                      (z-near) * far / (far-near), z);
-    return Surface(clip, vertex.position, unpack4x8unorm(vertex.rgb).bgr);
+    return Surface(clip, vertex.position, unpack4x8unorm(vertex.rgb).bgr,
+                   vec2f(vec2u(vertex.rgb, vertex.rgb >> 15u) & vec2u(32767u)) / 32767.0,
+                   vertex.rgb >> 31u);
 }
 fn visibility(p: vec3f) -> f32 {
     let q = light_clip(p);
@@ -56,7 +62,12 @@ fn visibility(p: vec3f) -> f32 {
     let diffuse = max(dot(n,normalize(view.sun.xyz)), 0.0);
     let lit = 0.46 + 0.7 * diffuse * visibility(in.world + 0.012*n);
     let fog = smoothstep(2.0, 6.3, length(in.world.xz));
-    return vec4f(mix(in.albedo * lit, vec3f(0.05, 0.085, 0.15), fog), 1);
+    var color = in.albedo;
+    if (in.textured != 0u) {
+        let size = textureDimensions(atlas);
+        color = textureLoad(atlas, vec2i(min(vec2u(in.uv * vec2f(size)), size-1u)), 0).rgb;
+    }
+    return vec4f(mix(color * lit, vec3f(0.05, 0.085, 0.15), fog), 1);
 }
 
 // Immutable 48-byte bind rows and compacted affine palettes. One compute

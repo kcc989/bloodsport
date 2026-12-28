@@ -2,10 +2,45 @@
 #define _POSIX_C_SOURCE 200809L
 #include "robot.h"
 
+static uint64_t finish(Capture c, WGPUCommandEncoder enc) {
+  WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, NULL);
+  wgpuQueueSubmit(c.queue, 1, &cmd);
+  wgpuCommandBufferRelease(cmd);
+  wgpuCommandEncoderRelease(enc);
+  wgpuDevicePoll(c.device, true, NULL);
+  return monotonic_ns();
+}
+
+static void profile(Capture c, LitPass *pass, unsigned n) {
+  CHECK(gpu);
+  for (unsigned i=0; i<25; ++i) {
+    gfx_LitView view;
+    LitDraw draw;
+    uint64_t start = monotonic_ns();
+    CHECK(prepare(&view, i*3, n, W, H, 0, true, 0) && view.instances == n);
+    uint64_t prepared = monotonic_ns();
+    CHECK(lit_upload(pass, c.queue, &draw, &view, sizeof view, vertices, 64, joints, 48ull*nj*n));
+    uint64_t uploaded = finish(c, wgpuDeviceCreateCommandEncoder(c.device, NULL));
+    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(c.device, NULL);
+    CHECK(lit_deform(pass, enc, draw));
+    uint64_t skinned = finish(c, enc);
+    enc = wgpuDeviceCreateCommandEncoder(c.device, NULL);
+    CHECK(lit_draw(pass, enc, draw, true, NULL));
+    uint64_t shadow = finish(c, enc);
+    enc = wgpuDeviceCreateCommandEncoder(c.device, NULL);
+    CHECK(lit_draw(pass, enc, draw, false, c.view));
+    uint64_t shaded = finish(c, enc);
+    if (i>=5) printf("stages %u %zu %zu %.6f %.6f %.6f %.6f %.6f\n", n,
+        pass->initial_bytes, pass->frame_bytes, (prepared-start)/1e6, (uploaded-prepared)/1e6,
+        (skinned-uploaded)/1e6, (shadow-skinned)/1e6, (shaded-shadow)/1e6);
+  }
+}
+
 int main(int argc, char **argv) {
   bool bench = argc == 2 && !strcmp(argv[1], "--bench");
   bool stream = argc == 2 && !strcmp(argv[1], "--stream");
-  CHECK(argc == 1 || bench || stream);
+  bool stages = argc == 2 && !strcmp(argv[1], "--stages");
+  CHECK(argc == 1 || bench || stream || stages);
   load_rig();
   gfx_LitView constants;
   CHECK(!rig_frame(bind_rows, nv, poses, frames*nj, vertices, nv+3, &constants, 1, 0, 1, W, H, 0, 1));
@@ -13,8 +48,16 @@ int main(int argc, char **argv) {
   CHECK(prepare(&constants, 0, 50, W, H, 0, true, 12) && constants.instances == 0);
   CHECK(prepare(&constants, 0, 50, W, H, 0, true, 3) && constants.instances > 0 && constants.instances < 50);
   Capture c = capture_open(W, H);
-  LitPass pass = pass_open(c, WGPUTextureFormat_RGBA8Unorm, W, H);
-  CHECK(pass.surface);
+  LitSlot slot = {c.device, 1, pass_open(c, WGPUTextureFormat_RGBA8Unorm, W, H)};
+  CHECK(!lit_find(&slot, 1, c.device, 2));
+  LitPass *pass = lit_find(&slot, 1, c.device, 1);
+  CHECK(pass);
+  pass->frame_limit = 111;
+  LitDraw rejected;
+  CHECK(!lit_upload(pass, c.queue, &rejected, &constants, sizeof constants, vertices,
+      16ull*((gpu ? 0 : constants.instances*nv)+4), joints, constants.instances*nj*48ull));
+  pass->frame_limit = limits.frame;
+  CHECK(!lit_readback_allowed(limits, W, H+1));
   const unsigned batches[] = {1,10,50};
   const unsigned ticks[] = {0,30,90,90};
   unsigned samples = 0;
@@ -27,6 +70,10 @@ int main(int argc, char **argv) {
   }
   for (unsigned b=0; b<(stream ? 1 : 3); b++) {
     unsigned n = batches[b];
+    if (stages) {
+      profile(c, pass, n);
+      continue;
+    }
     for (unsigned step=0; step<(stream ? samples : bench ? 50 : 4); ++step) {
       unsigned tick = bench || stream ? step : ticks[step]*(frames/120);
       unsigned shadows = bench || step!=3;
@@ -39,7 +86,7 @@ int main(int argc, char **argv) {
       CHECK(constants.instances == n);
       uint64_t skin = monotonic_ns();
       WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(c.device, NULL);
-      CHECK(encode(&pass, c, enc, c.view, &constants));
+      CHECK(encode(pass, c, enc, c.view, &constants));
       if (bench) {
         WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, NULL);
         wgpuQueueSubmit(c.queue, 1, &cmd);
@@ -51,6 +98,7 @@ int main(int argc, char **argv) {
         if (step >= 10) printf("ns %u %llu %llu %llu\n", n, (unsigned long long)(skin-start),
             (unsigned long long)(submitted-skin), (unsigned long long)(done-start));
       } else {
+        CHECK(lit_readback_allowed(limits, W, H));
         const unsigned char *pixels = capture_read(c, enc);
         char path[128];
         if (stream) {
@@ -63,7 +111,7 @@ int main(int argc, char **argv) {
       }
     }
   }
-  lit_close(&pass);
-  lit_close(&pass);
+  lit_evict(&slot);
+  lit_evict(&slot);
   capture_close(c);
 }

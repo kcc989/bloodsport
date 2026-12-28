@@ -33,3 +33,11 @@ pub fn preview(mut bind: [Bind], mut indices: [u32], mut counts: [u32]) -> u32 {
     counts[1] = 7680
     1
 }
+
+/// Sample one authored loop into the application's 120 pose slots.
+@export("rig_textured")
+pub fn textured(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
+    mut indices: [u32], mut counts: [u32], duration: f32) -> u32 {
+    if duration <= 0.0 || !std.f32.is_finite(duration) { return 0 }
+    load_batch(data, node, mut bind, mut poses, mut indices, mut counts, true, duration)
+}

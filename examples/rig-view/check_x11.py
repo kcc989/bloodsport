@@ -91,7 +91,8 @@ try:
     x.XSync(d, 0)
     if not weston:
         wait_for("Survey crew | Scrub | 1 rig | shadows on | 960x540")
-    move(240)
+    # The quarter and three-quarter running poses have nearly identical silhouettes.
+    move(1 if os.environ.get("RIG_KNIGHT") == "1" else 240)
     right = capture("right")
     assert right.tobytes() == capture("paused").tobytes()
     move(720)

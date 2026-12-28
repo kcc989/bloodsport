@@ -72,3 +72,17 @@ test "sphere culling keeps tangent and intersecting bounds" {
     assert !visible(c, [1.0,-3.1,-5.0], 0.5)
     assert visible(c, [1.0,3.0,-5.0], 0.5)
 }
+
+/// Reserve bit 31 for a top-left-origin UV pair. The two 15-bit UNORM
+/// coordinates share the same storage as an untextured RGB color.
+pub fn atlas_uv(u: f32, v: f32) -> u32 {
+    let x = (std.f32.clamp(u,0.0,1.0)*32767.0+0.5).to_u32()
+    let y = (std.f32.clamp(v,0.0,1.0)*32767.0+0.5).to_u32()
+    0x80000000u32 | x | (y << 15)
+}
+
+test "packed material coordinates" {
+    assert atlas_uv(-1.0,0.0) == 0x80000000u32
+    assert atlas_uv(1.0,2.0) == 0xbfffffffu32
+    assert atlas_uv(0.5,0.0) == 0x80004000u32
+}

@@ -1,7 +1,43 @@
 // Immutable index stream shared by all instances. Optional receiver indices
 // follow the caster indices and address vertices after the final instance.
+// Cache immutable mesh streams and their material per device. Caller-supplied
+// revisions must change with geometry or atlas contents. Reject a full cache
+// instead of destroying live resources. Eviction requires all leases closed.
+export function litCache(device, capacity) {
+  if (!Number.isSafeInteger(capacity) || capacity < 1) throw RangeError("Invalid capacity");
+  const slots = new Map();
+  return {
+    device,
+    acquire(key, shape, create) {
+      if (!key) throw RangeError("Missing mesh revision");
+      let entry = slots.get(key);
+      const hit = !!entry;
+      if (!entry) {
+        if (slots.size >= capacity) throw RangeError("Cache full");
+        entry = {shape, resources: create(), refs: 0};
+        slots.set(key, entry);
+      }
+      if (entry.shape !== shape) throw RangeError("Mismatched mesh revision");
+      entry.refs++;
+      let live = true;
+      return {hit, ...entry.resources, release() {
+        if (live) entry.refs--;
+        live = false;
+      }};
+    },
+    evict(key) {
+      const entry = slots.get(key);
+      if (!entry || entry.refs) return false;
+      for (const r of Object.values(entry.resources)) r?.destroy();
+      return slots.delete(key);
+    },
+  };
+}
+
 export async function litTarget(canvas, device, code, indices, stride, capacity, casterCount, receivers,
-    {bind = null, joints = 0, shadowSize = 1024} = {}) {
+    {bind = null, joints = 0, shadowSize = 1024, cache = null, revision = "default",
+     atlas = {width: 1, height: 1, rgba: new Uint8Array([255,255,255,255])},
+     initialLimit = Number.MAX_SAFE_INTEGER, frameLimit = Number.MAX_SAFE_INTEGER} = {}) {
   const max = device.limits.maxStorageBufferBindingSize;
   if (![stride, capacity, casterCount, receivers].every(Number.isSafeInteger) ||
       stride < 1 || capacity < 1 || receivers < 0 || !(indices instanceof Uint32Array) ||
@@ -31,6 +67,12 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       if (Math.abs(total-1) > 0.0001) throw RangeError("Invalid joint weights");
     }
   }
+  const {width, height, rgba} = atlas;
+  if (![width,height].every(x => Number.isInteger(x) && x > 0 && x <= device.limits.maxTextureDimension2D)
+      || !(rgba instanceof Uint8Array) || rgba.length !== width*height*4
+      || ![initialLimit,frameLimit].every(x => Number.isSafeInteger(x) && x >= 0)
+      || (cache && cache.device !== device)) throw RangeError("Invalid atlas, device or transfer limits");
+  const cost = indices.byteLength + (joints ? bind.length : 0) + rgba.length;
   const tail = indices.length - casterCount;
   const format = navigator.gpu.getPreferredCanvasFormat();
   const context = canvas.getContext("webgpu");
@@ -48,14 +90,24 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
   const buffer = (size, usage) => device.createBuffer({size, usage: usage | GPUBufferUsage.COPY_DST});
   const texture = (w, h, usage = 0) => device.createTexture({size: [w, h], format: "depth32float",
     usage: GPUTextureUsage.RENDER_ATTACHMENT | usage});
-  const index = buffer(indices.byteLength, GPUBufferUsage.INDEX);
-  device.queue.writeBuffer(index, 0, indices);
+  const pool = cache ?? litCache(device, 1);
+  const shape = [stride, joints, indices.length, casterCount, receivers, width, height].join("/");
+  const lease = pool.acquire(revision, shape, () => {
+    if (cost > initialLimit) throw RangeError("Initial transfer budget exceeded");
+    const index = buffer(indices.byteLength, GPUBufferUsage.INDEX);
+    device.queue.writeBuffer(index, 0, indices);
+    const rows = compute ? buffer(bind.length, GPUBufferUsage.STORAGE) : null;
+    if (rows) device.queue.writeBuffer(rows, 0, bind);
+    const colorMap = device.createTexture({size: [width,height], format: "rgba8unorm",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST});
+    device.queue.writeTexture({texture: colorMap}, rgba, {bytesPerRow: width*4}, [width,height]);
+    return {index, rows, colorMap};
+  });
+  const {index, rows, colorMap} = lease;
   const view = buffer(112, GPUBufferUsage.UNIFORM);
   const positions = buffer(16 * (stride * capacity + receivers), GPUBufferUsage.STORAGE);
-  let rows, palette, group;
+  let palette, group;
   if (compute) {
-    rows = buffer(bind.length, GPUBufferUsage.STORAGE);
-    device.queue.writeBuffer(rows, 0, bind);
     palette = buffer(capacity*joints*48, GPUBufferUsage.STORAGE);
     group = device.createBindGroup({layout: compute.getBindGroupLayout(0), entries: [
       {binding: 0, resource: {buffer: view}}, {binding: 3, resource: {buffer: rows}},
@@ -67,9 +119,10 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
   const entries = [{binding: 0, resource: {buffer: view}}, {binding: 1, resource: {buffer: positions}}];
   const caster = device.createBindGroup({layout: sun.getBindGroupLayout(0), entries});
   const surface = device.createBindGroup({layout: color.getBindGroupLayout(0),
-    entries: [...entries, {binding: 2, resource: lightView}]});
+    entries: [...entries, {binding: 2, resource: lightView}, {binding: 6, resource: colorMap.createView()}]});
   let depth, closed = false;
   return {
+    initialBytes: lease.hit ? 0 : cost,
     submit(w, h, constants, vertices, transforms = null) {
       if (closed) throw Error("Target closed");
       if (w === 0 || h === 0) return false;
@@ -82,6 +135,8 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
           header.getUint32(108, true) !== joints ||
           (compute && (!(transforms instanceof Uint8Array) || transforms.length !== n*joints*48)) ||
           vertices.length !== 16 * ((compute ? 0 : stride * n) + receivers)) throw RangeError("Bad instance buffer");
+      if (112 + vertices.length + (compute ? transforms.length : 0) > frameLimit)
+        throw RangeError("Frame transfer budget exceeded");
       if (w !== depth?.width || h !== depth?.height) {
         depth?.destroy();
         canvas.width = w;
@@ -123,7 +178,9 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       closed = true;
       context.unconfigure();
       depth?.destroy();
-      for (const resource of [rows, palette, shadow, positions, index, view]) resource?.destroy();
+      lease.release();
+      if (!cache) pool.evict(revision);
+      for (const resource of [palette, shadow, positions, view]) resource?.destroy();
     },
   };
 }

@@ -15,6 +15,8 @@ shell = "--shell" in sys.argv
 cpu = "--cpu" in sys.argv
 shadow = 512 if "--low" in sys.argv else 1024
 mesh = "preview" if "--preview" in sys.argv else "shell" if shell else "robot"
+if "--knight" in sys.argv:
+    mesh = "knight-low" if "--lod" in sys.argv else "knight"
 skin = "cpu" if cpu else "gpu"
 handler = partial(SimpleHTTPRequestHandler, directory=str(out / "web"))
 out = out / f"{mesh}-{skin}-{shadow}"
@@ -52,7 +54,7 @@ with sync_playwright() as playwright:
           };
         }""")
     query = "mesh=shell&lod=1" if mesh == "preview" else f"mesh={mesh}"
-    page.goto(f"http://127.0.0.1:{server.server_port}/?{query}&skin={skin}&shadow={shadow}")
+    page.goto(f"http://127.0.0.1:{server.server_port}/?{query}&skin={skin}&shadow={shadow}&probe")
     page.wait_for_function("!document.querySelector('footer').innerText.includes('Loading')")
     print(browser.version, page.locator("footer").inner_text())
     assert f"{skin.upper()} skin" in page.locator("footer").inner_text()
