@@ -15,7 +15,7 @@ for pair in rig_view:mission nav_web:nav; do
 done
 cp sdk/backends/nav-web/{package.json,package-lock.json,host.mjs} \
    sdk/backends/platform-web/host.js sdk/backends/audio-web/output.mjs \
-   sdk/backends/gfx-web/lit.{js,wgsl} examples/relay/{app.js,index.html} \
+   sdk/backends/gfx-web/lit.{js,wgsl} examples/relay/{app.js,index.html,pressure.js,pressure.html} \
    sdk/vendor/bloodshot/{LICENSE,THIRD-PARTY-NOTICES.md} "$web"
 (cd "$web" && npm ci --ignore-scripts --no-audit --no-fund)
 python3 fixture.py > "$web/robot.glb"

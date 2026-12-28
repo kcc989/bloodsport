@@ -1,0 +1,23 @@
+namespace rig_view
+
+/// The robot's lowest skinned vertex is a sole. Blend the vertical correction
+/// only while its sphere touches the floor. This leaves horizontal slip free.
+@export("relay_support")
+pub fn support(mut vertices:[gfx.LitVertex], mut phases:[f32], i:u32, touching:u32,
+    x:f32, y:f32, z:f32) -> i32 {
+    if vertices.len == 0 || i.to_u64() >= phases.len || touching > 1 { return -1 }
+    let k = i.to_u64()
+    let bottom = vertices[0].position[1]
+    for v in vertices { bottom = std.f32.min(bottom,v.position[1]) }
+    try {
+        let fade = animation.contact_fade(phases[k],true,touching == 1,1.0/60.0,0.1)?
+        phases[k] = fade.phase
+        let base = y-0.21
+        let lift = base-fade.weight*(base+0.27*bottom)
+        for j in 0..vertices.len {
+            let p = vertices[j].position
+            vertices[j].position = [x+0.27*p[0],lift+0.27*p[1],z+0.27*p[2]]
+        }
+        if fade.acquire { 1 } else { 0 }
+    } catch { _ => return -2 }
+}

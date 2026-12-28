@@ -234,4 +234,5 @@ async function start() {
   }
   request = requestAnimationFrame(frame);
 }
-start().catch(close);
+export {route, course, load};
+if (el("run")) start().catch(close);
