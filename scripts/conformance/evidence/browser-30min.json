@@ -1,0 +1,504 @@
+{
+  "browser": "156.0.8078.79",
+  "adapter": "swiftshader",
+  "seconds": 1800,
+  "samples": [
+    {
+      "elapsed": 0.013,
+      "buffers": 2,
+      "textures": 1,
+      "submissions": 1,
+      "live": 0,
+      "heap": 2884481,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 33.857,
+      "buffers": 62,
+      "textures": 31,
+      "submissions": 31,
+      "live": 0,
+      "heap": 2392506,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 67.547,
+      "buffers": 122,
+      "textures": 61,
+      "submissions": 61,
+      "live": 0,
+      "heap": 2942080,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 100.674,
+      "buffers": 182,
+      "textures": 91,
+      "submissions": 91,
+      "live": 0,
+      "heap": 2375206,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 133.289,
+      "buffers": 242,
+      "textures": 121,
+      "submissions": 121,
+      "live": 0,
+      "heap": 3131915,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 168.761,
+      "buffers": 302,
+      "textures": 151,
+      "submissions": 151,
+      "live": 0,
+      "heap": 2468365,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 202.097,
+      "buffers": 362,
+      "textures": 181,
+      "submissions": 181,
+      "live": 0,
+      "heap": 3211111,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 235.852,
+      "buffers": 422,
+      "textures": 211,
+      "submissions": 211,
+      "live": 0,
+      "heap": 2440635,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 272.209,
+      "buffers": 482,
+      "textures": 241,
+      "submissions": 241,
+      "live": 0,
+      "heap": 3193613,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 310.67,
+      "buffers": 542,
+      "textures": 271,
+      "submissions": 271,
+      "live": 0,
+      "heap": 2496353,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 345.001,
+      "buffers": 602,
+      "textures": 301,
+      "submissions": 301,
+      "live": 0,
+      "heap": 2463607,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 378.781,
+      "buffers": 662,
+      "textures": 331,
+      "submissions": 331,
+      "live": 0,
+      "heap": 2530671,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 413.188,
+      "buffers": 722,
+      "textures": 361,
+      "submissions": 361,
+      "live": 0,
+      "heap": 2498837,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 447.629,
+      "buffers": 782,
+      "textures": 391,
+      "submissions": 391,
+      "live": 0,
+      "heap": 2570642,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 480.274,
+      "buffers": 842,
+      "textures": 421,
+      "submissions": 421,
+      "live": 0,
+      "heap": 2524428,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 513.727,
+      "buffers": 902,
+      "textures": 451,
+      "submissions": 451,
+      "live": 0,
+      "heap": 2621116,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 546.48,
+      "buffers": 962,
+      "textures": 481,
+      "submissions": 481,
+      "live": 0,
+      "heap": 2589018,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 579.272,
+      "buffers": 1022,
+      "textures": 511,
+      "submissions": 511,
+      "live": 0,
+      "heap": 2672714,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 611.55,
+      "buffers": 1082,
+      "textures": 541,
+      "submissions": 541,
+      "live": 0,
+      "heap": 2630668,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 644.076,
+      "buffers": 1142,
+      "textures": 571,
+      "submissions": 571,
+      "live": 0,
+      "heap": 2702808,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 676.354,
+      "buffers": 1202,
+      "textures": 601,
+      "submissions": 601,
+      "live": 0,
+      "heap": 2667214,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 708.07,
+      "buffers": 1262,
+      "textures": 631,
+      "submissions": 631,
+      "live": 0,
+      "heap": 2662295,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 744.381,
+      "buffers": 1322,
+      "textures": 661,
+      "submissions": 661,
+      "live": 0,
+      "heap": 2476685,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 778.923,
+      "buffers": 1382,
+      "textures": 691,
+      "submissions": 691,
+      "live": 0,
+      "heap": 2701009,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 811.653,
+      "buffers": 1442,
+      "textures": 721,
+      "submissions": 721,
+      "live": 0,
+      "heap": 2518287,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 846.205,
+      "buffers": 1502,
+      "textures": 751,
+      "submissions": 751,
+      "live": 0,
+      "heap": 2720492,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 879.331,
+      "buffers": 1562,
+      "textures": 781,
+      "submissions": 781,
+      "live": 0,
+      "heap": 2549270,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 912.404,
+      "buffers": 1622,
+      "textures": 811,
+      "submissions": 811,
+      "live": 0,
+      "heap": 2751983,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 945.19,
+      "buffers": 1682,
+      "textures": 841,
+      "submissions": 841,
+      "live": 0,
+      "heap": 2601113,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 978.358,
+      "buffers": 1742,
+      "textures": 871,
+      "submissions": 871,
+      "live": 0,
+      "heap": 2777093,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1011.479,
+      "buffers": 1802,
+      "textures": 901,
+      "submissions": 901,
+      "live": 0,
+      "heap": 2627299,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1044.158,
+      "buffers": 1862,
+      "textures": 931,
+      "submissions": 931,
+      "live": 0,
+      "heap": 2810128,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1076.396,
+      "buffers": 1922,
+      "textures": 961,
+      "submissions": 961,
+      "live": 0,
+      "heap": 2652798,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1111.328,
+      "buffers": 1982,
+      "textures": 991,
+      "submissions": 991,
+      "live": 0,
+      "heap": 2833290,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1144.901,
+      "buffers": 2042,
+      "textures": 1021,
+      "submissions": 1021,
+      "live": 0,
+      "heap": 2693593,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1177.904,
+      "buffers": 2102,
+      "textures": 1051,
+      "submissions": 1051,
+      "live": 0,
+      "heap": 2872673,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1211.464,
+      "buffers": 2162,
+      "textures": 1081,
+      "submissions": 1081,
+      "live": 0,
+      "heap": 2716901,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1244.595,
+      "buffers": 2222,
+      "textures": 1111,
+      "submissions": 1111,
+      "live": 0,
+      "heap": 2890517,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1277.262,
+      "buffers": 2282,
+      "textures": 1141,
+      "submissions": 1141,
+      "live": 0,
+      "heap": 2358525,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1310.583,
+      "buffers": 2342,
+      "textures": 1171,
+      "submissions": 1171,
+      "live": 0,
+      "heap": 2975821,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1344.073,
+      "buffers": 2402,
+      "textures": 1201,
+      "submissions": 1201,
+      "live": 0,
+      "heap": 2389881,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1377.303,
+      "buffers": 2462,
+      "textures": 1231,
+      "submissions": 1231,
+      "live": 0,
+      "heap": 3006569,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1410.129,
+      "buffers": 2522,
+      "textures": 1261,
+      "submissions": 1261,
+      "live": 0,
+      "heap": 2427341,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1443.49,
+      "buffers": 2582,
+      "textures": 1291,
+      "submissions": 1291,
+      "live": 0,
+      "heap": 3043961,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1478.345,
+      "buffers": 2642,
+      "textures": 1321,
+      "submissions": 1321,
+      "live": 0,
+      "heap": 2460937,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1512.305,
+      "buffers": 2702,
+      "textures": 1351,
+      "submissions": 1351,
+      "live": 0,
+      "heap": 3073637,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1547.774,
+      "buffers": 2762,
+      "textures": 1381,
+      "submissions": 1381,
+      "live": 0,
+      "heap": 2489121,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1582.721,
+      "buffers": 2822,
+      "textures": 1411,
+      "submissions": 1411,
+      "live": 0,
+      "heap": 3104645,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1618.713,
+      "buffers": 2882,
+      "textures": 1441,
+      "submissions": 1441,
+      "live": 0,
+      "heap": 2517557,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1654.439,
+      "buffers": 2942,
+      "textures": 1471,
+      "submissions": 1471,
+      "live": 0,
+      "heap": 3130257,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1690.02,
+      "buffers": 3002,
+      "textures": 1501,
+      "submissions": 1501,
+      "live": 0,
+      "heap": 2545721,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1723.036,
+      "buffers": 3062,
+      "textures": 1531,
+      "submissions": 1531,
+      "live": 0,
+      "heap": 3161125,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1755.525,
+      "buffers": 3122,
+      "textures": 1561,
+      "submissions": 1561,
+      "live": 0,
+      "heap": 2574337,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1787.626,
+      "buffers": 3182,
+      "textures": 1591,
+      "submissions": 1591,
+      "live": 0,
+      "heap": 3187037,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 1800.406,
+      "buffers": 3206,
+      "textures": 1603,
+      "submissions": 1603,
+      "live": 0,
+      "heap": 2697453,
+      "status": "Released \u00b7 0 resources"
+    }
+  ],
+  "wasm": "4f8da1e3df3fec0670cf5fb2a7e86216a528797ed0c14a71868a3caf961ae6f2",
+  "canvas": "dfad30314d36174106d0cdca347e34bc4f95558ea6143572697a91c2a735477d"
+}
