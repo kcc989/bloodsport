@@ -72,7 +72,12 @@ For example, a stationary probe with a ball approaching from 3 m away at
 10 m per tick and a combined radius of 0.5 m reports fraction 0.25 and
 probe distance zero.
 
-The classifier receives a Crossing with a zero-based target_index. Its hit point includes target travel
+The classifier receives a Crossing with a zero-based target_index.
+Inspect `c.hit.status` before accepting a key. For example, return None
+for OutOfIterations or Failed to let a later converged hit win. An
+overlap_only result always reports InitialOverlap.
+
+For a nonzero relative sweep, the hit point includes target travel
 up to the contact fraction. Its distance measures probe travel. For relative
 travel at most 1e-8 m the helper uses an overlap query. Those records set
 overlap_only, have fraction zero and supply zero vectors for point and

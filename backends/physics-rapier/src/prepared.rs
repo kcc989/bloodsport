@@ -8,6 +8,15 @@ use rapier3d::{
     prelude::*,
 };
 
+pub(super) fn cast_status(status: ShapeCastStatus) -> u32 {
+    match status {
+        ShapeCastStatus::Converged => 0,
+        ShapeCastStatus::PenetratingOrWithinTargetDist => 1,
+        ShapeCastStatus::OutOfIterations => 2,
+        ShapeCastStatus::Failed => 3,
+    }
+}
+
 pub(super) struct Detail {
     body: u32,
     collider: u64,
@@ -148,12 +157,7 @@ pub extern "C" fn bsp_cast_hull(
                     normal: co.position().rotation * hit.normal1.into_inner(),
                     point: co.position() * hit.witness1,
                     moving: motion.position_at_time(t) * hit.witness2,
-                    status: match hit.status {
-                        ShapeCastStatus::Converged => 0,
-                        ShapeCastStatus::PenetratingOrWithinTargetDist => 1,
-                        ShapeCastStatus::OutOfIterations => 2,
-                        ShapeCastStatus::Failed => 3,
-                    },
+                    status: cast_status(hit.status),
                 });
             }
         }

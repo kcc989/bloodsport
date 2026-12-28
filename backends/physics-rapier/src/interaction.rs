@@ -1,4 +1,4 @@
-use super::{bounded, id, with, World};
+use super::{bounded, id, prepared::cast_status, with, World};
 use rapier3d::{
     parry::query::{cast_shapes, intersection_test, ShapeCastOptions},
     prelude::*,
@@ -157,6 +157,7 @@ pub extern "C" fn bsp_detach(w: u32, key: u32) -> u32 {
 }
 
 pub(super) struct Sweep {
+    status: u32,
     fraction: f32,
     ordinal: u32,
     overlap_only: bool,
@@ -449,6 +450,7 @@ fn query_shape(
             if overlap != 0 {
                 match intersection_test(&pos, shape, co.position(), co.shape()) {
                     Ok(true) => s.hits.push(Sweep {
+                        status: 1,
                         fraction: 0.,
                         ordinal: 0,
                         overlap_only: overlap != 0,
@@ -472,6 +474,7 @@ fn query_shape(
                     ShapeCastOptions::with_max_time_of_impact(1.),
                 ) {
                     Ok(Some(hit)) => s.hits.push(Sweep {
+                        status: cast_status(hit.status),
                         fraction: 0.,
                         ordinal: 0,
                         overlap_only: overlap != 0,
@@ -508,6 +511,7 @@ pub extern "C" fn bsp_hit(w: u32, index: u32, field: u32) -> u32 {
             8 => hit.fraction.to_bits(),
             9 => u32::from(hit.overlap_only),
             10 => hit.ordinal,
+            11 => hit.status + 1, // Zero means unavailable on earlier adapters.
             5..=7 => hit.point[(field - 5) as usize].to_bits(),
             _ => return None,
         })
@@ -584,11 +588,11 @@ fn moving_query(
             {
                 continue;
             }
-            let (fraction, point, normal) = if overlap_only {
+            let (fraction, point, normal, status) = if overlap_only {
                 if !intersection_test(&pos, shape, co.position(), co.shape()).ok()? {
                     continue;
                 }
-                (0., Vector::zeros(), Vector::zeros())
+                (0., Vector::zeros(), Vector::zeros(), 1)
             } else {
                 let Some(hit) = cast_shapes(
                     co.position(),
@@ -611,6 +615,7 @@ fn moving_query(
                     t,
                     (co.position() * hit.witness1).coords + d * t,
                     co.position().rotation * hit.normal1.into_inner(),
+                    cast_status(hit.status),
                 )
             };
             s.hits.push(Sweep {
@@ -618,6 +623,7 @@ fn moving_query(
                 normal,
                 body,
                 ordinal,
+                status,
                 fraction,
                 overlap_only,
                 token: super::colliders::token(h),
@@ -720,7 +726,7 @@ mod tests {
                 (0..n as u32)
                     .map(|j| {
                         (
-                            std::array::from_fn::<_, 11, _>(|k| bsp_hit(w, j, k as u32)),
+                            std::array::from_fn::<_, 12, _>(|k| bsp_hit(w, j, k as u32)),
                             bsp_result_token(w, j, 1),
                         )
                     })

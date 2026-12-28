@@ -1223,3 +1223,28 @@ test "empty ray batches still validate world and exclusion lifetime" {
         assert w.ray_hits(rays,Filter {}) is .None
     }
 }
+
+test "sweep status distinguishes initial penetration, co-motion and converged travel" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let b = w.add(Description { motion:.Fixed,shape:.Ball { radius:0.5 } }).get()?
+        let q = QueryShape.Ball { radius:0.25 }
+        let p = Vector { x:0.1 }
+        let d = Vector { x:-2.0 }
+        let f = Filter {}
+        let start = Vector { x:2.0 }
+        let entered = w.sweep(start,q,d,f).get()?
+        let inside = w.sweep(p,q,d,f).get()?
+        assert entered.len()==1 && entered[0].status==.Converged
+        assert inside.len()==1 && inside[0].status==.InitialOverlap && inside[0].distance==0.0
+        let target = [Translation { body:b,delta:Vector { x:1.0 } }]
+        let moving = w.sweep_moving(start,q,d,target,f).get()?
+        assert moving[0].hit.status==.Converged && moving[0].fraction>0.0
+        let same = w.sweep_moving(p,q,Vector { x:1.0 },target,f).get()?
+        assert same[0].overlap_only && same[0].hit.status==.InitialOverlap
+        let overlap = w.sweep_moving(p,q,d,target,f).get()?
+        assert !overlap[0].overlap_only && overlap[0].hit.status==.InitialOverlap
+        assert cast_status(2)==.OutOfIterations && cast_status(3)==.Failed && cast_status(999)==.Failed
+        assert w.close()
+    }
+}

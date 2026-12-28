@@ -63,6 +63,7 @@ pub fn World.detach(w: World, joint: Joint) -> bool needs { Solver } {
 }
 
 pub struct SweepHit {
+    pub status: CastStatus = .Converged
     pub point: Vector = Vector {}
     pub collider: Collider
     pub body: Body
@@ -138,7 +139,9 @@ priv fn read_sweep(w: World, n: i32) -> Option<Vec<SweepHit>> needs { Solver } {
     let hits = Vec.with_capacity<SweepHit>(n.to_u64())
     for i in 0u32..n.to_u32() {
         let body = Body { id: Solver.hit(w.id, i, 0) }
+        let status = Solver.hit(w.id,i,11)
         hits.push(SweepHit {
+            status:if status==0 { .Failed } else { cast_status(status-1) }
             point: Vector { x: std.f32.from_bits(Solver.hit(w.id,i,5)), y: std.f32.from_bits(Solver.hit(w.id,i,6)), z: std.f32.from_bits(Solver.hit(w.id,i,7)) }
             body
             collider: Collider { body, token: Solver.token(w.id, i, 1) }

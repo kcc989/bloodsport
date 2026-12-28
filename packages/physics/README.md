@@ -327,6 +327,14 @@ application.
 
 ## Shape queries and debug rendering
 
+Check `hit.status` before interpreting a SweepHit. The same CastStatus
+applies to regular, capsule, prepared hull and moving casts. Converged
+reports solver convergence within its numerical tolerance. InitialOverlap
+can have an ambiguous surface point or normal. OutOfIterations and Failed
+indicate approximate results. A missing status from an older adapter is
+treated as Failed. Rebuild the backend with the package. Hits remain in
+solver order so the application can decide how to handle uncertainty.
+
 Use `w.sweep_moving(center, shape, displacement, targets, filter)` for up to
 4096 independently translating bodies at their current poses. Each
 Translation specifies a distinct body and its displacement during the
