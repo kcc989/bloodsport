@@ -4,6 +4,8 @@ How quickly does a capsule recover speed after a push? How much of a
 rigid body's response comes from its inertia? [This Blood loop](tune.blood.in)
 runs both experiments in three seconds. Change one setting while paused
 to compare it with the grey reference at the same tick rate.
+[Save and replay a pair](PRESETS.md) to compare trajectories and recovery
+times in Chromium and on Linux.
 
 ![Chromium at 1.15 s with increased air acceleration. The capsule leads its reference.](evidence/tuning.png)
 

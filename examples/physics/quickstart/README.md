@@ -7,7 +7,8 @@ owns all three decisions. Only `physics` and `character` are required.
 [Open the interactive workshop guide](LAB.md) to change braking, steer the
 capsule and scrub through the two-link mechanism on Linux or Chromium.
 The [impulse and recovery lab](TUNING.md) compares mass, inertia, slope
-support and air control at 30, 60 and 120 Hz.
+support and air control at 30, 60 and 120 Hz. [Save two presets](PRESETS.md)
+and export their aligned trajectories to CSV.
 
 [![Workshop in Chromium with the capsule stopped at a streamed barrier](evidence/chromium-barrier.png)](LAB.md)
 
