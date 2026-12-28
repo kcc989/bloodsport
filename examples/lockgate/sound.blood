@@ -3,43 +3,57 @@ namespace lockgate
 /// Render one 960-frame block per simulation tick using the measured motion.
 /// The caller supplies the listener's right axis and position.
 @export("lockgate_sound")
-pub fn sound(trace:[f32],ear_x:f32,right:f32,mut pcm:[f32]) -> bool {
+pub fn sound(trace:[f32],ear_x:f32,right:f32,scripted:bool,mut pcm:[f32]) -> bool {
     if trace.len()!=20000 || pcm.len()!=1920000 || !(ear_x>=0.0 && ear_x<=24.0) || right.abs()!=1.0 { return false }
     let .Some(bus)=bloodsport.audio.spatial_bus(960,5400.0,110.0,0.25) else { return false }
     let sends=Vec.filled(4,bloodsport.audio.spatial_send())
     let mono=Vec.filled(960,0.0f32)
-    let ear=bloodsport.audio.Listener {
-        position:bloodsport.audio.Position {x:ear_x,y:1.0,z:7.0}
-        right:bloodsport.audio.Position {x:right}
-    }
     let seed:u64=18231
+    let control:Vec<f32> = [ear_x,right,0.0,0.0]
     for tick in 0..1000 {
-        if !bus.begin() { return false }
-        for i in 0..4 {
-            let j=(tick*4+i)*5
-            let x=trace[j]
-            let z=trace[j+2]
-            let dx=if tick==0 {0.0f32} else {x-trace[j-20]}
-            let dz=if tick==0 {0.0f32} else {z-trace[j-18]}
-            let motion=std.num.min(1.0f32,20.0*std.f32.sqrt(dx*dx+dz*dz))
-            let hit=tick>0 && trace[j+4]==1.0 && trace[j-16]==0.0
-            let amplitude:f32=if hit {0.48} else {0.12*motion}
-            let damping:f32=if trace[j+3]==1.0 {0.42} else {0.88}
-            let previous:f32=0.0
-            for k in 0..960 {
-                seed=(seed*48271)%2147483647
-                let value=seed.to_f32()/1073741824.0-1.0
-                previous=previous*damping+value*(1.0-damping)
-                mono[k]=previous*amplitude*(1.0-k.to_f32()/960.0)
-            }
-            let emitter=bloodsport.audio.Emitter {
-                position:bloodsport.audio.Position {x,y:trace[j+1],z}
-                reference_distance:3.0
-            }
-            let routing=bloodsport.audio.Routing {send:0.6}
-            if !bus.add(mut sends[i],ear,emitter,routing,mono) { return false }
-        }
-        if !bus.finish(0.15,mut pcm[tick*1920..tick*1920+1920]) { return false }
+        if scripted { script(tick,mut control) }
+        if !render(mut bus,mut sends,mut mono,mut seed,trace,tick,control,mut pcm[tick*1920..tick*1920+1920]) { return false }
     }
     true
+}
+
+priv fn render(mut bus:bloodsport.audio.SpatialBus,mut sends:[bloodsport.audio.SpatialSend],mut mono:[f32],mut seed:u64,trace:[f32],tick:u64,control:[f32],mut pcm:[f32]) -> bool {
+    let ear=bloodsport.audio.Listener {
+        position:bloodsport.audio.Position {x:control[0],y:1.0,z:7.0}
+        right:bloodsport.audio.Position {x:control[1]}
+    }
+    if !bus.begin() { return false }
+    for i in 0..4 {
+        let j=(tick*4+i)*5
+        let x=trace[j]
+        let z=trace[j+2]
+        let dx=if tick==0 {0.0f32} else {x-trace[j-20]}
+        let dz=if tick==0 {0.0f32} else {z-trace[j-18]}
+        let motion=std.num.min(1.0f32,20.0*std.f32.sqrt(dx*dx+dz*dz))
+        let hit=tick>0 && trace[j+4]==1.0 && trace[j-16]==0.0
+        let amplitude:f32=if hit {0.48} else {0.12*motion}
+        let damping:f32=if trace[j+3]==1.0 {0.42} else {0.88}
+        let previous:f32=0.0
+        for k in 0..960 {
+            seed=(seed*48271)%2147483647
+            let value=seed.to_f32()/1073741824.0-1.0
+            previous=previous*damping+value*(1.0-damping)
+            mono[k]=previous*amplitude*(1.0-k.to_f32()/960.0)
+        }
+        let emitter=bloodsport.audio.Emitter {
+            position:bloodsport.audio.Position {x,y:trace[j+1],z}
+            reference_distance:3.0
+        }
+        let routing=bloodsport.audio.Routing {send:0.6,occlusion:control[2]}
+        if !bus.add(mut sends[i],ear,emitter,routing,mono) { return false }
+    }
+    if !bus.finish(0.15,mut pcm) { return false }
+    true
+}
+
+priv fn script(tick:u64,mut control:[f32]) {
+    control[0]=2.0+tick.to_f32()*0.02
+    control[1]=if tick<600 { 1.0 } else { -1.0 }
+    control[2]=if tick>=150 && tick<285 { 0.85 } else { 0.0 }
+    control[3]=if tick>=285 { 1.0 } else { 0.0 }
 }
