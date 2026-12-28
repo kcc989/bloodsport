@@ -1,5 +1,7 @@
 # Survey crew
 
+See [profiling 50 and 200 animated characters](CROWD.md) for headless Linux and Apple Silicon commands and optional pass timestamps.
+
 See [incremental rig updates](REUSE.md) for the installed SDK comparison of moving poses and camera orbits.
 
 See [all-source lighting](FULL.md) for optional opaque shading with up to 256 local lights.
