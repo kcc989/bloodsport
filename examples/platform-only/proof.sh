@@ -28,9 +28,9 @@ case "${1:-test}" in
         blood build platform_services.main -o "$work/services"
         "$work/services"
         ;;
-    replay)
+    replay|samples)
         blood build input_playback.main -o "$work/replay" >&2
-        "$work/replay"
+        if [[ $1 == samples ]]; then "$work/replay" --samples; else "$work/replay"; fi
         ;;
     native)
         blood build platform_only.main -o "$work/probe"
@@ -42,5 +42,5 @@ case "${1:-test}" in
         blood build platform_web --emit cdylib --target wasm32-unknown-unknown -o public/button.wasm
         python3 -m http.server "${PORT:-8080}" --directory public --bind 127.0.0.1
         ;;
-    *) echo "Usage: $0 [test|native|web|replay|services]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [test|native|web|replay|samples|services]" >&2; exit 2 ;;
 esac

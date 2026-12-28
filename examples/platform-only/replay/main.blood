@@ -1,8 +1,18 @@
 namespace input_playback
 
-pub enum BadRecording { Invalid }
+pub enum BadRecording { Invalid, Usage }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, BadRecording } {
+priv fn accepted(result: input.SampleResult) -> bool {
+    result is .Applied || result is .Ignored
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, BadRecording } {
+    let args = std.os.args_bytes()
+    let inspect = args.len() == 1 && std.bytes.eq(args[0].view_of(),b"--samples")
+    if !inspect && args.len() != 0 { fail BadRecording.Usage }
+    let pointer = input.Pointer {}
+    let stick = input.Stick {device:1u64,axis:0}
+    let moves = 0u64
     let file = std.sys.Stdio.read_all_bytes(16777216)?
     let data = file.view_of()
     if input.recording_count(data) is .Some(count) {
@@ -14,6 +24,11 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, BadRecording } {
             if input.recorded(data, cursor) is .Some(next) {
                 if !platform.advance(mut clock, next.event.t_ns) { fail BadRecording.Invalid }
                 while headless.poll_recorded(data, mut cursor, clock) is .Some(item) {
+                    if inspect && item.source == 1 {
+                        if !accepted(input.sample_pointer(mut pointer,item.event)) ||
+                           !accepted(input.sample_stick(mut stick,item.event)) { fail BadRecording.Invalid }
+                        if item.event.kind is .Motion { moves += 1u64 }
+                    }
                     if item.source == 1 && !input.map_action(mut button, mut bindings, 0, item.event) {
                         fail BadRecording.Invalid
                     }
@@ -21,5 +36,8 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, BadRecording } {
             } else { fail BadRecording.Invalid }
         }
         std.sys.Stdio.write_out("Events $cursor · Presses ${button.presses} · Releases ${button.releases} · End ${clock.now_ns} ns\n")?
+        if inspect {
+            std.sys.Stdio.write_out("Moves $moves · Delta ${pointer.dx},${pointer.dy} · Axis reports ${stick.reports} · Range ${stick.low}..${stick.high}\n")?
+        }
     } else { fail BadRecording.Invalid }
 }

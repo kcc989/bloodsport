@@ -12,6 +12,7 @@ with sync_playwright() as playwright:
     page = browser.new_page()
     page.goto("http://127.0.0.1:" + os.getenv("PORT", "8080"))
     page.get_by_role("button", name="Record input").click(timeout=5000)
+    page.locator("canvas").hover(position={"x": 61, "y": 33})
     page.keyboard.down("Space")
     page.keyboard.down("Space")
     page.keyboard.up("Space")
@@ -126,3 +127,16 @@ print(text)
 assert text == f"Events {count} · Presses 3 · Releases 3 · End {records[-1][0]} ns"
 bad = subprocess.run([proof, "replay"], input=data[:-1], capture_output=True)
 assert bad.returncode != 0 and not bad.stdout, bad
+moves = sum(row[3] == 3 for row in records)
+assert moves > 0
+# Append tied reports on two sources, preserving the browser's clock epoch.
+extra = [(1, 8, 4, -3), (2, 8, 100, 100), (1, 8, -6, 12),
+         (1, 14, 0, -31000), (1, 14, 0, 820), (1, 18, 0, 0)]
+sample = bytearray(data)
+struct.pack_into("<I", sample, 8, count + len(extra))
+for row in extra:
+    sample.extend(struct.pack("<QQIIii", records[-1][0], 1, *row))
+result = subprocess.run([proof, "samples"], input=sample, capture_output=True, check=True)
+print(result.stdout.decode().strip())
+assert result.stdout.decode().splitlines()[-1] == (
+    f"Moves {moves} · Delta -2,9 · Axis reports 2 · Range -31000..820")

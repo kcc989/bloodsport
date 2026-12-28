@@ -24,7 +24,7 @@ pub struct Button {
 }
 
 pub fn sample(mut button: Button, event: Event) {
-    if event.kind is .Blur || (event.kind is .Up && event.a == button.code) {
+    if event.kind is .Blur || event.kind is .Close || (event.kind is .Up && event.a == button.code) {
         if button.held { button.releases += 1u64 }
         button.held = false
     } else if event.kind is .Down && event.a == button.code && !button.held {

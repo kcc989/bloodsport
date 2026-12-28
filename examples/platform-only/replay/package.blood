@@ -1,7 +1,7 @@
 Package {
     name: "input_playback"
     entry: "input_playback.main"
-    caps: [.Stdio]
+    caps: [.Stdio, .Env]
     deps: [
         Dep { name: "input" }
         Dep { name: "headless" }
