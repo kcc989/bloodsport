@@ -221,6 +221,32 @@ cannot advance the generation. This reuses just the displayed rig and
 mesh. There is no history of previous builds. A changed manifest takes
 the full decode and upload path. See [timings and limits](TIMING.md).
 
+### Choose when a replacement can appear
+
+Normal polls publish as soon as the checks pass. For a review step on
+Linux, press **G** to poll with four pulls per yield and hold the candidate.
+When the title says Staged, press **Enter** to apply or **C** to discard.
+In the WebGPU preview select **Hold the next verified replacement for
+approval** before starting a read. Use **Apply after frame** or **Cancel**.
+The browser checkbox stays selected across polls until cleared. The first
+clip loads directly because there is nothing to replace.
+
+The app keeps one live clip and at most one prepared candidate. It can still
+play or seek the old clip. While waiting, no replacement GPU mesh is
+allocated. The [shared Blood function](web/batch.blood) requires a new
+frame of the old clip after approval and expires the pending decision at
+240 submitted frames or ten seconds, whichever arrives first. The hosts
+observe these deadlines when scheduled. A stalled driver or frozen tab can
+delay cleanup. The browser also cancels a held request on visibility loss
+or preview teardown. A new selection supersedes the pending load.
+
+On release the host checks the manifest again, then completes the normal
+ticket and resource checks. A rejection, cancellation or expiry keeps the
+current revision. The deferred path adds intentional waiting time and
+does not guarantee a particular scanout frame. Unchanged files still use
+the selected validation policy. Holding an exact live match needs only the
+validation state. See [stall and completion results](TIMING.md#approval-and-concurrent-input).
+
 ### Application loop and ownership
 
 The [Blood frame function](web/preview.blood) and the [catalog receiver](web/web.blood)
