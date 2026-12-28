@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 sdk=$root
 if [[ ${1:-} == --installed-check ]]; then
     sdk=$work/sdk
-    selection=(--package platform_native --package platform_web)
+    selection=(--package platform_native --package platform_web --package gfx --gfx-adapter indexed)
     python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --with-hosts
     python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --install "$sdk" "${selection[@]}"
     python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --audit "$sdk" "${selection[@]}"
@@ -23,7 +23,8 @@ host="$sdk/backends/platform-native"
 "${CC:-cc}" -Wall -Wextra -Werror -I. -I"$host" "$base/native.c" "$host/window.c" libpulse.a -lSDL2 -lm -lpthread -ldl -o probe
 SDL_VIDEODRIVER=dummy ./probe
 mkdir public
-cp "$sdk/backends/platform-web/host.js" "$base"/{index.html,app.js,probe.js} public/
+cp "$sdk/backends/platform-web/host.js" "$base"/{index.html,app.js,probe.js,gpu.js,gpu-probe.js} public/
+cp "$sdk"/backends/gfx-web/list.{js,wgsl} public/
 blood build pulse_bridge --target wasm32-unknown-unknown --emit cdylib -o public/pulse.wasm
 if [[ ${1:-} == --web ]]; then
     python3 -m http.server "${PORT:-8080}" --bind 127.0.0.1 --directory public
