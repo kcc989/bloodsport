@@ -235,6 +235,7 @@ pub fn load(guarded:bool,pcm:[f32],mut metrics:[f32]) -> bool needs {audio_sdl.H
 }
 
 priv struct Pump {
+    schedule:Schedule=Schedule {}
     stride:u64=0
     cancel:u64=0
     sink:u64=0
@@ -292,10 +293,25 @@ priv fn checkpoint(mut p:Pump,pcm:[f32],tick:u64) -> bool needs {audio_sdl.Host}
 /// Otherwise the caller can cancel at the first checkpoint at or after cancel.
 @export("lockgate_batch")
 pub fn batch(count:u32,stride:u32,cancel:u32,pcm:[f32],mut stats:[f32]) -> bool needs {audio_sdl.Host,Timer,physics.Solver,bloodsport.nav.Detour} {
+    let opts:Vec<u32> = []
+    let out:Vec<u32> = []
+    perform(count,stride,cancel,pcm,opts,mut out,mut stats)
+}
+
+priv fn elapsed_us(p:Pump) -> u64 {(std.perf.now_ns()-p.last)/1000}
+
+@export("lockgate_timed")
+pub fn timed(count:u32,cancel:u32,pcm:[f32],options:[u32],mut output:[u32],mut stats:[f32]) -> bool needs {audio_sdl.Host,Timer,physics.Solver,bloodsport.nav.Detour} {
+    if output.len()!=1000 || options.len()<5 {return false}
+    perform(count,1,cancel,pcm,options,mut output,mut stats)
+}
+
+priv fn perform(count:u32,stride:u32,cancel:u32,pcm:[f32],options:[u32],mut output:[u32],mut stats:[f32]) -> bool needs {audio_sdl.Host,Timer,physics.Solver,bloodsport.nav.Detour} {
     if stats.len()!=23 || pcm.len()!=288000 || stride>1000 || (stride==0 && cancel>0) {return false}
     let pump=Pump {sink:start_audio(),stride:stride.to_u64(),cancel:cancel.to_u64()}
     if pump.sink==0 {return false}
     defer {stop_audio(pump.sink)}
+    if options.len()>0 && !configure(mut pump.schedule,options) {return false}
     let stage=Vec.filled(18,0.0f32)
     let begin=std.perf.now_ns()
     let elapsed:u64=0
@@ -314,6 +330,7 @@ pub fn batch(count:u32,stride:u32,cancel:u32,pcm:[f32],mut stats:[f32]) -> bool 
         }
     }
     if !drain(pump.sink) || elapsed==0 {return false}
+    if !publish(pump.schedule,stage[2].to_u32(),mut output) {return false}
     for i in 0..18 {stats[i]=stage[i]}
     stats[18]=pump.sum.to_f32()/7200.0
     stats[19]=pump.peak.to_f32()

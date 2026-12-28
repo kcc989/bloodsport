@@ -108,7 +108,28 @@ priv fn run_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,changing
     for tick in 0..1000 {
         // At this boundary the previous physics step is complete. No route,
         // contact or actor snapshot from the next step has been published.
-        if pump.stride>0 && tick>0 && tick%pump.stride==0 {
+        if pump.schedule.minimum>0 {
+            let steps=tick.to_u32()-pump.schedule.previous
+            let due=false
+            if pump.schedule.terminal>0 {
+                let j=pump.schedule.used
+                due=j<pump.schedule.ticks.len() && tick.to_u32()==pump.schedule.ticks[j]
+            } else if steps>=pump.schedule.minimum {
+                let .Some(advice)=guidance(pump.schedule).advise(steps,elapsed_us(pump),pump.pending) else {return false}
+                due=advice.due
+            }
+            if due {
+                if !checkpoint(mut pump,pcm,tick) || !record(mut pump.schedule,tick.to_u32()) {return false}
+            }
+            // Repeat real wall-detour searches in four-tick bursts. Do not
+            // perturb the bodies, route handles or admission schedule.
+            if tick%96>=48 && tick%96<52 {
+                for k in 0..pump.schedule.spike.to_u64() {
+                    let z=4.0+(k%17).to_f32()*0.125
+                    if probe(mut routes,at(3.0,z),at(9.0,z))<3 {return false}
+                }
+            }
+        } else if pump.stride>0 && tick>0 && tick%pump.stride==0 {
             if !checkpoint(mut pump,pcm,tick) {return false}
         }
         if works>0 && (tick==30 || tick==195) {
@@ -383,5 +404,68 @@ priv fn run_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,changing
         stats[29]=queue.pending().to_f32()
         stats[30]=(rejected+redirected+resumed).to_f32()
     }
+    true
+}
+
+priv struct Schedule {
+    minimum:u32=0
+    maximum:u32=0
+    reserve:u32=0
+    budget:u32=0
+    spike:u32=0
+    terminal:u32=0
+    previous:u32=0
+    used:u64=0
+    ticks:Vec<u32> = []
+}
+
+priv fn guidance(s:Schedule) -> bloodsport.audio.CheckpointPolicy {
+    bloodsport.audio.CheckpointPolicy {
+        minimum_steps:s.minimum,maximum_steps:s.maximum,reserve:s.reserve,
+        budget_us:s.budget,rate:48000,capacity:7680
+    }
+}
+
+// [minimum, maximum, reserve, budget, spike] optionally followed by
+// [terminal tick, checkpoint ...]. No live output aliases these arrays.
+priv fn configure(mut s:Schedule,options:[u32]) -> bool {
+    if options.len()<5 || options.len()>1005 {return false}
+    s.minimum=options[0]
+    s.maximum=options[1]
+    s.reserve=options[2]
+    s.budget=options[3]
+    s.spike=options[4]
+    if s.maximum>32 || s.reserve>2880 || s.spike>2048 ||
+       guidance(s).advise(0,0,0) is .None {return false}
+    if options.len()==5 {
+        s.ticks=Vec.filled(999,0u32)
+        return true
+    }
+    s.terminal=options[5]
+    if s.terminal==0 || s.terminal>=1000 {return false}
+    let prior:u32=0
+    for i in 6..options.len() {
+        let t=options[i]
+        if t<=prior || t>s.terminal || t-prior<s.minimum || t-prior>s.maximum {return false}
+        s.ticks.push(t)
+        prior=t
+    }
+    s.terminal-prior<s.maximum
+}
+
+priv fn record(mut s:Schedule,tick:u32) -> bool {
+    if s.used>=s.ticks.len() {return false}
+    if s.terminal==0 {s.ticks[s.used]=tick}
+    else if s.ticks[s.used]!=tick {return false}
+    s.previous=tick
+    s.used+=1
+    true
+}
+
+priv fn publish(s:Schedule,terminal:u32,mut output:[u32]) -> bool {
+    if s.minimum==0 {return output.len()==0}
+    if output.len()!=1000 || (s.terminal!=0 && (terminal!=s.terminal || s.used!=s.ticks.len())) {return false}
+    output[0]=terminal
+    for i in 0..999 {output[i+1]=if i<s.used {s.ticks[i]} else {0}}
     true
 }
