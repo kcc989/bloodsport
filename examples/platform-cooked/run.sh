@@ -24,14 +24,13 @@ trap 'rm -rf "$work"' EXIT
 sdk=$root
 if [[ $mode == installed-check ]]; then
     sdk=$work/sdk
-    selection=(--package assets --package platform_web --package gfx --gfx-adapter indexed --package animation)
+    selection=(--package assets --package platform_native --package platform_web --package gfx --gfx-adapter indexed --package animation)
     python3 scripts/sdk.py "$work/hosts.tar.gz" --with-hosts
     python3 scripts/sdk.py "$work/hosts.tar.gz" --install "$sdk" "${selection[@]}"
     python3 scripts/sdk.py "$work/hosts.tar.gz" --audit "$sdk" "${selection[@]}"
 fi
-# The archive excludes the SDL native adapter. Stage it separately.
 cp -R "$sdk"/packages/{assets,platform,input,gfx,animation} "$sdk/backends/bloodshot-core" \
-    backends/platform-native examples/platform-cooked/{session,native,web} "$work/"
+    "$sdk/backends/platform-native" examples/platform-cooked/{session,native,web} "$work/"
 cd "$work"
 echo 'Workspace {toolchain:"0.0.25", members:["gfx","animation","assets","platform","input","platform-native","bloodshot-core","session","native","web"]}' >workspace.blood
 # The wasm-ld import flag is invalid for native tests and static archives.

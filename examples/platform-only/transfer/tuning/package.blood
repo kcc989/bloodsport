@@ -1,0 +1,5 @@
+Package {
+    name:"tuning"
+    deps:[Dep {name:"platform"}]
+    ffi:Ffi {symbols:["bs_tuning_*"]}
+}

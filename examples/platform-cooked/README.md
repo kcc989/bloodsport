@@ -143,10 +143,8 @@ pin. Metadata alone cannot establish content identity.
 
 Use `examples/platform-cooked/run.sh installed-check` to run the same tests
 against a locally packed, installed and audited SDK. The script selects
-assets, animation, indexed graphics and platform_web with their dependencies.
-The archive excludes platform-native, so this check stages that SDL adapter
-from the checkout. Use the same revision as the archive and copy the full
-`backends/platform-native` directory, including C sources and headers.
+assets, animation, indexed graphics, platform_native and platform_web
+with their dependencies. Both platform adapters come from the installed kit.
 Supply SDL2 headers and libraries separately on the build host. The offline
 fixture generator also runs from the checkout.
 
