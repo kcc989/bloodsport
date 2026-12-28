@@ -109,6 +109,12 @@
     "benchmark": "evidence/compact.json",
     "scope": "SwiftShader only. Compare full and compacted draws under the same camera and animation phases. See COMPACT.md."
   },
+  "dense": {
+    "source": "CC0 KayKit Knight above, with the position morph fixture and the same shared lit shader.",
+    "method": "Compare full submission and camera-only redraw against the same poses and caster lists on both hosts.",
+    "benchmark": "evidence/dense.json",
+    "scope": "50, 200 and 1000, all near and half near. SwiftShader software Vulkan only. See DENSE.md."
+  },
   "frames": {
     "source": "The CC0 character above with generated tangent axes, normal and tangent morph deltas and nonuniform reflected inverse binds from knight.py --frames",
     "method": "Port packages/animation/skin3d.blood skin_frames to backends/gfx-web/lit.wgsl. Retain the Blood CPU path as the oracle.",
