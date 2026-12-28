@@ -40,13 +40,15 @@ priv extern service Transport {
 }
 
 priv fn poll(fd:i32,tick:u32,mut packet:[u8]) -> i32 needs {Transport} {
-    if tick==40 || tick==160 || tick==260 {
-        let event=if tick==40 {1u8} else if tick==160 {2u8} else {3u8}
-        if Transport.send(fd,[event],64)!=1 {return -1}
-    }
+    if tick==40 && Transport.send(fd,[1u8],64)!=1 {return -1}
     // Fixed test cadence regardless of whether the worker has replied.
     if tick<320 && tick%8==0 {let _=Transport.pace(1000)}
-    // MSG_TRUNC reports an oversized datagram even with a short destination.
-    let n=Transport.recv(fd,mut packet,64+32)
-    if n==9 {1} else {0}
+    if tick<160 {return 0}
+    // MSG_PEEK leaves the last envelope queued until the late-delivery
+    // gate. MSG_TRUNC reports the actual length even for oversized frames.
+    if Transport.recv(fd,mut packet,64+32+2)!=9 {return 0}
+    if packet[0]==3 && tick<260 {return 0}
+    if Transport.recv(fd,mut packet,64+32)!=9 {return -1}
+    if packet[0]==3 {packet[0]=2}
+    1
 }

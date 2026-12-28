@@ -154,20 +154,23 @@ def paired(page, run, measure, count):
         assert case["trace_sha256"] == reference["cases"][mode]["trace_sha256"] == outcome["digest"]
         cases[mode] = case
     samples = [measure(0)]
+    expirations = 0
     durations, yields = [], []
     for i in range(1, count+1):
         mode = MODES[(i-1)%len(MODES)]
         outcome = run(overlap=True, pace=mode)
-        assert outcome["digest"] == cases[mode]["trace_sha256"]
+        expired = check_marks(mode, outcome["marks"], measured=True)
+        expirations += expired
+        target = "late" if expired else mode
+        assert outcome["digest"] == cases[target]["trace_sha256"]
         assert outcome["tiles"] == 8
-        check_marks(mode, outcome["marks"])
         yields.append(outcome["yieldMs"])
         durations.append(outcome["tripMs"])
         if i%25 == 0 or i == count:
             samples.append(measure(i))
     assert all(m["wasm_bytes"] == samples[0]["wasm_bytes"] for m in samples)
     return dict(browser=page.context.browser.version, native=reference,
-                chromium=dict(cases=cases, memory=samples, trips=count,
+                chromium=dict(cases=cases, memory=samples, trips=count, expirations=expirations,
                               yield_p95_ms=sorted(yields)[(95*count-1)//100],
                               trip_p95_ms=sorted(durations)[(95*count-1)//100]))
 
