@@ -10,6 +10,20 @@ async () => {
         return instance.exports;
     }
     const app = await load('drop.wasm', await load('solver.wasm'));
+    const replay = await bytes("query.bin");
+    const n = replay.length / 12;
+    if (!Number.isInteger(n) || n !== 3696) throw Error("query packet length");
+    const queries = app.blood_alloc(8*n,16), verdicts = app.blood_alloc(4*n,16);
+    new Uint8Array(app.memory.buffer,queries,8*n).set(replay.subarray(0,8*n));
+    if (app.query_replay(queries,2*n-1,verdicts,n)) throw Error("accepted truncated query packet");
+    for (let pass=0;pass<2;pass++) {
+        new Uint32Array(app.memory.buffer,verdicts,n).fill(2);
+        if (!app.query_replay(queries,2*n,verdicts,n)) throw Error("query recovery or ordering");
+        const actual = new Uint32Array(app.memory.buffer,verdicts,n);
+        const expected = new Uint32Array(replay.buffer,8*n,n);
+        const mismatch = actual.findIndex((v,i)=>v!==expected[i]);
+        if (mismatch>=0) throw Error("query verdict "+mismatch);
+    }
     const graph = await bytes('mechanism.bpsc');
     const checks = await bytes('mechanism.checks');
     const src = app.blood_alloc(4096,16);

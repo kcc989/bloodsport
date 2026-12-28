@@ -16,6 +16,26 @@ Both builds must find the ball by ray and confirm its floor contact. Each
 WASM module owns its memory. Only scalar values cross between instances.
 The web example manifest enables linker imports only for the WASM build.
 
+### Query replay
+
+The verification script runs [the Blood query consumer](../../examples/physics/query_replay.blood)
+against 3,696 cases across twelve input positions. The [Python driver](../../examples/physics/query_replay.py)
+mixes seeded 32-bit patterns with signed zeros, subnormals, infinities,
+NaNs and adjacent representable values around the documented limits.
+It checks whether the query accepted the input. An accepted miss counts
+as success. Each case must leave a known-good prepared cast usable.
+
+Set `QUERY_SEED=0x5678` on the verification command to change the stream.
+Default seed 0xb100d rejected 2,576 cases. With `--web` the exact input
+words and native verdicts are written to query.bin. Run
+`python3 examples/physics/browser_test.py` with Playwright and Chromium
+after building to replay that packet twice and check the interactive labs.
+The fixture fills and recycles all 4,096 prepared handles. It also removes
+and replaces eight overlapping sensors for 64 rounds. It verifies the old
+pair keys on delayed stops, creation order on new contacts, expired
+colliders and event preservation after a rejected step. Coverage is limited
+to the sampled values and the fixture geometry.
+
 ## Support lab
 
 For a caller-owned velocity and animation example see the [optional character package](character/README.md).
@@ -364,6 +384,13 @@ off-center hull through a ball, checks both contact witnesses, then exercises
 a spherical joint chain and removes its middle link.
 
 Call `w.prepare_hull(points)` once with 4–4096 noncoplanar local points.
+Alternatively, call `w.prepare_cast(resource)` on a stored ball, box,
+capsule or convex hull to reuse its allocation. Compound shapes, meshes
+and heightfields cannot serve as convex probes. Both constructors share
+a pool of 4,096 prepared handles per world. Inspect its live count with
+`w.prepared_casts()`. Releasing the original ShapeResource leaves the
+prepared handle valid. Releasing the handle leaves the resource valid.
+
 Reuse the handle with `w.cast_hull(hull, path, filter)`. Body removal does
 not affect a hull. Call `w.release_hull(hull)` when done. World closure frees
 all remaining hulls. Rebuild them on restore. Foreign and expired handles

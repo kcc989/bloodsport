@@ -11,6 +11,19 @@ pub fn World.prepare_hull(w: World, points: Vec<Vector>) -> Option<Hull> needs {
     .Some(Hull { id })
 }
 
+/// Retain an independent prepared query handle for a stored convex shape.
+pub fn World.prepare_cast(w:World, resource:ShapeResource) -> Option<Hull> needs { Solver } {
+    let key = Solver.resource(w.id,resource.id,9)
+    if key==0 { return .None }
+    .Some(Hull { id:key })
+}
+
+pub fn World.prepared_casts(w:World) -> Option<u32> needs { Solver } {
+    let count = Solver.resource(w.id,0,10)
+    if count==0 { return .None }
+    .Some(count-1)
+}
+
 pub fn World.release_hull(w: World, hull: Hull) -> bool needs { Solver } {
     Solver.hull(w.id, hull.id) != 0
 }
