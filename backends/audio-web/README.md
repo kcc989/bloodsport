@@ -242,3 +242,63 @@ misses 512. A 1,024-frame allowance submits 1,536 and misses zero within
 the 3,072-frame capacity. The test uses simulated ports and a virtual
 clock. See the [Lockgate measurements](../../examples/lockgate/README.md#block-timing)
 for real Chromium scheduling under a silent sink.
+
+### Producing PCM in a dedicated worker
+
+If page work routinely runs longer than your target queue, move the
+producer into an application-owned module worker. The queue still copies
+and validates each interleaved stereo Float32 block. One transferred
+MessagePort carries PCM and acknowledgements directly between the worker
+and the worklet. A second carries termination from the page even if the
+audio context stops processing. This requires AudioWorklet and transferable
+MessagePorts. No shared memory or cross-origin isolation is needed.
+
+```js
+// Page, after resuming the application-owned 48 kHz context.
+import {openWorkerStream} from "./output.mjs";
+const owner = await openWorkerStream(context, 3840);
+const worker = new Worker("./producer.mjs", {type: "module"});
+function stop() {
+  owner.close();
+  worker.terminate();
+}
+worker.onerror = stop;
+const {endpoint} = owner;
+worker.postMessage(endpoint, [endpoint.port, endpoint.control]);
+// Call stop() on teardown. Create a new owner for a replacement worker.
+```
+
+```js
+// producer.mjs, with an application-supplied incremental decoder.
+import {bindProducer} from "./output.mjs";
+import {decode960} from "./decoder.mjs";
+self.onmessage = async ({data}) => {
+  const queue = bindProducer(data);
+  let primed = 0;
+  try {
+    while (await queue.waitForRoom(3840, 960, 3000)) {
+      if (!queue.push(decode960())) break;
+      if (++primed === 4 && !queue.start()) break;
+    }
+  } finally {
+    queue.close();
+  }
+};
+```
+
+Transfer the endpoint once, unmodified. The worker owns the source
+position and the only producer. Count all in-flight PCM against capacity.
+Only one room wait and one sync may be outstanding. Start defaults to the
+next available render span. A supplied start time uses absolute context
+seconds. Workers lack a live context clock, so use the two-argument
+`refill` and queue health counters here. Page-only timing snapshots and
+clock-based catch-up are unavailable. Await `reset()` to discard pending
+audio before priming and starting a replacement on the same worker.
+For finite sources mark the final push and allow pending frames to
+drain before close. Close cancels playback and releases the graph.
+Do not rely on in-flight controls taking effect synchronously across
+threads. The application must also cancel outstanding decoder work.
+
+See [Lockgate's producer comparison](../../examples/lockgate/README.md#isolating-the-pcm-producer)
+for a finite example. Workers can still miss deadlines under contention.
+Control changes sent from a blocked page also arrive late.

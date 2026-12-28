@@ -44,6 +44,52 @@ async function voices() {
   }
 }
 
+// Suspend on a quantum boundary with part of a block still in the ring.
+async function workerSeek() {
+  const ctx = new OfflineAudioContext(2, 1024, 48000);
+  const owner = await openWorkerStream(ctx, 1024);
+  const code = `
+    import {bindProducer} from "${new URL("./output.mjs",import.meta.url)}";
+    let stream;
+    self.onmessage = async ({data}) => {
+      if (data === "seek") {
+        if (!await stream.reset() || stream.stats().discarded !== 640)
+          throw Error("unexpected discard");
+        if (!stream.push(new Float32Array(1280).fill(-.25), true))
+          throw Error("replacement refused");
+      } else {
+        stream = bindProducer(data);
+        if (!stream.push(new Float32Array(2048).fill(.5), true))
+          throw Error("initial push refused");
+      }
+      postMessage(stream.start() && await stream.sync());
+    };`;
+  const url = URL.createObjectURL(new Blob([code], {type:"text/javascript"}));
+  const worker = new Worker(url, {type:"module"});
+  const command = (data, transfer = []) => new Promise((resolve, reject) => {
+    worker.onerror = e => reject(Error(e.message));
+    worker.onmessage = e => resolve(e.data);
+    worker.postMessage(data, transfer);
+  });
+  try {
+    const {endpoint} = owner;
+    check(await command(endpoint, [endpoint.port, endpoint.control]), "worker start");
+    const suspended = ctx.suspend(384 / 48000);
+    const render = ctx.startRendering();
+    await suspended;
+    check(await command("seek"), "worker restart");
+    await ctx.resume();
+    const output = await render;
+    for (let channel = 0; channel < 2; channel++)
+      check(output.getChannelData(channel).every((v,i) => v === (i < 384 ? .5 : -.25)),
+        "worker stale frames after seek");
+  } finally {
+    worker.terminate();
+    owner.close();
+    URL.revokeObjectURL(url);
+  }
+}
+
 async function lifecycle() {
   const ctx = new AudioContext({ sampleRate: 48000, sinkId: {type:"none"} });
   try {
@@ -69,6 +115,7 @@ async function lifecycle() {
 }
 
 export async function testStream() {
+  await workerSeek();
   await lifecycle();
   const { overlapMeanUs, spatialMaxError } = await voices();
   const missing = new DOMException("Unavailable output", "NotFoundError");
