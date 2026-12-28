@@ -55,3 +55,34 @@ interval for source 1 and controller 1, axis 0. It fails on an invalid stream
 or sample overflow. The ordinary `replay` mode prints only the action summary.
 See the [host provenance](../../examples/platform-only/reuse.json) for the
 upstream event conventions. These samplers have no viewer dependency.
+
+## Wheel and touch
+
+Use one `Wheel` per unit and window. Pass events through `sample_wheel`.
+Both deltas are fixed point with 256 counts per unit. Positive x goes right
+and positive y goes down. Only matching units contribute. On overflow,
+consume both totals, call `reset_wheel` and retry. A `WheelBinding` maps
+one axis to an action impulse in a chosen context. Zero means all contexts.
+`map_wheel` preserves the timestamp, skips zero deltas and saturates inverted
+i32 minimum to i32 maximum. Keep unit policy in the app. See the standalone
+[context profile](../../examples/platform-only/replay/profile.blood).
+
+Use one `Touches` and an initially empty array such as `[input.Contact {};16]`
+per window. Keep the same slots across ticks. `sample_touches` identifies
+active contacts by event device, including ID zero. Read active x and y in
+logical window coordinates. `started_ns` and `last_ns` identify the current
+contact lifetime. A duplicate active down returns Invalid. Late moves and
+ups after cancellation are ignored. A full array returns Overflow with no
+mutation. Grow storage by copying existing slots and retry the event.
+
+Up records a release at the final coordinates. Cancel retains the previous
+coordinates. Blur and close cancel all active contacts. Read presses,
+releases and cancels before `reset_touches`, which preserves active slots.
+Keep raw events for exact history since a released slot may immediately be
+reused. For shutdown without a host event, deliver Close before discarding
+the sampler. Contextual touch bindings release on cancellation.
+
+`replay_gestures` rebuilds one source through an inclusive timestamp using
+caller-owned contact scratch space. Discard scratch after failure. Read the
+[example and host limits](../../examples/platform-only/GESTURES.md) before
+exchanging recordings.

@@ -54,7 +54,7 @@ priv fn update_trigger(source: Trigger, held: bool, e: Event) -> bool {
             }
         }
         .Touch { contact } => {
-            if e.device == contact && (e.kind is .TouchDown || e.kind is .TouchUp) { return e.kind is .TouchDown }
+            if e.device == contact && (e.kind is .TouchDown || e.kind is .TouchUp || e.kind is .TouchCancel) { return e.kind is .TouchDown }
         }
     }
     held

@@ -48,6 +48,31 @@ int main(void) {
         assert(a && b);
         while (bs_window_poll_any(words, 6)) {}
         focused = bs_window_borrow(a);
+        SDL_Event wheel = {.type = SDL_MOUSEWHEEL};
+        wheel.wheel.windowID = SDL_GetWindowID(focused);
+        wheel.wheel.preciseX = -0.5f;
+        wheel.wheel.preciseY = 1.25f;
+        assert(SDL_PushEvent(&wheel) == 1);
+        assert(bs_window_poll_any(words, 6));
+        empty();
+        assert(words[0] == 27 && words[1] == -128 && words[2] == -320 && (uint32_t)words[5] == a);
+        wheel.wheel.direction = SDL_MOUSEWHEEL_FLIPPED;
+        assert(SDL_PushEvent(&wheel) == 1);
+        assert(bs_window_poll(a, words, 5));
+        assert(words[0] == 27 && words[1] == 128 && words[2] == 320);
+        empty();
+        SDL_Event finger = {.type = SDL_FINGERDOWN};
+        finger.tfinger.windowID = wheel.wheel.windowID;
+        finger.tfinger.touchId = 1;
+        finger.tfinger.x = 0.5f;
+        finger.tfinger.y = 0.25f;
+        for (int id = 1; id <= 2; id++) {
+            finger.tfinger.fingerId = id;
+            assert(SDL_PushEvent(&finger) == 1);
+            assert(bs_window_poll_any(words, 6));
+            assert(words[0] == 11 && words[1] == 50 && words[2] == 25 && words[3] == id);
+            empty();
+        }
         assert(!bs_window_suspended(a) && bs_window_capture(a, 1));
         assert(bs_window_text(a, 1));
         app(SDL_APP_WILLENTERBACKGROUND);

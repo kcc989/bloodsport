@@ -17,11 +17,12 @@
 <button id="record" hidden>Record input</button> <span id="note"></span>
 <p><label>Inspect local recording <input type="file" accept=".bsir" id="file"></label></p>
 <p id="summary" aria-live="polite"></p>
+<p id="gestures"></p>
 <p><button id="copySample">Copy BS ✓</button>
 <button id="inspectPaste">Check for sample in clipboard</button></p>
 <p id="clipStatus" role="status">Paste checks at most 1024 UTF-8 bytes. Text stays local.</p>
 <script type="module">
-import { attach, Kind, readSelected, attachClipboard } from "./host.js";
+import { attach, capabilities, viewport, Kind, readSelected, attachClipboard } from "./host.js";
 const canvas = document.querySelector("canvas");
 const context = canvas.getContext("2d");
 const output = document.querySelector("output");
@@ -74,6 +75,8 @@ const file = document.querySelector("#file");
 const summary = document.querySelector("#summary");
 let selection;
 file.onchange = async () => {
+  const gestures = document.querySelector("#gestures");
+  gestures.textContent = "";
   selection?.abort();
   const ticket = selection = new AbortController();
   const chosen = file.files[0];
@@ -89,16 +92,25 @@ file.onchange = async () => {
   }
   // Copy only after the await. A previous memory view might have been detached.
   const size = result.bytes.length;
-  const buffer = app.blood_alloc(size + 12, 8) >>> 0;
+  const buffer = app.blood_alloc(size + 48, 8) >>> 0;
   if (!buffer) { summary.textContent = "Allocation failed"; return; }
   try {
-    new Uint8Array(app.memory.buffer, buffer + 12, size).set(result.bytes);
-    const ok = app.bs_web_record_keys(buffer + 12, size, 1, 44, 13, 14, buffer, 3);
+    new Uint8Array(app.memory.buffer, buffer + 48, size).set(result.bytes);
+    const ok = app.bs_web_record_keys(buffer + 48, size, 1, 44, 13, 14, buffer, 3);
     if (ok !== 1) { summary.textContent = "Invalid recording"; return; }
     const [count, down, up] = new Uint32Array(app.memory.buffer, buffer, 3);
     summary.textContent = `Loaded ${count} events · Presses ${down} · Releases ${up}`;
+    if (app.bs_web_record_gestures(buffer + 48, size, 1, 0xffffffffffffffffn, buffer, 11) !== 1) {
+      gestures.textContent = "Gesture summary unavailable. Check contact capacity or event order.";
+      return;
+    }
+    const totals = new Int32Array(app.memory.buffer, buffer, 11);
+    const wheel = ["pixels", "lines", "pages", "steps"].map((unit,i) =>
+      (totals[2*i]/256) + ", " + (totals[2*i+1]/256) + " " + unit);
+    gestures.textContent = "Wheel (x, y) " + wheel.join(" · ") + " · Touch downs, ups, cancels " +
+      totals.slice(8).join(", ");
   } finally {
-    app.blood_free(buffer, size + 12);
+    app.blood_free(buffer, size + 48);
   }
 };
 let ptr = 0, used = 0, origin = 0n;
@@ -197,9 +209,14 @@ function frame() {
   const cadence = period < 0 ? "Loop idle" : "Loop p95 bin " + period + (period === 250 ? "+" : "") + " ms";
   const pads = detach.controllers(ids);
   const delay = p95 < 0 ? "No samples" : "Queue p95 bin " + p95 + (p95 === 250 ? "+" : "") + " ms";
+  const view = viewport(), caps = capabilities(canvas);
+  const diagnostics = (view.visual ? "Visual" : "Layout") + " viewport " +
+    Math.round(view.width) + "×" + Math.round(view.height) + " · " +
+    (caps.touch ? "Touch capacity " + caps.maxTouchPoints : "Touch unreported") +
+    (caps.wheel ? " · Wheel supported" : " · Wheel unreported");
   status.textContent = [active ? "Active" : "Paused", locked ? "Locked" : "Free",
     "Travel " + relative, "Touches " + taps, canvas.width + "×" + canvas.height,
-    metrics?.[10] ? "Fullscreen" : "Windowed", metrics?.[11] ? "Hidden" : "Visible", delay, cadence, pads >= 0 ? "Controllers " + pads : "Controllers unavailable", screenSize, "Early drains " + earlyDrains].join(" · ");
+    metrics?.[10] ? "Fullscreen" : "Windowed", metrics?.[11] ? "Hidden" : "Visible", delay, cadence, pads >= 0 ? "Controllers " + pads : "Controllers unavailable", screenSize, "Early drains " + earlyDrains, diagnostics].join(" · ");
   output.textContent = running ? `Presses ${presses} · Releases ${releases}` : "Stopped";
   if (running) requestAnimationFrame(frame);
   else {

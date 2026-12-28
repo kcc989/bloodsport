@@ -28,6 +28,11 @@ pub fn tag(kind: Kind) -> u32 {
         .PadAdded => 17
         .PadRemoved => 18
         .Capture => 19
+        .WheelPixel => 24
+        .WheelLine => 25
+        .WheelPage => 26
+        .WheelStep => 27
+        .TouchCancel => 28
     }
 }
 
@@ -73,7 +78,7 @@ pub fn recording_count(data: [u8]) -> Option<u32> {
         let off = 16u64 + i * 32u64
         let stamp = std.bytes.load_u64_le(data, off)
         let code = std.bytes.load_u32_le(data, off + 20)
-        if code < 1 || code > 19 || stamp < previous { return .None }
+        if code < 1 || (code > 19 && code < 24) || code > 28 || stamp < previous { return .None }
         previous = stamp
     }
     .Some(count)
@@ -121,7 +126,8 @@ test "recording validates before playback, retains ties and all 64 bits" {
 test "all wire tags survive a round trip and malformed framing fails" {
     let bytes: [u8; 48] = [0; 48]
     assert !begin_recording(mut bytes[0..15])
-    for i in 1..20 {
+    for i in 1..29 {
+        if i >= 20 && i <= 23 { continue }
         assert begin_recording(mut bytes)
         if decode(i.to_i32(), 0, 0, 0u64, 0u64) is .Some(event) {
             assert record(mut bytes, 0, event) == 48
