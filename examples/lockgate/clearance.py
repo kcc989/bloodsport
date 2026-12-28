@@ -21,6 +21,9 @@ variant.restype=c.c_bool
 route=lib.lockgate_profile_route
 route.argtypes=[c.c_void_p,c.c_size_t,c.c_uint32,c.c_void_p,c.c_size_t]
 route.restype=c.c_int
+stream=lib.lockgate_profile_stream
+stream.argtypes=[c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
+stream.restype=c.c_int
 drive=lib.lockgate_drive
 drive.argtypes=[c.c_float,c.c_float,c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
 drive.restype=c.c_bool
@@ -52,6 +55,8 @@ def native(r,h):
         assert drive(r,height,path,3*count,stats,9)
         return list(stats)
     corners=list(path[:3*n])
+    if r<.3:
+        assert stream(data,len(base),path,len(path))==n and list(path[:3*n])==corners
     stats=move(n,h)
     tall=move(n,2.1)
     path[3:6]=path[3*n-3:3*n]
@@ -104,6 +109,16 @@ with ThreadingHTTPServer(("127.0.0.1",0),handler) as server,sync_playwright() as
               n=api.lockgate_profile_route(key,repeat,path,96);
               samples.push(performance.now()-start);
               if(n<2||n>32)throw Error("Incomplete route "+n);
+            }
+            if(r<.3){
+              const {recipeCache}=await import("./recipe.mjs");
+              const cache=recipeCache(), original=view(path,3*n).slice();
+              const split=engine.streamRecipe(cache,0,recipe,[[0,0],[2,0]],2);
+              if(!split || api.lockgate_profile_route(split,1,path,96)!==-1)throw Error("gap");
+              const row=engine.streamRecipe(cache,split,recipe,[[0,0],[1,0],[2,0]],1);
+              if(!row || cache.stats().rasterized!==1 || api.lockgate_profile_route(row,1,path,96)!==n ||
+                 !view(path,3*n).every((v,i)=>v===original[i]))throw Error("streamed corners");
+              cache.clear();
             }
             function move(count,height){
               if(!api.lockgate_drive(r,height,path,3*count,out,9))throw Error("Physics failed");

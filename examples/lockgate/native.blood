@@ -395,6 +395,24 @@ pub fn profile_route(bytes:[u8],repeat:u32,mut out:[f32]) -> i32 needs { bloodsp
     if repeat<1 || repeat>10000 || out.len()!=96 {return -1}
     let .Some(mesh)=bloodsport.nav.restore(bytes) else {return -1}
     defer {let _=mesh.close()}
+    query_profile(mesh,repeat,mut out)
+}
+
+@export("lockgate_profile_stream")
+pub fn profile_stream(bytes:[u8],mut out:[f32]) -> i32 needs {bloodsport.nav.Detour} {
+    if out.len()!=96 {return -1}
+    let a=bloodsport.nav.TileCoord {x:0,z:0}
+    let b=bloodsport.nav.TileCoord {x:1,z:0}
+    let c=bloodsport.nav.TileCoord {x:2,z:0}
+    let .Some(split)=bloodsport.nav.restore_tiles(bytes,[a,c],2) else {return -1}
+    if query_profile(split,1,mut out)!= -1 {let _=split.close(); return -1}
+    let .Some(row)=split.stream([a,b,c],1) else {let _=split.close(); return -1}
+    defer {let _=row.close()}
+    if row.rasterized()!=1 {return -1}
+    query_profile(row,1,mut out)
+}
+
+priv fn query_profile(mesh:bloodsport.nav.Mesh,repeat:u32,mut out:[f32]) -> i32 needs {bloodsport.nav.Detour} {
     let path=Vec.filled(32,at(0.0,0.0))
     let count=0u64
     for _ in 0..repeat.to_u64() {
