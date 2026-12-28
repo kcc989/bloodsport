@@ -151,7 +151,9 @@ Stop released the stream at tick 304.
 
 With event-driven refill, the 80 ms Chromium trial averaged 79.22 ms
 queued after submission and peaked at 3,840 frames, with zero misses and
-maximum absolute PCM error 1.40e-9. A 60 ms initial target averaged
+maximum absolute PCM error 1.40e-9. A repeat after adding the crowd
+benchmark averaged 85.19 ms and missed 128 frames before returning to
+the initial 80 ms target. A 60 ms initial target averaged
 63.89 ms but missed 1,280 frames. In the interactive test a deliberate
 250 ms producer stall at tick 50 caused 8,640 missed frames. Starting at
 40 ms, the target rose to 160 ms and fell to 120 ms by Stop. The 60 ms
