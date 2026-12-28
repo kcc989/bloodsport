@@ -1,4 +1,4 @@
-"""Verify exact source excerpts against the vendored Bloodshot snapshot."""
+"""Verify source excerpts and explicit sparse adapter substitutions against the vendored Bloodshot snapshot."""
 import hashlib
 import sys
 from pathlib import Path
@@ -16,11 +16,34 @@ for row in (here / "sources.sha256").read_text().splitlines():
     sources[Path(path).stem] = data.decode().splitlines(keepends=True)
 
 
+SPARSE_EDITS = [
+    (
+        '    bufferView: u64, byteOffset: u64 = 0, componentType:',
+        '    bufferView: u64 = 18446744073709551615, byteOffset: u64 = 0, componentType:',
+    ),
+    (
+        '    let n = pos.count',
+        '    triangles_from_stream(doc,data,prim,pos)?\n}\n\npriv fn triangles_from_stream(doc: GlbRoot, data: [u8], prim: GlbPrimitive, pos: GlbStream) -> Mesh3D fails { Error } {\n    let n = pos.count',
+    ),
+    (
+        '        mesh.vertex(glb_vec(data,pos,i)?,axis,u,v)',
+        '        let point = if pos.bytes == 0 { v3(0.0,0.0,0.0) } else { glb_vec(data,pos,i)? }\n        mesh.vertex(point,axis,u,v)',
+    ),
+]
+
+
 def extract(name, *ranges):
     # Inclusive, one-based ranges. Retain the original namespace and visibility.
     lines = sources[name]
     parts = ["".join(lines[start - 1:end]) for start, end in ranges]
-    if (core / (name + ".blood")).read_bytes() != "\n".join(parts).encode():
+    expected = "\n".join(parts)
+    if name == "gltf3d":
+        # Optional accessor view, explicit stream injection, implicit zero base.
+        for old, new in SPARSE_EDITS:
+            if expected.count(old) != 1:
+                sys.exit("Review glTF sparse adapter against upstream")
+            expected = expected.replace(old, new)
+    if (core / (name + ".blood")).read_bytes() != expected.encode():
         sys.exit(f"Source excerpt changed: {name}")
 
 

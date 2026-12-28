@@ -50,17 +50,20 @@ buffer and error cases for testing. No pixels are displayed or modified.
 ## Sparse positions
 
 `load_glb` and `load_external_mesh` accept sparse POSITION overrides on
-a valid dense float32 VEC3 accessor. Indices are tightly packed unsigned
+a float32 VEC3 accessor with a dense or implicit zero base. Indices are tightly packed unsigned
 8-, 16- or 32-bit integers in strictly increasing order. The reader checks
 bounds, alignment and finite values and reconstructs missing normals after
 patching, using the pinned Bloodshot normal loop. Only decoded positions
-are modified. Source bytes and other accessors remain unchanged. Base-less
-sparse accessors, sparse normals, sparse skin data and other sparse
-attributes remain unsupported.
+are modified. Source bytes and other accessors remain unchanged. Without a bufferView,
+positions initially contain zeros. Expansion is capped at 1,048,576
+vertices for this case. The verifier applies three explicit substitutions
+to the pinned glTF excerpt for the omitted view, stream parameter and zero
+position read. It verifies all remaining extracted bytes. Sparse normals,
+sparse skin data and other sparse attributes remain unsupported.
 
 [SimpleSparseAccessor](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/SimpleSparseAccessor)
 by Marco Hutter, 2017, from the same pinned collection. Its legal section
 lists [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 The test checks the three displaced positions in the original JSON and
-binary, generates GLBs with each index width and rejects ten malformed
+binary, generates GLBs with each index width and rejects fifteen malformed
 patches. All conversions stay in the temporary directory.

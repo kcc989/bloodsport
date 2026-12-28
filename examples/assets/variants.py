@@ -94,3 +94,24 @@ for i in range(6):
     else:
         patch["indices"]["componentType"] = 5126
     Path(f"badPatch{i}.gltf").write_text(json.dumps(doc))
+
+# Unspecified positions start at zero. The original dense view is still
+# present in the file, so accidentally using view zero must not pass.
+for i in range(6):
+    doc = json.loads(source)
+    a = doc["accessors"][1]
+    del a["bufferView"], a["byteOffset"]
+    if i == 1:
+        a["byteOffset"] = 4
+    elif i == 2:
+        a["count"] = 1048577
+    elif i == 3:
+        a["componentType"] = 5123
+    elif i == 4:
+        a["bufferView"] = 18446744073709551615
+    elif i == 5:
+        del a["sparse"]
+    Path(f"zero{i}.gltf").write_text(json.dumps(doc))
+    if i == 0:
+        del doc["buffers"][0]["uri"]
+        write("zero", doc, struct.pack("<I4s", len(bin_data), b"BIN")+bin_data)

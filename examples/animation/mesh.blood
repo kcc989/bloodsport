@@ -1,9 +1,9 @@
 namespace demo
 
 /// Independent, unindexed triangle fixture. No filesystem or network access.
-priv fn triangle() -> Vec<u8> { triangle_data(false) }
+priv fn triangle() -> Vec<u8> { triangle_data(false,false) }
 
-priv fn triangle_data(patch: bool) -> Vec<u8> {
+priv fn triangle_data(patch: bool, zero: bool) -> Vec<u8> {
     let size = if patch { 52u64 } else { 36u64 }
     let json = std.bytes.Bytes.new()
     json.push_str("{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":$size}],")
@@ -11,7 +11,9 @@ priv fn triangle_data(patch: bool) -> Vec<u8> {
     if patch {
         json.push_str(",{\"buffer\":0,\"byteOffset\":36,\"byteLength\":1},{\"buffer\":0,\"byteOffset\":40,\"byteLength\":12}")
     }
-    json.push_str("],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"type\":\"VEC3\",\"count\":3,\"min\":[0,0,0]")
+    json.push_str("],\"accessors\":[{")
+    if !zero { json.push_str("\"bufferView\":0,") }
+    json.push_str("\"componentType\":5126,\"type\":\"VEC3\",\"count\":3,\"min\":[0,0,0]")
     if patch {
         json.push_str(",\"max\":[1,0,1],\"sparse\":{\"count\":1,\"indices\":{\"bufferView\":1,\"componentType\":5121},\"values\":{\"bufferView\":2}}")
     } else { json.push_str(",\"max\":[1,1,0]") }
@@ -65,7 +67,7 @@ test "scene metadata preserves hierarchy and the caller can share a mesh" {
 }
 
 test "sparse position overrides change generated normals and preserve source bytes" {
-    let data = triangle_data(true)
+    let data = triangle_data(true,false)
     let mesh = assets.load_glb(data.view_of(),assets.Primitive {})?
     assert mesh.positions[2].z == 1.0 && mesh.normals[0].y == -1.0 && mesh.normals[2].z == 0.0
     assert std.bytes.load_u32_le(data.view_of(),data.len()-24) == 0x3f800000u32
@@ -73,4 +75,10 @@ test "sparse position overrides change generated normals and preserve source byt
     let rejected = try { let _ = assets.load_glb(data.view_of(),assets.Primitive {})?; false }
         catch { bloodshot.Error { .. } => true }
     assert rejected
+}
+
+test "base-less sparse positions leave unpatched rows at zero" {
+    let data = triangle_data(true,true)
+    let mesh = assets.load_glb(data.view_of(),assets.Primitive {})?
+    assert mesh.positions[1].length() == 0.0 && mesh.positions[2].z == 1.0
 }
