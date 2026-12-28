@@ -93,7 +93,7 @@ def main():
     dry.argtypes = [c.c_char_p,c.c_size_t,c.POINTER(c.c_float),c.c_size_t]
     if dry(data,len(data),pcm,len(pcm)) != n:
         parser.error("Could not prepare dry stereo clip")
-    model = dict(scenes=scenes,listener=args.listener,cost=args.cost,echo=args.echo,
+    model = dict(processor=(here/"processor.js").read_text(),scenes=scenes,listener=args.listener,cost=args.cost,echo=args.echo,
                  dry=base64.b64encode(c.string_at(pcm,n*8)).decode("ascii"),
                  wasm=base64.b64encode((root/"target/soundwalk.wasm").read_bytes()).decode("ascii"))
     html = (here/"player.html").read_text().replace("__DATA__",json.dumps(model,allow_nan=False))

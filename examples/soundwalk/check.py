@@ -15,6 +15,7 @@ from playwright.sync_api import sync_playwright
 
 sys.dont_write_bytecode = True
 from render import renderer, root
+from blocks import check_blocks
 
 app = Path(__file__).resolve().parent
 with TemporaryDirectory() as tmp, sync_playwright() as runner:
@@ -84,6 +85,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as runner:
     assert page.evaluate("path[0][0]===14 && path.at(-1)[0]===2")
     page.evaluate("audio.pause(); audio.currentTime=4")
     page.wait_for_function("Math.abs(Number(dot.transform.baseVal.getItem(0).matrix.e)-8)<0.4")
+    check_blocks(page)
     page.set_viewport_size({"width":375,"height":800})
     assert page.evaluate("document.body.scrollWidth<=375")
     assert not errors, errors
