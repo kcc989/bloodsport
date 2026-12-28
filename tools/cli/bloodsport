@@ -215,6 +215,16 @@ def main():
     sample.add_argument("--backend", required=True)
     sample.add_argument("--inputs", type=Path, required=True)
     sample.add_argument("--output", type=Path, required=True)
+    rewind = subs.add_parser("rewind", help="persist and verify a trusted local physics save")
+    rewind.add_argument("--project", type=Path, required=True)
+    rewind.add_argument("--build", type=Path, required=True, help="trusted build output folder")
+    rewind.add_argument("--backend", choices=["native", "web"], required=True)
+    rewind.add_argument("--output", type=Path, required=True)
+    mode = rewind.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--inputs", type=Path)
+    mode.add_argument("--resume", type=Path, help="trusted local save directory")
+    rewind.add_argument("--at", type=int, help="zero-based first input to replay")
+    rewind.add_argument("--branch", type=Path, help="replacement suffix after exact verification")
     diagnosis = subs.add_parser("diagnose", help="build two trusted projects and compare selected observations")
     diagnosis.add_argument("baseline", type=Path)
     diagnosis.add_argument("candidate", type=Path)
@@ -309,6 +319,9 @@ def main():
         return parity.aggregate(args.reports)
     if args.command == "sample":
         return parity.sample(args.adapter, args.backend, args.inputs, args.output)
+    if args.command == "rewind":
+        import rewind
+        return rewind.run(args)
     if args.command == "diagnose":
         sys.exit(diagnose.run(args, (*APPS, "dispatch")))
     if args.command == "diff":
@@ -341,6 +354,8 @@ def main():
                               players=sorted(path.name for path in
                                              Path(__file__).with_name("players").iterdir()
                                              if path.is_file() and not path.suffix),
+                              rewind=dict(protocol="bloodsport.rewind.1", backends=["native", "web"],
+                                          abi="launch.v1", max_inputs=128, max_bytes=1048576),
                               diagnose=dict(format=diagnose.FORMAT, project_protocol=adapters.FORMAT,
                                             backend="native-stdio", max_inputs=diagnose.LIMIT,
                                             comparison="exact per selected stream",

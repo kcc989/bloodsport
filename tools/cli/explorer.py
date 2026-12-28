@@ -65,7 +65,7 @@ def check(contract, row, frame, tick):
             return dict(kind="range", stream=name, expected=[lo, hi], actual=v)
 
 
-async def trial(browser, url, commands, contract, capture=None, profile=None, restore_at=None, save_pointer=False, saved=None):
+async def trial(browser, url, commands, contract, capture=None, profile=None, restore_at=None, save_pointer=False, saved=None, save_at=None):
     from playwright.async_api import Error
     page = await browser.new_page(viewport={"width": 640, "height": 400})
     rows, errors = [], []
@@ -83,6 +83,8 @@ async def trial(browser, url, commands, contract, capture=None, profile=None, re
                 continue
             start = perf_counter_ns()
             result["index"] = i
+            if i == save_at:
+                result["checkpoint"] = await page.evaluate("window.bloodsport.saveSolver()")
             if i == restore_at:
                 result["restored"] = await page.evaluate("v => window.bloodsport.checkpoint(v)", saved)
             if "move" in cmd:
@@ -109,6 +111,13 @@ async def trial(browser, url, commands, contract, capture=None, profile=None, re
             stepped = perf_counter_ns()
             if not isinstance(row, dict):
                 raise ValueError("expected an observation map")
+            if save_at is not None or saved and "data" in saved:
+                from replay_host import CHANNELS
+                values = await page.evaluate("window.bloodsport.motion()")
+                for name, value in zip(CHANNELS, values, strict=True):
+                    if type(value) not in (float, int) or not math.isfinite(value):
+                        raise ValueError("invalid solver observation")
+                    row["body." + name] = value
             adapters.canonical(row)
             rows.append(row)
             if save_pointer:

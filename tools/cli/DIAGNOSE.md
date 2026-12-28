@@ -92,6 +92,9 @@ A failed restore or a changed suffix prevents publication of a verdict.
 
 ## Compare a browser host with Linux
 
+For exact disk saves tied to a single physics build, see [Rewind](REWIND.md).
+
+
 For an end-to-end task from the checkout, run
 
 ```sh

@@ -1,5 +1,5 @@
 // Generated app code. The ordinary loop and controlled mode share one frame function.
-export function register({app, adapter, target, canvas, solver, ptr, pointer, resetPointer}) {
+export function register({app, adapter, target, canvas, solver, ptr, clock, setClock, pointer, resetPointer}) {
   const controlled = new URLSearchParams(location.search).has("controlled");
   const inspector = !controlled && window.__bloodsportLocalInspector;
   const snapshot = solver ? "launch.1.rapier.00160001" : "pointer.1";
@@ -108,7 +108,43 @@ export function register({app, adapter, target, canvas, solver, ptr, pointer, re
       return {snapshot, frames, scale, generation,
         pointer:[pointer()?.clientX ?? 320, pointer()?.clientY ?? 200]};
     },
+    motion() {
+      return Array.from({length:14}, (_, axis) => app.launch_component(ptr, 2, axis));
+    },
+    saveSolver() {
+      if (!solver || !frames) throw Error("No solver checkpoint available");
+      const capacity = 1048576;
+      const p = app.blood_alloc(capacity, 16) >>> 0;
+      if (!p) throw Error("Save allocation failed");
+      try {
+        const n = app.launch_save(ptr, 2, p, capacity);
+        if (!(n > 0 && n <= capacity)) throw Error("Save rejected");
+        const bytes = new Uint8Array(app.memory.buffer, p, n);
+        let raw = "";
+        for (let i=0; i<n; i+=8192)
+          raw += String.fromCharCode(...bytes.subarray(i, i+8192));
+        return {snapshot, frames, generation, scale, ...clock(), data:btoa(raw)};
+      } finally { app.blood_free(p, capacity); }
+    },
     checkpoint(saved) {
+      if (saved && solver) {
+        if (frames || saved.snapshot !== snapshot || saved.data.length > 1398104)
+          throw Error("Incompatible solver save");
+        const raw = atob(saved.data);
+        if (!raw.length || raw.length > 1048576) throw Error("Invalid save length");
+        const p = app.blood_alloc(raw.length, 16) >>> 0;
+        if (!p) throw Error("Load allocation failed");
+        try {
+          const dest = new Uint8Array(app.memory.buffer, p, raw.length);
+          for (let i=0; i<raw.length; i++) dest[i] = raw.charCodeAt(i);
+          if (app.launch_load(ptr, 2, p, raw.length) !== 1) throw Error("Solver rejected saved world");
+        } finally { app.blood_free(p, raw.length); }
+        setClock(saved);
+        frames = saved.frames;
+        generation = saved.generation;
+        scale = saved.scale;
+        return {snapshot, frames};
+      }
       if (saved) {
         if (solver || frames || saved.snapshot !== snapshot ||
             !Number.isInteger(saved.frames) || saved.frames < 1 ||
