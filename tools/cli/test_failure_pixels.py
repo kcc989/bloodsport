@@ -4,11 +4,29 @@ import json
 import subprocess
 import tempfile
 import unittest
+import sys
+
+sys.dont_write_bytecode = True
+from failure_pixels import raster_policy
 
 CLI = Path(__file__).resolve().with_name("bloodsport")
 
 
 class FailurePixels(unittest.TestCase):
+    def test_budget(self):
+        def check(mode="bounded", record="same", delta=1, count=1, alpha=False):
+            before = bytes(16000)
+            after = bytearray(before)
+            for i in range(count):
+                after[4*i + (3 if alpha else 0)] = delta
+            metrics = dict(included_pixels=4000, max_channel_delta=delta, exact_changes=count)
+            return raster_policy(mode, metrics, record, "same", before, after)
+        self.assertTrue(check()["accepted"])
+        self.assertFalse(check()["exact"])
+        for options in (dict(mode="exact"), dict(record="different"), dict(record=None),
+                        dict(delta=2), dict(count=2), dict(alpha=True)):
+            self.assertFalse(check(**options)["accepted"])
+
     def test_readback(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
