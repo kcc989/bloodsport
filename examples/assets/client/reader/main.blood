@@ -66,13 +66,8 @@ pub fn exported(manifest:[u8], mesh:[u8], clip:[u8], mut result:[f32]) -> u32 {
 
 priv fn expand(manifest:[u8], mesh:[u8], clip:[u8], mut result:[f32]) -> u32
     fails { bloodshot.Error,animation.SkinError } {
-    let m = assets.read_manifest(manifest)?
-    if result.len < 4 || m.mesh_bytes+m.clip_bytes > 2097152 { return 0 }
-    let a = assets.inflate_record(mesh,assets.Resource {
-        bytes:m.mesh_bytes,sha256:m.mesh_sha256.clone() },2097152)?
-    let b = assets.inflate_record(clip,assets.Resource {
-        bytes:m.clip_bytes,sha256:m.clip_sha256.clone() },2097152)?
-    let rig = assets.load_cooked_skin(a.view_of(),b.view_of())?
+    if result.len < 4 { return 0 }
+    let rig = assets.load_compressed_skin(manifest,mesh,clip,2097152)?
     poses(rig,mut result)?
 }
 

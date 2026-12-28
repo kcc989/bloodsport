@@ -122,17 +122,66 @@ outputs. The application has no remote asset lookup.
   exclude worker buffers and all decoded arrays. The test does not measure
   browser RSS or physical GPU performance.
 
+### Caller-owned decode jobs
+
+`assets.load_compressed_skin(manifest, mesh, clip, limit)` checks the
+combined raw length before inflating either stream. The 2 MiB example
+limit excludes packed bytes, scratch, decoded arrays and output buffers.
+The synchronous function does not schedule or monitor a job.
+
+* [The native caller](stream/jobs.py) stages five local files in a private
+  temporary directory. It caps each compressed input at 256 KiB, starts a
+  Linux child with the zlib option on stdin, awaits completion and publishes
+  only successful, size-checked output. Cancellation after the decode signal
+  kills and reaps that child and drops its private results. Staging and final
+  local file copies in the test harness are synchronous. The child only
+  computes draw buffers. The test checks exact parity against raw native
+  output and rejects truncated input.
+* [The browser queue](stream/queue.js) has one active job. Starting another
+  rejects the previous promise with AbortError. Each worker receives a
+  compiled WebAssembly module and five File objects. It owns an isolated
+  single-threaded instance, bounds selected inputs (2 MiB per compressed
+  file), and transfers only three copied ArrayBuffers to the page. The
+  packed output is 903,936 bytes for both poses, shared indices and RGBA.
+  No WASM memory is shared. Job identity prevents stale publication.
+  Cancellation terminates the worker, even if its synchronous decoder is
+  running. A progress message indicates entry into the decode phase, not
+  instruction-level cancellation. The test covers replacement, cancellation
+  at that signal, a damaged clip, recovery, stale cancellation and close.
+  Resources are released on completion, error or close.
+
 ### Load to draw measurements
 
 Run `STREAM_TRIALS=7 examples/assets/stream.sh` for fresh native processes
 and browser pages plus an untimed corruption and screenshot pass. The
 native test measures catalog load through texture validation, then typed
 skin decode separately. The browser starts after device creation, shader
-source fetch, WASM instantiation and a cancellation check. It reads the
-five selected files in 20 chunks, verifies the manifests and payloads,
+source fetch, WASM compilation and a cancellation check. The current
+harness includes instantiation and worker startup where applicable.
+It reads the five selected files in 20 raw or 7 compressed chunks, verifies the manifests and payloads,
 packs two poses, creates the first pipeline and uploads, and stops when the
 GPU queue completes the first indexed draw. Reference comparisons and
 screenshots follow. Disk caches may be warm. This excludes display latency.
+
+The following seven-trial medians used Linux, Chromium 156 and SwiftShader.
+Ready includes output copying and worker delivery before GPU upload.
+Max gap is the largest interval between requestAnimationFrame callbacks,
+clipped to the load-to-ready window, including both boundary fragments.
+The test counts browser callbacks during loading, without a running game.
+
+| Selected input and host | Ready ms | First draw ms | Callbacks | Max gap ms | WASM KiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Raw, page | 70.8 | 157.2 | 3 | 45.7 | 4,224 |
+| Zlib, page | 71.9 | 160.8 | 2 | 60.8 | 4,416 |
+| Zlib, worker | 102.6 | 199.3 | 7 | 17.3 | 4,416 |
+
+The worker kept callbacks running and added startup latency in this run.
+All three modes matched the native buffers and replay screenshots exactly.
+The separate native compressed job took a median 16.92 ms including
+staging, process startup, decoding, two CPU poses and result handoff.
+The median child inflate and typed decode took 5.275 ms.
+
+### Earlier allocation comparison
 
 Seven-trial medians on Linux with Chromium 156 and SwiftShader, using
 the same harness with the original decoder from 988ae5c and with the
