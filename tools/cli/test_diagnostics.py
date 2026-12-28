@@ -119,6 +119,15 @@ class Diagnostics(unittest.TestCase):
         project = ("--project", "physics")
         folder = self.root / (backend + "-build")
         self.call("build", *project, "--target", backend, "--output", folder)
+        if backend == "native":
+            receipt = folder / "solver-build.json"
+            original = receipt.read_bytes()
+            receipt.write_text("[]")
+            report, _ = self.call("seek", *project, "--build", folder, "--output", "invalid",
+                                  "--objective", "ascent", code="stale_artifact", status=1)
+            self.assertIn("solver-build.json requires", report["message"])
+            self.assertFalse((self.root / "invalid").exists())
+            receipt.write_bytes(original)
         artifact = folder / ("libscene.so" if backend == "native" else "solver.wasm")
         with artifact.open("ab") as stream:
             stream.write(b"stale")

@@ -36,6 +36,8 @@ def verify_receipt(build, backend, config):
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
             raise ValueError("expected a local solver-build.json")
         data = json.loads(path.read_bytes())
+        if not isinstance(data, dict) or not {"target", "kit", "application", "solver"} <= data.keys():
+            raise ValueError("solver-build.json requires target, kit, application and solver fields")
         if data["target"] != target or data["kit"] != config["kit"]:
             raise ValueError("solver-build.json target or source kit differs")
         for role, name in (("application", "libscene.so" if native else "scene.wasm"),
