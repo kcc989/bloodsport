@@ -17,7 +17,7 @@ async function load(file,env={}) {
   instance.exports.__wasm_call_ctors?.();
   return instance.exports;
 }
-const app=await load("workshop.wasm",await load("solver.wasm"));
+const app=await load("workshop.wasm");
 const c=document.querySelector("canvas").getContext("2d");
 c.setTransform(2,0,0,2,0,0);
 const ink="#142b35",paper="#f4f2e9",aqua="#64e2cc",gold="#ffb267",grid="#304b55";

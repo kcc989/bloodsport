@@ -78,8 +78,6 @@ tracked = subprocess.check_output(["git", "ls-files", "packages", "backends", "e
 # gfx-native is an adapter of gfx: it needs bgpu, so it is not a package of this workspace.
 assert {path for path in tracked if path.endswith("/package.blood")} - set(GFX_ADAPTERS["native"]) == {
     item["path"] + "/package.blood" for item in packages.values() if not item["path"].startswith("vendor/")}
-graph["sensing"] = dict(path="packages/physics/sensing", version="0.1.0",
-                        deps=["bs_action", "physics"], caps=[], allow_ffi=False)
 check(graph)
 try:
     check({**graph, "input": {**graph["input"], "deps": ["sensing"]}})

@@ -49,7 +49,7 @@ def browser():
                 instance.exports.__wasm_call_ctors?.();
                 return instance.exports;
             }
-            const app = await load("workshop.wasm", await load("solver.wasm"));
+            const app = await load("workshop.wasm");
             const ptr = app.blood_alloc(4 * count, 16);
             if (!ptr) throw Error("trace allocation");
             try {

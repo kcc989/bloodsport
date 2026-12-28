@@ -43,7 +43,7 @@ async function load(name,env={}){
   instance.exports.__wasm_call_ctors?.()
   return instance.exports
 }
-const app=await load('motion',await load('solver')),ptr=app.blood_alloc(3780*4,16)
+const app=await load('motion'),ptr=app.blood_alloc(3780*4,16)
 function trace(args){
   if(!ptr||app.impact_trace(...args,ptr,3780)!==210)throw Error('Impact trace rejected')
   const values=new Float32Array(app.memory.buffer,ptr,3780).slice()

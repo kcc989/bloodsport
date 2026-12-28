@@ -98,7 +98,7 @@ pub fn prepare_overflow(mut cs: Vec<OverflowContact>, mut ms: Vec<OverflowManifo
     let any_restitution = false
     for id in ids {
         let at = id.to_u64()
-        prepare_recycled_contact(surfaces[at], mut contact_sims[at], mut pool, sims, static_sims)
+        let turned = prepare_recycled_contact(surfaces[at], mut contact_sims[at], mut pool, sims, static_sims)
         let surface = surfaces[at]
         let contact = contact_sims[at]
         let index_a = awake_index_of_code(contact.sim_code_a)
@@ -129,14 +129,15 @@ pub fn prepare_overflow(mut cs: Vec<OverflowContact>, mut ms: Vec<OverflowManifo
         any_restitution = any_restitution || bounces
 
         for i in 0..surface.manifold_count {
-            ms.push(prepare_manifold(c, surface.tangent_velocity, mut pool.all[(surface.manifold_start + i).to_u64()], pair, floor, warm, bounces || hits, hits))
+            ms.push(prepare_manifold(c, surface.tangent_velocity, mut pool.all[(surface.manifold_start + i).to_u64()], pair, floor, warm, bounces || hits, hits, turned))
         }
         cs.push(c)
     }
     any_restitution
 }
 
-priv fn prepare_manifold(c: OverflowContact, surface: Vec3, mut m: Manifold, pair: Pair, floor: f32, warm: f32, sample: bool, hits: bool) -> OverflowManifold {
+priv fn prepare_manifold(c: OverflowContact, surface: Vec3, mut m: Manifold, pair: Pair, floor: f32, warm: f32, sample: bool, hits: bool,
+    turned: Option<Recycled>) -> OverflowManifold {
     let inv_tau = 1.0 / SPECULATIVE_DISTANCE
     let normal = m.normal
     let tangent1 = normal.perp()
@@ -177,6 +178,13 @@ priv fn prepare_manifold(c: OverflowContact, surface: Vec3, mut m: Manifold, pai
     out.center_a = center_a
     out.center_b = center_b
     for j in 0..m.point_count.to_u64() { out.points[j].lever_arm = out.points[j].r_a.distance(center_a) }
+    if turned is .Some(t) {
+        // As in `prepare_manifold_x8`.
+        center_a = t.matrix_a.mul_vec(center_a)
+        center_b = t.matrix_b.mul_vec(center_b)
+        out.center_a = center_a
+        out.center_b = center_b
+    }
 
     let rt_a1 = center_a.cross(tangent1)
     let rt_a2 = center_a.cross(tangent2)

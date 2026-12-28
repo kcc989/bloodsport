@@ -39,24 +39,24 @@ priv fn course(w: physics.World, mode: u32, mut out: [f32]) -> bool fails { std.
 }
 
 @export("course_open")
-pub fn course_open(mode: u32, mut out: [f32]) -> u32 {
+pub fn course_open(mode: u32, mut out: [f32]) -> u64 {
     if out.len()!=24 || mode>7 { return 0 }
     try {
         let w = physics.World.create(physics.Vector {}).get()?
         let ok = try { course(w,mode,mut out)? } catch { _ => false }
         if !ok { let _ = w.close(); return 0 }
         w.host_token()
-    } catch { _ => 0u32 }
+    } catch { _ => 0u64 }
 }
 
 @export("course_close")
-pub fn course_close(id: u32) -> u32 {
+pub fn course_close(id: u64) -> u32 {
     try { if physics.World.from_host_token(id).get()?.close() { 1u32 } else { 0u32 } } catch { _ => 0u32 }
 }
 
 // Hosts select targets, gain, phase and whether to combine root and steering.
 @export("course_tick")
-pub fn course_tick(id: u32, x: f32,z: f32,limit: f32,root: f32, mut out: [f32]) -> u32 {
+pub fn course_tick(id: u64, x: f32,z: f32,limit: f32,root: f32, mut out: [f32]) -> u32 {
     if out.len()!=24 || !(std.f32.abs(root)<=0.2) { return 0 }
     try {
         let w = physics.World.from_host_token(id).get()?
@@ -156,7 +156,7 @@ pub fn course_tick(id: u32, x: f32,z: f32,limit: f32,root: f32, mut out: [f32]) 
 // One host call advances 128 caller-owned states. Each uses 4 floats (x,y,z,vx).
 // Even actors request an additional sampled stride, odd actors steer only.
 @export("course_batch")
-pub fn course_batch(id:u32,frame:u32,samples:[f32],mut data:[f32]) -> u32 {
+pub fn course_batch(id:u64,frame:u32,samples:[f32],mut data:[f32]) -> u32 {
     if frame>=70 || samples.len()!=660 || data.len()!=512 { return 0 }
     try {
         let w = physics.World.from_host_token(id).get()?

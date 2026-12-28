@@ -2,7 +2,7 @@ namespace drop_demo
 
 /// Read the sandbox's live world. Body and terrain indices belong to the application.
 @export("terrain_read")
-pub fn terrain_read(id: u32, body: u32, terrain: u32, mut out: [f32]) -> i32 {
+pub fn terrain_read(id: u64, body: u32, terrain: u32, mut out: [f32]) -> i32 {
     if out.len() < 7 { return -1 }
     try {
         let w = physics.World.from_host_token(id).get()?

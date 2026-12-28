@@ -268,6 +268,12 @@ priv fn is_held(walk: Walk) -> bool {
     false
 }
 
+/// Whether everything is farther than the gap.
+priv fn has_room(walk: Walk) -> bool {
+    for p in walk.near { if p.distance < 1.1 * walk.c.gap { return false } }
+    true
+}
+
 priv fn on_ledge(walk: Walk) -> bool {
     for p in walk.near { if p.is_ledge { return true } }
     false
@@ -468,13 +474,15 @@ priv fn go_down(w: World, mut walk: Walk, fall: f32) {
     for _i in 0..WALK_TURNS {
         if is_held(walk) { return land(mut walk) }
         if left.length() < LEAST_WALK { return }
-        let next = clip_way(mut walk, left, false)
+        // What it slid away from takes nothing before it is as near as the gap again, or the character would come off a steep slope.
+        let slid = clip_way(mut walk, left, false)
+        let next = if has_room(walk) { left } else { slid }
         // Between two slopes there is no way down.
         if next.length() < LEAST_WALK || next.dot(walk.c.up) >= 0.0 {
             stand(mut walk)
             return
         }
-        walk.out.is_sliding = next != left
+        walk.out.is_sliding = slid != left
         let (part, hit) = sweep(w, mut walk, next)
         if hit is .Some(h) { note_walk_hit(mut walk, h.shape, h.point, h.normal) }
         left = left.scale(1.0 - part)

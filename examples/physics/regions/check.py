@@ -41,9 +41,9 @@ def native(manifest):
 def session(app, manifest):
     app.floor_recipe.argtypes = [c.c_void_p, c.c_size_t]
     app.region_run.argtypes = app.floor_recipe.argtypes * 2
-    app.region_run.restype = c.c_uint32
+    app.region_run.restype = c.c_uint64
     for f in (app.region_steps, app.region_close):
-        f.argtypes = [c.c_uint32]
+        f.argtypes = [c.c_uint64]
         f.restype = c.c_bool
     buf = (c.c_uint8 * 512)()
     n = app.floor_recipe(buf, len(buf))
@@ -60,7 +60,7 @@ def session(app, manifest):
     payload = b"".join(arrivals[i] for i in range(5))
     crcs = (c.c_uint32 * 5)(*manifest)
     app.region_chunks.argtypes = app.floor_recipe.argtypes * 3
-    app.region_chunks.restype = c.c_uint32
+    app.region_chunks.restype = c.c_uint64
     assert not app.region_chunks(crcs, 5, payload, len(payload)-1, trace, 64)
     start = perf_counter()
     key = app.region_chunks(crcs, 5, payload, len(payload), trace, 64)
@@ -89,7 +89,7 @@ def session(app, manifest):
 
 def browser(recipe, manifest):
     from playwright.sync_api import sync_playwright
-    names = ["regions.mjs", "solver.wasm", "regions.wasm", *(f"{i}.bsc" for i in range(5))]
+    names = ["regions.mjs", "regions.wasm", *(f"{i}.bsc" for i in range(5))]
 
     pending = {}
 

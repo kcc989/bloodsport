@@ -27,11 +27,11 @@ priv fn corner(w:physics.World,speed:f32,scale:f32,mut out:[f32]) -> bool fails 
     let bodies = [side,angle,base]
     let planes = Vec.with_capacity<character.VelocityPlane>(3)
     for i in 0u64..3u64 {
-        // One converged sample per known planar face, close to the endpoint.
+        // One sample per known planar face, close to the endpoint.
         for j in 0u64..trace.samples.len() {
             let h = trace.samples[j]
             let d = trace.movement.displacement
-            if h.collider.owner()!=bodies[i] || h.status!=.Some(.Converged)
+            if h.collider.owner()!=bodies[i]
                 || (h.applied.x-d.x).abs()>0.005 || (h.applied.y-d.y).abs()>0.005 || (h.applied.z-d.z).abs()>0.005 { continue }
             write_velocity(mut out,9*i,h.normal)
             write_velocity(mut out,9*i+3,h.surface_velocity)

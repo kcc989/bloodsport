@@ -114,24 +114,24 @@ priv fn stream(w:physics.World,source:[u8],crcs:[u32],mut trace:[f32]) -> bool f
 }
 
 @export("region_run")
-pub fn run(bytes:[u8],mut trace:[f32]) -> u32 {
+pub fn run(bytes:[u8],mut trace:[f32]) -> u64 {
     if trace.len()!=64 { return 0 }
     try {
         let w = physics.World.create(physics.Vector { y:-10.0 }).get()?
         let ok = try { stream(w,bytes,[],mut trace)? } catch { _ => false }
-        if ok { w.host_token() } else { let _=w.close(); 0u32 }
-    } catch { _ => 0u32 }
+        if ok { w.host_token() } else { let _=w.close(); 0u64 }
+    } catch { _ => 0u64 }
 }
 
 @export("region_steps")
-pub fn steps(id:u32) -> bool {
+pub fn steps(id:u64) -> bool {
     let .Some(w)=physics.World.from_host_token(id) else { return false }
     for i in 0..240 { if !w.step(1.0/60.0,1) { return false } }
     true
 }
 
 @export("region_close")
-pub fn close(id:u32) -> bool {
+pub fn close(id:u64) -> bool {
     let .Some(w)=physics.World.from_host_token(id) else { return false }
     w.close()
 }
@@ -193,11 +193,11 @@ priv fn assemble(active:u64,delivery:u64,cell:u32,specs:[bloodsport.nav.ChunkSpe
 }
 
 @export("region_chunks")
-pub fn chunks(crcs:[u32],data:[u8],mut trace:[f32]) -> u32 {
+pub fn chunks(crcs:[u32],data:[u8],mut trace:[f32]) -> u64 {
     if crcs.len()!=5 || data.len()!=700 || trace.len()!=64 { return 0 }
     try {
         let w = physics.World.create(physics.Vector { y:-10.0 }).get()?
         let ok = try { stream(w,data,crcs,mut trace)? } catch { _ => false }
-        if ok { w.host_token() } else { let _=w.close(); 0u32 }
-    } catch { _ => 0u32 }
+        if ok { w.host_token() } else { let _=w.close(); 0u64 }
+    } catch { _ => 0u64 }
 }

@@ -74,7 +74,7 @@ def browser(folder,n,mode,entry="endurance_profile"):
                         instance.exports.__wasm_call_ctors?.()
                         return instance.exports
                     }
-                    const solver=await load('solver'), memory=[]
+                    const memory=[]
                     const sample=()=>memory.push([app.memory.buffer.byteLength,solver.memory.buffer.byteLength])
                     let marks=0
                     const app=await load('long',{...solver,endurance_now(){

@@ -65,7 +65,7 @@ if __name__ == "__main__":
         assert base["stop"]==149 and brake["stop"]==134
         assert coast["rows"][70][11]>base["rows"][70][11]>steer["rows"][70][11]
         assert rebound["rows"][27][11]>1.99
-        assert ledge["rows"][45][13]==1 and ledge["rows"][75][13]==0 and ledge["landing"]==94
+        assert ledge["rows"][45][13]==1 and ledge["rows"][78][13]==0 and ledge["landing"]==94
         buf = (c.c_float*3780)()
         assert not lib.impact_trace(0,10,8,3,6,0,buf,3779)
         assert not lib.impact_trace(0,10,8,math.nan,6,0,buf,3780)

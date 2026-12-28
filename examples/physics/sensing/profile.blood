@@ -3,7 +3,7 @@ namespace scan_demo
 // 0: one in eight crosses, the next clips the bounds but misses geometrically.
 // 1: all cross. 2: all start overlapping and travel parallel to the probe.
 @export("field_open")
-pub fn field_open(n:u32,dense:u32) -> u32 {
+pub fn field_open(n:u32,dense:u32) -> u64 {
     if dense>2 || n==0 || n>4096 { return 0 }
     let .Some(w) = physics.World.create(physics.Vector {}) else { return 0 }
     for i in 0u32..n {
@@ -50,13 +50,13 @@ priv fn sample_field(w:physics.World, indexed:u32,divisor:u32,mut out:[f32]) -> 
 }
 
 @export("field_scan")
-pub fn field_scan(id:u32,indexed:u32,divisor:u32,mut out:[f32]) -> i32 {
+pub fn field_scan(id:u64,indexed:u32,divisor:u32,mut out:[f32]) -> i32 {
     if indexed>1 || divisor==0 { return -1 }
     try { sample_field(physics.World.from_host_token(id).get()?,indexed,divisor,mut out)? } catch { _ => -1i32 }
 }
 
 @export("field_close")
-pub fn field_close(id:u32) -> u32 {
+pub fn field_close(id:u64) -> u32 {
     let .Some(w) = physics.World.from_host_token(id) else { return 0 }
     if w.close() { 1u32 } else { 0u32 }
 }

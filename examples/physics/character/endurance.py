@@ -125,7 +125,7 @@ def browser_replay(page, lib):
             instance.exports.__wasm_call_ctors?.()
             return instance.exports
         }
-        const app = await load('motion.wasm', await load('solver.wasm'))
+        const app = await load('motion.wasm')
         const ptr = app.blood_alloc(size*4,16)
         window.replay = args => {
             const start = performance.now()

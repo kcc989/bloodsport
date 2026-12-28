@@ -63,6 +63,26 @@ test "a character slides along a wall and stops in a corner" {
     assert s.at.to_vec3().sub(before.to_vec3()).length() < 0.002
 }
 
+test "a character stays on a steep slope that it slides down" {
+    let s = new_stroll(Pos.new(0.0, 20.0, 0.0))?
+    let turn = Quat.from_axis_angle(Vec3.AXIS_Z, -0.96)
+    let _ = put_box(mut s.w, Pos.new(0.0, 10.0, 0.0), Vec3.new(20.0, 0.5, 3.0), turn)?
+    let normal = turn.rotate(Vec3.AXIS_Y)
+    let down = turn.rotate(Vec3.AXIS_X)
+    // Down to it, and then with the speed that gravity gives along it.
+    for _i in 0..120 {
+        if s.last.is_sliding { break }
+        walk_on(mut s, Vec3.new(0.0, -3.0, 0.0), 1)?
+    }
+    let start = s.at.to_vec3().dot(normal)
+    for i in 1..40 {
+        s.last = s.w.move_character(s.c, s.at, down.scale(8.0 * WALK_DT * WALK_DT * i.to_f32()).mul_sub(0.001, normal))?
+        s.at = s.at.offset(s.last.delta)
+        assert s.last.is_sliding && !s.last.is_grounded
+        assert abs_f32(s.at.to_vec3().dot(normal) - start) < 0.004
+    }
+}
+
 test "a sharp corner holds a character" {
     let s = new_stroll(Pos.new(0.0, 0.81, 0.0))?
     for side in [-1.0f32, 1.0] {

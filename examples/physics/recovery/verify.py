@@ -62,7 +62,7 @@ class Browser:
         self.p = sync_playwright().start()
         self.browser = self.p.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
         self.page = self.browser.new_page()
-        paths = [HERE/"solver.wasm",HERE/"recovery.wasm"]
+        paths = [HERE/HERE/"recovery.wasm"]
         if previous:
             paths.append(TARGET/"previous/wasm32-unknown-unknown/release/bloodsport_rapier.wasm")
         self.page.evaluate("""async ([solver,app,old])=>{

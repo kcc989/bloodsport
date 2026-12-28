@@ -101,7 +101,7 @@ if __name__ == "__main__":
 
         def serve(route):
             name = route.request.url.removeprefix("https://workshop.test/")
-            if name not in ("tune.html","tune.mjs","solver.wasm","workshop.wasm"):
+            if name not in ("tune.html","tune.mjs","workshop.wasm"):
                 return route.abort()
             mime = {"html":"text/html","mjs":"text/javascript","wasm":"application/wasm"}
             route.fulfill(body=(assets/name).read_bytes(),content_type=mime[name.split(".")[-1]])

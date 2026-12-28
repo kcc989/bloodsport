@@ -11,7 +11,7 @@ pub const TOI_RIGID_SEPARATION_LIMIT: f32 = -MESH_REST_OFFSET - LINEAR_SLOP
 /// What a contact that is used again needs to update its separations: how each body turned since its points were
 /// computed, and where the centers are.
 @derive(Copy)
-priv struct Recycled { matrix_a: Matrix3, matrix_b: Matrix3, dc: Vec3 }
+pub struct Recycled { matrix_a: Matrix3, matrix_b: Matrix3, dc: Vec3 }
 
 @inline(always)
 priv fn sim_of_code(sims: [BodySim], static_sims: [BodySim], code: i32) -> view BodySim {
@@ -43,12 +43,15 @@ pub fn update_recycled_manifolds(surface: ContactSurface, contact: ContactSim, m
     }
 }
 
-/// For the contacts that are solved one by one: does what the narrow phase left for the solver.
-pub fn prepare_recycled_contact(surface: ContactSurface, mut contact: ContactSim, mut pool: ManifoldPool, sims: [BodySim], static_sims: [BodySim]) {
-    if contact.flags & SIM_RECYCLED == 0 { return }
-    update_recycled_manifolds(surface, contact, mut pool, sim_of_code(sims, static_sims, contact.sim_code_a),
-        sim_of_code(sims, static_sims, contact.sim_code_b))
+/// For the contacts that are solved one by one: does what the narrow phase left for the solver. Gives how the bodies turned since the points were
+/// computed, if that was not in this step.
+pub fn prepare_recycled_contact(surface: ContactSurface, mut contact: ContactSim, mut pool: ManifoldPool, sims: [BodySim], static_sims: [BodySim]) -> Option<Recycled> {
+    if contact.flags & SIM_RECYCLED == 0 { return .None }
+    let sim_a = sim_of_code(sims, static_sims, contact.sim_code_a)
+    let sim_b = sim_of_code(sims, static_sims, contact.sim_code_b)
+    update_recycled_manifolds(surface, contact, mut pool, sim_a, sim_b)
     contact.flags = contact.flags & ~SIM_RECYCLED
+    .Some(recycled_pose(contact, sim_a, sim_b))
 }
 
 /// A tangent of each normal, one that changes little when the normal does.
@@ -361,6 +364,14 @@ priv fn prepare_manifold_x8(mut c: WideContact, mut rest: WideRest, sides: WideS
     for j in 0..c.point_count.to_u64() {
         let d = c.points[j].anchor_a.sub(center_a)
         c.points[j].lever_arm = keep_x8(sqrt_x8(d.dot(d)), point_counts > std.simd.i32x8.splat(j.to_i32()))
+    }
+
+    if rest.recycled_lanes != 0 {
+        // Friction holds the bodies where they touch now. With the old arms, what rides on a body that turns would slide off it.
+        center_a = blend3_x8(center_a, turn_a.turned.mul_vec(center_a), recycled)
+        center_b = blend3_x8(center_b, turn_b.turned.mul_vec(center_b), recycled)
+        c.center_a = center_a
+        c.center_b = center_b
     }
 
     let rt_a1 = center_a.cross(tangent1)

@@ -5,8 +5,7 @@ async function load(file, env = {}) {
 }
 
 export async function run(bytes, manifest) {
-  const solver = await load("solver.wasm");
-  const app = await load("regions.wasm", solver);
+  const app = await load("regions.wasm");
   const arrivals = new Map();
   for (const i of [2, 1, 0, 4, 3]) {
     const file = await fetch(i + ".bsc");

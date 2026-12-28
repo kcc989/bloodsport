@@ -5,7 +5,7 @@ async function load(file, env = {}) {
   instance.exports.__wasm_call_ctors?.();
   return instance.exports;
 }
-const solver = await load("solver.wasm"), app = await load("workshop.wasm", solver);
+const app = await load("workshop.wasm");
 let rows, playing = true, frame = 0, start = performance.now();
 function simulate() {
   const ptr = app.blood_alloc(3120*4,16);

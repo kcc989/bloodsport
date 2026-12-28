@@ -152,7 +152,7 @@ def browser(reference):
 
     def serve(route):
         name = route.request.url.removeprefix("https://workshop.test/")
-        if name in ("tune.html", "tune.mjs", "solver.wasm", "workshop.wasm"):
+        if name in ("tune.html", "tune.mjs", "workshop.wasm"):
             mime = {"html":"text/html", "mjs":"text/javascript", "wasm":"application/wasm"}
             route.fulfill(body=(assets/name).read_bytes(), content_type=mime[name.split(".")[-1]])
         else:

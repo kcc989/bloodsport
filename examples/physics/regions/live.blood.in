@@ -3,7 +3,7 @@
 // Workers deliver bytes only. Tickets are scoped to this allocation's lifetime.
 @repr(C) @derive(Copy)
 pub struct Live {
-    priv world:u32
+    priv world:u64
     priv nav:u64
     priv probe:u32
     priv revision:u32

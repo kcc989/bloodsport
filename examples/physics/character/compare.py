@@ -28,7 +28,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
                     instance.exports.__wasm_call_ctors?.();
                     return instance.exports;
                 }
-                const app = await load('motion.wasm', await load('solver.wasm'));
+                const app = await load('motion.wasm');
                 return app.root_trace();
             }""")
             browser_replay(page, lib)
