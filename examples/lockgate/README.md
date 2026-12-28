@@ -918,6 +918,56 @@ recover time lost to underruns, or arrive before the page posts it.
 These shared-host comparisons measure software output, with no physical
 device latency or timing guarantee.
 
+### Cue clocks during source starvation
+
+After building, run `python3 examples/lockgate/clocks.py --repeat 8`.
+The [Web Audio transient API](../../backends/audio-web/README.md#optional-transient-lane)
+lets each cue use consumed source frames or absolute context frames.
+The test schedules both clocks on one output with the same nominal
+target, 137 frames into the second PCM block.
+
+The worker primes a 40 or 80 ms queue and waits for the first block to
+drain completely. It then withholds the second block for a requested
+110 ms. Worker wakeups and acknowledgement delays can extend that wait.
+A concurrent 200-body job must match its saved simulation result.
+A second worklet records every stereo frame from 256 frames before
+source start, preserving underrun zeros. Python checks the right-channel
+sequence and the native gravel samples, inserts the measured source
+gap, and replays the cue mix through native Blood. Each whole capture
+must match byte for byte. The test independently detects all four
+transient onsets in PCM and compares them with the reported absolute
+`renderFrame` values.
+
+The source starts 33 samples inside a render quantum. The context cue
+preceding it by 129 frames tests pre-roll. The two clock targets then
+separate during the underrun. The source cue waits for data and the
+context cue plays over silence. A final context cue 38,400 frames past
+the nominal end verifies that the live graph still renders after source
+drain. The queue's underrun count tracks missing source frames even when
+a notification is playing.
+
+Linux, Chromium 156, silent sink, eight streams per depth. Delay is the
+detected onset minus the shared nominal target on the render timeline.
+
+| Depth | Context delay | Source delay range | Mean source delay |
+|---|---:|---:|---:|
+| 40 ms | 0 frames | 4,831–6,111 frames | 117.98 ms |
+| 80 ms | 0 frames | 5,215–6,239 frames | 118.31 ms |
+
+All 64 detected onsets matched their predicted render frames. The
+860,160 recorded stereo frames matched native replay, including zeros.
+Each source cue was exact in source time and shifted in the recording by
+precisely the measured underrun. The worker timeout uses wall time.
+Elapsed context frames can correspond to more or less than 110 ms
+while the host schedules each thread. Both queues were deliberately
+emptied first, so this test measures clock semantics, not underrun
+prevention. It makes no claim about hardware latency.
+
+The offline test in `examples/audio/stream.mjs` also overlaps the two
+clocks across an unaligned start, then resets after 225 samples of an
+active cue. It checks cancellation, generation rejection, shared IDs,
+late drop and next-frame admission, and playback past final drain.
+
 ## What the caller controls
 
 - simulation.blood.in is shared between builds. The only substitution
