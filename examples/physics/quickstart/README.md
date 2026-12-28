@@ -4,6 +4,11 @@ Use this sample to tune how quickly a capsule stops, drive a two-link arm
 and optionally insert a barrier while the world is running. The application
 owns all three decisions. Only `physics` and `character` are required.
 
+[Open the interactive workshop guide](LAB.md) to change braking, steer the
+capsule and scrub through the two-link mechanism on Linux or Chromium.
+
+[![Workshop in Chromium with the capsule stopped at a streamed barrier](evidence/chromium-barrier.png)](LAB.md)
+
 ## Run it
 
 From the repository root, with Blood 0.0.25, Clang and LLD 19, Rust 1.90
