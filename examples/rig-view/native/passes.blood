@@ -1,0 +1,107 @@
+/// Times the stages of a frame.
+namespace rig_view
+
+/// The six timestamps of a pass. Without the device feature it does nothing.
+struct Ticks {
+    set: Option<bgpu.QuerySet> = .None
+    resolved: Option<bgpu.Buffer> = .None
+    /// Nanoseconds in one tick.
+    period: f64 = 0.0
+}
+
+fn Ticks.open(mut pass: gfx_native.LitPass, d: bgpu.Device) -> Ticks needs { bgpu.Gpu, std.Log, std.sys.Stdio } fails { Failed } {
+    let t = Ticks {}
+    if d.features().contains(bgpu_types.Features.TIMESTAMP_QUERY) {
+        t.set = .Some(d.create_query_set(bgpu_types.QuerySetDescriptor { ty: .Timestamp, count: 6 }))
+        t.resolved = .Some(d.create_buffer(size: 48, usage: bgpu_types.BufferUsages.QUERY_RESOLVE | bgpu_types.BufferUsages.COPY_SRC))
+        t.period = d.get_timestamp_period().to_f64()
+        expect(std.f64.is_finite(t.period) && t.period > 0.0, "the timestamp period is wrong")?
+    }
+    pass.timestamps = t.set
+    say("timestamp_ns_per_tick ${t.period}")?
+    move t
+}
+
+fn Ticks.close(t: Ticks, mut pass: gfx_native.LitPass, d: bgpu.Device) needs { bgpu.Gpu } {
+    pass.timestamps = .None
+    if t.set is .Some(set) { d.drop(set) }
+    if t.resolved is .Some(buffer) { d.drop(buffer) }
+}
+
+/// Copies the ticks of the recorded passes. A redraw has only the last two.
+fn Ticks.resolve(t: Ticks, mut e: bgpu.CommandEncoder, is_redraw: bool) {
+    if t.set is .Some(set) && t.resolved is .Some(buffer) { e.resolve_query_set(set, (if is_redraw { 4u64 } else { 0 })..6, buffer, 0) }
+}
+
+/// The milliseconds of skinning, shadows and color, as text. `missing` stands for a stage without a time.
+fn Ticks.text(t: Ticks, c: gfx_native.Capture, is_redraw: bool, missing: str) -> str needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let .Some(buffer) = t.resolved else { return "" }
+    let bytes = read_buffer(c, buffer, 0, if is_redraw { 16 } else { 48 })?
+    let out = ""
+    for stage in 0..3 {
+        let span = 0u64
+        if !is_redraw || stage == 2 {
+            let at = if is_redraw { 0 } else { stage * 16 }
+            let (start, end) = (long_at(bytes, at), long_at(bytes, at + 8))
+            if end > start { span = end - start }
+        }
+        out = "$out ${if span == 0 { missing.clone() } else { std.text.fmt_f64_fixed(span.to_f64() * t.period / 1000000.0, 6) }}"
+    }
+    out
+}
+
+priv fn long_at(bytes: [u8], at: u64) -> u64 { float_at(bytes, at).to_bits().to_u64() | (float_at(bytes, at + 4).to_bits().to_u64() << 32) }
+
+/// One submission for each stage.
+fn run_stages(mut r: Rig) needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    expect(r.is_gpu && !r.is_studio && !r.has_morphs, "the stages need a plain GPU rig")?
+    let c = open_capture(WIDTH, HEIGHT)?
+    let done = try {
+        let pass = r.open_pass(c.device, WIDTH, HEIGHT)?
+        for count in [1u32, 10, 50] { for i in 0..25u32 {
+            let start = std.perf.now_ns()
+            expect(r.prepare(i * 3, count) && r.view[0].instances == count, "no frame")?
+            let prepared = std.perf.now_ns()
+            let .Some(draw) = pass.upload(c.device, r.packet, r.vertex_bytes(), r.joint_bytes(), []) else { fail Failed { what: "the frame was refused" } }
+            let uploaded = finish_at(c, c.device.create_command_encoder())?
+            let e = c.device.create_command_encoder()
+            let is_deformed = pass.deform(mut e, draw)
+            let skinned = finish_at(c, move e)?
+            let f = c.device.create_command_encoder()
+            let is_cast = pass.cast(mut f, draw)
+            let shadow = finish_at(c, move f)?
+            let g = c.device.create_command_encoder()
+            let is_shaded = pass.shade(mut g, draw, c.view())
+            let shaded = finish_at(c, move g)?
+            expect(is_deformed && is_cast && is_shaded, "a stage was refused")?
+            if i >= 5 { say("stages $count ${pass.initial_bytes()} ${pass.frame_bytes()} ${ms(prepared - start)} ${ms(uploaded - prepared)} ${ms(skinned - uploaded)} ${ms(shadow - skinned)} ${ms(shaded - shadow)}")? }
+        } }
+        pass.close(c.device)
+    }
+    c.close()
+    done?
+}
+
+/// One submission for each frame, with timestamps around the stages.
+fn run_timer(mut r: Rig) needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    expect(r.is_gpu && !r.has_morphs, "the timer needs a GPU rig without morphs")?
+    let c = open_capture(WIDTH, HEIGHT, true)?
+    let done = try {
+        let pass = r.open_pass(c.device, WIDTH, HEIGHT)?
+        let ticks = Ticks.open(mut pass, c.device)?
+        for count in [1u32, 10, 50] { for i in 0..25u32 {
+            let start = std.perf.now_ns()
+            expect(r.prepare(i * 3, count) && r.view[0].instances == count, "no frame")?
+            let e = c.device.create_command_encoder()
+            let is_recorded = r.record(mut pass, c, mut e)
+            ticks.resolve(mut e, false)
+            let elapsed = finish_at(c, move e)? - start
+            expect(is_recorded, "the frame was refused")?
+            if i >= 5 { say("frame $count ${ms(elapsed)}${ticks.text(c, false, "unavailable")?}")? }
+        } }
+        ticks.close(mut pass, c.device)
+        pass.close(c.device)
+    }
+    c.close()
+    done?
+}

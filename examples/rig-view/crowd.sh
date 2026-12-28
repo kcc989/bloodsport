@@ -13,28 +13,12 @@ unset RIG_PAINT RIG_FRAMES RIG_STUDIO RIG_COOKED RIG_LOD
 export RIG_MORPH=1 RIG_CPU=0
 demo=examples/rig-view
 out=target/rig-view
-case "$(uname -s)/$(uname -m)" in
-    Linux/*)
-        "$demo/build.sh"
-        run=("$demo/native.sh" --crowd)
-        ;;
-    Darwin/arm64)
-        "$demo/metal.sh" --benchmark-build
-        out=target/rig-view-metal
-        run=(./profile --crowd)
-        ;;
-    *) echo "Expected Linux or Apple Silicon macOS" >&2; exit 2 ;;
-esac
+"$demo/build.sh"
 python3 "$demo/knight.py" --morph
 # Keep the last validated pair intact when capture or adapter checks fail.
 log=$(mktemp "$out/crowd-run.XXXXXXXX")
 echo "Capturing to $log" >&2
-if [[ $out == target/rig-view-metal ]]; then
-    cp target/rig-view/web/{morph.glb,knight.rgba} "$out/web/"
-    (cd "$out" && "${run[@]}") | tee "$log"
-else
-    "${run[@]}" | tee "$log"
-fi
+"$demo/native.sh" --crowd | tee "$log"
 if ! summary=$(python3 "$demo/crowd_report.py" "$log" "$1"); then
     echo "Report rejected. Raw log retained at $log. Previous results unchanged." >&2
     exit 1

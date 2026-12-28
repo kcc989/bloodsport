@@ -46,13 +46,12 @@ writes `target/rig-view/character.json`. The optional X11 proof uses
   UVs, uses nearest sampling, ignores alpha and lights the stored color
   directly. This opaque demonstration omits color conversion, mipmaps,
   normal maps, PBR and transparent materials.
-* Native `lit_material_open` creates the resident mesh, material and
-  shadow target. Keep these in caller-owned `LitSlot` entries. Look up by
-  device and revision with `lit_find`. Change the revision when any input,
-  format, size or limit changes. Submit before eviction with `lit_evict`.
-  `lit_upload` yields the current draw descriptor. Record `lit_deform`,
-  then `lit_draw` for light and camera in order before reusing that slot.
-  `lit_encode` combines these calls into one encoder.
+* Native `LitPass.open` creates the resident mesh, material and
+  shadow target. Your application owns the pass. Open a new one when any
+  input, format or limit changes, and submit before you close the old one.
+  `LitPass.upload` yields the current draw descriptor. Record `LitPass.deform`,
+  `LitPass.cast` for the light and `LitPass.shade` for the camera before reusing that slot.
+  `LitPass.encode` combines these calls into one encoder.
 * Browser `litCache(device, capacity)` retains index and bind buffers and
   the atlas under an application revision. Use a new key when data changes.
   Each `litTarget` owns its own dynamic buffers, pipelines and depth targets.

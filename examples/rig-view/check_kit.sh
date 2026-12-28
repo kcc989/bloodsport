@@ -9,7 +9,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 kit=$stage/kit.tar.gz
 export RIG_SDK="$stage/install"
-selection=(--package gfx --package animation --package assets --gfx-adapter lit)
+selection=(--package gfx --package animation --package assets --gfx-adapter lit --gfx-adapter native)
 python3 scripts/sdk.py "$kit" --with-hosts
 python3 scripts/sdk.py "$kit" --install "$RIG_SDK" "${selection[@]}"
 python3 scripts/sdk.py "$kit" --audit "$RIG_SDK" "${selection[@]}" >"$stage/before"

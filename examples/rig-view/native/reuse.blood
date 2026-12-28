@@ -1,0 +1,94 @@
+/// Draws the same moving scene with and without the reuse of the last frame, and compares the images.
+namespace rig_view
+
+/// The last frame that a pass can use again.
+///
+/// The plain example has one floor, one light and a fixed order of poses when it sees every instance. Other scenes always upload all.
+struct History {
+    tick: u32 = 0
+    /// Zero if there is no such frame.
+    count: u32 = 0
+    view: Vec<u8> = []
+}
+
+/// Records the prepared frame with the smallest upload.
+fn History.record(mut h: History, r: Rig, mut pass: gfx_native.LitPass, d: bgpu.Device, mut e: bgpu.CommandEncoder, output: bgpu.TextureView, tick: u32, count: u32) -> bool needs { bgpu.Gpu, std.Log } {
+    let view = gfx.row_bytes(r.view)
+    let is_eligible = r.is_gpu && !r.is_studio && !r.has_morphs && r.view[0].instances == count
+    let has_last = is_eligible && pass.can_redraw() && h.count == count
+    let is_recorded = if has_last && h.view[104..108] == view[104..108] && h.tick == tick {
+        pass.redraw(d, mut e, output, view[0..64])
+    } else if has_last && h.view == view {
+        pass.repose(d, mut e, output, r.joint_bytes())
+    } else {
+        pass.encode(d, mut e, output, r.packet, r.vertex_bytes(), r.joint_bytes(), r.weight_rows())
+    }
+    h.count = if is_recorded && is_eligible { count } else { 0 }
+    h.tick = tick
+    h.view = move view
+    is_recorded
+}
+
+fn run_reuse(mut r: Rig) needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    expect(r.is_gpu && !r.is_knight && !r.is_shell && r.shadow_size == 1024, "the reuse test needs the robot")?
+    let c = open_capture(WIDTH, HEIGHT, true)?
+    let done = try {
+        let full = r.open_pass(c.device, WIDTH, HEIGHT)?
+        let full_ticks = Ticks.open(mut full, c.device)?
+        let reused = r.open_pass(c.device, WIDTH, HEIGHT)?
+        let reused_ticks = Ticks.open(mut reused, c.device)?
+        let history = History {}
+        for count in [1u32, 10, 50] {
+            let prior: Vec<u8> = []
+            for step in 0..15u32 {
+                // The order changes with each step.
+                let first = if step % 2 == 0 { draw_side(mut r, mut full, full_ticks, mut history, false, c, step, count)? } else { draw_side(mut r, mut reused, reused_ticks, mut history, true, c, step, count)? }
+                let second = if step % 2 == 1 { draw_side(mut r, mut full, full_ticks, mut history, false, c, step, count)? } else { draw_side(mut r, mut reused, reused_ticks, mut history, true, c, step, count)? }
+                expect(first == second, "the reused frame is different")?
+                expect(second != prior, "the scene did not move")?
+                save("reuse-$count-$step.rgba", second)?
+                prior = move second
+            }
+        }
+        check_repose(r, mut reused, c)?
+        full_ticks.close(mut full, c.device)
+        reused_ticks.close(mut reused, c.device)
+        full.close(c.device)
+        reused.close(c.device)
+    }
+    c.close()
+    done?
+}
+
+/// Seven steps with new poses, and then seven with only a new camera.
+priv fn draw_side(mut r: Rig, mut pass: gfx_native.LitPass, ticks: Ticks, mut history: History, is_reused: bool, c: gfx_native.Capture, step: u32, count: u32) -> Vec<u8> needs { bgpu.Gpu, std.Log, std.sys.Stdio } fails { Failed } {
+    let tick = if step <= 7 { step * 6 } else { 42 }
+    let orbit = if step <= 7 { 0.0f32 } else { (step - 7).to_f32() / 16.0 }
+    let start = std.perf.now_ns()
+    expect(r.prepare(tick, count, orbit: orbit) && r.view[0].instances == count, "no frame")?
+    let prepared = std.perf.now_ns()
+    let e = c.device.create_command_encoder()
+    let is_recorded = if is_reused { history.record(r, mut pass, c.device, mut e, c.view(), tick, count) } else { r.record(mut pass, c, mut e) }
+    let encoded = std.perf.now_ns()
+    let is_camera = is_reused && step > 7
+    ticks.resolve(mut e, is_camera)
+    let done = finish_at(c, move e)?
+    expect(is_recorded, "the frame was refused")?
+    let joints = (48 * r.joint_count * count).to_u64()
+    expect(pass.frame_bytes() == (if is_camera { 64 } else if is_reused && step != 0 { joints } else { joints + 176 }), "the upload has the wrong size")?
+    say("reuse $count $step ${if is_reused { 1u32 } else { 0 }} ${pass.frame_bytes()} ${ms(prepared - start)} ${ms(encoded - prepared)} ${ms(done - start)}${ticks.text(c, is_camera, "-1.000000")?}")?
+    read_image(c)?
+}
+
+priv fn check_repose(r: Rig, mut pass: gfx_native.LitPass, c: gfx_native.Capture) needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let joints = r.joint_bytes()
+    let e = c.device.create_command_encoder()
+    let is_short = pass.repose(c.device, mut e, c.view(), joints[0..joints.len() - 4])
+    pass.budget.frame = joints.len() - 1
+    let is_over = pass.repose(c.device, mut e, c.view(), joints)
+    pass.budget = BUDGET
+    let is_resized = pass.resize(c.device, WIDTH, HEIGHT)
+    let is_stale = pass.repose(c.device, mut e, c.view(), joints)
+    submit(c, move e)
+    expect(!is_short && !is_over && is_resized && !is_stale, "a bad repose was taken")?
+}

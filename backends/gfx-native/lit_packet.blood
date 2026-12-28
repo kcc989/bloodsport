@@ -1,0 +1,181 @@
+/// The checks of what an application uploads for one lit frame.
+namespace gfx_native
+
+/// What [[LitPass.upload]] found in the packet. Change the `fine` fields before recording to draw some instances with fewer triangles.
+@derive(Copy)
+pub struct LitDraw {
+    pub instances: u32 = 0
+    /// Actors that share the local poses. Zero draws each pose once.
+    pub placed: u32 = 0
+    /// The number of indices in the detailed prefix. The rest of the indices is the simple version. Zero turns this off.
+    pub fine_indices: u32 = 0
+    /// The first instances, which use the prefix.
+    pub fine_instances: u32 = 0
+    /// Makes all instances cast the detailed shadow.
+    pub fine_shadows: bool = false
+    pub strips: u32 = 0
+    pub shadows: bool = false
+    pub parts: u32 = 0
+    /// The exclusive index end of each material range.
+    pub ends: [u32; 8] = [0; 8]
+    /// The clear color of a frame with fog. It has an alpha of one then.
+    pub sky: [f32; 4] = [0.0; 4]
+    /// Whether the second shadow tile is in use.
+    pub spot: bool = false
+}
+
+/// A checked packet. The last `extra` bytes hold the lights after the first 16.
+@derive(Copy)
+struct LitPacket {
+    draw: LitDraw
+    extra: u64 = 0
+}
+
+priv const MAX_LIGHT: f32 = 65504.0
+
+/// Checks `count` rows of twelve floats from `at`.
+priv fn are_lights(packet: [u8], at: u64, count: u64) -> bool {
+    for i in 0..count {
+        let q = [0.0f32; 12]
+        for j in 0..12 {
+            q[j] = f32_at(packet, at + 48 * i + 4 * j)
+            if !(q[j].abs() <= MAX_LIGHT) { return false }
+        }
+        for j in 3..7 { if q[j] < 0.0 { return false } }
+        let norm = q[8] * q[8] + q[9] * q[9] + q[10] * q[10]
+        if (norm - 1.0).abs() > 0.0001 || q[7] <= 0.0 || q[7] > 1.0 || (q[11] != -1.0 && (q[11] < 0.0 || q[11] >= q[7])) { return false }
+    }
+    true
+}
+
+priv fn is_whole(v: f32) -> bool { v >= 0.0 && v < 4294967296.0 && v.to_u32().to_f32() == v }
+
+/// The mode of the packet, from the last lane of its focus.
+fn lit_mode(packet: [u8]) -> f32 { f32_at(packet, 92) }
+
+/// Checks a material packet of a pass with surface maps. `count` is the number of indices of an instance.
+fn read_materials(packet: [u8], count: u32, has_cutouts: bool, has_spot_tile: bool, has_full_lights: bool) -> Option<LitPacket> {
+    let bytes = packet.len()
+    let mode = lit_mode(packet)
+    let out = LitPacket { draw: LitDraw {} }
+    let is_group = mode == 9.0 || mode == 10.0 || mode == 11.0 || mode == 12.0
+    let is_full = mode == 13.0 || mode == 14.0 || mode == 15.0 || mode == 16.0
+    let is_masked_spot = has_cutouts && mode == 7.5
+    let is_spot = is_masked_spot || mode == 7.0 || mode == 8.0 || mode == 11.0 || mode == 12.0 || mode == 15.0 || mode == 16.0
+    let has_lamps = mode == 5.0 || mode == 6.0 || is_group || is_full || is_spot
+    out.draw.spot = is_spot
+    if has_cutouts {
+        if (!is_masked_spot && mode != 3.5) || bytes != (if is_masked_spot { 1440u64 } else { 608 }) { return .None }
+        for i in 0..16 {
+            let alpha = f32_at(packet, bytes - 64 + 4 * i)
+            if !std.f32.is_finite(alpha) || alpha < 0.0 || (i < 8 && alpha > 1.0) { return .None }
+        }
+    } else if (mode != 3.0 && mode != 4.0 && !has_lamps) || bytes < 160 { return .None }
+    if has_lamps {
+        let lamps = f32_at(packet, 136)
+        if !(lamps <= (if is_full { 256.0f32 } else { 16.0 })) || !is_whole(lamps) { return .None }
+        let n = lamps.to_u64()
+        let expected = if is_full { 1376u64 } else if is_group { 2944 } else if is_masked_spot { 1440 } else if is_spot { 1376 } else { 592 + 48 * n }
+        if is_full {
+            if !has_full_lights { return .None }
+            if n > 16 {
+                out.extra = 48 * (n - 16)
+                n = 16
+            }
+        }
+        if bytes != expected + out.extra || !are_lights(packet, 1376, out.extra / 48) { return .None }
+        let slot = 0u64
+        if is_spot {
+            let lamp = f32_at(packet, 140)
+            if !has_spot_tile || !is_whole(lamp) || lamp.to_u64() >= n { return .None }
+            slot = lamp.to_u64()
+            let near = f32_at(packet, 1360)
+            let far = f32_at(packet, 1364)
+            let bias = f32_at(packet, 1368)
+            let debug = f32_at(packet, 1372)
+            let outer = f32_at(packet, 592 + 48 * slot + 44)
+            if !(outer >= 0.05 && outer <= 0.9999 && near >= 0.001 && far > near && far <= MAX_LIGHT && bias >= 0.0 && bias < near && (debug == 0.0 || debug == 1.0)) { return .None }
+        }
+        if !are_lights(packet, 592, n) || (is_group && !are_groups(packet, is_spot, slot)) { return .None }
+    }
+    if mode == 4.0 || mode == 6.0 || mode == 8.0 || mode == 10.0 || mode == 12.0 || mode == 14.0 || mode == 16.0 {
+        if !has_lamps && bytes != 592 { return .None }
+        for i in 0..12 {
+            let v = f32_at(packet, 544 + 4 * i)
+            if !(v >= (if i == 2 { -MAX_LIGHT } else { 0.0 }) && v <= (if i >= 7 { 1.0 } else { MAX_LIGHT })) { return .None }
+        }
+        for i in 0..4 { out.draw.sky[i] = f32_at(packet, 576 + 4 * i) }
+        if out.draw.sky[3] != 1.0 { return .None }
+    }
+    if !is_sun(packet) { return .None }
+    let parts = u32_at(packet, 156)
+    if parts == 0 || parts > 8 || (mode == 3.0 && bytes != 160 + 48 * parts.to_u64()) { return .None }
+    out.draw.parts = parts
+    let start = 0u32
+    for i in 0..parts.to_u64() {
+        let .Some(end) = range_end(packet, 160 + 48 * i) else { return .None }
+        if end <= start || end > count { return .None }
+        out.draw.ends[i] = end
+        start = end
+    }
+    if start == count { .Some(out) } else { .None }
+}
+
+/// Two receiver lists. Each has a mask of the material ranges and its own lights.
+priv fn are_groups(packet: [u8], is_spot: bool, slot: u64) -> bool {
+    let parts = u32_at(packet, 156)
+    if parts == 0 || parts > 8 { return false }
+    let used = 0u32
+    for j in 0..2 {
+        let mask = f32_at(packet, 1376 + 8 * j)
+        let lamps = f32_at(packet, 1380 + 8 * j)
+        if !is_whole(mask) || !is_whole(lamps) || mask.to_u32() >= 1u32 << parts || lamps > 16.0 { return false }
+        let bits = mask.to_u32()
+        if (bits == 0 && (j == 0 || lamps != 0.0)) || (used & bits) != 0 { return false }
+        used = used | bits
+        let rows = 1408 + 768 * j
+        if !are_lights(packet, rows, lamps.to_u64()) { return false }
+        if bits != 0 && is_spot {
+            // The shared shadow needs the same lamp in the same slot of each list.
+            let row = rows + 48 * slot
+            let shared = 592 + 48 * slot
+            if slot >= lamps.to_u64() || packet[row..row + 48] != packet[shared..shared + 48] { return false }
+        }
+    }
+    true
+}
+
+priv fn is_sun(packet: [u8]) -> bool {
+    let power = 0.0f32
+    for i in 0..3 {
+        let v = f32_at(packet, 64 + 4 * i)
+        power += v * v
+    }
+    let reach = f32_at(packet, 76)
+    if !(power > 0.0 && std.f32.is_finite(power) && reach > 0.0 && std.f32.is_finite(reach)) { return false }
+    for i in 0..11 { if !(f32_at(packet, 112 + 4 * i) >= 0.0 && f32_at(packet, 112 + 4 * i) <= MAX_LIGHT) { return false } }
+    let exposure = f32_at(packet, 124)
+    exposure != 0.0 && exposure <= 64.0 && f32_at(packet, 128) <= 8.0 && f32_at(packet, 132) <= 8.0
+}
+
+/// Checks one material row, and gives the exclusive end of its indices.
+priv fn range_end(packet: [u8], at: u64) -> Option<u32> {
+    let row = [0.0f32; 12]
+    for j in 0..12 {
+        row[j] = f32_at(packet, at + 4 * j)
+        if !std.f32.is_finite(row[j]) || row[j] < 0.0 || (j != 11 && row[j] > MAX_LIGHT) { return .None }
+    }
+    if row[3] > 1.0 || row[4] > 1.0 || row[5] > 8.0 || row[6] == 0.0 || row[6] > 4096.0 || !is_whole(row[7]) || !is_whole(row[11]) { return .None }
+    let flags = row[7].to_u32()
+    let bands = flags & 15
+    let end = row[11].to_u32()
+    if (flags & 128) != 0 || bands > 8 || bands == 1 || end % 3 != 0 { .None } else { .Some(end) }
+}
+
+/// The `u32` at a byte offset.
+fn u32_at(bytes: [u8], at: u64) -> u32 {
+    bytes[at].to_u32() | (bytes[at + 1].to_u32() << 8) | (bytes[at + 2].to_u32() << 16) | (bytes[at + 3].to_u32() << 24)
+}
+
+/// The `f32` at a byte offset.
+fn f32_at(bytes: [u8], at: u64) -> f32 { f32.from_bits(u32_at(bytes, at)) }

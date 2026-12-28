@@ -40,7 +40,7 @@ to compare the same frame. The 50-actor case has no duplicate poses.
    1,001 for the unshared control. Account for 16 extra upload bytes per
    actor. Empty lists use the ordinary zero-instance path. Out-of-range
    pose IDs, nonfinite translations and insufficient storage are rejected.
-4. Submit through the existing `lit_upload_morph` and `lit_record` on native
+4. Submit through the existing `LitPass.upload` and `LitPass.record` on native
    or `target.submit` on web. Vertex readback returns local poses. Both
    passes apply the placements before projection. The same queue ordering,
    [redraw rules](DENSE.md#contract), resize and close requirements apply.

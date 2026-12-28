@@ -2,7 +2,6 @@ namespace rig_view
 
 /// GPU mode writes only compacted palettes and receiver vertices. CPU mode
 /// supplies the identical transforms to animation.skin_positions.
-@export("rig_batch")
 pub fn batch(bind: [Bind], poses: [Pose], mut vertices: [gfx.LitVertex], mut view: [gfx.LitView],
     mut joints: [gfx.Joint], tick: u32, count: u32, width: u32, height: u32, x: f32,
     shadows: u32, gpu: u32, pan: f32) -> u32 {
@@ -12,7 +11,6 @@ pub fn batch(bind: [Bind], poses: [Pose], mut vertices: [gfx.LitVertex], mut vie
 
 /// The authored shell has 257 rings of 40 vertices. Select every fourth
 /// ring and every other radial sample before uploading. No joint remapping.
-@export("rig_preview")
 pub fn preview(mut bind: [Bind], mut indices: [u32], mut counts: [u32]) -> u32 {
     if counts.len < 3 || counts[0] != 10280 || counts[1] != 61440 || counts[2] != 17 ||
         bind.len < 10280 || indices.len < 61446 { return 0 }
@@ -36,14 +34,12 @@ pub fn preview(mut bind: [Bind], mut indices: [u32], mut counts: [u32]) -> u32 {
 }
 
 /// Sample one authored loop into the application's 120 pose slots.
-@export("rig_textured")
 pub fn textured(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
     mut indices: [u32], mut counts: [u32], duration: f32) -> u32 {
     if duration <= 0.0 || !std.f32.is_finite(duration) { return 0 }
     load_batch(data, node, mut bind, mut poses, mut indices, mut counts, true, duration, false)
 }
 
-@export("rig_smooth")
 pub fn smooth(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
     mut indices: [u32], mut counts: [u32], duration: f32) -> u32 {
     if duration <= 0.0 || !std.f32.is_finite(duration) { return 0 }
@@ -55,7 +51,6 @@ priv fn orbit_point(t: f32, width: f32) -> [f32; 4] {
 }
 
 /// Demonstration path and colors belong to the application.
-@export("rig_lights")
 pub fn lights(view: [gfx.LitView], mut out: [gfx.Lighting], tick: u32, flags: u32) -> u32 {
     if view.len == 0 || out.len == 0 || view[0].joints == 0 { return 0 }
     let t = (tick%120).to_f32()*(2.0*std.f32.PI/120.0)

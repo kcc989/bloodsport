@@ -1,0 +1,17 @@
+// The C and browser functions of main.blood. Native Blood programs leave this file out.
+namespace rig_view
+
+@export("rig_load")
+pub fn export_rig_load(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose], mut indices: [u32], mut counts: [u32]) -> u32 {
+    load(data, node, mut bind, mut poses, mut indices, mut counts)
+}
+
+@export("rig_cooked")
+pub fn export_rig_cooked(manifest: [u8], mesh: [u8], clip: [u8], texture: [u8], material: [u8], mut bind: [Bind], mut poses: [Pose], mut indices: [u32], mut counts: [u32]) -> u32 {
+    cooked(manifest, mesh, clip, texture, material, mut bind, mut poses, mut indices, mut counts)
+}
+
+@export("rig_frame")
+pub fn export_rig_frame(bind: [Bind], poses: [Pose], mut vertices: [gfx.LitVertex], mut view: [gfx.LitView], tick: u32, count: u32, width: u32, height: u32, x: f32, shadows: u32) -> u32 {
+    frame(bind, poses, mut vertices, mut view, tick, count, width, height, x, shadows)
+}

@@ -1,0 +1,154 @@
+namespace gfx
+
+/// Rows that an application can upload to the GPU.
+pub trait Row { fn put(row: Self, mut out: Vec<u8>) }
+
+/// The bytes of `rows`, in the layout of the `@repr(C)` structs.
+pub fn row_bytes<T: Row>(rows: [T]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(rows.len() * std.mem.size_of<T>())
+    for row in rows { row.put(mut out) }
+    out
+}
+
+priv fn put_floats(xs: [f32], mut out: Vec<u8>) { for x in xs { out.push_u32_le(x.to_bits()) } }
+priv fn put_lights(rows: [[f32; 12]], mut out: Vec<u8>) { for row in rows { put_floats(row, mut out) } }
+
+impl Row for Camera {
+    fn put(row: Camera, mut out: Vec<u8>) {
+        put_floats(row.right, mut out)
+        put_floats(row.up, mut out)
+        put_floats(row.forward, mut out)
+        put_floats(row.eye, mut out)
+    }
+}
+
+impl Row for LitVertex {
+    fn put(row: LitVertex, mut out: Vec<u8>) {
+        put_floats(row.position, mut out)
+        out.push_u32_le(row.rgb)
+    }
+}
+
+impl Row for Placement {
+    fn put(row: Placement, mut out: Vec<u8>) {
+        put_floats(row.translation, mut out)
+        out.push_u32_le(row.pose)
+    }
+}
+
+impl Row for Joint {
+    fn put(row: Joint, mut out: Vec<u8>) {
+        put_floats(row.x, mut out)
+        put_floats(row.y, mut out)
+        put_floats(row.z, mut out)
+    }
+}
+
+impl Row for LitView {
+    fn put(row: LitView, mut out: Vec<u8>) {
+        row.camera.put(mut out)
+        put_floats(row.sun, mut out)
+        put_floats(row.focus, mut out)
+        for n in [row.stride, row.instances, row.shadows, row.joints] { out.push_u32_le(n) }
+    }
+}
+
+/// All 64 strips. Upload only the first `160 + 48 * count` bytes.
+impl Row for Lighting {
+    fn put(row: Lighting, mut out: Vec<u8>) {
+        row.view.put(mut out)
+        put_floats(row.directional, mut out)
+        put_floats(row.point, mut out)
+        put_floats(row.radiance, mut out)
+        out.push_u32_le(row.count)
+        for strip in row.strips {
+            put_floats(strip.start, mut out)
+            put_floats(strip.end, mut out)
+            put_floats(strip.color, mut out)
+        }
+    }
+}
+
+/// All eight materials. Upload only the size that [[material_frame]] gives.
+impl Row for MaterialFrame {
+    fn put(row: MaterialFrame, mut out: Vec<u8>) {
+        row.view.put(mut out)
+        put_floats(row.sun, mut out)
+        put_floats(row.shadow, mut out)
+        put_floats(row.ambient, mut out)
+        out.push_u32_le(row.count)
+        put_lights(row.rows, mut out)
+    }
+}
+
+impl Row for CutoutFrame {
+    fn put(row: CutoutFrame, mut out: Vec<u8>) {
+        row.materials.put(mut out)
+        put_floats(row.factors, mut out)
+        put_floats(row.cutoffs, mut out)
+    }
+}
+
+impl Row for FogFrame {
+    fn put(row: FogFrame, mut out: Vec<u8>) {
+        row.materials.put(mut out)
+        put_floats(row.profile, mut out)
+        put_floats(row.scatter, mut out)
+        put_floats(row.clear, mut out)
+    }
+}
+
+/// All 16 lights. Upload only the size that [[local_frame]] gives.
+impl Row for LocalFrame {
+    fn put(row: LocalFrame, mut out: Vec<u8>) {
+        row.base.put(mut out)
+        put_lights(row.lights, mut out)
+    }
+}
+
+impl Row for SpotFrame {
+    fn put(row: SpotFrame, mut out: Vec<u8>) {
+        row.base.put(mut out)
+        put_floats(row.projection, mut out)
+    }
+}
+
+impl Row for SpotCutoutFrame {
+    fn put(row: SpotCutoutFrame, mut out: Vec<u8>) {
+        row.spot.put(mut out)
+        put_floats(row.factors, mut out)
+        put_floats(row.cutoffs, mut out)
+    }
+}
+
+impl Row for ReceiverFrame {
+    fn put(row: ReceiverFrame, mut out: Vec<u8>) {
+        row.base.put(mut out)
+        put_floats(row.groups, mut out)
+        put_lights(row.lights, mut out)
+    }
+}
+
+/// All 256 lights. Upload only the size that the frame function gives.
+impl Row for FullFrame {
+    fn put(row: FullFrame, mut out: Vec<u8>) {
+        row.base.put(mut out)
+        put_lights(row.extra, mut out)
+    }
+}
+
+test "rows have the size of their C structs" {
+    let camera = Camera { right: [1.0, 2.0, 3.0, 4.0], up: [5.0; 4], forward: [6.0; 4], eye: [7.0; 4] }
+    let view = LitView { camera, sun: [8.0; 4], focus: [9.0; 4], stride: 10, instances: 11, shadows: 1, joints: 12 }
+    let bytes = row_bytes([view])
+    assert bytes.len() == std.mem.size_of<LitView>() && bytes[4..8] == [0, 0, 0, 64] && bytes[96] == 10 && bytes[108] == 12
+    let zero = [0.0f32; 4]
+    let materials = MaterialFrame { view, sun: zero, shadow: zero, ambient: [0.0; 3], count: 8, rows: [[0.0; 12]; 8] }
+    let fog = FogFrame { materials, profile: zero, scatter: zero, clear: zero }
+    let spot = SpotFrame { base: LocalFrame { base: fog, lights: [[1.0; 12]; 16] }, projection: zero }
+    let receivers = ReceiverFrame { base: spot, groups: [0.0; 8], lights: [[2.0; 12]; 32] }
+    assert row_bytes([fog]).len() == std.mem.size_of<FogFrame>()
+    assert row_bytes([receivers, receivers]).len() == 2 * std.mem.size_of<ReceiverFrame>()
+    assert row_bytes([SpotCutoutFrame { spot, factors: [1.0; 8], cutoffs: [0.5; 8] }]).len() == std.mem.size_of<SpotCutoutFrame>()
+    assert row_bytes([FullFrame { base: spot, extra: [[3.0; 12]; 240] }]).len() == std.mem.size_of<FullFrame>()
+}

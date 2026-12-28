@@ -1,0 +1,194 @@
+/// Crowds without the instances that nobody can see, compared with the complete crowd.
+namespace rig_view
+
+const SMALL_WIDTH: u32 = 384
+const SMALL_HEIGHT: u32 = 216
+
+/// The rows that the crowd functions write.
+struct Crowd {
+    joints: Vec<gfx.Joint>
+    weights: Vec<f32>
+    spheres: Vec<gfx.Sphere>
+    ids: Vec<u32>
+}
+
+fn Crowd.new(capacity: u64) -> Crowd {
+    Crowd {
+        joints: Vec.filled(41 * capacity, no_joint())
+        weights: Vec.filled(2 * capacity, 0.0)
+        spheres: Vec.filled(capacity, gfx.Sphere { center: [0.0; 3], radius: 0.0 })
+        ids: Vec.filled(capacity, 0)
+    }
+}
+
+/// Uploads the prepared view with the rows of the crowd.
+fn Crowd.upload(q: Crowd, r: Rig, mut pass: gfx_native.LitPass, d: bgpu.Device, vertices: [u8]) -> Option<gfx_native.LitDraw> needs { bgpu.Gpu, std.Log } {
+    let n = r.view[0].instances.to_u64()
+    pass.upload(d, gfx.row_bytes(r.view), vertices, gfx.row_bytes(q.joints[0..41 * n]), q.weights[0..2 * n])
+}
+
+/// The crowd modes use the morphed character, with a shadow map of 512 texels.
+fn Rig.open_crowd(mut r: Rig, d: bgpu.Device, capacity: u32) -> gfx_native.LitPass needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs } fails { Failed } {
+    r.shadow_size = 512
+    r.open_pass(d, SMALL_WIDTH, SMALL_HEIGHT, capacity)?
+}
+
+/// The floor comes from a normal frame. It is the same for all crowds.
+fn Rig.start_crowd(mut r: Rig) fails { Failed } {
+    expect(r.has_morphs && !r.has_frames && r.vertex_count == 3716 && r.joint_count == 41, "the crowd needs RIG_MORPH")?
+    expect(r.prepare(0, 1, width: SMALL_WIDTH, height: SMALL_HEIGHT), "no frame")?
+}
+
+fn Rig.pose_bounds(r: Rig) -> Vec<gfx.Sphere> fails { Failed } {
+    let phases: Vec<gfx.Sphere> = Vec.filled(120, gfx.Sphere { center: [0.0; 3], radius: 0.0 })
+    expect(bounds(r.data, mut phases) != 0, "no bounds")?
+    phases
+}
+
+/// Submits the stages one after the other. The caller can change `draw` for this.
+priv fn draw_stages(mut pass: gfx_native.LitPass, c: gfx_native.Capture, draw: gfx_native.LitDraw) -> u64 needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let e = c.device.create_command_encoder()
+    let is_recorded = pass.deform(mut e, draw) && pass.cast(mut e, draw) && pass.shade(mut e, draw, c.view())
+    let done = finish_at(c, move e)?
+    expect(is_recorded, "the crowd was refused")?
+    done
+}
+
+/// Every vertex from the GPU must be inside the sphere of its instance.
+priv fn check_spheres(r: Rig, q: Crowd, pass: gfx_native.LitPass, c: gfx_native.Capture) needs { bgpu.Gpu, std.Log } fails { Failed } {
+    let stride = r.vertex_count.to_u64()
+    let count = r.view[0].instances.to_u64()
+    let points = read_buffer(c, pass.vertices(), 0, 16 * count * stride)?
+    for i in 0..count {
+        let s = q.spheres[i]
+        for j in 0..stride {
+            let d = 0.0f32
+            for axis in 0..3 {
+                let delta = float_at(points, 16 * (i * stride + j) + 4 * axis) - s.center[axis]
+                d += delta * delta
+            }
+            if d > s.radius * s.radius { fail Failed { what: "vertex $j of instance $i is outside its sphere" } }
+        }
+    }
+}
+
+/// Counts the pixels that lost the shadow of an instance outside the image.
+priv fn expect_lost_shadow(image: [u8], wanted: [u8]) needs { std.sys.Stdio } fails { Failed } {
+    let lost = 0u32
+    for i in 0..image.len / 4 { if image[4 * i].to_i32() - wanted[4 * i].to_i32() > 4 || wanted[4 * i].to_i32() - image[4 * i].to_i32() > 4 { lost += 1 } }
+    say("lost_shadow_pixels $lost")?
+    expect(lost > 10, "the shadow test is too weak")?
+}
+
+fn run_compact(mut r: Rig) needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    r.start_crowd()?
+    let start = std.perf.now_ns()
+    let phases = r.pose_bounds()?
+    say("bounds_ms ${std.text.fmt_f64_fixed((std.perf.now_ns() - start).to_f64() / 1000000.0, 3)}")?
+    let c = open_capture(SMALL_WIDTH, SMALL_HEIGHT)?
+    let done = try {
+        let pass = r.open_crowd(c.device, 1000)?
+        let q = Crowd.new(1000)
+        for (count, nearby) in [(50u32, 50u32), (50, 0), (200, 20), (1000, 50)] {
+            let wanted: Vec<u8> = []
+            for sample in 0..6u32 { for side in 0..(if sample == 0 && count == 200 { 3u32 } else { 2 }) {
+                // 2 ignores the shadows of what is outside the image.
+                let mode = side ^ (sample % 2)
+                let before = std.perf.now_ns()
+                expect(compact(r.poses, r.curves, phases, mut q.spheres, mut q.ids, mut q.joints, mut q.weights, mut r.view, count, nearby, sample * 23, mode) != 0, "no crowd")?
+                let ready = std.perf.now_ns()
+                let n = r.view[0].instances
+                let shadow_only = if mode == 1 && nearby != 0 && nearby < count { 1u32 } else { 0 }
+                expect(n == (if mode == 0 { count } else { nearby + shadow_only }), "the wrong number of instances stayed")?
+                let .Some(draw) = q.upload(r, mut pass, c.device, r.vertex_bytes()) else { fail Failed { what: "the crowd was refused" } }
+                let end = draw_stages(mut pass, c, draw)?
+                if sample != 0 {
+                    say("sample $count $nearby $sample $mode $n ${pass.frame_bytes()} ${ms(ready - before)} ${ms(end - before)}")?
+                    continue
+                }
+                let image = read_image(c)?
+                if mode == 2 { expect_lost_shadow(image, wanted)? }
+                if mode == 1 { expect(image == wanted, "the smaller crowd has another image")? }
+                if mode == 0 {
+                    check_spheres(r, q, pass, c)?
+                    save("compact-$count-$nearby.rgba", image)?
+                    wanted = move image
+                }
+            } }
+        }
+        pass.close(c.device)
+    }
+    c.close()
+    done?
+}
+
+/// Two live poses, and fewer triangles for the distant half.
+fn run_dynamic(mut r: Rig) needs { bgpu.Gpu, std.Log, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    r.start_crowd()?
+    let key = dynamic_open(r.data)
+    expect(key != 0, "the character was refused")?
+    let _ = r.add_coarse()?
+    let c = open_capture(SMALL_WIDTH, SMALL_HEIGHT)?
+    let done = try {
+        let pass = r.open_crowd(c.device, 200)?
+        let q = Crowd.new(200)
+        for (count, nearby) in [(50u32, 50u32), (200, 20)] {
+            let previous = count
+            for sample in 0..8u32 {
+                let wanted: Vec<u8> = []
+                for side in 0..(if count == 200 && sample == 0 { 4u32 } else { 3 }) {
+                    // The timed samples change the order. 3 uses the last visible count, and 2 ignores shadows.
+                    let order = if sample < 3 { side } else { (side + sample) % 3 }
+                    let mode = if order == 2 { 3u32 } else if order == 3 { 2 } else { order }
+                    draw_dynamic(mut r, mut q, mut pass, c, key, count, nearby, sample, mode, mut previous, mut wanted)?
+                }
+            }
+        }
+        pass.close(c.device)
+    }
+    dynamic_close(key)
+    c.close()
+    done?
+}
+
+priv fn draw_dynamic(mut r: Rig, mut q: Crowd, mut pass: gfx_native.LitPass, c: gfx_native.Capture, key: u64, count: u32, nearby: u32, sample: u32, mode: u32, mut previous: u32, mut wanted: Vec<u8>) needs { bgpu.Gpu, std.Log, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    // Both ends and one pose between them give images. Five other poses give times.
+    let blend = [0.0f32, 0.47, 1.0, 0.13, 0.29, 0.56, 0.72, 0.91][sample.to_u64()]
+    let stats = [0u32; 2]
+    let before = std.perf.now_ns()
+    expect(dynamic(key, mut q.spheres, mut q.ids, mut q.joints, mut q.weights, mut r.view, mut stats, count, nearby, blend, mode, previous, if sample == 0 { 1 } else { 0 }) != 0, "no crowd")?
+    let ready = std.perf.now_ns()
+    let n = r.view[0].instances
+    if mode == 3 {
+        expect(stats[1] == (if count == 200 || sample == 0 { 1 } else { 0 }), "the visibility test ran at the wrong time")?
+        previous = n
+    }
+    expect(n != 0 && n <= count && stats[0] != 0 && stats[0] < n, "the wrong number of instances stayed")?
+    let .Some(draw) = q.upload(r, mut pass, c.device, r.vertex_bytes()) else { fail Failed { what: "the crowd was refused" } }
+    draw.fine_indices = r.index_count
+    draw.fine_instances = stats[0]
+    if sample == 0 && mode == 0 {
+        let bad = draw
+        bad.fine_indices += 1
+        let e = c.device.create_command_encoder()
+        let is_taken = pass.cast(mut e, bad)
+        submit(c, move e)
+        expect(!is_taken, "half a triangle was taken")?
+    }
+    let end = draw_stages(mut pass, c, draw)?
+    if sample >= 3 {
+        say("dynamic $count $sample $mode $n ${stats[0]} ${stats[1]} ${pass.frame_bytes()} ${ms(ready - before)} ${ms(end - before)}")?
+        return
+    }
+    let image = read_image(c)?
+    if mode == 0 {
+        check_spheres(r, q, pass, c)?
+        save("dynamic-$count-$sample.rgba", image)?
+        wanted = move image
+    } else if mode == 2 {
+        expect_lost_shadow(image, wanted)?
+    } else {
+        expect(image == wanted, "the smaller crowd has another image")?
+    }
+    say("proof $count $sample $mode $n ${stats[0]}")?
+}

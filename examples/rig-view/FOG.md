@@ -21,7 +21,7 @@ size or toggle shadows while inspecting the result. The demo uses the
 
 ## Application contract
 
-Install `--package gfx --gfx-adapter lit` with hosts. After a successful
+Install `--package gfx --gfx-adapter lit --gfx-adapter native` with hosts. After a successful
 `gfx.material_frame`, supply its one-element array and a caller-owned
 one-element `gfx.FogFrame` array. For example, [finish.blood](finish.blood)
 uses the following profile.
@@ -35,7 +35,7 @@ let bytes=gfx.fog_frame(mut out,frame,air)
 ```
 
 A zero result leaves the destination unchanged. On success submit the
-592 bytes as the material constants in `lit_upload_morph` or
+592 bytes as the material constants in `LitPass.upload` or
 `target.submit`. All eight material slots precede the 48-byte fog row.
 Unused rows are zeroed. The six-range demo writes 144 additional bytes
 per full update. The adapter retains the clear color for camera-only
