@@ -529,3 +529,7 @@ velocities within each build. Reprojection changed velocity by less than
 1e-5 m/s. Maximum measured inward speed was below 4e-8 m/s. Native Linux
 and Chromium matched on the recorded fields in this run. These checks
 measure repeated evaluation at one pose, not long-term solver stability.
+
+[Long-running contact replay](../../../examples/physics/character/ENDURANCE.md)
+feeds both responses back into a translating rigid-body wedge. It also
+measures drift on a rotating deck and fast crossings of a moving wall.

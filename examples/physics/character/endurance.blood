@@ -1,0 +1,153 @@
+namespace motion_demo
+
+priv fn interval(i:u64,variable:u32) -> f32 {
+    if variable==0 { return 1.0/60.0 }
+    let times = [1.0f32/120.0,1.0/40.0,1.0/100.0,7.0/300.0]
+    times[i%4]
+}
+
+priv fn yaw(a:f32) -> physics.Rotation {
+    physics.Rotation { x:0.0,y:std.f32.sin(a*0.5),z:0.0,w:std.f32.cos(a*0.5) }
+}
+
+priv fn kinetic(v:physics.Vector) -> f32 { (v.x*v.x+v.y*v.y+v.z*v.z)*0.5 }
+
+// Common row: center xyz, velocity xyz, translational energy per kg.
+// The last five values depend on the experiment.
+priv fn observe(w:physics.World,body:physics.Body,k:u64,mut out:[f32]) -> physics.Vector needs { physics.Solver } fails { std.NotFound } {
+    let p = w.position(body).get()?
+    let v = w.velocity(body).get()?
+    write_velocity(mut out,k,p)
+    write_velocity(mut out,k+3,v)
+    out[k+6]=kinetic(v)
+    p
+}
+
+priv fn rotating(w:physics.World,matched:bool,variable:u32,steps:u32,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let deck = w.add(physics.Description { motion:.PositionKinematic,position:physics.Vector { y:-0.2 },
+        shape:.Box { half:physics.Vector { x:3.0,y:0.2,z:3.0 } } }).get()?
+    let load = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { x:1.0,y:0.2 },
+        shape:.Box { half:physics.Vector { x:0.2,y:0.2,z:0.2 } } }).get()?
+    if matched && (!w.set_velocity(load,physics.Vector { x:0.35,z:-0.45 }) || !w.set_angular_velocity(load,physics.Vector { y:0.45 })) { return false }
+    let a = w.collider_at(deck,0).get()?
+    let b = w.collider_at(load,0).get()?
+    let time = 0.0f32
+    for i in 0u64..2048u64 {
+        let dt = interval(i,variable)
+        time+=dt
+        let x = 0.35*std.f32.sin(time)
+        let angle = 0.45*time
+        if !w.set_target(deck,physics.Vector { x,y:-0.2 },yaw(angle)) || !w.step(dt,steps) { return false }
+        let k = 12*i
+        let p = observe(w,load,k,mut out)?
+        let rows = w.contact_motion(a,b).get()?
+        out[k+7]=rows.len().to_f32()
+        let low = 0.0f32
+        let slip = 0.0f32
+        for j in 0u64..rows.len() {
+            if rows[j].contact.separation<low { low=rows[j].contact.separation }
+            let speed = std.f32.sqrt(2.0*kinetic(rows[j].slip))
+            if speed>slip { slip=speed }
+        }
+        out[k+8]=low
+        out[k+9]=slip
+        out[k+10]=p.x-x-std.f32.cos(angle)
+        out[k+11]=p.z+std.f32.sin(angle)
+    }
+    true
+}
+
+// A ball under diagonal acceleration sits in a translating wedge.
+// Evaluate both responses on post-step evidence. Scene 1 leaves
+// dynamics alone. Scenes 7 and 8 feed the respective proposal into
+// the following tick as an explicit caller velocity command.
+priv fn wedge(w:physics.World,scene:u32,variable:u32,steps:u32,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let wall = physics.Shape.Box { half:physics.Vector { x:0.1,y:2.0,z:4.0 } }
+    let left = w.add(physics.Description { motion:.PositionKinematic,position:physics.Vector { x:-0.35 },shape:wall.clone() }).get()?
+    let right = w.add(physics.Description { motion:.PositionKinematic,shape:wall }).get()?
+    let q = physics.Rotation { x:0.0,y:-0.894427,z:0.0,w:0.4472135 }
+    if !w.set_state(right,physics.BodyState { position:physics.Vector { x:0.21,z:-0.28 },rotation:q.clone(),
+        linear:physics.Vector {},angular:physics.Vector {} }) { return false }
+    let body = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.25 } }).get()?
+    let a = w.collider_at(left,0).get()?
+    let b = w.collider_at(right,0).get()?
+    let c = w.collider_at(body,0).get()?
+    let time = 0.0f32
+    for i in 0u64..2048u64 {
+        let dt = interval(i,variable)
+        time+=dt
+        let x = 0.4*std.f32.sin(time)
+        if !w.set_target(left,physics.Vector { x:x-0.35 },yaw(0.0))
+            || !w.set_target(right,physics.Vector { x:x+0.21,z:-0.28 },q.clone()) || !w.step(dt,steps) { return false }
+        let k = 12*i
+        let p = observe(w,body,k,mut out)?
+        let l = w.contact_motion(a,c).get()?
+        let r = w.contact_motion(b,c).get()?
+        out[k+7]=0.0
+        out[k+8]=p.x-x
+        out[k+9]=0.8*p.z-0.6*(p.x-x)
+        out[k+10]=0.0
+        out[k+11]=0.0
+        if l.len()==0 || r.len()==0 { continue }
+        out[k+7]=1.0
+        let u = character.VelocityPlane { normal:l[0].contact.normal.clone(),surface:l[0].first_velocity.clone() }
+        let v = character.VelocityPlane { normal:r[0].contact.normal.clone(),surface:r[0].first_velocity.clone() }
+        let incident = physics.Vector { x:out[k+3]-4.0*dt,y:out[k+4],z:out[k+5]-8.0*dt }
+        let one = clip_once(clip_once(incident,u)?,v)?
+        let n = u.normal
+        out[k+10]=(u.surface.x-one.x)*n.x+(u.surface.y-one.y)*n.y+(u.surface.z-one.z)*n.z
+        let joint = character.project_velocity(incident,[u,v]).get()?
+        out[k+11]=joint.max_inward
+        if scene==7 && !w.set_velocity(body,one) { return false }
+        if scene==8 && !w.set_velocity(body,joint.velocity) { return false }
+    }
+    true
+}
+
+priv fn crossing(w:physics.World,variable:u32,steps:u32,scene:u32,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let wall = w.add(physics.Description { motion:.PositionKinematic,
+        shape:.Box { half:physics.Vector { x:0.01,y:2.0,z:2.0 } } }).get()?
+    let ball = w.add(physics.Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
+    if !w.set_ccd(ball,scene>=3) { return false }
+    let a = w.collider_at(wall,0).get()?
+    let b = w.collider_at(ball,0).get()?
+    let time = 0.0f32
+    for i in 0u64..2048u64 {
+        let dt = interval(i+i/8,variable)
+        if i%8==0 && !w.set_state(ball,physics.BodyState {
+            position:physics.Vector { x:-1.0 },rotation:yaw(0.0),
+            linear:physics.Vector { x:200.0 },angular:physics.Vector {} }) { return false }
+        time+=dt
+        let x = 0.2*std.f32.sin(time*2.0)
+        let count = if scene==6 { physics.travel_substeps(dt,w.velocity(ball).get()?.x.abs()+1.0,0.02).get()? } else { steps }
+        if !w.set_target(wall,physics.Vector { x },yaw(0.0)) || !w.step(dt,count) { return false }
+        let k = 12*i
+        let p = observe(w,ball,k,mut out)?
+        let hits = w.contact_motion(a,b).get()?
+        out[k+7]=hits.len().to_f32()
+        out[k+8]=x-p.x-0.11
+        out[k+9]=if hits.len()>0 { hits[0].contact.separation } else { 0.0 }
+        out[k+10]=w.position(wall).get()?.x-x
+        out[k+11]=w.events().len().to_f32()
+    }
+    true
+}
+
+@export("endurance")
+pub fn endurance(scene:u32,variable:u32,steps:u32,mut out:[f32]) -> u32 {
+    if scene>8 || variable>1 || (scene==6 && steps!=1) || (steps!=1 && steps!=4) || out.len()!=24576 { return 0 }
+    let g = if scene==0 || scene==5 { physics.Vector { y:-9.81 } } else if scene==1 || scene>=7 { physics.Vector { x:-4.0,z:-8.0 } } else { physics.Vector {} }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(g).get()?
+            let ok = try {
+                if (scene==4 || scene==6) && !w.configure(physics.SolverSettings { max_ccd_substeps:4 }) { false }
+                else if scene==0 || scene==5 { rotating(w,scene==5,variable,steps,mut out)? }
+                else if scene==1 || scene>=7 { wedge(w,scene,variable,steps,mut out)? }
+                else { crossing(w,variable,steps,scene,mut out)? }
+            } catch { _ => false }
+            if !w.close() || !ok { return 0 }
+            1u32
+        } catch { _ => 0u32 }
+    }
+}
