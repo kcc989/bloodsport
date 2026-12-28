@@ -25,6 +25,10 @@ pub struct Path {
 @derive(Eq, Copy)
 pub enum CastStatus { Converged, InitialOverlap, OutOfIterations, Failed }
 
+priv fn cast_status(status:u32) -> CastStatus {
+    if status==0 { .Converged } else if status==1 { .InitialOverlap } else if status==2 { .OutOfIterations } else { .Failed }
+}
+
 pub struct Impact {
     pub collider: Collider
     pub fraction: f32
@@ -73,7 +77,7 @@ pub fn World.cast_hull(w: World, hull: Hull, path: Path, filter: Filter) -> Opti
         let xy = Solver.detail(w.id, i, 5)
         let zs = Solver.detail(w.id, i, 6)
         let status = (zs >> 32u64).to_u32()
-        let code: CastStatus = if status == 0 { .Converged } else if status == 1 { .InitialOverlap } else if status == 2 { .OutOfIterations } else { .Failed }
+        let code = cast_status(status)
         results.push(Impact {
             collider: hit.collider, fraction: hit.distance, point: hit.point, normal: hit.normal, status: code
             moving: Vector { x: bottom(xy), y: top(xy), z: bottom(zs) }

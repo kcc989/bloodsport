@@ -12,6 +12,10 @@ priv fn exercise(w:physics.World) -> bool needs { physics.Solver } fails { std.N
     let q = physics.QueryShape.Ball { radius:0.125 }
     let p = physics.Vector {}
     let f = physics.Filter {}
+    let inside = w.sweep(p,q,v,f).get()?
+    if inside.len()!=4 || inside[0].status!=.InitialOverlap { return false }
+    let enter = w.sweep(physics.Vector { x:-2.0 },q,v,f).get()?
+    if enter.len()!=4 || enter[0].status!=.Converged { return false }
     let initial = sensing.scan_moving(mut gate,0,q,p,v,targets,f,4u32,identify)?
     if initial.len()!=1 || initial[0].crossing.target_index!=0 { return false }
     let overflow = try {

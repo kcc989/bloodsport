@@ -39,6 +39,8 @@ priv fn sample_field(w:physics.World, indexed:u32,divisor:u32,mut out:[f32]) -> 
         physics.Vector {},physics.Vector { x:8.0 },targets,physics.Filter {},divisor,identify)?
     if contacts.len()*4>out.len() { return -1 }
     for i in 0u64..contacts.len() {
+        let status:physics.CastStatus = if contacts[i].crossing.overlap_only { .InitialOverlap } else { .Converged }
+        if contacts[i].crossing.hit.status!=status { return -1 }
         if contacts[i].crossing.overlap_only!=(contacts[i].crossing.fraction==0.0) { return -1 }
         out[i*4]=contacts[i].crossing.target_index.to_f32()
         out[i*4+1]=contacts[i].crossing.fraction
