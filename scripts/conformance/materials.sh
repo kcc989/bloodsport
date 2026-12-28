@@ -31,7 +31,7 @@ if [[ ${2:-} == --mask ]]; then
     fixture=mask
     cache=mask
     capture=cutout.png
-    symbols='"mask_plan"'
+    symbols='"mask_*"'
     files=(material.blood mask.js)
 else
     fixture=paint
