@@ -62,7 +62,8 @@ if [[ ${1:-} == --compact ]]; then
   cp "$out"/compact-* "$root/$out/"
   exit
 fi
-RIG_LOW=1 RIG_MORPH=1 "$demo/native.sh"
+mkdir -p "$out/$mode-gpu-512"
+RIG_LOW=1 RIG_MORPH=1 "$demo/native.sh" | tee "$out/$mode-gpu-512/native.txt"
 python3 "$demo/check_web.py" "--$mode" --low --compare
 mkdir -p "$root/$out"
 cp -R "$out/$mode-gpu-512" "$root/$out/"

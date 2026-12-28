@@ -112,7 +112,7 @@ try:
     left = capture("left")
     changed(right, left, 10000)
     if os.environ.get("RIG_PAINT") == "1":
-        for letter in "nmgebq":
+        for letter in "nmgebqfh":
             key(ord(letter))
             changed(left,capture("finish-"+letter),4000,4)
             key(ord(letter))

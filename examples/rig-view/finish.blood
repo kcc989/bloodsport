@@ -25,3 +25,13 @@ pub fn finish(view:[gfx.LitView],mut out:[gfx.MaterialFrame],flags:u32) -> u32 {
         gfx.MaterialRange {indices:1428,material:leather},gfx.MaterialRange {indices:1428,material:leather}
     ])
 }
+
+@export("rig_fog")
+pub fn fog(frame:[gfx.MaterialFrame],mut out:[gfx.FogFrame],flags:u32) -> u32 {
+    let air=if flags&128!=0 {
+        gfx.HeightFog {density:8.0,color:[0.32,0.115,0.035],max_opacity:0.4}
+    } else {
+        gfx.HeightFog {density:0.48,falloff:1.3,base_y:0.1,start:1.2,color:[0.028,0.085,0.19]}
+    }
+    gfx.fog_frame(mut out,frame,air)
+}

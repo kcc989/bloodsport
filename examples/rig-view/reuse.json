@@ -4,6 +4,7 @@
   "license": "MIT",
   "notices": ["vendor/bloodshot/LICENSE","vendor/bloodshot/THIRD-PARTY-NOTICES.md"],
   "components": {
+    "src/linux/trace/gpu/air.wgsl.inc": "analyticFog adapted to one camera segment and constant linear in-scattering in lit.wgsl. SHA256 3502729de1d216c083411adb12287223d54e2d933949da4e488bd0ed8a90279a",
     "src/linux/trace/gpu/closure.wgsl.inc": "Smith masking and isotropic GGX specialization in lit.wgsl. SHA256 d8e3e336397f204d05507856ac17434222158c7038ab923ee681d388adafe17f",
     "src/shading/stamps/shader_registry.blood": "bm_to_srgb adapted via packages/gfx/shadow.wgsl. SHA256 326e933025c9c51e3f56636d392d5232423056906ff5cbeb22924df4e9434b34",
     "src/host/io/asset_cache.blood": "assets.load_manifest_skin and load_texture through the verified BMAS adapters, see examples/assets/COOKING.md and packages/assets/TEXTURES.md",
@@ -135,6 +136,12 @@
     "p50": [48.812441,142.852609,354.156239],
     "p95": [112.284777,374.122967,755.403488],
     "p99": [161.080513,582.848944,1230.92404]
+  },
+  "fog": {
+    "source": "Bloodshot analyticFog above on the same CC0 material fixture.",
+    "method": "Validate against midpoint integration and a capped opacity emission reference, then compare native and browser captures.",
+    "benchmark": "evidence/fog.json",
+    "scope": "Software Vulkan only. See FOG.md for timing boundaries and limitations."
   },
   "materials": {
     "source": "CC0 KayKit Knight above. Original base color and six mesh ranges, four example finishes, generated linear normal and metallic-roughness maps and sRGB emission in knight.py --paint.",

@@ -1,5 +1,7 @@
 # Survey crew
 
+See [height fog](FOG.md) for optional linear in-scattering on opaque materials.
+
 See [camera detail](PIXELS.md) for projected size, hysteresis and full-resolution shadows.
 
 See [shared local poses](MOVING.md) for animated crowds with repeated deformation inputs.

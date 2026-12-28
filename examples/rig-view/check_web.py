@@ -45,6 +45,25 @@ with sync_playwright() as playwright:
         page.route("**/*.rgba",lambda route:route.abort())
     if mesh=="paint":
         page.add_init_script("""{
+          window.airTrace=[];
+          const write=GPUQueue.prototype.writeBuffer, submit=GPUQueue.prototype.submit;
+          let start=0,packet=0;
+          GPUQueue.prototype.writeBuffer=function(...args){
+            if (args[2].byteLength===448 || args[2].byteLength===592) {
+              start=performance.now();
+              packet=args[2].byteLength;
+            }
+            return write.apply(this,args);
+          };
+          GPUQueue.prototype.submit=function(...args){
+            const result=submit.apply(this,args);
+            if (packet) {
+              const size=packet,before=start;
+              packet=0;
+              this.onSubmittedWorkDone().then(()=>airTrace.push([size,performance.now()-before]));
+            }
+            return result;
+          };
           window.stats={devices:0,closed:0,buffers:0,textures:0};
           for(const [type,method,key,step] of [
             [GPUAdapter,"requestDevice","devices",1],[GPUDevice,"destroy","closed",1],
@@ -131,10 +150,48 @@ with sync_playwright() as playwright:
             page.keyboard.press(key)
         page.wait_for_timeout(500)
         page.screenshot(path=out/"restored.png")
+        def toggle(key,size):
+            page.evaluate("airTrace.length=0")
+            page.keyboard.press(key)
+            page.wait_for_function("size=>airTrace.some(t=>t[0]===size)",arg=size)
+            page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))")
+            return page.evaluate("size=>airTrace.find(t=>t[0]===size)[1]",size)
+        plain="header,footer,nav{visibility:hidden}"
+        def capture_air(label,count,step):
+            page.screenshot(path=out/f"{label}.png",style=plain)
+            if "--compare" in sys.argv:
+                native=Image.frombytes("RGBA",(960,540),(out/f"rig-{count}-{step}.rgba").read_bytes())
+                native.save(out/f"native-{label}.png")
+                expected=native.convert("RGB")
+                actual=Image.open(out/f"{label}.png").convert("RGB")
+                difference=ImageChops.difference(expected,actual)
+                assert max(hi for _,hi in difference.getextrema())<=1,(label,difference.getextrema())
+        toggle("f",592)
+        page.screenshot(path=out/"mist-ui.png")
+        capture_air("mist",1,10)
+        toggle("q",592)
+        capture_air("column",1,13)
+        toggle("q",592)
+        toggle("h",592)
+        capture_air("haze",1,11)
+        toggle("q",592)
+        capture_air("scatter",1,12)
+        toggle("q",592)
+        toggle("h",448)
+        # Compare alternating updates at the identical paused pose.
+        timings=[]
+        for i in range(9):
+            pair=[toggle("f",592),toggle("f",448)]
+            if i: timings.append(pair)
+        (out/"fog-web.json").write_text(json.dumps(timings))
     for n in (1, 10, 50):
         page.get_by_role("button", name=str(n), exact=True).click()
         page.wait_for_timeout(550)
         page.screenshot(path=out / f"{n}.png")
+        if mesh=="paint" and n>1:
+            toggle("f",592)
+            capture_air("mist-"+str(n),n,4)
+            toggle("f",448)
     print(page.locator("footer").inner_text())
     def image(name):
         return Image.open(out / f"{name}.png").convert("RGB").crop((0, 80, 960, 475))
@@ -148,6 +205,38 @@ with sync_playwright() as playwright:
             assert sum(delta.convert("L").histogram()[16:]) > 500, key
     if mesh=="paint":
         assert image("restored").tobytes()==image("left").tobytes()
+        # Isolate the saturated opacity branch on a known emission texel.
+        def scattered(v,light):
+            linear=((v/255+0.055)/1.055)**2.4
+            x=0.6*linear+0.4*light
+            return round(255*(1.055*(x/(1+x))**(1/2.4)-0.055))
+        rgb=tuple(map(scattered,(128,64,32),(0.32,0.115,0.035)))
+        colors=image("scatter").crop((424,30,524,195)).getcolors(16500)
+        verified=sum(n for n,c in colors if max(abs(x-y) for x,y in zip(c,rgb))<=1)
+        print("fog radiance",rgb,verified)
+        assert verified>14000
+        # Independent midpoint integration along rays to the unlit floor.
+        # The camera basis and y=0 floor are from main.blood, one actor.
+        import math
+        column=Image.open(out/"column.png").convert("RGB")
+        norm=math.hypot(1.35,4.5)
+        peak=0
+        for py in range(240,470,10):
+            b=(270-py-.5)/(270*2.45)
+            for px in (180,760):
+                a=(px+.5-480)/(270*2.45)
+                distance=2.5*math.sqrt(1+a*a+b*b)*norm/(1.35-4.5*b)
+                ds=(distance-1.2)/1024
+                tau=sum(.48*math.exp(-1.3*(2.5*(1-(1.2+(k+.5)*ds)/distance)-.1))*ds
+                        for k in range(1024))
+                expected=[]
+                for v in (.028,.085,.19):
+                    x=v*(1-math.exp(-tau))
+                    expected.append(round(255*(1.055*(x/(1+x))**(1/2.4)-.055)))
+                peak=max(peak,max(abs(v-e) for v,e in zip(column.getpixel((px,py)),expected)))
+        print("fog column peak",peak)
+        assert peak<=1
+        assert image("mist").tobytes()!=image("haze").tobytes()
         for k,key in enumerate("nmgebq"):
             sample=image(f"override-{key}")
             delta=ImageChops.difference(sample,image("left"))
@@ -198,6 +287,9 @@ with sync_playwright() as playwright:
         (out / "web.json").write_text(json.dumps(result))
     assert "Move to orbit" in page.locator("footer").inner_text()
     if mesh=="paint":
+        page.mouse.click(480,270)
+        page.mouse.move(720,300)
+        toggle("f",592)
         old=page.evaluate("stats")
         page.set_viewport_size({"width":640,"height":400})
         page.wait_for_function("document.querySelector('canvas').width===640")
@@ -210,6 +302,9 @@ with sync_playwright() as playwright:
         page.wait_for_timeout(550)
         page.screenshot(path=out/"rebuilt.png")
         assert image("rebuilt").tobytes()==image("left").tobytes()
+        toggle("f",592)
+        page.screenshot(path=out/"mist-rebuilt.png",style=plain)
+        assert image("mist-rebuilt").tobytes()==image("mist").tobytes()
         now=page.evaluate("stats")
         assert old["textures"]==6
         assert old["buffers"]==now["buffers"] and old["textures"]==now["textures"],(old,now)
@@ -243,6 +338,13 @@ with sync_playwright() as playwright:
           await reject(()=>open({emissive:{...normal,width:2}}),"emissive");
           const fallback=await open({});
           if (fallback.initialBytes!==364) throw Error("Missing fallback bytes "+fallback.initialBytes);
+          const packet=new Uint8Array(592);
+          const view=new DataView(packet.buffer);
+          view.setFloat32(92,4,true);
+          view.setFloat32(588,1,true);
+          view.setFloat32(572,1.1,true);
+          await reject(()=>fallback.submit(8,8,packet,new Uint8Array()),"Invalid fog profile");
+          await reject(()=>fallback.submit(8,8,packet.subarray(0,448),new Uint8Array()),"Invalid fog size");
           fallback.close();
           try {
             await litTarget(document.createElement("canvas"),device,"@vertex fn broken() {\nlet x = ; }",
