@@ -26,8 +26,7 @@ the corresponding dependencies as in [package.blood](package.blood).
 - `animation.reach` solves two links with caller-selected bend, softness
   and stretch. `bloodshot.rotation_keys` converts frame-major orthonormal
   3D matrices to continuous xyzw quaternion keys for export. This is a
-  skin encoder primitive. Runtime vertex skinning, palettes and 3D clip
-  playback remain open.
+  skin encoder primitive. The runtime path is described below.
 - `assets.load_glb` accepts application-owned bytes and a zero-based mesh and
   primitive index. It returns an owned local triangle mesh with positions,
   normals, bottom-left UVs and indices. Only the requested dense TRIANGLES
@@ -93,3 +92,47 @@ The source verifier additionally checks complete, unchanged
 `src/character/rig/puppet.blood` and `puppet_graph.blood` from the same MIT
 snapshot, including all nine tests. They implement the bind-time geodesic
 neighborhoods and sparse similarity fit. This technique is specific to 2D.
+
+## Sample a 3D GLB skin
+
+The root workspace also runs this proof with `blood run demo.main`.
+[skin3d.blood](skin3d.blood) builds an original GLB in memory. The parent
+translates along Z and the child rotates around a hinge at X = 1. At one
+second, the hinged vertex reaches (1, 1, 1) and the half-weighted vertex
+reaches (0.5, 0.5, 1). The test verifies both against caller-owned buffers
+and checks that sampling and skinning allocate nothing.
+
+1. Call `assets.load_skin(bytes, node, primitive, clip)` once. Indices are
+   zero-based. Pass `.None` for a bind-only load or `.Some(index)` for a clip.
+   Keep the returned asset read-only. Share it among instances.
+2. Supply one transform per node and one per joint to `animation.sample_skin`
+   with time in seconds. LINEAR tracks clamp at their endpoints. Rotation
+   uses shortest-arc quaternion interpolation. The world-space palette is
+   joint world transform composed with inverse bind, in skin.joints order.
+3. Call `animation.skin_positions` with the original positions, influences,
+   palette and separate output positions. Each row blends up to four transformed
+   positions. No extra mesh-node transform is needed. Discard outputs on error.
+
+The importer requires parent-before-child node order, one embedded GLB buffer,
+dense triangles and tightly packed uint8/uint16 JOINTS_0 and float32 WEIGHTS_0.
+It accepts optional float32 MAT4 inverse binds and a selected LINEAR translation
+or rotation clip with increasing nonnegative float32 times. Matrix nodes cannot
+be animated. Rotation targets cannot have an explicit scale. Additional weight
+sets, required extensions, sparse streams and other channel kinds are unsupported.
+No morph targets, normal or tangent deformation, material processing or GPU
+skinning. Use trusted, size-limited data. This reader is not a full validator.
+
+At the source pin above, `geometry/io/gltf3d.blood` rejects skinned nodes in
+`glb_local` and `character/mesh/skin.blood` writes GLB for specific rigs.
+The adapter reads missing metadata alongside the upstream GLB document,
+uses upstream local transforms after separating the skin reference, and
+reuses upstream mesh and float decoding. The verifier also covers
+`geometry/mesh/transform3d.blood`, `scene/camera/viewfinder.blood` (dot product)
+and `sim/rigid/math.blood` (quaternion interpolation). Hierarchy traversal,
+palette assembly and the weighted sum are SDK glue.
+
+The isolated native build on the CPU above averaged 152 / 1,493 / 7,469 ns
+per frame for 1 / 10 / 50 instances over 10,000 frames. Each has three
+nodes, two joints, two tracks and only three vertices. Measurement includes
+track sampling, palette evaluation, position skinning and checksum. It excludes
+loading, rendering and upload. Larger meshes need separate measurements.

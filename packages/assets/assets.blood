@@ -7,3 +7,9 @@ pub struct Primitive { pub mesh: u64 = 0, pub part: u64 = 0 }
 pub fn load_glb(bytes: [u8], key: Primitive) -> bloodshot.Mesh3D fails { bloodshot.Error } {
     bloodshot.read_primitive(bytes, key.mesh, key.part)?
 }
+
+/// Read one skinned mesh node, primitive and optional LINEAR animation from GLB.
+pub fn load_skin(bytes: [u8], node: u64, part: u64, clip: Option<u64>)
+    -> bloodshot.SkinAsset fails { bloodshot.Error } {
+    bloodshot.read_skin(bytes, node, part, clip)?
+}

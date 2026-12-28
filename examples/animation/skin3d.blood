@@ -1,0 +1,131 @@
+namespace demo
+
+/// A hinge at x=1 turns 180 degrees around Z as its parent moves along Z.
+/// Vertices follow the parent, the hinge and an equal blend respectively.
+priv fn hinge() -> Vec<u8> {
+    let json = std.bytes.Bytes.new()
+    json.push_str("{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":288}],")
+    json.push_str("\"nodes\":[{\"children\":[1]},{\"translation\":[1,0,0]},{\"mesh\":0,\"skin\":0}],")
+    json.push_str("\"skins\":[{\"joints\":[0,1],\"inverseBindMatrices\":3}],")
+    json.push_str("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"JOINTS_0\":1,\"WEIGHTS_0\":2}}]}],")
+    json.push_str("\"animations\":[{\"samplers\":[{\"input\":4,\"output\":5},{\"input\":4,\"output\":6}],")
+    json.push_str("\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}},")
+    json.push_str("{\"sampler\":1,\"target\":{\"node\":1,\"path\":\"rotation\"}}]}],")
+    json.push_str("\"bufferViews\":[")
+    let offsets = [0u64,36,48,96,224,232,256,288]
+    for i in 0..7 {
+        let at = offsets[i]
+        let size = offsets[i+1]-at
+        if i > 0 { json.push_str(",") }
+        json.push_str("{\"buffer\":0,\"byteOffset\":$at,\"byteLength\":$size}")
+    }
+    json.push_str("],\"accessors\":[")
+    json.push_str("{\"bufferView\":0,\"componentType\":5126,\"type\":\"VEC3\",\"count\":3,\"min\":[0,0,0],\"max\":[2,1,0]},")
+    json.push_str("{\"bufferView\":1,\"componentType\":5121,\"type\":\"VEC4\",\"count\":3},")
+    json.push_str("{\"bufferView\":2,\"componentType\":5126,\"type\":\"VEC4\",\"count\":3},")
+    json.push_str("{\"bufferView\":3,\"componentType\":5126,\"type\":\"MAT4\",\"count\":2},")
+    json.push_str("{\"bufferView\":4,\"componentType\":5126,\"type\":\"SCALAR\",\"count\":2,\"min\":[0],\"max\":[2]},")
+    json.push_str("{\"bufferView\":5,\"componentType\":5126,\"type\":\"VEC3\",\"count\":2},")
+    json.push_str("{\"bufferView\":6,\"componentType\":5126,\"type\":\"VEC4\",\"count\":2}]}")
+    while json.len()%4 != 0 { json.push_byte(32u8) }
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("glTF")
+    bytes.push_u32_le(2u32)
+    bytes.push_u32_le((json.len()+316).to_u32())
+    bytes.push_u32_le(json.len().to_u32())
+    bytes.push_str("JSON")
+    bytes.push_bytes(json.view_of())
+    bytes.push_u32_le(288u32)
+    bytes.push_u32_le(0x004e4942u32)
+    let positions = [0.0f32,0.0,0.0, 2.0,0.0,0.0, 1.0,1.0,0.0]
+    for x in positions { bytes.push_u32_le(x.to_bits()) }
+    for i in 0..3 { bytes.push_u32_le(256u32) }
+    let weights = [1.0f32,0.0,0.0,0.0, 0.0,1.0,0.0,0.0, 0.5,0.5,0.0,0.0]
+    for w in weights { bytes.push_u32_le(w.to_bits()) }
+    for i in 0..32 {
+        let x = if i == 28 { -1.0f32 } else if i%16%5 == 0 { 1.0f32 } else { 0.0f32 }
+        bytes.push_u32_le(x.to_bits())
+    }
+    let keys = [0.0f32,2.0, 0.0,0.0,0.0, 0.0,0.0,2.0, 0.0,0.0,0.0,1.0, 0.0,0.0,1.0,0.0]
+    for x in keys { bytes.push_u32_le(x.to_bits()) }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv fn check_hinge() fails { bloodshot.Error, animation.SkinError } {
+    let data = hinge()
+    let asset = assets.load_skin(data.view_of(), 2, 0, .Some(0))?
+    let world = [bloodshot.Transform3D {}; 3]
+    let palette = [bloodshot.Transform3D {}; 2]
+    let out = [bloodshot.v3(0.0,0.0,0.0); 6]
+    let before = std.perf.heap_allocs()
+    for i in 0..2 {
+        animation.sample_skin(asset, i.to_f32(), mut world, mut palette)?
+        animation.skin_positions(asset.mesh.positions.view_of(), asset.influences.view_of(),
+            palette, mut out[3*i..3*i+3])?
+    }
+    assert std.perf.heap_allocs() == before
+    assert out[1].x == 2.0 && out[2].y == 1.0
+    assert out[4].sub(bloodshot.v3(1.0,1.0,1.0)).length() < 0.00001
+    assert out[5].sub(bloodshot.v3(0.5,0.5,1.0)).length() < 0.00001
+}
+
+test "GLB joint hierarchy, inverse bind, translation, slerp and mixed weights" {
+    check_hinge()?
+}
+
+test "invalid joint IDs, weights, times and quaternions fail on load" {
+    for offset in [36u64,51u64,231u64,271u64] {
+        let bytes = hinge()
+        bytes[bytes.len()-288+offset] = if offset == 36 { 4u8 } else { 0u8 }
+        let rejected = try { let _ = assets.load_skin(bytes.view_of(), 2, 0, .Some(0))?; false }
+            catch { bloodshot.Error { .. } => true }
+        assert rejected
+    }
+}
+
+priv fn measure_skin(count: u64) needs { std.sys.Clock, std.sys.Stdio }
+    fails { bloodshot.Error, animation.SkinError, std.sys.IoError } {
+    let bytes = hinge()
+    let asset = assets.load_skin(bytes.view_of(), 2, 0, .Some(0))?
+    let world = [bloodshot.Transform3D {}; 150]
+    let palette = [bloodshot.Transform3D {}; 100]
+    let out = [bloodshot.v3(0.0,0.0,0.0); 150]
+    let start = std.sys.Clock.now()
+    let sum = 0.0f64
+    for frame in 0u64..10000u64 {
+        for i in 0..count {
+            let t = ((frame+i)%120).to_f32()/60.0
+            animation.sample_skin(asset, t, mut world[3*i..3*i+3], mut palette[2*i..2*i+2])?
+            animation.skin_positions(asset.mesh.positions.view_of(), asset.influences.view_of(),
+                palette[2*i..2*i+2], mut out[3*i..3*i+3])?
+            sum += out[3*i+2].x.to_f64()
+        }
+    }
+    let ns = (std.sys.Clock.now()-start)/10000
+    for i in 0..count {
+        let t = ((9999+i)%120).to_f32()/60.0
+        assert (out[3*i+2].z-t).abs() < 0.00001
+    }
+    std.sys.Stdio.write_out("skin rigs=$count mean_ns_per_frame=$ns checksum=$sum\n")?
+}
+
+test "bind-only load, short palette, invalid timestamp and invalid influence" {
+    let bytes = hinge()
+    let asset = assets.load_skin(bytes.view_of(), 2, 0, .None)?
+    assert asset.tracks.len() == 0
+    let world = [bloodshot.Transform3D {}; 3]
+    let palette = [bloodshot.Transform3D {}; 2]
+    let out = [bloodshot.v3(0.0,0.0,0.0); 3]
+    let short = try { animation.sample_skin(asset, 1.0, mut world, mut palette[0..1])?; false }
+        catch { animation.SkinError.Output => true, _ => false }
+    assert short
+    let bad_time = try { animation.sample_skin(asset, std.f32.NAN, mut world, mut palette)?; false }
+        catch { animation.SkinError.Time => true, _ => false }
+    assert bad_time
+    asset.influences[2].joints[0] = 2
+    let bad_index = try {
+        animation.skin_positions(asset.mesh.positions.view_of(), asset.influences.view_of(), palette, mut out)?
+        false
+    } catch { animation.SkinError.Influence => true, _ => false }
+    assert bad_index
+}

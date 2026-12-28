@@ -1,0 +1,65 @@
+namespace bloodshot
+
+/// Unit Hamilton quaternion `(x, y, z, w)` in `f32`. Default is identity.
+@derive(Copy, Eq)
+pub struct RigidQuat {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+    pub w: f32 = 1.0
+}
+
+/// Return a normalized copy, falling back to identity on zero or non-finite input.
+@inline
+pub fn RigidQuat.normalized(q: RigidQuat) -> RigidQuat {
+    let n2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w
+    if !(n2 > 1.0e-20f32) || !std.f32.is_finite(n2) {
+        return RigidQuat {}
+    }
+    let inv = 1.0f32 / std.f32.sqrt(n2)
+    RigidQuat { x: q.x * inv, y: q.y * inv, z: q.z * inv, w: q.w * inv }
+}
+
+/// Shortest-arc spherical linear interpolation between unit quaternions `a` and `b`.
+pub fn RigidQuat.slerp(a: RigidQuat, b: RigidQuat, t: f32) -> RigidQuat {
+    let u = clamp_f32(t, 0.0f32, 1.0f32)
+    let qa = a.normalized()
+    let qb = b.normalized()
+    let dot = qa.x * qb.x + qa.y * qb.y + qa.z * qb.z + qa.w * qb.w
+    if dot < 0.0f32 {
+        dot = -dot
+        qb = RigidQuat { x: -qb.x, y: -qb.y, z: -qb.z, w: -qb.w }
+    }
+    if dot > 0.9995f32 {
+        let s0 = 1.0f32 - u
+        return RigidQuat {
+            x: qa.x * s0 + qb.x * u
+            y: qa.y * s0 + qb.y * u
+            z: qa.z * s0 + qb.z * u
+            w: qa.w * s0 + qb.w * u
+        }.normalized()
+    }
+    let theta = std.f32.acos(clamp_f32(dot, -1.0f32, 1.0f32))
+    let sin_theta = std.f32.sin(theta)
+    if !(sin_theta > 1.0e-6f32) { return qa }
+    let s0 = std.f32.sin((1.0f32 - u) * theta) / sin_theta
+    let s1 = std.f32.sin(u * theta) / sin_theta
+    RigidQuat {
+        x: qa.x * s0 + qb.x * s1
+        y: qa.y * s0 + qb.y * s1
+        z: qa.z * s0 + qb.z * s1
+        w: qa.w * s0 + qb.w * s1
+    }.normalized()
+}
+
+/// Convert to a `Transform3D` placed at `origin`.
+@inline
+pub fn RigidQuat.to_transform(q: RigidQuat, origin: V3) -> Transform3D {
+    let r = Transform3D.quaternion(v3(q.x, q.y, q.z), q.w)
+    Transform3D { origin, ..r }
+}
+
+@inline
+priv fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if !(x > lo) { lo } else if x > hi { hi } else { x }
+}
