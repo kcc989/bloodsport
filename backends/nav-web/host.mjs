@@ -29,7 +29,7 @@ export function navigationHost(memory) {
     return 1;
   }
 
-  function search(key, include, exclude, radius, ptr, length, dest, capacity) {
+  function search(key, include, exclude, radius, ptr, length, dest, capacity, markPtr, markCount) {
     const entry = meshes.get(key >>> 0);
     if (!entry) return -4;
     const { query } = entry;
@@ -68,7 +68,16 @@ export function navigationHost(memory) {
       try {
         if (!result.success || result.status & (Detour.DT_BUFFER_TOO_SMALL | Detour.DT_PARTIAL_RESULT)) return -3;
         const count = result.straightPathCount;
-        if (count * 3 > capacity) return -2;
+        if (count * 3 > capacity || (markCount && count > markCount)) return -2;
+        if (markCount) {
+          const marks = new Uint32Array(memory().buffer, markPtr >>> 0, markCount);
+          for (let i = 0; i < count; ++i) {
+            const link = result.straightPathFlags.get(i) & Detour.DT_STRAIGHTPATH_OFFMESH_CONNECTION;
+            marks[i] = link
+              ? entry.mesh.getOffMeshConnectionByRef(result.straightPathRefs.get(i)).userId()
+              : 0;
+          }
+        }
         for (let i = 0; i < count * 3; ++i) output[i] = result.straightPath.get(i);
         return count;
       } finally {
@@ -83,7 +92,7 @@ export function navigationHost(memory) {
 
   return {
     adopt,
-    imports: { bs_web_nav_search: search, bs_web_nav_release: release },
+    imports: { bs_web_nav_search: search, bs_web_nav_marked: search, bs_web_nav_release: release },
     closeAll() { for (const key of meshes.keys()) release(key); },
   };
 }

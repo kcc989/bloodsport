@@ -13,5 +13,6 @@
   "target": "wasm32-unknown-unknown",
   "benchmark": "examples/nav-web/run.sh",
   "baseline": "90.9 us mean over 1000 queries including six XYZ checks, Chromium 156.0.8078.79, Playwright 1.62.0, Blood 0.0.25 default build, Xeon Platinum 8573C",
+  "tiled_baseline": "46.3 ms for three tiles including adoption, 20.8 us mean for 1000 marked four-corner route checks, same host and browser",
   "limitations": "host supplies mesh, synchronous queries, no crowd control"
 }

@@ -1,5 +1,5 @@
 import { init } from "recast-navigation";
-import { generateSoloNavMesh } from "@recast-navigation/generators";
+import { generateSoloNavMesh, generateTiledNavMesh } from "@recast-navigation/generators";
 import { navigationHost } from "./host.mjs";
 
 function check(ok, message) {
@@ -63,10 +63,80 @@ export async function test() {
     const second = build();
     check(api.bs_web_nav_close(key) === 0 && search(key, endpoints) === -4, "stale");
     check(search(second, endpoints) === count, "replacement");
-    return { meanUs, corners };
+    return { meanUs, corners, tiled: tiled(host, api, input, out) };
   } finally {
     host.closeAll();
     api.blood_free(input, 24);
     api.blood_free(out, 384);
+  }
+}
+
+// Same triangles, voxel dimensions and route as the native nav_demo.
+function tiled(host, api, input, out) {
+  const vertices = [0,0,0, 0,0,4, 14,0,4, 14,0,0, 18,0,0, 18,0,4, 24,0,4, 24,0,0];
+  const indices = [0,1,2, 0,2,3, 4,5,6, 4,6,7];
+  function build(bidirectional) {
+    const result = generateTiledNavMesh(vertices, indices, {
+      cs: 0.25, ch: 0.125, tileSize: 32, walkableRadius: 1,
+      walkableHeight: 4, walkableClimb: 1, minRegionArea: 0,
+      mergeRegionArea: 0, maxSimplificationError: 0.1,
+      offMeshConnections: [{
+        startPosition: { x: 13, y: 0.125, z: 2 },
+        endPosition: { x: 19, y: 0.125, z: 2 },
+        radius: 0.5, flags: 2, userId: 42, bidirectional,
+      }],
+    });
+    check(result.success, result.error);
+    const mesh = result.navMesh;
+    let populated = 0;
+    for (let i = 0; i < mesh.getMaxTiles(); ++i) if (mesh.getTile(i).header()) ++populated;
+    check(populated === 3, "tile count " + populated);
+    return host.adopt(mesh);
+  }
+  const ptr = api.blood_alloc(16, 16) >>> 0;
+  check(ptr, "marker buffer");
+  try {
+    const t = performance.now();
+    const key = build(false);
+    const bakeMs = performance.now() - t;
+    function route(id, reverse = false, exclude = 0, limit = 4) {
+      const ends = reverse ? [22,0,2, 2,0,2] : [2,0,2, 22,0,2];
+      new Float32Array(api.memory.buffer, input, 6).set(ends);
+      return api.bs_web_nav_marked_query(id, 65535, exclude, 0.25, input, 6, out, 12, ptr, limit);
+    }
+    function verify(id, reverse) {
+      const n = route(id, reverse);
+      check(n === 4, "linked path count " + n);
+      const path = new Float32Array(api.memory.buffer, out, 12);
+      const marks = new Uint32Array(api.memory.buffer, ptr, 4);
+      const xs = reverse ? [22,19,13,2] : [2,13,19,22];
+      for (let i = 0; i < n; ++i) {
+        check(path[i*3] === xs[i] && path[i*3+1] === 0.125 && path[i*3+2] === 2, "XYZ mismatch");
+        check(marks[i] === (i === 1 ? 42 : 0), "marker mismatch");
+      }
+    }
+    new Float32Array(api.memory.buffer, input, 3).set([8,0.125,2]);
+    check(api.bs_web_nav_query(key, 1, 0, 0, input, 3, out, 3) === 1, "tile seam");
+    new Float32Array(api.memory.buffer, input, 3).set([0.25,0.125,2]);
+    check(api.bs_web_nav_query(key, 1, 0, 0.24, input, 3, out, 3) === 0, "outside radius");
+    check(api.bs_web_nav_query(key, 1, 0, 0.25, input, 3, out, 3) === 1, "boundary radius");
+    check(new Float32Array(api.memory.buffer, out, 3).join() === "0.5,0.125,2", "edge");
+    new Uint32Array(api.memory.buffer, ptr, 4).fill(99);
+    check(route(key, true) === 0, "one-way");
+    check(route(key, false, 2) === 0, "link filter");
+    check(route(key, false, 0, 2) === -2, "short markers");
+    check(new Uint32Array(api.memory.buffer, ptr, 4).every(id => id === 99), "partial marker write");
+    check(new Float32Array(api.memory.buffer, out, 3).join() === "0.5,0.125,2", "partial path write");
+    const start = performance.now();
+    for (let i = 0; i < 1000; ++i) verify(key, false);
+    const meanUs = performance.now() - start;
+    check(api.bs_web_nav_close(key), "close tiled");
+    const two = build(true);
+    verify(two, true);
+    check(route(key) === -4, "stale marked path");
+    check(api.bs_web_nav_close(two), "close bidirectional");
+    return { bakeMs, meanUs };
+  } finally {
+    api.blood_free(ptr, 16);
   }
 }
