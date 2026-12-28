@@ -1,0 +1,89 @@
+namespace stride
+
+@export("stride_validate")
+pub fn validate(mut slots:[gfx.Command],ops:[gfx.Command],payload:[u8],shaders:u32) -> u32 {
+    if gfx.validate_stream(mut slots,ops,payload,shaders) {1} else {0}
+}
+
+priv struct Runner { skin:bloodshot.SkinAsset }
+
+@export("stride_open")
+pub fn open(data:[u8]) -> u64 {
+    let skin=try { assets.load_skin(data,50,0,.Some(0))? } catch { _ => return 0 }
+    if skin.mesh.positions.len()!=3716 || skin.mesh.indices.len()!=12444 ||
+        skin.influences.len()!=3716 || skin.joints.len()!=41 || skin.nodes.len()>128 { return 0 }
+    let rig=Runner {skin:move skin}
+    match std.hot.try_box_new_shared<Runner>(move rig) {
+        .Ok(key) => key,
+        .Err(_) => 0,
+    }
+}
+
+@export("stride_close")
+pub fn close(key:u64) { let _=std.hot.try_box_drop<Runner>(key) }
+
+priv fn pose(skin:bloodshot.SkinAsset,t:f32,mut data:[u32],lane:u64,mut rows:[f32]) fails {animation.SkinError} {
+    let world=[bloodshot.Transform3D {};128]
+    let palette=[bloodshot.Transform3D {};41]
+    animation.sample_skin(skin,t,mut world,mut palette)?
+    if rows.len==492 {
+        for j in 0..41 {
+            let m=animation.joint_rows(palette[j])?
+            for r in 0..3 {
+                for c in 0..4 { rows[j*12+r*4+c]=m[r][c] }
+            }
+        }
+    }
+    let positions=skin.mesh.positions.view_of()
+    let influences=skin.influences.view_of()
+    let out=[bloodshot.v3(0.0,0.0,0.0);256]
+    let i=0u64
+    while i<3716 {
+        let n=std.num.min<u64>(256,3716-i)
+        animation.skin_positions(positions[i..i+n],influences[i..i+n],palette,mut out)?
+        for j in 0..n {
+            let slot=60+6*(i+j)+lane
+            data[slot]=out[j].x.to_bits()
+            data[slot+1]=out[j].y.to_bits()
+            data[slot+2]=out[j].z.to_bits()
+        }
+        i+=n
+    }
+}
+
+// Orthographic three-quarter view. Linear depth is 4 * clip Z.
+priv fn camera(frame:u32) -> [f32;16] {
+    [0.27f32,0.0,0.056,0.0, 0.0,0.69,0.0,0.0, 0.36,0.0,-0.042,0.0,
+        -0.42+frame.to_f32()*0.055, -0.80,0.5,1.0]
+}
+
+// Clip sample times belong to the caller. The previous pose must correspond
+// to the last presented image. Rows is optional CPU reference storage.
+@export("stride_plan")
+pub fn plan(key:u64,mut ops:[gfx.Command],mut data:[u32],mut rows:[f32],phase:u32,
+    frame:u32,prior:u32,generation:u32,old_generation:u32,parity:u32,mode:u32) -> u32 {
+    if ops.len<32 || data.len<22356 || phase>2 || frame>15 || prior>15 || mode>4 ||
+        (rows.len!=0 && rows.len!=984) { return 0 }
+    let .Some(rig)=std.hot.try_box_take<Runner>(key) else { return 0 }
+    defer { std.hot.box_put<Runner>(key,move rig) }
+    if phase==0 {
+        for i in 0..12444 { data[i]=rig.skin.mesh.indices[i] }
+    }
+    if phase!=1 { return field.mesh_setup(mut ops,mut data,phase,2,3716,12444) }
+    let cut=old_generation==0 || generation!=old_generation
+    let old=if cut {frame} else {prior}
+    let split=rows.len/2
+    try {
+        pose(rig.skin,frame.to_f32()*0.05,mut data,0,mut rows[0..split])?
+        pose(rig.skin,(if mode==4 {frame} else {old}).to_f32()*0.05,mut data,3,mut rows[split..split*2])?
+    } catch { _ => return 0 }
+    for i in 0..8 { data[i]=0 }
+    data[0]=1.0f32.to_bits()
+    ops[0]=gfx.upload(5,0,0,32)
+    ops[1]=gfx.upload(18,0,240,89184)
+    let depth=[0.224f32,0.0,-0.168,2.0]
+    ops[2]=gfx.motion_upload(mut data,21,48,gfx.MotionView {width:640,height:384,
+        current_generation:generation,previous_generation:old_generation},
+        camera(frame),camera(old),depth,depth)
+    field.mesh_draw(mut ops,mut data,2,parity,mode,cut,12444)
+}
