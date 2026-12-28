@@ -1,4 +1,4 @@
-"""Compare caller-selected Recast bakes and upright Rapier capsules."""
+"""Compare caller-selected bakes and upright Rapier capsules."""
 import ctypes as c
 from functools import partial
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer

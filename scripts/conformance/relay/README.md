@@ -6,7 +6,7 @@ edit its rules and rebuild there. It uses no optional world, scheduler,
 inspector, action or replay library.
 
 Use Linux x86-64, Git, curl, tar, sha256sum, a C toolchain, Python 3.12,
-Node 22 or newer with npm, Rust via rustup, and Chromium with SwiftShader.
+Node 22 or newer, Rust via rustup, and Chromium with SwiftShader.
 See [Linux setup](../../../docs/VALIDATION.md#reproduce-the-manual-suite)
 for Blood and Chromium dependencies. No SDL, native wgpu or external models
 are required. Run these commands in a clean checkout. They download pinned
@@ -53,13 +53,11 @@ The selected audio packages declare filesystem access for file loading.
 Relay uses their browser output module. Its application WASM imports only
 six solver functions. The builder checks their names and signatures via
 direct WASM linking, rejects a deliberately incompatible binding and
-requires Relay ABI 1.0. It matches the navigation module's import names
-to the actual JS host. The route test exercises that host at runtime.
+requires Relay ABI 1.0. The route test exercises navigation at runtime.
 The JS boundary has no static parameter-type check.
 
 `sdk/` contains sources and notices. Cargo builds outside that directory.
-The web folder uses npm's locked Recast 0.44.0 dependencies with scripts
-disabled. The generated directory is a local evaluation workspace. Keep
+The generated directory is a local evaluation workspace. Keep
 the notices and review all licenses before any redistribution. These tests
 do not measure acoustic output, physical GPU speed or presentation latency.
 
@@ -83,7 +81,7 @@ checks the simulation digest. The page renders the cue mix offline and
 stays silent. Use Relay's sound button for real-time playback.
 
 * Edit `examples/relay/pressure.js` to change steering or presentation.
-  The browser owns the loop. A six-corner Recast route supplies one moving
+  The browser owns the loop. A six-corner route supplies one moving
   target. Fifty 0.21 m Rapier spheres converge on it at 60 fixed ticks per
   simulated second. Five break away and jump at tick 20. This intentionally
   stresses contacts and allows overlap of the rendered arms. It does not

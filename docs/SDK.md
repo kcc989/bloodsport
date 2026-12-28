@@ -6,7 +6,7 @@ and two graphics builds.
 
 Start with Linux x86-64 and [bootstrap Blood](../README.md). For a
 source-only install, run the following in a fresh checkout. No GPU, SDL,
-Rust, npm or Recast download is needed for this path.
+Rust or npm download is needed for this path.
 
 ```sh
 export PATH="$PWD/.tools/blood:$PATH"
@@ -43,7 +43,7 @@ install use the [package matrix](#select-packages).
 | Explore a physics-only app | [CLI starter](../tools/cli#portable-application-starters) | Rust with WASM and a browser |
 | Build a lit, animated character with a physical jump and sound | [Afterglow](../scripts/conformance/studio) | Glider prerequisites plus NumPy |
 | Compare clip changes and planted boots | [Footwork](../scripts/conformance/steps) | Rust with WASM, wgpu-native, NumPy and Chromium |
-| Play a route with sound | [Relay](../scripts/conformance/relay) | Rust with WASM, Node, npm and Chromium |
+| Play a route with sound | [Relay](../scripts/conformance/relay) | Rust with WASM, Node and Chromium |
 
 The [platform matrix](VALIDATION.md#platform-compatibility) links to the
 tested versions and identifies what each check exercises. These local
@@ -258,7 +258,7 @@ and compare two independent applications from one archive. The
 [indexed conformance example](../scripts/conformance/README.md#indexed-draw-lists-and-recovery)
 tests recreating the device with a retained transform hierarchy packet.
 
-Add `--with-hosts` at pack time for texture cooking, graphics, Web Audio, SDL2, Detour steering or
+Add `--with-hosts` at pack time for texture cooking, graphics, Web Audio, SDL2 or
 Rapier. This produces a format 2 source archive. It requires explicit package selection on install.
 
 ```sh
@@ -290,7 +290,7 @@ and the WebGPU lit renderer with its WGSL shader. The [Crossing benchmark](../sc
 adds `assets` to the selection above and loads a CC0 animated mesh. The
 benchmark, character, compiler and application rules stay outside the kit.
 Older format 2 kits retain their original adapter sets. Check the locked
-paths before using a new host API. The `physics`, `bloodsport.nav`, `nav_web`,
+paths before using a new host API. The `physics`, `nav_web`,
 `platform_web`, `platform_native` and `audio_sdl` packages
 require an explicit `allow_ffi: true` on their dependency. See the
 [Pilot application](../scripts/conformance/pilot/README.md) for a minimal
@@ -325,8 +325,7 @@ scripts/conformance/hosts.sh lockgate
   recordings with the CLI. Install Xvfb, xauth and libXtst in addition to
   the [Linux prerequisites](VALIDATION.md#reproduce-the-manual-suite).
 * [Lockgate](../examples/lockgate) selects `bloodsport.audio`, `audio_sdl`,
-  `bloodsport.nav`, `nav_web` and `physics`. Set `WASI_SDK_PATH` to WASI SDK
-  25 and put Chromium on PATH. The check uses a disposable build copy for
+  `bloodsport.nav` and `physics`. Put Chromium on PATH. The check uses a disposable build copy for
   generated solver files, runs the native reference and two Chromium worker
   cycles, then audits the installed files again. Physical output is separate.
 
@@ -375,8 +374,8 @@ requires the helper world, a particular application or a loop.
 | [bbox3d](../packages/bbox3d) | `World.new`, `World.step`, `World.cast_ray` | Physics engine in Blood. Grant `.Scheduler`. No Rust and no host library. |
 | [platform_native](../backends/platform-native) | `create`, `poll_any`, `close` | SDL2 development files, `platform` and `input`. Includes native window, file and export sources. |
 | [audio_sdl](../backends/audio-sdl) | `open`, `Device.submit`, `Device.close` | Linux SDL2 output. Select `bloodsport.audio` separately for the mixer. |
-| [bloodsport.nav](../packages/nav) | `path`, `build`, `avoid` | Detour service. Run `sh packages/nav/build.sh` from the installed SDK for Linux. Browser steering uses a separate build. |
-| [nav_web](../backends/nav-web) | `bs_web_nav_query`, `navigationHost` | Browser route queries and [BSN1/BSN2 recipe baking](../scripts/conformance/SERVICES.md#rebuild-navigation-recipes-in-chromium) with the included npm lock. No native Detour package. |
+| [bloodsport.nav](../packages/nav) | `bake`, `Mesh.plan`, `avoid` | Navigation in Blood for native and browser. Also uses `bnav`. No host library. |
+| [nav_web](../backends/nav-web) | `bs_web_nav_restore`, `bs_web_nav_query` | Navigation for a page without Blood code. A Blood game uses `bloodsport.nav` in the browser too. |
 | [platform_web](../backends/platform-web) | `attach`, `Kind` | Browser events. Includes `platform` and `input`. Selecting those two alone omits the web adapter. |
 | [physics](../packages/physics) | `move_capsule`, `attach_spring`, `attach_rope`, `checkpoint`, `restore` | Rapier solver. Try the [standalone constraint checks](../scripts/conformance/README.md#physics-without-a-renderer) or `examples/physics/verify.sh` for native use. |
 | [character](../packages/physics/character) | `advance`, `axis_velocity`, `turn` | Select `character` in a host kit. Only physics is pulled in. [Run the installed tests](INTEGRATION.md#nested-package-boundaries). |

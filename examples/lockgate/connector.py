@@ -1,4 +1,4 @@
-"""Compare native and WASM Detour links, continuous shape casts and motion."""
+"""Compare native and WASM navigation links, continuous shape casts and motion."""
 import ctypes as c
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer

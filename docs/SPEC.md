@@ -263,7 +263,7 @@ Backend services for audio output and streaming, buffers, decoded clips, emitter
 
 ### Navigation
 
-Bind [Recast/Detour](https://github.com/recastnavigation/recastnavigation) and evaluate [recast-navigation-js](https://github.com/isaac-mason/recast-navigation-js) for WASM. Expose mesh build configuration, tiled navmeshes, nearest point and path queries, off-mesh links, filters and crowd/avoidance where supported. Navigation returns geometry/intent suggestions; callers decide which actors exist, what they want, and how they move. No dependency on the optional ECS or character controller.
+Use one Blood engine on every target: [bnav](https://github.com/Joseluk/bnav), a port of [Recast/Detour](https://github.com/recastnavigation/recastnavigation), kept in `packages/bnav`. Expose mesh build configuration, tiled navmeshes, nearest point and path queries, off-mesh links, filters and crowd/avoidance where supported. Navigation returns geometry/intent suggestions; callers decide which actors exist, what they want, and how they move. No dependency on the optional ECS or character controller.
 
 ### Assets
 
@@ -402,7 +402,7 @@ Work in separate branches/worktrees, keep ownership clear, coordinate public int
 | [Jolt](https://github.com/jrouwe/JoltPhysics) | Alternative physics adapter | C wrapper/WASM feature audit and comparative fixtures |
 | [ozz-animation](https://github.com/guillaumeblanc/ozz-animation) | Fallback or complementary sampling/compression | Consider only distinct missing capability or measured gap in Bloodshot implementation; C ABI/WASM spike |
 | [Bloodshot](https://github.com/anomalyco/bloodshot) | Foundational pinned vendored source; reuse geometry, rigs, skinning, scene/materials, selected solvers, audio and QA | MIT upstream code; verify per-file notices and compiler compatibility; adapt and benchmark the interactive subset; preserve upstream patch history |
-| [Recast/Detour](https://github.com/recastnavigation/recastnavigation) | Navigation | Existing WASM port; evaluate native and browser wrappers |
+| [Recast/Detour](https://github.com/recastnavigation/recastnavigation) | Navigation | Ported to Blood in `packages/bnav`; no C++ or JavaScript |
 
 Audit pinned source versions and licenses; keep third-party notices and reproducible lockfiles. Recommend MIT for original SDK code if open-source release is chosen. Host adapters may include minimal C/C++/JS/Rust glue where underlying Web or native API demands it. SDK authors should not hide those costs or semantic differences.
 

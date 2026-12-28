@@ -1,6 +1,6 @@
 
 /// Lockgate owns the three physical panels. Their endpoints match the
-/// original navigation recipe. Removing a panel does not change Detour.
+/// original navigation recipe. Removing a panel does not change navigation.
 priv fn panel(w:physics.World,slope:f32,x:f32,end:f32) -> Option<physics.Body> needs {physics.Solver} {
     w.add(physics.Description {motion:.Fixed,shape:ramp(slope,x,end),
         membership:1,material:physics.Material {friction:0.0}})

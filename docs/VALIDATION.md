@@ -44,7 +44,7 @@ in `scripts/full.sh`. The rest are independent manual checks.
 | `scripts/check-sdk.sh` | Platform-only consumer, clock and action windows | Node runs the WASM test | Python, Blood and Node. Checks archive inventory, dependencies and rejection cases. |
 | `examples/glider/run.sh ../my-glider` | Input, Rapier, triangle readback | Same scene and replay | [Glider prerequisites](../examples/glider). Keeps the project. |
 | `scripts/conformance/sdl.sh` | SDL disk queue, dummy lifecycle, headless input replay | No browser run | SDL2 development files. No physical output, focus or pointer lock. |
-| [Installed hosts](SDK.md#use-installed-sdl-sources) | Pulse in Xvfb, Lockgate reference | Replay and navigation workers | SDL2, Xvfb and WASI SDK 25. No hardware timing. |
+| [Installed hosts](SDK.md#use-installed-sdl-sources) | Pulse in Xvfb, Lockgate reference | Replay and navigation workers | SDL2 and Xvfb. No hardware timing. |
 | `scripts/conformance/studio/install.sh ../my-studio` | Offscreen HDR, outline, stereo PCM | Editable jumps and Web Audio | [Afterglow](../scripts/conformance/studio) uses the same Knight and six SDK capabilities. |
 | `scripts/conformance/steps/install.sh ../my-footwork` | CPU and GPU skinning | Same tape with editable jump | [Footwork](../scripts/conformance/steps) uses the CC0 Knight, NumPy and lit renderer. |
 | `scripts/conformance/causeway/install.sh ../my-causeway --web` | Route swaps, body staging and verified asset reload | Concurrent geometry requests and HTTP ranges | [Causeway](../scripts/conformance/causeway#compare-with-chromium) needs JSPI. Omit `--web` for a native-only install. |
@@ -264,7 +264,7 @@ and tools from its temporary SDK workspace.
 
 Start with the [default prerequisites](../README.md) and Linux x86-64.
 The verification environment used Debian 13, Blood 0.0.25, Clang and LLD
-19.1.7, SDL2 2.32.4 development files, Rust and Cargo 1.101.0, Node 24.22.3 with npm 11.19.1,
+19.1.7, SDL2 2.32.4 development files, Rust and Cargo 1.101.0, Node 24.22.3,
 Playwright 1.62.0, Pillow 13.0.0 and Chromium 156.0.8078.79 at
 `/usr/bin/chromium`. Install the Rust `wasm32-unknown-unknown` target.
 The optional `scripts/bgpu.sh` installer compiles the
@@ -273,7 +273,7 @@ with the bootstrapped Blood. It needs network access on first use. The native Vu
 loader needs an ICD. The tested software path used Chromium's SwiftShader.
 
 For a Debian 13 development host, install the following system packages
-with your package manager. Ensure Node 22+ with npm and rustup are on PATH
+with your package manager. Ensure Node 22+ and rustup are on PATH
 separately. The Rust commands below set the version for this shell. The
 Python environment lives outside the checkout. Use Python 3.11+ for
 the pinned Pillow wheel.
@@ -299,10 +299,7 @@ Use an installed Vulkan ICD if the Chromium package omits SwiftShader.
 display is needed for the separate SDL window tests. The bootstrap script
 also recognizes Linux arm64 and macOS arm64 compiler archives. The native
 integration commands and installer here target Linux x86-64 only. The first run downloads
-the pinned Detour checkout, Cargo dependencies and locked npm packages.
-The manual runner uses `target/npm-cache` unless `npm_config_cache` or
-`NPM_CONFIG_CACHE` is set. For individual npm-based commands on a host
-with a read-only home, export `npm_config_cache="$PWD/target/npm-cache"`. Run from a clean tree
+the Cargo dependencies. Run from a clean tree
 with the Blood cache outside the repository. For individual commands below,
 use `export PATH="$PWD/.tools/blood:$PATH"` and the same host environment.
 Each browser test uses a disposable local fixture.
@@ -313,10 +310,10 @@ Each browser test uses a disposable local fixture.
 | --- | --- | --- |
 | Composition | `scripts/check.sh`, then `python3 scripts/check-independent.py` | Native courier loop in an eight-member workspace. The top-level packages typecheck together without extras, tools, examples or a global world. Nested physics adapters have separate checks. The separate `scripts/check-sdk.sh` extracts a local source archive and runs a one-package client. |
 | External source kits | [Run the standalone matrix](../scripts/conformance/README.md#run-the-selection-matrix) | Four external Linux and WASM applications with distinct dependency sets and selected graphics adapters. Indexed recovery after explicit device destruction. Separate from `scripts/full.sh`. |
-| Navigation and animation | `blood run nav_demo.main` and `blood run demo.main` after default checks | Detour obstacle routing, disc avoidance, replanning, Bloodshot poses, deformation and caller-owned draw records. |
-| Browser navigation | `examples/nav-web/run.sh` | Locked npm dependencies, local Recast bake and Detour WASM corner queries under Chromium. |
+| Navigation and animation | `blood run nav_demo.main` and `blood run demo.main` after default checks | Obstacle routing, disc avoidance, replanning, Bloodshot poses, deformation and caller-owned draw records. |
+| Browser navigation | `examples/nav-web/run.sh` | All functions of the navigation module under Chromium. `portable.sh` compares them with a native program. |
 | Combined scene | `examples/interactive-platform/build.sh`, `node examples/interactive-platform/test.mjs`, then `python3 examples/interactive-platform/check_web.py` | Rapier with keyboard, pause, resize, touch and WebGPU canvas checks. No physical controller or display. |
-| Relay | `examples/relay/build.sh` and `python3 examples/relay/check_web.py` | U-shaped Detour route, physical jump, application gate, skinned rendering, optional Web Audio source scheduling and reset. |
+| Relay | `examples/relay/build.sh` and `python3 examples/relay/check_web.py` | U-shaped planned route, physical jump, application gate, skinned rendering, optional Web Audio source scheduling and reset. |
 | Replay | `python3 tools/cli/test_cli.py` and `python3 tools/cli/test_adapter.py` | Native record, restore, inspection and mismatch handling. |
 | Native graphics | `examples/draw/build.sh`, then `python3 tools/cli/test_capture.py` | wgpu-native offscreen readback and comparison on software Vulkan. No physical GPU timing or window presentation. |
 | Browser graphics | `python3 examples/draw/check_web.py` after draw build | WebGPU canvas pixel checks and pointer movement in Chromium. |

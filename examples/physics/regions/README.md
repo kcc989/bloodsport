@@ -2,17 +2,14 @@
 
 From the repository root run `examples/physics/regions/run.sh --web`. Omit
 `--web` for Linux only. Put Blood 0.0.25 and LLVM 19 on PATH. Use the physics
-Rust toolchain, C++17 and Git. The web run additionally needs the Rust
-wasm32-unknown-unknown target, npm, Python Playwright and Chromium. Set
-`CHROMIUM` to a local browser executable if needed. The navigation build can
-use an existing clean Recast v1.6.0 checkout through absolute `RECAST_SOURCE`.
+Rust toolchain. The web run also needs the Rust wasm32-unknown-unknown
+target, Python Playwright and Chromium. Set `CHROMIUM` to a local browser
+executable if needed.
 
-The script packs the committed SDK, installs and audits physics, bloodsport.nav
-and nav_web in a temporary workspace, then builds both adapters there. The
-Blood templates keep the two alternative navigation implementations out of
-the repository's physics demo package. The host selection substitutes only
-the service list in the shared application. Linux creates the BSN1 recipe
-used by both runs. Chromium serves the locked dependencies locally.
+The script packs the committed SDK, installs and audits physics and
+bloodsport.nav in a temporary workspace, then builds the solver there. Both
+runs use the same Blood navigation code. Linux creates the BSN1 recipe used by
+both runs.
 
 ## Ownership and failure boundaries
 
@@ -24,8 +21,8 @@ successful publication, including the one under the ball.
 1. Keep one Window per world. Its revision identifies the two cell, body and
    primary collider bindings plus a navigation mesh. Reject stale requests
    before allocating anything.
-2. Bake a candidate mesh independently with Detour.window or an empty
-   recipeCache. Check connectivity and a local path on the destination tile.
+2. Bake a candidate mesh independently with `restore_tiles`. Check
+   connectivity and a local path on the destination tile.
    This costs a second mesh and a fresh bake. Updating the current mesh
    directly would retire it before the physics batch could be checked.
 3. Publish both placements between steps under exclusive application
@@ -113,8 +110,7 @@ latency or exercise simultaneous solver access.
 `region_size()` bytes, aligned to eight bytes or better, and pass it as one
 record. Never copy it or edit its fields. Only the simulation thread calls
 these exports. The browser and native builds use their own ABI layouts.
-The native adapter uses the public Detour service directly to retain a scalar
-mesh key. The example checks creation-order body keys before looking up the
+The live record holds the mesh as a `handle()`. The example checks creation-order body keys before looking up the
 primary colliders. Its four-body ordering assumes no external body edits.
 
 1. Open the world with the complete recipe. Choose the floor policy before
@@ -204,8 +200,8 @@ and the worker queues drain. Figures are bytes.
   fields report arena bytes in use, free arena space and mapped allocations.
   Thread caches can appear in use. The final trim attempts to release free
   pages. Only the memory test requests this trim.
-* In Chromium the driver reads linear memory byte lengths for Blood,
-  Rapier and Recast after freeing the delivery buffers. These values record
+* In Chromium the driver reads linear memory byte lengths for Blood
+  and Rapier after freeing the delivery buffers. These values record
   capacity. A stable value can hide growth inside reserved memory. JS heap
   and browser-process RSS are outside this measurement.
 

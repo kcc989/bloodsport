@@ -108,8 +108,8 @@ For interactive breakpoints and filtered observations, try
 ## Stream a route
 
 [Causeway](../scripts/conformance/causeway) runs without a graphics host.
-Install Rust with Cargo and a C++17 compiler. The first build fetches
-Recast and locked Cargo dependencies. From the setup shell, run
+Install Rust with Cargo. The first build fetches locked Cargo
+dependencies. From the setup shell, run
 
 ```sh
 scripts/conformance/causeway/install.sh "$lab/causeway"
