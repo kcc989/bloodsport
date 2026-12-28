@@ -375,7 +375,7 @@ requires the helper world, a particular application or a loop.
 | [bloodsport.nav](../packages/nav) | `path`, `build`, `avoid` | Detour service. Run `sh packages/nav/build.sh` from the installed SDK for Linux. Browser steering uses a separate build. |
 | [nav_web](../backends/nav-web) | `bs_web_nav_query`, `navigationHost` | Browser route queries and [BSN1/BSN2 recipe baking](../scripts/conformance/SERVICES.md#rebuild-navigation-recipes-in-chromium) with the included npm lock. No native Detour package. |
 | [platform_web](../backends/platform-web) | `attach`, `Kind` | Browser events. Includes `platform` and `input`. Selecting those two alone omits the web adapter. |
-| [physics](../packages/physics) | `move_capsule`, `checkpoint`, `restore` | Rapier solver. Run `examples/physics/verify.sh` for native use. |
+| [physics](../packages/physics) | `move_capsule`, `attach_spring`, `attach_rope`, `checkpoint`, `restore` | Rapier solver. Try the [standalone constraint checks](../scripts/conformance/README.md#physics-without-a-renderer) or `examples/physics/verify.sh` for native use. |
 | [character](../packages/physics/character) | `advance`, `axis_velocity`, `turn` | Select `character` in a host kit. Only physics is pulled in. [Run the installed tests](INTEGRATION.md#nested-package-boundaries). |
 | [physical_pose](../packages/physics/rig) | `bind`, `Rig.targets` | Body to skeleton mapping with `physics`, `animation` and `bloodshot`. No controller, asset loader or renderer required. |
 | [sensing](../packages/physics/sensing) | `open_indexed`, `scan` | Requires physics and the optional action window. Include both hosts and extras when packing. |
