@@ -1,0 +1,166 @@
+"""Explicitly selected, read-only recording views on local MCP stdio."""
+import argparse
+import io
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from mcp.server.fastmcp import FastMCP, Image
+from mcp.types import ToolAnnotations
+
+sys.dont_write_bytecode = True
+import adapters
+import frames
+import recordings
+
+READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False,
+                       idempotentHint=True, openWorldHint=False)
+
+
+def selected(entries):
+    result = {}
+    for entry in entries:
+        key, sep, value = entry.partition("=")
+        if not sep or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key) or not value or key in result:
+            raise ValueError("expected a unique alias=path")
+        result[key] = Path(value)
+    return result
+
+
+def fingerprint(value):
+    if not adapters.valid_hash(value):
+        raise ValueError("invalid recorded hash")
+    return f"{value['hi']:016x}{value['lo']:016x}"
+
+
+def trace_view(path, allowed):
+    if not path.is_file() or path.stat().st_size > 64 * 1024 * 1024:
+        raise ValueError("trace must be a regular file up to 64 MiB")
+    data = json.loads(path.read_bytes())
+    keys = [(fingerprint(t["input_hash"]), fingerprint(t["state_hash"]))
+            for t in recordings.ticks(data)]
+    streams = {name: [] for name in allowed}
+    for row in recordings.samples(data, 0, len(keys)-1):
+        if row["stream"] in streams:
+            # Project only the named stream. Never export sibling fields or snapshots.
+            item = dict(tick=row["tick"], kind=row.get("kind", "counter"), value=row["value"])
+            if item["kind"] not in ("counter", "span", "event"):
+                raise ValueError("invalid observation kind")
+            streams[row["stream"]].append(item)
+    if not all(streams.values()):
+        raise ValueError("requested stream was not recorded")
+    return keys, streams
+
+
+def capture_view(directory, pictures):
+    from PIL import Image as Pixels
+
+    if (directory / "manifest.json").is_symlink():
+        raise ValueError("capture manifest must be local")
+    data = frames.load(directory)
+    size = tuple(data["size"])
+    seen = {}
+    rows = []
+    for row in data["frames"]:
+        sha = row["rgba_sha256"]
+        ns = row["draw_through_readback_ns"]
+        if type(ns) is not int or ns < 1:
+            raise ValueError("invalid capture time")
+        if sha not in seen:
+            if (directory / f"{sha}.png").is_symlink():
+                raise ValueError("linked frames are unsupported")
+            raw = frames.decode(directory, sha, size)
+            seen[sha] = None
+            if pictures:
+                image = Pixels.frombytes("RGBA", size, raw)
+                image.thumbnail((256, 256))
+                buffer = io.BytesIO()
+                image.save(buffer, format="PNG")
+                seen[sha] = buffer.getvalue()
+        rows.append(dict(rgba_sha256=sha, duration_ns=ns))
+    return dict(size=size, unique=len(seen), frames=rows), seen
+
+
+def view(items, alias):
+    if alias not in items:
+        raise ValueError("unknown registration")
+    return items[alias]
+
+
+def server(args):
+    # The only subprocess is fixed at startup. No client arguments reach the CLI.
+    cli = Path(__file__).with_name("bloodsport")
+    registry = json.loads(subprocess.check_output([sys.executable, "-B", cli, "describe"]))
+    files = selected(args.trace)
+    folders = selected(args.capture)
+    allowed = {name: set() for name in files}
+    for spec in args.stream:
+        name, sep, stream = spec.partition("=")
+        if not sep or not stream:
+            raise ValueError("expected trace=stream")
+        view(allowed, name).add(stream)
+    if not set(args.preview) <= folders.keys():
+        raise ValueError("unknown preview alias")
+    traces = {name: trace_view(path, allowed[name]) for name, path in files.items()}
+    captures = {name: capture_view(path, name in args.preview) for name, path in folders.items()}
+    mcp = FastMCP("bloodsport-recordings", log_level="WARNING")
+
+    @mcp.tool(annotations=READ)
+    def capabilities() -> dict[str, Any]:
+        """List SDK CLI registrations and the recording aliases exposed in this session."""
+        return dict(cli=registry,
+                    traces={k: dict(ticks=len(v[0]), streams=sorted(v[1])) for k, v in traces.items()},
+                    captures={k: dict(frames=len(v[0]["frames"]), previews=k in args.preview)
+                              for k, v in captures.items()})
+
+    @mcp.tool(annotations=READ)
+    def observations(trace: str, stream: str, start: int = 0, count: int = 20) -> dict[str, Any]:
+        """Read up to 100 registered observations by zero-based row offset."""
+        if start < 0 or not 1 <= count <= 100:
+            raise ValueError("invalid page")
+        rows = view(view(traces, trace)[1], stream)
+        page = rows[start:start+count]
+        if len(adapters.canonical(page)) > 65536:
+            raise ValueError("page too large")
+        return dict(total=len(rows), rows=page)
+
+    @mcp.tool(annotations=READ)
+    def replay_difference(baseline: str, candidate: str) -> dict[str, Any]:
+        """Compare recorded input and state hashes. No simulation or executable is launched."""
+        a = view(traces, baseline)[0]
+        b = view(traces, candidate)[0]
+        for i, (x, y) in enumerate(zip(a, b)):
+            if x != y:
+                return dict(match=False, tick=i, field="input" if x[0] != y[0] else "state")
+        if len(a) != len(b):
+            return dict(match=False, tick=min(len(a), len(b)), field="length")
+        return dict(match=True, ticks=len(a))
+
+    @mcp.tool(annotations=READ)
+    def frame(capture: str, index: int) -> dict[str, Any]:
+        """Inspect one verified decoded frame and the capture's unique-frame count."""
+        data = view(captures, capture)[0]
+        if not 0 <= index < len(data["frames"]):
+            raise ValueError("frame out of range")
+        return dict(size=data["size"], unique=data["unique"], **data["frames"][index])
+
+    @mcp.tool(annotations=READ, structured_output=False)
+    def thumbnail(capture: str, index: int) -> Image:
+        """Return a metadata-free thumbnail when the operator enabled previews."""
+        row = frame(capture, index)
+        png = captures[capture][1][row["rgba_sha256"]]
+        if not png:
+            raise ValueError("previews disabled")
+        return Image(data=png, format="png")
+
+    return mcp
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for flag in ("trace", "capture", "stream", "preview"):
+        parser.add_argument("--" + flag, action="append", default=[])
+    server(parser.parse_args()).run(transport="stdio")

@@ -1,0 +1,59 @@
+# Inspect selected recordings over MCP
+
+The optional server uses local standard input and output. It has no HTTP endpoint.
+Use Python 3.12 with the tested packages in a dedicated environment:
+
+```sh
+python3 -m venv .tools/inspection
+.tools/inspection/bin/python -m pip install mcp==1.29.0 Pillow==13.0.0
+tools/cli/bloodsport run --example dispatch --record queue.json
+.tools/inspection/bin/python tools/cli/test_mcp.py
+```
+
+Configure your MCP client's stdio launcher with absolute paths. Replace
+`/checkout` with the repository location. The example assumes you recorded
+`queue.json` there.
+
+```json
+{
+  "command": "/checkout/.tools/inspection/bin/python",
+  "args": [
+    "-B", "/checkout/tools/cli/mcp_server.py",
+    "--trace", "jobs=/checkout/queue.json",
+    "--stream", "jobs=queue.pending",
+    "--capture", "triangle=/checkout/tools/cli/evidence/draw",
+    "--preview", "triangle"
+  ]
+}
+```
+
+Without arguments the server exposes only the local CLI registry and empty
+recording lists. Use a trusted checkout and trusted recordings. Select only
+streams and pictures appropriate for the connected client. The client receives
+their contents and may pass them on to a model. The server cannot redact
+private data embedded in a selected observation value or visible in a picture.
+
+* Repeat `--trace name=file` for individual v1/v2 traces up to 64 MiB each.
+  Only tick counts and comparison results are available by default.
+  Enable individual observation values with `--stream name=stream`.
+* Repeat `--capture name=directory` to verify and inspect frame metadata.
+  Enable thumbnail output per capture with `--preview name`. Previews
+  are reconstructed from decoded pixels, limited to 256 pixels per side.
+* Use 1–64 letters, digits, underscores or hyphens for an alias.
+  All registrations are loaded at startup. Restart to refresh.
+
+| Tool | Example arguments | Result |
+| --- | --- | --- |
+| capabilities | `{}` | CLI discovery and session aliases |
+| observations | `{"trace":"jobs","stream":"queue.pending","start":0,"count":4}` | Rows by offset, at most 100 and 64 KiB per page |
+| replay_difference | `{"baseline":"jobs","candidate":"jobs"}` | First recorded input hash, state hash or length difference |
+| frame | `{"capture":"triangle","index":0}` | Verified RGBA digest, dimensions, duration in ns and unique count |
+| thumbnail | `{"capture":"triangle","index":0}` | PNG when explicitly enabled |
+
+MCP does not launch applications, load programs named in traces, accept
+filesystem paths in calls, or return raw inputs, snapshots or program output.
+Its only subprocess is the fixed CLI `describe` command at startup.
+Recorded hash agreement cannot prove a replay was executed. To run an actual
+simulation use the [CLI replay command](README.md) with a trusted program.
+The client test launches a fresh server, initializes the session, lists tools,
+checks all five calls and tests registration boundaries against a Blood trace.
