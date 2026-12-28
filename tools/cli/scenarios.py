@@ -84,11 +84,6 @@ def evaluate(case, contract, trace):
     return checks
 
 
-def check(config, name, trace):
-    case = select(config, name)
-    return summarize(name, trace, evaluate(case, config["trace_schema"], trace))
-
-
 def summarize(name, trace, checks):
     for row in checks:
         if not row["pass"]:

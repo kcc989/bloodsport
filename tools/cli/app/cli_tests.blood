@@ -122,13 +122,14 @@ test "Python keeps the forms that did not move" {
             "test --project /traced --scenario s --record r", "run --project /native", "run --project /missing", "new",
             "run --unknown", "run", "run --project /traced --timeout-ms 500", "run --example dispatch --live s",
             "run --example app --adapter ./app", "replay /new.json --from-tick -1", "replay /missing",
-            "inspect /old.json --list", "inspect /new.json --timeline --select a --select b",
+            "run --example platformer", "replay /old.json", "check --isolated --project /web", "run --isolated",
+            "replay /new.json --isolated", "describe --project /web", "doctor --project /native", "bench --project /missing",
+            "build --project /traced --output o", "inspect /old.json --list", "inspect /new.json --timeline --select a --select b",
         ] { assert route(line.split(" ")) == 0 }
         for line in [
-            "api --guide", "new app --kit k", "new app --template physics", "check --isolated --project /native",
-            "test --project /web", "test --project /traced --scenario s --evidence e", "run --project /web",
-            "run --example platformer", "run --project /native --timeout-ms 500", "replay /old.json",
-            "replay /tuned.json", "replay /new.json --isolated", "inspect /new.json --object o", "inspect /web --timeline",
+            "api --guide", "new app --kit k", "new app --template physics", "describe",
+            "test --project /web", "test --isolated --project /web", "doctor --project /web", "bench --project /web", "test --project /traced --scenario s --evidence e", "run --project /web",
+            "build --project /web --output o", "run --project /native --timeout-ms 500", "replay /tuned.json", "inspect /new.json --object o", "inspect /web --timeline",
         ] { assert route(line.split(" ")) == PYTHON }
     }
 }
@@ -209,4 +210,46 @@ test "a comparison names the streams that changed" {
     compare_tick(left, left, 0, schema)?
     let message = try { compare_tick(left, right, 0, schema)?; "" } catch { why => "${why.message} ${why.details.encode()}" }
     assert message == r#"streams mismatch at tick 0 {"tick":0,"component":"streams","streams":["n"]}"#
+}
+
+priv fn registered(sources: str) -> str {
+    "{\"name\":\"app\",\"entry\":\"app.main\",\"protocol\":\"native\",\"isolated_sources\":$sources}"
+}
+
+test "an isolated copy holds only the declared files" {
+    provide { std.sys.MemFs } {
+        write_text("/app/workspace.blood", "Workspace {}")?
+        write_text("/app/src/main.blood", "namespace app")?
+        write_text("/app/secret", "x")?
+        write_text("/app/bloodsport.json", registered(r#"["workspace.blood","src/main.blood"]"#))?
+        isolate("/app", "/copy")?
+        assert read_text("/copy/src/main.blood")? == "namespace app"
+        assert exists("/copy/bloodsport.json")? && !exists("/copy/secret")?
+        for sources in [
+            "[]", r#"["src/main.blood"]"#, r#"["workspace.blood","bloodsport.json"]"#, r#"["workspace.blood","../x"]"#,
+            r#"["workspace.blood","/app/secret"]"#, r#"["workspace.blood","src"]"#, r#"["workspace.blood","src//main.blood"]"#,
+            r#"["workspace.blood","missing"]"#, r#"["workspace.blood",3]"#, r#"["workspace.blood","./secret"]"#, "3",
+        ] {
+            write_text("/app/bloodsport.json", registered(sources))?
+            let refused = try { isolate("/app", "/other")?; false } catch { Problem { .. } => true }
+            assert refused
+        }
+    }
+}
+
+test "a workload counts observations and the range of each counter" {
+    let ticks: Vec<std.json.Value> = [
+        parse(r#"{"streams":[{"stream":"n","kind":"counter","value":4},{"stream":"e","kind":"event","value":"x"}]}"#)?,
+        parse(r#"{"streams":[{"stream":"n","kind":"counter","value":-2},{"stream":"n","kind":"counter","value":1}]}"#)?,
+    ]
+    assert canonical(workload(ticks)?) == canonical(parse(
+        r#"{"inputs":2,"observations":4,"streams":{"n":{"samples":3,"min":-2,"max":4,"last":1},"e":{"samples":1}}}"#)?)
+}
+
+test "an older example has two lines for each tick" {
+    let checkpoint = parse(r#"{"tick":1,"input_hash":{"hi":1,"lo":2},"state_hash":{"hi":3,"lo":4}}"#)?
+    let sample = parse(r#"{"tick":1,"stream":"world","value":5}"#)?
+    assert older_tick(checkpoint, sample, 1)?.get_view("sample").is_some()
+    let refused = try { let _ = older_tick(checkpoint, sample, 0)?; false } catch { Problem { .. } => true }
+    assert refused
 }

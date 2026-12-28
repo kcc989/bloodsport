@@ -77,9 +77,9 @@ priv fn recovery(cli: str, command: str, project: Option<str>, why: Problem, aga
     if repeats.contains(why.code) { return [again.clone()] }
     let .Some(folder) = project else { return [] }
     match why.code {
-        "scenario_failed" | "replay_diverged" => [again.clone()],
+        "scenario_failed" | "replay_diverged" | "unsupported_host" => [again.clone()],
         "compiler_failed" => [step(cli, "doctor", folder), step(cli, if command == "test" { "test" } else { "check" }, folder)],
-        "missing_file" | "process_failed" => [step(cli, "doctor", folder)],
+        "missing_file" | "process_failed" | "probe_failed" => [step(cli, "doctor", folder)],
         _ => [step(cli, "describe", folder)],
     }
 }

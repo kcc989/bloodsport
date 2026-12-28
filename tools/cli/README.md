@@ -29,10 +29,12 @@ with its linker:
 | --- | --- | --- |
 | `api` | Packages, examples, search and symbols | `--guide` |
 | `new` | `minimal`, `observable`, `decisions` and `rail` | `graphics`, `physics`, `--kit`, `--recorder` |
-| `check` | Built-in examples and projects | `--isolated` |
-| `test` | Built-in examples and projects, `--scenario` and `--record` | Browser projects, `--evidence`, `--on-failure`, `--isolated` |
-| `run` | Native and observable projects, `--example dispatch`, `--adapter` | Browser projects, the two examples with the older trace format, `--timeout-ms` for a native project, `--isolated` |
-| `replay` | Traces with the `bloodsport.headless.v2` format | Older traces, traces with presets or public objects, `--isolated` |
+| `check` | Built-in examples and projects | None |
+| `test` | Built-in examples and projects, `--scenario` and `--record` | Browser projects, `--evidence`, `--on-failure` |
+| `run` | Native and observable projects, built-in examples, `--adapter` | Browser projects, `--timeout-ms` for a native project |
+| `replay` | Saved traces | Traces with presets or public objects |
+| `describe` | `--project` | The list of all registrations |
+| `doctor`, `build`, `bench` | Native and observable projects | Browser projects |
 | `inspect` | Saved traces | `--object` with its options, recorder directories |
 
 All other commands are in [`commands.py`](commands.py). Both programs use the
