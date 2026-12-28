@@ -7,7 +7,7 @@ demo=examples/physics
 export CARGO_TARGET_DIR="$PWD/$backend/target"
 out=$CARGO_TARGET_DIR/release
 cargo build --locked --release --manifest-path "$backend/Cargo.toml"
-cargo test --locked --release --manifest-path "$backend/Cargo.toml" -- --nocapture
+cargo test --locked --release --manifest-path "$backend/Cargo.toml" -- --nocapture --test-threads=1
 mkdir -p "$pkg/native"
 cp "$out/libbloodsport_rapier.a" "$pkg/native/"
 

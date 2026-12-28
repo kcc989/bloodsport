@@ -392,3 +392,45 @@ test "saved bytes reject corruption and restore independent joints and handles" 
         match World.load_bytes(data) { .None => {}, .Some(_) => { assert false } }
     }
 }
+
+test "collider bounds and capped debug lines use world space and owned results" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let cube = w.add(Description {
+            motion: .Fixed, position: Vector { x: 4.0 }, sensor: true, membership: 2
+            shape: .Box { half: Vector { x: 1.0, y: 1.0, z: 1.0 } }
+        }).get()?
+        let info = w.collider(cube).get()?
+        assert info.kind == .Box && info.sensor && info.membership == 2
+        assert info.minimum.x == 3.0 && info.maximum.x == 5.0
+        let preview = w.debug_lines(2, 5).get()?
+        assert preview.truncated && preview.lines.len() == 5
+        let all = w.debug_lines(2, 12).get()?
+        assert !all.truncated && all.lines.len() == 12
+        let hidden = w.debug_lines(1, 12).get()?
+        assert !hidden.truncated && hidden.lines.len() == 0
+        assert w.remove(cube) && w.close()
+        for i in 0u64..all.lines.len() {
+            assert all.lines[i].body == cube
+            assert all.lines[i].start.x >= 3.0 && all.lines[i].end.x <= 5.0
+        }
+    }
+}
+
+test "box and capsule queries use full extents and preserve body ordering" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let box = w.add(Description {
+            motion: .Fixed, position: Vector { x: 4.0, y: 1.25 }
+            shape: .Box { half: Vector { x: 0.5, y: 0.5, z: 0.5 } }
+        }).get()?
+        let probe = QueryShape.Box { half: Vector { x: 0.25, y: 1.0, z: 0.25 } }
+        let hits = w.sweep(Vector {}, probe, Vector { x: 6.0 }, Filter {}).get()?
+        assert hits.len() == 1 && hits[0].body == box
+        assert std.f32.abs(hits[0].distance - 3.25) < 0.005
+        let tall = QueryShape.CapsuleY { radius: 0.25, half_segment: 1.0 }
+        let bodies = w.overlap(Vector { x: 4.0 }, tall, Filter {}).get()?
+        assert bodies.len() == 1 && bodies[0] == box
+        assert w.close()
+    }
+}

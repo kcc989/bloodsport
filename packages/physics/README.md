@@ -35,8 +35,8 @@ membership through their masks. Pair reports the final narrow-phase state
 from stepping, so transient substep contacts may be missed. Sensors report
 overlap without response. Rays normalize direction, include sensors, apply
 the supplied membership filter and return the closest solid hit, including
-distance zero from inside. A miss or invalid ray returns None. The first ray
-after mutation or stepping rebuilds the query index.
+distance zero from inside. A miss or invalid ray returns None. The first spatial query
+after geometry changes or stepping rebuilds the shared Rapier query index.
 
 ## Geometry and material
 
@@ -78,10 +78,28 @@ after mutation or stepping rebuilds the query index.
 - `overlap_ball` returns all bodies in creation order. `sweep_ball` takes
   a displacement longer than 1e-8 m and reports world-space surface normals
   and travel distances, nearest first with creation order breaking ties.
-  Both include sensors, use the same masks as rays, scan every collider
-  and return owned results. Invalid inputs return None. A valid miss is
+  Both include sensors, use the same masks as rays and return owned results. Invalid inputs return None. A valid miss is
   an empty vector. Use a sweep when ties matter, as ray ties follow Rapier
   traversal order.
+
+## Shape queries and debug rendering
+
+Use `w.overlap(center, shape, filter)` or
+`w.sweep(center, shape, displacement, filter)` with QueryShape.Ball,
+Box (axis-aligned half extents) or CapsuleY. The sphere convenience
+methods use the same pipeline. A conservative swept bounding box selects
+candidates from the Rapier query tree. Parry performs the exact shape
+tests. Results are sorted after traversal so index order does not affect
+ties. Large diagonal sweeps can still visit many candidates.
+
+Use `w.collider(body)` to get a shape kind, world-space axis-aligned
+bounds, membership bits and sensor flag. `w.debug_lines(mask, limit)`
+extracts an owned wireframe from Rapier's debug renderer. Each line
+carries its body and two world-space endpoints. The mask selects body
+memberships independent of collision response. Set a limit of 1–262144
+segments and check `truncated` before assuming complete geometry. The
+limit bounds output storage, not the cost of tessellating a large shape.
+Use these segments for visualization, never for collision detection.
 
 ## Virtual capsule controller
 
@@ -202,3 +220,19 @@ It compares all 240 subsequent samples of height bits, vertical velocity
 bits and event count with uninterrupted execution. It also checks damaged,
 truncated and extended files. Chromium independently tests a second pair
 of WASM instances. See [the host fixture](../../examples/physics/disk.blood).
+
+
+## Query and event benchmark
+
+Run `examples/physics/verify.sh` to run the release Rust tests serially.
+On a Linux x86-64 Intel Xeon Platinum 8573C with Rust 1.90.0, query4096
+measured 512 filtered two-hit sphere sweeps over a 64×64 grid. Warm p50/p95
+were 388/480 ns indexed and 65,770/89,972 ns with a full scan. The first
+indexed query including tree construction took 354,834 ns. These times
+include reading hit fields in Rust. A separate scan comparison checked
+all hit fields for 288 queries before and after motion and removal.
+
+The same run measured 5.98 ms for a cold step starting 1,024 floor contacts,
+and 26.87 ms for 30 substeps recording 1,024 sensor enters and 1,024 exits.
+These whole-step figures include collision detection and solving.
+Measurements vary with workload and machine.
