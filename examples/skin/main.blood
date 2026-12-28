@@ -64,3 +64,14 @@ pub fn extract(data: [u8], times: [f32], mut bind: [animation.BindVertex],
     counts[5] = info.duration.to_bits()
     1
 }
+
+/// Bridge to the actual graphics record. Discard the output on failure.
+@export("skin_compact")
+pub fn compact(palette: [animation.JointMatrix], mut out: [gfx.Joint]) -> u32 {
+    if out.len < palette.len { return 0 }
+    for i in 0..palette.len {
+        let rows = try { animation.compact_joint(palette[i])? } catch { _ => return 0 }
+        out[i] = gfx.Joint { x:rows[0], y:rows[1], z:rows[2] }
+    }
+    1
+}

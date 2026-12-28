@@ -3,6 +3,9 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+import os
+import subprocess
+import tempfile
 
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
@@ -39,7 +42,12 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
         assert changed > 20000, changed
     assert ImageChops.difference(shots[0],shots[3]).getbbox() is None
     print(browser.version, page.locator("footer").inner_text(), "3 poses, exact replay")
-    print(page.evaluate("async () => (await import('./parity.js')).comparePalettes()"))
+    with tempfile.TemporaryDirectory() as temp:
+        reference = Path(temp) / "native.bin"
+        subprocess.run(["./check", str(reference)], cwd=out, check=True,
+                       env={**os.environ, "LD_LIBRARY_PATH": str(out)})
+        page.route("**/native.bin", lambda route: route.fulfill(path=reference))
+        print(page.evaluate("async () => (await import('./parity.js')).comparePalettes('./native.bin')"))
     assert not errors, errors
     browser.close()
     http.shutdown()
