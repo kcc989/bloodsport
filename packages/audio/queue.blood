@@ -54,3 +54,21 @@ pub fn QueuePolicy.observe(p: QueuePolicy, previous: QueueBudget,
     let wait=if pending>limit { pending-limit } else { 0u32 }
     .Some(QueueHealth { budget:b,pressure,refill_blocks:refill,wait_frames:wait })
 }
+
+/// Temporary top-up before a caller-scheduled job. The horizon includes the
+/// job and any safety margin. Does not change adaptive history or the target.
+pub struct QueueCover {
+    pub blocks: u32
+    pub projected: u32
+    pub shortfall: u32
+}
+
+pub fn QueuePolicy.cover(p: QueuePolicy, pending: u32, horizon: u32) -> Option<QueueCover> {
+    let .Some(_) = p.observe(QueueBudget {target:p.minimum},pending,0,0) else { return .None }
+    if pending>p.maximum { return .None }
+    let need=std.num.max(pending,horizon)-pending
+    let rounded=need/p.block + (if need%p.block==0 {0u32} else {1u32})
+    let blocks=std.num.min(rounded,(p.maximum-pending)/p.block)
+    let projected=pending+blocks*p.block
+    .Some(QueueCover {blocks,projected,shortfall:std.num.max(projected,horizon)-projected})
+}

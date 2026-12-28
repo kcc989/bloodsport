@@ -94,6 +94,8 @@ assert.deepEqual(queue.stats(), {
 });
 assert.deepEqual(queue.health(), {
   gaps:450, resumed:450, cancelled:0, openGapFrames:0,
+  lastDiscardAt:null,lastDiscardFrames:0,
+  emptyQuanta:450*4,partialQuanta:0,firstGapAt:187*512,lastGapAt:(449*374+187)*512,
   longestGapFrames:512, longestGapMs:512*(1000/48000),
   queuedMs:0, peakQueuedMs:512*(1000/48000),
 });
@@ -106,6 +108,8 @@ assert(await room);
 assert(!await queue.waitForRoom(512,512,1));
 const cancelled = queue.waitForRoom(512,512,500);
 assert(await queue.reset() && !await cancelled);
+assert.equal(queue.health().lastDiscardAt,delivered+128);
+assert.equal(queue.health().lastDiscardFrames,384);
 assert(queue.start(currentFrame/48000));
 assert(node.processor.process([], outputs));
 assert(queue.push(new Float32Array(34),true));
@@ -126,9 +130,14 @@ for (let i=0; i<6; i++) {
   assert.equal(h.openGapFrames,(i+1)*128-17);
 }
 assert.equal(queue.health().longestGapFrames,751);
+assert.equal(queue.health().emptyQuanta,1806);
+assert.equal(queue.health().partialQuanta,1);
+assert.equal(queue.health().lastGapAt,delivered+128+17+17);
 assert(await queue.reset() && queue.push(samples));
 assert.equal(queue.health().openGapFrames,0);
 assert.equal(queue.health().cancelled,1);
+assert.equal(queue.health().lastDiscardAt,delivered+128);
+assert.equal(queue.health().lastDiscardFrames,384);
 assert.equal(queue.health().resumed,451);
 assert.equal(queue.health().queuedMs,512*(1000/48000));
 const closing = queue.waitForRoom(512,512,500);

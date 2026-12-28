@@ -346,3 +346,35 @@ boost must be whole blocks. Reserve cannot exceed minimum minus one
 block. The function rejects inconsistent settings or state with None.
 Equal bounds hold a fixed target while preserving pressure reports.
 The helper allocates no buffers and owns no clock, world or device.
+
+### Preparing for a known scheduling gap
+
+Call `policy.cover(pending,horizon)` just before starting work that will
+prevent a refill. Supply a horizon in frames that includes your expected
+job duration, callback jitter and the next refill cost. For example, a
+95 ms job plus 45 ms of margin at 48 kHz needs 6,720 frames.
+
+```blood
+let p=bloodsport.audio.QueuePolicy {
+    block:960,minimum:3840,maximum:7680,
+    reserve:1440,boost:1920,stable_frames:96000
+}
+let .Some(plan)=p.cover(3712,6720) else {return false}
+assert plan.blocks==4 && plan.projected==7552 && plan.shortfall==0
+```
+
+Submit up to `blocks` complete blocks if the source and sink allow. The
+plan rounds up to cover the job, then caps by whole blocks that fit under
+maximum. It returns None for a malformed policy or pending above maximum.
+`projected` assumes no consumption during submission. `shortfall` is the
+remaining uncovered frame count even after a successful refill. Split or
+defer the job if needed. Check each actual submission and account for
+frames consumed while filling. An acknowledged queue depth can lag behind
+the sink.
+
+This calculation leaves the adaptive budget unchanged. After the job use
+`observe` as usual, allowing any extra queued PCM to drain. Advance filling
+requires known source data. It increases the delay before later controls
+can affect playback. Do not advance a simulation or its input clock just
+to meet an audio target. See [Lockgate](../../examples/lockgate/README.md)
+for a comparison with a reactive producer.

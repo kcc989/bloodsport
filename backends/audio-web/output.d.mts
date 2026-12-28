@@ -35,6 +35,12 @@ export interface QueueStats {
   available: number;
 }
 export interface QueueHealth {
+  lastDiscardAt: number | null;
+  lastDiscardFrames: number;
+  emptyQuanta: number;
+  partialQuanta: number;
+  firstGapAt: number | null;
+  lastGapAt: number | null;
   gaps: number;
   resumed: number;
   cancelled: number;

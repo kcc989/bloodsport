@@ -12,6 +12,8 @@ class StereoQueue extends AudioWorkletProcessor {
     this.gaps = this.resumed = this.cancelled = 0;
     this.openGap = this.longest = 0;
     this.missed = 0;
+    this.delivered = this.emptyQuanta = this.partialQuanta = 0;
+    this.firstGapAt = this.lastGapAt = null;
     this.port.onmessage = ({ data }) => {
       if (data === null) {
         this.closed = true;
@@ -45,7 +47,8 @@ class StereoQueue extends AudioWorkletProcessor {
 
   report(count) {
     this.port.postMessage([count, this.missed, this.gaps, this.resumed,
-      this.cancelled, this.openGap, this.longest]);
+      this.cancelled, this.openGap, this.longest, this.emptyQuanta, this.partialQuanta,
+      this.firstGapAt, this.lastGapAt]);
     this.missed = 0;
   }
 
@@ -67,8 +70,15 @@ class StereoQueue extends AudioWorkletProcessor {
       this.openGap = 0;
     }
     const tail = this.final ? 0 : left.length - first - count;
+    this.delivered += count;
     if (tail) {
-      if (!this.openGap) ++this.gaps;
+      if (count || first) ++this.partialQuanta;
+      else ++this.emptyQuanta;
+      if (!this.openGap) {
+        ++this.gaps;
+        this.firstGapAt ??= this.delivered;
+        this.lastGapAt = this.delivered;
+      }
       this.openGap += tail;
       this.longest = Math.max(this.longest, this.openGap);
       this.missed += tail;
