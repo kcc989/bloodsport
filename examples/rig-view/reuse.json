@@ -139,6 +139,12 @@
     "p95": [112.284777,374.122967,755.403488],
     "p99": [161.080513,582.848944,1230.92404]
   },
+  "selection": {
+    "source": "Flux bound derived from the same Bloodshot pointFlux and PointLight3D fields as lamps. Uses the CC0 Knight and existing spotlight atlas.",
+    "method": "Stable ranking against an independent float64 sort, native and Chromium image comparison, separate Chromium all-source shader reference.",
+    "benchmark": "evidence/many.json",
+    "scope": "SwiftShader, 512x288, one moving rig, 64/256 authored sources, 4/16 selected including the key. See MANY.md for samples and limits."
+  },
   "spot": {
     "source": "Bloodshot PointLight3D and pointFlux as in lamps. Existing lit.wgsl depth filter shared by both projections.",
     "method": "Compare spotlight PCF on the CC0 Knight floor with segment intersections through independently CPU-posed triangles. Also compare native and Chromium captures.",

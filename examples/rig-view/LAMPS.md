@@ -6,6 +6,8 @@
 |---|---|---|
 | ![One light](evidence/lamps-1.png) | ![Four lights](evidence/lamps-4.png) | ![Atmosphere](evidence/lamps-mist.png) |
 
+To prioritize sources within a fixed budget, see [light selection](MANY.md).
+
 For a cone that casts shadows alongside the sun, see [spotlight shadows](SPOT.md).
 
 ## Try it

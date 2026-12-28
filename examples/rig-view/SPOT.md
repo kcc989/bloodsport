@@ -16,6 +16,7 @@ to scrub the [CC0 Knight](CHARACTER.md) and use these keys in either viewer.
 | Y | Move the warm light across the actor and aim it back at the origin |
 | D | Show its visibility from black (blocked) to white (visible) |
 | U | Bypass the spotlight shadow and mask while keeping the same lights and sun shadow |
+| C | Cycle through [64 and 256 sources](MANY.md) and back to this preset |
 | L | Cycle between 4, 16 and 1 local lights |
 | F | Toggle height fog |
 | S | Toggle all shadows |
