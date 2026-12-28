@@ -29,7 +29,7 @@ else
     cp -R "$root"/packages/{assets,animation} "$root"/backends/bloodshot-core .
     echo 'Workspace {toolchain:"0.0.25", members:["assets","animation","bloodshot-core","app"]}' >workspace.blood
 fi
-echo 'Package {name:"pose_view",ffi:Ffi {symbols:["sample_graph","sample_program","sample_external","edit_events","sample_mapping","sample_chains"]},
+echo 'Package {name:"pose_view",ffi:Ffi {symbols:["sample_graph","sample_program","sample_external","edit_events","sample_mapping","sample_chains","sample_twist"]},
  deps:[Dep {name:"animation"},Dep {name:"assets"},Dep {name:"bloodshot"}]}' >app/package.blood
 "$blood" check
 "$blood" test
@@ -39,7 +39,7 @@ sed -i 's/Ffi {symbols/Ffi {common: Link {ld_flags:["--export-memory"]},symbols/
 cp "$root"/examples/animation/inspector/{index.html,view.js,blend.json,ease.json,fox-mask.json} web/
 if [[ ${1:-} == --mapping || ${1:-} == --serve-mapping ]]; then
     src=$root/examples/animation/inspector
-    cp "$root/target/Knight.glb" "$src"/mapping.html web/
+    cp "$root/target/Knight.glb" "$src"/{mapping.html,twist.js} web/
     python3 "$src/correspondence.py" "$src/humanoid.json" web/CesiumMan.glb web/Knight.glb >web/map.json
 fi
 if [[ ${1:-} == --serve || ${1:-} == --serve-mapping ]]; then
