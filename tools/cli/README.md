@@ -18,6 +18,29 @@ inspects it and verifies the repair against recorded inputs.
 | Check application rules | [Audit telemetry](AUDIT.md) · [Explore legal actions](SEEK.md) · [Branch a physics save](REWIND.md) |
 | Register your own adapters | [Renderer](#register-a-renderer) · [Observations and input](#register-observations-and-input-scenarios) |
 
+## Commands in Blood
+
+The commands are moving from Python to Blood. The Blood program is in
+[`app`](app). `tools/cli/bloodsport` builds it into `target/bloodsport-cli` on
+first use and after a source change. These commands need only Bash and Blood
+with its linker:
+
+| Command | In Blood | Still in Python 3.10+ |
+| --- | --- | --- |
+| `api` | Packages, examples, search and symbols | `--guide` |
+| `new` | `minimal`, `observable`, `decisions` and `rail` | `graphics`, `physics`, `--kit`, `--recorder` |
+| `check` | Built-in examples and projects | `--isolated` |
+| `test` | Built-in examples and projects | Browser projects, `--scenario` and its outputs, `--isolated` |
+| `run` | Programs with the `native` protocol | Observable and browser projects, `--example`, `--timeout-ms`, `--isolated` |
+
+All other commands are in [`commands.py`](commands.py). Both programs use the
+same command line, exit codes and `--diagnostics` report. The launcher asks the
+Blood program (`--route`) which one has the command.
+
+To move a form, change `is_moved` in `app/main.blood`, and delete the Python
+version when no other command uses it. Run `blood test tools/cli/app`,
+`python3 tools/cli/test_api.py` and `python3 tools/cli/test_projects.py`.
+
 ## Report failures to an agent
 
 Put `--diagnostics NEW.json` **before** the command. Keep the compiler's
@@ -174,7 +197,7 @@ prove a target links. Run the target's build and exercise its entry point.
 
 `describe --project` prints the local registration. `schema` lists available
 JSON Schema documents. Pass a name to emit one Draft 2020-12 document on
-stdout. The command uses only Python's standard library.
+stdout. `schema` uses only Python's standard library.
 
 | Name | Value being described |
 | --- | --- |
@@ -282,7 +305,7 @@ movement and a buffered jump. Both applications own initialization and stepping.
   generational ID and accepts jump requests for three ticks including the press.
   Its state hash covers height, biased velocity and request start/duration.
 
-The Python launcher builds a temporary Blood workspace containing only the selected
+The Python program builds a temporary Blood workspace containing only the selected
 packages, invokes the native entry and captures its stdout. Add examples explicitly
 to APPS. Entries accept the JSON input array on stdin and emit a bs_replay.Checkpoint
 and a bs_inspector.Sample as successive JSON lines per zero-based tick. Only

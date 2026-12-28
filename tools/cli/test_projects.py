@@ -1,5 +1,7 @@
 """Exercise the installed command from outside the Bloodsport checkout."""
 import json
+import os
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -70,6 +72,47 @@ class Workspace(unittest.TestCase):
                     config["name"] = "different"
                     (folder / "bloodsport.json").write_text(json.dumps(config))
                     self.assertIn("does not match", call("replay", "record", "--project", name, ok=False))
+
+    def test_native_program(self):
+        """A program owns its input, and an interrupt leaves no process or build behind."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()  # macOS reaches its temporary folder through a link.
+            env = dict(os.environ, TMPDIR=temp)
+            subprocess.run([CLI, "new", "app"], cwd=root, check=True, stdout=subprocess.DEVNULL)
+            source = root / "app/app/main.blood"
+            source.write_text("""namespace starter
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.sys.Stdio.read_all_bytes(100)?)?
+    7
+}
+""")
+            run = subprocess.run([CLI, "--diagnostics", "exit.json", "run", "--project", "app"], cwd=root,
+                                 env=env, input=b"typed", capture_output=True)
+            self.assertEqual((run.returncode, run.stdout), (1, b"typed"), run.stderr)
+            report = json.loads((root / "exit.json").read_text())
+            self.assertEqual(report["code"], "process_failed")
+            self.assertEqual(report["details"]["tool_exit"], 7)
+            self.assertEqual(report["recovery"], [[str(CLI), "doctor", "--project", str(root / "app")]])
+
+            source.write_text("""namespace starter
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("ready\\n")?
+    while true {}
+}
+""")
+            # The terminal sends an interrupt to the whole group, but a supervisor stops only the command.
+            # A shell starts background jobs with the interrupt ignored, so restore it.
+            for stop, send in ((signal.SIGINT, os.killpg), (signal.SIGTERM, os.kill)):
+                with self.subTest(stop), subprocess.Popen(
+                        [CLI, "run", "--project", "app"], cwd=root, env=env, text=True, stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, start_new_session=True,
+                        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL)) as run:
+                    self.assertEqual(run.stdout.readline(), "ready\n")
+                    send(run.pid, stop)
+                    self.assertEqual(run.wait(timeout=10), -stop)
+                    # The program shares the output pipe, so the end of the pipe proves that it stopped.
+                    self.assertEqual(run.stdout.read(), "")
+                    self.assertEqual(list(root.glob(".bloodsport*")), [])
 
 
 if __name__ == "__main__":

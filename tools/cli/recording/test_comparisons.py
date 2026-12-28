@@ -14,7 +14,7 @@ from mcp.client.stdio import stdio_client
 from . import timelines
 from .observations import Observer
 
-CLI = Path(__file__).resolve().parents[1]/"bloodsport"
+CLI = Path(__file__).resolve().parents[1]/"commands.py"
 
 
 def cli_pair(a,b,start,count,frames,fields):

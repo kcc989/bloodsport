@@ -22,89 +22,29 @@ import scenarios
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATES = ("minimal", "observable", "decisions", "rail", *portable.HOSTS)
 CONFIG = "bloodsport.json"
-MINIMAL = """namespace starter
-
-pub fn ticks(elapsed: u32) -> u64 {
-    if bs_clock.advance(16, 0, elapsed, 4) is .Some(batch) { return batch.ticks }
-    0
-}
-
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("ticks=${ticks(32)}\\n")?
-}
-
-test "application chooses its catch-up limit" {
-    assert ticks(32) == 2
-    assert ticks(1000) == 4
-}
-"""
-
 
 def create(folder, template):
+    """Create a browser starter. The Blood program creates the others."""
+    if template not in portable.HOSTS:
+        raise ValueError("start this template through tools/cli/bloodsport")
     folder.mkdir(parents=True)
     print(json.dumps(populate(folder, template)))
 
 
 def populate(folder, template, archive=None):
+    if template not in portable.HOSTS:
+        return populate_from_kit(folder, template, archive)
     app = folder / "app"
     app.mkdir()
-    if template in portable.HOSTS:
-        if archive:
-            import kit
-            deps = [kit.sdk.PACKAGES["gfx"]]
-            if template == "physics":
-                deps.extend([kit.sdk.PACKAGES["input"], kit.sdk.HOST_PACKAGES["physics"],
-                             kit.sdk.HOST_PACKAGES["platform_web"]])
-            members, provenance = kit.install(folder, archive, deps, True)
-        dependencies, config = portable.create(folder, template, folder / "sdk" if archive else ROOT)
-    elif template == "rail":
-        dependencies = ["extras/clock", "extras/replay", "tools/inspector"]
-        source = Path(__file__).with_name("rail")
-        for name in ("world", "main", "draw"):
-            shutil.copyfile(source / (name + ".blood.in"), app / (name + ".blood"))
-        (app / "package.blood").write_text(
-            'Package { name: "rail", entry: "rail.main", caps: [.Stdio], '
-            'deps: [Dep { name: "bs_clock" }, Dep { name: "bs_replay" }, Dep { name: "bs_inspector" }] }\n')
-        config = json.loads((source / "project.json").read_text())
-        config["inputs"] = config["scenarios"]["crossing"]["inputs"]
-    elif template == "decisions":
-        dependencies = ["extras/action", "extras/replay", "tools/inspector"]
-        source = ROOT / "examples/custom-world/routing"
-        for name in ("policy", "trace"):
-            shutil.copyfile(source / (name + ".blood.in"), app / (name + ".blood"))
-        (app / "package.blood").write_text(
-            'Package { name: "routing", entry: "routing.main", caps: [.Stdio], '
-            'deps: [Dep { name: "bs_action" }, Dep { name: "bs_replay" }, Dep { name: "bs_inspector" }] }\n')
-        config = json.loads((source / "decisions.json").read_text())
-        config["inputs"] = config["scenarios"]["weights"]["inputs"]
-    elif template == "minimal":
-        dependencies = ["extras/clock"]
-        (app / "main.blood").write_text(MINIMAL)
-        (app / "package.blood").write_text(
-            'Package { name: "starter", entry: "starter.main", caps: [.Stdio], '
-            'deps: [Dep { name: "bs_clock" }] }\n')
-        config = dict(name="starter", entry="starter.main", protocol="native")
-    else:
-        dependencies = ["extras/replay", "tools/inspector"]
-        for path in (ROOT / "tools/cli/dispatch").glob("*.blood"):
-            shutil.copyfile(path, app / path.name)
-        config = dict(name="my-queue", entry="bs_dispatch.main", protocol=adapters.FORMAT,
-                      inputs=adapters.DEMO, trace_schema=scenarios.QUEUE_SCHEMA,
-                      scenarios=scenarios.QUEUE_CASES,
-                      reload=dict(schema="queue.content.v1", snapshot="dispatch.v1",
-                                  fields=dict(advance="integer")),
-                      fuzz=dict(corpus=[dict(advance=1, delays=[1]), dict(advance=3, delays=[]),
-                                        dict(advance=2, delays=[0, 3])],
-                                progress=dict(stream="queue.interval", window=4)))
-        interval = dict(type="integer", minimum=0, maximum=1000000)
-        config["input_schema"] = dict(type="object", required=["advance","delays"],
-            properties=dict(advance=interval, delays=dict(type="array", items=interval, maxItems=256)))
-        content = dict(schema="queue.content.v1", snapshot="dispatch.v1", fields=dict(advance=1))
-        (folder / "content.json").write_text(json.dumps(content, indent=2) + "\n")
     if archive:
-        if template not in portable.HOSTS:
-            import kit
-            members, provenance = kit.install(folder, archive, dependencies, False)
+        import kit
+        deps = [kit.sdk.PACKAGES["gfx"]]
+        if template == "physics":
+            deps.extend([kit.sdk.PACKAGES["input"], kit.sdk.HOST_PACKAGES["physics"],
+                         kit.sdk.HOST_PACKAGES["platform_web"]])
+        members, provenance = kit.install(folder, archive, deps, True)
+    dependencies, config = portable.create(folder, template, folder / "sdk" if archive else ROOT)
+    if archive:
         config["kit"] = provenance
         dependencies = members
     for dep in ([] if archive else dependencies):
@@ -113,6 +53,28 @@ def populate(folder, template, archive=None):
         for path in (ROOT / dep).iterdir():
             if path.suffix == ".blood" or path.name.startswith("LICENSE"):
                 shutil.copyfile(path, dest / path.name)
+    return register(folder, dependencies, config)
+
+
+def populate_from_kit(folder, template, archive):
+    """Replace the packages that the Blood starter copied with the kit's packages."""
+    import kit
+    starter = folder / "starter"
+    run = subprocess.run([diagnostics.CLI, "new", starter, "--template", template], capture_output=True, text=True)
+    if run.returncode:
+        raise ValueError(run.stderr.strip().removeprefix("bloodsport: "))
+    config = json.loads(run.stdout)
+    dependencies = sorted(path.parent.relative_to(starter).as_posix()
+                          for path in starter.rglob("package.blood") if path.parent != starter / "app")
+    for name in ("app", "content.json"):
+        if (starter / name).exists():
+            (starter / name).rename(folder / name)
+    shutil.rmtree(starter)
+    members, config["kit"] = kit.install(folder, archive, dependencies, False)
+    return register(folder, members, config)
+
+
+def register(folder, dependencies, config):
     members = json.dumps(["app", *dependencies])
     (folder / "workspace.blood").write_text(
         'Workspace { toolchain: "0.0.25", members: ' + members + ' }\n')

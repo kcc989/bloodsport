@@ -1,0 +1,139 @@
+/// `bloodsport api`: packages, examples and public symbols of a workspace.
+namespace bs_cli
+
+/// The filters of one `api` request.
+priv struct Query {
+    package: Option<str> = .None,
+    symbol: Option<str> = .None,
+    search: Option<str> = .None,
+    examples: bool = false,
+    limit: u64 = 25,
+}
+
+@derive(std.Json)
+priv struct Example {
+    name: str,
+    path: str,
+    entry: Option<str>,
+    deps: Vec<str>,
+    @std.Json(omit_empty) guide: Option<str>,
+}
+
+@derive(std.Json)
+priv struct Hit {
+    package: str,
+    name: str,
+    signature: str,
+    file: str,
+    doc: Option<str>,
+}
+
+@derive(std.Json) priv struct PackageList { packages: Vec<std.json.Value> }
+@derive(std.Json) priv struct ExampleList { examples: Vec<Example> }
+@derive(std.Json) priv struct SymbolList { package: std.json.Value, symbols: Vec<std.json.Value> }
+@derive(std.Json) priv struct Hits { total: u64, symbols: Vec<Hit>, examples: Vec<Example> }
+
+priv fn examples(root: str, inventory: Vec<Package>) -> Vec<Example> needs { std.sys.Fs } fails { Problem } {
+    let out: Vec<Example> = []
+    for item in inventory {
+        if !item.path.starts_with("examples/") { continue }
+        let readme = "${item.path}/README.md"
+        let guide: Option<str> = .None
+        if exists(std.path.join(root, readme))? { guide = .Some(readme) }
+        out.push(Example {
+            name: item.name.clone(), path: item.path.clone(), entry: optional(item.info, "entry"),
+            deps: [dep.as_str() ?? "" for dep in items(item.info, "deps")], guide,
+        })
+    }
+    out
+}
+
+/// The package that owns a module: the one with the longest matching folder.
+priv fn owner(paths: Map<str, str>, module: str) -> Option<str> {
+    let folder = module.clone()
+    while true {
+        if paths.get_cloned(folder) is .Some(name) { return .Some(name) }
+        let cut = std.text.rfind(folder, "/") ?? return .None
+        folder = folder[..cut].clone()
+    }
+    .None
+}
+
+/// How well a hit matches: the whole name, then part of the name, then its text.
+priv fn rank(hit: Hit, needle: str) -> u64 {
+    let name = std.text.lower(hit.name)
+    if name == needle { 0 } else if name.contains(needle) { 1 } else { 2 }
+}
+
+/// Puts the best matches first, and equal ones in name order.
+priv fn order(mut hits: Vec<Hit>, needle: str) {
+    hits.sort_by { a, b =>
+        let by_rank = rank(a, needle).cmp(rank(b, needle))
+        if by_rank == .Equal { a.name.cmp(b.name) } else { by_rank }
+    }
+}
+
+priv fn search(root: str, query: Query) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if query.symbol.is_some() || (query.examples && query.search.is_some()) || query.limit < 1 || query.limit > 200 {
+        fail problem("select one search mode and a limit of 1..200")
+    }
+    let inventory = packages(root)?
+    if query.package is .Some(wanted) {
+        let known = false
+        for item in inventory { known = known || item.name == wanted }
+        if !known { fail problem("unknown workspace package") }
+    }
+    let users = examples(root, inventory)?
+    if query.examples {
+        if query.package is .Some(wanted) { users.retain { e => e.deps.contains(wanted) } }
+        return std.json.encode(ExampleList { examples: users })
+    }
+    let needle = std.text.lower((query.search.clone() ?? "").trim())
+    if needle.is_empty() { fail problem("expected nonempty search text") }
+
+    let paths: Map<str, str> = Map.new()
+    for item in inventory { paths.insert(item.path.clone(), item.name.clone()) }
+    let data = ask_map(root, ["--sig", "--docs"], "signature inventory")?
+    let hits: Vec<Hit> = []
+    for entry in items(data, "sigs") {
+        if text(entry, "visibility") != "pub" { continue }
+        let .Some(package) = owner(paths, text(entry, "module")) else { continue }
+        if query.package is .Some(wanted) { if package != wanted { continue } }
+        let hit = Hit {
+            package, name: text(entry, "name"), signature: text(entry, "sig"),
+            file: text(entry, "file"), doc: optional(entry, "doc"),
+        }
+        let details = std.text.lower("${hit.signature} ${hit.doc ?? ""}")
+        if rank(hit, needle) == 2 && !details.contains(needle) { continue }
+        hits.push(move hit)
+    }
+    order(mut hits, needle)
+    let total = hits.len()
+    hits.truncate(query.limit)
+    users.retain { e => hits.any { hit => e.deps.contains(hit.package) } }
+    std.json.encode(Hits { total, symbols: hits, examples: users })
+}
+
+priv fn symbols(root: str, name: str, symbol: Option<str>) -> str needs { std.sys.Process } fails { Problem } {
+    if !is_package_name(name) { fail problem("invalid package name") }
+    let package = package_info(root, name)?
+    let data = ask_map(root, ["./${package.path}", "--sig", "--docs"], "signature inventory")?
+    let found: Vec<std.json.Value> = []
+    for entry in items(data, "sigs") {
+        if text(entry, "visibility") != "pub" { continue }
+        if symbol is .Some(wanted) { if text(entry, "name") != wanted { continue } }
+        found.push(entry.clone())
+    }
+    if symbol is .Some(wanted) {
+        if found.is_empty() { fail problem("no public symbol $wanted in $name") }
+    }
+    std.json.encode(SymbolList { package: package.info.clone(), symbols: found })
+}
+
+/// Answers `query` about the workspace at `root` with one JSON document.
+priv fn api(root: str, query: Query) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if query.examples || query.search.is_some() { return search(root, query)? }
+    if query.package is .Some(name) { return symbols(root, name, query.symbol)? }
+    if query.symbol.is_some() { fail problem("use --symbol with --package") }
+    std.json.encode(PackageList { packages: [item.info.clone() for item in packages(root)?] })
+}

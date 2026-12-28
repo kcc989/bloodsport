@@ -8,25 +8,6 @@ import tempfile
 
 import timeline
 
-QUEUE_SCHEMA = {
-    "id": "queue.observations.v1",
-    "streams": {
-        "queue.pending": {"kind": "counter", "type": "integer", "per_tick": True},
-        "queue.released": {"kind": "event", "type": "array", "per_tick": True},
-        "queue.interval": {"kind": "span", "type": "object", "per_tick": True},
-    },
-}
-QUEUE_CASES = {
-    "deadlines": {
-        "inputs": [{"advance": 2, "delays": [0, 2, 3]}, {"advance": 1, "delays": []}],
-        "expect": [
-            {"tick": 0, "stream": "queue.pending", "values": [1]},
-            {"tick": 0, "stream": "queue.released", "values": [[0, 2]]},
-            {"tick": 1, "stream": "queue.released", "values": [[3]]},
-            {"tick": 1, "stream": "queue.interval", "values": [{"start": 2, "end": 3}]},
-        ],
-    },
-}
 TYPES = {"integer": (int,), "number": (int, float), "boolean": (bool,),
          "string": (str,), "array": (list,), "object": (dict,), "null": (type(None),)}
 
