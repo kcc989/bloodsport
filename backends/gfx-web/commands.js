@@ -107,7 +107,7 @@ export function commandDevice(device,format,app,validate,sources,stream=false) {
                 depthStencil:e&1?{format:stencil?"depth24plus-stencil8":depthFormats[(e>>>10)&3],
                   stencilFront:stencil,stencilBack:stencil,stencilWriteMask:e&128?255:0,
                   depthWriteEnabled:true,depthCompare:"less"}:undefined,
-                fragment:e&512?undefined:{module,entryPoint:"fs",targets:e&16?[color,color]:[color]}});
+                fragment:e&512?undefined:{module,entryPoint:"fs",targets:e&16?[color,{...color,format:"rgba8unorm"}]:[color]}});
             break;
           }
           case 6:

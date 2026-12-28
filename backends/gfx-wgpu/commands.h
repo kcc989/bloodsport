@@ -183,6 +183,7 @@ static inline bool gfx_make_pipeline(GfxCommands *ctx,GfxObject *obj,WGPUStringV
     blend.color.dstFactor=blend.alpha.dstFactor=WGPUBlendFactor_OneMinusSrcAlpha;
     if (a[4]&4) color.blend=&blend;
     WGPUColorTargetState targets[]={color,color};
+    targets[1].format=WGPUTextureFormat_RGBA8Unorm;
     frag.targets=targets;
     obj->dynamic=(a[4]&32)!=0;
     if (obj->dynamic) {
