@@ -1,5 +1,7 @@
 # Platform
 
+[Build an independent reader and connect a live host](EXTERNAL.md).
+
 Add `Dep { name: "platform" }` for portable data types, clocks, scheduling and
 service results. Select a host backend in the application. The package owns
 no windows, global event loop or simulation state.

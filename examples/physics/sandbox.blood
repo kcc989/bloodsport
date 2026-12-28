@@ -29,6 +29,14 @@ pub fn sandbox_control(id: u32, op: u32, index: u32, x: f32, y: f32, z: f32) -> 
                 2 => w.apply_impulse(w.body_at(index).get()?, physics.Vector { x, y, z })
                 3 => w.set_motor(w.joint_at(index).get()?, .Velocity { speed: x, gain: y, maximum: z })
                 4 => w.set_motor(w.joint_at(index).get()?, .Off)
+                5 => {
+                    let body = w.body_at(index).get()?
+                    let point = w.center_of_mass(body).get()?
+                    point.y+=y
+                    w.add_force_at(body,physics.Vector { x },point)
+                }
+                6 => w.add_torque(w.body_at(index).get()?,physics.Vector { z:x })
+                7 => w.clear_loads(w.body_at(index).get()?)
                 _ => false
             }
             if ok { 1u32 } else { 0u32 }
@@ -85,6 +93,22 @@ pub fn sandbox_joint(id:u32,index:u32,mut out:[f32]) -> u32 {
                     match joint.kind { .Hinge=>3u32,.Slider=>4u32 }
                 }
             }
+        } catch { _=>0u32 }
+    }
+}
+
+@export("sandbox_loads")
+pub fn sandbox_loads(id:u32,index:u32,mut out:[f32]) -> u32 {
+    if out.len()!=3 || index>=256 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.from_host_token(id).get()?
+            let b = w.body_at(index).get()?
+            let load = w.loads(b).get()?
+            out[0]=load.force.x
+            out[1]=load.torque.z
+            out[2]=w.angular_velocity(b).get()?.z
+            1u32
         } catch { _=>0u32 }
     }
 }

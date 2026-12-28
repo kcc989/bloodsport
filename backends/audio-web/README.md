@@ -131,3 +131,31 @@ Sync before reading counters on a stalled open-ended stream. The Node
 stress test checks an exact 128-frame gap before a 17-frame final chunk,
 timeout, cancellation, reset and reuse. See examples/lockgate/live.mjs
 for one application-specific buffering policy.
+
+### Queue health
+
+`stream.health()` reports the latest acknowledged dropout counters plus
+the current producer-side queue estimate. Use `await stream.sync()` before
+reading an idle or starved worklet. An empty processor intentionally
+does not post on every quantum. A sync never breaks one continuous gap
+into several events.
+
+- `gaps` counts intervals of missing frames after scheduled start. The
+  intentional silence after a terminal chunk is excluded.
+- `resumed` counts gaps followed by actual queued frames, even when those
+  samples have zero amplitude. `cancelled` counts open gaps interrupted
+  by an acknowledged reset. Close terminates messaging and preserves the
+  last received snapshot without inferring recovery.
+- `openGapFrames` is zero between gaps. `longestGapFrames` includes the
+  current gap. `longestGapMs` converts by the context sample rate. The
+  running totals and maximum persist across resets.
+- `queuedMs` and `peakQueuedMs` reflect submitted frames awaiting
+  acknowledgement, including messages still in transit. These exclude
+  device latency. `stream.stats().underruns` still counts missing frames.
+
+Run `node --expose-gc examples/audio/stress.mjs` for the accelerated
+30-minute queue test. It checks 450 recovered 512-frame gaps, a 128-frame
+gap before a short terminal chunk and a 751-frame gap observed across six
+syncs before reset. The browser test in examples/audio/browser.py checks
+a 991-frame interrupted gap. Lockgate displays recoveries and the longest
+observed gap after a live crossing.

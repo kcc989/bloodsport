@@ -113,6 +113,7 @@ export async function openStream(context, capacity, destination = context.destin
   });
   const waiting = [];
   let state = "ready", pending = 0, consumed = 0, underruns = 0, discarded = 0;
+  let gaps=0, resumed=0, cancelled=0, openGap=0, longest=0, peak=0;
   let resetting = null, wake = null, final = false;
   function settle(ok) {
     if (!wake) return;
@@ -157,6 +158,7 @@ export async function openStream(context, capacity, destination = context.destin
       return;
     }
     const [frames, missed] = data;
+    [,,gaps,resumed,cancelled,openGap,longest] = data;
     pending -= frames;
     consumed += frames;
     underruns += missed;
@@ -189,6 +191,12 @@ export async function openStream(context, capacity, destination = context.destin
       if (!usable()) return state;
       return Math.max(0, Math.floor((target - pending) / block));
     },
+    health() {
+      usable();
+      const ms = 1000 / context.sampleRate;
+      return { gaps, resumed, cancelled, openGapFrames: openGap, longestGapFrames: longest,
+        longestGapMs: longest * ms, queuedMs: pending * ms, peakQueuedMs: peak * ms };
+    },
     stats() {
       usable();
       return { state, consumed, underruns, discarded, pending, available: active() ? capacity - pending : 0 };
@@ -213,6 +221,7 @@ export async function openStream(context, capacity, destination = context.destin
       node.port.postMessage(last ? {last: copy} : copy, [copy.buffer]);
       final = last;
       pending += samples.length / 2;
+      peak = Math.max(peak, pending);
       return true;
     },
     start(at) {

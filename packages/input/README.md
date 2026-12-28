@@ -1,5 +1,7 @@
 # Input
 
+[Negotiate event tags and check recording compatibility](COMPATIBILITY.md).
+
 Add `Dep { name: "input" }` to a Blood package. No host capability is required.
 Keep one set of mutable state per source. Feed each event once, including
 lifecycle changes. Preserve insertion order when nanosecond timestamps tie.

@@ -148,6 +148,17 @@ cat "$work/catalog/art/audit.json"
 Host kits include browser mesh and post-processing sources under
 `sdk/backends/gfx-web`, native lighting and post headers under
 `sdk/backends/gfx-wgpu` and shared shaders under `sdk/packages/gfx`.
+For [Silk](../examples/draw/field/SILK.md), the same `--package gfx`
+host install contains `particles.wgsl`, `decal.wgsl` and `shadow.wgsl`.
+The particle compute pass and the receiver shader use different bindings.
+Follow the [binding and upload contract](../examples/draw/field/SILK.md#use-in-another-application)
+when composing the passes. The installed `packages/gfx/effects.sources.json`
+identifies the upstream revision, source paths, hashes and adaptations.
+To verify the sampler from the installed directory, run
+`python3 packages/gfx/extract_particles.py | cmp - packages/gfx/particles.blood`.
+Its pinned Bloodshot inputs are outside the workspace graph. The generated
+sampler itself works in portable kits without the host files.
+
 Repack from the desired commit to obtain these files. Older kits retain
 their original contents and grant sets.
 

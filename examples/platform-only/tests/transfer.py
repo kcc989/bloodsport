@@ -104,6 +104,8 @@ with sync_playwright() as playwright:
         } finally { app.blood_free(ptr,192); }
     }""")
     print("WASM replayed tied keyboard and controller events across a disconnect")
+    from preflight import verify_preflight
+    verify_preflight(page)
     from gestures import verify_gestures
     verify_gestures(browser, page.url, proof)
     browser.close()

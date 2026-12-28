@@ -1,0 +1,120 @@
+namespace gallery
+
+priv fn write_file(bytes:[u8], mut output:[u8], mut cursor:u64) fails { animation.SkinError } {
+    if bytes.len > output.len-cursor { fail animation.SkinError.Output }
+    for i in 0..bytes.len { output[cursor+i] = bytes[i] }
+    cursor += bytes.len
+}
+
+/// Local job numbering belongs to this application. Only the native cook reads GLBs.
+priv fn prepare(data:[u8], job:u32, mut output:[u8], mut sizes:[u32], mut tint:[f32])
+    fails { bloodshot.Error,animation.SkinError } {
+    if job > 4 || sizes.len != 4 || tint.len != 4 { fail animation.SkinError.Output }
+    let source = assets.prepare_glb(data,1048576)?
+    let node = if job == 0 { 2u64 } else if job == 2 { 0u64 } else { 1u64 }
+    let part = if job == 4 { 1u64 } else { 0u64 }
+    let mat = source.material(node,part)?
+    let at = 0u64
+    if job < 2 {
+        let clip = if job == 0 { 0u64 } else { 1u64 }
+        let pair = assets.cook_skin(data,bloodshot.SkinSelection { node,clip:.Some(clip) })?
+        write_file(pair.mesh.view_of(),mut output,mut at)?
+        sizes[0] = at.to_u32()
+        write_file(pair.clip.view_of(),mut output,mut at)?
+        sizes[1] = pair.clip.len().to_u32()
+        sizes[2] = 0
+    } else {
+        let key = bloodshot.SkinSelection { node,part }
+        if job == 2 { key.clip = .Some(0) }
+        let pair = assets.cook_morph(source,key)?
+        write_file(pair.mesh.view_of(),mut output,mut at)?
+        sizes[0] = at.to_u32()
+        sizes[1] = 0
+        write_file(pair.morph.view_of(),mut output,mut at)?
+        sizes[2] = pair.morph.len().to_u32()
+    }
+    for i in 0..4 { tint[i] = mat.base[i] }
+    sizes[3] = 0
+    if mat.image is .Some(range) {
+        let image = source.image_bytes(range)?
+        write_file(image.view_of(),mut output,mut at)?
+        sizes[3] = image.len().to_u32()
+    }
+}
+
+@export("cook")
+pub fn cook(data:[u8], job:u32, mut output:[u8], mut sizes:[u32], mut tint:[f32]) -> u32 {
+    try { prepare(data,job,mut output,mut sizes,mut tint)?; 1u32 } catch { _ => 0u32 }
+}
+
+priv fn topology(mesh:bloodshot.Mesh3D, count:u64, mut vertices:[gfx.Vertex], mut indices:[u32])
+    fails { animation.SkinError } {
+    if mesh.positions.len()*count != vertices.len || mesh.indices.len() != indices.len {
+        fail animation.SkinError.Output
+    }
+    for i in 0..indices.len { indices[i] = mesh.indices[i] }
+}
+
+priv fn evaluate(mesh:[u8], motion:[u8], job:u32, phases:[f32], weight:f32,
+    mut vertices:[gfx.Vertex], mut indices:[u32]) fails { bloodshot.Error,animation.SkinError } {
+    if phases.len == 0 || phases.len > 32 || job > 4 { fail animation.SkinError.Output }
+    for f in phases { if !(f >= 0.0 && f <= 1.0) { fail animation.SkinError.Time } }
+    if job < 2 {
+        let rig = assets.load_cooked_skin(mesh,motion)?
+        topology(rig.mesh,phases.len,mut vertices,mut indices)?
+        let n = rig.nodes.len()
+        let size = rig.mesh.positions.len()
+        if n > 26 || rig.joints.len() > 24 { fail animation.SkinError.Output }
+        let empty = animation.LocalPose { translation:bloodshot.v3(0.0,0.0,0.0) }
+        let bank = [empty;52]
+        let pose = [empty;26]
+        let slots = [empty;3]
+        let world = [bloodshot.Transform3D {};26]
+        let palette = [bloodshot.Transform3D {};24]
+        let graph = [animation.PoseOp { base:0,layer:1,parameter:0 }]
+        let before = std.perf.heap_allocs()
+        animation.sample_locals(rig,0.0,mut bank[0..n])?
+        for k in 0..phases.len {
+            animation.sample_locals(rig,phases[k]*rig.duration,mut bank[n..2*n])?
+            animation.pose_graph(graph,bank[0..2*n],[weight],[],mut slots,mut pose[0..n])?
+            animation.pose_skin(rig,pose,mut world,mut palette)?
+            for i in 0..size {
+                let map = animation.surface_map(rig.influences[i],palette)?
+                let p = map.model.point(rig.mesh.positions[i])
+                let a = animation.surface_normal(map,rig.mesh.normals[i])?
+                let uv = rig.mesh.uvs[i]
+                vertices[k*size+i] = gfx.Vertex { position:[p.x,p.y,p.z],normal:[a.x,a.y,a.z],uv:[uv.u,1.0-uv.v] }
+            }
+        }
+        assert before == std.perf.heap_allocs()
+    } else {
+        let (base,morph) = assets.load_cooked_morph(mesh,motion)?
+        topology(base,phases.len,mut vertices,mut indices)?
+        let size = base.positions.len()
+        let count = morph.targets.len()
+        if size > 24 || count > 2 { fail animation.SkinError.Output }
+        let weights = [0.0f32;2]
+        let pos = [bloodshot.v3(0.0,0.0,0.0);24]
+        let normals = pos
+        let before = std.perf.heap_allocs()
+        for k in 0..phases.len {
+            if morph.times.len() == 0 { weights[0] = phases[k] }
+            else { animation.morph_weights(morph,phases[k]*morph.times[morph.times.len()-1],mut weights)? }
+            animation.morph_vectors(morph,.Position,weights[0..count],base.positions.view_of(),mut pos)?
+            animation.morph_vectors(morph,.Normal,weights[0..count],base.normals.view_of(),mut normals)?
+            for i in 0..size {
+                let p = pos[i]
+                let a = normals[i].unit()
+                let uv = base.uvs[i]
+                vertices[k*size+i] = gfx.Vertex { position:[p.x,p.y,p.z],normal:[a.x,a.y,a.z],uv:[uv.u,1.0-uv.v] }
+            }
+        }
+        assert before == std.perf.heap_allocs()
+    }
+}
+
+@export("sample")
+pub fn sample(mesh:[u8], motion:[u8], job:u32, phases:[f32], weight:f32,
+    mut vertices:[gfx.Vertex], mut indices:[u32]) -> u32 {
+    try { evaluate(mesh,motion,job,phases,weight,mut vertices,mut indices)?; 1u32 } catch { _ => 0u32 }
+}

@@ -7,7 +7,7 @@ import sys
 import tarfile
 
 from package_graph import check, resolve
-from sdk import hashes, hosts, sources
+from sdk import EFFECT_INPUTS, EFFECT_RECORD, EFFECTS, hashes, hosts, sources
 
 stage = Path(sys.argv[1])
 graph = json.loads((stage / "graph.json").read_text())
@@ -129,6 +129,12 @@ assert (scene / "backends/gfx-web/readback.js").is_file()
 for path in ("backends/gfx-wgpu/lit.h", "backends/gfx-wgpu/post.h",
              "backends/gfx-web/post.js", "backends/gfx-web/mesh.wgsl", "packages/gfx/shadow.wgsl"):
     assert (scene / path).is_file()
+for path in [*EFFECTS, EFFECT_RECORD]:
+    assert (scene / path).is_file()
+    assert not (stage / "web-sound" / path).exists()
+    assert not (stage / "ordinary" / path).exists()
+assert subprocess.check_output([sys.executable, scene / "packages/gfx/extract_particles.py"]) == (
+    scene / "packages/gfx/particles.blood").read_bytes()
 assert (scene / "backends/gfx-web/lit.js").is_file()
 assert (scene / "backends/gfx-web/lit.wgsl").is_file()
 audit = [sys.executable, sdk, extended, "--audit", scene, "--package", "animation",
@@ -147,6 +153,25 @@ for name in ("packages/gfx/shadow.blood", "backends/gfx-web/list.wgsl", "sdk.loc
 with tarfile.open(extended) as tar:
     changed = {e.name.removeprefix("bloodsport/"): tar.extractfile(e).read() for e in tar}
 changed.pop("SHA256SUMS")
+legacy = changed.copy()
+for path in [*EFFECTS, EFFECT_RECORD]:
+    legacy.pop(path)
+    partial = changed.copy()
+    partial.pop(path)
+    try:
+        hosts(partial)
+    except ValueError as error:
+        assert "incomplete effects host" in str(error)
+    else:
+        raise AssertionError(f"missing effects source {path} accepted")
+assert "packages/gfx/shadow.wgsl" in hosts(legacy)["gfx"]
+for path in EFFECT_INPUTS:
+    try:
+        hosts({**changed, path: changed[path] + b"// modified"})
+    except ValueError as error:
+        assert "effects provenance mismatch" in str(error)
+    else:
+        raise AssertionError(f"changed input {path} accepted")
 for adapter, path in [("nav_web", "backends/nav-web/package-lock.json"),
                       ("platform_web", "backends/platform-web/host.js")]:
     partial = changed.copy()

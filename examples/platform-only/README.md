@@ -1,5 +1,7 @@
 # Platform and input proof
 
+See [recording preflight](../../packages/input/COMPATIBILITY.md) and the [external application guide](../../packages/platform/EXTERNAL.md).
+
 See [wheel and multi-touch playback](GESTURES.md) for sampling, new BSIR tags and mobile viewport diagnostics.
 
 See the [platform service matrix and clipboard example](SERVICES.md).

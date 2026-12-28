@@ -56,6 +56,27 @@ int main(void) {
     assert(SDL_JoystickDetachVirtual(index) == 0);
     assert(drain(id, 18, 0, 0) == 1);
     assert(bs_window_controllers(id, ids, 8) == 0);
+    // Detach while held during suspension. Both windows receive lifecycle
+    // events even when button delivery is suppressed. Require a fresh ID.
+    uint32_t other = bs_window_open(160, 120);
+    assert(other);
+    uint32_t old = ids[0];
+    index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 15, 0);
+    assert(index >= 0);
+    stick = SDL_JoystickOpen(index);
+    assert(stick && drain(id,17,0,0)==1 && drain(other,17,0,0)==1);
+    assert(bs_window_controllers(other,ids,8)==1 && ids[0]!=old);
+    SDL_Event pause = {.type=SDL_APP_WILLENTERBACKGROUND};
+    assert(SDL_PushEvent(&pause)==1);
+    assert(drain(id,4,0,0)==1 && drain(other,4,0,0)==1);
+    assert(SDL_JoystickSetVirtualButton(stick,0,1)==0);
+    SDL_JoystickUpdate();
+    assert(drain(id,15,0,0)==0 && drain(other,15,0,0)==0);
+    SDL_JoystickClose(stick);
+    assert(SDL_JoystickDetachVirtual(index)==0);
+    assert(drain(id,18,0,0)==1 && drain(other,18,0,0)==1);
+    assert(bs_window_controllers(id,ids,8)==0 && bs_window_controllers(other,ids,8)==0);
+    bs_window_close(other);
     bs_window_close(id);
     assert(bs_window_controllers(id, ids, 8) == -4);
     assert(!bs_window_devices(id));

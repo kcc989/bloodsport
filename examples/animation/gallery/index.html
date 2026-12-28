@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Bloodsport · Clip gallery</title>
+<style>
+body{margin:32px;background:#08141e;color:#edf7fa;font:16px system-ui}
+header,footer,nav,figcaption{display:flex;align-items:center;justify-content:space-between}
+h1{font-size:30px;margin:0;letter-spacing:-1px} header span,footer{color:#91acbb}
+main{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:28px 0}
+figure{margin:0;background:#102632;border-radius:10px;overflow:hidden}canvas{display:block;width:100%}
+figcaption{padding:14px 10px;font-weight:600}small{font-weight:500;color:#73dac4;font-size:13px}
+button{border:none;border-radius:6px;padding:10px 16px;cursor:pointer;font:inherit;background:#214253;color:white}
+button:hover{background:#345568}#next{background:#61d9bf;color:#07121a}nav{gap:20px}input{flex:1;accent-color:#61d9bf}
+footer{margin-top:28px;font-size:13px;gap:16px}output{min-width:90px;font-variant-numeric:tabular-nums}
+</style>
+<header><h1>Clip gallery</h1><span id="status">Loading cooked motion…</span></header>
+<main>
+<figure><canvas></canvas><figcaption>CesiumMan <small>19 joints</small></figcaption></figure>
+<figure><canvas></canvas><figcaption>Fox · Walk <small>24 joints</small></figcaption></figure>
+<figure><canvas></canvas><figcaption>Cube <small>2 targets</small></figcaption></figure>
+<figure><canvas></canvas><figcaption>Red part <small>Material 0</small></figcaption></figure>
+<figure><canvas></canvas><figcaption>Green part <small>Material 1</small></figcaption></figure>
+</main>
+<nav><button id="blend">Hold first skeletal pose</button><input aria-label="Clip phase" type="range" min="0" max="8" value="0"><output></output><button id="next">Jump to midpoint</button></nav>
+<footer><span>Cesium · tomkranis · AsoboStudio · scurest · ft-lab / CC BY 4.0 &nbsp; · &nbsp; PixelMannen · Microsoft / CC0</span><span>Adapted meshes and poses · Solid and textured draws</span></footer>
+<script type="module" src="gallery.js"></script>

@@ -1316,3 +1316,70 @@ test "joint inspection follows drives, restored handles and invalidation" {
         assert copy.close() && w.close() && w.joint_info(j) is .None
     }
 }
+
+test "persistent world loads use the current center of mass and clear independently" {
+    provide { Solver } {
+        let w = World.create(Vector { y:-10.0 }).get()?
+        let b = w.add(Description { motion:.Dynamic,position:Vector { x:3.0,y:4.0 },shape:.Ball { radius:0.5 },
+            material:Material { mass:.Kilograms { value:2.0 } } }).get()?
+        assert w.set_dynamics(b,Dynamics { gravity_scale:0.0 })
+        assert w.set_angular_velocity(b,Vector { z:1.0 })
+        assert w.add_force_at(b,Vector { x:4.0 },Vector { x:3.0,y:5.0 })
+        assert w.add_torque(b,Vector { z:1.0 })
+        assert w.loads(b).get()?.torque.z== -3.0 && w.loads(b).get()?.force.x==4.0
+        let save = w.checkpoint().get()?
+        let copy = save.restore().get()?
+        let c = copy.restored_body(b).get()?
+        assert save.release() && copy.loads(c).get()?.torque.z== -3.0
+        assert w.step(0.1,6) && copy.step(0.1,6)
+        assert (w.velocity(b).get()?.x-0.2).abs()<0.00001 && w.velocity(b).get()?.y==0.0
+        assert (w.angular_velocity(b).get()?.z+0.5).abs()<0.0001
+        assert copy.angular_velocity(c).get()?.z.to_bits()==w.angular_velocity(b).get()?.z.to_bits()
+        assert w.clear_forces(b) && w.loads(b).get()?.torque.z== -3.0 && w.step(0.1,6)
+        assert (w.angular_velocity(b).get()?.z+2.0).abs()<0.0001
+        assert w.add_force(b,Vector { y:2.0 }) && w.clear_torques(b)
+        assert w.loads(b).get()?.force.y==2.0 && w.loads(b).get()?.torque.z==0.0
+        assert w.add_torque(b,Vector { z:0.1 }) && w.clear_loads(b)
+        assert w.loads(b).get()?.force.y==0.0 && w.loads(b).get()?.torque.z==0.0
+        assert w.remove(b) && w.loads(b) is .None && !w.clear_loads(b)
+        assert copy.close() && w.close()
+    }
+}
+
+test "dynamic settings are atomic and angular velocity respects motion type" {
+    provide { Solver } {
+        let w = World.create(Vector { y:-10.0 }).get()?
+        let invalid = std.f32.from_bits(0x7fc00000)
+        for kind in [Motion.Fixed,Motion.PositionKinematic,Motion.Kinematic] {
+            let b = w.add(Description { motion:kind,shape:.Ball { radius:0.1 } }).get()?
+            let ok = w.set_angular_velocity(b,Vector { x:2.0 })
+            assert ok==(kind is .Kinematic)
+            assert w.dynamics(b) is .None && w.loads(b) is .None && !w.set_dynamics(b,Dynamics {})
+            assert !w.add_torque(b,Vector { y:2.0 }) && !w.add_force_at(b,Vector { y:2.0 },Vector {})
+            assert w.remove(b)
+        }
+        let b = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
+        assert w.set_dynamics(b,Dynamics { gravity_scale:-0.5 })
+        assert !w.set_dynamics(b,Dynamics { angular_damping:-0.5 })
+        assert !w.set_dynamics(b,Dynamics { linear_damping:3.0,gravity_scale:invalid })
+        assert w.dynamics(b).get()?.gravity_scale== -0.5 && w.dynamics(b).get()?.linear_damping==0.0
+        assert !w.add_force_at(b,Vector { x:0.2 },Vector { y:invalid }) && !w.add_torque(b,Vector { z:invalid })
+        assert !w.set_angular_velocity(b,Vector { z:1000001.0 })
+        assert w.loads(b).get()?.force.x==0.0 && w.loads(b).get()?.torque.z==0.0
+        assert w.step(0.1,1) && (w.velocity(b).get()?.y-0.5).abs()<0.00001
+        assert w.close()
+    }
+}
+
+test "equal offset masses shift the moment arm from the body origin" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let b = w.add(Description { motion:.Dynamic,position:Vector { y:3.0 },shape:.Ball { radius:0.1 } }).get()?
+        let c = w.add_collider(b,Attachment { offset:Vector { y:2.0 },shape:.Ball { radius:0.1 } }).get()?
+        let p = w.center_of_mass(b).get()?
+        assert (p.y-4.0).abs()<0.00001 && w.add_force_at(b,Vector { x:1.0 },p)
+        assert w.loads(b).get()?.torque.z==0.0
+        assert w.remove_collider(c) && (w.center_of_mass(b).get()?.y-3.0).abs()<0.00001
+        assert w.close()
+    }
+}
