@@ -214,7 +214,29 @@ with sync_playwright() as playwright:
     session.send("Input.imeSetComposition", {"text":"仮", "selectionStart":1, "selectionEnd":1})
     session.send("Input.imeSetComposition", {"text":"", "selectionStart":0, "selectionEnd":0})
     assert page.evaluate("editLog.at(-1)") == ["preedit", ""]
-    page.evaluate("stopText(); stopText()")
+    page.evaluate("""()=>{
+      const field=document.activeElement;
+      field.setSelectionRange(2,5,"backward");
+      const sel=stopText.selection();
+      if(sel.anchor!==5 || sel.caret!==2 || sel.composing)throw Error("Direction");
+      field.dispatchEvent(new CompositionEvent("compositionstart"));
+      field.dispatchEvent(new CompositionEvent("compositionupdate",{data:"仮"}));
+      if(!stopText.selection().composing)throw Error("Not composing");
+      field.blur();
+      field.dispatchEvent(new CompositionEvent("compositionend",{data:"late"}));
+      if(stopText.selection()!==null || editLog.at(-1).join()!=="preedit,")throw Error("Blur");
+      field.focus();
+      field.dispatchEvent(new CompositionEvent("compositionstart"));
+      Object.defineProperty(document,"hidden",{value:true,configurable:true});
+      document.dispatchEvent(new Event("visibilitychange"));
+      if(stopText.selection()!==null)throw Error("Hidden selection");
+      delete document.hidden;
+      const count=editLog.length;
+      field.dispatchEvent(new CompositionEvent("compositionend",{data:"late"}));
+      if(editLog.length!==count || stopText.selection().composing)throw Error("Late commit");
+      stopText(); stopText();
+      if(stopText.selection()!==null)throw Error("Detached");
+    }""")
     count = page.evaluate("editLog.length")
     page.keyboard.type("x")
     assert page.evaluate("editLog.length") == count
@@ -402,4 +424,34 @@ with sync_playwright() as playwright:
     assert "Paused" in stats and "Peak 8/8" in stats and "Queued 0" in stats,stats
     assert "Early drains 0" not in stats and not errors,(stats,errors)
     print("Bounded burst and focus recovery passed")
+    field=burst.locator("#editor")
+    field.focus()
+    burst.keyboard.insert_text("A🐾日B")
+    field.evaluate("e=>e.setSelectionRange(1,4,'backward')")
+    burst.get_by_text("UTF-8 bytes · Anchor 8 · Caret 1",exact=True).wait_for(timeout=4000)
+    field.evaluate("e=>e.setSelectionRange(2,2)")
+    burst.get_by_text("Selection splits a character",exact=True).wait_for(timeout=4000)
+    field.evaluate("e=>e.setSelectionRange(1,4)")
+    ime=burst.context.new_cdp_session(burst)
+    ime.send("Input.imeSetComposition", {"text":"猫","selectionStart":1,"selectionEnd":1})
+    burst.get_by_text("Composing",exact=True).wait_for(timeout=4000)
+    ime.send("Input.insertText", {"text":"猫"})
+    assert field.input_value()=="A猫B"
+    burst.get_by_text("UTF-8 bytes · Anchor 4 · Caret 4",exact=True).wait_for(timeout=4000)
+    field.blur()
+    assert field.input_value()==""
+    burst.evaluate("""async()=>{
+        const {attachText}=await import("./host.js");
+        const el=document.querySelector("#editor");
+        const log=[];
+        const stop=attachText(el,e=>log.push(e));
+        el.focus();
+        el.type="password";
+        el.dispatchEvent(new InputEvent("input",{data:"secret",inputType:"insertText"}));
+        if(stop.selection() || log.length)throw Error("Changed type");
+        stop();
+        el.type="text";
+    }""")
+    assert not errors,errors
+    print("UTF-16 selection, UTF-8 offsets, simulated IME replacement and blur passed")
     browser.close()

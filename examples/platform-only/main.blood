@@ -2,6 +2,10 @@ namespace platform_only
 
 priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut delays: [u32], mut intervals: [u32]) needs { std.sys.Clock, platform_native.Host } {
     let text: [u8; 1024] = [0u8; 1024]
+    let committed = [0u8;1024]
+    let selected = false
+    let composing = false
+    let refused = false
     let typing = false
     let total = 0u64
     let button = input.Action { id: 1 }
@@ -17,6 +21,9 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut del
     if !platform_native.set_title(handle, "Action up") { window.closed = true }
     while !window.closed {
         let was_typing = typing
+        let was_selected = selected
+        let was_composing = composing
+        let was_refused = refused
         let before = total
         let was_full = full
         let was_hidden = hidden
@@ -28,14 +35,27 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut del
             let event = match message.entry {
                 .Physical(item) => item.event
                 .Commit(size) => {
-                    total += size.to_u64()
+                    if !typing { continue }
+                    composing = false
+                    let range = input.TextRange {anchor:if selected {0u64} else {total},caret:total}
+                    let change = input.replace_text(mut committed,total,range,text[0..size.to_u64()])
+                    if change is .Applied {used,..} {
+                        total = used
+                        selected = false
+                        refused = false
+                    } else { refused = true }
                     continue
                 }
+                .Preedit {size,..} => {
+                    composing = typing && size>0
+                    continue
+                }
+                .Unavailable => { refused = typing; continue }
                 .NeedBytes(_) => {
+                    refused = typing
                     if !platform_native.discard_text(handle) { break }
                     continue
                 }
-                _ => continue
             }
             if !platform.observe_delay(mut delays, event.t_ns, platform_native.Host.now_ns()) {
                 window.closed = true
@@ -43,11 +63,22 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut del
             }
             if !typing && event.kind is .Up && event.a == 23 {
                 typing = platform_native.text_input(handle, true)
+                selected = false
+                composing = false
+                refused = false
                 total = 0u64
                 continue
             }
+            // Leave candidate confirmation and cancellation to the IME.
+            if typing && composing && event.kind is .Down { continue }
             if typing && event.kind is .Down && event.a == 40 {
                 typing = !platform_native.text_input(handle, false)
+                if !typing { committed = [0u8;1024]; text = [0u8;1024]; total = 0u64 }
+                continue
+            }
+            if typing && event.kind is .Down && event.a==59 {
+                refused = false
+                selected = total>0
                 continue
             }
             if typing && event.kind is .Down && event.a != 41 { continue }
@@ -71,6 +102,9 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut del
                 frames.active = false
                 slot = platform.frame_slot(120)
                 typing = false
+                committed = [0u8;1024]
+                text = [0u8;1024]
+                total = 0u64
                 window.focused = false
                 captured = false
             }
@@ -86,8 +120,11 @@ priv fn run(handle: platform_native.Handle, mut window: platform.Window, mut del
             hidden = pointer.hidden
             captured = pointer.captured
         }
-        if typing != was_typing || total != before || was_full != full || was_hidden != hidden || button.presses + button.releases > 0u64 || captured != was_captured || window.focused != was_focused {
+        if selected!=was_selected || composing!=was_composing || refused!=was_refused || typing != was_typing || total != before || was_full != full || was_hidden != hidden || button.presses + button.releases > 0u64 || captured != was_captured || window.focused != was_focused {
             let title = if !window.focused { "Paused" }
+                else if typing && refused { "Edit rejected" }
+                else if typing && composing { "Composing" }
+                else if typing && selected { "Selected ${total} bytes" }
                 else if typing { "Text ${total} bytes" }
                 else if captured { "Captured" }
                 else if full { "Fullscreen" }

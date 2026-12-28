@@ -44,6 +44,32 @@ recovering from known event loss, clear held state with a lifecycle event
 and mark the gap in your own recording metadata. A missing event cannot
 be inferred from a clock gap.
 
+## Text selection and replacement
+
+Use `input.text_range(bytes, unit, anchor, caret)` on a single UTF-8
+snapshot. Units are `.Utf8` bytes, `.Utf16` code units or `.Scalars` Unicode
+scalar values. The result preserves direction in byte offsets. For
+`A🐾日B`, a backward selection from UTF-16 offset 4 to 1 maps to bytes
+8 to 1. Offset 2 would split the emoji and returns None. Invalid UTF-8
+and out-of-range endpoints also return None. A code point boundary can
+still split a combining sequence. Grapheme navigation belongs to the app.
+
+For a committed insertion pass `input.replace_text(mut storage, used,
+range, insert)` a validated byte range and a separate UTF-8 source buffer.
+Use only bytes before used. Applied returns the new used count and
+collapsed caret. Keep both endpoints at that caret for the next insertion.
+An empty insertion deletes a selection. NeedBytes gives the total required
+capacity. Invalid and NeedBytes leave all bytes unchanged. Enlarge storage
+and retry the same commit if appropriate. A shrinking edit clears the
+vacated portion of the buffer. These helpers do not keep an edit history.
+
+For transient composition, `preedit_range(bytes, unit, start, length)`
+works only with a known host unit. A negative or invalid position returns
+None. Keep previews separate from committed text and discard them on blur.
+Never apply both a DOM value update and a matching commit to the same
+buffer. See the [host probes](../../examples/platform-only/README.md#text-entry-and-controller-lifecycle).
+No helper reads a clipboard, requests focus or adds text to BSIR.
+
 ## Continuous controls
 
 `sample_pointer` updates a `Pointer` from absolute motion in window coordinates

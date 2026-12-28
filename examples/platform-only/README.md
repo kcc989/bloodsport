@@ -261,10 +261,14 @@ used bytes, −1 on invalid event or time, and −2 on insufficient capacity.
 
 ## Text entry and controller lifecycle
 
-In the native probe release T to start typing. The title counts UTF-8 bytes
-committed in this session. H and F type normally during entry. Return ends
-entry, focus loss cancels it and Escape closes the window. The probe retains
-no text history and discards individual messages larger than 1,024 bytes.
+In the native probe release T to start typing. Type two letters, press
+F2 to select all, then type a replacement. The title reports the current
+UTF-8 byte count without displaying the text. H and F type normally.
+Return ends entry, focus loss cancels it and Escape closes the window.
+During preedit, the probe leaves key presses to the IME. The example
+keeps a single 1,024-byte field. An invalid or oversized edit reports
+rejection and preserves the previous field. A host may split a long
+insertion into multiple commits. Each is validated separately.
 
 Call `platform_native.text_input(handle, true)` on the focused window after
 draining old focus transitions. SDL allows one owner. Disable the session
@@ -274,7 +278,8 @@ text. It preserves event order across windows. Check `addressed_to` and match
 the message entry. Physical events use the normal routed input API. Commit
 and Preedit return the UTF-8 byte count in caller storage. Preedit also hands
 through SDL start and length in the host's units. Empty preedit clears the
-preview. NeedBytes reports the required size and leaves the event queued.
+preview. Only use `input.preedit_range` if the driver's units are known.
+NeedBytes reports the required size and leaves the event queued.
 Retry with more space or call `discard_text(handle)` for that window.
 Unavailable means a payload could not be retained. Legacy poll methods skip
 text. SDL 2.0.22+ can send extended editing events. IME availability and
@@ -286,6 +291,21 @@ input or textarea. The returned function detaches it. The callback receives
 deletion, undo and paste handling to the control. This observer handles
 insertions carrying InputEvent.data and composition completion. Text is
 outside BSIR v1.0 on both targets. Keep it separate from recorded input.
+
+Call `selection()` on the returned function for a synchronous snapshot
+of anchor, caret (both UTF-16 units) and composing. It returns null for a
+detached, unfocused, disabled, read-only or hidden field and for an input
+that changed to a different type. It does not read the value. Blur, hidden
+documents and page hide cancel pending previews. Call the returned function
+to detach and clear your own preview on teardown.
+
+The labeled **Selection test** field demonstrates opt-in mapping to UTF-8
+bytes. Type `A🐾日B`, then select the two middle characters from right to
+left. Expect anchor 8 and caret 1. The sample reads only its own focused
+field, up to 256 UTF-16 units, and uses `bs_web_text_range` with two u32
+output words. It presents offsets while the DOM owns editing. It clears
+the field on blur. See [portable text operations](../../packages/input/README.md#text-selection-and-replacement)
+for storage and boundary rules.
 
 Browser controller disconnects, slot replacements and permission loss
 clear the previous sample. A replacement emits removal before fresh button
@@ -303,10 +323,10 @@ Add `--x11` for an isolated Xvfb run with xauth, xvfb-run, xwininfo and
 libXtst. It drives the Blood window through text entry, cursor, fullscreen,
 key edges, pointer capture, blur, resize and shutdown.
 
-Linux X11 received ordinary typed characters. The SDL dummy test injects
+Linux X11 received ordinary typed characters, F2 selection and focus changes. The SDL dummy test injects
 multibyte composition and commit events and supplies a focus query.
 Chromium received Japanese composition, cancellation and emoji through its
-DevTools input API. Browser gamepads were simulated. Hardware controllers,
+DevTools input API. Composition was simulated. No physical IME or screen reader was tested. Browser gamepads were simulated. Hardware controllers,
 system IME candidate windows, Safari, Firefox and Cocoa were not exercised.
 
 ## Suspend and resume
