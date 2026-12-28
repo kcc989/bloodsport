@@ -1,11 +1,10 @@
-# BPSC 2 and 3 scene graphs
+# BPSC 2–4 scene graphs
 
 Use `SceneGraph` for authored mechanisms and terrain. Keep
 [Scene](SCENE.md) for compact version 1 primitive scenes. Both encoders
-and decoders are pure Blood. Scene accepts version 1. SceneGraph accepts versions 2 and 3.
+and decoders are pure Blood. Scene accepts version 1. SceneGraph accepts versions 2–4.
 Choose by the little-endian word at byte 4 after checking length and magic.
-Neither graph version embeds a backend checkpoint or require a particular solver
-build. Compatible engines may still simulate the same scene differently.
+These files describe a fresh world and omit backend checkpoints. Compatible engines may still simulate the same scene differently.
 
 ## Build, inspect and simulate
 
@@ -59,7 +58,7 @@ checksum or authentication.
 | Header offset | Value |
 | ---: | --- |
 | 0 | ASCII BPSC |
-| 4 | Version 2 without contact rules, 3 with rules |
+| 4 | Version 4 for radial joints, otherwise 3 with contact rules or 2 without |
 | 8 | Body count, 0–4096 |
 | 12 | Gravity vector |
 | 24 | Joint count, 0–4096 |
@@ -144,8 +143,8 @@ all single-bit mutation verdicts between the two targets.
 
 ## Version 3 contact rules
 
-Graphs with an empty `contacts` array continue to encode byte-for-byte as
-BPSC 2. A graph with declared `GraphContact` entries uses version 3.
+For graphs without radial joints, an empty `contacts` array selects version
+2 and declared `GraphContact` entries select version 3.
 Version 2 readers reject this version. Body and joint encodings are
 unchanged. After the last joint, append a u32 count (1–4096) and exactly
 that many 36-byte records.
@@ -168,3 +167,62 @@ The format describes initial configuration. Updating a running world's
 rules leaves the source graph unchanged. Edit the graph to persist a new
 policy. Axis locks and dynamic state remain outside the graph. See
 [the consumer](../../examples/physics/stress.blood) for a conveyor example.
+
+## Version 4 spring and rope links
+
+Version 4 requires at least one radial joint. Header, body, child and
+existing joint records retain their layouts. After the common joint
+key, endpoint keys, tag and two anchor vectors, append the following.
+
+| Tag | Link | Payload after anchors |
+| ---: | --- | --- |
+| 4 | Spring | contacts u32, rest length, stiffness, damping, maximum force |
+| 5 | Rope | contacts u32, maximum length |
+
+Contacts must be 0 or 1. The remaining fields are f32. Lengths (m),
+stiffness (N/m) and force (N) must lie in [1e-6, 1e6]. Damping (N·s/m)
+must lie in [0, 1e6]. A spring requires a dynamic second endpoint.
+A rope requires at least one dynamic endpoint. After all joint records
+write the version 3 contact count and records, allowing **zero** records
+in version 4. The count word is always present.
+
+Writers select the lowest applicable version. Readers reject radial tags
+under versions 2 and 3, version 3 with zero rules, version 4 without a
+radial joint, unknown versions and trailing bytes. Existing version 2
+and 3 files need no migration. Older readers reject version 4. To target
+an older reader the application must explicitly remove or replace all
+radial links before encoding. This changes the mechanism. Source clients
+matching `Link` exhaustively must handle `.Spring { joint }` and
+`.Rope { joint }`.
+
+### Save live configuration for a fresh run
+
+Keep application keys, shape descriptions, mass policies and initial poses.
+Update the graph when replacing geometry or editing a material. Effective
+kilograms alone cannot recover the original density policy. For example,
+after retuning an existing link with unchanged endpoints, update the
+corresponding graph record before calling encode.
+
+```blood
+graph.joints[0].link = world.joint_info(spring).get()?.link
+graph.joints[1].link = world.joint_info(rope).get()?.link
+let bytes = graph.encode().get()?
+```
+
+The [writer](../../examples/physics/radial.blood) edits a box, sets its
+mass to 2 kg, retunes both links and preserves a contact rule. Open
+`radial.bpsc` from the verification output in the live sandbox to inspect
+the 2.5 m spring rest length and 2.55 m rope limit. The
+[reader](../../examples/physics/radial.py) compares native and Chromium
+bytes, malformed inputs and fresh simulations against an independently
+constructed graph.
+
+In this fixture the first 120 ticks at 120 Hz matched the authored start.
+A third world seeded at tick 120 with only the load pose and velocities
+differed by up to 0.00000685 m (sum of absolute XYZ errors) over the next
+120 ticks. That comparison includes pose transfer and lost solver state.
+It does not isolate a single cause or bound drift for other scenes.
+For continuation use the exact checkpoint or compatible disk save.
+Portable graphs omit velocities, cached impulses, sleeping state, pending
+targets and baked body inertia. Retain mass recipes and reapply any bake
+separately.

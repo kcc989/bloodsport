@@ -78,6 +78,16 @@ pub fn sandbox_joint(id:u32,index:u32,mut out:[f32]) -> u32 {
             match info.link {
                 .Fixed { .. } => 1u32
                 .Spherical { .. } => 2u32
+                .Spring { joint } => {
+                    out[2]=w.coordinate(j).get()?
+                    out[4]=joint.spring.rest_length
+                    5u32
+                }
+                .Rope { joint } => {
+                    out[2]=w.coordinate(j).get()?
+                    out[4]=joint.maximum_length
+                    6u32
+                }
                 .Axis { joint,limits,motor } => {
                     out[2]=w.coordinate(j).get()?
                     if limits is .Some(l) {

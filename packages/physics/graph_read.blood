@@ -84,6 +84,17 @@ priv fn take_link(data: [u8], mut i: u64) -> Link fails { std.NotFound } {
     let right = take_vec(data,mut i)?
     if tag == 0 { return .Fixed { left, right } }
     if tag == 1 { return .Spherical { left, right } }
+    if tag == 4 || tag == 5 {
+        let flag = take_word(data,mut i)?
+        if flag > 1 { fail std.NotFound {} }
+        let length = take_float(data,mut i)?
+        if tag == 5 {
+            return .Rope { joint:RopeJoint { left_anchor:left,right_anchor:right,contacts:flag==1,maximum_length:length } }
+        }
+        let law = Spring { rest_length:length,stiffness:take_float(data,mut i)?,
+            damping:take_float(data,mut i)?,maximum_force:take_float(data,mut i)? }
+        return .Spring { joint:SpringJoint { left_anchor:left,right_anchor:right,contacts:flag==1,spring:law } }
+    }
     if tag > 3 { fail std.NotFound {} }
     let axis = take_vec(data,mut i)?
     let contacts = take_word(data,mut i)?
@@ -121,7 +132,7 @@ priv fn take_child(data: [u8], mut i: u64) -> GraphChild fails { std.NotFound } 
 }
 
 pub fn SceneGraph.decode(data: [u8]) -> Option<SceneGraph> {
-    if data.len() < 48 || data.len() > 5242880 || word_at(data,0) != 0x43535042 || (word_at(data,4) != 2 && word_at(data,4) != 3) { return .None }
+    if data.len() < 48 || data.len() > 5242880 || word_at(data,0) != 0x43535042 || (word_at(data,4) < 2 || word_at(data,4) > 4) { return .None }
     let n = word_at(data,8).to_u64()
     let m = word_at(data,24).to_u64()
     if n > 4096 || m > 4096 || 48 + 76*n + 40*m > data.len() { return .None }
@@ -166,9 +177,9 @@ pub fn SceneGraph.decode(data: [u8]) -> Option<SceneGraph> {
             joints.push(GraphJoint { key, first, second, link: move link })
         }
         let contacts = Vec.with_capacity<GraphContact>(0)
-        if word_at(data,4) == 3 {
+        if word_at(data,4) >= 3 {
             let count = take_word(data,mut i)?.to_u64()
-            if count == 0 || count > 4096 || i+36*count != data.len() { return .None }
+            if count > 4096 || i+36*count != data.len() { return .None }
             for _ in 0u64..count {
                 let first = take_word(data,mut i)?
                 let second = take_word(data,mut i)?
@@ -182,7 +193,7 @@ pub fn SceneGraph.decode(data: [u8]) -> Option<SceneGraph> {
         }
         if i != data.len() { return .None }
         let s = SceneGraph { gravity: vec_at(data,12), settings, contacts: move contacts, bodies: move bodies, joints: move joints }
-        if !valid_graph(s) { return .None }
+        if graph_version(s) != word_at(data,4) || !valid_graph(s) { return .None }
         .Some(move s)
     } catch { std.NotFound {} => .None }
 }

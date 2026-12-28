@@ -60,7 +60,7 @@ uses the same solver calls on each host.
 
 After the web build open /sandbox.html or follow **Live sandbox** from the
 joint demo. Select the pendulum, terrain or motorized rig, or open a trusted
-[BPSC 2 graph](GRAPH.md). **Step** advances 1/60 second in two substeps.
+[BPSC 2–4 graph](GRAPH.md). **Step** advances 1/60 second in two substeps.
 **Run** schedules at most four fixed steps per display frame. **Reset**
 reinstantiates the original bytes. Use **Fit view** to reframe moving bodies.
 The host offers X impulses and velocity motor commands by zero-based body
@@ -231,9 +231,8 @@ unless `contacts:true`.
 - Axis motors, axis limits and spring tuning reject ropes. Use `detach`
   to release the constraint. Removing either endpoint invalidates it.
   Checkpoints and same-build disk saves include ropes. Remap handles
-  via `restored_joint` or `joint_at`. BPSC2 and `joint_info` have no rope
-  Link variant. For portable recreation retain the RopeJoint options
-  and application endpoint keys, then call `attach_rope` again.
+  via `restored_joint` or `joint_at`. `joint_info` returns a Rope link
+  for [BPSC 4](GRAPH.md#version-4-spring-and-rope-links) reconstruction.
 
 The [Blood fixture](../../examples/physics/rope.blood) and its
 [analytic checks](../../examples/physics/rope.py) exercise one meter
@@ -292,8 +291,8 @@ implicit and adds numerical damping even with zero authored damping.
   Axis limits and `set_motor` reject springs. `joint_impulses` exposes
   the cached radial motor row. Its value is not a force measurement.
 - Use `spring_info` to read the two handles and current configuration.
-  `joint_info` returns None because BPSC2 has no spring Link variant.
-  Retain the configuration separately for portable reconstruction.
+  `joint_info` returns a Spring link for portable reconstruction with
+  [BPSC 4](GRAPH.md#version-4-spring-and-rope-links).
   Checkpoints and same-build solver saves retain the spring using existing
   Rapier fields. Use `restored_joint` or `joint_at` in the new world.
   Detaching or removing an endpoint invalidates the joint.
@@ -1415,7 +1414,7 @@ must fail on that copy.
 
 ## Saving and replaying a simulation
 
-For mechanisms, terrain and solver settings see [BPSC 2 and 3 scene graphs](GRAPH.md).
+For mechanisms, terrain and solver settings see [BPSC 2–4 scene graphs](GRAPH.md).
 For portable primitive authoring data see [the BPSC format](SCENE.md).
 It is independent of the backend-specific checkpoints described below.
 
