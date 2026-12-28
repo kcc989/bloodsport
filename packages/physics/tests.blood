@@ -1831,3 +1831,36 @@ test "pair tracks find both ends of sorted graph prefixes with shared low tokens
         assert all.track(c.pair_key(c)).ticks[0].active==.Some(false) && w.close()
     }
 }
+
+test "extra iterations are local requests preserved across restore with new handles" {
+    provide { Solver } {
+        let w = World.create(Vector { y:-10.0 }).get()?
+        let fixed = w.add(Description { motion:.Fixed,shape:.Ball { radius:0.1 } }).get()?
+        let b = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.1 },
+            material:Material { mass:.Kilograms { value:1.0 } },position:Vector { y:-1.0 } }).get()?
+        assert !w.set_extra_iterations(fixed,1) && w.extra_iterations(fixed) is .None
+        assert w.extra_iterations(b)==.Some(0) && w.set_extra_iterations(b,64)
+        assert !w.set_extra_iterations(b,65) && w.extra_iterations(b)==.Some(64)
+        assert w.sleep(b) && w.set_extra_iterations(b,4) && w.activation(b).get()?.asleep
+        assert w.wake(b) && w.settings().get()?.iterations==4
+        let j = w.attach(fixed,b,.Fixed,Vector { y:-1.0 },Vector {}).get()?
+        let other = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.1 },
+            material:Material { mass:.Kilograms { value:1.0 } },position:Vector { y:-2.0 } }).get()?
+        let link = w.attach(b,other,.Fixed,Vector { y:-1.0 },Vector {}).get()?
+        assert w.set_extra_iterations(other,2)
+        for _ in 0..60 { assert w.step(0.01,1) }
+        // Both joint rows use 4 + max(4,2) iterations for this island.
+        assert (w.joint_impulses(j).get()?.linear.y.abs()*8.0-0.2).abs()<0.001
+        assert (w.joint_impulses(link).get()?.linear.y.abs()*8.0-0.1).abs()<0.001
+        let bytes = w.save_bytes().get()?
+        assert w.activation(b) is .Some(_) && w.extra_iterations(b)==.Some(4)
+        let after = w.save_bytes().get()?
+        assert bytes.len()==after.len()
+        for i in 0u64..bytes.len() { assert bytes[i]==after[i] }
+        let copy = World.load_bytes(bytes).get()?
+        let fresh = copy.body_at(1).get()?
+        assert copy.extra_iterations(b) is .None && copy.extra_iterations(fresh)==.Some(4)
+        assert copy.set_extra_iterations(fresh,0) && copy.extra_iterations(fresh)==.Some(0)
+        assert copy.close() && w.remove(b) && !w.set_extra_iterations(b,0) && w.close()
+    }
+}
