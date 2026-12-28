@@ -68,7 +68,7 @@ and compare two independent applications from one archive. The
 tests recreating the device with a retained transform hierarchy packet.
 
 To build an external client that uses the Rapier solver and WebGPU
-triangle or indexed passes, add `--with-hosts` at pack time. This produces a format 2
+triangle, indexed or compute passes, add `--with-hosts` at pack time. This produces a format 2
 source archive. It requires explicit package selection on install.
 
 ```sh
@@ -92,7 +92,9 @@ libraries. For ABI and execution checks run the conformance examples.
 This selects four Blood members including the internal `bloodshot`
 dependency. The installed lock also names every selected adapter source
 and records its SHA-256. Selecting only `input` installs neither host.
-Only `physics` may require FFI in the kit. Declare
+New graphics kits include the [command adapters](../scripts/conformance/README.md#compute-and-rendering-commands).
+Older format 2 kits retain their original adapter sets. Check the locked
+paths before using a new host API. Only `physics` may require FFI in the kit. Declare
 `Dep { name: "physics", allow_ffi: true }` in the application.
 
 Build the solver from `sdk/backends/physics-rapier/Cargo.toml` using
