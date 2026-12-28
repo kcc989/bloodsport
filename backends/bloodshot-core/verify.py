@@ -17,6 +17,10 @@ for row in (here / "sources.sha256").read_text().splitlines():
 
 
 GLTF_EDITS = [
+    (
+        '@derive(Copy, std.Json)\npriv struct GlbTextureInfo { index: u64, texCoord: u64 = 0, scale: f32 = 1.0, strength: f32 = 1.0 }',
+        '@derive(std.Json)\npriv struct GlbTextureInfo { index: u64, texCoord: u64 = 0, scale: f32 = 1.0, strength: f32 = 1.0, extensions: Option<UVExtensions> }',
+    ),
     ('priv struct GlbImage { bufferView: u64, mimeType: str, uri: Option<str> }',
      'priv struct GlbImage { bufferView: Option<u64>, mimeType: str = "", uri: Option<str> }'),
     (
@@ -40,7 +44,7 @@ def extract(name, *ranges):
     parts = ["".join(lines[start - 1:end]) for start, end in ranges]
     expected = "\n".join(parts)
     if name == "gltf3d":
-        # Optional image fields and accessor view, explicit stream injection, implicit zero base.
+        # Texture extensions, optional image fields and accessor view, explicit stream injection, implicit zero base.
         for old, new in GLTF_EDITS:
             if expected.count(old) != 1:
                 sys.exit("Review glTF adapter against upstream")

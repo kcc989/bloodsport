@@ -19,12 +19,13 @@ pub struct ScenePart {
     pub node: u64, pub mesh: u64, pub part: u64, pub world: Transform3D
     pub material: Option<u64>, pub base: [f32;4] = [1.0;4]
     pub metallic: f32 = 1.0, pub roughness: f32 = 1.0
+    pub base_uv: BaseUV = BaseUV {}
     pub image: Option<ImageRange> = .None
     pub external: Option<ImageRef> = .None
 }
 
 priv fn base_map(doc: GlbRoot, bin: [u8], start: u64, info: GlbTextureInfo, mut out:ScenePart) fails { Error } {
-    if info.texCoord != 0 || info.index >= doc.textures.len() { fail invalid("scene: invalid base texture") }
+    if info.index >= doc.textures.len() { fail invalid("scene: invalid base texture") }
     let texture = doc.textures[info.index]
     let source = texture.source
     if source >= doc.images.len() { fail invalid("scene: invalid image index") }
@@ -74,6 +75,7 @@ priv fn describe(doc: GlbRoot, bin: [u8], start: u64, node: u64, mesh: u64, part
             out.roughness = p.roughnessFactor
             if p.baseColorTexture is .Some(info) {
                 if prim.attributes.TEXCOORD_0 is .None { fail invalid("scene: missing UVs") }
+                out.base_uv = base_transform(info)?
                 base_map(doc,bin,start,info,mut out)?
             }
         }

@@ -25,6 +25,10 @@ doc["nodes"].append({"mesh": 0, "translation": [0, 2, 0]})
 doc["nodes"][0]["children"].append(2)
 doc["scenes"].append({"nodes": []})
 write("multiple", doc, chunk)
+doc["extensionsUsed"] = ["KHR_texture_transform"]
+doc["materials"][1]["pbrMetallicRoughness"]["baseColorTexture"] = {
+    "index":0, "extensions":{"KHR_texture_transform":{"scale":[-1,0.5],"offset":[1,0.25]}}}
+write("mapped", doc, chunk)
 for i in range(8):
     doc, chunk = read("BoxTextured")
     if i == 0:

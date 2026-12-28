@@ -29,8 +29,8 @@ priv struct GlbImage { bufferView: Option<u64>, mimeType: str = "", uri: Option<
 priv struct GlbTexture { source: u64, sampler: Option<u64> }
 @derive(Copy, std.Json)
 priv struct GlbSampler { wrapS: u64 = 10497, wrapT: u64 = 10497 }
-@derive(Copy, std.Json)
-priv struct GlbTextureInfo { index: u64, texCoord: u64 = 0, scale: f32 = 1.0, strength: f32 = 1.0 }
+@derive(std.Json)
+priv struct GlbTextureInfo { index: u64, texCoord: u64 = 0, scale: f32 = 1.0, strength: f32 = 1.0, extensions: Option<UVExtensions> }
 @derive(std.Json)
 priv struct GlbPbr {
     baseColorTexture: Option<GlbTextureInfo>

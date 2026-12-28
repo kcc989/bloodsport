@@ -47,7 +47,7 @@ before parsing.
 | Input or operation | Checked path | Limits |
 | --- | --- | --- |
 | Indexed and unindexed triangles | GLB, external JSON + one BIN | Float32 positions, optional normals, UV0, generated normals |
-| Static scene | Selected scene, hierarchy, matrix or TRS, multiple instances and materials | Base RGBA, metallic, roughness, texture on UV0 and wrap modes |
+| Static scene | Selected scene, hierarchy, matrix or TRS, multiple instances and materials | Base RGBA, metallic, roughness, texture on UV0, optional base-color KHR_texture_transform and wrap modes |
 | Vertex colors | GLB, float32 RGB and normalized uint8/uint16 RGBA | Dense COLOR_0 only |
 | Sparse positions | GLB and external JSON, dense and implicit zero bases | Static float32 VEC3 only |
 | Base texture | Embedded PNG, external PNG, generated JPEG, RGBA8 cook | PNG/JPEG signatures, optional offline Pillow host |
@@ -56,6 +56,51 @@ before parsing.
 | [Morphs](../animation/morph/README.md) | GLB, dense position, normal and tangent deltas plus weights | One node and primitive, optional skeletal pose |
 | Prepared input | Sparse morphs, sparse JOINTS_0 and WEIGHTS_0, two external buffers | Explicit budget, dense expansion at preparation |
 | Unsupported | Compression extensions, sparse matrices | No general glTF validation or extension fallback |
+
+## Base-color UV transforms
+
+For a textured placement returned by `assets.load_scene`,
+`assets.load_external_scene` or `PreparedGltf.material`, read the two
+affine rows in `part.base_uv`. They map **glTF** UVs into top-first image
+coordinates. To bake directly from the matching Bloodshot mesh, call
+`assets.cook_base_uv(part,mesh)?`. This returns a new stream in vertex
+order and leaves indices and other channels unchanged. Cache by primitive
+and material transform when sharing geometry. Alternatively call
+`bloodshot.base_texel_uv(part.base_uv,mesh.uvs[i])?` per vertex. Both
+helpers undo the mesh reader's V flip before scale, counterclockwise
+rotation in UV space and offset. Let the sampler wrap after interpolation.
+
+The optional [KHR_texture_transform](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_transform)
+path covers static `pbrMetallicRoughness.baseColorTexture` only.
+The extension's `texCoord` overrides the texture's selection. Only effective
+set zero is supported. Missing transforms are identity. Malformed pairs
+and unsupported sets fail scene import. Required extensions remain rejected
+because other texture channels and alternate coordinate sets are outside
+this adapter. No animation, tangent adjustment or new disk format is implied.
+The pinned Bloodshot JSON schema substitution is checked by
+[verify.py](../../backends/bloodshot-core/verify.py). The transform math
+lives in the [adapter](../../backends/bloodshot-core/base_uv.blood).
+
+Run `examples/assets/texture.sh --transform` with the Linux
+[sampling dependencies](../../packages/assets/TEXTURES.md#reproduce-the-sampling-check).
+This option only needs the four [pinned inputs](transform/samples.sha256)
+from Khronos [TextureTransformTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/TextureTransformTest),
+© 2018 Microsoft, [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
+The example uses local copies in `target/assets/uv` or downloads those
+fixed paths and verifies their hashes. Pillow decodes the two source PNGs
+once offline. The native and WASM [client](transform/quad.blood) independently
+imports each quad, checks the material and image reference and expands the
+indices into a uniform buffer. Both render through the same
+[shader](transform/quad.wgsl). The capture in `target/transform.png`
+shows the six base quads in isolation, omitting the sample's marker overlays.
+
+On native wgpu and Chromium WebGPU with SwiftShader, the six 128×128
+linear RGBA8 outputs matched each other exactly and differed from the
+[independent reference](transform/check.py) by at most one byte per channel.
+The test allows two bytes and checks expanded geometry within 0.000002.
+The separate `examples/assets/run.sh` check uses temporary BoxTextured
+GLB variants with shared geometry, identity and mirrored material mappings
+and prepared material lookup.
 
 ## Sources and validation
 
