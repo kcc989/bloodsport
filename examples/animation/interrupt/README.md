@@ -82,3 +82,53 @@ by PixelMannen (2014, CC0), rig and animation by tomkranis (2014), glTF
 conversion by AsoboStudio and scurest (2017), both
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 The screenshot shows modified playback with a custom transition.
+
+## Optional contact pass
+
+![Same interrupted Fox fade with and without hind-foot targets](contacts.png)
+
+Choose **Compare planted feet** after launching the example. Switch clips
+while holding the feet, release them or deliberately move one support too far.
+The page reports the applied visual drop, distance to each requested point
+and distance outside the two-link reach interval. These are explicit test
+targets on two translated, yawing supports. No authored contact annotations,
+physics queries or automatic contact detection are assumed.
+
+Use `animation.plant_feet` on a copy of the current fade result after
+`pose_skin`. Keep the uncorrected history for subsequent fades. Each
+`FootTarget` specifies three consecutive node IDs, a support transform into
+model space, a support-local point, an unshifted model-space bend pole and
+a weight. Limb branches must be independent. The solver reuses `plant`
+and Bloodshot's two-bone IK. It preserves tip orientation at full weight.
+For sole alignment or offset sockets use `plant_surface` separately.
+The application decides when to acquire, hold and fade each constraint.
+Here the release lasts 12 ticks and fades local rotations. Pass zero weights
+until any residual drop decays.
+
+The maximum weighted outer-reach request drives `limited_drop`. Feed the
+returned value back as `RootDrop.previous` and apply it once along negative
+model up when presenting the mesh and sockets. The example caps drop at five
+model units and speed at 60 units/s. This only adjusts visual placement.
+It may move unconstrained feet through the ground. Distinct legs can request
+incompatible heights. A degenerate pole or coincident goal can fail the
+solve, in which case discard scratch and retain the original pose.
+
+The same 708-tick replay adds staggered contact windows and moves the right
+support up to 50 units away. Foot error measures distance to the requested
+support point, unlike the earlier comparison with the destination clip.
+Relative speed uses consecutive samples of the same foot in the same group.
+
+| Full-weight samples | Peak error before / after | Peak relative speed before / after |
+|---|---:|---:|
+| 460 within 0.001 of reach or closer | 36.647 / 0.000011 | 467.14 / 0.00162 |
+| 146 beyond reach | 59.316 / 35.312 | 469.46 / 173.12 |
+
+Maximum observed drop reached five. The largest single-tick displacement
+among all node origins was 2.8133 on switches and 2.8688 during release.
+The replay verifies the geometric deficit against actual residuals at full
+weight, exact native repeats, unchanged destination timing and exact pose
+recovery after release. Chromium matched all recorded native rows and the
+tick-132 mesh exactly in this run. Native median / p95 rose from 6.74 / 9.83
+to 8.41 / 13.14 µs and Chromium replay averages from 6.33 to 9.75 µs using
+the timing method above, including inactive windows. The second screenshot
+uses the same Fox credits and license as the first.
