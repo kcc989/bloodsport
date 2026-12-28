@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+base=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$base/../../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+sdk=$root
+if [[ ${1:-} == --installed-check ]]; then
+    sdk=$work/sdk
+    selection=(--package platform_native --package platform_web)
+    python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --with-hosts
+    python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --install "$sdk" "${selection[@]}"
+    python3 "$root/scripts/sdk.py" "$work/kit.tar.gz" --audit "$sdk" "${selection[@]}"
+fi
+cp -R "$sdk"/packages/{input,platform} "$work/"
+cp -R "$base"/../external/{bridge,model} "$work/"
+cd "$work"
+echo 'Workspace {toolchain:"0.0.25",members:["input","platform","model","bridge"]}' >workspace.blood
+blood check
+blood test
+blood build pulse_bridge --emit staticlib --emit-header pulse.h -o libpulse.a
+host="$sdk/backends/platform-native"
+"${CC:-cc}" -Wall -Wextra -Werror -I. -I"$host" "$base/native.c" "$host/window.c" libpulse.a -lSDL2 -lm -lpthread -ldl -o probe
+SDL_VIDEODRIVER=dummy ./probe
+mkdir public
+cp "$sdk/backends/platform-web/host.js" "$base"/{index.html,app.js,probe.js} public/
+blood build pulse_bridge --target wasm32-unknown-unknown --emit cdylib -o public/pulse.wasm
+if [[ ${1:-} == --web ]]; then
+    python3 -m http.server "${PORT:-8080}" --bind 127.0.0.1 --directory public
+else
+    python3 "$base/check.py"
+fi

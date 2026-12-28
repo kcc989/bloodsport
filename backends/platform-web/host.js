@@ -126,17 +126,58 @@ export function logicalPointer(canvas, event) {
 // Only one fullscreen transition can own this document at a time.
 let fullscreenBusy = false;
 
-export function attach(canvas, emit, config = null, {coalesced = false, positions = false} = {}) {
-  const original = [canvas.style.width, canvas.style.height, canvas.width, canvas.height];
+const mounted = new WeakSet();
+
+export function attach(canvas, emit, config = null, options = {}) {
+  if (mounted.has(canvas)) throw new Error("Canvas already attached");
+  if (typeof emit!=="function") throw new TypeError("Expected an event callback");
   if (config) {
+    if (options.manageSize===false) throw new TypeError("Configured size requires host sizing");
     for (const size of [config.width, config.height]) {
       if (!Number.isInteger(size) || size < 1 || size > 16384)
         throw new RangeError("Invalid logical canvas size");
     }
-    canvas.style.width = config.width + "px";
-    canvas.style.height = config.height + "px";
   }
   const lifetime = new AbortController();
+  mounted.add(canvas);
+  try {
+    return mount(canvas,emit,config,options,lifetime);
+  } catch (error) {
+    lifetime.abort();
+    mounted.delete(canvas);
+    throw error;
+  }
+}
+
+function mount(canvas, emit, config, {coalesced=false, positions=false, manageSize=true}, lifetime) {
+  // The application can keep exclusive control of both CSS and backing pixels.
+  // For configured canvases restore only dimensions still owned at teardown.
+  const hadStyle = canvas.hasAttribute("style");
+  const dimensions = ["width","height"].map(name=>({
+    name,css:canvas.style[name],priority:canvas.style.getPropertyPriority(name),
+    original:canvas.getAttribute(name),last:canvas.getAttribute(name),changed:false
+  }));
+  const setBacking = (axis,value) => {
+    const {name}=axis;
+    if (config && canvas.getAttribute(name)!==axis.last) return;
+    if (canvas[name]===value) return;
+    canvas[name]=value;
+    axis.last=canvas.getAttribute(name);
+    axis.changed=true;
+  };
+  const restoreSize = () => {
+    if (!config) return;
+    for (const {name,css,priority,written,original,last,changed} of dimensions) {
+      if (canvas.style[name]===written && !canvas.style.getPropertyPriority(name)) {
+        if (css) canvas.style.setProperty(name,css,priority);
+        else canvas.style.removeProperty(name);
+      }
+      if (changed && canvas.getAttribute(name)===last) {
+        if (original===null) canvas.removeAttribute(name);
+        else canvas.setAttribute(name,original);
+      }
+    }
+  };
   let cursorOverride = null, ownsFullscreen = false;
   const cursorOwned = () => cursorOverride && canvas.style.cursor===cursorOverride.written &&
     canvas.style.getPropertyPriority("cursor")==="";
@@ -384,17 +425,16 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
     measuredRatio = ratio;
     const width = canvas.clientWidth, height = canvas.clientHeight;
     const pw = Math.round(width * ratio), ph = Math.round(height * ratio);
-    if (canvas.width !== pw) canvas.width = pw;
-    if (canvas.height !== ph) canvas.height = ph;
+    if (manageSize) {
+      setBacking(dimensions[0],pw);
+      setBacking(dimensions[1],ph);
+    }
     send(Kind.Resize, width, height);
   };
   const resize = capabilities(canvas).observeResize ? new ResizeObserver(measure) : null;
-  resize?.observe(canvas);
-  if (!resize || config?.high_dpi) window.addEventListener("resize", measure, options);
-  if (!resize) queueMicrotask(measure);
-  focus();
   function detach() {
     if (options.signal.aborted) return;
+    const removeEmptyStyle = !hadStyle && (config || cursorOverride);
     restoreCursor();
     if (ownsFullscreen && !fullscreenBusy) {
       fullscreenBusy = true;
@@ -402,9 +442,10 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
     }
     lifetime.abort();
     resize?.disconnect();
-    if (config) {
-      [canvas.style.width, canvas.style.height, canvas.width, canvas.height] = original;
-    }
+    restoreSize();
+    if (removeEmptyStyle && canvas.getAttribute("style")==="")
+      canvas.removeAttribute("style");
+    mounted.delete(canvas);
     unlock();
     for (const id of pulses.keys()) void stopPulse(id);
     pads.clear();
@@ -540,6 +581,20 @@ export function attach(canvas, emit, config = null, {coalesced = false, position
     samplePads(pads, devices, send);
     return true;
   };
+  Object.defineProperty(detach,"signal",{value:lifetime.signal});
+  try {
+    if (config) for (const axis of dimensions) {
+      axis.written = config[axis.name]+"px";
+      canvas.style.setProperty(axis.name,axis.written);
+    }
+    resize?.observe(canvas);
+    if (!resize || config?.high_dpi) window.addEventListener("resize", measure, options);
+    if (!resize) queueMicrotask(measure);
+    focus();
+  } catch (error) {
+    detach();
+    throw error;
+  }
   return detach;
 }
 
