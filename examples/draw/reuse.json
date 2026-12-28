@@ -8,7 +8,7 @@
       "path": "src/shading/stamps/shader_registry.blood",
       "sha256": "326e933025c9c51e3f56636d392d5232423056906ff5cbeb22924df4e9434b34",
       "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
-      "method": "Port bm_to_srgb from Metal to WGSL in packages/gfx/shadow.wgsl. WebGPU decodes the sRGB texture. Depth comparison sampling and PCF use original WGSL."
+      "method": "Port bm_hash in compact.wgsl and bm_to_srgb from Metal to WGSL in packages/gfx/shadow.wgsl. WebGPU decodes the sRGB texture. Depth comparison sampling and PCF use original WGSL."
     },
     {
       "path": "src/linux/geometry.wgsl.inc",
@@ -29,6 +29,7 @@
     }
   ],
   "audit": {
+    "src/host/ffi/particle_draw.blood": "ParticleQueue compacts CPU jobs into host-owned spans and hashes film jobs. The indirect example uses a caller seed stream and bounded WGSL atomic compaction without capture-host dependencies.",
     "src/host/commands/session.blood": "NDJSON film evaluator, capture shell and cached frame. No interactive presentation contract.",
     "src/scene/scene3d_abi.blood": "104-float scene records for path tracing are distinct from 64-byte UI triangles.",
     "src/gpu/pathtrace_draw_abi.h": "Path tracing layout excluded from the raster pass.",
@@ -49,6 +50,12 @@
     "benchmark": "node examples/draw/field/bench.mjs, Node 24.22.3, AMD EPYC 9V74 guest, Blood 0.0.25 WASM planning and preflight only, 10 warmup and 100 measured batches of 1000 frames",
     "batch_mean_ns_per_frame": {"p50":206.221,"p95":946.377,"p99":2668.154},
     "indexed_batch_mean_ns_per_frame": {"p50":199.451,"p95":902.421,"p99":1235.514},
+    "aperture": {
+      "benchmark": "python3 examples/draw/field/measure_aperture.py",
+      "record": "examples/draw/field/evidence/aperture.json",
+      "scope": "Native Linux SwiftShader software Vulkan, wgpu-native 29.0.1.1. CPU planning and encode through submit, device timestamps for two compute passes and one render pass. Readback outside measured passes.",
+      "proof": "Six independent CPU reference images and argument blocks matched native and Chromium across BC1 and RGBA. Four llvmpipe SDL states matched exactly."
+    },
     "canopy": "15 SwiftShader visible states and downloads matched native. Three depth formats, five states each. Mesa llvmpipe SDL keyboard test had maximum channel difference 1 across four states. Planning times below include validation, no GPU work.",
     "canopy_15_draws_batch_mean_ns_per_frame": {"p50":985.856,"p95":1747.644,"p99":3668.177},
     "canopy_15_instances_batch_mean_ns_per_frame": {"p50":290.458,"p95":615.016,"p99":1412.528},

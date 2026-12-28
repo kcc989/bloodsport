@@ -78,6 +78,10 @@ pub enum QueryShape {
 }
 
 priv fn query(w: World, p: Vector, shape: QueryShape, delta: Vector, filter: Filter, overlap: u32) -> i32 needs { Solver } {
+    query_batch(w,p,shape,delta,filter,overlap,0)
+}
+
+priv fn query_batch(w: World,p: Vector,shape: QueryShape,delta: Vector,filter: Filter,overlap:u32,count:u32) -> i32 needs { Solver } {
     let d = match shape {
         .Convex { points } => {
             if points.len() > 4096 || Solver.geometry(w.id, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) == 0 || !upload(w, points) { return -1 }
@@ -86,6 +90,10 @@ priv fn query(w: World, p: Vector, shape: QueryShape, delta: Vector, filter: Fil
         .Ball { radius } => Input { kind: 0, dims: Vector { x: radius } }
         .Box { half } => Input { kind: 1, dims: Vector { x: half.x, y: half.y, z: half.z } }
         .CapsuleY { radius, half_segment } => Input { kind: 2, dims: Vector { x: radius, y: half_segment } }
+    }
+    if count>0 {
+        return Solver.moving_query(w.id, p.x, p.y, p.z, d.dims.x, delta.x, delta.y, delta.z, filter.mask, count,
+        filter.membership, if filter.sensors { 1u32 } else { 0u32 }, excluded(filter), d.kind, d.dims.y, d.dims.z)
     }
     Solver.query_shape(w.id, p.x, p.y, p.z, d.dims.x, delta.x, delta.y, delta.z, filter.mask, overlap,
         filter.membership, if filter.sensors { 1u32 } else { 0u32 }, excluded(filter), d.kind, d.dims.y, d.dims.z)
@@ -143,4 +151,36 @@ priv fn read_sweep(w: World, n: i32) -> Option<Vec<SweepHit>> needs { Solver } {
         })
     }
     .Some(move hits)
+}
+
+pub struct Translation { pub body:Body, pub delta:Vector }
+
+pub struct MovingHit {
+    pub hit:SweepHit
+    pub fraction:f32
+    pub overlap_only:bool
+    pub target_index:u32
+}
+
+/// Query listed bodies at their current poses over one shared translation
+/// interval. No stepping. Sort by time, target index, then collider token.
+pub fn World.sweep_moving(w:World,p:Vector,shape:QueryShape,delta:Vector,targets:[Translation],filter:Filter)
+    -> Option<Vec<MovingHit>> needs { Solver } {
+    if targets.len==0 || targets.len>4096 { return .None }
+    for i in 0u64..targets.len {
+        let d = targets[i].delta
+        if Solver.translation(w.id,i.to_u32(),targets[i].body.id,d.x,d.y,d.z)==0 { return .None }
+    }
+    let n = query_batch(w,p,shape,delta,filter,0,targets.len.to_u32())
+    let .Some(hits) = read_sweep(w,n) else { return .None }
+    let timed = Vec.with_capacity<MovingHit>(hits.len())
+    for i in 0u32..n.to_u32() {
+        timed.push(MovingHit {
+            hit:hits[i.to_u64()].clone()
+            fraction:std.f32.from_bits(Solver.hit(w.id,i,8))
+            overlap_only:Solver.hit(w.id,i,9)!=0
+            target_index:Solver.hit(w.id,i,10)
+        })
+    }
+    .Some(move timed)
 }

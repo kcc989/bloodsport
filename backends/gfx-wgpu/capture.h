@@ -55,7 +55,7 @@ static WGPUInstance example_instance(void) {
   return instance;
 }
 
-static Capture example_device_options(WGPUInstance instance, WGPUSurface surface, bool timer) {
+static Capture example_device_features(WGPUInstance instance, WGPUSurface surface, bool timer, bool bc) {
   WGPURequestAdapterOptions options = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
   options.compatibleSurface = surface;
   // wgpu-native 29 resolves adapter and device requests synchronously.
@@ -72,17 +72,22 @@ static Capture example_device_options(WGPUInstance instance, WGPUSurface surface
   wgpuAdapterInfoFreeMembers(info);
   WGPUDevice device = NULL;
   WGPUDeviceDescriptor desc = WGPU_DEVICE_DESCRIPTOR_INIT;
-  WGPUFeatureName feature = WGPUFeatureName_TimestampQuery;
-  if (timer && wgpuAdapterHasFeature(adapter, feature)) {
-    desc.requiredFeatureCount = 1;
-    desc.requiredFeatures = &feature;
-  }
+  WGPUFeatureName features[2];
+  if (timer && wgpuAdapterHasFeature(adapter,WGPUFeatureName_TimestampQuery))
+    features[desc.requiredFeatureCount++]=WGPUFeatureName_TimestampQuery;
+  if (bc && wgpuAdapterHasFeature(adapter,WGPUFeatureName_TextureCompressionBC))
+    features[desc.requiredFeatureCount++]=WGPUFeatureName_TextureCompressionBC;
+  if (desc.requiredFeatureCount) desc.requiredFeatures=features;
   wgpuAdapterRequestDevice(adapter, &desc, (WGPURequestDeviceCallbackInfo){
     .mode = WGPUCallbackMode_AllowSpontaneous, .callback = device_ready, .userdata1 = &device});
   CHECK(device);
   WGPUQueue queue = wgpuDeviceGetQueue(device);
   CHECK(queue);
   return (Capture){.instance=instance, .adapter=adapter, .device=device, .queue=queue};
+}
+
+static inline Capture example_device_options(WGPUInstance instance, WGPUSurface surface, bool timer) {
+  return example_device_features(instance,surface,timer,false);
 }
 
 static inline Capture example_device(WGPUInstance instance, WGPUSurface surface) {

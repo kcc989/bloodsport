@@ -27,6 +27,8 @@ typedef struct {
   gfx_Command slots[64];
   GfxObject objects[64];
   unsigned live;
+  WGPUQuerySet timestamps; // optional borrowed timestamp set, two queries per pass
+  uint32_t used;
 } GfxCommands;
 
 static inline void gfx_release_object(GfxObject *obj) {
@@ -74,11 +76,21 @@ static inline WGPUTextureFormat gfx_depth_format(uint32_t code) {
          code==2?WGPUTextureFormat_Depth24Plus:WGPUTextureFormat_Depth32Float;
 }
 
+static inline const WGPUPassTimestampWrites *gfx_stamp(GfxCommands *ctx,WGPUPassTimestampWrites *stamp) {
+  if (!ctx->timestamps) return NULL;
+  stamp->querySet=ctx->timestamps;
+  stamp->beginningOfPassWriteIndex=ctx->used++;
+  stamp->endOfPassWriteIndex=ctx->used++;
+  return stamp;
+}
+
 static inline WGPURenderPassEncoder gfx_begin_render(GfxCommands *ctx,WGPUCommandEncoder enc,
     WGPUTextureView output,const gfx_Command *op) {
   const uint32_t *a=op->args;
   WGPURenderPassColorAttachment colors[2];
   WGPURenderPassDescriptor d=WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+  WGPUPassTimestampWrites stamp=WGPU_PASS_TIMESTAMP_WRITES_INIT;
+  d.timestampWrites=gfx_stamp(ctx,&stamp);
   d.colorAttachmentCount=a[2]&256?0:a[0] && !(a[2]&64)?2:1;
   d.colorAttachments=colors;
   for (unsigned i=0;i<d.colorAttachmentCount;i++) {
@@ -210,18 +222,27 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
     const void *payload,uint32_t length,const WGPUStringView *shaders,uint32_t n,WGPUTextureView output) {
   if (!ctx->device || !ctx->queue || (!ctx->validate && !ctx->stream) || !ops || !count || count>4096 ||
       (!payload && length) || (!shaders && n)) return false;
-  bool offscreen=false;
-  for (size_t i=0;!output && i<count;i++) {
+  bool offscreen=false,active_pass=false;
+  unsigned queries=0;
+  for (size_t i=0;i<count;i++) {
     unsigned code=ops[i].code;
+    if (code==2 && ops[i].args[3]==0 && (ops[i].args[4]==4 || ops[i].args[4]==5) &&
+        !wgpuDeviceHasFeature(ctx->device,WGPUFeatureName_TextureCompressionBC)) return false;
+    if (code==8 || code==24 || code==13 || (!active_pass && (code==9 || code==12))) queries+=2;
+    if (code==13 || code==14) active_pass=code==13;
     if (code==13) offscreen=ops[i].id!=0;
     if (code==14) offscreen=false;
-    if (!offscreen && (code==9 || code==12 || code==13)) return false;
+    if (!output && !offscreen && (code==9 || code==12 || code==13)) return false;
   }
+  if (ctx->timestamps && (!wgpuDeviceHasFeature(ctx->device,WGPUFeatureName_TimestampQuery) ||
+      wgpuQuerySetGetType(ctx->timestamps)!=WGPUQueryType_Timestamp ||
+      queries>wgpuQuerySetGetCount(ctx->timestamps))) return false;
   const uint32_t *end=ops[count-1].args;
   if ((end[0]||end[1]) && (end[0]!=ctx->width || end[1]!=ctx->height)) return false;
   if (ctx->stream) {
     if (!ctx->stream(ctx->slots,64,ops,count,payload,length,n)) return false;
   } else if (!ctx->validate(ctx->slots,64,ops,count,length,n)) return false;
+  ctx->used=0;
   WGPUDevice device=ctx->device;
   WGPUCommandEncoder enc=NULL;
   WGPURenderPassEncoder active=NULL;
@@ -236,7 +257,8 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
         WGPUBufferDescriptor d=WGPU_BUFFER_DESCRIPTOR_INIT;
         d.size=a[0];
         const WGPUBufferUsage usage[]={WGPUBufferUsage_Storage,WGPUBufferUsage_Uniform,
-                                       WGPUBufferUsage_Vertex,WGPUBufferUsage_Index};
+                                       WGPUBufferUsage_Vertex,WGPUBufferUsage_Index,
+                                       WGPUBufferUsage_Storage|WGPUBufferUsage_Indirect};
         d.usage=WGPUBufferUsage_CopyDst|WGPUBufferUsage_CopySrc|usage[a[1]];
         obj->buffer=wgpuDeviceCreateBuffer(device,&d);
         if (!obj->buffer) goto fail;
@@ -246,7 +268,8 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
         WGPUTextureDescriptor d=WGPU_TEXTURE_DESCRIPTOR_INIT;
         d.dimension=WGPUTextureDimension_2D;
         const WGPUTextureFormat formats[]={WGPUTextureFormat_RGBA8Unorm,WGPUTextureFormat_BGRA8Unorm,
-                                          WGPUTextureFormat_RGBA8UnormSrgb,WGPUTextureFormat_R8Unorm};
+                                          WGPUTextureFormat_RGBA8UnormSrgb,WGPUTextureFormat_R8Unorm,
+                                          WGPUTextureFormat_BC1RGBAUnorm,WGPUTextureFormat_BC1RGBAUnormSrgb};
         d.format=a[3]==2?gfx_depth_format(a[2]):formats[a[4]&255];
         d.mipLevelCount=1+((a[4]>>8)&255);
         if (a[3]==4) d.sampleCount=4;
@@ -275,8 +298,10 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
         for (unsigned level=0;level<d.mipLevelCount;level++) {
           dest.mipLevel=level;
           layout.bytesPerRow=(d.format==WGPUTextureFormat_R8Unorm?1:4)*extent.width;
-          layout.rowsPerImage=extent.height;
-          size_t size=(size_t)layout.bytesPerRow*extent.height*extent.depthOrArrayLayers;
+          bool bc=(a[4]==4 || a[4]==5);
+          if (bc) layout.bytesPerRow=extent.width/4*8;
+          layout.rowsPerImage=bc?extent.height/4:extent.height;
+          size_t size=(size_t)layout.bytesPerRow*layout.rowsPerImage*extent.depthOrArrayLayers;
           wgpuQueueWriteTexture(ctx->queue,&dest,src,size,&layout,&extent);
           src+=size;
           if (extent.width>1) extent.width/=2;
@@ -343,17 +368,20 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
         if (code==18) wgpuCommandEncoderClearBuffer(enc,obj->buffer,a[0],a[1]);
         else wgpuCommandEncoderCopyBufferToBuffer(enc,obj->buffer,a[0],ctx->objects[a[2]%64].buffer,a[3],a[1]);
         continue;
-      case 8: case 9: case 12: {
+      case 8: case 9: case 12: case 22: case 23: case 24: {
         if (!enc) enc=wgpuDeviceCreateCommandEncoder(device,NULL);
         if (!enc) goto fail;
         GfxObject *p=&ctx->objects[ctx->slots[k].args[0]%64];
-        if (code==8) {
+        if (code==8 || code==24) {
           WGPUComputePassDescriptor d=WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
+          WGPUPassTimestampWrites stamp=WGPU_PASS_TIMESTAMP_WRITES_INIT;
+          d.timestampWrites=gfx_stamp(ctx,&stamp);
           WGPUComputePassEncoder pass=wgpuCommandEncoderBeginComputePass(enc,&d);
           if (!pass) goto fail;
           wgpuComputePassEncoderSetPipeline(pass,p->compute);
           wgpuComputePassEncoderSetBindGroup(pass,0,obj->group,0,NULL);
-          wgpuComputePassEncoderDispatchWorkgroups(pass,a[0],a[1],a[2]);
+          if (code==24) wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass,ctx->objects[a[4]%64].buffer,a[5]);
+          else wgpuComputePassEncoderDispatchWorkgroups(pass,a[0],a[1],a[2]);
           wgpuComputePassEncoderEnd(pass);
           wgpuComputePassEncoderRelease(pass);
         } else {
@@ -362,12 +390,14 @@ static inline bool gfx_issue(GfxCommands *ctx,const gfx_Command *ops,size_t coun
           if (!pass) goto fail;
           wgpuRenderPassEncoderSetPipeline(pass,p->render);
           wgpuRenderPassEncoderSetBindGroup(pass,0,obj->group,p->dynamic,p->dynamic?offsets:NULL);
-          if (code==12) {
+          if (code==12 || code==23) {
             if (a[3]) wgpuRenderPassEncoderSetBindGroup(pass,1,ctx->objects[a[3]%64].group,0,NULL);
             wgpuRenderPassEncoderSetVertexBuffer(pass,0,ctx->objects[a[0]%64].buffer,0,WGPU_WHOLE_SIZE);
             wgpuRenderPassEncoderSetIndexBuffer(pass,ctx->objects[a[1]%64].buffer,WGPUIndexFormat_Uint32,0,WGPU_WHOLE_SIZE);
-            wgpuRenderPassEncoderDrawIndexed(pass,a[4],a[5],0,0,0);
-          } else wgpuRenderPassEncoderDraw(pass,a[0],a[1],0,0);
+            if (code==23) wgpuRenderPassEncoderDrawIndexedIndirect(pass,ctx->objects[a[4]%64].buffer,a[5]);
+            else wgpuRenderPassEncoderDrawIndexed(pass,a[4],a[5],0,0,0);
+          } else if (code==22) wgpuRenderPassEncoderDrawIndirect(pass,ctx->objects[a[4]%64].buffer,a[5]);
+          else wgpuRenderPassEncoderDraw(pass,a[0],a[1],0,0);
           if (!active) {
             wgpuRenderPassEncoderEnd(pass);
             wgpuRenderPassEncoderRelease(pass);
@@ -416,4 +446,18 @@ static inline WGPUTexture gfx_storage_source(const GfxCommands *ctx,uint32_t id)
 static inline WGPUBuffer gfx_buffer_source(const GfxCommands *ctx,uint32_t id) {
   const gfx_Command *slot=&ctx->slots[id%64];
   return slot->code==1 && slot->id==id?ctx->objects[id%64].buffer:NULL;
+}
+
+// One validation scope around a submission. The boolean reports synchronous
+// acceptance only. Keep callback data alive through completion and discard
+// the context after a driver error. The scope is popped even on rejection.
+static inline bool gfx_issue_scoped(GfxCommands *ctx,const gfx_Command *ops,size_t count,
+    const void *payload,uint32_t length,const WGPUStringView *shaders,uint32_t n,WGPUTextureView output,
+    WGPUPopErrorScopeCallbackInfo callback) {
+  if (!ctx->device || !callback.callback) return false;
+  WGPUDevice device=ctx->device;
+  wgpuDevicePushErrorScope(device,WGPUErrorFilter_Validation);
+  bool accepted=gfx_issue(ctx,ops,count,payload,length,shaders,n,output);
+  wgpuDevicePopErrorScope(device,callback);
+  return accepted;
 }

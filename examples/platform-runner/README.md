@@ -30,6 +30,11 @@ reports scores under the active bindings without replacing live input.
 Only files chosen explicitly by the caller are read. No persistent storage,
 file service grant or network transfer of profiles is needed.
 
+To create a new Linux file with relative timestamps, use
+`./run.sh save "$PWD/relative.bsir" < session.bsir`. The [export guide](EXPORT.md)
+covers no-replacement writes, browser downloads, Save As, cancellation and
+the headless fake. The web app always exports a relative snapshot.
+
 ## Assign a controller
 
 ```sh
@@ -95,8 +100,8 @@ Windows x64 Blood IR only. It does not link or run on those systems.
 The Bash wrapper is a developer tool. Windows binary standard streams,
 native file dialogs and physical displays have not been verified.
 
-The standalone members are model (runner), native (runner_native) and replay
-(runner_replay). They use the existing [host integration](../platform-only/reuse.json)
+The standalone members are model (runner), native (runner_native), replay
+(runner_replay) and save (runner_save). They use the existing [host integration](../platform-only/reuse.json)
 and SDK mapper, pacer and recording code. No new upstream files or game assets.
 
 

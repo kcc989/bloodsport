@@ -402,10 +402,10 @@ and browser example combining these functions with the character adapter.
 ![Pose inspector with two clip events](inspector/pose-inspector.png)
 
 Run `examples/animation/inspector.sh --serve` and open
-[the local view](http://127.0.0.1:8027/). Supply the two
+[the local view](http://127.0.0.1:8027/). Supply CesiumMan, RiggedFigure and Fox as
 [hash-checked GLBs](../assets/rigs/samples.sha256) under `target/assets`,
 Blood 0.0.25 and Python 3. Without `--serve`, the same script runs Blood
-tests, native sampling and a Chromium control test via Python Playwright
+tests, native sampling and a Chromium control test via Python Playwright, Pillow 12.1+
 and `/usr/bin/chromium`. The screenshot goes to `target/pose-inspector.png`.
 
 The [example](inspector/app.blood.in) inspects one fixed graph. It blends
@@ -415,7 +415,7 @@ zero to isolate slot 0 or one to isolate slot 1. Playback and event
 placement use 61 equally spaced samples including both endpoints.
 Select a numeric ID and **Add at cursor**. Click an event to seek or
 remove individual occurrences. **Export JSON** saves a sorted array
-of `{time,id}` objects in clip seconds. Each model retains its own list
+of `{time,id}` objects in clip seconds. Each clip retains its own list
 of up to 64 events until reload. Export before leaving the page.
 The cursor readout only shows events at that sample. Use `marker_span`
 in the application to dispatch every crossing between updates.
@@ -425,11 +425,40 @@ For authoring in Blood, keep the count returned by `insert_marker` or
 as marker times until export to keep equal sample times exact. IDs in
 this view are unsigned 32-bit integers. The package accepts 64-bit IDs.
 
-The page retains two source buffers and a copy of the current sampled
+![Walk clip with separate authoring state](inspector/walk.png)
+
+The page retains three source buffers and a copy of the current sampled
 graph. It rebakes on model or weight changes and frees temporary WASM
-buffers in finally blocks. The repeat-load check compares WASM memory
-capacity after warmup and 32 switches. It does not measure browser heap
-retention. Only the two pinned clips and their node layouts are exercised.
+buffers in finally blocks. The app selects clip 0 for the two humanoids
+and clip 0, 1 or 2 for Fox. The fixed graph accepts the 22 and 26 node
+layouts. It fits the skeleton projection to the sampled motion bounds.
+
+The [marker CLI](inspector/markers.py) checks the same JSON produced by
+**Export JSON**. Validate the [Walk example](inspector/walk.json) with
+`python3 examples/animation/inspector/markers.py examples/animation/inspector/walk.json --duration 0.7083333134651184`.
+The duration is in seconds. Tied events preserve authoring order. The
+test compares a real export to this sample and rejects extra or duplicate
+fields, unsorted timestamps, invalid IDs and out-of-clip times.
+
+In Chromium, changing weight from one to zero at sample 16 changed 11919,
+8556, 32214, 31571 and 26314 pixels respectively for CesiumMan,
+RiggedFigure, Survey, Walk and Run. The threshold is over 16 levels in
+any RGB channel. This includes view fitting. The test compares the 61
+samples to native output and asserts zero Blood heap allocations while
+evaluating each bank after import. The repeated-switch check runs five
+batches of 25 clip changes, requesting garbage collection before each
+browser heap reading. The measurements cover the page and WASM linear
+memory. They exclude GPU and whole-process memory.
+In this run, WASM capacity held at 2,031,616 bytes. JavaScript used heap
+rose from 2,284,920 to 2,294,184 bytes and was flat for the final three
+readings. Backing storage held at 683,007 bytes.
 
 Motion © 2017 Cesium, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-The skeleton projection adapts the [same two sources](lock/README.md#attribution).
+The humanoid skeleton projection adapts the [two original sources](lock/README.md#attribution).
+[Fox](../assets/README.md) adapts PixelMannen's CC0 model, tomkranis's
+rig and motion and AsoboStudio and scurest's glTF conversion (CC BY 4.0).
+
+For the same graph with split glTF inputs, open
+[the external buffer example](http://127.0.0.1:8027/?external) while
+serving the inspector. The host selects three fixed JSON and BIN pairs
+from the temporary local site. It does not fetch arbitrary document URIs.

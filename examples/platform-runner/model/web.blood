@@ -48,3 +48,10 @@ pub fn web_event(mut data:[u8],source:u32,kind:i32,a:i32,b:i32,device:u64,time:u
     let .Some(e) = input.decode(kind,a,b,device,time) else { return 0 }
     input.record(mut data,source,e).to_u32()
 }
+
+/// Call on a snapshot, never on the live input buffer.
+@export("bs_runner_relative")
+pub fn web_relative(mut data:[u8]) -> i32 {
+    if data.len()>16400 || input.rebase_recording(mut data,0u64) is .None { return -1 }
+    1
+}

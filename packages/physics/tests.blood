@@ -1208,3 +1208,18 @@ test "downhill motion follows a shallow rotated box" {
         assert w.close()
     }
 }
+
+test "empty ray batches still validate world and exclusion lifetime" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let b = w.add(Description { motion:.Fixed,shape:.Ball { radius:1.0 } }).get()?
+        let rays:Vec<Ray> = []
+        let filter = Filter { exclude:.Some(b) }
+        assert w.ray_hits(rays,filter).get()?.len()==0
+        assert w.remove(b)
+        assert w.ray_hits(rays,filter) is .None
+        assert w.ray_hits(rays,Filter {}).get()?.len()==0
+        assert w.close()
+        assert w.ray_hits(rays,Filter {}) is .None
+    }
+}

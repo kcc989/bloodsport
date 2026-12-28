@@ -334,6 +334,11 @@ sequence produced two unique decoded images and three identical frame pairs
 on replay. This measures software rendering. Browser fonts, compositor and
 renderer versions can change pixel results.
 
+[Record a terrain sequence](players/README.md#record-physics-and-rendered-frames-together)
+with synchronized physics and debug frames. Check `sequence.json` for
+decoded uniqueness and actual deadlines, then compare poses and contacts
+with `manifolds --pose-atol 0 --atol 0`.
+
 See [MCP recording inspection](MCP.md) for optional read-only client access.
 
 ## Register observations and input scenarios

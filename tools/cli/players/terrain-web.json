@@ -14,6 +14,16 @@
     "contact.normal_y":{"kind":"event","type":"number"},
     "contact.separation":{"kind":"event","type":"number"}
   }},
+  "record_players":["terrain-native","terrain-web"],
+  "record_sequence":{"60":["push-step","step"],"30":["push-pair","pair"]},
+  "record_actions":{
+    "push-step":[{"stream":"pose.x","within":[-2.99,-2.95]}],
+    "push-pair":[{"stream":"pose.x","within":[-2.98,-2.9]}],
+    "observe":[{"stream":"pose.y","within":[0.27,2.01]}],
+    "step":[{"stream":"pose.y","within":[0.27,2.01]}],
+    "pair":[{"stream":"pose.y","within":[0.27,2.01]}],
+    "ten":[{"stream":"pose.y","within":[0.27,2.01]}]
+  },
   "scenarios":{"landing":{
     "inputs":[
       {"full":true,"body":2,"surface":0,"steps":0},

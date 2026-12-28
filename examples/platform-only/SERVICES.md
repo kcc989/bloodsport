@@ -11,6 +11,7 @@ Open only the effects your application needs. See the standalone
 | Controllers | `controllers` and routed events | `pollPads` then `controllers`, standard mapping only | Assign logical slots and replay |
 | Clipboard | Separate `Clipboard` effect on a live focused window | Secure context, explicit trusted action, asynchronous Clipboard API | Caller-owned byte slices |
 | Local asset reads | Separate `AssetFiles`, explicit rooted token, [Windows cross-link only](WINDOWS-FILES.md) | App-selected File, capped reads or staged chunks | Supply application bytes |
+| [Export](../platform-runner/EXPORT.md) | Linux create-only SavePicker and SaveOutput | Gesture-triggered Save As or download | Caller-owned bounded buffer |
 
 ## Run the clipboard example
 

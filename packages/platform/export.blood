@@ -1,0 +1,48 @@
+namespace platform
+
+/// Capability discovery describes routes, never a grant to an arbitrary file.
+@derive(Copy)
+pub struct ExportRoutes {
+    create_new:bool = false
+    save_picker:bool = false
+    download:bool = false
+}
+
+@derive(Copy, Eq)
+pub enum SaveError { Invalid,Missing,Denied,Closed,Unsupported,Busy,Cancelled,TooLarge,Exists,Failed }
+
+pub enum SaveResult {
+    Saved { used:u64 }
+    DownloadRequested
+    Rejected { reason:SaveError }
+}
+
+pub fn save_error(code:i64) -> SaveError {
+    match code {
+        -2 => .Invalid
+        -3 => .Missing
+        -4 => .Denied
+        -5 => .Closed
+        -6 => .Unsupported
+        -7 => .Busy
+        -8 => .Cancelled
+        -9 => .TooLarge
+        -11 => .Exists
+        _ => .Failed
+    }
+}
+
+pub fn save_result(status:i64,expected:u64) -> SaveResult {
+    if expected>16777216 { return .Rejected {reason:.TooLarge} }
+    if status>=0 && status.to_u64()==expected { return .Saved {used:expected} }
+    if status== -10 { return .DownloadRequested }
+    .Rejected {reason:save_error(status)}
+}
+
+test "a short write or download request is never a confirmed save" {
+    assert save_result(1,2) is .Rejected
+    assert save_result(-10,2) is .DownloadRequested
+    assert save_result(0,0) is .Saved
+    assert save_result(16777217,16777217) is .Rejected
+    assert save_error(-11) is .Exists
+}

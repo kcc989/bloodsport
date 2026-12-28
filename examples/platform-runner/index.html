@@ -21,8 +21,11 @@ Escape closes only the focused panel. Changing bindings starts a new recording.<
 <label>Chord <select></select></label> + <select aria-label="Chord partner"></select></article>
 </main>
 <output aria-live="polite">Loading…</output>
-<button id="apply">Apply keys &amp; reset</button> <button id="save">Save bindings</button>
-<button id="log">Save recording</button>
+<button id="apply">Apply keys &amp; reset</button> <button id="save">Download bindings</button>
+<button id="log">Download recording</button>
+<button id="picker" disabled>Save recording as…</button>
+<button id="cancelSave" disabled>Cancel save</button>
+<p id="exportStatus" role="status"></p>
 <details open>
 <summary>Controller and mouse</summary>
 <p>Focus a panel and press Start to assign or replace its controller.
@@ -37,7 +40,7 @@ After losing focus, press Start again.</p>
 <p><label>Load bindings <input id="load" type="file" accept=".bsip"></label></p>
 <p><label>Inspect recording <input id="inspect" type="file" accept=".bsir"></label></p>
 <script type="module">
-import {attach, Kind, readSelected} from "./host.js";
+import {attach, Kind, readSelected, attachExports} from "./host.js";
 const {instance:{exports:api}}=await WebAssembly.instantiateStreaming(fetch("./runner.wasm"));
 const status=document.querySelector("output"), fields=[...document.querySelectorAll("select")];
 for(const field of fields) {
@@ -123,13 +126,34 @@ document.querySelector("#apply").onclick=()=>{
   if(api.bs_runner_save(profile,40,...fields.map(f=>Number(f.value)))){length=40;reset()}
   else status.textContent="Select two different chord keys. Active bindings unchanged.";
 };
-function download(name,p,n){
-  const link=document.createElement("a");
-  link.download=name;link.href=URL.createObjectURL(new Blob([bytes(p,n)]));link.click();
-  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+const exporter=attachExports(), routes=exporter.routes();
+const picker=document.querySelector("#picker"), cancelSave=document.querySelector("#cancelSave");
+const report=document.querySelector("#exportStatus");
+function reportSave(code){
+  report.textContent=code>=0?"Saved "+code+" bytes":({
+    "-10":"Download requested","-9":"File too large","-8":"Save cancelled",
+    "-7":"Save in progress","-6":"Unavailable","-5":"Closed","-4":"Permission denied"
+  })[code] || "Export failed";
 }
-document.querySelector("#save").onclick=()=>download("bindings.bsip",profile,length);
-document.querySelector("#log").onclick=()=>download("session.bsir",log,used);
+function snapshot(){
+  bytes(sample,used).set(bytes(log,used));
+  if(api.bs_runner_relative(sample,used)!==1)throw Error("Invalid session");
+  return bytes(sample,used);
+}
+picker.disabled=!routes.save_picker;
+if(!routes.save_picker)report.textContent="Save picker unavailable. Use Download recording.";
+document.querySelector("#save").disabled=document.querySelector("#log").disabled=!routes.download;
+document.querySelector("#save").onclick=e=>
+  reportSave(exporter.download(e,"bindings.bsip",bytes(profile,length)));
+document.querySelector("#log").onclick=e=>
+  reportSave(exporter.download(e,"session.bsir",snapshot()));
+picker.onclick=async e=>{
+  picker.disabled=true;cancelSave.disabled=false;
+  report.textContent="Waiting for save";
+  reportSave(await exporter.saveAs(e,"session.bsir",snapshot()));
+  picker.disabled=!exporter.routes().save_picker;cancelSave.disabled=true;
+};
+cancelSave.onclick=()=>{exporter.cancel();report.textContent="Cancellation requested"};
 for(const id of ["load","inspect"])document.querySelector("#"+id).onchange=async e=>{
   const ticket=++generation, file=e.target.files[0], loading=id==="load";
   if(!file)return;
@@ -149,7 +173,7 @@ for(const id of ["load","inspect"])document.querySelector("#"+id).onchange=async
   status.textContent="Invalid or oversized file. Session unchanged.";
 };
 window.addEventListener("pagehide",e=>{
-  if(!e.persisted){generation++;for(const w of worlds)w.detach();api.blood_free(base,size)}
+  if(!e.persisted){exporter.close();generation++;for(const w of worlds)w.detach();api.blood_free(base,size)}
 });
 </script>
 </html>

@@ -69,7 +69,7 @@ priv fn check_indexed(table:[Command],op:Command,p:Command,end:Command) -> bool 
     if p.args[1]==0 || v.code!=1 || v.id!=a[0] || v.args[1]!=2 ||
         v.args[0]%p.args[1]!=0 || ix.code!=1 || ix.id!=a[1] || ix.args[1]!=3 ||
         ix.args[5]==0 || ix.args[5]>v.args[0]/p.args[1] ||
-        a[4]==0 || a[4]%3!=0 || a[4]>ix.args[0]/4 || a[5]==0 { return false }
+        (op.code!=23 && (a[4]==0 || a[4]%3!=0 || a[4]>ix.args[0]/4 || a[5]==0)) { return false }
     if (p.args[4]&1)==0 { return a[2]==0 }
     let depth=table[(a[2]%64).to_u64()]
     depth.code==2 && depth.id==a[2] && depth.args[3]==(if (p.args[4]&384)!=0 {5u32} else {2u32}) &&
