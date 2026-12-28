@@ -251,6 +251,8 @@ def main():
     capture.add_argument("--renderer", type=Path, help="trusted RGBA8 sequence adapter executable")
     capture.add_argument("--min-unique", type=int, default=1, help="require distinct decoded frames")
     compare = subs.add_parser("compare")
+    compare.add_argument("--sweeps", nargs=2, type=Path, metavar=("OLD_SUITE", "NEW_SUITE"),
+                         help="verify two saved sweep directories against their registrations")
     compare.add_argument("--channel-tolerance", type=int, default=0)
     compare.add_argument("--edge-tolerance", type=int, default=0, help="bounded RGB edge allowance, 1..8")
     compare.add_argument("--mask", type=Path, help="binary grayscale PNG, white includes")
@@ -420,6 +422,7 @@ def dispatch(args, parser):
                               project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
                               play_profile="bloodsport.play-profile.1",
                               record_protocol="bloodsport.record.1", sweep_protocol="bloodsport.sweep.1",
+                              sweep_compare="bloodsport.sweep-compare.1",
                               public_objects=dict(limit=16, fields=16, presets=32,
                                   components=16, diff=True), sequence_protocol="bloodsport.sequence.1",
                               pipeline_players=sorted(pipelined), session_export="bloodsport.session-export.1",
@@ -452,6 +455,9 @@ def dispatch(args, parser):
         frames.capture(args.output, args.inputs, args.renderer, args.min_unique, args.backend)
         return
     if args.command == "compare":
+        if args.sweeps:
+            import sweep_compare
+            sys.exit(sweep_compare.run(args))
         sys.exit(frames.compare(args.baseline, args.candidate, args.channel_tolerance,
                                 args.edge_tolerance, args.mask, args.output))
     with tempfile.TemporaryDirectory() as tmp:

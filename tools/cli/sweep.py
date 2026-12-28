@@ -84,6 +84,23 @@ def rank(plan, rows):
     return [dict(preset=k, mean=float(score)) for k, score in scores]
 
 
+def results_digest(rows):
+    return sha([{k: v for k, v in row.items() if k != "frames"} for row in rows])
+
+
+def receipt(plan):
+    pin = plan["binding"]
+    if (set(plan) not in ({"binding", "sha256"}, {"binding", "sha256", "evidence_sha256"}) or not isinstance(pin, dict)
+            or ("evidence_sha256" in plan and not re.fullmatch("[0-9a-f]{64}", plan["evidence_sha256"]))
+            or set(pin) != {"plan", "suite_sha256", "adapter_sha256", "baseline_sha256",
+                            "provenance_sha256", "results_sha256"}
+            or any(type(v) is not str or not re.fullmatch("[0-9a-f]{64}", v)
+                   for k, v in pin.items() if k != "plan")
+            or plan["sha256"] != sha(pin)):
+        raise ValueError("invalid sweep receipt")
+    return pin
+
+
 def run(args):
     if (not args.allow_tuning or args.name != "session" or args.frames is not None or args.fps
             or args.inputs or args.require_cadence or args.offline or args.pipeline or args.breakpoint is not None):
@@ -94,14 +111,7 @@ def run(args):
     plan = read(args.sweep, 65536)
     pin = None
     if isinstance(plan, dict) and "binding" in plan:
-        pin = plan["binding"]
-        if (set(plan) != {"binding", "sha256"} or not isinstance(pin, dict)
-                or set(pin) != {"plan", "suite_sha256", "adapter_sha256", "baseline_sha256",
-                                "provenance_sha256", "results_sha256"}
-                or any(type(v) is not str or not re.fullmatch("[0-9a-f]{64}", v)
-                       for k, v in pin.items() if k != "plan")
-                or plan["sha256"] != sha(pin)):
-            raise ValueError("invalid sweep receipt")
+        pin = receipt(plan)
         plan = pin["plan"]
     spec = validate(plan, suite)
     adapter = args.adapter.resolve(strict=True)
@@ -162,11 +172,12 @@ def run(args):
                 or file_sha(adapter.read_bytes()) != binding["adapter_sha256"]):
             raise ValueError("fresh baseline differs after sweep")
         binding.update(provenance_sha256=provenance, baseline_sha256=baseline,
-                       results_sha256=sha([{k:v for k,v in row.items() if k != "frames"} for row in rows]))
+                       results_sha256=results_digest(rows))
         if pin is not None and pin != binding:
             raise ValueError("sweep observations differ from pinned run")
         report = dict(format=FORMAT, plan=plan, ranking=rank(plan, rows), trials=rows, fresh_baseline=True)
         (out / "report.json").write_text(canonical(report)+"\n")
-        (out / "receipt.json").write_text(canonical(dict(binding=binding, sha256=sha(binding)))+"\n")
+        (out / "receipt.json").write_text(canonical(dict(binding=binding, sha256=sha(binding),
+            evidence_sha256=sha([binding, report])))+"\n")
         out.rename(args.output)
     print(canonical(report))
