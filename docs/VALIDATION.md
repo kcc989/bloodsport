@@ -4,7 +4,7 @@ The normal Linux pull request job runs `scripts/bootstrap.sh` and
 `scripts/check.sh`. The manual suite runs those default checks after
 bootstrap, then adds native libraries and a headless browser. It does not
 publish a site or require a display.
-The full script defaults to a 900-second GNU timeout. Override it with `BLOODSPORT_FULL_TIMEOUT` for slower machines.
+The full script defaults to a 900-second GNU timeout. Use `BLOODSPORT_FULL_TIMEOUT=1500s scripts/full.sh` for a slower or shared build host.
 The default job verifies the reuse index, compares pinned audio extractions and
 typechecks the alternate browser manifests in isolation
 so renamed physics services are caught without a Rust build.
@@ -38,6 +38,7 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 
 | Revision | Command | Observed result |
 | --- | --- | --- |
+| [1e921c7](https://github.com/kcc989/bloodsport/commit/1e921c7efffb1c7e4f6673f324aa5889b3d51c7c) | `scripts/full.sh` in two segments | Every command passed after a cache retry. All 233 default and 299 final Blood tests executed with no skips. See the run conditions below. |
 | [ba88a4e](https://github.com/kcc989/bloodsport/commit/ba88a4ea634afd9f4388e8a8d5c36b96a93a119a) | [Four selective projects](../scripts/conformance/evidence/platform.json) and [Pilot](../scripts/conformance/pilot) | 810 native/WASM packets matched byte for byte. All eight RGB capture pairs matched. Three pointer positions and two device recreations passed. Rechecking the saved output passed. Pilot used the same archive with WASI SDK 25. Steering reduced contacts from 45 to zero with matching native and browser trajectories. |
 | [19e6ebe](https://github.com/kcc989/bloodsport/commit/19e6ebe87e3faa2d1212b6dd612ceff5c866a83b) | [Material overrides](../examples/rig-view/MATERIALS.md) | `examples/rig-view/morph.sh --paint` passed 102 Blood tests and six native/browser comparisons within one RGB level. Detail and finish switches changed 11,463 and 25,569 pixels. This run predates the extra material maps. |
 | [19e6ebe](https://github.com/kcc989/bloodsport/commit/19e6ebe87e3faa2d1212b6dd612ceff5c866a83b) | [Optional character helper](INTEGRATION.md#nested-package-boundaries) | The audited install contained only character and physics with the Rapier host. All 16 native tests executed, including asymmetric drive, turn limits and travel relative to a moving surface. |
@@ -70,6 +71,25 @@ and compiler caches can be warm. Browser graphics used SwiftShader.
 | [19c19c9](https://github.com/kcc989/bloodsport/commit/19c19c96fea766568df6b0e086edcc5885771973) | `scripts/full.sh` | Passed in 400 s. Final Blood pass reported 83 passes, including 55 cached results. Six rig scenes matched native readback within one RGB level. Browser physics passed 10,000 paired replay steps and 240 restored steps. |
 | [8cb45dd](https://github.com/kcc989/bloodsport/commit/8cb45dd3ea61a9dd57b108c5cb1d176ea1a8a40c) | [Pull request job](https://github.com/kcc989/bloodsport/actions/runs/52220104627) | Default checks passed in 73 s. Heavy host checks remain manual. |
 
+At 1e921c7 the initial manual run stopped at browser navigation after
+687.4 s because npm could not create its cache under the read-only home
+directory. The remaining script from `examples/nav-web/run.sh` through
+the final workspace test ran in 231.2 s with `npm_config_cache` set to
+a writable directory. Both runs used the same clean Git revision, warm
+caches and concurrent builds. The combined time includes the failed
+attempt and exceeds the default 900 s timeout. The current manual
+runner's cache fallback was separately tested with browser navigation
+and an empty project-local cache.
+
+The physics checks included 15 Rust tests, 64 isolated Blood tests,
+10,000 paired steps per target, 240 restored steps, ordered position
+and pose gathers, 3,696 query verdicts and 1,408 mutation verdicts.
+The graphics and physics CLI starters passed. The interactive platform
+matched two 210-tick runs. Relay passed route, jump, pause, audio,
+arrival, reset and cleanup. Rust warned about deprecated
+`AtomicU32::fetch_update`. The new packet and matrix rejection tests
+ran separately from this revision.
+
 The 967da34 run used a clean detached Git worktree with warm caches and
 existing build directories. The two portable archive builds reproduced
 SHA-256 `f343b23b8923e7c6aaff671a04973615563956eed45a0367e5e9291ed95006a7`.
@@ -82,6 +102,14 @@ and lifetime runs are separate manual checks. Timing varies under load.
 A local default check during concurrent graphics and integration runs took
 143 s at 8ab4898, including a transient HTTP 503 retry. The subsequent
 12be504 revision checks the same audio inputs locally.
+
+The newer material maps were checked with `examples/rig-view/morph.sh --paint`
+on a local merge of [68ee00f](https://github.com/kcc989/bloodsport/commit/68ee00f80292c4148eb58f3b7ae0c3fc210e17bf)
+and [4ae5b62](https://github.com/kcc989/bloodsport/commit/4ae5b62370de6d33bad0810772b170593d707d64)
+with Git tree `0576a79bdcd3954f195d1314af9b8e1cfa010faa`. The installed
+lit adapter passed all 102 Blood tests. Six native/browser scenes stayed
+within one RGB level. The test exercised the metallic-roughness and
+emissive maps, deliberate device replacement and cleanup.
 
 The [Glider rule change](../examples/glider#change-the-relaunch) was also
 tested in a copy of the installed project at ba88a4e with
@@ -178,7 +206,10 @@ Use an installed Vulkan ICD if the Chromium package omits SwiftShader.
 display is needed for the separate SDL window tests. The bootstrap script
 also recognizes Linux arm64 and macOS arm64 compiler archives. The native
 integration commands and installer here target Linux x86-64 only. The first run downloads
-the pinned Detour checkout and Cargo dependencies. Run from a clean tree
+the pinned Detour checkout, Cargo dependencies and locked npm packages.
+The manual runner uses `target/npm-cache` unless `npm_config_cache` or
+`NPM_CONFIG_CACHE` is set. For individual npm-based commands on a host
+with a read-only home, export `npm_config_cache="$PWD/target/npm-cache"`. Run from a clean tree
 with the Blood cache outside the repository. For individual commands below,
 use `export PATH="$PWD/.tools/blood:$PATH"` and the same host environment.
 Each browser test uses a disposable local fixture.
