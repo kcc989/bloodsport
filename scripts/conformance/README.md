@@ -108,3 +108,29 @@ hashes from commit `fab6a8138c965442c1d85882f8b51fb48232d3f5` on the
 scenarios matched byte for byte across Linux and WASM. The two 640×400
 captures matched exactly, including after device recreation at ticks 12
 and 47. The captures used SwiftShader on both sides.
+
+## Run the selection matrix
+
+With the [full Linux prerequisites](../../docs/VALIDATION.md) including Rust
+and its WASM target, start in a clean SDK checkout. Use a fresh destination.
+
+```sh
+dest=$(mktemp -d)
+python3 scripts/conformance/matrix.py "$dest/proof"
+cat "$dest/proof/matrix.json"
+```
+
+The command packs the committed SDK once. It builds and runs Sweep (graphics
+alone), Mobile (graphics with scene transforms) and Glider (graphics with
+physics and animation) in separate external workspaces. The application
+and harness sources come from the working tree. Each build and check has
+a timeout. A failed run leaves intermediate logs on the console and keeps
+the project files for inspection.
+
+The summary requires the same SDK revision and archive digest in all locks
+and reports. It checks the expected package and host sets, zero capability
+grants, and FFI permission only for physics. It records exact byte equality
+separately from the [float tolerances](#evidence-and-limits). Inspect each
+application's `report.json` and PNG files for the individual comparisons.
+Run `python3 scripts/conformance/test_matrix.py` for the graph and evidence
+rejection tests without building any applications.

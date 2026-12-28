@@ -1,0 +1,42 @@
+{
+  "app": "glider",
+  "revision": "140fa44ee2eba5aaac41e504f0ebf6f0ce0a4bf5",
+  "archive": "d61b015839f2629ab8aee6175ce5947693a86ae45ccd20ef71df2342fd0ce158",
+  "frames": 120,
+  "scenarios": [
+    {
+      "label": "Land",
+      "tick": 90,
+      "max_rgb": 0,
+      "max_xy": 0,
+      "native": "898041c6ea7142f51b0b72fe9711e589136eb1adfaf0b17d489ffca66b8a40b5",
+      "wasm": "898041c6ea7142f51b0b72fe9711e589136eb1adfaf0b17d489ffca66b8a40b5"
+    },
+    {
+      "label": "Relaunch",
+      "tick": 90,
+      "max_rgb": 0,
+      "max_xy": 0,
+      "native": "1dfd794e4ea167d3fdc000e2bfe3485be666e6dbcb63441ae82da398beda7d53",
+      "wasm": "1dfd794e4ea167d3fdc000e2bfe3485be666e6dbcb63441ae82da398beda7d53"
+    }
+  ],
+  "sha256": {
+    "libtrace.so": "9b06b3371a32fb5a36ff8ae99cd743fada3cc27cf6e64080ab344bc97ae53f97",
+    "web/app.wasm": "14f3dd208fb0f26b3043a0a05991151c4bfe4c481aa9f8bf72f6062a7213012f",
+    "web/conformance.json": "72efc6d484336aefe6067aaf24d0c6f44b6871a4f03a27d555e8a16efd79225d",
+    "sdk/sdk.lock.json": "1400934d87a93822df44c323e76bf5759c2047aa83e5933e8d86f20d2459958e",
+    "capture": "d2a9df547b12a7853d1b38ad76ddd88b6ffe4db96757ff05e2bd1b616b91e51e",
+    "web/index.html": "128acdcf3a47e49b367f0b1de7ebb786829f7ef3d2717496d130acec9685520c",
+    "trace.h": "afaf4c94325aa424918604da435af3c34ee6e22069acd77c95033a910aed87ce",
+    "web/triangle.js": "103c6b3bb40a96bcbf3808938443bbe0592af66bbc6edb0e7e077427b1d3ffd2",
+    "web/geometry.wgsl.inc": "3a927d88de09e3fcb6652aa606f37624eaed7938d4f798443af058b1c9679f2c",
+    "web/solver.wasm": "8774da911eb7908afc5d6f89b7b8e7b0255eb3d4cc8dba37ec261114dff0a7ec"
+  },
+  "browser": "156.0.8078.79",
+  "adapter": "swiftshader",
+  "native_adapter": [
+    "Adapter SwiftShader Device (Subzero)",
+    "Type cpu"
+  ]
+}

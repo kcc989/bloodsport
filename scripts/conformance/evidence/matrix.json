@@ -1,0 +1,39 @@
+{
+  "revision": "140fa44ee2eba5aaac41e504f0ebf6f0ce0a4bf5",
+  "archive": "d61b015839f2629ab8aee6175ce5947693a86ae45ccd20ef71df2342fd0ce158",
+  "results": {
+    "sweep": {
+      "packages": [
+        "gfx"
+      ],
+      "packets": 60,
+      "captures": 1,
+      "max_rgb": 0,
+      "byte_identical": true
+    },
+    "mobile": {
+      "packages": [
+        "bs_math",
+        "bs_scene",
+        "gfx"
+      ],
+      "packets": 240,
+      "captures": 2,
+      "max_rgb": 0,
+      "byte_identical": true
+    },
+    "glider": {
+      "packages": [
+        "animation",
+        "bloodshot",
+        "gfx",
+        "physics"
+      ],
+      "packets": 240,
+      "captures": 2,
+      "max_rgb": 0,
+      "byte_identical": true
+    }
+  },
+  "elapsed_seconds": 80.9
+}
