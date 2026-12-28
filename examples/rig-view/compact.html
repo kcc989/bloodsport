@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Bloodsport · Visible instances</title>
+<style>
+body{margin:0;background:#0d1626;color:#d4e6ee;font:16px system-ui}
+canvas{display:block} main{margin:12px;max-width:420px}
+button{padding:6px;margin-right:6px}
+</style>
+<canvas width="384" height="216"></canvas>
+<main>
+<h2>KayKit / Visible instances</h2>
+<p>Switch between the full and compacted lists. The view should stay identical.</p>
+<button>All 50</button><button>None of 50</button><button>20 of 200</button><button>50 of 1000</button>
+<p><button id="toggle">Toggle compaction</button><button id="pose">Next pose</button></p>
+<output>Preparing animation…</output>
+</main>
+<script type="module" src="compact.js"></script>

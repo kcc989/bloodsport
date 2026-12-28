@@ -66,6 +66,10 @@ pub fn morph_batch(bind:[Bind], poses:[Pose], mut vertices:[gfx.LitVertex], mut 
 @export("rig_reference")
 pub fn reference(data:[u8],tick:u32,mut xyz:[f32]) -> u32 {
     let (skin,shape)=try { assets.load_morph_skin(data,50,0,.Some(0))? } catch { _ => return 0 }
+    pose_reference(skin,shape,tick,mut xyz)
+}
+
+priv fn pose_reference(skin:bloodshot.SkinAsset,shape:bloodshot.MorphAsset,tick:u32,mut xyz:[f32]) -> u32 {
     let n=shape.vertices
     if n>4096 || xyz.len<3*n || skin.joints.len()>64 || skin.nodes.len()>128 || shape.targets.len()!=2 { return 0 }
     let local=[bloodshot.v3(0.0,0.0,0.0);4096]
