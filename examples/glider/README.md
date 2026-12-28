@@ -19,7 +19,7 @@ export WGPU_HOME="$PWD/.tools/wgpu-v29.0.1.1"
 work=$(mktemp -d)
 python3 scripts/sdk.py "$work/kit.tar.gz" --with-hosts
 timeout 420s python3 scripts/conformance/build.py examples/glider "$work/glider" --archive "$work/kit.tar.gz"
-timeout 120s python3 scripts/conformance/check.py "$work/glider"
+(cd "$work/glider" && blood test app && timeout 120s python3 check.py .)
 python3 -m http.server 8000 --bind 127.0.0.1 --directory "$work/glider/web"
 ```
 
@@ -28,12 +28,56 @@ separate ephemeral server and requires Playwright, Pillow and Chromium.
 Set `CHROMIUM` for a different Chromium executable. Select a Vulkan ICD
 suitable for the machine. The native path renders offscreen.
 
-The build installs only physics, animation and graphics plus the transitive
-Bloodshot package. It checks both app manifests, builds the locked solver
+The build selects physics, animation and graphics with the triangle
+adapter. Animation pulls in Bloodshot. Glider also declares Bloodshot
+directly for its bone and pose types. It checks both app manifests, builds the locked solver
 from the installed Rust sources and returns a standalone project with
 `libtrace.so`, `trace.h`, `capture`, `sdk/sdk.lock.json` and the web bundle.
 Only serve the web subdirectory. The project is for trusted local evaluation.
 Original SDK distribution terms remain undecided.
+
+## Change the relaunch
+
+Keep the same shell and toolchain. Stop the server first. The generated
+project contains both package manifests and a copy of the checker. The
+following subshell runs entirely outside the checkout. It changes the
+horizontal speed after contact while keeping vertical motion unchanged.
+
+```sh
+(
+  set -e
+  cd "$work/glider"
+  cp browser-1.png before.png
+  sed -i 's/x: 2.5, y: 5.5/x: 3.0, y: 5.5/' app/main.blood
+  python3 rebuild.py
+  blood test app
+  python3 check.py .
+  python3 - <<'PYTHON'
+from PIL import Image, ImageChops
+before = Image.open("before.png").convert("RGB")
+after = Image.open("browser-1.png").convert("RGB")
+if not ImageChops.difference(before, after).getbbox():
+    raise SystemExit("relaunch capture did not change")
+print("Relaunch changed at tick 90")
+PYTHON
+)
+```
+
+The [application](main.blood) chooses a 60 Hz step and changes velocity
+only on contact at tick 60. The [host tests](host_tests.blood.in) are installed as `app/host_tests.blood`
+when the solver is available. They check the trajectory before and after
+the branch and reject invalid scenarios and short buffers. The checker
+runs both scenarios twice per host, compares all 240 packets and saves
+`native-0.png` and `browser-0.png` for Land and the `-1.png` pair for
+Relaunch. Inspect `report.json` for the SDK revision, build hashes, adapters
+and maximum channel error. The revision identifies the SDK only. Keep your
+own changes to `app/` under version control.
+
+`rebuild.py` verifies the SDK checksums and rebuilds the locked Rust
+solver and both Blood targets. It uses the installed package selection.
+For new dependencies, return to the installer with the revised application
+and a new destination. The WASM build uses `app/package.web` in a temporary copy of the
+workspace. Your native manifest stays in place.
 
 ## Compare a second application
 

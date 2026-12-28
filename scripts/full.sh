@@ -10,10 +10,16 @@ cd "$(dirname "$0")/.."
 export BLOOD=$(realpath "${BLOOD:-.tools/blood/blood}")
 export PATH="$(dirname "$BLOOD"):$PATH"
 export CHROMIUM=${CHROMIUM:-/usr/bin/chromium}
+# Keep npm downloads writable on build hosts with a read-only HOME.
+if [[ -z ${npm_config_cache:-${NPM_CONFIG_CACHE:-}} ]]; then
+    export npm_config_cache="$PWD/target/npm-cache"
+fi
 python3 scripts/workspace.py | cmp - workspace.blood
 scripts/check.sh
 python3 scripts/check-independent.py
 scripts/check-sdk.sh
+python3 scripts/conformance/test_check.py
+python3 scripts/conformance/test_matrix.py
 examples/probe/build.sh
 python3 examples/probe/check.py
 python3 tools/cli/test_adapter.py

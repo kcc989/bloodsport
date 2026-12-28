@@ -1,0 +1,23 @@
+namespace glider
+
+test "relaunch changes vertical motion only after touching the runway" {
+    let empty = gfx.Triangle { xy: [0.0; 6], ink: [0.0; 12] }
+    let land = [empty; 120]
+    let launch = [empty; 120]
+    assert run(mut land, 0) == 120
+    assert run(mut launch, 1) == 120
+    for tick in 0..60 {
+        assert land[tick].xy[1] == launch[tick].xy[1]
+    }
+    assert launch[60].xy[1] < land[60].xy[1]
+    assert launch[90].xy[1] < land[90].xy[1] - 150.0
+}
+
+test "invalid commands leave the application frame buffer unchanged" {
+    let frames = [gfx.Triangle { xy: [77.0; 6], ink: [0.0; 12] }; 120]
+    assert run(mut frames[0..119], 0) == 0
+    assert run(mut frames, 2) == 0
+    for tick in 0..120 {
+        assert frames[tick].xy[0] == 77.0
+    }
+}

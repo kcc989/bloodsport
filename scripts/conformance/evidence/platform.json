@@ -1,0 +1,90 @@
+{
+  "revision": "ba88a4ea634afd9f4388e8a8d5c36b96a93a119a",
+  "archive": "add0aed2605f7123ae7a2a93a2658f2c7f72f6bb13ede96d4d0f3636c2d0465b",
+  "results": {
+    "sweep": {
+      "packages": [
+        "gfx"
+      ],
+      "graphics": "triangle",
+      "native": [
+        "Adapter SwiftShader Device (Subzero)",
+        "Type cpu"
+      ],
+      "browser": "156.0.8078.79",
+      "webgpu": "swiftshader",
+      "artifacts_sha256": "fe210226c7d7bf13016f6d9781b12742490271fb7ea26e79b5d71cef4485baf7",
+      "packets": 60,
+      "captures": 1,
+      "max_rgb": 0,
+      "byte_identical": true
+    },
+    "edges": {
+      "packages": [
+        "gfx",
+        "input"
+      ],
+      "graphics": "triangle",
+      "native": [
+        "Adapter SwiftShader Device (Subzero)",
+        "Type cpu"
+      ],
+      "browser": "156.0.8078.79",
+      "webgpu": "swiftshader",
+      "artifacts_sha256": "f1237c5d8419dddd56af14468a60ce6c61a26dc5d2388626bb9068121a74301f",
+      "packets": 270,
+      "captures": 3,
+      "max_rgb": 0,
+      "byte_identical": true
+    },
+    "mobile": {
+      "packages": [
+        "bs_math",
+        "bs_scene",
+        "gfx"
+      ],
+      "graphics": "indexed",
+      "native": [
+        "Adapter SwiftShader Device (Subzero)",
+        "Type cpu",
+        "Adapter SwiftShader Device (Subzero)",
+        "Type cpu"
+      ],
+      "browser": "156.0.8078.79",
+      "webgpu": "swiftshader",
+      "artifacts_sha256": "1d27eadf26d048a9bedab1872cbfce23faf092974fe84b8aa7a2afaace8ff9e5",
+      "packets": 240,
+      "captures": 2,
+      "max_rgb": 0,
+      "byte_identical": true
+    },
+    "glider": {
+      "packages": [
+        "animation",
+        "bloodshot",
+        "gfx",
+        "physics"
+      ],
+      "graphics": "triangle",
+      "native": [
+        "Adapter SwiftShader Device (Subzero)",
+        "Type cpu"
+      ],
+      "browser": "156.0.8078.79",
+      "webgpu": "swiftshader",
+      "artifacts_sha256": "fcd3f01741c27971a704a381410595c3ca1546685a4a86fdbf11c98966735198",
+      "packets": 240,
+      "captures": 2,
+      "max_rgb": 0,
+      "byte_identical": true
+    }
+  },
+  "platform": {
+    "system": "Linux",
+    "architecture": "x86_64",
+    "blood": "blood 0.0.25 (store vintage #e480e909)",
+    "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+    "wgpu_native": "be0d8270dd9d78e1039eeb413ee21be8a89776a752e56d6b0f57eefbbc2d749c"
+  },
+  "elapsed_seconds": 182.7
+}
