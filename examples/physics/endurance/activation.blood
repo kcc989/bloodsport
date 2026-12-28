@@ -1,0 +1,127 @@
+namespace endurance
+
+// Six independent lanes per stimulus. The other 18 arms and six stacks stay idle.
+priv fn disturb(w:physics.World,r:Rig,t:u32) -> bool needs { physics.Solver } fails { std.NotFound } {
+    if t<320 { return true }
+    for i in 0u64..6u64 {
+        if !w.set_target(r.bodies[4+11*i],physics.Vector { x:2.0*i.to_f32(),
+            y:lift(i.to_u32(),0)-0.1+0.003*(t-319).to_f32() },physics.Rotation { x:0.0,y:0.0,z:0.0,w:1.0 }) { return false }
+    }
+    if t!=320 { return true }
+    let shape = w.store_shape(.Box { half:physics.Vector { x:0.43,y:0.52,z:0.43 } }).get()?
+    for i in 0u64..6u64 {
+        if !w.apply_impulse(r.bodies[4+11*(6+i)+9],physics.Vector { y:0.9 }) { return false }
+        let c = w.collider_at(r.bodies[4+11*(12+i)+1],0).get()?
+        if !w.replace_shape(c,shape) { return false }
+        if !w.set_motor(r.hinges[18+i],.Velocity { speed:1.5,gain:40.0,maximum:10.0 }) { return false }
+    }
+    w.release_shape(shape)
+}
+
+// Counts packed from least significant six bits, in order of support, impulse, replacement, motor.
+// Quiet controls are separate so waking the wrong set cannot cancel a missed wake.
+priv fn activity(w:physics.World,r:Rig) -> u32 needs { physics.Solver } fails { std.NotFound } {
+    let bits = 0u32
+    for i in 0u64..24u64 {
+        for j in 1u64..11u64 {
+            if !w.activation(r.bodies[4+11*i+j]).get()?.asleep {
+                if (i>=18)==(j==10) { bits=bits+(1u32<<(6*(i/6).to_u32())) }
+                else { bits=bits+(1u32<<24) }
+            }
+        }
+    }
+    bits
+}
+
+priv fn observe(w:physics.World,a:Rig,other:physics.World,b:Rig,begin:u32,end:u32,mut out:[u32]) -> bool
+    needs { physics.Solver } fails { std.NotFound } {
+    let history = w.timeline(physics.HistoryLimits { frames:1 }).get()?
+    let ids = Vec.with_capacity<physics.Body>(240)
+    let statuses = Vec.with_capacity<Option<physics.Activation>>(240)
+    for i in 0u64..24u64 {
+        for j in 1u64..11u64 {
+            ids.push(a.bodies[4+11*i+j])
+            statuses.push(.None)
+        }
+    }
+    for t in begin..end {
+        let k = 16*t.to_u64()
+        if !disturb(w,a,t)? || !disturb(other,b,t)? { return false }
+        let start = stamp()
+        let awake = 0u32
+        for _ in 0u32..8u32 {
+            for id in ids {
+                if !w.activation(id).get()?.asleep { awake=awake+1 }
+            }
+        }
+        let middle = stamp()
+        let batch = 0u32
+        for _ in 0u32..8u32 {
+            if !w.activations_into(ids,mut statuses) { return false }
+            for status in statuses {
+                if !status.get()?.asleep { batch=batch+1 }
+            }
+        }
+        let inspected = stamp()
+        if awake!=batch { return false }
+        out[k+13]=(inspected-middle).to_u32()
+        out[k+2]=activity(w,a)?
+        let step = stamp()
+        if !w.step(1.0/120.0,1) { return false }
+        let done = stamp()
+        out[k]=(middle-start).to_u32()
+        out[k+1]=(done-step).to_u32()
+        out[k+3]=activity(w,a)?
+        let frame = history.record(w).get()?
+        if frame.missing_events!=0 || frame.missing_edges!=0 { return false }
+        let row = history.read(0).get()?
+        if !other.step(1.0/120.0,1) || !same(w,a,other,b,row)? || out[k+3]!=activity(other,b)? { return false }
+        out[k+4]=row.edges.len().to_u32()
+        out[k+5]=row.events.len().to_u32()
+        for i in 0u64..3u64 {
+            let base = 4+66*i
+            out[k+6+2*i]=w.position(a.bodies[base+1]).get()?.y.to_bits()
+            out[k+7+2*i]=w.position(a.bodies[base+9]).get()?.y.to_bits()
+        }
+        out[k+12]=w.coordinate(a.hinges[18]).get()?.to_bits()
+        let platform = w.collider_at(a.bodies[136],0).get()?
+        let box = w.collider_at(a.bodies[137],0).get()?
+        let bounds = w.collider_info(box).get()?
+        if ((bounds.maximum.y-bounds.minimum.y)-(if t<320 { 1.0f32 } else { 1.04f32 })).abs()>0.00001 { return false }
+        out[k+14]=(bounds.minimum.y-w.collider_info(platform).get()?.maximum.y).to_bits()
+        let points = w.contacts(platform,box).get()?
+        if points.len()==0 { return false }
+        out[k+15]=points[0].separation.to_bits()
+    }
+    true
+}
+
+priv fn trial(w:physics.World,other:physics.World,mode:u32,mut out:[u32]) -> bool
+    needs { physics.Solver } fails { std.NotFound } {
+    if !populate(w)? || !populate(other)? { return false }
+    let a = bind_rig(w)?
+    let b = bind_rig(other)?
+    if !tune(w,a,mode)? || !tune(other,b,mode)? || !observe(w,a,other,b,0,320,mut out)? { return false }
+    let save = w.checkpoint().get()?
+    let copy = save.restore()
+    if !save.release() { return false }
+    let restored = copy.get()?
+    let ok = try { observe(w,a,restored,bind_rig(restored)?,320,384,mut out)? } catch { _ => false }
+    restored.close() && ok
+}
+
+@export("activation_run")
+pub fn activation_run(count:u32,mode:u32,mut out:[u32]) -> u32 {
+    if count!=384 || mode>4 || out.len()!=6144 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector { y:-9.81 }).get()?
+            let result = try {
+                let other = physics.World.create(physics.Vector { y:-9.81 }).get()?
+                let ok = try { trial(w,other,mode,mut out)? } catch { _ => false }
+                other.close() && ok
+            } catch { _ => false }
+            if w.close() && result { 0xffffffffu32 } else { 0u32 }
+        } catch { _ => 0u32 }
+    }
+}

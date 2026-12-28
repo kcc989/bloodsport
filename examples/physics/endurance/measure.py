@@ -33,8 +33,8 @@ def rss():
     return int(Path("/proc/self/statm").read_text().split()[1])*os.sysconf("SC_PAGE_SIZE")
 
 
-def native(folder,n,mode):
-    run=c.CDLL(str(folder/"long.so")).endurance_profile
+def native(folder,n,mode,entry="endurance_profile"):
+    run=getattr(c.CDLL(str(folder/"long.so")),entry)
     run.argtypes=[c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t]
     run.restype=c.c_uint32
     buf=(c.c_uint32*(n*16))()
@@ -57,7 +57,7 @@ def native(folder,n,mode):
     return list(buf)
 
 
-def browser(folder,n,mode):
+def browser(folder,n,mode,entry="endurance_profile"):
     from playwright.sync_api import sync_playwright
     handler=functools.partial(Handler,directory=str(folder))
     with http.server.ThreadingHTTPServer(("127.0.0.1",0),handler) as server:
@@ -67,7 +67,7 @@ def browser(folder,n,mode):
                 b=p.chromium.launch(executable_path=os.getenv("CHROMIUM"))
                 page=b.new_page()
                 page.goto(f"http://127.0.0.1:{server.server_port}/run")
-                status,values,memory=page.evaluate("""async ([n,mode])=>{
+                status,values,memory=page.evaluate("""async ([n,mode,entry])=>{
                     if(!crossOriginIsolated) throw Error("isolated timer required")
                     async function load(name,env={}) {
                         const {instance}=await WebAssembly.instantiate(await(await fetch(name+'.wasm')).arrayBuffer(),{env})
@@ -84,10 +84,10 @@ def browser(folder,n,mode):
                     const ptr=app.blood_alloc(16*n*4,16)
                     if(!ptr)throw Error("allocation failed")
                     sample()
-                    const status=app.endurance_profile(n,mode,ptr,16*n)>>>0
+                    const status=app[entry](n,mode,ptr,16*n)>>>0
                     sample()
                     return [status,Array.from(new Uint32Array(app.memory.buffer,ptr,16*n)),memory]
-                }""",[n,mode])
+                }""",[n,mode,entry])
                 print("Chromium",b.version,"WASM bytes [Blood, solver] before / middle / after",memory[0],memory[len(memory)//2],memory[-1])
                 b.close()
                 assert status==0xffffffff, f"browser failure at tick {status}"

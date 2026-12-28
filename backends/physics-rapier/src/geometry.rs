@@ -306,6 +306,12 @@ pub(super) fn replace(s: &mut super::World, key: u32, token: u64, resource: u32)
     let refresh = !s.bodies[parent].is_fixed()
         && (shape.ccd_thickness() < old.ccd_thickness() || reach(&**shape) > reach(old));
     let shape = shape.clone();
+    if s.narrow
+        .contact_pairs_with(h)
+        .any(|p| !p.manifolds.is_empty())
+    {
+        s.refresh.insert(h.into_raw_parts());
+    }
     s.shapes[h].set_shape(shape);
     // Rapier 0.22 caches CCD thickness and angular reach on attachment only.
     // Reattach without removing the collider from its arena. Moving directly
@@ -335,4 +341,46 @@ pub(super) fn replace(s: &mut super::World, key: u32, token: u64, resource: u32)
     s.dirty = true;
     s.revisions.insert(token, next);
     Some(1)
+}
+
+// Parry 0.17.6 can reuse old local contacts after a shape edit, even when
+// Rapier invalidates the workspace. Rapier 0.22 exposes no mutable pair.
+// Move just these pairs out of the solid graph and back via its public
+// change handler. No solve, query or application callback sees the transfer.
+pub(super) fn refresh_contacts(s: &mut super::World, events: &mut super::Events) -> super::Events {
+    let stale = super::Events::default();
+    if s.refresh.is_empty() {
+        return stale;
+    }
+    // Clear detached graph nodes before Rapier visits their neighbors.
+    if !s.removed.is_empty() {
+        let removed: Vec<_> = s
+            .removed
+            .keys()
+            .map(|&(i, g)| ColliderHandle::from_raw_parts(i, g))
+            .collect();
+        s.narrow.handle_user_changes(
+            Some(&mut s.islands),
+            &[],
+            &removed,
+            &mut s.shapes,
+            &mut s.bodies,
+            events,
+        );
+    }
+    for (i, g) in std::mem::take(&mut s.refresh) {
+        let h = ColliderHandle::from_raw_parts(i, g);
+        for sensor in [true, false] {
+            s.shapes[h].set_sensor(sensor);
+            s.narrow.handle_user_changes(
+                Some(&mut s.islands),
+                &[h],
+                &[],
+                &mut s.shapes,
+                &mut s.bodies,
+                &stale,
+            );
+        }
+    }
+    stale
 }

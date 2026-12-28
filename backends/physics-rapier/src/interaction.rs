@@ -909,3 +909,25 @@ pub extern "C" fn bsp_result_token(w: u32, index: u32, field: u32) -> u64 {
         })
     })
 }
+
+impl Events {
+    // A stopped pair from the graph transfer is a real end only if the
+    // first subsequent solve does not start it again. Consume just that
+    // first start so a later CCD exit/reentry still reaches the application.
+    pub(super) fn reconcile(&mut self, stale: &mut Events) {
+        let old = stale.0.get_mut().unwrap();
+        if old.is_empty() {
+            return;
+        }
+        let key = |e: &CollisionEvent| {
+            let a = e.collider1().into_raw_parts();
+            let b = e.collider2().into_raw_parts();
+            (a.min(b), a.max(b))
+        };
+        let mut ended: std::collections::BTreeMap<_, _> =
+            old.drain(..).map(|e| (key(&e), e)).collect();
+        let actual = self.0.get_mut().unwrap();
+        actual.retain(|e| !e.started() || ended.remove(&key(e)).is_none());
+        actual.extend(ended.into_values());
+    }
+}

@@ -75,6 +75,38 @@ pub extern "C" fn bsp_extra_iterations(w: u32, key: u32, write: u32, count: u32)
     })
 }
 
+fn activation_flags(body: &RigidBody) -> u32 {
+    1 | (body.is_sleeping() as u32) << 1
+        | ((body.activation().normalized_linear_threshold >= 0.) as u32) << 2
+}
+
+// One nibble per input, zero for a stale or non-dynamic body.
+#[no_mangle]
+pub extern "C" fn bsp_activation8(
+    w: u32,
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    f: u32,
+    g: u32,
+    h: u32,
+) -> u32 {
+    with(w, |s| {
+        let mut result = 0;
+        for (i, key) in [a, b, c, d, e, f, g, h].into_iter().enumerate() {
+            if let Some(&(handle, _)) = s.ids.get(&key) {
+                let body = &s.bodies[handle];
+                if body.is_dynamic() {
+                    result |= activation_flags(body) << (4 * i);
+                }
+            }
+        }
+        Some(result)
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn bsp_activation(w: u32, key: u32, op: u32) -> u32 {
     with(w, |s| {
@@ -98,11 +130,7 @@ pub extern "C" fn bsp_activation(w: u32, key: u32, op: u32) -> u32 {
             _ => return None,
         }
         // Mutable indexing marks the body modified even on a status read.
-        let body = &s.bodies[h];
-        Some(
-            1 | (body.is_sleeping() as u32) << 1
-                | ((body.activation().normalized_linear_threshold >= 0.) as u32) << 2,
-        )
+        Some(activation_flags(&s.bodies[h]))
     })
 }
 

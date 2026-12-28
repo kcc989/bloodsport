@@ -33,6 +33,8 @@ struct World {
     #[serde(skip)]
     revisions: BTreeMap<u64, u64>,
     #[serde(skip)]
+    refresh: std::collections::BTreeSet<(u32, u32)>,
+    #[serde(skip)]
     blockers: Vec<(u32, u64)>,
     #[serde(skip)]
     hulls: BTreeMap<u32, SharedShape>,
@@ -241,6 +243,7 @@ pub extern "C" fn bsp_remove(w: u32, key: u32) -> u32 {
             s.removed.insert(collider.into_raw_parts(), key);
             s.rules.forget(*collider);
             s.revisions.remove(&colliders::token(*collider));
+            s.refresh.remove(&collider.into_raw_parts());
         }
         s.bodies.remove(
             h,
@@ -270,6 +273,7 @@ pub extern "C" fn bsp_step(w: u32, seconds: f32, count: u32) -> u32 {
         s.frame = s.frame.checked_add(1)?;
         s.transitions.clear();
         let mut events = Events::default();
+        let mut refreshed = geometry::refresh_contacts(s, &mut events);
         for substep in 0..count {
             for (h, from, to) in s.targets.values() {
                 let pose = if substep + 1 == count {
@@ -294,6 +298,9 @@ pub extern "C" fn bsp_step(w: u32, seconds: f32, count: u32) -> u32 {
                 &s.rules,
                 &events,
             );
+            if substep == 0 {
+                events.reconcile(&mut refreshed);
+            }
             events.save(s, substep);
             s.removed.clear();
         }

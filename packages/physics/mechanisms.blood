@@ -45,9 +45,36 @@ pub struct Activation {
 }
 
 pub fn World.activation(w: World, body: Body) -> Option<Activation> needs { Solver } {
-    let flags = Solver.activation(w.id, body.id, 0)
+    activation_from_flags(Solver.activation(w.id,body.id,0))
+}
+
+priv fn activation_from_flags(flags:u32) -> Option<Activation> {
     if flags == 0 { return .None }
     .Some(Activation { asleep: (flags & 2) != 0, automatic_sleep: (flags & 4) != 0 })
+}
+
+/// One result per input, including None for stale or non-dynamic bodies.
+/// A closed world or short output returns false before touching the output.
+pub fn World.activations_into(w:World,bodies:[Body],mut out:[Option<Activation>]) -> bool needs { Solver } {
+    if out.len()<bodies.len() || World.from_host_token(w.id) is .None { return false }
+    let i = 0u64
+    while i+8<=bodies.len() {
+        let packet = Solver.activation8(w.id,bodies[i].id,bodies[i+1].id,bodies[i+2].id,bodies[i+3].id,
+            bodies[i+4].id,bodies[i+5].id,bodies[i+6].id,bodies[i+7].id)
+        for j in 0u64..8u64 { out[i+j]=activation_from_flags((packet>>(4*j.to_u32()))&15) }
+        i=i+8
+    }
+    if i<bodies.len() {
+        let ids = [0u32;8]
+        for j in 0u64..8u64 {
+            if i+j<bodies.len() { ids[j]=bodies[i+j].id }
+        }
+        let packet = Solver.activation8(w.id,ids[0],ids[1],ids[2],ids[3],ids[4],ids[5],ids[6],ids[7])
+        for j in 0u64..8u64 {
+            if i+j<bodies.len() { out[i+j]=activation_from_flags((packet>>(4*j.to_u32()))&15) }
+        }
+    }
+    true
 }
 
 pub fn World.sleep(w: World, body: Body) -> bool needs { Solver } {

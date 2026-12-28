@@ -1864,3 +1864,68 @@ test "extra iterations are local requests preserved across restore with new hand
         assert copy.close() && w.remove(b) && !w.set_extra_iterations(b,0) && w.close()
     }
 }
+
+test "activation packets keep order, read only and reject short outputs" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let fixed = w.add(Description { motion:.Fixed,shape:.Ball { radius:0.1 } }).get()?
+        let other = World.create(Vector {}).get()?
+        let foreign = other.add(Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
+        let a = w.add(Description { motion:.Dynamic,position:Vector { x:1.0 },shape:.Ball { radius:0.1 } }).get()?
+        let b = w.add(Description { motion:.Dynamic,position:Vector { x:2.0 },shape:.Ball { radius:0.1 } }).get()?
+        assert w.set_auto_sleep(b,false) && w.sleep(a) && w.step(0.01,1)
+        let before = w.save_bytes().get()?
+        let rows = Vec.with_capacity<Option<Activation>>(11)
+        for _ in 0..11 { rows.push(.None) }
+        assert w.activations_into([a,b,fixed,foreign,a,fixed,b,a,foreign,b],mut rows)
+        assert rows[0].get()?.asleep && !rows[1].get()?.automatic_sleep
+        assert rows[2] is .None && rows[3] is .None && rows[4].get()?.asleep && rows[5] is .None
+        assert !rows[6].get()?.asleep && rows[7].get()?.asleep && rows[8] is .None
+        assert !rows[9].get()?.automatic_sleep && rows[10] is .None
+        let after = w.save_bytes().get()?
+        assert before.len()==after.len()
+        for i in 0u64..before.len() { assert before[i]==after[i] }
+        assert !w.activations_into([b,b,b,b,b,b,b,b,b,b,b,b],mut rows) && rows[0].get()?.asleep
+        assert w.remove(a) && w.activations_into([a],mut rows) && rows[0] is .None
+        assert other.close() && w.close() && !w.activations_into([b],mut rows)
+    }
+}
+
+test "resize refreshes cached box contacts without restarting pairs and survives pending saves" {
+    provide { Solver } {
+        let w = World.create(Vector { y:-9.81 }).get()?
+        let floor = w.add(Description { motion:.Fixed,position:Vector { y:-0.5 },
+            shape:.Box { half:Vector { x:2.0,y:0.5,z:2.0 } } }).get()?
+        let box = w.add(Description { motion:.Dynamic,position:Vector { y:0.5 },
+            shape:.Box { half:Vector { x:0.5,y:0.5,z:0.5 } } }).get()?
+        let sensor = w.add(Description { motion:.Fixed,sensor:true,shape:.Ball { radius:2.0 } }).get()?
+        let a = w.collider_at(floor,0).get()?
+        let b = w.collider_at(box,0).get()?
+        assert w.step(2.0,240) && w.step(1.0,120) && w.activation(box).get()?.asleep
+        let big = w.store_shape(.Box { half:Vector { x:0.5,y:0.54,z:0.5 } }).get()?
+        let small = w.store_shape(.Box { half:Vector { x:0.5,y:0.3,z:0.5 } }).get()?
+        let old = w.contacts(a,b).get()?
+        assert old.len()>0 && w.replace_shape(b,big) && !w.activation(box).get()?.asleep
+        let pending = w.contacts(a,b).get()?
+        assert pending[0].separation==old[0].separation && !w.step(0.0,1)
+        let bytes = w.save_bytes().get()?
+        let disk = World.load_bytes(bytes).get()?
+        let save = w.checkpoint().get()?
+        let copy = save.restore().get()?
+        assert save.release()
+        for _ in 0..32 {
+            assert w.step(0.01,1) && copy.step(0.01,1) && disk.step(0.01,1)
+            assert w.events().len()==0 && copy.events().len()==0 && disk.events().len()==0
+            let y = w.position(box).get()?.y
+            assert y.to_bits()==disk.position(disk.body_at(1).get()?).get()?.y.to_bits()
+            assert y.to_bits()==copy.position(copy.body_at(1).get()?).get()?.y.to_bits()
+        }
+        assert w.position(box).get()?.y>0.53 && disk.close() && copy.close()
+        assert w.replace_shape(b,big) && w.replace_shape(b,small) && w.remove(sensor) && w.step(0.01,1)
+        let ends = w.events()
+        assert ends.len()==2 && !ends[0].began && !ends[0].removed && !ends[0].sensor
+        assert !ends[1].began && ends[1].removed && ends[1].sensor
+        assert w.step(0.5,60) && w.replace_shape(b,big) && w.remove(box) && w.step(0.01,1)
+        assert w.events().len()==1 && w.close()
+    }
+}
