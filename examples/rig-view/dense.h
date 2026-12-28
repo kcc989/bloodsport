@@ -1,6 +1,6 @@
 // Measure the same camera sequence against full uploads. Each row is a
 // single submission. Resolve per-pass timestamps outside the measured work.
-static int dense_bench(bool moving,bool pixels_lod) {
+static int dense_bench(bool moving,bool pixels_lod,bool profile) {
   enum { Width=384, Height=216, Capacity=1000 };
   CHECK(morph && !directions && gpu && nv==3716 && nj==41);
   static gfx_Placement placed[Capacity+4];
@@ -11,37 +11,34 @@ static int dense_bench(bool moving,bool pixels_lod) {
   gfx_LitView view;
   CHECK(prepare(&view,0,1,Width,Height,0,true,0));
   CHECK(rig_bounds(bytes,file_size,phases,120));
-  Capture c=capture_open_options(Width,Height,true);
+  bool timer=!profile || !enabled("RIG_NO_TIMESTAMPS");
+  Capture c=capture_open_options(Width,Height,timer);
   LitAtlas atlas={pixels,1024,1024,sizeof pixels};
-  const char *mode=pixels_lod?"pixels":moving?"moving":"dense";
+  const char *mode=profile?"crowd":pixels_lod?"pixels":moving?"moving":"dense";
   unsigned extra=pixels_lod ? 6213 : 0;
   if (extra) {
     memmove(indices+ni+extra,indices+ni,24);
     CHECK(read_asset("web/coarse.bin",(unsigned char *)(indices+ni),4*extra)==4*extra);
   }
   LitPass p=lit_morph_open(c.device,c.queue,WGPUTextureFormat_RGBA8Unorm,Width,Height,
-      indices,ni+extra,6,nv,Capacity+moving,4,512,bind_rows,nv*48,nj,atlas,limits,offsets,nv*6);
+      indices,ni+extra,6,nv,profile?201:Capacity+moving,4,512,bind_rows,nv*48,nj,atlas,limits,offsets,nv*6);
   CHECK(p.surface);
-  WGPUBuffer resolve=NULL;
-  double period=0;
-  if (wgpuDeviceHasFeature(c.device,WGPUFeatureName_TimestampQuery)) {
-    WGPUQuerySetDescriptor d=WGPU_QUERY_SET_DESCRIPTOR_INIT;
-    d.type=WGPUQueryType_Timestamp;
-    d.count=6;
-    p.timestamps=wgpuDeviceCreateQuerySet(c.device,&d);
-    WGPUBufferDescriptor bd=WGPU_BUFFER_DESCRIPTOR_INIT;
-    bd.usage=WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc;
-    bd.size=48;
-    resolve=wgpuDeviceCreateBuffer(c.device,&bd);
-    period=wgpuQueueGetTimestampPeriod(c.queue);
-    CHECK(resolve && p.timestamps && isfinite(period) && period>0);
+  double period;
+  WGPUBuffer resolve=begin_ticks(c,&p,&period);
+  if (profile) {
+    bool supported=wgpuAdapterHasFeature(c.adapter,WGPUFeatureName_TimestampQuery);
+    printf("queries %s\n",!supported ? "unsupported" : timer ? "enabled" : "disabled");
+    CHECK((resolve!=NULL)==(timer && supported));
   }
   const unsigned counts[]={50,200,1000};
-  for (unsigned a=0;a<3;a++) for (unsigned mixed=0;mixed<(moving ? 1 : 2);mixed++) {
+  unsigned populations=profile ? 2 : 3;
+  unsigned samples=profile ? 22 : 4;
+  unsigned variants=moving && !pixels_lod && !profile ? 3 : 2;
+  for (unsigned a=0;a<populations;a++) for (unsigned mixed=0;mixed<(moving ? 1 : 2);mixed++) {
     unsigned count=counts[a],nearby=mixed ? count/2 : count;
     uint32_t history[Capacity]={0};
     static unsigned char prior[Width*Height*4];
-    for (unsigned sample=0;sample<4;sample++) for (unsigned side=0;side<(moving && !pixels_lod ? 3 : 2);side++) {
+    for (unsigned sample=0;sample<samples;sample++) for (unsigned side=0;side<variants;side++) {
       bool local=moving && side<2;
       bool alternate=side<2 && (side^(sample%2));
       bool reuse=alternate && !moving;
@@ -133,7 +130,12 @@ static int dense_bench(bool moving,bool pixels_lod) {
         if (side) CHECK(!memcmp(prior,frame,sizeof prior));
         else memcpy(prior,frame,sizeof prior);
       }
-      if (pixels_lod || (!alternate && side<2)) {
+      if (profile && !side) {
+        static unsigned char last[Width*Height*4];
+        CHECK(!sample || memcmp(last,frame,sizeof last));
+        memcpy(last,frame,sizeof last);
+      }
+      if ((!profile || sample<4) && (pixels_lod || (!alternate && side<2))) {
         char path[80];
         snprintf(path,sizeof path,"%s-%u-%u-%u%s.rgba",mode,count,nearby,sample,pixels_lod && alternate ? "-lod":"");
         FILE *out=fopen(path,"wb");
@@ -142,10 +144,9 @@ static int dense_bench(bool moving,bool pixels_lod) {
       wgpuBufferUnmap(c.readback);
     }
   }
-  if (resolve) wgpuBufferRelease(resolve);
-  if (p.timestamps) wgpuQuerySetRelease(p.timestamps);
-  p.timestamps=NULL;
+  end_ticks(&p,resolve);
   lit_close(&p);
   capture_close(c);
+  if (profile) puts("verified 44 moving pairs");
   return 0;
 }
