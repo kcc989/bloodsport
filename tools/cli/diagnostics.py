@@ -89,6 +89,8 @@ def reproduce(args, project, *, pinned=False):
                 cmd.extend(["--actions", args.output.absolute() / "actions.json" if pinned else args.actions.absolute()])
                 if pinned or args.pin:
                     cmd.extend(["--pin", args.output.absolute() / "receipt.json" if pinned else args.pin.absolute()])
+                if args.profile_phases:
+                    cmd.append("--profile-phases")
                 if args.timing_ms is not None:
                     cmd.extend(["--timing-ms", str(args.timing_ms)])
         cmd.extend(["--backend", args.backend, "--output", str(args.output.absolute()) + ".retry"])

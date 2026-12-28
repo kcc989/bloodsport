@@ -80,6 +80,8 @@ compiler errors, native and browser invariant replay and damaged builds.
 [Compare independently built projects](AUDIT.md#compare-two-builds-on-the-same-registered-actions)
 on the same named actions with `audit --runtime --against`. Pin the reference
 receipt to check a candidate repair or screen for a timing-only change.
+Use [registered phase profiles](AUDIT.md#profile-registered-phases-across-builds)
+to locate a slowdown by input and host boundary.
 
 [Reduce a supervised failure](AUDIT.md#reduce-supervised-runtime-failures)
 with `audit --runtime` to reproduce a registered app fault from a seeded

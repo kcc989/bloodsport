@@ -313,3 +313,65 @@ excluding compilation and browser startup. Use only trusted apps.
 a repaired replay on both backends. It also tests a changed compiler,
 invalid receipt, changed registration, timeout, missing response and a
 deliberately delayed browser host with unchanged public fields.
+
+## Profile registered phases across builds
+
+In both controlled graphics or physics projects add this field inside the
+existing `audit` object in `bloodsport.json`.
+
+```json
+"phases": {"input": "pointer", "step": "geometry"}
+```
+
+Select one or both boundaries. Supply unique public labels of 1–48 ASCII
+letters, digits, dots, underscores or hyphens starting with a letter.
+Labels appear verbatim in evidence. Keep private identifiers out of them.
+The controlled adapters own these boundaries. A label such as `geometry`
+covers the entire step. It cannot isolate a particular function in that
+step. Stdio apps have no controlled step boundary.
+
+```sh
+printf '%s\n' '["sample0","sample1","sample2"]' > drive.json
+tools/cli/bloodsport audit --runtime --project new --against old \
+  --backend native --actions drive.json --profile-phases --timing-ms 60 \
+  --output before
+# After editing new, keep the host, trial count, margin and action order fixed.
+tools/cli/bloodsport audit --runtime --project new --against old \
+  --backend native --actions before/actions.json --profile-phases --timing-ms 60 \
+  --pin before/receipt.json --output after
+```
+
+For Chromium substitute `--backend web` on both commands with fresh output
+directories. Use only trusted local applications. Each host runs one discarded
+warmup pair followed by three measured pairs (four with `--retries 3`).
+Order alternates. Each trial starts a fresh process or page, so warmup can
+prime system caches but cannot preserve an application's JIT state.
+The warmup must match the measured public observations on each side.
+At most 32 actions × 2 phases × 4 trials = 256 measured durations per side.
+The pin also checks a digest of available CPU model, kernel release,
+CPU count within affinity and Linux cgroup CPU quota. This cannot control
+other workloads, thermal effects or CPU scheduling.
+
+Both adapters use host monotonic elapsed time. Waiting and preemption count.
+No GPU timestamp queries or CPU thread-time counters are involved.
+
+| Boundary | Native Linux | Chromium |
+| --- | --- | --- |
+| `input` | Apply pointer and content commands | Dispatch browser mouse and key events |
+| `step` | Process ABI input, step and extract observations | Playwright round trip through step and public observation confirmation |
+
+In phase mode `--timing-ms` applies to each phase at each action.
+Whole-sequence `samples_ns` remain contextual. Inspect `profile.samples`
+for the registered label, tick, paired timings and median paired delta.
+Only identical, passing invariant observations permit timing attribution.
+A slower cell requires the fastest candidate to exceed the slowest reference
+by at least the margin. Faster uses the reverse comparison. Such a cell
+yields `performance_only` with direction `slower`, `faster` or `mixed`.
+A large paired difference without full separation is `inconclusive`.
+Otherwise the cell is `within_margin`. When no cells separate, the public
+verdict is `matched`. Check `profile.status` for inconclusive timing before
+calling a fix verified.
+
+Run `python3 tools/cli/test_phase_profile.py` to inject extra Blood work
+at the third action, compare native and Chromium builds independently,
+then restore the source and replay with pinned receipts.

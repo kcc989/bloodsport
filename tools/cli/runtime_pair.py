@@ -2,8 +2,10 @@
 import json
 import os
 import platform
+from pathlib import Path
 import re
 import shutil
+from statistics import median
 from time import perf_counter_ns
 
 import audit
@@ -15,6 +17,24 @@ import runtime_case
 
 FORMAT = "bloodsport.runtime-pair.1"
 SIDES = ("reference", "candidate")
+
+
+def cpu_digest():
+    # Bind coarse execution conditions without persisting machine IDs or raw CPU information.
+    model, quota = platform.processor(), None
+    if platform.system() == "Linux":
+        try:
+            with Path("/proc/cpuinfo").open() as stream:
+                model = next((line.partition(":")[2].strip() for line in stream
+                              if line.startswith("model name")), model)
+        except OSError:
+            pass
+        try:
+            quota = Path("/sys/fs/cgroup/cpu.max").read_text().strip()
+        except OSError:
+            pass
+    count = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    return parity.sha([platform.release(), model, count, quota])
 
 
 def environment(app):
@@ -89,6 +109,40 @@ def classify(results, samples, threshold, first):
     return "matched", 0
 
 
+def phase_report(labels, names, trials, margin_ms, backend, timeout):
+    """One cell per registered boundary and action. Keep the paired order for review."""
+    cells = []
+    margin = margin_ms * 1000000
+    count = len(trials[0])
+    for key, label in sorted(labels.items()):
+        field = "input_ns" if key == "input" else "step_roundtrip_ns"
+        for i, name in enumerate(names):
+            if any(len(pair) != count or any(len(rows) != len(names) or rows[i]["index"] != i
+                                            for rows in pair) for pair in trials):
+                raise ValueError("incomplete phase trial")
+            a, b = [[rows[i][field] for rows in pair] for pair in trials]
+            if any(type(x) is not int or not 0 <= x <= timeout * 1000000 for x in a+b):
+                raise ValueError("invalid phase duration")
+            deltas = [y-x for x, y in zip(a, b, strict=True)]
+            if min(b) - max(a) >= margin:
+                verdict = "slower"
+            elif min(a) - max(b) >= margin:
+                verdict = "faster"
+            elif any(abs(d) >= margin for d in deltas):
+                verdict = "inconclusive"
+            else:
+                verdict = "within_margin"
+            cells.append(dict(phase=label, boundary=key, tick=i, action=name, status=verdict,
+                              reference_ns=a, candidate_ns=b, paired_median_delta_ns=median(deltas)))
+    statuses = {cell["status"] for cell in cells}
+    summary = ("separated" if statuses & {"slower", "faster"} else
+               "inconclusive" if "inconclusive" in statuses else "within_margin")
+    return dict(status=summary, timer="host monotonic elapsed ns", gpu_timer=False, warmup_pairs=1,
+                measured_pairs=count, margin_ms=margin_ms, samples=cells,
+                scope="Playwright input and step round trip" if backend == "web"
+                      else "native command dispatch and ABI step through observation")
+
+
 def run(args, tmp, seeds):
     if (not args.actions or len(seeds) != 1 or args.steps is not None or args.budget is not None
             or args.project.resolve() == args.against.resolve()):
@@ -104,6 +158,8 @@ def run(args, tmp, seeds):
     if (not 1 <= retries <= 3 or timeout > 20000
             or args.timing_ms is not None and (retries < 2 or not 1 <= args.timing_ms < timeout)):
         raise ValueError("use 1..3 retries, 2+ for timing, and a positive timing margin below the deadline")
+    if args.profile_phases and args.timing_ms is None:
+        raise ValueError("--profile-phases requires --timing-ms")
     pin = read_pin(args.pin) if args.pin else None
     apps = [audit.App(folder, tmp / label, args.backend, timeout)
             for folder, label in zip((args.against, args.project), SIDES)]
@@ -112,8 +168,15 @@ def run(args, tmp, seeds):
         raise diagnostics.failure("schema_changed", "project input or public telemetry contracts differ")
     if any(name not in old.spec["inputs"] for name in names):
         raise ValueError("unknown application action")
-    inputs = parity.sha([names, seed, timeout])
+    controls = [names, seed, timeout]
+    if args.profile_phases:
+        if not old.spec.get("phases"):
+            raise ValueError("register audit.phases on both controlled applications")
+        controls.extend(["phase-profile.1", args.timing_ms, retries])
+    inputs = parity.sha(controls)
     host = environment(old)
+    if args.profile_phases:
+        host.update(cpu_sha256=cpu_digest())
     built = [receipt(app) for app in apps]
     binding = dict(format=FORMAT, toolchain=parity.sha(host), contract=old.key, inputs=inputs)
     for label, record in zip(SIDES, built):
@@ -122,7 +185,7 @@ def run(args, tmp, seeds):
         if pin["toolchain"] != binding["toolchain"]:
             raise diagnostics.failure("environment_mismatch", "pinned host, driver or compiler differs")
         if pin["inputs"] != inputs:
-            raise diagnostics.failure("stale_receipt", "actions, seed or deadline differ from pinned run")
+            raise diagnostics.failure("stale_receipt", "actions, seed, phase settings or deadline differ from pinned run")
         if (any(pin[k] != binding[k] for k in ("reference_source", "reference_build"))
                 or pin["candidate_source"] == binding["candidate_source"]
                 and pin["candidate_build"] != binding["candidate_build"]):
@@ -130,9 +193,12 @@ def run(args, tmp, seeds):
     samples = [[], []]
     results = [None, None]
     renderer = None
-    for repeat in range(retries + 1):
+    trials = [[], []]
+    for repeat in range(-1 if args.profile_phases else 0, retries + 1):
         for i in (0, 1) if repeat % 2 == 0 else (1, 0):
             app = apps[i]
+            if args.profile_phases:
+                app.profile = dict(case=repeat, limit=len(names), samples=[])
             start = perf_counter_ns()
             reason, detail, public, violation = runtime_case.observe(app, seed, names)
             elapsed = perf_counter_ns() - start
@@ -148,13 +214,19 @@ def run(args, tmp, seeds):
                     raise diagnostics.failure("environment_mismatch", "browser or renderer changed")
                 renderer = observed
                 elapsed = app.actions_ns
-            samples[i].append(elapsed)
+            if repeat >= 0:
+                samples[i].append(elapsed)
+                if args.profile_phases:
+                    trials[i].append(app.profile["samples"])
             trial = dict(reason=reason, detail=detail, violation_tick=violation,
                          frames=[public[k] for k in range(len(public))])
             if results[i] is not None and results[i] != trial:
                 raise diagnostics.failure("runtime_unstable", "public trial results changed", side=SIDES[i])
             results[i] = trial
-    if environment(new) != host:
+    final_host = environment(new)
+    if args.profile_phases:
+        final_host.update(cpu_sha256=cpu_digest())
+    if final_host != host:
         raise diagnostics.failure("environment_mismatch", "toolchain changed during comparison")
     host.update(browser=renderer)
     binding.update(environment=parity.sha(host), reference_result=parity.sha(results[0]))
@@ -166,12 +238,19 @@ def run(args, tmp, seeds):
     if pin and pin["reference_result"] != binding["reference_result"]:
         raise diagnostics.failure("stale_receipt", "reference observations differ from pinned run")
     first = first_change(*results, names, old.selected)
-    status, code = classify(results, samples, args.timing_ms, first)
+    status, code = classify(results, samples, None if args.profile_phases else args.timing_ms, first)
     report = dict(format=FORMAT, status=status, first_divergence=first, seed=seed,
                   timeout_ms=timeout, timing_ms=args.timing_ms, environment=host,
                   scope="controlled actions" if args.backend == "web" else "native process including startup",
                   samples_ns=dict(zip(SIDES, samples)), results=dict(zip(SIDES, results)), binding=binding)
-    if status == "performance_only":
+    if args.profile_phases and status == "matched":
+        profile = phase_report(old.spec["phases"], names, trials, args.timing_ms, args.backend, timeout)
+        report["profile"] = profile
+        directions = {cell["status"] for cell in profile["samples"]} & {"faster", "slower"}
+        if directions:
+            status, code = "performance_only", 1
+            report.update(status=status, candidate_timing=next(iter(directions)) if len(directions) == 1 else "mixed")
+    elif status == "performance_only":
         report["candidate_timing"] = "slower" if min(samples[1]) > max(samples[0]) else "faster"
     out = tmp / "evidence"
     out.mkdir()
