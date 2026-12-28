@@ -23,7 +23,7 @@ priv fn retire(w:physics.World,bodies:[physics.Body],mode:u32) -> bool needs { p
 
 // Full application cycle includes authoring shared tiles, attaching constraints
 // and pair overrides, removing the fixed endpoints and querying the gap.
-priv fn measure(w:physics.World,n:u32,mode:u32) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn measure_tiles(w:physics.World,n:u32,mode:u32) -> bool needs { physics.Solver } fails { std.NotFound } {
     let resource = tile_shape(w)?
     let bodies = tiles(w,resource,n)?
     for i in 0u64..bodies.len() {
@@ -44,7 +44,7 @@ pub fn stream_cycle(n:u32,mode:u32) -> u32 {
     provide { physics.Solver } {
         try {
             let w = physics.World.create(physics.Vector {}).get()?
-            let ok = try { measure(w,n,mode)? } catch { _ => false }
+            let ok = try { measure_tiles(w,n,mode)? } catch { _ => false }
             if w.close() && ok { 1u32 } else { 0u32 }
         } catch { _ => 0u32 }
     }
