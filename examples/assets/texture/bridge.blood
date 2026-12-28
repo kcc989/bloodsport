@@ -98,6 +98,10 @@ pub fn color_plan(index:[u8],side:[u8],pins:[u8],level:u32,enabled:u32,prefer:u3
     let m = try { assets.read_mips(index,keys.index)? } catch { _=>return 0 }
     let p = try { assets.choose_color(m,level.to_u64(),enabled==1,prefer==1,side,keys.side)? }
         catch { _=>return 0 }
+    color_commands(p,data,mut ops)
+}
+
+priv fn color_commands(p:assets.ColorUpload,data:[u8],mut ops:[gfx.Command]) -> u32 {
     if data.len==0 { return p.bytes.to_u32() }
     if !assets.verify_color(p,data) { return 0 }
     ops[0] = gfx.color_texture(1,5,1)
@@ -113,4 +117,37 @@ pub fn color_plan(index:[u8],side:[u8],pins:[u8],level:u32,enabled:u32,prefer:u3
     ops[7] = gfx.end_pass()
     ops[8] = gfx.finish()
     p.bytes.to_u32()
+}
+
+/// Test-only probe orders 0 compute alone, 1 compute first, 2 fragment first.
+/// Order 3 reselects for compute using measured evidence, then samples a fresh upload.
+@export("compute_plan")
+pub fn compute_plan(index:[u8],side:[u8],pins:[u8],enabled:u32,order:u32,passed:u32,
+    data:[u8],mut ops:[gfx.Command]) -> u32 {
+    if ops.len<13 || order>3 || pins.len>256 { return 0 }
+    let size = if order==3 {
+        let keys = try { std.json.decode_bytes<Pins>(pins)? } catch { _=>return 0 }
+        let m = try { assets.read_mips(index,keys.index)? } catch { _=>return 0 }
+        let evidence = assets.BC1Support { enabled:enabled==1 }
+        let checks = assets.BC1Checks { compute:passed==1 }
+        if m.encoding=="srgb-straight" { evidence.srgb = checks } else { evidence.linear = checks }
+        let p = try { assets.choose_color_for(m,0,evidence,.Compute,true,side,keys.side)? }
+            catch { _=>return 0 }
+        color_commands(p,data,mut ops)
+    } else { color_plan(index,side,pins,0,enabled,1,data,mut ops) }
+    if size==0 || data.len==0 { return size }
+    let draw = [ops[5],ops[6],ops[7]]
+    ops[5] = gfx.buffer(6,gfx.BufferDesc {bytes:80})
+    ops[6] = gfx.compute_pipeline(7,1)
+    ops[7] = gfx.typed_group(8,gfx.BindDesc {pipeline:7,resources:[6,2,3,0]},
+        [.Storage,.Sample2D,.Sampler,.Empty])
+    let dispatch = gfx.dispatch(gfx.Dispatch {group:8,x:1})
+    ops[8] = dispatch
+    if order==1 || order==2 {
+        let start = if order==1 { 9u64 } else { 8u64 }
+        for i in 0..3 { ops[start+i] = draw[i] }
+        if order==2 { ops[11] = dispatch }
+        ops[12] = gfx.finish()
+    } else { ops[9] = gfx.finish() }
+    size
 }

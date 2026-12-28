@@ -73,6 +73,7 @@ def variants():
         for request in [0,1]:
             enabled = host.begin_colors(request)
             try:
+                probe(host,name,index,side,keys,raw,blocks,refs,enabled,shader)
                 if enabled and blocks:
                     for field,value in dict(schema=2,width=w+4,bytes=len(blocks)+8,sha256="bad").items():
                         bad = json.dumps(dict(json.loads(side),**{field:value})).encode()
@@ -112,3 +113,34 @@ def variants():
         records.append(dict(name=name,pins=pins,size=len(raw),available=bool(blocks),native=native,
                             refs={k:v.tolist() for k,v in refs.items()}))
     Path("web/variants.json").write_text(json.dumps(records))
+
+
+def probe(host,name,index,side,keys,raw,blocks,refs,enabled,fragment):
+    plan = c.CDLL("./libreader.so").compute_plan
+    plan.argtypes = [c.c_void_p,c.c_size_t]*3+[c.c_uint]*3+[c.c_void_p,c.c_size_t]*2
+    run = host.probe_taps
+    run.argtypes = [c.c_void_p,c.c_void_p,c.c_uint,c.c_char_p,c.c_char_p,c.c_int,c.c_void_p,c.c_void_p]
+    run.restype = None
+    compute = Path("web/sampling.wgsl").read_bytes()
+    ops = np.zeros((13,8),np.uint32)
+    taps = np.empty(20,np.float32)
+    pixels = np.empty(20,np.uint8)
+    eligible = bool(enabled and blocks)
+    results = []
+    for order in range(4):
+        passed = eligible and len(results)==3 and all(results)
+        bc = eligible and (order!=3 or passed)
+        payload = blocks if bc else raw
+        expected = refs["bc" if bc else "raw"]
+        args = [index,len(index),side,len(side),keys,len(keys),enabled,order,int(passed)]
+        assert plan(*args,b"",0,ops.ctypes.data,13)==len(payload)
+        assert plan(*args,payload,len(payload),ops.ctypes.data,13)==len(payload)
+        mixed = order in (1,2)
+        run(ops.ctypes.data,payload,len(payload),fragment,compute,mixed,taps.ctypes.data,pixels.ctypes.data)
+        if mixed:
+            assert abs(pixels/255-expected).max()<.012
+        ok = bool(abs(taps-expected).max()<.012)
+        if not bc or order==3:
+            assert ok,(name,order)
+        results.append(ok)
+    print("Native probe",name,"BC1" if eligible else "RGBA",results[:3],"selected","BC1" if bc else "RGBA")
