@@ -18,7 +18,11 @@ def main():
     parser.add_argument("--node", type=int, required=True)
     parser.add_argument("--part", type=int, default=0)
     parser.add_argument("--clip", type=int, help="animation index, omit for the rest pose")
+    parser.add_argument("--texture", type=Path, help="optional caller-selected PNG or JPEG base color")
+    parser.add_argument("--filter", choices=("nearest", "linear"), help="atlas sampler (default nearest)")
     args = parser.parse_args()
+    if args.filter and not args.texture:
+        parser.error("--filter requires --texture")
     for index in (args.node, args.part, args.clip):
         if index is not None and not 0 <= index <= 0xffffffff:
             parser.error("Selection indices must be unsigned 32-bit integers")
@@ -42,7 +46,19 @@ def main():
         for command in ([executable, "check"], [executable, "build", "cooker.main", "-o", "cook"],
                         [stage / "cook"]):
             subprocess.run(command, cwd=stage, check=True)
+        if args.texture:
+            subprocess.run([sys.executable, stage / "assets/cook_texture.py", args.texture,
+                            stage / "base-color"], check=True)
         args.output.mkdir()
+        if args.texture:
+            color = stage / "base-color"
+            mesh = json.loads((stage / "manifest.json").read_bytes())
+            texture = json.loads((color / "manifest.json").read_bytes())
+            material = dict(schema=1, filter=args.filter or "nearest",
+                            mesh_sha256=mesh["mesh_sha256"], texture_sha256=texture["artifact_sha256"])
+            (args.output / "material.json").write_text(json.dumps(material, sort_keys=True)+"\n")
+            shutil.copyfile(color / "texture.bmas", args.output / "texture.bmas")
+            shutil.copyfile(color / "manifest.json", args.output / "texture-manifest.json")
         for name in ("mesh.bmas", "clip.bmas", "manifest.json"):
             shutil.copyfile(stage / name, args.output / name)
 

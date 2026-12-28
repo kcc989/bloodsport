@@ -1,0 +1,125 @@
+namespace skin_demo
+
+/// Pull a single file from the caller's mounted directory. The handle remains
+/// owned by the caller. Withhold the last chunk until the worker confirms EOF.
+priv fn stream(root:platform_native.AssetRoot, key:[u8], size:u64, mut c:assets.Catalog,
+    h:assets.Handle, interrupt:bool) needs { platform_native.AssetFiles, std.sys.Clock } {
+    let .Some(first) = c.request(h) else { assert false; return }
+    let .Started(job) = platform_native.begin_read(root,key,size) else {
+        assert c.missing(first)
+        return
+    }
+    let scratch = std.bytes.Bytes.zeroed(16384)
+    let held = 0u64
+    let received = 0u64
+    let complete = false
+    while true {
+        // Probe for EOF without overwriting bytes waiting for final publication.
+        let probe = [0u8]
+        let result = if held == 0 {
+            platform_native.poll_read(job,mut scratch.slice_mut(0,16384))
+        } else { platform_native.poll_read(job,mut probe) }
+        match result {
+            .Pending => { std.sys.Clock.sleep(std.time.nanos(100000)) }
+            .Chunk { used } => {
+                if held != 0 { break }
+                let .Some(r) = c.request(h) else { assert false; break }
+                assert r.offset == received && used <= r.limit
+                received += used
+                if received == size { held = used; continue }
+                assert c.supply(r,scratch.view_of()[0..used])
+                if interrupt {
+                    assert received > 0 && received < size
+                    assert platform_native.cancel_read(job) && c.cancel(h)
+                    assert platform_native.poll_read(job,mut probe) is .Cancelled
+                    break
+                }
+            }
+            .Complete => { complete = held > 0; break }
+            _ => { break }
+        }
+    }
+    assert platform_native.close_read(move job)
+    if c.request(h) is .Some(last) {
+        if complete { assert c.supply(last,scratch.view_of()[0..held]) }
+        else { assert c.missing(last) }
+    }
+}
+
+priv fn render(rig:bloodshot.SkinAsset, t:f32, name:str)
+    needs { std.sys.Fs } fails { animation.SkinError,std.sys.IoError } {
+    let world = [bloodshot.Transform3D {};18]
+    let palette = [bloodshot.Transform3D {};17]
+    animation.sample_skin(rig,t,mut world,mut palette)?
+    let runs = animation.skin_runs(rig.influences.view_of())
+    let unused = [[0.0f32;4];1]
+    let n = rig.mesh.positions.len()
+    let vertices:Vec<gfx.Vertex> = Vec.with_capacity(n)
+    for i in 0..n { vertices.push(gfx.Vertex {position:[0.0;3],normal:[0.0;3],uv:[0.0;2]}) }
+    pack_frame(rig,runs.view_of(),palette,mut vertices.items.slice_mut(0,n),mut unused[0..0])?
+    assert gfx.indexed(vertices.view_of(),rig.mesh.indices.view_of()) is .Some
+    let bytes = std.bytes.Bytes.with_capacity(n*32)
+    for v in vertices.view_of() {
+        for x in v.position { bytes.push_u32_le(x.to_bits()) }
+        for x in v.normal { bytes.push_u32_le(x.to_bits()) }
+        for x in v.uv { bytes.push_u32_le(x.to_bits()) }
+    }
+    std.sys.Fs.write(name,std.bytes.Bytes.into_vec(move bytes))?
+}
+
+pub fn main() needs { std.sys.Fs,std.sys.Clock,std.sys.Stdio }
+    fails { std.sys.IoError,bloodshot.Error,assets.CatalogError,animation.SkinError } {
+    let json = std.sys.Fs.read("manifest.json")?
+    let m = assets.read_manifest(json.view_of())?
+    let image = std.sys.Fs.read("material.json")?
+    let tm = assets.read_material(image.view_of(),m.mesh_sha256)?
+    assert tm.filter == "nearest"
+    let size = 64u64+64*4
+    let c = assets.catalog([
+        assets.Resource {bytes:m.mesh_bytes,sha256:m.mesh_sha256.clone()},
+        assets.Resource {bytes:m.clip_bytes,sha256:m.clip_sha256.clone()},
+        assets.Resource {bytes:size,sha256:tm.texture_sha256.clone()}
+    ],2097152,16384)?
+    provide { platform_native.AssetFiles } {
+        let .Opened(root) = platform_native.open_assets(".") else { assert false; return }
+        let old = c.load(0)?
+        let .Some(late) = c.request(old) else { assert false; return }
+        stream(root,b"mesh.bmas",m.mesh_bytes,mut c,old,true)
+        assert c.status(old) == .Cancelled && c.reserved() == 0 && c.release(old)
+        for key in ["missing","truncated","oversize","damaged"] {
+            let bad = c.load(0)?
+            let path = std.bytes.Bytes.new()
+            path.push_str(key)
+            stream(root,path.view_of(),m.mesh_bytes,mut c,bad,false)
+            if key == "damaged" { assert c.status(bad) == .Corrupt }
+            else { assert c.status(bad) == .Missing }
+            assert c.reserved() == 0 && c.release(bad)
+        }
+        let a = c.load(0)?
+        assert !c.supply(late,[0u8])
+        stream(root,b"mesh.bmas",m.mesh_bytes,mut c,a,false)
+        let b = c.load(1)?
+        stream(root,b"clip.bmas",m.clip_bytes,mut c,b,false)
+        let d = c.load(2)?
+        stream(root,b"texture.bmas",size,mut c,d,false)
+        assert platform_native.close_assets(move root)
+        let peak = c.reserved()
+        let texture = c.take(d)?
+        let view = assets.load_texture(texture.view_of())?
+        let material = gfx.Material {width:64,height:1,tint:[1.0;4]}
+        let rgba = texture[view.offset..view.offset+view.length]
+        assert view.width == 64 && view.height == 1 && gfx.fits_texture(material,rgba)
+        let rig = c.skin(a,b)?
+        assert c.release(a) && c.release(b) && c.reserved() == 0
+        assert rig.mesh.positions.len() == 10280 && rig.mesh.indices.len() == 61440
+        let color = std.bytes.Bytes.new()
+        color.push_bytes(rgba)
+        std.sys.Fs.write("rgba.bin",std.bytes.Bytes.into_vec(move color))?
+        let indices = std.bytes.Bytes.with_capacity(rig.mesh.indices.len()*4)
+        for i in rig.mesh.indices.view_of() { indices.push_u32_le(i) }
+        std.sys.Fs.write("indices.bin",std.bytes.Bytes.into_vec(move indices))?
+        render(rig,1.0,"bend.bin")?
+        render(rig,3.0,"reverse.bin")?
+        std.sys.Stdio.write_out("peak catalog bytes=${peak} released=${c.reserved()}\n")?
+    }
+}
