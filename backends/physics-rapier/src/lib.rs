@@ -1,0 +1,327 @@
+//! Scalar C ABI shared by native Blood and a second WebAssembly instance.
+use rapier3d::prelude::*;
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    sync::atomic::{AtomicU32, Ordering},
+};
+
+#[derive(Default)]
+struct World {
+    gravity: Vector<Real>,
+    pipeline: PhysicsPipeline,
+    islands: IslandManager,
+    broad: BroadPhaseMultiSap,
+    narrow: NarrowPhase,
+    bodies: RigidBodySet,
+    shapes: ColliderSet,
+    joints: ImpulseJointSet,
+    multibody: MultibodyJointSet,
+    ccd: CCDSolver,
+    query: QueryPipeline,
+    dirty: bool,
+    ids: BTreeMap<u32, (RigidBodyHandle, ColliderHandle)>,
+}
+
+// Thread-affine storage. Never recycle ids, even after removal or thread exit.
+thread_local! {
+    static WORLDS: RefCell<BTreeMap<u32, World>> = RefCell::default();
+}
+fn id() -> Option<u32> {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .ok()
+}
+fn with<T: Default>(w: u32, f: impl FnOnce(&mut World) -> Option<T>) -> T {
+    WORLDS.with(|all| all.borrow_mut().get_mut(&w).and_then(f).unwrap_or_default())
+}
+
+fn bounded(values: &[f32]) -> bool {
+    values.iter().all(|v| v.abs() <= 1.0e6)
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_world(x: f32, y: f32, z: f32) -> u32 {
+    if !bounded(&[x, y, z]) {
+        return 0;
+    }
+    let Some(w) = id() else { return 0 };
+    WORLDS.with(|all| {
+        all.borrow_mut().insert(
+            w,
+            World {
+                gravity: vector![x, y, z],
+                ..Default::default()
+            },
+        )
+    });
+    w
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_close(w: u32) -> u32 {
+    WORLDS.with(|all| all.borrow_mut().remove(&w).is_some() as u32)
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_add(
+    w: u32,
+    kind: u32,
+    shape: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    a: f32,
+    b: f32,
+    c: f32,
+    sensor: u32,
+    ccd: u32,
+    membership: u32,
+    mask: u32,
+) -> u32 {
+    with(w, |s| {
+        if !bounded(&[x, y, z, a, b, c]) || !(0.001..=10000.).contains(&a) {
+            return None;
+        }
+        let builder = match kind {
+            0 => RigidBodyBuilder::fixed(),
+            1 => RigidBodyBuilder::dynamic(),
+            2 => RigidBodyBuilder::kinematic_velocity_based(),
+            _ => return None,
+        };
+        let collider = match shape {
+            0 => ColliderBuilder::ball(a),
+            1 if (0.001..=10000.).contains(&b) && (0.001..=10000.).contains(&c) => {
+                ColliderBuilder::cuboid(a, b, c)
+            }
+            _ => return None,
+        };
+        let key = id()?;
+        let h = s.bodies.insert(
+            builder
+                .translation(vector![x, y, z])
+                .ccd_enabled(ccd != 0)
+                .build(),
+        );
+        let groups = InteractionGroups::new(
+            Group::from_bits_retain(membership),
+            Group::from_bits_retain(mask),
+        );
+        let co = s.shapes.insert_with_parent(
+            collider
+                .user_data(key.into())
+                .sensor(sensor != 0)
+                .collision_groups(groups)
+                .build(),
+            h,
+            &mut s.bodies,
+        );
+        s.ids.insert(key, (h, co));
+        s.dirty = true;
+        Some(key)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_remove(w: u32, key: u32) -> u32 {
+    with(w, |s| {
+        let (h, _) = s.ids.remove(&key)?;
+        s.bodies.remove(
+            h,
+            &mut s.islands,
+            &mut s.shapes,
+            &mut s.joints,
+            &mut s.multibody,
+            true,
+        )?;
+        s.dirty = true;
+        Some(1)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_step(w: u32, seconds: f32, count: u32) -> u32 {
+    with(w, |s| {
+        if !(1..=256).contains(&count) {
+            return None;
+        }
+        let dt = seconds / count as f32;
+        if !(1e-6..=1.).contains(&dt) {
+            return None;
+        }
+        let params = IntegrationParameters {
+            dt,
+            ..Default::default()
+        };
+        for _ in 0..count {
+            s.pipeline.step(
+                &s.gravity,
+                &params,
+                &mut s.islands,
+                &mut s.broad,
+                &mut s.narrow,
+                &mut s.bodies,
+                &mut s.shapes,
+                &mut s.joints,
+                &mut s.multibody,
+                &mut s.ccd,
+                None,
+                &(),
+                &(),
+            );
+        }
+        s.dirty = true;
+        Some(1)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_pair(w: u32, a: u32, b: u32) -> u32 {
+    with(w, |s| {
+        let left = s.ids.get(&a)?.1;
+        let right = s.ids.get(&b)?.1;
+        if s.narrow.intersection_pair(left, right) == Some(true) {
+            return Some(3);
+        }
+        if s.narrow
+            .contact_pair(left, right)
+            .is_some_and(|p| p.has_any_active_contact)
+        {
+            return Some(2);
+        }
+        Some(1)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_velocity(w: u32, key: u32, x: f32, y: f32, z: f32) -> u32 {
+    with(w, |s| {
+        let body = &mut s.bodies[s.ids.get(&key)?.0];
+        if body.is_fixed() || !bounded(&[x, y, z]) {
+            return None;
+        }
+        body.set_linvel(vector![x, y, z], true);
+        Some(1)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_component(w: u32, key: u32, axis: u32) -> f32 {
+    WORLDS.with(|all| {
+        let all = all.borrow();
+        let Some(s) = all.get(&w) else {
+            return f32::NAN;
+        };
+        let Some(&(h, _)) = s.ids.get(&key) else {
+            return f32::NAN;
+        };
+        let body = &s.bodies[h];
+        match axis {
+            0..=2 => body.translation()[axis as usize],
+            3..=5 => body.linvel()[(axis - 3) as usize],
+            6..=9 => body.rotation().coords[(axis - 6) as usize],
+            _ => f32::NAN,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_ray(
+    w: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    dx: f32,
+    dy: f32,
+    dz: f32,
+    max: f32,
+    mask: u32,
+) -> u64 {
+    with(w, |s| {
+        if !bounded(&[x, y, z, dx, dy, dz, max]) || max < 0. {
+            return None;
+        }
+        let ray = Ray::new(point![x, y, z], vector![dx, dy, dz].try_normalize(1e-8)?);
+        if s.dirty {
+            s.query.update(&s.shapes);
+            s.dirty = false;
+        }
+        let filter = QueryFilter::default().groups(InteractionGroups::new(
+            Group::ALL,
+            Group::from_bits_retain(mask),
+        ));
+        let (h, t) = s
+            .query
+            .cast_ray(&s.bodies, &s.shapes, &ray, max, true, filter)?;
+        Some(((s.shapes[h].user_data as u64) << 32) | u64::from(t.to_bits()))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    // Two independent simulations. Compare every output bit of the public motion
+    // state, even after bodies sleep. Periodically re-energize the pile.
+    #[test]
+    fn physics50() {
+        fn fixture() -> (u32, Vec<u32>) {
+            let w = bsp_world(0., -9.81, 0.);
+            assert_ne!(
+                bsp_add(w, 0, 1, 0., -0.5, 0., 100., 0.5, 100., 0, 0, 1, 1),
+                0
+            );
+            let ids = (0..50)
+                .map(|i| {
+                    let h = bsp_add(
+                        w,
+                        1,
+                        1,
+                        (i % 10) as f32 * 1.2,
+                        1. + (i / 10) as f32 * 1.1,
+                        0.,
+                        0.5,
+                        0.5,
+                        0.5,
+                        0,
+                        0,
+                        1,
+                        1,
+                    );
+                    assert_ne!(h, 0);
+                    h
+                })
+                .collect();
+            (w, ids)
+        }
+        let (a, left) = fixture();
+        let (b, right) = fixture();
+        let mut times = Vec::new();
+        for i in 0..10000 {
+            if i % 100 == 0 {
+                let index = (i / 100) % 50;
+                assert_eq!(bsp_velocity(a, left[index], 0., 4., 0.), 1);
+                assert_eq!(bsp_velocity(b, right[index], 0., 4., 0.), 1);
+            }
+            let start = Instant::now();
+            assert_eq!(bsp_step(a, 1. / 60., 1), 1);
+            times.push(start.elapsed().as_nanos());
+            assert_eq!(bsp_step(b, 1. / 60., 1), 1);
+            for (&l, &r) in left.iter().zip(&right) {
+                for axis in 0..10 {
+                    let value = bsp_component(a, l, axis);
+                    assert!(value.is_finite());
+                    assert_eq!(value.to_bits(), bsp_component(b, r, axis).to_bits());
+                }
+            }
+        }
+        times.sort_unstable();
+        println!(
+            "physics50 step ns p50={} p95={} p99={}",
+            times[4999], times[9499], times[9899]
+        );
+        assert_eq!(bsp_close(a), 1);
+        assert_eq!(bsp_close(b), 1);
+    }
+}

@@ -1,0 +1,121 @@
+namespace physics
+
+pub extern service Solver {
+    fn create(x: f32, y: f32, z: f32) -> u32 = "bsp_world"
+    fn close(w: u32) -> u32 = "bsp_close"
+    fn add(w: u32, kind: u32, shape: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32, sensor: u32, ccd: u32, membership: u32, mask: u32) -> u32 = "bsp_add"
+    fn remove(w: u32, key: u32) -> u32 = "bsp_remove"
+    fn step(w: u32, seconds: f32, count: u32) -> u32 = "bsp_step"
+    fn pair(w: u32, a: u32, b: u32) -> u32 = "bsp_pair"
+    fn velocity(w: u32, key: u32, x: f32, y: f32, z: f32) -> u32 = "bsp_velocity"
+    fn component(w: u32, key: u32, axis: u32) -> f32 = "bsp_component"
+    fn ray(w: u32, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, limit: f32, mask: u32) -> u64 = "bsp_ray"
+}
+
+pub struct World { priv id: u32 }
+@derive(Eq)
+pub struct Body { priv id: u32 }
+pub struct Vector {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+}
+pub enum Motion { Fixed, Dynamic, Kinematic }
+pub enum Shape { Ball { radius: f32 }, Box { half: Vector } }
+@derive(Eq)
+pub enum Pair { Invalid, Separate, Contact, Sensor }
+pub struct Description {
+    pub motion: Motion
+    pub shape: Shape
+    pub position: Vector = Vector {}
+    pub sensor: bool = false
+    pub ccd: bool = false
+    pub membership: u32 = 0xffffffff
+    pub mask: u32 = 0xffffffff
+}
+pub struct Hit {
+    pub body: Body
+    pub distance: f32
+}
+
+pub fn World.create(gravity: Vector) -> Option<World> needs { Solver } {
+    let id = Solver.create(gravity.x, gravity.y, gravity.z)
+    if id == 0 { return .None }
+    .Some(World { id })
+}
+
+pub fn World.close(w: World) -> bool needs { Solver } {
+    Solver.close(w.id) != 0
+}
+
+pub fn World.add(w: World, desc: Description) -> Option<Body> needs { Solver } {
+    let kind = match desc.motion { .Fixed => 0u32, .Dynamic => 1u32, .Kinematic => 2u32 }
+    let p = desc.position
+    let sensor = if desc.sensor { 1u32 } else { 0u32 }
+    let ccd = if desc.ccd { 1u32 } else { 0u32 }
+    let key = match desc.shape {
+        .Ball { radius } => Solver.add(w.id, kind, 0, p.x, p.y, p.z, radius, 0.0, 0.0, sensor, ccd, desc.membership, desc.mask)
+        .Box { half } => Solver.add(w.id, kind, 1, p.x, p.y, p.z, half.x, half.y, half.z, sensor, ccd, desc.membership, desc.mask)
+    }
+    if key == 0 { return .None }
+    .Some(Body { id: key })
+}
+
+pub fn World.remove(w: World, body: Body) -> bool needs { Solver } {
+    Solver.remove(w.id, body.id) != 0
+}
+
+pub fn World.step(w: World, seconds: f32, substeps: u32) -> bool needs { Solver } {
+    Solver.step(w.id, seconds, substeps) != 0
+}
+
+pub fn World.pair(w: World, a: Body, b: Body) -> Pair needs { Solver } {
+    match Solver.pair(w.id, a.id, b.id) {
+        1 => .Separate
+        2 => .Contact
+        3 => .Sensor
+        _ => .Invalid
+    }
+}
+
+pub fn World.set_velocity(w: World, body: Body, v: Vector) -> bool needs { Solver } {
+    Solver.velocity(w.id, body.id, v.x, v.y, v.z) != 0
+}
+
+priv fn read_vector(w: World, body: Body, index: u32) -> Option<Vector> needs { Solver } {
+    let x = Solver.component(w.id, body.id, index)
+    if !std.f32.is_finite(x) { return .None }
+    .Some(Vector { x, y: Solver.component(w.id, body.id, index + 1), z: Solver.component(w.id, body.id, index + 2) })
+}
+
+pub fn World.position(w: World, body: Body) -> Option<Vector> needs { Solver } {
+    read_vector(w, body, 0)
+}
+
+pub fn World.velocity(w: World, body: Body) -> Option<Vector> needs { Solver } {
+    read_vector(w, body, 3)
+}
+
+pub fn World.ray(w: World, origin: Vector, direction: Vector, limit: f32, mask: u32) -> Option<Hit> needs { Solver } {
+    let bits = Solver.ray(w.id, origin.x, origin.y, origin.z, direction.x, direction.y, direction.z, limit, mask)
+    if bits == 0 { return .None }
+    .Some(Hit { body: Body { id: (bits >> 32u64).to_u32() }, distance: std.f32.from_bits((bits & 0xffffffffu64).to_u32()) })
+}
+
+pub struct Rotation {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub w: f32
+}
+
+pub fn World.rotation(w: World, body: Body) -> Option<Rotation> needs { Solver } {
+    let x = Solver.component(w.id, body.id, 6)
+    if !std.f32.is_finite(x) { return .None }
+    .Some(Rotation {
+        x
+        y: Solver.component(w.id, body.id, 7)
+        z: Solver.component(w.id, body.id, 8)
+        w: Solver.component(w.id, body.id, 9)
+    })
+}

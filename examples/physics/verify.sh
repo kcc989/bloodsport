@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+backend=backends/physics-rapier
+pkg=packages/physics
+demo=examples/physics
+export CARGO_TARGET_DIR="$PWD/$backend/target"
+out=$CARGO_TARGET_DIR/release
+cargo build --locked --release --manifest-path "$backend/Cargo.toml"
+cargo test --locked --release --manifest-path "$backend/Cargo.toml" -- --nocapture
+mkdir -p "$pkg/native"
+cp "$out/libbloodsport_rapier.a" "$pkg/native/"
+
+# Test an independent consumer, including the dependency's FFI grant.
+stage=$(mktemp -d "$CARGO_TARGET_DIR/drop.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+mkdir -p "$stage/$pkg/native" "$stage/$demo"
+cp "$pkg/"*.blood "$stage/$pkg/"
+cp "$pkg/native/libbloodsport_rapier.a" "$stage/$pkg/native/"
+cp "$demo/"*.blood "$stage/$demo/"
+echo 'Workspace { members: ["examples/physics", "packages/physics"] }' > "$stage/workspace.blood"
+(
+  cd "$stage"
+  blood check
+  blood test
+  blood build drop_demo.main -o drop
+  ./drop
+  echo "Native drop passed"
+)
+if [[ ${1:-} == --web ]]; then
+  cargo build --release --locked --target wasm32-unknown-unknown --manifest-path "$backend/Cargo.toml"
+  cp "$demo/package.web" "$stage/$demo/package.blood"
+  mkdir -p "$CARGO_TARGET_DIR/web"
+  cp "$demo/index.html" "$CARGO_TARGET_DIR/web/"
+  cp "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/bloodsport_rapier.wasm" "$CARGO_TARGET_DIR/web/solver.wasm"
+  (cd "$stage" && blood build drop_demo --target wasm32-unknown-unknown --emit cdylib -o "$CARGO_TARGET_DIR/web/drop.wasm")
+  echo "Serve $CARGO_TARGET_DIR/web over HTTP"
+fi

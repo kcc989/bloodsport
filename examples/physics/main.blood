@@ -1,0 +1,41 @@
+namespace drop_demo
+
+priv fn simulate(w: physics.World) -> f32 needs { physics.Solver } fails { std.NotFound } {
+    let floor = w.add(physics.Description {
+        motion: .Fixed
+        shape: .Box { half: physics.Vector { x: 10.0, y: 0.5, z: 10.0 } }
+        position: physics.Vector { y: -0.5 }
+    }).get()?
+    let ball = w.add(physics.Description {
+        motion: .Dynamic
+        shape: .Ball { radius: 0.5 }
+        position: physics.Vector { y: 4.0 }
+    }).get()?
+    for _ in 0..120 {
+        if !w.step(1.0 / 60.0, 1) { return -1.0 }
+    }
+    let hit = w.ray(physics.Vector { y: 5.0 }, physics.Vector { y: -1.0 }, 10.0, 0xffffffff).get()?
+    if hit.body != ball || w.pair(ball, floor) != .Contact { return -1.0 }
+    w.position(ball).get()?.y
+}
+
+@export("drop_test")
+pub fn drop_test() -> f32 {
+    provide { physics.Solver } {
+        let w = physics.World.create(physics.Vector { y: -9.81 })
+        match w {
+            .Some(world) => {
+                let y = try { simulate(world)? } catch { std.NotFound {} => -1.0 }
+                if !world.close() { return -1.0 }
+                return y
+            }
+            .None => return -1.0
+        }
+    }
+}
+
+
+pub fn main() {
+    let y = drop_test()
+    assert y > 0.48 && y < 0.51
+}

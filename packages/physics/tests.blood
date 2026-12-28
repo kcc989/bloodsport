@@ -1,0 +1,95 @@
+namespace physics
+
+test "contacts and immediate scene queries" {
+    provide { Solver } {
+        let w = World.create(Vector { y: -9.81 }).get()?
+        let floor = w.add(Description {
+            motion: .Fixed
+            shape: .Box { half: Vector { x: 10.0, y: 0.5, z: 10.0 } }
+            position: Vector { y: -0.5 }
+            membership: 1
+        }).get()?
+        let ball = w.add(Description {
+            motion: .Dynamic
+            shape: .Ball { radius: 0.5 }
+            position: Vector { y: 4.0 }
+            membership: 2
+        }).get()?
+        let origin = Vector { y: 5.0 }
+        let down = Vector { y: -2.0 }
+        let hit = w.ray(origin, down, 10.0, 3).get()?
+        assert hit.body.id == ball.id
+        assert hit.distance == 0.5
+        assert w.rotation(ball).get()?.w == 1.0
+        assert w.ray(origin, down, 10.0, 1).get()?.body.id == floor.id
+        assert !w.step(0.0, 1)
+        assert !w.step(1.0, 0)
+        assert w.step(2.0, 120)
+        let y = w.position(ball).get()?.y
+        assert y > 0.48 && y < 0.51
+        assert w.pair(ball, floor) == .Contact
+        assert w.remove(ball)
+        assert !w.remove(ball)
+        assert w.ray(origin, down, 10.0, 3).get()?.body.id == floor.id
+        assert w.close()
+        assert !w.close()
+        assert !w.step(1.0, 1)
+    }
+}
+
+test "sensors, filter and cross-world handles" {
+    provide { Solver } {
+        let a = World.create(Vector {}).get()?
+        let b = World.create(Vector {}).get()?
+        let sensor = a.add(Description { motion: .Fixed, shape: .Ball { radius: 1.0 }, sensor: true, mask: 2 }).get()?
+        let ball = a.add(Description { motion: .Dynamic, shape: .Ball { radius: 0.5 }, membership: 2 }).get()?
+        let ignored = a.add(Description { motion: .Dynamic, shape: .Ball { radius: 0.1 }, membership: 4, mask: 0 }).get()?
+        assert !b.remove(ball)
+        assert a.step(0.01, 1)
+        assert a.pair(ball, sensor) == .Sensor
+        assert a.pair(ignored, sensor) == .Separate
+        assert a.set_velocity(ball, Vector { x: 5.0 })
+        assert a.step(1.0, 60)
+        assert a.pair(ball, sensor) == .Separate
+        assert a.close()
+        assert b.close()
+    }
+}
+
+test "CCD stops a fast ball at a thin wall" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let wall = w.add(Description {
+            motion: .Fixed
+            shape: .Box { half: Vector { x: 0.01, y: 2.0, z: 2.0 } }
+        }).get()?
+        let ball = w.add(Description {
+            motion: .Dynamic, ccd: true
+            position: Vector { x: -1.0 }
+            shape: .Ball { radius: 0.1 }
+        }).get()?
+        assert w.set_velocity(ball, Vector { x: 200.0 })
+        assert w.step(0.02, 1)
+        assert w.position(ball).get()?.x < 0.0
+        assert w.remove(wall)
+        assert w.close()
+    }
+}
+
+test "invalid shapes and stale references fail safely" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let bad = w.add(Description { motion: .Fixed, shape: .Ball { radius: -1.0 } })
+        assert bad == .None
+        let desc = Description { motion: .Kinematic, shape: .Ball { radius: 0.5 } }
+        let first = w.add(desc).get()?
+        assert w.remove(first)
+        let second = w.add(desc).get()?
+        assert first != second
+        assert !w.set_velocity(first, Vector {})
+        assert w.set_velocity(second, Vector { y: 2.0 })
+        assert w.step(1.0, 60)
+        assert w.position(second).get()?.y > 1.99
+        assert w.close()
+    }
+}
