@@ -90,3 +90,47 @@ pub fn PreparedGltf.texture_channel(file:PreparedGltf,mesh:u64,part:u64,kind:Tex
     } else if m.emissiveTexture is .Some(t) { return .Some(channel_map(file,prim,id,kind,t)?) }
     .None
 }
+
+@derive(Copy,Eq)
+pub enum AlphaMode { Opaque, Mask, Blend }
+
+/// Linear glTF factors exist even when the matching texture is absent.
+/// Alpha mode is reported for routing. This query does not load alphaCutoff.
+@derive(Copy)
+pub struct CoreFactors {
+    pub base:[f32;4] = [1.0;4]
+    pub metallic:f32 = 1.0
+    pub roughness:f32 = 1.0
+    pub emissive:[f32;3] = [0.0;3]
+    pub alpha:AlphaMode = .Opaque
+    pub double_sided:bool = false
+    pub occlusion:bool = false
+}
+
+pub fn PreparedGltf.core_factors(file:PreparedGltf,mesh:u64,part:u64) -> CoreFactors fails { Error } {
+    if mesh>=file.doc.meshes.len() || part>=file.doc.meshes[mesh].primitives.len() {
+        fail invalid("factors: missing primitive")
+    }
+    let .Some(id) = file.doc.meshes[mesh].primitives[part].material else { return CoreFactors {} }
+    if id>=file.doc.materials.len() { fail invalid("factors: invalid material") }
+    let m = file.doc.materials[id]
+    let out = CoreFactors { double_sided:m.doubleSided,occlusion:m.occlusionTexture is .Some(_) }
+    if m.alphaMode is .Some(mode) {
+        if mode=="MASK" { out.alpha = .Mask } else if mode=="BLEND" { out.alpha = .Blend }
+        else if mode!="OPAQUE" { fail invalid("factors: invalid alpha mode") }
+    }
+    if m.pbrMetallicRoughness is .Some(p) {
+        if p.baseColorFactor is .Some(a) {
+            let rgb = glb_rgb(a.view_of(),4)?
+            out.base = [rgb.x,rgb.y,rgb.z,a[3]]
+        }
+        if !glb_unit(p.metallicFactor) || !glb_unit(p.roughnessFactor) { fail invalid("factors: metallic or roughness") }
+        out.metallic = p.metallicFactor
+        out.roughness = p.roughnessFactor
+    }
+    if m.emissiveFactor is .Some(a) {
+        let rgb = glb_rgb(a.view_of(),3)?
+        out.emissive = [rgb.x,rgb.y,rgb.z]
+    }
+    out
+}
