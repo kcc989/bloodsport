@@ -1,5 +1,45 @@
 # Bloodsport
 
-A composable game-engine SDK for Blood. Bloodsport provides independently usable typed capability bindings and optional runtime building blocks; applications own their world, rules, and update loop.
+A composable game-engine SDK for Blood. Applications own the world, rules,
+clock and update loop. Each package should work without a required renderer,
+ECS or host framework.
 
-The implementation starts from a pinned, vendored Bloodshot source snapshot, reusing its independent geometry, animation, graphics, and media components wherever feasible. Mature external libraries provide missing capabilities. The project is in its initial bootstrap phase.
+This is an early feasibility build. The [specification](docs/SPEC.md) describes
+the intended SDK. The [reuse ledger](docs/REUSE.md) records what works today.
+
+## Run the first example
+
+Use Linux x86-64 with Git, Bash, curl, tar, shasum, patch, Clang 19, LLD
+and Node.js 22 or newer. From the repository root run
+
+```sh
+scripts/bootstrap.sh
+scripts/check.sh
+```
+
+Bootstrap downloads Blood 0.0.25 and verifies its release checksum before
+extracting it under `.tools/blood`. The check verifies source hashes and the
+adapter patch, checks and tests the workspace and runs the native example.
+It also sends five frame numbers through a C caller and a Node WebAssembly
+caller. Both hosts expect normalized phases of `[0, 0, 0.25, 1, 1]`.
+
+For a single native run after bootstrap use
+
+```sh
+.tools/blood/blood run hello.main
+```
+
+## Workspace conventions
+
+- Add each independent library at `packages/<name>/package.blood`, each
+  implementation at `backends/<name>/package.blood` and each application
+  at `examples/<name>/package.blood`. Register each path in `workspace.blood`.
+- Declare only required dependencies and capabilities. Keep host handles,
+  ABI declarations and cleanup in the adapter. Report unsupported features
+  explicitly. Document units, coordinate conventions and ownership at boundaries.
+- Check [Bloodshot](vendor/bloodshot/src) and Blood packages before writing
+  new code. Record source paths, adaptations, license, tests and measurements
+  in the ledger. Keep upstream files intact.
+- The development package `bloodshot` exposes the extracted scalar helpers.
+  Its namespace is internal to the adapter layer. The hello fixture exercises
+  it directly while SDK public interfaces are under development.

@@ -1,0 +1,126 @@
+/// Project runner: wrapper resolution, child processes, exit codes, temp dirs, and PATH lookup.
+namespace bloodshot
+
+/// Resolves the runner executable for `self_exe` and `cwd`: explicit `BLOODSHOT_WRAPPER`
+/// override, a `scripts/bloodshot` wrapper in an ancestor of `self_exe`, a `scripts/bloodshot`
+/// wrapper under `cwd`, the current executable itself when running standalone outside a
+/// checkout, and finally `"scripts/bloodshot"` when no executable path is available.
+priv fn resolve_runner_wrapper(self_exe: str, cwd: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if std.sys.Env.var("BLOODSHOT_WRAPPER") is .Some(w) && w.len() > 0 {
+        return w.clone()
+    }
+    let flavor = std.path.host_flavor()
+    if self_exe.len() > 0 {
+        let dir = std.path.parent_in(flavor, self_exe) ?? ""
+        let depth = 0u64
+        while dir.len() > 0 && depth < 5u64 {
+            let candidate = std.path.normalize_in(flavor, std.path.join_in(flavor, dir, "scripts/bloodshot"))
+            if std.sys.Fs.exists(candidate) ?? false { return candidate }
+            let up = std.path.parent_in(flavor, dir) ?? ""
+            if up.len() == 0 || up == dir { break }
+            dir = up
+            depth += 1
+        }
+    }
+    let local = if cwd.len() == 0 || cwd == "." {
+        "scripts/bloodshot"
+    } else {
+        std.path.normalize_in(flavor, std.path.join_in(flavor, cwd, "scripts/bloodshot"))
+    }
+    if std.sys.Fs.exists(local) ?? false {
+        return std.sys.Fs.resolve(local) ?? local
+    }
+    if self_exe.len() > 0 && (std.sys.Fs.exists(self_exe) ?? false) {
+        return std.sys.Fs.resolve(self_exe) ?? self_exe.clone()
+    }
+    "scripts/bloodshot"
+}
+
+/// Resolves the `scripts/bloodshot` wrapper, or the current standalone executable outside a checkout.
+priv fn proj_runner_wrapper() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    resolve_runner_wrapper(std.sys.Process.self_path() ?? "", ".")
+}
+
+/// Builds the argv for a child: direct helper binary when requested, else wrapper.
+priv fn proj_runner_command(args: [str]) -> std.sys.Command needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let argv = proj_os_runner_argv(args)
+    let cmd = std.sys.command(argv[0])
+    let rest: Vec<str> = []
+    for i in 1..argv.len() { rest.push(argv[i].clone()) }
+    cmd.args = rest
+    cmd
+}
+
+/// Runs a child to completion with UTF-8 decoded output. A zero timeout means no budget.
+priv fn proj_runner_run(args: [str], timeout_ns: u64) -> std.sys.Output
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ProjError } {
+    let cmd = proj_runner_command(args)
+    let program = cmd.program.clone()
+    cmd.timeout_ns = timeout_ns
+    try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { .. } => fail proj_failed("cannot run $program")
+    }
+}
+
+/// Runs a child to completion and captures raw stdout/stderr bytes within `limit`.
+priv fn proj_runner_run_bytes(args: [str], limit: u64, timeout_ns: u64) -> std.sys.BytesOutput
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ProjError } {
+    let cmd = proj_runner_command(args)
+    let program = cmd.program.clone()
+    cmd.timeout_ns = timeout_ns
+    try { std.sys.run_bytes(cmd, limit)? } catch {
+        std.sys.IoError { .. } => fail proj_failed("cannot run $program")
+    }
+}
+
+/// Writes UTF-8 text with LF endings so JSON stays byte-identical across checkouts.
+priv fn proj_runner_write_text(path: str, text: str) needs { std.sys.Fs } fails { ProjError } {
+    let payload = std.bytes.Bytes.with_capacity(text.len())
+    payload.push_str(text)
+    try { std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move payload))? } catch {
+        std.sys.IoError { .. } => fail proj_failed("cannot write $path")
+    }
+}
+
+/// Child exit status as a signed code: exit code, negative signal number, or -1 when unknown.
+priv fn proj_runner_exit_code(st: std.sys.Exit) -> i64 {
+    match st {
+        std.sys.Exit.Code { code } => code.to_i64(),
+        std.sys.Exit.Signal { number } => -(number.to_i64()),
+        std.sys.Exit.Unknown => -1i64,
+    }
+}
+
+/// Creates a private unique temporary directory under the host temp directory.
+priv fn proj_runner_temp_dir(prefix: str) -> str needs { std.sys.Fs, std.sys.Env } fails { ProjError } {
+    let parent = std.sys.temp_dir()
+    try { std.sys.Fs.make_dir_all(parent)? } catch {
+        std.sys.IoError { .. } => fail proj_failed("cannot create temporary directory in $parent")
+    }
+    let leaf = "bloodshot-tmp"
+    if prefix.len() > 0 { leaf = prefix.clone() }
+    let flavor = std.path.host_flavor()
+    let (pid, nonce): (i32, u64) = std.sys.Fs.temp_seed(leaf)
+    for attempt in 0..1000u64 {
+        let name = "${leaf}-${pid}-${nonce}-${attempt}"
+        let dir = std.path.join_in(flavor, parent, name)
+        let made = try {
+            std.sys.Fs.create_dir_mode(dir, 448u32)?
+            true
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is std.sys.IoKind.Exists { false } else {
+                    fail proj_failed("cannot create temporary directory in $parent")
+                }
+            }
+        }
+        if made { return dir }
+    }
+    fail proj_failed("cannot create temporary directory in $parent")
+}
+
+/// Resolves an executable name through PATH using host lookup rules.
+priv fn proj_runner_which(name: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    if name.len() == 0 { return .None }
+    std.sys.which(name, .BinaryOnly)
+}

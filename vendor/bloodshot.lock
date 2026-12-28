@@ -1,0 +1,8 @@
+source=https://github.com/anomalyco/bloodshot.git
+revision=9cd73ba4589f3d5d78c5d4eebfe2b875b3bdcc96
+src_git_tree=06cbf24056105a2ae0e068785a1eab620be61ab7
+license=MIT
+notices=THIRD-PARTY-NOTICES.md
+upstream_blood=0.0.23
+upstream_packages=f3fc22cb0beab5bef698feaf274a7d472deb61af
+sdk_blood=0.0.25
