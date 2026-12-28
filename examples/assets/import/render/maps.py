@@ -63,12 +63,15 @@ def deliver(lib,material,first,folder,cook,inputs):
     if not material["maps"]:
         return {}
     assert material["schema"]==2
-    assert [m["slot"] for m in material["maps"]]==list(SLOTS)
-    assert np.allclose([m["amount"] for m in material["maps"]],[.8,.7,1])
+    expected={"normal":1,"orm":1} if folder.name=="alien" else {"normal":.8,"orm":.7,"emissive":1}
+    assert len(material["maps"])==len(expected)
+    for m in material["maps"]:
+        assert np.isclose(m["amount"],expected[m["slot"]])
     result={}
-    for slot in SLOTS:
+    for m in material["maps"]:
+        slot=m["slot"]
         image=Path(slot+".image").read_bytes()
-        assert sha256(image).hexdigest()==material["maps"][SLOTS.index(slot)]["image_sha256"]
+        assert sha256(image).hexdigest()==m["image_sha256"]
         artifact,meta=cook(image)
         (folder/(slot+".bmas")).write_bytes(artifact)
         (folder/(slot+".json")).write_bytes(meta)
@@ -77,7 +80,6 @@ def deliver(lib,material,first,folder,cook,inputs):
         def publish(index,payload):
             return lib.publish_map(index,*inputs(*first,meta,payload),rgba.ctypes.data,rgba.size)
         index=SLOTS.index(slot)+1
-        m=material["maps"][index-1]
         assert publish(index,artifact)==1
         for edit in [{"schema":1},{"has_uv0":False},{"maps":[m,m]},
                      {"maps":[m|{"amount":-1}]},{"maps":[m|{"slot":"other"}]}]:

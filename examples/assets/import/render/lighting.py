@@ -76,13 +76,17 @@ def capture_lit(lib,job,frames,indices,rgba,first,material,maps):
         assert np.allclose(row[:5],material["base"][:3]+[material["metallic"],material["roughness"]])
         assert np.allclose(row[8:11],material["emissive"]) and row[11]==count
         if maps:
-            assert np.isclose(row[5],.8) and int(row[7])==179*256
+            amounts={m["slot"]:m["amount"] for m in material["maps"]}
+            style=int(amounts["orm"]*255+.5)*256+(0 if "emissive" in maps else 64)
+            assert np.isclose(row[5],amounts["normal"]) and int(row[7])==style
         image=np.empty((384,384,4),np.uint8)
         draw(bind.ctypes.data,offsets.ctypes.data,packet.ctypes.data,rgba.ctypes.data,
              job["width"],job["height"],textures,image.ctypes.data)
         if maps and not result:
             control=np.empty_like(image)
             for i,(name,color) in enumerate([("normal",[128,128,255]),("orm",[255,255,255]),("emissive",[0,0,0])]):
+                if name not in maps:
+                    continue
                 saved=LitMap.from_buffer_copy(textures[i])
                 neutral=np.array(color+[255],np.uint8)
                 textures[i]=LitMap(neutral.ctypes.data,1,1,4)

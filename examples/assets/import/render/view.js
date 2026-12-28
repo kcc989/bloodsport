@@ -114,6 +114,8 @@ export async function show(job) {
       const offset=Math.floor(count/3)*8;
       if(job.samples[row].some((x,i)=>Math.abs(x-vertices[offset+i])>1e-5))
         throw Error("Position, normal or UV mismatch");
+      if(job.reference && vertices.some((x,i)=>!(Math.abs(x-job.reference[row][i])<=1e-5)))
+        throw Error("Full pose mismatch");
       if(lit) await drawLit();
       else {
         target.update(vertices);
