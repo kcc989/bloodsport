@@ -30,7 +30,10 @@ python3 examples/interactive-platform/check_web.py
 ```
 
 This test uses software WebGPU for canvas pixel checks after keyboard input,
-pause, resize, resume and emulated touch. The Node test exercises two
+pause, resize, resume and emulated touch. Two synthetic persisted page
+transitions exercise the page cache lifecycle. Destroying the real software
+device exercises the loss handler, which stops the scene and reports a
+reload instruction. Reloading starts another scene. The Node test exercises two
 identical 210-tick recordings, zero-size suspension, invalid lengths and
 repeated cleanup. See [reuse.json](reuse.json) for benchmark scope.
 
@@ -79,7 +82,12 @@ accepts the platform window ID and a borrowed instance. The graphics caller owns
 the returned surface. Release it before closing the SDL window. Any pass
 compatible with the configured surface format can use the acquired view.
 Only the resident triangle pass has been exercised here. Wayland is
-untested. A lost surface or device requires restarting this example.
+untested in this scene. Press R to rebuild the renderer while preserving
+the simulation and input. A lost surface requests one such rebuild and
+retries the same frame. Timeout retries on a later frame. Outdated and
+suboptimal surfaces request reconfiguration. A failed present or second
+loss stops the example. The X11 test drives the explicit R path. It does
+not force a driver failure or verify physical device recovery.
 
 For an isolated X11 test, use a dedicated Xvfb with XTest, xwininfo, Pillow,
 and a Vulkan ICD that supports X11 presentation. The test sends keyboard,

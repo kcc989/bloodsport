@@ -82,7 +82,9 @@ static void release(DisplayHost *host) {
     if (host->instance) wgpuInstanceRelease(host->instance);
 }
 
-static bool draw(DisplayHost *host, uint32_t w, uint32_t h, const gfx_Triangle *record) {
+typedef enum { PRESENTED, RETRY, LOST, FAILED } DrawResult;
+
+static DrawResult draw(DisplayHost *host, uint32_t w, uint32_t h, const gfx_Triangle *record) {
     if (w != host->config.width || h != host->config.height || !host->configured) {
         host->config.width = w;
         host->config.height = h;
@@ -91,36 +93,43 @@ static bool draw(DisplayHost *host, uint32_t w, uint32_t h, const gfx_Triangle *
     }
     WGPUSurfaceTexture frame = WGPU_SURFACE_TEXTURE_INIT;
     wgpuSurfaceGetCurrentTexture(host->surface, &frame);
-    bool ok = false;
+    DrawResult result = FAILED;
     if (frame.status == WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal ||
         frame.status == WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
+        if (!frame.texture) return FAILED;
         WGPUTextureView view = wgpuTextureCreateView(frame.texture, NULL);
         WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(host->device, NULL);
-        if (enc && triangle_encode(&host->pass, host->queue, enc, view, w, h, record, sizeof *record)) {
+        if (view && enc && triangle_encode(&host->pass, host->queue, enc, view, w, h, record, sizeof *record)) {
             WGPUCommandBuffer commands = wgpuCommandEncoderFinish(enc, NULL);
             if (commands) {
                 wgpuQueueSubmit(host->queue, 1, &commands);
                 wgpuCommandBufferRelease(commands);
-                ok = wgpuSurfacePresent(host->surface) == WGPUStatus_Success;
+                if (wgpuSurfacePresent(host->surface) == WGPUStatus_Success) result = PRESENTED;
+                else fprintf(stderr, "Surface presentation failed\n");
             }
         }
         if (enc) wgpuCommandEncoderRelease(enc);
         if (view) wgpuTextureViewRelease(view);
     } else if (frame.status == WGPUSurfaceGetCurrentTextureStatus_Timeout ||
                frame.status == WGPUSurfaceGetCurrentTextureStatus_Outdated) {
-        ok = true;
+        result = RETRY;
+    } else if (frame.status == WGPUSurfaceGetCurrentTextureStatus_Lost) {
+        result = LOST;
+    } else {
+        fprintf(stderr, "Surface acquisition failed (%d)\n", (int)frame.status);
     }
     if (frame.texture) wgpuTextureRelease(frame.texture);
-    if (frame.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal)
+    if (frame.status == WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal ||
+        frame.status == WGPUSurfaceGetCurrentTextureStatus_Outdated)
         host->config.width = 0;
-    return ok;
+    return result;
 }
 
 typedef struct {
     DisplayHost host;
     uint32_t id, ids[2], held;
     uint64_t debt, previous, ticks;
-    bool active, dirty, jump;
+    bool active, dirty, jump, recreate;
     const char *name;
 } Scene;
 
@@ -155,12 +164,23 @@ static bool dispatch(Scene *s, int tag, int code, uint64_t stamp) {
         s->jump = false;
     }
     if (tag == 6) s->dirty = true;
+    if (tag == 1 && code == SDL_SCANCODE_R) s->recreate = s->dirty = true;
     if (tag == 1 || tag == 2 || tag == 4) {
         uint32_t bits = launch_key(s->held, tag, code, stamp);
         s->held = bits & 1;
         s->jump |= bits >> 1;
     }
     if ((tag == 9 && code == 1) || tag == 11 || (tag == 15 && code == 0)) s->jump = true;
+    return true;
+}
+
+// Only rebuild the renderer. The caller keeps the world, input and clock.
+static bool rebuild(Scene *s) {
+    release(&s->host);
+    s->host = (DisplayHost){0};
+    if (!setup(&s->host, s->id)) return false;
+    printf("%s | rebuilt renderer at tick %llu\n", s->name, (unsigned long long)s->ticks);
+    s->previous = bs_window_now_ns();
     return true;
 }
 
@@ -175,12 +195,23 @@ static bool update(Scene *s) {
     bool jump = s->active && s->jump;
     s->jump = false;
     if (!visible || (!s->active && !s->dirty && s->host.config.width)) return true;
+    if (s->recreate) {
+        s->recreate = false;
+        if (!rebuild(s)) return false;
+    }
     unsigned steps = (unsigned)SDL_min(s->debt / 1000000000ULL, 8ULL);
     s->debt %= 1000000000ULL;
     gfx_Triangle record;
     if (launch_frame(s->ids, 2, &record, 1, width, height, steps, jump) != 1 ||
-        blood_last_trap_code() || !draw(&s->host, width, height, &record)) return false;
+        blood_last_trap_code()) return false;
     s->ticks += steps;
+    DrawResult result = draw(&s->host, width, height, &record);
+    if (result == LOST && rebuild(s)) result = draw(&s->host, width, height, &record);
+    if (result == RETRY) {
+        s->dirty = true;
+        return true;
+    }
+    if (result != PRESENTED) return false;
     if (s->dirty) {
         char title[96];
         snprintf(title, sizeof title, "%s | %s | %dx%d", s->name,

@@ -38,11 +38,14 @@ async function run() {
   if (!adapter) throw Error("WebGPU adapter unavailable");
   const device = await adapter.requestDevice();
   let target, ptr = 0, opened = false, detach, request, stopped = false;
+  function leave(event) {
+    if (!event.persisted) stop();
+  }
   function stop() {
     if (stopped) return;
     stopped = true;
     cancelAnimationFrame(request);
-    window.removeEventListener("pagehide", stop);
+    window.removeEventListener("pagehide", leave);
     stopButton.removeEventListener("click", stop);
     detach?.();
     const ok = !opened || app.launch_close(ptr, 2) === 1;
@@ -60,7 +63,9 @@ async function run() {
   }
   try {
     device.addEventListener("uncapturederror", event => fail(event.error));
-    device.lost.then(fail);
+    device.lost.then(info => {
+      if (!stopped) fail(new Error("GPU device lost (" + info.reason + "). Reload to restart."));
+    });
     const code = await (await fetch("./geometry.wgsl.inc")).text();
     target = await triangleTarget(canvas, device, code);
     if (stopped) { target.close(); return; }
@@ -71,7 +76,7 @@ async function run() {
     if (!opened) throw Error("World creation failed");
     const events = [];
     detach = attach(canvas, event => events.push(event));
-    window.addEventListener("pagehide", stop, {once:true});
+    window.addEventListener("pagehide", leave);
     stopButton.disabled = false;
     stopButton.addEventListener("click", stop);
     canvas.focus();
@@ -98,13 +103,15 @@ async function run() {
         }
         events.length = 0;
         const width = canvas.clientWidth, height = canvas.clientHeight;
-        const running = active && width > 0 && height > 0;
+        const available = !detach.suspended() && width > 0 && height > 0;
+        const running = active && available;
         if (!running) debt = jump = 0;
         else debt += Math.max(0, now - (previous ?? now)) * 0.06;
         previous = running ? now : undefined;
         const steps = Math.min(8, Math.floor(debt));
         debt -= Math.floor(debt);
-        if (!running && !dirty) {
+        if (!available || (!running && !dirty)) {
+          status.textContent = "Paused";
           request = requestAnimationFrame(frame);
           return;
         }
