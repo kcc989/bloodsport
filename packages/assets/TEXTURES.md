@@ -345,8 +345,8 @@ Nonopaque color, cutouts, normals and unaligned planes produce
 and shader policy. No gamma or premultiplication conversion occurs.
 
 1. Read the trusted index with `read_mips`. Pass the level, enabled
-   device feature, caller preference, sidecar bytes and its trusted pin
-   to [`choose_color`](variants.blood). Native code checks
+   device checks, intended sampling usage, caller preference, sidecar
+   bytes and trusted pin to [`choose_color_for`](variants.blood). Native code checks
    `wgpuDeviceHasFeature` and the web host exposes `commands.capabilities.bc1`.
    The feature must be requested when creating the device. Missing,
    invalid or stale optional metadata selects the original plane.
@@ -369,8 +369,46 @@ per channel after RGBA8 readback (test tolerance 0.012). BoxTextured
 sRGB fell from 262,144 to 32,768 bytes and the synthetic linear 8×8
 plane from 256 to 32 bytes, excluding metadata. Maximum five-tap
 loss against the original was 0.0223 and 0.0275 respectively.
-These measurements cover software rasterization only. A separate
-compute-only sampling experiment on SwiftShader returned incorrect
-BC1 pixels despite feature negotiation on both hosts. Keep preference
-disabled for unverified paths. Native Mesa llvmpipe 25.0.7 returned
-the expected compute samples within 0.002.
+These measurements cover software rasterization only.
+
+### BC1 sampling checks
+
+Use a fresh `BC1Support` for each device. Set `enabled` from the feature
+on the created device and leave the checks false until your application
+has evidence for that usage. For example, after checking only sRGB fragment
+sampling you can pass the following to the selector.
+
+```blood
+let support = assets.BC1Support { enabled:bc_enabled,
+    srgb:assets.BC1Checks { fragment:srgb_fragment_passed } }
+let plan = assets.choose_color_for(index,level,support,.Fragment,true,sidecar,pin)?
+```
+
+With this evidence, `.Compute` and `.Both` still select RGBA, as does
+any linear plane. The application decides when to probe and how long to
+retain evidence. Clear it after device loss or a change to untested shader
+paths. The lower-level `choose_color` only applies the supplied booleans
+and metadata checks. Use it for controlled probes or when the application
+already applied its own device policy.
+
+Run `examples/assets/texture.sh --sample` with the fixtures above. The
+[native](../../examples/assets/texture/variants.py) and
+[Chromium](../../examples/assets/texture/variants.js) probes compare five
+`textureSampleLevel` taps against the decoded reference before the ordinary
+fragment test. Each order uses a fresh upload. Mixed passes share the same
+sampled texture within one submission. Both fragment readbacks must pass.
+All three compute checks must pass before this example opts into BC1 for
+a fourth, compute-only submission. That selected result must also pass.
+The tolerance is 0.012 per channel. Both color encodings gave these results.
+
+| Host with BC enabled | Compute only | Compute then draw | Draw then compute | Selected compute result |
+| --- | --- | --- | --- | --- |
+| Native wgpu 29, Chromium SwiftShader ICD | Fail | Fail | Pass | RGBA passed |
+| Chromium 156.0.8078.79 WebGPU, SwiftShader | Fail | Fail | Pass | RGBA passed |
+| Native wgpu 29, Mesa llvmpipe 25.0.7 | Pass | Pass | Pass | BC1 passed |
+
+RGBA passed in every order. This isolates an order-dependent discrepancy
+on the tested software devices. It does not establish a driver cause or
+make a preceding draw a reliable workaround. No physical GPU was tested.
+The graphics command API currently exposes only BC1 compression. Keep
+alpha and normal maps in their verified RGBA representation.

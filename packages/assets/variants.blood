@@ -101,3 +101,52 @@ test "opaque BC1 eligibility binds source, format, device and policy" {
     let m = read_mips(odd.view_of(),digest(odd.view_of()))?
     assert !choose_color(m,0,true,true,side.view_of(),pin)?.bc1
 }
+
+@derive(Copy,Eq)
+pub enum SamplingUse { Fragment, Compute, Both }
+
+/// Caller-owned evidence for one device. Clear on device replacement.
+/// Values default to unverified, independently for each interpretation.
+@derive(Copy)
+pub struct BC1Checks {
+    pub fragment:bool = false
+    pub compute:bool = false
+}
+
+@derive(Copy)
+pub struct BC1Support {
+    pub enabled:bool = false
+    pub linear:BC1Checks = BC1Checks {}
+    pub srgb:BC1Checks = BC1Checks {}
+}
+
+pub fn allows_bc1(device:BC1Support,srgb:bool,usage:SamplingUse) -> bool {
+    let c = if srgb { device.srgb } else { device.linear }
+    device.enabled && (usage==.Compute || c.fragment) && (usage==.Fragment || c.compute)
+}
+
+/// Checks must describe the intended shader path, including any ordering
+/// or binding restrictions. Never infer compute support from a render pass.
+pub fn choose_color_for(m:MipIndex,level:u64,device:BC1Support,usage:SamplingUse,
+    prefer:bool,json:[u8],pin:str) -> ColorUpload fails { bloodshot.Error } {
+    choose_color(m,level,allows_bc1(device,m.encoding=="srgb-straight",usage),prefer,json,pin)?
+}
+
+test "BC1 probes are device, stage and transfer-function specific" {
+    let device = BC1Support { enabled:true }
+    assert !allows_bc1(device,false,.Compute)
+    assert !allows_bc1(device,true,.Fragment)
+    device.srgb = BC1Checks { fragment:true }
+    device.linear = BC1Checks { compute:true }
+    assert allows_bc1(device,true,.Fragment)
+    assert !allows_bc1(device,true,.Compute)
+    assert !allows_bc1(device,true,.Both)
+    assert allows_bc1(device,false,.Compute)
+    assert !allows_bc1(device,false,.Fragment)
+    device.srgb = BC1Checks { fragment:true,compute:true }
+    assert allows_bc1(device,true,.Both)
+    device.enabled = false
+    assert !allows_bc1(device,true,.Both)
+    assert !allows_bc1(device,true,.Fragment)
+    assert !allows_bc1(device,false,.Compute)
+}

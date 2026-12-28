@@ -46,3 +46,14 @@ void end_colors(void) {
     live = (GfxCommands){0};
     capture_close(device);
 }
+
+void probe_taps(const gfx_Command *ops,const void *data,uint32_t bytes,
+                const char *fragment,const char *compute,int mixed,float *taps,unsigned char *pixels) {
+    GfxCommands next = {.device=device.device,.queue=device.queue,
+        .format=WGPUTextureFormat_RGBA8Unorm,.validate=validate_mips};
+    WGPUStringView code[] = {{fragment,strlen(fragment)},{compute,strlen(compute)}};
+    CHECK(gfx_issue(&next,ops,mixed?13:10,data,bytes,code,2,NULL));
+    CHECK(capture_buffer(device,gfx_buffer_source(&next,6),0,taps,80,80));
+    if (mixed) CHECK(capture_rgba8(device,gfx_color_source(&next,1),pixels,20,256));
+    gfx_commands_close(&next);
+}
