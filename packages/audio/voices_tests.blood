@@ -1,0 +1,59 @@
+namespace bloodsport.audio
+
+priv fn clip_bank() -> Vec<audio.Buffer> {
+    let clip = audio.Buffer.silent(48000, 16)
+    for i in 0..16 {
+        clip.samples[2*i] = 0.25
+        clip.samples[2*i+1] = -0.125
+    }
+    [move clip]
+}
+
+test "voice budget, cancellation, stale and foreign ownership" {
+    assert mixer(1, 0, 0, clip_bank()) is .None
+    let .Some(m) = mixer(1, 100, 1, clip_bank()) else { assert false; return }
+    let .Some(other) = mixer(2, 100, 1, clip_bank()) else { assert false; return }
+    assert m.play(0, 99, 1.0) is .None
+    assert m.play(0, std.u64.MAX, 1.0) is .None
+    assert m.play(1, 100, 1.0) is .None
+    let .Some(a) = m.play(0, 104, 1.0) else { assert false; return }
+    let .Some(b) = other.play(0, 104, 1.0) else { assert false; return }
+    assert !m.stop(b, 104) && other.live(b)
+    assert m.available() == 0 && m.play(0, 100, 1.0) is .None
+    assert m.stop(a, 103) && m.available() == 1
+    let .Some(c) = m.play(0, 100, 1.0) else { assert false; return }
+    assert !m.stop(a, 101) && !m.automate(a, 100, 0, 0.0, .Step)
+    let bus = audio.Buffer.silent(48000, 16)
+    assert !m.mix(101, mut bus) && m.frame() == 100
+    assert m.mix(100, mut bus) && !m.live(c)
+    assert m.frame() == 116 && m.available() == 1
+}
+
+test "sample precise overlap across blocks and exclusive stop" {
+    let .Some(m) = mixer(42, 100, 2, clip_bank()) else { assert false; return }
+    let .Some(a) = m.play(0, 100, 1.0) else { assert false; return }
+    let .Some(b) = m.play(0, 102, 1.0) else { assert false; return }
+    assert m.automate(a, 102, 4, 0.0, .Linear)
+    assert !m.automate(a, 103, 1, 0.5, .Linear)
+    assert m.automate(a, 106, 0, 0.5, .Step)
+    assert m.stop(a, 107) && m.stop(b, 105)
+    let first = audio.Buffer.silent(48000, 3)
+    let second = audio.Buffer.silent(48000, 5)
+    assert m.mix(100, mut first) && m.mix(103, mut second)
+    assert first.samples[0] == 0.25 && first.samples[2] == 0.25 && first.samples[4] == 0.5
+    assert second.samples[0] == 0.4375 && second.samples[2] == 0.375
+    assert second.samples[4] == 0.0625 && second.samples[6] == 0.125
+    assert second.samples[8] == 0.0 && second.samples[9] == 0.0
+    assert m.available() == 2
+}
+
+test "bounded automation queue reuses consumed slots" {
+    let .Some(m) = mixer(7, 0, 1, clip_bank()) else { assert false; return }
+    let .Some(v) = m.play(0, 0, 0.0) else { assert false; return }
+    for i in 0..MAX_CHANGES { assert m.automate(v, i, 0, 1.0, .Step) }
+    assert !m.automate(v, 8, 0, 0.0, .Step)
+    let bus = audio.Buffer.silent(48000, 8)
+    assert m.mix(0, mut bus)
+    assert m.automate(v, 8, 0, 0.0, .Step)
+    assert m.mix(8, mut bus) && bus.samples[0] == 0.25
+}

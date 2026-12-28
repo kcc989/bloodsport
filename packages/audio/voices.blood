@@ -1,0 +1,141 @@
+namespace bloodsport.audio
+
+pub const MAX_VOICES: u64 = 1024
+pub const MAX_CHANGES: u64 = 8
+
+@derive(Copy)
+pub struct Voice {
+    priv owner: u64
+    priv index: u64
+    priv generation: u64
+}
+
+@derive(Copy)
+priv struct Change {
+    start: u64 = 0
+    end: u64 = 0
+    target: f32 = 0.0
+    curve: AutoCurve = .Linear
+}
+
+@derive(Copy)
+priv struct Slot {
+    generation: u64 = 0
+    clip: u64 = 0
+    start: u64 = 0
+    end: u64 = 0
+    gain: f32 = 0.0
+    first: u64 = 0
+    count: u64 = 0
+    events: [Change; 8] = [Change {}; 8]
+}
+
+/// All times are absolute sample frames. The caller assigns a distinct owner
+/// ID to each pool and controls every advance by passing a destination block.
+pub struct Mixer {
+    priv owner: u64
+    priv cursor: u64
+    priv rate: u32
+    priv clips: Vec<audio.Buffer>
+    priv slots: Vec<Slot>
+}
+
+pub fn mixer(owner: u64, first_frame: u64, budget: u64, move clips: Vec<audio.Buffer>) -> Option<Mixer> {
+    if owner == 0 || budget == 0 || budget > MAX_VOICES || clips.len() == 0 { return .None }
+    let rate = clips[0].sample_rate
+    if rate == 0 || rate > 768000 { return .None }
+    for clip in clips {
+        if clip.sample_rate != rate || clip.frames() == 0 || clip.samples.len()%2 != 0 { return .None }
+        for sample in clip.samples {
+            if !(sample.abs() <= 1.0) { return .None }
+        }
+    }
+    .Some(Mixer { owner, cursor: first_frame, rate, clips: move clips, slots: Vec.filled(budget, Slot {}) })
+}
+
+pub fn Mixer.frame(m: Mixer) -> u64 { m.cursor }
+
+pub fn Mixer.available(m: Mixer) -> u64 {
+    let free: u64 = 0
+    for s in m.slots {
+        if s.end <= m.cursor && s.generation < std.u64.MAX { free += 1 }
+    }
+    free
+}
+
+pub fn Mixer.live(m: Mixer, v: Voice) -> bool {
+    v.owner == m.owner && v.index < m.slots.len() &&
+        m.slots[v.index].generation == v.generation && m.slots[v.index].end > m.cursor
+}
+
+/// Reserve immediately. Full pools reject new work without stealing a voice.
+pub fn Mixer.play(mut m: Mixer, clip: u64, at: u64, gain: f32) -> Option<Voice> {
+    if clip >= m.clips.len() || at < m.cursor || !(gain >= 0.0 && gain <= 16.0) { return .None }
+    let frames = m.clips[clip].frames()
+    if frames > std.u64.MAX - at { return .None }
+    for i in 0..m.slots.len() {
+        if m.slots[i].end <= m.cursor && m.slots[i].generation < std.u64.MAX {
+            let generation = m.slots[i].generation + 1
+            m.slots[i] = Slot { generation, clip, start: at, end: at + frames, gain }
+            return .Some(Voice { owner: m.owner, index: i, generation })
+        }
+    }
+    .None
+}
+
+/// Stop is exclusive. Cancelling before the scheduled start frees the slot immediately.
+pub fn Mixer.stop(mut m: Mixer, v: Voice, at: u64) -> bool {
+    if !m.live(v) || at < m.cursor || at > m.slots[v.index].end { return false }
+    m.slots[v.index].end = if at <= m.slots[v.index].start { m.cursor } else { at }
+    true
+}
+
+/// Queue ordered, non-overlapping linear-amplitude changes. Zero duration is a step.
+pub fn Mixer.automate(mut m: Mixer, v: Voice, at: u64, duration: u64, target: f32, curve: AutoCurve) -> bool {
+    if !m.live(v) || at < m.cursor || !(target >= 0.0 && target <= 16.0) { return false }
+    let slot = m.slots[v.index]
+    if at < slot.start || at >= slot.end || duration > slot.end - at || slot.count == MAX_CHANGES { return false }
+    let next = (slot.first + slot.count) % MAX_CHANGES
+    if slot.count > 0 && at < slot.events[(next + MAX_CHANGES - 1) % MAX_CHANGES].end { return false }
+    let end = if curve == .Step { at } else { at + duration }
+    m.slots[v.index].events[next] = Change { start: at, end, target, curve }
+    m.slots[v.index].count += 1
+    true
+}
+
+priv fn amplitude(mut s: Slot, frame: u64) -> f32 {
+    while s.count > 0 {
+        let event = s.events[s.first]
+        if frame < event.start { break }
+        if frame < event.end {
+            let phase = (frame - event.start).to_f32() / (event.end - event.start).to_f32()
+            return auto_shape(event.curve, s.gain, event.target, phase)
+        }
+        s.gain = event.target
+        s.first = (s.first + 1) % MAX_CHANGES
+        s.count -= 1
+    }
+    s.gain
+}
+
+/// Accumulate into an existing bus. Reject clock discontinuities before writing.
+pub fn Mixer.mix(mut m: Mixer, at: u64, mut bus: audio.Buffer) -> bool {
+    if at != m.cursor || bus.sample_rate != m.rate || bus.samples.len()%2 != 0 { return false }
+    if bus.frames() > std.u64.MAX - at { return false }
+    let end = at + bus.frames()
+    for i in 0..m.slots.len() {
+        let first = std.num.max(m.slots[i].start, at)
+        let last = std.num.min(m.slots[i].end, end)
+        if first >= last { continue }
+        let clip = m.slots[i].clip
+        for frame in first..last {
+            let gain = amplitude(mut m.slots[i], frame)
+            let src = (frame - m.slots[i].start) * 2
+            let dst = (frame - at) * 2
+            bus.samples[dst] += m.clips[clip].samples[src] * gain
+            bus.samples[dst+1] += m.clips[clip].samples[src+1] * gain
+        }
+    }
+    m.cursor = end
+    true
+}

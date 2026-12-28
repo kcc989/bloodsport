@@ -4,7 +4,37 @@ function check(ok, label) {
   if (!ok) throw new Error(label);
 }
 
+async function voices() {
+  const { instance } = await WebAssembly.instantiateStreaming(fetch("./voices.wasm"));
+  const api = instance.exports;
+  api.__wasm_call_ctors?.();
+  const ptr = api.blood_alloc(64, 16) >>> 0;
+  check(ptr, "voice buffer");
+  const ctx = new OfflineAudioContext(2, 128, 48000);
+  const stream = await openStream(ctx, 8);
+  try {
+    const begin = performance.now();
+    for (let i = 0; i < 1000; ++i)
+      check(api.bs_voice_overlap(ptr, 16), "overlap");
+    const meanUs = performance.now() - begin;
+    check(stream.push(new Float32Array(api.memory.buffer, ptr, 16)), "voice submission");
+    check(stream.start(0) && await stream.sync(), "voice start");
+    const output = await ctx.startRendering();
+    const expected = [0.25, 0.25, 0.5, 0.4375, 0.375, 0.0625, 0.125, 0];
+    for (let i = 0; i < 128; ++i) {
+      const value = expected[i] ?? 0;
+      check(output.getChannelData(0)[i] === value && output.getChannelData(1)[i] === -0.5 * value,
+            "voice output frame " + i);
+    }
+    return meanUs;
+  } finally {
+    stream.close();
+    api.blood_free(ptr, 64);
+  }
+}
+
 export async function testStream() {
+  const overlapMeanUs = await voices();
   const missing = new DOMException("Unavailable output", "NotFoundError");
   const unavailable = { setSinkId: async () => { throw missing; } };
   let failed = false;
@@ -63,7 +93,7 @@ export async function testStream() {
     check(count === changes.length, "unsubscribe");
     await live.close();
     check(await selectDevice(live, "") === "closed", "closed selection");
-    return { elapsed, first, selection };
+    return { elapsed, first, selection, overlapMeanUs };
   } finally {
     if (live.state !== "closed") await live.close();
   }

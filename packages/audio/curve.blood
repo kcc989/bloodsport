@@ -1,0 +1,31 @@
+/// Blood v0.0.25 pkg/audio/dsp/automation.blood, MIT. See extract-curve.sh.
+namespace bloodsport.audio
+@derive(Eq, Show, Copy)
+pub enum AutoCurve {
+    Linear
+    /// Geometric (log-domain) ramp: equal time per octave, for cutoffs and times.
+    Exp
+    /// `u^2`: slow start, fast finish (risers into a downbeat).
+    EaseIn
+    /// `1 - (1 - u)^2`: fast start, settles (filter snaps that relax).
+    EaseOut
+    /// Jumps to `to` at the ramp start (a hard parameter lock).
+    Step
+}
+priv fn auto_shape(curve: AutoCurve, from: f32, to: f32, u: f32) -> f32 {
+    let x = audio.clamp_f32(u, 0.0, 1.0)
+    match curve {
+        AutoCurve.Linear => from + (to - from) * x
+        AutoCurve.EaseIn => from + (to - from) * x * x
+        AutoCurve.EaseOut => from + (to - from) * (1.0 - (1.0 - x) * (1.0 - x))
+        AutoCurve.Step => to
+        AutoCurve.Exp => {
+            if from > 1.0e-6 && to > 1.0e-6 {
+                let lf = std.f32.log2(from)
+                audio.fast_exp2(lf + (std.f32.log2(to) - lf) * x)
+            } else {
+                from + (to - from) * x
+            }
+        }
+    }
+}

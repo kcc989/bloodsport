@@ -2,6 +2,7 @@ Package {
     name: "audio_demo"
     caps: [.Fs, .Stdio]
     entry: "audio_demo.main"
+    ffi: Ffi { symbols: ["bs_voice_overlap"] }
     deps: [
         Dep { name: "audio", caps: [.Fs] }
         Dep { name: "bloodsport.audio", caps: [.Fs] }
