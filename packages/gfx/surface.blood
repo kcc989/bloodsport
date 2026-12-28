@@ -14,6 +14,8 @@ pub struct SurfaceMaterial {
     pub metallic_roughness_map:bool = true
     pub emissive_map:bool = true
     pub emission:[f32;3] = [0.0;3]
+    /// Ambient only, sampled from linear R of the metallic-roughness texture.
+    pub occlusion_strength:f32 = 0.0
 }
 
 @derive(Copy)
@@ -53,7 +55,8 @@ priv fn valid_rgb(v:[f32;3]) -> bool {
 pub fn valid_surface(m:SurfaceMaterial) -> bool {
     valid_rgb(m.tint) && valid_rgb(m.emission) && m.metallic>=0.0 && m.metallic<=1.0 &&
         m.roughness>=0.0 && m.roughness<=1.0 && m.normal_scale>=0.0 && m.normal_scale<=8.0 &&
-        m.normal_repeat>0.0 && m.normal_repeat<=4096.0 && m.bands!=1 && m.bands<=8
+        m.normal_repeat>0.0 && m.normal_repeat<=4096.0 && m.bands!=1 && m.bands<=8 &&
+        m.occlusion_strength>=0.0 && m.occlusion_strength<=1.0
 }
 
 /// Validate a complete, contiguous partition of the caster index stream.
@@ -85,7 +88,8 @@ pub fn material_frame(mut out:[MaterialFrame],view:LitView,light:SunLight,
         let m=parts[i].material
         end+=parts[i].indices
         // Keep the original low nibble for bands. Zero flags retain all maps.
-        let style=m.bands
+        // Bits 8..15 store UNORM8 ambient occlusion strength. Bit 7 stays reserved.
+        let style=m.bands+256*(m.occlusion_strength*255.0+0.5).to_u32()
         if !m.base_map { style+=16 }
         if !m.metallic_roughness_map { style+=32 }
         if !m.emissive_map { style+=64 }
@@ -99,6 +103,9 @@ pub fn material_frame(mut out:[MaterialFrame],view:LitView,light:SunLight,
 test "surface material ranges and host ABI" {
     assert std.mem.size_of<MaterialFrame>()==544
     assert valid_surface(SurfaceMaterial {})
+    assert !valid_surface(SurfaceMaterial {occlusion_strength:std.f32.NAN})
+    assert !valid_surface(SurfaceMaterial {occlusion_strength:-0.01})
+    assert !valid_surface(SurfaceMaterial {occlusion_strength:1.01})
     assert !valid_surface(SurfaceMaterial {bands:1})
     assert !valid_surface(SurfaceMaterial {metallic:std.f32.NAN})
     assert !valid_surface(SurfaceMaterial {roughness:1.01})
@@ -116,6 +123,10 @@ test "material partition rejection preserves the previous packet" {
         metallic_roughness_map:false,emissive_map:false}}
     assert material_frame(mut out,view,light,6,[part,other])==256
     assert out[0].rows[0][7]==0.0 && out[0].rows[1][7]==116.0
+    part.material.occlusion_strength=0.5
+    other.material.occlusion_strength=1.0
+    assert material_frame(mut out,view,light,6,[part,other])==256
+    assert out[0].rows[0][7]==32768.0 && out[0].rows[1][7]==65396.0
     assert material_frame(mut out,view,light,6,[part])==0
     assert material_frame(mut out,view,light,3,[part,part])==0
     assert material_frame(mut out,view,light,4,[MaterialRange {indices:4,material:SurfaceMaterial {}}])==0

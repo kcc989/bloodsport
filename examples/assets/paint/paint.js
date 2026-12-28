@@ -46,8 +46,7 @@ async function run() {
         const json=put(await bytes(i+".json")),bin=put(await bytes(i+".bin"));
         const rows=alloc(48*n),frames=alloc(64*n),packet=alloc(544);
         const plan=allow=>app.paint_plan(...json,...bin,Math.min(i+1,2),allow,rows,12*n,frames,16*n,packet,1);
-        if(plan(0)) throw Error("Occlusion omitted without opt-in");
-        const size=plan(1);
+        const size=plan(0);
         const expected=await bytes(i+".frame");
         const memory=app.memory.buffer;
         const constants=new Uint8Array(memory,packet,size);

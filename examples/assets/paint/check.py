@@ -60,15 +60,16 @@ def split():
     second = deepcopy(scene["materials"][0])
     scene["materials"].append(second)
     second["pbrMetallicRoughness"].update(baseColorFactor=[.5,.7,1,1],metallicFactor=.35,roughnessFactor=.72)
+    second["occlusionTexture"]["strength"] = .5
     second.update(emissiveTexture={"index":0},emissiveFactor=[.3,.04,.1])
     second["normalTexture"].update(scale=.55,extensions={"KHR_texture_transform":{"scale":[2,2]}})
     scene["extensionsUsed"] = ["KHR_texture_transform"]
     return scene,data
 
 
-def cook(scene,data,allow):
+def cook(scene,data,omit):
     source = json.dumps(scene).encode()
-    return plan(source,len(source),data,len(data),len(scene["meshes"][0]["primitives"]),allow,
+    return plan(source,len(source),data,len(data),len(scene["meshes"][0]["primitives"]),omit,
                 bind.ctypes.data,bind.size,frames.ctypes.data,frames.size,packet.ctypes.data,1)
 
 
@@ -79,8 +80,7 @@ def render(n):
 
 
 def check(i,scene,data):
-    assert not cook(scene,data,0)
-    n = cook(scene,data,1)
+    n = cook(scene,data,0)
     assert n==208+min(i,1)*48,n
     (web/f"{i}.json").write_text(json.dumps(scene))
     (web/f"{i}.bin").write_bytes(data)
@@ -97,10 +97,36 @@ scene,data = split()
 changed = check(1,scene,data)
 assert np.count_nonzero(original!=changed)>10000
 
-# None of the public lit inputs should read the omitted red channel.
-maps[2][:,:,0] ^= 255
-assert np.array_equal(render(256),changed)
-maps[2][:,:,0] ^= 255
+# Linear packed red affects ambient only, independently of MR modulation.
+words = packet.view(np.float32)
+assert int(words[47])>>8==255 and int(words[59])>>8==128
+enabled = packet.copy()
+def invert_red():
+    maps[2][:,:,0] ^= 255
+    result = render(256)
+    maps[2][:,:,0] ^= 255
+    return result
+
+assert np.count_nonzero(invert_red()!=changed)>10000
+words[[47,59]] += 32
+assert np.count_nonzero(invert_red()!=render(256))>10000
+packet[:] = enabled
+words[36:39] = 0
+assert np.array_equal(invert_red(),render(256))
+assert cook(scene,data,1)==256
+neutral = render(256)
+assert np.array_equal(invert_red(),neutral)
+assert np.all(changed<=neutral)
+print("Native AO changed channels / peak",np.count_nonzero(neutral!=changed),(neutral-changed).max())
+for absent in (False,True):
+    disabled = deepcopy(scene)
+    for m in disabled["materials"]:
+        if absent:
+            del m["occlusionTexture"]
+        else:
+            m["occlusionTexture"]["strength"] = 0
+    assert cook(disabled,data,0)==256 and np.array_equal(render(256),neutral)
+
 def gain(value):
     variant = deepcopy(scene)
     variant["extensionsUsed"].append("KHR_materials_emissive_strength")

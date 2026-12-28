@@ -553,7 +553,7 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
       memcpy(row,src+160+48*i,sizeof row);
       for (unsigned j=0;j<12;j++) if (!isfinite(row[j]) || row[j]<0 ||
           (j!=11 && row[j]>65504)) return false;
-      if (row[3]>1 || row[4]>1 || row[5]>8 || !row[6] || row[6]>4096 || row[7]>=128 ||
+      if (row[3]>1 || row[4]>1 || row[5]>8 || !row[6] || row[6]>4096 || ((uint32_t)row[7]&128) ||
           ((uint32_t)row[7]&15)>8 || ((uint32_t)row[7]&15)==1 || row[7]!=(uint32_t)row[7] || row[11]<=start || row[11]>p->count ||
           row[11]!=(uint32_t)row[11] || (uint32_t)row[11]%3) return false;
       pending.ends[i]=start=(uint32_t)row[11];
