@@ -26,7 +26,7 @@ all copies. Identifiers are never reused within the instance. At exhaustion,
 creation fails. Invalid handles return None, false or Pair.Invalid.
 
 Distances use meters, time uses seconds. Choose gravity and up axis.
-A body owns one ball or box collider with Rapier default material and density.
+A body owns one collider with an explicit shape and material.
 Use radii and half extents in [0.001, 10000]. Coordinates, gravity, velocities
 and ray inputs must have magnitude at most 1e6 per component. Use 1–256
 substeps, each lasting 1e-6 to 1 second. Kinematics are velocity driven.
@@ -37,6 +37,29 @@ overlap without response. Rays normalize direction, include sensors, apply
 the supplied membership filter and return the closest solid hit, including
 distance zero from inside. A miss or invalid ray returns None. The first ray
 after mutation or stepping rebuilds the query index.
+
+## Geometry and material
+
+- Use Ball, Box or CapsuleY (radius plus half the vertical segment). Convex
+  accepts 4–4096 local points and builds a solid hull with Parry. Compound
+  accepts up to 1024 translated local balls and boxes. Overlapping parts
+  contribute independently to mass.
+- Mesh and Heightfield are fixed terrain. Use zero-based vertex indices for
+  nondegenerate triangles. Heights are row-major with at least two rows
+  along Z and two columns along X. Scale sets total X/Z spans centered on
+  the body and multiplies Y samples. Mesh vertices, triangles and height
+  samples are limited to 1,048,576 each. Construction copies input through
+  a scalar staging buffer. A failed upload retains at most one partial
+  buffer until the next add or close. No Blood memory is borrowed afterward.
+- Set Material friction in [0,100] and restitution in [0,1]. Defaults
+  are 0.5 and 0 respectively. Choose Density in kg/m³ (default 1) or
+  Kilograms for explicit mass in [1e-6,1e6]. Read the resulting mass with
+  `w.mass(body)`. See [the cross-target fixture](../../examples/physics/geometry.blood).
+- `filtered_ray`, `filtered_overlap_ball` and `filtered_sweep_ball` take a
+  Filter with query membership and mask, sensor inclusion and an optional
+  excluded body. Both directions of the membership test must pass. A stale
+  exclusion invalidates the query. Rays return world-space normals. For
+  rays starting inside, use the zero distance and ignore the normal.
 
 ## Interactions and result ordering
 
@@ -106,5 +129,4 @@ the web build with Python Playwright installed. Omit CHROMIUM for
 Playwright-managed Chromium. These checks do not compare binary trajectories
 between platforms. Native package tests also cover sensor, teardown and CCD.
 
-Still missing are custom materials and mass, complex geometry, ray normals,
-batched queries and snapshots.
+Batched queries and snapshots remain open.

@@ -1,6 +1,7 @@
 //! Scalar C ABI shared by native Blood and a second WebAssembly instance.
 use rapier3d::prelude::*;
 mod capsule;
+mod geometry;
 mod interaction;
 use interaction::{Events, Sweep, Transition};
 use std::{
@@ -12,6 +13,7 @@ use std::{
 #[derive(Default)]
 struct World {
     gravity: Vector<Real>,
+    geometry: geometry::Geometry,
     pipeline: PhysicsPipeline,
     islands: IslandManager,
     broad: BroadPhaseMultiSap,
@@ -27,6 +29,7 @@ struct World {
     multibody: MultibodyJointSet,
     ccd: CCDSolver,
     query: QueryPipeline,
+    normal: Vector<Real>,
     dirty: bool,
     ids: BTreeMap<u32, (RigidBodyHandle, ColliderHandle)>,
 }
@@ -87,8 +90,40 @@ pub extern "C" fn bsp_add(
     membership: u32,
     mask: u32,
 ) -> u32 {
+    bsp_insert(
+        w, kind, shape, x, y, z, a, b, c, sensor, ccd, membership, mask, 0, 0, 0.5, 0., 1., 0,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_insert(
+    w: u32,
+    kind: u32,
+    shape: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    a: f32,
+    b: f32,
+    c: f32,
+    sensor: u32,
+    ccd: u32,
+    membership: u32,
+    mask: u32,
+    rows: u32,
+    cols: u32,
+    friction: f32,
+    restitution: f32,
+    amount: f32,
+    fixed_mass: u32,
+) -> u32 {
     with(w, |s| {
-        if !bounded(&[x, y, z, a, b, c]) || !(0.001..=10000.).contains(&a) {
+        let data = std::mem::take(&mut s.geometry);
+        if !bounded(&[x, y, z, a, b, c])
+            || !(0.0..=100.).contains(&friction)
+            || !(0.0..=1.).contains(&restitution)
+            || !(1e-6..=1e6).contains(&amount)
+        {
             return None;
         }
         let builder = match kind {
@@ -97,12 +132,14 @@ pub extern "C" fn bsp_add(
             2 => RigidBodyBuilder::kinematic_velocity_based(),
             _ => return None,
         };
-        let collider = match shape {
-            0 => ColliderBuilder::ball(a),
-            1 if (0.001..=10000.).contains(&b) && (0.001..=10000.).contains(&c) => {
-                ColliderBuilder::cuboid(a, b, c)
-            }
-            _ => return None,
+        let collider = data
+            .build(shape, kind, a, b, c, rows, cols)?
+            .friction(friction)
+            .restitution(restitution);
+        let collider = if fixed_mass == 0 {
+            collider.density(amount)
+        } else {
+            collider.mass(amount)
         };
         let key = id()?;
         let h = s.bodies.insert(
@@ -236,6 +273,8 @@ pub extern "C" fn bsp_component(w: u32, key: u32, axis: u32) -> f32 {
             0..=2 => body.translation()[axis as usize],
             3..=5 => body.linvel()[(axis - 3) as usize],
             6..=9 => body.rotation().coords[(axis - 6) as usize],
+            10 => body.mass(),
+            11..=13 => body.angvel()[(axis - 11) as usize],
             _ => f32::NAN,
         }
     })
@@ -253,6 +292,29 @@ pub extern "C" fn bsp_ray(
     max: f32,
     mask: u32,
 ) -> u64 {
+    bsp_filtered_ray(w, x, y, z, dx, dy, dz, max, mask, u32::MAX, 1, 0)
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_normal(w: u32, i: u32) -> f32 {
+    with(w, |s| s.normal.as_slice().get(i as usize).copied())
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_filtered_ray(
+    w: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    dx: f32,
+    dy: f32,
+    dz: f32,
+    max: f32,
+    mask: u32,
+    membership: u32,
+    sensors: u32,
+    exclude: u32,
+) -> u64 {
     with(w, |s| {
         if !bounded(&[x, y, z, dx, dy, dz, max]) || max < 0. {
             return None;
@@ -262,13 +324,21 @@ pub extern "C" fn bsp_ray(
             s.query.update(&s.shapes);
             s.dirty = false;
         }
-        let filter = QueryFilter::default().groups(InteractionGroups::new(
-            Group::ALL,
+        let mut filter = QueryFilter::default().groups(InteractionGroups::new(
+            Group::from_bits_retain(membership),
             Group::from_bits_retain(mask),
         ));
-        let (h, t) = s
+        if sensors == 0 {
+            filter = filter.exclude_sensors();
+        }
+        if exclude != 0 {
+            filter = filter.exclude_rigid_body(s.ids.get(&exclude)?.0);
+        }
+        let (h, hit) = s
             .query
-            .cast_ray(&s.bodies, &s.shapes, &ray, max, true, filter)?;
+            .cast_ray_and_get_normal(&s.bodies, &s.shapes, &ray, max, true, filter)?;
+        s.normal = hit.normal;
+        let t = hit.time_of_impact;
         Some(((s.shapes[h].user_data as u64) << 32) | u64::from(t.to_bits()))
     })
 }

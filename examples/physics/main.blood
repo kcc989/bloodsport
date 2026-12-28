@@ -1,6 +1,7 @@
 namespace drop_demo
 
 priv fn simulate(w: physics.World) -> f32 needs { physics.Solver } fails { std.NotFound } {
+    if !geometry(w)? { return -1.0 }
     let floor = w.add(physics.Description {
         motion: .Fixed
         shape: .Box { half: physics.Vector { x: 10.0, y: 0.5, z: 10.0 } }

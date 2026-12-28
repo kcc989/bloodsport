@@ -1,0 +1,114 @@
+//! Per-world staging for geometry copied through the scalar WASM/native ABI.
+use super::{bounded, with};
+use rapier3d::{na::DMatrix, parry::transformation::try_convex_hull, prelude::*};
+
+#[derive(Default)]
+pub(super) struct Geometry {
+    points: Vec<Point<Real>>,
+    triangles: Vec<[u32; 3]>,
+    heights: Vec<Real>,
+    parts: Vec<(Isometry<Real>, SharedShape)>,
+}
+
+const MAX: usize = 1 << 20;
+fn length(v: f32) -> bool {
+    (0.001..=10000.).contains(&v)
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_geometry(
+    w: u32,
+    op: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    a: f32,
+    b: f32,
+    c: f32,
+) -> u32 {
+    with(w, |s| {
+        let g = &mut s.geometry;
+        if !bounded(&[x, y, z, a, b, c]) {
+            return None;
+        }
+        match op {
+            0 => *g = Geometry::default(),
+            1 if g.points.len() < MAX => g.points.push(point![x, y, z]),
+            2 if g.heights.len() < MAX => g.heights.push(x),
+            3..=4 if g.parts.len() < 1024 && length(a) => {
+                let shape = match op {
+                    3 => SharedShape::ball(a),
+                    4 if length(b) && length(c) => SharedShape::cuboid(a, b, c),
+                    _ => return None,
+                };
+                g.parts.push((Isometry::translation(x, y, z), shape))
+            }
+            _ => return None,
+        }
+        Some(1)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_triangle(w: u32, a: u32, b: u32, c: u32) -> u32 {
+    with(w, |s| {
+        let g = &mut s.geometry;
+        if g.triangles.len() >= MAX {
+            return None;
+        }
+        let p = g.points.get(a as usize)?;
+        let u = g.points.get(b as usize)? - p;
+        let v = g.points.get(c as usize)? - p;
+        if u.cross(&v).norm_squared() < 1e-16 {
+            return None;
+        }
+        g.triangles.push([a, b, c]);
+        Some(1)
+    })
+}
+
+impl Geometry {
+    pub(super) fn build(
+        self,
+        shape: u32,
+        kind: u32,
+        a: f32,
+        b: f32,
+        c: f32,
+        rows: u32,
+        cols: u32,
+    ) -> Option<ColliderBuilder> {
+        match shape {
+            0 if length(a) => Some(ColliderBuilder::ball(a)),
+            1 if length(a) && length(b) && length(c) => Some(ColliderBuilder::cuboid(a, b, c)),
+            2 if length(a) && length(b) => Some(ColliderBuilder::capsule_y(b, a)),
+            3 if (4..=4096).contains(&self.points.len()) => {
+                let (vertices, triangles) = try_convex_hull(&self.points).ok()?;
+                if vertices.len() < 4 || triangles.len() < 4 {
+                    return None;
+                }
+                let hull = SharedShape::convex_mesh(vertices, &triangles)?;
+                if hull.mass_properties(1.).mass() <= 1e-9 {
+                    return None;
+                }
+                Some(ColliderBuilder::new(hull))
+            }
+            4 if kind == 0 && !self.triangles.is_empty() => {
+                Some(ColliderBuilder::trimesh(self.points, self.triangles))
+            }
+            5 if kind == 0
+                && rows >= 2
+                && cols >= 2
+                && length(a)
+                && length(b)
+                && length(c)
+                && rows.checked_mul(cols)? as usize == self.heights.len() =>
+            {
+                let matrix = DMatrix::from_row_slice(rows as usize, cols as usize, &self.heights);
+                Some(ColliderBuilder::heightfield(matrix, vector![a, b, c]))
+            }
+            6 if !self.parts.is_empty() => Some(ColliderBuilder::compound(self.parts)),
+            _ => None,
+        }
+    }
+}

@@ -1,0 +1,47 @@
+namespace drop_demo
+
+priv fn geometry(w: physics.World) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let floor = w.add(physics.Description {
+        motion: .Fixed
+        shape: .Heightfield { rows: 2, columns: 3, heights: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], scale: physics.Vector { x: 8.0, y: 1.0, z: 8.0 } }
+    }).get()?
+    let cap = w.add(physics.Description {
+        motion: .Dynamic
+        shape: .CapsuleY { radius: 0.25, half_segment: 0.5 }
+        position: physics.Vector { y: 2.0 }
+        material: physics.Material { friction: 0.25, restitution: 0.1, mass: .Kilograms { value: 2.0 } }
+    }).get()?
+    if std.f32.abs(w.mass(cap).get()? - 2.0) > 0.001 { return false }
+    let sensor = w.add(physics.Description {
+        motion: .Fixed, sensor: true, position: physics.Vector { y: 4.0 }
+        shape: .Compound { parts: [
+            .Ball { center: physics.Vector {}, radius: 0.25 },
+            .Box { center: physics.Vector { x: 1.0 }, half: physics.Vector { x: 0.2, y: 0.2, z: 0.2 } }
+        ] }
+    }).get()?
+    let mesh = w.add(physics.Description {
+        motion: .Fixed, position: physics.Vector { x: 6.0 }
+        shape: .Mesh {
+            vertices: [physics.Vector { x: -1.0, z: -1.0 }, physics.Vector { z: 1.0 }, physics.Vector { x: 1.0, z: -1.0 }]
+            triangles: [physics.Triangle { a: 0, b: 1, c: 2 }]
+        }
+    }).get()?
+    let hull = w.add(physics.Description {
+        motion: .Dynamic, position: physics.Vector { x: 2.0, y: 2.0 }
+        shape: .Convex { points: [physics.Vector {}, physics.Vector { x: 1.0 }, physics.Vector { y: 1.0 }, physics.Vector { z: 1.0 }] }
+        material: physics.Material { mass: .Density { value: 6.0 } }
+    }).get()?
+    if std.f32.abs(w.mass(hull).get()? - 1.0) > 0.001 { return false }
+    let top = physics.Vector { y: 6.0 }
+    let down = physics.Vector { y: -8.0 }
+    let filter = physics.Filter { sensors: false, exclude: .Some(cap) }
+    if w.ray(top, down, 8.0, 1).get()?.body != sensor { return false }
+    let hit = w.filtered_ray(top, down, 8.0, filter).get()?
+    if hit.body != floor || hit.normal.y < 0.99 { return false }
+    if w.ray(physics.Vector { x: 6.0, y: 3.0 }, down, 8.0, 1).get()?.body != mesh { return false }
+    let hits = w.filtered_sweep_ball(top, 0.1, down, filter).get()?
+    if hits.len() != 1 || hits[0].body != floor { return false }
+    if !w.step(2.0, 120) || w.pair(cap, floor) != .Contact { return false }
+    if std.f32.abs(w.position(cap).get()?.y - 0.75) > 0.02 { return false }
+    w.remove(cap) && w.remove(hull) && w.remove(sensor) && w.remove(mesh) && w.remove(floor)
+}

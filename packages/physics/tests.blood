@@ -224,3 +224,45 @@ test "capsule step height is opt-in and mask excludes obstacles" {
         assert w.close()
     }
 }
+
+test "invalid geometry and material fail without creating colliders" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        assert w.add(Description { motion: .Fixed, shape: .Mesh {
+            vertices: [Vector {}, Vector { x: 1.0 }, Vector { z: 1.0 }]
+            triangles: [Triangle { a: 0, b: 1, c: 3 }]
+        } }) == .None
+        assert w.add(Description { motion: .Dynamic, shape: .Convex {
+            points: [Vector {}, Vector {}, Vector {}, Vector {}]
+        } }) == .None
+        assert w.add(Description { motion: .Fixed, shape: .Heightfield {
+            rows: 2, columns: 2, heights: [0.0], scale: Vector { x: 2.0, y: 1.0, z: 2.0 }
+        } }) == .None
+        assert w.add(Description { motion: .Dynamic, shape: .Ball { radius: 1.0 },
+            material: Material { mass: .Kilograms { value: 0.0 } } }) == .None
+        let empty = w.overlap_ball(Vector {}, 2.0, 1).get()?
+        assert empty.len() == 0
+        assert w.close()
+    }
+}
+
+test "elastic rebound and bidirectional query filters" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let floor = w.add(Description {
+            motion: .Fixed, shape: .Box { half: Vector { x: 2.0, y: 0.5, z: 2.0 } }
+            position: Vector { y: -0.5 }, membership: 2, mask: 4
+            material: Material { restitution: 1.0, friction: 0.0 }
+        }).get()?
+        let ball = w.add(Description {
+            motion: .Dynamic, shape: .Ball { radius: 0.5 }, position: Vector { y: 1.0 }, membership: 4, mask: 2
+            material: Material { restitution: 1.0, friction: 0.0 }
+        }).get()?
+        let miss = w.filtered_overlap_ball(Vector {}, 2.0, Filter { membership: 1, mask: 2 }).get()?
+        let hit = w.filtered_overlap_ball(Vector {}, 2.0, Filter { membership: 4, mask: 2 }).get()?
+        assert miss.len() == 0 && hit.len() == 1 && hit[0] == floor
+        assert w.set_velocity(ball, Vector { y: -3.0 }) && w.step(0.3, 30)
+        assert w.velocity(ball).get()?.y > 2.8
+        assert w.close()
+    }
+}

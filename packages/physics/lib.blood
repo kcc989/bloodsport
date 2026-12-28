@@ -3,18 +3,21 @@ namespace physics
 pub extern service Solver {
     fn create(x: f32, y: f32, z: f32) -> u32 = "bsp_world"
     fn close(w: u32) -> u32 = "bsp_close"
-    fn add(w: u32, kind: u32, shape: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32, sensor: u32, ccd: u32, membership: u32, mask: u32) -> u32 = "bsp_add"
+    fn insert(w: u32, kind: u32, shape: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32, sensor: u32, ccd: u32, membership: u32, mask: u32, rows: u32, cols: u32, friction: f32, restitution: f32, amount: f32, fixed_mass: u32) -> u32 = "bsp_insert"
+    fn geometry(w: u32, op: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32) -> u32 = "bsp_geometry"
+    fn triangle(w: u32, a: u32, b: u32, c: u32) -> u32 = "bsp_triangle"
     fn remove(w: u32, key: u32) -> u32 = "bsp_remove"
     fn step(w: u32, seconds: f32, count: u32) -> u32 = "bsp_step"
     fn pair(w: u32, a: u32, b: u32) -> u32 = "bsp_pair"
     fn velocity(w: u32, key: u32, x: f32, y: f32, z: f32) -> u32 = "bsp_velocity"
     fn component(w: u32, key: u32, axis: u32) -> f32 = "bsp_component"
-    fn ray(w: u32, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, limit: f32, mask: u32) -> u64 = "bsp_ray"
+    fn ray(w: u32, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, limit: f32, mask: u32, membership: u32, sensors: u32, exclude: u32) -> u64 = "bsp_filtered_ray"
+    fn normal(w: u32, axis: u32) -> f32 = "bsp_normal"
     fn event(w: u32, index: u32, field: u32) -> u32 = "bsp_event"
     fn push(w: u32, key: u32, mode: u32, x: f32, y: f32, z: f32) -> u32 = "bsp_push"
     fn joint(w: u32, a: u32, b: u32, kind: u32, ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32) -> u32 = "bsp_joint"
     fn detach(w: u32, key: u32) -> u32 = "bsp_detach"
-    fn sphere(w: u32, x: f32, y: f32, z: f32, radius: f32, dx: f32, dy: f32, dz: f32, mask: u32, overlap: u32) -> i32 = "bsp_sphere"
+    fn sphere(w: u32, x: f32, y: f32, z: f32, radius: f32, dx: f32, dy: f32, dz: f32, mask: u32, overlap: u32, membership: u32, sensors: u32, exclude: u32) -> i32 = "bsp_filtered_sphere"
     fn hit(w: u32, index: u32, field: u32) -> u32 = "bsp_hit"
     fn capsule(w: u32, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, seconds: f32, radius: f32, half: f32, ux: f32, uy: f32, uz: f32, offset: f32, step: f32, width: f32, snap: f32, climb: f32, slide: f32, mask: u32) -> u32 = "bsp_move_capsule"
     fn motion(w: u32, index: u32, field: u32) -> u32 = "bsp_motion"
@@ -30,19 +33,48 @@ pub struct Vector {
     pub z: f32 = 0.0
 }
 pub enum Motion { Fixed, Dynamic, Kinematic }
-pub enum Shape { Ball { radius: f32 }, Box { half: Vector } }
+pub enum Mass { Density { value: f32 }, Kilograms { value: f32 } }
+pub struct Material {
+    pub friction: f32 = 0.5
+    pub restitution: f32 = 0.0
+    pub mass: Mass = .Density { value: 1.0 }
+}
+pub struct Triangle { pub a: u32, pub b: u32, pub c: u32 }
+pub enum Part { Ball { center: Vector, radius: f32 }, Box { center: Vector, half: Vector } }
+pub enum Shape {
+    Ball { radius: f32 }
+    Box { half: Vector }
+    CapsuleY { radius: f32, half_segment: f32 }
+    Convex { points: Vec<Vector> }
+    Mesh { vertices: Vec<Vector>, triangles: Vec<Triangle> }
+    Heightfield { rows: u32, columns: u32, heights: Vec<f32>, scale: Vector }
+    Compound { parts: Vec<Part> }
+}
 @derive(Eq)
 pub enum Pair { Invalid, Separate, Contact, Sensor }
 pub struct Description {
     pub motion: Motion
     pub shape: Shape
+    pub material: Material = Material {}
     pub position: Vector = Vector {}
     pub sensor: bool = false
     pub ccd: bool = false
     pub membership: u32 = 0xffffffff
     pub mask: u32 = 0xffffffff
 }
+pub struct Filter {
+    pub membership: u32 = 0xffffffff
+    pub mask: u32 = 0xffffffff
+    pub sensors: bool = true
+    pub exclude: Option<Body> = .None
+}
+
+priv fn excluded(f: Filter) -> u32 {
+    match f.exclude { .None => 0u32, .Some(body) => body.id }
+}
+
 pub struct Hit {
+    pub normal: Vector = Vector {}
     pub body: Body
     pub distance: f32
 }
@@ -62,10 +94,14 @@ pub fn World.add(w: World, desc: Description) -> Option<Body> needs { Solver } {
     let p = desc.position
     let sensor = if desc.sensor { 1u32 } else { 0u32 }
     let ccd = if desc.ccd { 1u32 } else { 0u32 }
-    let key = match desc.shape {
-        .Ball { radius } => Solver.add(w.id, kind, 0, p.x, p.y, p.z, radius, 0.0, 0.0, sensor, ccd, desc.membership, desc.mask)
-        .Box { half } => Solver.add(w.id, kind, 1, p.x, p.y, p.z, half.x, half.y, half.z, sensor, ccd, desc.membership, desc.mask)
-    }
+    let m = desc.material
+    let amount = match m.mass { .Density { value } => value, .Kilograms { value } => value }
+    let fixed = match m.mass { .Density { .. } => 0u32, .Kilograms { .. } => 1u32 }
+    let data = prepare(w, desc.shape)
+    if data.kind == 99 { return .None }
+    let d = data.dims
+    let key = Solver.insert(w.id, kind, data.kind, p.x, p.y, p.z, d.x, d.y, d.z, sensor, ccd,
+        desc.membership, desc.mask, data.rows, data.cols, m.friction, m.restitution, amount, fixed)
     if key == 0 { return .None }
     .Some(Body { id: key })
 }
@@ -106,9 +142,14 @@ pub fn World.velocity(w: World, body: Body) -> Option<Vector> needs { Solver } {
 }
 
 pub fn World.ray(w: World, origin: Vector, direction: Vector, limit: f32, mask: u32) -> Option<Hit> needs { Solver } {
-    let bits = Solver.ray(w.id, origin.x, origin.y, origin.z, direction.x, direction.y, direction.z, limit, mask)
+    w.filtered_ray(origin, direction, limit, Filter { mask })
+}
+
+pub fn World.filtered_ray(w: World, origin: Vector, direction: Vector, limit: f32, filter: Filter) -> Option<Hit> needs { Solver } {
+    let bits = Solver.ray(w.id, origin.x, origin.y, origin.z, direction.x, direction.y, direction.z, limit, filter.mask, filter.membership, if filter.sensors { 1u32 } else { 0u32 }, excluded(filter))
     if bits == 0 { return .None }
-    .Some(Hit { body: Body { id: (bits >> 32u64).to_u32() }, distance: std.f32.from_bits((bits & 0xffffffffu64).to_u32()) })
+    let normal = Vector { x: Solver.normal(w.id, 0), y: Solver.normal(w.id, 1), z: Solver.normal(w.id, 2) }
+    .Some(Hit { normal, body: Body { id: (bits >> 32u64).to_u32() }, distance: std.f32.from_bits((bits & 0xffffffffu64).to_u32()) })
 }
 
 pub struct Rotation {
