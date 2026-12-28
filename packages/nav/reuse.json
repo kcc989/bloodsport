@@ -11,5 +11,6 @@
   "tiled_baseline": "727396 ns Recast bake of four triangles into three tiles, 1456 ns mean of 10000 marked routes with one link, same host and flags",
   "avoidance_baseline": "3256 ns mean of 100 two-disc steps including both queries and integration, same host and flags",
   "rebuild_baseline": "488571 ns mean of 100 full three-tile updates plus route check, same host and flags",
-  "limitations": "bounded synchronous full rebuild, serialized searches, native recipes only"
+  "local_baseline": "776191 ns mean localized updates vs 29624744 ns mean restore across 64 tiles, 40 edits, same host and flags",
+  "limitations": "bounded synchronous rasterization with full Detour relinking, serialized searches, native recipes only"
 }

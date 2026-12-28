@@ -23,6 +23,7 @@ pub extern service Detour {
     fn obstacles(key: u64, boxes: [Blocker]) -> u64 = "bs_detour_obstacles"
     fn avoid(subject: Motion, neighbors: [Motion], walls: [Segment], settings: Avoidance, mut result: Point) -> i32 = "bs_detour_avoid"
     fn bake(config: Bake, xyz: [f32], indices: [u32], links: [Link]) -> u64 = "bs_detour_bake"
+    fn rasterized(key: u64) -> i32 = "bs_detour_rasterized"
     fn tiles(key: u64) -> i32 = "bs_detour_tiles"
     fn create(xyz: [u16], triangles: [u16], flags: [u16]) -> u64 = "bs_detour_create"
     fn destroy(key: u64) -> i32 = "bs_detour_destroy"
@@ -122,6 +123,9 @@ pub fn bake(config: Bake, xyz: [f32], indices: [u32], links: [Link]) -> Option<M
     let key = Detour.bake(config, xyz, indices, links)
     if key == 0 { .None } else { .Some(Mesh { key }) }
 }
+
+/// Tiles sent through Recast in this generation, including empty cells.
+pub fn Mesh.rasterized(m: Mesh) -> i32 needs { Detour } { Detour.rasterized(m.key) }
 
 pub fn Mesh.tiles(m: Mesh) -> i32 needs { Detour } { Detour.tiles(m.key) }
 

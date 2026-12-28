@@ -46,3 +46,23 @@ test "Tiled rebuild is atomic, retires aliases and snapshots retain blockers" {
         assert original.close()
     }
 }
+
+test "empty tiles, redundant masks and removal reuse unchanged geometry" {
+    provide { Detour } {
+        let xyz: Vec<f32> = [0.0,0.0,0.0, 0.0,0.0,4.0, 32.0,0.0,4.0, 32.0,0.0,0.0]
+        let links: Vec<Link> = []
+        let .Some(mesh) = bake(Bake {}, xyz, [0,1,2,0,2,3], links) else { assert false; return }
+        let low = Position { x: 7.5, y: -1.0, z: -1.0 }
+        let high = Position { x: 16.5, y: 1.0, z: 5.0 }
+        let box = Blocker { low, high }
+        let clear: Vec<Blocker> = []
+        assert mesh.rasterized() == 4
+        let .Some(split) = mesh.obstacles([box]) else { assert false; return }
+        assert mesh.rasterized() == 0 && split.rasterized() == 3 && split.tiles() == 3
+        let .Some(same) = split.obstacles([box,box]) else { assert false; return }
+        assert same.rasterized() == 0 && same.tiles() == 3
+        let .Some(joined) = same.obstacles(clear) else { assert false; return }
+        assert joined.rasterized() == 3 && joined.tiles() == 4
+        assert joined.close()
+    }
+}

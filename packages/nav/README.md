@@ -107,7 +107,7 @@ progress over 100 iterations. Timing includes the application-side update.
 On Linux, `mesh.obstacles(boxes)` replaces the entire set of up to 256
 axis-aligned world-space boxes. Recast marks floor spans inside each volume
 before applying agent radius. Include the floor height in the box. Pass an
-empty list to clear. Each update synchronously rebuilds all tiles off-lock.
+empty list to clear. Each update synchronously rebuilds affected tiles off-lock.
 Success returns a fresh generation and invalidates every copy of the old
 handle. Discard cached routes then. Failure (including total coverage, a
 detached link or a concurrent close) never publishes a partial mesh.
@@ -123,3 +123,21 @@ Keep recipes from trusted sources since restore incurs the full bake cost.
 
 `examples/nav/run.sh` restores a three-tile mesh with a directed link, closes
 and reopens a crossing 50 times, and checks reachability and link identity.
+
+### Local rebuild cost
+
+The native baker retains immutable tile data from dtCreateNavMeshData before
+Detour changes its links. On obstacle replacement it compares the clipped
+voxel bounds in every tile including the Recast border. Changed masks trigger
+rasterization. Unchanged tiles (including empty ones) reuse the cached build.
+Each update still creates a fresh Detour mesh, copies tile bytes and rebuilds
+links and query storage so concurrent searches never see a half-applied edit.
+Allow memory for both generations during the swap and for pristine tile data.
+`mesh.rasterized()` counts tiles sent through Recast in the current generation.
+The count includes empty tiles. A no-op update still invalidates old keys.
+
+The release demo performs 40 updates on 64 tiles, alternating placement,
+repeat, move to seam and removal (1, 0, 2, 2 rasterizations). It compares eight
+routes per update with a fresh BSN1 restore. All 320 paths matched exactly.
+One run averaged 0.776 ms per local update versus 29.625 ms per restore,
+excluding recipe export and route checks. Work depends on scene geometry.
