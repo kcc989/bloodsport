@@ -306,6 +306,42 @@ one slot allows another request. Closing an alias of the retired corridor
 cannot close its replacement. The native adapter serializes operations
 with a mutex. The application must coordinate multi-call lifetimes.
 
+#### Changing a ground destination at capacity
+
+Use `corridor.retarget(filter,pose,goal,costs)` to replace a ground route
+inside the same generation. Supply a pose confirmed by your own movement
+system. The new search projects both endpoints under the given filter.
+It does not validate how the body reached that pose. The adapter stages
+the route, then commits it under the existing ID. All copies of that
+handle see the update. The mesh can have all 256 slots occupied.
+
+- Updated means the new path is available to follow.
+- PendingPassage preserves an unacknowledged link. Finish traversal or
+  explicitly abandon that journey before switching routes.
+- Invalid, Closed, Unreachable and BackendError leave live paths intact.
+  A new route requiring off-mesh traversal returns Unreachable.
+
+Use `recover_journey` instead for a new handle, a topology change or a
+route using links. For independent consumers make separate plans.
+
+The release demo and portable browser test fill 256 slots, then retarget
+200 from caller-supplied poses in request batches of 1, 8 and 200. Half
+use a raised ramp, a quarter take a weighted detour around a strip and
+a quarter cross it. The other 56 retain their original paths. Each update
+includes a follow query and endpoint checks. Here is one run under
+concurrent load, including browser audio stress.
+
+| Requests per batch | Native peak / total ms | Chromium 156 peak / total ms |
+| ---: | ---: | ---: |
+| 1 | 0.526 / 1.136 | 3.5 / 19.2 |
+| 8 | 0.166 / 0.574 | 11.9 / 32.5 |
+| 200 | 0.612 / 0.612 | 21.0 / 21.0 |
+
+These measure sequential planning bursts, excluding movement, avoidance
+and rendering. Batches run back to back. The application can carry requests
+to a later tick when it reaches its budget. Profile on the target device
+because scheduler delays and browser warmup affect peak measurements.
+
 The native adapter uses Recast 1.6.0 DetourCrowd/Source/DetourPathCorridor.cpp
 for dtMergeCorridorStartMoved. Local moves visit up to 64 polygons and
 recompute funnel corners without another global search. A Linux release

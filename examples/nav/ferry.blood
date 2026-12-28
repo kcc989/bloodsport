@@ -25,6 +25,7 @@ priv fn crossing_queue() needs { bloodsport.nav.Detour,std.sys.Stdio } fails { s
         if i%2==1 { locations[i]=b; goals[i]=a }
         let .Some(c)=m.journey(f,locations[i],goals[i],costs) else { assert false; return }
         routes.push(c)
+        assert c.retarget(f,locations[i],entry,costs) is .PendingPassage
         assert c.passage(mut info[i..i+1]) is .Found(1) && info[i].id==42
     }
     let head: u64=0

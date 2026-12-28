@@ -434,15 +434,21 @@ static bool nextLeg(Mesh& m, Lane& lane) {
 
 // Corridors belong to the exact mesh generation that issued the ID.
 // Stage moves separately so short output and failed queries cannot advance it.
-static int plan(bool allowLinks, uint64_t key, uint16_t include, uint16_t exclude, float radius,
+static int plan(bool allowLinks, int replace, uint64_t key, uint16_t include, uint16_t exclude, float radius,
     const Position* a, const Position* b, const float* costs, size_t length) noexcept try {
     std::lock_guard<std::mutex> lock(gate);
     auto slot = lookup(key);
     if (!slot) return -4;
     auto& m = *slot->mesh;
     if (!a || !b || length>64 || (length && !costs)) return -1;
-    if (m.routes.size()>=256) return -5;
-    if (m.lastRoute==INT32_MAX) return -3;
+    auto current = m.routes.find(replace);
+    if (replace) {
+        if (current==m.routes.end()) return -4;
+        if (current->second.link) return -6;
+    } else {
+        if (m.routes.size()>=256) return -5;
+        if (m.lastRoute==INT32_MAX) return -3;
+    }
     Lane lane{};
     lane.filter.setIncludeFlags(include);
     lane.filter.setExcludeFlags(exclude);
@@ -460,18 +466,28 @@ static int plan(bool allowLinks, uint64_t key, uint16_t include, uint16_t exclud
     if (!lane.count || lane.path[lane.count-1]!=end || status & DT_PARTIAL_RESULT) return 0;
     if (!nextLeg(m,lane)) return -3;
     if (!allowLinks && lane.link) return 0;
+    if (replace) {
+        current->second=lane;
+        return replace;
+    }
     m.routes.emplace(++m.lastRoute,lane);
     return m.lastRoute;
 } catch (...) { return -3; }
 
 extern "C" int bs_detour_plan(uint64_t key, uint16_t include, uint16_t exclude, float radius,
     const Position* a, const Position* b, const float* costs, size_t length) {
-    return plan(false,key,include,exclude,radius,a,b,costs,length);
+    return plan(false,0,key,include,exclude,radius,a,b,costs,length);
 }
 
 extern "C" int bs_detour_journey(uint64_t key, uint16_t include, uint16_t exclude, float radius,
     const Position* a, const Position* b, const float* costs, size_t length) {
-    return plan(true,key,include,exclude,radius,a,b,costs,length);
+    return plan(true,0,key,include,exclude,radius,a,b,costs,length);
+}
+
+extern "C" int bs_detour_retarget(uint64_t key, int id, uint16_t include, uint16_t exclude, float radius,
+    const Position* a, const Position* b, const float* costs, size_t length) {
+    if (id<=0) return -4;
+    return plan(false,id,key,include,exclude,radius,a,b,costs,length);
 }
 
 struct Passage { Position entry, exit; uint32_t id, polygons; };

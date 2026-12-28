@@ -93,10 +93,14 @@ export function navigationHost(memory) {
     return count > 0 ? collect(true) : count;
   }
 
-  function search(key, include, exclude, radius, ptr, length, dest, capacity, markPtr, markCount, crossings, costPtr, costCount = 0) {
+  function search(key, include, exclude, radius, ptr, length, dest, capacity, markPtr, markCount, crossings, costPtr, costCount = 0, replace = 0) {
     const entry = meshes.get(key >>> 0);
     if (!entry) return -4;
-    if ((crossings === "plan" || crossings === "journey") && entry.routes.size >= 256) return -5;
+    if (replace) {
+      const current = entry.routes.get(replace);
+      if (!current) return -4;
+      if (current.link) return -6;
+    } else if ((crossings === "plan" || crossings === "journey") && entry.routes.size >= 256) return -5;
     const { query } = entry;
     query.defaultFilter.includeFlags = include;
     query.defaultFilter.excludeFlags = exclude;
@@ -149,12 +153,12 @@ export function navigationHost(memory) {
       const partial = !!(status & Detour.DT_PARTIAL_RESULT) || last !== b.nearestRef;
       if (crossings === "plan" || crossings === "journey") {
         if (partial) return 0;
-        if (polys.size>1024 || lastRoute===0x7fffffff) return -3;
+        if (polys.size>1024 || (!replace && lastRoute===0x7fffffff)) return -3;
         const path = [...polys.getHeapView()];
         const leg = split(entry.mesh,path,b.nearestPoint);
         if (!leg) return -3;
         if (leg.link && crossings === "plan") return 0;
-        const id = ++lastRoute;
+        const id = replace || ++lastRoute;
         entry.routes.set(id,{...leg,pos:a.nearestPoint,goal:b.nearestPoint,include,exclude});
         return id;
       }
@@ -291,6 +295,7 @@ export function navigationHost(memory) {
     imports: {
       bs_web_nav_passage: passage, bs_web_nav_ack: ack,
       bs_web_nav_journey: (key,inc,exc,r,p,n,c,k)=>search(key,inc,exc,r,p,n,0,0,0,0,"journey",c,k),
+      bs_web_nav_retarget: (key,id,inc,exc,r,p,n,c,k)=>id>0?search(key,inc,exc,r,p,n,0,0,0,0,"plan",c,k,id):-4,
       bs_web_nav_plan: plan, bs_web_nav_follow: follow,
       bs_web_nav_forget: (key,id)=>meshes.get(key >>> 0)?.routes.delete(id) ? 1 : 0,
       bs_web_nav_debug: debug, bs_web_nav_search: search, bs_web_nav_marked: search,
