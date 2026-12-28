@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloodsport · Triangle</title>
+<link rel="icon" href="data:,">
+<style>
+body { margin:0; background:#090d1a; color:white; font:16px system-ui }
+canvas { display:block; width:100vw; height:100dvh; touch-action:none }
+header { position:absolute; top:1.25rem; left:1.5rem; pointer-events:none }
+small { display:block; color:#adbbcd; margin-top:.35rem }
+</style>
+<canvas></canvas>
+<header>Bloodsport / Triangle<small>Starting WebGPU…</small></header>
+<script type="module">
+import {triangleTarget} from "./triangle.js";
+const status = document.querySelector("small");
+const canvas = document.querySelector("canvas");
+async function start() {
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) throw new Error("WebGPU adapter unavailable");
+  const device = await adapter.requestDevice();
+  const {instance} = await WebAssembly.instantiateStreaming(fetch("./draw.wasm"));
+  const app = instance.exports;
+  app.__wasm_call_ctors?.();
+  const ptr = app.blood_alloc(64, 16) >>> 0;
+  if (!ptr) throw new Error("WASM allocation failed");
+  const target = await triangleTarget(canvas, device, await (await fetch("./geometry.wgsl.inc")).text());
+  const events = new AbortController();
+  let pointer, request;
+  canvas.addEventListener("pointermove", e => { pointer = e; }, {signal: events.signal});
+  function stop() {
+    if (events.signal.aborted) return;
+    events.abort();
+    cancelAnimationFrame(request);
+    target.close();
+    app.blood_free(ptr, 64);
+    device.destroy();
+  }
+  window.addEventListener("pagehide", stop, {once: true});
+  function fail(error) {
+    if (events.signal.aborted) return;
+    console.error(error.message);
+    status.textContent = error.message;
+    stop();
+  }
+  device.addEventListener("uncapturederror", e => fail(e.error));
+  device.lost.then(info => { if (!events.signal.aborted) fail(info); });
+  function pump() {
+    try {
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      const n = app.draw_frame(ptr, 1, w, h, pointer?.clientX ?? w/2, pointer?.clientY ?? h/2);
+      if (n === 1) target.submit(w, h, new Uint8Array(app.memory.buffer, ptr, 64));
+      else if (w && h) throw new Error("Blood rejected the frame");
+      request = requestAnimationFrame(pump);
+    } catch (error) { fail(error); }
+  }
+  status.textContent = "Move the pointer · WebGPU / " + (adapter.info.description || adapter.info.architecture || adapter.info.vendor || "unknown adapter");
+  pump();
+}
+start().catch(error => { status.textContent = error.message; });
+</script>
