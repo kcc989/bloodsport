@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Drive Relay exclusively through the documented keyboard and button controls."""
+import sys
+
+sys.dont_write_bytecode = True
+from browser import play
+
+
+def setup(page):
+    page.wait_for_function("document.querySelector('output').textContent !== 'Preparing route…'")
+
+
+def step(page, action):
+    canvas = page.locator("canvas")
+    if action == "start":
+        page.keyboard.press("Space")
+        page.wait_for_function("+document.querySelector('canvas').dataset.tick > 10")
+    elif action == "pause":
+        page.keyboard.press("Space")
+    elif action == "resume":
+        page.locator("#run").click()
+        page.get_by_text("Jump to cross", exact=True).wait_for()
+    elif action == "jump":
+        page.locator("#jump").click()
+        page.get_by_text("Delivered", exact=True).wait_for()
+    elif action == "reset":
+        page.locator("#reset").click()
+    elif action != "observe":
+        sys.exit("unsupported relay input")
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(1))))")
+    tick = canvas.get_attribute("data-tick")
+    page.wait_for_timeout(200)
+    return {"mission.status": page.locator("output").text_content(),
+            "mission.jumps": int(canvas.get_attribute("data-jumps")),
+            "mission.at_start": canvas.get_attribute("data-tick") == "0",
+            "mission.stationary": tick == canvas.get_attribute("data-tick")}
+
+
+play("relay", "relay.visible.v1", setup, step, (1000, 760))

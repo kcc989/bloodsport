@@ -1,0 +1,28 @@
+{
+  "name": "launch-page",
+  "trace_schema": {
+    "id": "launch.visible.v1",
+    "streams": {
+      "scene.status": {"kind":"event", "type":"string", "per_tick":true},
+      "scene.position": {"kind":"event", "type":"string", "per_tick":true},
+      "scene.advancing": {"kind":"event", "type":"boolean", "per_tick":true}
+    }
+  },
+  "scenarios": {
+    "jump": {
+      "inputs": ["settle", "space", "pause", "resume", "tap", "stop", "space"],
+      "expect": [
+        {"tick":0, "stream":"scene.position", "values":["ground"]},
+        {"tick":1, "stream":"scene.position", "values":["air"]},
+        {"tick":2, "stream":"scene.status", "values":["Paused"]},
+        {"tick":2, "stream":"scene.advancing", "values":[false]},
+        {"tick":3, "stream":"scene.position", "values":["ground"]},
+        {"tick":3, "stream":"scene.advancing", "values":[true]},
+        {"tick":4, "stream":"scene.position", "values":["air"]},
+        {"tick":5, "stream":"scene.status", "values":["Stopped"]},
+        {"tick":6, "stream":"scene.status", "values":["Stopped"]},
+        {"tick":6, "stream":"scene.advancing", "values":[false]}
+      ]
+    }
+  }
+}

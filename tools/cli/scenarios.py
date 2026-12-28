@@ -73,3 +73,50 @@ def check(config, name, trace):
             raise ValueError(f"{name}: {stream} mismatch at tick {i}")
     return dict(scenario=name, ticks=len(trace["ticks"]), assertions=len(case["expect"]),
                 final_state=trace["ticks"][-1]["state_hash"])
+
+
+def play(args, reserved):
+    """The caller selects an executable. A suite supplies data only."""
+    import hashlib
+    import json
+    import tempfile
+    from pathlib import Path
+
+    config = json.loads(args.suite.read_bytes())
+    name = config["name"]
+    if not isinstance(name, str) or not name or name in reserved:
+        raise ValueError("use a distinct application name")
+    contract = config["trace_schema"]
+    validate_schema(contract)
+    case = select(config, args.scenario)
+    for row in case["expect"]:
+        if (type(row["tick"]) is not int or not 0 <= row["tick"] < len(case["inputs"])
+                or row["stream"] not in contract["streams"] or type(row["values"]) is not list):
+            raise ValueError("invalid scenario assertion")
+    if args.record and args.on_failure and args.record.resolve() == args.on_failure.resolve():
+        raise ValueError("recording and failure directory must be distinct")
+    if any(path and path.exists() for path in (args.record, args.on_failure)):
+        raise ValueError("choose new recording and failure paths")
+    trace = adapters.execute_adapter(args.adapter, name, case["inputs"], schema=contract)
+    trace["scenario"] = args.scenario
+    trace["adapter_sha256"] = hashlib.sha256(args.adapter.read_bytes()).hexdigest()
+    if args.record:
+        with args.record.open("x") as f:
+            json.dump(trace, f)
+    try:
+        result = check(config, args.scenario, trace)
+    except ValueError as error:
+        if args.on_failure:
+            target = args.on_failure.resolve()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+                folder = Path(tmp) / "failure"
+                folder.mkdir()
+                (folder / "trace.json").write_text(adapters.canonical(trace))
+                (folder / "case.json").write_text(adapters.canonical(
+                    dict(name=name, trace_schema=contract, scenarios={args.scenario: case})))
+                (folder / "failure.json").write_text(adapters.canonical(
+                    dict(scenario=args.scenario, error=str(error), adapter_sha256=trace["adapter_sha256"])))
+                folder.rename(target)
+        raise
+    print(json.dumps(result))
