@@ -57,6 +57,13 @@
       "limits": "No physical controller measurement."
     },
     {
+      "paths": ["examples/lockgate"],
+      "method": "Combine retained Detour corridors, Rapier dynamic bodies and Blood spatial audio in a caller-owned simulation.",
+      "records": ["examples/lockgate/README.md", "packages/nav/reuse.json", "backends/nav-web/reuse.json", "backends/physics-rapier/reuse.json", "packages/audio/reuse.json"],
+      "benchmark": "python3 examples/lockgate/check.py",
+      "limits": "Offline replay. No physical speaker or device latency measurement."
+    },
+    {
       "paths": ["packages/nav", "backends/nav-web", "examples/nav", "examples/nav-web"],
       "method": "Bind Recast and Detour for navmesh baking, queries and avoidance.",
       "records": ["packages/nav/reuse.json", "backends/nav-web/reuse.json", "backends/nav-web/package-lock.json"],
