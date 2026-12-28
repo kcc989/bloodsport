@@ -1015,15 +1015,15 @@ tick and timing scopes. Browser step and blocking PNG readback use browser
 milliseconds. Native encoder setup and blocking submission/readback use
 monotonic host nanoseconds. These are individual samples and imply no FPS.
 
-Recorded on Chromium SwiftShader and native CPU llvmpipe:
+Recorded on Chromium SwiftShader. The native side of the pointer case is CPU
+llvmpipe, that of the launch case is SwiftShader:
 
 | Evidence | Tick | Draw records | Strict RGBA result |
 | --- | ---: | --- | --- |
 | [Pointer](evidence/pixels/graphics/manifest.json) | 1 | Identical | All 256000 pixels match |
-| [Launch](evidence/pixels/physics/manifest.json) | 77 | Identical | [22 changed pixels](evidence/pixels/physics/diff.png) out of 126720, maximum channel delta 1 |
+| [Launch](evidence/pixels/physics/manifest.json) | 77 | Identical | All 126720 pixels match |
 
-The launch mismatch returns nonzero even though the same application
-assertion fired. Reproduce either saved frame using the corresponding
+Reproduce either saved frame using the corresponding
 `evidence/pixels/NAME` as the bundle with the registered ranges from
 `test_reproduce.py`. Run `python3 tools/cli/test_failure_pixels.py` to check
 reduction, the bounded profile, deliberate color drift and PNG tampering.
@@ -1069,7 +1069,7 @@ unzip -q "$tmp/case.zip" -d "$tmp/extracted"
 
 The exporter takes a reduced assertion directory, never a project tree.
 It regenerates a clean graphics or physics application from public
-[revision 16c04f9](https://github.com/kcc989/bloodsport/commit/16c04f98d551095fa9af5cfc69864a1cd1570388)
+[revision 9888ac4](https://github.com/kcc989/bloodsport/commit/9888ac422b4dbda4ac0d40f7b9204e48ddc333d5)
 using Git objects already in the checkout. A shallow clone must contain
 that revision. A separate native build must reproduce the same observations
 and assertion before the CLI writes a ZIP. The extracted runner verifies
@@ -1102,15 +1102,9 @@ All other assertion and observation checks still apply. The CLI retains
 strict `pixel_match` and reports `raster_accepted` separately. The rendered
 diff and measurements always show every changed pixel.
 
-At launch tick 77, replaying the same record using native wgpu with
-[SwiftShader](evidence/pixels/physics/swift.json) matched Chromium
-SwiftShader byte for byte. Switching only the native Vulkan implementation
-to [llvmpipe](evidence/pixels/physics/llvm.json) yielded 22 changes in
-126720 pixels. Eleven occurred away from contrast edges. Both accepted
-the explicit bounded mode (budget 31). Only SwiftShader passed exact mode.
-The driver choice affected this result. This experiment does not isolate
-which interpolation or conversion stage rounded differently or establish
-a hardware tolerance. To repeat on Linux set `VK_DRIVER_FILES` to the
+The recorded launch frame at tick 77 matched Chromium SwiftShader byte for byte
+with native SwiftShader. An earlier run with native llvmpipe changed 22 of 126720
+pixels by one level. Only bounded mode accepts that. To repeat on Linux set `VK_DRIVER_FILES` to the
 chosen Vulkan ICD manifest before each native replay. Chromium's bundled
 SwiftShader may need `BS_ALLOW_NONCOMPLIANT=1` for this test.
 

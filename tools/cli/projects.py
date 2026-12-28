@@ -78,7 +78,7 @@ def register(folder, dependencies, config):
     config["isolated_sources"] = sorted(p.relative_to(folder).as_posix()
                                         for p in folder.rglob("*") if p.is_file())
     (folder / CONFIG).write_text(json.dumps(config, indent=2) + "\n")
-    (folder / ".gitignore").write_text(".blood/\nsolver/target/\ntarget/\n")
+    (folder / ".gitignore").write_text(".blood/\ntarget/\n")
     return config
 
 

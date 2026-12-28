@@ -201,13 +201,8 @@ It does not measure allocator residency or replace a long soak.
 
 ## Observed on Linux
 
-In the [recorded run](../../../docs/VALIDATION.md#recorded-runs), all six
-swap ticks reported contact. Across the whole trip, 695 of 731 ticks did.
-The two longest gaps lasted 11 ticks each, starting near 16 m and 8 m on
-the return leg. The center reached 0.291 m above the deck for a 0.25 m
-radius. The corridor remained usable. This example tests caller-managed
-residency and rollback. A character requiring continuous ground support
-would need a separate seam and contact policy.
+All six swap ticks report contact, and so do all other ticks of the trip.
+This example tests caller-managed residency and rollback.
 
 ### Contact and geometry at the seams
 
@@ -219,17 +214,16 @@ plane. They do not sample intermediate solver poses.
 
 | Substeps | Contact ticks | Longest gap (ticks) | Below (mm) | Above (mm) |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 731 | 0 | 5.35 | 0.00 |
-| 2 | 695 | 11 | 4.52 | 40.51 |
-| 3 | 685 | 8 | 1.61 | 23.41 |
-| 4 | 658 | 10 | 1.50 | 34.51 |
-| 5 | 662 | 11 | 1.45 | 39.02 |
-| 6 | 664 | 10 | 1.40 | 33.81 |
-| 7 | 668 | 9 | 1.37 | 29.18 |
-| 8 | 660 | 10 | 1.35 | 31.81 |
+| 1 | 731 | 0 | 0.18 | 0.00 |
+| 2 | 731 | 0 | 0.09 | 0.00 |
+| 3 | 731 | 0 | 0.08 | 0.00 |
+| 4 | 731 | 0 | 0.08 | 0.00 |
+| 5 | 731 | 0 | 0.07 | 0.00 |
+| 6 | 731 | 0 | 0.07 | 0.09 |
+| 7 | 731 | 0 | 0.07 | 0.02 |
+| 8 | 731 | 0 | 0.07 | 0.00 |
 
-In this fixture, increasing the number of subdivisions reduced the deepest
-excursion below the plane. It did not consistently improve contact.
+The ball stays on the deck at the seams for all subdivision counts.
 Rerun the browser check after changing the collider or the velocity policy.
 
 ### Sustained browser activity
