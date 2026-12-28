@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Support lab · Bloodsport</title>
+<style>
+*{box-sizing:border-box}
+body{background:#10191e;color:#f8f3e8;font:16px/1.5 system-ui;margin:0}
+main{max-width:1050px;margin:auto;padding:clamp(12px,4vw,48px)}
+header,nav,footer{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+header,footer{justify-content:space-between}
+a,output{color:#8de6ce}
+h1{font-size:clamp(28px,4vw,48px);letter-spacing:-.04em;margin:.35em 0}
+p,footer{color:#b5c7ce}
+canvas{width:100%;background:#17262e;display:block;border-radius:14px;margin:20px 0}
+button,select{background:#253b45;color:inherit;border:1px solid #44606c;border-radius:8px;padding:10px 14px;font:inherit;cursor:pointer}
+button:hover,button:focus-visible{background:#395665}
+#run{background:#8de6ce;color:#10292b;border-color:transparent;min-width:94px}
+label{display:flex;align-items:center;gap:8px}
+input{accent-color:#8de6ce;width:18px;height:18px}
+output{font:15px/1.6 monospace}
+</style>
+<main>
+<header><a href="./">Bloodsport / Physics</a><span>Capsule controller &nbsp; · &nbsp; 60 Hz</span></header>
+<h1>Support lab</h1>
+<nav>
+<select id="mode" aria-label="Course"><option value="0">Stairs and clearance</option><option value="1">Dynamic turntable</option></select>
+<label>Step height <select id="rise"><option value=".1">10 cm</option><option value=".25">25 cm</option><option value=".4" selected>40 cm</option></select></label>
+<label><input id="low" type="checkbox">Crouch</label>
+</nav>
+<canvas width="960" height="356" aria-label="Live capsule and support geometry"></canvas>
+<footer><output id="state">Loading…</output><span id="info"></span></footer>
+<p id="hint"></p>
+<nav>
+<button id="run">Run</button><button id="one">Step</button><button id="reverse">Reverse</button><button id="reset">Reset</button>
+</nav>
+</main>
+<script type="module">
+const $=id=>document.getElementById(id), ctx=document.querySelector('canvas').getContext('2d')
+async function load(name,env={}){
+  const {instance}=await WebAssembly.instantiate(await(await fetch(name+'.wasm')).arrayBuffer(),{env})
+  instance.exports.__wasm_call_ctors?.()
+  return instance.exports
+}
+const app=await load('drop',await load('solver')), ptr=app.blood_alloc(40,16)
+const data=()=>new Float32Array(app.memory.buffer,ptr,10)
+let world,mode,frame,dir,handle,time
+function pause(){
+  cancelAnimationFrame(handle)
+  handle=0
+  $('run').textContent='Run'
+}
+function close(id){if(!app.sandbox_control(id,0,0,0,0,0))throw Error('Close failed')}
+function reset(){
+  pause()
+  if(world)close(world)
+  mode=+$('mode').value
+  world=app.lab_open(mode)
+  if(!world)throw Error('World creation failed')
+  frame=0
+  dir=1
+  data().set([mode*2,1.01,0,.75,0,0,0,1,0,.01])
+  $('low').checked=false
+  $('rise').disabled=$('low').disabled=$('reverse').disabled=!!mode
+  $('hint').textContent=mode?'Top view · The deck turns at 1.5 radians per second. The ring marks the original radius.':'Side view · Clear the 20 cm and 30 cm rises, then crouch to pass under the beam. Reverse to return.'
+  draw()
+}
+function draw(){
+  const [x,y,z,h,blocked,q,nx,ny,nz,gap]=data()
+  const box=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(x,y,w,h)}
+  const ring=(r,c)=>{ctx.strokeStyle=c;ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.stroke()}
+  ctx.clearRect(0,0,960,356)
+  for(let i=0;i<960;i+=80)box(i,0,1,356,'#263d46')
+  for(let j=40;j<356;j+=80)box(0,j,960,1,'#263d46')
+  ctx.save()
+  ctx.fillStyle='#aac2cb';ctx.font='15px monospace'
+  if(mode){
+    ctx.translate(480,178)
+    ctx.save();ctx.rotate(-2*Math.asin(q))
+    box(-120,-120,240,240,'#385962');box(-120,-120,240,5,'#8de6ce');box(0,-1,120,2,'#8de6ce');ctx.restore()
+    ring(80,'#a7c4cf');ring(4,'white')
+    ctx.translate(x*40,z*40);ring(10,'#ffb773')
+    box(-4,-4,8,8,'#ffb773')
+  } else {
+    ctx.translate(160,280);ctx.scale(80,-80)
+    const slab=(x,y,w,h)=>{box(x,y,w,h,'#385962');box(x,y+h-.04,w,.04,'#8de6ce')}
+    slab(-2,-.4,12,.4);slab(1,0,2,.2);slab(3,0,2,.5);slab(6.5,1.35,2,.2)
+    ctx.fillStyle=blocked?'#ff795e':'#ffb773'
+    ctx.beginPath();ctx.roundRect(x-.25,y-h-.25,.5,2*h+.5,.25);ctx.fill()
+    ctx.restore();ctx.save();ctx.fillStyle='#b6ced9'
+    for(const [text,x,y] of [['20 cm',292,315],['30 cm',452,315],['1.35 m clearance',688,127]])ctx.fillText(text,x,y)
+  }
+  ctx.restore()
+  $('state').textContent='Frame '+frame+' · XYZ '+[x,y,z].map(v=>v.toFixed(2)).join(' / ')+' m'
+  $('info').textContent=blocked?'Standing blocked':gap<0?'No ground in range':'Normal '+[nx,ny,nz].map(v=>v.toFixed(2)).join(' / ')+' · '+(gap*100).toFixed(1)+' cm gap'
+}
+function tick(){
+  if(!app.lab_tick(world,mode?0:dir*.08,$('low').checked ? .3 : .75,+$('rise').value,ptr,10))throw Error('Movement rejected')
+  frame++
+  if(!mode&&(data()[0]>9.45||data()[0]<-1.45)){dir=-dir;pause()}
+}
+function play(now){
+  const count=Math.min(5,Math.floor((now-time)*.06))
+  for(let i=0;i<count&&handle;i++)tick()
+  time+=count*1000/60
+  draw()
+  if(handle)handle=requestAnimationFrame(play)
+}
+$('run').onclick=()=>{if(handle)return pause();time=performance.now();handle=requestAnimationFrame(play);$('run').textContent='Pause'}
+$('one').onclick=()=>{pause();tick();draw()}
+$('reverse').onclick=()=>{dir=-dir}
+$('reset').onclick=$('mode').onchange=reset
+reset()
+if(location.search==='?replay'){
+  let total=0
+  for(const test of await(await fetch('lab.json')).json()){
+    $('mode').value=test.mode;reset()
+    for(const [count,dx,half,step] of test.commands){
+      for(let i=0;i<count;i++){
+        if(!app.lab_tick(world,dx,half,step,ptr,10))throw Error('Replay rejected')
+        const expected=test.trace[frame++]
+        if(!data().every((v,k)=>Math.abs(v-expected[k])<.0001))throw Error('Divergence at '+frame)
+        total++
+      }
+    }
+    if(frame!==test.trace.length)throw Error('Incomplete replay')
+  }
+  reset()
+  document.body.dataset.replayed=total
+}
+</script>
+</html>

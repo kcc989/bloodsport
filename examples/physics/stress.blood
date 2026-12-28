@@ -55,3 +55,23 @@ priv fn stress(w: physics.World) -> bool needs { physics.Solver } fails { std.No
     assert std.f32.abs(correction.y-0.14) < 0.001
     w.remove(floor)
 }
+
+priv fn portable_surface() -> bool needs { physics.Solver } fails { std.NotFound } {
+    let graph = physics.SceneGraph { gravity: physics.Vector { y: -9.81 }, joints: [],
+        bodies: [
+            physics.GraphBody { key: 8, description: physics.Description { motion: .Fixed,
+                shape: .Box { half: physics.Vector { x: 4.0,y: 0.5,z: 2.0 } } } },
+            physics.GraphBody { key: 10, description: physics.Description { motion: .Dynamic,
+                position: physics.Vector { y: 0.99 }, shape: .Box { half: physics.Vector { x: 0.5,y: 0.5,z: 0.5 } } } }
+        ],
+        contacts: [physics.GraphContact { first: 8, second: 10,
+            rule: physics.ContactRule { friction: 1.0,restitution: 0.0,surface_velocity: physics.Vector { x: -1.0 } } }]
+    }
+    let bytes = graph.encode().get()?
+    assert bytes[4] == 3
+    let w = physics.SceneGraph.decode(bytes).get()?.instantiate().get()?
+    let moved = try {
+        w.step(0.3,36) && w.velocity(w.body_at(1).get()?).get()?.x < -0.8
+    } catch { std.NotFound {} => false }
+    w.close() && moved
+}

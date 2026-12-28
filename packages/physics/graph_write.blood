@@ -130,7 +130,7 @@ pub fn SceneGraph.encode(s: SceneGraph) -> Option<Vec<u8>> {
     if !valid_graph(s) { return .None }
     let out = Vec.with_capacity<u8>(48 + 76*s.bodies.len() + 40*s.joints.len())
     put_word(mut out,0x43535042)
-    put_word(mut out,2)
+    put_word(mut out,if s.contacts.len() == 0 { 2u32 } else { 3u32 })
     put_word(mut out,s.bodies.len().to_u32())
     put_vec(mut out,s.gravity)
     put_word(mut out,s.joints.len().to_u32())
@@ -187,6 +187,19 @@ pub fn SceneGraph.encode(s: SceneGraph) -> Option<Vec<u8>> {
         put_word(mut out,j.first)
         put_word(mut out,j.second)
         put_link(mut out,j.link)
+    }
+    if s.contacts.len() > 0 {
+        put_word(mut out,s.contacts.len().to_u32())
+        for i in 0u64..s.contacts.len() {
+            let c = s.contacts[i]
+            put_word(mut out,c.first)
+            put_word(mut out,c.second)
+            put_word(mut out,c.left)
+            put_word(mut out,c.right)
+            put_word(mut out,c.rule.friction.to_bits())
+            put_word(mut out,c.rule.restitution.to_bits())
+            put_vec(mut out,c.rule.surface_velocity)
+        }
     }
     .Some(move out)
 }
