@@ -39,27 +39,29 @@ for i in range(60):
         assert abs(math.hypot(x,y-pose[2])-.52)<1e-5 and abs(math.hypot(x-a,y-b)-.52)<1e-5
 
 
-def run(mode, commands, interactive=False):
-    state = (c.c_float*20)()
-    w = lib.course_open(mode,state,20)
+def run(mode, commands, interactive=False, snap=.45):
+    state = (c.c_float*24)()
+    w = lib.course_open(mode,state,24)
     assert w
+    if mode==7:
+        state[20]=snap
     frames = []
     pose = (c.c_float*32)()
     try:
         for count,x,z,limit,gain in commands:
             for _ in range(count):
                 j = len(frames)%60*11
-                assert lib.course_tick(w,x,z,limit,gain*samples[j],state,20)
+                assert lib.course_tick(w,x,z,limit,gain*samples[j],state,24)
                 assert all(map(math.isfinite,state))
                 assert abs(state[6]-state[7]-state[8]) < 1e-6
-                assert lib.terrain_pose(w,j//11,samples,660,state,20,pose,32)
+                assert lib.terrain_pose(w,j//11,samples,660,state,24,pose,32)
                 assert all(map(math.isfinite,pose))
-                frames.append(list(state)+list(pose))
+                frames.append(list(state[:20])+list(pose)+list(state[20:]))
                 if interactive and samples[j+1]:
                     print("cue",["left","right"][int(samples[j+1])-1],"support",int(state[9]))
             if interactive:
                 print(f"frame {len(frames)}  xyz {state[0]:.3f} {state[1]:.3f} {state[2]:.3f}  "
-                      f"root {state[6]:.4f} m  achieved {state[7]:.4f} m  wall {bool(state[15])} feet {int(pose[14])} {int(pose[15])} relative X {state[16]:.4f} m")
+                      f"root {state[6]:.4f} m  achieved {state[7]:.4f} m  wall {bool(state[15])} feet {int(pose[14])} {int(pose[15])} relative X {state[16]:.4f} m snap {state[22]:.4f} m air ticks {int(state[23])}")
     finally:
         assert lib.course_close(w)
         assert not lib.course_close(w)
@@ -83,7 +85,7 @@ def commands():
 
 
 if len(sys.argv)==1:
-    run(int(input("0 wall / 1 turntable / 2 gentle / 3 steep / 4 ledge / 5 steps / 6 moving wall: ")),commands(),True)
+    run(int(input("0 wall / 1 turntable / 2 gentle / 3 steep / 4 ledge / 5 steps / 6 moving wall / 7 deck drop: ")),commands(),True)
 else:
     cases = []
     for mode,inputs in [
@@ -98,7 +100,20 @@ else:
     ]:
         f = run(mode,inputs)
         cases.append(dict(mode=mode,inputs=inputs,frames=f))
-    wall,drive,deck,gentle,steep,edge,steps,moving = [c["frames"] for c in cases]
+    for snap in (0,.25,.45,.85):
+        inputs = [[130,0,0,5,0]]
+        frames = run(7,inputs,snap=snap)
+        cases.append(dict(mode=7,inputs=inputs,frames=frames,snap=snap))
+        for tick,height in [(29,.4),(89,.8)]:
+            f = frames[tick]
+            if snap>=height:
+                assert f[9]==1 and height-.004<f[54]<=snap and f[55]==0
+            else:
+                assert f[9]==0 and f[54]==0 and f[55]==1
+                assert all(r[54]==0 for r in frames[tick:tick+35])
+        assert abs(frames[-1][1]+.19)<.005 and frames[-1][9]==1
+        print("deck limit",snap,"peak airborne ticks",max(r[55] for r in frames))
+    wall,drive,deck,gentle,steep,edge,steps,moving = [c["frames"] for c in cases[:8]]
     requested = sum(f[6] for f in wall[:120])
     achieved = sum(f[7] for f in wall[:120])
     assert abs(requested-2.8)<1e-5 and abs(achieved-2.14)<.002
@@ -129,11 +144,11 @@ else:
     assert max(r[18] for r in wall[:60])>.99 and wall[119][18]<.05
     print("Deck radius drift",max(abs(math.hypot(r[0],r[2])-1.5) for r in deck),
           "stair X error",abs(steps[-1][0]-3.5),"maximum leg Y residual",max(abs(r[k]) for r in steps for k in (38,39)))
-    print(f"917 native frames, wall root {requested:.4f} m requested, {achieved:.4f} m achieved")
+    print(f"1437 native frames, wall root {requested:.4f} m requested, {achieved:.4f} m achieved")
     lib.course_batch.argtypes = [c.c_uint32,c.c_uint32]+buffer+buffer
-    state = (c.c_float*20)()
+    state = (c.c_float*24)()
     batch = (c.c_float*512)()
-    w = lib.course_open(0,state,20)
+    w = lib.course_open(0,state,24)
     times = []
     for frame in range(70):
         start = time.perf_counter_ns()

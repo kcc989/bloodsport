@@ -61,6 +61,42 @@ Use a clear initial pose. Resolve initial overlap separately with
   This is a single pass. Use short steps for corners and fast rotation.
   The application owns speed limits, steering and all behavior decisions.
 
+## Drops and explicit ground attachment
+
+`Intent.snap_limit` defaults to None, preserving the capsule controller's
+own snap behavior. Set Some(0.0) to disable snapping for this tick, or
+Some(meters) to authorize a bounded downward correction. Either explicit
+setting disables the underlying Rapier snap. The value must be finite,
+nonnegative and no larger than probe reach. Include enough extra reach
+for the capsule clearance above a slope.
+
+The helper resolves ordinary movement first. It rejects attachment while
+the requested displacement or integrated velocity points upward. For a
+walkable first sweep hit it computes the travel needed to leave the
+configured normal offset. Corrections above 2 mm and within the limit
+require a second walkable hit on the same collider at the proposed pose.
+No correction is applied across a miss, steep first hit or excessive gap.
+A fall due to velocity and gravity is separate from this correction.
+The limit bounds only the extra snap.
+
+Read `Feedback.snapped` for the positive downward correction in meters.
+The center, movement, residual, actual_velocity and final probe all
+include the correction. Integrated velocity excludes the snap. The
+original movement contact list does not gain a synthetic contact. Use
+the final probe for the supporting collider. A probe can see a floor
+during free fall while support is still Airborne.
+
+The **Deck drop** course changes floor height before sampling carry on
+ticks 30 and 90. Its application authorizes positive snap only when the
+previous tick was Walkable. Use a 45 cm limit, then reset and try 85 cm.
+The 40 cm drop needs about 39.7 cm of extra travel after gravity. The
+80 cm drop exceeds the smaller limit and produces 23 airborne ticks.
+The larger limit follows both changes immediately. A host that continues
+to authorize positive snap while falling will attach earlier.
+
+This package has no foot-lock state. Ground attachment moves the capsule.
+Pose and stance ownership stay with the application and animation package.
+
 ## Root motion and rotating supports
 
 Sample `animation.root_motion(asset, root, start, end)` for a top-level
@@ -208,7 +244,7 @@ through stance or check every limb against arbitrary obstacles.
 ### Replay and profile
 
 The hosts compare 60 authored poses to 1e-5 per component. They compare
-917 ticks of physical state, probe and pose data to 1e-4 across braking,
+1,437 ticks of physical state, probe and pose data to 1e-4 across braking,
 strafe, rotating support, 20° and 55° slopes, a ledge, stairs and fixed
 and moving walls. Two cycles requested 2.8000 m and achieved 2.1402 m
 before bypassing the fixed wall. Native radius drift on the 1.5 m deck
