@@ -85,13 +85,14 @@ export async function testStream() {
   check(!stream.push(block) && !stream.close(), "closed stream");
 
   // A live, silent sink exercises async context control without a physical speaker.
-  const live = new AudioContext({ sinkId: { type: "none" } });
+  const live = new AudioContext({ sampleRate: 48000, sinkId: { type: "none" } });
   try {
     const changes = [];
     const off = observeDevice(live, (_, type) => changes.push(type));
     const selection = await selectDevice(live, { type: "none" });
     check(selection === (capabilities(live).deviceSelection ? "selected" : "unsupported"), "selection");
     await live.resume();
+    const realtime = await pump(live);
     await live.suspend();
     for (let i = 0; i < 100 && !changes.includes("statechange"); ++i)
       await new Promise(resolve => setTimeout(resolve, 5));
@@ -102,8 +103,43 @@ export async function testStream() {
     check(count === changes.length, "unsubscribe");
     await live.close();
     check(await selectDevice(live, "") === "closed", "closed selection");
-    return { elapsed, first, selection, overlapMeanUs };
+    return { elapsed, first, selection, overlapMeanUs, realtime };
   } finally {
     if (live.state !== "closed") await live.close();
+  }
+}
+
+// Run a bounded producer against Chromium's live silent sink. Count acknowledged
+// frames independently of the offline sample-by-sample assertion above.
+async function pump(live) {
+  const queue = await openStream(live, 2048);
+  try {
+    const pcm = new Float32Array(1024);
+    check(queue.refill(2048, 0) === "invalid" && queue.refill(2049, 1) === "invalid", "limits");
+    check(queue.refill(1000, 512) === 1 && queue.refill(2048, 512) === 4, "priming");
+    let blocks = 0;
+    const started = performance.now();
+    while (blocks < 32 || queue.stats().pending > 0) {
+      check(performance.now() - started < 5000, "live queue timeout");
+      const count = queue.refill(2048, 512);
+      check(typeof count === "number", "device state " + count);
+      for (let i = 0; i < count && blocks < 32; ++i) {
+        pcm[blocks % 2] = 0;
+        pcm[1 - blocks % 2] = blocks < 16 ? 0.1772 : 0.0886;
+        check(queue.push(pcm), "live submission");
+        blocks++;
+      }
+      if (queue.stats().state === "ready") {
+        check(queue.refill(2048, 512) === 0 && queue.start(live.currentTime), "live start");
+      }
+      await new Promise(resolve => setTimeout(resolve, 2));
+    }
+    const stats = queue.stats();
+    check(stats.consumed === 16384 && stats.available === 2048, "live drain");
+    return { ms: performance.now() - started, frames: stats.consumed, rate: live.sampleRate,
+             missed: stats.underruns };
+  } finally {
+    queue.close();
+    check(queue.refill(2048, 512) === "closed", "closed refill");
   }
 }

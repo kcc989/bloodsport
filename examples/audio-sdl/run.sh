@@ -21,12 +21,12 @@ python3 - <<'PY'
 import struct
 with open("capture.raw", "rb") as stream:
     frames = list(struct.iter_unpack("=ff", stream.read()))
-assert len(frames) >= 2048
+assert len(frames) >= 16384
 peaks = [(i, pair) for i, pair in enumerate(frames) if max(map(abs, pair)) > 0.0001]
-assert len(peaks) == 4
+assert len(peaks) == 32
 for index, (frame, pair) in enumerate(peaks):
     assert frame == peaks[0][0] + 512 * index
     assert abs(pair[index % 2]) < 0.0001
-    assert abs(pair[1 - index % 2] - 0.1772) < 0.0001
+    assert abs(pair[1 - index % 2] - (0.1772 if index < 16 else 0.0886)) < 0.0001
 print("SDL2 disk driver verified stereo float output")
 PY
