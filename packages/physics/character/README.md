@@ -387,3 +387,78 @@ compare four paired tracks and a translating, rotating deck. Over 180 ticks
 at 0.5 m/s and 1.5 rad/s the peak native support-relative position error
 was 7.93 micrometers. The stopped deck accepted rest, then removing it
 restored downward velocity on the next tick.
+
+## External impulses, barrier response and landing
+
+Run `examples/physics/character/verify.sh --web` and serve
+`backends/physics-rapier/target/locomotion/web` over HTTP. Open **Impulse study**
+from the motion lab. Run the 3.5 s trace or scrub to a collision, impulse
+or deck contact. The side view compares the amber requested endpoint with
+the resolved capsule center. The overhead view shows the moving support.
+Set vertical impulse to zero to test the ledge without a launch.
+
+The native terminal consumer prints one row per tick. For example, run
+
+```sh
+cd backends/physics-rapier/target/locomotion
+python3 impact.py 0 10 8 3 6 0.5
+```
+
+Arguments are the fast probe flag, X and Y impulses in N·s, air acceleration
+and ground friction in m/s², then first-contact restitution. Use
+`1 10 8 3 6 0` to exercise the thin barrier at high speed.
+
+### Integration
+
+Both [response functions](impact.blood) are pure. Applications can use them
+independently of the controller or any animation package.
+
+- Call `impulse_velocity(velocity, impulse, kg)` once per external impulse.
+  It adds impulse divided by virtual mass in kg, independent of dt. The
+  mass must be in [1e-6, 1e6]. This does not push any rigid body.
+- Call `impact(incident, surface, normal, restitution, tangent_loss)` for a
+  selected contact. Inputs are world velocities in m/s and an outward
+  normal toward the capsule. Supply surface velocity at the contact point
+  for moving geometry. Zero is appropriate for a stationary barrier.
+  The helper normalizes the normal, subtracts surface velocity and returns
+  positive closing speed for inward motion. It reverses the closing
+  component scaled by restitution, retains the tangent multiplied by
+  `1 - tangent_loss`, and adds surface velocity back. Both coefficients
+  are in [0, 1]. Separating and tangent motion pass through unchanged.
+  The result is a proposed outgoing velocity for a subsequent tick.
+- The helpers reject nonfinite inputs, vector components above 1e6 in
+  magnitude, near-zero normals and out-of-range output velocities.
+  They do not solve simultaneous contacts or sweep remaining time after
+  an impact. Keep `advance`'s clipped velocity unless the application
+  explicitly replaces components. Read actual travel from
+  `movement.displacement`, independent of that choice.
+
+The [Blood course](../../../examples/physics/character/impact.blood) uses
+a 2 kg virtual mass at 60 Hz. It selects `AxisResponse` from previous
+support, uses zero air friction, and adds the external impulse after
+steering on tick 45. It uses a measured wall normal only on first impact,
+replacing X while preserving vertical contact clipping. Ground X braking
+starts at tick 120. The lower deck moves along Z at 0.4 m/s. Each supported
+tick uses `Anchor.travel` across one world step to measure carry.
+The demo controls and sequence are application decisions.
+
+### Observations
+
+The seven paired fixtures each run twice on Linux and twice in Chromium.
+All 18 fields per tick are compared across targets within 1e-4. Ticks
+start at zero. These are measurements for this geometry and schedule.
+
+| Trial | Observed result |
+| --- | --- |
+| Accelerate into barrier | First contact at tick 27 at 4 m/s. Restitution 0.5 gives 2 m/s outward. |
+| High-speed probe | X request −4.0033 m, actual −1.2299 m. The 0.25 m radius capsule stayed outside the near face of the 0.02 m wall. |
+| Air acceleration 0, 3, 8 | X speeds at tick 70 were 5.20, 3.95 and 3.00 m/s. |
+| Default impulses 10 and 8 | Deck landing at tick 99, 4.993 m/s downward before clipping, vertical speed below 0.001 m/s afterward. |
+| Ground friction 6 versus 12 | X stopped at tick 149 versus 134, below 1e-4 m/s. |
+| Zero vertical impulse | Left the ledge at tick 75 and landed at tick 94. |
+
+Peak Z slip after landing was below 0.04 mm in the native fixtures. The
+tests bound it to 1 mm. The high-speed fixture checks a single stationary
+barrier. It offers no general guarantee for arbitrary thin or moving
+geometry. Some extreme slider combinations can remain in motion at the
+end of the displayed interval.

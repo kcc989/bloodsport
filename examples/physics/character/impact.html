@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Impulse study · Bloodsport</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10191e;color:#f4f2e9;font:16px/1.45 system-ui}
+main{max-width:1080px;margin:auto;padding:clamp(14px,4vw,42px)}
+header,nav,section,footer{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header{color:#94afbc;text-transform:uppercase;letter-spacing:.13em;font:13px monospace}
+a,output{color:#8ce7d1}h1{font-size:clamp(32px,5vw,54px);letter-spacing:-.05em;margin:12px 0}
+p,label,small{color:#b3c8cf}button,select{background:#233942;color:inherit;border:1px solid #47616a;padding:8px 14px;border-radius:8px;font:inherit;cursor:pointer}
+button:hover,button:focus-visible{border-color:#81e1cb}#play{background:#8ce7d1;color:#162325;min-width:100px}
+canvas{display:block;width:100%;background:#192930;border-radius:14px;margin:12px 0}
+nav{justify-content:start}section{margin:18px 0;border-block:1px solid #38505a;padding:16px 0}
+label{display:grid;gap:4px;flex:1;min-width:150px}input{accent-color:#8ce7d1;width:95%;cursor:pointer}
+output,#events{font:15px/1.6 monospace}strong,#events{color:#ffbd79}#time{flex:1;min-width:120px}
+</style>
+<main>
+<header><a href="index.html">← Motion lab</a><span>60 Hz · 210 ticks</span></header>
+<footer><h1>Impulse study</h1><select id="scenario" aria-label="Experiment">
+<option value="0">Barrier and launch</option><option value="1">High-speed barrier</option></select></footer>
+<p>A 2 kg virtual capsule accelerates into a 2 cm barrier. At tick 45 an external impulse carries it toward the ledge. A lower deck moves along Z, toward the viewer. Braking begins at tick 120.</p>
+<canvas width="1000" height="310" aria-label="Capsule course in side and overhead views with trajectory and requested endpoint"></canvas>
+<footer><output id="state">Loading…</output><strong>Amber ring · requested endpoint</strong></footer>
+<nav><button id="play">Run</button><button id="wall">Impact</button><button id="lift">Impulse</button><button id="land">Deck</button><input id="time" aria-label="Tick" type="range" min="0" max="209" value="27"></nav>
+<p id="events"></p>
+<output id="delta"></output>
+<section>
+<label>Horizontal impulse<output id="xv"></output><input id="x" type="range" min="6" max="14" step=".5" value="10"></label>
+<label>Vertical impulse<output id="yv"></output><input id="y" type="range" min="0" max="12" step=".5" value="8"></label>
+<label>Air acceleration<output id="av"></output><input id="a" type="range" min="0" max="10" step=".5" value="3"></label>
+<label>Ground friction<output id="fv"></output><input id="f" type="range" min="3" max="15" step=".5" value="6"></label>
+<label>First rebound<output id="bv"></output><input id="b" type="range" min="0" max=".75" step=".05" value="0"></label>
+</section>
+<small>Set vertical impulse to zero to walk off the ledge. The high-speed probe adds −480 N·s at tick zero and disables rebound. All traces are resolved by the same Blood application and Rapier WASM instance.</small>
+</main>
+<script type="module">
+const $=id=>document.getElementById(id)
+async function load(name,env={}){
+  const {instance}=await WebAssembly.instantiate(await(await fetch(name+'.wasm')).arrayBuffer(),{env})
+  instance.exports.__wasm_call_ctors?.()
+  return instance.exports
+}
+const app=await load('motion',await load('solver')),ptr=app.blood_alloc(3780*4,16)
+function trace(args){
+  if(!ptr||app.impact_trace(...args,ptr,3780)!==210)throw Error('Impact trace rejected')
+  const values=new Float32Array(app.memory.buffer,ptr,3780).slice()
+  return Array.from({length:210},(_,i)=>values.subarray(i*18,i*18+18))
+}
+const c=document.querySelector('canvas').getContext('2d')
+let rows,hit,landing,handle,start
+function draw(){
+  const i=+$('time').value,r=rows[i],prev=rows[i-1]||[-1.5,1.01]
+  const left=+$('scenario').value?-6:-3.7
+  const right=Math.max(...rows.map(a=>a[0]))+1
+  const scale=Math.min(58,625/(right-left))
+  const x=v=>20+(v-left)*scale,y=v=>242-v*scale
+  c.clearRect(0,0,1000,310)
+  c.save();c.beginPath();c.rect(0,0,660,310);c.clip()
+  c.fillStyle='#405760'
+  c.fillRect(x(-7),y(0),6*scale,.2*scale)
+  c.fillStyle='#e09060'
+  c.fillRect(x(-3.01),y(4),Math.max(2,.02*scale),4*scale)
+  c.fillStyle='#537e8a'
+  c.fillRect(x(-3),y(-.5),24*scale,.4*scale)
+  c.font='15px monospace';c.fillStyle='#d1e1e6'
+  c.fillText('SIDE   /   X · Y',484,23)
+  c.strokeStyle='#89b5bb';c.lineWidth=2;c.setLineDash([4,5])
+  c.beginPath();c.moveTo(x(-1.5),y(1.01))
+  for(const p of rows)c.lineTo(x(p[0]),y(p[1]))
+  c.stroke();c.setLineDash([])
+  c.fillStyle='#8ce7d1';c.beginPath();c.roundRect(x(r[0]-.25),y(r[1]+1),scale*.5,scale*2,.25*scale);c.fill()
+  c.strokeStyle='#ffbd79';c.lineWidth=3;c.beginPath();c.arc(x(prev[0]+r[3]),y(prev[1]+r[5]),scale*.22,0,2*Math.PI);c.stroke()
+  c.restore()
+  c.fillStyle='#21353e';c.fillRect(670,0,330,310)
+  c.font='15px monospace';c.fillStyle='#d1e1e6'
+  c.fillText('OVERHEAD   /   X · Z',690,23)
+  const zoom=Math.min(45,290/(right+3.6)),tx=v=>690+(v+3.6)*zoom,tz=v=>143+v*zoom
+  c.save();c.beginPath();c.rect(690,40,290,220);c.clip()
+  c.fillStyle='#385c68';c.fillRect(tx(-3),tz(r[17]-5),24*zoom,10*zoom)
+  c.strokeStyle='#53808d';c.lineWidth=1
+  for(let j=-5;j<=5;j++){
+    c.beginPath();c.moveTo(tx(-3),tz(r[17]+j));c.lineTo(980,tz(r[17]+j));c.stroke()
+  }
+  c.fillStyle='#405760';c.fillRect(tx(-7),tz(-3),6*zoom,6*zoom)
+  c.fillStyle='#e09060';c.fillRect(tx(-3.01),tz(-3),2,6*zoom)
+  c.beginPath();c.moveTo(tx(-1.5),tz(0));c.strokeStyle='#b9dce1';c.lineWidth=2
+  for(const p of rows)c.lineTo(tx(p[0]),tz(p[2]))
+  c.stroke();c.fillStyle='#8ce7d1';c.beginPath();c.arc(tx(r[0]),tz(r[2]),.25*zoom,0,2*Math.PI);c.fill()
+  c.restore()
+  c.fillText('Deck Z +'+r[17].toFixed(2)+' m   ↓ 0.4 m/s',690,288)
+  $('state').textContent='Tick '+i+' · '+['Air','Upper surface','Moving deck'][r[13]]+' · XYZ '+Array.from(r.slice(0,3),v=>Math.abs(v)<.0005?'0.000':v.toFixed(3)).join(' / ')+' m'
+  $('delta').textContent='X requested '+r[3].toFixed(4)+' m → resolved '+r[4].toFixed(4)+' m · Y requested '+r[5].toFixed(4)+' m → resolved '+r[6].toFixed(4)+' m'
+}
+function pause(){cancelAnimationFrame(handle);handle=0;$('play').textContent='Run'}
+function seek(i){pause();$('time').value=i;draw()}
+function update(){
+  const fast=+$('scenario').value
+  $('b').disabled=!!fast
+  if(fast)$('b').value=0
+  const args=[fast]
+  for(const [id,unit] of [['x',' N·s'],['y',' N·s'],['a',' m/s²'],['f',' m/s²'],['b','']]){
+    $(id+'v').textContent=$(id).value+unit
+    args.push(+$(id).value)
+  }
+  rows=trace(args)
+  hit=rows.findIndex(r=>r[14]>0)
+  landing=rows.findIndex(r=>r[13]===2)
+  const stop=rows.findIndex((r,i)=>i>=Math.max(120,landing)&&Math.abs(r[11])<1e-4)
+  $('events').textContent='Wall '+rows[hit][14].toFixed(2)+' m/s → '+Math.abs(rows[hit][11]).toFixed(2)+' m/s · Deck tick '+landing+' · Landing '+rows[landing][16].toFixed(2)+' m/s · '+(stop<0?'Still moving':'Stopped X at tick '+stop)
+  pause();draw()
+}
+function play(t){
+  $('time').value=Math.min(209,Math.floor((t-start)*.06));draw()
+  if(+$('time').value===209)pause();else handle=requestAnimationFrame(play)
+}
+$('play').onclick=()=>{if(handle)return pause();start=performance.now();$('play').textContent='Pause';handle=requestAnimationFrame(play)}
+$('wall').onclick=()=>seek(hit)
+$('lift').onclick=()=>seek(45)
+$('land').onclick=()=>seek(landing)
+$('time').oninput=()=>seek(+$('time').value)
+$('scenario').onchange=()=>{update();seek(hit)}
+for(const el of document.querySelectorAll('section input'))el.oninput=update
+update()
+if(location.search==='?test'){
+  const cases=await(await fetch('impact.json')).json()
+  for(const sample of cases){
+    const a=trace(sample.args),b=trace(sample.args)
+    for(let i=0;i<a.length;i++){
+      if(!a[i].every((v,j)=>Object.is(v,b[i][j])&&Math.abs(v-sample.rows[i][j])<.0001))
+        throw Error('Impact replay mismatch '+sample.args+' tick '+i)
+    }
+  }
+  document.body.dataset.frames=cases.length*210
+}
+</script>
+</html>
