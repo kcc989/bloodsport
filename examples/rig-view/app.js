@@ -98,7 +98,8 @@ function session() {
     const lighting = studio ? alloc(3232) : paint ? alloc(544) : 0;
     const air=paint ? alloc(592) : 0;
     const local=paint ? alloc(1360) : 0;
-    let flags = paint ? (params.has("fog") ? 64 : 0)+(params.has("lamps") ? 768 : 0) : 7;
+    const spot=paint ? alloc(1376) : 0;
+    let flags = paint ? (params.has("fog") ? 64 : 0)+(params.has("spot") ? 2816 : params.has("lamps") ? 768 : 0) : 7;
     cache = litCache(device, 1);
     const shader = await litShader();
     const open = initialLimit => litTarget(canvas, device, shader,
@@ -109,7 +110,7 @@ function session() {
         cull: params.get("cull") ?? "none", blend: params.get("blend") ?? "over",
         address: params.has("bgra") ? "repeat" : "clamp-to-edge",
         overlay: params.has("overlay"),
-        shadowSize, atlas, cache, revision: "scene", initialLimit, frameLimit: 9<<20,
+        shadowSize, spotShadow:paint, atlas, cache, revision: "scene", initialLimit, frameLimit: 9<<20,
         joints: gpu ? nj : 0, bind: new Uint8Array(app.memory.buffer, bind, nv*48),
       });
     target = await open(6<<20);
@@ -131,9 +132,9 @@ function session() {
     }, options);
     const status = () => {
       if (paint) document.querySelector("header").lastChild.textContent=flags>=256 ?
-        "KayKit / Local lights · "+[0,1,4,8,16][(flags>>8)-1] : "KayKit / Materials";
+        (flags>=2048 ? "Spot / Y flip · D mask · U shadow · " : "KayKit / Local lights · ")+[0,1,4,8,16][((flags>>8)&7)-1] : "KayKit / Materials";
       label.textContent = (playing ? "Move to orbit · Click to scrub" : "Move to scrub · Click to play") +
-        (paint ? " · F mist · H haze · L lights · R rebuild" : "") + (gpu ? " · GPU skin" : " · CPU skin") + " · S shadows " + (shadows ? "on" : "off") + " · " + (adapter.info.architecture || adapter.info.vendor);
+        (paint ? " · F mist · H haze · L lights · T spot · R rebuild" : "") + (gpu ? " · GPU skin" : " · CPU skin") + " · S shadows " + (shadows ? "on" : "off") + " · " + (adapter.info.architecture || adapter.info.vendor);
     };
     canvas.addEventListener("click", () => { playing = !playing; status(); }, options);
     canvas.addEventListener("pointermove", e => {
@@ -150,7 +151,14 @@ function session() {
         session();
         return;
       }
-      if (paint && !e.repeat && e.code==="KeyL") { flags=(flags+256)%1536; status(); }
+      if (paint && !e.repeat) {
+        if (e.code==="KeyT") flags=(flags&255)|(flags>=2048 ? 0 : 2816);
+        if (flags>=2048) {
+          flags ^= ({KeyY:4096, KeyD:8192, KeyU:16384}[e.code] ?? 0);
+          if (e.code==="KeyL") flags=(flags&~1792)|({2:3,3:5,5:2}[(flags>>8)&7]<<8);
+        } else if (e.code==="KeyL") flags=(flags+256)%1536;
+        status();
+      }
       if (paint && !e.repeat && e.code==="KeyF") flags=(flags&~128)^64;
       if (paint && !e.repeat && e.code==="KeyH") flags=(flags&~64)^128;
       if (paint && !e.repeat) flags ^= ({KeyN:1,KeyM:2,KeyG:4,KeyE:8,KeyB:16,KeyQ:32}[e.code] ?? 0);
@@ -191,15 +199,17 @@ function session() {
           let bytes = paint ? app.rig_finish(view,1,lighting,1,flags) : studio ? app.rig_lights(view,1,lighting,1,tick,flags) : 112;
           const fog=paint && (flags&192);
           const lamps=paint && flags>=256;
+          const projected=paint && flags>=2048 && !(flags&16384);
           if (lamps) {
             if (!bytes || !(bytes=app.rig_lamps(lighting,1,local,1,flags))) throw Error("Invalid lamps");
+            if (projected && !(bytes=app.rig_spot(local,1,spot,1,flags))) throw Error("Invalid spotlight");
           } else if (fog) {
             if (!bytes || !(bytes=app.rig_fog(lighting,1,air,1,flags))) throw Error("Invalid atmosphere");
           }
           const mem = app.memory.buffer;
           if (directions && !paint) new Float32Array(mem,view+92,1)[0]=2;
           const visible = new Uint32Array(mem, view + 100, 1)[0];
-          target.submit(w, h, new Uint8Array(mem, lamps ? local : fog ? air : studio || paint ? lighting : view, bytes),
+          target.submit(w, h, new Uint8Array(mem, projected ? spot : lamps ? local : fog ? air : studio || paint ? lighting : view, bytes),
             new Uint8Array(mem, vertices, ((gpu ? 0 : visible*nv)+4)*16),
             gpu ? new Uint8Array(mem, joints, visible*nj*48) : null,
             morph ? new Float32Array(mem,weights,visible*2) : null);

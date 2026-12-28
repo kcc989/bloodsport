@@ -79,7 +79,10 @@ def capture(name, expected=None, previous=None):
         time.sleep(.1)
     prefix = "wayland" if weston else "window"
     image.save(out / f"{prefix}-{name}.png")
-    if name != "culled":
+    if name in ("mask","flip"):
+        # Nine PCF taps give ten possible grayscale values plus sky.
+        assert 8 <= len(image.getcolors(1000000)) <= 11
+    elif name != "culled":
         assert len(image.getcolors(1000000)) > 20
     return image
 
@@ -127,6 +130,18 @@ try:
             changed(left,capture(f"lamps-{n}"),5000)
         key(ord("l"))
         capture("lamps-reset",expected=left)
+        key(ord("t"))
+        spot=capture("spot",previous=left)
+        changed(left,spot,5000)
+        key(ord("u"))
+        changed(spot,capture("bypass",previous=spot),3000,4)
+        key(ord("u"))
+        key(ord("d"))
+        mask=capture("mask",previous=spot)
+        key(ord("y"))
+        changed(mask,capture("flip",previous=mask),10000)
+        key(ord("t"))
+        capture("spot-reset",expected=left)
         key(ord("r"))
         time.sleep(1)
         assert left.tobytes()==capture("rebuilt").tobytes()

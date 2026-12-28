@@ -139,6 +139,12 @@
     "p95": [112.284777,374.122967,755.403488],
     "p99": [161.080513,582.848944,1230.92404]
   },
+  "spot": {
+    "source": "Bloodshot PointLight3D and pointFlux as in lamps. Existing lit.wgsl depth filter shared by both projections.",
+    "method": "Compare spotlight PCF on the CC0 Knight floor with segment intersections through independently CPU-posed triangles. Also compare native and Chromium captures.",
+    "benchmark": "evidence/spot.json",
+    "scope": "SwiftShader, 960x540, two 512px tiles, 1/4/16 local lights. Timings in ms ordered [sun only, sun plus spot] for shadow casting. See SPOT.md."
+  },
   "lamps": {
     "source": "Bloodshot PointLight3D and pointFlux on the CC0 Knight above.",
     "method": "Compare point and cone lights to independent floor rays and compare native and browser lighting.",

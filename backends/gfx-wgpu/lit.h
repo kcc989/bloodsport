@@ -42,6 +42,7 @@ typedef struct {
   size_t normal_bytes;
   // Optional linear G roughness / B metallic and sRGB emission. Zero means white.
   LitMap metallic_roughness, emissive;
+  bool spot_shadow; // reserve a second shadow tile
 } LitAtlas;
 
 typedef struct {
@@ -61,6 +62,7 @@ typedef struct { uint32_t instances, strips; bool shadows; uint32_t parts, ends[
   // When nonzero, instances counts local poses and placed counts actors.
   uint32_t placed;
   float sky[4]; // opaque clear if alpha is one
+  bool spot;
   bool fine_shadows; // optionally keep the complete fine prefix for all casters
 } LitDraw;
 
@@ -75,6 +77,7 @@ typedef struct {
   WGPUComputePipeline skin;
   WGPUBindGroup caster, surface, deform;
   WGPUBuffer rows, palette, offsets, coefficients;
+  uint32_t spot_tile;
   uint32_t targets;
   uint32_t joints;
   WGPUTextureView shadow, depth, atlas, normal, metallic_roughness, emissive;
@@ -267,6 +270,10 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
     for (size_t i=0;i<floats;i++) if (!isfinite(offsets[i])) return p;
     for (size_t i=6;i<prefix;i+=7) if (fabsf(offsets[i])!=1) return p;
   }
+  if (atlas.spot_shadow) {
+    if (!atlas.normal || shadow_size*2>l.maxTextureDimension2D) return p;
+    p.spot_tile=shadow_size;
+  }
   uint32_t white=UINT32_MAX;
   LitMap maps[]={{atlas.normal,atlas.normal_width,atlas.normal_height,atlas.normal_bytes},
                  atlas.metallic_roughness,atlas.emissive};
@@ -362,7 +369,7 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
     }
     wgpuQueueWriteBuffer(queue,p.offsets,0,offsets,floats*4);
   }
-  p.shadow = lit_depth(device, shadow_size, shadow_size, true);
+  p.shadow = lit_depth(device, shadow_size+p.spot_tile, shadow_size, true);
   p.depth = lit_depth(device, w, h, false);
   p.vertices = lit_buffer(device, 16ull*(stride*capacity*(p.frames ? 3 : p.smooth ? 2 : 1) + receivers), WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
   p.constants = lit_buffer(device, 3232, WGPUBufferUsage_Uniform);
@@ -443,12 +450,22 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
   LitDraw pending={0};
   if (p->normal) {
     const unsigned char *src=constants;
-    bool lamps=mode==5 || mode==6;
+    pending.spot=mode==7 || mode==8;
+    bool lamps=mode==5 || mode==6 || pending.spot;
     if ((mode!=3 && mode!=4 && !lamps) || bytes<160) return false;
     if (lamps) {
       float count;
       memcpy(&count,src+136,4);
-      if (!(count>=0 && count<=16) || (unsigned)count!=count || bytes!=592+48*(unsigned)count) return false;
+      if (!(count>=0 && count<=16) || (unsigned)count!=count || bytes!=(pending.spot ? 1376 : 592+48*(unsigned)count)) return false;
+      if (pending.spot) {
+        float slot,config[4],outer;
+        memcpy(&slot,src+140,4);
+        if (!p->spot_tile || !(slot>=0 && slot<count) || (unsigned)slot!=slot) return false;
+        memcpy(config,src+1360,16);
+        memcpy(&outer,src+592+48*(unsigned)slot+44,4);
+        if (!(outer>=0.05f && outer<=0.9999f && config[0]>=0.001f && config[1]>config[0] &&
+              config[1]<=65504 && config[2]>=0 && config[2]<config[0] && (config[3]==0 || config[3]==1))) return false;
+      }
       for (unsigned i=0;i<(unsigned)count;i++) {
         float q[12];
         memcpy(q,src+592+48*i,sizeof q);
@@ -459,7 +476,7 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
             (q[11]!=-1 && (q[11]<0 || q[11]>=q[7]))) return false;
       }
     }
-    if (mode==4 || mode==6) {
+    if (mode==4 || mode==6 || mode==8) {
       if (!lamps && bytes!=592) return false;
       float fog[12];
       memcpy(fog,src+544,sizeof fog);
@@ -621,6 +638,16 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
   wgpuRenderPassEncoderSetPipeline(pass, shadow ? p->sun : p->color);
   wgpuRenderPassEncoderSetBindGroup(pass, 0, shadow ? p->caster : p->surface, 0, NULL);
   wgpuRenderPassEncoderSetIndexBuffer(pass, p->indices, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
+  if (shadow && p->spot_tile) {
+    uint32_t side=p->spot_tile;
+    if (draw.spot) {
+      wgpuRenderPassEncoderSetViewport(pass,side,0,side,side,0,1);
+      wgpuRenderPassEncoderSetScissorRect(pass,side,0,side,side);
+      wgpuRenderPassEncoderDrawIndexed(pass,p->count,n,0,0,n);
+    }
+    wgpuRenderPassEncoderSetViewport(pass,0,0,side,side,0,1);
+    wgpuRenderPassEncoderSetScissorRect(pass,0,0,side,side);
+  }
   if (n && draw.fine_indices) {
     uint32_t fine=shadow && draw.fine_shadows ? actors : draw.fine_instances;
     if (fine) wgpuRenderPassEncoderDrawIndexed(pass,draw.fine_indices,fine,0,0,0);

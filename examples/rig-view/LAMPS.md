@@ -6,6 +6,8 @@
 |---|---|---|
 | ![One light](evidence/lamps-1.png) | ![Four lights](evidence/lamps-4.png) | ![Atmosphere](evidence/lamps-mist.png) |
 
+For a cone that casts shadows alongside the sun, see [spotlight shadows](SPOT.md).
+
 ## Try it
 
 Use the [material build and local server instructions](MATERIALS.md#try-it).
@@ -61,9 +63,10 @@ let bytes=gfx.local_frame(mut out,frame,[key,fill],.None)
 * A changed list requires full submission. Camera-only redraw keeps the
   previous list. The adapter owns no scene registry or light history.
   It evaluates the active prefix at each shaded fragment. There is no
-  automatic culling, clustering, range cutoff, local shadow map or IES
+  automatic culling, clustering, range cutoff or IES
   texture. Larger scenes should choose relevant lights before submission.
-  There is no additional GPU allocation, bind group or pass.
+  The light list needs no additional GPU allocation, bind group or pass.
+  The interactive paint viewer reserves the optional second depth tile for T.
 
 ## Attenuation and verification
 

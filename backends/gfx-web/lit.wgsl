@@ -34,8 +34,27 @@ fn actor_vertex(i:u32,k:u32,actorIndex:u32) -> Vertex {
     }
     return vertices[k * view.draw.x + i];
 }
+// Physical cone angle and outgoing axis follow the pointFlux packet.
+fn spot_clip(p:vec3f)->vec4f {
+    let lamp=view.strips[9u+u32(view.point.w)];
+    let f=lamp.color.xyz;
+    let pole=select(vec3f(0,1,0),vec3f(0,0,1),abs(f.y)>0.999);
+    let right=normalize(cross(f,pole));
+    let up=cross(right,f);
+    let rel=p-lamp.a.xyz;
+    let z=dot(f,rel);
+    let planes=view.strips[25].a;
+    let c=lamp.color.w;
+    let scale=c*inverseSqrt(1.-c*c);
+    return vec4f(dot(right,rel)*scale,dot(up,rel)*scale,
+        (z-planes.x)*planes.y/(planes.y-planes.x),z);
+}
+
 @vertex fn caster(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32)
         -> @builtin(position) vec4f {
+    if (view.focus.w>=7. && k>=view.draw.y) {
+        return spot_clip(vertices[(k-view.draw.y)*view.draw.x+i].position);
+    }
     return light_clip(actor_vertex(i,k,k).position);
 }
 struct Surface {
@@ -80,12 +99,21 @@ fn project(p: vec3f) -> vec4f {
 }
 fn visibility(p: vec3f) -> f32 { return shadow_pcf(p,0.0025); }
 fn shadow_pcf(p:vec3f,bias:f32) -> f32 {
-    let q = light_clip(p);
-    if (view.draw.y == 0u || view.draw.z == 0u || any(abs(q.xy) >= vec2f(1.0 - 4.0 / f32(textureDimensions(shadow).x))) || q.z < 0.0 || q.z > 1.0) {
+    return depth_filter(light_clip(p).xyz,bias,0);
+}
+fn spot_visibility(p:vec3f)->f32 {
+    let q=spot_clip(p);
+    let b=view.strips[25].a;
+    if (q.w<=b.x+b.z || q.w>b.y) { return 1.; }
+    let bias=b.x*b.y*b.z/((b.y-b.x)*q.w*(q.w-b.z));
+    return depth_filter(q.xyz/q.w,bias,i32(textureDimensions(shadow).y));
+}
+fn depth_filter(q:vec3f,bias:f32,offset:i32)->f32 {
+    if (view.draw.y == 0u || view.draw.z == 0u || any(abs(q.xy) >= vec2f(1.0 - 4.0 / f32(textureDimensions(shadow).y))) || q.z < 0.0 || q.z > 1.0) {
         return 1.0;
     }
     let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
-    let pixel = vec2i(uv * vec2f(textureDimensions(shadow)));
+    let pixel = vec2i(uv * f32(textureDimensions(shadow).y))+vec2i(offset,0);
     var sum = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
@@ -344,7 +372,7 @@ fn material_direct(base:vec3f,n:vec3f,l:vec3f,eye:vec3f,metal:f32,rough:f32,band
     var n=normalize(cross(dpdy(in.world),dpdx(in.world)));
     if (dot(in.normal,in.normal)>1e-5) { n=normalize(in.normal); }
     let slope=1.-abs(dot(l,n));
-    let texel=1./f32(textureDimensions(shadow).x);
+    let texel=1./f32(textureDimensions(shadow).y);
     let visibilityFactor=shadow_pcf(in.world,texel*(view.point.x+view.point.y*slope));
     var base=vec3f(0.085,0.14,0.22);
     var metal=0.;
@@ -377,6 +405,11 @@ fn material_direct(base:vec3f,n:vec3f,l:vec3f,eye:vec3f,metal:f32,rough:f32,band
     let eye=normalize(view.eye.xyz-in.world);
     let direct=material_direct(base,n,l,eye,metal,rough,bands);
     var radiance=direct*visibilityFactor*view.directional.rgb+view.radiance*base+emission;
+    var spot=1.;
+    if (view.focus.w>=7.) {
+        spot=spot_visibility(in.world);
+        if (view.strips[25].a.w==1.) { return vec4f(vec3f(spot),1); }
+    }
     if (view.focus.w>=5.) {
         for (var i=0u;i<u32(view.point.z);i++) {
             let lamp=view.strips[9u+i];
@@ -384,11 +417,11 @@ fn material_direct(base:vec3f,n:vec3f,l:vec3f,eye:vec3f,metal:f32,rough:f32,band
             let d2=dot(to,to);
             if (d2<=1.e-12 || dot(to,n)<=0.) { continue; }
             let dir=to*inverseSqrt(d2);
-            let flux=point_flux(lamp,-dir,d2);
+            let flux=point_flux(lamp,-dir,d2)*select(1.,spot,i==u32(view.point.w));
             radiance+=material_direct(base,n,dir,eye,metal,rough,bands)*flux;
         }
     }
-    if (view.focus.w==4. || view.focus.w==6.) {
+    if (view.focus.w==4. || view.focus.w==6. || view.focus.w==8.) {
         let fog=view.strips[8];
         let alpha=height_opacity(in.world,fog.a,fog.b.w);
         let scene=mix(radiance,fog.b.rgb,alpha);

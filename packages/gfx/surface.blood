@@ -255,6 +255,17 @@ test "local light packet direction, capacity and atomic rejection" {
     assert std.mem.size_of<LocalFrame>()==1360
     assert local_frame(mut out,[m],[],.None)==592
     assert local_frame(mut out,[m],[q;16],.Some(HeightFog {density:0.2,color:[1.0;3]}))==1360
+    let spot=[SpotFrame {base:out[0],projection:z}]
+    let select=SpotShadow {lamp:15,near:0.1,far:10.0,bias:0.01}
+    assert std.mem.size_of<SpotFrame>()==1376
+    assert spot_frame(mut spot,out,select)==1376 && spot[0].base.base.materials.shadow[3]==15.0
+    select.lamp=16
+    assert spot_frame(mut spot,out,select)==0
+    select.lamp=0
+    select.bias=select.near
+    assert spot_frame(mut spot,out,select)==0
+    select.bias=std.f32.NAN
+    assert spot_frame(mut spot,out,select)==0 && spot[0].projection[2]==0.01
     assert out[0].lights[15][9]== -1.0 && out[0].lights[15][3]==0.25
     assert local_frame(mut out,[m],[q;17],.None)==0
     q.outer_cos=0.9
@@ -266,4 +277,48 @@ test "local light packet direction, capacity and atomic rejection" {
     q.direction=[0.0;3]
     assert local_frame(mut out,[m],[q],.None)==0
     assert out[0].base.materials.shadow[2]==16.0 && out[0].base.materials.view.focus[3]==6.0
+    q.direction=[0.0,-1.0,0.0]
+    select.bias=0.0
+    assert local_frame(mut out,[m],[q],.None)==640
+    assert spot_frame(mut spot,out,select)==0 // omnidirectional
+    q.outer_cos=0.5
+    assert local_frame(mut out,[m],[q],.None)==640
+    select.lamp=1
+    assert spot_frame(mut spot,out,select)==0 // outside active prefix
+}
+
+/// One local cone casts a perspective shadow in addition to the sun.
+/// Bias is measured along the cone axis in world units.
+@derive(Copy)
+pub struct SpotShadow {
+    pub lamp:u32
+    pub near:f32
+    pub far:f32
+    pub bias:f32
+    pub debug:bool = false
+}
+
+@repr(C)
+@derive(Copy)
+pub struct SpotFrame {
+    pub base:LocalFrame
+    pub projection:[f32;4]
+}
+
+/// Wrap a successful local_frame. The selected lamp must have a finite
+/// cone. The adapter needs a dual shadow atlas at creation.
+pub fn spot_frame(mut out:[SpotFrame],source:[LocalFrame],s:SpotShadow) -> u32 {
+    if out.len==0 || source.len==0 || s.lamp>=16 ||
+        !(s.near>=0.001 && s.far>s.near && s.far<=65504.0 &&
+          s.bias>=0.0 && s.bias<s.near) { return 0 }
+    let mode=source[0].base.materials.view.focus[3]
+    let n=source[0].base.materials.shadow[2]
+    if (mode!=5.0 && mode!=6.0) || !(n>s.lamp.to_f32() && n<=16.0) { return 0 }
+    let outer=source[0].lights[s.lamp.to_u64()][11]
+    if !(outer>=0.05 && outer<=0.9999) { return 0 }
+    out[0].base=source[0]
+    out[0].base.base.materials.view.focus[3]=mode+2.0
+    out[0].base.base.materials.shadow[3]=s.lamp.to_f32()
+    out[0].projection=[s.near,s.far,s.bias,if s.debug { 1.0f32 } else { 0.0f32 }]
+    1376
 }
