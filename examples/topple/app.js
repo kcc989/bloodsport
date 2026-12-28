@@ -80,7 +80,7 @@ function show(events) {
   if (events & EVENT.perfect) sound(() => tone(note(streak - 1)), 0.2);
   if (events & EVENT.ended) for (let i = 0; i < 4; i++) sound(() => thud, 0.7 - 0.12*i, 0.13*i);
   if (events & EVENT.completed) [0,2,4,7].forEach((n, i) => sound(() => tone(note(n)), 0.2, 0.12*i));
-  if (events & EVENT.perfect) el("note").textContent = streak > 1 ? `Perfect × ${streak}` : "Perfect +1";
+  if (events & EVENT.perfect) el("note").textContent = `Perfect ${streak > 1 ? `× ${streak}` : "+1"}. Tower locked`;
   else if (events & (EVENT.landed | EVENT.ended | EVENT.restarted)) el("note").textContent = "";
   if (events & (EVENT.ended | EVENT.completed)) {
     const record = score > best && !demo;

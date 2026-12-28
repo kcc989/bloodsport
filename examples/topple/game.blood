@@ -9,6 +9,7 @@ const REACH: f32 = 1.55
 const CLEARANCE: f32 = 1.25
 /// Rapier 0.22 cannot hold a stack of about 28 boxes, even a perfect one.
 /// Only this many slabs at the top move. The slabs below become fixed.
+/// A perfect drop fixes the whole tower, so a player can save a bad one.
 const LOOSE: u64 = 8
 
 @derive(Copy, Eq)
@@ -57,6 +58,8 @@ pub struct Game {
     /// Slabs that came to rest on the tower, without the base.
     pub built: u32 = 0
     pub quiet: u32 = 0
+    /// Slabs from the base up that are fixed.
+    pub locked: u64 = 0
     pub touched: bool = false
 }
 
@@ -71,11 +74,14 @@ pub fn slab_half(seed: u64, n: u64) -> bs_math.V3 {
     bs_math.V3 { x: base * (0.88 + 0.24 * a), y: THICK, z: base * (0.88 + 0.24 * b) }
 }
 
-/// The crane moves along x for odd slabs and along z for even slabs.
+/// The crane moves along x for odd slabs and along z for even slabs. Its line
+/// goes over the slab below, so the player controls every miss and can move an
+/// off-center tower back.
 pub fn Game.crane(g: Game, angle: f32) -> bs_math.V3 {
     let d = REACH * std.f32.sin(angle)
     let y = g.top + CLEARANCE
-    if g.count % 2 == 1 { bs_math.v3(d, y, 0.0) } else { bs_math.v3(0.0, y, d) }
+    let below = g.slabs[g.count - 1].position
+    if g.count % 2 == 1 { bs_math.v3(d, y, below.z) } else { bs_math.v3(below.x, y, d) }
 }
 
 priv fn vector(v: bs_math.V3) -> physics.Vector { physics.Vector { x: v.x, y: v.y, z: v.z } }
@@ -264,9 +270,18 @@ pub fn Game.step(mut g: Game, press: bool) -> Option<u32> needs { physics.Solver
                 g.enter(.Won)
                 events = events | COMPLETED
             } else {
-                if k >= LOOSE && !g.freeze(k - LOOSE) { return .None }
+                let goal = if g.streak > 0 { g.count } else if k >= LOOSE { k - LOOSE + 1 } else { 0u64 }
+                for i in g.locked..goal {
+                    if !g.freeze(i) { return .None }
+                    g.locked = i + 1
+                }
                 g.enter(.Swing)
             }
+        } else if !g.touched && g.clock > 240 {
+            // The slab missed the top one and came to rest on a lower one.
+            g.streak = 0
+            g.enter(.Over)
+            events = events | ENDED
         }
     }
     let goal = if g.phase == .Over || g.phase == .Won { g.top * 0.5 } else { g.top }

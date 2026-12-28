@@ -74,7 +74,8 @@ pub fn Game.draw(g: Game, alpha: f32, width: u32, height: u32, mut out: [gfx.Lit
             bs_math.V3 { x: 0.018, y: long, z: 0.018 }, 0xc9d6e6)
         n += 1
         let size = if k % 2 == 1 { bs_math.V3 { x: 2.0, y: 0.04, z: 0.06 } } else { bs_math.V3 { x: 0.06, y: 0.04, z: 2.0 } }
-        put_box(mut out[n*CORNERS..(n+1)*CORNERS], upright(0.0, rail, 0.0), size, 0x6f86a3)
+        let line = if k % 2 == 1 { upright(0.0, rail, hook.z) } else { upright(hook.x, rail, 0.0) }
+        put_box(mut out[n*CORNERS..(n+1)*CORNERS], line, size, 0x6f86a3)
         n += 1
     }
     let used = n * CORNERS

@@ -46,3 +46,32 @@ test "the same seed and input give the same tower" {
         assert a.world.close() && b.world.close()
     }
 }
+
+test "the crane line goes over an off-center slab" {
+    provide { physics.Solver } {
+        let .Some(g) = Game.open(3) else { assert false; return }
+        g.slabs[0].position.z = 0.3
+        assert g.crane(0.5).z == 0.3
+        g.slabs[1] = g.slabs[0]
+        g.slabs[1].position.x = -0.2
+        g.count = 2
+        assert g.crane(0.5).x == -0.2
+        assert g.world.close()
+    }
+}
+
+test "only a perfect drop locks a short tower" {
+    provide { physics.Solver } {
+        for angle in [0.0f32, 0.15] {
+            let .Some(g) = Game.open(3) else { assert false; return }
+            g.angle = angle
+            for i in 0u32..300u32 {
+                if g.step(i == 0) is .None { assert false; return }
+                if g.phase == .Swing { break }
+            }
+            assert g.phase == .Swing && g.count == 2
+            assert g.locked == (if angle == 0.0 { 2u64 } else { 0u64 })
+            assert g.world.close()
+        }
+    }
+}
