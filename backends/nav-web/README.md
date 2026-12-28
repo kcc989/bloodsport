@@ -140,3 +140,28 @@ for cached replacement versus 48.2 ms for a fresh build and adoption over
 12 edits on a 64-tile surface. Placement, repeat, seam move and removal
 rebuilt 1, 0, 2 and 2 tiles respectively. All 96 routes matched fresh
 queries exactly. The final cache held 34,904 bytes of binary data.
+
+### A congested crossing
+
+`examples/nav-web/steering.sh` also runs 16 discs in four converging groups
+over 480 fixed 50 ms steps. Everyone sees all other discs. The app supplies a
+temporary square obstacle on steps 30–129 and integrates suggestions. It runs
+a second time with its own optional position projection after each step.
+The projection uses up to eight passes, equal disc displacements and a
+conservative expanded box. This is example policy. It does not handle
+continuous collision detection, friction, momentum or arbitrary geometry.
+
+All 16 discs came within 2.5 units of the center simultaneously and all
+arrived within 0.15 units of their destinations. Negative gaps mean overlap.
+A local Linux/Chromium 156 run measured these minimum sampled surface gaps
+and step times, including integration and trace writes.
+
+| Mode | Pair gap | Box gap | Linux | Chromium |
+| --- | ---: | ---: | ---: | ---: |
+| Steering | −0.0803 | −0.2334 | 67 µs | 144 µs |
+| Steering and projection | 0.00099 | 0.00093 | 60 µs | 91 µs |
+
+The maximum observed coordinate difference was 0.000023. Projection counts
+differed (3,696 native, 3,728 browser). The fixture checks coordinate
+tolerance and clearance independently. Times are single runs with different
+trajectories and warmup, so they do not isolate the cost of collision response.

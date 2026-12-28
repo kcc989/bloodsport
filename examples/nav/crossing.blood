@@ -1,0 +1,109 @@
+namespace nav_demo
+
+// Example-specific contact projection, independent of Detour. Resolve the
+// minimum translation against a square and split disc corrections equally.
+priv fn contacts(mut actors: [bloodsport.nav.Motion], blocked: bool) -> u64 {
+    let corrections: u64 = 0
+    for _ in 0..8 {
+        let before = corrections
+        for i in 0..actors.len() {
+            let a = actors[i].position
+            if blocked && a.x.abs() < 1.091 && a.z.abs() < 1.091 {
+                if a.x.abs() > a.z.abs() {
+                    a.x = if a.x < 0.0 { -1.091 } else { 1.091 }
+                } else {
+                    a.z = if a.z < 0.0 { -1.091 } else { 1.091 }
+                }
+                corrections += 1
+            }
+            for j in 0..i {
+                let dx = a.x - actors[j].position.x
+                let dz = a.z - actors[j].position.z
+                let d2 = dx*dx + dz*dz
+                if d2 >= 0.231361 { continue }
+                if d2 == 0.0 {
+                    a.x += 0.2405
+                    actors[j].position.x -= 0.2405
+                    corrections += 1
+                    continue
+                }
+                let k = 0.5*(0.481 / std.f32.sqrt(d2) - 1.0)
+                a.x += dx*k
+                a.z += dz*k
+                actors[j].position.x -= dx*k
+                actors[j].position.z -= dz*k
+                corrections += 1
+            }
+            actors[i].position = a
+        }
+        if corrections == before { break }
+    }
+    corrections
+}
+
+// Four incoming groups share an intersection. Their caller changes the
+// obstacle snapshot between steps and owns all integration and response.
+@export("bs_cross")
+pub fn cross(mut trace: [f32], response: u32) -> bool needs { bloodsport.nav.Detour } {
+    if trace.len() != 480*33 { return false }
+    let zero = bloodsport.nav.Point { x: 0.0, z: 0.0 }
+    let actors = Vec.filled(16, bloodsport.nav.Motion { position: zero, velocity: zero, desired: zero, radius: 0.24 })
+    let goals = Vec.filled(16, zero)
+    let suggestions = Vec.filled(16, zero)
+    let neighbors = Vec.filled(15, actors[0])
+    let settings = bloodsport.nav.Avoidance { speed: 1.0, horizon: 1.5 }
+    let a = bloodsport.nav.Point { x: -0.85, z: -0.85 }
+    let b = bloodsport.nav.Point { x: 0.85, z: -0.85 }
+    let c = bloodsport.nav.Point { x: 0.85, z: 0.85 }
+    let d = bloodsport.nav.Point { x: -0.85, z: 0.85 }
+    let walls: Vec<bloodsport.nav.Segment> = [
+        bloodsport.nav.Segment { a, b }, bloodsport.nav.Segment { a: b, b: c },
+        bloodsport.nav.Segment { a: c, b: d }, bloodsport.nav.Segment { a: d, b: a },
+    ]
+    for i in 0..16 {
+        let along = if i%2 == 0 { 1.0f32 } else { -1.0f32 }
+        let origin = -(4.0 + (i/4).to_f32())*along
+        let target = (7.0 - (i/4).to_f32())*along
+        let offset = 0.12*along
+        let p = bloodsport.nav.Point { x: origin, z: offset }
+        let q = bloodsport.nav.Point { x: target, z: offset }
+        if i%4 >= 2 {
+            p = bloodsport.nav.Point { x: -offset, z: origin }
+            q = bloodsport.nav.Point { x: -offset, z: target }
+        }
+        actors[i].position = p
+        goals[i] = q
+    }
+    for frame in 0..480 {
+        let blocked = frame >= 30 && frame < 130
+        let edges: u64 = if blocked { 4 } else { 0 }
+        for i in 0..16 {
+            let p = actors[i].position
+            let dx = goals[i].x - p.x
+            let dz = goals[i].z - p.z
+            let distance = std.f32.sqrt(dx*dx + dz*dz)
+            let scale = 1.0 / std.num.max(0.1, distance)
+            actors[i].desired = bloodsport.nav.Point { x: dx*scale, z: dz*scale }
+        }
+        for i in 0..16 {
+            let k: u64 = 0
+            for j in 0..16 {
+                if j != i { neighbors[k] = actors[j]; k += 1 }
+            }
+            let .Some(v) = bloodsport.nav.avoid(actors[i], neighbors, walls[0..edges], settings) else { return false }
+            suggestions[i] = v
+        }
+        for i in 0..16 {
+            actors[i].velocity = suggestions[i]
+            actors[i].position.x += suggestions[i].x*0.05
+            actors[i].position.z += suggestions[i].z*0.05
+        }
+        let hits: u64 = if response == 1 { contacts(mut actors, blocked) } else { 0 }
+        for i in 0..16 {
+            trace[frame*33 + 2*i] = actors[i].position.x
+            trace[frame*33 + 2*i + 1] = actors[i].position.z
+        }
+        trace[frame*33 + 32] = hits.to_f32()
+    }
+    true
+}
