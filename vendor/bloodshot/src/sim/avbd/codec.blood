@@ -1,0 +1,330 @@
+/// Bit-exact, versioned little-endian binary serialization for `AvbdWorld`,
+/// including persistent ALM `(k, lambda)` duals and `2HB` `(rest_angle, hyst_angle)`
+/// hinge state, ready for `SimCache.write_frame` / `SimCache.read_frame`.
+namespace bloodshot
+
+priv const AVBD_STATE_VERSION: u32 = 1u32
+priv const AVBD_STATE_MAX_ITEMS: u64 = 16_000_000
+
+@derive(Copy)
+priv struct AvbdReader {
+    priv off: u64
+}
+
+@inline
+priv fn AvbdReader.need(r: AvbdReader, data: [u8], n: u64) fails { Error } {
+    if n > data.len() || r.off > data.len() - n {
+        fail err(ErrorKind.Io, "avbd decode: truncated state buffer")
+    }
+}
+
+@inline
+priv fn AvbdReader.u8(mut r: AvbdReader, data: [u8]) -> u8 fails { Error } {
+    r.need(data, 1)?; let v = data[r.off]; r.off += 1; v
+}
+
+@inline
+priv fn AvbdReader.bool(mut r: AvbdReader, data: [u8]) -> bool fails { Error } {
+    r.u8(data)? != 0u8
+}
+
+@inline
+priv fn AvbdReader.u32(mut r: AvbdReader, data: [u8]) -> u32 fails { Error } {
+    r.need(data, 4)?; let v = std.bytes.load_u32_le(data, r.off); r.off += 4; v
+}
+
+@inline
+priv fn AvbdReader.u64(mut r: AvbdReader, data: [u8]) -> u64 fails { Error } {
+    r.need(data, 8)?; let v = std.bytes.load_u64_le(data, r.off); r.off += 8; v
+}
+
+@inline
+priv fn AvbdReader.count(mut r: AvbdReader, data: [u8]) -> u64 fails { Error } {
+    let n = r.u64(data)?
+    if n > AVBD_STATE_MAX_ITEMS || n > data.len() - r.off {
+        fail err(ErrorKind.Io, "avbd decode: invalid section count")
+    }
+    n
+}
+
+@inline
+priv fn AvbdReader.f32(mut r: AvbdReader, data: [u8]) -> f32 fails { Error } {
+    std.f32.from_bits(r.u32(data)?)
+}
+
+@inline
+priv fn AvbdReader.f64(mut r: AvbdReader, data: [u8]) -> f64 fails { Error } {
+    std.f64.from_bits(r.u64(data)?)
+}
+
+@inline
+priv fn AvbdReader.v3(mut r: AvbdReader, data: [u8]) -> V3 fails { Error } {
+    let x = r.f32(data)?; let y = r.f32(data)?; let z = r.f32(data)?
+    v3(x, y, z)
+}
+
+@inline
+priv fn AvbdReader.v3d(mut r: AvbdReader, data: [u8]) -> space3d.Vec3 fails { Error } {
+    let x = r.f64(data)?; let y = r.f64(data)?; let z = r.f64(data)?
+    space3d.Vec3 { x, y, z }
+}
+
+@inline
+priv fn AvbdReader.quat(mut r: AvbdReader, data: [u8]) -> RigidQuat fails { Error } {
+    let x = r.f32(data)?; let y = r.f32(data)?; let z = r.f32(data)?; let w = r.f32(data)?
+    RigidQuat { x, y, z, w }
+}
+
+priv fn AvbdReader.shape(mut r: AvbdReader, data: [u8]) -> XpbdShape fails { Error } {
+    let tag = r.u8(data)?
+    if tag == 0u8 { .Box { half: r.v3(data)? } }
+    else if tag == 1u8 { .Sphere { radius: r.f32(data)? } }
+    else if tag == 2u8 {
+        let radius = r.f32(data)?; let half_height = r.f32(data)?
+        .Cylinder { radius, half_height }
+    } else if tag == 3u8 {
+        let radius = r.f32(data)?; let half_height = r.f32(data)?
+        .Capsule { radius, half_height }
+    } else if tag == 4u8 {
+        let normal = r.v3(data)?; let offset = r.f32(data)?
+        .Plane { normal, offset }
+    } else {
+        fail err(ErrorKind.Io, "avbd decode: unknown collider shape tag")
+    }
+}
+
+@inline
+priv fn AvbdWorld.put_f64(mut b: std.bytes.Bytes, v: f64) { b.push_u64_le(v.to_bits()) }
+
+@inline
+priv fn AvbdWorld.put_v3d(mut b: std.bytes.Bytes, v: space3d.Vec3) {
+    b.push_u64_le(v.x.to_bits()); b.push_u64_le(v.y.to_bits()); b.push_u64_le(v.z.to_bits())
+}
+
+priv fn AvbdWorld.put_shape(mut b: std.bytes.Bytes, s: XpbdShape) {
+    match s {
+        .Box { half } => { b.push_byte(0u8); encode_v3_le(mut b, half) }
+        .Sphere { radius } => { b.push_byte(1u8); encode_f32_le(mut b, radius) }
+        .Cylinder { radius, half_height } => {
+            b.push_byte(2u8); encode_f32_le(mut b, radius); encode_f32_le(mut b, half_height)
+        }
+        .Capsule { radius, half_height } => {
+            b.push_byte(3u8); encode_f32_le(mut b, radius); encode_f32_le(mut b, half_height)
+        }
+        .Plane { normal, offset } => {
+            b.push_byte(4u8); encode_v3_le(mut b, normal); encode_f32_le(mut b, offset)
+        }
+    }
+}
+
+/// Encode the complete deterministic simulation state to a versioned binary payload.
+pub fn AvbdWorld.encode_state(w: AvbdWorld) -> Vec<u8> {
+    let est = 128 + w.bodies.len() * 96 + w.pos.len() * 116 + w.tris.len() * 96 +
+              w.bends.len() * 72 + w.edges.len() * 17 + w.solid_duals.len() * 48 +
+              w.tri_solid_duals.len() * 56
+    let b = std.bytes.Bytes.with_capacity(est)
+    b.push_bytes(b"BSAVBD01")
+    b.push_u32_le(AVBD_STATE_VERSION)
+
+    encode_v3_le(mut b, w.cfg.gravity)
+    b.push_u32_le(w.cfg.substeps); b.push_u32_le(w.cfg.iterations)
+    encode_f32_le(mut b, w.cfg.damping); encode_f32_le(mut b, w.cfg.air_density)
+    encode_f32_le(mut b, w.cfg.alpha); encode_f32_le(mut b, w.cfg.beta); encode_f32_le(mut b, w.cfg.gamma)
+    encode_f32_le(mut b, w.cfg.chebyshev_rho); encode_f32_le(mut b, w.cfg.self_friction)
+    encode_f32_le(mut b, w.cfg.max_speed); encode_bool_u8(mut b, w.cfg.self_collision)
+    AvbdWorld.put_f64(mut b, w.time_s)
+    b.push_u32_le(w.step_count); b.push_u64_le(w.substep_count)
+
+    b.push_u64_le(w.bodies.len())
+    for i in 0..w.bodies.len() {
+        let bm = w.bodies[i]; let mm = w.membranes[i]
+        b.push_u32_le(bm.first_vertex); b.push_u32_le(bm.vertex_count)
+        AvbdWorld.put_f64(mut b, bm.shear_damp); AvbdWorld.put_f64(mut b, bm.drag); AvbdWorld.put_f64(mut b, bm.lift)
+        AvbdWorld.put_f64(mut b, mm.c11); AvbdWorld.put_f64(mut b, mm.c22); AvbdWorld.put_f64(mut b, mm.c12)
+        AvbdWorld.put_f64(mut b, mm.shear_g)
+        AvbdWorld.put_f64(mut b, mm.shear_lock_rad); AvbdWorld.put_f64(mut b, mm.shear_lock_k)
+        AvbdWorld.put_f64(mut b, mm.comp_ratio); AvbdWorld.put_f64(mut b, mm.stretch_damp)
+    }
+
+    b.push_u64_le(w.pos.len())
+    for i in 0..w.pos.len() {
+        AvbdWorld.put_v3d(mut b, w.pos[i]); AvbdWorld.put_v3d(mut b, w.vel[i]); AvbdWorld.put_v3d(mut b, w.prev_vel[i])
+        encode_f32_le(mut b, w.uv[i].u); encode_f32_le(mut b, w.uv[i].v)
+        AvbdWorld.put_f64(mut b, w.mass[i]); AvbdWorld.put_f64(mut b, w.rest_mass[i])
+        AvbdWorld.put_f64(mut b, w.radius[i]); AvbdWorld.put_f64(mut b, w.friction[i])
+        b.push_u32_le(w.vert_body[i])
+    }
+
+    b.push_u64_le(w.tris.len())
+    for i in 0..w.tris.len() {
+        let t = w.tris[i]; let d = w.tri_duals[i]
+        b.push_u32_le(t.a); b.push_u32_le(t.b); b.push_u32_le(t.c); b.push_u32_le(t.body)
+        AvbdWorld.put_f64(mut b, t.g1u); AvbdWorld.put_f64(mut b, t.g1v)
+        AvbdWorld.put_f64(mut b, t.g2u); AvbdWorld.put_f64(mut b, t.g2v)
+        AvbdWorld.put_f64(mut b, t.area); AvbdWorld.put_f64(mut b, t.sqrt_area)
+        AvbdWorld.put_f64(mut b, d.k_u); AvbdWorld.put_f64(mut b, d.lam_u)
+        AvbdWorld.put_f64(mut b, d.k_v); AvbdWorld.put_f64(mut b, d.lam_v)
+    }
+
+    b.push_u64_le(w.bends.len())
+    for i in 0..w.bends.len() {
+        let bd = w.bends[i]; let st = w.bend_state[i]
+        b.push_u32_le(bd.a); b.push_u32_le(bd.b); b.push_u32_le(bd.c); b.push_u32_le(bd.d)
+        AvbdWorld.put_f64(mut b, bd.stiffness); AvbdWorld.put_f64(mut b, bd.damping)
+        AvbdWorld.put_f64(mut b, bd.hysteresis); AvbdWorld.put_f64(mut b, bd.yield_rad)
+        AvbdWorld.put_f64(mut b, bd.creep)
+        AvbdWorld.put_f64(mut b, st.rest_angle); AvbdWorld.put_f64(mut b, st.hyst_angle)
+    }
+
+    b.push_u64_le(w.edges.len())
+    for i in 0..w.edges.len() {
+        let e = w.edges[i]
+        b.push_u32_le(e.a); b.push_u32_le(e.b)
+        AvbdWorld.put_f64(mut b, e.rest_len); encode_bool_u8(mut b, w.edge_is_yarn[i])
+    }
+
+    b.push_u64_le(w.pins.len())
+    for i in 0..w.pins.len() {
+        b.push_u32_le(w.pins[i].vertex); AvbdWorld.put_v3d(mut b, w.pins[i].target)
+    }
+
+    b.push_u64_le(w.colliders.len())
+    for i in 0..w.colliders.len() {
+        let c = w.colliders[i]
+        b.push_u32_le(c.id); AvbdWorld.put_shape(mut b, c.shape)
+        encode_v3_le(mut b, c.pos); encode_quat_le(mut b, c.rot)
+        encode_v3_le(mut b, c.linear_vel); encode_v3_le(mut b, c.angular_vel)
+        encode_f32_le(mut b, c.friction); encode_f32_le(mut b, c.static_friction)
+        encode_f32_le(mut b, c.restitution)
+    }
+
+    b.push_u64_le(w.solid_duals.len())
+    for i in 0..w.solid_duals.len() {
+        let sd = w.solid_duals[i]
+        AvbdWorld.put_f64(mut b, sd.k_n); AvbdWorld.put_f64(mut b, sd.lam_n)
+        AvbdWorld.put_f64(mut b, sd.k_t); AvbdWorld.put_v3d(mut b, sd.lam_t)
+    }
+    b.push_u64_le(w.tri_solid_duals.len())
+    for i in 0..w.tri_solid_duals.len() {
+        let e = w.tri_solid_duals[i]
+        b.push_u64_le(e.key)
+        AvbdWorld.put_f64(mut b, e.dual.k_n); AvbdWorld.put_f64(mut b, e.dual.lam_n)
+        AvbdWorld.put_f64(mut b, e.dual.k_t); AvbdWorld.put_v3d(mut b, e.dual.lam_t)
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Decode a state payload produced by `AvbdWorld.encode_state` for bit-identical resume.
+pub fn AvbdWorld.decode_state(data: [u8]) -> AvbdWorld fails { Error } {
+    let r = AvbdReader { off: 0 }
+    r.need(data, 8)?
+    let magic = b"BSAVBD01"
+    for i in 0..8 {
+        if data[i] != magic[i] { fail err(ErrorKind.Io, "avbd decode: bad magic header") }
+    }
+    r.off = 8
+    if r.u32(data)? != AVBD_STATE_VERSION {
+        fail err(ErrorKind.Io, "avbd decode: unsupported state version")
+    }
+    let cfg = AvbdConfig {
+        gravity: r.v3(data)?, substeps: r.u32(data)?, iterations: r.u32(data)?,
+        damping: r.f32(data)?, air_density: r.f32(data)?,
+        alpha: r.f32(data)?, beta: r.f32(data)?, gamma: r.f32(data)?,
+        chebyshev_rho: r.f32(data)?, self_friction: r.f32(data)?,
+        max_speed: r.f32(data)?, self_collision: r.bool(data)?,
+    }
+    let w = AvbdWorld.new(cfg)
+    w.time_s = r.f64(data)?; w.step_count = r.u32(data)?; w.substep_count = r.u64(data)?
+
+    let n_bodies = r.count(data)?
+    for _ in 0..n_bodies {
+        let first_vertex = r.u32(data)?; let vertex_count = r.u32(data)?
+        let shear_damp = r.f64(data)?; let drag = r.f64(data)?; let lift = r.f64(data)?
+        let c11 = r.f64(data)?; let c22 = r.f64(data)?; let c12 = r.f64(data)?
+        let shear_g = r.f64(data)?; let shear_lock_rad = r.f64(data)?; let shear_lock_k = r.f64(data)?
+        let comp_ratio = r.f64(data)?; let stretch_damp = r.f64(data)?
+        w.bodies.push(AvbdBodyMeta { first_vertex, vertex_count, shear_damp, drag, lift })
+        w.membranes.push(AvbdMembrane { c11, c22, c12, shear_g, shear_lock_rad, shear_lock_k, comp_ratio, stretch_damp })
+    }
+
+    let np = r.count(data)?
+    for _ in 0..np {
+        w.pos.push(r.v3d(data)?); w.vel.push(r.v3d(data)?); w.prev_vel.push(r.v3d(data)?)
+        let u = r.f32(data)?; let v = r.f32(data)?
+        w.uv.push(UV3D { u, v })
+        w.mass.push(r.f64(data)?); w.rest_mass.push(r.f64(data)?)
+        w.radius.push(r.f64(data)?); w.friction.push(r.f64(data)?)
+        let vb = r.u32(data)?
+        if vb.to_u64() >= n_bodies { fail err(ErrorKind.Io, "avbd decode: vertex body out of range") }
+        w.vert_body.push(vb)
+    }
+
+    let nt = r.count(data)?
+    for _ in 0..nt {
+        let a = r.u32(data)?; let b = r.u32(data)?; let c = r.u32(data)?; let body = r.u32(data)?
+        if a.to_u64() >= np || b.to_u64() >= np || c.to_u64() >= np || body.to_u64() >= n_bodies {
+            fail err(ErrorKind.Io, "avbd decode: triangle index out of range")
+        }
+        let g1u = r.f64(data)?; let g1v = r.f64(data)?; let g2u = r.f64(data)?; let g2v = r.f64(data)?
+        let area = r.f64(data)?; let sqrt_area = r.f64(data)?
+        let k_u = r.f64(data)?; let lam_u = r.f64(data)?; let k_v = r.f64(data)?; let lam_v = r.f64(data)?
+        w.tris.push(AvbdTri { a, b, c, body, g1u, g1v, g2u, g2v, area, sqrt_area })
+        w.tri_duals.push(AvbdTriDual { k_u, lam_u, k_v, lam_v })
+    }
+
+    let nb = r.count(data)?
+    for _ in 0..nb {
+        let a = r.u32(data)?; let b = r.u32(data)?; let c = r.u32(data)?; let d = r.u32(data)?
+        if a.to_u64() >= np || b.to_u64() >= np || c.to_u64() >= np || d.to_u64() >= np {
+            fail err(ErrorKind.Io, "avbd decode: bend index out of range")
+        }
+        let stiffness = r.f64(data)?; let damping = r.f64(data)?; let hysteresis = r.f64(data)?
+        let yield_rad = r.f64(data)?; let creep = r.f64(data)?
+        let rest_angle = r.f64(data)?; let hyst_angle = r.f64(data)?
+        w.bends.push(AvbdBend { a, b, c, d, stiffness, damping, hysteresis, yield_rad, creep })
+        w.bend_state.push(AvbdBendState { rest_angle, hyst_angle })
+    }
+
+    let ne = r.count(data)?
+    for _ in 0..ne {
+        let a = r.u32(data)?; let b = r.u32(data)?
+        if a.to_u64() >= np || b.to_u64() >= np { fail err(ErrorKind.Io, "avbd decode: edge index out of range") }
+        let rest_len = r.f64(data)?; let is_yarn = r.bool(data)?
+        w.edges.push(AvbdEdge { a, b, rest_len }); w.edge_is_yarn.push(is_yarn)
+    }
+
+    let n_pins = r.count(data)?
+    for _ in 0..n_pins {
+        let vertex = r.u32(data)?
+        if vertex.to_u64() >= np { fail err(ErrorKind.Io, "avbd decode: pin index out of range") }
+        w.pins.push(AvbdPin { vertex, target: r.v3d(data)? })
+    }
+
+    let nc = r.count(data)?
+    for _ in 0..nc {
+        let id = r.u32(data)?; let shape = r.shape(data)?
+        let pos = r.v3(data)?; let rot = r.quat(data)?
+        let linear_vel = r.v3(data)?; let angular_vel = r.v3(data)?
+        let friction = r.f32(data)?; let static_friction = r.f32(data)?; let restitution = r.f32(data)?
+        w.colliders.push(XpbdCollider { id, shape, pos, rot, linear_vel, angular_vel, friction, static_friction, restitution })
+    }
+
+    let n_sd = r.count(data)?
+    if n_sd != np * nc { fail err(ErrorKind.Io, "avbd decode: solid dual count mismatch") }
+    for _ in 0..n_sd {
+        let k_n = r.f64(data)?; let lam_n = r.f64(data)?; let k_t = r.f64(data)?; let lam_t = r.v3d(data)?
+        w.solid_duals.push(AvbdSolidDual { k_n, lam_n, k_t, lam_t })
+    }
+    let n_tsd = r.count(data)?
+    for _ in 0..n_tsd {
+        let key = r.u64(data)?
+        let ti = (key >> 4) & 0xFFFF_FFFFu64
+        let ci = key >> 36
+        if ti >= nt || ci >= nc { fail err(ErrorKind.Io, "avbd decode: tri solid dual key out of range") }
+        let k_n = r.f64(data)?; let lam_n = r.f64(data)?; let k_t = r.f64(data)?; let lam_t = r.v3d(data)?
+        w.tri_solid_duals.push(AvbdTriSolidEntry { key, dual: AvbdSolidDual { k_n, lam_n, k_t, lam_t } })
+    }
+    if r.off != data.len() { fail err(ErrorKind.Io, "avbd decode: trailing bytes") }
+    rebuild_avbd_topology(mut w)
+    w
+}

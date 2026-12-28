@@ -1,0 +1,8 @@
+namespace hello
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let frame = 15.0
+    let phase = bloodshot.remap_clamped(frame, 0.0, 60.0, 0.0, 1.0)
+    assert phase == 0.25
+    std.sys.Stdio.write_out("Bloodsport frame 15/60 = 0.25\n")?
+}
