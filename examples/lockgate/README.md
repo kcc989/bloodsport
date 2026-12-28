@@ -193,6 +193,62 @@ native disk run matched all 960,000 frames. These are individual runs
 under variable host load. Repeat with the commands above to assess local
 scheduling. None of these times measure acoustic latency.
 
+## Physical crossing benchmark
+
+Build once as above, then run `python3 examples/lockgate/bridge.py`.
+This independent consumer drives the same Rapier, navigation and
+Blood bindings on Linux and in Chromium. It does not start audio.
+Each trial creates and closes its own world, mesh and corridors. The
+example owns all admission, routing, queueing and removal decisions.
+
+The caller supplies population, solver substeps, avoidance blend and the
+interval between waves of four bodies. Each step is 40 ms. A gate blocks
+the approach for the first 145 steps. Approaching bodies steer around
+the wall. Once beyond the gate the closest applicant to the link entrance
+takes the next turn, with lower slot breaking ties. Others aim for a
+staging line at X 12.5. The ticket passes on entry, allowing several
+bodies to cross in single file. The order can favor a recent arrival.
+
+The app preserves vertical velocity under gravity. It suspends ground
+following at the departure point and drives across the physical box over
+the channel. Acknowledgement of link 71 requires both a recorded Rapier
+contact with the span and observed arrival near its far endpoint. Ground
+following and avoidance then resume. Only passing X 21.5 on the far bank
+counts as an arrival. Completion of the bounded run need not mean every
+agent arrived. Check the counters. The fixtures below require full arrival.
+
+The optional [neighbor index](../../packages/nav/README.md) replaces the
+full scan in both benchmarks. We assign slots in spawn order and rebuild
+the position snapshot each step. Squared XZ distance and slot order
+determine the closest twelve neighbors within 1.2 m. A truncated query
+with its twelfth neighbor closer than 0.4 m fails the trial to avoid
+silently omitting a possible contact. Minimum separation uses 3D center
+distance. Counts of tested and exhaustive directed pairs compare distance
+checks only, excluding index build, hash collisions and ordering costs.
+
+One Linux x86-64 / Chromium 156 run used eight substeps and a 0.45
+steering blend. Each wave had at most four bodies. Times are totals
+inside the export, including native mesh setup. Browser modules and mesh
+were loaded before timing. Every trial recorded one acknowledgement and
+a far-bank arrival per admitted body.
+
+| Bodies | Wave interval in steps | Peak active | Last arrival step | Minimum spacing (m) | Elapsed time (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 32 | 16 | 396 / 396 | 0.288 / 0.288 | 82 / 463 |
+| 50 | 32 | 35 | 754 / 754 | 0.288 / 0.288 | 240 / 534 |
+| 50 | 20 | 50 | 769 / 771 | 0.286 / 0.286 | 367 / 737 |
+| 200 | 32 | 46 | 2,229 / 2,229 | 0.287 / 0.287 | 1,319 / 2,609 |
+| 200 | 4 | 200 | 2,097 / 2,072 | 0.284 / 0.284 | 3,866 / 6,740 |
+
+In the densest run up to 15 bodies were in link traversal at once.
+The last arrival came at 83.88 / 82.88 simulation seconds. We observed
+112,355 / 109,205 pair contact samples and 3,753 / 3,747 bridge supports.
+The deepest sampled overlap was about 16 mm. The index tested 3,642,958
+of 14,964,516 possible directed pairs on Linux and 3,541,998 of 14,668,900
+in Chromium. This reduction in distance checks does not imply a proportional
+speedup. Increasing admission frequency increased congestion. At 50 bodies
+it delayed completion even though spawning finished earlier.
+
 ## Congested approach benchmark
 
 After the build run `python3 examples/lockgate/crowd.py`. It calls the
@@ -209,7 +265,7 @@ grid west of the wall. They split around it, converge toward the same
 Detour link and press against the closed gate for up to 145 steps.
 Every 40 ms the app reads one physical snapshot, updates one retained
 route per active body, and commands planar velocity. It uses a stable
-nearest-12 selection within 1.2 m. The all-pairs scan is quadratic.
+nearest-12 selection within 1.2 m. It uses the same index as the bridge test.
 The 50-body comparison disables steering with blend zero while retaining
 physical collision response and route following. None of these rules are
 installed by the SDK.
@@ -223,7 +279,8 @@ The test checks arrivals, gate closure, congestion, separation and broad
 agreement in arrival times and counts. It allows individual trajectories
 and contact order to diverge across floating-point targets.
 
-One Linux x86-64 and Chromium 156 run gave the following results. Pairs
+The original full-scan Linux x86-64 and Chromium 156 run gave the following results.
+The indexed rerun reproduced all twelve counters for each case on each target. Pairs
 of values show Linux / Chromium. All bodies reached the intake exit.
 
 | Bodies | Substeps | Blend | Last step | Minimum center distance (m) | Mean ms per step |

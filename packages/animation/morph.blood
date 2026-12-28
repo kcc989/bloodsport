@@ -102,3 +102,65 @@ test "morph weights use defaults, signed independent coefficients and duration-s
         catch { SkinError.Influence => true, _ => false }
     assert invalid
 }
+
+/// Apply already sampled weights in mesh space, then skin the deformed
+/// surface. Inputs must describe the same primitive. Preserve the original
+/// indices and UVs. An empty tangent output skips tangent computation.
+@budget(max_heap_allocs: 0)
+pub fn morph_surface(skin:bloodshot.SkinAsset, morph:bloodshot.MorphAsset,
+    weights:[f32], palette:[bloodshot.Transform3D], mut positions:[bloodshot.V3],
+    mut normals:[bloodshot.V3], mut tangents:[[f32;4]]) fails { SkinError } {
+    let n = morph.vertices
+    if skin.influences.len() != n || (tangents.len > 0 && (tangents.len < n || skin.tangents.len() != n)) {
+        fail SkinError.Output
+    }
+    morph_vectors(morph,.Position,weights,skin.mesh.positions.view_of(),mut positions)?
+    morph_vectors(morph,.Normal,weights,skin.mesh.normals.view_of(),mut normals)?
+    if tangents.len > 0 {
+        for i in 0..n { tangents[i] = skin.tangents[i] }
+        for j in 0..weights.len {
+            let t = morph.targets[j].tangents.view_of()
+            if t.len == 0 { continue }
+            if t.len != n { fail SkinError.Track }
+            for i in 0..n {
+                tangents[i][0] += weights[j]*t[i].x
+                tangents[i][1] += weights[j]*t[i].y
+                tangents[i][2] += weights[j]*t[i].z
+            }
+        }
+    }
+    for i in 0..n {
+        let map = surface_map(skin.influences[i],palette)?
+        positions[i] = map.model.point(positions[i])
+        if !finite(positions[i]) { fail SkinError.Geometry }
+        normals[i] = surface_normal(map,normals[i])?
+        if tangents.len > 0 { tangents[i] = surface_tangent(map,normals[i],tangents[i])? }
+    }
+}
+
+test "morph shading frames preserve tangent sign and reject degenerate axes" {
+    let x = bloodshot.v3(1.0,0.0,0.0)
+    let y = bloodshot.v3(0.0,1.0,0.0)
+    let z = bloodshot.v3(0.0,0.0,1.0)
+    let skin = bloodshot.SkinAsset {
+        mesh:bloodshot.Mesh3D { positions:[x], normals:[y] }
+        influences:[bloodshot.Influence { joints:[0;4],weights:[1.0,0.0,0.0,0.0] }]
+        tangents:[[1.0,0.0,0.0,-1.0]]
+        nodes:[],joints:[],tracks:[],order:[]
+    }
+    let morph = bloodshot.MorphAsset {
+        vertices:1,weights:[1.0],times:[],values:[]
+        targets:[bloodshot.MorphTarget { positions:[z],normals:[],tangents:[z] }]
+    }
+    let palette = [bloodshot.Transform3D { x:y,y:x,z:z }]
+    let p = [x]
+    let n = [x]
+    let t = [[0.0f32;4];1]
+    morph_surface(skin,morph,[1.0],palette,mut p,mut n,mut t)?
+    assert p[0].sub(y.add(z)).length() < 0.00001 && n[0].sub(x).length() < 0.00001
+    assert (t[0][1]-0.70710677).abs() < 0.00001 && t[0][3] == 1.0
+    morph.targets[0].tangents[0] = y.sub(x)
+    let rejected = try { morph_surface(skin,morph,[1.0],palette,mut p,mut n,mut t)?; false }
+        catch { SkinError.Geometry => true, _ => false }
+    assert rejected
+}

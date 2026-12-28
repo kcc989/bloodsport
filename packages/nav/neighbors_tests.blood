@@ -1,0 +1,66 @@
+namespace bloodsport.nav
+
+test "stable distance ties, truncation, bounds and rebuild" {
+    let .Some(g)=neighbor_index(6,1.0) else { assert false; return }
+    let out=Vec.filled(2,Neighbor {})
+    let center=Point {x:-1.0,z:0.0}
+    assert g.nearest(0,mut out) is .None
+    assert !g.insert(6,center)
+    for pass in 0..2 {
+        g.clear()
+        assert g.insert(0,center)
+        assert !g.insert(0,center)
+        for i in 1..5 {
+            let id=if pass==0 {i} else {5-i}
+            let p=Point {x:if id==1 {0.0} else if id==2 {-2.0} else {-1.0},z:if id==3 {1.0} else if id==4 {-1.0} else {0.0}}
+            assert g.insert(id,p)
+        }
+        assert g.insert(5,Point {x:-2.01,z:0.0})
+        let .Some(a)=g.nearest(0,mut out) else { assert false; return }
+        assert a.written==2 && a.matches==4
+        assert out[0].slot==1 && out[1].slot==2 && out[1].squared==1.0
+    }
+    g.clear()
+    assert g.insert(2,center) && g.insert(1,center)
+    let .Some(b)=g.nearest(2,mut out) else { assert false; return }
+    assert b.matches==1 && out[0].slot==1 && out[0].squared==0.0
+}
+
+test "cell collisions, negative positions and truncated nearest match exhaustive ranks" {
+    let .Some(g)=neighbor_index(128,1.25) else { assert false; return }
+    let points=Vec.filled(128,Point {x:0.0,z:0.0})
+    let out=Vec.filled(5,Neighbor {})
+    let empty:Vec<Neighbor> = []
+    for i in 0..128 {
+        points[i]=Point {x:((i*31)%53).to_f32()*0.125-3.0,z:((i*23)%47).to_f32()*0.125-3.0}
+        assert g.insert(i,points[i])
+    }
+    let scanned:u64=0
+    for i in 0..128 {
+        let .Some(a)=g.nearest(i,mut out) else { assert false; return }
+        let .Some(b)=g.nearest(i,mut empty) else { assert false; return }
+        assert b.written==0 && a.matches==b.matches
+        scanned+=a.tested
+        let count:u64=0
+        for j in 0..128 {
+            if i==j { continue }
+            let dx=points[i].x-points[j].x
+            let dz=points[i].z-points[j].z
+            let d=dx*dx+dz*dz
+            if d>1.5625 { continue }
+            count+=1
+            let rank:u64=0
+            for k in 0..128 {
+                if k==i { continue }
+                let x=points[i].x-points[k].x
+                let z=points[i].z-points[k].z
+                let r=x*x+z*z
+                if r<d || (r==d && k<j) { rank+=1 }
+            }
+            if rank<5 { assert out[rank].slot==j && out[rank].squared==d }
+        }
+        assert count==a.matches && a.written==std.num.min(count,5u64)
+    }
+    assert scanned<128*127
+    assert neighbor_index(0,1.0) is .None && neighbor_index(1,-1.0) is .None
+}

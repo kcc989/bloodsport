@@ -43,7 +43,7 @@ glTF-Sample-Assets revision. Check [hashes](samples.sha256) before use.
   by ft-lab, 2018, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
   The test uses the uncompressed model.
 
-Run `examples/animation/morph.sh` with Blood 0.0.25, Python 3, Playwright
+Run `examples/animation/morph.sh` with Blood 0.0.25, Python 3, Pillow 12.1+, Playwright
 and Chromium at `/usr/bin/chromium`. It builds native and WASM libraries,
 serves temporary files on loopback and writes `target/morph.png`.
 No network asset requests or redistributable copies of the GLBs are needed.
@@ -90,3 +90,34 @@ heap allocation counter. No new network asset is needed.
 | Dense GLB | 49.28 | 88 | 0 |
 | Sparse GLB | 67.42 | 108 | 0 |
 | Two-buffer sparse glTF | 69.25 | 108 | 0 |
+
+## Surface and snapshot integration
+
+`animation.morph_surface` takes the matching skin and morph data, sampled
+weights and palette. Supply reusable position, normal and optional tangent
+outputs. It applies offsets in mesh space, skins the positions and transforms
+the normals by the inverse transpose. It projects tangents onto the final
+normal plane and flips handedness for a reflection. The API rejects
+degenerate frames when requested. The CC0 cube has some tangents parallel
+to their normals. The example requests an empty tangent output because
+BMAS mesh v1 and the indexed draw here only use positions, normals and UVs.
+A separate test covers valid tangent deltas, reflections and invalid axes.
+
+The lower row uses three **static poses** cooked by native Blood from
+the sparse derivative. The [snapshot harness](snapshot.py) verifies
+positions, normals, triangle order and rejection of damaged mesh data.
+The browser loads each native BMAS mesh through WASM and sends restored
+vertices and indices to the shared WebGPU renderer. The surface operation
+uses caller buffers without Blood heap allocations. Cooking and restoring
+allocate separately. The snapshots do not contain the original morph
+tracks, skeleton, texture or other material properties.
+
+The same harness checks both MorphPrimitivesTest parts against the source
+red and green base factors and compares the exact embedded JPEG bytes.
+The display uses solid comparison colors. Texture decoding and PBR shading
+are outside this comparison.
+
+Each snapshot occupied 976 bytes. Comparing the base to the thin and
+ramp views at a 16-level RGB threshold changed 36,840 and 13,550 pixels
+respectively in the restored row. The upper row changed 26,877 and 3,834
+pixels. These observations use SwiftShader, with no hardware timing inference.
