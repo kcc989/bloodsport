@@ -37,6 +37,7 @@ def install(source, folder, names, error=None):
 install(archive, "consumer/sdk", ["input"], "already exists")
 install(archive, "rig", ["assets", "animation", "assets"])
 install(archive, "math", ["bs_math"])
+install(archive, "hierarchy", ["bs_scene"])
 install(archive, "sound", ["bloodsport.audio"])
 install(archive, "bad", ["physics"], "package unavailable")
 extended = stage / "hosts.tar.gz"
@@ -67,7 +68,7 @@ with tarfile.open(archive) as tar:
     files = {entry.name.removeprefix("bloodsport/"): tar.extractfile(entry).read() for entry in tar}
 files.pop("SHA256SUMS")
 assert json.loads(files["sdk.lock.json"])["packages"] == resolve(
-    graph, ["bs_math", "platform", "input", "gfx", "assets", "animation", "bloodsport.audio"])
+    graph, ["bs_scene", "bs_math", "platform", "input", "gfx", "assets", "animation", "bloodsport.audio"])
 for problem, message in [("toolchain", "incompatible"), ("graph", "differs"),
                          ("digest", "checksum"), ("../escape", "invalid kit member")]:
     broken = files.copy()

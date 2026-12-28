@@ -49,7 +49,7 @@ Workspace {
 Declare the packages you call directly in `app/package.blood`, for example
 `deps: [Dep { name: "animation" }, Dep { name: "assets" }]`. Run
 `blood check` from the application workspace. The installer never edits
-application files. Omit `--package` to install all seven public libraries
+application files. Omit `--package` to install all eight public libraries
 with their internal dependencies. Keep the notices in the installed tree.
 
 The archive includes `sdk.lock.json` format 1 with the Git revision, Blood
@@ -101,12 +101,13 @@ capability grants and dependencies as JSON. Use `--workspace` for a
 different project.
 
 These are experimental APIs. Click a package to inspect source, types and
-tests. The first seven directories are in the default kit. Navigation needs
+tests. The first eight directories are in the default kit. Navigation needs
 the checkout. Physics also supports the optional host kit.
 
 | Package name | Selected calls | Dependencies and host obligations |
 | --- | --- | --- |
 | [bs_math](../packages/math) | `Transform3D.inverse`, `perspective`, `Ray.intersect` | Pure f32 math. Y up, right-handed, camera forward −Z. |
+| [bs_scene](../packages/scene) | `resolve`, `relative_to` | Caller-owned transform hierarchy. Depends only on bs_math. |
 | [platform](../packages/platform) | `pacer`, `pace`, `support` | Supply monotonic nanoseconds and capabilities. No window required. |
 | [input](../packages/input) | `sample`, `reset_edges`, `begin_recording` | Supply events and recording storage. |
 | [gfx](../packages/gfx) | `submit`, `indexed`, `visible` | Supply draw buffers. Actual presentation requires a renderer. |

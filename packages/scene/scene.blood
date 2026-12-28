@@ -1,0 +1,58 @@
+namespace bs_scene
+
+priv fn finite(t: bs_math.Transform3D) -> bool {
+    for v in [t.x, t.y, t.z, t.origin] {
+        if !std.f32.is_finite(v.x) || !std.f32.is_finite(v.y) || !std.f32.is_finite(v.z) {
+            return false
+        }
+    }
+    true
+}
+
+/// Resolve an unordered forest. Each parent is -1 (root) or an array index.
+/// Use separate storage for all slices. Discard output and scratch on false.
+pub fn resolve(parents: [i32], locals: [bs_math.Transform3D],
+               mut world: [bs_math.Transform3D], mut scratch: [i32]) -> bool {
+    let n = parents.len
+    if n > 2147483647 || locals.len != n || world.len < n || scratch.len < n { return false }
+    for i in 0..n {
+        if parents[i] < -1 || parents[i] >= n.to_i32() || !finite(locals[i]) { return false }
+        scratch[i] = -3
+    }
+    // -3 unseen, -2 resolved. Active nodes link back toward the starting
+    // child, with -1 marking the end. Reuse that chain to unwind iteratively.
+    for i in 0..n {
+        let node = i.to_i32()
+        let child = -1i32
+        while node >= 0 {
+            let j = node.to_u64()
+            if scratch[j] == -2 { break }
+            if scratch[j] != -3 { return false }
+            scratch[j] = child
+            child = node
+            node = parents[j]
+        }
+        while child >= 0 {
+            let j = child.to_u64()
+            let p = parents[j]
+            let t = if p < 0 { locals[j] } else { world[p.to_u64()].compose(locals[j]) }
+            if !finite(t) { return false }
+            world[j] = t
+            child = scratch[j]
+            scratch[j] = -2
+        }
+    }
+    true
+}
+
+/// Compute the local pose that preserves a world pose under a new parent.
+/// The caller commits parent edits and checks the resulting forest.
+pub fn relative_to(world: bs_math.Transform3D, parent: bs_math.Transform3D) -> Option<bs_math.Transform3D> {
+    if finite(world) && finite(parent) {
+        if parent.inverse() is .Some(inv) {
+            let t = inv.compose(world)
+            if finite(t) { return .Some(t) }
+        }
+    }
+    .None
+}

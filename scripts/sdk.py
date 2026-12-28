@@ -20,7 +20,7 @@ PACKAGES = {"animation": "packages/animation", "assets": "packages/assets",
             "bloodsport.audio": "packages/audio", "gfx": "packages/gfx",
             "input": "packages/input", "platform": "packages/platform",
             "bloodshot": "backends/bloodshot-core", "audio": "vendor/blood/pkg/audio",
-            "bs_math": "packages/math"}
+            "bs_math": "packages/math", "bs_scene": "packages/scene"}
 PUBLIC = set(PACKAGES) - {"bloodshot", "audio"}
 MEMBERS = list(PACKAGES.values())
 NOTICES = [f"vendor/{name}/{file}" for name in ("blood", "bloodshot")
@@ -95,9 +95,9 @@ def install(archive, dest, names):
     if files.pop("SHA256SUMS") != hashes(files):
         raise ValueError("kit checksum mismatch")
     lock = json.loads(files["sdk.lock.json"])
-    # Initial format-1 kits predate the standalone math package.
+    # Early kits predate optional math and scene packages.
     packages = {key: path for key, path in PACKAGES.items()
-                if key != "bs_math" or "packages/math/package.blood" in files}
+                if key not in ("bs_math", "bs_scene") or path + "/package.blood" in files}
     if not isinstance(lock, dict) or lock.get("format") not in (1, 2):
         raise ValueError("incompatible kit format")
     if lock["format"] == 2:
