@@ -10,7 +10,18 @@
 #include <memory>
 #include <mutex>
 
+// Pristine dtCreateNavMeshData output. addTile mutates its own copy while
+// linking, so snapshots never contain pointers or links into a live mesh.
+struct TileBake {
+    std::vector<std::array<int,6>> mask;
+    std::vector<unsigned char> bytes;
+    int polygons = 0;
+};
+using TileSet = std::vector<std::shared_ptr<const TileBake>>;
+
 struct Mesh {
+    TileSet cache;
+    int rasterized = 0;
     dtNavMesh mesh;
     dtNavMeshQuery query;
     std::vector<dtPolyRef> corridor;
@@ -257,6 +268,12 @@ extern "C" int32_t bs_detour_tiles(uint64_t key) {
     std::lock_guard<std::mutex> lock(gate);
     auto slot = lookup(key);
     return slot ? slot->mesh->tiles : 0;
+}
+
+extern "C" int32_t bs_detour_rasterized(uint64_t key) {
+    std::lock_guard<std::mutex> lock(gate);
+    auto slot = lookup(key);
+    return slot ? slot->mesh->rasterized : 0;
 }
 
 #include "bake.hpp"

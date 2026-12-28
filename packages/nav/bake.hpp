@@ -24,13 +24,48 @@ struct Connections {
 bool add_tile(Mesh& owner, const Bake& cfg, const float* positions, int vertexCount,
               const std::vector<int>& indices, const Connections& links, int x, int z,
               const float* low, const float* high, int& polygons,
-              const Blocker* boxes, size_t boxCount) {
+              const Blocker* boxes, size_t boxCount, const TileSet& prior) {
     rcContext ctx(false);
     const int border = int(cfg.radius) + 3;
     const int side = int(cfg.tile) + 2*border;
     const float width = cfg.tile * cfg.cell;
     float from[] = {low[0] + x*width - border*cfg.cell, low[1], low[2] + z*width - border*cfg.cell};
     float to[] = {from[0]+side*cfg.cell, high[1]+cfg.height, from[2]+side*cfg.cell};
+    // Match rcMarkBoxArea truncation, including negative border coordinates.
+    // Compare the actual voxel masks in each expanded tile, independent of
+    // box order and duplicates. Geometry, config and connections are fixed.
+    auto tile = std::make_shared<TileBake>();
+    for (size_t i = 0; i < boxCount; ++i) {
+        auto lo = boxes[i].low, hi = boxes[i].high;
+        int x0 = std::max(0, int((lo.x-from[0])/cfg.cell));
+        int x1 = std::min(side-1, int((hi.x-from[0])/cfg.cell));
+        int z0 = std::max(0, int((lo.z-from[2])/cfg.cell));
+        int z1 = std::min(side-1, int((hi.z-from[2])/cfg.cell));
+        if (x0 <= x1 && z0 <= z1)
+            tile->mask.push_back({x0,x1,z0,z1,int((lo.y-from[1])/cfg.height),int((hi.y-from[1])/cfg.height)});
+    }
+    auto& mask = tile->mask;
+    std::sort(mask.begin(), mask.end());
+    mask.erase(std::unique(mask.begin(), mask.end()), mask.end());
+    auto index = owner.cache.size();
+    if (index < prior.size() && prior[index]->mask == mask) {
+        auto& saved = *prior[index];
+        owner.cache.push_back(prior[index]);
+        if (saved.bytes.empty()) return true;
+        if (saved.polygons + polygons + links.ids.size() > 4096) return false;
+        auto data = static_cast<unsigned char*>(dtAlloc(saved.bytes.size(), DT_ALLOC_PERM));
+        if (!data) return false;
+        std::memcpy(data, saved.bytes.data(), saved.bytes.size());
+        if (dtStatusFailed(owner.mesh.addTile(data, int(saved.bytes.size()), DT_TILE_FREE_DATA, 0, nullptr))) {
+            dtFree(data);
+            return false;
+        }
+        polygons += saved.polygons;
+        ++owner.tiles;
+        return true;
+    }
+    owner.cache.push_back(tile);
+    ++owner.rasterized;
     rcHeightfield solid;
     if (!rcCreateHeightfield(&ctx, solid, side, side, from, to, cfg.cell, cfg.height)) return false;
     const int count = int(indices.size()/3);
@@ -101,6 +136,10 @@ bool add_tile(Mesh& owner, const Bake& cfg, const float* positions, int vertexCo
     unsigned char* data = nullptr;
     int bytes = 0;
     if (!dtCreateNavMeshData(&p, &data, &bytes)) return false;
+    std::unique_ptr<unsigned char, decltype(&dtFree)> guard(data, dtFree);
+    tile->bytes.assign(data, data + bytes);
+    tile->polygons = poly.npolys;
+    guard.release();
     if (dtStatusFailed(owner.mesh.addTile(data, bytes, DT_TILE_FREE_DATA, 0, nullptr))) {
         dtFree(data);
         return false;
@@ -194,10 +233,17 @@ uint64_t construct(const Bake* cfg, const float* xyz, size_t n,
     params.maxTiles = w*h;
     params.maxPolys = 4096;
     if (dtStatusFailed(owner->mesh.init(&params))) return 0;
+    TileSet prior;
+    if (old) {
+        std::lock_guard<std::mutex> lock(gate);
+        auto slot = lookup(old);
+        if (!slot) return 0;
+        prior = slot->mesh->cache;
+    }
     int polygons = 0;
     for (int z = 0; z < h; ++z)
         for (int x = 0; x < w; ++x)
-            if (!add_tile(*owner, *cfg, xyz, int(n/3), tris, c, x, z, low, high, polygons, boxes, boxCount)) return 0;
+            if (!add_tile(*owner, *cfg, xyz, int(n/3), tris, c, x, z, low, high, polygons, boxes, boxCount, prior)) return 0;
     if (!polygons || !connected(owner->mesh, ids) || !owner->prepare(polygons+int(count))) return 0;
     owner->recipe = encode(*cfg, xyz, n, indices, ni, links, count, boxes, boxCount);
     if (!old) return retain(std::move(owner));

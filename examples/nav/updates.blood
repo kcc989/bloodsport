@@ -1,0 +1,58 @@
+namespace nav_demo
+
+/// Compare localized updates against fresh builds of the same public recipe.
+priv fn updates() needs { bloodsport.nav.Detour, std.sys.Stdio } fails { std.sys.IoError } {
+    let xyz: Vec<f32> = [0.0,0.0,0.0, 0.0,0.0,64.0, 64.0,0.0,64.0, 64.0,0.0,0.0]
+    let links: Vec<bloodsport.nav.Link> = []
+    let .Some(mesh) = bloodsport.nav.bake(bloodsport.nav.Bake {}, xyz, [0,1,2,0,2,3], links) else {
+        assert false
+        return
+    }
+    assert mesh.tiles() == 64 && mesh.rasterized() == 64
+    let start = bloodsport.nav.Position { x: 2.0, y: 0.0, z: 28.0 }
+    let goal = bloodsport.nav.Position { x: 62.0, y: 0.0, z: 28.0 }
+    let actual = Vec.filled(32, start)
+    let expected = Vec.filled(32, start)
+    let f = bloodsport.nav.Filter { radius: 0.25 }
+    let clear: Vec<bloodsport.nav.Blocker> = []
+    let box = bloodsport.nav.Blocker {
+        low: bloodsport.nav.Position { x: 27.0, y: -1.0, z: 27.0 }
+        high: bloodsport.nav.Position { x: 29.0, y: 1.0, z: 29.0 }
+    }
+    let local: u64 = 0
+    let full: u64 = 0
+    for i in 0..40 {
+        let phase = i%4
+        box.low.x = if phase == 2 { 31.0 } else { 27.0 }
+        box.high.x = box.low.x + 2.0
+        let before = std.perf.now_ns()
+        let change = if phase == 3 { mesh.obstacles(clear) } else { mesh.obstacles([box]) }
+        let .Some(next) = change else { assert false; return }
+        local += std.perf.now_ns() - before
+        assert mesh.route(f, start, goal, mut actual) is .Closed
+        assert !mesh.close()
+        let counts: Vec<i32> = [1,0,2,2]
+        assert next.rasterized() == counts[phase]
+        let .Some(bytes) = next.snapshot() else { assert false; return }
+        let t = std.perf.now_ns()
+        let .Some(fresh) = bloodsport.nav.restore(bytes) else { assert false; return }
+        full += std.perf.now_ns() - t
+        assert fresh.rasterized() == 64
+        for row in 0..8 {
+            start.z = row.to_f32()*8.0 + 4.0
+            goal.z = start.z
+            let .Found(n) = next.route(f, start, goal, mut actual) else { assert false; return }
+            let .Found(m) = fresh.route(f, start, goal, mut expected) else { assert false; return }
+            assert n == m && (n > 2) == (row == 3 && phase != 3)
+            for j in 0..n {
+                assert actual[j].x == expected[j].x && actual[j].y == expected[j].y && actual[j].z == expected[j].z
+            }
+        }
+        assert fresh.close()
+        mesh = next
+    }
+    assert mesh.close()
+    let incremental = local / 40
+    let restore = full / 40
+    std.sys.Stdio.write_out("64 tiles, mean local ${incremental} ns vs full restore ${restore} ns, 320 matching routes\n")?
+}
