@@ -4,6 +4,7 @@ import ctypes as c
 import json
 import math
 import sys
+from time import perf_counter_ns
 
 CHANNELS = ("x", "y", "z", "vx", "vy", "vz", "qx", "qy", "qz", "qw", "mass", "wx", "wy", "wz")
 U32, Size, F32 = c.c_uint32, c.c_size_t, c.c_float
@@ -82,6 +83,8 @@ def sample(request, emit=None):
                 checkpoint = save(i)
             if launch and not saved and i == request.get("restore_at"):
                 ids = restore(scene, ids)
+            if request.get("profile"):
+                start = perf_counter_ns()
             if "input" in cmd:
                 raise ValueError("use a custom adapter for custom commands")
             if "move" in cmd:
@@ -99,6 +102,8 @@ def sample(request, emit=None):
                 if launch:
                     ids = restore(scene, ids)
                 generation += 1
+            if request.get("profile"):
+                dispatched = perf_counter_ns()
             if launch:
                 jump = int(cmd.get("click", False))
                 if cmd.get("key"):
@@ -140,7 +145,10 @@ def sample(request, emit=None):
                 row = {k: row[k] for k in request["observe"]}
             observation = {k: exact_number(v) for k, v in row.items()}
             if emit:
-                emit(observation)
+                if request.get("profile"):
+                    emit([observation, dispatched - start, perf_counter_ns() - dispatched])
+                else:
+                    emit(observation)
             else:
                 rows.append(observation)
         if launch and request.get("save_at") == len(request["commands"]):

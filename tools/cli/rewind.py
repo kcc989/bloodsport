@@ -107,7 +107,8 @@ async def web(url, contract, commands, at, saved, monitor=None):
                   "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         try:
             result = await explorer.trial(browser, url, commands, contract,
-                save_at=None if saved else at, restore_at=at if saved else None, saved=saved, monitor=monitor)
+                save_at=None if saved else at, restore_at=at if saved else None, saved=saved, monitor=monitor,
+                profile=monitor.application.profile if monitor else None)
             if result["failure"] or (saved and result.get("restored") !=
                                      dict(frames=at, snapshot=saved["snapshot"])):
                 raise ValueError(f"browser rewind failed: {result['failure']}")
