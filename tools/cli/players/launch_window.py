@@ -17,7 +17,7 @@ from transport import emit
 
 ROOT = Path(__file__).resolve().parents[3]
 NATIVE = ROOT / "target/interactive-platform/native"
-GPU = Path(os.environ.get("WGPU_HOME", ROOT / ".tools/bgpu-v0.1.4"))
+SHADER = ROOT / "vendor/bloodshot/src/linux/geometry.wgsl.inc"
 
 
 def run(display, proc, request, shared):
@@ -104,9 +104,9 @@ def run(display, proc, request, shared):
                 values, capture = step(action)
                 return launch_shared.observe(action, values["window.status"], values["window.position"]), capture
 
-            files = [Path(__file__), NATIVE / "launch", NATIVE / "libscene.so", GPU / "lib/libwgpu_native.so"]
+            files = [Path(__file__), NATIVE / "launch", SHADER]
             emit(launch_shared.SCHEMA, request, checkpoint,
-                 launch_shared.provenance("SDL2 on private Xvfb, wgpu-native", files))
+                 launch_shared.provenance("SDL2 on private Xvfb, bgpu", files))
             if paused:
                 x.XSetInputFocus(d, win[0], 2, 0)
                 x.XSync(d, 0)
@@ -129,9 +129,7 @@ def main(shared=False):
         if request["start"] or request["snapshot"] is not None or len(request["commands"]) > 64:
             sys.exit("expected a fresh sequence of up to 64 actions")
     with private_display() as display:
-        libs = os.pathsep.join([str(NATIVE), str(GPU / "lib"), os.getenv("LD_LIBRARY_PATH", "")]).rstrip(":")
-        with subprocess.Popen([NATIVE / "launch"], stdout=subprocess.PIPE, text=True,
-                              env={**os.environ, "LD_LIBRARY_PATH":libs}) as proc:
+        with subprocess.Popen([NATIVE / "launch", SHADER], stdout=subprocess.PIPE, text=True) as proc:
             try:
                 run(display, proc, request, shared)
             finally:
