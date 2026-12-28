@@ -263,3 +263,5 @@ On Linux Chromium 156.0.8078.79 with SwiftShader, the front, left and front
 sequence produced two unique decoded images and three identical frame pairs
 on replay. This measures software rendering. Browser fonts, compositor and
 renderer versions can change pixel results.
+
+See [MCP recording inspection](MCP.md) for optional read-only client access.

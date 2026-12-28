@@ -13,6 +13,7 @@ sys.dont_write_bytecode = True
 import adapters
 import frames
 import projects
+import recordings
 
 ROOT = Path(__file__).resolve().parents[2]
 # Each registration specifies its optional dependencies, command range and demo.
@@ -20,7 +21,7 @@ APPS = {
     "custom-world": (["clock"], 2, [1, 1, 2, 0, 1]),
     "platformer": (["action", "world"], 1, [1] + [0] * 6 + [1, 0, 0, 0]),
 }
-FORMAT = "bloodsport.headless.v1"
+FORMAT = recordings.LEGACY
 
 
 def stage(directory, apps):
@@ -197,9 +198,7 @@ def main():
         if ((legacy and app not in APPS) or
                 (not legacy and (trace["format"] != adapters.FORMAT or app in APPS))):
             raise ValueError("unsupported format or example")
-        ticks = trace["ticks"]
-        if not isinstance(ticks, list) or not ticks or len(ticks) != len(trace["inputs"]):
-            raise ValueError("incomplete trace")
+        ticks = recordings.ticks(trace)
         if args.command == "inspect":
             if args.snapshot is not None:
                 if legacy or not 0 <= args.snapshot < len(ticks):
@@ -207,9 +206,7 @@ def main():
                 print(json.dumps(ticks[args.snapshot]["snapshot"]))
                 return
             lo, hi = map(int, args.ticks.split(":"))
-            samples = [sample for t in ticks if lo <= t["tick"] <= hi
-                       for sample in ([t["sample"]] if legacy else t["streams"])
-                       if args.list or sample["stream"] == args.stream]
+            samples = list(recordings.samples(trace, lo, hi, args.stream))
             if not samples:
                 raise ValueError("no samples in requested stream and range")
             if args.list:
