@@ -1,0 +1,129 @@
+
+/// Shared intake benchmark. Exit sensors retire bodies before the link.
+/// Caller selects population and the mix between route and avoidance velocities.
+@export("lockgate_crowd")
+pub fn crowd(key:u32,count:u32,substeps:u32,blend:f32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
+    if substeps<1 || substeps>32 || count<2 || count>200 || !(blend>=0.0 && blend<=1.0) || stats.len()!=12 { return false }
+    let n=count.to_u64()
+    let .Some(world)=physics.World.create(physics.Vector {}) else { return false }
+    defer { let _=world.close() }
+    let .Some(routes)=paths(key) else { return false }
+    defer { close(routes) }
+    let .Some(wall)=solid(world,6.0,0.5,5.0,1.0,0.5,2.0) else { return false }
+    let .Some(gate)=solid(world,11.0,0.5,5.0,0.1,0.5,5.0) else { return false }
+    let .Some(north)=solid(world,7.0,0.5,0.0,7.0,0.5,0.1) else { return false }
+    let .Some(south)=solid(world,7.0,0.5,10.0,7.0,0.5,0.1) else { return false }
+    let bodies:Vec<physics.Body> = []
+    let done=Vec.filled(n,false)
+    let zero=bloodsport.nav.Point {x:0.0,z:0.0}
+    let actors=Vec.filled(n,bloodsport.nav.Motion {position:zero,velocity:zero,desired:zero,radius:0.16})
+    let near=Vec.filled(12,actors[0])
+    let distance=Vec.filled(12,0.0f32)
+    let segments:Vec<bloodsport.nav.Segment> = []
+    let rows=if count<=16 {8u64} else {25u64}
+    for i in 0..n {
+        let z=5.0+((i%rows).to_f32()-(rows.to_f32()-1.0)*0.5)*0.34
+        let x=4.0-(i/rows).to_f32()*0.4
+        let .Some(body)=world.add(physics.Description {
+            motion:.Dynamic,position:physics.Vector {x,y:0.5,z},
+            shape:.Ball {radius:0.15},material:physics.Material {friction:0.0}
+        }) else { return false }
+        bodies.push(body)
+        if !plan(mut routes,at(x,z),at(22.0,5.0)) { return false }
+    }
+    let settings=bloodsport.nav.Avoidance {speed:2.5,horizon:0.7}
+    let arrived:u64=0
+    let steps:u64=0
+    let first:u64=0
+    let gate_hits:u64=0
+    let pairs:u64=0
+    let queries:u64=0
+    let steers:u64=0
+    let clipped:u64=0
+    let low:f32=100.0
+    let stalled:u64=0
+    let wall_hits:u64=0
+    let last:u64=0
+    for tick in 0..400 {
+        if tick==145 && !world.remove(gate) { return false }
+        // Snapshot Rapier before committing velocities. The two-dimensional
+        // slice uses zero gravity and includes physical boundary rails.
+        for i in 0..n {
+            if done[i] { continue }
+            let .Some(p)=world.position(bodies[i]) else { return false }
+            let .Some(v)=world.velocity(bodies[i]) else { return false }
+            if !(p.z>0.0 && p.z<10.0 && p.x>0.0 && p.y==0.5) { return false }
+            if tick<=145 && p.x>11.0 { return false }
+            if p.x>=12.0 {
+                if !world.remove(bodies[i]) { return false }
+                done[i]=true
+                if arrived==0 { first=tick }
+                last=tick
+                arrived+=1
+                continue
+            }
+            actors[i].position=bloodsport.nav.Point {x:p.x,z:p.z}
+            actors[i].velocity=bloodsport.nav.Point {x:v.x,z:v.z}
+            if v.x*v.x+v.z*v.z<0.01 && tick>0 { stalled+=1 }
+            if tick<145 && world.pair(bodies[i],gate)==.Contact { gate_hits+=1 }
+            if world.pair(bodies[i],wall)==.Contact { wall_hits+=1 }
+            let .Some(waypoint)=aim(mut routes,i,at(p.x,p.z)) else { return false }
+            queries+=1
+            let dx=waypoint.target.x-p.x
+            let dz=waypoint.target.z-p.z
+            let scale=2.5/std.num.max(0.1,std.f32.sqrt(dx*dx+dz*dz))
+            actors[i].desired=bloodsport.nav.Point {x:dx*scale,z:dz*scale}
+        }
+        if arrived==n { break }
+        for i in 0..n {
+            if done[i] { continue }
+            let used:u64=0
+            let candidates:u64=0
+            for j in 0..n {
+                if done[j] || j==i { continue }
+                let dx=actors[i].position.x-actors[j].position.x
+                let dz=actors[i].position.z-actors[j].position.z
+                let d=dx*dx+dz*dz
+                if j<i {
+                    low=std.num.min(low,d)
+                    if d<0.16 && world.pair(bodies[i],bodies[j])==.Contact { pairs+=1 }
+                }
+                if d>1.44 { continue }
+                candidates+=1
+                // Keep twelve closest, with stable index order on ties.
+                let k=used
+                while k>0 && distance[k-1]>d {
+                    if k<12 { distance[k]=distance[k-1]; near[k]=near[k-1] }
+                    k-=1
+                }
+                if k<12 { distance[k]=d; near[k]=actors[j] }
+                if used<12 { used+=1 }
+            }
+            if candidates>12 { clipped+=1 }
+            let desired=actors[i].desired
+            let v=desired
+            if blend>0.0 && used>0 {
+                let .Some(s)=bloodsport.nav.avoid(actors[i],near[0..used],segments,settings) else { return false }
+                steers+=1
+                v.x+=(s.x-desired.x)*blend
+                v.z+=(s.z-desired.z)*blend
+            }
+            if !world.set_velocity(bodies[i],physics.Vector {x:v.x,z:v.z}) { return false }
+        }
+        if !world.step(0.04,substeps) { return false }
+        steps+=1
+    }
+    stats[0]=arrived.to_f32()
+    stats[1]=steps.to_f32()
+    stats[2]=first.to_f32()
+    stats[3]=last.to_f32()
+    stats[4]=std.f32.sqrt(low)
+    stats[5]=gate_hits.to_f32()
+    stats[6]=pairs.to_f32()
+    stats[7]=wall_hits.to_f32()
+    stats[8]=queries.to_f32()
+    stats[9]=steers.to_f32()
+    stats[10]=clipped.to_f32()
+    stats[11]=stalled.to_f32()
+    true
+}
