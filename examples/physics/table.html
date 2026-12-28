@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Bloodsport · Tilt table</title>
+<style>
+*{box-sizing:border-box}
+body{background:#0e191e;color:#f5f1e7;font:16px/1.5 system-ui;margin:0}
+main{width:min(92%,940px);margin:6vh auto}
+header,section,footer{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}
+a,small{color:#78dbc5;font:14px monospace}
+h1{font-size:clamp(36px,6vw,60px);letter-spacing:-.055em;margin:18px 0}
+canvas{display:block;width:100%;border:1px solid #38535d;background:#13252d;border-radius:14px}
+input{accent-color:#78dbc5}
+section{margin:20px 0}
+#tilt{flex:1;min-width:130px}
+button{background:#90efd5;border:none;color:#14292c;font:600 16px system-ui;padding:10px 28px;border-radius:25px;cursor:pointer}
+output,footer{font:15px monospace;color:#a7c3c8}
+</style>
+<main>
+<header><small>BLOODSPORT / PHYSICS</small><a href="./">Joint motion ↗</a></header>
+<h1>Tilt table</h1>
+<canvas width="960" height="420" aria-label="Simulated ball rolling down a tilting platform"></canvas>
+<section>
+<label for="tilt">Slope <strong id="angle"></strong></label>
+<input id="tilt" type="range" min="-10" max="10" value="7" step="1">
+<button disabled>Replay</button>
+</section>
+<footer><label><input type="checkbox" id="debug"> Show bounds</label><output>Loading simulation…</output></footer>
+</main>
+<script type="module">
+const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d");
+const tilt = document.querySelector("#tilt"), play = document.querySelector("button");
+const debug = document.querySelector("#debug"), status = document.querySelector("output");
+async function load(file, env = {}) {
+  const {instance} = await WebAssembly.instantiate(await (await fetch(file)).arrayBuffer(), {env});
+  instance.exports.__wasm_call_ctors?.();
+  return instance.exports;
+}
+try {
+  const app = await load("drop.wasm", await load("solver.wasm"));
+  const ptr = app.blood_alloc(3840, 16);
+  if (!ptr) throw Error("Allocation failed");
+  let samples, frame, animation;
+  function draw() {
+    const i = frame * 8, x = samples[i+2], y = samples[i+3];
+    ctx.clearRect(0,0,960,420);
+    ctx.save();
+    ctx.translate(480,250);
+    ctx.scale(100,-100);
+    ctx.lineWidth = .009;
+    ctx.strokeStyle = "#27424e";
+    ctx.beginPath();
+    for (let j=-10;j<=10;j++) {
+      ctx.moveTo(j/2,-2);ctx.lineTo(j/2,3);
+      ctx.moveTo(-5,j/2);ctx.lineTo(5,j/2);
+    }
+    ctx.stroke();
+    if (debug.checked) {
+      ctx.strokeStyle="#c8e3ee";ctx.setLineDash([.05,.04]);
+      ctx.strokeRect(samples[i+4],samples[i+5],samples[i+6]-samples[i+4],samples[i+7]-samples[i+5]);
+      ctx.strokeRect(x-.26,y-.26,.52,.52);
+      ctx.setLineDash([]);
+    }
+    ctx.save();
+    ctx.rotate(2*Math.atan2(samples[i],samples[i+1]));
+    ctx.fillStyle="#398882";ctx.fillRect(-4,-.1,8,.2);
+    ctx.fillStyle="#8aebd2";ctx.fillRect(-4,.05,8,.05);
+    ctx.restore();
+    ctx.fillStyle="#0e191e";ctx.strokeStyle="#78dbc5";ctx.lineWidth=.035;
+    ctx.beginPath();ctx.arc(0,0,.11,0,2*Math.PI);ctx.fill();ctx.stroke();
+    const color=ctx.createRadialGradient(x-.09,y+.11,.01,x,y,.27);
+    color.addColorStop(0,"#ffebad");color.addColorStop(.55,"#ffab56");color.addColorStop(1,"#cb6028");
+    ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,.26,0,2*Math.PI);ctx.fill();
+    ctx.restore();
+    status.textContent = ((frame+1)/60).toFixed(2)+" s   /   x "+x.toFixed(2)+" m";
+  }
+  function run() {
+    cancelAnimationFrame(animation);
+    document.querySelector("#angle").textContent = tilt.value+"°";
+    if (app.table_run(Math.tan(Number(tilt.value)*Math.PI/360),ptr,960)!==120) throw Error("Simulation failed");
+    samples = new Float32Array(app.memory.buffer,ptr,960).slice();
+    const start=performance.now();
+    function tick(now) {
+      frame=Math.max(0, Math.min(119, Math.floor((now-start)*.06)));
+      draw();
+      if(frame<119) animation=requestAnimationFrame(tick);
+    }
+    tick(start);
+  }
+  play.disabled=false;
+  play.onclick=run; tilt.oninput=run; debug.onchange=draw;
+  run();
+} catch (e) { status.textContent = e.message; throw e; }
+</script>
+</html>

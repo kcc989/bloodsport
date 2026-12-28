@@ -1,6 +1,9 @@
 namespace physics
 
 pub extern service Solver {
+    fn spatial(w: u32, all: u32, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32, mask: u32, membership: u32, sensors: u32, exclude: u32) -> i32 = "bsp_spatial"
+    fn sample(w: u32, index: u32, field: u32) -> u64 = "bsp_sample"
+    fn frame(w: u32) -> u64 = "bsp_frame"
     fn groups(w: u32, parent: u32, token: u64, solver: u32, op: u32, membership: u32, mask: u32) -> u64 = "bsp_groups"
     fn release_motion(w: u32, key: u32) -> u32 = "bsp_release_motion"
     fn hull(w: u32, key: u32) -> u32 = "bsp_hull"

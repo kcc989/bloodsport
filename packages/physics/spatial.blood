@@ -1,0 +1,74 @@
+namespace physics
+
+pub struct Bounds { pub minimum: Vector, pub maximum: Vector }
+pub struct SpatialSample {
+    pub collider: Collider
+    pub position: Vector
+    pub rotation: Rotation
+    pub bounds: Bounds
+}
+
+priv fn collect_samples(w: World, bounds: Bounds, f: Filter, all: u32) -> Option<Vec<SpatialSample>> needs { Solver } {
+    let a = bounds.minimum
+    let b = bounds.maximum
+    let count = Solver.spatial(w.id, all, a.x, a.y, a.z, b.x, b.y, b.z, f.mask, f.membership,
+        if f.sensors { 1u32 } else { 0u32 }, excluded(f))
+    if count < 0 { return .None }
+    let rows = Vec.with_capacity<SpatialSample>(count.to_u64())
+    for i in 0u32..count.to_u32() {
+        let p = Solver.sample(w.id, i, 1)
+        let yz = Solver.sample(w.id, i, 2)
+        let xy = Solver.sample(w.id, i, 3)
+        let zw = Solver.sample(w.id, i, 4)
+        let lo = Solver.sample(w.id, i, 5)
+        let mid = Solver.sample(w.id, i, 6)
+        let hi = Solver.sample(w.id, i, 7)
+        rows.push(SpatialSample {
+            collider: Collider { body: Body { id: (p & 0xffffffffu64).to_u32() }, token: Solver.sample(w.id, i, 0) }
+            position: Vector { x: top(p), y: bottom(yz), z: top(yz) }
+            rotation: Rotation { x: bottom(xy), y: top(xy), z: bottom(zw), w: top(zw) }
+            bounds: Bounds {
+                minimum: Vector { x: bottom(lo), y: top(lo), z: bottom(mid) }
+                maximum: Vector { x: top(mid), y: bottom(hi), z: top(hi) }
+            }
+        })
+    }
+    .Some(move rows)
+}
+
+/// World-space collider poses and AABBs in creation order, then token order.
+pub fn World.collider_poses(w: World, filter: Filter) -> Option<Vec<SpatialSample>> needs { Solver } {
+    collect_samples(w, Bounds { minimum: Vector {}, maximum: Vector {} }, filter, 1)
+}
+
+/// Inclusive AABB candidates for an application-defined narrow phase.
+pub fn World.candidates(w: World, bounds: Bounds, filter: Filter) -> Option<Vec<SpatialSample>> needs { Solver } {
+    collect_samples(w, bounds, filter, 0)
+}
+
+pub fn World.select<T>(w: World, bounds: Bounds, filter: Filter, context: T, accepts: fn(T, SpatialSample) -> bool) -> Option<Vec<Collider>> needs { Solver } {
+    try {
+        let rows = w.candidates(bounds, filter).get()?
+        let selected = Vec.with_capacity<Collider>(rows.len())
+        for i in 0u64..rows.len() {
+            if accepts(context, rows[i]) { selected.push(rows[i].collider) }
+        }
+        .Some(move selected)
+    } catch { std.NotFound {} => .None }
+}
+
+/// Stable across begin/end, including delayed removal and exact checkpoint restores.
+/// Scope to one simulation lineage. Recontacts reuse the same pair key.
+@derive(Eq, Copy)
+pub struct PairKey { pub low: u64, pub high: u64 }
+
+pub fn Transition.key(e: Transition) -> PairKey {
+    let a = e.left.token
+    let b = e.right.token
+    if a < b { PairKey { low: a, high: b } } else { PairKey { low: b, high: a } }
+}
+
+/// One-based successful step sequence. Zero before first step, on restore or after close.
+pub fn World.frame(w: World) -> u64 needs { Solver } {
+    Solver.frame(w.id)
+}

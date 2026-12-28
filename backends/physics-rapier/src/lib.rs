@@ -11,6 +11,7 @@ mod mechanism;
 mod motion;
 mod persistence;
 mod prepared;
+mod spatial;
 use interaction::{Events, Sweep, Transition};
 use std::{
     cell::RefCell,
@@ -27,6 +28,10 @@ struct World {
     hulls: BTreeMap<u32, SharedShape>,
     #[serde(skip)]
     details: Vec<prepared::Detail>,
+    #[serde(skip)]
+    spatial: Vec<spatial::Sample>,
+    #[serde(skip)]
+    frame: u64,
     #[serde(skip)]
     targets: BTreeMap<u32, (RigidBodyHandle, Isometry<Real>, Isometry<Real>)>,
     #[serde(skip)]
@@ -240,6 +245,7 @@ pub extern "C" fn bsp_step(w: u32, seconds: f32, count: u32) -> u32 {
             return None;
         }
         let params = s.settings.params(dt);
+        s.frame = s.frame.checked_add(1)?;
         s.transitions.clear();
         let mut events = Events::default();
         for substep in 0..count {

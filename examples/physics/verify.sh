@@ -38,6 +38,8 @@ if [[ ${1:-} == --web ]]; then
   cp "$demo/package.web" "$stage/$demo/package.blood"
   mkdir -p "$CARGO_TARGET_DIR/web"
   cp "$demo/index.html" "$CARGO_TARGET_DIR/web/"
+  cp "$demo/table.html" "$CARGO_TARGET_DIR/web/"
+  python3 "$demo/scene_test.py" "$stage/drop.so" "$CARGO_TARGET_DIR/web"
   cp "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/bloodsport_rapier.wasm" "$CARGO_TARGET_DIR/web/solver.wasm"
   (cd "$stage" && blood build drop_demo --target wasm32-unknown-unknown --emit cdylib -o "$CARGO_TARGET_DIR/web/drop.wasm")
   python3 "$demo/disk_test.py" "$CARGO_TARGET_DIR/web"
