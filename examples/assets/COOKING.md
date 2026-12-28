@@ -53,3 +53,23 @@ palettes at nine phases for the [pinned rig files](README.md#animated-import-mat
 before the native and WebGPU checks. Fox walk produced a 62,272-byte mesh
 and 65,912-byte clip with identical files on two runs. Its rest selection
 produced the same mesh bytes and a different dependency key.
+
+## External client
+
+Run `examples/assets/client.sh` with Blood 0.0.25, Python 3.10+,
+Python Playwright and Chromium at `/usr/bin/chromium`. It packages HEAD,
+installs only assets, animation and their Bloodshot dependency in a
+temporary workspace, and cooks the generated 10,280-vertex coil there.
+Neither player reads the GLB. The native app reads the manifest and both
+records from disk. Chromium fetches them from a loopback HTTP server
+and calls the same Blood reader compiled to WASM.
+
+The example buffers whole files in its host before supplying 16 KiB
+ranges to a [catalog](../../packages/assets/CATALOG.md) with a 2 MiB raw
+byte budget. It exercises cancellation, late delivery after reuse,
+missing files, hash failure, typed decoding and release. It then samples
+17 joints and skins all positions at 0, 1, 3 and 1 seconds with no
+additional Blood heap allocations in the sampling loop. The check compares
+vertex 2560's Y component across hosts with a tolerance of 0.00001.
+This covers CPU skinning. It does not measure rendering or network
+streaming performance.

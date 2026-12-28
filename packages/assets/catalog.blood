@@ -1,0 +1,162 @@
+namespace assets
+
+/// Index in a caller-owned catalog. A handle belongs only to its originating
+/// catalog. Generations distinguish late completions after reuse.
+@derive(Copy)
+pub struct Handle { pub slot:u64, pub generation:u64 }
+
+@derive(Copy, Eq)
+pub enum Status { Idle, Loading, Ready, Missing, Corrupt, Cancelled, Stale }
+
+@derive(Copy, Eq)
+pub enum CatalogError { Entry, Busy, Budget, NotReady }
+
+pub struct Resource { pub bytes:u64, pub sha256:str }
+
+@derive(Copy)
+pub struct Request { pub handle:Handle, pub offset:u64, pub limit:u64 }
+
+priv struct Slot {
+    size:u64, hash:str, generation:u64 = 0, state:Status = .Idle
+    data:std.bytes.Bytes
+}
+
+pub struct Catalog {
+    priv entries:Vec<Slot>
+    priv budget:u64
+    priv chunk:u64
+    priv used:u64 = 0
+}
+
+/// Metadata is copied once. No shared global registry, descriptors or I/O.
+pub fn catalog(resources:[Resource], budget:u64, chunk:u64) -> Catalog fails { CatalogError } {
+    if chunk == 0 || budget == 0 || resources.len > 65536 { fail CatalogError.Entry }
+    let c = Catalog { entries:[], budget, chunk }
+    for r in resources {
+        if r.bytes == 0 || r.bytes > 1073741824 || r.sha256.len != 64 { fail CatalogError.Entry }
+        c.entries.push(Slot { size:r.bytes, hash:r.sha256.clone(), data:std.bytes.Bytes.new() })
+    }
+    c
+}
+
+pub fn Catalog.reserved(c:Catalog) -> u64 { c.used }
+
+pub fn Catalog.status(c:Catalog, h:Handle) -> Status {
+    if h.slot >= c.entries.len() || c.entries[h.slot].generation != h.generation ||
+        c.entries[h.slot].state == .Idle { return .Stale }
+    c.entries[h.slot].state
+}
+
+pub fn Catalog.load(mut c:Catalog, slot:u64) -> Handle fails { CatalogError } {
+    if slot >= c.entries.len() || c.entries[slot].generation == 0xffffffffffffffff { fail CatalogError.Entry }
+    if c.entries[slot].state != .Idle { fail CatalogError.Busy }
+    let size = c.entries[slot].size
+    if size > c.budget-c.used { fail CatalogError.Budget }
+    c.entries[slot].data = std.bytes.Bytes.with_capacity(size)
+    c.used += size
+    c.entries[slot].generation += 1
+    c.entries[slot].state = .Loading
+    Handle { slot,generation:c.entries[slot].generation }
+}
+
+/// The caller may dispatch this range through any asynchronous transport.
+/// Do not issue the same range again until its first completion or cancellation.
+pub fn Catalog.request(c:Catalog, h:Handle) -> Option<Request> {
+    if c.status(h) != .Loading { return .None }
+    let offset = c.entries[h.slot].data.len()
+    let left = c.entries[h.slot].size-offset
+    .Some(Request { handle:h, offset, limit:if left < c.chunk { left } else { c.chunk } })
+}
+
+priv fn drop_slot(mut c:Catalog, slot:u64, state:Status) {
+    if c.entries[slot].state == .Loading || c.entries[slot].state == .Ready {
+        c.used -= c.entries[slot].size
+        c.entries[slot].data = std.bytes.Bytes.new()
+    }
+    c.entries[slot].state = state
+}
+
+/// Reject stale, duplicate, empty or oversized responses without advancing.
+/// A true return accepts the bytes. Inspect status for the final hash result.
+pub fn Catalog.supply(mut c:Catalog, request:Request, data:[u8]) -> bool {
+    let h = request.handle
+    let .Some(expected) = c.request(h) else { return false }
+    if expected.offset != request.offset || expected.limit != request.limit ||
+        data.len == 0 || data.len > expected.limit { return false }
+    c.entries[h.slot].data.push_bytes(data)
+    if c.entries[h.slot].data.len() == c.entries[h.slot].size {
+        if digest(c.entries[h.slot].data.view_of()) != c.entries[h.slot].hash {
+            drop_slot(mut c,h.slot,.Corrupt)
+        } else { c.entries[h.slot].state = .Ready }
+    }
+    true
+}
+
+/// Report a missing file, premature EOF or transport failure for this range.
+pub fn Catalog.missing(mut c:Catalog, request:Request) -> bool {
+    let .Some(expected) = c.request(request.handle) else { return false }
+    if expected.offset != request.offset || expected.limit != request.limit { return false }
+    drop_slot(mut c,request.handle.slot,.Missing)
+    true
+}
+
+pub fn Catalog.cancel(mut c:Catalog, h:Handle) -> bool {
+    if c.status(h) != .Loading { return false }
+    drop_slot(mut c,h.slot,.Cancelled)
+    true
+}
+
+pub fn Catalog.release(mut c:Catalog, h:Handle) -> bool {
+    if c.status(h) == .Stale { return false }
+    drop_slot(mut c,h.slot,.Idle)
+    true
+}
+
+/// Transfer ownership without copying. Consumes the handle and reservation.
+pub fn Catalog.take(mut c:Catalog, h:Handle) -> Vec<u8> fails { CatalogError } {
+    if c.status(h) != .Ready { fail CatalogError.NotReady }
+    let data = std.mem.replace(mut c.entries[h.slot].data,std.bytes.Bytes.new())
+    drop_slot(mut c,h.slot,.Idle)
+    std.bytes.Bytes.into_vec(move data)
+}
+
+pub fn skin_catalog(m:SkinManifest, budget:u64, chunk:u64) -> Catalog fails { CatalogError } {
+    catalog([Resource { bytes:m.mesh_bytes,sha256:m.mesh_sha256.clone() },
+        Resource { bytes:m.clip_bytes,sha256:m.clip_sha256.clone() }],budget,chunk)?
+}
+
+/// Decoded arrays own their storage and survive release of the raw entries.
+pub fn Catalog.skin(c:Catalog, mesh:Handle, clip:Handle) -> bloodshot.SkinAsset
+    fails { CatalogError,bloodshot.Error } {
+    if c.status(mesh) != .Ready || c.status(clip) != .Ready { fail CatalogError.NotReady }
+    load_cooked_skin(c.entries[mesh.slot].data.view_of(),c.entries[clip.slot].data.view_of())?
+}
+
+test "late responses and releases cannot mutate a later load, and budget is returned once" {
+    let data = [1u8,2,3,4,5]
+    let c = catalog([Resource { bytes:5,sha256:digest(data) },Resource { bytes:5,sha256:digest(data) }],5,3)?
+    let first = c.load(0)?
+    let busy = try { let _ = c.load(0)?; false } catch { CatalogError.Busy => true, _ => false }
+    let over = try { let _ = c.load(1)?; false } catch { CatalogError.Budget => true, _ => false }
+    assert busy && over && c.reserved() == 5
+    let .Some(late) = c.request(first) else { assert false; return }
+    assert c.cancel(first) && c.status(first) == .Cancelled && c.reserved() == 0
+    assert c.release(first) && !c.release(first)
+    let second = c.load(0)?
+    assert c.status(first) == .Stale && !c.supply(late,data[0..2]) && !c.release(first)
+    let .Some(a) = c.request(second) else { assert false; return }
+    assert !c.supply(a,data) && !c.supply(a,[]) && c.supply(a,data[0..2])
+    assert !c.supply(a,data[0..2]) && !c.missing(a)
+    let .Some(b) = c.request(second) else { assert false; return }
+    assert b.offset == 2 && b.limit == 3 && c.supply(b,data[2..5])
+    assert c.status(second) == .Ready && !c.cancel(second)
+    let owned = c.take(second)?
+    assert std.bytes.eq(owned.view_of(),data) && c.reserved() == 0 && c.status(second) == .Stale
+    let third = c.load(1)?
+    let .Some(q) = c.request(third) else { assert false; return }
+    assert c.missing(q) && c.status(third) == .Missing && c.reserved() == 0
+    assert c.release(third)
+    let last = c.load(1)?
+    while c.request(last) is .Some(r) { assert c.supply(r,data[0..r.limit]) }
+    assert c.status(last) == .Corrupt && c.reserved() == 0 && c.release(last)
+}
