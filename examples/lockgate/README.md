@@ -1619,6 +1619,68 @@ physical clearance through a newly introduced obstacle. These results
 also do not establish route optimality. Replan when the application
 requires the best current path or changes its preferences.
 
+## Ground support on changing ramps
+
+After building, run `python3 examples/lockgate/grade.py`. The same
+command works in the [installed source kit](#running-with-the-source-kit)
+with this example copied in. The test compares 22 native and Chromium
+runs, including the full per-step trace within 0.001. No SDK movement
+policy or global world is required.
+
+The application plans a direct Detour corridor from x = 2 to 18 m at
+z = 4 m. Three Rapier triangle meshes follow the same initial profile as
+the BSN2 recipe. An upright, rotation-locked dynamic capsule has radius
+0.2 m and half-segment 0.5 m. The caller provides grade (rise/run),
+requested speed, drive acceleration, lookahead and the obstruction schedule.
+The nonzero drive cases step at 20 ms with two substeps under gravity
+of 9.81 m/s². The frictionless materials isolate the application drive.
+
+* The application advances the corridor from the measured foot pose on
+  every tick. It checks the route handle after stepping. Neither dropping
+  the centre panel nor moving the gate edits the navigation mesh.
+* `World.pair` and `World.contacts` supply the previous step's support.
+  The sample accepts a floor-to-capsule normal with Y above 0.85 and
+  separation at most 1 cm. It steers toward the funnel target in X and Z,
+  projects the velocity change onto the contact plane and bounds the
+  change with `bloodsport.nav.SpeedLimits.advance`. Without support the
+  caller applies no drive. The drive acceleration limits the requested
+  change, excluding solver impulses and gravity. It is not a tire model.
+* A positive lookahead enables a horizontal capsule sweep against the
+  gate and a downward floor ray at one point ahead. A gate hit or missing
+  floor requests a stop. The checks are discrete. They can miss a narrow
+  gap or a late obstruction. The application supplies a stopping speed
+  estimate with a 3 m/s² gravity reserve for this range of slopes.
+* The gate slides across the route during ticks 30–79 and withdraws
+  during ticks 210–259. In separate runs the 4 m centre panel disappears
+  at tick 30 and returns at tick 210. A permanent removal tests timeout.
+  Arrival under gravity needs support, less than 4 cm longitudinal and
+  10 cm lateral error and longitudinal speed below 0.25 m/s. A fall is
+  recorded once the capsule centre is 0.5 m below the reference ramp.
+
+### Measured outcomes
+
+At 3 m/s the flat zero-gravity control prescribed velocity directly and
+arrived after 267 steps without ground contact. The supported flat run
+used a 10 m/s² drive and arrived after 292 steps with 274 supported.
+Steering only along X on that flat mesh reached x = 18 but drifted 0.75 m
+sideways and timed out at 600 steps. The full controller corrected this
+drift. The table uses the same 3 m/s request and 10 m/s² drive.
+
+| Grade | Clear arrival, supported / steps | Gate contacts without probe | Gate arrival with 1.5 m probe | Fall without floor probe | Panel restored, arrival with 1.5 m probe |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| +12.5% | 283 / 297 | 96 | 8.46 s | 2.74 s | 8.46 s |
+| +25% | 293 / 308 | 91 | 8.64 s | 2.82 s | 8.64 s |
+| −25% | 278 / 289 | 98 | 8.18 s | 2.72 s | 8.20 s |
+
+Gate contacts count sampled steps. All three gate runs with 1.5 m of
+lookahead had zero sampled gate contacts. The permanent gap left the
+capsule at x = 6.78 m at timeout. With only 0.3 m of lookahead on the
+descent, one run registered 97 gate contacts and another fell into the
+gap despite requesting a stop. With the drive reduced to 1 m/s² on the
++25% ramp, the capsule slid backwards off the start. The Detour handle
+remained queryable even during falls. Route validity alone cannot establish
+support, braking distance or continuous collision clearance.
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.
