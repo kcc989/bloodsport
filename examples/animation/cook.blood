@@ -10,6 +10,15 @@ priv fn compare_cook(data:[u8]) fails { bloodshot.Error, animation.SkinError } {
     assert !assets.current_skin(m,data,bloodshot.SkinSelection { node:2 })
     let source = assets.load_skin(data,2,0,.Some(0))?
     let cooked = assets.load_manifest_skin(bytes.view_of(),pair.mesh.view_of(),pair.clip.view_of())?
+    // A valid embedded link cannot override a different manifest mesh digest.
+    m.mesh_sha256 = m.clip_sha256.clone()
+    let bad = std.bytes.Bytes.new()
+    bad.push_str(std.json.encode(m))
+    let refused = try {
+        let _ = assets.load_manifest_skin(bad.view_of(),pair.mesh.view_of(),pair.clip.view_of())?
+        false
+    } catch { _ => true }
+    assert refused
     let mesh = assets.load_mesh(pair.mesh.view_of())?
     assert mesh.positions.len() == 3 && cooked.duration == source.duration
     let world = [bloodshot.Transform3D {};3]

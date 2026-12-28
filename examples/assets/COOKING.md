@@ -117,16 +117,48 @@ outputs. The application has no remote asset lookup.
   checks changed pixels and exact replay, then closes both targets.
 * Both clients retain entire cooked records during synchronous hash
   verification and decode. Chunking bounds transport scratch space.
-  Linux wait4 reports peak RSS for the native child including failure
+  Linux /proc/self/status reports VmHWM for the native client including failure
   tests, decode, CPU skinning and output serialization. Catalog reservations
   exclude worker buffers and all decoded arrays. The test does not measure
   browser RSS or physical GPU performance.
 
-One Linux run with Chromium 156 and SwiftShader measured 10,060 KiB
-native child peak RSS and 1,072,572 raw bytes reserved, returning to zero.
-The five browser files took 20 chunks. Both poses matched native output
-exactly and 128,035 pixels changed by more than 20 levels in at least one
-channel between 1 and 3 seconds at 900 × 600. Replay matched exactly.
+### Load to draw measurements
+
+Run `STREAM_TRIALS=7 examples/assets/stream.sh` for fresh native processes
+and browser pages plus an untimed corruption and screenshot pass. The
+native test measures catalog load through texture validation, then typed
+skin decode separately. The browser starts after device creation, shader
+source fetch, WASM instantiation and a cancellation check. It reads the
+five selected files in 20 chunks, verifies the manifests and payloads,
+packs two poses, creates the first pipeline and uploads, and stops when the
+GPU queue completes the first indexed draw. Reference comparisons and
+screenshots follow. Disk caches may be warm. This excludes display latency.
+
+Seven-trial medians on Linux with Chromium 156 and SwiftShader, using
+the same harness with the original decoder from 988ae5c and with the
+updated decoder. Arrays reserve validated table sizes and the manifest
+and clip link share a single mesh hash pass.
+
+| Measurement | Original | Updated |
+| --- | ---: | ---: |
+| Native catalog load (ms) | 4.779 | 4.750 |
+| Native skin decode (ms) | 2.010 | 1.982 |
+| Native decode heap allocations | 81 | 29 |
+| Native process VmHWM (KiB) | 3,676 | 3,664 |
+| WASM linear memory (KiB) | 4,608 | 4,224 |
+| Browser decode and pack (ms) | 40.2 | 27.7 |
+| Browser load to first draw (ms) | 169.9 | 154.0 |
+
+The earlier launcher wait4 figure included Python memory inherited before
+exec. VmHWM isolates this executable. WASM memory measures the linear
+address space after packing, excluding browser and GPU allocations.
+Catalog reservations peaked at 1,072,572 bytes and returned to zero.
+Timing varied substantially. Another seven-trial run measured 147.7 ms
+original and 179 ms updated for load to first draw. These samples show a
+repeatable allocation reduction and do not establish a latency improvement.
+Both poses matched native buffers exactly. At 900 × 600, 128,035 pixels
+changed by more than 20 levels in at least one channel between 1 and 3
+seconds. Replay matched exactly.
 
 ## Reuse a verified skin
 

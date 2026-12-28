@@ -95,6 +95,7 @@ pub fn main() needs { std.sys.Fs,std.sys.Clock,std.sys.Stdio }
             else { assert c.status(bad) == .Missing }
             assert c.reserved() == 0 && c.release(bad)
         }
+        let start = std.sys.Clock.now()
         let a = c.load(0)?
         assert !c.supply(late,[0u8])
         stream(root,b"mesh.bmas",m.mesh_bytes,mut c,a,false)
@@ -109,7 +110,11 @@ pub fn main() needs { std.sys.Fs,std.sys.Clock,std.sys.Stdio }
         let material = gfx.Material {width:64,height:1,tint:[1.0;4]}
         let rgba = texture[view.offset..view.offset+view.length]
         assert view.width == 64 && view.height == 1 && gfx.fits_texture(material,rgba)
+        let before = std.perf.heap_allocs()
+        let decode = std.sys.Clock.now()
         let rig = c.skin(a,b)?
+        let finish = std.sys.Clock.now()
+        let allocations = std.perf.heap_allocs()-before
         assert c.release(a) && c.release(b) && c.reserved() == 0
         assert rig.mesh.positions.len() == 10280 && rig.mesh.indices.len() == 61440
         let color = std.bytes.Bytes.new()
@@ -120,6 +125,18 @@ pub fn main() needs { std.sys.Fs,std.sys.Clock,std.sys.Stdio }
         std.sys.Fs.write("indices.bin",std.bytes.Bytes.into_vec(move indices))?
         render(rig,1.0,"bend.bin")?
         render(rig,3.0,"reverse.bin")?
+        std.sys.Stdio.write_out("load_us=${(decode-start)/1000} decode_us=${(finish-decode)/1000} decode_allocs=${allocations}\n")?
         std.sys.Stdio.write_out("peak catalog bytes=${peak} released=${c.reserved()}\n")?
+        // Linux reports VmHWM after exec, independent of the Python launcher.
+        let status = std.sys.Fs.read("/proc/self/status")?
+        for i in 0..status.len() {
+            if i+6 <= status.len() && std.bytes.eq(status[i..i+6],b"VmHWM:") {
+                let end = i+6
+                while end < status.len() && status[end] != 10u8 { end += 1 }
+                std.sys.Stdio.write_out(status[i..end])?
+                std.sys.Stdio.write_out("\n")?
+                break
+            }
+        }
     }
 }
