@@ -44,9 +44,10 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
   if (!["rgba8unorm","rgba8unorm-srgb","bgra8unorm"].includes(pixelFormat) ||
       !["nearest","linear"].includes(filter) || !["clamp-to-edge","repeat"].includes(address) ||
       !["none","front","back"].includes(cull) || !["over","add"].includes(blend) ||
-      typeof frames !== "boolean" || (frames && morph===null) ||
+      typeof frames !== "boolean" || (frames && joints && morph===null) ||
       typeof smooth !== "boolean" || typeof overlay !== "boolean" || (smooth && !joints))
     throw RangeError("Invalid material");
+  const cpuFrames = frames && !joints;
   const max = Math.min(device.limits.maxStorageBufferBindingSize,device.limits.maxBufferSize,128<<20);
   if (![stride, capacity, casterCount, receivers].every(Number.isSafeInteger) ||
       stride < 1 || capacity < 1 || receivers < 0 || !(indices instanceof Uint32Array) ||
@@ -173,7 +174,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       if (header.getUint32(96, true) !== stride || n > capacity ||
           header.getUint32(108, true) !== joints ||
           (compute && (!(transforms instanceof Uint8Array) || transforms.length !== n*joints*48)) ||
-          vertices.length !== 16 * ((compute ? 0 : stride * n) + receivers)) throw RangeError("Bad instance buffer");
+          vertices.length !== 16 * ((compute ? 0 : stride * n * (cpuFrames ? 3 : 1)) + receivers)) throw RangeError("Bad instance buffer");
       if (targets ? (!(weights instanceof Float32Array) || weights.length!==n*targets ||
           !weights.every(Number.isFinite)) : weights!==null) throw RangeError("Invalid morph weights");
       if ((weights?.byteLength ?? 0) + constants.length + vertices.length + (compute ? transforms.length : 0) > frameLimit)
@@ -186,7 +187,15 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
         depth = texture(w, h);
       }
       device.queue.writeBuffer(view, 0, constants);
-      if (vertices.length) device.queue.writeBuffer(positions, compute ? n*stride*16 : 0, vertices);
+      // CPU frame stream = active LitVertex rows, receiver rows, then
+      // normal/padding and tangent/handedness float4 pairs. The shader
+      // addresses these pairs relative to the end of the capacity buffer.
+      if (cpuFrames && n) {
+        const size = n * stride * 32;
+        const split = vertices.byteLength - size;
+        device.queue.writeBuffer(positions, 0, vertices.subarray(0, split));
+        device.queue.writeBuffer(positions, positions.size - size, vertices.subarray(split));
+      } else if (vertices.length) device.queue.writeBuffer(positions, compute ? n*stride*16 : 0, vertices);
       if (targets && n) device.queue.writeBuffer(coefficients,0,weights);
       if (compute && n) device.queue.writeBuffer(palette, 0, transforms);
       const encoder = device.createCommandEncoder();

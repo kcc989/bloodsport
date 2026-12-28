@@ -164,3 +164,19 @@ test "morph shading frames preserve tangent sign and reject degenerate axes" {
         catch { SkinError.Geometry => true, _ => false }
     assert rejected
 }
+
+/// Sample one palette and target row per caller-selected time in seconds.
+/// Callers can reuse a row for multiple instances. Apply world placement
+/// after sampling. The mesh and morph must describe the same primitive.
+@budget(max_heap_allocs: 0)
+pub fn sample_morph_palettes(skin:bloodshot.SkinAsset, morph:bloodshot.MorphAsset,
+    times:[f32], mut world:[bloodshot.Transform3D], mut palettes:[bloodshot.Transform3D],
+    mut weights:[f32]) fails { SkinError } {
+    let stride = morph.targets.len()
+    if stride == 0 || morph.vertices != skin.mesh.positions.len() { fail SkinError.Track }
+    if times.len > weights.len/stride { fail SkinError.Output }
+    sample_palettes(skin,times,mut world,mut palettes)?
+    for i in 0..times.len {
+        morph_weights(morph,times[i],mut weights[i*stride..(i+1)*stride])?
+    }
+}
