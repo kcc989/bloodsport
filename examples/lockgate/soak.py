@@ -11,11 +11,16 @@ from threading import Thread
 from time import perf_counter
 from playwright.sync_api import sync_playwright
 from load_pcm import prepare
+from worker_heap import heap,retired
 
 folder=Path(__file__).resolve().parents[2]/"target/lockgate"
 parser=ArgumentParser()
 parser.add_argument("--cycles",type=int,default=8,help="retained cycles of six jobs, plus one cycle of fresh workers")
-cycles=parser.parse_args().cycles
+parser.add_argument("--stall-ms",type=int,default=0,help="five page-side compute bursts per stream, 0–200 ms")
+args=parser.parse_args()
+cycles=args.cycles
+if not 0<=args.stall_ms<=200:
+    parser.error("invalid stall duration")
 if cycles<2:
     parser.error("need at least two cycles")
 cases=[(50,False),(200,True),(100,False),(50,True),(200,False),(100,True)]
@@ -51,33 +56,6 @@ def native():
         assert stable(refs.setdefault(case,list(out)))==stable(out)
     return refs
 
-def heap(page,cdp):
-    # Attach only between streams. The worker, page and audio worklet use separate isolates.
-    targets=[t for t in cdp.send("Target.getTargets")["targetInfos"]
-             if t["type"]=="worker" and t["url"].endswith("/job.mjs")]
-    assert len(targets)==1,targets
-    sid=cdp.send("Target.attachToTarget",{"targetId":targets[0]["targetId"]})["sessionId"]
-    replies={}
-    def receive(event):
-        if event["sessionId"]==sid:
-            msg=json.loads(event["message"])
-            if "id" in msg:
-                replies[msg["id"]]=msg
-    cdp.on("Target.receivedMessageFromTarget",receive)
-    try:
-        for i,method in enumerate(("Runtime.getHeapUsage","HeapProfiler.collectGarbage","Runtime.getHeapUsage"),1):
-            cdp.send("Target.sendMessageToTarget",{"sessionId":sid,"message":json.dumps(dict(id=i,method=method))})
-            deadline=perf_counter()+10
-            while i not in replies:
-                if perf_counter()>deadline:
-                    raise TimeoutError(method)
-                page.wait_for_timeout(10)
-            assert "result" in replies[i],replies[i]
-        return [replies[i]["result"] for i in (1,3)]
-    finally:
-        cdp.remove_listener("Target.receivedMessageFromTarget",receive)
-        cdp.send("Target.detachFromTarget",{"sessionId":sid})
-
 def soak(page,cdp,refs):
     expected={}
     rows=[]
@@ -88,7 +66,7 @@ def soak(page,cdp,refs):
     main=page.context.new_cdp_session(page)
     def snapshot(cycle):
         print("page",cycle,page.evaluate("producer.memoryBytes()"),main.send("Runtime.getHeapUsage"),flush=True)
-        print("heap",cycle,json.dumps(heap(page,cdp)),flush=True)
+        print("heap",cycle,json.dumps(heap(page,cdp)[0]),flush=True)
     for cycle in range(cycles+1):
         if cycle==1+cycles//2:
             page.evaluate("""async ()=>{
@@ -98,9 +76,12 @@ def soak(page,cdp,refs):
               const r=await job.start();
               if(!r.cancelled || r.summary || retained.stats().pending)throw Error("Abort failed");
             }""")
+            retired(page,cdp)
         for index,case in enumerate(cases):
             n,topology=case
             batch=dict(isolated=True,count=n,topology=topology)
+            if cycle and args.stall_ms:
+                batch.update(stallMs=args.stall_ms,advance=cycle%2==0)
             if not topology:
                 batch["spike"]=spike
             report=page.evaluate("""async ([cycle,batch])=>{
@@ -111,6 +92,7 @@ def soak(page,cdp,refs):
                 if index==len(cases)-1:
                     snapshot(cycle)
                 fresh=page.evaluate("()=>{fresh.close();return fresh.stats()}")
+                retired(page,cdp)
                 assert fresh["retired"]==fresh["launches"]==1 and not fresh["pending"]
             values=report.pop("summary")
             verify(case,values)
@@ -120,14 +102,25 @@ def soak(page,cdp,refs):
             assert report["cold"]==(not cycle or (not index and cycle in (1,1+cycles//2)))
             row=dict(cycle=cycle,count=n,topology=topology,queries=values[9],ms=report["jobs"][0],
                      **{k:report[k] for k in ("id","cold","bytes","setupMs","meanMs","consumed","underruns","gaps")})
+            if "stalls" in report:
+                row.update(stalls=report["stalls"],advance=batch["advance"])
             rows.append(row)
             print(json.dumps(row),flush=True)
         if cycle:
             snapshot(cycle)
     main.detach()
     stats=page.evaluate("()=>{producer.close();retained.close();return retained.stats()}")
+    retired(page,cdp)
     assert stats==dict(closed=True,launches=2,retired=2,stale=0,pending=None)
     print("closed",stats)
+    if args.stall_ms:
+        for advance in (False,True):
+            trials=[r for r in rows if r.get("advance")==advance]
+            bursts=[s for r in trials for s in r["stalls"]]
+            matched=sum(s["silence"] for s in bursts)
+            print("advance",advance,"bursts",len(bursts),"median queued ms",median(s["queued"]/48 for s in bursts),
+                  "median wall ms",median(s["ms"] for s in bursts),
+                  "at burst boundaries",matched,"elsewhere",sum(r["underruns"] for r in trials)-matched)
     for name,group in [("fresh",rows[:6]),("first", [r for r in rows[6:] if r["cold"]]),
                        ("warm",[r for r in rows[6:] if not r["cold"]]),("retained",rows[6:])]:
         ms=sum(r["ms"] for r in group)
