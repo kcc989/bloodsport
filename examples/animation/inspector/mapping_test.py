@@ -112,6 +112,37 @@ for roll in [0,1.4]:
     print("Roll",roll,"max position",tip,"max basis",axes,"max vertex",moved)
     assert axes[1]<1e-5 and tip[1]<.002 and moved[1]>.01
     assert tip[2]>.05 and axes[2]>.1
+track = c.CDLL("./view.so").sample_roll
+track.argtypes = [c.c_void_p,c.c_size_t]*3+[c.c_uint,c.c_void_p,c.c_size_t]
+def turns(n):
+    return track(mapping,len(mapping),a,len(a),b,len(b),n,arm.ctypes.data,arm.size)
+
+
+assert turns(1)==486
+arms.append(arm.copy())
+times = []
+for _ in range(9):
+    before = perf_counter_ns()
+    assert turns(1)==486
+    mid = perf_counter_ns()
+    assert turns(256)==486
+    times.append(((perf_counter_ns()-mid)-(mid-before))/(255*61*1000))
+assert np.array_equal(arm,arms[-1])
+print("Native tracking median µs",np.median(times))
+series = arm[1782:].reshape(61,3,1469)
+t = np.arange(61)
+authored_roll = np.where(t<=18,.8*t,np.where(t<52,.8*(36-t),.35*(t-52)))
+expected_phase = authored_roll+arms[0][1782:].reshape(61,3,1469)[:,0,1]
+phase_error = abs(expected_phase-series[:,2,0]).max()
+assert phase_error<1e-5
+assert np.array_equal(series[52,1,1:],series[52,2,1:])
+assert abs(series[:,0,5:11]-series[:,2,5:11]).max()<1e-5
+travel = np.linalg.norm(np.diff(series[:52,:,11:].reshape(52,3,486,3),axis=0),axis=-1)
+print("Max phase error",phase_error,"peak vertex step before seek",travel.max(axis=(0,2)))
+assert travel[:,2].max()<travel[:,1].max()
+steps = abs(np.diff(np.unwrap(series[:52,1:,1],axis=0),axis=0)).max(axis=0)
+print("Maximum shared driver step before seek",steps)
+assert steps[1]<.25 and steps[0]>1.3
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory="web")) as server, sync_playwright() as p:
     Thread(target=server.serve_forever,daemon=True).start()
     browser = p.chromium.launch(executable_path="/usr/bin/chromium")
@@ -142,7 +173,11 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     page.screenshot(path=Path(sys.argv[1]).with_name("chains.png"))
     page.goto(f"http://127.0.0.1:{server.server_port}/mapping.html?twist&bench")
     page.wait_for_function("!!window.arm")
-    for roll,native in zip(["0","1.4"],arms):
+    for roll,native in zip(["0","1.4","track"],arms,strict=True):
+        if roll=="track":
+            page.screenshot(path=Path(sys.argv[1]).with_name("twist.png"))
+            page.fill("#tick","6")
+            page.locator("#tick").blur()
         if roll!="0":
             page.select_option("select",roll)
         encoded = page.evaluate("""()=>{
@@ -155,5 +190,5 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
         error = abs(observed-native).max()
         print("Arm native/WASM max error",roll,error)
         assert error<1e-5
-    page.screenshot(path=Path(sys.argv[1]).with_name("twist.png"))
+    page.screenshot(path=Path(sys.argv[1]).with_name("turns.png"))
     browser.close()

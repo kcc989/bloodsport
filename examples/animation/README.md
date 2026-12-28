@@ -692,3 +692,38 @@ three rotation resets and one driver clamp per sample. This differential
 measurement excludes most loading, skinning and drawing work.
 On this Linux run the median estimates were 0.46 µs native and 0.60 µs
 in Chromium WASM. Both inputs matched exactly across the two builds.
+
+### Tracking roll through multiple turns
+
+![The same arm after crossing the signed angle boundary](inspector/turns.png)
+
+In the twist inspector select **Turns, reversal and seek**. The added
+driver roll advances 0.8 radians per sample to 14.4 radians, reverses
+to −12 radians, and seeks to zero at sample 52. The comparison uses the
+same CesiumMan motion and KayKit mesh credited above.
+
+Call `animation.spread_tracked` on a fresh pose with the same chain and
+axis as `spread_twist`. Pass `.None` on the first sample, then pass
+`.Some(previous)` with the returned `TwistPhase`. Store one result per
+chain. On a discontinuous seek, changed axis or new rig, reset with
+`.None` or supply a known phase near the destination. To reproduce
+prior winding after scrubbing, restore a checkpoint and replay in order.
+
+The algorithm selects the equivalent angle nearest the previous phase
+in f64, reducing each weighted rotation before converting to f32. The
+absolute phase budget is 10 million radians. Sample strictly below π
+radians of twist travel per step. Greater motion aliases and exact
+half turns are ambiguous. At singular samples it holds the previous
+phase (initially zero), absorbs the remainder into swing and flags
+`singular`. Resume only if the phase is still known within a half turn.
+This preserves orientation, without guaranteeing that a heavily twisted
+linear skin will retain volume.
+
+The installed test measured maximum phase error 1.02e-6 radians against
+the authored roll plus clip twist. Before the explicit seek, peak
+forearm steps dropped from 1.387 to 0.209 radians and peak vertex
+travel from 0.22668 to 0.19443 model units. The reset agreed with fresh
+stateless sharing. Repeated native runs matched exactly, as did Chromium
+WASM. Median incremental cost per tracked spread including three rotation
+resets was 0.29 µs native and 0.42 µs browser using the paired timing
+method above. No heap allocations were observed in the sample loop.
