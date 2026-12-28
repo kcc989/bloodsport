@@ -49,15 +49,17 @@ The optional test uses Playwright 1.62.0, Pillow 13.0.0 and Linux
 `/usr/bin/chromium` with software Vulkan flags for the local fixture.
 It drives pointer movement through the browser, checks canvas pixels,
 resizes the viewport and tests closed and short-buffer rejection.
-These PNGs come from the WebGPU canvas via `toDataURL()`. The headless
-compositor returned black in a full-page screenshot. Visible presentation
-on a physical display remains unverified.
+The PNGs below come from the WebGPU canvas via `toDataURL()`. The test
+also checks the presented page at both pointer positions. Leave the Vulkan
+surface enabled. With Chromium 156 and SwiftShader, disabling it produced
+a black page even when the canvas readback was correct. See the
+[full page](evidence/center-page.png) and [indexed mesh](../mesh/README.md).
 
 ![Initial canvas](evidence/center.png)
 ![After moving the pointer left](evidence/moved.png)
 
 Both captures matched the corresponding native RGBA bytes on SwiftShader.
-A hardware GPU, native window, textured mesh, blending, compute, resource
+A hardware GPU, native window, blending, compute, resource
 registry and interactive GPU frame budgets remain untested or unimplemented.
 The [ledger](reuse.json) records the pinned shader, native setup, capability
 audit and CPU-only benchmark. The benchmark excludes GPU work and readback.

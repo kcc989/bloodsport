@@ -1,0 +1,66 @@
+namespace mesh_demo
+
+/// Upload once. Zero on invalid GLB, short output or invalid geometry.
+/// Discard every output on failure.
+@export("mesh_decode")
+pub fn decode(data: [u8], mut vertices: [gfx.Vertex], mut indices: [u32], mut info: [gfx.Indexed]) -> u32 {
+    let mesh = try { assets.load_glb(data, assets.Primitive {})? }
+        catch { bloodshot.Error { .. } => return 0 }
+    let n = mesh.positions.len()
+    let m = mesh.indices.len()
+    if info.len == 0 || n > vertices.len || m > indices.len ||
+        mesh.normals.len() != n || mesh.uvs.len() != n { return 0 }
+    for i in 0..n {
+        let p = mesh.positions[i]
+        let a = mesh.normals[i]
+        let uv = mesh.uvs[i]
+        vertices[i] = gfx.Vertex {
+            position: [p.x, p.y, p.z], normal: [a.x, a.y, a.z], uv: [uv.u, 1.0 - uv.v]
+        }
+    }
+    for i in 0..m { indices[i] = mesh.indices[i] }
+    if gfx.indexed(vertices[0..n], indices[0..m]) is .Some(record) {
+        info[0] = record
+        return 1
+    }
+    0
+}
+
+@export("mesh_material")
+pub fn material(mut output: [gfx.Material], mut pixels: [u8]) -> u32 {
+    let m = gfx.Material { width: 32, height: 32, tint: [0.96, 1.0, 1.0, 1.0] }
+    if output.len == 0 || !gfx.fits_texture(m, pixels) { return 0 }
+    for y in 0..32 {
+        for x in 0..32 {
+            let color = if x % 8 == 0 || y % 8 == 0 { [17u8, 29, 50] }
+                else if x / 8 == y / 8 { [255u8, 150, 64] }
+                else if (x / 8 + y / 8) % 2 == 0 { [85u8, 222, 207] }
+                else { [186u8, 248, 230] }
+            let k = 4 * (y * 32 + x)
+            for i in 0..3 { pixels[k+i] = color[i] }
+            pixels[k+3] = 255u8
+        }
+    }
+    output[0] = m
+    1
+}
+
+@export("mesh_camera")
+pub fn camera(mut output: [gfx.Camera], width: u32, height: u32, x: f32, y: f32) -> u32 {
+    if output.len == 0 || width == 0 || height == 0 ||
+        !std.f32.is_finite(x) || !std.f32.is_finite(y) { return 0 }
+    let dx = std.f32.clamp(x / width.to_f32(), 0.0, 1.0) - 0.5
+    let dy = 0.5 - std.f32.clamp(y / height.to_f32(), 0.0, 1.0)
+    let eye = bloodshot.v3(8.0 * dx, 6.0 * dy, 3.5).unit().mul(5.0)
+    let forward = eye.mul(-1.0).unit()
+    let right = forward.cross(bloodshot.v3(0.0, 1.0, 0.0)).unit()
+    let up = right.cross(forward)
+    let scale = 2.1 * std.num.min<f32>(width.to_f32(), height.to_f32())
+    output[0] = gfx.Camera {
+        right: [right.x, right.y, right.z, scale / width.to_f32()]
+        up: [up.x, up.y, up.z, scale / height.to_f32()]
+        forward: [forward.x, forward.y, forward.z, 0.1]
+        eye: [eye.x, eye.y, eye.z, 30.0]
+    }
+    1
+}

@@ -27,13 +27,18 @@ def capture(page, name, x):
                 continue
             assert image.getpixel((480 - x, 200)) == image.getpixel((0, 0))
             (out / f"{name}.png").write_bytes(pixels)
+            screenshot = out / f"{name}-page.png"
+            page.screenshot(path=screenshot)
+            with Image.open(screenshot) as visible:
+                assert visible.getpixel((x, 200))[1] > 100
+                assert visible.getpixel((480 - x, 200)) == visible.getpixel((0, 0))
             return
     raise AssertionError(page.locator("small").inner_text())
 
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path="/usr/bin/chromium", args=[
-        "--enable-unsafe-webgpu", "--enable-features=Vulkan", "--disable-vulkan-surface",
+        "--enable-unsafe-webgpu", "--enable-features=Vulkan",
         "--use-vulkan=swiftshader", "--use-angle=vulkan", "--enable-unsafe-swiftshader",
     ])
     page = browser.new_page(viewport={"width": 640, "height": 400})

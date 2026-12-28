@@ -1,0 +1,75 @@
+namespace gfx
+
+/// Interleaved WebGPU layout: float32x3, float32x3, float32x2.
+@repr(C)
+@derive(Copy)
+pub struct Vertex {
+    pub position: [f32; 3]
+    pub normal: [f32; 3]
+    pub uv: [f32; 2]
+}
+
+/// Counts refer to initialized prefixes of caller-owned arrays.
+@repr(C)
+@derive(Copy)
+pub struct Indexed {
+    pub vertices: u32
+    pub indices: u32
+}
+
+/// Reject partial triangles, out-of-range indices and corrupt vertex data
+/// before publishing counts. Indices are always uint32.
+pub fn indexed(vertices: [Vertex], indices: [u32]) -> Option<Indexed> {
+    if vertices.len < 3 || indices.len == 0 || indices.len % 3 != 0 ||
+        vertices.len > 0xffffffff || indices.len > 0xffffffff { return .None }
+    for i in indices {
+        if i.to_u64() >= vertices.len { return .None }
+    }
+    for v in vertices {
+        for n in v.position { if !std.f32.is_finite(n) { return .None } }
+        for n in v.normal { if !std.f32.is_finite(n) { return .None } }
+        for n in v.uv { if !std.f32.is_finite(n) { return .None } }
+    }
+    .Some(Indexed { vertices: vertices.len.to_u32(), indices: indices.len.to_u32() })
+}
+
+/// Row-major basis. The fourth lane of right/up supplies projection scale.
+/// Forward.w is the near distance. Eye.w is the far distance.
+@repr(C)
+@derive(Copy)
+pub struct Camera {
+    pub right: [f32; 4]
+    pub up: [f32; 4]
+    pub forward: [f32; 4]
+    pub eye: [f32; 4]
+}
+
+/// One tightly packed, opaque RGBA8 texture. The draw uses nearest sampling.
+@repr(C)
+@derive(Copy)
+pub struct Material {
+    pub tint: [f32; 4]
+    pub width: u32
+    pub height: u32
+}
+
+pub fn fits_texture(material: Material, rgba: [u8]) -> bool {
+    if material.width == 0 || material.height == 0 { return false }
+    for c in material.tint { if !std.f32.is_finite(c) { return false } }
+    rgba.len % 4 == 0 && rgba.len / 4 == material.width.to_u64() * material.height.to_u64()
+}
+
+test "mesh packet layout and rejection" {
+    assert std.mem.size_of<Vertex>() == 32 && std.mem.size_of<Camera>() == 64
+    assert std.mem.size_of<Indexed>() == 8 && std.mem.size_of<Material>() == 24
+    let v = Vertex { position: [0.0; 3], normal: [1.0; 3], uv: [0.0; 2] }
+    let vs = [v; 3]
+    assert indexed(vs, [0u32, 1, 2]) is .Some(_)
+    assert indexed(vs, [0u32, 1, 3]) is .None
+    assert indexed(vs, [0u32, 1]) is .None
+    vs[0].uv[1] = std.f32.NAN
+    assert indexed(vs, [0u32, 1, 2]) is .None
+    let m = Material { width: 1, height: 1, tint: [1.0; 4] }
+    assert fits_texture(m, [0u8; 4])
+    assert !fits_texture(m, [0u8; 3])
+}
