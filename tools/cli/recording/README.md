@@ -243,3 +243,9 @@ host, source_sha256, compiler)`. Use `native` or `browser` as the host.
 Write the two returned byte strings under their fixed names in a fresh
 directory. Retain the SHA-256 of the returned `timeline.json` bytes as
 the trusted pin. Publish only after validating replay.
+
+For a read-only comparison, add `--against OTHER_DIR --against-receipt
+OTHER_PIN` to the timeline inspection command. Select the same approved
+fields on both sides. Add `--compare-frames` to compare RGB digests.
+The CLI checks tape identity and contract compatibility first. See
+`tools/cli/MCP.md` for window limits, statuses and per-alias permissions.

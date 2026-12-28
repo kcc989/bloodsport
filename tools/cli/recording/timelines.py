@@ -1,4 +1,5 @@
 """Publish and inspect fixed-name, pinned public reports without importing an app."""
+from dataclasses import dataclass
 import hashlib
 import json
 import re
@@ -51,8 +52,22 @@ def unique(pairs):
     return data
 
 
+@dataclass(repr=False)
+class Selection:
+    public: dict
+    schema: str
+    tape: str
+    limit: int
+    size: list | None
+    frames: tuple | None
+
+
 def load(root, pin, fields):
-    """Validate the complete report. Keep only operator-authorized scalar fields."""
+    return select(root,pin,fields).public
+
+
+def select(root, pin, fields, *, frames=False):
+    """Keep comparison metadata separate from the public inspection projection."""
     try:
         require(root.absolute()==root.resolve(strict=True) and SHA.fullmatch(pin), "invalid timeline pin or path")
         raw = read(root,"timeline.json",1024)
@@ -71,11 +86,15 @@ def load(root, pin, fields):
         raise ValueError("invalid timeline, receipt or provenance") from None
     require(fields and len(fields)<=16 and set(fields)<=report["fields"].keys(),
             "select explicitly registered observation fields")
-    return dict(receipt_sha256=pin, sources_sha256=meta["sources_sha256"],
+    public = dict(receipt_sha256=pin, sources_sha256=meta["sources_sha256"],
                 compiler_sha256=meta["compiler_sha256"], host=meta["host"], rate_hz=report["rate_hz"],
                 total=len(rows), fields={k:report["fields"][k] for k in sorted(fields)},
                 rows=[dict(tick=r["tick"],end_ns=r["end_ns"],values={k:r["values"][k] for k in fields})
                       for r in rows])
+    if frames:
+        require(report["rgb"] is not None, "no recorded frame digests")
+    return Selection(public, report["schema"], report["actions_sha256"], report["ticks"],
+                     report["rgb"] if frames else None, tuple(r["rgb_sha256"] for r in rows) if frames else None)
 
 
 def window(data, start, count, stream=None):
@@ -88,3 +107,49 @@ def window(data, start, count, stream=None):
         page["rows"] = [dict(tick=row["tick"],end_ns=row["end_ns"],value=row["values"][stream])
                         for row in page["rows"]]
     return page
+
+
+def compare(left, right, fields, start, count, frames=False):
+    """Compare only the requested interval and authorized data, in tick then field order."""
+    a,b = left.public,right.public
+    require(type(start) is int and type(count) is int and start>=0 and 1<=count<=MAX_ROWS
+            and start+count<=256, "select a valid window of 1..32 steps")
+    require(type(fields) is list and 1<=len(fields)<=16 and all(type(k) is str for k in fields)
+            and len(fields)==len(set(fields)) and set(fields)<=a["fields"].keys() & b["fields"].keys(),
+            "select distinct fields registered for both timelines")
+    require(not frames or (left.frames is not None and right.frames is not None),
+            "frame comparison requires approval for both timelines")
+
+    def origin(data):
+        return {k:data[k] for k in ("receipt_sha256","host","sources_sha256","compiler_sha256","total","rate_hz")}
+
+    report = dict(baseline=origin(a),candidate=origin(b),fields=fields,frames=frames,start=start,count=count)
+    errors = []
+    if left.schema!=right.schema or any(a["fields"][k]!=b["fields"][k] for k in fields):
+        errors.append("schema")
+    if left.limit!=right.limit or a["rate_hz"]!=b["rate_hz"]:
+        errors.append("clock")
+    if left.tape!=right.tape:
+        errors.append("action_tape")
+    if frames and left.size!=right.size:
+        errors.append("frame_size")
+    if errors:
+        return dict(report,status="incompatible",reasons=errors)
+    if start+count>min(a["total"],b["total"]):
+        return dict(report,status="incomplete")
+
+    scalar = pixel = first = None
+    for i in range(start,start+count):
+        before,after = a["rows"][i],b["rows"][i]
+        if scalar is None:
+            for field in fields:
+                old,new = before["values"][field],after["values"][field]
+                if canonical(old)!=canonical(new):
+                    scalar = dict(tick=i,field=field,before=old,after=new)
+                    break
+        if frames and pixel is None and left.frames[i]!=right.frames[i]:
+            pixel = i
+        if first is None and (scalar is not None or pixel is not None):
+            first = i
+    return dict(report,status="match" if first is None else "different",
+                first_tick=first,first_field=scalar,first_frame_tick=pixel)

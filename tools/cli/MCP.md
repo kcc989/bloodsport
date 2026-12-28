@@ -184,3 +184,50 @@ authenticate a replacement supplied alongside its own pin. Inspection does
 not read current sources or replay code. For changed projects run the
 app's separate replay command and compare its result. On a receipt error
 restore the original files or recapture, then restart the server.
+
+## Compare two recorded windows
+
+Use the two trusted pins returned by capture as `A` and `B`. Choose
+1–32 steps that both takes observed. This example checks the first 16
+meter steps. For Rail replace `level` with `train.block`.
+
+```sh
+"$tools/bloodsport" inspect before --timeline --receipt "$A" \
+  --against after --against-receipt "$B" --select level --ticks 0:15 --compare-frames
+```
+
+The command reads the two timeline files per directory. It never runs
+the applications. Omit `--compare-frames` for fields alone. With the flag,
+the reader compares recorded RGB digests without returning images or
+digests. Valid comparisons exit successfully. Check the JSON `status`:
+
+| Status | What the result establishes |
+| --- | --- |
+| `match` | Exact equality for selected fields and any requested frame checks in this window |
+| `different` | `first_tick` is the earliest selected change. `first_field` gives its own tick, name and values. `first_frame_tick` locates the first RGB change independently |
+| `incompatible` | `reasons` identifies differences in schema ID or selected types, clock, action tape or requested frame size |
+| `incomplete` | At least one capture ends before the requested window does. Choose a smaller interval |
+
+For simultaneous field differences, selection order breaks ties. A
+null frame tick with `frames: false` means no frame check was requested.
+Separate live takes often have different tape digests, even with similar
+controls. Use recordings from the same tape. Compare early windows first
+to locate the first difference across a longer session. The report names
+the two hosts, receipt pins, source sets and compiler-version hashes.
+A difference alone cannot establish its cause.
+
+For MCP, opt each alias into comparison at startup. A read grant alone
+cannot authorize comparison. Enable frame equality separately on both
+aliases if needed.
+
+```sh
+python3 "$tools/mcp_server.py" \
+  --timeline a=before --receipt "a=$A" --stream a=level --compare a --compare-frames a \
+  --timeline b=after  --receipt "b=$B" --stream b=level --compare b --compare-frames b
+```
+
+Call `timeline_difference` with
+`{"baseline":"a","candidate":"b","fields":["level"],"start":0,"count":16,"frames":true}`.
+Only fields granted on both sides may be requested. The tool is available
+when at least two aliases have comparison grants. Invalid pins, ungranted
+fields and invalid window sizes fail the request.
