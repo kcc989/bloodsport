@@ -89,3 +89,21 @@ test "warm validation can only retain the current exact revision" {
     assert retain(mut state,valid,b"A",b"A",live)==0
     assert revision(state)==1 && live[0]==65
 }
+
+/// App policy for a single prepared candidate. Time bounds stalled frames.
+/// Releasing requires an actual later render opportunity. Never catch up.
+@export("bs_local_gate")
+pub fn gate(frames:u64,elapsed_ns:u64,approved:u32) -> i32 {
+    if frames>=240 || elapsed_ns>=10000000000u64 { return -16 }
+    if approved!=0 && frames>0 { return 1 }
+    0
+}
+
+test "approval cannot skip the next frame or revive an expired replacement" {
+    assert gate(0,0,1)==0
+    assert gate(1,0,0)==0
+    assert gate(1,90000000,1)==1
+    assert gate(239,9999999999,1)==1
+    assert gate(240,0,1)== -16
+    assert gate(0,10000000000,1)== -16
+}

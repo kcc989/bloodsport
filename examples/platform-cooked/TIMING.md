@@ -97,3 +97,57 @@ measured. Manual polling can wait indefinitely. An application polling
 every T milliseconds ordinarily adds up to T before work begins, plus
 any stalls. Transient revisions can be missed. Emit both payloads before
 the manifest and keep the previously accepted pair until validation ends.
+
+## Approval and concurrent input
+
+The additional render test compares immediate release with explicit approval
+at the same four-pull budget. Each paired attempt includes an intentional
+80 ms stall during transfer and a seek to tick 120. Linux suspends only
+the test's disposable viewer and queues an XTest key on its private Xvfb.
+Chromium stalls the test page after its first chunk and dispatches a slider
+change. These injection points can charge the stall to different phase
+counters. Use whole-attempt measurements to compare modes.
+
+The test holds the old frame for pixel checks and seeks back to tick 60
+before approval. It also lets one candidate expire, cancels another and
+changes the manifest while a third is waiting. Both hosts retain the old
+tick-60 pixels through all three failures. A successful replacement
+reproduces the same new pixels in both approval modes on each host. A
+restore separates the changed trials. The normalized revisions are
+`1 1 1 1 1 1 2 3 4`.
+
+Native logs first queue submission, return from the presentation call and
+the wgpu work-done callback for the submitted frame. Browser records
+`canvas.dataset.submitted` and `canvas.dataset.completed` using queue
+submission and the resolution of `onSubmittedWorkDone()`. The callback
+or promise is an observation of prior queue work completing, including any
+delay in host scheduling. It does not measure GPU execution alone. Only
+one completion observation can be outstanding. Another rapid replacement
+can skip its diagnostic without blocking publication. Neither these
+observations nor framebuffer pixel checks establish when a physical screen
+displayed the result.
+
+One installed-source-kit run on Xvfb/llvmpipe and Chromium 156/SwiftShader
+gave these times in milliseconds from the poll request. Add the application's
+edit-to-poll wait separately. Hold is included in the decision time. Dashes
+mean the live revision stayed in use or that the browser has no corresponding
+present call. Each row is one observation, including the test driver waiting
+to verify pixels before approving. Shared-host contention varied between
+attempts. The measured hold is intentional and adds latency.
+
+| Trial | Hold | Decision | First submit | Present return | Queue completion observed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Linux unchanged, immediate | 0 | 405.8 | — | — | — |
+| Linux unchanged, approved | 602.7 | 824.7 | — | — | — |
+| Linux changed, immediate | 0 | 501.0 | 506.6 | 512.6 | 512.8 |
+| Linux changed, approved | 596.4 | 778.8 | 794.3 | 794.4 | 794.5 |
+| Chromium unchanged, immediate | 0 | 432.5 | — | — | — |
+| Chromium unchanged, approved | 581.4 | 1049.7 | — | — | — |
+| Chromium changed, immediate | 0 | 234.7 | 243.9 | — | 264.7 |
+| Chromium changed, approved | 204.8 | 529.5 | 535.7 | — | 544.2 |
+
+In both expiry checks the frame limit won. Linux counted 240 frames in
+6.42 s and Chromium in 4.07 s. Neither uploaded the expired candidate.
+The 10 s limit and its priority over a simultaneous approval are also
+covered by the deterministic Blood test. Keep immediate mode when there
+is no application reason to wait for approval.

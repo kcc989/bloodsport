@@ -277,6 +277,98 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
         after = replacement(True)
         assert after.tobytes()==before.tobytes()
         assert changed > 300 and trace == json.loads((work/"revisions.json").read_text())
+        # Normalize the already-restored clip to generation 1 for comparison
+        # with the separate native session. Use a fixed 80 ms JS main-thread
+        # stall after the first pull and deliver a seek before resuming.
+        base_revision = int(canvas.get_attribute("data-revision"))-1
+        held_trace=[1]
+        hold = page.locator("#hold")
+        burst.check()
+
+        def seek_tick(tick):
+            page.locator("#seek").evaluate("""(el,n) => {
+              el.value = n; el.dispatchEvent(new Event("input"));
+            }""",tick)
+            page.wait_for_function("n=>document.querySelector('canvas').dataset.tick==n",arg=tick)
+            return capture()
+
+        third = seek_tick(120)
+        assert third.tobytes()!=before.tobytes()
+        quarter()
+
+        def attempt(defer,message,action=None):
+            hold.set_checked(defer)
+            page.evaluate("""() => {
+              window.stalled = false;
+              const bar = document.querySelector("progress");
+              const watcher = new MutationObserver(() => {
+                if (!bar.value) return;
+                watcher.disconnect();
+                const deadline = performance.now()+80;
+                while (performance.now()<deadline) {}
+                const el = document.querySelector("#seek");
+                el.value = 120; el.dispatchEvent(new Event("input"));
+                window.stalled = true;
+              });
+              watcher.observe(bar,{attributes:true});
+            }""")
+            page.locator("#load").click()
+            if defer:
+                page.locator("#apply").wait_for()
+                assert capture().tobytes()==third.tobytes()
+                assert quarter().tobytes()==before.tobytes()
+                if action=="edit":
+                    page.evaluate("stage([original[0]])")
+                page.locator("#cancel" if action=="cancel" else "#apply").click()
+            expect(message)
+            assert page.evaluate("stalled") and page.locator("#apply").is_hidden()
+            assert stats()["budget"]==4
+            if defer:
+                assert stats()["heldFrames"]>0
+            if message != expected:
+                assert stats()["upload"]==0
+            revision = int(canvas.get_attribute("data-revision"))
+            held_trace.append(revision-base_revision)
+            if message==expected:
+                page.wait_for_function("""n => {
+                  const data = document.querySelector("canvas").dataset;
+                  return JSON.parse(data.completed).revision==n;
+                }""",arg=revision)
+                print("Web submit and queue",canvas.get_attribute("data-submitted"),
+                      canvas.get_attribute("data-completed"))
+            print("Web stalled",message,stats())
+
+        attempt(False,"Unchanged")
+        assert capture().tobytes()==third.tobytes()
+        attempt(True,"Unchanged")
+        assert capture().tobytes()==before.tobytes()
+        page.evaluate("stage(variant)")
+        page.locator("#load").click()
+        page.locator("#apply").wait_for()
+        page.get_by_text("Expired",exact=True).wait_for(timeout=16000)
+        assert page.locator("#apply").is_hidden() and stats()["upload"]==0
+        held_trace.append(int(canvas.get_attribute("data-revision"))-base_revision)
+        assert capture().tobytes()==before.tobytes()
+        print("Web expired",stats())
+        attempt(True,"Cancelled","cancel")
+        assert capture().tobytes()==before.tobytes()
+        attempt(True,"Source changed","edit")
+        assert capture().tobytes()==before.tobytes()
+        page.evaluate("stage([variant[0]])")
+        attempt(False,expected)
+        immediate = quarter()
+        assert immediate.tobytes()!=before.tobytes()
+        page.evaluate("stage(original)")
+        poll(expected)
+        held_trace.append(int(canvas.get_attribute("data-revision"))-base_revision)
+        assert quarter().tobytes()==before.tobytes()
+        page.evaluate("stage(variant)")
+        attempt(True,expected)
+        after = quarter()
+        assert after.tobytes()==immediate.tobytes()
+        assert held_trace==json.loads((work/"held.json").read_text()), held_trace
+        hold.uncheck()
+        burst.uncheck()
         assert page.evaluate("picks") == 1
         page.evaluate("""() => {
           dir.queryPermission = async () => "prompt";
@@ -341,7 +433,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http, sync_playwright() a
             assert page.locator("progress").evaluate("p=>p.value===0")
     select()
     page.locator("#load").click()
-    expect("Unchanged" if render else expected)
+    expect(expected)
     assert not errors, errors
     assert set(requests) <= {origin + name for name in ("", "inspect.js", "host.js", "reader.wasm", "preview.js", "list.wgsl", "list.js", "favicon.ico")}, requests
     browser.close()

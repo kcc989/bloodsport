@@ -25,7 +25,40 @@ export async function preview(module) {
   const device = await adapter.requestDevice();
   const context = canvas.getContext("webgpu");
   let list, mesh, material, request, closed = false, count = 0, frames = 0;
-  let firstFrame;
+  let firstFrame, observing = false, staged;
+  const apply = document.querySelector("#apply");
+  // One continuation, parked before GPU allocation. A later render callback
+  // must submit the current clip before releasing this candidate.
+  function awaitFrame(signal,timing) {
+    if (closed || staged || signal.aborted || document.hidden) return -8;
+    if (!clip) return 1;
+    return new Promise(resolve => {
+      const start = performance.now(), before = frames;
+      let approved = false;
+      function finish(code) {
+        if (!staged) return;
+        staged = undefined;
+        clearTimeout(timeout);
+        signal.removeEventListener("abort",cancel);
+        apply.hidden = true;
+        apply.onclick = null;
+        timing.holdMs = performance.now()-start;
+        timing.heldFrames = frames-before;
+        resolve(code);
+      }
+      const cancel = () => finish(-8);
+      const timeout = setTimeout(() => finish(-16),10000);
+      staged = {cancel, step() {
+        const result = app.bs_local_gate(BigInt(frames-before),
+          BigInt(Math.floor((performance.now()-start)*1e6)),approved ? 1 : 0);
+        if (result) finish(result);
+      }};
+      signal.addEventListener("abort",cancel,{once:true});
+      apply.onclick = () => { approved = true; };
+      apply.hidden = false;
+      document.querySelector("output").textContent = "Staged · Apply after frame or cancel";
+    });
+  }
   let clip, lastTick = -1, previous, elapsed = 0n, playing = true;
   function play(value) {
     previous = undefined;
@@ -35,6 +68,7 @@ export async function preview(module) {
   function close(message) {
     if (closed) return;
     closed = true;
+    staged?.cancel();
     cancelAnimationFrame(request);
     clip?.close();
     list?.close();
@@ -73,12 +107,20 @@ export async function preview(module) {
         new Float32Array(memory,ptr,24),new Uint32Array(memory,ptr+96,16),[mesh],[material]);
       device.queue.submit([encoder.finish()]);
       if (firstFrame) {
-        canvas.dataset.submitted = JSON.stringify({revision:canvas.dataset.revision,
-          ms:performance.now()-firstFrame});
+        const revision = canvas.dataset.revision, start = firstFrame;
+        canvas.dataset.submitted = JSON.stringify({revision,ms:performance.now()-start});
+        if (!observing) {
+          observing = true;
+          // Diagnostic only. Avoid retaining an unbounded list of observers.
+          device.queue.onSubmittedWorkDone().then(() => {
+            if (!closed) canvas.dataset.completed = JSON.stringify({revision,ms:performance.now()-start});
+          }, () => {}).finally(() => { observing = false; });
+        }
         firstFrame = undefined;
       }
       canvas.dataset.tick = tick;
       canvas.dataset.frames = ++frames;
+      staged?.step();
       request = requestAnimationFrame(frame);
     }
     replay.onclick = () => { elapsed = 0n; play(true); };
@@ -87,12 +129,16 @@ export async function preview(module) {
       play(false);
       elapsed = (BigInt(seek.value)*1000000000n+59n)/60n;
     };
-    document.addEventListener("visibilitychange", () => { previous = undefined; });
+    document.addEventListener("visibilitychange", () => {
+      previous = undefined;
+      if (document.hidden) staged?.cancel();
+    });
     device.lost.then(() => close("Device lost. Reload to restore the preview."));
     device.addEventListener("uncapturederror", () => close("WebGPU error. Preview stopped."));
     addEventListener("pagehide", () => close("Preview stopped."), {once:true});
     label.textContent = "WebGPU available · Load to play the clip.";
     return {
+      awaitFrame,
       get active() { return !closed; },
       begin() { return closed ? 0n : app.bs_local_begin(batch,1); },
       cancel(ticket) { if (!closed) app.bs_local_cancel(batch,1,ticket); },
