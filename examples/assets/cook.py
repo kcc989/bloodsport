@@ -20,6 +20,7 @@ def main():
     parser.add_argument("--clip", type=int, help="animation index, omit for the rest pose")
     parser.add_argument("--texture", type=Path, help="optional caller-selected PNG or JPEG base color")
     parser.add_argument("--filter", choices=("nearest", "linear"), help="atlas sampler (default nearest)")
+    parser.add_argument("--reuse", type=Path, help="trusted previous output to check for a current skin")
     args = parser.parse_args()
     if args.filter and not args.texture:
         parser.error("--filter requires --texture")
@@ -43,6 +44,14 @@ def main():
         shutil.copyfile(args.source, stage / "input.glb")
         (stage / "request.json").write_text(json.dumps(
             dict(node=args.node, part=args.part, clip=args.clip)))
+        if args.reuse:
+            # Snapshot regular files in the isolated workspace. Only the native
+            # typed validator can authorize reuse. Missing files are a miss.
+            for name, maximum in (("mesh.bmas", 1 << 30), ("clip.bmas", 1 << 30),
+                                  ("manifest.json", 4096)):
+                path = args.reuse / name
+                if path.is_file() and 0 < path.stat().st_size <= maximum:
+                    shutil.copyfile(path, stage / name)
         for command in ([executable, "check"], [executable, "build", "cooker.main", "-o", "cook"],
                         [stage / "cook"]):
             subprocess.run(command, cwd=stage, check=True)

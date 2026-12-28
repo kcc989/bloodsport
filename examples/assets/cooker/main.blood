@@ -3,12 +3,29 @@ namespace cooker
 @derive(std.Json)
 priv struct Request { node:u64, part:u64, clip:Option<u64> }
 
+priv fn reusable(source:[u8], key:bloodshot.SkinSelection) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError,bloodshot.Error } {
+    if !std.sys.Fs.exists("manifest.json")? { return false }
+    let json = std.sys.Fs.read("manifest.json")?
+    let m = assets.read_manifest(json.view_of())?
+    if !assets.current_skin(m,source,key) { return false }
+    let mesh = std.sys.Fs.read("mesh.bmas")?
+    let clip = std.sys.Fs.read("clip.bmas")?
+    let _ = assets.load_manifest_skin(json.view_of(),mesh.view_of(),clip.view_of())?
+    true
+}
+
 pub fn main() needs { std.sys.Fs,std.sys.Stdio } fails { std.sys.IoError,bloodshot.Error } {
     let source = std.sys.Fs.read("input.glb")?
     let json = std.sys.Fs.read("request.json")?
     let req = try { std.json.decode_bytes<Request>(json.view_of())? }
         catch { std.json.Bad { .. } => fail bloodshot.Error { kind:.Verify,detail:"invalid selection" } }
     let key = bloodshot.SkinSelection { node:req.node,part:req.part,clip:req.clip }
+    let hit = try { reusable(source.view_of(),key)? } catch { _ => false }
+    if hit {
+        std.sys.Stdio.write_out("reused verified mesh and clip\n")?
+        return
+    }
     let pair = assets.cook_skin(source.view_of(),key)?
     let manifest = assets.skin_manifest(source.view_of(),key,pair)
     let text = std.json.encode(manifest)
