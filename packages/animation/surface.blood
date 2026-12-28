@@ -1,0 +1,115 @@
+namespace animation
+
+/// Consecutive vertices with the same four influences. Rebuild when weights
+/// or vertex order change. Runs keep the original vertex and index order.
+@derive(Copy)
+pub struct SkinRun { pub first: u64, pub end: u64, pub row: bloodshot.Influence }
+
+pub fn skin_runs(rows: [bloodshot.Influence]) -> Vec<SkinRun> {
+    let runs: Vec<SkinRun> = []
+    let first = 0u64
+    while first < rows.len {
+        let row = rows[first]
+        let end = first+1
+        while end < rows.len {
+            let same = true
+            for k in 0..4 {
+                if row.joints[k] != rows[end].joints[k] || row.weights[k] != rows[end].weights[k] {
+                    same = false
+                    break
+                }
+            }
+            if !same { break }
+            end += 1
+        }
+        runs.push(SkinRun { first,end,row })
+        first = end
+    }
+    runs
+}
+
+/// One blended affine transform and its inverse transpose for a material frame.
+@derive(Copy)
+pub struct SurfaceMap {
+    pub model: bloodshot.Transform3D
+    pub normal: bloodshot.Transform3D
+    pub handedness: f32
+}
+
+@budget(max_heap_allocs: 0)
+pub fn surface_map(row: bloodshot.Influence, palette: [bloodshot.Transform3D])
+    -> SurfaceMap fails { SkinError } {
+    let x = bloodshot.v3(0.0,0.0,0.0)
+    let y = x
+    let z = x
+    let origin = x
+    let total = 0.0f32
+    for k in 0..4 {
+        let j = row.joints[k]
+        let w = row.weights[k]
+        if j >= palette.len || !(w >= 0.0 && w <= 1.0) { fail SkinError.Influence }
+        if w > 0.0 {
+            x = x.add(palette[j].x.mul(w))
+            y = y.add(palette[j].y.mul(w))
+            z = z.add(palette[j].z.mul(w))
+            origin = origin.add(palette[j].origin.mul(w))
+        }
+        total += w
+    }
+    if (total-1.0).abs() > 0.0001 { fail SkinError.Influence }
+    let inv = 1.0f32/total
+    x = x.mul(inv)
+    y = y.mul(inv)
+    z = z.mul(inv)
+    let cofactor = y.cross(z)
+    let det = x.dot(cofactor)
+    if !std.f32.is_finite(det) || det == 0.0 { fail SkinError.Geometry }
+    let d = 1.0f32/det
+    let normal = bloodshot.Transform3D { x: cofactor.mul(d), y: z.cross(x).mul(d), z: x.cross(y).mul(d) }
+    let model = bloodshot.Transform3D { x,y,z,origin:origin.mul(inv) }
+    if !valid(model) || !valid(normal) { fail SkinError.Geometry }
+    SurfaceMap { model, normal, handedness: if det < 0.0 { -1.0f32 } else { 1.0f32 } }
+}
+
+@inline
+pub fn surface_normal(map: SurfaceMap, n: bloodshot.V3) -> bloodshot.V3 fails { SkinError } {
+    let normal = map.normal.vector(n).unit()
+    if !finite(normal) || normal.dot(normal) < 0.99 { fail SkinError.Geometry }
+    normal
+}
+
+@inline
+pub fn surface_tangent(map: SurfaceMap, normal: bloodshot.V3, t: [f32;4]) -> [f32;4] fails { SkinError } {
+    let axis = map.model.vector(bloodshot.v3(t[0],t[1],t[2]))
+    let tangent = axis.sub(normal.mul(axis.dot(normal))).unit()
+    if !finite(tangent) || tangent.dot(tangent) < 0.99 || t[3].abs() != 1.0 { fail SkinError.Geometry }
+    [tangent.x,tangent.y,tangent.z,map.handedness*t[3]]
+}
+
+/// One timestamp per instance, dense instance-major output. World scratch
+/// is reused. The caller can keep each palette for independent draw passes.
+@budget(max_heap_allocs: 0)
+pub fn sample_palettes(asset: bloodshot.SkinAsset, times: [f32],
+    mut world: [bloodshot.Transform3D], mut palettes: [bloodshot.Transform3D]) fails { SkinError } {
+    let width = asset.joints.len()
+    if width == 0 || times.len > palettes.len / width { fail SkinError.Output }
+    for i in 0..times.len {
+        sample_skin(asset,times[i],mut world,mut palettes[i*width..i*width+width])?
+    }
+}
+
+test "runs preserve boundaries and palette transforms agree with individual positions" {
+    let a = bloodshot.Influence { joints: [0u64,1,0,0], weights: [0.25f32,0.75,0.0,0.0] }
+    let b = bloodshot.Influence { joints: [1u64,0,0,0], weights: [0.25f32,0.75,0.0,0.0] }
+    let rows = [a,a,b,a]
+    let runs = skin_runs(rows)
+    assert runs.len() == 3 && runs[0].end == 2 && runs[1].first == 2 && runs[2].end == 4
+    let palette = [bloodshot.Transform3D {}, bloodshot.Transform3D.at(bloodshot.v3(4.0,1.0,0.0)).scaled(2.0,1.0,0.5)]
+    let bind = [bloodshot.v3(0.1,1.0,2.0);4]
+    let pos = [bloodshot.v3(0.0,0.0,0.0);4]
+    skin_positions(bind,rows,palette,mut pos)?
+    for run in runs {
+        let map = surface_map(run.row,palette)?
+        for i in run.first..run.end { assert pos[i].sub(map.model.point(bind[i])).length() < 0.00001 }
+    }
+}

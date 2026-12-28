@@ -44,15 +44,14 @@ the following mean wall times.
 
 | Instances | Vertices per frame | ms per frame |
 | ---: | ---: | ---: |
-| 1 | 10,280 | 0.558 |
-| 10 | 102,800 | 5.301 |
-| 50 | 514,000 | 27.599 |
+| 1 | 10,280 | 0.282 |
+| 10 | 102,800 | 2.637 |
+| 50 | 514,000 | 12.952 |
 
 One GLB decode and scratch allocation per batch are amortized across those
 60 timestamps. Instances share immutable asset data and retain separate
 vertex slices. Timings include sampling, positions, normals, tangents,
-packing and index validation. Fifty instances exceed 16.67 ms even before
-upload and rendering. This is a CPU throughput test. The browser reloads the
+packing and index validation. This excludes upload and rendering. This is a CPU throughput test. The browser reloads the
 asset and replaces its immutable upload on each committed slider change.
 No physical GPU, GPU skinning, native display or continuous frame rate was
 tested.
@@ -66,3 +65,36 @@ the matrix layout. The [Bloodshot pin](../../vendor/bloodshot.lock) is
 The build verifies upstream excerpts including src/geometry/io/gltf3d.blood,
 src/geometry/mesh/mesh3d.blood, src/geometry/mesh/transform3d.blood and
 src/sim/rigid/math.blood. No external art or motion data is used.
+
+## CPU frame profile
+
+Run `examples/skin/profile.sh` to compare the original separate operations
+with the prepared path in the same native binary. It generates the same
+fixture, checks every position, normal and tangent at four timestamps within
+1e-5, then runs 12 warmups and records 200 frames per case. The time source is
+Blood's monotonic clock. Results use nearest ranks, include timing overhead
+and exclude GLB decoding, scratch setup, GPU work, simulation and presentation.
+The harness checks zero Blood heap allocations during both loops and compares
+checksums. Raw samples go to `target/skin/times.csv`.
+
+| Instances | Reference p50 / p95 / p99 (ms) | Prepared p50 / p95 / p99 (ms) |
+| ---: | ---: | ---: |
+| 1 | 0.521 / 0.715 / 1.002 | 0.322 / 0.918 / 2.639 |
+| 10 | 5.280 / 7.530 / 8.287 | 2.700 / 3.249 / 4.257 |
+| 50 | 26.675 / 30.192 / 42.863 | 13.761 / 15.418 / 32.696 |
+
+[Stage timings](evidence/profile.txt) from one run on the machine above.
+The original 50-instance median spent 18.61 ms on shading frames. The
+prepared path computes a shared affine and normal transform for each of
+257 consecutive runs of identical influences. It samples an instance-major
+palette batch, writes directly to the vertex output, keeps tangent scratch
+and validates immutable topology once. The old position and normal scratch
+vectors occupied 246,720 bytes together. The new run list and per-instance
+palettes have their own setup and storage cost. Mesh order matters. A mesh
+with different weights on every vertex has no run reuse.
+
+Timing tails vary on the shared guest. The single-instance p95 and p99
+regressed in this run, and 50 instances still exceed 16.67 ms at p99. The
+graphics host can consume `animation.sample_palettes` using the existing
+[palette contract](../animation/README.md#pose-and-draw-contract). No shader
+or instancing backend is added here.

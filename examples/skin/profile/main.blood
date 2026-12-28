@@ -1,0 +1,109 @@
+namespace skin_demo
+
+priv fn measure(asset: bloodshot.SkinAsset, count: u64, prepared: bool)
+    needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, animation.SkinError } {
+    let n = asset.mesh.positions.len()
+    let world = [bloodshot.Transform3D {};18]
+    let palette = [bloodshot.Transform3D {};17]
+    let pos: Vec<bloodshot.V3> = Vec.with_capacity(n)
+    let normals: Vec<bloodshot.V3> = Vec.with_capacity(n)
+    let tangents: Vec<[f32;4]> = Vec.with_capacity(n)
+    let vertices: Vec<gfx.Vertex> = Vec.with_capacity(n*count)
+    for i in 0..n {
+        pos.push(bloodshot.v3(0.0,0.0,0.0))
+        normals.push(bloodshot.v3(0.0,0.0,0.0))
+        tangents.push([0.0f32;4])
+    }
+    for i in 0..n*count {
+        vertices.push(gfx.Vertex { position: [0.0;3], normal: [0.0;3], uv: [0.0;2] })
+    }
+    let palettes = [bloodshot.Transform3D {};850]
+    let seconds = [0.0f32;50]
+    let runs = animation.skin_runs(asset.influences.view_of())
+    assert runs.len() == 257
+    if prepared && count == 1 {
+        // Compare every packed vertex and tangent before entering the timer.
+        let baseline: Vec<[f32;4]> = Vec.with_capacity(n)
+        for i in 0..n { baseline.push([0.0f32;4]) }
+        for t in [0.0f32,0.375,1.0,2.875] {
+            animation.sample_skin(asset,t,mut world,mut palette)?
+            animation.skin_positions(asset.mesh.positions.view_of(),asset.influences.view_of(),
+                palette,mut pos.items.slice_mut(0,n))?
+            animation.skin_frames(asset.mesh.normals.view_of(),asset.tangents.view_of(),
+                asset.influences.view_of(),palette,mut normals.items.slice_mut(0,n),
+                mut baseline.items.slice_mut(0,n))?
+            pack_frame(asset,runs.view_of(),palette,mut vertices.items.slice_mut(0,n),
+                mut tangents.items.slice_mut(0,n))?
+            for i in 0..n {
+                let p = vertices[i].position
+                let a = vertices[i].normal
+                assert bloodshot.v3(p[0],p[1],p[2]).sub(pos[i]).length() < 0.00001
+                assert bloodshot.v3(a[0],a[1],a[2]).sub(normals[i]).length() < 0.00001
+                for k in 0..4 { assert (tangents[i][k]-baseline[i][k]).abs() < 0.00001 }
+            }
+        }
+    }
+    let times = [[0u64;5];200]
+    let sum = 0.0f64
+    let before = std.perf.heap_allocs()
+    for frame in 0u64..212u64 {
+        let stage = [0u64;5]
+        let started = std.sys.Clock.now()
+        if prepared {
+            for i in 0..count { seconds[i] = frame.to_f32()/120.0 + i.to_f32()/32.0 }
+            animation.sample_palettes(asset,seconds[0..count],mut world,mut palettes)?
+            let sampled = std.sys.Clock.now()
+            stage[0] = sampled-started
+            for i in 0..count {
+                pack_frame(asset,runs.view_of(),palettes[i*17..i*17+17],
+                    mut vertices.items.slice_mut(i*n,i*n+n),mut tangents.items.slice_mut(0,n))?
+                sum += (vertices[i*n+2560].position[1]+tangents[2560][0]).to_f64()
+            }
+            if frame == 0 { assert gfx.indexed(vertices[0..n],asset.mesh.indices.view_of()) is .Some(_) }
+            stage[3] = std.sys.Clock.now()-sampled
+        } else {
+            for instance in 0..count {
+                let time = frame.to_f32()/120.0 + instance.to_f32()/32.0
+                let a = std.sys.Clock.now()
+                animation.sample_skin(asset,time,mut world,mut palette)?
+                let b = std.sys.Clock.now()
+                animation.skin_positions(asset.mesh.positions.view_of(),asset.influences.view_of(),
+                    palette,mut pos.items.slice_mut(0,n))?
+                let c = std.sys.Clock.now()
+                animation.skin_frames(asset.mesh.normals.view_of(),asset.tangents.view_of(),
+                    asset.influences.view_of(),palette,mut normals.items.slice_mut(0,n),
+                    mut tangents.items.slice_mut(0,n))?
+                let d = std.sys.Clock.now()
+                for i in 0..n {
+                    let p = pos[i]
+                    let normal = normals[i]
+                    let uv = asset.mesh.uvs[i]
+                    vertices[instance*n+i] = gfx.Vertex {
+                        position: [p.x,p.y,p.z], normal: [normal.x,normal.y,normal.z], uv: [uv.u,1.0-uv.v]
+                    }
+                }
+                assert gfx.indexed(vertices[instance*n..instance*n+n],asset.mesh.indices.view_of()) is .Some(_)
+                let e = std.sys.Clock.now()
+                stage[0] += b-a
+                stage[1] += c-b
+                stage[2] += d-c
+                stage[3] += e-d
+                sum += (vertices[instance*n+2560].position[1]+tangents[2560][0]).to_f64()
+            }
+        }
+        stage[4] = std.sys.Clock.now()-started
+        if frame >= 12 { times[frame-12] = stage }
+    }
+    assert std.perf.heap_allocs() == before
+    let name = if prepared { "prepared" } else { "reference" }
+    for t in times {
+        std.sys.Stdio.write_out("$name,$count,${t[0]},${t[1]},${t[2]},${t[3]},${t[4]},$sum\n")?
+    }
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, bloodshot.Error, animation.SkinError } {
+    let bytes = std.sys.Fs.read("coil.glb")?
+    let asset = assets.load_skin(bytes.view_of(),0,0,.Some(0))?
+    for count in [1u64,10u64,50u64] { measure(asset,count,false)?; measure(asset,count,true)? }
+}

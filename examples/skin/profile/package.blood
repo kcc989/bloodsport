@@ -1,0 +1,6 @@
+Package {
+    name: "skin_demo"
+    caps: [.Fs,.Clock,.Stdio]
+    entry: "skin_demo.main"
+    deps: [Dep { name: "bloodshot" }, Dep { name: "animation" }, Dep { name: "assets" }, Dep { name: "gfx" }]
+}
