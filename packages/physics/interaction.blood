@@ -62,13 +62,33 @@ pub struct SweepHit {
     pub normal: Vector
 }
 
+pub enum QueryShape {
+    Ball { radius: f32 }
+    Box { half: Vector }
+    CapsuleY { radius: f32, half_segment: f32 }
+}
+
+priv fn query(w: World, p: Vector, shape: QueryShape, delta: Vector, filter: Filter, overlap: u32) -> i32 needs { Solver } {
+    let d = match shape {
+        .Ball { radius } => Input { kind: 0, dims: Vector { x: radius } }
+        .Box { half } => Input { kind: 1, dims: Vector { x: half.x, y: half.y, z: half.z } }
+        .CapsuleY { radius, half_segment } => Input { kind: 2, dims: Vector { x: radius, y: half_segment } }
+    }
+    Solver.query_shape(w.id, p.x, p.y, p.z, d.dims.x, delta.x, delta.y, delta.z, filter.mask, overlap,
+        filter.membership, if filter.sensors { 1u32 } else { 0u32 }, excluded(filter), d.kind, d.dims.y, d.dims.z)
+}
+
 /// Report all overlaps in creation order. The result owns its storage.
 pub fn World.overlap_ball(w: World, p: Vector, radius: f32, mask: u32) -> Option<Vec<Body>> needs { Solver } {
     w.filtered_overlap_ball(p, radius, Filter { mask })
 }
 
 pub fn World.filtered_overlap_ball(w: World, p: Vector, radius: f32, filter: Filter) -> Option<Vec<Body>> needs { Solver } {
-    let n = Solver.sphere(w.id, p.x, p.y, p.z, radius, 0.0, 0.0, 0.0, filter.mask, 1, filter.membership, if filter.sensors { 1u32 } else { 0u32 }, excluded(filter))
+    w.overlap(p, .Ball { radius }, filter)
+}
+
+pub fn World.overlap(w: World, p: Vector, shape: QueryShape, filter: Filter) -> Option<Vec<Body>> needs { Solver } {
+    let n = query(w, p, shape, Vector {}, filter, 1)
     if n < 0 { return .None }
     let bodies = Vec.with_capacity<Body>(n.to_u64())
     for i in 0u32..n.to_u32() {
@@ -83,7 +103,11 @@ pub fn World.sweep_ball(w: World, p: Vector, radius: f32, delta: Vector, mask: u
 }
 
 pub fn World.filtered_sweep_ball(w: World, p: Vector, radius: f32, delta: Vector, filter: Filter) -> Option<Vec<SweepHit>> needs { Solver } {
-    let n = Solver.sphere(w.id, p.x, p.y, p.z, radius, delta.x, delta.y, delta.z, filter.mask, 0, filter.membership, if filter.sensors { 1u32 } else { 0u32 }, excluded(filter))
+    w.sweep(p, .Ball { radius }, delta, filter)
+}
+
+pub fn World.sweep(w: World, p: Vector, shape: QueryShape, delta: Vector, filter: Filter) -> Option<Vec<SweepHit>> needs { Solver } {
+    let n = query(w, p, shape, delta, filter, 0)
     if n < 0 { return .None }
     let hits = Vec.with_capacity<SweepHit>(n.to_u64())
     for i in 0u32..n.to_u32() {

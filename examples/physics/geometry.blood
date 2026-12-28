@@ -32,6 +32,9 @@ priv fn geometry(w: physics.World) -> bool needs { physics.Solver } fails { std.
         material: physics.Material { mass: .Density { value: 6.0 } }
     }).get()?
     if std.f32.abs(w.mass(hull).get()? - 1.0) > 0.001 { return false }
+    let wire = w.debug_lines(0xffffffff, 4096).get()?
+    if wire.truncated || wire.lines.len() < 12 { return false }
+    if w.collider(cap).get()?.kind != .CapsuleY || w.collider(floor).get()?.kind != .Heightfield { return false }
     let top = physics.Vector { y: 6.0 }
     let down = physics.Vector { y: -8.0 }
     let filter = physics.Filter { sensors: false, exclude: .Some(cap) }
@@ -39,6 +42,9 @@ priv fn geometry(w: physics.World) -> bool needs { physics.Solver } fails { std.
     let hit = w.filtered_ray(top, down, 8.0, filter).get()?
     if hit.body != floor || hit.normal.y < 0.99 { return false }
     if w.ray(physics.Vector { x: 6.0, y: 3.0 }, down, 8.0, 1).get()?.body != mesh { return false }
+    let probe = physics.QueryShape.Box { half: physics.Vector { x: 0.1, y: 0.25, z: 0.1 } }
+    let boxes = w.sweep(top, probe, down, filter).get()?
+    if boxes.len() != 1 || boxes[0].body != floor { return false }
     let hits = w.filtered_sweep_ball(top, 0.1, down, filter).get()?
     if hits.len() != 1 || hits[0].body != floor { return false }
     if !w.step(2.0, 120) || w.pair(cap, floor) != .Contact { return false }

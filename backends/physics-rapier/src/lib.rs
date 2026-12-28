@@ -2,6 +2,7 @@
 use rapier3d::prelude::*;
 mod capsule;
 mod checkpoint;
+mod debug;
 mod geometry;
 mod interaction;
 mod persistence;
@@ -33,6 +34,13 @@ struct World {
     transitions: Vec<Transition>,
     #[serde(skip)]
     hits: Vec<Sweep>,
+    #[serde(skip)]
+    lines: Vec<debug::Line>,
+    #[serde(skip)]
+    candidates: Vec<ColliderHandle>,
+    #[cfg(test)]
+    #[serde(skip)]
+    brute_force: bool,
     #[serde(skip)]
     motion: capsule::Motion,
     multibody: MultibodyJointSet,

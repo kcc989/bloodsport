@@ -149,8 +149,7 @@ pub(super) struct Sweep {
     normal: Vector<Real>,
 }
 
-// Enumerate all matching colliders to retain ties. This is a linear query;
-// acceleration of large scenes is left for a separate measured change.
+// Gather every candidate before exact tests so equal-distance hits survive.
 #[no_mangle]
 pub extern "C" fn bsp_sphere(
     w: u32,
@@ -197,6 +196,30 @@ pub extern "C" fn bsp_filtered_sphere(
     sensors: u32,
     exclude: u32,
 ) -> i32 {
+    bsp_query_shape(
+        w, x, y, z, radius, dx, dy, dz, mask, overlap, membership, sensors, exclude, 0, 0., 0.,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn bsp_query_shape(
+    w: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    radius: f32,
+    dx: f32,
+    dy: f32,
+    dz: f32,
+    mask: u32,
+    overlap: u32,
+    membership: u32,
+    sensors: u32,
+    exclude: u32,
+    kind: u32,
+    b: f32,
+    c: f32,
+) -> i32 {
     with(w, |s| {
         s.hits.clear();
         if !bounded(&[x, y, z, dx, dy, dz]) || !(0.001..=10000.).contains(&radius) {
@@ -204,6 +227,22 @@ pub extern "C" fn bsp_filtered_sphere(
         }
         let pos = Isometry::translation(x, y, z);
         let ball = Ball::new(radius);
+        let cuboid;
+        let capsule;
+        let valid = |v| (0.001..=10000.).contains(&v);
+        let shape: &dyn Shape = match kind {
+            0 => &ball,
+            1 if valid(b) && valid(c) => {
+                cuboid = Cuboid::new(vector![radius, b, c]);
+                &cuboid
+            }
+            2 if valid(b) => {
+                capsule = Capsule::new_y(b, radius);
+                &capsule
+            }
+            _ => return None,
+        };
+        let half = shape.compute_local_aabb().half_extents();
         let delta = vector![dx, dy, dz];
         if exclude != 0 {
             s.ids.get(&exclude)?;
@@ -216,8 +255,34 @@ pub extern "C" fn bsp_filtered_sphere(
         if overlap == 0 && length <= 1e-8 {
             return None;
         }
-        for (&body, &(_, h)) in &s.ids {
+        if s.dirty {
+            s.query.update(&s.shapes);
+            s.dirty = false;
+        }
+        // The swept shape is contained in the hull of the two endpoint AABBs.
+        // Inflate a little to retain tangencies at large world coordinates.
+        let start = point![x, y, z];
+        let end = if overlap == 0 { start + delta } else { start };
+        let epsilon = 8. * f32::EPSILON * (1. + start.coords.amax() + delta.amax() + half.amax());
+        let pad = half + Vector::repeat(epsilon);
+        let bounds = Aabb::new(start.inf(&end) - pad, start.sup(&end) + pad);
+        let candidates = &mut s.candidates;
+        candidates.clear();
+        #[cfg(test)]
+        let scan = s.brute_force;
+        #[cfg(not(test))]
+        let scan = false;
+        if scan {
+            candidates.extend(s.ids.values().map(|pair| pair.1));
+        } else {
+            s.query.colliders_with_aabb_intersecting_aabb(&bounds, |h| {
+                candidates.push(*h);
+                true
+            });
+        }
+        for &h in candidates.iter() {
             let co = &s.shapes[h];
+            let body = co.user_data as u32;
             if body == exclude
                 || (sensors == 0 && co.is_sensor())
                 || !filter.test(co.collision_groups())
@@ -225,7 +290,7 @@ pub extern "C" fn bsp_filtered_sphere(
                 continue;
             }
             if overlap != 0 {
-                match intersection_test(&pos, &ball, co.position(), co.shape()) {
+                match intersection_test(&pos, shape, co.position(), co.shape()) {
                     Ok(true) => s.hits.push(Sweep {
                         body,
                         distance: 0.,
@@ -241,7 +306,7 @@ pub extern "C" fn bsp_filtered_sphere(
                     co.shape(),
                     &pos,
                     &delta,
-                    &ball,
+                    shape,
                     ShapeCastOptions::with_max_time_of_impact(1.),
                 ) {
                     Ok(Some(hit)) => s.hits.push(Sweep {
@@ -272,4 +337,181 @@ pub extern "C" fn bsp_hit(w: u32, index: u32, field: u32) -> u32 {
             _ => return None,
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{bsp_add, bsp_close, bsp_remove, bsp_step, bsp_velocity, bsp_world};
+    use std::time::Instant;
+
+    fn sample(
+        w: u32,
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+        overlap: u32,
+        mask: u32,
+        exclude: u32,
+        scan: bool,
+    ) -> Vec<[u32; 5]> {
+        with(w, |s| {
+            s.brute_force = scan;
+            Some(())
+        });
+        let n = bsp_filtered_sphere(w, x, y, 0., 0.5, dx, dy, 0., mask, overlap, 3, 0, exclude);
+        assert!(n >= 0);
+        (0..n as u32)
+            .map(|i| std::array::from_fn(|j| bsp_hit(w, i, j as u32)))
+            .collect()
+    }
+
+    #[test]
+    fn index_matches_scan_across_motion_and_removal() {
+        let w = bsp_world(0., 0., 0.);
+        let mut handles = Vec::new();
+        for i in 0..256 {
+            let key = bsp_add(
+                w,
+                1,
+                i % 2,
+                (i % 16) as f32 * 2.,
+                (i / 16) as f32 * 2.,
+                0.,
+                0.5,
+                0.4,
+                0.4,
+                u32::from(i % 7 == 0),
+                0,
+                1 << (i % 2),
+                3,
+            );
+            assert_ne!(key, 0);
+            assert_eq!(bsp_velocity(w, key, 0.25, 0.5, 0.), 1);
+            handles.push(key);
+        }
+        for phase in 0..3 {
+            if phase == 1 {
+                assert_eq!(bsp_step(w, 0.5, 10), 1);
+            }
+            if phase == 2 {
+                for &key in handles.iter().step_by(5) {
+                    assert_eq!(bsp_remove(w, key), 1);
+                }
+            }
+            for i in 0..48 {
+                let x = (i % 16) as f32 * 2.;
+                let y = (i * 7 % 31) as f32;
+                let dx = if i % 2 == 0 { 10. } else { -10. };
+                for overlap in [0, 1] {
+                    let run = |scan| {
+                        sample(
+                            w,
+                            x,
+                            y,
+                            dx,
+                            (i % 5) as f32 - 2.,
+                            overlap,
+                            1 + i % 3,
+                            handles[1],
+                            scan,
+                        )
+                    };
+                    assert_eq!(run(false), run(true), "phase {phase}, query {i}");
+                }
+            }
+        }
+        assert_eq!(bsp_close(w), 1);
+    }
+
+    #[test]
+    fn query4096() {
+        let w = bsp_world(0., 0., 0.);
+        for i in 0..4096 {
+            assert_ne!(
+                bsp_add(
+                    w,
+                    0,
+                    0,
+                    (i % 64) as f32 * 2.,
+                    (i / 64) as f32 * 2.,
+                    0.,
+                    0.4,
+                    0.,
+                    0.,
+                    0,
+                    0,
+                    1 << (i % 2),
+                    3
+                ),
+                0
+            );
+        }
+        let start = Instant::now();
+        let expected = sample(w, 1., 4., 10., 0., 0, 1, 0, false);
+        let cold = start.elapsed().as_nanos();
+        assert_eq!(expected.len(), 2);
+        for scan in [false, true] {
+            let mut ns = Vec::new();
+            for i in 0..512 {
+                let t = Instant::now();
+                let hits = sample(w, 1., (i % 64) as f32 * 2., 10., 0., 0, 1, 0, scan);
+                ns.push(t.elapsed().as_nanos());
+                assert_eq!(hits.len(), 2);
+            }
+            ns.sort_unstable();
+            println!(
+                "4096 bodies scan={scan} first indexed query {cold} ns, warm p50={} p95={} ns",
+                ns[255], ns[486]
+            );
+        }
+        assert_eq!(bsp_close(w), 1);
+    }
+
+    #[test]
+    fn sensor1024() {
+        let w = bsp_world(0., 0., 0.);
+        for i in 0..1024 {
+            let x = (i % 32) as f32 * 4.;
+            let z = (i / 32) as f32 * 4.;
+            assert_ne!(bsp_add(w, 0, 0, x, 0., z, 0.5, 0., 0., 1, 0, 1, 1), 0);
+            let b = bsp_add(w, 1, 0, x, 0., z, 0.25, 0., 0., 0, 0, 1, 1);
+            assert_eq!(bsp_velocity(w, b, 0., 4., 0.), 1);
+        }
+        let t = Instant::now();
+        assert_eq!(bsp_step(w, 0.5, 30), 1);
+        let ns = t.elapsed().as_nanos();
+        assert_eq!(bsp_event(w, 0, 0), 2048);
+        for i in 0..1024 {
+            assert_eq!(bsp_event(w, i, 4), 3);
+            assert_eq!(bsp_event(w, i + 1024, 4), 2);
+            assert_eq!(bsp_event(w, i, 1), bsp_event(w, i + 1024, 1));
+        }
+        println!("2048 bodies, 30 substeps, 2048 ordered transitions in {ns} ns");
+        assert_eq!(bsp_close(w), 1);
+    }
+
+    #[test]
+    fn contact1024() {
+        let w = bsp_world(0., -9.81, 0.);
+        assert_ne!(
+            bsp_add(w, 0, 1, 0., -0.5, 0., 100., 0.5, 100., 0, 0, 1, 1),
+            0
+        );
+        for i in 0..1024 {
+            let x = (i % 32) as f32 * 2.;
+            let z = (i / 32) as f32 * 2.;
+            assert_ne!(bsp_add(w, 1, 0, x, 0.49, z, 0.5, 0., 0., 0, 0, 1, 1), 0);
+        }
+        let t = Instant::now();
+        assert_eq!(bsp_step(w, 1. / 60., 1), 1);
+        let ns = t.elapsed().as_nanos();
+        assert_eq!(bsp_event(w, 0, 0), 1024);
+        for i in 0..1024 {
+            assert_eq!(bsp_event(w, i, 4), 1);
+        }
+        println!("1025 bodies, 1 cold step, 1024 contact starts in {ns} ns");
+        assert_eq!(bsp_close(w), 1);
+    }
 }
