@@ -232,6 +232,11 @@ written to `target/tangents.png`. Hardware GPU behavior is unverified.
 
 ## Shading imported material ranges
 
+**AO shares the metallic-roughness texture, UVs and sampler.** The
+[optional repack step](../../packages/assets/TEXTURES.md#packed-ambient-occlusion)
+handles independent AO flips and whole-texel shifts on repeat maps.
+Different UV sets and fractional shifts fail explicitly.
+
 Run `examples/assets/texture.sh --paint` with the Linux
 [sampling prerequisites](../../packages/assets/TEXTURES.md#reproduce-the-sampling-check)
 and a Clang supporting C23 `#embed`. The [runner](paint/run.sh) uses
@@ -240,7 +245,7 @@ or downloads them from the fixed Khronos revision. It also accepts
 `target/assets/NormalTangentTest_Normal.png`. No model-supplied path is
 opened. The SDK import functions do no I/O.
 
-![Original and split materials above, zero and sixfold emission below](paint/materials.png)
+![Original and split materials, emission changes, then shifted and flipped AO](paint/materials.png)
 
 The upper left panel uses the maps from [NormalTangentTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/NormalTangentTest)
 by Ed Mackey, © 2018 Analytical Graphics, Inc., CC0. For the upper right panel
@@ -248,8 +253,13 @@ the test temporarily partitions triangles by X coordinate into two
 primitives sharing the same vertex accessors. The second material changes
 the base, metallic and roughness factors, halves AO strength, uses reduced normal detail
 (0.55) at twice the UV frequency and reuses the base image for emission.
-The bottom panels change only the second material’s emission gain to 0 and 6.
-All four captures use the same camera, ambient and directional light with
+The middle panels change only the second material’s emission gain to 0 and 6.
+The bottom panels use the original mesh and textures with a test-authored
+`KHR_texture_transform` on AO alone. The left lookup shifts by (+512, −256)
+texels and the right flips both axes. Both variants use a separate output
+buffer and a single primitive. The native runner checks all 2048×2048
+texels against NumPy permutations and compares the WASM bytes exactly.
+All six captures use the same camera, ambient and directional light with
 shadows off. Output is written to `target/materials.png`.
 
 Optional `KHR_materials_emissive_strength` uses the pinned Bloodshot
@@ -291,7 +301,7 @@ strength to 8 bits in the style field of each 48-byte row.
 
 The adapter covers opaque, two-sided sample geometry
 and the pinned shared texture set with a linear repeat sampler at LOD
-zero. Only positive uniform normal UV repeat fits this example. Offset,
+zero. Only positive uniform normal UV repeat fits this example. Normal offset,
 rotation, anisotropic repeat, separate UV sets, alpha masking and blending
 are rejected. The renderer uses its own lighting and display transform.
 This is a fixture integration, with no general glTF PBR conformance claim.
@@ -303,7 +313,9 @@ Fresnel, diffuse, ambient, emission and output encoding. It takes the
 cooked tangents as input, separately checked by `--tangent`. On native
 SwiftShader, maximum RGB byte error was 2 at 184 original samples and 1
 at each of the three sets of 184 split samples (98 and 86 per material).
-The test allows maximum 4 and mean below 0.5 per range. All four Chromium
+For shifted and flipped AO the CPU sampled the original red channel at
+transformed coordinates. Maximum errors were 1 and 2 across 184 probes each.
+The test allows maximum 4 and mean below 0.5 per range. All six Chromium
 SwiftShader 384×384 RGB captures and material packets matched native
 exactly. Physical GPUs were not tested.
 

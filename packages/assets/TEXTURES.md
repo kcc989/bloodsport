@@ -8,6 +8,40 @@ The Python adapter is available in the repository. The Blood-only source
 archive includes the reader and encoder. No URL resolution or implicit
 network access is performed.
 
+## Packed ambient occlusion
+
+**The lit renderer samples AO, roughness and metallic from one texture
+with shared UVs and addressing.** It reads linear R, G and B respectively.
+Supply `ao.strength` separately as `SurfaceMaterial.occlusion_strength`.
+For independently transformed AO, [repack_orm](orm.blood) offers an
+explicit, level-zero bake. The caller resolves and decodes both slots.
+
+```blood
+let .Some(mr) = file.texture_channel(mesh,part,.MetallicRoughness)? else { return }
+let .Some(ao) = file.texture_channel(mesh,part,.Occlusion)? else { return }
+assets.repack_orm(mr,ao,width,height,mr_rgba,ao_rgba,mut packed)?
+```
+
+Use two top-first linear RGBA8 sources of the same dimensions, up to
+16384 per axis. They may share bytes. Supply a distinct output buffer
+of exactly `4 * width * height` bytes. Use both channels from the same
+primitive. The cooker checks material index, UV set and repeat addressing
+on both axes. It preserves GBA and copies AO red into the corresponding
+texel. Each axis can flip or translate by a whole number of texels up to
+one tile. Metallic-roughness must use the identity transform. An offset
+must be exactly texel-aligned after parsing to float32. The cooker rejects
+unsupported inputs before writing, including rotation, different UV sets,
+fractional shifts and clamp or mirror addressing.
+
+These permutations preserve bilinear filtering across repeat seams at
+level zero. The host chooses the sampler. No glTF minification filter is
+selected here. Lower mip levels can turn an integer shift into a fractional
+one. Validate each level separately if using mips. An incompatible mapping
+requires a separate authoring bake or a renderer with independent bindings.
+See the [rendered comparison](../../examples/assets/README.md#shading-imported-material-ranges).
+
+## Local texture files
+
 From the repository root with Pillow installed, supply a local file and
 a new directory. The test script needs Blood 0.0.25 and Node.js (tested with 24.22.3).
 

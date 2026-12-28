@@ -22,7 +22,7 @@ async function run() {
   const atlas=await map("BaseColor","rgba8unorm-srgb");
   const normal=await map("Normal"),metallicRoughness=await map("OcclusionRoughnessMetallic");
   try {
-    for(let i=0;i<4;i++) {
+    for(let i=0;i<6;i++) {
       const owned=[];
       function alloc(size) {
         const p=app.blood_alloc(size,16)>>>0;
@@ -45,8 +45,16 @@ async function run() {
         }
         const json=put(await bytes(i+".json")),bin=put(await bytes(i+".bin"));
         const rows=alloc(48*n),frames=alloc(64*n),packet=alloc(544);
-        const plan=allow=>app.paint_plan(...json,...bin,Math.min(i+1,2),allow,rows,12*n,frames,16*n,packet,1);
-        const size=plan(0);
+        const bake=i>=4,len=metallicRoughness.rgba.length;
+        const src=bake?put(metallicRoughness.rgba):[0,0],dst=bake?alloc(len):0;
+        const size=app.paint_plan(...json,...bin,i===0||bake?1:2,0,rows,12*n,frames,16*n,packet,1,
+                                  ...src,dst,bake?len:0);
+        let orm=metallicRoughness;
+        if(bake) {
+          const rgba=new Uint8Array(app.memory.buffer,dst,len),reference=await bytes(i+".rgba");
+          if(reference.length!==len||rgba.some((v,k)=>v!==reference[k])) throw Error("ORM mismatch");
+          orm={...metallicRoughness,rgba};
+        }
         const expected=await bytes(i+".frame");
         const memory=app.memory.buffer;
         const constants=new Uint8Array(memory,packet,size);
@@ -54,7 +62,7 @@ async function run() {
         const surface=document.createElement("canvas");
         target=await litTarget(surface,device,code,indices,n,1,n,0,{
           bind:new Uint8Array(memory,rows,48*n),frames:true,joints:1,morph:new Float32Array(memory,frames,16*n),
-          shadowSize:256,filter:"linear",address:"repeat",atlas,normal,metallicRoughness,emissive:atlas,
+          shadowSize:256,filter:"linear",address:"repeat",atlas,normal,metallicRoughness:orm,emissive:atlas,
           initialLimit:96<<20,frameLimit:2048
         });
         if(!target.submit(384,384,constants,new Uint8Array(),palette,new Float32Array([0])))
