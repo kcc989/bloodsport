@@ -75,7 +75,7 @@ or binary compatibility. Kits predating format 1 need repacking.
 
 ## Select helpers independently
 
-Add `--with-extras` when packing to include four optional libraries. The
+Add `--with-extras` when packing to include five optional libraries. The
 normal eight-package installation stays unchanged until you explicitly
 select a helper. For example, the following installation contains only
 action windows and clock arithmetic.
@@ -93,8 +93,9 @@ python3 scripts/sdk.py "$work/kit.tar.gz" --install "$work/sdk" \
 | [bs_action](../extras/action) | Accept an event once in a caller-defined `Window`. |
 | [bs_replay](../extras/replay) | Fold application-defined state into a diagnostic frame hash. Includes the Bloodshot license. |
 | [bs_world](../extras/world) | Allocate generation-checked slots for your own columns. |
+| [bs_inspector](../tools/inspector) | Write trace events from an application-defined loop. |
 
-Each works without the other three. The [isolated test](../scripts/check-sdk.sh)
+Each works independently. The [isolated test](../scripts/check-sdk.sh)
 uses a 10 ms clock and accepts one action in ticks 2–4. It checks the
 19, 20, 49 and 50 ms boundaries in native Blood and WASM.
 
@@ -108,6 +109,40 @@ sources to run the existing native and Chromium example. It needs the
 With Blood on PATH and `CHROMIUM` set to your Chromium executable, run
 `scripts/conformance/sensing.sh "$(mktemp -d)/scanner"`.
 
+## Build two clients from one archive
+
+The [catalog script](../scripts/conformance/catalog.sh) creates two editable
+projects outside the repository. Use the [Linux prerequisites](VALIDATION.md#reproduce-the-manual-suite)
+for Blood, Clang, Node, Chromium, Playwright and Pillow. With the pinned
+wgpu-native headers in `$WGPU_HOME/include` it also checks C23 shader
+embeds using Clang 19. This last check is optional.
+
+```sh
+scripts/bootstrap.sh
+export VK_ICD_FILENAMES=/usr/lib/chromium/vk_swiftshader_icd.json
+work=$(mktemp -d)
+scripts/conformance/catalog.sh "$work/catalog"
+cat "$work/catalog/player/trace.jsonl"
+cat "$work/catalog/art/audit.json"
+```
+
+* In `player/`, the platformer owns its update logic and columns. It selects
+  only world slots, action windows, replay hashing and inspector traces.
+  Feed ten jump flags to `./player` on stdin as a JSON array. A buffered
+  jump near landing produces height 4 at tick 9.
+* In `art/`, assets and graphics bring in only the shared Bloodshot core.
+  The project exercises the texture reader through native Blood and WASM,
+  checks the mesh C interface and renders a rotating indexed cube in Chromium.
+  The installed `sdk/packages/assets/cook_texture.py` takes an image and an
+  output prefix. Pillow is needed only for offline cooking. The portable
+  asset reader needs no Python interpreter.
+
+Host kits include browser mesh and post-processing sources under
+`sdk/backends/gfx-web`, native lighting and post headers under
+`sdk/backends/gfx-wgpu` and shared shaders under `sdk/packages/gfx`.
+Repack from the desired commit to obtain these files. Older kits retain
+their original contents and grant sets.
+
 ## Opt into host adapters
 
 Follow the [Glider walkthrough](../examples/glider/README.md) to build
@@ -115,7 +150,7 @@ and compare two independent applications from one archive. The
 [indexed conformance example](../scripts/conformance/README.md#indexed-draw-lists-and-recovery)
 tests recreating the device with a retained transform hierarchy packet.
 
-Add `--with-hosts` at pack time for graphics, Web Audio, Detour steering or
+Add `--with-hosts` at pack time for texture cooking, graphics, Web Audio, Detour steering or
 Rapier. This produces a format 2 source archive. It requires explicit package selection on install.
 
 ```sh

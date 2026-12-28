@@ -21,7 +21,9 @@ blood run hello.main
 Bootstrap downloads Blood 0.0.25 and verifies its release checksum before
 extracting it under `.tools/blood`.
 For [a standalone application and the package API matrix](docs/SDK.md),
-run `scripts/check-sdk.sh`. To check the development checkout instead,
+run `scripts/check-sdk.sh`. The [two-client walkthrough](docs/SDK.md#build-two-clients-from-one-archive)
+uses separate installs for a headless platformer and a textured asset and mesh test.
+To check the development checkout instead,
 run `scripts/check.sh`. This verifies source hashes and the
 adapter patch, fetches pinned Detour v1.6.0 on first use, checks the entire workspace and runs the default tests. Physics runtime tests require the separate Cargo build described in the integration contract.
 It also sends five frame numbers through a C caller and a Node WebAssembly
@@ -53,6 +55,8 @@ draw records and GPU pixels, then lets you inspect the frames in a browser.
 [Crossing](scripts/conformance/crowd) measures a 1440p WebGPU workload
 with 50 animated characters driven by 50 Rapier bodies. It reports
 simulation and render pass timings, allocation counts and uploads.
+[Compare scalar and spatial reads](scripts/conformance/crowd#paired-position-reads)
+with identical solver saves and pixel checks at a fixed quality.
 
 ## Play Relay
 

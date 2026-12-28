@@ -1,0 +1,101 @@
+{
+  "build": {
+    "revision": "5a1692ee0a36adc2aa437615e8831556f5ab38e6",
+    "archive": "58505c34a2dc885d3e0e6df053d17eb9bf5c2927e18fcec3dd87911cf210a306",
+    "sha256": {
+      "app.wasm": "79643ae14057638fcf4843034be56aac31b8e71f7fe29b2f65cb19e41be614a1",
+      "bench.js": "3d5c17725410d05d9812599f81e5391c22dd3812a5ac254b086a79d6641858ef",
+      "index.html": "a722feafc4ef889d26d272b28c8cddf733372214d436f4d7d5191b95bc54ea11",
+      "knight.glb": "909b59f3da283192345a3d1662ced4fd1e5586b4eb36401486622c57baf2c45c",
+      "knight.rgba": "9c027087fbc4645cd7029a5162c26ba564692921479ed284dfc6cf1250a5a888",
+      "lit.js": "fdbf9e5ce45dbff1a011a095d69cc138d402a1714ba0a85160011016cb589c07",
+      "lit.wgsl": "e693cca6d4eae21fbe2b0d4721689514eb62ac247db885add169892050dc307e",
+      "profiles.json": "41250668e8a1eb40e030b1f75308f045e87a5c82b06e40f507cbccc9b3e54836",
+      "solver.mjs": "0a9b7f7fd223d2022e2c0962cbdb7c2195a518f1a77828933746325b57430261",
+      "solver.wasm": "bcdad75c7eda001e3538a74e61813d3a9544681a03c14abf531a8b6fd8c042b8"
+    }
+  },
+  "node": "v24.22.3",
+  "platform": "linux",
+  "arch": "x64",
+  "ticks": 1200,
+  "warmup": 120,
+  "initial_sha256": "3871f23de11da9625457a876c56e86ca828ef041d8b96e0b97d00ff760ddbf89",
+  "final_sha256": "f3aa7b75f5729841ba3a8d914acfd60f20a2b091c4a6fe2afe44758c8afa3778",
+  "final_bytes": 66708,
+  "palette_sha256": "cd15e7f407e6fd48d3076316a7757809c46b27b52ff06a7e17ce7c24da55f1b2",
+  "scalar": {
+    "step_us": {
+      "p50": 158.853,
+      "p95": 394.232,
+      "max": 6872.317
+    },
+    "read_us": {
+      "p50": 21.165,
+      "p95": 61.029,
+      "max": 1311.252
+    },
+    "pose_us": {
+      "p50": 33.408,
+      "p95": 136.183,
+      "max": 3415.386
+    },
+    "simulation_us": {
+      "p50": 223.527,
+      "p95": 531.113,
+      "max": 9675.135
+    },
+    "solver_calls": {
+      "p50": 201,
+      "p95": 201,
+      "max": 201
+    },
+    "blood_allocs": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "rust_requests": {
+      "p50": 10,
+      "p95": 10,
+      "max": 22
+    }
+  },
+  "spatial": {
+    "step_us": {
+      "p50": 156.785,
+      "p95": 395.422,
+      "max": 6178.735
+    },
+    "read_us": {
+      "p50": 19.018,
+      "p95": 75.767,
+      "max": 3939.291
+    },
+    "pose_us": {
+      "p50": 33.145,
+      "p95": 156.941,
+      "max": 4162.598
+    },
+    "simulation_us": {
+      "p50": 221.733,
+      "p95": 560.891,
+      "max": 8464.718
+    },
+    "solver_calls": {
+      "p50": 152,
+      "p95": 152,
+      "max": 152
+    },
+    "blood_allocs": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "rust_requests": {
+      "p50": 10,
+      "p95": 10,
+      "max": 22
+    }
+  }
+}

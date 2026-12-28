@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import unittest
 
-from run import summarize
+from run import PROFILES, summarize
 
 
 class ReportTest(unittest.TestCase):
@@ -19,6 +19,18 @@ class ReportTest(unittest.TestCase):
             self.assertGreaterEqual(row["synchronized_ms"], row["simulation_ms"] + row["encode_submit_ms"])
         self.assertEqual(sum(row["rust_requests"] for row in rows), 642)
         self.assertEqual(sum(row["wasm_growth"] for row in rows), 65536)
+
+    def test_quality_and_mode(self):
+        case = self.data
+        case.update(PROFILES["preview"], quality="preview", mode="spatial")
+        for row in case["samples"]:
+            row["solver_calls"] = 152
+        summarize(case, 60, False, "preview", "spatial")
+        with self.assertRaisesRegex(ValueError, "wrong solver"):
+            summarize(case, 60, False, "preview", "scalar")
+        case["shadow"] *= 2
+        with self.assertRaisesRegex(ValueError, "wrong quality"):
+            summarize(case, 60, False, "preview", "spatial")
 
     def test_backend_and_measurements(self):
         with self.assertRaisesRegex(ValueError, "non-Apple"):
