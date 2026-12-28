@@ -23,6 +23,17 @@ def failure(code, message, **details):
     return ValueError(message)
 
 
+@contextmanager
+def schema_errors():
+    try:
+        yield
+    except (TypeError, KeyError, ValueError):
+        result = _active.get()
+        if result is not None and "code" not in result:
+            note("invalid_schema", "Check the registered inputs, typed streams and invariant rules.")
+        raise
+
+
 def error(err):
     current = _active.get()
     if current is None or "code" in current:
@@ -49,6 +60,13 @@ def recovery(args, result):
         archive = str(args.directory.absolute()) + ".repacked.tar.gz"
         yield [sys.executable, CLI.parents[2] / "scripts/sdk.py", archive, *info["pack_flags"]]
         yield [CLI, "new", args.directory.absolute(), "--template", args.template, "--kit", archive]
+    if code == "replay_diverged" and args.command == "diagnose":
+        yield [CLI, "diagnose", args.baseline.absolute(), args.candidate.absolute(),
+               "--inputs", args.output.absolute() / "inputs.json",
+               *("--select=" + name for name in args.select),
+               *("--tolerance=" + item for item in args.tolerance),
+               *(["--pixels"] if args.pixels else []),
+               "--output", str(args.output.absolute()) + ".repeat"]
     if not project:
         return
     local = ["--project", project]
@@ -57,7 +75,9 @@ def recovery(args, result):
     elif code == "stale_artifact":
         yield [CLI, "build", *local, "--target", info["backend"], "--output",
                str(args.build.absolute()) + ".rebuilt"]
-    elif code == "invariant_failed" and info.get("case"):
+    elif code == "replay_diverged" and args.command == "replay":
+        yield [CLI, "replay", args.trace.absolute(), *local, "--from-tick", str(args.from_tick)]
+    elif code in ("invariant_failed", "replay_diverged") and info.get("case"):
         for operation in ("replay", "recheck"):
             yield [CLI, "audit", *local, "--backend", args.backend, "--" + operation, info["case"],
                    "--output", str(args.output.absolute()) + "." + operation]

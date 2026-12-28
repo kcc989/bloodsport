@@ -11,6 +11,7 @@ import sys
 import tempfile
 
 import adapters
+import diagnostics
 from adapters import canonical
 import parity
 import projects
@@ -63,9 +64,17 @@ def contracts(configs, names):
         if not left or not right:
             raise ValueError(f"missing registration for {name}")
         if canonical(left) != canonical(right):
-            raise ValueError(f"incompatible stream contract for {name}")
+            raise diagnostics.failure("stale_schema", f"incompatible stream contract for {name}")
         selected[name] = left
     return selected
+
+
+def project(tick, selected):
+    values = {name: [] for name in selected}
+    for row in tick["streams"]:
+        if row["stream"] in values:
+            values[row["stream"]].append(row["value"])
+    return values
 
 
 def compare(traces, selected, tolerances=None):
@@ -76,12 +85,9 @@ def compare(traces, selected, tolerances=None):
     for i, pair in enumerate(zip(*(trace["ticks"] for trace in traces), strict=True)):
         if pair[0]["input_hash"] != pair[1]["input_hash"]:
             raise ValueError(f"input hash disagreement at tick {i}")
-        values = [{name: [] for name in selected} for _ in pair]
-        for tick, projected in zip(pair, values):
-            for row in tick["streams"]:
-                if row["stream"] in projected:
-                    projected[row["stream"]].append(row["value"])
-                    seen.add(row["stream"])
+        values = [project(tick, selected) for tick in pair]
+        for result in values:
+            seen.update(name for name, observations in result.items() if observations)
         changes = {}
         for name in selected:
             diff = parity.difference(values[0][name], values[1][name], (tolerances or {}).get(name, 0))
@@ -191,10 +197,10 @@ def run(args, reserved):
         write(out / "report.json", report)
         write(out / "observations.json", rows)
         (out / "timeline.html").write_text(timeline(report, inputs, rows))
-        return publish(args.output, out, report)
+        return publish(args.output, out, report, rows)
 
 
-def publish(destination, out, report):
+def publish(destination, out, report, rows):
     write(out / "manifest.json", dict(format="bloodsport.diagnosis-manifest.1",
           files_sha256={p.name: digest(p) for p in out.iterdir() if p.is_file()}))
     shutil.copytree(out, destination)
@@ -202,5 +208,11 @@ def publish(destination, out, report):
     if "pixels" in report:
         summary.update(pixel_exact=report["pixels"]["exact"],
                        changed_pixels=report["pixels"]["metrics"]["exact_changes"])
+    first = report["first_divergence"]
+    if first:
+        diagnostics.note("replay_diverged", "Selected observations differ between builds.",
+                         tick=first["tick"], streams=list(rows[first["tick"]]["changes"]),
+                         inputs_sha256=report["inputs_sha256"],
+                         report=(destination / "report.json").absolute())
     print(canonical(summary))
     return int(not report["match"])

@@ -1,4 +1,5 @@
 """Bounded public invariant suites. Evidence selects registered inputs by name only."""
+from base64 import b64decode, b64encode
 from itertools import combinations
 from pathlib import Path
 import json
@@ -71,7 +72,8 @@ class App:
         tmp.mkdir()
         self.folder = projects.isolate(source, tmp)
         self.config = projects.registration(self.folder)
-        self.schema, self.key = contract(self.config)
+        with diagnostics.schema_errors():
+            self.schema, self.key = contract(self.config)
         self.spec = self.config["audit"]
         self.rules = self.spec["invariants"]
         self.selected = sorted({rule["stream"] for rule in self.rules.values()})
@@ -149,17 +151,40 @@ def validate_seed(seed):
         raise ValueError("expected unsigned 64-bit seed")
 
 
+def fingerprints(row, selected):
+    """One SHA-256 per invariant stream, sorted by name within each input."""
+    result = []
+    for tick in row["trace"]["ticks"]:
+        values = {item["stream"]: [index, item["value"]] for index, item in enumerate(tick["streams"])}
+        data = b"".join(bytes.fromhex(parity.sha(values[name])) for name in selected)
+        result.append(b64encode(data).decode("ascii"))
+    return result
+
+
+def first_change(saved, row, selected):
+    # Older v1 cases only have a single digest. Never guess a divergent tick.
+    if "frames" not in saved:
+        return {}
+    for tick, (before, after) in enumerate(zip(saved["frames"], fingerprints(row, selected), strict=True)):
+        if before != after:
+            left, right = b64decode(before), b64decode(after)
+            changed = [name for i, name in enumerate(selected)
+                       if left[32*i:32*i+32] != right[32*i:32*i+32]]
+            return dict(tick=tick, streams=changed, source_index=saved["indices"][tick])
+    return {}
+
+
 def load(path, app):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
         raise ValueError("expected a regular bounded failure file")
     envelope = json.loads(path.read_bytes())
     case = envelope["case"]
     keys = {"format", "contract", "seed", "steps", "indices", "inputs", "invariant", "result_sha256"}
-    if (type(case) is not dict or set(case) != keys or set(envelope) != {"case", "sha256"}
+    if (type(case) is not dict or set(case) not in (keys, keys | {"frames"}) or set(envelope) != {"case", "sha256"}
             or parity.sha(case) != envelope["sha256"] or case["format"] != FORMAT):
         raise ValueError("corrupt failure case")
     if case["contract"] != app.key:
-        raise ValueError("stale invariant or schema registration")
+        raise diagnostics.failure("stale_schema", "stale invariant or schema registration")
     seed, steps, indices = case["seed"], case["steps"], case["indices"]
     validate_seed(seed)
     if (type(steps) is not int or not 1 <= steps <= 32 or type(indices) is not list
@@ -170,6 +195,16 @@ def load(path, app):
     full = generate(app.spec, seed, steps)
     if [full[i] for i in indices] != case["inputs"]:
         raise ValueError("inputs differ from seeded selection")
+    if "frames" in case:
+        frames = case["frames"]
+        if type(frames) is not list or len(frames) != len(indices):
+            raise ValueError("invalid failure frame count")
+        for frame in frames:
+            if type(frame) is not str:
+                raise ValueError("invalid failure frame")
+            raw = b64decode(frame, validate=True)
+            if len(raw) != 32 * len(app.selected) or b64encode(raw).decode("ascii") != frame:
+                raise ValueError("invalid failure frame dimensions")
     return case
 
 
@@ -222,6 +257,7 @@ def run(args, tmp):
     out.mkdir()
     report = dict(format=FORMAT, contract=app.key, steps=steps, budget=0 if replay else budget,
                   candidate=app.info, reference=ref.info if ref else None, results=[])
+    first_failure = None
     for seed in seeds:
         folder = out / str(seed)
         folder.mkdir()
@@ -244,8 +280,13 @@ def run(args, tmp):
                 status = "regression"
         if saved:
             exact = parity.sha(row) == saved["result_sha256"] and row["first"] == saved["invariant"]
+            difference = first_change(saved, row, app.selected)
+            if exact and difference:
+                raise ValueError("inconsistent failure frame fingerprints")
             if args.replay and not exact:
-                raise ValueError("recorded public failure did not reproduce")
+                raise diagnostics.failure("replay_diverged", "recorded public failure did not reproduce",
+                                          seed=seed, case=replay.absolute(), invariant=saved["invariant"],
+                                          observed=row["first"], **difference)
             summary.update(exact_failure=exact, previous=saved["invariant"])
         elif status in ("failed", "regression"):
             indices, attempts, minimal = reduce(app, ref, seed, names, row, budget)
@@ -256,11 +297,20 @@ def run(args, tmp):
                 raise ValueError("unstable reduced failure")
             record(folder / "reduced", proof)
             case = dict(format=FORMAT, contract=app.key, seed=seed, steps=steps, indices=indices,
-                        inputs=reduced, invariant=row["first"], result_sha256=parity.sha(proof[0]))
+                        inputs=reduced, invariant=row["first"], result_sha256=parity.sha(proof[0]),
+                        frames=fingerprints(proof[0], app.selected))
             write(folder / "failure.json", dict(case=case, sha256=parity.sha(case)))
             summary.update(attempts=attempts, minimal_in_prefix=minimal, reduced=reduced)
         summary.update(status=status)
         report["results"].append(summary)
+        if first_failure is None and status != "passed":
+            reference = status == "reference_failed"
+            failed = baseline[0] if reference else row
+            case_path = None if reference else replay or args.output / str(seed) / "failure.json"
+            check = failed["failures"][failed["first"]]
+            first_failure = dict(seed=seed, status=status, invariant=failed["first"], tick=check["tick"],
+                                 streams=[check["stream"]], rule=check["rule"],
+                                 case=case_path.absolute() if case_path else None)
     report["invariants"] = {}
     for label in sorted(app.rules):
         counts = dict(failed_seeds=[r["seed"] for r in report["results"] if label in r["failed"]])
@@ -271,15 +321,8 @@ def run(args, tmp):
     write(out / "report.json", report)
     shutil.copytree(out, args.output)
     print(canonical(report))
-    for row in report["results"]:
-        if row["status"] == "passed":
-            continue
-        reference = row["status"] == "reference_failed"
-        failure = row["reference_failed"][0] if reference else row["first"]
-        case = None if reference else replay or args.output / str(row["seed"]) / "failure.json"
-        diagnostics.note("invariant_failed", "Inspect the timeline and verify the repair with --recheck.",
-                         seed=row["seed"], status=row["status"], invariant=failure,
-                         tick=None if reference else row["first_tick"], case=case.absolute() if case else None,
-                         report=(args.output / "report.json").absolute())
-        return 1
-    return 0
+    if first_failure is None:
+        return 0
+    diagnostics.note("invariant_failed", "Inspect the failing invariant in the audit timeline.",
+                     report=(args.output / "report.json").absolute(), **first_failure)
+    return 1

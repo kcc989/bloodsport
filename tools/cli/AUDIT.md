@@ -125,3 +125,54 @@ bounds independently.
 Run `python3 tools/cli/test_audit.py` for the queue exercise, negative cases,
 and a graphics fixture that enlarges a triangle, replays the native extent
 failure in Chromium, and verifies the restored source there.
+
+## Locate a changed public failure
+
+Use the same trusted project and reviewed case when checking another build.
+For the repaired deadline exercise above, repeat in the lab directory with
+fresh output names.
+
+```sh
+"$cli" --diagnostics drift.json audit --project candidate \
+  --replay before/2/failure.json --output replay-after-edit
+# Expect exit 2 on the fixed app. Read the sidecar before continuing.
+cat drift.json
+"$cli" audit --project candidate --recheck before/2/failure.json --output after-edit
+```
+
+The first command asks for the *original failure*. On this repaired app,
+`details.tick` is 1 in the reduced input list and `details.source_index` is 4
+in the original suite. `details.streams` names the changed public fields at
+that input. The second command asks whether the original inputs now pass.
+A different failure is still a failing recheck. Both indices are zero-based
+input positions, independent of display refresh and physics substeps.
+
+The `bloodsport.diagnostics.1` sidecar leaves the normal stdout, stderr and
+exit status intact. Use the numeric exit and code together.
+
+- `invariant_failed` (1) names the first failing seed, rule, stream and input
+  index in the evaluated run. For a candidate, review `recovery` for exact
+  replay and post-edit recheck argv. Reduction can move the failing input.
+- `replay_diverged` (2 for audit) means the recorded public result changed.
+  If observations differ, cases with frame fingerprints locate the first
+  change even if the same invariant still fails. A historical case with only
+  a whole-result digest cannot identify a frame. No tick is invented.
+- `stale_schema` or `invalid_schema` (2 for audit) requires the matching
+  registration or a corrected contract. Record a new case when changing the
+  contract intentionally. Malformed cases fail before sampling.
+
+Only share a reviewed `failure.json`. The app explicitly publishes input names,
+invariant names and the streams referenced by their rules. The bounded v1 case
+now includes an optional `frames` array with one base64 string per reduced
+input. In sorted unique stream-name order, concatenate SHA-256 digests of the
+canonical JSON pairs `[public_stream_position, value]` then encode that block.
+Position counts only selected observations and preserves ordering changes.
+The case contains no raw stream values, commands, source paths or state saves.
+Fingerprints can reveal guesses about low-entropy values. Only register public
+measurements. Keep sidecars and complete diagnosis directories local, since
+they can include paths, full traces, inputs and checkpoints.
+
+Run `python3 tools/cli/test_runtime.py` from the checkout with Linux Blood,
+wasm-ld and Playwright Chromium to build an external pointer app, reproduce a
+size violation at input 2, compare its browser and native builds, verify a
+repair, reject stale contracts and exercise a native queue checkpoint.

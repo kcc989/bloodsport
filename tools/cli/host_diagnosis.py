@@ -12,6 +12,7 @@ from threading import Thread
 import adapters
 from adapters import canonical
 import diagnose
+import diagnostics
 import explorer
 import failure_pixels
 import parity
@@ -25,15 +26,20 @@ DRIVER = Path(__file__).with_name("replay_host.py")
 
 
 def registration(config):
-    spec = config["diagnosis"]
-    abi = config["explorer"]["native"]
-    if (config["protocol"] != portable.PROTOCOL or config["explorer"]["protocol"] != explorer.FORMAT
-            or spec["protocol"] != FORMAT or spec["snapshot"] != config["reload"]["snapshot"]
+    spec = config.get("diagnosis")
+    if (type(spec) is not dict or type(spec.get("streams")) is not dict
+            or type(config.get("explorer")) is not dict or type(config.get("reload")) is not dict):
+        raise diagnostics.failure("invalid_schema", "expected a controlled host stream map")
+    abi = config["explorer"].get("native")
+    if (config["protocol"] != portable.PROTOCOL or config["explorer"].get("protocol") != explorer.FORMAT
+            or spec.get("protocol") != FORMAT or not isinstance(spec.get("snapshot"), str)
+            or spec["snapshot"] != config["reload"].get("snapshot")
             or abi != ("launch.v1" if config["solver"] else "pointer.v1")):
-        raise ValueError("incompatible controlled host registration")
+        raise diagnostics.failure("stale_schema", "incompatible controlled host registration")
     schema = dict(id=FORMAT, streams={k: dict(kind="event", type=v, per_tick=True)
                                      for k, v in spec["streams"].items()})
-    scenarios.validate_schema(schema)
+    with diagnostics.schema_errors():
+        scenarios.validate_schema(schema)
     return dict(trace_schema=schema)
 
 
@@ -194,4 +200,4 @@ def run(args, tmp, folders, configs, commands):
     diagnose.write(out / "report.json", report)
     diagnose.write(out / "observations.json", rows)
     (out / "timeline.html").write_text(diagnose.timeline(report, commands, rows))
-    return diagnose.publish(args.output, out, report)
+    return diagnose.publish(args.output, out, report, rows)

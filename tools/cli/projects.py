@@ -169,7 +169,8 @@ def registration(folder):
     if "trace_schema" in data:
         if data["protocol"] != adapters.FORMAT:
             raise ValueError("trace schema requires an observable project")
-        scenarios.validate_schema(data["trace_schema"])
+        with diagnostics.schema_errors():
+            scenarios.validate_schema(data["trace_schema"])
     if "scenarios" in data and "trace_schema" not in data:
         raise ValueError("scenarios require a trace schema")
     return data
