@@ -237,3 +237,8 @@ priv fn terrain_line(mut r:Routes,i:u64,mut line:[f32]) -> bool needs {nav_web.B
     let empty:Vec<f32>=[]
     nav_web.Browser.follow(r.key,r.paths[i],empty,mut line)==2
 }
+
+priv fn retire_grade(mut r:Routes) -> bool needs {nav_web.Browser} {
+    r.previous=r.key
+    nav_web.Browser.release(r.key)!=0 && (r.paths.len()==0 || inspect(mut r,0,true))
+}

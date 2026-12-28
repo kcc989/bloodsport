@@ -1,5 +1,6 @@
 """Compare live Detour corridors with support and obstruction on Rapier ramps."""
 import ctypes as c
+from contextlib import contextmanager
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import shutil
@@ -13,15 +14,18 @@ grade.argtypes = [c.c_uint32]+span+[c.c_float]*4+[c.c_uint32]+span
 grade.restype = c.c_int
 
 
-def recipe(slope):
+def recipe(slope, after=None, gap=False):
     xyz, indices = [], []
-    for left, right in ((0, 8), (8, 12), (12, 20)):
+    seam = 12 if after is None else 14
+    for left, right in ((0, 8), (8, seam), (seam, 20)):
+        if gap and left == 8:
+            continue
         first = len(xyz)//3
         for x, z in ((left, 0), (left, 8), (right, 8), (right, 0)):
-            xyz.extend([x, slope*x, z])
+            xyz.extend([x, slope*x if after is None or x <= 8 else 8*slope+(x-8)*after, z])
         indices.extend(first+i for i in (0, 1, 2, 0, 2, 3))
-    return (pack("<4s4I3f4I", b"BSN2", 36, 18, 0, 0, .25, .125, 45, 16, 12, 2, 1)
-            + pack("<36f18I6I", *xyz, *indices, *([65536]*6)))
+    return (pack("<4s4I3f4I", b"BSN2", len(xyz), len(indices), 0, 0, .25, .125, 45, 16, 12, 2, 1)
+            + pack(f"<{len(xyz)}f{len(indices)}I{len(indices)//3}I", *xyz, *indices, *([65536]*(len(indices)//3))))
 
 
 def cases():
@@ -93,13 +97,23 @@ def show(case, code, rows):
           "max dv", round(max(abs(r[8]) for r in rows), 4), "nav", min(r[11] for r in rows), flush=True)
 
 
-def main():
+@contextmanager
+def session():
     handler = partial(SimpleHTTPRequestHandler, directory=folder)
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as runner:
         Thread(target=server.serve_forever, daemon=True).start()
         browser = runner.chromium.launch(executable_path=shutil.which("chromium"))
         page = browser.new_page()
         page.goto(f"http://127.0.0.1:{server.server_port}/live.html")
+        try:
+            yield page
+        finally:
+            browser.close()
+            server.shutdown()
+
+
+def main():
+    with session() as page:
         page.evaluate("""async ()=>{
           const {create}=await import("./engine.mjs");
           const {api,adoptRecipe,alloc,close}=await create();
@@ -125,8 +139,6 @@ def main():
                 show(case, code, rows)
         finally:
             page.evaluate("()=>window.finish()")
-            browser.close()
-            server.shutdown()
 
 
 if __name__ == "__main__":
