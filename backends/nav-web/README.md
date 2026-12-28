@@ -113,6 +113,16 @@ core dependency as the host. After Recast init, pass trusted native
 the returned mesh to host.adopt or host.replace. Handle thrown errors
 before replacing the old handle.
 
+The staged tiled generator releases the owning WebIDL grid result,
+build and per-tile configurations and navigation parameters on its
+success and failure cleanup paths. In recast-navigation-js 0.44.0,
+`packages/recast-navigation-wasm/src/Recast.h` allocates the grid result.
+The core JS constructors allocate configs and parameters. Detour copies
+the parameter struct during initialization. Borrowed links and polygons
+belong to their mesh. Never pass them to `Raw.destroy`. The
+[Lockgate profiler](../../examples/lockgate/README.md#worker-heap-snapshots)
+covers repeated success and budget refusal in an isolated worker.
+
 BSN1 describes geometry and settings. The default bakeRecipe is synchronous,
 reprocesses all tiles and uses a different upstream Recast revision.
 Rounding and generator defaults can produce different polygons for other

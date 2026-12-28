@@ -7,9 +7,11 @@ export function showArm(api,data,allocate,buffers) {
   select.style="font:inherit;color:white;background:#17364a;border:1px solid #477082;border-radius:8px;padding:10px";
   select.add(new Option("Original clip","0"));
   select.add(new Option("Clip + 1.4 rad roll","1.4"));
+  select.add(new Option("Turns, reversal and seek","track"));
   $("a").replaceWith(select);
   const count=1782+61*3*1469;
   function sample(roll) {
+    const track=roll==="track";
     try {
       const args=data.flatMap(d=>{
         const ptr=allocate(d.byteLength);
@@ -18,10 +20,10 @@ export function showArm(api,data,allocate,buffers) {
       });
       const out=allocate(count*4);
       function run(n) {
-        if(api.sample_twist(...args,n,roll,out,count)!==486) throw Error("Arm rejected");
+        if((track?api.sample_roll(...args,n,out,count):api.sample_twist(...args,n,Number(roll),out,count))!==486) throw Error("Arm rejected");
       }
       run(1);
-      if(!roll && new URLSearchParams(location.search).has("bench")) {
+      if((track||roll==="0") && new URLSearchParams(location.search).has("bench")) {
         const times=[];
         for(let i=0;i<9;i++) {
           const start=performance.now();
@@ -30,7 +32,7 @@ export function showArm(api,data,allocate,buffers) {
           run(256);
           times.push(((performance.now()-mid)-(mid-start))*1000/(255*61));
         }
-        console.log("Spread and limit median µs",times.sort((a,b)=>a-b)[4]);
+        console.log(track?"Tracking median µs":"Spread and limit median µs",times.sort((a,b)=>a-b)[4]);
       }
       return new Float32Array(api.memory.buffer,out,count).slice();
     } finally {
@@ -44,6 +46,8 @@ export function showArm(api,data,allocate,buffers) {
   const cross=([x,y,z],[a,b,c])=>[y*c-z*b,z*a-x*c,x*b-y*a];
   function draw() {
     const v=window.arm;
+    const track=select.value==="track";
+    $("span").textContent=track?"Reset at 52":"486 vertices";
     $("output").value=tick.value;
     const start=1782+Number(tick.value)*3*1469;
     const points=Array.from({length:3},(_,panel)=>Array.from({length:486},(_,i)=>{
@@ -59,9 +63,9 @@ export function showArm(api,data,allocate,buffers) {
       ctx.fillStyle="#102633";
       ctx.beginPath();ctx.roundRect(left,0,352,380,15);ctx.fill();
       ctx.fillStyle="#edfaff";ctx.font="600 19px system-ui";
-      ctx.fillText(["Retargeted","Shared roll","Limited then shared"][panel],left+20,34);
+      ctx.fillText((track?["Driver","Stateless","Tracked"]:["Retargeted","Shared roll","Limited then shared"])[panel],left+20,34);
       ctx.fillStyle="#9abcca";ctx.font="14px system-ui";
-      ctx.fillText(["Single driver","25% arm  ·  50% wrist  ·  25% hand","Swing ≤ 0.15  ·  Roll ±0.10 rad"][panel],left+20,58);
+      ctx.fillText((track?["Added roll reverses at 18","Shortest arc per sample","One previous phase"]:["Single driver","25% arm  ·  50% wrist  ·  25% hand","Swing ≤ 0.15  ·  Roll ±0.10 rad"])[panel],left+20,58);
       const pts=points[panel];
       const faces=[];
       for(let j=0;j<1782;j+=3) {
@@ -81,10 +85,10 @@ export function showArm(api,data,allocate,buffers) {
         ctx.lineWidth=.7;ctx.fill();ctx.stroke();
       }
       ctx.fillStyle="#d0eaf4";
-      ctx.fillText("Driver roll  "+v[k+1].toFixed(3)+" rad",left+20,355);
+      ctx.fillText((track&&panel===2?"Phase  "+v[k].toFixed(3):"Driver roll  "+v[k+1].toFixed(3))+" rad",left+20,355);
     }
   }
   tick.oninput=draw;
-  select.onchange=()=>{window.arm=sample(Number(select.value));draw();};
+  select.onchange=()=>{window.arm=sample(select.value);draw();};
   select.onchange();
 }

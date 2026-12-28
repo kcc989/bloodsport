@@ -346,6 +346,72 @@ place versus 1.10 ms rebuilding the child on x86-64 Linux and 1.10 ms
 versus 1.50 ms in Chromium. Both use stored geometry. See the mass
 comparison below for timing methodology and commands.
 
+### Optional replacement clearance
+
+Use a plan to inspect the proposed geometry before applying it. The
+following policy ignores sensors and siblings on the same body.
+
+```blood
+let p = world.plan_shape(collider,resource).get()?
+let options = physics.Clearance { filter:physics.Filter { sensors:false } }
+let blockers = world.shape_blockers(p,options).get()?
+// Inspect blockers here. Movement since inspection can change the answer.
+let applied = world.replace_if_clear(p,options).get()?
+```
+
+- `shape_clear(plan, options)` returns `.Some(true)` for no matching
+  overlap, `.Some(false)` for a blocker and `.None` for invalid input.
+  `shape_blockers` returns all matching collider handles sorted by body
+  creation order and then collider token. An empty list means clear.
+- `replace_if_clear` checks again and applies in one solver call.
+  Only `.Some(true)` changes the shape. A blocked plan remains usable.
+  For intentional overlap, call the unconditional `replace_shape` directly.
+- A plan identifies the owner, collider generation, geometry revision
+  and stored replacement. Every successful geometry change invalidates
+  other plans for that collider, even a change back to its prior shape.
+  Removing a collider or releasing its proposed resource also invalidates
+  the plan. Plans hold no resource references. After checkpoint or disk
+  restore, rebind the collider, store the resource again and make a new
+  plan. The new world's handles are distinct.
+- Every check samples the current world pose, including the collider's
+  rotation and offset. Movement leaves plans valid. A queued kinematic
+  target takes effect only when stepped. The query uses the proposed
+  AABB to find candidates, then Parry intersection tests. This tests
+  overlap **at that instant** with no extra margin or sweep. Precision
+  near touching depends on the shapes and floating-point arithmetic.
+- `Clearance {}` includes sensors and uses the default all-groups
+  `Filter`. Supply the query membership and mask explicitly to restrict
+  collision groups. Solver masks and contact hooks do not choose blockers.
+  The replaced collider is always skipped. Set `include_siblings:true`
+  to include other colliders on its body. The optional `filter.exclude`
+  skips an entire body. A stale exclusion invalidates the check.
+- `shape_clear_many(plans, options)` returns independent optional verdicts
+  in input order, including duplicate and stale entries. Four checks
+  share one foreign call. The batch has no reservation semantics. Two
+  independently clear proposals can conflict once the first is applied.
+  Use guarded replacements in caller-selected order to handle that case.
+
+[The replay](../../examples/physics/clearance.blood) moves an obstacle
+from 1 mm outside to 1 mm inside a rotated proposal and repeats from
+a checkpoint. It also checks a corner AABB false positive, sibling
+and sensor policies, stale exclusions and intentional overlap.
+Run `examples/physics/verify.sh --web` followed by
+`CHROMIUM=/usr/bin/chromium python3 examples/physics/browser_test.py`.
+
+[The timing driver](../../examples/physics/clearance.py) measures complete
+consumer calls, including world setup, 32 passes on a stationary crowd,
+verdict checks and cleanup. One third of proposed balls are blocked.
+Each entry is the median of ten calls after two warmups on one Linux host.
+
+| Plans per pass | Native scalar | Native batch | Chromium scalar | Chromium batch |
+| ---: | ---: | ---: | ---: | ---: |
+| 50 | 0.20 ms | 0.21 ms | 0.60 ms | 0.60 ms |
+| 500 | 3.88 ms | 3.84 ms | 6.40 ms | 6.05 ms |
+
+Batching reduces foreign calls from 500 to 125 per large pass. The
+measured times were close and included vector allocation in the batch
+path. Choose according to the consumer's data layout and profile locally.
+
 ## Spatial queries and application-defined geometry
 
 `world.collider_poses(filter)` copies filtered collider transforms and bounds
@@ -363,6 +429,85 @@ box sensor, then implement the exact test in the predicate. The example
 rejects a point inside a box but outside its inscribed octahedron.
 Sensors can generate events. Use a separate query world if those events
 are unwanted. This API does not add custom collision response to Rapier.
+
+## Inspect active contacts
+
+Call `world.contact_graph(physics.GraphQuery {})` after a step to
+enumerate active collider pairs, including pairs that persisted without
+a new event. Read `events()` separately for transient begin/end changes.
+
+```blood
+let query = physics.GraphQuery { incident:.Some(selected),sensors:false,limit:64 }
+let graph = world.contact_graph(query).get()?
+for edge in graph.edges {
+    let points = world.contacts(edge.left,edge.right).get()?
+    // Project the contact points and normals into the application's view.
+}
+```
+
+- The query defaults to all live colliders, sensors included, with a
+  4096-edge limit. An incident collider restricts the traversal to its
+  neighbors in Rapier. A stale or foreign incident handle, closed world
+  or limit over 65536 returns `.None`. Limit zero counts only.
+- The result owns its rows. `frame` follows `World.frame()`. `total` counts
+  matching active pairs before truncation. `truncated` indicates an
+  incomplete list. A bounded heap retains the first pairs in ascending
+  `(PairKey.low, PairKey.high)` order. Its scratch capacity can be reused
+  across calls. Smaller limits bound readback and sorting work. Counting
+  still visits the relevant narrow-phase graph.
+- Each row gives the two collider handles, lower token first. Match
+  `edge.key()` to `transition.key()` even if the event has the opposite
+  orientation. `points` counts solver points across manifolds.
+  `cached_impulse` uses the same N·s scalar as `cached_normal_impulse`.
+  It is a solver cache sample. Avoid inferring force or summing samples
+  as accumulated impulse. Sensor rows report zero points and impulse.
+- Take a snapshot before editing the world. Removed endpoints are
+  skipped immediately. Other changes to geometry, poses or filters
+  can leave the last solved contacts out of date until the next step.
+  Exact restores retain pair keys but change body handles and reset
+  the frame counter. Rebind selected colliders before querying again.
+
+### Contact inspector
+
+Run `examples/physics/verify.sh --web` and
+`CHROMIUM=/usr/bin/chromium python3 examples/physics/browser_test.py`.
+Serve the generated web directory as above and open `network.html`.
+Pick a box to isolate its contacts, toggle sensors or limit readback.
+
+[The Blood fixture](../../examples/physics/network.blood) lets 96 boxes
+settle vertically for 120 steps at 120 Hz. The 12 stacks have increasing
+mass per box and locks on horizontal translation and rotation. The
+inspector projects Rapier wireframes, marks two sensor bands and draws
+one normal from the first solver point per solid pair. Arrow length
+uses the pair's cached impulse with a visual cap. The table lists the
+actual value. Only this fresh fixture uses small slot tokens as display
+numbers. Preserve full 64-bit keys in a general consumer.
+
+[The test](../../examples/physics/network.py) checks the 96 solid and
+24 sensor pairs against the stack layout, compares rows with per-pair
+solver reads, checks sampled points within 3 mm of the projected lower
+faces and compares Linux and Chromium dumps to 1e-5. Repeated reads
+must match exactly within a host.
+
+The native run writes the complete ordered edge dump to
+`backends/physics-rapier/target/network.json`. The browser test also
+selects a collider, hides sensors and checks truncation and reset.
+
+![Contact inspector in Chromium](../../examples/physics/evidence/network.png)
+
+| Median per read | Native Linux | Chromium |
+| --- | ---: | ---: |
+| Enumerate 99 bodies and scan 4,851 pairs | 308 µs | 345 µs |
+| Graph, 120 edges | 8.56 µs | 9.50 µs |
+| Graph, first 16 edges plus total | 2.51 µs | 3.40 µs |
+| Incident on box 14, three edges | 0.46 µs | 0.35 µs |
+
+These measurements include the host call and Blood readback on a
+settled world. They exclude stepping, detailed point reads, wireframes
+and drawing. The baseline counts body pairs using `World.pair`. It gives
+the same count here because each body has one collider. Each timing is
+the median of ten batches after two warmups, using 20, 200, 500 and
+2000 reads per batch respectively to reduce timer quantization.
 
 ## Interactions and result ordering
 

@@ -2,15 +2,15 @@
 set -euo pipefail
 mode=${1:-check}
 case "$mode" in
-    native|restart|window|pinned) directory=$(cd -- "${2:?Supply a trusted cooked directory}" && pwd -P) ;;
+    native|restart|window|pinned|resume) directory=$(cd -- "${2:?Supply a trusted cooked directory}" && pwd -P) ;;
     web|check|render-check|installed-check) ;;
-    *) echo "Usage: $0 [check|installed-check|render-check|web|window DIR [SHA256]|native DIR|restart DIR|pinned DIR SHA256]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [check|installed-check|render-check|web|window DIR [SHA256]|native DIR|restart DIR|pinned DIR SHA256|resume DIR SHA256]" >&2; exit 2 ;;
 esac
 if [[ $mode == window || $mode == render-check ]]; then
     export WGPU_HOME=$(realpath "${WGPU_HOME:?Set WGPU_HOME to an extracted wgpu-native 29 release}")
     export LD_LIBRARY_PATH="$WGPU_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
-if [[ ( $mode == pinned || ( $mode == window && $# -ge 3 ) ) && ! ${3:-} =~ ^[0-9a-f]{64}$ ]]; then
+if [[ ( $mode == pinned || $mode == resume || ( $mode == window && $# -ge 3 ) ) && ! ${3:-} =~ ^[0-9a-f]{64}$ ]]; then
     echo "Expected 64 lowercase hex digits for manifest SHA-256" >&2
     exit 2
 fi
@@ -49,7 +49,7 @@ fi
 if [[ $mode != web ]]; then
     "$BLOOD" build stream_native.main -o reader
     if [[ $mode != *check ]]; then
-        if [[ $mode == pinned ]]; then mode=$3; fi
+        if [[ $mode == pinned ]]; then mode=$3; elif [[ $mode == resume ]]; then mode="resume:$3"; fi
         (cd "$directory"; printf '%s' "$mode" | "$work/reader")
         exit
     fi

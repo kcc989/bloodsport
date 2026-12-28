@@ -84,9 +84,38 @@ pub fn limit_joint(rest:bloodshot.RigidQuat, current:bloodshot.RigidQuat,
 @budget(max_heap_allocs: 0)
 pub fn spread_twist(asset:bloodshot.SkinAsset, chain:[TwistShare], axis:bloodshot.V3,
     mut pose:[LocalPose]) -> SwingTwist fails { SkinError } {
+    share_roll(asset,chain,axis,.None,mut pose)?.parts
+}
+
+/// Keep one previous result per chain. Radians include complete turns.
+@derive(Copy)
+pub struct TwistPhase {
+    pub radians:f64
+    pub singular:bool = false
+}
+
+@derive(Copy)
+priv struct RollResult { parts:SwingTwist, phase:TwistPhase }
+
+/// Pass .None on a fresh clip or discontinuous seek, or seed with an
+/// explicit authored phase. Valid samples must advance less than pi.
+/// At a singularity hold the previous roll and absorb motion into swing.
+@budget(max_heap_allocs: 0)
+pub fn spread_tracked(asset:bloodshot.SkinAsset, chain:[TwistShare], axis:bloodshot.V3,
+    previous:Option<TwistPhase>, mut pose:[LocalPose]) -> TwistPhase fails { SkinError } {
+    share_roll(asset,chain,axis,previous,mut pose)?.phase
+}
+
+priv fn reduced_turn(angle:f64) -> f32 {
+    let tau = 6.283185307179586f64
+    (angle-tau*std.f64.floor(angle/tau+0.5)).to_f32()
+}
+
+priv fn share_roll(asset:bloodshot.SkinAsset, chain:[TwistShare], axis:bloodshot.V3,
+    previous:Option<TwistPhase>, mut pose:[LocalPose]) -> RollResult fails { SkinError } {
     if chain.len==0 || chain.len>asset.nodes.len() { fail SkinError.Hierarchy }
     if pose.len<asset.nodes.len() { fail SkinError.Output }
-    let sum = 0.0f32
+    let sum = 0.0f64
     for i in 0..chain.len {
         let id = chain[i].node
         if id>=asset.nodes.len() || asset.nodes[id].matrix { fail SkinError.Hierarchy }
@@ -98,22 +127,36 @@ pub fn spread_twist(asset:bloodshot.SkinAsset, chain:[TwistShare], axis:bloodsho
         if !unit_rotation(pose[id].rotation) || !finite(s) || s.x<=0.0 ||
             (s.y-s.x).abs()>s.x*0.0001 || (s.z-s.x).abs()>s.x*0.0001 { fail SkinError.Geometry }
         if !(chain[i].weight>=0.0 && chain[i].weight<=1.0) { fail SkinError.Influence }
-        sum += chain[i].weight
+        sum += chain[i].weight.to_f64()
     }
     if (sum-1.0).abs()>0.00001 { fail SkinError.Influence }
     let first = chain[0].node
     let rest = asset.nodes[first].rotation
     let parts = swing_twist(rest,pose[first].rotation,axis)?
-    if parts.twist==0.0 { return parts }
+    let angle = parts.twist.to_f64()
+    let swing = parts.swing
+    if previous is .Some(prior) {
+        if !(prior.radians.abs()<=1.0e7) { fail SkinError.Influence }
+        let tau = 6.283185307179586f64
+        if parts.singular {
+            angle = prior.radians
+            swing = swing.mul(turn_about(axis.unit(),reduced_turn(angle)).conjugate())
+        } else {
+            angle += tau*std.f64.floor((prior.radians-angle)/tau+0.5)
+        }
+    }
+    if angle.abs()>1.0e7 { fail SkinError.Influence }
+    let result = RollResult { parts,phase:TwistPhase { radians:angle,singular:parts.singular } }
+    if angle==0.0 { return result }
     let u = axis.unit()
     for i in 0..chain.len {
         let node = chain[i].node
         let base = pose[node].rotation
-        if i==0 { base = rest.mul(parts.swing) }
+        if i==0 { base = rest.mul(swing) }
         else { u = base.normalized().conjugate().to_transform(pose[node].translation).vector(u).unit() }
-        pose[node].rotation = base.mul(turn_about(u,parts.twist*(chain[i].weight/sum))).normalized()
+        pose[node].rotation = base.mul(turn_about(u,reduced_turn(angle*(chain[i].weight.to_f64()/sum)))).normalized()
     }
-    parts
+    result
 }
 
 test "swing cone and signed twist limits handle rest, antipodes and singular half turns" {
@@ -173,4 +216,42 @@ test "weighted twist through bent three-node chain preserves tip rotation" {
     let scaled = try { let _ = spread_twist(rig,chain,x,mut pose)?; false }
         catch { SkinError.Geometry=>true,_=>false }
     assert scaled
+}
+
+test "tracked twist follows multiple turns, reversals, holds and explicit seeks" {
+    let x = bloodshot.v3(1.0,0.0,0.0)
+    let rig = bloodshot.SkinAsset { mesh:bloodshot.Mesh3D {},order:[0,1],tangents:[],influences:[],tracks:[]
+        joints:[bloodshot.SkinJoint { node:1 }],nodes:[
+            bloodshot.SkinNode { local:bloodshot.Transform3D {} },
+            bloodshot.SkinNode { local:bloodshot.Transform3D.at(x),parent:.Some(0) }] }
+    let pose = [LocalPose { translation:x };2]
+    let chain = [TwistShare { node:0,weight:0.5 },TwistShare { node:1,weight:0.5 }]
+    let prior:Option<TwistPhase> = .None
+    for i in 0u64..81u64 {
+        let angle = if i<=20 { i.to_f32() } else if i<=60 { 40.0-i.to_f32() } else { i.to_f32()-80.0 }
+        pose[0].rotation = turn_about(x,angle)
+        pose[1].rotation = bloodshot.RigidQuat {}
+        let phase = spread_tracked(rig,chain,x,prior,mut pose)?
+        assert (phase.radians-angle.to_f64()).abs()<0.00001
+        let error = turn_about(x,angle*0.5).conjugate().mul(pose[0].rotation)
+        assert error.x.abs()<0.00001
+        prior = .Some(phase)
+    }
+    let half = bloodshot.RigidQuat { y:1.0,w:0.0 }
+    pose[0].rotation = half
+    pose[1].rotation = bloodshot.RigidQuat {}
+    let held = spread_tracked(rig,chain,x,.Some(TwistPhase { radians:8.5 }),mut pose)?
+    assert held.singular && held.radians==8.5
+    assert pose[0].rotation.mul(pose[1].rotation).y.abs()>0.99999
+    pose[0].rotation = turn_about(x,8.6)
+    pose[1].rotation = bloodshot.RigidQuat {}
+    let resumed = spread_tracked(rig,chain,x,.Some(held),mut pose)?
+    assert !resumed.singular && (resumed.radians-8.6).abs()<0.00001
+    pose[0].rotation = turn_about(x,0.5)
+    pose[1].rotation = bloodshot.RigidQuat {}
+    let reset = spread_tracked(rig,chain,x,.None,mut pose)?
+    assert (reset.radians-0.5).abs()<0.00001
+    let bad = try { let _ = spread_tracked(rig,chain,x,.Some(TwistPhase { radians:1.0e20 }),mut pose)?; false }
+        catch { SkinError.Influence=>true,_=>false }
+    assert bad
 }

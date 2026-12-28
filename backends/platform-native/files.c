@@ -1,7 +1,8 @@
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif
-#if defined(__APPLE__) && defined(BS_EXPERIMENTAL_APPLE_REPLACE)
+// POSIX-only Darwin headers hide O_NOFOLLOW and silently disable rooted reads.
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
 #define _DARWIN_C_SOURCE
 #endif
 #define _POSIX_C_SOURCE 200809L
@@ -59,11 +60,8 @@ static int check_read_version(int fd, const struct stat *before) {
     struct stat after;
     if (fstat(fd, &after)) return -1;
     if (after.st_size != before->st_size) return -12;
-#if defined(__APPLE__) && defined(_DARWIN_C_SOURCE)
+#if defined(__APPLE__)
     struct timespec a = before->st_mtimespec, b = after.st_mtimespec;
-#elif defined(__APPLE__)
-    struct timespec a = {before->st_mtime, before->st_mtimensec};
-    struct timespec b = {after.st_mtime, after.st_mtimensec};
 #else
     struct timespec a = before->st_mtim, b = after.st_mtim;
 #endif
@@ -143,7 +141,7 @@ typedef struct {
     int dir;
     uint8_t name[4096], data[65536];
     size_t len, offset;
-    uint64_t limit;
+    uint64_t limit, start;
     pthread_t thread;
     pthread_mutex_t lock;
     pthread_cond_t drained;
@@ -164,6 +162,10 @@ static int produce(Stream *s, int fd) {
     if (!S_ISREG(info.st_mode)) return -4;
     uint64_t remaining = (uint64_t)info.st_size;
     if (remaining > s->limit) return TOO_LARGE;
+    if (s->start > remaining) return -14;
+    // Full file size fits off_t. Never cast an unchecked caller offset.
+    if (s->start && lseek(fd, (off_t)s->start, SEEK_SET) != (off_t)s->start) return -1;
+    remaining -= s->start;
     while (remaining) {
         size_t want = remaining > sizeof s->data ? sizeof s->data : (size_t)remaining;
         ssize_t n = read(fd, s->data, want);
@@ -199,6 +201,10 @@ static void *worker(void *arg) {
 }
 
 int64_t bs_files_begin(uint32_t id, const uint8_t *name, size_t len, uint64_t limit) {
+    return bs_files_begin_at(id, name, len, limit, 0);
+}
+
+int64_t bs_files_begin_at(uint32_t id, const uint8_t *name, size_t len, uint64_t limit, uint64_t start) {
     Root *root = lookup_root(id);
     if (!id || !root) return -5;
     if (validate_key(name, len)) return -2;
@@ -209,6 +215,7 @@ int64_t bs_files_begin(uint32_t id, const uint8_t *name, size_t len, uint64_t li
     memcpy(s->name, name, len);
     s->len = len;
     s->limit = limit;
+    s->start = start;
     s->status = PENDING;
     if (pthread_mutex_init(&s->lock, NULL)) goto close_dir;
     if (pthread_cond_init(&s->drained, NULL)) goto destroy_lock;
@@ -283,6 +290,11 @@ int64_t bs_files_poll(uint32_t token, uint8_t *out, size_t capacity) {
 }
 int32_t bs_files_cancel(uint32_t token) { (void)token; return -6; }
 int32_t bs_files_release(uint32_t token) { (void)token; return -6; }
+
+int64_t bs_files_begin_at(uint32_t id, const uint8_t *name, size_t len, uint64_t limit, uint64_t start) {
+    if (!start) return bs_files_begin(id, name, len, limit);
+    return -6;
+}
 #endif
 
 #if (defined(__linux__) || (defined(__APPLE__) && defined(BS_EXPERIMENTAL_APPLE_REPLACE))) && BS_PROJ_NOFOLLOW

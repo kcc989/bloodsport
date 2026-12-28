@@ -16,12 +16,14 @@ async function inputs(){
 export async function createProducer(){
   const source=await inputs();
   const engine=await create();
-  let shared={source,engine,budget:engine.alloc(2),stats:engine.alloc(42)};
+  let shared={source,engine,scratch:engine.alloc(18),budget:engine.alloc(2),stats:engine.alloc(42)};
   let busy=false,closed=false;
   return {
     async play(batch){
       if(busy || closed || !batch?.isolated || batch.options || batch.stride)
         throw Error("Invalid isolated playback");
+      if(batch.stallMs!==undefined && (!Number.isInteger(batch.stallMs)||batch.stallMs<0||batch.stallMs>200))
+        throw RangeError("Invalid producer stress interval");
       busy=true;
       try{return await play(false,batch,shared)}
       finally{busy=false}
@@ -152,6 +154,7 @@ async function play(guarded,batch,shared){
       }
       return true;
     };
+    const stalls=[];
     const started=performance.now();
     while(i<150){
       check(await stream.waitForRoom(state()[0],960,3000));
@@ -160,8 +163,23 @@ async function play(guarded,batch,shared){
       check(room>=0);
       if(!room)continue;
       const busy=batch?i===16:i===16+jobs.length*30;
-      const extra=busy && guarded?api.lockgate_cover(pending+960):0;
+      const stall=shared && batch.stallMs && i>0 && i<=120 && i%24===0;
+      const extra=(busy && guarded || stall && batch.advance)?api.lockgate_cover(pending+960):0;
       check(extra>=0 && submit(1+extra));
+      if(stall){
+        // Exercise the producer with real main-thread solver and render
+        // work. The isolated job owns a different mesh and result buffer.
+        const start=performance.now(),clock=context.currentTime;
+        const queued=stream.stats().pending;
+        let steps=0;
+        do{
+          check(api.lockgate_junction(key,8,8,4,.45,shared.scratch,18));
+          paint(trace,i,2+i*.02,1);
+          ++steps;
+        }while(performance.now()-start<batch.stallMs);
+        stalls.push({block:i,queued,steps,ms:performance.now()-start,
+          rendered:Math.round((context.currentTime-clock)*48000)});
+      }
       if(busy && worker){
         pendingJob=worker.start();
         paint(trace,17,2.34,1);
@@ -209,6 +227,11 @@ async function play(guarded,batch,shared){
       !s.pending && h.gaps===h.resumed && peak<=7680);
     const detail=batch?{checks,longest,summary:[...result()],totalMs:performance.now()-started}:{};
     if(worker)Object.assign(detail,profile);
+    if(stalls.length){
+      check(stalls.length===5 && observed.gapFrames.reduce((a,b)=>a+b,0)===s.underruns);
+      for(const stall of stalls)stall.silence=observed.gapFrames[stall.block];
+      detail.stalls=stalls;
+    }
     if(options){
       const ticks=traceView();
       check(ticks[0]===result()[2] && witnessed.length===checks &&

@@ -9,3 +9,11 @@ pub fn verify(source:[u8], manifest:[u8], bytes:[u8], mut out:[u32]) -> u32 {
     out[1] = info.height
     1
 }
+
+@export("mip_upload")
+pub fn upload(bytes:[u8],mut out:[u8]) -> u32 {
+    let v = try { assets.load_texture(bytes)? } catch { bloodshot.Error { .. }=>return 0 }
+    let layout = try { assets.rgba_mips(v.width,v.height,bytes[v.offset..v.offset+v.length],true,mut out)? }
+        catch { bloodshot.Error { .. }=>return 0 }
+    layout.levels
+}

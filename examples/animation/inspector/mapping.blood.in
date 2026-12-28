@@ -182,7 +182,7 @@ pub fn sample_chains(json:[u8],a:[u8],b:[u8],repeats:u32,strength:f32,mut out:[f
 
 // Deform the actual indexed Knight left arm. The output starts with
 // triangle indices followed by 61 samples of three comparison panels.
-priv fn twist_mesh(doc:Correspondence,a:[u8],b:[u8],repeats:u32,roll:f32,mut out:[f32]) -> u32
+priv fn twist_mesh(doc:Correspondence,a:[u8],b:[u8],repeats:u32,roll:f32,track:bool,mut out:[f32]) -> u32
     fails { bloodshot.Error,animation.SkinError } {
     let pairs = doc.pairs.view_of()
     let q = doc.orientation.view_of()
@@ -214,24 +214,41 @@ priv fn twist_mesh(doc:Correspondence,a:[u8],b:[u8],repeats:u32,roll:f32,mut out
     animation.sample_locals(target,0.0,mut rest)?
     animation.bind_bones(source,target,pairs,orientation,doc.units,mut links)?
     for i in 0..1782 { out[i] = target.mesh.indices[i].to_f32() }
-    let add = bloodshot.RigidQuat { y:std.f32.sin(roll*0.5),w:std.f32.cos(roll*0.5) }
+    let prior:Option<animation.TwistPhase> = .None
     for tick in 0u64..61u64 {
         animation.sample_locals(source,source.duration*(tick.to_f32()/60.0),mut sample)?
         animation.retarget(src,sample,rest,links,mut pose)?
+        let angle = roll
+        if track {
+            let t = tick.to_f32()
+            angle = if tick<=18 { 0.8*t } else if tick<52 { 0.8*(36.0-t) } else { 0.35*(t-52.0) }
+            if tick==52 { prior = .None }
+        }
+        let add = bloodshot.RigidQuat { y:std.f32.sin(angle*0.5),w:std.f32.cos(angle*0.5) }
         pose[8].rotation = pose[8].rotation.mul(add)
         let arm = pose[8].rotation
         let wrist = pose[7].rotation
         let hand = pose[6].rotation
         for panel in 0u64..3u64 {
             if panel==1 {
-                for _ in 0..repeats.to_u64() {
+                let count = if track { 1u64 } else { repeats.to_u64() }
+                for _ in 0..count {
                     pose[8].rotation = arm
                     pose[7].rotation = wrist
                     pose[6].rotation = hand
                     let _ = animation.spread_twist(target,shares,axis,mut pose)?
                 }
             }
-            if panel==2 {
+            let phase = animation.TwistPhase { radians:0.0 }
+            if panel==2 && track {
+                for _ in 0..repeats.to_u64() {
+                    pose[8].rotation = arm
+                    pose[7].rotation = wrist
+                    pose[6].rotation = hand
+                    phase = animation.spread_tracked(target,shares,axis,prior,mut pose)?
+                }
+                prior = .Some(phase)
+            } else if panel==2 {
                 for _ in 0..repeats.to_u64() {
                     pose[8].rotation = animation.limit_joint(rest[8].rotation,arm,limit)?
                 }
@@ -245,7 +262,7 @@ priv fn twist_mesh(doc:Correspondence,a:[u8],b:[u8],repeats:u32,roll:f32,mut out
             let k = 1782+(tick*3+panel)*(486*3+11)
             let tip = world[6]
             let state = animation.swing_twist(rest[8].rotation,pose[8].rotation,axis)?
-            out[k] = state.angle
+            out[k] = if track && panel==2 { phase.radians.to_f32() } else { state.angle }
             out[k+1] = state.twist
             out[k+2] = tip.origin.x
             out[k+3] = tip.origin.y
@@ -271,5 +288,12 @@ priv fn twist_mesh(doc:Correspondence,a:[u8],b:[u8],repeats:u32,roll:f32,mut out
 pub fn sample_twist(json:[u8],a:[u8],b:[u8],repeats:u32,roll:f32,mut out:[f32]) -> u32 {
     if json.len==0 || json.len>4096 { return 0 }
     let doc = try { std.json.decode_bytes<Correspondence>(json)? } catch { _=>return 0 }
-    try { twist_mesh(doc,a,b,repeats,roll,mut out)? } catch { _=>0u32 }
+    try { twist_mesh(doc,a,b,repeats,roll,false,mut out)? } catch { _=>0u32 }
+}
+
+@export("sample_roll")
+pub fn sample_roll(json:[u8],a:[u8],b:[u8],repeats:u32,mut out:[f32]) -> u32 {
+    if json.len==0 || json.len>4096 { return 0 }
+    let doc = try { std.json.decode_bytes<Correspondence>(json)? } catch { _=>return 0 }
+    try { twist_mesh(doc,a,b,repeats,0.0,true,mut out)? } catch { _=>0u32 }
 }

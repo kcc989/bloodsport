@@ -30,6 +30,16 @@ def restore(scene, ids):
 
 def sample(request, emit=None):
     scene = c.CDLL(request["library"])
+    markers = request.get("markers", 0)
+    if markers:
+        if not 2 <= markers <= 16:
+            raise ValueError("invalid marker count")
+        # Missing reader yields an empty stream, rejected by the paired audit.
+        read = getattr(scene, "bs_profile_read", None)
+        if read is None:
+            markers = 0
+    if markers:
+        read.argtypes, read.restype = [U32], c.c_uint64
     launch = request["abi"] == "launch.v1"
     ids, record = Ids(), Triangle()
     if launch:
@@ -103,6 +113,8 @@ def sample(request, emit=None):
                     ids = restore(scene, ids)
                 generation += 1
             if request.get("profile"):
+                if markers:
+                    read(17)
                 dispatched = perf_counter_ns()
             if launch:
                 jump = int(cmd.get("click", False))
@@ -146,7 +158,9 @@ def sample(request, emit=None):
             observation = {k: exact_number(v) for k, v in row.items()}
             if emit:
                 if request.get("profile"):
-                    emit([observation, dispatched - start, perf_counter_ns() - dispatched])
+                    elapsed = perf_counter_ns() - dispatched
+                    marks = [read(k) for k in range(markers)] if markers and read(16) == markers else []
+                    emit([observation, dispatched - start, elapsed, marks])
                 else:
                     emit(observation)
             else:

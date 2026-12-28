@@ -87,6 +87,29 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
           return fresh.status === 131072 && fresh.bytes.every(b => b === 66);
         }""")
         print("Chromium rejected the stale File and read the fresh selection")
+        assert page.evaluate("""async () => {
+          const {startSelectedAt} = await import("./host.js");
+          const file = document.querySelector("input").files[0];
+          const size = file.size;
+          for (const [limit,start,expected] of [[size,size,0],[size,size+1,-14],
+              [size,-1,-14],[size,1.5,-14],[size,2**53,-14],[size-1,size,-9]]) {
+            const stream = startSelectedAt(file,limit,start);
+            if ((await stream.next()).status !== expected) return false;
+            stream.close();
+          }
+          const stream = startSelectedAt(file,size,size-7);
+          const tail = await stream.next();
+          if (tail.status !== 7 || !tail.bytes.every(b=>b===66) ||
+              (await stream.next()).status !== 0) return false;
+          stream.close();
+          const cancelled = startSelectedAt(file,size,3);
+          const pending = cancelled.next();
+          cancelled.cancel();
+          const status = (await pending).status;
+          cancelled.close();
+          return status === -8 && (await cancelled.next()).status === -5;
+        }""")
+        print("Browser offset, whole-file budget, EOF and cancellation passed")
     finally:
         browser.close()
         server.shutdown()

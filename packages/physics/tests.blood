@@ -1662,3 +1662,93 @@ test "geometry swaps keep offsets, primary slot, mass policy and owner across sa
         assert w.close() && copy.close() && !w.replace_shape(z,terrain)
     }
 }
+
+test "shape plans pin a collider generation, a resource and a shape revision" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let b = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.5 } }).get()?
+        let c = w.collider_at(b,0).get()?
+        let small = w.store_shape(.Ball { radius:0.2 }).get()?
+        let large = w.store_shape(.Ball { radius:2.0 }).get()?
+        let terrain = w.store_shape(.Heightfield { rows:2,columns:2,heights:[0.0,0.0,0.0,0.0],scale:Vector { x:1.0,y:1.0,z:1.0 } }).get()?
+        assert w.plan_shape(c,terrain) is .None
+        let first = w.plan_shape(c,small).get()?
+        let child = Attachment { shape:.Ball { radius:0.25 },offset:Vector { x:1.0 } }
+        let a = w.add_collider(b,child.clone()).get()?
+        let stale = w.plan_shape(a,large).get()?
+        assert w.remove_collider(a) && w.add_collider(b,child).get()?!=a
+        assert w.shape_blockers(stale,Clearance {}) is .None
+        assert w.replace_shape(c,large) && w.replace_shape(c,small)
+        assert w.replace_if_clear(first,Clearance {}) is .None
+        let p = w.plan_shape(c,large).get()?
+        let options = Clearance { include_siblings:true }
+        assert w.shape_clear(p,options)==.Some(false) && w.shape_clear(p,Clearance {})==.Some(true)
+        let rows = w.shape_clear_many([p,first,stale,p,p],options)
+        assert rows.len()==5 && rows[0]==.Some(false) && rows[1] is .None && rows[2] is .None
+        assert rows[3]==rows[0] && rows[4]==rows[0] && w.shape_clear_many([],options).len()==0
+        let other = World.create(Vector {}).get()?
+        assert other.shape_clear(p,options) is .None && other.close()
+        assert w.release_shape(large) && w.shape_clear(p,options) is .None && w.plan_shape(c,large) is .None
+        assert w.remove(b) && w.close() && w.shape_clear(first,options) is .None
+    }
+}
+
+test "independent clear plans may conflict when committed in caller order" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let a = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.1 } }).get()?
+        let b = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.1 },position:Vector { x:1.0 } }).get()?
+        let big = w.store_shape(.Ball { radius:0.6 }).get()?
+        let left = w.plan_shape(w.collider_at(a,0).get()?,big).get()?
+        let right = w.plan_shape(w.collider_at(b,0).get()?,big).get()?
+        let options = Clearance {}
+        let batch = w.shape_clear_many([left,right],options)
+        assert batch[0]==.Some(true) && batch[1]==.Some(true)
+        assert w.replace_if_clear(right,options)==.Some(true)
+        assert w.replace_if_clear(left,options)==.Some(false)
+        assert w.shape_blockers(left,options).get()?[0].owner()==b
+        assert w.remove(b) && w.replace_if_clear(left,options)==.Some(true)
+        assert w.frame()==0 && w.close()
+    }
+}
+
+test "bounded contact graph is a sorted live snapshot even without new events" {
+    provide { Solver } {
+        let w = World.create(Vector {}).get()?
+        let a = w.add(Description { motion:.Dynamic,shape:.Ball { radius:0.5 } }).get()?
+        let ca = w.collider_at(a,0).get()?
+        let b = w.add(Description { motion:.Fixed,shape:.Ball { radius:0.49 },position:Vector { x:0.98 } }).get()?
+        let cb = w.collider_at(b,0).get()?
+        let sensor = w.add(Description { motion:.Fixed,sensor:true,shape:.Ball { radius:1.0 } }).get()?
+        let cs = w.collider_at(sensor,0).get()?
+        assert w.contact_graph(GraphQuery {}).get()?.total==0 && w.contact_graph(GraphQuery { limit:65537 }) is .None
+        assert w.step(0.001,1) && w.events().len()==2
+        let all = w.contact_graph(GraphQuery {}).get()?
+        assert all.total==2 && all.frame==1 && !all.truncated && all.edges.len()==2
+        let solid = all.edges[0]
+        assert solid.left==ca && solid.right==cb && !solid.sensor
+        assert solid.points.to_u64()==w.contacts(ca,cb).get()?.len() && solid.points>0
+        assert solid.cached_impulse==w.cached_normal_impulse(ca,cb).get()?
+        assert all.edges[1].right==cs && all.edges[1].sensor && all.edges[1].points==0
+        let small = w.contact_graph(GraphQuery { limit:1 }).get()?
+        assert small.truncated && small.total==2 && small.edges[0].key()==solid.key()
+        let none = w.contact_graph(GraphQuery { limit:0 }).get()?
+        assert none.total==2 && none.truncated && none.edges.len()==0
+        assert w.contact_graph(GraphQuery { sensors:false }).get()?.total==1
+        let focus = GraphQuery { incident:.Some(cs) }
+        assert w.contact_graph(focus).get()?.edges[0].key()==all.edges[1].key()
+        assert w.step(0.001,1) && w.events().len()==0 && w.contact_graph(focus).get()?.total==1
+        let save = w.checkpoint().get()?
+        let copy = save.restore().get()?
+        assert copy.contact_graph(focus) is .None
+        let fresh = copy.contact_graph(GraphQuery {}).get()?
+        assert fresh.frame==0 && fresh.edges[1].key()==all.edges[1].key() && fresh.edges[1].right!=cs
+        assert w.remove(sensor) && w.contact_graph(focus) is .None
+        assert w.contact_graph(GraphQuery {}).get()?.total==1
+        let next = w.add(Description { motion:.Fixed,sensor:true,shape:.Ball { radius:1.0 } }).get()?
+        assert w.contact_graph(focus) is .None && w.step(0.001,1)
+        let live = w.contact_graph(GraphQuery { incident:.Some(w.collider_at(next,0).get()?) }).get()?
+        assert live.total==1 && live.edges[0].key()!=all.edges[1].key()
+        assert save.release() && copy.close() && w.close() && w.contact_graph(GraphQuery {}) is .None
+    }
+}

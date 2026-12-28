@@ -41,6 +41,8 @@ def environment(app):
     tools = ["blood", os.getenv("BLOOD_CC", "clang")]
     if app.backend == "web":
         tools.extend(["wasm-ld", os.getenv("CHROMIUM", "/usr/bin/chromium")])
+    elif app.spec.get("subphases"):
+        tools.append("ar")
     solver_tools = None
     if app.config.get("solver"):
         tools.extend(["cargo", "rustc"])
@@ -109,13 +111,31 @@ def classify(results, samples, threshold, first):
     return "matched", 0
 
 
-def phase_report(labels, names, trials, margin_ms, backend, timeout):
+def split_marks(sample, count, backend):
+    """Ordered [start,end) pairs on one thread. Never add child time to parent time."""
+    marks = sample.pop("marks", [])
+    # The web clock can round to 100 us. Never subtract timestamps across clocks.
+    slack = 100000 if backend == "web" else 0
+    if (type(marks) is not list or len(marks) != count or not marks or marks[0] != 0
+            or any(type(v) is not int or v < 0 for v in marks) or marks != sorted(marks)
+            or marks[-1] > sample["step_roundtrip_ns"] + slack):
+        raise diagnostics.failure("invalid_phase_stream", "expected ordered marker pairs inside each step",
+                                  tick=sample["index"], expected=count)
+    for j in range(0, count, 2):
+        sample[f"span{j//2}"] = marks[j+1] - marks[j]
+
+
+def phase_report(labels, names, trials, margin_ms, backend, timeout, spans=()):
     """One cell per registered boundary and action. Keep the paired order for review."""
     cells = []
     margin = margin_ms * 1000000
     count = len(trials[0])
-    for key, label in sorted(labels.items()):
-        field = "input_ns" if key == "input" else "step_roundtrip_ns"
+    boundaries = [(key, label, "input_ns" if key == "input" else "step_roundtrip_ns", {})
+                  for key, label in sorted(labels.items())]
+    for j, span in enumerate(spans):
+        boundaries.append(("subphase", span["label"], f"span{j}",
+                           dict(parent=labels["step"], kind=span["kind"], order=j)))
+    for key, label, field, metadata in boundaries:
         for i, name in enumerate(names):
             if any(len(pair) != count or any(len(rows) != len(names) or rows[i]["index"] != i
                                             for rows in pair) for pair in trials):
@@ -132,12 +152,17 @@ def phase_report(labels, names, trials, margin_ms, backend, timeout):
                 verdict = "inconclusive"
             else:
                 verdict = "within_margin"
-            cells.append(dict(phase=label, boundary=key, tick=i, action=name, status=verdict,
+            cells.append(dict(**metadata, phase=label, boundary=key, tick=i, action=name, status=verdict,
                               reference_ns=a, candidate_ns=b, paired_median_delta_ns=median(deltas)))
     statuses = {cell["status"] for cell in cells}
     summary = ("separated" if statuses & {"slower", "faster"} else
                "inconclusive" if "inconclusive" in statuses else "within_margin")
-    return dict(status=summary, timer="host monotonic elapsed ns", gpu_timer=False, warmup_pairs=1,
+    attributes = {}
+    if spans:
+        attributes.update(attribution="ordered non-overlapping siblings within inclusive step",
+                          subphase_clock="performance.now" if backend == "web" else "CLOCK_MONOTONIC",
+                          includes_waits=True)
+    return dict(**attributes, status=summary, timer="host monotonic elapsed ns", gpu_timer=False, warmup_pairs=1,
                 measured_pairs=count, margin_ms=margin_ms, samples=cells,
                 scope="Playwright input and step round trip" if backend == "web"
                       else "native command dispatch and ABI step through observation")
@@ -194,11 +219,12 @@ def run(args, tmp, seeds):
     results = [None, None]
     renderer = None
     trials = [[], []]
+    spans = old.spec.get("subphases", [])
     for repeat in range(-1 if args.profile_phases else 0, retries + 1):
         for i in (0, 1) if repeat % 2 == 0 else (1, 0):
             app = apps[i]
             if args.profile_phases:
-                app.profile = dict(case=repeat, limit=len(names), samples=[])
+                app.profile = dict(case=repeat, limit=len(names), samples=[], markers=2*len(spans))
             start = perf_counter_ns()
             reason, detail, public, violation = runtime_case.observe(app, seed, names)
             elapsed = perf_counter_ns() - start
@@ -214,6 +240,9 @@ def run(args, tmp, seeds):
                     raise diagnostics.failure("environment_mismatch", "browser or renderer changed")
                 renderer = observed
                 elapsed = app.actions_ns
+            if args.profile_phases and spans and reason in ("passed", "invariant_failed"):
+                for sample in app.profile["samples"]:
+                    split_marks(sample, 2*len(spans), app.backend)
             if repeat >= 0:
                 samples[i].append(elapsed)
                 if args.profile_phases:
@@ -244,7 +273,7 @@ def run(args, tmp, seeds):
                   scope="controlled actions" if args.backend == "web" else "native process including startup",
                   samples_ns=dict(zip(SIDES, samples)), results=dict(zip(SIDES, results)), binding=binding)
     if args.profile_phases and status == "matched":
-        profile = phase_report(old.spec["phases"], names, trials, args.timing_ms, args.backend, timeout)
+        profile = phase_report(old.spec["phases"], names, trials, args.timing_ms, args.backend, timeout, spans)
         report["profile"] = profile
         directions = {cell["status"] for cell in profile["samples"]} & {"faster", "slower"}
         if directions:

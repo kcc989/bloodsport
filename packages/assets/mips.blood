@@ -1,0 +1,144 @@
+namespace assets
+
+/// Tightly packed RGBA8 plane, including the original base level.
+@derive(Copy)
+pub struct MipLayout {
+    pub levels:u32
+    pub bytes:u64
+}
+
+@budget(max_heap_allocs: 0)
+pub fn mip_layout(width:u32,height:u32) -> MipLayout fails { bloodshot.Error } {
+    let w = width.to_u64()
+    let h = height.to_u64()
+    if w==0 || h==0 || w>8192 || h>8192 || w*h>16777216 {
+        fail bloodshot.Error { kind:.Verify,detail:"mips: invalid dimensions" }
+    }
+    let bytes = w*h*4
+    let levels = 1u32
+    while w>1 || h>1 {
+        if w>1 { w = w/2 }
+        if h>1 { h = h/2 }
+        levels += 1
+        bytes += w*h*4
+    }
+    MipLayout { levels,bytes }
+}
+
+priv fn light(c:f32) -> f64 {
+    if c<=0.04045 { (c/12.92).to_f64() }
+    else { std.f32.pow((c+0.055)/1.055,2.4).to_f64() }
+}
+
+priv fn encoded(c:f64, thresholds:[f64]) -> u8 {
+    let lo = 0u64
+    let hi = 255u64
+    while lo<hi {
+        let mid = (lo+hi)/2
+        if c>=thresholds[mid] { lo = mid+1 } else { hi = mid }
+    }
+    lo.to_u8()
+}
+
+// Source and destination boundaries in a common integer coordinate system.
+priv fn coverage(pixel:u64, cell:u64, original:u64, reduced:u64) -> u64 {
+    let left = pixel*reduced
+    let right = left+reduced
+    let begin = cell*original
+    let end = begin+original
+    let lower = if left>begin { left } else { begin }
+    let upper = if right<end { right } else { end }
+    upper-lower
+}
+
+/// Generate straight-alpha color mips. Average in premultiplied linear light,
+/// including partial border texels for odd sizes. Supply distinct storage.
+@budget(max_heap_allocs: 0)
+pub fn rgba_mips(width:u32,height:u32,base:[u8],srgb:bool,mut out:[u8])
+    -> MipLayout fails { bloodshot.Error } {
+    let layout = mip_layout(width,height)?
+    let w = width.to_u64()
+    let h = height.to_u64()
+    if base.len!=w*h*4 || out.len<layout.bytes {
+        fail bloodshot.Error { kind:.Verify,detail:"mips: invalid storage" }
+    }
+    for i in 0..base.len { out[i] = base[i] }
+    if layout.levels==1 { return layout }
+    let decode = [0.0f64;256]
+    let thresholds = [0.0f64;255]
+    for i in 0u64..256u64 {
+        decode[i] = if srgb { light(i.to_f32()/255.0) } else { i.to_f64() }
+        if i<255 {
+            thresholds[i] = if srgb { light((i.to_f32()+0.5)/255.0) } else { i.to_f64()+0.5 }
+        }
+    }
+    let start = 0u64
+    while w>1 || h>1 {
+        let nx = if w>1 { w/2 } else { 1u64 }
+        let ny = if h>1 { h/2 } else { 1u64 }
+        let next = start+w*h*4
+        for y in 0..ny {
+            for x in 0..nx {
+                let rgb = [0.0f64;3]
+                let alpha = 0u64
+                for j in y*h/ny..((y+1)*h+ny-1)/ny {
+                    let dy = coverage(j,y,h,ny)
+                    for i in x*w/nx..((x+1)*w+nx-1)/nx {
+                        let k = start+(j*w+i)*4
+                        let weight = dy*coverage(i,x,w,nx)*out[k+3].to_u64()
+                        alpha += weight
+                        for c in 0u64..3u64 {
+                            rgb[c] += weight.to_f64()*decode[out[k+c].to_u64()]
+                        }
+                    }
+                }
+                let dst = next+(y*nx+x)*4
+                out[dst+3] = ((alpha+w*h/2)/(w*h)).to_u8()
+                for c in 0u64..3u64 {
+                    out[dst+c] = if out[dst+3]==0 { 0u8 } else { encoded(rgb[c]/alpha.to_f64(),thresholds) }
+                }
+            }
+        }
+        start = next
+        w = nx
+        h = ny
+    }
+    layout
+}
+
+test "mips filter straight alpha in linear light and include odd edge coverage" {
+    let out = [0u8;32]
+    let stripe = [0u8,0,0,255,255,255,255,255]
+    let layout = rgba_mips(2,1,stripe,true,mut out)?
+    assert layout.levels==2 && layout.bytes==12 && out[8]==188 && out[11]==255
+    let _ = rgba_mips(1,2,stripe,false,mut out)?
+    assert out[8]==128
+    let masked = [255u8,0,0,255,0,255,0,0]
+    let _ = rgba_mips(2,1,masked,true,mut out)?
+    assert out[8]==255 && out[9]==0 && out[11]==128
+    let odd = [0u8,0,0,255,0,0,0,255,255,0,0,255,0,0,0,255,0,0,0,255]
+    let ends = rgba_mips(5,1,odd,false,mut out)?
+    assert ends.levels==3 && ends.bytes==32 && out[20]==51 && out[24]==51 && out[28]==51
+    let short = try { let _ = rgba_mips(5,1,odd,false,mut out[0..31])?; false }
+        catch { bloodshot.Error { .. }=>true }
+    assert short
+}
+
+test "mip bounds, transparent edges, odd rectangles and caller storage" {
+    let tiny = mip_layout(1,1)?
+    assert tiny.levels==1 && tiny.bytes==4
+    assert mip_layout(8192,1)?.levels==14
+    let too_big = try { let _ = mip_layout(8192,8192)?; false }
+        catch { bloodshot.Error { .. }=>true }
+    assert too_big
+    let image = [0u8;60]
+    let out = [123u8;73]
+    for i in 0..15 { image[4*i+1] = 255 }
+    image[56] = 255
+    image[57] = 0
+    image[59] = 255
+    let layout = rgba_mips(5,3,image,true,mut out)?
+    assert layout.bytes==72 && out[72]==123
+    assert out[61]==0 && out[63]==0 && out[64]==255 && out[65]==0 && out[67]==34
+    assert out[68]==255 && out[69]==0 && out[71]==17
+}

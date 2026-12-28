@@ -29,7 +29,7 @@ else
     cp -R "$root"/packages/{assets,animation} "$root"/backends/bloodshot-core .
     echo 'Workspace {toolchain:"0.0.25", members:["assets","animation","bloodshot-core","app"]}' >workspace.blood
 fi
-echo 'Package {name:"pose_view",ffi:Ffi {symbols:["sample_graph","sample_program","sample_external","edit_events","sample_mapping","sample_chains","sample_twist"]},
+echo 'Package {name:"pose_view",ffi:Ffi {symbols:["sample_graph","sample_program","sample_external","edit_events","sample_mapping","sample_chains","sample_twist","sample_roll"]},
  deps:[Dep {name:"animation"},Dep {name:"assets"},Dep {name:"bloodshot"}]}' >app/package.blood
 "$blood" check
 "$blood" test

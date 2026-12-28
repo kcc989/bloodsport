@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Contact inspector · Bloodsport</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10171d;color:#ecf3fa;font:16px/1.5 system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:clamp(14px,4vw,48px)}
+header,nav,footer,.legend{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+a,output{color:#74e6ce}header,small,.legend,output{font:14px/1.6 monospace}
+header{color:#a7b8cc}h1{font-size:clamp(30px,5vw,48px);letter-spacing:-.05em;margin:16px 0}
+button,select{background:#253441;color:inherit;padding:8px 14px;border-radius:7px;border:1px solid #516475;font:inherit;cursor:pointer}
+button:hover,select:focus{border-color:#74e6ce}input{accent-color:#74e6ce}
+section{display:grid;grid-template-columns:minmax(0,3fr) minmax(244px,1fr);gap:18px;margin:16px 0}
+canvas{width:100%;cursor:crosshair;display:block}figure,aside{margin:0;background:#16232d;border:1px solid #334755;border-radius:14px;padding:12px}
+figure{align-self:start}.legend{padding:6px 8px;color:#a4bac9;justify-content:start}
+aside{padding:18px;display:flex;flex-direction:column;gap:12px}
+h2{margin:0;font-size:21px}table{width:100%;border-collapse:collapse;font:14px monospace}
+th,td{padding:9px 3px;text-align:right;border-bottom:1px solid #304551}th:first-child,td:first-child{text-align:left}
+th,small,p{color:#a8bbcd}p{font-size:14px;margin:0}.list{max-height:308px;overflow:auto}
+th{position:sticky;top:0;background:#16232d}
+@media(max-width:790px){section{grid-template-columns:1fr}}
+</style>
+<main>
+<header><a href="index.html">← Physics lab</a><span id="tick">Loading solver</span></header>
+<nav><h1>Contact inspector</h1><label><input id="sensors" type="checkbox" checked> Sensors</label>
+<label>Edge limit <select id="limit"><option>16</option><option>64</option><option selected>128</option></select></label>
+<button id="reset">All colliders</button></nav>
+<section>
+<figure><canvas width="1248" height="900" aria-label="Front projection of Rapier wireframes and sampled contact normals"></canvas>
+<div class="legend"><span style="color:#ffbc71">↑ Contact normal</span><span style="color:#c19aff">▧ Sensor</span><span style="color:#74e6ce">■ Selected</span></div>
+</figure>
+<aside>
+<h2 id="scope">All colliders</h2>
+<output id="count"></output>
+<p>Pick a box to inspect its neighbors. Each arrow starts at the first solver point. Length indicates cached normal impulse.</p>
+<div class="list"><table><thead><tr><th>Pair</th><th>Points</th><th>N·s</th></tr></thead><tbody></tbody></table></div>
+</aside>
+</section>
+<footer><p>96 boxes move vertically under gravity. Mass increases from left to right. The solver cache is a diagnostic sample in impulse units.</p></footer>
+</main>
+<script type="module">
+async function load(name,env={}){
+  const {instance}=await WebAssembly.instantiate(await(await fetch(name+'.wasm')).arrayBuffer(),{env})
+  instance.exports.__wasm_call_ctors?.()
+  return instance.exports
+}
+const app=await load('drop',await load('solver')),world=app.network_open(),ptr=app.blood_alloc(12000*4,16)
+const $=id=>document.getElementById(id),canvas=document.querySelector('canvas'),g=canvas.getContext('2d')
+const X=x=>36+98*x,Y=y=>824-98*y
+function dump(limit,sensors,focus){
+  const n=app.network_dump(world,limit,sensors,focus,ptr,12000)
+  if(!ptr||!world||!n)throw Error('Contact readback failed')
+  return new Float32Array(app.memory.buffer,ptr,n).slice()
+}
+const centers=new Map(),all=dump(128,1,0)
+for(let i=4;i<4+14*all[2];i+=14){
+  centers.set(all[i],[all[i+5],all[i+6]])
+  centers.set(all[i+1],[all[i+7],all[i+8]])
+}
+let focus=0
+function draw(){
+  const rows=dump(+$('limit').value,+$('sensors').checked,focus)
+  const [frame,total,shown,lines]=rows
+  $('tick').textContent='Frame '+frame+' · 120 Hz'
+  $('count').textContent=shown+' of '+total+' active pairs'+(shown<total?' · limited':'')
+  $('scope').textContent=focus?'Collider '+focus:'All colliders'
+  g.clearRect(0,0,canvas.width,canvas.height)
+  g.font='24px monospace';g.textAlign='center';g.textBaseline='middle'
+  for(const [id,[x,y]] of centers){
+    if(id<2||id>97)continue
+    g.fillStyle=id===focus?'#74e6ce':'#203642'
+    g.fillRect(X(x-.45),Y(y+.5),88.2,98)
+    g.fillStyle=id===focus?'#10222c':'#adbfcd'
+    g.fillText(id,X(x),Y(y))
+  }
+  if($('sensors').checked)for(const id of [98,99]){
+    const y=centers.get(id)[1]
+    g.fillStyle='#b593ff42';g.fillRect(X(0),Y(y+.125),1176,24.5)
+  }
+  g.lineWidth=2
+  for(let j=4+14*shown;j<rows.length;j+=5){
+    g.strokeStyle=rows[j+4]?'#c19aff':'#547588'
+    g.beginPath();g.moveTo(X(rows[j]),Y(rows[j+1]));g.lineTo(X(rows[j+2]),Y(rows[j+3]));g.stroke()
+  }
+  const body=document.querySelector('tbody');body.replaceChildren()
+  for(let i=4;i<4+14*shown;i+=14){
+    const [a,b,points,sensor,impulse,,,,,px,py,nx,ny]=rows.slice(i,i+14)
+    const tr=body.insertRow()
+    for(const text of [a+'–'+b,sensor?'sensor':points,sensor?'—':impulse.toFixed(3)])tr.insertCell().textContent=text
+    if(sensor){tr.style.color='#c19aff';continue}
+    g.save();g.translate(X(px),Y(py));g.rotate(Math.atan2(nx,ny))
+    const len=15+Math.min(52,18*impulse)
+    g.fillStyle=g.strokeStyle='#ffbc71';g.lineWidth=4
+    g.beginPath();g.arc(0,0,5,0,Math.PI*2);g.fill()
+    g.beginPath();g.moveTo(0,0);g.lineTo(0,-len);g.stroke()
+    g.beginPath();g.moveTo(-7,-len+5);g.lineTo(0,-len-7);g.lineTo(7,-len+5);g.fill();g.restore()
+  }
+  document.querySelector('.list').scrollTop=0
+}
+canvas.onclick=e=>{
+  const rect=canvas.getBoundingClientRect(),x=(e.clientX-rect.left)*canvas.width/rect.width,y=(e.clientY-rect.top)*canvas.height/rect.height
+  for(const [id,[px,py]] of centers)if(id>=2&&id<=97&&Math.abs(x-X(px))<=44.1&&Math.abs(y-Y(py))<=49){focus=id;draw();break}
+}
+$('reset').onclick=()=>{focus=0;draw()}
+$('sensors').onchange=$('limit').onchange=draw
+draw()
+if(location.search==='?test')window.network={dump:(...args)=>Array.from(dump(...args)),scan:mode=>app.network_scan(world,mode)}
+addEventListener('pagehide',event=>{if(!event.persisted)app.network_close(world)})
+</script>
+</html>

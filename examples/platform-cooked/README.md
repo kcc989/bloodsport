@@ -79,6 +79,35 @@ inside the same catalog. Requests never cross session boundaries.
 | −14 | Manifest digest mismatch. Check the build and selection. Malformed pin syntax is rejected before loading by the UI or shell. |
 | −15 | Stale terminal request. Ignore it without mutating the active load. A stale chunk returns false. |
 
+## Resume an interrupted mesh
+
+Use `examples/platform-cooked/run.sh resume "$demo/cooked" "$pin"` to
+exercise a cancelled read followed by one retry. This CLI mode deliberately
+stops after the first mesh chunk and reports how many bytes it reused. It
+leaves files untouched. Ordinary restart still reads from zero.
+
+In the browser, supply the manifest digest and check **Retain up to 64 KiB**
+before Load. Cancel after progress starts, then click Restart. Reuse is
+off by default. The page keeps at most the first incomplete mesh prefix in
+memory for the same selected File and digest. A changed selection or pin,
+disabling reuse or leaving the page clears it. Cancellation before any
+mesh bytes or a mesh fitting entirely in the first chunk leaves no prefix.
+
+The application supplies the prefix to a fresh catalog load, then starts a
+new local read at that offset. The limit still applies to the whole file.
+Neither host skips full payload SHA-256 or successful EOF. Only the assembled
+bytes are checked. A valid cached prefix can replace bytes that have changed
+on disk. If the goal is to audit the entire current file, disable reuse.
+Progress counts bytes supplied to the catalog, including reused bytes.
+A digest mismatch rejects the load and drops the prefix. The next attempt
+starts at zero. An already published clip continues playing.
+
+The test cancels with an intentionally corrupt first chunk, checks the
+resumed digest failure, then verifies that Chromium reads from zero on
+the next attempt. It also tracks actual File slice offsets and switches
+selections with a pending cache. The cache writes nothing
+on disk. It is outside the catalog's 16 MiB budget.
+
 ## How the adapters work
 
 - [Shared Blood code](session/session.blood) reads a manifest of up to 4096
@@ -116,11 +145,15 @@ Use `examples/platform-cooked/run.sh installed-check` to run the same tests
 against a locally packed, installed and audited SDK. The script selects
 assets, animation, indexed graphics and platform_web with their dependencies.
 The archive excludes platform-native, so this check stages that SDL adapter
-from the checkout. The offline fixture generator also runs from the checkout.
+from the checkout. Use the same revision as the archive and copy the full
+`backends/platform-native` directory, including C sources and headers.
+Supply SDL2 headers and libraries separately on the build host. The offline
+fixture generator also runs from the checkout.
 
 The Linux x86-64 run with Chromium 156 used 574,784 mesh bytes and 497,468
 clip bytes. Browser and native results matched. This is a correctness check.
-Other browsers and macOS were not exercised. Windows file access is unsupported.
+Other browsers and macOS were not exercised. The [Windows reader](../platform-only/WINDOWS-FILES.md) was cross-linked
+separately. This example has no verified Windows build.
 
 ## Play a verified clip
 
@@ -189,7 +222,7 @@ Integration. Neither renderer opens an asset by path.
 | JSPI available, WebGPU unavailable | Metadata inspection remains available |
 | No WebAssembly.Suspending or promising | File selection disabled with an explicit compatibility message |
 | Device or surface loss | Browser stops preview and requests reload. Native exits on unrecoverable surface errors |
-| Windows and macOS | Window build script targets Linux. Windows transport is unsupported. No Mac runtime test |
+| Windows and macOS | Window build script targets Linux. Windows reads cross-linked only. No Mac runtime test |
 
 Run `examples/platform-cooked/run.sh render-check` with the dependencies
 above plus Xvfb, xauth, xwininfo, XTest, Pillow and a Vulkan driver. The

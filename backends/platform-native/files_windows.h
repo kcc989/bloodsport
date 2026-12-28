@@ -190,7 +190,7 @@ typedef struct {
     CONDITION_VARIABLE drained;
     wchar_t name[4096];
     size_t len, offset;
-    uint64_t limit;
+    uint64_t limit, start;
     uint8_t data[65536];
     int status;
 } WinStream;
@@ -204,6 +204,16 @@ static WinStream *stream_slot(uint32_t token) {
 
 static int produce(WinStream *s, HANDLE file, uint64_t left) {
     if (left>s->limit) return TOO_LARGE;
+    if (s->start>left) return -14;
+    if (s->start) {
+        // check_handle bounded the entire file below INT64_MAX. Seek only
+        // on the worker's private synchronous handle, never reopen the key.
+        LARGE_INTEGER position, actual;
+        position.QuadPart = (LONGLONG)s->start;
+        if (!SetFilePointerEx(file,position,&actual,FILE_BEGIN) ||
+            actual.QuadPart!=position.QuadPart) return -1;
+        left-=s->start;
+    }
     while (left) {
         DWORD got;
         DWORD want = left>sizeof s->data ? (DWORD)sizeof s->data : (DWORD)left;
@@ -244,6 +254,10 @@ static unsigned __stdcall worker(void *arg) {
 }
 
 int64_t bs_files_begin(uint32_t id, const uint8_t *name, size_t len, uint64_t limit) {
+    return bs_files_begin_at(id,name,len,limit,0);
+}
+
+int64_t bs_files_begin_at(uint32_t id, const uint8_t *name, size_t len, uint64_t limit, uint64_t start) {
     Root *root = root_slot(id);
     if (!id || !root) return -5;
     WinStream *s = stream_slot(0);
@@ -256,6 +270,7 @@ int64_t bs_files_begin(uint32_t id, const uint8_t *name, size_t len, uint64_t li
     InitializeSRWLock(&s->lock);
     InitializeConditionVariable(&s->drained);
     s->limit=limit;
+    s->start=start;
     s->status=PENDING;
     s->thread=(HANDLE)_beginthreadex(NULL,0,worker,s,0,NULL);
     if (!s->thread) { CloseHandle(s->root); return -1; }

@@ -25,6 +25,15 @@ static int64_t consume(uint32_t token, size_t *used) {
     }
 }
 
+static void suffix(uint32_t id, uint64_t limit, uint64_t start, int expected) {
+    int64_t token=bs_files_begin_at(id,BYTES("large"),limit,start);
+    CHECK(token>0);
+    size_t used=expected ? 0 : (size_t)start;
+    CHECK(consume((uint32_t)token,&used)==expected);
+    CHECK(used==(expected ? 0 : 164001));
+    CHECK(bs_files_release((uint32_t)token)==1);
+}
+
 int main(void) {
     int64_t root=bs_files_root(BYTES("assets"));
     CHECK(root>0);
@@ -51,11 +60,18 @@ int main(void) {
     size_t used=0;
     CHECK(denied>0 && consume((uint32_t)denied,&used)<0 && !used);
     CHECK(bs_files_release((uint32_t)denied)==1);
-    int64_t stop=bs_files_begin(id,BYTES("large"),164001);
+    int64_t stop=bs_files_begin_at(id,BYTES("large"),164001,65539);
     CHECK(stop>0 && bs_files_cancel((uint32_t)stop)==1);
     CHECK(bs_files_poll((uint32_t)stop,dst,4)==-8);
     CHECK(bs_files_release((uint32_t)stop)==1);
     CHECK(bs_files_poll((uint32_t)stop,dst,4)==-5);
+    suffix(id,164001,65539,0); // unaligned restart spans two chunks
+    suffix(id,164001,164000,0);
+    suffix(id,164001,164001,0);
+    suffix(id,164001,164002,-14);
+    suffix(id,164001,UINT64_MAX,-14);
+    suffix(id,164000,164000,-9);
+    suffix(id,164000,UINT64_MAX,-9);
     int64_t small=bs_files_begin(id,BYTES("large"),164000);
     CHECK(small>0 && consume((uint32_t)small,&used)==-9 && !used);
     CHECK(bs_files_release((uint32_t)small)==1);

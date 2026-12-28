@@ -1,9 +1,9 @@
 namespace stream_native
 
-priv fn load(root:platform_native.AssetRoot, key:[u8], slot:u64, mut session:skin_stream.Session, stop:bool)
+priv fn load(root:platform_native.AssetRoot, key:[u8], slot:u64, mut session:skin_stream.Session, stop:bool, mut prefix:std.bytes.Bytes, cache:bool)
     -> i32 needs { platform_native.AssetFiles, std.sys.Clock } {
     let .Some(first) = session.next(slot) else { return -15 }
-    let .Started(request) = platform_native.begin_read(root,key,session.size(slot))
+    let .Started(request) = platform_native.begin_read_at(root,key,session.size(slot),first.offset)
         else { return session.end(first,.Rejected { reason:.Failed }) }
     let scratch = std.bytes.Bytes.zeroed(65536)
     let result = -1i32
@@ -17,6 +17,7 @@ priv fn load(root:platform_native.AssetRoot, key:[u8], slot:u64, mut session:ski
         if state is .Chunk(used) {
             if !session.chunk(q,scratch.view_of()[0..used]) { break }
             if stop {
+                if cache && used<session.size(slot) { prefix.push_bytes(scratch.view_of()[0..used]) }
                 let cancelled = platform_native.cancel_read(request)
                 let .Some(after) = session.next(slot) else { break }
                 result = session.end(after,.Cancelled)
@@ -38,11 +39,20 @@ priv fn inspect(root:platform_native.AssetRoot, mut out:[u32], stop:bool, pin:[u
         else { return -2 }
     if pin.len()!=0 && !skin_stream.matches_manifest(bytes.view_of()[0..n],pin) { return -14 }
     let session = try { skin_stream.open(bytes.view_of()[0..n])? } catch { _ => return -2 }
-    let status = load(root,b"mesh.bmas",0,mut session,stop)
+    let prefix = std.bytes.Bytes.new()
+    let status = load(root,b"mesh.bmas",0,mut session,stop,mut prefix,pin.len()!=0)
     if status== -8 && stop && session.retry(0) {
-        status = load(root,b"mesh.bmas",0,mut session,false)
+        if prefix.len()>0 {
+            if session.next(0) is .Some(q) && session.chunk(q,prefix.view_of()) {
+                out[3] = prefix.len().to_u32()
+            } else {
+                session.close()
+                return -1
+            }
+        }
+        status = load(root,b"mesh.bmas",0,mut session,false,mut prefix,false)
     }
-    if status == 1 { status = load(root,b"clip.bmas",1,mut session,false) }
+    if status == 1 { status = load(root,b"clip.bmas",1,mut session,false,mut prefix,false) }
     if status == 1 { status = session.decode(mut out) }
     session.close()
     status
@@ -52,17 +62,20 @@ pub enum Error { Open, Load, Close }
 pub fn main() needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, Error } {
     let options = std.sys.Stdio.read_all_bytes(80)?
     let restart = std.bytes.eq(options.view_of(),b"restart")
+    let resume = options.len()==71 && std.bytes.eq(options.view_of()[0..7],b"resume:")
     provide { platform_native.AssetFiles } {
         let .Opened(root) = platform_native.open_assets(".") else { fail Error.Open }
-        let out = [0u32;3]
+        let out = [0u32;4]
         let plain = std.bytes.eq(options.view_of(),b"native") || restart || options.len()==0
         let status = if plain { inspect(root,mut out,restart,[]) }
+            else if resume { inspect(root,mut out,true,options.view_of()[7..71]) }
             else { inspect(root,mut out,false,options.view_of()) }
         if !platform_native.close_assets(move root) { fail Error.Close }
         if status != 1 {
             std.sys.Stdio.write_out("Load failed ($status)\n")?
             fail Error.Load
         }
+        if resume { std.sys.Stdio.write_out("Reused ${out[3]} prefix bytes\n")? }
         if restart { std.sys.Stdio.write_out("Cancelled and restarted\n")? }
         std.sys.Stdio.write_out("${out[0]} vertices · ${out[1]} joints · ${out[2]} tracks\n")?
     }

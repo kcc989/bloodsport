@@ -375,3 +375,69 @@ calling a fix verified.
 Run `python3 tools/cli/test_phase_profile.py` to inject extra Blood work
 at the third action, compare native and Chromium builds independently,
 then restore the source and replay with pinned receipts.
+
+## Measure work and waits within a step
+
+Generate a standalone instrumented graphics app. The script calls the public
+CLI and copies the marker implementation into the project. Run from the SDK
+root with fresh paths. Linux needs the Blood toolchain, a C compiler and
+GNU ar. Chromium needs the usual controlled web dependencies.
+
+```sh
+python3 tools/cli/phase_example/create.py old
+cp -r old new
+tools/cli/bloodsport test --project new
+printf '%s\n' '["sample0","sample1","sample2"]' > drive.json
+# Edit the marked intervals in new/app/lib.blood before comparing.
+tools/cli/bloodsport audit --runtime --against old --project new \
+  --actions drive.json --profile-phases --timing-ms 80 --output native
+tools/cli/bloodsport audit --runtime --against old --project new \
+  --actions drive.json --profile-phases --timing-ms 80 --backend web --output browser
+```
+
+Read each `report.json` under `profile.samples`. Filter for
+`boundary == "subphase"` and `status == "slower"` to find affected child
+intervals. Repair and repeat with `--pin native/receipt.json` or the browser
+equivalent, using a fresh output directory. The automated exercise
+`python3 tools/cli/test_subphases.py` injects a slow loop into the first
+interval only at `sample2`, checks the registered observations and pinned
+repair, then deliberately violates marker order on both hosts.
+
+Register the same public labels on both sides in `bloodsport.json` under
+`audit`. This example has two work intervals.
+
+```json
+{
+  "phases": {"step": "draw"},
+  "subphases": [
+    {"label": "radius", "kind": "work"},
+    {"label": "submit", "kind": "work"}
+  ]
+}
+```
+
+* Place `mark(0)` and `mark(1)` around the first interval, then `mark(2)`
+  and `mark(3)` around the second. Use 1–8 synchronous sibling intervals
+  on the step thread. Each marker must occur exactly once in increasing
+  order on every step, including warmup. Missing, extra, reversed and
+  overlapping records invalidate the profile with `invalid_phase_stream`.
+  For skipped work emit adjacent markers. Never use these probes across
+  threads or asynchronous callbacks.
+* Use `kind: "wait"` for a known synchronous wait. Both kinds measure
+  elapsed time and can include preemption or blocking. Work labels do
+  not guarantee active CPU consumption. The enclosing step includes
+  all child intervals, unmarked gaps, instrumentation and host overhead.
+  **Never add the enclosing duration to its children.** No GPU execution
+  or asynchronous overlap is inferred.
+* Native markers use `CLOCK_MONOTONIC`. Chromium uses `performance.now()`
+  inside the page. Durations are reported in ns, with browser precision
+  often around 100 µs. Very short spans may measure zero. Only differences
+  within one clock are used. At most 1,024 measured child durations per
+  side are retained. Evidence excludes raw timestamps and source text.
+* The [generator](phase_example/create.py) shows the complete adapter.
+  The Linux builder compiles the trusted application's `app/markers.c`
+  into a static library using `app/package.native`. The Blood reader
+  exposes relative timestamps for slots 0–15, count at 16 and reset at
+  17. Web code forwards the same numeric markers to the synchronous
+  host callback during profiling. Include the marker files in
+  `isolated_sources` so the reference receipt covers the instrumentation.

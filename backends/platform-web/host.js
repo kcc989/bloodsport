@@ -486,13 +486,19 @@ export function attachText(field, emit) {
 // One request per explicitly granted File. Pull one chunk at a time so a slow
 // consumer never builds a queue. next() transfers the chunk to the application.
 export function startSelected(file, limit) {
-  let terminal = null, active = null, offset = 0;
+  return startSelectedAt(file, limit, 0);
+}
+
+// The byte budget covers the original file, even for a cached prefix.
+export function startSelectedAt(file, limit, offset) {
+  let terminal = null, active = null;
   if (typeof File !== "function" || typeof FileReader !== "function")
     terminal = -6;
   else if (!(file instanceof File) || !Number.isSafeInteger(limit) || limit < 0)
     terminal = -2;
   else if (file.size > limit) terminal = -9;
-  else if (!file.size) terminal = 0;
+  else if (!Number.isSafeInteger(offset) || offset < 0 || offset > file.size) terminal = -14;
+  else if (offset === file.size) terminal = 0;
 
   function stop(status) {
     if (terminal === null || status === -5) terminal = status;
