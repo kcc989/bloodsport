@@ -7,3 +7,4 @@ test: check
 	python3 test_cli.py
 	python3 test_adapter.py
 	python3 test_projects.py
+	python3 test_parity.py

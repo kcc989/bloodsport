@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Drive the rig-view native ABI and browser controls at matched clip phases."""
+import hashlib
+import io
+import json
+import os
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import subprocess
+import sys
+from threading import Thread
+import time
+from PIL import Image
+
+out = Path(__file__).resolve().parents[3] / "target/rig-view"
+request = json.load(sys.stdin)
+inputs = request["inputs"]
+for count, tick, shadows in inputs:
+    if (type(count) is not int or count not in (1, 10, 50) or type(shadows) is not bool
+            or type(tick) is not int or not 0 <= tick < 120):
+        sys.exit("expected [count, clip tick, shadows] triples")
+
+def save(image, i):
+    # Same comparison rectangle as examples/rig-view/check_web.py. Excludes page controls.
+    if image.size != (960, 540):
+        sys.exit("unexpected rig frame dimensions")
+    crop = image.crop((0, 80, 960, 475)).convert("RGBA")
+    Path(f"{i:04d}.rgba").write_bytes(crop.tobytes())
+
+
+def native():
+    import shutil
+    Path("web").mkdir()
+    shutil.copyfile(out / "web/robot.glb", "web/robot.glb")
+    wgpu = Path(os.environ["WGPU_HOME"]).resolve() / "lib"
+    env = os.environ.copy()
+    env["LD_LIBRARY_PATH"] = os.pathsep.join([str(out), str(wgpu), env.get("LD_LIBRARY_PATH", "")])
+    payload = str(len(inputs)) + "\n" + "".join(f"{n} {t} {int(s)}\n" for n, t, s in inputs)
+    lines = subprocess.check_output([out / "native", "--stream"], text=True, env=env,
+                                    input=payload).splitlines()
+    times = []
+    if len(lines) != len(inputs)+3:
+        sys.exit("rebuild rig-view/native.sh with stream support")
+    for i, row in enumerate(lines[3:]):
+        tag, index, duration = row.split()
+        if tag != "Frame" or int(index) != i:
+            sys.exit("invalid frame sequence")
+        times.append(int(duration))
+        raw = Path(f"{i:04d}.rgba").read_bytes()
+        save(Image.frombytes("RGBA", (960, 540), raw), i)
+    return (lines[0][8:], lines[1][5:], lines[2][7:] or "unreported",
+            "skinning through synchronous wgpu readback", times,
+            [out / "native", out / "librig.so", wgpu / "libwgpu_native.so"])
+
+
+def browser():
+    from playwright.sync_api import sync_playwright
+    handler = partial(SimpleHTTPRequestHandler, directory=str(out / "web"))
+    times = []
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as p:
+        Thread(target=server.serve_forever, daemon=True).start()
+        client = p.chromium.launch(executable_path="/usr/bin/chromium", args=[
+            "--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader",
+            "--use-angle=vulkan", "--enable-unsafe-swiftshader"])
+        page = client.new_page(viewport={"width": 960, "height": 540})
+        page.goto(f"http://127.0.0.1:{server.server_port}/")
+        page.wait_for_function("document.querySelector('footer').innerText.includes('Move to orbit')")
+        page.mouse.click(480, 270)
+        last, enabled = 1, True
+        for i, (count, tick, shadows) in enumerate(inputs):
+            start = time.perf_counter_ns()
+            if count != last:
+                page.get_by_role("button", name=str(count), exact=True).click()
+            if shadows != enabled:
+                page.keyboard.press("s")
+            last, enabled = count, shadows
+            page.mouse.move(tick * 8 + 1, 300)
+            page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(1))))")
+            png = page.screenshot()
+            times.append(time.perf_counter_ns() - start)
+            label = page.locator("footer").inner_text()
+            if "Move to scrub" not in label:
+                sys.exit("scene no longer active")
+            with Image.open(io.BytesIO(png)) as image:
+                save(image, i)
+        device = label.split(" · ")[-1]
+        version = client.version
+        client.close()
+        server.shutdown()
+    return (device, "software (SwiftShader requested)", f"Chromium {version} / {device}",
+            "browser input through two animation callbacks and screenshot", times,
+            [out / "web" / f for f in ("rig.wasm", "app.js", "lit.js", "lit.wgsl", "index.html")])
+
+
+backend = request.get("backend")
+if backend not in ("native", "browser"):
+    sys.exit("select --backend native or browser")
+adapter, kind, driver, scope, times, files = (native if backend == "native" else browser)()
+build = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [*files, out / "web/robot.glb"]}
+print(json.dumps(dict(format=request["format"], inputs_sha256=request["inputs_sha256"],
+                      size=[960, 395], renderer=adapter, adapter_type=kind, timing=scope,
+                      provenance=dict(backend=backend, build=build, adapter=adapter, driver=driver),
+                      durations_ns=times)))

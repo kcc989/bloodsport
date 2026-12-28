@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Reuse the interactive platform's actual Blood/Rapier replay drivers."""
+import hashlib
+import json
+from pathlib import Path
+import struct
+import sys
+
+sys.dont_write_bytecode = True
+root = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(root / "examples/interactive-platform"))
+import compare
+
+if sys.argv[1:] == ["--demo"]:
+    print(json.dumps(compare.frames))
+    sys.exit(0)
+
+request = json.load(sys.stdin)
+frames = request["inputs"]
+previous = -1
+for timestamp, events in frames:
+    if type(timestamp) is not int or not previous <= timestamp < 2**53 or timestamp < 0:
+        sys.exit("expected ordered nonnegative safe integer nanoseconds")
+    if type(events) is not list or any(type(k) is not int or type(c) is not int
+                                      or k not in (1, 2, 4) or not 0 <= c <= 65535 for k, c in events):
+        sys.exit("invalid keyboard events")
+    previous = timestamp
+
+backend = request["backend"]
+if backend == "native":
+    files = ["native/libscene.so"]
+    result = compare.native(frames)
+    runtime = "native shared library"
+elif backend == "browser":
+    files = ["web/scene.wasm", "web/solver.wasm"]
+    result, version = compare.browser_trace(frames)
+    runtime = "Chromium " + version
+else:
+    sys.exit("expected native or browser")
+build = {name: hashlib.sha256((compare.out / name).read_bytes()).hexdigest() for name in files}
+snapshots = []
+for held, edge, *words in result:
+    raw = struct.pack("<16I", *words)
+    snapshots.append(dict(held=held, pressed=edge, xy=struct.unpack("<6f", raw[:24]),
+                          ink=struct.unpack("<12e", raw[24:48]), reserved=words[12:]))
+print(json.dumps(dict(format=request["format"], inputs_sha256=request["inputs_sha256"],
+                      schema="launch.triangle.v1", snapshots=snapshots,
+                      provenance=dict(backend=backend, adapter=runtime,
+                                      driver="CPU, no graphics driver used", abi=65536,
+                                      build=build))))
