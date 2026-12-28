@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Exercise the actual browser controls and compare collider canvas against reset."""
+from pathlib import Path
+import re
+import sys
+
+sys.dont_write_bytecode = True
+from browser import play
+from sandbox_actions import SCHEMA, decode, observation
+
+web = Path(__file__).resolve().parents[3] / "backends/physics-rapier/target"
+initial = None
+
+
+def image(page):
+    return page.locator("canvas").evaluate("canvas => canvas.toDataURL()")
+
+
+def setup(page):
+    global initial
+    page.wait_for_function("document.querySelector('#stats').textContent.startsWith('Frame 0 ')")
+    initial = image(page)
+
+
+def step(page, action):
+    op, index, value = decode(action)
+    accepted = True
+    if op == "reset":
+        page.locator("#reset").click()
+    elif op == "step":
+        for _ in range(index):
+            page.locator("#step").click()
+    elif op == "push":
+        page.locator("#action").select_option("2")
+        page.locator("#index").fill(str(index))
+        page.locator("#value").fill(str(value))
+        page.locator("#apply").click()
+        accepted = page.locator("#status").text_content().startswith("Applied")
+    stats = page.locator("#stats").text_content()
+    frame, lines = re.fullmatch(r"Frame (\d+) · [\d.]+ s · (\d+) lines", stats).groups()
+    return observation(int(frame), int(lines), image(page) != initial, accepted)
+
+
+play(web, SCHEMA, setup, step, (1240, 920), "sandbox.html")

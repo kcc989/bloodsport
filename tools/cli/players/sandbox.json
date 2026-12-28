@@ -1,0 +1,23 @@
+{
+  "name":"sandbox-pendulum",
+  "trace_schema":{"id":"sandbox.actions.v1","streams":{
+    "sim.frame":{"kind":"event","type":"integer","per_tick":true},
+    "sim.lines":{"kind":"event","type":"integer","per_tick":true},
+    "sim.changed":{"kind":"event","type":"boolean","per_tick":true},
+    "sim.accepted":{"kind":"event","type":"boolean","per_tick":true}
+  }},
+  "scenarios":{"impulse":{
+    "inputs":["observe",{"body":255,"impulse":1},{"body":2,"impulse":0.05},{"step":12},"reset"],
+    "expect":[
+      {"tick":0,"stream":"sim.lines","within":[1,8192]},
+      {"tick":1,"stream":"sim.accepted","values":[false]},
+      {"tick":1,"stream":"sim.changed","values":[false]},
+      {"tick":2,"stream":"sim.accepted","values":[true]},
+      {"tick":2,"stream":"sim.frame","values":[0]},
+      {"tick":3,"stream":"sim.frame","values":[12]},
+      {"tick":3,"stream":"sim.changed","values":[true]},
+      {"tick":4,"stream":"sim.frame","values":[0]},
+      {"tick":4,"stream":"sim.changed","values":[false]}
+    ]
+  }}
+}

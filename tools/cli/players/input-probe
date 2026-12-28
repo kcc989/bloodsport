@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Exercise the platform probe's mapped action and fixed-capacity queue."""
+import re
+import sys
+
+sys.dont_write_bytecode = True
+from browser import play
+
+
+def setup(page):
+    page.wait_for_function("document.querySelector('output').textContent.startsWith('Presses ')")
+
+
+def step(page, action):
+    canvas = page.locator("canvas")
+    if action == "down":
+        page.keyboard.down("Space")
+    elif action == "blur":
+        page.locator("h1").click()
+        page.keyboard.up("Space")
+    elif action == "focus":
+        canvas.click()
+    elif action == "tap":
+        canvas.tap()
+    elif isinstance(action, dict) and set(action) == {"burst"} and type(action["burst"]) is int \
+            and 1 <= action["burst"] <= 1024:
+        # One synchronous batch exercises the app's early-drain path between frames.
+        canvas.evaluate("""(node, n) => {
+            for (let i = 0; i < n; ++i)
+                for (const type of ["keydown", "keyup"])
+                    node.dispatchEvent(new KeyboardEvent(type, {code:"Space"}));
+        }""", action["burst"])
+    else:
+        sys.exit("expected down, blur, focus, tap or burst of 1..1024 pairs")
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(1))))")
+    status = page.locator("#status").text_content()
+    presses, releases = re.fullmatch(r"Presses (\d+) · Releases (\d+)", page.locator("output").text_content()).groups()
+    return {"action.down": int(presses), "action.up": int(releases),
+            "queue.drains": int(re.search(r"Early drains (\d+)", status)[1]),
+            "pointer.taps": int(re.search(r"Touches (\d+)", status)[1]),
+            "window.active": status.startswith("Active")}
+
+
+play("platform-only", "input.visible.v1", setup, step, (920, 820))

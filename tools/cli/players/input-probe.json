@@ -1,0 +1,25 @@
+{
+  "name":"platform-probe",
+  "trace_schema":{"id":"input.visible.v1","streams":{
+    "action.down":{"kind":"event","type":"integer","per_tick":true},
+    "action.up":{"kind":"event","type":"integer","per_tick":true},
+    "pointer.taps":{"kind":"event","type":"integer","per_tick":true},
+    "queue.drains":{"kind":"event","type":"integer","per_tick":true},
+    "window.active":{"kind":"event","type":"boolean","per_tick":true}
+  }},
+  "scenarios":{"backlog":{
+    "inputs":["down","down","blur","focus",{"burst":513},"tap"],
+    "expect":[
+      {"tick":0,"stream":"action.down","values":[1]},
+      {"tick":1,"stream":"action.down","values":[1]},
+      {"tick":1,"stream":"action.up","values":[0]},
+      {"tick":2,"stream":"action.up","values":[1]},
+      {"tick":2,"stream":"window.active","values":[false]},
+      {"tick":3,"stream":"window.active","values":[true]},
+      {"tick":4,"stream":"action.down","values":[514]},
+      {"tick":4,"stream":"action.up","values":[514]},
+      {"tick":4,"stream":"queue.drains","values":[4]},
+      {"tick":5,"stream":"pointer.taps","values":[1]}
+    ]
+  }}
+}

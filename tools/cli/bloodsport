@@ -244,8 +244,10 @@ def main():
                               pixel_protocol="bloodsport.failure-pixels.1",
                               repro_protocol="bloodsport.repro-kit.1", profile_limit=128, templates=projects.TEMPLATES, examples=[*APPS, "dispatch"],
                               project_file=projects.CONFIG, replay_protocol=adapters.FORMAT,
-                              players=sorted(path.stem for path in
-                                             Path(__file__).with_name("players").glob("*.json")),
+                              play_profile="bloodsport.play-profile.1",
+                              players=sorted(path.name for path in
+                                             Path(__file__).with_name("players").iterdir()
+                                             if path.is_file() and not path.suffix),
                               sample_protocol=parity.FORMAT, samplers=sorted(
                                   path.name for path in Path(__file__).with_name("samplers").iterdir()
                                   if path.is_file() and not path.suffix),
