@@ -250,7 +250,11 @@ key, ID, either zero or three proposed coordinates and the XYZ output.
 It returns a corner count. A short buffer returns -2 without committing
 a move. An expired mesh or ID returns -4. Use bs_web_nav_forget_query
 to release a plan. Limits match the native 256 plans per mesh and 1,024
-polygons per plan.
+polygons per plan. Plan, journey and recovery now return -5 when
+all 256 slots on the destination mesh are occupied (previously -3).
+The -3 status still covers backend and search limits. A full pool
+preserves all live handles. Release one before retrying or keep a
+spare for replacement. A failed recovery never frees its source.
 
 The WebIDL module exposes polygon refs, moveAlongSurface and the funnel.
 The host merges the visited prefix with the retained suffix following

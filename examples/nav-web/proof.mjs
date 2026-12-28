@@ -288,6 +288,14 @@ function layers(host, api, input, out, cache, bytes) {
     check(api.bs_web_nav_forget_query(key,weighted) && follow(weighted)===-4,"retired route");
     new Float32Array(api.memory.buffer,costs,2).set([1,1]);
     const id=plan();
+    const pool=Array.from({length:255},()=>api.bs_web_nav_journey_query(key,65535,0,.5,input,6,costs,2));
+    check(pool.every(slot=>slot>0) && new Set(pool).size===255,"shared journey budget");
+    check(plan()===-5 && api.bs_web_nav_recover_query(key,id,key,65535,0,.5,input,6,costs,2)===-5,
+          "saturation preserves current route");
+    const forget=slot=>api.bs_web_nav_forget_query(key,slot);
+    check(forget(pool[0]),"release a slot");
+    const fresh=plan();
+    check(fresh>0 && !forget(pool[0]) && forget(fresh) && pool.slice(1).every(forget),"reuse without alias");
     src[0]=9;
     check(follow(id,3,3)===-2 && follow(id,0)===2 && dst[0]===2,"short output rollback");
     check(follow(id)===2 && dst[0]===9,"move through tile");

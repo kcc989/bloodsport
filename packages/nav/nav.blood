@@ -263,10 +263,34 @@ pub struct Corridor {
     priv id: i32
 }
 
+/// Full means the live corridor budget is occupied. No existing handle is evicted.
+pub enum Planning {
+    Ready(Corridor),
+    Invalid,
+    Unreachable,
+    Full,
+    Closed,
+    BackendError,
+}
+
+priv fn planning(m: Mesh, id: i32) -> Planning {
+    if id>0 { return .Ready(Corridor {mesh:m,id}) }
+    match id {
+        0 => .Unreachable,
+        -1 => .Invalid,
+        -4 => .Closed,
+        -5 => .Full,
+        _ => .BackendError,
+    }
+}
+
+pub fn Mesh.try_plan(m: Mesh, f: Filter, start: Position, goal: Position, costs: [f32]) -> Planning needs { Detour } {
+    planning(m,Detour.plan(m.key,f.include_flags,f.exclude_flags,f.radius,start,goal,costs))
+}
+
 pub fn Mesh.plan(m: Mesh, f: Filter, start: Position, goal: Position, costs: [f32]) -> Option<Corridor> needs { Detour } {
-    let id = Detour.plan(m.key,f.include_flags,f.exclude_flags,f.radius,start,goal,costs)
-    if id <= 0 { return .None }
-    .Some(Corridor { mesh:m, id })
+    let .Ready(c)=m.try_plan(f,start,goal,costs) else { return .None }
+    .Some(c)
 }
 
 /// Empty input inspects the current funnel. One XYZ requests a local move.
@@ -319,10 +343,13 @@ pub struct Passage {
 }
 
 /// Opt in to links. Follow returns only the current ground leg.
+pub fn Mesh.try_journey(m: Mesh, f: Filter, start: Position, goal: Position, costs: [f32]) -> Planning needs { Detour } {
+    planning(m,Detour.journey(m.key,f.include_flags,f.exclude_flags,f.radius,start,goal,costs))
+}
+
 pub fn Mesh.journey(m: Mesh, f: Filter, start: Position, goal: Position, costs: [f32]) -> Option<Corridor> needs { Detour } {
-    let id=Detour.journey(m.key,f.include_flags,f.exclude_flags,f.radius,start,goal,costs)
-    if id<=0 { return .None }
-    .Some(Corridor {mesh:m,id})
+    let .Ready(c)=m.try_journey(f,start,goal,costs) else { return .None }
+    .Some(c)
 }
 
 pub fn Corridor.passage(c: Corridor, mut out: [Passage]) -> Path needs { Detour } {
