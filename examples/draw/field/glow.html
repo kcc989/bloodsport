@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>Glow · Linear particle composition</title>
+<link rel="icon" href="data:,">
+<style>
+body {background:#081620;color:#f6eade;font:14px system-ui;margin:0}
+main {width:512px;margin:18px auto}
+header,section,nav,label {display:flex;align-items:center;justify-content:space-between}
+strong {letter-spacing:.28em}
+canvas {display:block;margin:14px 0}
+output {color:#9ec2d2;font:12px monospace}
+label {gap:6px}
+input {accent-color:#ffbd75;width:96px;margin:0}
+nav {margin-top:16px}
+button,a {background:#163644;color:inherit;border:0;border-radius:6px;padding:8px 13px;cursor:pointer;text-decoration:none}
+a[aria-current] {color:#ffbd75}
+</style>
+<main>
+<header><strong>GLOW</strong><output>Preparing the emitter…</output></header>
+<canvas width="512" height="320" aria-label="Emissive particle trails on a shadowed textile"></canvas>
+<section>
+<label>Time <input id="time" type="range" min="0" max="3000" value="1100"></label>
+<label>Bloom <input id="gain" type="range" min="0" max="200" value="55"></label>
+<label>Exposure <input id="ev" type="range" min="0" max="400" value="100"></label>
+</section>
+<nav>Levels <a href="?levels=1">1</a><a href="?levels=2">2</a><a href="?levels=3">3</a>
+<button id="reset">Reset</button><button id="save">Export HDR pairs</button></nav>
+</main>
+<script type="module" src="glow.js"></script>
+</html>

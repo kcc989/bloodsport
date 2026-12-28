@@ -45,6 +45,15 @@ pub fn dispatch(d:Dispatch) -> Command {
 pub fn render(d:Render) -> Command {
     Command { code:9,id:d.group,args:[d.vertices,d.instances,d.clear,0,0,0] }
 }
+/// For full-screen filters, require binding zero and the output attachment
+/// to have this exact pixel extent. Use finish_at when drawing to a surface.
+pub fn render_matched(d:Render,width:u32,height:u32) -> Command {
+    if width==0 || height==0 { return Command {} }
+    let op=render(d)
+    op.args[3]=width
+    op.args[4]=height
+    op
+}
 pub fn dispose(id:u32) -> Command { Command { code:10,id } }
 pub fn finish() -> Command { Command { code:11 } }
 
@@ -200,6 +209,11 @@ priv fn preflight(mut table:[Command],ops:[Command],bytes:u32,shaders:u32,payloa
                     if pass.code!=0 || pipeline.code!=4 || (!indirect && (a[0]>65535 || a[1]>65535 || a[2]==0 || a[2]>65535)) { return false }
                 } else {
                     if pipeline.code!=5 || (c==9 && pipeline.args[1]!=0) { return false }
+                    if op.code==9 && (a[3]!=0 || a[4]!=0) {
+                        let image=next[(old.args[1]%64).to_u64()]
+                        if image.code!=2 || image.args[0]!=a[3] || image.args[1]!=a[4] ||
+                            extent.args[0]!=a[3] || extent.args[1]!=a[4] { return false }
+                    }
                     let state=pipeline.args[4]
                     if pass.code==0 {
                         if state>=8 || (c==9 && (state&1)!=0) { return false }

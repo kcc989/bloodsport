@@ -5,7 +5,8 @@ root=$PWD
 wgpu=$(realpath "${WGPU_HOME:?Use wgpu-native 29 release prefix}")
 cd target/field
 export LD_LIBRARY_PATH="$PWD:$wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-apps=(native tiles graph press canopy aperture silk orbit)
+apps=(native tiles graph press canopy aperture silk orbit glow)
+if [[ ${1:-} == --glow ]]; then apps=(glow); fi
 if [[ ${1:-} == --orbit ]]; then apps=(orbit); fi
 if [[ ${1:-} == --measure-aperture ]]; then apps=(aperture); fi
 extra=()

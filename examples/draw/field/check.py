@@ -135,6 +135,8 @@ with sync_playwright() as p:
     silk_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
     import orbit_test
     orbit_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
+    import glow_test
+    glow_test.verify(page,out,f"http://127.0.0.1:{server.server_port}/")
     assert not errors,errors
     browser.close()
 server.shutdown()

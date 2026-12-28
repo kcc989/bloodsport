@@ -4,6 +4,10 @@ namespace field
 /// and 48 triangle-list indices at words 4 and 38 with another mesh.
 @export("canopy_mesh")
 pub fn mesh(mut data:[u32],shape:u32) -> u32 {
+    caster_mesh(mut data,shape)
+}
+
+priv fn caster_mesh(mut data:[u32],shape:u32) -> u32 {
     if data.len<160 || shape>1 { return 0 }
     data[4]=0
     data[5]=0
