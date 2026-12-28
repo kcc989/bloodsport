@@ -35,7 +35,7 @@ members = ["field", "examples/draw/field/stride"] + ["sdk/" + row["path"] for ro
 Path("workspace.blood").write_text('Workspace {toolchain:"' + kit["toolchain"] +
                                    '",members:' + json.dumps(members) + '}\n')
 PY
-cp "$demo"/{*.wgsl,app.js,index.html} sdk/packages/gfx/{motion,temporal,shadow}.wgsl \
+cp "$demo"/{*.wgsl,app.js,index.html} sdk/packages/gfx/{motion,motion_skin,temporal,shadow}.wgsl \
    sdk/backends/gfx-web/{commands,readback}.js target/stride/web/
 timeout 120s blood check
 timeout 120s blood test
