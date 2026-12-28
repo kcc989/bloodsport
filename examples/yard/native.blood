@@ -1,0 +1,43 @@
+namespace yard
+
+pub fn main() needs { std.sys.Clock,std.sys.Stdio,std.sys.Fs } fails { std.sys.IoError,audio.Error } {
+    let .Some(scene)=prepare() else { assert false; return }
+    let clip=audio.Buffer.silent(48000,256*512)
+    let before=std.perf.heap_allocs()
+    let start=std.perf.now_ns()
+    let worst:u64=0
+    for i in 0..256 {
+        let t=std.perf.now_ns()
+        assert render(mut scene,i.to_u32(),0.0,0.25,mut clip.samples[i*1024..i*1024+1024])
+        worst=std.num.max(worst,std.perf.now_ns()-t)
+    }
+    let mean=(std.perf.now_ns()-start)/256
+    let extra=std.perf.heap_allocs()-before
+    assert extra==0 && clip.all_finite()
+    let wav=audio.encode_wav_f32(clip)?
+    std.sys.Fs.write("yard.wav",wav)?
+    std.sys.Stdio.write_out("Yard 512-frame blocks, mean ${mean} ns, max ${worst} ns, ${extra} Blood allocations\n")?
+    reset(mut scene)
+    let block=Vec.filled(1024,0.0f32)
+    provide { audio_sdl.Host } {
+        let .Some(device)=audio_sdl.open() else { assert false; return }
+        defer { let _=device.close() }
+        let waits:u64=0
+        for i in 0..256 {
+            assert render(mut scene,i.to_u32(),0.0,0.25,mut block)
+            for j in 0..1024 { assert block[j]==clip.samples[i*1024+j] }
+            while device.refill(8192,512) is .Ready(0) {
+                assert waits<6000
+                std.sys.Clock.sleep(std.time.nanos(1000000))
+                waits+=1
+            }
+            assert device.submit(block) is .Queued
+            if i==15 { assert device.resume() }
+        }
+        for _ in 0..1000 {
+            if device.frames()==0 { break }
+            std.sys.Clock.sleep(std.time.nanos(1000000))
+        }
+        assert device.frames()==0
+    }
+}

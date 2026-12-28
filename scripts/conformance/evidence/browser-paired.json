@@ -1,0 +1,46 @@
+{
+  "browser": "156.0.8078.79",
+  "adapter": "swiftshader",
+  "seconds": 90,
+  "samples": [
+    {
+      "elapsed": 0.007,
+      "buffers": 2,
+      "textures": 1,
+      "submissions": 1,
+      "live": 0,
+      "heap": 2930496,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 33.767,
+      "buffers": 62,
+      "textures": 31,
+      "submissions": 31,
+      "live": 0,
+      "heap": 2424369,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 66.818,
+      "buffers": 122,
+      "textures": 61,
+      "submissions": 61,
+      "live": 0,
+      "heap": 3210125,
+      "status": "Released \u00b7 0 resources"
+    },
+    {
+      "elapsed": 91.008,
+      "buffers": 166,
+      "textures": 83,
+      "submissions": 83,
+      "live": 0,
+      "heap": 2382949,
+      "status": "Released \u00b7 0 resources"
+    }
+  ],
+  "wasm": "d9afbb7f8b04a56dd8383b23c608225188962ddc4bcb8ca8c9e16fc4739db5b3",
+  "native_first_rgba": "2a2058d0cb201179a6b4ef0ab69f49610a549bc15165ef7eed62603c3ba63a41",
+  "canvas": "dfad30314d36174106d0cdca347e34bc4f95558ea6143572697a91c2a735477d"
+}

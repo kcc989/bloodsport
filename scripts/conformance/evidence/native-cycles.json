@@ -1,0 +1,118 @@
+{
+  "cycles": 200,
+  "samples": [
+    {
+      "cycle": 1,
+      "rss_bytes": 66912256,
+      "seconds": 0.305
+    },
+    {
+      "cycle": 10,
+      "rss_bytes": 89227264,
+      "seconds": 2.689
+    },
+    {
+      "cycle": 20,
+      "rss_bytes": 90181632,
+      "seconds": 6.328
+    },
+    {
+      "cycle": 30,
+      "rss_bytes": 88977408,
+      "seconds": 10.236
+    },
+    {
+      "cycle": 40,
+      "rss_bytes": 89325568,
+      "seconds": 13.384
+    },
+    {
+      "cycle": 50,
+      "rss_bytes": 89063424,
+      "seconds": 16.141
+    },
+    {
+      "cycle": 60,
+      "rss_bytes": 90185728,
+      "seconds": 18.745
+    },
+    {
+      "cycle": 70,
+      "rss_bytes": 90198016,
+      "seconds": 21.247
+    },
+    {
+      "cycle": 80,
+      "rss_bytes": 90460160,
+      "seconds": 24.035
+    },
+    {
+      "cycle": 90,
+      "rss_bytes": 90734592,
+      "seconds": 27.889
+    },
+    {
+      "cycle": 100,
+      "rss_bytes": 87908352,
+      "seconds": 30.749
+    },
+    {
+      "cycle": 110,
+      "rss_bytes": 90882048,
+      "seconds": 33.26
+    },
+    {
+      "cycle": 120,
+      "rss_bytes": 90370048,
+      "seconds": 35.959
+    },
+    {
+      "cycle": 130,
+      "rss_bytes": 89305088,
+      "seconds": 38.743
+    },
+    {
+      "cycle": 140,
+      "rss_bytes": 87027712,
+      "seconds": 41.639
+    },
+    {
+      "cycle": 150,
+      "rss_bytes": 91111424,
+      "seconds": 43.94
+    },
+    {
+      "cycle": 160,
+      "rss_bytes": 90959872,
+      "seconds": 46.49
+    },
+    {
+      "cycle": 170,
+      "rss_bytes": 91959296,
+      "seconds": 48.889
+    },
+    {
+      "cycle": 180,
+      "rss_bytes": 90898432,
+      "seconds": 52.091
+    },
+    {
+      "cycle": 190,
+      "rss_bytes": 90173440,
+      "seconds": 54.341
+    },
+    {
+      "cycle": 200,
+      "rss_bytes": 90103808,
+      "seconds": 56.782
+    }
+  ],
+  "rgba": {
+    "first": "2a2058d0cb201179a6b4ef0ab69f49610a549bc15165ef7eed62603c3ba63a41",
+    "moved": "6774609930f5db35f20dac8591ac5b8ed2b9ddc42eddded458a0d258c06461b6",
+    "rebuilt": "6774609930f5db35f20dac8591ac5b8ed2b9ddc42eddded458a0d258c06461b6",
+    "again": "6774609930f5db35f20dac8591ac5b8ed2b9ddc42eddded458a0d258c06461b6"
+  },
+  "blood_library": "57852aba9f15ae729d25202c5ccad4f5738e1b820b037d9a0939ca28420933d8",
+  "host": "9810521eef94abeb6abe4e8be8db2cadae1a69d2f596fea5645cc5c690bc5a0a"
+}

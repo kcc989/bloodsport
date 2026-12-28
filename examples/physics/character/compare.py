@@ -33,7 +33,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/?test")
             page.wait_for_function("document.body.dataset.frames || false", timeout=10000)
-            assert page.locator("body").get_attribute("data-frames")=="617"
+            assert page.locator("body").get_attribute("data-frames")=="917"
             print("128 motion controllers browser p50 / p95 ms",page.locator("body").get_attribute("data-ms"))
             page.locator("#cycle").click()
             assert "1.400 m achieved" in page.inner_text("#metrics")
@@ -51,8 +51,16 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             page.locator("#reset").click()
             page.locator("#one").click()
             assert "Frame 1 " in page.inner_text("#metrics")
+            page.locator("#mode").select_option("5")
+            page.locator("#cycle").click()
+            assert "1.400 m achieved" in page.inner_text("#metrics")
+            assert "Sole height" in page.inner_text("#feet")
+            page.locator("#mode").select_option("6")
+            page.locator("#cycle").click()
+            page.locator("#cycle").click()
+            assert page.inner_text("#feedback")=="Wall contact"
             assert not errors, errors
-            print("60 sampled poses and 617 browser motion frames matched, controls passed")
+            print("60 sampled poses and 917 browser motion frames matched, controls passed")
             browser.close()
     finally:
         server.shutdown()
