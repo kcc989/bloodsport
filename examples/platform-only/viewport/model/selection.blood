@@ -50,3 +50,26 @@ test "backwards selection keeps its active end under scale and letterbox" {
     assert selection(words,16,16,mut dst)==0
     assert selection(words,17,1,mut dst)==-1
 }
+
+// Replay one absolute sample against a fixed later 800 × 600 logical window.
+// Output design X, or a separate sentinel for mismatch, margin and outside.
+priv fn column(hit:Option<platform.PointerHit>) -> i32 {
+    let .Some(value) = hit else { return -1 }
+    match value {
+        .Content {x,..} => x
+        .Margin => -2
+        .Outside => -3
+    }
+}
+
+@export("bs_view_delay")
+pub fn delay(words:[i32],mut out:[i32]) -> i32 {
+    if out.len()!=3 { return 0 }
+    let .Some(point) = platform.pointer_sample(words) else { return 0 }
+    let .Some(s) = platform.surface([-1,0,0,0,0,800,600,800,600,1,0,0]) else { return 0 }
+    let .Some(v) = platform.fit_viewport(s,320,180) else { return 0 }
+    out[0] = column(platform.map_sample(v,point,.KeepCell))
+    out[1] = column(platform.map_sample(v,point,.ScaleToWindow))
+    out[2] = column(platform.map_sample(v,point,.RequireExtent))
+    1
+}

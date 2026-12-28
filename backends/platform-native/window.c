@@ -22,7 +22,7 @@ static int32_t wheel_units(double steps) {
 enum { MAX_WINDOWS = 16, QUEUE_SIZE = 512 };
 typedef struct {
     uint64_t stamp, serial;
-    int32_t words[5];
+    int32_t words[5], position[4];
     char *text;
 } Record;
 
@@ -32,7 +32,7 @@ typedef struct {
     SDL_MetalView metal;
 #endif
     uint32_t id, sdl_id;
-    int hidden;
+    int hidden, event_width, event_height;
     bool minimized, obscured;
     size_t head, count, peak;
     uint64_t stalls;
@@ -124,6 +124,8 @@ uint32_t bs_window_create(int32_t width, int32_t height, uint32_t flags) {
     Slot *s = slots;
     while (s->window) ++s;
     s->window = window;
+    // Advance in FIFO order. SDL_GetWindowSize can already describe a later event.
+    SDL_GetWindowSize(window, &s->event_width, &s->event_height);
     s->sdl_id = SDL_GetWindowID(window);
     s->id = next_id++;
     s->hidden = initial_cursor == SDL_DISABLE;
@@ -417,8 +419,7 @@ static int pump(void) {
         case SDL_FINGERUP: {
             target = by_sdl(e.tfinger.windowID);
             if (!target || e.tfinger.touchId == SDL_MOUSE_TOUCHID) continue;
-            int w, h;
-            SDL_GetWindowSize(target->window, &w, &h);
+            int w = target->event_width, h = target->event_height;
             kind = e.type == SDL_FINGERDOWN ? 11 : e.type == SDL_FINGERMOTION ? 12 : 13;
             a = touch_coordinate(e.tfinger.x, w);
             b = touch_coordinate(e.tfinger.y, h);
@@ -498,6 +499,8 @@ static int pump(void) {
                 kind = 5;
                 break;
             case SDL_WINDOWEVENT_SIZE_CHANGED:
+                target->event_width = e.window.data1;
+                target->event_height = e.window.data2;
                 kind = 6;
                 a = e.window.data1;
                 b = e.window.data2;
@@ -521,6 +524,14 @@ static int pump(void) {
         if (target && suspended(target) && (kind <= 3 || (kind >= 8 && kind <= 16) || kind == 27)) continue;
         Record record = {0};
         record.text = text;
+        bool button = kind == 9 || kind == 10;
+        if (target && (kind == 3 || (kind >= 11 && kind <= 13) ||
+                       (button && capture_owner != target->id))) {
+            record.position[0] = button ? e.button.x : a;
+            record.position[1] = button ? e.button.y : b;
+            record.position[2] = target->event_width;
+            record.position[3] = target->event_height;
+        }
         int32_t *words = record.words;
         words[0] = kind;
         words[1] = a;
@@ -570,7 +581,7 @@ uint64_t bs_window_poll(uint32_t id, int32_t *words, size_t count) {
     }
 }
 
-static uint64_t next_event(int32_t *words, uint8_t *bytes, size_t capacity, bool include_text) {
+static uint64_t next_event(int32_t *words, uint8_t *bytes, size_t capacity, bool include_text, int32_t *position) {
     for (;;) {
         Slot *first = NULL;
         for (size_t i = 0; i < MAX_WINDOWS; ++i) {
@@ -581,6 +592,7 @@ static uint64_t next_event(int32_t *words, uint8_t *bytes, size_t capacity, bool
         if (first) {
             words[5] = (int32_t)first->id;
             const Record *r = &first->queue[first->head];
+            if (position) memcpy(position, r->position, sizeof r->position);
             if (include_text && r->text) {
                 size_t n = strlen(r->text);
                 if (n > INT32_MAX) {
@@ -605,13 +617,19 @@ static uint64_t next_event(int32_t *words, uint8_t *bytes, size_t capacity, bool
 
 uint64_t bs_window_poll_any(int32_t *words, size_t count) {
     if (!live || !words || count < 6) return 0;
-    return next_event(words, NULL, 0, false);
+    return next_event(words, NULL, 0, false, NULL);
 }
 
 uint64_t bs_window_poll_entry(int32_t *words, size_t count, uint8_t *bytes, size_t capacity) {
     if (!live || !words || count < 7 || (!bytes && capacity)) return 0;
     words[6] = 0;
-    return next_event(words, bytes, capacity, true);
+    return next_event(words, bytes, capacity, true, NULL);
+}
+
+uint64_t bs_window_poll_located(int32_t *words, size_t count, uint8_t *bytes, size_t capacity, uint32_t include_text) {
+    if (!live || !words || count != 11 || (!bytes && capacity) || include_text > 1) return 0;
+    words[6] = 0;
+    return next_event(words, bytes, capacity, include_text != 0, words + 7);
 }
 
 uint32_t bs_window_metrics(uint32_t id, int32_t *words, size_t count) {

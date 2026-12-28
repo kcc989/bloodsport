@@ -9,15 +9,16 @@ typedef struct {
     int anchor, caret, length, editing, dragging;
 } Editor;
 
-static void point(Editor *e, int x, int y, int extend) {
+static int point(Editor *e, const int32_t *ev, int extend) {
     int32_t m[12];
-    if (!bs_window_metrics(e->id,m,12) || !m[9]) return;
-    int slot = bs_view_cell(m,12,x,y);
-    if (slot < 0) return;
-    if (!e->editing && !bs_window_text(e->id,1)) return;
+    if (!bs_window_metrics(e->id,m,12) || !m[9] || m[5]!=ev[9] || m[6]!=ev[10]) return 0;
+    int slot = bs_view_cell(m,12,ev[7],ev[8]);
+    if (slot < 0) return 0;
+    if (!e->editing && !bs_window_text(e->id,1)) return 0;
     e->editing = 1;
     e->caret = SDL_min(slot,e->length);
     if (!extend) e->anchor = e->caret;
+    return 1;
 }
 
 static int draw(Editor *e) {
@@ -49,25 +50,18 @@ static int draw(Editor *e) {
 }
 
 static int run(Editor *a, Editor *b) {
-    int32_t ev[7];
+    int32_t ev[11];
     uint8_t text[64];
     for (;;) {
-        while (bs_window_poll_entry(ev,7,text,sizeof text)) {
+        while (bs_window_poll_located(ev,11,text,sizeof text,1)) {
             Editor *e = (uint32_t)ev[5]==a->id ? a : b;
             switch (ev[0]) {
             case 7: return 0;
             case 1: if (ev[1]==SDL_SCANCODE_ESCAPE) return 0; break;
             case 4: e->editing = e->dragging = 0; break;
             case 6: case 10: e->dragging = 0; break;
-            case 9: {
-                if (ev[1]!=1 || SDL_GetMouseFocus()!=bs_window_borrow(e->id)) break;
-                int x,y;
-                SDL_GetMouseState(&x,&y);
-                point(e,x,y,0);
-                e->dragging = e->editing;
-                break;
-            }
-            case 3: if (e->dragging) point(e,ev[1],ev[2],1); break;
+            case 9: if (ev[1]==1) e->dragging = point(e,ev,0); break;
+            case 3: if (e->dragging) point(e,ev,1); break;
             case 20:
                 if (e->editing && ev[6]==1 && text[0]>=32 && text[0]<=126) {
                     int left = SDL_min(e->anchor,e->caret), right = SDL_max(e->anchor,e->caret);

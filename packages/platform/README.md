@@ -169,3 +169,50 @@ host for direct canvas events, including ancestor CSS zoom where the browser
 exposes `currentCSSZoom`. Otherwise the factor defaults to one. Relative
 movement is unchanged. Keep canvas padding and borders at zero.
 See the [two-editor sample](../../examples/platform-only/viewport/#selection-rulers).
+
+## Delayed pointer input
+
+On native, use `platform_native.poll_any()` or the Physical branch of
+`poll_entry` and keep `Routed.position` together with the event. Single-window
+`poll` still returns the compact event alone. In the browser opt in with
+`attach(canvas, emit, config, {positions:true})` and keep `event.position`.
+Each sample contains signed logical x and y plus the logical width and
+height. Off-window drags may be outside those bounds. The same four words
+in that order decode via `platform.pointer_sample`. Nonpositive dimensions
+are unavailable.
+
+Absolute moves, unlocked mouse buttons and touch samples carry positions.
+Relative motion, locked mouse buttons, controllers, keys, focus and resize
+events have none. A browser cancellation synthesized from lost capture has
+no reliable point. End the contact by ID. Release drag state on blur or
+cancellation even if a pending sample still maps into content.
+
+The native bridge stores the point on the SDL event and advances each
+window's logical size in SDL size-event order. Touch fractions convert using
+that size. Browsers snapshot CSS zoom and logical size at pointer dispatch,
+before callbacks can move focus or change layout. Coalesced samples share
+the dispatch extent. These are the inputs available from each host. An OS
+or browser may combine earlier events. No framebuffer or camera history is
+inferred from the dimensions.
+
+Call `platform.map_sample(view,point,policy)` with a retained viewport to
+hit-test the original layout, or pass the latest viewport and choose:
+
+| Policy | Behavior when logical size changes |
+| --- | --- |
+| RequireExtent | Return None |
+| KeepCell | Use the original logical coordinates |
+| ScaleToWindow | Scale each cell center to the new window, preserving outside hits |
+
+A mapped Margin or Outside is a valid result. Equal extents do not prove
+that a camera, DPI setting or focus epoch is unchanged. If those matter,
+keep an application revision and its viewport with the event and reject
+expired revisions. Use a bounded history with your own overflow policy.
+
+The native queue adds four i32 words per slot, 128 KiB across 16 windows
+of 512 slots. No new per-event heap allocation is required there. The web
+ring holds one optional sample per accepted event. Handle a full ring before
+offering later events. BSIR v1 and `input.Event` are unchanged and do not
+store this additional data. For replay keep a parallel bounded stream keyed
+by source and FIFO ordinal, including empty entries, or record the resolved
+app action. Timestamps alone cannot identify simultaneous samples.
