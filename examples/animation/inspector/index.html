@@ -17,13 +17,13 @@ hr{width:100%;border:0;border-top:1px solid #325162;margin:18px 0}
 #list{overflow:auto;flex:1;margin-top:10px}#list article{padding:3px}#list button{font-size:14px}
 #status{color:#ffbe68}footer{font-size:13px;margin-top:16px}#time{width:175px}
 </style>
-<header><h1>Pose inspector</h1><select id="model"><option>CesiumMan</option><option>RiggedFigure</option></select></header>
+<header><h1>Pose inspector</h1><select id="model"><option>CesiumMan</option><option>RiggedFigure</option><option value="Survey">Fox · Survey</option><option value="Walk">Fox · Walk</option><option value="Run">Fox · Run</option></select></header>
 <main>
 <canvas width="600" height="500"></canvas>
 <aside>
 <h2>Local pose graph</h2>
 <article><span>0 · First pose</span><span>1 · Clip sample</span><b>→ 2 · Blend</b></article>
-<p>22 nodes · 19 joints · 61 samples</p>
+<p id="summary">22 nodes · 19 joints · 61 samples</p>
 <article>Weight <input id="weight" aria-label="Blend weight" type="range" value="100"><output id="mix"></output></article>
 <hr>
 <h2>Clip events</h2>
@@ -33,5 +33,5 @@ hr{width:100%;border:0;border-top:1px solid #325162;margin:18px 0}
 </aside>
 </main>
 <section><button id="play">Play</button><input aria-label="Clip sample" id="frame" type="range" max="60" value="16"><output id="time"></output></section>
-<footer><span>Motion © 2017 Cesium · CC BY 4.0 · Adapted skeleton view</span><span id="status">Loading local clips…</span></footer>
+<footer><span id="credit">Motion © 2017 Cesium · CC BY 4.0 · Adapted skeleton view</span><span id="status">Loading local clips…</span></footer>
 <script type="module" src="view.js"></script>

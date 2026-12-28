@@ -2,12 +2,12 @@ const $ = id => document.getElementById(id);
 const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d");
 const [wasm,...clips] = await Promise.all([
   WebAssembly.instantiateStreaming(fetch("view.wasm"),{env:{}}),
-  ...Array.from($("model").options,o=>fetch(o.value+".glb").then(r=>r.arrayBuffer()))
+  ...["CesiumMan","RiggedFigure","Fox"].map(name=>fetch(name+".glb").then(r=>r.arrayBuffer()))
 ]);
 const api = wasm.instance.exports;
 api.__wasm_call_ctors?.();
-const banks = clips.map(()=>[]);
-let rows, duration, raf, start;
+const banks = Array.from($("model").options).map(()=>[]);
+let rows, duration, raf, start, nodes, scale, cx, cy;
 const model = () => $("model").selectedIndex;
 const frame = () => Number($("frame").value);
 
@@ -18,13 +18,28 @@ function buffer(bytes,fn) {
   try { return fn(ptr); } finally { api.blood_free(ptr,bytes); }
 }
 function sample() {
-  const data = clips[model()], weight = Number($("weight").value)/100;
-  buffer(data.byteLength,input=>buffer(61*88*4,out=>{
+  const data = clips[Math.min(2,model())], weight = Number($("weight").value)/100;
+  const fox = model()>=2;
+  nodes = fox?26:22;
+  $("summary").textContent = nodes+" nodes · "+(fox?24:19)+" joints · 61 samples";
+  $("credit").textContent = fox ? "Fox · PixelMannen (CC0) · tomkranis, AsoboStudio and scurest (CC BY 4.0) · Adapted projection" :
+    "Motion © 2017 Cesium · CC BY 4.0 · Adapted skeleton view";
+  buffer(data.byteLength,input=>buffer(61*nodes*4*4,out=>{
     new Uint8Array(api.memory.buffer,input,data.byteLength).set(new Uint8Array(data));
-    duration = api.sample_graph(input,data.byteLength,model(),weight,out,61*88);
+    duration = api.sample_graph(input,data.byteLength,model(),weight,out,61*nodes*4);
     if (!(duration>0)) throw Error("Invalid graph");
-    rows = new Float32Array(api.memory.buffer,out,61*88).slice();
+    rows = new Float32Array(api.memory.buffer,out,61*nodes*4).slice();
   }));
+  const xs=[], ys=[];
+  for(let k=0;k<rows.length;k+=4) {
+    if (k/4%nodes < (fox?2:3-model())) continue;
+    xs.push(.81*rows[k]-.59*rows[k+2]);
+    ys.push(rows[k+1]-.11*rows[k+2]);
+  }
+  const bounds = a=>[Math.min(...a),Math.max(...a)];
+  const [x0,x1] = bounds(xs), [y0,y1] = bounds(ys);
+  cx=(x0+x1)/2;cy=(y0+y1)/2;
+  scale=Math.min(510/(x1-x0),370/(y1-y0));
   $("mix").value = weight.toFixed(2);
   events();
   draw();
@@ -59,10 +74,10 @@ function events() {
   });
 }
 function draw() {
-  const f = frame(), root = 3-model();
+  const f = frame(), root = model()>=2?2:3-model();
   const point = i=>{
-    const k = 88*f+i*4;
-    return [300+220*(.81*rows[k]-.59*rows[k+2]),420-220*rows[k+1]+25*rows[k+2]];
+    const k = 4*nodes*f+i*4;
+    return [300+scale*(.81*rows[k]-.59*rows[k+2]-cx),245-scale*(rows[k+1]-cy-.11*rows[k+2])];
   };
   ctx.clearRect(0,0,600,500);
   ctx.lineCap="round";
@@ -72,12 +87,12 @@ function draw() {
     ctx.beginPath();ctx.moveTo(25,y);ctx.lineTo(575,y);ctx.stroke();
   }
   ctx.strokeStyle="#56dcbc";ctx.lineWidth=6;
-  for (let j=root+1;j<22;j++) {
-    const parent = rows[88*f+4*j+3];
+  for (let j=root+1;j<nodes;j++) {
+    const parent = rows[4*nodes*f+4*j+3];
     if (parent<root) continue;
     ctx.beginPath();ctx.moveTo(...point(parent));ctx.lineTo(...point(j));ctx.stroke();
   }
-  for (let j=root;j<22;j++) {
+  for (let j=root;j<nodes;j++) {
     ctx.fillStyle=j===root?"#ffbe68":"#d5fcff";
     ctx.beginPath();ctx.arc(...point(j),j===root?7:4,0,2*Math.PI);ctx.fill();
   }
@@ -118,3 +133,4 @@ sample();
 
 // Expose the high-water capacity for the repeat-load check, never a live view.
 export function memoryBytes() { return api.memory.buffer.byteLength; }
+export function snapshot() { return rows.slice(); }
