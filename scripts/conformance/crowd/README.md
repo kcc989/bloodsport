@@ -33,10 +33,10 @@ committed HEAD. The application sources and instrumentation come from the
 working tree. The build hashes all web artifacts and stores the SDK revision
 and archive digest in `build.json`. The runner verifies these inputs, starts
 a loopback server, requires the requested backend and saves `report.json`,
-`state.bin`, `start.png` and `end.png` per mode. Compare runs scalar, spatial and
-bulk. It requires identical saves and decoded pixels at each endpoint
+`state.bin`, `start.png` and `end.png` per mode. Compare runs scalar, spatial, bulk and
+vectors. It requires identical saves and decoded pixels at each endpoint
 before writing `comparison.json`. Use `--mode scalar` (default),
-`--mode spatial` or `--mode bulk` for a single run. Frame counts from 3 to 1,100 are supported with a
+`--mode spatial`, `--mode vectors` or `--mode bulk` for a single run. Frame counts from 3 to 1,100 are supported with a
 ten-minute browser limit. A short run checks functionality only.
 
 The [existing importer](../../../examples/rig-view/knight.py) downloads the
@@ -104,7 +104,8 @@ separate tests. Results stay local.
   samples. The snapshot excludes the floor. Each collider sits at its
   body's origin, and the app checks owner IDs. This shortcut requires
   that layout. Bulk makes 52 calls for one step, 50 contacts and one
-  position transfer. Four JS calls into Blood advance, read, assemble
+  position transfer. Vectors uses 126 calls including 75 packed reads.
+  Four JS calls into Blood advance, read, assemble
   and place the poses.
   Setup and counter reads are separate.
 * A timestamp query pair brackets each WebGPU pass. The runner resolves
@@ -150,6 +151,48 @@ Simulation fell below the 4 ms p95 target on this run. The software frame
 time exceeded 16.67 ms by a wide margin, with the color pass the largest
 cost. Physical GPU performance, native bridge cost and 60 FPS remain open.
 
+## Public solver packets
+
+Use `--mode vectors` to run the [solver packet API](../../../packages/physics/spatial.blood)
+from [physics PR 256](https://github.com/kcc989/bloodsport/pull/256).
+An application with typed handles can call `World.positions_into` on a
+slice of bodies and discard output on failure. Crossing owns a fixed
+array of 50 solver tokens. It uses the same public `Solver.vectors`
+binding directly. Each pair returns two XY packets and one paired Z
+packet. These are body origins, independent of collider shape or offset.
+The 75 packets, 50 floor checks and one step cost 126 boundary crossings.
+This path needs no experimental position adapter.
+
+[Five Node runs](vectors-linux.json) using [9a39261](https://github.com/kcc989/bloodsport/commit/9a392618c0fbc11ab2f23a404b061c638ac0eea9)
+matched all four paths over 1,200 ticks each. The final save SHA-256
+was `f3aa7b75f5729841ba3a8d914acfd60f20a2b091c4a6fe2afe44758c8afa3778`.
+The read interval includes contact tests. Each entry below is the median
+of five per-process p95 values in microseconds.
+
+| CPU stage | Scalar | Spatial | Bulk experiment | Public vectors |
+| --- | ---: | ---: | ---: | ---: |
+| Step | 255.397 | 244.914 | 261.432 | 245.133 |
+| Read | 41.832 | 38.695 | 23.535 | 28.549 |
+| Pose | 65.280 | 68.992 | 63.754 | 68.706 |
+| Simulation | 340.851 | 338.231 | 350.215 | 316.010 |
+
+The [1440p Chromium check](vectors-web.json) used 15 measured frames per
+mode. All four runs matched at both RGBA endpoints and in the final
+solver bytes. The scene changed by 244,629 pixels. Simulation p95 was
+3.330, 5.775, 2.320 and 7.250 ms in table order. Compilation and other
+software GPU tests overlapped these short runs. They establish state
+and rendering parity only. The scalar default stays in place.
+
+### Request for the physics maintainer
+
+The paired API covers today's workload. For a future single-call test,
+please expose an optional solver-owned gather for an ordered list of body
+tokens. Preserve duplicates, reject stale worlds and handles, and provide
+a versioned read-only view of XYZ triples with an explicit lifetime and
+count. The host should copy between separate WASM memories. A checked
+native output slice would allow the same test without JS. Compare against
+the existing packet path before making any default change.
+
 ## Body position batch
 
 The [experimental adapter](positions.rs) lives in the benchmark. The build
@@ -171,7 +214,7 @@ Missing or stale handles, an invalid count or a nonfinite coordinate
 leave the previous result intact. The test covers reversed ordering,
 a bad last ID, lengths 0, 49 and 51, and reads after close.
 
-The [CPU comparison](paired.mjs) rotates which of the three worlds steps
+The [CPU comparison](paired.mjs) rotates which of the four worlds steps
 first, verifies all 1,200 runner and palette updates byte for byte, and
 checks identical initial and final solver saves. It excludes 120 warmup
 ticks and times the complete read, including both per-tick views and

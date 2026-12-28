@@ -1,0 +1,401 @@
+{
+  "build": {
+    "revision": "9a392618c0fbc11ab2f23a404b061c638ac0eea9",
+    "archive": "cdbacd3599ab6863baed3abd53f89018af679f9c0911b2f5fd1f1d3998e42bd7",
+    "sha256": {
+      "app.wasm": "ec76f784a2528294429c95b96d6fdbb29a7a135b5a7390029da9ca8e422b6229",
+      "bench.js": "f0edb33fc19577fa02c44aa89b3875ea3b364de8a0bccfd425e9457134f13f63",
+      "index.html": "a722feafc4ef889d26d272b28c8cddf733372214d436f4d7d5191b95bc54ea11",
+      "knight.glb": "909b59f3da283192345a3d1662ced4fd1e5586b4eb36401486622c57baf2c45c",
+      "knight.rgba": "9c027087fbc4645cd7029a5162c26ba564692921479ed284dfc6cf1250a5a888",
+      "lit.js": "e5621513d078c97acf37f7b7c046023524f41e72bb94c1011a77a71baceff83d",
+      "lit.wgsl": "a3200fe3d2c0dbf9fdae37a6f9f160514ff214ee7990e4e5d79652127ebbb0b5",
+      "profiles.json": "41250668e8a1eb40e030b1f75308f045e87a5c82b06e40f507cbccc9b3e54836",
+      "solver.mjs": "e19f74d02b40a1f9094a3745f7b876b676c6fce453ba140a99f3987f93c9dbf6",
+      "solver.wasm": "de545f7d104b17455b4cc6c7421b2d84c46626f9f6d7257d77103c5302ef398b"
+    }
+  },
+  "adapter": {
+    "vendor": "google",
+    "architecture": "swiftshader",
+    "description": "",
+    "gpuName": "",
+    "isFallbackAdapter": true
+  },
+  "browser": "156.0.8078.79",
+  "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "quality": "reference",
+  "count": 15,
+  "warmup": 12,
+  "changed_pixels": 244629,
+  "state_sha256": "cc8bf52c0e3e6fefcdd0788961e88d4596a37dffead55b5d39e1436ae44b2cfc",
+  "state_bytes": 65212,
+  "scalar": {
+    "skin_ms": {
+      "p50": 24.56261,
+      "p95": 73.07776,
+      "max": 73.07776
+    },
+    "shadow_ms": {
+      "p50": 62.16859,
+      "p95": 183.59378,
+      "max": 183.59378
+    },
+    "color_ms": {
+      "p50": 611.96252,
+      "p95": 850.38687,
+      "max": 850.38687
+    },
+    "buffers": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "textures": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "writes": {
+      "p50": 3,
+      "p95": 3,
+      "max": 3
+    },
+    "bytes": {
+      "p50": 98576,
+      "p95": 98576,
+      "max": 98576
+    },
+    "step_ms": {
+      "p50": 0.66,
+      "p95": 1.44,
+      "max": 1.44
+    },
+    "read_ms": {
+      "p50": 0.065,
+      "p95": 2.12,
+      "max": 2.12
+    },
+    "physics_ms": {
+      "p50": 0.79,
+      "p95": 3.11,
+      "max": 3.11
+    },
+    "pose_ms": {
+      "p50": 0.145,
+      "p95": 0.505,
+      "max": 0.505
+    },
+    "simulation_ms": {
+      "p50": 1.035,
+      "p95": 3.33,
+      "max": 3.33
+    },
+    "encode_submit_ms": {
+      "p50": 0.775,
+      "p95": 2.28,
+      "max": 2.28
+    },
+    "synchronized_ms": {
+      "p50": 857.78,
+      "p95": 1023.095,
+      "max": 1023.095
+    },
+    "solver_calls": {
+      "p50": 201,
+      "p95": 201,
+      "max": 201
+    },
+    "blood_allocs": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "rust_requests": {
+      "p50": 10,
+      "p95": 15,
+      "max": 15
+    },
+    "wasm_growth": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    }
+  },
+  "spatial": {
+    "skin_ms": {
+      "p50": 34.90447,
+      "p95": 52.19511,
+      "max": 52.19511
+    },
+    "shadow_ms": {
+      "p50": 93.51743,
+      "p95": 187.99984,
+      "max": 187.99984
+    },
+    "color_ms": {
+      "p50": 793.17498,
+      "p95": 897.79549,
+      "max": 897.79549
+    },
+    "buffers": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "textures": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "writes": {
+      "p50": 3,
+      "p95": 3,
+      "max": 3
+    },
+    "bytes": {
+      "p50": 98576,
+      "p95": 98576,
+      "max": 98576
+    },
+    "step_ms": {
+      "p50": 0.67,
+      "p95": 5.405,
+      "max": 5.405
+    },
+    "read_ms": {
+      "p50": 0.045,
+      "p95": 0.935,
+      "max": 0.935
+    },
+    "physics_ms": {
+      "p50": 0.705,
+      "p95": 5.68,
+      "max": 5.68
+    },
+    "pose_ms": {
+      "p50": 0.13,
+      "p95": 0.215,
+      "max": 0.215
+    },
+    "simulation_ms": {
+      "p50": 0.9,
+      "p95": 5.775,
+      "max": 5.775
+    },
+    "encode_submit_ms": {
+      "p50": 0.605,
+      "p95": 4.575,
+      "max": 4.575
+    },
+    "synchronized_ms": {
+      "p50": 1017.915,
+      "p95": 1157.035,
+      "max": 1157.035
+    },
+    "solver_calls": {
+      "p50": 152,
+      "p95": 152,
+      "max": 152
+    },
+    "blood_allocs": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "rust_requests": {
+      "p50": 10,
+      "p95": 15,
+      "max": 15
+    },
+    "wasm_growth": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    }
+  },
+  "bulk": {
+    "skin_ms": {
+      "p50": 28.56292,
+      "p95": 70.22259,
+      "max": 70.22259
+    },
+    "shadow_ms": {
+      "p50": 79.75118,
+      "p95": 255.33518,
+      "max": 255.33518
+    },
+    "color_ms": {
+      "p50": 746.97983,
+      "p95": 1288.55057,
+      "max": 1288.55057
+    },
+    "buffers": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "textures": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "writes": {
+      "p50": 3,
+      "p95": 3,
+      "max": 3
+    },
+    "bytes": {
+      "p50": 98576,
+      "p95": 98576,
+      "max": 98576
+    },
+    "step_ms": {
+      "p50": 0.54,
+      "p95": 1.42,
+      "max": 1.42
+    },
+    "read_ms": {
+      "p50": 0.05,
+      "p95": 1.845,
+      "max": 1.845
+    },
+    "physics_ms": {
+      "p50": 0.705,
+      "p95": 2.245,
+      "max": 2.245
+    },
+    "pose_ms": {
+      "p50": 0.075,
+      "p95": 0.23,
+      "max": 0.23
+    },
+    "simulation_ms": {
+      "p50": 0.795,
+      "p95": 2.32,
+      "max": 2.32
+    },
+    "encode_submit_ms": {
+      "p50": 0.485,
+      "p95": 4.655,
+      "max": 4.655
+    },
+    "synchronized_ms": {
+      "p50": 952.08,
+      "p95": 1874.525,
+      "max": 1874.525
+    },
+    "solver_calls": {
+      "p50": 52,
+      "p95": 52,
+      "max": 52
+    },
+    "blood_allocs": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "rust_requests": {
+      "p50": 10,
+      "p95": 15,
+      "max": 15
+    },
+    "wasm_growth": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    }
+  },
+  "vectors": {
+    "skin_ms": {
+      "p50": 47.13124,
+      "p95": 119.96653,
+      "max": 119.96653
+    },
+    "shadow_ms": {
+      "p50": 173.66725,
+      "p95": 1636.00901,
+      "max": 1636.00901
+    },
+    "color_ms": {
+      "p50": 1205.48418,
+      "p95": 3256.09391,
+      "max": 3256.09391
+    },
+    "buffers": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "textures": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "writes": {
+      "p50": 3,
+      "p95": 3,
+      "max": 3
+    },
+    "bytes": {
+      "p50": 98576,
+      "p95": 98576,
+      "max": 98576
+    },
+    "step_ms": {
+      "p50": 0.73,
+      "p95": 2.44,
+      "max": 2.44
+    },
+    "read_ms": {
+      "p50": 0.065,
+      "p95": 6.25,
+      "max": 6.25
+    },
+    "physics_ms": {
+      "p50": 0.885,
+      "p95": 7.05,
+      "max": 7.05
+    },
+    "pose_ms": {
+      "p50": 0.2,
+      "p95": 0.805,
+      "max": 0.805
+    },
+    "simulation_ms": {
+      "p50": 1.02,
+      "p95": 7.25,
+      "max": 7.25
+    },
+    "encode_submit_ms": {
+      "p50": 0.56,
+      "p95": 16.385,
+      "max": 16.385
+    },
+    "synchronized_ms": {
+      "p50": 1631.715,
+      "p95": 5212.445,
+      "max": 5212.445
+    },
+    "solver_calls": {
+      "p50": 126,
+      "p95": 126,
+      "max": 126
+    },
+    "blood_allocs": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "rust_requests": {
+      "p50": 10,
+      "p95": 15,
+      "max": 15
+    },
+    "wasm_growth": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    }
+  }
+}

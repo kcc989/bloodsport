@@ -61,5 +61,7 @@ assert.equal(app.crowd_close(state,50),0);
 assert.equal(solver.crossing_positions(world,50),0);
 assert.deepEqual(snapshot(),initial);
 assert.equal(app.crowd_step(state,50,0,travel,50),0);
+assert.equal(app.crowd_read(state,50,0,travel,50,3),0);
+assert.equal(BigInt.asUintN(64,solver.bsp_vectors(world,ids[0],ids[1],2)),0x7fc000007fc00000n);
 for (const [p,n] of [[joints,bytes],[travel,200],[state,size]]) app.blood_free(p,n);
 console.log("1,200 contact steps and 2,460,000 palette translations passed");
