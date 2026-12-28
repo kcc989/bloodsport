@@ -1,0 +1,6 @@
+Package {
+    name:"runner_save"
+    entry:"runner_save.main"
+    deps:[Dep {name:"input"},Dep {name:"platform_native",allow_ffi:true},Dep {name:"platform"}]
+    caps:[.Stdio,.Env]
+}

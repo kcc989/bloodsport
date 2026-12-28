@@ -27,6 +27,11 @@ tests=examples/platform-only/tests
 "$cc" -std=c11 -Wall -Wextra -Werror "$tests/controller.c" -lSDL2 -o "$work/controller"
 "$cc" -std=c11 -Wall -Wextra -Werror "$tests/text.c" -lSDL2 -o "$work/text"
 "$cc" -std=c11 -Wall -Wextra -Werror "$tests/lifecycle.c" -lSDL2 -o "$work/lifecycle"
+if [[ $(uname -s) == Linux ]]; then
+    "$cc" -std=c11 -pthread -Wall -Wextra -Werror -I"$host" "$tests/export.c" "$host/files.c" -o "$work/export"
+    mkdir "$work/output"
+    (cd "$work/output" && ../export)
+fi
 SDL_VIDEODRIVER=dummy "$work/lifecycle"
 SDL_VIDEODRIVER=dummy "$work/text"
 SDL_VIDEODRIVER=dummy "$work/windows"

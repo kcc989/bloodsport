@@ -1,3 +1,6 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 #include "files.h"
 
@@ -256,4 +259,103 @@ int64_t bs_files_poll(uint32_t token, uint8_t *out, size_t capacity) {
 }
 int32_t bs_files_cancel(uint32_t token) { (void)token; return -6; }
 int32_t bs_files_release(uint32_t token) { (void)token; return -6; }
+#endif
+
+#if defined(__linux__) && defined(O_TMPFILE) && defined(AT_EMPTY_PATH) && BS_PROJ_NOFOLLOW
+// Anonymous staging, with no visible temporary name or replacement operation.
+// Reuse the pinned no-follow directory and close helpers from project_read.h.
+typedef struct {
+    uint32_t id;
+    int parent, file;
+    char leaf[256];
+} Save;
+static Save saves[8];
+static uint32_t next_save = 1;
+
+static Save *save_slot(uint32_t id) {
+    for (size_t i=0; i<8; ++i) if (saves[i].id==id) return &saves[i];
+    return NULL;
+}
+
+static int save_errno(int e) {
+    switch (e) {
+    case EEXIST: return -11;
+    case ENOENT: case EOPNOTSUPP: case EINVAL: case ENOSYS: case EISDIR: return -6;
+    case EACCES: case EPERM: case EROFS: return -4;
+    default: return -1;
+    }
+}
+
+int32_t bs_files_save_available(void) { return 1; }
+
+int64_t bs_files_save_choose(const uint8_t *path, size_t len) {
+    if (!path || len<2 || len>4096 || path[0]!='/' || validate_key(path+1,len-1)) return -2;
+    Save *s = save_slot(0);
+    if (!s || !next_save) return -7;
+    int dir = (int)bs_proj_dir_open(-1,path,1);
+    if (dir<0) return failure(dir);
+    size_t start=1;
+    for (size_t i=1; i<len; ++i) {
+        if (path[i]!='/') continue;
+        int next=(int)bs_proj_dir_open(dir,path+start,i-start);
+        bs_proj_fd_close(dir);
+        if (next<0) return failure(next);
+        start=i+1;
+        dir=next;
+    }
+    int fd=openat(dir,".",O_TMPFILE | O_WRONLY | O_CLOEXEC,0600);
+    if (fd<0) {
+        int code=save_errno(errno);
+        bs_proj_fd_close(dir);
+        return code;
+    }
+    memcpy(s->leaf,path+start,len-start);
+    s->leaf[len-start]=0;
+    s->file=fd;
+    s->parent=dir;
+    s->id=next_save++;
+    return s->id;
+}
+
+int32_t bs_files_save_discard(uint32_t id) {
+    Save *s=save_slot(id);
+    if (!id || !s) return -5;
+    s->id=0;
+    int a=bs_proj_fd_close(s->file);
+    int b=bs_proj_fd_close(s->parent);
+    return !a && !b ? 1 : -1;
+}
+
+static int64_t publish(Save *s,const uint8_t *data,size_t len) {
+    if (len>16777216) return -9;
+    if (len && !data) return -2;
+    size_t sent=0;
+    while (sent<len) {
+        ssize_t n=write(s->file,data+sent,len-sent);
+        if (n<0 && errno==EINTR) continue;
+        if (n<=0) return -1;
+        sent+=(size_t)n;
+    }
+    if (fsync(s->file)) return -1;
+    // Commit point. The destination must still be absent, including symlinks.
+    if (linkat(s->file,"",s->parent,s->leaf,AT_EMPTY_PATH)) return save_errno(errno);
+    return (int64_t)len;
+}
+
+int64_t bs_files_save_finish(uint32_t id,const uint8_t *data,size_t len) {
+    Save *s=save_slot(id);
+    if (!id || !s) return -5;
+    int64_t result=publish(s,data,len);
+    bs_files_save_discard(id);
+    return result;
+}
+#else
+int32_t bs_files_save_available(void) { return 0; }
+int64_t bs_files_save_choose(const uint8_t *path, size_t len) {
+    (void)path; (void)len; return -6;
+}
+int32_t bs_files_save_discard(uint32_t id) { (void)id; return -6; }
+int64_t bs_files_save_finish(uint32_t id,const uint8_t *data,size_t len) {
+    (void)id; (void)data; (void)len; return -6;
+}
 #endif

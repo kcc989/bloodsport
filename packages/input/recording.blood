@@ -191,3 +191,45 @@ test "seek tied pad and key events across unplug, repeat and a second channel" {
     assert replay_action(data[0..175],1,12,5,0,mut bindings) is .None
     assert bindings[0].first_down
 }
+
+/// Move a complete recording to an application-selected epoch. Returns the
+/// span in ns. Validate order and overflow first, preserving ties and payloads.
+pub fn rebase_recording(mut data:[u8],epoch:u64) -> Option<u64> {
+    let .Some(count) = recording_count(data) else { return .None }
+    if count==0 { return .Some(0u64) }
+    let first = std.bytes.load_u64_le(data,16)
+    let last = std.bytes.load_u64_le(data,data.len()-32)
+    let span = last-first
+    if span>0xffffffffffffffffu64-epoch { return .None }
+    for i in 0..count.to_u64() {
+        let offset = 16u64+i*32
+        let delta = std.bytes.load_u64_le(data,offset)-first
+        std.bytes.store_u64_le_slice(mut data,offset,epoch+delta)
+    }
+    .Some(span)
+}
+
+test "clock rebasing is atomic across overflow and malformed tails" {
+    let bytes = [0u8;112]
+    assert begin_recording(mut bytes)
+    assert rebase_recording(mut bytes[0..16],5u64) is .Some(_)
+    let e = Event {kind:.Down,a:4,t_ns:9007199254740993u64}
+    assert record(mut bytes,1,e)==48
+    assert record(mut bytes,2,e)==80
+    e.kind = .Up
+    e.t_ns+=7u64
+    assert record(mut bytes,1,e)==112
+    assert rebase_recording(mut bytes,0xfffffffffffffff9u64) is .None
+    bytes[100] = 0
+    assert rebase_recording(mut bytes,0u64) is .None
+    assert std.bytes.load_u64_le(bytes,16)==9007199254740993u64
+    bytes[100] = 2
+    if rebase_recording(mut bytes,0xfffffffffffffff8u64) is .Some(span) {
+        assert span==7u64
+    } else { assert false }
+    assert std.bytes.load_u64_le(bytes,80)==0xffffffffffffffffu64
+    assert rebase_recording(mut bytes,0u64) is .Some(_)
+    assert std.bytes.load_u64_le(bytes,16)==0 && std.bytes.load_u64_le(bytes,48)==0
+    assert std.bytes.load_u64_le(bytes,80)==7
+    assert std.bytes.load_u32_le(bytes,64)==2
+}
