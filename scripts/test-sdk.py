@@ -7,7 +7,7 @@ import sys
 import tarfile
 
 from package_graph import check, resolve
-from sdk import hashes
+from sdk import hashes, hosts
 
 stage = Path(sys.argv[1])
 graph = json.loads((stage / "graph.json").read_text())
@@ -56,6 +56,7 @@ assert not (scene / "packages/audio").exists()
 assert (scene / "backends/gfx-wgpu/list.h").is_file()
 assert (scene / "backends/gfx-wgpu/commands.h").is_file()
 assert (scene / "backends/gfx-web/commands.js").is_file()
+assert (scene / "backends/gfx-web/readback.js").is_file()
 audit = [sys.executable, sdk, extended, "--audit", scene, "--package", "animation",
          "--package", "physics", "--package", "gfx"]
 assert json.loads(subprocess.check_output(audit)) == json.loads((scene / "sdk.lock.json").read_text())
@@ -72,6 +73,14 @@ for name in ("packages/gfx/shadow.blood", "backends/gfx-web/list.wgsl", "sdk.loc
 with tarfile.open(extended) as tar:
     changed = {e.name.removeprefix("bloodsport/"): tar.extractfile(e).read() for e in tar}
 changed.pop("SHA256SUMS")
+partial = changed.copy()
+partial.pop("backends/gfx-web/readback.js")
+try:
+    hosts(partial)
+except ValueError as error:
+    assert "unpackaged graphics import" in str(error)
+else:
+    raise AssertionError("missing readback adapter accepted")
 changed["backends/physics-rapier/Cargo.lock"] += b"# drift"
 changed["SHA256SUMS"] = hashes(changed)
 with tarfile.open(repeat, "w:gz") as tar:
