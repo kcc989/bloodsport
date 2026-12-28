@@ -10,11 +10,7 @@ pub struct Batch {
 /// Integer time units chosen by the caller. Retain fractional time and
 /// report discarded whole ticks. Invalid period or carry returns None.
 pub fn advance(period: u32, carry: u32, elapsed: u32, limit: u32) -> Option<Batch> {
-    if period == 0 || carry >= period { return .None }
-    let total = elapsed.to_u64() + carry.to_u64()
-    let due = total / period.to_u64()
-    let ticks = std.num.min<u64>(due, limit.to_u64())
-    .Some(Batch { ticks, remainder: total % period.to_u64(), dropped: due - ticks })
+    advance_hz(1, period, carry, elapsed, limit)
 }
 
 test "bounded catch up retains fractional time" {
@@ -22,5 +18,32 @@ test "bounded catch up retains fractional time" {
     assert advance(8, 8, 1, 2) is .None
     if advance(8, 7, 28, 2) is .Some(b) {
         assert b.ticks == 2 && b.dropped == 2 && b.remainder == 3
+    } else { assert false }
+}
+
+/// Advance at an integer frequency without rounding a fractional tick period.
+/// Carry is the fractional tick numerator, always less than units_per_second.
+pub fn advance_hz(hz: u32, units_per_second: u32, carry: u32, elapsed: u32, limit: u32) -> Option<Batch> {
+    if hz == 0 || units_per_second == 0 || carry >= units_per_second { return .None }
+    let scaled = elapsed.to_u64() * hz.to_u64() + carry.to_u64()
+    let due = scaled / units_per_second.to_u64()
+    let ticks = std.num.min<u64>(due, limit.to_u64())
+    .Some(Batch { ticks, remainder: scaled % units_per_second.to_u64(), dropped: due - ticks })
+}
+
+test "sixty ticks per second without millisecond drift" {
+    let carry: u32 = 0
+    let total: u64 = 0
+    for _ in 0..1000 {
+        if advance_hz(60, 1000, carry, 1, 1) is .Some(batch) {
+            carry = batch.remainder.to_u32()
+            total += batch.ticks
+        } else { assert false }
+    }
+    assert total == 60 && carry == 0
+    assert advance_hz(0, 1000, 0, 10, 1) is .None
+    assert advance_hz(60, 1000, 1000, 10, 1) is .None
+    if advance_hz(std.u32.MAX, std.u32.MAX, std.u32.MAX - 1, std.u32.MAX, 2) is .Some(b) {
+        assert b.ticks == 2 && b.dropped == 4294967293 && b.remainder == 4294967294
     } else { assert false }
 }
