@@ -13,6 +13,11 @@ priv fn hinge_data(scaled: bool, cycle: bool, cubic: bool, bad_count: bool) -> V
 }
 
 priv fn hinge_document(scaled: bool, cycle: bool, cubic: bool, bad_count: bool, dual: bool) -> Vec<u8> {
+    hinge_streams(scaled,cycle,cubic,bad_count,dual,0,true,0)
+}
+
+priv fn hinge_streams(scaled: bool, cycle: bool, cubic: bool, bad_count: bool, dual: bool,
+    bits: u64, normalized: bool, stride: u64) -> Vec<u8> {
     let size = if cubic { 400u64 } else { 288u64 }
     let count = if cubic { 6u64 } else { 2u64 }
     let vector_count = if bad_count { 5u64 } else { count }
@@ -41,17 +46,27 @@ priv fn hinge_document(scaled: bool, cycle: bool, cubic: bool, bad_count: bool, 
     json.push_str("{\"sampler\":1,\"target\":{\"node\":0,\"path\":\"rotation\"}}]}],")
     json.push_str("\"bufferViews\":[")
     let offsets = [0u64,36,48,96,224,232,256,288]
+    if bits != 0 { offsets[2] = 36+3*(4+bits/2) }
     if cubic { offsets[6] = 304; offsets[7] = size }
     for i in 0..7 {
         let at = offsets[i]
         let size = offsets[i+1]-at
         if i > 0 { json.push_str(",") }
-        json.push_str("{\"buffer\":0,\"byteOffset\":$at,\"byteLength\":$size}")
+        json.push_str("{\"buffer\":0,\"byteOffset\":$at,\"byteLength\":$size")
+        if bits != 0 && i == 1 { json.push_str(",\"byteStride\":$stride") }
+        json.push_str("}")
     }
     json.push_str("],\"accessors\":[")
     json.push_str("{\"bufferView\":0,\"componentType\":5126,\"type\":\"VEC3\",\"count\":3,\"min\":[0,0,0],\"max\":[2,1,0]},")
     json.push_str("{\"bufferView\":1,\"componentType\":5121,\"type\":\"VEC4\",\"count\":3},")
-    json.push_str("{\"bufferView\":2,\"componentType\":5126,\"type\":\"VEC4\",\"count\":3},")
+    if bits == 0 {
+        json.push_str("{\"bufferView\":2,\"componentType\":5126,\"type\":\"VEC4\",\"count\":3},")
+    } else {
+        let component = if bits == 8 { 5121u64 } else { 5123u64 }
+        json.push_str("{\"bufferView\":1,\"byteOffset\":4,\"componentType\":$component,")
+        if normalized { json.push_str("\"normalized\":true,") }
+        json.push_str("\"type\":\"VEC4\",\"count\":3},")
+    }
     json.push_str("{\"bufferView\":3,\"componentType\":5126,\"type\":\"MAT4\",\"count\":2},")
     json.push_str("{\"bufferView\":4,\"componentType\":5126,\"type\":\"SCALAR\",\"count\":2,\"min\":[0],\"max\":[2]},")
     json.push_str("{\"bufferView\":5,\"componentType\":5126,\"type\":\"VEC3\",\"count\":$vector_count},")
@@ -68,9 +83,20 @@ priv fn hinge_document(scaled: bool, cycle: bool, cubic: bool, bad_count: bool, 
     bytes.push_u32_le(0x004e4942u32)
     let positions = [0.0f32,0.0,0.0, 2.0,0.0,0.0, 1.0,1.0,0.0]
     for x in positions { bytes.push_u32_le(x.to_bits()) }
-    for i in 0..3 { bytes.push_u32_le(256u32) }
-    let weights = [1.0f32,0.0,0.0,0.0, 0.0,1.0,0.0,0.0, 0.5,0.5,0.0,0.0]
-    for w in weights { bytes.push_u32_le(w.to_bits()) }
+    if bits == 0 {
+        for i in 0..3 { bytes.push_u32_le(256u32) }
+        let weights = [1.0f32,0.0,0.0,0.0, 0.0,1.0,0.0,0.0, 0.5,0.5,0.0,0.0]
+        for w in weights { bytes.push_u32_le(w.to_bits()) }
+    } else {
+        // Three interleaved rows. Preserve the offset of the inverse binds.
+        let rows = if bits == 8 { [0xffu32,0xff00,0xaa55] } else { [0xffffu32,0xffff0000,0xaaaa5555] }
+        for row in rows {
+            bytes.push_u32_le(256u32)
+            bytes.push_u32_le(row)
+            if bits == 16 { bytes.push_u32_le(0u32) }
+        }
+        for i in 0..(if bits == 8 { 9u64 } else { 6u64 }) { bytes.push_u32_le(0u32) }
+    }
     for i in 0..32 {
         let x = if i == 28 { -1.0f32 } else if i%16%5 == 0 { 1.0f32 } else { 0.0f32 }
         bytes.push_u32_le(x.to_bits())
@@ -314,4 +340,28 @@ test "subtree weights follow file IDs across a forest and bind-only duration is 
     let rejected = try { animation.subtree_mask(asset,1,1.0,mut mask[0..2])?; false }
         catch { animation.SkinError.Output => true, _ => false }
     assert rejected
+}
+
+test "normalized integer weights interleaved with joint IDs deform the hinge" {
+    for bits in [8u64,16u64] {
+        let stride = 4+bits/2
+        let data = hinge_streams(false,false,false,false,false,bits,true,stride)
+        let asset = assets.load_skin(data.view_of(),2,0,.Some(0))?
+        let world = [bloodshot.Transform3D {};3]
+        let palette = [bloodshot.Transform3D {};2]
+        let out = [bloodshot.v3(0.0,0.0,0.0);3]
+        animation.sample_skin(asset,1.0,mut world,mut palette)?
+        animation.skin_positions(asset.mesh.positions.view_of(),asset.influences.view_of(),palette,mut out)?
+        assert out[2].sub(bloodshot.v3(1.0/3.0,1.0/3.0,1.0)).length() < 0.00001
+        data[data.len()-288+40] = 254u8
+        let bad_sum = try { let _ = assets.load_skin(data.view_of(),2,0,.None)?; false }
+            catch { bloodshot.Error { .. } => true }
+        assert bad_sum
+    }
+    for stride in [4u64,10u64,12u64,16u64,256u64] {
+        let data = hinge_streams(false,false,false,false,false,16,stride != 12,stride)
+        let rejected = try { let _ = assets.load_skin(data.view_of(),2,0,.None)?; false }
+            catch { bloodshot.Error { .. } => true }
+        assert rejected
+    }
 }
