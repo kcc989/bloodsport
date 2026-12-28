@@ -2,6 +2,8 @@
 from collections import deque
 from html import escape
 import json
+import hashlib
+import time
 import os
 from pathlib import Path
 import re
@@ -73,28 +75,71 @@ def project(config, rule, goals, tick):
     return public
 
 
-def play(binary, config, folder, rule, goals, actions):
+def play(binary, config, folder, rule, goals, actions, prior=None, save=False):
+    start = len(actions)-1 if prior else 0
     commands = [rule["actions"][name] for name in actions]
     env = os.environ.copy()
     env.pop("BLOODSPORT_PLAY_FRAMES", None)
     with tempfile.TemporaryFile() as file:
         try:
-            subprocess.run([binary], input=adapters.request_bytes(commands), stdout=file,
+            subprocess.run([binary], input=adapters.request_bytes(commands, start, prior), stdout=file,
                            stderr=subprocess.DEVNULL, env=env, cwd=folder, timeout=3, check=True)
         except subprocess.TimeoutExpired:
             raise ValueError("action trial timed out") from None
         if file.tell() > 16 * 1024**2:
             raise ValueError("trial output exceeds 16 MiB")
         file.seek(0)
-        trace = adapters.read_trace(file, config["name"], commands, 0, None, None, None,
+        trace = adapters.read_trace(file, config["name"], commands, start, prior,
+                                    prior["snapshot"] if prior else None, None,
                                     config["trace_schema"])
-    return [project(config, rule, goals, tick) for tick in trace["ticks"]], trace
+    saved = None
+    if save:
+        tick = trace["ticks"][-1]
+        if tick["snapshot"]["schema"] != rule["checkpoint"]:
+            raise ValueError("incompatible checkpoint schema")
+        saved = {k: tick[k] for k in ("tick", "snapshot", "state_hash", "input_hash")}
+    return [project(config, rule, goals, tick) for tick in trace["ticks"]], trace, saved
+
+
+class Trials:
+    """Runner-private saves. The search function receives only the public history."""
+    def __init__(self, execute, checkpoint, identity):
+        self.execute = execute
+        self.checkpoint = checkpoint
+        self.identity = identity
+        self.entries = {}
+        self.size = self.inputs = self.restores = 0
+
+    def seal(self, path, data):
+        return hashlib.sha256(canonical([self.identity, path]).encode() + data).digest()
+
+    def __call__(self, path):
+        prefix = []
+        prior = None
+        if self.checkpoint and len(path) > 1:
+            prefix, data, seal = self.entries[tuple(path[:-1])]
+            if self.seal(path[:-1], data) != seal:
+                raise ValueError("changed branch checkpoint")
+            prior = json.loads(data)
+            self.restores += 1
+        rows, _, saved = self.execute(path, prior, self.checkpoint)
+        if len(rows) != len(path) - len(prefix):
+            raise ValueError("invalid branch length")
+        self.inputs += len(rows)
+        history = prefix + rows
+        if self.checkpoint:
+            data = canonical(saved).encode()
+            self.size += len(data)
+            if not saved or len(data) > 2**21 or self.size > 16 * 1024**2:
+                raise ValueError("missing or oversized branch checkpoint")
+            self.entries[tuple(path)] = (history, data, self.seal(path, data))
+        return history
 
 
 def order(policy, seed, path, choices):
     if policy == "first":
         return choices[:1]
-    ranked = sorted(choices, key=lambda name: parity.sha([FORMAT, seed, path, name]))
+    ranked = sorted(choices, key=lambda name: (parity.sha([FORMAT, seed, path, name]), name))
     return ranked if policy == "breadth" else ranked[:1]
 
 
@@ -179,7 +224,7 @@ def replay_source(path):
 def index(report):
     title = escape(report["project"] + " / " + report["objective"])
     html = [timeline.HEADER, f"<h1>{title}</h1>",
-            "<p>Each trial starts from initialization. Paths count attempts and inputs count all steps"
+            "<p>Paths count attempted histories and inputs count simulated steps"
             " across those paths, excluding final replay.</p>"]
     for row in report["results"]:
         i = row["index"]
@@ -193,8 +238,10 @@ def index(report):
     return "\n".join(html)
 
 
-def run(args, config, binary):
+def run(args, config, binary, host=None):
     rule, goals = contract(config, args.objective)
+    if args.checkpoint and (type(rule.get("checkpoint")) is not str or not rule["checkpoint"]):
+        raise ValueError("register a checkpoint schema before enabling restore")
     if args.output.exists() or args.output.is_symlink():
         raise ValueError("choose a new search output")
     if not 1 <= args.steps <= min(config.get("max_inputs", 32), 32) or not 1 <= args.budget <= 128:
@@ -224,18 +271,36 @@ def run(args, config, binary):
     registration = parity.sha(dict(search=rule, schema=config["trace_schema"]))
     if args.interactive:
         send(event="ready", objective=args.objective, conditions=goals, limit=min(args.steps, args.budget))
-    results = []
+    results, measurements = [], []
+    build_hash = digest(binary)
+    driver_hash = host.identity if host else digest(Path(__file__).with_name("adapters.py"))
+    identity = [registration, build_hash, driver_hash]
+
+    def execute(path, prior, save):
+        if host:
+            return host.execute(path, prior, save, goals)
+        return play(binary, config, args.project, rule, goals, path, prior, save)
+
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
         for i, (policy, seed) in enumerate(jobs):
             folder = out / str(i)
             folder.mkdir()
-            def trial(path):
-                return play(binary, config, args.project, rule, goals, path)[0]
+            trial = Trials(execute, args.checkpoint, identity)
+            if host:
+                host.count = 0
+            started = time.perf_counter_ns()
 
             (path, history), trials, reason = search(policy, seed, rule["initial"], args.steps,
                                                     args.budget, trial, actions)
-            verified, raw = play(binary, config, args.project, rule, goals, path)
+            if host:
+                host.close()
+            elapsed = time.perf_counter_ns() - started
+            measurements.append(dict(index=i, elapsed_ns=elapsed, explored_paths=len(trials),
+                                     distinct_public_steps=len({canonical(t["result"]) for t in trials}),
+                                     processes=host.count if host else len(trials),
+                                     restored=trial.restores, executed_inputs=trial.inputs))
+            verified, raw, _ = execute(path, None, False)
             public = dict(format=FORMAT, example=config["name"], scenario=args.objective,
                           registration_sha256=registration, inputs=path, ticks=verified)
             if canonical(history) != canonical(verified) or expected is not None and canonical(expected) != canonical(public):
@@ -251,13 +316,15 @@ def run(args, config, binary):
             write(folder / "actions.json", path)
             summary = dict(index=i, policy=policy, seed=seed, transitions=len(trials),
                            steps=len(path), reason=reason, reached=verified[-1]["reached"],
-                           actions=path, executed_inputs=sum(len(t["actions"]) for t in trials),
+                           actions=path, executed_inputs=trial.inputs,
                            trace_sha256=digest(folder / "trace.json"), verified=True)
             write(folder / "manifest.json", dict(**summary,
                   files_sha256={p.name: digest(p) for p in folder.iterdir()}))
             results.append(summary)
         report = dict(format=FORMAT, project=config["name"], objective=args.objective, steps=args.steps,
-                      budget=args.budget, binary_sha256=digest(binary), registration_sha256=registration,
+                      budget=args.budget, binary_sha256=build_hash, registration_sha256=registration,
+                      driver_sha256=driver_hash,
+                      checkpoint=args.checkpoint, measurements=measurements,
                       results=results)
         write(out / "report.json", report)
         (out / "index.html").write_text(index(report))

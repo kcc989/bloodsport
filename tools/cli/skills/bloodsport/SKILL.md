@@ -231,3 +231,8 @@ from the application. Try `bloodsport seek --project app --objective signal
 `sweep/report.json` and replay the selected folder with `--replay sweep/0`
 and a fresh output path. Report the actual search budget and result. Use
 [local commands](../../SEEK.md) for explicit input or a policy comparison.
+
+For branching experiments, compare fresh and `--checkpoint` with identical
+seed, policy and limits. Compare both `trials.json` and `trace.json` before
+interpreting `report.json` timings. See [the physics exercise](../../SEEK.md#compare-fresh-and-checkpointed-exploration)
+for a native launch build and the exact measurement boundaries.

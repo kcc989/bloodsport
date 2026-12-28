@@ -217,6 +217,11 @@ def prepare(args, tmp):
     folder = args.project.resolve(strict=True)
     config = registration(folder)
     name = config["name"]
+    if args.command == "seek" and config["protocol"] == portable.PROTOCOL:
+        import seek_physics
+        return seek_physics.run(args, config)
+    if args.command == "seek" and args.build:
+        raise ValueError("--build requires a physics project")
     if args.command == "seek" and (config["protocol"] != adapters.FORMAT
                                    or "search" not in config or "trace_schema" not in config):
         raise ValueError("expected registered actions and observations in a v2 project")

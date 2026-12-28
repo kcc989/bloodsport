@@ -81,7 +81,7 @@ no security sandbox. There is no server or remote execution endpoint.
   of the protocol, seed, path and candidate name. `breadth` (default) explores
   every sibling in rank order before going deeper. The unsigned 64-bit seed
   defaults to 0 and affects ordering only. The app owns its initialization.
-- Each path starts a fresh native process and replays from initialization.
+- By default, each path starts a fresh native process and replays from initialization.
   Public prefixes must remain stable. The last attempted or successful path
   runs again for verification. `report.json` records the binary and registration
   hashes, path attempts (`transitions`) and total inputs excluding final replay.
@@ -99,3 +99,67 @@ no security sandbox. There is no server or remote execution endpoint.
   This verifies public behavior only. Compare images separately and use
   regular snapshot replay for internal state. Manifest hashes detect changes
   against a trusted reference and do not authenticate an unknown bundle.
+
+## Compare fresh and checkpointed exploration
+
+Use a trusted Linux development environment with the [native physics tools](REWIND.md).
+These commands build a Blood application and Rapier library. They exercise the
+native physics ABI without a window or GPU. No browser or server is needed.
+
+```sh
+cli="$PWD/tools/cli/bloodsport"
+cd "$(mktemp -d)"
+"$cli" new launch --template physics
+"$cli" build --project launch --target native --output native
+"$cli" seek --project launch --build native --objective ascent --steps 12 \
+  --seed 3 --seed 5 --output fresh
+"$cli" seek --project launch --build native --objective ascent --steps 12 \
+  --seed 3 --seed 5 --checkpoint --output branches
+for i in 0 1; do
+  cmp fresh/$i/trials.json branches/$i/trials.json
+  cmp fresh/$i/trace.json branches/$i/trace.json
+done
+"$cli" seek --project launch --build native --objective ascent \
+  --checkpoint --replay branches/0 --output verified
+```
+
+The generated project owns `search.actions`, `observe`, `choices` and
+`objectives` in `bloodsport.json`. Each choice has a `when` assertion on a
+public measurement and a list of legal `names`. The first match wins. With
+no match the host offers `initial`. The example offers Space near the floor
+and two time intervals during ascent. Edit the registration for a different
+experiment. Rebuild after changing Blood or solver sources. Select the correct
+trusted binary explicitly with `--build`. The CLI records its digest but
+cannot establish which sources produced it. Native search omits images.
+
+For a v2 stdio app, declare `search.checkpoint` equal to the snapshot schema
+your app emits and restores. Add `--checkpoint` to the Night Rail commands
+above. The app still supplies the legal names after each input. You can use
+interactive control, scripted commands and replay in either mode.
+
+The runner stores opaque saves per attempted path for one policy and seed.
+It verifies the digest over path, registration, binary, driver and save bytes
+before reuse. A child restores the parent and executes one command. Each
+cached envelope is limited to 2 MiB and the run to 16 MiB of encoded saves.
+Rapier bytes are limited to 1 MiB. The stdio adapter checks restored state
+hashes. The solver checks its own save format and integrity. Rejecting a save
+aborts the run. This cache never imports a save from an evidence folder. A
+separate full replay from initialization checks the selected public history
+before export. Policies never receive save bytes. Equal seeded ranks break
+ties by ascending action name. The first policy preserves application order.
+
+Read `report.json` → `measurements` per run. The timer covers the search,
+including process startup, restore and shutdown. Interactive waits are included.
+It excludes compilation, verification replay and evidence writing. Process
+counts cover search workers only. Verification adds one fresh process per run.
+`distinct_public_steps` counts distinct observed rows including input index,
+legal names and objective status. Two hidden states may share the same row.
+No histories are pruned on this basis.
+
+Run `python3 tools/cli/test_seek_checkpoint.py` from the SDK checkout for a
+paired three-repeat benchmark with alternating order. It compares every public
+trial, selected trace, action sequence and assertion file (including Rail PNG
+digests). It also forces tied ranks and tests incompatible, changed and
+oversized saves. Run [the rewind exercise](REWIND.md) for corrupt solver bytes
+and cross-build rejection. The updated native driver's digest invalidates
+older driver-bound rewind files. Retain the matching checkout for those saves.
