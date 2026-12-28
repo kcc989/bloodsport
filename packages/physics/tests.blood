@@ -2227,3 +2227,34 @@ test "BPSC 4 radial links select the minimum compatible graph version" {
         assert s.encode().get()?[4]==2
     }
 }
+
+test "BPSC 5 bake flag is explicit, dynamic only and cannot be silently downgraded" {
+    provide { Solver } {
+        let graph = SceneGraph { gravity:Vector {},bodies:[
+            GraphBody { key:1,bake_inertia:true,description:Description {
+                motion:.Dynamic,shape:.Box { half:Vector { x:0.5,y:0.5,z:0.5 } } } }
+        ],joints:[] }
+        let raw = graph.encode().get()?
+        assert raw[4]==5 && raw[56]==16
+        let restored = SceneGraph.decode(raw).get()?
+        assert restored.bodies[0].bake_inertia
+        let w = restored.instantiate().get()?
+        let b = w.body_at(0).get()?
+        assert w.mass(b)==.Some(1.0) && w.collider_mass(w.collider_at(b,0).get()?)==.Some(0.0)
+        assert w.close()
+        raw[4]=4
+        assert SceneGraph.decode(raw) is .None
+        raw[4]=5
+        raw[56]=0
+        assert SceneGraph.decode(raw) is .None
+        raw[56]=48
+        assert SceneGraph.decode(raw) is .None
+        raw[56]=16
+        raw[52]=0
+        assert SceneGraph.decode(raw) is .None
+        graph.bodies[0].description.motion=.Kinematic
+        assert graph.encode() is .None && graph.instantiate() is .None
+        graph.bodies[0].bake_inertia=false
+        assert graph.encode().get()?[4]==2
+    }
+}

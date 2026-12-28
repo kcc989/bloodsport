@@ -300,7 +300,7 @@ async function localized(host, api, search, input, out) {
 
 function layers(host, api, input, out, cache, bytes) {
   const meta = api.blood_alloc(384, 16), costs = api.blood_alloc(8, 16);
-  const key = host.adopt(cache.bake(bytes));
+  let key = host.adopt(cache.bake(bytes));
   try {
     const src = new Float32Array(api.memory.buffer, input, 6);
     const dst = new Float32Array(api.memory.buffer, out, 96);
@@ -385,6 +385,44 @@ function layers(host, api, input, out, cache, bytes) {
     src.set([2,0,4, 14,8.5,4]);
     const n = -10000-detail(0);
     check(n > 0 && dst[3*n-2] < 1 && simple() === 0, "clamped partial");
+    function closeAreas(...ids) {
+      data.set(ids);
+      return api.bs_web_nav_areas_query(key,meta,ids.length)>>>0;
+    }
+    src.set([2,0,4,14,0,4]);
+    check(!closeAreas(1,1) && !closeAreas(63) && !closeAreas(62) && simple()===2,"invalid closure");
+    const old=key;
+    key=closeAreas(1);
+    check(key && !api.bs_web_nav_close(old) && follow(id)===-4,"closed routes");
+    check(!host.snapshot(key) && simple()>=3 && dst[5]>=8,"closed strip");
+    const refused=cache.bake(bytes);
+    check(!host.replace(key,refused) && !host.replaceSelective(key,refused,cache),"overlay still active");
+    refused.destroy();
+    check(!closeAreas(63) && simple()>=3,"rejected update preserves closure");
+    src.set([2,5.5,4,14,8.5,4]);
+    check(simple()>=2,"upper unchanged");
+    key=closeAreas(2);
+    check(key && simple()===0,"upper closed");
+    src.set([2,0,4,14,0,4]);
+    check(simple()===2,"lower restored");
+    key=closeAreas(1,2);
+    check(key && simple()>=3,"combined closure lower");
+    src.set([2,5.5,4,14,8.5,4]);
+    check(simple()===0,"combined closure upper");
+    src.set([2,0,4,14,0,4]);
+    const started=performance.now();
+    for(let i=0;i<1000;i++) {
+      key=closeAreas(i%2?1:2);
+      check(key,"closure generation");
+    }
+    timing.areaUs=performance.now()-started;
+    key=closeAreas();
+    check(key && simple()===2 && host.snapshot(key),"restore flags");
+    src.set([2,5.5,4,14,8.5,4]);
+    check(api.bs_web_nav_query(key,4,0,.5,input,6,out,96)>=2,"original flags");
+    src.set([2,0,4,14,0,4]);
+    const reopened=plan();
+    check(reopened>0 && follow(reopened)===2,"fresh corridor");
     const changed = bytes.slice();
     changed[changed.length-4] = 63;
     let rejected = false;
@@ -395,8 +433,8 @@ function layers(host, api, input, out, cache, bytes) {
     cache.bake(changed).destroy();
     check(cache.stats().rasterized === cache.stats().tiles, "retag invalidates tiles");
     const replacement=host.replaceSelective(key,cache.bake(bytes),cache);
-    check(!api.bs_web_nav_carry_query(replacement,key,id),"retagged route");
-    check(follow(id)===-4 && api.bs_web_nav_close(replacement),"generation invalidation");
+    check(!api.bs_web_nav_carry_query(replacement,key,reopened),"retagged route");
+    check(follow(reopened)===-4 && api.bs_web_nav_close(replacement),"generation invalidation");
     return timing;
   } finally {
     api.bs_web_nav_close(key);

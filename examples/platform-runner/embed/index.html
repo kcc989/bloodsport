@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Pulse embedded twice</title>
+<style>canvas{width:240px;height:140px}</style>
+<p>Focus the first view and press K, or focus the second and press J.</p>
+<canvas tabindex="0" width="320" height="180" aria-label="K"></canvas>
+<canvas tabindex="0" width="400" height="240" aria-label="J"></canvas>
+<p><button>Unmount K</button> <button>Unmount J</button></p>
+<output></output>
+<script type="module">
+import {mount} from "./app.js";
+const api=(await WebAssembly.instantiateStreaming(fetch("./pulse.wasm"))).instance.exports;
+const canvases=[...document.querySelectorAll("canvas")];
+if(location.search==="?test") window.fixture={api,canvases,mount};
+else {
+  const gpu=location.search==="?gpu";
+  const factory=gpu ? (await import("./gpu.js")).mountGPU : mount;
+  const code=gpu ? await (await fetch("./list.wgsl")).text() : "";
+  const open=i=>{
+    const view=factory(api,canvases[i],i?"J3":"K4",code);
+    view.retry?.();
+    return view;
+  };
+  const views=[open(0),open(1)];
+  document.querySelectorAll("button").forEach((button,i)=>{
+    button.onclick=()=>{
+      if(views[i]) { views[i].close(); views[i]=null; }
+      else views[i]=open(i);
+      button.textContent=(views[i]?"Unmount ":"Mount ")+(i?"J":"K");
+    };
+  });
+  if(gpu) canvases.forEach((canvas,i)=>{
+    const button=document.createElement("button");
+    button.textContent="Retry "+canvas.getAttribute("aria-label");
+    button.onclick=()=>views[i]?.retry();
+    document.querySelector("p:last-of-type").append(button);
+  });
+  const output=document.querySelector("output");
+  let frame;
+  const render=()=>{
+    const text=views.map(view=>{
+      if(!view) return "off";
+      const state=view.state();
+      if(state.full) return "full";
+      return view.frame()() ? state.presses : (state.status ?? "lost");
+    }).join(" / ");
+    if(output.value!==text) output.value=text;
+    frame=requestAnimationFrame(render);
+  };
+  window.addEventListener("pagehide",event=>{
+    if(event.persisted) return;
+    cancelAnimationFrame(frame);
+    for(const v of views) v?.close();
+  });
+  render();
+}
+</script>

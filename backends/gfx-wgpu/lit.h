@@ -54,6 +54,7 @@ typedef struct {
   LitMap metallic_roughness, emissive;
   bool spot_shadow; // reserve a second shadow tile
   bool full_lights; // reserve a 240-row fragment uniform
+  bool cutouts; // directional material packet with per-range alpha tests
 } LitAtlas;
 
 typedef struct {
@@ -83,7 +84,7 @@ typedef struct {
   WGPURenderPipeline sun, color, translucent;
   WGPUBindGroup particles;
   WGPUSampler sampler;
-  bool smooth, coverage, frames;
+  bool smooth, coverage, frames, cutouts;
   WGPUQuerySet timestamps; // borrowed, optional six pass-boundary queries
   WGPUComputePipeline skin;
   WGPUBindGroup caster, surface, deform;
@@ -171,6 +172,11 @@ static WGPUBindGroup lit_bind(WGPUDevice device, LitPass *p, bool shadow) {
   bg.layout = wgpuRenderPipelineGetBindGroupLayout(shadow ? p->sun : p->color, 0);
   if (!bg.layout) return NULL;
   bg.entryCount = shadow ? 2 : p->additional ? 9 : p->normal ? 8 : 5;
+  if (shadow && p->cutouts) {
+    entries[2]=entries[3];
+    entries[3]=entries[4];
+    bg.entryCount=4;
+  }
   bg.entries = entries;
   WGPUBindGroup group = wgpuDeviceCreateBindGroup(device, &bg);
   wgpuBindGroupLayoutRelease(bg.layout);
@@ -285,6 +291,8 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
     for (size_t i=0;i<floats;i++) if (!isfinite(offsets[i])) return p;
     for (size_t i=6;i<prefix;i+=7) if (fabsf(offsets[i])!=1) return p;
   }
+  if (atlas.cutouts && (!atlas.normal || atlas.spot_shadow || atlas.full_lights)) return p;
+  p.cutouts=atlas.cutouts;
   if (atlas.full_lights && (!atlas.normal || lit_full_limits(&l))) return p;
   if (atlas.spot_shadow) {
     if (!atlas.normal || shadow_size*2>l.maxTextureDimension2D) return p;
@@ -329,7 +337,13 @@ static LitPass lit_morph_open(WGPUDevice device, WGPUQueue queue, WGPUTextureFor
   pd.primitive.cullMode = atlas.cull == LitBack ? WGPUCullMode_Back :
                           atlas.cull == LitFront ? WGPUCullMode_Front : WGPUCullMode_None;
   pd.vertex.module = module;
-  pd.vertex.entryPoint = (WGPUStringView){"caster", WGPU_STRLEN};
+  WGPUFragmentState mask = WGPU_FRAGMENT_STATE_INIT;
+  if (atlas.cutouts) {
+    mask.module=module;
+    mask.entryPoint=(WGPUStringView){"mask_depth", WGPU_STRLEN};
+    pd.fragment=&mask;
+  }
+  pd.vertex.entryPoint = (WGPUStringView){atlas.cutouts ? "mask_caster" : "caster", WGPU_STRLEN};
   p.sun = wgpuDeviceCreateRenderPipeline(device, &pd);
   WGPUColorTargetState output = WGPU_COLOR_TARGET_STATE_INIT;
   output.format = format;
@@ -485,7 +499,13 @@ static bool lit_upload_morph(LitPass *p, WGPUQueue queue, LitDraw *draw, const v
     bool full=mode==13 || mode==14 || mode==15 || mode==16;
     pending.spot=mode==7 || mode==8 || mode==11 || mode==12 || mode==15 || mode==16;
     bool lamps=mode==5 || mode==6 || groups || full || pending.spot;
-    if ((mode!=3 && mode!=4 && !lamps) || bytes<160) return false;
+    if (p->cutouts) {
+      if (mode!=3.5f || bytes!=608) return false;
+      float alpha[16];
+      memcpy(alpha,src+544,sizeof alpha);
+      for (unsigned i=0;i<16;i++)
+        if (!isfinite(alpha[i]) || alpha[i]<0 || (i<8 && alpha[i]>1)) return false;
+    } else if ((mode!=3 && mode!=4 && !lamps) || bytes<160) return false;
     if (lamps) {
       float count;
       memcpy(&count,src+136,4);
@@ -706,7 +726,7 @@ static bool lit_draw(LitPass *p, WGPUCommandEncoder encoder, LitDraw draw, bool 
     if (fine) wgpuRenderPassEncoderDrawIndexed(pass,draw.fine_indices,fine,0,0,0);
     if (fine<actors) wgpuRenderPassEncoderDrawIndexed(pass,p->count-draw.fine_indices,actors-fine,
         draw.fine_indices,0,fine);
-  } else if (n && p->normal && !shadow) {
+  } else if (n && p->normal && (!shadow || p->cutouts)) {
     uint32_t first=0;
     for (uint32_t i=0;i<draw.parts;i++) {
       wgpuRenderPassEncoderDrawIndexed(pass,draw.ends[i]-first,n,first,0,i*n);

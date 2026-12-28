@@ -9,3 +9,4 @@ clang -std=c23 -O2 -Wall --embed-dir=web -I. -I"$wgpu/include" \
   -I"$root/vendor/bloodshot/src/linux" -I"$root/backends/gfx-wgpu" \
   "$root/examples/draw/field/stride/native.c" -L. -lstride -L"$wgpu/lib" -lwgpu_native -o stride
 ./stride
+./stride --gpu

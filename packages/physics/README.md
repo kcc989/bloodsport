@@ -60,7 +60,7 @@ uses the same solver calls on each host.
 
 After the web build open /sandbox.html or follow **Live sandbox** from the
 joint demo. Select the pendulum, terrain or motorized rig, or open a trusted
-[BPSC 2–4 graph](GRAPH.md). **Step** advances 1/60 second in two substeps.
+[BPSC 2–5 graph](GRAPH.md). **Step** advances 1/60 second in two substeps.
 **Run** schedules at most four fixed steps per display frame. **Reset**
 reinstantiates the original bytes. Use **Fit view** to reframe moving bodies.
 The host offers X impulses and velocity motor commands by zero-based body
@@ -1169,8 +1169,9 @@ check gives no guarantee for later edits, world rotations or integration.
 - `set_extra_mass` replaces the baked tensor. `clear_extra_mass` removes
   it and can leave the body massless. Keep the source settings to rebuild or rebake.
 - Exact checkpoints and same-build disk saves use existing Rapier fields.
-  Portable scene authors must retain the source collider masses and
-  explicitly repeat the bake after reconstruction.
+  For [BPSC 5](GRAPH.md#version-5-authored-mass-recipes), retain source
+  collider masses and set `GraphBody.bake_inertia` to true. Instantiation
+  recomputes the tensor once from the authored shapes and materials.
 
 The [Blood fixture](../../examples/physics/inertia.blood) compares both
 paths for the cubes and a 45° rotated box offset on all three axes with
@@ -1221,7 +1222,7 @@ committing. A failed rebake leaves the body as it was at the call, including
 any earlier geometry edits. Use a checkpoint before replacement if both
 edits must roll back together. Exact saves carry the realized body state
 in the existing format. Keep source settings separately and bind fresh
-entries after restoring. No recipe or scratch buffer is serialized.
+entries after restoring. Exact saves omit recipe bindings and scratch buffers.
 
 [The live resizing fixture](../../examples/physics/rebake.blood) rotates
 the assembly 90° and the child another 45°, then doubles child volume.
@@ -1414,7 +1415,7 @@ must fail on that copy.
 
 ## Saving and replaying a simulation
 
-For mechanisms, terrain and solver settings see [BPSC 2–4 scene graphs](GRAPH.md).
+For mechanisms, terrain and solver settings see [BPSC 2–5 scene graphs](GRAPH.md).
 For portable primitive authoring data see [the BPSC format](SCENE.md).
 It is independent of the backend-specific checkpoints described below.
 

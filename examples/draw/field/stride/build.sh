@@ -18,4 +18,4 @@ echo 'Workspace {toolchain:"0.0.25",members:["bloodshot-core","gfx","assets","an
 (cd "$stage" && blood check && blood test &&
  blood build stride --target wasm32-unknown-unknown --emit cdylib -o "$out/web/stride.wasm" &&
  blood build stride --emit cdylib --emit-header "$out/stride.h" -o "$out/libstride.so")
-cp examples/draw/field/stride/{*.wgsl,app.js,index.html} examples/draw/field/encode.wgsl packages/gfx/{motion,temporal,shadow}.wgsl backends/gfx-web/{commands,readback}.js "$out/web/"
+cp examples/draw/field/stride/{*.wgsl,app.js,index.html} examples/draw/field/encode.wgsl packages/gfx/{motion,motion_skin,temporal,shadow}.wgsl backends/gfx-web/{commands,readback}.js "$out/web/"

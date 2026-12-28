@@ -1265,6 +1265,69 @@ casts and took 4.69 ms native and 1.3 ms Chromium. Native includes mesh
 baking and Chromium reuses the adopted mesh. Timings include physics and
 therefore depend heavily on how long the trial runs.
 
+## Changed motion during retreat
+
+Run `python3 examples/lockgate/divert.py` after the Lockgate build.
+The rear box now breaks its stationary forecast. After the first 60-tick
+side step it waits five ticks into the reverse leg, then moves from Z 5
+to Z 4 at 2.5 units/s. The controller samples velocity on its own cadence.
+Each sample before braking casts a capsule at the reverse speed cap against
+the observed linear translation. On a hit, the app computes a discrete
+braking distance and checks the proposed stopped capsule against the
+remaining rear rail to its known endpoint.
+
+The caller supplies observation interval, horizon, braking limit, retry
+permission and a test-only observation switch. The controller can brake
+and hold, then check one alternate consisting of two 60-tick legs from
+the measured stop. It waits for the rear actor to settle before casting
+those two segments. A successful return leads to a new journey. The
+original corridor stays cancelled. No movement resets the capsule pose.
+
+Read element 14 of the result independently of the original plan in
+element 0. Element 9 records actual contact. Element 15 counts extra
+sweeps after the four initial casts.
+
+| Code | Outcome |
+|---|---|
+| 1 | Recovered via the alternate after braking |
+| 2 | NoSafeAction within the tested brake, hold and retry options |
+| 3 | Caller declined retry after stopping |
+| 4 | Contact before the controller could invalidate the retreat |
+
+NoSafeAction hands control back immediately, potentially with nonzero
+velocity. It cannot guarantee continued safety. Only the observation
+control keeps stepping under braking after the projected stop conflicts
+with the rail. An unexpected change after the retry checks would require
+further revalidation. The fixture bounds the changed reverse leg and
+recovery to 240 ticks, with at most one scheduled sweep per tick, one
+stopping check and two retry casts.
+
+With a 400 ms horizon and a braking limit of 5 units/s² these were the
+measured outcomes. Counts start from the beginning of the crossing.
+
+| Observation interval | Outcome | Tick | Extra sweeps |
+|---|---|---:|---:|
+| None | Contact | 119 | 0 |
+| 20 ms | Recovered | 507 | 9 |
+| 100 ms | Recovered | 507 | 5 |
+| 200 ms | Recovered | 512 | 5 |
+| 280 ms | Recovered | 510 | 5 |
+| 300 ms | NoSafeAction | 115 | 3 |
+| 400 ms | Contact | 119 | 1 |
+
+Continuing the 300 ms case under braking produced contact at tick 121.
+At 200 ms, reducing the limit to 1 unit/s² changed the predicted braking
+distance from 0.0367 to 0.2083 and yielded NoSafeAction. At 20 ms cadence
+and the higher braking limit, cutting forecast length to 40 ms also left
+insufficient room. All three observation controls confirmed contact.
+These thresholds depend on the starting phase, speed and geometry.
+
+Across 15 cases, 22 measurements repeated exactly five times per backend
+and agreed within 0.001 across Linux native and Chromium. Median wall time
+for a complete 20 ms cadence trial with the original 400 ms forecast and
+braking limit 5 was 13.66 ms native and 21.2 ms Chromium, including scene
+setup and physics. Native bakes a mesh and the browser reuses one.
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.

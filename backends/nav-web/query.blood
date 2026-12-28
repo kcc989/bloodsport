@@ -1,6 +1,7 @@
 namespace nav_web
 
 pub extern service Browser {
+    fn areas(key:u32,closed:[u32]) -> u32 = "bs_web_nav_areas"
     fn retarget(key: u32, id: i32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], costs: [f32]) -> i32 = "bs_web_nav_retarget"
     fn carry(key:u32,parent:u32,id:i32) -> i32 = "bs_web_nav_carry"
     fn plan(key: u32, include_mask: u32, exclude_mask: u32, radius: f32, endpoints: [f32], costs: [f32]) -> i32 = "bs_web_nav_plan"
@@ -204,4 +205,17 @@ pub fn retarget(key: u32, id: i32, include_mask: u32, exclude_mask: u32, radius:
     if endpoints.len()!=6 || !valid(f,endpoints,0) || costs.len()>64 { return -1 }
     for v in costs { if !(v>=1.0 && v<=10000.0) { return -1 } }
     Browser.retarget(key,id,include_mask,exclude_mask,radius,endpoints,costs)
+}
+
+pub fn Mesh.closed_areas(m:Mesh,closed:[u32]) -> Option<Mesh> needs {Browser} {
+    let key=Browser.areas(m.key,closed)
+    if key==0 {return .None}
+    .Some(Mesh {key})
+}
+
+@export("bs_web_nav_areas_query")
+pub fn areas(key:u32,closed:[u32]) -> u32 needs {Browser} {
+    let m=Mesh {key}
+    let .Some(next)=m.closed_areas(closed) else {return 0}
+    next.key
 }

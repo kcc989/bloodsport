@@ -1,4 +1,4 @@
-import { exportNavMesh, Detour, NavMeshQuery, Raw } from "recast-navigation";
+import { statusSucceed, exportNavMesh, Detour, NavMeshQuery, Raw } from "recast-navigation";
 
 const adopted = new WeakSet();
 // Pass a function so callers can instantiate their own Blood WASM module.
@@ -15,6 +15,46 @@ export function navigationHost(memory) {
     adopted.add(mesh);
     meshes.set(key, { mesh, query, costs: 0, routes: new Map() });
     return key;
+  }
+
+  // One captured set of authored ground flags per mesh. Retire the key
+  // and all corridors together after a successful change.
+  function areas(key,ptr,n) {
+    key >>>= 0;
+    const entry=meshes.get(key);
+    if (!entry || next>0xffffffff || n<0 || n>63) return 0;
+    const closed=new Set(new Uint32Array(memory().buffer,ptr>>>0,n));
+    if (closed.size!==n || closed.has(63)) return 0;
+    const {mesh}=entry;
+    if (!entry.ground) {
+      const ground=[];
+      for (let i=0;i<mesh.getMaxTiles();i++) {
+        const tile=mesh.getTile(i), header=tile.header();
+        if (!header) continue;
+        const base=mesh.getPolyRefBase(tile);
+        for (let j=0;j<header.polyCount();j++) {
+          const p=tile.polys(j);
+          if (!p.getType()) ground.push({ref:base|j,area:p.areaAndType()&63,flags:p.flags()});
+        }
+      }
+      entry.ground=ground;
+      entry.present=new Set(ground.map(p=>p.area));
+      entry.closed=new Set();
+    }
+    for (const id of closed) if (!entry.present.has(id)) return 0;
+    function apply(mask) {
+      for (const p of entry.ground)
+        if (!statusSucceed(mesh.setPolyFlags(p.ref,mask.has(p.area)?0:p.flags))) return false;
+      return true;
+    }
+    if (!apply(closed)) { apply(entry.closed); return 0; }
+    entry.closed=closed;
+    entry.routes.clear();
+    entry.candidates?.clear();
+    delete entry.parent;
+    meshes.delete(key);
+    meshes.set(next,entry);
+    return next++;
   }
 
   function release(key) {
@@ -319,7 +359,7 @@ export function navigationHost(memory) {
     adopt,
     replaceSelective(key,mesh,cache) {
       const old=meshes.get(key);
-      if (!old) return 0;
+      if (!old || old.closed?.size) return 0;
       const tiles=new Map();
       for (const [x,y] of cache.shared(old.mesh,mesh)) {
         const ref=mesh.getTileRefAt(x,y,0);
@@ -339,17 +379,17 @@ export function navigationHost(memory) {
     // Public JS calls require the unsigned key returned by adopt, without
     // truncating arbitrary numbers to valid WASM i32 values.
     replace(key, mesh) {
-      if (!meshes.has(key)) return 0;
+      if (!meshes.has(key) || meshes.get(key).closed?.size) return 0;
       const fresh = adopt(mesh);
       release(key);
       return fresh;
     },
     snapshot(key) {
       const entry = meshes.get(key);
-      return entry ? exportNavMesh(entry.mesh) : null;
+      return entry && !entry.closed?.size ? exportNavMesh(entry.mesh) : null;
     },
     imports: {
-      bs_web_nav_carry: carry, bs_web_nav_passage: passage, bs_web_nav_ack: ack,
+      bs_web_nav_areas: areas, bs_web_nav_carry: carry, bs_web_nav_passage: passage, bs_web_nav_ack: ack,
       bs_web_nav_journey: (key,inc,exc,r,p,n,c,k)=>search(key,inc,exc,r,p,n,0,0,0,0,"journey",c,k),
       bs_web_nav_retarget: (key,id,inc,exc,r,p,n,c,k)=>id>0?search(key,inc,exc,r,p,n,0,0,0,0,"plan",c,k,id):-4,
       bs_web_nav_plan: plan, bs_web_nav_follow: follow,

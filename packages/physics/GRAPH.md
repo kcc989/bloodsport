@@ -1,8 +1,8 @@
-# BPSC 2–4 scene graphs
+# BPSC 2–5 scene graphs
 
 Use `SceneGraph` for authored mechanisms and terrain. Keep
 [Scene](SCENE.md) for compact version 1 primitive scenes. Both encoders
-and decoders are pure Blood. Scene accepts version 1. SceneGraph accepts versions 2–4.
+and decoders are pure Blood. Scene accepts version 1. SceneGraph accepts versions 2–5.
 Choose by the little-endian word at byte 4 after checking length and magic.
 These files describe a fresh world and omit backend checkpoints. Compatible engines may still simulate the same scene differently.
 
@@ -58,7 +58,7 @@ checksum or authentication.
 | Header offset | Value |
 | ---: | --- |
 | 0 | ASCII BPSC |
-| 4 | Version 4 for radial joints, otherwise 3 with contact rules or 2 without |
+| 4 | First applicable version in order of precedence — 5 for baked bodies, 4 for radial joints, 3 for contact rules, otherwise 2 |
 | 8 | Body count, 0–4096 |
 | 12 | Gravity vector |
 | 24 | Joint count, 0–4096 |
@@ -74,7 +74,7 @@ Bodies follow the 48-byte header. Each has a 68-byte prefix and one shape.
 | ---: | --- |
 | 0 | Body key |
 | 4 | Motion, 0 fixed, 1 dynamic, 2 velocity kinematic, 3 position kinematic |
-| 8 | Flags, bit 0 sensor, bit 1 CCD, bit 2 explicit kilograms, bit 3 child list. Other bits zero |
+| 8 | Flags, bit 0 sensor, bit 1 CCD, bit 2 explicit kilograms, bit 3 child list, bit 4 bake inertia (v5 only). Other bits zero |
 | 12, 16 | Collision membership and mask |
 | 20, 24 | Solver membership and mask |
 | 28, 32 | Friction [0,100] and restitution [0,1], both floats |
@@ -143,7 +143,7 @@ all single-bit mutation verdicts between the two targets.
 
 ## Version 3 contact rules
 
-For graphs without radial joints, an empty `contacts` array selects version
+For graphs without radial joints or baked bodies, an empty `contacts` array selects version
 2 and declared `GraphContact` entries select version 3.
 Version 2 readers reject this version. Body and joint encodings are
 unchanged. After the last joint, append a u32 count (1–4096) and exactly
@@ -224,5 +224,51 @@ differed by up to 0.00000685 m (sum of absolute XYZ errors) over the next
 It does not isolate a single cause or bound drift for other scenes.
 For continuation use the exact checkpoint or compatible disk save.
 Portable graphs omit velocities, cached impulses, sleeping state, pending
-targets and baked body inertia. Retain mass recipes and reapply any bake
-separately.
+targets and realized inertia tensors. Version 5 can declare a mass recipe.
+
+## Version 5 authored mass recipes
+
+Set `GraphBody.bake_inertia` to true to use the authored geometry and
+materials as a recipe. The default is false. The record stores this
+choice in body flags bit 4 (mask 16). At least one body must select
+baking for version 5. Joint records may include any version 4 tag.
+Always emit the contact count, including zero. Earlier versions reject
+the flag. Version 5 rejects a missing bake declaration, unknown flags,
+baking on nondynamic bodies and more than 4095 children on a baked body.
+Graphs without baking keep their previous encoding.
+
+```blood
+graph.bodies[1].bake_inertia = true
+let authored = graph.encode().get()?
+let world = physics.SceneGraph.decode(authored).get()?.instantiate().get()?
+```
+
+Instantiation attaches the primary and ordered children, then calls
+`bake_inertia` once before attaching joints. Failure, including a rejected
+numerical conditioning check, closes the partial world and returns None.
+Successful baking moves the total into the extra mass slot. The live
+colliders contribute zero. Keep the source graph, including fixed kg,
+density, child poses, sensor masses and geometry, for later editing.
+
+After a geometry change, update the matching authored shape and settings.
+Bind new entries to the live colliders and explicitly call `rebake_inertia`
+with the desired velocity policy. Graph instantiation always starts at
+zero velocity. Neither the policy nor any solver state is serialized.
+If live geometry changed while inertia stayed frozen, the new geometry
+alone cannot reproduce that old tensor. Manual ballast and arbitrary
+extra inertia are also outside this format. Use an exact save for those
+states. Clearing the flag to target an older reader can change the
+physical response of offset colliders.
+
+[The independent consumer](../../examples/physics/recipe.blood) matches
+all Link variants. It applies a torque impulse to a 1 kg cube and rotated
+2 kg child connected to spring and rope constraints. It compares a live
+resize and rebake against a graph authored at the final size. The
+[host checks](../../examples/physics/recipe.py) verify mass, center,
+angular response, 180 steps of motion and identical native/browser bytes.
+
+Run `examples/physics/recipe_kit.sh --web` from a committed checkout to
+pack, install and audit just the physics selection, compile its Rapier
+host from source, and run the external Blood consumer on Linux and
+Chromium. The script requires the same toolchains as the main verification
+script and uses a temporary workspace. Omit `--web` for native only.

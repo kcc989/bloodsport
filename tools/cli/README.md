@@ -1,33 +1,22 @@
 # Bloodsport developer CLI
 
-See the [agent workflow](skills/bloodsport/SKILL.md) for a tested sequence
-from API discovery to replay, and the [SDK guide](../../docs/SDK.md) for
-the source kit and its host requirements. The CLI lives in the checkout
-and can target a separate workspace.
+## Choose a workflow
 
-[Start from a source kit](walkthrough/README.md) with compiler-derived signatures,
-local checks and a timed checkout-to-audit exercise.
+Run `tools/cli/bloodsport` from a trusted checkout. Keep your app in a
+separate directory. For a complete graphical exercise, start with
+[Diagnose and repair a jump](walkthrough/JUMP.md). One command installs
+a source-kit app, compares Linux and Chromium, introduces a regression,
+inspects it and verifies the repair against recorded inputs.
 
-[Compare telemetry invariants](AUDIT.md) across seeds, reduce a failure and
-verify the repair on the same inputs.
-
-[Build Night Rail](rail/README.md) for an independent world, a variable
-input schedule, deterministic CPU pixel capture and replay from a checkpoint.
-
-[Explore legal actions](SEEK.md) with named objectives, seeded policies,
-interactive commands and public replay timelines.
-
-[Debug an inbound train](rail/DEBUG.md) with a failing scenario, filtered
-breakpoint, checkpoint replay and a verified application patch.
-
-[Compare two application builds](DIAGNOSE.md) to find an event regression
-across a snapshot migration and resume each build from its own checkpoint.
-
-[Reproduce a browser versus Linux regression](DIAGNOSE.md#compare-a-browser-host-with-linux)
-with one command, filtered observations and optional checkpoint images.
-
-[Rewind a physics save](REWIND.md) in a fresh Linux process or browser
-and try a different sequence of inputs from the same checkpoint.
+| Goal | Start here |
+| --- | --- |
+| Install tools and choose packages | [SDK prerequisites](../../docs/SDK.md) · [Source kit and API discovery](walkthrough/README.md) |
+| Give an agent a task | [Agent guide](skills/bloodsport/SKILL.md) · [Failure reports](#report-failures-to-an-agent) · [Read-only MCP](MCP.md) |
+| Build an independent app | [Night Rail](rail/README.md) · [Standalone physics](walkthrough/PHYSICS.md) · [Afterglow scene](../../scripts/conformance/studio/README.md) |
+| Record and inspect gameplay | [Playable scenarios](#drive-playable-scenarios) · [Local inspector](#local-live-inspection) · [Capture a frame](#capture-the-exact-failing-frame) |
+| Reproduce a regression | [Train breakpoint exercise](rail/DEBUG.md) · [Compare builds](DIAGNOSE.md) · [Compare browser and Linux](DIAGNOSE.md#compare-a-browser-host-with-linux) |
+| Check application rules | [Audit telemetry](AUDIT.md) · [Explore legal actions](SEEK.md) · [Branch a physics save](REWIND.md) |
+| Register your own adapters | [Renderer](#register-a-renderer) · [Observations and input](#register-observations-and-input-scenarios) |
 
 ## Report failures to an agent
 

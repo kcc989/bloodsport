@@ -76,7 +76,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
     {bind = null, normal = null, metallicRoughness = null, emissive = null, joints = 0, morph = null, shadowSize = 1024, spotShadow = false, fullLights = false, cache = null, revision = "default",
      atlas = {width: 1, height: 1, rgba: new Uint8Array([255,255,255,255])},
      frames = false, smooth = false, filter = "nearest", address = "clamp-to-edge", cull = "none",
-     blend = "over", overlay = false,
+     blend = "over", overlay = false, cutouts = false,
      initialLimit = Number.MAX_SAFE_INTEGER, frameLimit = Number.MAX_SAFE_INTEGER} = {}) {
   const pixelFormat = atlas.format ?? "rgba8unorm";
   if (!["rgba8unorm","rgba8unorm-srgb","bgra8unorm"].includes(pixelFormat) ||
@@ -132,6 +132,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
     throw RangeError("Invalid morph storage");
   if (frames && morph) for (let i=6;i<7*stride;i+=7)
     if (Math.abs(morph[i])!==1) throw RangeError("Invalid tangent handedness");
+  if (cutouts && (!normal || spotShadow || fullLights)) throw RangeError("Cutouts require directional materials");
   if (!normal && (metallicRoughness!==null || emissive!==null)) throw RangeError("Missing surface frame maps");
   if (normal!==null) {
     checkSurfaceLimits(device.limits);
@@ -166,10 +167,10 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
   if (error) throw Error(error.message);
   const pipeline = (name, depth) => device.createRenderPipelineAsync({
     layout: "auto", primitive: {cullMode: cull}, vertex: {module, entryPoint: name},
-    fragment: depth ? undefined : {module, entryPoint: fullLights ? "paint_full" : normal ? "paint" : "shade", targets: [{format}]},
+    fragment: depth ? (cutouts ? {module,entryPoint:"mask_depth",targets:[]} : undefined) : {module, entryPoint: fullLights ? "paint_full" : normal ? "paint" : "shade", targets: [{format}]},
     depthStencil: {format: "depth32float", depthWriteEnabled: true, depthCompare: "less"},
   });
-  const [sun, color] = await Promise.all([pipeline("caster", true), pipeline("surface", false)]);
+  const [sun, color] = await Promise.all([pipeline(cutouts ? "mask_caster" : "caster", true), pipeline("surface", false)]);
   const translucent = smooth ? await device.createRenderPipelineAsync({
     layout: "auto", vertex: {module, entryPoint: "streak"},
     fragment: {module, entryPoint: "glow", targets: [{format, blend: {
@@ -229,7 +230,8 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
   const shadow = texture(spotShadow ? shadowSize*2 : shadowSize, shadowSize, GPUTextureUsage.TEXTURE_BINDING);
   const lightView = shadow.createView();
   const entries = [{binding: 0, resource: {buffer: view}}, {binding: 1, resource: {buffer: positions}}];
-  const caster = device.createBindGroup({layout: sun.getBindGroupLayout(0), entries});
+  const caster = device.createBindGroup({layout: sun.getBindGroupLayout(0), entries:cutouts ?
+    [...entries,{binding:6,resource:colorMap.createView()},{binding:7,resource:sampler}] : entries});
   const surface = device.createBindGroup({layout: color.getBindGroupLayout(0),
     entries: [...entries, {binding: 2, resource: lightView}, {binding: 6, resource: colorMap.createView()},
       {binding:7, resource:sampler}, ...(normal ? [
@@ -261,7 +263,7 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
       const fineInstances=shadows && lod.fineShadows ? actors : lod.fineInstances;
       if (fineInstances) pass.drawIndexed(fineIndices,fineInstances);
       if (fineInstances<actors) pass.drawIndexed(casterCount-fineIndices,actors-fineInstances,fineIndices,0,fineInstances);
-    } else if (n && !shadows && normal) {
+    } else if (n && (!shadows || cutouts) && normal) {
       let first=0;
       for(let i=0;i<ends.length;i++) {
         pass.drawIndexed(ends[i]-first,n,first,0,i*n);
@@ -360,7 +362,14 @@ export async function litTarget(canvas, device, code, indices, stride, capacity,
             throw RangeError("Invalid fog profile");
           sky=fog.slice(8);
         }
-        if ((!air && !lamps && mode!==3) || constants.length<160) throw RangeError("Invalid surface header");
+        if (cutouts) {
+          if (mode!==3.5 || constants.length!==608) throw RangeError("Invalid cutout packet");
+          for(let i=0;i<16;i++) {
+            const v=header.getFloat32(544+i*4,true);
+            if (!Number.isFinite(v) || v<0 || (i<8 && v>1)) throw RangeError("Invalid alpha test");
+          }
+        }
+        if ((!air && !lamps && mode!==3 && !cutouts) || constants.length<160) throw RangeError("Invalid surface header");
         const axis=Array.from({length:4},(_,i)=>header.getFloat32(64+4*i,true));
         const power=axis.slice(0,3).reduce((v,x)=>v+x*x,0);
         const light=Array.from({length:11},(_,i)=>header.getFloat32(112+4*i,true));

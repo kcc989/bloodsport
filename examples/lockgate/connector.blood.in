@@ -112,7 +112,7 @@ pub fn moving(key:u32,speed:f32,predicted:f32,horizon:u32,interval:u32,mut stats
     if !(speed>=2.0 && speed<=20.0 && predicted>=0.0 && predicted<=20.0) ||
         horizon==0 || horizon>25 || interval>50 || stats.len()!=12 {return false}
     let none:Vec<f32>=[]
-    crossing(key,speed,predicted,horizon,interval,0.0,0.0,0,none,false,mut stats)
+    crossing(key,speed,predicted,horizon,interval,0.0,0.0,0,none,false,.None,mut stats)
 }
 
 @export("lockgate_braking")
@@ -120,10 +120,10 @@ pub fn braking(key:u32,cap:f32,accel:f32,horizon:u32,interval:u32,cancel:u32,mut
     if !(cap>=1.5 && cap<=2.5 && accel>=1.0 && accel<=12.0) || cancel>1 ||
         horizon==0 || horizon>50 || interval==0 || interval>50 || stats.len()!=17 {return false}
     let none:Vec<f32>=[]
-    crossing(key,3.0,0.0,horizon,interval,cap,accel,cancel,none,false,mut stats)
+    crossing(key,3.0,0.0,horizon,interval,cap,accel,cancel,none,false,.None,mut stats)
 }
 
-priv fn crossing(key:u32,initial_offset:f32,predicted:f32,horizon:u32,interval:u32,cap:f32,accel:f32,cancel:u32,choices:[f32],force:bool,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+priv fn crossing(key:u32,initial_offset:f32,predicted:f32,horizon:u32,interval:u32,cap:f32,accel:f32,cancel:u32,choices:[f32],force:bool,check:Option<Recheck>,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
     for i in 0..stats.len() {stats[i]=0.0}
     let .Some(r)=paths(key) else {return false}
     defer {close(r)}
@@ -150,7 +150,7 @@ priv fn crossing(key:u32,initial_offset:f32,predicted:f32,horizon:u32,interval:u
         material:physics.Material {friction:0.0}
     }) else {return false}
     if choices.len()>0 {
-        return retreat(mut r,w,body,floor,gate,s,horizon,interval,cancel,choices,force,mut stats)
+        return retreat(mut r,w,body,floor,gate,s,horizon,interval,cancel,choices,force,check,mut stats)
     }
     if accel>0.0 {
         let limits=bloodsport.nav.SpeedLimits {speed:cap,acceleration:accel}
@@ -310,7 +310,7 @@ pub fn blocked_exit(key:u32,coverage:u32,budget:u32,walls:u32,force:u32,choices:
     if choices.len()==0 || choices.len()>8 || stats.len()!=14 || budget>24 || walls>3 {return false}
     if force>1 || (force==1 && (choices.len()!=1 || choices[0]!=0.0)) {return false}
     for z in choices {if !(z.abs()<=1.18) {return false}}
-    crossing(key,3.0,0.0,coverage,budget,2.0,5.0,walls,choices,force==1,mut stats)
+    crossing(key,3.0,0.0,coverage,budget,2.0,5.0,walls,choices,force==1,.None,mut stats)
 }
 
 priv enum Recovery {
@@ -351,7 +351,7 @@ priv fn select_retreat(w:physics.World,p:physics.Vector,s:bloodsport.nav.Capsule
 }
 
 priv fn retreat(mut r:Routes,w:physics.World,body:physics.Body,floor:physics.Body,gate:physics.Body,
-                s:bloodsport.nav.CapsuleSweep,coverage:u32,budget:u32,walls:u32,choices:[f32],force:bool,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+                s:bloodsport.nav.CapsuleSweep,coverage:u32,budget:u32,walls:u32,choices:[f32],force:bool,check:Option<Recheck>,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
     let limits=bloodsport.nav.SpeedLimits {speed:2.0,acceleration:5.0}
     let .Some(rear)=w.add(physics.Description {
         motion:.Kinematic,position:physics.Vector {x:13.58,y:1.0,z:3.0},
@@ -387,13 +387,21 @@ priv fn retreat(mut r:Routes,w:physics.World,body:physics.Body,floor:physics.Bod
         .BudgetExhausted => {stats[0]=4.0; return true},
     }
     for j in 0u32..5 {
+        if check is .Some(config) {
+            if j==1 {
+                if !divert(w,body,rear,gate,floor,s,config,mut stats) {return false}
+                if stats[14]!=1.0 {return true}
+                continue
+            }
+            if j==2 {continue}
+        }
         if side==0.0 && (j==0 || j==2) {continue}
         if j==3 {
             let .Some(q)=w.position(body) else {return false}
             if (q.x-s.origin.x).abs()>0.002 || (q.z-s.origin.z).abs()>0.002 {return false}
             // Retract the side panels before the rear actor departs.
             for k in 1..obstacles.len() {if !w.remove(obstacles[k].body) {return false}}
-            if !w.set_velocity(rear,physics.Vector {z:2.5}) {return false}
+            if !w.set_velocity(rear,physics.Vector {z:if check is .None {2.5f32} else {-2.5f32}}) {return false}
         }
         if j==4 {
             let .Some(q)=w.position(body) else {return false}
@@ -429,4 +437,117 @@ priv fn retreat(mut r:Routes,w:physics.World,body:physics.Body,floor:physics.Bod
     if (stats[3]-17.0).abs()>0.005 || (stats[4]-5.0).abs()>0.005 || !ack(r,1) {return false}
     stats[13]=1.0
     true
+}
+
+@derive(Copy)
+priv struct Recheck {
+    interval:u32
+    horizon:u32
+    deceleration:f32
+    retry:bool
+    observe:bool
+}
+
+@export("lockgate_divert")
+pub fn unexpected(key:u32,interval:u32,horizon:u32,deceleration:f32,retry:u32,observe:u32,mut stats:[f32]) -> bool needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+    if stats.len()!=22 || retry>1 || observe>1 || interval>60 || horizon==0 || horizon>25 ||
+        !(deceleration>=1.0 && deceleration<=5.0) {return false}
+    let config=Recheck {interval,horizon,deceleration,retry:retry==1,observe:observe==1}
+    crossing(key,3.0,0.0,180,4,2.0,5.0,0,[0.0,-1.0],false,.Some(config),mut stats)
+}
+
+// The rear actor breaks its earlier stationary forecast five ticks into
+// the reverse leg. Only the simulator reads the scripted motion schedule.
+// The controller sees sampled position and velocity, with a known travel
+// limit at Z=4. Any retry starts at the actual stopped pose.
+priv fn divert(w:physics.World,body:physics.Body,rear:physics.Body,gate:physics.Body,floor:physics.Body,
+               s:bloodsport.nav.CapsuleSweep,c:Recheck,mut stats:[f32]) -> bool needs {physics.Solver} {
+    let limits=bloodsport.nav.SpeedLimits {speed:2.0,acceleration:5.0}
+    let brake=bloodsport.nav.SpeedLimits {speed:2.0,acceleration:c.deceleration}
+    let .Some(start)=w.position(body) else {return false}
+    let .Some(reverse)=limits.rest_leg(s.origin.x-start.x,0.02,30) else {return false}
+    let braking=false
+    let retry_at=0u32
+    let dx=0.0f32
+    let dz=0.0f32
+    for tick in 0u32..240 {
+        let vz=if tick>=5 && tick<25 {-2.5f32} else {0.0f32}
+        if !w.set_velocity(rear,physics.Vector {z:vz}) {return false}
+        let .Some(p)=w.position(body) else {return false}
+        let .Some(v)=w.velocity(body) else {return false}
+        let .Some(g)=w.position(rear) else {return false}
+        if retry_at==0 && c.interval>0 && tick%c.interval==0 {
+            let .Some(observed)=w.velocity(rear) else {return false}
+            if !braking {
+                let dt=c.horizon.to_f32()*0.02
+                let .Some(f)=forecast(w,rear,p,s,-limits.speed*dt,observed.z*dt) else {return false}
+                stats[15]+=1.0
+                if f<=1.0 {
+                    braking=true
+                    stats[16]=tick.to_f32()
+                    let .Some(stop)=brake.stop_distance(v.x,0.02,120) else {return false}
+                    stats[17]=stop
+                    stats[18]=p.x
+                    // Test the projected resting footprint against the
+                    // remaining rail. A collision rules out this hold.
+                    let end=physics.Vector {x:p.x-stop,y:p.y,z:p.z}
+                    let .Some(rest)=forecast(w,rear,end,s,0.0,4.0-g.z) else {return false}
+                    stats[15]+=1.0
+                    if rest<=1.0 {
+                        stats[14]=2.0 // NoSafeAction within this braking and retry policy.
+                        if !c.observe {return true}
+                    }
+                }
+            }
+            if braking && v.x.abs()<0.0001 && observed.z.abs()<0.001 && (g.z-4.0).abs()<0.001 {
+                stats[19]=stats[18]-p.x
+                if stats[14]==2.0 {return true}
+                if !c.retry {stats[14]=3.0; return true}
+                dx=s.origin.x-p.x
+                dz=s.origin.z-p.z
+                let targets=[physics.Translation {body:rear,delta:physics.Vector {}}]
+                let at=p
+                for d in [physics.Vector {z:dz},physics.Vector {x:dx}] {
+                    let .Some(hits)=w.sweep_moving(at,.CapsuleY {radius:s.radius,half_segment:s.half_segment},
+                        d,targets,physics.Filter {}) else {return false}
+                    stats[15]+=1.0
+                    if hits.len()>0 {stats[14]=2.0; return true}
+                    at.z+=d.z
+                }
+                retry_at=tick
+                stats[20]=tick.to_f32()
+            }
+        }
+        let x=0.0f32
+        let z=0.0f32
+        if retry_at>0 {
+            let elapsed=tick-retry_at
+            if elapsed==120 {stats[14]=1.0; return true}
+            let .Some(leg)=limits.rest_leg(if elapsed<60 {dz} else {dx},0.02,30) else {return false}
+            let .Some(speed)=leg.velocity(elapsed%60) else {return false}
+            if elapsed<60 {z=speed} else {x=speed}
+        } else if braking {
+            let .Some(next)=brake.advance(v.x,0.0,0.02) else {return false}
+            x=next
+        } else {
+            let .Some(next)=reverse.velocity(tick) else {return false}
+            x=next
+        }
+        let dv=std.f32.sqrt((x-v.x)*(x-v.x)+(z-v.z)*(z-v.z))
+        stats[11]=std.num.max(stats[11],dv)
+        if !w.set_velocity(body,physics.Vector {x,y:v.y,z}) || !w.step(0.02,4) {return false}
+        stats[6]+=1.0
+        if w.pair(body,floor)==.Contact {stats[7]+=1.0}
+        let .Some(q)=w.position(body) else {return false}
+        stats[3]=q.x
+        stats[4]=q.z
+        stats[21]=g.z
+        if w.pair(body,gate)==.Contact {return false}
+        if w.pair(body,rear)==.Contact {
+            stats[9]=1.0
+            if stats[14]!=2.0 {stats[14]=4.0}
+            return true
+        }
+    }
+    false
 }

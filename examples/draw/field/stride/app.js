@@ -11,8 +11,17 @@ async function start() {
     ["sky","poster","static","temporal","shadow","encode","metal","motion","vectors"]
       .map(async name=>(await fetch(name+".wgsl")).text()));
   const sources=[sky+poster,sky+still,resolve,transfer+encode,metal,motion,debug];
+  const params=new URLSearchParams(location.search);
+  const gpu=params.has("gpu"),words=gpu?57036:22356;
+  if(gpu) {
+    sources.push(await (await fetch("motion_skin.wgsl")).text());
+    document.querySelector("strong").textContent="STRIDE / GPU";
+    const link=document.querySelector("a");
+    link.textContent="Use CPU skinning →";
+    link.href="./";
+  }
   const glb=new Uint8Array(await (await fetch("knight.glb")).arrayBuffer());
-  const ops=app.blood_alloc(1024,16)>>>0,data=app.blood_alloc(89424,16)>>>0;
+  const ops=app.blood_alloc(1280,16)>>>0,data=app.blood_alloc(words*4,16)>>>0;
   const src=app.blood_alloc(glb.length,16)>>>0;
   if(!ops || !data || !src) throw Error("Allocation failed");
   new Uint8Array(app.memory.buffer,src,glb.length).set(glb);
@@ -21,7 +30,7 @@ async function start() {
   const context=canvas.getContext("webgpu"),format=navigator.gpu.getPreferredCanvasFormat();
   let device,commands,ready=false,closed=false,epoch=0,last=0,prior=0,frame=0,slot=0,timer=0;
   function plan(phase,reset=false) {
-    return app.stride_plan(key,ops,32,data,22356,0,0,phase,frame,prior,epoch,reset?0:last,slot,+mode.value);
+    return app.stride_plan(key,ops,40,data,words,0,0,phase,frame,prior,epoch,reset?0:last,slot,+mode.value,+gpu);
   }
   function pause() {
     clearInterval(timer);
@@ -50,8 +59,8 @@ async function start() {
     finally {
       app.stride_close(key);
       app.blood_free(src,glb.length);
-      app.blood_free(data,89424);
-      app.blood_free(ops,1024);
+      app.blood_free(data,words*4);
+      app.blood_free(ops,1280);
     }
   }
   function fail(error) {
@@ -61,7 +70,7 @@ async function start() {
   }
   function draw(reset=false) {
     const count=plan(1,reset);
-    if(!count || !commands.submit(ops,count,data,89424,context.getCurrentTexture().createView(),640,384))
+    if(!count || !commands.submit(ops,count,data,gpu?4176:89424,context.getCurrentTexture().createView(),640,384))
       throw Error("Rejected frame");
     last=epoch;
     prior=frame;
@@ -84,7 +93,7 @@ async function start() {
     device.onuncapturederror=e=>fail(e.error);
     context.configure({device,format});
     commands=commandDevice(device,format,app,app.stride_validate,sources,true);
-    const result=await commands.submitChecked(ops,plan(0),data,89424,null);
+    const result=await commands.submitChecked(ops,plan(0),data,words*4,null);
     if(closed) return;
     if(!result.ok) throw Error(result.message);
     ready=true;
@@ -94,7 +103,7 @@ async function start() {
   window.addEventListener("pagehide",event=>{pause();if(!event.persisted) close();});
   try {
     await recreate();
-    if(location.search==="?measure") {
+    if(params.has("measure")) {
       main.inert=true;
       const times=[];
       for(const policy of [0,1]) {
@@ -110,6 +119,12 @@ async function start() {
       }
       frame=0;
       draw(true);
+      if(gpu) window.pairBytes=async()=>{
+        const bytes=await commands.readBuffer(18,0,89184,89184);
+        let result="";
+        for(let i=0;i<bytes.length;i+=8192) result+=String.fromCharCode(...bytes.subarray(i,i+8192));
+        return btoa(result);
+      };
       window.timings=times;
       main.inert=false;
     }

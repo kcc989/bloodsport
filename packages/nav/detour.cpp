@@ -32,7 +32,15 @@ struct Lane {
     int count;
 };
 
+struct GroundAccess {
+    dtPolyRef ref;
+    unsigned short flags;
+    unsigned char area;
+};
+
 struct Mesh {
+    std::vector<GroundAccess> ground;
+    uint64_t closed = 0;
     std::map<int,Lane> routes;
     uint64_t parent = 0;
     std::map<int,Lane> candidates;
@@ -626,3 +634,50 @@ extern "C" int bs_detour_forget(uint64_t key, int id) {
     auto slot=lookup(key);
     return slot && slot->mesh->routes.erase(id);
 }
+
+// Keep the baked tile bytes pristine. Only live ground polygons change,
+// so links keep their independently authored traversal permissions.
+extern "C" uint64_t bs_detour_areas(uint64_t key, const uint32_t* areas, size_t count) noexcept try {
+    if (count > 63 || (count && !areas)) return 0;
+    uint64_t mask = 0;
+    for (size_t i=0; i<count; ++i) {
+        if (areas[i] >= 63 || (mask & (uint64_t(1) << areas[i]))) return 0;
+        mask |= uint64_t(1) << areas[i];
+    }
+    std::lock_guard<std::mutex> lock(gate);
+    auto* slot = lookup(key);
+    if (!slot || slot->generation >= UINT64_MAX / slots.size()) return 0;
+    auto& m = *slot->mesh;
+    if (m.ground.empty()) {
+        std::vector<GroundAccess> ground;
+        const auto& mesh = m.mesh;
+        for (int t=0; t<mesh.getMaxTiles(); ++t) {
+            const auto* tile = mesh.getTile(t);
+            if (!tile || !tile->header) continue;
+            const auto base = mesh.getPolyRefBase(tile);
+            for (int i=0; i<tile->header->polyCount; ++i) {
+                const auto& p = tile->polys[i];
+                if (p.getType()==DT_POLYTYPE_GROUND)
+                    ground.push_back({base | dtPolyRef(i),p.flags,p.getArea()});
+            }
+        }
+        m.ground.swap(ground);
+    }
+    uint64_t present = 0;
+    for (auto p : m.ground) present |= uint64_t(1) << p.area;
+    if (mask & ~present) return 0;
+    auto apply = [&](uint64_t bits) {
+        for (auto p : m.ground) {
+            auto flags = bits & (uint64_t(1)<<p.area) ? 0 : p.flags;
+            if (dtStatusFailed(m.mesh.setPolyFlags(p.ref,flags))) return false;
+        }
+        return true;
+    };
+    if (!apply(mask)) { apply(m.closed); return 0; }
+    m.closed=mask;
+    m.routes.clear();
+    m.candidates.clear();
+    m.parent=0;
+    m.rasterized=0;
+    return ++slot->generation * slots.size() + key % slots.size();
+} catch (...) { return 0; }

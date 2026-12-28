@@ -1,0 +1,38 @@
+namespace gfx
+
+/// Straight base alpha times factor passes when >= cutoff. Zero cutoff
+/// makes a range opaque even when its texture has transparent texels.
+@derive(Copy)
+pub struct AlphaTest {
+    pub factor:f32 = 1.0
+    pub cutoff:f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct CutoutFrame {
+    pub materials:MaterialFrame
+    pub factors:[f32;8]
+    pub cutoffs:[f32;8]
+}
+
+/// Wrap a directional material packet for the opt-in cutout pipeline.
+pub fn cutout_frame(mut out:[CutoutFrame],source:[MaterialFrame],tests:[AlphaTest]) -> u32 {
+    if out.len==0 || source.len==0 || source[0].view.focus[3]!=3.0 ||
+        source[0].count.to_u64()!=tests.len || tests.len==0 || tests.len>8 { return 0 }
+    let frame=CutoutFrame {materials:source[0],factors:[0.0;8],cutoffs:[0.0;8]}
+    frame.materials.view.focus[3]=3.5
+    for i in 0..tests.len {
+        let t=tests[i]
+        if !(t.factor>=0.0 && t.factor<=1.0 && t.cutoff>=0.0 && std.f32.is_finite(t.cutoff)) { return 0 }
+        frame.factors[i]=t.factor
+        frame.cutoffs[i]=t.cutoff
+    }
+    for i in tests.len..8 { frame.materials.rows[i]=[0.0;12] }
+    out[0]=frame
+    608
+}
+
+test "directional cutout ABI keeps the material prefix" {
+    assert std.mem.size_of<CutoutFrame>()==608
+}

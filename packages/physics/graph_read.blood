@@ -132,7 +132,7 @@ priv fn take_child(data: [u8], mut i: u64) -> GraphChild fails { std.NotFound } 
 }
 
 pub fn SceneGraph.decode(data: [u8]) -> Option<SceneGraph> {
-    if data.len() < 48 || data.len() > 5242880 || word_at(data,0) != 0x43535042 || (word_at(data,4) < 2 || word_at(data,4) > 4) { return .None }
+    if data.len() < 48 || data.len() > 5242880 || word_at(data,0) != 0x43535042 || (word_at(data,4) < 2 || word_at(data,4) > 5) { return .None }
     let n = word_at(data,8).to_u64()
     let m = word_at(data,24).to_u64()
     if n > 4096 || m > 4096 || 48 + 76*n + 40*m > data.len() { return .None }
@@ -150,7 +150,7 @@ pub fn SceneGraph.decode(data: [u8]) -> Option<SceneGraph> {
             let key = word_at(data,i)
             let motion: Motion = match word_at(data,i+4) { 0 => .Fixed, 1 => .Dynamic, 2 => .Kinematic, 3 => .PositionKinematic, _ => return .None }
             let flags = word_at(data,i+8)
-            if flags > 15 { return .None }
+            if flags > 31 { return .None }
             let membership = word_at(data,i+12)
             let mask = word_at(data,i+16)
             let solver = Groups { membership: word_at(data,i+20), mask: word_at(data,i+24) }
@@ -167,7 +167,7 @@ pub fn SceneGraph.decode(data: [u8]) -> Option<SceneGraph> {
             total = total + count
             let children = Vec.with_capacity<GraphChild>(count)
             for _ in 0u64..count { children.push(take_child(data,mut i)?) }
-            bodies.push(GraphBody { key, solver, rotation, description: move description, children: move children })
+            bodies.push(GraphBody { key, solver, rotation, bake_inertia:(flags & 16)!=0, description: move description, children: move children })
         }
         for _ in 0u64..m {
             let key = take_word(data,mut i)?
