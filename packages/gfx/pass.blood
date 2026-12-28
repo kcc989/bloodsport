@@ -1,0 +1,144 @@
+namespace gfx
+
+/// Color zero selects the caller's surface. Nonzero targets are owned RGBA8.
+pub struct ColorAttachment {
+    pub target:u32 = 0
+    pub clear:u32 = 0x000000ff
+    pub load:bool = false
+    pub discard:bool = false
+}
+pub struct DepthAttachment {
+    pub target:u32 = 0
+    pub clear:f32 = 1.0
+    pub load:bool = false
+    pub discard:bool = false
+}
+pub struct Attachments {
+    pub color:ColorAttachment
+    pub second:ColorAttachment = ColorAttachment {}
+    pub depth:DepthAttachment = DepthAttachment {}
+}
+pub struct Rect { pub x:u32, pub y:u32, pub width:u32, pub height:u32 }
+pub struct PassPipeline {
+    pub shader:u32
+    pub layout:VertexLayout = VertexLayout {stride:0,first:0}
+    pub depth:bool = false
+    pub cull_back:bool = false
+    pub alpha:bool = false
+    pub two_groups:bool = false
+    pub offscreen:bool = false
+    pub dual:bool = false
+    pub dynamic:bool = false
+}
+pub fn color_texture(id:u32,width:u32,height:u32) -> Command {
+    Command {code:2,id,args:[width,height,0,3,0,0]}
+}
+pub fn pass_pipeline(id:u32,d:PassPipeline) -> Command {
+    let p=indexed_pipeline(id,IndexedPipeline {shader:d.shader,layout:d.layout,depth:d.depth,
+        cull_back:d.cull_back,alpha:d.alpha,two_groups:d.two_groups})
+    if d.offscreen { p.args[4]=p.args[4]|8 }
+    if d.dual { p.args[4]=p.args[4]|16 }
+    if d.dynamic { p.args[4]=p.args[4]|32 }
+    p
+}
+priv fn policy(load:bool,discard:bool) -> u32 {
+    (if load {1u32} else {0u32})+(if discard {2u32} else {0u32})
+}
+pub fn begin_pass(d:Attachments) -> Command {
+    let flags=policy(d.color.load,d.color.discard)+4*policy(d.second.load,d.second.discard)+
+        16*policy(d.depth.load,d.depth.discard)
+    Command {code:13,id:d.color.target,args:[d.second.target,d.depth.target,flags,
+        d.color.clear,d.second.clear,d.depth.clear.to_bits()]}
+}
+pub fn end_pass() -> Command { Command { code:14 } }
+pub fn viewport(r:Rect) -> Command { Command { code:15,args:[r.x,r.y,r.width,r.height,0,0] } }
+pub fn scissor(r:Rect) -> Command { Command { code:16,args:[r.x,r.y,r.width,r.height,0,0] } }
+pub fn uniform_offset(bytes:u32) -> Command { Command {code:17,id:bytes} }
+
+/// Mark live attachments unavailable for sampling until the pass stores them.
+priv fn transition(mut slots:[Command],pass:Command,w:u32,h:u32,enter:bool) -> bool {
+    let a=pass.args
+    let z=std.f32.from_bits(a[5])
+    if w==0 || h==0 || w>8192 || h>8192 || a[2]>=64 || !(z>=0.0 && z<=1.0) ||
+        (a[0]!=0 && (pass.id==0 || pass.id==a[0])) { return false }
+    let targets=[pass.id,a[0],a[1]]
+    for i in 0..3 {
+        let id=targets[i]
+        let flags=(a[2]>>(2*i.to_u32()))&3
+        if id==0 {
+            if i!=0 && flags!=0 { return false }
+        } else {
+            let k=(id%64).to_u64()
+            let slot=slots[k]
+            let kind=if i==2 {2u32} else {3u32}
+            if slot.id!=id || slot.code!=2 || slot.args[3]!=kind || slot.args[0]!=w || slot.args[1]!=h ||
+                (enter && (flags&1)!=0 && slot.args[5]==0) { return false }
+            slots[k].args[5]=if enter || (flags&2)!=0 {0} else {1}
+        }
+    }
+    true
+}
+
+test "stored attachments survive batches, feedback and stale loads fail atomically" {
+    let table=[Command {};64]
+    let clear=begin_pass(Attachments {color:ColorAttachment {target:1}})
+    let load=begin_pass(Attachments {color:ColorAttachment {target:1,load:true}})
+    let drop=begin_pass(Attachments {color:ColorAttachment {target:1,load:true,discard:true}})
+    let draw=render(Render {group:3,vertices:3})
+    let end=end_pass()
+    let done=finish()
+    assert validate_stream(mut table,[color_texture(1,32,24),pass_pipeline(2,PassPipeline {
+        shader:0,offscreen:true}),bind_group(3,BindDesc {pipeline:2,resources:[1,0,0,0]}),done],[],1)
+    assert !validate_stream(mut table,[load,end,done],[],0)
+    assert validate_stream(mut table,[clear,end,done],[],0)
+    assert !validate_stream(mut table,[load,draw,end,done],[],0)
+    assert !validate_stream(mut table,[load,clear,end,done],[],0)
+    assert !validate_stream(mut table,[load,done],[],0)
+    assert !validate_stream(mut table,[end,done],[],0)
+    assert validate_stream(mut table,[load,end,drop,end,done],[],0)
+    assert !validate_stream(mut table,[load,end,done],[],0)
+    assert !validate_stream(mut table,[dispose(1),done],[],0)
+    assert validate_stream(mut table,[dispose(3),dispose(2),dispose(1),done],[],0)
+}
+
+test "pass attachment sizes, load policy, viewport, scissor and depth range" {
+    let slots=[Command {};64]
+    let end=end_pass()
+    let done=finish_at(128,64)
+    let start=begin_pass(Attachments {color:ColorAttachment {}})
+    let load=begin_pass(Attachments {color:ColorAttachment {load:true}})
+    let size=Rect {x:1,y:0,width:128,height:64}
+    assert !validate_stream(mut slots,[load,end,done],[],0)
+    assert validate_stream(mut slots,[start,end,load,end,done],[],0)
+    assert !validate_stream(mut slots,[start,viewport(size),end,done],[],0)
+    assert !validate_stream(mut slots,[start,scissor(Rect {x:0,y:64,width:1,height:1}),end,done],[],0)
+    assert !validate_stream(mut slots,[start,uniform_offset(4),end,done],[],0)
+    assert !validate_stream(mut slots,[start,dispatch(Dispatch {group:1,x:1}),end,done],[],0)
+    let dual=begin_pass(Attachments {color:ColorAttachment {target:1},second:ColorAttachment {target:2},
+        depth:DepthAttachment {target:3}})
+    assert !validate_stream(mut slots,[color_texture(1,32,32),color_texture(2,32,31),
+        depth_texture(3,32,32),dual,end,done],[],0)
+    assert validate_stream(mut slots,[color_texture(1,32,32),color_texture(2,32,32),
+        depth_texture(3,32,32),dual,end,done],[],0)
+    let invalid=dual
+    invalid.args[0]=1
+    assert !validate_stream(mut slots,[invalid,end,done],[],0)
+    invalid=dual
+    invalid.args[5]=std.f32.NAN.to_bits()
+    assert !validate_stream(mut slots,[invalid,end,done],[],0)
+}
+
+test "dynamic uniforms require a single aligned and in-bounds vec4" {
+    let slots=[Command {};64]
+    let start=begin_pass(Attachments {color:ColorAttachment {}})
+    let draw=render(Render {group:3,vertices:3})
+    let end=end_pass()
+    let done=finish_at(128,64)
+    assert validate_stream(mut slots,[buffer(1,BufferDesc {bytes:272,uniform:true}),
+        pass_pipeline(2,PassPipeline {shader:0,dynamic:true}),
+        bind_group(3,BindDesc {pipeline:2,resources:[1,0,0,0]}),done],[],1)
+    assert validate_stream(mut slots,[start,draw,uniform_offset(256),draw,end,done],[],0)
+    assert !validate_stream(mut slots,[start,uniform_offset(512),draw,end,done],[],0)
+    assert !validate_stream(mut slots,[start,uniform_offset(16),draw,end,done],[],0)
+    assert !validate_stream(mut slots,[uniform_offset(0),draw,done],[],0)
+}

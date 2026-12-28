@@ -28,21 +28,25 @@ pub fn record_append(mut dst: [u8], source: u32, kind: i32, a: i32, b: i32,
 pub fn record_keys(data: [u8], source: u32, key: i32, first: i32, second: i32,
                    mut totals: [u32]) -> i32 {
     if totals.len() != 3 { return -1 }
-    if input.recording_count(data) is .Some(count) {
-        let bindings: [input.Binding; 2] = [input.key_binding(1, key), input.key_chord(1, first, second)]
-        let action = input.Action { id: 1 }
-        let events = 0u32
-        for i in 0u32..count {
-            if input.recorded(data, i) is .Some(row) {
-                if row.source != source { continue }
-                if !input.map_action(mut action, mut bindings, 0, row.event) { return -1 }
-                events += 1u32
-            } else { return -1 }
-        }
-        totals[0] = events
-        totals[1] = action.presses.to_u32()
-        totals[2] = action.releases.to_u32()
-        return 1
-    }
-    -1
+    let bindings = [input.key_binding(1,key),input.key_chord(1,first,second)]
+    report(data,source,0xffffffffffffffffu64,mut bindings,mut totals)
+}
+
+/// Recompute a prefix with an alternate controller button and one key.
+@export("bs_web_record_controls")
+pub fn record_controls(data:[u8],source:u32,through:u64,key:i32,device:u64,button:i32,
+    mut totals:[u32]) -> i32 {
+    let bindings = [input.key_binding(1,key),input.Binding {
+        action:1,first:.Pad {device,button}
+    }]
+    report(data,source,through,mut bindings,mut totals)
+}
+
+priv fn report(data:[u8],source:u32,through:u64,mut bindings:[input.Binding],mut totals:[u32]) -> i32 {
+    if totals.len() != 3 { return -1 }
+    let .Some(result) = input.replay_action(data,source,through,1,0,mut bindings) else { return -1 }
+    totals[0] = result.events
+    totals[1] = result.action.presses.to_u32()
+    totals[2] = result.action.releases.to_u32()
+    1
 }

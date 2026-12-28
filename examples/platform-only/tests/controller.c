@@ -35,10 +35,14 @@ int main(void) {
     assert(bs_window_hide_cursor(id, 0));
     assert(bs_window_metrics(id, snapshot, 12) && snapshot[11] == 0);
     assert(!bs_window_fullscreen(id, 2));
+    uint32_t ids[8] = {99};
+    assert(bs_window_controllers(id, ids, 8) == 0);
     int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 15, 0);
     assert(index >= 0);
     SDL_Joystick *stick = SDL_JoystickOpen(index);
     assert(stick && drain(id, 17, 0, 0) == 1);
+    assert(bs_window_controllers(id, ids, 0) == 1 && ids[0] == 99);
+    assert(bs_window_controllers(id, ids, 8) == 1 && ids[0] == (uint32_t)SDL_JoystickInstanceID(stick));
     assert(SDL_JoystickSetVirtualAxis(stick, 1, -12000) == 0);
     SDL_JoystickUpdate();
     assert(drain(id, 14, 1, -12000) == 1);
@@ -51,7 +55,9 @@ int main(void) {
     SDL_JoystickClose(stick);
     assert(SDL_JoystickDetachVirtual(index) == 0);
     assert(drain(id, 18, 0, 0) == 1);
+    assert(bs_window_controllers(id, ids, 8) == 0);
     bs_window_close(id);
+    assert(bs_window_controllers(id, ids, 8) == -4);
     assert(!bs_window_devices(id));
     assert(bs_window_monitor(id, -1, monitor, 7) == -1);
     assert(!bs_window_metrics(id, snapshot, 12));

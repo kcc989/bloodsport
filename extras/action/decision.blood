@@ -1,0 +1,80 @@
+namespace bs_action
+
+/// A caller-defined observation stamped in application ticks.
+pub struct Observation<T> {
+    pub source: u64
+    pub tick: u64
+    pub value: T
+}
+
+/// Inclusive age check. Future samples cannot wrap into the valid interval.
+pub fn fresh<T>(sample: Observation<T>, now: u64, max_age: u64) -> bool {
+    sample.tick <= now && now - sample.tick <= max_age
+}
+
+/// The caller supplies eligibility, scoring units and the stable choice key.
+@derive(Copy, Eq)
+pub struct Score {
+    pub key: u64
+    pub utility: i64
+}
+
+/// Highest signed utility wins. On ties prefer the smallest key, independent of order.
+pub fn choose(options: [Score]) -> Option<Score> {
+    if options.len() == 0 { return .None }
+    let best = options[0]
+    for i in 1..options.len() {
+        let item = options[i]
+        if item.utility > best.utility || (item.utility == best.utility && item.key < best.key) {
+            best = item
+        }
+    }
+    .Some(best)
+}
+
+/// Application-authored state table. Rule order breaks ties.
+pub struct Rule<S, E> {
+    pub source: S
+    pub event: E
+    pub target: S
+}
+
+/// Apply at most the first matching rule. A self-loop leaves state unchanged.
+pub fn react<S: std.Copy + std.Eq, E: std.Eq>(mut state: S, event: E, rules: [Rule<S, E>]) -> bool {
+    for i in 0..rules.len() {
+        if rules[i].source == state && rules[i].event == event {
+            return transition(mut state, rules[i].source, rules[i].target)
+        }
+    }
+    false
+}
+
+test "observation age never admits future samples" {
+    let sample = Observation<u64> { source: 7, tick: 5, value: 3 }
+    assert !fresh(sample, 4, std.u64.MAX)
+    assert fresh(sample, 5, 0) && fresh(sample, 8, 3) && !fresh(sample, 9, 3)
+}
+
+test "negative utilities and ties do not depend on iteration order" {
+    let a = Score { key: 8, utility: -2 }
+    let b = Score { key: 7, utility: -2 }
+    let c = Score { key: 1, utility: std.i64.MIN }
+    let none: Vec<Score> = []
+    assert choose(none) is .None
+    assert (choose([a, b, c]) ?? a) == b
+    assert (choose([c, b, a]) ?? a) == b
+    assert (choose([c]) ?? a) == c
+}
+
+test "ordered rules consume one event without cascading or repeated self loops" {
+    let state = 0u64
+    let rules: Vec<Rule<u64, bool>> = [
+        Rule<u64, bool> { source: 0, event: true, target: 1 },
+        Rule<u64, bool> { source: 0, event: true, target: 2 },
+        Rule<u64, bool> { source: 1, event: true, target: 1 },
+        Rule<u64, bool> { source: 1, event: true, target: 2 }
+    ]
+    assert !react(mut state, false, rules) && state == 0
+    assert react(mut state, true, rules) && state == 1
+    assert !react(mut state, true, rules) && state == 1
+}

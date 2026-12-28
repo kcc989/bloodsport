@@ -1,0 +1,59 @@
+namespace routing
+
+// Dispatch work to an available station. Perception and policy live entirely here.
+@derive(std.Json)
+priv struct Reading {
+    station: u64
+    tick: u64
+    free: u32
+    delay: u32
+}
+
+@derive(std.Json)
+priv struct Request {
+    now: u64
+    readings: Vec<Reading>
+}
+
+@derive(std.Json)
+priv struct Decision {
+    now: u64
+    station: Option<u64>
+    score: Option<i64>
+    changed_mode: bool
+}
+
+@derive(Copy, Eq)
+priv enum Mode { Waiting, Routing }
+
+priv fn select(request: Request) -> Option<bs_action.Score> {
+    let options: Vec<bs_action.Score> = []
+    for row in request.readings {
+        let sample = bs_action.Observation<u32> { source: row.station, tick: row.tick, value: row.free }
+        if !bs_action.fresh(sample, request.now, 2) || sample.value == 0 { continue }
+        let utility = 5 * sample.value.to_i64() - row.delay.to_i64()
+        options.push(bs_action.Score { key: sample.source, utility })
+    }
+    bs_action.choose(options)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let requests = std.json.decode<Vec<Request>>(std.sys.Stdio.read_all_bytes(65536)?.to_str()?)?
+    let mode = Mode.Waiting
+    let rules: Vec<bs_action.Rule<Mode, bool>> = [
+        bs_action.Rule<Mode, bool> { source: .Waiting, event: true, target: .Routing },
+        bs_action.Rule<Mode, bool> { source: .Routing, event: false, target: .Waiting }
+    ]
+    for request in requests {
+        let choice = select(request)
+        let changed_mode = bs_action.react(mut mode, choice is .Some(_), rules)
+        let station: Option<u64> = .None
+        let score: Option<i64> = .None
+        if choice is .Some(winner) {
+            station = .Some(winner.key)
+            score = .Some(winner.utility)
+        }
+        let decision = Decision { now: request.now, station, score, changed_mode }
+        std.sys.Stdio.write_out("${std.json.encode(decision)}\n")?
+    }
+}
