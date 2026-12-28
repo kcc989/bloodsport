@@ -115,7 +115,7 @@ priv struct Motion {
     is_fast: bool
 }
 
-/// Gives a body its new place. One that is fast keeps where it was, until it is swept. How it resists turning is as if it met nothing on its way:
+/// Gives a body its new place and keeps where it was, for the sweep. How it resists turning is as if it met nothing on its way:
 /// `stop_body` makes that anew if it did.
 @inline(always)
 priv fn move_sim(mut sim: BodySim, body: Body, place: NewPlace, t: StepTimes, enable_sleep: bool, enable_continuous: bool) -> Motion {
@@ -125,15 +125,13 @@ priv fn move_sim(mut sim: BodySim, body: Body, place: NewPlace, t: StepTimes, en
     let max_motion = max_f32(place.max_delta, place.max_velocity * t.dt)
     let is_fast = !is_still && body.body_type == .Dynamic && enable_continuous && max_motion > body.safety_factor * sim.min_extent
     let flags = sim.flags & ~(BODY_IS_FAST | BODY_TRANSIENT)
+    sim.center0 = sim.center
+    sim.rotation0 = sim.transform.q
     sim.center = place.center
     sim.transform = place.transform
     sim.force = Vec3.ZERO
     sim.torque = Vec3.ZERO
-    if is_fast { sim.flags = flags | BODY_IS_FAST } else {
-        sim.flags = flags
-        sim.center0 = place.center
-        sim.rotation0 = place.transform.q
-    }
+    sim.flags = if is_fast { flags | BODY_IS_FAST } else { flags }
     sim.inv_inertia_world = free_inertia(sim.flags, place.inv_inertia_world)
     Motion { sleep_velocity: sleep_velocity, is_still: is_still, is_fast: is_fast }
 }
@@ -258,10 +256,11 @@ priv fn hit_event(w: World, id: i32) -> Option<ContactHitEvent> {
 /// Sweeps the fast bullets, now that all others are where they will be, and grows their boxes in the tree.
 pub fn finish_bullets<H: StepHooks>(mut w: World, mut hooks: H, dt: f32) {
     for i in 0..w.step.bullets.len() { solve_continuous(mut w, mut hooks, w.step.bullets[i].to_u64(), dt) }
+    follow_stopped(mut w, dt)
     grow_bullets(mut w)
 }
 
-/// Grows the boxes of the bullets that were swept.
+/// Grows the boxes of the bullets that were swept, and of what followed a stopped body.
 priv fn grow_bullets(mut w: World) {
     let awake = AWAKE_SET.to_u64()
     let kind = body_type_index(.Dynamic).to_u64()

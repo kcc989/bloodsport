@@ -1,0 +1,87 @@
+/// When the sweep stops a fast body, the bodies on its joints wait for it. If they went on, the joints would be open at the end of the step, by as
+/// much as the body lost of its way.
+namespace bbox3d
+
+/// A body with joints that was stopped, and how far it came, as a part of its way in this step.
+@derive(Copy)
+pub struct StoppedBody { index: i32 = NONE, fraction: f32 = 1.0 }
+
+/// How far a body is on its way, and how far it may be.
+@derive(Copy)
+pub struct WayLimit { at: f32 = 1.0, most: f32 = 1.0 }
+
+/// Moves the bodies that hang on stopped ones back on their ways, just as far as no joint opens by more than `LINEAR_SLOP`. A body that is slow
+/// at the joint does not wait, and one that has to makes those on its other joints wait too.
+priv fn follow_stopped(mut w: World, dt: f32) {
+    if w.step.stopped.is_empty() { return }
+    let awake = AWAKE_SET.to_u64()
+    let queue = std.mem.take(mut w.step.stopped)
+    let limits = std.mem.take(mut w.step.way_limits)
+    limits.clear()
+    grow_to(mut limits, w.sets[awake].sims.len(), WayLimit {})
+    for s in queue { limits[s.index.to_u64()] = WayLimit { at: s.fraction, most: s.fraction } }
+
+    // The least of all ways to a body counts, so the order does not.
+    let next: u64 = 0
+    while next < queue.len() {
+        let s = queue[next]
+        next += 1
+        if limits[s.index.to_u64()].most < s.fraction { continue }
+        let key = w.bodies[w.sets[awake].sims[s.index.to_u64()].body.to_u64()].head_joint_key
+        while key != NONE {
+            let id = (key >> 1).to_u64()
+            let side = (key & 1).to_u64()
+            let other = w.bodies[w.joints.list[id].edges[side ^ 1].body.to_u64()]
+            key = w.joints.list[id].edges[side].next_key
+            if other.set_index != AWAKE_SET || other.body_type != .Dynamic || w.joints.sims[id].joint_type == .Filter { continue }
+            let frame = if side == 1 { w.joints.sims[id].local_frame_a } else { w.joints.sims[id].local_frame_b }
+            let index = other.local_index.to_u64()
+            let limit = limits[index]
+            // Even a body that was stopped at once can stay where it is.
+            let whole = point_way(w.sets[awake].sims[index], frame.p) / max_f32(limit.at, TINY)
+            let most = s.fraction + LINEAR_SLOP / max_f32(whole, TINY)
+            if most < limit.most {
+                limits[index].most = most
+                queue.push(StoppedBody { index: other.local_index, fraction: most })
+            }
+        }
+    }
+
+    for s in queue {
+        let index = s.index.to_u64()
+        let limit = limits[index]
+        if limit.most < limit.at {
+            hold_back(mut w, index, limit.most / limit.at, (limit.at - limit.most) * dt)
+            limits[index].at = limit.most
+        }
+    }
+    queue.clear()
+    w.step.stopped = move queue
+    w.step.way_limits = move limits
+}
+
+/// How far a point of a body went in this step.
+priv fn point_way(sim: BodySim, local: Vec3) -> f32 {
+    let arm = local.sub(sim.local_center)
+    sim.center.sub(sim.center0).add(sim.transform.q.rotate(arm)).sub(sim.rotation0.rotate(arm)).length()
+}
+
+/// Puts a body back to `fraction` of its way, which takes `time` from it.
+priv fn hold_back(mut w: World, index: u64, fraction: f32, time: f32) {
+    put_on_way(mut w, index, fraction, time)
+    turn_inertia(mut w.sets[AWAKE_SET.to_u64()].sims[index])
+    let id = w.bodies[w.sets[AWAKE_SET.to_u64()].sims[index].body.to_u64()].head_shape
+    let grew = false
+    while id != NONE {
+        let at = id.to_u64()
+        w.shapes[at].aabb = w.shapes[at].geometry.fat_aabb(w.solids, w.sets[AWAKE_SET.to_u64()].sims[index].transform, SPECULATIVE_DISTANCE)
+        if grow_fat_aabb(mut w, id) { grew = true }
+        id = w.shapes[at].next_shape
+    }
+    // The trees are up to date by now, so its boxes grow with those of the bullets.
+    if grew {
+        let sim = w.sets[AWAKE_SET.to_u64()].sims[index]
+        w.sets[AWAKE_SET.to_u64()].sims[index].flags = sim.flags | BODY_ENLARGE_BULLET_BOUNDS
+        w.step.bullets.push(index.to_i32())
+    }
+}

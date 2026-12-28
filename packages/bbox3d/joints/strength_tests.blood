@@ -43,8 +43,9 @@ test "a chain holds together while it swings, also with a ball of forty times th
     assert mean < 0.005
 }
 
-/// The highest speed in a chain of three bars that a strong spring in the first hinge swings to and fro against a post, over eight seconds.
-priv fn swung_bars(hertz: f32) -> f32 fails { WorldError } {
+/// The highest speed in a chain of three bars that a strong spring in the first hinge swings to and fro against a post, over eight seconds, and the
+/// widest gap in its hinges. With more than one thread, `end` tells where the bars are.
+priv fn swung_bars(hertz: f32, threads: u64, mut end: Vec<u32>) -> (f32, f32) needs { std.tasks.Tasks } fails { WorldError } {
     let w = World.new(WorldDef {})?
     let before = w.create_body(BodyDef {})?
     let post = w.create_body(BodyDef { position: Pos.new(1.2, -2.4, 0.0) })?
@@ -66,17 +67,73 @@ priv fn swung_bars(hertz: f32) -> f32 fails { WorldError } {
         bars.push(bar)
         before = bar
     }
-    let fastest = 0.0f32
+    let (fastest, widest) = (0.0f32, 0.0f32)
     for second in 0..8u64 {
         w.set_revolute_target_angle(joints[0], if second % 2 == 0 { -1.0 } else { 1.0 })?
         for _ in 0..hertz.to_u64() {
-            w.step(1.0 / hertz, 4)?
+            if threads == 1 { w.step(1.0 / hertz, 4)? } else { w.step_threads(threads, 1.0 / hertz, 4)? }
+            for j in joints { widest = max_f32(widest, w.joint_linear_separation(j)?) }
             for bar in bars { fastest = max_f32(fastest, w.body_linear_velocity(bar)?.length()) }
         }
     }
-    fastest
+    for bar in bars {
+        let p = w.body_position(bar)?
+        for x in [p.x, p.y, p.z] { end.push(x.to_bits()) }
+    }
+    (fastest, widest)
 }
 
 test "stiff hinges give no energy to bars that swing and hit" {
-    for hertz in [30.0f32, 60.0, 90.0] { assert swung_bars(hertz)? < 15.0 }
+    provide { std.tasks.PoolTasks } {
+        for hertz in [30.0f32, 60.0, 90.0] {
+            let end: Vec<u32> = []
+            let (fastest, _) = swung_bars(hertz, 1, mut end)?
+            assert fastest < 15.0
+        }
+    }
+}
+
+test "hinges stay closed when a bar that swings fast hits a post" {
+    provide { std.tasks.PoolTasks } {
+        for (hertz, most) in [(30.0f32, 0.02f32), (60.0, 0.01), (120.0, 0.01)] {
+            let one: Vec<u32> = []
+            let four: Vec<u32> = []
+            let (_, widest) = swung_bars(hertz, 1, mut one)?
+            let (_, same) = swung_bars(hertz, 4, mut four)?
+            assert widest < most
+            assert widest == same
+            for i in 0..one.len() { assert one[i] == four[i] }
+        }
+    }
+}
+
+test "a load on a fast body waits with it at a wall, also behind a bullet and down a chain" {
+    for (bullet, speed) in [(false, 12.0f32), (true, 12.0)] {
+        let w = World.new(WorldDef { gravity: Vec3.ZERO })?
+        let wall = w.create_body(BodyDef { position: Pos.new(3.0, 0.0, 0.0) })?
+        let _ = w.create_hull(wall, ShapeDef {}, Hull.from_box(0.05, 2.0, 2.0))?
+        let before = w.create_body(BodyDef { body_type: .Dynamic, linear_velocity: Vec3.new(speed, 0.0, 0.0), is_bullet: bullet })?
+        let _ = w.create_sphere(before, ShapeDef {}, Sphere { radius: 0.1 })?
+        let joints: Vec<JointId> = []
+        for i in 1..4 {
+            // Only the first one meets the wall. The others hang beside it.
+            let y = 0.5 * i.to_f32()
+            let load = w.create_body(BodyDef { body_type: .Dynamic, position: Pos.new(0.0, y, 0.0), linear_velocity: Vec3.new(speed, 0.0, 0.0) })?
+            let _ = w.create_sphere(load, ShapeDef { filter: Filter { mask_bits: 0 } }, Sphere { radius: 0.1 })?
+            joints.push(w.create_spherical_joint(SphericalJointDef { base: JointDef {
+                body_a: before, body_b: load, local_frame_a: Transform { p: Vec3.new(0.0, 0.25, 0.0), q: Quat.IDENTITY },
+                local_frame_b: Transform { p: Vec3.new(0.0, -0.25, 0.0), q: Quat.IDENTITY },
+            } })?)
+            before = load
+        }
+        let gaps: Vec<f32> = []
+        for _ in 0..20 {
+            w.step(DT, 4)?
+            for j in joints { gaps.push(w.joint_linear_separation(j)?) }
+            assert w.find_fault() is .None
+        }
+        let most = 0.0f32
+        for g in gaps { most = max_f32(most, g) }
+        assert most < 0.01
+    }
 }

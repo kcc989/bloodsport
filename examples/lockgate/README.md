@@ -1818,28 +1818,34 @@ silently omitting a possible contact. Minimum separation uses 3D center
 distance. Counts of tested and exhaustive directed pairs compare distance
 checks only, excluding index build, hash collisions and ordering costs.
 
-One Linux x86-64 / Chromium 156 run used eight substeps and a 0.45
+One Linux x86-64 / Chromium 159 run used eight substeps and a 0.45
 steering blend. Each wave had at most four bodies. Times are totals
 inside the export, including native mesh setup. Browser modules and mesh
 were loaded before timing. Every trial recorded one acknowledgement and
-a far-bank arrival per admitted body.
+a far-bank arrival per admitted body. Both targets gave the same results.
 
 | Bodies | Wave interval in steps | Peak active | Last arrival step | Minimum spacing (m) | Elapsed time (ms) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 16 | 32 | 16 | 396 / 396 | 0.288 / 0.288 | 82 / 463 |
-| 50 | 32 | 35 | 754 / 754 | 0.288 / 0.288 | 240 / 534 |
-| 50 | 20 | 50 | 769 / 771 | 0.286 / 0.286 | 367 / 737 |
-| 200 | 32 | 46 | 2,229 / 2,229 | 0.287 / 0.287 | 1,319 / 2,609 |
-| 200 | 4 | 200 | 2,097 / 2,072 | 0.284 / 0.284 | 3,866 / 6,740 |
+| 16 | 32 | 16 | 398 | 0.296 | 53 / 207 |
+| 50 | 32 | 35 | 758 | 0.295 | 150 / 336 |
+| 50 | 20 | 50 | 778 | 0.295 | 170 / 361 |
+| 200 | 32 | 46 | 2,251 | 0.290 | 646 / 1,316 |
+| 200 | 4 | 200 | 2,250 | 0.283 | 1,710 / 3,333 |
 
-In the densest run up to 15 bodies were in link traversal at once.
-The last arrival came at 83.88 / 82.88 simulation seconds. We observed
-112,355 / 109,205 pair contact samples and 3,753 / 3,747 bridge supports.
-The deepest sampled overlap was about 16 mm. The index tested 3,642,958
-of 14,964,516 possible directed pairs on Linux and 3,541,998 of 14,668,900
-in Chromium. This reduction in distance checks does not imply a proportional
-speedup. Increasing admission frequency increased congestion. At 50 bodies
-it delayed completion even though spawning finished earlier.
+A turn ends after 18 steps if its holder does not enter. Then the body
+closest to the entrance has the turn. Without this rule the crowd can push
+the holder past the entrance, and nobody crosses. This happened with 145 or
+more bodies at an interval of four. At that interval a crowd of about 190
+can also push a body into the channel, which ends the run.
+
+In the densest run up to 14 bodies were in link traversal at once.
+The last arrival came at 90.00 simulation seconds. We observed
+195,443 pair contact samples and 4,060 bridge supports.
+The deepest sampled overlap was about 17 mm. The index tested 4,072,254
+of 15,971,964 possible directed pairs. This reduction in distance
+checks does not imply a proportional speedup. Increasing admission frequency
+increased congestion. At 50 bodies it delayed completion even though
+spawning finished earlier.
 
 ## Closing and replacing a crossing
 
@@ -1873,20 +1879,20 @@ the application. A step lasts 40 ms.
 The browser prepares the replacement recipe before timing. Native builds
 it at the switch. Tests check each group finishes, actual priority decisions
 differ from age-only choices, and no admissions slip through the closure.
-Every request in these finite runs reached the far exit. Below, each pair
-shows Linux / Chromium 156.
+Every request in these finite runs reached the far exit. Linux and
+Chromium 159 gave the same results.
 
 | Bodies | Bonus in steps | Replanned | First new entry | Max wait in steps | Last arrival |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 50 | 0 | 45 / 45 | 348 / 348 | 1,215 / 1,199 | 1,450 / 1,434 |
-| 50 | 25 | 47 / 47 | 347 / 348 | 1,231 / 1,228 | 1,466 / 1,463 |
-| 200 | 25 | 195 / 196 | 352 / 341 | 2,847 / 3,019 | 3,085 / 3,255 |
+| 50 | 0 | 45 | 347 | 1,162 | 1,399 |
+| 50 | 25 | 47 | 348 | 1,235 | 1,472 |
+| 200 | 25 | 197 | 359 | 3,255 | 3,494 |
 
 In the 200-body run all 40 priority and 160 ordinary requests crossed.
-Five / four bodies were in transit at closure. Reservations expired
-49 / 58 times, and 16 / 16 ranked decisions differed from oldest-first.
-Mean wait from request to departure was 43.53 / 47.98 seconds, including
-the closure. Worst sampled overlap was about 18 mm. Test the policy with
+Three bodies were in transit at closure. Reservations expired
+78 times, and 22 ranked decisions differed from oldest-first.
+Mean wait from request to departure was 52.53 seconds, including
+the closure. Worst sampled overlap was about 23 mm. Test the policy with
 your own agent sizes, routes, arrival rates and latency budgets.
 
 ### Comparing admission policies after reopening
@@ -1902,24 +1908,23 @@ center jammed with 200 bodies.
 The paired runs in access.py keep the same arrival schedule, priority
 bonus of 25 steps, gates, topology change, physics and steering. Tests
 compare the closure and drain counters before comparing the policies.
-The pairs below give Linux / Chromium results. Wait includes the closure
+Both targets gave the same results. Wait includes the closure
 and ends on entry to the link. Contact samples can count the same pair
 on successive steps.
 
 | Bodies | Mode | Worst wait (s) | Mean wait (s) | Pair contacts | Min center distance (mm) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 50 | 0 | 49.24 / 49.12 | 20.25 / 20.16 | 25,346 / 25,344 | 284 / 285 |
-| 50 | 1 | 47.20 / 46.64 | 18.38 / 18.16 | 23,185 / 23,141 | 284 / 285 |
-| 200 | 0 | 113.88 / 120.76 | 43.53 / 47.98 | 312,446 / 350,216 | 282 / 282 |
-| 200 | 1 | 104.68 / 101.44 | 37.90 / 35.36 | 278,085 / 260,699 | 281 / 282 |
-
-With the current solver, mode 1 can jam with 190 bodies: some requests do not
-complete. Tests from 100 to 180 and with 200 bodies complete.
+| 50 | 0 | 49.40 | 20.52 | 37,215 | 283 |
+| 50 | 1 | 50.24 | 20.29 | 36,846 | 283 |
+| 200 | 0 | 130.20 | 52.53 | 590,182 | 277 |
+| 200 | 1 | 126.32 | 47.89 | 537,347 | 279 |
 
 All requests completed in the runs above. With 200 bodies the shorter reservation raised
-expirations to 152 / 134. Minimum native spacing fell by 1.4 mm. The test
-requires fewer contacts and lower worst and mean waits, minimum sampled
-spacing above 275 mm and at most 5 mm regression. The 300 mm bodies still
+expirations to 196. With 50 bodies the worst wait is slightly longer in
+mode 1. The result can change much with the number of bodies: with 195 the
+last arrival came at step 5,707. The test requires fewer contacts and lower
+mean waits, a lower worst wait with 200 bodies, minimum sampled spacing
+above 275 mm and at most 5 mm regression. The 300 mm bodies still
 overlap at times. These are observations for two finite arrival schedules.
 
 ## Four-way junction
