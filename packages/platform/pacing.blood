@@ -64,8 +64,11 @@ pub fn pacer(epoch_ns: u64, hz: u32) -> Pacer {
     Pacer { epoch_ns: epoch_ns, hz: hz }
 }
 
-/// Application-owned fixed-step work for one observation. Time runs through
-/// the newest due period. The oldest excess periods are explicitly skipped.
+/// Skip the oldest excess deadlines or retain them for another observation.
+@derive(Copy, Eq)
+pub enum CatchUp { Skip, Defer }
+
+/// Application-owned fixed-step work for one observation.
 @derive(Copy)
 pub struct Steps {
     priv epoch_ns: u64
@@ -73,24 +76,36 @@ pub struct Steps {
     priv through: u64
     count: u64
     skipped: u64
+    deferred: u64
     wait_ns: u64
-    /// Elapsed fraction of the next period in billionths.
+    /// Wall-clock fraction in billionths. Interpolate only once deferred is zero.
     phase: u32
 }
 
 /// Use a separate Pacer for each simulation or presentation rate. A zero
 /// budget is invalid and consumes no time. Rebase with pacer() on resume.
 pub fn plan_steps(mut timer: Pacer, now_ns: u64, budget: u32) -> Option<Steps> {
+    plan_catchup(mut timer,now_ns,budget,.Skip)
+}
+
+/// Defer retains the earliest due periods up to the budget, in order. The
+/// remaining periods are still due, so wait_ns is zero until they are serviced.
+/// Keep using this planner on the same timer. Direct pace() consumes all debt.
+pub fn plan_catchup(mut timer:Pacer,now_ns:u64,budget:u32,policy:CatchUp) -> Option<Steps> {
     if budget == 0 { return .None }
     if pace(mut timer, now_ns) is .Some(d) {
         let hz = timer.hz.to_u64()
         let second = 1000000000u64
         let phase = (((now_ns - timer.epoch_ns) % second) * hz) % second
         let count = if d.elapsed_periods < budget.to_u64() { d.elapsed_periods } else { budget.to_u64() }
+        let excess = d.elapsed_periods-count
+        let deferred = if policy is .Defer { excess } else { 0u64 }
+        timer.periods -= deferred
         return .Some { value: Steps {
             epoch_ns: timer.epoch_ns, hz: hz, through: timer.periods
-            count: count, skipped: d.elapsed_periods - count
-            wait_ns: d.wait_ns, phase: phase.to_u32()
+            count:count,skipped:excess-deferred,deferred
+            wait_ns:if deferred>0 { 0u64 } else { d.wait_ns }
+            phase: phase.to_u32()
         } }
     }
     .None
@@ -128,4 +143,35 @@ test "step cutoffs at the clock limit do not overflow" {
     if plan_steps(mut timer, 0xffffffffffffffffu64, 1) is .Some(batch) {
         if step_ns(batch, 0u64) is .Some(t) { assert t == 18446744073709000000u64 } else { assert false }
     } else { assert false }
+}
+
+test "defer catches up in exact deadline order across stalls, ties and rejected observations" {
+    let timer = pacer(7u64,60)
+    let n = 0u64
+    let now = 1000000007u64
+    for round in 0..9 {
+        let .Some(batch) = plan_catchup(mut timer,now,7,.Defer) else { assert false; return }
+        assert batch.count<=7 && batch.skipped==0
+        for i in 0..batch.count {
+            n+=1
+            let .Some(t) = step_ns(batch,i) else { assert false; return }
+            assert t==7+(n*1000000000u64+59)/60
+        }
+        assert n+batch.deferred==60
+        if round<8 { assert batch.wait_ns==0 } else { assert batch.wait_ns==16666667 }
+        assert plan_catchup(mut timer,now-1,3,.Defer) is .None
+        assert plan_catchup(mut timer,now+1,0,.Skip) is .None
+    }
+    assert n==60
+}
+
+test "caller switches to skip without replaying a deferred deadline" {
+    let timer = pacer(0u64,1000)
+    let .Some(first) = plan_catchup(mut timer,0xffffffffffffffffu64,2,.Defer)
+        else { assert false; return }
+    assert first.deferred==18446744073707 && first.wait_ns==0
+    let .Some(last) = plan_steps(mut timer,0xffffffffffffffffu64,1) else { assert false; return }
+    assert last.skipped==18446744073706 && last.deferred==0 && last.count==1
+    let .Some(t) = step_ns(last,0) else { assert false; return }
+    assert t==18446744073709000000u64
 }
