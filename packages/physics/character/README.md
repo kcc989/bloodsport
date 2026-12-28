@@ -330,3 +330,60 @@ downhill. The flat result is the sum of 29 nonzero semi-implicit steps.
 After the drive stopped, the solver still moved the capsule 3.27 mm along
 the slope over the remaining 1.5 s. The plot reports this separately.
 No automatic anchoring or foot locking is applied.
+
+### Optional rest on a known support
+
+To compare the two policies, select **20° descent** in the braking plot
+and change **After braking**. The native `--drive` command above prints both.
+The [track](../../../examples/physics/character/drive.blood) requests rest
+only on ticks that **start** at zero drive speed, after braking. The
+existing `advance` and `advance_root` behavior is unchanged.
+
+```blood
+let result = character.advance_rest(w,shape,state,input,dt,reach,expected).get()?
+let held = result.held
+state = result.tick.next
+```
+
+Pass the collider previously approved by the application as `expected`.
+This stateless helper tries one tick without gravity. It accepts the result
+only under all of the following conditions.
+
+- State velocity, commanded acceleration, root travel and support carry
+  are exactly zero. Gravity is nonzero and directly opposite the up axis.
+- A probe finds the same collider within 2 mm of the capsule offset,
+  with positive clearance, zero contact-point velocity and a walkable
+  slope strictly below the configured slide angle.
+- The gravity-free query neither snaps, slides nor displaces the capsule.
+
+On success `held` is true and `tick.requested` reflects the omitted gravity.
+Use `tick.support` for the probe classification. Rapier may leave its
+movement grounded flag false for an empty sweep. Otherwise the helper
+uses ordinary `advance` with the original inputs, including any explicit
+carry. A stale support cannot authorize rest. Invalid motion queries still
+return None. A rejected trial can cost two queries. The caller remains
+responsible for tracking moving supports, selecting carry and deciding
+when to release or request rest. There is no velocity dead zone or foot lock.
+
+**Cause and measurements.** Rapier 0.22.0 in
+`src/control/character_controller.rs` removes unrequested downhill slide
+on gentle grades, then adds the contact normal times its default
+`normal_nudge_factor` of 0.0001. Repeating a downward gravity request at
+rest can therefore move the capsule horizontally. In the
+[grade fixture](../../../examples/physics/character/support.blood),
+one 60 Hz gravity tick at 10°, 20° and 35° moved X by 17.365, 34.202 and
+57.357 micrometers, matching 0.0001 × sin(grade) meters. Held travel was
+zero on each. At 55° both policies slid about 1.364 mm horizontally.
+Lowering both slope thresholds also preserved intentional sliding at 20°.
+
+In the default 20° braking trial the two policies matched through the stop
+and the entire turn. Subsequent travel was 3.27 mm with continuous gravity
+and zero with rest. Across all 4,199 native acceleration, friction and drag
+slider combinations at 90°/s, peak post-stop travel was 4.754 mm versus
+0.046 mm or less. In 82 cases the measured speed dropped below the plot's
+1e-5 m/s threshold one tick before the exact zero required by the helper.
+The full grid was a local experiment. Automated native and Chromium tests
+compare four paired tracks and a translating, rotating deck. Over 180 ticks
+at 0.5 m/s and 1.5 rad/s the peak native support-relative position error
+was 7.93 micrometers. The stopped deck accepted rest, then removing it
+restored downward velocity on the next tick.

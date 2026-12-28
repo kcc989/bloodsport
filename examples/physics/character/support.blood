@@ -1,0 +1,84 @@
+namespace motion_demo
+
+// One normal gravity tick versus explicit rest at an identical starting pose.
+priv fn grades(w:physics.World,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let shape = physics.Capsule { radius:0.25,half_segment:0.75 }
+    let gravity = character.Intent { gravity:physics.Vector { y:-9.81 } }
+    let dt = 1.0f32/60.0
+    let deck = w.add(physics.Description { motion:.Fixed,shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:4.0 } } }).get()?
+    let floor = w.collider_at(deck,0).get()?
+    let angles = [0.0f32,10.0,20.0,35.0,55.0]
+    for i in 0u64..5u64 {
+        let a = angles[i]*0.01745329252
+        let pose = physics.BodyState { position:physics.Vector { y:-0.2 },
+            rotation:physics.Rotation { x:0.0,y:0.0,z:-std.f32.sin(a*0.5),w:std.f32.cos(a*0.5) },
+            linear:physics.Vector {},angular:physics.Vector {} }
+        if !w.set_state(deck,pose) { return false }
+        let state = character.State { center:physics.Vector { y:0.75+0.46/std.f32.cos(a)-0.2 } }
+        let normal = character.advance(w,shape.clone(),state.clone(),gravity.clone(),dt,0.25).get()?
+        let result = character.advance_rest(w,shape.clone(),state.clone(),gravity.clone(),dt,0.25,floor).get()?
+        if result.held!=(i<4) || normal.movement.sliding_down_slope!=(i==4) { return false }
+        out[i*2]=normal.movement.displacement.x
+        out[i*2+1]=result.tick.movement.displacement.x
+        if i==2 {
+            // The same geometry with a lower slide threshold must still slide.
+            let slide = shape.clone()
+            slide.climb_angle=0.15
+            slide.slide_angle=0.15
+            let slip = character.advance_rest(w,slide,state.clone(),gravity.clone(),dt,0.25,floor).get()?
+            if slip.held || !slip.tick.movement.sliding_down_slope { return false }
+            let resume = gravity.clone()
+            resume.root_delta.x=0.02
+            let active = character.advance_rest(w,shape.clone(),state,resume,dt,0.25,floor).get()?
+            if active.held || active.tick.movement.displacement.x<0.019 { return false }
+        }
+    }
+    w.remove(deck)
+}
+
+priv fn ride(w:physics.World,mut out:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    let shape = physics.Capsule { radius:0.25,half_segment:0.75 }
+    let dt = 1.0f32/60.0
+    let deck = w.add(physics.Description { motion:.Dynamic,position:physics.Vector { y:-0.2 },
+        shape:.Box { half:physics.Vector { x:4.0,y:0.2,z:4.0 } } }).get()?
+    let floor = w.collider_at(deck,0).get()?
+    if !w.set_velocity(deck,physics.Vector { x:0.5 }) || !w.set_angular_velocity(deck,physics.Vector { y:1.5 }) { return false }
+    let state = character.State { center:physics.Vector { x:1.5,y:1.01 } }
+    let origin = character.anchor(w,floor,state.center.clone()).get()?
+    let worst = 0.0f32
+    for i in 0u64..180u64 {
+        let anchor = character.anchor(w,floor,state.center.clone()).get()?
+        if !w.step(dt,2) { return false }
+        let carry = anchor.travel(w,physics.Vector {}).get()?.carry
+        let input = character.Intent { gravity:physics.Vector { y:-9.81 }, support_delta:carry }
+        let result = character.advance_rest(w,shape.clone(),state,input,dt,0.25,floor).get()?
+        // Carry is intentional movement. Opting into rest must preserve it.
+        if result.held || result.tick.support!=.Walkable { return false }
+        state = result.tick.next
+        let total = physics.Vector { x:state.center.x-1.5,y:state.center.y-1.01,z:state.center.z }
+        let error = origin.travel(w,total).get()?.relative
+        let distance = std.f32.sqrt(error.x*error.x+error.y*error.y+error.z*error.z)
+        if distance>worst { worst=distance }
+    }
+    if !w.set_velocity(deck,physics.Vector {}) || !w.set_angular_velocity(deck,physics.Vector {}) { return false }
+    let rest = character.advance_rest(w,shape.clone(),state.clone(),character.Intent { gravity:physics.Vector { y:-9.81 } },dt,0.25,floor).get()?
+    if !rest.held { return false }
+    out[10]=worst
+    if !w.remove(deck) { return false }
+    let air = character.advance_rest(w,shape,state,character.Intent { gravity:physics.Vector { y:-9.81 } },dt,0.25,floor).get()?
+    out[11]=air.tick.next.velocity.y
+    !air.held && air.tick.support==.Airborne
+}
+
+@export("rest_check")
+pub fn rest_check(mut out:[f32]) -> u32 {
+    if out.len()!=12 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let ok = try { grades(w,mut out)? && ride(w,mut out)? } catch { _ => false }
+            if !w.close() || !ok { return 0 }
+            1u32
+        } catch { _ => 0u32 }
+    }
+}

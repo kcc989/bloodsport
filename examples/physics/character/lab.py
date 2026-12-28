@@ -87,6 +87,9 @@ def commands():
 lib.drive_trace.argtypes = [c.c_uint32]+[c.c_float]*4+buffer
 
 
+lib.drive_policy.argtypes = [c.c_uint32]+lib.drive_trace.argtypes
+lib.rest_check.argtypes = buffer
+
 def drive(slope, accel, friction, drag, degrees):
     data = (c.c_float*1260)()
     assert lib.drive_trace(slope,accel,friction,drag,math.radians(degrees),data,1260)==180
@@ -104,7 +107,15 @@ def drive(slope, accel, friction, drag, degrees):
     assert 0<=drift<.006
     print(f"Drive on {20*slope} deg, brake from {rows[59][2]:.3f} m/s in {(stop-59)/60:.3f} s over {distance:.5f} m, "
           f"90 deg turn {(turn-59)/60:.3f} s, post-stop travel {drift*1000:.2f} mm")
-    return dict(args=[slope,accel,friction,drag,degrees],data=list(data),distance=distance)
+    held = (c.c_float*1260)()
+    assert lib.drive_policy(slope,1,accel,friction,drag,math.radians(degrees),held,1260)==180
+    assert held[:7*(stop+1)]==data[:7*(stop+1)]
+    for j in (2,3,4):
+        assert held[j::7]==data[j::7]
+    extra = held[-2]-distance
+    assert 0<=extra<.0001
+    print(f"Rest requested after braking, post-stop travel {extra*1000:.3f} mm")
+    return dict(args=[slope,accel,friction,drag,degrees],data=list(data),held=list(held),distance=distance)
 
 
 if sys.argv[1:2]==["--drive"]:
@@ -127,6 +138,13 @@ else:
     assert abs(drives[0]["distance"]-29/60)<1e-5
     assert .51<drives[1]["distance"]<.53 and drives[3]["distance"]<drives[0]["distance"]
     assert lib.drive_trace(0,4,4,0,1,(c.c_float*1259)(),1259)==0
+    rest = (c.c_float*12)()
+    assert lib.rest_check(rest,12)==1
+    for i,grade in enumerate([0,10,20,35]):
+        assert abs(rest[2*i]-.0001*math.sin(math.radians(grade)))<1e-7 and rest[2*i+1]==0
+    assert rest[8]==rest[9] and rest[8]>.001
+    assert rest[10]<.0001 and abs(rest[11]+9.81/60)<1e-6
+    print("Moving deck peak error (m)",rest[10],"release speed (m/s)",rest[11])
     cases = []
     for mode,inputs in [
         (0,[[120,0,0,5,1],[52,0,2,8,1],[25,0,0,8,1]]),
@@ -208,4 +226,4 @@ else:
     times.sort()
     print(f"128 motion controllers native p50 {times[29]:.3f} ms p95 {times[56]:.3f} ms")
     assert all(abs(v)<1e-5 for v in batch[3::4])
-    Path(sys.argv[1]).write_text(json.dumps(dict(drives=drives,samples=list(samples),cases=cases,batch=list(batch)),allow_nan=False))
+    Path(sys.argv[1]).write_text(json.dumps(dict(rest=list(rest),drives=drives,samples=list(samples),cases=cases,batch=list(batch)),allow_nan=False))
