@@ -1,0 +1,22 @@
+{
+  "sources": [
+    {
+      "url": "https://github.com/anomalyco/bloodshot",
+      "revision": "9cd73ba4589f3d5d78c5d4eebfe2b875b3bdcc96",
+      "paths": ["src/audio/audio_analysis.blood", "src/audio/mix.blood"],
+      "integration": "extract.sh selects rate helpers, RegionSpan, region_frames and mix_region",
+      "license": "MIT"
+    },
+    {
+      "url": "https://github.com/anomalyco/blood",
+      "revision": "427981f4d5a53da52eaa1f70b75170bd23c2de46",
+      "paths": ["pkg/audio/core/buffer.blood", "pkg/audio/core/fast_math.blood", "pkg/audio/core/resample.blood"],
+      "integration": "unmodified source files checked against core.sha256, standalone package manifest",
+      "license": "MIT"
+    }
+  ],
+  "target": "linux-x86_64",
+  "benchmark": "examples/audio/run.sh",
+  "baseline": "1633970 ns single cold 2400-frame 24 to 48 kHz stereo mix, Blood 0.0.25 release, Xeon Platinum 8573C",
+  "limitations": "offline only, no real-time callback or device test"
+}

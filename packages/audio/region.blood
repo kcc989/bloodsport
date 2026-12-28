@@ -1,0 +1,49 @@
+/// Extracted from Bloodshot (MIT, see LICENSE). Regenerate with extract.sh.
+namespace bloodsport.audio
+
+/// Maximum accepted sample rate (768 kHz): caps malformed headers so even the largest `u64`
+/// timestamp converts to an audio sample without overflowing a window.
+priv const AUDIO_MAX_SAMPLE_RATE: u32 = 768000u32
+
+/// Canonical sample-rate normalization shared across `src/audio/`: maps `0` to `fallback`
+/// (itself clamped to `AUDIO_MAX_SAMPLE_RATE`) and caps malformed headers above 768 kHz.
+@inline @budget(max_heap_allocs: 0)
+priv fn audio_rate_or(sample_rate: u32, fallback: u32) -> u32 {
+    let raw = if sample_rate == 0u32 { fallback } else { sample_rate }
+    std.num.min<u32>(raw, AUDIO_MAX_SAMPLE_RATE)
+}
+
+/// Canonical sample-rate normalization defaulting `0` to `audio.SR` and capping at 768 kHz.
+@inline @budget(max_heap_allocs: 0)
+priv fn audio_rate_or_default(sample_rate: u32) -> u32 {
+    audio_rate_or(sample_rate, audio.SR)
+}
+@derive(Copy)
+priv struct RegionSpan {
+    src_sr: u32
+    first: u64
+    end: u64
+}
+
+priv fn region_frames(dst_sr: u32, src: audio.Buffer, src_in_ns: u64, src_out_ns: u64) -> RegionSpan {
+    if src_out_ns <= src_in_ns { return RegionSpan { src_sr: dst_sr, first: 0, end: 0 } }
+    let src_sr = audio_rate_or(src.sample_rate, dst_sr)
+    let first = audio.ns_to_frame(src_in_ns, src_sr)
+    let end = std.num.min<u64>(src.frames(), audio.ns_to_frame(src_out_ns, src_sr))
+    RegionSpan { src_sr, first, end }
+}
+pub fn mix_region(
+    mut dst: audio.Buffer,
+    src: audio.Buffer,
+    dst_start_ns: u64,
+    src_in_ns: u64,
+    src_out_ns: u64,
+    gain_db: f32,
+    fade_in_ms: f32,
+    fade_out_ms: f32,
+) {
+    let dst_sr = audio_rate_or_default(dst.sample_rate)
+    let span = region_frames(dst_sr, src, src_in_ns, src_out_ns)
+    if span.end <= span.first { return }
+    audio.mix_resampled(mut dst.samples, dst_sr, src, dst_start_ns, span.first, span.end, gain_db, fade_in_ms, fade_out_ms)
+}
