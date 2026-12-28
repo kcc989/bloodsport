@@ -8,14 +8,22 @@ export function createJobs(spawn=()=>new Worker(new URL("./job.mjs",import.meta.
     worker=null;
     retired++;
   }
+  // The caller can bound retention at a job boundary without resetting IDs.
+  function recycle(){
+    if(current || !worker)return false;
+    retire();
+    return true;
+  }
   function close(){
     closed=true;
     current?.abort();
     retire();
   }
-  async function prepare({count,spike,signal,onStarted}){
+  async function prepare({count,spike,topology=false,signal,onStarted}){
     if(closed || current)throw Error(closed?"Closed":"Busy");
-    if(!Number.isInteger(count)||count<50||count>200||!Number.isInteger(spike)||spike<2049||spike>131072)
+    if(!Number.isInteger(count)||count<50||count>200||
+       typeof topology!=="boolean" || (topology ? spike!==undefined :
+         !Number.isInteger(spike)||spike<2049||spike>131072))
       throw RangeError("Invalid job");
     if(sequence===Number.MAX_SAFE_INTEGER)throw Error("Job IDs exhausted");
     const id=++sequence;
@@ -59,7 +67,8 @@ export function createJobs(spawn=()=>new Worker(new URL("./job.mjs",import.meta.
       }
       const {summary,ms,bytes}=data;
       if(!started || data.type!=="done" || !(summary instanceof Float32Array) ||
-          summary.length!==18 || !summary.every(Number.isFinite) ||
+          summary.length!==(topology?42:18) || !summary.every(Number.isFinite) ||
+          (topology && (summary[21]!==1 || summary[25]!==1 || summary[35]!==2)) ||
           summary[0]!==count || summary[17]!==count || !(ms>0 && Number.isFinite(ms)) ||
           !Array.isArray(bytes) || bytes.length!==3 || !bytes.every(n=>Number.isSafeInteger(n)&&n>0)){
         fail("Invalid worker reply");
@@ -78,10 +87,10 @@ export function createJobs(spawn=()=>new Worker(new URL("./job.mjs",import.meta.
       if(sent)throw Error("Job already dispatched");
       sent=true;
       if(current?.id===id){
-        try{owner.postMessage({id,count,spike})}catch(e){fail(String(e))}
+        try{owner.postMessage({id,count,spike,topology})}catch(e){fail(String(e))}
       }
       return result;
     }};
   }
-  return {prepare,close,stats:()=>({closed,launches,retired,stale,pending:current?.id??null})};
+  return {prepare,recycle,close,stats:()=>({closed,launches,retired,stale,pending:current?.id??null})};
 }

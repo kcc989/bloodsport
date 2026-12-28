@@ -46,6 +46,8 @@ int main(void) {
       if (paint && tag==1) {
         if (code==SDL_SCANCODE_T) finish_flags=(finish_flags&255)|(finish_flags>=2048 ? 0 : 2816);
         if (finish_flags>=2048) {
+          if (code==SDL_SCANCODE_C)
+            finish_flags=(finish_flags&32767)|(finish_flags>=65536 ? 0 : finish_flags>=32768 ? 65536 : 32768);
           if (code==SDL_SCANCODE_Y) finish_flags^=4096;
           if (code==SDL_SCANCODE_D) finish_flags^=8192;
           if (code==SDL_SCANCODE_U) finish_flags^=16384;

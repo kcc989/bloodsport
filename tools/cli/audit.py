@@ -27,8 +27,15 @@ FORMAT = "bloodsport.audit.1"
 def contract(config):
     spec = config.get("audit")
     if (type(spec) is not dict or spec.get("protocol") != FORMAT or len(canonical(spec)) > 65536
-            or spec.keys() - {"protocol", "inputs", "seed_field", "invariants"}):
+            or spec.keys() - {"protocol", "inputs", "seed_field", "invariants", "phases"}):
         raise ValueError("expected an audit registration")
+    if "phases" in spec:
+        labels = spec["phases"]
+        if (config["protocol"] != portable.PROTOCOL or type(labels) is not dict or not labels
+                or labels.keys() - {"input", "step"}
+                or any(type(v) is not str or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,47}", v)
+                       for v in labels.values()) or len(set(labels.values())) != len(labels)):
+            raise ValueError("expected unique public labels for controlled input or step phases")
     for table in (spec["inputs"], spec["invariants"]):
         if (type(table) is not dict or not 1 <= len(table) <= 32
                 or any(not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", key) for key in table)):
@@ -104,6 +111,7 @@ class App:
         self.rules = self.spec["invariants"]
         self.selected = sorted({rule["stream"] for rule in self.rules.values()})
         self.public = None
+        self.profile = None
         self.backend = backend
         self.portable = self.config["protocol"] == portable.PROTOCOL
         self.build = tmp / "build"
@@ -153,12 +161,17 @@ class App:
             size = [576, 220] if self.config["solver"] else [640, 400]
             req = dict(library=str(self.build / ("lib" + self.config["module"] + ".so")),
                        abi=self.config["explorer"]["native"], commands=commands,
-                       observe=list(monitor.fields), surfaces=[size]*len(commands))
+                       profile=self.profile is not None, observe=list(monitor.fields), surfaces=[size]*len(commands))
             rows = []
             driver = [sys.executable, "-I", host_diagnosis.DRIVER, "--audit"]
             with lifecycle.trial(driver, canonical(req).encode(), self.build, monitor, limit=262144) as lines:
                 for i, line in enumerate(lines):
                     row = json.loads(line)
+                    if self.profile is not None:
+                        if type(row) is not list or len(row) != 3 or i >= self.profile["limit"]:
+                            monitor.fail("malformed_stream")
+                        row, dispatch, step = row
+                        self.profile["samples"].append(dict(index=i, input_ns=dispatch, step_roundtrip_ns=step))
                     monitor.confirm(i, row)
                     rows.append(row)
                 if len(rows) != len(commands):
@@ -305,8 +318,8 @@ def run(args, tmp):
     if args.runtime and args.against:
         import runtime_pair
         return runtime_pair.run(args, tmp, seeds)
-    if any(x is not None for x in (args.actions, args.pin, args.timing_ms)):
-        raise ValueError("--actions, --pin and --timing-ms require --runtime --against")
+    if args.profile_phases or any(x is not None for x in (args.actions, args.pin, args.timing_ms)):
+        raise ValueError("--actions, --pin, --profile-phases and --timing-ms require --runtime --against")
     if args.runtime:
         import runtime_case
         return runtime_case.run(args, tmp, seeds, steps, budget)

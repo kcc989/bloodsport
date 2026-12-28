@@ -16,6 +16,7 @@ export async function checkJobs(count,spike){
     const job=await session.prepare({count,spike,signal:controller.signal,onStarted(){controller.abort()}});
     previous=worker.onmessage;
     const pending=job.start();
+    check(!session.recycle());
     check(await session.prepare({count,spike}).then(()=>false,e=>e.message==="Busy"));
     const stopped=await pending;
     check(stopped.cancelled && !stopped.summary);
@@ -45,6 +46,12 @@ export async function checkJobs(count,spike){
     }});
     const again=await warm.start();
     check(!again.cold && again.summary.every((v,i)=>v===complete.summary[i]));
+    check(session.recycle() && !session.recycle());
+    const restarted=await session.prepare({count,spike,onStarted(){
+      worker.onmessage(stale(again.id));
+    }});
+    const cold=await restarted.start();
+    check(cold.cold && cold.id===again.id+1 && cold.summary.every((v,i)=>v===complete.summary[i]));
     const reserved=await session.prepare({count,spike});
     previous=worker.onmessage;
     session.close();
@@ -52,7 +59,7 @@ export async function checkJobs(count,spike){
     check((await reserved.start()).cancelled);
     check(await session.prepare({count,spike}).then(()=>false,e=>e.message==="Closed"));
     const stats=session.stats();
-    check(stats.stale===4 && stats.launches===4 && stats.retired===4 && !stats.pending);
+    check(stats.stale===5 && stats.launches===5 && stats.retired===5 && !stats.pending);
     return {stats,summary:[...complete.summary]};
   }finally{session.close()}
 }

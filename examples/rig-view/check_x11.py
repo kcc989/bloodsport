@@ -61,7 +61,7 @@ def key(sym):
 out = Path(__file__).resolve().parents[2] / "target/rig-view"
 
 
-def capture(name, expected=None, previous=None):
+def capture(name, expected=None, previous=None, threshold=16, minimum=15000):
     _, w, h, left, top = win
     time.sleep(.85 if os.environ.get("RIG_SHELL") == "1" else .35)
     deadline=time.monotonic()+10
@@ -70,7 +70,7 @@ def capture(name, expected=None, previous=None):
         # XTest delivery can finish before the GPU presents the pan.
         if previous is not None:
             histogram=ImageChops.difference(previous,image).convert("L").histogram()
-            if sum(histogram[16:])>15000:
+            if sum(histogram[threshold:])>minimum:
                 break
         elif expected is None or image.tobytes()==expected.tobytes():
             break
@@ -133,6 +133,18 @@ try:
         key(ord("t"))
         spot=capture("spot",previous=left)
         changed(left,spot,5000)
+        key(ord("c"))
+        small=capture("many-64-4",previous=spot,threshold=4,minimum=3000)
+        changed(spot,small,3000,4)
+        key(ord("l"))
+        medium=capture("many-64-16",previous=small,threshold=4,minimum=3000)
+        changed(small,medium,3000,4)
+        key(ord("c"))
+        changed(medium,capture("many-256-16",previous=medium,threshold=2,minimum=1000),1000,2)
+        key(ord("c"))
+        key(ord("l"))
+        key(ord("l"))
+        capture("many-reset",expected=spot)
         key(ord("u"))
         changed(spot,capture("bypass",previous=spot),3000,4)
         key(ord("u"))

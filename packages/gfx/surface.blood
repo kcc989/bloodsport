@@ -207,6 +207,19 @@ pub struct LocalFrame {
     pub lights:[[f32;12];16]
 }
 
+priv fn light_norm(q:LocalLight) -> f32 {
+    let p=q.position
+    let e=q.intensity
+    let d=q.direction
+    for v in p { if !(v.abs()<=65504.0) { return 0.0 } }
+    let norm=d[0]*d[0]+d[1]*d[1]+d[2]*d[2]
+    if !valid_rgb(e) || !(q.softening2>=0.0 && q.softening2<=65504.0) ||
+        !(norm>1.0e-12 && std.f32.is_finite(norm)) ||
+        !(q.inner_cos>0.0 && q.inner_cos<=1.0 &&
+          (q.outer_cos== -1.0 || (q.outer_cos>=0.0 && q.outer_cos<q.inner_cos))) { return 0.0 }
+    norm
+}
+
 /// Pack an ordered, caller-selected list into the existing View uniform.
 /// No implicit selection or truncation. Submit only the returned prefix.
 pub fn local_frame(mut out:[LocalFrame],source:[MaterialFrame],lights:[LocalLight],
@@ -228,12 +241,8 @@ pub fn local_frame(mut out:[LocalFrame],source:[MaterialFrame],lights:[LocalLigh
         let p=q.position
         let e=q.intensity
         let d=q.direction
-        for v in p { if !(v.abs()<=65504.0) { return 0 } }
-        let norm=d[0]*d[0]+d[1]*d[1]+d[2]*d[2]
-        if !valid_rgb(e) || !(q.softening2>=0.0 && q.softening2<=65504.0) ||
-            !(norm>1.0e-12 && std.f32.is_finite(norm)) ||
-            !(q.inner_cos>0.0 && q.inner_cos<=1.0 &&
-              (q.outer_cos== -1.0 || (q.outer_cos>=0.0 && q.outer_cos<q.inner_cos))) { return 0 }
+        let norm=light_norm(q)
+        if norm==0.0 { return 0 }
         let len=std.f32.sqrt(norm)
         rows[i]=[p[0],p[1],p[2],q.softening2,e[0],e[1],e[2],q.inner_cos,
             d[0]/len,d[1]/len,d[2]/len,q.outer_cos]
@@ -321,4 +330,143 @@ pub fn spot_frame(mut out:[SpotFrame],source:[LocalFrame],s:SpotShadow) -> u32 {
     out[0].base.base.materials.shadow[3]=s.lamp.to_f32()
     out[0].projection=[s.near,s.far,s.bias,if s.debug { 1.0f32 } else { 0.0f32 }]
     1376
+}
+
+/// World-space receiver AABB and explicit approximation policy. Priority
+/// reserves the first output slot, even below the minimum flux threshold.
+@derive(Copy)
+pub struct LightBudget {
+    pub low:[f32;3]
+    pub high:[f32;3]
+    pub capacity:u64
+    pub priority:Option<u64> = .None
+    pub minimum:f64 = 0.0
+}
+
+/// Source indices in descending peak incident flux, then input order.
+/// omitted_flux bounds any one linear input channel before BRDF and exposure.
+@derive(Copy)
+pub struct LightSelection {
+    pub indices:[u64;16] = [0u64;16]
+    pub count:u64 = 0
+    pub below:u64 = 0
+    pub overflow:u64 = 0
+    pub omitted_flux:f64 = 0.0
+}
+
+/// A cone or occluder can only reduce pointFlux. Ignore both for ranking.
+priv fn peak_flux(q:LocalLight,b:LightBudget) -> f64 {
+    let divisor=q.softening2.to_f64()
+    let peak=0.0f64
+    for j in 0..3 {
+        let x=q.position[j].to_f64()
+        let d=x-std.num.max<f64>(b.low[j].to_f64(),std.num.min<f64>(x,b.high[j].to_f64()))
+        divisor+=d*d
+        peak=std.num.max<f64>(peak,q.intensity[j].to_f64())
+    }
+    if peak==0.0 { return 0.0 }
+    if divisor==0.0 { return std.f64.INFINITY }
+    peak/divisor
+}
+
+/// Stable top-k in bounded scratch space. Invalid input leaves out intact.
+pub fn select_lights(mut out:[LightSelection],source:[LocalLight],b:LightBudget) -> bool {
+    if out.len==0 || b.capacity>16 || !(b.minimum>=0.0 && std.f64.is_finite(b.minimum)) { return false }
+    for i in 0..3 {
+        if !(b.low[i]>= -65504.0 && b.high[i]<=65504.0 && b.low[i]<=b.high[i]) { return false }
+    }
+    let result=LightSelection {}
+    let scores=[0.0f64;16]
+    let reserved=source.len
+    if b.priority is .Some(index) {
+        if b.capacity==0 || index>=source.len { return false }
+        reserved=index
+        result.indices[0]=index
+        result.count=1
+    }
+    let first=result.count
+    for i in 0..source.len {
+        let q=source[i]
+        if light_norm(q)==0.0 { return false }
+        if i==reserved { continue }
+        let score=peak_flux(q,b)
+        if score<b.minimum {
+            result.below+=1
+            result.omitted_flux+=score
+            continue
+        }
+        let j=result.count
+        if j==b.capacity {
+            result.overflow+=1
+            if j==first || score<=scores[j-1] {
+                result.omitted_flux+=score
+                continue
+            }
+            j-=1
+            result.omitted_flux+=scores[j]
+        } else { result.count+=1 }
+        while j>first && score>scores[j-1] {
+            scores[j]=scores[j-1]
+            result.indices[j]=result.indices[j-1]
+            j-=1
+        }
+        result.indices[j]=i
+        scores[j]=score
+    }
+    out[0]=result
+    true
+}
+
+test "receiver bounds, stable ties, priority, rejected input and omitted flux" {
+    let q=LocalLight {position:[3.0,0.0,0.0],intensity:[2.0;3],softening2:1.0}
+    let lights=[q;6]
+    lights[2].position=[0.0;3]
+    lights[3].intensity=[0.0;3]
+    lights[4].position=[2.0,0.0,0.0]
+    let b=LightBudget {low:[-1.0;3],high:[1.0;3],capacity:3,minimum:0.1}
+    let out=[LightSelection {}]
+    assert select_lights(mut out,lights,b)
+    assert out[0].count==3 && out[0].below==1 && out[0].overflow==2
+    assert out[0].indices[0]==2 && out[0].indices[1]==4 && out[0].indices[2]==0
+    assert out[0].omitted_flux==0.8
+    b.priority=.Some(3)
+    assert select_lights(mut out,lights,b) && out[0].indices[0]==3 && out[0].indices[1]==2
+    b.capacity=0
+    assert !select_lights(mut out,lights,b)
+    b.priority=.None
+    assert select_lights(mut out,lights,b) && out[0].count==0 && out[0].overflow==5
+    b.capacity=16
+    lights[2].softening2=0.0
+    assert select_lights(mut out,lights,b) && out[0].indices[0]==2
+    lights[5].intensity[2]=std.f32.NAN
+    assert !select_lights(mut out,lights,b) && out[0].count==5
+    b.high[0]= -2.0
+    assert !select_lights(mut out,[],b)
+    b.capacity=17
+    assert !select_lights(mut out,[q],b)
+}
+
+test "same sources select different receivers and budget never hides an invalid source" {
+    let q=LocalLight {position:[0.0;3],intensity:[1.0;3],softening2:0.0}
+    let lights=[q;3]
+    lights[1].position[0]=4.0
+    lights[2].position[0]=8.0
+    let b=LightBudget {low:[0.0;3],high:[0.0;3],capacity:1,minimum:0.0625}
+    let out=[LightSelection {}]
+    assert select_lights(mut out,lights,b) && out[0].indices[0]==0
+    assert out[0].overflow==1 && out[0].below==1 && out[0].omitted_flux==0.078125
+    b.low[0]=8.0
+    b.high[0]=9.0
+    assert select_lights(mut out,lights,b) && out[0].indices[0]==2
+    b.priority=.Some(0)
+    assert select_lights(mut out,lights,b) && out[0].omitted_flux==std.f64.INFINITY
+    lights[0].direction=[0.0;3]
+    assert !select_lights(mut out,lights,b)
+    b.priority=.Some(3)
+    assert !select_lights(mut out,[q],b)
+    b.priority=.None
+    b.capacity=17
+    assert !select_lights(mut out,[q],b)
+    b.capacity=1
+    assert select_lights(mut out,[],b) && out[0].count==0
 }

@@ -40,6 +40,9 @@ function allocate(n) {
   buffers.push([ptr,n]);
   return ptr;
 }
+if(new URLSearchParams(location.search).has("twist")) {
+  (await import("./twist.js")).showArm(api,data,allocate,buffers);
+} else {
 const count=61*3*57*5;
 let poses;
 try {
@@ -103,4 +106,5 @@ function draw() {
 tick.oninput=draw;
 draw();
 window.frames3d=poses;
+}
 </script></html>
