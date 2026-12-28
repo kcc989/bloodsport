@@ -554,9 +554,52 @@ preserves triangle order and surface tags.
 Author adjoining edges in shared coordinates. Recast sees all selected
 triangles together and erodes exposed boundaries. A neighboring file can
 change the raster origin, heights and connectivity. Include neighboring
-geometry when border accuracy matters. This approach rebuilds the selected
-window on every change. For fixed geometry with a stable grid and cached
-tile activation use the following API.
+geometry when border accuracy matters. For changes to the selection or
+horizontal layout, rebuild the entire window. For height edits within a
+stable window use the following incremental path.
+
+### Replacing heights across seams
+
+Pass a complete updated BSN2 recipe, for example from `assemble_chunks`.
+The native handle must refer to a fully resident tagged bake. Start a
+browser series with a fresh `recipeCache()` and key zero. Supply enough
+budget for all columns on that first call.
+
+```blood
+let .Some(next)=mesh.replace_heights(updated,6) else {return false}
+mesh=next
+let rebuilt=mesh.rasterized()
+```
+
+```js
+const cache=recipeCache();
+let key=cache.heights(host,0,original,64);
+const next=cache.heights(host,key,updated,6);
+if(next)key=next;
+```
+
+* Only vertex Y values may change. Keep global minimum and maximum Y,
+  XZ coordinates, grid, vertex order, indices and triangle tags identical.
+  Links, blockers, temporary area closures and partial residency are
+  unsupported. Start a separate bake for those changes. Never mutate
+  supplied buffers during the call.
+* Each triangle touching an edited vertex invalidates every XZ column
+  intersecting its footprint bounds expanded by `(radius + 5) * cell`.
+  This includes Recast's three border cells, erosion radius and two
+  conservative cells. All floors in a touched column rebuild together.
+  Large triangles can invalidate the whole window. Both backends compare
+  the old and new inputs directly, without trusting caller dirty bounds.
+* Budget 0–64 counts rasterizations. Checking footprints can visit up to
+  16,384 triangles times 64 columns. Reconnecting the Detour mesh still
+  touches every resident column. Keep space for a candidate and the live
+  mesh until publication. An identical recipe costs zero rasterizations
+  and still retires the previous generation on success.
+* Native failure returns None. Browser stale keys return zero, incompatible
+  data and budget overflow can throw. Keep the previous key on either
+  failure. Success retires all old corridors, including ones on reused
+  columns. Replan from measured poses. Release the last browser key and
+  clear its cache when finished. The SDK does not adjust physics bodies
+  or colliders. See [the replay](../../examples/lockgate/README.md#height-edits-at-chunk-boundaries).
 
 ### Streaming individual tiles
 

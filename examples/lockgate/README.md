@@ -1381,6 +1381,37 @@ physical simulation and the subsequent path comparison.
 | Five connected strips | 2.30 | 4.85 |
 | Full eight-strip recipe | 3.53 | 6.20 |
 
+## Height edits at chunk boundaries
+
+Run `python3 examples/lockgate/seams.py` after building. This uses the
+eight stacked strips above with a 16-column fixed grid. Both hosts
+assemble eight BSC1 packets in Blood, replacing one packet per variant,
+and check each output against an independently generated recipe.
+
+A one-metre step across strip three interrupts only the edited floor.
+Moving the step to the upper floor opens the lower route. Editing the
+sixth strip beyond the destination preserves both routes. Each edit
+rasterizes six columns, including both adjoining strips, and reuses ten.
+The hosts compare every successful update with a fresh bake on both
+floors and with one another. The lower capsule crosses only on complete
+routes. Its floor and doorway stay resident. This tests navigation-driven
+admission and physical crossing, without changing collision geometry.
+
+The replay rejects a shifted horizontal seam, changed vertical bounds,
+a missing strip, a five-column budget and an update using a retired key.
+Failed attempts leave the previous paths queryable. Reapplying the
+original recipe consumes zero rasterizations. The test uses 1,760 bytes
+of packet input and a 1,328-byte output per assembly. The browser cache
+reports at most 15,120 bytes of recipe and pristine tile data in this
+run. This excludes live Detour meshes, scratch allocations and test
+oracles. The replay stores its variants in advance.
+
+Across 50 height edits on Linux, median update versus full bake took
+1.44 versus 3.49 ms natively and 3.35 versus 7.10 ms on Chromium 156. Both timings
+include mesh construction. Updates include retirement of the live mesh.
+Assembly, path checks, oracle destruction and physics are outside the
+timed intervals. See [the API limits](../../packages/nav/README.md#replacing-heights-across-seams).
+
 ## Physical crossing benchmark
 
 Build once as above, then run `python3 examples/lockgate/bridge.py`.
