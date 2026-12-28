@@ -1,0 +1,67 @@
+namespace mesh_demo
+
+/// The probe scene on a device: its draw list, and the image that the edge filter reads.
+struct Panel {
+    list: gfx_native.DrawList
+    post: gfx_native.Post
+    /// The mesh index of the wireframe's line list.
+    wires: u32
+}
+
+/// The state of the scene and the input for one image.
+struct Look {
+    orbit: f32 = 0.0
+    ticks: u32 = 0
+    /// Where a click hits, in pixels.
+    click: Option<[f32; 2]> = .None
+    wire: bool = false
+    /// 0 copies the image, and 1 draws its edges.
+    effect: u32 = 0
+}
+
+fn Panel.open(d: bgpu.Device, format: bgpu_types.TextureFormat) -> Panel needs { bgpu.Gpu, std.Log, std.sys.Fs } fails { Failed } {
+    let glb = try { std.sys.Fs.read("web/cube.glb")? } catch { std.sys.IoError { .. } => fail Failed { what: "cannot read web/cube.glb" } }
+    let xyz = [0.0f32; 90]
+    let indices = [0u32; 60]
+    let colors = [gfx.Solid { color: [0.0; 4] }; 7]
+    expect(setup(glb, mut xyz, mut indices, mut colors) == 1, "the mesh cannot be used")?
+    let list = gfx_native.DrawList.open(d, .Rgba8Unorm, 8, load_text("web/list.wgsl")?)
+    // The plan uses these indices.
+    let block = list.add_mesh(d, xyz[0..72], indices[0..36])
+    let marker = list.add_mesh(d, xyz[72..90], indices[36..60])
+    let wires = list.add_lines(d, 96)
+    expect(block is .Some(0) && marker is .Some(1) && wires is .Some(2), "the meshes were refused")?
+    for color in colors { expect(list.add_material(d, color) is .Some, "a color was refused")? }
+    let post = gfx_native.Post.open(d, format, load_text("web/edges.wgsl")?, ["plain", "contour"])
+    Panel { list: move list, post: move post, wires: 2 }
+}
+
+priv fn load_text(path: str) -> str needs { std.sys.Fs } fails { Failed } {
+    try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Failed { what: "cannot read $path" } }
+}
+
+fn Panel.close(mut p: Panel, d: bgpu.Device) needs { bgpu.Gpu } {
+    p.post.close(d)
+    p.list.close(d)
+}
+
+/// Steps the scene, draws one image and submits it. `ids` is the storage of the scene.
+fn Panel.draw(mut p: Panel, d: bgpu.Device, output: bgpu.TextureView, mut ids: [u32], look: Look) needs { bgpu.Gpu, std.Log, physics.Solver } fails { Failed } {
+    let (width, height) = (output.texture().width(), output.texture().height())
+    let nothing: [f32; 4] = [0.0; 4]
+    let pass = [gfx.DrawPass { camera: gfx.Camera { right: nothing, up: nothing, forward: nothing, eye: nothing }, clear: nothing, illumination: nothing }]
+    let draws = [gfx.Draw { mesh: 0, material: 0, count: 0 }; 8]
+    let lines = [0.0f32; 288]
+    let at = look.click ?? [0.0; 2]
+    let count = frame(mut ids, mut pass, mut draws, mut lines, width, height, look.orbit, look.ticks, if look.click is .Some { 1 } else { 0 }, at[0], at[1], if look.wire { 1 } else { 0 }).to_u64()
+    expect(count == (if look.wire { 8u64 } else { 7 }), "the plan was refused")?
+    if look.wire { expect(draws[7].count == 72 && p.list.update(d, p.wires, lines[0..216]), "the wireframe was refused")? }
+    expect(p.post.resize(d, width, height) && p.list.resize(d, width, height), "the size was refused")?
+    let .Some(image) = p.post.view() else { fail Failed { what: "no image" } }
+    let encoder = d.create_command_encoder()
+    let is_drawn = p.list.encode(d, mut encoder, image, pass[0], draws[0..count]) && p.post.encode(mut encoder, output, look.effect)
+    // The filter cannot write to the image that it reads, and has only two stages.
+    let is_wrong = p.post.encode(mut encoder, image, 0) || p.post.encode(mut encoder, output, 2)
+    let _ = d.submit([encoder.finish()])
+    expect(is_drawn && !is_wrong, "the passes were not taken as expected")?
+}

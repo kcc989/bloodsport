@@ -1,0 +1,16 @@
+/// The offscreen check as a native program. native.sh stages it with the sources of the probe demo.
+Package {
+    name: "mesh_demo"
+    entry: "mesh_demo.main"
+    deps: [
+        Dep { name: "bloodshot" }
+        Dep { name: "assets" }
+        Dep { name: "gfx" }
+        Dep { name: "physics", allow_ffi: true }
+        Dep { name: "gfx_native", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Env, .Fs, .Stdio]
+    ffi: Ffi {}
+}

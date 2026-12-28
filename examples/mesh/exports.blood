@@ -1,0 +1,18 @@
+namespace mesh_demo
+
+// The C and WebAssembly interface. Blood programs call the functions themselves.
+
+@export("mesh_decode")
+pub fn export_mesh_decode(data: [u8], mut vertices: [gfx.Vertex], mut indices: [u32], mut info: [gfx.Indexed]) -> u32 {
+    decode(data, mut vertices, mut indices, mut info)
+}
+
+@export("mesh_material")
+pub fn export_mesh_material(mut output: [gfx.Material], mut pixels: [u8]) -> u32 {
+    material(mut output, mut pixels)
+}
+
+@export("mesh_camera")
+pub fn export_mesh_camera(mut output: [gfx.Camera], width: u32, height: u32, x: f32, y: f32) -> u32 {
+    camera(mut output, width, height, x, y)
+}

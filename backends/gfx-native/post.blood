@@ -1,0 +1,80 @@
+namespace gfx_native
+
+priv const MAX_STAGES: u64 = 16
+
+/// An RGBA8 image and the full-screen passes that read it.
+pub struct Post {
+    priv stages: Vec<bgpu.RenderPipeline>
+    priv groups: Vec<bgpu.BindGroup> = []
+    priv image: Option<bgpu.TextureView> = .None
+}
+
+/// `entry_points` names the fragment entry point of each stage, at most 16. The vertex entry point is `screen`.
+///
+/// The passes draw to outputs of `format`. Call [[Post.resize]] before the first pass.
+pub fn Post.open(d: bgpu.Device, format: bgpu_types.TextureFormat, shader: str, entry_points: [str]) -> Post needs { bgpu.Gpu, std.Log } {
+    assert !entry_points.is_empty() && entry_points.len() <= MAX_STAGES
+    let module = d.create_shader_module(source: .Wgsl(shader))
+    let stages: Vec<bgpu.RenderPipeline> = []
+    for name in entry_points {
+        let targets: Vec<Option<bgpu_types.ColorTargetState>> = [.Some(bgpu_types.ColorTargetState { format })]
+        stages.push(d.create_render_pipeline(
+            vertex: bgpu.VertexState { module, entry_point: "screen" },
+            fragment: .Some(bgpu.FragmentState { module, entry_point: name.clone(), targets: move targets }),
+        ))
+    }
+    d.drop(module)
+    Post { stages }
+}
+
+/// The image to draw the scene on. It has none before the first resize.
+pub fn Post.view(p: Post) -> Option<bgpu.TextureView> { p.image }
+
+/// Replaces the image if its size changes. Refuses an empty size, and more than 8192 pixels on a side.
+pub fn Post.resize(mut p: Post, d: bgpu.Device, width: u32, height: u32) -> bool needs { bgpu.Gpu, std.Log } {
+    if width == 0 || height == 0 || width > 8192 || height > 8192 { return false }
+    if p.image is .Some(old) && old.texture().width() == width && old.texture().height() == height { return true }
+    p.drop_image(d)
+    let usage = bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC
+    let view = d.create_view(d.create_texture(size: bgpu_types.Extent3d { width, height }, format: .Rgba8Unorm, usage: usage))
+    p.image = .Some(view)
+    for stage in p.stages {
+        let layout = d.get_bind_group_layout(stage, 0)
+        p.groups.push(d.create_bind_group(layout: layout, entries: [bgpu.BindGroupEntry { binding: 0, resource: .TextureView(view) }]))
+        d.drop(layout)
+    }
+    true
+}
+
+/// Records one stage. Refuses an unknown stage, an output that is the image itself, and a pass before the first resize.
+pub fn Post.encode(p: Post, mut e: bgpu.CommandEncoder, output: bgpu.TextureView, stage: u32) -> bool needs { bgpu.Gpu, std.Log } {
+    let k = stage.to_u64()
+    let .Some(image) = p.image else { return false }
+    if k >= p.stages.len() || output == image { return false }
+    let pass = e.begin_render_pass(bgpu.RenderPassDescriptor { color_attachments: [.Some(cleared(output, bgpu_types.Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }))] })
+    pass.set_pipeline(p.stages[k])
+    pass.set_bind_group(0, p.groups[k])
+    pass.draw(0..3, 0..1)
+    pass.end(mut e)
+    true
+}
+
+pub fn Post.close(mut p: Post, d: bgpu.Device) needs { bgpu.Gpu } {
+    p.drop_image(d)
+    for stage in p.stages { d.drop(stage) }
+    p.stages.clear()
+}
+
+priv fn Post.drop_image(mut p: Post, d: bgpu.Device) needs { bgpu.Gpu } {
+    for group in p.groups { d.drop(group) }
+    p.groups.clear()
+    if p.image is .Some(old) {
+        d.drop(old)
+        d.drop(old.texture())
+    }
+    p.image = .None
+}
+
+fn cleared(view: bgpu.TextureView, color: bgpu_types.Color) -> bgpu.RenderPassColorAttachment {
+    bgpu.RenderPassColorAttachment { view, ops: bgpu_types.Operations { load: .Clear(color), store: .Store } }
+}

@@ -10,6 +10,24 @@ pub struct Triangle {
     reserved: [u32; 4] = [0; 4]
 }
 
+/// The record as the shader reads it. A Blood program uploads this.
+pub fn Triangle.words(t: Triangle) -> [u32; 16] {
+    let out = [0u32; 16]
+    for i in 0..6 { out[i] = t.xy[i].to_bits() }
+    for i in 0..6 { out[6 + i] = t.ink[2 * i].to_bits().to_u32() | (t.ink[2 * i + 1].to_bits().to_u32() << 16) }
+    for i in 0..4 { out[12 + i] = t.reserved[i] }
+    out
+}
+
+/// The record that [[Triangle.words]] gave, for example from a file.
+pub fn Triangle.from_words(words: [u32; 16]) -> Triangle {
+    let t = Triangle { xy: [0.0; 6], ink: [0.0; 12] }
+    for i in 0..6 { t.xy[i] = f32.from_bits(words[i]) }
+    for i in 0..12 { t.ink[i] = f16.from_bits((words[6 + i / 2] >> (16 * (i % 2).to_u32())).to_u16()) }
+    for i in 0..4 { t.reserved[i] = words[12 + i] }
+    t
+}
+
 /// Commit one draw to caller-owned storage. Zero suspends presentation.
 /// The host must upload only the returned number of complete records.
 pub fn submit(mut output: [Triangle], width: u32, height: u32, triangle: Triangle) -> u32 {
@@ -31,6 +49,12 @@ test "binding 4 stride and suspended surface" {
     assert submit(mut out, 0, 1, tri) == 0
     assert submit(mut out, 1, 0, tri) == 0
     assert submit(mut out, 1, 1, tri) == 1
+}
+
+test "a triangle keeps its bits as words" {
+    let words = [0u32; 16]
+    for i in 0..16 { words[i] = 0x3c003800 + i.to_u32() * 0x10001 }
+    assert Triangle.from_words(words).words() == words
 }
 
 test "out of storage and invalid vertices do not write" {
