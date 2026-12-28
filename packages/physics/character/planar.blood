@@ -1,0 +1,103 @@
+namespace character
+
+/// All rates nonnegative. Friction applies at zero target, drag at every speed.
+pub struct AxisResponse {
+    pub acceleration: f32
+    pub friction: f32
+    pub drag: f32 = 0.0
+}
+
+priv fn valid_axis(a: AxisResponse) -> bool {
+    a.acceleration>=0.0 && a.acceleration<=1000000.0 && a.friction>=0.0 && a.friction<=1000000.0 && a.drag>=0.0 && a.drag<=1000000.0
+}
+
+priv fn axis_speed(v:f32,target:f32,a:AxisResponse,dt:f32) -> f32 {
+    let step = dt * (if target==0.0 { a.friction } else { a.acceleration })
+    let next = if target-v>step { v+step } else if v-target>step { v-step } else { target }
+    next/(1.0+a.drag*dt)
+}
+
+priv fn cross(a:physics.Vector,b:physics.Vector) -> physics.Vector {
+    physics.Vector { x:a.y*b.z-a.z*b.y,y:a.z*b.x-a.x*b.z,z:a.x*b.y-a.y*b.x }
+}
+
+priv fn direction(v:physics.Vector) -> Option<physics.Vector> {
+    let length = std.f32.sqrt(dot(v,v))
+    if !(length>0.00000001) { return .None }
+    .Some(scale(v,1.0/length))
+}
+
+priv fn plane_axis(v:physics.Vector,u:physics.Vector) -> Option<physics.Vector> {
+    // Normalize before testing near-parallel inputs, independent of input scale.
+    let .Some(n) = direction(v) else { return .None }
+    let side = cross(u,n)
+    if dot(side,side)<0.000000000001 { return .None }
+    direction(cross(side,u))
+}
+
+/// Return a velocity for State before advance. Positive lateral is up cross forward.
+/// Target components are m/s in the supplied frame, independent of facing.
+pub fn axis_velocity(velocity:physics.Vector,forward:physics.Vector,up:physics.Vector,
+    along:f32,across:f32,longitudinal:AxisResponse,lateral:AxisResponse,seconds:f32) -> Option<physics.Vector> {
+    if !bounded(velocity) || !bounded(forward) || !bounded(up) || !valid_axis(longitudinal) || !valid_axis(lateral)
+        || !(along.abs()<=1000000.0 && across.abs()<=1000000.0 && seconds>=0.000001 && seconds<=1.0) { return .None }
+    try {
+        let u = direction(up).get()?
+        let f = plane_axis(forward,u).get()?
+        let r = direction(cross(u,f)).get()?
+        let x = dot(velocity,f)
+        let z = dot(velocity,r)
+        let dx = axis_speed(x,along,longitudinal,seconds)-x
+        let dz = axis_speed(z,across,lateral,seconds)-z
+        let next = plus(velocity,plus(scale(f,dx),scale(r,dz)))
+        if !bounded(next) { return .None }
+        .Some(next)
+    } catch { std.NotFound {} => .None }
+}
+
+/// Shortest planar turn. Zero desired direction holds. An exact reversal
+/// chooses the positive rotation about up. Caller chooses the desired vector.
+pub fn turn(facing:physics.Vector,desired:physics.Vector,up:physics.Vector,rate:f32,seconds:f32) -> Option<physics.Vector> {
+    if !bounded(facing) || !bounded(desired) || !bounded(up)
+        || !(rate>=0.0 && rate<=1000000.0 && seconds>=0.000001 && seconds<=1.0) { return .None }
+    try {
+        let u = direction(up).get()?
+        let f = plane_axis(facing,u).get()?
+        if dot(desired,desired)==0.0 { return .Some(f) }
+        let goal = plane_axis(desired,u).get()?
+        let angle = rate*seconds
+        if angle==0.0 { return .Some(f) }
+        let side = direction(cross(u,f)).get()?
+        let sine = dot(side,goal)
+        let cosine = dot(f,goal)
+        // Compare sine for small angles where cos(angle) rounds to one.
+        if angle>=3.14159265 || (angle<=1.57079633 && cosine>=0.0 && sine.abs()<=std.f32.sin(angle))
+            || (angle>1.57079633 && cosine>=std.f32.cos(angle)) { return .Some(goal) }
+        let signed = if sine<0.0 && !(cosine<0.0 && sine.abs()<0.0000001) { -angle } else { angle }
+        direction(plus(scale(f,std.f32.cos(signed)),scale(side,std.f32.sin(signed))))
+    } catch { std.NotFound {} => .None }
+}
+
+pub struct SurfaceMotion {
+    pub normal: physics.Vector
+    pub incline_cosine: f32
+    pub tangent: physics.Vector
+    pub separation: f32
+}
+
+/// Resolve actual travel relative to caller-measured support carry in meters.
+/// A nearby probe alone is insufficient when there is no contact.
+pub fn Feedback.surface_motion(tick:Feedback,up:physics.Vector,carry:physics.Vector) -> Option<SurfaceMotion> {
+    if tick.support==.Airborne || !bounded(up) || !bounded(carry) || !bounded(tick.movement.displacement) { return .None }
+    try {
+        let u = direction(up).get()?
+        let probe = tick.probe.clone().get()?
+        if !bounded(probe.hit.normal) { return .None }
+        let n = direction(probe.hit.normal).get()?
+        let relative = plus(tick.movement.displacement,scale(carry,-1.0))
+        let separation = dot(relative,n)
+        let tangent = plus(relative,scale(n,-separation))
+        let cosine = dot(u,n)
+        .Some(SurfaceMotion { normal:n,incline_cosine:if cosine>1.0 { 1.0f32 } else { cosine },tangent,separation })
+    } catch { std.NotFound {} => .None }
+}

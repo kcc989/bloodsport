@@ -270,3 +270,63 @@ preparation and rendering are excluded. After ten warm-up frames, 60
 samples on Linux x86-64 (Xeon Platinum 8573C) measured median / p95
 0.307 / 0.366 ms native and 0.700 / 1.000 ms in Chromium 156. Timing
 includes host overhead and depends on browser clock resolution.
+
+## Independent drive and facing
+
+The pure functions in [planar.blood](planar.blood) let the application
+choose movement axes independently from facing. Apply the returned velocity
+once **before** calling `advance` or `advance_root`. Keep the returned facing
+in the application. No animation, root rotation or rigid body is changed.
+
+```blood
+let forward = physics.Vector { x:1.0 }
+let longitudinal = character.AxisResponse { acceleration:4.0, friction:4.0 }
+let lateral = character.AxisResponse { acceleration:3.0, friction:5.0, drag:0.5 }
+state.velocity = character.axis_velocity(state.velocity,forward,shape.up,
+    2.0,0.0,longitudinal,lateral,dt).get()?
+facing = character.turn(facing,physics.Vector { z:-1.0 },shape.up,1.57079633,dt).get()?
+```
+
+- `axis_velocity` projects forward onto the plane perpendicular to up.
+  Positive lateral is up cross forward. Target speeds are signed m/s.
+  Vertical velocity is preserved. Each component approaches its target
+  without overshoot at the configured acceleration, or at the friction
+  rate when that target is exactly zero. Both rates are in m/s². A reversal
+  with a nonzero target uses acceleration. Set friction to zero to coast.
+  The final component is divided by `1 + drag * dt` every tick, including
+  during acceleration. Drag in inverse seconds can reduce cruising speed.
+  This is discrete damping. The result depends on the chosen tick interval.
+- `turn` returns a planar unit vector. Supply an aim vector, planned velocity,
+  or actual support-relative travel as desired direction. Zero desired
+  direction holds facing. The shortest turn is limited to rate in rad/s
+  times dt, with the positive direction about up for a half-turn tie
+  (absolute sine below 1e-7 on the opposite side).
+- Both accept 1e-6 through 1 second, bounded finite vectors and scalar
+  magnitudes up to 1e6. Rates must be nonnegative. Degenerate up, forward
+  or facing, and nonzero directions parallel to up, return None.
+- After the move, `tick.surface_motion(shape.up,carry)` subtracts the
+  displacement of the support point measured by `Anchor.travel`. For fixed
+  ground pass a zero vector. The result gives the contact normal, cosine
+  of the slope angle, tangent displacement and signed normal displacement
+  in meters. Positive separation means travel away from the surface.
+  Airborne ticks return None, even with a nearby probe. Check `tick.support`
+  to distinguish steep and walkable terrain. The final surface plane
+  approximates travel across edges and multiple surfaces.
+
+### Reproduce braking measurements
+
+After verification, run
+`python3 backends/physics-rapier/target/locomotion/lab.py --drive 1 4 4 0 90`.
+Arguments select level (0) or 20° downhill (1), acceleration, friction, drag
+and turn rate in degrees/s. The browser's **Braking and facing** plot uses
+the [same Blood simulation](../../../examples/physics/character/drive.blood).
+This track uses gravity and an explicit 0.1 m ground snap at 60 Hz.
+
+At 4 m/s² acceleration and friction with zero drag, the capsule accelerates
+to 2 m/s, then brakes after one second. The first tick below 1e-5 m/s occurs
+0.5 s after braking begins. A simultaneous 90° turn takes 1 s at 90°/s.
+Tangent travel during braking was 0.48333 m on level ground and 0.51659 m
+downhill. The flat result is the sum of 29 nonzero semi-implicit steps.
+After the drive stopped, the solver still moved the capsule 3.27 mm along
+the slope over the remaining 1.5 s. The plot reports this separately.
+No automatic anchoring or foot locking is applied.
