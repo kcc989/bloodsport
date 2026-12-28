@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+root=$PWD
+blood=${BLOOD:-$root/.tools/blood/blood}
+if [[ ! -x $blood ]]; then blood=$(command -v blood); fi
+blood=$(realpath "$blood")
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+cp -R packages/{assets,animation} backends/bloodshot-core "$stage/"
+mkdir "$stage/app" "$stage/web"
+cp examples/animation/inspector/app.blood.in "$stage/app/app.blood"
+cp target/assets/{CesiumMan,RiggedFigure}.glb "$stage/web/"
+cd "$stage"
+(cd web && grep -E '  (CesiumMan|RiggedFigure)\.glb$' "$root/examples/assets/rigs/samples.sha256" | sha256sum -c -)
+echo 'Workspace {toolchain:"0.0.25", members:["assets","animation","bloodshot-core","app"]}' >workspace.blood
+echo 'Package {name:"pose_view",ffi:Ffi {symbols:["sample_graph","edit_events"]},
+ deps:[Dep {name:"animation"},Dep {name:"assets"},Dep {name:"bloodshot"}]}' >app/package.blood
+"$blood" check
+"$blood" test
+"$blood" build pose_view --emit cdylib -o view.so
+sed -i 's/Ffi {symbols/Ffi {common: Link {ld_flags:["--export-memory"]},symbols/' app/package.blood
+"$blood" build pose_view --target wasm32-unknown-unknown --emit cdylib -o web/view.wasm
+cp "$root"/examples/animation/inspector/{index.html,view.js} web/
+if [[ ${1:-} == --serve ]]; then
+    python3 -m http.server 8027 --bind 127.0.0.1 --directory web
+else
+    python3 "$root/examples/animation/inspector/test.py" "$root/target/pose-inspector.png"
+fi
