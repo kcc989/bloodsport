@@ -1,0 +1,209 @@
+// Modified port of RecastMeshDetail.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+priv const FACE_OPEN: i32 = -1
+priv const FACE_HULL: i32 = -2
+
+@derive(Copy)
+priv struct DetailEdge {
+    a: u64
+    b: u64
+    left: i32
+    right: i32
+}
+
+// The third vertex index stays at NO_CORNER until both edges of a face are known.
+priv const NO_CORNER: u64 = 0xffffffff
+
+priv fn flat_cross(a: Pos, b: Pos, c: Pos) -> f32 {
+    (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
+}
+
+priv fn flat_distance(a: Pos, b: Pos) -> f32 {
+    let dx = b.x - a.x
+    let dz = b.z - a.z
+    (dx * dx + dz * dz).sqrt()
+}
+
+// Center and radius of the circle through three points in XZ.
+priv fn flat_circle(a: Pos, b: Pos, c: Pos) -> (Pos, f32) {
+    // Work relative to the first point to keep precision.
+    let u = b.sub(a)
+    let v = c.sub(a)
+    let cross = flat_cross(Pos {}, u, v)
+    if cross.abs() <= 1e-6 { return (a, 0.0) }
+    let uu = dot_xz(u, u)
+    let vv = dot_xz(v, v)
+    let center = Pos.new((uu * v.z + vv * (0.0 - u.z)) / (2.0 * cross), 0.0,
+                         (uu * (0.0 - v.x) + vv * u.x) / (2.0 * cross))
+    (center.add(a), flat_distance(center, Pos {}))
+}
+
+priv fn find_edge(edges: [DetailEdge], a: u64, b: u64) -> Option<u64> {
+    for i in 0..edges.len() {
+        let e = edges[i]
+        if (e.a == a && e.b == b) || (e.a == b && e.b == a) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn add_edge(mut edges: Vec<DetailEdge>, limit: u64, a: u64, b: u64, left: i32) {
+    if edges.len() >= limit || find_edge(edges, a, b).is_some() { return }
+    edges.push(DetailEdge { a, b, left, right: FACE_OPEN })
+}
+
+priv fn close_edge(mut edge: DetailEdge, a: u64, b: u64, face: i32) {
+    if edge.a == a && edge.b == b && edge.left == FACE_OPEN {
+        edge.left = face
+    } else if edge.b == a && edge.a == b && edge.right == FACE_OPEN {
+        edge.right = face
+    }
+}
+
+priv fn segments_cross(a: Pos, b: Pos, c: Pos, d: Pos) -> bool {
+    let a1 = flat_cross(a, b, d)
+    let a2 = flat_cross(a, b, c)
+    if a1 * a2 >= 0.0 { return false }
+    let a3 = flat_cross(c, d, a)
+    let a4 = a3 + a2 - a1
+    a3 * a4 < 0.0
+}
+
+priv fn crosses_edges(points: [Pos], edges: [DetailEdge], a: u64, b: u64) -> bool {
+    for e in edges {
+        if e.a == a || e.a == b || e.b == a || e.b == b { continue }
+        if segments_cross(points[e.a], points[e.b], points[a], points[b]) { return true }
+    }
+    false
+}
+
+// Find the point that makes the best triangle on the open side of an edge.
+priv fn complete_face(points: [Pos], mut edges: Vec<DetailEdge>, limit: u64, mut faces: i32, index: u64) {
+    let edge = edges[index]
+    let a = edge.a
+    let b = edge.b
+    if edge.left != FACE_OPEN {
+        if edge.right != FACE_OPEN { return }
+        a = edge.b
+        b = edge.a
+    }
+    let best = NO_CORNER
+    let center = Pos {}
+    let radius = -1.0f32
+    for u in 0..points.len() {
+        if u == a || u == b || flat_cross(points[a], points[b], points[u]) <= 1e-5 { continue }
+        if radius >= 0.0 {
+            let d = flat_distance(center, points[u])
+            if d > radius * (1.0 + 0.001) { continue }
+            // A point on the circle must also not cross an edge that exists.
+            if d >= radius * (1.0 - 0.001) &&
+               (crosses_edges(points, edges, a, u) || crosses_edges(points, edges, b, u)) { continue }
+        }
+        best = u
+        let circle = flat_circle(points[a], points[b], points[u])
+        center = circle.0
+        radius = circle.1
+    }
+    if best == NO_CORNER {
+        close_edge(mut edges[index], a, b, FACE_HULL)
+        return
+    }
+    close_edge(mut edges[index], a, b, faces)
+    if find_edge(edges, best, a) is .Some(i) {
+        close_edge(mut edges[i], best, a, faces)
+    } else {
+        add_edge(mut edges, limit, best, a, faces)
+    }
+    if find_edge(edges, b, best) is .Some(i) {
+        close_edge(mut edges[i], b, best, faces)
+    } else {
+        add_edge(mut edges, limit, b, best, faces)
+    }
+    faces += 1
+}
+
+priv fn put_corners(mut tri: [u64; 3], a: u64, b: u64) {
+    if tri[0] == NO_CORNER {
+        tri[0] = a
+        tri[1] = b
+    } else if tri[0] == b {
+        tri[2] = a
+    } else if tri[1] == a {
+        tri[2] = b
+    }
+}
+
+// Triangulate the hull and all inner points.
+priv fn triangulate_points(points: [Pos], hull: [u64], mut tris: Vec<[u64; 3]>, mut edges: Vec<DetailEdge>) {
+    let limit = points.len() * 10
+    let faces = 0i32
+    edges.clear()
+    tris.clear()
+    for i in 0..hull.len() {
+        let j = if i == 0 { hull.len() - 1 } else { i - 1 }
+        add_edge(mut edges, limit, hull[j], hull[i], FACE_HULL)
+    }
+    let at = 0u64
+    while at < edges.len() {
+        if edges[at].left == FACE_OPEN { complete_face(points, mut edges, limit, mut faces, at) }
+        if edges[at].right == FACE_OPEN { complete_face(points, mut edges, limit, mut faces, at) }
+        at += 1
+    }
+    for _ in 0..faces { tris.push([NO_CORNER, NO_CORNER, NO_CORNER]) }
+    for e in edges {
+        if e.right >= 0 { put_corners(mut tris[e.right.to_u64()], e.a, e.b) }
+        if e.left >= 0 { put_corners(mut tris[e.left.to_u64()], e.b, e.a) }
+    }
+    let i = 0u64
+    while i < tris.len() {
+        let t = tris[i]
+        if t[0] == NO_CORNER || t[1] == NO_CORNER || t[2] == NO_CORNER {
+            tris[i] = tris[tris.len() - 1]
+            tris.truncate(tris.len() - 1)
+        } else {
+            i += 1
+        }
+    }
+}
+
+// Triangulate a polygon without inner points. Points from `corners` on lie on its edges.
+priv fn triangulate_outline(points: [Pos], hull: [u64], corners: u64, mut tris: Vec<[u64; 3]>) {
+    let n = hull.len()
+    let start = 0u64
+    let left = 1u64
+    let right = n - 1
+    let best = std.f32.MAX
+    for i in 0..n {
+        if hull[i] >= corners { continue }
+        let before = poly_prev(i, n)
+        let after = poly_next(i, n)
+        let a = points[hull[before]]
+        let b = points[hull[i]]
+        let c = points[hull[after]]
+        let d = flat_distance(a, b) + flat_distance(b, c) + flat_distance(c, a)
+        if d < best {
+            start = i
+            left = after
+            right = before
+            best = d
+        }
+    }
+    tris.clear()
+    tris.push([hull[start], hull[left], hull[right]])
+    // Move the side that makes the shorter triangle.
+    while poly_next(left, n) != right {
+        let next_left = poly_next(left, n)
+        let next_right = poly_prev(right, n)
+        let l = points[hull[left]]
+        let r = points[hull[right]]
+        let nl = points[hull[next_left]]
+        let nr = points[hull[next_right]]
+        if flat_distance(l, nl) + flat_distance(nl, r) < flat_distance(r, nr) + flat_distance(l, nr) {
+            tris.push([hull[left], hull[next_left], hull[right]])
+            left = next_left
+        } else {
+            tris.push([hull[left], hull[next_right], hull[right]])
+            right = next_right
+        }
+    }
+}

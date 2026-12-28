@@ -1,0 +1,218 @@
+// Modified port of RecastMeshDetail.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+priv const NO_HEIGHT: i32 = 0xffff
+
+// Heights of the walkable surface under one polygon, in voxels. Coordinates leave
+// out the border, as the vertices of the polygon mesh do.
+priv struct HeightPatch {
+    x: i32 = 0
+    z: i32 = 0
+    width: i32 = 0
+    depth: i32 = 0
+    data: Vec<i32> = []
+}
+
+@derive(Copy)
+priv struct PatchSeed {
+    x: i32
+    z: i32
+    span: u64
+}
+
+priv fn step_x(direction: u64) -> i32 { match direction { 0 => -1, 2 => 1, _ => 0 } }
+
+priv fn step_z(direction: u64) -> i32 { match direction { 1 => 1, 3 => -1, _ => 0 } }
+
+priv fn HeightPatch.slot(patch: HeightPatch, x: i32, z: i32) -> Option<u64> {
+    let px = x - patch.x
+    let pz = z - patch.z
+    if px < 0 || pz < 0 || px >= patch.width || pz >= patch.depth { return .None }
+    .Some((px + pz * patch.width).to_u64())
+}
+
+priv fn HeightPatch.reset(mut patch: HeightPatch, fill: i32) {
+    let size = (patch.width * patch.depth).to_u64()
+    patch.data.clear()
+    for _ in 0..size { patch.data.push(fill) }
+}
+
+// The box around the polygon, one cell wider on each side. The upper limit keeps
+// the full field size, as Recast does.
+priv fn frame_patch(mut patch: HeightPatch, field: CompactField, mesh: PolyMesh, poly: MeshPoly) {
+    let min_x = field.width.to_i32()
+    let max_x = 0i32
+    let min_z = field.height.to_i32()
+    let max_z = 0i32
+    for i in poly.verts {
+        let v = mesh.verts[i]
+        min_x = std.num.min(min_x, v.x)
+        max_x = std.num.max(max_x, v.x)
+        min_z = std.num.min(min_z, v.z)
+        max_z = std.num.max(max_z, v.z)
+    }
+    patch.x = std.num.max(0, min_x - 1)
+    patch.z = std.num.max(0, min_z - 1)
+    patch.width = std.num.min(field.width.to_i32(), max_x + 1) - patch.x
+    patch.depth = std.num.min(field.height.to_i32(), max_z + 1) - patch.z
+}
+
+// Walk through connected spans from a corner to the middle of the polygon. The result
+// is a surface that belongs to this polygon and not to a floor above or below it.
+priv fn HeightPatch.seed_center(mut patch: HeightPatch, field: CompactField, mesh: PolyMesh, poly: MeshPoly,
+        border: i32, mut queue: Vec<PatchSeed>) fails { BuildError } {
+    let around: [(i32, i32); 9] = [(0, 0), (-1, -1), (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0)]
+    let best = NO_HEIGHT
+    let start: Option<PatchSeed> = .None
+    let sum_x = 0i32
+    let sum_z = 0i32
+    for i in poly.verts {
+        let v = mesh.verts[i]
+        sum_x += v.x
+        sum_z += v.z
+        for offset in around {
+            if best == 0 { break }
+            let x = v.x + offset.0
+            let z = v.z + offset.1
+            if patch.slot(x, z).is_none() { continue }
+            let cell = field.cells[(x + border).to_u64() + (z + border).to_u64() * field.width]
+            for span in cell.index..cell.index + cell.count {
+                let d = (v.y - field.spans[span].y).abs()
+                if d < best {
+                    best = d
+                    start = .Some(PatchSeed { x, z, span })
+                }
+            }
+        }
+    }
+    let .Some(at) = start else { fail .InvalidMesh }
+    let goal_x = sum_x / poly.verts.len().to_i32()
+    let goal_z = sum_z / poly.verts.len().to_i32()
+    patch.reset(0)
+    queue.clear()
+    queue.push(at)
+    let order: [u64; 4] = [0, 1, 2, 3]
+    while queue.try_pop() is .Some(next) {
+        at = next
+        if at.x == goal_x && at.z == goal_z { break }
+        let direct: u64 = if at.x == goal_x {
+            if goal_z > at.z { 1 } else { 3 }
+        } else {
+            if goal_x > at.x { 2 } else { 0 }
+        }
+        // The direction to the center goes on the stack last, so it comes off first.
+        order[direct] = 3
+        order[3] = direct
+        for direction in order {
+            let span = field.spans[at.span].con[direction]
+            if span == NO_SPAN { continue }
+            let x = at.x + step_x(direction)
+            let z = at.z + step_z(direction)
+            let .Some(slot) = patch.slot(x, z) else { continue }
+            if patch.data[slot] != 0 { continue }
+            patch.data[slot] = 1
+            queue.push(PatchSeed { x, z, span })
+        }
+        order[direct] = direct
+        order[3] = 3
+    }
+    patch.reset(NO_HEIGHT)
+    if patch.slot(at.x, at.z) is .Some(slot) { patch.data[slot] = field.spans[at.span].y }
+    queue.clear()
+    queue.push(at)
+}
+
+// Copy the heights of the polygon's region, then flood outward from its edge.
+// A polygon merged from several regions starts from its center.
+priv fn sample_patch(mut patch: HeightPatch, field: CompactField, mesh: PolyMesh, poly: MeshPoly,
+        border: i32, mut queue: Vec<PatchSeed>) fails { BuildError } {
+    patch.reset(NO_HEIGHT)
+    queue.clear()
+    let empty = true
+    if poly.reg != 0 {
+        for pz in 0..patch.depth {
+            for px in 0..patch.width {
+                let x = patch.x + px
+                let z = patch.z + pz
+                let cx = (x + border).to_u64()
+                let cz = (z + border).to_u64()
+                if cx >= field.width || cz >= field.height { continue }
+                let cell = field.cells[cx + cz * field.width]
+                for i in cell.index..cell.index + cell.count {
+                    let span = field.spans[i]
+                    if span.reg != poly.reg { continue }
+                    patch.data[(px + pz * patch.width).to_u64()] = span.y
+                    empty = false
+                    for neighbor in span.con {
+                        if neighbor != NO_SPAN && field.spans[neighbor].reg != poly.reg {
+                            queue.push(PatchSeed { x, z, span: i })
+                            break
+                        }
+                    }
+                    break
+                }
+            }
+        }
+    }
+    if empty { patch.seed_center(field, mesh, poly, border, mut queue)? }
+    let head = 0u64
+    while head < queue.len() {
+        let at = queue[head]
+        head += 1
+        for direction in 0..4 {
+            let span = field.spans[at.span].con[direction]
+            if span == NO_SPAN { continue }
+            let x = at.x + step_x(direction)
+            let z = at.z + step_z(direction)
+            let .Some(slot) = patch.slot(x, z) else { continue }
+            if patch.data[slot] != NO_HEIGHT { continue }
+            patch.data[slot] = field.spans[span].y
+            queue.push(PatchSeed { x, z, span })
+        }
+    }
+}
+
+// The height at a point in voxels. If that cell is empty, take the nearest height
+// from the closest ring of cells that has one.
+priv fn patch_height(patch: HeightPatch, p: Pos, config: BuildConfig, radius: i32) -> i32 {
+    let inverse = 1.0f32 / config.cell_size
+    let ix = std.num.clamp((p.x * inverse + 0.01).floor().to_i32() - patch.x, 0, patch.width - 1)
+    let iz = std.num.clamp((p.z * inverse + 0.01).floor().to_i32() - patch.z, 0, patch.depth - 1)
+    let h = patch.data[(ix + iz * patch.width).to_u64()]
+    if h != NO_HEIGHT { return h }
+    let x = 1i32
+    let z = 0i32
+    let dx = 1i32
+    let dz = 0i32
+    let size = radius * 2 + 1
+    let ring_start = 8i32
+    let ring_size = 16i32
+    let best = std.f32.MAX
+    for i in 0..size * size - 1 {
+        let nx = ix + x
+        let nz = iz + z
+        if nx >= 0 && nz >= 0 && nx < patch.width && nz < patch.depth {
+            let other = patch.data[(nx + nz * patch.width).to_u64()]
+            if other != NO_HEIGHT {
+                let d = (other.to_f32() * config.cell_height - p.y).abs()
+                if d < best {
+                    h = other
+                    best = d
+                }
+            }
+        }
+        if i + 1 == ring_start {
+            if h != NO_HEIGHT { break }
+            ring_start += ring_size
+            ring_size += 8
+        }
+        if x == z || (x < 0 && x == -z) || (x > 0 && x == 1 - z) {
+            let turn = dx
+            dx = -dz
+            dz = turn
+        }
+        x += dx
+        z += dz
+    }
+    h
+}

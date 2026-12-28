@@ -1,0 +1,7 @@
+/// `bnav`: navigation meshes and pathfinding for games.
+Package {
+    name: "bnav"
+    version: "0.0.0"
+    src: "."
+    caps: []
+}

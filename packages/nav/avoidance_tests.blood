@@ -1,27 +1,25 @@
 namespace bloodsport.nav
 
 test "avoidance steers around an approaching disc without retaining positions" {
-    provide { Detour } {
-        let origin = Point { x: 0.0, z: 0.0 }
-        let forward = Point { x: 1.0, z: 0.0 }
-        let back = Point { x: -1.0, z: 0.0 }
-        let settings = Avoidance { speed: 1.0 }
-        let subject = Motion { position: origin, velocity: forward, desired: forward, radius: 0.4 }
-        let obstacle = Motion { position: Point { x: 2.0, z: 0.0 }, velocity: back, desired: back, radius: 0.4 }
-        let none: Vec<Motion> = []
-        let approaching: Vec<Motion> = [obstacle]
-        let duplicate: Vec<Motion> = [subject]
-        let empty: Vec<Segment> = []
-        let .Some(free) = avoid(subject, none, empty, settings) else { assert false; return }
-        assert free.x > 0.99 && free.z.abs() < 0.001
-        let .Some(v) = avoid(subject, approaching, empty, settings) else { assert false; return }
-        assert v.x*v.x + v.z*v.z <= 1.00001 && v.z.abs() > 0.1
-        assert avoid(subject, duplicate, empty, settings) is .None
-        assert avoid(subject, none, empty, Avoidance { speed: 0.0 }) is .None
-        let walls: Vec<Segment> = [Segment { a: Point { x: 0.5, z: -2.0 }, b: Point { x: 0.5, z: 2.0 } }]
-        let .Some(slow) = avoid(subject, none, walls, settings) else { assert false; return }
-        assert slow.x < free.x
-        let .Some(again) = avoid(subject, none, empty, settings) else { assert false; return }
-        assert again.x == free.x && again.z == free.z
-    }
+    let origin = Point { x: 0.0, z: 0.0 }
+    let forward = Point { x: 1.0, z: 0.0 }
+    let back = Point { x: -1.0, z: 0.0 }
+    let settings = Avoidance { speed: 1.0 }
+    let subject = Motion { position: origin, velocity: forward, desired: forward, radius: 0.4 }
+    let obstacle = Motion { position: Point { x: 2.0, z: 0.0 }, velocity: back, desired: back, radius: 0.4 }
+    let none: Vec<Motion> = []
+    let approaching: Vec<Motion> = [obstacle]
+    let duplicate: Vec<Motion> = [subject]
+    let empty: Vec<Segment> = []
+    let .Some(free) = avoid(subject, none, empty, settings) else { assert false; return }
+    assert free.x > 0.99 && free.z.abs() < 0.001
+    let .Some(v) = avoid(subject, approaching, empty, settings) else { assert false; return }
+    assert v.x*v.x + v.z*v.z <= 1.00001 && v.z.abs() > 0.1
+    assert avoid(subject, duplicate, empty, settings) is .None
+    assert avoid(subject, none, empty, Avoidance { speed: 0.0 }) is .None
+    let walls: Vec<Segment> = [Segment { a: Point { x: 0.5, z: -2.0 }, b: Point { x: 0.5, z: 2.0 } }]
+    let .Some(slow) = avoid(subject, none, walls, settings) else { assert false; return }
+    assert slow.x < free.x
+    let .Some(again) = avoid(subject, none, empty, settings) else { assert false; return }
+    assert again.x == free.x && again.z == free.z
 }

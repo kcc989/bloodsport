@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 
 folder=Path(__file__).resolve().parents[2]/"target/lockgate"
 crowd=c.CDLL(str(folder/"run.so")).lockgate_dispatch
-crowd.argtypes=[c.c_uint32,c.c_uint32,c.c_uint32,c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t]
+crowd.argtypes=[c.c_uint32,c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t]
 crowd.restype=c.c_bool
 output=(c.c_float*33)()
 cases=[(50,0,0),(50,25,0),(50,25,1),(200,25,0),(200,25,1)]
@@ -49,12 +49,12 @@ def report(host,case,ms,values):
         assert m["separation"]>.275 and m["separation"]>=ref["separation"]-.005
     return m
 
-assert not crowd(0,0,50,25,0,output,33)
-assert not crowd(0,1,50,101,0,output,33)
-assert not crowd(0,1,50,25,2,output,33)
+assert not crowd(201,25,0,output,33)
+assert not crowd(50,101,0,output,33)
+assert not crowd(50,25,2,output,33)
 for case in cases:
     start=perf_counter()
-    assert crowd(0,1,*case,output,33)
+    assert crowd(*case,output,33)
     native[case]=report("native",case,1000*(perf_counter()-start),list(output))
 
 with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=folder)) as server, sync_playwright() as runner:
@@ -65,14 +65,11 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     for case in cases:
         result=page.evaluate("""async ([n,bonus,mode])=>{
             const {create}=await import('./engine.mjs');
-            const {api,key,alloc,close,replacement}=await create();
-            try{
-                const ptr=alloc(33);
-                const next=await replacement();
-                const t=performance.now();
-                if(!api.lockgate_dispatch(key,next,n,bonus,mode,ptr,33))throw Error('Crowd failed');
-                return [performance.now()-t,...new Float32Array(api.memory.buffer,ptr,33)];
-            }finally{close()}
+            const {api,alloc}=await create();
+            const ptr=alloc(33);
+            const t=performance.now();
+            if(!api.lockgate_dispatch(n,bonus,mode,ptr,33))throw Error('Crowd failed');
+            return [performance.now()-t,...new Float32Array(api.memory.buffer,ptr,33)];
         }""",list(case))
         m=report("browser",case,result[0],result[1:])
         ref=native[case]

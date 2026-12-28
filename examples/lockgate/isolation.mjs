@@ -9,7 +9,6 @@ const [source,pcm,trace,engine]=await Promise.all([
   read("scripted.pcm"),read("load.pcm"),read("native.bin"),create()
 ]);
 const scratch=engine.alloc(18);
-export function close(){engine.close()}
 
 export async function trial({isolated,stall,depth}){
   const context=new AudioContext({sampleRate:48000,sinkId:{type:"none"}});
@@ -34,7 +33,7 @@ export async function trial({isolated,stall,depth}){
       const start=performance.now(),clock=context.currentTime;
       let steps=0;
       do{
-        if(!engine.api.lockgate_junction(engine.key,8,8,4,.45,scratch,18))throw Error("Solver failed");
+        if(!engine.api.lockgate_junction(8,8,4,.45,scratch,18))throw Error("Solver failed");
         paint(trace,index,2+index*.02,1);
         ++steps;
       }while(performance.now()-start<stall);

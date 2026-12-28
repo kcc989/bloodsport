@@ -3,7 +3,7 @@ namespace nav_demo
 /// Query eight cross-tile routes in a single caller-owned snapshot. Feed the
 /// first leg of each complete path into the portable avoidance example.
 @export("bs_disc_routes")
-pub fn routes(mut actors: [bloodsport.nav.Motion]) -> bool needs { bloodsport.nav.Detour } {
+pub fn routes(mut actors: [bloodsport.nav.Motion]) -> bool {
     if actors.len() != 8 { return false }
     let xyz: Vec<f32> = [-8.0,0.0,-2.0, -8.0,0.0,14.0, 8.0,0.0,14.0, 8.0,0.0,-2.0]
     let links: Vec<bloodsport.nav.Link> = []

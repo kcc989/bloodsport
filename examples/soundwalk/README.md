@@ -13,8 +13,8 @@ and [the first mix](../audio/README.md).
 ## Build and run
 
 Use Linux x86-64 with Python 3, the pinned Blood 0.0.25 compiler
-(`scripts/bootstrap.sh` or set BLOOD to an absolute path), Clang 19, Git,
-ar and a C++17 compiler. Run from the repo root.
+(`scripts/bootstrap.sh` or set BLOOD to an absolute path), Clang 19 and
+Git. Run from the repo root.
 
 ```sh
 examples/soundwalk/build.sh
@@ -88,7 +88,7 @@ The player preserves playback time and updates Save WAV to the new mix.
 All three native mixes remain available as a fallback if WASM is disabled.
 
 The page embeds the dry stereo clip, so treat the HTML like the source
-recording. Route planning still runs in native Detour at build time. Each
+recording. Route planning still runs natively at build time. Each
 edit runs the shared mix.blood function in the browser over the whole clip,
 using caller-supplied positions and 128-frame blocks for attenuation, pan,
 the upstream state variable filter and delay. This synchronous example

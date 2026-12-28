@@ -76,9 +76,6 @@ def changes(baseline,current):
                   key=lambda item:abs(item[0]),reverse=True)[:15]
 
 def profile(page,cdp,limit):
-    kinds=("rcConfig","RecastCalcGridSizeResult","dtNavMeshParams","dtMeshHeader","dtMeshTile",
-           "dtLink","dtPoly","dtOffMeshConnection","rcHeightfield","rcCompactHeightfield","rcPolyMesh","rcPolyMeshDetail",
-           "rcContourSet","rcChunkyTriMeshNode")
     page.evaluate("async ()=>{window.jobs=(await import('./jobs.mjs')).createJobs()}")
     expected=None
     targets=set()
@@ -104,11 +101,8 @@ def profile(page,cdp,limit):
                 assert target not in targets
                 targets.add(target)
             assert workers(cdp)==[target]
-            counts={k:data[0]["object/"+k] for k in kinds}
             print(json.dumps(dict(generation=generation,jobs=index,usage=usage,linear=r["bytes"],
-                                  wrappers=counts,changes=changes(baseline,data))),flush=True)
-            # Address-zero sentinels may persist for borrowed types.
-            assert all(counts[k]==0 for k in kinds[:3]) and max(counts.values())<=1,counts
+                                  changes=changes(baseline,data))),flush=True)
         if generation==0:
             assert page.evaluate("jobs.recycle()")
         else:

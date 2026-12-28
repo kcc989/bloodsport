@@ -18,13 +18,6 @@ def compile_targets(project, config, graph_check=None):
     sdk, web = project / "sdk", project / "web"
     run("blood", "check", cwd=project)
     wasm = "wasm32-unknown-unknown"
-    if steering:
-        if not os.getenv("WASI_SDK_PATH"):
-            raise ValueError("set WASI_SDK_PATH to the absolute WASI SDK 25 prefix")
-        run("sh", "packages/nav/build.sh", cwd=sdk)
-        run("sh", "backends/nav-web/build-steering.sh", cwd=sdk)
-        shutil.copy(sdk / "target/avoid.wasm", web)
-        shutil.copy(sdk / "backends/nav-web/steering.mjs", web)
     if "physics" in config["packages"]:
         solver = sdk / "backends/physics-rapier"
         target = Path(os.environ.get("CARGO_TARGET_DIR", project / "cargo")).resolve()
@@ -53,16 +46,14 @@ def compile_targets(project, config, graph_check=None):
                 shutil.copy(stage / output, project)
     else:
         run(*native_build, cwd=project)
-    if steering or (project / "app/package.web").is_file():
+    if (project / "app/package.web").is_file():
         # Never expose web linker flags to a native build, even on interruption.
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)
             shutil.copy(project / "workspace.blood", stage)
             shutil.copytree(project / "app", stage / "app")
             shutil.copytree(sdk, stage / "sdk", ignore=shutil.ignore_patterns("target", "native"))
-            for member in ("app", "sdk/packages/nav") if steering else ("app",):
-                if (stage / member / "package.web").is_file():
-                    shutil.copyfile(stage / member / "package.web", stage / member / "package.blood")
+            shutil.copyfile(stage / "app/package.web", stage / "app/package.blood")
             if graph_check:
                 graph_check(stage, config)
             run("blood", "build", name, "--target", wasm, "--emit", "cdylib",

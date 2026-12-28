@@ -23,22 +23,20 @@ from pathlib import Path
 import sys
 
 lock = json.loads(Path("audit.json").read_text())
-assert set(lock["packages"]) == set(lock["hosts"]) == {sys.argv[1]}
+assert set(lock["packages"]) == {sys.argv[1], "bloodsport.nav", "bnav"} and not lock["hosts"]
 PY
 done
 cd "$stage/bloodsport.nav"
 mkdir app
 cp "$root"/examples/nav/*.blood app/
-echo 'Workspace {toolchain:"0.0.25",members:["app","sdk/packages/nav"]}' >workspace.blood
-sh sdk/packages/nav/build.sh
+echo 'Workspace {toolchain:"0.0.25",members:["app","sdk/packages/nav","sdk/packages/bnav"]}' >workspace.blood
 blood check
 blood build nav_demo --release --emit cdylib -o recipes.so
 export BS_NAV_RECIPE_LIB=$PWD/recipes.so
-cd "$stage/nav_web/sdk/backends/nav-web"
-cp "$root"/examples/nav-web/{browser.py,proof.mjs} .
+cd "$stage/nav_web"
+echo 'Workspace {toolchain:"0.0.25",members:["sdk/backends/nav-web","sdk/packages/nav","sdk/packages/bnav"]}' >workspace.blood
 blood check
-blood build nav_web --target wasm32-unknown-unknown --emit cdylib -o nav.wasm
-export npm_config_cache=${npm_config_cache:-${NPM_CONFIG_CACHE:-$stage/npm}}
-npm ci --ignore-scripts --no-audit --no-fund
-python3 prepare-generator.py
-python3 browser.py
+mkdir -p target web/check
+blood build nav_web --target wasm32-unknown-unknown --release --emit cdylib -o target/nav.wasm
+cp "$root"/examples/nav-web/{browser.py,proof.mjs,client.mjs} web/check/
+python3 web/check/browser.py

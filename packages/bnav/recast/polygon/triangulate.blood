@@ -1,0 +1,127 @@
+// Adapted from RecastMesh.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+priv fn poly_prev(i: u64, n: u64) -> u64 { if i == 0 { n - 1 } else { i - 1 } }
+
+priv fn poly_next(i: u64, n: u64) -> u64 { if i + 1 == n { 0 } else { i + 1 } }
+
+// A negative determinant in XZ faces up in world space.
+priv fn mesh_turn(a: ContourVertex, b: ContourVertex, c: ContourVertex) -> i64 {
+    (b.x - a.x).to_i64() * (c.z - a.z).to_i64() - (c.x - a.x).to_i64() * (b.z - a.z).to_i64()
+}
+
+priv fn mesh_length_sq(a: ContourVertex, b: ContourVertex) -> i64 {
+    let dx = (b.x - a.x).to_i64()
+    let dz = (b.z - a.z).to_i64()
+    dx * dx + dz * dz
+}
+
+priv fn same_mesh_corner(a: ContourVertex, b: ContourVertex) -> bool { a.x == b.x && a.z == b.z }
+
+// Called only for collinear points.
+priv fn within_poly_edge(a: ContourVertex, b: ContourVertex, c: ContourVertex) -> bool {
+    if a.x != b.x {
+        return (a.x <= c.x && c.x <= b.x) || (b.x <= c.x && c.x <= a.x)
+    }
+    (a.z <= c.z && c.z <= b.z) || (b.z <= c.z && c.z <= a.z)
+}
+
+priv fn cuts_ear_diagonal(a: ContourVertex, b: ContourVertex, c: ContourVertex, d: ContourVertex, loose: bool) -> bool {
+    let abc = mesh_turn(a, b, c)
+    let abd = mesh_turn(a, b, d)
+    let cda = mesh_turn(c, d, a)
+    let cdb = mesh_turn(c, d, b)
+    if abc != 0 && abd != 0 && cda != 0 && cdb != 0 {
+        return (abc < 0) != (abd < 0) && (cda < 0) != (cdb < 0)
+    }
+    !loose && ((abc == 0 && within_poly_edge(a, b, c)) || (abd == 0 && within_poly_edge(a, b, d)) ||
+        (cda == 0 && within_poly_edge(c, d, a)) || (cdb == 0 && within_poly_edge(c, d, b)))
+}
+
+@derive(Copy)
+priv struct Ear {
+    index: u64
+    removable: bool = false
+}
+
+priv fn ear_diagonal(verts: [ContourVertex], ring: [Ear], i: u64, j: u64, loose: bool) -> bool {
+    let n = ring.len()
+    let a = verts[ring[i].index]
+    let b = verts[ring[j].index]
+    let before = verts[ring[poly_prev(i, n)].index]
+    let after = verts[ring[poly_next(i, n)].index]
+    // The diagonal must start inside the cone at a.
+    if mesh_turn(before, a, after) <= 0 {
+        let limit: i64 = if loose { 0 } else { -1 }
+        if mesh_turn(a, b, before) > limit || mesh_turn(b, a, after) > limit { return false }
+    } else if mesh_turn(a, b, after) <= 0 && mesh_turn(b, a, before) <= 0 {
+        return false
+    }
+    for k in 0..n {
+        let c = verts[ring[k].index]
+        let d = verts[ring[poly_next(k, n)].index]
+        // A bridge to a hole can repeat a corner at a different index.
+        if same_mesh_corner(a, c) || same_mesh_corner(b, c) || same_mesh_corner(a, d) || same_mesh_corner(b, d) { continue }
+        if cuts_ear_diagonal(a, b, c, d, loose) { return false }
+    }
+    true
+}
+
+priv fn shortest_ear(verts: [ContourVertex], ring: [Ear], loose: bool) -> Option<u64> {
+    let n = ring.len()
+    let best = std.i64.MAX
+    let start: Option<u64> = .None
+    for i in 0..n {
+        let mid = poly_next(i, n)
+        let end = poly_next(mid, n)
+        if loose {
+            if !ear_diagonal(verts, ring, i, end, true) { continue }
+        } else if !ring[mid].removable {
+            continue
+        }
+        // Recast scores the vertex *after* the endpoint in its overlap recovery pass.
+        let score_end = if loose { poly_next(end, n) } else { end }
+        let length = mesh_length_sq(verts[ring[i].index], verts[ring[score_end].index])
+        if length < best {
+            best = length
+            start = .Some(i)
+        }
+    }
+    start
+}
+
+priv fn triangulate_poly_ring(verts: [ContourVertex], mut budget: u64) -> Vec<[u64; 3]> fails { BuildError } {
+    let n = verts.len()
+    if n < 3 { fail BuildError.InvalidContour }
+    spend_mesh_work(mut budget, n * n)?
+    let ring = [Ear { index: i } for i in 0..n]
+    let tris = Vec.with_capacity<[u64; 3]>(n - 2)
+    for i in 0..n {
+        let mid = poly_next(i, n)
+        let removable = ear_diagonal(verts, ring, i, poly_next(mid, n), false)
+        ring[mid].removable = removable
+    }
+    while n > 3 {
+        spend_mesh_work(mut budget, 3 * n)?
+        let start = shortest_ear(verts, ring, false)
+        if start is .None {
+            spend_mesh_work(mut budget, n * n)?
+            start = shortest_ear(verts, ring, true)
+        }
+        // Recast keeps the triangles clipped before a failed recovery.
+        let .Some(i) = start else { return tris }
+        let mid = poly_next(i, n)
+        let end = poly_next(mid, n)
+        tris.push([ring[i].index, ring[mid].index, ring[end].index])
+        let _ = ring.remove(mid) catch { _ => fail BuildError.InvalidContour }
+        n -= 1
+        let right = if mid == n { 0 } else { mid }
+        let left = poly_prev(right, n)
+        let clip_left = ear_diagonal(verts, ring, poly_prev(left, n), right, false)
+        let clip_right = ear_diagonal(verts, ring, left, poly_next(right, n), false)
+        ring[left].removable = clip_left
+        ring[right].removable = clip_right
+    }
+    tris.push([ring[0].index, ring[1].index, ring[2].index])
+    tris
+}

@@ -21,8 +21,44 @@ pub struct Avoidance {
 }
 
 /// A local XZ velocity suggestion. The caller selects neighbors and applies movement.
-pub fn avoid(subject: Motion, neighbors: [Motion], walls: [Segment], settings: Avoidance) -> Option<Point> needs { Detour } {
-    let result = Point { x: 0.0, z: 0.0 }
-    if Detour.avoid(subject, neighbors, walls, settings, mut result) == 0 { return .None }
-    .Some(result)
+pub fn avoid(subject: Motion, neighbors: [Motion], walls: [Segment], settings: Avoidance) -> Option<Point> {
+    if neighbors.len() > 64 || walls.len() > 64 || !valid_motion(subject) ||
+       !(settings.speed >= 0.001 && settings.speed <= 8192.0) ||
+       !(settings.horizon >= 0.001 && settings.horizon <= 60.0) { return .None }
+    let others = Vec.with_capacity<bnav.Neighbor>(neighbors.len())
+    let edges = Vec.with_capacity<bnav.Wall>(walls.len())
+    for n in neighbors {
+        if !valid_motion(n) { return .None }
+        others.push(flat_agent(n))
+    }
+    for w in walls {
+        if !valid_point(w.a) || !valid_point(w.b) { return .None }
+        edges.push(bnav.Wall { a: flat(w.a), b: flat(w.b) })
+    }
+    let wish = subject.desired
+    let ratio = settings.speed / settings.speed.max(speed_of(wish.x, wish.z))
+    let agent = Motion { desired: Point { x: wish.x * ratio, z: wish.z * ratio }, ..subject }
+    let crowd = bnav.Avoidance.new()
+    let config = bnav.AvoidanceConfig { horizon: settings.horizon }
+    let .Some(v) = crowd.choose(flat_agent(agent), settings.speed, others, edges, config) else { return .None }
+    // The sampler accepts speeds slightly over the limit.
+    let scale = settings.speed / settings.speed.max(speed_of(v.x, v.z))
+    .Some(Point { x: v.x * scale, z: v.z * scale })
+}
+
+// Round once, so that the limit holds as closely as possible.
+priv fn speed_of(x: f32, z: f32) -> f32 {
+    (x.to_f64() * x.to_f64() + z.to_f64() * z.to_f64()).sqrt().to_f32()
+}
+
+priv fn valid_point(p: Point) -> bool { p.x.abs() <= 131070.0 && p.z.abs() <= 131070.0 }
+
+priv fn valid_motion(m: Motion) -> bool {
+    valid_point(m.position) && valid_point(m.velocity) && valid_point(m.desired) && m.radius > 0.0 && m.radius <= 8192.0
+}
+
+priv fn flat(p: Point) -> bnav.Pos { bnav.Pos.new(p.x, 0.0, p.z) }
+
+priv fn flat_agent(m: Motion) -> bnav.Neighbor {
+    bnav.Neighbor { pos: flat(m.position), velocity: flat(m.velocity), desired: flat(m.desired), radius: m.radius }
 }

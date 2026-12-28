@@ -1,4 +1,4 @@
-"""Compare reactive and predictive buffering with concurrent Rapier/Detour work."""
+"""Compare reactive and predictive buffering with concurrent Rapier and navigation work."""
 from argparse import ArgumentParser
 from load_pcm import prepare
 import ctypes as c
@@ -24,7 +24,7 @@ parser.add_argument("--bodies",type=int,default=100)
 parser.add_argument("--budget-us",type=int,help="compare fixed, guided and replay with --slices as the maximum")
 parser.add_argument("--minimum",type=int,default=2)
 parser.add_argument("--reserve",type=int,default=1920,help="queued frames to protect")
-parser.add_argument("--spike",type=int,default=1024,help="extra Detour queries per tick during bursts")
+parser.add_argument("--spike",type=int,default=1024,help="extra route queries per tick during bursts")
 parser.add_argument("--replay",type=Path,help="verify saved schedules on both hosts")
 parser.add_argument("--isolate",type=int,metavar="QUERIES",help="compare guidance and a worker under one heavy step")
 parser.add_argument("--reuse",action="store_true",help="also compare repeated jobs in one browser worker")

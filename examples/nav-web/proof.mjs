@@ -1,639 +1,503 @@
-import { init, importNavMesh } from "recast-navigation";
-import { generateSoloNavMesh, generateTiledNavMesh } from "@recast-navigation/generators";
-import { navigationHost } from "./host.mjs";
+import { open } from "./client.mjs";
 
 function check(ok, message) {
   if (!ok) throw new Error(message);
 }
 
-export async function test(recipes = [],reference = [],profiles = [], window = []) {
-  await init();
-  const host = navigationHost(() => api.memory);
-  const { instance } = await WebAssembly.instantiateStreaming(fetch("./nav.wasm"), { env: host.imports });
-  const api = instance.exports;
-  api.__wasm_call_ctors?.();
-  const input = api.blood_alloc(24, 16) >>> 0;
-  const out = api.blood_alloc(384, 16) >>> 0;
-  check(input && out, "Blood allocation");
-  try {
-    const streaming=window.length ? await windows(host,api,input,out,recipes,window) : null;
-    if (profiles.length) await verifySlopes(host,api,recipes,profiles);
-    if (reference.length) await verifyLines(host,api,recipes,reference);
-    // Authored U and disconnected island. One world unit is four Recast cells.
-    const vertices = [], triangles = [];
-    function rect(x, z, x2, z2) {
-      const i = vertices.length / 3;
-      vertices.push(x,0,z, x,0,z2, x2,0,z2, x2,0,z);
-      triangles.push(i,i+1,i+2, i,i+2,i+3);
-    }
-    rect(0,0,4,6);
-    rect(8,0,12,6);
-    rect(0,6,12,10);
-    rect(16,0,20,4);
-    const build = () => {
-      const baked = generateSoloNavMesh(vertices, triangles, {
-        cs: 0.25, ch: 0.125, walkableRadius: 1, walkableHeight: 4,
-        walkableClimb: 1, minRegionArea: 0, mergeRegionArea: 0, maxSimplificationError: 0.1,
+const ALL = 65535;
+
+// One page session. It wraps each export with scratch memory for the points it reads and writes.
+async function session() {
+  const nav = await open("./nav.wasm"), { api, alloc, floats, words } = nav;
+  const input = alloc(24), out = alloc(384), extra = alloc(32 * 24), costs = alloc(256);
+  function put(points) {
+    floats(input, points.length).set(points);
+    return points.length / 3;
+  }
+  function price(list = []) {
+    floats(costs, list.length).set(list);
+    return list.length;
+  }
+  const path = n => [...floats(out, 3 * n)];
+  return {
+    ...nav, path, out, extra,
+    query(key, points, { mask = ALL, exclude = 0, radius = 1, room = 32 } = {}) {
+      const n = put(points);
+      return api.bs_web_nav_query(key, mask, exclude, radius, input, n, out, room);
+    },
+    marked(key, points, { exclude = 0, room = 4 } = {}) {
+      const n = put(points);
+      return api.bs_web_nav_marked(key, ALL, exclude, 0.25, input, n, out, 4, extra, room);
+    },
+    // Give corners as {point, kind, area, link}.
+    detail(key, points, { mode = 0, weights = [], exclude = 0, room = 32 } = {}) {
+      const n = put(points), k = price(weights);
+      const count = api.bs_web_nav_detail(key, ALL, exclude, 0.5, input, n, mode, costs, k, extra, room);
+      const total = count < -10000 ? -10000 - count : Math.max(0, count);
+      const corners = Array.from({ length: total }, (_, i) => {
+        const at = extra + 24 * i, [kind, area, link] = words(at + 12, 3);
+        return { point: [...floats(at, 3)], kind, area, link };
       });
-      check(baked.success, baked.error);
-      return host.adopt(baked.navMesh);
-    };
-    const key = build();
-    const endpoints = [2,0,2, 10,0,2];
-    function search(id, points, exclude = 0, capacity = 96) {
-      new Float32Array(api.memory.buffer, input, 6).set(points);
-      return api.bs_web_nav_query(id, 1, exclude, 1, input, points.length, out, capacity);
-    }
-    check(search(key, [2,0,2]) === 1, "nearest");
-    check(new Float32Array(api.memory.buffer, out, 3).join() === "2,0.125,2", "projection");
-    check(search(key, endpoints, 1) === 0, "excluded");
-    check(search(key, [2,0,2, 18,0,2]) === 0, "partial route");
-    check(search(key, [2,NaN,2]) === -1, "invalid point");
-    check(search(key, endpoints, 0, 3) === -2, "short output");
-    check(new Float32Array(api.memory.buffer, out, 3).join() === "2,0.125,2", "failure mutated output");
-    const begin = performance.now();
-    const expected = [2,0.125,2, 3.5,0.125,6, 4,0.125,6.5,
-                      8,0.125,6.5, 8.5,0.125,6, 10,0.125,2];
-    const count = expected.length / 3;
-    for (let i = 0; i < 1000; ++i) {
-      check(search(key, endpoints) === count, "corner count");
-      const actual = new Float32Array(api.memory.buffer, out, expected.length);
-      check(expected.every((v, j) => actual[j] === v), "corner location");
-    }
-    const meanUs = performance.now() - begin;
-    const corners = [...new Float32Array(api.memory.buffer, out, count * 3)];
-    check(api.bs_web_nav_close(key) === 1, "release");
-    const second = build();
-    check(api.bs_web_nav_close(key) === 0 && search(key, endpoints) === -4, "stale");
-    check(search(second, endpoints) === count, "replacement");
-    return { meanUs, corners, streaming, local: await localized(host, api, search, input, out), tiled: await tiled(host, api, input, out, recipes) };
-  } finally {
-    host.closeAll();
-    api.blood_free(input, 24);
-    api.blood_free(out, 384);
-  }
+      return { count, corners };
+    },
+    slide(key, points, mask) {
+      const n = put(points);
+      return api.bs_web_nav_slide(key, mask, 0, 0.5, input, n, out, 1);
+    },
+    plan(key, points, { mask = ALL, radius = 0.25, weights = [], jumps = false } = {}) {
+      const n = put(points), k = price(weights);
+      return api.bs_web_nav_plan(key, mask, 0, radius, input, n, costs, k, Number(jumps));
+    },
+    retarget(key, id, points, { mask = ALL, radius = 0.5, weights = [] } = {}) {
+      const n = put(points), k = price(weights);
+      return api.bs_web_nav_retarget(key, id, mask, 0, radius, input, n, costs, k);
+    },
+    follow(key, id, point = [], room = 32) {
+      const n = put(point);
+      return api.bs_web_nav_follow(key, id, input, n, out, room);
+    },
+    passage(key, id) {
+      const code = api.bs_web_nav_passage(key, id, extra, 1);
+      const f = [...floats(extra, 6)], [link, polygons] = words(extra + 24, 2);
+      return { code, entry: f.slice(0, 3), exit: f.slice(3), link, polygons };
+    },
+    acknowledge: (key, id, link = 42, tolerance = 0.05) => api.bs_web_nav_acknowledge(key, id, link, tolerance),
+    carry: api.bs_web_nav_carry, forget: api.bs_web_nav_forget, close: api.bs_web_nav_close,
+    rasterized: api.bs_web_nav_rasterized, tiles: api.bs_web_nav_tiles,
+    free() {
+      for (const [at, size] of [[input, 24], [out, 384], [extra, 768], [costs, 256]]) api.blood_free(at, size);
+    },
+  };
 }
 
-// Same triangles, voxel dimensions and route as the native nav_demo.
-async function tiled(host, api, input, out, recipes) {
-  const vertices = [0,0,0, 0,0,4, 14,0,4, 14,0,0, 18,0,0, 18,0,4, 24,0,4, 24,0,0];
-  const indices = [0,1,2, 0,2,3, 4,5,6, 4,6,7];
-  function build(bidirectional, blocked = false) {
-    // Omit the crossing between x=7 and x=9 in a replacement bake.
-    const xyz = blocked ? [0,0,0, 0,0,4, 7,0,4, 7,0,0, ...vertices.slice(12),
-                           9,0,0, 9,0,4, 14,0,4, 14,0,0] : vertices;
-    const faces = blocked ? [...indices, 8,9,10, 8,10,11] : indices;
-    const result = generateTiledNavMesh(xyz, faces, {
-      cs: 0.25, ch: 0.125, tileSize: 32, walkableRadius: 1,
-      walkableHeight: 4, walkableClimb: 1, minRegionArea: 0,
-      mergeRegionArea: 0, maxSimplificationError: 0.1,
-      offMeshConnections: [{
-        startPosition: { x: 13, y: 0.125, z: 2 },
-        endPosition: { x: 19, y: 0.125, z: 2 },
-        radius: 0.5, flags: 2, userId: 42, bidirectional,
-      }],
-    });
-    check(result.success, result.error);
-    const mesh = result.navMesh;
-    let populated = 0;
-    for (let i = 0; i < mesh.getMaxTiles(); ++i) if (mesh.getTile(i).header()) ++populated;
-    check(populated === 3, "tile count " + populated);
-    return mesh;
+// The BSN1 recipe format. See packages/nav/README.md.
+function recipe(xyz, indices, { links = [], boxes = [], tile = 32 } = {}) {
+  const bytes = new Uint8Array(48 + 4 * (xyz.length + indices.length) + 40 * links.length + 24 * boxes.length);
+  const view = new DataView(bytes.buffer);
+  let at = 0;
+  const words = list => list.forEach(v => { view.setUint32(at, v, true); at += 4; });
+  const scalars = list => list.forEach(v => { view.setFloat32(at, v, true); at += 4; });
+  words([0x314e5342, xyz.length, indices.length, links.length, boxes.length]);
+  scalars([0.25, 0.125, 45]);
+  words([tile, 4, 1, 1]);
+  scalars(xyz);
+  words(indices);
+  for (const l of links) {
+    scalars([...l.entry, ...l.exit, 0.5]);
+    words([2, Number(l.both), 42]);
   }
-  const ptr = api.blood_alloc(16, 16) >>> 0;
-  check(ptr, "marker buffer");
+  scalars(boxes.flat());
+  return bytes;
+}
+
+export async function test(recipes = [], reference = [], profiles = [], window = []) {
+  const s = await session();
+  const samples = recipes.map(r => Uint8Array.from(r));
   try {
-    const t = performance.now();
-    const key = host.adopt(build(false));
-    const bakeMs = performance.now() - t;
-    function route(id, reverse = false, exclude = 0, limit = 4) {
-      const ends = reverse ? [22,0,2, 2,0,2] : [2,0,2, 22,0,2];
-      new Float32Array(api.memory.buffer, input, 6).set(ends);
-      return api.bs_web_nav_marked_query(id, 65535, exclude, 0.25, input, 6, out, 12, ptr, limit);
-    }
-    function verify(id, reverse) {
-      const n = route(id, reverse);
-      check(n === 4, "linked path count " + n);
-      const path = new Float32Array(api.memory.buffer, out, 12);
-      const marks = new Uint32Array(api.memory.buffer, ptr, 4);
-      const xs = reverse ? [22,19,13,2] : [2,13,19,22];
-      for (let i = 0; i < n; ++i) {
-        check(path[i*3] === xs[i] && path[i*3+1] === 0.125 && path[i*3+2] === 2, "XYZ mismatch");
-        check(marks[i] === (i === 1 ? 42 : 0), "marker mismatch");
-      }
-    }
-    new Float32Array(api.memory.buffer, input, 3).set([8,0.125,2]);
-    check(api.bs_web_nav_query(key, 1, 0, 0, input, 3, out, 3) === 1, "tile seam");
-    new Float32Array(api.memory.buffer, input, 3).set([0.25,0.125,2]);
-    check(api.bs_web_nav_query(key, 1, 0, 0.24, input, 3, out, 3) === 0, "outside radius");
-    check(api.bs_web_nav_query(key, 1, 0, 0.25, input, 3, out, 3) === 1, "boundary radius");
-    check(new Float32Array(api.memory.buffer, out, 3).join() === "0.5,0.125,2", "edge");
-    new Uint32Array(api.memory.buffer, ptr, 4).fill(99);
-    check(route(key, true) === 0, "one-way");
-    check(route(key, false, 2) === 0, "link filter");
-    check(route(key, false, 0, 2) === -2, "short markers");
-    check(new Uint32Array(api.memory.buffer, ptr, 4).every(id => id === 99), "partial marker write");
-    check(new Float32Array(api.memory.buffer, out, 3).join() === "0.5,0.125,2", "partial path write");
-    const start = performance.now();
-    for (let i = 0; i < 1000; ++i) verify(key, false);
-    const meanUs = performance.now() - start;
-    const begin = performance.now();
-    const saved = host.snapshot(key);
-    check(saved instanceof Uint8Array && saved.byteLength > 0, "snapshot");
-    const blocked = build(false, true);
-    check(!host.replace(key + 2**32, blocked), "invalid key");
-    const split = host.replace(key, blocked);
-    check(split && route(split) === 0, "closed crossing");
-    let rejected = false;
-    try { host.replace(split, blocked); } catch { rejected = true; }
-    check(rejected && route(split) === 0, "duplicate ownership preserved mesh");
-    check(host.snapshot(key) === null && !api.bs_web_nav_close(key), "stale close");
-    const original = importNavMesh(saved).navMesh;
-    check(!host.replace(key, original), "stale replacement");
-    const restored = host.replace(split, original);
-    verify(restored, false);
-    check(route(restored, true) === 0 && route(split) === -4, "restore direction");
-    const replaceMs = performance.now() - begin;
-    const two = host.replace(restored, build(true));
-    verify(two, true);
-    const queue=crossings(api,input,out,two);
-    verify(two,true);
-    check(route(key) === -4, "stale marked path");
-    check(api.bs_web_nav_close(two), "close bidirectional");
-    let recipeMs;
-    if (recipes.length) {
-      const { bakeRecipe, recipeCache } = await import("./recipe.mjs");
-      const [open, closed, layered] = recipes.map(r => Uint8Array.from(r));
-      const bad = open.slice();
-      bad[144] = 99;
-      const detached = open.slice();
-      new DataView(detached.buffer).setFloat32(192, 16, true);
-      for (const invalid of [bad, detached, closed.subarray(1), open.subarray(0, 96)]) {
-        let refused = false;
-        try { bakeRecipe(invalid).destroy(); } catch (e) { refused = e instanceof RangeError; }
-        check(refused, "invalid BSN1 accepted");
-      }
-      const started = performance.now();
-      const cache = recipeCache();
-      const source = host.adopt(cache.bake(open));
-      check(cache.stats().rasterized === 3, "cold build");
-      verify(source, false);
-      check(route(source, true) === 0 && route(source, false, 2) === 0, "portable filter");
-      const endpoints=new Float32Array(api.memory.buffer,input,6);
-      endpoints.set([2,0,2,22,0,2]);
-      const pending=api.bs_web_nav_journey_query(source,65535,0,.25,input,6,input,0);
-      check(pending>0 && api.bs_web_nav_plan_query(source,65535,0,.25,input,6,input,0)===0,"opt-in links");
-      check(api.bs_web_nav_retarget_query(source,pending,65535,0,.25,input,6,input,0)===-6,
-            "pending passage cannot be skipped");
-      endpoints.set([20,0,2,22,0,2]);
-      const local=api.bs_web_nav_plan_query(source,65535,0,.25,input,6,input,0);
-      const updated = host.replaceSelective(source, cache.bake(closed),cache);
-      check(api.bs_web_nav_carry_query(updated,source,pending)===0,"never transfer passage");
-      check(api.bs_web_nav_carry_query(updated,source,local)>0,"disjoint island");
-      endpoints.set([2,0,2,22,0,2]);
-      check(api.bs_web_nav_ack_query(source,pending,42,.1)===-4,"stale acknowledgement");
-      const recover=k=>api.bs_web_nav_recover_query(source,pending,k,65535,0,.25,input,6,input,0);
-      check(recover(updated)===0,"blocked recovery");
-      check(cache.stats().rasterized === 2, "two seam tiles");
-      let failed = false;
-      try { cache.bake(detached).destroy(); } catch { failed = true; }
-      check(failed && cache.stats().rasterized === 2, "failed bake preserved cache");
-      check(route(source) === -4 && route(updated) === 0, "portable blocker");
-      const reopened = host.replace(updated, cache.bake(open));
-      check(cache.stats().rasterized === 2, "retained link tile");
-      endpoints.set([10,0,2,22,0,2]);
-      const fresh=recover(reopened);
-      check(fresh>0 && api.bs_web_nav_forget_query(reopened,fresh),"recovered displaced actor");
-      verify(reopened, false);
-      check(api.bs_web_nav_close(reopened), "portable close");
-      const timing=layers(host, api, input, out, cache, layered);
-      recipeMs = { timing, total: performance.now()-started };
-
-    }
-    return { queue, bakeMs, meanUs, replaceMs, bytes: saved.byteLength, recipes: recipes.length, recipeMs };
-  } finally {
-    api.blood_free(ptr, 16);
-  }
+    const single = basic(s);
+    const local = localized(s);
+    const queue = tiled(s);
+    if (!samples.length) return { single, local, queue };
+    const streaming = windows(s, samples, window);
+    slopes(s, samples, profiles);
+    lines(s, samples, reference);
+    portable(s, samples);
+    return { single, local, queue, streaming, layers: layers(s, samples[2]) };
+  } finally { s.free(); }
 }
 
-// Same flat 8 by 8 tile grid and obstacle sequence as nav_demo.updates.
-async function localized(host, api, search, input, out) {
-  const { bakeRecipe, recipeCache } = await import("./recipe.mjs");
-  function fixture(x) {
-    const bytes = new Uint8Array(x ? 144 : 120);
-    const view = new DataView(bytes.buffer);
-    let p = 0;
-    function word(v) { view.setUint32(p,v,true); p+=4; }
-    function scalar(v) { view.setFloat32(p,v,true); p+=4; }
-    [0x314e5342,12,6,0,x ? 1 : 0].forEach(word);
-    [0.25,0.125,45].forEach(scalar);
-    [32,4,1,1].forEach(word);
-    [0,0,0, 0,0,64, 64,0,64, 64,0,0].forEach(scalar);
-    [0,1,2,0,2,3].forEach(word);
-    if (x) [x,-1,27,x+2,1,29].forEach(scalar);
-    return bytes;
+// A U shape and an island. One world unit is four cells.
+function basic(s) {
+  const xyz = [], faces = [];
+  function rect(x, z, x2, z2) {
+    const i = xyz.length / 3;
+    xyz.push(x,0,z, x,0,z2, x2,0,z2, x2,0,z);
+    faces.push(i,i+1,i+2, i,i+2,i+3);
   }
-  const cache = recipeCache();
-  let key = host.adopt(cache.bake(fixture(0)));
-  check(cache.stats().rasterized === 64, "initial grid");
-  let localMs = 0, fullMs = 0;
+  rect(0,0,4,6);
+  rect(8,0,12,6);
+  rect(0,6,12,10);
+  rect(16,0,20,4);
+  const data = recipe(xyz, faces, { tile: 128 });
+  const key = s.restore(data);
+  check(key, "bake");
+  const ends = [2,0,2, 10,0,2];
+  check(s.query(key, [2,0,2]) === 1 && s.path(1).join() === "2,0.125,2", "nearest");
+  check(s.query(key, ends, { exclude: 1 }) === 0, "excluded");
+  check(s.query(key, [2,0,2, 18,0,2]) === 0, "partial route");
+  check(s.query(key, [2,NaN,2]) === -1 && s.query(key, []) === -1, "invalid point");
+  check(s.query(key, ends, { mask: 65536 }) === -1, "invalid mask");
+  check(s.query(key, ends, { room: 1 }) === -2 && s.path(1).join() === "2,0.125,2", "short output");
+  const expected = [2,0.125,2, 3.5,0.125,6, 4,0.125,6.5, 8,0.125,6.5, 8.5,0.125,6, 10,0.125,2];
+  const begin = performance.now();
+  for (let i = 0; i < 1000; ++i) {
+    check(s.query(key, ends) === 6, "corner count");
+    check(s.path(6).every((v, j) => v === expected[j]), "corners " + s.path(6));
+  }
+  const meanUs = performance.now() - begin;
+  check(s.close(key) === 1, "release");
+  const second = s.restore(data);
+  check(second && !s.close(key) && s.query(key, ends) === -4 && s.query(0n, ends) === -4, "stale");
+  check(s.query(second, ends) === 6 && s.close(second), "replacement");
+  return { meanUs };
+}
+
+// The same triangles, cells and route as the native nav_demo.
+function tiled(s) {
+  const xyz = [0,0,0, 0,0,4, 14,0,4, 14,0,0, 18,0,0, 18,0,4, 24,0,4, 24,0,0];
+  const faces = [0,1,2, 0,2,3, 4,5,6, 4,6,7];
+  const link = both => [{ entry: [13,0.125,2], exit: [19,0.125,2], both }];
+  const start = performance.now();
+  const key = s.restore(recipe(xyz, faces, { links: link(false) }));
+  const bakeMs = performance.now() - start;
+  check(key && s.tiles(key) === 3, "tile count");
+  const route = (id, reverse = false, options) =>
+    s.marked(id, reverse ? [22,0,2, 2,0,2] : [2,0,2, 22,0,2], options);
+  function verify(id, reverse) {
+    check(route(id, reverse) === 4, "linked path count");
+    const path = s.path(4), marks = s.words(s.extra, 4);
+    const xs = reverse ? [22,19,13,2] : [2,13,19,22];
+    for (let i = 0; i < 4; ++i) {
+      check(path[i*3] === xs[i] && path[i*3+1] === 0.125 && path[i*3+2] === 2, "XYZ mismatch");
+      check(marks[i] === (i === 1 ? 42 : 0), "marker mismatch");
+    }
+  }
+  check(s.query(key, [8,0.125,2], { radius: 0 }) === 1, "tile seam");
+  check(s.query(key, [0.25,0.125,2], { radius: 0.24 }) === 0, "outside radius");
+  check(s.query(key, [0.25,0.125,2], { radius: 0.25 }) === 1 && s.path(1).join() === "0.5,0.125,2", "edge");
+  s.words(s.extra, 4).fill(99);
+  check(route(key, true) === 0, "one-way");
+  check(route(key, false, { exclude: 2 }) === 0, "link filter");
+  check(route(key, false, { room: 2 }) === -2, "short markers");
+  check(s.words(s.extra, 4).every(id => id === 99) && s.path(1).join() === "0.5,0.125,2", "partial write");
+  const begin = performance.now();
+  for (let i = 0; i < 1000; ++i) verify(key, false);
+  const meanUs = performance.now() - begin;
+
+  const saved = s.snapshot(key);
+  const wall = [[7,-1,-1, 9,1,5]];
+  check(!s.obstacles(key + 2n ** 40n, wall), "invalid key");
+  const split = s.obstacles(key, wall);
+  check(split && route(split) === 0, "closed crossing");
+  check(s.snapshot(key) === null && !s.close(key) && !s.obstacles(key, []), "stale mesh");
+  check(s.close(split), "close split");
+  const restored = s.restore(saved);
+  verify(restored, false);
+  check(route(restored, true) === 0 && route(split) === -4, "restore direction");
+  check(s.snapshot(restored).every((v, i) => v === saved[i]), "stable recipe");
+  check(s.close(restored), "close restored");
+  const two = s.restore(recipe(xyz, faces, { links: link(true) }));
+  verify(two, true);
+  const queue = crossings(s, two);
+  verify(two, true);
+  check(s.close(two), "close bidirectional");
+  return { bakeMs, meanUs, queue };
+}
+
+// Twelve riders share one cabin over a jump. The queue and the 15 ticks belong to this sample.
+function crossings(s, key) {
+  const riders = [];
+  for (let i = 0; i < 12; i++) {
+    const reverse = i%2 === 1, start = reverse ? 22 : 2, goal = reverse ? 2 : 22;
+    const id = s.plan(key, [start,0,2, goal,0,2], { jumps: true });
+    const info = s.passage(key, id);
+    check(id > 0 && info.code === 1 && info.link === 42 && info.polygons > 0, "passage");
+    check(info.entry[0] === (reverse ? 19 : 13) && info.exit[0] === (reverse ? 13 : 19), "oriented ends");
+    check(!s.acknowledge(key, id) && s.follow(key, id) === 2 && s.path(2)[3] === info.entry[0], "premature boarding");
+    riders.push({ id, x: start, goal, entry: info.entry[0], exit: info.exit[0] });
+  }
+  const waiting = [];
+  let cabin = null, arrived = 0, peak = 0;
+  const start = performance.now();
+  for (let tick = 0; tick < 500 && arrived < 12; tick++) {
+    for (const r of riders) {
+      if (r.done || r.queued) continue;
+      const target = r.crossed ? r.goal : r.entry;
+      r.x += Math.max(-.25, Math.min(.25, target - r.x));
+      const n = s.follow(key, r.id, [r.x, .125, 2]);
+      check(n > 0 && s.path(n)[0] === r.x && s.path(n)[3*n-3] === target, "ground leg");
+      if (r.x !== target) continue;
+      if (r.crossed) { r.done = true; arrived++; }
+      else { r.queued = true; waiting.push(r); }
+    }
+    peak = Math.max(peak, waiting.length);
+    if (!cabin && waiting.length) cabin = { r: waiting.shift(), end: tick + 15 };
+    if (cabin && tick === cabin.end) {
+      const { r } = cabin;
+      check(!s.acknowledge(key, r.id, 41) && s.acknowledge(key, r.id) === 1 && !s.acknowledge(key, r.id), "exactly once");
+      check(s.passage(key, r.id).link === 0 && s.follow(key, r.id) === 2 && s.path(1)[0] === r.exit, "arrival");
+      Object.assign(r, { x: r.exit, crossed: true, queued: false });
+      cabin = null;
+    }
+  }
+  check(arrived === 12 && peak >= 6, "crossing queue");
+  const ms = performance.now() - start;
+  for (const r of riders) check(s.forget(key, r.id) && !s.forget(key, r.id), "forget once");
+  return { arrived, peak, ms };
+}
+
+// The same flat 8 by 8 tile grid and obstacle sequence as nav_demo.updates.
+function localized(s) {
+  const floor = boxes => recipe([0,0,0, 0,0,64, 64,0,64, 64,0,0], [0,1,2, 0,2,3], { boxes });
+  const box = x => x ? [[x,-1,27, x+2,1,29]] : [];
+  let key = s.restore(floor([])), localMs = 0, fullMs = 0;
+  check(key && s.rasterized(key) === 64, "initial grid");
   for (let step = 0; step < 12; ++step) {
-    const phase = step%4;
-    const encoded = fixture([27,27,31,0][phase]);
-    const old = key;
-    const plan=(z,costs=0)=>{
-      new Float32Array(api.memory.buffer,input,6).set([2,0,z,62,0,z]);
-      const id=api.bs_web_nav_plan_query(old,65535,0,.25,input,6,input,costs);
-      check(id>0,"old plan");
+    const phase = step%4, boxes = box([27,27,31,0][phase]), old = key;
+    const plan = (z, weights = []) => {
+      const id = s.plan(old, [2,0,z, 62,0,z], { weights });
+      check(id > 0, "old plan");
       return id;
     };
-    const clean=plan(4), dirty=plan(28), weighted=plan(4,1), cancelled=plan(4);
-    check(api.bs_web_nav_forget_query(old,cancelled),"cancelled");
-    const follow=(k,id)=>api.bs_web_nav_follow_query(k,id,input,0,out,96);
-    if(phase===2){
-      let refused=false;
-      try { cache.bake(encoded,1).destroy(); }
-      catch(error){ refused=error.message==="Tile rasterization budget exceeded"; }
-      check(refused && follow(old,clean)===2 && cache.stats().rasterized===0 && search(old,[2,0,28,62,0,28])>2,"budget rollback");
+    const clean = plan(4), dirty = plan(28), weighted = plan(4, [1]), cancelled = plan(4);
+    check(s.forget(old, cancelled), "cancelled");
+    if (phase === 2) {
+      check(!s.obstacles(old, boxes, 1, true) && s.follow(old, clean) === 2 && s.rasterized(old) === 0 &&
+        s.query(old, [2,0,28, 62,0,28]) > 2, "budget rollback");
     }
     let t = performance.now();
-    key = host.replaceSelective(old, cache.bake(encoded,phase===1?0:2),cache);
-    localMs += performance.now()-t;
-    check(cache.stats().rasterized === [1,0,2,2][phase], "dirty tiles");
-    check(search(old, [2,0,28]) === -4, "stale patch");
+    key = s.obstacles(old, boxes, phase === 1 ? 0 : 2, true);
+    localMs += performance.now() - t;
+    check(key && s.rasterized(key) === [1,0,2,2][phase], "changed tiles");
+    check(s.query(old, [2,0,28]) === -4, "stale patch");
     t = performance.now();
-    const reference = host.adopt(bakeRecipe(encoded));
-    fullMs += performance.now()-t;
-    const carry=id=>api.bs_web_nav_carry_query(key,old,id);
-    check(api.bs_web_nav_carry_query(reference,old,clean)===-4,"unrelated generation");
-    check(!carry(dirty) && !carry(weighted) && !carry(cancelled),"unsafe carry");
-    const saved=carry(clean);
-    check(saved>0 && !carry(clean) && follow(old,clean)===-4 && follow(key,clean)===-4,"one-shot transfer");
-    check(follow(key,saved)===2,"direct");
-    const kept=new Float32Array(api.memory.buffer,out,6).slice();
-    check(search(reference,[2,0,4,62,0,4])===2 &&
-      kept.every((v,i)=>new Float32Array(api.memory.buffer,out,6)[i]===v),"fresh direct oracle");
-    for (let z = 4; z < 64; z+=8) {
-      const endpoints = [2,0,z, 62,0,z];
-      const n = search(key, endpoints);
+    const oracle = s.restore(floor(boxes));
+    fullMs += performance.now() - t;
+    check(!s.carry(oracle, old, clean), "unrelated generation");
+    check(![dirty, weighted, cancelled].some(id => s.carry(key, old, id)), "unsafe carry");
+    const kept = s.carry(key, old, clean);
+    check(kept > 0 && !s.carry(key, old, clean) && s.follow(old, clean) === -4, "one-shot transfer");
+    check(s.follow(key, kept) === 2, "direct");
+    const straight = s.path(2);
+    check(s.query(oracle, [2,0,4, 62,0,4]) === 2 && s.path(2).every((v, i) => v === straight[i]), "same direct path");
+    for (let z = 4; z < 64; z += 8) {
+      const ends = [2,0,z, 62,0,z], n = s.query(key, ends);
       check(n >= 2 && (n > 2) === (z === 28 && phase !== 3), "detour");
-      const path = new Float32Array(api.memory.buffer, out, 3*n).slice();
-      check(search(reference, endpoints) === n, "fresh path count");
-      const fresh = new Float32Array(api.memory.buffer, out, 3*n);
-      check(path.every((v,i) => fresh[i] === v), "fresh path coordinates");
+      const path = s.path(n);
+      check(s.query(oracle, ends) === n && s.path(n).every((v, i) => v === path[i]), "same path as a full bake");
     }
-    check(api.bs_web_nav_close(reference), "reference close");
+    check(s.close(oracle), "oracle close");
   }
-  const { bytes } = cache.stats();
-  const hole=fixture(27);
-  new Float32Array(hole.buffer,120,6).set([0,-1,0,8,1,8]);
-  new Float32Array(api.memory.buffer,input,6).set([2,0,52,62,0,52]);
-  const distant=api.bs_web_nav_plan_query(key,65535,0,.25,input,6,input,0);
-  const shifted=host.replaceSelective(key,cache.bake(hole,4),cache);
-  check(distant>0 && !api.bs_web_nav_carry_query(shifted,key,distant) &&
-    search(shifted,[2,0,52,62,0,52])===2,"renumbered tile rejected");
-  key=shifted;
-  cache.clear();
-  check(!cache.stats().bytes && search(key, [2,0,28,62,0,28]) === 2, "independent lifetime");
-  check(api.bs_web_nav_close(key), "last close");
-  return { localMs: localMs/12, fullMs: fullMs/12, bytes, routes: 96 };
+  const distant = s.plan(key, [2,0,52, 62,0,52]);
+  const shifted = s.obstacles(key, [[0,-1,0, 8,1,8]], 4, true);
+  check(distant > 0 && shifted && !s.carry(shifted, key, distant) &&
+    s.query(shifted, [2,0,52, 62,0,52]) === 2, "renumbered tile rejected");
+  check(s.close(shifted), "last close");
+  return { localMs: localMs/12, fullMs: fullMs/12, routes: 96 };
 }
 
-function layers(host, api, input, out, cache, bytes) {
-  const meta = api.blood_alloc(384, 16), costs = api.blood_alloc(8, 16);
-  let key = host.adopt(cache.bake(bytes));
-  try {
-    const src = new Float32Array(api.memory.buffer, input, 6);
-    const dst = new Float32Array(api.memory.buffer, out, 96);
-    const data = new Uint32Array(api.memory.buffer, meta, 96);
-    const detail = (mode, weight = 1, exclude = 0, capacity = 96) => {
-      new Float32Array(api.memory.buffer, costs, 2).set([1, weight]);
-      return api.bs_web_nav_detail_query(key, 65535, exclude, .5, input, 6, out, 96,
-        meta, capacity, mode, costs, weight === 1 ? 0 : 2);
-    };
-    const simple = () => api.bs_web_nav_query(key, 65535, 0, .5, input, 6, out, 96);
-    src.set([2,0,4, 14,0,4]);
-    check(detail(0, .1) === -1 && detail(3) === -1, "invalid cost or mode");
-    check(detail(0) === 2 && data[0] === 1 && data[3] === 2, "turns");
-    check(detail(1) === 4 && data[4] === 1 && data[7] === 0, "mud boundaries");
-    check(detail(2) > 4, "all crossings");
-    data[0] = 99;
-    check(detail(2,1,0,3) === -2 && data[0] === 99, "short metadata");
-    check(detail(1,20) >= 3 && dst[5] >= 8, "weighted detour");
-    const plan=()=>api.bs_web_nav_plan_query(key,65535,0,.5,input,6,costs,2);
-    const weighted=plan();
-    const follow=(id,n=3,cap=96)=>api.bs_web_nav_follow_query(key,id,input,n,out,cap);
-    check(weighted>0 && follow(weighted,0)>2 && dst[5]>=8,"retain weighted path");
-    check(simple() === 2, "legacy clears costs");
-    check(follow(weighted,0)>2 && dst[5]>=8,"independent funnel");
-    check(api.bs_web_nav_forget_query(key,weighted) && follow(weighted)===-4,"retired route");
-    new Float32Array(api.memory.buffer,costs,2).set([1,1]);
-    const id=plan();
-    const pool=Array.from({length:255},()=>api.bs_web_nav_journey_query(key,65535,0,.5,input,6,costs,2));
-    check(pool.every(slot=>slot>0) && new Set(pool).size===255,"shared journey budget");
-    check(plan()===-5 && api.bs_web_nav_recover_query(key,id,key,65535,0,.5,input,6,costs,2)===-5,
-          "saturation preserves current route");
-    const retarget=(slot,mask=65535)=>api.bs_web_nav_retarget_query(key,slot,mask,0,.5,input,6,costs,2);
-    const bursts=[];
-    for(const width of [1,8,200]){
-      let worst=0,start;
-      const begin=performance.now();
-      for(let i=0;i<200;i++){
-        if(i%width===0)start=performance.now();
-        const upper=i%2===1,z=2+(i%17)/4;
-        src.set([2,upper?5.5:0,z,14,upper?8.5:0,z]);
-        new Float32Array(api.memory.buffer,costs,2).set([1,i%4===0?20:1]);
-        check(retarget(pool[i])===pool[i],"retarget in place");
-        const n=follow(pool[i],0);
-        check(n>=2 && dst[2]===z && dst[3*n-3]===14,"updated endpoints");
-        check(upper?dst[3*n-2]>8:i%4===0?n>2&&dst[5]>=8:n===2,"updated path");
-        if((i+1)%width===0)worst=Math.max(worst,performance.now()-start);
-      }
-      bursts.push({width,worstMs:worst,totalMs:performance.now()-begin});
+// Recipes that the native build saved.
+function portable(s, [open, closed]) {
+  const wrong = open.slice();
+  wrong[144] = 99;
+  const detached = open.slice();
+  new DataView(detached.buffer).setFloat32(192, 16, true);
+  for (const bad of [wrong, detached, closed.subarray(1), open.subarray(0, 96)]) check(!s.restore(bad), "bad recipe");
+  const source = s.restore(open), ends = [2,0,2, 22,0,2];
+  check(s.rasterized(source) === 3 && s.marked(source, ends) === 4, "native recipe");
+  check(s.snapshot(source).every((v, i) => v === open[i]), "same bytes as native");
+  const pending = s.plan(source, ends, { jumps: true });
+  check(pending > 0 && s.plan(source, ends) === 0, "opt-in links");
+  check(s.retarget(source, pending, ends, { radius: 0.25 }) === -6, "a pending jump cannot be skipped");
+  const local = s.plan(source, [20,0,2, 22,0,2]);
+  const split = s.obstacles(source, [[7,-1,-1, 9,1,5]], 2, true);
+  check(split && s.rasterized(split) === 2, "two seam tiles");
+  check(s.snapshot(split).every((v, i) => v === closed[i]), "same blocked recipe as native");
+  check(!s.carry(split, source, pending) && s.carry(split, source, local) > 0, "only the clear island carries");
+  check(s.acknowledge(source, pending) === -4, "stale acknowledgement");
+  check(s.plan(split, ends, { jumps: true }) === 0 && s.marked(split, ends) === 0, "blocked");
+  const reopened = s.obstacles(split, [], 2);
+  check(s.plan(reopened, [10,0,2, 22,0,2], { jumps: true }) > 0 && s.marked(reopened, ends) === 4, "replan");
+  check(s.close(reopened), "portable close");
+}
+
+function layers(s, data) {
+  let key = s.restore(data);
+  const lower = [2,0,4, 14,0,4], upper = [2,5.5,4, 14,8.5,4];
+  const simple = (ends, options) => s.query(key, ends, { radius: 0.5, ...options });
+  check(s.detail(key, lower, { weights: [1, .1] }).count === -1 && s.detail(key, lower, { mode: 3 }).count === -1, "bad cost or mode");
+  let d = s.detail(key, lower);
+  check(d.count === 2 && d.corners[0].kind === 1 && d.corners[1].kind === 2, "turns");
+  d = s.detail(key, lower, { mode: 1 });
+  check(d.count === 4 && d.corners[1].area === 1 && d.corners[2].area === 0, "mud boundaries");
+  check(s.detail(key, lower, { mode: 2 }).count > 4, "all crossings");
+  s.words(s.extra, 1)[0] = 99;
+  check(s.detail(key, lower, { room: 1 }).count === -2 && s.words(s.extra, 1)[0] === 99, "short corners");
+  d = s.detail(key, lower, { mode: 1, weights: [1, 20] });
+  check(d.count >= 3 && d.corners[1].point[2] >= 8, "weighted detour");
+  check(s.detail(key, lower, { exclude: 2 }).corners[1].point[2] >= 8, "flag exclusion");
+  d = s.detail(key, upper, { mode: 2 });
+  check(d.count >= 2 && d.corners[0].area === 2 && d.corners[0].point[1] > 5 && d.corners[1].point[1] > 6, "ramp");
+  d = s.detail(key, [2,0,4, 14,8.5,4]);
+  check(d.count < -10000 && d.corners.at(-1).point[1] < 1 && simple([2,0,4, 14,8.5,4]) === 0, "clamped partial");
+
+  const plan = weights => s.plan(key, lower, { radius: 0.5, weights });
+  const weighted = plan([1, 20]);
+  check(weighted > 0 && s.follow(key, weighted) > 2 && s.path(2)[5] >= 8, "keep the weighted path");
+  check(simple(lower) === 2 && s.follow(key, weighted) > 2, "costs do not leak");
+  check(s.forget(key, weighted) && s.follow(key, weighted) === -4, "retired route");
+  const first = plan([1, 1]);
+  const pool = Array.from({ length: 255 }, () => s.plan(key, lower, { radius: 0.5, weights: [1, 1], jumps: true }));
+  check(pool.every(id => id > 0) && new Set(pool).size === 255 && plan([1, 1]) === -5, "shared budget");
+  const bursts = [];
+  for (const width of [1, 8, 200]) {
+    let worst = 0, start;
+    const begin = performance.now();
+    for (let i = 0; i < 200; i++) {
+      if (i%width === 0) start = performance.now();
+      const up = i%2 === 1, z = 2 + (i%17)/4;
+      const ends = [2,up ? 5.5 : 0,z, 14,up ? 8.5 : 0,z];
+      check(s.retarget(key, pool[i], ends, { weights: [1, i%4 === 0 ? 20 : 1] }) === pool[i], "retarget in place");
+      const n = s.follow(key, pool[i]), path = s.path(n);
+      check(n >= 2 && path[2] === z && path[3*n-3] === 14, "updated ends");
+      check(up ? path[3*n-2] > 8 : i%4 === 0 ? n > 2 && path[5] >= 8 : n === 2, "updated path");
+      if ((i+1)%width === 0) worst = Math.max(worst, performance.now() - start);
     }
-    src.set([2,0,4,14,0,4]);
-    check(plan()===-5 && retarget(pool[0],0)===0,"reject excluded surface at capacity");
-    new Float32Array(api.memory.buffer,costs,2).set([1,0]);
-    check(retarget(pool[0])===-1 && follow(pool[0],0)>2 && dst[2]===2 && dst[5]>=8,"rollback");
-    new Float32Array(api.memory.buffer,costs,2).set([1,1]);
-    check(follow(pool[200],0)===2 && dst[2]===4,"unrelated path");
-    const forget=slot=>api.bs_web_nav_forget_query(key,slot);
-    check(forget(pool[0]) && retarget(pool[0])===-4,"release a slot");
-    const fresh=plan();
-    check(fresh>0 && !forget(pool[0]) && forget(fresh) && pool.slice(1).every(forget),"reuse without alias");
-    src[0]=9;
-    check(follow(id,3,3)===-2 && follow(id,0)===2 && dst[0]===2,"short output rollback");
-    check(follow(id)===2 && dst[0]===9,"move through tile");
-    const bench=fn=>{
-      const start=performance.now();
-      for(let i=0;i<1000;i++){
-        src[0]=i%2?8.25:7.75;
-        check(fn()===2 && dst[0]===src[0] && dst[3]===14,"seam crossing");
-      }
-      return performance.now()-start;
-    };
-    const timing={bursts,retainedUs:bench(()=>follow(id)),replannedUs:bench(simple)};
-    src[0]=2;
-    check(detail(0,1,2) >= 3 && dst[5] >= 8, "flag exclusion");
-    src.set([2,5.5,4, 14,8.5,4]);
-    check(detail(2) >= 2 && data[1] === 2 && dst[1] > 5 && dst[4] > 6, "ramp");
-    src.set([7.9,7,4, 8.4,0,4]);
-    const slide = mask => api.bs_web_nav_slide_query(key,mask,0,.5,input,6,out,3);
-    check(slide(4) === 1 && Math.abs(dst[0]-8.4)<.01 && dst[1]>7, "stay on rising ramp");
-    src.set([5.5,0,4, 6.5,0,4]);
-    check(slide(1) === 1 && dst[0]<=6.25, "excluded strip");
-    check(slide(3) === 1 && dst[0]===6.5, "passable strip");
-    src.set([2,0,4, 14,8.5,4]);
-    const n = -10000-detail(0);
-    check(n > 0 && dst[3*n-2] < 1 && simple() === 0, "clamped partial");
-    function closeAreas(...ids) {
-      data.set(ids);
-      return api.bs_web_nav_areas_query(key,meta,ids.length)>>>0;
-    }
-    src.set([2,0,4,14,0,4]);
-    check(!closeAreas(1,1) && !closeAreas(63) && !closeAreas(62) && simple()===2,"invalid closure");
-    const old=key;
-    key=closeAreas(1);
-    check(key && !api.bs_web_nav_close(old) && follow(id)===-4,"closed routes");
-    check(!host.snapshot(key) && simple()>=3 && dst[5]>=8,"closed strip");
-    const refused=cache.bake(bytes);
-    check(!host.replace(key,refused) && !host.replaceSelective(key,refused,cache),"overlay still active");
-    refused.destroy();
-    check(!closeAreas(63) && simple()>=3,"rejected update preserves closure");
-    src.set([2,5.5,4,14,8.5,4]);
-    check(simple()>=2,"upper unchanged");
-    key=closeAreas(2);
-    check(key && simple()===0,"upper closed");
-    src.set([2,0,4,14,0,4]);
-    check(simple()===2,"lower restored");
-    key=closeAreas(1,2);
-    check(key && simple()>=3,"combined closure lower");
-    src.set([2,5.5,4,14,8.5,4]);
-    check(simple()===0,"combined closure upper");
-    src.set([2,0,4,14,0,4]);
-    const started=performance.now();
-    for(let i=0;i<1000;i++) {
-      key=closeAreas(i%2?1:2);
-      check(key,"closure generation");
-    }
-    timing.areaUs=performance.now()-started;
-    key=closeAreas();
-    check(key && simple()===2 && host.snapshot(key),"restore flags");
-    src.set([2,5.5,4,14,8.5,4]);
-    check(api.bs_web_nav_query(key,4,0,.5,input,6,out,96)>=2,"original flags");
-    src.set([2,0,4,14,0,4]);
-    const reopened=plan();
-    check(reopened>0 && follow(reopened)===2,"fresh corridor");
-    const changed = bytes.slice();
-    changed[changed.length-4] = 63;
-    let rejected = false;
-    try { cache.bake(changed).destroy(); } catch { rejected = true; }
-    check(rejected, "reserved area");
-    changed.set(bytes);
-    for (const offset of [6, 2]) changed[changed.length-offset] = 8;
-    cache.bake(changed).destroy();
-    check(cache.stats().rasterized === cache.stats().tiles, "retag invalidates tiles");
-    const replacement=host.replaceSelective(key,cache.bake(bytes),cache);
-    check(!api.bs_web_nav_carry_query(replacement,key,reopened),"retagged route");
-    check(follow(reopened)===-4 && api.bs_web_nav_close(replacement),"generation invalidation");
-    return timing;
-  } finally {
-    api.bs_web_nav_close(key);
-    api.blood_free(meta, 384);
-    api.blood_free(costs, 8);
+    bursts.push({ width, worstMs: worst, totalMs: performance.now() - begin });
   }
+  check(s.retarget(key, pool[0], lower, { mask: 0 }) === 0 && s.retarget(key, pool[0], lower, { weights: [1, 0] }) === -1 &&
+    s.follow(key, pool[0]) > 2 && s.path(2)[5] >= 8, "a refused change keeps the path");
+  check(s.follow(key, pool[200]) === 2 && s.path(1)[2] === 4, "unrelated path");
+  check(s.forget(key, pool[0]) && s.retarget(key, pool[0], lower) === -4, "release a slot");
+  const fresh = plan([1, 1]);
+  check(fresh > 0 && !s.forget(key, pool[0]) && s.forget(key, fresh) &&
+    pool.slice(1).every(id => s.forget(key, id)), "reuse without alias");
+  check(s.follow(key, first, [9,0,4], 1) === -2 && s.follow(key, first) === 2 && s.path(1)[0] === 2, "short output keeps the start");
+  const bench = step => {
+    const start = performance.now();
+    for (let i = 0; i < 1000; i++) {
+      const x = i%2 ? 8.25 : 7.75;
+      check(step(x) === 2 && s.path(2)[0] === x && s.path(2)[3] === 14, "seam crossing");
+    }
+    return performance.now() - start;
+  };
+  const retainedUs = bench(x => s.follow(key, first, [x,0,4]));
+  const replannedUs = bench(x => simple([x,0,4, 14,0,4]));
+  const near = (a, b) => Math.abs(a - b) < .01;
+  check(s.slide(key, [7.9,7,4, 8.4,0,4], 4) === 1 && near(s.path(1)[0], 8.4) && s.path(1)[1] > 7, "stay on the ramp");
+  check(s.slide(key, [5.5,0,4, 6.5,0,4], 1) === 1 && s.path(1)[0] <= 6.25, "excluded strip");
+  check(s.slide(key, [5.5,0,4, 6.5,0,4], 3) === 1 && s.path(1)[0] === 6.5, "passable strip");
+
+  // Close ground areas and open them again.
+  for (const bad of [[1,1], [63], [62]]) check(!s.areas(key, bad) && simple(lower) === 2, "invalid closure");
+  const old = key;
+  key = s.areas(key, [1]);
+  check(key && !s.close(old) && s.follow(old, first) === -4, "closed routes");
+  check(!s.snapshot(key) && !s.obstacles(key, []) && simple(lower) >= 3 && s.path(2)[5] >= 8, "closed strip");
+  check(simple(upper) >= 2, "upper unchanged");
+  key = s.areas(key, [2]);
+  check(simple(upper) === 0 && simple(lower) === 2, "upper closed");
+  key = s.areas(key, [1,2]);
+  check(simple(upper) === 0 && simple(lower) >= 3, "both closed");
+  const started = performance.now();
+  for (let i = 0; i < 1000; i++) {
+    key = s.areas(key, [i%2 ? 1 : 2]);
+    check(key, "closure generation");
+  }
+  const areaUs = performance.now() - started;
+  key = s.areas(key, []);
+  check(key && simple(lower) === 2 && s.snapshot(key), "open again");
+  check(simple(upper, { mask: 4 }) >= 2, "original flags");
+
+  // Raise the ramp, then refuse a recipe that has another shape.
+  const raised = data.slice(), view = new DataView(raised.buffer);
+  for (const i of [10, 11]) view.setFloat32(48 + 12*i + 4, 5.25, true);
+  const kept = plan([]);
+  const high = s.heights(key, raised, 64, true);
+  check(high && s.query(high, [2,5.5,4], { radius: 0.5 }) === 1, "new heights");
+  check(s.follow(key, kept) === -4 && !s.heights(high, data.subarray(0, 100)), "retired and refused");
+  const reserved = data.slice();
+  reserved[reserved.length-4] = 63;
+  check(!s.restore(reserved), "reserved area");
+  check(s.close(high), "close layers");
+  return { bursts, retainedUs, replannedUs, areaUs };
 }
 
-async function verifyLines(host,api,recipes,reference){
-  const { bakeRecipe } = await import("./recipe.mjs");
-  const ptr = api.blood_alloc(32768,16);
-  const f = new Float32Array(api.memory.buffer,ptr,8192);
-  const u = new Uint32Array(api.memory.buffer,ptr,8192);
-  let index=0;
-  try {
-    for(const recipe of recipes){
-      const id=host.adopt(bakeRecipe(Uint8Array.from(recipe)));
-      for(const mask of [65535,1,4]){
-        const expected=reference[index++];
-        const count=api.bs_web_nav_lines(id,mask,0,ptr,1024);
-        check(count===expected.length,"line count "+count+" vs "+expected.length);
-        for(let i=0;i<count;i++){
-          const line=[...f.slice(8*i,8*i+6),u[8*i+6],u[8*i+7]];
-          const match=expected.findIndex(other=>line.every((v,k)=>Math.abs(v-other[k])<1e-4));
-          check(match>=0,"unmatched debug line "+line);
-          expected.splice(match,1);
-        }
-        if(count){
-          u[0]=99;
-          check(api.bs_web_nav_lines(id,mask,0,ptr,count-1)===-2 && u[0]===99,"atomic bounds");
-        }
+function lines(s, samples, reference) {
+  const at = s.alloc(32768);
+  let index = 0;
+  for (const data of samples) {
+    const key = s.restore(data);
+    for (const mask of [ALL, 1, 4]) {
+      const expected = reference[index++];
+      const count = s.api.bs_web_nav_lines(key, mask, 0, at, 1024);
+      check(count === expected.length, `line count ${count} and ${expected.length}`);
+      for (let i = 0; i < count; i++) {
+        const line = [...s.floats(at + 32*i, 6), ...s.words(at + 32*i + 24, 2)];
+        check(line.every((v, k) => v === expected[i][k]), "line differs from native " + line);
       }
-      check(api.bs_web_nav_close(id) && api.bs_web_nav_lines(id,1,0,ptr,1024)===-4,"stale lines");
+      if (count) {
+        s.words(at, 1)[0] = 99;
+        check(s.api.bs_web_nav_lines(key, mask, 0, at, count-1) === -2 && s.words(at, 1)[0] === 99, "short lines");
+      }
     }
-  } finally { api.blood_free(ptr,32768); }
+    check(s.close(key) && s.api.bs_web_nav_lines(key, 1, 0, at, 1024) === -4, "stale lines");
+  }
+  s.api.blood_free(at, 32768);
 }
 
-function crossings(api,input,out,key) {
-  const endpoints=new Float32Array(api.memory.buffer,input,6);
-  const path=new Float32Array(api.memory.buffer,out,96);
-  const info=api.blood_alloc(32,16);
-  const data=new Uint32Array(api.memory.buffer,info,8);
-  const xyz=new Float32Array(api.memory.buffer,info,6);
-  const inspect=id=>api.bs_web_nav_passage_query(key,id,info,1);
-  const ack=(id,link=42)=>api.bs_web_nav_ack_query(key,id,link,.05);
-  const follow=(id,n=0)=>api.bs_web_nav_follow_query(key,id,input,n,out,96);
-  const riders=[];
-  try {
-    for(let i=0;i<12;i++){
-      const reverse=i%2===1;
-      const start=reverse?22:2;
-      const goal=reverse?2:22;
-      endpoints.set([start,0,2,goal,0,2]);
-      const id=api.bs_web_nav_journey_query(key,65535,0,.25,input,6,input,0);
-      check(id>0 && inspect(id)===1 && data[6]===42 && data[7]>0,"passage");
-      check(xyz[0]===(reverse?19:13) && xyz[3]===(reverse?13:19),"oriented endpoints");
-      check(!ack(id) && follow(id)===2 && path[3]===xyz[0],"premature boarding");
-      check(!api.bs_web_nav_recover_query(key,id,key,1,0,.25,input,6,input,0) && inspect(id)===1,"preserve on failure");
-      riders.push({id,x:start,goal,entry:xyz[0],exit:xyz[3],done:false});
-    }
-    // Application-owned single cabin. Queueing and a 15-tick journey are
-    // sample policy. Waiting actors remain on their departure polygon.
-    const waiting=[];
-    let cabin=null, arrived=0, peak=0;
-    const start=performance.now();
-    for(let tick=0;tick<500 && arrived<12;tick++){
-      for(const r of riders){
-        if(r.done || r.queued)continue;
-        const target=r.crossed?r.goal:r.entry;
-        r.x+=Math.max(-.25,Math.min(.25,target-r.x));
-        endpoints.set([r.x,.125,2]);
-        const n=follow(r.id,3);
-        check(n>0 && path[0]===r.x && path[3*n-3]===target,"ground leg");
-        if(r.x===target){
-          if(r.crossed){r.done=true;arrived++}
-          else{r.queued=true;waiting.push(r)}
-        }
-      }
-      peak=Math.max(peak,waiting.length);
-      if(!cabin && waiting.length)cabin={r:waiting.shift(),end:tick+15};
-      if(cabin && tick===cabin.end){
-        const {r}=cabin;
-        check(!ack(r.id,41) && ack(r.id)===1 && !ack(r.id),"exactly once");
-        check(inspect(r.id)===1 && data[6]===0 && follow(r.id)===2 && path[0]===r.exit,"arrival");
-        r.x=r.exit;r.crossed=true;r.queued=false;cabin=null;
+// The height of both floors must be the same as in the native build.
+function slopes(s, samples, profiles) {
+  for (const index of [0, 1]) {
+    const key = s.restore(samples[index+3]);
+    check(key && s.rasterized(key) > 0, "slope bake");
+    for (let i = 0; i < 49; i++) {
+      const x = 2 + i/4;
+      for (const level of [0, 1]) {
+        const n = s.query(key, [x,level ? 5 + x/4 : 0,4], { mask: level ? 4 : 3, radius: 0.5 });
+        const expected = profiles[index][2*i+level];
+        check(expected === -1 ? n === 0 : n === 1 && s.path(1)[1] === expected, "slope profile " + [index, i, level]);
       }
     }
-    check(arrived===12 && peak>=6,"crossing queue");
-    return {arrived,peak,ms:performance.now()-start};
-  } finally {
-    for(const r of riders)api.bs_web_nav_forget_query(key,r.id);
-    api.blood_free(info,32);
+    s.close(key);
   }
 }
 
-async function verifySlopes(host,api,recipes,profiles){
-  const {recipeCache}=await import("./recipe.mjs");
-  const cache=recipeCache();
-  const ptr=api.blood_alloc(32,16);
-  const xyz=new Float32Array(api.memory.buffer,ptr,6);
-  try {
-    for(const index of [0,1,0]){
-      const key=host.adopt(cache.bake(Uint8Array.from(recipes[index+3])));
-      try {
-        check(cache.stats().rasterized===cache.stats().tiles,"slope must invalidate rasterization");
-        for(let i=0;i<49;i++){
-          const x=2+i/4;
-          for(const level of [0,1]){
-            xyz.set([x,level?5+x/4:0,4]);
-            const n=api.bs_web_nav_query(key,level?4:3,0,.5,ptr,3,ptr+12,3);
-            const expected=profiles[index][2*i+level];
-            check(expected===-1?n===0:n===1&&Math.abs(xyz[4]-expected)<1e-4,
-                  "slope profile "+[index,i,level,n,xyz[4],expected]);
-          }
-        }
-      } finally { api.bs_web_nav_close(key); }
-    }
-  } finally { cache.clear(); api.blood_free(ptr,32); }
-}
+function windows(s, samples, reference) {
+  const linked = s.restoreTiles(samples[0], [[0,0], [1,0], [2,0]], 3);
+  check(linked && !s.stream(linked, [[0,0], [1,0]], 1) && s.marked(linked, [2,0,2, 22,0,2]) === 4, "link rollback");
+  check(s.close(linked), "release link window");
 
-async function windows(host,api,input,out,recipes,reference) {
-  const {recipeCache,bakeRecipe}=await import("./recipe.mjs");
-  const bytes=Uint8Array.from(recipes[2]);
-  bytes[32]=16;
-  const cache=recipeCache(), meta=api.blood_alloc(384,16);
-  const split=[[0,0],[2,0],[3,0]], row=[...split,[1,0]];
-  const src=new Float32Array(api.memory.buffer,input,6);
-  const dst=new Float32Array(api.memory.buffer,out,96);
-  const detail=k=>api.bs_web_nav_detail_query(k,65535,0,.5,input,6,out,96,meta,96,0,input,0);
-  const simple=k=>api.bs_web_nav_query(k,65535,0,.5,input,6,out,96);
-  const oracle=host.adopt(bakeRecipe(bytes));
-  let key=0;
-  function update(cells,budget) {
-    const old=key;
-    key=cache.stream(host,key,bytes,cells,budget);
-    check(key && (!old || simple(old)===-4),"retired stream key");
+  const data = samples[2].slice();
+  data[32] = 16;
+  const split = [[0,0], [2,0], [3,0]], row = [...split, [1,0]];
+  const simple = (key, ends) => s.query(key, ends, { radius: 0.5 });
+  const oracle = s.restore(data);
+  check(!s.restoreTiles(data, split, 2), "first window over budget");
+  let key = s.restoreTiles(data, [[0,0]], 1);
+  check(s.detail(key, [2,0,2, 14,0,2]).count === 0 && s.rasterized(key) === 1, "missing destination");
+  function update(cells, budget) {
+    const old = key;
+    key = s.stream(key, cells, budget);
+    check(key && s.rasterized(old) === 0 && simple(old, [2,0,2]) === -4, "retired stream mesh");
   }
-  function reject(cells,budget) {
-    const before=JSON.stringify(cache.stats());
-    let refused=false;
-    try { cache.stream(host,key,bytes,cells,budget); } catch { refused=true; }
-    check(refused && JSON.stringify(cache.stats())===before,"window rollback");
+  for (const bad of [[[0,0], [0,0]], [[4,0]]]) check(!s.stream(key, bad, 2), "bad window");
+  update(split, 2);
+  for (let floor = 0; floor < 2; floor++) {
+    const ends = [2,floor ? 5.5 : 0,2, 14,floor ? 8.5 : 0,2];
+    const part = s.detail(key, ends);
+    check(part.count < -10000 && simple(key, ends) === 0, "partial only");
+    check(!s.stream(key, row, 0), "row over budget");
+    update(row, 1);
+    check(s.rasterized(key) === 1, "one activation");
+    const full = s.detail(key, ends), fresh = s.detail(oracle, ends);
+    const seen = [...part.corners.at(-1).point, ...full.corners.at(-1).point];
+    check(seen.every((v, i) => v === reference[6*floor+i]), "same as native " + seen);
+    check(JSON.stringify(full) === JSON.stringify(fresh), "same as a full bake");
+    const id = s.plan(key, ends, { radius: 0.5 }), old = key;
+    check(!s.stream(key, split, 0) && id > 0 && s.follow(key, id) > 0, "failed edit kept the route");
+    update(split, 1);
+    check(s.follow(old, id) === -4 && !s.stream(old, row, 1) && !s.rasterized(key), "stale corridor and update");
   }
-  try {
-    const linked=recipeCache();
-    const linkBytes=Uint8Array.from(recipes[0]);
-    const withLink=linked.stream(host,0,linkBytes,[[0,0],[1,0],[2,0]],3);
-    let detached=false;
-    try { linked.stream(host,withLink,linkBytes,[[0,0],[1,0]],1); } catch { detached=true; }
-    src.set([2,0,2,22,0,2]);
-    check(detached && linked.stats().tiles===3 && simple(withLink)===4,"link rollback");
-    check(api.bs_web_nav_close(withLink),"release link window");
-    linked.clear();
-    reject(split,2);
-    update([[0,0]],1);
-    src.set([2,0,2,14,0,2]);
-    check(detail(key)===0 && cache.stats().rasterized===1,"missing destination");
-    reject([[0,0],[0,0]],2);
-    reject([[4,0]],2);
-    update(split,2);
-    const sparseBytes=cache.stats().bytes;
-    for(let floor=0;floor<2;floor++) {
-      src.set([2,floor?5.5:0,2,14,floor?8.5:0,2]);
-      const n=-10000-detail(key);
-      check(n>0 && simple(key)===0,"partial only");
-      const edge=dst.slice(3*n-3,3*n);
-      reject(row,0);
-      update(row,1);
-      check(cache.stats().rasterized===1,"one activation");
-      const count=detail(key);
-      check(count>0,"stream route");
-      const path=dst.slice(0,3*count);
-      const observed=[...edge,...path.slice(-3)];
-      check(observed.every((v,i)=>Math.abs(v-reference[6*floor+i])<.001),"native parity "+observed);
-      check(detail(oracle)===count && path.every((v,i)=>v===dst[i]),"full route parity");
-      const id=api.bs_web_nav_plan_query(key,65535,0,.5,input,6,input,0);
-      const old=key;
-      reject(split,0);
-      const follow=()=>api.bs_web_nav_follow_query(old,id,input,0,out,96);
-      check(id>0 && follow()>0,"failed edit kept route");
-      update(split,1);
-      check(follow()===-4 && !cache.stream(host,old,bytes,row,1),"stale corridor and update");
-      check(!cache.stats().rasterized && cache.stats().bytes===sparseBytes,"evicted bytes");
-    }
-    const begin=performance.now();
-    for(let i=0;i<30;i++) {
-      key=cache.stream(host,key,bytes,row,1);
-      key=cache.stream(host,key,bytes,split,1);
-      check(key,"cycle");
-    }
-    const meanUs=(performance.now()-begin)*1000/60;
-    const start=performance.now();
-    for(let i=0;i<30;i++) bakeRecipe(bytes).destroy();
-    return {meanUs, fullUs:(performance.now()-start)*1000/30, sparseBytes};
-  } finally {
-    cache.clear();
-    api.bs_web_nav_close(key);
-    api.bs_web_nav_close(oracle);
-    api.blood_free(meta,384);
+  const begin = performance.now();
+  for (let i = 0; i < 30; i++) {
+    key = s.stream(s.stream(key, row, 1), split, 1);
+    check(key, "cycle");
   }
+  const meanUs = (performance.now() - begin) * 1000/60;
+  const start = performance.now();
+  for (let i = 0; i < 30; i++) s.close(s.restore(data));
+  const fullUs = (performance.now() - start) * 1000/30;
+  check(s.close(key) && s.close(oracle), "close windows");
+  return { meanUs, fullUs };
 }

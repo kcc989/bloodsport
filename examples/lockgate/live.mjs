@@ -97,7 +97,7 @@ async function play(){
     budget=engine.alloc(2);
     new Uint32Array(engine.api.memory.buffer,budget,2).set([initial*blockFrames,0]);
     const run=WebAssembly.promising(engine.api.lockgate_run);
-    const ok=await run(engine.key,initial,engine.data,20000,engine.stats,10);
+    const ok=await run(initial,engine.data,20000,engine.stats,10);
     if(!ok && !stopped)throw Error("Simulation or stream failed");
     const deadline=performance.now()+3000;
     while(!stopped && stream.stats().pending && performance.now()<deadline)await sleep(3);
@@ -124,7 +124,6 @@ async function play(){
     last.error=String(error);
     $("report").textContent=last.error;
   }finally{
-    engine?.close();
     stream?.close();
     if(context)await context.close();
     last.closed=true;

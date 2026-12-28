@@ -65,7 +65,7 @@ tag returns zero without writes. The checker compares real browser pointer
 moves with native packets and samples the visible triangle.
 
 For navigation, follow [Pilot's prerequisites](pilot/README.md), including
-the Rust WASM target, C++17 and WASI SDK 25. This client uses no GPU.
+the Rust WASM target. This client uses no GPU.
 
 ```sh
 python3 scripts/conformance/build.py scripts/conformance/pilot "$work/pilot" --archive "$work/host.tar.gz"
@@ -80,36 +80,24 @@ Only serve the web subdirectory.
 ## Rebuild navigation recipes in Chromium
 
 Use `scripts/conformance/nav-recipes.sh` from the repository root with
-the Linux prerequisites above, Git, a C++17 compiler, wasm-ld and npm.
-The check has a six-minute timeout. It installs and audits two separate
-projects from one host kit. The first selects only `bloodsport.nav`,
-builds Detour and exports five recipes using the native Blood demo.
-The second selects only `nav_web`, builds the WASM adapter and loads
-those recipes in Chromium. Only demo inputs and the test harness come
-from the examples directory. No Rust solver or WASI SDK is needed.
+the Linux prerequisites above and wasm-ld. The check has a six-minute
+timeout. It installs and audits two separate projects from one host kit.
+The first selects only `bloodsport.nav` and exports five recipes using the
+native Blood demo. The second selects only `nav_web`, builds the browser
+module and loads those recipes in Chromium. Only demo inputs and the test
+harness come from the examples directory. No Rust solver is needed.
 
-To use the adapter in an existing app, pack with `--with-hosts` and
-install with `--package nav_web`. Audit before adding build products.
-Copy the installed `sdk/backends/nav-web` directory into your build tree
-and run the following inside the copy.
-
-```sh
-npm ci --ignore-scripts --no-audit --no-fund
-python3 prepare-generator.py
-```
-
-The preparation script checks the pinned Recast generator hash and
-writes `recipe-generator.mjs` beside `recipe.mjs`. Keep the npm license
-notices. Follow the [adapter instructions](../../backends/nav-web/README.md#rebuilding-linux-bsn1-recipes-in-the-browser)
-for the import map, baking and mesh ownership. Older format 2 archives
-with neither recipe file still support route queries. Repack if you
-need baking. The installer rejects a partial pair.
+Use `nav_web` only for a page without Blood game code. Pack with
+`--with-hosts` and install with `--package nav_web`. Follow the
+[module instructions](../../backends/nav-web/README.md) for recipes and mesh
+ownership. Older archives contain the JavaScript adapter that this module
+replaced. The current installer cannot read them.
 
 On [4db501a](https://github.com/kcc989/bloodsport/commit/4db501a568558fc3ad402bc749029a5bcbd1bf46)
 both independent builds passed, including all five recipes, 96 local route
 checks and 12 queued arrivals in Chromium 156 on Linux x86-64. The
-browser used local Playwright routes. This check is separate from the
-four-client run below.
+browser used local Playwright routes. That run used the earlier
+JavaScript adapter. This check is separate from the four-client run below.
 
 ## Verify all four installations
 
@@ -134,7 +122,7 @@ rights. Review [dependencies and notices](../../docs/REUSE.md).
 [All four clients](evidence/services.json) used the kit and sources from
 `3268b1c664262cf5291fd9cfa3260d5117937c47` on Debian 13 x86-64. With warm
 caches the run took 103.3 seconds. Chromium was 156.0.8078.79. The graphics
-tests used SwiftShader. Pilot used the WASI SDK 25 steering kernel.
+tests used SwiftShader. Pilot then used a C++ steering kernel.
 
 | Client | Measured result |
 | --- | --- |
@@ -145,5 +133,5 @@ tests used SwiftShader. Pilot used the WASI SDK 25 steering kernel.
 
 For independent source attribution, see the [upstream inventory](../../docs/REUSE.md).
 Edges and Pilot supply application policy. The original input queue, renderer,
-Detour binding, Rapier wrapper, asset reader and mixer are used through their
+navigation package, Rapier wrapper, asset reader and mixer are used through their
 installed APIs. The archive contains no proprietary application data.

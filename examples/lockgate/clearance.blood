@@ -21,7 +21,7 @@ priv fn partition(i:u64) -> bloodsport.nav.Point {
     bloodsport.nav.Point {x:9.0,z:10.0}
 }
 
-/// Drive an upright capsule along caller-supplied Detour corners. The
+/// Drive an upright capsule along caller-supplied corners. The
 /// physics world is deliberately unaware of the selected mesh profile.
 @export("lockgate_drive")
 pub fn drive(radius:f32,height:f32,path:[f32],mut stats:[f32]) -> bool needs {physics.Solver} {

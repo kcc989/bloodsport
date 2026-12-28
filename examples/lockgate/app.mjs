@@ -1,12 +1,10 @@
 import {create} from "./engine.mjs";
 import {paint} from "./paint.mjs";
 const $=id=>document.getElementById(id);
-const {api,key,alloc,data,stats,close}=await create();
+const {api,alloc,data,stats}=await create();
 const stereo=alloc(1920000);
 const start=performance.now();
-try{
-  if(!api.lockgate_run(key,0,data,20000,stats,10))throw Error("Simulation failed");
-}finally{close()}
+if(!api.lockgate_run(0,data,20000,stats,10))throw Error("Simulation failed");
 export const elapsed=performance.now()-start;
 export const report=[...new Float32Array(api.memory.buffer,stats,10)];
 export const trace=new Float32Array(api.memory.buffer,data,20000).slice();

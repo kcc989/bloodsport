@@ -1,7 +1,7 @@
 namespace courier
 
 /// Application policy: advance one corner per held tick, pause on release.
-priv fn deliver() -> u64 needs { bloodsport.nav.Detour } fails { bloodshot.RigError } {
+priv fn deliver() -> u64 fails { bloodshot.RigError } {
     let grid = bloodsport.nav.Grid { width: 3, height: 2 }
     let flags: Vec<u16> = [1, 0, 1, 1, 1, 1]
     let start = bloodsport.nav.Point { x: 0.5, z: 0.5 }
@@ -47,8 +47,6 @@ priv fn deliver() -> u64 needs { bloodsport.nav.Detour } fails { bloodshot.RigEr
 }
 
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, bloodshot.RigError } {
-    provide { bloodsport.nav.Detour } {
-        let count = deliver()?
-        std.sys.Stdio.write_out("Courier arrived after $count ticks with one pause\n")?
-    }
+    let count = deliver()?
+    std.sys.Stdio.write_out("Courier arrived after $count ticks with one pause\n")?
 }

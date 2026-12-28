@@ -19,10 +19,8 @@ static void scene_open(Scene *s, Capture c, WGPUTextureFormat format) {
   CHECK(file);
   size_t size=fread(glb,1,sizeof glb,file);
   CHECK(feof(file) && !ferror(file) && !fclose(file));
-  file=fopen("web/path.bin","rb");
-  CHECK(file);
-  s->length=fread(s->route,4,64,file);
-  CHECK(!ferror(file) && !fclose(file) && s->length==16);
+  s->length=map_path(s->route,64);
+  CHECK(s->length==16);
   float xyz[90];
   uint32_t ix[60];
   gfx_Solid colors[7];

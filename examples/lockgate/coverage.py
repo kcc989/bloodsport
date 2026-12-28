@@ -12,7 +12,7 @@ from chunks import folder, geometry, lib, span
 from transfer import setup
 
 run = lib.lockgate_terrain_spans
-run.argtypes = [c.c_uint32]+span*2+[c.c_uint32]*2+span*3
+run.argtypes = span*2+[c.c_uint32]*2+span*3
 run.restype = c.c_bool
 
 # Edit the lower deck only. Both decks share the same column generation.
@@ -87,11 +87,11 @@ def measure(page, recipes, case, repeats):
         order = (0, 1, 2) if trial == 0 else ((1, 2) if trial%2 else (2, 1))
         for mode in order:
             trace, stats = (c.c_float*1802)(), (c.c_float*213)()
-            assert run(0, base, len(base), change, len(change), mode, shared, args, 400,
+            assert run(base, len(base), change, len(change), mode, shared, args, 400,
                        trace, len(trace), stats, len(stats)), (name, mode)
             if mode == 2:
                 kept = int(trace[-2])
-            web, browser_stats, publish = page.evaluate("a=>window.measure(a)", [edit, mode, shared, flat])
+            web, browser_stats = page.evaluate("a=>window.measure(a)", [edit, mode, shared, flat])
             assert all(abs(a-b)<.0001 for a,b in zip(trace, web, strict=True)), name
             assert list(stats[6:]) == browser_stats[6:], name
             for host, body, row in (("native", list(trace), list(stats)), ("Chromium", web, browser_stats)):
@@ -100,7 +100,7 @@ def measure(page, recipes, case, repeats):
                 if not mode:
                     oracle[host] = state
                 assert state == oracle[host], (name, host)
-                pair[host][mode] = (sum(row[:5]), row[2], row[3], row[5], publish)
+                pair[host][mode] = (sum(row[:5]), row[2], row[3], row[5])
         if trial:
             for host in samples:
                 samples[host].append(pair[host])
@@ -115,8 +115,7 @@ def measure(page, recipes, case, repeats):
         print(host, "replan/selective us", *(median(p[m][0] for p in pairs) for m in (1, 2)),
               "paired delta", median(delta), "range", min(delta), max(delta),
               "wins", sum(d<0 for d in delta), "/", repeats,
-              "claims, remaining plans, physics us", *(median(p[2][i] for p in pairs) for i in (1, 2, 3)),
-              "publication us", median(p[2][4] for p in pairs) if host == "Chromium" else "-", flush=True)
+              "claims, remaining plans, physics us", *(median(p[2][i] for p in pairs) for i in (1, 2, 3)), flush=True)
 
 
 def main():
@@ -137,7 +136,6 @@ def main():
             for case in cases():
                 measure(page, recipes, case, count)
         finally:
-            page.evaluate("()=>window.finish()")
             browser.close()
             server.shutdown()
 

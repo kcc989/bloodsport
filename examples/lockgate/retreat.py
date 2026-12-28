@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright
 
 folder = Path(__file__).resolve().parents[2] / "target/lockgate"
 run = c.CDLL(str(folder / "run.so")).lockgate_retreat
-run.argtypes = [c.c_uint32]*5 + [c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
+run.argtypes = [c.c_uint32]*4 + [c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
 run.restype = c.c_bool
 
 
@@ -23,7 +23,7 @@ def native(args):
     reference = None
     for _ in range(5):
         start = perf_counter()
-        assert run(0, *config, choices, len(choices), stats, 14)
+        assert run(*config, choices, len(choices), stats, 14)
         times.append((perf_counter()-start)*1000)
         if reference is None:
             reference = list(stats)
@@ -56,15 +56,14 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
     page.evaluate("""async () => {
       const {create}=await import("./engine.mjs");
       const engine=await create();
-      const {api,key,alloc}=engine, out=alloc(14), ptr=alloc(8);
-      window.release=engine.close;
+      const {api,alloc}=engine, out=alloc(14), ptr=alloc(8);
       window.cross=([coverage,budget,walls,force,offsets])=>{
         const times=[];
         let reference;
         new Float32Array(api.memory.buffer,ptr,8).set(offsets);
         for(let i=0;i<5;i++){
           const start=performance.now();
-          if(!api.lockgate_retreat(key,coverage,budget,walls,force,ptr,offsets.length,out,14))
+          if(!api.lockgate_retreat(coverage,budget,walls,force,ptr,offsets.length,out,14))
             throw Error("retreat");
           times.push(performance.now()-start);
           const stats=new Float32Array(api.memory.buffer,out,14);
@@ -95,6 +94,5 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
             verify(args, result, expected)
         assert all(abs(a-b)<.001 for a,b in zip(ref, web, strict=True)), (ref, web)
         print(args, [round(x,5) for x in ref], "ms", round(ms,3), round(web_ms,3), flush=True)
-    page.evaluate("()=>release()")
     browser.close()
     server.shutdown()

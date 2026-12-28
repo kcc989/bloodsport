@@ -1,0 +1,84 @@
+// Modified port of RecastRegion.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+@derive(Copy)
+priv struct RegionSweep {
+    neighbor: i32 = 0
+    samples: u64 = 0
+    id: i32 = 0
+}
+
+// Stamp the counts so tall fields only reset entries used on the current row.
+@derive(Copy)
+priv struct RegionSamples {
+    row: u64 = 0
+    count: u64 = 0
+}
+
+priv fn sweep_neighbor(spans: [CompactSpan], i: u64, dir: u64) -> i32 {
+    let j = spans[i].con[dir]
+    if j == NO_SPAN || spans[j].area != spans[i].area || (spans[j].reg & BORDER_REG) != 0 {
+        return 0
+    }
+    spans[j].reg
+}
+
+priv fn partition_monotone(mut field: CompactField, border: u64, first: i32) -> i32 fails { BuildError } {
+    if border * 2 >= field.width || border * 2 >= field.height { return first }
+    let previous = Vec.filled(first.to_u64(), RegionSamples {})
+    let sweeps: Vec<RegionSweep> = []
+    let next = first
+    for z in border..field.height - border {
+        // Row ids are temporary. Multiple floors can give more runs than columns.
+        sweeps.clear()
+        sweeps.push(RegionSweep {})
+        let start = z * field.width + border
+        let end = (z + 1) * field.width - border
+        for cell in field.cells[start..end] {
+            for i in cell.index..cell.index + cell.count {
+                if field.spans[i].area == 0 { continue }
+                let run = sweep_neighbor(field.spans, i, 0).to_u64()
+                if run == 0 {
+                    run = sweeps.len()
+                    if run >= BORDER_REG.to_u64() { fail BuildError.LimitExceeded }
+                    sweeps.push(RegionSweep {})
+                }
+
+                let neighbor = sweep_neighbor(field.spans, i, 3)
+                if neighbor != 0 {
+                    let old = sweeps[run].neighbor
+                    if old == 0 || old == neighbor {
+                        sweeps[run].neighbor = neighbor
+                        sweeps[run].samples += 1
+                        let id = neighbor.to_u64()
+                        if previous[id].row != z { previous[id] = RegionSamples { row: z } }
+                        previous[id].count += 1
+                    } else {
+                        sweeps[run].neighbor = NULL_INDEX
+                    }
+                }
+                field.spans[i].reg = run.to_i32()
+            }
+        }
+
+        // Continue a region only across a one-to-one contact between the rows.
+        for run in 1..sweeps.len() {
+            let neighbor = sweeps[run].neighbor
+            if neighbor != NULL_INDEX && neighbor != 0 && previous[neighbor.to_u64()].count == sweeps[run].samples {
+                sweeps[run].id = neighbor
+            } else {
+                if next >= BORDER_REG { fail BuildError.LimitExceeded }
+                sweeps[run].id = next
+                previous.push(RegionSamples {})
+                next += 1
+            }
+        }
+        for cell in field.cells[start..end] {
+            for i in cell.index..cell.index + cell.count {
+                let run = field.spans[i].reg.to_u64()
+                field.spans[i].reg = sweeps[run].id
+            }
+        }
+    }
+    next
+}

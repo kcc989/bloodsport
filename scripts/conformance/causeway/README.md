@@ -4,17 +4,15 @@ A headless application moves a dynamic ball across a 40 m deck
 and back. The application owns the 60 Hz clock, five geometry chunks,
 two resident tiles, speed policy and body handles. The native build uses
 `physics`, `bloodsport.nav` and `assets`. The installer checks that
-`bloodshot` is their sole additional package and that only the solver and
-navigation have FFI access. Two optional steering files accompany native
-navigation sources. This path installs no browser package or npm dependencies.
+`bnav` and `bloodshot` are their only additional packages and that only the
+solver has FFI access. This path installs no browser package.
 
 ## Install and run
 
 Use Linux x86-64 with the [Blood toolchain prerequisites](../../../README.md#run-the-first-example),
-GNU coreutils, a C++17 compiler, GNU ar and nm, Rust and Cargo. The native Python driver uses
-the standard library. The first build downloads locked Cargo dependencies
-and Recast v1.6.0. To reuse a clean checkout, export `RECAST_SOURCE` with
-its absolute path. Run from the repository root with a new destination.
+GNU coreutils, nm, Rust and Cargo. The native Python driver uses
+the standard library. The first build downloads locked Cargo dependencies.
+Run from the repository root with a new destination.
 
 ```sh
 scripts/conformance/causeway/install.sh ../my-causeway
@@ -37,10 +35,10 @@ export PATH="$PWD/.tools/blood:/usr/lib/llvm-19/bin:$PATH"
 
 ## Compare with Chromium
 
-For an independent two-target project, add Node and npm, Python Playwright,
+For an independent two-target project, add Python Playwright,
 Chromium with WebAssembly Promise Integration (JSPI), and Rust's
 `wasm32-unknown-unknown` target. Use `CHROMIUM` to override
-`/usr/bin/chromium`. The optional build adds one package, `nav_web`.
+`/usr/bin/chromium`. The optional build adds no package.
 From the repository root, choose a fresh destination.
 
 ```sh
@@ -49,10 +47,9 @@ scripts/conformance/causeway/install.sh ../paired-causeway --web
 python3 ../paired-causeway/browser.py --soak 500 > ../paired-causeway/soak.json
 ```
 
-The [browser builder](build-web.sh) compiles the same Blood loop with the
-[browser adapter](browser.blood.in) and swaps the Detour service declaration
-in a temporary copy. It installs locked Recast JS 0.44.0 and builds the
-Rapier WASM solver. After editing the application, run `./build.sh`,
+The [browser builder](build-web.sh) compiles the same Blood loop and
+[navigation code](lane.blood) with the [browser transport](browser.blood.in).
+It also builds the Rapier WASM solver. After editing the application, run `./build.sh`,
 `./build-web.sh` and `python3 browser.py` inside the external project with
 Blood on PATH.
 
@@ -75,10 +72,10 @@ asynchronous transport without promising uninterrupted wall-clock updates.
 For missing and malformed responses it uses the native corrupt-file
 fallback as the reference for movement and reservations. The soak checks
 the default trace digest and receipts for every trip, refuses a tile swap
-every tenth trip and verifies world and mesh retirement each time.
+every tenth trip and verifies world retirement each time.
 Every 25 trips it clears resource timing entries, requests garbage
 collection and records JS heap usage, backing storage and WASM buffer
-sizes in application, solver and Recast order. A fixed buffer size can
+sizes in application and solver order. A fixed buffer size can
 hide allocations inside the buffer. The samples exclude process RSS.
 
 ## Overlap delivery with simulation
@@ -250,7 +247,8 @@ python3 ../paired-causeway/browser.py --soak 1000 > ../paired-causeway/long.json
 
 The additional 1,000 complete trips covered 731,000 ticks, 6,000 tile
 window swaps and 100 extra refused trips. The command took 87 seconds.
-The application, solver and Recast buffers stayed at 17, 19 and 1,024
+That run used the earlier JavaScript navigation adapter. The application,
+solver and Recast buffers stayed at 17, 19 and 1,024
 WASM pages of 64 KiB each across 41 samples. The reported tile cache
 peaked at 2,400 bytes per default trip. Post-collection JS heap went
 from 2,997,488 to 3,115,512 bytes, peaking at 3,116,828. These observations

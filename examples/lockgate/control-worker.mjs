@@ -5,7 +5,7 @@ const limit=4;
 function check(ok){if(!ok)throw Error("Control producer invariant failed")}
 
 async function play({endpoint}){
-  const {create}=await import("./worker/engine.mjs");
+  const {create}=await import("./engine.mjs");
   const engine=await create();
   const stream=bindProducer(endpoint);
   const {api,alloc}=engine;

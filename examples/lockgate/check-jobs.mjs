@@ -10,7 +10,7 @@ export async function checkJobs(count,spike){
     worker.addEventListener("error",e=>e.preventDefault());
     return worker;
   });
-  const stale=id=>({data:{type:"done",id,ms:1,summary:new Float32Array(18).fill(count),bytes:[1,1,1]}});
+  const stale=id=>({data:{type:"done",id,ms:1,summary:new Float32Array(18).fill(count),bytes:[1,1]}});
   try{
     const controller=new AbortController();
     const job=await session.prepare({count,spike,signal:controller.signal,onStarted(){controller.abort()}});

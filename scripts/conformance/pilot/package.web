@@ -1,7 +1,7 @@
 Package {
     name: "pilot"
     deps: [
-        Dep { name: "bloodsport.nav", allow_ffi: true }
+        Dep { name: "bloodsport.nav" }
         Dep { name: "physics", allow_ffi: true }
     ]
     ffi: Ffi { common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }, symbols: ["pilot_abi", "pilot_run"] }

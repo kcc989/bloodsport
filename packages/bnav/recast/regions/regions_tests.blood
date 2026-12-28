@@ -1,0 +1,228 @@
+// Synthetic tests for the modified port of RecastRegion.cpp. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+// Flat synthetic floors with absolute span connections. Erasing an area keeps
+// the connections, as it would after erosion of a compact heightfield.
+priv fn region_fixture(width: u64, height: u64, layers: u64) -> CompactField {
+    let field = CompactField { width, height, cells: [], spans: [] }
+    let stride = width * layers
+    for z in 0..height {
+        for x in 0..width {
+            field.cells.push(CompactCell { index: field.spans.len(), count: layers })
+            for layer in 0..layers {
+                let i = field.spans.len()
+                let span = CompactSpan { y: layer.to_i32() * 12, h: 10, area: 1 }
+                if x > 0 { span.con[0] = i - layers }
+                if z + 1 < height { span.con[1] = i + stride }
+                if x + 1 < width { span.con[2] = i + layers }
+                if z > 0 { span.con[3] = i - stride }
+                field.spans.push(span)
+            }
+        }
+    }
+    field
+}
+
+test "watershed keeps the raw peak and blurs only distances above two" {
+    let field = region_fixture(7, 7, 1)
+    assert (try build_regions(mut field, BuildConfig {})) is .Ok(_)
+    assert field.max_distance == 6
+    assert field.dist.len() == 49
+    assert field.dist[0] == 0
+    assert field.dist[8] == 2
+    assert field.dist[16] == 3
+    assert field.dist[17] == 4
+    assert field.dist[24] == 4
+    for span in field.spans { assert span.reg == 1 }
+    assert field.max_regions == 2
+}
+
+test "empty columns and a zero-distance strip do not seed watershed" {
+    let empty = region_fixture(2, 2, 0)
+    for partition in [Partition.Watershed, Partition.Monotone] {
+        assert (try build_regions(mut empty, BuildConfig { partition })) is .Ok(_)
+        assert empty.max_regions == 0
+        assert empty.dist.is_empty()
+    }
+    let strip = region_fixture(1, 7, 1)
+    assert (try build_regions(mut strip, BuildConfig { partition: .Monotone })) is .Ok(_)
+    for span in strip.spans { assert span.reg == 1 }
+    assert (try build_regions(mut strip, BuildConfig {})) is .Ok(_)
+    for span in strip.spans { assert span.reg == 0 }
+    assert strip.max_distance == 0
+    assert strip.max_regions == 1
+}
+
+test "regions keep separate floors even with more runs than columns" {
+    for partition in [Partition.Watershed, Partition.Monotone] {
+        let field = region_fixture(5, 5, 7)
+        let config = BuildConfig { partition, merge_region_area: 1000 }
+        assert (try build_regions(mut field, config)) is .Ok(_)
+        assert field.max_regions == 8
+        for i in 0..field.spans.len() { assert field.spans[i].reg == (i % 7).to_i32() + 1 }
+    }
+}
+
+test "disconnected islands prune by component and area seams survive merging" {
+    for partition in [Partition.Watershed, Partition.Monotone] {
+        let field = region_fixture(10, 5, 1)
+        for i in 0..field.spans.len() {
+            if i % 10 == 1 { field.spans[i].area = 0 }
+            if i % 10 >= 6 { field.spans[i].area = 2 }
+        }
+        let config = BuildConfig { partition, min_region_area: 40, merge_region_area: 100 }
+        assert (try build_regions(mut field, config)) is .Ok(_)
+        for i in 0..field.spans.len() {
+            let x = i % 10
+            let expected: i32 = if x < 2 { 0 } else if x < 6 { 1 } else { 2 }
+            assert field.spans[i].reg == expected
+        }
+        assert field.max_regions == 3
+        if partition is .Watershed {
+            assert field.dist[24] == 2
+            assert field.dist[25] == 0
+            assert field.dist[26] == 0
+        }
+        config.min_region_area = 41
+        assert (try build_regions(mut field, config)) is .Ok(_)
+        for span in field.spans { assert span.reg == 0 }
+        assert field.max_regions == 1
+    }
+}
+
+test "an eroded hole splits a monotone row and prevents a double-edge merge" {
+    let field = region_fixture(7, 7, 1)
+    field.spans[24].area = 0
+    let config = BuildConfig { partition: .Monotone }
+    assert (try build_regions(mut field, config)) is .Ok(_)
+    assert field.spans[0].reg == 1
+    assert field.spans[21].reg == 2
+    assert field.spans[24].reg == 0
+    assert field.spans[27].reg == 3
+    assert field.spans[28].reg == 4
+    config.merge_region_area = 100
+    assert (try build_regions(mut field, config)) is .Ok(_)
+    assert field.spans[0].reg == 1
+    assert field.spans[21].reg == 1
+    assert field.spans[24].reg == 0
+    assert field.spans[27].reg == 1
+    assert field.spans[28].reg == 2
+    assert field.max_regions == 3
+
+    assert (try build_regions(mut field, BuildConfig {})) is .Ok(_)
+    assert field.dist[23] == 0
+    assert field.dist[24] == 0
+    for i in 0..field.spans.len() {
+        if i == 24 { assert field.spans[i].reg == 0 } else { assert field.spans[i].reg == 1 }
+    }
+}
+
+test "painted borders own corners and protect small components" {
+    for partition in [Partition.Watershed, Partition.Monotone] {
+        let field = region_fixture(7, 7, 1)
+        field.spans[0].area = 0
+        let config = BuildConfig { partition, border_size: 1, min_region_area: 200 }
+        assert (try build_regions(mut field, config)) is .Ok(_)
+        assert field.spans[0].reg == 0
+        assert field.spans[6].reg == (BORDER_REG | 3)
+        assert field.spans[7].reg == (BORDER_REG | 1)
+        assert field.spans[13].reg == (BORDER_REG | 2)
+        assert field.spans[42].reg == (BORDER_REG | 4)
+        assert field.spans[48].reg == (BORDER_REG | 4)
+        assert field.spans[8].reg == 5
+        assert field.spans[24].reg == 5
+        assert field.max_regions == 6
+        config.border_size = 8
+        assert (try build_regions(mut field, config)) is .Ok(_)
+        assert field.spans[0].reg == 0
+        assert field.spans[24].reg == (BORDER_REG | 4)
+        assert field.max_regions == 5
+    }
+}
+
+test "two watershed peaks expand in lockstep down a long corridor" {
+    let field = region_fixture(1001, 21, 1)
+    for z in 0..21 {
+        if z == 10 { continue }
+        for x in 21..980 { field.spans[x + z * field.width].area = 0 }
+    }
+    assert (try build_regions(mut field, BuildConfig {})) is .Ok(_)
+    assert field.max_distance == 20
+    assert field.max_regions == 3
+    // At the tie the first direction (-X) wins.
+    let center = 10 * field.width + 500
+    assert field.spans[center - 1].reg == 1
+    assert field.spans[center].reg == 1
+    assert field.spans[center + 1].reg == 2
+    assert field.spans[center - field.width].reg == 0
+    assert (try build_regions(mut field, BuildConfig { merge_region_area: 1000 })) is .Ok(_)
+    assert field.max_regions == 2
+    assert field.spans[center + 1].reg == 1
+}
+
+test "late watershed expansion follows incoming one-way connections" {
+    let field = region_fixture(64, 1, 1)
+    for span in mut field.spans { span.con[2] = NO_SPAN }
+    field.spans[0].reg = 1
+    let candidates = Vec.from_fn(63) { i => i + 1 }
+    let depth: Vec<i32> = Vec.filled(64, 0)
+    let claims: Vec<WatershedClaim> = []
+    expand_watershed(mut field, mut depth, mut candidates, mut claims, 0)
+    assert field.spans[63].reg == 1
+    assert depth[63] == 126
+}
+
+test "a ramp around a column cannot merge its overlapping ends" {
+    // Follow the ramp up through spans 0, 2, 3, 4 and 1. Its ends are
+    // separated vertically but occupy the same cell.
+    let field = CompactField {
+        width: 2
+        height: 2
+        cells: [
+            CompactCell { index: 0, count: 2 }, CompactCell { index: 4, count: 1 },
+            CompactCell { index: 2, count: 1 }, CompactCell { index: 3, count: 1 }
+        ]
+        spans: [
+            CompactSpan { y: 0, h: 10, area: 1, con: [NO_SPAN, 2, NO_SPAN, NO_SPAN] },
+            CompactSpan { y: 12, h: 10, area: 1, con: [NO_SPAN, NO_SPAN, 4, NO_SPAN] },
+            CompactSpan { y: 3, h: 10, area: 1, con: [NO_SPAN, NO_SPAN, 3, 0] },
+            CompactSpan { y: 6, h: 10, area: 1, con: [2, NO_SPAN, NO_SPAN, 4] },
+            CompactSpan { y: 9, h: 10, area: 1, con: [1, 3, NO_SPAN, NO_SPAN] }
+        ]
+    }
+    let config = BuildConfig { partition: .Monotone, merge_region_area: 10 }
+    assert (try build_regions(mut field, config)) is .Ok(_)
+    assert field.max_regions == 3
+    assert field.spans[0].reg == 1
+    assert field.spans[1].reg == 2
+    assert field.spans[2].reg == 1
+    assert field.spans[3].reg == 1
+    assert field.spans[4].reg == 2
+}
+
+test "a region boundary that never returns to its first edge fails" {
+    let field = region_fixture(5, 5, 1)
+    field.spans[1].con[0] = NO_SPAN
+    assert (try build_regions(mut field, BuildConfig {})) is .Err(BuildError.LimitExceeded)
+}
+
+test "a boundary at the Recast walk limit cannot be merged from a partial ring" {
+    let config = BuildConfig { partition: .Monotone }
+    let fits = region_fixture(9999, 1, 1)
+    assert (try build_regions(mut fits, config)) is .Ok(_)
+    assert fits.spans[9998].reg == 1
+    let long = region_fixture(10_000, 1, 1)
+    assert (try build_regions(mut long, config)) is .Err(BuildError.LimitExceeded)
+}
+
+test "both partitions reject region ids that would alias a border" {
+    for partition in [Partition.Watershed, Partition.Monotone] {
+        let field = region_fixture(185, 185, 1)
+        for i in 0..field.spans.len() {
+            // Leave a 3 by 3 patch to seed watershed in a checkerboard.
+            if i % 185 >= 3 || i / 185 >= 3 { field.spans[i].area = (i % 2).to_u8() + 1 }
+        }
+        let result = try build_regions(mut field, BuildConfig { partition })
+        assert result is .Err(BuildError.LimitExceeded)
+    }
+}

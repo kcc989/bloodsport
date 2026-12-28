@@ -1,0 +1,157 @@
+// Adapted from RecastContour.cpp in Recast Navigation. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+priv const CONTOUR_REG_MASK: i32 = 0xffff
+priv const CONTOUR_DX: [i32; 4] = [-1, 0, 1, 0]
+priv const CONTOUR_DZ: [i32; 4] = [0, 1, 0, -1]
+
+// Check absolute links before using them to sample the two paths to a diagonal.
+priv fn mark_contour_edges(field: CompactField) -> Vec<u8> fails { BuildError } {
+    let flags: Vec<u8> = Vec.with_capacity(field.spans.len())
+    for cell_index in 0..field.cells.len() {
+        let cell = field.cells[cell_index]
+        if cell.count == 0 { continue }
+        if cell.index != flags.len() || cell.count > field.spans.len() - cell.index {
+            fail BuildError.InvalidContour
+        }
+        let x = (cell_index % field.width).to_i32()
+        let z = (cell_index / field.width).to_i32()
+        for i in cell.index..cell.index + cell.count {
+            let span = field.spans[i]
+            if span.reg < 0 || span.reg > CONTOUR_REG_MASK { fail BuildError.InvalidContour }
+            let edges: u8 = 0
+            for dir in 0u64..4 {
+                let other = span.con[dir]
+                if other != NO_SPAN {
+                    let nx = x + CONTOUR_DX[dir]
+                    let nz = z + CONTOUR_DZ[dir]
+                    if nx < 0 || nz < 0 || nx.to_u64() >= field.width || nz.to_u64() >= field.height {
+                        fail BuildError.InvalidContour
+                    }
+                    let neighbor = field.cells[nx.to_u64() + nz.to_u64() * field.width]
+                    if other >= field.spans.len() || other < neighbor.index || other - neighbor.index >= neighbor.count {
+                        fail BuildError.InvalidContour
+                    }
+                    if field.spans[other].reg == span.reg { continue }
+                }
+                edges |= 1u8 << dir.to_u8()
+            }
+            if span.reg == 0 || (span.reg & BORDER_REG) != 0 { edges = 0 }
+            flags.push(edges)
+        }
+    }
+    if flags.len() != field.spans.len() { fail BuildError.InvalidContour }
+    flags
+}
+
+priv fn corner_code(span: CompactSpan) -> i32 { span.reg | (span.area.to_i32() << 16) }
+
+priv fn removable_border_corner(regs: [i32; 4]) -> bool {
+    for k in 0u64..4 {
+        let a = regs[k]
+        let b = regs[(k + 1) & 3]
+        let c = regs[(k + 2) & 3]
+        let d = regs[(k + 3) & 3]
+        if a == b && (a & BORDER_REG) != 0 && c != 0 && d != 0 &&
+            ((c | d) & BORDER_REG) == 0 && (c >> 16) == (d >> 16) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn contour_corner(field: CompactField, i: u64, x: i32, z: i32, dir: u64, area: u8) -> ContourVertex {
+    let span = field.spans[i]
+    let y = span.y
+    let regs: [i32; 4] = [corner_code(span), 0, 0, 0]
+    let flags: i32 = 0
+    // Visit the diagonal through both neighbors. The second code wins, but
+    // both heights contribute even when the paths reach different floors.
+    for side in 0u64..2 {
+        let adjacent = span.con[(dir + side) & 3]
+        if adjacent == NO_SPAN { continue }
+        let neighbor = field.spans[adjacent]
+        if neighbor.y > y { y = neighbor.y }
+        regs[1 + 2 * side] = corner_code(neighbor)
+        if side == 0 {
+            flags = neighbor.reg
+            if neighbor.area != area { flags |= AREA_BORDER }
+        }
+        let diagonal = neighbor.con[(dir + 1 - side) & 3]
+        if diagonal != NO_SPAN {
+            let opposite = field.spans[diagonal]
+            if opposite.y > y { y = opposite.y }
+            regs[2] = corner_code(opposite)
+        }
+    }
+    if removable_border_corner(regs) { flags |= BORDER_VERTEX }
+    let px = if dir == 1 || dir == 2 { x + 1 } else { x }
+    let pz = if dir < 2 { z + 1 } else { z }
+    ContourVertex { x: px, y, z: pz, flags }
+}
+
+priv fn walk_contour(field: CompactField, cell_index: u64, start: u64, mut flags: Vec<u8>,
+                     mut points: Vec<ContourVertex>) fails { BuildError } {
+    let x = (cell_index % field.width).to_i32()
+    let z = (cell_index / field.width).to_i32()
+    let i = start
+    let dir: u64 = 0
+    while (flags[i] & (1u8 << dir.to_u8())) == 0 { dir += 1 }
+    let first = dir
+    let span = field.spans[start]
+    // A closed walk can visit each directed side at most once. This bound
+    // also lets long, thin regions finish without truncating the raw loop.
+    for step in 0..field.spans.len() * 4 {
+        let bit = 1u8 << dir.to_u8()
+        if (flags[i] & bit) != 0 {
+            points.push(contour_corner(field, i, x, z, dir, span.area))
+            flags[i] &= ~bit
+            dir = (dir + 1) & 3
+        } else {
+            let next_span = field.spans[i].con[dir]
+            if next_span == NO_SPAN || field.spans[next_span].reg != span.reg {
+                fail BuildError.InvalidContour
+            }
+            x += CONTOUR_DX[dir]
+            z += CONTOUR_DZ[dir]
+            i = next_span
+            dir = (dir + 3) & 3
+        }
+        if i == start && dir == first { return }
+    }
+    fail BuildError.InvalidContour
+}
+
+priv fn build_contours(field: CompactField, config: BuildConfig) -> Vec<Contour> fails { BuildError } {
+    if field.width > 65534 || field.height > 65534 || field.width * field.height > 1048576 {
+        fail BuildError.LimitExceeded
+    }
+    if field.width * field.height != field.cells.len() { fail BuildError.InvalidContour }
+    if config.border_size < 0 || config.max_edge_len < 0 || !config.max_simplification_error.is_finite() ||
+        config.max_simplification_error < 0.0 {
+        fail BuildError.InvalidConfig
+    }
+    let flags = mark_contour_edges(field)?
+    let contours: Vec<Contour> = []
+    let points: Vec<ContourVertex> = []
+    let total: u64 = 0
+    for cell_index in 0..field.cells.len() {
+        let cell = field.cells[cell_index]
+        for i in cell.index..cell.index + cell.count {
+            if flags[i] == 0 || flags[i] == 0xf {
+                flags[i] = 0
+                continue
+            }
+            points.clear()
+            walk_contour(field, cell_index, i, mut flags, mut points)?
+            let verts = simplify_contour(points, config)?
+            if verts.len() < 3 { continue }
+            // RecastMesh reserves the top two vertex indices.
+            total += verts.len()
+            if total >= 0xfffe { fail BuildError.LimitExceeded }
+            contours.push(Contour { verts: move verts, reg: field.spans[i].reg, area: field.spans[i].area })
+        }
+    }
+    merge_contour_holes(mut contours, total)?
+    contours
+}

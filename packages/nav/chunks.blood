@@ -87,45 +87,43 @@ pub fn assemble_chunks(active:u64,delivery:u64,revision:u32,specs:[ChunkSpec],da
 }
 
 test "chunk validation precedes writes and local indices are rebased" {
-    provide { Detour } {
-        let xyz:Vec<f32>=[0.0,0.0,0.0, 0.0,0.0,8.0, 8.0,0.0,8.0, 8.0,0.0,0.0]
-        let tags=Vec.filled(2,Surface {area:2,flags:8})
-        let links:Vec<Link>=[]
-        let .Some(mesh)=bake_surfaces(Bake {},xyz,[0,1,2,0,2,3],links,tags) else {assert false; return}
-        defer {let _=mesh.close()}
-        let .Some(data)=mesh.snapshot() else {assert false; return}
-        let files=Vec.filled(280,0u8)
-        let specs=Vec.filled(2,ChunkSpec {id:0,bytes:140,crc:0})
-        for i in 0..2 {
-            let at=i*140
-            std.bytes.store_u32_le_slice(mut files,at,0x31435342u32)
-            files[at+4]=7
-            files[at+8]=(i+1).to_u8()
-            for j in 0..data.len() {files[at+12+j]=data[j]}
-            specs[i].id=(i+1).to_u32()
-            specs[i].crc=std.hash.crc32(files[at..at+140])
-        }
-        let out=Vec.filled(208,99u8)
-        assert assemble_chunks(0,0,7,specs,files,mut out) is .Stale
-        assert assemble_chunks(2,1,7,specs,files,mut out) is .Stale
-        assert assemble_chunks(2,2,6,specs,files,mut out) is .Stale
-        assert assemble_chunks(2,2,7,specs,files,mut out[0..207]) is .Capacity
-        files[248]=4
-        assert assemble_chunks(2,2,7,specs,files,mut out) is .Corrupt
-        specs[1].crc=std.hash.crc32(files[140..280])
-        assert assemble_chunks(2,2,7,specs,files,mut out) is .Invalid
-        files[248]=0
-        files[279]=1
-        specs[1].crc=std.hash.crc32(files[140..280])
-        assert assemble_chunks(2,2,7,specs,files,mut out) is .Incompatible
-        files[279]=0
-        files[184]=64
-        specs[1].crc=std.hash.crc32(files[140..280])
-        assert assemble_chunks(2,2,7,specs,files,mut out) is .Incompatible
-        for v in out {assert v==99}
-        files[184]=files[44]
-        specs[1].crc=std.hash.crc32(files[140..280])
-        assert assemble_chunks(2,2,7,specs,files,mut out) is .Ready(208)
-        assert out[168]==4 && out[188]==7 && out[204]==2
+    let xyz:Vec<f32>=[0.0,0.0,0.0, 0.0,0.0,8.0, 8.0,0.0,8.0, 8.0,0.0,0.0]
+    let tags=Vec.filled(2,Surface {area:2,flags:8})
+    let links:Vec<Link>=[]
+    let .Some(mesh)=bake_surfaces(Bake {},xyz,[0,1,2,0,2,3],links,tags) else {assert false; return}
+    defer {let _=mesh.close()}
+    let .Some(data)=mesh.snapshot() else {assert false; return}
+    let files=Vec.filled(280,0u8)
+    let specs=Vec.filled(2,ChunkSpec {id:0,bytes:140,crc:0})
+    for i in 0..2 {
+        let at=i*140
+        std.bytes.store_u32_le_slice(mut files,at,0x31435342u32)
+        files[at+4]=7
+        files[at+8]=(i+1).to_u8()
+        for j in 0..data.len() {files[at+12+j]=data[j]}
+        specs[i].id=(i+1).to_u32()
+        specs[i].crc=std.hash.crc32(files[at..at+140])
     }
+    let out=Vec.filled(208,99u8)
+    assert assemble_chunks(0,0,7,specs,files,mut out) is .Stale
+    assert assemble_chunks(2,1,7,specs,files,mut out) is .Stale
+    assert assemble_chunks(2,2,6,specs,files,mut out) is .Stale
+    assert assemble_chunks(2,2,7,specs,files,mut out[0..207]) is .Capacity
+    files[248]=4
+    assert assemble_chunks(2,2,7,specs,files,mut out) is .Corrupt
+    specs[1].crc=std.hash.crc32(files[140..280])
+    assert assemble_chunks(2,2,7,specs,files,mut out) is .Invalid
+    files[248]=0
+    files[279]=1
+    specs[1].crc=std.hash.crc32(files[140..280])
+    assert assemble_chunks(2,2,7,specs,files,mut out) is .Incompatible
+    files[279]=0
+    files[184]=64
+    specs[1].crc=std.hash.crc32(files[140..280])
+    assert assemble_chunks(2,2,7,specs,files,mut out) is .Incompatible
+    for v in out {assert v==99}
+    files[184]=files[44]
+    specs[1].crc=std.hash.crc32(files[140..280])
+    assert assemble_chunks(2,2,7,specs,files,mut out) is .Ready(208)
+    assert out[168]==4 && out[188]==7 && out[204]==2
 }

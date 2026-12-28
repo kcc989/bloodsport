@@ -1,0 +1,25 @@
+// Modified port of rcMarkBoxArea from RecastArea.cpp. See THIRD-PARTY-NOTICES.md.
+namespace bnav
+
+// Close every span whose surface is in the box. This must come before erosion so that
+// the agent also keeps its distance from the box. Cells round toward zero, as in C.
+priv fn block_box(mut field: CompactField, origin: Pos, box: Bounds, config: BuildConfig) fails { BuildError } {
+    if !valid_pos(box.min) || !valid_pos(box.max) { fail .InvalidGeometry }
+    let lo = box.min.sub(origin)
+    let hi = box.max.sub(origin)
+    let min_x = std.num.max((lo.x / config.cell_size).to_i64(), 0)
+    let min_y = (lo.y / config.cell_height).to_i64()
+    let min_z = std.num.max((lo.z / config.cell_size).to_i64(), 0)
+    let max_x = std.num.min((hi.x / config.cell_size).to_i64(), field.width.to_i64() - 1)
+    let max_y = (hi.y / config.cell_height).to_i64()
+    let max_z = std.num.min((hi.z / config.cell_size).to_i64(), field.height.to_i64() - 1)
+    for z in min_z..max_z + 1 {
+        for x in min_x..max_x + 1 {
+            let cell = field.cells[x.to_u64() + z.to_u64() * field.width]
+            for i in cell.index..cell.index + cell.count {
+                let y = field.spans[i].y.to_i64()
+                if y >= min_y && y <= max_y { field.spans[i].area = 0 }
+            }
+        }
+    }
+}

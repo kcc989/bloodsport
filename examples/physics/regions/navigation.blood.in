@@ -1,0 +1,32 @@
+namespace regions
+
+@derive(Copy)
+priv struct Nav { mesh:bloodsport.nav.Mesh }
+
+@export("floor_recipe")
+pub fn floor_recipe(mut bytes:[u8]) -> u32 {
+    let .Some(mesh) = bloodsport.nav.bake(bloodsport.nav.Bake { tile:16 },
+        [0.0,0.0,0.0, 0.0,0.0,4.0, 12.0,0.0,4.0, 12.0,0.0,0.0],[0,1,2,0,2,3],[]) else { return 0 }
+    defer { let _ = mesh.close() }
+    let .Some(data) = mesh.snapshot() else { return 0 }
+    if bytes.len()<data.len() { return 0 }
+    for i in 0..data.len() { bytes[i]=data[i] }
+    data.len().to_u32()
+}
+
+priv fn stage(bytes:[u8],cell:u32,budget:u32) -> Option<Nav> {
+    let cells = [bloodsport.nav.TileCoord { x:0,z:0 },bloodsport.nav.TileCoord { x:cell,z:0 }]
+    let .Some(mesh) = bloodsport.nav.restore_tiles(bytes,cells,budget) else { return .None }
+    .Some(Nav { mesh })
+}
+
+priv fn retire(n:Nav) -> bool { n.mesh.close() }
+
+priv fn route(n:Nav,start:f32,goal:f32) -> i32 {
+    let a = bloodsport.nav.Position { x:start,y:0.0,z:2.0 }
+    let b = bloodsport.nav.Position { x:goal,y:0.0,z:2.0 }
+    let out = Vec.filled(16,a)
+    match n.mesh.route(bloodsport.nav.Filter { radius:0.5 },a,b,mut out) {
+        .Found(_) => 1, .Unreachable => 0, .Closed => -1, _ => -2,
+    }
+}

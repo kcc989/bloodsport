@@ -3,7 +3,7 @@ namespace soundwalk
 /// Config is start XZ, goal XZ, listener XZ, surface cost and echo mix.
 /// Return stereo frame count. Metadata is corner count followed by XZ pairs.
 @export("bs_walk")
-pub fn render(wav: [u8], cfg: [f32], mode: u32, mut meta: [f32], mut pcm: [f32]) -> u64 needs { bloodsport.nav.Detour } {
+pub fn render(wav: [u8], cfg: [f32], mode: u32, mut meta: [f32], mut pcm: [f32]) -> u64 {
     if cfg.len() != 8 || mode > 2 || meta.len() < 65 { return 0 }
     let .Some(clip) = bloodsport.audio.import_wav(wav,48000) else { return 0 }
     let frames = clip.frames()
