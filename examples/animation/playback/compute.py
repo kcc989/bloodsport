@@ -1,21 +1,12 @@
 """Optional native wgpu compute parity with the installed lit shader."""
-import ctypes as c
 from pathlib import Path
 import struct
 import numpy as np
 import wgpu
 
 
-def native_compute(lib, raw):
-    span = [c.c_void_p,c.c_size_t]
-    lib.rig_morph.argtypes = span+[c.c_uint]+span*6
-    lib.rig_morph.restype = c.c_uint
+def native_compute(bind, offsets):
     n = 3716
-    bind, offsets = (c.c_byte*(n*48))(), (c.c_float*(n*25))()
-    counts = (c.c_uint*4)()
-    assert lib.rig_morph(raw,len(raw),50,bind,n,(c.c_byte*(120*41*48))(),120*41,
-                         (c.c_uint*12450)(),12450,counts,4,offsets,n*25,(c.c_float*240)(),240)
-    assert list(counts[:3]) == [n,12444,41]
     adapter = wgpu.gpu.request_adapter_sync()
     print("native compute",adapter.info["device"],flush=True)
     device = adapter.request_device_sync()

@@ -31,10 +31,13 @@ The app caps in-flight work at one submission and coalesces changes.
 
 The [runner](../playback.sh) installs and audits the committed animation,
 assets and gfx package closure with hosts. The external consumer extends
-the rig-view example with [live.blood.in](live.blood.in). Its setup reuses
-`rig_morph` for immutable bind rows, frame offsets and indices. That helper
-also bakes a time table which this example immediately frees. Setup parses
-the GLB again for a retained clip. Neither setup cost enters the timings.
+the rig-view example with [live.blood.in](live.blood.in). The live path parses
+the GLB once into an owned clip. `live_inputs` copies immutable bind rows,
+frame offsets and indices directly from that clip. The same packers serve
+the baked rig-view example. Only the comparative native test still calls
+the original baking entry point. The browser loads assets in parallel,
+releases upload scratch when the target has copied the arrays, and frees
+the retained key, sampling buffers, target and device on exit or rejection.
 No cooked record layouts change.
 
 * `animation.sample_morph_palettes` takes matching skin and morph data,
@@ -46,6 +49,18 @@ No cooked record layouts change.
   supply a different time per slot. The app chooses looping and sharing.
   `live_sample` checks for zero Blood heap allocations. Release the opaque
   clip key with `live_close`. No flags or clip clocks are global.
+* In this app, `live_sample` mode 0 computes an independent surface map per
+  vertex. Mode 1 uses `animation.morph_surface_runs` with
+  `animation.skin_runs` prepared once from the same immutable influences.
+  Rebuild the runs if the vertex order or weights change. The API checks
+  contiguous bounds and trusts the caller to pair the correct mesh.
+* Live mode 2 also caches one set of palette and weight rows in the clip
+  handle. The key is the complete ordered vector of up to 50 f32 times.
+  Repeated samples return 2 for an exact hit, 1 for fresh evaluation and 0
+  for failure. Slot mapping and placement are applied anew on every hit.
+  Other modes invalidate the cache. Continuous playback never rounds time
+  to a previously sampled pose. The cache holds 2,050 transforms, 100 weights
+  and 50 timestamps. Releasing the handle drops the cache and run list.
 * For GPU deformation, submit 41 × 48 bytes of affine rows and two f32
   weights per instance. The installed shader morphs position, normal and
   tangent before skinning. For CPU deformation, enable `frames:true` with
@@ -54,6 +69,32 @@ No cooked record layouts change.
   vertex (normal and padding, tangent and sign). The renderer writes the
   pairs to the tail of the reusable capacity buffer. An undersized stream
   is rejected. Both paths use the same indexed draw and fragment shader.
+
+## Startup and sustained playback
+
+The native test alternates the original bake-plus-open sequence and the
+single-load path, discards one pair and times ten pairs. The new path
+also avoids 237,120 bytes of temporary pose and curve buffers. Bind rows,
+indices and shape deltas match byte for byte. A second comparison alternates
+scalar and grouped evaluation at exactly the same 65 timestamps per count,
+checks the complete output bytes and discards the first five timings.
+The 3,716 vertices form 1,380 consecutive influence runs.
+
+Native setup fell from 2.94 ms to 1.16 ms median. Full scalar versus
+grouped surface output took 0.282 / 0.228 ms for one instance, 2.660 /
+2.231 ms for ten and 13.078 / 10.888 ms for fifty. All sequence bytes
+matched. The 50-instance screenshot also matched the prior capture exactly.
+
+A fresh local Chromium page took 737 ms from module startup through its
+first completed ten-rig submission. Concurrent device, module and asset
+loading took 331 ms, GLB parsing and packing took 23 ms, renderer creation
+and staging cleanup took 224 ms and first submission took 158 ms. For
+120 additional changing timestamps after five warmups, ten-rig queue
+completion took 56.58 / 62.17 / 63.54 ms at p50 / p95 / p99. No time was
+reused in this run. WASM linear capacity held at 3,538,944 bytes before
+allocating CPU comparison scratch. Browser heap and driver memory are
+outside that measurement. This run precedes the paired tests below and
+does not interleave CPU draws or timestamp readbacks.
 
 ## Measured software costs
 
@@ -70,12 +111,12 @@ These independent medians need not sum.
 
 | Rigs | Deformation | Bytes/frame | Sampling | Upload | Compute | Render | Total p50 / p95 |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | GPU | 2,088 | 0.040 | 0.008 | 0.85 | 8.95 | 11.65 / 20.92 |
-| 1 | CPU | 178,480 | 0.360 | 0.045 | — | 8.81 | 12.97 / 15.12 |
-| 10 | GPU | 19,872 | 0.135 | 0.015 | 7.31 | 26.40 | 38.23 / 52.79 |
-| 10 | CPU | 1,783,792 | 3.180 | 0.433 | — | 28.34 | 37.84 / 54.39 |
-| 50 | GPU | 98,912 | 0.553 | 0.030 | 36.32 | 82.54 | 120.77 / 136.62 |
-| 50 | CPU | 8,918,512 | 15.470 | 1.528 | — | 70.32 | 92.43 / 97.84 |
+| 1 | GPU | 2,088 | 0.040 | 0.005 | 0.82 | 9.09 | 11.80 / 22.11 |
+| 1 | CPU | 178,480 | 0.285 | 0.050 | — | 8.82 | 12.65 / 18.70 |
+| 10 | GPU | 19,872 | 0.140 | 0.010 | 7.34 | 26.24 | 35.65 / 50.38 |
+| 10 | CPU | 1,783,792 | 2.618 | 0.432 | — | 26.53 | 33.42 / 42.34 |
+| 50 | GPU | 98,912 | 0.512 | 0.035 | 36.62 | 83.28 | 121.53 / 138.62 |
+| 50 | CPU | 8,918,512 | 13.190 | 1.468 | — | 72.34 | 92.67 / 108.80 |
 
 Palette playback cut uploads roughly 90× at 50 instances. CPU deformation
 finished sooner at that count on this software adapter. Measure on target
@@ -83,9 +124,9 @@ hardware before selecting a path.
 
 | Native CPU medians in ms | 1 | 10 | 50 |
 | --- | ---: | ---: | ---: |
-| Full surface output | 0.247 | 2.485 | 12.349 |
-| Independent palettes | 0.015 | 0.076 | 0.350 |
-| One shared pose plus placement | 0.015 | 0.016 | 0.023 |
+| Full surface output | 0.220 | 2.189 | 11.117 |
+| Independent palettes | 0.021 | 0.086 | 0.373 |
+| One shared pose plus placement | 0.021 | 0.023 | 0.030 |
 
 Native timings cover only Blood sampling and output. The optional
 [native compute check](compute.py) uses the installed WGSL entry point.

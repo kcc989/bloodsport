@@ -20,7 +20,7 @@ python3 "$sdk" ../sdk.tar.gz --audit sdk "${args[@]}"
 mkdir app web
 cp "$root"/examples/rig-view/*.blood app/
 cp "$src/live.blood.in" app/live.blood
-sed -i 's/"rig_reference"/"rig_reference","live_open","live_close","live_sample"/' app/package.blood
+sed -i 's/"rig_reference"/"rig_reference","live_open","live_inputs","live_close","live_sample"/' app/package.blood
 cp sdk/backends/gfx-web/lit.{js,wgsl} "$src"/{index.html,live.js,timing.js} web/
 cp "$root"/target/rig-view/web/{frames.glb,knight.rgba} web/
 python3 - <<'PY'

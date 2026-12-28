@@ -7,13 +7,23 @@ pub fn morph(data:[u8], node:u32, mut bind:[Bind], mut poses:[Pose], mut indices
     mut counts:[u32], mut deltas:[f32], mut curves:[f32]) -> u32 {
     let (skin,shape) = try { assets.load_morph_skin(data,node.to_u64(),0,.Some(0))? }
         catch { _ => return 0 }
+    if curves.len<240 || !pack_offsets(skin,shape,mut deltas) { return 0 }
+    for i in 0..120 {
+        try { animation.morph_weights(shape,i.to_f32()*0.8/120.0,mut curves[i*2..i*2+2])? }
+            catch { _ => return 0 }
+    }
+    prepare(skin,node,mut bind,mut poses,mut indices,mut counts,true,0.8,false)
+}
+
+/// Immutable data only. Live applications can skip baking a pose table.
+priv fn pack_offsets(skin:bloodshot.SkinAsset,shape:bloodshot.MorphAsset,mut deltas:[f32]) -> bool {
     let n = shape.vertices
-    if gfx.morph_layout(n.to_u32(),2,skin.joints.len().to_u32(),50,134217728) is .None { return 0 }
-    if shape.targets.len()!=2 || n!=skin.mesh.positions.len() || curves.len<240 || deltas.len<6*n { return 0 }
+    if gfx.morph_layout(n.to_u32(),2,skin.joints.len().to_u32(),50,134217728) is .None { return false }
+    if shape.targets.len()!=2 || n!=skin.mesh.positions.len() || deltas.len<6*n { return false }
     let frames=skin.tangents.len()!=0
     if frames {
         if gfx.morph_frame_layout(n.to_u32(),2,skin.joints.len().to_u32(),50,134217728) is .None ||
-            skin.tangents.len()!=n || skin.mesh.normals.len()!=n || deltas.len<25*n { return 0 }
+            skin.tangents.len()!=n || skin.mesh.normals.len()!=n || deltas.len<25*n { return false }
         for i in 0..n {
             let normal=pack(skin.mesh.normals[i])
             for j in 0..3 { deltas[i*7+j]=normal[j] }
@@ -23,7 +33,7 @@ pub fn morph(data:[u8], node:u32, mut bind:[Bind], mut poses:[Pose], mut indices
     for t in 0..2 {
         let points=shape.targets[t].positions.view_of()
         if points.len!=n || (frames && (shape.targets[t].normals.len()!=n ||
-            shape.targets[t].tangents.len()!=n)) { return 0 }
+            shape.targets[t].tangents.len()!=n)) { return false }
         for i in 0..n {
             let v=pack(points[i])
             if frames {
@@ -40,11 +50,7 @@ pub fn morph(data:[u8], node:u32, mut bind:[Bind], mut poses:[Pose], mut indices
             }
         }
     }
-    for i in 0..120 {
-        try { animation.morph_weights(shape,i.to_f32()*0.8/120.0,mut curves[i*2..i*2+2])? }
-            catch { _ => return 0 }
-    }
-    prepare(skin,node,mut bind,mut poses,mut indices,mut counts,true,0.8,false)
+    true
 }
 
 @export("rig_morph_batch")
