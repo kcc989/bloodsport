@@ -1,0 +1,192 @@
+namespace bloodshot
+
+/// Node order is parent-first. Palette order is the original skin.joints order.
+@derive(Copy)
+pub struct SkinNode { pub parent: Option<u64> = .None, pub local: Transform3D }
+@derive(Copy)
+pub struct SkinJoint { pub node: u64, pub inverse_bind: Transform3D = Transform3D {} }
+@derive(Copy)
+pub struct Influence { pub joints: [u64; 4], pub weights: [f32; 4] }
+@derive(Copy)
+pub struct SkinKey { pub time: f32, pub value: V3, pub w: f32 = 0.0 }
+pub struct SkinTrack { pub node: u64, pub rotation: bool, pub keys: Vec<SkinKey> }
+pub struct SkinAsset {
+    pub mesh: Mesh3D
+    pub nodes: Vec<SkinNode>
+    pub joints: Vec<SkinJoint>
+    pub influences: Vec<Influence>
+    pub tracks: Vec<SkinTrack>
+}
+
+// Only fields absent from the original GlbRoot and GlbAttributes schemas.
+@derive(std.Json)
+priv struct BindingAttributes { JOINTS_0: Option<u64>, WEIGHTS_0: Option<u64>, JOINTS_1: Option<u64>, WEIGHTS_1: Option<u64> }
+@derive(std.Json)
+priv struct BindingPart { attributes: BindingAttributes }
+@derive(std.Json)
+priv struct BindingMesh { primitives: Vec<BindingPart> }
+@derive(std.Json)
+priv struct BindingSkin { joints: Vec<u64>, inverseBindMatrices: Option<u64> }
+@derive(std.Json)
+priv struct BindingTarget { node: u64, path: str }
+@derive(std.Json)
+priv struct BindingChannel { target: BindingTarget, sampler: u64 }
+@derive(std.Json)
+priv struct BindingSampler { input: u64, output: u64, interpolation: str = "LINEAR" }
+@derive(std.Json)
+priv struct BindingAnimation { channels: Vec<BindingChannel>, samplers: Vec<BindingSampler> }
+@derive(std.Json)
+priv struct BindingRoot {
+    meshes: Vec<BindingMesh>, skins: Vec<BindingSkin>, animations: Vec<BindingAnimation> = []
+    extensionsRequired: Vec<str> = []
+}
+
+priv fn invalid(detail: str) -> Error { err(ErrorKind.Io, detail) }
+
+/// glb_stream treats SCALAR as an index and does not accept MAT4 or integer
+/// joint vectors. Accept only tightly packed skin and clip data in this subset.
+priv fn binding_stream(doc: GlbRoot, id: u64, kind: str, width: u64, joints: bool, size: u64)
+    -> GlbStream fails { Error } {
+    if id >= doc.accessors.len() { fail invalid("skin: missing accessor") }
+    let a = doc.accessors[id]
+    if a.type != kind || a.bufferView >= doc.bufferViews.len() || a.count == 0 ||
+        a.count > 16777216 || a.normalized || a.sparse is .Some(_) {
+        fail invalid("skin: expected dense accessor")
+    }
+    let bytes = if joints && a.componentType == 5121 { 1u64 }
+        else if joints && a.componentType == 5123 { 2u64 }
+        else if !joints && a.componentType == 5126 { 4u64 }
+        else { fail invalid("skin: unsupported component type") }
+    let v = doc.bufferViews[a.bufferView]
+    let step = bytes * width
+    if v.buffer != 0 || v.byteStride != 0 || v.byteOffset > size || v.byteLength > size-v.byteOffset ||
+        a.byteOffset > v.byteLength || a.count*step > v.byteLength-a.byteOffset ||
+        a.byteOffset%4 != 0 || (a.byteOffset+v.byteOffset)%4 != 0 {
+        fail invalid("skin: invalid bounds, stride or alignment")
+    }
+    GlbStream { start: v.byteOffset+a.byteOffset, count: a.count, channels: width, step, bytes }
+}
+
+priv fn skin_tracks(doc: GlbRoot, bin: [u8], clip: BindingAnimation) -> Vec<SkinTrack> fails { Error } {
+    let tracks: Vec<SkinTrack> = []
+    for channel in clip.channels {
+        let node = channel.target.node
+        let rotation = channel.target.path == "rotation"
+        if node >= doc.nodes.len() || channel.sampler >= clip.samplers.len() ||
+            (!rotation && channel.target.path != "translation") || doc.nodes[node].matrix is .Some(_) ||
+            (rotation && doc.nodes[node].scale is .Some(_)) {
+            fail invalid("skin: unsupported animation target")
+        }
+        for previous in tracks {
+            if previous.node == node && previous.rotation == rotation { fail invalid("skin: duplicate track") }
+        }
+        let sampler = clip.samplers[channel.sampler]
+        if sampler.interpolation != "LINEAR" { fail invalid("skin: expected LINEAR interpolation") }
+        let times = binding_stream(doc, sampler.input, "SCALAR", 1, false, bin.len)?
+        let values = if rotation { binding_stream(doc, sampler.output, "VEC4", 4, false, bin.len)? }
+            else { glb_stream(doc, sampler.output, "VEC3", bin.len)? }
+        if times.count != values.count { fail invalid("skin: mismatched sample counts") }
+        let keys: Vec<SkinKey> = []
+        for i in 0..times.count {
+            let time = glb_float(bin, times.start+i*4, 4)?
+            if time < 0.0 || (i > 0 && time <= keys[i-1].time) { fail invalid("skin: invalid key time") }
+            let value = glb_vec(bin, values, i)?
+            let w = if rotation { glb_float(bin, values.start+i*16+12, 4)? } else { 0.0f32 }
+            if rotation && (value.dot(value)+w*w-1.0).abs() > 0.001 { fail invalid("skin: non-unit rotation") }
+            keys.push(SkinKey { time, value, w })
+        }
+        tracks.push(SkinTrack { node, rotation, keys: move keys })
+    }
+    tracks
+}
+
+priv fn skin_nodes(doc: GlbRoot) -> Vec<SkinNode> fails { Error } {
+    let nodes: Vec<SkinNode> = []
+    for n in doc.nodes {
+        // The skinned mesh node's transform is ignored for vertex evaluation.
+        // Keep its local transform for descendants, using upstream validation.
+        let local = n.clone()
+        local.skin = .None
+        nodes.push(SkinNode { local: glb_local(local)? })
+    }
+    for i in 0..doc.nodes.len() {
+        for child in doc.nodes[i].children {
+            if child <= i || child >= nodes.len() || nodes[child].parent is .Some(_) {
+                fail invalid("skin: expected a parent-first forest")
+            }
+            nodes[child].parent = .Some(i)
+        }
+    }
+    nodes
+}
+
+priv fn skin_joints(doc: GlbRoot, bin: [u8], skin: BindingSkin) -> Vec<SkinJoint> fails { Error } {
+    let joints: Vec<SkinJoint> = []
+    if skin.joints.len() == 0 || skin.joints.len() > doc.nodes.len() { fail invalid("skin: invalid joint count") }
+    let seen: Vec<bool> = []
+    for _ in 0..doc.nodes.len() { seen.push(false) }
+    let start: Option<u64> = .None
+    if skin.inverseBindMatrices is .Some(id) {
+        let stream = binding_stream(doc, id, "MAT4", 16, false, bin.len)?
+        if stream.count != skin.joints.len() { fail invalid("skin: inverse bind count mismatch") }
+        start = .Some(stream.start)
+    }
+    for i in 0..skin.joints.len() {
+        let node = skin.joints[i]
+        if node >= seen.len() || seen[node] { fail invalid("skin: invalid or duplicate joint") }
+        seen[node] = true
+        let inverse_bind = Transform3D {}
+        if start is .Some(offset) {
+            let m = [0.0f32; 16]
+            for k in 0..16 { m[k] = glb_float(bin, offset+i*64+k*4, 4)? }
+            if m[3]!=0.0 || m[7]!=0.0 || m[11]!=0.0 || m[15]!=1.0 { fail invalid("skin: non-affine bind") }
+            inverse_bind = Transform3D { x: glb_column(m,0), y: glb_column(m,4), z: glb_column(m,8), origin: glb_column(m,12) }
+        }
+        joints.push(SkinJoint { node, inverse_bind })
+    }
+    joints
+}
+
+pub fn read_skin(data: [u8], node: u64, part: u64, clip: Option<u64>) -> SkinAsset fails { Error } {
+    let (doc, start) = glb_document(data)?
+    let meta = try { std.json.decode_bytes<BindingRoot>(data[20..start-8])? }
+        catch { std.json.Bad { .. } => fail invalid("skin: missing skin metadata") }
+    if meta.extensionsRequired.len() > 0 || node >= doc.nodes.len() { fail invalid("skin: missing node or required extension") }
+    let mesh_id = if doc.nodes[node].mesh is .Some(m) { m } else { fail invalid("skin: missing mesh") }
+    let skin_id = if doc.nodes[node].skin is .Some(s) { s } else { fail invalid("skin: missing skin") }
+    if skin_id >= meta.skins.len() || mesh_id >= doc.meshes.len() || mesh_id >= meta.meshes.len() ||
+        part >= doc.meshes[mesh_id].primitives.len() || part >= meta.meshes[mesh_id].primitives.len() ||
+        doc.meshes[mesh_id].primitives[part].mode != 4 { fail invalid("skin: invalid primitive or skin") }
+    let a = meta.meshes[mesh_id].primitives[part].attributes
+    if a.JOINTS_1 is .Some(_) || a.WEIGHTS_1 is .Some(_) { fail invalid("skin: only four influences supported") }
+    let bin = data[start..start+doc.buffers[0].byteLength]
+    let nodes = skin_nodes(doc)?
+    let joints = skin_joints(doc, bin, meta.skins[skin_id])?
+    let mesh = glb_triangles(doc, bin, doc.meshes[mesh_id].primitives[part])?
+    let ids = if a.JOINTS_0 is .Some(id) { binding_stream(doc, id, "VEC4", 4, true, bin.len)? }
+        else { fail invalid("skin: missing JOINTS_0") }
+    let weights = if a.WEIGHTS_0 is .Some(id) { binding_stream(doc, id, "VEC4", 4, false, bin.len)? }
+        else { fail invalid("skin: missing WEIGHTS_0") }
+    if ids.count != mesh.positions.len() || ids.count != weights.count { fail invalid("skin: attribute count mismatch") }
+    let influences: Vec<Influence> = []
+    for i in 0..ids.count {
+        let row = Influence { joints: [0u64; 4], weights: [0.0f32; 4] }
+        let total = 0.0f32
+        for k in 0..4 {
+            let j = glb_uint(bin, ids.start+i*ids.step+k*ids.bytes, ids.bytes)
+            let w = glb_float(bin, weights.start+i*16+k*4, 4)?
+            if j >= joints.len() || w < 0.0 || w > 1.0 { fail invalid("skin: invalid vertex influence") }
+            row.joints[k] = j
+            row.weights[k] = w
+            total += w
+        }
+        if (total-1.0).abs() > 0.0001 { fail invalid("skin: weights must sum to one") }
+        influences.push(row)
+    }
+    let tracks: Vec<SkinTrack> = []
+    if clip is .Some(index) {
+        if index >= meta.animations.len() { fail invalid("skin: missing clip") }
+        tracks = skin_tracks(doc, bin, meta.animations[index])?
+    }
+    SkinAsset { mesh: move mesh, nodes: move nodes, joints: move joints, influences: move influences, tracks: move tracks }
+}

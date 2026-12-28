@@ -239,3 +239,36 @@ priv fn glb_document(data: [u8]) -> (GlbRoot,u64) fails { Error } {
     }
     (doc,end+8)
 }
+
+priv fn glb_column(a: [f32], i: u64) -> V3 { v3(a[i],a[i+1],a[i+2]) }
+
+priv fn glb_local(node: GlbNode) -> Transform3D fails { Error } {
+    if node.skin is .Some(_) { fail err(ErrorKind.Io,"glTF: a skinned node needs a joint palette") }
+    if node.matrix is .Some(m) {
+        if node.translation is .Some(_) || node.rotation is .Some(_) || node.scale is .Some(_) ||
+            m.len()!=16 || m[3]!=0.0 || m[7]!=0.0 || m[11]!=0.0 || m[15]!=1.0 {
+            fail err(ErrorKind.Io,"glTF: expected an affine matrix without TRS")
+        }
+        return Transform3D {
+            x: glb_column(m,0), y: glb_column(m,4), z: glb_column(m,8), origin: glb_column(m,12)
+        }
+    }
+    let local = Transform3D {}
+    if node.rotation is .Some(q) {
+        if q.len()!=4 { fail err(ErrorKind.Io,"glTF: expected XYZW rotation") }
+        let v = glb_column(q,0)
+        if std.f32.abs(v.dot(v)+q[3]*q[3]-1.0)>0.001 {
+            fail err(ErrorKind.Io,"glTF: expected a unit quaternion")
+        }
+        local = Transform3D.quaternion(v,q[3])
+    }
+    if node.scale is .Some(s) {
+        if s.len()!=3 { fail err(ErrorKind.Io,"glTF: expected three scale components") }
+        local = local.scaled(s[0],s[1],s[2])
+    }
+    if node.translation is .Some(t) {
+        if t.len()!=3 { fail err(ErrorKind.Io,"glTF: expected three translation components") }
+        local.origin = glb_column(t,0)
+    }
+    local
+}

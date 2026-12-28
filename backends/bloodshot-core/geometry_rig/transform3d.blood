@@ -9,3 +9,54 @@ pub struct V3 { pub x: f32, pub y: f32, pub z: f32 }
 @inline pub fn V3.cross(a: V3, b: V3) -> V3 { v3(a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x) }
 @inline pub fn V3.length(a: V3) -> f32 { std.f32.sqrt(a.x*a.x + a.y*a.y + a.z*a.z) }
 @inline pub fn V3.unit(a: V3) -> V3 { let d = a.length(); if d > 0.000000001 { a.mul(1.0 / d) } else { a } }
+/// Linearly interpolate from `a` (`t = 0`) to `b` (`t = 1`).
+@inline pub fn V3.lerp(a: V3, b: V3, t: f32) -> V3 {
+    v3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
+}
+
+/// Affine column-major 4x4. Inverse transpose normal matrices are computed by the host.
+@derive(Copy)
+pub struct Transform3D {
+    pub x: V3 = V3 { x: 1.0, y: 0.0, z: 0.0 }
+    pub y: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+    pub z: V3 = V3 { x: 0.0, y: 0.0, z: 1.0 }
+    pub origin: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+}
+@inline pub fn Transform3D.at(p: V3) -> Transform3D { Transform3D { origin: p } }
+
+/// Apply the linear part, without translation (velocity or edge vector, not a normal).
+@inline pub fn Transform3D.vector(m: Transform3D, v: V3) -> V3 {
+    m.x.mul(v.x).add(m.y.mul(v.y)).add(m.z.mul(v.z))
+}
+/// Apply the full affine transform, including translation, to a 3D point.
+@inline pub fn Transform3D.point(m: Transform3D, p: V3) -> V3 {
+    m.origin.add(m.vector(p))
+}
+
+/// Parent after child. Keep all three columns: a rotated child under
+/// non-uniform scale is not in general another rotation times a scale.
+pub fn Transform3D.compose(parent: Transform3D, child: Transform3D) -> Transform3D {
+    Transform3D {
+        origin: parent.point(child.origin)
+        x: parent.vector(child.x), y: parent.vector(child.y), z: parent.vector(child.z)
+    }
+}
+
+/// Rotation from a nonzero XYZW quaternion, including normalization.
+pub fn Transform3D.quaternion(v: V3, w: f32) -> Transform3D {
+    let n = v.dot(v) + w * w
+    if !(n > 0.000000000001f32 && std.f32.is_finite(n)) { return Transform3D {} }
+    let k = 2.0f32 / n
+    let x = v.x
+    let y = v.y
+    let z = v.z
+    Transform3D {
+        x: v3(1.0-k*(y*y+z*z), k*(x*y+z*w), k*(x*z-y*w))
+        y: v3(k*(x*y-z*w), 1.0-k*(x*x+z*z), k*(y*z+x*w))
+        z: v3(k*(x*z+y*w), k*(y*z-x*w), 1.0-k*(x*x+y*y))
+    }
+}
+
+pub fn Transform3D.scaled(m: Transform3D, x: f32, y: f32, z: f32) -> Transform3D {
+    Transform3D { x: m.x.mul(x), y: m.y.mul(y), z: m.z.mul(z), ..m }
+}

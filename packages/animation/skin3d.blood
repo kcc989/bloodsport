@@ -1,0 +1,82 @@
+namespace animation
+
+@derive(Copy, Eq)
+pub enum SkinError { Output, Time, Track, Hierarchy, Influence, Geometry }
+
+priv fn finite(v: bloodshot.V3) -> bool {
+    std.f32.is_finite(v.x) && std.f32.is_finite(v.y) && std.f32.is_finite(v.z)
+}
+
+priv fn valid(t: bloodshot.Transform3D) -> bool {
+    finite(t.x) && finite(t.y) && finite(t.z) && finite(t.origin)
+}
+
+priv fn quat(key: bloodshot.SkinKey) -> bloodshot.RigidQuat {
+    bloodshot.RigidQuat { x: key.value.x, y: key.value.y, z: key.value.z, w: key.w }
+}
+
+/// Evaluate loader-validated tracks in seconds. World transforms are returned
+/// in node order, palette entries in skin.joints order. Discard output on error.
+@budget(max_heap_allocs: 0)
+pub fn sample_skin(asset: bloodshot.SkinAsset, seconds: f32,
+    mut world: [bloodshot.Transform3D], mut palette: [bloodshot.Transform3D]) fails { SkinError } {
+    if !std.f32.is_finite(seconds) { fail SkinError.Time }
+    if world.len < asset.nodes.len() || palette.len < asset.joints.len() { fail SkinError.Output }
+    for i in 0..asset.nodes.len() { world[i] = asset.nodes[i].local }
+    for track in asset.tracks {
+        let n = track.keys.len()
+        if n == 0 || track.node >= asset.nodes.len() { fail SkinError.Track }
+        let low = 0u64
+        let high = n-1
+        while high-low > 1 {
+            let mid = low + (high-low)/2
+            if seconds < track.keys[mid].time { high = mid } else { low = mid }
+        }
+        let a = track.keys[low]
+        let b = track.keys[high]
+        let t = if seconds <= a.time { 0.0f32 } else if seconds >= b.time { 1.0f32 }
+            else { (seconds-a.time)/(b.time-a.time) }
+        let node = track.node
+        if track.rotation {
+            let rotation = quat(a).slerp(quat(b), t)
+            world[node] = rotation.to_transform(world[node].origin)
+        } else {
+            world[node].origin = a.value.lerp(b.value, t)
+        }
+    }
+    for i in 0..asset.nodes.len() {
+        if asset.nodes[i].parent is .Some(p) {
+            if p >= i { fail SkinError.Hierarchy }
+            world[i] = world[p].compose(world[i])
+        }
+        if !valid(world[i]) { fail SkinError.Geometry }
+    }
+    for i in 0..asset.joints.len() {
+        let j = asset.joints[i]
+        if j.node >= asset.nodes.len() { fail SkinError.Hierarchy }
+        palette[i] = world[j.node].compose(j.inverse_bind)
+        if !valid(palette[i]) { fail SkinError.Geometry }
+    }
+}
+
+/// Transform bind positions to world space using four joint influences each.
+/// No normals, tangents or mesh-node transform are applied.
+@budget(max_heap_allocs: 0)
+pub fn skin_positions(bind: [bloodshot.V3], rows: [bloodshot.Influence],
+    palette: [bloodshot.Transform3D], mut out: [bloodshot.V3]) fails { SkinError } {
+    if out.len < bind.len || rows.len != bind.len { fail SkinError.Output }
+    for i in 0..bind.len {
+        let total = 0.0f32
+        let point = bloodshot.v3(0.0, 0.0, 0.0)
+        for k in 0..4 {
+            let j = rows[i].joints[k]
+            let w = rows[i].weights[k]
+            if j >= palette.len || !(w >= 0.0 && w <= 1.0) { fail SkinError.Influence }
+            if w > 0.0 { point = point.add(palette[j].point(bind[i]).mul(w)) }
+            total += w
+        }
+        if (total-1.0).abs() > 0.0001 { fail SkinError.Influence }
+        if !finite(point) { fail SkinError.Geometry }
+        out[i] = point.mul(1.0/total)
+    }
+}
