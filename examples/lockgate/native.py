@@ -11,6 +11,11 @@ buf=(c.c_uint8*1024)()
 size=recipe(buf,len(buf))
 assert 0<size<=len(buf)
 (folder/"lock.bsn").write_bytes(bytes(buf[:size]))
+replacement=lib.lockgate_replacement
+replacement.argtypes=recipe.argtypes
+size=replacement(buf,len(buf))
+assert 0<size<=len(buf)
+(folder/"next.bsn").write_bytes(bytes(buf[:size]))
 run=lib.lockgate_run
 run.argtypes=[c.c_uint32,c.c_uint32,c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
 run.restype=c.c_bool

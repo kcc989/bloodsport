@@ -24,6 +24,7 @@ export async function create(callbacks={}){
     });
     const key=nav.adopt(bakeRecipe(new Uint8Array(await bytes("lock.bsn"))));
     const alloc=n=>api.blood_alloc(n*4,16)>>>0;
-    return {api,key,alloc,data:alloc(20000),stats:alloc(10),close};
+    const replacement=async()=>nav.adopt(bakeRecipe(new Uint8Array(await bytes("next.bsn"))));
+    return {api,key,replacement,alloc,data:alloc(20000),stats:alloc(10),close};
   }catch(error){close();throw error}
 }

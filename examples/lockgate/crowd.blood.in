@@ -3,19 +3,28 @@
 /// Caller selects population and the mix between route and avoidance velocities.
 @export("lockgate_crowd")
 pub fn crowd(key:u32,count:u32,substeps:u32,blend:f32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
-    simulate_crowd(key,count,substeps,blend,0,mut stats)
+    simulate_crowd(key,count,substeps,blend,0,0,0,mut stats)
 }
 
 /// Interval between waves of four, in 40 ms simulation steps.
 @export("lockgate_bridge")
 pub fn bridge_run(key:u32,count:u32,substeps:u32,blend:f32,interval:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
     if interval<4 || interval>40 { return false }
-    simulate_crowd(key,count,substeps,blend,interval.to_u64(),mut stats)
+    simulate_crowd(key,count,substeps,blend,interval.to_u64(),0,0,mut stats)
 }
 
-priv fn simulate_crowd(key:u32,count:u32,substeps:u32,blend:f32,interval:u64,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
+/// Stop admissions at step 200. Drain all previously admitted crossings,
+/// retire the old mesh at step 340, then replan against link 72.
+@export("lockgate_recover")
+pub fn recover(key:u32,replacement:u32,count:u32,bonus:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
+    if replacement==0 || replacement==key || bonus>100 || stats.len()!=33 { return false }
+    simulate_crowd(key,count,8,0.45,4,replacement,bonus.to_u64(),mut stats)
+}
+
+priv fn simulate_crowd(key:u32,count:u32,substeps:u32,blend:f32,interval:u64,replacement:u32,bonus:u64,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE } {
+    let recovering=replacement!=0
     let crossing=interval!=0
-    if substeps<1 || substeps>32 || count<2 || count>200 || !(blend>=0.0 && blend<=1.0) || stats.len()!=(if crossing {20u64} else {12u64}) { return false }
+    if substeps<1 || substeps>32 || count<2 || count>200 || !(blend>=0.0 && blend<=1.0) || stats.len()!=(if recovering {33u64} else if crossing {20u64} else {12u64}) { return false }
     let n=count.to_u64()
     let .Some(world)=physics.World.create(physics.Vector {y:if crossing {-9.81} else {0.0}}) else { return false }
     defer { let _=world.close() }
@@ -66,8 +75,41 @@ priv fn simulate_crowd(key:u32,count:u32,substeps:u32,blend:f32,interval:u64,mut
     let min_y:f32=1.0
     let ticket=n
 
-    let budget=if crossing {400+10*n} else {400u64}
+    let lane=Vec.filled(n,0u64)
+    let joined=Vec.filled(n,0u64)
+    let max_wait:u64=0
+    let sum_wait:u64=0
+    let drain_count:u64=0
+    let drained_at:u64=0
+    let replanned:u64=0
+    let requests:u64=0
+    let revoked:u64=0
+    let resume_tick:u64=0
+    let favored:u64=0
+    let ordinary:u64=0
+    let grant:u32=71
+    let granted:u64=0
+    let expiries:u64=0
+    let overrides:u64=0
+    let budget=if recovering {800+28*n} else if crossing {400+10*n} else {400u64}
     for tick in 0..budget {
+        let shut=recovering && tick>=200 && tick<340
+        if recovering && tick==200 {
+            drain_count=entered-acked
+            if ticket!=n { revoked+=1 }
+            ticket=n
+        }
+        if shut && acked==entered && drained_at==0 { drained_at=tick }
+        if recovering && tick==340 {
+            if entered!=acked || acked!=arrived || !renew(mut routes,replacement) { return false }
+            for j in 0..bodies.len() {
+                if done[j] { continue }
+                let .Some(pos)=world.position(bodies[j]) else { return false }
+                lane[j]=routes.paths.len()
+                if !plan(mut routes,at(pos.x,pos.z),at(22.0,5.0)) { return false }
+                replanned+=1
+            }
+        }
         let admitted=if crossing {std.num.min(n,4*(1+tick/interval))} else {n}
         for i in bodies.len()..admitted {
             let z=if crossing {3.2+(i%4).to_f32()*1.2} else {5.0+((i%rows).to_f32()-(rows.to_f32()-1.0)*0.5)*0.34}
@@ -77,12 +119,22 @@ priv fn simulate_crowd(key:u32,count:u32,substeps:u32,blend:f32,interval:u64,mut
                 shape:.Ball {radius:0.15},material:physics.Material {friction:0.0}
             }) else { return false }
             bodies.push(body)
+            lane[i]=routes.paths.len()
             if !plan(mut routes,at(x,z),at(22.0,5.0)) { return false }
         }
         index.clear()
         let in_flight:u64=0
         let next=n
         let best:f32=10000.0
+        let rank:u64=100000
+        let closest=n
+        let senior=n
+        let oldest:u64=100000
+        let expired=recovering && ticket!=n && tick-granted>=18
+        if expired {
+            ticket=n
+            expiries+=1
+        }
         if tick==145 && !world.remove(gate) { return false }
         // Read the entire physical snapshot before committing velocities.
         for i in 0..admitted {
@@ -100,7 +152,7 @@ priv fn simulate_crowd(key:u32,count:u32,substeps:u32,blend:f32,interval:u64,mut
                 on_span+=1
             }
             if phase[i]==1 && (p.x-17.0).abs()<0.13 && (p.z-5.0).abs()<0.13 {
-                if !support[i] || !ack(routes,i) { return false }
+                if !support[i] || !ack(routes,lane[i]) { return false }
                 phase[i]=2
                 acked+=1
             }
@@ -120,19 +172,39 @@ priv fn simulate_crowd(key:u32,count:u32,substeps:u32,blend:f32,interval:u64,mut
             if !index.insert(i,actors[i].position) { return false }
             let target=at(17.0,5.0)
             if phase[i]!=1 {
-                let .Some(waypoint)=aim(mut routes,i,at(p.x,p.z)) else { return false }
+                let .Some(waypoint)=aim(mut routes,lane[i],at(p.x,p.z)) else { return false }
                 queries+=1
                 target=waypoint.target
                 let ex=p.x-13.0
                 let ez=p.z-5.0
                 let d=ex*ex+ez*ez
-                // Nearest applicant wins next tick, ties by slot. Only the
+                // Default to proximity. Recovery trials rank ready applicants. Only the
                 // ticket holder may leave staging and enter the link.
                 if crossing && phase[i]==0 && ticket!=i && p.x>11.0 {
-                    if d<best { best=d; next=i }
-                    target=at(12.5,p.z)
+                    if recovering {
+                        if joined[i]==0 { joined[i]=tick; requests+=1 }
+                        // Earlier arrivals win. A priority request can overtake
+                        // only within a bounded window. Slot breaks equal ranks.
+                        let score=joined[i]+(if i%5==0 {0u64} else {bonus})
+                        if !shut {
+                            if d<best { best=d; closest=i }
+                            if p.x>=12.02 && d<=0.95 {
+                                if score<rank { rank=score; next=i }
+                                if joined[i]<oldest { oldest=joined[i]; senior=i }
+                            }
+                        }
+                    } else if d<best { best=d; next=i }
+                    target=at(if recovering {12.1} else {12.5},p.z)
                 }
                 if crossing && phase[i]==0 && ticket==i && d<0.035 {
+                    if recovering {
+                        if shut || grant!=routes.link || joined[i]==0 { return false }
+                        let waited=tick-joined[i]
+                        max_wait=std.num.max(max_wait,waited)
+                        sum_wait+=waited
+                        if i%5==0 { favored+=1 } else { ordinary+=1 }
+                        if tick>=340 && resume_tick==0 { resume_tick=tick }
+                    }
                     ticket=n
                     phase[i]=1
                     entered+=1
@@ -145,7 +217,14 @@ priv fn simulate_crowd(key:u32,count:u32,substeps:u32,blend:f32,interval:u64,mut
             let scale=2.5/std.num.max(0.1,std.f32.sqrt(dx*dx+dz*dz))
             actors[i].desired=bloodsport.nav.Point {x:dx*scale,z:dz*scale}
         }
-        if ticket==n { ticket=next }
+        if ticket==n {
+            if recovering && (expired || next==n) {
+                next=closest
+            } else if recovering && next!=senior { overrides+=1 }
+            ticket=next
+            granted=tick
+            grant=routes.link
+        }
         max_crossing=std.num.max(max_crossing,in_flight)
         max_active=std.num.max(max_active,admitted-arrived)
         if arrived==n { break }
@@ -205,6 +284,21 @@ priv fn simulate_crowd(key:u32,count:u32,substeps:u32,blend:f32,interval:u64,mut
         stats[17]=examined.to_f32()
         stats[18]=brute.to_f32()
         stats[19]=min_y
+        if recovering {
+            stats[20]=requests.to_f32()
+            stats[21]=drain_count.to_f32()
+            stats[22]=drained_at.to_f32()
+            stats[23]=revoked.to_f32()
+            stats[24]=replanned.to_f32()
+            stats[25]=resume_tick.to_f32()
+            stats[26]=max_wait.to_f32()
+            stats[27]=sum_wait.to_f32()
+            stats[28]=favored.to_f32()
+            stats[29]=ordinary.to_f32()
+            stats[30]=routes.link.to_f32()
+            stats[31]=expiries.to_f32()
+            stats[32]=overrides.to_f32()
+        }
     }
     true
 }
