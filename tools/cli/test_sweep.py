@@ -8,12 +8,17 @@ import unittest
 
 from PIL import Image
 
+import failure_pixels
 import sweep
 
 HERE = Path(__file__).resolve().parent
 APP = HERE / "object_example"
 PLAN = APP / "plan.json"
 SUITE = APP / "sweep.json"
+
+
+def setUpModule():
+    failure_pixels.program()  # The player has a time limit, so build its image program first.
 
 
 class Trials(unittest.TestCase):
