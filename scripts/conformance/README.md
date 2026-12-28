@@ -218,6 +218,19 @@ shader and shadow transfer function for depth contours.
 [Flight](../../examples/draw/field/FLIGHT.md) reads the installed motion
 shader and supplies two corresponding mesh poses. It checks morph motion
 and history resets. Skeletal pose correspondence remains application work.
+
+To test a skinned mesh with the same commands and shaders, run
+[`scripts/conformance/skinned-motion.sh`](skinned-motion.sh) with the same
+tools and Pillow. The script prepares the
+[CC0 Knight](../../examples/rig-view/CHARACTER.md) from `target/Knight.glb`
+or downloads and verifies it. This separate installation adds `animation`
+and `assets`, pulling in `bloodshot`. The
+[graphics Stride example](../../examples/draw/field/stride) supplies
+CPU-skinned vertex pairs for the motion pass. The check compares native
+readback, a NumPy projection and browser output after device recreation.
+This tests temporal reconstruction separately from the
+[foot-placement example](stride). No solver or optional world is needed.
+
 The application scripts compile Blood
 to Linux and WASM using the installed command adapters. They compare native
 and browser output after movement and two resource rebuilds, check samples

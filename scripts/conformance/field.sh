@@ -32,6 +32,7 @@ cd "$stage/project"
 timeout 120s examples/draw/field/build.sh
 # Bound the enlarged gallery separately from compiler and archive time.
 timeout 120s examples/draw/field/native.sh
-timeout 180s python3 examples/draw/field/check.py
+# Flight adds 42 cross-host frames plus paired motion and history checks.
+timeout 300s python3 examples/draw/field/check.py
 timeout 60s python3 "$root/scripts/sdk.py" "$kit" --audit "$stage/sdk" "${selection[@]}" > "$stage/after.json"
 cmp "$stage/lock.json" "$stage/after.json"
