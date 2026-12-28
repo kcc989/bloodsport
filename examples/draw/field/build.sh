@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+root=$PWD
+demo=examples/draw/field
+out=$root/target/field
+export PATH="$root/.tools/blood:$PATH"
+mkdir -p "$out/web"
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+cp -R packages/gfx "$stage/"
+mkdir "$stage/field"
+cp "$demo"/*.blood "$stage/field/"
+echo 'Workspace {toolchain:"0.0.25",members:["gfx","field"]}' >"$stage/workspace.blood"
+(cd "$stage" && blood check && blood test &&
+ blood build field --target wasm32-unknown-unknown --emit cdylib -o "$out/web/field.wasm" &&
+ blood build field --emit cdylib --emit-header "$out/field.h" -o "$out/libfield.so")
+cp "$demo"/{*.wgsl,index.html,app.js} backends/gfx-web/commands.js "$out/web/"

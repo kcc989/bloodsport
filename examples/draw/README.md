@@ -1,5 +1,7 @@
 # One Bloodshot triangle
 
+See [Signal field](field/README.md) for Blood command batches, caller-authored WGSL compute and render passes, and resource lifetimes.
+
 Run from the repository root after `scripts/bootstrap.sh`. The build checks and tests
 an isolated two-package Blood workspace. Use Clang 19, LLD and Blood 0.0.25.
 

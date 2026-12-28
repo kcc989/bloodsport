@@ -1,0 +1,47 @@
+namespace field
+
+@export("field_validate")
+pub fn validate(mut slots:[gfx.Command],ops:[gfx.Command],bytes:u32,shaders:u32) -> u32 {
+    if gfx.validate_commands(mut slots,ops,bytes,shaders) {1} else {0}
+}
+
+/// The application records one setup, any number of frames, then teardown.
+/// Each complete lifecycle advances all eight handle generations.
+@export("field_plan")
+pub fn plan(mut ops:[gfx.Command],mut payload:[u32],phase:u32,generation:u32,x:u32,y:u32) -> u32 {
+    if ops.len < 9 || payload.len < 4 || generation>0x03ffffff { return 0 }
+    let base=generation*64
+    if phase==0 {
+        payload[0]=0xff28160d
+        payload[1]=0xff94622b
+        payload[2]=0xffc4e14c
+        payload[3]=0xffbbecff
+        ops[0]=gfx.buffer(base+1,gfx.BufferDesc { bytes:16,uniform:true })
+        ops[1]=gfx.buffer(base+2,gfx.BufferDesc { bytes:640*384*4 })
+        ops[2]=gfx.texture(base+3,gfx.TextureDesc { width:4,height:1 })
+        ops[3]=gfx.sampler(base+4,gfx.SamplerDesc {})
+        ops[4]=gfx.compute_pipeline(base+5,0)
+        ops[5]=gfx.render_pipeline(base+6,1)
+        ops[6]=gfx.bind_group(base+7,gfx.BindDesc {pipeline:base+5,resources:[base+1,base+2,0,0]})
+        ops[7]=gfx.bind_group(base+8,gfx.BindDesc {pipeline:base+6,resources:[base+2,base+3,base+4,0]})
+    } else if phase==1 {
+        if x>=640 || y>=384 { return 0 }
+        payload[0]=x
+        payload[1]=y
+        payload[2]=640
+        payload[3]=384
+        ops[0]=gfx.upload(base+1,0,0,16)
+        ops[1]=gfx.dispatch(gfx.Dispatch {group:base+7,x:80,y:48})
+        ops[2]=gfx.render(gfx.Render {group:base+8,vertices:3})
+        ops[3]=gfx.finish()
+        return 4
+    } else if phase==2 {
+        for i in 0..8 { ops[i]=gfx.dispose(base+8-i.to_u32()) }
+    } else if phase==3 {
+        ops[0]=gfx.dispose(base+2)
+        ops[1]=gfx.finish()
+        return 2
+    } else { return 0 }
+    ops[8]=gfx.finish()
+    9
+}

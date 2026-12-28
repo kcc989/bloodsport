@@ -1,0 +1,5 @@
+Package {
+    name: "field"
+    deps: [Dep { name: "gfx" }]
+    ffi: Ffi { symbols:["field_plan","field_validate"] }
+}
