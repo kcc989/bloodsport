@@ -17,6 +17,8 @@ SIZE = (640, 400)
 
 
 def command(action):
+    if action == "clear":
+        return dict(steps=1, move=[320, 200])
     if action in ("left", "right"):
         return dict(steps=1, move=[180 if action == "left" else 460, 200])
     scale = {"compact": .5, "full": 1}[action]
@@ -25,6 +27,30 @@ def command(action):
 
 def values(row):
     return {"shape.radius": round(row["radius"]), "shape.scale": row["scale"], "cursor.x": round(row["x"])}
+
+
+def publish(request, step, provenance):
+    if not request.get("selection"):
+        return emit("pointer.lab.1", request, step, provenance)
+    # The application owns the selection lifetime independently of the triangle.
+    selection = None
+    serial = frame = 0
+
+    def select(action):
+        nonlocal selection, serial, frame
+        if action == "clear":
+            selection = None
+        elif action in ("left", "right") and selection is None:
+            serial += 1
+            selection = {"id": serial}
+        elif selection is None:
+            raise ValueError("select a shape before tuning")
+        fields, capture = step(action)
+        frame += 1
+        fields.update({"selection.id": selection["id"] if selection else 0, "host.frame": frame})
+        return fields, capture
+
+    emit("pointer.selection.1", request, select, provenance)
 
 
 def native(request):
@@ -48,7 +74,7 @@ def native(request):
                 Image.frombytes("RGBA", SIZE, raw).save(dest)
         return values(sample["rows"][0]), capture
 
-    emit("pointer.lab.1", request, step, dict(host="native", binary=hashlib.sha256(library.read_bytes()).hexdigest()))
+    publish(request, step, dict(host="native", binary=hashlib.sha256(library.read_bytes()).hexdigest()))
 
 
 def web(request):
@@ -70,13 +96,14 @@ def web(request):
             row, png = page.evaluate("""cmd => [window.bloodsport.step(cmd),
                 document.querySelector('canvas').toDataURL().split(',')[1]]""", cmd)
             return values(row), lambda path: path.write_bytes(b64decode(png, validate=True))
-        emit("pointer.lab.1", request, step, dict(host="Chromium " + browser.version,
+        publish(request, step, dict(host="Chromium " + browser.version,
             binary=hashlib.sha256((site / "draw.wasm").read_bytes()).hexdigest()))
         browser.close()
 
 
-def main(host):
+def main(host, selection=False):
     request = dict(commands=(line.strip() for line in sys.stdin)) if sys.argv[1:] == ["--interactive"] else json.load(sys.stdin)
     if request.get("start") or request.get("snapshot"):
         raise ValueError("replay from tick zero")
+    request["selection"] = selection
     (native if host == "native" else web)(request)

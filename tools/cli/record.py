@@ -109,6 +109,7 @@ def capture(proc, app, schema, actions, folder, condition, sequence, args):
         if len(line) > 65536:
             raise ValueError("request exceeds 64 KiB")
         request = json.loads(line)
+        confirmation = []
         if request == {"op": "finish"}:
             break
         if type(request) is dict and "op" in request:
@@ -121,13 +122,29 @@ def capture(proc, app, schema, actions, folder, condition, sequence, args):
                 view = public_objects.snapshot(trace, request["name"], request["tick"])
                 send(event="object", **view, frame_sha256=frames[folder / f"{request['tick']:04d}.png"])
                 continue
+            if request["op"] == "diff":
+                if (not trace or not {"name", "before", "after"} <= request.keys()
+                        or request.keys() - {"op", "name", "before", "after", "component", "properties", "generation"}):
+                    raise ValueError("expected a bounded recorded object diff")
+                request.pop("op")
+                send(event="diff", **public_objects.compare_frames(trace, folder, **request))
+                continue
             if request["op"] == "tune":
-                if (not args.allow_tuning or set(request) != {"op", "preset", "after"}
+                if (not args.allow_tuning or set(request) - {"generation"} != {"op", "preset", "after"}
                         or type(request["after"]) is not int or not inputs or request["after"] != len(inputs)-1
                         or request["preset"] not in presets):
                     raise ValueError("expected enabled registered preset after the latest tick")
                 preset = presets[request["preset"]]
-                request = dict(input=request["preset"], expect=[dict(stream=preset["stream"], values=[preset["value"]])])
+                if "object" in preset:
+                    target = preset["object"]
+                    current = public_objects.history(trace, target)["rows"][-1]["generation"]
+                    if type(request.get("generation")) is not int or not current or current != request["generation"]:
+                        raise ValueError("stale or absent tuning target")
+                    confirmation.append(dict(stream=schema["identities"][target], values=[current]))
+                elif "generation" in request:
+                    raise ValueError("preset does not register a generation")
+                confirmation.append(dict(stream=preset["stream"], values=[preset["value"]]))
+                request = dict(input=request["preset"], expect=confirmation)
         elif type(request) is dict and request.get("input") in presets:
             raise ValueError("use an explicit tune operation for presets")
         if request == {"op": "get"}:
@@ -180,6 +197,8 @@ def capture(proc, app, schema, actions, folder, condition, sequence, args):
         sample = trace["ticks"][-1]
         image = folder / f"{i:04d}.png"
         frames[image] = frame_hash(image)
+        if objects:
+            sample["frame_sha256"] = frames[image]
         checks = scenarios.evaluate(dict(inputs=inputs, expect=expected[-len(rules):]), schema, trace)
         last = dict(tick=i, action=action, observations=sample["streams"], checks=checks,
                     state_hash=sample["state_hash"], frame=image.name,
@@ -187,7 +206,7 @@ def capture(proc, app, schema, actions, folder, condition, sequence, args):
         if condition is not None:
             last["breakpoint"] = recordings.matches(trace, i, condition)
         send(event="sample", sample=last)
-        if action in presets and not checks[-1]["pass"]:
+        if confirmation and not all(row["pass"] for row in checks[-len(confirmation):]):
             break  # Preserve failure evidence without dispatching further actions.
         if last.get("breakpoint"):
             break
@@ -262,6 +281,8 @@ def run(args, reserved):
     for image, digest in frames.items():
         if frame_hash(image) != digest:
             raise ValueError("player changed a recorded frame")
+    for label in schema.get("identities", {}):
+        public_objects.history(trace, label)
     trace.update(adapter_sha256=identity, scenario=args.name)
     suite = dict(name=app, trace_schema=schema, scenarios={args.name: case})
     checks = scenarios.evaluate(case, schema, trace)

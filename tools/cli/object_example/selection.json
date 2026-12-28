@@ -1,0 +1,23 @@
+{
+  "name": "selection-lab",
+  "trace_schema": {
+    "id": "pointer.selection.1",
+    "objects": {"selection": ["selection.id", "cursor.x", "shape.scale", "shape.radius"]},
+    "identities": {"selection": "selection.id"},
+    "components": {"selection": {"position": ["cursor.x"], "appearance": ["shape.radius", "shape.scale"]}},
+    "presets": {"compact": {"object":"selection","stream": "shape.scale", "value": 0.5}},
+    "streams": {
+      "selection.id": {"kind":"event","type":"integer","per_tick":true},
+      "cursor.x": {"kind":"event","type":"integer","per_tick":true},
+      "shape.scale": {"kind":"event","type":"number","per_tick":true},
+      "shape.radius": {"kind":"event","type":"integer","per_tick":true},
+      "host.frame": {"kind":"event","type":"integer","per_tick":true}
+    }
+  },
+  "record_actions": {
+    "left": [{"stream":"cursor.x","values":[180]}],
+    "right": [{"stream":"cursor.x","values":[460]}],
+    "clear": [{"stream":"selection.id","values":[0]}],
+    "compact": [{"stream":"shape.radius","values":[72]}]
+  }
+}
