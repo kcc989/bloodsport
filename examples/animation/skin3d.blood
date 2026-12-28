@@ -160,3 +160,64 @@ test "parent after child, STEP scale boundary, rotation and cycle rejection" {
         catch { bloodshot.Error { .. } => true }
     assert rejected
 }
+
+priv fn check_blend() fails { bloodshot.Error, animation.SkinError } {
+    let bytes = hinge()
+    let a = assets.load_skin(bytes.view_of(),2,0,.Some(0))?
+    let other = hinge_variant(true,false)
+    let b = assets.load_skin(other.view_of(),2,0,.Some(0))?
+    let empty = animation.LocalPose { translation: bloodshot.v3(0.0,0.0,0.0) }
+    let left = [empty;3]
+    let right = [empty;3]
+    let mixed = [empty;3]
+    let world = [bloodshot.Transform3D {};3]
+    let palette = [bloodshot.Transform3D {};2]
+    let before = std.perf.heap_allocs()
+    animation.sample_locals(a,0.5,mut left)?
+    animation.sample_locals(b,2.0,mut right)?
+    // Keep the root translation from A. Blend only the local child channels.
+    animation.blend_locals(left,right,0.5,[1.0f32,0.0,0.0],mut mixed)?
+    animation.pose_skin(a,mixed,mut world,mut palette)?
+    let motion = animation.root_motion(a,1,-1.0,0.5)?
+    assert std.perf.heap_allocs() == before
+    assert motion.displacement.z == 0.5 && world[0].origin.z == 0.5
+    assert (world[0].x.length()-1.5).abs() < 0.00001
+    assert (world[0].x.x-1.5*std.f32.cos(std.f32.PI*0.625)).abs() < 0.00001
+    // The application may consume displacement and keep geometry in place.
+    mixed[1].translation = mixed[1].translation.sub(motion.displacement)
+    animation.pose_skin(a,mixed,mut world,mut palette)?
+    assert palette[1].origin.z == 0.0
+    assert animation.root_motion(a,1,0.5,0.0)?.displacement.z == -0.5
+}
+
+test "masked local clip blend, application-controlled root displacement and reverse seek" {
+    check_blend()?
+}
+
+test "invalid masks and non-root motion are refused" {
+    let empty = animation.LocalPose { translation: bloodshot.v3(0.0,0.0,0.0) }
+    let out = [empty]
+    let bad = try { animation.blend_locals([empty],[empty],0.0,[std.f32.NAN],mut out)?; false }
+        catch { animation.SkinError.Influence => true, _ => false }
+    assert bad
+    let bytes = hinge()
+    let asset = assets.load_skin(bytes.view_of(),2,0,.Some(0))?
+    let child = try { let _ = animation.root_motion(asset,0,0.0,1.0)?; false }
+        catch { animation.SkinError.Hierarchy => true, _ => false }
+    assert child
+}
+
+test "root rotation is relative to the start orientation and composes in local order" {
+    let bytes = hinge()
+    let asset = assets.load_skin(bytes.view_of(),2,0,.Some(0))?
+    // Move the authored rotation channel from the child to its parent.
+    asset.nodes[0].rotation_track = .None
+    asset.nodes[1].rotation_track = .Some(1)
+    asset.tracks[1].node = 1
+    let h = std.f32.sqrt(0.5)
+    asset.tracks[1].keys[0] = bloodshot.SkinKey { time: 0.0, value: bloodshot.v3(h,0.0,0.0), w: h }
+    let delta = animation.root_motion(asset,1,0.0,2.0)?
+    let start = bloodshot.RigidQuat { x: h, w: h }
+    let end = start.mul(delta.rotation)
+    assert (end.z-1.0).abs() < 0.00001 && end.y.abs() < 0.00001
+}

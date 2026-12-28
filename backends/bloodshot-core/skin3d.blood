@@ -3,6 +3,7 @@ namespace bloodshot
 /// Node indices preserve the file order. Palette order is the original skin.joints order.
 @derive(Copy)
 pub struct SkinNode { pub parent: Option<u64> = .None, pub local: Transform3D
+    pub matrix: bool = false
     pub rotation: RigidQuat = RigidQuat {}
     pub scale: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }
     pub rotation_track: Option<u64> = .None
@@ -116,7 +117,7 @@ priv fn skin_nodes(doc: GlbRoot) -> Vec<SkinNode> fails { Error } {
         // Keep its local transform for descendants, using upstream validation.
         let local = n.clone()
         local.skin = .None
-        let entry = SkinNode { local: glb_local(local)? }
+        let entry = SkinNode { local: glb_local(local)?, matrix: n.matrix is .Some(_) }
         if n.rotation is .Some(q) {
             entry.rotation = RigidQuat { x: q[0], y: q[1], z: q[2], w: q[3] }
         }

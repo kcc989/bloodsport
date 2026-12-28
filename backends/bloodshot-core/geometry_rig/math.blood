@@ -20,6 +20,23 @@ pub fn RigidQuat.normalized(q: RigidQuat) -> RigidQuat {
     RigidQuat { x: q.x * inv, y: q.y * inv, z: q.z * inv, w: q.w * inv }
 }
 
+/// Inverse of a unit quaternion (its conjugate).
+@inline
+pub fn RigidQuat.conjugate(q: RigidQuat) -> RigidQuat {
+    RigidQuat { x: -q.x, y: -q.y, z: -q.z, w: q.w }
+}
+
+/// Hamilton product `a * b` (applies `b` first, then `a`).
+@inline
+pub fn RigidQuat.mul(a: RigidQuat, b: RigidQuat) -> RigidQuat {
+    RigidQuat {
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+    }
+}
+
 /// Shortest-arc spherical linear interpolation between unit quaternions `a` and `b`.
 pub fn RigidQuat.slerp(a: RigidQuat, b: RigidQuat, t: f32) -> RigidQuat {
     let u = clamp_f32(t, 0.0f32, 1.0f32)

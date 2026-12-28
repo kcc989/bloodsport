@@ -34,4 +34,4 @@ extract("gltf3d", (7, 7), (11, 30), (39, 127), (314, 412), (451, 478), (538, 569
 extract("puppet", (1, len(sources["puppet"])))
 extract("puppet_graph", (1, len(sources["puppet_graph"])))
 extract("viewfinder", (4, 6))
-extract("math", (3, 12), (25, 34), (67, 104), (333, 336))
+extract("math", (3, 12), (25, 51), (67, 104), (333, 336))
