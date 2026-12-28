@@ -1,0 +1,8 @@
+Package {
+    name: "audio_sdl"
+    caps: []
+    ffi: Ffi {
+        symbols: ["bs_pcm_*"]
+        linux: Link { c_sources: ["queue.c"], libs: ["SDL2"] }
+    }
+}

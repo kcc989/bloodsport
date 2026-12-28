@@ -1,0 +1,23 @@
+namespace queue_demo
+
+pub fn main() needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    provide { audio_sdl.Host } {
+        let .Some(device) = audio_sdl.open() else { assert false; return }
+        let pcm: Vec<f32> = Vec.filled(4096, 0.0)
+        pcm[0] = 0.25
+        pcm[1] = -0.5
+        let t = std.perf.now_ns()
+        assert device.submit(pcm) is .Queued
+        let ns = std.perf.now_ns() - t
+        pcm[0] = 0.0
+        assert device.frames() == 2048
+        assert device.resume()
+        for _ in 0..200 {
+            if device.frames() == 0 { break }
+            std.sys.Clock.sleep(std.time.nanos(5000000))
+        }
+        assert device.frames() == 0
+        assert device.close()
+        std.sys.Stdio.write_out("Submitted 2048 stereo frames in ${ns} ns\n")?
+    }
+}
