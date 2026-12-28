@@ -202,3 +202,79 @@ impossible platform offset. Phase search cannot guarantee reachable poses
 or smoothness. The drop cap remained five throughout. All four native traces
 matched exact repeats and Chromium on this run, including the sampled mesh.
 Timing excludes preparation and drawing.
+
+## Optional motion limits and fallback
+
+![Live Fox comparison with constrained phase selection](limits.png)
+
+Choose **Compare motion limits**. The right side measures projected motion
+for both feet. The left side uses the ordinary phase score. The Fox capture
+uses the same license and attribution as above.
+
+`phase_motion` computes point displacement and the magnitude of the
+difference between two finite-difference velocity vectors. Supply both
+sample intervals in seconds and consistent space and units. Use one
+`PhaseMotion` per candidate with `select_limited_phase`. The caller can
+combine points or use a different predictor. This application uses the
+maximum over the two feet for each metric. The outgoing points come from
+the last two pre-IK poses. The incoming points are at simulation ticks 20
+and 21 after the proposed start, evaluated at the destination playback rate.
+
+The example normalizes each distance by one Fox unit or 0.01 Knight units.
+The limits are 30 normalized units and 400 normalized units per second.
+Motion penalties add 0.5 times travel and 0.02 times velocity change.
+These choices are illustrative. The bounds constrain candidate features.
+They cannot cap actual post-IK travel, especially while releasing a foot.
+
+- An accepted result meets both limits and includes both penalties.
+- If the motion limits exclude every otherwise eligible candidate,
+  `fallback` is true and the ordinary score selects a phase. This demo
+  accepts it and displays **Fallback**. A caller requiring hard limits
+  can hold or decline the switch.
+- If even the original pose or time constraints exclude every candidate,
+  the result is `.None`. The example restarts at zero.
+
+The demo latches offset and rate once per clip change. Selection never
+advances the clock itself. The native test also changes modes every tick
+for 510 updates, checking cue masks and hip displacement over three full
+Walk cycles and rejecting each repeated tick.
+
+### Optional independent humanoid replay
+
+Place the [CC0 KayKit Knight by Kay Lousberg](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/blob/672074b73ba276876a19e8816ecdc5241817ab47/addons/kaykit_character_pack_adventures/Characters/gltf/Knight.glb)
+at `target/Knight.glb`. Run `examples/animation/interrupt.sh --knight`
+and serve the same directory as above. Open `/?human`. The script checks
+the local file hash and never downloads it. The original 57-node rig uses
+Idle, Walking_A and Running_A. The visual projects its joint origins.
+The search receives no contact marker windows for this asset. Targets
+alternate every 60 ticks, with 10-tick ramps. The hip delta check uses
+the translation on node 49 for the humanoid and node 4 for Fox.
+
+![Live joint projections from the KayKit clips](human.png)
+
+### Observed tradeoffs
+
+Ordinary phase matching → motion limits on the same sequences. Each row
+uses that rig's model units. The switch statistic is the 95th percentile
+of maximum node travel on the first tick. Errors use full-weight contacts.
+
+| Replay | Accepted / fallback | Unreachable | Mean error | Switch p95 | Peak step | Mean drop |
+|---|---:|---:|---:|---:|---:|---:|
+| Fox dual | 68 / 0 | 127 → 127 | 2.432 → 2.432 | 1.771 → 1.763 | 2.332 → 2.204 | 0.825 → 0.825 |
+| Fox alternating | 69 / 2 | 24 → 42 | 0.038 → 0.068 | 2.370 → 2.247 | 6.254 → 6.254 | 0.758 → 0.906 |
+| Knight alternating | 71 / 0 | 8 → 8 | 0.000103 → 0.000108 | 0.01893 → 0.02034 | 0.05378 → 0.05380 | 0.00644 → 0.00651 |
+
+Idle entries and switches without active targets skip search. The limits
+slightly reduced Fox p95 travel but worsened alternating foot tracking.
+The humanoid results also show why these weights are opt-in.
+
+| Replay | Native median switch µs | Chromium replay µs/tick |
+|---|---:|---:|
+| Fox dual | 14.68 → 15.91 | 10.45 → 10.61 |
+| Fox alternating | 13.42 → 14.75 | 10.22 → 10.52 |
+| Knight alternating | 23.86 → 27.01 | 20.31 → 20.91 |
+
+Chromium 156 matched every native output row in this run. The first
+humanoid reopen sequence grew linear memory by 192 KiB before stabilizing.
+The runner checks that memory stays constant during each playback and
+across repeated warm opens. These CPU timings exclude loading and drawing.
