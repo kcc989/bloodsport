@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+root=$PWD
+blood=${BLOOD:-$root/.tools/blood/blood}
+if [[ ! -x $blood ]]; then blood=$(command -v blood); fi
+blood=$(realpath "$blood")
+python3 backends/bloodshot-core/verify.py
+out=$root/target/rig-view
+mkdir -p "$out"/web
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+cp -R backends/bloodshot-core packages/{assets,gfx,animation} "$stage/"
+mkdir "$stage/demo"
+cp examples/rig-view/*.blood "$stage/demo/"
+cd "$stage"
+echo 'Workspace { toolchain: "0.0.25", members: ["bloodshot-core","assets","animation","gfx","demo"] }' > workspace.blood
+"$blood" check
+"$blood" test
+"$blood" build rig_view --target wasm32-unknown-unknown --emit cdylib -o "$out/web/rig.wasm"
+"$blood" build rig_view --emit cdylib --emit-header "$out/rig.h" -o "$out/librig.so"
+cd "$root"
+python3 examples/rig-view/fixture.py > "$out/web/robot.glb"
+cp examples/rig-view/{index.html,app.js} backends/gfx-web/lit.{js,wgsl} vendor/bloodshot/{LICENSE,THIRD-PARTY-NOTICES.md} "$out/web/"
