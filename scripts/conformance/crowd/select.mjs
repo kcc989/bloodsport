@@ -1,10 +1,18 @@
 // Check every compacted row against the original world and every phase
 // before measuring the browser. The same runner order is never assumed.
 import {readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
 import {join} from "node:path";
 import assert from "node:assert/strict";
 import {bridge,reader} from "./solver.mjs";
-const file = name => readFileSync(join(process.argv[2],"web",name));
+const build = JSON.parse(readFileSync(join(process.argv[2],"build.json")));
+const digest = data => createHash("sha256").update(data).digest("hex");
+const file = name => {
+  const data = readFileSync(join(process.argv[2],"web",name));
+  assert.equal(digest(data),build.sha256[name]);
+  return data;
+};
+assert.equal(digest(readFileSync(new URL("solver.mjs",import.meta.url))),build.sha256["solver.mjs"]);
 const load = (name,env={}) => new WebAssembly.Instance(new WebAssembly.Module(file(name+".wasm")),{env}).exports;
 const host = bridge(load("solver")), app = load("app",host.env);
 app.__wasm_call_ctors?.();
@@ -25,7 +33,8 @@ assert.equal(app.crowd_open(state,n),1);
 const sample=reader(host,app,state,travel,2,n);
 const active=Array.from({length:n},(_,i)=>i).filter(i=>i*37%200<50);
 assert.equal(app.crowd_select(state,n,view,1,ids,n-1,1),0);
-let changed=0;
+const baseline=alloc(3716*16), coarse=alloc(3716*16);
+let changed=0, squared=0, peak=0, radius=0;
 for(let tick=0;tick<96;tick++){
   host.reset();
   assert.equal(app.crowd_advance(state,n),1);
@@ -39,6 +48,22 @@ for(let tick=0;tick<96;tick++){
   assert.equal(app.crowd_pose(key,state,n,ids,50,selected,50*41,tick,0),1);
   assert.equal(app.crowd_pose(key,state,n,ids,50,tiered,50*41,tick,1),1);
   assert.equal(app.crowd_allocs(),before);
+  // Index 0 is a far-row runner. Its first 48 ticks visit every phase of
+  // the only clip. Skinned world positions use a 0.21 scene scale.
+  if (tick<48) {
+    assert.equal(app.crowd_surface(bind,3716,selected,41,baseline,3716),1);
+    assert.equal(app.crowd_surface(bind,3716,tiered,41,coarse,3716),1);
+    const a=new Float32Array(app.memory.buffer,baseline,3716*4);
+    const b=new Float32Array(app.memory.buffer,coarse,3716*4);
+    const [x,y,z]=new Float32Array(app.memory.buffer,travel+4*n,3);
+    for(let p=0;p<a.length;p+=4){
+      const error=Math.hypot(a[p]-b[p],a[p+1]-b[p+1],a[p+2]-b[p+2]);
+      peak=Math.max(peak,error);
+      squared+=error*error;
+      for(const row of [a,b]) radius=Math.max(radius,Math.hypot(
+        row[p]-x*.21,row[p+1]-(y-.3)*.21,row[p+2]-(z-(tick+1)/30)*.21));
+    }
+  }
   for(const [k,i] of active.entries()){
     const a=bytes(selected+k*stride,stride);
     assert.deepEqual(a,bytes(full+i*stride,stride));
@@ -47,10 +72,13 @@ for(let tick=0;tick<96;tick++){
     else if(!same) changed++;
   }
 }
-assert.ok(changed>0);
+assert.equal(changed,1440);
+assert.ok(radius<4.5*.21 && Number.isFinite(peak) && peak>0);
 assert.equal(app.crowd_pose(key,state,n,ids,50,selected,50*41-1,0,0),0);
 new Uint32Array(app.memory.buffer,ids,50)[1]=0;
 assert.equal(app.crowd_pose(key,state,n,ids,50,selected,50*41,0,0),0);
 app.crowd_release(key);
 assert.equal(app.crowd_close(state,n),1);
-console.log("96 steps, 4800 matching palette rows, changed far poses",changed);
+console.log(JSON.stringify({revision:build.revision,app:build.sha256["app.wasm"],node:process.version,
+  steps:96,matching_palettes:4800,changed_far_poses:changed,vertices:3716*48,
+  peak,rms:Math.sqrt(squared/(3716*48)),radius},null,2));

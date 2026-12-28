@@ -65,3 +65,19 @@ pub fn pose_runners(key:u64, runners:[Runner], ids:[u32], mut joints:[gfx.Joint]
     }
     1
 }
+
+// Untimed quality check. Reuse the rig viewer's CPU skinning path to
+// compare the actual packed matrices, including per-instance placement.
+@export("crowd_surface")
+pub fn surface(bind:[Bind], joints:[gfx.Joint], mut vertices:[gfx.LitVertex]) -> u32 {
+    if bind.len!=3716 || joints.len!=41 || vertices.len!=3716 { return 0 }
+    let palette=[bloodshot.Transform3D {};41]
+    for j in 0..41 {
+        let p=joints[j]
+        palette[j]=bloodshot.Transform3D {
+            x:bloodshot.v3(p.x[0],p.y[0],p.z[0]),y:bloodshot.v3(p.x[1],p.y[1],p.z[1]),
+            z:bloodshot.v3(p.x[2],p.y[2],p.z[2]),origin:bloodshot.v3(p.x[3],p.y[3],p.z[3])
+        }
+    }
+    if skin_cpu(bind,palette,mut vertices) { 1 } else { 0 }
+}
