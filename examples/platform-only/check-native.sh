@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Portable SDL development check. No project-wide dependency installation.
 set -euo pipefail
+if [[ $# -gt 1 || ( $# == 1 && $1 != --window ) ]]; then
+    echo "Usage: $0 [--window]" >&2
+    exit 2
+fi
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
