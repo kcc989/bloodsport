@@ -150,7 +150,7 @@ fixture generator also runs from the checkout.
 
 The Linux x86-64 run with Chromium 156 used 574,784 mesh bytes and 497,468
 clip bytes. Browser and native results matched. This is a correctness check.
-Other browsers and macOS were not exercised. The [Windows reader](../platform-only/WINDOWS-FILES.md) was cross-linked
+Other browsers were not exercised, and this check did not run on macOS. The [Windows reader](../platform-only/WINDOWS-FILES.md) was cross-linked
 separately. This example has no verified Windows build.
 
 ## Play a verified clip
@@ -292,7 +292,8 @@ Integration. The window has its [own receiver](window/load.blood). Neither rende
 | JSPI available, WebGPU unavailable | Metadata inspection remains available |
 | No WebAssembly.Suspending or promising | File selection disabled with an explicit compatibility message |
 | Device or surface loss | Browser stops preview and requests reload. Native exits on unrecoverable surface errors |
-| Windows and macOS | Window build script targets Linux. Windows reads cross-linked only. No Mac runtime test |
+| macOS, SDL2, bgpu | `run.sh window` tested on an Apple M4 Pro with Metal: seek, unchanged poll and cancel. No pixel comparison |
+| Windows | Window build script targets Linux and macOS. Windows reads cross-linked only |
 
 Run `examples/platform-cooked/run.sh render-check` with the dependencies
 above plus Xvfb, xauth, xwininfo, XTest, Pillow and a Vulkan driver. The
