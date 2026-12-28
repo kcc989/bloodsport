@@ -1,0 +1,139 @@
+namespace mesh_demo
+
+priv fn box(key: u32, x: f32, y: f32, z: f32) -> physics.SceneBody {
+    physics.SceneBody {
+        key, motion: .Dynamic, primitive: .Box, dimensions: physics.Vector { x:0.55,y:0.55,z:0.55 }
+        position: physics.Vector { x,y,z }, groups: physics.Groups { membership:2 }
+        restitution:0.38
+    }
+}
+
+@export("lab_scene")
+pub fn description(mut bytes: [u8]) -> u32 {
+    let scene = physics.Scene {
+        gravity: physics.Vector { y:-9.81 }
+        bodies: [
+            physics.SceneBody { key:1, motion:.Fixed, primitive:.Box
+                dimensions: physics.Vector { x:3.6,y:0.16,z:2.4 }
+                position: physics.Vector { y:-0.16 }, groups: physics.Groups { membership:1 } },
+            box(2,-1.65,2.45,0.0), box(3,0.0,1.25,0.0), box(4,1.65,1.95,0.0)
+        ]
+    }
+    let .Some(data) = scene.encode() else { return 0 }
+    if data.len() > bytes.len { return 0 }
+    for i in 0..data.len() { bytes[i] = data[i] }
+    data.len().to_u32()
+}
+
+/// Host storage contains the solver world, four body handles and current pick.
+/// Accept the authored scene only. Draw dimensions agree with that fixture.
+@export("lab_open")
+pub fn open(data: [u8], mut ids: [u32]) -> u32 {
+    if ids.len < 6 || ids[0] != 0 { return 0 }
+    let canonical = [0u8;328]
+    if description(mut canonical) != 328 || data.len != 328 { return 0 }
+    for i in 0..328 { if data[i] != canonical[i] { return 0 } }
+    let .Some(scene) = physics.Scene.decode(data) else { return 0 }
+    provide { physics.Solver } {
+        let w = physics.Solver.create(0.0,scene.gravity.y,0.0)
+        if w == 0 { return 0 }
+        for i in 0..4 {
+            let b = scene.bodies[i]
+            let p = b.position
+            let d = b.dimensions
+            let id = physics.Solver.insert(w,if i==0 {0} else {1},1,p.x,p.y,p.z,d.x,d.y,d.z,
+                0,0,b.groups.membership,b.groups.mask,0,0,b.friction,b.restitution,b.density,0)
+            if id == 0 {
+                let _ = physics.Solver.close(w)
+                return 0
+            }
+            ids[1+i] = id
+        }
+        ids[0] = w
+        ids[5] = 0
+        1
+    }
+}
+
+@export("lab_close")
+pub fn close(mut ids: [u32]) -> u32 {
+    if ids.len < 6 || ids[0] == 0 { return 0 }
+    provide { physics.Solver } {
+        if physics.Solver.close(ids[0]) == 0 { return 0 }
+        for i in 0..6 { ids[i] = 0 }
+        1
+    }
+}
+
+priv fn draw(m: bloodshot.Transform3D, mesh: u32, material: u32) -> gfx.Draw {
+    gfx.Draw { mesh, material, count: if mesh == 0 {36} else {24}
+        x:[m.x.x,m.y.x,m.z.x,m.origin.x], y:[m.x.y,m.y.y,m.z.y,m.origin.y]
+        z:[m.x.z,m.y.z,m.z.z,m.origin.z] }
+}
+
+priv fn camera_at(w: u32,h: u32, orbit: f32) -> gfx.Camera {
+    let target = bloodshot.v3(0.0,1.25,0.0)
+    let eye = target.add(bloodshot.v3(orbit*4.0,3.2,7.5))
+    let f = target.sub(eye).unit()
+    let r = f.cross(bloodshot.v3(0.0,1.0,0.0)).unit()
+    let u = r.cross(f)
+    let scale = std.num.min<f32>(w.to_f32(),h.to_f32()*1.6)*1.72
+    gfx.Camera { eye:[eye.x,eye.y,eye.z,50.0], forward:[f.x,f.y,f.z,0.1]
+        right:[r.x,r.y,r.z,scale/w.to_f32()], up:[u.x,u.y,u.z,scale/h.to_f32()] }
+}
+
+@export("lab_frame")
+pub fn frame(mut ids: [u32], mut pass: [gfx.DrawPass], mut draws: [gfx.Draw], mut lines: [f32],
+    w: u32,h: u32,orbit: f32,ticks: u32,click: u32,x: f32,y: f32,wire: u32) -> u32 {
+    if ids.len < 6 || ids[0] == 0 || pass.len == 0 || draws.len < 8 || lines.len < 288 ||
+        w == 0 || h == 0 || ticks > 8 || !(orbit.abs() <= 1.0) { return 0 }
+    let c = camera_at(w,h,orbit)
+    pass[0] = gfx.DrawPass { camera:c, clear:[0.035,0.06,0.11,1.0], illumination:[-0.45,1.0,0.55,0.36] }
+    provide { physics.Solver } {
+        let world = ids[0]
+        if click != 0 {
+            let .Some(d) = gfx.screen_direction(c,w,h,x,y) else { return 0 }
+            let hit = physics.Solver.ray(world,c.eye[0],c.eye[1],c.eye[2],d[0],d[1],d[2],c.eye[3],2,0xffffffff,0,0)
+            let body = (hit >> 32u64).to_u32()
+            ids[5] = 0
+            for i in 2..5 {
+                if body == ids[i] {
+                    ids[5] = i.to_u32()
+                    if physics.Solver.velocity(world,body,0.0,5.6,0.0) == 0 { return 0 }
+                    if physics.Solver.push(world,body,3,0.45,0.8,0.26) == 0 { return 0 }
+                }
+            }
+        }
+        for _ in 0u32..ticks {
+            if physics.Solver.step(world,1.0/60.0,2) == 0 { return 0 }
+        }
+        let palette = [0u32,2,3,1]
+        for i in 0..4 {
+            let v = [0.0f32;10]
+            for k in 0..10 {
+                v[k] = physics.Solver.component(world,ids[i+1],k.to_u32())
+                if !std.f32.is_finite(v[k]) { return 0 }
+            }
+            let rotation = bloodshot.Transform3D.quaternion(bloodshot.v3(v[6],v[7],v[8]),v[9])
+            let root = bloodshot.Transform3D.at(bloodshot.v3(v[0],v[1],v[2])).compose(rotation)
+            let model = if i==0 { root.scaled(3.6,0.16,2.4) } else { root.scaled(0.52,0.52,0.52) }
+            draws[i] = draw(model,0,palette[i])
+            if i>0 {
+                let local = bloodshot.Transform3D.at(bloodshot.v3(0.0,0.78,0.0)).scaled(0.13,0.2,0.13)
+                draws[i+3] = draw(root.compose(local),1,if ids[5] == i.to_u32()+1 {4} else {5})
+            }
+        }
+        if wire == 0 { return 7 }
+        let code = physics.Solver.lines(world,2,48)
+        if code == 0 || (code & 1) == 0 { return 0 }
+        let segments = (code-1)/2
+        for i in 0u32..segments {
+            for k in 0u32..6u32 {
+                lines[(i*6+k).to_u64()] = std.f32.from_bits(physics.Solver.line(world,i,k+1))
+            }
+        }
+        let .Some(count) = gfx.debug_count(lines[0..segments.to_u64()*6]) else { return 0 }
+        draws[7] = gfx.Draw { mesh:2, material:5, count }
+        8
+    }
+}

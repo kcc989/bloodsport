@@ -1,26 +1,5 @@
 namespace mesh_demo
 
-@export("map_setup")
-pub fn setup(data: [u8], mut positions: [f32], mut indices: [u32], mut colors: [gfx.Solid]) -> u32 {
-    if positions.len < 90 || indices.len < 60 || colors.len < 7 { return 0 }
-    let vs = [gfx.Vertex { position: [0.0;3], normal: [0.0;3], uv: [0.0;2] }; 24]
-    let info = [gfx.Indexed { vertices: 0, indices: 0 }]
-    if decode(data, mut vs, mut indices[0..36], mut info) == 0 ||
-        info[0].vertices != 24 || info[0].indices != 36 { return 0 }
-    for i in 0..24 {
-        for k in 0..3 { positions[3*i+k] = vs[i].position[k] }
-    }
-    let marker = [0.0f32,1.0,0.0, 1.0,0.0,0.0, 0.0,0.0,1.0,
-        -1.0,0.0,0.0, 0.0,0.0,-1.0, 0.0,-1.0,0.0]
-    for i in 0..18 { positions[72+i] = marker[i] }
-    let ix = [0u32,2,1, 0,3,2, 0,4,3, 0,1,4, 5,1,2, 5,2,3, 5,3,4, 5,4,1]
-    for i in 0..24 { indices[36+i] = ix[i] }
-    let palette = [[0.15f32,0.25,0.37,0.0],[0.18,0.29,0.41,0.0],[0.95,0.34,0.26,0.0],
-        [0.3,0.95,0.81,0.8],[1.0,0.75,0.2,0.35],[0.96,1.0,0.86,1.0],[0.045,0.11,0.21,0.1]]
-    for i in 0..7 { colors[i] = gfx.Solid { color: palette[i] } }
-    1
-}
-
 priv fn place(mesh: u32, material: u32, p: bloodshot.V3, r: f32, h: f32, depth: f32) -> gfx.Draw {
     let m = bloodshot.Transform3D.at(p).scaled(r,h,depth)
     gfx.Draw { mesh, material, count: if mesh == 0 { 36 } else { 24 }

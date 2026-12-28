@@ -1,5 +1,7 @@
 # Indexed glTF draw
 
+See the [collider lab](probe/README.md) for live Rapier lines, ray picking and an offscreen pass with custom WGSL.
+
 See the [route inspector](route/README.md) for the reusable multi-mesh pass, native window and WebGPU device recovery.
 
 This application loads an original cube through `assets.load_glb`, which
