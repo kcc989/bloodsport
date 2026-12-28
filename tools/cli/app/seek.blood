@@ -1,0 +1,501 @@
+/// `bloodsport seek`: try the named actions of a project until its public observations satisfy an
+/// objective. Projects with a browser host are in Python.
+namespace bs_cli
+
+priv struct SeekOptions {
+    objective: str,
+    policies: Vec<str>,
+    seeds: Vec<str>,
+    steps: i64,
+    budget: i64,
+    /// Run each path from the saved state of the path before it.
+    checkpoint: bool,
+    capture: bool,
+    output: str,
+    interactive: bool,
+    /// A file with action names.
+    actions: Option<str>,
+    /// The folder of one saved run.
+    replay: Option<str>,
+}
+
+priv const SEARCH_FORMAT: str = "bloodsport.search.1"
+priv const MAX_CHOICES: u64 = 32
+priv const TRIAL_MS: u64 = 3000
+priv const TRIAL_OUTPUT: u64 = 16 << 20
+
+/// What a project registers for a search, with the goals of the chosen objective.
+priv struct Contract { rule: std.json.Value, goals: std.json.Value, schema: std.json.Value, observe: Vec<str> }
+
+/// How one run chooses actions. `script` has the names when a file gives them.
+priv struct Job { policy: str, seed: Option<u64> = .None, script: Option<Vec<str>> = .None }
+
+/// A path of action names and the public result of each.
+priv struct Branch { path: Vec<str>, history: Vec<std.json.Value> }
+
+/// The saves and the counters of one run. A search sees none of them.
+priv struct Trials {
+    program: str,
+    source: Source,
+    contract: Contract,
+    checkpoint: bool,
+    saves: Map<str, std.json.Value> = Map.new(),
+    size: u64 = 0,
+    inputs: u64 = 0,
+    restores: u64 = 0,
+}
+
+/// What a search found: the last path that it tried, all results, and why it stopped.
+priv struct Search { chosen: Branch, trials: Vec<std.json.Value>, reason: str }
+
+/// The lines of standard input.
+priv struct Operator { pending: std.bytes.Bytes, polls: bool, stopped: bool = false }
+
+/// Whether `name` has 1 to 64 letters, digits, dots, dashes and underscores.
+priv fn is_action_name(name: str) -> bool {
+    if name.len() < 1 || name.len() > 64 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !is_letter(c) && !(c >= '0' && c <= '9') && c != '_' && c != '.' && c != '-' { return false }
+    }
+    true
+}
+
+/// The distinct registered names in `value`.
+priv fn legal_names(value: std.json.Value, rule: std.json.Value) -> Vec<str> fails { Problem } {
+    let out: Vec<str> = []
+    let actions = member(rule, "actions")?
+    let known = value.is_array() && value.len() <= MAX_CHOICES
+    if value is .List { items: names } && known {
+        for i in 0..names.len() {
+            let name = names[i].as_str() ?? ""
+            known = known && actions.get_view(name).is_some() && !out.contains(name)
+            out.push(name)
+        }
+    }
+    if !known { fail problem("expected distinct registered legal action names") }
+    out
+}
+
+priv fn search_contract(config: std.json.Value, objective: str) -> Contract fails { Problem } {
+    let rule = member(config, "search")?
+    let schema = member(config, "trace_schema")?
+    let streams = member(schema, "streams")?
+    let actions = member(rule, "actions")?
+    let valid = text(rule, "protocol") == SEARCH_FORMAT && actions.is_object()
+        && actions.len() >= 1 && actions.len() <= MAX_CHOICES && canonical(rule).len() <= 65536
+    if actions is .Object { keys: names, .. } { for i in 0..names.len() { valid = valid && is_action_name(names[i]) } }
+    let observe: Vec<str> = []
+    let shown = member(rule, "observe")?
+    if shown is .List { items: names } {
+        for i in 0..names.len() {
+            let name = names[i].as_str() ?? ""
+            valid = valid && streams.get_view(name).is_some() && !observe.contains(name)
+            observe.push(name)
+        }
+    }
+    if !valid || observe.len() < 1 || observe.len() > 32 { fail problem("invalid search actions or public observations") }
+    if legal_names(member(rule, "initial")?, rule)?.is_empty() { fail problem("expected distinct registered legal action names") }
+    let control = text(rule, "legal")
+    let steady = if streams.get_view(control) is .Some(kind) { is_per_tick(kind) && text(kind, "type") == "array" } else { false }
+    if !steady || observe.contains(control) { fail problem("register a separate per-tick legal action array") }
+    let objectives = member(rule, "objectives")?
+    if !objectives.is_object() { fail problem("expected a named objective map") }
+    let goals: std.json.Value = if objectives.get_view(objective) is .Some(found) { found.to_owned() } else { .Null }
+    if !goals.is_array() || goals.len() < 1 || goals.len() > 32 { fail problem("select a registered nonempty objective") }
+    let rows = list_of(goals)?
+    for i in 0..rows.len() {
+        let stream = text(rows[i], "stream")
+        if rows[i].get_view("tick").is_some() || !observe.contains(stream) {
+            fail problem("objectives require public observations without a tick")
+        }
+        let _ = breakpoint(rows[i], schema)?
+        let kind = text(member(streams, stream)?, "type")
+        let typed = rows[i].get_view("within").is_none() || kind == "integer" || kind == "number"
+        if rows[i].get_view("values") is .Some(values) {
+            let wanted = list_of(values)?
+            for j in 0..wanted.len() { typed = typed && fits(wanted[j], kind) }
+        }
+        if !typed { fail problem("objective does not match registered observation type") }
+    }
+    Contract { rule: rule.to_owned(), goals, schema: schema.to_owned(), observe }
+}
+
+/// The goals as assertions on tick `tick`.
+priv fn goals_at(contract: Contract, tick: u64) -> std.json.Value fails { Problem } {
+    let out: Vec<std.json.Value> = []
+    let rows = list_of(contract.goals)?
+    for i in 0..rows.len() { out.push(with_member(rows[i], "tick", count(tick))) }
+    array(out)
+}
+
+/// The part of a tick that a search can see: no snapshots, hashes, commands or other streams.
+priv fn public_step(contract: Contract, sample: std.json.Value) -> std.json.Value fails { Problem } {
+    let visible: Vec<std.json.Value> = []
+    let choices: std.json.Value = .Null
+    let control = text(contract.rule, "legal")
+    let rows = list_of(member(sample, "streams")?)?
+    for i in 0..rows.len() {
+        let stream = text(rows[i], "stream")
+        if contract.observe.contains(stream) { visible.push(rows[i].clone()) }
+        if stream == control { choices = member(rows[i], "value")?.to_owned() }
+    }
+    let legal = legal_names(choices, contract.rule)?
+    let reached = true
+    let shown = facts([("streams", array(visible))])
+    for finding in evaluate(goals_at(contract, 0)?, [shown])? { reached = reached && finding.pass }
+    let public = facts([
+        ("tick", member(sample, "tick")?.to_owned()), ("streams", array(visible)),
+        ("legal", array([word(name) for name in legal])), ("reached", .Bool { value: reached }),
+    ])
+    if canonical(public).len() > 16384 { fail problem("public step exceeds 16 KiB") }
+    public
+}
+
+/// Runs the program for the actions of `path` after the saved tick `prior`.
+priv fn run_path(trials: Trials, path: Vec<str>, prior: Option<std.json.Value>, watcher: std.sys.SignalWatcher) -> Recording needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let commands: Vec<std.json.Value> = []
+    let actions = member(trials.contract.rule, "actions")?
+    for name in path { commands.push(member(actions, name)?.to_owned()) }
+    let start = if prior.is_some() { path.len() - 1 } else { 0 }
+    execute(trials.program, trials.source, Trial {
+        inputs: array(commands), start, prior: prior.clone(), schema: .Some(trials.contract.schema.clone()),
+        timeout_ms: TRIAL_MS, output_limit: TRIAL_OUTPUT,
+    }, watcher)?
+}
+
+/// A key for a path. Names have no slash.
+priv fn path_key(path: Vec<str>) -> str { std.text.join(path, "/") }
+
+/// The public results of a path. `before` has those of the path without its last action.
+priv fn try_path(mut trials: Trials, path: Vec<str>, before: Vec<std.json.Value>, watcher: std.sys.SignalWatcher) -> Vec<std.json.Value> needs {
+    std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let prior: Option<std.json.Value> = .None
+    if trials.checkpoint && path.len() > 1 {
+        prior = trials.saves.lookup(path_key(path.slice(0, path.len() - 1)))
+        trials.restores += 1
+    }
+    let restored = prior.is_some()
+    let found = run_path(trials, path, prior, watcher)?
+    trials.inputs += found.ticks.len()
+    let history: Vec<std.json.Value> = if restored { before.clone() } else { [] }
+    for sample in found.ticks { history.push(public_step(trials.contract, sample)?) }
+    if trials.checkpoint {
+        let last = found.ticks[found.ticks.len() - 1].clone()
+        if text(member(last, "snapshot")?, "schema") != text(trials.contract.rule, "checkpoint") {
+            fail problem("incompatible checkpoint schema")
+        }
+        let rows: Vec<(str, std.json.Value)> = []
+        for key in ["tick", "snapshot", "state_hash", "input_hash"] { rows.push((key.clone(), member(last, key)?.to_owned())) }
+        let save = facts(rows)
+        let size = canonical(save).len()
+        trials.size += size
+        if size > 2 << 20 || trials.size > 16 << 20 { fail problem("missing or oversized branch checkpoint") }
+        trials.saves.insert(path_key(path), save)
+    }
+    history
+}
+
+/// The actions that a policy tries after `path`, in order. The same seed always gives the same order.
+priv fn ranked(policy: str, seed: u64, path: Vec<str>, choices: Vec<str>) -> Vec<str> fails { Problem } {
+    if policy == "first" { return choices.slice(0, std.num.min(1, choices.len())) }
+    let keys: Vec<str> = []
+    for name in choices {
+        let key = array([word(SEARCH_FORMAT), count(seed), array([word(step) for step in path]), word(name)])
+        // Digests have one length, so the order of the texts is that of the digests and then the names.
+        keys.push("${digest_value(key)?}$name")
+    }
+    keys.sort()
+    let names = [key[64..].clone() for key in keys]
+    if policy == "breadth" { names } else { names.slice(0, std.num.min(1, names.len())) }
+}
+
+/// Asks the operator for one action. No action means that the operator stops here.
+priv fn ask_operator(mut operator: Operator, mut poller: std.sys.Poller, choices: Vec<str>, index: u64, watcher: std.sys.SignalWatcher) -> Vec<str> needs {
+    std.sys.Poll, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    say(canonical(facts([
+        ("event", word("choose")), ("legal", array([word(name) for name in choices])), ("index", count(index)),
+    ])))?
+    let line = next_command(mut operator.pending, mut poller, operator.polls, watcher)? ?? ""
+    if line == "" || line.len() >= 1024 { fail problem("expected one local action up to 1024 bytes") }
+    let data = parse(line)?
+    if data.get_view("stop") is .Some(stop) {
+        if index > 0 && data.len() == 1 && stop.as_bool() == Option.Some(true) {
+            operator.stopped = true
+            return []
+        }
+    }
+    let name = text(data, "action")
+    if name == "" || data.len() != 1 { fail problem("send a single action name") }
+    [name]
+}
+
+/// Tries paths until one reaches the goal, no path is left, or `budget` paths ran.
+priv fn find_goal(job: Job, contract: Contract, steps: u64, budget: u64, mut trials: Trials, mut operator: Operator, mut poller: std.sys.Poller, watcher: std.sys.SignalWatcher) -> Search needs {
+    std.sys.Clock, std.sys.Env, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let interactive = job.policy == "interactive"
+    let found = Search { chosen: Branch { path: [], history: [] }, trials: [], reason: "exhausted" }
+    // Paths to try, with the results of the path that each one extends. The first `next` were tried.
+    let waiting: Vec<Branch> = []
+    let next: u64 = 0
+    let base = found.chosen.clone()
+    let choices = legal_names(member(contract.rule, "initial")?, contract.rule)?
+    let ended = false
+    while true {
+        let names: Vec<str> = []
+        if ended { names = [] }
+        else if interactive {
+            names = ask_operator(mut operator, mut poller, choices, base.path.len(), watcher)?
+            if operator.stopped { found.reason = "commands" }
+        } else if job.script is .Some(script) { names = [script[base.path.len()].clone()] }
+        else { names = ranked(job.policy, job.seed ?? 0, base.path, choices)? }
+        for name in names {
+            if !choices.contains(name) { fail problem("illegal action at input ${base.path.len()}") }
+            let path = base.path.clone()
+            path.push(name.clone())
+            waiting.push(Branch { path, history: base.history.clone() })
+        }
+        if next == waiting.len() || found.trials.len() == budget { break }
+        let path = waiting[next].path.clone()
+        let before = waiting[next].history.clone()
+        waiting[next].history = []
+        next += 1
+        let history = try_path(mut trials, path, before, watcher)?
+        for i in 0..before.len() {
+            if !same(history[i], before[i]) { fail problem("public prefix changed when extended") }
+        }
+        let current = history[history.len() - 1].clone()
+        if interactive { say(canonical(with_member(current, "event", word("observed"))))? }
+        found.trials.push(facts([("actions", array([word(name) for name in path])), ("result", current.clone())]))
+        found.chosen = Branch { path: path.clone(), history: history.clone() }
+        base = found.chosen.clone()
+        choices = legal_names(member(current, "legal")?, contract.rule)?
+        if member(current, "reached")?.as_bool() == Option.Some(true) {
+            found.reason = "objective"
+            break
+        }
+        let scripted = if job.script is .Some(script) { path.len() == script.len() } else { false }
+        ended = true
+        if choices.is_empty() { found.reason = "terminal" }
+        else if path.len() == steps { found.reason = "depth" }
+        else if scripted { found.reason = "commands" }
+        else { ended = found.trials.len() == budget }
+    }
+    let open = next < waiting.len() || (base.path.len() < steps && !choices.is_empty())
+    if found.reason != "objective" && found.reason != "commands" && found.trials.len() == budget && open { found.reason = "budget" }
+    if job.script is .Some(script) {
+        if script != found.chosen.path { fail problem("commands continue past objective, terminal state or limit") }
+    }
+    found
+}
+
+/// Reads the trace of a saved run and checks it against the manifest of the run.
+priv fn saved_run(folder: str) -> std.json.Value needs { std.sys.Fs } fails { Problem } {
+    let manifest = std.path.join(resolve(folder)?, "manifest.json")
+    if !is_regular(manifest) || size_of(manifest)? > 65536 { fail problem("expected bounded search manifest") }
+    let digests = read_json(manifest)?
+    let path = std.path.join(resolve(folder)?, "trace.json")
+    let kept = is_regular(path) && size_of(path)? <= 1 << 20
+    if !kept || file_digest(path)? != text(member(digests, "files_sha256")?, "trace.json") { fail problem("changed public trace") }
+    let trace = read_json(path)?
+    if text(trace, "format") != SEARCH_FORMAT { fail problem("expected a public search recording") }
+    trace
+}
+
+priv fn size_of(path: str) -> u64 needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.len } catch { e => fail unusable(e) }
+}
+
+/// The runs that the options ask for.
+priv fn jobs_of(options: SeekOptions, script: Option<Vec<str>>) -> Vec<Job> fails { Problem } {
+    if options.interactive || script.is_some() {
+        if !options.policies.is_empty() || !options.seeds.is_empty() { fail problem("select either explicit control or policies") }
+        return [Job { policy: if options.interactive { "interactive" } else { "commands" }, script: script.clone() }]
+    }
+    let limits = "expected up to 8 distinct policy/u64 seed pairs within 512 transitions"
+    let policies: Vec<str> = if options.policies.is_empty() { ["breadth"] } else { options.policies.clone() }
+    let seeds: Vec<u64> = []
+    for given in options.seeds {
+        seeds.push(try { std.num.parse_u64(given)? } catch { std.Malformed { .. } | std.Overflow { .. } => fail problem(limits) })
+    }
+    if seeds.is_empty() { seeds.push(0) }
+    if policies.len() * seeds.len() > 8 { fail problem("expected at most 8 runs") }
+    let out: Vec<Job> = []
+    let seen: Set<str> = Set.new()
+    for policy in policies {
+        for seed in seeds {
+            seen.insert("$policy $seed")
+            out.push(Job { policy: policy.clone(), seed: .Some(seed) })
+        }
+    }
+    if seen.len() != out.len() || out.len() * options.budget.to_u64() > 512 { fail problem(limits) }
+    out
+}
+
+/// The action names that a file or a saved run gives.
+priv fn script_of(options: SeekOptions, expected: Option<std.json.Value>) -> Option<Vec<str>> needs { std.sys.Fs } fails { Problem } {
+    let given: std.json.Value = .Null
+    if options.actions is .Some(path) {
+        if size_of(resolve(path)?)? > 65536 { fail problem("action file exceeds 64 KiB") }
+        given = read_json(resolve(path)?)?
+    } else if expected is .Some(trace) { given = member(trace, "inputs")?.to_owned() }
+    else { return .None }
+    if !given.is_array() || given.len() < 1 || given.len() > options.steps.to_u64() {
+        fail problem("expected named commands within the step limit")
+    }
+    let names = list_of(given)?
+    .Some([names[i].as_str() ?? "" for i in 0..names.len()])
+}
+
+/// The path of this program. The launcher gives a full one.
+priv fn own_program() -> str needs { std.sys.Env } fails { Problem } {
+    let refusal = "start this command through tools/cli/bloodsport"
+    let .Some(path) = std.sys.Env.arg0_bytes() else { fail problem(refusal) }
+    try { path.to_str()? } catch { std.Malformed { .. } => fail problem(refusal) }
+}
+
+/// Searches with each policy and seed, repeats the best path of each, and saves all results. Fails
+/// without a message when no run reached the objective.
+priv fn seek(path: str, options: SeekOptions) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+} fails { Problem } {
+    let project = open_project(path)?
+    let config = project.config.clone()
+    if !(project.protocol is .Headless) || config.get_view("search").is_none() || config.get_view("trace_schema").is_none() {
+        fail unsupported("expected registered actions and observations in a v2 project", config)
+    }
+    let source = source_of(project)
+    let contract = search_contract(config, options.objective)?
+    if options.checkpoint && text(contract.rule, "checkpoint") == "" {
+        fail problem("register a checkpoint schema before enabling restore")
+    }
+    let target = settled(options.output)?
+    if exists(target)? { fail problem("choose a new search output") }
+    let most = std.num.min(whole(config, "max_inputs") ?? 32, 32).to_i64()
+    if options.steps < 1 || options.steps > most || options.budget < 1 || options.budget > 128 {
+        fail problem("expected 1..32 steps within app limit and 1..128 transitions")
+    }
+    let frame: Option<std.json.Value> = .None
+    if options.capture {
+        let .Some(found) = config.get_view("indexed_frame") else { fail problem("capture requires an indexed_frame registration") }
+        frame = .Some(found.to_owned())
+    }
+    let expected: Option<std.json.Value> = if options.replay is .Some(folder) { .Some(saved_run(folder)?) } else { .None }
+    let jobs = jobs_of(options, script_of(options, expected)?)?
+    let registered = digest_value(facts([("search", contract.rule.clone()), ("schema", contract.schema.clone())]))?
+    let steps = options.steps.to_u64()
+    let budget = options.budget.to_u64()
+    let watcher = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { e => fail unusable(e) }
+    defer close_watcher(move watcher)?
+    let scratch = open_scratch()?
+    defer scratch.close_quiet()
+    let program = "${scratch.path()}/program"
+    run_compiler_aside(source.folder, ["build", source.entry.clone() ?? "", "-o", program.clone()], watcher)?
+    let binary = file_digest(program)?
+    let driver = file_digest(own_program()?)?
+    if options.interactive {
+        say(canonical(facts([
+            ("event", word("ready")), ("objective", word(options.objective)), ("conditions", contract.goals.clone()),
+            ("limit", count(std.num.min(steps, budget))),
+        ])))?
+    }
+    let poller = try { std.sys.Poll.open()? } catch { e => fail unusable(e) }
+    defer close_poller(mut poller)?
+    let operator = Operator { pending: std.bytes.Bytes.new(), polls: options.interactive && watch_input(mut poller) }
+    let stage = open_stage(target)?
+    defer stage.close_quiet()
+    let staged = "${stage.path()}/result"
+    let results: Vec<std.json.Value> = []
+    let measurements: Vec<std.json.Value> = []
+    let reached = false
+    for i in 0..jobs.len() {
+        let folder = "$staged/$i"
+        make_folder(folder)?
+        let trials = Trials { program: program.clone(), source: source.clone(), contract: contract.clone(), checkpoint: options.checkpoint }
+        let started = std.sys.Clock.now()
+        let found = find_goal(jobs[i], contract, steps, budget, mut trials, mut operator, mut poller, watcher)?
+        let elapsed = std.sys.Clock.now() - started
+        let distinct: Set<str> = Set.new()
+        for row in found.trials { distinct.insert(canonical(member(row, "result")?)) }
+        measurements.push(facts([
+            ("index", count(i)), ("elapsed_ns", count(elapsed)), ("explored_paths", count(found.trials.len())),
+            ("distinct_public_steps", count(distinct.len())), ("processes", count(found.trials.len())),
+            ("restored", count(trials.restores)), ("executed_inputs", count(trials.inputs)),
+        ]))
+        // The proof: the chosen path from the start, without saves.
+        let raw = run_path(trials, found.chosen.path, .None, watcher)?
+        let verified: Vec<std.json.Value> = []
+        for sample in raw.ticks { verified.push(public_step(contract, sample)?) }
+        let names = array([word(name) for name in found.chosen.path])
+        let public = facts([
+            ("format", word(SEARCH_FORMAT)), ("example", word(source.name)), ("scenario", word(options.objective)),
+            ("registration_sha256", word(registered)), ("inputs", names.clone()), ("ticks", array(verified)),
+        ])
+        let agrees = same(array(found.chosen.history), array(verified))
+        if expected is .Some(trace) { agrees = agrees && same(trace, public) }
+        if !agrees { fail problem("public replay differs from the recorded action path") }
+        if frame is .Some(registration) { draw_frames(folder, facts([("ticks", array(raw.ticks))]), registration)? }
+        let expect = goals_at(contract, verified.len() - 1)?
+        let checks = evaluate(expect, verified)?
+        show_page(folder, public, facts([("inputs", names.clone()), ("expect", expect)]), checks)?
+        save_new("$folder/trace.json", "${canonical(public)}\n")?
+        save_new("$folder/trials.json", "${canonical(array(found.trials))}\n")?
+        save_new("$folder/actions.json", "${canonical(names)}\n")?
+        let success = member(verified[verified.len() - 1], "reached")?.as_bool() ?? false
+        reached = reached || success
+        let summary: Vec<(str, std.json.Value)> = [
+            ("index", count(i)), ("policy", word(jobs[i].policy)), ("seed", if jobs[i].seed is .Some(seed) { count(seed) } else { .Null }),
+            ("transitions", count(found.trials.len())), ("steps", count(verified.len())), ("reason", word(found.reason)),
+            ("reached", .Bool { value: success }), ("actions", names), ("executed_inputs", count(trials.inputs)),
+            ("trace_sha256", word(file_digest("$folder/trace.json")?)), ("verified", .Bool { value: true }),
+        ]
+        results.push(facts(summary))
+        let digests: Vec<(str, std.json.Value)> = []
+        let entries = try { std.sys.Fs.list(folder)? } catch { e => fail unusable(e) }
+        for entry in entries { digests.push((entry.name.clone(), word(file_digest(std.path.join(folder, entry.name))?))) }
+        summary.push(("files_sha256", facts(digests)))
+        save_new("$folder/manifest.json", "${canonical(facts(summary))}\n")?
+    }
+    let report = facts([
+        ("format", word(SEARCH_FORMAT)), ("project", word(source.name)), ("objective", word(options.objective)),
+        ("steps", count(steps)), ("budget", count(budget)), ("binary_sha256", word(binary)), ("registration_sha256", word(registered)),
+        ("driver_sha256", word(driver)), ("checkpoint", .Bool { value: options.checkpoint }),
+        ("measurements", array(measurements)), ("results", array(results)),
+    ])
+    save_new("$staged/report.json", "${canonical(report)}\n")?
+    save_new("$staged/index.html", index_page(source.name, options.objective, results)?)?
+    publish(staged, target)?
+    say(canonical(with_member(report, "event", word("finished"))))?
+    if !reached { fail negative() }
+}
+
+priv fn unsupported(move message: str, config: std.json.Value) -> Problem {
+    Problem { message, code: "unsupported_capability", details: facts([("protocol", word(text(config, "protocol")))]) }
+}
+
+/// A page with a link to each run.
+priv fn index_page(project: str, objective: str, results: Vec<std.json.Value>) -> str fails { Problem } {
+    let lines: Vec<str> = [
+        PAGE_HEAD.clone(), "<h1>${escaped("$project / $objective")}</h1>",
+        "<p>Paths count attempted histories and inputs count simulated steps across those paths, excluding final replay.</p>",
+    ]
+    for row in results {
+        let i = number(row, "index")
+        let (label, class) = if member(row, "reached")?.as_bool() == Option.Some(true) { ("Reached", "pass") } else { ("Missed", "fail") }
+        let seed = if whole(row, "seed") is .Some(found) { " · seed $found" } else { "" }
+        let names = list_of(member(row, "actions")?)?
+        let path = std.text.join([names[j].as_str() ?? "" for j in 0..names.len()], " → ")
+        lines.push(std.text.join([
+            "<article><h2>${escaped(text(row, "policy"))}$seed</h2>",
+            "<a class=\"$class\" href=\"$i/timeline.html\">$label · ${text(row, "reason")}</a>",
+            "<p>${number(row, "transitions")} paths · ${number(row, "executed_inputs")} inputs · ${number(row, "steps")} steps replayed</p>",
+            "<code>${escaped(path)}</code></article>",
+        ], ""))
+    }
+    std.text.join(lines, "\n")
+}

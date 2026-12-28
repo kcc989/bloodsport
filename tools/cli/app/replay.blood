@@ -31,6 +31,7 @@ priv struct Trial {
     digest: bool = false,
     /// The folder in which the program saves a picture of each tick, if it can.
     frames: Option<str> = .None,
+    output_limit: u64 = OUTPUT_LIMIT,
 }
 
 priv const QUEUE: str = "dispatch"
@@ -115,6 +116,7 @@ priv fn execute(program: str, source: Source, trial: Trial, watcher: std.sys.Sig
     let message = if older { canonical(trial.inputs) } else { request(trial.inputs, trial.start, trial.prior)? }
     let environment = trial_environment(trial.frames)
     let state = progress(message, trial.timeout_ms)
+    state.output_limit = trial.output_limit
     let child = start_trial(program, source.folder, environment)?
     let outcome = if older { try collect_older(mut child, mut state, trial, watcher) }
         else { try collect(mut child, mut state, trial, watcher) }

@@ -353,7 +353,7 @@ def dispatch(args, parser):
         import rewind
         return rewind.run(args)
     if args.command == "diagnose":
-        sys.exit(diagnose.run(args, BUILTINS))
+        sys.exit(diagnose.run(args))
     if getattr(args, "scenario", None) is not None and (not args.scenario or not args.project):
         parser.error("a named scenario requires --project")
     if args.command == "inspect" and (args.receipt is not None or args.trace.is_dir()

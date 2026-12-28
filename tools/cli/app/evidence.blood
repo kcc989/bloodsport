@@ -121,10 +121,6 @@ priv fn run_scenario(root: str, source: Source, name: str, outputs: Outputs) -> 
     outcome?.encode()
 }
 
-priv fn make_folder(path: str) needs { std.sys.Fs } fails { Problem } {
-    try { std.sys.Fs.make_dir_all(path)? } catch { e => fail unusable(e) }
-}
-
 /// The part of a registration that repeats scenario `name` with `play`.
 priv fn suite_of(source: Source, name: str) -> std.json.Value fails { Problem } {
     let config = source.config.clone() ?? .Null
@@ -159,9 +155,7 @@ priv fn verdict(name: str, checks: Vec<Finding>, ticks: Vec<std.json.Value>) -> 
 priv fn save_failure(folder: str, trace: std.json.Value, suite: std.json.Value, checks: Vec<Finding>, why: Problem) needs {
     std.sys.Fs
 } fails { Problem } {
-    let above = std.path.parent(folder) ?? "/"
-    make_folder(above)?
-    let scratch = try { std.r#test.TempDir.new_in(above, "bloodsport")? } catch { e => fail unusable(e) }
+    let scratch = open_stage(folder)?
     defer scratch.close_quiet()
     let staged = "${scratch.path()}/failure"
     make_folder(staged)?
@@ -170,11 +164,17 @@ priv fn save_failure(folder: str, trace: std.json.Value, suite: std.json.Value, 
         ("scenario", member(trace, "scenario")?.to_owned()), ("error", word(why.message)),
         ("adapter_sha256", member(trace, "adapter_sha256")?.to_owned()),
     ])))?
-    try { std.sys.Fs.rename(staged, folder)? } catch { e => fail unusable(e) }
+    publish(staged, folder)?
+}
+
+/// Writes the trace, the timeline page and its data in `folder`.
+priv fn show(folder: str, trace: std.json.Value, suite: std.json.Value, checks: Vec<Finding>) needs { std.sys.Fs } fails { Problem } {
+    show_page(folder, trace, suite, checks)?
+    save_new("$folder/trace.json", pretty(trace)?)?
 }
 
 /// Writes the timeline page and its data in `folder`, which can have pictures of the program.
-priv fn show(folder: str, trace: std.json.Value, suite: std.json.Value, checks: Vec<Finding>) needs { std.sys.Fs } fails { Problem } {
+priv fn show_page(folder: str, trace: std.json.Value, suite: std.json.Value, checks: Vec<Finding>) needs { std.sys.Fs } fails { Problem } {
     let hidden = ""
     if trace.get_view("indexed_frame") is .Some(frame) {
         draw_frames(folder, trace, frame)?
@@ -191,7 +191,6 @@ priv fn show(folder: str, trace: std.json.Value, suite: std.json.Value, checks: 
         ("tick", count(row.tick)), ("stream", word(row.stream)), ("rule", word(row.rule)),
         ("expected", row.expected.clone()), ("actual", row.actual.clone()), ("pass", .Bool { value: row.pass }),
     ]) for row in checks]
-    save_new("$folder/trace.json", pretty(trace)?)?
     save_new("$folder/case.json", pretty(suite)?)?
     save_new("$folder/checks.json", pretty(facts([("assertions", array(rows)), ("screenshots_sha256", facts(pictures))]))?)?
     save_new("$folder/timeline.html", page)?
@@ -242,6 +241,9 @@ priv fn timeline_page(trace: std.json.Value, checks: Vec<Finding>, pictures: Vec
         lines.push("<article id=\"t$i\">")
         if pictures.contains(picture_name(i)) { lines.push("<img src=\"${picture_name(i)}\" alt=\"View after input $i\">") }
         lines.push("<h2>$i · ${escaped(canonical(inputs[i]))}</h2>")
+        if ticks[i].get_view("legal") is .Some(actions) {
+            lines.push("<p>Next legal actions · <code>${escaped(canonical(actions))}</code></p>")
+        }
         let rows = list_of(member(ticks[i], "streams")?)?
         for j in 0..rows.len() {
             let stream = text(rows[j], "stream")
