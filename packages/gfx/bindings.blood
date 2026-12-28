@@ -2,7 +2,7 @@ namespace gfx
 
 /// Preflight the caller's declared group against live handles. The driver
 /// still validates WGSL declarations and stage visibility.
-pub enum Binding { Empty, Storage, Uniform, Sampler, Sample2D, SampleArray, SampleCube, Depth, StorageImage }
+pub enum Binding { Empty, Storage, Uniform, Sampler, Sample2D, SampleArray, SampleCube, Depth, StorageImage, Comparison }
 
 pub fn typed_group(id:u32,d:BindDesc,layout:[Binding;4]) -> Command {
     if d.index>1 { return Command {} }
@@ -12,7 +12,7 @@ pub fn typed_group(id:u32,d:BindDesc,layout:[Binding;4]) -> Command {
         let kind=match layout[i] {
             .Empty => 0u32, .Storage => 1u32, .Uniform => 2u32, .Sampler => 3u32
             .Sample2D => 4u32, .SampleArray => 5u32, .SampleCube => 6u32
-            .Depth => 7u32, .StorageImage => 8u32
+            .Depth => 7u32, .StorageImage => 8u32, .Comparison => 9u32
         }
         bits=bits|(kind<<(1+4*i.to_u32()))
     }
@@ -31,7 +31,7 @@ priv fn matches_group(table:[Command],group:Command) -> bool {
         if id!=0 {
             if s.id!=id { return false }
             if s.code==1 { actual=s.args[1]+1 }
-            else if s.code==3 { actual=3 }
+            else if s.code==3 { actual=if s.args[2]==0 {3} else {9} }
             else if s.code==2 {
                 if s.args[3]==1 { actual=8 }
                 else if s.args[3]==2 { actual=7 }
