@@ -183,8 +183,7 @@ assert not (scene / "packages/nav").exists()
 assert (scene / "backends/gfx-web/list.js").is_file()
 assert (scene / "backends/gfx-web/commands.js").is_file()
 assert (scene / "backends/gfx-web/readback.js").is_file()
-for path in ("backends/gfx-native/lit.blood", "backends/gfx-native/post.blood",
-             "backends/gfx-web/post.js", "backends/gfx-web/mesh.wgsl", "packages/gfx/shadow.wgsl"):
+for path in ("backends/gfx-web/lit.js", "backends/gfx-web/post.js", "backends/gfx-web/mesh.wgsl", "packages/gfx/shadow.wgsl"):
     assert (scene / path).is_file()
 for path in [*EFFECTS, EFFECT_RECORD]:
     assert (scene / path).is_file()
