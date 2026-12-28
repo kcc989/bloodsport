@@ -7,5 +7,5 @@ Package {
         Dep { name: "animation" }
         Dep { name: "bloodshot" }
     ]
-    ffi: Ffi { symbols: ["root_trace"] }
+    ffi: Ffi { symbols: ["root_trace","course_open","course_close","course_tick","stride_samples","stride_pose","course_batch"] }
 }

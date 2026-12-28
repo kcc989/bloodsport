@@ -1,0 +1,136 @@
+namespace motion_demo
+
+priv fn course(w: physics.World, mode: u32, mut out: [f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+    for i in 0u64..out.len() { out[i]=0.0 }
+    out[1] = 1.01
+    let deck = mode==1
+    let slope = mode==2 || mode==3
+    let half = if mode==4 { 1.0f32 } else { 4.0f32 }
+    let body = w.add(physics.Description {
+        motion: if deck { .Dynamic } else { .Fixed },position: physics.Vector { y: -0.2 },
+        shape: .Box { half: physics.Vector { x: half,y: 0.2,z: 4.0 } }
+    }).get()?
+    if mode==0 {
+        let _ = w.add(physics.Description { motion: .Fixed,position: physics.Vector { x: 2.5,y: 1.0 },
+            shape: .Box { half: physics.Vector { x: 0.1,y: 1.2,z: 1.0 } } }).get()?
+    }
+    if deck || slope {
+        let angle = if deck { 0.0f32 } else if mode==2 { -0.34906585f32 } else { -0.9599311f32 }
+        let turn = if deck { 1.5f32 } else { 0.0f32 }
+        if deck {
+            out[0]=1.5
+            if !w.set_locks(body,physics.AxisLocks { x:true,y:true,z:true,rotation_x:true,rotation_z:true }) { return false }
+        }
+        out[1]=0.75+0.46/std.f32.cos(angle)-0.2
+        return w.set_state(body,physics.BodyState { position: physics.Vector { y:-0.2 },
+            rotation: physics.Rotation { x:0.0,y:0.0,z:std.f32.sin(angle*0.5),w:std.f32.cos(angle*0.5) },
+            linear: physics.Vector {},angular: physics.Vector { y:turn } })
+    }
+    true
+}
+
+@export("course_open")
+pub fn course_open(mode: u32, mut out: [f32]) -> u32 {
+    if out.len()!=16 || mode>4 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.create(physics.Vector {}).get()?
+            let ok = try { course(w,mode,mut out)? } catch { _ => false }
+            if !ok { let _ = w.close(); return 0 }
+            w.host_token()
+        } catch { _ => 0u32 }
+    }
+}
+
+@export("course_close")
+pub fn course_close(id: u32) -> u32 {
+    provide { physics.Solver } {
+        try { if physics.World.from_host_token(id).get()?.close() { 1u32 } else { 0u32 } } catch { _ => 0u32 }
+    }
+}
+
+// Hosts select targets, gain, phase and whether to combine root and steering.
+@export("course_tick")
+pub fn course_tick(id: u32, x: f32,z: f32,limit: f32,root: f32, mut out: [f32]) -> u32 {
+    if out.len()!=16 || !(std.f32.abs(root)<=0.2) { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.from_host_token(id).get()?
+            let state = character.State { center: physics.Vector { x:out[0],y:out[1],z:out[2] },velocity: physics.Vector { x:out[3],y:out[4],z:out[5] } }
+            let shape = physics.Capsule { radius:0.25,half_segment:0.75,snap:0.15 }
+            let dt = 1.0f32/60.0
+            let acceleration = character.steer(state.velocity.clone(),physics.Vector { x,z },shape.up.clone(),limit,dt).get()?
+            let body = w.body_at(0).get()?
+            let before = w.capture(body).get()?
+            let ground = w.ground(shape.clone(),state.center.clone(),0.02)
+            if !w.step(dt,2) { return 0 }
+            let carry = match ground {
+                .Some(g) => if g.walkable && g.hit.body==body { w.point_delta(body,before,state.center.clone()).get()? } else { physics.Vector {} }
+                .None => physics.Vector {}
+            }
+            let input = character.Intent { acceleration,gravity: physics.Vector { y:-9.81 },
+                root_delta: physics.Vector { x:root },support_delta: carry.clone() }
+            let report = character.advance_root(w,shape,state,input,dt,0.15).get()?
+            let f = report.tick
+            let p = f.next.center
+            let v = f.next.velocity
+            out[0]=p.x
+            out[1]=p.y
+            out[2]=p.z
+            out[3]=v.x
+            out[4]=v.y
+            out[5]=v.z
+            out[6]=root
+            out[7]=report.achieved.x
+            out[8]=report.residual.x
+            out[9]=match f.support { .Walkable => 1.0f32,.Steep => 2.0f32,.Airborne => 0.0f32 }
+            out[10]=f.movement.displacement.x
+            out[11]=f.movement.displacement.z
+            out[12]=carry.x
+            out[13]=carry.z
+            out[14]=w.rotation(body).get()?.y
+            out[15]=0.0
+            for i in 0u64..f.movement.contacts.len() {
+                if f.movement.contacts[i].body!=body { out[15]=1.0 }
+            }
+            1u32
+        } catch { _ => 0u32 }
+    }
+}
+
+// One host call advances 128 caller-owned states. Each uses 4 floats (x,y,z,vx).
+// Even actors request an additional sampled stride, odd actors steer only.
+@export("course_batch")
+pub fn course_batch(id:u32,frame:u32,samples:[f32],mut data:[f32]) -> u32 {
+    if frame>=70 || samples.len()!=660 || data.len()!=512 { return 0 }
+    provide { physics.Solver } {
+        try {
+            let w = physics.World.from_host_token(id).get()?
+            let shape = physics.Capsule { radius:0.25,half_segment:0.75 }
+            let dt = 1.0f32/60.0
+            if !w.step(dt,1) { return 0 }
+            for i in 0u64..128u64 {
+                let j = i*4
+                if frame==0 {
+                    data[j] = -3.0+(i%16).to_f32()*0.15
+                    data[j+1] = 1.01
+                    data[j+2] = (i/16).to_f32()*0.7-2.45
+                    data[j+3] = 0.0
+                }
+                let state = character.State { center: physics.Vector { x:data[j],y:data[j+1],z:data[j+2] },velocity: physics.Vector { x:data[j+3] } }
+                let speed = if frame<35 { 0.5f32 } else { 0.0f32 }
+                let acceleration = character.steer(state.velocity.clone(),physics.Vector { x:speed },shape.up.clone(),4.0,dt).get()?
+                let root = if i%2==0 { samples[((frame.to_u64()+i)%60)*11] } else { 0.0f32 }
+                let input = character.Intent { acceleration,gravity:physics.Vector { y:-9.81 },root_delta:physics.Vector { x:root } }
+                let f = character.advance_root(w,shape.clone(),state,input,dt,0.15).get()?
+                if f.tick.support!=.Walkable || std.f32.abs(f.achieved.x-root)>0.00001 { return 0 }
+                let p = f.tick.next.center
+                data[j] = p.x
+                data[j+1] = p.y
+                data[j+2] = p.z
+                data[j+3] = f.tick.next.velocity.x
+            }
+            128u32
+        } catch { _ => 0u32 }
+    }
+}

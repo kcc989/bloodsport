@@ -29,6 +29,30 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
                 const app = await load('motion.wasm', await load('solver.wasm'));
                 return app.root_trace();
             }""")
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/?test")
+            page.wait_for_function("document.body.dataset.frames || false", timeout=10000)
+            assert page.locator("body").get_attribute("data-frames")=="617"
+            print("128 motion controllers browser p50 / p95 ms",page.locator("body").get_attribute("data-ms"))
+            page.locator("#cycle").click()
+            assert "1.400 m achieved" in page.inner_text("#metrics")
+            page.locator("#cycle").click()
+            assert page.inner_text("#feedback")=="Wall contact"
+            page.locator("#z").fill("2")
+            page.locator("#cycle").click()
+            assert not page.inner_text("#feedback")
+            page.locator("#stop").click()
+            assert page.locator("#gain").input_value()=="0"
+            page.locator("#mode").select_option("1")
+            page.locator("#play").click()
+            page.wait_for_function("parseInt(document.querySelector('#metrics').textContent.split(' ')[1])>15")
+            page.locator("#play").click()
+            page.locator("#reset").click()
+            page.locator("#one").click()
+            assert "Frame 1 " in page.inner_text("#metrics")
+            assert not errors, errors
+            print("60 sampled poses and 617 browser motion frames matched, controls passed")
             browser.close()
     finally:
         server.shutdown()

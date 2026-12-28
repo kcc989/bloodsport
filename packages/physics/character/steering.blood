@@ -1,0 +1,41 @@
+namespace character
+
+/// Acceleration on the plane perpendicular to up. Limit the vector magnitude,
+/// preserve vertical velocity, and brake to a zero target without overshoot.
+pub fn steer(velocity: physics.Vector, target: physics.Vector, up: physics.Vector, limit: f32, seconds: f32) -> Option<physics.Vector> {
+    if !bounded(velocity) || !bounded(target) || !bounded(up) || !(limit >= 0.0 && limit <= 1000000.0 && seconds >= 0.000001 && seconds <= 1.0) { return .None }
+    let n = std.f32.sqrt(dot(up,up))
+    if n <= 0.00000001 { return .None }
+    let u = scale(up,1.0/n)
+    let delta = plus(target,scale(velocity,-1.0))
+    let planar = plus(delta.clone(),scale(u.clone(),-dot(delta,u)))
+    let length = std.f32.sqrt(dot(planar,planar))
+    if length <= 0.000001 { return .Some(physics.Vector {}) }
+    let factor = if length > limit*seconds { limit/length } else { 1.0/seconds }
+    .Some(scale(planar,factor))
+}
+
+pub struct RootFeedback {
+    pub tick: Feedback
+    pub achieved: physics.Vector
+    pub residual: physics.Vector
+}
+
+/// Compare identical read-only queries with and without the root request.
+/// Includes any change in sliding or stepping caused by the added request.
+pub fn advance_root(w: physics.World, shape: physics.Capsule, state: State, input: Intent, seconds: f32, reach: f32) -> Option<RootFeedback> needs { physics.Solver } {
+    try {
+        if input.root_delta.x==0.0 && input.root_delta.y==0.0 && input.root_delta.z==0.0 {
+            let tick = advance(w,shape,state,input,seconds,reach).get()?
+            return .Some(RootFeedback { tick: move tick, achieved: physics.Vector {}, residual: physics.Vector {} })
+        }
+        let baseline = input.clone()
+        baseline.root_delta = physics.Vector {}
+        let base = advance(w,shape.clone(),state.clone(),baseline,seconds,reach).get()?
+        let root = input.root_delta.clone()
+        let tick = advance(w,shape,state,input,seconds,reach).get()?
+        let achieved = plus(tick.movement.displacement.clone(),scale(base.movement.displacement,-1.0))
+        let residual = plus(root,scale(achieved.clone(),-1.0))
+        .Some(RootFeedback { tick: move tick, achieved, residual })
+    } catch { std.NotFound {} => .None }
+}

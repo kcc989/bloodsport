@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stride study · Bloodsport</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10191e;color:#f4f2e9;font:16px/1.5 system-ui}
+main{max-width:1080px;margin:auto;padding:clamp(12px,4vw,46px)}
+header,nav,footer,section{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header{color:#94afbc;text-transform:uppercase;letter-spacing:.14em;font:13px monospace}
+h1{font-size:clamp(32px,5vw,56px);letter-spacing:-.05em;margin:16px 0}
+p,label,small{color:#b3c8cf}button,select{background:#233942;color:inherit;border:1px solid #47616a;padding:10px 16px;border-radius:8px;font:inherit;cursor:pointer}
+button:hover,button:focus-visible{border-color:#81e1cb}#play{background:#8ce7d1;color:#162325;min-width:104px}
+canvas{display:block;width:100%;background:#192930;border-radius:16px;margin-bottom:16px}
+nav{justify-content:start}section{margin:24px 0;border-block:1px solid #38505a;padding:16px 0}
+label{display:grid;gap:4px;flex:1;min-width:156px}input{accent-color:#8ce7d1;width:92%;cursor:pointer}
+output{color:#8ce7d1;font:16px monospace}strong{color:#ffbd79}#feedback{font:16px monospace}
+</style>
+<main>
+<header><span>Bloodsport &nbsp; / &nbsp; Motion lab</span><span>60 Hz · 1 s cycle</span></header>
+<footer><h1>Stride study</h1>
+<select id="mode" aria-label="Surface"><option value="0">Wall &amp; bypass</option><option value="1">Rotating support</option><option value="2">20° descent</option><option value="3">55° descent</option><option value="4">Ledge</option></select></footer>
+<canvas width="1000" height="366" aria-label="Side view of the rig with overhead view of capsule movement"></canvas>
+<footer><output id="metrics">Loading…</output><strong id="feedback"></strong></footer>
+<section>
+<label>Root gain <output id="gainVal"></output><input type="range" id="gain" min="0" max="2" step=".1" value="1"></label>
+<label>Forward <output id="xVal"></output><input type="range" id="x" min="-3" max="3" step=".25" value="0"></label>
+<label>Strafe <output id="zVal"></output><input type="range" id="z" min="-3" max="3" step=".25" value="0"></label>
+<label>Acceleration limit <output id="aVal"></output><input type="range" id="a" min="0" max="20" step=".5" value="8"></label>
+</section>
+<nav><button id="play">Run</button><button id="one">Step</button><button id="cycle">+1 cycle</button><button id="stop">Brake</button><button id="reset">Reset</button></nav>
+<p id="help"></p>
+<small>Near the wall the leg targets ease into a stationary stance while clip time continues. Foot cues mark authored touchdown times. Capsule support and wall contact are measured separately.</small>
+</main>
+<script type="module">
+const $=id=>document.getElementById(id),ctx=document.querySelector('canvas').getContext('2d')
+async function load(path,env={}){
+  const {instance}=await WebAssembly.instantiate(await(await fetch(path+'.wasm')).arrayBuffer(),{env})
+  instance.exports.__wasm_call_ctors?.()
+  return instance.exports
+}
+const app=await load('motion',await load('solver'))
+const pos=app.blood_alloc(64,16),clip=app.blood_alloc(2640,16)
+if(!pos||!clip||app.stride_samples(clip,660)!==60)throw Error('Stride sampling failed')
+const samples=new Float32Array(app.memory.buffer,clip,660).slice()
+const adjusted=app.blood_alloc(36,16)
+const state=()=>new Float32Array(app.memory.buffer,pos,16)
+let w,mode,count,requested,achieved,handle,clock,cue
+function pause(){cancelAnimationFrame(handle);handle=0;$('play').textContent='Run'}
+function open(m){
+  pause()
+  if(w&&!app.course_close(w))throw Error('Close failed')
+  w=app.course_open(m,pos,16)
+  if(!w)throw Error('Course failed')
+  mode=m;count=requested=achieved=cue=0
+}
+function labels(){
+  for(const [key,unit] of [['gain','×'],['x',' m/s'],['z',' m/s'],['a',' m/s²']])
+    $(key+'Val').textContent=Number($(key).value).toFixed(2)+unit
+}
+function reset(){
+  open(+$('mode').value)
+  $('x').value=$('z').value=0
+  $('gain').value=mode===1||mode===3?0:1
+  $('a').value=8
+  $('help').textContent=['Run two cycles to reach the wall. Set strafe to 2 m/s to walk around it.','The deck carries the capsule at a radius of 1.5 m. The overhead square shows its orientation.','Watch the resolved height follow a walkable incline.','Root gain starts at zero. Gravity alone causes sliding here.','Follow the change from supported motion to free fall.'][mode]
+  labels();draw()
+}
+function tick(x,z,a,g){
+  const j=count%60*11
+  if(!app.course_tick(w,x,z,a,g*samples[j],pos,16))throw Error('Invalid tick')
+  if(samples[j+1])cue=samples[j+1]
+  requested+=state()[6];achieved+=state()[7];count++
+}
+function draw(){
+  const s=state(),x=s[0],y=s[1],z=s[2],j=((count+59)%60)*11
+  const mint='#8ce7d1',gold='#ffbd79',pale='#edf1e9',muted='#7898a4',grid='#2b434e'
+  function box(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(x,y,w,h)}
+  function line(x,y,u,v,width,c){ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.lineWidth=width;ctx.strokeStyle=c;ctx.stroke()}
+  function dot(x,y,r,c){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=c;ctx.fill()}
+  function text(t,x,y,c){ctx.font='15px monospace';ctx.fillStyle=c;ctx.fillText(t,x,y)}
+  ctx.clearRect(0,0,1000,366);ctx.lineCap='round'
+  ctx.save();ctx.beginPath();ctx.rect(0,0,686,366);ctx.clip()
+  const sy=mode===3?76:111,ox=286-x*sy,oy=180+y*sy
+  for(let i=-7;i<8;i++)line(ox+i*sy,0,ox+i*sy,366,1,grid)
+  const slope=mode===2?20:mode===3?55:0
+  ctx.save();ctx.translate(ox,oy+.2*sy);ctx.rotate(slope*Math.PI/180)
+  const extent=(mode===4?1:4)*sy
+  box(-extent,-.2*sy,2*extent,.4*sy,'#385861');box(-extent,-.2*sy,2*extent,3,mint);ctx.restore()
+  if(mode===0){
+    ctx.globalAlpha=Math.abs(z)>1.25 ? .2 : 1
+    box(ox+2.4*sy,oy-2.2*sy,.2*sy,2.4*sy,s[15]?gold:muted);ctx.globalAlpha=1
+  }
+  ctx.translate(286,180)
+  ctx.strokeStyle=s[15]?gold:'#63828b';ctx.lineWidth=1;ctx.setLineDash([4,5])
+  ctx.beginPath();ctx.roundRect(-sy*.25,-sy,sy*.5,sy*2,sy*.25);ctx.stroke();ctx.setLineDash([])
+  const clearance=mode===0&&Math.abs(z)<1.25&&x<2.4 ? 2.4-x : 1
+  const weight=Math.max(0,Math.min(1,(clearance-.31)/.36))
+  if(!app.stride_pose(j/11,weight,clip,660,adjusted,9))throw Error('Pose failed')
+  const pose=new Float32Array(app.memory.buffer,adjusted,9)
+  const hip=-pose[0]*sy
+  for(const leg of [1,0]){
+    const k=1+leg*4,c=leg?muted:mint
+    const u=pose[k]*sy,v=-pose[k+1]*sy,a=pose[k+2]*sy,b=-pose[k+3]*sy
+    line(0,hip,u,v,11,c);line(u,v,a,b,8,c);dot(u,v,6,c)
+    line(a,b,a+13,b,7,cue===leg+1?gold:c)
+    const arm=-a*.78
+    line(6,hip-.49*sy,arm*.5-7,hip-.25*sy,8,c)
+    line(arm*.5-7,hip-.25*sy,arm+4,hip-.05*sy,6,c)
+  }
+  line(0,hip,6,hip-.49*sy,17,pale);dot(8,hip-.70*sy,sy*.13,pale)
+  ctx.restore()
+  box(686,0,314,366,'#142229')
+  ctx.save();ctx.translate(843,179)
+  ctx.rotate(mode===1?2*Math.asin(s[14]):0)
+  box(mode===4?-31:-124,-124,mode===4?62:248,248,grid)
+  box(mode===4?-31:-124,-124,mode===4?62:248,3,mint)
+  ctx.restore()
+  if(mode===0)box(843+2.4*31,148,.2*31,62,gold)
+  dot(843+x*31,179+z*31,8,pale)
+  text('SIDE   /   '+['Airborne','Walkable','Steep'][s[9]],22,29,pale)
+  text('PLAN   /   X, Z',720,29,mint)
+  text(x.toFixed(2)+' m, '+z.toFixed(2)+' m',720,337,pale)
+  text('Cue   '+['—','Left','Right'][cue],22,337,gold)
+  text('Stride '+Math.round(weight*100)+'%',172,337,pale)
+  text('Velocity   '+s[3].toFixed(2)+' / '+s[5].toFixed(2)+' m/s',358,337,pale)
+  $('metrics').textContent='Frame '+count+'   ·   Root X   '+requested.toFixed(3)+' m requested   /   '+achieved.toFixed(3)+' m achieved'
+  $('feedback').textContent=s[15]?'Wall contact':''
+}
+function step(){
+  tick(+$('x').value,+$('z').value,+$('a').value,+$('gain').value)
+  const s=state()
+  if(s[1]<-2||Math.abs(s[0])>4.5||Math.abs(s[2])>4.5){pause();return false}
+  return true
+}
+function play(now){
+  const n=Math.min(5,Math.floor((now-clock)*.06))
+  for(let i=0;i<n;i++)if(!step())break
+  clock+=n*1000/60
+  draw()
+  if(handle)handle=requestAnimationFrame(play)
+}
+$('play').onclick=()=>{if(handle)return pause();clock=performance.now();handle=requestAnimationFrame(play);$('play').textContent='Pause'}
+$('one').onclick=()=>{pause();step();draw()}
+$('cycle').onclick=()=>{pause();for(let i=0;i<60;i++)if(!step())break;draw()}
+$('stop').onclick=()=>{$('x').value=$('z').value=$('gain').value=0;labels()}
+$('mode').onchange=$('reset').onclick=reset
+for(const el of document.querySelectorAll('input'))el.oninput=labels
+if(location.search==='?test'){
+  const ref=await(await fetch('trace.json')).json()
+  for(let phase=0;phase<60;phase++){
+    if(!app.stride_pose(phase,0,clip,660,adjusted,9))throw Error('Stance failed')
+    const pose=new Float32Array(app.memory.buffer,adjusted,9)
+    if(![1,5].every(k=>pose[k]+.055<.26 && pose[k+2]+.15<.26))throw Error('Blocked pose crosses wall')
+  }
+  if(!samples.every((v,i)=>Math.abs(v-ref.samples[i])<1e-5))throw Error('Pose mismatch')
+  let total=0
+  for(const c of ref.cases){
+    open(c.mode)
+    for(const [n,...input] of c.inputs)for(let i=0;i<n;i++){
+      tick(...input)
+      const expected=c.frames[count-1]
+      if(!state().every((v,k)=>Math.abs(v-expected[k])<.0001))throw Error('Mismatch '+mode+' / '+count)
+      total++
+    }
+  }
+  open(0)
+  const batch=app.blood_alloc(2048,16),times=[]
+  for(let i=0;i<70;i++){
+    const start=performance.now()
+    if(app.course_batch(w,i,clip,660,batch,512)!==128)throw Error('Batch failed')
+    if(i>=10)times.push(performance.now()-start)
+  }
+  if(!new Float32Array(app.memory.buffer,batch,512).every((v,i)=>Math.abs(v-ref.batch[i])<1e-4))throw Error('Batch mismatch')
+  times.sort((a,b)=>a-b)
+  document.body.dataset.ms=[times[29],times[56]].map(v=>v.toFixed(3)).join(' / ')
+  document.body.dataset.frames=total
+}
+reset()
+</script>
+</html>

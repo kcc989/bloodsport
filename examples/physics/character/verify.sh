@@ -23,12 +23,21 @@ echo 'Workspace { members: ["packages/physics","packages/physics/character","exa
   blood run motion_demo.main
   blood build motion_demo --emit cdylib -o motion.so
 )
+out="$target/locomotion"
+mkdir -p "$out"
+cp "$stage/motion.so" examples/physics/character/lab.py "$out/"
+python3 "$out/lab.py" "$stage/trace.json"
+printf '0\n120 0 0 8 1\nquit\n' | python3 "$out/lab.py" | grep 'wall True'
 if [[ ${1:-} == --web ]]; then
   cargo build --locked --release --target wasm32-unknown-unknown --manifest-path "$manifest"
   mkdir -p "$stage/web"
   cp "$target/wasm32-unknown-unknown/release/bloodsport_rapier.wasm" "$stage/web/solver.wasm"
+  cp "$stage/trace.json" examples/physics/character/index.html "$stage/web/"
   cd "$stage"
   sed -i 's/Ffi { symbols/Ffi { common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }, symbols/' examples/physics/character/package.blood
   blood build motion_demo --target wasm32-unknown-unknown --emit cdylib -o web/motion.wasm
   python3 examples/physics/character/compare.py
+  mkdir -p "$out/web"
+  cp web/* "$out/web/"
+  echo "Serve $out/web over HTTP"
 fi
