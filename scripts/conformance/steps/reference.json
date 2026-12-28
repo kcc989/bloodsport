@@ -1,0 +1,123 @@
+{
+  "revision": "cc42c9494fdf997f2ac131e09d4d60014680d87a",
+  "archive_sha256": "aa672fd7d03612ac6409d01fb64cd1e679993d020d8a4904628a3f62e3812961",
+  "chromium": "156.0.8078.79",
+  "ticks": [
+    34,
+    44,
+    70,
+    97,
+    106
+  ],
+  "modes": {
+    "cut": {
+      "peak_mm": 762.99,
+      "switch_mm": 762.99,
+      "penetration_mm": 72.811,
+      "net_visual_offset_mm": 0.0,
+      "native_ms": 89.462,
+      "browser_ms": 82,
+      "max_skin_error_m": 5.960464477539063e-08,
+      "peak_rgb8": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "fade": {
+      "peak_mm": 214.162,
+      "switch_mm": 46.429,
+      "penetration_mm": 113.668,
+      "net_visual_offset_mm": 0.0,
+      "reachable": {
+        "n": 72,
+        "horizontal_rms_mm": 122.57,
+        "spatial_rms_mm": 126.882
+      },
+      "unreachable": {
+        "n": 30,
+        "horizontal_rms_mm": 474.536,
+        "spatial_rms_mm": 481.409
+      },
+      "all": {
+        "n": 102,
+        "horizontal_rms_mm": 277.192,
+        "spatial_rms_mm": 282.006
+      },
+      "native_ms": 102.328,
+      "browser_ms": 134.9,
+      "max_skin_error_m": 5.960464477539063e-08,
+      "peak_rgb8": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "plant": {
+      "peak_mm": 420.058,
+      "switch_mm": 148.357,
+      "penetration_mm": 170.233,
+      "net_visual_offset_mm": 45.0,
+      "reachable": {
+        "n": 72,
+        "horizontal_rms_mm": 3.211,
+        "spatial_rms_mm": 5.674
+      },
+      "unreachable": {
+        "n": 30,
+        "horizontal_rms_mm": 193.112,
+        "spatial_rms_mm": 200.781
+      },
+      "all": {
+        "n": 102,
+        "horizontal_rms_mm": 104.765,
+        "spatial_rms_mm": 108.993
+      },
+      "native_ms": 20.921,
+      "browser_ms": 48.4,
+      "max_skin_error_m": 5.960464477539063e-08,
+      "peak_rgb8": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "limited": {
+      "peak_mm": 279.014,
+      "switch_mm": 110.337,
+      "penetration_mm": 0,
+      "net_visual_offset_mm": 88.651,
+      "reachable": {
+        "n": 72,
+        "horizontal_rms_mm": 3.318,
+        "spatial_rms_mm": 22.825
+      },
+      "unreachable": {
+        "n": 30,
+        "horizontal_rms_mm": 257.476,
+        "spatial_rms_mm": 277.743
+      },
+      "all": {
+        "n": 102,
+        "horizontal_rms_mm": 139.664,
+        "spatial_rms_mm": 151.843
+      },
+      "native_ms": 27.06,
+      "browser_ms": 54.4,
+      "max_skin_error_m": 5.960464477539063e-08,
+      "peak_rgb8": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  }
+}
