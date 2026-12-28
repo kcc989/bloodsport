@@ -322,3 +322,5 @@ match warm-up byte for byte. Reports include the verified scenario, tick and
 assertion counts, final state hash, raw samples, median and nearest-rank p95
 in nanoseconds. The binary digest identifies the local build. Use identical
 inputs, toolchains and host conditions for comparisons.
+
+See [backend comparison and report aggregation](PARITY.md) for native/browser sampling, tolerance rules and rig captures.

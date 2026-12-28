@@ -43,9 +43,11 @@ def decode(directory, sha, size):
     return raw
 
 
-def capture(output, source, renderer=None, minimum=1):
+def capture(output, source, renderer=None, minimum=1, backend=None):
     from PIL import Image
 
+    if backend and not renderer:
+        raise ValueError("select a renderer for --backend")
     if renderer and not source:
         raise ValueError("registered renderer requires --inputs")
     inputs = json.loads(source.read_text()) if source else native_draw.DEFAULT
@@ -65,6 +67,8 @@ def capture(output, source, renderer=None, minimum=1):
         if renderer:
             program = renderer.resolve(strict=True)
             request = dict(format=FORMAT, inputs=inputs, inputs_sha256=input_hash)
+            if backend:
+                request["backend"] = backend
             response = json.loads(subprocess.check_output(
                 [program], input=json.dumps(request, sort_keys=True).encode(), cwd=tmp))
             if response["format"] != FORMAT or response["inputs_sha256"] != input_hash:
@@ -101,6 +105,11 @@ def capture(output, source, renderer=None, minimum=1):
                         adapter_type=response["adapter_type"], timing=response["timing"],
                         inputs=inputs, inputs_sha256=input_hash,
                         frames=frames, unique_decoded_frames=len(seen))
+        if backend:
+            provenance = response["provenance"]
+            if provenance["backend"] != backend or not all(provenance[k] for k in ("build", "driver", "adapter")):
+                raise ValueError("invalid renderer provenance")
+            manifest.update(provenance=provenance, adapter_sha256=digest(program.read_bytes()))
         (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         folder.rename(output)
         print(json.dumps(manifest))
@@ -118,18 +127,34 @@ def load(directory):
     return data
 
 
-def compare(left, right):
+def compare(left, right, tolerance=0):
+    if not 0 <= tolerance <= 255:
+        raise ValueError("expected a channel tolerance in 0..255")
     a, b = load(left), load(right)
     if a["size"] != b["size"]:
         raise ValueError("capture dimensions differ")
     if a["inputs_sha256"] != b["inputs_sha256"]:
         raise ValueError("input sequences differ, rerun capture with --inputs baseline/manifest.json")
     changes = []
+    peak = 0
     for i, (x, y) in enumerate(zip(a["frames"], b["frames"], strict=True)):
         before = decode(left, x["rgba_sha256"], tuple(a["size"]))
         after = decode(right, y["rgba_sha256"], tuple(a["size"]))
         if before != after:
-            count = sum(p != q for p, q in zip(memoryview(before).cast("I"), memoryview(after).cast("I")))
-            changes.append(dict(frame=i, changed_pixels=count))
-    print(json.dumps(dict(frames=len(a["frames"]), differences=changes)))
+            from PIL import Image, ImageChops
+            size = tuple(a["size"])
+            delta = ImageChops.difference(Image.frombytes("RGBA", size, before),
+                                          Image.frombytes("RGBA", size, after))
+            maximum = max(hi for _, hi in delta.getextrema())
+            peak = max(peak, maximum)
+            if maximum <= tolerance:
+                continue
+            r, g, blue, alpha = delta.split()
+            mask = ImageChops.lighter(ImageChops.lighter(r, g), ImageChops.lighter(blue, alpha))
+            count = sum(mask.histogram()[tolerance+1:])
+            first = next(j for j, value in enumerate(mask.tobytes()) if value > tolerance)
+            changes.append(dict(frame=i, changed_pixels=count, max_channel_delta=maximum,
+                                first_pixel=[first % size[0], first // size[0]]))
+    print(json.dumps(dict(frames=len(a["frames"]), differences=changes,
+                          channel_tolerance=tolerance, max_channel_delta=peak)))
     return int(bool(changes))
