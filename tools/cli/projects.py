@@ -42,11 +42,15 @@ def populate(folder, template, archive=None):
         config["kit"] = provenance
         dependencies = members
     for dep in ([] if archive else dependencies):
-        dest = folder / dep
-        dest.mkdir(parents=True)
-        for path in (ROOT / dep).iterdir():
+        # A folder with its own manifest is another package.
+        nested = [path.parent for path in (ROOT / dep).glob("*/**/package.blood")]
+        for path in (ROOT / dep).rglob("*"):
+            if any(path.is_relative_to(other) for other in nested):
+                continue
             if path.suffix == ".blood" or path.name.startswith("LICENSE"):
-                shutil.copyfile(path, dest / path.name)
+                dest = folder / dep / path.relative_to(ROOT / dep)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, dest)
     return register(folder, dependencies, config)
 
 
