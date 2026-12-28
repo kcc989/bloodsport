@@ -5,9 +5,8 @@ blood=${BLOOD:-$PWD/.tools/blood/blood}
 examples/nav-web/build-crowd.sh
 out=$PWD/target/nav-viewer
 mkdir -p "$out"
-cp target/group.wasm target/avoid.wasm "$out/"
-cp backends/nav-web/*.blood backends/nav-web/*.mjs backends/nav-web/*.json backends/nav-web/prepare-generator.py "$out/"
-cp examples/nav-web/index.html examples/nav-web/viewer.mjs "$out/"
+cp target/group.wasm "$out/"
+cp examples/nav-web/index.html examples/nav-web/viewer.mjs examples/nav-web/client.mjs "$out/"
 python3 - <<'PY'
 import ctypes as c
 from pathlib import Path
@@ -18,9 +17,5 @@ size = build(2,buf,len(buf))
 assert size == 376
 Path("target/nav-viewer/court.bsn").write_bytes(bytes(buf[:size]))
 PY
-cd "$out"
-"$blood" check
-"$blood" build nav_web --target wasm32-unknown-unknown --emit cdylib -o nav.wasm
-npm ci --ignore-scripts --no-audit --no-fund
-python3 prepare-generator.py
+"$blood" build nav_web --target wasm32-unknown-unknown --release --emit cdylib -o "$out/nav.wasm"
 echo "Serve target/nav-viewer on loopback and open index.html"

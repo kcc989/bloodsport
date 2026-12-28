@@ -24,7 +24,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
         assert corners[3].x == goal.x && corners[3].z == goal.z
     }
     let ns = (std.perf.now_ns() - t) / 1000
-    std.sys.Stdio.write_out("Detour mean ${ns} ns\n")?
+    std.sys.Stdio.write_out("Route mean ${ns} ns\n")?
 }
 
 /// Ten inclined triangles surround an open notch between x=1 and x=2.

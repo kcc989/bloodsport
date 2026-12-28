@@ -4,6 +4,6 @@ Package {
     ffi:Ffi {common:Link {ld_flags:["--allow-undefined","--export-memory"]},symbols:["proximity_mix"]}
     deps:[
         Dep { name:"bloodsport.audio",caps:[.Fs] }
-        Dep { name:"bloodsport.nav",allow_ffi:true }
+        Dep { name:"bloodsport.nav" }
     ]
 }

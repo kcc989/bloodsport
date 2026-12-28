@@ -34,11 +34,19 @@ pub struct Query {
 }
 
 /// The default node budget is 2048. Storage grows as the search visits polygons.
-pub fn Query.default() -> Query { Query { max_nodes: 2048, lookup: Map.new() } }
+pub fn Query.default() -> Query { new_query(2048) }
 
 pub fn Query.new(max_nodes: u64) -> Query fails { QueryError } {
     if max_nodes == 0 || max_nodes > 65535 { fail .InvalidLimit }
-    Query { max_nodes, lookup: Map.new() }
+    new_query(max_nodes)
+}
+
+// Room for a short move and a short path, so that the first ones need no allocation.
+priv fn new_query(max_nodes: u64) -> Query {
+    Query {
+        max_nodes, lookup: Map.new(), portals: Vec.with_capacity(64),
+        walk: Vec.with_capacity(WALK_NODES), walk_queue: Vec.with_capacity(WALK_NODES)
+    }
 }
 
 /// Change the node budget and keep the storage.

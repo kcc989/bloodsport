@@ -27,6 +27,13 @@ priv struct State {
     path: Vec<bnav.PolyRef> = []
 }
 
+// Lists that queries reuse. Most queries then need no allocation, not even the first one.
+priv fn reserve(mut s: State) {
+    s.corners = Vec.with_capacity(64)
+    s.visited = Vec.with_capacity(64)
+    s.path = Vec.with_capacity(256)
+}
+
 // Exclusive use of a state. It is linear, so the state always goes back.
 priv linear struct OpenState {
     lease: std.hot.BoxLease<State>
@@ -180,6 +187,7 @@ priv fn polygon_state(xyz: [u16], triangles: [u16], flags: [u16]) -> Option<Stat
     let built = try bnav.Tile.from_polygons(verts, 3, triangles, flags, bnav.Bounds { min: bnav.Pos {}, max }, 0.0)
     let .Ok(tile) = move built else { return .None }
     let s = State { mesh: bnav.NavMesh.from_tile(move tile), query: bnav.Query.default() }
+    reserve(mut s)
     set_budget(mut s.query, flags.len(), 1)
     .Some(move s)
 }
@@ -203,6 +211,7 @@ priv fn bake_plan(move recipe: Recipe, layout: Layout, plan: CellPlan, budget: u
         mesh: move next.mesh, query: bnav.Query.default(), recipe: .Some(move recipe), layout: .Some(layout),
         rasterized: next.rasterized
     }
+    reserve(mut s)
     keep_cells(mut s, move next.cells)
     .Some(Mesh { key: std.hot.box_new<State>(move s) })
 }
@@ -512,21 +521,31 @@ priv fn lane_index(lanes: [Lane], id: i32) -> Option<u64> {
     .None
 }
 
-// Find the next jump on the path. False means that the path starts or ends on a jump.
-priv fn find_leg(mesh: bnav.NavMesh, mut lane: Lane) -> bool {
-    lane.link = 0
-    lane.leg = lane.path.len()
-    for i in 0..lane.path.len() {
-        let .Some(jump) = mesh.jump(lane.path[i]) else { continue }
-        if i == 0 || i + 1 >= lane.path.len() || jump.id == 0 { return false }
-        let .Some(ends) = mesh.jump_ends(lane.path[i - 1], lane.path[i]) else { return false }
-        lane.link = jump.id
-        lane.leg = i
-        lane.departure = ends.0
-        lane.arrival = ends.1
-        return true
+// The walk up to the next jump. Link is zero if the path has no jump.
+@derive(Copy)
+priv struct Leg {
+    link: u32 = 0
+    count: u64
+    departure: bnav.Pos = bnav.Pos {}
+    arrival: bnav.Pos = bnav.Pos {}
+}
+
+// None means that the path starts or ends on a jump.
+priv fn first_leg(mesh: bnav.NavMesh, path: [bnav.PolyRef]) -> Option<Leg> {
+    for i in 0..path.len() {
+        let .Some(jump) = mesh.jump(path[i]) else { continue }
+        if i == 0 || i + 1 >= path.len() || jump.id == 0 { return .None }
+        let .Some(ends) = mesh.jump_ends(path[i - 1], path[i]) else { return .None }
+        return .Some(Leg { link: jump.id, count: i, departure: ends.0, arrival: ends.1 })
     }
-    true
+    .Some(Leg { count: path.len() })
+}
+
+priv fn start_leg(mut lane: Lane, leg: Leg) {
+    lane.link = leg.link
+    lane.leg = leg.count
+    lane.departure = leg.departure
+    lane.arrival = leg.arrival
 }
 
 // Plan a new corridor, or replace the one with the given id.
@@ -550,11 +569,15 @@ priv fn plan_in(mut s: State, jumps: bool, replace: i32, f: Filter, start: Posit
             if !corridor.complete { return .Unreachable }
             if corridor.polys.len() > MAX_CORRIDOR_POLYGONS { return .BackendError }
             let id = if replace != 0 { replace } else { s.last_lane + 1 }
+            // Spare space lets the path change shape without a new allocation.
+            let path = Vec.with_capacity<bnav.PolyRef>(corridor.polys.len() + 16)
+            for p in corridor.polys { path.push(p) }
             let lane = Lane {
-                id, filter: move filter, pos: a.pos, end: b.pos, path: move corridor.polys,
+                id, filter: move filter, pos: a.pos, end: b.pos, path: move path,
                 transferable: !jumps && costs.is_empty()
             }
-            if !find_leg(s.mesh, mut lane) { return .BackendError }
+            let .Some(leg) = first_leg(s.mesh, lane.path) else { return .BackendError }
+            start_leg(mut lane, leg)
             if !jumps && lane.link != 0 { return .Unreachable }
             if slot is .Some(i) {
                 s.lanes[i] = move lane
@@ -595,14 +618,13 @@ priv fn passage_in(s: State, id: i32, mut out: [Passage]) -> Path {
 priv fn acknowledge_in(mut s: State, id: i32, link: u32, tolerance: f32) -> Path {
     let .Some(i) = lane_index(s.lanes, id) else { return .Closed }
     if !(tolerance >= 0.0 && tolerance <= 65535.0) { return .Invalid }
-    let lane = s.lanes[i].clone()
-    if link == 0 || lane.link != link || lane.leg != 1 { return .Unreachable }
-    let d = lane.departure.sub(lane.pos)
+    if link == 0 || s.lanes[i].link != link || s.lanes[i].leg != 1 { return .Unreachable }
+    let d = s.lanes[i].departure.sub(s.lanes[i].pos)
     if d.dot(d) > tolerance * tolerance { return .Unreachable }
-    lane.path.drop_front(2)
-    lane.pos = lane.arrival
-    if !find_leg(s.mesh, mut lane) { return .BackendError }
-    s.lanes[i] = move lane
+    let .Some(leg) = first_leg(s.mesh, s.lanes[i].path[2..]) else { return .BackendError }
+    s.lanes[i].path.drop_front(2)
+    s.lanes[i].pos = s.lanes[i].arrival
+    start_leg(mut s.lanes[i], leg)
     .Found(1)
 }
 
@@ -635,7 +657,8 @@ priv fn follow_in(mut s: State, id: i32, proposed: [Position], mut out: [Positio
     if !proposed.is_empty() {
         let next_leg = s.path.len()
         for k in leg..total { s.path.push(s.lanes[i].path[k]) }
-        std.mem.swap(mut s.path, mut s.lanes[i].path)
+        s.lanes[i].path.clear()
+        for p in s.path { s.lanes[i].path.push(p) }
         s.lanes[i].pos = pos
         s.lanes[i].leg = next_leg
     }

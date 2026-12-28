@@ -1,6 +1,6 @@
 namespace nav_demo
 
-// Example-specific contact projection, independent of Detour. Resolve the
+// Example-specific contact projection, independent of the navigation package. Resolve the
 // minimum translation against a square and split disc corrections equally.
 priv fn contacts(mut actors: [bloodsport.nav.Motion], blocked: bool) -> u64 {
     let corrections: u64 = 0

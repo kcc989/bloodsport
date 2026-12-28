@@ -2,7 +2,9 @@ namespace nav_demo
 
 /// Produce public BSN1 bytes for the browser parity fixture.
 @export("bs_nav_recipe")
-pub fn recipe(blocked: u32, mut bytes: [u8]) -> u32 {
+pub fn recipe(blocked: u32, mut bytes: [u8]) -> u32 { fixture(blocked, mut bytes) }
+
+priv fn fixture(blocked: u32, mut bytes: [u8]) -> u32 {
     if blocked == 2 { return layered(45.0,mut bytes) }
     if blocked == 3 { return layered(13.0,mut bytes) }
     if blocked == 4 { return layered(15.0,mut bytes) }

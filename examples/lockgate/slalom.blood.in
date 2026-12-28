@@ -30,7 +30,7 @@ priv fn corner_drive(w:physics.World,body:physics.Body,v:physics.Vector,n:physic
 @export("lockgate_slalom")
 pub fn slalom(key:u32,bytes:[u8],next_key:u32,data:[u8],after:f32,radius:f32,approach:f32,
               acceleration:f32,budget:u32,mut trace:[f32],mut lines:[f32])
-              -> i32 needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+              -> i32 needs {physics.Solver ROUTE} {
     if trace.len()!=16000 || lines.len()!=384 || budget>2 || !(after.abs()<=0.25 &&
        radius>=0.0 && radius<=2.0 && approach>=0.0 && approach<=3.0 &&
        acceleration>=1.0 && acceleration<=20.0) {return 0}

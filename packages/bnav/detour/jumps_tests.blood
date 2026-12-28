@@ -1,0 +1,81 @@
+namespace bnav
+
+test "a jump joins two islands one way and gives its departure point as a corner" {
+    let tile = square_tile(["..#.."])?
+    let jump = Jump { entry: on_floor(1.9, 0.5), exit: on_floor(3.1, 0.5), radius: 0.3, id: 7 }
+    assert tile.add_jumps([jump])? == 1 && tile.jump_count() == 1 && tile.poly_count() == 4
+    let mesh = NavMesh.from_tile(move tile)
+    let ids = mesh.jumps()
+    assert ids.len() == 1 && mesh.jump_connected(ids[0])
+    assert mesh.jump(ids[0]).get()?.id == 7
+    assert mesh.jump(mesh.ground()[0]).is_none()
+    let start = on_floor(0.5, 0.5)
+    let end = on_floor(4.5, 0.5)
+    let filter = QueryFilter {}
+    let path = mesh.route(start, end, Pos {}, filter)?
+    assert path.corridor.complete && path.corridor.polys.contains(ids[0])
+    let at = 0u64
+    while path.corners[at].kind != .Jump { at += 1 }
+    assert same_point(path.corners[at].pos, jump.entry) && path.corners[at].poly == .Some(ids[0])
+    assert same_point(path.corners[at + 1].pos, jump.exit)
+    let ends = mesh.jump_ends(path.corridor.polys[1], ids[0]).get()?
+    assert same_point(ends.0, jump.entry) && same_point(ends.1, jump.exit)
+    assert !mesh.route(end, start, Pos {}, filter)?.corridor.complete
+    assert mesh.set_poly_flags(ids[0], 2)
+    filter.exclude_flags = 2
+    assert !mesh.route(start, end, Pos {}, filter)?.corridor.complete
+}
+
+test "a jump in both ways gives reversed ends on the way back" {
+    let tile = square_tile(["..#.."])?
+    let jump = Jump { entry: on_floor(1.9, 0.5), exit: on_floor(3.1, 0.5), radius: 0.3, both_ways: true }
+    assert tile.add_jumps([jump])? == 1
+    let mesh = NavMesh.from_tile(move tile)
+    let path = mesh.route(on_floor(4.5, 0.5), on_floor(0.5, 0.5), Pos {}, QueryFilter {})?
+    assert path.corridor.complete
+    let id = mesh.jumps()[0]
+    let ends = mesh.jump_ends(mesh.poly_ref(TileCoord {}, 2).get()?, id).get()?
+    assert same_point(ends.0, jump.exit) && same_point(ends.1, jump.entry)
+}
+
+test "a jump away from ground stays unconnected and bad jumps are refused" {
+    let tile = square_tile(["..#.."])?
+    let far = Jump { entry: on_floor(2.5, 0.5), exit: on_floor(3.1, 0.5), radius: 0.2 }
+    let outside = Jump { entry: on_floor(9.0, 0.5), exit: on_floor(3.1, 0.5) }
+    assert tile.add_jumps([far, outside])? == 1
+    assert (try tile.add_jumps([Jump { entry: Pos {}, exit: Pos {}, radius: 0.0 }])) is .Err(.InvalidGeometry)
+    let mesh = NavMesh.from_tile(move tile)
+    assert !mesh.jump_connected(mesh.jumps()[0])
+    assert !mesh.route(on_floor(0.5, 0.5), on_floor(4.5, 0.5), Pos {}, QueryFilter {})?.corridor.complete
+}
+
+test "a jump to a diagonal tile connects in either tile order and breaks when one tile goes" {
+    for landing_first in [false, true] {
+        let mesh = NavMesh.tiled(Pos {}, 4.0, 4.0)?
+        let from = strip_tile(0.0, 0, 4, 0.0)?
+        let jump = Jump { entry: on_floor(3.5, 3.5), exit: on_floor(4.5, 4.5), radius: 0.4 }
+        assert from.add_jumps([jump])? == 1
+        let to = square_tile(["....", "....", "....", "...."])?
+        for i in 0..to.verts.len() { to.verts[i] = to.verts[i].add(on_floor(4.0, 4.0)) }
+        for i in 0..to.polys.len() {
+            to.polys[i].bounds.min = to.polys[i].bounds.min.add(on_floor(4.0, 4.0))
+            to.polys[i].bounds.max = to.polys[i].bounds.max.add(on_floor(4.0, 4.0))
+        }
+        to.bounds = Bounds { min: on_floor(4.0, 4.0), max: Pos.new(8.0, 1.0, 8.0) }
+        let far = TileCoord { x: 1, z: 1 }
+        if landing_first {
+            mesh.add_tile(far, move to)?
+            mesh.add_tile(TileCoord {}, move from)?
+        } else {
+            mesh.add_tile(TileCoord {}, move from)?
+            mesh.add_tile(far, move to)?
+        }
+        let id = mesh.jumps()[0]
+        assert mesh.jump_connected(id)
+        let start = on_floor(1.0, 1.0)
+        let end = on_floor(7.5, 7.5)
+        assert mesh.route(start, end, Pos {}, QueryFilter {})?.corridor.complete
+        assert mesh.remove_tile(far).is_some()
+        assert mesh.is_valid(id) && !mesh.jump_connected(id)
+    }
+}

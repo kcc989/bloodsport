@@ -1,8 +1,0 @@
-Package {
-    name: "bloodsport.nav"
-    caps: []
-    ffi: Ffi {
-        symbols: ["bs_detour_*"]
-        common: Link { ld_flags: ["--allow-undefined"] }
-    }
-}

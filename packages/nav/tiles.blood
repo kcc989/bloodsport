@@ -134,7 +134,11 @@ priv fn bake_cell(r: Recipe, boxes: [Blocker], layout: Layout, box: bnav.Bounds)
 // baked again. None means that the request is over a limit or that a link has no ground.
 priv fn assemble(r: Recipe, boxes: [Blocker], layout: Layout, prior: [Option<BakedCell>], plan: CellPlan, budget: u32)
         -> Option<Assembly> {
-    try { assemble_cells(r, boxes, layout, prior, plan, budget)? } catch { _ => .None }
+    try { assemble_cells(r, boxes, layout, prior, plan, budget)? } catch {
+        bnav.BuildError.InvalidConfig | bnav.BuildError.InvalidGeometry | bnav.BuildError.LimitExceeded |
+        bnav.BuildError.InvalidContour | bnav.BuildError.InvalidMesh => .None
+        bnav.TileError.InvalidGrid | bnav.TileError.WrongBounds | bnav.TileError.Occupied | bnav.TileError.Full => .None
+    }
 }
 
 priv fn assemble_cells(r: Recipe, boxes: [Blocker], layout: Layout, prior: [Option<BakedCell>], plan: CellPlan, budget: u32)

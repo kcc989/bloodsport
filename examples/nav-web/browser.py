@@ -6,31 +6,18 @@ import ctypes as c
 import os
 from playwright.sync_api import sync_playwright
 
-files = {
-    "core": "node_modules/@recast-navigation/core/dist/index.mjs",
-    "generators": "node_modules/@recast-navigation/generators/dist/index.mjs",
-    "wasm": "node_modules/@recast-navigation/wasm/dist/recast-navigation.wasm-compat.js",
-    "recipe.mjs": "recipe.mjs",
-    "recipe-generator.mjs": "recipe-generator.mjs",
-    "host.mjs": "host.mjs",
-    "proof.mjs": "proof.mjs",
-    "nav.wasm": "nav.wasm",
-}
-html = """<script type="importmap">{"imports":{
-  "recast-navigation":"/core",
-  "@recast-navigation/core":"/core",
-  "@recast-navigation/generators":"/generators",
-  "@recast-navigation/wasm":"/wasm"
-}}</script>"""
+here = Path(__file__).resolve().parent
+files = {"client.mjs": here / "client.mjs", "proof.mjs": here / "proof.mjs",
+         "nav.wasm": here.parents[1] / "target/nav.wasm"}
 
 
 def serve(route):
     name = route.request.url.removeprefix("https://nav.test/")
     if not name:
-        route.fulfill(body=html, content_type="text/html")
+        route.fulfill(body="<!doctype html>", content_type="text/html")
     elif name in files:
         mime = "application/wasm" if name == "nav.wasm" else "text/javascript"
-        route.fulfill(body=Path(files[name]).read_bytes(), content_type=mime)
+        route.fulfill(body=files[name].read_bytes(), content_type=mime)
     else:
         route.abort()
 

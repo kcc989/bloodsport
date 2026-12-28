@@ -1,0 +1,42 @@
+namespace bnav
+
+priv fn walker(x: f32, z: f32, vx: f32) -> Neighbor {
+    let v = on_floor(vx, 0.0)
+    Neighbor { pos: on_floor(x, z), velocity: v, desired: v, radius: 0.5 }
+}
+
+test "a free agent keeps almost all of its desired velocity" {
+    let a = Avoidance.new()
+    let v = a.choose(walker(0.0, 0.0, 1.0), 2.0, [], [], AvoidanceConfig {}).get()?
+    assert v.x > 0.9 && v.z.abs() < 0.1
+}
+
+test "two agents that meet turn to opposite sides" {
+    let a = Avoidance.new()
+    let left = walker(0.0, 0.0, 1.0)
+    let right = walker(3.0, 0.0, -1.0)
+    let v = a.choose(left, 2.0, [right], [], AvoidanceConfig {}).get()?
+    let w = a.choose(right, 2.0, [left], [], AvoidanceConfig {}).get()?
+    assert v.z.abs() > 0.1 && v.z * w.z < 0.0
+    assert flat_length(v) <= 2.002
+}
+
+test "a wall in front slows an agent, and one behind it does not" {
+    let a = Avoidance.new()
+    let ahead = Wall { a: on_floor(0.6, -5.0), b: on_floor(0.6, 5.0) }
+    let behind = Wall { a: on_floor(-0.6, -5.0), b: on_floor(-0.6, 5.0) }
+    let agent = walker(0.0, 0.0, 1.0)
+    assert a.choose(agent, 2.0, [], [ahead], AvoidanceConfig {}).get()?.x < 0.6
+    assert a.choose(agent, 2.0, [], [behind], AvoidanceConfig {}).get()?.x > 0.9
+}
+
+test "invalid agents, neighbors, walls and limits are refused" {
+    let a = Avoidance.new()
+    let agent = walker(0.0, 0.0, 1.0)
+    let config = AvoidanceConfig {}
+    assert a.choose(agent, 0.0, [], [], config).is_none()
+    assert a.choose(agent, 1.0, [agent], [], config).is_none()
+    assert a.choose(agent, 1.0, [], [Wall { a: Pos {}, b: Pos {} }], config).is_none()
+    assert a.choose(Neighbor { radius: -1.0, ..agent }, 1.0, [], [], config).is_none()
+    assert a.choose(agent, 1.0, [], [], AvoidanceConfig { horizon: 0.0 }).is_none()
+}

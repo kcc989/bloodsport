@@ -51,6 +51,12 @@ pub struct Mesh {
     priv key: u64
 }
 
+/// The mesh as a plain number, for a host that cannot hold a Blood value. It is never zero.
+pub fn Mesh.handle(m: Mesh) -> u64 { m.key }
+
+/// Any number is safe. A stale or invented one acts like a closed mesh.
+pub fn Mesh.from_handle(key: u64) -> Mesh { Mesh { key } }
+
 /// Build from packed XYZ triples, clockwise XZ triangle indices and one flag per triangle.
 pub fn build(xyz: [u16], triangles: [u16], flags: [u16]) -> Option<Mesh> {
     let .Some(s) = polygon_state(xyz, triangles, flags) else { return .None }
@@ -242,6 +248,12 @@ pub struct Corridor {
     priv mesh: Mesh
     priv id: i32
 }
+
+/// The number of a corridor in its mesh. It is always positive.
+pub fn Corridor.id(c: Corridor) -> i32 { c.id }
+
+/// The corridor with this number. An unknown number acts like a closed corridor.
+pub fn Mesh.corridor(m: Mesh, id: i32) -> Corridor { Corridor { mesh: m, id } }
 
 /// Full means the live corridor budget is occupied. No existing handle is evicted.
 pub enum Planning {

@@ -39,7 +39,7 @@ priv fn support_normal(w:physics.World,floors:[physics.Body],missing:bool,body:p
 /// the gravity run. Lookahead is an optional app policy in metres.
 @export("lockgate_grade")
 pub fn grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,scenario:u32,
-             mut trace:[f32]) -> i32 needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+             mut trace:[f32]) -> i32 needs {physics.Solver ROUTE} {
     let report:Vec<f32>=[]
     run_grade(key,bytes,slope,speed,traction,lookahead,scenario,mut trace,0,bytes,slope,0,mut report)
 }
@@ -50,13 +50,13 @@ pub fn grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,s
 /// either binding during publication. A failed invariant after commit is fatal.
 @export("lockgate_publish_grade")
 pub fn publish_grade(key:u32,bytes:[u8],slope:f32,next_key:u32,data:[u8],grade_after:f32,mode:u32,
-                     mut trace:[f32],mut report:[f32]) -> i32 needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+                     mut trace:[f32],mut report:[f32]) -> i32 needs {physics.Solver ROUTE} {
     if mode<1 || mode>4 || report.len()!=5 || !(grade_after.abs()<=0.25) {return 0}
     run_grade(key,bytes,slope,3.0,10.0,0.0,0,mut trace,next_key,data,grade_after,mode,mut report)
 }
 
 priv fn exchange(w:physics.World,mut floors:[physics.Body],mut r:Routes,feet:[bloodsport.nav.Position],
-                 slope:f32,after:f32,key:u32,data:[u8],mode:u32) -> u32 needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+                 slope:f32,after:f32,key:u32,data:[u8],mode:u32) -> u32 needs {physics.Solver ROUTE} {
     for foot in feet {if foot.x+0.2>=8.0 {return 4}}
     let .Some(candidate)=terrain_routes(key,data) else {return 0}
     for i in 0..feet.len() {
@@ -101,7 +101,7 @@ priv fn exchange(w:physics.World,mut floors:[physics.Body],mut r:Routes,feet:[bl
 
 priv fn run_grade(key:u32,bytes:[u8],slope:f32,speed:f32,traction:f32,lookahead:f32,scenario:u32,
                   mut trace:[f32],next_key:u32,data:[u8],after:f32,mode:u32,mut report:[f32])
-                  -> i32 needs {physics.Solver,bloodsport.nav.Detour ROUTE} {
+                  -> i32 needs {physics.Solver ROUTE} {
     if trace.len()!=7200 || !(slope.abs()<=0.25 && speed>=1.0 && speed<=5.0 &&
         traction>=0.0 && traction<=20.0 && lookahead>=0.0 && lookahead<=2.0) || scenario>4 {return 0}
     let .Some(r)=terrain_routes(key,bytes) else {return 0}
