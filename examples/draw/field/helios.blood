@@ -2,11 +2,13 @@ namespace field
 
 // Phase 0 creates, 1 submits a frame, 2 meters the two linear targets,
 // 3 releases. For phases 0 and 3 reset=1 includes test-only metering.
-// The app selects light strength, bloom, pick ID and sorting.
+// Phase 4 reuses the stored opaque lighting, IDs and depth after phase 1.
+// Phase 5 changes bloom gain only, reusing the latest filter pyramid.
+// A new graph, camera, geometry or light requires a full phase 1 redraw.
 @export("helios_plan")
 pub fn helios(mut ops:[gfx.Command],mut data:[u32],phase:u32,reset:u32,steps:u32,
     selected:u32,light:u32,gain:u32,mode:u32) -> u32 {
-    if ops.len<80 || data.len<8256 || phase>3 || reset>1 || steps>24 ||
+    if ops.len<80 || data.len<8256 || phase>5 || reset>1 || steps>24 ||
         selected>3 || light>200 || gain>200 || mode>2 { return 0 }
     let bloom=gfx.Bloom {first:28,source:4,width:640,height:384,shader:6}
     if phase==0 {
@@ -56,6 +58,13 @@ pub fn helios(mut ops:[gfx.Command],mut data:[u32],phase:u32,reset:u32,steps:u32
         return 2
     }
 
+    if phase==5 {
+        if steps!=0 || reset!=0 { return 0 }
+        ops[0]=gfx.bloom_grade(mut data,bloom,224,gfx.Grade {intensity:gain.to_f32()/100.0})
+        ops[1]=gfx.bloom_present(bloom)
+        ops[2]=gfx.finish_at(640,384)
+        return 3
+    }
     let view=gfx.BillboardView {width:640,height:384,near_fade:0.25,camera:gfx.Camera {
         right:[1.0,0.0,0.0,1.2],up:[0.0,1.0,0.0,2.0],
         forward:[0.0,0.0,1.0,1.0],eye:[0.0,0.0,0.0,9.0]}}
@@ -72,7 +81,9 @@ pub fn helios(mut ops:[gfx.Command],mut data:[u32],phase:u32,reset:u32,steps:u32
     let project=ops[5]
     if gfx.order_particles(mut data,mut ops[5..7],144,9,24,500,sort)!=2 { return 0 }
     let order=ops[6]
-    let n=6u64
+    // Only selection and grade vary outside simulation on a retained plate.
+    // The first full frame initializes all four fixed uniforms, even in mode 0.
+    let n=if phase==4 {2u64} else {6u64}
     if reset==1 {
         if !layers(mut data[20..8256],500) { return 0 }
         for i in 0..500 {
@@ -93,14 +104,17 @@ pub fn helios(mut ops:[gfx.Command],mut data:[u32],phase:u32,reset:u32,steps:u32
     }
     if mode>0 { ops[n]=project; n+=1 }
     if mode==2 { ops[n]=order; n+=1 }
-    ops[n]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:1},
-        second:gfx.ColorAttachment {target:3},depth:gfx.DepthAttachment {target:2}})
-    ops[n+1]=gfx.render(gfx.Render {group:16,vertices:3})
+    if phase==1 {
+        ops[n]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:1},
+            second:gfx.ColorAttachment {target:3},depth:gfx.DepthAttachment {target:2}})
+        ops[n+1]=gfx.render(gfx.Render {group:16,vertices:3})
+        ops[n+2]=gfx.end_pass()
+        n+=3
+    }
+    ops[n]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:4}})
+    ops[n+1]=gfx.selection_draw(18,640,384)
     ops[n+2]=gfx.end_pass()
-    ops[n+3]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:4}})
-    ops[n+4]=gfx.selection_draw(18,640,384)
-    ops[n+5]=gfx.end_pass()
-    n+=6
+    n+=3
     if mode>0 {
         ops[n]=gfx.begin_pass(gfx.Attachments {color:gfx.ColorAttachment {target:4,load:true}})
         ops[n+1]=if mode==2 {gfx.draw_indirect(27,gfx.Indirect {buffer:14})}

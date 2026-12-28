@@ -266,3 +266,71 @@ The loader supports up to 10,280 vertices, 64 joints and 128 nodes.
   Native `lit_encode` records into the caller's encoder. Submit before
   overwriting the slot. Close each owning pass in place. Close is idempotent.
   The native capture helper blocks for readback and exits on failure.
+
+## Reproduce from an installed source kit
+
+The default checkout build verifies the extraction against the original
+Bloodshot tree. A selective installation contains the extracted sources.
+Set `RIG_SDK` to the installed directory for both build and native runs.
+This selects the same sources for Blood, the browser shader and loader,
+native includes, embedded WGSL and notices. The build checks SHA256SUMS
+with `shasum`. Use the archive audit below to verify the selected files
+against the source kit.
+
+```sh
+stage=$(mktemp -d)
+kit="$stage/bloodsport.tar.gz"
+export RIG_SDK="$stage/sdk"
+python3 scripts/sdk.py "$kit" --with-hosts
+python3 scripts/sdk.py "$kit" --install "$RIG_SDK" \
+  --package animation --package assets --package gfx --gfx-adapter lit
+python3 scripts/sdk.py "$kit" --audit "$RIG_SDK" \
+  --package animation --package assets --package gfx --gfx-adapter lit
+examples/rig-view/build.sh
+examples/rig-view/native.sh
+python3 examples/rig-view/check_web.py --compare
+```
+
+Use the same WGPU_HOME and browser prerequisites as the checkout build.
+The robot requires the lit adapter, including its WGSL, native resource
+and capture helpers. It does not need the command gallery or its shader
+bundle. Add `--package platform_native` to installation and audit if using
+a native window. Unset `RIG_SDK` to return to the checkout build.
+
+[check_kit.sh](check_kit.sh) runs both routes in an isolated Linux project
+with only the examples and the installed SDK, auditing before and after.
+The original robot passed 159 Blood tests and six native/browser view
+comparisons each with GPU skinning at 1,024-pixel shadows and CPU skinning
+at 512. Maximum channel differences were at most one on SwiftShader.
+CPU skinning is an explicit choice for the basic robot. It still requires
+a graphics device. Select `?skin=cpu&shadow=512` in the browser or
+`RIG_CPU=1 RIG_LOW=1 examples/rig-view/native.sh` on Linux. Morph and
+studio variants require the compute path.
+
+For physical GPU measurement on Linux, build as above and use the
+hardware driver without a software ICD override.
+
+```sh
+unset VK_ICD_FILENAMES VK_DRIVER_FILES BS_ALLOW_NONCOMPLIANT
+examples/rig-view/native.sh --timer >target/rig-view/timer.log
+python3 examples/rig-view/report.py target/rig-view/timer.log
+```
+
+On Apple Silicon use the macOS Blood toolchain and wgpu-native 29 arm64
+prefix with `WGPU_HOME=/path/to/wgpu-mac examples/rig-view/metal.sh --benchmark`.
+The headless benchmark omits SDL. Check adapter name and type before
+reporting results. The timer distinguishes queue completion from optional
+GPU ticks. Keep missing timestamps marked unavailable. Physical Linux
+and Apple GPU measurements remain pending.
+
+For context, a concurrent Linux checkout run on SwiftShader with GPU
+skinning reported the following p95 milliseconds over 20 samples after
+five warmups. Completion is wall time. Passes use timestamp queries and
+their percentiles do not add up to the completion percentile. The camera
+pass dominated at every count on this shared CPU.
+
+| Robots | Completion | Skin | Shadow | Camera |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 50.05 | 0.56 | 4.11 | 48.53 |
+| 10 | 71.65 | 1.20 | 3.48 | 69.66 |
+| 50 | 203.17 | 5.40 | 21.86 | 177.08 |

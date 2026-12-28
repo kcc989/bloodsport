@@ -3,8 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
+sdk=$(cd "${RIG_SDK:-$root}" && pwd)
 out=$root/target/rig-view-metal
-platform=$root/backends/platform-native
+platform=$sdk/backends/platform-native
 wgpu=$(cd "${WGPU_HOME:?Set WGPU_HOME to wgpu-macos-aarch64-release}" && pwd)
 benchmark=false
 if [[ ${1:-} == --benchmark || ${1:-} == --benchmark-build ]]; then
@@ -42,8 +43,8 @@ if [[ ${RIG_STUDIO:-0} == 1 || ${RIG_KNIGHT:-0} == 1 ]]; then
 fi
 if $benchmark; then
     cd "$out"
-    "$cc" "${args[@]}" -O2 -std=c23 -Wall --embed-dir="$root/backends/gfx-web" \
-        -I. -I"$root/vendor/bloodshot/src/linux" -I"$wgpu/include" -I"$root/backends/gfx-wgpu" \
+    "$cc" "${args[@]}" -O2 -std=c23 -Wall --embed-dir="$sdk/backends/gfx-web" \
+        -I. -I"$sdk/vendor/bloodshot/src/linux" -I"$wgpu/include" -I"$sdk/backends/gfx-wgpu" \
         "$root/examples/rig-view/native.c" -L. -lrig -L"$wgpu/lib" -lwgpu_native \
         -Wl,-rpath,@executable_path -Wl,-rpath,"$wgpu/lib" -o profile
     file profile librig.dylib
@@ -53,9 +54,9 @@ if $benchmark; then
     exit 0
 fi
 cd "$out"
-"$cc" "${args[@]}" -O2 -std=c23 -Wall --embed-dir="$root/backends/gfx-web" \
-    -I. -I"$platform" -I"$root/vendor/bloodshot/src/linux" -I"$wgpu/include" \
-    -I"$root/backends/gfx-wgpu" -F"$frameworks" -framework SDL2 \
+"$cc" "${args[@]}" -O2 -std=c23 -Wall --embed-dir="$sdk/backends/gfx-web" \
+    -I. -I"$platform" -I"$sdk/vendor/bloodshot/src/linux" -I"$wgpu/include" \
+    -I"$sdk/backends/gfx-wgpu" -F"$frameworks" -framework SDL2 \
     "$root/examples/rig-view/window.c" "$platform/window.c" -L. -lrig -L"$wgpu/lib" -lwgpu_native \
     -Wl,-rpath,@executable_path -Wl,-rpath,"$frameworks" -Wl,-rpath,"$wgpu/lib" -o window
 file window librig.dylib
