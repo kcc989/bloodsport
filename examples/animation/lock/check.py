@@ -9,7 +9,7 @@ call = lib.lock_trace
 call.argtypes = [c.c_void_p,c.c_size_t,c.c_uint,c.c_uint,c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
 call.restype = c.c_uint
 models = [("CesiumMan",3273),("RiggedFigure",370)]
-for i,(name,n) in enumerate(models*2):
+for i,(name,n) in enumerate(models*3):
     source = Path("web",name+".glb").read_bytes()
     size = 200 if i < 2 else 240
     trace = (c.c_float*size)()
@@ -20,7 +20,7 @@ for i,(name,n) in enumerate(models*2):
     count = run(1,True)
     assert count > 0
     print(name,"peak", [max(trace[j:200:10]) for j in range(4)], "last",list(trace[-10:]), flush=True)
-    Path("web",name+(".ref" if i<2 else "-terrain.ref")).write_bytes(bytes(trace)+bytes(draw)+bytes(ids)[:count*4])
+    Path("web",name+(".ref" if i<2 else "-terrain.ref" if i<4 else "-transfer.ref")).write_bytes(bytes(trace)+bytes(draw)+bytes(ids)[:count*4])
     durations = []
     for _ in range(7):
         start = perf_counter()
@@ -43,13 +43,18 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
     browser = p.chromium.launch(executable_path="/usr/bin/chromium",args=[
         "--enable-unsafe-webgpu","--enable-features=Vulkan","--use-vulkan=swiftshader",
         "--use-angle=swiftshader","--enable-unsafe-swiftshader"])
-    for i,(name,n) in enumerate(models*2):
-        page = browser.new_page(viewport={"width":1120,"height":738})
+    for i,(name,n) in enumerate(models*3):
+        page = browser.new_page(viewport={"width":1120,"height":838 if i>=4 else 738})
         page.goto(f"http://127.0.0.1:{server.server_port}/")
         metrics = page.evaluate("async args => (await import('./compare.js')).compare(...args)",[name,n,i])
         print(name,browser.version,metrics,flush=True)
         assert metrics["maxError"] < 0.0001
-        assert metrics["drift"] < 0.00001 and metrics["unlocked"] > 0.01
+        assert metrics["unlocked"] > 0.01
+        if i < 4:
+            assert metrics["drift"] < 0.00001
+        else:
+            assert 0.04 < metrics["drift"] < metrics["unlocked"]
+            assert abs(metrics["drop"]-0.04) < 0.00001
         if i < 2:
             assert metrics["length"] < 0.00001 and metrics["socket"] < 0.00001
         else:
@@ -62,7 +67,7 @@ with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,direct
         changed = sum(max(rgb)>16 for rgb in ImageChops.difference(*shots).get_flattened_data())
         assert changed > 150,changed
         print(name,"changed pixels",changed)
-        page.screenshot(path=out/(name+(".png" if i<2 else "-terrain.png")))
+        page.screenshot(path=out/(name+(".png" if i<2 else "-terrain.png" if i<4 else "-transfer.png")))
         page.evaluate("release()")
         page.close()
     browser.close()
