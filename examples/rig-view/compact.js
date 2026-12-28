@@ -27,7 +27,9 @@ function fail(error) {
 }
 async function start() {
   const adapter=await navigator.gpu.requestAdapter();
-  device=await adapter.requestDevice();
+  const dense=new URLSearchParams(location.search).has("dense") && !live;
+  const timing=dense && location.search.includes("probe") && adapter.features.has("timestamp-query");
+  device=await adapter.requestDevice({requiredFeatures:timing?["timestamp-query"]:[]});
   device.onuncapturederror=e=>fail(e.error);
   const {instance}=await WebAssembly.instantiateStreaming(fetch("./rig.wasm"));
   app=instance.exports;
@@ -70,6 +72,15 @@ async function start() {
   target=await litTarget(canvas,device,await litShader(),list,3716,live?200:1000,list.length-6,4,{
     bind:bytes(bind,3716*48),joints:41,morph:floats(offsets,22296),shadowSize:512,
     atlas:{width:1024,height:1024,rgba},initialLimit:6<<20,frameLimit:2<<20});
+  if (dense) {
+    const {densePage}=await import("./dense.js");
+    return densePage(device,target,(total,near,pose)=>{
+      if (!app.rig_compact(poses,4920,curves,240,phases,120,bounds,1000,ids,1000,
+          joints,41000,weights,2000,view,1,total,near,pose,1)) throw Error("Bad crowd");
+      const n=words(view+100,1)[0];
+      return [384,216,bytes(view,112),bytes(vertices,64),bytes(joints,n*41*48),floats(weights,2*n)];
+    },()=>bytes(view,64),close);
+  }
   async function frame(index,compact,phase,verify=false) {
     const [count,nearby]=cases[index];
     const start=performance.now();

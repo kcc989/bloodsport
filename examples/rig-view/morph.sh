@@ -13,7 +13,7 @@ python3 scripts/sdk.py "$project/kit.tar.gz" --audit "$project/sdk" "${args[@]}"
 demo=examples/rig-view
 out=target/rig-view
 mkdir -p "$project/$demo" "$project/$out/web"
-cp "$demo"/*.{blood,c,h} "$demo"/{app.js,index.html,compact.js,compact.html,check_compact.py,knight.py,native.sh,check_web.py} "$project/$demo/"
+cp "$demo"/*.{blood,c,h} "$demo"/{app.js,index.html,compact.js,compact.html,dense.js,check_compact.py,check_dense.py,knight.py,native.sh,check_web.py} "$project/$demo/"
 if [[ -f target/Knight.glb ]]; then cp target/Knight.glb "$project/target/"; fi
 cd "$project"
 python3 - <<'PY'
@@ -30,7 +30,7 @@ blood build rig_view --emit cdylib --emit-header "$out/rig.h" -o "$out/librig.so
 # Preserve native.sh's normal source paths within this independent install.
 ln -s sdk/backends backends
 ln -s sdk/vendor vendor
-cp "$demo"/{index.html,app.js,compact.html,compact.js} backends/gfx-web/lit.{js,wgsl} "$out/web/"
+cp "$demo"/{index.html,app.js,compact.html,compact.js,dense.js} backends/gfx-web/lit.{js,wgsl} "$out/web/"
 mode=morph
 if [[ ${1:-} == --frames ]]; then mode=frames; export RIG_FRAMES=1; fi
 if [[ ${1:-} == --paint ]]; then mode=paint; export RIG_PAINT=1; fi
@@ -43,6 +43,13 @@ if [[ ${1:-} == --dynamic ]]; then
   exit
 fi
 python3 "$demo/knight.py" "--$mode"
+if [[ ${1:-} == --dense ]]; then
+  RIG_MORPH=1 "$demo/native.sh" --dense | tee "$out/dense-native.txt"
+  python3 "$demo/check_dense.py"
+  mkdir -p "$root/$out"
+  cp "$out"/dense-* "$root/$out/"
+  exit
+fi
 if [[ ${1:-} == --compact ]]; then
   RIG_MORPH=1 "$demo/native.sh" --compact | tee "$out/compact-native.txt"
   python3 "$demo/check_compact.py"

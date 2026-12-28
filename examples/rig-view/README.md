@@ -1,5 +1,7 @@
 # Survey crew
 
+See [camera redraw](DENSE.md) for paused scenes, stage timings and full versus retained submissions.
+
 See [continuous pose bounds](DYNAMIC.md) for blended poses, moving cameras, mixed geometry detail and adaptive selection.
 
 See [visibility and palette compaction](COMPACT.md) for shadow-safe selection and native/browser measurements at 50, 200 and 1,000 animated instances.
