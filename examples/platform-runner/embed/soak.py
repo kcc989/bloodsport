@@ -58,7 +58,8 @@ try:
             assert final==baseline and not errors,errors
             browser.close()
         server.shutdown()
-    assert native.wait(timeout=60+cycles)==0
+    if native.wait(timeout=60+cycles)!=0:
+        raise RuntimeError(f"Linux soak exited with {native.returncode}")
     print("Both hosts passed in %.1f seconds"%(time.monotonic()-start))
 finally:
     if native.poll() is None:

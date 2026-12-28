@@ -34,9 +34,11 @@ try:
         code=x.XKeysymToKeycode(d,symbol)
         assert code
         for state in (1,0):
-            assert xt.XTestFakeKeyEvent(d,code,state,0)
+            if not xt.XTestFakeKeyEvent(d,code,state,0):
+                raise RuntimeError(f"XTest failed for key {code}, state {state}")
     x.XSync(d,0)
-    assert app.wait(timeout=5)==0
+    if app.wait(timeout=5)!=0:
+        raise RuntimeError(f"Contract probe exited with {app.returncode}")
     print("SDL/X11 contract passed")
 finally:
     if app.poll() is None:
