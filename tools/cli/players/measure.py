@@ -15,7 +15,7 @@ POINT = ("x", "y", "z", "nx", "ny", "nz", "separation", "friction", "restitution
 def schema(request):
     for command in request["commands"]:
         action = json.loads(command)
-        if isinstance(action, dict) and action.get("full"):
+        if isinstance(action, str) or isinstance(action, dict) and action.get("full"):
             return "terrain.contacts.v2"
     return "terrain.contacts.v1"
 
@@ -59,3 +59,13 @@ def provenance(chromium=None):
     return dict(backend="chromium-wasm" if chromium else "native", chromium=chromium,
                 architecture=platform.machine(), python=platform.python_version(),
                 sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files})
+
+
+def command(action):
+    """Named input for the live controller, or a traditional batch command."""
+    if isinstance(action, str):
+        advance = {"observe": 0, "step": 1, "pair": 2, "ten": 10, "push-step": 1, "push-pair": 2}
+        if action not in advance:
+            raise ValueError("unknown sandbox input")
+        return dict(body=2, surface=0, full=True, steps=advance[action])
+    return action

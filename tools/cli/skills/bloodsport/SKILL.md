@@ -138,6 +138,14 @@ A live breakpoint ends recording. Check `breakpoint_tick` for a match
 and the number of executed inputs before reporting coverage. Compare
 the matching PNGs separately from semantic state.
 
+To compare solver behavior, record `terrain-native` and `terrain-web` with
+`terrain-web.json` and identical `--fps 30 --frames 30`. Use `manifolds`
+with `--graph terrain.bpsc --pose-atol 0 --atol 0` first. Report component
+errors before selecting any looser tolerance. Check `sequence.json` for
+distinct decoded frames, late frames and max gap. Only claim every slot
+passed when `all_slots_met` is true. MCP `--session` is read-only. Enable
+individual streams or thumbnails only for reviewed data.
+
 ## Turn a verified decision trace into a focused regression
 
 Use a fresh directory and a known-good policy. For a generated router,

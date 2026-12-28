@@ -30,7 +30,7 @@ def key(sym):
 def verify(name,depth,ink):
     expected=(out/f"{name}.rgba").read_bytes()
     canopy=name.startswith("canopy-")
-    title="Canopy" if canopy else "Print layers"
+    title="Canopy" if canopy else "Aperture" if name.startswith("dust-") else "Print layers"
     deadline=time.monotonic()+25
     while time.monotonic()<deadline:
         if proc.poll() is not None:
@@ -48,7 +48,7 @@ def verify(name,depth,ink):
             if error<=(2 if canopy else 0):
                 image.save(out/f"window-{name}.png")
                 print(name,"max channel error",error)
-                return
+                return left,top
         time.sleep(.08)
     raise AssertionError(name)
 
@@ -73,6 +73,17 @@ try:
         key(0xff53)
     key(ord("b"))
     verify("canopy-shifted","wide","B: 15 .*Sun 28")
+    key(0xff1b)
+    assert proc.wait(timeout=10)==0
+    proc=subprocess.Popen([Path(__file__).with_name("native.sh"),"--aperture"])
+    left,top=verify("dust-0","256,160","Step 0 .* 2560")
+    xt.XTestFakeMotionEvent(d,0,left+120,top+96,0)
+    x.XSync(d,0)
+    verify("dust-1","120,96","Step 0 .* 2560")
+    key(0x20)
+    verify("dust-2","120,96","Step 1 .* 2560")
+    key(ord("n"))
+    verify("dust-3","120,96","Step 1 .* 0")
     key(0xff1b)
     assert proc.wait(timeout=10)==0
 finally:

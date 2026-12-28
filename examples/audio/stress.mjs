@@ -90,9 +90,29 @@ assert.equal(currentFrame, 48000*1800);
 assert.equal(rejected, 168300);
 assert.equal(missing, 230400);
 assert.deepEqual(queue.stats(), {
-  state: "started", consumed: delivered, underruns: missing, pending: 0, available: 512,
+  state: "started", consumed: delivered, underruns: missing, discarded: 0, pending: 0, available: 512,
 });
+// A late last block may end within a quantum. Exclude only the trailing silence.
+assert(queue.push(samples));
+const room = queue.waitForRoom(512,128,500);
+assert(!await queue.waitForRoom(512,128,500));
+assert(node.processor.process([], outputs));
+assert(await room);
+assert(!await queue.waitForRoom(512,512,1));
+const cancelled = queue.waitForRoom(512,512,500);
+assert(await queue.reset() && !await cancelled);
+assert(queue.start(currentFrame/48000));
+assert(node.processor.process([], outputs));
+assert(queue.push(new Float32Array(34),true));
+assert(!queue.push(new Float32Array(2)));
+for (let i=0; i<3; i++) assert(node.processor.process([],outputs));
+assert(await queue.sync());
+assert.equal(queue.stats().underruns,missing+128);
+assert.equal(queue.stats().consumed,delivered+128+17);
+assert(await queue.reset() && queue.push(samples));
+const closing = queue.waitForRoom(512,512,500);
 assert(queue.close() && !queue.close() && !queue.push(samples));
+assert(!await closing);
 assert(!node.processor.process([], outputs));
 assert(node.port.closed && node.processor.port.closed && !node.connected);
 assert.equal(node.port.onmessage, null);

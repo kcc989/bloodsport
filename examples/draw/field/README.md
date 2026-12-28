@@ -1,6 +1,6 @@
 # Signal field
 
-See [Depth tiles](TILES.md) for indexed draws and [Print layers](GRAPH.md) for multiple draws in one pass, offscreen targets and dynamic uniforms. [Overprint](PRESS.md) adds compute transfers, dynamic ranges, instancing and a four-sample stencil resolve. [Canopy](CANOPY.md) uses a vertex-only shadow pass, depth comparison and linear-light materials. The commands below build and verify all five pages.
+See [Depth tiles](TILES.md) for indexed draws and [Print layers](GRAPH.md) for multiple draws in one pass, offscreen targets and dynamic uniforms. [Overprint](PRESS.md) adds compute transfers, dynamic ranges, instancing and a four-sample stencil resolve. [Canopy](CANOPY.md) uses a vertex-only shadow pass, depth comparison and linear-light materials. [Aperture](APERTURE.md) adds GPU-driven compaction, indirect dispatch and draws. The commands below build and verify all six pages.
 
 ![Chromium after a pointer click](evidence/moved.png)
 

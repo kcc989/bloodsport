@@ -73,13 +73,13 @@ priv fn wait_room(sink:u64,limit:i32) -> bool needs { audio_sdl.Host,Timer } {
     false
 }
 
-priv fn prepare(sink:u64,tick:u64,mut control:[f32]) -> bool needs { audio_sdl.Host,Timer } {
-    wait_room(sink,6720)
+priv fn prepare(sink:u64,blocks:u32,tick:u64,mut control:[f32]) -> bool needs { audio_sdl.Host,Timer } {
+    wait_room(sink,(blocks.to_i32()-1)*960)
 }
 
-priv fn submit(sink:u64,tick:u64,block:[f32]) -> bool needs { audio_sdl.Host } {
+priv fn submit(sink:u64,blocks:u32,tick:u64,block:[f32]) -> bool needs { audio_sdl.Host } {
     if audio_sdl.Host.submit(sink,block)!=0 { return false }
-    tick!=7 || audio_sdl.Host.pause(sink,0)==0
+    tick+1!=blocks.to_u64() || audio_sdl.Host.pause(sink,0)==0
 }
 
 priv fn drain(sink:u64) -> bool needs { audio_sdl.Host,Timer } {

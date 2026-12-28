@@ -1,0 +1,83 @@
+namespace gfx
+
+/// GPU-writable storage with indirect command usage. Portable records use
+/// firstInstance=0. The application bounds the generated work counts.
+pub fn indirect_buffer(id:u32,bytes:u32) -> Command {
+    Command {code:1,id,args:[bytes,4,0,0,0,0]}
+}
+pub struct Indirect { pub buffer:u32, pub offset:u32 = 0 }
+pub struct IndexedIndirect {
+    pub group:u32
+    pub vertices:u32
+    pub indices:u32
+    pub second:u32 = 0
+    pub depth:u32 = 0
+}
+
+/// Explicit render pass only. Four u32 words starting at a byte offset.
+pub fn draw_indirect(group:u32,d:Indirect) -> Command {
+    Command {code:22,id:group,args:[0,0,0,0,d.buffer,d.offset]}
+}
+/// Five words. The fourth word is a signed base vertex.
+pub fn draw_indexed_indirect(draw:IndexedIndirect,d:Indirect) -> Command {
+    Command {code:23,id:draw.group,args:[draw.vertices,draw.indices,draw.depth,draw.second,d.buffer,d.offset]}
+}
+/// Separate compute pass. Three u32 workgroup dimensions.
+pub fn dispatch_indirect(group:u32,d:Indirect) -> Command {
+    Command {code:24,id:group,args:[0,0,0,0,d.buffer,d.offset]}
+}
+
+priv fn indirect_ok(table:[Command],op:Command,in_pass:bool) -> bool {
+    let id=op.args[4]
+    let offset=op.args[5]
+    let s=table[(id%64).to_u64()]
+    let n=if op.code==22 {16u32} else if op.code==23 {20u32} else {12u32}
+    if in_pass!=(op.code!=24) || s.id!=id || s.code!=1 || s.args[1]!=4 ||
+        offset%4!=0 || !fits(offset,n,s.args[0]) { return false }
+    // No simultaneous writable storage and indirect reads in one pass.
+    let group=table[(op.id%64).to_u64()]
+    for j in 1..5 { if group.args[j]==id { return false } }
+    true
+}
+
+test "indirect records require distinct live argument buffers, aligned ranges and explicit passes" {
+    let slots=[Command {};64]
+    let args=indirect_buffer(1,32)
+    let plain=buffer(2,BufferDesc {bytes:32})
+    let compute=compute_pipeline(3,0)
+    let bind=typed_group(4,BindDesc {pipeline:3,resources:[1,0,0,0]},[.Indirect,.Empty,.Empty,.Empty])
+    let pipeline=render_pipeline(5,1)
+    let render_group=bind_group(6,BindDesc {pipeline:5,resources:[2,0,0,0]})
+    let other=bind_group(7,BindDesc {pipeline:3,resources:[2,0,0,0]})
+    assert validate_commands(mut slots,[args,plain,compute,bind,pipeline,render_group,other,finish()],0,2)
+    let begin=begin_pass(Attachments {color:ColorAttachment {}})
+    let end=end_pass()
+    let done=finish_at(16,16)
+    let src=Indirect {buffer:1,offset:16}
+    let draw=draw_indirect(6,src)
+    assert validate_commands(mut slots,[dispatch_indirect(7,src),begin,draw,end,done],0,2)
+    assert !validate_commands(mut slots,[draw,done],0,2)
+    assert !validate_commands(mut slots,[dispatch_indirect(4,src),done],0,2)
+    assert !validate_commands(mut slots,[begin,dispatch_indirect(7,src),end,done],0,2)
+    for bad in [Indirect {buffer:1,offset:2},Indirect {buffer:1,offset:20},Indirect {buffer:2},Indirect {buffer:65}] {
+        assert !validate_commands(mut slots,[begin,draw_indirect(6,bad),end,done],0,2)
+    }
+    assert !validate_commands(mut slots,[dispose(4),dispose(1),begin,draw,end,done],0,2)
+    assert slots[1].id==1 && slots[4].id==4
+}
+
+/// BC1 base level. Callers supply a fallback when the device was created
+/// without texture-compression-bc. Blocks are row-major and occupy 8 bytes.
+pub struct BC1Texture { pub width:u32, pub height:u32, pub source:u32 = 0, pub srgb:bool = false }
+pub fn bc1_texture(id:u32,d:BC1Texture) -> Command {
+    Command {code:2,id,args:[d.width,d.height,d.source,0,if d.srgb {5} else {4},0]}
+}
+test "BC1 requires complete aligned blocks" {
+    let slots=[Command {};64]
+    let tex=bc1_texture(1,BC1Texture {width:8,height:4,source:8})
+    assert !validate_commands(mut slots,[tex,finish()],23,0)
+    let bad=tex
+    bad.args[0]=7
+    assert !validate_commands(mut slots,[bad,finish()],24,0)
+    assert validate_commands(mut slots,[tex,finish()],24,0)
+}

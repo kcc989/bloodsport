@@ -70,7 +70,20 @@ def groups(tick):
                          key=lambda group: [key(p) for p in group])
 
 
-def read(path, graph):
+def pose(tick):
+    result = {}
+    for name in ("x", "y", "z", "qx", "qy", "qz", "qw"):
+        stream = "pose." + name
+        values = [row["value"] for row in tick["streams"]
+                  if row["stream"] == stream and row["tick"] == tick["tick"]]
+        if (len(values) != 1 or type(values[0]) not in (int, float)
+                or not -3.41e38 <= values[0] <= 3.41e38):
+            raise ValueError(f"expected one finite {stream} at input {tick['tick']}")
+        result[stream] = values[0]
+    return result
+
+
+def read(path, graph, include_pose):
     data = path.read_bytes()
     trace = json.loads(data)
     rows = ticks(trace)
@@ -82,22 +95,28 @@ def read(path, graph):
                     inputs=trace["inputs"])
     source = dict(trace_sha256=hashlib.sha256(data).hexdigest(), adapter_sha256=trace["adapter_sha256"],
                   provenance=trace["provenance"])
-    return identity, source, list(map(groups, rows))
+    return identity, source, [(groups(row), pose(row) if include_pose else {}) for row in rows]
 
 
 def compare(args):
-    if not math.isfinite(args.atol) or args.atol < 0:
+    if any(t is not None and (not math.isfinite(t) or t < 0) for t in (args.atol, args.pose_atol)):
         raise ValueError("expected a finite nonnegative tolerance")
-    identity, source, baseline = read(args.baseline, args.graph)
-    other, target, candidate = read(args.candidate, args.graph)
+    identity, source, baseline = read(args.baseline, args.graph, args.pose_atol is not None)
+    other, target, candidate = read(args.candidate, args.graph, args.pose_atol is not None)
     if canonical(identity) != canonical(other):
         raise ValueError("graph, application, schema or input mismatch")
     report = dict(graph=args.graph, baseline=source, candidate=target, atol=args.atol,
-                  first_failure=None, exact=True, ticks=[])
+                  pose_atol=args.pose_atol, first_failure=None, exact=True, ticks=[])
     html = [HEADER, "<h1>Contact comparison</h1>", f"<p>Absolute tolerance {args.atol}</p>"]
-    for i, ((frame, a), (observed, b)) in enumerate(zip(baseline, candidate, strict=True)):
-        exact = frame == observed and a == b
-        ok = frame == observed and agree(a, b, args.atol)
+    if args.pose_atol is not None:
+        html.append(f"<p>Absolute tolerance per pose component {args.pose_atol}</p>")
+    for i, (reference, actual) in enumerate(zip(baseline, candidate, strict=True)):
+        (frame, a), left = reference
+        (observed, b), right = actual
+        errors = {key: abs(left[key]-right[key]) for key in left if left[key] != right[key]}
+        exact = frame == observed and a == b and not errors
+        ok = (frame == observed and agree(a, b, args.atol)
+              and all(delta <= args.pose_atol for delta in errors.values()))
         report["exact"] &= exact
         entry = dict(tick=i, frame=frame, candidate_frame=observed, accepted=ok, exact=exact,
                      points=sum(map(len, a)), groups=len(a), command=identity["inputs"][i])
@@ -107,7 +126,11 @@ def compare(args):
         html.append(f'<article id="t{i}"><h2 class="{style}">Input {i} · {label}</h2>'
                     f'<p>Frame {frame} / {observed} · {entry["points"]} reference points</p>'
                     f'<code>{escape(canonical(entry["command"]))}</code>')
-        if not exact:
+        if errors:
+            entry["pose"] = {key: dict(expected=left[key], actual=right[key], absolute_error=delta)
+                             for key, delta in errors.items()}
+            html.append(f'<pre>{escape(json.dumps(entry["pose"], indent=2))}</pre>')
+        if a != b:
             entry.update(expected=a, actual=b)
             for heading, values in (("Expected", a), ("Observed", b)):
                 html.append(f"<h3>{heading}</h3><pre>{escape(json.dumps(values, indent=2))}</pre>")

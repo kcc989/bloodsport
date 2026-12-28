@@ -326,6 +326,16 @@ uses ordinary impulse joints. Bone binding and pose policy belong to the
 application.
 
 ## Shape queries and debug rendering
+
+Use `w.sweep_moving(center, shape, displacement, targets, filter)` for up to
+4096 independently translating bodies at their current poses. Each
+Translation specifies a distinct body and its displacement during the
+same interval. MovingHit adds a time fraction, zero-based target index
+and overlap_only flag to the world-space SweepHit. Results sort by time,
+target index and collider token. Equal relative motion within 1e-8 m
+uses initial overlap only, with zero point and normal. Invalid input,
+including a stale body or empty list, returns None.
+
 For application-defined contact windows and deduplication, see the optional
 [swept sensor helper](sensing/README.md) and its interactive scanner.
 
@@ -366,6 +376,8 @@ distance in meters, world point and world normal. Each ray is solid and
 reports the first hit per collider. An inside start can have distance zero
 and no useful normal. Misses contribute no rows. A malformed ray fails the
 entire batch. Two rays share a call, then five scalar reads copy each hit.
+An empty batch returns an empty vector for a live world and valid filter.
+Closed worlds and stale excluded bodies return None even with no rays.
 Use ray_bodies when closest body alone suffices.
 
 Both APIs sort by input index where applicable, then by fraction or distance,

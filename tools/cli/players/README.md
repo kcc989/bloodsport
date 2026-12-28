@@ -357,3 +357,87 @@ row with its post-action snapshot, and exits nonzero on no match. The
 example skips the first jump and finds the mouse launch at input 4. Use
 the corresponding `0004.png` to check the frame and `checks.json` for its
 digest. All recording operations are local. MCP remains read-only.
+
+## Record physics and rendered frames together
+
+Build the terrain probe as above. Install Pillow and Playwright for these
+commands, plus the optional [MCP dependencies](../MCP.md) for the test.
+Use a new directory per run. Both hosts observe ball 2 over surface 0.
+
+```sh
+examples/physics/verify.sh --web
+python3 tools/cli/players/terrain/build.py
+cli=tools/cli/bloodsport
+p=tools/cli/players
+for host in native web
+do
+  "$cli" record --adapter "$p/terrain-$host" --suite "$p/terrain-web.json" \
+    --fps 30 --frames 30 --output "target/flight-$host" > "target/$host.jsonl"
+done
+"$cli" replay target/flight-native/trace.json --adapter "$p/terrain-web"
+"$cli" replay target/flight-web/trace.json --adapter "$p/terrain-native"
+"$cli" manifolds target/flight-native/trace.json target/flight-web/trace.json \
+  --graph terrain.bpsc --atol 0 --pose-atol 0 --output target/flight-comparison
+python3 tools/cli/test_film.py
+```
+
+To drive the application interactively, omit both rate options. The
+following local commands apply a horizontal impulse, take steps, read an
+earlier snapshot and stop. Only named actions in the suite are available.
+
+```sh
+"$cli" record --adapter "$p/terrain-native" --suite "$p/terrain-web.json" \
+  --output target/probe <<'JSON'
+{"input":"observe"}
+{"input":"push-step"}
+{"input":"ten"}
+{"op":"snapshot","tick":1}
+{"input":"pair","expect":[{"stream":"sim.frame","values":[13]}]}
+{"op":"finish"}
+JSON
+```
+
+Each action records simulation frame, position, quaternion, contact count
+and full grouped contact points with one 1200 × 540 image. The native
+debug renderer draws the live Blood sandbox's collider segments with
+Pillow. Chromium uses the sandbox Apply and Step handlers and reads only
+its own canvas. Its PNG preserves canvas transparency. No desktop, other
+tabs or browser chrome are captured. Frame content and antialiasing can
+differ. Compare numeric results using the shared graph and inputs.
+
+`--pose-atol 0` adds exact comparison of all seven pose components. Omit
+it to compare only simulation frame and grouped contacts. Nonnegative
+absolute tolerances for pose and contact fields are independent. Pose
+components use their recorded signs, including quaternion signs.
+`comparison.json` identifies the first failing action and reports expected
+and observed pose values and absolute errors. Tolerances never apply to
+input sequences, frame indices, graph digest or contact grouping. The
+sandbox allows a brief impact dip to 0.27 for the ball of radius 0.30.
+The separate landing test checks settled height more tightly.
+
+### Measure a sequence
+
+Supply both `--fps 30` or `--fps 60` and `--frames 1..64` to run the
+suite's registered sequence without reading stdin. The suite maps each
+rate string in `record_sequence` to two named actions, first and repeated.
+Terrain applies a 0.15 X impulse once. At 60 it steps once per image, at
+30 twice. Both 60 images at 60 and 30 images at 30 end at solver frame
+60. Use the same rate when comparing across hosts.
+
+Keep stdout draining. `sequence.json` reports request times, player
+acknowledgements after PNG writes, deadlines and late times in monotonic
+nanoseconds. Frame 0 is requested immediately. Frame i is due at the end
+of slot i. A late frame never skips a simulation step. The report includes
+PNG hashes, decoded RGBA hashes, state hashes and a digest of the trace.
+The rate denominator is the larger of elapsed time and the nominal length
+of the captured slots. Setup, teardown and final offline decoding are
+excluded. These are delivery measurements on this machine. They do not
+measure display refresh or GPU throughput.
+
+Inspect `late_frames`, `max_gap_ns`, `distinct_frames` and `all_slots_met`
+before reporting cadence. A high average can include bursts after missed
+deadlines. Use `--require-cadence` for exit 1 if any requested slot is
+late, missing (including an early breakpoint) or repeats earlier decoded
+pixels. A stationary application can intentionally produce duplicates.
+Without the flag, rate and uniqueness are diagnostic. Assertion failures
+still cause exit 1. Review `timeline.html` before sharing any recording.
