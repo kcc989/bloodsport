@@ -21,7 +21,8 @@ TEST = ["players/private_display.py", "recording/window_test.py"]
 RAIL = ["bloodsport", "players/transport.py", *[m+".py" for m in (
     "adapters", "diagnose", "diagnostics", "frames", "hosts", "lifecycle", "native_draw",
     "parity", "portable", "portable_build", "projects", "recordings", "scenarios", "seek",
-    "sessions", "timeline")]]
+    "sessions", "timeline")],
+        *["app/"+p.name for p in sorted((CLI/"app").glob("*.blood"))]]
 EXAMPLES = {
     "rail": RAIL + ["rail/"+name for name in ("console.py", "check_panel.py", "panel.c",
                                              "panel.html", "view.blood.in")],
