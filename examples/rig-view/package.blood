@@ -1,5 +1,5 @@
 Package {
     name: "rig_view"
     deps: [Dep { name: "bloodshot" }, Dep { name: "assets" }, Dep { name: "animation" }, Dep { name: "gfx" }]
-    ffi: Ffi { symbols: ["rig_load", "rig_frame", "rig_batch", "rig_preview", "rig_textured"] }
+    ffi: Ffi { symbols: ["rig_load", "rig_frame", "rig_batch", "rig_preview", "rig_textured", "rig_smooth", "rig_lights"] }
 }

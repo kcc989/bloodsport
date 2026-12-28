@@ -86,3 +86,39 @@ test "packed material coordinates" {
     assert atlas_uv(1.0,2.0) == 0xbfffffffu32
     assert atlas_uv(0.5,0.0) == 0x80004000u32
 }
+
+/// World-space camera-facing strip with independently tapered ends. Identical
+/// endpoints produce a soft round particle. RGBA is straight alpha.
+@repr(C)
+@derive(Copy)
+pub struct Streak {
+    pub start: [f32; 4]
+    pub end: [f32; 4]
+    pub color: [f32; 4]
+}
+
+/// Extended frame. focus.w selects this layout. Send the 160-byte prefix
+/// plus the active streaks, ordered from far to near for source-over blending.
+@repr(C)
+@derive(Copy)
+pub struct Lighting {
+    pub view: LitView
+    pub directional: [f32; 4]
+    pub point: [f32; 4]
+    pub radiance: [f32; 3]
+    pub count: u32
+    pub strips: [Streak; 64]
+}
+
+/// First three joint index words use the upper 16 bits for bind normals.
+pub fn normal_lane(id: u32, component: f32) -> u32 {
+    let packed = ((std.f32.clamp(component,-1.0,1.0)+1.0)*32767.5+0.5).to_u32()
+    (packed << 16) | id
+}
+
+test "lighting ABI, signed normal packing and joint index preservation" {
+    assert std.mem.size_of<Lighting>() == 3232
+    assert std.mem.size_of<Streak>() == 48
+    assert normal_lane(63, -1.0) == 63
+    assert normal_lane(4, 1.0) == 0xffff0004u32
+}

@@ -39,5 +39,40 @@ pub fn preview(mut bind: [Bind], mut indices: [u32], mut counts: [u32]) -> u32 {
 pub fn textured(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
     mut indices: [u32], mut counts: [u32], duration: f32) -> u32 {
     if duration <= 0.0 || !std.f32.is_finite(duration) { return 0 }
-    load_batch(data, node, mut bind, mut poses, mut indices, mut counts, true, duration)
+    load_batch(data, node, mut bind, mut poses, mut indices, mut counts, true, duration, false)
+}
+
+@export("rig_smooth")
+pub fn smooth(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
+    mut indices: [u32], mut counts: [u32], duration: f32) -> u32 {
+    if duration <= 0.0 || !std.f32.is_finite(duration) { return 0 }
+    load_batch(data, node, mut bind, mut poses, mut indices, mut counts, true, duration, true)
+}
+
+priv fn orbit_point(t: f32, width: f32) -> [f32; 4] {
+    [1.32*std.f32.sin(t), 1.12+0.46*std.f32.sin(t*2.0), 1.32*std.f32.cos(t), width]
+}
+
+/// Demonstration path and colors belong to the application.
+@export("rig_lights")
+pub fn lights(view: [gfx.LitView], mut out: [gfx.Lighting], tick: u32, flags: u32) -> u32 {
+    if view.len == 0 || out.len == 0 || view[0].joints == 0 { return 0 }
+    let t = (tick%120).to_f32()*(2.0*std.f32.PI/120.0)
+    out[0].view = view[0]
+    out[0].view.focus[3] = 1.0
+    out[0].directional = if flags & 1 == 1 { [0.67,0.82,1.0,0.22] } else { [0.0,0.0,0.0,0.22] }
+    out[0].point = orbit_point(t, 2.9)
+    out[0].radiance = if flags & 2 == 2 { [3.8,1.24,0.36] } else { [0.0; 3] }
+    out[0].count = if flags & 4 == 4 { 33u32 } else { 0u32 }
+    for i in 0..32 {
+        let f = i.to_f32()/32.0
+        let a = t - (32.0-i.to_f32())*0.044
+        out[0].strips[i] = gfx.Streak {
+            start: orbit_point(a,0.066*f), end: orbit_point(a+0.044,0.066*(f+0.03125))
+            color: [1.0,0.28+0.4*f,0.07,f*0.9]
+        }
+    }
+    let p = orbit_point(t,0.15)
+    out[0].strips[32] = gfx.Streak { start: p, end: p, color: [1.0,0.84,0.44,1.0] }
+    160+48*out[0].count
 }

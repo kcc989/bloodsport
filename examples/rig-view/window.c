@@ -43,6 +43,9 @@ int main(void) {
         shadows = !shadows;
         shadow_key = true;
       }
+      if (studio && tag == 1 && code == SDL_SCANCODE_D) light_flags ^= 1;
+      if (studio && tag == 1 && code == SDL_SCANCODE_P) light_flags ^= 2;
+      if (studio && tag == 1 && code == SDL_SCANCODE_T) light_flags ^= 4;
       if (tag == 1 && code == SDL_SCANCODE_1) count = 1;
       if (tag == 1 && code == SDL_SCANCODE_2) count = 10;
       if (tag == 1 && code == SDL_SCANCODE_3) count = 50;

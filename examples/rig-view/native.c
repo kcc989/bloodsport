@@ -12,7 +12,7 @@ static uint64_t finish(Capture c, WGPUCommandEncoder enc) {
 }
 
 static void profile(Capture c, LitPass *pass, unsigned n) {
-  CHECK(gpu);
+  CHECK(gpu && !studio);
   for (unsigned i=0; i<25; ++i) {
     gfx_LitView view;
     LitDraw draw;
@@ -36,30 +36,49 @@ static void profile(Capture c, LitPass *pass, unsigned n) {
   }
 }
 
+#include "timer.h"
+
 int main(int argc, char **argv) {
   bool bench = argc == 2 && !strcmp(argv[1], "--bench");
   bool stream = argc == 2 && !strcmp(argv[1], "--stream");
   bool stages = argc == 2 && !strcmp(argv[1], "--stages");
-  CHECK(argc == 1 || bench || stream || stages);
+  bool timer = argc == 2 && !strcmp(argv[1], "--timer");
+  coverage = argc == 2 && !strcmp(argv[1], "--coverage");
+  CHECK(argc == 1 || bench || stream || stages || timer || coverage);
   load_rig();
   gfx_LitView constants;
   CHECK(!rig_frame(bind_rows, nv, poses, frames*nj, vertices, nv+3, &constants, 1, 0, 1, W, H, 0, 1));
   CHECK(!blood_last_trap_code());
   CHECK(prepare(&constants, 0, 50, W, H, 0, true, 12) && constants.instances == 0);
   CHECK(prepare(&constants, 0, 50, W, H, 0, true, 3) && constants.instances > 0 && constants.instances < 50);
-  Capture c = capture_open(W, H);
+  Capture c = capture_open_options(W, H, timer);
   LitSlot slot = {c.device, 1, pass_open(c, WGPUTextureFormat_RGBA8Unorm, W, H)};
   CHECK(!lit_find(&slot, 1, c.device, 2));
   LitPass *pass = lit_find(&slot, 1, c.device, 1);
   CHECK(pass);
+  if (studio) {
+    LitDraw invalid;
+    gfx_Lighting bad = lights;
+    bad.count = 65;
+    CHECK(!lit_upload(pass, c.queue, &invalid, &bad, sizeof bad, vertices, 64,
+                      joints, constants.instances*nj*48ull));
+  }
   pass->frame_limit = 111;
   LitDraw rejected;
-  CHECK(!lit_upload(pass, c.queue, &rejected, &constants, sizeof constants, vertices,
+  CHECK(!lit_upload(pass, c.queue, &rejected, studio ? (void *)&lights : (void *)&constants,
+      studio ? light_bytes : sizeof constants, vertices,
       16ull*((gpu ? 0 : constants.instances*nv)+4), joints, constants.instances*nj*48ull));
   pass->frame_limit = limits.frame;
   CHECK(!lit_readback_allowed(limits, W, H+1));
   const unsigned batches[] = {1,10,50};
   const unsigned ticks[] = {0,30,90,90};
+  if (timer) {
+    CHECK(gpu);
+    measure_passes(c, pass);
+    lit_evict(&slot);
+    capture_close(c);
+    return 0;
+  }
   unsigned samples = 0;
   if (stream) {
     WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
@@ -74,7 +93,7 @@ int main(int argc, char **argv) {
       profile(c, pass, n);
       continue;
     }
-    for (unsigned step=0; step<(stream ? samples : bench ? 50 : 4); ++step) {
+    for (unsigned step=0; step<(stream ? samples : bench ? 50 : coverage ? 3 : 4); ++step) {
       unsigned tick = bench || stream ? step : ticks[step]*(frames/120);
       unsigned shadows = bench || step!=3;
       if (stream) {
@@ -100,6 +119,20 @@ int main(int argc, char **argv) {
       } else {
         CHECK(lit_readback_allowed(limits, W, H));
         const unsigned char *pixels = capture_read(c, enc);
+        if (coverage) {
+          uint64_t fragments = 0;
+          unsigned covered = 0, peak = 0;
+          for (size_t i=0; i<W*H; ++i) {
+            unsigned v = pixels[i*4];
+            fragments += v;
+            covered += v != 0;
+            if (v > peak) peak = v;
+          }
+          CHECK(covered && peak < 255);
+          printf("coverage %u %u %u %llu %u\n", n, tick, covered, (unsigned long long)fragments, peak);
+          wgpuBufferUnmap(c.readback);
+          continue;
+        }
         char path[128];
         if (stream) {
           printf("Frame %u %llu\n", step, (unsigned long long)(monotonic_ns()-start));

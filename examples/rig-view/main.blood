@@ -25,11 +25,11 @@ priv fn vec(v: [f32; 3]) -> bloodshot.V3 { bloodshot.v3(v[0], v[1], v[2]) }
 @export("rig_load")
 pub fn load(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
     mut indices: [u32], mut counts: [u32]) -> u32 {
-    load_batch(data, node, mut bind, mut poses, mut indices, mut counts, false, 2.0)
+    load_batch(data, node, mut bind, mut poses, mut indices, mut counts, false, 2.0, false)
 }
 
 priv fn load_batch(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
-    mut indices: [u32], mut counts: [u32], textured: bool, duration: f32) -> u32 {
+    mut indices: [u32], mut counts: [u32], textured: bool, duration: f32, smooth: bool) -> u32 {
     let asset = try { assets.load_skin(data, node.to_u64(), 0, .Some(0))? }
         catch { bloodshot.Error { .. } => return 0 }
     let nv = asset.mesh.positions.len()
@@ -52,6 +52,10 @@ priv fn load_batch(data: [u8], node: u32, mut bind: [Bind], mut poses: [Pose],
         let row = asset.influences[i]
         let ids = [0u32; 4]
         for j in 0..4 { ids[j] = row.joints[j].to_u32() }
+        if smooth {
+            let normal = pack(asset.mesh.normals[i])
+            for j in 0..3 { ids[j] = gfx.normal_lane(ids[j], normal[j]) }
+        }
         let u = asset.mesh.uvs[i].u
         let rgb = if textured { gfx.atlas_uv(u,1.0-asset.mesh.uvs[i].v) } else if u < 0.2 { 0x253453u32 } else if u < 0.4 { 0xff9c42u32 }
             else if u < 0.6 { 0xfaf6e4u32 } else if u < 0.8 { 0x54d9c3u32 } else { 0x17304du32 }
