@@ -1,9 +1,12 @@
 namespace workshop
 
+priv struct Arm { drive:physics.Joint, upper:physics.Body, lower:physics.Body }
+
 // Two one-metre links beside the travel lane. Anchors use body-local metres.
-priv fn arm(w:physics.World) -> physics.Joint needs { physics.Solver } fails { std.NotFound } {
+priv fn arm(w:physics.World) -> Arm needs { physics.Solver } fails { std.NotFound } {
     let parent=w.add(physics.Description { motion:.Fixed,shape:.Ball { radius:0.05 },
         position:physics.Vector { y:3.0,z:2.0 } }).get()?
+    let links=Vec.with_capacity<physics.Body>(2)
     let hinges=Vec.with_capacity<physics.Joint>(2)
     for i in 0..2 {
         let body=w.add(physics.Description { motion:.Dynamic,
@@ -16,10 +19,11 @@ priv fn arm(w:physics.World) -> physics.Joint needs { physics.Solver } fails { s
             right_anchor:physics.Vector { y:0.5 }
         }).get()?
         if !w.set_limits(joint,-0.7,0.7) { fail std.NotFound {} }
+        links.push(body)
         hinges.push(joint)
         parent=body
     }
-    hinges[0]
+    Arm { drive:hinges[0],upper:links[0],lower:links[1] }
 }
 
 // Only the barrier streams. The ground and the arm keep their identities.
@@ -31,10 +35,13 @@ priv fn barrier(w:physics.World) -> physics.Body needs { physics.Solver } fails 
     bodies[0]
 }
 
-priv fn simulate(w:physics.World,brake:f32,stream:bool,mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
+priv fn simulate(w:physics.World,brake:f32,stream:bool,turn:f32,mut rows:[f32]) -> bool needs { physics.Solver } fails { std.NotFound } {
     let _=w.add(physics.Description { motion:.Fixed,position:physics.Vector { y:-0.25 },
         shape:.Box { half:physics.Vector { x:16.0,y:0.25,z:4.0 } } }).get()?
-    let hinge=arm(w)?
+    let rig=arm(w)?
+    let hinge=rig.drive
+    let facing=physics.Vector { x:1.0 }
+    let width=rows.len()/240
     let wall:Option<physics.Body> = .None
     let dt=1.0f32/60.0
     let capsule=physics.Capsule { radius:0.25,half_segment:0.75 }
@@ -53,29 +60,57 @@ priv fn simulate(w:physics.World,brake:f32,stream:bool,mut rows:[f32]) -> bool n
 
         // The application selects a speed. The query reports achieved travel.
         let speed=if i>=60 && i<90 { 0.0f32 } else { 3.0f32 }
-        state.velocity=character.axis_velocity(state.velocity,physics.Vector { x:1.0 },capsule.up,
+        if i>=180 && turn>0.0 {
+            facing=character.turn(facing,physics.Vector { z:1.0 },capsule.up,turn,dt).get()?
+        }
+        state.velocity=character.axis_velocity(state.velocity,facing,capsule.up,
             speed,0.0,response,response,dt).get()?
         let input=character.Intent { gravity:physics.Vector { y:-9.81 } }
         let tick=character.advance(w,capsule.clone(),state,input,dt,0.1).get()?
         state=tick.next
         if !w.step(dt,1) { return false }
 
-        let k=5*i
+        let k=width*i
         rows[k]=state.center.x
         rows[k+1]=tick.actual_velocity.x
         rows[k+2]=tick.residual.x
         rows[k+3]=w.coordinate(hinge).get()?
         rows[k+4]=if tick.support==.Walkable { 1.0 } else { 0.0 }
+        if width==13 {
+            rows[k+5]=state.center.z
+            rows[k+6]=tick.actual_velocity.z
+            rows[k+7]=facing.x
+            rows[k+8]=facing.z
+            let elbow=endpoint(w,rig.upper)?
+            let tip=endpoint(w,rig.lower)?
+            rows[k+9]=elbow.x
+            rows[k+10]=elbow.y
+            rows[k+11]=tip.x
+            rows[k+12]=tip.y
+        }
     }
     true
+}
+
+// Rotate a local (0,-0.5,0) anchor by the solver quaternion.
+priv fn endpoint(w:physics.World,body:physics.Body) -> physics.Vector needs { physics.Solver } fails { std.NotFound } {
+    let pose=w.capture(body).get()?
+    let q=pose.rotation
+    physics.Vector { x:pose.position.x-q.x*q.y+q.z*q.w,y:pose.position.y-0.5+q.x*q.x+q.z*q.z }
 }
 
 @export("workshop_replay")
 pub fn replay(brake:f32,stream:u32,mut rows:[f32]) -> u32 {
     if rows.len()!=1200 { return 0 }
+    lab(brake,stream,0.0,mut rows)
+}
+
+@export("workshop_lab")
+pub fn lab(brake:f32,stream:u32,turn:f32,mut rows:[f32]) -> u32 {
+    if rows.len()!=1200 && rows.len()!=3120 { return 0 }
     provide { physics.Solver } {
         let .Some(w)=physics.World.create(physics.Vector { y:-9.81 }) else { return 0 }
-        let ok=try { simulate(w,brake,stream==1,mut rows)? } catch { _ => false }
+        let ok=try { simulate(w,brake,stream==1,turn,mut rows)? } catch { _ => false }
         if w.close() && ok { 240u32 } else { 0u32 }
     }
 }
