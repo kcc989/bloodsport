@@ -87,3 +87,23 @@ SDL virtual and simulated standard browser controllers exercise axis
 zero at -32767 and left shoulder at button 4. The browser probe revokes
 access while held and checks for removal plus denied status. No physical
 controller, hardware timing or Windows/macOS runtime is covered.
+
+## Test file and clipboard authority
+
+The [browser grant probe](grants.js) uses a real Chromium FileReader,
+trusted button clicks, synthetic drop and freeze events, and controlled
+clipboard, picker and writer implementations. It checks refusal without
+a gesture, cancellation during permission and staging, and both outcomes
+of a submitted close. No OS clipboard or file dialog is used. The SDL
+probe runs only on the disposable Xvfb display and uses its clipboard.
+The existing Linux [save tests](../tests/export.c) run inside a fresh
+temporary directory on a filesystem supporting anonymous temporary files
+and atomic exchange.
+
+The host does not import drops automatically. SDL frees unhandled dropped
+paths and text. On the web, the application decides whether to prevent
+default navigation, takes a File from the drop event synchronously and
+passes it to readSelected with a byte cap and optional AbortSignal. This
+allows reading that snapshot only. To export bytes or use the clipboard,
+request a separate trusted click or nonrepeating keydown. See the
+[services guide](../SERVICES.md) and [export contract](../../platform-runner/EXPORT.md).
