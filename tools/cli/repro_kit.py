@@ -100,7 +100,7 @@ def reference(tmp, template):
         paths += ["backends/physics-rapier/" + f for f in ("Cargo.toml", "Cargo.lock", "reuse.json")]
         paths.append("backends/platform-web/host.js")
     else:
-        paths += ["examples/draw/" + f for f in ("lib.blood", "package.blood", "index.html")]
+        paths += ["examples/draw/" + f for f in ("lib.blood", "exports.blood", "package.blood", "index.html")]
     paths += [p for p in git("ls-tree", "-r", "--name-only", REVISION, "--", *roots).decode().splitlines()
               if p.endswith((".blood", ".rs"))]
     for name in paths:
