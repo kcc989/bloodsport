@@ -325,7 +325,9 @@ def main():
     source.add_argument("--sweeps", nargs=2, type=Path, metavar=("OLD", "NEW"), help="paired sweep folders")
     reduce.add_argument("--roots", nargs=2, type=Path, metavar=("OLD_BUILD", "NEW_BUILD"))
     reduce.add_argument("--suite", type=Path)
-    reduce.add_argument("--seed", type=int)
+    selection = reduce.add_mutually_exclusive_group()
+    selection.add_argument("--seed", type=int)
+    selection.add_argument("--batch-limit", type=int, help="diagnose up to 1..4 seed pairs for one visual preset")
     reduce.add_argument("--preset")
     reduce.add_argument("--allow-tuning", action="store_true")
     reduce.add_argument("--visual-only", action="store_true", help="diagnose matching public trials, add --attempts to minimize")
@@ -383,9 +385,12 @@ def dispatch(args, parser):
         sys.exit(record.run(args, (*APPS, "dispatch")))
     if args.command == "reduce":
         if args.sweeps:
+            if args.batch_limit is not None:
+                import sweep_batch
+                return sweep_batch.run(args)
             import sweep_reduce
             return sweep_reduce.run(args)
-        if any(x is not None for x in (args.roots, args.suite, args.seed, args.preset, args.verify)) or (
+        if any(x is not None for x in (args.roots, args.suite, args.seed, args.preset, args.verify, args.batch_limit)) or (
                 args.allow_tuning or args.pixels or args.edge_tolerance or args.visual_only or args.mask
                 or args.channel_tolerance):
             raise ValueError("paired options require --sweeps")
@@ -447,6 +452,7 @@ def dispatch(args, parser):
                               sweep_compare="bloodsport.sweep-compare.1",
                               sweep_reduction="bloodsport.sweep-reduction.1", sweep_visual="bloodsport.sweep-visual.1",
                               sweep_visual_reduction="bloodsport.sweep-visual-reduction.1",
+                              sweep_visual_batch="bloodsport.sweep-visual-batch.1",
                               public_objects=dict(limit=16, fields=16, presets=32,
                                   components=16, diff=True), sequence_protocol="bloodsport.sequence.1",
                               pipeline_players=sorted(pipelined), session_export="bloodsport.session-export.1",
