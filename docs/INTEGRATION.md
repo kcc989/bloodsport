@@ -15,7 +15,7 @@ include portable tests in `scripts/check.sh`.
 
 | Path | Role |
 | --- | --- |
-| packages/{animation,assets,audio,gfx,input,nav,physics,platform} | Public interfaces and typed services |
+| packages/{animation,assets,audio,gfx,input,math,nav,physics,platform} | Public interfaces and typed services |
 | backends/{audio-sdl,bloodshot-core,headless,nav-web,platform-native,platform-web} | Blood implementations and host glue |
 | backends/physics-rapier | Locked Rust implementation built separately |
 | extras/{action,clock,replay,world} | Opt-in helpers |
@@ -35,7 +35,7 @@ system libraries and generated browser glue.
 
 The check rejects a dependency from a public package, adapter or vendored
 library to an example, optional extra or tool, including through another
-package. The [local installer](SDK.md) narrows this further to six portable
+package. The [local installer](SDK.md) narrows this further to seven portable
 public roots. The consumer grants the capabilities it uses and remains
 responsible for the host, world and loop.
 

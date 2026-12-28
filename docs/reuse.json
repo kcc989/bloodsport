@@ -14,6 +14,14 @@
   "targets": ["linux-x86_64", "wasm32-unknown-unknown"],
   "areas": [
     {
+      "paths": ["packages/math"],
+      "method": "Extract Bloodshot geometry and solver operations, narrow homogeneous matrices to f32, and adapt viewer picking for caller-owned rays.",
+      "upstream": ["src/geometry/mesh/transform3d.blood", "src/scene/camera/viewfinder.blood", "src/sim/rigid/math.blood", "src/core/space/transform.blood", "src/host/viewer/viewer_pick.blood"],
+      "records": ["packages/math/extract.py", "packages/math/README.md"],
+      "benchmark": "packages/math/bench.sh",
+      "limits": "Finite scene-scale f32 input. No general projective matrix inverse."
+    },
+    {
       "paths": ["backends/bloodshot-core", "packages/animation", "packages/assets", "examples/hello", "examples/animation", "examples/assets", "examples/mesh", "examples/skin"],
       "method": "Extract scalar, rational, rig, GLB and geometry sources. Replace UI clamp and adapt pose sampling to caller time and storage.",
       "upstream": ["src/core/math/scalar.blood", "src/core/math/rational.blood"],

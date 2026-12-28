@@ -1,0 +1,82 @@
+namespace bs_math
+
+test "256 poses preserve parent order and round trip through nonuniform scale" {
+    let p = v3(1.0, -1.0, 2.0)
+    for i in 0..256 {
+        let a = i.to_f32() * 0.03125
+        let q = Quat.from_axis_angle(v3(2.0, -3.0, 0.5), a)
+        let rot = matrix_from_quat(q)
+        assert matrix_mul_vec(rot, p).distance(q.rotate(p)) < 0.00001
+        assert matrix_mul_vec(matrix_mul(matrix_transpose(rot), rot), p).distance(p) < 0.00001
+        let child = q.to_transform(p).scaled(0.5, 1.5, 3.0)
+        let parent = Transform3D.at(v3(a, 0.0, 1.0)).yaw(-a)
+        let combined = parent.compose(child)
+        let result = combined.point(p)
+        assert parent.point(child.point(p)).distance(result) < 0.00001
+        assert parent.matrix().mul(child.matrix()).point(p).distance(result) < 0.00001
+        if combined.inverse() is .Some(inv) {
+            assert inv.point(result).distance(p) < 0.00002
+        } else { assert false }
+    }
+    assert Transform3D {}.scaled(0.0, 1.0, 1.0).inverse() is .None
+    assert Quat { w: std.f32.NAN }.normalized() == Quat {}
+}
+
+test "webgpu vertical projection and invalid frusta" {
+    assert perspective(0.0, 2.0, 1.0, 8.0) is .None
+    assert perspective(1.0, std.f32.NAN, 1.0, 8.0) is .None
+    assert perspective(1.0, 2.0, 1.0, 1.0) is .None
+    if perspective(std.f32.PI * 0.5, 2.0, 1.0, 8.0) is .Some(m) {
+        if m.project(v3(2.0, 1.0, -1.0)) is .Some(p) {
+            assert p.distance(v3(1.0, 1.0, 0.0)) < 0.00001
+        } else { assert false }
+        if m.project(v3(0.0, 0.0, -8.0)) is .Some(p) {
+            assert std.f32.abs(p.z - 1.0) < 0.00001
+        } else { assert false }
+        assert m.project(v3(0.0, 0.0, 1.0)) is .None
+    } else { assert false }
+}
+
+test "parallel slab, inside origin and inclusive ray endpoints" {
+    let bounds = Aabb { min: v3(-1.0, -1.0, -1.0), max: v3(1.0, 1.0, 1.0) }
+    let ray = Ray { origin: v3(1.0, 0.0, 5.0), direction: v3(0.0, 0.0, -2.0) }
+    if ray.intersect(bounds, 10.0) is .Some(hit) {
+        assert hit.enter == 2.0 && hit.exit == 3.0
+    } else { assert false }
+    assert ray.intersect(bounds, 1.99) is .None
+    assert ray.intersect(bounds, 2.0) is .Some(_)
+    assert ray.intersect(bounds, std.f32.NAN) is .None
+    let miss = Ray { origin: v3(1.1, 0.0, 3.0), ..ray }
+    assert miss.intersect(bounds, 10.0) is .None
+    let inside = Ray { origin: v3(0.0, 0.0, 0.0), ..ray }
+    if inside.intersect(bounds, 10.0) is .Some(hit) {
+        assert hit.enter == 0.0 && hit.exit == 0.5
+    } else { assert false }
+}
+
+test "vector interpolation, homogeneous coordinates and shortest arc" {
+    let uv = V2 { x: 1.0, y: 0.0 }.lerp(V2 { x: 0.0, y: 1.0 }, 0.5)
+    assert uv.dot(uv) == 0.5
+    let zero = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.0 }
+    let h = zero.lerp(V4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }, 0.5)
+    assert h.dot(h) == 1.0
+    let up = v3(0.0, 1.0, 0.0)
+    let x = v3(1.0, 0.0, 0.0)
+    let q = Quat.from_axis_angle(up, 1.0)
+    let middle = Quat {}.slerp(q, 0.5)
+    assert middle.mul(middle).rotate(x).distance(q.rotate(x)) < 0.00001
+    assert q.inv_rotate(q.rotate(x)).distance(x) < 0.00001
+}
+
+pub fn bench_box_pick(mut b: std.perf.Bencher) -> u64 {
+    let hits = 0u64
+    let step = 0u32
+    let bounds = Aabb { min: v3(-1.0, -1.0, -1.0), max: v3(1.0, 1.0, 1.0) }
+    while b.step() {
+        let x = step.to_f32() * 0.03125 - 1.0
+        let ray = Ray { origin: v3(0.0, 0.0, 4.0), direction: v3(x, 0.0, -1.0) }
+        if ray.intersect(bounds, 12.0) is .Some(_) { hits += 1 }
+        step = (step + 1) % 64
+    }
+    hits
+}
