@@ -153,14 +153,16 @@ This narrows the host files only. The Blood package remains intact.
 work=$(mktemp -d)
 python3 scripts/sdk.py "$work/hosts.tar.gz" --with-hosts
 python3 scripts/sdk.py "$work/hosts.tar.gz" --install "$work/sdk" \
-  --package gfx --gfx-adapter commands --gfx-adapter effects --gfx-adapter bloom
+  --package gfx --gfx-adapter commands --gfx-adapter shaders
 python3 scripts/sdk.py "$work/hosts.tar.gz" --audit "$work/sdk" \
-  --package gfx --gfx-adapter bloom --gfx-adapter effects --gfx-adapter commands
+  --package gfx --gfx-adapter shaders --gfx-adapter commands
 ```
 
 | Selection | Installed host sources | Consumer |
 | --- | --- | --- |
 | `commands` | Native and web command execution, capture and readback | [Signal Field](../scripts/conformance/README.md#compute-and-rendering-commands) |
+| `shaders` | All public WGSL in the archive, including effects provenance when present | [Field gallery](../scripts/conformance/README.md#compute-and-rendering-commands) uses this with commands |
+| `outline` | Depth contours and shadow transfer WGSL | [Beacon](../examples/draw/field/INK.md) uses this with commands |
 | `bloom` | Scene-linear bloom header, extraction, reduction, expansion, linear composition, grading and shared shadow WGSL | [Orbit](../examples/draw/field/ORBIT.md) uses this with commands |
 | `effects` | Particle, decal and shadow WGSL, sampler regeneration inputs | [Silk](../examples/draw/field/SILK.md) uses this with commands |
 | `mesh` | Browser mesh JS and WGSL only | [Installed gallery](../examples/animation/gallery#keep-an-editable-project) |
@@ -212,13 +214,21 @@ select `commands` and `bloom`. Assemble each stage by prepending
 For [Glow](../examples/draw/field/GLOW.md), replace the last stage with
 `bloom.wgsl` followed by `bloom_linear.wgsl` for HDR output. Check for
 `packages/gfx/bloom_linear.wgsl` in the installed lock under `hosts.gfx`.
-Earlier bloom kits only support graded output. Add `effects` for Glow
-and the rest of the Field gallery.
+Earlier bloom kits only support graded output. Add `effects` for Glow.
+To build the complete gallery, select `commands` and `shaders`.
 
-When adding WGSL under `packages/gfx` or `backends/gfx-web`, register it
-in the host archive and the appropriate selective adapter in
-[`scripts/sdk.py`](../scripts/sdk.py). Packing checks the committed tree
-and reports any missing shader paths. Keep application shaders in examples.
+Host packing discovers committed regular, non-executable WGSL directly
+in `packages/gfx`. Use a lowercase ASCII letter followed by lowercase
+letters, digits, underscores or hyphens and the extension `.wgsl`.
+Nested shader paths and links fail packing. The installer derives
+`shaders` from the verified archive, so a later checkout cannot silently
+add shader files to an old installation. The host lock covers each file.
+Verify the archive source separately. Its internal checksums alone
+cannot authenticate its publisher.
+
+Keep application shaders in examples. Browser-specific shaders in
+`backends/gfx-web` still require explicit registration with their JS
+adapter in [`scripts/sdk.py`](../scripts/sdk.py).
 
 For [Silk](../examples/draw/field/SILK.md), the same `--package gfx`
 host install contains `particles.wgsl`, `decal.wgsl` and `shadow.wgsl`.
