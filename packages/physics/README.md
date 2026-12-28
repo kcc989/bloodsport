@@ -618,6 +618,8 @@ and user loads. BodyState and BPSC omit them. Reapply them after
 recreation when needed.
 
 ### Reading body vectors in bulk
+Hosts with direct solver memory access can [gather positions or poses](GATHER.md)
+in one call per frame with atomic publication.
 
 Use one slot per requested body, including duplicates. Reuse arrays across
 steps. For example, given two live bodies and a world in a function that
