@@ -230,3 +230,31 @@ A release run of examples/audio/run.sh measured 5,784 ns per 128-frame
 block for clearing, retuning, filtering and stereo delay. Blood reported
 zero additional heap allocations over 10,000 blocks after setup. Chromium
 and native matched across all 4,096 frames of the directional playback demo.
+
+### Optional spatial sends
+
+Keep one `bloodsport.audio.spatial_send()` per source in your own
+application data. Clear two equal-sized stereo buffers once per block,
+then call the source's `mix(listener,emitter,routing,mono,mut dry,mut fx)`
+for each source. Each call adds to both buses. The caller controls source
+lifetimes, listener pose, PCM, rates, routing and effect processing.
+Run a shared delay or filter on the effect bus after accumulating sources.
+Leave headroom and limit the final sum before device output.
+
+Routing.direct, Routing.send and Routing.occlusion each range from 0 to 1.
+The dry target is gain_at multiplied by direct and by (1 − occlusion).
+The effect target is gain_at multiplied by send. Supply your own occlusion
+estimate and change send independently to model indirect sound. The adapter
+does no ray queries. It interpolates all four channel gains from their
+previous values over the current block, starting at silence on first use.
+A successful call returns the unscaled spatial gain. Invalid routing, pose,
+buffer shape or mono samples outside ±1 leave gains and buffers unchanged.
+For silence between events either feed zeros or replace the send state
+to fade in the next event. Each bus must have one stereo frame per input
+sample and the same nonzero sample rate. No resampling occurs.
+
+The Soundwalk example uses this path in both native export and live WASM.
+In one Linux release run of examples/audio/run.sh, 32 source sends with
+varying occlusion, a moving listener and one shared delay averaged
+19,991 ns per 128-frame block over 2,000 blocks. Blood reported zero heap
+allocations inside that loop. The measurement excludes device playback.

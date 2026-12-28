@@ -41,6 +41,7 @@ a{text-underline-offset:4px}strong{font-weight:500}#info{min-height:3em}
 <label>X <input type="range" id="x" min="0" max="16" step=".1"></label>
 <label>Z <input type="range" id="z" min="0" max="12" step=".1"></label>
 <label><input type="checkbox" id="reverse"> Reverse route</label>
+<label>Occlusion <input type="range" id="occlusion" min="0" max="1" step=".05" value="0"></label>
 </fieldset><button id="live" disabled>Play live</button><audio controls preload="auto"></audio>
 <footer><span><i style="background:#ed643e"></i>Source &nbsp; ◉ Listener</span><a id="save">Save WAV</a></footer>
 <p id="info" aria-live="polite"></p></div>
@@ -57,14 +58,14 @@ async function init(){
  api.__wasm_call_ctors?.();
  const dry=decode(data.dry), size=dry.length;
  const alloc=n=>api.blood_alloc(n,16)>>>0;
- const src=alloc(size), dst=alloc(size), cfg=alloc(32), meta=alloc(260);
+ const src=alloc(size), dst=alloc(size), cfg=alloc(36), meta=alloc(260);
  if(!src||!dst||!cfg||!meta)throw Error("allocation");
  new Uint8Array(api.memory.buffer,src,size).set(dry);
  const header=decode(data.scenes[0].wav.slice(0,60)).slice(0,44);
  mixer=(points,listener)=>{
-  new Float32Array(api.memory.buffer,cfg,8).set([...points[0],...points.at(-1),...listener,data.cost,data.echo]);
+  new Float32Array(api.memory.buffer,cfg,9).set([...points[0],...points.at(-1),...listener,data.cost,data.echo,$('occlusion').valueAsNumber]);
   new Float32Array(api.memory.buffer,meta,65).set([points.length,...points.flat()]);
-  const frames=api.bs_mix_walk(src,size/4,cfg,8,meta,65,dst,size/4);
+  const frames=api.bs_mix_walk(src,size/4,cfg,9,meta,65,dst,size/4);
   if(Number(frames)!==size/8)throw Error("mix");
   const pcm=new Float32Array(api.memory.buffer,dst,size/4);
   const wav=new Uint8Array(44+size/2);
@@ -80,7 +81,7 @@ async function init(){
 }
 $("x").value=data.listener[0];
 $("z").value=data.listener[1];
-$("controls").onchange=e=>{if(e?.target!==$("reverse"))moved=true;select(data.scenes.indexOf(current),true)};
+$("controls").onchange=e=>{if(!e||e.target===$("x")||e.target===$("z"))moved=true;select(data.scenes.indexOf(current),true)};
 $("controls").oninput=e=>{if(live&&e.target!==$("reverse"))$("controls").onchange(e)};
 document.querySelector("svg").onclick=e=>{
  if(!mixer)return;
@@ -92,7 +93,7 @@ document.querySelector("svg").onclick=e=>{
 init().catch(()=>{$("status").textContent="Native mixes only · WebAssembly unavailable"});
 let live=null, serial=0;
 function parameters(points,listener){
- return {config:[...points[0],...points.at(-1),...listener,data.cost,data.echo],
+ return {config:[...points[0],...points.at(-1),...listener,data.cost,data.echo,$('occlusion').valueAsNumber],
          route:[points.length,...points.flat()]};
 }
 async function processor(context,settings,start=0,schedule=null,dry=decode(data.dry)){

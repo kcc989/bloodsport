@@ -49,6 +49,7 @@ pub fn render_app(mut out: [f32]) -> bool {
 }
 
 priv fn measure_effects() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    measure_sends()?
     let .Some(f) = bloodsport.audio.bus_filter(48000, .LowPass, 2000.0, 0.707) else { assert false; return }
     let .Some(d) = bloodsport.audio.delay(40.0, 0.25) else { assert false; return }
     let b = audio.Buffer.silent(48000, 128)
@@ -64,4 +65,29 @@ priv fn measure_effects() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let extra = std.perf.heap_allocs()-before
     assert extra == 0 && b.all_finite()
     std.sys.Stdio.write_out("Filter and delay per 128 frames ${mean} ns, Blood heap allocations ${extra}\n")?
+}
+
+priv fn measure_sends() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let sends=Vec.filled(32,bloodsport.audio.spatial_send())
+    let mono=Vec.filled(128,0.01f32)
+    let dry=audio.Buffer.silent(48000,128)
+    let fx=audio.Buffer.silent(48000,128)
+    let .Some(delay)=bloodsport.audio.delay(145.0,0.3) else { assert false; return }
+    let before=std.perf.heap_allocs()
+    let start=std.perf.now_ns()
+    for block in 0..2000 {
+        let ear=bloodsport.audio.Listener { position:bloodsport.audio.Position { x:(block%100).to_f32()*0.05 } }
+        for j in 0..256 { dry.samples[j]=0.0; fx.samples[j]=0.0 }
+        for i in 0..32 {
+            let p=bloodsport.audio.Position { x:i.to_f32()-16.0,z:1.0 }
+            let emitter=bloodsport.audio.Emitter { position:p }
+            let route=bloodsport.audio.Routing { send:0.35,occlusion:((block+i)%11).to_f32()*0.1 }
+            assert sends[i].mix(ear,emitter,route,mono,mut dry,mut fx) is .Some(_)
+        }
+        assert delay.process(mut fx,1.0)
+    }
+    let mean=(std.perf.now_ns()-start)/2000
+    let extra=std.perf.heap_allocs()-before
+    assert dry.all_finite() && fx.all_finite() && extra==0
+    std.sys.Stdio.write_out("32 sends and delay per 128 frames ${mean} ns, Blood heap allocations ${extra}\n")?
 }

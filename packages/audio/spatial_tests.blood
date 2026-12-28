@@ -103,3 +103,26 @@ test "bus filter isolates channels, validates before writing and resets both his
     b.samples[1] = 1.0
     assert f.process(mut b, 1.0) && b.samples[1] == first && b.samples[0] == 0.0
 }
+
+test "independent spatial sends preserve effects under direct occlusion" {
+    let left=SpatialSend {}
+    let right=SpatialSend {}
+    let ear=Listener {}
+    let a=Emitter { position:Position {x:-1.0} }
+    let b=Emitter { position:Position {x:1.0} }
+    let dry=audio.Buffer.silent(48000,4)
+    let fx=audio.Buffer.silent(48000,4)
+    let mono: Vec<f32> = [1.0,1.0,1.0,1.0]
+    let send=Routing {send:0.5}
+    assert left.mix(ear,a,send,mono,mut dry,mut fx) is .Some(_)
+    assert right.mix(ear,b,Routing {},mono,mut dry,mut fx) is .Some(_)
+    assert (dry.samples[0]-0.3535534).abs()<0.001 && (dry.samples[7]-1.4142136).abs()<0.001
+    assert (fx.samples[6]-0.7071068).abs()<0.001 && fx.samples[7].abs()<0.001
+    let bad=Routing {occlusion:1.5}
+    assert left.mix(ear,a,bad,mono,mut dry,mut fx) is .None
+    for i in 0..8 { dry.samples[i]=0.0; fx.samples[i]=0.0 }
+    let blocked=Routing {send:0.5,occlusion:1.0}
+    assert left.mix(ear,a,blocked,mono,mut dry,mut fx) is .Some(_)
+    assert (dry.samples[0]-1.0606602).abs()<0.001 && dry.samples[6]==0.0
+    assert (fx.samples[0]-0.7071068).abs()<0.001 && fx.samples[0]==fx.samples[6]
+}
