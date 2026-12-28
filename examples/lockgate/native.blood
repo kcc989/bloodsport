@@ -479,3 +479,43 @@ pub fn heights(slot:[bloodsport.nav.Mesh],bytes:[u8],budget:u32,mut result:[bloo
     result[0]=next
     next.rasterized()
 }
+
+priv fn terrain_routes(key:u32,data:[u8]) -> Option<Routes> needs {bloodsport.nav.Detour} {
+    let .Some(mesh)=bloodsport.nav.restore(data) else {return .None}
+    let p=at(0.0,0.0)
+    .Some(Routes {mesh,paths:[],input:Vec.filled(1,p),out:Vec.filled(32,p),info:Vec.filled(1,bloodsport.nav.Passage {entry:p,exit:p})})
+}
+
+priv fn terrain_update(mut r:Routes,data:[u8],selective:bool) -> bool needs {bloodsport.nav.Detour} {
+    let result=if selective {r.mesh.replace_heights_selective(data,6)} else {bloodsport.nav.restore(data)}
+    let .Some(next)=result else {return false}
+    if !selective {let _=r.mesh.close()}
+    r.mesh=next
+    next.rasterized()==(if selective {6} else {16})
+}
+
+priv fn terrain_exceptions(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.nav.Position) -> bool needs {bloodsport.nav.Detour} {
+    let filter=bloodsport.nav.Filter {radius:0.5}
+    let .Some(weighted)=r.mesh.plan(filter,a,b,[2.0]) else {return false}
+    let empty:Vec<f32>=[]
+    let .Some(journey)=r.mesh.journey(filter,a,b,empty) else {return false}
+    r.paths.push(weighted)
+    r.paths.push(journey)
+    true
+}
+
+priv fn terrain_claim(mut r:Routes,i:u64) -> bool needs {bloodsport.nav.Detour} {
+    let old=r.paths[i]
+    carry(mut r,i) && r.mesh.carry(old) is .None
+}
+
+priv fn terrain_line(mut r:Routes,i:u64,mut line:[f32]) -> bool needs {bloodsport.nav.Detour} {
+    let empty:Vec<bloodsport.nav.Position>=[]
+    if !(r.paths[i].follow(empty,mut r.out) is .Found(2)) {return false}
+    for j in 0..2 {
+        line[3*j]=r.out[j].x
+        line[3*j+1]=r.out[j].y
+        line[3*j+2]=r.out[j].z
+    }
+    true
+}

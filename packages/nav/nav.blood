@@ -18,6 +18,7 @@ pub struct Grid {
 pub const MAX_SIDE: u32 = 64
 
 pub extern service Detour {
+    fn keep_heights(key:u64,bytes:[u8],budget:u32) -> u64 = "bs_detour_keep_heights"
     fn heights(key:u64,bytes:[u8],budget:u32) -> u64 = "bs_detour_heights"
     fn window(key:u64,bytes:[u8],cells:[TileCoord],changes:u32) -> u64 = "bs_detour_window"
     fn areas(key:u64,closed:[u32]) -> u64 = "bs_detour_areas"
@@ -608,6 +609,14 @@ pub fn Mesh.stream(m:Mesh,cells:[TileCoord],changes:u32) -> Option<Mesh> needs {
 /// bounds, indices and tags must match. Success retires every old corridor.
 pub fn Mesh.replace_heights(m:Mesh,bytes:[u8],budget:u32) -> Option<Mesh> needs {Detour} {
     let key=Detour.heights(m.key,bytes,budget)
+    if key==0 {return .None}
+    .Some(Mesh {key})
+}
+
+/// Retain only verified direct ground candidates on unchanged columns.
+/// Claim once with carry(). Replan for new goals, filters or optimality.
+pub fn Mesh.replace_heights_selective(m:Mesh,bytes:[u8],budget:u32) -> Option<Mesh> needs {Detour} {
+    let key=Detour.keep_heights(m.key,bytes,budget)
     if key==0 {return .None}
     .Some(Mesh {key})
 }

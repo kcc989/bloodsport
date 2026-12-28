@@ -151,3 +151,9 @@ extern "C" uint64_t bs_detour_heights(uint64_t key, const uint8_t* bytes, size_t
     if (!key || budget>64) return 0;
     return rebuild(bytes,size,key,nullptr,0,int(budget),false,nullptr,true);
 } catch (...) { return 0; }
+
+extern "C" uint64_t bs_detour_keep_heights(uint64_t key, const uint8_t* bytes, size_t size,
+    uint32_t budget) noexcept try {
+    if (!key || budget>64) return 0;
+    return rebuild(bytes,size,key,nullptr,0,int(budget),true,nullptr,true);
+} catch (...) { return 0; }
