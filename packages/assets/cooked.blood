@@ -35,6 +35,18 @@ pub struct SkinManifest {
 
 priv fn digest(data:[u8]) -> str { std.enc.hex_32(std.crypto.sha256(data)) }
 
+// MIT, Copyright (c) 2026 Anomaly. See vendor/bloodshot/LICENSE.
+// Adapted from pinned Bloodshot src/project/render/preview.blood,
+// proj_pv_is_hex64. Match the exact spelling emitted by digest().
+priv fn digest_text(s:str) -> bool {
+    if s.len != 64 { return false }
+    for i in 0..64 {
+        let b = s.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false }
+    }
+    true
+}
+
 priv fn selection_key(hash:str, node:u64, part:u64, clip:Option<u64>) -> str {
     let selection = if clip is .Some(i) { "$node/$part/$i" } else { "$node/$part/rest" }
     bloodshot.CacheKey.new("bloodsport.skin",1u32).tag(hash).tag(selection).hex()
@@ -55,8 +67,8 @@ pub fn read_manifest(bytes:[u8]) -> SkinManifest fails { bloodshot.Error } {
     let m = try { std.json.decode_bytes<SkinManifest>(bytes)? }
         catch { std.json.Bad { .. } => fail bloodshot.Error { kind:.Verify,detail:"invalid skin manifest" } }
     if m.schema != 1 || m.mesh_bytes < 64 || m.clip_bytes < 120 || m.mesh_bytes > 1073741824 ||
-        m.clip_bytes > 1073741824 || m.source_sha256.len != 64 || m.mesh_sha256.len != 64 ||
-        m.clip_sha256.len != 64 || m.dependency_sha256 != selection_key(m.source_sha256,m.node,m.part,m.clip) {
+        m.clip_bytes > 1073741824 || !digest_text(m.source_sha256) || !digest_text(m.mesh_sha256) ||
+        !digest_text(m.clip_sha256) || m.dependency_sha256 != selection_key(m.source_sha256,m.node,m.part,m.clip) {
         fail bloodshot.Error { kind:.Verify,detail:"invalid skin dependency" }
     }
     m
@@ -64,7 +76,8 @@ pub fn read_manifest(bytes:[u8]) -> SkinManifest fails { bloodshot.Error } {
 
 pub fn current_skin(m:SkinManifest, source:[u8], key:bloodshot.SkinSelection) -> bool {
     let hash = digest(source)
-    m.schema == 1 && hash == m.source_sha256 &&
+    m.schema == 1 && m.node == key.node && m.part == key.part && m.clip == key.clip &&
+        hash == m.source_sha256 &&
         selection_key(hash,key.node,key.part,key.clip) == m.dependency_sha256
 }
 
@@ -90,4 +103,23 @@ pub fn load_cooked_morph(mesh:[u8], record:[u8])
 pub fn load_cooked_morph_skin(mesh:[u8], clip:[u8], record:[u8])
     -> (bloodshot.SkinAsset,bloodshot.MorphAsset) fails { bloodshot.Error } {
     bloodshot.restore_morph_skin(mesh,clip,record)?
+}
+
+test "schema and selection are checked even for caller constructed manifests" {
+    let source = b"mesh"
+    let key = bloodshot.SkinSelection { node:2,part:1,clip:.Some(3) }
+    let pair = bloodshot.CookedPair { mesh:[0u8;64].to_vec(),clip:[0u8;120].to_vec() }
+    let m = skin_manifest(source,key,pair)
+    assert current_skin(m,source,key)
+    m.node = 1
+    assert !current_skin(m,source,key)
+    m.node = 2
+    m.schema = 2
+    assert !current_skin(m,source,key)
+    m.schema = 1
+    m.mesh_sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeG"
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(std.json.encode(m))
+    let invalid = try { let _ = read_manifest(bytes.view_of())?; false } catch { _ => true }
+    assert invalid
 }
