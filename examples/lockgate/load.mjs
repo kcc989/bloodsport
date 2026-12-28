@@ -11,7 +11,7 @@ export async function trial(guarded,batch=null){
   const options=batch?.options;
   const witnessed=[];
   let clockCalls=0;
-  const callbacks=batch?{
+  const callbacks=batch && !batch.isolated?{
     lockgate_elapsed:()=>{
       ++clockCalls;
       return Math.min(0xffffffff,Math.ceil((performance.now()-last)*1000));
@@ -60,8 +60,11 @@ export async function trial(guarded,batch=null){
     ?WebAssembly.promising(api.lockgate_timed)(key,batch.count,budget,2,config,options.length,output,1000,stats,18)
     :WebAssembly.promising(api.lockgate_batch)(key,batch.count,batch.stride,budget,2,stats,18);
   const context=new AudioContext({sampleRate:48000,sinkId:{type:"none"}});
-  let stream,sink,timeout;
+  let stream,sink,timeout,worker,pendingJob;
   try {
+    const prepareStart=performance.now();
+    if(batch?.isolated)worker=await prepareJob(batch);
+    const setupMs=performance.now()-prepareStart;
     await context.resume();
     const pcm=new Float32Array(await (await fetch("load.pcm")).arrayBuffer());
     const trace=new Float32Array(await (await fetch("native.bin")).arrayBuffer());
@@ -121,7 +124,10 @@ export async function trial(guarded,batch=null){
       const busy=batch?i===16:i===16+jobs.length*30;
       const extra=busy && guarded?api.lockgate_cover(pending+960):0;
       check(extra>=0 && submit(1+extra));
-      if(busy && batch){
+      if(busy && worker){
+        pendingJob=worker.start();
+        paint(trace,17,2.34,1);
+      }else if(busy && batch){
         const start=performance.now();
         last=start;
         const ok=await run();
@@ -148,12 +154,22 @@ export async function trial(guarded,batch=null){
       }
     }
     const observed=await done;
+    if(worker){
+      const job=await pendingJob;
+      check(result().every(x=>x===-1));
+      if(job.error)throw Error(job.error);
+      if(job.cancelled)return {cancelled:true};
+      result().set(job.summary);
+      jobs.push(job.ms);
+      longest=null;
+    }
     check(await stream.sync());
     const s=stream.stats(), h=stream.health();
     check(jobs.length===(batch?1:5) && observed.frames===144000 && s.consumed===observed.frames &&
       s.underruns===observed.silence && h.firstGapAt===observed.first && h.lastGapAt===observed.last &&
       !s.pending && h.gaps===h.resumed && peak<=7680);
     const detail=batch?{checks,longest,summary:[...result()],totalMs:performance.now()-started}:{};
+    if(worker)detail.setupMs=setupMs;
     if(options){
       const ticks=traceView();
       check(ticks[0]===result()[2] && witnessed.length===checks &&
@@ -163,10 +179,48 @@ export async function trial(guarded,batch=null){
     }
     return {...detail,jobs,runs:batch?1:runs,meanMs:sum/7200,peak,...s,...h};
   }finally{
+    worker?.abort();
     clearTimeout(timeout);
     stream?.close();
     sink?.disconnect();
     await context.close();
     engine.close();
   }
+}
+
+// One-shot ownership keeps late messages from touching the next trial.
+export async function prepareJob({count,spike,signal,onStarted}){
+  const worker=new Worker("./job.mjs",{type:"module"});
+  let active=true,sent=false,ready,finish;
+  const prepared=new Promise(resolve=>{ready=resolve});
+  const result=new Promise(resolve=>{finish=resolve});
+  const timer=setTimeout(()=>close({error:"Worker timeout"}),15000);
+  const abort=()=>close({cancelled:true});
+  function close(value){
+    if(!active)return;
+    active=false;
+    clearTimeout(timer);
+    signal?.removeEventListener("abort",abort);
+    worker.terminate();
+    ready(false);
+    finish(value);
+  }
+  worker.onerror=e=>close({error:e.message||"Worker failed"});
+  worker.onmessage=({data})=>{
+    if(!active)return;
+    if(data==="ready")ready(true);
+    else if(data==="started")onStarted?.();
+    else if(sent && data.summary instanceof Float32Array && data.summary.length===18 &&
+      data.summary[0]===count && data.ms>0)close(data);
+    else close({error:"Invalid worker message"});
+  };
+  signal?.addEventListener("abort",abort,{once:true});
+  if(signal?.aborted)abort();
+  if(!await prepared && (await result).error)throw Error((await result).error);
+  return {start(){
+    if(sent)throw Error("Job already dispatched");
+    sent=true;
+    if(active)worker.postMessage({count,spike});
+    return result;
+  },abort};
 }

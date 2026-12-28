@@ -99,7 +99,10 @@ priv fn submit(sink:u64,blocks:u32,tick:u64,block:[f32]) -> bool needs { audio_s
 priv fn drain(sink:u64) -> bool needs { audio_sdl.Host,Timer } {
     wait_room(sink,0)
 }
-pub extern service Timer { fn sleep(ms:u32) = "SDL_Delay" }
+pub extern service Timer {
+    fn sleep(ms:u32) = "SDL_Delay"
+    fn signal(fd:i32,data:[u8]) -> i64 = "write"
+}
 
 priv fn renew(mut r:Routes,key:u32) -> bool needs { bloodsport.nav.Detour } {
     let .Some(mesh)=make(72) else { return false }
@@ -337,5 +340,25 @@ priv fn perform(count:u32,stride:u32,cancel:u32,pcm:[f32],options:[u32],mut outp
     stats[20]=elapsed.to_f32()/1000000.0
     stats[21]=pump.longest.to_f32()/1000000.0
     stats[22]=pump.checks.to_f32()
+    true
+}
+
+/// Signal one waiting child at the same submission boundary as perform().
+@export("lockgate_feed")
+pub fn feed(fd:i32,pcm:[f32],mut metrics:[f32]) -> bool needs {audio_sdl.Host,Timer} {
+    if fd<3 || pcm.len()!=288000 || metrics.len()!=2 {return false}
+    let pump=Pump {sink:start_audio()}
+    if pump.sink==0 {return false}
+    defer {stop_audio(pump.sink)}
+    let begin=std.perf.now_ns()
+    while pump.block<150 {
+        let before=pump.block
+        if !refill(mut pump,pcm,false) || std.perf.now_ns()-begin>15000000000 {return false}
+        if before==pump.block {Timer.sleep(1); continue}
+        if before<17 && pump.block>=17 && Timer.signal(fd,[1u8])!=1 {return false}
+    }
+    if !drain(pump.sink) {return false}
+    metrics[0]=pump.sum.to_f32()/7200.0
+    metrics[1]=pump.peak.to_f32()
     true
 }

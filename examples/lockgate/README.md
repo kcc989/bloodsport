@@ -358,6 +358,58 @@ step can exhaust the available audio. A separate replay from the checked-in
 file during a concurrent crowd test reproduced all checkpoints and solver
 outputs but missed 1,984 frames in Chromium.
 
+## Isolating an indivisible simulation step
+
+After `examples/lockgate/build.sh`, run
+
+```sh
+python3 examples/lockgate/load.py --isolate 65536 --slices 16 --budget-us 22000 --bodies 200 --repeat 3
+```
+
+`--isolate` replaces the normal four-tick bursts with one expensive tick.
+Choose 2,049–131,072 additional wall-detour searches at tick 48. No
+checkpoint can split this work. The harness alternates the order of two
+runs with identical admission, physics, paths, PCM and queue limits.
+
+* **Guided** runs the solver on the PCM producer thread. Its checkpoints
+  use the same minimum, maximum, reserve and time budget described above.
+* **Worker** dispatches the full independent simulation after submission
+  of block 17. A Linux child receives a single byte through a private pipe.
+  Chromium runs a module worker with local imports staged by the build
+  because workers lack the page import map. Each has its own Blood
+  instance, Rapier world and Detour mesh. The producer keeps servicing
+  SDL or the AudioWorklet with the existing adaptive policy.
+
+One worker accepts one request, with one final 18-float summary. Solver
+handles and PCM stay local. The harness checks the entire summary against
+the guided run on the same host. It also terminates a job on the start
+acknowledgment and checks for no published result before a fresh run.
+Forced cancellation relies on process or worker teardown. Keep external
+resources such as audio devices in the parent. This is suitable for a
+self-contained job whose output the caller can wait for. A simulation
+requiring synchronous per-tick input would need another handoff design.
+
+Linux x86-64 SDL disk and headless Chromium 156 with a silent sink gave
+these results. Values are medians of three runs except the individual
+silence counts. Queue depth is sampled after each submission. Throughput
+counts the original route queries over job duration including the extra
+65,536 probes in elapsed time. Setup measures worker launch to readiness
+separately. Playback plus job measures wall time from the producer start
+until both finish, excluding setup.
+
+| Host | Mode | Mean queue ms | Setup ms | Job ms | Routes/s | Playback plus job ms | Inserted silent frames |
+|---|---|---:|---:|---:|---:|---:|---|
+| Linux | Guided | 102 | — | 1,226 | 30,810 | 3,078 | 8,832 / 6,272 / 4,736 |
+| Linux | Worker | 75 | 63 | 1,131 | 33,399 | 2,916 | 0 / 0 / 0 |
+| Chromium | Guided | 103 | — | 2,505 | 16,933 | 3,826 | 36,480 / 30,720 / 32,640 |
+| Chromium | Worker | 79 | 179 | 2,841 | 14,929 | 3,115 | 0 / 0 / 0 |
+
+All 144,000 source frames including the short transients matched in order
+in every run. The browser worker ran the simulation more slowly while the
+producer stayed responsive. Isolation costs an extra runtime and still
+competes for CPU. These virtual sinks measure software queue behavior.
+Physical latency and deadlines under other machine loads remain untested.
+
 ## What the caller controls
 
 - simulation.blood.in is shared between builds. The only substitution

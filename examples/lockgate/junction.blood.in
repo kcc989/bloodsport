@@ -121,16 +121,16 @@ priv fn run_junction(key:u32,count:u32,interval:u32,limit:u32,blend:f32,changing
             if due {
                 if !checkpoint(mut pump,pcm,tick) || !record(mut pump.schedule,tick.to_u32()) {return false}
             }
-            // Repeat real wall-detour searches in four-tick bursts. Do not
-            // perturb the bodies, route handles or admission schedule.
-            if tick%96>=48 && tick%96<52 {
-                for k in 0..pump.schedule.spike.to_u64() {
-                    let z=4.0+(k%17).to_f32()*0.125
-                    if probe(mut routes,at(3.0,z),at(9.0,z))<3 {return false}
-                }
-            }
         } else if pump.stride>0 && tick>0 && tick%pump.stride==0 {
             if !checkpoint(mut pump,pcm,tick) {return false}
+        }
+        // Normal bursts or one indivisible spike at tick 48.
+        let spike=pump.schedule.spike
+        if (spike>2048 && tick==48) || (spike>0 && spike<=2048 && tick%96>=48 && tick%96<52) {
+            for k in 0..spike.to_u64() {
+                let z=4.0+(k%17).to_f32()*0.125
+                if probe(mut routes,at(3.0,z),at(9.0,z))<3 {return false}
+            }
         }
         if works>0 && (tick==30 || tick==195) {
             let block=tick==30
@@ -435,7 +435,7 @@ priv fn configure(mut s:Schedule,options:[u32]) -> bool {
     s.reserve=options[2]
     s.budget=options[3]
     s.spike=options[4]
-    if s.maximum>32 || s.reserve>2880 || s.spike>2048 ||
+    if s.maximum>32 || s.reserve>2880 || s.spike>131072 ||
        guidance(s).advise(0,0,0) is .None {return false}
     if options.len()==5 {
         s.ticks=Vec.filled(999,0u32)
@@ -467,5 +467,18 @@ priv fn publish(s:Schedule,terminal:u32,mut output:[u32]) -> bool {
     if output.len()!=1000 || (s.terminal!=0 && (terminal!=s.terminal || s.used!=s.ticks.len())) {return false}
     output[0]=terminal
     for i in 0..999 {output[i+1]=if i<s.used {s.ticks[i]} else {0}}
+    true
+}
+
+/// One worker instance owns the entire simulation and its private staging area.
+@export("lockgate_job")
+pub fn job(key:u32,count:u32,spike:u32,mut stats:[f32]) -> bool needs { physics.Solver,bloodsport.nav.Detour ROUTE PATCH } {
+    if spike<=2048 || spike>131072 || stats.len()!=18 {return false}
+    let pump=Pump {}
+    pump.schedule.spike=spike
+    let stage=Vec.filled(18,0.0f32)
+    let pcm:Vec<f32> = []
+    if !run_junction(key,count,8,4,0.45,false,0,mut pump,pcm,mut stage) || stage[0]!=count.to_f32() {return false}
+    for i in 0..18 {stats[i]=stage[i]}
     true
 }

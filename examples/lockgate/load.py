@@ -8,6 +8,9 @@ import json
 import os
 from pathlib import Path
 import shutil
+from select import select
+from subprocess import Popen,PIPE
+import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 from time import perf_counter
@@ -23,7 +26,11 @@ parser.add_argument("--minimum",type=int,default=2)
 parser.add_argument("--reserve",type=int,default=1920,help="queued frames to protect")
 parser.add_argument("--spike",type=int,default=1024,help="extra Detour queries per tick during bursts")
 parser.add_argument("--replay",type=Path,help="verify saved schedules on both hosts")
+parser.add_argument("--isolate",type=int,metavar="QUERIES",help="compare guidance and a worker under one heavy step")
 args=parser.parse_args()
+if args.isolate is not None:
+    if args.replay or not args.budget_us or not 2049<=args.isolate<=131072:
+        parser.error("--isolate requires 2049–131072 probes and --budget-us, without replay")
 saved={}
 if args.replay:
     saved=json.loads(args.replay.read_text())
@@ -46,7 +53,7 @@ if args.budget_us is not None:
     if not (args.slices and 1<=args.minimum<=args.slices and 0<=args.reserve<=2880 and
             0<args.budget_us<=1000000 and 0<=args.spike<=2048):
         parser.error("require 1 <= minimum <= slices, 0–2880 reserve, 1–1000000 us and 0–2048 spike queries")
-    policy=[args.minimum,args.slices,args.reserve,args.budget_us,args.spike]
+    policy=[args.minimum,args.slices,args.reserve,args.budget_us,args.isolate or args.spike]
     if not args.replay:
         saved=dict(bodies=args.bodies,policy=policy)
 if args.slices is not None and not (1<=args.slices<=32 and 50<=args.bodies<=200):
@@ -72,6 +79,10 @@ if args.budget_us:
         mode for i in range(args.repeat) for mode in
         (["fixed","guided","replay"] if i%2==0 else ["guided","replay","fixed"])]
 
+if args.isolate:
+    cases=[mode for i in range(args.repeat) for mode in
+           (["guided","worker"] if i%2==0 else ["worker","guided"])]
+
 def options(host,case):
     if case=="fixed":
         return [args.slices,*policy[1:]]
@@ -83,7 +94,9 @@ def compare(report,case,oracle,host):
     summary=report.pop("summary")
     assert summary[0]==summary[17]==args.bodies and summary[5]>0 and summary[9]>0
     assert not oracle or summary==oracle, (summary,oracle)
-    if args.budget_us:
+    if case=="worker":
+        assert report["checks"]==0
+    elif args.budget_us:
         ticks=report.pop("schedule")
         terminal=ticks[0]
         lengths=[b-a for a,b in zip([0]+ticks[1:],ticks[1:])]
@@ -99,9 +112,40 @@ def compare(report,case,oracle,host):
         report["probes"]=args.spike*sum(48<=t%96<52 for t in range(terminal+1))
     else:
         assert report["checks"]==(int(summary[2])//case if case else 0)
+    if args.isolate:
+        report["probes"]=args.isolate
     report["queries"]=summary[9]
     report["jobQps"]=round(summary[9]*1000/report["jobs"][0])
     return summary
+
+def isolated(lib,cancel=False):
+    setup=perf_counter()
+    with Popen([sys.executable,Path(__file__).with_name("job.py").resolve(),str(args.bodies),str(args.isolate)],
+               cwd=folder,stdin=PIPE,stdout=PIPE,bufsize=0) as child:
+        try:
+            def expect(line):
+                assert select([child.stdout],[],[],15)[0] and child.stdout.readline()==line
+            expect(b"ready\n")
+            start=perf_counter()
+            if cancel:
+                child.stdin.write(bytes([1]))
+                expect(b"started\n")
+                child.kill()
+                assert child.communicate(timeout=5)[0]==b""
+                return
+            feed=lib.lockgate_feed
+            feed.argtypes=[c.c_int,c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
+            feed.restype=c.c_bool
+            metrics=(c.c_float*2)()
+            assert feed(child.stdin.fileno(),pcm.buffer_info()[0],len(pcm),metrics,2)
+            expect(b"started\n")
+            data=child.communicate(timeout=15)[0]
+            assert child.returncode==0 and len(data)<1024 and metrics[1]<=7680
+            return dict(**json.loads(data),meanMs=metrics[0],peak=metrics[1],checks=0,
+                        setupMs=(start-setup)*1000,totalMs=(perf_counter()-start)*1000)
+        finally:
+            if child.poll() is None:
+                child.kill()
 
 def native():
     with TemporaryDirectory() as work:
@@ -135,8 +179,13 @@ def native():
                 assert not run(args.bodies,args.slices,args.slices*2,pcm.buffer_info()[0],len(pcm),stage,23)
             assert list(stage)==[-1]*23
             disk.unlink()
+        if args.isolate:
+            isolated(lib,True)
         for guard in cases:
-            if args.slices:
+            if guard=="worker":
+                report=isolated(lib)
+                oracle=compare(report,guard,oracle,"native")
+            elif args.slices:
                 start=perf_counter()
                 if args.budget_us:
                     assert timed(options("native",guard),0)
@@ -189,10 +238,21 @@ def web():
             }""",[args.bodies,args.slices,options("browser","replay" if args.replay else "guided") if args.budget_us else None])
             assert cancelled["cancelled"] and cancelled["checks"]==2 and not cancelled["pending"]
             print("Browser cancellation",cancelled,flush=True)
+        if args.isolate:
+            assert page.evaluate("""async ([count,spike])=>{
+                const abort=new AbortController();
+                const job=await (await import('./load.mjs')).prepareJob({
+                    count,spike,signal:abort.signal,onStarted(){abort.abort()}
+                });
+                const result=await job.start();
+                return result.cancelled && !result.summary;
+            }""",[args.bodies,args.isolate])
         for guard in cases:
             batch=dict(stride=guard,count=args.bodies) if args.slices else None
             if args.budget_us:
                 batch=dict(stride=args.slices,count=args.bodies,options=options("browser",guard))
+            if guard=="worker":
+                batch=dict(isolated=True,count=args.bodies,spike=args.isolate)
             report=page.evaluate("async ([g,b])=>(await import('./load.mjs')).trial(g,b)",
                                  [guard==0 if batch else guard,batch])
             if batch:
@@ -203,7 +263,7 @@ def web():
 
 native()
 web()
-if args.budget_us and not args.replay:
+if args.budget_us and not args.replay and not args.isolate:
     temp=folder/"checkpoints.json.tmp"
     temp.write_text(json.dumps(saved,indent=2))
     temp.replace(folder/"checkpoints.json")

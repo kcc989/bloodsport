@@ -41,3 +41,11 @@ cp examples/lockgate/*.html examples/lockgate/*.mjs "$out/"
 cd "$out"
 npm ci --ignore-scripts --no-audit --no-fund
 python3 prepare-generator.py
+# Workers lack the document import map. Resolve only the staged local imports.
+mkdir -p worker
+for file in engine.mjs host.mjs recipe.mjs recipe-generator.mjs steering.mjs; do
+    sed -e 's|"recast-navigation"|"../node_modules/@recast-navigation/core/dist/index.mjs"|g' \
+        -e "s|'@recast-navigation/core'|'../node_modules/@recast-navigation/core/dist/index.mjs'|g" \
+        -e 's|^await init();|import wasm from "../node_modules/@recast-navigation/wasm/dist/recast-navigation.wasm-compat.js"; await init(wasm);|' \
+        "$file" >"worker/$file"
+done

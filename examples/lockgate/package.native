@@ -1,7 +1,7 @@
 Package {
     name:"lockgate"
     caps:[.Fs]
-    ffi:Ffi { symbols:["lockgate_*","SDL_Delay"] }
+    ffi:Ffi { symbols:["lockgate_*","SDL_Delay","write"] }
     deps:[
         Dep { name:"audio_sdl",allow_ffi:true }
         Dep { name:"physics",allow_ffi:true }
