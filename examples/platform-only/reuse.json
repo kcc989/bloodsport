@@ -13,7 +13,7 @@
     "path": "src/project_posix.h",
     "sha256": "39a346396e68b51c7a738c4780387d3c21fe9208d833253902194d190e47116d",
     "lines_inclusive": [[29,71],[79,83],[95,103],[143,155],[234,243]],
-    "integration": "Unmodified helpers in backends/platform-native/project_read.h for errno, byte paths and no-follow openat. The caller always passes create_excl=0. Wrapped with root ownership, component validation and bounded reads.",
+    "integration": "Unmodified helpers in backends/platform-native/project_read.h for errno, byte paths and no-follow openat. Asset reads pass create_excl=0. Explicit replacement uses create_excl=1 for a private staging file. Wrapped with root ownership, component validation and bounded reads.",
     "license": "backends/platform-native/BLOODSHOT-LICENSE",
     "verify": "python3 examples/platform-only/tests/verify_files.py",
     "benchmark": "examples/platform-only/check-native.sh, Linux x86-64 cloud guest, Clang 19.1.7 default flags, warm nested path. Mean 6666 ns per pair of a four-byte read and missing sibling over 2000 pairs. Includes validation, openat, stat, read, close and assertions.",

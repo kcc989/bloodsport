@@ -46,3 +46,26 @@ test "a short write or download request is never a confirmed save" {
     assert save_result(16777217,16777217) is .Rejected
     assert save_error(-11) is .Exists
 }
+
+/// CleanupRequired means publication already happened. Never retry that commit.
+pub enum ReplaceResult {
+    Replaced { used:u64 }
+    Changed
+    CleanupRequired
+    Rejected { reason:SaveError }
+}
+
+pub fn replace_result(status:i64,expected:u64) -> ReplaceResult {
+    if status== -13 { return .CleanupRequired }
+    if status== -12 { return .Changed }
+    if expected>16777216 { return .Rejected {reason:.TooLarge} }
+    if status>=0 && status.to_u64()==expected { return .Replaced {used:expected} }
+    .Rejected {reason:save_error(status)}
+}
+
+test "a conflict is distinct from an already published update" {
+    assert replace_result(-13,2) is .CleanupRequired
+    assert replace_result(-12,2) is .Changed
+    assert replace_result(1,2) is .Rejected
+    assert replace_result(0,0) is .Replaced
+}

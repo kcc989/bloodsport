@@ -20,3 +20,12 @@ int32_t bs_files_save_available(void);
 int64_t bs_files_save_choose(const uint8_t *path, size_t len);
 int64_t bs_files_save_finish(uint32_t id, const uint8_t *data, size_t len);
 int32_t bs_files_save_discard(uint32_t id);
+
+// Independent replacement authority. Read the selected current bytes once,
+// then finish or discard. Finish consumes even on error. -12 = changed,
+// -13 = committed but cleanup needs attention. Main-thread only.
+int32_t bs_files_replace_available(void);
+int64_t bs_files_replace_choose(const uint8_t *path,size_t len);
+int64_t bs_files_replace_read(uint32_t id,uint8_t *dst,size_t cap);
+int64_t bs_files_replace_finish(uint32_t id,const uint8_t *data,size_t len);
+int32_t bs_files_replace_discard(uint32_t id);

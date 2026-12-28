@@ -31,6 +31,10 @@ profile() {
     [[ $n -eq 40 || $n -eq 104 ]]
 }
 case ${1:-check} in
+    replace)
+        [[ $# == 2 ]] || exit 2
+        build_save
+        "$work/save" --replace "$2" ;;
     save)
         [[ $# == 2 ]] || exit 2
         build_save

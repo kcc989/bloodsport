@@ -33,7 +33,7 @@ file service grant or network transfer of profiles is needed.
 To create a new Linux file with relative timestamps, use
 `./run.sh save "$PWD/relative.bsir" < session.bsir`. The [export guide](EXPORT.md)
 covers no-replacement writes, browser downloads, Save As, cancellation and
-the headless fake. The web app always exports a relative snapshot.
+the headless fake. The separate [replacement command](EXPORT.md#replace-an-existing-recording-explicitly) requires a valid existing recording. The web app always exports a relative snapshot.
 
 ## Assign a controller
 

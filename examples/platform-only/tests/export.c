@@ -16,6 +16,61 @@ static int64_t choose(const char *name) {
     return bs_files_save_choose((const uint8_t *)path,(size_t)size);
 }
 
+static int64_t select_existing(const char *name) {
+    char path[4097];
+    int size=snprintf(path,sizeof path,"%s/%s",root,name);
+    assert(size>0 && size<4097);
+    return bs_files_replace_choose((const uint8_t *)path,(size_t)size);
+}
+
+static void replacements(void) {
+    uint8_t old[4];
+    const uint8_t update[]={9,8};
+    assert(bs_files_replace_available()==1);
+    assert(select_existing("missing")==-3);
+    assert(select_existing("alias")==-4);
+    assert(select_existing("selected/bad")==-4);
+    assert(select_existing("other")==-4);
+    assert(!link("one","hard"));
+    assert(select_existing("one")==-4 && !unlink("hard"));
+    assert(!chmod("one",0400));
+    assert(select_existing("one")==-4 && !chmod("one",0600));
+    int64_t id=select_existing("one");
+    assert(id>0 && select_existing("one")==-7);
+    assert(bs_files_replace_finish(id,update,2)==-4); // no inspection
+    assert(bs_files_replace_discard(id)==-5);
+    id=select_existing("one");
+    assert(id>0 && bs_files_replace_read(id,old,3)==-9);
+    assert(bs_files_replace_discard(id)==1);
+    id=select_existing("one");
+    assert(id>0 && bs_files_replace_read(id,old,4)==4);
+    assert(bs_files_replace_read(id,old,4)==-5);
+    assert(bs_files_replace_discard(id)==1 && bs_files_replace_finish(id,update,2)==-5);
+    id=select_existing("one");
+    assert(id>0 && bs_files_replace_read(id,old,4)==4);
+    assert(bs_files_replace_finish(id,update,16777217)==-9);
+    id=select_existing("one");
+    assert(id>0 && bs_files_replace_read(id,old,4)==4);
+    assert(!rename("one","orig") && !symlink("orig","one"));
+    assert(bs_files_replace_finish(id,update,2)==-12);
+    assert(!unlink("one") && !rename("orig","one"));
+    id=select_existing("one");
+    assert(id>0 && bs_files_replace_read(id,old,4)==4);
+    assert(!truncate("one",3));
+    assert(bs_files_replace_finish(id,update,2)==-12);
+    FILE *reader=fopen("one","rb");
+    id=select_existing("one");
+    assert(reader && id>0 && bs_files_replace_read(id,old,4)==3);
+    assert(bs_files_replace_finish(id,update,2)==2);
+    assert(bs_files_replace_finish(id,update,2)==-5);
+    assert(fread(old,1,sizeof old,reader)==3 && old[0]==0 && old[2]==2);
+    assert(!fclose(reader));
+    reader=fopen("one","rb");
+    assert(reader && fread(old,1,sizeof old,reader)==2 && !memcmp(old,update,2));
+    assert(!fclose(reader));
+    puts("Replacement: inspection, lock, conflict, stale grants and retained readers passed");
+}
+
 int main(void) {
     assert(bs_files_save_available()==1 && getcwd(root,sizeof root));
     assert(bs_files_save_choose((const uint8_t *)"relative",8)==-2);
@@ -49,5 +104,6 @@ int main(void) {
     assert(!rename("selected","moved") && !symlink("other","selected"));
     assert(bs_files_save_finish((uint32_t)id,NULL,0)==0);
     assert(!stat("moved/log",&info) && info.st_size==0 && access("other/log",F_OK));
+    replacements();
     puts("Export: single use, revoke, no replacement, limit and pinned directory passed");
 }

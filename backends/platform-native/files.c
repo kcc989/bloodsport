@@ -1,6 +1,9 @@
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif
+#if defined(__APPLE__) && defined(BS_EXPERIMENTAL_APPLE_REPLACE)
+#define _DARWIN_C_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 #include "files.h"
 
@@ -261,6 +264,51 @@ int32_t bs_files_cancel(uint32_t token) { (void)token; return -6; }
 int32_t bs_files_release(uint32_t token) { (void)token; return -6; }
 #endif
 
+#if (defined(__linux__) || (defined(__APPLE__) && defined(BS_EXPERIMENTAL_APPLE_REPLACE))) && BS_PROJ_NOFOLLOW
+static int output_parent(const uint8_t *path,size_t len,char leaf[256]) {
+    if (!path || len<2 || len>4096 || path[0]!='/' || validate_key(path+1,len-1)) return -2;
+    int dir = (int)bs_proj_dir_open(-1,path,1);
+    if (dir<0) return failure(dir);
+    size_t start=1;
+    for (size_t i=1; i<len; ++i) {
+        if (path[i]!='/') continue;
+        int next=(int)bs_proj_dir_open(dir,path+start,i-start);
+        bs_proj_fd_close(dir);
+        if (next<0) return failure(next);
+        start=i+1;
+        dir=next;
+    }
+    memcpy(leaf,path+start,len-start);
+    leaf[len-start]=0;
+    return dir;
+}
+
+static int write_output(int file,const uint8_t *data,size_t len) {
+    size_t sent=0;
+    while (sent<len) {
+        ssize_t n=write(file,data+sent,len-sent);
+        if (n<0 && errno==EINTR) continue;
+        if (n<=0) return -1;
+        sent+=(size_t)n;
+    }
+    if (fsync(file)) return -1;
+    return 0;
+}
+#include "replace_posix.h"
+#else
+int32_t bs_files_replace_available(void) { return 0; }
+int64_t bs_files_replace_choose(const uint8_t *path,size_t len) {
+    (void)path; (void)len; return -6;
+}
+int64_t bs_files_replace_read(uint32_t id,uint8_t *dst,size_t cap) {
+    (void)id; (void)dst; (void)cap; return -6;
+}
+int32_t bs_files_replace_discard(uint32_t id) { (void)id; return -6; }
+int64_t bs_files_replace_finish(uint32_t id,const uint8_t *data,size_t len) {
+    (void)id; (void)data; (void)len; return -6;
+}
+#endif
+
 #if defined(__linux__) && defined(O_TMPFILE) && defined(AT_EMPTY_PATH) && BS_PROJ_NOFOLLOW
 // Anonymous staging, with no visible temporary name or replacement operation.
 // Reuse the pinned no-follow directory and close helpers from project_read.h.
@@ -289,28 +337,16 @@ static int save_errno(int e) {
 int32_t bs_files_save_available(void) { return 1; }
 
 int64_t bs_files_save_choose(const uint8_t *path, size_t len) {
-    if (!path || len<2 || len>4096 || path[0]!='/' || validate_key(path+1,len-1)) return -2;
     Save *s = save_slot(0);
     if (!s || !next_save) return -7;
-    int dir = (int)bs_proj_dir_open(-1,path,1);
-    if (dir<0) return failure(dir);
-    size_t start=1;
-    for (size_t i=1; i<len; ++i) {
-        if (path[i]!='/') continue;
-        int next=(int)bs_proj_dir_open(dir,path+start,i-start);
-        bs_proj_fd_close(dir);
-        if (next<0) return failure(next);
-        start=i+1;
-        dir=next;
-    }
+    int dir = output_parent(path,len,s->leaf);
+    if (dir<0) return dir;
     int fd=openat(dir,".",O_TMPFILE | O_WRONLY | O_CLOEXEC,0600);
     if (fd<0) {
         int code=save_errno(errno);
         bs_proj_fd_close(dir);
         return code;
     }
-    memcpy(s->leaf,path+start,len-start);
-    s->leaf[len-start]=0;
     s->file=fd;
     s->parent=dir;
     s->id=next_save++;
@@ -329,14 +365,7 @@ int32_t bs_files_save_discard(uint32_t id) {
 static int64_t publish(Save *s,const uint8_t *data,size_t len) {
     if (len>16777216) return -9;
     if (len && !data) return -2;
-    size_t sent=0;
-    while (sent<len) {
-        ssize_t n=write(s->file,data+sent,len-sent);
-        if (n<0 && errno==EINTR) continue;
-        if (n<=0) return -1;
-        sent+=(size_t)n;
-    }
-    if (fsync(s->file)) return -1;
+    if (write_output(s->file,data,len)) return -1;
     // Commit point. The destination must still be absent, including symlinks.
     if (linkat(s->file,"",s->parent,s->leaf,AT_EMPTY_PATH)) return save_errno(errno);
     return (int64_t)len;

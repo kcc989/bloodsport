@@ -4,12 +4,13 @@ pub enum Error { DestinationRequired,InvalidRecording,Unavailable,InvalidPath,Ex
 
 priv fn reject(reason:platform.SaveError) needs { std.sys.Stdio } fails { std.sys.IoError,Error } {
     let message = match reason {
-        .Unsupported => "Create-only publication is unavailable on this host or filesystem."
+        .Unsupported => "The selected operation is unavailable on this host or filesystem."
         .Exists => "Exists. Destination unchanged. Choose a new filename."
         .Invalid => "Choose an absolute path with no dot segments."
-        .Missing => "The parent directory does not exist."
+        .Missing => "File or parent directory missing."
         .Denied => "Permission denied or a path component is a link."
-        .Busy => "All output slots are in use."
+        .TooLarge => "The existing file exceeds the recording limit."
+        .Busy => "The file or output service is busy."
         _ => "The recording could not be saved."
     }
     std.sys.Stdio.write_err_bytes("$message\n")?
@@ -22,15 +23,52 @@ priv fn reject(reason:platform.SaveError) needs { std.sys.Stdio } fails { std.sy
     }
 }
 
+priv fn update(path:[u8],data:[u8]) needs {
+    std.sys.Stdio,platform_native.ReplacePicker,platform_native.ReplaceOutput
+} fails { std.sys.IoError,Error } {
+    if !std.bytes.ends_with(path,b".bsir") {
+        std.sys.Stdio.write_err_bytes("Select an existing .bsir recording.\n")?
+        fail Error.InvalidPath
+    }
+    let previous = [0u8;16400]
+    match platform_native.select_existing(path,mut previous) {
+        .Rejected {reason} => reject(reason)?
+        .Changed => fail Error.Failed
+        .Selected {target,used} => {
+            if input.recording_count(previous[0..used]) is .None {
+                let closed = platform_native.discard_replacement(move target)
+                std.sys.Stdio.write_err_bytes("Invalid existing recording. Destination unchanged.\n")?
+                fail Error.InvalidRecording
+            }
+            match platform_native.replace_existing(move target,data) {
+                .Replaced {used:n} => std.sys.Stdio.write_out("Replaced with $n bytes\n")?
+                .CleanupRequired => std.sys.Stdio.write_err_bytes("Committed. Inspect the directory for a .bs-stage- file. Do not retry.\n")?
+                .Rejected {reason} => reject(reason)?
+                .Changed => {
+                    std.sys.Stdio.write_err_bytes("Destination changed. Select it again.\n")?
+                    fail Error.Failed
+                }
+            }
+        }
+    }
+}
+
 /// No raw Fs capability. Only this entry point chooses a destination.
 pub fn main() needs { std.sys.Stdio,std.sys.Env } fails { std.sys.IoError,Error } {
     let args = std.os.args_bytes()
-    if args.len()!=1 { fail Error.DestinationRequired }
+    let replace = args.len()==2 && std.bytes.eq(args[0].view_of(),b"--replace")
+    if !replace && args.len()!=1 { fail Error.DestinationRequired }
     let input_bytes = std.sys.Stdio.read_all_bytes(16401)?
     let n = input_bytes.view_of().len()
     if n>16400 || input.rebase_recording(mut input_bytes.slice_mut(0u64,n),0u64) is .None {
         std.sys.Stdio.write_err_bytes("Expected a valid BSIR recording with at most 512 events.\n")?
         fail Error.InvalidRecording
+    }
+    if replace {
+        provide { platform_native.ReplacePicker,platform_native.ReplaceOutput } {
+            update(args[1].view_of(),input_bytes.view_of())?
+        }
+        return
     }
     provide { platform_native.SavePicker,platform_native.SaveOutput } {
         if !platform_native.export_routes().create_new { reject(.Unsupported)?; return }

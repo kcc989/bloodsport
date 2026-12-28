@@ -493,7 +493,8 @@ export function attachClipboard() {
 export function attachExports() {
   let closed = false, busy = false, generation = 0;
   const lifetime = new AbortController();
-  const invalidate = () => { generation++; };
+  let selected = null;
+  const invalidate = () => { generation++; selected = null; };
   window.addEventListener("pagehide", invalidate, {signal:lifetime.signal});
   const urls = new Set();
   function release(url) {
@@ -501,6 +502,7 @@ export function attachExports() {
   }
   function routes() {
     return {
+      replace_existing: !closed && window.isSecureContext && typeof window.showOpenFilePicker === "function",
       save_picker: !closed && window.isSecureContext && typeof window.showSaveFilePicker === "function",
       download: !closed && "download" in document.createElement("a") &&
         typeof URL.createObjectURL === "function" && typeof URL.revokeObjectURL === "function"
@@ -518,6 +520,7 @@ export function attachExports() {
     return 0;
   }
   function failure(error) {
+    if (error?.name === "NotFoundError") return -3;
     if (error?.name === "AbortError") return -8;
     if (["SecurityError","NotAllowedError"].includes(error?.name)) return -4;
     if (error?.name === "NoModificationAllowedError") return -7;
@@ -539,10 +542,54 @@ export function attachExports() {
       return -10; // Browser accepts a request. Completion is not observable.
     } catch (error) { release(url); return failure(error); }
   }
+  // A fresh activation selects one existing file. Selection never writes.
+  async function selectExisting(event,capacity) {
+    const error = validate(event,"selection",new Uint8Array());
+    if (error) return {status:error};
+    if (selected) return {status:-7};
+    if (!routes().replace_existing) return {status:-6};
+    if (!Number.isSafeInteger(capacity) || capacity<0 || capacity>16777216) return {status:-2};
+    busy = true;
+    const ticket = generation;
+    const stopped = () => closed ? -5 : ticket !== generation ? -8 : 0;
+    try {
+      const [handle] = await window.showOpenFilePicker({multiple:false});
+      if (stopped()) return {status:stopped()};
+      if (!handle || handle.kind!=="file" || typeof handle.createWritable!=="function")
+        return {status:-6};
+      const file = await handle.getFile();
+      if (stopped()) return {status:stopped()};
+      if (file.size>capacity) return {status:-9};
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (stopped()) return {status:stopped()};
+      selected = {handle,modified:file.lastModified,bytes};
+      return {status:bytes.length,name:file.name,bytes:bytes.slice()};
+    } catch (error) { return {status:stopped() || failure(error)}; }
+    finally { busy=false; }
+  }
+  async function unchanged(selection) {
+    const file = await selection.handle.getFile();
+    if (file.size!==selection.bytes.length || file.lastModified!==selection.modified) return false;
+    const now = new Uint8Array(await file.arrayBuffer());
+    return selection.bytes.every((v,i)=>v===now[i]);
+  }
+  // Require another trusted activation for replacement, consume exactly once.
+  async function replaceExisting(event,bytes) {
+    if (!selected) return -5;
+    const selection=selected;
+    const error=validate(event,"replacement",bytes);
+    if (error) { selected=null; return error; }
+    selected=null;
+    return commit(bytes,selection.handle.name,selection);
+  }
   async function saveAs(event,name,bytes) {
     const error = validate(event,name,bytes);
     if (error) return error;
     if (!routes().save_picker) return -6;
+    if (selected) return -7;
+    return commit(bytes,name,null);
+  }
+  async function commit(bytes,name,selection) {
     busy = true;
     const ticket = generation;
     const stopped = () => closed ? -5 : ticket !== generation ? -8 : 0;
@@ -550,11 +597,19 @@ export function attachExports() {
     try {
       // Snapshot before any await, including possible WASM memory growth.
       const payload = new Blob([bytes],{type:"application/octet-stream"});
-      const handle = await window.showSaveFilePicker({suggestedName:name});
+      const handle = selection?.handle ?? await window.showSaveFilePicker({suggestedName:name});
+      if (selection) {
+        if (handle.requestPermission &&
+            await handle.requestPermission({mode:"readwrite"})!=="granted") return -4;
+        if (stopped()) return stopped();
+        if (!await unchanged(selection)) return -12;
+      }
       if (stopped()) return stopped();
       writer = await handle.createWritable({keepExistingData:false,mode:"exclusive"});
       if (stopped()) return stopped();
       await writer.write(payload);
+      if (stopped()) return stopped();
+      if (selection && !await unchanged(selection)) return -12;
       if (stopped()) return stopped();
       await writer.close(); // Commit has started. Report its outcome even on later teardown.
       writer = null;
@@ -566,9 +621,10 @@ export function attachExports() {
     }
   }
   return {
-    routes, download, saveAs, cancel:invalidate,
+    routes, download, saveAs, selectExisting, replaceExisting, cancel:invalidate,
     close() {
       closed = true;
+      invalidate();
       lifetime.abort();
       for (const url of urls) release(url);
     }

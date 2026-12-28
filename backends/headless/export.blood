@@ -37,3 +37,29 @@ test "closed, denied and occupied output never change destination bytes" {
     assert save_new(mut fresh,mut dst,[1u8,2]) is .Saved
     assert !discard_output(mut fresh) && dst[0]==1 && dst[1]==2
 }
+
+/// Compare the current caller-owned prefix with the snapshot the app saw.
+pub fn replace_existing(mut target:Output,mut dst:[u8],mut used:u64,previous:[u8],
+    data:[u8]) -> platform.ReplaceResult {
+    if !discard_output(mut target) { return .Rejected {reason:.Closed} }
+    if !target.writable { return .Rejected {reason:.Denied} }
+    if !target.exists { return .Rejected {reason:.Missing} }
+    if used>dst.len() { return .Rejected {reason:.Invalid} }
+    if used>16777216 || data.len()>dst.len() || data.len()>16777216 {
+        return .Rejected {reason:.TooLarge}
+    }
+    if !std.bytes.eq(previous,dst[0..used]) { return .Changed }
+    used = std.slice.copy_from(mut dst,data)
+    .Replaced {used}
+}
+
+test "replacement requires an unchanged existing destination and consumes the grant" {
+    let out = [1u8,2,3]
+    let size = 3u64
+    let target = Output {exists:true}
+    assert replace_existing(mut target,mut out,mut size,[0u8],[9u8]) is .Changed
+    assert target.closed && size==3 && out[0]==1
+    let next = Output {exists:true}
+    assert replace_existing(mut next,mut out,mut size,[1u8,2,3],[9u8]) is .Replaced
+    assert size==1 && out[0]==9
+}
