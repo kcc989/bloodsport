@@ -509,14 +509,19 @@ priv fn terrain_exceptions(mut r:Routes,a:bloodsport.nav.Position,b:bloodsport.n
 priv fn terrain_us() -> u64 {std.perf.now_ns()/1000}
 
 priv fn terrain_line(mut r:Routes,i:u64,mut line:[f32]) -> bool needs {bloodsport.nav.Detour} {
+    terrain_path(mut r,i,mut line)==2
+}
+
+priv fn terrain_path(mut r:Routes,i:u64,mut line:[f32]) -> u64 needs {bloodsport.nav.Detour} {
     let empty:Vec<bloodsport.nav.Position>=[]
-    if !(r.paths[i].follow(empty,mut r.out) is .Found(2)) {return false}
-    for j in 0..2 {
+    let .Found(n)=r.paths[i].follow(empty,mut r.out) else {return 0}
+    if n*3>line.len() {return 0}
+    for j in 0..n {
         line[3*j]=r.out[j].x
         line[3*j+1]=r.out[j].y
         line[3*j+2]=r.out[j].z
     }
-    true
+    n
 }
 
 priv fn retire_grade(mut r:Routes) -> bool needs {bloodsport.nav.Detour} {

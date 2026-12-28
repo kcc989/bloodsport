@@ -65,8 +65,9 @@ priv fn exchange(w:physics.World,mut floors:[physics.Body],mut r:Routes,feet:[bl
             if !retire_grade(mut candidate) {return 0}
             return 3
         }
-        let line=Vec.filled(6,0.0f32)
-        if !terrain_line(mut candidate,i,mut line) || (line[4]-goal.y).abs()>0.3 {
+        let line=Vec.filled(96,0.0f32)
+        let n=terrain_path(mut candidate,i,mut line)
+        if n<2 || (line[3*n-2]-goal.y).abs()>0.3 {
             let _=retire_grade(mut candidate)
             return 0
         }
