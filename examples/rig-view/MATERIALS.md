@@ -1,5 +1,7 @@
 # Surface materials
 
+See [local lights](LAMPS.md) for caller-selected point and spot lighting.
+
 See [height fog](FOG.md) for an optional camera-relative atmosphere.
 
 ![A paused pose in Chromium with directional shadows and tangent-space detail](evidence/material-web.png)
