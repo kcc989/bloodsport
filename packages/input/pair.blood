@@ -1,0 +1,125 @@
+namespace input
+
+/// An ordered pair from a single caller-owned stream. Extra contacts are ignored.
+@derive(Copy)
+pub struct TouchPair {
+    priv first:Contact
+    priv second:Contact
+}
+
+pub fn touch_pair(slots:[Contact],first:u64,second:u64,revision:u64) -> Option<TouchPair> {
+    if first==second { return .None }
+    let a = Contact {}
+    let b = Contact {}
+    for i in 0..slots.len() {
+        let c = slots[i]
+        if !c.active || c.revision!=revision { continue }
+        if c.id==first { a = c }
+        if c.id==second { b = c }
+    }
+    if !a.active || !b.active { return .None }
+    .Some(TouchPair {first:a,second:b})
+}
+
+/// Twice the centroid displacement preserves half cells. Scale squared is
+/// after_sq / before_sq. atan2(cross,dot) is clockwise in y-down coordinates.
+/// Coincident contacts retain pan but have no usable rotation.
+@derive(Copy, Eq)
+pub struct PairDelta {
+    twice_dx:i64
+    twice_dy:i64
+    before_sq:i64
+    after_sq:i64
+    dot:i64
+    cross:i64
+}
+
+priv fn pair_range(c:Contact) -> bool {
+    c.x>= -1000000000 && c.x<=1000000000 && c.y>= -1000000000 && c.y<=1000000000
+}
+
+priv fn continues(a:Contact,b:Contact) -> bool {
+    a.id==b.id && a.lifetime!=0 && a.lifetime==b.lifetime && a.revision==b.revision &&
+        a.last_ns<=b.last_ns && pair_range(a) && pair_range(b)
+}
+
+/// No mixed lifetimes, changed basis, reversed clock or unchecked products.
+/// With |coordinate| <= 10^9 the largest sum of products is 8*10^18.
+pub fn pair_delta(before:TouchPair,after:TouchPair) -> Option<PairDelta> {
+    let a = before.first
+    let b = before.second
+    let c = after.first
+    let d = after.second
+    if !continues(a,c) || !continues(b,d) { return .None }
+    let x = b.x.to_i64()-a.x.to_i64()
+    let y = b.y.to_i64()-a.y.to_i64()
+    let u = d.x.to_i64()-c.x.to_i64()
+    let v = d.y.to_i64()-c.y.to_i64()
+    .Some(PairDelta {
+        twice_dx:c.x.to_i64()+d.x.to_i64()-a.x.to_i64()-b.x.to_i64(),
+        twice_dy:c.y.to_i64()+d.y.to_i64()-a.y.to_i64()-b.y.to_i64(),
+        before_sq:x*x+y*y,after_sq:u*u+v*v,dot:x*u+y*v,cross:x*v-y*u
+    })
+}
+
+test "pair selection, half-cell pan, rotation, revision and same-stamp reuse" {
+    let s = Touches {}
+    let slots = [Contact {};3]
+    let e = Event {kind:.TouchDown,device:0u64,t_ns:9u64}
+    assert sample_touches_at(mut s,mut slots,e,1) is .Applied
+    e.device = 7
+    e.a = 4
+    assert sample_touches_at(mut s,mut slots,e,1) is .Applied
+    e.device = 3
+    assert sample_touches_at(mut s,mut slots,e,1) is .Applied
+    let .Some(start) = touch_pair(slots,0,7,1) else { assert false; return }
+    assert touch_pair(slots,0,0,1) is .None
+    e.device = 7
+    e.kind = .TouchMove
+    e.a = 0
+    e.b = 9
+    assert sample_touches_at(mut s,mut slots,e,1) is .Applied
+    let .Some(turn) = touch_pair(slots,0,7,1) else { assert false; return }
+    let .Some(delta) = pair_delta(start,turn) else { assert false; return }
+    assert delta==PairDelta {twice_dx: -4,twice_dy:9,before_sq:16,after_sq:81,dot:0,cross:36}
+    reset_touches(mut s)
+    e.kind = .TouchCancel
+    assert sample_touches_at(mut s,mut slots,e,1) is .Applied
+    assert touch_pair(slots,0,7,1) is .None
+    e.kind = .TouchDown
+    assert sample_touches_at(mut s,mut slots,e,1) is .Applied
+    let .Some(reused) = touch_pair(slots,0,7,1) else { assert false; return }
+    assert pair_delta(turn,reused) is .None
+    e.kind = .TouchMove
+    assert sample_touches_at(mut s,mut slots,e,2) is .Applied
+    assert touch_pair(slots,0,7,2) is .None && touch_pair(slots,0,7,1) is .None
+    e.device = 0
+    assert sample_touches_at(mut s,mut slots,e,2) is .Applied
+    let .Some(fresh) = touch_pair(slots,0,7,2) else { assert false; return }
+    assert pair_delta(reused,fresh) is .None
+    let .Some(same) = pair_delta(fresh,fresh) else { assert false; return }
+    assert same.before_sq==0 && same.after_sq==0
+    e.kind = .Blur
+    assert sample_touches_at(mut s,mut slots,e,2) is .Applied
+    assert touch_pair(slots,0,7,2) is .None
+}
+
+test "large pair arithmetic rejects out-of-range input and reversed time" {
+    let a = Contact {active:true,lifetime:1,x: -1000000000,y: -1000000000}
+    let b = Contact {active:true,lifetime:2,id:1,x:1000000000,y:1000000000}
+    let start = TouchPair {first:a,second:b}
+    let .Some(d) = pair_delta(start,start) else { assert false; return }
+    assert d.dot==8000000000000000000i64 && d.cross==0
+    b.x += 1
+    assert pair_delta(start,TouchPair {first:a,second:b}) is .None
+    a.last_ns = 4
+    assert pair_delta(TouchPair {first:a,second:start.second},start) is .None
+}
+
+test "exhausted lifetime cannot wrap into an old touch identity" {
+    let s = Touches {lifetime:0xffffffffffffffffu64}
+    let slots = [Contact {};1]
+    let e = Event {kind:.TouchDown,t_ns:1u64}
+    assert sample_touches(mut s,mut slots,e) is .Overflow
+    assert !slots[0].active && s.presses==0 && s.last_ns==0
+}

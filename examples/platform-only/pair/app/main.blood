@@ -1,0 +1,52 @@
+namespace pair_demo
+
+@export("bs_pair_begin")
+pub fn begin(mut log:[u8]) -> bool { input.begin_recording(mut log) }
+
+@export("bs_pair_push")
+pub fn push(mut log:[u8],kind:i32,a:i32,b:i32,id:u64,stamp:u64) -> u32 {
+    let .Some(e) = input.decode(kind,a,b,id,stamp) else { return 0 }
+    input.record(mut log,1,e).to_u32()
+}
+
+/// App policy: select two IDs explicitly and restart the baseline after a resize.
+/// Replay a prefix even when two changes have identical timestamps.
+@export("bs_pair_seek")
+pub fn seek(log:[u8],prefix:u32,first:u64,second:u64,mut out:[i64]) -> i32 {
+    if log.len()>2064 || out.len()!=6 || first==second { return -1 }
+    let .Some(count) = input.recording_count(log) else { return -1 }
+    if prefix>count { return -1 }
+    let slots = [input.Contact {};4]
+    let state = input.Touches {}
+    let revision = 0u64
+    let baseline:Option<input.TouchPair> = .None
+    let phase = 0
+    for i in 0u32..prefix {
+        let .Some(row) = input.recorded(log,i) else { return -1 }
+        let e = row.event
+        if e.kind is .Resize { revision += 1u64 }
+        let result = input.sample_touches_at(mut state,mut slots,e,revision)
+        if !(result is .Applied || result is .Ignored) { return -1 }
+        let .Some(now) = input.touch_pair(slots,first,second,revision) else {
+            baseline = .None
+            phase = 0
+            continue
+        }
+        let .Some(start) = baseline else {
+            baseline = .Some(now)
+            phase = 1
+            continue
+        }
+        let .Some(change) = input.pair_delta(start,now) else { return -1 }
+        if i+1==prefix {
+            out[0] = change.twice_dx
+            out[1] = change.twice_dy
+            out[2] = change.before_sq
+            out[3] = change.after_sq
+            out[4] = change.dot
+            out[5] = change.cross
+        }
+        phase = 2
+    }
+    phase
+}

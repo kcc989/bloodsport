@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Two-contact transform</title>
+<style>body{margin:0;font:16px system-ui}canvas{display:block;width:256px;height:256px;background:#16425b;touch-action:none}output{display:block}</style>
+<canvas tabindex="0" aria-label="Gesture surface"></canvas>
+<output>Move two contacts inside the square</output>
+<button>Reset recording</button>
+<script type="module">
+import {attach,Kind} from "./host.js";
+const api=(await WebAssembly.instantiateStreaming(fetch("./pair.wasm"))).instance.exports;
+const canvas=document.querySelector("canvas"), label=document.querySelector("output");
+const capacity=2064, ptr=api.blood_alloc(capacity+48,16)>>>0, out=ptr+capacity;
+if(!ptr) throw Error("Allocation failed");
+const selected=[];
+let used,width=canvas.clientWidth,height=canvas.clientHeight;
+function reset(){
+  selected.length=0;
+  used=api.bs_pair_begin(ptr,capacity)?16:0;
+  label.value="Move two contacts inside the square";
+}
+function seek(size,n,first,second){
+  const status=api.bs_pair_seek(ptr,size,n,BigInt(first),BigInt(second),out,6);
+  if(status!==2) return [status];
+  return [status,...Array.from(new BigInt64Array(api.memory.buffer,out,6),Number)];
+}
+function report(){
+  if(!used) { label.value="Recording full. Reset to continue."; return; }
+  if(selected.length<2) return;
+  const [phase,x,y,before,after,dot,cross]=seek(used,(used-16)/32,...selected);
+  if(phase!==2) {
+    label.value=phase<0?"Invalid recording":phase===1?"Baseline set":"Waiting for both contacts";
+    return;
+  }
+  const pan="Pan "+x/2+", "+y/2;
+  label.value=before && after ?
+    pan+" · Scale "+Math.sqrt(after/before).toFixed(2)+" · Turn "+(Math.atan2(cross,dot)*180/Math.PI).toFixed(1)+"°" :
+    pan+" · Coincident contacts";
+}
+reset();
+const host=attach(canvas,({kind,a,b,device,t_ns,position})=>{
+  if(!used || ![Kind.TouchDown,Kind.TouchUp,Kind.TouchMove,Kind.TouchCancel,Kind.Blur,Kind.Resize].includes(kind)) return;
+  // ResizeObserver may run after a touch in the new coordinate space.
+  if(kind===Kind.Resize || position) {
+    const w=position?.width ?? a, h=position?.height ?? b;
+    if(w!==width || h!==height){
+      width=w; height=h;
+      used=api.bs_pair_push(ptr,capacity,Kind.Resize,w,h,0n,t_ns);
+    }
+    if(!used || kind===Kind.Resize){report();return}
+  }
+  if(kind===Kind.TouchDown && selected.length<2 && !selected.includes(device)) selected.push(device);
+  used=api.bs_pair_push(ptr,capacity,kind,a,b,BigInt(device),t_ns);
+  report();
+},null,{positions:true});
+document.querySelector("button").onclick=reset;
+window.demo={reset, count:()=> (used-16)/32, bytes:()=>Array.from(new Uint8Array(api.memory.buffer,ptr,used)),
+  replay(bytes){
+    if(bytes.length>capacity) throw Error("Too long");
+    const memory=new Uint8Array(api.memory.buffer,ptr,capacity),saved=memory.slice();
+    memory.set(bytes);
+    try { return Array.from({length:(bytes.length-16)/32},(_,i)=>seek(bytes.length,i+1,7,9)); }
+    finally {memory.set(saved)}
+  },
+  close(){host();api.blood_free(ptr,capacity+48)}
+};
+</script>

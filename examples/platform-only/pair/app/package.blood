@@ -1,0 +1,5 @@
+Package {
+    name:"pair_demo"
+    deps:[Dep {name:"input"}]
+    ffi:Ffi {symbols:["bs_pair_*"]}
+}

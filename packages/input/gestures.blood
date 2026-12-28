@@ -67,12 +67,15 @@ pub struct Contact {
     id: u64 = 0u64
     x: i32 = 0
     y: i32 = 0
+    revision: u64 = 0u64
+    lifetime: u64 = 0u64
     started_ns: u64 = 0u64
     last_ns: u64 = 0u64
 }
 
 @derive(Copy)
 pub struct Touches {
+    lifetime: u64 = 0u64
     presses: u64 = 0u64
     releases: u64 = 0u64
     cancels: u64 = 0u64
@@ -86,6 +89,11 @@ pub fn reset_touches(mut state: Touches) {
 }
 
 pub fn sample_touches(mut state: Touches, mut slots: [Contact], e: Event) -> SampleResult {
+    sample_touches_at(mut state,mut slots,e,0u64)
+}
+
+/// Provide the coordinate revision that was in force when the event arrived.
+pub fn sample_touches_at(mut state:Touches,mut slots:[Contact],e:Event,revision:u64) -> SampleResult {
     let end = e.kind is .Blur || e.kind is .Close
     if !end && !(e.kind is .TouchDown || e.kind is .TouchMove ||
         e.kind is .TouchUp || e.kind is .TouchCancel) { return .Ignored }
@@ -107,6 +115,7 @@ pub fn sample_touches(mut state: Touches, mut slots: [Contact], e: Event) -> Sam
                     if state.releases == 0xffffffffffffffffu64 { return .Overflow }
                     state.releases += 1u64
                 }
+                slots[i].revision = revision
                 slots[i].x = e.a
                 slots[i].y = e.b
             }
@@ -128,7 +137,9 @@ pub fn sample_touches(mut state: Touches, mut slots: [Contact], e: Event) -> Sam
     } else {
         if !(e.kind is .TouchDown) { return .Ignored }
         if free == slots.len() || state.presses == 0xffffffffffffffffu64 { return .Overflow }
-        slots[free] = Contact {active:true,id:e.device,x:e.a,y:e.b,started_ns:e.t_ns,last_ns:e.t_ns}
+        if state.lifetime==0xffffffffffffffffu64 { return .Overflow }
+        state.lifetime += 1u64
+        slots[free] = Contact {revision,lifetime:state.lifetime,active:true,id:e.device,x:e.a,y:e.b,started_ns:e.t_ns,last_ns:e.t_ns}
         state.presses += 1u64
     }
     state.last_ns = e.t_ns
