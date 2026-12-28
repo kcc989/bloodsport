@@ -176,7 +176,7 @@ async function start() {
       if (a === 44) toggle();
       if (a === 13 && running) jump = true;
     }
-  });
+  }, null, {manageSize:false}); // The frame loop owns the backing size.
   for (const id of ["run","jump","reset","sound"]) {
     const button = el(id);
     button.disabled = id === "jump";
@@ -210,7 +210,11 @@ async function start() {
   }
   function frame(now) {
     try {
-      const w = canvas.clientWidth, h = canvas.clientHeight;
+      // Draw at display density. Check each frame, since zoom or a move to
+      // another display can change the ratio without a CSS resize.
+      const ratio = Math.min(devicePixelRatio || 1, 3);
+      const w = Math.round(canvas.clientWidth*ratio), h = Math.round(canvas.clientHeight*ratio);
+      if (canvas.width !== w || canvas.height !== h) dirty = true;
       if (running && w && h) {
         debt += Math.min(8, (now-(previous ?? now))*0.06);
         while (debt >= 1 && running) {
