@@ -68,8 +68,7 @@ The adapter accepts at most 16384 vertices and 16384 nondegenerate triangles,
 coordinates within ±8192, 4096 vertical cells of elevation, 64 grid tiles,
 65535 walkable spans per tile and 4096 total polygons including connections.
 Invalid input, exhaustion, failed construction or unattached connections
-yield None. The baker processes all input triangles per tile. It does not
-stream or modify individual tiles.
+yield None. The baker processes all input triangles per rasterized tile.
 
 Ground uses flag 1. Supply up to 256 links with unique positive IDs, nonzero
 16-bit flags (default 2), a positive world-space snap radius up to one tile
@@ -510,6 +509,65 @@ and cancel take constant work. Taking k requests takes O(k) work without
 a full scan. See [Junction](../../examples/lockgate/README.md#four-way-junction)
 for a Linux and browser application that defers creating bodies until
 their route requests are served.
+
+### Streaming individual tiles
+
+Start from a complete BSN1 or BSN2 recipe. Pass the **entire desired
+resident set** at each update. Cell coordinates are zero-based X and Z
+relative to the minimum XZ of the recipe. One side is `tile * cell` world
+units. A coordinate includes all floors in that column. It stays stable
+for the recipe even when Detour assigns different internal polygon numbers.
+
+```blood
+let a=bloodsport.nav.TileCoord {x:0,z:0}
+let b=bloodsport.nav.TileCoord {x:1,z:0}
+let c=bloodsport.nav.TileCoord {x:2,z:0}
+let .Some(mesh)=bloodsport.nav.restore_tiles(bytes,[a,c],2) else {return false}
+defer {let _=mesh.close()}
+let .Some(joined)=mesh.stream([a,b,c],1) else {return false}
+mesh=joined
+```
+
+* Supply 1–64 distinct in-bounds cells and a change budget of 0–64.
+  Each activation and eviction costs one, so swapping cells costs two.
+  Cold loading charges one per requested cell. A cached empty cell counts
+  toward residency even though `tiles()` counts only populated tiles.
+* New cells use the original neighboring geometry for the Recast border.
+  Unchanged resident cells reuse pristine bytes. Evicted cells lose their
+  cached data. Re-entry requires rasterization. Read `rasterized()` on
+  success. The caller decides when to request changes. Queries never page
+  in a destination.
+* Success retires the old mesh generation and every corridor. Replan
+  from a measured pose. Failure returns None and leaves the old generation
+  usable. Requests without any walkable polygon or with a detached authored
+  connection fail. Keep **all** link endpoints attached. Reopen temporary
+  area closures before streaming. Blocker edits preserve the active set.
+* Keep the recipe and cell list separately. Native snapshot refuses a
+  partial window because BSN recipes do not encode residency. With a small
+  projection radius, an unloaded destination yields Unreachable. With both
+  endpoints loaded but disconnected, detail can return Partial, while
+  route requires a complete path.
+
+This streams rasterization and Detour residency from in-memory geometry.
+The 64-cell limit applies to the whole source grid. The baker still reads
+the complete recipe and visits every source triangle for each new tile.
+Publication constructs a second mesh, copies the retained tiles and
+reconnects the active set, so peak storage includes both generations.
+The change budget bounds tile churn, excluding relinking and query setup.
+No file I/O, background work or eviction policy is implied.
+
+Run `examples/nav-web/portable.sh` for the [browser equivalent](../../backends/nav-web/README.md#streaming-individual-tiles)
+and native comparison. The 4 × 3 fixture streams three cells in a row,
+then adds and removes the missing fourth. Both floors stop at X 4 before
+activation and reach X 14 afterward. The upper ramp rises from Y 5 to 9.
+The benchmark alternates 30 activations and 30 removals and separately
+builds the full 12-cell geometry 30 times. These operations have different
+resident sizes and different amounts of rasterization. On Linux, mean
+change versus full bake took 112 vs 3,968 µs native and 1,358 vs 7,453 µs
+in Chromium 156. A second run using the installed kit during concurrent
+builds measured 192 vs 4,279 µs and 3,082 vs 24,377 µs respectively.
+The browser cache reported 3,024 bytes for its sparse source prefix and
+tile payloads. These measurements exclude path queries and physics.
 
 ### Bounding dirty tile work
 
