@@ -36,6 +36,7 @@ install use the [package matrix](#select-packages).
 | Compare a native and web app after a rule change | [Glider](../examples/glider) | Rust with WASM, wgpu-native and Chromium |
 | Test a graphics-only project | [Sweep](../examples/glider#compare-a-second-application) | Same graphics tools, no Rust |
 | Explore a physics-only app | [CLI starter](../tools/cli#portable-application-starters) | Rust with WASM and a browser |
+| Build a lit, animated character with a physical jump and sound | [Afterglow](../scripts/conformance/studio) | Glider prerequisites plus NumPy |
 | Compare clip changes and planted boots | [Footwork](../scripts/conformance/steps) | Rust with WASM, wgpu-native, NumPy and Chromium |
 | Play a route with sound | [Relay](../scripts/conformance/relay) | Rust with WASM, Node, npm and Chromium |
 

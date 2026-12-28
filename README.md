@@ -41,6 +41,11 @@ installed, run
 examples/glider/run.sh ../my-glider
 ```
 
+For an animated, lit model with editable jump timing and a stereo
+landing sound, follow [Afterglow](scripts/conformance/studio). Its launcher
+uses the same Linux host setup plus NumPy and installs the selected SDK
+packages in a new project.
+
 The [compatibility matrix](docs/VALIDATION.md#platform-compatibility)
 distinguishes software rendering from hardware measurements.
 

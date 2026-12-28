@@ -195,6 +195,10 @@ within one device. The indexed profile tests device recreation separately.
 
 ## Simulation and graphics together
 
+[Afterglow](studio) builds an editable external project with six selected
+capabilities. Scrub a CC0 run cycle, edit a jump, hear the solver contact
+and compare HDR lighting and depth outlines in paired reference captures.
+
 [Footwork](steps) runs a single animated character through two reversals,
 a jump and a fast landing. Compare six policies on one input tape.
 Five share a solver trace. The sixth limits requested root travel when
