@@ -6,7 +6,7 @@ function check(ok, message) {
   if (!ok) throw new Error(message);
 }
 
-export async function test(recipes = [],reference = []) {
+export async function test(recipes = [],reference = [],profiles = []) {
   await init();
   const host = navigationHost(() => api.memory);
   const { instance } = await WebAssembly.instantiateStreaming(fetch("./nav.wasm"), { env: host.imports });
@@ -16,6 +16,7 @@ export async function test(recipes = [],reference = []) {
   const out = api.blood_alloc(384, 16) >>> 0;
   check(input && out, "Blood allocation");
   try {
+    if (profiles.length) await verifySlopes(host,api,recipes,profiles);
     if (reference.length) await verifyLines(host,api,recipes,reference);
     // Authored U and disconnected island. One world unit is four Recast cells.
     const vertices = [], triangles = [];
@@ -425,4 +426,29 @@ function crossings(api,input,out,key) {
     for(const r of riders)api.bs_web_nav_forget_query(key,r.id);
     api.blood_free(info,32);
   }
+}
+
+async function verifySlopes(host,api,recipes,profiles){
+  const {recipeCache}=await import("./recipe.mjs");
+  const cache=recipeCache();
+  const ptr=api.blood_alloc(32,16);
+  const xyz=new Float32Array(api.memory.buffer,ptr,6);
+  try {
+    for(const index of [0,1,0]){
+      const key=host.adopt(cache.bake(Uint8Array.from(recipes[index+3])));
+      try {
+        check(cache.stats().rasterized===cache.stats().tiles,"slope must invalidate rasterization");
+        for(let i=0;i<49;i++){
+          const x=2+i/4;
+          for(const level of [0,1]){
+            xyz.set([x,level?5+x/4:0,4]);
+            const n=api.bs_web_nav_query(key,level?4:3,0,.5,ptr,3,ptr+12,3);
+            const expected=profiles[index][2*i+level];
+            check(expected===-1?n===0:n===1&&Math.abs(xyz[4]-expected)<1e-4,
+                  "slope profile "+[index,i,level,n,xyz[4],expected]);
+          }
+        }
+      } finally { api.bs_web_nav_close(key); }
+    }
+  } finally { cache.clear(); api.blood_free(ptr,32); }
 }
