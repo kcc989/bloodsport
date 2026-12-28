@@ -11,6 +11,13 @@ for file in CompareAlphaCoverage.gltf CompareAlphaCoverage.bin FurBaseColorAlpha
     fi
 done
 sha256sum -c "$demo/samples.sha256"
+if [[ ${3:-} == --blend ]]; then
+    demo=$root/examples/assets/blend
+    cp CompareAlphaCoverage.bin "$demo"/{blend.js,card.wgsl,solid.wgsl,over.wgsl} web/
+    mkdir -p "$root/target"
+    python3 -u "$demo/check.py" "$root/target/blend.png"
+    exit
+fi
 clang -std=c23 -O2 -fPIC -shared --embed-dir="$root/backends/gfx-web" \
     -I"$root/vendor/bloodshot/src/linux" -I"$wgpu/include" -I"$root/backends/gfx-wgpu" \
     "$demo/draw.c" -L"$wgpu/lib" -lwgpu_native -o mask.so
