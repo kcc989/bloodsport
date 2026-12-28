@@ -1,0 +1,84 @@
+---
+name: bloodsport
+description: Build, inspect and validate Bloodsport SDK applications and host adapters. Use for Blood package selection, custom application loops, native replay or WebGPU scenario debugging in a Bloodsport checkout.
+---
+
+# Develop a Bloodsport application
+
+Work from a trusted Bloodsport checkout. Keep the CLI location stable
+when creating external workspaces. Read `tools/cli/README.md` for protocols
+and `docs/SDK.md` for the foundation source kit and host obligations.
+
+## Identify the smallest working dependency set
+
+```sh
+cli="$PWD/tools/cli/bloodsport"
+"$cli" describe
+"$cli" api
+"$cli" api --package input --symbol input.decode
+```
+
+Run `api --workspace DIR` against the actual kit or app to discover available
+packages. Inspect each selected package with `--package NAME`. Read `deps`,
+`caps`, `allow_ffi`, the local manifest, signatures and referenced tests.
+Use `blood show SYMBOL` from the workspace for implementation details.
+A directory name may differ from the package name. For instance, ask for
+`bloodsport.audio` to inspect the SDK mixer. Check `docs/REUSE.md` before
+adding code or dependencies. Keep notices with copied source. Follow the
+existing kit packaging process and verify its checksums when using a kit.
+
+## Make the app own its loop
+
+Choose an existing consumer or create a new sibling workspace in a fresh
+directory. Use minimal for the clock, observable for snapshots, graphics for
+WebGPU and physics for a Rapier scene. The following path works without a
+browser.
+
+```sh
+app="$(mktemp -d)/jobs"
+"$cli" new "$app" --template observable
+"$cli" doctor --project "$app"
+"$cli" describe --project "$app"
+"$cli" schema --project "$app"
+"$cli" schema inputs --project "$app"
+"$cli" api --workspace "$app" --package bs_replay --symbol bs_replay.restore
+"$cli" check --project "$app"
+"$cli" test --project "$app"
+"$cli" test --project "$app" --scenario deadlines
+```
+
+Define world storage, input policy, update order and simulation time in
+the app. Grant only selected host capabilities. Keep browser objects and
+device handles in the host. Pass values and buffers across the ABI and
+release resources on teardown. Add a typed test of an application rule.
+
+## Establish reproducibility
+
+Use the generated scenario names only if registered by this app. Preserve
+recordings in a new directory. Keep snapshot payloads local unless explicitly
+authorized to share them.
+
+```sh
+proof="$(mktemp -d)"
+"$cli" run --project "$app" --record "$proof/run.json"
+"$cli" inspect "$proof/run.json" --list
+"$cli" replay "$proof/run.json" --project "$app" --from-tick 1
+"$cli" fuzz --project "$app" --seed 12 --on-failure "$proof/failure"
+```
+
+Use a resume tick inside the recording. Check the app schema ID before
+restoring. Change the ID if the state layout or interpretation changes.
+Register progress only if all generated cases should advance the chosen
+signal. A stream name and a successful build alone do not prove an app rule.
+
+For a browser project, build into a new output directory, run with
+`run --project DIR` and test the actual input path. Use
+`explore --project DIR --seed 8 --on-failure NEW_DIR` when registered.
+Re-run a failing assertion with `--inputs NEW_DIR/reduced.json --shrink 0`.
+Check both the renderer and the reported frame or tick. Distinguish software
+rendering from hardware measurements. Use `tools/cli/MCP.md` for read-only
+inspection of selected recordings. Keep execution local and explicit.
+
+Report the tested project, target, command, seed, assertions, artifacts,
+limitations and any unavailable host. For performance claims use measured
+reports with the build identity and scope.
